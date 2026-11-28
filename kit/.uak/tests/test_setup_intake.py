@@ -33,6 +33,8 @@ cfg = json.load(open(os.path.join(here, "mode.json")))
 with open(os.path.join(here, "calls.jsonl"), "a") as f:
     f.write(json.dumps({"argv": args, "stdin": stdin, "cwd": os.getcwd()}) + "\n")
 if cfg["mode"] == "hang":
+    with open(os.path.join(here, "hang.ppid"), "w") as f:
+        f.write(str(os.getppid()))
     with open(os.path.join(here, "hang.pid"), "w") as f:
         f.write(str(os.getpid()))
     time.sleep(300)
@@ -437,15 +439,22 @@ def reading_can_be_cancelled(root, tmp):
             # the time limit: the same stop, by itself
             srv.planning.INTAKE_TIMEOUT = 2
             (tool.dir / "hang.pid").unlink()
+            (tool.dir / "hang.ppid").unlink()
             view, _ = read(srv, "idea", IDEA_DOC, wait=40)
             assert view["phase"] == "failed" and "longer than 2 seconds" in view["error"], view
             assert gone(tool.hang_pid(wait=2)), "the limit stopped the tool too"
             # the end of the wizard leaves nothing behind
             srv.planning.INTAKE_TIMEOUT = 60
             (tool.dir / "hang.pid").unlink()
+            (tool.dir / "hang.ppid").unlink()
             assert tp.post(srv, "/api/intake", {"kind": "idea", "text": IDEA_DOC})[0] == 202
             ending = tool.hang_pid()
-        assert ending in wizard.MODULE.CHILDREN, "the reading is in the child record the wizard's way out ends"
+        # On Windows `claude` is claude.cmd: the wizard starts cmd.exe, which starts the python that writes hang.pid, so the
+        # record holds the parent of the number the tool wrote; stop_children ends that tree (taskkill /T), checked below.
+        parent = int((tool.dir / "hang.ppid").read_text().strip() or 0)
+        recorded = sorted(wizard.MODULE.CHILDREN)
+        assert ending in recorded or (os.name == "nt" and parent in recorded), \
+            "the reading is in the child record the wizard's way out ends: tool pid %s, its parent %s, record %s" % (ending, parent, recorded)
         wizard.MODULE.stop_children()  # what setup.py's main() runs on every way out
         assert gone(ending), "the wizard's end stopped the reading's process"
     finally:
