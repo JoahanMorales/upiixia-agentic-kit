@@ -6,7 +6,9 @@
                                                            problem on stdout, exit 1
     regions.py check --repo DIR --old REV --new REV|:0 --files FILE --specs FILE --task ID
                                                            every changed line of each file lies in a region of the task;
-                                                           no region another live claim holds is deleted or renamed
+                                                           no region another live claim holds is deleted or renamed;
+                                                           what the task does not hold is unchanged, in place, and read
+                                                           in the same context (a region cannot grow over it)
 
 A region is a name, never a line number: a function, a class or a method (`Class.method`, a nested function
 `outer.inner`) in Python (the standard `ast`), a function in shell, a top-level function, class or `name = function`/arrow
@@ -85,12 +87,13 @@ def indent(line):
 
 
 def comments_above(lines, start, col, prefixes):
-    """The first line of a region: its comments (and decorators) directly above, at its indentation, with no blank line."""
+    """The first line of a region: its comments (and decorators) directly above, at its indentation, with no blank line.
+    A block's marker line is the block's, never a comment of the function under it."""
     i = start - 1
     while i >= 1:
         prev = lines[i - 1]
         s = prev.strip()
-        if not s or indent(prev) != col or not s.startswith(prefixes) or (i == 1 and s.startswith("#!")):
+        if not s or indent(prev) != col or not s.startswith(prefixes) or (i == 1 and s.startswith("#!")) or MARK in s:
             break
         i -= 1
     return i + 1
@@ -429,6 +432,386 @@ def opcodes(a, b):
     return [(t, i1 + lo, i2 + lo, j1 + lo, j2 + lo) for t, i1, i2, j1, j2 in sm.get_opcodes() if t != "equal"]
 
 
+# ---------------------------------------------------------------- what the task does not hold stays as it was
+
+OWN, NEW = "\0own", "\0new"
+JS_CLOSE = {"}": ("{", "${"), ")": ("(",), "]": ("[",)}
+JS_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^")
+JS_REGEX_WORDS = ("return", "typeof", "case", "do", "else", "in", "of", "void", "yield", "await", "delete", "new")
+
+
+def union(spans):
+    out = []
+    for s, e in sorted(spans):
+        if out and s <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return [tuple(x) for x in out]
+
+
+def inside(s, e, ivs):
+    return any(a <= s and e <= b for a, b in ivs)
+
+
+def skeleton(lines, owned, new=()):
+    """The file as the task may not change it, as (key, first, last) entries in order: each stretch of the task's
+    regions is one entry (OWN; NEW when it holds only regions the task declares new), every other non-blank line is
+    itself. Blank lines are left out (the line check rules them)."""
+    ivs = [(s, e, OWN if any(a <= e and s <= b for a, b in owned) else NEW) for s, e in union(list(owned) + list(new))]
+    out, k, n = [], 0, 1
+    while n <= len(lines):
+        while k < len(ivs) and ivs[k][1] < n:
+            k += 1
+        if k < len(ivs) and ivs[k][0] <= n:
+            out.append((ivs[k][2], n, ivs[k][1]))
+            n = ivs[k][1] + 1
+            continue
+        if lines[n - 1].strip():
+            out.append((lines[n - 1], n, n))
+        n += 1
+    return out
+
+
+def aligned(a, b):
+    """The pairs (i, j) of entries a[i] == b[j] that line up, and the opcodes that do not."""
+    ops = opcodes(a, b)
+    pairs, i, j = [], 0, 0
+    for _, i1, i2, j1, j2 in ops:
+        pairs += [(i + d, j + d) for d in range(i1 - i)]
+        i, j = i2, j2
+    pairs += [(i + d, j + d) for d in range(len(a) - i)]
+    return pairs, ops
+
+
+def anchors(skel, mapping=None):
+    """line -> the base skeleton entry that holds it (a branch entry is mapped to the base entry it lines up with)."""
+    at = {}
+    for idx, (_, s, e) in enumerate(skel):
+        key = idx if mapping is None else mapping.get(idx, ("branch", idx))
+        for n in range(s, e + 1):
+            at[n] = key
+    return at.get
+
+
+def python_context(text, anchor):
+    """line -> the statements that hold it (kind, field, name, where each starts) and whether it starts its own: a line
+    the branch puts in another statement, an `else:`, a call's brackets or a string, reads differently."""
+    ctx = {}
+
+    def visit(body, field, path):
+        for node in body:
+            if not isinstance(node, ast.stmt):
+                continue
+            me = path + ((type(node).__name__, field, getattr(node, "name", ""), anchor(node.lineno)),)
+            start = min([d.lineno for d in getattr(node, "decorator_list", [])] + [node.lineno])
+            for n in range(start, node.end_lineno + 1):
+                ctx[n] = (me, n == node.lineno)
+            for attr in ("body", "orelse", "finalbody"):
+                sub = getattr(node, attr, None)
+                if isinstance(sub, list):
+                    visit(sub, attr, me)
+            for h in getattr(node, "handlers", None) or []:
+                visit(h.body, "handler", me + (("except", anchor(h.lineno)),))
+            for c in getattr(node, "cases", None) or []:
+                visit(c.body, "case", me + (("case", anchor(c.pattern.lineno)),))
+
+    visit(ast.parse(text.replace("\r\n", "\n")).body, "body", ())
+    return ctx
+
+
+def shell_context(lines, anchor):
+    """line -> what is open where it starts (quotes, $( ), { }, if/case/do and the branch of each, a continuation): a
+    small reader, wrong in the same way on both versions; a here-document body is text."""
+    skip = heredoc_lines(lines)
+    stack, out, cont = [], {}, False
+    for n, line in enumerate(lines, 1):
+        if n in skip:
+            out[n] = (tuple(stack), "heredoc")
+            continue
+        out[n] = (tuple(stack), cont)
+        a, i, size, cmd, cont = anchor(n), 0, len(line), True, False
+        while i < size:
+            top, c = (stack[-1][0] if stack else ""), line[i]
+            if top == "'":
+                j = line.find("'", i)
+                if j < 0:
+                    break
+                stack.pop()
+                i = j + 1
+                continue
+            if top in ('"', "$'", "`"):
+                if c == "\\":
+                    i += 2
+                elif (top, c) in (('"', '"'), ("$'", "'"), ("`", "`")):
+                    stack.pop()
+                    i += 1
+                elif top != "$'" and line.startswith(("$(", "${"), i):
+                    stack.append((line[i:i + 2], a))
+                    i += 2
+                elif top == '"' and c == "`":
+                    stack.append(("`", a))
+                    i += 1
+                else:
+                    i += 1
+                continue
+            if c == "\\":
+                cont = i == size - 1
+                i += 2
+            elif c in " \t<>":
+                i += 1
+            elif c == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+                break
+            elif line.startswith(("$'", "$(", "${"), i):
+                stack.append((line[i:i + 2], a))
+                i, cmd = i + 2, line[i + 1] == "("
+            elif c in "'\"`":
+                stack.append((c, a))
+                i, cmd = i + 1, c == "`"
+            elif c == "(":
+                stack.append(("(", a))
+                i, cmd = i + 1, True
+            elif c == ")":
+                if top in ("(", "$("):
+                    stack.pop()
+                i, cmd = i + 1, True
+            elif c == "}" and top == "${":
+                stack.pop()
+                i += 1
+            elif c in ";&|":
+                if line.startswith((";;", ";&"), i) and top == "case":
+                    stack[-1] = ("case", a)
+                    i += 1
+                i, cmd = i + 1, True
+            else:
+                j = i
+                while j < size and line[j] not in " \t;&|()<>'\"`\\$#" and (line[j] != "}" or top != "${"):
+                    j += 1
+                if j == i:
+                    i += 1
+                    continue
+                w = line[i:j]
+                if cmd:
+                    if w in ("if", "case", "do", "{"):
+                        stack.append((w, a))
+                    elif w in ("elif", "else") and top in ("if", "elif", "else"):
+                        stack[-1] = (w, a)
+                    elif (w, top) in (("fi", "if"), ("fi", "elif"), ("fi", "else"), ("esac", "case"), ("done", "do"), ("}", "{")):
+                        stack.pop()
+                cmd = cmd and w in ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time")
+                i = j
+    return out
+
+
+def js_context(lines, anchor):
+    """line -> what is open where it starts (brackets, template literals, block comments): a small reader, wrong in the
+    same way on both versions. A quote left open at the end of a line is closed there (JS strings do not span lines)."""
+    stack, out = [], {}
+    for n, line in enumerate(lines, 1):
+        out[n] = tuple(stack)
+        a, i, size, prev = anchor(n), 0, len(line), ""
+        while i < size:
+            top, c = (stack[-1][0] if stack else ""), line[i]
+            if top == "/*":
+                j = line.find("*/", i)
+                if j < 0:
+                    break
+                stack.pop()
+                i = j + 2
+            elif top in ("'", '"', "`"):
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == top:
+                    stack.pop()
+                    prev = "a"
+                elif top == "`" and line.startswith("${", i):
+                    stack.append(("${", a))
+                    i += 1
+                i += 1
+            elif c in " \t":
+                i += 1
+            elif line.startswith("//", i):
+                break
+            elif line.startswith("/*", i):
+                stack.append(("/*", a))
+                i += 2
+            elif c in "'\"`":
+                stack.append((c, a))
+                i += 1
+            elif c == "/" and (prev == "" or prev in JS_REGEX_AFTER or prev in JS_REGEX_WORDS):
+                j, cls = i + 1, False
+                while j < size and (line[j] != "/" or cls):
+                    if line[j] == "\\":
+                        j += 1
+                    elif line[j] in "[]":
+                        cls = line[j] == "["
+                    j += 1
+                i, prev = j + 1, "a"
+            elif c in "{([":
+                stack.append((c, a))
+                i, prev = i + 1, c
+            elif c in JS_CLOSE:
+                if top in JS_CLOSE[c]:
+                    stack.pop()
+                i, prev = i + 1, c
+            elif c.isalnum() or c in "_$":
+                j = i
+                while j < size and (line[j].isalnum() or line[j] in "_$"):
+                    j += 1
+                i, prev = j, line[i:j]
+            else:
+                i, prev = i + 1, c
+        if stack and stack[-1][0] in ("'", '"') and not line.endswith("\\"):
+            stack.pop()
+    return out
+
+
+def context(kind, text, lines, anchor):
+    if kind == "python":
+        return python_context(text, anchor)
+    if kind == "shell":
+        return shell_context(lines, anchor)
+    return js_context(lines, anchor)
+
+
+def say(nums):
+    return ", ".join(("line %d" % a) if a == b else ("lines %d-%d" % (a, b)) for a, b in ranges(sorted(nums)))
+
+
+def by_region(regs, nums):
+    """Consecutive line numbers grouped by the innermost region that holds them: [(region or None, [n, ...])]."""
+    out = []
+    for n in sorted(nums):
+        inner = innermost(regs, n)
+        name = inner[0] if inner else None
+        if out and out[-1][0] == name and n == out[-1][1][-1] + 1:
+            out[-1][1].append(n)
+        else:
+            out.append((name, [n]))
+    return out
+
+
+def unowned_unchanged(path, old, new, own, others, task, covered):
+    """Every region the task does not hold is byte-identical in the branch (one that holds a region of the task: its
+    other lines), every region of the base still exists unless the task holds it, the code outside every region stays
+    as it was except a region the task declares new, no marker line of a block changes, and every line the task does
+    not hold is read in the same context (a string, a bracket, an `else:` opened by the task's lines does not reach
+    it). Where each region of the task is comes from the branch, and the rest of the file must line up with the base
+    around it, so a region that grows over code it does not hold is refused. Sentences; covered: lines said already."""
+    old_text, old_regs, old_lines = old
+    new_text, new_regs, new_lines = new
+    errs = []
+
+    def region(name):
+        return ("in region %s, not a region of %s" % (name, task)) if name else "outside every region"
+
+    fixed = [spec for spec in own if parse_spec(spec)[0] != "new"]
+    fresh = [spec for spec in own if parse_spec(spec)[0] == "new"]
+    own_old = union([sp for spec in fixed for sp in spans_for(spec, old_regs)])
+    own_new = union([sp for spec in fixed for sp in spans_for(spec, new_regs)])
+    new_new = union([sp for spec in fresh for sp in spans_for(spec, new_regs, old_regs)])
+    named = [(spec, s, e) for spec in own for s, e in spans_for(spec, new_regs, old_regs)]
+    fresh_names = set()
+    for spec in fresh:
+        fresh_names.update((parse_spec(spec)[1], "block:" + parse_spec(spec)[1]))
+    kind_old, kind_new = kind_of(path, old_text), kind_of(path, new_text)
+    if kind_old != kind_new:
+        errs.append("%s: the branch changes how the file is read (%s, the base %s): its first line changes only with the "
+                    "whole file claimed (%s)" % (path, kind_new or "no parser", kind_old or "no parser", path))
+    # Markers: the same lines in the same order (a block declared new adds its own); moving one is caught below.
+    def markers(lines, skip):
+        return [(n, line.strip()) for n, line in enumerate(lines, 1)
+                if BLOCK_RE.search(line) and not all(m.group(2) in skip for m in BLOCK_RE.finditer(line))]
+    mo = markers(old_lines, ())
+    mn = markers(new_lines, {name[6:] for name in fresh_names if name.startswith("block:")})
+    if [t for _, t in mo] != [t for _, t in mn]:
+        _, ops = aligned([t for _, t in mo], [t for _, t in mn])
+        what = []
+        for _, i1, i2, j1, j2 in ops[:3]:
+            what += ["line %d of the base `%s`" % mo[k] for k in range(i1, i2)]
+            what += ["line %d of the branch `%s`" % mn[k] for k in range(j1, j2)]
+        errs.append("%s: the branch adds, removes or changes the marker lines of a block (%s): a marker changes only "
+                    "with the whole file claimed (%s)" % (path, "; ".join(what[:4]), path))
+    # The code the task does not hold, in order, around the stretches it holds.
+    so = skeleton(old_lines, own_old)
+    sn = skeleton(new_lines, own_new, new_new)
+    pairs, ops = aligned([k for k, _, _ in so], [k for k, _, _ in sn])
+    said = []
+    for _, i1, i2, j1, j2 in ops:
+        left, right = so[i1:i2], sn[j1:j2]
+        mine = [k for k, _, _ in left + right if k in (OWN, NEW)]
+        if len(mine) == len(left) + len(right) and sum(k == OWN for k, _, _ in right) <= sum(k == OWN for k, _, _ in left):
+            continue  # the task deletes a region of its own, or adds one it declares new
+        gone = [s for k, s, _ in left if k not in (OWN, NEW) and s not in covered["base"]]
+        for name, nums in by_region(old_regs, gone):
+            into = [spec for spec, s, e in named if any(s <= n2 <= e and new_lines[n2 - 1] == old_lines[nums[0] - 1]
+                                                         for n2 in range(s, e + 1))]
+            how = ("%s of %s now spans them: its extent grew over code it does not hold" % (show(path, into[0]), task)
+                   if into else "they were deleted, moved or changed")
+            said.append("%s: %s of the base, %s, left its place outside the regions of %s: %s"
+                        % (path, say(nums), region(name), task, how))
+        added = [s for k, s, _ in right if k not in (OWN, NEW) and s not in covered["branch"]]
+        for name, nums in by_region(new_regs, added):
+            said.append("%s: the branch adds or moves %s, %s" % (path, say(nums), region(name)))
+        if sum(k == OWN for k, _, _ in right) > sum(k == OWN for k, _, _ in left):
+            s = [s for k, s, _ in right if k == OWN][0]
+            held = [spec for spec, a, b in named if a <= s <= b]
+            said.append("%s: %s of %s stands at line %d of the branch, where it was not in the base: a region of a task "
+                        "moves only with the whole file claimed" % (path, show(path, held[0] if held else "?"), task, s))
+    # A region the task declares new lies outside every region it does not hold.
+    for s, e in new_new:
+        if inside(s, e, own_new):
+            continue
+        for name, spans in sorted(new_regs.items()):
+            if name in fresh_names:
+                continue
+            for rs, re_ in spans:
+                if rs <= s and e <= re_ and not inside(rs, re_, own_new):
+                    said.append("%s: the new region at %s of the branch lies %s" % (path, say(range(s, e + 1)), region(name)))
+    # Every region of the base the task does not hold: still there, and the same.
+    for name in sorted(old_regs):
+        spans = old_regs[name]
+        if all(inside(s, e, own_old) for s, e in spans):
+            continue
+        holders = [label for label, spec in others if parse_spec(spec)[0] != "new" and
+                   (parse_spec(spec)[1] if parse_spec(spec)[0] == "fn" else "block:" + parse_spec(spec)[1]) == name]
+        mine = {n for s, e in spans for n in range(s, e + 1)}
+        quiet = bool(mine & covered["base"]) and not holders
+        got = new_regs.get(name, [])
+        if not got:
+            if not holders and not quiet:
+                said.append("%s: the branch deletes or renames %s, which is not a region of %s" % (path, show(path, name), task))
+            continue
+        if len(got) != len(spans):
+            said.append("%s: the branch has %d definition(s) of %s where the base has %d" % (path, len(got), show(path, name), len(spans)))
+            continue
+        for (s, e), (s2, e2) in zip(spans, got):
+            if inside(s, e, own_old) or any(s <= a and b <= e for a, b in own_old):
+                continue  # held by the task, or it holds a region of the task: its other lines are checked above
+            if old_lines[s - 1:e] != new_lines[s2 - 1:e2] and not (quiet or covered["branch"] & set(range(s2, e2 + 1))):
+                whose = ("which %s holds" % ", ".join(holders)) if holders else "not a region of %s" % task
+                said.append("%s: the branch changes %s (%s of the base, %s of the branch), %s"
+                            % (path, show(path, name), say(range(s, e + 1)), say(range(s2, e2 + 1)), whose))
+    # The lines the task does not hold are read as they were (strings, brackets, blocks, statements).
+    if kind_old and kind_old == kind_new:
+        ctx_old = context(kind_old, old_text, old_lines, anchors(so))
+        ctx_new = context(kind_new, new_text, new_lines, anchors(sn, {j: i for i, j in pairs}))
+        moved = [(so[i][1], sn[j][1]) for i, j in pairs if so[i][0] not in (OWN, NEW)
+                 and ctx_old.get(so[i][1]) != ctx_new.get(sn[j][1])
+                 and so[i][1] not in covered["base"] and sn[j][1] not in covered["branch"]]
+        where = dict((b, a) for a, b in moved)
+        for name, nums in by_region(new_regs, [b for _, b in moved]):
+            inner = innermost(old_regs, where[nums[0]])
+            said.append("%s: the branch reads %s (%s of the base), %s, in another context than the base: a string, "
+                        "comment, bracket or block that a change of %s opens or closes reaches it"
+                        % (path, say(nums), say([where[n] for n in nums]), region(inner[0] if inner else None), task))
+    errs += said[:8]
+    if len(said) > 8:
+        errs.append("%s: and %d more way(s) the branch changes what %s does not hold" % (path, len(said) - 8, task))
+    return errs
+
+
 def check_file(path, old_text, new_text, own, others, task):
     """Sentences for every way the change from old_text to new_text leaves the task's regions (empty: allowed)."""
     errs = []
@@ -452,7 +835,9 @@ def check_file(path, old_text, new_text, own, others, task):
     owned_old = [s for spec in own for s in spans_for(spec, old_regs, old_regs) if parse_spec(spec)[0] != "new"]
     owned_new = [s for spec in own for s in spans_for(spec, new_regs, old_regs)]
     bad = []  # (side, first, last, hunk, region or None)
+    covered = {"base": set(), "branch": set()}  # the lines of every hunk refused here: said once, not again below
     for _, i1, i2, j1, j2 in opcodes(old_lines, new_lines):
+        before = len(bad)
         hunk = "@@ -%d,%d +%d,%d @@" % (i1 + (1 if i2 > i1 else 0), i2 - i1, j1 + (1 if j2 > j1 else 0), j2 - j1)
         # One sentence per stretch of refused lines, said on the branch side when both sides of the hunk are refused.
         for side, lines, regs, owned, lo, hi in (("branch", new_lines, new_regs, owned_new, j1, j2),
@@ -463,6 +848,9 @@ def check_file(path, old_text, new_text, own, others, task):
                 bad.append((side, a, b, hunk, inner[0] if inner else None))
             if out:
                 break
+        if len(bad) > before:
+            covered["base"].update(range(i1 + 1, i2 + 1))
+            covered["branch"].update(range(j1 + 1, j2 + 1))
     for side, a, b, hunk, region in bad[:6]:
         where = ("in region %s, not a region of %s" % (region, task)) if region else "outside every region"
         lines = "line %d" % a if a == b else "lines %d-%d" % (a, b)
@@ -476,6 +864,9 @@ def check_file(path, old_text, new_text, own, others, task):
         key = name if k == "fn" else "block:" + name
         if key in old_regs and key not in new_regs:
             errs.append("%s: the branch deletes or renames %s, which %s holds" % (path, show(path, spec), label))
+    # The line check above takes each region where the branch says it is, so a region of the task that grows over
+    # code it does not hold passes it; the invariant below is computed from both versions (UAK-204, review round 1).
+    errs += unowned_unchanged(path, (old_text, old_regs, old_lines), (new_text, new_regs, new_lines), own, others, task, covered)
     return errs
 
 

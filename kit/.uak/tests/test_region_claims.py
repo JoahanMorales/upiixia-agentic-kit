@@ -5,14 +5,17 @@
   regions_are_found_in_python_shell_and_js  functions, classes, methods, nested functions, decorators and comments
                                             above, two definitions of one name, CRLF, shell here-documents and one-liners,
                                             JS functions and arrows; a file that does not parse is a sentence, never a crash
-  a_marked_block_is_a_region                blocks in any text file; unbalanced, nested, duplicated markers are refused
+  a_marked_block_is_a_region                blocks in any text file; unbalanced, nested, duplicated markers are refused;
+                                            a marker moved over code, changed or added is refused (checker and gate)
   disjoint_regions_can_be_claimed_together  alpha, beta and Gamma.run held at once; `uak next` offers a free region of a
                                             held file; `uak status` and its data show the regions
   whole_file_overlaps_every_region          the overlap rules by name (file, directory, Class/Class.method, blocks, new)
   a_missing_region_is_refused_at_plan       a name the base lacks (listing the ones it has), no parser, new that exists,
                                             a file that does not parse, an unknown region kind (the version sentence)
   change_outside_the_region_is_refused      `uak done` and the gate refuse a hunk outside the task's regions, naming it;
-                                            straddling hunks, deleted held regions, mode changes, deleted files
+                                            straddling hunks, deleted held regions, mode changes, deleted files; a region
+                                            of the task that grows over code it does not hold (a string, a call, an
+                                            indentation, a moved brace) or changes how that code is read is refused
   new_code_needs_a_declared_new_region      new top-level code goes in PATH#new:NAME; two live claims cannot declare one
   refusal_names_the_holder_and_the_region   "HACK-004 overlaps HACK-003 (agent-3) on app/core.py#Gamma.run", and
                                             `uak wait --for free` returns on release; the holder gets one message
@@ -67,6 +70,18 @@ def epsilon():
     return "epsilon"
 '''
 NOTES = "# Notes\n\n<!-- uak-region:begin intro -->\nHello.\n<!-- uak-region:end intro -->\n\nThe end.\n"
+# Review round 1 (kit-r2): two false allows, reproduced; and the class around them.
+REVIEW_B0 = "# uak-region:begin A\nx = 1\n# uak-region:end A\ny = 2\ndef g():\n    return 1\n"
+REVIEW_B1 = "# uak-region:begin A\nx = 1\ny = 2\ndef g():\n    evil()\n    return 1\n# uak-region:end A\n"
+REVIEW_S0 = 'def f():\n    pass\ndef g():\n    """doc"""\n    return evil()\ndef h():\n    return 1\n'
+REVIEW_S1 = "def f():\n    s = '''\ndef g():\n    \"\"\"doc\"\"\"\n    return evil()\n'''\ndef h():\n    return 1\n"
+B_BASE = ("y = 0\n# uak-region:begin A\nx = 1\n# uak-region:end A\ndef g():\n    return 1\ndef f():\n    return 0\n"
+          "# uak-region:begin C\nc = 3\n# uak-region:end C\nw = 2\n# uak-region:begin D\nd = 4\n# uak-region:end D\n")
+B_MOVED_PURE = B_BASE.replace("# uak-region:end A\ndef g():\n    return 1\n", "def g():\n    return 1\n# uak-region:end A\n")
+B_MOVED = B_MOVED_PURE.replace("    return 1\n", "    evil()\n    return 1\n")
+SH_BASE = "f() {\n  a\n}\ng() {\n  b\n}\nh() {\n  c\n}\n"
+JS_BASE = "function f() {\n  a();\n}\nfunction g() {\n  b();\n}\nfunction h() {\n  c();\n}\n"
+PY_BASE = "def f():\n    return 1\ny = 2\ndef g():\n    return 2\nclass C:\n    x = 1\ndef k():\n    return 3\n"
 PROJECT = ("# Fixture\nMode: sprint\nAutonomy: yes\nAuto-Merge: yes\nBacklog-Approved: yes\nBacklog-Proposed-Epoch: 1000000\n"
            "Freeze-Epoch: 9999999\nReview-Mode: claims\nEvents-Per-Session: 100000\nCheckpoint-Percent: 60\n"
            "Merge-Lease-Seconds: 1800\nMerge-Wait-Seconds: 600\nPlan-Channel: claims\n")
@@ -567,7 +582,37 @@ def a_marked_block_is_a_region(r):
     expect(len(errs) == 1 and "outside every region" in errs[0], "an edit outside the block: %s" % errs)
     gate = gate_case(r, "block", "notes.md#block:intro", {"notes.md": new})
     expect(gate == "VERDICT OK", "the gate takes an edit inside the block: %s" % gate)
-    return "block found; unbalanced, nested, duplicated refused; checked"
+    # Review round 1: a block is where the base and its unchanged markers put it. Moving an end marker over code the
+    # task does not hold (no line of that code changes: a pure insertion of the marker) is refused, naming that code.
+    held = [("HACK-002 (agent-2)", "g")]
+    cases = [  # (name, own, new text, None = allowed or words of the refusal)
+        ("end-moved-over-g", ["block:A"], B_MOVED_PURE, "lines 5-6 of the base, in region g, not a region of HACK-001, left its place"),
+        ("end-moved-names-block", ["block:A"], B_MOVED_PURE, "app/b.py#block:A of HACK-001 now spans them"),
+        ("end-moved-held", ["block:A"], B_MOVED, "the branch changes app/b.py#g (lines 5-6 of the base, lines 4-6 of the branch), which HACK-002 (agent-2) holds"),
+        ("grows-between-markers", ["block:A"], B_BASE.replace("x = 1\n", "x = 1\nx2 = 2\n\n"), None),
+        ("outside-moved-in", ["block:A"], B_BASE.replace("y = 0\n# uak-region:begin A\n", "# uak-region:begin A\ny = 0\n"),
+         "line 1 of the base, outside every region, left its place outside the regions of HACK-001: app/b.py#block:A of HACK-001 now spans them"),
+        ("marker-renamed", ["block:A"], B_BASE.replace("begin A", "begin B").replace("end A", "end B"), "the branch adds, removes or changes the marker lines of a block"),
+        ("marker-added-in-own", ["f"], B_BASE.replace("    return 0\n", "    # uak-region:begin Z\n    return 0\n    # uak-region:end Z\n"),
+         "the branch adds, removes or changes the marker lines of a block (line 8 of the branch `# uak-region:begin Z`"),
+        ("new-block-wraps-code", ["new:N"], B_BASE.replace("y = 0\n", "# uak-region:begin N\ny = 0\n# uak-region:end N\n"),
+         "line 1 of the base, outside every region, left its place outside the regions of HACK-001: app/b.py#new:N of HACK-001 now spans them"),
+        ("paren-between-blocks", ["block:C", "block:D"], B_BASE.replace("c = 3\n", "c = dict(\n").replace("d = 4\n", ")\n"),
+         "the branch reads line 12 (line 12 of the base), outside every region, in another context than the base"),
+    ]
+    for name, own, new_b, words in cases:
+        errs = m.check_file("app/b.py", B_BASE, new_b, own, held, "HACK-001")
+        if words is None:
+            expect(errs == [], "%s must be allowed: %s" % (name, errs))
+        else:
+            expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
+    errs = m.check_file("app/b.py", REVIEW_B0, REVIEW_B1, ["block:A"], held, "HACK-001")
+    expect(errs and any("in region g, not a region of HACK-001, left its place" in e for e in errs), "the reviewer's reproduction: %s" % errs)
+    gate = gate_case(r, "block-end-moved", "app/b.py#block:A", {"app/b.py": REVIEW_B1}, others={"HACK-002": "app/b.py#g"},
+                     base_extra={"app/b.py": REVIEW_B0})
+    expect("Change outside the regions of HACK-001" in gate and "in region g, not a region of HACK-001" in gate,
+           "the gate refuses an end marker moved over g: %s" % gate)
+    return "block found; unbalanced, nested, duplicated refused; checked; %d moved-marker cases and the gate" % len(cases)
 
 
 def disjoint_regions_can_be_claimed_together(r):
@@ -654,6 +699,42 @@ def change_outside_the_region_is_refused(r):
             expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
     crlf_bad = m.check_file("app/core.py", CORE.replace("\n", "\r\n"), alpha.replace('return "beta"', 'return "B"').replace("\n", "\r\n"), ["alpha"], [], "HACK-001")
     expect(crlf_bad and "region beta" in crlf_bad[0], "CRLF, another region: %s" % crlf_bad)
+    # Review round 1: a region of the task whose extent grows over code it does not hold, or whose lines change how that
+    # code is read, with every changed line inside the task's regions as the branch draws them.
+    in_other = "in another context than the base"
+    grown = [  # (name, path, base, own, new text, None = allowed or words of the refusal)
+        ("string-swallows-g", "app/s.py", REVIEW_S0, ["f"], REVIEW_S1, "lines 3-5 of the base, in region g, not a region of HACK-001, left its place outside the regions of HACK-001: app/s.py#f of HACK-001 now spans them"),
+        ("string-deletes-g", "app/s.py", REVIEW_S0, ["f"], REVIEW_S1, "the branch deletes or renames app/s.py#g"),
+        ("call-swallows-top-level", "app/p.py", PY_BASE, ["f"], PY_BASE.replace("    return 1\ny = 2\n", "    foo(\ny = 2\n    )\n"),
+         "line 3 of the base, outside every region, left its place outside the regions of HACK-001: app/p.py#f of HACK-001 now spans them"),
+        ("indent-swallows-C", "app/p.py", PY_BASE, ["g"], PY_BASE.replace("class C:\n    x = 1\n", "    class C:\n        x = 1\n"), "in region C, not a region of HACK-001"),
+        ("class-swallows-k", "app/p.py", PY_BASE, ["C"], PY_BASE.replace("def k():\n    return 3\n", "    def k():\n        return 3\n"), "in region k, not a region of HACK-001"),
+        ("else-between-blocks", "app/p.py", "def f():\n    if c:\n        # uak-region:begin A\n        x = 1\n        # uak-region:end A\n        y = 2\n", ["block:A"],
+         "def f():\n    if c:\n        # uak-region:begin A\n        x = 1\n    else:\n        # uak-region:end A\n        y = 2\n", "the branch reads line 7 (line 6 of the base), in region f, not a region of HACK-001, " + in_other),
+        ("own-moved", "app/p.py", PY_BASE, ["f"], PY_BASE.replace("def f():\n    return 1\n", "") + "def f():\n    return 1\n", "app/p.py#f of HACK-001 stands at line 8 of the branch"),
+        ("new-inside-other", "app/core.py", CORE, ["new:extra"], CORE.replace('    return "beta"', '    # uak-region:begin extra\n    X = 1\n    # uak-region:end extra\n    return "beta"'),
+         "the new region at lines 9-11 of the branch lies in region beta, not a region of HACK-001"),
+        ("sh-brace-past-g", "app/x.sh", SH_BASE, ["f"], SH_BASE.replace("  a\n}\n", "  a\n", 1).replace("  b\n}\n", "  b\n}\n}\n"), "the branch adds or moves line 6, outside every region"),
+        ("sh-brace-into-h", "app/x.sh", SH_BASE, ["f", "h"], SH_BASE.replace("  a\n}\n", "  a\n", 1).replace("  c\n}\n", "  c\n  }\n}\n"),
+         "the branch reads lines 3-5 (lines 4-6 of the base), in region g, not a region of HACK-001, " + in_other),
+        ("sh-quote-between", "app/x.sh", SH_BASE, ["f", "h"], SH_BASE.replace("  a\n", '  x="\n').replace("  c\n", '  "\n  c\n'),
+         "the branch reads lines 4-6 (lines 4-6 of the base), in region g, not a region of HACK-001, " + in_other),
+        ("js-brace-into-h", "app/x.js", JS_BASE, ["f", "h"], JS_BASE.replace("  a();\n}\n", "  a();\n", 1).replace("  c();\n}\n", "  c();\n  }\n}\n"),
+         "the branch reads lines 3-5 (lines 4-6 of the base), in region g, not a region of HACK-001, " + in_other),
+        ("js-template-between", "app/x.js", JS_BASE, ["f", "h"], JS_BASE.replace("  a();\n", "  a(`\n").replace("  c();\n", "  `);\n  c();\n"),
+         "the branch reads lines 4-6 (lines 4-6 of the base), in region g, not a region of HACK-001, " + in_other),
+        ("py-pure-insertion", "app/p.py", PY_BASE, ["f"], PY_BASE.replace("    return 1\n", "    z = 0\n    return 1\n"), None),
+        ("py-own-deleted", "app/p.py", PY_BASE, ["f"], PY_BASE.replace("def f():\n    return 1\n", ""), None),
+        ("sh-quotes-and-blocks", "app/x.sh", SH_BASE, ["f"], SH_BASE.replace("  a\n", "  a \"}\" '{' $(echo \"x\") ${v} # }\n  case $x in a) b ;; esac\n"
+                                                                             "  if t; then u; else v; fi\n  cat <<'EOF'\n}\nEOF\n"), None),
+        ("js-strings-and-regex", "app/x.js", JS_BASE, ["f"], JS_BASE.replace("  a();\n", "  a(/[{]'/g, `x${y}`, '}', \"{\");\n  // }\n  /* { */\n"), None),
+    ]
+    for name, path, base, own, new, words in grown:
+        errs = m.check_file(path, base, new, own, [], "HACK-001")
+        if words is None:
+            expect(errs == [], "%s must be allowed: %s" % (name, errs))
+        else:
+            expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
     # The gate: the base tip vs the merge, whatever the branch declares.
     beta_moved = {"app/core.py": CORE.replace('return "beta"', 'return "moved-beta"')}
     gates = [
@@ -678,7 +759,7 @@ def change_outside_the_region_is_refused(r):
     o = both(res["outside"])
     expect(res["outside"].returncode == 3 and "falls outside every region" in o, "done refuses top-level code: %s" % o)
     expect(res["inside"].returncode == 0 and "REVIEW" in both(res["inside"]), "done takes its own region: %s" % both(res["inside"]))
-    return "%d checker cases, %d gate cases, 3 dones" % (len(cases), len(gates))
+    return "%d checker cases, %d grown-region cases, %d gate cases, 3 dones" % (len(cases), len(grown), len(gates))
 
 
 def new_code_needs_a_declared_new_region(r):
