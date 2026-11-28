@@ -23,7 +23,7 @@ unknown_hint() {
 unexpected_arg() { # a word where a flag or nothing goes: the base message, then the spelling that works
   local hint= v=
   case "$CMD:$opt" in
-    review:--approve|review:--reject) v=${opt#--}; hint=" The verdict is a flag value: bash .uak/bin/uak review ${ID:-ID} --sha SHA --verdict $v";;
+    review:--approve|review:--reject) v=${opt#--}; [ "$v" != reject ] || v="reject --cause CAUSE"; hint=" The verdict is a flag value: bash .uak/bin/uak review ${ID:-ID} --sha SHA --verdict $v";;
     review:*|status:*)
       case "$opt" in *[!0-9a-f]*|'') ;; *) if [ "${#opt}" -ge 7 ] && [ "${#opt}" -le 40 ]; then
         if [ "$CMD" = review ]; then hint=" A SHA needs its flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"
@@ -31,4 +31,15 @@ unexpected_arg() { # a word where a flag or nothing goes: the base message, then
     merge:*) hint=" merge takes only the task ID (bash .uak/bin/uak merge ${ID:-ID}); a reviewer name goes to done: --reviewer $opt";;
   esac
   die "Unexpected argument: $opt (quote multi-word values: --flag \"two words\").$hint"
+}
+# UAK-203: a generated file among the conflicts of a task the gate sent to the human anyway: the three commands that
+# resolve it on the branch (merge the base, run the base's COMMAND, commit). $1: lines "PATH<TAB>COMMAND".
+generated_conflict_hint() {
+  local line
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    say "HUMAN: ${line%%$'\t'*} is generated and conflicts with $BASE: git fetch origin && git merge --no-edit origin/$BASE; ${line#*$'\t'}; git add ${line%%$'\t'*} && git commit --no-edit"
+  done <<EOF2
+$1
+EOF2
 }
