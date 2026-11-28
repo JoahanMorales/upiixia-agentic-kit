@@ -637,11 +637,16 @@ def change_outside_the_region_is_refused(r):
          "the branch deletes or renames app/core.py#Gamma.stop, which HACK-002 (agent-2) holds"),
         ("unparseable", ["alpha"], [], CORE.replace('return "alpha"', 'return "alpha"(('), "in the branch does not parse as Python"),
         ("crlf", ["alpha"], [], None, None),
+        ("deletes-other", ["alpha"], [], CORE.replace('\n    def stop(self):\n        return "stop"\n', ""), "of the base (hunk @@ -16,3 +15,0 @@) falls in region Gamma.stop"),
+        ("block-crosses", ["block:mid"], [], None, "falls in region alpha"),
     ]
     for name, own, others, new, words in cases:
         old = CORE
         if name == "crlf":
             old, new = CORE.replace("\n", "\r\n"), alpha.replace("\n", "\r\n")
+        if name == "block-crosses":  # a block that starts in alpha and ends in beta: alpha's lines are not the block's alone
+            old = CORE.replace("def alpha():\n", "def alpha():\n    # uak-region:begin mid\n").replace("def beta():\n", "def beta():\n    # uak-region:end mid\n")
+            new = old.replace('return "alpha"', 'return "A"')
         errs = m.check_file("app/core.py", old, new, own, others, "HACK-001")
         if words is None:
             expect(errs == [], "%s must be allowed: %s" % (name, errs))

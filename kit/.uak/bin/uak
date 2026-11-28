@@ -262,9 +262,7 @@ while [ "$#" -gt 0 ]; do
     *) case "$CMD" in
          # `status --summary HACK-005`: the ID after the options, like `status HACK-005 --summary` (UAK-038).
          status) if [ -z "$ID" ] && valid_id "$(norm_id "$opt")"; then ID=$(norm_id "$opt"); else unexpected_arg; fi;;
-         # `wait ID --for free PATH#NAME` (UAK-204): the region or path to wait for.
-         wait) [ -z "$WAIT_REGION" ] || unexpected_arg; WAIT_REGION=$opt;;
-         log) LOG_TEXT="$LOG_TEXT${LOG_TEXT:+ }$opt";;
+         log) LOG_TEXT="$LOG_TEXT${LOG_TEXT:+ }$opt";; wait) [ -z "$WAIT_REGION" ] || unexpected_arg; WAIT_REGION=$opt;; # --for free PATH#NAME
          msg) MSG_TEXT="$MSG_TEXT${MSG_TEXT:+ }$opt";;
          learn) MEM_TEXT="$MEM_TEXT${MEM_TEXT:+ }$opt";;
          # One call registers the whole team (Reap: 25 register-reviewer calls, 5 refused as self-grants).
@@ -292,7 +290,6 @@ fi
 [ "$CMD" != done ] || [ -z "$PR_URL" ] || done_pr_shape_check
 [ "$CMD" != done ] || done_args_check
 [ "$CMD" != log ] || [ -n "$LOG_TEXT" ] || die "log needs an entry."
-[ "$CMD" != wait ] || [ -z "$WAIT_REGION" ] || [ "$WAIT_FOR" = free ] || { opt=$WAIT_REGION; unexpected_arg; }
 [ "$CMD" != handover ] || [ -n "$DONE_TO" ] || die "Usage: handover ID --to NAME (the claim, branch and worktree pass to NAME as they are)."
 [ "$CMD" != followup ] || [ -n "$FOLLOWUP_TITLE" ] || die "Usage: followup ID --title TEXT (a new task with ID's Paths, after ID)."
 [ "$CMD" != msg ] || [ -n "$MSG_TEXT" ] || die "msg needs a text."

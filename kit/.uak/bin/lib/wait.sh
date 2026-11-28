@@ -33,6 +33,8 @@ wait_free_holders() {
 wait_run() {
   local deadline last= tip n=0 rv st c left
   deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
+  # A word after the ID is what --for free waits for (the parser keeps it); with any other --for it is the old error.
+  [ -z "$WAIT_REGION" ] || [ "$WAIT_FOR" = free ] || { opt=$WAIT_REGION; unexpected_arg; }
   if [ "$WAIT_FOR" = approve ] && [ -z "$ID" ]; then
     ATTEMPT=wait-0; fresh_state
     for c in "$TX"/claims/*.md; do
