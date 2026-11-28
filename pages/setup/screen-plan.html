@@ -6,25 +6,51 @@
 <ul class="found list" id="idea-recap" hidden></ul><p class="hint" id="idea-edit-line" hidden><button type="button" class="link-button" id="idea-edit">Edit the idea</button></p>
 <div id="planning">
 
+<section class="intake" id="intake" aria-labelledby="in-h">
+<h3 id="in-h">Start from a document</h3>
+<div id="in-open">
+<p class="hint">Drop a file or paste text that describes what you already have. A coding tool on this computer reads it and proposes the fields below. Nothing is saved until you confirm.</p>
+<input type="file" id="in-file" accept=".md,.txt,text/plain,text/markdown" hidden tabindex="-1" />
+<button type="button" class="drop" id="in-drop"><strong>Drop a file here, or choose one</strong><small>A .md or .txt file of up to 20000 characters. An existing IDEA.md works. For any other kind of file, paste its text.</small></button>
+<p class="hint" id="in-picked" role="status"></p>
+<div><label class="field-label" for="in-paste">Or paste text</label><textarea id="in-paste" rows="4" maxlength="20000"></textarea></div>
+<p class="tool" id="in-tool" data-no-i18n></p>
+<div class="actions in-actions"><button type="button" class="primary" id="in-read" disabled>Read it and propose fields</button></div>
+</div>
+<div id="in-reading" role="group" aria-label="Reading" data-i18n-aria="Reading" hidden>
+<div class="reading-line"><strong id="in-reading-what" data-no-i18n></strong><span class="mono" id="in-elapsed" data-no-i18n>0:00</span></div>
+<div class="bar" id="in-barbox" role="progressbar" aria-label="Time used of the 60 s limit" data-i18n-aria="Time used of the 60 s limit" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0"><i id="in-bar"></i></div>
+<p class="hint">Nothing is saved while it reads. It stops by itself at 60 s.</p>
+<button type="button" class="secondary-button" id="in-cancel">Cancel reading</button>
+</div>
+<div id="in-done" hidden><p class="in-done-line"><span id="in-done-what" data-no-i18n></span> <button type="button" class="link-button" id="in-another">Read another</button></p></div>
+<div id="in-fallback" hidden>
+<div class="notice warn" role="status"><strong>No coding tool that can run headless was found.</strong>
+<p>Setup looked for Claude Code and Codex in this project and on this computer. Fill the form by hand: it works the same.</p></div>
+</div>
+<p class="notice error" id="in-error" role="alert" data-no-i18n hidden></p>
+</section>
+<p class="sr-only" id="in-live" role="status" aria-live="polite" data-no-i18n></p>
 <form id="idea-form" novalidate>
-<label class="field-label" for="idea-text"
->What are you building? One line.</label
-><input type="text" id="idea-text" maxlength="300" autocomplete="off" required />
-<label class="field-label" for="idea-audience">Who is it for?</label
-><input type="text" id="idea-audience" maxlength="300" autocomplete="off" required />
-<label class="field-label" for="idea-goal" id="idea-goal-label"
->Judging rubric</label
-><textarea id="idea-goal" maxlength="1000" rows="3" required></textarea>
+<div class="fld" data-f="idea"><div class="fld-h"><label class="field-label" for="idea-text">What are you building? One line.</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="text" id="idea-text" maxlength="300" autocomplete="off" required /><div data-note></div></div>
+<div class="fld" data-f="audience"><div class="fld-h"><label class="field-label" for="idea-audience">Who is it for?</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="text" id="idea-audience" maxlength="300" autocomplete="off" required /><div data-note></div></div>
+<div class="fld" data-f="rubric"><div class="fld-h"><label class="field-label" for="idea-goal" id="idea-goal-label"
+>Judging rubric</label><span class="ftag" data-tag data-no-i18n></span></div
+><textarea id="idea-goal" maxlength="1000" rows="3" required></textarea><div data-note></div></div>
 <div class="field-row">
-<div>
-<label class="field-label" for="idea-length">Event length</label
-><input type="text" id="idea-length" maxlength="60" placeholder="24 h" required />
+<div class="fld" data-f="event_length"><div class="fld-h"><label class="field-label" for="idea-length">Event length</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="text" id="idea-length" maxlength="60" placeholder="24 h" required /><div data-note></div></div>
+<div class="fld" data-f="team_size"><div class="fld-h"><label class="field-label" for="idea-team">Team size</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="number" id="idea-team" min="1" max="50" value="3" required /><div data-note></div></div>
 </div>
-<div>
-<label class="field-label" for="idea-team">Team size</label
-><input type="number" id="idea-team" min="1" max="50" value="3" required />
+<div class="confirm" id="in-confirm" role="group" aria-label="Confirm the proposed values" data-i18n-aria="Confirm the proposed values" hidden>
+<span class="msg"><b id="in-count" data-no-i18n></b><small id="in-cost" data-no-i18n></small><small>Nothing is saved until you confirm. Anything the document tells the reader to do is ignored.</small></span>
+<button type="button" class="primary" id="in-use">Use these values</button>
+<button type="button" class="secondary-button" id="in-discard">Discard</button>
 </div>
-</div>
+<p class="notice" id="in-applied" role="status" hidden>The values are in the form. They are not saved yet: edit what you want, then press Save the idea.</p>
 <label class="choice" id="idea-overwrite-row" hidden
 ><input type="checkbox" id="idea-overwrite" /><span
 ><strong>Replace the existing IDEA.md</strong

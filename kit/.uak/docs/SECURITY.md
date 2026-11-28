@@ -79,6 +79,16 @@ Load this file when adding assets or dependencies, running commands from externa
 - Nothing that looks like a key (API keys, GitHub/AWS/Google/Slack/npm/HF tokens, JWTs, private keys, database URLs with a password) is written to the claims branch: `msg`, `checkpoint`, `log`, review notes and decisions are refused with the reason.
 - These guards are defense in depth, not a sandbox. If you do not trust an agent, use your tool's sandbox and `ask` permissions too.
 
+## Start from a document (setup, UAK-164)
+On the Plan screen a person can drop a `.md` or `.txt` file or paste text; `uak start --from FILE` does the same in a terminal. The coding tool the person already uses (Claude Code or Codex, the first one setup can run headless) reads it and PROPOSES values for the idea form. What it can and cannot do:
+- The text is data. It travels on the tool's standard input, never on a command line and never through a shell. The page says which tool receives it before reading, and the kit uploads nothing itself: a file is read in the browser on this machine and sent only to this local server.
+- Claude Code runs with `--tools ""` (no tools at all), no MCP servers, no slash commands and no saved session, in an empty temporary folder, not in the project. Codex has no way to run without file reads: it runs in the project with `--sandbox read-only`, so it can read files there but cannot write.
+- The answer is parsed as one small schema: the form's own field names only, each a value and one sentence copied from the document. Wrong type, out of range, over its length (300, 300, 1000, 60 characters, a team of 1 to 50) or a sentence that is not in the document: that field is dropped, never cut or corrected. Any other key is ignored. A document that tells the reader to publish, approve, write a file or change a setting changes nothing, because the answer has nowhere to carry an action.
+- Nothing is written before the person confirms. A proposal lives in the wizard's memory and in the form's fields; it becomes a file only through the ordinary Save the idea, as before. Discard leaves nothing in the project. The only record of a reading is one line (time, form, tool, tokens) in the project's git directory, `uak-wizard.intake`, never a tracked file.
+- Limits: 20000 characters, 60 seconds. Cancel, the time limit and the end of the wizard stop the tool's whole process group through the wizard's child record, which compares each process's start time before any signal, so a process the wizard did not start is never signalled.
+- The route follows the other acting routes of the wizard: loopback Host, Origin, the session token, one JSON body. An agent identity does not start the wizard, and `uak start --from` refuses an agent identity too. The terminal asks a yes only at a terminal and only when every field was proposed; otherwise it saves nothing.
+- Not covered: PDFs and images are refused (paste the text); the schedule form is read by the server but has no page of its own yet.
+
 ## Portability trap
 Never use regex intervals `{n}` inside `awk`. mawk (the Debian/Ubuntu default) ignores them, and our scanner detected nothing for a whole hackathon. Use `grep -E`. `uak doctor` checks this.
 

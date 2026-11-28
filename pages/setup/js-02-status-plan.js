@@ -221,6 +221,7 @@
           setPlanBusy(operationBusy());
           drawDone(state);
           drawPlanWin(state);
+          intakeSync();
         }
         // While the coding tool plans (4 to 8 minutes in the test rounds) the page shows how long and its last output line.
         var planClock = null;
@@ -234,3 +235,281 @@
           planClock = { at: Date.now() - progress.elapsed * 1000, last: progress.last || "" };
           tickPlanProgress();
         }
+        // UAK-164: start from a document. The coding tool's values go into the real fields, marked as proposed, and wait
+        // there: the server holds nothing but the proposal, and nothing is written until the person presses Save the idea.
+        var INTAKE_MAX = 20000,
+          INTAKE_FIELDS = [
+            { key: "idea", input: "idea-text" },
+            { key: "audience", input: "idea-audience" },
+            { key: "rubric", input: "idea-goal" },
+            { key: "event_length", input: "idea-length" },
+            { key: "team_size", input: "idea-team" },
+          ],
+          intake = { phase: "open", poll: null, props: {}, before: {}, tool: "", name: "", started: 0, wait: false };
+        function intakeNode(key) {
+          return document.querySelector('#idea-form [data-f="' + key + '"]');
+        }
+        function intakeSay(text) {
+          el("in-live").textContent = "";
+          setTimeout(function () { el("in-live").textContent = text; }, 30);
+        }
+        function intakeToolName() {
+          var chosen = selectedPlanner();
+          if (!chosen && planView) {
+            var first = planView.planners.filter(function (o) { return o.available; })[0];
+            chosen = first ? first.harness : "";
+          }
+          return chosen;
+        }
+        function intakeShow(phase) {
+          intake.phase = phase;
+          el("in-open").hidden = phase !== "open";
+          el("in-reading").hidden = phase !== "reading";
+          el("in-done").hidden = phase !== "proposed" && phase !== "applied";
+          el("in-fallback").hidden = phase !== "fallback";
+          el("in-confirm").hidden = phase !== "proposed";
+          el("in-applied").hidden = phase !== "applied";
+          var inert = phase === "reading";
+          el("idea-form").classList.toggle("inert", inert);
+          if ("inert" in el("idea-form")) el("idea-form").inert = inert;
+          if (phase !== "reading" && intake.poll) { clearInterval(intake.poll); intake.poll = null; }
+        }
+        function intakeSync() {
+          if (!planView || intake.phase === "reading" || intake.phase === "proposed" || intake.phase === "applied") return;
+          var chosen = intakeToolName();
+          intake.tool = chosen;
+          if (!chosen) {
+            intakeShow("fallback");
+            return;
+          }
+          if (intake.phase === "fallback") intakeShow("open");
+          el("in-tool").textContent = UAKWorkspace.format(
+            "The text goes to {tool}, run with no tools, no file access and no write permission. The kit does not upload the file: it is read on this machine.",
+            { tool: plannerNames[chosen] || chosen },
+          );
+          el("in-read").disabled = !intakeText();
+          if (!intake.checked) {
+            intake.checked = true;
+            api("intake").then(intakeApply, function () {});
+          }
+        }
+        function intakeText() {
+          return el("in-paste").value.trim() || intake.fileText || "";
+        }
+        function intakeMark(key, kind, item) {
+          var w = intakeNode(key), tag = w.querySelector("[data-tag]"), note = w.querySelector("[data-note]");
+          w.classList.remove("is-prop", "is-edit", "is-none");
+          tag.replaceChildren();
+          note.replaceChildren();
+          var labels = { prop: ["p-rev", "Proposed"], none: ["", "Not in the document"], clear: ["", "Cleared by you"], edit: ["p-int", "Edited by you"] };
+          if (!kind) return;
+          var span = document.createElement("span");
+          span.className = "pill " + labels[kind][0];
+          span.textContent = UAKWorkspace.t(labels[kind][1]);
+          tag.append(span);
+          if (kind === "none") {
+            w.classList.add("is-none");
+            var none = document.createElement("p");
+            none.className = "none-line";
+            none.textContent = UAKWorkspace.t("The document does not say. Left empty, not guessed.");
+            note.append(none);
+            return;
+          }
+          w.classList.add(kind === "prop" ? "is-prop" : "is-edit");
+          var line = document.createElement("p"), k = document.createElement("span"), q = document.createElement("q");
+          line.className = "src";
+          k.className = "src-k";
+          k.textContent = UAKWorkspace.t("From the document");
+          q.textContent = item.source;
+          q.dataset.noI18n = "";
+          line.append(k, q);
+          note.append(line);
+          if (kind === "prop") {
+            var row = document.createElement("p"), clear = document.createElement("button");
+            row.className = "src";
+            clear.type = "button";
+            clear.className = "link-button";
+            clear.textContent = UAKWorkspace.t("Clear this field");
+            clear.onclick = function () {
+              var input = el(INTAKE_FIELDS.filter(function (f) { return f.key === key; })[0].input);
+              input.value = "";
+              intakeMark(key, "clear", item);
+              input.focus();
+            };
+            row.append(clear);
+            note.append(row);
+          }
+        }
+        function intakeApply(view) {
+          if (!view || view.phase === "idle") return;
+          if (view.phase === "reading") {
+            intake.started = Date.now() - view.elapsed * 1000;
+            intakeBegin(view.tool);
+            return;
+          }
+          if (view.phase === "failed") {
+            el("in-error").textContent = UAKWorkspace.t(view.error);
+            el("in-error").hidden = false;
+            intakeShow("open");
+            intakeSay(view.error);
+            return;
+          }
+          if (view.phase === "cancelled") {
+            el("in-error").hidden = true;
+            intakeShow("open");
+            return;
+          }
+          if (view.phase !== "proposed" || intake.phase === "proposed") return;
+          el("in-error").hidden = true;
+          var count = 0;
+          intake.props = {};
+          intake.before = {};
+          INTAKE_FIELDS.forEach(function (f) {
+            var item = view.fields[f.key], input = el(f.input);
+            intake.before[f.input] = input.value;
+            if (item) {
+              count++;
+              input.value = String(item.value);
+              intake.props[f.key] = { item: item, value: String(item.value) };
+              intakeMark(f.key, "prop", item);
+            } else {
+              intakeMark(f.key, "none");
+            }
+          });
+          var total = INTAKE_FIELDS.length;
+          el("in-count").textContent = UAKWorkspace.format("{n} of {total} fields proposed, {m} not in the document", { n: count, total: total, m: total - count });
+          el("in-cost").textContent = view.tokens ? UAKWorkspace.format("Reading used {n} tokens.", { n: view.tokens }) : "";
+          el("in-done-what").textContent = UAKWorkspace.format("{name} read with {tool}.", { name: intake.name || UAKWorkspace.t("The pasted text"), tool: plannerNames[view.tool] || view.tool });
+          intakeShow("proposed");
+          intakeSay(UAKWorkspace.format("{n} of {total} fields proposed, {m} not in the document", { n: count, total: total, m: total - count }) + ". " + UAKWorkspace.t("Nothing is saved yet."));
+        }
+        function intakeBegin(tool) {
+          el("in-reading-what").textContent = UAKWorkspace.format("Reading with {tool}", { tool: plannerNames[tool] || tool });
+          intakeShow("reading");
+          intakeTick();
+          intake.poll = setInterval(async function () {
+            intakeTick();
+            try {
+              var view = await api("intake");
+              if (view.phase !== "reading") intakeApply(view);
+            } catch (e) {
+              if (e.gone) { clearInterval(intake.poll); intake.poll = null; }
+            }
+          }, 1000);
+        }
+        function intakeTick() {
+          var secs = Math.max(0, Math.floor((Date.now() - intake.started) / 1000)),
+            fmt = function (n) { return Math.floor(n / 60) + ":" + (n % 60 < 10 ? "0" : "") + (n % 60); };
+          el("in-elapsed").textContent = UAKWorkspace.format("{used} of {limit}", { used: fmt(secs), limit: "1:00" });
+          el("in-bar").style.width = Math.min(100, (secs / 60) * 100 + 3) + "%";
+          el("in-barbox").setAttribute("aria-valuenow", String(Math.min(60, secs)));
+        }
+        function intakeFile(file) {
+          var note = el("in-picked");
+          intake.fileText = "";
+          intake.name = "";
+          if (!file) { note.textContent = ""; el("in-read").disabled = !intakeText(); return; }
+          if (!/\.(md|txt)$/i.test(file.name)) {
+            note.textContent = UAKWorkspace.format("{name} is not a .md or .txt file, so it is refused. For any other kind of file, paste its text.", { name: file.name });
+            el("in-file").value = "";
+            return;
+          }
+          if (file.size > INTAKE_MAX * 4) {
+            note.textContent = UAKWorkspace.format("{name} is over 20000 characters, so it is refused.", { name: file.name });
+            el("in-file").value = "";
+            return;
+          }
+          file.text().then(function (text) {
+            if (text.length > INTAKE_MAX) {
+              note.textContent = UAKWorkspace.format("{name} is over 20000 characters, so it is refused.", { name: file.name });
+              return;
+            }
+            intake.fileText = text;
+            intake.name = file.name;
+            note.textContent = UAKWorkspace.format("Chosen: {name}", { name: file.name });
+            note.dataset.noI18n = "";
+            el("in-read").disabled = false;
+          });
+        }
+        el("in-drop").onclick = function () { el("in-file").click(); };
+        ["dragenter", "dragover"].forEach(function (name) {
+          el("in-drop").addEventListener(name, function (ev) { ev.preventDefault(); el("in-drop").classList.add("over"); });
+        });
+        ["dragleave", "drop"].forEach(function (name) {
+          el("in-drop").addEventListener(name, function (ev) {
+            ev.preventDefault();
+            el("in-drop").classList.remove("over");
+            if (name === "drop" && ev.dataTransfer.files.length) intakeFile(ev.dataTransfer.files[0]);
+          });
+        });
+        el("in-file").onchange = function () { intakeFile(el("in-file").files[0]); };
+        el("in-paste").addEventListener("input", function () {
+          if (el("in-paste").value) { intake.fileText = ""; intake.name = ""; el("in-picked").textContent = ""; }
+          el("in-read").disabled = !intakeText();
+        });
+        el("in-read").onclick = async function () {
+          var text = el("in-paste").value.trim() ? el("in-paste").value : intake.fileText,
+            name = el("in-paste").value.trim() ? "" : intake.name;
+          el("in-error").hidden = true;
+          try {
+            await api("intake", { kind: "idea", text: text, name: name, harness: intake.tool });
+          } catch (e) {
+            if (!e.gone) {
+              el("in-error").textContent = UAKWorkspace.t(e.message);
+              el("in-error").hidden = false;
+            }
+            return;
+          }
+          intake.started = Date.now();
+          intakeBegin(intake.tool);
+          el("in-cancel").focus();
+          intakeSay(UAKWorkspace.t("Reading started. It can be cancelled."));
+        };
+        el("in-cancel").onclick = async function () {
+          try { await api("intake/cancel", {}); } catch (e) {}
+          intakeShow("open");
+          intakeSay(UAKWorkspace.t("Reading cancelled. Nothing was changed."));
+          el("in-paste").focus();
+        };
+        function intakeRestore() {
+          INTAKE_FIELDS.forEach(function (f) {
+            if (f.input in intake.before) el(f.input).value = intake.before[f.input];
+            intakeMark(f.key, "");
+          });
+          intake.props = {};
+          intake.before = {};
+        }
+        el("in-discard").onclick = async function () {
+          try { await api("intake/discard", {}); } catch (e) {}
+          intakeRestore();
+          intakeShow("open");
+          intakeSync();
+          el("in-paste").focus();
+        };
+        el("in-another").onclick = async function () {
+          if (intake.phase === "proposed") {
+            try { await api("intake/discard", {}); } catch (e) {}
+            intakeRestore();
+          } else {
+            try { await api("intake/discard", {}); } catch (e) {}
+          }
+          intakeShow("open");
+          el("in-paste").focus();
+        };
+        el("in-use").onclick = function () {
+          INTAKE_FIELDS.forEach(function (f) {
+            var w = intakeNode(f.key);
+            if (w.classList.contains("is-prop")) intakeMark(f.key, "");
+          });
+          intake.props = {};
+          api("intake/discard", {}).catch(function () {});
+          intakeShow("applied");
+          el("idea-text").focus();
+        };
+        el("idea-form").addEventListener("input", function (e) {
+          var w = e.target.closest ? e.target.closest("[data-f]") : null;
+          if (!w || intake.phase !== "proposed") return;
+          var key = w.getAttribute("data-f"), p = intake.props[key];
+          if (!p) return;
+          intakeMark(key, e.target.value === "" ? "clear" : e.target.value === p.value ? "prop" : "edit", p.item);
+        });

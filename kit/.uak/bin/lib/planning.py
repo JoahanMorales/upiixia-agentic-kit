@@ -538,7 +538,7 @@ def intake_document(name, text):
         raise ValueError("Give a file or paste some text first.")
     if name:
         if not isinstance(name, str) or len(name) > 255 or not name.lower().endswith(INTAKE_EXTENSIONS):
-            raise ValueError("Only .md and .txt files are read. For a PDF or an image, paste its text instead.")
+            raise ValueError("Only .md and .txt files are read. For any other kind of file, paste its text instead.")
     if len(text) > INTAKE_MAX_CHARS:
         raise ValueError("The document is over %d characters, so it is refused. Paste the part that matters." % INTAKE_MAX_CHARS)
     return text

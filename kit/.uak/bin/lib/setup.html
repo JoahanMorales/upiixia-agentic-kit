@@ -350,6 +350,40 @@ details.technical pre { max-height: 200px; overflow-wrap: anywhere; }
 #glossary dt { margin-top: 8px; font-weight: 600; color: var(--ink); }
 #glossary dd { margin-top: 4px; color: var(--ink-2); }
 
+/* UAK-164: start from a document; the proposed values stand in the form's own fields */
+.intake { border: 1px solid var(--line-2); border-radius: var(--r); background: var(--surface); padding: 16px; margin-bottom: 16px; }
+.intake > * + *, .intake > div > * + * { margin-top: 12px; }
+.intake .hint { margin-top: 0; }
+.drop { display: grid; gap: 4px; justify-items: start; width: 100%; padding: 16px; text-align: left; border: 1px dashed var(--line-2); border-radius: var(--r); background: var(--raised); color: var(--ink); }
+.drop:hover, .drop.over { border-color: var(--accent-line); background: var(--accent-wash); }
+.drop small { color: var(--ink-2); font-size: 12px; }
+.tool { font-size: 12px; color: var(--ink-2); }
+.in-actions { margin-top: 12px; padding-top: 0; border-top: 0; }
+.bar { height: 6px; border-radius: 3px; background: var(--hover); overflow: hidden; border: 1px solid var(--line); }
+.bar > i { display: block; height: 100%; width: 0; background: var(--accent-line); transition: width .9s linear; }
+.reading-line { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: baseline; }
+.reading-line .mono { font: 600 12px var(--mono); }
+.in-done-line { margin: 0; }
+.notice.warn { border-color: var(--review-ink); background: var(--review-wash); color: var(--review-ink); }
+.fld { margin-top: 16px; }
+.fld-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 22px; margin-bottom: 8px; }
+.fld-h .field-label { margin: 0; }
+.fld-h .ftag:empty { display: none; }
+.fld.is-prop input, .fld.is-prop textarea { border: 1px dashed var(--accent-line); background: var(--accent-wash); }
+.fld.is-edit input, .fld.is-edit textarea { border-color: var(--accent-line); }
+.fld.is-none input, .fld.is-none textarea { border-style: dotted; }
+.src { margin-top: 6px; font-size: 12px; color: var(--ink-2); display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.src q { color: var(--ink); quotes: "\201C" "\201D"; overflow-wrap: anywhere; }
+.src .src-k { font: 600 11px var(--mono); color: var(--muted); text-transform: uppercase; }
+.none-line { margin-top: 6px; font-size: 12px; color: var(--muted); }
+.confirm { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 16px; padding: 12px 16px; border: 1px solid var(--accent-line); border-radius: var(--r); background: var(--surface); position: sticky; bottom: 76px; z-index: 2; }
+.confirm .msg { flex: 1 1 240px; }
+.confirm .msg b { font-weight: 600; }
+.confirm .msg small { display: block; color: var(--ink-2); font-size: 12px; }
+#in-applied { margin-top: 16px; }
+.inert { opacity: .55; pointer-events: none; }
+@media (max-width: 640px) { .confirm .primary, .confirm .secondary-button { flex: 1 1 100%; } }
+@media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
 /* dashboard */
 #dashboard-frame { width: 100%; min-height: 560px; border: 1px solid var(--line); border-radius: var(--r); background: var(--page); }
 #beginner-dashboard { padding: 24px; border: 1px solid var(--line); border-radius: var(--r); background: var(--surface); }
@@ -954,25 +988,51 @@ last minutes go to the demo.
 <ul class="found list" id="idea-recap" hidden></ul><p class="hint" id="idea-edit-line" hidden><button type="button" class="link-button" id="idea-edit">Edit the idea</button></p>
 <div id="planning">
 
+<section class="intake" id="intake" aria-labelledby="in-h">
+<h3 id="in-h">Start from a document</h3>
+<div id="in-open">
+<p class="hint">Drop a file or paste text that describes what you already have. A coding tool on this computer reads it and proposes the fields below. Nothing is saved until you confirm.</p>
+<input type="file" id="in-file" accept=".md,.txt,text/plain,text/markdown" hidden tabindex="-1" />
+<button type="button" class="drop" id="in-drop"><strong>Drop a file here, or choose one</strong><small>A .md or .txt file of up to 20000 characters. An existing IDEA.md works. For any other kind of file, paste its text.</small></button>
+<p class="hint" id="in-picked" role="status"></p>
+<div><label class="field-label" for="in-paste">Or paste text</label><textarea id="in-paste" rows="4" maxlength="20000"></textarea></div>
+<p class="tool" id="in-tool" data-no-i18n></p>
+<div class="actions in-actions"><button type="button" class="primary" id="in-read" disabled>Read it and propose fields</button></div>
+</div>
+<div id="in-reading" role="group" aria-label="Reading" data-i18n-aria="Reading" hidden>
+<div class="reading-line"><strong id="in-reading-what" data-no-i18n></strong><span class="mono" id="in-elapsed" data-no-i18n>0:00</span></div>
+<div class="bar" id="in-barbox" role="progressbar" aria-label="Time used of the 60 s limit" data-i18n-aria="Time used of the 60 s limit" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0"><i id="in-bar"></i></div>
+<p class="hint">Nothing is saved while it reads. It stops by itself at 60 s.</p>
+<button type="button" class="secondary-button" id="in-cancel">Cancel reading</button>
+</div>
+<div id="in-done" hidden><p class="in-done-line"><span id="in-done-what" data-no-i18n></span> <button type="button" class="link-button" id="in-another">Read another</button></p></div>
+<div id="in-fallback" hidden>
+<div class="notice warn" role="status"><strong>No coding tool that can run headless was found.</strong>
+<p>Setup looked for Claude Code and Codex in this project and on this computer. Fill the form by hand: it works the same.</p></div>
+</div>
+<p class="notice error" id="in-error" role="alert" data-no-i18n hidden></p>
+</section>
+<p class="sr-only" id="in-live" role="status" aria-live="polite" data-no-i18n></p>
 <form id="idea-form" novalidate>
-<label class="field-label" for="idea-text"
->What are you building? One line.</label
-><input type="text" id="idea-text" maxlength="300" autocomplete="off" required />
-<label class="field-label" for="idea-audience">Who is it for?</label
-><input type="text" id="idea-audience" maxlength="300" autocomplete="off" required />
-<label class="field-label" for="idea-goal" id="idea-goal-label"
->Judging rubric</label
-><textarea id="idea-goal" maxlength="1000" rows="3" required></textarea>
+<div class="fld" data-f="idea"><div class="fld-h"><label class="field-label" for="idea-text">What are you building? One line.</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="text" id="idea-text" maxlength="300" autocomplete="off" required /><div data-note></div></div>
+<div class="fld" data-f="audience"><div class="fld-h"><label class="field-label" for="idea-audience">Who is it for?</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="text" id="idea-audience" maxlength="300" autocomplete="off" required /><div data-note></div></div>
+<div class="fld" data-f="rubric"><div class="fld-h"><label class="field-label" for="idea-goal" id="idea-goal-label"
+>Judging rubric</label><span class="ftag" data-tag data-no-i18n></span></div
+><textarea id="idea-goal" maxlength="1000" rows="3" required></textarea><div data-note></div></div>
 <div class="field-row">
-<div>
-<label class="field-label" for="idea-length">Event length</label
-><input type="text" id="idea-length" maxlength="60" placeholder="24 h" required />
+<div class="fld" data-f="event_length"><div class="fld-h"><label class="field-label" for="idea-length">Event length</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="text" id="idea-length" maxlength="60" placeholder="24 h" required /><div data-note></div></div>
+<div class="fld" data-f="team_size"><div class="fld-h"><label class="field-label" for="idea-team">Team size</label><span class="ftag" data-tag data-no-i18n></span></div
+><input type="number" id="idea-team" min="1" max="50" value="3" required /><div data-note></div></div>
 </div>
-<div>
-<label class="field-label" for="idea-team">Team size</label
-><input type="number" id="idea-team" min="1" max="50" value="3" required />
+<div class="confirm" id="in-confirm" role="group" aria-label="Confirm the proposed values" data-i18n-aria="Confirm the proposed values" hidden>
+<span class="msg"><b id="in-count" data-no-i18n></b><small id="in-cost" data-no-i18n></small><small>Nothing is saved until you confirm. Anything the document tells the reader to do is ignored.</small></span>
+<button type="button" class="primary" id="in-use">Use these values</button>
+<button type="button" class="secondary-button" id="in-discard">Discard</button>
 </div>
-</div>
+<p class="notice" id="in-applied" role="status" hidden>The values are in the form. They are not saved yet: edit what you want, then press Save the idea.</p>
 <label class="choice" id="idea-overwrite-row" hidden
 ><input type="checkbox" id="idea-overwrite" /><span
 ><strong>Replace the existing IDEA.md</strong
@@ -1661,6 +1721,7 @@ Not deployed yet. When your app is online, add its link under More.
           setPlanBusy(operationBusy());
           drawDone(state);
           drawPlanWin(state);
+          intakeSync();
         }
         // While the coding tool plans (4 to 8 minutes in the test rounds) the page shows how long and its last output line.
         var planClock = null;
@@ -1674,6 +1735,284 @@ Not deployed yet. When your app is online, add its link under More.
           planClock = { at: Date.now() - progress.elapsed * 1000, last: progress.last || "" };
           tickPlanProgress();
         }
+        // UAK-164: start from a document. The coding tool's values go into the real fields, marked as proposed, and wait
+        // there: the server holds nothing but the proposal, and nothing is written until the person presses Save the idea.
+        var INTAKE_MAX = 20000,
+          INTAKE_FIELDS = [
+            { key: "idea", input: "idea-text" },
+            { key: "audience", input: "idea-audience" },
+            { key: "rubric", input: "idea-goal" },
+            { key: "event_length", input: "idea-length" },
+            { key: "team_size", input: "idea-team" },
+          ],
+          intake = { phase: "open", poll: null, props: {}, before: {}, tool: "", name: "", started: 0, wait: false };
+        function intakeNode(key) {
+          return document.querySelector('#idea-form [data-f="' + key + '"]');
+        }
+        function intakeSay(text) {
+          el("in-live").textContent = "";
+          setTimeout(function () { el("in-live").textContent = text; }, 30);
+        }
+        function intakeToolName() {
+          var chosen = selectedPlanner();
+          if (!chosen && planView) {
+            var first = planView.planners.filter(function (o) { return o.available; })[0];
+            chosen = first ? first.harness : "";
+          }
+          return chosen;
+        }
+        function intakeShow(phase) {
+          intake.phase = phase;
+          el("in-open").hidden = phase !== "open";
+          el("in-reading").hidden = phase !== "reading";
+          el("in-done").hidden = phase !== "proposed" && phase !== "applied";
+          el("in-fallback").hidden = phase !== "fallback";
+          el("in-confirm").hidden = phase !== "proposed";
+          el("in-applied").hidden = phase !== "applied";
+          var inert = phase === "reading";
+          el("idea-form").classList.toggle("inert", inert);
+          if ("inert" in el("idea-form")) el("idea-form").inert = inert;
+          if (phase !== "reading" && intake.poll) { clearInterval(intake.poll); intake.poll = null; }
+        }
+        function intakeSync() {
+          if (!planView || intake.phase === "reading" || intake.phase === "proposed" || intake.phase === "applied") return;
+          var chosen = intakeToolName();
+          intake.tool = chosen;
+          if (!chosen) {
+            intakeShow("fallback");
+            return;
+          }
+          if (intake.phase === "fallback") intakeShow("open");
+          el("in-tool").textContent = UAKWorkspace.format(
+            "The text goes to {tool}, run with no tools, no file access and no write permission. The kit does not upload the file: it is read on this machine.",
+            { tool: plannerNames[chosen] || chosen },
+          );
+          el("in-read").disabled = !intakeText();
+          if (!intake.checked) {
+            intake.checked = true;
+            api("intake").then(intakeApply, function () {});
+          }
+        }
+        function intakeText() {
+          return el("in-paste").value.trim() || intake.fileText || "";
+        }
+        function intakeMark(key, kind, item) {
+          var w = intakeNode(key), tag = w.querySelector("[data-tag]"), note = w.querySelector("[data-note]");
+          w.classList.remove("is-prop", "is-edit", "is-none");
+          tag.replaceChildren();
+          note.replaceChildren();
+          var labels = { prop: ["p-rev", "Proposed"], none: ["", "Not in the document"], clear: ["", "Cleared by you"], edit: ["p-int", "Edited by you"] };
+          if (!kind) return;
+          var span = document.createElement("span");
+          span.className = "pill " + labels[kind][0];
+          span.textContent = UAKWorkspace.t(labels[kind][1]);
+          tag.append(span);
+          if (kind === "none") {
+            w.classList.add("is-none");
+            var none = document.createElement("p");
+            none.className = "none-line";
+            none.textContent = UAKWorkspace.t("The document does not say. Left empty, not guessed.");
+            note.append(none);
+            return;
+          }
+          w.classList.add(kind === "prop" ? "is-prop" : "is-edit");
+          var line = document.createElement("p"), k = document.createElement("span"), q = document.createElement("q");
+          line.className = "src";
+          k.className = "src-k";
+          k.textContent = UAKWorkspace.t("From the document");
+          q.textContent = item.source;
+          q.dataset.noI18n = "";
+          line.append(k, q);
+          note.append(line);
+          if (kind === "prop") {
+            var row = document.createElement("p"), clear = document.createElement("button");
+            row.className = "src";
+            clear.type = "button";
+            clear.className = "link-button";
+            clear.textContent = UAKWorkspace.t("Clear this field");
+            clear.onclick = function () {
+              var input = el(INTAKE_FIELDS.filter(function (f) { return f.key === key; })[0].input);
+              input.value = "";
+              intakeMark(key, "clear", item);
+              input.focus();
+            };
+            row.append(clear);
+            note.append(row);
+          }
+        }
+        function intakeApply(view) {
+          if (!view || view.phase === "idle") return;
+          if (view.phase === "reading") {
+            intake.started = Date.now() - view.elapsed * 1000;
+            intakeBegin(view.tool);
+            return;
+          }
+          if (view.phase === "failed") {
+            el("in-error").textContent = UAKWorkspace.t(view.error);
+            el("in-error").hidden = false;
+            intakeShow("open");
+            intakeSay(view.error);
+            return;
+          }
+          if (view.phase === "cancelled") {
+            el("in-error").hidden = true;
+            intakeShow("open");
+            return;
+          }
+          if (view.phase !== "proposed" || intake.phase === "proposed") return;
+          el("in-error").hidden = true;
+          var count = 0;
+          intake.props = {};
+          intake.before = {};
+          INTAKE_FIELDS.forEach(function (f) {
+            var item = view.fields[f.key], input = el(f.input);
+            intake.before[f.input] = input.value;
+            if (item) {
+              count++;
+              input.value = String(item.value);
+              intake.props[f.key] = { item: item, value: String(item.value) };
+              intakeMark(f.key, "prop", item);
+            } else {
+              intakeMark(f.key, "none");
+            }
+          });
+          var total = INTAKE_FIELDS.length;
+          el("in-count").textContent = UAKWorkspace.format("{n} of {total} fields proposed, {m} not in the document", { n: count, total: total, m: total - count });
+          el("in-cost").textContent = view.tokens ? UAKWorkspace.format("Reading used {n} tokens.", { n: view.tokens }) : "";
+          el("in-done-what").textContent = UAKWorkspace.format("{name} read with {tool}.", { name: intake.name || UAKWorkspace.t("The pasted text"), tool: plannerNames[view.tool] || view.tool });
+          intakeShow("proposed");
+          intakeSay(UAKWorkspace.format("{n} of {total} fields proposed, {m} not in the document", { n: count, total: total, m: total - count }) + ". " + UAKWorkspace.t("Nothing is saved yet."));
+        }
+        function intakeBegin(tool) {
+          el("in-reading-what").textContent = UAKWorkspace.format("Reading with {tool}", { tool: plannerNames[tool] || tool });
+          intakeShow("reading");
+          intakeTick();
+          intake.poll = setInterval(async function () {
+            intakeTick();
+            try {
+              var view = await api("intake");
+              if (view.phase !== "reading") intakeApply(view);
+            } catch (e) {
+              if (e.gone) { clearInterval(intake.poll); intake.poll = null; }
+            }
+          }, 1000);
+        }
+        function intakeTick() {
+          var secs = Math.max(0, Math.floor((Date.now() - intake.started) / 1000)),
+            fmt = function (n) { return Math.floor(n / 60) + ":" + (n % 60 < 10 ? "0" : "") + (n % 60); };
+          el("in-elapsed").textContent = UAKWorkspace.format("{used} of {limit}", { used: fmt(secs), limit: "1:00" });
+          el("in-bar").style.width = Math.min(100, (secs / 60) * 100 + 3) + "%";
+          el("in-barbox").setAttribute("aria-valuenow", String(Math.min(60, secs)));
+        }
+        function intakeFile(file) {
+          var note = el("in-picked");
+          intake.fileText = "";
+          intake.name = "";
+          if (!file) { note.textContent = ""; el("in-read").disabled = !intakeText(); return; }
+          if (!/\.(md|txt)$/i.test(file.name)) {
+            note.textContent = UAKWorkspace.format("{name} is not a .md or .txt file, so it is refused. For any other kind of file, paste its text.", { name: file.name });
+            el("in-file").value = "";
+            return;
+          }
+          if (file.size > INTAKE_MAX * 4) {
+            note.textContent = UAKWorkspace.format("{name} is over 20000 characters, so it is refused.", { name: file.name });
+            el("in-file").value = "";
+            return;
+          }
+          file.text().then(function (text) {
+            if (text.length > INTAKE_MAX) {
+              note.textContent = UAKWorkspace.format("{name} is over 20000 characters, so it is refused.", { name: file.name });
+              return;
+            }
+            intake.fileText = text;
+            intake.name = file.name;
+            note.textContent = UAKWorkspace.format("Chosen: {name}", { name: file.name });
+            note.dataset.noI18n = "";
+            el("in-read").disabled = false;
+          });
+        }
+        el("in-drop").onclick = function () { el("in-file").click(); };
+        ["dragenter", "dragover"].forEach(function (name) {
+          el("in-drop").addEventListener(name, function (ev) { ev.preventDefault(); el("in-drop").classList.add("over"); });
+        });
+        ["dragleave", "drop"].forEach(function (name) {
+          el("in-drop").addEventListener(name, function (ev) {
+            ev.preventDefault();
+            el("in-drop").classList.remove("over");
+            if (name === "drop" && ev.dataTransfer.files.length) intakeFile(ev.dataTransfer.files[0]);
+          });
+        });
+        el("in-file").onchange = function () { intakeFile(el("in-file").files[0]); };
+        el("in-paste").addEventListener("input", function () {
+          if (el("in-paste").value) { intake.fileText = ""; intake.name = ""; el("in-picked").textContent = ""; }
+          el("in-read").disabled = !intakeText();
+        });
+        el("in-read").onclick = async function () {
+          var text = el("in-paste").value.trim() ? el("in-paste").value : intake.fileText,
+            name = el("in-paste").value.trim() ? "" : intake.name;
+          el("in-error").hidden = true;
+          try {
+            await api("intake", { kind: "idea", text: text, name: name, harness: intake.tool });
+          } catch (e) {
+            if (!e.gone) {
+              el("in-error").textContent = UAKWorkspace.t(e.message);
+              el("in-error").hidden = false;
+            }
+            return;
+          }
+          intake.started = Date.now();
+          intakeBegin(intake.tool);
+          el("in-cancel").focus();
+          intakeSay(UAKWorkspace.t("Reading started. It can be cancelled."));
+        };
+        el("in-cancel").onclick = async function () {
+          try { await api("intake/cancel", {}); } catch (e) {}
+          intakeShow("open");
+          intakeSay(UAKWorkspace.t("Reading cancelled. Nothing was changed."));
+          el("in-paste").focus();
+        };
+        function intakeRestore() {
+          INTAKE_FIELDS.forEach(function (f) {
+            if (f.input in intake.before) el(f.input).value = intake.before[f.input];
+            intakeMark(f.key, "");
+          });
+          intake.props = {};
+          intake.before = {};
+        }
+        el("in-discard").onclick = async function () {
+          try { await api("intake/discard", {}); } catch (e) {}
+          intakeRestore();
+          intakeShow("open");
+          intakeSync();
+          el("in-paste").focus();
+        };
+        el("in-another").onclick = async function () {
+          if (intake.phase === "proposed") {
+            try { await api("intake/discard", {}); } catch (e) {}
+            intakeRestore();
+          } else {
+            try { await api("intake/discard", {}); } catch (e) {}
+          }
+          intakeShow("open");
+          el("in-paste").focus();
+        };
+        el("in-use").onclick = function () {
+          INTAKE_FIELDS.forEach(function (f) {
+            var w = intakeNode(f.key);
+            if (w.classList.contains("is-prop")) intakeMark(f.key, "");
+          });
+          intake.props = {};
+          api("intake/discard", {}).catch(function () {});
+          intakeShow("applied");
+          el("idea-text").focus();
+        };
+        el("idea-form").addEventListener("input", function (e) {
+          var w = e.target.closest ? e.target.closest("[data-f]") : null;
+          if (!w || intake.phase !== "proposed") return;
+          var key = w.getAttribute("data-f"), p = intake.props[key];
+          if (!p) return;
+          intakeMark(key, e.target.value === "" ? "clear" : e.target.value === p.value ? "prop" : "edit", p.item);
+        });
         function tickPlanProgress() {
           if (!planClock || gone) return;
           var seconds = Math.max(0, Math.floor((Date.now() - planClock.at) / 1000)),
