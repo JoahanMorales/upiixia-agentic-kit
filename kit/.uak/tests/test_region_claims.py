@@ -82,6 +82,11 @@ B_MOVED = B_MOVED_PURE.replace("    return 1\n", "    evil()\n    return 1\n")
 SH_BASE = "f() {\n  a\n}\ng() {\n  b\n}\nh() {\n  c\n}\n"
 JS_BASE = "function f() {\n  a();\n}\nfunction g() {\n  b();\n}\nfunction h() {\n  c();\n}\n"
 PY_BASE = "def f():\n    return 1\ny = 2\ndef g():\n    return 2\nclass C:\n    x = 1\ndef k():\n    return 3\n"
+# Review round 2: bytes, not text, so no checkout can change them. CR_BRANCH: `g`, not held, gains CRs (bash then
+# fails on it: syntax error near unexpected token $'{\r'); N_BASE: a file with no parser, the task holds block A.
+CR_BASE = b"f() {\n  echo f\n}\ng() {\n  echo g\n}\n"
+CR_BRANCH = b"f() {\n  echo f\n}\ng() {\r\n  echo g\r\n}\r\n"
+N_BASE = b"x\n\n# uak-region:begin A\na\n# uak-region:end A\nsecret\n\n\nlast\n"
 PROJECT = ("# Fixture\nMode: sprint\nAutonomy: yes\nAuto-Merge: yes\nBacklog-Approved: yes\nBacklog-Proposed-Epoch: 1000000\n"
            "Freeze-Epoch: 9999999\nReview-Mode: claims\nEvents-Per-Session: 100000\nCheckpoint-Percent: 60\n"
            "Merge-Lease-Seconds: 1800\nMerge-Wait-Seconds: 600\nPlan-Channel: claims\n")
@@ -735,6 +740,38 @@ def change_outside_the_region_is_refused(r):
             expect(errs == [], "%s must be allowed: %s" % (name, errs))
         else:
             expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
+    # Review round 2: every line the task does not hold stays byte for byte, its line ending included; normalising
+    # (CRLF, whitespace, the final newline, a BOM, decoding) only finds the regions. Read as git_blob reads a blob.
+    out_n = "falls outside every region"
+    endings = [  # (name, path, base bytes, own, branch bytes, None = allowed or words of the refusal)
+        ("cr-in-g", "app/cr.sh", CR_BASE, ["f"], CR_BRANCH, "lines 4-6 of the branch (hunk @@ -4,3 +4,3 @@) falls in region g, not a region of HACK-001"),
+        ("cr-secret", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"secret\n", b"secret\r\n"), "line 6 of the branch (hunk @@ -6,1 +6,1 @@) " + out_n),
+        ("crlf-to-lf", "n.txt", N_BASE.replace(b"\n", b"\r\n"), ["block:A"], N_BASE.replace(b"\n", b"\r\n").replace(b"secret\r\n", b"secret\n"), out_n),
+        ("trailing-space", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"secret\n", b"secret \n"), out_n),
+        ("tab-for-spaces", "app/cr.sh", CR_BASE, ["f"], CR_BASE.replace(b"  echo g", b"\techo g"), "falls in region g, not a region of HACK-001"),
+        ("final-newline-removed", "n.txt", N_BASE, ["block:A"], N_BASE[:-1], "line 9 of the branch (hunk @@ -9,1 +9,1 @@) " + out_n),
+        ("final-newline-added", "n.txt", N_BASE[:-1], ["block:A"], N_BASE, out_n),
+        ("bom-added", "n.txt", N_BASE, ["block:A"], b"\xef\xbb\xbf" + N_BASE, "adds or removes a byte order mark"),
+        ("bom-on-blank-next-to-own", "n.txt", N_BASE[2:], ["block:A"], b"\xef\xbb\xbf" + N_BASE[2:], "adds or removes a byte order mark"),
+        ("form-feed", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"secret", b"sec\x0cret"), "line 6 of the branch (hunk @@ -6,1 +6,1 @@) " + out_n),
+        ("line-separator", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"secret", "sec\u2028ret".encode("utf-8")), "line 6 of the branch (hunk @@ -6,1 +6,1 @@) " + out_n),
+        ("nul", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"secret", b"secret\x00"), out_n),
+        ("nul-python", "app/p.py", PY_BASE.encode(), ["f"], PY_BASE.encode().replace(b"y = 2", b"y = 2\x00"), "in the branch does not parse as Python"),
+        ("invalid-utf8", "n.txt", N_BASE.replace(b"secret", b"secret\xfe"), ["block:A"], N_BASE.replace(b"secret", b"secret\xff"), out_n),
+        ("ws-only-blank", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"secret\n\n", b"secret\n  \n"), "line 7 of the branch (hunk @@ -7,1 +7,1 @@) " + out_n),
+        ("blank-removed", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"\n\nlast", b"\nlast"), "line 8 of the base (hunk @@ -8,1 +7,0 @@) " + out_n),
+        ("blank-added", "app/cr.sh", CR_BASE, ["f"], CR_BASE.replace(b"  echo g\n", b"  echo g\n\n"), "falls in region g, not a region of HACK-001"),
+        ("blank-next-to-own", "n.txt", N_BASE, ["block:A"], N_BASE.replace(b"x\n\n", b"x\n \n\n"), None),
+        ("crlf-own-only", "app/cr.sh", CR_BASE, ["f"], CR_BASE.replace(b"  echo f\n}\n", b"  echo f\r\n}\r\n"), None),
+        ("crlf-throughout", "app/cr.sh", CR_BASE.replace(b"\n", b"\r\n"), ["f"], CR_BASE.replace(b"\n", b"\r\n").replace(b"echo f", b"echo F"), None),
+        ("final-newline-own", "n.txt", N_BASE.replace(b"secret\n\n\nlast\n", b""), ["block:A"], N_BASE.replace(b"secret\n\n\nlast\n", b"")[:-1], None),
+    ]
+    for name, path, base, own, new, words in endings:
+        errs = m.check_file(path, base.decode("utf-8", "surrogateescape"), new.decode("utf-8", "surrogateescape"), own, [], "HACK-001")
+        if words is None:
+            expect(errs == [], "%s must be allowed: %s" % (name, errs))
+        else:
+            expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
     # The gate: the base tip vs the merge, whatever the branch declares.
     beta_moved = {"app/core.py": CORE.replace('return "beta"', 'return "moved-beta"')}
     gates = [
@@ -752,6 +789,11 @@ def change_outside_the_region_is_refused(r):
         others = {"HACK-002": "app/core.py#Gamma.stop"} if name == "g-held" else None
         v = gate_case(r, name, paths, tip, moved=moved, others=others)
         expect(words in v, "gate %s: want %r, got %s" % (name, words, v))
+    for name, tip, words in (("g-cr", CR_BRANCH, "falls in region g, not a region of HACK-001"),
+                             ("g-cr-own", CR_BASE.replace(b"  echo f\n", b"  echo F\r\n"), "VERDICT OK")):
+        v = gate_case(r, name, "app/cr.sh#f", {"app/cr.sh": tip}, base_extra={"app/cr.sh": CR_BASE})
+        expect(words in v, "gate %s: want %r, got %s" % (name, words, v))
+        gates.append(name)
     res = scene("done")
     o = both(res["other_region"])
     expect(res["other_region"].returncode == 3 and "HACK-001 changes lines outside its regions" in o and
@@ -759,7 +801,8 @@ def change_outside_the_region_is_refused(r):
     o = both(res["outside"])
     expect(res["outside"].returncode == 3 and "falls outside every region" in o, "done refuses top-level code: %s" % o)
     expect(res["inside"].returncode == 0 and "REVIEW" in both(res["inside"]), "done takes its own region: %s" % both(res["inside"]))
-    return "%d checker cases, %d grown-region cases, %d gate cases, 3 dones" % (len(cases), len(grown), len(gates))
+    return "%d checker cases, %d grown-region cases, %d line-ending and byte cases, %d gate cases, 3 dones" % (
+        len(cases), len(grown), len(endings), len(gates))
 
 
 def new_code_needs_a_declared_new_region(r):

@@ -82,6 +82,16 @@ def split_lines(text):
     return lines
 
 
+def raw_lines(text):
+    """The same lines, each with its own line ending as in the file (LF, CRLF, none at the end): what the task does not
+    hold is compared in these, never in split_lines (a CR added to a line `g` does not hold broke bash on it)."""
+    out = [line + "\n" for line in text.split("\n")]
+    out[-1] = out[-1][:-1]
+    if out[-1] == "":
+        out.pop()
+    return out
+
+
 def indent(line):
     return len(line) - len(line.lstrip(" \t"))
 
@@ -699,9 +709,13 @@ def unowned_unchanged(path, old, new, own, others, task, covered):
     not hold is read in the same context (a string, a bracket, an `else:` opened by the task's lines does not reach
     it). Where each region of the task is comes from the branch, and the rest of the file must line up with the base
     around it, so a region that grows over code it does not hold is refused. Sentences; covered: lines said already."""
-    old_text, old_regs, old_lines = old
-    new_text, new_regs, new_lines = new
+    old_text, old_regs, _ = old
+    new_text, new_regs, _ = new
+    old_lines, new_lines = raw_lines(old_text), raw_lines(new_text)  # compared byte for byte, line endings included
     errs = []
+    if old_text.startswith("\ufeff") != new_text.startswith("\ufeff"):
+        errs.append("%s: the branch adds or removes a byte order mark: it changes how the whole file is read, so only "
+                    "with the whole file claimed (%s)" % (path, path))
 
     def region(name):
         return ("in region %s, not a region of %s" % (name, task)) if name else "outside every region"
@@ -795,8 +809,8 @@ def unowned_unchanged(path, old, new, own, others, task, covered):
                             % (path, show(path, name), say(range(s, e + 1)), say(range(s2, e2 + 1)), whose))
     # The lines the task does not hold are read as they were (strings, brackets, blocks, statements).
     if kind_old and kind_old == kind_new:
-        ctx_old = context(kind_old, old_text, old_lines, anchors(so))
-        ctx_new = context(kind_new, new_text, new_lines, anchors(sn, {j: i for i, j in pairs}))
+        ctx_old = context(kind_old, old_text, old[2], anchors(so))  # the scanners read lines without their CR
+        ctx_new = context(kind_new, new_text, new[2], anchors(sn, {j: i for i, j in pairs}))
         moved = [(so[i][1], sn[j][1]) for i, j in pairs if so[i][0] not in (OWN, NEW)
                  and ctx_old.get(so[i][1]) != ctx_new.get(sn[j][1])
                  and so[i][1] not in covered["base"] and sn[j][1] not in covered["branch"]]
@@ -836,12 +850,15 @@ def check_file(path, old_text, new_text, own, others, task):
     owned_new = [s for spec in own for s in spans_for(spec, new_regs, old_regs)]
     bad = []  # (side, first, last, hunk, region or None)
     covered = {"base": set(), "branch": set()}  # the lines of every hunk refused here: said once, not again below
-    for _, i1, i2, j1, j2 in opcodes(old_lines, new_lines):
+    # Hunks of the bytes, line endings included: a line that only gains or loses a CR or the file's final newline is
+    # a change (UAK-204, review round 2); split_lines only numbers the lines and finds the regions.
+    raw_old, raw_new = raw_lines(old_text), raw_lines(new_text)
+    for _, i1, i2, j1, j2 in opcodes(raw_old, raw_new):
         before = len(bad)
         hunk = "@@ -%d,%d +%d,%d @@" % (i1 + (1 if i2 > i1 else 0), i2 - i1, j1 + (1 if j2 > j1 else 0), j2 - j1)
         # One sentence per stretch of refused lines, said on the branch side when both sides of the hunk are refused.
-        for side, lines, regs, owned, lo, hi in (("branch", new_lines, new_regs, owned_new, j1, j2),
-                                                 ("base", old_lines, old_regs, owned_old, i1, i2)):
+        for side, lines, regs, owned, lo, hi in (("branch", raw_new, new_regs, owned_new, j1, j2),
+                                                 ("base", raw_old, old_regs, owned_old, i1, i2)):
             out = [n for n in range(lo + 1, hi + 1) if not allowed_line(n, lines, regs, owned)]
             for a, b in ranges(out):
                 inner = innermost(regs, a)
