@@ -69,6 +69,7 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v610-amend-201.md`](v610-amend-201.md) | Amend of UAK-201: the option parser and the files that show how to reject join its Paths | published 2026-11-28 |
 | [`v610-amend-parts.md`](v610-amend-parts.md) | Amend of UAK-163, UAK-164, UAK-166 and UAK-167: their Paths name the parts of `pages/` instead of the generated page | published 2026-11-28 |
 | [`v610-amend-204.md`](v610-amend-204.md) | Amend of UAK-204: the option parser, `wait.sh`, `status.sh` and the two lists of `wait --for` values join its Paths | published 2026-11-28 |
-| [`v610-fix-pages-test.md`](v610-fix-pages-test.md) | UAK-205: the test of the generated pages names the split commit by hash and says when the history is missing | written 2026-11-28, waiting for the human |
+| [`v610-fix-pages-test.md`](v610-fix-pages-test.md) | UAK-205: the test of the generated pages names the split commit by hash and says when the history is missing | published 2026-11-28 |
+| [`v611-footprint.md`](v611-footprint.md) | Plan v6.11, the declared footprint: UAK-206 (`plan --check` names missing files and wide tasks), UAK-208 (the ledger records waiting and what CI said at the verdict), UAK-207 (`Reads:`, what a task depends on) | written 2026-11-28, waiting for the human |
 | [`port-go.md`](port-go.md) | Porting the engine to Go (or Rust): an estimate | decided: not porting |
 | [`video.md`](video.md) | Plan: `uak video` (the project's video, made from the repo's own facts) | not published; v7.2 |
