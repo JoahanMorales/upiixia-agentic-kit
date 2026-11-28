@@ -9,16 +9,14 @@ What landed after the contribution below (UAK-152), by task:
   port, and an open page starts no process (UAK-156). Kills check the process start time, so the wizard never kills a
   process it did not start; the guard knows the new routes and files (UAK-196, UAK-188). Where the wizard showed a
   command to copy, it has a button that runs it (UAK-192).
-- **The wizard's screens (UAK-158, 159, 161, 163, 164).** One design system for the wizard and the dashboard, and
+- **The wizard's screens (UAK-158, 159, 161).** One design system for the wizard and the dashboard, and
   `design-lint` reads HTML (UAK-158). Ten screens with one job each, a line of nodes for the steps, and coverage of
   what the kit does today (UAK-159). The install ends by asking "browser or terminal" and both reach the same place
-  (UAK-161). Joining a project that is already set up takes three screens (UAK-163); pasting or dropping what you
-  already have lets the agent fill the form (UAK-164).
+  (UAK-161).
 - **Spanish (UAK-160).** The wizard's Spanish is written by the page from the engine's codes, not translated from the
   engine's sentences; the install question is in Spanish too.
-- **The dashboard (UAK-162, 165, 166, 167, 194, 198).** Redrawn in the chosen direction (UAK-162). The summary is made
-  of components the viewer arranges (move, hide, add), with more components to choose from, and Share (UAK-165, 166);
-  a component can be described in words as a declarative spec (UAK-167). The Share card can be saved on a phone
+- **The dashboard (UAK-162, 165, 194, 198).** Redrawn in the chosen direction (UAK-162). The summary is made
+  of components the viewer arranges (move, hide, add), and Share (UAK-165). The Share card can be saved on a phone
   (UAK-194). On a wide monitor the page scales up from 1432 px (x1.34 at 1920 px, x1.79 at 2560 px); the cap is reached
   near 2578 px and the extra columns start near 2900 px (UAK-198).
 - **The tutorial video and the README (UAK-199, 202).** The 74-second video is redrawn on the dark theme with drawn
@@ -35,6 +33,14 @@ What landed after the contribution below (UAK-152), by task:
   requests wait for CI in two tiers (UAK-168). A test's seconds live in its own file (UAK-187). CI has a browser
   (Chromium), and a case that did not run says so (UAK-195). The intermittent cases are listed in one place,
   `test_ci_flaky.py`, with a timing rule for slow runners (UAK-197, 191, 189, 190). UAK-149 was cancelled after review.
+- **Faster work (UAK-200, 201, 203).** `dash.html` and `setup.html` are generated from 59 parts in `pages/` by
+  `scripts/gen_pages.py`, so two tasks can change one page without holding the whole file (UAK-200).
+  `uak metrics --trend` compares the last seven days with the seven before; a reject carries a cause from a fixed
+  list, and `claim` and `wt new` print the lessons tied to the task's paths (UAK-201). When a branch and the base
+  conflict only in files declared `Generated:`, the merge gate regenerates them in its own clone instead of sending
+  the task to the human (UAK-203).
+- **Not in this version.** The three-screen join (UAK-163), filling the form from a pasted or dropped file (UAK-164),
+  more dashboard components (UAK-166) and a component described in words (UAK-167) are planned and not built.
 - **Release files.** `make_media.py --fallback` takes `--out DIR` and no longer writes into `docs/media/` by default;
   `docs/EVIDENCE.md` says the OpenAI x Kavak entry was named AXIA.
 
