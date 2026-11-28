@@ -100,15 +100,31 @@ def has_commit(r, repo, sha):
                           timeout=60, stdin=subprocess.DEVNULL).returncode == 0
 
 
-def compare_with_the_pages_of_today(r, repo, split=SPLIT):
+def is_shallow(r, repo):
+    out = subprocess.run([r.git, "-C", str(repo), "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, env=clean_env(r),
+                         timeout=60, stdin=subprocess.DEVNULL)
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def need_commits(r, repo, *needed):
+    """Each (what, sha) is in REPO, else: NoHistory (the case did not run) when REPO is a shallow checkout, which cannot have it;
+    a failure when REPO has its whole history, where a commit that is not there is a mistyped hash (UAK-205 review)."""
+    missing = [(what, sha) for what, sha in needed if not has_commit(r, repo, sha)]
+    if not missing:
+        return
+    said = "this checkout lacks " + " and ".join("%s %s" % m for m in missing)
+    if is_shallow(r, repo):
+        raise NoHistory("the history is not there: " + said)
+    raise Failure("the repository has its whole history and %s: a mistyped hash" % said)
+
+
+def compare_with_the_pages_of_today(r, repo, split=SPLIT, base_commit=BASE):
     """The parts of the commit SPLIT (named by its hash, never found by asking the log) join into the pages of main at BASE,
-    byte for byte. Raises NoHistory, comparing nothing, when SPLIT or BASE is not in REPO (a checkout of depth one, whose only
-    commit is the pull request's merge commit)."""
+    byte for byte. Raises NoHistory, comparing nothing, when SPLIT or BASE is not in REPO and REPO is a shallow checkout (depth
+    one: its only commit is the pull request's merge commit); a commit missing from a full repository fails."""
     g = gen()
     expect(len(split) == 40 and all(c in "0123456789abcdef" for c in split), "the split commit is named by its full hash: %r" % split)
-    missing = [(what, sha) for what, sha in (("the commit of the split", split), ("the base", BASE)) if not has_commit(r, repo, sha)]
-    if missing:
-        raise NoHistory("the history is not there: this checkout lacks " + " and ".join("%s %s" % m for m in missing))
+    need_commits(r, repo, ("the commit of the split", split), ("the base", base_commit))
 
     def read(rel):
         out = subprocess.run([r.git, "-C", str(repo), "show", "%s:pages/%s" % (split, rel)], capture_output=True, env=clean_env(r),
@@ -118,7 +134,7 @@ def compare_with_the_pages_of_today(r, repo, split=SPLIT):
         return out.stdout
     shown = []
     for page, (rel, digest) in BASE_PAGES.items():
-        base = subprocess.run([r.git, "-C", str(repo), "show", BASE + ":" + rel], capture_output=True, env=clean_env(r), timeout=60,
+        base = subprocess.run([r.git, "-C", str(repo), "show", base_commit + ":" + rel], capture_output=True, env=clean_env(r), timeout=60,
                               stdin=subprocess.DEVNULL)
         expect(base.returncode == 0 and hashlib.sha256(base.stdout).hexdigest() == digest,
                "the pinned digest of %s is the page on main at the base %s" % (rel, BASE[:8]))
@@ -149,10 +165,7 @@ def split_commit_is_named_by_hash(r):
     expect(len(SPLIT) == 40 and set(SPLIT) <= set("0123456789abcdef"), "SPLIT is a full hash: %r" % SPLIT)
     code = inspect.getsource(compare_with_the_pages_of_today)
     expect("diff-filter" not in code and '"log"' not in code, "the commit is not found by asking the log which commit added ORDER")
-    try:
-        expect(has_commit(r, REPO, SPLIT), "the commit")
-    except Failure:
-        return "the history is not in this checkout: the hash is written, not read back"
+    need_commits(r, REPO, ("the commit of the split", SPLIT))
     for page in ("dash", "setup"):
         added = git(r, REPO, "log", "--diff-filter=A", "--format=%H", "--", "pages/%s/ORDER" % page).stdout.split()
         expect(added and added[-1] == SPLIT, "SPLIT is the commit that added pages/%s/ORDER: %s" % (page, added))
@@ -196,8 +209,30 @@ def shallow_checkout_says_the_history_is_missing(r):
             expect(SPLIT in str(why), "the merge-only checkout names the commit too: %s" % why)
         else:
             raise Failure("a checkout whose only commit is a merge compared something")
+        # a repository with its whole history is never skipped: a well-formed hash that is not there is a mistyped hash
+        expect(not is_shallow(r, fixture), "the fixture has its whole history")
+        nowhere = "0123456789abcdef0123456789abcdef01234567"
+        head = git(r, fixture, "rev-parse", "HEAD").stdout.strip()
+        for what, kw in (("split", {"split": nowhere, "base_commit": head}), ("base", {"split": head, "base_commit": nowhere})):
+            try:
+                compare_with_the_pages_of_today(r, fixture, **kw)
+            except Failure as why:
+                expect(nowhere in str(why) and "mistyped" in str(why), "a missing %s on a full repository fails, naming it: %s" % (what, why))
+            except NoHistory:
+                raise Failure("a missing %s on a full repository was skipped" % what)
+            else:
+                raise Failure("a missing %s on a full repository passed" % what)
+        # a shallow clone that has the split but not the base: the case did not run, and the reason names the base only
+        have = shallow_clone(r, fixture, "shallow-have")
+        have_head = git(r, have, "rev-parse", "HEAD").stdout.strip()
+        try:
+            compare_with_the_pages_of_today(r, have, split=have_head, base_commit=nowhere)
+        except NoHistory as why:
+            expect(nowhere in str(why) and have_head not in str(why) and "the base" in str(why), "the reason names the base only: %s" % why)
+        else:
+            raise Failure("a shallow checkout without the base compared something")
     finally:
-        for d in ("shallow", "shallow-merge", "merge-only"):
+        for d in ("shallow", "shallow-merge", "shallow-have", "merge-only"):
             shutil.rmtree(str(r.scratch / d), onerror=_writable)
     return "depth one: the case did not run, the commit is named"
 
@@ -212,10 +247,7 @@ def _writable(func, path, _exc):
 
 
 def wrong_hash_fails(r):
-    try:
-        expect(has_commit(r, REPO, SPLIT) and has_commit(r, REPO, BASE), "history")
-    except Failure:
-        raise NoHistory("the history is not there: a wrong hash is tried only against the commits %s and %s" % (SPLIT, BASE))
+    need_commits(r, REPO, ("the commit of the split", SPLIT), ("the base", BASE))
     # a commit that is in the repository and is not the split: the base has no parts, so the comparison fails
     try:
         compare_with_the_pages_of_today(r, REPO, split=BASE)
