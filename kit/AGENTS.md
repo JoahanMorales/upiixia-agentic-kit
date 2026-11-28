@@ -23,7 +23,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 ## 3. Parallel work
 1. State lives only on the `claims` branch. `.uak/TASKS.md` is a stateless backlog.
 2. The states are AVAILABLE, CLAIMED, BLOCKED, REVIEW, INTEGRATED and CANCELLED.
-3. One task = one branch + one worktree + one claim. Never edit files reserved by another task or owned in `OWNERS.md`. Ask instead: `uak msg ID --kind request "file · change · why"`.
+3. One task = one branch + one worktree + one claim. Never edit files/regions reserved by another task or owned in `OWNERS.md`. Ask instead: `uak msg ID --kind request "file · change · why"`.
 4. The hooks send heartbeats. Without hooks, run `uak heartbeat ID` every 10 min.
 5. Low on context: `/uak-handoff`, then `uak release ID` (or `uak handover ID --to NAME`). The next owner inherits your summary. Never leave without a summary.
 6. Someone else's lease expired: read `uak status --task ID --summary`, then `uak release ID --expired --read-summary TOKEN`.
@@ -57,7 +57,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 3. `uak tokens` shows real spend per task and model. Follow `uak pace`: `surge` = spend more (more scouts, `uak up`), `conserve` = fast tier only, `critical` = finish the criterion, checkpoint, hand off.
 4. One task = one session: `/uak-handoff`, then `/clear`.
 5. After each criterion and on `CHECKPOINT NOW`: `uak checkpoint ID --done T --decision T --why T --fails T --commands T --next T`.
-6. Never poll: `= unchanged` means nothing new; to wait for a review, a dependency or a reply run `uak wait ID --for approve|integrated|message` once. `LOOP:` means stop retrying. Outputs over 12k chars arrive as head + tail + the log path.
+6. Never poll: `= unchanged` means nothing new; to wait for a review, a dependency or a reply run `uak wait ID --for approve|integrated|message|free` once. `LOOP:` means stop retrying. Outputs over 12k chars arrive as head + tail + the log path.
 7. When compacting, keep only: ID, branch, worktree, exact next step, pending criteria, failures with exact errors, commands, decisions and unanswered inbox.
 
 ## 7. Load on demand

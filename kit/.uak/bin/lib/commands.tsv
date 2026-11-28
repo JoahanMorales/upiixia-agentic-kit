@@ -62,7 +62,7 @@ bb	exec	-	bb	uak_cli	bb add bug|friction|idea|need|praise TEXT [--fix IDEA] · b
 plan	tx	plan_mutate	plan.sh	uak_cli	plan FILE [--amend]   publish new tasks to claims without a PR, or amend published ones before review (Plan-Channel: claims; UAK_HUMAN)
 msg	msg_run	msg_mutate	messages.sh	uak_message	msg TO TEXT [--kind KIND] [--task HACK-NNN]   TO: NAME|HACK-NNN|related:HACK-NNN|all|human
 inbox	msg_inbox_run	msg_ack_mutate	messages.sh	uak_inbox	inbox [--ack] [--all] [--peek] [--task HACK-NNN] [--human]
-wait	wait_run	-	wait.sh	uak_wait	wait [ID] --for approve|integrated|message [--timeout S]   one call that returns when it happens (instead of polling)
+wait	wait_run	-	wait.sh	uak_wait	wait [ID] --for approve|integrated|message|free [PATH#NAME] [--timeout S]   one call that returns when it happens (instead of polling)
 learn	tx	learn_mutate	memory.sh	uak_memory	learn "TEXT" [--path P,Q|all] [--task ID] · learn --forget N   a lesson tied to paths; next shows it to the next agent there
 recall	recall_run	-	memory.sh	uak_memory	recall [ID|PATH] [--similar | --search "words"]   lessons for a task or a path; --similar/--search: lessons, rejects, contracts and decisions ranked by words (BM25)
 skill	exec	-	skill	uak_cli	skill add NAME   copy one more skill from the kit (its checkout, or the pinned release when there is none) into .claude/skills and .agents/skills

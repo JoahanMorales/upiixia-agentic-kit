@@ -413,6 +413,20 @@ $1
 EOF
   printf '%s\n' "$out"
 }
+# The lines a task changed in a file it holds by regions (UAK-204) lie in its regions, as lib/regions.py finds them in the
+# version it forked from (the merge base with the base branch) and in its tip; and it deletes no region another live claim
+# holds. Refused with the hunk and the region it fell in (or "outside every region"). The gate checks the same on the merge.
+done_region_check() { # $1 worktree, $2 tip
+  local c fork out
+  awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/done-regions" > "$TXROOT/done-region-specs"
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
+    normalize_paths "$(field "$c" Paths)" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/done-region-specs"
+  done
+  fork=$(git -C "$1" merge-base "origin/$BASE" "$2" 2>/dev/null) || UAK_CODE=region-scope conflict "$ID: no merge base between origin/$BASE and $2, so its regions cannot be checked: git fetch origin, then done again."
+  out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") ||
+    UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
+}
 done_mutate() {
   require_owner; STATE=REVIEW
   rm_auto_note_for "$PR_URL"
@@ -473,8 +487,12 @@ done_mutate() {
     # files outside their Paths each cost a review round and two red gate runs.
     # What the branch changes against the base it last merged (three dots), as the gate sees it, with the gate's
     # exemptions for new files (Additive-Paths, empty files).
-    local outside= f add=-
+    local outside= f fe add=- tab
     normalize_paths "$(rm_task_value Paths)" > "$TXROOT/done-paths" 2>/dev/null || : > "$TXROOT/done-paths"
+    # Regions (UAK-204): a file the task holds only by regions is checked line by line below, not as a whole path.
+    tab=$(printf '\t'); grep "$tab" "$TXROOT/done-paths" > "$TXROOT/done-regions" || :
+    [ ! -s "$TXROOT/done-regions" ] || { grep -v "$tab" "$TXROOT/done-paths" > "$TXROOT/done-whole" || :; mv "$TXROOT/done-whole" "$TXROOT/done-paths"; }
+    : > "$TXROOT/done-region-files"
     : > "$TXROOT/done-additive"; [ ! -f "$TXROOT/coord-source" ] || add=$(coord_source_field Additive-Paths -)
     [ "$add" = - ] || normalize_paths "$add" > "$TXROOT/done-additive" 2>/dev/null || : > "$TXROOT/done-additive"
     # Generated: files (UAK-148) of the BASE's PROJECT.md (never the branch's): not out of scope unless a shared resource of
@@ -486,8 +504,13 @@ done_mutate() {
     git -C "$task_worktree" -c core.quotePath=false diff --no-renames --diff-filter=A --name-only "origin/$BASE...$tip" 2>/dev/null > "$TXROOT/done-added"
     while IFS= read -r f; do
       [ -n "$f" ] || continue
-      normalize_paths "$f" > "$TXROOT/done-one" 2>/dev/null || continue
+      # A # in a changed file's name is part of the name, never a region.
+      fe=$f; case "$f" in *'#'*) fe=$(printf '%s' "$f" | sed 's/#/\\#/g');; esac
+      normalize_paths "$fe" > "$TXROOT/done-one" 2>/dev/null || continue
       ! overlaps "$TXROOT/done-one" "$TXROOT/done-paths" || continue
+      if [ -s "$TXROOT/done-regions" ] && awk -F'\t' 'NR == FNR { p[$1] = 1; next } ($0 in p) { f = 1 } END { exit !f }' "$TXROOT/done-regions" "$TXROOT/done-one"; then
+        printf '%s\t%s\n' "$f" "$(cat "$TXROOT/done-one")" >> "$TXROOT/done-region-files"; continue
+      fi
       # The exact path, listed once, a plain file kept with its mode (as the gate releases it).
       if [ -s "$TXROOT/done-genpaths" ] && grep -qxF -- "$f" "$TXROOT/done-genpaths"; then
         lp1="/$(cat "$TXROOT/done-one")/"; gx=yes
@@ -503,6 +526,7 @@ done_mutate() {
       fi
       outside="$outside $f"
     done < "$TXROOT/done-files"
+    [ ! -s "$TXROOT/done-region-files" ] || done_region_check "$task_worktree" "$tip"
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."
   fi
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then

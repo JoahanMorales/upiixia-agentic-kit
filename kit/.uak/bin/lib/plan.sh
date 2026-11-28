@@ -1,6 +1,18 @@
 # plan: publish tasks on claims without a PR, or amend published ones before their review.
 # Sourced by .uak/bin/uak (docs/ARCHITECTURE.md: where to change what). Bash 3.2+, POSIX tools.
 
+# The regions a plan names (UAK-204) exist in the base branch as the remote has it: every PATH#NAME is a function, class,
+# method or marked block of that file there; PATH#new:NAME is not; a file with no parser takes only marked blocks. One
+# sentence per problem, with the names the file does have. A Paths with no # starts nothing (no fetch, no Python).
+plan_regions_check() { # $1 ID, $2 its Paths
+  case "$2" in *'#'*) ;; *) return 0;; esac
+  local out
+  normalize_paths "$2" > "$TXROOT/plan-regions-all" || { die "Invalid Paths for $1."; return 0; }
+  grep "$(printf '\t')" "$TXROOT/plan-regions-all" > "$TXROOT/plan-regions" || return 0
+  git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/plan-base" 2>/dev/null || { conflict "Could not read the base branch $BASE to check the regions of $1."; return 0; }
+  out=$(regions_py plan --repo "$TX" --rev refs/uak/plan-base --rev-name "$BASE" --specs "$TXROOT/plan-regions") ||
+    conflict "$1 names regions that cannot be found in the base ($BASE): $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Regions are names in the base, never line numbers; a new one is PATH#new:NAME."
+}
 # `plan FILE --amend`: new Paths, Verify or criteria for tasks already published, before their review.
 # The amended section replaces the old one wherever the backlog is read (claims backlog/AMEND.md, last one wins);
 # a claimed task's record and claim take the new Paths and Verify, so the merge gate checks the new scope.
@@ -33,6 +45,7 @@ plan_amend_mutate() {
       *) conflict "$id is $st: more work on it is uak followup $id --title TEXT.";;
     esac
     new_p=$(ID=$id BACKLOG=$PLAN_FILE task_field Paths); new_v=$(ID=$id BACKLOG=$PLAN_FILE task_field Verify)
+    plan_regions_check "$id" "$new_p"
     old_p=$(ID=$id task_field Paths); old_v=$(ID=$id task_field Verify)
     # New Paths must not take files of other live claims or of OWNERS rows (same checks as a claim). Only the Paths
     # the amend adds are checked against the claims: an amend that keeps them (Depends, criteria) passes a claim under
@@ -130,6 +143,7 @@ plan_mutate() {
     done
     ! e=$(verify_parse_error "$(BACKLOG=$PLAN_FILE task_field Verify)") ||
       die "$ID's Verify does not parse ($e): check its quotes. The merge gate runs it with bash -c."
+    plan_regions_check "$ID" "$(BACKLOG=$PLAN_FILE task_field Paths)"
   done
   # A task the claim would refuse for good (its Paths under another task's OWNERS row): said now, not at claim time.
   { cat "$BACKLOG"; printf '\n'; cat "$PLAN_FILE"; } > "$TXROOT/plan-backlog"

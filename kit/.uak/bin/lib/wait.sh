@@ -8,10 +8,33 @@
 #   approve     your REVIEW task (or ID): exit 0 on approve or INTEGRATED, 3 on reject
 #   integrated  ID becomes INTEGRATED (a dependency): exit 0
 #   message     a new unread message for you: printed, exit 0
+#   free PATH#NAME  no live claim of another identity holds that region (or path) any more: exit 0 (UAK-204); the holder
+#               is told once that you wait for it
 # Timeout (default 540 s, under a 10-min tool limit): WAIT_TIMEOUT, exit 4. Rerun to keep waiting.
+# Live claims of other identities that overlap $TXROOT/wait-free: none = free (return 0). Each holder gets one message
+# that this identity waits for that region, never a second one for the same wait (the log is read first).
+wait_free_holders() {
+  local c owner hid free=0
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] || continue
+    owner=$(field "$c" Owner); [ "$owner" != "$AGENT" ] || continue
+    normalize_paths "$(field "$c" Paths)" > "$TXROOT/wait-held" 2>/dev/null || continue
+    overlaps "$TXROOT/wait-free" "$TXROOT/wait-held" || continue
+    free=1; hid=$(field "$c" ID)
+    say "HELD $WAIT_REGION by $hid ($owner)"
+    if ! awk -F' [|] ' -v me="$AGENT" -v to="$owner" -v t="waits for $WAIT_REGION" '$3 == me && ($4 == to || $4 == "agent:" to) && index($7, t) { f = 1 } END { exit !f }' "$TX/$MSG_LOG" 2>/dev/null; then
+      # Its own transaction directories (try-1, try-2; the wait reads try-wait-N): a second holder in the same wait must not find the first one's.
+      ( rm -rf "$TXROOT"/try-[0-9]* 2>/dev/null; CMD=msg MSG_TO=$owner MSG_KIND=info MSG_TASK=$hid MSG_TEXT="$AGENT waits for $WAIT_REGION, which $hid holds; it claims as soon as you release or merge. Nothing to answer."
+        QUIET=yes; transaction ) > /dev/null 2>&1 || say "NOTE: $owner could not be told that you wait (the claims branch was busy); the wait goes on."
+    fi
+  done
+  return "$free"
+}
 wait_run() {
   local deadline last= tip n=0 rv st c left
   deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
+  # A word after the ID is what --for free waits for (the parser keeps it); with any other --for it is the old error.
+  [ -z "$WAIT_REGION" ] || [ "$WAIT_FOR" = free ] || { opt=$WAIT_REGION; unexpected_arg; }
   if [ "$WAIT_FOR" = approve ] && [ -z "$ID" ]; then
     ATTEMPT=wait-0; fresh_state
     for c in "$TX"/claims/*.md; do
@@ -19,8 +42,12 @@ wait_run() {
     done
     [ -n "$ID" ] || die "wait --for approve: you have no task in REVIEW; name one: uak wait ID --for approve"
   fi
-  [ "$WAIT_FOR" = message ] || [ -n "$ID" ] || die "wait --for $WAIT_FOR needs an ID."
-  say "WAITING ${ID:+$ID }for $WAIT_FOR (up to $WAIT_TIMEOUT s; checks every $WAIT_EVERY s)"
+  [ "$WAIT_FOR" = message ] || [ "$WAIT_FOR" = free ] || [ -n "$ID" ] || die "wait --for $WAIT_FOR needs an ID."
+  if [ "$WAIT_FOR" = free ]; then
+    [ -n "$WAIT_REGION" ] || die "wait --for free needs what to wait for: uak wait [ID] --for free PATH#NAME"
+    normalize_paths "$WAIT_REGION" > "$TXROOT/wait-free" && [ -s "$TXROOT/wait-free" ] || die "wait --for free: $WAIT_REGION is not a path or a region (PATH#NAME)."
+  fi
+  say "WAITING ${ID:+$ID }for $WAIT_FOR${WAIT_REGION:+ $WAIT_REGION} (up to $WAIT_TIMEOUT s; checks every $WAIT_EVERY s)"
   local wait_base= wait_rc0= wait_new
   # Unread messages from before the wait are answered now, not by waiting.
   if [ "$WAIT_FOR" = message ]; then
@@ -46,6 +73,8 @@ wait_run() {
               reject) say "REJECTED $ID by $(field "$rv" Reviewer) on $(field "$rv" SHA | cut -c 1-7). Read it: bash .uak/bin/uak inbox --task $ID"; return 3;;
             esac
           fi;;
+        free)
+          if wait_free_holders; then say "FREE $WAIT_REGION: no live claim holds it now. Claim your task again (uak claim ID ...)."; return 0; fi;;
         integrated)
           st=$(field "$TX/tasks/$ID.md" State)
           if [ "$st" = INTEGRATED ]; then say "INTEGRATED $ID ($(field "$TX/tasks/$ID.md" Merge-Commit | cut -c 1-7)). git fetch origin && git merge --no-edit origin/$BASE"; return 0; fi;;

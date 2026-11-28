@@ -1,0 +1,950 @@
+#!/usr/bin/env python3
+"""regions: the named regions of a version of a file, so two tasks can share a file (UAK-204).
+
+    regions.py list FILE [--as NAME]                       name<TAB>start-end[,start-end] per region, by line number
+    regions.py plan --repo DIR --rev REV --specs FILE [--rev-name NAME]   every region a plan names exists in the base: one sentence per
+                                                           problem on stdout, exit 1
+    regions.py check --repo DIR --old REV --new REV|:0 --files FILE --specs FILE --task ID
+                                                           every changed line of each file lies in a region of the task;
+                                                           no region another live claim holds is deleted or renamed;
+                                                           what the task does not hold is unchanged, in place, and read
+                                                           in the same context (a region cannot grow over it)
+
+A region is a name, never a line number: a function, a class or a method (`Class.method`, a nested function
+`outer.inner`) in Python (the standard `ast`), a function in shell, a top-level function, class or `name = function`/arrow
+assignment in JavaScript and TypeScript (a small scanner: the code starts in column 0 and ends at the first line back in
+column 0), and in any text file a marked block named `block:NAME`, the lines from the one that holds
+`uak-region:` + `begin NAME` to the one that holds `uak-region:` + `end NAME`. A region starts at the decorators and at
+the comments directly above it (same indentation, no blank line between). Two definitions with one name are one region.
+
+What a task may change comes from the published plan (the shell passes its Paths), and where each region is comes from
+the base and the branch versions of the file, read here from Git, never from the branch's own declaration. A file that
+does not parse, markers that do not pair, a region that cannot be found: refused with a sentence, never allowed.
+Standard library only, Python 3.8+. Exit 0 ok, 1 refused (sentences on stdout), 2 usage."""
+import ast
+import difflib
+import re
+import subprocess
+import sys
+
+MARK = "uak-region:"
+BLOCK_RE = re.compile(re.escape(MARK) + r"(begin|end)[ \t]+([A-Za-z0-9_.$-]+)")
+PY_EXT = (".py", ".pyw")
+SH_EXT = (".sh", ".bash", ".ksh", ".zsh")
+JS_EXT = (".js", ".mjs", ".cjs", ".jsx", ".ts", ".mts", ".cts", ".tsx")
+SH_DEF = re.compile(r"^([ \t]*)(?:function[ \t]+([A-Za-z_][\w.:-]*)[ \t]*(?:\([ \t]*\))?[ \t]*(\{|$)|"
+                    r"([A-Za-z_][\w.:-]*)[ \t]*\([ \t]*\)[ \t]*(\{|\(|$))")
+SH_HEREDOC = re.compile(r"<<(-?)[ \t]*(['\"]?)([A-Za-z_]\w*)\2")
+JS_NAME = r"[A-Za-z_$][\w$]*"
+JS_FUNC = r"(?:async[ \t]+)?(?:function\b|\([^()]*\)[ \t]*(?::[^=]*)?=>|" + JS_NAME + r"[ \t]*=>)"
+JS_DEFS = (
+    re.compile(r"^(?:export[ \t]+(?:default[ \t]+)?)?(?:async[ \t]+)?function[ \t]*\*?[ \t]*(" + JS_NAME + r")[ \t]*[(<]"),
+    re.compile(r"^(?:export[ \t]+(?:default[ \t]+)?)?(?:abstract[ \t]+)?class[ \t]+(" + JS_NAME + r")\b"),
+    re.compile(r"^(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + JS_NAME + r")[ \t]*(?::[^=]*)?=[ \t]*" + JS_FUNC),
+    re.compile(r"^(" + JS_NAME + r"(?:\." + JS_NAME + r")*)[ \t]*=[ \t]*" + JS_FUNC),
+)
+CLOSERS = ("}", ")", "]")
+
+
+class Refused(Exception):
+    """A sentence for the person: the file or the claim cannot be checked, so nothing is allowed."""
+
+
+# ---------------------------------------------------------------- finding regions
+
+def kind_of(path, text):
+    low = path.lower()
+    if low.endswith(PY_EXT):
+        return "python"
+    if low.endswith(SH_EXT):
+        return "shell"
+    if low.endswith(JS_EXT):
+        return "js"
+    first = text.split("\n", 1)[0]
+    if first.startswith("#!"):
+        if "python" in first:
+            return "python"
+        if "node" in first or "deno" in first:
+            return "js"
+        if re.search(r"\b(ba|z|k|da)?sh\b", first):
+            return "shell"
+    return None
+
+
+def split_lines(text):
+    """Lines as Git numbers them: split at LF only; a CRLF file keeps its CR out of the scanners. A lone CR is refused:
+    Python would count it as a line end and every line number after it would be off by one."""
+    if "\r" in text.replace("\r\n", ""):
+        raise Refused("has a carriage return without a line feed; its regions cannot be numbered: claim the whole file")
+    lines = text.replace("\r\n", "\n").split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    return lines
+
+
+def raw_lines(text):
+    """The same lines, each with its own line ending as in the file (LF, CRLF, none at the end): what the task does not
+    hold is compared in these, never in split_lines (a CR added to a line `g` does not hold broke bash on it)."""
+    out = [line + "\n" for line in text.split("\n")]
+    out[-1] = out[-1][:-1]
+    if out[-1] == "":
+        out.pop()
+    return out
+
+
+def indent(line):
+    return len(line) - len(line.lstrip(" \t"))
+
+
+def comments_above(lines, start, col, prefixes):
+    """The first line of a region: its comments (and decorators) directly above, at its indentation, with no blank line.
+    A block's marker line is the block's, never a comment of the function under it."""
+    i = start - 1
+    while i >= 1:
+        prev = lines[i - 1]
+        s = prev.strip()
+        if not s or indent(prev) != col or not s.startswith(prefixes) or (i == 1 and s.startswith("#!")) or MARK in s:
+            break
+        i -= 1
+    return i + 1
+
+
+def python_regions(text, lines):
+    try:
+        tree = ast.parse(text.replace("\r\n", "\n"))
+    except (SyntaxError, ValueError) as exc:
+        where = getattr(exc, "lineno", None)
+        raise Refused("does not parse as Python (%s%s); its regions cannot be found: claim the whole file"
+                      % ("line %s: " % where if where else "", getattr(exc, "msg", None) or exc))
+    out = []
+
+    def visit(body, prefix):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                name = prefix + node.name
+                start = min([d.lineno for d in node.decorator_list] + [node.lineno])
+                start = comments_above(lines, start, indent(lines[node.lineno - 1]), ("#", "@"))
+                out.append((name, start, node.end_lineno))
+                visit(node.body, name + ".")
+                continue
+            for attr in ("body", "orelse", "finalbody"):
+                sub = getattr(node, attr, None)
+                if isinstance(sub, list) and sub and isinstance(sub[0], ast.stmt):
+                    visit(sub, prefix)
+            for h in getattr(node, "handlers", None) or []:
+                visit(h.body, prefix)
+            for c in getattr(node, "cases", None) or []:
+                visit(c.body, prefix)
+
+    visit(tree.body, "")
+    return out
+
+
+def scan_end(lines, i, col, skip):
+    """The last line of a definition that starts at line i (1-based): the first later line back at its indentation or
+    less ends it, inclusive when it closes (`}`, `)`, `]`), else the definition ended at the non-blank line before."""
+    last = i
+    j = i + 1
+    while j <= len(lines):
+        if j in skip:
+            last = j
+            j += 1
+            continue
+        line = lines[j - 1]
+        if line.strip():
+            if indent(line) <= col:
+                return j if line.lstrip(" \t").startswith(CLOSERS) else last
+            last = j
+        j += 1
+    return last
+
+
+def heredoc_lines(lines):
+    """Line numbers inside shell here-documents: a body at column 0 there is text, not the end of a function."""
+    skip, j = set(), 0
+    while j < len(lines):
+        m = SH_HEREDOC.search(lines[j]) if "<<<" not in lines[j] else None
+        if m:
+            word, dash = m.group(3), m.group(1) == "-"
+            k = j + 1
+            while k < len(lines) and (lines[k].lstrip("\t") if dash else lines[k]) != word:
+                k += 1
+            if k < len(lines):
+                skip.update(range(j + 2, k + 2))
+                j = k + 1
+                continue
+        j += 1
+    return skip
+
+
+def shell_regions(lines):
+    skip = heredoc_lines(lines)
+    out = []
+    for n, line in enumerate(lines, 1):
+        if n in skip:
+            continue
+        m = SH_DEF.match(line)
+        if not m:
+            continue
+        col = len(m.group(1))
+        name = m.group(2) or m.group(4)
+        opener = m.group(3) if m.group(2) else m.group(5)
+        start = comments_above(lines, n, col, ("#",))
+        first = n
+        if not opener:  # `name()` then `{` alone on the next line
+            k = n + 1
+            while k <= len(lines) and not lines[k - 1].strip():
+                k += 1
+            if k > len(lines) or lines[k - 1].strip() not in ("{", "("):
+                continue
+            first = k
+        out.append((name, start, scan_end(lines, first, col, skip)))
+    return nest(out)
+
+
+def js_regions(lines):
+    out = []
+    for n, line in enumerate(lines, 1):
+        for rx in JS_DEFS:
+            m = rx.match(line)
+            if m:
+                start = comments_above(lines, n, 0, ("//", "/*", "*", "@"))
+                out.append((m.group(1), start, scan_end(lines, n, 0, set())))
+                break
+    return out
+
+
+def nest(found):
+    """A definition inside another one's lines is named outer.inner (shell: a function defined in a function)."""
+    out = []
+    for name, s, e in found:
+        parent = None
+        for pname, ps, pe in out:
+            if ps <= s and e <= pe and (ps, pe) != (s, e):
+                if parent is None or (ps >= parent[1] and pe <= parent[2]):
+                    parent = (pname, ps, pe)
+        out.append(((parent[0] + "." if parent else "") + name, s, e))
+    return out
+
+
+def block_regions(lines):
+    out, open_ = [], None
+    seen = set()
+    for n, line in enumerate(lines, 1):
+        for m in BLOCK_RE.finditer(line):
+            what, name = m.group(1), m.group(2)
+            if what == "begin":
+                if open_:
+                    raise Refused("has the marker begin %s at line %d inside block %s (opened at line %d): blocks do not "
+                                  "nest" % (name, n, open_[0], open_[1]))
+                if name in seen:
+                    raise Refused("marks block %s twice (line %d): give each block its own name" % (name, n))
+                open_ = (name, n)
+            else:
+                if not open_ or open_[0] != name:
+                    raise Refused("has the marker end %s at line %d with no begin %s open before it" % (name, n, name))
+                out.append(("block:" + name, open_[1], n))
+                seen.add(name)
+                open_ = None
+    if open_:
+        raise Refused("opens block %s at line %d and never ends it (end %s)" % (open_[0], open_[1], open_[0]))
+    return out
+
+
+def find_regions(path, text):
+    """{name: [(start, end), ...]} for one version of a file, and its kind (None: marked blocks only)."""
+    lines = split_lines(text)
+    kind = kind_of(path, text)
+    found = block_regions(lines)
+    if kind == "python":
+        found += python_regions(text, lines)
+    elif kind == "shell":
+        found += shell_regions(lines)
+    elif kind == "js":
+        found += js_regions(lines)
+    regs = {}
+    for name, s, e in found:
+        regs.setdefault(name, []).append((s, e))
+    return regs, kind, lines
+
+
+# ---------------------------------------------------------------- specs (what the plan names)
+
+def parse_spec(spec):
+    """("fn", "Class.method") | ("block", NAME) | ("new", NAME)."""
+    if spec.startswith("block:"):
+        return "block", spec[6:]
+    if spec.startswith("new:"):
+        return "new", spec[4:]
+    return "fn", spec
+
+
+def spans_for(spec, regs, old_regs=None):
+    kind, name = parse_spec(spec)
+    if kind == "block":
+        return list(regs.get("block:" + name, []))
+    if kind == "new":
+        if old_regs is not None and (name in old_regs or "block:" + name in old_regs):
+            return []
+        return list(regs.get(name, [])) + list(regs.get("block:" + name, []))
+    return list(regs.get(name, []))
+
+
+def show(path, spec):
+    return "%s#%s" % (path, spec)
+
+
+# ---------------------------------------------------------------- Git
+
+def git_blob(repo, rev, path):
+    obj = (":" + path) if rev == ":0" else "%s:%s" % (rev, path)
+    p = subprocess.run(["git", "-C", repo, "cat-file", "blob", obj], capture_output=True)
+    if p.returncode != 0:
+        return None
+    return p.stdout.decode("utf-8", "surrogateescape")
+
+
+FOLD = {"Á": "á", "É": "é", "Í": "í", "Ó": "ó", "Ú": "ú", "Ü": "ü", "Ñ": "ñ", "À": "à", "È": "è", "Ì": "ì", "Ò": "ò",
+        "Ù": "ù", "Â": "â", "Ê": "ê", "Î": "î", "Ô": "ô", "Û": "û", "Ç": "ç", "Ã": "ã", "Õ": "õ"}
+
+
+def fold(p):
+    """The case folding of normalize_paths (ASCII and the accented capitals it lists)."""
+    return "".join(FOLD.get(c, c.lower() if c < "\x80" else c) for c in p)
+
+
+def resolve(repo, rev, folded):
+    """The real path in REV whose folded form is `folded` (Paths are case-folded); None when absent, a Refused when two."""
+    p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", "--name-only", rev],
+                       capture_output=True)
+    if p.returncode != 0:
+        raise Refused("cannot read the base %s" % rev)
+    hits = [n for n in p.stdout.decode("utf-8", "surrogateescape").split("\0") if n and fold(n) == folded]
+    if len(hits) > 1:
+        raise Refused("%s names %d files that differ only in case (%s): claim them whole" % (folded, len(hits), ", ".join(hits)))
+    return hits[0] if hits else None
+
+
+def read_tsv(path, width):
+    rows = []
+    with open(path, encoding="utf-8", errors="surrogateescape") as fh:
+        for line in fh:
+            line = line.rstrip("\n").rstrip("\r")
+            if line:
+                parts = line.split("\t")
+                if len(parts) != width:
+                    raise Refused("internal: a malformed line in %s: %r" % (path, line))
+                rows.append(parts)
+    return rows
+
+
+# ---------------------------------------------------------------- plan
+
+def plan(repo, rev, specs_file, rev_name=None):
+    problems = []
+    cache = {}
+    for folded, spec in read_tsv(specs_file, 2):
+        try:
+            if folded not in cache:
+                real = resolve(repo, rev, folded)
+                if real is None:
+                    cache[folded] = Refused("is not a file in the base (%s): a new file is claimed whole (%s)"
+                                            % (rev_name or rev, folded))
+                else:
+                    text = git_blob(repo, rev, real)
+                    try:
+                        cache[folded] = (real,) + find_regions(real, text or "")
+                    except Refused as exc:
+                        cache[folded] = exc
+            got = cache[folded]
+            if isinstance(got, Refused):
+                raise got
+            real, regs, kind, _ = got
+            k, name = parse_spec(spec)
+            if k == "fn" and kind is None:
+                raise Refused("has no parser for functions (Python, shell and JavaScript have one): claim a marked block "
+                              "(%s#block:NAME) or the whole file" % real)
+            if k == "new":
+                if name in regs or "block:" + name in regs:
+                    raise Refused("already has %s in the base: it is not new; claim it as %s" % (
+                        name, show(real, name if name in regs else "block:" + name)))
+                continue
+            if not spans_for(spec, regs):
+                names = sorted(regs)
+                listed = ", ".join(names[:25]) + (" and %d more" % (len(names) - 25) if len(names) > 25 else "")
+                raise Refused("has no region %s in the base; it has: %s" % (spec, listed or "no region at all"))
+        except Refused as exc:
+            hint = ""
+            if "is not a file" in str(exc) and "#" not in folded:
+                hint = " (if %s#%s is itself a file name, write its # as \\#)" % (folded, spec)
+            problems.append("%s: %s%s." % (show(folded, spec), exc, hint))
+    for p in problems:
+        print(p)
+    return 1 if problems else 0
+
+
+# ---------------------------------------------------------------- check
+
+def innermost(regs, line):
+    best = None
+    for name, spans in regs.items():
+        for s, e in spans:
+            if s <= line <= e and (best is None or e - s < best[2] - best[1]):
+                best = (name, s, e)
+    return best
+
+
+def allowed_line(n, lines, regs, owned):
+    """owned: the spans of the task's regions in this version. A blank line next to one (through blank lines) is
+    allowed; any other line must lie in an owned span, and no region holding it may cross that span."""
+    text = lines[n - 1] if 0 < n <= len(lines) else ""
+    if not text.strip():
+        for s, e in owned:
+            a, b = s, e
+            while a > 1 and not lines[a - 2].strip():
+                a -= 1
+            while b < len(lines) and not lines[b].strip():
+                b += 1
+            if a <= n <= b:
+                return True
+        return False
+    for s, e in owned:
+        if s <= n <= e:
+            ok = True
+            for spans in regs.values():
+                for rs, re_ in spans:
+                    if rs <= n <= re_ and not ((s <= rs and re_ <= e) or (rs <= s and e <= re_)):
+                        ok = False
+            if ok:
+                return True
+    return False
+
+
+def ranges(nums):
+    out = []
+    for n in nums:
+        if out and n == out[-1][1] + 1:
+            out[-1][1] = n
+        else:
+            out.append([n, n])
+    return out
+
+
+def opcodes(a, b):
+    """Changed line ranges (0-based, end exclusive) of a -> b; the common head and tail are cut first (speed)."""
+    lo = 0
+    while lo < len(a) and lo < len(b) and a[lo] == b[lo]:
+        lo += 1
+    hi = 0
+    while hi < len(a) - lo and hi < len(b) - lo and a[-1 - hi] == b[-1 - hi]:
+        hi += 1
+    sm = difflib.SequenceMatcher(None, a[lo:len(a) - hi], b[lo:len(b) - hi], autojunk=False)
+    return [(t, i1 + lo, i2 + lo, j1 + lo, j2 + lo) for t, i1, i2, j1, j2 in sm.get_opcodes() if t != "equal"]
+
+
+# ---------------------------------------------------------------- what the task does not hold stays as it was
+
+OWN, NEW = "\0own", "\0new"
+JS_CLOSE = {"}": ("{", "${"), ")": ("(",), "]": ("[",)}
+JS_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^")
+JS_REGEX_WORDS = ("return", "typeof", "case", "do", "else", "in", "of", "void", "yield", "await", "delete", "new")
+
+
+def union(spans):
+    out = []
+    for s, e in sorted(spans):
+        if out and s <= out[-1][1] + 1:
+            out[-1][1] = max(out[-1][1], e)
+        else:
+            out.append([s, e])
+    return [tuple(x) for x in out]
+
+
+def inside(s, e, ivs):
+    return any(a <= s and e <= b for a, b in ivs)
+
+
+def skeleton(lines, owned, new=()):
+    """The file as the task may not change it, as (key, first, last) entries in order: each stretch of the task's
+    regions is one entry (OWN; NEW when it holds only regions the task declares new), every other non-blank line is
+    itself. Blank lines are left out (the line check rules them)."""
+    ivs = [(s, e, OWN if any(a <= e and s <= b for a, b in owned) else NEW) for s, e in union(list(owned) + list(new))]
+    out, k, n = [], 0, 1
+    while n <= len(lines):
+        while k < len(ivs) and ivs[k][1] < n:
+            k += 1
+        if k < len(ivs) and ivs[k][0] <= n:
+            out.append((ivs[k][2], n, ivs[k][1]))
+            n = ivs[k][1] + 1
+            continue
+        if lines[n - 1].strip():
+            out.append((lines[n - 1], n, n))
+        n += 1
+    return out
+
+
+def aligned(a, b):
+    """The pairs (i, j) of entries a[i] == b[j] that line up, and the opcodes that do not."""
+    ops = opcodes(a, b)
+    pairs, i, j = [], 0, 0
+    for _, i1, i2, j1, j2 in ops:
+        pairs += [(i + d, j + d) for d in range(i1 - i)]
+        i, j = i2, j2
+    pairs += [(i + d, j + d) for d in range(len(a) - i)]
+    return pairs, ops
+
+
+def anchors(skel, mapping=None):
+    """line -> the base skeleton entry that holds it (a branch entry is mapped to the base entry it lines up with)."""
+    at = {}
+    for idx, (_, s, e) in enumerate(skel):
+        key = idx if mapping is None else mapping.get(idx, ("branch", idx))
+        for n in range(s, e + 1):
+            at[n] = key
+    return at.get
+
+
+def python_context(text, anchor):
+    """line -> the statements that hold it (kind, field, name, where each starts) and whether it starts its own: a line
+    the branch puts in another statement, an `else:`, a call's brackets or a string, reads differently."""
+    ctx = {}
+
+    def visit(body, field, path):
+        for node in body:
+            if not isinstance(node, ast.stmt):
+                continue
+            me = path + ((type(node).__name__, field, getattr(node, "name", ""), anchor(node.lineno)),)
+            start = min([d.lineno for d in getattr(node, "decorator_list", [])] + [node.lineno])
+            for n in range(start, node.end_lineno + 1):
+                ctx[n] = (me, n == node.lineno)
+            for attr in ("body", "orelse", "finalbody"):
+                sub = getattr(node, attr, None)
+                if isinstance(sub, list):
+                    visit(sub, attr, me)
+            for h in getattr(node, "handlers", None) or []:
+                visit(h.body, "handler", me + (("except", anchor(h.lineno)),))
+            for c in getattr(node, "cases", None) or []:
+                visit(c.body, "case", me + (("case", anchor(c.pattern.lineno)),))
+
+    visit(ast.parse(text.replace("\r\n", "\n")).body, "body", ())
+    return ctx
+
+
+def shell_context(lines, anchor):
+    """line -> what is open where it starts (quotes, $( ), { }, if/case/do and the branch of each, a continuation): a
+    small reader, wrong in the same way on both versions; a here-document body is text."""
+    skip = heredoc_lines(lines)
+    stack, out, cont = [], {}, False
+    for n, line in enumerate(lines, 1):
+        if n in skip:
+            out[n] = (tuple(stack), "heredoc")
+            continue
+        out[n] = (tuple(stack), cont)
+        a, i, size, cmd, cont = anchor(n), 0, len(line), True, False
+        while i < size:
+            top, c = (stack[-1][0] if stack else ""), line[i]
+            if top == "'":
+                j = line.find("'", i)
+                if j < 0:
+                    break
+                stack.pop()
+                i = j + 1
+                continue
+            if top in ('"', "$'", "`"):
+                if c == "\\":
+                    i += 2
+                elif (top, c) in (('"', '"'), ("$'", "'"), ("`", "`")):
+                    stack.pop()
+                    i += 1
+                elif top != "$'" and line.startswith(("$(", "${"), i):
+                    stack.append((line[i:i + 2], a))
+                    i += 2
+                elif top == '"' and c == "`":
+                    stack.append(("`", a))
+                    i += 1
+                else:
+                    i += 1
+                continue
+            if c == "\\":
+                cont = i == size - 1
+                i += 2
+            elif c in " \t<>":
+                i += 1
+            elif c == "#" and (i == 0 or line[i - 1] in " \t;&|("):
+                break
+            elif line.startswith(("$'", "$(", "${"), i):
+                stack.append((line[i:i + 2], a))
+                i, cmd = i + 2, line[i + 1] == "("
+            elif c in "'\"`":
+                stack.append((c, a))
+                i, cmd = i + 1, c == "`"
+            elif c == "(":
+                stack.append(("(", a))
+                i, cmd = i + 1, True
+            elif c == ")":
+                if top in ("(", "$("):
+                    stack.pop()
+                i, cmd = i + 1, True
+            elif c == "}" and top == "${":
+                stack.pop()
+                i += 1
+            elif c in ";&|":
+                if line.startswith((";;", ";&"), i) and top == "case":
+                    stack[-1] = ("case", a)
+                    i += 1
+                i, cmd = i + 1, True
+            else:
+                j = i
+                while j < size and line[j] not in " \t;&|()<>'\"`\\$#" and (line[j] != "}" or top != "${"):
+                    j += 1
+                if j == i:
+                    i += 1
+                    continue
+                w = line[i:j]
+                if cmd:
+                    if w in ("if", "case", "do", "{"):
+                        stack.append((w, a))
+                    elif w in ("elif", "else") and top in ("if", "elif", "else"):
+                        stack[-1] = (w, a)
+                    elif (w, top) in (("fi", "if"), ("fi", "elif"), ("fi", "else"), ("esac", "case"), ("done", "do"), ("}", "{")):
+                        stack.pop()
+                cmd = cmd and w in ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "}", "time")
+                i = j
+    return out
+
+
+def js_context(lines, anchor):
+    """line -> what is open where it starts (brackets, template literals, block comments): a small reader, wrong in the
+    same way on both versions. A quote left open at the end of a line is closed there (JS strings do not span lines)."""
+    stack, out = [], {}
+    for n, line in enumerate(lines, 1):
+        out[n] = tuple(stack)
+        a, i, size, prev = anchor(n), 0, len(line), ""
+        while i < size:
+            top, c = (stack[-1][0] if stack else ""), line[i]
+            if top == "/*":
+                j = line.find("*/", i)
+                if j < 0:
+                    break
+                stack.pop()
+                i = j + 2
+            elif top in ("'", '"', "`"):
+                if c == "\\":
+                    i += 2
+                    continue
+                if c == top:
+                    stack.pop()
+                    prev = "a"
+                elif top == "`" and line.startswith("${", i):
+                    stack.append(("${", a))
+                    i += 1
+                i += 1
+            elif c in " \t":
+                i += 1
+            elif line.startswith("//", i):
+                break
+            elif line.startswith("/*", i):
+                stack.append(("/*", a))
+                i += 2
+            elif c in "'\"`":
+                stack.append((c, a))
+                i += 1
+            elif c == "/" and (prev == "" or prev in JS_REGEX_AFTER or prev in JS_REGEX_WORDS):
+                j, cls = i + 1, False
+                while j < size and (line[j] != "/" or cls):
+                    if line[j] == "\\":
+                        j += 1
+                    elif line[j] in "[]":
+                        cls = line[j] == "["
+                    j += 1
+                i, prev = j + 1, "a"
+            elif c in "{([":
+                stack.append((c, a))
+                i, prev = i + 1, c
+            elif c in JS_CLOSE:
+                if top in JS_CLOSE[c]:
+                    stack.pop()
+                i, prev = i + 1, c
+            elif c.isalnum() or c in "_$":
+                j = i
+                while j < size and (line[j].isalnum() or line[j] in "_$"):
+                    j += 1
+                i, prev = j, line[i:j]
+            else:
+                i, prev = i + 1, c
+        if stack and stack[-1][0] in ("'", '"') and not line.endswith("\\"):
+            stack.pop()
+    return out
+
+
+def context(kind, text, lines, anchor):
+    if kind == "python":
+        return python_context(text, anchor)
+    if kind == "shell":
+        return shell_context(lines, anchor)
+    return js_context(lines, anchor)
+
+
+def say(nums):
+    return ", ".join(("line %d" % a) if a == b else ("lines %d-%d" % (a, b)) for a, b in ranges(sorted(nums)))
+
+
+def by_region(regs, nums):
+    """Consecutive line numbers grouped by the innermost region that holds them: [(region or None, [n, ...])]."""
+    out = []
+    for n in sorted(nums):
+        inner = innermost(regs, n)
+        name = inner[0] if inner else None
+        if out and out[-1][0] == name and n == out[-1][1][-1] + 1:
+            out[-1][1].append(n)
+        else:
+            out.append((name, [n]))
+    return out
+
+
+def unowned_unchanged(path, old, new, own, others, task, covered):
+    """Every region the task does not hold is byte-identical in the branch (one that holds a region of the task: its
+    other lines), every region of the base still exists unless the task holds it, the code outside every region stays
+    as it was except a region the task declares new, no marker line of a block changes, and every line the task does
+    not hold is read in the same context (a string, a bracket, an `else:` opened by the task's lines does not reach
+    it). Where each region of the task is comes from the branch, and the rest of the file must line up with the base
+    around it, so a region that grows over code it does not hold is refused. Sentences; covered: lines said already."""
+    old_text, old_regs, _ = old
+    new_text, new_regs, _ = new
+    old_lines, new_lines = raw_lines(old_text), raw_lines(new_text)  # compared byte for byte, line endings included
+    errs = []
+    if old_text.startswith("\ufeff") != new_text.startswith("\ufeff"):
+        errs.append("%s: the branch adds or removes a byte order mark: it changes how the whole file is read, so only "
+                    "with the whole file claimed (%s)" % (path, path))
+
+    def region(name):
+        return ("in region %s, not a region of %s" % (name, task)) if name else "outside every region"
+
+    fixed = [spec for spec in own if parse_spec(spec)[0] != "new"]
+    fresh = [spec for spec in own if parse_spec(spec)[0] == "new"]
+    own_old = union([sp for spec in fixed for sp in spans_for(spec, old_regs)])
+    own_new = union([sp for spec in fixed for sp in spans_for(spec, new_regs)])
+    new_new = union([sp for spec in fresh for sp in spans_for(spec, new_regs, old_regs)])
+    named = [(spec, s, e) for spec in own for s, e in spans_for(spec, new_regs, old_regs)]
+    fresh_names = set()
+    for spec in fresh:
+        fresh_names.update((parse_spec(spec)[1], "block:" + parse_spec(spec)[1]))
+    kind_old, kind_new = kind_of(path, old_text), kind_of(path, new_text)
+    if kind_old != kind_new:
+        errs.append("%s: the branch changes how the file is read (%s, the base %s): its first line changes only with the "
+                    "whole file claimed (%s)" % (path, kind_new or "no parser", kind_old or "no parser", path))
+    # Markers: the same lines in the same order (a block declared new adds its own); moving one is caught below.
+    def markers(lines, skip):
+        return [(n, line.strip()) for n, line in enumerate(lines, 1)
+                if BLOCK_RE.search(line) and not all(m.group(2) in skip for m in BLOCK_RE.finditer(line))]
+    mo = markers(old_lines, ())
+    mn = markers(new_lines, {name[6:] for name in fresh_names if name.startswith("block:")})
+    if [t for _, t in mo] != [t for _, t in mn]:
+        _, ops = aligned([t for _, t in mo], [t for _, t in mn])
+        what = []
+        for _, i1, i2, j1, j2 in ops[:3]:
+            what += ["line %d of the base `%s`" % mo[k] for k in range(i1, i2)]
+            what += ["line %d of the branch `%s`" % mn[k] for k in range(j1, j2)]
+        errs.append("%s: the branch adds, removes or changes the marker lines of a block (%s): a marker changes only "
+                    "with the whole file claimed (%s)" % (path, "; ".join(what[:4]), path))
+    # The code the task does not hold, in order, around the stretches it holds.
+    so = skeleton(old_lines, own_old)
+    sn = skeleton(new_lines, own_new, new_new)
+    pairs, ops = aligned([k for k, _, _ in so], [k for k, _, _ in sn])
+    said = []
+    for _, i1, i2, j1, j2 in ops:
+        left, right = so[i1:i2], sn[j1:j2]
+        mine = [k for k, _, _ in left + right if k in (OWN, NEW)]
+        if len(mine) == len(left) + len(right) and sum(k == OWN for k, _, _ in right) <= sum(k == OWN for k, _, _ in left):
+            continue  # the task deletes a region of its own, or adds one it declares new
+        gone = [s for k, s, _ in left if k not in (OWN, NEW) and s not in covered["base"]]
+        for name, nums in by_region(old_regs, gone):
+            into = [spec for spec, s, e in named if any(s <= n2 <= e and new_lines[n2 - 1] == old_lines[nums[0] - 1]
+                                                         for n2 in range(s, e + 1))]
+            how = ("%s of %s now spans them: its extent grew over code it does not hold" % (show(path, into[0]), task)
+                   if into else "they were deleted, moved or changed")
+            said.append("%s: %s of the base, %s, left its place outside the regions of %s: %s"
+                        % (path, say(nums), region(name), task, how))
+        added = [s for k, s, _ in right if k not in (OWN, NEW) and s not in covered["branch"]]
+        for name, nums in by_region(new_regs, added):
+            said.append("%s: the branch adds or moves %s, %s" % (path, say(nums), region(name)))
+        if sum(k == OWN for k, _, _ in right) > sum(k == OWN for k, _, _ in left):
+            s = [s for k, s, _ in right if k == OWN][0]
+            held = [spec for spec, a, b in named if a <= s <= b]
+            said.append("%s: %s of %s stands at line %d of the branch, where it was not in the base: a region of a task "
+                        "moves only with the whole file claimed" % (path, show(path, held[0] if held else "?"), task, s))
+    # A region the task declares new lies outside every region it does not hold.
+    for s, e in new_new:
+        if inside(s, e, own_new):
+            continue
+        for name, spans in sorted(new_regs.items()):
+            if name in fresh_names:
+                continue
+            for rs, re_ in spans:
+                if rs <= s and e <= re_ and not inside(rs, re_, own_new):
+                    said.append("%s: the new region at %s of the branch lies %s" % (path, say(range(s, e + 1)), region(name)))
+    # Every region of the base the task does not hold: still there, and the same.
+    for name in sorted(old_regs):
+        spans = old_regs[name]
+        if all(inside(s, e, own_old) for s, e in spans):
+            continue
+        holders = [label for label, spec in others if parse_spec(spec)[0] != "new" and
+                   (parse_spec(spec)[1] if parse_spec(spec)[0] == "fn" else "block:" + parse_spec(spec)[1]) == name]
+        mine = {n for s, e in spans for n in range(s, e + 1)}
+        quiet = bool(mine & covered["base"]) and not holders
+        got = new_regs.get(name, [])
+        if not got:
+            if not holders and not quiet:
+                said.append("%s: the branch deletes or renames %s, which is not a region of %s" % (path, show(path, name), task))
+            continue
+        if len(got) != len(spans):
+            said.append("%s: the branch has %d definition(s) of %s where the base has %d" % (path, len(got), show(path, name), len(spans)))
+            continue
+        for (s, e), (s2, e2) in zip(spans, got):
+            if inside(s, e, own_old) or any(s <= a and b <= e for a, b in own_old):
+                continue  # held by the task, or it holds a region of the task: its other lines are checked above
+            if old_lines[s - 1:e] != new_lines[s2 - 1:e2] and not (quiet or covered["branch"] & set(range(s2, e2 + 1))):
+                whose = ("which %s holds" % ", ".join(holders)) if holders else "not a region of %s" % task
+                said.append("%s: the branch changes %s (%s of the base, %s of the branch), %s"
+                            % (path, show(path, name), say(range(s, e + 1)), say(range(s2, e2 + 1)), whose))
+    # The lines the task does not hold are read as they were (strings, brackets, blocks, statements).
+    if kind_old and kind_old == kind_new:
+        ctx_old = context(kind_old, old_text, old[2], anchors(so))  # the scanners read lines without their CR
+        ctx_new = context(kind_new, new_text, new[2], anchors(sn, {j: i for i, j in pairs}))
+        moved = [(so[i][1], sn[j][1]) for i, j in pairs if so[i][0] not in (OWN, NEW)
+                 and ctx_old.get(so[i][1]) != ctx_new.get(sn[j][1])
+                 and so[i][1] not in covered["base"] and sn[j][1] not in covered["branch"]]
+        where = dict((b, a) for a, b in moved)
+        for name, nums in by_region(new_regs, [b for _, b in moved]):
+            inner = innermost(old_regs, where[nums[0]])
+            said.append("%s: the branch reads %s (%s of the base), %s, in another context than the base: a string, "
+                        "comment, bracket or block that a change of %s opens or closes reaches it"
+                        % (path, say(nums), say([where[n] for n in nums]), region(inner[0] if inner else None), task))
+    errs += said[:8]
+    if len(said) > 8:
+        errs.append("%s: and %d more way(s) the branch changes what %s does not hold" % (path, len(said) - 8, task))
+    return errs
+
+
+def check_file(path, old_text, new_text, own, others, task):
+    """Sentences for every way the change from old_text to new_text leaves the task's regions (empty: allowed)."""
+    errs = []
+    if old_text is None:
+        return ["%s is not in the base: a region claim cannot add a file; claim it whole (%s)" % (path, path)]
+    if new_text is None:
+        return ["%s is deleted: a region claim cannot delete a file; claim it whole (%s)" % (path, path)]
+    try:
+        old_regs, _, old_lines = find_regions(path, old_text)
+    except Refused as exc:
+        return ["%s in the base %s" % (path, exc)]
+    try:
+        new_regs, _, new_lines = find_regions(path, new_text)
+    except Refused as exc:
+        return ["%s in the branch %s" % (path, exc)]
+    for spec in own:
+        k, name = parse_spec(spec)
+        if k == "new" and (name in old_regs or "block:" + name in old_regs):
+            errs.append("%s: %s already exists in the base, so it is no longer new; a human amends the Paths to %s"
+                        % (show(path, spec), name, show(path, name)))
+    owned_old = [s for spec in own for s in spans_for(spec, old_regs, old_regs) if parse_spec(spec)[0] != "new"]
+    owned_new = [s for spec in own for s in spans_for(spec, new_regs, old_regs)]
+    bad = []  # (side, first, last, hunk, region or None)
+    covered = {"base": set(), "branch": set()}  # the lines of every hunk refused here: said once, not again below
+    # Hunks of the bytes, line endings included: a line that only gains or loses a CR or the file's final newline is
+    # a change (UAK-204, review round 2); split_lines only numbers the lines and finds the regions.
+    raw_old, raw_new = raw_lines(old_text), raw_lines(new_text)
+    for _, i1, i2, j1, j2 in opcodes(raw_old, raw_new):
+        before = len(bad)
+        hunk = "@@ -%d,%d +%d,%d @@" % (i1 + (1 if i2 > i1 else 0), i2 - i1, j1 + (1 if j2 > j1 else 0), j2 - j1)
+        # One sentence per stretch of refused lines, said on the branch side when both sides of the hunk are refused.
+        for side, lines, regs, owned, lo, hi in (("branch", raw_new, new_regs, owned_new, j1, j2),
+                                                 ("base", raw_old, old_regs, owned_old, i1, i2)):
+            out = [n for n in range(lo + 1, hi + 1) if not allowed_line(n, lines, regs, owned)]
+            for a, b in ranges(out):
+                inner = innermost(regs, a)
+                bad.append((side, a, b, hunk, inner[0] if inner else None))
+            if out:
+                break
+        if len(bad) > before:
+            covered["base"].update(range(i1 + 1, i2 + 1))
+            covered["branch"].update(range(j1 + 1, j2 + 1))
+    for side, a, b, hunk, region in bad[:6]:
+        where = ("in region %s, not a region of %s" % (region, task)) if region else "outside every region"
+        lines = "line %d" % a if a == b else "lines %d-%d" % (a, b)
+        errs.append("%s: the change at %s of the %s (hunk %s) falls %s" % (path, lines, side, hunk, where))
+    if len(bad) > 6:
+        errs.append("%s: and %d more change(s) outside the regions of %s" % (path, len(bad) - 6, task))
+    for label, spec in others:
+        k, name = parse_spec(spec)
+        if k == "new":
+            continue
+        key = name if k == "fn" else "block:" + name
+        if key in old_regs and key not in new_regs:
+            errs.append("%s: the branch deletes or renames %s, which %s holds" % (path, show(path, spec), label))
+    # The line check above takes each region where the branch says it is, so a region of the task that grows over
+    # code it does not hold passes it; the invariant below is computed from both versions (UAK-204, review round 1).
+    errs += unowned_unchanged(path, (old_text, old_regs, old_lines), (new_text, new_regs, new_lines), own, others, task, covered)
+    return errs
+
+
+def check(repo, old, new, files_file, specs_file, task):
+    specs = read_tsv(specs_file, 3)
+    errs = []
+    for real, folded in read_tsv(files_file, 2):
+        own = [s for label, p, s in specs if label == "self" and p == folded]
+        others = [(label, s) for label, p, s in specs if label != "self" and p == folded]
+        if not own:
+            errs.append("%s: no region of %s names this file" % (real, task))
+            continue
+        errs += check_file(real, git_blob(repo, old, real), git_blob(repo, new, real), own, others, task)
+    for e in errs:
+        print(e)
+    return 1 if errs else 0
+
+
+# ---------------------------------------------------------------- command line
+
+def main(argv):
+    # One sentence a line, LF only: on Windows Python writes CRLF, and the shell that reads the sentences (`head -n 4 |
+    # tr '\n' ' '`) kept the CR, which cut the gate's reason after the first one (CI run 46182954444, windows (1)).
+    try:
+        sys.stdout.reconfigure(newline="\n")
+    except (AttributeError, ValueError):
+        pass
+    if not argv:
+        print(__doc__.strip().split("\n\n")[1])
+        return 2
+    cmd, rest = argv[0], argv[1:]
+    opts, pos = {}, []
+    i = 0
+    while i < len(rest):
+        if rest[i].startswith("--") and i + 1 < len(rest):
+            opts[rest[i][2:]] = rest[i + 1]
+            i += 2
+        else:
+            pos.append(rest[i])
+            i += 1
+    try:
+        if cmd == "list" and len(pos) == 1:
+            with open(pos[0], "rb") as fh:
+                text = fh.read().decode("utf-8", "surrogateescape")
+            regs, _, _ = find_regions(opts.get("as", pos[0]), text)
+            for name in sorted(regs, key=lambda n: (regs[n][0][0], n)):
+                print("%s\t%s" % (name, ",".join("%d-%d" % se for se in regs[name])))
+            return 0
+        if cmd == "plan" and {"repo", "rev", "specs"} <= set(opts):
+            return plan(opts["repo"], opts["rev"], opts["specs"], opts.get("rev-name"))
+        if cmd == "check" and {"repo", "old", "new", "files", "specs", "task"} <= set(opts):
+            return check(opts["repo"], opts["old"], opts["new"], opts["files"], opts["specs"], opts["task"])
+    except Refused as exc:
+        print("%s %s." % (pos[0] if pos else "the file", exc))
+        return 1
+    except Exception as exc:  # noqa: BLE001 - never a traceback, never an allow
+        print("regions.py could not check this (%s: %s): refused." % (type(exc).__name__, exc))
+        return 1
+    print("usage: " + __doc__.strip().split("\n\n")[1].splitlines()[0].strip())
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

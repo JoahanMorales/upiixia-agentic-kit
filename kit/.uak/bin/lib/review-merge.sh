@@ -771,9 +771,27 @@ rm_ci_release() {
   rm_ci_checks "$(field "$RECORD" PR)" "$RM_REVIEWED_TIP" || return 1
   RM_CI_RELEASED=yes
 }
+# The lines this merge changes in a file the task holds by regions (UAK-204) lie in the task's regions, as lib/regions.py
+# finds them in the base tip and in the staged candidate (never what the branch declares), and no region another live
+# claim holds is deleted or renamed. Out of scope otherwise, like a file outside Paths: the reason names the hunk.
+rm_region_check() {
+  local c out
+  awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/merge-regions" > "$TXROOT/merge-region-specs"
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
+    normalize_paths "$(field "$c" Paths)" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/merge-region-specs"
+  done
+  out=$(regions_py check --repo "$RM_BUILD" --old "$RM_BASE_TIP" --new :0 --files "$TXROOT/merge-region-files" --specs "$TXROOT/merge-region-specs" --task "$ID") && return 0
+  RM_REASON="Change outside the regions of $ID: $(printf '%s\n' "$out" | head -n 4 | tr '\n' ' ' | sed 's/ $//')"
+  return 1
+}
 rm_gate_scope() {
   local code path additive owner_t added
   normalize_paths "$(rm_task_value Paths)" > "$TXROOT/merge-allowed" || { RM_REASON='Invalid claim Paths'; return 1; }
+  # Regions (UAK-204): a file held only by regions is not a whole path; its lines are checked by rm_region_check.
+  local tab; tab=$(printf '\t'); : > "$TXROOT/merge-region-files"
+  grep "$tab" "$TXROOT/merge-allowed" > "$TXROOT/merge-regions" || :
+  [ ! -s "$TXROOT/merge-regions" ] || { grep -v "$tab" "$TXROOT/merge-allowed" > "$TXROOT/merge-whole" || :; mv "$TXROOT/merge-whole" "$TXROOT/merge-allowed"; }
   # Additive-Paths (PROJECT.md, e.g. `e2e/, tests/`): NEW files there need no reservation; edits still do.
   # Why (UpiixSol): 4 of 11 decisions were "this task adds a new test file outside its Paths", 15 min each.
   : > "$TXROOT/merge-additive"
@@ -809,7 +827,8 @@ rm_gate_scope() {
   : > "$TXROOT/merge-generated"
   UAK_SCOPE_SHARED=$UAK_SHARED_RES UAK_SCOPE_GEN="$TXROOT/merge-generated-list" UAK_SCOPE_GENOUT="$TXROOT/merge-generated" \
   UAK_SCOPE_ENGINE=$RM_ENGINE UAK_SCOPE_RELEASED="$TXROOT/merge-released" UAK_SCOPE_LIBOK="$TXROOT/merge-libok" \
-  UAK_SCOPE_ALLOWED="$TXROOT/merge-allowed" UAK_SCOPE_ADDITIVE="$TXROOT/merge-additive" awk '
+  UAK_SCOPE_ALLOWED="$TXROOT/merge-allowed" UAK_SCOPE_ADDITIVE="$TXROOT/merge-additive" \
+  UAK_SCOPE_REGIONS="$TXROOT/merge-regions" UAK_SCOPE_RGNOUT="$TXROOT/merge-region-files" awk '
     function load(f, list,   n, l) { n = 0; while ((getline l < f) > 0) if (l != "") list[++n] = l; close(f); return n }
     function fold(p) {
       gsub("Á", "á", p); gsub("É", "é", p); gsub("Í", "í", p); gsub("Ó", "ó", p); gsub("Ú", "ú", p); gsub("Ü", "ü", p)
@@ -844,6 +863,8 @@ rm_gate_scope() {
       }
       close(ENVIRON["UAK_SCOPE_GEN"]); genout = ENVIRON["UAK_SCOPE_GENOUT"]
       na = load(ENVIRON["UAK_SCOPE_ALLOWED"], allow); nd = load(ENVIRON["UAK_SCOPE_ADDITIVE"], add)
+      while ((getline l < ENVIRON["UAK_SCOPE_REGIONS"]) > 0) if ((t = index(l, "\t")) > 1) rset[substr(l, 1, t - 1)] = 1
+      close(ENVIRON["UAK_SCOPE_REGIONS"]); rgnout = ENVIRON["UAK_SCOPE_RGNOUT"]
       nfx = split("/fixtures/ /testdata/ /__fixtures__/ /test-fixtures/", fx, " ")
       nkeep = split("/contracts/ /types/ /shared-types/ /migrations/ /db/migration/ /.github/ /.uak/", keep, " ")
       # Each is a "*/name/*" pattern on "/path/": "*/*.lock/*" is any ".lock/" (the path starts with a slash).
@@ -876,6 +897,11 @@ rm_gate_scope() {
       if (sk == 2) print path >> rel
       p = fold(path)
       if (under(p, allow, na)) next
+      # Held by regions only: an edit of the file with its mode kept, checked line by line after this pass.
+      if (p in rset) {
+        if (st != "M" || omode != nmode || nmode == "120000") { print "regionfile"; print path; exit }
+        print path "\t" p >> rgnout; next
+      }
       # A generated file: only one the human did not keep (sk 0: no shared resource, and never .github/ or guard), never a
       # symlink; its content is checked against its command after the merge, not trusted here.
       # Only a plain file, added or edited with its mode kept (a deletion or a mode change goes to the human).
@@ -892,8 +918,10 @@ rm_gate_scope() {
     }' "$TXROOT/merge-list" > "$TXROOT/merge-verdict" || { RM_REASON='Scope check failed'; return 1; }
   { IFS= read -r code; IFS= read -r path; } < "$TXROOT/merge-verdict"
   case "$code" in
-    '') [ ! -s "$TXROOT/merge-released" ] || rm_ci_release || return 1
+    '') [ ! -s "$TXROOT/merge-region-files" ] || rm_region_check || return 1
+        [ ! -s "$TXROOT/merge-released" ] || rm_ci_release || return 1
         return 0;;
+    regionfile) RM_REASON="Region claim on $path: regions allow editing lines of the file, not adding, deleting, renaming it or changing its mode (claim it whole)"; return 1;;
     newline) RM_REASON='Path with newline not supported'; return 1;;
     shared) RM_REASON="Shared resource/CI needs a human: $path"; return 1;;
   esac
