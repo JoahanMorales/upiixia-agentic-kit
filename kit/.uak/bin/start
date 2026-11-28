@@ -9,9 +9,13 @@ set -u
 # Git Bash rewrites "rev:.path" arguments for native git unless told not to (the same list as uak).
 MSYS2_ARG_CONV_EXCL="refs/;origin/;${UAK_REMOTE:-origin}/;HEAD;FETCH_HEAD;:"; export MSYS2_ARG_CONV_EXCL
 LC_ALL=C; export LC_ALL
-fix=no steps=no wizard=no
-for a in "$@"; do case "$a" in --fix) fix=yes;; --steps) steps=yes;; --wizard) wizard=yes;; *) printf 'Usage: uak start [--fix | --steps | --wizard]\n' >&2; exit 2;; esac; done
+fix=no steps=no wizard=no from=
+while [ $# -gt 0 ]; do case "$1" in
+  --fix) fix=yes;; --steps) steps=yes;; --wizard) wizard=yes;;
+  --from) [ $# -ge 2 ] || { printf 'Usage: uak start --from FILE\n' >&2; exit 2; }; from=$2; shift;;
+  *) printf 'Usage: uak start [--fix | --steps | --wizard | --from FILE]\n' >&2; exit 2;; esac; shift; done
 here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+[ -z "$from" ] || [ ! -f "$from" ] || from=$(CDPATH= cd -- "$(dirname -- "$from")" && pwd)/$(basename -- "$from")  # before the cd to the root
 # A path inside a command we print: left bare when it is plain, else single-quoted with ' written as '\'' (a pasted
 # line is one word whatever the folder is called: $HOME, backticks, a quote, a newline).
 shw() { # PATH [always]: plain stays bare (or "double-quoted" with a space, or always); anything the shell would read is single-quoted
@@ -84,6 +88,12 @@ root=$(git rev-parse --show-toplevel 2>/dev/null) || {
   need "a Git repository" "git init -b main, then: bash ~/.uak-kit/install.sh --mode sprint|marathon ."; finish; }
 cd "$root" || exit 1
 
+# --from FILE (UAK-164): the idea's fields proposed from a document, as text; the file goes to lib/setup.py (the same
+# reading as the wizard's page: the coding tool gets the text on standard input, no tools, nothing saved unasked).
+if [ -n "$from" ]; then
+  py=$(command -v python3 || command -v python) || { printf 'Reading a document needs Python 3.\n' >&2; exit 1; }
+  exec "$py" "$here/lib/setup.py" intake "$from"
+fi
 # --wizard (UAK-161): the same steps in the browser. The wizard refuses an agent and a missing terminal by itself
 # (lib/setup.py); this only finds the kit clone that has install.sh and hands over, never working around it.
 if [ "$wizard" = yes ]; then
