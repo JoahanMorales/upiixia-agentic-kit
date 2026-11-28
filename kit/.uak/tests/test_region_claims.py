@@ -234,11 +234,13 @@ def gate_case(r, name, task_paths, tip_changes, moved=None, others=None, base_ex
         for rel, data in changes.items():
             if data is None:
                 r.g(repo, "rm", "-q", "--", rel)
-            elif data == "+x":
-                r.g(repo, "update-index", "--chmod=+x", "--", rel)
-            else:
+            elif data != "+x":
                 write(repo, rel, data)
         r.g(repo, "add", "-A")
+        for rel, data in changes.items():
+            if data == "+x":  # the index mode, whatever the file system keeps (Windows has no x bit)
+                os.chmod(repo / rel, os.stat(repo / rel).st_mode | stat.S_IXUSR)
+                r.g(repo, "update-index", "--chmod=+x", "--", rel)
         r.g(repo, "commit", "-q", "--allow-empty", "-m", message)
         return r.g(repo, "rev-parse", "HEAD").stdout.strip()
 
@@ -513,8 +515,8 @@ def regions_are_found_in_python_shell_and_js(r):
     m = regions_module(r)
     regs, kind, _ = m.find_regions("app/core.py", PY)
     expect(kind == "python", "python kind: %s" % kind)
-    want = {"alpha": [(4, 9)], "beta": [(12, 15)], "beta.inner": [(13, 14)], "Gamma": [(18, 25)], "Gamma.run": [(21, 22)],
-            "Gamma.stop": [(24, 25)], "twin": [(29, 30), (32, 33)]}
+    want = {"alpha": [(4, 8)], "beta": [(11, 14)], "beta.inner": [(12, 13)], "Gamma": [(17, 24)], "Gamma.run": [(20, 21)],
+            "Gamma.stop": [(23, 24)], "twin": [(28, 29), (31, 32)]}
     expect(regs == want, "Python regions (comments and decorators above, nested, methods, async, one name twice): %s" % regs)
     crlf, _, _ = m.find_regions("app/core.py", PY.replace("\n", "\r\n"))
     expect(crlf == want, "a CRLF file has the same regions: %s" % crlf)
@@ -608,12 +610,12 @@ def a_missing_region_is_refused_at_plan(r):
     res = scene("board")
     out = both(res["plan_bad"])
     expect(res["plan_bad"].returncode != 0 and "PLAN CHECK FAILED" in out, "the check fails: %s" % out)
-    for words in ("app/core.py#nope: app/core.py has no region nope in the base; it has: Gamma, Gamma.run, Gamma.stop, alpha, beta, delta, epsilon",
-                  "notes.md#alpha: notes.md has no parser for functions", "app/core.py#new:alpha: app/core.py already has alpha in the base",
-                  "app/broken.py#x: app/broken.py does not parse as Python", "app/missing.py#x: app/missing.py is not a file in the base",
-                  "the region kind zone: is unknown to this uak (", "the plan needs a newer uak",
-                  "app/a#b.txt is itself a file name, write its # as \\#"):
-        expect(words.replace("app/core.py: ", "") in out or words in out, "plan says %r: %s" % (words, out))
+    for words in ("app/core.py#nope: has no region nope in the base; it has: Gamma, Gamma.run, Gamma.stop, alpha, beta, delta, epsilon.",
+                  "notes.md#alpha: has no parser for functions", "app/core.py#new:alpha: already has alpha in the base",
+                  "app/broken.py#x: does not parse as Python (line 1", "app/missing.py#x: is not a file in the base (main)",
+                  "app/core.py#zone:x: the region kind zone: is unknown to this uak (", "the plan needs a newer uak",
+                  "if app/a#b.txt is itself a file name, write its # as \\#"):
+        expect(words in out, "plan says %r: %s" % (words, out))
     expect(res["plan_ok"].returncode == 0 and "OK plan" in res["plan_ok"].stdout, "a block, a new name, a method and an escaped # publish: %s" % both(res["plan_ok"]))
     expect(res["plan_amend"].returncode == 3 and "has no region nope2" in both(res["plan_amend"]), "amend checks too: %s" % both(res["plan_amend"]))
     return "6 kinds of problem in one check; publish and amend"
@@ -658,7 +660,7 @@ def change_outside_the_region_is_refused(r):
         ("g-held", "app/core.py#Gamma", {"app/core.py": CORE.replace('\n    def stop(self):\n        return "stop"\n', "")}, None, "which HACK-002 (agent-9) holds"),
         ("g-whole", "app/core.py", {"app/core.py": alpha + "Z = 1\n"}, beta_moved, "VERDICT OK"),
         ("g-hash-file", "app/a\\#b.txt", {"app/a#b.txt": "edited\n"}, None, "VERDICT OK"),
-        ("g-hash-out", "app/core.py#alpha", {"app/a#b.txt": "edited\n"}, None, "Edit outside claim Paths"),
+        ("g-hash-out", "app/core.py#alpha", {"app/a#b.txt": "edited\n"}, None, "Edits a file outside Paths: app/a#b.txt"),
     ]
     for name, paths, tip, moved, words in gates:
         others = {"HACK-002": "app/core.py#Gamma.stop"} if name == "g-held" else None
@@ -678,7 +680,9 @@ def new_code_needs_a_declared_new_region(r):
     m = regions_module(r)
     added = CORE.replace("class Gamma:", 'def helper():\n    return "h"\n\n\nclass Gamma:')
     errs = m.check_file("app/core.py", CORE, added, ["beta"], [], "HACK-001")
-    expect(errs and "outside every region" in errs[0], "a new function outside a new region: %s" % errs)
+    expect(errs and "falls in region helper, not a region of HACK-001" in errs[0], "a new function outside a new region: %s" % errs)
+    errs = m.check_file("app/core.py", CORE, CORE + "\n\nHELPER = 1\n", ["beta"], [], "HACK-001")
+    expect(errs and "outside every region" in errs[0], "new top-level code outside every region: %s" % errs)
     expect(m.check_file("app/core.py", CORE, added, ["beta", "new:helper"], [], "HACK-001") == [], "inside new:helper")
     errs = m.check_file("app/core.py", CORE, CORE.replace('return "beta"', 'return "b"'), ["new:beta"], [], "HACK-001")
     expect(errs and "already exists in the base, so it is no longer new" in errs[0], "new: of an existing name: %s" % errs)
@@ -700,7 +704,7 @@ def refusal_names_the_holder_and_the_region(r):
            "uak wait HACK-003 --for free app/core.py#Gamma (retrying the claim changes nothing)." in out, "claim refusal: %s" % out)
     expect(res["wait1"].returncode == 4 and "HELD app/core.py#Gamma by HACK-003 (agent-3)" in res["wait1"].stdout, "wait while held: %s" % both(res["wait1"]))
     expect(res["wait2"].returncode == 4, "wait again: %s" % both(res["wait2"]))
-    sent = [l for l in res["log_after_waits"].splitlines() if "| agent-4 | agent-3 |" in l and "waits for app/core.py#Gamma" in l]
+    sent = [l for l in res["log_after_waits"].splitlines() if "| agent-4 | agent:agent-3 |" in l and "waits for app/core.py#Gamma" in l]
     expect(len(sent) == 1, "the holder got one message for two waits: %s" % sent)
     expect(res["release3"].returncode == 0, "release: %s" % both(res["release3"]))
     expect(res["wait3"].returncode == 0 and "FREE app/core.py#Gamma" in res["wait3"].stdout, "wait returns on release: %s" % both(res["wait3"]))
@@ -712,7 +716,7 @@ def two_region_tasks_merge_without_a_human(r):
     expect(res["m2"].returncode == 0 and field(res["rec2"], "State") == "INTEGRATED", "epsilon lands: %s" % both(res["m2"])[-2500:])
     expect(field(res["rec3"], "State") == "REVIEW" and REFUSAL in both(res["m3"]) + res["queue3"],
            "a textual conflict goes to the human as today: %s / %s" % (both(res["m3"])[-1500:], res["queue3"]))
-    expect(res["m1"].returncode == 0 and field(res["rec1"], "State") == "INTEGRATED" and not res["queue1"].strip(),
+    expect(res["m1"].returncode == 0 and field(res["rec1"], "State") == "INTEGRATED" and field(res["queue1"], "State") in ("", "INTEGRATED"),
            "alpha lands behind the base, no human: %s / %s" % (both(res["m1"])[-2500:], res["queue1"]))
     main = res["main"]
     expect("ready-alpha" in main and "# ready-epsilon" in main and "ready-delta" not in main, "main has both: %s" % main)

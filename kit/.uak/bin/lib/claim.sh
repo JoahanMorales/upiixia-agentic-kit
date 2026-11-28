@@ -45,6 +45,10 @@ check_collisions() {
       if [ "$other_until" -gt 0 ] && [ "$NOW" -ge "$other_until" ] && [ "$(field "$other" State)" != REVIEW ]; then
         UAK_CODE=overlap-expired conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)), whose lease expired $(( (NOW - other_until) / 60 )) min ago. Take that one over: uak status --task $(field "$other" ID) --summary, then uak release $(field "$other" ID) --expired --read-summary TOKEN."
       fi
+      # A region overlap (UAK-204) names what the other holds and waits for what this task needs: "UAK-204 overlaps
+      # UAK-160 (kit-a1) on setup.py#run_action". A whole-path overlap keeps today's sentence word for word.
+      local on; on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths")
+      [ -z "$on" ] || UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)) on ${on#*$'\t'}; pick another task, or wait once: uak wait $(field "$other" ID) --for free ${on%%$'\t'*} (retrying the claim changes nothing)."
       # Why (Hacktoberfest): one agent retried "overlaps HACK-028" and "depends on HACK-028" 14 times in 40 min.
       UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)); pick another task, or wait once: uak wait $(field "$other" ID) --for integrated (retrying the claim changes nothing)."
     fi

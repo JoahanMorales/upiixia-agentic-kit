@@ -202,7 +202,10 @@ print_status() {
     sv claims "$id" Lease-Until; until=$SV; expiry=active
     [ "$NOW" -lt "$until" ] || expiry=EXPIRED
     sv claims "$id" ID; line="$SV | "; sv claims "$id" State; line="$line$SV | "; sv claims "$id" Owner
-    say "$line$SV | $expiry | until $until"
+    line="$line$SV | $expiry | until $until"
+    # The regions a claim holds (UAK-204), so a file shared by two tasks says who has which part. Bare paths: no change.
+    sv claims "$id" Paths; case "$SV" in *'#'*) line="$line | regions: $(status_regions "$SV")";; esac
+    say "$line"
   done
   n=0
   for id in $UAK_S_tasks; do
@@ -281,6 +284,10 @@ print_digest() {
   say "Everything on one page (progress, agents, conversation, reviews, black box): bash .uak/bin/uak dash --watch --open"
 }
 # `uak --json status`: one row per task (records on claims, then backlog tasks nobody claimed yet) for lib/json.sh.
+# PATH#NAME, PATH#OTHER for the regions of a Paths value (UAK-204); its whole paths are not listed.
+status_regions() {
+  normalize_paths "$1" 2>/dev/null | awk -F'\t' 'NF == 2 { printf "%s%s#%s", (n++ ? ", " : ""), $1, $2 }'
+}
 status_data() {
   local id rid st lu exp rt
   printf 'data\ttasks\n' >> "$UAK_JSON_META"
@@ -293,8 +300,13 @@ status_data() {
       # Free text (a queue reason, a reviewer name) loses its tabs and newlines: the record is tab-separated (UAK-145).
       if [ "$st" = REVIEW ]; then
         review_substate "$id"; rt=${RS_TEXT//$'\t'/ }; rt=${rt//$'\n'/ }; rt=${rt//$'\r'/ }
-        printf 'task\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$rid" "$st" "$SV" "$lu" "$exp" "$rt" "$RS_SINCE" "$RS_ROUNDS"
-      else printf 'task\t%s\t%s\t%s\t%s\t%s\n' "$rid" "$st" "$SV" "$lu" "$exp"; fi
+        printf 'task\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s' "$rid" "$st" "$SV" "$lu" "$exp" "$rt" "$RS_SINCE" "$RS_ROUNDS"
+      else printf 'task\t%s\t%s\t%s\t%s\t%s' "$rid" "$st" "$SV" "$lu" "$exp"; fi
+      # A 10th field with the regions of a live claim (UAK-204), only when it has some: a row of bare paths is as before.
+      sv tasks "$id" Paths
+      case "$SV:$st" in *'#'*:CLAIMED|*'#'*:BLOCKED|*'#'*:REVIEW)
+        [ "$st" = REVIEW ] || printf '\t\t\t'; printf '\t%s' "$(status_regions "$SV")";; esac
+      printf '\n'
     done
     for id in $UAK_S_backlog; do
       [ -f "$TX/tasks/$id.md" ] || printf 'task\t%s\tAVAILABLE\t-\t0\tno\n' "$id"
@@ -380,7 +392,7 @@ seen_print() {
     set -- $line
   else set --; fi
   if [ "${1:-}" = "$gp" ] && [ "${3:-}" = "${AGENT:--}" ] && [ "$prev" = "$SEEN_TEXT" ] && [ "$((NOW - ${2:-0}))" -lt 1800 ]; then
-    say "= unchanged since $(((NOW - $2) / 60)) min ago (uak $key). Nothing new. Waiting for something? bash .uak/bin/uak wait ID --for approve|integrated|message (one call). --full reprints."
+    say "= unchanged since $(((NOW - $2) / 60)) min ago (uak $key). Nothing new. Waiting for something? bash .uak/bin/uak wait ID --for approve|integrated|message|free (one call). --full reprints."
     return 0
   fi
   printf '%s\n' "$out"

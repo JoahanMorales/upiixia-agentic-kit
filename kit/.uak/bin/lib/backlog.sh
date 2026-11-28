@@ -79,50 +79,119 @@ task_criteria() {
 # name, not a glob (Next.js app/[slug]/page.tsx reserves that file, not all of app/). Why (audit, Oct 2026): the
 # brace case let two claims share src/api, and [slug] made app/about collide with app/[slug].
 normalize_paths() {
+  # A region (UAK-204): `PATH#NAME`, `PATH#block:NAME`, `PATH#new:NAME`, and `#NAME` alone for another region of the
+  # file before it, is printed "path<TAB>spec" (the path folded like any path, the name as written: Python names have
+  # case). A # that starts no region name stays part of the path (`notes#1.txt`); `\#` is always a #  of the name.
+  local rv=
+  case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'};; esac
   # Accented capitals fold too (awk's tolower leaves UTF-8 bytes alone): Botón and BOTÓN are one file on macOS and
   # Windows. Byte-sequence replacements, the same under GNU and BSD sed.
-  printf '%s\n' "$1" | sed 's/Á/á/g;s/É/é/g;s/Í/í/g;s/Ó/ó/g;s/Ú/ú/g;s/Ü/ü/g;s/Ñ/ñ/g;s/À/à/g;s/È/è/g;s/Ì/ì/g;s/Ò/ò/g;s/Ù/ù/g;s/Â/â/g;s/Ê/ê/g;s/Î/î/g;s/Ô/ô/g;s/Û/û/g;s/Ç/ç/g;s/Ã/ã/g;s/Õ/õ/g' | awk '
+  printf '%s\n' "$1" | sed 's/Á/á/g;s/É/é/g;s/Í/í/g;s/Ó/ó/g;s/Ú/ú/g;s/Ü/ü/g;s/Ñ/ñ/g;s/À/à/g;s/È/è/g;s/Ì/ì/g;s/Ò/ò/g;s/Ù/ù/g;s/Â/â/g;s/Ê/ê/g;s/Î/î/g;s/Ô/ô/g;s/Û/û/g;s/Ç/ç/g;s/Ã/ã/g;s/Õ/õ/g' | awk -v rv="${rv:-?}" '
     BEGIN {bad=0}
-    function emit(p,   n, seg, i, out, g) {
-      gsub(sprintf("%c",96),"",p);
-      sub(/^[[:space:]]*/,"",p); sub(/[[:space:]]*$/,"",p);
-      sub(/[[:space:]]+\([^)]*\)$/,"",p);
+    function norm(p,   n, seg, i, out) {
       gsub(/\\/,"/",p); while(p ~ /^\.\//) sub(/^\.\//,"",p);
       gsub(/\/+/,"/",p);
       while(p ~ /\/\.\//) gsub(/\/\.\//,"/",p);
       sub(/\/\.$/,"",p); sub(/\/$/,"",p); p=tolower(p);
-      if(p=="" || p ~ /^\// || p ~ /^[A-Za-z]:/ || p ~ /(^|\/)\.\.(\/|$)/) {bad=1; return}
-      n=split(p,seg,"/"); out=""; g=0
+      if(p=="" || p ~ /^\// || p ~ /^[A-Za-z]:/ || p ~ /(^|\/)\.\.(\/|$)/) {bad=1; return ""}
+      n=split(p,seg,"/"); out=""; glob=0
       for(i=1;i<=n;i++) {
         if(seg[i] ~ /^\[.*\]$/) { out=out (out==""?"":"/") seg[i]; continue }
-        if(seg[i] ~ /[*?[]/) { g=1; break }
+        if(seg[i] ~ /[*?[]/) { glob=1; break }
         out=out (out==""?"":"/") seg[i]
       }
       if(out=="") out=".";
-      print out;
+      gsub(/\003/,"#",out)
+      return out
     }
+    function emit(p,   out) { out=norm(p); if(out!="") print out }
     function expand(p,   o, c, pre, body, post, n, alt, i) {
       o=index(p,"{"); if(!o) { emit(p); return }
       c=index(substr(p,o),"}"); if(!c) { emit(p); return }
       pre=substr(p,1,o-1); body=substr(p,o+1,c-2); post=substr(p,o+c)
       n=split(body,alt,"\001"); for(i=1;i<=n;i++) expand(pre alt[i] post)
     }
+    function say(m) { printf "%s\n", m | "cat 1>&2" }
+    function item(s,   h, path, spec, out) {
+      gsub(sprintf("%c",96),"",s);
+      sub(/^[[:space:]]*/,"",s); sub(/[[:space:]]*$/,"",s);
+      sub(/[[:space:]]+\([^)]*\)$/,"",s);
+      gsub(/\\#/,"\003",s)
+      h=index(s,"#")
+      if(h) { path=substr(s,1,h-1); spec=substr(s,h+1); if(path=="") path=prev }
+      if(!h || (path!="" && spec !~ /^(block|new):[A-Za-z0-9_.$-]+$/ && spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ &&
+               spec !~ /^[A-Za-z_$][A-Za-z0-9_$-]*(\.[A-Za-z_$][A-Za-z0-9_$-]*)*$/)) { prev=s; expand(s); return }
+      if(path=="") { bad=1; say("uak: #" spec " names no file: write it after one (PATH#NAME,#OTHER)."); return }
+      if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec !~ /^(block|new):/) {
+        bad=1; say("uak: " path "#" spec ": the region kind " substr(spec,1,index(spec,":")) " is unknown to this uak (" rv "); the plan needs a newer uak: update the kit."); return }
+      prev=path
+      if(index(path,"{")) { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
+      out=norm(path)
+      if(out=="") return
+      if(glob || out==".") { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
+      print out "\t" spec
+    }
     {
-      line=$0; out=""; depth=0
+      line=$0; out=""; depth=0; prev=""
       for(i=1;i<=length(line);i++) { ch=substr(line,i,1)
         if(ch=="{") depth++; else if(ch=="}" && depth>0) depth--
         if(ch=="," && depth>0) ch="\001"
         out=out ch }
       n=split(out,a,",");
-      for(i=1;i<=n;i++) expand(a[i]);
+      for(i=1;i<=n;i++) item(a[i]);
     }
     END {exit bad}' | sort -u
 }
+# Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either
+# is the whole file, or their regions overlap: one function name is the other or its parent (Class and Class.method),
+# a block only with the same block (and with any function or new region of the file: a block may hold them), a new
+# region with the same name. Names, not lines: no file is read here (claim, next and plan stay as fast as before).
 overlaps() {
-  awk 'NR==FNR {a[++n]=$0;next}
-    {for(i=1;i<=n;i++) if(a[i]=="." || $0=="." || a[i]==$0 ||
-      index(a[i],$0 "/")==1 || index($0,a[i] "/")==1) exit 1}' "$1" "$2"
+  awk -F'\t' 'NR==FNR {a[++n]=$0;next}
+    {for(i=1;i<=n;i++) if(region_overlap(a[i], $0)) exit 1}
+    function region_overlap(x, y,   t, px, py, sx, sy, kx, ky, nx, ny) {
+      t=index(x,"\t"); if(t) { px=substr(x,1,t-1); sx=substr(x,t+1) } else { px=x; sx="" }
+      t=index(y,"\t"); if(t) { py=substr(y,1,t-1); sy=substr(y,t+1) } else { py=y; sy="" }
+      if(px=="." || py=="." || index(px,py "/")==1 || index(py,px "/")==1) return 1
+      if(px!=py) return 0
+      if(sx=="" || sy=="") return 1
+      kx=""; nx=sx; if(sx ~ /^(block|new):/) { kx=substr(sx,1,index(sx,":")-1); nx=substr(sx,index(sx,":")+1) }
+      ky=""; ny=sy; if(sy ~ /^(block|new):/) { ky=substr(sy,1,index(sy,":")-1); ny=substr(sy,index(sy,":")+1) }
+      if(kx=="block" || ky=="block") return (kx==ky) ? nx==ny : 1
+      if(kx=="new" && ky=="new") return nx==ny
+      return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1
+    }' "$1" "$2"
   [ "$?" -eq 1 ]
+}
+# The first overlap of two reserve files where a region is involved, as "MINE<TAB>THEIRS" (PATH#NAME, or PATH for a
+# whole file); nothing when every overlap is between whole paths, so the messages of a plan with bare paths do not change.
+overlap_on() {
+  awk 'NR==FNR {a[++n]=$0;next}
+    function show(x,   t) { t=index(x,"\t"); return t ? substr(x,1,t-1) "#" substr(x,t+1) : x }
+    { for(i=1;i<=n;i++) if((index(a[i],"\t") || index($0,"\t")) && ov(a[i],$0)) { print show(a[i]) "\t" show($0); exit } }
+    function ov(x, y,   t, px, py, sx, sy, kx, ky, nx, ny) {
+      t=index(x,"\t"); if(t) { px=substr(x,1,t-1); sx=substr(x,t+1) } else { px=x; sx="" }
+      t=index(y,"\t"); if(t) { py=substr(y,1,t-1); sy=substr(y,t+1) } else { py=y; sy="" }
+      if(px=="." || py=="." || index(px,py "/")==1 || index(py,px "/")==1) return 1
+      if(px!=py) return 0
+      if(sx=="" || sy=="") return 1
+      kx=""; nx=sx; if(sx ~ /^(block|new):/) { kx=substr(sx,1,index(sx,":")-1); nx=substr(sx,index(sx,":")+1) }
+      ky=""; ny=sy; if(sy ~ /^(block|new):/) { ky=substr(sy,1,index(sy,":")-1); ny=substr(sy,index(sy,":")+1) }
+      if(kx=="block" || ky=="block") return (kx==ky) ? nx==ny : 1
+      if(kx=="new" && ky=="new") return nx==ny
+      return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1
+    }' "$1" "$2"
+}
+# Python 3.8+ for lib/regions.py, found once; only a plan, done or merge with a region starts it (bare paths never do).
+regions_py() {
+  local p
+  if [ -z "${UAK_REGIONS_PY:-}" ]; then
+    for p in python3 python py; do
+      "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && { UAK_REGIONS_PY=$p; break; }
+    done
+  fi
+  [ -n "${UAK_REGIONS_PY:-}" ] || { printf '%s\n' "Regions (PATH#NAME) need Python 3.8+ (python3, python or py) to be checked; none was found, so the change is refused: install Python or claim the whole file."; return 1; }
+  "$UAK_REGIONS_PY" "$UAK_BIN/lib/regions.py" "$@"
 }
 owner_rows() {
   [ -f "$OWNERS" ] || return 0

@@ -7,12 +7,12 @@ card: UAK quick card — when this happens → run this (bash .uak/bin/uak …):
 card: · learning the code, before opening files → map show · map find NAME · map callers NAME · map users FILE
 card: · before the code of a feature or a fix → its Tests: and a stub, then red ID (it must fail on its assertion) · an existing test looks wrong → msg human, never edit it
 card: · you change code another task uses → msg impact:ID --kind contract "what changed · what to do" (before pushing)
-card: · waiting for a review, a dependency or a reply → wait ID --for approve|integrated|message (one call; never poll status)
+card: · waiting for a review, a dependency or a reply → wait ID --for approve|integrated|message|free (one call; never poll status)
 card: · a trap the next agent will hit → learn "what bites · where · what to do"
 card: · a criterion is green → commit, push, checkpoint ID … · the same failure twice → log ID --state BLOCKED "<error>"
 card: · the kit itself got in your way → bb add friction "what happened" --fix "what would prevent it"
 explore: UAK: {n} reads in a row. The code map answers structure questions without opening files: bash .uak/bin/uak map show (areas, hubs), map find NAME (file:line), map callers NAME, map users FILE.
-poll: UAK: you checked status/inbox {n} times in {m} min. To wait for something, run it once: bash .uak/bin/uak wait {id}--for approve|integrated|message (returns when it happens; meanwhile no polling).
+poll: UAK: you checked status/inbox {n} times in {m} min. To wait for something, run it once: bash .uak/bin/uak wait {id}--for approve|integrated|message|free (returns when it happens; meanwhile no polling).
 contract: UAK: you pushed changes to {files}, which other tasks import ({tasks}). Tell them before they build on the old shape: bash .uak/bin/uak msg impact:{id} --kind contract "what changed · what to do".
 done: UAK: {id} is in review. Do not poll: bash .uak/bin/uak wait {id} --for approve (one call, returns on approve or reject). Meanwhile you may take other work with uak next.
 friction: UAK: the same kit error came back. If the kit (not your code) made you retry or work around it, record one line: bash .uak/bin/uak bb add friction "what happened" --fix "what would prevent it".
