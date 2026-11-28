@@ -1,0 +1,812 @@
+#!/usr/bin/env python3
+"""UAK-204: two tasks can work in one file when they claim different regions of it (`PATH#NAME`, `PATH#block:NAME`,
+`PATH#new:NAME`); a bare PATH is still the whole file.
+
+  regions_are_found_in_python_shell_and_js  functions, classes, methods, nested functions, decorators and comments
+                                            above, two definitions of one name, CRLF, shell here-documents and one-liners,
+                                            JS functions and arrows; a file that does not parse is a sentence, never a crash
+  a_marked_block_is_a_region                blocks in any text file; unbalanced, nested, duplicated markers are refused
+  disjoint_regions_can_be_claimed_together  alpha, beta and Gamma.run held at once; `uak next` offers a free region of a
+                                            held file; `uak status` and its data show the regions
+  whole_file_overlaps_every_region          the overlap rules by name (file, directory, Class/Class.method, blocks, new)
+  a_missing_region_is_refused_at_plan       a name the base lacks (listing the ones it has), no parser, new that exists,
+                                            a file that does not parse, an unknown region kind (the version sentence)
+  change_outside_the_region_is_refused      `uak done` and the gate refuse a hunk outside the task's regions, naming it;
+                                            straddling hunks, deleted held regions, mode changes, deleted files
+  new_code_needs_a_declared_new_region      new top-level code goes in PATH#new:NAME; two live claims cannot declare one
+  refusal_names_the_holder_and_the_region   "HACK-004 overlaps HACK-003 (agent-3) on app/core.py#Gamma.run", and
+                                            `uak wait --for free` returns on release; the holder gets one message
+  two_region_tasks_merge_without_a_human    two region tasks land one after the other through the gate; a real textual
+                                            conflict between regions goes to the human as today
+  bare_paths_behave_as_before               normalize_paths and overlaps give the old answers for bare paths, the old
+                                            overlap sentence, and no plan, claim, next or status of bare paths runs regions.py
+
+Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
+engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
+library only. Run: python3 kit/.uak/tests/test_region_claims.py [--case NAME]."""
+import argparse
+import concurrent.futures
+import importlib.util
+import os
+import shutil
+import stat
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_hack import Failure, Runner, expect, resolve_binary  # noqa: E402
+from test_review_merge import approve, judge  # noqa: E402
+
+PR = "https://github.com/org/repo/pull/1"
+REFUSAL = "Conflict with current base; a human must resolve and request a new review"
+CORE = '''"""Fixture module."""
+
+
+def alpha():
+    return "alpha"
+
+
+def beta():
+    return "beta"
+
+
+class Gamma:
+    def run(self):
+        return "run"
+
+    def stop(self):
+        return "stop"
+
+
+def delta():
+    return "delta"
+def epsilon():
+    return "epsilon"
+'''
+NOTES = "# Notes\n\n<!-- uak-region:begin intro -->\nHello.\n<!-- uak-region:end intro -->\n\nThe end.\n"
+PROJECT = ("# Fixture\nMode: sprint\nAutonomy: yes\nAuto-Merge: yes\nBacklog-Approved: yes\nBacklog-Proposed-Epoch: 1000000\n"
+           "Freeze-Epoch: 9999999\nReview-Mode: claims\nEvents-Per-Session: 100000\nCheckpoint-Percent: 60\n"
+           "Merge-Lease-Seconds: 1800\nMerge-Wait-Seconds: 600\nPlan-Channel: claims\n")
+
+_lock = threading.Lock()
+_results = {}
+_mod = {}
+
+
+def regions_module(r):
+    with _lock:
+        if "m" not in _mod:
+            spec = importlib.util.spec_from_file_location("uak_regions", r.package / ".uak/bin/lib/regions.py")
+            m = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(m)
+            _mod["m"] = m
+    return _mod["m"]
+
+
+def write(repo, rel, data):
+    target = repo / rel
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+
+
+def both(out):
+    return out.stdout + out.stderr
+
+
+# ---------------------------------------------------------------- harnesses (the engine's own shell functions)
+
+LIB_HARNESS = r'''# $1 the engine's .uak/bin, $2 a scratch dir, $3 a corpus file (one Paths value a line), $4 old.sh (the previous
+# normalize_paths/overlaps, renamed old_*). Prints, per value, the new and old normalized lines; then, per pair of values,
+# the new and old overlap answers.
+set -o pipefail
+UAK_BIN=$1; T=$2
+. "$UAK_BIN/lib/core.sh" && . "$UAK_BIN/lib/backlog.sh" || exit 9
+[ -z "$4" ] || . "$4" || exit 9
+n=0
+while IFS= read -r v || [ -n "$v" ]; do
+  n=$((n + 1)); normalize_paths "$v" > "$T/new-$n" 2> "$T/err-$n"; printf 'NORM %s new rc=%s %s\n' "$n" "$?" "$(tr '\n\t' '|>' < "$T/new-$n")"
+  [ -z "$4" ] || { old_normalize_paths "$v" > "$T/old-$n" 2>/dev/null; printf 'NORM %s old rc=%s %s\n' "$n" "$?" "$(tr '\n' '|' < "$T/old-$n")"; }
+  printf 'ERR %s %s\n' "$n" "$(tr '\n' ' ' < "$T/err-$n")"
+done < "$3"
+i=1
+while [ "$i" -le "$n" ]; do
+  j=1
+  while [ "$j" -le "$n" ]; do
+    if overlaps "$T/new-$i" "$T/new-$j"; then a=yes; else a=no; fi
+    b=-; [ -z "$4" ] || { if old_overlaps "$T/old-$i" "$T/old-$j"; then b=yes; else b=no; fi; }
+    printf 'OV %s %s %s %s %s\n' "$i" "$j" "$a" "$b" "$(overlap_on "$T/new-$i" "$T/new-$j" | tr '\t' '>')"
+    j=$((j + 1))
+  done
+  i=$((i + 1))
+done
+'''
+
+GATE_HARNESS = r'''# $1 the engine's .uak/bin, $2 the gate's clone at the base tip, $3 the base tip, $4 the task tip, $5 TXROOT, $6 TX (claims:
+# claims/*.md of the other live tasks), $7 the task ID, $8 a backlog with its section. What rm_prepare_candidate does
+# before the scope check: merge --no-ff --no-commit; then rm_gate_scope itself.
+set -o pipefail
+UAK_BIN=$1
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/hints.sh; do . "$UAK_BIN/$l" || exit 9; done
+RM_BUILD=$2 RM_BASE_TIP=$3 TXROOT=$5 TX=$6 ID=$7 BACKLOG=$8 RECORD=$5/no-record ROOT=$2 BASE=main NOW=1
+git -C "$RM_BUILD" merge --no-ff --no-commit "$4" > "$TXROOT/merge.log" 2>&1 || { echo "VERDICT CONFLICT"; exit 0; }
+if rm_gate_scope; then echo "VERDICT OK"; else echo "VERDICT OUT: $RM_REASON"; fi
+'''
+
+OLD_LIB = r'''# normalize_paths and overlaps as they were before UAK-204 (origin/main f722e0a8), renamed old_*.
+old_normalize_paths() {
+  # Accented capitals fold too (awk's tolower leaves UTF-8 bytes alone): Botón and BOTÓN are one file on macOS and
+  # Windows. Byte-sequence replacements, the same under GNU and BSD sed.
+  printf '%s\n' "$1" | sed 's/Á/á/g;s/É/é/g;s/Í/í/g;s/Ó/ó/g;s/Ú/ú/g;s/Ü/ü/g;s/Ñ/ñ/g;s/À/à/g;s/È/è/g;s/Ì/ì/g;s/Ò/ò/g;s/Ù/ù/g;s/Â/â/g;s/Ê/ê/g;s/Î/î/g;s/Ô/ô/g;s/Û/û/g;s/Ç/ç/g;s/Ã/ã/g;s/Õ/õ/g' | awk '
+    BEGIN {bad=0}
+    function emit(p,   n, seg, i, out, g) {
+      gsub(sprintf("%c",96),"",p);
+      sub(/^[[:space:]]*/,"",p); sub(/[[:space:]]*$/,"",p);
+      sub(/[[:space:]]+\([^)]*\)$/,"",p);
+      gsub(/\\/,"/",p); while(p ~ /^\.\//) sub(/^\.\//,"",p);
+      gsub(/\/+/,"/",p);
+      while(p ~ /\/\.\//) gsub(/\/\.\//,"/",p);
+      sub(/\/\.$/,"",p); sub(/\/$/,"",p); p=tolower(p);
+      if(p=="" || p ~ /^\// || p ~ /^[A-Za-z]:/ || p ~ /(^|\/)\.\.(\/|$)/) {bad=1; return}
+      n=split(p,seg,"/"); out=""; g=0
+      for(i=1;i<=n;i++) {
+        if(seg[i] ~ /^\[.*\]$/) { out=out (out==""?"":"/") seg[i]; continue }
+        if(seg[i] ~ /[*?[]/) { g=1; break }
+        out=out (out==""?"":"/") seg[i]
+      }
+      if(out=="") out=".";
+      print out;
+    }
+    function expand(p,   o, c, pre, body, post, n, alt, i) {
+      o=index(p,"{"); if(!o) { emit(p); return }
+      c=index(substr(p,o),"}"); if(!c) { emit(p); return }
+      pre=substr(p,1,o-1); body=substr(p,o+1,c-2); post=substr(p,o+c)
+      n=split(body,alt,"\001"); for(i=1;i<=n;i++) expand(pre alt[i] post)
+    }
+    {
+      line=$0; out=""; depth=0
+      for(i=1;i<=length(line);i++) { ch=substr(line,i,1)
+        if(ch=="{") depth++; else if(ch=="}" && depth>0) depth--
+        if(ch=="," && depth>0) ch="\001"
+        out=out ch }
+      n=split(out,a,",");
+      for(i=1;i<=n;i++) expand(a[i]);
+    }
+    END {exit bad}' | sort -u
+}
+old_overlaps() {
+  awk 'NR==FNR {a[++n]=$0;next}
+    {for(i=1;i<=n;i++) if(a[i]=="." || $0=="." || a[i]==$0 ||
+      index(a[i],$0 "/")==1 || index($0,a[i] "/")==1) exit 1}' "$1" "$2"
+  [ "$?" -eq 1 ]
+}
+'''
+
+
+def harness(r, name, text):
+    h = r.scratch / name
+    with _lock:
+        if not h.exists():
+            h.write_text(text, encoding="utf-8", newline="\n")
+    return h
+
+
+def lib_run(r, name, values, old=False):
+    d = r.scratch / ("lib-" + name)
+    d.mkdir(parents=True)
+    corpus = d / "corpus.txt"
+    corpus.write_text("".join(v + "\n" for v in values), encoding="utf-8", newline="\n")
+    old_sh = ""
+    if old:
+        old_sh = harness(r, "old-lib.sh", OLD_LIB).as_posix()
+    out = r.run([r.bash, harness(r, "lib-harness.sh", LIB_HARNESS).as_posix(), (r.package / ".uak/bin").as_posix(),
+                 d.as_posix(), corpus.as_posix(), old_sh], timeout=600)
+    norm, err, ov = {}, {}, {}
+    for line in out.stdout.splitlines():
+        p = line.split(" ", 4)
+        if p[0] == "NORM":
+            rest = line.split(" ", 3)[3]
+            norm[(int(p[1]), p[2])] = rest
+        elif p[0] == "ERR":
+            err[int(p[1])] = line.split(" ", 2)[2] if len(line.split(" ", 2)) > 2 else ""
+        elif p[0] == "OV":
+            q = line.split(" ", 5)
+            ov[(int(q[1]), int(q[2]))] = (q[3], q[4], q[5] if len(q) > 5 else "")
+    return norm, err, ov
+
+
+def gate_case(r, name, task_paths, tip_changes, moved=None, others=None, base_extra=None):
+    """A scratch repository: base (app/core.py, notes.md), the task's commit on a branch, the base's own later commit;
+    the harness merges the task into the base tip and runs the gate's scope check. others: {ID: Paths} live claims."""
+    d = r.scratch / ("gate-" + name)
+    repo, tmp, tx = d / "repo", d / "tmp", d / "tx"
+    (tx / "claims").mkdir(parents=True)
+    tmp.mkdir()
+    repo.mkdir()
+    r.g(repo, "init", "-q")
+    r.g(repo, "config", "user.name", "gate")
+    r.g(repo, "config", "user.email", "gate@example.test")
+    r.g(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+
+    def commit(changes, message):
+        for rel, data in changes.items():
+            if data is None:
+                r.g(repo, "rm", "-q", "--", rel)
+            elif data == "+x":
+                r.g(repo, "update-index", "--chmod=+x", "--", rel)
+            else:
+                write(repo, rel, data)
+        r.g(repo, "add", "-A")
+        r.g(repo, "commit", "-q", "--allow-empty", "-m", message)
+        return r.g(repo, "rev-parse", "HEAD").stdout.strip()
+
+    commit(dict({"README.md": "fixture\n", "app/core.py": CORE, "notes.md": NOTES, "app/a#b.txt": "hash\n"}, **(base_extra or {})), "base")
+    r.g(repo, "checkout", "-q", "-b", "task")
+    tip = commit(tip_changes, "task")
+    r.g(repo, "checkout", "-q", "-f", "main")
+    base = commit(moved or {}, "moved")
+    r.g(repo, "checkout", "-q", "--detach", base)
+    backlog = d / "TASKS.md"
+    backlog.write_text("# TASKS\n\n## HACK-001 — a task\n\n- **Priority:** P0\n- **Paths:** %s\n- **Depends on:** None\n"
+                       "- **Verify:** true\n" % task_paths, encoding="utf-8")
+    for oid, paths in (others or {}).items():
+        (tx / "claims" / (oid + ".md")).write_text("ID: %s\nOwner: agent-9\nState: CLAIMED\nPaths: %s\n" % (oid, paths), encoding="utf-8")
+    out = r.run([r.bash, harness(r, "gate-harness.sh", GATE_HARNESS).as_posix(), (r.package / ".uak/bin").as_posix(),
+                 repo.as_posix(), base, tip, tmp.as_posix(), tx.as_posix(), "HACK-001", backlog.as_posix()], allowed=None, timeout=300)
+    verdict = [l for l in out.stdout.splitlines() if l.startswith("VERDICT")]
+    expect(len(verdict) == 1, "gate %s: one verdict, got: %s" % (name, both(out)[-3000:]))
+    return verdict[0]
+
+
+# ---------------------------------------------------------------- fixtures with real uak
+
+def uak(r, f, index, *args, now, env=None, timeout=400):
+    e = {"UAK_AGENT": "agent-%d" % (index + 1), "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_HUMAN": ""}
+    e.update(env or {})
+    return r.run([r.bash, ".uak/bin/uak", *map(str, args)], cwd=f.worktrees[index], env=e, allowed=None, timeout=timeout)
+
+
+def py_shim(r):
+    """python3, python and py first in PATH, each logging its arguments before running the real one: which commands
+    start regions.py."""
+    d = r.scratch / "py-shim"
+    log = r.scratch / "py-shim.log"
+    with _lock:
+        if not d.exists():
+            d.mkdir()
+            real = Path(sys.executable).as_posix()
+            for n in ("python3", "python", "py"):
+                p = d / n
+                p.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' % (log.as_posix(), real), encoding="utf-8", newline="\n")
+                p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    sep = ";" if os.name == "nt" else ":"
+    return {"PATH": d.as_posix() + sep + r.env.get("PATH", "")}, log
+
+
+def board(r, name, paths, count, files=None, project=None):
+    f = r.fixture("rc-" + name, paths=paths, count=count)
+    (f.seed / ".uak/PROJECT.md").write_text(project or PROJECT, encoding="utf-8")
+    for rel, text in dict({"app/core.py": CORE, "notes.md": NOTES, "app/broken.py": "def x(:\n    pass\n"}, **(files or {})).items():
+        write(f.seed, rel, text)
+    r.g(f.seed, "add", "-A")
+    r.g(f.seed, "commit", "-m", "Configure the fixture")
+    r.g(f.seed, "push", "origin", "main")
+    for wt in f.worktrees:
+        r.g(wt, "fetch", "origin", "main")
+        r.g(wt, "merge", "-q", "--ff-only", "origin/main")
+    return f
+
+
+def claim(r, f, index, task, now=1000000, env=None):
+    return uak(r, f, index, "claim", task, "--branch", f.branches[index], "--worktree", f.worktrees[index].as_posix(),
+               "--next", "Implement it", now=now, env=env)
+
+
+def plan_task(tid, paths):
+    return ("## %s — a task\n\n- **Priority:** P1\n- **Paths:** %s\n- **Depends on:** None\n"
+            "- **Verify:** .uak/bin/smoke --package-only\n\n" % (tid, paths))
+
+
+def plan(r, f, body, *flags, now=1000300, env=None):
+    path = f.worktrees[0] / ("plan-%d.md" % time.monotonic_ns())
+    path.write_text("# Wave\n\n" + body, encoding="utf-8")
+    return uak(r, f, 0, "plan", path.as_posix(), *flags, now=now, env=dict({"UAK_HUMAN": "joahan"}, **(env or {})))
+
+
+BOARD_PATHS = {"HACK-001": "app/core.py#alpha", "HACK-002": "app/core.py#beta", "HACK-003": "app/core.py#Gamma.run",
+               "HACK-004": "app/core.py#Gamma", "HACK-005": "app/core.py", "HACK-006": "app/core.py#new:helper",
+               "HACK-007": "`app/core.py#new:helper` (new)", "HACK-008": "src/one.txt", "HACK-009": "src/one.txt"}
+
+
+def scene_board(r):
+    """Seven identities on one board: region claims side by side, refusals, next, status, wait, plan."""
+    f = board(r, "board", BOARD_PATHS, 7)
+    shim, log = py_shim(r)
+    res = {"f": f}
+    # Bare paths first, with the python shim: nothing of them starts regions.py.
+    res["bare1"] = claim(r, f, 5, "HACK-008", env=shim)
+    res["bare2"] = claim(r, f, 6, "HACK-009", now=1000001, env=shim)
+    res["bare_status"] = uak(r, f, 5, "status", now=1000002, env=shim)
+    res["bare_next"] = uak(r, f, 6, "next", now=1000003, env=shim)
+    res["bare_plan"] = plan(r, f, plan_task("HACK-030", "src/thirty.txt"), now=1000004, env=shim)
+    res["bare_log"] = log.read_text(encoding="utf-8") if log.exists() else ""
+    res["c1"] = claim(r, f, 0, "HACK-001", now=1000010)
+    res["c2"] = claim(r, f, 1, "HACK-002", now=1000011)
+    res["c3"] = claim(r, f, 2, "HACK-003", now=1000012)
+    res["c4"] = claim(r, f, 3, "HACK-004", now=1000013)
+    res["c5"] = claim(r, f, 3, "HACK-005", now=1000014)
+    res["next4"] = uak(r, f, 3, "next", now=1000015, env={"UAK_DEDUPE": "off"})
+    res["status"] = uak(r, f, 0, "status", now=1000016)
+    meta, data = r.scratch / "board-meta", r.scratch / "board-data"
+    meta.write_text("", encoding="utf-8")
+    data.write_text("", encoding="utf-8")
+    res["status_data_run"] = uak(r, f, 0, "status", now=1000017, env={"UAK_JSON_META": meta.as_posix(), "UAK_JSON_DATA": data.as_posix()})
+    res["status_data"] = data.read_text(encoding="utf-8")
+    wait_env = {"UAK_WAIT_EVERY": "1"}
+    res["wait1"] = uak(r, f, 3, "wait", "HACK-003", "--for", "free", "app/core.py#Gamma", "--timeout", "2", now=1000020, env=wait_env)
+    res["wait2"] = uak(r, f, 3, "wait", "HACK-003", "--for", "free", "app/core.py#Gamma", "--timeout", "2", now=1000021, env=wait_env)
+    res["log_after_waits"] = f.show("inbox/log.md")
+    res["release3"] = uak(r, f, 2, "release", "HACK-003", now=1000030)
+    res["wait3"] = uak(r, f, 3, "wait", "HACK-003", "--for", "free", "app/core.py#Gamma", "--timeout", "5", now=1000031, env=wait_env)
+    res["c4b"] = claim(r, f, 3, "HACK-004", now=1000032)
+    res["c6"] = claim(r, f, 4, "HACK-006", now=1000033)
+    res["release8"] = uak(r, f, 5, "release", "HACK-008", now=1000034)
+    res["c7"] = claim(r, f, 5, "HACK-007", now=1000035)
+    # Plan: every problem of a region list in one --check, then a publish and an amend.
+    bad = (plan_task("HACK-020", "app/core.py#nope") + plan_task("HACK-021", "notes.md#alpha") +
+           plan_task("HACK-022", "app/core.py#new:alpha") + plan_task("HACK-023", "app/broken.py#x") +
+           plan_task("HACK-024", "app/core.py#zone:x") + plan_task("HACK-025", "app/missing.py#x") +
+           plan_task("HACK-027", "app/a#b.txt"))
+    res["plan_bad"] = plan(r, f, bad, "--check", now=1000040, env=shim)
+    res["plan_log"] = log.read_text(encoding="utf-8") if log.exists() else ""
+    res["plan_ok"] = plan(r, f, plan_task("HACK-026", "notes.md#block:intro, app/core.py#new:helper2,#Gamma.stop, app/a\\#b.txt"), now=1000041)
+    res["plan_amend"] = plan(r, f, plan_task("HACK-026", "app/core.py#nope2"), "--amend", now=1000042)
+    return res
+
+
+def ship(r, f, index, task, files, now, push_done=True):
+    out = claim(r, f, index, task, now=now)
+    expect(out.returncode == 0, "claim %s: %s" % (task, both(out)))
+    wt = f.worktrees[index]
+    for rel, text in files.items():
+        write(wt, rel, text)
+    r.g(wt, "add", "-A")
+    r.g(wt, "commit", "-m", "Implement " + task)
+    r.g(wt, "push", "origin", f.branches[index])
+    tip = r.g(wt, "rev-parse", "HEAD").stdout.strip()
+    if not push_done:
+        return tip, None
+    done = uak(r, f, index, "done", task, "--pr", PR, "--evidence", "Fixture acceptance", now=now + 10)
+    return tip, done
+
+
+def redo(r, f, index, task, files, now):
+    wt = f.worktrees[index]
+    for rel, text in files.items():
+        write(wt, rel, text)
+    r.g(wt, "add", "-A")
+    r.g(wt, "commit", "-m", "Again " + task)
+    r.g(wt, "push", "origin", f.branches[index])
+    return uak(r, f, index, "done", task, "--pr", PR, "--evidence", "Fixture acceptance", now=now)
+
+
+def scene_done(r):
+    """`uak done` on a region claim: a change in another region, one outside every region, then only its own region;
+    a task that declares a new region adds a function there."""
+    f = board(r, "done", {"HACK-001": "app/core.py#alpha", "HACK-002": "app/core.py#beta,#new:helper"}, 2)
+    res = {"f": f}
+    alpha = CORE.replace('return "alpha"', 'return "ready-alpha"')
+    _, res["other_region"] = ship(r, f, 0, "HACK-001", {"app/core.py": alpha.replace('return "beta"', 'return "B"')}, 1000000)
+    res["outside"] = redo(r, f, 0, "HACK-001", {"app/core.py": alpha + "Z = 1\n"}, 1000020)
+    res["inside"] = redo(r, f, 0, "HACK-001", {"app/core.py": alpha}, 1000030)
+    helper = CORE.replace('return "beta"', 'return "ready-beta"').replace(
+        'class Gamma:', 'def helper():\n    return "helper"\n\n\nclass Gamma:')
+    _, res["new_ok"] = ship(r, f, 1, "HACK-002", {"app/core.py": helper}, 1000040)
+    return res
+
+
+def scene_merge(r):
+    """Three region tasks of one file, claimed side by side, approved; the gate lands epsilon, refuses delta (its last
+    line touches epsilon's first: a real textual conflict), then lands alpha, behind the base, without a human."""
+    paths = {"HACK-001": "app/core.py#alpha", "HACK-002": "app/core.py#epsilon", "HACK-003": "app/core.py#delta"}
+    f = r.fixture("rc-merge", paths=paths, count=3)
+    tasks = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8").split("## ")
+    for i, part in enumerate(tasks):
+        for t, word in (("HACK-001", "alpha"), ("HACK-002", "epsilon"), ("HACK-003", "delta")):
+            if part.startswith(t):
+                tasks[i] = part.replace(".uak/bin/smoke --package-only", "grep -q ready-%s app/core.py" % word)
+    (f.seed / ".uak/TASKS.md").write_text("## ".join(tasks), encoding="utf-8")
+    (f.seed / ".uak/PROJECT.md").write_text(PROJECT, encoding="utf-8")
+    (f.seed / ".uak/bin/smoke").write_text(
+        "#!/usr/bin/env bash\nset -eu\ncd \"$(dirname \"$0\")/../..\"\nbash -n .uak/bin/uak\npython3 -c 'import ast,sys; ast.parse(open(\"app/core.py\").read())' 2>/dev/null || python -c 'import ast; ast.parse(open(\"app/core.py\").read())'\n"
+        "echo FIXTURE_PRODUCT_PASS\n", encoding="utf-8")
+    write(f.seed, "app/core.py", CORE)
+    r.g(f.seed, "add", "-A")
+    r.g(f.seed, "commit", "-m", "Configure the fixture")
+    r.g(f.seed, "push", "origin", "main")
+    for wt in f.worktrees:
+        r.g(wt, "fetch", "origin", "main")
+        r.g(wt, "merge", "-q", "--ff-only", "origin/main")
+    judge(f)
+    res = {"f": f}
+    edits = {"HACK-001": CORE.replace('return "alpha"', 'return "ready-alpha"'),
+             "HACK-002": CORE.replace("def epsilon():", "def epsilon():  # ready-epsilon"),
+             "HACK-003": CORE.replace('return "delta"', 'return "ready-delta"')}
+    for i, t in enumerate(("HACK-001", "HACK-002", "HACK-003")):
+        tip, done = ship(r, f, i, t, {"app/core.py": edits[t]}, 1000000 + 100 * i)
+        expect(done.returncode == 0, "done %s: %s" % (t, both(done)))
+        approve(f, t, tip, now=1000000 + 100 * i + 11)
+        res["tip-" + t] = tip
+    res["m2"] = uak(r, f, 1, "merge", "HACK-002", now=1000400)
+    res["m3"] = uak(r, f, 2, "merge", "HACK-003", now=1000410)
+    res["m1"] = uak(r, f, 0, "merge", "HACK-001", now=1000420)
+    res["main"] = r.g(f.remote, "show", "main:app/core.py").stdout
+    res["rec1"] = f.show("tasks/HACK-001.md")
+    res["rec2"] = f.show("tasks/HACK-002.md")
+    res["rec3"] = f.show("tasks/HACK-003.md")
+    res["queue3"] = r.g(f.remote, "show", "claims:queue/HACK-003.md", allowed=None).stdout
+    res["queue1"] = r.g(f.remote, "show", "claims:queue/HACK-001.md", allowed=None).stdout
+    return res
+
+
+SCENES = {"board": scene_board, "done": scene_done, "merge": scene_merge}
+
+
+def scene(name):
+    res = _results.get(name)
+    if res is None:
+        raise Failure("the %s scene was not built" % name)
+    if isinstance(res, Exception):
+        raise Failure("the %s scene failed: %s" % (name, str(res)[:3000]))
+    return res
+
+
+def field(text, key):
+    for line in text.splitlines():
+        if line.startswith(key + ": "):
+            return line[len(key) + 2:]
+    return ""
+
+
+# ---------------------------------------------------------------- tests
+
+PY = '''import os
+
+
+# about alpha
+@decorated
+@twice(1)
+def alpha():
+    return 1
+
+
+def beta():
+    def inner():
+        return 2
+    return inner()
+
+
+class Gamma:
+    """A class."""
+
+    def run(self):
+        return 3
+
+    async def stop(self):
+        return 4
+
+
+if os.name == "nt":
+    def twin():
+        return "nt"
+else:
+    def twin():
+        return "posix"
+
+X = 5
+'''
+
+
+def regions_are_found_in_python_shell_and_js(r):
+    m = regions_module(r)
+    regs, kind, _ = m.find_regions("app/core.py", PY)
+    expect(kind == "python", "python kind: %s" % kind)
+    want = {"alpha": [(4, 9)], "beta": [(12, 15)], "beta.inner": [(13, 14)], "Gamma": [(18, 25)], "Gamma.run": [(21, 22)],
+            "Gamma.stop": [(24, 25)], "twin": [(29, 30), (32, 33)]}
+    expect(regs == want, "Python regions (comments and decorators above, nested, methods, async, one name twice): %s" % regs)
+    crlf, _, _ = m.find_regions("app/core.py", PY.replace("\n", "\r\n"))
+    expect(crlf == want, "a CRLF file has the same regions: %s" % crlf)
+    sh = ("#!/usr/bin/env bash\n# one\none() {\n  echo 1\n}\nfunction two {\n  cat <<EOF\nnot() {\nEOF\n  echo 2\n}\n"
+          "three() { echo 3; }\nfour()\n{\n  echo 4\n}\nouter() {\n  inner() {\n    :\n  }\n}\n")
+    regs, kind, _ = m.find_regions("bin/tool", sh)
+    expect(kind == "shell", "a bash shebang is shell: %s" % kind)
+    expect(regs == {"one": [(2, 5)], "two": [(6, 11)], "three": [(12, 12)], "four": [(13, 16)], "outer": [(17, 21)],
+                    "outer.inner": [(18, 20)]}, "shell regions (not the shebang, not a here-document): %s" % regs)
+    js = ("// load\nexport async function load(a) {\n  return a;\n}\nconst add = (a, b) => a + b;\n"
+          "module.exports.mul = function (a, b) {\n  return a * b;\n};\nexport class Box {\n  open() {}\n}\nlet x = 1;\n")
+    regs, kind, _ = m.find_regions("web/app.js", js)
+    expect(regs == {"load": [(1, 4)], "add": [(5, 5)], "module.exports.mul": [(6, 8)], "Box": [(9, 11)]},
+           "JS regions: %s" % regs)
+    # A file that does not parse, or a lone CR: a sentence, never a crash, never a region list.
+    for name, text, words in (("bad.py", "def f(:\n  pass\n", "does not parse as Python (line 1"),
+                              ("cr.py", "def f():\r    return 1\n", "carriage return without a line feed")):
+        try:
+            m.find_regions(name, text)
+            raise Failure("%s must be refused" % name)
+        except m.Refused as exc:
+            expect(words in str(exc), "%s: %s" % (name, exc))
+    p = r.scratch / "cli-bad.py"
+    p.write_text("def f(:\n", encoding="utf-8")
+    out = r.run([sys.executable, (r.package / ".uak/bin/lib/regions.py").as_posix(), "list", p.as_posix()], allowed=None)
+    expect(out.returncode == 1 and "Traceback" not in both(out) and "does not parse" in out.stdout, "the CLI: %s" % both(out))
+    return "Python, shell, JS, CRLF; a broken file is one sentence"
+
+
+def a_marked_block_is_a_region(r):
+    m = regions_module(r)
+    regs, kind, _ = m.find_regions("notes.md", NOTES)
+    expect(kind is None and regs == {"block:intro": [(3, 5)]}, "a block in Markdown (no parser): %s %s" % (kind, regs))
+    regs, _, _ = m.find_regions("app/x.py", "# uak-region:begin top\nA = 1\n# uak-region:end top\n\n\ndef f():\n    pass\n")
+    expect(regs == {"block:top": [(1, 3)], "f": [(6, 7)]}, "a block in Python beside functions: %s" % regs)
+    for text, words in (("uak-region:begin a\n", "never ends it"), ("uak-region:end a\n", "no begin a open"),
+                        ("uak-region:begin a\nuak-region:begin b\nuak-region:end b\nuak-region:end a\n", "do not nest"),
+                        ("uak-region:begin a\nuak-region:end a\nuak-region:begin a\nuak-region:end a\n", "twice")):
+        try:
+            m.find_regions("x.txt", text)
+            raise Failure("markers %r must be refused" % text)
+        except m.Refused as exc:
+            expect(words in str(exc), "%r: %s" % (text, exc))
+    # Only a block of a file with no parser can be claimed, and a change inside it is allowed, outside it is not.
+    new = NOTES.replace("Hello.", "Hello, world.")
+    expect(m.check_file("notes.md", NOTES, new, ["block:intro"], [], "HACK-001") == [], "an edit inside the block")
+    errs = m.check_file("notes.md", NOTES, new.replace("The end.", "The end!"), ["block:intro"], [], "HACK-001")
+    expect(len(errs) == 1 and "outside every region" in errs[0], "an edit outside the block: %s" % errs)
+    gate = gate_case(r, "block", "notes.md#block:intro", {"notes.md": new})
+    expect(gate == "VERDICT OK", "the gate takes an edit inside the block: %s" % gate)
+    return "block found; unbalanced, nested, duplicated refused; checked"
+
+
+def disjoint_regions_can_be_claimed_together(r):
+    res = scene("board")
+    for k in ("c1", "c2", "c3"):
+        expect(res[k].returncode == 0 and "OK claim" in res[k].stdout, "%s: %s" % (k, both(res[k])))
+    nxt = both(res["next4"])
+    expect("HACK-006" in nxt and "HACK-004" not in nxt.split("CONFLICT")[0].split("\n")[0], "next offers HACK-006, a free region of the held app/core.py: %s" % nxt)
+    st = res["status"].stdout
+    for t, region in (("HACK-001", "app/core.py#alpha"), ("HACK-002", "app/core.py#beta"), ("HACK-003", "app/core.py#Gamma.run")):
+        line = [l for l in st.splitlines() if l.startswith(t + " |")]
+        expect(line and line[0].endswith("| regions: " + region), "status shows %s's region: %s" % (t, st))
+    rows = [l.split("\t") for l in res["status_data"].splitlines() if l.startswith("task\t")]
+    by = {row[1]: row for row in rows}
+    expect(by.get("HACK-001", [""] * 10)[-1] == "app/core.py#alpha" and len(by["HACK-001"]) == 10,
+           "the data form has the regions as a 10th field: %s" % by.get("HACK-001"))
+    expect(len(by.get("HACK-008", [])) == 6, "a bare-path row keeps its 6 fields: %s" % by.get("HACK-008"))
+    expect(res["c4b"].returncode == 0, "Gamma once Gamma.run is released: %s" % both(res["c4b"]))
+    return "alpha, beta, Gamma.run together; next offers HACK-006; status and data show regions"
+
+
+def whole_file_overlaps_every_region(r):
+    values = ["app/core.py", "app/core.py#alpha", "app/core.py#beta", "app/core.py#Gamma", "app/core.py#Gamma.run",
+              "app/core.py#new:helper", "app/core.py#new:helper", "app/core.py#block:top", "app/core.py#block:other",
+              "app/", "app/other.py#alpha", "app/core.pyc", "app/core.py#Gammas"]
+    _, _, ov = lib_run(r, "overlap", values)
+    yes = {(1, 2), (1, 3), (1, 6), (1, 8), (2, 2), (4, 5), (6, 7), (8, 2), (8, 6), (10, 2), (10, 11), (10, 12)}
+    no = {(2, 3), (2, 4), (2, 6), (3, 5), (6, 2), (8, 9), (2, 11), (1, 11), (1, 12), (2, 12), (4, 13), (5, 13)}
+    for i, j in yes:
+        expect(ov[(i, j)][0] == "yes" and ov[(j, i)][0] == "yes", "%s and %s must overlap: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    for i, j in no:
+        expect(ov[(i, j)][0] == "no" and ov[(j, i)][0] == "no", "%s and %s must not overlap: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    res = scene("board")
+    expect(res["c5"].returncode == 3 and "HACK-005 overlaps HACK-001 (agent-1) on app/core.py#alpha" in both(res["c5"]),
+           "the whole file is refused while a region is held: %s" % both(res["c5"]))
+    return "%d overlapping and %d disjoint pairs; whole file refused on a real board" % (len(yes), len(no))
+
+
+def a_missing_region_is_refused_at_plan(r):
+    res = scene("board")
+    out = both(res["plan_bad"])
+    expect(res["plan_bad"].returncode != 0 and "PLAN CHECK FAILED" in out, "the check fails: %s" % out)
+    for words in ("app/core.py#nope: app/core.py has no region nope in the base; it has: Gamma, Gamma.run, Gamma.stop, alpha, beta, delta, epsilon",
+                  "notes.md#alpha: notes.md has no parser for functions", "app/core.py#new:alpha: app/core.py already has alpha in the base",
+                  "app/broken.py#x: app/broken.py does not parse as Python", "app/missing.py#x: app/missing.py is not a file in the base",
+                  "the region kind zone: is unknown to this uak (", "the plan needs a newer uak",
+                  "app/a#b.txt is itself a file name, write its # as \\#"):
+        expect(words.replace("app/core.py: ", "") in out or words in out, "plan says %r: %s" % (words, out))
+    expect(res["plan_ok"].returncode == 0 and "OK plan" in res["plan_ok"].stdout, "a block, a new name, a method and an escaped # publish: %s" % both(res["plan_ok"]))
+    expect(res["plan_amend"].returncode == 3 and "has no region nope2" in both(res["plan_amend"]), "amend checks too: %s" % both(res["plan_amend"]))
+    return "6 kinds of problem in one check; publish and amend"
+
+
+def change_outside_the_region_is_refused(r):
+    m = regions_module(r)
+    alpha = CORE.replace('return "alpha"', 'return "ready-alpha"')
+    cases = [  # (name, own, others, new text, None = allowed or words of the refusal)
+        ("in-region", ["alpha"], [], alpha, None),
+        ("other-region", ["alpha"], [], alpha.replace('return "beta"', 'return "B"'), "line 9 of the branch (hunk @@ -9,1 +9,1 @@) falls in region beta, not a region of HACK-001"),
+        ("top-level", ["alpha"], [], alpha + "Z = 1\n", "falls outside every region"),
+        ("straddle", ["alpha"], [], CORE.replace('    return "alpha"\n\n\ndef beta():', '    return "A"\n\n\ndef beta2():'), "falls in region beta2"),
+        ("blank-lines", ["alpha"], [], CORE.replace('    return "alpha"\n', '    return "alpha"\n\n'), None),
+        ("comment-above", ["beta"], [], CORE.replace("def beta():", "# about beta\ndef beta():"), None),
+        ("class-holds-method", ["Gamma"], [], CORE.replace('return "run"', 'return "R"'), None),
+        ("method-not-class", ["Gamma.stop"], [], CORE.replace('return "run"', 'return "R"'), "falls in region Gamma.run"),
+        ("deletes-held", ["Gamma"], [("HACK-002 (agent-2)", "Gamma.stop")], CORE.replace('\n    def stop(self):\n        return "stop"\n', ""),
+         "the branch deletes or renames app/core.py#Gamma.stop, which HACK-002 (agent-2) holds"),
+        ("unparseable", ["alpha"], [], CORE.replace('return "alpha"', 'return "alpha"(('), "in the branch does not parse as Python"),
+        ("crlf", ["alpha"], [], None, None),
+    ]
+    for name, own, others, new, words in cases:
+        old = CORE
+        if name == "crlf":
+            old, new = CORE.replace("\n", "\r\n"), alpha.replace("\n", "\r\n")
+        errs = m.check_file("app/core.py", old, new, own, others, "HACK-001")
+        if words is None:
+            expect(errs == [], "%s must be allowed: %s" % (name, errs))
+        else:
+            expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
+    crlf_bad = m.check_file("app/core.py", CORE.replace("\n", "\r\n"), alpha.replace('return "beta"', 'return "B"').replace("\n", "\r\n"), ["alpha"], [], "HACK-001")
+    expect(crlf_bad and "region beta" in crlf_bad[0], "CRLF, another region: %s" % crlf_bad)
+    # The gate: the base tip vs the merge, whatever the branch declares.
+    beta_moved = {"app/core.py": CORE.replace('return "beta"', 'return "moved-beta"')}
+    gates = [
+        ("g-in", "app/core.py#alpha", {"app/core.py": alpha}, beta_moved, "VERDICT OK"),
+        ("g-other", "app/core.py#alpha", {"app/core.py": alpha.replace('return "run"', 'return "R"')}, beta_moved, "falls in region Gamma.run, not a region of HACK-001"),
+        ("g-top", "app/core.py#alpha", {"app/core.py": alpha + "Z = 1\n"}, None, "Change outside the regions of HACK-001: app/core.py: the change at line 24 of the branch"),
+        ("g-delete", "app/core.py#alpha", {"app/core.py": None}, None, "Region claim on app/core.py"),
+        ("g-mode", "app/core.py#alpha", {"app/core.py": "+x"}, None, "Region claim on app/core.py"),
+        ("g-held", "app/core.py#Gamma", {"app/core.py": CORE.replace('\n    def stop(self):\n        return "stop"\n', "")}, None, "which HACK-002 (agent-9) holds"),
+        ("g-whole", "app/core.py", {"app/core.py": alpha + "Z = 1\n"}, beta_moved, "VERDICT OK"),
+        ("g-hash-file", "app/a\\#b.txt", {"app/a#b.txt": "edited\n"}, None, "VERDICT OK"),
+        ("g-hash-out", "app/core.py#alpha", {"app/a#b.txt": "edited\n"}, None, "Edit outside claim Paths"),
+    ]
+    for name, paths, tip, moved, words in gates:
+        others = {"HACK-002": "app/core.py#Gamma.stop"} if name == "g-held" else None
+        v = gate_case(r, name, paths, tip, moved=moved, others=others)
+        expect(words in v, "gate %s: want %r, got %s" % (name, words, v))
+    res = scene("done")
+    o = both(res["other_region"])
+    expect(res["other_region"].returncode == 3 and "HACK-001 changes lines outside its regions" in o and
+           "falls in region beta, not a region of HACK-001" in o, "done refuses another region: %s" % o)
+    o = both(res["outside"])
+    expect(res["outside"].returncode == 3 and "falls outside every region" in o, "done refuses top-level code: %s" % o)
+    expect(res["inside"].returncode == 0 and "REVIEW" in both(res["inside"]), "done takes its own region: %s" % both(res["inside"]))
+    return "%d checker cases, %d gate cases, 3 dones" % (len(cases), len(gates))
+
+
+def new_code_needs_a_declared_new_region(r):
+    m = regions_module(r)
+    added = CORE.replace("class Gamma:", 'def helper():\n    return "h"\n\n\nclass Gamma:')
+    errs = m.check_file("app/core.py", CORE, added, ["beta"], [], "HACK-001")
+    expect(errs and "outside every region" in errs[0], "a new function outside a new region: %s" % errs)
+    expect(m.check_file("app/core.py", CORE, added, ["beta", "new:helper"], [], "HACK-001") == [], "inside new:helper")
+    errs = m.check_file("app/core.py", CORE, CORE.replace('return "beta"', 'return "b"'), ["new:beta"], [], "HACK-001")
+    expect(errs and "already exists in the base, so it is no longer new" in errs[0], "new: of an existing name: %s" % errs)
+    block = CORE + "\n# uak-region:begin extra\nEXTRA = 1\n# uak-region:end extra\n"
+    expect(m.check_file("app/core.py", CORE, block, ["new:extra"], [], "HACK-001") == [], "a new marked block")
+    res = scene("done")
+    expect(res["new_ok"].returncode == 0, "done with a new function in new:helper: %s" % both(res["new_ok"]))
+    board_res = scene("board")
+    expect(board_res["c6"].returncode == 0, "HACK-006 declares new:helper: %s" % both(board_res["c6"]))
+    expect(board_res["c7"].returncode == 3 and "HACK-007 overlaps HACK-006 (agent-5) on app/core.py#new:helper" in both(board_res["c7"]),
+           "a second new:helper is refused: %s" % both(board_res["c7"]))
+    return "new function and block in a declared region; a second declaration refused"
+
+
+def refusal_names_the_holder_and_the_region(r):
+    res = scene("board")
+    out = both(res["c4"])
+    expect(res["c4"].returncode == 3 and "HACK-004 overlaps HACK-003 (agent-3) on app/core.py#Gamma.run; pick another task, or wait once: "
+           "uak wait HACK-003 --for free app/core.py#Gamma (retrying the claim changes nothing)." in out, "claim refusal: %s" % out)
+    expect(res["wait1"].returncode == 4 and "HELD app/core.py#Gamma by HACK-003 (agent-3)" in res["wait1"].stdout, "wait while held: %s" % both(res["wait1"]))
+    expect(res["wait2"].returncode == 4, "wait again: %s" % both(res["wait2"]))
+    sent = [l for l in res["log_after_waits"].splitlines() if "| agent-4 | agent-3 |" in l and "waits for app/core.py#Gamma" in l]
+    expect(len(sent) == 1, "the holder got one message for two waits: %s" % sent)
+    expect(res["release3"].returncode == 0, "release: %s" % both(res["release3"]))
+    expect(res["wait3"].returncode == 0 and "FREE app/core.py#Gamma" in res["wait3"].stdout, "wait returns on release: %s" % both(res["wait3"]))
+    return "claim, wait, one message, free"
+
+
+def two_region_tasks_merge_without_a_human(r):
+    res = scene("merge")
+    expect(res["m2"].returncode == 0 and field(res["rec2"], "State") == "INTEGRATED", "epsilon lands: %s" % both(res["m2"])[-2500:])
+    expect(field(res["rec3"], "State") == "REVIEW" and REFUSAL in both(res["m3"]) + res["queue3"],
+           "a textual conflict goes to the human as today: %s / %s" % (both(res["m3"])[-1500:], res["queue3"]))
+    expect(res["m1"].returncode == 0 and field(res["rec1"], "State") == "INTEGRATED" and not res["queue1"].strip(),
+           "alpha lands behind the base, no human: %s / %s" % (both(res["m1"])[-2500:], res["queue1"]))
+    main = res["main"]
+    expect("ready-alpha" in main and "# ready-epsilon" in main and "ready-delta" not in main, "main has both: %s" % main)
+    return "epsilon and alpha landed by the gate; delta's conflict queued"
+
+
+OLD_CORPUS = ["src/a.py", "src/A.PY", "./src//b/", "src/{api,web}/**", "app/[slug]/page.tsx", "`src/a.ts` (new)", "src/*.py",
+              ".", "*", "kit/.uak/bin/lib/claim.sh, kit/AGENTS.md", "Botón/x.txt", "notes#1.txt", "a/b#2", "x#-y", "src/a.py,src/b",
+              "src/a.py, src/a.py", "docs/", "a\\b.txt", "src", "src/ab.py"]
+
+
+def bare_paths_behave_as_before(r):
+    norm, err, ov = lib_run(r, "bare", OLD_CORPUS, old=True)
+    for i in range(1, len(OLD_CORPUS) + 1):
+        expect(norm[(i, "new")] == norm[(i, "old")], "%r: new %s, old %s" % (OLD_CORPUS[i - 1], norm[(i, "new")], norm[(i, "old")]))
+    for (i, j), (a, b, on) in ov.items():
+        expect(a == b and on == "", "%r vs %r: new %s, old %s, region %r" % (OLD_CORPUS[i - 1], OLD_CORPUS[j - 1], a, b, on))
+    res = scene("board")
+    expect(res["bare1"].returncode == 0, "bare claim: %s" % both(res["bare1"]))
+    expect(res["bare2"].returncode == 3 and "CONFLICT: HACK-009 overlaps HACK-008 (agent-6); pick another task, or wait once: "
+           "uak wait HACK-008 --for integrated (retrying the claim changes nothing)." in both(res["bare2"]), "the old sentence: %s" % both(res["bare2"]))
+    line = [l for l in res["bare_status"].stdout.splitlines() if l.startswith("HACK-008 |")]
+    expect(line and line[0].endswith("| active | until %s" % line[0].rsplit(" ", 1)[-1]) and "regions" not in line[0], "status line: %s" % line)
+    expect(res["bare_plan"].returncode == 0, "bare plan: %s" % both(res["bare_plan"]))
+    expect("regions.py" not in res["bare_log"], "no regions.py for bare paths: %s" % res["bare_log"][-2000:])
+    expect("regions.py" in res["plan_log"], "positive control: a region plan starts regions.py (the shim works): %s" % res["plan_log"][-2000:])
+    return "%d values and %d pairs as before; old sentence; no regions.py" % (len(OLD_CORPUS), len(ov))
+
+
+TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
+         whole_file_overlaps_every_region, a_missing_region_is_refused_at_plan, change_outside_the_region_is_refused,
+         new_code_needs_a_declared_new_region, refusal_names_the_holder_and_the_region, two_region_tasks_merge_without_a_human,
+         bare_paths_behave_as_before]
+NEEDS = {"regions_are_found_in_python_shell_and_js": (), "a_marked_block_is_a_region": (),
+         "disjoint_regions_can_be_claimed_together": ("board",), "whole_file_overlaps_every_region": ("board",),
+         "a_missing_region_is_refused_at_plan": ("board",), "change_outside_the_region_is_refused": ("done",),
+         "new_code_needs_a_declared_new_region": ("done", "board"), "refusal_names_the_holder_and_the_region": ("board",),
+         "two_region_tasks_merge_without_a_human": ("merge",), "bare_paths_behave_as_before": ("board",)}
+
+
+def rmtree(path):
+    """Windows: a file Git left read-only, or one a process still holds for a moment, must not fail the run."""
+    def onerror(func, p, _):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except OSError:
+            pass
+    for _ in range(3):
+        shutil.rmtree(path, onerror=onerror)
+        if not os.path.exists(path):
+            return
+        time.sleep(1)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--case")
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    tests = [t for t in TESTS if not args.case or t.__name__ == args.case]
+    scenes = sorted({s for t in tests for s in NEEDS[t.__name__]})
+    tmp = tempfile.mkdtemp(prefix="uak-region-claims-")
+    try:
+        r = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+
+        def build(name):
+            started = time.monotonic()
+            try:
+                _results[name] = SCENES[name](r)
+            except Exception as exc:  # noqa: BLE001
+                _results[name] = exc
+            return name, time.monotonic() - started
+
+        def one_test(test):
+            started = time.monotonic()
+            try:
+                return test.__name__, True, "%s, %.1fs" % (test(r), time.monotonic() - started)
+            except Exception as exc:  # noqa: BLE001
+                return test.__name__, False, str(exc)[:3000]
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            for name, secs in pool.map(build, scenes):
+                print("scene %s %.1fs" % (name, secs), flush=True)
+            results = list(pool.map(one_test, tests))
+    finally:
+        rmtree(tmp)
+    for name, ok, info in results:
+        print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
+    passed = sum(1 for _, ok, _ in results if ok)
+    print("REGION_CLAIMS_RESULT %s passed=%d failed=%d" % ("PASS" if passed == len(results) else "FAIL", passed, len(results) - passed))
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
