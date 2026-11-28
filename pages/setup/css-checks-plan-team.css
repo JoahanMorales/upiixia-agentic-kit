@@ -110,5 +110,5 @@ details.technical pre { max-height: 200px; overflow-wrap: anywhere; }
 .confirm .msg small { display: block; color: var(--ink-2); font-size: 12px; }
 #in-applied { margin-top: 16px; }
 .inert { opacity: .55; pointer-events: none; }
-@media (max-width: 640px) { .confirm .primary, .confirm .secondary-button { flex: 1 1 100%; } }
+@media (max-width: 640px) { .confirm .secondary-button { flex: 1 1 100%; } }
 @media (prefers-reduced-motion: reduce) { .bar > i { transition: none; } }
