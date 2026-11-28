@@ -16,11 +16,14 @@ import tempfile
 import time
 from pathlib import Path
 
-from test_hack import Runner, expect, resolve_binary
+from test_hack import Failure, Runner, expect, resolve_binary
 
 REPO = Path(__file__).resolve().parents[3]
 SCRIPT = REPO / "scripts" / "gen_pages.py"
 BASE = "9658274928f3ec1a4e80bb217d118c6d5a8cce55"  # origin/main when UAK-200 began
+# The commit that split the pages (it added pages/dash/ORDER and pages/setup/ORDER). Named here, never found by asking the log:
+# a checkout of depth one (the Windows jobs) names the pull request's merge commit as the one that added them (UAK-205).
+SPLIT = "746d36de07955e604ce5620e052650e5848e393d"
 # The pages of that commit, as sha256 of their bytes: what "the pages of today" means, and the one place it is written.
 BASE_PAGES = {
     "dash": ("kit/.uak/bin/lib/dash.html", "1ba4b81131f374674450b0e7b2aa19e2bee99381e5eed7c2711406fbfedaa5c7"),
@@ -88,39 +91,180 @@ def flip_first_byte(path):
     path.write_bytes(bytes(b))
 
 
-def split_commit_parts(r, page):
-    """The parts of a page as the commit that first added pages/PAGE/ORDER has them (the split), or the working tree's when
-    that commit does not exist yet (the task is not committed)."""
-    log = git(r, REPO, "log", "--diff-filter=A", "--format=%H", "--", "pages/%s/ORDER" % page).stdout.split()
-    if not log:
-        return None, lambda rel: (REPO / "pages" / rel).read_bytes()
-    sha = log[-1]
+class NoHistory(Exception):
+    """The commit a case needs is not in the repository (a checkout of depth one): the case did not run."""
+
+
+def has_commit(r, repo, sha):
+    return subprocess.run([r.git, "-C", str(repo), "cat-file", "-e", sha + "^{commit}"], capture_output=True, env=clean_env(r),
+                          timeout=60, stdin=subprocess.DEVNULL).returncode == 0
+
+
+def is_shallow(r, repo):
+    out = subprocess.run([r.git, "-C", str(repo), "rev-parse", "--is-shallow-repository"], capture_output=True, text=True, env=clean_env(r),
+                         timeout=60, stdin=subprocess.DEVNULL)
+    return out.returncode == 0 and out.stdout.strip() == "true"
+
+
+def need_commits(r, repo, *needed):
+    """Each (what, sha) is in REPO, else: NoHistory (the case did not run) when REPO is a shallow checkout, which cannot have it;
+    a failure when REPO has its whole history, where a commit that is not there is a mistyped hash (UAK-205 review)."""
+    missing = [(what, sha) for what, sha in needed if not has_commit(r, repo, sha)]
+    if not missing:
+        return
+    said = "this checkout lacks " + " and ".join("%s %s" % m for m in missing)
+    if is_shallow(r, repo):
+        raise NoHistory("the history is not there: " + said)
+    raise Failure("the repository has its whole history and %s: a mistyped hash" % said)
+
+
+def compare_with_the_pages_of_today(r, repo, split=SPLIT, base_commit=BASE):
+    """The parts of the commit SPLIT (named by its hash, never found by asking the log) join into the pages of main at BASE,
+    byte for byte. Raises NoHistory, comparing nothing, when SPLIT or BASE is not in REPO and REPO is a shallow checkout (depth
+    one: its only commit is the pull request's merge commit); a commit missing from a full repository fails."""
+    g = gen()
+    expect(len(split) == 40 and all(c in "0123456789abcdef" for c in split), "the split commit is named by its full hash: %r" % split)
+    need_commits(r, repo, ("the commit of the split", split), ("the base", base_commit))
 
     def read(rel):
-        out = subprocess.run([r.git, "-C", str(REPO), "show", "%s:pages/%s" % (sha, rel)], capture_output=True, env=clean_env(r),
+        out = subprocess.run([r.git, "-C", str(repo), "show", "%s:pages/%s" % (split, rel)], capture_output=True, env=clean_env(r),
                              timeout=60, stdin=subprocess.DEVNULL)
         if out.returncode:
             raise KeyError(rel)
         return out.stdout
-    return sha, read
+    shown = []
+    for page, (rel, digest) in BASE_PAGES.items():
+        base = subprocess.run([r.git, "-C", str(repo), "show", base_commit + ":" + rel], capture_output=True, env=clean_env(r), timeout=60,
+                              stdin=subprocess.DEVNULL)
+        expect(base.returncode == 0 and hashlib.sha256(base.stdout).hexdigest() == digest,
+               "the pinned digest of %s is the page on main at the base %s" % (rel, BASE[:8]))
+        data, _layout, found = g.assemble(repo, read)
+        expect(not found, "the split commit's parts of %s are well formed: %s" % (page, found))
+        expect(hashlib.sha256(data[page]).hexdigest() == digest,
+               "the parts that first made %s (commit %s) join into the page of main at the base, byte for byte" % (page, split[:8]))
+        shown.append("%s %d bytes" % (page, len(data[page])))
+    # and the pages in the tree are what the parts give today
+    expect(not g.problems(repo), "the pages in the tree are what their parts give: %s" % g.problems(repo))
+    return "; ".join(shown)
 
 
 def generated_pages_equal_the_pages_of_today(r):
-    g = gen()
-    shown = []
-    for page, (rel, digest) in BASE_PAGES.items():
-        if subprocess.run([r.git, "-C", str(REPO), "cat-file", "-e", BASE + ":" + rel], capture_output=True, env=clean_env(r)).returncode == 0:
-            base = subprocess.run([r.git, "-C", str(REPO), "show", BASE + ":" + rel], capture_output=True, env=clean_env(r)).stdout
-            expect(hashlib.sha256(base).hexdigest() == digest, "the pinned digest of %s is the page on main at the base %s" % (rel, BASE[:8]))
-        sha, read = split_commit_parts(r, page)
-        data, _layout, found = g.assemble(REPO, read)
-        expect(not found, "the split commit's parts of %s are well formed: %s" % (page, found))
-        expect(hashlib.sha256(data[page]).hexdigest() == digest,
-               "the parts that first made %s (commit %s) join into the page of main at the base, byte for byte" % (page, (sha or "working tree")[:8]))
-        shown.append("%s %d bytes" % (page, len(data[page])))
-    # and the pages in the tree are what the parts give today
-    expect(not g.problems(REPO), "the pages in the tree are what their parts give: %s" % g.problems(REPO))
-    return "; ".join(shown)
+    return compare_with_the_pages_of_today(r, REPO)
+
+
+def shallow_clone(r, source, name):
+    dest = r.scratch / name
+    out = subprocess.run([r.git, "clone", "-q", "--depth", "1", "file://" + source.as_posix(), str(dest)], capture_output=True, text=True,
+                         errors="replace", env=clean_env(r), timeout=240, stdin=subprocess.DEVNULL)
+    expect(out.returncode == 0, "a shallow clone: %s %s" % (out.stdout[-300:], out.stderr[-300:]))
+    return dest
+
+
+def split_commit_is_named_by_hash(r):
+    import inspect
+    expect(len(SPLIT) == 40 and set(SPLIT) <= set("0123456789abcdef"), "SPLIT is a full hash: %r" % SPLIT)
+    code = inspect.getsource(compare_with_the_pages_of_today)
+    expect("diff-filter" not in code and '"log"' not in code, "the commit is not found by asking the log which commit added ORDER")
+    need_commits(r, REPO, ("the commit of the split", SPLIT))
+    for page in ("dash", "setup"):
+        added = git(r, REPO, "log", "--diff-filter=A", "--format=%H", "--", "pages/%s/ORDER" % page).stdout.split()
+        expect(added and added[-1] == SPLIT, "SPLIT is the commit that added pages/%s/ORDER: %s" % (page, added))
+    return "SPLIT %s added both ORDER files" % SPLIT[:8]
+
+
+def shallow_checkout_says_the_history_is_missing(r):
+    clone = shallow_clone(r, REPO, "shallow")
+    try:
+        expect(git(r, clone, "rev-list", "--count", "HEAD").stdout.strip() == "1", "the clone holds one commit")
+        try:
+            compare_with_the_pages_of_today(r, clone)
+        except NoHistory as why:
+            said = str(why)
+            expect("history is not there" in said and SPLIT in said and "\n" not in said, "one line, naming the commit it needed: %r" % said)
+        else:
+            raise Failure("a checkout of depth one compared something")
+        # the only commit is a merge commit (the pull request's): it carries the branch's parts and not the split's
+        fixture = r.scratch / "merge-only"
+        fixture.mkdir()
+        git(r, fixture, "init", "-q", "-b", "main")
+        ident = ["-c", "user.name=Ana", "-c", "user.email=ana@example.invalid", "-c", "commit.gpgsign=false"]
+        (fixture / "a.txt").write_text("a\n")
+        git(r, fixture, "add", "-A")
+        git(r, fixture, *ident, "commit", "-q", "-m", "one")
+        git(r, fixture, "checkout", "-q", "-b", "branch")
+        (fixture / "b.txt").write_text("b\n")
+        git(r, fixture, "add", "-A")
+        git(r, fixture, *ident, "commit", "-q", "-m", "two")
+        git(r, fixture, "checkout", "-q", "main")
+        (fixture / "c.txt").write_text("c\n")
+        git(r, fixture, "add", "-A")
+        git(r, fixture, *ident, "commit", "-q", "-m", "three")
+        git(r, fixture, *ident, "merge", "-q", "--no-ff", "-m", "merge", "branch")
+        merge_clone = shallow_clone(r, fixture, "shallow-merge")
+        expect(len(git(r, fixture, "rev-parse", "HEAD^@").stdout.split()) == 2, "the head of the source is a merge")
+        expect(git(r, merge_clone, "rev-list", "--count", "HEAD").stdout.strip() == "1", "and the clone holds only that commit")
+        try:
+            compare_with_the_pages_of_today(r, merge_clone)
+        except NoHistory as why:
+            expect(SPLIT in str(why), "the merge-only checkout names the commit too: %s" % why)
+        else:
+            raise Failure("a checkout whose only commit is a merge compared something")
+        # a repository with its whole history is never skipped: a well-formed hash that is not there is a mistyped hash
+        expect(not is_shallow(r, fixture), "the fixture has its whole history")
+        nowhere = "0123456789abcdef0123456789abcdef01234567"
+        head = git(r, fixture, "rev-parse", "HEAD").stdout.strip()
+        for what, kw in (("split", {"split": nowhere, "base_commit": head}), ("base", {"split": head, "base_commit": nowhere})):
+            try:
+                compare_with_the_pages_of_today(r, fixture, **kw)
+            except Failure as why:
+                expect(nowhere in str(why) and "mistyped" in str(why), "a missing %s on a full repository fails, naming it: %s" % (what, why))
+            except NoHistory:
+                raise Failure("a missing %s on a full repository was skipped" % what)
+            else:
+                raise Failure("a missing %s on a full repository passed" % what)
+        # a shallow clone that has the split but not the base: the case did not run, and the reason names the base only
+        have = shallow_clone(r, fixture, "shallow-have")
+        have_head = git(r, have, "rev-parse", "HEAD").stdout.strip()
+        try:
+            compare_with_the_pages_of_today(r, have, split=have_head, base_commit=nowhere)
+        except NoHistory as why:
+            expect(nowhere in str(why) and have_head not in str(why) and "the base" in str(why), "the reason names the base only: %s" % why)
+        else:
+            raise Failure("a shallow checkout without the base compared something")
+    finally:
+        for d in ("shallow", "shallow-merge", "shallow-have", "merge-only"):
+            shutil.rmtree(str(r.scratch / d), onerror=_writable)
+    return "depth one: the case did not run, the commit is named"
+
+
+def _writable(func, path, _exc):
+    """Git's object files are read-only: on Windows the removal of a clone needs them writable first."""
+    try:
+        os.chmod(path, 0o700)
+        func(path)
+    except OSError:
+        pass
+
+
+def wrong_hash_fails(r):
+    need_commits(r, REPO, ("the commit of the split", SPLIT), ("the base", BASE))
+    # a commit that is in the repository and is not the split: the base has no parts, so the comparison fails
+    try:
+        compare_with_the_pages_of_today(r, REPO, split=BASE)
+    except Failure as why:
+        said = str(why)
+        expect("well formed" in said or "byte for byte" in said, "it fails on the comparison: %s" % said[:300])
+    else:
+        raise Failure("the base passed as the commit of the split")
+    # a malformed hash fails too, and it is not a skip
+    for bad in ("", "746d36de", SPLIT.upper(), "z" * 40):
+        try:
+            compare_with_the_pages_of_today(r, REPO, split=bad)
+        except Failure:
+            pass
+        else:
+            raise Failure("%r was accepted as the commit of the split" % bad)
+    return "the base and 4 malformed hashes fail"
 
 
 def check_names_the_part_that_differs(r):
@@ -424,7 +568,7 @@ def parts_are_not_installed(r):
 
 TESTS = [generated_pages_equal_the_pages_of_today, check_names_the_part_that_differs, hand_edit_of_a_generated_page_is_refused,
          shared_block_comes_from_one_part, two_tasks_on_one_page_merge, no_part_over_600_lines, broken_parts_are_refused,
-         parts_are_not_installed]
+         parts_are_not_installed, split_commit_is_named_by_hash, shallow_checkout_says_the_history_is_missing, wrong_hash_fails]
 
 
 def main():
@@ -432,7 +576,7 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
-    fails = 0
+    fails = skipped = 0
     with tempfile.TemporaryDirectory(prefix="uak-pages-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         for test in TESTS:
@@ -442,10 +586,14 @@ def main():
             try:
                 note = test(runner)
                 print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started))
+            except NoHistory as why:  # the way the kit reports a case that did not run (UAK-195): SKIP, counted, never a PASS
+                skipped += 1
+                print("SKIP %s (no history)" % test.__name__)
+                print("  why: %s" % str(why)[:300])
             except Exception as exc:  # noqa: BLE001
                 fails += 1
                 print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
-    print("PAGES_ASSEMBLED_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
+    print("PAGES_ASSEMBLED_RESULT %s failed=%d skipped=%d" % ("PASS" if not fails else "FAIL", fails, skipped))
     return 1 if fails else 0
 
 

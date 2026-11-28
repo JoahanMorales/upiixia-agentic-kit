@@ -21,6 +21,7 @@ Backlog-Proposed-Epoch: 0
 Backlog-Approved: yes
 Autonomy: yes
 Auto-Merge: yes
+Merge-Engine: ci
 Review-Mode: claims
 Plan-Channel: claims
 Freeze-Epoch: 0
