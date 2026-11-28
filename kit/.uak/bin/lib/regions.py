@@ -888,6 +888,12 @@ def check(repo, old, new, files_file, specs_file, task):
 # ---------------------------------------------------------------- command line
 
 def main(argv):
+    # One sentence a line, LF only: on Windows Python writes CRLF, and the shell that reads the sentences (`head -n 4 |
+    # tr '\n' ' '`) kept the CR, which cut the gate's reason after the first one (CI run 46182954444, windows (1)).
+    try:
+        sys.stdout.reconfigure(newline="\n")
+    except (AttributeError, ValueError):
+        pass
     if not argv:
         print(__doc__.strip().split("\n\n")[1])
         return 2
