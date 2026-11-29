@@ -257,7 +257,7 @@ def block_regions(lines):
     return out
 
 
-def find_regions(path, text):
+def find_regions(path, text, rows=False):
     """{name: [(start, end), ...]} for one version of a file, and its kind (None: marked blocks only)."""
     lines = split_lines(text)
     kind = kind_of(path, text)

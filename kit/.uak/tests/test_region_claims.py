@@ -23,6 +23,17 @@
                                             conflict between regions goes to the human as today
   bare_paths_behave_as_before               normalize_paths and overlaps give the old answers for bare paths, the old
                                             overlap sentence, and no plan, claim, next or status of bare paths runs regions.py
+UAK-209, rows of Markdown tables (`PATH#row:KEY`, `PATH#new:row:KEY`):
+  rows_are_found_in_a_markdown_table        rows of every table; none in a fence, an HTML comment, a pipe line with no
+                                            delimiter under it or a table with no leading pipe; CRLF; `regions.py list`
+  a_row_key_is_a_whole_word                 KEY = the first cell's first word (it ends at a space, a tab, a comma or the
+                                            cell's end); claim vs claims, done vs done-x, case; hostile KEYs refused
+  a_missing_row_is_refused_at_plan          a KEY the base lacks (with the keys it has), not Markdown, new that exists
+  disjoint_rows_can_be_claimed_together     two keys of one file at once; whole file, block, same key refused; wait --for free
+  a_change_to_another_row_is_refused        rows changed, moved, removed, re-keyed, split or hidden outside the task's keys
+  a_new_row_needs_a_declared_key            a row under a new KEY needs PATH#new:row:KEY; never a holder's KEY
+  a_comment_between_rows_is_not_needed      adjacent rows of two tasks with no marker; a comment ends a table for the parser
+  plans_without_rows_behave_as_before       UAK-204 values, overlaps and block sentences on Markdown files unchanged
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
@@ -87,6 +98,29 @@ PY_BASE = "def f():\n    return 1\ny = 2\ndef g():\n    return 2\nclass C:\n    
 CR_BASE = b"f() {\n  echo f\n}\ng() {\n  echo g\n}\n"
 CR_BRANCH = b"f() {\n  echo f\n}\ng() {\r\n  echo g\r\n}\r\n"
 N_BASE = b"x\n\n# uak-region:begin A\na\n# uak-region:end A\nsecret\n\n\nlast\n"
+# UAK-209: rows of Markdown tables. Lines 9-14 and 20-25 are rows; the fence (27-31), the HTML comment (33-37), a pipe
+# line with no delimiter under it (39-40) and a table with no leading pipe (42-44) have none.
+ROWS_MD = ("# CLI\n\n<!-- uak-region:begin intro -->\nIntro.\n<!-- uak-region:end intro -->\n\n"
+           "| Command | What |\n|---|---|\n| `claim` | claims a task |\n| `done` | hands it in |\n| `wait` | waits |\n"
+           "| `claims` | the claims branch |\n|\t`log`\t| tabbed |\n| `done-x` | not done |\n\n## Usage\n\n"
+           "| Usage | Notes |\n| :--- | ---: |\n| `claim ID --branch B` | one |\n| `done ID --pr URL` | two |\n"
+           "| `status [ID \\| --task ID]` | three |\n| `UAK_TASK`, `UAK_PORT` | four |\n| sprint: freeze | five |\n"
+           "| `Claim` | case |\n\n```text\n| inside | a fence |\n|---|---|\n| claim | not a row |\n```\n\n"
+           "<!--\n| Hidden | x |\n|---|---|\n| claim | hidden |\n-->\n\n| not a header |\n| not a delimiter |\n\n"
+           "a | b\n---|---\nclaim | no leading pipe\n")
+ROWS_WANT = {"row:claim": [(9, 9), (20, 20)], "row:done": [(10, 10), (21, 21)], "row:wait": [(11, 11)], "row:claims": [(12, 12)],
+             "row:log": [(13, 13)], "row:done-x": [(14, 14)], "row:status": [(22, 22)], "row:UAK_TASK": [(23, 23)],
+             "row:sprint:": [(24, 24)], "row:Claim": [(25, 25)]}
+ROW_PATHS = {"HACK-001": "docs/cli.md#row:claim", "HACK-002": "docs/cli.md#row:done", "HACK-003": "docs/cli.md",
+             "HACK-004": "docs/cli.md#block:intro", "HACK-005": "docs/cli.md#row:claim", "HACK-006": "docs/cli.md#new:row:zeta",
+             "HACK-007": "docs/cli.md#new:row:zeta"}
+
+
+def md_edit(text, line, new):
+    """ROWS_MD with line `line` (1-based) replaced by `new` (None deletes it; a list inserts several lines)."""
+    lines = text.split("\n")
+    lines[line - 1:line] = [] if new is None else (new if isinstance(new, list) else [new])
+    return "\n".join(lines)
 PROJECT = ("# Fixture\nMode: sprint\nAutonomy: yes\nAuto-Merge: yes\nBacklog-Approved: yes\nBacklog-Proposed-Epoch: 1000000\n"
            "Freeze-Epoch: 9999999\nReview-Mode: claims\nEvents-Per-Session: 100000\nCheckpoint-Percent: 60\n"
            "Merge-Lease-Seconds: 1800\nMerge-Wait-Seconds: 600\nPlan-Channel: claims\n")
@@ -473,7 +507,39 @@ def scene_merge(r):
     return res
 
 
-SCENES = {"board": scene_board, "done": scene_done, "merge": scene_merge}
+def scene_rows(r):
+    """UAK-209 on a real board: rows of docs/cli.md claimed side by side, the refusals, wait, done and plan."""
+    f = board(r, "rows", ROW_PATHS, 5, files={"docs/cli.md": ROWS_MD})
+    cli, wait_env = "docs/cli.md", {"UAK_WAIT_EVERY": "1"}
+    res = {"f": f}
+    res["c1"] = claim(r, f, 0, "HACK-001", now=1000000)
+    res["c2"] = claim(r, f, 1, "HACK-002", now=1000001)
+    res["c3"] = claim(r, f, 2, "HACK-003", now=1000002)
+    res["c4"] = claim(r, f, 2, "HACK-004", now=1000003)
+    res["c5"] = claim(r, f, 2, "HACK-005", now=1000004)
+    res["status"] = uak(r, f, 0, "status", now=1000005)
+    res["wait1"] = uak(r, f, 2, "wait", "HACK-001", "--for", "free", cli + "#row:claim", "--timeout", "2", now=1000006, env=wait_env)
+    res["c6"] = claim(r, f, 3, "HACK-006", now=1000007)
+    res["c7"] = claim(r, f, 4, "HACK-007", now=1000008)
+    # HACK-002 holds the rows of `done`: a change to a row of `claim` (HACK-001's) is refused, its own rows pass.
+    res["d_other"] = redo(r, f, 1, "HACK-002", {cli: md_edit(ROWS_MD, 9, "| `claim` | CLAIMS |")}, 1000020)
+    res["d_own"] = redo(r, f, 1, "HACK-002", {cli: md_edit(md_edit(ROWS_MD, 10, "| `done` | DONE |"), 21, "| `done ID` | X |")}, 1000030)
+    # HACK-006 declares new:row:zeta: a row under another key is refused, a row of zeta passes.
+    res["n_bad"] = redo(r, f, 3, "HACK-006", {cli: md_edit(ROWS_MD, 12, ["| `claims` | the claims branch |", "| `eta` | new |"])}, 1000040)
+    res["n_ok"] = redo(r, f, 3, "HACK-006", {cli: md_edit(ROWS_MD, 12, ["| `claims` | the claims branch |", "| `zeta` | new |"])}, 1000050)
+    res["release1"] = uak(r, f, 0, "release", "HACK-001", now=1000060)
+    res["wait2"] = uak(r, f, 2, "wait", "HACK-001", "--for", "free", cli + "#row:claim", "--timeout", "5", now=1000061, env=wait_env)
+    res["c5b"] = claim(r, f, 2, "HACK-005", now=1000062)
+    bad = (plan_task("HACK-020", cli + "#row:nope") + plan_task("HACK-021", "app/core.py#row:alpha") +
+           plan_task("HACK-022", cli + "#new:row:claim") + plan_task("HACK-023", cli + "#row:inside"))
+    res["plan_bad"] = plan(r, f, bad, "--check", now=1000070)
+    res["plan_hostile"] = plan(r, f, plan_task("HACK-024", cli + "#row:a$(touch${IFS}pwned)"), "--check", now=1000071)
+    res["pwned"] = any(p.name == "pwned" for wt in f.worktrees for p in wt.iterdir())
+    res["plan_ok"] = plan(r, f, plan_task("HACK-025", cli + "#row:wait,#new:row:theta"), now=1000072)
+    return res
+
+
+SCENES = {"board": scene_board, "done": scene_done, "merge": scene_merge, "rows": scene_rows}
 
 
 def scene(name):
@@ -875,11 +941,272 @@ def bare_paths_behave_as_before(r):
     return "%d values and %d pairs as before; old sentence; no regions.py" % (len(OLD_CORPUS), len(ov))
 
 
+# ---------------------------------------------------------------- UAK-209: rows of Markdown tables
+
+def row_regs(regs):
+    return {k: v for k, v in regs.items() if k.startswith("row:")}
+
+
+def rows_are_found_in_a_markdown_table(r):
+    m = regions_module(r)
+    regs, kind, _ = m.find_regions("docs/cli.md", ROWS_MD, rows=True)
+    expect(row_regs(regs) == ROWS_WANT, "rows of both tables, none in a fence, an HTML comment, a pipe line with no "
+           "delimiter or a table with no leading pipe: %s" % row_regs(regs))
+    expect(regs.get("block:intro") == [(3, 5)] and kind is None, "the block is still there, and no function parser: %s %s" % (kind, regs))
+    crlf, _, _ = m.find_regions("docs/cli.md", ROWS_MD.replace("\n", "\r\n"), rows=True)
+    expect(row_regs(crlf) == ROWS_WANT, "a CRLF file has the same rows: %s" % row_regs(crlf))
+    upper, _, _ = m.find_regions("docs/CLI.MARKDOWN", ROWS_MD, rows=True)
+    expect(row_regs(upper) == ROWS_WANT, "a .markdown file, any case: %s" % row_regs(upper))
+    expect(row_regs(m.find_regions("docs/cli.txt", ROWS_MD, rows=True)[0]) == {}, "only Markdown has rows")
+    expect(row_regs(m.find_regions("docs/cli.md", ROWS_MD)[0]) == {}, "rows are only looked for when asked (a plan with a row:)")
+    # Header and delimiter: the cell counts must agree (GFM); a delimiter needs a dash in every cell.
+    for text in ("| a | b |\n|---|\n| x | y |\n", "| a |\n| : |\n| x |\n", "    | a |\n    |---|\n    | x |\n"):
+        expect(row_regs(m.find_regions("t.md", text, rows=True)[0]) == {}, "not a table: %r" % text)
+    expect(row_regs(m.find_regions("t.md", "  | a | b |\n  | --- | :-: |\n   | x | y |\n", rows=True)[0]) == {"row:x": [(3, 3)]},
+           "up to three spaces before the pipes")
+    # A fence opened with more backticks closes only with as many; a tilde fence is a fence.
+    fenced = "````\n```\n| a |\n|---|\n| x |\n````\n~~~\n| a |\n|---|\n| y |\n~~~\n| a |\n|---|\n| z |\n"
+    expect(row_regs(m.find_regions("t.md", fenced, rows=True)[0]) == {"row:z": [(14, 14)]}, "fences: %s" % m.find_regions("t.md", fenced, rows=True)[0])
+    # `regions.py list` gives each KEY with its lines; on the kit's own CLI.md, `claim` is a row of both tables.
+    p = r.scratch / "rows-list.md"
+    p.write_bytes(ROWS_MD.encode("utf-8"))
+    script = (r.package / ".uak/bin/lib/regions.py").as_posix()
+    out = r.run([sys.executable, script, "list", p.as_posix()], allowed=None)
+    expect(out.returncode == 0 and "row:claim\t9-9,20-20\n" in out.stdout and "row:status\t22-22\n" in out.stdout
+           and "block:intro\t3-5\n" in out.stdout, "list: %s" % both(out))
+    out = r.run([sys.executable, script, "list", (r.package / ".uak/docs/CLI.md").as_posix()], allowed=None)
+    got = dict(l.split("\t") for l in out.stdout.splitlines() if l.startswith("row:"))
+    expect(out.returncode == 0 and len(got.get("row:claim", "").split(",")) == 2 and len(got) > 50,
+           "the kit's CLI.md: row:claim in both tables (%s), %d keys" % (got.get("row:claim"), len(got)))
+    return "%d keys in two tables; fences, comments, non-tables skipped; CRLF; list; CLI.md has %d keys" % (len(ROWS_WANT), len(got))
+
+
+def a_row_key_is_a_whole_word(r):
+    m = regions_module(r)
+    regs, _, _ = m.find_regions("docs/cli.md", ROWS_MD, rows=True)
+    for spec, want in (("row:claim", [(9, 9), (20, 20)]), ("row:claims", [(12, 12)]), ("row:done", [(10, 10), (21, 21)]),
+                       ("row:done-x", [(14, 14)]), ("row:UAK_TASK", [(23, 23)]), ("row:UAK_PORT", []), ("row:sprint", []),
+                       ("row:sprint:", [(24, 24)]), ("row:Claim", [(25, 25)]), ("row:log", [(13, 13)]), ("row:status", [(22, 22)]),
+                       ("row:clai", []), ("row:CLAIM", [])):
+        expect(m.spans_for(spec, regs) == want, "%s: %s, want %s" % (spec, m.spans_for(spec, regs), want))
+    edge = ("| k | v |\n|---|---|\n|claim|tight|\n| claim.x | dot |\n| claim/x | slash |\n| `cl`aim` | ticks |\n"
+            "| `a\\|b` c | escaped |\n| **bold** | stars |\n| Setup's | quote |\n|  | empty |\n")
+    regs = m.find_regions("e.md", edge, rows=True)[0]
+    expect(row_regs(regs) == {"row:claim": [(3, 3), (6, 6)], "row:claim.x": [(4, 4)], "row:claim/x": [(5, 5)]},
+           "a word ends at a space, a tab, a comma or the cell's end; a word with a quote, a backslash or a star is no "
+           "KEY: %s" % row_regs(regs))
+    values = ["docs/cli.md#row:claim", "docs/cli.md#row:claims", "docs/cli.md#row:done-x", "docs/cli.md#new:row:zeta",
+              "docs/cli.md#block:intro", "docs/cli.md", "docs/cli.md#row:a$(id)", "docs/cli.md#row:", "docs/cli.md#row:a*b",
+              "docs/cli.md#row:-x", "docs/cli.md#row:§1.3", "docs/cli.md#row:a.b", "docs/cli.md#row:a", "docs/cli.md#new:row:zeta",
+              "docs/cli.md#row:zeta", "docs/cli.md#claim", "docs/cli.md#row:a'b", "docs/cli.md#row:a|b", "docs/cli.md#row:a\\b"]
+    norm, err, ov = lib_run(r, "rowkeys", values)
+    for i in (1, 2, 3, 10, 11, 12, 13, 15):
+        expect(norm[(i, "new")] == "rc=0 docs/cli.md>%s|" % values[i - 1].split("#", 1)[1], "%r: %s %s" % (values[i - 1], norm[(i, "new")], err.get(i)))
+    expect(norm[(4, "new")] == "rc=0 docs/cli.md>new:row:zeta|", "new:row: %s" % norm[(4, "new")])
+    for i in (7, 8, 9, 17, 18, 19):
+        expect(not norm[(i, "new")].startswith("rc=0") and "a row KEY is the first word" in err.get(i, ""),
+               "%r is refused with the rule: %s / %s" % (values[i - 1], norm[(i, "new")], err.get(i)))
+    yes = {(1, 1), (1, 5), (1, 6), (4, 14), (4, 15), (5, 15)}
+    no = {(1, 2), (1, 3), (2, 3), (12, 13), (1, 16), (1, 4), (10, 1)}
+    for i, j in yes:
+        expect(ov[(i, j)][0] == "yes" and ov[(j, i)][0] == "yes", "%s and %s overlap: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    for i, j in no:
+        expect(ov[(i, j)][0] == "no" and ov[(j, i)][0] == "no", "%s and %s do not overlap: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    return "13 keys at their edges, %d edge rows, %d specs, %d+%d overlap pairs" % (edge.count("\n") - 2, len(values), len(yes), len(no))
+
+
+def a_missing_row_is_refused_at_plan(r):
+    res = scene("rows")
+    out = both(res["plan_bad"])
+    expect(res["plan_bad"].returncode != 0 and "PLAN CHECK FAILED" in out, "the check fails: %s" % out)
+    for words in ("docs/cli.md#row:nope: has no row nope in the base; its rows are: Claim, UAK_TASK, claim, claims, done, done-x, log, sprint:, status, wait.",
+                  "app/core.py#row:alpha: is not Markdown", "docs/cli.md#new:row:claim: already has row:claim in the base",
+                  "claim it as docs/cli.md#row:claim", "docs/cli.md#row:inside: has no row inside in the base"):
+        expect(words in out, "plan says %r: %s" % (words, out))
+    hostile = both(res["plan_hostile"])
+    expect(res["plan_hostile"].returncode != 0 and "a row KEY is the first word" in hostile and not res["pwned"],
+           "a KEY with shell text is refused, never run: %s" % hostile)
+    expect(res["plan_ok"].returncode == 0 and "OK plan" in res["plan_ok"].stdout, "a row and a new row publish: %s" % both(res["plan_ok"]))
+    m = regions_module(r)
+    try:
+        m.find_regions("x.md", "| a |\n|---|\n| b |\r| c |\n", rows=True)
+        raise Failure("a lone CR must be refused")
+    except m.Refused as exc:
+        expect("carriage return" in str(exc), "lone CR: %s" % exc)
+    return "missing row (with the keys), not Markdown, new that exists, a row in a fence, a hostile KEY; publish"
+
+
+def disjoint_rows_can_be_claimed_together(r):
+    res = scene("rows")
+    for k in ("c1", "c2", "c6"):
+        expect(res[k].returncode == 0 and "OK claim" in res[k].stdout, "%s: %s" % (k, both(res[k])))
+    for k, words in (("c3", "HACK-003 overlaps HACK-001 (agent-1) on docs/cli.md#row:claim"),
+                     ("c4", "HACK-004 overlaps HACK-001 (agent-1) on docs/cli.md#row:claim"),
+                     ("c5", "HACK-005 overlaps HACK-001 (agent-1) on docs/cli.md#row:claim; pick another task, or wait once: "
+                            "uak wait HACK-001 --for free docs/cli.md#row:claim (retrying the claim changes nothing)."),
+                     ("c7", "HACK-007 overlaps HACK-006 (agent-4) on docs/cli.md#new:row:zeta")):
+        expect(res[k].returncode == 3 and words in both(res[k]), "%s: %s" % (k, both(res[k])))
+    st = res["status"].stdout
+    for t, region in (("HACK-001", "docs/cli.md#row:claim"), ("HACK-002", "docs/cli.md#row:done")):
+        line = [l for l in st.splitlines() if l.startswith(t + " |")]
+        expect(line and line[0].endswith("| regions: " + region), "status shows %s's row: %s" % (t, st))
+    expect(res["wait1"].returncode == 4 and "HELD docs/cli.md#row:claim by HACK-001 (agent-1)" in res["wait1"].stdout,
+           "wait while held: %s" % both(res["wait1"]))
+    expect(res["release1"].returncode == 0, "release: %s" % both(res["release1"]))
+    expect(res["wait2"].returncode == 0 and "FREE docs/cli.md#row:claim" in res["wait2"].stdout, "wait returns on release: %s" % both(res["wait2"]))
+    expect(res["c5b"].returncode == 0, "the row once released: %s" % both(res["c5b"]))
+    return "claim and done rows together; whole file, block, same row and same new row refused; wait, free"
+
+
+def a_change_to_another_row_is_refused(r):
+    m = regions_module(r)
+    own, held = ["row:claim"], [("HACK-002 (agent-2)", "row:done")]
+    md = ROWS_MD
+    cases = [  # (name, new text, None = allowed or words of the refusal)
+        ("own-row", md_edit(md, 9, "| `claim` | CLAIMS |"), None),
+        ("own-rows-both-tables", md_edit(md_edit(md, 9, "| `claim` | A |"), 20, "| `claim ID` | B |"), None),
+        ("own-row-crlf", md_edit(md, 9, "| `claim` | claims a task |\r"), None),
+        ("own-row-removed", md_edit(md, 20, None), None),
+        ("own-row-added-next-to-it", md_edit(md, 9, ["| `claim` | claims a task |", "| `claim` --x | more |"]), None),
+        ("held-row", md_edit(md, 10, "| `done` | DONE |"), "falls in region row:done, not a region of HACK-001, which HACK-002 (agent-2) holds"),
+        ("held-row-removed", md_edit(md, 21, None), "row:done, not a region of HACK-001, which HACK-002 (agent-2) holds"),
+        ("unheld-row", md_edit(md, 11, "| `wait` | WAITS |"), "falls in region row:wait, not a region of HACK-001"),
+        ("unheld-row-crlf", md_edit(md, 11, "| `wait` | waits |\r"), "falls in region row:wait"),
+        ("unheld-row-trailing-space", md_edit(md, 11, "| `wait` | waits | "), "falls in region row:wait"),
+        ("own-key-to-held-key", md_edit(md, 9, "| `done` | claims a task |"), "falls in region row:done, not a region of HACK-001, which HACK-002 (agent-2) holds"),
+        ("own-key-to-prefix", md_edit(md, 9, "| `claimx` | claims a task |"), "falls in region row:claimx, not a region of HACK-001"),
+        ("other-key-to-own-key", md_edit(md, 11, "| `claim` | waits |"), "falls in region row:wait, not a region of HACK-001"),
+        ("own-row-escaped-pipe-key", md_edit(md, 9, "| `wait\\|claim` | x |"), "falls outside every region"),
+        ("own-row-moved", md_edit(md_edit(md, 9, None), 11, ["| `claims` | the claims branch |", "| `claim` | claims a task |"]),
+         "a region of a task moves only with the whole file claimed"),
+        ("unheld-rows-swapped", md_edit(md_edit(md, 11, "| `claims` | the claims branch |"), 12, "| `wait` | waits |"), "row:"),
+        ("header-edited", md_edit(md, 7, "| Command | Why |"), "falls outside every region"),
+        ("delimiter-edited", md_edit(md, 8, "|:--|---|"), "falls outside every region"),
+        ("blank-line-splits-table", md_edit(md, 9, ["| `claim` | claims a task |", ""]), "line 10 of the branch"),
+        ("fence-opened-above", md_edit(md, 6, "```"), "falls outside every region"),
+        ("own-row-becomes-fence", md_edit(md, 9, "```"), "falls outside every region"),
+        ("own-row-becomes-quote", md_edit(md, 9, "> claim | x |"), "falls outside every region"),
+        ("own-row-loses-pipe", md_edit(md, 9, "claim | claims a task |"), "falls outside every region"),
+        ("fake-row-in-fence", md_edit(md, 30, "| claim | edited |"), "falls outside every region"),
+        ("fake-row-in-comment", md_edit(md, 36, "| claim | edited |"), "falls outside every region"),
+        ("row-added-to-pipeless-table", md_edit(md, 44, ["claim | no leading pipe", "| claim | more |"]), "falls outside every region"),
+    ]
+    for name, new, words in cases:
+        errs = m.check_file("docs/cli.md", md, new, own, held, "HACK-001")
+        if words is None:
+            expect(errs == [], "%s must be allowed: %s" % (name, errs))
+        else:
+            expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
+    # A row the branch moves into another table's context (a blank line removed joins two tables) is refused.
+    two = "| a | b |\n|---|---|\n| claim | 1 |\n\n| c | d |\n|---|---|\n| wait | 2 |\n"
+    errs = m.check_file("t.md", two, two.replace("| claim | 1 |\n\n", "| claim | 1 |\n"), own, [], "HACK-001")
+    expect(errs, "joining two tables must be refused: %s" % errs)
+    res = scene("rows")
+    o = both(res["d_other"])
+    expect(res["d_other"].returncode == 3 and "falls in region row:claim, not a region of HACK-002, which HACK-001 (agent-1) holds" in o,
+           "done refuses a change to another task's row: %s" % o)
+    expect(res["d_own"].returncode == 0 and "REVIEW" in both(res["d_own"]), "done takes its own rows: %s" % both(res["d_own"]))
+    edited = md_edit(md, 10, "| `done` | DONE |")
+    gate = gate_case(r, "row-other", "docs/cli.md#row:claim", {"docs/cli.md": edited}, others={"HACK-002": "docs/cli.md#row:done"},
+                     base_extra={"docs/cli.md": md})
+    expect("Change outside the regions of HACK-001" in gate and "row:done" in gate and "HACK-002 (agent-9)" in gate,
+           "the gate refuses another task's row, naming it and its holder: %s" % gate)
+    gate = gate_case(r, "row-own", "docs/cli.md#row:claim", {"docs/cli.md": md_edit(md, 9, "| `claim` | X |")},
+                     others={"HACK-002": "docs/cli.md#row:done"}, base_extra={"docs/cli.md": md})
+    expect(gate == "VERDICT OK", "the gate takes its own row: %s" % gate)
+    return "%d checker cases, joined tables, done both ways, the gate both ways" % len(cases)
+
+
+def a_new_row_needs_a_declared_key(r):
+    m = regions_module(r)
+    md = ROWS_MD
+    held = [("HACK-002 (agent-2)", "row:done"), ("HACK-003 (agent-3)", "new:row:eta")]
+    zeta = md_edit(md, 12, ["| `claims` | the claims branch |", "| `zeta` | new |"])
+    cases = [  # (name, own, new text, None = allowed or words of the refusal)
+        ("undeclared", ["row:claim"], zeta, "falls in region row:zeta, not a region of HACK-001"),
+        ("declared", ["new:row:zeta"], zeta, None),
+        ("declared-twice-two-tables", ["new:row:zeta"], md_edit(zeta, 23, ["| `status [ID \\| --task ID]` | three |", "| zeta 2 | two |"]), None),
+        ("next-to-a-held-row", ["new:row:zeta"], md_edit(md, 10, ["| `done` | hands it in |", "| zeta | between |"]), None),
+        ("declared-but-edits-a-row", ["new:row:zeta"], md_edit(zeta, 9, "| `claim` | X |"), "falls in region row:claim, not a region of HACK-001"),
+        ("key-of-a-holder", ["new:row:zeta"], md_edit(md, 12, ["| `claims` | the claims branch |", "| done again | x |"]),
+         "falls in region row:done, not a region of HACK-001, which HACK-002 (agent-2) holds"),
+        ("key-another-declares-new", ["new:row:zeta"], md_edit(md, 12, ["| `claims` | the claims branch |", "| eta | x |"]),
+         "falls in region row:eta, not a region of HACK-001, which HACK-003 (agent-3) holds"),
+        ("outside-any-table", ["new:row:zeta"], md + "\n| zeta | alone |\n", "falls outside every region"),
+        ("in-a-fence", ["new:row:zeta"], md_edit(md, 30, ["| claim | not a row |", "| zeta | fenced |"]), "falls outside every region"),
+        ("exists-in-base", ["new:row:claim"], md_edit(md, 9, "| `claim` | X |"), "already exists in the base, so it is no longer new"),
+    ]
+    for name, own, new, words in cases:
+        errs = m.check_file("docs/cli.md", md, new, own, held, "HACK-001")
+        if words is None:
+            expect(errs == [], "%s must be allowed: %s" % (name, errs))
+        else:
+            expect(errs and any(words in e for e in errs), "%s must be refused with %r: %s" % (name, words, errs))
+    res = scene("rows")
+    o = both(res["n_bad"])
+    expect(res["n_bad"].returncode == 3 and "falls in region row:eta, not a region of HACK-006" in o, "done refuses an undeclared row: %s" % o)
+    expect(res["n_ok"].returncode == 0 and "REVIEW" in both(res["n_ok"]), "done takes the declared new row: %s" % both(res["n_ok"]))
+    return "%d checker cases; done refuses eta, takes zeta" % len(cases)
+
+
+def a_comment_between_rows_is_not_needed(r):
+    m = regions_module(r)
+    table = "| Command | What |\n|---|---|\n| claim | a |\n| done | b |\n| wait | c |\n"
+    expect("uak-region" not in table and row_regs(m.find_regions("t.md", table, rows=True)[0]) ==
+           {"row:claim": [(3, 3)], "row:done": [(4, 4)], "row:wait": [(5, 5)]}, "adjacent rows, no marker")
+    one = table.replace("| claim | a |", "| claim | A |")
+    two = table.replace("| done | b |", "| done | B |")
+    both_ = one.replace("| done | b |", "| done | B |")
+    expect(m.check_file("t.md", table, one, ["row:claim"], [("HACK-002 (agent-2)", "row:done")], "HACK-001") == [], "claim's row")
+    expect(m.check_file("t.md", table, two, ["row:done"], [("HACK-001 (agent-1)", "row:claim")], "HACK-002") == [], "done's row, next line")
+    errs = m.check_file("t.md", table, both_, ["row:claim"], [("HACK-002 (agent-2)", "row:done")], "HACK-001")
+    expect(errs and "row:done" in errs[0], "one task cannot take the next row: %s" % errs)
+    # The renderer: a comment between two rows ends the table; the parser agrees, so a marker there is never needed.
+    commented = table.replace("| done | b |\n", "<!-- uak-region:begin x -->\n| done | b |\n<!-- uak-region:end x -->\n")
+    expect(row_regs(m.find_regions("t.md", commented, rows=True)[0]) == {"row:claim": [(3, 3)]},
+           "rows after a comment are text, as the forge shows them: %s" % row_regs(m.find_regions("t.md", commented, rows=True)[0]))
+    return "two tasks on adjacent rows, no marker; a comment ends the table for the parser as for the renderer"
+
+
+def plans_without_rows_behave_as_before(r):
+    m = regions_module(r)
+    # The UAK-204 region values give the same normalized lines and overlap answers as before rows existed.
+    values = ["app/core.py", "app/core.py#alpha", "app/core.py#block:top", "app/core.py#new:helper", "app/core.py#Gamma.run",
+              "notes.md#block:intro", "notes.md", "app/core.py#zone:x", "x#-y", "notes#1.txt"]
+    norm, err, ov = lib_run(r, "norow", values)
+    want = ["rc=0 app/core.py|", "rc=0 app/core.py>alpha|", "rc=0 app/core.py>block:top|", "rc=0 app/core.py>new:helper|",
+            "rc=0 app/core.py>Gamma.run|", "rc=0 notes.md>block:intro|", "rc=0 notes.md|", None, "rc=0 x#-y|", "rc=0 notes#1.txt|"]
+    for i, w in enumerate(want, 1):
+        if w is not None:
+            expect(norm[(i, "new")] == w, "%r: %s" % (values[i - 1], norm[(i, "new")]))
+    expect("the region kind zone: is unknown to this uak (" in err.get(8, "") and "the plan needs a newer uak" in err.get(8, ""),
+           "an unknown kind keeps the version sentence: %s" % err.get(8))
+    for (i, j), want_ov in (((1, 2), "yes"), ((2, 4), "no"), ((3, 2), "yes"), ((6, 7), "yes"), ((4, 4), "yes"), ((2, 5), "no")):
+        expect(ov[(i, j)][0] == want_ov, "%s vs %s: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    # A block claim on a Markdown file with tables: rows are not regions, so the sentences are the ones of UAK-204.
+    md = ROWS_MD
+    expect(m.check_file("docs/cli.md", md, md.replace("Intro.", "Intro!"), ["block:intro"], [], "HACK-001") == [], "an edit in the block")
+    errs = m.check_file("docs/cli.md", md, md_edit(md, 11, "| `wait` | W |"), ["block:intro"], [], "HACK-001")
+    expect(len(errs) == 1 and "falls outside every region" in errs[0] and "row:" not in errs[0], "a row edit is outside the block: %s" % errs)
+    added = md.replace("Intro.\n", "Intro.\n\n| a | b |\n|---|---|\n| claim | in the block |\n")
+    expect(m.check_file("docs/cli.md", md, added, ["block:intro"], [], "HACK-001") == [], "a table added in the block: %s" %
+           m.check_file("docs/cli.md", md, added, ["block:intro"], [], "HACK-001"))
+    res = scene("board")
+    expect("notes.md#alpha: has no parser for functions" in both(res["plan_bad"]), "a function in Markdown is still refused")
+    expect(res["plan_ok"].returncode == 0, "a block plan publishes: %s" % both(res["plan_ok"]))
+    return "UAK-204 values and overlaps unchanged; block claims on a Markdown file with tables unchanged"
+
+
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
          whole_file_overlaps_every_region, a_missing_region_is_refused_at_plan, change_outside_the_region_is_refused,
          new_code_needs_a_declared_new_region, refusal_names_the_holder_and_the_region, two_region_tasks_merge_without_a_human,
-         bare_paths_behave_as_before]
-NEEDS = {"regions_are_found_in_python_shell_and_js": (), "a_marked_block_is_a_region": (),
+         bare_paths_behave_as_before, rows_are_found_in_a_markdown_table, a_row_key_is_a_whole_word,
+         a_missing_row_is_refused_at_plan, disjoint_rows_can_be_claimed_together, a_change_to_another_row_is_refused,
+         a_new_row_needs_a_declared_key, a_comment_between_rows_is_not_needed, plans_without_rows_behave_as_before]
+NEEDS = {"rows_are_found_in_a_markdown_table": (), "a_row_key_is_a_whole_word": (), "a_missing_row_is_refused_at_plan": ("rows",),
+         "disjoint_rows_can_be_claimed_together": ("rows",), "a_change_to_another_row_is_refused": ("rows",),
+         "a_new_row_needs_a_declared_key": ("rows",), "a_comment_between_rows_is_not_needed": (),
+         "plans_without_rows_behave_as_before": ("board",),"regions_are_found_in_python_shell_and_js": (), "a_marked_block_is_a_region": (),
          "disjoint_regions_can_be_claimed_together": ("board",), "whole_file_overlaps_every_region": ("board",),
          "a_missing_region_is_refused_at_plan": ("board",), "change_outside_the_region_is_refused": ("done",),
          "new_code_needs_a_declared_new_region": ("done", "board"), "refusal_names_the_holder_and_the_region": ("board",),
