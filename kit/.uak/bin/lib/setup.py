@@ -4988,12 +4988,13 @@ def join_text(view):
 
 def join_cli(argv):
     """`uak start` in a repository whose path is join: prints the three screens (exit 0), or exits 3 when the path is
-    another one (the caller goes on). `--fix` also prepares this checkout's hooks; `--path` prints the path only."""
+    another one (the caller goes on). `--fix` also prepares this checkout's hooks; `--path` prints the path only; `--show` draws the screens whatever
+    the path now is (start decided it before its own repairs ran)."""
     root = Path(argv[0]) if argv else Path.cwd()
     if "--path" in argv:
         print(start_path(root))
         return 0
-    if start_path(root) != "join":
+    if "--show" not in argv and start_path(root) != "join":
         return 3
     if "--fix" in argv:
         try:

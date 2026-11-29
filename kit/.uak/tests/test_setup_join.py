@@ -16,6 +16,7 @@ import tempfile
 import time
 from pathlib import Path
 
+from test_hack import resolve_binary
 import test_dashboard_truth as td
 import test_setup_planning as tp
 import test_setup_team as team
@@ -56,9 +57,12 @@ def tracked_state(repo):
     return {f: digest(Path(repo) / f) for f in files}, tp.git(repo, "status", "--porcelain")
 
 
-def uak_start(repo, *args):
+def uak_start(repo, *args, **extra):
     env = {k: v for k, v in os.environ.items() if not k.startswith("UAK_") and k not in ("GIT_DIR", "GIT_WORK_TREE")}
-    return subprocess.run(["bash", ".uak/bin/uak", "start", *args], cwd=str(repo), env=env, capture_output=True, text=True, timeout=120)
+    env.update(extra)
+    # The Git Bash the other tests use: a bare `bash` is WSL's on a Windows runner.
+    return subprocess.run([resolve_binary("bash"), ".uak/bin/uak", "start", *args], cwd=str(repo), env=env, capture_output=True,
+                          text=True, encoding="utf-8", errors="replace", timeout=120)
 
 
 def joiner_gets_three_screens(root, tmp):
@@ -198,9 +202,9 @@ def terminal_join_names_the_same_steps(root, tmp):
     mine = clone(remote, tmp, "bea")
     for args in ((), ("--steps",)):
         done = uak_start(mine, *args)
-        assert done.returncode == 0, done.stderr
+        assert done.returncode == 0, "start %s exited %s: %s %s" % (args, done.returncode, done.stdout[-600:], done.stderr[-600:])
         lines = [l.strip() for l in done.stdout.splitlines() if re.match(r"\s*[123]\. ", l)]
-        assert lines == ["1. The team", "2. Your machine", "3. Start"], lines
+        assert lines == ["1. The team", "2. Your machine", "3. Start"], "start %s showed %r: %s" % (args, lines, done.stdout[-600:])
     out = uak_start(mine).stdout
     assert "TODO hooks" in out and "bash .uak/bin/wt new APP-001 --agent bea-1" in out, out
     html = (Path(root) / ".uak/bin/lib/setup.html").read_text(encoding="utf-8")
@@ -211,8 +215,28 @@ def terminal_join_names_the_same_steps(root, tmp):
     assert "1. The team" not in uak_start(mine).stdout, "once prepared, the join is over: the usual start"
 
 
+def join_keeps_what_start_always_did(root, tmp):
+    """The join never skips the kit-version message or the --fix repairs (they run first, for every checkout)."""
+    target, remote = project_and_origin(root, tmp)
+    mine = clone(remote, tmp, "bea")
+    home = tmp / "kit-home"
+    (home / "kit/.uak").mkdir(parents=True)
+    (home / "kit/.uak/VERSION").write_text("99.0.0\n", encoding="utf-8")
+    out = uak_start(mine, UAK_KIT_HOME=str(home))
+    assert "update the kit: this project has uak" in out.stdout and "has 99.0.0" in out.stdout, "the older-kit message on a join clone: " + out.stdout
+    assert out.stdout.index("update the kit") < out.stdout.index("1. The team"), "the kit message comes first: " + out.stdout
+    skills = mine / ".agents/skills"
+    if skills.exists():
+        shutil.rmtree(str(skills)) if skills.is_dir() and not skills.is_symlink() else skills.unlink()
+    assert not (mine / ".agents/skills/test-first/SKILL.md").exists()
+    fixed = uak_start(mine, "--fix")
+    assert "1. The team" in fixed.stdout, "the joiner still sees the join: " + fixed.stdout
+    assert (mine / ".agents/skills").is_dir() or not (mine / ".claude/skills").exists(), "--fix repaired the skills folder: " + fixed.stdout[-600:]
+
+
 TESTS = [joiner_gets_three_screens, path_is_decided_from_the_repository, join_never_writes_project_settings,
-         join_offers_no_human_act, needs_you_is_per_person, two_people_join_at_once, terminal_join_names_the_same_steps]
+         join_offers_no_human_act, needs_you_is_per_person, two_people_join_at_once, terminal_join_names_the_same_steps,
+         join_keeps_what_start_always_did]
 
 
 def main():

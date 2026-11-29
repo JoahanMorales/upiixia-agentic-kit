@@ -105,13 +105,12 @@ if [ "$wizard" = yes ]; then
   printf 'Or from a clone of the kit: bash <clone>/install.sh --wizard %s\n' "$(shw "$root")"
   exit 1
 fi
-# The join path (UAK-163): a clone of a project whose base branch has the kit, with this checkout not prepared, is shown
-# three screens (The team, Your machine, Start), the browser's names and order, not the setup. The repository decides
-# (lib/setup.py join: exit 3 = another path, so the rest of this script runs unchanged).
-if [ "$wizard" != yes ] && jpy=$(command -v python3 || command -v python); then
-  "$jpy" "$here/lib/setup.py" join "$root" $([ "$fix" = yes ] && printf -- --fix); jrc=$?
-  [ "$jrc" != 0 ] || exit 0
-fi
+# The join path (UAK-163) is decided here, from the repository (lib/setup.py join --path: join, dashboard or setup), but
+# drawn after what `start` always did: the kit-version and kit-remote checks and the doctor's repairs (--fix) run first,
+# for every checkout. A joiner's hooks are what doctor --fix sets, so the decision is taken before it runs.
+joining=
+if jpy=$(command -v python3 || command -v python); then joining=$("$jpy" "$here/lib/setup.py" join "$root" --path 2>/dev/null); fi
+if [ "$steps" = yes ] && [ "$joining" = join ]; then "$jpy" "$here/lib/setup.py" join "$root" --show; exit 0; fi
 # --steps (UAK-161): the journey in the wizard's order and names, read from the project's own files and the remote
 # branches already fetched (no network), so a step done in the browser or in the terminal is done in both. The one
 # next step comes last with its command.
@@ -254,6 +253,16 @@ if [ "$fix" = yes ] && printf '%s\n' "$doc" | grep -q 'only collaborator'; then
 fi
 fails=$(printf '%s\n' "$doc" | sed -n 's/^FAIL  //p')
 warns=$(printf '%s\n' "$doc" | grep -c '^WARN')
+# A joiner's checkout (UAK-163) gets the three join screens in place of the preflight, the remote checks above and the
+# repairs of --fix having run as for every checkout. What doctor still fails (the hooks are the join's third part, the
+# rest is doctor's) is named after the screens and never changes the exit code: the unprepared state is not a refusal.
+if [ "$joining" = join ]; then
+  printf '\n'
+  "$jpy" "$here/lib/setup.py" join "$root" --show $([ "$fix" = yes ] && printf -- --fix)
+  other=$(printf '%s\n' "$fails" | grep -v 'core.hooksPath is not set' | grep .)
+  [ -z "$other" ] || { printf '%s\n' "$other" | while IFS= read -r l; do printf 'NOTE  doctor: %s\n' "$l"; done; printf '      bash .uak/bin/doctor has the detail\n'; }
+  [ "$todo" -eq 0 ] && exit 0 || exit 1
+fi
 if [ -z "$fails" ]; then
   if [ "$warns" -gt 0 ]; then C preflight_warnings count="$warns"; ok "preflight: doctor has no failures ($warns warning(s): bash .uak/bin/doctor)"; else C preflight_clean; ok "preflight: doctor clean"; fi
 else
