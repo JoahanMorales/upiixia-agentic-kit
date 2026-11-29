@@ -194,12 +194,17 @@ rm_forge_checks() {
     sleep 0.1 2>/dev/null || sleep 1
   done
   { wait "$pid"; } 2>/dev/null || return 0
+  # The name comes first and may hold '|': status and conclusion are read from the END of the line, so no name changes
+  # the result. A line that does not parse, an unknown word, a missing conclusion, or a response cut short is unknown,
+  # never skipped; a failed check read is red whatever else is wrong.
+  [ -z "$(tail -c1 "$out")" ] || { RM_FORGE_CHECKS=unknown; return 0; }
   RM_FORGE_CHECKS=$(awk -F'|' '
-    NF != 3 { next }
-    $2 != "completed" { run++; n++; next }
-    $3 ~ /^(failure|cancelled|timed_out|action_required|startup_failure|stale)$/ { red++; n++; next }
-    { n++ }
-    END { print (red ? "red" : run ? "running" : n ? "green" : "unknown") }' "$out")
+    { sub(/\r$/, ""); if (NF < 3) { bad++; next }; st = $(NF-1); co = $NF; n++ }
+    st ~ /^(queued|in_progress|pending|waiting|requested)$/ { run++; next }
+    st != "completed" { bad++; next }
+    co ~ /^(failure|cancelled|timed_out|action_required|startup_failure|stale)$/ { red++; next }
+    co !~ /^(success|neutral|skipped)$/ { bad++ }
+    END { print (red ? "red" : bad ? "unknown" : run ? "running" : n ? "green" : "unknown") }' "$out")
   [ -n "$RM_FORGE_CHECKS" ] || RM_FORGE_CHECKS=unknown
   return 0
 }

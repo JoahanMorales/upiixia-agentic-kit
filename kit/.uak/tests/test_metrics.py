@@ -465,6 +465,27 @@ def verdict_records_the_checks(r):
     return "green, red, running, green: what the forge said when the reviewer looked"
 
 
+def a_failed_check_with_a_bar_in_its_name_is_red(r):
+    pol, run = forge_runner(r)
+    pol.forge(run, "m208-bar")
+    f = pol.fixture(run, "m208-bar", "src/app.txt")
+    tip = pol.ship(f, run)
+    cases = [("build|completed|success\nlint (a|b)|completed|failure\n", "red"),
+             ("build|completed|success\nlint|completed|failure\r\n", "red"),
+             ("build|completed|success\nlint|completed|\n", "unknown"),
+             ("build|completed|success\nlint|completed|brand_new_word\n", "unknown"),
+             ("build|completed|success\ngarbage\n", "unknown"),
+             ("build|completed|success\nlint|completed|succ", "unknown"),
+             ("build|completed|success\r\nlint|completed|skipped\r\n", "green"),
+             ("", "unknown")]
+    for k, (text, want) in enumerate(cases):
+        pol.checks(run, text)
+        pol.approve(f, "HACK-001", tip, now=1000060 + k, verdict="reject")
+        got = review_events(f)[-1].split(" | ")[3].rsplit("(", 1)[-1].rstrip(")")
+        expect(got == "checks " + want, "%r gave %s, wanted %s" % (text, got, want))
+    return "a bar in a name cannot hide a failure; a line that does not parse is unknown, never skipped"
+
+
 def no_forge_records_unknown(r):
     from test_review_merge import fixture, ready, approve
     pol, run = forge_runner(r)
@@ -517,7 +538,7 @@ def trend_is_given_as_data(r):
 
 
 
-TESTS = [a_refused_claim_is_recorded, waiting_hours_are_counted_per_week, verdict_records_the_checks, no_forge_records_unknown,
+TESTS = [a_refused_claim_is_recorded, waiting_hours_are_counted_per_week, verdict_records_the_checks, a_failed_check_with_a_bar_in_its_name_is_red, no_forge_records_unknown,
          a_slow_forge_does_not_delay_the_review, trend_is_given_as_data, trend_compares_two_weeks, a_week_with_few_tasks_says_so, causes_are_counted_per_week, lesson_effect_is_counted_or_too_few, merge_paths_classified_by_base_history, throughput_is_printed_with_instability, per_command_error_rate_and_p95, small_samples_print_counts, task_view_lists_review_rounds,
          json_has_stable_keys, old_lines_are_counted_apart, direct_commits_inside_a_window, manual_notes_print_zero]
 
