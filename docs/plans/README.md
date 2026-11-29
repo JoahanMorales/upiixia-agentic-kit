@@ -77,5 +77,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v612-dash-widgets.md`](v612-dash-widgets.md) | UAK-211 (countdown to the delivery, `uak clock` writes the deadline), UAK-212 (Checks and Deployment with their data) | published 2026-11-29 |
 | [`v612-amend-166-size.md`](v612-amend-166-size.md) | Amend of UAK-166: the page may weigh up to 320 KiB (the seven components left it 162 bytes under 256 KiB) | published 2026-11-29 |
 | [`v612-regions-trial.md`](v612-regions-trial.md) | Amend of UAK-163 and UAK-211: `dash.py`, `CLI.md` and `docs/DASHBOARD.md` held by function, row and block, so that both are built at the same time (the first real trial of UAK-204, 209 and 210) | published 2026-11-29 |
+| [`v612-amend-163-parts.md`](v612-amend-163-parts.md) | Amend of UAK-163: two page parts and `test_setup_guide.py` join its Paths, so the join screen is written in the parts that draw it and the test that lists the screens knows it | published 2026-11-29 |
 | [`port-go.md`](port-go.md) | Porting the engine to Go (or Rust): an estimate | decided: not porting |
 | [`video.md`](video.md) | Plan: `uak video` (the project's video, made from the repo's own facts) | not published; v7.2 |
