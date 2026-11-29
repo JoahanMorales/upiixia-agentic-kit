@@ -779,9 +779,12 @@ def run_command(command, cwd=None, timeout=120, group=False, env=None, on_line=N
         else:
             kill_recorded(proc.pid)
 
+    pending = [input]  # UAK-164: standard input is handed over once; a second communicate() with input is an error
+
     def finish(wait=None):
         if not readers:
-            return proc.communicate(input, timeout=wait)
+            sent, pending[0] = pending[0], None
+            return proc.communicate(sent, timeout=wait)
         proc.wait(timeout=wait)
         # One grace period for both readers, not 10 s each (UI-015: Windows QA measured 20 s).
         deadline = time.monotonic() + (2 if watch else 10)
@@ -1756,6 +1759,7 @@ class SetupServer(ThreadingHTTPServer):
     def __init__(self, target, installer, run):
         self.planning = planning_module()
         self.plan = None
+        self.intake, self.intake_seq = {"phase": "idle"}, 0  # UAK-164: the one reading of a document, in memory only
         self.token = secrets.token_urlsafe(32)
         # UAK-153: the browser is opened on a one-time code, never on the token. The server exchanges the code once.
         self.clock, self.notify, self.ended, self.launcher = time.monotonic, lambda text: print(text, flush=True), False, None
@@ -1855,6 +1859,94 @@ class SetupServer(ThreadingHTTPServer):
             if job["state"] == "failed":
                 job["advice"] = RUN_ADVICE.get(job["action"], "")
             job["ended"] = time.monotonic()
+
+    NO_INTAKE_TOOL = ("No coding tool that can run headless was found. Fill the form by hand: it works the same.")
+
+    def intake_start(self, kind, name, text, harness):
+        """UAK-164: start reading a document in the background. Nothing is written anywhere by this; the proposal waits
+        in memory until the person uses it (the page fills its own fields) or discards it."""
+        planning = self.planning
+        if kind not in planning.INTAKE_FIELDS:
+            raise ValueError("Choose which form to fill.")
+        document = planning.intake_document(name or "", text)
+        with self.lock:
+            target = self.target
+        if not target:
+            raise ValueError("Choose a project first.")
+        root = project_root(target)
+        offers = planners(self, root)
+        usable = {o["harness"] for o in offers if o["available"]}
+        tool = harness if harness in usable else None if harness is not None else planning.intake_tool(offers)
+        if not tool:
+            raise ValueError(self.NO_INTAKE_TOOL if not usable else "That coding tool cannot read the document here.")
+        with self.lock:
+            if self.intake.get("phase") == "reading":
+                raise ValueError("A reading is already running. Cancel it first.")
+            self.intake_seq += 1
+            job = {"id": self.intake_seq, "phase": "reading", "kind": kind, "tool": tool, "started": time.time(),
+                   "pid": None, "cancel": False, "fields": None, "tokens": None, "error": ""}
+            self.intake = job
+        threading.Thread(target=self.intake_work, args=(job, root, document), daemon=True).start()
+
+    def intake_work(self, job, root, document):
+        def started(pid):
+            with self.lock:
+                job["pid"] = pid
+                late = job["cancel"]
+            if late:  # Cancel arrived between the start of the thread and the start of the process
+                kill_recorded(pid, tree=True)
+
+        result, error = None, ""
+        try:
+            result = intake_run(self.run, self.planning, job["tool"], job["kind"], document, root, started)
+        except ValueError as exc:
+            error = str(exc)
+        except Exception as exc:  # noqa: BLE001 - the page needs an answer, whatever happened
+            error = "The reading could not run: %s" % redact(exc)
+        with self.lock:
+            job["pid"] = None
+            if job["cancel"]:
+                job["phase"] = "cancelled"
+            elif error:
+                job.update(phase="failed", error=error)
+            else:
+                job.update(phase="proposed", fields=result["fields"], tokens=result["tokens"])
+        if result and not job["cancel"]:
+            try:  # the cost of the reading, in the project's git directory (never a tracked file)
+                _, common = self.git_dirs(root)
+                if common:
+                    append_bounded(common / INTAKE_LOG, "%d intake %s %s %s\n" % (
+                        int(time.time()), job["kind"], job["tool"], result["tokens"] if result["tokens"] else "-"))
+            except (OSError, ValueError, subprocess.SubprocessError):
+                pass
+
+    def intake_cancel(self, forget=False):
+        """Cancel: end the reading's process group (only a process this server started and recorded: kill_recorded
+        compares its start time first). `forget` also drops a finished proposal (Discard). False when nothing was held."""
+        with self.lock:
+            job = self.intake
+            had = job.get("phase") in ("reading", "proposed")
+            pid = None
+            if job.get("phase") == "reading":
+                job["cancel"], job["phase"], pid = True, "cancelled", job["pid"]
+            if forget:
+                self.intake = {"phase": "idle"}
+        if pid:
+            kill_recorded(pid, tree=True)
+        return had
+
+    def intake_view(self):
+        with self.lock:
+            job = dict(self.intake)
+        phase = job.get("phase", "idle")
+        out = {"phase": phase, "limit": self.planning.INTAKE_TIMEOUT, "max_chars": self.planning.INTAKE_MAX_CHARS}
+        if phase != "idle":
+            out.update(kind=job["kind"], tool=job["tool"], elapsed=int(max(0, time.time() - job["started"])))
+        if phase == "proposed":
+            out.update(fields=job["fields"], tokens=job["tokens"])
+        if phase == "failed":
+            out["error"] = job["error"]
+        return out
 
     def stop_run(self):
         """The Stop button: end the running action's process group. False when nothing runs."""
@@ -2591,6 +2683,8 @@ class SetupHandler(BaseHTTPRequestHandler):
                 self.reply(409, {"error": "An operation is running. Wait for it to finish."})
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 self.reply(400, refusal(exc))
+        elif self.path == "/api/intake":
+            self.reply(200, self.server.intake_view())  # UAK-164: a copy of the reading's state; never waits
         elif self.path == "/api/status":
             # Never waits on the slow lane (UI-011): a copy of the state under the lock, everything else outside it.
             try:
@@ -2904,6 +2998,11 @@ class SetupHandler(BaseHTTPRequestHandler):
                     self.server.session_began(self.page, data["code"])
                     self.reply(200, {"token": token})
                 return
+            if self.path in ("/api/intake/cancel", "/api/intake/discard"):
+                if data:
+                    raise ValueError("Cancelling a reading accepts no options.")
+                self.reply(200, {"cancelled": self.server.intake_cancel(forget=self.path.endswith("discard"))})
+                return
             if self.path == "/api/run/stop":
                 if data:
                     raise ValueError("Stopping an action accepts no options.")
@@ -3172,6 +3271,12 @@ class SetupHandler(BaseHTTPRequestHandler):
                     s.state["identity"] = self.identity
             s.launch("checking", [bash_binary(), str(uak), "start"])
             self.reply(202, {"phase": "checking"})
+        elif self.path == "/api/intake":
+            if set(data) - {"kind", "name", "text", "harness"} or not {"kind", "text"} <= set(data) \
+                    or not all(isinstance(v, str) for v in data.values()):
+                raise ValueError("Give the form to fill and the text to read.")
+            s.intake_start(data["kind"], data.get("name", ""), data["text"], data.get("harness"))
+            self.reply(202, {"phase": "reading"})
         elif self.path == "/api/idea":
             s.engine()
             root = project_root(s.target)
@@ -4065,6 +4170,87 @@ def planners(server, root):
     return offers
 
 
+INTAKE_LOG = "uak-wizard.intake"
+
+
+def intake_run(run, planning, harness, kind, document, root, on_start=None):
+    """One reading of DOCUMENT by the coding tool; returns {"fields", "tokens"} or raises ValueError with a sentence. The
+    document goes on standard input only. Claude Code runs in an empty folder of its own with no tools at all; Codex runs in
+    the project with a read-only sandbox (it cannot be given no file access, and SECURITY.md says so). What each tool is
+    said to get is planning.INTAKE_ACCESS."""
+    work = tempfile.mkdtemp(prefix="uak-intake-")
+    try:
+        cwd = work if harness == "claude" else str(root)
+        command = planning.intake_command(harness, kind=kind, cwd=cwd)
+        done = run(command, cwd=cwd, timeout=planning.INTAKE_TIMEOUT, group=True, input=document, on_start=on_start)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if done.returncode == 124:
+        raise ValueError("The reading took longer than %d seconds and was stopped. Fill the form by hand, or try a "
+                         "shorter document." % planning.INTAKE_TIMEOUT)
+    answer, tokens = planning.intake_answer(done.stdout or "")
+    if done.returncode != 0 or answer is None:
+        raise ValueError("The coding tool did not give a usable answer. Fill the form by hand, or try again.")
+    return {"fields": planning.intake_proposal(kind, answer, document, real_zone), "tokens": tokens}
+
+
+def intake_cli(argv):
+    """`uak start --from FILE`: the same reading as the page, printed as text. It reads and proposes; it saves nothing
+    unless a person at a terminal answers y to the one question."""
+    parser = argparse.ArgumentParser(prog="uak start --from", description="Propose the idea's fields from a file.")
+    parser.add_argument("file")
+    parser.add_argument("--kind", default="idea", choices=("idea", "schedule"))
+    args = parser.parse_args(argv)
+    reason = agent_reason(Path.cwd())
+    if reason:
+        print(refusal_text(reason), file=sys.stderr, flush=True)
+        return 2
+    planning = planning_module()
+    try:
+        path = Path(args.file)
+        if not path.is_file():
+            raise ValueError("%s is not a file." % args.file)
+        if path.stat().st_size > planning.INTAKE_MAX_CHARS * 4:
+            raise ValueError("The document is over %d characters, so it is refused." % planning.INTAKE_MAX_CHARS)
+        document = planning.intake_document(path.name, path.read_bytes().decode("utf-8", errors="replace"))
+        root = project_root(str(Path.cwd()))
+        offers = planning.available_planners(root, lambda command, cwd=None, timeout=20, **kw: run_command(
+            command, cwd=cwd, timeout=min(timeout, PROBE_TIMEOUT), group=True))
+        tool = planning.intake_tool(offers)
+        if not tool:
+            raise ValueError(SetupServer.NO_INTAKE_TOOL)
+        print("Reading %s. %s Nothing is saved while it reads." % (path.name, planning.intake_notice(tool).replace(
+            "{tool}", {"claude": "Claude Code", "codex": "Codex"}[tool])), flush=True)
+        result = intake_run(run_command, planning, tool, args.kind, document, root)
+    except (ValueError, OSError) as exc:
+        print("UAK: %s" % exc, file=sys.stderr, flush=True)
+        return 1
+    fields = result["fields"]
+    for name in planning.INTAKE_FIELDS[args.kind]:
+        item = fields[name]
+        print("%-13s %s" % (name, "%s\n%13s from the document: %s" % (item["value"], "", item["source"]) if item
+                            else "(not in the document)"))
+    if result["tokens"]:
+        print("Reading used %d tokens." % result["tokens"])
+    print("Nothing was saved.")
+    full = args.kind == "idea" and all(fields.values())
+    if full and not terminal_reason():
+        if input("Write IDEA.md with these values? [y/N] ").strip().lower() in ("y", "yes"):
+            mode = read_config(root).get("Mode", "")
+            data = {"idea": fields["idea"]["value"], "audience": fields["audience"]["value"],
+                    ("rubric" if mode == "sprint" else "goal"): fields["rubric"]["value"],
+                    "event_length": fields["event_length"]["value"], "team_size": fields["team_size"]["value"]}
+            try:
+                planning.save_idea(root, data, mode)
+                print("IDEA.md is saved.")
+            except ValueError as exc:
+                print("UAK: %s" % exc, file=sys.stderr)
+                return 1
+    elif args.kind == "idea":
+        print("Enter these in the setup page (bash .uak/bin/uak start --wizard) to save them.")
+    return 0
+
+
 def team_context(server):
     """The team step needs the human's name (UI-005), a READY or waiting check and an installed kit; returns
     (root, name, phase)."""
@@ -4760,4 +4946,4 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(intake_cli(sys.argv[2:]) if sys.argv[1:2] == ["intake"] else main())
