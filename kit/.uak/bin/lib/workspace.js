@@ -954,6 +954,7 @@
     ["Time used of the 60 s limit", "Tiempo usado del límite de 60 s"],
     ["Confirm the proposed values", "Confirmar los valores propuestos"],
     ["The text goes to {tool}, run with no tools, no file access and no write permission. The kit does not upload the file: it is read on this machine.", "El texto va a {tool}, que se ejecuta sin herramientas, sin acceso a archivos y sin permiso de escritura. El kit no sube el archivo: se lee en este equipo."],
+    ["The text goes to {tool}, run read-only: it cannot write, but it can read files on this computer, so a document could make it copy something it read into a proposed field. Look at each proposed value before you use it. The kit does not upload the file: it is read on this machine.", "El texto va a {tool}, que se ejecuta en modo de solo lectura: no puede escribir, pero sí puede leer archivos de este equipo, así que un documento podría hacer que copie algo que leyó en un campo propuesto. Mira cada valor propuesto antes de usarlo. El kit no sube el archivo: se lee en este equipo."],
     ["Not in the document", "No está en el documento"],
     ["Cleared by you", "Borrado por ti"],
     ["Edited by you", "Editado por ti"],

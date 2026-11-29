@@ -1783,10 +1783,10 @@ Not deployed yet. When your app is online, add its link under More.
             return;
           }
           if (intake.phase === "fallback") intakeShow("open");
-          el("in-tool").textContent = UAKWorkspace.format(
-            "The text goes to {tool}, run with no tools, no file access and no write permission. The kit does not upload the file: it is read on this machine.",
-            { tool: plannerNames[chosen] || chosen },
-          );
+          var offered = planView.planners.filter(function (o) { return o.harness === chosen; })[0];
+          // the sentence comes from the server (planning.INTAKE_NOTICE): an unknown tool gets the cautious one
+          var notice = (offered && offered.intake_notice) || "The text goes to {tool}, run read-only: it cannot write, but it can read files on this computer, so a document could make it copy something it read into a proposed field. Look at each proposed value before you use it. The kit does not upload the file: it is read on this machine.";
+          el("in-tool").textContent = UAKWorkspace.format(UAKWorkspace.t(notice), { tool: plannerNames[chosen] || chosen });
           el("in-read").disabled = !intakeText();
           if (!intake.checked) {
             intake.checked = true;

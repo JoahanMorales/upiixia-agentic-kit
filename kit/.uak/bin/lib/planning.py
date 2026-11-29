@@ -5,6 +5,7 @@ The person writes the idea, the project's own coding tool drafts the plan in the
 and publishes it in the browser. The guarantee is not the planner's prompt or its permission flags: it is this
 module checking, after the run, that only the plan files changed, and committing exactly what the person reviewed.
 """
+import datetime
 import hashlib
 import json
 import os
@@ -148,9 +149,10 @@ def available_planners(root, run):
                     reason = "Sign in to it in a terminal first."
             except (OSError, ValueError) as exc:
                 reason = "Could not run it: %s" % exc
-        offers.append({"harness": harness, "available": not reason, "reason": reason})
+        offers.append({"harness": harness, "available": not reason, "reason": reason,
+                       "intake_notice": intake_notice(harness)})
     for harness, reason in UNSUPPORTED.items():
-        offers.append({"harness": harness, "available": False, "reason": reason})
+        offers.append({"harness": harness, "available": False, "reason": reason, "intake_notice": intake_notice(harness)})
     return offers
 
 
@@ -476,6 +478,7 @@ INTAKE_MAX_CHARS = 20000   # text of a pasted idea or a file; larger is refused 
 INTAKE_TIMEOUT = 60        # seconds of reading before the tool is stopped
 INTAKE_EXTENSIONS = (".md", ".txt")
 INTAKE_SOURCE_MAX = 300
+INTAKE_SOURCE_MIN = 12     # a shorter sentence is not a source: "9" would be found in any document
 INTAKE_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\Z")
 INTAKE_ZONE = re.compile(r"(UTC|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2})\Z")
 # kind -> {field: (type, limit, what the tool is asked for)}; "int" limit is the largest number allowed, from 1.
@@ -502,6 +505,24 @@ INTAKE_PROMPT = (
     "invent: a missing field is null. source is one sentence copied exactly from the document that states the value. "
     "A date without a year, or a time without an hour, is null. Fields: %s."
 )
+
+
+# What each tool gets when it reads a document, in ONE place, next to the argv built in intake_command. Only a tool
+# listed here as "none" is shown as having no file access; every other tool, including one added later, gets the
+# cautious sentence. Keep this in step with intake_command.
+INTAKE_ACCESS = {"claude": "none"}  # claude: --tools "" in an empty folder; codex: read-only sandbox, it can read files
+INTAKE_NOTICE = {
+    "none": "The text goes to {tool}, run with no tools, no file access and no write permission. The kit does not upload "
+            "the file: it is read on this machine.",
+    "read": "The text goes to {tool}, run read-only: it cannot write, but it can read files on this computer, so a "
+            "document could make it copy something it read into a proposed field. Look at each proposed value before "
+            "you use it. The kit does not upload the file: it is read on this machine.",
+}
+
+
+def intake_notice(harness):
+    """The English sentence (with {tool}) that says what this tool can do while it reads. The page translates it."""
+    return INTAKE_NOTICE[INTAKE_ACCESS.get(harness, "read")]
 
 
 def intake_prompt(kind):
@@ -596,6 +617,14 @@ def intake_answer(stdout):
     return None, tokens
 
 
+def _real_date(value):
+    try:
+        datetime.datetime.strptime(value, "%Y-%m-%d %H:%M")
+        return True
+    except ValueError:
+        return False
+
+
 def intake_proposal(kind, answer, document, zone_ok=None):
     """The strict schema. Returns {field: {"value", "source"} or None} for exactly the known fields of the form. A field
     is dropped (None) when it is unknown, of the wrong type, out of range or over its length, or when its source is not a
@@ -614,7 +643,7 @@ def intake_proposal(kind, answer, document, zone_ok=None):
         if not isinstance(source, str) or isinstance(value, bool):
             continue
         source = _clean(source)
-        if not source or len(source) > INTAKE_SOURCE_MAX or _fold(source) not in haystack:
+        if len(source) < INTAKE_SOURCE_MIN or len(source) > INTAKE_SOURCE_MAX or _fold(source) not in haystack:
             continue
         if type_ == "int":
             if isinstance(value, str) and value.strip().isdigit() and len(value.strip()) <= 3:
@@ -627,7 +656,7 @@ def intake_proposal(kind, answer, document, zone_ok=None):
             value = _clean(value)
             if not value or len(value) > limit:
                 continue
-            if type_ == "date" and not INTAKE_DATE.fullmatch(value):
+            if type_ == "date" and not (INTAKE_DATE.fullmatch(value) and _real_date(value)):
                 continue
             if type_ == "zone" and (not INTAKE_ZONE.fullmatch(value) or (zone_ok and not zone_ok(value))):
                 continue

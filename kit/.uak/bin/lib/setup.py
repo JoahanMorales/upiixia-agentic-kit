@@ -4176,7 +4176,8 @@ INTAKE_LOG = "uak-wizard.intake"
 def intake_run(run, planning, harness, kind, document, root, on_start=None):
     """One reading of DOCUMENT by the coding tool; returns {"fields", "tokens"} or raises ValueError with a sentence. The
     document goes on standard input only. Claude Code runs in an empty folder of its own with no tools at all; Codex runs in
-    the project with a read-only sandbox (it cannot be given no file access, and SECURITY.md says so)."""
+    the project with a read-only sandbox (it cannot be given no file access, and SECURITY.md says so). What each tool is
+    said to get is planning.INTAKE_ACCESS."""
     work = tempfile.mkdtemp(prefix="uak-intake-")
     try:
         cwd = work if harness == "claude" else str(root)
@@ -4218,8 +4219,8 @@ def intake_cli(argv):
         tool = planning.intake_tool(offers)
         if not tool:
             raise ValueError(SetupServer.NO_INTAKE_TOOL)
-        print("Reading %s with %s. It has no tools and no file access; nothing is saved while it reads." % (
-            path.name, {"claude": "Claude Code", "codex": "Codex"}[tool]), flush=True)
+        print("Reading %s. %s Nothing is saved while it reads." % (path.name, planning.intake_notice(tool).replace(
+            "{tool}", {"claude": "Claude Code", "codex": "Codex"}[tool])), flush=True)
         result = intake_run(run_command, planning, tool, args.kind, document, root)
     except (ValueError, OSError) as exc:
         print("UAK: %s" % exc, file=sys.stderr, flush=True)

@@ -25,7 +25,7 @@ FAKE = r'''
 import json, os, sys, time
 here = os.path.dirname(os.path.abspath(__file__))
 args = sys.argv[1:]
-if args[:2] == ["auth", "status"]:
+if args[:2] in (["auth", "status"], ["login", "status"]):
     print("logged in")
     sys.exit(0)
 stdin = sys.stdin.read()
@@ -77,16 +77,17 @@ SCHEDULE_ANSWER = {"start": f("2026-12-05 09:00", SCHEDULE_DOC.splitlines()[2]),
 class Tool:
     """The fake coding tool: a `claude` on PATH, told what to answer by mode.json."""
 
-    def __init__(self, tmp):
+    def __init__(self, tmp, names=("claude",)):
         self.dir = tmp / "fake-bin"
         self.dir.mkdir()
         (self.dir / "fakeclaude.py").write_text(FAKE, encoding="utf-8")
-        if os.name == "nt":
-            (self.dir / "claude.cmd").write_text('@"%s" "%%~dp0fakeclaude.py" %%*\r\n' % sys.executable, encoding="utf-8")
-        else:
-            wrapper = self.dir / "claude"
-            wrapper.write_text('#!/bin/sh\nexec "%s" "$(dirname "$0")/fakeclaude.py" "$@"\n' % sys.executable, encoding="utf-8")
-            wrapper.chmod(0o755)
+        for name in names:  # the same fake answers as `claude`, or as `codex`, whichever is on PATH
+            if os.name == "nt":
+                (self.dir / (name + ".cmd")).write_text('@"%s" "%%~dp0fakeclaude.py" %%*\r\n' % sys.executable, encoding="utf-8")
+            else:
+                wrapper = self.dir / name
+                wrapper.write_text('#!/bin/sh\nexec "%s" "$(dirname "$0")/fakeclaude.py" "$@"\n' % sys.executable, encoding="utf-8")
+                wrapper.chmod(0o755)
         self.saved = os.environ.get("PATH", "")
         os.environ["PATH"] = str(self.dir) + os.pathsep + self.saved
         self.say({})
@@ -169,6 +170,16 @@ def read(srv, kind, text, name="", wait=30):
     raise AssertionError("the reading ended")
 
 
+CLAUDE_SENTENCE = "run with no tools, no file access and no write permission"
+CODEX_SENTENCE = "run read-only: it cannot write, but it can read files on this computer"
+
+
+def tool_line(srv, harness):
+    """The sentence the page shows for HARNESS (the server's notice, which the page translates) and the planner offer."""
+    offer = next(o for o in tp.get(srv, "/api/plan")[1]["planners"] if o["harness"] == harness)
+    return offer["intake_notice"]
+
+
 def dropped_file_fills_the_schedule(root, tmp):
     target = opened(root, tmp)
     tool = Tool(tmp)
@@ -198,6 +209,48 @@ def dropped_file_fills_the_schedule(root, tmp):
             tool.say({"start": f("5 December 09:00", SCHEDULE_DOC.splitlines()[2]), "end": None, "zone": f("Narnia/Lamp", SCHEDULE_DOC.splitlines()[2])})
             view, _ = read(srv, "schedule", SCHEDULE_DOC)
             assert view["fields"] == {"start": None, "end": None, "zone": None}, view
+            # a date that is not a real date is dropped (month 13, 30 February, hour 24, minute 60), and so is a field whose
+            # source is under 12 characters, even when that text is in the document
+            line = SCHEDULE_DOC.splitlines()[2]
+            for bad in ("2026-13-05 09:00", "2026-02-30 09:00", "2026-12-05 24:00", "2026-12-05 09:60"):
+                tool.say({"start": f(bad, line), "end": None, "zone": None})
+                assert read(srv, "schedule", SCHEDULE_DOC)[0]["fields"]["start"] is None, bad
+            tool.say({"start": f("2026-12-05 09:00", "2026-12-05"), "end": None, "zone": f("America/Mexico_City", line)})
+            view, _ = read(srv, "schedule", SCHEDULE_DOC)
+            assert view["fields"]["start"] is None and view["fields"]["zone"]["value"] == "America/Mexico_City", view
+    finally:
+        tool.close()
+
+
+def tool_planning():
+    return wizard.MODULE.planning_module()
+
+
+def codex_only_says_it_can_read(root, tmp):
+    """With a fake `codex` only: the page's data and the terminal carry the Codex sentence, never "no file access"."""
+    sub = tmp / "codex-case"
+    sub.mkdir()
+    target = opened(root, sub, harnesses=("codex",))
+    tool = Tool(sub, names=("codex",))
+    try:
+        tool.say(IDEA_ANSWER)
+        document = target / "brief.md"
+        document.write_text(IDEA_DOC, encoding="utf-8")
+        with wizard.LiveServer(str(target)) as srv:
+            assert tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200
+            offers = {o["harness"]: o for o in tp.get(srv, "/api/plan")[1]["planners"]}
+            assert offers["codex"]["available"], offers
+            line = offers["codex"]["intake_notice"]
+            assert CODEX_SENTENCE in line and "look at each proposed value" in line.lower() and "no file access" not in line, line
+            view, _ = read(srv, "idea", IDEA_DOC)
+            assert view["phase"] == "proposed" and view["tool"] == "codex", view
+            argv = tool.calls()[-1]["argv"]
+            assert argv[argv.index("--sandbox") + 1] == "read-only", argv
+        env = {k: v for k, v in os.environ.items() if not k.startswith("UAK_")}
+        done = subprocess.run([sys.executable, str(Path(wizard.MODULE.__file__)), "intake", str(document)], cwd=str(target),
+                              env=env, capture_output=True, text=True, encoding="utf-8", timeout=120, stdin=subprocess.DEVNULL)
+        assert done.returncode == 0, (done.stdout[-600:], done.stderr[-600:])
+        assert CODEX_SENTENCE in done.stdout and "no file access" not in done.stdout, done.stdout
     finally:
         tool.close()
 
@@ -222,9 +275,15 @@ def pasted_idea_fills_the_form(root, tmp):
             assert not set(call["argv"]) & set(tp.BYPASS), "no permission-bypass flag"
             assert Path(call["cwd"]).resolve() != target.resolve(), "it does not run in the project"
             assert not any("Harbor" in a for a in call["argv"])
+            line = tool_line(srv, "claude")
+            assert CLAUDE_SENTENCE in line and "read files" not in line, line
+            for other in ("codex", "gemini", "cursor", "a-tool-added-later"):  # anything not known to have no access is cautious
+                assert CODEX_SENTENCE in (tool_line(srv, other) if other != "a-tool-added-later"
+                                          else tool_planning().intake_notice(other)), other
             # what the page then sends is the ordinary route, with what the person left in the form
             assert tp.post(srv, "/api/idea", {"idea": view["fields"]["idea"]["value"], "audience": "x", "rubric": "y",
                                               "event_length": "24 h", "team_size": 3})[0] == 200
+        codex_only_says_it_can_read(root, tmp)
     finally:
         tool.close()
 
@@ -399,6 +458,7 @@ def terminal_from_file_proposes_the_same(root, tmp):
                 else:
                     assert "%-13s (not in the document)" % name in done.stdout, (name, done.stdout)
             assert "Reading used 1840 tokens" in done.stdout and "Nothing was saved." in done.stdout
+            assert CLAUDE_SENTENCE in done.stdout and "read files" not in done.stdout, done.stdout
         assert listing(target) == before and not (target / "IDEA.md").exists(), "from a file writes nothing without a yes"
         # an agent identity does not run it at all
         agent = dict(env, UAK_AGENT="kit-x")
