@@ -23,6 +23,16 @@ column 0), and in any text file a marked block named `block:NAME`, the lines fro
 `uak-region:` + `begin NAME` to the one that holds `uak-region:` + `end NAME`. A region starts at the decorators and at
 the comments directly above it (same indentation, no blank line between). Two definitions with one name are one region.
 
+UAK-209: in a Markdown file (.md, .markdown) `row:KEY` is every row of its tables whose KEY is KEY. A table is a line that
+starts with `|` (up to three spaces before it) directly followed by a delimiter line (`|---|:-:|`, a dash in every cell,
+as many cells as the header), then every following line that starts with `|`; it ends at the first line that does not,
+as the forge's renderer ends it at a blank line or another block. Nothing in a fenced code block or a multi-line HTML
+comment is a table. A row's KEY is the first word of its first cell (split at every `|` not escaped as `\\|`), with its
+backticks and leading spaces and tabs removed; the word ends at a space, a tab, a comma or the end of the cell, so
+`claim` is not `claims` nor `claim:`, and case counts. A word with a quote, a backslash or a shell character (ROW_KEY) is
+no KEY: that row is held only with the whole file. A header and a delimiter line belong to no row. Rows are looked for
+only when a plan names a row of that file, so a plan with no `row:` reads exactly what it read before.
+
 What a task may change comes from the published plan (the shell passes its Paths), and where each region is comes from
 the base and the branch versions of the file, read here from Git, never from the branch's own declaration. A file that
 does not parse, markers that do not pair, a region that cannot be found: refused with a sentence, never allowed.
@@ -50,6 +60,15 @@ JS_DEFS = (
     re.compile(r"^(" + JS_NAME + r"(?:\." + JS_NAME + r")*)[ \t]*=[ \t]*" + JS_FUNC),
 )
 CLOSERS = ("}", ")", "]")
+MD_EXT = (".md", ".markdown")
+MD_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})(.*)$")
+MD_PIPE = re.compile(r"^ {0,3}\|")
+MD_DELIM = re.compile(r"^[ \t]*:?-+:?[ \t]*$")
+MD_COMMENT = re.compile(r"^ {0,3}<!--")
+ROW_WORD = re.compile(r"[^ \t,]*")
+ROW_KEY = re.compile(r"^[^\s,#|\\$\"'`()\[\]{};&<>*?!~^%\x00-\x1f\x7f]+$")
+ROW_RULE = ("a row KEY is the first word of the row's first cell (it ends at a space, a tab or a comma) and has no quote, "
+            "backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %")
 
 
 class Refused(Exception):
@@ -75,6 +94,79 @@ def kind_of(path, text):
         if re.search(r"\b(ba|z|k|da)?sh\b", first):
             return "shell"
     return None
+
+
+def is_markdown(path):
+    return path.lower().endswith(MD_EXT)
+
+
+def md_cells(line):
+    """The cells of a table line (it starts with a pipe): split at every | that no backslash escapes."""
+    s = line.strip(" \t")[1:]
+    out, cur, i = [], [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s):
+            cur.append(s[i:i + 2])
+            i += 2
+            continue
+        if s[i] == "|":
+            out.append("".join(cur))
+            cur = []
+        else:
+            cur.append(s[i])
+        i += 1
+    rest = "".join(cur)
+    if rest.strip(" \t") or not out:
+        out.append(rest)
+    return out
+
+
+def row_key(line):
+    """The KEY of a row: the first word of its first cell without backticks; None when that word cannot be a KEY."""
+    word = ROW_WORD.match(md_cells(line)[0].replace("`", "").lstrip(" \t")).group(0)
+    return word if ROW_KEY.match(word) else None
+
+
+def md_scan(lines):
+    """({line: (role, line that opened it)}, [(line, KEY or None)]) for the lines of a Markdown file, grouped as the
+    renderer groups them: role fence, html (a multi-line comment), header, delimiter, row or text. One pass."""
+    roles, rows, n, i = {}, [], len(lines), 0
+    while i < n:
+        line = lines[i]
+        m = MD_FENCE.match(line)
+        if m and not (m.group(1)[0] == "`" and "`" in m.group(2)):
+            j = i + 1
+            while j < n:
+                c = MD_FENCE.match(lines[j])
+                if c and c.group(1)[0] == m.group(1)[0] and len(c.group(1)) >= len(m.group(1)) and not c.group(2).strip(" \t"):
+                    break
+                j += 1
+            for k in range(i, min(j, n - 1) + 1):
+                roles[k + 1] = ("fence", i + 1)
+            i = j + 1
+            continue
+        if MD_COMMENT.match(line) and "-->" not in line.split("<!--", 1)[1]:
+            j = i + 1
+            while j < n and "-->" not in lines[j]:
+                j += 1
+            for k in range(i, min(j, n - 1) + 1):
+                roles[k + 1] = ("html", i + 1)
+            i = j + 1
+            continue
+        if MD_PIPE.match(line) and i + 1 < n and MD_PIPE.match(lines[i + 1]):
+            delim = md_cells(lines[i + 1])
+            if all(MD_DELIM.match(c) for c in delim) and len(md_cells(line)) == len(delim):
+                roles[i + 1], roles[i + 2] = ("header", i + 1), ("delimiter", i + 1)
+                j = i + 2
+                while j < n and MD_PIPE.match(lines[j]):
+                    roles[j + 1] = ("row", i + 1)
+                    rows.append((j + 1, row_key(lines[j])))
+                    j += 1
+                i = j
+                continue
+        roles[i + 1] = ("text", None)
+        i += 1
+    return roles, rows
 
 
 def split_lines(text):
@@ -258,7 +350,8 @@ def block_regions(lines):
 
 
 def find_regions(path, text, rows=False):
-    """{name: [(start, end), ...]} for one version of a file, and its kind (None: marked blocks only)."""
+    """{name: [(start, end), ...]} for one version of a file, and its kind (None: marked blocks only). rows: also the
+    rows of a Markdown file's tables, one `row:KEY` region of one line per row (UAK-209)."""
     lines = split_lines(text)
     kind = kind_of(path, text)
     found = block_regions(lines)
@@ -268,6 +361,8 @@ def find_regions(path, text, rows=False):
         found += shell_regions(lines)
     elif kind == "js":
         found += js_regions(lines)
+    if rows and is_markdown(path):
+        found += [("row:" + key, n, n) for n, key in md_scan(lines)[1] if key]
     regs = {}
     for name, s, e in found:
         regs.setdefault(name, []).append((s, e))
@@ -277,18 +372,42 @@ def find_regions(path, text, rows=False):
 # ---------------------------------------------------------------- specs (what the plan names)
 
 def parse_spec(spec):
-    """("fn", "Class.method") | ("block", NAME) | ("new", NAME)."""
+    """("fn", "Class.method") | ("block", NAME) | ("row", KEY) | ("new", NAME or row:KEY)."""
     if spec.startswith("block:"):
         return "block", spec[6:]
+    if spec.startswith("row:"):
+        return "row", spec[4:]
     if spec.startswith("new:"):
         return "new", spec[4:]
     return "fn", spec
+
+
+def reg_name(spec):
+    """The name of the region a spec names in a find_regions result (a new: one: the name it will have)."""
+    kind, name = parse_spec(spec)
+    return {"block": "block:", "row": "row:"}.get(kind, "") + name
+
+
+def is_row_spec(spec):
+    kind, name = parse_spec(spec)
+    return kind == "row" or (kind == "new" and name.startswith("row:"))
+
+
+def held_by(others, name):
+    """', which A, B hold' for a row someone else claims (row:KEY or new:row:KEY); nothing for other regions (their
+    sentences are those of UAK-204)."""
+    if not name or not name.startswith("row:"):
+        return ""
+    who = [label for label, spec in others if reg_name(spec) == name]
+    return (", which %s holds" % ", ".join(who)) if who else ""
 
 
 def spans_for(spec, regs, old_regs=None):
     kind, name = parse_spec(spec)
     if kind == "block":
         return list(regs.get("block:" + name, []))
+    if kind == "row":
+        return list(regs.get("row:" + name, []))
     if kind == "new":
         if old_regs is not None and (name in old_regs or "block:" + name in old_regs):
             return []
@@ -349,7 +468,9 @@ def read_tsv(path, width):
 def plan(repo, rev, specs_file, rev_name=None):
     problems = []
     cache = {}
-    for folded, spec in read_tsv(specs_file, 2):
+    specs = read_tsv(specs_file, 2)
+    row_files = {folded for folded, spec in specs if is_row_spec(spec)}
+    for folded, spec in specs:
         try:
             if folded not in cache:
                 real = resolve(repo, rev, folded)
@@ -359,7 +480,7 @@ def plan(repo, rev, specs_file, rev_name=None):
                 else:
                     text = git_blob(repo, rev, real)
                     try:
-                        cache[folded] = (real,) + find_regions(real, text or "")
+                        cache[folded] = (real,) + find_regions(real, text or "", folded in row_files)
                     except Refused as exc:
                         cache[folded] = exc
             got = cache[folded]
@@ -370,6 +491,18 @@ def plan(repo, rev, specs_file, rev_name=None):
             if k == "fn" and kind is None:
                 raise Refused("has no parser for functions (Python, shell and JavaScript have one): claim a marked block "
                               "(%s#block:NAME) or the whole file" % real)
+            if is_row_spec(spec):
+                key = name if k == "row" else name[4:]
+                if not is_markdown(real):
+                    raise Refused("is not Markdown (.md, .markdown): row:KEY names rows of a Markdown table; claim a marked "
+                                  "block (%s#block:NAME) or the whole file" % real)
+                if not ROW_KEY.match(key):
+                    raise Refused(ROW_RULE)
+                if k == "row" and not spans_for(spec, regs):
+                    keys = sorted(r[4:] for r in regs if r.startswith("row:"))
+                    listed = ", ".join(keys[:40]) + (" and %d more" % (len(keys) - 40) if len(keys) > 40 else "")
+                    raise Refused("has no row %s in the base; its rows are: %s" % (key, listed or "none (a table starts "
+                                  "with a line `| ... |` and a delimiter line under it)"))
             if k == "new":
                 if name in regs or "block:" + name in regs:
                     raise Refused("already has %s in the base: it is not new; claim it as %s" % (
@@ -400,12 +533,13 @@ def innermost(regs, line):
     return best
 
 
-def allowed_line(n, lines, regs, owned):
+def allowed_line(n, lines, regs, owned, loose=None):
     """owned: the spans of the task's regions in this version. A blank line next to one (through blank lines) is
-    allowed; any other line must lie in an owned span, and no region holding it may cross that span."""
+    allowed; any other line must lie in an owned span, and no region holding it may cross that span. loose: the spans a
+    blank line may stand next to (default all); never a row's (UAK-209): a blank line between two rows ends the table."""
     text = lines[n - 1] if 0 < n <= len(lines) else ""
     if not text.strip():
-        for s, e in owned:
+        for s, e in (owned if loose is None else loose):
             a, b = s, e
             while a > 1 and not lines[a - 2].strip():
                 a -= 1
@@ -683,6 +817,11 @@ def js_context(lines, anchor):
     return out
 
 
+def md_context(lines, anchor):
+    """line -> its role in a Markdown file (fence, html, header, delimiter, row, text) and the line that opened it."""
+    return {n: (role, anchor(at) if at else None) for n, (role, at) in md_scan(lines)[0].items()}
+
+
 def context(kind, text, lines, anchor):
     if kind == "python":
         return python_context(text, anchor)
@@ -708,7 +847,7 @@ def by_region(regs, nums):
     return out
 
 
-def unowned_unchanged(path, old, new, own, others, task, covered):
+def unowned_unchanged(path, old, new, own, others, task, covered, md=False):
     """Every region the task does not hold is byte-identical in the branch (one that holds a region of the task: its
     other lines), every region of the base still exists unless the task holds it, the code outside every region stays
     as it was except a region the task declares new, no marker line of a block changes, and every line the task does
@@ -724,7 +863,7 @@ def unowned_unchanged(path, old, new, own, others, task, covered):
                     "with the whole file claimed (%s)" % (path, path))
 
     def region(name):
-        return ("in region %s, not a region of %s" % (name, task)) if name else "outside every region"
+        return ("in region %s, not a region of %s%s" % (name, task, held_by(others, name))) if name else "outside every region"
 
     fixed = [spec for spec in own if parse_spec(spec)[0] != "new"]
     fresh = [spec for spec in own if parse_spec(spec)[0] == "new"]
@@ -794,8 +933,7 @@ def unowned_unchanged(path, old, new, own, others, task, covered):
         spans = old_regs[name]
         if all(inside(s, e, own_old) for s, e in spans):
             continue
-        holders = [label for label, spec in others if parse_spec(spec)[0] != "new" and
-                   (parse_spec(spec)[1] if parse_spec(spec)[0] == "fn" else "block:" + parse_spec(spec)[1]) == name]
+        holders = [label for label, spec in others if parse_spec(spec)[0] != "new" and reg_name(spec) == name]
         mine = {n for s, e in spans for n in range(s, e + 1)}
         quiet = bool(mine & covered["base"]) and not holders
         got = new_regs.get(name, [])
@@ -804,28 +942,37 @@ def unowned_unchanged(path, old, new, own, others, task, covered):
                 said.append("%s: the branch deletes or renames %s, which is not a region of %s" % (path, show(path, name), task))
             continue
         if len(got) != len(spans):
-            said.append("%s: the branch has %d definition(s) of %s where the base has %d" % (path, len(got), show(path, name), len(spans)))
+            said.append("%s: the branch has %d definition(s) of %s where the base has %d%s" % (path, len(got), show(path, name), len(spans),
+                                                                                            held_by(others, name)))
             continue
         for (s, e), (s2, e2) in zip(spans, got):
             if inside(s, e, own_old) or any(s <= a and b <= e for a, b in own_old):
                 continue  # held by the task, or it holds a region of the task: its other lines are checked above
             if old_lines[s - 1:e] != new_lines[s2 - 1:e2] and not (quiet or covered["branch"] & set(range(s2, e2 + 1))):
-                whose = ("which %s holds" % ", ".join(holders)) if holders else "not a region of %s" % task
+                whose = ("which %s holds" % ", ".join(holders)) if holders else "not a region of %s%s" % (task, held_by(others, name))
                 said.append("%s: the branch changes %s (%s of the base, %s of the branch), %s"
                             % (path, show(path, name), say(range(s, e + 1)), say(range(s2, e2 + 1)), whose))
-    # The lines the task does not hold are read as they were (strings, brackets, blocks, statements).
+    # The lines the task does not hold are read as they were (strings, brackets, blocks, statements; in Markdown with
+    # rows, UAK-209: the fence, comment or table each line is in, and its role there).
+    ctx_old = ctx_new = None
+    what = "a string, comment, bracket or block"
     if kind_old and kind_old == kind_new:
         ctx_old = context(kind_old, old_text, old[2], anchors(so))  # the scanners read lines without their CR
         ctx_new = context(kind_new, new_text, new[2], anchors(sn, {j: i for i, j in pairs}))
+    elif md:
+        ctx_old = md_context(old[2], anchors(so))
+        ctx_new = md_context(new[2], anchors(sn, {j: i for i, j in pairs}))
+        what = "a fence, an HTML comment or a table"
+    if ctx_old is not None:
         moved = [(so[i][1], sn[j][1]) for i, j in pairs if so[i][0] not in (OWN, NEW)
                  and ctx_old.get(so[i][1]) != ctx_new.get(sn[j][1])
                  and so[i][1] not in covered["base"] and sn[j][1] not in covered["branch"]]
         where = dict((b, a) for a, b in moved)
         for name, nums in by_region(new_regs, [b for _, b in moved]):
             inner = innermost(old_regs, where[nums[0]])
-            said.append("%s: the branch reads %s (%s of the base), %s, in another context than the base: a string, "
-                        "comment, bracket or block that a change of %s opens or closes reaches it"
-                        % (path, say(nums), say([where[n] for n in nums]), region(inner[0] if inner else None), task))
+            said.append("%s: the branch reads %s (%s of the base), %s, in another context than the base: %s that a "
+                        "change of %s opens or closes reaches it"
+                        % (path, say(nums), say([where[n] for n in nums]), region(inner[0] if inner else None), what, task))
     errs += said[:8]
     if len(said) > 8:
         errs.append("%s: and %d more way(s) the branch changes what %s does not hold" % (path, len(said) - 8, task))
@@ -839,12 +986,14 @@ def check_file(path, old_text, new_text, own, others, task):
         return ["%s is not in the base: a region claim cannot add a file; claim it whole (%s)" % (path, path)]
     if new_text is None:
         return ["%s is deleted: a region claim cannot delete a file; claim it whole (%s)" % (path, path)]
+    # Rows (UAK-209) are regions only when someone names a row of this file: a plan with no row: reads what it read.
+    md = is_markdown(path) and any(is_row_spec(s) for s in list(own) + [s for _, s in others])
     try:
-        old_regs, _, old_lines = find_regions(path, old_text)
+        old_regs, _, old_lines = find_regions(path, old_text, md)
     except Refused as exc:
         return ["%s in the base %s" % (path, exc)]
     try:
-        new_regs, _, new_lines = find_regions(path, new_text)
+        new_regs, _, new_lines = find_regions(path, new_text, md)
     except Refused as exc:
         return ["%s in the branch %s" % (path, exc)]
     for spec in own:
@@ -854,6 +1003,8 @@ def check_file(path, old_text, new_text, own, others, task):
                         % (show(path, spec), name, show(path, name)))
     owned_old = [s for spec in own for s in spans_for(spec, old_regs, old_regs) if parse_spec(spec)[0] != "new"]
     owned_new = [s for spec in own for s in spans_for(spec, new_regs, old_regs)]
+    loose_old = [s for spec in own for s in spans_for(spec, old_regs, old_regs) if parse_spec(spec)[0] != "new" and not is_row_spec(spec)]
+    loose_new = [s for spec in own if not is_row_spec(spec) for s in spans_for(spec, new_regs, old_regs)]
     bad = []  # (side, first, last, hunk, region or None)
     covered = {"base": set(), "branch": set()}  # the lines of every hunk refused here: said once, not again below
     # Hunks of the bytes, line endings included: a line that only gains or loses a CR or the file's final newline is
@@ -863,9 +1014,9 @@ def check_file(path, old_text, new_text, own, others, task):
         before = len(bad)
         hunk = "@@ -%d,%d +%d,%d @@" % (i1 + (1 if i2 > i1 else 0), i2 - i1, j1 + (1 if j2 > j1 else 0), j2 - j1)
         # One sentence per stretch of refused lines, said on the branch side when both sides of the hunk are refused.
-        for side, lines, regs, owned, lo, hi in (("branch", raw_new, new_regs, owned_new, j1, j2),
-                                                 ("base", raw_old, old_regs, owned_old, i1, i2)):
-            out = [n for n in range(lo + 1, hi + 1) if not allowed_line(n, lines, regs, owned)]
+        for side, lines, regs, owned, loose, lo, hi in (("branch", raw_new, new_regs, owned_new, loose_new, j1, j2),
+                                                        ("base", raw_old, old_regs, owned_old, loose_old, i1, i2)):
+            out = [n for n in range(lo + 1, hi + 1) if not allowed_line(n, lines, regs, owned, loose)]
             for a, b in ranges(out):
                 inner = innermost(regs, a)
                 bad.append((side, a, b, hunk, inner[0] if inner else None))
@@ -875,7 +1026,7 @@ def check_file(path, old_text, new_text, own, others, task):
             covered["base"].update(range(i1 + 1, i2 + 1))
             covered["branch"].update(range(j1 + 1, j2 + 1))
     for side, a, b, hunk, region in bad[:6]:
-        where = ("in region %s, not a region of %s" % (region, task)) if region else "outside every region"
+        where = ("in region %s, not a region of %s%s" % (region, task, held_by(others, region))) if region else "outside every region"
         lines = "line %d" % a if a == b else "lines %d-%d" % (a, b)
         errs.append("%s: the change at %s of the %s (hunk %s) falls %s" % (path, lines, side, hunk, where))
     if len(bad) > 6:
@@ -884,12 +1035,12 @@ def check_file(path, old_text, new_text, own, others, task):
         k, name = parse_spec(spec)
         if k == "new":
             continue
-        key = name if k == "fn" else "block:" + name
+        key = reg_name(spec)
         if key in old_regs and key not in new_regs:
             errs.append("%s: the branch deletes or renames %s, which %s holds" % (path, show(path, spec), label))
     # The line check above takes each region where the branch says it is, so a region of the task that grows over
     # code it does not hold passes it; the invariant below is computed from both versions (UAK-204, review round 1).
-    errs += unowned_unchanged(path, (old_text, old_regs, old_lines), (new_text, new_regs, new_lines), own, others, task, covered)
+    errs += unowned_unchanged(path, (old_text, old_regs, old_lines), (new_text, new_regs, new_lines), own, others, task, covered, md)
     return errs
 
 
@@ -983,7 +1134,7 @@ def under(idx, prefix):
 
 def region_text(text, path, spec):
     """The bytes of a region in one version: None when the name is not there; a Refused when it cannot be told."""
-    regs, kind, _ = find_regions(path, text)
+    regs, kind, _ = find_regions(path, text, is_row_spec(spec))
     k, name = parse_spec(spec)
     if k == "new":
         raise Refused("is a new: region; a read names what exists")
@@ -1264,7 +1415,7 @@ def main(argv):
         if cmd == "list" and len(pos) == 1:
             with open(pos[0], "rb") as fh:
                 text = fh.read().decode("utf-8", "surrogateescape")
-            regs, _, _ = find_regions(opts.get("as", pos[0]), text)
+            regs, _, _ = find_regions(opts.get("as", pos[0]), text, True)
             for name in sorted(regs, key=lambda n: (regs[n][0][0], n)):
                 print("%s\t%s" % (name, ",".join("%d-%d" % se for se in regs[name])))
             return 0

@@ -1101,6 +1101,12 @@ def a_change_to_another_row_is_refused(r):
     two = "| a | b |\n|---|---|\n| claim | 1 |\n\n| c | d |\n|---|---|\n| wait | 2 |\n"
     errs = m.check_file("t.md", two, two.replace("| claim | 1 |\n\n", "| claim | 1 |\n"), own, [], "HACK-001")
     expect(errs, "joining two tables must be refused: %s" % errs)
+    # A fence the task opens in its own block reaches a text line it does not hold: no byte of that line changes, its
+    # role does (text -> code), so only the context check sees it.
+    base3 = "| a |\n|---|\n| claim |\n\n<!-- uak-region:begin intro -->\nIntro.\n<!-- uak-region:end intro -->\n\nplain\n"
+    errs = m.check_file("docs/cli.md", base3, base3.replace("Intro.\n", "Intro.\n```\n"), ["block:intro", "row:claim"], held, "HACK-001")
+    expect(errs and any("the branch reads line 10 (line 9 of the base), outside every region, in another context than the base: "
+                        "a fence, an HTML comment or a table" in e for e in errs), "a fence opened over a line the task does not hold: %s" % errs)
     res = scene("rows")
     o = both(res["d_other"])
     expect(res["d_other"].returncode == 3 and "falls in region row:claim, not a region of HACK-002, which HACK-001 (agent-1) holds" in o,
