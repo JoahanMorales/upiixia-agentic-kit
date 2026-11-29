@@ -132,6 +132,8 @@ plan_mutate() {
   [ -n "$plan_ids" ] || die "The file has no task sections: each starts with a line \"## PB-030 · Title\" (the ID as in TASKS.md, uppercase), then - **Priority:**, - **Paths:**, - **Verify:**."
   # Advisory hints (UAK-051): a task's own words that point outside its Paths. Never fails; absent until lint.sh has it.
   if type lint_paths_hint >/dev/null 2>&1; then lint_paths_hint "$PLAN_FILE" || true; fi
+  # UAK-206: what the tasks' own words name that their Paths do not hold, and the tasks that are too wide. Advisory.
+  if type plan_scope_hints >/dev/null 2>&1; then plan_scope_hints "$PLAN_FILE" || true; fi
   if [ "$PLAN_AMEND" = yes ]; then plan_amend_mutate; return; fi
   local e
   for ID in $plan_ids; do

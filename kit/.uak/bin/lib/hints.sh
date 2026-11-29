@@ -43,3 +43,125 @@ generated_conflict_hint() {
 $1
 EOF2
 }
+# UAK-206: what a task's own words point at that its Paths do not hold. One pass over the plan (one fetch and one
+# `ls-tree` for the whole file, no git call per task) prints one line `WARN ID: ...` for each of:
+#  - a kit command written `uak NAME` in the Acceptance or the Tests whose file (commands.tsv, column 4, found as the
+#    tracked `.uak/bin/FILE` or `.uak/bin/lib/FILE` wherever the kit lives: `kit/.uak/...` here, `.uak/...` installed)
+#    is not under the task's Paths;
+#  - a tracked file of the base written in backticks in the Acceptance or the Tests (a bare name counts when one file
+#    has it) that its Paths do not hold (a directory holds what is under it, `PATH#NAME` holds PATH);
+#  - more than four Paths that are not tests, timings, documents (.md) or generated files.
+# Never reported: words only in `Next step`, a file after "read" in its sentence or followed by "(read it...)", test and
+# timing files, `Generated:` files. Advisory: the publish goes on. Why (2026-11-28): two plans left out the files their own
+# criteria named and both tasks stopped before any code; 36 of 65 comparable amends added Paths; 5 to 8 Paths were
+# rejected 54 % of the time against 27 % for 1 to 4.
+plan_scope_hints() { # $1 the plan file
+  [ -s "$1" ] || return 0
+  grep -q '[`]\|Paths' "$1" 2>/dev/null || return 0
+  local tracked="$TXROOT/plan-tracked" gen="$TXROOT/plan-generated"
+  : > "$tracked"; : > "$gen"
+  if git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/plan-base" 2>/dev/null; then
+    git -C "$TX" ls-tree -r --name-only refs/uak/plan-base > "$tracked" 2>/dev/null || : > "$tracked"
+    git -C "$TX" show refs/uak/plan-base:.uak/PROJECT.md 2>/dev/null | uak_generated_list > "$gen" 2>/dev/null || : > "$gen"
+  fi
+  awk -v tracked="$tracked" -v gen="$gen" -v cmds="$UAK_BIN/lib/commands.tsv" '
+    function expand(p, out,   o, c, pre, body, post, n, a, i, k) {
+      o = index(p, "{"); c = index(p, "}")
+      if (!o || c < o) { out[++nx] = p; return }
+      pre = substr(p, 1, o - 1); body = substr(p, o + 1, c - o - 1); post = substr(p, c + 1)
+      n = split(body, a, ","); for (i = 1; i <= n; i++) out[++nx] = pre a[i] post
+    }
+    function holds(f,   i, p, re) {
+      for (i = 1; i <= np; i++) {
+        p = P[i]
+        if (p == f || index(f, p "/") == 1) return 1
+        if (p ~ /\*/) { re = p; gsub(/\./, "\\.", re); gsub(/\*\*/, "@@", re); gsub(/\*/, "[^/]*", re); gsub(/@@/, ".*", re); if (f ~ ("^" re "$")) return 1 }
+      }
+      return 0
+    }
+    function exempt(f) { return (f in G) || f ~ /(^|\/)tests?\// || f ~ /(^|\/)timings\// || f ~ /(^|\/)test_[^\/]*$/ || f ~ /_test\.[A-Za-z]+$/ || f ~ /\.(test|spec)\.[A-Za-z]+$/ }
+    function readcase(txt, s, e,   pre, post, k) {
+      pre = substr(txt, (s > 40 ? s - 40 : 1), (s > 40 ? 40 : s - 1))
+      while ((k = match(pre, /[.;:!?]/))) pre = substr(pre, k + 1)
+      if (pre ~ /(^|[^A-Za-z_])[Rr]ead(s|ing)?[^A-Za-z_-]/) return 1
+      post = substr(txt, e + 1, 30)
+      return post ~ /^[ ,)`]*\([Rr]ead[ ,)]/
+    }
+    # `uak X` used as a tool ("run uak X", "via uak X") is not a change to X.
+    function used(txt, s,   pre, k) {
+      pre = substr(txt, (s > 30 ? s - 30 : 1), (s > 30 ? 30 : s - 1))
+      while ((k = match(pre, /[.;:!?]/))) pre = substr(pre, k + 1)
+      return pre ~ /(^|[^A-Za-z_])([Rr]un|[Rr]uns|[Rr]unning|[Vv]ia|[Uu]sing|[Uu]ses|[Uu]se|[Aa]fter|[Bb]efore)[^A-Za-z_-]/
+    }
+    function say_(id, f, how, field, words) {
+      if ((id SUBSEP f) in said) return
+      said[id, f] = 1
+      printf "WARN %s: %s is not in its Paths: the %s %s \"%s\". Add it, or write \"read\" before it when the task only reads it.\n", id, f, field, how, words
+    }
+    function scan(txt, field,   rest, off, s, e, w, name, f, tok, k, c, n, a, i, held, first, pc) {
+      off = 0; rest = txt
+      while (match(rest, /uak [a-z][a-z-]*/)) {
+        s = off + RSTART; e = s + RLENGTH - 1; w = substr(rest, RSTART, RLENGTH); name = substr(w, 5)
+        pc = (s > 1) ? substr(txt, s - 1, 1) : " "
+        off = e; rest = substr(txt, e + 1)
+        if (!(name in CF) || pc ~ /[A-Za-z0-9_.-]/ || readcase(txt, s, e) || used(txt, s)) continue
+        f = CF[name]; if (!(f in CAND)) continue
+        n = split(CAND[f], a, "\n"); held = 0; first = ""
+        for (i = 1; i <= n; i++) { if (a[i] == "") continue; if (first == "") first = a[i]; if (holds(a[i])) held = 1 }
+        if (!held && first != "") say_(id, first, "names", field, w)
+      }
+      off = 0; rest = txt
+      while (match(rest, /`[^`]+`/)) {
+        s = off + RSTART; e = s + RLENGTH - 1; tok = substr(rest, RSTART + 1, RLENGTH - 2)
+        off = e; rest = substr(txt, e + 1)
+        hashed = (tok ~ /#/); sub(/#.*$/, "", tok); sub(/^\.\//, "", tok)
+        if (tok == "" || tok ~ /[ \t]/) continue
+        if (tok in T) f = tok
+        else if (tok !~ /\// && tok ~ /\./ && tok !~ /\.md$/ && !hashed && BN[tok] == 1) f = BP[tok]
+        else continue
+        if (exempt(f) || holds(f) || readcase(txt, s, e)) continue
+        say_(id, f, "names", field, "`" substr(txt, s + 1, e - s - 1) "`")
+      }
+    }
+    function flush(   i, n, cnt, seen, f, k, a, m, j) {
+      if (id == "") return
+      cnt = 0
+      for (i = 1; i <= np; i++) { f = P[i]; if (f in seen || exempt(f) || f ~ /\.md$/) continue; seen[f] = 1; cnt++ }
+      scan(acc, "Acceptance")
+      scan(tst, "Tests")
+      if (cnt > 4) printf "WARN %s: %d Paths that are not tests, timings or documents (more than four): tasks with 5 to 8 were rejected 54 %% of the time against 27 %% with 1 to 4. Split it, or say in the Acceptance why it is one task.\n", id, cnt
+    }
+    BEGIN {
+      while ((getline l < tracked) > 0) { T[l] = 1; k = split(l, a, "/"); b = a[k]; BN[b]++; BP[b] = l
+        if (l ~ /(^|\/)\.uak\/bin\/(lib\/)?[^\/]+$/) CAND[b] = CAND[b] l "\n" }
+      while ((getline l < gen) > 0) { split(l, a, "\t"); G[a[1]] = 1 }
+      FS = "\t"
+      while ((getline l < cmds) > 0) { if (l ~ /^#/ || l == "") continue; split(l, a, "\t"); if (a[1] != "" && a[4] != "" && !(a[1] in CF)) CF[a[1]] = a[4] }
+      FS = " "
+    }
+    /\r$/ { sub(/\r$/, "") }
+    /^## [A-Z][A-Z0-9]*-[0-9]/ { flush(); id = $2; acc = ""; tst = ""; np = 0; mode = ""; nx = 0; next }
+    id != "" {
+      s = $0; gsub(/\*\*/, "", s)
+      if (s ~ /^-[ \t]*[A-Za-z][A-Za-z -]*:/) {
+        key = s; sub(/^-[ \t]*/, "", key); sub(/:.*$/, "", key); sub(/^-[ \t]*[A-Za-z][A-Za-z -]*:[ \t]*/, "", s)
+        mode = key
+        if (mode == "Paths") {
+          gsub(/`/, "", s); m = 0; depth = 0; cur = ""
+          for (i = 1; i <= length(s); i++) { ch = substr(s, i, 1)
+            if (ch == "{") depth++; if (ch == "}") depth--
+            if (ch == "," && depth == 0) { seg[++m] = cur; cur = "" } else cur = cur ch }
+          seg[++m] = cur
+          for (j = 1; j <= m; j++) { x = seg[j]; gsub(/^[ \t]+|[ \t]+$/, "", x); if (x == "" || x ~ /^#/) continue
+            sub(/#.*$/, "", x); sub(/^\.\//, "", x); sub(/\/$/, "", x); nx = 0; delete ex; expand(x, ex)
+            for (q = 1; q <= nx; q++) P[++np] = ex[q] }
+        } else if (mode == "Acceptance") acc = acc " " s
+        else if (mode == "Tests") tst = tst " " s
+      } else if (s ~ /^[ \t]/ && s !~ /^[ \t]*$/) {
+        if (mode == "Acceptance") acc = acc " " s
+        else if (mode == "Tests") tst = tst " " s
+      } else if (s !~ /^[ \t]*$/) mode = ""
+    }
+    END { flush() }
+  ' "$1" 2>/dev/null | while IFS= read -r line; do say "$line"; done
+}
