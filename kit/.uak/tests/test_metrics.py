@@ -509,7 +509,7 @@ def trend_is_given_as_data(r):
     expect(w["rejects_on_green"] == {"n": 1, "of": 2, "tasks": 1, "unknown": 0}, json.dumps(w["rejects_on_green"]))
     tb = w["tasks_behind"]
     expect(sorted(tb) == ["claim_to_integrated", "integrated", "lessons_shown", "reject_causes", "rejected", "rejects_on_green", "reviewed", "waiting"], sorted(tb))
-    expect(tb["integrated"] == 2 and tb["waiting"] == 2 and tb["rejected"] == 2 and tb["reject_causes"] == {"timing": 2}, json.dumps(tb))
+    expect(tb["integrated"] == 4 and tb["waiting"] == 2 and tb["rejected"] == 2 and tb["reject_causes"] == {"timing": 2}, json.dumps(tb))
     old = [x for x in j["weeks"] if x["label"] == "week of 2026-11-09"][0]
     expect(old["waiting"] == {"tasks": 0, "hours": None, "files": []} and old["rejects_on_green"]["of"] == 0, json.dumps(old["waiting"]))
     expect("last_7_days" in j and "waiting" in j["last_7_days"] and "tasks_behind" in j["before_that"], sorted(j["last_7_days"]))

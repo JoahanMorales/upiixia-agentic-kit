@@ -168,6 +168,41 @@ rm_standing_reject() {
   RM_REJECTER=$(field "$rv" Rejected-By); [ -n "$RM_REJECTER" ] || RM_REJECTER=$(field "$rv" Reviewer)
   return 0
 }
+# What the forge's checks say about the commit being reviewed, at this moment (UAK-208): green, red, running or unknown (no
+# GitHub PR or remote of this repository, no gh, no network, an answer that is not readable, or no answer within 5 s: UAK_FORGE_SECONDS
+# lowers it for a test). One bounded read of the commit's check runs; the review is never delayed past the bound or
+# refused for the answer. Sets RM_FORGE_CHECKS. Why: on 2026-11-28 41 of 57 rejects that named a real defect were on a commit
+# whose checks are green today, but the checks were read weeks later, not when the reviewer looked.
+rm_forge_checks() {
+  local tip=$1 pr repo remote_repo out pid end secs
+  [ "${RM_FORGE_TIP:-}" != "$tip" ] || return 0      # a retried transaction reads the same commit once
+  RM_FORGE_TIP=$tip RM_FORGE_CHECKS=unknown
+  pr=$(field "$RECORD" PR)
+  printf '%s\n' "$pr" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' || return 0
+  repo=$(printf '%s\n' "$pr" | sed 's@^https://github.com/@@;s@/pull/.*@@')
+  remote_repo=$(printf '%s\n' "$REMOTE_URL" | sed 's@^git\@github.com:@@;s@^https://github.com/@@;s@\.git$@@')
+  [ "$(printf '%s' "$remote_repo" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ] || return 0
+  command -v gh >/dev/null 2>&1 || return 0
+  out="$TXROOT/forge-checks"; : > "$out"
+  secs=${UAK_FORGE_SECONDS:-5}; case "$secs" in ''|*[!0-9]*) secs=5;; esac
+  gh api "repos/$repo/commits/$tip/check-runs" --paginate \
+    --template '{{range .check_runs}}{{.name}}|{{.status}}|{{.conclusion}}{{"\n"}}{{end}}' > "$out" 2>/dev/null < /dev/null &
+  pid=$!
+  end=$((SECONDS + secs))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then kill "$pid" 2>/dev/null; { wait "$pid"; } 2>/dev/null; return 0; fi
+    sleep 0.1 2>/dev/null || sleep 1
+  done
+  { wait "$pid"; } 2>/dev/null || return 0
+  RM_FORGE_CHECKS=$(awk -F'|' '
+    NF != 3 { next }
+    $2 != "completed" { run++; n++; next }
+    $3 ~ /^(failure|cancelled|timed_out|action_required|startup_failure|stale)$/ { red++; n++; next }
+    { n++ }
+    END { print (red ? "red" : run ? "running" : n ? "green" : "unknown") }' "$out")
+  [ -n "$RM_FORGE_CHECKS" ] || RM_FORGE_CHECKS=unknown
+  return 0
+}
 review_mutate() {
   RECORD=$(task_file)
   [ -f "$RECORD" ] || conflict "$ID has no claimed task."
@@ -264,14 +299,15 @@ review_mutate() {
     unseen=$(field "$TX/reviews/$ID.md" Reviewer)
   fi
   mkdir -p "$TX/reviews"
+  rm_forge_checks "${carried:-$RM_TIP}"
   printf '%s\n' "ID: $ID" "SHA: $RM_TIP" "Reviewer: $AGENT" "Owner: $(field "$RECORD" Owner)" \
-    "Verdict: $REVIEW_VERDICT" "Reviewed: $NOW" "Eligible-Via: $RM_ELIGIBLE_VIA" 'Command: uak review' > "$TX/reviews/$ID.md"
+    "Verdict: $REVIEW_VERDICT" "Reviewed: $NOW" "Eligible-Via: $RM_ELIGIBLE_VIA" 'Command: uak review' "Checks: $RM_FORGE_CHECKS" > "$TX/reviews/$ID.md"
   [ -z "$carried" ] || printf '%s\n' "Carried-From: $carried (later commits are clean merges of $BASE)" >> "$TX/reviews/$ID.md"
   [ "$REVIEW_VERDICT" != reject ] || printf '%s\n' "Rejected-By: $AGENT" >> "$TX/reviews/$ID.md"
   [ -z "$unseen" ] || say "NOTE review $ID | replaces an approval by $unseen, never seen on claims or retired (merge would have refused it)."
   put "$RECORD" Task-Tip "$RM_TIP"
   WL=$(field "$RECORD" Worklog); STATE=$(field "$RECORD" State)
-  event "review; $REVIEW_VERDICT; SHA $RM_TIP; reviewer $AGENT${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}"
+  event "review; $REVIEW_VERDICT; SHA $RM_TIP; reviewer $AGENT${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}; checks $RM_FORGE_CHECKS"
   # --note goes in the same message: one message per verdict, not a verdict plus a separate detail message.
   local note=; [ -z "$REVIEW_NOTE" ] || note=" · $REVIEW_NOTE"
   if [ "$REVIEW_VERDICT" = approve ]; then
