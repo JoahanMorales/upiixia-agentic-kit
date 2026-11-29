@@ -73,5 +73,7 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v611-footprint.md`](v611-footprint.md) | Plan v6.11, the declared footprint: UAK-206 (`plan --check` names missing files and wide tasks), UAK-208 (the ledger records waiting and what CI said at the verdict), UAK-207 (`Reads:`, what a task depends on) | published 2026-11-28 |
 | [`v611-amend-208.md`](v611-amend-208.md) | Amend of UAK-208: adds `scripts/claims_diff.py` to its Paths (the comparison with the old engine must leave out the verdict's checks) | published 2026-11-28 |
 | [`v611-rows.md`](v611-rows.md) | Rows of a Markdown table as regions: UAK-209 (`PATH#row:KEY` can be claimed), UAK-210 (the gate joins two tasks that changed different rows) | published 2026-11-28 |
+| [`v612-amend-166.md`](v612-amend-166.md) | Amend of UAK-166 after the human rejected the first build: tiles in three sizes, a catalogue by category, the approved mock-up `docs/design/uak-166/b2.html` | written 2026-11-29, waiting for the human |
+| [`v612-dash-widgets.md`](v612-dash-widgets.md) | UAK-211 (countdown to the delivery, `uak clock` writes the deadline), UAK-212 (Checks and Deployment with their data) | written 2026-11-29, waiting for the human |
 | [`port-go.md`](port-go.md) | Porting the engine to Go (or Rust): an estimate | decided: not porting |
 | [`video.md`](video.md) | Plan: `uak video` (the project's video, made from the repo's own facts) | not published; v7.2 |
