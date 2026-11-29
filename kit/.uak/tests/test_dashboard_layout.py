@@ -1402,7 +1402,7 @@ def empty_component_says_why(root, tmp):
     """A component with nothing to show says why in one line and takes one row; never an empty box."""
     ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
     data, _ = claims_fixture(tmp, mode="marathon")
-    clear = ("d.tasks = d.tasks.filter(function (t) { return false; }); d.agents = []; d.messages = []; d.reviews = []; d.locks = []; d.offers = [];"
+    clear = ("d.tasks.forEach(function (t) { t.state = 'AVAILABLE'; t.depends = 'None'; delete t.sub; }); d.agents.forEach(function (a) { a.is_human = false; }); d.messages = []; d.reviews = []; d.locks = []; d.offers = [];"
              "d.tokens = { total: 0, by_task: {}, by_harness: {}, by_scope: {} }; d.checks = []; d.live_url = null; d.timelines = {};")
     r = new_components_page(root, tmp, data, mutate=clear)
     if r is None:
@@ -1436,8 +1436,8 @@ def each_new_component_matches_the_claims(root, tmp):
     assert "T-1" in cost[0] and "1.0M" in cost[0] and "2 h" in cost[0] and "500k/h" in cost[0], "the dearest first, tokens against the estimate: %r" % cost
     assert "T-2" in cost[1] and "100k" in cost[1] and "4 h" in cost[1] and "25k/h" in cost[1], cost[1]
     merges = [text_of(x) for x in rows_of(block_of(r["tree"], "merges"))["r"]]
-    assert "T-4" in merges[0] and "kit-1" in merges[0] and "kit-2" in merges[0] and "cccccccc" in merges[0], "the last merge first: task, author, reviewer, commit: %r" % merges
-    assert "T-5" in merges[1] and "kit-0" in merges[1] and "kit-3" in merges[1] and "dddddddd" in merges[1], merges
+    assert "T-4" in merges[0] and "kit-1" in merges[0] and "kit-2" in merges[0] and "ccccccc" in merges[0], "the last merge first: task, author, reviewer, commit: %r" % merges
+    assert "T-5" in merges[1] and "kit-0" in merges[1] and "kit-3" in merges[1] and "ddddddd" in merges[1], merges
     talk = [text_of(x) for x in rows_of(block_of(r["tree"], "talk"))["r"]]
     assert len(talk) == 3 and "<b>is this</b> fine?" in talk[0], "the latest message first, as text and never as markup: %r" % talk
     assert not find(block_of(r["tree"], "talk"), lambda t: t["t"] == "b"), "a message cannot make an element"

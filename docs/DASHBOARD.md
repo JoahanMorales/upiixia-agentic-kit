@@ -180,6 +180,24 @@ time elapsed, or is fixed at 1 h, 2 h, 4 h or a day, with the date at which the 
 The summary never grows with the plan: 60 tasks add less than 50 px. An empty project shows the one next step and its
 command (`bash .uak/bin/uak start`); a finished one says so and shows how to add work.
 
+**More components (UAK-166).** Nine more are in the catalogue, off until the viewer adds them in Edit (under *More components*;
+the summary never grows by itself, and `bash .uak/bin/uak dash layout --save` accepts their names). Each has a title, a count, a
+maximum of rows and a link to its tab, is fed only by what the claims already hold, and with nothing to show is one row that says
+why. All text is drawn as text: a title, a name or a message cannot make markup.
+*Review queue* (`queue`, 5 rows): every task in review with its sub-state, the reviewer (the lock, else the last review) and the
+share of the review lease used (`Review-Lease-Seconds`, sent as `review_lease`), the one over its lease first.
+*My agents* (`mine`, 4): the agents of the person looking and for how long each has been on its task. The person is the identity the
+Messages tab already uses (the human seen most recently); without one it says to run any `uak` command with `UAK_HUMAN=NAME`.
+*What unblocks what* (`blockers`, 5): open tasks that others wait behind, with how many wait behind each, all the way down the chain.
+*Event clock* (`clock`, 4): only with `Mode: sprint` (Hackathon): time to the freeze (`Freeze-Epoch`) and to the deadline
+(`Deadline-Epoch`, optional in `PROJECT.md`), and the share of the plan integrated against the share of the time gone, from the first
+agent seen to the deadline (else the freeze). *Last integrations* (`merges`, 5): task, author, reviewer and the reviewed commit.
+*Recent messages* (`talk`, 6): the latest, newest first. *Cost per task* (`cost`, 5): tokens per task, the dearest first, with the
+task's `Estimate` and the tokens per estimated hour. *Checks* (`checks`, 5): each open pull request with the failed checks
+`uak pr-sync` told its task about (the page asks the forge for nothing; a task that pr-sync never reported on says so).
+*Deployment* (`deploy`, 1): the `Live-URL` as a link when it is a plain `https://` address; the page makes no request, so it says the
+last answer is not checked.
+
 **Arranging the summary.** **Edit**, above the blocks, starts an arrange mode that cannot be missed: every block gets a dashed
 outline, a slow small shake out of step with its neighbours (none under `prefers-reduced-motion`; the one under the pointer
 or with focus holds still) and, in place of its header, its handles: move up, move down, to the other column (not shown

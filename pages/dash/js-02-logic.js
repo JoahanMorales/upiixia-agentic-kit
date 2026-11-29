@@ -243,7 +243,7 @@
       });
     });
     def.forEach(function (b, i) {   // in its default column, after every component that precedes it by default there (else first)
-      if (seen[b[0]]) return;
+      if (seen[b[0]] || b[2]) return;   // b[2]: in the catalogue but off until the viewer adds it (UAK-166)
       var col = out[b[1]], at = 0;
       for (var j = 0; j < i; j++) at = Math.max(at, col.indexOf(def[j][0]) + 1);
       col.splice(at, 0, b[0]);
@@ -276,7 +276,11 @@
     ["main", "side"].forEach(function (k) { var i = b[k].indexOf(name); if (i >= 0) { b[k].splice(i, 1); b.hide.push(name); } });
     return b;
   }
-  function arrAdd(def, a, name) { return arrRead(def, { main: a.main, side: a.side, hide: a.hide.filter(function (n) { return n !== name; }) }).lay; }
+  function arrAdd(def, a, name) {
+    var lay = arrRead(def, { main: a.main, side: a.side, hide: a.hide.filter(function (n) { return n !== name; }) }).lay;
+    if (lay.main.indexOf(name) < 0 && lay.side.indexOf(name) < 0) def.forEach(function (b) { if (b[0] === name) lay[b[1]].push(name); });   // a component that is off by default goes to the end of its own column
+    return lay;
+  }
   // How the summary uses its width (UAK-198). W: the width of its content; MAIN, SIDE: how many components each list shows. Up to
   // 1480 px it is the summary approved at 1280 px: the main column and a side of 296 px. From 1480 px (a window about 1600 px wide)
   // the side shows its components in two columns, from 2900 px in three, each 296 to 440 px (36 % of the width shared out), never
