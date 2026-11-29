@@ -96,3 +96,4 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .nr .pair { grid-column: 2 / 4; height: 4px; border-radius: 2px; background: var(--line-2); position: relative; overflow: hidden; }
 .nr .pair i { position: absolute; left: 0; top: 0; height: 2px; background: var(--integrated); }
 .nr .pair i.gone { top: 2px; background: var(--muted); }
+@media (max-width: 640px) { .nr .t { white-space: normal; } }
