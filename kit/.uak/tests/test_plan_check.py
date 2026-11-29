@@ -223,20 +223,23 @@ def a_clean_plan_prints_nothing_new(r):
     expect(out.returncode == 0 and "WARN" not in out.stdout + out.stderr, "nothing new: " + out.stdout + out.stderr)
     expect(out.stdout.splitlines()[0] == "OK plan --check | 3 tasks would be published" and len(out.stdout.splitlines()) == 2,
            "exactly what it printed before: " + out.stdout)
-    # twenty tasks, every one with mentions: the check stays within 300 ms of a one-task plan (five times that on CI)
+    # twenty tasks, every one with mentions: the check takes well under a second
     many = [scoped("HACK-%03d" % (100 + i), acceptance="`uak wait` and `.uak/bin/lib/backlog.sh` and `.uak/bin/lib/tx.sh` change " * 3,
                    paths="src/f%d.txt, src/g%d.txt, src/h%d.txt, src/i%d.txt" % ((i,) * 4)) for i in range(20)]
-    one = plan_file(f, many[0])
     twenty = plan_file(f, *many)
-    t = time.monotonic()
-    run_check(f, one)
-    t1 = time.monotonic() - t
-    t = time.monotonic()
     out = run_check(f, twenty)
-    t20 = time.monotonic() - t
     expect(len(warns(out)) == 60, "three warnings per task: %d" % len(warns(out)))
-    expect(t20 - t1 < 1.5, "twenty tasks cost %.2fs more than one (limit 1.5 s, the rule is 0.3 s)" % (t20 - t1))
-    return "clean, +%.2fs for 20" % (t20 - t1)
+    # the check itself, alone: the function the plan calls, once over the twenty tasks (the other validations of the
+    # publish cost what they cost with or without it)
+    script = ("say() { printf '%s\\n' \"$*\"; }; UAK_BIN=$1/.uak/bin; TX=$1; BASE=main; TXROOT=$2; "
+              ". \"$UAK_BIN/lib/config.sh\"; . \"$UAK_BIN/lib/hints.sh\"; plan_scope_hints \"$3\"")
+    work = Path(tempfile.mkdtemp(prefix="uak-scope-", dir=str(f.base)))
+    started = time.monotonic()
+    done = r.run([r.bash, "-c", script, "scope", str(f.worktrees[0]), str(work), str(twenty)], cwd=f.worktrees[0], env={}, allowed=None)
+    spent = time.monotonic() - started
+    expect(done.stdout.count("WARN") == 60, "the function alone says the same: " + done.stdout[-300:] + done.stderr[-300:])
+    expect(spent < 1.5, "twenty tasks take %.2fs (limit 1.5 s on any runner; the rule is 0.3 s on a normal one)" % spent)
+    return "clean, %.2fs for 20" % spent
 
 
 def warnings_do_not_stop_the_publish(r):
