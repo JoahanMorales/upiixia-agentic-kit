@@ -459,7 +459,7 @@ def verdict_records_the_checks(r):
         pol.checks(run, text)
         pol.approve(f, "HACK-001", tip, now=1000040 + k, verdict=verdict)
     ev = review_events(f)
-    got = [e.split(" | ")[3].rsplit("; ", 1)[-1] for e in ev]
+    got = [e.split(" | ")[3].rsplit("(", 1)[-1].rstrip(")") for e in ev]
     expect(got == ["checks green", "checks red", "checks running", "checks green"], "the checks at each verdict: %s" % ev)
     expect("Checks: green" in f.show("reviews/HACK-001.md"), f.show("reviews/HACK-001.md"))
     return "green, red, running, green: what the forge said when the reviewer looked"
@@ -473,7 +473,7 @@ def no_forge_records_unknown(r):
     pol.judge(f)
     approve(f, "HACK-001", tip)
     ev = review_events(f)
-    expect(len(ev) == 1 and ev[0].split(" | ")[3].endswith("; checks unknown"), "no forge: %s" % ev)
+    expect(len(ev) == 1 and ev[0].split(" | ")[3].endswith("(checks unknown)"), "no forge: %s" % ev)
     expect("Checks: unknown" in f.show("reviews/HACK-001.md"), f.show("reviews/HACK-001.md"))
     log = Path(run.env["MOCK_LOG"])
     expect(not log.exists() or log.read_text(encoding="utf-8").strip() == "", "no network call without a forge: %s" % (log.read_text() if log.exists() else ""))
@@ -490,7 +490,7 @@ def a_slow_forge_does_not_delay_the_review(r):
     out = pol.approve(f, "HACK-001", tip, now=1000050, verdict="reject")
     took = time.monotonic() - started
     expect(out.returncode == 0 and took < 15, "the review returned after %.1f s: %s" % (took, out.stdout + out.stderr))
-    expect(review_events(f)[-1].split(" | ")[3].endswith("; checks unknown"), review_events(f)[-1])
+    expect(review_events(f)[-1].split(" | ")[3].endswith("(checks unknown)"), review_events(f)[-1])
     return "a forge that sleeps 25 s: the review took %.1f s and recorded unknown" % took
 
 
@@ -500,7 +500,7 @@ def trend_is_given_as_data(r):
     mk(c, "UAK-602", "2026-11-24", "2026-11-25", rej="timing")
     for tid, checks_ in (("UAK-601", "green"), ("UAK-602", "red")):
         p = c / "worklog" / ("WL-1-a-1-%s-hack.x.md" % tid)
-        p.write_text(p.read_text(encoding="utf-8").replace("reviewer r-1; cause timing", "reviewer r-1; cause timing; checks " + checks_), encoding="utf-8", newline="")
+        p.write_text(p.read_text(encoding="utf-8").replace("reviewer r-1; cause timing", "reviewer r-1 (checks " + checks_ + "); cause timing"), encoding="utf-8", newline="")
     out = trend(r, c)
     expect("rejects given on a green commit: 1 of 2 rejects" in block(out, "week of 2026-11-23"), block(out, "week of 2026-11-23"))
     raw = trend(r, c, "--json")
