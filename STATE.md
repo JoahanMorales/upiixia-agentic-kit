@@ -1,15 +1,16 @@
 # STATE
 
 Phase: execution
-Updated: 1795915390
-AVAILABLE: UAK-163 UAK-166 UAK-167 UAK-206 UAK-208 UAK-207 
-CLAIMED: -
+Updated: 1795915477
+AVAILABLE: UAK-163 UAK-166 UAK-167 UAK-208 UAK-207 
+CLAIMED: UAK-206 
 BLOCKED: -
 REVIEW: -
 INTEGRATED: (164; last 12) ... UAK-194 UAK-195 UAK-196 UAK-197 UAK-198 UAK-199 UAK-200 UAK-201 UAK-202 UAK-203 UAK-204 UAK-205 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
 Claims (first 24; status --task ID shows detail):
+UAK-206 | CLAIMED | kit-a5 | until 1795929877
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
