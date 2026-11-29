@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1795981380
+Updated: 1795981385
 AVAILABLE: UAK-163 UAK-167 UAK-211 UAK-212 
 CLAIMED: UAK-166 
 BLOCKED: -
@@ -14,11 +14,11 @@ UAK-166 | CLAIMED | kit-a3 | until 1795947184 (EXPIRED: release --expired --read
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1795938928 | UAK-209 | KEY = first word of first cell; leading pipe required; rows parsed only when a row spec names the file | Why: invariant on bytes + md context; nothing chan
 - 1795940019 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-166 Paths: pages/dash/js-02-logic.js, pages/dash/js-06-summary-blocks.js, pages/dash/js-07-arrange.js, page
 - 1795940023 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-211 UAK-212 | Why: backlog without PR (Plan-Channel: claims)
 - 1795947933 | deadline lease/UAK-166/1795947184 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1795981380 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-166 | Why: scope or criteria fixed before review
+- 1795981385 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-163 Paths: pages/setup/js-01-core.js, pages/setup/js-06-blocked-resume.js, pages/setup/js-07-closed-roles.j
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
