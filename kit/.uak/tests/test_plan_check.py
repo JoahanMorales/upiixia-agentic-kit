@@ -116,8 +116,149 @@ def amend_check_names_a_task_in_review(r):
     return "REVIEW named"
 
 
+def scoped(tid, paths="src/new.txt", acceptance="salida comprobable", tests=None, next_step=None, title="scope"):
+    lines = ["## %s — %s" % (tid, title), "", "- **Priority:** P0", "- **Paths:** %s" % paths, "- **Depends on:** None",
+             "- **Acceptance:** %s" % acceptance]
+    if tests:
+        lines.append("- **Tests:** %s" % tests)
+    if next_step:
+        lines.append("- **Next step:** %s" % next_step)
+    return "\n".join(lines + ["- **Verify:** echo ok", "", ""])
+
+
+def warns(out):
+    return [l for l in (out.stdout + out.stderr).splitlines() if l.startswith("WARN")]
+
+
+def a_command_named_without_its_file_is_reported(r):
+    f = r.fixture("pc-cmd", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f,
+                     scoped("HACK-010", acceptance="`uak wait ID --for free` returns once the path is released"),
+                     scoped("HACK-011", acceptance="salida comprobable", tests="prints_status_line (uak status --summary)"),
+                     scoped("HACK-012", paths="src/x.txt, .uak/bin/lib/wait.sh", acceptance="uak wait returns"),
+                     scoped("HACK-013", acceptance="uak red fails on an assertion"))
+    out = run_check(f, path)
+    lines = warns(out)
+    expect(out.returncode == 0 and "OK plan --check | 4 tasks would be published" in out.stdout, "warnings do not fail: %s %s" % (out.returncode, out.stdout + out.stderr))
+    w10 = [l for l in lines if "HACK-010" in l]
+    expect(len(w10) == 1 and ".uak/bin/lib/wait.sh" in w10[0] and "uak wait" in w10[0], "task, file and words: %s" % lines)
+    expect(any("HACK-011" in l and ".uak/bin/lib/status.sh" in l and "uak status" in l for l in lines), "the Tests line counts: %s" % lines)
+    expect(any("HACK-013" in l and ".uak/bin/red" in l and "uak red" in l for l in lines), "a file of bin/ not lib/: %s" % lines)
+    expect(not any("HACK-012" in l for l in lines), "the file in Paths holds it: %s" % lines)
+    # the kit repository keeps its code under kit/.uak: the same command, the file compared as tracked there
+    f2 = r.fixture("pc-cmd-kit", count=1)
+    config(f2, Plan_Channel="claims")
+    (f2.seed / "kit/.uak/bin/lib").mkdir(parents=True)
+    (f2.seed / "kit/.uak/bin/lib/wait.sh").write_text("# kit layout\n", encoding="utf-8")
+    r.g(f2.seed, "add", "kit")
+    r.g(f2.seed, "commit", "-m", "kit layout")
+    r.g(f2.seed, "push", "origin", "main")
+    path2 = plan_file(f2,
+                      scoped("HACK-020", paths="kit/.uak/bin/lib/wait.sh", acceptance="`uak wait` returns"),
+                      scoped("HACK-021", paths=".uak/bin/lib/wait.sh", acceptance="`uak wait` returns"),
+                      scoped("HACK-022", acceptance="`uak wait` returns"))
+    lines2 = warns(run_check(f2, path2))
+    expect(not any("HACK-020" in l or "HACK-021" in l for l in lines2), "either layout's path holds it: %s" % lines2)
+    expect(any("HACK-022" in l and "wait.sh" in l for l in lines2), "and the others are reported: %s" % lines2)
+    return "commands mapped"
+
+
+def a_file_named_in_acceptance_is_reported(r):
+    f = r.fixture("pc-file", count=1)
+    config(f, Plan_Channel="claims", Generated=".uak/OWNERS.md = echo regenerate")
+    path = plan_file(f,
+                     scoped("HACK-010", acceptance="the parser in `.uak/bin/lib/backlog.sh` accepts a second form"),
+                     scoped("HACK-011", paths=".uak/bin/lib/", acceptance="`.uak/bin/lib/backlog.sh` accepts it"),
+                     scoped("HACK-012", paths=".uak/bin/lib/backlog.sh#task_field", acceptance="`.uak/bin/lib/backlog.sh` accepts it"),
+                     scoped("HACK-013", acceptance="`src/not-in-the-repository.txt` is created and `a b` is a phrase"),
+                     scoped("HACK-014", acceptance="the tests in `.uak/tests/test_hack.py` and `.uak/tests/timings/test_hack.txt` and `.uak/OWNERS.md` stay"),
+                     scoped("HACK-015", acceptance="`.uak/bin/lib/backlog.sh` and `.uak/bin/lib/tx.sh` change"))
+    out = run_check(f, path)
+    lines = warns(out)
+    w10 = [l for l in lines if "HACK-010" in l]
+    expect(len(w10) == 1 and ".uak/bin/lib/backlog.sh" in w10[0] and "Acceptance" in w10[0], "one line with task, file, words: %s" % lines)
+    for tid in ("HACK-011", "HACK-012", "HACK-013", "HACK-014"):
+        expect(not any(tid in l for l in lines), "%s is not reported: %s" % (tid, lines))
+    expect(len([l for l in lines if "HACK-015" in l]) == 2, "one line per file: %s" % lines)
+    return "files named"
+
+
+def next_step_and_read_are_not_reported(r):
+    f = r.fixture("pc-read", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f,
+                     scoped("HACK-010", next_step="`.uak/bin/lib/backlog.sh` and `uak wait` first", acceptance="salida comprobable"),
+                     scoped("HACK-011", acceptance="a field is parsed like `task_field` in `.uak/bin/lib/backlog.sh` (read it, do not edit it)"),
+                     scoped("HACK-012", acceptance="read `.uak/bin/lib/backlog.sh` before it; the gate in `.uak/bin/lib/tx.sh` changes"))
+    lines = warns(run_check(f, path))
+    expect(not any("HACK-010" in l or "HACK-011" in l for l in lines), "Next step and read: %s" % lines)
+    expect(not any("backlog.sh" in l for l in lines) and any("HACK-012" in l and "tx.sh" in l for l in lines),
+           "only the file that is not read: %s" % lines)
+    return "exempt"
+
+
+def a_wide_task_is_reported(r):
+    f = r.fixture("pc-wide", count=1)
+    config(f, Plan_Channel="claims")
+    five = "src/a.txt, src/b.txt, src/c.txt, src/d.txt, src/e.txt"
+    extras = ", .uak/tests/test_a.py, .uak/tests/timings/test_a.txt, docs/a.md, docs/b.md"
+    path = plan_file(f, scoped("HACK-010", paths=five + extras), scoped("HACK-011", paths="src/a.txt, src/b.txt, src/c.txt, src/d.txt" + extras),
+                     scoped("HACK-012", paths="src/{a,b,c}.txt, src/d.txt, src/e.txt"))
+    lines = warns(run_check(f, path))
+    w10 = [l for l in lines if "HACK-010" in l]
+    expect(len(w10) == 1 and "5 Paths" in w10[0] and "more than four" in w10[0], "the number, once: %s" % lines)
+    expect(not any("HACK-011" in l for l in lines), "four and documents, tests, timings: %s" % lines)
+    expect(any("HACK-012" in l and "5 Paths" in l for l in lines), "braces count each file: %s" % lines)
+    return "wide"
+
+
+def a_clean_plan_prints_nothing_new(r):
+    f = r.fixture("pc-clean", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f, section("HACK-010"), section("HACK-011", "src/other.txt", depends="HACK-010"),
+                     scoped("HACK-012", paths=".uak/bin/lib/wait.sh, .uak/bin/lib/status.sh", acceptance="`uak wait` and `uak status` agree about `.uak/bin/lib/wait.sh`",
+                            next_step="`.uak/bin/lib/plan.sh`"))
+    out = run_check(f, path)
+    expect(out.returncode == 0 and "WARN" not in out.stdout + out.stderr, "nothing new: " + out.stdout + out.stderr)
+    expect(out.stdout.splitlines()[0] == "OK plan --check | 3 tasks would be published" and len(out.stdout.splitlines()) == 2,
+           "exactly what it printed before: " + out.stdout)
+    # twenty tasks, every one with mentions: the check takes well under a second
+    many = [scoped("HACK-%03d" % (100 + i), acceptance="`uak wait` and `.uak/bin/lib/backlog.sh` and `.uak/bin/lib/tx.sh` change " * 3,
+                   paths="src/f%d.txt, src/g%d.txt, src/h%d.txt, src/i%d.txt" % ((i,) * 4)) for i in range(20)]
+    twenty = plan_file(f, *many)
+    out = run_check(f, twenty)
+    expect(len(warns(out)) == 60, "three warnings per task: %d" % len(warns(out)))
+    # the check itself, alone: the function the plan calls, once over the twenty tasks (the other validations of the
+    # publish cost what they cost with or without it)
+    script = ("say() { printf '%s\\n' \"$*\"; }; UAK_BIN=$1/.uak/bin; TX=$1; BASE=main; TXROOT=$2; "
+              ". \"$UAK_BIN/lib/config.sh\"; . \"$UAK_BIN/lib/hints.sh\"; plan_scope_hints \"$3\"")
+    work = Path(tempfile.mkdtemp(prefix="uak-scope-", dir=str(f.base)))
+    started = time.monotonic()
+    done = r.run([r.bash, "-c", script, "scope", f.worktrees[0].as_posix(), work.as_posix(), Path(twenty).as_posix()], cwd=f.worktrees[0], env={}, allowed=None)
+    spent = time.monotonic() - started
+    expect(done.stdout.count("WARN") == 60, "the function alone says the same: " + done.stdout[-300:] + done.stderr[-300:])
+    expect(spent < 1.5, "twenty tasks take %.2fs (limit 1.5 s on any runner; the rule is 0.3 s on a normal one)" % spent)
+    return "clean, %.2fs for 20" % spent
+
+
+def warnings_do_not_stop_the_publish(r):
+    f = r.fixture("pc-publish", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f, scoped("HACK-010", acceptance="`uak wait` returns and `.uak/bin/lib/backlog.sh` changes"),
+                     scoped("HACK-011", paths="a.txt, b.txt, c.txt, d.txt, e.txt"))
+    pub = hack(f, 0, "plan", path, UAK_HUMAN="joahan", allowed=None)
+    text = pub.stdout + pub.stderr
+    expect(pub.returncode == 0 and "OK plan | tasks published" in pub.stdout, "published: " + text)
+    expect(len(warns(pub)) == 3 and all("HACK-01" in l for l in warns(pub)), "the warnings are shown: " + text)
+    shown = f.hack(0, "status", "HACK-010", "--summary", allowed=None)
+    expect(shown.returncode == 0 and "HACK-010" in shown.stdout, "the task exists: " + shown.stdout + shown.stderr)
+    return "published with warnings"
+
+
 TESTS = [check_passes_a_valid_plan, check_writes_nothing, check_needs_no_human, check_reports_every_problem,
-         amend_check_names_a_task_in_review]
+         amend_check_names_a_task_in_review, a_command_named_without_its_file_is_reported, a_file_named_in_acceptance_is_reported,
+         next_step_and_read_are_not_reported, a_wide_task_is_reported, a_clean_plan_prints_nothing_new, warnings_do_not_stop_the_publish]
 
 
 def main():
