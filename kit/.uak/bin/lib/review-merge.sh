@@ -170,7 +170,7 @@ rm_standing_reject() {
 }
 # What the forge's checks say about the commit being reviewed, at this moment (UAK-208): green, red, running or unknown (no
 # GitHub PR or remote of this repository, no gh, no network, an answer that is not readable, or no answer within 5 s: UAK_FORGE_SECONDS
-# lowers it for a test). The event says it as `reviewer NAME (checks X)`: readers that take the word after `reviewer` still get the name. One bounded read of the commit's check runs; the review is never delayed past the bound or
+# lowers it for a test). The event ends with `(checks X)`, after the reviewer and the cause: every reader of the older text (`reviewer NAME; cause C`) still matches. One bounded read of the commit's check runs; the review is never delayed past the bound or
 # refused for the answer. Sets RM_FORGE_CHECKS. Why: on 2026-11-28 41 of 57 rejects that named a real defect were on a commit
 # whose checks are green today, but the checks were read weeks later, not when the reviewer looked.
 rm_forge_checks() {
@@ -307,7 +307,7 @@ review_mutate() {
   [ -z "$unseen" ] || say "NOTE review $ID | replaces an approval by $unseen, never seen on claims or retired (merge would have refused it)."
   put "$RECORD" Task-Tip "$RM_TIP"
   WL=$(field "$RECORD" Worklog); STATE=$(field "$RECORD" State)
-  event "review; $REVIEW_VERDICT; SHA $RM_TIP; reviewer $AGENT (checks $RM_FORGE_CHECKS)${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}"
+  event "review; $REVIEW_VERDICT; SHA $RM_TIP; reviewer $AGENT${REVIEW_CAUSE:+; cause $REVIEW_CAUSE} (checks $RM_FORGE_CHECKS)"
   # --note goes in the same message: one message per verdict, not a verdict plus a separate detail message.
   local note=; [ -z "$REVIEW_NOTE" ] || note=" · $REVIEW_NOTE"
   if [ "$REVIEW_VERDICT" = approve ]; then

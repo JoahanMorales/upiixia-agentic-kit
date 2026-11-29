@@ -90,10 +90,10 @@ def history(wl_text):
 
 
 def verdict_of(ev):
-    m = re.match(r"review; (approve|reject)(?:; SHA ([0-9a-f]+))?(?:; reviewer ([^\s;]+)(?: \(checks (green|red|running|unknown)\))?)?(?:; cause ([^\s;]+))?", ev["text"])
+    m = re.match(r"review; (approve|reject)(?:; SHA ([0-9a-f]+))?(?:; reviewer ([^\s;]+)(?: \(checks (green|red|running|unknown)\))?)?(?:; cause ([^\s;]+))?(?: \(checks (green|red|running|unknown)\))?", ev["text"])
     if ev["state"] == "REVIEW" and m:
         return {"epoch": ev["epoch"], "verdict": m.group(1), "sha": (m.group(2) or "")[:7],
-                "reviewer": m.group(3) or ev["actor"], "model": ev["model"], "cause": m.group(5) or "", "checks": m.group(4) or ""}
+                "reviewer": m.group(3) or ev["actor"], "model": ev["model"], "cause": m.group(5) or "", "checks": m.group(4) or m.group(6) or ""}
     return None
 
 
