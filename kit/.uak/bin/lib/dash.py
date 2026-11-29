@@ -378,6 +378,21 @@ def review_lease(project):
     return int(v) if v.isdigit() and int(v) > 0 else 4 * lease
 
 
+def event_times(*texts):
+    """UAK-211: the event's (start, deadline) epochs, 0 when not set: `Start-Epoch` and `Deadline-Epoch`, which `uak clock --write`
+    puts in PROJECT.md (bullets and bold tolerated), read from the first text that has them. Never invented, never guessed."""
+    out = []
+    for key in ("Start-Epoch", "Deadline-Epoch"):
+        value = 0
+        for text in texts:
+            m = re.search(r"^[-* ]*(?:\*\*)?%s:?(?:\*\*)?:? *`?(\d+)" % key, text or "", re.M)
+            if m and int(m.group(1)) > 0:
+                value = int(m.group(1))
+                break
+        out.append(value)
+    return out[0], out[1]
+
+
 def build(c, backlog_text, repo, root=None):
     now = int(time.time()) if not os.environ.get("UAK_NOW") else int(os.environ["UAK_NOW"])
     cfg = fields(read(c / "meta/config.md"))
@@ -544,6 +559,8 @@ def build(c, backlog_text, repo, root=None):
                 "total": len(live), "states": states,
                 "outside": sum(1 for t in live if t["state"] == "INTEGRATED" and t.get("outside"))}
     freeze = num(cfg.get("Freeze-Epoch"))
+    # UAK-211: the event's start and deadline, from the base branch's PROJECT.md (what `uak clock --write` wrote), else the claims' config.
+    ev_start, ev_deadline = event_times(read(c / BASE_PROJECT) if (c / BASE_PROJECT).exists() else read(Path(root) / ".uak/PROJECT.md") if root else "", read(c / "meta/config.md"))
     # UAK-166: what the components read: the lease the review share divides by and the event's start (the first agent or message seen).
     review_s = review_lease(project)
     began = [v for v in started.values() if v] + [m["t"] for m in msgs[:1]]
@@ -560,7 +577,7 @@ def build(c, backlog_text, repo, root=None):
     cache, timelines = {}, {}
     for tid in keep:
         timelines[tid] = compact_timeline(timeline(ctx, tid, recs.get(tid, {"State": tasks[tid]["state"], "Owner": tasks[tid].get("owner", "")}), now, root, cache))
-    return {"repo": repo, "generated": now, "mode": cfg.get("Mode", ""), "freeze": freeze, "progress": progress,
+    return {"repo": repo, "generated": now, "mode": cfg.get("Mode", ""), "freeze": freeze, "event": {"start": ev_start, "deadline": ev_deadline}, "progress": progress,
             "tasks": sorted(tasks.values(), key=lambda t: t["id"]), "agents": agents, "messages": msgs[-600:],
             "reviews": reviews, "locks": locks, "queue": queue, "offers": offers, "blackbox": bb[-400:], "usage": usage,
             "decisions": decisions[-60:], "lessons": lessons[-60:], "tokens": tokens,

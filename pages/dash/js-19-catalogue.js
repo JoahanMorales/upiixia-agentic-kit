@@ -10,7 +10,7 @@
     var el = document.querySelector('.deck > [data-c="' + name + '"]'); if (el) { el.setAttribute("tabindex", "-1"); el.focus(); }
   }
   function trayNode(d, lay) {
-    var have = {}, names = TILES.filter(t => CATS[t.cat] === TRAY.cat), cl = [L('Decide'), L('The team'), L('Time and cost'), L('Verify')];
+    var have = {}, names = TILES.filter(t => CATS[t.cat] === TRAY.cat && (!t.offer || have[t.n] || t.offer(d))), cl = [L('Decide'), L('The team'), L('Time and cost'), L('Verify')];
     (lay.tiles || []).forEach(function (t) { have[t.n] = 1; });
     return h("div", { class: "tray", role: "region", "aria-label": L('Add a component') }, [
       h("div", { class: "th2" }, [h("h2", { text: L('Add a component') }), h("div", { class: "seg", role: "group", "aria-label": L('Category') }, CATS.map(function (c, i) {

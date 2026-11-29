@@ -271,6 +271,19 @@ other tabs gain columns. The scale is the page's decision from the width, never 
 lists, and Edit, the handles and a drag work at every scale. Nothing scrolls sideways from 320 to 3840 px, and a block moved
 to the side column (what needs you, the tasks) stacks its rows as on a phone.
 
+<!-- uak-region:begin countdown -->
+**Countdown** (UAK-211) is a component of the catalogue under Time and cost, in S, M and L. It counts to the deadline that
+`uak clock "START" "DEADLINE" --write` records in PROJECT.md (`Start-Epoch`, `Deadline-Epoch`, next to `Freeze-Epoch`): days, hours,
+minutes and seconds, ticking on the page's own clock between two refreshes; in the last hour only minutes and seconds; after the
+freeze it says Frozen, after the deadline it says so and stops at zero. Two bars on one scale show the time gone and the plan
+integrated, the gap between them drawn, with the freeze and the deadline marked on the way. One sentence says the pace, from what the
+engine records: the tasks left, the pace (one task every N min) needed to finish before the freeze, the pace the team has had since the
+start, and where that pace ends against the deadline; with fewer than two integrated tasks it says there is not enough to tell and
+gives no number. Red is only for being late or past the deadline. With no deadline set the tile is one row with the command; it is
+offered in the catalogue in any mode once a deadline is set. A team default that names it (`uak dash layout --save tiles=countdown:M`)
+is not accepted yet by the command.
+<!-- uak-region:end countdown -->
+
 ### Sharing the card from a phone
 
 The Share dialog shows each card (1200 x 630 and the 1080 x 1920 story) as a real image: press and hold it to get "Save to Photos", "Copy" or "Share" from the system. The buttons under it appear only where they can work, decided by testing what the browser offers and never by its name:
