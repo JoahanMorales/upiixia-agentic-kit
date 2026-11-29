@@ -15,6 +15,11 @@
     regions.py suggest --repo DIR --old REV --new REV --files FILE --specs FILE
                                                            UAK-207: READS? PATH#NAME (at most five) for what the task's
                                                            changed lines name outside its Paths and Reads; exit 0
+    regions.py rowjoin --repo DIR --mb REV --base REV --tip REV --path PATH --specs FILE --out FILE
+                                                           UAK-210: PATH from the base with the rows the task holds as
+                                                           the tip has them, written to FILE when proved; exit 1 refused
+    regions.py rowproof --repo DIR --mb REV --base REV --tip REV --path PATH --specs FILE --result BLOB
+                                                           UAK-210: BLOB is the base plus the task's held rows (row_proof)
 
 A region is a name, never a line number: a function, a class or a method (`Class.method`, a nested function
 `outer.inner`) in Python (the standard `ast`), a function in shell, a top-level function, class or `name = function`/arrow
@@ -38,6 +43,7 @@ the base and the branch versions of the file, read here from Git, never from the
 does not parse, markers that do not pair, a region that cannot be found: refused with a sentence, never allowed.
 Standard library only, Python 3.8+. Exit 0 ok, 1 refused (sentences on stdout), 2 usage."""
 import ast
+import collections
 import difflib
 import re
 import subprocess
@@ -1389,6 +1395,254 @@ def suggest(repo, old, new, files_file, specs_file, most=5):
         obj.close()
 
 
+# ---------------------------------------------------------------- rows joined at the merge (UAK-210)
+#
+# A conflict between a task's branch and the base that lies only in rows of a Markdown table the task holds is joined by
+# the gate: row_join builds the file from the base (M the merge base, B the base tip, T the reviewed tip) and row_proof,
+# which never sees the builder's positions, proves the result from B and T alone. The gate proves the blob it stages,
+# not the builder's output, so a bug in the builder can only end in today's refusal.
+
+class _Md:
+    """One version of a Markdown file: raw lines (own endings), role and table (header line number) of each, held."""
+
+    def __init__(self, text, keys):
+        lines = split_lines(text)
+        self.raw = raw_lines(text)
+        if len(lines) != len(self.raw):
+            raise Refused("internal: its lines cannot be numbered")
+        roles, _ = md_scan(lines)
+        self.n = len(lines)
+        self.role = [roles[i + 1][0] for i in range(self.n)]
+        self.table = [roles[i + 1][1] for i in range(self.n)]
+        self.held = [self.role[i] == "row" and row_key(lines[i]) in keys for i in range(self.n)]
+
+    def held_rows(self):
+        return [self.raw[i] for i in range(self.n) if self.held[i]]
+
+    def unheld(self):
+        return [self.raw[i] for i in range(self.n) if not self.held[i]]
+
+    def head(self, i):
+        """The header and delimiter bytes of the table of row i."""
+        h = self.table[i]
+        return self.raw[h - 1], self.raw[h]
+
+
+def held_keys(specs):
+    keys = set()
+    for spec in specs:
+        if not is_row_spec(spec):
+            raise Refused("is held by %s too, not only by rows: the gate joins only rows" % spec)
+        k, name = parse_spec(spec)
+        key = name if k == "row" else name[4:]
+        if not ROW_KEY.match(key):
+            raise Refused(ROW_RULE)
+        keys.add(key)
+    if not keys:
+        raise Refused("holds no row of this file")
+    return keys
+
+
+def _row_build(path, mb_text, base_text, tip_text, specs):
+    if not is_markdown(path):
+        raise Refused("is not Markdown (.md, .markdown)")
+    keys = held_keys(specs)
+    if mb_text is None or base_text is None or tip_text is None:
+        raise Refused("is not in the merge base, the base and the task's tip")
+    m, b, t = _Md(mb_text, keys), _Md(base_text, keys), _Md(tip_text, keys)
+    # P1: the task touched only its rows.
+    if m.unheld() != t.unheld():
+        raise Refused("was changed by the task outside the rows it holds")
+    # P2: the base kept the rows the task holds (none changed, deleted or added with a held KEY).
+    mh = [i for i in range(m.n) if m.held[i]]
+    bh = [i for i in range(b.n) if b.held[i]]
+    if [m.raw[i] for i in mh] != [b.raw[i] for i in bh]:
+        raise Refused("has a row the task holds changed, added or deleted on the base")
+    # P3: every line of a conflict is a row. Two hunks touch when their merge-base ranges overlap or are adjacent, as
+    # Git's conflicts do. difflib, not Git's xdiff: an edge case may join here that Git would have merged, or refuse
+    # here what Git saw differently; either way only a result the proof accepts lands.
+    for _, ai1, ai2, aj1, aj2 in opcodes(m.raw, b.raw):
+        for _, ti1, ti2, tj1, tj2 in opcodes(m.raw, t.raw):
+            if not (ai2 >= ti1 and ti2 >= ai1):
+                continue
+            for ver, lo, hi in ((m, ai1, ai2), (m, ti1, ti2), (b, aj1, aj2), (t, tj1, tj2)):
+                for n in range(lo, hi):
+                    if ver.role[n] != "row":
+                        raise Refused("has a line that is not a table row in the conflict (%s)" % ver.role[n])
+    # Slots: slot s holds the held lines after the s-th unheld line (the same unheld lines in M and T, P1).
+    um, hm, ht = [], {}, {}
+    for i in range(m.n):
+        if m.held[i]:
+            hm.setdefault(len(um), []).append(i)
+        else:
+            um.append(i)
+    s = 0
+    for i in range(t.n):
+        if t.held[i]:
+            ht.setdefault(s, []).append(t.raw[i])
+        else:
+            s += 1
+    to_b = dict(zip(mh, bh))
+    b_rows = {}
+    for i in range(b.n):
+        if b.role[i] == "row":
+            b_rows.setdefault(b.raw[i], []).append(i)
+
+    def in_b(k):
+        """The B line of M's row k: through the held mapping, or its bytes once among B's rows; None otherwise."""
+        if m.held[k]:
+            return to_b[k]
+        hits = b_rows.get(m.raw[k], [])
+        return hits[0] if len(hits) == 1 else None
+
+    def last_row(bi):
+        tb = b.table[bi]
+        return max(i for i in range(b.n) if b.role[i] == "row" and b.table[i] == tb)
+
+    repl, ins = {}, {}
+    for s in range(len(um) + 1):
+        hs, ts = hm.get(s, []), ht.get(s, [])
+        if hs:
+            repl[to_b[hs[0]]] = list(ts)
+            for k in hs[1:]:
+                repl[to_b[k]] = []
+            continue
+        if not ts:
+            continue
+        if s == 0:
+            raise Refused("has a row added before any other line")
+        a = um[s - 1]
+        nxt = a + 1
+        same_next = nxt < m.n and m.role[nxt] == "row" and m.table[nxt] == m.table[a]
+        pos = None
+        if m.role[a] == "row":
+            if same_next:
+                pos = in_b(a)
+            if pos is None:
+                k = a
+                while pos is None and k >= 0 and m.role[k] == "row" and m.table[k] == m.table[a]:
+                    bi = in_b(k)
+                    if bi is not None:
+                        pos = last_row(bi)
+                    k -= 1
+            if pos is None:
+                raise Refused("has a row added to a table the base no longer has")
+        elif m.role[a] == "delimiter":
+            bi = in_b(nxt) if same_next else None
+            if bi is None:
+                raise Refused("has a row added to a table whose rows cannot be found on the base")
+            pos = b.table[bi]  # the header's line number is the delimiter's index
+        else:
+            raise Refused("has a row added after a line that is not a table row")
+        ins.setdefault(pos, []).extend(ts)
+    out = []
+    for i in range(b.n):
+        out.extend(repl.get(i, [b.raw[i]]))
+        out.extend(ins.get(i, []))
+    return "".join(out)
+
+
+def row_join(path, mb_text, base_text, tip_text, specs):
+    """(text, None): the base with the task's held rows as the tip has them, proved; (None, reason) otherwise."""
+    try:
+        text = _row_build(path, mb_text, base_text, tip_text, specs)
+    except Refused as exc:
+        return None, "%s %s" % (path, exc)
+    except Exception as exc:  # noqa: BLE001 - never a traceback, never a join
+        return None, "%s could not be joined (%s: %s)" % (path, type(exc).__name__, exc)
+    problems = row_proof(path, base_text, tip_text, text, specs, mb_text=mb_text)
+    if problems:
+        return None, " ".join(problems)
+    return text, None
+
+
+def row_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
+    """[] when RESULT is B with the held rows of T: its other lines are B's byte for byte and in order, its held rows T's,
+    each under the header it has in T, its rows B's unheld rows plus T's held ones (none lost, none doubled); with M,
+    the base did not change a held row. One sentence per problem otherwise. Never sees how RESULT was built."""
+    try:
+        if not is_markdown(path):
+            raise Refused("is not Markdown (.md, .markdown)")
+        keys = held_keys(specs)
+        if None in (base_text, tip_text, result_text):
+            raise Refused("is missing in a version the proof reads")
+        b, t, r = _Md(base_text, keys), _Md(tip_text, keys), _Md(result_text, keys)
+        out = []
+        if mb_text is not None and _Md(mb_text, keys).held_rows() != b.held_rows():
+            out.append("%s: the base changed, added or deleted a row the task holds." % path)
+        if r.unheld() != b.unheld():
+            out.append("%s: a line outside the held rows is not the base's, byte for byte and in order." % path)
+        if r.held_rows() != t.held_rows():
+            out.append("%s: the held rows are not the reviewed tip's, byte for byte and in order." % path)
+        rh = [i for i in range(r.n) if r.held[i]]
+        th = [i for i in range(t.n) if t.held[i]]
+        if len(rh) == len(th) and any(r.head(i) != t.head(j) for i, j in zip(rh, th)):
+            out.append("%s: a held row is under another table header than in the reviewed tip." % path)
+        got = collections.Counter(r.raw[i] for i in range(r.n) if r.role[i] == "row")
+        want = collections.Counter(b.raw[i] for i in range(b.n) if b.role[i] == "row" and not b.held[i])
+        want.update(t.held_rows())
+        if got != want:
+            out.append("%s: a row is lost, doubled or no longer a row." % path)
+        return out
+    except Refused as exc:
+        return ["%s %s." % (path, exc)]
+    except Exception as exc:  # noqa: BLE001 - never a traceback, never a proof
+        return ["%s could not be proved (%s: %s)." % (path, type(exc).__name__, exc)]
+
+
+def file_row_specs(specs_file, path):
+    """The specs the Paths (normalize_paths lines) give for one file; Refused when a whole entry covers it."""
+    folded, specs = fold(path), []
+    with open(specs_file, encoding="utf-8", errors="surrogateescape") as fh:
+        for line in fh:
+            line = line.rstrip("\n").rstrip("\r")
+            p, tab, spec = line.partition("\t")
+            if not line:
+                continue
+            if not tab:
+                if p in (".", folded) or folded.startswith(p + "/"):
+                    raise Refused("is held whole (%s), not only by rows: the gate joins only rows" % p)
+                continue
+            if p == folded:
+                specs.append(spec)
+    held_keys(specs)
+    return specs
+
+
+def blob_text(repo, sha):
+    if not re.match(r"^[0-9a-f]{40}([0-9a-f]{24})?$", sha):
+        raise Refused("internal: %r is not an object name" % sha)
+    p = subprocess.run(["git", "-C", repo, "cat-file", "blob", sha], capture_output=True)
+    if p.returncode != 0:
+        raise Refused("internal: blob %s is not in the repository" % sha)
+    return p.stdout.decode("utf-8", "surrogateescape")
+
+
+def rows_cmd(cmd, opts):
+    path, repo = opts["path"], opts["repo"]
+    try:
+        specs = file_row_specs(opts["specs"], path)
+    except Refused as exc:
+        print("%s %s." % (path, exc))
+        return 1
+    mb, base, tip = (git_blob(repo, opts[k], path) for k in ("mb", "base", "tip"))
+    if cmd == "rowjoin":
+        text, why = row_join(path, mb, base, tip, specs)
+        if why:
+            print(why)
+            return 1
+        with open(opts["out"], "wb") as fh:
+            fh.write(text.encode("utf-8", "surrogateescape"))
+        return 0
+    if mb is None:
+        print("%s is not in the merge base: refused." % path)
+        return 1
+    problems = row_proof(path, base, tip, blob_text(repo, opts["result"]), specs, mb_text=mb)
+    for p in problems:
+        print(p)
+    return 1 if problems else 0
+
+
 # ---------------------------------------------------------------- command line
 
 def main(argv):
@@ -1427,6 +1681,9 @@ def main(argv):
             return reads(opts["repo"], opts["old"], opts["new"], opts["specs"], opts["merges"])
         if cmd == "suggest" and {"repo", "old", "new", "files", "specs"} <= set(opts):
             return suggest(opts["repo"], opts["old"], opts["new"], opts["files"], opts["specs"])
+        rows = {"repo", "mb", "base", "tip", "path", "specs"}
+        if (cmd == "rowjoin" and rows | {"out"} <= set(opts)) or (cmd == "rowproof" and rows | {"result"} <= set(opts)):
+            return rows_cmd(cmd, opts)
     except Refused as exc:
         print("%s %s." % (pos[0] if pos else "the file", exc))
         return 1
