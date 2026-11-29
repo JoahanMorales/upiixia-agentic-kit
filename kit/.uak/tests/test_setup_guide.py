@@ -253,8 +253,18 @@ def flow_has_the_ten_screens(root, tmp):
         heading = " ".join(texts(re.search(r"<h1\b[^>]*>[\s\S]*?</h1>", screen_html(html, name)).group(0)))
         assert re.match(r"[A-Z][a-z]", heading) and len(heading.split()) >= 3 and not heading.endswith((".", "?")), \
             "a heading is a sentence that starts with a capital and says what to do: %r" % heading
-    assert [s for s in re.findall(r'<section class="screen"[^>]*data-screen="([a-z]+)"', html)] == SCREENS[:3] + ["update"] + SCREENS[3:] + ["closed"], \
+    assert [s for s in re.findall(r'<section class="screen"[^>]*data-screen="([a-z]+)"', html) if s != "join"] == SCREENS[:3] + ["update"] + SCREENS[3:] + ["closed"], \
         "the screens, in the order of the flow"
+    # UAK-163: the join path is a screen of its own, outside the ten; it is written like the others, and only a repository
+    # that already has the kit on its base branch reaches it (the server says so in `path`), never a choice of the person.
+    assert re.findall(r'<section class="screen"[^>]*data-screen="(join)"', html) == ["join"], "the join screen is a screen like the others"
+    join = screen_html(html, "join")
+    assert len(re.findall(r"<h1\b", join)) == 1 and join.count('class="primary"') == 1, "the join screen has one heading and one primary button"
+    assert [n for n in re.findall(r'id="join-(team|machine|start)"', join)] == ["team", "machine", "start"], "the three panels, in the terminal's order"
+    assert "join" not in SCREENS and 'ORDER = ["project", "rules", "people", "schedule", "publish", "plan", "start", "dashboard"]' in html, \
+        "the join screen is not one of the ten steps of the setup"
+    assert 'if (name === "join") return data.path === "join" && !!data.installed;' in html and \
+        'if (data.path === "join" && data.installed) return "join";' in html, "the join screen opens only on the join path"
     assert 'class="benefit"' not in html and "Build together" not in html and 'class="eyeline"' not in html and \
         "eyebrow" not in html, "no slogan, no eyebrow, no benefit pairs"
     assert 'id="begin"' not in re.sub(r'<div hidden>[\s\S]*?</div>', "", html.split("<script")[0]), "no welcome screen"

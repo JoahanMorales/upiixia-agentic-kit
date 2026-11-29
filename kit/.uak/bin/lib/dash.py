@@ -244,6 +244,7 @@ def workspace_data(root, keep=None):
             if commits is not None:
                 data["commits"] = commits
             data["mode"] = data.get("mode") or base_mode(root)
+            data["viewer"] = viewer_of(root, data)
             if keep is not None:
                 keep.update(dir=str(extracted), backlog=backlog, live_url=data["live_url"], base_mode=data["mode"])
                 extracted = None
@@ -258,6 +259,7 @@ def workspace_data(root, keep=None):
         data = build(Path(folder), read(Path(root) / ".uak/TASKS.md"), project_name(root))
     data.update(source="local", connection="unreachable" if configured else "none", warning=warning, refresh=20,
                 live_url=project_live_url(read(Path(root) / ".uak/PROJECT.md")))
+    data["viewer"] = viewer_of(root, data)
     return data
 
 
@@ -1124,6 +1126,30 @@ def layout_write(root, body):
     return None
 
 
+def viewer_of(root, data):
+    """UAK-163: who is looking, for the page's "Needs you". The Git identity of this checkout (the one `uak status` and
+    setup read): UAK_HUMAN, else the human of UAK_AGENT, else the first word of user.name. Never from the page. `human` is
+    True when the project knows this person (an agent of theirs, or a human among its agents); `agents` are theirs."""
+    env, name, source = os.environ, "", ""
+    if env.get("UAK_HUMAN") or env.get("UAK_AGENT_HUMAN"):
+        name, source = env.get("UAK_HUMAN") or env.get("UAK_AGENT_HUMAN"), "env"
+    elif env.get("UAK_AGENT"):
+        name, source = human_of(env["UAK_AGENT"], {}), "agent"
+    else:
+        try:
+            words = git("config", "user.name", cwd=root, check=False).decode("utf-8", "replace").split()
+        except (OSError, RuntimeError):
+            words = []
+        name, source = (words[0] if words else ""), "git"
+    name = re.sub(r"[^a-z0-9_-]", "", name.lower())[:32]
+    if not name:
+        return {"name": "", "source": "", "human": False, "agents": []}
+    agents = data.get("agents") or []
+    mine = [a["name"] for a in agents if a.get("human") == name and not a.get("is_human")]
+    known = bool(mine) or any(a["name"] == name and a.get("is_human") for a in agents)
+    return {"name": name, "source": source, "human": known, "agents": mine}
+
+
 def main():
     if sys.argv[1:2] == ["layout"]:
         return layout_main(sys.argv[2:])
@@ -1175,6 +1201,7 @@ def main():
                 data["commits"] = commits
             data["mode"] = data.get("mode") or (project_mode(read(Path(root) / ".uak/PROJECT.md")) if a.claims
                                                 else base_mode(root))
+            data["viewer"] = viewer_of(root, data)   # who is looking, after build (UAK-163)
             body = "window.UAK_DATA = " + json.dumps(data, ensure_ascii=False, separators=(",", ":")) + ";\n"
             (out / "data.js.tmp").write_text(body, encoding="utf-8")
             os.replace(out / "data.js.tmp", out / "data.js")

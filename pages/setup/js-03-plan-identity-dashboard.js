@@ -374,6 +374,7 @@
           }
           drawJourney();
           drawScreens(state);
+          drawJoin(state);
           syncRunningControls();
           if (name === "start" || name === "people") loadTeam();
           if (startTimer) { clearInterval(startTimer); startTimer = null; }
@@ -387,6 +388,7 @@
           }
         }
         function drawJourney() {
+          if (currentScreen === "join") { joinRail(); return; }   // UAK-163: the join path has its own three nodes
           if (currentScreen === "closed") {
             Array.from(el("journey").querySelectorAll("li")).forEach(function (li) { li.removeAttribute("aria-current"); li.classList.remove("done"); });
             return;
@@ -394,7 +396,7 @@
           var here = RAIL[currentScreen] || "project", seen = false, sprint = modeOf(state) === "sprint", shown = [], count = 0, at = 0;
           Array.from(el("journey").querySelectorAll("li")).forEach(function (li) {
             var mine = li.dataset.step === here;
-            li.hidden = li.dataset.step === "schedule" && !sprint;
+            li.hidden = !!li.dataset.joinNode || (li.dataset.step === "schedule" && !sprint);
             if (!li.hidden) { count += 1; if (mine) at = count; }
             if (mine) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
             li.classList.toggle("done", !seen && !mine);

@@ -2158,7 +2158,7 @@ class SetupServer(ThreadingHTTPServer):
             with self.lock:
                 self.target = str(root)
                 self.state["branch"] = branch
-                self.state.update(target=str(root), installed=resume["installed"], can_repair=(root / ".uak").exists(),
+                self.state.update(path=start_path(root), target=str(root), installed=resume["installed"], can_repair=(root / ".uak").exists(),
                                   phase="setup", identity=identity, git_human=git_human(self.identity_run, root), human=saved, human_source="project" if saved else "",
                                   resume=resume, inspect=self.state.get("inspect", 0) + 1, checked=False, ready=False,
                                   checks=[], next_command="", next_note="", freeze=0, needs_human=[], details="", error="",
@@ -2681,6 +2681,16 @@ class SetupHandler(BaseHTTPRequestHandler):
                     self.reply(200, self.slow_lane(lambda: self.plan_view(True), lambda: self.plan_view(False)))
             except Busy:
                 self.reply(409, {"error": "An operation is running. Wait for it to finish."})
+            except (ValueError, OSError, subprocess.SubprocessError) as exc:
+                self.reply(400, refusal(exc))
+        elif self.path == "/api/join":
+            # UAK-163: the join path's three screens, from local Git; the server decides, the page only draws it.
+            try:
+                with self.server.lock:
+                    root, human = self.server.target, self.server.state.get("git_human") or ""
+                if not root:
+                    raise ValueError("Choose a project first.")
+                self.reply(200, join_view(root, human))
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 self.reply(400, refusal(exc))
         elif self.path == "/api/intake":
@@ -3222,7 +3232,7 @@ class SetupHandler(BaseHTTPRequestHandler):
                 human = saved or s.state.get("human") or ""
                 human = human if human and human == git_name else ""
                 saved = saved if saved == human else ""
-                s.state.update(git_human=git_name, target=str(root), installed=installed, can_repair=repair, phase="error" if previous else "setup" if repair else "options", ready=False, checks=[], next_command="", next_note="", freeze=0, needs_human=[], details=previous.get("details", ""), error=previous.get("error", ""),
+                s.state.update(path=start_path(root), git_human=git_name, target=str(root), installed=installed, can_repair=repair, phase="error" if previous else "setup" if repair else "options", ready=False, checks=[], next_command="", next_note="", freeze=0, needs_human=[], details=previous.get("details", ""), error=previous.get("error", ""),
                                human=human, human_source="project" if saved else "session" if human else "",
                                resume=resume, inspect=s.state.get("inspect", 0) + 1, checked=False, branch=branch,
                                detected=detected, versions=versions, design=design_state(root), home=str(Path.home()))
@@ -3350,6 +3360,11 @@ class SetupHandler(BaseHTTPRequestHandler):
                 raise ValueError("The kit files changed after the preview. Open the preview again before publishing.")
             s.publish_run(root, files, digest, s.state.get("human"), base_head, remote, base)
             self.reply(202, {"phase": "publishing"})
+        elif self.path == "/api/join/hooks":
+            if data or not s.target:
+                raise ValueError("Choose a project first.")
+            join_prepare(project_root(s.target))
+            self.reply(200, join_view(s.target, s.state.get("git_human") or ""))
         elif self.path == "/api/team/reviewer":
             root, name, who = registration_checks(s, data)
             # Read fresh from claims (never the cache) before the engine runs; the slow lane, not the state lock.
@@ -4788,6 +4803,208 @@ def duration(seconds):
     return "%d minutes" % (seconds // 60) if seconds >= 60 and seconds % 60 == 0 else "%d seconds" % seconds
 
 
+# ---- UAK-163: the join path. A person who clones a project whose base branch already has the kit is not walked through
+# the setup: three screens (The team, Your machine, Start), in the page and in the terminal, with these names and this
+# order. Which path a person gets is read from the repository, never chosen: no kit on the base branch -> setup; the kit
+# on the base branch and this checkout not prepared -> join; both -> the dashboard. Everything is read from local Git
+# (no network); the only write is the hooks setting of this checkout's own .git/config, so two people can join at once.
+JOIN_STEPS = ("team", "machine", "start")
+JOIN_TOOLS = {"claude": "claude", "codex": "codex", "cursor": "cursor-agent", "gemini": "gemini"}
+JOIN_RULES = ("Mode", "Autonomy", "Review-Mode", "Backlog-Approved", "Blackbox", "Pace")
+
+
+def join_git(root, *args):
+    """Local Git for the join path: no prompt, no network, a hook's own GIT_DIR dropped; the text, or None."""
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GCM_INTERACTIVE="never")
+    for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR"):
+        env.pop(key, None)
+    try:
+        done = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=15, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout if done.returncode == 0 else None
+
+
+def join_base(root):
+    """(base ref, the text of its PROJECT.md or None): the base branch as this clone last fetched it."""
+    remote, base = remote_and_base()
+    ref = "refs/remotes/%s/%s" % (remote, base)
+    return ref, join_git(root, "show", ref + ":.uak/PROJECT.md")
+
+
+def join_hooks(root):
+    """How the kit's hooks live in this checkout: set (the kit's own directory), manager (another manager's directory),
+    or missing (git runs none of the kit's hooks)."""
+    current = (join_git(root, "config", "--get", "core.hooksPath") or "").strip()
+    own = (Path(root) / ".uak/githooks").is_dir()
+    manager = ""
+    for name, mark in (("husky", ".husky"), ("lefthook", "lefthook.yml"), ("lefthook", "lefthook.yaml"), ("pre-commit", ".pre-commit-config.yaml")):
+        if (Path(root) / mark).exists():
+            manager = name
+            break
+    if current:
+        where = Path(current) if os.path.isabs(current) else Path(root) / current
+        kind = "broken"  # a setting that points nowhere is doctor's to report, never the join's (the checkout is prepared)
+        if where.is_dir():
+            kind = "set" if os.path.normcase(os.path.realpath(where)) == os.path.normcase(os.path.realpath(Path(root) / ".uak/githooks")) else "manager"
+        return {"state": kind, "path": current[:200], "manager": manager}
+    return {"state": "missing", "path": current[:200], "manager": manager, "own": own}
+
+
+def start_path(root):
+    """The path of this repository: setup, join or dashboard (decided from Git and the checkout, never from a choice)."""
+    _, project = join_base(root)
+    if project is None:
+        return "setup"
+    return "dashboard" if join_hooks(root)["state"] != "missing" else "join"
+
+
+def join_fields(text):
+    return {m.group(1): m.group(2).strip() for m in re.finditer(r"(?m)^([A-Za-z][A-Za-z-]*):[ \t]*(.*?)\s*$", text or "")}
+
+
+def join_tasks(text):
+    """Task ids with their title and what they wait for, from a backlog text: `## ID title` then a `Depends:` line."""
+    out, cur = [], None
+    for line in (text or "").splitlines():
+        head = re.match(r"## ([A-Z][A-Z0-9]*-[0-9]+)[ \t:·-]*(.*)", line)
+        if head:
+            cur = {"id": head.group(1), "title": head.group(2).strip()[:90], "depends": []}
+            out.append(cur)
+        elif cur is not None:
+            dep = re.match(r"(?:\*\*)?Depends(?:\*\*)?:?[ \t]*(.*)", line)
+            if dep:
+                cur["depends"] = re.findall(r"[A-Z][A-Z0-9]*-[0-9]+", dep.group(1))
+    return out
+
+
+def join_view(root, human=""):
+    """The three screens of the join path as data: the page writes the sentences; every value is read from local Git."""
+    root = Path(root)
+    remote, base = remote_and_base()
+    ref, project = join_base(root)
+    rules = join_fields(project)
+    tasks_text = join_git(root, "show", ref + ":.uak/TASKS.md") or ""
+    claims_ref = next((r for r in (SETUP_CLAIMS, DASH_CLAIMS, "refs/remotes/%s/claims" % remote)
+                       if join_git(root, "rev-parse", "-q", "--verify", r + "^{commit}")), "")
+    known = {"reviewers": {}, "retired": [], "claims": {}, "files": [], "humans": []}
+    agents = []
+    if claims_ref:
+        try:
+            read_claims(lambda *a: subprocess.run(["git", "-C", str(root), *a], capture_output=True, text=True, timeout=15), known, claims_ref)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        agents = [p.rsplit("/", 1)[-1][:-3] for p in (join_git(root, "ls-tree", "--name-only", claims_ref, "meta/agents/") or "").split()
+                  if CLAIM_FILE.fullmatch(p.rsplit("/", 1)[-1])]
+    name = human or git_human(lambda c, cwd=None, timeout=10: subprocess.run(c, capture_output=True, text=True, timeout=timeout), root)
+    tasks = join_tasks(tasks_text)
+    claimed = known["claims"]
+    reviewer = (name + "-r") if name else ""
+    registered = bool(reviewer and reviewer in known["reviewers"] and reviewer not in known["retired"])
+    humans = sorted(set(known["humans"]) | set(known["reviewers"].values()))
+    approved = rules.get("Backlog-Approved") == "yes"
+    free = [t for t in tasks if t["id"] not in claimed and all(claimed.get(d, {}).get("state") == "INTEGRATED" for d in t["depends"])]
+    n, agent = 1, ""
+    while name:
+        agent = "%s-%d" % (name, n)
+        if agent not in agents and agent not in known["reviewers"]:
+            break
+        n += 1
+    reviews = [{"id": i, "owner": c["owner"]} for i, c in sorted(claimed.items()) if c["state"] == "REVIEW"]
+    ident = signing_identity(lambda c, cwd=None, timeout=10: subprocess.run(c, capture_output=True, text=True, timeout=timeout), root)
+    hooks = join_hooks(root)
+    found = []
+    for tool, binary in JOIN_TOOLS.items():
+        folder = ".%s" % tool
+        found.append({"tool": tool, "installed": bool(shutil.which(binary)), "files": (root / folder).is_dir()})
+    problems = []
+    if not ident["git_name"] or not ident["git_email"]:
+        problems.append({"code": "identity", "fix": "git config user.name \"Your Name\" && git config user.email you@example.com"})
+    if hooks["state"] == "missing":
+        problems.append({"code": "hooks_manager" if hooks["manager"] else "hooks", "fix": "bash .uak/bin/uak start --fix" if not hooks["manager"] else "add bash .uak/githooks/pre-commit to its pre-commit"})
+    if not any(t["installed"] for t in found):
+        problems.append({"code": "tools", "fix": "install Claude Code or Codex, then run uak start again"})
+    return {
+        "path": start_path(root), "human": name, "base": "%s/%s" % (remote, base),
+        "team": {"rules": {k: rules.get(k, "") for k in JOIN_RULES}, "humans": humans[:12], "reviewers": sorted(known["reviewers"])[:12],
+                 "plan": {"tasks": len(tasks), "approved": approved, "claimed": len(claimed),
+                          "integrated": sum(1 for c in claimed.values() if c["state"] == "INTEGRATED")}},
+        "machine": {"identity": ident, "hooks": hooks, "tools": found, "problems": problems},
+        "start": {"agent": agent, "claimable": free[:3] if approved else [], "reviews": reviews[:3], "registered": registered,
+                  "reviewer": reviewer, "dashboard": "bash .uak/bin/uak dash --open",
+                  "who_can": {"reviewer": humans[:3], "plan": humans[:3]}},
+    }
+
+
+def join_prepare(root):
+    """The one write of the join path: the kit's hooks for THIS checkout (`core.hooksPath` in its own git config), only
+    when no manager owns the hooks and the project ships its own. Nothing is committed and no tracked file changes."""
+    hooks = join_hooks(root)
+    if hooks["state"] != "missing":
+        return hooks
+    if hooks["manager"] or not hooks.get("own") or not (Path(root) / ".uak/githooks/pre-commit").is_file():
+        raise ValueError("The hooks of this project belong to another hook manager: add `bash .uak/githooks/pre-commit` to its pre-commit.")
+    if join_git(root, "config", "core.hooksPath", ".uak/githooks") is None:
+        raise ValueError("Git would not save the hooks setting in this checkout.")
+    return join_hooks(root)
+
+
+JOIN_TEXT = {
+    "team": "The team", "machine": "Your machine", "start": "Start",
+}
+
+
+def join_text(view):
+    """The terminal's three screens: the same names and order as the page; plain text, English."""
+    t, m, s = view["team"], view["machine"], view["start"]
+    rules = t["rules"]
+    lines = ["JOIN %s · you are %s" % (view["base"], view["human"] or "unknown (set git config user.name)"), ""]
+    lines.append("1. The team")
+    lines.append("   mode %s · autonomy %s · reviews %s" % (rules["Mode"] or "?", rules["Autonomy"] or "?", rules["Review-Mode"] or "?"))
+    lines.append("   humans: %s · reviewers: %s" % (", ".join(t["humans"]) or "none registered", ", ".join(t["reviewers"]) or "none"))
+    p = t["plan"]
+    lines.append("   plan: %s, %d task(s), %d claimed, %d integrated" % ("approved" if p["approved"] else "not approved yet", p["tasks"], p["claimed"], p["integrated"]))
+    lines.append("2. Your machine")
+    lines.append("   identity: %s <%s>" % (m["identity"]["git_name"] or "?", m["identity"]["git_email"] or "?"))
+    lines.append("   hooks: %s" % {"set": "the kit's hooks run in this checkout", "manager": "run through %s" % (m["hooks"]["path"] or "your hook manager"),
+                                   "missing": "not set in this checkout", "broken": "set to a folder that does not exist (bash .uak/bin/doctor)"}[m["hooks"]["state"]])
+    lines.append("   coding tools: %s" % (", ".join("%s%s" % (x["tool"], "" if x["installed"] else " (not found)") for x in m["tools"])))
+    for problem in m["problems"]:
+        lines.append("   TODO %s: %s" % (problem["code"], problem["fix"]))
+    lines.append("3. Start")
+    if s["claimable"]:
+        lines.append("   free tasks: %s" % ", ".join(x["id"] for x in s["claimable"]))
+        if s["agent"]:
+            lines.append("   your agent: bash .uak/bin/wt new %s --agent %s" % (s["claimable"][0]["id"], s["agent"]))
+    elif not p["approved"]:
+        lines.append("   the plan is not approved yet: %s can approve it" % (", ".join(s["who_can"]["plan"]) or "a human of the project"))
+    if s["reviews"]:
+        lines.append("   reviews waiting: %s" % ", ".join(x["id"] for x in s["reviews"]))
+    if not s["registered"]:
+        lines.append("   to review, %s must be registered by %s" % (s["reviewer"] or "your reviewer name", ", ".join(s["who_can"]["reviewer"]) or "a human of the project"))
+    lines.append("   then the dashboard: %s" % s["dashboard"])
+    return "\n".join(lines) + "\n"
+
+
+def join_cli(argv):
+    """`uak start` in a repository whose path is join: prints the three screens (exit 0), or exits 3 when the path is
+    another one (the caller goes on). `--fix` also prepares this checkout's hooks; `--path` prints the path only; `--show` draws the screens whatever
+    the path now is (start decided it before its own repairs ran)."""
+    root = Path(argv[0]) if argv else Path.cwd()
+    if "--path" in argv:
+        print(start_path(root))
+        return 0
+    if "--show" not in argv and start_path(root) != "join":
+        return 3
+    if "--fix" in argv:
+        try:
+            join_prepare(root)
+        except ValueError as exc:
+            print("TODO  %s" % exc)
+    sys.stdout.write(join_text(join_view(root)))
+    return 0
+
+
 def main():
     parser = argparse.ArgumentParser(description="Configure the kit in a local browser. Keep this terminal open.")
     parser.add_argument("target", nargs="?", default=str(Path.cwd()))
@@ -4946,4 +5163,5 @@ def main():
 
 
 if __name__ == "__main__":
-    raise SystemExit(intake_cli(sys.argv[2:]) if sys.argv[1:2] == ["intake"] else main())
+    raise SystemExit(intake_cli(sys.argv[2:]) if sys.argv[1:2] == ["intake"] else
+                     join_cli(sys.argv[2:]) if sys.argv[1:2] == ["join"] else main())

@@ -117,6 +117,22 @@ the browser's own bubbles. When Git cannot reach the remote, the page says why i
 that fits (the address, the sign-in, the connection or a timeout); Git's own words stay folded under **Technical
 details**.
 
+<!-- uak-region:begin join -->
+## Joining a project that is already set up
+
+Someone who clones a project whose base branch already has the kit does not need the ten setup screens: the project is set up, their machine is not. `uak start` (or `uak start --wizard`) decides the path from the repository, never from a choice: no kit on the base branch is the setup; the kit on the base branch and this checkout without the kit's hooks is the join; both done is the dashboard.
+
+The join has three screens, with the same names and order in the browser and in the terminal:
+
+1. **The team**: the project's mode and rules in plain words, its humans and reviewers, the plan's state. Read from the base branch, read-only.
+2. **Your machine**: your Git identity, the kit's hooks for this checkout (and how they live beside a hook manager), the coding tools found here. Each problem has its one fix. Nothing is committed and no tracked file changes: the only write is `core.hooksPath` in your own `.git/config`, so a second and a third person can join at the same time.
+3. **Start**: the command that launches your agent with a free name, the three tasks it can claim now, or the reviews waiting for you, then the dashboard.
+
+The join never asks for the mode, the stack, the schedule, the plan or any project setting, never writes `PROJECT.md`, and never offers an act of the project's human (registering a reviewer, approving the plan, publishing the kit): where one is missing it names who can do it.
+
+On the dashboard, "Needs you" is per person. It lists what waits for this identity (reviews offered to your agents, your stalled tasks, the human queue when you are a human of the project) and shows what waits for someone else as "waits for NAME". With no identity it shows the project's list and says so.
+<!-- uak-region:end join -->
+
 ## Coming back to a project
 
 Setup restores where the project is, from the project's own Git (never the network): run the command again on an
