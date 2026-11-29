@@ -529,6 +529,115 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .total { font-size: 26px; font-weight: 700; letter-spacing: -.03em; line-height: 1.1; margin: 8px 0 4px; }
 #tip { position: fixed; left: 0; top: 0; z-index: 40; pointer-events: none; background: var(--ink); color: var(--page); font-size: 12px; padding: 4px 8px; border-radius: var(--r-s); max-width: 280px; opacity: 0; }
 #tip.on { opacity: 1; }
+/* widgets:begin */
+.wgs{grid-column:1 / -1;display:grid;gap:16px}
+.deck{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:216px;grid-auto-flow:dense;gap:16px}
+.tile{display:flex;flex-direction:column;min-width:0;height:100%}
+.sz-M,.sz-L{grid-column:span 2}.sz-L{grid-row:span 2}.tile.nil{grid-row:span 1}
+.tile>.bh{flex:none;flex-wrap:nowrap}
+.tile .bh h2{flex:none;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tile .bh .n{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sz-S>.bh .n,.arranging .tile .n{display:none}
+.tile .x{flex:none}.tile .seg button{min-height:24px}.tile .chip{white-space:nowrap}
+.tile>.card{flex:1;min-height:0;overflow:hidden;padding:12px}
+.ti{height:100%;display:flex;flex-direction:column;gap:8px;min-height:0}
+.ti.m,.ti.l .top{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,6fr);gap:16px;align-items:stretch}
+.ti.m>*,.ti.l .top>*{min-width:0}
+.ti.l{gap:12px}.ti.l .top{flex:1;min-height:0}
+.ti .hd{display:flex;align-items:baseline;gap:8px;flex:none}
+.ti .k{font:700 26px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.ti .k.bad{color:var(--blocked-ink)}.ti .k.hot{color:var(--accent-ink)}
+.ti .cap{color:var(--muted);font-size:12px;line-height:1.3}
+.ti .fn{margin:0;color:var(--ink-2);font-size:12px;flex:none}
+.ti .fn b{color:var(--ink);font-weight:600}
+.ti .fill{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}
+.rl{list-style:none;margin:0;padding:0;display:grid;align-content:start}
+.rl li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:12px;min-height:32px}
+.rl li:first-child{border-top:0}
+.rl li.nl{grid-template-columns:minmax(0,1fr) auto}
+.rl li.fl{grid-template-columns:200px minmax(0,1fr);gap:16px}
+.rl small{display:block;color:var(--muted);font-size:11px;line-height:1.3}
+.rl .w{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.rl .bad .w{color:var(--blocked-ink);font-weight:600}.rl .you .t,.rl .you .w{color:var(--accent-ink);font-weight:600}
+.rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rl li.why{display:block;min-height:0;padding:0;color:var(--muted)}
+.rl .tid{font:600 11px var(--mono);color:var(--ink-2)}
+svg.pic{display:block;max-width:100%;height:auto}
+.pic text{font:500 11px var(--mono);fill:var(--muted)}
+.pic .ink2{fill:var(--ink-2)}.pic .acc{fill:var(--accent-ink)}.pic .redt{fill:var(--blocked-ink)}
+.pic .ax{stroke:var(--ink-2);fill:none}.pic .ln{stroke:var(--available);fill:none}.pic .dg{stroke:var(--line-2);stroke-dasharray:3 3;fill:none}
+.pic .nd{fill:var(--surface);stroke:var(--line-2)}.pic .nb{fill:var(--ink-2)}.pic .nb.on{fill:var(--surface)}
+.pic .pt{fill:var(--accent-line)}.pic .gp{stroke:var(--blocked);stroke-width:2}.pic .gr{fill:var(--integrated)}.pic .band{fill:var(--hover)}
+.pic .ar{stroke:var(--ink-2);fill:none}.pic .ar.you{stroke:var(--accent-line);stroke-width:2}
+.pic .ah{fill:var(--ink-2)}.pic .ah.you{fill:var(--accent-line)}.pic .gap{stroke:var(--blocked);fill:none}
+.lcw{display:flex;flex-direction:column;flex:1;min-height:0;padding-top:16px}
+.lc{display:flex;gap:8px;flex:1;min-height:48px;position:relative;border-bottom:1px solid var(--ink-2)}
+.lc .c{flex:1;position:relative;height:100%}
+.lc .c i{position:absolute;bottom:0;left:12%;right:12%;background:var(--available)}
+.lc .c i.o{background:var(--blocked)}
+.lc .c em{position:absolute;left:0;right:0;text-align:center;font:600 11px var(--mono);font-style:normal;color:var(--ink-2)}
+.lc .c em.bad{color:var(--blocked-ink)}
+.lc .ln{position:absolute;left:0;right:0;border-top:1px dashed var(--ink-2)}
+.lcl{display:flex;gap:8px;font:500 11px var(--mono);color:var(--muted);padding-top:4px}.lcl span{flex:1;text-align:center}
+.ln2{display:grid;gap:8px}
+.ti .lane{display:grid;grid-template-columns:48px minmax(0,1fr) 64px;gap:8px;align-items:center;min-height:0;font:500 11px var(--mono);color:var(--ink-2)}
+.ti .lane .t{position:relative;height:12px;background:var(--hover);border-radius:3px}
+.ti .lane .t i{position:absolute;top:0;bottom:0;background:var(--accent-line)}
+.ti .lane .t i.rev{background:var(--claimed)}
+.ti .t i.wait,.ti .t i.quiet{background:none;border:1px dashed var(--ink-2);box-sizing:border-box}
+.ti .t i.quiet{border-color:var(--blocked)}
+.ti .lane .d{text-align:right;color:var(--muted)}.ti .lane .d.bad{color:var(--blocked-ink);font-weight:600}
+.axl{display:grid;grid-template-columns:48px minmax(0,1fr) 64px;gap:8px;margin:4px 0 0;font:500 11px var(--mono);color:var(--muted)}
+.axl>div{display:flex;justify-content:space-between}
+.ll{display:grid;gap:8px}
+.ll .r{display:grid;grid-template-columns:56px minmax(0,1fr) 44px;gap:8px;align-items:center;font:500 11px var(--mono);color:var(--ink-2)}
+.ll .t{position:relative;height:16px}.ll .t:before{content:"";position:absolute;left:0;right:0;top:7px;border-top:1px solid var(--line-2)}
+.ll .t s{position:absolute;top:0;bottom:0;border-left:1px dashed var(--ink)}
+.ll .t u{position:absolute;top:7px;height:2px;background:var(--ink-2)}.ll .t u.o{background:var(--blocked)}
+.ll .t b{position:absolute;top:2px;width:12px;height:12px;border-radius:50%;background:var(--ink-2);transform:translateX(-50%)}.ll .t b.o{background:var(--blocked)}
+.ll .v{text-align:right}.ll .v.bad{color:var(--blocked-ink);font-weight:600}
+.bu{position:relative;height:8px;background:var(--hover);border-radius:3px}
+.bu i{position:absolute;left:0;top:0;bottom:0;background:var(--ink-2);border-radius:3px 0 0 3px}.bu i.o{background:var(--blocked);border-radius:0}
+.bu s{position:absolute;top:-4px;bottom:-4px;border-left:1px solid var(--ink)}
+.tray .th2{display:flex;align-items:center;flex-wrap:wrap;gap:8px 16px;margin:0 0 8px}
+.tray .th2 h2{margin:0;font-size:13px;font-weight:600}
+.tray .why,.tray .empty1{margin:0 0 16px;color:var(--muted);font-size:12px}
+.opts{display:grid;grid-template-columns:repeat(auto-fill,minmax(256px,1fr));gap:16px}
+.opt{display:block;text-align:left;border:0;background:none;padding:0;color:inherit;border-radius:8px;position:relative}
+.opt .tile{height:216px;pointer-events:none}
+.opt:hover .card,.opt:focus-visible .card{border-color:var(--accent-line)}
+.opt[disabled]{cursor:default}
+@media (max-width:900px){.deck{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:640px){
+.deck{grid-template-columns:1fr;grid-auto-rows:auto}
+.sz-M,.sz-L{grid-column:1;grid-row:auto}.tile{height:auto}
+.tile>.card{min-height:176px}.sz-L>.card{min-height:408px}
+.ti.m,.ti.l .top{grid-template-columns:1fr}
+.rl li.fl{grid-template-columns:1fr;gap:8px}
+.opt .tile{height:auto}
+}
+.ti.l .top{grid-template-rows:minmax(0,1fr)}.ti.l .rl{grid-auto-rows:minmax(48px,72px)}.ti.l>.rl{flex:1;grid-auto-rows:minmax(0,1fr)}.ti.l .rl .t{white-space:normal}.ti.l>.fn{margin-top:auto}
+.pic .fz{stroke:var(--ink);stroke-dasharray:3 3;fill:none}
+.big2{display:flex;flex-direction:column;justify-content:center;gap:4px;min-width:0}
+.big2 .k{font:700 26px/1.1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.big2 .cap{color:var(--muted);font-size:12px;margin-bottom:8px}
+.big2 .fn{margin:0}
+.sb{flex:none;display:grid;gap:8px}.sbar{display:flex;gap:4px;height:12px}.sbar i{border-radius:3px;min-width:4px}
+.sleg{display:flex;flex-wrap:wrap;gap:4px 12px;font:500 11px var(--mono);color:var(--muted)}.sleg>span{display:inline-flex;align-items:center;gap:4px}.sleg i{width:8px;height:8px;border-radius:50%}
+.ll.big{gap:0}.ll.big .r{height:48px}.ll{align-content:start}
+.tile.sz-L[data-c=talk] .top .rl{grid-auto-rows:64px;margin-top:24px}
+.tile.sz-L[data-c=cost] .top .rl{grid-auto-rows:48px}
+.sz-M .rl .t,.sz-L .rl .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.ti .lane{grid-template-columns:48px minmax(0,1fr) 72px}.axl{grid-template-columns:48px minmax(0,1fr) 72px}.ti .lane .d{white-space:nowrap}
+.dh{display:flex;align-items:baseline;gap:8px;margin:16px 0 0}.dh h2{margin:0;font-size:13px;font-weight:600}.dh .n{font:500 11px var(--mono);color:var(--muted)}
+.tray .sub{margin:0 0 16px;color:var(--muted);font-size:12px}
+.opt{display:block}.opt .oq{display:block;margin-top:8px;color:var(--muted);font-size:12px}
+.opt[disabled]{opacity:.7}
+.sz-M .rl small{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile.sz-L[data-c=talk] .top .rl li{height:64px;overflow:hidden}
+.tile.sz-L[data-c=cost] .top .rl li{height:48px;overflow:hidden}
+.tile.sz-L[data-c=mine] .ti.l>.rl,.tile.sz-L[data-c=merges] .ti.l>.rl{grid-auto-rows:minmax(40px,56px);align-content:start}
+/* widgets:end */
 /* A task's detail: a drawer, kept from v6.8 and restyled */
 dialog#story { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line-2); width: min(760px,100vw); height: 100dvh; max-width: none; max-height: none; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
 dialog#story::backdrop { background: var(--scrim); }
@@ -883,7 +992,95 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'How much of the plan is integrated': 'Cuánto del plan está integrado',
     'Who is online and on which task': 'Quién está en línea y en qué tarea',
     'Tasks integrated per period': 'Tareas integradas por periodo',
-    'Tokens spent, by harness': 'Tokens gastados, por arnés'
+    'Tokens spent, by harness': 'Tokens gastados, por arnés',
+    'Review queue': 'Cola de revisión',
+    'My agents': 'Mis agentes',
+    'What unblocks what': 'Qué desbloquea qué',
+    'Event clock': 'Reloj del evento',
+    'Last integrations': 'Últimas integraciones',
+    'Recent messages': 'Mensajes recientes',
+    'Cost per task': 'Costo por tarea',
+    'Decide': 'Decidir',
+    'The team': 'El equipo',
+    'Time and cost': 'Tiempo y costo',
+    'Verify': 'Verificar',
+    'Add a component': 'Añadir un componente',
+    'Add component': 'Añadir componente',
+    'Category': 'Categoría',
+    'Add': 'Añadir',
+    'Placed': 'Colocado',
+    'Added': 'añadido',
+    'Remove': 'Quitar',
+    'Removed': 'quitado',
+    'Size': 'Tamaño',
+    'Checks and Deployment are coming.': 'Verificaciones y Despliegue llegan pronto.',
+    '· tokens per hour against the average': '· tokens por hora contra el promedio',
+    'against': 'contra',
+    'agents building': 'agentes trabajando',
+    'all': 'todos',
+    'Behind it': 'Detrás',
+    'blockers': 'bloqueos',
+    'building': 'trabajando',
+    'quiet': 'en silencio',
+    'Columns: share of the lease used. Dashed line: 100 %.': 'Columnas: parte del plazo usada. Línea punteada: 100 %.',
+    'Dot: tokens per hour. Dashed line: the average.': 'Punto: tokens por hora. Línea punteada: el promedio.',
+    'for you': 'para ti',
+    'messages for you': 'mensajes para ti',
+    'Freeze in': 'Congelamiento en',
+    'gap': 'hueco',
+    'in': 'en',
+    'integrated': 'integradas',
+    'longest gap': 'hueco más largo',
+    'no live task': 'sin tarea viva',
+    'no reviewer': 'sin revisor',
+    'no reviewer yet': 'aún sin revisor',
+    'no task': 'sin tarea',
+    'of': 'de',
+    'of estimates': 'de estimaciones',
+    'open': 'abierta',
+    'over': 'pasadas',
+    'over the lease': 'pasadas del plazo',
+    'Plan integrated': 'Plan integrado',
+    'points behind the clock': 'puntos detrás del reloj',
+    'points on or ahead of the clock': 'puntos a la par o por delante del reloj',
+    'reviewer': 'revisor',
+    'since the last integration': 'desde la última integración',
+    'tasks wait behind': 'tareas esperan detrás de',
+    'time gone': 'tiempo gastado',
+    'to': 'a',
+    'wait': 'esperan',
+    'without one': 'sin ninguna',
+    'No messages yet.': 'Aún no hay mensajes.',
+    'No review is waiting.': 'Ninguna revisión espera.',
+    'No task with spend has an estimate in hours.': 'Ninguna tarea con gasto tiene estimación en horas.',
+    'None of your agents is working.': 'Ninguno de tus agentes está trabajando.',
+    'Set UAK_HUMAN=NAME (your name) to list your agents.': 'Define UAK_HUMAN=NOMBRE (tu nombre) para listar tus agentes.',
+    'Nothing has been integrated yet.': 'Aún no se integra nada.',
+    'Nothing waits for another task.': 'Nada espera a otra tarea.',
+    'Only in Hackathon mode.': 'Solo en modo Hackathon.',
+    'No freeze set: uak clock START DEADLINE --write': 'Sin congelamiento: uak clock INICIO ENTREGA --write',
+    'No token spend recorded: uak tokens --publish': 'Sin gasto de tokens registrado: uak tokens --publish',
+    'plan %': 'plan, %',
+    'freeze': 'congelamiento',
+    'time gone, %': 'tiempo gastado, %',
+    'pts': 'pts.',
+    'of the plan integrated': 'del plan integrado',
+    'of the time gone': 'del tiempo gastado',
+    'The red line is the gap: work that should be done by now.': 'La línea roja es la diferencia: trabajo que ya debería estar hecho.',
+    'Components': 'Componentes',
+    'added by you': 'añadidos por ti',
+    'Each one is shown as it will look, at its small size.': 'Cada uno se muestra como se verá, en su tamaño pequeño.',
+    'What needs a decision from you.': 'Lo que necesita una decisión tuya.',
+    'Who is doing what, and who is talking to whom.': 'Quién hace qué y quién habla con quién.',
+    'The clock, the plan and the tokens.': 'El reloj, el plan y los tokens.',
+    'What fails and what is live.': 'Lo que falla y lo que está en marcha.',
+    'Which reviews are about to expire?': '¿Qué revisiones están por vencer?',
+    'What holds the rest back?': '¿Qué frena a las demás?',
+    'Who is talking to whom, and what do they want from me?': '¿Quién habla con quién y qué quiere de mí?',
+    'What are my agents doing right now?': '¿Qué hacen mis agentes ahora?',
+    'What landed, and at what rhythm?': '¿Qué se integró y a qué ritmo?',
+    'Is the plan keeping up with the clock?': '¿El plan va al ritmo del reloj?',
+    'Which task is over its estimate?': '¿Qué tarea pasó su estimación?'
   };
   function L(s) { return window.UAKWorkspace && UAKWorkspace.language() === "es" && ES[s] || T(s); }
   var langBox = document.getElementById("dash-language");
@@ -1128,7 +1325,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   // The summary's arrangement (UAK-165): {main, side, hide}, lists of component names. def is [[name, column], ...] in the default
   // order. A stored arrangement is checked against it: a name it does not know is left out (note "unknown"), one that cannot be
   // read gives the default (note "corrupt"), a component it does not name takes its default place, "needs" is never hidden.
-  function arrRead(def, raw) {
+  function arrRead(def, raw, tn) {
     var x = raw, out = { main: [], side: [], hide: [] }, seen = {}, home = {}, note = "";
     def.forEach(function (b) { home[b[0]] = b[1]; });
     if (typeof x === "string") { try { x = x.length > 4096 ? 0 : JSON.parse(x); } catch (e) { x = 0; } }
@@ -1147,9 +1344,28 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       for (var j = 0; j < i; j++) at = Math.max(at, col.indexOf(def[j][0]) + 1);
       col.splice(at, 0, b[0]);
     });
+    // The components under the two columns (UAK-166), each with its size: only read when the caller names the ones it knows (tn).
+    // A layout written before them has none, and then `tiles` is absent, so an old layout reads exactly as it did.
+    var tiles = [], got = {};
+    if (tn && Array.isArray(x.tiles)) x.tiles.forEach(function (e) {
+      if (!e || typeof e.n !== "string" || tn.indexOf(e.n) < 0) { note = note || "unknown"; return; }
+      if (got[e.n]) return;
+      got[e.n] = 1; tiles.push({ n: e.n, s: e.s === "M" || e.s === "L" ? e.s : "S" });
+    });
+    if (tiles.length) out.tiles = tiles;
     return { lay: out, note: note };
   }
-  function arrCopy(a) { return { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; }
+  function tilesOf(a) { return (a.tiles || []).map(function (t) { return { n: t.n, s: t.s }; }); }
+  function arrCopy(a) { var b = { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; if (a.tiles && a.tiles.length) b.tiles = tilesOf(a); return b; }
+  // Place one component, small unless told otherwise, after the ones already placed; once only; a name tn does not hold places nothing.
+  function arrTile(a, name, size, tn) {
+    var b = arrCopy(a), t = tilesOf(a);
+    if ((tn && tn.indexOf(name) < 0) || t.some(function (x) { return x.n === name; })) return b;
+    t.push({ n: name, s: size === "M" || size === "L" ? size : "S" }); b.tiles = t;
+    return b;
+  }
+  function arrSize(a, name, size) { var b = arrCopy(a); if (size === "S" || size === "M" || size === "L") (b.tiles || []).forEach(function (x) { if (x.n === name) x.s = size; }); return b; }
+  function arrUntile(a, name) { var b = arrCopy(a), t = (b.tiles || []).filter(function (x) { return x.n !== name; }); if (t.length) b.tiles = t; else delete b.tiles; return b; }
   // dir -1 up, 1 down, 0 to the other column (same position). stacked: one column on screen, so up from the side's first and down
   // from the main's last cross over, as the eye sees them.
   function arrMove(a, name, dir, stacked) {
@@ -1175,7 +1391,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     ["main", "side"].forEach(function (k) { var i = b[k].indexOf(name); if (i >= 0) { b[k].splice(i, 1); b.hide.push(name); } });
     return b;
   }
-  function arrAdd(def, a, name) { return arrRead(def, { main: a.main, side: a.side, hide: a.hide.filter(function (n) { return n !== name; }) }).lay; }
+  function arrAdd(def, a, name) {
+    var lay = arrRead(def, { main: a.main, side: a.side, hide: a.hide.filter(function (n) { return n !== name; }) }).lay;
+    if (a.tiles && a.tiles.length) lay.tiles = tilesOf(a);
+    return lay;
+  }
   // How the summary uses its width (UAK-198). W: the width of its content; MAIN, SIDE: how many components each list shows. Up to
   // 1480 px it is the summary approved at 1280 px: the main column and a side of 296 px. From 1480 px (a window about 1600 px wide)
   // the side shows its components in two columns, from 2900 px in three, each 296 to 440 px (36 % of the width shared out), never
@@ -1658,9 +1878,9 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       LAYKEY = "uak-layout:" + d.repo; LAY = null; LAYNOTE = "";
       var raw = null; try { raw = store.getItem(LAYKEY); } catch (e) {}
       // a stored null is no arrangement: the team's default applies
-      if (typeof raw === "string" && raw !== "null") { var r = arrRead(arrDef(), raw); LAYNOTE = r.note; if (r.note) keepLay(r.note === "corrupt" ? null : r.lay); else LAY = r.lay; }
+      if (typeof raw === "string" && raw !== "null") { var r = arrRead(arrDef(), raw, TILE_NAMES); LAYNOTE = r.note; if (r.note) keepLay(r.note === "corrupt" ? null : r.lay); else LAY = r.lay; }
     }
-    return LAY || arrRead(arrDef(), d.layout).lay;
+    return LAY || arrRead(arrDef(), d.layout, TILE_NAMES).lay;
   }
   // The button pressed stays where it was on the screen: the page scrolls by what the component moved, at once, so a component
   // moved up or down keeps its place under the pointer and the eye, and pressing again moves it again. A hide sends focus to the
@@ -1733,13 +1953,13 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function blockOf(n) { return BLOCKS.filter(function (b) { return b.name === n; })[0]; }
   function arrBar(d, lay, def) {
     if (!ui.arr) return h("div", { "class": "arrbar" }, [LAYNOTE ? h("p", { role: "status", text: LAYNOTE === "corrupt" ? L('Your saved arrangement could not be read: the summary shows the default.') : L('Your arrangement named components that no longer exist: they were left out.') }) : null,
-      h("button", { "class": "ab", type: "button", "data-f": "arr:edit", on: function () { ui.arr = true; LAYNOTE = ""; FOCUS = "arr:done"; render(); } }, [icon("M3 13h3l7-7-3-3-7 7zM9 4l3 3"), L('Edit')])]);
+      h("button", { "class": "ab", type: "button", "data-f": "tray:open", "aria-expanded": String(TRAY.open), on: trayToggle }, [icon("M8 3v10M3 8h10"), L('Add component')]), h("button", { "class": "ab", type: "button", "data-f": "arr:edit", on: function () { ui.arr = true; LAYNOTE = ""; FOCUS = "arr:done"; render(); } }, [icon("M3 13h3l7-7-3-3-7 7zM9 4l3 3"), L('Edit')])]);
     var add = lay.hide.map(function (n) { return h("button", { type: "button", "class": "addb", "data-f": "add:" + n, on: function (e) { var l = arrAdd(def, lay, n); arrGo(l, n, "up", blockOf(n).title() + " · " + where(l, n), this, e); } }, [h("b", {}, [icon("M8 3v10M3 8h10"), blockOf(n).title()]), h("span", { text: about(n) })]); });
     return h("div", { "class": "arrbar on" }, [h("p", { "class": "tip", text: L('Move, hide or add components. Done when you finish.') }),
       h("button", { "class": "ab", type: "button", "data-f": "arr:restore", disabled: LAY ? null : "", on: function () { keepLay(null); FOCUS = "arr:done"; ANN = d.layout ? L('The team\'s default is back') : L('The default is back'); render(); } }, [d.layout ? L('Restore the team\'s default') : L('Restore the default')]),
       h("button", { "class": "ab done", type: "button", "data-f": "arr:done", on: function () { ui.arr = false; FOCUS = "arr:edit"; render(); } }, [L('Done')]),
       h("div", { "class": "adds", role: "group", "aria-label": L('Add') }, [h("span", { "class": "muted", text: L('Add') })].concat(add.length ? add : [h("span", { text: L('Every component is shown.') })])),
-      h("div", { "class": "team" }, [h("span", { "class": "muted", text: L('For the whole team: run this and commit the file it writes') }), copyBox("bash .uak/bin/uak dash layout --save" + ["main", "side", "hide"].map(function (c) { return lay[c].length ? " " + c + "=" + lay[c].join(",") : ""; }).join(""))]),
+      h("div", { "class": "team" }, [h("span", { "class": "muted", text: L('For the whole team: run this and commit the file it writes') }), copyBox("bash .uak/bin/uak dash layout --save" + ["main", "side", "hide"].map(function (c) { return lay[c].length ? " " + c + "=" + lay[c].join(",") : ""; }).join("") + (lay.tiles ? " tiles=" + lay.tiles.map(function (t) { return t.n + ":" + t.s; }).join(",") : ""))]),
       KEEPFAIL ? h("p", { role: "status", text: L('This browser does not keep the arrangement: it lasts until the page is closed.') }) : null]);
   }
   function summary(v, d) {
@@ -1757,7 +1977,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (empty) cols.main.appendChild(h("div", { "class": "card next" }, [h("h2", { text: L('Your project has no plan yet') }), h("p", { text: L('Start the guide: it asks what you build and writes the plan.') }), copyBox("bash .uak/bin/uak start"),
       h("p", { "class": "muted", text: L('Nothing is claimed or integrated yet, so every figure is zero.') })]));
     var shown = ["main", "side"].filter(function (c) { return cols[c].children.length; }).map(function (c) { return cols[c]; });
-    fitSummary(v.appendChild(h("div", { "class": "page" + (arr ? " arranging" : "") + (shown.length < 2 ? " one" : ""), style: shown.length < 2 ? "grid-template-columns:minmax(0,1fr)" : null }, [empty ? null : guard("arrange", function () { return arrBar(d, lay, def); })].concat(shown))));
+    fitSummary(v.appendChild(h("div", { "class": "page" + (arr ? " arranging" : "") + (shown.length < 2 ? " one" : ""), style: shown.length < 2 ? "grid-template-columns:minmax(0,1fr)" : null }, [empty ? null : guard("arrange", function () { return arrBar(d, lay, def); })].concat(shown, [empty ? null : guard("widgets", function () { return widgetsArea(d, lay, arr); })]))));
   }
   // The summary at this width (sumCols): the side's width and how many columns each list shows. Nothing is set up to 1480 px.
   function fitSummary(p) {
@@ -2390,6 +2610,259 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var x = storyEl.querySelector(".st-x"); if (x) x.focus();
   }
   function closeStory() { storyId = ""; if (storyEl.close) storyEl.close(); else storyEl.removeAttribute("open"); if (lastFocus && lastFocus.focus) { try { lastFocus.focus({ preventScroll: true }); } catch (e) {} } }
+  /* widgets:begin */
+  // The components under the two columns (UAK-166): one model of the claims each ({why} when empty), drawn at S, M or L; data is text nodes only.
+  function B(s) { return h("b", { text: s }); }
+  function row(lead, t, s, l, w, bad) { return { lead: lead, t: t, s: s, l: l, w: w, bad: bad }; }
+  function openTask(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED"; }
+  function idx(l, k) { var o = {}; l.forEach(x => { o[x[k]] = x; }); return o; }
+  function queueModel(d) {
+    var g = d.generated, lease = d.review_lease || 0, who = {};
+    (d.reviews || []).forEach(function (r) { who[r.task] = r.reviewer; }); (d.locks || []).forEach(function (l) { who[l.task] = l.reviewer; });
+    var list = d.tasks.filter(t => t.state === "REVIEW" && t.sub).map(function (t) { return { t: t, late: !!t.sub.late, v: lease ? Math.round(100 * (g - t.sub.since) / lease) : 0, who: who[t.id] || "", open: g - t.sub.since }; });
+    if (!list.length) return { why: L('No review is waiting.') };
+    list.sort((a, c) => (c.late ? 1 : 0) - (a.late ? 1 : 0) || c.v - a.v || (a.t.id < c.t.id ? -1 : 1));
+    var late = list.filter(x => x.late).length, f = list[0], items = list.slice(0, 6).map(function (x) { return { id: x.t.id, v: x.v }; });
+    return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
+      pic: { S: () => colMark(items), M: () => colMark(items, 1) },
+      fn: { S: [f.t.id + " · ", B(f.who ? L('reviewer') + " " + f.who : L('no reviewer'))], L: [L('Columns: share of the lease used. Dashed line: 100 %.')] },
+      rows: list.map(x => row(tid(x.t.id), x.t.title || trSub(x.t.sub.text), trSub(x.t.sub.text) + " · " + (x.who ? L('reviewer') + " " + x.who : L('no reviewer yet')), trSub(x.t.sub.text) + " · " + (x.who ? L('reviewer') + " " + x.who : L('no reviewer')) + " · " + (L('open') + " " + span(x.open)).replace(/ /g, "\u00a0"), lease ? x.v + " %" : span(x.open), x.late)) };
+  }
+  function mineModel(d) {
+    var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
+    if (!me) return { why: L('Set UAK_HUMAN=NAME (your name) to list your agents.') };
+    var ags = d.agents.filter(a => !a.is_human && mine(a.name, me)).sort((a, c) => order[a.status] - order[c.status] || c.last_seen - a.last_seen || (a.name < c.name ? -1 : 1));
+    if (!ags.length) return { why: L('None of your agents is working.') };
+    var rows = ags.map(function (a) {
+      var live = a.tasks[0], t = live && d.tasks.filter(x => x.id === live.id)[0], since = 0, tl = live && d.timelines && d.timelines[live.id];
+      if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
+      since = since || (t && (t.progress_changed || t.updated)) || 0;
+      var k = !t || stalledMin(t, g) ? "quiet" : t.state === "CLAIMED" && !waitingOn(t).length ? "" : "wait", mins = since ? (g - since) / 60 : 0;
+      return { a: a.name, k: k, t: t, segs: t ? [{ s: mins, e: 0, k: k }] : [], d: t && since ? span(g - since) : L('no task'), bad: k === "quiet" && !!t, a2: t ? (t.progress || "") : L('no live task') };
+    });
+    var on = rows.filter(r => !r.k).length;
+    return { n: String(rows.length), k: String(on), cap: L('of') + " " + rows.length + " " + L('agents building'),
+      pic: { S: () => laneMark(rows.slice(0, 2)), M: () => laneMark(rows) }, mr: 0, ls: 1,
+      fn: { M: [[["", "building"], ["wait", "waiting"], ["quiet", "quiet"]].map(x => rows.filter(r => r.k === x[0]).length + " " + L(x[1])).join(" · ")] },
+      rows: rows.map(function (r) { return { lead: h("span", { class: "tid", text: r.a }), t: (r.k === "" ? L('building') : r.k === "wait" ? L('waiting') : L('quiet')) + (r.t ? " " + r.t.id + " " + r.t.title : ""), l: r.a2, w: r.d, bad: r.bad }; }) };
+  }
+  function blockersModel(d) {
+    var dg = depGraph(d.tasks), open = {}, by = idx(d.tasks, "id"); d.tasks.forEach(function (t) { if (openTask(t)) open[t.id] = t; });
+    function behind(id) { var seen = {}, todo = [id], out = []; while (todo.length) (dg.unb[todo.shift()] || []).forEach(function (x) { if (open[x] && !seen[x] && x !== id) { seen[x] = 1; out.push(x); todo.push(x); } }); return out; }
+    var list = Object.keys(open).map(function (id) { return { t: open[id], ids: behind(id) }; }).filter(x => x.ids.length);
+    if (!list.length) return { why: L('Nothing waits for another task.') };
+    list.sort((a, c) => c.ids.length - a.ids.length || (a.t.id < c.t.id ? -1 : 1));
+    var f = list[0], st = t => rowLabel(t.state) + (t.owner ? ", " + t.owner : "");
+    return { n: list.length + " " + L('blockers'), k: String(f.ids.length), cap: L('tasks wait behind') + " " + f.t.id,
+      pic: { S: () => fanMark(f.t.id, f.ids, 240, 17, 1), M: () => fanMark(f.t.id, f.ids, 236, 19, 1) }, ls: 2,
+      fn: { M: [B(f.t.id), " " + f.t.title + ", " + st(f.t)] },
+      rows: list.map(function (x) {
+        var r = row(tid(x.t.id), x.t.title || x.t.paths || "", st(x.t), st(x.t), x.ids.length + " " + L('wait'));
+        r.fan = () => fanMark(x.t.id, x.ids, 200, 24); r.more = L('Behind it') + ": " + x.ids.map(i => nm(i) + " " + (by[i] ? by[i].title : "")).join(", "); return r;
+      }) };
+  }
+  function clockModel(d) {
+    var g = d.generated, p = d.progress || {};
+    if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.') };
+    if (!d.freeze || !d.started || d.freeze <= d.started) return { why: L('No freeze set: uak clock START DEADLINE --write') };
+    var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
+    var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
+    d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
+    var segs = states.filter(x => cnt[x[0]]), plot = z => () => plotMark(236, z, p.done, t, 1);
+    var side = function (big) {
+      return h("div", { class: "big2" }, [h("b", { class: "k", text: p.done + " %" }), h("span", { class: "cap", text: L('of the plan integrated') }), h("b", { class: "k", text: t + " %" }), h("span", { class: "cap", text: L('of the time gone') }),
+        h("p", { class: "fn" }, [h("span", { text: left > 0 ? L('Freeze in') + " " : L('Frozen') }), left > 0 ? B(span(left)) : null]), big ? h("p", { class: "fn" }, [h("span", { text: L('The red line is the gap: work that should be done by now.') })]) : null]);
+    };
+    return { n: "hackathon", k: (diff > 0 ? "+" : "") + diff, kc: diff < 0 ? "bad" : "", cap: diff < 0 ? L('points behind the clock') : L('points on or ahead of the clock'),
+      pic: { S: () => plotMark(240, 96, p.done, t), M: plot(148), L: plot(272) }, side: { M: () => side(0), L: () => side(1) },
+      foot: { L: () => h("div", { class: "sb" }, [h("div", { class: "sbar" }, segs.map(x => h("i", { style: "flex:" + cnt[x[0]] + ";background:var(" + x[1] + ")" }))), h("div", { class: "sleg" }, segs.map(x => h("span", {}, [h("i", { style: "background:var(" + x[1] + ")" }), h("span", { text: rowLabel(x[0]) + " " + cnt[x[0]] })])))]) } };
+  }
+  function mergesModel(d) {
+    var g = d.generated, r = idx(d.reviews || [], "task"), done = d.tasks.filter(t => t.state === "INTEGRATED").sort((a, c) => (c.updated || 0) - (a.updated || 0) || (a.id < c.id ? -1 : 1));
+    if (!done.length) return { why: L('Nothing has been integrated yet.') };
+    var mins = done.filter(t => t.updated).map(t => (g - t.updated) / 60), gap = null, win = 360;
+    mins.forEach(function (m, i) { var w = i ? m - mins[i - 1] : 0; if (w && (!gap || w > gap[2])) gap = [m, mins[i - 1], w]; });
+    [180, 360, 720, 1440, 10080].some(function (w) { win = w; return !mins.length || mins[mins.length - 1] <= w; });
+    var hours = Math.round(win / 60), lt = t => (t.owner || "?") + (r[t.id] && r[t.id].reviewer ? ", rev " + r[t.id].reviewer + (r[t.id].sha ? " · " + r[t.id].sha.slice(0, 7) : "") : "");
+    return { n: String(done.length), k: span(g - (done[0].updated || g)), cap: L('since the last integration'),
+      pic: { S: () => lineMark(240, mins, win, null), M: () => lineMark(wide(), mins, win, gap, 1) }, mr: 2, st: 1,
+      fn: { S: [done.length + " " + L('integrated') + (gap ? " · " + L('longest gap') + " " : ""), gap ? B(span(gap[2] * 60)) : null] },
+      rows: done.map((t, i) => row(tid(t.id), t.title || t.paths || "", t.owner || "?", lt(t) + (i < done.length - 1 && t.updated && done[i + 1].updated ? " · " + L('gap') + " " + span(t.updated - done[i + 1].updated) : ""), t.updated ? ago(t.updated, g) : "")) };
+  }
+  function talkModel(d) {
+    var g = d.generated, me = viewer(), all = (d.messages || []).slice().sort((a, c) => (c.t || 0) - (a.t || 0) || (c.n || 0) - (a.n || 0));
+    if (!all.length) return { why: L('No messages yet.') };
+    var tos = m => (m.to || []).map(x => String(x).replace(/^(agent|task):/, "")), you = m => tos(m).some(x => x === "human" || (me && x === me));
+    var n = all.filter(you).length, nameOf = x => x === "human" || x === me ? "you" : x, ms = function (c) { return all.slice(0, c).map(function (m) { return { f: nameOf(m.from), to: nameOf(tos(m)[0] || "all"), you: you(m), m: m }; }); };
+    function seq(c, w, rh, names) { var l = ms(c), who = []; l.forEach(function (x) { [x.f, x.to].forEach(function (p) { if (who.indexOf(p) < 0) who.push(p); }); }); who.sort((a, b) => (b === "you") - (a === "you")); return seqMark(w, who.slice(0, 6), l.filter(x => who.indexOf(x.f) < 6 && who.indexOf(x.to) < 6), rh, names); }
+    var f = all[0];
+    return { n: all.length + (n ? " · " + n + " " + L('for you') : ""), k: String(n), kc: n ? "hot" : "", cap: L('messages for you'),
+      pic: { S: () => seq(3, 240, 24), M: () => seq(4, 236, 28), L: () => seq(5, 228, 64, 1) }, mr: 3, lr: 5,
+      fn: { S: [B(f.from), " " + ago(f.t || g, g) + ": " + (f.text || "")] },
+      rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); var r = row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g)); r.hot = you(m); return r; }) };
+  }
+  function costModel(d) {
+    var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [];
+    Object.keys(bt).forEach(function (k) {
+      var est = by[k] && by[k].estimate || "", m = /^([\d.]+)\s*h\b/.exec(est), hh = m ? parseFloat(m[1]) : 0;
+      if (by[k] && bt[k] > 0 && hh > 0) { tok += bt[k]; hrs += hh; items.push({ id: k, tok: bt[k], est: est, rate: bt[k] / hh }); }
+    });
+    if (!items.length) return { why: Object.keys(bt).some(k => bt[k] > 0) ? L('No task with spend has an estimate in hours.') : L('No token spend recorded: uak tokens --publish') };
+    var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
+    items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
+    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 6); top.forEach(function (x, i) { x.red = x.v >= 120 || (i === 0 && x.v > 100); });
+    return { n: items.length + (over ? " · " + over + " " + L('over') : ""), k: f.v + " %", kc: f.red ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
+      pic: { S: () => barMark(f.v), M: () => popMark(top.slice(0, 4)), L: () => popMark(top.slice(0, 6), 1) }, mr: 0, lr: 6,
+      fn: { S: [tokFmt(Math.round(f.rate)) + "/h " + L('against') + " " + tokFmt(Math.round(avg)) + "/h"], M: [L('Dot: tokens per hour. Dashed line: the average.')], L: [B(tokFmt(tok)), " " + L('in') + " " + hrs + " h " + L('of estimates')] },
+      rows: top.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, tokFmt(Math.round(x.rate)) + "/h", false)) };
+  }
+  function tokFmt(n) { return n >= 1e3 ? M(n) : String(n); }
+  var TILES = [["queue", () => L('Review queue'), "board", 'Board', queueModel, 0], ["blockers", () => L('What unblocks what'), "board", 'Board', blockersModel, 0],
+    ["talk", () => L('Recent messages'), "messages", 'Messages', talkModel, 0], ["mine", () => L('My agents'), "agents", 'Agents', mineModel, 1],
+    ["merges", () => L('Last integrations'), "board", 'Board', mergesModel, 1], ["clock", () => L('Event clock'), "board", 'Board', clockModel, 2],
+    ["cost", () => L('Cost per task'), "tokens", 'Tokens', costModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; });
+  var TILE_NAMES = TILES.map(t => t.n);
+  var CATS = ['Decide', 'The team', 'Time and cost', 'Verify'];
+  var ASK = { queue: () => L('Which reviews are about to expire?'), blockers: () => L('What holds the rest back?'), talk: () => L('Who is talking to whom, and what do they want from me?'), mine: () => L('What are my agents doing right now?'), merges: () => L('What landed, and at what rhythm?'), clock: () => L('Is the plan keeping up with the clock?'), cost: () => L('Which task is over its estimate?') };
+  var CATSUB = [() => L('What needs a decision from you.'), () => L('Who is doing what, and who is talking to whom.'), () => L('The clock, the plan and the tokens.'), () => L('What fails and what is live.')];
+  function rowNode(r, sz) {
+    var big = sz === "L", sm = big ? r.l : r.s, txt = h("div", { style: "min-width:0" }, [h("span", { class: "t", text: r.t }), sm ? h("small", { text: sm }) : null, big && r.more ? h("small", { text: r.more }) : null]);
+    if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
+    return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") + (r.hot ? " you" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
+  }
+  function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
+  function tileBody(o, sz) {
+    var p = o.pic && (o.pic[sz] || o.pic.M) ? (o.pic[sz] || o.pic.M)() : null, kids = Array.isArray(p) ? p : p ? [p] : [], fn = o.fn || {};
+    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why", text: o.why })]);
+    var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
+    if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
+    if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);
+    var main = h("div", { class: "ti", style: "gap:4px" }, kids.concat([sz === "M" && fnNode(fn.M)]));
+    if (sz === "M") return o.st ? h("div", { class: "ti" }, kids.concat([rows(o.mr === undefined ? 3 : o.mr)])) : o.mr === 0 ? h("div", { class: "ti" }, kids.concat([fnNode(fn.M)])) : h("div", { class: "ti m" }, [main, rows(o.mr || 3)]);
+    if (o.ls === 2) return h("div", { class: "ti l" }, [rows(3)]);
+    if (o.ls === 1 || o.st) return h("div", { class: "ti l" }, kids.concat([rows(6), fnNode(fn.L)]));
+    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(o.lr || 7)]), fnNode(fn.L)]);
+  }
+  function tileNode(def, d, sz, x) {
+    var o = def.model(d);
+    return h("section", { class: "blk tile sz-" + sz + (o.why ? " nil" : ""), "data-c": def.n, "data-sz": sz, "aria-label": def.title() }, [h("div", { class: "bh" }, [h("h2", { text: def.title() }), !o.why && o.n ? h("span", { class: "n", text: o.n }) : null,
+      h("div", { class: "x" }, [x || h("button", { class: "chip", type: "button", text: T(def.tabName), on: function () { go(def.tab); } })])]), h("div", { class: "card" }, [tileBody(o, sz)])]);
+  }
+  /* widgets:end */
+  /* widgets:begin */
+  // The shared marks (UAK-166): one function per kind of mark, DOM and text nodes only.
+  function sv(tag, a, kids) {
+    var e = document.createElementNS(NS, tag);
+    for (var k in a) if (a[k] !== null && a[k] !== undefined) e.setAttribute(k, a[k]);
+    (kids || []).forEach(function (c) { if (c) e.appendChild(c); });
+    return e;
+  }
+  function sx(x, y, s, cls, end) { var e = sv("text", { x: x, y: y, class: cls || null, "text-anchor": end || null }); e.textContent = s; return e; }
+  function pic(w, ht, label, kids) { return sv("svg", { class: "pic", width: w, height: ht, viewBox: "0 0 " + w + " " + ht, role: "img", "aria-label": label }, kids); }
+  function nm(id) { return String(id).replace(/^[A-Z]+-/, ""); }
+  function wide() { return window.matchMedia && matchMedia("(max-width:640px)").matches ? 296 : 524; }
+  function colMark(items, labels) {
+    var mx = Math.max.apply(null, [120].concat(items.map(x => x.v))), H = v => (v / mx * 100).toFixed(1);
+    var lc = h("div", { class: "lc" }, [h("div", { class: "ln", style: "bottom:" + H(100) + "%" })].concat(items.map(function (x) {
+      return h("div", { class: "c" }, [h("i", { style: "height:" + H(Math.min(x.v, 100)) + "%" }), x.v > 100 ? h("i", { class: "o", style: "bottom:" + H(100) + "%;height:" + H(x.v - 100) + "%" }) : null,
+        h("em", { class: x.v > 100 ? "bad" : null, style: "bottom:calc(" + H(x.v) + "% + 4px)", text: String(x.v) })]);
+    })));
+    return h("div", { class: "lcw" }, [lc, labels ? h("div", { class: "lcl" }, items.map(function (x) { return h("span", { text: nm(x.id) }); })) : null]);
+  }
+  function laneMark(rows) {
+    return [h("div", { class: "ln2" }, rows.map(function (r) {
+      return h("div", { class: "lane" }, [h("span", { text: r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
+    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")])];
+  }
+  function fanMark(id, ids, w, rh, short) {
+    var more = ids.length > 5 ? ids.length - 4 : 0, sh = more ? ids.slice(0, 4) : ids, n = sh.length + (more ? 1 : 0), ht = Math.max(24, n * rh + 4), m = ht / 2, nw = short ? 36 : 60;
+    var kids = [sv("rect", { class: "nb", x: 0, y: m - 8, width: 56, height: 16, rx: 3 }), sx(28, m + 4, nm(id), "nb on", "middle")];
+    sh.concat(more ? ["+" + more] : []).forEach(function (x, i) {
+      var y = i * rh + (ht - n * rh) / 2 + 1, ym = y + (rh - 2) / 2;
+      kids.push(sv("path", { class: "ln", d: "M56 " + m + "H" + (56 + (w - 56 - nw) / 2) + "V" + ym + "H" + (w - nw) }), sv("rect", { class: "nd", x: w - nw, y: y, width: nw, height: rh - 2, rx: 3 }), sx(w - nw / 2, ym + 4, short || x.charAt(0) === "+" ? nm(x) : x, "ink2", "middle"));
+    });
+    return pic(w, ht, id + ": " + ids.length + " " + L('wait'), kids);
+  }
+  function lineMark(w, mins, win, gap, labels) {
+    var X = m => 8 + (w - 16) * (1 - m / win), ht = labels ? 60 : 36, y = labels ? 32 : 20, kids = [sv("line", { class: "ax", x1: 8, y1: y, x2: w - 8, y2: y })];
+    for (var i = 0; i <= 6; i++) kids.push(sv("line", { class: "ax", x1: 8 + (w - 16) * i / 6, y1: y, x2: 8 + (w - 16) * i / 6, y2: y + 4 }));
+    if (labels) {
+      if (gap) kids.push(sv("path", { class: "gap", d: "M" + (X(gap[0]) + 4) + " 18V12H" + (X(gap[1]) - 4) + "V18" }), sx((X(gap[0]) + X(gap[1])) / 2, 8, span(gap[2] * 60) + " " + L('without one'), "redt", "middle"));
+      kids.push(sx(8, ht - 2, "-" + win / 60 + " h"), sx(w - 8, ht - 2, L('now'), null, "end"));
+    }
+    mins.forEach(function (m, i) { kids.push(sv("circle", { class: "gr", cx: X(m), cy: y, r: i ? 4 : 6 })); });
+    return pic(w, ht, L('Last integrations'), kids);
+  }
+  function plotMark(w, ht, plan, time, lab) {
+    var pl = lab ? 28 : 8, pb = lab ? 18 : 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100), gap = plan - time;
+    var kids = [sv("rect", { class: "band", x: pl, y: 4, width: W, height: Hh }), sv("line", { class: "dg", x1: X(0), y1: Y(0), x2: X(100), y2: Y(100) }), sv("line", { class: "fz", x1: X(100), y1: 4, x2: X(100), y2: 4 + Hh }),
+      sv("line", { class: "gp", x1: X(time), y1: Y(plan), x2: X(time), y2: Y(time) }), sv("circle", { class: "pt", cx: X(time), cy: Y(plan), r: 5 })];
+    if (lab) kids.push(sx(pl - 4, 14, "100", null, "end"), sx(pl - 4, 4 + Hh, "0", null, "end"), sx(pl + 4, 16, L('plan %')), sx(X(100) - 4, 16, L('freeze'), null, "end"), sx(w - 8, ht - 4, L('time gone, %'), null, "end"),
+      gap < 0 ? sx(X(time) - 8, (Y(plan) + Y(time)) / 2 + 4, -gap + " " + L('pts'), "redt", "end") : null);
+    return pic(w, ht, L('Plan integrated') + " " + plan + " %, " + L('time gone') + " " + time + " %", kids);
+  }
+  function seqMark(w, who, ms, rh, names) {
+    var cw = (w - 24) / who.length, cx = i => 12 + cw * (i + .5), ht = 24 + ms.length * rh + 4, kids = [];
+    who.forEach(function (p, i) { kids.push(sx(cx(i), 12, names ? p : p === "you" ? p : p.replace(/^kit-/, "k"), p === "you" ? "acc" : null, "middle"), sv("line", { class: "dg", x1: cx(i), y1: 18, x2: cx(i), y2: ht - 2 })); });
+    ms.forEach(function (m, i) {
+      var a = who.indexOf(m.f), b = who.indexOf(m.to), y = 24 + i * rh + rh / 2, d = b > a ? -1 : 1, y2 = m.you ? " you" : "";
+      kids.push(sv("line", { class: "ar" + y2, x1: cx(a), y1: y, x2: cx(b) + d * 5, y2: y }), sv("path", { class: "ah" + y2, d: "M" + cx(b) + " " + y + "l" + d * 7 + " -4v8z" }), sv("circle", { class: "nb", cx: cx(a), cy: y, r: 3 }));
+    });
+    return pic(w, ht, L('Recent messages'), kids);
+  }
+  function popMark(items, gap) {
+    var mx = Math.max.apply(null, [150].concat(items.map(x => x.v))) * 1.1, X = v => (v / mx * 100).toFixed(1);
+    return h("div", { class: "ll" + (gap ? " big" : "") }, items.map(function (x) {
+      var o = !!x.red;
+      return h("div", { class: "r" }, [h("span", { text: x.id }), h("span", { class: "t" }, [h("s", { style: "left:" + X(100) + "%" }), h("u", { class: o ? "o" : null, style: "left:" + X(Math.min(x.v, 100)) + "%;width:" + (X(Math.max(x.v, 100)) - X(Math.min(x.v, 100))).toFixed(1) + "%" }), h("b", { class: o ? "o" : null, style: "left:" + X(x.v) + "%" })]), h("span", { class: "v" + (o ? " bad" : ""), text: x.v + " %" })]);
+    }));
+  }
+  function barMark(v) {
+    var mx = Math.max(150, v) * 1.1, X = n => (n / mx * 100).toFixed(1);
+    return h("div", { class: "bu" }, [h("i", { style: "width:" + X(Math.min(v, 100)) + "%" }), v > 100 ? h("i", { class: "o", style: "left:" + X(100) + "%;width:" + X(v - 100) + "%" }) : null, h("s", { style: "left:" + X(100) + "%" })]);
+  }
+  /* widgets:end */
+  /* widgets:begin */
+  // The area under the two columns and the tray that fills it (UAK-166); nothing is placed until it is chosen.
+  var TRAY = { open: false, cat: "Decide" };
+  function trayToggle() {
+    TRAY.open = !TRAY.open; TRAY.cat = CATS[0]; FOCUS = TRAY.open ? "" : "tray:open"; render();
+    var f = TRAY.open && document.querySelector(".tray [data-cat]"); if (f) f.focus();
+  }
+  function tilePlace(name, def) {
+    TRAY.open = false; arrGo(arrTile(arrangement(D), name, "S", TILE_NAMES), name, "placed", def.title() + " · " + L('Added'), null);
+    var el = document.querySelector('.deck > [data-c="' + name + '"]'); if (el) { el.setAttribute("tabindex", "-1"); el.focus(); }
+  }
+  function trayNode(d, lay) {
+    var have = {}, names = TILES.filter(t => CATS[t.cat] === TRAY.cat), cl = [L('Decide'), L('The team'), L('Time and cost'), L('Verify')];
+    (lay.tiles || []).forEach(function (t) { have[t.n] = 1; });
+    return h("div", { class: "tray", role: "region", "aria-label": L('Add a component') }, [
+      h("div", { class: "th2" }, [h("h2", { text: L('Add a component') }), h("div", { class: "seg", role: "group", "aria-label": L('Category') }, CATS.map(function (c, i) {
+        return h("button", { type: "button", "data-cat": c, "data-f": "cat:" + c, "aria-pressed": String(c === TRAY.cat), text: cl[i], on: function () { TRAY.cat = c; FOCUS = "cat:" + c; render(); } });
+      }))]),
+      h("p", { class: "sub", text: CATSUB[CATS.indexOf(TRAY.cat)]() + " " + L('Each one is shown as it will look, at its small size.') }),
+      names.length ? h("div", { class: "opts" }, names.map(function (def) {
+        return h("button", { type: "button", class: "opt", "data-c": def.n, disabled: have[def.n] ? "" : null, on: function () { tilePlace(def.n, def); } }, [guard(def.n, function () { return tileNode(def, d, "S", h("span", { class: "chip", text: have[def.n] ? L('Placed') : L('Add') })); }), h("span", { class: "oq", text: ASK[def.n]() })]);
+      })) : h("p", { class: "empty1", text: L('Checks and Deployment are coming.') })]);
+  }
+  function sizeControls(def, lay, sz) {
+    var title = def.title();
+    return [h("span", { class: "seg", role: "group", "aria-label": L('Size') }, ["S", "M", "L"].map(function (z) {
+      return h("button", { type: "button", "data-f": def.n + ":size-" + z, "aria-pressed": String(sz === z), title: title + " · " + z, text: z, on: function (e) { arrGo(arrSize(lay, def.n, z), def.n, "size-" + z, title + " · " + z, this, e); } });
+    })), h("button", { class: "chip", type: "button", "data-f": def.n + ":remove", "aria-label": L('Remove') + " · " + title, title: L('Remove'), on: function (e) { arrGo(arrUntile(lay, def.n), def.n, "remove", title + " · " + L('Removed'), this, e); } }, [icon(I.x)])];
+  }
+  function widgetsArea(d, lay, arr) {
+    var tiles = lay.tiles || [], kids = [];
+    if (!tiles.length && !TRAY.open) return null;
+    if (TRAY.open) kids.push(trayNode(d, lay));
+    if (tiles.length) kids.push(h("div", { class: "dh" }, [h("h2", { text: L('Components') }), h("span", { class: "n", text: tiles.length + " · " + L('added by you') })]));
+    if (tiles.length) kids.push(h("div", { class: "deck" }, tiles.map(function (t) {
+      var def = TILES.filter(x => x.n === t.n)[0];
+      return guard(t.n, function () { return tileNode(def, d, t.s, arr ? h("span", { class: "x" }, sizeControls(def, lay, t.s)) : null); });
+    })));
+    return h("div", { class: "wgs" }, kids);
+  }
+  /* widgets:end */
   storyEl.addEventListener("click", function (e) { if (e.target === storyEl) closeStory(); });   // a click on the backdrop
   storyEl.addEventListener("cancel", function (e) { e.preventDefault(); closeStory(); });         // Escape
   storyEl.addEventListener("close", function () { storyId = ""; });

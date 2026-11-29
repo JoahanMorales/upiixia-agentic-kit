@@ -7,6 +7,7 @@ dash/css-shell.css
 dash/css-summary.css
 dash/css-board.css
 dash/css-arrange.css
+dash/css-widgets.css
 dash/css-drawer.css
 dash/css-wide-window.css
 dash/02-body.html
@@ -25,5 +26,8 @@ dash/js-12-memory.js
 dash/js-13-share.js
 dash/js-14-tokens.js
 dash/js-15-drawer.js
+dash/js-17-widgets.js
+dash/js-18-widget-pictures.js
+dash/js-19-catalogue.js
 dash/js-16-boot.js
 dash/03-end.html

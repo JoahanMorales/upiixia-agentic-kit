@@ -300,10 +300,11 @@ def page_is_not_heavier(root, tmp):
     150 KiB the same day (docs/plans/visual-setup-amend-8.md) and, for the changes after the human signed off the look
     (agents as cards, listboxes, a readable memory graph, the page reloading itself), to 200 KiB (docs/plans/visual-setup-amend-10.md),
     and on 2026-11-25 to 256 KiB for the summary the viewer arranges and the two tasks after it (docs/plans/visual-setup-amend-12.md:
-    UAK-165, UAK-166, UAK-167; the page was 196,171 bytes and a draft of the arrange mode without drag measured 13,512 more).
+    UAK-165, UAK-166, UAK-167; the page was 196,171 bytes and a draft of the arrange mode without drag measured 13,512 more),
+    and on 2026-11-29 to 320 KiB for the components in three sizes (docs/plans/v612-amend-166-size.md).
     Measured on the file's bytes."""
     size = len((root / ".uak/bin/lib/dash.html").read_bytes().replace(b"\r\n", b"\n"))  # a Windows checkout adds a byte per line: the bound is on the file as committed
-    assert size <= 256 * 1024, "dash.html is %d bytes; the bound is 256 KiB (%d)" % (size, 256 * 1024)
+    assert size <= 320 * 1024, "dash.html is %d bytes; the bound is 320 KiB (%d)" % (size, 320 * 1024)
 
 
 def both_profiles_and_languages_are_complete(root, tmp):

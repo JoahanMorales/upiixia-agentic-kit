@@ -180,6 +180,28 @@ time elapsed, or is fixed at 1 h, 2 h, 4 h or a day, with the date at which the 
 The summary never grows with the plan: 60 tasks add less than 50 px. An empty project shows the one next step and its
 command (`bash .uak/bin/uak start`); a finished one says so and shows how to add work.
 
+**Components in three sizes (UAK-166).** Under the two columns there is an area for components that the viewer places one at a time; nothing is
+placed until it is chosen, so with nothing placed the page is the one above, and the area does not exist. **Add component**, always next to
+*Edit*, opens a tray with the categories *Decide*, *The team*, *Time and cost* and *Verify*; each option is the component's own small tile, live,
+and choosing it places that one component small, after the ones already placed, and closes the tray (a placed one cannot be chosen again).
+*Verify* only says what is coming: Checks and Deployment are other tasks. In *Edit* a placed component gets **S M L** and a remove button; the
+size is part of the layout (`tiles:[{"n":"queue","s":"M"}]` in the browser's own and in `.uak/dash/layout.json`, and `tiles=queue:M,cost:S` in
+`bash .uak/bin/uak dash layout --save`, which refuses an unknown name or size and a name twice). A layout written before components reads as it did.
+The area is a grid of four columns: **S** takes one column, **M** two, **L** two columns and two rows; under 640 px every tile is a full row and
+its content restacks. A component is not drawn bigger when its tile grows: **S** is one figure and one small picture (the count is the big number,
+the one exception to the rule that a figure never stands alone), **M** the picture and the main rows, **L** the picture and the detail rows. Each
+has the chrome of an approved block (header row, title, count, link to its tab), is fed only by what the claims already hold, and with nothing to
+show is one row that says why. All text is drawn as text; the page asks for nothing from the network.
+*Review queue* (`queue`): lease columns, each the share of the review lease (`Review-Lease-Seconds`, sent as `review_lease`) used by a task in
+review, the one over its lease first; M adds the sub-state and reviewer, L the title and how long it has been open. *What unblocks what*
+(`blockers`): a fan of the tasks that wait behind a blocker, the whole chain counted and drawn flat; L has one fan per blocker. *Recent messages*
+(`talk`): who wrote to whom, the ones to the person looking drawn heavier. *My agents* (`mine`): lanes of the last two hours per agent of the
+person looking (the identity the Messages tab uses; without one it says to set `UAK_HUMAN=NAME`): building, waiting, quiet. *Last integrations*
+(`merges`): the rhythm line with the longest gap marked; M adds task and author, L the reviewer, the reviewed commit and the gap between each.
+*Event clock* (`clock`): only with `Mode: sprint` (Hackathon): the plan integrated against the time gone, with the gap drawn; time is counted
+from the first agent seen to the freeze (`Freeze-Epoch`). *Cost per task* (`cost`): the engine records estimates in hours, not tokens, so a task
+is drawn as its tokens per estimated hour against the project's own average (100 % is the average), the dearest first.
+
 **Arranging the summary.** **Edit**, above the blocks, starts an arrange mode that cannot be missed: every block gets a dashed
 outline, a slow small shake out of step with its neighbours (none under `prefers-reduced-motion`; the one under the pointer
 or with focus holds still) and, in place of its header, its handles: move up, move down, to the other column (not shown

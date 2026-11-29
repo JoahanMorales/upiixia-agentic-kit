@@ -190,6 +190,11 @@ def press(pg, sel, tap=False):
     pg.touchscreen.tap(x, y) if tap else pg.mouse.click(x, y)
 
 
+def tap(pg, sel):
+    assert pg.evaluate("!!document.querySelector(%s)" % json.dumps(sel)), "nothing to press: %s" % sel
+    press(pg, sel)
+
+
 def edit(pg):
     press(pg, '[data-f="arr:edit"]')
     pg.wait_for_function("document.querySelector('.arrbar.on') && document.querySelectorAll('#view .arr').length > 0")
@@ -1231,9 +1236,392 @@ def no_sideways_scroll_from_320_to_3840(root, tmp):
     return "browser"
 
 
+# ---------------------------------------------------------------- UAK-166: seven components, three sizes each, pinned to the claims
+NEW = ["queue", "mine", "blockers", "clock", "merges", "talk", "cost"]
+SIZES = ("S", "M", "L")
+CATS = [("Decide", ["queue", "blockers", "talk"]), ("The team", ["mine", "merges"]), ("Time and cost", ["clock", "cost"]), ("Verify", [])]
+G = 1795000000
+
+
+def with_tiles(tiles):
+    """The viewer's arrangement: the default two columns and these components in the area under them: [(name, size)]."""
+    lay = {"main": DEFAULT["main"], "side": DEFAULT["side"], "hide": []}
+    if tiles:
+        lay["tiles"] = [{"n": n, "s": s} for n, s in tiles]
+    return {KEY: json.dumps(lay)}
+
+
+def tile_of(tree, name):
+    hit = find(tree, lambda t: t["t"] == "section" and "tile" in classes(t) and (t.get("a") or {}).get("data-c") == name)
+    return hit[0] if hit else None
+
+
+def claims_fixture(tmp, mode="sprint"):
+    """A claims checkout written by hand (the files the engine records) and the data the dashboard builds from it. Returns
+    (data, expected): expected holds the figures worked out here from the files, never from the build."""
+    c = tmp / "claims-fx"
+    for d in ("tasks", "reviews", "inbox", "meta/agents", "tokens", "backlog"):
+        (c / d).mkdir(parents=True, exist_ok=True)
+
+    def put(path, text):
+        (c / path).write_text(text, encoding="utf-8")
+
+    put("meta/config.md", "Mode: %s\nFreeze-Epoch: %d\n" % (mode, G + 7200))
+    put("base-project.md", "Review-Lease-Seconds: 1000\n")
+    put("backlog/TASKS.md", "\n".join(
+        "## %s · %s\n- **Priority:** P0\n- **Depends on:** %s\n- **Estimate:** %s\n" % x for x in (
+            ("T-1", "build the base", "None", "2 h"), ("T-2", "first review", "None", "4 h"), ("T-3", "second review", "None", "1 h"),
+            ("T-4", "merged one", "None", "2 h"), ("T-5", "merged two", "None", "2 h"), ("T-6", "waits on one", "T-1", "2 h"), ("T-7", "waits on six", "T-6", "2 h"), ("T-8", "also on one", "T-1", "2 h"))))
+
+    def task(tid, state, owner, updated, extra=""):
+        put("tasks/%s.md" % tid, "ID: %s\nState: %s\nOwner: %s\nUpdated: %d\n%s" % (tid, state, owner, updated, extra))
+    task("T-1", "CLAIMED", "kit-0", G - 5400, "Progress: writing\nProgress-Changed: %d\nLease-Until: %d\n" % (G - 5400, G + 900))
+    task("T-2", "REVIEW", "kit-0", G - 1500, "Task-Tip: aaaaaaa1\nPR: https://github.com/o/r/pull/7\n")
+    task("T-3", "REVIEW", "kit-1", G - 300, "Task-Tip: bbbbbbb2\nPR: https://github.com/o/r/pull/8\n")
+    task("T-4", "INTEGRATED", "kit-1", G - 60)
+    task("T-5", "INTEGRATED", "kit-0", G - 120)
+    put("reviews/T-3.reviewing", "Reviewer: kit-9\nSHA: bbbbbbb2\nStarted: %d\nUntil: %d\n" % (G - 300, G + 100))
+    put("reviews/T-4.md", "ID: T-4\nVerdict: approve\nReviewer: kit-2\nSHA: cccccccc3333\nReviewed: %d\n" % (G - 70))
+    put("reviews/T-5.md", "ID: T-5\nVerdict: approve\nReviewer: kit-3\nSHA: dddddddd4444\nReviewed: %d\n" % (G - 130))
+    for n, human in (("ana", ""), ("kit-0", "ana"), ("kit-1", "ana"), ("kit-2", ""), ("kit-9", "")):
+        put("meta/agents/%s.md" % n, "Updated: %d\nStarted: %d\n%s" % (G - 20, G - 3600, "Human: %s\n" % human if human else ""))
+    put("inbox/log.md", "\n".join(["- 1 | %d | kit-0 | agent:kit-2 | review | T-2 | please review T-2" % (G - 900),
+                                   "- 2 | %d | kit-1 | agent:kit-0 | info | T-1 | a second note" % (G - 400),
+                                   "- 3 | %d | kit-2 | human | question | T-4 | <b>is this</b> fine?" % (G - 100)]) + "\n")
+    put("tokens/kit-0.md", "\n".join(["- T-1 | claude-code | opus | lead | 0 | 100000 | 200000 | 300000 | 400000",
+                                      "- T-2 | claude-code | opus | lead | 0 | 10000 | 20000 | 30000 | 40000",
+                                      "- T-4 | claude-code | opus | lead | 0 | 1 | 1 | 1 | 1"]) + "\n")
+    spec = __import__("importlib.util").util.spec_from_file_location("dash_fx_mod", ROOT_DASH[0])
+    mod = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    old = os.environ.get("UAK_NOW")
+    os.environ["UAK_NOW"] = str(G)
+    try:
+        data = mod.build(c, "", "demo")
+    finally:
+        os.environ.pop("UAK_NOW") if old is None else os.environ.__setitem__("UAK_NOW", old)
+    # worked out here: T-2 used 1500 s of a lease of 1000 (150 %), T-3 300 s (30 %); the plan is 2 of 8 integrated (25 %) and 3600 of the
+    # 10800 s from the first agent to the freeze have gone (33 %); the project spends 1100004 tokens in 8 estimated hours on the tasks with spend
+    expected = {"lease": 1000, "T-2": 150, "T-3": 30, "plan": 25, "time": 33, "tokens": {"T-1": 1000000, "T-2": 100000, "T-4": 4}}
+    return data, expected
+
+
+ROOT_DASH = [None]
+
+
+def tiles_page(root, tmp, data, tiles, lang="en", mutate=""):
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    res = page_load(root, tmp, [{"name": "tiles", "tab": "sum", "mutate": mutate}], base=data, storage=with_tiles(tiles), lang=lang)
+    if res is None:
+        return None
+    r = res[0]
+    assert not r["thrown"] and not r["errors"], "%s %s" % (r["thrown"], r["errors"])
+    return r
+
+
+def sized(root, tmp, data, name, size, **kw):
+    r = tiles_page(root, tmp, data, [(name, size)], **kw)
+    if r is None:
+        raise NoBrowser()
+    t = tile_of(r["tree"], name)
+    assert t is not None and "sz-" + size in classes(t), "%s at %s is drawn as a tile of that size" % (name, size)
+    return t
+
+
+def rows_in(t, cls):
+    return find(t, lambda x: x["t"] == "li" and cls in classes(x))
+
+
+def claims(root, tmp, **kw):
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    return claims_fixture(tmp, **kw)
+
+
+def review_queue_orders_overdue_first(root, tmp):
+    """Review queue: lease columns with the share of the lease used, the one over its lease first; S the count over the lease, M the
+    main rows (sub-state, reviewer, share), L the titles and how long each has been open."""
+    data, exp = claims(root, tmp)
+    s, m, l = (sized(root, tmp, data, "queue", z) for z in SIZES)
+    ts = text_of(s)
+    assert text_of(find(s, lambda t: "k" in classes(t))[0]).strip() == "1" and "T-2" in ts, "S: one review is over its lease, T-2 has no reviewer: %r" % ts
+    assert len(find(s, lambda t: "c" in classes(t) and "lc" not in classes(t))) == 2, "S draws one column per review"
+    rows = [text_of(x) for x in rows_in(m, "r")] or [text_of(x) for x in find(m, lambda t: t["t"] == "li")]
+    assert len(rows) == 2 and "T-2" in rows[0] and "T-3" in rows[1], "M: overdue first: %r" % rows
+    assert "%d %%" % exp["T-2"] in rows[0] and "waiting for a reviewer" in rows[0], "M: T-2 used 1500 s of 1000: %r" % rows[0]
+    assert "kit-9" in rows[1] and "%d %%" % exp["T-3"] in rows[1], "M: T-3's reviewer and share: %r" % rows[1]
+    assert "bad" in " ".join(c for x in find(m, lambda t: "r" in classes(t))[:1] for c in classes(x)), "M: the figure over the lease is marked"
+    tl = text_of(l).replace("\xa0", " ")
+    assert "first review" in tl and "second review" in tl and "25 min" in tl, "L adds the titles and the time open: %r" % tl
+    flip = sized(root, tmp, data, "queue", "M", mutate="d.tasks.reverse();")
+    assert [text_of(x)[:3] for x in find(flip, lambda t: t["t"] == "li")] == [r[:3] for r in rows], "the order does not depend on the data's order"
+
+
+def my_agents_needs_an_identity(root, tmp):
+    """My agents: lanes of the last two hours per agent of the person looking; without an identity one line says how to set one."""
+    data, exp = claims(root, tmp)
+    s, m, l = (sized(root, tmp, data, "mine", z) for z in SIZES)
+    assert "kit-0" in text_of(m) and "1 h 30 min" in text_of(m) and "kit-9" not in text_of(m), "M: kit-0 builds T-1 for 1 h 30 min: %r" % text_of(m)
+    assert find(m, lambda t: "lane" in classes(t)), "M draws lanes"
+    assert "T-1" in text_of(l) and "build the base" in text_of(l) and len(text_of(l)) > len(text_of(m)), "L names the task: %r" % text_of(l)
+    assert "of 2" in text_of(s), "S: the number building, of the agents of the person: %r" % text_of(s)
+    nobody = "d.agents.forEach(function (a) { a.is_human = false; });"
+    for z in SIZES:
+        t = sized(root, tmp, data, "mine", z, mutate=nobody)
+        why = rows_in(t, "why")
+        assert len(why) == 1 and "UAK_HUMAN" in text_of(why[0]) and len(find(t, lambda x: x["t"] == "li")) == 1, "%s: without an identity it says how to set one: %r" % (z, text_of(t))
+
+
+def blockers_count_what_waits(root, tmp):
+    """What unblocks what: the fan of what waits behind each blocker, the whole chain counted."""
+    data, exp = claims(root, tmp)
+    s, m, l = (sized(root, tmp, data, "blockers", z) for z in SIZES)
+    assert text_of(find(s, lambda t: "k" in classes(t))[0]).strip() == "3" and "T-1" in text_of(s), "S: three wait behind T-1 (T-6, T-8 and, through T-6, T-7): %r" % text_of(s)
+    assert find(s, lambda t: t["t"] == "svg"), "S draws the fan"
+    rows = [text_of(x) for x in find(m, lambda t: t["t"] == "li")]
+    assert len(rows) == 2 and "T-1" in rows[0] and "3" in rows[0] and "T-6" in rows[1] and "1" in rows[1], "M: T-1 with 3, then T-6 with 1: %r" % rows
+    assert "waits on six" in text_of(l) and "build the base" in text_of(l) and len(find(l, lambda t: t["t"] == "svg")) == 2, "L: a fan per blocker and what is behind it: %r" % text_of(l)
+    done = "d.tasks.forEach(function (t) { if (t.id === 'T-1') t.state = 'INTEGRATED'; });"
+    rows = [text_of(x) for x in find(sized(root, tmp, data, "blockers", "M", mutate=done), lambda t: t["t"] == "li")]
+    assert len(rows) == 1 and "T-6" in rows[0], "an integrated task holds nobody back: %r" % rows
+
+
+def event_clock_only_in_hackathon(root, tmp):
+    """Event clock: only in Hackathon mode, the plan integrated against the time gone, with the gap drawn; elsewhere one line."""
+    data, exp = claims(root, tmp, mode="sprint")
+    s, m, l = (sized(root, tmp, data, "clock", z) for z in SIZES)
+    assert text_of(find(s, lambda t: "k" in classes(t))[0]).strip() == "-8" and find(s, lambda t: t["t"] == "svg"), "S: 8 points behind (25 % of the plan, 33 % of the time), drawn: %r" % text_of(s)
+    tm = text_of(m)
+    assert "25 %" in tm and "33 %" in tm and "2 h 00 min" in tm, "M: the plan, the time and the freeze 7200 s away: %r" % tm
+    assert len(text_of(l)) > len(tm) and "2" in text_of(l), "L adds the states of the plan"
+    other, _ = claims(root, tmp, mode="marathon")
+    for z in SIZES:
+        t = sized(root, tmp, other, "clock", z)
+        assert len(rows_in(t, "why")) == 1 and "2 h 00 min" not in text_of(t) and not find(t, lambda x: x["t"] == "svg"), "%s: outside Hackathon mode it is one line" % z
+
+
+def empty_component_says_why(root, tmp):
+    """A component with nothing to show says why in one line and takes one row, in every size; never an empty box."""
+    data, _ = claims(root, tmp, mode="marathon")
+    clear = ("d.tasks.forEach(function (t) { t.state = 'AVAILABLE'; t.depends = 'None'; delete t.sub; }); d.agents.forEach(function (a) { a.is_human = false; }); d.messages = []; d.reviews = []; d.locks = []; d.offers = [];"
+             "d.tokens = { total: 0, by_task: {}, by_harness: {}, by_scope: {} }; d.timelines = {};")
+    for name in NEW:
+        for z in SIZES:
+            t = sized(root, tmp, data, name, z, mutate=clear)
+            why = rows_in(t, "why")
+            line = text_of(why[0]).strip() if why else ""
+            assert len(why) == 1 and 12 < len(line) < 140, "%s %s: one line of words saying why: %r" % (name, z, line)
+            assert not find(t, lambda x: x["t"] == "svg") and len(find(t, lambda x: x["t"] == "li")) == 1, "%s %s: no empty box beside it" % (name, z)
+
+
+def each_new_component_matches_the_claims(root, tmp):
+    """Every number the components draw is the one in the claims files, in each size; hostile text stays text; each has its title and
+    a link to its tab; Spanish reads in Spanish."""
+    data, exp = claims(root, tmp)
+    assert data.get("review_lease") == exp["lease"], "the lease the page divides by is the project's: %r" % data.get("review_lease")
+    for name in NEW:
+        for z in SIZES:
+            t = sized(root, tmp, data, name, z)
+            assert find(t, lambda x: x["t"] == "h2") and find(t, lambda x: x["t"] == "button" and "chip" in classes(x)), "%s %s: a title and a link to its tab" % (name, z)
+    cost = {z: text_of(sized(root, tmp, data, "cost", z)) for z in SIZES}
+    assert "T-1" in cost["S"] and "364 %" in cost["S"], "S: T-1 spends 500k tokens per estimated hour against the project's 137.5k: %r" % cost["S"]
+    assert "T-1" in cost["M"] and "T-2" in cost["M"] and "364 %" in cost["M"] and "18 %" in cost["M"], cost["M"]
+    assert "1.0M" in cost["L"] and "2 h" in cost["L"] and "500k/h" in cost["L"] and "25k/h" in cost["L"], "L: the detail rows: %r" % cost["L"]
+    mg = {z: text_of(sized(root, tmp, data, "merges", z)) for z in SIZES}
+    assert "60 s" in mg["S"], "S: the last integration was 60 s ago: %r" % mg["S"]
+    assert "T-4" in mg["M"] and "kit-1" in mg["M"] and "T-5" in mg["M"], mg["M"]
+    assert "kit-2" in mg["L"] and "ccccccc" in mg["L"] and "kit-3" in mg["L"] and "ddddddd" in mg["L"] and "merged one" in mg["L"], "L: task, author, reviewer and commit: %r" % mg["L"]
+    tk = {z: sized(root, tmp, data, "talk", z) for z in SIZES}
+    assert text_of(find(tk["S"], lambda x: "k" in classes(x))[0]).strip() == "1", "S: one message is for the person looking"
+    for z in ("M", "L"):
+        assert "<b>is this</b> fine?" in text_of(tk[z]) and not find(tk[z], lambda x: x["t"] == "b" and "is this" in text_of(x)), "%s: a message is text, never markup" % z
+    es = tiles_page(root, tmp, data, [(n, "M") for n in NEW], lang="es")
+    leak = re.compile(r"(Review queue|My agents|Event clock|Last integrations|Recent messages|Cost per task|What unblocks what)")
+    assert not [x for x in es["texts"] if leak.search(x)], "English left in a component's title"
+
+
+def a_component_has_three_sizes(root, tmp):
+    """The same component in S, M and L is a tile of one, two and two-by-two columns of a four-column grid."""
+    data, _ = claims(root, tmp)
+    for name in NEW:
+        for z in SIZES:
+            assert (sized(root, tmp, data, name, z).get("a") or {}).get("data-sz") == z, "%s %s: data-sz" % (name, z)
+    with browser(root, tmp, data, seed=with_tiles([("queue", "S"), ("blockers", "M"), ("merges", "L")])) as pg:
+        box = pg.evaluate("""() => { const r = e => { const b = e.getBoundingClientRect(); return [Math.round(b.width), Math.round(b.height)]; };
+          const d = document.querySelector('.deck'); return { cols: getComputedStyle(d).gridTemplateColumns.split(' ').length,
+            tiles: Array.from(d.children).map(t => [t.getAttribute('data-sz')].concat(r(t))) }; }""")
+        assert box["cols"] == 4, "four columns: %r" % box
+        (_, sw, sh), (_, mw, mh), (_, lw, lh) = box["tiles"]
+        assert abs(mw - (2 * sw + 16)) <= 2 and abs(lw - mw) <= 2, "S one column, M and L two: %r" % box
+        assert abs(mh - sh) <= 2 and abs(lh - (2 * sh + 16)) <= 2, "S and M one row, L two rows: %r" % box
+        assert not pg.errors, pg.errors
+    return "browser"
+
+
+def the_content_changes_with_the_size(root, tmp):
+    """A bigger tile is not a bigger picture: S is one figure and a small picture, M adds the main rows, L the detail rows."""
+    data, _ = claims(root, tmp)
+    for name in NEW:
+        s, m, l = (sized(root, tmp, data, name, z) for z in SIZES)
+        n = [len(text_of(t)) for t in (s, m, l)]
+        assert n[0] < n[1] < n[2], "%s: more to read in each size, not the same at a different scale: %r" % (name, n)
+        assert find(s, lambda t: "k" in classes(t)), "%s: S carries its count as the big number" % name
+        assert len(find(l, lambda t: t["t"] == "li")) >= len(find(m, lambda t: t["t"] == "li")) >= len(find(s, lambda t: t["t"] == "li")), "%s: rows grow with the size" % name
+
+
+def nothing_placed_is_the_page_of_today(root, tmp):
+    """With nothing placed the page has no area for components (the boxes are pinned by layout_is_unchanged_at_1280_and_below) and its
+    columns are today's; the only new thing is the Add component button, next to Edit."""
+    data, _ = claims(root, tmp)
+    for storage in ({}, with_tiles([]), {KEY: json.dumps({"main": DEFAULT["main"], "side": DEFAULT["side"], "hide": [], "tiles": []})}):
+        res = page_load(root, tmp, [{"name": "none", "tab": "sum"}], base=data, storage=storage)
+        if res is None:
+            return
+        tree = res[0]["tree"]
+        assert columns(tree) == {"main": DEFAULT["main"], "side": DEFAULT["side"]}, "the two columns are today's"
+        assert not find(tree, lambda t: "tile" in classes(t) or "deck" in classes(t) or "tray" in classes(t) or "wgs" in classes(t)), "no component, no area, no tray"
+        bar = find(tree, lambda t: "arrbar" in classes(t))[0]
+        names = [(t.get("a") or {}).get("data-f") for t in find(bar, lambda t: t["t"] == "button")]
+        assert names == ["tray:open", "arr:edit"], "Add component sits next to Edit, always: %r" % names
+
+
+def an_old_layout_is_read_as_before(root, tmp):
+    """A layout written before components (main, side, hide) reads as it did and places nothing; a new one records each component's
+    size; a name or size it does not know is dropped; the team file and `layout --save` carry them too."""
+    names = json.dumps(NEW)
+    body = DEF_JS + """
+      var N = %s, old = JSON.stringify({ main: ["tasks", "needs"], side: ["progress"], hide: ["tokens"] }), a = arrRead(DEF, old, N);
+      var b = arrRead(DEF, JSON.stringify({ main: [], side: [], hide: [], tiles: [{ n: "queue", s: "M" }, { n: "nope", s: "S" }, { n: "cost", s: "XL" }, { n: "queue", s: "L" }, { n: "talk" }] }), N);
+      var c = arrTile(b.lay, "mine", "L", N), d = arrSize(c, "mine", "S"), e = arrUntile(d, "queue");
+      return [a.lay, a.note, b.lay.tiles, b.note, c.tiles, d.tiles, e.tiles, arrRead(DEF, old).lay.tiles, arrTile(c, "mine", "M", N).tiles, arrTile(c, "bogus", "M", N).tiles];""" % names
+    body = body.replace("var c = arrTile", "if (typeof arrTile !== 'function') return 'missing';\n      var c = arrTile")
+    out = truth.under_node(root, body)
+    assert out != "missing", "arrTile, arrSize and arrUntile are part of the layout logic"
+    if out is not None:
+        assert out[0]["main"][:2] == ["tasks", "needs"] and out[0]["side"][0] == "progress", "its columns as before: %r" % out[0]
+        assert out[0]["hide"] == ["tokens"] and "tiles" not in out[0] and out[1] == "", "read as before: %r" % out[0]
+        assert out[2] == [{"n": "queue", "s": "M"}, {"n": "cost", "s": "S"}, {"n": "talk", "s": "S"}] and out[3] == "unknown", "unknown names dropped, a bad size is S, a name once: %r" % out[2:4]
+        assert out[4][-1] == {"n": "mine", "s": "L"} and out[5][-1] == {"n": "mine", "s": "S"} and [t["n"] for t in out[6]] == ["cost", "talk", "mine"], "place, resize, remove: %r" % out[4:7]
+        assert out[7] is None and out[8] == out[4] and out[9] == out[4], "placed once, an unknown name places nothing, no list of names places nothing"
+    dash = __import__("importlib.util").util.spec_from_file_location("dash_lay_mod", root / ".uak/bin/lib/dash.py")
+    mod = __import__("importlib.util").util.module_from_spec(dash)
+    dash.loader.exec_module(mod)
+    ok, err = mod.layout_parse(["main=needs,map", "side=progress", "tiles=queue:M,cost:S"])
+    assert err is None and ok["tiles"] == [{"n": "queue", "s": "M"}, {"n": "cost", "s": "S"}], "layout --save takes tiles=NAME:SIZE,...: %r %r" % (ok, err)
+    for bad, word in (["main=needs", "tiles=queue:XL"], "XL"), (["main=needs", "tiles=nope:S"], "nope"), (["main=needs", "tiles=queue:S,queue:M"], "twice"):
+        _, err = mod.layout_parse(bad)
+        assert err and word in err, "refused with a sentence: %r %r" % (bad, err)
+    ok, err = mod.layout_parse(["main=needs"])
+    assert err is None and "tiles" not in ok, "without tiles the file is today's"
+    (tmp / ".uak/dash").mkdir(parents=True)
+    lay = {"main": ["needs"], "side": [], "hide": [], "tiles": [{"n": "queue", "s": "M"}, {"n": "nope", "s": "S"}, {"n": "cost", "s": "XL"}, {"n": "queue", "s": "L"}]}
+    (tmp / ".uak/dash/layout.json").write_text(json.dumps(lay), encoding="utf-8")
+    assert mod.team_layout(tmp)["tiles"] == [{"n": "queue", "s": "M"}, {"n": "cost", "s": "S"}], "the team's file keeps the components: unknown names dropped, a bad size is S, once each"
+    lay["tiles"] = []
+    (tmp / ".uak/dash/layout.json").write_text(json.dumps(lay), encoding="utf-8")
+    assert "tiles" not in mod.team_layout(tmp), "no components, no key"
+    page = (root / ".uak/bin/lib/dash.html").read_text(encoding="utf-8")
+    assert tuple(re.findall(r'\["(\w+)", \(\) => L\(', page)) == mod.LAYOUT_TILES, "the page's TILES and dash.py's LAYOUT_TILES are one list, in the catalogue's order"
+
+
+def the_catalogue_groups_by_category(root, tmp):
+    """The tray opens from Add component (visible without Edit), groups the options as Decide, The team, Time and cost, Verify,
+    and each option is the component's own small tile, live; Verify says what is coming."""
+    data, _ = claims(root, tmp)
+    with browser(root, tmp, data) as pg:
+        assert pg.evaluate("!!document.querySelector('.arrbar [data-f=\"tray:open\"]') && !document.querySelector('.arrbar.on')"), "the button is there outside Edit"
+        tap(pg, '[data-f="tray:open"]')
+        pg.wait_for_selector(".tray")
+        cats = pg.evaluate("Array.from(document.querySelectorAll('.tray [data-cat]')).map(b => b.textContent.trim())")
+        assert cats == [c for c, _ in CATS], "the categories of the mock-up, in order: %r" % cats
+        for cat, names in CATS:
+            tap(pg, '.tray [data-cat="%s"]' % cat)
+            got = pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => [o.getAttribute('data-c'), !!o.querySelector('.tile.sz-S .card svg, .tile.sz-S .card .k, .tile.sz-S .card .why')])")
+            assert [g[0] for g in got] == names and all(g[1] for g in got), "%s offers %r as live small tiles: %r" % (cat, names, got)
+            if not names:
+                assert pg.evaluate("document.querySelector('.tray .empty1') && document.querySelector('.tray .empty1').textContent.length > 12"), "an empty category says why"
+        assert not pg.errors, pg.errors
+    return "browser"
+
+
+def one_component_is_placed_at_a_time(root, tmp):
+    """Choosing an option places that one component, small, after the ones already placed, and closes the tray; a placed one cannot
+    be chosen again; in Edit it gets S, M, L and remove; all of it is kept per viewer."""
+    data, _ = claims(root, tmp)
+    with browser(root, tmp, data) as pg:
+        placed = lambda: pg.evaluate("Array.from(document.querySelectorAll('.deck > .tile')).map(t => t.getAttribute('data-c') + ':' + t.getAttribute('data-sz'))")
+        assert placed() == [], "nothing is placed until it is chosen"
+        for name in ("queue", "merges"):
+            tap(pg, '[data-f="tray:open"]')
+            pg.wait_for_selector(".tray")
+            if name == "merges":
+                tap(pg, '.tray [data-cat="The team"]')
+                assert pg.evaluate("document.querySelector('.tray .opt[data-c=queue]') === null"), "the options are of the category chosen"
+            else:
+                assert pg.evaluate("document.querySelector('.tray .opt[data-c=queue]').disabled === false")
+            tap(pg, '.tray .opt[data-c="%s"]' % name)
+            pg.wait_for_function("!document.querySelector('.tray')")
+        assert placed() == ["queue:S", "merges:S"], "one at a time, at their default size, in the order chosen: %r" % placed()
+        tap(pg, '[data-f="tray:open"]')
+        pg.wait_for_selector(".tray")
+        assert pg.evaluate("document.querySelector('.tray .opt[data-c=queue]').disabled"), "a placed one cannot be chosen again"
+        tap(pg, '[data-f="tray:open"]')
+        edit(pg)
+        tap(pg, '[data-f="queue:size-M"]')
+        pg.wait_for_function("document.querySelector('.deck > .tile').getAttribute('data-sz') === 'M'")
+        assert placed() == ["queue:M", "merges:S"]
+        assert json.loads(pg.evaluate("localStorage.getItem('%s')" % KEY))["tiles"] == [{"n": "queue", "s": "M"}, {"n": "merges", "s": "S"}], "the size is recorded in the layout"
+        carry(pg, [KEY])
+        assert placed() == ["queue:M", "merges:S"], "and survives a reload"
+        edit(pg)
+        tap(pg, '[data-f="queue:remove"]')
+        pg.wait_for_function("document.querySelectorAll('.deck > .tile').length === 1")
+        assert placed() == ["merges:S"] and not pg.errors, pg.errors
+    return "browser"
+
+
+def new_tiles_use_only_tokens(root, tmp):
+    """The components' own CSS and script: colours only as tokens, no shadow, no gradient, radii and font sizes from the system, and
+    no markup built from text."""
+    html = (root / ".uak/bin/lib/dash.html").read_text(encoding="utf-8")
+    parts = re.findall(r"/\* widgets:begin \*/(.*?)/\* widgets:end \*/", html, flags=re.S)
+    assert len(parts) >= 4, "the css and the three scripts of the components are marked (widgets:begin/end): %d" % len(parts)
+    text = "\n".join(parts)
+    assert not re.search(r"(?<![,&0-9A-Za-z_-])#[0-9a-fA-F]{3,8}(?![0-9A-Za-z_-])|(rgba?|hsla?|oklch|oklab)\(\s*[0-9.]", text), "a colour literal"
+    assert "box-shadow" not in text and "text-shadow" not in text and "gradient" not in text and "backdrop-filter" not in text, "a shadow or a gradient"
+    assert not re.search(r"innerHTML|insertAdjacentHTML|outerHTML|document\.write", text), "markup built from text"
+    assert not re.search(r"fetch\(|XMLHttpRequest|sendBeacon|WebSocket|new Image", text), "a network request"
+    sizes = {float(m.group(1)) for m in re.finditer(r"font(?:-size)?:[^;}\"']*?\b([0-9.]+)px", text)}
+    assert sizes <= {11, 12, 13, 16, 24, 26}, "font sizes off the system's: %s" % sorted(sizes)
+    radii = {w for m in re.finditer(r"border-radius:\s*([^;}]+)", text) for w in m.group(1).replace("var(--r-s)", "6px").replace("var(--r)", "8px").split()}
+    assert radii <= {"0", "3px", "4px", "6px", "8px", "50%", "999px"}, "radii off the direction: %s" % sorted(radii)
+    scale = {0, 4, 8, 12, 16, 24, 32, 48}
+    off = [px for m in re.finditer(r"(?<![a-z-])(?:padding|margin|gap|row-gap|column-gap)(?:-[a-z]+)?\s*:\s*([^;}]+)", text) for px in re.findall(r"(-?[0-9.]+)px", m.group(1)) if float(px) not in scale]
+    assert not off, "spacing off the scale: %r" % off[:8]
+
+
+def a_phone_shows_one_column(root, tmp):
+    """Under 640 px every tile takes the full width, whatever its size, and its content restacks; nothing scrolls sideways."""
+    data, _ = claims(root, tmp)
+    with browser(root, tmp, data, phone=True, seed=with_tiles([("queue", "S"), ("blockers", "M"), ("merges", "L"), ("talk", "L"), ("cost", "M")])) as pg:
+        assert pg.evaluate("!!document.querySelector('.deck')"), "the components are placed under the two columns"
+        got = pg.evaluate("""() => { const d = document.querySelector('.deck'), b = d.getBoundingClientRect();
+          return { cols: getComputedStyle(d).gridTemplateColumns.split(' ').length, deck: [Math.round(b.left), Math.round(b.width)],
+            tiles: Array.from(d.children).map(t => { const r = t.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; }),
+            over: document.documentElement.scrollWidth - innerWidth,
+            cut: Array.from(d.querySelectorAll('.card')).filter(c => c.scrollWidth > c.clientWidth + 1).length }; }""")
+        assert got["cols"] == 1 and all(abs(t[0] - got["deck"][0]) <= 1 and abs(t[1] - got["deck"][1]) <= 1 for t in got["tiles"]), "one column, each tile the full width: %r" % got
+        assert got["over"] <= 0 and got["cut"] == 0, "nothing scrolls or is cut sideways: %r" % got
+        assert not pg.errors, pg.errors
+    return "browser"
+
+
 TESTS = [summary_is_a_list_of_components, arrange_mode_shakes_and_respects_reduced_motion, move_hide_and_add_persist_per_viewer,
          needs_you_cannot_be_hidden, team_default_is_used_when_the_viewer_has_none, unknown_component_falls_back,
          arranging_works_with_the_keyboard, corrupt_arrangement_gives_the_default, language_is_applied_before_first_paint]
+TESTS += [review_queue_orders_overdue_first, my_agents_needs_an_identity, blockers_count_what_waits, event_clock_only_in_hackathon,
+          empty_component_says_why, each_new_component_matches_the_claims, a_component_has_three_sizes, the_content_changes_with_the_size,
+          nothing_placed_is_the_page_of_today, an_old_layout_is_read_as_before, the_catalogue_groups_by_category, one_component_is_placed_at_a_time,
+          new_tiles_use_only_tokens, a_phone_shows_one_column]
 TESTS += [content_reaches_the_right_edge_on_wide_screens, wide_screens_scale_up_not_stretch, layout_is_unchanged_at_1280_and_below,
           no_sideways_scroll_from_320_to_3840]
 
