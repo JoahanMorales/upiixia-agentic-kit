@@ -595,6 +595,14 @@ rm_coord_mutate() {
       put "$RECORD" Task-Tip "$RM_REVIEWED_TIP"; put "$RECORD" Integration-Proof ancestry
       put "$RECORD" Smoke "${RM_SMOKE_NOTE:-full}"
       [ -z "${RM_REGENERATED:-}" ] || put "$RECORD" Regenerated "$RM_REGENERATED"
+      if [ -n "${RM_READS_LIST:-}" ]; then
+        put "$RECORD" Reads-Changed "$RM_READS_LIST"
+        local rd_msg rd_cmd
+        rd_cmd=$(printf '%s\n' "$RM_READS_LINES" | sed -n 's/^READ-CHANGED .* · \(git diff .*\)/\1/p' | head -n 1)
+        rd_msg="$ID merged in $BASE ($RM_CANDIDATE) after what it reads changed since the approved SHA: READ-CHANGED $RM_READS_LIST. Smoke and Verify passed on the merged result; check it still holds${rd_cmd:+: $rd_cmd}"
+        msg_append "agent:$APPROVED_BY" info "$ID" "$rd_msg"
+        [ "$(field "$RECORD" Owner)" = "$APPROVED_BY" ] || msg_append "agent:$(field "$RECORD" Owner)" info "$ID" "$rd_msg"
+      fi
       if [ "$RM_CI_RELEASED" = yes ]; then put "$RECORD" Merge-Policy ci; put "$RECORD" Merge-Checks "$RM_CI_COUNT: $RM_CI_CHECKS"; fi
       [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
@@ -825,6 +833,24 @@ rm_region_check() {
   out=$(regions_py check --repo "$RM_BUILD" --old "$RM_BASE_TIP" --new :0 --files "$TXROOT/merge-region-files" --specs "$TXROOT/merge-region-specs" --task "$ID") && return 0
   RM_REASON="Change outside the regions of $ID: $(printf '%s\n' "$out" | head -n 4 | tr '\n' ' ' | sed 's/ $//')"
   return 1
+}
+# The read footprint at the merge (UAK-207): the task's Reads compared between the base the reviewed code was built on (the
+# merge base of the approved SHA with the base it lands on: what the reviewer saw) and the base it lands on. Run once per
+# gate, after the candidate passed every check and before the atomic publish; it reads the gate's clone and changes nothing
+# in it, so what lands is exactly what it was without it. A region changed after the approval goes in the record of the
+# merge (Reads-Changed:) and in one message to the reviewer and one to the author; the merge is never refused for it.
+rm_reads_check() {
+  local reads seen
+  RM_READS_LIST= RM_READS_LINES=
+  reads=$(rm_task_value Reads); [ -n "$reads" ] || return 0
+  if normalize_paths "$reads" > "$TXROOT/merge-reads" 2>/dev/null; then
+    seen=$(git -C "$RM_BUILD" merge-base "$RM_REVIEWED_TIP" "$RM_BASE_TIP" 2>/dev/null) || seen=
+    RM_READS_LINES=$(reads_compare "$RM_BUILD" "$seen" "$RM_BASE_TIP" "$TXROOT/merge-reads")
+  else
+    RM_READS_LINES="READ-UNKNOWN Reads: it does not parse; nothing it names was compared"
+  fi
+  [ -z "$RM_READS_LINES" ] || RM_READS_LIST=$(printf '%s\n' "$RM_READS_LINES" | reads_summary)
+  return 0
 }
 rm_gate_scope() {
   local code path additive owner_t added
@@ -1470,6 +1496,7 @@ merge_run_gate() {
     say "MERGE_HUMAN $ID | $RM_QUEUE_REASON"; rm_human_hint; return 3
   fi
   kill "$RM_RENEWER" 2>/dev/null; wait "$RM_RENEWER" 2>/dev/null
+  rm_reads_check
   clock_now
   rm_coord_update finalize; rc=$?
   if [ "$rc" -ne 0 ]; then

@@ -9,6 +9,12 @@
                                                            no region another live claim holds is deleted or renamed;
                                                            what the task does not hold is unchanged, in place, and read
                                                            in the same context (a region cannot grow over it)
+    regions.py reads --repo DIR --old REV --new REV --specs FILE --merges FILE
+                                                           UAK-207: READ-CHANGED / READ-UNKNOWN per region or path a task
+                                                           reads that is not byte for byte the same in both; exit 0
+    regions.py suggest --repo DIR --old REV --new REV --files FILE --specs FILE
+                                                           UAK-207: READS? PATH#NAME (at most five) for what the task's
+                                                           changed lines name outside its Paths and Reads; exit 0
 
 A region is a name, never a line number: a function, a class or a method (`Class.method`, a nested function
 `outer.inner`) in Python (the standard `ast`), a function in shell, a top-level function, class or `name = function`/arrow
@@ -902,6 +908,336 @@ def check(repo, old, new, files_file, specs_file, task):
     return 1 if errs else 0
 
 
+# ---------------------------------------------------------------- reads (UAK-207)
+#
+# A region a task reads "changed" when its text in the base the task was claimed on and its text in the base now differ
+# byte for byte: the lines of every span of the name, with their own line endings, decorators and the comments above.
+# So a region moved but identical is unchanged; a line-ending change is a change; a region renamed or deleted, a file
+# deleted or renamed, a region that appears are changes (said as such); a name in neither base, a version that does not
+# parse, a missing or non-ancestor base are READ-UNKNOWN, never silence. A whole path (file or directory) changed when
+# any file under it was added, removed or got another blob. Who changed it: the first-parent commits between the bases
+# whose own change alters that text, named by the task record whose Merge-Commit each one is; a commit no record names is
+# said as a commit, never guessed.
+
+def clean(s):
+    """Names come from plans and trees: no control character reaches a line, a record or a message."""
+    return "".join("?" if ord(c) < 32 or ord(c) == 127 else c for c in s)
+
+
+def quote(s):
+    return "'" + clean(s).replace("'", "'\\''") + "'"
+
+
+class Objects:
+    """One `git cat-file --batch` for every object a check reads."""
+
+    def __init__(self, repo):
+        self.p = subprocess.Popen(["git", "-C", repo, "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+
+    def get(self, name):
+        """(oid, type, bytes), or None when the name is missing, ambiguous or cannot be asked (a line break)."""
+        if "\n" in name or "\r" in name:
+            return None
+        self.p.stdin.write(name.encode("utf-8", "surrogateescape") + b"\n")
+        self.p.stdin.flush()
+        head = self.p.stdout.readline()
+        parts = head.split()
+        if len(parts) != 3 or not re.match(rb"^[0-9a-f]{40,64}$", parts[0]) or not parts[2].isdigit():
+            return None
+        data = self.p.stdout.read(int(parts[2]))
+        self.p.stdout.read(1)
+        return parts[0].decode(), parts[1].decode(), data
+
+    def text(self, name):
+        got = self.get(name)
+        if got is None or got[1] != "blob":
+            return None
+        return got[2].decode("utf-8", "surrogateescape")
+
+    def close(self):
+        try:
+            self.p.stdin.close()
+            self.p.wait(timeout=30)
+        except Exception:  # noqa: BLE001 - closing never decides anything
+            pass
+
+
+def tree_index(repo, rev):
+    """{folded path: [(real path, object id), ...]} of REV, from one ls-tree."""
+    p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "ls-tree", "-r", "-z", rev], capture_output=True)
+    if p.returncode != 0:
+        raise Refused("cannot list the files of %s" % rev)
+    idx = {}
+    for ent in p.stdout.decode("utf-8", "surrogateescape").split("\0"):
+        meta, tab, path = ent.partition("\t")
+        if tab and len(meta.split()) == 3:
+            idx.setdefault(fold(path), []).append((path, meta.split()[2]))
+    return idx
+
+
+def under(idx, prefix):
+    """{real path: object id} of the files at or under a folded prefix."""
+    return {real: oid for f, hits in idx.items() if prefix == "." or f == prefix or f.startswith(prefix + "/")
+            for real, oid in hits}
+
+
+def region_text(text, path, spec):
+    """The bytes of a region in one version: None when the name is not there; a Refused when it cannot be told."""
+    regs, kind, _ = find_regions(path, text)
+    k, name = parse_spec(spec)
+    if k == "new":
+        raise Refused("is a new: region; a read names what exists")
+    if k == "fn" and kind is None:
+        raise Refused("has no parser for functions (Python, shell and JavaScript have one)")
+    spans = spans_for(spec, regs)
+    if not spans:
+        return None
+    raw = raw_lines(text)
+    return "\0".join("".join(raw[s - 1:e]) for s, e in sorted(spans))
+
+
+def first_parent_files(repo, old, new, paths):
+    """[(commit, [paths])] oldest first: the first-parent commits between the bases that touch any of the paths."""
+    if not paths:
+        return []
+    p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "log", "-m", "--first-parent", "--no-renames",
+                        "--name-only", "-z", "--format=%x01%H", "%s..%s" % (old, new), "--"] +
+                       [":(literal)" + x for x in sorted(paths)], capture_output=True)
+    if p.returncode != 0:
+        raise Refused("cannot read the history between the bases")
+    out = []
+    for chunk in p.stdout.decode("utf-8", "surrogateescape").split("\x01"):
+        sha, nul, rest = chunk.partition("\0")
+        if not nul or not re.match(r"^[0-9a-f]{40,64}$", sha):
+            continue
+        rest = rest[1:] if rest.startswith("\n") else rest
+        out.append((sha, [n for n in rest.split("\0") if n]))
+    out.reverse()
+    return out
+
+
+def reads(repo, old, new, specs_file, merges_file):
+    specs = []
+    with open(specs_file, encoding="utf-8", errors="surrogateescape") as fh:
+        for line in fh:
+            line = line.rstrip("\n").rstrip("\r")
+            if line:
+                path, _, spec = line.partition("\t")
+                specs.append((path, spec))
+    if not specs:
+        return 0
+    label = {}
+    try:
+        with open(merges_file, encoding="utf-8", errors="surrogateescape") as fh:
+            for line in fh:
+                parts = line.rstrip("\n").rstrip("\r").split("\t")
+                if len(parts) == 3 and re.match(r"^[0-9a-f]{40,64}$", parts[0]) and re.match(r"^[A-Z][A-Z0-9]*-[0-9]+$", parts[1]):
+                    label[parts[0]] = "%s (%s)" % (parts[1], clean(parts[2]) or "?")
+    except OSError:
+        pass
+
+    def name(path, spec):
+        return clean(show(path, spec) if spec else path)
+
+    def unknown_all(why):
+        for path, spec in specs:
+            print("READ-UNKNOWN %s: %s" % (name(path, spec), why))
+        return 0
+
+    for rev, what in ((old, "the base the task was claimed on"), (new, "the base now")):
+        if not re.match(r"^[0-9A-Za-z][0-9A-Za-z_./-]*$", rev or ""):
+            return unknown_all("%s is not known (%s), so what changed cannot be told" % (what, clean(rev or "empty")))
+    obj = Objects(repo)
+    try:
+        ends = []
+        for rev, what in ((old, "the base the task was claimed on"), (new, "the base now")):
+            got = obj.get(rev + "^{commit}")
+            if got is None:
+                return unknown_all("%s (%s) is not in this repository (a shallow clone, or not fetched): git fetch origin, "
+                                   "then ask again" % (what, clean(rev)))
+            ends.append(got[0])
+        o, n = ends
+        if o == n:
+            return 0
+        anc = subprocess.run(["git", "-C", repo, "merge-base", "--is-ancestor", o, n], capture_output=True).returncode
+        if anc != 0:
+            return unknown_all("the base the task was claimed on (%s) is %s the base now (%s): the history was rewritten "
+                               "or is incomplete, so what changed cannot be told" % (o[:12], "not an ancestor of" if anc == 1
+                                                                                   else "not comparable with", n[:12]))
+        old_idx, new_idx = tree_index(repo, o), tree_index(repo, n)
+        changed = []  # (line name, note, old real, new real, spec or None for a whole path, files under it)
+        for path, spec in specs:
+            shown = name(path, spec)
+            try:
+                if not spec:
+                    a, b = under(old_idx, path), under(new_idx, path)
+                    if not a and not b:
+                        raise Refused("is not in either base")
+                    if a != b:
+                        files = {f for f in set(a) | set(b) if a.get(f) != b.get(f)}
+                        changed.append((shown, "", None, None, None, files))
+                    continue
+                ro, rn = old_idx.get(path, []), new_idx.get(path, [])
+                if len(ro) > 1 or len(rn) > 1:
+                    raise Refused("names files that differ only in case")
+                ro = ro[0] if ro else None
+                rn = rn[0] if rn else None
+                if ro is None and rn is None:
+                    raise Refused("is not a file in either base")
+                if rn is None:
+                    changed.append((shown, " (the file is no longer in the base)", ro[0], None, spec, {ro[0]}))
+                    continue
+                if ro is not None and ro[1] == rn[1]:
+                    continue
+                tn = obj.text("%s:%s" % (n, rn[0]))
+                if tn is None:
+                    raise Refused("cannot be read in the base now")
+                text_n = region_text(tn, rn[0], spec)
+                if ro is None:
+                    if text_n is None:
+                        raise Refused("is in neither base")
+                    changed.append((shown, " (the file was not in the base the task was claimed on)", None, rn[0], spec, {rn[0]}))
+                    continue
+                to = obj.text("%s:%s" % (o, ro[0]))
+                if to is None:
+                    raise Refused("cannot be read in the base the task was claimed on")
+                text_o = region_text(to, ro[0], spec)
+                if text_o is None and text_n is None:
+                    raise Refused("has no region %s in either base" % spec)
+                if text_o == text_n:
+                    continue
+                note = (" (no longer in the base: deleted or renamed)" if text_n is None else
+                        " (not in the base the task was claimed on)" if text_o is None else "")
+                changed.append((shown, note, ro[0], rn[0], spec, {ro[0], rn[0]}))
+            except Refused as exc:
+                print("READ-UNKNOWN %s: %s." % (shown, clean(str(exc))))
+        if not changed:
+            return 0
+        touched = set()
+        for c in changed:
+            touched |= c[5]
+        try:
+            history = first_parent_files(repo, o, n, touched)
+        except Refused:
+            history = None
+        for shown, note, real_o, real_n, spec, files in changed:
+            who = []
+            if history is None:
+                by = "someone who cannot be named (the history between the bases cannot be read)"
+            else:
+                for sha, names in history:
+                    hit = [x for x in names if x in files]
+                    if not hit:
+                        continue
+                    if spec is not None:
+                        def at(rev):
+                            for x in (real_n, real_o):
+                                t = obj.text("%s:%s" % (rev, x)) if x else None
+                                if t is not None:
+                                    return region_text(t, x, spec)
+                            return None
+                        try:
+                            if at(sha + "^1") == at(sha):
+                                continue
+                        except Refused:
+                            pass  # it touched the file and its region cannot be told there: named, not skipped
+                    who.append(label.get(sha, "commit %s (no task merged it: a direct push?)" % sha[:12]))
+                uniq = []
+                for w in who:
+                    if w not in uniq:
+                        uniq.append(w)
+                by = ", ".join(uniq) if uniq else "a change no first-parent commit between the bases shows (cannot be attributed)"
+            target = real_n or real_o
+            cmd = "git diff %s %s -- %s" % (o[:12], n[:12], quote(target) if target else quote(shown))
+            print("READ-CHANGED %s%s by %s · %s" % (shown, note, by, cmd))
+        return 0
+    finally:
+        obj.close()
+
+
+# ---------------------------------------------------------------- undeclared reads (UAK-207): a suggestion, never a rule
+
+CALL_RE = re.compile(r"([A-Za-z_$][\w$]*)[ \t]*\(")
+WORD_RE = re.compile(r"[A-Za-z_][\w]*")
+GREP_EXT = ["*" + e for e in PY_EXT + SH_EXT + JS_EXT]
+
+
+def suggest(repo, old, new, files_file, specs_file, most=5):
+    """READS? PATH#NAME for the functions and classes of the repository that the lines a task changed inside its own
+    regions name, when neither its Paths nor its Reads hold them: by name, top-level definitions only."""
+    specs = read_tsv(specs_file, 3)
+    obj = Objects(repo)
+    try:
+        order = []
+        for real, folded in read_tsv(files_file, 2):
+            own = [s for label, p, s in specs if label == "self" and p == folded and s]
+            if not own:
+                continue
+            nt, ot = obj.text("%s:%s" % (new, real)), obj.text("%s:%s" % (old, real))
+            if nt is None:
+                continue
+            try:
+                new_regs, kind, _ = find_regions(real, nt)
+                old_regs = find_regions(real, ot)[0] if ot is not None else {}
+            except Refused:
+                continue
+            spans = []
+            for s in own:
+                spans += spans_for(s, new_regs, old_regs)
+            a, b = raw_lines(ot or ""), raw_lines(nt)
+            for _, _, _, j1, j2 in opcodes(a, b):
+                for j in range(j1, j2):
+                    if any(s <= j + 1 <= e for s, e in spans):
+                        words = WORD_RE.findall(b[j]) if kind == "shell" else CALL_RE.findall(b[j])
+                        for w in words:
+                            if w not in order and re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", w) and len(order) < 200:
+                                order.append(w)
+        if not order:
+            return 0
+        alt = "|".join(order)
+        p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "grep", "-z", "-l", "-I", "-E",
+                            "-e", r"(def|class|function)[[:space:]]+(%s)([^A-Za-z0-9_]|$)" % alt,
+                            "-e", r"^[[:space:]]*(%s)[[:space:]]*\(\)" % alt,
+                            "-e", r"(const|let|var)[[:space:]]+(%s)[[:space:]]*=" % alt,
+                            "-e", r"^(%s)[[:space:]]*=" % alt, new, "--"] + GREP_EXT, capture_output=True)
+        found = {}
+        for ent in p.stdout.decode("utf-8", "surrogateescape").split("\0"):
+            if not ent.startswith(new + ":"):
+                continue
+            real = ent[len(new) + 1:]
+            if len(found) >= 50:
+                break
+            text = obj.text("%s:%s" % (new, real))
+            try:
+                regs = find_regions(real, text)[0] if text is not None else {}
+            except Refused:
+                continue
+            for w in order:
+                if w in regs:
+                    found.setdefault(w, []).append(real)
+
+        def held(real, w):
+            f = fold(real)
+            for _, p_, s in specs:
+                if not s and (p_ == "." or f == p_ or f.startswith(p_ + "/")):
+                    return True
+                if s and p_ == f:
+                    nm = parse_spec(s)[1]
+                    if nm == w or w.startswith(nm + ".") or nm.startswith(w + "."):
+                        return True
+            return False
+
+        shown = 0
+        for w in order:
+            for real in sorted(found.get(w, [])):
+                if shown < most and not held(real, w):
+                    print("READS? %s#%s" % (clean(real), w))
+                    shown += 1
+        return 0
+    finally:
+        obj.close()
+
+
 # ---------------------------------------------------------------- command line
 
 def main(argv):
@@ -936,6 +1272,10 @@ def main(argv):
             return plan(opts["repo"], opts["rev"], opts["specs"], opts.get("rev-name"))
         if cmd == "check" and {"repo", "old", "new", "files", "specs", "task"} <= set(opts):
             return check(opts["repo"], opts["old"], opts["new"], opts["files"], opts["specs"], opts["task"])
+        if cmd == "reads" and {"repo", "old", "new", "specs", "merges"} <= set(opts):
+            return reads(opts["repo"], opts["old"], opts["new"], opts["specs"], opts["merges"])
+        if cmd == "suggest" and {"repo", "old", "new", "files", "specs"} <= set(opts):
+            return suggest(opts["repo"], opts["old"], opts["new"], opts["files"], opts["specs"])
     except Refused as exc:
         print("%s %s." % (pos[0] if pos else "the file", exc))
         return 1

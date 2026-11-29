@@ -296,7 +296,48 @@ def scene_suggest(r):
                               "--files", ff.as_posix(), "--specs", sp.as_posix())}
 
 
-SCENES = {"reads": scene_reads, "plan": scene_plan, "suggest": scene_suggest}
+def scene_edges(r):
+    """regions.py reads on a scratch repository: what "changed" means at its edges."""
+    repo = r.scratch / "edges"
+    repo.mkdir()
+    r.g(repo, "init", "-q")
+    r.g(repo, "config", "user.name", "Fixture")
+    r.g(repo, "config", "user.email", "fixture@example.invalid")
+    r.g(repo, "config", "core.autocrlf", "false")
+    revs = {}
+
+    def commit(key, data):
+        if data is None:
+            r.g(repo, "rm", "-q", "lib.py")
+        else:
+            write(repo, "lib.py", data)
+            r.g(repo, "add", "-A")
+        r.g(repo, "commit", "-q", "--allow-empty", "-m", key)
+        revs[key] = r.g(repo, "rev-parse", "HEAD").stdout.strip()
+
+    v1 = LIB.encode()
+    commit("v1", v1)
+    commit("moved", v1.replace(b'def other():\n    return "other"\n', b"").replace(b'def helper():', b'def other():\n    return "other"\n\n\ndef helper():'))
+    commit("crlf", v1.replace(b'def helper():\n    return "helper"\n', b'def helper():\r\n    return "helper"\r\n'))
+    commit("broken", v1 + b"def broken(:\n")
+    commit("deleted", None)
+    r.g(repo, "checkout", "-q", "--orphan", "other-root")
+    commit("orphan", v1)
+    specs = r.scratch / "edges-specs"
+    specs.write_text("lib.py\thelper\nlib.py\tother\n", encoding="utf-8", newline="\n")
+    merges = r.scratch / "edges-merges"
+    merges.write_text("", encoding="utf-8")
+
+    def reads(old, new):
+        return regions_py(r, "reads", "--repo", repo.as_posix(), "--old", old, "--new", new, "--specs", specs.as_posix(),
+                          "--merges", merges.as_posix())
+    v = revs["v1"]
+    return {"moved": reads(v, revs["moved"]), "crlf": reads(v, revs["crlf"]), "broken": reads(v, revs["broken"]),
+            "deleted": reads(v, revs["deleted"]), "orphan": reads(v, revs["orphan"]),
+            "missing": reads("0" * 40, revs["moved"]), "option": reads("--output=x", revs["moved"])}
+
+
+SCENES = {"reads": scene_reads, "plan": scene_plan, "suggest": scene_suggest, "edges": scene_edges}
 
 
 def scene(name):
@@ -361,6 +402,20 @@ def done_reports_a_read_region_that_changed(r):
     st = lines_with(res["status2"].stdout, "READ-CHANGED ")
     expect(sorted(l.split()[1] for l in st) == names, "status --task did not show the same: " + both(res["status2"]))
     expect("Reads: " + READS2 in res["status2"].stdout, "status --task does not show the task's Reads: " + res["status2"].stdout)
+    e = scene("edges")
+    for k, out in e.items():
+        expect(out.returncode == 0 and not out.stderr.strip(), "edges %s: regions.py failed: %s%s" % (k, out.stdout, out.stderr))
+    expect(e["moved"].stdout == "", "a region moved but identical was reported: " + e["moved"].stdout)
+    expect([l.split()[1] for l in lines_with(e["crlf"].stdout, "READ-CHANGED ")] == ["lib.py#helper"],
+           "a line-ending change is not a change of that region only: " + e["crlf"].stdout)
+    expect(len(lines_with(e["broken"].stdout, "READ-UNKNOWN ")) == 2 and "does not parse" in e["broken"].stdout
+           and "READ-CHANGED" not in e["broken"].stdout, "a version that does not parse is not unknown: " + e["broken"].stdout)
+    expect(len(lines_with(e["deleted"].stdout, "READ-CHANGED ")) == 2 and "the file is no longer in the base" in e["deleted"].stdout,
+           "a deleted file is not a change: " + e["deleted"].stdout)
+    for k, why in (("orphan", "not an ancestor"), ("missing", "not in this repository"), ("option", "is not known")):
+        got = e[k].stdout
+        expect(len(lines_with(got, "READ-UNKNOWN ")) == 2 and why in got and "READ-CHANGED" not in got,
+               "%s base: not two READ-UNKNOWN lines saying %r: %s" % (k, why, got))
     ten, took = res["ten"]
     expect(ten.returncode == 0, "regions.py reads failed on ten regions: " + ten.stdout + ten.stderr)
     expect(sorted(l.split()[1] for l in lines_with(ten.stdout, "READ-CHANGED ")) == ["app/lib.py#helper", "app/lib.py#stable"],
@@ -391,8 +446,10 @@ def the_gate_records_reads_changed_after_approval(r):
     res = scene("reads")
     rec = res["rec2"]
     rc = field(rec, "Reads-Changed")
-    expect(rc.startswith("app/lib.py#helper by HACK-005 (agent-4)"), "no Reads-Changed for helper by HACK-005: " + rec)
-    expect("stable" not in rc and "gone" not in rc, "Reads-Changed lists changes the reviewed code already had: " + rc)
+    expect("app/lib.py#helper by HACK-005 (agent-4)" in rc, "no Reads-Changed for helper by HACK-005: " + rec)
+    expect("stable" not in rc, "Reads-Changed lists a change the reviewed code already had: " + rc)
+    # gone was deleted before the code was reviewed: in neither base now, so it can only be unknown, never silent.
+    expect("unknown: app/lib.py#gone: has no region gone in either base" in rc, "a read that names nothing is silent: " + rc)
     msgs = [l for l in res["log"].splitlines() if l.startswith("- ") and "| HACK-002 |" in l and "READ-CHANGED" in l]
     to = sorted(l.split(" | ")[3] for l in msgs)
     expect(to == ["agent:agent-2", "agent:judge"], "not one message to the reviewer and one to the author: %r\n%s" % (to, "\n".join(msgs)))
@@ -444,7 +501,7 @@ TESTS = [reads_never_block_a_claim, a_missing_read_region_is_refused_at_plan, do
          done_names_who_changed_it, the_gate_records_reads_changed_after_approval, the_merge_is_not_refused,
          undeclared_reads_are_suggested, a_task_without_reads_is_unchanged]
 NEEDS = {"reads_never_block_a_claim": ("reads", "plan"), "a_missing_read_region_is_refused_at_plan": ("plan",),
-         "done_reports_a_read_region_that_changed": ("reads",), "done_names_who_changed_it": ("reads",),
+         "done_reports_a_read_region_that_changed": ("reads", "edges"), "done_names_who_changed_it": ("reads",),
          "the_gate_records_reads_changed_after_approval": ("reads",), "the_merge_is_not_refused": ("reads",),
          "undeclared_reads_are_suggested": ("reads", "suggest"), "a_task_without_reads_is_unchanged": ("reads",)}
 

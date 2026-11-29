@@ -68,7 +68,7 @@ task_criteria() {
   local c
   c=$(awk -v id="$ID" '/^## / { on = ($2 == id); next } /^# / { on = 0 } on && NF {
       s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*[-*][[:space:]]*/, "", s)
-      if (s ~ /^(Priority|Paths|Depends on|Verify|Next step|Estimate|Uses contract|Related|Contracts|Freeze-Allowed|Follow-up of)[[:space:]]*:/) next
+      if (s ~ /^(Priority|Paths|Reads|Depends on|Verify|Next step|Estimate|Uses contract|Related|Contracts|Freeze-Allowed|Follow-up of)[[:space:]]*:/) next
       print }' "$BACKLOG" 2>/dev/null | head -n 30)
   [ -z "$c" ] || { say "Criteria:"; say "$c"; }
 }
@@ -192,6 +192,32 @@ regions_py() {
   fi
   [ -n "${UAK_REGIONS_PY:-}" ] || { printf '%s\n' "Regions (PATH#NAME) need Python 3.8+ (python3, python or py) to be checked; none was found, so the change is refused: install Python or claim the whole file."; return 1; }
   "$UAK_REGIONS_PY" "$UAK_BIN/lib/regions.py" "$@"
+}
+# The read footprint (UAK-207): `Reads:` names files or regions a task depends on and does not change. It never takes part
+# in a claim or an overlap (only Paths do); what it read is compared between two bases by regions.py reads, which prints
+# READ-CHANGED / READ-UNKNOWN lines. A task with no Reads runs none of this.
+# Every task record that landed, as "MERGE-COMMIT<TAB>ID<TAB>OWNER": who changed a region is the task whose merge it was.
+reads_merges() { # $1 the output file
+  awk 'FNR == 1 { if (m != "") print m "\t" id "\t" o; m = ""; id = ""; o = "" }
+       { sub(/\r$/, "") } /^ID: / { id = substr($0, 5) } /^Owner: / { o = substr($0, 8) } /^Merge-Commit: / { m = substr($0, 15) }
+       END { if (m != "") print m "\t" id "\t" o }' "$TX"/tasks/*.md > "$1" 2>/dev/null || : > "$1"
+}
+# READ-CHANGED / READ-UNKNOWN lines for the reads in the file $4 (normalize_paths lines) between $2 and $3 in the repository
+# $1. Never fails and never prints nothing for something it could not check: a missing Python or a crash is READ-UNKNOWN.
+reads_compare() { # $1 repo, $2 old base, $3 new base, $4 the reads (path<TAB>spec or path)
+  local out rc=0
+  [ -s "$4" ] || return 0
+  if [ -n "$2" ] && [ "$2" = "$3" ]; then return 0; fi
+  reads_merges "$TXROOT/reads-merges"
+  out=$(regions_py reads --repo "$1" --old "${2:--}" --new "${3:--}" --specs "$4" --merges "$TXROOT/reads-merges" 2>&1) || rc=$?
+  if [ "$rc" -eq 0 ]; then printf '%s\n' "$out" | grep -E '^READ-(CHANGED|UNKNOWN) ' || :; return 0; fi
+  out=$(printf '%s' "$out" | tr '\r\n\t' '   ' | cut -c 1-300)
+  awk -F'\t' -v why="$out" '{ n = (NF > 1 && $2 != "") ? $1 "#" $2 : $1; gsub(/[[:cntrl:]]/, "?", n); print "READ-UNKNOWN " n ": the check failed (" why ")" }' "$4"
+}
+# "PATH#NAME by X; unknown: PATH#NAME: why" from those lines, one line, no bar: what a record or a worklog event keeps.
+reads_summary() { # stdin: the lines
+  sed -n 's/^READ-CHANGED \(.*\) · git diff .*/\1/p; s/^READ-UNKNOWN /unknown: /p' |
+    tr '|\t' '/ ' | awk 'NF { printf "%s%s", (n++ ? "; " : ""), $0 }'
 }
 owner_rows() {
   [ -f "$OWNERS" ] || return 0

@@ -4,14 +4,27 @@
 # The regions a plan names (UAK-204) exist in the base branch as the remote has it: every PATH#NAME is a function, class,
 # method or marked block of that file there; PATH#new:NAME is not; a file with no parser takes only marked blocks. One
 # sentence per problem, with the names the file does have. A Paths with no # starts nothing (no fetch, no Python).
-plan_regions_check() { # $1 ID, $2 its Paths
+plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (default Paths)
   case "$2" in *'#'*) ;; *) return 0;; esac
-  local out
-  normalize_paths "$2" > "$TXROOT/plan-regions-all" || { die "Invalid Paths for $1."; return 0; }
+  local out what="$1 names" field=${3:-Paths}
+  [ "$field" = Paths ] || what="$1's $field names"
+  normalize_paths "$2" > "$TXROOT/plan-regions-all" || { die "Invalid $field for $1."; return 0; }
   grep "$(printf '\t')" "$TXROOT/plan-regions-all" > "$TXROOT/plan-regions" || return 0
   git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/plan-base" 2>/dev/null || { conflict "Could not read the base branch $BASE to check the regions of $1."; return 0; }
   out=$(regions_py plan --repo "$TX" --rev refs/uak/plan-base --rev-name "$BASE" --specs "$TXROOT/plan-regions") ||
-    conflict "$1 names regions that cannot be found in the base ($BASE): $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Regions are names in the base, never line numbers; a new one is PATH#new:NAME."
+    conflict "$what regions that cannot be found in the base ($BASE): $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Regions are names in the base, never line numbers; a new one is PATH#new:NAME."
+}
+# The read footprint (UAK-207): `Reads:` (optional) is checked like Paths, region by region in the base, and a read names
+# what exists: PATH#new:NAME is refused there (what a task creates goes in its Paths). Reads never take part in a claim.
+plan_reads_check() { # $1 ID, $2 its Reads
+  [ -n "$2" ] || return 0
+  local err
+  err=$(normalize_paths "$2" 2>&1 >/dev/null) || { die "Invalid Reads for $1: $(printf '%s' "$err" | head -n 2 | tr '\n' ' ')A read is a file, a directory or PATH#NAME inside the repository."; return 0; }
+  err=$(normalize_paths "$2" 2>/dev/null | awk -F'\t' '$2 ~ /^new:/ { printf "%s%s#%s", (n++ ? ", " : ""), $1, $2 }')
+  if [ -n "$err" ]; then
+    die "$1's Reads names a new region ($err): a task reads what exists in the base; what it creates goes in its Paths (PATH#new:NAME)."; return 0
+  fi
+  plan_regions_check "$1" "$2" Reads
 }
 # `plan FILE --amend`: new Paths, Verify or criteria for tasks already published, before their review.
 # The amended section replaces the old one wherever the backlog is read (claims backlog/AMEND.md, last one wins);
@@ -32,6 +45,7 @@ plan_amend_mutate() {
     done
     ! e=$(verify_parse_error "$(ID=$id BACKLOG=$PLAN_FILE task_field Verify)") ||
       die "$id's Verify does not parse ($e): check its quotes. The merge gate runs it with bash -c."
+    plan_reads_check "$id" "$(ID=$id BACKLOG=$PLAN_FILE task_field Reads)"
     st=$(field "$TX/tasks/$id.md" State); st=${st:-AVAILABLE}
     case "$st" in
       AVAILABLE|CLAIMED|BLOCKED) ;;
@@ -146,6 +160,7 @@ plan_mutate() {
     ! e=$(verify_parse_error "$(BACKLOG=$PLAN_FILE task_field Verify)") ||
       die "$ID's Verify does not parse ($e): check its quotes. The merge gate runs it with bash -c."
     plan_regions_check "$ID" "$(BACKLOG=$PLAN_FILE task_field Paths)"
+    plan_reads_check "$ID" "$(BACKLOG=$PLAN_FILE task_field Reads)"
   done
   # A task the claim would refuse for good (its Paths under another task's OWNERS row): said now, not at claim time.
   { cat "$BACKLOG"; printf '\n'; cat "$PLAN_FILE"; } > "$TXROOT/plan-backlog"
