@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1795931448
+Updated: 1795931856
 AVAILABLE: UAK-163 UAK-167 UAK-207 
 CLAIMED: UAK-166 
 BLOCKED: -
@@ -14,11 +14,11 @@ UAK-166 | CLAIMED | kit-a3 | until 1795945764
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1795888705 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-163 Paths: kit/.uak/bin/lib/setup.html, kit/.uak/bin/lib/setup.py, kit/.uak/bin/start, kit/.uak/bin/lib/das
 - 1795904341 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-205 | Why: backlog without PR (Plan-Channel: claims)
 - 1795905781 | allow | JoahanMorales | test change: UAK-205 | Why: las dos aserciones se movieron a una función nueva sin cambiar lo que comprueban
 - 1795906622 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-206 UAK-208 UAK-207 | Why: backlog without PR (Plan-Channel: claims)
 - 1795924509 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-208 Paths: kit/.uak/bin/lib/claim.sh, kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/metrics, kit/.uak/bin/
+- 1795931856 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-209 UAK-210 | Why: backlog without PR (Plan-Channel: claims)
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
