@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1795985643
+Updated: 1795986847
 AVAILABLE: UAK-167 UAK-212 
 CLAIMED: UAK-163 UAK-211 
 BLOCKED: -
@@ -15,11 +15,11 @@ UAK-211 | CLAIMED | kit-a4 | until 1796000037
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1795940023 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-211 UAK-212 | Why: backlog without PR (Plan-Channel: claims)
 - 1795947933 | deadline lease/UAK-166/1795947184 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1795981380 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-166 | Why: scope or criteria fixed before review
 - 1795981385 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-163 Paths: pages/setup/js-01-core.js, pages/setup/js-06-blocked-resume.js, pages/setup/js-07-closed-roles.j
 - 1795985083 | allow | JoahanMorales | test change: UAK-166 | Why: the bound of dash.html goes from 256 to 320 KiB, as the amend v612-amend-166-size.md says
+- 1795986847 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-163 Paths: pages/setup/js-01-core.js, pages/setup/js-06-blocked-resume.js, pages/setup/js-07-closed-roles.j
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
