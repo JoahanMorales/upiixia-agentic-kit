@@ -1350,7 +1350,7 @@ def review_queue_orders_overdue_first(root, tmp):
     assert "%d %%" % exp["T-2"] in rows[0] and "waiting for a reviewer" in rows[0], "M: T-2 used 1500 s of 1000: %r" % rows[0]
     assert "kit-9" in rows[1] and "%d %%" % exp["T-3"] in rows[1], "M: T-3's reviewer and share: %r" % rows[1]
     assert "bad" in " ".join(c for x in find(m, lambda t: "r" in classes(t))[:1] for c in classes(x)), "M: the figure over the lease is marked"
-    tl = text_of(l)
+    tl = text_of(l).replace("\xa0", " ")
     assert "first review" in tl and "second review" in tl and "25 min" in tl, "L adds the titles and the time open: %r" % tl
     flip = sized(root, tmp, data, "queue", "M", mutate="d.tasks.reverse();")
     assert [text_of(x)[:3] for x in find(flip, lambda t: t["t"] == "li")] == [r[:3] for r in rows], "the order does not depend on the data's order"

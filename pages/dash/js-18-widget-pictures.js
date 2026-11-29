@@ -42,9 +42,12 @@
     mins.forEach(function (m, i) { kids.push(sv("circle", { class: "gr", cx: X(m), cy: y, r: i ? 4 : 6 })); });
     return pic(w, ht, L('Last integrations'), kids);
   }
-  function plotMark(w, ht, plan, time) {
-    var pl = 8, pb = 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100);
-    var kids = [sv("rect", { class: "band", x: pl, y: 4, width: W, height: Hh }), sv("line", { class: "dg", x1: X(0), y1: Y(0), x2: X(100), y2: Y(100) }), sv("line", { class: "gp", x1: X(time), y1: Y(plan), x2: X(time), y2: Y(time) }), sv("circle", { class: "pt", cx: X(time), cy: Y(plan), r: 5 })];
+  function plotMark(w, ht, plan, time, lab) {
+    var pl = lab ? 28 : 8, pb = lab ? 18 : 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100), gap = plan - time;
+    var kids = [sv("rect", { class: "band", x: pl, y: 4, width: W, height: Hh }), sv("line", { class: "dg", x1: X(0), y1: Y(0), x2: X(100), y2: Y(100) }), sv("line", { class: "fz", x1: X(100), y1: 4, x2: X(100), y2: 4 + Hh }),
+      sv("line", { class: "gp", x1: X(time), y1: Y(plan), x2: X(time), y2: Y(time) }), sv("circle", { class: "pt", cx: X(time), cy: Y(plan), r: 5 })];
+    if (lab) kids.push(sx(pl - 4, 14, "100", null, "end"), sx(pl - 4, 4 + Hh, "0", null, "end"), sx(pl + 4, 16, L('plan %')), sx(X(100) - 4, 16, L('freeze'), null, "end"), sx(w - 8, ht - 4, L('time gone, %'), null, "end"),
+      gap < 0 ? sx(X(time) - 8, (Y(plan) + Y(time)) / 2 + 4, -gap + " " + L('pts'), "redt", "end") : null);
     return pic(w, ht, L('Plan integrated') + " " + plan + " %, " + L('time gone') + " " + time + " %", kids);
   }
   function seqMark(w, who, ms, rh, names) {
@@ -58,8 +61,8 @@
   }
   function popMark(items, gap) {
     var mx = Math.max.apply(null, [150].concat(items.map(x => x.v))) * 1.1, X = v => (v / mx * 100).toFixed(1);
-    return h("div", { class: "ll", style: "gap:" + (gap || 8) + "px" }, items.map(function (x) {
-      var o = x.v > 100;
+    return h("div", { class: "ll" + (gap ? " big" : "") }, items.map(function (x) {
+      var o = !!x.red;
       return h("div", { class: "r" }, [h("span", { text: x.id }), h("span", { class: "t" }, [h("s", { style: "left:" + X(100) + "%" }), h("u", { class: o ? "o" : null, style: "left:" + X(Math.min(x.v, 100)) + "%;width:" + (X(Math.max(x.v, 100)) - X(Math.min(x.v, 100))).toFixed(1) + "%" }), h("b", { class: o ? "o" : null, style: "left:" + X(x.v) + "%" })]), h("span", { class: "v" + (o ? " bad" : ""), text: x.v + " %" })]);
     }));
   }

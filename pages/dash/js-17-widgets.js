@@ -14,7 +14,7 @@
     return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
       pic: { S: () => colMark(items), M: () => colMark(items, 1) },
       fn: { S: [f.t.id + " · ", B(f.who ? L('reviewer') + " " + f.who : L('no reviewer'))], L: [L('Columns: share of the lease used. Dashed line: 100 %.')] },
-      rows: list.map(x => row(tid(x.t.id), trSub(x.t.sub.text), x.who ? L('reviewer') + " " + x.who : L('no reviewer yet'), x.t.title + " · " + (x.who || L('no reviewer')) + " · " + L('open') + " " + span(x.open), lease ? x.v + " %" : span(x.open), x.late)) };
+      rows: list.map(x => row(tid(x.t.id), x.t.title || trSub(x.t.sub.text), trSub(x.t.sub.text) + " · " + (x.who ? L('reviewer') + " " + x.who : L('no reviewer yet')), trSub(x.t.sub.text) + " · " + (x.who ? L('reviewer') + " " + x.who : L('no reviewer')) + " · " + (L('open') + " " + span(x.open)).replace(/ /g, "\u00a0"), lease ? x.v + " %" : span(x.open), x.late)) };
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
@@ -26,7 +26,7 @@
       if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
       since = since || (t && (t.progress_changed || t.updated)) || 0;
       var k = !t || stalledMin(t, g) ? "quiet" : t.state === "CLAIMED" && !waitingOn(t).length ? "" : "wait", mins = since ? (g - since) / 60 : 0;
-      return { a: a.name, k: k, t: t, segs: t ? [{ s: mins, e: 0, k: k }] : [], d: t && since ? span(g - since) : L('no task'), bad: k === "quiet", a2: t ? (t.progress || "") : L('no live task') };
+      return { a: a.name, k: k, t: t, segs: t ? [{ s: mins, e: 0, k: k }] : [], d: t && since ? span(g - since) : L('no task'), bad: k === "quiet" && !!t, a2: t ? (t.progress || "") : L('no live task') };
     });
     var on = rows.filter(r => !r.k).length;
     return { n: String(rows.length), k: String(on), cap: L('of') + " " + rows.length + " " + L('agents building'),
@@ -54,11 +54,16 @@
     if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.') };
     if (!d.freeze || !d.started || d.freeze <= d.started) return { why: L('No freeze set: uak clock START DEADLINE --write') };
     var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
-    var r = (t, w, bad) => row(null, t, null, null, w, bad), rows = [r(L('Plan integrated'), p.done + " %"), r(L('Time gone'), t + " %", t > p.done), r(left > 0 ? L('Freeze in') : L('Frozen'), left > 0 ? span(left) : "", left <= 0),
-      r(L('Integrated'), Math.round(p.total * p.done / 100) + " " + L('of') + " " + p.total)];
+    var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
+    d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
+    var segs = states.filter(x => cnt[x[0]]), plot = z => () => plotMark(236, z, p.done, t, 1);
+    var side = function (big) {
+      return h("div", { class: "big2" }, [h("b", { class: "k", text: p.done + " %" }), h("span", { class: "cap", text: L('of the plan integrated') }), h("b", { class: "k", text: t + " %" }), h("span", { class: "cap", text: L('of the time gone') }),
+        h("p", { class: "fn" }, [h("span", { text: left > 0 ? L('Freeze in') + " " : L('Frozen') }), left > 0 ? B(span(left)) : null]), big ? h("p", { class: "fn" }, [h("span", { text: L('The red line is the gap: work that should be done by now.') })]) : null]);
+    };
     return { n: "hackathon", k: (diff > 0 ? "+" : "") + diff, kc: diff < 0 ? "bad" : "", cap: diff < 0 ? L('points behind the clock') : L('points on or ahead of the clock'),
-      pic: { S: () => plotMark(240, 96, p.done, t), M: () => plotMark(236, 148, p.done, t), L: () => plotMark(236, 256, p.done, t) }, rows: rows,
-      fn: { L: [L('The red line is the gap.')] } };
+      pic: { S: () => plotMark(240, 96, p.done, t), M: plot(148), L: plot(272) }, side: { M: () => side(0), L: () => side(1) },
+      foot: { L: () => h("div", { class: "sb" }, [h("div", { class: "sbar" }, segs.map(x => h("i", { style: "flex:" + cnt[x[0]] + ";background:var(" + x[1] + ")" }))), h("div", { class: "sleg" }, segs.map(x => h("span", {}, [h("i", { style: "background:var(" + x[1] + ")" }), h("span", { text: rowLabel(x[0]) + " " + cnt[x[0]] })])))]) } };
   }
   function mergesModel(d) {
     var g = d.generated, r = idx(d.reviews || [], "task"), done = d.tasks.filter(t => t.state === "INTEGRATED").sort((a, c) => (c.updated || 0) - (a.updated || 0) || (a.id < c.id ? -1 : 1));
@@ -80,7 +85,7 @@
     function seq(c, w, rh, names) { var l = ms(c), who = []; l.forEach(function (x) { [x.f, x.to].forEach(function (p) { if (who.indexOf(p) < 0) who.push(p); }); }); who.sort((a, b) => (b === "you") - (a === "you")); return seqMark(w, who.slice(0, 6), l.filter(x => who.indexOf(x.f) < 6 && who.indexOf(x.to) < 6), rh, names); }
     var f = all[0];
     return { n: all.length + (n ? " · " + n + " " + L('for you') : ""), k: String(n), kc: n ? "hot" : "", cap: L('messages for you'),
-      pic: { S: () => seq(3, 240, 24), M: () => seq(4, 236, 28), L: () => seq(5, 260, 40, 1) }, mr: 4,
+      pic: { S: () => seq(3, 240, 24), M: () => seq(4, 236, 28), L: () => seq(5, 228, 64, 1) }, mr: 3, lr: 5,
       fn: { S: [B(f.from), " " + ago(f.t || g, g) + ": " + (f.text || "")] },
       rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); var r = row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g)); r.hot = you(m); return r; }) };
   }
@@ -93,11 +98,11 @@
     if (!items.length) return { why: Object.keys(bt).some(k => bt[k] > 0) ? L('No task with spend has an estimate in hours.') : L('No token spend recorded: uak tokens --publish') };
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
-    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 7);
-    return { n: items.length + (over ? " · " + over + " " + L('over') : ""), k: f.v + " %", kc: f.v > 100 ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
-      pic: { S: () => barMark(f.v), M: () => popMark(top.slice(0, 4)), L: () => popMark(top, 24) }, mr: 0,
+    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 6); top.forEach(function (x, i) { x.red = x.v >= 120 || (i === 0 && x.v > 100); });
+    return { n: items.length + (over ? " · " + over + " " + L('over') : ""), k: f.v + " %", kc: f.red ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
+      pic: { S: () => barMark(f.v), M: () => popMark(top.slice(0, 4)), L: () => popMark(top.slice(0, 6), 1) }, mr: 0, lr: 6,
       fn: { S: [tokFmt(Math.round(f.rate)) + "/h " + L('against') + " " + tokFmt(Math.round(avg)) + "/h"], M: [L('Dot: tokens per hour. Dashed line: the average.')], L: [B(tokFmt(tok)), " " + L('in') + " " + hrs + " h " + L('of estimates')] },
-      rows: top.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, tokFmt(Math.round(x.rate)) + "/h", x.v > 100)) };
+      rows: top.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, tokFmt(Math.round(x.rate)) + "/h", false)) };
   }
   function tokFmt(n) { return n >= 1e3 ? M(n) : String(n); }
   var TILES = [["queue", () => L('Review queue'), "board", 'Board', queueModel, 0], ["blockers", () => L('What unblocks what'), "board", 'Board', blockersModel, 0],
@@ -106,6 +111,8 @@
     ["cost", () => L('Cost per task'), "tokens", 'Tokens', costModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; });
   var TILE_NAMES = TILES.map(t => t.n);
   var CATS = ['Decide', 'The team', 'Time and cost', 'Verify'];
+  var ASK = { queue: () => L('Which reviews are about to expire?'), blockers: () => L('What holds the rest back?'), talk: () => L('Who is talking to whom, and what do they want from me?'), mine: () => L('What are my agents doing right now?'), merges: () => L('What landed, and at what rhythm?'), clock: () => L('Is the plan keeping up with the clock?'), cost: () => L('Which task is over its estimate?') };
+  var CATSUB = [() => L('What needs a decision from you.'), () => L('Who is doing what, and who is talking to whom.'), () => L('The clock, the plan and the tokens.'), () => L('What fails and what is live.')];
   function rowNode(r, sz) {
     var big = sz === "L", sm = big ? r.l : r.s, txt = h("div", { style: "min-width:0" }, [h("span", { class: "t", text: r.t }), sm ? h("small", { text: sm }) : null, big && r.more ? h("small", { text: r.more }) : null]);
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
@@ -117,11 +124,12 @@
     if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why", text: o.why })]);
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
+    if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);
     var main = h("div", { class: "ti", style: "gap:4px" }, kids.concat([sz === "M" && fnNode(fn.M)]));
     if (sz === "M") return o.st ? h("div", { class: "ti" }, kids.concat([rows(o.mr === undefined ? 3 : o.mr)])) : o.mr === 0 ? h("div", { class: "ti" }, kids.concat([fnNode(fn.M)])) : h("div", { class: "ti m" }, [main, rows(o.mr || 3)]);
     if (o.ls === 2) return h("div", { class: "ti l" }, [rows(3)]);
     if (o.ls === 1 || o.st) return h("div", { class: "ti l" }, kids.concat([rows(6), fnNode(fn.L)]));
-    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(7)]), fnNode(fn.L)]);
+    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(o.lr || 7)]), fnNode(fn.L)]);
   }
   function tileNode(def, d, sz, x) {
     var o = def.model(d);
