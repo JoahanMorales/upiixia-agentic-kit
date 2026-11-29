@@ -82,12 +82,19 @@ normalize_paths() {
   # A region (UAK-204): `PATH#NAME`, `PATH#block:NAME`, `PATH#new:NAME`, and `#NAME` alone for another region of the
   # file before it, is printed "path<TAB>spec" (the path folded like any path, the name as written: Python names have
   # case). A # that starts no region name stays part of the path (`notes#1.txt`); `\#` is always a #  of the name.
+  # UAK-209: `PATH#row:KEY` and `PATH#new:row:KEY`, rows of a Markdown table (lib/regions.py says which); a KEY has no
+  # space, comma, quote, backslash, control or shell character (it reaches messages and suggested commands as written).
   local rv=
   case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'};; esac
   # Accented capitals fold too (awk's tolower leaves UTF-8 bytes alone): Botón and BOTÓN are one file on macOS and
   # Windows. Byte-sequence replacements, the same under GNU and BSD sed.
   printf '%s\n' "$1" | sed 's/Á/á/g;s/É/é/g;s/Í/í/g;s/Ó/ó/g;s/Ú/ú/g;s/Ü/ü/g;s/Ñ/ñ/g;s/À/à/g;s/È/è/g;s/Ì/ì/g;s/Ò/ò/g;s/Ù/ù/g;s/Â/â/g;s/Ê/ê/g;s/Î/î/g;s/Ô/ô/g;s/Û/û/g;s/Ç/ç/g;s/Ã/ã/g;s/Õ/õ/g' | awk -v rv="${rv:-?}" '
-    BEGIN {bad=0}
+    BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)}
+    function rowkey(k,   i) {
+      if(k=="" || k ~ /[[:space:][:cntrl:]]/) return 0
+      for(i=1;i<=length(KEYBAD);i++) if(index(k, substr(KEYBAD,i,1))) return 0
+      return 1
+    }
     function norm(p,   n, seg, i, out) {
       gsub(/\\/,"/",p); while(p ~ /^\.\//) sub(/^\.\//,"",p);
       gsub(/\/+/,"/",p);
@@ -122,8 +129,11 @@ normalize_paths() {
       if(!h || (path!="" && spec !~ /^(block|new):[A-Za-z0-9_.$-]+$/ && spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ &&
                spec !~ /^[A-Za-z_$][A-Za-z0-9_$-]*(\.[A-Za-z_$][A-Za-z0-9_$-]*)*$/)) { prev=s; expand(s); return }
       if(path=="") { bad=1; say("uak: #" spec " names no file: write it after one (PATH#NAME,#OTHER)."); return }
-      if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec !~ /^(block|new):/) {
+      if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec !~ /^(block|new|row):/) {
         bad=1; say("uak: " path "#" spec ": the region kind " substr(spec,1,index(spec,":")) " is unknown to this uak (" rv "); the plan needs a newer uak: update the kit."); return }
+      if(spec ~ /^(new:)?row:/ && !rowkey(substr(spec, index(spec, "row:") + 4))) {
+        h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
+        bad=1; say("uak: " h ": a row KEY is the first word of the row" sprintf("%c",39) "s first cell (it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a row with another KEY is claimed with the whole file."); return }
       prev=path
       if(index(path,"{")) { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
       out=norm(path)
@@ -144,8 +154,8 @@ normalize_paths() {
 }
 # Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either
 # is the whole file, or their regions overlap: one function name is the other or its parent (Class and Class.method),
-# a block only with the same block (and with any function or new region of the file: a block may hold them), a new
-# region with the same name. Names, not lines: no file is read here (claim, next and plan stay as fast as before).
+# a block only with the same block (and with any function, row or new region of the file: a block may hold them), a new
+# region with the same name, a row (UAK-209) only with the same KEY (row:KEY or new:row:KEY; claim is not claims). Names, not lines: no file is read here (claim, next and plan stay as fast as before).
 overlaps() {
   awk -F'\t' 'NR==FNR {a[++n]=$0;next}
     {for(i=1;i<=n;i++) if(region_overlap(a[i], $0)) exit 1}
@@ -159,6 +169,7 @@ overlaps() {
       ky=""; ny=sy; if(sy ~ /^(block|new):/) { ky=substr(sy,1,index(sy,":")-1); ny=substr(sy,index(sy,":")+1) }
       if(kx=="block" || ky=="block") return (kx==ky) ? nx==ny : 1
       if(kx=="new" && ky=="new") return nx==ny
+      if(nx ~ /^row:/ || ny ~ /^row:/) return nx==ny
       return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1
     }' "$1" "$2"
   [ "$?" -eq 1 ]
@@ -179,6 +190,7 @@ overlap_on() {
       ky=""; ny=sy; if(sy ~ /^(block|new):/) { ky=substr(sy,1,index(sy,":")-1); ny=substr(sy,index(sy,":")+1) }
       if(kx=="block" || ky=="block") return (kx==ky) ? nx==ny : 1
       if(kx=="new" && ky=="new") return nx==ny
+      if(nx ~ /^row:/ || ny ~ /^row:/) return nx==ny
       return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1
     }' "$1" "$2"
 }

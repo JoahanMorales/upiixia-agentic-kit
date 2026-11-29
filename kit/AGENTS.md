@@ -23,7 +23,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 ## 3. Parallel work
 1. State lives only on the `claims` branch. `.uak/TASKS.md` is a stateless backlog.
 2. The states are AVAILABLE, CLAIMED, BLOCKED, REVIEW, INTEGRATED and CANCELLED.
-3. One task = one branch + one worktree + one claim. Never edit files/regions reserved by another task or owned in `OWNERS.md`. Ask instead: `uak msg ID --kind request "file · change · why"`.
+3. One task = one branch + one worktree + one claim. Never edit files/regions/rows (`#row:KEY`) another task reserves or `OWNERS.md` owns. Ask instead: `uak msg ID --kind request "file · change · why"`.
 4. The hooks send heartbeats. Without hooks, run `uak heartbeat ID` every 10 min.
 5. Low on context: `/uak-handoff`, then `uak release ID` (or `uak handover ID --to NAME`). The next owner inherits your summary. Never leave without a summary.
 6. Someone else's lease expired: read `uak status --task ID --summary`, then `uak release ID --expired --read-summary TOKEN`.
@@ -52,7 +52,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 7. A trap that will bite the next agent is `uak learn "what · where · what to do"`, not a message: `uak next` shows it to whoever works on those paths.
 
 ## 6. Context and tokens
-1. Explore with the code map first (`uak map show`, `map find NAME`, `map users FILE`), then read by ranges (`rg`, `sed -n`). Never `cat` big files or logs.
+1. Explore with the code map first (`uak map show`, `map find NAME`, `map users FILE`), then read by ranges (`rg`, `sed -n`). Never `cat` big files, logs or lockfiles.
 2. Route work by cost: the fast tier reads and searches, the lead builds, the strong tier reviews only at plan lock, a repeated failure or done (`.uak/docs/ORCHESTRATION.md`). Subagents return only summaries.
 3. `uak tokens` shows real spend per task and model. Follow `uak pace`: `surge` = spend more (more scouts, `uak up`), `conserve` = fast tier only, `critical` = finish the criterion, checkpoint, hand off.
 4. One task = one session: `/uak-handoff`, then `/clear`.

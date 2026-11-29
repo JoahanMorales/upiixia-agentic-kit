@@ -595,6 +595,7 @@ rm_coord_mutate() {
       put "$RECORD" Task-Tip "$RM_REVIEWED_TIP"; put "$RECORD" Integration-Proof ancestry
       put "$RECORD" Smoke "${RM_SMOKE_NOTE:-full}"
       [ -z "${RM_REGENERATED:-}" ] || put "$RECORD" Regenerated "$RM_REGENERATED"
+      [ -z "${RM_ROWS_JOINED:-}" ] || put "$RECORD" Rows-Joined "$RM_ROWS_JOINED"
       if [ -n "${RM_READS_LIST:-}" ]; then
         put "$RECORD" Reads-Changed "$RM_READS_LIST"
         local rd_msg rd_cmd
@@ -606,7 +607,7 @@ rm_coord_mutate() {
       if [ "$RM_CI_RELEASED" = yes ]; then put "$RECORD" Merge-Policy ci; put "$RECORD" Merge-Checks "$RM_CI_COUNT: $RM_CI_CHECKS"; fi
       [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
-      update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
+      update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
       rm -f "$CLAIM" "$lock"; put "$TX/queue/$ID.md" State INTEGRATED; put "$TX/queue/$ID.md" Commit "$RM_CANDIDATE"
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE";;
   esac
@@ -1162,8 +1163,9 @@ rm_prepare_candidate() {
   git -C "$RM_BUILD" checkout -q --detach "$RM_BASE_TIP" || return 1
   # Validates the merge with the current base without rewriting the approved SHA.
   # A conflict only in files the base declares Generated: is resolved by regenerating them (UAK-203, rm_generated_conflict).
-  RM_REGEN= RM_REGENERATED= RM_GEN_HINT=
-  git -C "$RM_BUILD" merge --no-ff --no-commit "$RM_REVIEWED_TIP" > "$TXROOT/candidate-merge.log" 2>&1 || rm_generated_conflict || {
+  # A conflict only in rows the task holds (and generated files) is joined and proved (UAK-210, rm_row_conflict).
+  RM_REGEN= RM_REGENERATED= RM_GEN_HINT= RM_ROWS_JOINED= RM_ROW_HINT=
+  git -C "$RM_BUILD" merge --no-ff --no-commit "$RM_REVIEWED_TIP" > "$TXROOT/candidate-merge.log" 2>&1 || rm_row_conflict || {
     RM_REASON='Conflict with current base; a human must resolve and request a new review'; return 1;
   }
   RM_TREE=$(git -C "$RM_BUILD" write-tree) || { RM_REASON='Could not capture the candidate tree'; return 1; }
@@ -1295,6 +1297,69 @@ EOF
   [ -z "$(git -C "$RM_BUILD" ls-files -u 2>/dev/null)" ] || return 1
   RM_REGEN=yes
 }
+# A conflict only in rows of Markdown tables the task holds (UAK-210), and in generated files (UAK-203). A task whose
+# Paths name no `row:` is decided here in the shell and goes to rm_generated_conflict exactly as before (no git, no
+# python). Otherwise every unmerged path must be a generated file of the base or a .md/.markdown file the task holds only
+# by rows, a plain file both sides changed in place (stages 1, 2, 3 at mode 100644 are the single merge base's, the base
+# tip's and the reviewed tip's blobs). For each, regions.py rowjoin builds the file from the base with the task's rows,
+# the file is written as a blob (no filters: its bytes as built) and THAT blob is proved by regions.py rowproof (with
+# the merge base) before anything is staged; then all of them are staged, and the generated files go to
+# rm_generated_conflict. Any failure returns 1 with nothing of the Markdown files staged, and the caller refuses as
+# today. RM_ROW_HINT names the files that were built and proved, refused or not, for the human's hint; RM_ROWS_JOINED
+# the files staged.
+rm_row_conflict() {
+  local paths rs="$TXROOT/merge-row-specs" u="$TXROOT/merge-row-unmerged" gl="$TXROOT/merge-row-gen"
+  local cand="$TXROOT/merge-row-files" st="$TXROOT/merge-row-staged" out="$TXROOT/merge-row-out" tab ok=yes mb= f s1 s2 s3 p blob
+  RM_ROWS_JOINED= RM_ROW_HINT=
+  paths=$(rm_task_value Paths)
+  case "$paths" in *'#'*row:*) ;; *) rm_generated_conflict; return $?;; esac
+  tab=$(printf '\t')
+  { normalize_paths "$paths" > "$rs" 2>/dev/null && grep -Eq "^[^$tab]+$tab(new:)?row:" "$rs"; } || { rm_generated_conflict; return $?; }
+  git -C "$RM_BUILD" show "$RM_BASE_TIP:.uak/PROJECT.md" 2>/dev/null | uak_generated_list 2>/dev/null | cut -f1 > "$gl"
+  git -C "$RM_BUILD" ls-files -u -z > "$u.z" 2>/dev/null || { rm_generated_conflict; return $?; }
+  tr '\n\000' '\001\n' < "$u.z" | awk '
+    { t = index($0, "\t"); split(substr($0, 1, t - 1), m, " "); p = substr($0, t + 1)
+      if (!(p in seen)) { seen[p] = 1; order[++np] = p }
+      sha[p, m[3]] = m[2]; if (m[1] != "100644") bad[p] = 1 }
+    END { for (i = 1; i <= np; i++) { p = order[i]; printf "%s", ((p in bad) ? "x" : "f")
+            for (s = 1; s <= 3; s++) printf "\t%s", (sha[p, s] == "" ? "-" : sha[p, s])
+            print "\t" p } }' > "$u" || { rm_generated_conflict; return $?; }
+  : > "$cand"
+  while IFS="$tab" read -r f s1 s2 s3 p <&3; do
+    case "$p" in *"$(printf '\001')"*|*"$(printf '\r')"*|'') ok=no; continue;; esac
+    ! grep -qxF -- "$p" "$gl" || continue
+    case "$p" in *.[mM][dD]|*.[mM][aA][rR][kK][dD][oO][wW][nN]) printf '%s\t%s\t%s\t%s\t%s\n' "$f" "$s1" "$s2" "$s3" "$p" >> "$cand";;
+      *) ok=no;; esac
+  done 3< "$u"
+  # No Markdown file among the conflicts: the generated files' path, as before.
+  [ -s "$cand" ] || { rm_generated_conflict; return $?; }
+  mb=$(git -C "$RM_BUILD" merge-base --all "$RM_BASE_TIP" "$RM_REVIEWED_TIP" 2>/dev/null) || mb=
+  case "$mb" in ''|*[!0-9a-f]*) mb=; ok=no;; esac
+  : > "$st"
+  while [ -n "$mb" ] && IFS="$tab" read -r f s1 s2 s3 p <&3; do
+    [ "$f" = f ] && [ "$s1" != - ] && [ "$s2" != - ] && [ "$s3" != - ] &&
+      [ "$s1" = "$(git -C "$RM_BUILD" rev-parse -q --verify "$mb:$p" 2>/dev/null)" ] &&
+      [ "$s2" = "$(git -C "$RM_BUILD" rev-parse -q --verify "$RM_BASE_TIP:$p" 2>/dev/null)" ] &&
+      [ "$s3" = "$(git -C "$RM_BUILD" rev-parse -q --verify "$RM_REVIEWED_TIP:$p" 2>/dev/null)" ] || { ok=no; continue; }
+    rm -f "$out"
+    regions_py rowjoin --repo "$RM_BUILD" --mb "$mb" --base "$RM_BASE_TIP" --tip "$RM_REVIEWED_TIP" --path "$p" --specs "$rs" --out "$out" > /dev/null 2>&1 < /dev/null &&
+      [ -f "$out" ] || { ok=no; continue; }
+    # The proof runs on the blob that will be staged, never on what the builder says it wrote.
+    blob=$(git -C "$RM_BUILD" hash-object -w --no-filters --stdin < "$out") || { ok=no; continue; }
+    case "$blob" in ''|*[!0-9a-f]*) ok=no; continue;; esac
+    regions_py rowproof --repo "$RM_BUILD" --mb "$mb" --base "$RM_BASE_TIP" --tip "$RM_REVIEWED_TIP" --path "$p" --specs "$rs" --result "$blob" > /dev/null 2>&1 < /dev/null || { ok=no; continue; }
+    printf '%s\t%s\n' "$blob" "$p" >> "$st"
+    RM_ROW_HINT="$RM_ROW_HINT${RM_ROW_HINT:+$'\n'}$p"
+  done 3< "$cand"
+  # Refused: nothing is staged; rm_generated_conflict only fills RM_GEN_HINT (a Markdown file is still unmerged, so it
+  # returns before resolving anything).
+  [ "$ok" = yes ] || { rm_generated_conflict > /dev/null 2>&1 || :; return 1; }
+  while IFS="$tab" read -r blob p <&3; do
+    git -C "$RM_BUILD" update-index --cacheinfo 100644 "$blob" "$p" && git -C "$RM_BUILD" checkout-index -f -- "$p" || return 1
+  done 3< "$st"
+  [ -z "$(git -C "$RM_BUILD" ls-files -u 2>/dev/null)" ] || rm_generated_conflict || return 1
+  RM_ROWS_JOINED=$(cut -f2 "$st" | tr '\n' ' ' | sed 's/ $//')
+}
 # The regeneration (UAK-203), after the scope check and the secret scan, with the gate's environment (rm_gate_env):
 # on a merge commit of the base tip and the reviewed tip (made in the gate's clone, never pushed: a generator that reads
 # history sees the task's commits) checked out in a worktree of that clone under TXROOT, it runs each base command of
@@ -1404,6 +1469,7 @@ rm_human_hint() {
   local pr; pr=$(field "$(task_file)" PR)
   say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
   [ -z "${RM_GEN_HINT:-}" ] || generated_conflict_hint "$RM_GEN_HINT"
+  [ -z "${RM_ROW_HINT:-}" ] || row_conflict_hint "$RM_ROW_HINT"
 }
 rm_already_integrated() {
   local rec; rec=$(task_file)
@@ -1520,4 +1586,5 @@ merge_run_gate() {
   RM_FINISHED=yes; RM_HELD=no
   say "OK merge $ID | INTEGRATED | $RM_CANDIDATE | review $APPROVED_BY | atomic claims+$BASE"
   [ -z "${RM_REGENERATED:-}" ] || say "NOTE $ID: the gate regenerated $RM_REGENERATED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
+  [ -z "${RM_ROWS_JOINED:-}" ] || say "NOTE $ID: the gate joined the rows of $RM_ROWS_JOINED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
 }
