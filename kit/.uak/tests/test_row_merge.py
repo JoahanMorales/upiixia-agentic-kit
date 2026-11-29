@@ -591,6 +591,12 @@ def no_row_is_lost_or_doubled(r):
     expect(row_proof(CLI, nb, nt, sub(DOC, (CLAIM1, CLAIM1X), (DONE1, DONE1X)), n_specs) == [], "neighbours: proved")
     expect(row_proof(CLI, nb, nt, sub(DOC, (CLAIM1, CLAIM1X + CLAIM1X), (DONE1, DONE1X)), n_specs), "neighbours: a doubled held row refused")
     expect(row_proof(CLI, nb, nt, sub(DOC, (CLAIM1, CLAIM1X)), n_specs), "neighbours: the base's change lost, refused")
+    # A held row the base changed: B and T alone cannot see it (the tip's row in place of the base's looks right), so the
+    # gate's proof takes the merge base too and refuses it.
+    held_b = sub(DOC, (CLAIM1, "| `claim` | claims it |\n"), (DONE1, DONE1X))
+    over = sub(DOC, (CLAIM1, CLAIM1X), (DONE1, DONE1X))
+    expect(row_proof(CLI, held_b, nt, over, n_specs) == [], "without the merge base the overwrite is invisible to the proof")
+    expect(row_proof(CLI, held_b, nt, over, n_specs, mb_text=DOC), "with the merge base: a held row the base changed is refused")
     # The gate proves what it staged, not what it built: a builder that drops a base row or writes the task's row twice
     # (the harness damages regions.py rowjoin's output) is refused, nothing resolved.
     for mode in ("lose", "double"):

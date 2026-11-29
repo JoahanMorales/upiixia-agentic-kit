@@ -413,6 +413,38 @@ $1
 EOF
   printf '%s\n' "$out"
 }
+# UAK-210: a Markdown file both sides changed whose change on the base lies in rows the task does not hold, where the
+# task changed only its rows, is joined by the merge gate: its drift line says so instead of "you both edit it" (the same
+# regions.py rowjoin as the gate, with the merge base of the tip and origin/BASE, written under TXROOT, never in the
+# worktree). "Fix now" stays only while another UPSTREAM line does. A task whose Paths name no row runs none of it.
+# $1: the lines of map drift (after done_drift_generated); prints them back.
+done_drift_rows() {
+  local line p out= left=no paths mb
+  case "$1" in *': you both edit it'*) ;; *) printf '%s\n' "$1"; return 0;; esac
+  paths=$(rm_task_value Paths)
+  case "$paths" in *'#'*row:*) ;; *) printf '%s\n' "$1"; return 0;; esac
+  normalize_paths "$paths" > "$TXROOT/done-row-specs" 2>/dev/null &&
+    mb=$(git -C "$task_worktree" merge-base "$tip" "origin/$BASE" 2>/dev/null) || { printf '%s\n' "$1"; return 0; }
+  while IFS= read -r line; do
+    case "$line" in
+      'UPSTREAM: '*' too ('*'): you both edit it')
+        p=${line#UPSTREAM: }; p=${p%% changed on *}
+        case "$p" in *.[mM][dD]|*.[mM][aA][rR][kK][dD][oO][wW][nN])
+          rm -f "$TXROOT/done-row-out"
+          if regions_py rowjoin --repo "$task_worktree" --mb "$mb" --base "origin/$BASE" --tip "$tip" --path "$p" --specs "$TXROOT/done-row-specs" --out "$TXROOT/done-row-out" > /dev/null 2>&1 < /dev/null; then
+            out="$out${out:+$'\n'}ROWS: $p changed on $BASE too, in rows $ID does not hold: the merge gate joins them when it merges; nothing to fix."; continue
+          fi;;
+        esac
+        left=yes;;
+      'UPSTREAM: '*) left=yes;;
+      'Fix now, not at merge:'*) [ "$left" = yes ] || continue;;
+    esac
+    out="$out${out:+$'\n'}$line"
+  done <<EOF
+$1
+EOF
+  printf '%s\n' "$out"
+}
 # The lines a task changed in a file it holds by regions (UAK-204) lie in its regions, as lib/regions.py finds them in the
 # version it forked from (the merge base with the base branch) and in its tip; and it deletes no region another live claim
 # holds. Refused with the hunk and the region it fell in (or "outside every region"). The gate checks the same on the merge.
@@ -587,6 +619,7 @@ done_mutate() {
     local drift
     drift=$(cd "$task_worktree" && git fetch -q origin "$BASE" 2>/dev/null && bash "$UAK_BIN/map" drift --ref "origin/$BASE" 2>/dev/null | head -n 4)
     [ -z "$drift" ] || drift=$(done_drift_generated "$drift")
+    [ -z "$drift" ] || drift=$(done_drift_rows "$drift")
     [ -z "$drift" ] || DONE_HINT="${DONE_HINT}${DONE_HINT:+
 }$drift"
   fi
