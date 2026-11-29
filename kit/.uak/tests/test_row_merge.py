@@ -107,6 +107,12 @@ if [ "$8" != plain ] && typeset -f regions_py > /dev/null 2>&1; then
     local a o= want=no rc=0
     for a in "$@"; do if [ "$want" = yes ]; then o=$a; want=no; fi; [ "$a" != --out ] || want=yes; done
     rows_orig_regions_py "$@" || rc=$?
+    # overwrite: a builder that does not see a held row the base changed (it refused) writes the tip's row over it.
+    if [ "$1" = rowjoin ] && [ "$ROWS_DAMAGE" = overwrite ] && [ "$rc" -ne 0 ] && [ -n "$o" ]; then
+      git -C "$RM_BUILD" show "$RM_BASE_TIP:docs/cli.md" |
+        awk 'index($0, "| `claim` | claims it") == 1 { print "| `claim` | claims a task, ready-claim |"; next } { print }' > "$o" && rc=0
+      printf '%s\n' overwrite >> "$TXROOT/damaged"
+    fi
     if [ "$1" = rowjoin ] && [ -n "$o" ] && [ -f "$o" ]; then
       case "$ROWS_DAMAGE" in
         lose) awk 'index($0, "| `wait`") == 1 && !d { d = 1; next } { print }' "$o" > "$o.damaged";;
@@ -586,6 +592,10 @@ def no_row_is_lost_or_doubled(r):
     for name, text in bad.items():
         got = row_proof(CLI, base, tip, text, specs)
         expect(isinstance(got, list) and got, "row_proof refuses %s: %r" % (name, got))
+    # Two held rows in another order than the tip's: every row is there once, so only the order says it.
+    two, a2 = ["new:row:alpha", "new:row:alpha2"], "| `alpha2` | also HACK-001 |\n"
+    expect(row_proof(CLI, base, sub(DOC, (WAIT, WAIT + ALPHA + a2)), sub(DOC, (WAIT, WAIT + BETA + a2 + ALPHA)), two),
+           "row_proof refuses the held rows in another order than the tip's")
     n_specs = ["row:claim"]
     nb, nt = sub(DOC, (DONE1, DONE1X)), sub(DOC, (CLAIM1, CLAIM1X))
     expect(row_proof(CLI, nb, nt, sub(DOC, (CLAIM1, CLAIM1X), (DONE1, DONE1X)), n_specs) == [], "neighbours: proved")
@@ -602,6 +612,10 @@ def no_row_is_lost_or_doubled(r):
     for mode in ("lose", "double"):
         res = refused(r, "damaged-" + mode, CLI + "#new:row:alpha", {CLI: DOC}, {CLI: tip}, {CLI: base}, mode=mode)
         expect(res.get("DAMAGED") == [mode], "damaged-%s: the builder's output was damaged (regions.py rowjoin --out FILE): %s" % (mode, res.get("DAMAGED")))
+    # A builder that overwrites a held row the base changed: the gate's proof reads the merge base and refuses it.
+    res = refused(r, "damaged-overwrite", CLI + "#row:claim", {CLI: DOC}, {CLI: sub(DOC, (CLAIM1, CLAIM1X))},
+                  {CLI: sub(DOC, (CLAIM1, "| `claim` | claims it |\n"), (DONE1, DONE1X))}, mode="overwrite")
+    expect(res.get("DAMAGED") == ["overwrite"], "damaged-overwrite: the builder wrote the tip's row over the base's: %s" % res.get("DAMAGED"))
     # On the real gate: the landed file has every row of the base and every row of the task, once.
     for name, extra in (("end", ALPHA), ("neighbours", None)):
         res = merged_through_gate(r, name)
