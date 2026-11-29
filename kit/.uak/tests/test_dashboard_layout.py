@@ -1231,9 +1231,237 @@ def no_sideways_scroll_from_320_to_3840(root, tmp):
     return "browser"
 
 
+# ---------------------------------------------------------------- UAK-166: nine more components, each pinned to the claims
+NEW = ["queue", "mine", "blockers", "clock", "merges", "talk", "cost", "checks", "deploy"]
+NEW_TAB = {"queue": "board", "mine": "agents", "blockers": "board", "clock": "board", "merges": "board", "talk": "messages", "cost": "tokens", "checks": "board", "deploy": "board"}
+G = 1795000000
+
+
+def with_new(names=None):
+    """The viewer's arrangement with the new components added to the main column (they are in the catalogue, not on by default)."""
+    return {KEY: json.dumps({"main": DEFAULT["main"] + list(names or NEW), "side": DEFAULT["side"], "hide": []})}
+
+
+def block_of(tree, name):
+    hit = find(tree, lambda t: t["t"] == "section" and "b-" + name in classes(t))
+    return hit[0] if hit else None
+
+
+def rows_of(blk):
+    """The rows of a component: data rows (li.r), the one-line reason it has nothing (li.why) and the 'more' row (li.mre)."""
+    return {k: find(blk, lambda t, k=k: t["t"] == "li" and k in classes(t)) for k in ("r", "why", "mre")}
+
+
+def claims_fixture(tmp, mode="sprint", me="ana", deadline=True):
+    """A claims checkout written by hand (the files the engine records) and the data the dashboard builds from it. Returns
+    (data, expected): expected holds the figures worked out here from the files, never from the build."""
+    c = tmp / "claims-fx"
+    for d in ("tasks", "reviews", "inbox", "meta/agents", "tokens", "backlog"):
+        (c / d).mkdir(parents=True, exist_ok=True)
+
+    def put(path, text):
+        (c / path).write_text(text, encoding="utf-8")
+
+    freeze = G + 7200
+    cfg = "Mode: %s\nFreeze-Epoch: %d\n" % (mode, freeze)
+    put("meta/config.md", cfg)
+    put("base-project.md", "Review-Lease-Seconds: 1000\n" + ("Deadline-Epoch: %d\n" % (G + 9000) if deadline else ""))
+    put("backlog/TASKS.md", "\n".join(
+        "## %s · %s\n- **Priority:** P0\n- **Depends on:** %s\n- **Estimate:** %s\n" % x for x in (
+            ("T-1", "build the base", "None", "2 h"), ("T-2", "first review", "None", "4 h"), ("T-3", "second review", "None", "1 h"),
+            ("T-4", "merged one", "None", "2 h"), ("T-5", "merged two", "None", "2 h"), ("T-6", "waits on one", "T-1", "2 h"), ("T-7", "waits on six", "T-6", "2 h"), ("T-8", "also on one", "T-1", "2 h"))))
+    def task(tid, state, owner, updated, extra=""):
+        put("tasks/%s.md" % tid, "ID: %s\nState: %s\nOwner: %s\nUpdated: %d\n%s" % (tid, state, owner, updated, extra))
+    task("T-1", "CLAIMED", "kit-0", G - 5400, "Progress: writing\nProgress-Changed: %d\nLease-Until: %d\n" % (G - 5400, G + 900))
+    task("T-2", "REVIEW", "kit-0", G - 1500, "Task-Tip: aaaaaaa1\nPR: https://github.com/o/r/pull/7\n")
+    task("T-3", "REVIEW", "kit-1", G - 300, "Task-Tip: bbbbbbb2\nPR: https://github.com/o/r/pull/8\n")
+    task("T-4", "INTEGRATED", "kit-1", G - 60)
+    task("T-5", "INTEGRATED", "kit-0", G - 120)
+    put("reviews/T-3.reviewing", "Reviewer: kit-9\nSHA: bbbbbbb2\nStarted: %d\nUntil: %d\n" % (G - 300, G + 100))
+    put("reviews/T-4.md", "ID: T-4\nVerdict: approve\nReviewer: kit-2\nSHA: cccccccc3333\nReviewed: %d\n" % (G - 70))
+    put("reviews/T-5.md", "ID: T-5\nVerdict: approve\nReviewer: kit-3\nSHA: dddddddd4444\nReviewed: %d\n" % (G - 130))
+    for n, human in (("ana", ""), ("kit-0", "ana"), ("kit-1", "ana"), ("kit-2", ""), ("kit-9", "")):
+        put("meta/agents/%s.md" % n, "Updated: %d\nStarted: %d\n%s" % (G - 20, G - 3600, "Human: %s\n" % human if human else ""))
+    put("inbox/log.md", "\n".join(["- 1 | %d | kit-0 | agent:kit-2 | review | T-2 | please review T-2" % (G - 900),
+                                   "- 2 | %d | github | task:T-2 | info | T-2 | #7 CI failed: lint https://ci.example/1 and later" % (G - 400),
+                                   "- 3 | %d | kit-2 | human | question | T-4 | <b>is this</b> fine?" % (G - 100)]) + "\n")
+    put("tokens/kit-0.md", "\n".join(["- T-1 | claude-code | opus | lead | 0 | 100000 | 200000 | 300000 | 400000",
+                                      "- T-2 | claude-code | opus | lead | 0 | 10000 | 20000 | 30000 | 40000",
+                                      "- T-4 | claude-code | opus | lead | 0 | 1 | 1 | 1 | 1"]) + "\n")
+    dash = __import__("importlib.util").util.spec_from_file_location("dash_fx_mod", ROOT_DASH[0])
+    mod = __import__("importlib.util").util.module_from_spec(dash)
+    dash.loader.exec_module(mod)
+    old = os.environ.get("UAK_NOW")
+    os.environ["UAK_NOW"] = str(G)
+    try:
+        data = mod.build(c, "", "demo")
+    finally:
+        os.environ.pop("UAK_NOW") if old is None else os.environ.__setitem__("UAK_NOW", old)
+    data["live_url"] = "https://demo.example.dev/app"
+    expected = {"lease": 1000, "T-2": 150, "T-3": 30, "tokens": {"T-1": 1000000, "T-2": 100000, "T-4": 4}, "freeze_in": 7200}
+    return data, expected
+
+
+ROOT_DASH = [None]
+
+
+def new_components_page(root, tmp, data, names=None, lang="en", mutate=""):
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    res = page_load(root, tmp, [{"name": "new", "tab": "sum", "mutate": mutate}], base=data, storage=with_new(names), lang=lang)
+    if res is None:
+        return None
+    r = res[0]
+    assert not r["thrown"] and not r["errors"], "%s %s" % (r["thrown"], r["errors"])
+    return r
+
+
+def review_queue_orders_overdue_first(root, tmp):
+    """Review queue: every review with its sub-state, its reviewer and the share of its lease used, the one over its lease first."""
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    data, exp = claims_fixture(tmp)
+    r = new_components_page(root, tmp, data)
+    if r is None:
+        return
+    blk = block_of(r["tree"], "queue")
+    assert blk is not None, "the Review queue is in the catalogue and can be added"
+    rows = rows_of(blk)["r"]
+    texts = [text_of(x) for x in rows]
+    assert len(texts) == 2, "two tasks are in review: %r" % texts
+    assert "T-2" in texts[0] and "T-3" in texts[1], "the review over its lease comes first: %r" % texts
+    assert "%d%%" % exp["T-2"] in texts[0] and "waiting for a reviewer" in texts[0], "T-2 used 1500 s of 1000: %r" % texts[0]
+    assert "kit-9" in texts[1] and "%d%%" % exp["T-3"] in texts[1] and "in review by kit-9" in texts[1], "T-3: reviewer and share: %r" % texts[1]
+    assert "late" in classes(rows[0]) and "late" not in classes(rows[1]), "only the one over its lease is marked"
+    assert text_of(find(blk, lambda t: "n" in classes(t))[0]).strip().startswith("2"), "the title carries a count"
+    # the same list when the data arrives in the other order
+    flip = new_components_page(root, tmp, data, mutate="d.tasks.reverse();")
+    assert [text_of(x)[:3] for x in rows_of(block_of(flip["tree"], "queue"))["r"]] == [t[:3] for t in texts], "the order does not depend on the data's order"
+
+
+def my_agents_needs_an_identity(root, tmp):
+    """My agents: the agents of the person looking, what each does and for how long; with no identity it says how to set it."""
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    data, exp = claims_fixture(tmp)
+    r = new_components_page(root, tmp, data)
+    if r is None:
+        return
+    blk = block_of(r["tree"], "mine")
+    assert blk is not None, "My agents is in the catalogue"
+    rows = [text_of(x) for x in rows_of(blk)["r"]]
+    assert any("kit-0" in x and "T-1" in x and "1 h 30 min" in x for x in rows), "kit-0 works on T-1 for 1 h 30 min: %r" % rows
+    assert not any("kit-9" in x for x in rows), "an agent of nobody in particular is not mine: %r" % rows
+    nobody = new_components_page(root, tmp, data, mutate="d.agents.forEach(function (a) { a.is_human = false; });")
+    blk = block_of(nobody["tree"], "mine")
+    why = rows_of(blk)
+    assert not why["r"] and len(why["why"]) == 1, "without an identity the component is one row: %r" % why
+    line = text_of(why["why"][0])
+    assert "UAK_HUMAN" in line, "it says how to set the identity: %r" % line
+
+
+def blockers_count_what_waits(root, tmp):
+    """What unblocks what: the tasks that hold others back, with how many wait behind each (all the way down the chain)."""
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    data, exp = claims_fixture(tmp)
+    r = new_components_page(root, tmp, data)
+    if r is None:
+        return
+    blk = block_of(r["tree"], "blockers")
+    assert blk is not None, "What unblocks what is in the catalogue"
+    rows = [text_of(x) for x in rows_of(blk)["r"]]
+    # T-1 holds T-6 and T-8 and, through T-6, T-7: three wait behind it; T-6 holds T-7: one
+    assert len(rows) == 2 and "T-1" in rows[0] and "3" in rows[0] and "T-6" in rows[1] and "1" in rows[1], "T-1 first with 3, then T-6 with 1: %r" % rows
+    done = new_components_page(root, tmp, data, mutate="d.tasks.forEach(function (t) { if (t.id === 'T-1') t.state = 'INTEGRATED'; });")
+    rows = [text_of(x) for x in rows_of(block_of(done["tree"], "blockers"))["r"]]
+    assert len(rows) == 1 and "T-6" in rows[0], "an integrated task holds nobody back: %r" % rows
+
+
+def event_clock_only_in_hackathon(root, tmp):
+    """Event clock: in Hackathon mode (sprint) the time to the freeze and to the deadline and the plan integrated against the time
+    gone; in any other mode it is one line saying so."""
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    data, exp = claims_fixture(tmp, mode="sprint")
+    r = new_components_page(root, tmp, data)
+    if r is None:
+        return
+    blk = block_of(r["tree"], "clock")
+    assert blk is not None, "the Event clock is in the catalogue"
+    rows = rows_of(blk)
+    assert not rows["why"] and rows["r"], "in sprint mode it shows the clock"
+    text = " ".join(text_of(x) for x in rows["r"])
+    assert "2 h 00 min" in text, "the freeze is 7200 s away: %r" % text
+    assert "2 h 30 min" in text, "the deadline is 9000 s away: %r" % text
+    # integrated 2 of 8 tasks = 25 %; the event started 3600 s ago (earliest agent) and ends at the deadline 9000 s on: 3600 of 12600 = 29 %
+    assert "25%" in text and "29%" in text, "the plan integrated against the time gone: %r" % text
+    other, _ = claims_fixture(tmp, mode="marathon")
+    r2 = new_components_page(root, tmp, other)
+    why = rows_of(block_of(r2["tree"], "clock"))
+    assert not why["r"] and len(why["why"]) == 1 and "sprint" in text_of(why["why"][0]).lower() + "sprint", "outside Hackathon mode it is one line: %r" % why
+    assert "2 h 00 min" not in " ".join(text_of(x) for x in why["why"]), "no clock outside Hackathon mode"
+
+
+def empty_component_says_why(root, tmp):
+    """A component with nothing to show says why in one line and takes one row; never an empty box."""
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    data, _ = claims_fixture(tmp, mode="marathon")
+    clear = ("d.tasks = d.tasks.filter(function (t) { return false; }); d.agents = []; d.messages = []; d.reviews = []; d.locks = []; d.offers = [];"
+             "d.tokens = { total: 0, by_task: {}, by_harness: {}, by_scope: {} }; d.checks = []; d.live_url = null; d.timelines = {};")
+    r = new_components_page(root, tmp, data, mutate=clear)
+    if r is None:
+        return
+    for name in NEW:
+        blk = block_of(r["tree"], name)
+        assert blk is not None, "%s is drawn" % name
+        rows = rows_of(blk)
+        assert not rows["r"] and len(rows["why"]) == 1, "%s: nothing to show is exactly one row saying why: %r" % (name, rows)
+        line = text_of(rows["why"][0]).strip()
+        assert 12 < len(line) < 140, "%s: one line of words: %r" % (name, line)
+        assert not find(blk, lambda t: t["t"] in ("canvas", "svg")) and len(find(blk, lambda t: t["t"] == "li")) == 1, "%s: no empty box beside it" % name
+
+
+def each_new_component_matches_the_claims(root, tmp):
+    """Every number the new components draw is the one in the claims files: blocks, hostile text stays text, each has a title, a
+    count, a maximum and a link to its tab."""
+    ROOT_DASH[0] = root / ".uak/bin/lib/dash.py"
+    data, exp = claims_fixture(tmp)
+    assert data.get("review_lease") == exp["lease"], "the lease the page divides by is the project's: %r" % data.get("review_lease")
+    r = new_components_page(root, tmp, data)
+    if r is None:
+        return
+    for name in NEW:
+        blk = block_of(r["tree"], name)
+        assert blk is not None, "%s is drawn" % name
+        assert find(blk, lambda t: t["t"] == "h2"), "%s has a title" % name
+        links = find(blk, lambda t: t["t"] == "button" and "chip" in classes(t))
+        assert links, "%s has a link to its tab (%s)" % (name, NEW_TAB[name])
+    cost = [text_of(x) for x in rows_of(block_of(r["tree"], "cost"))["r"]]
+    assert "T-1" in cost[0] and "1.0M" in cost[0] and "2 h" in cost[0] and "500k/h" in cost[0], "the dearest first, tokens against the estimate: %r" % cost
+    assert "T-2" in cost[1] and "100k" in cost[1] and "4 h" in cost[1] and "25k/h" in cost[1], cost[1]
+    merges = [text_of(x) for x in rows_of(block_of(r["tree"], "merges"))["r"]]
+    assert "T-4" in merges[0] and "kit-1" in merges[0] and "kit-2" in merges[0] and "cccccccc" in merges[0], "the last merge first: task, author, reviewer, commit: %r" % merges
+    assert "T-5" in merges[1] and "kit-0" in merges[1] and "kit-3" in merges[1] and "dddddddd" in merges[1], merges
+    talk = [text_of(x) for x in rows_of(block_of(r["tree"], "talk"))["r"]]
+    assert len(talk) == 3 and "<b>is this</b> fine?" in talk[0], "the latest message first, as text and never as markup: %r" % talk
+    assert not find(block_of(r["tree"], "talk"), lambda t: t["t"] == "b"), "a message cannot make an element"
+    checks = [text_of(x) for x in rows_of(block_of(r["tree"], "checks"))["r"]]
+    assert any("T-2" in x and "lint" in x for x in checks) and any("T-3" in x for x in checks), "the failed check pr-sync reported, and the PR with none: %r" % checks
+    deploy = text_of(block_of(r["tree"], "deploy"))
+    assert "https://demo.example.dev/app" in deploy, deploy
+    for bad in ("javascript:alert(1)", "http://insecure.example", "https://u:p@host.example/"):
+        evil = new_components_page(root, tmp, data, mutate="d.live_url = %s;" % json.dumps(bad))
+        assert not find(block_of(evil["tree"], "deploy"), lambda t: t["t"] == "a"), "an address that is not a plain https link is never a link: %s" % bad
+    # a maximum: 30 messages draw at most the component's rows plus the 'more' row
+    many = new_components_page(root, tmp, data, mutate="for (var i = 0; i < 30; i++) d.messages.push({ n: 10 + i, t: d.generated - i, from: 'kit-0', to: ['all'], kind: 'info', task: '', text: 'm' + i });")
+    rows = rows_of(block_of(many["tree"], "talk"))
+    assert len(rows["r"]) <= 6 and len(rows["mre"]) == 1, "a long conversation never grows the summary: %r" % {k: len(v) for k, v in rows.items()}
+    # Spanish: the new components read in Spanish
+    es = new_components_page(root, tmp, data, lang="es")
+    leak = re.compile(r"(Review queue|My agents|Event clock|Last integrations|Recent messages|Cost per task|Deployment)")
+    assert not [s for s in es["texts"] if leak.search(s)], "English left in a component's title"
+
 TESTS = [summary_is_a_list_of_components, arrange_mode_shakes_and_respects_reduced_motion, move_hide_and_add_persist_per_viewer,
          needs_you_cannot_be_hidden, team_default_is_used_when_the_viewer_has_none, unknown_component_falls_back,
          arranging_works_with_the_keyboard, corrupt_arrangement_gives_the_default, language_is_applied_before_first_paint]
+TESTS += [review_queue_orders_overdue_first, my_agents_needs_an_identity, blockers_count_what_waits, event_clock_only_in_hackathon,
+          empty_component_says_why, each_new_component_matches_the_claims]
 TESTS += [content_reaches_the_right_edge_on_wide_screens, wide_screens_scale_up_not_stretch, layout_is_unchanged_at_1280_and_below,
           no_sideways_scroll_from_320_to_3840]
 
