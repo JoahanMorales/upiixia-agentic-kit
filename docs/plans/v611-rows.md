@@ -1,0 +1,33 @@
+## UAK-209 · A row of a Markdown table is a region a task can claim
+
+- **Type:** feature
+- **Priority:** P0
+- **Estimate:** 6 h
+- **Depends on:** UAK-207
+- **Paths:** kit/.uak/bin/lib/regions.py, kit/.uak/bin/lib/backlog.sh, kit/AGENTS.md, kit/.uak/docs/CLI.md, kit/.uak/docs/WHY.md, kit/.uak/tests/test_region_claims.py, kit/.uak/tests/timings/test_region_claims.txt
+- **Acceptance:**
+  - a task's `Paths` may name rows of a Markdown table: `PATH#row:KEY` is every row of the file's tables whose first cell, with its backticks and leading spaces removed, begins with KEY as a whole word (`CLI.md#row:claim` is the rows of `claim` in both tables); `PATH#new:row:KEY` is rows the task adds under a KEY no row has in the base, which no other live claim may also declare. KEY has no space and no comma; a header row and its separator belong to no task. Why: the human, 2026-11-28: "why are we not using the new function so that two agents touch the same files; we could start trying it with the pending tasks". They cannot: UAK-163, UAK-167 and UAK-207 each hold `CLI.md` whole, almost every task of the kit adds a row to `CLI.md` or `WHY.md`, and the only region a Markdown file accepts today is a block between comments, which ends a table when it is put between two rows (checked on 2026-11-28 with the forge's own renderer: the rows after the comment are shown as plain text)
+  - rows are found by the kit, as functions are: `regions.py list` gives each KEY with its lines; a `row:KEY` that matches no row in the base is refused at `plan` with the keys that exist; a file that is not Markdown refuses `row:`
+  - the claim is enforced by the same invariant as every region (UAK-204): at `uak done` and at the gate, every line of the file the task does not hold is identical byte for byte, line endings included; a row the task changed, added or removed outside its keys is refused, naming the row's KEY and the task that holds it, if one does; adding a row with the KEY of another live claim is refused
+  - two live claims may share the file when their keys differ; a whole-file claim and a `block:` that contains the rows overlap them; a refused claim names the holder and the row, and `uak wait ID --for free PATH#row:KEY` returns when it is released
+  - nothing changes for a plan with no `row:`; a kit older than this one refuses the path with the sentence that names the version needed, as it does for any `#` path
+- **Tests:** rows_are_found_in_a_markdown_table, a_row_key_is_a_whole_word, a_missing_row_is_refused_at_plan, disjoint_rows_can_be_claimed_together, a_change_to_another_row_is_refused, a_new_row_needs_a_declared_key, a_comment_between_rows_is_not_needed, plans_without_rows_behave_as_before
+- **Verify:** `python3 kit/.uak/tests/test_region_claims.py && python3 kit/.uak/tests/test_merge_engine_policy.py`
+- **Next step:** how a marked block is found and enforced in kit/.uak/bin/lib/regions.py (search `block:`; `parse_spec` and the function that compares what a task holds with what it changed); the comment that lists the kinds of region in kit/.uak/bin/lib/backlog.sh. Read kit/.uak/bin/lib/claim.sh, kit/.uak/bin/lib/plan.sh, kit/.uak/bin/lib/done.sh and kit/.uak/bin/lib/wait.sh to confirm they pass a region's name to the parser without looking inside it; a file among them that must change is asked for with an amend before any code
+
+## UAK-210 · The gate lands two tasks that changed different rows of the same table, also when Git calls it a conflict
+
+- **Type:** feature
+- **Priority:** P0
+- **Estimate:** 8 h
+- **Depends on:** UAK-209
+- **Paths:** kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/lib/regions.py, kit/.uak/bin/lib/done.sh, kit/.uak/bin/lib/hints.sh, kit/.uak/docs/CLI.md, kit/.uak/docs/WHY.md, kit/.uak/tests/test_row_merge.py, kit/.uak/tests/timings/test_row_merge.txt
+- **Acceptance:**
+  - when the only conflicts between a task's branch and the base are in Markdown files where the task holds rows (`row:` or `new:row:`, UAK-209), `uak merge` does not send the task to the human: in its own clone it builds each such file from the base, replaces the rows the task holds with the task's rows as reviewed, and puts the rows the task adds after the last row of the same table in the base (after the row they followed in the task's branch, when that row is still there). Why: Git conflicts on two branches that change neighbouring lines or add a line in the same place, and a table's rows are neighbouring lines; two tasks that each add one row at the end of `WHY.md`, which is what almost every task of the kit does, conflict every time, and each conflict costs a new push, 30 to 60 minutes of CI, a new hand-in and a new review, as the generated files did before UAK-203
+  - the result is proved, not trusted, before it lands: every line outside the task's rows is identical byte for byte to the base; every row the task holds is identical byte for byte to the reviewed tip; no row is lost and none appears twice; the smoke and Verify run on that result as on any merge; the record of the merge names the files resolved this way. When any of this does not hold, or a conflict touches a line that is not a row the task holds, the merge is refused as today
+  - `uak done` stops warning "UPSTREAM … Fix now, not at merge" for a file where the task holds only rows and the other change is in other rows: it says the gate will join them; for every other case the warning stays
+  - the pull request on the forge may still show "conflicting": `uak merge` says so in one sentence, and when the task goes to the human for another reason the hint gives the commands that resolve it (merge the base, keep both rows, commit)
+  - nothing changes for a task that holds no rows, and nothing changes for a file with no conflict
+- **Tests:** two_tasks_adding_a_row_at_the_end_both_land, neighbouring_rows_changed_by_two_tasks_both_land, a_conflict_outside_the_held_rows_is_refused, the_landed_file_is_base_plus_the_held_rows, no_row_is_lost_or_doubled, done_does_not_warn_for_rows_the_gate_joins, the_record_names_the_joined_files, a_task_without_rows_is_unchanged
+- **Verify:** `python3 kit/.uak/tests/test_row_merge.py && python3 kit/.uak/tests/test_generated_conflict.py && python3 kit/.uak/tests/test_region_claims.py && python3 kit/.uak/tests/test_merge_engine_policy.py`
+- **Next step:** how the gate resolves a conflict that is only in generated files (`rm_generated_conflict` in kit/.uak/bin/lib/review-merge.sh, UAK-203): this is the same shape with rows in place of a command; the rows of a version of a file come from kit/.uak/bin/lib/regions.py (UAK-209); the `UPSTREAM` warning in kit/.uak/bin/lib/done.sh; the gate's library is the human's file, so the merge goes to the human
