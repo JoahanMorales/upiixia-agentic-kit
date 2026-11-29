@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1795940019
+Updated: 1795940023
 AVAILABLE: UAK-163 UAK-167 UAK-210 
 CLAIMED: UAK-166 UAK-209 
 BLOCKED: -
@@ -15,11 +15,11 @@ UAK-209 | CLAIMED | kit-a2 | until 1795954412
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1795906622 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-206 UAK-208 UAK-207 | Why: backlog without PR (Plan-Channel: claims)
 - 1795924509 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-208 Paths: kit/.uak/bin/lib/claim.sh, kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/metrics, kit/.uak/bin/
 - 1795931856 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-209 UAK-210 | Why: backlog without PR (Plan-Channel: claims)
 - 1795938928 | UAK-209 | KEY = first word of first cell; leading pipe required; rows parsed only when a row spec names the file | Why: invariant on bytes + md context; nothing chan
 - 1795940019 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-166 Paths: pages/dash/js-02-logic.js, pages/dash/js-06-summary-blocks.js, pages/dash/js-07-arrange.js, page
+- 1795940023 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-211 UAK-212 | Why: backlog without PR (Plan-Channel: claims)
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
