@@ -6,11 +6,15 @@ import argparse
 import calendar
 import json
 import os
+import stat
 import subprocess
+import sys
 import tempfile
+import time
 from pathlib import Path
 
-from test_hack import expect, resolve_binary
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_hack import expect, resolve_binary  # noqa: E402
 
 T0 = 1800000000
 DAY = 86400
@@ -360,7 +364,161 @@ def lesson_effect_is_counted_or_too_few(r):
     return "saw vs before, too few to tell, no cause"
 
 
-TESTS = [trend_compares_two_weeks, a_week_with_few_tasks_says_so, causes_are_counted_per_week, lesson_effect_is_counted_or_too_few, merge_paths_classified_by_base_history, throughput_is_printed_with_instability, per_command_error_rate_and_p95, small_samples_print_counts, task_view_lists_review_rounds,
+# ---- UAK-208: refused claims, the forge's checks at review, the trend as data ---------------------------------------------
+def refusal(c, tid, held_by, on, epoch, name=None):
+    put(c / "refusals" / ("%s--%d-%s.md" % (tid, epoch, name or held_by)),
+        "# refusal\nTask: %s\nHeld-By: %s\nHolder: a-9\nOn: %s\nRefused: %d\nAgent: a-1\n" % (tid, held_by, on, epoch))
+
+
+def waiting_claims(tmp):
+    c = Path(tmp) / "claims é dir"
+    # Week of 11-23: UAK-501 refused 09:00 on a.py#f, claimed 13:00 (4 h). UAK-502 refused 09:00 on a.py#f and 10:00 on b.py, claimed
+    # the next day 09:00 (24 h on a.py#f, 23 h on b.py). UAK-503 was refused and never claimed: it counts nowhere.
+    task(c, "UAK-501", hist=[(ts("2026-11-24", 13), "CLAIMED", "a-1", "claim; next: x"), (ts("2026-11-24", 20), "INTEGRATED", "a-2", "merge")])
+    task(c, "UAK-502", hist=[(ts("2026-11-23", 7), "CLAIMED", "a-1", "claim; next: x"), (ts("2026-11-25", 9), "CLAIMED", "a-1", "claim; next: x"),
+                             (ts("2026-11-25", 20), "INTEGRATED", "a-2", "merge")])
+    task(c, "UAK-503", state="AVAILABLE", hist=[])
+    refusal(c, "UAK-501", "UAK-500", "a.py#f", ts("2026-11-24", 9))
+    refusal(c, "UAK-502", "UAK-500", "a.py#f", ts("2026-11-24", 9))
+    refusal(c, "UAK-502", "UAK-499", "b.py", ts("2026-11-24", 10))
+    refusal(c, "UAK-503", "UAK-500", "a.py#f", ts("2026-11-24", 9))
+    # Week of 11-16: one task refused 08:00 on c.py, claimed 10:00 (2 h). Week of 11-09: nothing recorded (an old ledger).
+    task(c, "UAK-504", hist=[(ts("2026-11-17", 10), "CLAIMED", "a-1", "claim; next: x"), (ts("2026-11-17", 20), "INTEGRATED", "a-2", "merge")])
+    refusal(c, "UAK-504", "UAK-498", "c.py", ts("2026-11-17", 8))
+    for i in range(3):
+        mk(c, "UAK-3%02d" % i, "2026-11-10", "2026-11-11")
+    return c
+
+
+def a_refused_claim_is_recorded(r):
+    from test_hack import Runner
+    run = Runner(r["kit"], Path(r["tmp"]), r["bash"], resolve_binary("git"))
+    f = run.fixture("m208-refused", {"HACK-001": "src/one.txt", "HACK-002": "src/one.txt", "HACK-003": "src/one.txt"}, count=3)
+    first = f.claim(0, "HACK-001", now=1000000)
+    expect("refusals/" not in " ".join(f.files(".")) and "refusals" not in first.stdout, "a claim that succeeds at once writes nothing new: " + " ".join(f.files(".")))
+    out = f.claim(1, "HACK-002", now=1000600, allowed=(3,))
+    expect("overlaps HACK-001" in out.stdout + out.stderr, "still a refusal: " + out.stdout + out.stderr)
+    names = [n for n in f.files(".") if n.startswith("refusals/")]
+    expect(len(names) == 1, "one record: %s" % names)
+    rec = f.show(names[0])
+    for want in ("Task: HACK-002", "Held-By: HACK-001", "On: src/one.txt", "Refused: 1000600", "Agent: agent-2"):
+        expect(want in rec, "%s in the record: %s" % (want, rec))
+    f.claim(1, "HACK-002", now=1000900, allowed=(3,))
+    expect(len([n for n in f.files(".") if n.startswith("refusals/")]) == 1, "the same refusal again keeps the first time: %s" % f.files("."))
+    # A claims branch that refuses the push: the refusal stays a plain refusal, never a new error.
+    hook = f.remote / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(hook.stat().st_mode | stat.S_IXUSR)
+    out = f.claim(2, "HACK-003", now=1001000, allowed=(3,))
+    expect("overlaps HACK-001" in out.stdout + out.stderr and "GIT_ERROR" not in out.stdout + out.stderr, "plain refusal when the push fails: " + out.stdout + out.stderr)
+    return "refused once: task, holder, file, time; a failing push is still a refusal"
+
+
+def waiting_hours_are_counted_per_week(r):
+    out = trend(r, waiting_claims(r["tmp"]))
+    a, b, old = block(out, "week of 2026-11-23"), block(out, "week of 2026-11-16"), block(out, "week of 2026-11-09")
+    expect("waited for another task's claim: 28.0 h in 2 task(s)" in a, a)   # 4 h + 24 h; UAK-503 never claimed
+    expect("most waited for: a.py#f 28.0 h (2 tasks) · b.py 23.0 h (1 task)" in a, a)
+    expect("waited for another task's claim: 2.0 h in 1 task(s)" in b and "most waited for: c.py 2.0 h (1 task)" in b, b)
+    expect("waited for another task's claim: no data" in old, old)
+    j = json.loads(trend(r, waiting_claims(r["tmp"]), "--json"))
+    w = [x for x in j["weeks"] if x["label"] == "week of 2026-11-23"][0]["waiting"]
+    expect(w["tasks"] == 2 and w["hours"] == 28.0 and w["files"][0] == {"on": "a.py#f", "hours": 28.0, "tasks": 2}, json.dumps(w))
+    return "hours from the first refusal to the claim, per week, top files; no data for old weeks"
+
+
+# ---- the forge's checks at review: a fake `gh` on PATH, as test_merge_engine_policy does ------------------------------------
+GH_FAKE = """#!/usr/bin/env bash
+[ -z "${MOCK_LOG:-}" ] || printf '%s\\n' "$*" >> "$MOCK_LOG"
+[ -z "${MOCK_SLOW:-}" ] || sleep "$MOCK_SLOW"
+[ -z "${MOCK_GH_DOWN:-}" ] || exit 1
+case "$2" in */check-runs) cat "$MOCK_CHECKS";; *) exit 1;; esac
+"""
+
+
+def forge_runner(r):
+    import test_merge_engine_policy as pol
+    run = pol.runner(Path(r["tmp"]))
+    (Path(r["tmp"]) / "stub" / "gh").write_text(GH_FAKE, encoding="utf-8", newline="\n")
+    run.env["MOCK_LOG"] = (Path(r["tmp"]) / "gh.log").as_posix()
+    return pol, run
+
+
+def review_events(f):
+    return [l for l in f.show(f.worklog("HACK-001")).splitlines() if "| review; " in l]
+
+
+def verdict_records_the_checks(r):
+    pol, run = forge_runner(r)
+    pol.forge(run, "m208-checks")
+    f = pol.fixture(run, "m208-checks", "src/app.txt")
+    tip = pol.ship(f, run)                                                   # approved while every check is green
+    for k, (text, verdict) in enumerate([("lint|completed|failure\n", "reject"), ("build|in_progress|\nlint|completed|success\n", "reject"),
+                                         (pol.GREEN, "reject")]):
+        pol.checks(run, text)
+        pol.approve(f, "HACK-001", tip, now=1000040 + k, verdict=verdict)
+    ev = review_events(f)
+    got = [e.split(" | ")[3].rsplit("; ", 1)[-1] for e in ev]
+    expect(got == ["checks green", "checks red", "checks running", "checks green"], "the checks at each verdict: %s" % ev)
+    expect("Checks: green" in f.show("reviews/HACK-001.md"), f.show("reviews/HACK-001.md"))
+    return "green, red, running, green: what the forge said when the reviewer looked"
+
+
+def no_forge_records_unknown(r):
+    from test_review_merge import fixture, ready, approve
+    pol, run = forge_runner(r)
+    f = fixture(run, "m208-noforge", count=1)
+    tip = ready(f, 0, "HACK-001")
+    pol.judge(f)
+    approve(f, "HACK-001", tip)
+    ev = review_events(f)
+    expect(len(ev) == 1 and ev[0].split(" | ")[3].endswith("; checks unknown"), "no forge: %s" % ev)
+    expect("Checks: unknown" in f.show("reviews/HACK-001.md"), f.show("reviews/HACK-001.md"))
+    log = Path(run.env["MOCK_LOG"])
+    expect(not log.exists() or log.read_text(encoding="utf-8").strip() == "", "no network call without a forge: %s" % (log.read_text() if log.exists() else ""))
+    return "unknown, and the forge was never called"
+
+
+def a_slow_forge_does_not_delay_the_review(r):
+    pol, run = forge_runner(r)
+    pol.forge(run, "m208-slow")
+    f = pol.fixture(run, "m208-slow", "src/app.txt")
+    tip = pol.ship(f, run)
+    run.env["MOCK_SLOW"] = "25"
+    started = time.monotonic()
+    out = pol.approve(f, "HACK-001", tip, now=1000050, verdict="reject")
+    took = time.monotonic() - started
+    expect(out.returncode == 0 and took < 15, "the review returned after %.1f s: %s" % (took, out.stdout + out.stderr))
+    expect(review_events(f)[-1].split(" | ")[3].endswith("; checks unknown"), review_events(f)[-1])
+    return "a forge that sleeps 25 s: the review took %.1f s and recorded unknown" % took
+
+
+def trend_is_given_as_data(r):
+    c = waiting_claims(r["tmp"])
+    mk(c, "UAK-601", "2026-11-24", "2026-11-25", rej="timing")
+    mk(c, "UAK-602", "2026-11-24", "2026-11-25", rej="timing")
+    for tid, checks_ in (("UAK-601", "green"), ("UAK-602", "red")):
+        p = c / "worklog" / ("WL-1-a-1-%s-hack.x.md" % tid)
+        p.write_text(p.read_text(encoding="utf-8").replace("reviewer r-1; cause timing", "reviewer r-1; cause timing; checks " + checks_), encoding="utf-8", newline="")
+    out = trend(r, c)
+    expect("rejects given on a green commit: 1 of 2 rejects" in block(out, "week of 2026-11-23"), block(out, "week of 2026-11-23"))
+    raw = trend(r, c, "--json")
+    j = json.loads(raw)                                                       # the whole stdout is one JSON document
+    w = [x for x in j["weeks"] if x["label"] == "week of 2026-11-23"][0]
+    expect(w["rejects_on_green"] == {"n": 1, "of": 2, "tasks": 1, "unknown": 0}, json.dumps(w["rejects_on_green"]))
+    tb = w["tasks_behind"]
+    expect(sorted(tb) == ["claim_to_integrated", "integrated", "lessons_shown", "reject_causes", "rejected", "rejects_on_green", "reviewed", "waiting"], sorted(tb))
+    expect(tb["integrated"] == 2 and tb["waiting"] == 2 and tb["rejected"] == 2 and tb["reject_causes"] == {"timing": 2}, json.dumps(tb))
+    old = [x for x in j["weeks"] if x["label"] == "week of 2026-11-09"][0]
+    expect(old["waiting"] == {"tasks": 0, "hours": None, "files": []} and old["rejects_on_green"]["of"] == 0, json.dumps(old["waiting"]))
+    expect("last_7_days" in j and "waiting" in j["last_7_days"] and "tasks_behind" in j["before_that"], sorted(j["last_7_days"]))
+    return "valid JSON, a count of tasks behind every number, no data as zero tasks"
+
+
+
+TESTS = [a_refused_claim_is_recorded, waiting_hours_are_counted_per_week, verdict_records_the_checks, no_forge_records_unknown,
+         a_slow_forge_does_not_delay_the_review, trend_is_given_as_data, trend_compares_two_weeks, a_week_with_few_tasks_says_so, causes_are_counted_per_week, lesson_effect_is_counted_or_too_few, merge_paths_classified_by_base_history, throughput_is_printed_with_instability, per_command_error_rate_and_p95, small_samples_print_counts, task_view_lists_review_rounds,
          json_has_stable_keys, old_lines_are_counted_apart, direct_commits_inside_a_window, manual_notes_print_zero]
 
 
@@ -374,7 +532,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="uak metrics é ") as tmp:
         for t in tests:
             sub = tempfile.mkdtemp(dir=tmp)
-            env = {"bash": resolve_binary("bash"), "pkg": a.package.resolve() / ".uak", "tmp": sub}
+            env = {"bash": resolve_binary("bash"), "pkg": a.package.resolve() / ".uak", "kit": a.package.resolve(), "tmp": sub}
             try:
                 print("PASS %s (%s)" % (t.__name__, t(env)))
             except Exception as exc:  # noqa: BLE001
