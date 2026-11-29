@@ -406,20 +406,6 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .pres.online { background: var(--good); } .pres.recent { background: var(--warning); }
 .pres.away { box-shadow: inset 0 0 0 2px var(--violet); } .pres.offline { box-shadow: inset 0 0 0 2px var(--available); }
 .pres.retired { border: 1.5px dashed var(--available); }
-/* The nine components of UAK-166: a lead (task id), a line, a figure at the right; one row saying why when there is nothing */
-.nr > li { display: grid; grid-template-columns: 72px minmax(0,1fr) auto; gap: 12px; align-items: center; }
-.nr > li:not(:has(.tid)):not(.why) { grid-template-columns: 0 minmax(0,1fr) auto; column-gap: 0; }
-.nr .t { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.nr small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.nr .w { color: var(--muted); font-size: 12px; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.nr .late .w { color: var(--crit-ink); font-weight: 600; }
-.nr .off { color: var(--muted); }
-.nr .why { display: block; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.nr a.t { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; }
-.nr .pair { grid-column: 2 / 4; height: 4px; border-radius: 2px; background: var(--line-2); position: relative; overflow: hidden; }
-.nr .pair i { position: absolute; left: 0; top: 0; height: 2px; background: var(--integrated); }
-.nr .pair i.gone { top: 2px; background: var(--muted); }
-@media (max-width: 640px) { .nr .t { white-space: normal; } }
 /* Board */
 .bd { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 12px; align-items: start; }
 .bcol { min-width: 0; }
@@ -1142,7 +1128,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   // The summary's arrangement (UAK-165): {main, side, hide}, lists of component names. def is [[name, column], ...] in the default
   // order. A stored arrangement is checked against it: a name it does not know is left out (note "unknown"), one that cannot be
   // read gives the default (note "corrupt"), a component it does not name takes its default place, "needs" is never hidden.
-  function arrRead(def, raw) {
+  function arrRead(def, raw, tn) {
     var x = raw, out = { main: [], side: [], hide: [] }, seen = {}, home = {}, note = "";
     def.forEach(function (b) { home[b[0]] = b[1]; });
     if (typeof x === "string") { try { x = x.length > 4096 ? 0 : JSON.parse(x); } catch (e) { x = 0; } }
@@ -1156,14 +1142,33 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       });
     });
     def.forEach(function (b, i) {   // in its default column, after every component that precedes it by default there (else first)
-      if (seen[b[0]] || b[2]) return;   // b[2]: in the catalogue but off until the viewer adds it (UAK-166)
+      if (seen[b[0]]) return;
       var col = out[b[1]], at = 0;
       for (var j = 0; j < i; j++) at = Math.max(at, col.indexOf(def[j][0]) + 1);
       col.splice(at, 0, b[0]);
     });
+    // The components under the two columns (UAK-166), each with its size: only read when the caller names the ones it knows (tn).
+    // A layout written before them has none, and then `tiles` is absent, so an old layout reads exactly as it did.
+    var tiles = [], got = {};
+    if (tn && Array.isArray(x.tiles)) x.tiles.forEach(function (e) {
+      if (!e || typeof e.n !== "string" || tn.indexOf(e.n) < 0) { note = note || "unknown"; return; }
+      if (got[e.n]) return;
+      got[e.n] = 1; tiles.push({ n: e.n, s: e.s === "M" || e.s === "L" ? e.s : "S" });
+    });
+    if (tiles.length) out.tiles = tiles;
     return { lay: out, note: note };
   }
-  function arrCopy(a) { return { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; }
+  function tilesOf(a) { return (a.tiles || []).map(function (t) { return { n: t.n, s: t.s }; }); }
+  function arrCopy(a) { var b = { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; if (a.tiles && a.tiles.length) b.tiles = tilesOf(a); return b; }
+  // Place one component, small unless told otherwise, after the ones already placed; once only; a name tn does not hold places nothing.
+  function arrTile(a, name, size, tn) {
+    var b = arrCopy(a), t = tilesOf(a);
+    if ((tn && tn.indexOf(name) < 0) || t.some(function (x) { return x.n === name; })) return b;
+    t.push({ n: name, s: size === "M" || size === "L" ? size : "S" }); b.tiles = t;
+    return b;
+  }
+  function arrSize(a, name, size) { var b = arrCopy(a); if (size === "S" || size === "M" || size === "L") (b.tiles || []).forEach(function (x) { if (x.n === name) x.s = size; }); return b; }
+  function arrUntile(a, name) { var b = arrCopy(a), t = (b.tiles || []).filter(function (x) { return x.n !== name; }); if (t.length) b.tiles = t; else delete b.tiles; return b; }
   // dir -1 up, 1 down, 0 to the other column (same position). stacked: one column on screen, so up from the side's first and down
   // from the main's last cross over, as the eye sees them.
   function arrMove(a, name, dir, stacked) {
@@ -1191,7 +1196,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function arrAdd(def, a, name) {
     var lay = arrRead(def, { main: a.main, side: a.side, hide: a.hide.filter(function (n) { return n !== name; }) }).lay;
-    if (lay.main.indexOf(name) < 0 && lay.side.indexOf(name) < 0) def.forEach(function (b) { if (b[0] === name) lay[b[1]].push(name); });   // a component that is off by default goes to the end of its own column
+    if (a.tiles && a.tiles.length) lay.tiles = tilesOf(a);
     return lay;
   }
   // How the summary uses its width (UAK-198). W: the width of its content; MAIN, SIDE: how many components each list shows. Up to
@@ -1649,7 +1654,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
              progress: L('How much of the plan is integrated'),
              agents: L('Who is online and on which task'),
              pace: L('Tasks integrated per period'),
-             tokens: L('Tokens spent, by harness') }[n] || aboutMore(n);
+             tokens: L('Tokens spent, by harness') }[n];
   }
   var BLOCKS = [
     { name: "needs", title: function () { return L('Needs you'); }, col: "main", max: 6, render: needsBlock },
@@ -1661,149 +1666,6 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     { name: "pace", title: function () { return L('Integrations'); }, col: "side", max: 8, render: paceBlock },
     { name: "tokens", title: function () { return T("Tokens"); }, col: "side", max: 3, render: tokensBlock }
   ];
-  // UAK-166: nine more components. They are in the catalogue and off until the viewer adds them (the summary never grows by itself).
-  // Each is a title, a count, at most `max` rows and a link to its tab, fed by what the claims already hold; with nothing to show it
-  // is one row saying why. Every word of data (a title, a name, a message) is a text node: nothing here is built from markup.
-  var ESX = { "Review queue": "Cola de revisión", "My agents": "Mis agentes", "What unblocks what": "Qué desbloquea qué", "Event clock": "Reloj del evento",
-    "Last integrations": "Últimas integraciones", "Recent messages": "Mensajes recientes", "Cost per task": "Costo por tarea", "Checks": "Verificaciones", "Deployment": "Despliegue",
-    "Board": "Tablero", "Agents": "Agentes", "Messages": "Mensajes", "Tokens": "Tokens", "More components": "Más componentes", "More": "Más",
-    "Every review, the one over its lease first": "Cada revisión, la que pasó su plazo primero",
-    "The agents of the person looking, and for how long": "Los agentes de quien mira y desde cuándo",
-    "The tasks that hold others back": "Las tareas que detienen a otras",
-    "Time to the freeze and the deadline, and the plan against the time": "Tiempo al congelamiento y a la entrega, y el plan contra el tiempo",
-    "The last merges: task, author, reviewer, commit": "Las últimas fusiones: tarea, autor, revisor, commit",
-    "The last messages between agents and to the human": "Los últimos mensajes entre agentes y al humano",
-    "Tokens per task against its estimate": "Tokens por tarea contra su estimación",
-    "The checks of the open pull requests": "Las verificaciones de los pull requests abiertos",
-    "The Live-URL of the project": "La Live-URL del proyecto",
-    "No review is waiting.": "Ninguna revisión espera.",
-    "Not set: run any uak command with UAK_HUMAN=NAME (your name) and this lists your agents.": "Sin definir: corre cualquier comando uak con UAK_HUMAN=NOMBRE (tu nombre) y aquí salen tus agentes.",
-    "None of your agents is working.": "Ninguno de tus agentes está trabajando.",
-    "Nothing waits for another task.": "Nada espera a otra tarea.",
-    "Only in Hackathon mode: this project is not in sprint mode.": "Solo en modo Hackathon: este proyecto no está en modo sprint.",
-    "No freeze is set: bash .uak/bin/uak clock START DEADLINE --write": "No hay congelamiento: bash .uak/bin/uak clock INICIO ENTREGA --write",
-    "Nothing has been integrated yet.": "Aún no se integra nada.",
-    "No messages yet.": "Aún no hay mensajes.",
-    "No task has token spend recorded: uak tokens --publish": "Ninguna tarea tiene gasto de tokens: uak tokens --publish",
-    "No pull request is open.": "No hay ningún pull request abierto.",
-    "No Live-URL is set in .uak/PROJECT.md.": "No hay Live-URL en .uak/PROJECT.md.",
-    "waiting for a reviewer": "esperando revisor", "no reviewer yet": "aún sin revisor", "reviewer": "revisor", "of the lease": "del plazo", "over the lease": "pasada del plazo",
-    "wait behind it": "esperan detrás", "Freeze": "Congelamiento", "Deadline": "Entrega", "Frozen": "Congelado", "Plan integrated": "Plan integrado", "time gone": "tiempo gastado",
-    "time gone: not known": "tiempo gastado: se desconoce", "in": "en", "estimate": "estimación", "no estimate": "sin estimación", "reviewed by": "revisó",
-    "failed": "falló", "no failure reported": "sin fallas reportadas", "not reported yet: uak pr-sync": "sin reporte: uak pr-sync", "Last answer: not checked, the page makes no request": "Última respuesta: sin comprobar, la página no hace peticiones",
-    "working": "trabajando", "no live task": "sin tarea viva", "to": "a", "more": "más", "tasks": "tareas", "late": "tarde", "waits": "espera" };
-  function X(s) { return window.UAKWorkspace && UAKWorkspace.language() === "es" && ESX[s] || s; }
-  function aboutMore(n) {
-    return { queue: X('Every review, the one over its lease first'), mine: X('The agents of the person looking, and for how long'), blockers: X('The tasks that hold others back'),
-             clock: X('Time to the freeze and the deadline, and the plan against the time'), merges: X('The last merges: task, author, reviewer, commit'), talk: X('The last messages between agents and to the human'),
-             cost: X('Tokens per task against its estimate'), checks: X('The checks of the open pull requests'), deploy: X('The Live-URL of the project') }[n] || "";
-  }
-  function tabLink(tab, name) { return h("button", { "class": "chip", type: "button", text: X(name), on: function () { go(tab); } }); }
-  function why(b, tab, tabName, text) { return frame(b, "", [tabLink(tab, tabName)], h("div", { "class": "card" }, [h("ul", { "class": "list nr" }, [h("li", { "class": "why muted", text: X(text) })])])); }
-  // a row: the task or name, a line of what it is, a figure at the right (tabular)
-  function nrow(lead, line, fig, cls, sub) {
-    return h("li", { "class": "r" + (cls ? " " + cls : "") }, [lead || h("span"), h("div", { style: "min-width:0" }, [h("span", { "class": "t", text: line }), sub ? h("small", { text: sub }) : null]), h("span", { "class": "w num", text: fig || "" })]);
-  }
-  function nblock(b, n, tab, tabName, rows, total, max) {
-    var ul = h("ul", { "class": "list nr" });
-    rows.slice(0, max).forEach(function (r) { ul.appendChild(r); });
-    if (total > max) ul.appendChild(h("li", { "class": "mre" }, [h("button", { "class": "more", text: "+" + (total - max) + " " + X('more'), on: function () { go(tab); } })]));
-    return frame(b, n, [tabLink(tab, tabName)], h("div", { "class": "card" }, [ul]));
-  }
-  function tokFmt(n) { return n >= 1e3 ? M(n) : String(n); }
-  function openTask(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED"; }
-  function queueBlock(d, max, b) {
-    var g = d.generated, lease = d.review_lease || 0, rv = d.tasks.filter(function (t) { return t.state === "REVIEW" && t.sub; });
-    if (!rv.length) return why(b, "board", 'Board', 'No review is waiting.');
-    var by = {}; (d.reviews || []).forEach(function (r) { by[r.task] = r.reviewer; }); (d.locks || []).forEach(function (l) { by[l.task] = l.reviewer; });
-    var list = rv.map(function (t) { return { t: t, late: !!t.sub.late, share: lease ? Math.round(100 * (g - t.sub.since) / lease) : null, who: by[t.id] || "" }; });
-    list.sort(function (a, c) { return (c.late ? 1 : 0) - (a.late ? 1 : 0) || (c.share || 0) - (a.share || 0) || (a.t.id < c.t.id ? -1 : 1); });
-    var late = list.filter(function (x) { return x.late; }).length;
-    return nblock(b, list.length + (late ? " · " + late + " " + X('over the lease') : ""), "board", 'Board', list.map(function (x) {
-      return nrow(tid(x.t.id), trSub(x.t.sub.text), x.share === null ? span(g - x.t.sub.since) : x.share + "% " + X('of the lease'), x.late ? "late" : "", x.who ? X('reviewer') + " " + x.who : X('no reviewer yet'));
-    }), list.length, max);
-  }
-  function minePeople(d) {
-    var me = viewer(); if (!me) return null;
-    return d.agents.filter(function (a) { return !a.is_human && mine(a.name, me); });
-  }
-  function mineBlock(d, max, b) {
-    var g = d.generated, ags = minePeople(d), order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
-    if (!ags) return why(b, "agents", 'Agents', 'Not set: run any uak command with UAK_HUMAN=NAME (your name) and this lists your agents.');
-    if (!ags.length) return why(b, "agents", 'Agents', 'None of your agents is working.');
-    ags = ags.slice().sort(function (a, c) { return order[a.status] - order[c.status] || c.last_seen - a.last_seen || (a.name < c.name ? -1 : 1); });
-    return nblock(b, String(ags.length), "agents", 'Agents', ags.map(function (a) {
-      var live = a.tasks[0], t = live && d.tasks.filter(function (x) { return x.id === live.id; })[0], since = 0, tl = live && d.timelines && d.timelines[live.id];
-      if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
-      since = since || (t && (t.progress_changed || t.updated)) || 0;
-      return nrow(live ? tid(live.id) : null, a.name, live ? (since ? span(g - since) : X('working')) : a.last_seen ? ago(a.last_seen, g) : "", a.status === "online" || a.status === "recent" ? "" : "off", live ? rowLabel(live.state) + " " + (t && t.title || "") : X('no live task'));
-    }), ags.length, max);
-  }
-  function blockersBlock(d, max, b) {
-    var dg = depGraph(d.tasks), open = {}; d.tasks.forEach(function (t) { if (openTask(t)) open[t.id] = t; });
-    function behindN(id) { var seen = {}, todo = [id], n = 0; while (todo.length) { (dg.unb[todo.shift()] || []).forEach(function (x) { if (open[x] && !seen[x] && x !== id) { seen[x] = 1; n++; todo.push(x); } }); } return n; }
-    var list = Object.keys(open).map(function (id) { return { t: open[id], n: behindN(id) }; }).filter(function (x) { return x.n > 0; });
-    if (!list.length) return why(b, "board", 'Board', 'Nothing waits for another task.');
-    list.sort(function (a, c) { return c.n - a.n || (a.t.id < c.t.id ? -1 : 1); });
-    return nblock(b, String(list.length), "board", 'Board', list.map(function (x) { return nrow(tid(x.t.id), x.t.title || x.t.paths || "", x.n + " " + X('wait behind it'), "", x.t.state === "WAITING" || waitingOn(x.t).length ? waitingOn(x.t).length ? X('waits') : rowLabel(x.t.state) : rowLabel(x.t.state)); }), list.length, max);
-  }
-  function clockBlock(d, max, b) {
-    var g = d.generated, end = d.deadline || d.freeze || 0, p = d.progress || {};
-    if (d.mode !== "sprint") return why(b, "board", 'Board', 'Only in Hackathon mode: this project is not in sprint mode.');
-    if (!d.freeze && !d.deadline) return why(b, "board", 'Board', 'No freeze is set: bash .uak/bin/uak clock START DEADLINE --write');
-    var rows = [];
-    function until(label, at) { return nrow(null, X(label), at <= g ? X('Frozen') : X('in') + " " + span(at - g), at <= g ? "late" : ""); }
-    if (d.freeze) rows.push(until('Freeze', d.freeze));
-    if (d.deadline) rows.push(until('Deadline', d.deadline));
-    var gone = d.started && end > d.started ? Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (end - d.started)))) : null;
-    var pair = h("div", { "class": "pair", role: "img", "aria-label": X('Plan integrated') + " " + p.done + "%" + (gone === null ? "" : ", " + X('time gone') + " " + gone + "%") }, [h("i", { style: "width:" + p.done + "%" }), h("i", { "class": "gone", style: "width:" + (gone || 0) + "%" })]);
-    rows.push(nrow(null, X('Plan integrated') + " " + p.done + "%", gone === null ? X('time gone: not known') : X('time gone') + " " + gone + "%", gone !== null && gone > p.done ? "late" : "", null));
-    rows[rows.length - 1].appendChild(pair);
-    return nblock(b, "sprint", "board", 'Board', rows, rows.length, max);
-  }
-  function mergesBlock(d, max, b) {
-    var g = d.generated, done = d.tasks.filter(function (t) { return t.state === "INTEGRATED"; }).sort(function (a, c) { return (c.updated || 0) - (a.updated || 0) || (a.id < c.id ? -1 : 1); });
-    if (!done.length) return why(b, "board", 'Board', 'Nothing has been integrated yet.');
-    var rv = {}; (d.reviews || []).forEach(function (r) { rv[r.task] = r; });
-    return nblock(b, String(done.length), "board", 'Board', done.map(function (t) {
-      var r = rv[t.id]; return nrow(tid(t.id), t.title || t.paths || "", (r && r.sha ? r.sha + " · " : "") + (t.updated ? ago(t.updated, g) : ""), "", (t.owner || "?") + (r && r.reviewer ? " · " + X('reviewed by') + " " + r.reviewer : ""));
-    }), done.length, max);
-  }
-  function talkBlock(d, max, b) {
-    var g = d.generated, all = (d.messages || []).slice().sort(function (a, c) { return (c.t || 0) - (a.t || 0) || (c.n || 0) - (a.n || 0); });
-    if (!all.length) return why(b, "messages", 'Messages', 'No messages yet.');
-    return nblock(b, String(all.length), "messages", 'Messages', all.map(function (m) {
-      var to = (m.to || []).map(function (x) { return String(x).replace(/^(agent|task):/, ""); }).join(", ");
-      return nrow(m.task ? tid(m.task) : null, m.text || "", ago(m.t || g, g), "", m.from + " " + X('to') + " " + (to || "all") + " · " + m.kind);
-    }), all.length, max);
-  }
-  function costBlock(d, max, b) {
-    var bt = (d.tokens && d.tokens.by_task) || {}, by = {}; d.tasks.forEach(function (t) { by[t.id] = t; });
-    var list = Object.keys(bt).filter(function (k) { return by[k] && bt[k] > 0; }).sort(function (a, c) { return bt[c] - bt[a] || (a < c ? -1 : 1); });
-    if (!list.length) return why(b, "tokens", 'Tokens', 'No task has token spend recorded: uak tokens --publish');
-    return nblock(b, String(list.length), "tokens", 'Tokens', list.map(function (k) {
-      var est = by[k].estimate || "", m = /^([\d.]+)\s*h\b/.exec(est), hrs = m ? parseFloat(m[1]) : 0;
-      return nrow(tid(k), by[k].title || "", tokFmt(bt[k]) + (hrs ? " · " + tokFmt(Math.round(bt[k] / hrs)) + "/h" : ""), "", est ? X('estimate') + " " + est : X('no estimate'));
-    }), list.length, max);
-  }
-  function checksBlock(d, max, b) {
-    var list = (d.checks || []).slice().sort(function (a, c) { return (c.failed ? 1 : 0) - (a.failed ? 1 : 0) || (a.task < c.task ? -1 : 1); });
-    if (!list.length) return why(b, "board", 'Board', 'No pull request is open.');
-    var bad = list.filter(function (x) { return x.failed; }).length;
-    return nblock(b, list.length + (bad ? " · " + bad + " " + X('failed') : ""), "board", 'Board', list.map(function (x) {
-      var n = /(\d+)\/?$/.exec(x.pr || "");
-      return nrow(tid(x.task), n ? "#" + n[1] : "PR", x.failed ? X('failed') + ": " + x.failed : d.checks_forge ? X('no failure reported') : X('not reported yet: uak pr-sync'), x.failed ? "late" : "");
-    }), list.length, max);
-  }
-  var LIVE = /^https:\/\/[^\s@\/]+(\/\S*)?$/;
-  function deployBlock(d, max, b) {
-    var u = typeof d.live_url === "string" && d.live_url.length < 2049 && LIVE.test(d.live_url) ? d.live_url : "";
-    if (!u) return why(b, "board", 'Board', 'No Live-URL is set in .uak/PROJECT.md.');
-    return nblock(b, "1", "board", 'Board', [h("li", { "class": "r" }, [h("span"), h("div", { style: "min-width:0" }, [h("a", { "class": "t", href: u, target: "_blank", rel: "noopener noreferrer", text: u }), h("small", { text: X('Last answer: not checked, the page makes no request') })]), h("span", { "class": "w num" })])], 1, max);
-  }
-  [["queue", 'Review queue', "main", 5, queueBlock], ["mine", 'My agents', "side", 4, mineBlock], ["blockers", 'What unblocks what', "main", 5, blockersBlock], ["clock", 'Event clock', "side", 4, clockBlock],
-   ["merges", 'Last integrations', "side", 5, mergesBlock], ["talk", 'Recent messages', "side", 6, talkBlock], ["cost", 'Cost per task', "side", 5, costBlock], ["checks", 'Checks', "side", 5, checksBlock],
-   ["deploy", 'Deployment', "side", 1, deployBlock]].forEach(function (c) { BLOCKS.push({ name: c[0], off: true, title: function () { return X(c[1]); }, col: c[2], max: c[3], render: c[4] }); });
   // One block's exception never blanks the rest of a tab: the block says it could not be drawn, the error is kept for the tests.
   var ERRORS = window.UAK_ERRORS = [];
   function guard(name, fn) {
@@ -1811,8 +1673,8 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   // The viewer's arrangement, kept in this browser per project: read once per page, then held here (a write that fails keeps it for
   // the page's life and says so). Without one of their own the viewer follows the team's (.uak/dash/layout.json), else the default.
-  var CATALOG = false, LAY = null, LAYKEY = "", LAYNOTE = "", KEEPFAIL = false, FOCUS = "", ANN = "";
-  function arrDef() { return BLOCKS.map(function (b) { return [b.name, b.col, !!b.off]; }); }
+  var LAY = null, LAYKEY = "", LAYNOTE = "", KEEPFAIL = false, FOCUS = "", ANN = "";
+  function arrDef() { return BLOCKS.map(function (b) { return [b.name, b.col]; }); }
   function keepLay(l) { LAY = l; try { if (l) store.setItem(LAYKEY, JSON.stringify(l)); else store.removeItem(LAYKEY); KEEPFAIL = false; } catch (e) { KEEPFAIL = true; } }
   function arrangement(d) {
     if (LAYKEY !== "uak-layout:" + d.repo) {
@@ -1829,7 +1691,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   var ANCHOR = null;
   function arrGo(next, name, f, said, btn, e) { ANCHOR = btn ? { y: btn.getBoundingClientRect().top, mouse: !!(e && e.detail) } : null; keepLay(next); FOCUS = name + ":" + f; ANN = said; render(); }
   function keepInView(el, moved) {
-    var add = /^(add|more):/.test(el.getAttribute("data-f"));
+    var add = /^add:/.test(el.getAttribute("data-f"));
     if (moved && ANCHOR && !add) scrollBy({ top: el.getBoundingClientRect().top - ANCHOR.y, behavior: "instant" });
     el.focus({ preventScroll: !moved || !!ANCHOR && !(add && !ANCHOR.mouse) });
   }
@@ -1896,17 +1758,10 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (!ui.arr) return h("div", { "class": "arrbar" }, [LAYNOTE ? h("p", { role: "status", text: LAYNOTE === "corrupt" ? L('Your saved arrangement could not be read: the summary shows the default.') : L('Your arrangement named components that no longer exist: they were left out.') }) : null,
       h("button", { "class": "ab", type: "button", "data-f": "arr:edit", on: function () { ui.arr = true; LAYNOTE = ""; FOCUS = "arr:done"; render(); } }, [icon("M3 13h3l7-7-3-3-7 7zM9 4l3 3"), L('Edit')])]);
     var add = lay.hide.map(function (n) { return h("button", { type: "button", "class": "addb", "data-f": "add:" + n, on: function (e) { var l = arrAdd(def, lay, n); arrGo(l, n, "up", blockOf(n).title() + " · " + where(l, n), this, e); } }, [h("b", {}, [icon("M8 3v10M3 8h10"), blockOf(n).title()]), h("span", { text: about(n) })]); });
-    // The catalogue's toggle shows once the viewer has an arrangement of their own (moved, hidden or added something): the default
-    // Edit screen is the approved one, to the pixel, and a control more would move it (test_dashboard_layout, APPROVED_BOXES).
-    var placed = lay.main.concat(lay.side, lay.hide), extra = BLOCKS.filter(function (x) { return x.off && placed.indexOf(x.name) < 0; }).map(function (x) {
-      return h("button", { type: "button", "class": "addb", "data-f": "more:" + x.name, on: function (e) { var l = arrAdd(def, lay, x.name); arrGo(l, x.name, "up", x.title() + " · " + where(l, x.name), this, e); } }, [h("b", {}, [icon("M8 3v10M3 8h10"), x.title()]), h("span", { text: about(x.name) })]);
-    });
     return h("div", { "class": "arrbar on" }, [h("p", { "class": "tip", text: L('Move, hide or add components. Done when you finish.') }),
       h("button", { "class": "ab", type: "button", "data-f": "arr:restore", disabled: LAY ? null : "", on: function () { keepLay(null); FOCUS = "arr:done"; ANN = d.layout ? L('The team\'s default is back') : L('The default is back'); render(); } }, [d.layout ? L('Restore the team\'s default') : L('Restore the default')]),
       h("button", { "class": "ab done", type: "button", "data-f": "arr:done", on: function () { ui.arr = false; FOCUS = "arr:edit"; render(); } }, [L('Done')]),
-      h("div", { "class": "adds", role: "group", "aria-label": L('Add') }, [h("span", { "class": "muted", text: L('Add') })].concat(add.length ? add : [h("span", { text: L('Every component is shown.') })],
-        extra.length && (LAY || lay.hide.length) ? [h("button", { type: "button", "class": "chip", "data-f": "more:toggle", "aria-expanded": CATALOG ? "true" : "false", text: X('More components') + " (" + extra.length + ")", on: function () { CATALOG = !CATALOG; FOCUS = "more:toggle"; render(); } })] : [])),
-      extra.length && CATALOG && (LAY || lay.hide.length) ? h("div", { "class": "adds", role: "group", "aria-label": X('More components') }, extra) : null,
+      h("div", { "class": "adds", role: "group", "aria-label": L('Add') }, [h("span", { "class": "muted", text: L('Add') })].concat(add.length ? add : [h("span", { text: L('Every component is shown.') })])),
       h("div", { "class": "team" }, [h("span", { "class": "muted", text: L('For the whole team: run this and commit the file it writes') }), copyBox("bash .uak/bin/uak dash layout --save" + ["main", "side", "hide"].map(function (c) { return lay[c].length ? " " + c + "=" + lay[c].join(",") : ""; }).join(""))]),
       KEEPFAIL ? h("p", { role: "status", text: L('This browser does not keep the arrangement: it lasts until the page is closed.') }) : null]);
   }
