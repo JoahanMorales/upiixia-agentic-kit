@@ -992,7 +992,7 @@ LAYOUT_COMPONENTS = (("needs", "main"), ("map", "main"), ("tasks", "main"), ("la
                      ("progress", "side"), ("agents", "side"), ("pace", "side"), ("tokens", "side"))
 # Components placed in the area under the two columns (UAK-166), each at a size S, M or L; none is placed until chosen (dash.html's TILES
 # lists the same names in the catalogue's order; test_dashboard_layout checks both agree).
-LAYOUT_TILES = ("queue", "blockers", "talk", "mine", "merges", "clock", "cost")
+LAYOUT_TILES = ("queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown")
 LAYOUT_SIZES = ("S", "M", "L")
 LAYOUT_FILE = ".uak/dash/layout.json"
 

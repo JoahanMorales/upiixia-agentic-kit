@@ -128,4 +128,10 @@ svg.pic{display:block;max-width:100%;height:auto}
 .pic .mk{stroke:var(--ink-2);fill:none}.pic .mk.dl{stroke:var(--ink);stroke-width:2}
 .pic .ah.late{fill:var(--blocked)}
 .tile[data-c=countdown] .ti.l .top{flex:none}
+.tile[data-c=countdown] .ti.l>.cdfoot{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.tile[data-c=countdown] .ti.l .cdfoot>*{flex:none}
+.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:32px}
+.tile[data-c=countdown] .ti.l .sbar{height:16px}
+.tile[data-c=countdown] .ti.l .sleg{font-size:12px}
+.tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
 /* countdown:end */

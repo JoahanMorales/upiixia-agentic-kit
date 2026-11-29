@@ -6,6 +6,7 @@ two aligned bars (time gone, plan integrated) with the gap drawn, the freeze and
 state, a past-deadline state, and one sentence of pace from what the engine records. Every number here is worked out in this file
 from the files the fixture writes, never from the build; the clock is fixed (UAK_NOW) and the page counts from the moment its data
 arrived. Chromium cases print SKIP name (no browser) when Playwright is missing. No network; Git only in throwaway fixtures."""
+import argparse
 import calendar
 import importlib.util
 import json
@@ -250,7 +251,7 @@ def too_few_integrations_give_no_pace(root, tmp):
 
 def no_deadline_gives_the_command(root, tmp):
     """Without a deadline the tile takes one row and gives the command that sets it, in every size; with a deadline it is offered
-    outside Hackathon mode too, and only then is it in the catalogue."""
+    outside Hackathon mode too, and the catalogue offers it either way (no deadline: the tile that says the command)."""
     data, _ = fixture(root, tmp, start=0, deadline=0)
     for z in SIZES:
         t = tile(root, tmp, data, z)
@@ -265,12 +266,12 @@ def no_deadline_gives_the_command(root, tmp):
         pg.click('[data-f="tray:open"]')
         pg.wait_for_selector(".tray")
         pg.click('.tray [data-cat="Time and cost"]')
-        assert pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => o.getAttribute('data-c'))") == ["clock", "cost"], "no deadline: not offered"
+        assert pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => o.getAttribute('data-c'))") == ["clock", "cost", "countdown"], "no deadline: still offered, the tile says the command"
     with browser(root, tmp, market) as pg:
         pg.click('[data-f="tray:open"]')
         pg.wait_for_selector(".tray")
         pg.click('.tray [data-cat="Time and cost"]')
-        assert pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => o.getAttribute('data-c'))") == ["countdown", "clock", "cost"], "a deadline: offered, before the clock"
+        assert pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => o.getAttribute('data-c'))") == ["clock", "cost", "countdown"], "a deadline: offered, after the seven"
         assert pg.evaluate("!!document.querySelector('.tray .opt[data-c=countdown] .tile.sz-S .card .k, .tray .opt[data-c=countdown] .tile.sz-S .card .cdv')"), "its own small tile, live"
         assert not pg.errors, pg.errors
     return "browser"
@@ -304,17 +305,37 @@ def tiles_in_spanish(root, tmp, data):
     return [x for x in r["texts"] if x.strip()]
 
 
+def countdown_is_a_full_component(root, tmp):
+    """`uak dash layout --save tiles=countdown:M` is accepted and written, a team layout that names it is read by the page."""
+    spec = importlib.util.spec_from_file_location("dash_mod", root / ".uak/bin/lib/dash.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    ok, err = mod.layout_parse(["main=needs,map", "side=progress", "tiles=countdown:M,cost:S"])
+    assert err is None and ok["tiles"] == [{"n": "countdown", "s": "M"}, {"n": "cost", "s": "S"}], "layout --save takes countdown: %r %r" % (ok, err)
+    fx, env = lay.fixture_repo(tmp)
+    r = lay.run_dash(root, fx, env, "layout", "--save", "main=needs", "tiles=countdown:L")
+    assert r.returncode == 0 and "countdown" in (fx / ".uak/dash/layout.json").read_text(encoding="utf-8"), r.stdout + r.stderr
+    data, _ = fixture(root, tmp)
+    assert [x for x in tiles_in_spanish(root, tmp, data) if x], "a placed countdown draws"
+
+
 TESTS = [clock_writes_the_start_and_the_deadline, clock_without_write_changes_nothing, countdown_counts_to_the_deadline, the_last_hour_changes_state,
-         the_pace_needed_and_the_pace_done, too_few_integrations_give_no_pace, no_deadline_gives_the_command, countdown_has_three_sizes]
+         the_pace_needed_and_the_pace_done, too_few_integrations_give_no_pace, no_deadline_gives_the_command, countdown_has_three_sizes, countdown_is_a_full_component]
 
 
 def main():
-    root = Path(__file__).resolve().parents[2]
+    parser = argparse.ArgumentParser()   # the CI runner calls every file with `--package <kit>`: a path is never a case name
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    root = args.package.resolve()
     for key in [k for k in os.environ if k.startswith("UAK_")]:
         del os.environ[key]
     failed = skipped = 0
-    only = [a for a in sys.argv[1:] if not a.startswith("-")]
+    only = args.case or []
+    ran = 0
     for test in [t for t in TESTS if not only or t.__name__ in only]:
+        ran += 1
         tmp = Path(tempfile.mkdtemp(prefix="uak-countdown-"))
         started = time.monotonic()
         try:
@@ -328,6 +349,9 @@ def main():
             print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]))
         finally:
             shutil.rmtree(str(tmp), ignore_errors=True)
+    if not ran:
+        failed += 1
+        print("FAIL no test ran (a file that runs nothing must not pass)")
     print("TEST_DASHBOARD_COUNTDOWN_RESULT %s failed=%d skipped=%d" % ("PASS" if not failed else "FAIL", failed, skipped))
     return 1 if failed else 0
 

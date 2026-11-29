@@ -296,8 +296,8 @@ integrated, the gap between them drawn, with the freeze and the deadline marked 
 engine records: the tasks left, the pace (one task every N min) needed to finish before the freeze, the pace the team has had since the
 start, and where that pace ends against the deadline; with fewer than two integrated tasks it says there is not enough to tell and
 gives no number. Red is only for being late or past the deadline. With no deadline set the tile is one row with the command; it is
-offered in the catalogue in any mode once a deadline is set. A team default that names it (`uak dash layout --save tiles=countdown:M`)
-is not accepted yet by the command.
+offered in the catalogue in any mode, with a deadline or without. A team default that names it (`uak dash layout --save tiles=countdown:M`)
+is accepted like any other tile.
 <!-- uak-region:end countdown -->
 
 ### Sharing the card from a phone

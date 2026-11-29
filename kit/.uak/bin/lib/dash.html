@@ -659,6 +659,12 @@ svg.pic{display:block;max-width:100%;height:auto}
 .pic .mk{stroke:var(--ink-2);fill:none}.pic .mk.dl{stroke:var(--ink);stroke-width:2}
 .pic .ah.late{fill:var(--blocked)}
 .tile[data-c=countdown] .ti.l .top{flex:none}
+.tile[data-c=countdown] .ti.l>.cdfoot{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.tile[data-c=countdown] .ti.l .cdfoot>*{flex:none}
+.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:32px}
+.tile[data-c=countdown] .ti.l .sbar{height:16px}
+.tile[data-c=countdown] .ti.l .sleg{font-size:12px}
+.tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
 /* countdown:end */
 /* A task's detail: a drawer, kept from v6.8 and restyled */
 dialog#story { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line-2); width: min(760px,100vw); height: 100dvh; max-width: none; max-height: none; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
@@ -2990,12 +2996,12 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var pace = () => h("div", { class: "pace" }, [h("span", { class: "stt" + (past ? "" : last ? " acc" : ""), text: chip }), h("p", {}, sentence)]);
     var bar = lab => bars ? bars2(lab) : null;
     function bars2(lab) {
-      var w = lab || wide() < 400 ? wide() : 240, lim = over > 0 ? 100 + 100 * over / span0 : 100, X = v => 4 + (w - 8) * v / lim, y0 = lab ? 20 : 6, ht = lab ? 60 : 40, tr = X(100) - X(0);
-      var kids = [sv("rect", { class: "tr", x: X(0), y: y0, width: tr, height: 8, rx: 3 }), sv("rect", { class: "tb", x: X(0), y: y0, width: X(gone) - X(0), height: 8, rx: 3 }),
-        sv("rect", { class: "tr", x: X(0), y: y0 + 14, width: tr, height: 8, rx: 3 }), sv("rect", { class: "pb", x: X(0), y: y0 + 14, width: X(plan) - X(0), height: 8, rx: 3 })];
-      if (gone > plan) kids.push(sv("rect", { class: "gapb" + (late || past ? " late" : ""), x: X(plan), y: y0 + 14, width: X(gone) - X(plan), height: 8 }));
-      if (fzAt >= 0) kids.push(sv("line", { class: "mk", x1: X(fzAt), y1: y0 - 4, x2: X(fzAt), y2: y0 + 26 }));
-      kids.push(sv("line", { class: "mk dl", x1: X(100), y1: y0 - 4, x2: X(100), y2: y0 + 26 }));
+      var w = lab || wide() < 400 ? wide() : 240, lim = over > 0 ? 100 + 100 * over / span0 : 100, X = v => 4 + (w - 8) * v / lim, y0 = lab ? 22 : 6, ht = lab ? 76 : 44, tr = X(100) - X(0);
+      var kids = [sv("rect", { class: "tr", x: X(0), y: y0, width: tr, height: 12, rx: 3 }), sv("rect", { class: "tb", x: X(0), y: y0, width: X(gone) - X(0), height: 12, rx: 3 }),
+        sv("rect", { class: "tr", x: X(0), y: y0 + 18, width: tr, height: 12, rx: 3 }), sv("rect", { class: "pb", x: X(0), y: y0 + 18, width: X(plan) - X(0), height: 12, rx: 3 })];
+      if (gone > plan) kids.push(sv("rect", { class: "gapb" + (late || past ? " late" : ""), x: X(plan), y: y0 + 18, width: X(gone) - X(plan), height: 12 }));
+      if (fzAt >= 0) kids.push(sv("line", { class: "mk", x1: X(fzAt), y1: y0 - 4, x2: X(fzAt), y2: y0 + 34 }));
+      kids.push(sv("line", { class: "mk dl", x1: X(100), y1: y0 - 4, x2: X(100), y2: y0 + 34 }));
       if (lab) {
         if (fzAt >= 0 && w >= 400 && X(100) - X(fzAt) > 96) kids.push(sx(X(fzAt) - 4, 10, L('freeze'), null, "end"));
         kids.push(over > 0 ? sx(X(100) + 4, 10, L('deadline')) : sx(X(100) - 4, 10, L('deadline'), null, "end"), sx(4, ht - 4, L('time') + " " + gone + " % · " + L('plan') + " " + plan + " %", "ink2"));
@@ -3005,7 +3011,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       return pic(w, ht, L('Time gone') + " " + gone + " %, " + L('Plan integrated') + " " + plan + " %", kids);
     }
     function stateBar() {
-      var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
+      var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--claimed"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
       d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
       var segs = states.filter(x => cnt[x[0]]);
       return h("div", { class: "sb" }, [h("div", { class: "sbar" }, segs.map(x => h("i", { style: "flex:" + cnt[x[0]] + ";background:var(" + x[1] + ")" }))),
@@ -3014,14 +3020,19 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var lang = window.UAKWorkspace && UAKWorkspace.language ? UAKWorkspace.language() : "en";
     var fnS = past ? [left ? tasks() : h("span", { text: L('Every task is integrated.') }), left ? h("span", { text: " " + L('at the deadline') }) : null] :
       frozen ? [B(L('Frozen'))].concat(known ? [h("span", { text: " · " }), ends()] : []) : (fz > now ? [h("span", { text: L('Freeze in') + " " }), B(span(fz - now))] : [h("span", { text: L('Deadline') + " " + cdWhen(dl, lang) })]).concat(known ? [h("span", { text: " · " }), late ? h("span", { class: "bad", text: "+" + span(over) + " " + L('late') }) : h("span", { text: L('on pace') })] : []);
-    var foot = () => h("div", { class: "sb" }, [h("p", { class: "fn" }, [tasks(), " " + L('of') + " " + (p.total || 0)]), bar(2), stateBar()]);
+    var rank = { REVIEW: 0, CLAIMED: 1, BLOCKED: 2, AVAILABLE: 3 };
+    function leftList() {   // the next three tasks that are not integrated, the ones nearest to done first
+      var open = d.tasks.filter(x => x.state in rank).sort((x, y) => rank[x.state] - rank[y.state]).slice(0, 3);
+      return open.length ? h("ul", { class: "rl" }, open.map(x => rowNode({ lead: tid(x.id), t: x.title || x.id, w: rowLabel(x.state) }, "L"))) : null;
+    }
+    var foot = () => h("div", { class: "sb cdfoot" }, [bar(2), leftList(), stateBar()]);
     var o = { k: cdBig(t, last), kc: past ? "bad cdv" : "cdv", cap: past ? L('past the deadline') : frozen ? L('frozen: only what is in review may land') : last ? L('last hour') : L('to the deadline'),
       pic: { S: () => bar(0), M: () => [seg(), bar(0)], L: () => [seg()] }, side: { M: pace, L: pace }, foot: { L: foot }, fn: { S: fnS } };
     if (!bars) { o.pic.S = () => null; }
     return o;
   }
-  var CD_AT = TILES.map(x => x.n).indexOf("clock");
-  TILES.splice(CD_AT < 0 ? TILES.length : CD_AT, 0, { n: "countdown", title: () => L('Countdown'), tab: "board", tabName: 'Board', model: countdownModel, cat: 2, offer: d => !!(d.event && d.event.deadline) });
+  // The same row shape as the seven of UAK-166 (name, title, tab, tab name, model, category), after them: dash.py's LAYOUT_TILES lists the same order.
+  TILES.push([["countdown", () => L('Countdown'), "board", 'Board', countdownModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; })[0]);
   TILE_NAMES.push("countdown");
   ASK.countdown = () => L('How long is left, and what pace does it take?');
   // The page's own clock: once a second (a chain of timeouts) the countdown tiles on screen are drawn again from the data they already hold.
