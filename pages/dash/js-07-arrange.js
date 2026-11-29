@@ -13,9 +13,9 @@
       LAYKEY = "uak-layout:" + d.repo; LAY = null; LAYNOTE = "";
       var raw = null; try { raw = store.getItem(LAYKEY); } catch (e) {}
       // a stored null is no arrangement: the team's default applies
-      if (typeof raw === "string" && raw !== "null") { var r = arrRead(arrDef(), raw); LAYNOTE = r.note; if (r.note) keepLay(r.note === "corrupt" ? null : r.lay); else LAY = r.lay; }
+      if (typeof raw === "string" && raw !== "null") { var r = arrRead(arrDef(), raw, TILE_NAMES); LAYNOTE = r.note; if (r.note) keepLay(r.note === "corrupt" ? null : r.lay); else LAY = r.lay; }
     }
-    return LAY || arrRead(arrDef(), d.layout).lay;
+    return LAY || arrRead(arrDef(), d.layout, TILE_NAMES).lay;
   }
   // The button pressed stays where it was on the screen: the page scrolls by what the component moved, at once, so a component
   // moved up or down keeps its place under the pointer and the eye, and pressing again moves it again. A hide sends focus to the
@@ -88,13 +88,13 @@
   function blockOf(n) { return BLOCKS.filter(function (b) { return b.name === n; })[0]; }
   function arrBar(d, lay, def) {
     if (!ui.arr) return h("div", { "class": "arrbar" }, [LAYNOTE ? h("p", { role: "status", text: LAYNOTE === "corrupt" ? L('Your saved arrangement could not be read: the summary shows the default.') : L('Your arrangement named components that no longer exist: they were left out.') }) : null,
-      h("button", { "class": "ab", type: "button", "data-f": "arr:edit", on: function () { ui.arr = true; LAYNOTE = ""; FOCUS = "arr:done"; render(); } }, [icon("M3 13h3l7-7-3-3-7 7zM9 4l3 3"), L('Edit')])]);
+      h("button", { "class": "ab", type: "button", "data-f": "tray:open", "aria-expanded": String(TRAY.open), on: trayToggle }, [icon("M8 3v10M3 8h10"), L('Add component')]), h("button", { "class": "ab", type: "button", "data-f": "arr:edit", on: function () { ui.arr = true; LAYNOTE = ""; FOCUS = "arr:done"; render(); } }, [icon("M3 13h3l7-7-3-3-7 7zM9 4l3 3"), L('Edit')])]);
     var add = lay.hide.map(function (n) { return h("button", { type: "button", "class": "addb", "data-f": "add:" + n, on: function (e) { var l = arrAdd(def, lay, n); arrGo(l, n, "up", blockOf(n).title() + " · " + where(l, n), this, e); } }, [h("b", {}, [icon("M8 3v10M3 8h10"), blockOf(n).title()]), h("span", { text: about(n) })]); });
     return h("div", { "class": "arrbar on" }, [h("p", { "class": "tip", text: L('Move, hide or add components. Done when you finish.') }),
       h("button", { "class": "ab", type: "button", "data-f": "arr:restore", disabled: LAY ? null : "", on: function () { keepLay(null); FOCUS = "arr:done"; ANN = d.layout ? L('The team\'s default is back') : L('The default is back'); render(); } }, [d.layout ? L('Restore the team\'s default') : L('Restore the default')]),
       h("button", { "class": "ab done", type: "button", "data-f": "arr:done", on: function () { ui.arr = false; FOCUS = "arr:edit"; render(); } }, [L('Done')]),
       h("div", { "class": "adds", role: "group", "aria-label": L('Add') }, [h("span", { "class": "muted", text: L('Add') })].concat(add.length ? add : [h("span", { text: L('Every component is shown.') })])),
-      h("div", { "class": "team" }, [h("span", { "class": "muted", text: L('For the whole team: run this and commit the file it writes') }), copyBox("bash .uak/bin/uak dash layout --save" + ["main", "side", "hide"].map(function (c) { return lay[c].length ? " " + c + "=" + lay[c].join(",") : ""; }).join(""))]),
+      h("div", { "class": "team" }, [h("span", { "class": "muted", text: L('For the whole team: run this and commit the file it writes') }), copyBox("bash .uak/bin/uak dash layout --save" + ["main", "side", "hide"].map(function (c) { return lay[c].length ? " " + c + "=" + lay[c].join(",") : ""; }).join("") + (lay.tiles ? " tiles=" + lay.tiles.map(function (t) { return t.n + ":" + t.s; }).join(",") : ""))]),
       KEEPFAIL ? h("p", { role: "status", text: L('This browser does not keep the arrangement: it lasts until the page is closed.') }) : null]);
   }
   function summary(v, d) {
@@ -112,7 +112,7 @@
     if (empty) cols.main.appendChild(h("div", { "class": "card next" }, [h("h2", { text: L('Your project has no plan yet') }), h("p", { text: L('Start the guide: it asks what you build and writes the plan.') }), copyBox("bash .uak/bin/uak start"),
       h("p", { "class": "muted", text: L('Nothing is claimed or integrated yet, so every figure is zero.') })]));
     var shown = ["main", "side"].filter(function (c) { return cols[c].children.length; }).map(function (c) { return cols[c]; });
-    fitSummary(v.appendChild(h("div", { "class": "page" + (arr ? " arranging" : "") + (shown.length < 2 ? " one" : ""), style: shown.length < 2 ? "grid-template-columns:minmax(0,1fr)" : null }, [empty ? null : guard("arrange", function () { return arrBar(d, lay, def); })].concat(shown))));
+    fitSummary(v.appendChild(h("div", { "class": "page" + (arr ? " arranging" : "") + (shown.length < 2 ? " one" : ""), style: shown.length < 2 ? "grid-template-columns:minmax(0,1fr)" : null }, [empty ? null : guard("arrange", function () { return arrBar(d, lay, def); })].concat(shown, [empty ? null : guard("widgets", function () { return widgetsArea(d, lay, arr); })]))));
   }
   // The summary at this width (sumCols): the side's width and how many columns each list shows. Nothing is set up to 1480 px.
   function fitSummary(p) {

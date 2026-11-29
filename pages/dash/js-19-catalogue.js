@@ -1,0 +1,39 @@
+  /* widgets:begin */
+  // The area under the two columns and the tray that fills it (UAK-166); nothing is placed until it is chosen.
+  var TRAY = { open: false, cat: "Decide" };
+  function trayToggle() {
+    TRAY.open = !TRAY.open; TRAY.cat = CATS[0]; FOCUS = TRAY.open ? "" : "tray:open"; render();
+    var f = TRAY.open && document.querySelector(".tray [data-cat]"); if (f) f.focus();
+  }
+  function tilePlace(name, def) {
+    TRAY.open = false; arrGo(arrTile(arrangement(D), name, "S", TILE_NAMES), name, "placed", def.title() + " · " + L('Added'), null);
+    var el = document.querySelector('.deck > [data-c="' + name + '"]'); if (el) { el.setAttribute("tabindex", "-1"); el.focus(); }
+  }
+  function trayNode(d, lay) {
+    var have = {}, names = TILES.filter(t => CATS[t.cat] === TRAY.cat), cl = [L('Decide'), L('The team'), L('Time and cost'), L('Verify')];
+    (lay.tiles || []).forEach(function (t) { have[t.n] = 1; });
+    return h("div", { class: "tray", role: "region", "aria-label": L('Add a component') }, [
+      h("div", { class: "th2" }, [h("h2", { text: L('Add a component') }), h("div", { class: "seg", role: "group", "aria-label": L('Category') }, CATS.map(function (c, i) {
+        return h("button", { type: "button", "data-cat": c, "data-f": "cat:" + c, "aria-pressed": String(c === TRAY.cat), text: cl[i], on: function () { TRAY.cat = c; FOCUS = "cat:" + c; render(); } });
+      }))]),
+      names.length ? h("div", { class: "opts" }, names.map(function (def) {
+        return h("button", { type: "button", class: "opt", "data-c": def.n, disabled: have[def.n] ? "" : null, on: function () { tilePlace(def.n, def); } }, [guard(def.n, function () { return tileNode(def, d, "S", h("span", { class: "chip", text: have[def.n] ? L('Placed') : L('Add') })); })]);
+      })) : h("p", { class: "empty1", text: L('Checks and Deployment are coming.') })]);
+  }
+  function sizeControls(def, lay, sz) {
+    var title = def.title();
+    return [h("span", { class: "seg", role: "group", "aria-label": L('Size') }, ["S", "M", "L"].map(function (z) {
+      return h("button", { type: "button", "data-f": def.n + ":size-" + z, "aria-pressed": String(sz === z), title: title + " · " + z, text: z, on: function (e) { arrGo(arrSize(lay, def.n, z), def.n, "size-" + z, title + " · " + z, this, e); } });
+    })), h("button", { class: "chip", type: "button", "data-f": def.n + ":remove", "aria-label": L('Remove') + " · " + title, title: L('Remove'), on: function (e) { arrGo(arrUntile(lay, def.n), def.n, "remove", title + " · " + L('Removed'), this, e); } }, [icon(I.x)])];
+  }
+  function widgetsArea(d, lay, arr) {
+    var tiles = lay.tiles || [], kids = [];
+    if (!tiles.length && !TRAY.open) return null;
+    if (TRAY.open) kids.push(trayNode(d, lay));
+    if (tiles.length) kids.push(h("div", { class: "deck" }, tiles.map(function (t) {
+      var def = TILES.filter(x => x.n === t.n)[0];
+      return guard(t.n, function () { return tileNode(def, d, t.s, arr ? h("span", { class: "x" }, sizeControls(def, lay, t.s)) : null); });
+    })));
+    return h("div", { class: "wgs" }, kids);
+  }
+  /* widgets:end */

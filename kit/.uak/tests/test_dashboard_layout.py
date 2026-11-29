@@ -1349,7 +1349,7 @@ def review_queue_orders_overdue_first(root, tmp):
     assert len(rows) == 2 and "T-2" in rows[0] and "T-3" in rows[1], "M: overdue first: %r" % rows
     assert "%d %%" % exp["T-2"] in rows[0] and "waiting for a reviewer" in rows[0], "M: T-2 used 1500 s of 1000: %r" % rows[0]
     assert "kit-9" in rows[1] and "%d %%" % exp["T-3"] in rows[1], "M: T-3's reviewer and share: %r" % rows[1]
-    assert "bad" in " ".join(classes(x) for x in find(m, lambda t: "r" in classes(t))[:1]), "M: the figure over the lease is marked"
+    assert "bad" in " ".join(c for x in find(m, lambda t: "r" in classes(t))[:1] for c in classes(x)), "M: the figure over the lease is marked"
     tl = text_of(l)
     assert "first review" in tl and "second review" in tl and "25 min" in tl, "L adds the titles and the time open: %r" % tl
     flip = sized(root, tmp, data, "queue", "M", mutate="d.tasks.reverse();")
@@ -1512,6 +1512,15 @@ def an_old_layout_is_read_as_before(root, tmp):
         assert err and word in err, "refused with a sentence: %r %r" % (bad, err)
     ok, err = mod.layout_parse(["main=needs"])
     assert err is None and "tiles" not in ok, "without tiles the file is today's"
+    (tmp / ".uak/dash").mkdir(parents=True)
+    lay = {"main": ["needs"], "side": [], "hide": [], "tiles": [{"n": "queue", "s": "M"}, {"n": "nope", "s": "S"}, {"n": "cost", "s": "XL"}, {"n": "queue", "s": "L"}]}
+    (tmp / ".uak/dash/layout.json").write_text(json.dumps(lay), encoding="utf-8")
+    assert mod.team_layout(tmp)["tiles"] == [{"n": "queue", "s": "M"}, {"n": "cost", "s": "S"}], "the team's file keeps the components: unknown names dropped, a bad size is S, once each"
+    lay["tiles"] = []
+    (tmp / ".uak/dash/layout.json").write_text(json.dumps(lay), encoding="utf-8")
+    assert "tiles" not in mod.team_layout(tmp), "no components, no key"
+    page = (root / ".uak/bin/lib/dash.html").read_text(encoding="utf-8")
+    assert tuple(re.findall(r'\["(\w+)", \(\) => L\(', page)) == mod.LAYOUT_TILES, "the page's TILES and dash.py's LAYOUT_TILES are one list, in the catalogue's order"
 
 
 def the_catalogue_groups_by_category(root, tmp):

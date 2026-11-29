@@ -544,17 +544,9 @@ def build(c, backlog_text, repo, root=None):
                 "total": len(live), "states": states,
                 "outside": sum(1 for t in live if t["state"] == "INTEGRATED" and t.get("outside"))}
     freeze = num(cfg.get("Freeze-Epoch"))
-    # UAK-166: what the new components read. The lease the review share divides by; the event's start (the first agent seen) and its
-    # optional deadline (Deadline-Epoch in PROJECT.md: `uak clock` writes only the freeze); and, for each open pull request, the
-    # failed checks `uak pr-sync` told the task about (the dashboard asks the forge for nothing: it shows what the claims hold).
+    # UAK-166: what the components read: the lease the review share divides by and the event's start (the first agent or message seen).
     review_s = review_lease(project)
     began = [v for v in started.values() if v] + [m["t"] for m in msgs[:1]]
-    forge = any(m["from"] == "github" for m in msgs)
-    checks = []
-    for t in tasks.values():
-        if t["state"] in ("CLAIMED", "REVIEW", "BLOCKED") and t.get("pr") not in ("", "-"):
-            failed, at = ci_failed(c, t["id"], t.get("updated") or 0)
-            checks.append({"task": t["id"], "pr": t["pr"], "failed": failed, "at": at})
     # The stories: every task that is not closed, plus the last TL_EMBED_INTEGRATED closed ones (by last move), compact.
     # Why bounded: a busy repo has 100+ tasks and data.js is re-read every refresh; older stories stay in `uak timeline ID`.
     ctx = tl_ctx(c, msgs, None)
@@ -572,8 +564,7 @@ def build(c, backlog_text, repo, root=None):
             "tasks": sorted(tasks.values(), key=lambda t: t["id"]), "agents": agents, "messages": msgs[-600:],
             "reviews": reviews, "locks": locks, "queue": queue, "offers": offers, "blackbox": bb[-400:], "usage": usage,
             "decisions": decisions[-60:], "lessons": lessons[-60:], "tokens": tokens,
-            "review_lease": review_s, "deadline": num(project.get("Deadline-Epoch")), "started": min(began) if began else 0,
-            "checks": checks, "checks_forge": forge,
+            "review_lease": review_s, "started": min(began) if began else 0,
             "timelines": timelines, "timeline_bound": {"embedded": len(timelines), "tasks": len(tasks), "closed_kept": TL_EMBED_INTEGRATED}}
 
 
@@ -980,24 +971,40 @@ def page_html(template, pal):
 # The summary's components, in the default order and column (dash.html's BLOCKS; test_dashboard_layout checks both agree).
 LAYOUT_COMPONENTS = (("needs", "main"), ("map", "main"), ("tasks", "main"), ("lanes", "main"),
                      ("progress", "side"), ("agents", "side"), ("pace", "side"), ("tokens", "side"))
-# Components added later (UAK-166): in the catalogue, off by default (the summary never grows by itself): a viewer adds them.
-LAYOUT_EXTRA = (("queue", "main"), ("mine", "side"), ("blockers", "main"), ("clock", "side"), ("merges", "side"),
-                ("talk", "side"), ("cost", "side"), ("checks", "side"), ("deploy", "side"))
+# Components placed in the area under the two columns (UAK-166), each at a size S, M or L; none is placed until chosen (dash.html's TILES
+# lists the same names in the catalogue's order; test_dashboard_layout checks both agree).
+LAYOUT_TILES = ("queue", "blockers", "talk", "mine", "merges", "clock", "cost")
+LAYOUT_SIZES = ("S", "M", "L")
 LAYOUT_FILE = ".uak/dash/layout.json"
 
 
 def layout_parse(words):
-    """`main=A,B side=C hide=D` -> ({main, side, hide}, None) or (None, the sentence that refuses it). Strict: only the three
-    columns, only known component names, each at most once, "needs" never hidden. A component it does not name takes its
+    """`main=A,B side=C hide=D tiles=queue:M,cost:S` -> ({main, side, hide[, tiles]}, None) or (None, the sentence that refuses it).
+    Strict: only the three columns and tiles, only known component names, each at most once, "needs" never hidden. A component it does not name takes its
     default place in the page (a newer page may add components; an older team file keeps working)."""
-    known = [n for n, _ in LAYOUT_COMPONENTS + LAYOUT_EXTRA]
-    out, seen = {"main": [], "side": [], "hide": []}, set()
+    known = [n for n, _ in LAYOUT_COMPONENTS]
+    out, seen, tiles = {"main": [], "side": [], "hide": []}, set(), []
     if not words:
         return None, "layout --save needs the arrangement: main=NAME,NAME side=NAME,NAME [hide=NAME] (Edit in the page shows the command for yours)"
     for word in words:
         col, eq, names = word.partition("=")
+        if col == "tiles" and eq:
+            if tiles:
+                return None, "layout: tiles= is given twice"
+            for item in [x for x in names.split(",") if x]:
+                name, _, size = item.partition(":")
+                if name not in LAYOUT_TILES:
+                    return None, "layout: %r is not a tile (known: %s)" % (name, ", ".join(LAYOUT_TILES))
+                if size not in LAYOUT_SIZES:
+                    return None, "layout: the size of %s is %r: it is S, M or L" % (name, size)
+                if name in [t["n"] for t in tiles]:
+                    return None, "layout: %s is named twice in tiles=" % name
+                tiles.append({"n": name, "s": size})
+            if not tiles:
+                return None, "layout: tiles= names no tile: leave it out instead"
+            continue
         if not eq or col not in out:
-            return None, "layout: %r is not main=, side= or hide=" % word
+            return None, "layout: %r is not main=, side=, hide= or tiles=" % word
         if out[col]:
             return None, "layout: %s= is given twice" % col
         if not [x for x in names.split(",") if x]:
@@ -1011,6 +1018,8 @@ def layout_parse(words):
                 return None, "layout: needs cannot be hidden: the summary always says what waits for you"
             seen.add(name)
             out[col].append(name)
+    if tiles:
+        out["tiles"] = tiles
     return out, None
 
 
@@ -1023,8 +1032,15 @@ def team_layout(root):
         return None
     if not isinstance(raw, dict) or not isinstance(raw.get("main"), list) or not all(isinstance(raw.get(k, []), list) for k in ("side", "hide")):
         return None
-    known = {n for n, _ in LAYOUT_COMPONENTS + LAYOUT_EXTRA}
-    return {k: [n for n in raw.get(k, []) if isinstance(n, str) and n in known] for k in ("main", "side", "hide")}
+    known = {n for n, _ in LAYOUT_COMPONENTS}
+    out = {k: [n for n in raw.get(k, []) if isinstance(n, str) and n in known] for k in ("main", "side", "hide")}
+    tiles = []
+    for t in raw.get("tiles") if isinstance(raw.get("tiles"), list) else []:
+        if isinstance(t, dict) and t.get("n") in LAYOUT_TILES and t["n"] not in [x["n"] for x in tiles]:
+            tiles.append({"n": t["n"], "s": t.get("s") if t.get("s") in LAYOUT_SIZES else "S"})
+    if tiles:
+        out["tiles"] = tiles
+    return out
 
 
 def layout_main(argv):
@@ -1043,7 +1059,8 @@ def layout_main(argv):
         if cur is None:
             print("LAYOUT no team default (%s): every viewer starts from the page's own order" % LAYOUT_FILE)
         else:
-            print("LAYOUT %s · main=%s side=%s hide=%s" % (LAYOUT_FILE, ",".join(cur["main"]), ",".join(cur["side"]), ",".join(cur["hide"])))
+            print("LAYOUT %s · main=%s side=%s hide=%s%s" % (LAYOUT_FILE, ",".join(cur["main"]), ",".join(cur["side"]), ",".join(cur["hide"]),
+                                                      " tiles=" + ",".join("%s:%s" % (t["n"], t["s"]) for t in cur["tiles"]) if cur.get("tiles") else ""))
         return 0
     lay, why = layout_parse(a.save)
     if why:
