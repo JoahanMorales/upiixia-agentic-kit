@@ -233,7 +233,7 @@ def codex_only_says_it_can_read(root, tmp):
     target = opened(root, sub, harnesses=("codex",))
     tool = Tool(sub, names=("codex",))
     try:
-        tool.say(IDEA_ANSWER)
+        tool.say(dict(IDEA_ANSWER, rubric=None))  # not every field: the terminal then asks nothing (no EOF on Windows)
         document = target / "brief.md"
         document.write_text(IDEA_DOC, encoding="utf-8")
         with wizard.LiveServer(str(target)) as srv:
