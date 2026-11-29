@@ -21,3 +21,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-165 | 1795625127 | JoahanMorales | la enmienda 12 subió el límite de peso de la página a 256 KiB
 - UAK-205 | 1795905781 | JoahanMorales | las dos aserciones se movieron a una función nueva sin cambiar lo que comprueban
 - UAK-166 | 1795985083 | JoahanMorales | the bound of dash.html goes from 256 to 320 KiB, as the amend v612-amend-166-size.md says
+- UAK-163 | 1795992400 | JoahanMorales | the join screen is written like the other screens, so the order assertion of the ten setup screens leaves it out
