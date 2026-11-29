@@ -15,6 +15,34 @@ check_dependencies() {
     UAK_CODE=dependency-pending conflict "$ID depends on $dep; claim it after INTEGRATED (do not retry: uak wait $dep --for integrated, once)."
   done
 }
+# A refused claim leaves one record on claims (UAK-208): which task was refused, which task held what (PATH or PATH#NAME) and
+# when, so `uak metrics --trend` can say how long tasks waited for another task's claim. One record per task, holder and
+# file: the first refusal keeps its time. Best effort: a push that fails or loses a race leaves no record and the refusal
+# stays what it was (the clone is thrown away at exit). `uak next` probes (UAK_PROBE) are not refusals. A claim that
+# succeeds never gets here. Why: on 2026-11-28 the whole ledger (162 tasks, 516 claim-hours) could not say how long tasks
+# waited for a file another task held.
+claim_refusal_record() { # $1 holder task ID
+  local on f line
+  [ -z "${UAK_PROBE:-}" ] || return 0
+  on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths"); on=${on#*$'\t'}
+  if [ -z "$on" ]; then # whole paths: the first path of the holder this task's paths touch
+    while IFS= read -r line; do
+      [ -n "$line" ] || continue
+      printf '%s\n' "$line" > "$TXROOT/one-path"
+      overlaps "$TXROOT/paths-request" "$TXROOT/one-path" && { on=$(printf '%s' "$line" | tr '\t' '#'); break; }
+    done < "$TXROOT/other-paths"
+  fi
+  [ -n "$on" ] || return 0
+  for f in "$TX"/refusals/"$ID"--*.md; do
+    [ -f "$f" ] && [ "$(field "$f" Held-By)" = "$1" ] && [ "$(field "$f" On)" = "$on" ] && return 0
+  done
+  mkdir -p "$TX/refusals" || return 0
+  f="refusals/$ID--$NOW-$RANDOM.md"
+  printf '%s\n' "# refusal" "Task: $ID" "Held-By: $1" "Holder: $(field "$other" Owner)" "On: $on" "Refused: $NOW" "Agent: $AGENT" > "$TX/$f" || return 0
+  { git -C "$TX" add -- "$f" && git -C "$TX" commit -q -m "uak: refused claim $ID ($AGENT)" -- "$f" &&
+    git -C "$TX" push -q origin HEAD:refs/heads/claims; } >/dev/null 2>&1 || :
+  return 0
+}
 check_collisions() {
   [ ! -f "$(claim_file)" ] || UAK_CODE=already-claimed conflict "$ID already has claims/$ID.md; read its summary. Owner: $(field "$(claim_file)" Owner)."
   if [ -f "$(task_file)" ]; then
@@ -42,6 +70,7 @@ check_collisions() {
     if overlaps "$TXROOT/paths-request" "$TXROOT/other-paths"; then
       # Why (MLB hackathon): HACK-033 and HACK-022 were refused for 9 h by an expired claim of a retired identity.
       other_until=$(field "$other" Lease-Until); case "$other_until" in ''|*[!0-9]*) other_until=0;; esac
+      claim_refusal_record "$(field "$other" ID)"
       if [ "$other_until" -gt 0 ] && [ "$NOW" -ge "$other_until" ] && [ "$(field "$other" State)" != REVIEW ]; then
         UAK_CODE=overlap-expired conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)), whose lease expired $(( (NOW - other_until) / 60 )) min ago. Take that one over: uak status --task $(field "$other" ID) --summary, then uak release $(field "$other" ID) --expired --read-summary TOKEN."
       fi

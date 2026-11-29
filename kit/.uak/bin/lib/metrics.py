@@ -90,10 +90,10 @@ def history(wl_text):
 
 
 def verdict_of(ev):
-    m = re.match(r"review; (approve|reject)(?:; SHA ([0-9a-f]+))?(?:; reviewer ([^\s;]+))?(?:; cause (\S+))?", ev["text"])
+    m = re.match(r"review; (approve|reject)(?:; SHA ([0-9a-f]+))?(?:; reviewer ([^\s;]+)(?: \(checks (green|red|running|unknown)\))?)?(?:; cause ([^\s;]+))?(?: \(checks (green|red|running|unknown)\))?", ev["text"])
     if ev["state"] == "REVIEW" and m:
         return {"epoch": ev["epoch"], "verdict": m.group(1), "sha": (m.group(2) or "")[:7],
-                "reviewer": m.group(3) or ev["actor"], "model": ev["model"], "cause": m.group(4) or ""}
+                "reviewer": m.group(3) or ev["actor"], "model": ev["model"], "cause": m.group(5) or "", "checks": m.group(4) or m.group(6) or ""}
     return None
 
 
@@ -164,6 +164,11 @@ def load(claims):
                 bb_versions.append((f.name[:10], tuple(int(x) for x in vm.groups())))
             if len(p) >= 6 and p[5].strip() == "manual":
                 manual.append({"day": f.name[:10], "text": p[7].strip() if len(p) > 7 else ""})
+    refusals = []   # refusals/*.md (UAK-208): "Task, Held-By, Holder, On, Refused"; ledgers older than the record have none
+    for f in sorted((c / "refusals").glob("*.md")) if (c / "refusals").is_dir() else []:
+        fl = dash.fields(dash.read(f).replace("\r", ""))
+        if TASK_RE.match(fl.get("Task", "")) and fl.get("On") and fl.get("Refused", "").isdigit():
+            refusals.append({"task": fl["Task"], "held_by": fl.get("Held-By", ""), "on": fl["On"], "epoch": int(fl["Refused"])})
     lessons = {}   # memory/LESSONS.md: "- N | epoch | agent | task | paths | text"; "forget #N" lines remove one
     for line in lines_of(c / "memory" / "LESSONS.md"):
         p = line[2:].split(" | ") if re.match(r"^- \d", line) else []
@@ -174,7 +179,7 @@ def load(claims):
             lessons.pop(int(fm.group(1)), None)
         elif p[0].strip().isdigit() and p[1].strip().isdigit():
             lessons[int(p[0])] = {"id": int(p[0]), "epoch": int(p[1]), "task": p[3].strip(), "paths": p[4].strip(), "text": p[5]}
-    return {"lessons": lessons, "tasks": tasks, "ledger": ledger, "sums": sums, "queue": queue, "allows": allows, "followups": followups,
+    return {"refusals": refusals, "lessons": lessons, "tasks": tasks, "ledger": ledger, "sums": sums, "queue": queue, "allows": allows, "followups": followups,
             "manual": manual, "humans": humans, "bb_versions": bb_versions}
 
 
@@ -449,6 +454,42 @@ def path_overlap(a, b):
     return False
 
 
+def waits(data):
+    """Per task that was refused for another task's claim and then claimed: (claim epoch, hours from the first refusal to that
+    claim, {file or region: hours from its first refusal}). A task refused and never claimed waits still, and counts nowhere."""
+    if "_waits" in data:
+        return data["_waits"]
+    by_task = {}
+    for r in data.get("refusals", ()):
+        by_task.setdefault(r["task"], []).append(r)
+    out = []
+    for tid, rs in sorted(by_task.items()):
+        t = data["tasks"].get(tid)
+        first = min(r["epoch"] for r in rs)
+        got = [e["epoch"] for e in (t["hist"] if t else ()) if e["state"] == "CLAIMED" and e["epoch"] >= first
+               and e["text"].startswith("claim") and "resumed" not in e["text"]]
+        if not got:
+            continue
+        on = {}
+        for r in rs:
+            on[r["on"]] = min(on.get(r["on"], r["epoch"]), r["epoch"])
+        out.append({"task": tid, "claimed": got[0], "hours": (got[0] - first) / 3600.0,
+                    "on": {k: (got[0] - v) / 3600.0 for k, v in on.items()}})
+    data["_waits"] = out
+    return out
+
+
+def waiting(data, lo, hi):
+    ws = [w for w in waits(data) if lo <= w["claimed"] < hi]
+    files = {}
+    for w in ws:
+        for k, h in w["on"].items():
+            files.setdefault(k, []).append(h)
+    top = sorted(files.items(), key=lambda kv: (-sum(kv[1]), kv[0]))[:3]
+    return {"tasks": len(ws), "hours": round(sum(w["hours"] for w in ws), 1) if ws else None,
+            "files": [{"on": k, "hours": round(sum(v), 1), "tasks": len(v)} for k, v in top]}
+
+
 def window(data, lo, hi, label):
     done = [t for t in data["tasks"].values() if integrated_event(t) and lo <= integrated_event(t)["epoch"] < hi]
     verdicts = {t["id"]: [v for v in (verdict_of(e) for e in t["hist"]) if v] for t in done}
@@ -462,19 +503,34 @@ def window(data, lo, hi, label):
             hours.append((i1["epoch"] - c1["epoch"]) / 3600.0)
     human = sum(1 for t in done if not integrated_event(t)["text"].startswith("merge"))
     causes, shown, claims = {}, {}, 0
+    cause_tasks, shown_tasks, green, green_tasks, rej_total, rej_unknown = {}, set(), 0, set(), 0, 0
     for t in data["tasks"].values():
         for e in t["hist"]:
             v = verdict_of(e)
             if v and v["verdict"] == "reject" and lo <= e["epoch"] < hi:
                 k = v["cause"] or NO_CAUSE
                 causes[k] = causes.get(k, 0) + 1
+                cause_tasks.setdefault(k, set()).add(t["id"])
+                rej_total += 1
+                if v["checks"] == "green":
+                    green += 1
+                    green_tasks.add(t["id"])
+                elif v["checks"] in ("", "unknown"):
+                    rej_unknown += 1
             ls = lessons_shown(e)
             if ls and lo <= e["epoch"] < hi:
                 claims += 1
+                shown_tasks.add(t["id"])
                 for n in ls:
                     shown[n] = shown.get(n, 0) + 1
     few = len(done) < TREND_MIN
-    return {"label": label, "from": day_of(lo), "to": day_of(hi - 1), "tasks": len(done), "few": few,
+    wt = waiting(data, lo, hi)
+    return {"waiting": wt, "rejects_on_green": {"n": green, "of": rej_total, "tasks": len(green_tasks), "unknown": rej_unknown},
+            "tasks_behind": {"integrated": len(done), "reviewed": len(reviewed), "rejected": rejected,
+                             "reject_causes": {k: len(v) for k, v in sorted(cause_tasks.items(), key=lambda kv: (-len(kv[1]), kv[0]))},
+                             "claim_to_integrated": len(hours), "lessons_shown": len(shown_tasks), "waiting": wt["tasks"],
+                             "rejects_on_green": len(green_tasks)},
+            "label": label, "from": day_of(lo), "to": day_of(hi - 1), "tasks": len(done), "few": few,
             "rejected": count(rejected, len(reviewed)),
             "review_rounds": {"rounds": rounds, "tasks": len(reviewed), "per_task": round(rounds / float(len(reviewed)), 2) if reviewed and not few else None},
             "claim_to_integrated_hours": {"n": len(hours), "median": None if few else median(hours)},
@@ -525,7 +581,7 @@ def render_trend(t):
     def block(w):
         o.append("%s (%s .. %s): %d task(s) integrated%s" % (w["label"], w["from"], w["to"], w["tasks"],
                  " · fewer than %d tasks" % t["min_tasks"] if w["few"] else ""))
-        if not w["tasks"] and not w["reject_causes"] and not w["lessons_shown"]["claims"]:
+        if not w["tasks"] and not w["reject_causes"] and not w["lessons_shown"]["claims"] and not w["waiting"]["tasks"]:
             return
         r = w["rejected"]
         o.append("  rejected at least once: %s reviewed tasks" % share(r["n"], r["of"]))
@@ -538,6 +594,13 @@ def render_trend(t):
         o.append("  needed a human at merge (integrated after the gate did not merge): %s tasks" % share(nh["n"], nh["of"]))
         nrej = sum(w["reject_causes"].values())
         o.append("  reject causes (%d reject%s): %s" % (nrej, "" if nrej == 1 else "s", " · ".join("%s %d" % kv for kv in w["reject_causes"].items()) or "none"))
+        wt = w["waiting"]
+        o.append("  waited for another task's claim: %s" % ("%.1f h in %d task(s) (from the first refused claim to the claim that succeeded)" % (wt["hours"], wt["tasks"])
+                 if wt["tasks"] else "no data (no refused claim recorded)"))
+        if wt["tasks"]:
+            o.append("  most waited for: %s" % " · ".join("%s %.1f h (%d task%s)" % (f["on"], f["hours"], f["tasks"], "" if f["tasks"] == 1 else "s") for f in wt["files"]))
+        g = w["rejects_on_green"]
+        o.append("  rejects given on a green commit: %d of %d rejects%s" % (g["n"], g["of"], " (%d with the checks unknown or not recorded)" % g["unknown"] if g["unknown"] else ""))
         ls = w["lessons_shown"]
         o.append("  lessons shown at claim (%d claim%s): %s" % (ls["claims"], "" if ls["claims"] == 1 else "s",
                  " · ".join("%s x%d" % kv for kv in ls["by_lesson"].items()) or "none"))
