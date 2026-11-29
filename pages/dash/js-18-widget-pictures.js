@@ -26,12 +26,11 @@
   function fanMark(id, ids, w, rh, short) {
     var more = ids.length > 5 ? ids.length - 4 : 0, sh = more ? ids.slice(0, 4) : ids, n = sh.length + (more ? 1 : 0), ht = Math.max(24, n * rh + 4), m = ht / 2, nw = short ? 36 : 60;
     var kids = [sv("rect", { class: "nb", x: 0, y: m - 8, width: 56, height: 16, rx: 3 }), sx(28, m + 4, nm(id), "nb on", "middle")];
-    kids[1].setAttribute("style", "fill:var(--surface)");
     sh.concat(more ? ["+" + more] : []).forEach(function (x, i) {
       var y = i * rh + (ht - n * rh) / 2 + 1, ym = y + (rh - 2) / 2;
       kids.push(sv("path", { class: "ln", d: "M56 " + m + "H" + (56 + (w - 56 - nw) / 2) + "V" + ym + "H" + (w - nw) }), sv("rect", { class: "nd", x: w - nw, y: y, width: nw, height: rh - 2, rx: 3 }), sx(w - nw / 2, ym + 4, short || x.charAt(0) === "+" ? nm(x) : x, "ink2", "middle"));
     });
-    return pic(w, ht, id + " " + L('holds back') + " " + ids.length, kids);
+    return pic(w, ht, id + ": " + ids.length + " " + L('wait'), kids);
   }
   function lineMark(w, mins, win, gap, labels) {
     var X = m => 8 + (w - 16) * (1 - m / win), ht = labels ? 60 : 36, y = labels ? 32 : 20, kids = [sv("line", { class: "ax", x1: 8, y1: y, x2: w - 8, y2: y })];
@@ -41,12 +40,11 @@
       kids.push(sx(8, ht - 2, "-" + win / 60 + " h"), sx(w - 8, ht - 2, L('now'), null, "end"));
     }
     mins.forEach(function (m, i) { kids.push(sv("circle", { class: "gr", cx: X(m), cy: y, r: i ? 4 : 6 })); });
-    return pic(w, ht, L('Integrations in the last hours'), kids);
+    return pic(w, ht, L('Last integrations'), kids);
   }
-  function plotMark(w, ht, plan, time, full) {
-    var pl = full ? 36 : 8, pb = full ? 18 : 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100);
+  function plotMark(w, ht, plan, time) {
+    var pl = 8, pb = 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100);
     var kids = [sv("rect", { class: "band", x: pl, y: 4, width: W, height: Hh }), sv("line", { class: "dg", x1: X(0), y1: Y(0), x2: X(100), y2: Y(100) }), sv("line", { class: "gp", x1: X(time), y1: Y(plan), x2: X(time), y2: Y(time) }), sv("circle", { class: "pt", cx: X(time), cy: Y(plan), r: 5 })];
-    if (full) kids.push(sx(pl - 4, Y(100) + 8, "100", null, "end"), sx(pl - 4, Y(0), "0", null, "end"));
     return pic(w, ht, L('Plan integrated') + " " + plan + " %, " + L('time gone') + " " + time + " %", kids);
   }
   function seqMark(w, who, ms, rh, names) {
@@ -56,7 +54,7 @@
       var a = who.indexOf(m.f), b = who.indexOf(m.to), y = 24 + i * rh + rh / 2, d = b > a ? -1 : 1, y2 = m.you ? " you" : "";
       kids.push(sv("line", { class: "ar" + y2, x1: cx(a), y1: y, x2: cx(b) + d * 5, y2: y }), sv("path", { class: "ah" + y2, d: "M" + cx(b) + " " + y + "l" + d * 7 + " -4v8z" }), sv("circle", { class: "nb", cx: cx(a), cy: y, r: 3 }));
     });
-    return pic(w, ht, L('who writes to whom'), kids);
+    return pic(w, ht, L('Recent messages'), kids);
   }
   function popMark(items, gap) {
     var mx = Math.max.apply(null, [150].concat(items.map(x => x.v))) * 1.1, X = v => (v / mx * 100).toFixed(1);

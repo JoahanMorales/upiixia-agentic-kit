@@ -14,7 +14,7 @@
     return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
       pic: { S: () => colMark(items), M: () => colMark(items, 1) },
       fn: { S: [f.t.id + " · ", B(f.who ? L('reviewer') + " " + f.who : L('no reviewer'))], L: [L('Columns: share of the lease used. Dashed line: 100 %.')] },
-      rows: list.map(x => row(tid(x.t.id), trSub(x.t.sub.text), x.who ? L('reviewer') + " " + x.who : L('no reviewer yet'), x.t.title + " · " + L('open') + " " + span(x.open), lease ? x.v + " %" : span(x.open), x.late)) };
+      rows: list.map(x => row(tid(x.t.id), trSub(x.t.sub.text), x.who ? L('reviewer') + " " + x.who : L('no reviewer yet'), x.t.title + " · " + (x.who || L('no reviewer')) + " · " + L('open') + " " + span(x.open), lease ? x.v + " %" : span(x.open), x.late)) };
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
@@ -57,7 +57,7 @@
     var r = (t, w, bad) => row(null, t, null, null, w, bad), rows = [r(L('Plan integrated'), p.done + " %"), r(L('Time gone'), t + " %", t > p.done), r(left > 0 ? L('Freeze in') : L('Frozen'), left > 0 ? span(left) : "", left <= 0),
       r(L('Integrated'), Math.round(p.total * p.done / 100) + " " + L('of') + " " + p.total)];
     return { n: "hackathon", k: (diff > 0 ? "+" : "") + diff, kc: diff < 0 ? "bad" : "", cap: diff < 0 ? L('points behind the clock') : L('points on or ahead of the clock'),
-      pic: { S: () => plotMark(240, 96, p.done, t), M: () => plotMark(236, 148, p.done, t, 1), L: () => plotMark(236, 256, p.done, t, 1) }, rows: rows,
+      pic: { S: () => plotMark(240, 96, p.done, t), M: () => plotMark(236, 148, p.done, t), L: () => plotMark(236, 256, p.done, t) }, rows: rows,
       fn: { L: [L('The red line is the gap.')] } };
   }
   function mergesModel(d) {
@@ -66,7 +66,7 @@
     var mins = done.filter(t => t.updated).map(t => (g - t.updated) / 60), gap = null, win = 360;
     mins.forEach(function (m, i) { var w = i ? m - mins[i - 1] : 0; if (w && (!gap || w > gap[2])) gap = [m, mins[i - 1], w]; });
     [180, 360, 720, 1440, 10080].some(function (w) { win = w; return !mins.length || mins[mins.length - 1] <= w; });
-    var hours = Math.round(win / 60), lt = t => (t.owner || "?") + (r[t.id] && r[t.id].reviewer ? ", " + "rev " +  + r[t.id].reviewer + (r[t.id].sha ? " · " + r[t.id].sha.slice(0, 7) : "") : "");
+    var hours = Math.round(win / 60), lt = t => (t.owner || "?") + (r[t.id] && r[t.id].reviewer ? ", rev " + r[t.id].reviewer + (r[t.id].sha ? " · " + r[t.id].sha.slice(0, 7) : "") : "");
     return { n: String(done.length), k: span(g - (done[0].updated || g)), cap: L('since the last integration'),
       pic: { S: () => lineMark(240, mins, win, null), M: () => lineMark(wide(), mins, win, gap, 1) }, mr: 2, st: 1,
       fn: { S: [done.length + " " + L('integrated') + (gap ? " · " + L('longest gap') + " " : ""), gap ? B(span(gap[2] * 60)) : null] },
@@ -82,7 +82,7 @@
     return { n: all.length + (n ? " · " + n + " " + L('for you') : ""), k: String(n), kc: n ? "hot" : "", cap: L('messages for you'),
       pic: { S: () => seq(3, 240, 24), M: () => seq(4, 236, 28), L: () => seq(5, 260, 40, 1) }, mr: 4,
       fn: { S: [B(f.from), " " + ago(f.t || g, g) + ": " + (f.text || "")] },
-      rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); return row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g), you(m)); }) };
+      rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); var r = row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g)); r.hot = you(m); return r; }) };
   }
   function costModel(d) {
     var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [];
@@ -93,7 +93,7 @@
     if (!items.length) return { why: Object.keys(bt).some(k => bt[k] > 0) ? L('No task with spend has an estimate in hours.') : L('No token spend recorded: uak tokens --publish') };
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
-    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 5);
+    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 7);
     return { n: items.length + (over ? " · " + over + " " + L('over') : ""), k: f.v + " %", kc: f.v > 100 ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
       pic: { S: () => barMark(f.v), M: () => popMark(top.slice(0, 4)), L: () => popMark(top, 24) }, mr: 0,
       fn: { S: [tokFmt(Math.round(f.rate)) + "/h " + L('against') + " " + tokFmt(Math.round(avg)) + "/h"], M: [L('Dot: tokens per hour. Dashed line: the average.')], L: [B(tokFmt(tok)), " " + L('in') + " " + hrs + " h " + L('of estimates')] },
@@ -109,7 +109,7 @@
   function rowNode(r, sz) {
     var big = sz === "L", sm = big ? r.l : r.s, txt = h("div", { style: "min-width:0" }, [h("span", { class: "t", text: r.t }), sm ? h("small", { text: sm }) : null, big && r.more ? h("small", { text: r.more }) : null]);
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
-    return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
+    return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") + (r.hot ? " you" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
   }
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
@@ -117,11 +117,11 @@
     if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why", text: o.why })]);
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
-    var main = h("div", { class: "ti", style: "gap:4px" }, kids.concat([fnNode(fn[sz])]));
+    var main = h("div", { class: "ti", style: "gap:4px" }, kids.concat([sz === "M" && fnNode(fn.M)]));
     if (sz === "M") return o.st ? h("div", { class: "ti" }, kids.concat([rows(o.mr === undefined ? 3 : o.mr)])) : o.mr === 0 ? h("div", { class: "ti" }, kids.concat([fnNode(fn.M)])) : h("div", { class: "ti m" }, [main, rows(o.mr || 3)]);
     if (o.ls === 2) return h("div", { class: "ti l" }, [rows(3)]);
-    if (o.ls === 1 || o.st) return h("div", { class: "ti l" }, kids.concat([rows(5), fnNode(fn.L)]));
-    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(6)])]);
+    if (o.ls === 1 || o.st) return h("div", { class: "ti l" }, kids.concat([rows(6), fnNode(fn.L)]));
+    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(7)]), fnNode(fn.L)]);
   }
   function tileNode(def, d, sz, x) {
     var o = def.model(d);

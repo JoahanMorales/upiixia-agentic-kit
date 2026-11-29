@@ -20,7 +20,6 @@
 .ti .fn{margin:0;color:var(--ink-2);font-size:12px;flex:none}
 .ti .fn b{color:var(--ink);font-weight:600}
 .ti .fill{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}
-.ti .sub{font:500 11px var(--mono);color:var(--muted)}
 .rl{list-style:none;margin:0;padding:0;display:grid;align-content:start}
 .rl li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:12px;min-height:32px}
 .rl li:first-child{border-top:0}
@@ -28,11 +27,10 @@
 .rl li.fl{grid-template-columns:200px minmax(0,1fr);gap:16px}
 .rl small{display:block;color:var(--muted);font-size:11px;line-height:1.3}
 .rl .w{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.rl .bad .w,.rl .bad .t{color:var(--blocked-ink);font-weight:600}
+.rl .bad .w{color:var(--blocked-ink);font-weight:600}.rl .you .t,.rl .you .w{color:var(--accent-ink);font-weight:600}
 .rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl li.why{display:block;min-height:0;padding:0;color:var(--muted)}
 .rl .tid{font:600 11px var(--mono);color:var(--ink-2)}
-.tile.nil>.card{padding:12px}
 svg.pic{display:block;max-width:100%;height:auto}
 .pic text{font:500 11px var(--mono);fill:var(--muted)}
 .pic .ink2{fill:var(--ink-2)}.pic .acc{fill:var(--accent-ink)}.pic .redt{fill:var(--blocked-ink)}
@@ -87,4 +85,5 @@ svg.pic{display:block;max-width:100%;height:auto}
 .rl li.fl{grid-template-columns:1fr;gap:8px}
 .opt .tile{height:auto}
 }
+.ti.l .top{grid-template-rows:minmax(0,1fr)}.ti.l .rl{grid-auto-rows:minmax(48px,72px)}.ti.l>.rl{flex:1;grid-auto-rows:minmax(0,1fr)}.ti.l .rl .t{white-space:normal}.ti.l>.fn{margin-top:auto}
 /* widgets:end */

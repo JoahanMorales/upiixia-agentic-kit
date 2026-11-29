@@ -551,7 +551,6 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .ti .fn{margin:0;color:var(--ink-2);font-size:12px;flex:none}
 .ti .fn b{color:var(--ink);font-weight:600}
 .ti .fill{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:flex-end}
-.ti .sub{font:500 11px var(--mono);color:var(--muted)}
 .rl{list-style:none;margin:0;padding:0;display:grid;align-content:start}
 .rl li{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;padding:4px 0;border-top:1px solid var(--line);font-size:12px;min-height:32px}
 .rl li:first-child{border-top:0}
@@ -559,11 +558,10 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .rl li.fl{grid-template-columns:200px minmax(0,1fr);gap:16px}
 .rl small{display:block;color:var(--muted);font-size:11px;line-height:1.3}
 .rl .w{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
-.rl .bad .w,.rl .bad .t{color:var(--blocked-ink);font-weight:600}
+.rl .bad .w{color:var(--blocked-ink);font-weight:600}.rl .you .t,.rl .you .w{color:var(--accent-ink);font-weight:600}
 .rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl li.why{display:block;min-height:0;padding:0;color:var(--muted)}
 .rl .tid{font:600 11px var(--mono);color:var(--ink-2)}
-.tile.nil>.card{padding:12px}
 svg.pic{display:block;max-width:100%;height:auto}
 .pic text{font:500 11px var(--mono);fill:var(--muted)}
 .pic .ink2{fill:var(--ink-2)}.pic .acc{fill:var(--accent-ink)}.pic .redt{fill:var(--blocked-ink)}
@@ -618,6 +616,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .rl li.fl{grid-template-columns:1fr;gap:8px}
 .opt .tile{height:auto}
 }
+.ti.l .top{grid-template-rows:minmax(0,1fr)}.ti.l .rl{grid-auto-rows:minmax(48px,72px)}.ti.l>.rl{flex:1;grid-auto-rows:minmax(0,1fr)}.ti.l .rl .t{white-space:normal}.ti.l>.fn{margin-top:auto}
 /* widgets:end */
 /* A task's detail: a drawer, kept from v6.8 and restyled */
 dialog#story { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line-2); width: min(760px,100vw); height: 100dvh; max-width: none; max-height: none; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
@@ -1009,10 +1008,8 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'messages for you': 'mensajes para ti',
     'Freeze in': 'Congelamiento en',
     'gap': 'hueco',
-    'holds back': 'detiene a',
     'in': 'en',
     'integrated': 'integradas',
-    'Integrations in the last hours': 'Integraciones de las últimas horas',
     'longest gap': 'hueco más largo',
     'no live task': 'sin tarea viva',
     'no reviewer': 'sin revisor',
@@ -1034,7 +1031,6 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'Time gone': 'Tiempo gastado',
     'to': 'a',
     'wait': 'esperan',
-    'who writes to whom': 'quién escribe a quién',
     'without one': 'sin ninguna',
     'No messages yet.': 'Aún no hay mensajes.',
     'No review is waiting.': 'Ninguna revisión espera.',
@@ -2591,7 +2587,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
       pic: { S: () => colMark(items), M: () => colMark(items, 1) },
       fn: { S: [f.t.id + " · ", B(f.who ? L('reviewer') + " " + f.who : L('no reviewer'))], L: [L('Columns: share of the lease used. Dashed line: 100 %.')] },
-      rows: list.map(x => row(tid(x.t.id), trSub(x.t.sub.text), x.who ? L('reviewer') + " " + x.who : L('no reviewer yet'), x.t.title + " · " + L('open') + " " + span(x.open), lease ? x.v + " %" : span(x.open), x.late)) };
+      rows: list.map(x => row(tid(x.t.id), trSub(x.t.sub.text), x.who ? L('reviewer') + " " + x.who : L('no reviewer yet'), x.t.title + " · " + (x.who || L('no reviewer')) + " · " + L('open') + " " + span(x.open), lease ? x.v + " %" : span(x.open), x.late)) };
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
@@ -2634,7 +2630,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var r = (t, w, bad) => row(null, t, null, null, w, bad), rows = [r(L('Plan integrated'), p.done + " %"), r(L('Time gone'), t + " %", t > p.done), r(left > 0 ? L('Freeze in') : L('Frozen'), left > 0 ? span(left) : "", left <= 0),
       r(L('Integrated'), Math.round(p.total * p.done / 100) + " " + L('of') + " " + p.total)];
     return { n: "hackathon", k: (diff > 0 ? "+" : "") + diff, kc: diff < 0 ? "bad" : "", cap: diff < 0 ? L('points behind the clock') : L('points on or ahead of the clock'),
-      pic: { S: () => plotMark(240, 96, p.done, t), M: () => plotMark(236, 148, p.done, t, 1), L: () => plotMark(236, 256, p.done, t, 1) }, rows: rows,
+      pic: { S: () => plotMark(240, 96, p.done, t), M: () => plotMark(236, 148, p.done, t), L: () => plotMark(236, 256, p.done, t) }, rows: rows,
       fn: { L: [L('The red line is the gap.')] } };
   }
   function mergesModel(d) {
@@ -2643,7 +2639,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var mins = done.filter(t => t.updated).map(t => (g - t.updated) / 60), gap = null, win = 360;
     mins.forEach(function (m, i) { var w = i ? m - mins[i - 1] : 0; if (w && (!gap || w > gap[2])) gap = [m, mins[i - 1], w]; });
     [180, 360, 720, 1440, 10080].some(function (w) { win = w; return !mins.length || mins[mins.length - 1] <= w; });
-    var hours = Math.round(win / 60), lt = t => (t.owner || "?") + (r[t.id] && r[t.id].reviewer ? ", " + "rev " +  + r[t.id].reviewer + (r[t.id].sha ? " · " + r[t.id].sha.slice(0, 7) : "") : "");
+    var hours = Math.round(win / 60), lt = t => (t.owner || "?") + (r[t.id] && r[t.id].reviewer ? ", rev " + r[t.id].reviewer + (r[t.id].sha ? " · " + r[t.id].sha.slice(0, 7) : "") : "");
     return { n: String(done.length), k: span(g - (done[0].updated || g)), cap: L('since the last integration'),
       pic: { S: () => lineMark(240, mins, win, null), M: () => lineMark(wide(), mins, win, gap, 1) }, mr: 2, st: 1,
       fn: { S: [done.length + " " + L('integrated') + (gap ? " · " + L('longest gap') + " " : ""), gap ? B(span(gap[2] * 60)) : null] },
@@ -2659,7 +2655,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     return { n: all.length + (n ? " · " + n + " " + L('for you') : ""), k: String(n), kc: n ? "hot" : "", cap: L('messages for you'),
       pic: { S: () => seq(3, 240, 24), M: () => seq(4, 236, 28), L: () => seq(5, 260, 40, 1) }, mr: 4,
       fn: { S: [B(f.from), " " + ago(f.t || g, g) + ": " + (f.text || "")] },
-      rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); return row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g), you(m)); }) };
+      rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); var r = row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g)); r.hot = you(m); return r; }) };
   }
   function costModel(d) {
     var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [];
@@ -2670,7 +2666,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (!items.length) return { why: Object.keys(bt).some(k => bt[k] > 0) ? L('No task with spend has an estimate in hours.') : L('No token spend recorded: uak tokens --publish') };
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
-    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 5);
+    var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 7);
     return { n: items.length + (over ? " · " + over + " " + L('over') : ""), k: f.v + " %", kc: f.v > 100 ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
       pic: { S: () => barMark(f.v), M: () => popMark(top.slice(0, 4)), L: () => popMark(top, 24) }, mr: 0,
       fn: { S: [tokFmt(Math.round(f.rate)) + "/h " + L('against') + " " + tokFmt(Math.round(avg)) + "/h"], M: [L('Dot: tokens per hour. Dashed line: the average.')], L: [B(tokFmt(tok)), " " + L('in') + " " + hrs + " h " + L('of estimates')] },
@@ -2686,7 +2682,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function rowNode(r, sz) {
     var big = sz === "L", sm = big ? r.l : r.s, txt = h("div", { style: "min-width:0" }, [h("span", { class: "t", text: r.t }), sm ? h("small", { text: sm }) : null, big && r.more ? h("small", { text: r.more }) : null]);
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
-    return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
+    return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") + (r.hot ? " you" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
   }
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
@@ -2694,11 +2690,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why", text: o.why })]);
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
-    var main = h("div", { class: "ti", style: "gap:4px" }, kids.concat([fnNode(fn[sz])]));
+    var main = h("div", { class: "ti", style: "gap:4px" }, kids.concat([sz === "M" && fnNode(fn.M)]));
     if (sz === "M") return o.st ? h("div", { class: "ti" }, kids.concat([rows(o.mr === undefined ? 3 : o.mr)])) : o.mr === 0 ? h("div", { class: "ti" }, kids.concat([fnNode(fn.M)])) : h("div", { class: "ti m" }, [main, rows(o.mr || 3)]);
     if (o.ls === 2) return h("div", { class: "ti l" }, [rows(3)]);
-    if (o.ls === 1 || o.st) return h("div", { class: "ti l" }, kids.concat([rows(5), fnNode(fn.L)]));
-    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(6)])]);
+    if (o.ls === 1 || o.st) return h("div", { class: "ti l" }, kids.concat([rows(6), fnNode(fn.L)]));
+    return h("div", { class: "ti l" }, [h("div", { class: "top" }, [main, rows(7)]), fnNode(fn.L)]);
   }
   function tileNode(def, d, sz, x) {
     var o = def.model(d);
@@ -2734,12 +2730,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function fanMark(id, ids, w, rh, short) {
     var more = ids.length > 5 ? ids.length - 4 : 0, sh = more ? ids.slice(0, 4) : ids, n = sh.length + (more ? 1 : 0), ht = Math.max(24, n * rh + 4), m = ht / 2, nw = short ? 36 : 60;
     var kids = [sv("rect", { class: "nb", x: 0, y: m - 8, width: 56, height: 16, rx: 3 }), sx(28, m + 4, nm(id), "nb on", "middle")];
-    kids[1].setAttribute("style", "fill:var(--surface)");
     sh.concat(more ? ["+" + more] : []).forEach(function (x, i) {
       var y = i * rh + (ht - n * rh) / 2 + 1, ym = y + (rh - 2) / 2;
       kids.push(sv("path", { class: "ln", d: "M56 " + m + "H" + (56 + (w - 56 - nw) / 2) + "V" + ym + "H" + (w - nw) }), sv("rect", { class: "nd", x: w - nw, y: y, width: nw, height: rh - 2, rx: 3 }), sx(w - nw / 2, ym + 4, short || x.charAt(0) === "+" ? nm(x) : x, "ink2", "middle"));
     });
-    return pic(w, ht, id + " " + L('holds back') + " " + ids.length, kids);
+    return pic(w, ht, id + ": " + ids.length + " " + L('wait'), kids);
   }
   function lineMark(w, mins, win, gap, labels) {
     var X = m => 8 + (w - 16) * (1 - m / win), ht = labels ? 60 : 36, y = labels ? 32 : 20, kids = [sv("line", { class: "ax", x1: 8, y1: y, x2: w - 8, y2: y })];
@@ -2749,12 +2744,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       kids.push(sx(8, ht - 2, "-" + win / 60 + " h"), sx(w - 8, ht - 2, L('now'), null, "end"));
     }
     mins.forEach(function (m, i) { kids.push(sv("circle", { class: "gr", cx: X(m), cy: y, r: i ? 4 : 6 })); });
-    return pic(w, ht, L('Integrations in the last hours'), kids);
+    return pic(w, ht, L('Last integrations'), kids);
   }
-  function plotMark(w, ht, plan, time, full) {
-    var pl = full ? 36 : 8, pb = full ? 18 : 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100);
+  function plotMark(w, ht, plan, time) {
+    var pl = 8, pb = 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100);
     var kids = [sv("rect", { class: "band", x: pl, y: 4, width: W, height: Hh }), sv("line", { class: "dg", x1: X(0), y1: Y(0), x2: X(100), y2: Y(100) }), sv("line", { class: "gp", x1: X(time), y1: Y(plan), x2: X(time), y2: Y(time) }), sv("circle", { class: "pt", cx: X(time), cy: Y(plan), r: 5 })];
-    if (full) kids.push(sx(pl - 4, Y(100) + 8, "100", null, "end"), sx(pl - 4, Y(0), "0", null, "end"));
     return pic(w, ht, L('Plan integrated') + " " + plan + " %, " + L('time gone') + " " + time + " %", kids);
   }
   function seqMark(w, who, ms, rh, names) {
@@ -2764,7 +2758,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       var a = who.indexOf(m.f), b = who.indexOf(m.to), y = 24 + i * rh + rh / 2, d = b > a ? -1 : 1, y2 = m.you ? " you" : "";
       kids.push(sv("line", { class: "ar" + y2, x1: cx(a), y1: y, x2: cx(b) + d * 5, y2: y }), sv("path", { class: "ah" + y2, d: "M" + cx(b) + " " + y + "l" + d * 7 + " -4v8z" }), sv("circle", { class: "nb", cx: cx(a), cy: y, r: 3 }));
     });
-    return pic(w, ht, L('who writes to whom'), kids);
+    return pic(w, ht, L('Recent messages'), kids);
   }
   function popMark(items, gap) {
     var mx = Math.max.apply(null, [150].concat(items.map(x => x.v))) * 1.1, X = v => (v / mx * 100).toFixed(1);
