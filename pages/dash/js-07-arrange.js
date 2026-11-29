@@ -5,8 +5,8 @@
   }
   // The viewer's arrangement, kept in this browser per project: read once per page, then held here (a write that fails keeps it for
   // the page's life and says so). Without one of their own the viewer follows the team's (.uak/dash/layout.json), else the default.
-  var CATALOG = false, LAY = null, LAYKEY = "", LAYNOTE = "", KEEPFAIL = false, FOCUS = "", ANN = "";
-  function arrDef() { return BLOCKS.map(function (b) { return [b.name, b.col, !!b.off]; }); }
+  var LAY = null, LAYKEY = "", LAYNOTE = "", KEEPFAIL = false, FOCUS = "", ANN = "";
+  function arrDef() { return BLOCKS.map(function (b) { return [b.name, b.col]; }); }
   function keepLay(l) { LAY = l; try { if (l) store.setItem(LAYKEY, JSON.stringify(l)); else store.removeItem(LAYKEY); KEEPFAIL = false; } catch (e) { KEEPFAIL = true; } }
   function arrangement(d) {
     if (LAYKEY !== "uak-layout:" + d.repo) {
@@ -23,7 +23,7 @@
   var ANCHOR = null;
   function arrGo(next, name, f, said, btn, e) { ANCHOR = btn ? { y: btn.getBoundingClientRect().top, mouse: !!(e && e.detail) } : null; keepLay(next); FOCUS = name + ":" + f; ANN = said; render(); }
   function keepInView(el, moved) {
-    var add = /^(add|more):/.test(el.getAttribute("data-f"));
+    var add = /^add:/.test(el.getAttribute("data-f"));
     if (moved && ANCHOR && !add) scrollBy({ top: el.getBoundingClientRect().top - ANCHOR.y, behavior: "instant" });
     el.focus({ preventScroll: !moved || !!ANCHOR && !(add && !ANCHOR.mouse) });
   }
@@ -90,17 +90,10 @@
     if (!ui.arr) return h("div", { "class": "arrbar" }, [LAYNOTE ? h("p", { role: "status", text: LAYNOTE === "corrupt" ? L('Your saved arrangement could not be read: the summary shows the default.') : L('Your arrangement named components that no longer exist: they were left out.') }) : null,
       h("button", { "class": "ab", type: "button", "data-f": "arr:edit", on: function () { ui.arr = true; LAYNOTE = ""; FOCUS = "arr:done"; render(); } }, [icon("M3 13h3l7-7-3-3-7 7zM9 4l3 3"), L('Edit')])]);
     var add = lay.hide.map(function (n) { return h("button", { type: "button", "class": "addb", "data-f": "add:" + n, on: function (e) { var l = arrAdd(def, lay, n); arrGo(l, n, "up", blockOf(n).title() + " · " + where(l, n), this, e); } }, [h("b", {}, [icon("M8 3v10M3 8h10"), blockOf(n).title()]), h("span", { text: about(n) })]); });
-    // The catalogue's toggle shows once the viewer has an arrangement of their own (moved, hidden or added something): the default
-    // Edit screen is the approved one, to the pixel, and a control more would move it (test_dashboard_layout, APPROVED_BOXES).
-    var placed = lay.main.concat(lay.side, lay.hide), extra = BLOCKS.filter(function (x) { return x.off && placed.indexOf(x.name) < 0; }).map(function (x) {
-      return h("button", { type: "button", "class": "addb", "data-f": "more:" + x.name, on: function (e) { var l = arrAdd(def, lay, x.name); arrGo(l, x.name, "up", x.title() + " · " + where(l, x.name), this, e); } }, [h("b", {}, [icon("M8 3v10M3 8h10"), x.title()]), h("span", { text: about(x.name) })]);
-    });
     return h("div", { "class": "arrbar on" }, [h("p", { "class": "tip", text: L('Move, hide or add components. Done when you finish.') }),
       h("button", { "class": "ab", type: "button", "data-f": "arr:restore", disabled: LAY ? null : "", on: function () { keepLay(null); FOCUS = "arr:done"; ANN = d.layout ? L('The team\'s default is back') : L('The default is back'); render(); } }, [d.layout ? L('Restore the team\'s default') : L('Restore the default')]),
       h("button", { "class": "ab done", type: "button", "data-f": "arr:done", on: function () { ui.arr = false; FOCUS = "arr:edit"; render(); } }, [L('Done')]),
-      h("div", { "class": "adds", role: "group", "aria-label": L('Add') }, [h("span", { "class": "muted", text: L('Add') })].concat(add.length ? add : [h("span", { text: L('Every component is shown.') })],
-        extra.length && (LAY || lay.hide.length) ? [h("button", { type: "button", "class": "chip", "data-f": "more:toggle", "aria-expanded": CATALOG ? "true" : "false", text: X('More components') + " (" + extra.length + ")", on: function () { CATALOG = !CATALOG; FOCUS = "more:toggle"; render(); } })] : [])),
-      extra.length && CATALOG && (LAY || lay.hide.length) ? h("div", { "class": "adds", role: "group", "aria-label": X('More components') }, extra) : null,
+      h("div", { "class": "adds", role: "group", "aria-label": L('Add') }, [h("span", { "class": "muted", text: L('Add') })].concat(add.length ? add : [h("span", { text: L('Every component is shown.') })])),
       h("div", { "class": "team" }, [h("span", { "class": "muted", text: L('For the whole team: run this and commit the file it writes') }), copyBox("bash .uak/bin/uak dash layout --save" + ["main", "side", "hide"].map(function (c) { return lay[c].length ? " " + c + "=" + lay[c].join(",") : ""; }).join(""))]),
       KEEPFAIL ? h("p", { role: "status", text: L('This browser does not keep the arrangement: it lasts until the page is closed.') }) : null]);
   }

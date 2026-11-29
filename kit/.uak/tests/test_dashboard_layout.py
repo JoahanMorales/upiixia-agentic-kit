@@ -190,6 +190,11 @@ def press(pg, sel, tap=False):
     pg.touchscreen.tap(x, y) if tap else pg.mouse.click(x, y)
 
 
+def tap(pg, sel):
+    assert pg.evaluate("!!document.querySelector(%s)" % json.dumps(sel)), "nothing to press: %s" % sel
+    press(pg, sel)
+
+
 def edit(pg):
     press(pg, '[data-f="arr:edit"]')
     pg.wait_for_function("document.querySelector('.arrbar.on') && document.querySelectorAll('#view .arr').length > 0")
@@ -1486,15 +1491,17 @@ def an_old_layout_is_read_as_before(root, tmp):
     body = DEF_JS + """
       var N = %s, old = JSON.stringify({ main: ["tasks", "needs"], side: ["progress"], hide: ["tokens"] }), a = arrRead(DEF, old, N);
       var b = arrRead(DEF, JSON.stringify({ main: [], side: [], hide: [], tiles: [{ n: "queue", s: "M" }, { n: "nope", s: "S" }, { n: "cost", s: "XL" }, { n: "queue", s: "L" }, { n: "talk" }] }), N);
-      var c = arrTile(b.lay, "mine", "L"), d = arrSize(c, "mine", "S"), e = arrUntile(d, "queue");
-      return [a.lay, a.note, b.lay.tiles, b.note, c.tiles, d.tiles, e.tiles, arrRead(DEF, old).lay.tiles, arrTile(c, "mine", "M").tiles, arrTile(c, "bogus", "M").tiles];""" % names
+      var c = arrTile(b.lay, "mine", "L", N), d = arrSize(c, "mine", "S"), e = arrUntile(d, "queue");
+      return [a.lay, a.note, b.lay.tiles, b.note, c.tiles, d.tiles, e.tiles, arrRead(DEF, old).lay.tiles, arrTile(c, "mine", "M", N).tiles, arrTile(c, "bogus", "M", N).tiles];""" % names
+    body = body.replace("var c = arrTile", "if (typeof arrTile !== 'function') return 'missing';\n      var c = arrTile")
     out = truth.under_node(root, body)
+    assert out != "missing", "arrTile, arrSize and arrUntile are part of the layout logic"
     if out is not None:
         assert out[0]["main"][:2] == ["tasks", "needs"] and out[0]["side"][0] == "progress", "its columns as before: %r" % out[0]
-        assert out[0]["hide"] == ["tokens"] and out[0]["tiles"] == [] and out[1] == "", "read as before: %r" % out[0]
+        assert out[0]["hide"] == ["tokens"] and "tiles" not in out[0] and out[1] == "", "read as before: %r" % out[0]
         assert out[2] == [{"n": "queue", "s": "M"}, {"n": "cost", "s": "S"}, {"n": "talk", "s": "S"}] and out[3] == "unknown", "unknown names dropped, a bad size is S, a name once: %r" % out[2:4]
         assert out[4][-1] == {"n": "mine", "s": "L"} and out[5][-1] == {"n": "mine", "s": "S"} and [t["n"] for t in out[6]] == ["cost", "talk", "mine"], "place, resize, remove: %r" % out[4:7]
-        assert out[7] == [] and out[8] == out[4] and out[9] == out[4], "placed once, an unknown name places nothing, no list of names places nothing"
+        assert out[7] is None and out[8] == out[4] and out[9] == out[4], "placed once, an unknown name places nothing, no list of names places nothing"
     dash = __import__("importlib.util").util.spec_from_file_location("dash_lay_mod", root / ".uak/bin/lib/dash.py")
     mod = __import__("importlib.util").util.module_from_spec(dash)
     dash.loader.exec_module(mod)
@@ -1513,12 +1520,12 @@ def the_catalogue_groups_by_category(root, tmp):
     data, _ = claims(root, tmp)
     with browser(root, tmp, data) as pg:
         assert pg.evaluate("!!document.querySelector('.arrbar [data-f=\"tray:open\"]') && !document.querySelector('.arrbar.on')"), "the button is there outside Edit"
-        press(pg, '[data-f="tray:open"]')
+        tap(pg, '[data-f="tray:open"]')
         pg.wait_for_selector(".tray")
         cats = pg.evaluate("Array.from(document.querySelectorAll('.tray [data-cat]')).map(b => b.textContent.trim())")
         assert cats == [c for c, _ in CATS], "the categories of the mock-up, in order: %r" % cats
         for cat, names in CATS:
-            press(pg, '.tray [data-cat="%s"]' % cat)
+            tap(pg, '.tray [data-cat="%s"]' % cat)
             got = pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => [o.getAttribute('data-c'), !!o.querySelector('.tile.sz-S .card svg, .tile.sz-S .card .k, .tile.sz-S .card .why')])")
             assert [g[0] for g in got] == names and all(g[1] for g in got), "%s offers %r as live small tiles: %r" % (cat, names, got)
             if not names:
@@ -1535,29 +1542,29 @@ def one_component_is_placed_at_a_time(root, tmp):
         placed = lambda: pg.evaluate("Array.from(document.querySelectorAll('.deck > .tile')).map(t => t.getAttribute('data-c') + ':' + t.getAttribute('data-sz'))")
         assert placed() == [], "nothing is placed until it is chosen"
         for name in ("queue", "merges"):
-            press(pg, '[data-f="tray:open"]')
+            tap(pg, '[data-f="tray:open"]')
             pg.wait_for_selector(".tray")
             if name == "merges":
-                press(pg, '.tray [data-cat="The team"]')
+                tap(pg, '.tray [data-cat="The team"]')
                 assert pg.evaluate("document.querySelector('.tray .opt[data-c=queue]') === null"), "the options are of the category chosen"
             else:
                 assert pg.evaluate("document.querySelector('.tray .opt[data-c=queue]').disabled === false")
-            press(pg, '.tray .opt[data-c="%s"]' % name)
+            tap(pg, '.tray .opt[data-c="%s"]' % name)
             pg.wait_for_function("!document.querySelector('.tray')")
         assert placed() == ["queue:S", "merges:S"], "one at a time, at their default size, in the order chosen: %r" % placed()
-        press(pg, '[data-f="tray:open"]')
+        tap(pg, '[data-f="tray:open"]')
         pg.wait_for_selector(".tray")
         assert pg.evaluate("document.querySelector('.tray .opt[data-c=queue]').disabled"), "a placed one cannot be chosen again"
-        press(pg, '[data-f="tray:open"]')
+        tap(pg, '[data-f="tray:open"]')
         edit(pg)
-        press(pg, '[data-f="queue:size-M"]')
+        tap(pg, '[data-f="queue:size-M"]')
         pg.wait_for_function("document.querySelector('.deck > .tile').getAttribute('data-sz') === 'M'")
         assert placed() == ["queue:M", "merges:S"]
         assert json.loads(pg.evaluate("localStorage.getItem('%s')" % KEY))["tiles"] == [{"n": "queue", "s": "M"}, {"n": "merges", "s": "S"}], "the size is recorded in the layout"
         carry(pg, [KEY])
         assert placed() == ["queue:M", "merges:S"], "and survives a reload"
         edit(pg)
-        press(pg, '[data-f="queue:remove"]')
+        tap(pg, '[data-f="queue:remove"]')
         pg.wait_for_function("document.querySelectorAll('.deck > .tile').length === 1")
         assert placed() == ["merges:S"] and not pg.errors, pg.errors
     return "browser"
@@ -1587,6 +1594,7 @@ def a_phone_shows_one_column(root, tmp):
     """Under 640 px every tile takes the full width, whatever its size, and its content restacks; nothing scrolls sideways."""
     data, _ = claims(root, tmp)
     with browser(root, tmp, data, phone=True, seed=with_tiles([("queue", "S"), ("blockers", "M"), ("merges", "L"), ("talk", "L"), ("cost", "M")])) as pg:
+        assert pg.evaluate("!!document.querySelector('.deck')"), "the components are placed under the two columns"
         got = pg.evaluate("""() => { const d = document.querySelector('.deck'), b = d.getBoundingClientRect();
           return { cols: getComputedStyle(d).gridTemplateColumns.split(' ').length, deck: [Math.round(b.left), Math.round(b.width)],
             tiles: Array.from(d.children).map(t => { const r = t.getBoundingClientRect(); return [Math.round(r.left), Math.round(r.width)]; }),

@@ -229,7 +229,7 @@
   // The summary's arrangement (UAK-165): {main, side, hide}, lists of component names. def is [[name, column], ...] in the default
   // order. A stored arrangement is checked against it: a name it does not know is left out (note "unknown"), one that cannot be
   // read gives the default (note "corrupt"), a component it does not name takes its default place, "needs" is never hidden.
-  function arrRead(def, raw) {
+  function arrRead(def, raw, tn) {
     var x = raw, out = { main: [], side: [], hide: [] }, seen = {}, home = {}, note = "";
     def.forEach(function (b) { home[b[0]] = b[1]; });
     if (typeof x === "string") { try { x = x.length > 4096 ? 0 : JSON.parse(x); } catch (e) { x = 0; } }
@@ -243,14 +243,33 @@
       });
     });
     def.forEach(function (b, i) {   // in its default column, after every component that precedes it by default there (else first)
-      if (seen[b[0]] || b[2]) return;   // b[2]: in the catalogue but off until the viewer adds it (UAK-166)
+      if (seen[b[0]]) return;
       var col = out[b[1]], at = 0;
       for (var j = 0; j < i; j++) at = Math.max(at, col.indexOf(def[j][0]) + 1);
       col.splice(at, 0, b[0]);
     });
+    // The components under the two columns (UAK-166), each with its size: only read when the caller names the ones it knows (tn).
+    // A layout written before them has none, and then `tiles` is absent, so an old layout reads exactly as it did.
+    var tiles = [], got = {};
+    if (tn && Array.isArray(x.tiles)) x.tiles.forEach(function (e) {
+      if (!e || typeof e.n !== "string" || tn.indexOf(e.n) < 0) { note = note || "unknown"; return; }
+      if (got[e.n]) return;
+      got[e.n] = 1; tiles.push({ n: e.n, s: e.s === "M" || e.s === "L" ? e.s : "S" });
+    });
+    if (tiles.length) out.tiles = tiles;
     return { lay: out, note: note };
   }
-  function arrCopy(a) { return { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; }
+  function tilesOf(a) { return (a.tiles || []).map(function (t) { return { n: t.n, s: t.s }; }); }
+  function arrCopy(a) { var b = { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; if (a.tiles && a.tiles.length) b.tiles = tilesOf(a); return b; }
+  // Place one component, small unless told otherwise, after the ones already placed; once only; a name tn does not hold places nothing.
+  function arrTile(a, name, size, tn) {
+    var b = arrCopy(a), t = tilesOf(a);
+    if ((tn && tn.indexOf(name) < 0) || t.some(function (x) { return x.n === name; })) return b;
+    t.push({ n: name, s: size === "M" || size === "L" ? size : "S" }); b.tiles = t;
+    return b;
+  }
+  function arrSize(a, name, size) { var b = arrCopy(a); if (size === "S" || size === "M" || size === "L") (b.tiles || []).forEach(function (x) { if (x.n === name) x.s = size; }); return b; }
+  function arrUntile(a, name) { var b = arrCopy(a), t = (b.tiles || []).filter(function (x) { return x.n !== name; }); if (t.length) b.tiles = t; else delete b.tiles; return b; }
   // dir -1 up, 1 down, 0 to the other column (same position). stacked: one column on screen, so up from the side's first and down
   // from the main's last cross over, as the eye sees them.
   function arrMove(a, name, dir, stacked) {
@@ -278,7 +297,7 @@
   }
   function arrAdd(def, a, name) {
     var lay = arrRead(def, { main: a.main, side: a.side, hide: a.hide.filter(function (n) { return n !== name; }) }).lay;
-    if (lay.main.indexOf(name) < 0 && lay.side.indexOf(name) < 0) def.forEach(function (b) { if (b[0] === name) lay[b[1]].push(name); });   // a component that is off by default goes to the end of its own column
+    if (a.tiles && a.tiles.length) lay.tiles = tilesOf(a);
     return lay;
   }
   // How the summary uses its width (UAK-198). W: the width of its content; MAIN, SIDE: how many components each list shows. Up to
