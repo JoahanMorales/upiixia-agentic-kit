@@ -1,36 +1,3 @@
-  // UAK-163: "Needs you" is per person. The server says who is looking (d.viewer, from the Git identity of this checkout,
-  // never from the page); what waits for this person stays theirs, what waits for someone else is "waits for NAME", and
-  // with no identity the project's list stays whole and says so. The count in the title and the tab is only theirs.
-  var needsOfProject = needs;
-  function humanOfAgent(d, n) {
-    var a = d.agents.filter(function (x) { return x.name === n; })[0];
-    return a ? a.human : String(n).replace(/-[A-Za-z0-9]+$/, "");
-  }
-  needs = function (d) {
-    var v = d.viewer || {}, all = needsOfProject(d);
-    if (!v.name) return d.viewer ? [{ k: "info", i: I.eye, other: true, t: [T("No identity on this computer: this is the project's list, not yours.")] }].concat(all) : all;
-    var mine = [], others = [], mineAgents = v.agents || [];
-    all.forEach(function (n) {
-      if (!n.id) { mine.push(n); return; }
-      var task = d.tasks.filter(function (t) { return t.id === n.id; })[0] || {}, who = "", ok = true;
-      if (n.i === I.eye) {
-        var o = d.offers.filter(function (x) { return x.task === n.id; })[0] || { to: [] }, to = (o.to || []).map(function (x) { return x.replace(/^(agent|task):/, ""); });
-        ok = to.some(function (x) { return mineAgents.indexOf(x) >= 0; }) || (to.indexOf("all") >= 0 && mineAgents.length > 0 && humanOfAgent(d, o.owner) !== v.name);
-        var names = to.filter(function (x) { return x !== "all"; }).map(function (x) { return humanOfAgent(d, x); });
-        who = names.length ? names.filter(function (x, i) { return names.indexOf(x) === i; }).join(", ") : T("a reviewer");
-      } else if (n.i === I.hand) {
-        ok = !!v.human;
-        who = d.agents.filter(function (a) { return a.is_human; }).map(function (a) { return a.name; }).slice(0, 2).join(", ") || T("a human of the project");
-      } else {
-        who = humanOfAgent(d, task.owner || "");
-        ok = who === v.name;
-      }
-      if (ok) { mine.push(n); return; }
-      others.push({ k: "info", i: n.i, id: n.id, other: true, t: [n.t[0], T(" waits for ") + who], text: n.text, at: n.at });
-    });
-    return mine.concat(others);
-  }
-  function mineCount(d) { return needs(d).filter(function (n) { return !n.other; }).length; }
   function render() {
     var d = window.UAK_DATA; if (!d || DRAG) return;   // a refresh waits for the drop: the box being dragged stays in the page
     D = d; lastGen = d.generated;

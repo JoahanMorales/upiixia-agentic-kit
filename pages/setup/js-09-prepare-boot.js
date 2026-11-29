@@ -389,6 +389,7 @@
             setTimeout(refresh, 700);
           } else if (data.identity) identityTries = 0;
           drawScreens(data);
+          drawJoin(data);
           if (previous === "installing" && !isBusy(data.phase) && !data.error && data.installed) show(screenFor(data), true);
         }
         async function refresh() {
@@ -450,12 +451,6 @@
           });
           el("journey").setAttribute("aria-label", UAKWorkspace.format("Step {n} of {total}", { n: joinAt + 1, total: 3 }));
         }
-        var journeyOfSetup = drawJourney;
-        drawJourney = function () {
-          if (currentScreen === "join") { joinRail(); return; }
-          if (joinNodes) joinNodes.forEach(function (li) { li.hidden = true; });
-          journeyOfSetup();
-        };
         function drawJoin(data) {
           if (currentScreen !== "join") return;
           if (!joinView) { loadJoin(false); return; }
@@ -526,8 +521,6 @@
         el("join-next").onclick = function () { if (joinAt < 2) { joinAt += 1; show("join", true, "replace"); } else show("dashboard", true); };
         el("join-back").onclick = function () { if (joinAt > 0) { joinAt -= 1; show("join", true, "replace"); } };
         el("join-copy-agent").onclick = function () { copyText(el("join-agent-command").textContent, "copy-status"); };
-        var drawScreensOfSetup = drawScreens;
-        drawScreens = function (data) { drawScreensOfSetup(data); drawJoin(data); };
         // Apply a landing (UI-019): the panel, then the section; the dashboard loads when it is the one shown.
 function landOn(data, where, focus) {
           landedFor = data.target || "";
