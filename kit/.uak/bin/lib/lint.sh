@@ -121,12 +121,30 @@ lint_paths_hint() {
         if (s ~ /^-[ \t]*Paths:/) {
           sub(/^-[ \t]*Paths:[ \t]*/, "", s); n = split(s, q, ",")
           for (i = 1; i <= n; i++) { x = q[i]; gsub(/^[ \t]+|[ \t]+$/, "", x); sub(/^\.\//, "", x); if (x != "") P[++np] = x }
+        } else if (s ~ /^-[ \t]*Reads:/) {
+          # What a task reads (UAK-207) is declared: naming it is not a hint. The file of a PATH#NAME.
+          sub(/^-[ \t]*Reads:[ \t]*/, "", s); n = split(s, q, ",")
+          for (i = 1; i <= n; i++) { x = q[i]; gsub(/^[ \t]+|[ \t]+$/, "", x); sub(/#.*$/, "", x); sub(/^\.\//, "", x); if (x != "") P[++np] = x }
         } else if (s ~ /^-[ \t]*Next step:/ || s ~ /^-[ \t]*Acceptance:/) { mode = "t"; sub(/^-[ \t]*[A-Za-z ]+:[ \t]*/, "", s); text = text " " s }
       } else if (mode == "t" && s ~ /^[ \t]/) text = text " " s
       else if (s !~ /^[ \t]*$/) mode = ""
     }
     END { flush() }
   ' "$bl" 2>/dev/null | while IFS= read -r line; do say "$line" >&2; done
+}
+# `Reads:` (UAK-207) is a field of a task, not a criterion: files, directories or PATH#NAME inside the repository, never a
+# new: region (a read names what exists). Only a Reads that `plan` would refuse is an error; no Reads, nothing to check.
+lint_reads() {
+  [ -s "$BACKLOG" ] || return 0
+  local id rd
+  for id in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
+    rd=$(ID=$id task_field Reads); [ -n "$rd" ] || continue
+    if ! normalize_paths "$rd" > "$TXROOT/lint-reads" 2>/dev/null; then
+      say "LINT: $id's Reads does not parse: a read is a file, a directory or PATH#NAME inside the repository." >&2; LINT_ERRORS=$((LINT_ERRORS + 1))
+    elif grep -q "$(printf '\t')new:" "$TXROOT/lint-reads"; then
+      say "LINT: $id's Reads names a new: region: a task reads what exists; what it creates goes in its Paths." >&2; LINT_ERRORS=$((LINT_ERRORS + 1))
+    fi
+  done
 }
 lint_verify_scaffold() {
   [ -s "$BACKLOG" ] || return 0
@@ -236,6 +254,7 @@ EOF_OC
   # scaffold's pyproject; agents verified on local merges of it, stacked branches and clashed with its ruff config.
   lint_verify_scaffold
   lint_verify_syntax
+  lint_reads
   lint_tests_named
   lint_paths_hint
   lint_design

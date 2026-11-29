@@ -427,6 +427,47 @@ done_region_check() { # $1 worktree, $2 tip
   out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") ||
     UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
 }
+# The read footprint at the hand-in (UAK-207): each file or region the task reads (`Reads:`), compared between the base it
+# was claimed on (Task-Base) and the base now (origin, fetched once): READ-CHANGED / READ-UNKNOWN lines in the hint, the
+# list in the record (Reads-Changed-Since-Claim) and in the worklog's done event. Then READS? suggestions: what the lines it
+# changed inside its own regions call outside its Paths and Reads. Never refuses and never fails the hand-in; the
+# transaction's retries reuse the first answer. A task with no Reads and no regions runs none of it.
+done_reads() { # $1 worktree, $2 tip
+  local reads key lines sug fork
+  DONE_READS_NOTE=
+  reads=$(rm_task_value Reads)
+  if [ -n "$reads" ]; then
+    key="$(field "$RECORD" Task-Base) $reads"
+    if [ "$key" != "${DONE_READS_KEY:-}" ]; then
+      DONE_READS_KEY=$key
+      git -C "$1" fetch -q origin "$BASE" 2>/dev/null || :
+      if normalize_paths "$reads" > "$TXROOT/done-reads" 2> "$TXROOT/done-reads-err"; then
+        DONE_READS_LINES=$(reads_compare "$1" "$(field "$RECORD" Task-Base)" "$(git -C "$1" rev-parse -q --verify "refs/remotes/origin/$BASE^{commit}" 2>/dev/null)" "$TXROOT/done-reads")
+      else
+        DONE_READS_LINES="READ-UNKNOWN Reads: it does not parse ($(head -n 2 "$TXROOT/done-reads-err" | tr '\r\n|' '  /')); nothing it names was compared"
+      fi
+    fi
+    lines=$DONE_READS_LINES
+    put "$RECORD" Reads-Changed-Since-Claim "$( [ -n "$lines" ] && printf '%s\n' "$lines" | reads_summary || printf 'none')"
+    [ -z "$lines" ] || { DONE_READS_NOTE="reads changed: $(printf '%s\n' "$lines" | reads_summary)"
+      DONE_HINT="${DONE_HINT}${DONE_HINT:+
+}$lines
+READ: the task reads what changed above since its claim; the hand-in is not refused. Check it still holds (the git diff), merge origin/$BASE and run Verify again."; }
+  fi
+  [ -s "$TXROOT/done-region-files" ] || return 0
+  if [ "${DONE_SUGGEST_KEY:-}" != "$2" ]; then
+    DONE_SUGGEST_KEY=$2; DONE_SUGGEST=
+    fork=$(git -C "$1" merge-base "origin/$BASE" "$2" 2>/dev/null) || return 0
+    { awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/done-regions"
+      { normalize_paths "$(rm_task_value Paths)" 2>/dev/null; [ -z "$reads" ] || normalize_paths "$reads" 2>/dev/null; } |
+        awk -F'\t' '{ print "held\t" $1 "\t" (NF > 1 ? $2 : "") }'; } > "$TXROOT/done-suggest-specs"
+    DONE_SUGGEST=$(regions_py suggest --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-suggest-specs" 2>/dev/null | grep '^READS? ' | head -n 5)
+  fi
+  sug=$DONE_SUGGEST
+  [ -z "$sug" ] || DONE_HINT="${DONE_HINT}${DONE_HINT:+
+}$sug
+READS?: your diff calls these and neither Paths nor Reads of $ID names them: a suggestion for the next plan (Reads: PATH#NAME); nothing was changed."
+}
 done_mutate() {
   require_owner; STATE=REVIEW
   rm_auto_note_for "$PR_URL"
@@ -527,6 +568,7 @@ done_mutate() {
       outside="$outside $f"
     done < "$TXROOT/done-files"
     [ ! -s "$TXROOT/done-region-files" ] || done_region_check "$task_worktree" "$tip"
+    done_reads "$task_worktree" "$tip"
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."
   fi
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
@@ -554,7 +596,7 @@ done_mutate() {
     update_summary_field Next "Integrated in $BASE: $merged; claim next P0"
     rm "$CLAIM"
   else refresh_lease; fi
-  event "done; PR $PR_URL; evidence: $EVIDENCE; reviewer: ${REVIEWER:--}"
+  event "done; PR $PR_URL; evidence: $EVIDENCE; reviewer: ${REVIEWER:--}${DONE_READS_NOTE:+; $DONE_READS_NOTE}"
   if [ "$STATE" = INTEGRATED ]; then
     msg_notify_related "$ID" integrated "$ID integrated in $BASE ($merged). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
   else

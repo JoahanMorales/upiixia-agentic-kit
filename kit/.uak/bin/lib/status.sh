@@ -133,6 +133,26 @@ review_harnesses() {
     RS_HARNESS="$RS_HARNESS${RS_HARNESS:+; }$who ${h:-unknown}/${m:-unknown}"
   done
 }
+# The task's Reads (UAK-207) and, while it is live, what of them changed between the base it was claimed on and the base
+# now: the same READ-CHANGED / READ-UNKNOWN lines `done` prints, from this machine's checkout (its worktree when it is
+# here) after one fetch. A landed task shows what its merge recorded. Nothing at all for a task with no Reads.
+status_reads() { # $1 the state
+  local rd repo lines
+  rd=$(task_field Reads); [ -n "$rd" ] || return 0
+  say "Reads: $rd"
+  case "$1" in
+    CLAIMED|BLOCKED|REVIEW)
+      repo=$ROOT; fv "$RECORD" Worktree
+      [ -z "$FV" ] || [ ! -d "$FV" ] || ! same_repo_worktree "$FV" || repo=$FV
+      git -C "$repo" fetch -q "${REMOTE:-origin}" "$BASE" 2>/dev/null || :
+      if normalize_paths "$rd" > "$TXROOT/status-reads" 2>/dev/null; then
+        fv "$RECORD" Task-Base
+        lines=$(reads_compare "$repo" "$FV" "$(git -C "$repo" rev-parse -q --verify "refs/remotes/${REMOTE:-origin}/$BASE^{commit}" 2>/dev/null)" "$TXROOT/status-reads")
+      else lines="READ-UNKNOWN Reads: it does not parse; nothing it names was compared"; fi
+      if [ -n "$lines" ]; then say "$lines"; else say "READS: none of them changed since the claim"; fi;;
+    INTEGRATED) fv "$RECORD" Reads-Changed; [ -z "$FV" ] || say "Reads-Changed (after the approval, at the merge): $FV";;
+  esac
+}
 print_task() {
   # Direct reads (fv), no state cache: handoff prints this inside its own transaction, after writing.
   local away updated
@@ -148,6 +168,7 @@ print_task() {
     fv "$RECORD" Task-Tip; [ -z "$FV" ] || say "Task-Tip: $FV"
     if [ -f "$BACKLOG" ] && awk -v id="$ID" '/^## / && $2==id {f=1} END {exit !f}' "$BACKLOG"; then
       say "Paths: $(task_field Paths)"; say "Verify: $(task_field Verify)"
+      status_reads "$st"
       task_criteria
     fi
     if [ "$st" = REVIEW ]; then review_line "$ID"; say "Review: $RS_LINE"; fi
@@ -175,6 +196,7 @@ print_task() {
     say "$ID | $cst | $FV"; say "Next: pick another task (uak next)"
   else
     load_task; say "$ID | AVAILABLE | $PRIORITY"; say "Next: $DEFAULT_NEXT"; say "Paths: $PATHS"; say "Verify: $VERIFY"
+    status_reads AVAILABLE
     task_criteria
   fi
 }
