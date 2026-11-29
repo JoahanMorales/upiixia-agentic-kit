@@ -1,6 +1,6 @@
 # Agent rules · UPIIXIA Agentic Kit
 
-Core rules for every agent. Read once per session.
+Core rules for every agent. Read once.
 Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); also read `.uak/modes/<mode>.md`. Only the human picks or changes it.
 `uak X` means `bash .uak/bin/uak X`. Reasons: `.uak/docs/WHY.md`.
 
@@ -33,7 +33,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 10. More work on an INTEGRATED task (a fix, a reviewer's nits): `uak followup ID --title TEXT`, never a PR outside the kit.
 
 ## 4. Quality loop
-1. Every task is vertical, with testable criteria, `Paths` and an exact `Verify` command.
+1. Every task is vertical, with testable criteria, `Paths`, `Reads` (what it calls) and an exact `Verify` command.
 2. Test first (skill `test-first`): the `Tests:` names fail on an assertion (`uak red ID`), then implement → `bash .uak/bin/q <Verify>` → fix. Tests only grow (`done` refuses edited assertions, skips, deletes); report a wrong test. After 5 failed attempts or 2 identical failures: BLOCKED with the exact error, or `uak decision` (`.uak/docs/LOOPS.md`).
 3. Chain dependent steps with `&&`, never `;`.
 4. Evidence = a command you ran + its real output; output older than your diff (`dist/`, caches) proves nothing.
@@ -52,7 +52,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 7. A trap that will bite the next agent is `uak learn "what · where · what to do"`, not a message: `uak next` shows it to whoever works on those paths.
 
 ## 6. Context and tokens
-1. Explore with the code map first (`uak map show`, `map find NAME`, `map users FILE`), then read by ranges (`rg`, `sed -n`). Never `cat` big files, logs or lockfiles.
+1. Explore with the code map first (`uak map show`, `map find NAME`, `map users FILE`), then read by ranges (`rg`, `sed -n`). Never `cat` big files or logs.
 2. Route work by cost: the fast tier reads and searches, the lead builds, the strong tier reviews only at plan lock, a repeated failure or done (`.uak/docs/ORCHESTRATION.md`). Subagents return only summaries.
 3. `uak tokens` shows real spend per task and model. Follow `uak pace`: `surge` = spend more (more scouts, `uak up`), `conserve` = fast tier only, `critical` = finish the criterion, checkpoint, hand off.
 4. One task = one session: `/uak-handoff`, then `/clear`.
