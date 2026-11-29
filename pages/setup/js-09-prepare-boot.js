@@ -408,6 +408,126 @@
             );
           }
         }
+        // ---- UAK-163: the join path. A person who clones a project whose base branch has the kit sees three screens, the
+        // terminal's names and order (The team, Your machine, Start); the server decides the path from the repository
+        // (state.path) and sends the facts (/api/join); the page only draws them, as text, and offers no act of the
+        // project's humans: where one is missing it names who can do it.
+        var JOIN = ["team", "machine", "start"], JOIN_NAME = { team: "The team", machine: "Your machine", start: "Start" },
+          joinAt = 0, joinView = null, joinFor = "", joinLoading = false, joinNodes = null;
+        function jt(text, values) { return values ? UAKWorkspace.format(text, values) : UAKWorkspace.t(text); }
+        function names(list, fallback) { return list && list.length ? list.join(", ") : UAKWorkspace.t(fallback); }
+        async function loadJoin(force) {
+          var key = state.target + ":" + state.inspect;
+          if (joinLoading || (joinView && !force && joinFor === key)) return;
+          joinLoading = true;
+          try {
+            joinView = await api("join");
+            joinFor = key;
+            el("join-error").textContent = "";
+          } catch (e) {
+            if (!e.gone) el("join-error").textContent = e.message;
+          }
+          joinLoading = false;
+          drawJoin(state);
+        }
+        function joinRail() {
+          var ol = el("journey").querySelector("ol");
+          if (!joinNodes) {
+            joinNodes = JOIN.map(function (name) {
+              var li = document.createElement("li"), i = document.createElement("i"), span = document.createElement("span");
+              li.dataset.step = "join-" + name; li.dataset.joinNode = name; span.textContent = JOIN_NAME[name];
+              li.append(i, span);
+              return li;
+            });
+          }
+          Array.from(ol.children).forEach(function (li) { li.hidden = !li.dataset.joinNode; });
+          joinNodes.forEach(function (li) { if (!li.parentNode) ol.append(li); });
+          joinNodes.forEach(function (li, at) {
+            li.hidden = false;
+            li.classList.toggle("done", at < joinAt);
+            if (at === joinAt) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+            li.lastChild.textContent = UAKWorkspace.t(JOIN_NAME[JOIN[at]]);
+          });
+          el("journey").setAttribute("aria-label", UAKWorkspace.format("Step {n} of {total}", { n: joinAt + 1, total: 3 }));
+        }
+        var journeyOfSetup = drawJourney;
+        drawJourney = function () {
+          if (currentScreen === "join") { joinRail(); return; }
+          if (joinNodes) joinNodes.forEach(function (li) { li.hidden = true; });
+          journeyOfSetup();
+        };
+        function drawJoin(data) {
+          if (currentScreen !== "join") return;
+          if (!joinView) { loadJoin(false); return; }
+          var v = joinView, team = v.team, m = v.machine, s = v.start, rules = team.rules, plan = team.plan, name = JOIN[joinAt];
+          el("h-join").textContent = UAKWorkspace.t(JOIN_NAME[name]);
+          document.title = UAKWorkspace.t(JOIN_NAME[name]) + " · UPIIXIA";
+          JOIN.forEach(function (n) { el("join-" + n).hidden = n !== name; });
+          el("join-back").hidden = joinAt === 0;
+          setLabel(el("join-next"), UAKWorkspace.t(name === "start" ? "Open the dashboard" : "Continue"));
+          el("note-join").textContent = "";
+          var who = names(team.humans, "a human of the project");
+          el("join-says").textContent = UAKWorkspace.t(name === "team" ? "This project is already set up. Here is how it works and who is on it."
+            : name === "machine" ? "Your computer is not set up yet. Each problem has its one fix." : "Your agent starts here, then the dashboard follows.");
+          var list = el("join-" + name + "-list");
+          list.replaceChildren();
+          if (name === "team") {
+            list.append(
+              foundRow("Mode", UAKWorkspace.t(rules.Mode === "marathon" ? "Product with real users" : rules.Mode === "sprint" ? "Hackathon or prototype" : "not set"), false),
+              foundRow("Reviews", UAKWorkspace.t(rules["Review-Mode"] === "gh" ? "Reviews go through GitHub accounts" : "Agents review each other under their own names"), false),
+              foundRow("Humans", names(team.humans, "none registered yet"), false),
+              foundRow("Reviewers", names(team.reviewers, "none registered yet"), false),
+              foundRow("Plan", plan.approved ? jt("approved: {n} tasks, {done} integrated", { n: plan.tasks, done: plan.integrated })
+                : jt("not approved yet: {who} can approve it", { who: who }), false));
+          } else if (name === "machine") {
+            var id = m.identity, hookText = { set: "the kit's hooks run in this checkout", manager: "run through {path}, your hook manager",
+              missing: "not set in this checkout", broken: "set to a folder that does not exist" }[m.hooks.state];
+            list.append(
+              foundRow("Identity", (id.git_name || "?") + (id.git_email ? " <" + id.git_email + ">" : ""), true),
+              foundRow("You are", v.human || UAKWorkspace.t("unknown"), !!v.human),
+              foundRow("Hooks of this checkout", jt(hookText, { path: m.hooks.path || "" }), false),
+              foundRow("Coding tools", m.tools.map(function (x) { return x.tool + ": " + UAKWorkspace.t(x.installed ? "found" : "not found"); }).join(" · "), false));
+            var problems = el("join-problems");
+            problems.replaceChildren();
+            m.problems.forEach(function (p) {
+              var li = document.createElement("li"), what = document.createElement("span"), code = document.createElement("code");
+              what.textContent = UAKWorkspace.t({ identity: "Set your Git name and email, once", hooks: "The kit's hooks are not set in this checkout",
+                hooks_manager: "Your hook manager owns the hooks: add the kit's pre-commit to it", tools: "No coding tool found on this computer" }[p.code] || "Fix this first");
+              code.textContent = p.fix; code.dataset.noI18n = "";
+              li.append(what, code);
+              if (p.code === "hooks") {
+                var b = document.createElement("button");
+                b.type = "button"; b.className = "secondary-button"; b.textContent = UAKWorkspace.t("Prepare this checkout");
+                b.onclick = function () { action(b, async function () { joinView = await api("join/hooks", {}); joinFor = state.target + ":" + state.inspect; drawJoin(state); }); };
+                li.append(b);
+              }
+              problems.append(li);
+            });
+          } else {
+            list.append(
+              foundRow("Free tasks", names(s.claimable.map(function (x) { return x.id; }), "none free right now"), false),
+              foundRow("Reviews waiting", names(s.reviews.map(function (x) { return x.id; }), "none waiting"), false));
+            var cmd = s.claimable.length && s.agent ? "bash .uak/bin/wt new " + s.claimable[0].id + " --agent " + s.agent : "";
+            el("join-agent-command").textContent = cmd;
+            el("join-agent-box").hidden = !cmd;
+            el("join-agent-hint").textContent = cmd ? jt("Run this in a terminal of your own: it takes the task for {agent} and opens its folder.", { agent: s.agent }) : "";
+            var notes = el("join-notes");
+            notes.replaceChildren();
+            if (!plan.approved) notes.append(noteItem(jt("The plan is not approved yet: {who} can approve it.", { who: names(s.who_can.plan, "a human of the project") })));
+            if (!s.registered) notes.append(noteItem(jt("To review, {reviewer} must be registered: {who} can register it.", { reviewer: s.reviewer || "-", who: names(s.who_can.reviewer, "a human of the project") })));
+          }
+          setRows("win-join-body", [["ok", "reads", "the base branch"], ["ok", "writes", "your own Git settings"], ["no", "never touches", "the plan, the rules, PROJECT.md"]]);
+        }
+        function noteItem(text) {
+          var li = document.createElement("li");
+          li.textContent = text;
+          return li;
+        }
+        el("join-next").onclick = function () { if (joinAt < 2) { joinAt += 1; show("join", true, "replace"); } else show("dashboard", true); };
+        el("join-back").onclick = function () { if (joinAt > 0) { joinAt -= 1; show("join", true, "replace"); } };
+        el("join-copy-agent").onclick = function () { copyText(el("join-agent-command").textContent, "copy-status"); };
+        var drawScreensOfSetup = drawScreens;
+        drawScreens = function (data) { drawScreensOfSetup(data); drawJoin(data); };
         // Apply a landing (UI-019): the panel, then the section; the dashboard loads when it is the one shown.
 function landOn(data, where, focus) {
           landedFor = data.target || "";

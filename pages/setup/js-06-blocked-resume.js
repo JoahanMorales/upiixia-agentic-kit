@@ -266,7 +266,7 @@ function landing(data, saved, wanted) {
             (data.resume || {}).plan_approved !== true;
         }
         function shouldAutoCheck(data) {
-          return !!data && !!data.installed && !data.checked && !data.ready && !data.error && !isBusy(data.phase) &&
+          return !!data && !!data.installed && data.path !== "join" && !data.checked && !data.ready && !data.error && !isBusy(data.phase) &&
             data.phase !== "installed" && !requestBusy && !gone && !(data.branch && data.branch.wrong) &&
             autoCheckedFor !== data.target + ":" + data.inspect;
         }

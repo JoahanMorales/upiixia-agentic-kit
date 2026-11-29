@@ -105,6 +105,13 @@ if [ "$wizard" = yes ]; then
   printf 'Or from a clone of the kit: bash <clone>/install.sh --wizard %s\n' "$(shw "$root")"
   exit 1
 fi
+# The join path (UAK-163): a clone of a project whose base branch has the kit, with this checkout not prepared, is shown
+# three screens (The team, Your machine, Start), the browser's names and order, not the setup. The repository decides
+# (lib/setup.py join: exit 3 = another path, so the rest of this script runs unchanged).
+if [ "$wizard" != yes ] && jpy=$(command -v python3 || command -v python); then
+  "$jpy" "$here/lib/setup.py" join "$root" $([ "$fix" = yes ] && printf -- --fix); jrc=$?
+  [ "$jrc" != 0 ] || exit 0
+fi
 # --steps (UAK-161): the journey in the wizard's order and names, read from the project's own files and the remote
 # branches already fetched (no network), so a step done in the browser or in the terminal is done in both. The one
 # next step comes last with its command.
