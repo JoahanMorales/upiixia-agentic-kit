@@ -103,3 +103,10 @@ h1[tabindex="-1"]:focus, h1[tabindex="-1"]:focus-visible { outline: none; }
 @media (max-width: 600px) {
   .toast { left: 16px; right: 16px; bottom: 16px; width: auto; }
 }
+/* UAK-163: the join path, three panels in the setup's own chrome (found rows, next-command, notes). */
+.join-panel[hidden], #join-back[hidden] { display: none; }
+.join-problems, .join-notes { margin-top: 12px; }
+.join-problems li, .join-notes li { display: grid; gap: 4px; }
+.join-problems code { font: 500 12px var(--mono); overflow-wrap: anywhere; }
+#screen-join .found li { grid-template-columns: 120px minmax(0, 1fr); }
+@media (max-width: 640px) { #screen-join .found li { grid-template-columns: minmax(0, 1fr); gap: 0; } }

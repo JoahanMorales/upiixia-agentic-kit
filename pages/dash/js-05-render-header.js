@@ -15,7 +15,7 @@
     if (caret >= 0) { var q = document.getElementById("q"); if (q) { q.focus(); q.setSelectionRange(caret, caret); } }
   }
   function header(d) {
-    var n = needs(d).length;
+    var n = mineCount(d);
     document.title = (n ? "(" + n + ") " : "") + d.repo + " · uak dash";
     var logo = document.getElementById("logo"); logo.innerHTML = ""; logo.appendChild(identicon(d.repo, d.repo, 28, false));
     favicon(d.repo);
@@ -39,7 +39,7 @@
     if (NEWER) { p.className = "fresh stale"; document.getElementById("freshtxt").textContent = L('A newer page exists: reload this tab'); }
   }
   function tabs(d) {
-    var counts = { sum: needs(d).length, board: null, agents: null, talk: null, bb: null, memory: null, tokens: null };
+    var counts = { sum: mineCount(d), board: null, agents: null, talk: null, bb: null, memory: null, tokens: null };
     var t = document.getElementById("tabs"); t.innerHTML = "";
     TABS.forEach(function (x) {
       var on = ui.tab === x[0], n = counts[x[0]];

@@ -37,11 +37,11 @@
           if (event.persisted && !gone) refresh();
         });
         // UAK-159: which screen a project is on (pure, so the resume test can run it)
-        var SCREENS = ["project", "install", "unblock", "update", "rules", "people", "schedule", "publish", "plan", "start", "dashboard", "closed"];
+        var SCREENS = ["project", "install", "unblock", "update", "rules", "people", "schedule", "publish", "plan", "start", "dashboard", "closed", "join"];
         var ORDER = ["project", "rules", "people", "schedule", "publish", "plan", "start", "dashboard"];
         // The names are `uak start --steps`' own; the nodes of the top line and the step rail are this one list.
-        var RAIL = { project: "project", install: "project", unblock: "project", update: "project", rules: "rules", people: "people", schedule: "schedule", publish: "publish", plan: "plan", start: "start", dashboard: "start" };
-        var TITLE = { project: "Check what we found in this project", install: "Install the kit into this project", unblock: "Fix this before you continue", update: "Update the kit in this project",
+        var RAIL = { join: "project", project: "project", install: "project", unblock: "project", update: "project", rules: "rules", people: "people", schedule: "schedule", publish: "publish", plan: "plan", start: "start", dashboard: "start" };
+        var TITLE = { join: "Join this project", project: "Check what we found in this project", install: "Install the kit into this project", unblock: "Fix this before you continue", update: "Update the kit in this project",
           rules: "Confirm how your team will work", people: "Say who is on your team", schedule: "Set the event schedule", publish: "Publish the kit to main",
           plan: "Describe your idea and approve the plan", start: "Start your agents", dashboard: "Follow your project", closed: "The wizard is closed" };
         var currentScreen = "", formOpen = false, modePicked = false, stackPicked = false, rulesDirty = false, closedWizard = false,
@@ -61,6 +61,7 @@
           data = data || {};
           saved = saved || readSaved(data.target);
           var resume = data.resume || {}, g = data.guidance || {}, mode = modeOf(data);
+          if (data.path === "join" && data.installed) return "join"; // UAK-163: the repository decides, not a choice
           if (!data.installed && !data.can_repair) return data.phase === "installing" ? "install" : "project";
           if (data.phase === "installing") return "install";
           if (!data.installed) return "update";
@@ -80,6 +81,7 @@
         function allowed(name, data) {
           if (SCREENS.indexOf(name) < 0 || name === "closed") return false;
           if (name === "project") return true;
+          if (name === "join") return data.path === "join" && !!data.installed;
           if (name === "install") return !!data.target;
           if (name === "schedule") return !!data.installed && modeOf(data) === "sprint";
           return !!data.installed;
