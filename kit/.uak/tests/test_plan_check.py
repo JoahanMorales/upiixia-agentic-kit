@@ -235,7 +235,7 @@ def a_clean_plan_prints_nothing_new(r):
               ". \"$UAK_BIN/lib/config.sh\"; . \"$UAK_BIN/lib/hints.sh\"; plan_scope_hints \"$3\"")
     work = Path(tempfile.mkdtemp(prefix="uak-scope-", dir=str(f.base)))
     started = time.monotonic()
-    done = r.run([r.bash, "-c", script, "scope", str(f.worktrees[0]), str(work), str(twenty)], cwd=f.worktrees[0], env={}, allowed=None)
+    done = r.run([r.bash, "-c", script, "scope", f.worktrees[0].as_posix(), work.as_posix(), Path(twenty).as_posix()], cwd=f.worktrees[0], env={}, allowed=None)
     spent = time.monotonic() - started
     expect(done.stdout.count("WARN") == 60, "the function alone says the same: " + done.stdout[-300:] + done.stderr[-300:])
     expect(spent < 1.5, "twenty tasks take %.2fs (limit 1.5 s on any runner; the rule is 0.3 s on a normal one)" % spent)
