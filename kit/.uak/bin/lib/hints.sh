@@ -43,6 +43,17 @@ generated_conflict_hint() {
 $1
 EOF2
 }
+# UAK-210: a Markdown file whose conflict lies only in rows the task holds, in a task the gate sent to the human for
+# another reason: the commands that resolve it on the branch. $1: the paths, one a line.
+row_conflict_hint() {
+  local p
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    say "HUMAN: $p conflicts with $BASE only in rows: git fetch origin && git merge --no-edit origin/$BASE; keep both sides' rows in $p; git add $p && git commit --no-edit"
+  done <<EOF2
+$1
+EOF2
+}
 # UAK-206: what a task's own words point at that its Paths do not hold. One pass over the plan (one fetch and one
 # `ls-tree` for the whole file, no git call per task) prints one line `WARN ID: ...` for each of:
 #  - a kit command written `uak NAME` in the Acceptance or the Tests whose file (commands.tsv, column 4, found as the
