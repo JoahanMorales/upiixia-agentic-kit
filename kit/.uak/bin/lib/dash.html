@@ -3149,7 +3149,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
     var rows = prs.map(function (p) { var say = ckSay(p); return row(h("span", { class: "tid", text: "#" + p.pr }), p.title || p.task, say, say + " · " + p.task + (p.unread ? " · " + p.unread + " " + L('unread') : ""), p.task, p.state === "fail"); });
-    var legend = [["pass", 'passed'], ["fail", 'failed'], ["run", 'running'], ["missing", 'not reported']].map(x => h("span", { class: "kk" }, [ckMark(x[0]), h("span", { text: L(x[1]) })]));
+    var legend = [["pass", L('passed')], ["fail", L('failed')], ["run", L('running')], ["missing", L('not reported')]].map(x => h("span", { class: "kk" }, [ckMark(x[0]), h("span", { text: x[1] })]));
     return { n: prs.length + (fail ? " · " + fail + " " + L('failing') : ""), k: String(k[0]), kc: fail ? "bad" : "", cap: k[1],
       pic: { S: () => ckMatrix(c, 4, 4, 1), M: () => ckMatrix(c, 3, 4, 0, 32), L: () => ckMatrix(c, 6, 6, 0, 56) }, mr: 3, lr: 6,
       side: { M: () => h("ul", { class: "rl" }, rows.slice(0, 3).map(r => rowNode(r, "M"))), L: () => h("ul", { class: "rl" }, rows.slice(0, 5).map(r => rowNode(r, "L"))) },
