@@ -703,6 +703,71 @@ def a_local_file_named_like_the_interpreter_goes_to_the_human(r):
     return "gate: %s; guard: %d to the human, %d accepted" % (", ".join(labels), len(human), len(accepted))
 
 
+# ---------------------------------------------------------------- UAK-220: a comment must not keep dash.py with the human
+
+DASH_PY = "dash.py"
+RELEASED = r'''# $1 the engine's .uak/bin, $2 the repo, $3 the commit. The gate's own list of released lib files (rm_released_lib).
+UAK_BIN=$1
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh; do . "$UAK_BIN/$l" || exit 9; done
+rm_released_lib "$2" "$3"
+'''
+
+
+def loaded_files(r):
+    """The files the gate loads (bin/uak, bin/uak-coordination, every .sh, .awk, .tsv of lib/) of this package: (rel, path)."""
+    bin_ = r.package / ".uak" / "bin"
+    found = [(n, bin_ / n) for n in ("uak", "uak-coordination") if (bin_ / n).is_file()]
+    found += [("lib/" + q.name, q) for q in sorted((bin_ / "lib").iterdir()) if q.is_file() and q.suffix in (".sh", ".awk", ".tsv")]
+    return found
+
+
+def mentions(r, name):
+    """Every "file:line: text" of a loaded file that contains `name`."""
+    out = []
+    for rel, q in loaded_files(r):
+        for n, line in enumerate(q.read_bytes().decode("utf-8", "replace").splitlines(), 1):
+            if name in line:
+                out.append("%s:%d: %s" % (rel, n, line.strip()))
+    return out
+
+
+def dash_py_is_released_under_ci(r):
+    # The gate's own rm_released_lib on a repository holding this package's .uak/bin (every file of it, at the tip).
+    d = r.scratch / "released-lib"
+    repo = d / "repo"
+    repo.mkdir(parents=True)
+    r.g(repo, "init", "-q")
+    bin_ = r.package / ".uak" / "bin"
+    for q in sorted(bin_.rglob("*")):
+        if q.is_file() and "__pycache__" not in q.parts:
+            target = repo / ".uak" / "bin" / q.relative_to(bin_)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_bytes(q.read_bytes())
+    r.g(repo, "add", "-A")
+    r.g(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "-m", "tip")
+    sha = r.g(repo, "rev-parse", "HEAD").stdout.strip()
+    h = d / "released.sh"
+    h.write_text(RELEASED, encoding="utf-8", newline="\n")
+    out = r.run([r.bash, h.as_posix(), bin_.as_posix(), repo.as_posix(), sha], cwd=d, allowed=None)
+    expect(out.returncode == 0, "rm_released_lib ran: %s" % (out.stdout + out.stderr)[-600:])
+    released = out.stdout.split()
+    why = mentions(r, DASH_PY)
+    expect(DASH_PY in released,
+           "%s is not released under Merge-Engine: ci, so every task of the dashboard goes to the human for it. A file the gate "
+           "loads names it (comments count): %s. Reword it without the file's name. Released: %s"
+           % (DASH_PY, "; ".join(why) or "none found by this test (look at the files the gate loads)", " ".join(released) or "none"))
+    return "released: " + " ".join(released)
+
+
+def no_loaded_file_runs_dash_py(r):
+    # Nothing that the gate calls runs or sources the dashboard's engine: only bin/dash starts it, and the gate does not load it.
+    import re
+    ran = [m for m in mentions(r, DASH_PY)
+           if not m.split(": ", 1)[1].lstrip().startswith("#") or re.search(r"(^|[\s\"'/])(exec|python3?|source|\.)\s+\S*" + re.escape(DASH_PY), m)]
+    expect(not ran, "a file the gate loads runs or sources %s (stop: this changes what the gate calls): %s" % (DASH_PY, "; ".join(ran)))
+    return "no loaded file runs it"
+
+
 TESTS = [a_generated_page_under_lib_lands_without_a_human, a_page_that_differs_from_its_parts_is_refused,
          a_changed_generator_goes_to_the_human, another_lib_file_still_goes_to_the_human, done_does_not_warn_for_a_matching_page,
          the_record_names_the_generated_files, a_lib_page_whose_proof_fails_goes_to_the_human,
@@ -712,6 +777,7 @@ TESTS += [a_generator_the_guard_cannot_read_goes_to_the_human, a_generated_outpu
           a_page_another_live_task_holds_by_a_region_goes_to_the_human]
 TESTS += [a_generator_that_is_a_link_goes_to_the_human, a_file_named_like_a_flag_goes_to_the_human,
           a_local_file_named_like_the_interpreter_goes_to_the_human]
+TESTS += [dash_py_is_released_under_ci, no_loaded_file_runs_dash_py]
 NEEDS = {"a_generated_page_under_lib_lands_without_a_human": ("ok",), "a_page_that_differs_from_its_parts_is_refused": ("stale",),
          "a_changed_generator_goes_to_the_human": ("gen",), "done_does_not_warn_for_a_matching_page": ("ok", "stale", "other", "gen", "human", "empty"),
          "the_record_names_the_generated_files": ("ok", "stale", "other", "gen")}
