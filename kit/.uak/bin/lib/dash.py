@@ -479,7 +479,8 @@ def deploy_answers(value):
         if not isinstance(a, dict) or not isinstance(a.get("t"), int) or isinstance(a.get("t"), bool):
             continue
         code, ms, miss = a.get("code"), a.get("ms"), a.get("miss")
-        if not (code is None or (isinstance(code, int) and 100 <= code <= 599)) or not (ms is None or (isinstance(ms, int) and ms >= 0)) \
+        if not (code is None or (isinstance(code, int) and not isinstance(code, bool) and 100 <= code <= 599)) \
+                or not (ms is None or (isinstance(ms, int) and not isinstance(ms, bool) and ms >= 0)) \
                 or not isinstance(miss, str) or (code is None) == (miss == ""):
             continue
         out.append({"t": a["t"], "code": code, "ms": ms, "miss": miss[:20]})

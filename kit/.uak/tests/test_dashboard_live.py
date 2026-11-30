@@ -1020,10 +1020,19 @@ def both_have_three_sizes(root, tmp):
     return "browser"
 
 
+def a_kept_answer_with_a_boolean_is_dropped(root, tmp):
+    """A kept answer whose ms or code is a boolean has the wrong type (True is an int in Python): it is dropped like any other."""
+    mod = load(root)
+    good = {"t": 5, "code": 200, "ms": 10, "miss": ""}
+    bad = [dict(good, ms=True), dict(good, ms=False), dict(good, code=True), dict(good, code=False), dict(good, t=True)]
+    expect(mod.deploy_answers(bad + [good]) == [good], "only the well-typed answer is kept: %r" % mod.deploy_answers(bad + [good]))
+    expect(mod.deploy_answers([dict(good, code=None, ms=None, miss="timeout")]) != [], "a miss with no code and no time stays")
+
+
 TESTS = [checks_show_pass_fail_running_and_missing, a_slow_forge_says_so_and_does_not_block, a_check_name_cannot_change_another,
          no_forge_takes_one_row, deployment_records_the_last_answers, only_https_and_no_redirect, a_run_without_watch_asks_nothing,
          the_check_can_be_turned_off, checks_matrix_in_three_sizes, a_project_file_with_windows_line_ends_is_read, checks_when_nothing_passes_or_fails, checks_names_are_text, each_state_of_checks_takes_one_row,
-         deployment_draws_the_answers, each_state_of_deployment_takes_one_row, both_have_three_sizes]
+         deployment_draws_the_answers, each_state_of_deployment_takes_one_row, both_have_three_sizes, a_kept_answer_with_a_boolean_is_dropped]
 
 
 def main():
@@ -1035,7 +1044,7 @@ def main():
     for key in [k for k in os.environ if k.startswith("UAK_")]:
         del os.environ[key]
     os.environ.pop("SSL_CERT_FILE", None)
-    failed = ran = 0
+    failed = ran = skipped = 0
     only = args.case or []
     for test in [t for t in TESTS if not only or t.__name__ in only]:
         ran += 1
@@ -1045,7 +1054,8 @@ def main():
             how = test(root, tmp)
             print("PASS %s (%s%.2fs)" % (test.__name__, (how + ", ") if how else "", time.monotonic() - started), flush=True)
         except NoBrowser:
-            print("SKIP %s (no node or no browser)" % test.__name__, flush=True)
+            skipped += 1   # a case that needs node or Chromium and finds none: a counted skip in the form ci_select reads, never a PASS
+            print("SKIP %s (no browser)" % test.__name__, flush=True)
         except Exception as exc:  # noqa: BLE001
             failed += 1
             print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]), flush=True)
@@ -1054,7 +1064,7 @@ def main():
     if not ran:
         failed += 1
         print("FAIL no test ran (a file that runs nothing must not pass)")
-    print("TEST_DASHBOARD_LIVE_RESULT %s failed=%d skipped=0" % ("PASS" if not failed else "FAIL", failed))
+    print("TEST_DASHBOARD_LIVE_RESULT %s failed=%d skipped=%d" % ("PASS" if not failed else "FAIL", failed, skipped))
     return 1 if failed else 0
 
 
