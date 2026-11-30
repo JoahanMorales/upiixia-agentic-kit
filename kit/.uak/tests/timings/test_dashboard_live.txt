@@ -1,0 +1,4 @@
+# provisional 2026-11-29: not measured on CI yet; local Linux run 28.7 s (two waits of the 5 s forge limit, 3 s probe limits, two --watch runs)
+# rule: max x 1.25 rounded up, never less than max + 2 s; re-measure from the pull request's CI runs before uak done
+ci 40
+windows 60

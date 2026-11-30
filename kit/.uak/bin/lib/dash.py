@@ -10,18 +10,23 @@ itself, so it works from file:// with no server, no CDN and no framework. --watc
 Why (the human's view, MLB hackathon): to know where the project stood, the humans asked the agents; 22 messages
 asked around for reviewers and 99 digests were printed. One page shows progress, agents, conversations, reviews,
 the human queue and the black box without asking anyone.
-Python 3.8+ standard library only. Data stays on this machine.
+Python 3.8+ standard library only. Data stays on this machine. It asks two things outside it (UAK-212, .uak/docs/SECURITY.md): the
+checks of the tasks' open pull requests, with gh, once a minute at most; and, only under --watch, the base's Live-URL.
 """
 import argparse
+import http.client
 import json
 import os
 import re
 import shutil
+import socket
+import ssl
 import subprocess
 import sys
 import tarfile
 import io
 import tempfile
+import threading
 import time
 import urllib.parse
 import webbrowser
@@ -174,6 +179,358 @@ def project_live_url(text):
 def base_live_url(root):
     text = git("show", "refs/uak/dash-base:.uak/PROJECT.md", cwd=root, check=False).decode("utf-8", "replace")
     return project_live_url(text)
+
+
+# ---- UAK-212: the outside world, asked by dash.py only (the page itself makes no request). ----
+# Checks: the forge's own tool, one call for every open pull request of the tasks, at most once per refresh and once a minute, 5 s.
+# Deployment: only under --watch, the Live-URL of the base's PROJECT.md, at most once per refresh and once a minute: https only, one
+# GET with no credentials and no cookie, no redirect followed, 3 s, the body not read; the last 24 answers kept beside the page.
+# `Live-Check: off` in PROJECT.md turns the request off. What this asks and what it does not: .uak/docs/SECURITY.md.
+# Why: the first build of UAK-166 could show only the failures pr-sync had recorded, never a pass (approved mock-up, 2026-11-29).
+FORGE_SECONDS = 5
+PROBE_SECONDS = 3
+ASK_EVERY = 60
+DEPLOY_KEEP = 24
+CHECKS_FILE = "checks.json"   # in the page's directory (--out), never in the claims
+DEPLOY_FILE = "deploy.json"
+LIVE_CHECK_KEY = re.compile(r"(?m)^[-* ]*\**Live-Check\**:\**[ \t]*`?([A-Za-z]+)`?[ \t\r]*$")
+PR_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,8})$")
+SLUG = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+CHECK_RANK = {"fail": 0, "running": 1, "missing": 2, "pass": 3}
+NET_WORDS = re.compile(r"error connecting|could not resolve|no such host|network is unreachable|connection refused|dial tcp|"
+                       r"i/o timeout|timed out|tls handshake|connection reset", re.I)
+
+
+def forge_slug(url):
+    """OWNER/REPO of a GitHub remote URL (https, ssh or scp form), or None: any other host or shape is no forge."""
+    url = (url or "").strip()
+    for pat in (r"^https://github\.com/([^/]+/[^/]+?)(?:\.git)?/?$", r"^git@github\.com:([^/]+/[^/]+?)(?:\.git)?$",
+                r"^ssh://git@github\.com/([^/]+/[^/]+?)(?:\.git)?/?$"):
+        m = re.match(pat, url)
+        if m and SLUG.match(m.group(1)):
+            return m.group(1)
+    return None
+
+
+def remote_slug(root):
+    remote = os.environ.get("UAK_REMOTE", "origin")
+    return forge_slug(git("config", "--get", "remote.%s.url" % remote, cwd=root, check=False).decode("utf-8", "replace"))
+
+
+def task_prs(tasks, slug=None):
+    """The open pull requests of the tasks (not INTEGRATED or CANCELLED) on GitHub, of the repository SLUG when given: [(task, number, url)]."""
+    out = []
+    for t in tasks:
+        if t.get("state") in ("INTEGRATED", "CANCELLED"):
+            continue
+        m = PR_URL.match((t.get("pr") or "").strip())
+        if m and (slug is None or m.group(1).lower() == slug.lower()):
+            out.append((t, int(m.group(2)), m.group(0)))
+    return out
+
+
+def check_result(item):
+    """(name, result) of one entry of statusCheckRollup, or None when it cannot be read. A result is never guessed: an unknown word is
+    "missing" (not reported), never a pass."""
+    if not isinstance(item, dict):
+        return None
+    if item.get("__typename") == "StatusContext" or ("context" in item and "status" not in item):
+        name, state = item.get("context"), str(item.get("state") or "").upper()
+        result = {"SUCCESS": "pass", "FAILURE": "fail", "ERROR": "fail", "PENDING": "running", "EXPECTED": "running"}.get(state, "missing")
+    else:
+        name, status, concl = item.get("name"), str(item.get("status") or "").upper(), str(item.get("conclusion") or "").upper()
+        if status in ("QUEUED", "IN_PROGRESS", "PENDING", "WAITING", "REQUESTED"):
+            result = "running"
+        elif status != "COMPLETED":
+            result = "missing"
+        elif concl in ("SUCCESS", "NEUTRAL", "SKIPPED"):
+            result = "pass"
+        elif concl in ("FAILURE", "CANCELLED", "TIMED_OUT", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"):
+            result = "fail"
+        else:
+            result = "missing"
+    if not isinstance(name, str):
+        return None
+    return name, result
+
+
+def forge_parse(text):
+    """`gh pr list --json number,url,statusCheckRollup` → ("ok", [{"n": NUMBER, "checks": [[name, result], ...], "unread": K}]) or
+    ("unparsable", []). JSON, never a delimiter: a check's name is one string and cannot reach another check's result."""
+    try:
+        raw = json.loads(text)
+    except ValueError:
+        return "unparsable", []
+    if not isinstance(raw, list):
+        return "unparsable", []
+    prs = []
+    for p in raw:
+        if not isinstance(p, dict) or not isinstance(p.get("number"), int) or isinstance(p.get("number"), bool) or p["number"] <= 0:
+            continue
+        roll, checks, unread = p.get("statusCheckRollup"), [], 0
+        if not isinstance(roll, list):
+            unread = 1
+            roll = []
+        for item in roll:
+            got = check_result(item)
+            if got is None:
+                unread += 1
+            else:
+                checks.append(list(got))
+        prs.append({"n": p["number"], "checks": checks, "unread": unread})
+    return "ok", prs
+
+
+def stop_child(proc):
+    """End the forge's process (and, on POSIX, the group it was started in) after its time is up."""
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True, timeout=5)
+        else:
+            os.killpg(proc.pid, 9)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def ask_forge(gh, slug):
+    """One call of the forge's tool for the open pull requests of SLUG, FORGE_SECONDS at most: {"state", "why", "prs"}. An argument
+    list, never a shell; SLUG is checked against OWNER/REPO before it is passed."""
+    if not SLUG.match(slug or ""):
+        return {"state": "no_forge", "why": "", "prs": []}
+    args = [gh, "pr", "list", "-R", slug, "--state", "open", "--limit", "100", "--json", "number,url,statusCheckRollup"]
+    env = dict(os.environ, GH_PROMPT_DISABLED="1", GH_NO_UPDATE_NOTIFIER="1", NO_COLOR="1", GH_PAGER="", PAGER="")
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            kw = {"start_new_session": True} if os.name != "nt" else {}
+            proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)
+        except OSError as exc:
+            return {"state": "no_tool", "why": str(exc)[:200], "prs": []}
+        try:
+            code = proc.wait(FORGE_SECONDS)
+        except subprocess.TimeoutExpired:
+            stop_child(proc)
+            return {"state": "timeout", "why": "no answer in %d s" % FORGE_SECONDS, "prs": []}
+        out.seek(0)
+        err.seek(0)
+        body = out.read(4 * 1024 * 1024 + 1)
+        said = err.read(4096).decode("utf-8", "replace")
+    if code != 0:
+        first = next((x.strip() for x in said.splitlines() if x.strip()), "exit code %d" % code)
+        return {"state": "no_network" if NET_WORDS.search(said) else "error", "why": first[:200], "prs": []}
+    if len(body) > 4 * 1024 * 1024:
+        return {"state": "unparsable", "why": "the answer is over 4 MB", "prs": []}
+    state, prs = forge_parse(body.decode("utf-8", "replace"))
+    return {"state": state, "why": "" if state == "ok" else "the answer is not the JSON asked for", "prs": prs}
+
+
+def read_json(path):
+    try:
+        return json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def write_json(path, value):
+    """Write PATH whole or not at all (a temporary file renamed onto it)."""
+    path = Path(path)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+    os.replace(str(tmp), str(path))
+
+
+def checks_data(tasks, state="not_asked", why="", asked=0, slug=None, answer=None):
+    """The data of the component Checks: every open pull request of the tasks against its checks, the failing ones first."""
+    mine = task_prs(tasks, slug)
+    data = {"state": state, "why": why, "asked": asked, "every": ASK_EVERY, "seconds": FORGE_SECONDS, "count": len(mine), "names": [], "prs": []}
+    if state != "ok":
+        return data
+    found = {p["n"]: p for p in answer or [] if isinstance(p, dict) and isinstance(p.get("n"), int)}
+    rows, names = [], []
+    for t, number, url in sorted(mine, key=lambda x: x[1]):
+        p = found.get(number)
+        if p is None:   # not open on the forge (merged or closed since): not an open pull request
+            continue
+        mine_checks = {}
+        for name, result in p.get("checks") or []:
+            if not isinstance(name, str) or result not in CHECK_RANK:
+                continue
+            if name not in mine_checks or CHECK_RANK[result] < CHECK_RANK[mine_checks[name]]:
+                mine_checks[name] = result   # the same name twice (a matrix): the worse of the two
+            if name not in names:
+                names.append(name)
+        rows.append((t, number, url, mine_checks, p.get("unread") or 0, [n for n, _ in p.get("checks") or []]))
+    for t, number, url, got, unread, order in rows:
+        c = [got.get(n, "missing") for n in names]
+        failed = []
+        for n in order:
+            if got.get(n) == "fail" and n not in failed:
+                failed.append(n)
+        # the pull request's own checks decide its state (a name only another pull request reports is a "missing" cell, drawn as such);
+        # an entry that could not be read, or no check at all, keeps it from passing
+        worst = min([CHECK_RANK[x] for x in got.values()] + ([CHECK_RANK["missing"]] if unread or not got else []))
+        pr_state = [k for k, v in CHECK_RANK.items() if v == worst][0]
+        data["prs"].append({"task": t.get("id", ""), "title": t.get("title", ""), "pr": number, "url": url, "state": pr_state, "c": c,
+                            "failed": failed, "unread": unread})
+    data["prs"].sort(key=lambda p: (CHECK_RANK[p["state"]], p["pr"]))
+    data["names"] = names
+    return data
+
+
+def checks_refresh(out, tasks, slug, now=None):
+    """Checks for one refresh: asks the forge (once, FORGE_SECONDS at most) unless it was asked less than ASK_EVERY seconds ago, in
+    which case the answer kept in OUT/checks.json is shown. No forge, no tool, no open pull request: nothing is asked."""
+    now = int(time.time()) if now is None else now
+    gh_prs = task_prs(tasks)
+    if not gh_prs:
+        any_pr = any((t.get("pr") or "").strip() and t.get("state") not in ("INTEGRATED", "CANCELLED") for t in tasks)
+        return checks_data(tasks, "no_forge" if any_pr else "no_prs", slug=slug)
+    if not slug:
+        return checks_data(tasks, "no_forge")
+    if not task_prs(tasks, slug):
+        return checks_data(tasks, "no_prs", slug=slug)
+    gh = shutil.which("gh")
+    if not gh:
+        return checks_data(tasks, "no_tool", "gh is not on PATH", slug=slug)
+    kept = read_json(Path(out) / CHECKS_FILE)
+    if isinstance(kept, dict) and kept.get("slug") == slug and isinstance(kept.get("asked"), int) and 0 <= now - kept["asked"] < ASK_EVERY \
+            and isinstance(kept.get("state"), str) and isinstance(kept.get("prs"), list):
+        answer = kept
+    else:
+        answer = dict(ask_forge(gh, slug), slug=slug, asked=now)
+        try:
+            write_json(Path(out) / CHECKS_FILE, answer)
+        except OSError:
+            pass
+    return checks_data(tasks, answer["state"], answer.get("why", ""), answer["asked"], slug, answer.get("prs"))
+
+
+def live_check_off(*texts):
+    return any((m.group(1).lower() in ("off", "no", "false")) for m in (LIVE_CHECK_KEY.search(t or "") for t in texts) if m)
+
+
+def http_answer(conn, path, seconds):
+    """One GET of PATH on CONN (an http.client connection, not yet open), SECONDS at most in all: the status line and the headers are
+    read, the body is not, a redirect is its code. {"t", "code", "ms", "miss"}; a miss has no code and no time."""
+    box, started = {}, time.monotonic()
+
+    def go():
+        try:
+            conn.request("GET", path, headers={"User-Agent": "uak-dash", "Accept": "*/*", "Connection": "close"})
+            r = conn.getresponse()
+            box["code"] = r.status
+            box["ms"] = int((time.monotonic() - started) * 1000)
+        except BaseException as exc:  # noqa: BLE001  (the thread reports, never raises)
+            box["exc"] = exc
+        finally:
+            try:
+                conn.close()
+            except Exception:  # noqa: BLE001
+                pass
+    th = threading.Thread(target=go, daemon=True)
+    th.start()
+    th.join(seconds)
+    t = int(time.time())
+    if th.is_alive():
+        try:
+            if conn.sock is not None:
+                conn.sock.close()
+        except Exception:  # noqa: BLE001
+            pass
+        return {"t": t, "code": None, "ms": None, "miss": "timeout"}
+    if "code" in box:
+        return {"t": t, "code": box["code"], "ms": box["ms"], "miss": ""}
+    exc = box.get("exc")
+    if isinstance(exc, ssl.SSLError) or isinstance(exc, ssl.CertificateError):
+        miss = "tls"
+    elif isinstance(exc, socket.timeout):
+        miss = "timeout"
+    elif isinstance(exc, ConnectionRefusedError):
+        miss = "refused"
+    elif isinstance(exc, socket.gaierror):
+        miss = "dns"
+    else:
+        miss = "error"
+    return {"t": t, "code": None, "ms": None, "miss": miss}
+
+
+def probe(url):
+    """The one request of the deployment check, or None when URL is not an https address with a host and no credentials (live_url).
+    No redirect is followed, no cookie or credential is sent, no proxy is used, the certificate is verified (the default context)."""
+    if not live_url(url):
+        return None
+    parts = urllib.parse.urlsplit(url)
+    path = (parts.path or "/") + ("?" + parts.query if parts.query else "")
+    conn = http.client.HTTPSConnection(parts.hostname, parts.port or 443, timeout=PROBE_SECONDS, context=ssl.create_default_context())
+    return http_answer(conn, path, PROBE_SECONDS)
+
+
+def deploy_answers(value):
+    """The kept answers that have the right shape, the last DEPLOY_KEEP."""
+    out = []
+    for a in value if isinstance(value, list) else []:
+        if not isinstance(a, dict) or not isinstance(a.get("t"), int) or isinstance(a.get("t"), bool):
+            continue
+        code, ms, miss = a.get("code"), a.get("ms"), a.get("miss")
+        if not (code is None or (isinstance(code, int) and 100 <= code <= 599)) or not (ms is None or (isinstance(ms, int) and ms >= 0)) \
+                or not isinstance(miss, str) or (code is None) == (miss == ""):
+            continue
+        out.append({"t": a["t"], "code": code, "ms": ms, "miss": miss[:20]})
+    return out[-DEPLOY_KEEP:]
+
+
+def base_project_text(root):
+    return git("show", "refs/uak/dash-base:.uak/PROJECT.md", cwd=root, check=False).decode("utf-8", "replace")
+
+
+def deploy_data(base_text, local_text="", watch=False, answers=None):
+    """The data of the component Deployment from the base's PROJECT.md: none (no Live-URL), invalid (not an https address without
+    credentials), off (Live-Check: off), waiting (nothing kept yet) or ok (the answers kept)."""
+    m = LIVE_URL_KEY.search(base_text or "")
+    raw = m.group(1).strip() if m else ""
+    url = live_url(raw)
+    data = {"state": "ok", "url": url or "", "watch": bool(watch), "every": ASK_EVERY, "seconds": PROBE_SECONDS, "keep": DEPLOY_KEEP,
+            "answers": [], "last": None}
+    if live_check_off(base_text, local_text):
+        data["state"] = "off"
+    elif ":" not in raw:   # no value, or a word such as `none`: no address
+        data["state"] = "none"
+    elif not url:
+        data["state"] = "invalid"
+        data["url"] = raw[:200]
+    else:
+        data["answers"] = list(answers or [])
+        data["last"] = data["answers"][-1] if data["answers"] else None
+        data["state"] = "ok" if data["answers"] else "waiting"
+    return data
+
+
+def deploy_refresh(out, root, watch, now=None):
+    """Deployment for one refresh. Under --watch (WATCH) the base's Live-URL is asked once unless the last kept answer is less than
+    ASK_EVERY seconds old; the answer joins the last DEPLOY_KEEP in OUT/deploy.json. Without --watch nothing is asked."""
+    now = int(time.time()) if now is None else now
+    base = base_project_text(root)
+    data = deploy_data(base, read(Path(root) / ".uak/PROJECT.md"), watch)
+    if data["state"] not in ("ok", "waiting"):
+        return data
+    kept = read_json(Path(out) / DEPLOY_FILE)
+    answers = deploy_answers(kept.get("answers")) if isinstance(kept, dict) and kept.get("url") == data["url"] else []
+    if watch and (not answers or not 0 <= now - answers[-1]["t"] < ASK_EVERY):
+        got = probe(data["url"])
+        if got:
+            answers = (answers + [got])[-DEPLOY_KEEP:]
+            try:
+                write_json(Path(out) / DEPLOY_FILE, {"url": data["url"], "answers": answers})
+            except OSError:
+                pass
+    return deploy_data(base, read(Path(root) / ".uak/PROJECT.md"), watch, answers)
 
 
 # Mode (sprint or marathon) is a PROJECT.md key; claims' meta/config.md has it only when the engine wrote one.
@@ -399,7 +756,8 @@ def build(c, backlog_text, repo, root=None):
     now = int(time.time()) if not os.environ.get("UAK_NOW") else int(os.environ["UAK_NOW"])
     cfg = fields(read(c / "meta/config.md"))
     # The base branch's PROJECT.md (--claims: the checkout's, no fetch): where Lease-Seconds and Review-Lease-Seconds live.
-    project = fields(read(c / BASE_PROJECT) if (c / BASE_PROJECT).exists() else read(Path(root) / ".uak/PROJECT.md") if root else "")
+    project_text = read(c / BASE_PROJECT) if (c / BASE_PROJECT).exists() else read(Path(root) / ".uak/PROJECT.md") if root else ""
+    project = fields(project_text)
     presence = num(cfg.get("Presence-Seconds"), PRESENCE)
     plan = backlog_tasks(backlog_text + "\n" + read(c / "backlog/TASKS.md"))
     amended = backlog_tasks(read(c / "backlog/AMEND.md"))
@@ -584,6 +942,8 @@ def build(c, backlog_text, repo, root=None):
             "reviews": reviews, "locks": locks, "queue": queue, "offers": offers, "blackbox": bb[-400:], "usage": usage,
             "decisions": decisions[-60:], "lessons": lessons[-60:], "tokens": tokens,
             "review_lease": review_s, "started": min(began) if began else 0,
+            # UAK-212: what build knows without asking anyone; `uak dash` replaces both with checks_refresh and deploy_refresh.
+            "checks": checks_data(list(tasks.values())), "deploy": deploy_data(project_text),
             "timelines": timelines, "timeline_bound": {"embedded": len(timelines), "tasks": len(tasks), "closed_kept": TL_EMBED_INTEGRATED}}
 
 
@@ -992,7 +1352,7 @@ LAYOUT_COMPONENTS = (("needs", "main"), ("map", "main"), ("tasks", "main"), ("la
                      ("progress", "side"), ("agents", "side"), ("pace", "side"), ("tokens", "side"))
 # Components placed in the area under the two columns (UAK-166), each at a size S, M or L; none is placed until chosen (dash.html's TILES
 # lists the same names in the catalogue's order; test_dashboard_layout checks both agree).
-LAYOUT_TILES = ("queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown")
+LAYOUT_TILES = ("queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown", "checks", "deploy")
 LAYOUT_SIZES = ("S", "M", "L")
 LAYOUT_FILE = ".uak/dash/layout.json"
 
@@ -1196,6 +1556,16 @@ def main():
             data["live_url"] = (project_live_url(read(Path(root) / ".uak/PROJECT.md")) if a.claims
                                 else base_live_url(root))
             data["layout"] = team_layout(root)   # the team's default arrangement of the summary (UAK-165), or None
+            # UAK-212: the forge's checks (any run, once a minute at most) and the deployment (asked only under --watch). A failure
+            # here is said in the component's data and never stops the refresh.
+            try:
+                data["checks"] = checks_refresh(out, data["tasks"], remote_slug(root))
+            except Exception as exc:  # noqa: BLE001
+                data["checks"] = checks_data(data["tasks"], "error", str(exc)[:200])
+            try:
+                data["deploy"] = deploy_refresh(out, root, bool(a.watch))
+            except Exception as exc:  # noqa: BLE001
+                data["deploy"] = dict(deploy_data(""), state="error", why=str(exc)[:200])
             commits = None if a.claims else base_commits(root)
             if commits is not None:
                 data["commits"] = commits

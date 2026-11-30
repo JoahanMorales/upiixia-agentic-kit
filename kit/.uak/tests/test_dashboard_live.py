@@ -519,6 +519,15 @@ def a_check_name_cannot_change_another(root, tmp):
         ch = mod.checks_refresh(out, tasks_of(c), "o/r")
     expect(cells(ch, 7)["test"] == "fail" and cells(ch, 7)["lint"] == "pass", "the same name twice: %r" % cells(ch, 7))
     expect(by_pr(ch)[8]["state"] == "missing" and cells(ch, 8)["x"] == "missing" and cells(ch, 8)["lint"] == "pass", "unreadable parts: %r" % by_pr(ch)[8])
+    # every readable check passed, one entry could not be read: the pull request is still not a pass
+    gh.say(json.dumps([pr(7, [run_check("lint"), {"__typename": "CheckRun", "name": None, "status": "COMPLETED", "conclusion": "FAILURE"}]),
+                       pr(8, [run_check("lint"), "junk"])]))
+    out = tmp / "unread"
+    out.mkdir()
+    with OnPath(gh.path()):
+        ch = mod.checks_refresh(out, tasks_of(c), "o/r")
+    expect([by_pr(ch)[n]["state"] for n in (7, 8)] == ["missing", "missing"] and [by_pr(ch)[n]["unread"] for n in (7, 8)] == [1, 1],
+           "an entry that cannot be read keeps the pull request from passing: %r" % ch["prs"])
     # answers that do not parse: nothing passes
     for k, bad in enumerate(("not json", json.dumps([pr(7, [run_check("lint")])])[:-7], json.dumps({"prs": []}), json.dumps([pr(7, "lint|COMPLETED|SUCCESS")]), "")):
         gh.say(bad)
@@ -551,7 +560,8 @@ def no_forge_takes_one_row(root, tmp):
                       ("https://github.com/o/r/extra", None), ("https://github.com/o;r/x.git", None)):
         expect(mod.forge_slug(url) == slug, "the remote %r is %r: %r" % (url, slug, mod.forge_slug(url)))
     ch = ask(None, name="noforge")
-    expect(ch["state"] == "no_forge" and ch["prs"] == [] and ch["count"] == 2 and not gh.calls(), "no forge: %r" % ch)
+    # no forge to ask: every GitHub pull request of an open task counts (T-1, T-2 and T-4's of another repository)
+    expect(ch["state"] == "no_forge" and ch["prs"] == [] and ch["count"] == 3 and not gh.calls(), "no forge: %r" % ch)
     empty = tmp / "empty-bin"
     empty.mkdir()
     ch = ask("o/r", str(empty), "notool")
@@ -576,7 +586,7 @@ def no_forge_takes_one_row(root, tmp):
     expect(r.returncode == 0 and d["checks"]["state"] == "no_forge" and len(gh.calls()) == n, "the page: %r" % d["checks"])
     # build alone (the wizard, tests) never asks and says so
     built = mod.build(c, "", "demo")
-    expect(built["checks"]["state"] == "not_asked" and built["checks"]["count"] == 2 and built["checks"]["prs"] == [], "build: %r" % built["checks"])
+    expect(built["checks"]["state"] == "not_asked" and built["checks"]["count"] == 3 and built["checks"]["prs"] == [], "build: %r" % built["checks"])
 
 
 def deployment_records_the_last_answers(root, tmp):
