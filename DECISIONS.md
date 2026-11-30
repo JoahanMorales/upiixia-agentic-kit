@@ -198,3 +198,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796052654 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-214 Paths: kit/.uak/tests/test_setup_processes.py, kit/.uak/tests/timings/test_setup_processes.txt → kit/.uak/bin/lib/setup.py, kit/.uak/tests/test_setup_processes.py, kit/.uak/tests/timings/test_setup_processes.txt; | Why: scope or criteria fixed before review
 - 1796052697 | deadline lease/UAK-167/1796032734 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052697 | deadline lease/UAK-214/1796032798 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796052719 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-219 | Why: backlog without PR (Plan-Channel: claims)
