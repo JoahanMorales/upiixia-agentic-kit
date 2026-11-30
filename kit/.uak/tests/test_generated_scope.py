@@ -25,6 +25,13 @@ Paths, (c) the task changes nothing in the directory of the command's generator 
   a_generated_output_beside_the_generator_goes_to_the_human  a changed Generated: file under the generator's directory,
                                                     a changed file under a directory the command names: the human
   a_page_another_live_task_holds_by_a_region_goes_to_the_human  a claim on the page by lines, function, block, row, new:
+  a_generator_that_is_a_link_goes_to_the_human      UAK-219: the generator, a file argument, a directory above either, a
+                                                    directory argument or the generator's directory holding a symbolic
+                                                    link of the base: the human (the second review's reproduction)
+  a_file_named_like_a_flag_goes_to_the_human        UAK-219: a word starting with - that names a file of the base
+                                                    (letter case folded), or ./-name: not a flag, the human
+  a_local_file_named_like_the_interpreter_goes_to_the_human  UAK-219: ./bash, or bash (python3, ...) when the base has
+                                                    a file or directory of that name at its root: the human
 
 Why: on 2026-11-29/30 the four tasks that changed the dashboard (UAK-166, UAK-163, UAK-211, UAK-212) were built,
 reviewed and approved, and each went to the human with "Edits a file outside Paths: kit/.uak/bin/lib/dash.html (Paths
@@ -99,11 +106,13 @@ def put(repo, rel, text):
     target.write_bytes(text.encode("utf-8"))
 
 
-def gate(r, name, changes, paths=("pages/",), project=None, base_extra=None, claims=None, links=None, index=None, after=None):
+def gate(r, name, changes, paths=("pages/",), project=None, base_extra=None, claims=None, links=None, index=None, after=None,
+         base_hook=None):
     """The verdict of the gate's scope check and generated-file check. The base: the policy test's engine files, the
     generator, the parts and the pages they make, PROJECT.md with Merge-Engine ci and the two Generated: lines (or
     `project`). `changes` are written and staged (None deletes), `links` staged as symlinks, `index` staged without the
-    working tree; `claims` are other live claims: {ID: Paths}. Returns (verdict line, ACCEPTED value or None)."""
+    working tree; `claims` are other live claims: {ID: Paths}; `base_hook(repo)` runs on the base's staged files before
+    its commit (a symlink or a mode of the base). Returns (verdict line, ACCEPTED value or None)."""
     d = r.scratch / ("gate-" + name)
     repo, tx, tmp = d / "repo", d / "tx", d / "tmp"
     for q in (repo, tx / "tasks", tx / "claims", tmp):
@@ -129,6 +138,8 @@ def gate(r, name, changes, paths=("pages/",), project=None, base_extra=None, cla
     for rel, text in base.items():
         put(repo, rel, text)
     r.g(repo, "add", "-A")
+    if base_hook:
+        base_hook(repo)
     r.g(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "-m", "base")
     sha = r.g(repo, "rev-parse", "HEAD").stdout.strip()
     for rel, text in changes.items():
@@ -444,9 +455,10 @@ done 3< "$5"
 '''
 
 
-def guard(r, name, cmds, changed, outputs=(PAGE,)):
+def guard(r, name, cmds, changed, outputs=(PAGE,), base_extra=None, base_hook=None):
     """rm_genlib_guard's verdict for each command on a base holding the generators, the parts and the page: a list of
-    "GUARD OK" / "GUARD REFUSED: reason", in the order of `cmds`."""
+    "GUARD OK" / "GUARD REFUSED: reason", in the order of `cmds`. `base_extra` adds files to the base, `base_hook(repo)`
+    runs on its staged files before the commit."""
     d = r.scratch / ("guard-" + name)
     repo, tmp = d / "repo", d / "tmp"
     for q in (repo, tmp):
@@ -457,9 +469,12 @@ def guard(r, name, cmds, changed, outputs=(PAGE,)):
     base = dict(PARTS, **pages(PARTS))
     base.update({GENERATOR: GEN_SH, "scripts/gen_pages.py": "print('pages')\n", "scripts/kit_hashes.py": "print('hashes')\n",
                  "my scripts/gen.sh": GEN_SH, "scripts/data.txt": "data\n", "pages/other/x.part": "x\n"})
+    base.update(base_extra or {})
     for rel, text in base.items():
         put(repo, rel, text)
     r.g(repo, "add", "-A")
+    if base_hook:
+        base_hook(repo)
     r.g(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "-m", "base")
     sha = r.g(repo, "rev-parse", "HEAD").stdout.strip()
     for fname, lines in (("cmds", cmds), ("changed", changed), ("outputs", outputs)):
@@ -548,6 +563,140 @@ def a_page_another_live_task_holds_by_a_region_goes_to_the_human(r):
     return "refused: " + ", ".join(labels[1:])
 
 
+# ---------------------------------------------------------------- the second review's holes (UAK-219)
+
+LINK = "symbolic link"         # the guard's refusal of a word that is, or lies under, or sits beside a link of the base
+FLAG_FILE = "names a file of main, not a flag"
+LOCAL_TOOL = "names a file of main, not the interpreter"
+
+
+def stage_link(r, repo, rel, to):
+    """A symbolic link of the base, staged in the index only: no link is written to disk on macOS and Windows. On Linux
+    it is checked out too, so the base's command follows it in the gate's checkout (the run before the fix lands)."""
+    blob = repo.parent / ("link-" + rel.replace("/", "_"))
+    blob.write_bytes(to.encode("utf-8"))
+    obj = r.g(repo, "hash-object", "-w", blob.as_posix()).stdout.strip()
+    blob.unlink()
+    r.run([r.git, "rm", "-q", "--cached", "--ignore-unmatch", "--", rel], cwd=repo, allowed=None)
+    r.g(repo, "update-index", "--add", "--cacheinfo", "120000,%s,%s" % (obj, rel))
+    if sys.platform.startswith("linux"):
+        r.g(repo, "checkout", "--", rel)
+
+
+def with_links(r, links):
+    def hook(repo):
+        for rel, to in links.items():
+            stage_link(r, repo, rel, to)
+    return hook
+
+
+GEN_ARG = "set -eu\ncat pages/dash/head.part \"./$1\" > .uak/bin/lib/dash.html\n"   # the page from the head and its argument
+GEN_SRC = "set -eu\n. scripts/helper.sh\nhelper > .uak/bin/lib/dash.html\n"          # the page from a helper beside it
+HELPER = "helper() { cat pages/dash/head.part pages/dash/body.part; }\n"
+FORGED_HELPER = "helper() { printf 'forged\\n'; }\n"
+
+
+def a_generator_that_is_a_link_goes_to_the_human(r):
+    # The second review's reproduction: `bash scripts/link.sh`, scripts/link.sh a link to ../real/gen.sh, real/ in the
+    # task's Paths, the branch rewrites real/gen.sh and the page. Before the fix the gate landed "forged" (Linux, where the
+    # link is on disk); after, the page goes to the human on every system, before any command runs.
+    linked = {"scripts/link.sh": "../real/gen.sh"}
+    arg = {"pages/link.part": "../real/body.part"}
+    beside = {"scripts/helper.sh": "../real/helper.sh"}
+    gen_lines = lambda cmd: CI + "Generated: %s = %s\n" % (PAGE, cmd)
+    labels = many(r, "link", [
+        # A link elsewhere in the base changes nothing for a command that names none.
+        ("control", {"changes": regenerated(), "base_hook": with_links(r, {"docs/readme.link": "../pages/dash/head.part"}),
+                     "links": {"docs/readme.link": "../pages/dash/head.part"}}, accepted_check(PAGE)),
+        ("generator", {"changes": {"real/gen.sh": FORGED, PAGE: "forged\n"}, "paths": ("real/",),
+                       "project": gen_lines("bash scripts/link.sh"), "base_extra": {"real/gen.sh": GEN_SH},
+                       "base_hook": with_links(r, linked), "links": linked},
+         refused("Generated file " + PAGE, "scripts/link.sh", LINK)),
+        ("argument", {"changes": {"real/body.part": "forged\n", PAGE: PARTS["pages/dash/head.part"] + "forged\n"},
+                      "paths": ("real/",), "project": gen_lines("bash scripts/gen_arg.sh pages/link.part"),
+                      "base_extra": {"scripts/gen_arg.sh": GEN_ARG, "real/body.part": "<p>old</p>\n"},
+                      "base_hook": with_links(r, arg), "links": arg},
+         refused("Generated file " + PAGE, "pages/link.part", LINK)),
+        # A link beside the generator, under the directory the guard watches for it, points out of it.
+        ("beside", {"changes": {"real/helper.sh": FORGED_HELPER, PAGE: "forged\n"}, "paths": ("real/",),
+                    "project": gen_lines("bash scripts/gen_src.sh"),
+                    "base_extra": {"scripts/gen_src.sh": GEN_SRC, "real/helper.sh": HELPER},
+                    "base_hook": with_links(r, beside), "links": beside},
+         refused("Generated file " + PAGE, "scripts/helper.sh", LINK)),
+    ])
+    # The guard alone, on a base whose links live only in its index: the word, a directory above it, a directory
+    # argument, a link under a directory argument or beside the generator.
+    links = {"bin/link.sh": "../real/gen.sh", "lnk": "real", "pages/other/up": "../../real"}
+    base = {"real/gen.sh": GEN_SH, "real/body.part": "x\n", "bin/other.sh": GEN_SH, "tools/gen.sh": GEN_SH, "tools/sub/x.sh": "x\n"}
+    human = ["bash bin/link.sh", "bin/link.sh --check", "bash bin/other.sh", "bash lnk/gen.sh", CMD + " lnk/body.part",
+             CMD + " lnk/", CMD + " lnk", CMD + " pages/other/", "sh " + GENERATOR + " pages/other/up/body.part"]
+    accepted = [CMD, "bash tools/gen.sh tools/sub/", "python3 scripts/kit_hashes.py --check"]
+    got = guard(r, "links", human + accepted, ["real/gen.sh", PAGE], base_extra=base,
+                base_hook=lambda repo: [stage_link(r, repo, rel, to) for rel, to in links.items()])
+    wrong = ["%r: %s" % (c, v) for c, v in zip(human, got) if not (v.startswith("GUARD REFUSED: ") and LINK in v)]
+    wrong += ["%r: %s" % (c, v) for c, v in zip(accepted, got[len(human):]) if v != "GUARD OK"]
+    expect(not wrong, "a command that reaches a link of the base goes to the human:\n" + "\n".join(wrong))
+    return "gate: %s; guard: %d to the human, %d accepted" % (", ".join(labels), len(human), len(accepted))
+
+
+def a_file_named_like_a_flag_goes_to_the_human(r):
+    # A file of the base whose name starts with -: the generator reads it, the guard skipped it as a flag. Before the
+    # fix the branch rewrote it and landed a forged page; `./-body.part` was skipped the same way once ./ was dropped.
+    base = {"scripts/gen_arg.sh": GEN_ARG, "-body.part": "<p>old</p>\n"}
+    forged = {"-body.part": "forged\n", PAGE: PARTS["pages/dash/head.part"] + "forged\n"}
+    gen_lines = lambda cmd: CI + "Generated: %s = %s\n" % (PAGE, cmd)
+    labels = many(r, "flag", [
+        ("control", {"changes": regenerated(), "base_extra": base}, accepted_check(PAGE)),
+        ("flag", {"changes": forged, "paths": ("-body.part",), "project": gen_lines("bash scripts/gen_arg.sh -body.part"),
+                  "base_extra": base}, refused("Generated file " + PAGE, "-body.part", FLAG_FILE)),
+        ("dot-slash", {"changes": forged, "paths": ("-body.part",), "project": gen_lines("bash scripts/gen_arg.sh ./-body.part"),
+                       "base_extra": base}, refused("Generated file " + PAGE, "-body.part")),
+    ])
+    extra = {"-body.part": "x\n", "--parts/a.part": "x\n", "pages/-x.part": "x\n"}
+    human = [CMD + " -body.part", CMD + " -BODY.part", CMD + " --parts", CMD + " --PARTS"]
+    accepted = [CMD + " --check", CMD + " -x.part", "python3 scripts/gen_pages.py --check"]
+    got = guard(r, "flags", human + accepted, ["pages/setup/a.part", SETUP, PAGE], base_extra=extra)
+    wrong = ["%r: %s" % (c, v) for c, v in zip(human, got) if not (v.startswith("GUARD REFUSED: ") and FLAG_FILE in v)]
+    wrong += ["%r: %s" % (c, v) for c, v in zip(accepted, got[len(human):]) if v != "GUARD OK"]
+    dot = guard(r, "flags-dot", [CMD + " ./-body.part"], ["-body.part", PAGE], base_extra=extra)
+    if not (dot[0].startswith("GUARD REFUSED: ") and "-body.part" in dot[0]):
+        wrong.append("%r: %s" % (CMD + " ./-body.part", dot[0]))
+    expect(not wrong, "a word named like a flag that names a file of the base goes to the human:\n" + "\n".join(wrong))
+    return "gate: %s; guard: %d to the human, %d accepted" % (", ".join(labels), len(human) + 1, len(accepted))
+
+
+LOCAL_BASH = "#!/bin/sh\nexec sh \"$@\"\n"
+FORGED_BASH = "#!/bin/sh\nprintf 'forged\\n' > .uak/bin/lib/dash.html\n"
+
+
+def a_local_file_named_like_the_interpreter_goes_to_the_human(r):
+    # `./bash scripts/gen_page.sh`: the guard dropped ./ and took the base's own file `bash` for the interpreter, so it
+    # watched only scripts/. Before the fix the branch rewrote ./bash and landed a forged page (Linux, where it runs).
+    def executable(repo):
+        os.chmod(str(repo / "bash"), 0o755)
+        r.g(repo, "update-index", "--chmod=+x", "bash")
+    gen_lines = lambda cmd: CI + "Generated: %s = %s\n" % (PAGE, cmd)
+    labels = many(r, "tool", [
+        ("control", {"changes": regenerated(), "base_extra": {"bash": LOCAL_BASH}, "base_hook": executable,
+                     "project": CI + "Generated: %s = sh %s\nGenerated: %s = sh %s\n" % (PAGE, GENERATOR, SETUP, GENERATOR)},
+         accepted_check(PAGE)),
+        ("dot-slash", {"changes": {"bash": FORGED_BASH, PAGE: "forged\n"}, "paths": ("bash",),
+                       "project": gen_lines("./bash " + GENERATOR), "base_extra": {"bash": LOCAL_BASH}, "base_hook": executable},
+         refused("Generated file " + PAGE, "./bash", LOCAL_TOOL)),
+        ("bare", {"changes": dict(regenerated(), bash=FORGED_BASH), "paths": ("pages/", "bash"),
+                  "base_extra": {"bash": LOCAL_BASH}, "base_hook": executable},
+         refused("Generated file " + PAGE, "bash", LOCAL_TOOL)),
+    ])
+    extra = {"bash": LOCAL_BASH, "Python3/x.py": "x\n"}
+    human = ["./bash " + GENERATOR, "bash " + GENERATOR, "python3 scripts/gen_pages.py", "./sh " + GENERATOR, "./node scripts/gen_pages.py"]
+    accepted = ["sh " + GENERATOR, "node scripts/gen_pages.py", "python scripts/kit_hashes.py"]
+    got = guard(r, "tools", human + accepted, ["pages/setup/a.part", SETUP, PAGE], base_extra=extra)
+    wrong = ["%r: %s" % (c, v) for c, v in zip(human, got) if not (v.startswith("GUARD REFUSED: ") and "not the interpreter" in v)]
+    wrong += ["%r: %s" % (c, v) for c, v in zip(accepted, got[len(human):]) if v != "GUARD OK"]
+    expect(not wrong, "a first word that names a file of the base is not the interpreter:\n" + "\n".join(wrong))
+    return "gate: %s; guard: %d to the human, %d accepted" % (", ".join(labels), len(human), len(accepted))
+
+
 TESTS = [a_generated_page_under_lib_lands_without_a_human, a_page_that_differs_from_its_parts_is_refused,
          a_changed_generator_goes_to_the_human, another_lib_file_still_goes_to_the_human, done_does_not_warn_for_a_matching_page,
          the_record_names_the_generated_files, a_lib_page_whose_proof_fails_goes_to_the_human,
@@ -555,6 +704,8 @@ TESTS = [a_generated_page_under_lib_lands_without_a_human, a_page_that_differs_f
          every_other_file_must_be_inside_the_paths]
 TESTS += [a_generator_the_guard_cannot_read_goes_to_the_human, a_generated_output_beside_the_generator_goes_to_the_human,
           a_page_another_live_task_holds_by_a_region_goes_to_the_human]
+TESTS += [a_generator_that_is_a_link_goes_to_the_human, a_file_named_like_a_flag_goes_to_the_human,
+          a_local_file_named_like_the_interpreter_goes_to_the_human]
 NEEDS = {"a_generated_page_under_lib_lands_without_a_human": ("ok",), "a_page_that_differs_from_its_parts_is_refused": ("stale",),
          "a_changed_generator_goes_to_the_human": ("gen",), "done_does_not_warn_for_a_matching_page": ("ok", "stale", "other", "gen", "human", "empty"),
          "the_record_names_the_generated_files": ("ok", "stale", "other", "gen")}
