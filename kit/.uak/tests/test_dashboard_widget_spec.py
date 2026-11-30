@@ -314,6 +314,35 @@ def hidden_parts_leave_the_picture(root, tmp):
     return "browser"
 
 
+def hidden_parts_keep_the_grid_cell(root, tmp):
+    """A tile with parts hidden keeps the cell its size says (the same box as the same tile with nothing hidden, at 1280 px: no hole in the page),
+    and its picture grows into the room the hidden parts left: taller than with nothing hidden and covering most of the card (UAK-167)."""
+    names = ["by-state", "open-work", "agent-load"]
+    data = with_specs(root, tmp, GOOD)
+    probe = """() => { const o = {}; document.querySelectorAll('.deck > .tile').forEach(t => { const c = t.querySelector('.card'), cr = c.getBoundingClientRect(), r = t.getBoundingClientRect();
+      const ps = Array.from(c.querySelectorAll('svg.pic, .lcw, .ln2, .ll, .bu, .seg4')).filter(e => !e.closest('.rl') && e.getBoundingClientRect().height > 0).map(e => e.getBoundingClientRect());
+      const top = ps.length ? Math.min(...ps.map(b => b.top)) : 0, bot = ps.length ? Math.max(...ps.map(b => b.bottom)) : 0;
+      o[t.getAttribute('data-c')] = { box: [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height)], pic: Math.round(bot - top), inner: Math.round(cr.height - 24) }; }); return o; }"""
+    for z in lay.SIZES:
+        tiles = [(n, z) for n in names]
+        base = dict(data, layout=dict(data.get("layout") or {"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": []}, look={}))
+        hid = dict(base, layout=dict(base["layout"], look={n: {"hide": ["title", "sentence", "legend", "link"] + (["rows"] if z != "S" else [])} for n in names}))
+        got = []
+        for d in (base, hid):
+            with browser(root, tmp, d, seed=with_tiles(tiles)) as pg:
+                got.append(pg.evaluate(probe))
+                expect(not pg.errors, pg.errors)
+        for n in names:
+            a, b = got[0].get(n), got[1].get(n)
+            if not a or not b:
+                continue
+            expect(a["box"] == b["box"], "%s at %s keeps its grid cell: %r then %r" % (n, z, a["box"], b["box"]))
+            if True:
+                expect(b["pic"] >= a["pic"], "%s at %s: the picture is not smaller with parts hidden: %r then %r" % (n, z, a["pic"], b["pic"]))
+            expect(b["pic"] >= 0.6 * b["inner"], "%s at %s: the picture covers most of the card: %r" % (n, z, b))
+    return "browser"
+
+
 def spec_from_one_project_draws_in_another(root, tmp):
     """A spec has no project in it: from a project that has an `owner` and a message, it draws in one that has none, and a field the other lacks
     shows empty, not as an error; a spec kept in the person's own directory is listed in every project of theirs."""
@@ -546,7 +575,7 @@ def schema_is_written_down(root, tmp):
     return None
 
 
-TESTS = [spec_is_validated_and_drawn_by_the_page, spec_never_runs_code, a_spec_has_three_sizes, an_accent_is_a_token_of_the_system, hidden_parts_leave_the_picture,
+TESTS = [spec_is_validated_and_drawn_by_the_page, spec_never_runs_code, a_spec_has_three_sizes, an_accent_is_a_token_of_the_system, hidden_parts_leave_the_picture, hidden_parts_keep_the_grid_cell,
          spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, schema_is_written_down]
 
 

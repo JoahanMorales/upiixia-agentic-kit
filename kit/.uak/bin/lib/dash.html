@@ -615,6 +615,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .ti.m,.ti.l .top{grid-template-columns:1fr}
 .rl li.fl{grid-template-columns:1fr;gap:8px}
 .opt .tile{height:auto}
+.tile[data-hide]>.card{min-height:0}.tile[data-hide] .lc{min-height:96px}
 }
 .ti.l .top{grid-template-rows:minmax(0,1fr)}.ti.l .rl{grid-auto-rows:minmax(48px,72px)}.ti.l>.rl{flex:1;grid-auto-rows:minmax(0,1fr)}.ti.l .rl .t{white-space:normal}.ti.l>.fn{margin-top:auto}
 .pic .fz{stroke:var(--ink);stroke-dasharray:3 3;fill:none}
@@ -705,9 +706,8 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-hide~=rows] .ti.m:has(>.rl),.tile[data-hide~=rows] .ti.l .top:has(>.rl){grid-template-columns:minmax(0,1fr)}
 [data-sp] .ll .r{grid-template-columns:84px minmax(0,1fr) 44px}
 [data-sp] .ll.big .r{height:56px}
-.tile[data-hide]:not(.nil){height:auto;align-self:start}
-.tile[data-hide]:not(.nil)>.card{flex:none;min-height:0}
-.tile[data-hide] .lc{min-height:96px}
+.tile[data-hide] svg.pic{margin-block:auto}
+.tile[data-hide] :is(.ti,.fill)>:is(.ll,.ln2){flex:1;align-content:space-evenly}
 .tile[data-hide] .pic .pt{fill:var(--ink)}
 /* spec:end */
 /* A task's detail: a drawer, kept from v6.8 and restyled */
