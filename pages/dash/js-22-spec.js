@@ -8,9 +8,9 @@
   var SP_TAB = { tasks: "board", agents: "agents", reviews: "board", moves: "board", messages: "messages", tokens: "tokens", merges: "board", checks: "board", deploy: "board" };
   var SP_TABNAME = { board: 'Board', agents: 'Agents', messages: 'Messages', tokens: 'Tokens' };
   var SP_MARKS = ["number", "rows", "column", "lane", "fan", "line", "lollipop", "bars", "matrix", "curve"], SP_VALUE = ["column", "lane", "line", "lollipop", "bars", "curve"];
-  var SP_ACCENTS = ["ink", "violet"], SP_PARTS = ["title", "sentence", "legend", "rows", "link"], SP_OPS = ["is", "not", "has", "gt", "lt"];
+  var SP_ACCENTS = ARR_ACCENTS.slice(), SP_PARTS = ARR_PARTS.slice(), SP_OPS = ["is", "not", "has", "gt", "lt"];
   var SP_KEYS = ["v", "name", "title", "source", "mark", "where", "group", "order", "desc", "max", "fields", "value", "accent", "hide"];
-  var SP_BUILTIN = TILE_NAMES.slice(), SP_SPECS = [];
+  var SP_BUILTIN = TILE_NAMES.slice(), SP_SPECS = [], SP_SEEN;
   var SP_EN = { obj: "is not a JSON object", key: "is not a key a spec may have", v: "must be 1", miss: "is missing", name: "must be 1 to 32 characters: a-z, 0-9 and dashes, starting with a letter",
     built: "is the name of a built-in component", title: "must be short text, 1 to 40 characters, and never an address", source: "is not a source of the dashboard's data", mark: "is not one of the page's marks",
     where: "must be a list of at most 3 clauses", wlist: "must be a list of clauses", wkey: "is not a key a clause may have", fsrc: "is not a field of ", op: "is not one of is, not, has, gt, lt",
@@ -166,6 +166,7 @@
   }
   // The viewer's copy of the specs: registered as components after the built-in ones (tiles, names, the category 'Specs'); an invalid one is a component that says why.
   function specSync(d) {
+    SP_SEEN = d;
     var list = d && Array.isArray(d.specs) ? d.specs.slice(0, 24) : [], seen = {};
     for (var i = TILES.length - 1; i >= 0; i--) if (TILES[i].spec) TILES.splice(i, 1);
     TILE_NAMES.length = SP_BUILTIN.length; SP_SPECS = [];
@@ -179,10 +180,10 @@
       ASK[name] = () => sp ? L('From') + " " + spWord(sp.source) + " · " + L('a spec') : L('A spec that cannot be drawn');
     });
   }
-  // The look of a component (layout.look[NAME], else the spec's own): an accent and parts hidden, both from closed lists. The attribute value is always an
+  // The look of a component (the person's own arrangement, else the team's layout.look[NAME], else the spec's own): an accent and parts hidden, both from closed lists. The attribute value is always an
   // element of SP_ACCENTS or SP_PARTS (this part's own strings), never the text that was asked for.
   function lookApply(sec, def, d, arranging) {
-    var lk = d && d.layout && d.layout.look && typeof d.layout.look === "object" && spHas(d.layout.look, def.n) && d.layout.look[def.n] && typeof d.layout.look[def.n] === "object" ? d.layout.look[def.n] : {}, base = def.look || {};
+    var all = arrangement(d).look || (d && d.layout && typeof d.layout.look === "object" && d.layout.look) || {}, lk = spHas(all, def.n) ? all[def.n] : {}, base = def.look || {};
     var a = spHas(lk, "accent") ? lk.accent : base.accent, hide = spHas(lk, "hide") ? lk.hide : base.hide, ai = SP_ACCENTS.indexOf(a);
     var parts = SP_PARTS.filter(p => Array.isArray(hide) && hide.indexOf(p) >= 0);
     if (def.spec) sec.setAttribute("data-sp", "1");
@@ -195,6 +196,8 @@
       if (keep.length) sec.setAttribute("data-hide", keep.join(" ")); else sec.removeAttribute("data-hide");
     }
   }
-  try { var spV = window.UAK_DATA; Object.defineProperty(window, "UAK_DATA", { configurable: true, get: function () { return spV; }, set: function (x) { spV = x; specSync(x); } }); specSync(spV); } catch (e) { /* the page then has no specs */ }
+  // The names are registered in TILE_NAMES with the built-in ones whenever the arrangement is read (js-02 calls ARR_SYNC) for data this part has not seen yet.
+  ARR_SYNC = function () { if (window.UAK_DATA !== SP_SEEN) specSync(window.UAK_DATA); };
+  try { ARR_SYNC(); } catch (e) { /* the page then has no specs */ }
   window.UAKSpec = Object.freeze({ check: spCheck, rows: spRows, ACCENTS: SP_ACCENTS.slice(), PARTS: SP_PARTS.slice(), MARKS: SP_MARKS.slice() });
   /* spec:end */

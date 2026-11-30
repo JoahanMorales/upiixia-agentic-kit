@@ -538,5 +538,5 @@ The look is stored in the layout, next to the arrangement, as `look` (a layout w
 ```
 
 `uak dash layout --save main=… tiles=… look=NAME:ACCENT:PART+PART,NAME:ACCENT:-` writes it (a dash means none; unknown names, accents and parts are refused;
-the file is replaced whole, like `--save` always does). The page reads the team's `look` for every viewer; a spec's own `accent` and `hide` are the default
+the file is replaced whole, like `--save` always does). The page reads the team's `look` for every viewer. A person's own arrangement (kept in the browser) keeps the look as it keeps the size: the arrangement a viewer starts from carries it, a move keeps it, names and values outside the lists are dropped, and an own arrangement written before the look has none, so the team's applies as before. A spec's own `accent` and `hide` are the default
 when the layout says nothing for it.

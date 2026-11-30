@@ -463,6 +463,32 @@ def a_spec_is_placed_like_any_component(root, tmp):
     return "browser"
 
 
+def the_own_arrangement_keeps_the_look(root, tmp):
+    """The person's own arrangement keeps the look of a component as it keeps its size (UAK-167): read from the browser's storage, kept by a move, a name or
+    a value outside the closed lists left out, and an arrangement written before the look reads as it did."""
+    own = {"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": [], "tiles": [{"n": "queue", "s": "S"}, {"n": "how-many", "s": "M"}],
+           "look": {"queue": {"accent": "violet", "hide": ["link", "bogus"]}, "how-many": {"hide": ["title"]}, "nope": {"accent": "ink"}, "merges": {"accent": "#fff"}}}
+    data = with_specs(root, tmp, [GOOD[3]])
+    with browser(root, tmp, data, seed={lay.KEY: json.dumps(own)}) as pg:
+        pg.wait_for_selector('.deck > .tile[data-c="how-many"]')
+        got = pg.evaluate("""() => { const a = n => document.querySelector('.deck > .tile[data-c="' + n + '"]'); return { q: [a('queue').getAttribute('data-ac'), a('queue').getAttribute('data-hide')],
+          h: [a('how-many').getAttribute('data-ac'), a('how-many').getAttribute('data-hide')] }; }""")
+        expect(got["q"] == ["violet", "link"] and got["h"] == [None, "title"], "the own arrangement's look is drawn, a part outside the list is not: %r" % got)
+        lay.edit(pg)
+        lay.tap(pg, '[data-f="queue:size-M"]')
+        pg.wait_for_selector('.deck > .tile[data-c="queue"][data-sz="M"]')
+        kept = json.loads(pg.evaluate("localStorage.getItem('%s')" % lay.KEY))
+        expect(kept.get("look") == {"queue": {"accent": "violet", "hide": ["link"]}, "how-many": {"hide": ["title"]}}, "a move keeps the look, and only what is in the lists: %r" % kept)
+        expect(pg.evaluate("document.querySelector('.deck > .tile[data-c=\"queue\"]').getAttribute('data-ac')") == "violet", "and it is still drawn")
+        expect(not pg.errors, pg.errors)
+    old = {"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": [], "tiles": [{"n": "queue", "s": "M"}]}
+    with browser(root, tmp, with_specs(root, tmp, [GOOD[3]]), seed={lay.KEY: json.dumps(old)}) as pg:
+        pg.wait_for_selector('.deck > .tile[data-c="queue"]')
+        expect(pg.evaluate("document.querySelector('.deck > .tile[data-c=\"queue\"]').hasAttribute('data-ac')") is False, "an arrangement without a look reads as before")
+        expect(not pg.errors, pg.errors)
+    return "browser"
+
+
 def widget_commands_manage_specs(root, tmp):
     """`uak dash widget --check/--add/--list/--remove/--export`: a bad file is refused with the sentence and nothing is written; a good one is
     written whole, listed, exported byte for byte as JSON, removed; --check says what the spec would draw with the project's data, as text."""
@@ -521,7 +547,7 @@ def schema_is_written_down(root, tmp):
 
 
 TESTS = [spec_is_validated_and_drawn_by_the_page, spec_never_runs_code, a_spec_has_three_sizes, an_accent_is_a_token_of_the_system, hidden_parts_leave_the_picture,
-         spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, widget_commands_manage_specs, schema_is_written_down]
+         spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, schema_is_written_down]
 
 
 def main():
