@@ -299,6 +299,19 @@ gives no number. Red is only for being late or past the deadline. With no deadli
 offered in the catalogue in any mode, with a deadline or without. A team default that names it (`uak dash layout --save tiles=countdown:M`)
 is accepted like any other tile.
 <!-- uak-region:end countdown -->
+<!-- uak-region:begin live -->
+**Checks** and **Deployment** (UAK-212) are components of the catalogue under Verify, in S, M and L, offered in any mode. Checks draws
+the open pull requests of the tasks against their checks as one matrix: a pull request per column, a check per row, each cell passed
+(a tick), failed (a cross), running (a half-filled cell) or not reported (a dashed dash), so that no state is told by colour alone; the failing
+pull requests come first and the rows say which check failed. S is the number failing with a small matrix, M the matrix and a row per pull
+request, L adds the task and the key. `dash.py` asks the forge's own tool once per refresh at most, and not more often than once a
+minute, with a limit of 5 s; with no forge, no tool, no network, no answer in time or an answer it cannot read, the component takes one row
+and says which. Deployment shows the `Live-URL` of the base's `PROJECT.md`, when it last answered, with which code and in how long, and the
+curve of the last 24 answers with the missed ones marked by a cross. The answers are asked only by `uak dash --watch` (one request a minute
+at most, https only, no redirect followed, 3 s); a run without `--watch` shows what is kept. With no `Live-URL`, with an address that is not
+https or has credentials, with `Live-Check: off` in `PROJECT.md` (the line that turns it off), or before the first answer, the component takes
+one row and says which. What is asked and what is not is in `kit/.uak/docs/SECURITY.md`.
+<!-- uak-region:end live -->
 
 ### Sharing the card from a phone
 

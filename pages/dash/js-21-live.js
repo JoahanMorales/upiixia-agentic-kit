@@ -1,0 +1,83 @@
+  /* live:begin */
+  // Checks and Deployment (UAK-212): what the forge says about the open pull requests of the tasks, and whether the Live-URL answers. Both draw the
+  // data dash.py sends (data.checks, data.deploy) and nothing else: the page asks nobody. Names and titles come raw from the forge: text nodes only.
+  var CK = { pass: ["M3 6.5l2.2 2.2L9 3.5", "passed"], fail: ["M3 3l6 6M9 3l-6 6", "failed"], run: ["", "running"], missing: ["M3 6h6", "not reported"] };   // a mark drawn as SVG per state, never colour alone
+  function ckKind(c) { return c === "running" ? "run" : c; }
+  function ckMark(k) { var s = CK[k] || CK.missing; return h("i", { class: "ck " + k }, [k === "run" ? h("u") : sv("svg", { viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": "true" }, [sv("path", { d: s[0] })])]); }
+  function ckCell(name, c) {
+    var k = ckKind(c), s = CK[k] || CK.missing, m = ckMark(k);
+    m.setAttribute("role", "img"); m.setAttribute("aria-label", name + ": " + L(s[1])); m.setAttribute("title", name + ": " + L(s[1]));
+    return m;
+  }
+  function ckMatrix(c, np, nn, sm, rh) {   // pull requests across, checks down; the failing ones come first, as dash.py sorts them
+    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")];
+    prs.forEach(function (p) { kids.push(h("span", { class: "ph2", text: sm ? "" : "#" + p.pr })); });
+    names.forEach(function (n, i) {
+      kids.push(h("span", { class: "rl2", text: sm ? "" : n, title: n }));
+      prs.forEach(function (p) { kids.push(ckCell(n, p.c[i])); });
+    });
+    return h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + (sm ? "" : ";grid-template-rows:auto repeat(" + names.length + ",minmax(24px," + rh + "px))") }, kids);
+  }
+  function ckSay(p) { return p.state === "fail" ? L('fails') + " " + p.failed.join(", ") : p.state === "running" ? L('running') : p.state === "missing" ? L('not reported') : L('all passed'); }
+  function liveWhy(why) { return { why: why }; }
+  var CHECKS_WHY = {
+    not_asked: () => L('The forge has not been asked yet.'), no_prs: () => L('No task has an open pull request.'), no_forge: () => L('No forge to ask: the project is not on GitHub.'),
+    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached.'), unparsable: () => L('The forge answered something that could not be read.')
+  };
+  function checksModel(d) {
+    var c = d.checks || { state: "not_asked", prs: [], names: [], count: 0 };
+    if (c.state !== "ok" || !c.prs.length) {
+      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
+      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""));
+    }
+    var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
+    var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
+    var rows = prs.map(function (p) { var say = ckSay(p); return row(h("span", { class: "tid", text: "#" + p.pr }), p.title || p.task, say, say + " · " + p.task + (p.unread ? " · " + p.unread + " " + L('unread') : ""), p.task, p.state === "fail"); });
+    var legend = [["pass", L('passed')], ["fail", L('failed')], ["run", L('running')], ["missing", L('not reported')]].map(x => h("span", { class: "kk" }, [ckMark(x[0]), h("span", { text: x[1] })]));
+    return { n: prs.length + (fail ? " · " + fail + " " + L('failing') : ""), k: String(k[0]), kc: fail ? "bad" : "", cap: k[1],
+      pic: { S: () => ckMatrix(c, 4, 4, 1), M: () => ckMatrix(c, 3, 4, 0, 32), L: () => ckMatrix(c, 6, 6, 0, 56) }, mr: 3, lr: 6,
+      side: { M: () => h("ul", { class: "rl" }, rows.slice(0, 3).map(r => rowNode(r, "M"))), L: () => h("ul", { class: "rl" }, rows.slice(0, 5).map(r => rowNode(r, "L"))) },
+      foot: { L: () => h("p", { class: "fn key" }, legend) },
+      fn: { S: [f.state === "pass" ? h("span", { text: prs.length + " " + L('pull requests passing') }) : h("span", { class: f.state === "fail" ? "bad" : null, text: "#" + f.pr + " " + ckSay(f) })] } };
+  }
+  // ---- Deployment
+  function dpW() { return wide() < 400 ? wide() : 236; }
+  function dpHost(u) { return String(u || "").replace(/^https:\/\//, "").split("/")[0]; }
+  function dpMiss(a) { return a.miss === "timeout" ? L('timed out') : a.miss === "refused" ? L('refused') : a.miss === "tls" ? L('TLS failed') : a.miss === "dns" ? L('no such name') : L('failed'); }
+  function dpMisses(n) { return n + " " + (n === 1 ? L('miss') : L('misses')); }
+  function dpCurve(ans, w, ht, lab, now) {   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
+    var pl = lab ? 32 : 4, pb = lab ? 16 : 4, pt = 4, W = w - pl - 4, Hh = ht - pt - pb, ms = ans.map(a => a.ms || 0), mx = Math.max(500, Math.ceil(Math.max.apply(null, ms) / 100) * 100);
+    var X = i => pl + (ans.length > 1 ? W * i / (ans.length - 1) : W), Y = v => pt + Hh * (1 - v / mx), path = "", pen = false, kids = [sv("rect", { class: "band", x: pl, y: Y(300), width: W, height: Y(0) - Y(300) })];
+    ans.forEach(function (a, i) { if (a.code === null) { pen = false; return; } path += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(a.ms).toFixed(1); pen = true; });
+    kids.push(sv("path", { class: "lat", d: path || "M0 0" }));
+    var misses = ans.map((a, i) => a.code === null ? i : -1).filter(i => i >= 0);
+    misses.forEach(function (i) { kids.push(sv("line", { class: "miss", x1: X(i), y1: pt, x2: X(i), y2: pt + Hh }), sv("path", { class: "miss x", d: "M" + (X(i) - 4) + " " + (Y(0) - 8) + "l8 8m0 -8l-8 8" })); });
+    var last = ans[ans.length - 1];
+    if (last.code !== null) kids.push(sv("circle", { class: "pt", cx: X(ans.length - 1), cy: Y(last.ms), r: 4 }));
+    if (lab) {
+      kids.push(sx(pl - 4, Y(300) + 4, "300", null, "end"), sx(pl - 4, Y(0) + 4, "0", null, "end"), sx(pl, ht - 2, "-" + ago(ans[0].t, now)), sx(w - 4, ht - 2, L('now'), null, "end"));
+      if (misses.length) kids.push(sx(X(misses[0]) + (X(misses[0]) > pl + 56 ? -4 : 4), pt + 10, dpMisses(misses.length), "redt", X(misses[0]) > pl + 56 ? "end" : null));
+    }
+    return pic(w, ht, L('Response time of the last') + " " + ans.length + " " + L('answers') + ", " + misses.length + " " + L('missed'), kids);
+  }
+  function deployModel(d) {
+    var p = d.deploy || { state: "none" }, st = p.state, url = p.url || "";
+    if (st !== "ok") return liveWhy(st === "waiting" ? L('Waiting for the first answer from') + " " + dpHost(url) + ". " + L('Run uak dash --watch to ask it.') :
+      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url : st === "off" ? L('The live check is off (Live-Check: off in .uak/PROJECT.md).') :
+      st === "error" ? L('The live check failed:') + " " + (p.why || "") : L('No Live-URL: write Live-URL: https://your.app in .uak/PROJECT.md, on the base branch.'));
+    var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
+    var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
+    var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));
+    var side = big => h("div", { class: "big2" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (bad ? " bad" : ""), text: up ? String(last.code) : dpMiss(last) }), h("span", { class: "cap", text: up ? L('answered') : L('did not answer') })]),
+      h("p", { class: "fn dpu", text: url }), h("p", { class: "fn" }, [h("span", { text: up ? last.ms + " ms, " + ago(last.t, now) + " " + L('ago') : ago(last.t, now) + " " + L('ago') })])].concat(big ? [h("p", { class: "fn", text: tail })] : []));
+    return { n: dpHost(url), k: up ? last.ms + " ms" : dpMiss(last), kc: bad ? "bad" : "", cap: up ? when : L('last try') + ", " + ago(last.t, now) + " " + L('ago'),
+      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, dpW(), wide() < 400 ? 200 : 330, 1, now) },
+      side: { M: () => side(0), L: () => h("ul", { class: "rl" }, rows.map(r => rowNode(r, "M"))) }, foot: { L: () => fnNode([h("span", { text: url + " · " + tail })]) },
+      fn: { S: [h("span", { class: bad ? "bad" : null, text: String(last.code === null ? dpMiss(last) : last.code) }), h("span", { text: " · " + tail })] } };
+  }
+  // The same row shape as the others (name, title, tab, tab name, model, category), after the countdown: dash.py's LAYOUT_TILES lists the same order.
+  [["checks", () => L('Checks'), "board", 'Board', checksModel, 3], ["deploy", () => L('Deployment'), "board", 'Board', deployModel, 3]].forEach(function (x) { TILES.push({ n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }); });
+  TILE_NAMES.push("checks", "deploy");
+  ASK.checks = () => L('Which pull request is failing, and why?');
+  ASK.deploy = () => L('Does the app answer, and how fast?');
+  /* live:end */

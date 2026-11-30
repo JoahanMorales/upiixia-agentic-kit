@@ -135,3 +135,22 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-c=countdown] .ti.l .sleg{font-size:12px}
 .tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
 /* countdown:end */
+/* live:begin */
+.cm{display:grid;gap:4px 8px;align-items:center;font:500 11px var(--mono);color:var(--muted)}
+.cm .ph2{color:var(--ink);text-align:center}
+.cm .rl2{justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ck{position:relative;display:grid;place-items:center;min-height:12px;border-radius:3px;font:700 11px/1 var(--mono);overflow:hidden;box-sizing:border-box}
+.ck.pass{background:var(--integrated);color:var(--surface)}
+.ck.fail{background:var(--blocked);color:var(--surface)}
+.ck.run{border:1px solid var(--claimed);color:var(--ink)}
+.ck.run>u{position:absolute;left:0;top:0;bottom:0;width:50%;background:var(--claimed)}
+.ck.missing{border:1px dashed var(--available);color:var(--muted)}
+.cm.sm{gap:4px}.cm.sm .ck{height:12px;min-height:12px}.ck svg{display:block;width:12px;height:12px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.fn.key{display:flex;flex-wrap:wrap;gap:4px 12px}.fn.key .kk{display:inline-flex;align-items:center;gap:4px}.fn.key .ck{width:16px;min-height:12px;height:12px}
+.pic .lat{stroke:var(--ink-2);stroke-width:2;fill:none}
+.pic .miss{stroke:var(--blocked);fill:none;stroke-dasharray:3 3}.pic .miss.x{stroke-dasharray:none;stroke-width:2}
+.fn.dpu{overflow-wrap:anywhere}
+.tile[data-c=checks] .ti.l .top>.ti,.tile[data-c=deploy] .ti.l .top>.ti{justify-content:flex-start}
+.tile.nil[data-c=checks] .rl,.tile.nil[data-c=deploy] .rl{height:100%;align-content:center}
+.tile.nil[data-c=checks] li.why,.tile.nil[data-c=deploy] li.why{font-size:13px;line-height:1.5;color:var(--ink-2)}
+/* live:end */
