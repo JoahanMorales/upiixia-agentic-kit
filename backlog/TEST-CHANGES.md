@@ -24,3 +24,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-163 | 1795992400 | JoahanMorales | the join screen is written like the other screens, so the order assertion of the ten setup screens leaves it out
 - UAK-214 | 1796063678 | JoahanMorales | the changed lines are clean-ups that signal a process by number, not assertions; kill_if_alive replaces the check-then-kill that raced (the first criterion of the task)
 - UAK-221 | 1796072691 | JoahanMorales | two lines call another helper with a longer stated wait; the assertion (status 200) is the same
+- UAK-217 | 1796083028 | JoahanMorales | the one changed line is the bound of dash.html, 320 KiB to 384 KiB, asked by the task's own criterion (the human said on 2026-11-30 to raise it)
