@@ -186,6 +186,106 @@ def the_state_is_what_the_page_shows(root, tmp):
         return "browser, state equals page"
 
 
+def js_span(s):
+    """The page's span(): a length of time as it writes it."""
+    s = max(0, s)
+    if s < 90:
+        return "%d s" % s
+    if s < 5400:
+        return "%d min" % int(s / 60 + 0.5)
+    if s < 172800:
+        return "%d h %02d min" % (s // 3600, s % 3600 // 60)
+    return "%d d %02d h" % (s // 86400, s % 86400 // 3600)
+
+
+def dom_secs(text):
+    """The countdown's figure ('1 d 02:03:04', '2:03:04' or '12:30') as seconds."""
+    m = re.match(r"^(?:(\d+) d )?(?:(\d+):)?(\d+):(\d+)$", text.strip())
+    expect(m is not None, "a countdown figure: %r" % text)
+    d, h, mi, se = (int(x or 0) for x in m.groups())
+    return d * 86400 + h * 3600 + mi * 60 + se
+
+
+def ints(text):
+    return [int(x) for x in re.findall(r"\d+", text)]
+
+
+def same(name, py, dom):
+    """What the card at S shows (dom: the count in its header `n`, the big figure `k`, the line under it `fn`) against the numbers --state gives (py)."""
+    n, k, fn = ints(dom["n"]), dom["k"], dom["fn"]
+    two = (n + [0])[:2]
+    want = {
+        "queue": lambda: [py["waiting"], py["over_lease"]] == two,
+        "blockers": lambda: [py["blockers"], py["behind_top"]] == [n[0], int(k)],
+        "talk": lambda: [py["messages"], py["for_you"]] == [n[0], int(k)] and py["for_you"] == two[1],
+        "mine": lambda: [py["agents"], py["building"]] == [int(dom["n"]), int(k)],
+        "merges": lambda: py["integrated"] == int(dom["n"]) and js_span(py["since_last_s"]) == k,
+        "clock": lambda: ("%+d" % py["gap_points"] if py["gap_points"] else "0") == k,
+        "cost": lambda: [py["tasks"], py["top_pct"], py["over_average"]] == [n[0], int(k.split()[0]), two[1]],
+        "countdown": lambda: abs(dom_secs(k) - py["seconds_left"]) <= 120,   # the page counts on from the data's time: a few seconds of the run
+        "checks": lambda: [py["pull_requests"], py["figure"], py["failing"]] == [n[0], int(k), two[1]],
+        "deploy": lambda: k == "%d ms" % py["last_ms"] and (not py["misses"] or ("%d miss" % py["misses"]) in fn),
+    }
+    expect(name in want, "the test knows how to read the card of %s" % name)
+    expect(want[name](), "%s: --state says %r, the card shows n=%r k=%r fn=%r" % (name, py, dom["n"], dom["k"], dom["fn"]))
+
+
+CARD = """() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => ({c: t.getAttribute('data-c'), nil: t.classList.contains('nil'),
+    n: ((t.querySelector('.bh .n') || {}).textContent || ''), k: ((t.querySelector('.hd .k') || {}).textContent || ''),
+    fn: ((t.querySelector('.fn') || {}).textContent || ''), why: ((t.querySelector('.why') || {}).textContent || '')}))"""
+
+
+def the_numbers_are_what_the_cards_show(root, tmp):
+    """Every component the catalogue places has an entry in dash.py's table of numbers (a new one without it fails here); --state gives, for each placed
+    component, the figures its card shows at S, or says `empty` and why when the card has none; the page in Chromium shows the same."""
+    fx = Fx(root, tmp)
+    names = list(fx.mod.LAYOUT_TILES)
+    expect(sorted(fx.mod.UI_NUMBERS) == sorted(names), "a table entry for every placeable component: missing %r, extra %r" % (
+        sorted(set(names) - set(fx.mod.UI_NUMBERS)), sorted(set(fx.mod.UI_NUMBERS) - set(names))))
+    base = fx.claims / "base-project.md"
+    base.write_text(base.read_text(encoding="utf-8") + "Deadline-Epoch: %d\n" % (G + 10800), encoding="utf-8")
+    for n in names:
+        fx.ok("place", n, "S")
+    st = fx.state()
+    by = {t["name"]: t["numbers"] for t in st["placed"] if t["kind"] == "tile"}
+    expect(list(by) == names, "every component is placed: %r" % list(by))
+    for n, nums in by.items():
+        expect(isinstance(nums, dict) and nums, "%s says its numbers, never a silent {}: %r" % (n, nums))
+        if nums.get("state") == "empty":
+            expect(isinstance(nums.get("why"), str) and nums["why"], "%s: empty says why: %r" % (n, nums))
+    expect(by["checks"].get("state") == "empty" and by["deploy"].get("state") == "empty", "no forge asked, no Live-URL: both say empty: %r %r" % (by["checks"], by["deploy"]))
+    live = {n for n, v in by.items() if v.get("state") != "empty"}
+    expect(live == set(names) - {"checks", "deploy"}, "the others have numbers in this fixture: %r" % sorted(live))
+    old = os.environ.get("UAK_NOW")
+    os.environ["UAK_NOW"] = str(G)
+    try:
+        data = fx.mod.ui_data(fx.repo, fx.claims)
+    finally:
+        os.environ.pop("UAK_NOW") if old is None else os.environ.__setitem__("UAK_NOW", old)
+    data = dict(data, agent_ui=fx.mod.agent_ui_data(fx.repo), specs=fx.mod.specs_collect(fx.repo))
+    forge = {"state": "ok", "why": "", "asked": G, "count": 2, "names": ["ci"], "prs": [
+        {"task": "T-2", "title": "first", "pr": 7, "url": "", "state": "fail", "c": ["fail"], "failed": ["ci"], "unread": 0},
+        {"task": "T-3", "title": "second", "pr": 8, "url": "", "state": "pass", "c": ["pass"], "failed": [], "unread": 0}]}
+    live_url = {"state": "ok", "url": "https://x.example/", "watch": True, "answers": [{"t": G - 120, "code": None, "ms": 0, "miss": "timeout"}, {"t": G - 60, "code": 200, "ms": 135}], "why": ""}
+    rich = dict(data, checks=forge, deploy=live_url)
+    with browser(root, tmp, data) as pg:
+        cards = {c["c"]: c for c in pg.evaluate(CARD)}
+        for n in names:
+            expect(n in cards, "the page draws %s: %r" % (n, sorted(cards)))
+            if by[n].get("state") == "empty":
+                expect(cards[n]["nil"] and cards[n]["why"], "%s: the card is empty too and says why: %r" % (n, cards[n]))
+            else:
+                expect(not cards[n]["nil"], "%s: the card shows numbers: %r" % (n, cards[n]))
+                same(n, by[n], cards[n])
+    with browser(root, tmp, rich) as pg:
+        cards = {c["c"]: c for c in pg.evaluate(CARD)}
+        for n in ("checks", "deploy"):
+            nums = fx.mod.ui_numbers(n, None, rich)
+            expect(nums.get("state") != "empty" and not cards[n]["nil"], "%s has numbers when its data is there: %r %r" % (n, nums, cards[n]))
+            same(n, nums, cards[n])
+        return "browser, every card equals the numbers"
+
+
 BAD_ACTIONS = [
     (["place", "nope"], ["queue", "merges", "needs"]),
     (["place", "queue", "XL"], ["S", "M", "L"]),
@@ -438,7 +538,7 @@ def the_words_are_written_down(root, tmp):
     return None
 
 
-TESTS = [an_agent_places_sizes_and_removes, an_agent_sets_an_accent_and_hides_a_part, the_state_is_what_the_page_shows, an_unknown_value_is_refused_with_the_list,
+TESTS = [an_agent_places_sizes_and_removes, an_agent_sets_an_accent_and_hides_a_part, the_state_is_what_the_page_shows, the_numbers_are_what_the_cards_show, an_unknown_value_is_refused_with_the_list,
          an_action_never_touches_the_team_layout, every_action_can_be_undone, the_page_says_which_agent_changed_what, two_agents_do_not_lose_a_change, the_words_are_written_down]
 
 
