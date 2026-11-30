@@ -892,38 +892,63 @@ rm_genlib_scope() {
 # a generated file too: OUTPUTS, the base's generated files, are never generators but are no exception here) that is
 # guarded is refused, letter case folded: the proof would run the branch's generator, or a module it imports from
 # beside it (scripts/random.py shadows the standard one), and say yes to whatever the branch wrote. Sets RM_REASON.
+# UAK-219 (the second review of UAK-213): the guard watches paths, not what a link points to, so a symbolic link of REF
+# (mode 120000) that a word is, that a directory above a word is, or that lies under a directory the guard watches (the
+# generator's or a file argument's directory, a directory argument) is refused: `bash scripts/link.sh`, the link going
+# to ../real/gen.sh and real/ in the Paths, landed a rewritten real/gen.sh and a forged page. A word that starts with -
+# is a flag only as written (./-x is a path) and only when it names no path of REF, letter case folded; the first word
+# is the interpreter only as written (./bash is a file) and only when REF has no path of that name at its root.
 rm_genlib_guard() {
-  local repo=$1 ref=$2 gp=$3 cmd=$4 changed=$5 outputs=$6 gens w t p why= gen= n=0 IFS=' 	'
+  local repo=$1 ref=$2 gp=$3 cmd=$4 changed=$5 outputs=$6 gens w o t p d why= gen= n=0 IFS=' 	'
   gens="$TXROOT/genlib-gens"; : > "$gens"
   # The character set is spelled out: a range such as a-z depends on the locale.
   case "$cmd" in
     *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/,:@%+\ \	-]*) why='it has shell syntax or a character outside the plain set';;
   esac
+  # Every path of REF with its mode, trees too ("MODE TYPE OBJECT<TAB>PATH"), for the checks of links and names.
+  [ -n "$why" ] || git -C "$repo" -c core.quotePath=false ls-tree -r -t --full-tree "$ref" > "$TXROOT/genlib-tree" 2>/dev/null ||
+    why="the tree of $BASE does not read"
   [ -n "$why" ] || for w in $cmd; do
-    n=$((n + 1))
+    n=$((n + 1)); o=$w
     while :; do case "$w" in ./*) w=${w#./};; *) break;; esac; done
     if [ -z "$gen" ]; then
-      [ "$n" != 1 ] || case "$w" in bash|sh|python|python3|node) continue;; esac
-      case "$w" in -*) why="the flag $w comes before its generator"; break;; esac
+      [ "$n" != 1 ] || case "$w" in
+        bash|sh|python|python3|node)
+          if rm_genlib_names "$w"; then why="$o names a file of $BASE, not the interpreter $w"; break; fi
+          [ "$o" = "$w" ] || { why="$o is not the interpreter $w: it runs a file of the checkout, and $BASE has none"; break; }
+          continue;;
+      esac
+      case "$o" in -*) why="the flag $o comes before its generator"; break;; esac
     fi
-    case "$w" in -*) continue;; esac
+    case "$o" in -*)
+      if rm_genlib_names "$o"; then why="$o names a file of $BASE, not a flag"; break; fi
+      continue;;
+    esac
     w=${w%/}
     case "$w" in ''|.|..|/*|../*|*/..|*/../*|*/.|*/./*|*//*) why="$w is no path inside $BASE"; break;; esac
+    p=$(rm_genlib_link "$w" "")
+    [ -z "$p" ] || { why="$p is a symbolic link in $BASE: the gate guards a path, not what it points to"; break; }
     t=$(git -C "$repo" cat-file -t "$ref:$w" 2>/dev/null)
     if [ -z "$gen" ]; then
       [ "$t" = blob ] || { why="$w is no file of $BASE"; break; }
       ! grep -qxF -- "$w" "$outputs" || { why="$w is a generated file, not a generator"; break; }
-      gen=$w; printf '%s\n' "$w" >> "$gens"; continue
+      gen=$w; printf '%s\n' "$w" >> "$gens"
+    else
+      case "$t" in
+        blob) grep -qxF -- "$w" "$outputs" || printf '%s\n' "$w" >> "$gens";;
+        tree) printf '%s/\n' "$w" >> "$gens";;
+        *) why="$w is no file or directory of $BASE"; break;;
+      esac
     fi
-    case "$t" in
-      blob) grep -qxF -- "$w" "$outputs" || printf '%s\n' "$w" >> "$gens";;
-      tree) printf '%s/\n' "$w" >> "$gens";;
-      *) why="$w is no file or directory of $BASE"; break;;
-    esac
+    # The directory the guard watches for this word (none for a file at the root: there it watches every path).
+    d=$(tail -n 1 "$gens")
+    case "$d" in "$w/") ;; "$w") case "$w" in */*) d=${w%/*}/;; *) d=;; esac;; *) d=;; esac
+    [ -z "$d" ] || p=$(rm_genlib_link "" "$d")
+    [ -z "$p" ] || { why="$p, under $d, is a symbolic link in $BASE: the gate guards a path, not what it points to"; break; }
   done
   [ -n "$why" ] || [ -n "$gen" ] || why='it has no generator'
   [ -z "$why" ] || {
-    RM_REASON="Generated file $gp is under .uak/bin/lib/ and its command ($cmd) names no file of $BASE the gate can hold: $why. The gate reads only [bash|sh|python|python3|node] FILE [ARG...], FILE a file of $BASE and each ARG a flag or a file or directory of $BASE, with no shell syntax: the human merges the PR"
+    RM_REASON="Generated file $gp is under .uak/bin/lib/ and its command ($cmd) names no file of $BASE the gate can hold: $why. The gate reads only [bash|sh|python|python3|node] FILE [ARG...], FILE a file of $BASE and each ARG a flag or a file or directory of $BASE, with no shell syntax, no symbolic link on the way and no file named like a flag or like the interpreter: the human merges the PR"
     return 1
   }
   # A line ending in / is a directory the command names: every path under it. A file: its directory (none: every path).
@@ -939,6 +964,19 @@ rm_genlib_guard() {
     return 1
   }
   return 0
+}
+# A path of REF, letter case folded, among the paths rm_genlib_guard listed (genlib-tree): status 0 when it is one.
+rm_genlib_names() {
+  UAK_GL_W=$1 awk -F'\t' 'BEGIN { w = tolower(ENVIRON["UAK_GL_W"]) } tolower($2) == w { f = 1; exit } END { exit !f }' "$TXROOT/genlib-tree"
+}
+# The first symbolic link of REF (genlib-tree, mode 120000) that is $1 or a directory above it, or that lies under the
+# directory $2 (ending in /, letter case folded); nothing when there is none. A quoted path is read without its quote.
+rm_genlib_link() {
+  UAK_GL_W=$1 UAK_GL_D=$2 awk -F'\t' '
+    BEGIN { w = ENVIRON["UAK_GL_W"]; d = tolower(ENVIRON["UAK_GL_D"]); n = split(w, part, "/"); q = ""
+            for (i = 1; i <= n; i++) { q = (i == 1 ? part[1] : q "/" part[i]); want[q] = 1 } }
+    substr($1, 1, 7) == "120000 " { p = $2; if (substr(p, 1, 1) == "\"") p = substr(p, 2)
+      if ((p in want) || (d != "" && index(tolower(p), d) == 1)) { print p; exit } }' "$TXROOT/genlib-tree"
 }
 # Another live claim ($TX/claims, not this task) whose Paths hold the generated file, whole or by any region, or a
 # directory of it: refused. A claim whose Paths do not parse is refused too (nothing says it does not hold it). A # that
