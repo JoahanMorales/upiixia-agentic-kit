@@ -1,18 +1,20 @@
   /* live:begin */
   // Checks and Deployment (UAK-212): what the forge says about the open pull requests of the tasks, and whether the Live-URL answers. Both draw the
   // data dash.py sends (data.checks, data.deploy) and nothing else: the page asks nobody. Names and titles come raw from the forge: text nodes only.
-  var CK = { pass: ["✓", "passed"], fail: ["×", "failed"], run: ["", "running"], missing: ["–", "not reported"] };   // a letter or shape per state, never colour alone
+  var CK = { pass: ["M3 6.5l2.2 2.2L9 3.5", "passed"], fail: ["M3 3l6 6M9 3l-6 6", "failed"], run: ["", "running"], missing: ["M3 6h6", "not reported"] };   // a mark drawn as SVG per state, never colour alone
   function ckKind(c) { return c === "running" ? "run" : c; }
-  function ckCell(name, c, sm) {
-    var k = ckKind(c), s = CK[k] || CK.missing;
-    return h("i", { class: "ck " + k, role: "img", "aria-label": name + ": " + L(s[1]), title: name + ": " + L(s[1]) }, [k === "run" ? h("u") : null, h("span", { text: s[0] })]);
+  function ckMark(k) { var s = CK[k] || CK.missing; return h("i", { class: "ck " + k }, [k === "run" ? h("u") : sv("svg", { viewBox: "0 0 12 12", width: 12, height: 12, "aria-hidden": "true" }, [sv("path", { d: s[0] })])]); }
+  function ckCell(name, c) {
+    var k = ckKind(c), s = CK[k] || CK.missing, m = ckMark(k);
+    m.setAttribute("role", "img"); m.setAttribute("aria-label", name + ": " + L(s[1])); m.setAttribute("title", name + ": " + L(s[1]));
+    return m;
   }
   function ckMatrix(c, np, nn, sm, rh) {   // pull requests across, checks down; the failing ones come first, as dash.py sorts them
     var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")];
     prs.forEach(function (p) { kids.push(h("span", { class: "ph2", text: sm ? "" : "#" + p.pr })); });
     names.forEach(function (n, i) {
       kids.push(h("span", { class: "rl2", text: sm ? "" : n, title: n }));
-      prs.forEach(function (p) { kids.push(ckCell(n, p.c[i], sm)); });
+      prs.forEach(function (p) { kids.push(ckCell(n, p.c[i])); });
     });
     return h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + (sm ? "" : ";grid-template-rows:auto repeat(" + names.length + ",minmax(24px," + rh + "px))") }, kids);
   }
@@ -29,13 +31,13 @@
       return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""));
     }
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
-    var k = fail ? [fail, L('pull requests failing'), "bad"] : run ? [run, L('pull requests running'), ""] : miss ? [miss, L('pull requests not reported'), ""] : [prs.length, L('pull requests passing'), ""];
+    var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
     var rows = prs.map(function (p) { var say = ckSay(p); return row(h("span", { class: "tid", text: "#" + p.pr }), p.title || p.task, say, say + " · " + p.task + (p.unread ? " · " + p.unread + " " + L('unread') : ""), p.task, p.state === "fail"); });
-    var legend = [h("span", { text: CK.pass[0] + " " + L('passed') + " · " + CK.fail[0] + " " + L('failed') + " · " + "\u25d0 " + L('running') + " · " + CK.missing[0] + " " + L('not reported') })];
-    return { n: prs.length + (fail ? " · " + fail + " " + L('failing') : ""), k: String(k[0]), kc: k[2], cap: k[1],
+    var legend = [["pass", 'passed'], ["fail", 'failed'], ["run", 'running'], ["missing", 'not reported']].map(x => h("span", { class: "kk" }, [ckMark(x[0]), h("span", { text: L(x[1]) })]));
+    return { n: prs.length + (fail ? " · " + fail + " " + L('failing') : ""), k: String(k[0]), kc: fail ? "bad" : "", cap: k[1],
       pic: { S: () => ckMatrix(c, 4, 4, 1), M: () => ckMatrix(c, 3, 4, 0, 32), L: () => ckMatrix(c, 6, 6, 0, 56) }, mr: 3, lr: 6,
       side: { M: () => h("ul", { class: "rl" }, rows.slice(0, 3).map(r => rowNode(r, "M"))), L: () => h("ul", { class: "rl" }, rows.slice(0, 5).map(r => rowNode(r, "L"))) },
-      foot: { L: () => fnNode(legend) },
+      foot: { L: () => h("p", { class: "fn key" }, legend) },
       fn: { S: [f.state === "pass" ? h("span", { text: prs.length + " " + L('pull requests passing') }) : h("span", { class: f.state === "fail" ? "bad" : null, text: "#" + f.pr + " " + ckSay(f) })] } };
   }
   // ---- Deployment

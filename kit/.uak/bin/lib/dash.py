@@ -147,7 +147,7 @@ def snapshot(root, claims_dir=None):
 
 # Live-URL in PROJECT.md: where the team's app is deployed. Claims' meta/config.md carries only the engine's keys,
 # so the dashboard reads it from the base branch's PROJECT.md (the copy the team agreed on) or the local one.
-LIVE_URL_KEY = re.compile(r"(?m)^[-* ]*\**Live-URL\**:\**[ \t]*`?([^`\r\n]*?)`?[ \t]*$")
+LIVE_URL_KEY = re.compile(r"(?m)^[-* ]*\**Live-URL\**:\**[ \t]*`?([^`\r\n]*?)`?[ \t\r]*$")
 
 
 def live_url(value):

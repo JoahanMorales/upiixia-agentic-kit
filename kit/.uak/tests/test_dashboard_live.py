@@ -832,7 +832,7 @@ PRS = [
     {"task": "T-1", "title": "build the base", "pr": 7, "url": "https://x/pull/7", "state": "fail", "c": ["fail", "pass", "running", "missing"], "failed": ["lint"], "unread": 0},
     {"task": "T-2", "title": "first review", "pr": 8, "url": "https://x/pull/8", "state": "running", "c": ["pass", "pass", "running", "pass"], "failed": [], "unread": 0},
     {"task": "T-3", "title": "second review", "pr": 9, "url": "https://x/pull/9", "state": "pass", "c": ["pass", "pass", "pass", "pass"], "failed": [], "unread": 0}]
-GLYPH = {"pass": "✓", "fail": "×", "run": "", "missing": "–"}
+GLYPH = {"pass": "M3 6.5l2.2 2.2L9 3.5", "fail": "M3 3l6 6M9 3l-6 6", "run": "", "missing": "M3 6h6"}   # the drawn mark of each state (a path), none for the half-filled running cell
 
 
 def checks_of(state="ok", prs=PRS, names=NAMES, why="", count=3):
@@ -864,7 +864,7 @@ def comp(root, tmp, data, name, size, lang="en"):
 
 
 def cell_rows(t):
-    return [(classes(x)[1], text_of(x).strip(), (x.get("a") or {}).get("aria-label")) for x in find(t, lambda y: y["t"] == "i" and "ck" in classes(y))]
+    return [(classes(x)[1], "".join((p.get("a") or {}).get("d", "") for p in find(x, lambda y: y["t"] == "path")), (x.get("a") or {}).get("aria-label")) for x in find(t, lambda y: y["t"] == "i" and "ck" in classes(y) and (y.get("a") or {}).get("aria-label"))]
 
 
 def checks_matrix_in_three_sizes(root, tmp):
@@ -876,7 +876,7 @@ def checks_matrix_in_three_sizes(root, tmp):
     cells = cell_rows(m)
     kinds = [c[0] for c in cells]
     expect(kinds == ["fail", "pass", "pass", "pass", "pass", "pass", "run", "run", "pass", "missing", "pass", "pass"], "the cells by check then by pull request: %r" % kinds)
-    expect(all(c[1] == GLYPH[c[0]] for c in cells) and len(set(GLYPH.values())) == 4, "each state has its own letter: %r" % cells)
+    expect(all(c[1] == GLYPH[c[0]] for c in cells) and len(set(GLYPH.values())) == 4, "each state has its own mark: %r" % cells)
     expect(cells[0][2] == "lint: failed" and cells[6][2] == "build: running" and cells[9][2] == "audit: not reported", "each cell says its check and state: %r" % cells)
     heads = [text_of(x) for x in find(m, lambda y: "ph2" in classes(y))]
     expect(heads == ["#7", "#8", "#9"], "failing first: %r" % heads)
@@ -887,8 +887,16 @@ def checks_matrix_in_three_sizes(root, tmp):
     expect(len(rows) == 3 and "#7" in rows[0] and "fails lint" in rows[0] and "running" in rows[1] and "all passed" in rows[2], "M: a row per pull request: %r" % rows)
     lrows = [text_of(x) for x in find(l, lambda y: y["t"] == "li")]
     expect(len(lrows) == 3 and "T-1" in lrows[0] and "build the base" in lrows[0], "L: with the task and the title: %r" % lrows)
-    expect(all(g in text_of(l) for g in GLYPH.values()) and "not reported" in text_of(l), "L: the key tells the four letters")
+    expect(all(w in text_of(l) for w in ("passed", "failed", "running", "not reported")) and len(find(l, lambda y: "kk" in classes(y))) == 4, "L: the key tells the four marks")
     return "node"
+
+
+def a_project_file_with_windows_line_ends_is_read(root, tmp):
+    """The Live-URL and the switch are read from a PROJECT.md written with CRLF (a file edited on Windows)."""
+    mod = load(root)
+    d = mod.deploy_data("Mode: sprint\r\nLive-URL: https://demo.example.dev/app\r\nLive-Check: on\r\n")
+    expect(d["state"] == "waiting" and d["url"] == "https://demo.example.dev/app", "the address is read: %r" % d)
+    expect(mod.deploy_data("Live-URL: https://demo.example.dev/\r\nLive-Check: off\r\n")["state"] == "off", "and the switch")
 
 
 def checks_when_nothing_passes_or_fails(root, tmp):
@@ -984,13 +992,12 @@ def both_have_three_sizes(root, tmp):
                 box = pg.evaluate(probe)
                 expect(not box["out"], "%s %s: nothing leaves the card: %r" % (name, z, box))
                 if name == "checks":
-                    look = pg.evaluate("() => Array.from(document.querySelectorAll('.ck')).map(e => [e.className.replace('ck ', ''), e.textContent.trim(), getComputedStyle(e).backgroundColor + '|' + getComputedStyle(e).borderTopStyle])")
+                    look = pg.evaluate("() => Array.from(document.querySelectorAll('.cm .ck')).map(e => [e.className.replace('ck ', ''), e.innerHTML, getComputedStyle(e).backgroundColor + '|' + getComputedStyle(e).borderTopStyle])")
                     by = {}
                     for k, g, paint in look:
                         by[k] = (g, paint)
                     expect(len(by) == 4 and len({v[1] for v in by.values()}) == 4, "%s %s: four looks: %r" % (name, z, by))
-                    if z != "S":
-                        expect(len({v[0] for v in by.values()}) == 4, "%s %s: four letters: %r" % (name, z, by))
+                    expect(len({v[0] for v in by.values()}) == 4, "%s %s: four marks: %r" % (name, z, by))
                 expect(not pg.errors, pg.errors)
     with browser(root, tmp, data, phone=True, seed=with_tiles([("checks", "S"), ("checks", "M"), ("checks", "L"), ("deploy", "S"), ("deploy", "M"), ("deploy", "L")])) as pg:
         box = pg.evaluate("() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })")
@@ -1015,7 +1022,7 @@ def both_have_three_sizes(root, tmp):
 
 TESTS = [checks_show_pass_fail_running_and_missing, a_slow_forge_says_so_and_does_not_block, a_check_name_cannot_change_another,
          no_forge_takes_one_row, deployment_records_the_last_answers, only_https_and_no_redirect, a_run_without_watch_asks_nothing,
-         the_check_can_be_turned_off, checks_matrix_in_three_sizes, checks_when_nothing_passes_or_fails, checks_names_are_text, each_state_of_checks_takes_one_row,
+         the_check_can_be_turned_off, checks_matrix_in_three_sizes, a_project_file_with_windows_line_ends_is_read, checks_when_nothing_passes_or_fails, checks_names_are_text, each_state_of_checks_takes_one_row,
          deployment_draws_the_answers, each_state_of_deployment_takes_one_row, both_have_three_sizes]
 
 
