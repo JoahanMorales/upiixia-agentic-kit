@@ -20,6 +20,7 @@ import time
 from pathlib import Path
 
 import test_dashboard_layout as lay
+from test_hack import resolve_binary
 from test_dashboard_layout import NoBrowser, browser, classes, find, text_of, with_tiles
 
 G = lay.G
@@ -37,7 +38,7 @@ def utc(s):
 # ---------------------------------------------------------------- the command
 def run_clock(root, repo, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("UAK_", "GIT_"))}
-    return subprocess.run(["bash", str(root / ".uak/bin/clock")] + list(args), cwd=str(repo), env=env, capture_output=True, text=True, timeout=60)
+    return subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/clock")] + list(args), cwd=str(repo), env=env, capture_output=True, text=True, timeout=60)
 
 
 def project_repo(tmp, text):
