@@ -128,7 +128,7 @@
   }
   // What each mark draws, from the records: a label (the first field), a number (the value field) as a share of the largest, up to the spec's maximum.
   function spDraw(sp, r, sz) {
-    var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]).replace(/^(.{7}).{2,}$/, "$1\u2026"), vf = sp.value || (sp.group ? "count" : r.names[0]);
+    var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]).replace(/^(.{11}).{2,}$/, "$1\u2026"), vf = sp.value || (sp.group ? "count" : r.names[0]);
     var raw = r.recs.map(x => typeof x[vf] === "number" ? x[vf] : null), mx = Math.max.apply(null, [1].concat(raw.map(v => v || 0))), items = r.recs.map((x, i) => ({ id: lab(x), v: Math.round(100 * (raw[i] || 0) / mx), raw: raw[i] }));
     var now = D ? D.generated : 0, mins = raw.map(v => (v || 0) / 60), win = [180, 360, 720, 1440, 10080].filter(w => w >= Math.max.apply(null, [0].concat(mins)))[0] || 10080;
     var key = c => h("p", { class: "fn key", text: c });
@@ -150,11 +150,15 @@
         return withKey(dpCurve(ans, sz === "S" ? 240 : dpW(), sz === "S" ? 72 : sz === "M" ? 148 : wide() < 400 ? 200 : 330, sz !== "S", now), L('The line follows the rows in order; a cross is an empty value.'));
     }
   }
+  function spWord(w) {   // the page's own names for the sources and fields, in the viewer's language (the spec's title and the data stay as written)
+    return { tasks: L('tasks'), agents: L('agents'), reviews: L('reviews'), moves: L('moves'), messages: L('messages'), merges: L('merges'), checks: L('checks'), deploy: L('deploy'), state: L('state'), owner: L('owner'),
+      priority: L('priority'), status: L('status'), verdict: L('verdict'), reviewer: L('reviewer'), kind: L('kind'), agent: L('agent'), name: L('name'), human: L('human'), from: L('from'), to: L('to') }[w] || w;
+  }
   function spModel(sp, d) {
     var r = spRun(sp, d);
     if (!r.count) return { why: L('Nothing matches this spec.') };
     var nm0 = r.names, say = x => nm0.map((f, i) => cell(x, i)).filter(Boolean).join(" · "), cell = (x, i) => nm0[i] === undefined || x[nm0[i]] === null || x[nm0[i]] === undefined ? "" : String(x[nm0[i]]);
-    var from = L('From') + " " + sp.source + (sp.group ? " · " + L('grouped by') + " " + sp.group : "");
+    var from = L('From') + " " + spWord(sp.source) + (sp.group ? " · " + L('grouped by') + " " + spWord(sp.group) : "");
     var rows = r.recs.map(function (x) { var two = nm0.length > 1; return row(two ? h("span", { class: "tid", text: cell(x, 0) }) : null, two ? cell(x, 1) : cell(x, 0), null, null, cell(x, 2), false); });
     var o = { n: r.count + " " + (r.count === 1 ? L('row') : L('rows')), k: String(r.count), cap: r.count === 1 ? L('row') : L('rows'), rows: rows, mr: sp.mark === "number" ? 0 : 3, lr: sp.max || 6,
       pic: { S: () => spDraw(sp, r, "S"), M: () => spDraw(sp, r, "M"), L: () => spDraw(sp, r, "L") }, fn: { S: [say(r.recs[0])], M: [from], L: [from] } };
@@ -172,7 +176,7 @@
       var def = { n: name, title: () => sp ? sp.title : name, tab: sp ? SP_TAB[sp.source] : "board", tabName: sp ? SP_TABNAME[SP_TAB[sp.source]] : 'Board', cat: 4, spec: 1, look: sp ? { accent: sp.accent, hide: sp.hide } : {},
         model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.') } };
       TILES.push(def); TILE_NAMES.push(name); SP_SPECS.push(name);
-      ASK[name] = () => sp ? L('From') + " " + sp.source + " · " + L('a spec') : L('A spec that cannot be drawn');
+      ASK[name] = () => sp ? L('From') + " " + spWord(sp.source) + " · " + L('a spec') : L('A spec that cannot be drawn');
     });
   }
   // The look of a component (layout.look[NAME], else the spec's own): an accent and parts hidden, both from closed lists. The attribute value is always an
@@ -181,6 +185,7 @@
     var lk = d && d.layout && d.layout.look && typeof d.layout.look === "object" && spHas(d.layout.look, def.n) && d.layout.look[def.n] && typeof d.layout.look[def.n] === "object" ? d.layout.look[def.n] : {}, base = def.look || {};
     var a = spHas(lk, "accent") ? lk.accent : base.accent, hide = spHas(lk, "hide") ? lk.hide : base.hide, ai = SP_ACCENTS.indexOf(a);
     var parts = SP_PARTS.filter(p => Array.isArray(hide) && hide.indexOf(p) >= 0);
+    if (def.spec) sec.setAttribute("data-sp", "1");
     if (ai >= 0) sec.setAttribute("data-ac", SP_ACCENTS[ai]);
     if (parts.length) sec.setAttribute("data-hide", parts.join(" "));
     if (parts.indexOf("title") >= 0 && parts.indexOf("link") >= 0 && !arranging) sec.classList.add("nobh");

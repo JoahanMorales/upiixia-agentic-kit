@@ -41,7 +41,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .pic .ah{fill:var(--ink-2)}.pic .ah.you{fill:var(--accent-line)}.pic .gap{stroke:var(--blocked);fill:none}
 .lcw{display:flex;flex-direction:column;flex:1;min-height:0;padding-top:16px}
 .lc{display:flex;gap:8px;flex:1;min-height:48px;position:relative;border-bottom:1px solid var(--ink-2)}
-.lc .c{flex:1;position:relative;height:100%}
+.lc .c{flex:1;position:relative;align-self:stretch}
 .lc .c i{position:absolute;bottom:0;left:12%;right:12%;background:var(--available)}
 .lc .c i.o{background:var(--blocked)}
 .lc .c em{position:absolute;left:0;right:0;text-align:center;font:600 11px var(--mono);font-style:normal;color:var(--ink-2)}
@@ -172,4 +172,10 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-hide~=legend] :is(.fn.key,.sleg,.lcl,.axl){display:none}
 .tile:not(.nil)[data-hide~=rows] .rl{display:none}
 .tile[data-hide~=rows] .ti.m:has(>.rl),.tile[data-hide~=rows] .ti.l .top:has(>.rl){grid-template-columns:minmax(0,1fr)}
+[data-sp] .ll .r{grid-template-columns:84px minmax(0,1fr) 44px}
+[data-sp] .ll.big .r{height:56px}
+.tile[data-hide]:not(.nil){height:auto;align-self:start}
+.tile[data-hide]:not(.nil)>.card{flex:none;min-height:0}
+.tile[data-hide] .lc{min-height:96px}
+.tile[data-hide] .pic .pt{fill:var(--ink)}
 /* spec:end */

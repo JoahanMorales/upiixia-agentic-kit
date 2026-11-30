@@ -388,7 +388,24 @@
     'is needed by the mark': 'lo necesita la marca',
     'is not one of the accents': 'no es uno de los acentos',
     'must be a list of parts': 'debe ser una lista de partes',
-    'is not one of the parts': 'no es una de las partes'
+    'is not one of the parts': 'no es una de las partes',
+    'tasks': 'tareas',
+    'agents': 'agentes',
+    'reviews': 'revisiones',
+    'moves': 'movimientos',
+    'messages': 'mensajes',
+    'merges': 'integraciones',
+    'checks': 'verificaciones',
+    'deploy': 'despliegue',
+    'state': 'estado',
+    'owner': 'dueño',
+    'priority': 'prioridad',
+    'status': 'estado',
+    'kind': 'tipo',
+    'agent': 'agente',
+    'name': 'nombre',
+    'human': 'humano',
+    'from': 'de'
   };
   function L(s) { return window.UAKWorkspace && UAKWorkspace.language() === "es" && ES[s] || T(s); }
   var langBox = document.getElementById("dash-language");
