@@ -229,7 +229,10 @@
   // The summary's arrangement (UAK-165): {main, side, hide}, lists of component names. def is [[name, column], ...] in the default
   // order. A stored arrangement is checked against it: a name it does not know is left out (note "unknown"), one that cannot be
   // read gives the default (note "corrupt"), a component it does not name takes its default place, "needs" is never hidden.
+  var ARR_ACCENTS = ["ink", "violet"], ARR_PARTS = ["title", "sentence", "legend", "rows", "link"];
+  var ARR_SYNC = null;   // set by the part that registers the specs' names in TILE_NAMES (js-22): called before a name is looked up in tn, a no-op for data it has seen
   function arrRead(def, raw, tn) {
+    if (tn && ARR_SYNC) ARR_SYNC();
     var x = raw, out = { main: [], side: [], hide: [] }, seen = {}, home = {}, note = "";
     def.forEach(function (b) { home[b[0]] = b[1]; });
     if (typeof x === "string") { try { x = x.length > 4096 ? 0 : JSON.parse(x); } catch (e) { x = 0; } }
@@ -257,10 +260,23 @@
       got[e.n] = 1; tiles.push({ n: e.n, s: e.s === "M" || e.s === "L" ? e.s : "S" });
     });
     if (tiles.length) out.tiles = tiles;
+    // The look of a component (UAK-167): {NAME: {accent, hide}}, only for names tn knows, an accent and parts from the closed lists; it is kept as the size is.
+    if (tn && x.look && typeof x.look === "object" && !Array.isArray(x.look)) {
+      var look = {};
+      Object.keys(x.look).forEach(function (n) {
+        var e = x.look[n], o = {};
+        if (tn.indexOf(n) < 0 || !e || typeof e !== "object") return;
+        if (ARR_ACCENTS.indexOf(e.accent) >= 0) o.accent = e.accent;
+        var hide = (Array.isArray(e.hide) ? e.hide : []).filter(function (p, i, l) { return ARR_PARTS.indexOf(p) >= 0 && l.indexOf(p) === i; });
+        if (hide.length) o.hide = hide;
+        if (o.accent || o.hide) look[n] = o;
+      });
+      if (Object.keys(look).length) out.look = look;
+    }
     return { lay: out, note: note };
   }
   function tilesOf(a) { return (a.tiles || []).map(function (t) { return { n: t.n, s: t.s }; }); }
-  function arrCopy(a) { var b = { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; if (a.tiles && a.tiles.length) b.tiles = tilesOf(a); return b; }
+  function arrCopy(a) { var b = { main: a.main.slice(), side: a.side.slice(), hide: a.hide.slice() }; if (a.tiles && a.tiles.length) b.tiles = tilesOf(a); if (a.look) b.look = JSON.parse(JSON.stringify(a.look)); return b; }
   // Place one component, small unless told otherwise, after the ones already placed; once only; a name tn does not hold places nothing.
   function arrTile(a, name, size, tn) {
     var b = arrCopy(a), t = tilesOf(a);

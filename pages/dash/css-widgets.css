@@ -41,7 +41,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .pic .ah{fill:var(--ink-2)}.pic .ah.you{fill:var(--accent-line)}.pic .gap{stroke:var(--blocked);fill:none}
 .lcw{display:flex;flex-direction:column;flex:1;min-height:0;padding-top:16px}
 .lc{display:flex;gap:8px;flex:1;min-height:48px;position:relative;border-bottom:1px solid var(--ink-2)}
-.lc .c{flex:1;position:relative;height:100%}
+.lc .c{flex:1;position:relative;align-self:stretch}
 .lc .c i{position:absolute;bottom:0;left:12%;right:12%;background:var(--available)}
 .lc .c i.o{background:var(--blocked)}
 .lc .c em{position:absolute;left:0;right:0;text-align:center;font:600 11px var(--mono);font-style:normal;color:var(--ink-2)}
@@ -84,6 +84,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .ti.m,.ti.l .top{grid-template-columns:1fr}
 .rl li.fl{grid-template-columns:1fr;gap:8px}
 .opt .tile{height:auto}
+.tile[data-hide]>.card{min-height:0}.tile[data-hide] .lc{min-height:96px}
 }
 .ti.l .top{grid-template-rows:minmax(0,1fr)}.ti.l .rl{grid-auto-rows:minmax(48px,72px)}.ti.l>.rl{flex:1;grid-auto-rows:minmax(0,1fr)}.ti.l .rl .t{white-space:normal}.ti.l>.fn{margin-top:auto}
 .pic .fz{stroke:var(--ink);stroke-dasharray:3 3;fill:none}
@@ -154,3 +155,27 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile.nil[data-c=checks] .rl,.tile.nil[data-c=deploy] .rl{height:100%;align-content:center}
 .tile.nil[data-c=checks] li.why,.tile.nil[data-c=deploy] li.why{font-size:13px;line-height:1.5;color:var(--ink-2)}
 /* live:end */
+/* spec:begin */
+/* The look of a component (UAK-167): data-ac is a name from the closed list of js-22 (each is a token of the system that is no state's colour), data-hide
+   a list of its parts; neither carries text from a file. An accent recolours the neutral ink of the picture and the figure, never the red, amber or green of a state. */
+.tile[data-ac=ink]{--ac:var(--ink)}
+.tile[data-ac=violet]{--ac:var(--violet)}
+.tile[data-ac] .ti .k:not(.bad):not(.hot){color:var(--ac)}
+.tile[data-ac] :is(.lc .c i:not(.o),.ti .lane .t i:not(.rev):not(.wait):not(.quiet),.ll .t b:not(.o),.ll .t u:not(.o),.bu i:not(.o),.pic .nb:not(.on),.pic .tb,.pic .pb,.pic .pt,.pic .gr){background:var(--ac)}
+.tile[data-ac] :is(.pic .pb,.pic .tb,.pic .pt,.pic .gr,.pic .nb:not(.on)){background:none;fill:var(--ac)}
+.tile[data-ac] :is(.pic .ln,.pic .lat,.pic .ar:not(.you)){stroke:var(--ac)}
+.tile[data-ac] .pic .ah:not(.you):not(.late){fill:var(--ac)}
+.tile[data-hide~=title]>.bh h2,.tile[data-hide~=title]>.bh .n{display:none}
+.arranging .tile[data-hide~=title]>.bh h2{display:block}
+.tile[data-hide~=link] .bh .lk{display:none}
+.tile.nobh>.bh{display:none}
+.tile[data-hide~=sentence] :is(.fn:not(.key),.pace p){display:none}
+.tile[data-hide~=legend] :is(.fn.key,.sleg,.lcl,.axl){display:none}
+.tile:not(.nil)[data-hide~=rows] .rl{display:none}
+.tile[data-hide~=rows] .ti.m:has(>.rl),.tile[data-hide~=rows] .ti.l .top:has(>.rl){grid-template-columns:minmax(0,1fr)}
+[data-sp] .ll .r{grid-template-columns:84px minmax(0,1fr) 44px}
+[data-sp] .ll.big .r{height:56px}
+.tile[data-hide] svg.pic{margin-block:auto}
+.tile[data-hide] :is(.ti,.fill)>:is(.ll,.ln2){flex:1;align-content:space-evenly}
+.tile[data-hide] .pic .pt{fill:var(--ink)}
+/* spec:end */
