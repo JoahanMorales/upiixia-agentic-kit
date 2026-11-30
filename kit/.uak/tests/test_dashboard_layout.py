@@ -1239,7 +1239,7 @@ def no_sideways_scroll_from_320_to_3840(root, tmp):
 # ---------------------------------------------------------------- UAK-166: seven components, three sizes each, pinned to the claims
 NEW = ["queue", "mine", "blockers", "clock", "merges", "talk", "cost"]
 SIZES = ("S", "M", "L")
-CATS = [("Decide", ["queue", "blockers", "talk"]), ("The team", ["mine", "merges"]), ("Time and cost", ["clock", "cost", "countdown"]), ("Verify", [])]
+CATS = [("Decide", ["queue", "blockers", "talk"]), ("The team", ["mine", "merges"]), ("Time and cost", ["clock", "cost", "countdown"]), ("Verify", ["checks", "deploy"])]
 G = 1795000000
 
 

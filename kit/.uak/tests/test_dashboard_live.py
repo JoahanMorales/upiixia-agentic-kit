@@ -21,6 +21,7 @@ import http.server
 import importlib.util
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -31,6 +32,8 @@ import time
 from pathlib import Path
 
 from test_hack import resolve_binary
+import test_dashboard_layout as lay
+from test_dashboard_layout import NoBrowser, browser, classes, find, text_of, with_tiles
 
 STATE = {"n": 0}
 
@@ -822,9 +825,198 @@ def the_check_can_be_turned_off(root, tmp):
         other.close()
 
 
+# ---------------------------------------------------------------- the two components drawn (UAK-212): sizes, cells, states
+SIZES = lay.SIZES
+NAMES = ["lint", "test", "build", "audit"]
+PRS = [
+    {"task": "T-1", "title": "build the base", "pr": 7, "url": "https://x/pull/7", "state": "fail", "c": ["fail", "pass", "running", "missing"], "failed": ["lint"], "unread": 0},
+    {"task": "T-2", "title": "first review", "pr": 8, "url": "https://x/pull/8", "state": "running", "c": ["pass", "pass", "running", "pass"], "failed": [], "unread": 0},
+    {"task": "T-3", "title": "second review", "pr": 9, "url": "https://x/pull/9", "state": "pass", "c": ["pass", "pass", "pass", "pass"], "failed": [], "unread": 0}]
+GLYPH = {"pass": "✓", "fail": "×", "run": "…", "missing": "–"}
+
+
+def checks_of(state="ok", prs=PRS, names=NAMES, why="", count=3):
+    return {"state": state, "why": why, "asked": lay.G, "every": 60, "seconds": 5, "count": count, "names": names if state == "ok" else [], "prs": prs if state == "ok" else []}
+
+
+def answers(n=24, miss_at=(9,)):
+    out = []
+    for i in range(n):
+        t = lay.G - (n - i) * 300
+        out.append({"t": t, "code": None, "ms": None, "miss": "timeout"} if i in miss_at else {"t": t, "code": 200, "ms": 200 + i, "miss": ""})
+    return out
+
+
+def deploy_of(state="ok", ans=None, url="https://demo.example.dev/app", why=""):
+    ans = answers() if ans is None and state == "ok" else (ans or [])
+    return {"state": state, "url": url, "watch": True, "every": 60, "seconds": 3, "keep": 24, "answers": ans, "last": ans[-1] if ans else None, "why": why}
+
+
+def live_data(root, tmp, checks=None, deploy=None):
+    data, _ = lay.claims(root, tmp)
+    data["checks"] = checks or checks_of()
+    data["deploy"] = deploy or deploy_of()
+    return data
+
+
+def comp(root, tmp, data, name, size, lang="en"):
+    return lay.sized(root, tmp, data, name, size, lang=lang)
+
+
+def cell_rows(t):
+    return [(classes(x)[1], text_of(x).strip(), (x.get("a") or {}).get("aria-label")) for x in find(t, lambda y: y["t"] == "i" and "ck" in classes(y))]
+
+
+def checks_matrix_in_three_sizes(root, tmp):
+    """Checks: the matrix of the mock-up, pull requests across and checks down, each cell a letter and a shape (passed, failed,
+    running, not reported), the failing pull request first, with the name of the failing check; S the number and a small matrix,
+    M the matrix and the rows, L the matrix, the rows with their tasks and the key."""
+    data = live_data(root, tmp)
+    s, m, l = (comp(root, tmp, data, "checks", z) for z in SIZES)
+    cells = cell_rows(m)
+    kinds = [c[0] for c in cells]
+    expect(kinds == ["fail", "pass", "pass", "pass", "pass", "pass", "run", "run", "pass", "missing", "pass", "pass"], "the cells by check then by pull request: %r" % kinds)
+    expect(all(c[1] == GLYPH[c[0]] for c in cells) and len(set(GLYPH.values())) == 4, "each state has its own letter: %r" % cells)
+    expect(cells[0][2] == "lint: failed" and cells[6][2] == "build: running" and cells[9][2] == "audit: not reported", "each cell says its check and state: %r" % cells)
+    heads = [text_of(x) for x in find(m, lambda y: "ph2" in classes(y))]
+    expect(heads == ["#7", "#8", "#9"], "failing first: %r" % heads)
+    expect([text_of(x) for x in find(m, lambda y: "rl2" in classes(y))] == NAMES, "the checks name the rows")
+    expect(text_of(find(s, lambda y: "k" in classes(y))[0]).strip() == "1" and "failing" in text_of(s), "S: one pull request fails: %r" % text_of(s))
+    expect("#7 fails lint" in text_of(s) and len(cell_rows(s)) == 12 and not [x for x in find(s, lambda y: "rl2" in classes(y)) if text_of(x).strip()], "S: the failing one by name, a small matrix with no labels")
+    rows = [text_of(x) for x in find(m, lambda y: y["t"] == "li")]
+    expect(len(rows) == 3 and "#7" in rows[0] and "fails lint" in rows[0] and "running" in rows[1] and "all passed" in rows[2], "M: a row per pull request: %r" % rows)
+    lrows = [text_of(x) for x in find(l, lambda y: y["t"] == "li")]
+    expect(len(lrows) == 3 and "T-1" in lrows[0] and "build the base" in lrows[0], "L: with the task and the title: %r" % lrows)
+    expect(all(g in text_of(l) for g in GLYPH.values()) and "not reported" in text_of(l), "L: the key tells the four letters")
+    return "node"
+
+
+def checks_when_nothing_passes_or_fails(root, tmp):
+    """The number of S follows what there is: failing, else running, else not reported, else passing."""
+    run = [dict(PRS[1])]
+    miss = [dict(PRS[0], state="missing", c=["pass", "missing", "pass", "pass"], failed=[])]
+    ok = [dict(PRS[2])]
+    for prs, num, word in ((run, "1", "running"), (miss, "1", "not reported"), (ok, "1", "passing")):
+        t = comp(root, tmp, live_data(root, tmp, checks=checks_of(prs=prs)), "checks", "S")
+        expect(text_of(find(t, lambda y: "k" in classes(y))[0]).strip() == num and word in text_of(t), "%s: %r" % (word, text_of(t)))
+    return "node"
+
+
+def checks_names_are_text(root, tmp):
+    """A check or a title written as markup or with a `|` is shown as that text, in every size."""
+    names = ["<b>bad</b>", "a|b"]
+    prs = [{"task": "T-1", "title": "<i>t</i>", "pr": 7, "url": "https://x/pull/7", "state": "fail", "c": ["fail", "pass"], "failed": ["<b>bad</b>"], "unread": 0}]
+    data = live_data(root, tmp, checks=checks_of(prs=prs, names=names, count=1))
+    for z in SIZES:
+        t = comp(root, tmp, data, "checks", z)
+        expect(not find(t, lambda y: y["t"] in ("b", "u") and text_of(y).strip() in ("bad",)), "%s: no markup from a name" % z)
+        if z != "S":
+            expect("<b>bad</b>" in text_of(t) and "a|b" in text_of(t), "%s: the names as text: %r" % (z, text_of(t)))
+    return "node"
+
+
+def each_state_of_checks_takes_one_row(root, tmp):
+    """Not asked, no pull request, no forge, no tool, no network, a slow forge, a failing forge and an unreadable answer: one row that
+    says which, at every size; the rows differ from each other."""
+    seen = {}
+    for st in ("not_asked", "no_prs", "no_forge", "no_tool", "no_network", "timeout", "error", "unparsable"):
+        c = checks_of(state=st, why="boom" if st == "error" else "", count=0 if st in ("not_asked", "no_prs") else 2)
+        for z in SIZES:
+            t = comp(root, tmp, live_data(root, tmp, checks=c), "checks", z)
+            li = find(t, lambda y: y["t"] == "li")
+            expect(len(li) == 1 and "why" in classes(li[0]) and not find(t, lambda y: "cm" in classes(y)), "%s at %s: one row: %r" % (st, z, text_of(t)))
+            seen.setdefault(st, set()).add(text_of(li[0]))
+        expect(len(seen[st]) == 1, "the same words at every size")
+    expect(len({next(iter(v)) for v in seen.values()}) == len(seen), "each state says its own thing: %r" % seen)
+    expect("5 s" in next(iter(seen["timeout"])) and "boom" in next(iter(seen["error"])) and "2 open" in next(iter(seen["no_network"])), "the limit, the reason and the count are said")
+    return "node"
+
+
+def deployment_draws_the_answers(root, tmp):
+    """Deployment: S the time of the last answer and the curve, M the curve with its axes and the code and address, L the curve and the
+    last five answers; the missed answer is marked on the curve with a cross and a line, and counted."""
+    data = live_data(root, tmp)
+    s, m, l = (comp(root, tmp, data, "deploy", z) for z in SIZES)
+    for t in (s, m, l):
+        expect(len(find(t, lambda y: y["t"] == "path" and "x" in classes(y) and "miss" in classes(y))) == 1, "the missed answer is marked once")
+        expect(len(find(t, lambda y: y["t"] == "line" and "miss" in classes(y))) == 1, "and has its line")
+    expect("223 ms" in text_of(s) and "1 miss in the last 24" in text_of(s), "S: %r" % text_of(s))
+    expect("demo.example.dev/app" in text_of(m) and "200" in text_of(m) and "1 miss" in text_of(m), "M: %r" % text_of(m))
+    rows = [text_of(x) for x in find(l, lambda y: y["t"] == "li")]
+    expect(len(rows) == 5 and "223 ms" in rows[0] and "200" in rows[0], "L: the last five, newest first: %r" % rows)
+    expect("https://demo.example.dev/app" in text_of(l) and "1 miss" in text_of(l), "L names the address")
+    only_miss = answers(3, miss_at=(0, 2))
+    t = comp(root, tmp, live_data(root, tmp, deploy=deploy_of(ans=only_miss)), "deploy", "S")
+    expect(len(find(t, lambda y: y["t"] == "path" and "x" in classes(y))) == 2 and "timed out" in text_of(t) and "bad" in "".join(" ".join(classes(y)) for y in find(t, lambda y: True)), "a last answer that missed says how: %r" % text_of(t))
+    return "node"
+
+
+def each_state_of_deployment_takes_one_row(root, tmp):
+    """Waiting, no address, an address that is not https, off and an error: one row that says which, at every size."""
+    seen = {}
+    cases = {"waiting": deploy_of("waiting"), "none": deploy_of("none", url=""), "invalid": deploy_of("invalid", url="http://x.dev"), "off": deploy_of("off"), "error": deploy_of("error", why="boom")}
+    for st, d in cases.items():
+        for z in SIZES:
+            t = comp(root, tmp, live_data(root, tmp, deploy=d), "deploy", z)
+            li = find(t, lambda y: y["t"] == "li")
+            expect(len(li) == 1 and "why" in classes(li[0]) and not find(t, lambda y: y["t"] == "svg"), "%s at %s: one row: %r" % (st, z, text_of(t)))
+            seen.setdefault(st, set()).add(text_of(li[0]))
+    texts = {k: next(iter(v)) for k, v in seen.items()}
+    expect(len(set(texts.values())) == 5, "each says its own thing: %r" % texts)
+    expect("uak dash --watch" in texts["waiting"] and "Live-URL" in texts["none"] and "PROJECT.md" in texts["none"] and "http://x.dev" in texts["invalid"] and "off" in texts["off"] and "boom" in texts["error"], "what to do is said: %r" % texts)
+    return "node"
+
+
+def both_have_three_sizes(root, tmp):
+    """Both components come in S, M and L: S one column, M two, L two by two rows; nothing leaves its card at 1280 or 390 px, nothing
+    scrolls sideways, the four kinds of cell tell apart without colour, both are offered in Verify whatever the data, and the
+    Spanish page has no English left."""
+    data = live_data(root, tmp)
+    for name in ("checks", "deploy"):
+        for z in SIZES:
+            expect((comp(root, tmp, data, name, z).get("a") or {}).get("data-sz") == z, "%s at %s" % (name, z))
+    probe = """() => { const t = document.querySelector('.deck > .tile'), c = t.querySelector('.card'), r = e => e.getBoundingClientRect();
+      const kids = Array.from(c.querySelectorAll('*')).filter(e => r(e).width && (r(e).bottom > r(c).bottom + 1 || r(e).right > r(c).right + 1)).map(e => e.tagName + '.' + e.className);
+      return { out: kids.slice(0, 6), empty: Math.round(r(c).height), sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; }"""
+    for name in ("checks", "deploy"):
+        for z in SIZES:
+            with browser(root, tmp, data, seed=with_tiles([(name, z)])) as pg:
+                box = pg.evaluate(probe)
+                expect(not box["out"], "%s %s: nothing leaves the card: %r" % (name, z, box))
+                if name == "checks":
+                    look = pg.evaluate("() => Array.from(document.querySelectorAll('.ck')).map(e => [e.className.replace('ck ', ''), e.textContent.trim(), getComputedStyle(e).backgroundColor + '|' + getComputedStyle(e).borderTopStyle])")
+                    by = {}
+                    for k, g, paint in look:
+                        by[k] = (g, paint)
+                    expect(len(by) == 4 and len({v[1] for v in by.values()}) == 4, "%s %s: four looks: %r" % (name, z, by))
+                    if z != "S":
+                        expect(len({v[0] for v in by.values()}) == 4, "%s %s: four letters: %r" % (name, z, by))
+                expect(not pg.errors, pg.errors)
+    with browser(root, tmp, data, phone=True, seed=with_tiles([("checks", "S"), ("checks", "M"), ("checks", "L"), ("deploy", "S"), ("deploy", "M"), ("deploy", "L")])) as pg:
+        box = pg.evaluate("() => ({ sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth })")
+        expect(box["sw"] <= box["cw"], "no sideways scroll at 390 px: %r" % box)
+    with browser(root, tmp, data) as pg:
+        pg.evaluate("document.querySelector('[data-f=\"tray:open\"]').click()")
+        pg.wait_for_selector(".tray")
+        pg.evaluate("document.querySelector('.tray [data-cat=\"Verify\"]').click()")
+        got = pg.evaluate("Array.from(document.querySelectorAll('.tray .opt')).map(o => o.getAttribute('data-c'))")
+        expect(got == ["checks", "deploy"], "Verify offers both: %r" % got)
+    for bad in (checks_of("no_forge"), checks_of("timeout")):
+        with browser(root, tmp, live_data(root, tmp, checks=bad, deploy=deploy_of("none", url="")), seed={}) as pg:
+            pg.evaluate("document.querySelector('[data-f=\"tray:open\"]').click()")
+            pg.wait_for_selector(".tray")
+            pg.evaluate("document.querySelector('.tray [data-cat=\"Verify\"]').click()")
+            expect(pg.evaluate("document.querySelectorAll('.tray .opt').length") == 2, "offered when empty too")
+    es = [t for t in lay.tiles_page(root, tmp, data, [("checks", "S"), ("checks", "M"), ("checks", "L"), ("deploy", "S"), ("deploy", "M"), ("deploy", "L")], lang="es")["texts"] if t.strip()]
+    english = [x for x in es if re.search(r"(Checks|Deployment|pull requests? (failing|passing|running)|last answer|fails|passed|miss)", x)]
+    expect(not english, "English left in the Spanish tiles: %r" % english[:6])
+    return "browser"
+
+
 TESTS = [checks_show_pass_fail_running_and_missing, a_slow_forge_says_so_and_does_not_block, a_check_name_cannot_change_another,
          no_forge_takes_one_row, deployment_records_the_last_answers, only_https_and_no_redirect, a_run_without_watch_asks_nothing,
-         the_check_can_be_turned_off]
+         the_check_can_be_turned_off, checks_matrix_in_three_sizes, checks_when_nothing_passes_or_fails, checks_names_are_text, each_state_of_checks_takes_one_row,
+         deployment_draws_the_answers, each_state_of_deployment_takes_one_row, both_have_three_sizes]
 
 
 def main():
@@ -845,6 +1037,8 @@ def main():
         try:
             how = test(root, tmp)
             print("PASS %s (%s%.2fs)" % (test.__name__, (how + ", ") if how else "", time.monotonic() - started), flush=True)
+        except NoBrowser:
+            print("SKIP %s (no node or no browser)" % test.__name__, flush=True)
         except Exception as exc:  # noqa: BLE001
             failed += 1
             print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]), flush=True)
