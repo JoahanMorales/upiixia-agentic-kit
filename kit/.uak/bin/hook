@@ -306,11 +306,19 @@ start_tree() { # PID: itself and all its descendants, parents first
 }
 start_kill_tree() { # PID: the list is taken before the first signal, as a killed parent hides its children
   local pids= p=
+  [ -z "${UAK_KILL_TRACE:-}" ] || kill_trace "$1" before-list
   pids=$(start_tree "$1")
+  [ -z "${UAK_KILL_TRACE:-}" ] || kill_trace "$1" "listed[$(echo $pids)]"
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
+  [ -z "${UAK_KILL_TRACE:-}" ] || kill_trace "$1" after-term
   sleep 0.5
   for p in $pids; do ! kill -0 "$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null; done
+  [ -z "${UAK_KILL_TRACE:-}" ] || { kill_trace "$1" after-kill; sleep 1; kill_trace "$1" after-kill+1s; }
   return 0
+}
+kill_trace() { # DIAGNOSTIC (UAK-221, removed with the fix): every MSYS process as PID<PPID/wWINPID:COMMAND
+  { printf '%s %s ' "$(date +%H:%M:%S.%N)" "$2"; ps -e 2>/dev/null | awk '{ if ($1 !~ /^[0-9]+$/) { $1 = ""; $0 = $0 }
+      if ($1 ~ /^[0-9]+$/) printf "%s<%s/w%s:%s ", $1, $2, $4, $NF }'; echo; } >> "$UAK_KILL_TRACE/kill.$1" 2>/dev/null
 }
 # The limit of a job is UAK_START_LIMIT when set, else the job's own (job_limit: a status read is not a push over a slow
 # link nor a map of a big repository), else 60. LIM gets it; job_onkill names what to undo when the limit kills the job.

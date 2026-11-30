@@ -233,8 +233,10 @@ def killed_bb_flush_is_recovered_and_published_once(r):
                     for i in (1, 2))
     pending = common / "uak-blackbox.pending"
     pending.write_text(lines, encoding="utf-8")
+    trace = Path(r.scratch) / "kill-trace-bb"   # DIAGNOSTIC (UAK-221)
+    trace.mkdir(exist_ok=True)
     try:
-        start(r, w, "agent-1", UAK_START_WAIT="1", UAK_START_LIMIT="3")
+        start(r, w, "agent-1", UAK_START_WAIT="1", UAK_START_LIMIT="3", UAK_KILL_TRACE=trace.as_posix())
         deadline = time.monotonic() + 40
         left = []
         while time.monotonic() < deadline:
@@ -242,6 +244,8 @@ def killed_bb_flush_is_recovered_and_published_once(r):
             if left and not alive(r, w, int(left[0].name.rsplit(".", 1)[1])) and not list(common.glob("uak-bb-tmp.*")):
                 break
             time.sleep(0.3)
+        if list(common.glob("uak-bb-tmp.*")):
+            print_trace(trace, "bb-case FAILED processes: %s" % process_listing())
         expect(left, "a flush killed mid-push leaves its snapshot (the test needs it): %r" % list(common.glob("uak-*")))
         expect(not list(common.glob("uak-bb-tmp.*")), "the killed flush's clone directory is removed: %r"
                % list(common.glob("uak-bb-tmp.*")))
@@ -320,6 +324,14 @@ def process_listing():
     return " | ".join(l.strip()[:160] for l in out.splitlines() if l.strip())[:2500]
 
 
+def print_trace(trace, label):
+    """DIAGNOSTIC (UAK-221): what start_kill_tree listed and every MSYS process around it (PID<PPID/wWINPID:COMMAND)."""
+    time.sleep(2)
+    for t in sorted(trace.glob("kill.*")):
+        for line in t.read_text(encoding="utf-8", errors="replace").splitlines():
+            print("KILLTRACE %s %s %s" % (label, t.name, line[:6000]), flush=True)
+
+
 def kill_round(r, f, w, common, gate, n):
     """One scenario: a flush held at the remote's gate passes its 3 s limit and is killed. Returns (seconds from the
     owner's death to the clone's removal or None, diagnostics) and leaves the checkout recovered for the next round."""
@@ -327,7 +339,9 @@ def kill_round(r, f, w, common, gate, n):
                     for i in (1, 2))
     (common / "uak-blackbox.pending").write_text(lines, encoding="utf-8")
     gate.write_text("closed\n")
-    start(r, w, "agent-1", UAK_START_WAIT="1", UAK_START_LIMIT="3")
+    trace = Path(r.scratch) / ("kill-trace-%d" % n)   # DIAGNOSTIC (UAK-221)
+    trace.mkdir(exist_ok=True)
+    start(r, w, "agent-1", UAK_START_WAIT="1", UAK_START_LIMIT="3", UAK_KILL_TRACE=trace.as_posix())
     deadline = time.monotonic() + 40
     dead_at = gone_at = None
     while time.monotonic() < deadline:
@@ -351,6 +365,7 @@ def kill_round(r, f, w, common, gate, n):
                 diag += "; rmtree after the wait worked"
             except OSError as exc:
                 diag += "; rmtree after the wait: %s" % exc
+    print_trace(trace, "round %d %s" % (n, "FAILED" if dead_at is not None and gone_at is None else "passed"))
     gate.unlink()
     settle_once(r, w)
     start(r, w, "agent-1", UAK_START_WAIT="1")
@@ -377,7 +392,7 @@ def killed_flush_leaves_no_clone_on_windows(r):
     Hypothesis, unconfirmed: a child spawned between start_kill_tree's listing and its TERM escapes the kill and
     holds the clone (for example a git push held at the remote's gate).
     UAK_KILL_ROUNDS sets the rounds (default 1 fresh checkout; about 20 s a round on Windows)."""
-    rounds = int(os.environ.get("UAK_KILL_ROUNDS", "1"))
+    rounds = int(os.environ.get("UAK_KILL_ROUNDS", "6" if os.name == "nt" else "1"))   # DIAGNOSTIC (UAK-221): 6 on Windows
     times, bad = [], []
     for n in range(rounds):
         # A fresh checkout each round: the first session start of a checkout also starts the refresh, the pace and
