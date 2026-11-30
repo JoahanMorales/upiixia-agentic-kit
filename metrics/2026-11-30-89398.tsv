@@ -14,6 +14,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1795993978	plan	-	0	-	11095	JoahanMorales	claude-code
 1795994016	status	UAK-211	0	-	3301	kit-a4	claude-code
 1795994501	lint	-	0	-	929	kit-a4	claude-code
@@ -164,3 +165,9 @@
 1796062738	done	UAK-215	0	-	8896	kit-a3	claude-code
 1796062784	status	UAK-215	0	-	3897	kit-r1	claude-code
 1796063207	review	UAK-215	0	-	7018	kit-r1	claude-code
+1796063311	plan	-	0	-	8533	JoahanMorales	claude-code
+1796063683	allow	-	0	-	5089	JoahanMorales	claude-code
+1796063691	done	UAK-214	0	-	7695	kit-a4	claude-code
+1796063716	plan	-	0	-	4620	JoahanMorales	claude-code
+1796063748	status	UAK-217	0	-	3451	kit-a1	claude-code
+1796063758	claim	UAK-217	3	overlap	3452	kit-a1	claude-code
