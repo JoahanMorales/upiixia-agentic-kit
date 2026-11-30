@@ -1,0 +1,3 @@
+# provisional (UAK-213): measured from the CI run before done
+ci 90
+windows 400
