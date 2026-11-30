@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796083028
+Updated: 1796083041
 AVAILABLE: UAK-218 UAK-216 
 CLAIMED: UAK-217 UAK-220 UAK-221 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-221 | CLAIMED | kit-a4 | until 1796079297 (EXPIRED: release --expired --read
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796063678 | allow | JoahanMorales | test change: UAK-214 | Why: the changed lines are clean-ups that signal a process by number, not assertions; kill_if_alive replaces the check
 - 1796063711 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-217 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, pages/dash/js-23-agent-changes.js, pages/dash/ORDER
 - 1796072684 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-221 Paths: kit/.uak/tests/test_setup_language.py, kit/.uak/tests/test_hook_session_start_clones.py, kit/.ua
 - 1796072691 | allow | JoahanMorales | test change: UAK-221 | Why: two lines call another helper with a longer stated wait; the assertion (status 200) is the same
 - 1796083028 | allow | JoahanMorales | test change: UAK-217 | Why: the one changed line is the bound of dash.html, 320 KiB to 384 KiB, asked by the task's own criterion (the human 
+- 1796083041 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-220 Paths: kit/.uak/bin/lib/status.sh, kit/.uak/tests/test_generated_scope.py, kit/.uak/tests/timings/test_
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
