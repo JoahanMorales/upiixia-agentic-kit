@@ -448,6 +448,58 @@ EOF
 # The lines a task changed in a file it holds by regions (UAK-204) lie in its regions, as lib/regions.py finds them in the
 # version it forked from (the merge base with the base branch) and in its tip; and it deletes no region another live claim
 # holds. Refused with the hunk and the region it fell in (or "outside every region"). The gate checks the same on the merge.
+# The generated files of lib/ among the changes (done-genlib, UAK-213), held to the merge gate's rule so SCOPE? says what
+# the gate will do. A file leaves the warning only when the base says Merge-Engine ci, `ci` may release it (directly under
+# lib/, nothing the base's gate loads names it), nothing was let in by Additive-Paths or as an empty file, the task changes
+# neither its generator nor anything beside it, no other live claim holds it (rm_genlib_guard, rm_genlib_claims), and the
+# BASE's command, run on the tip in a throwaway shared clone in the temp dir (never the author's worktree; no stdin, the
+# caller's PATH), changes nothing: no tracked file, no new untracked file, HEAD where it was. The gate checks the merge
+# commit again; this only decides the warning. Prints " FILE" for each file that keeps it.
+done_genlib() { # $1 worktree, $2 tip
+  local wt=$1 tip=$2 f b cmd line head0 ok=yes bad= proof="$TXROOT/done-proof" tab
+  tab=$(printf '\t')
+  git -C "$wt" show "origin/$BASE:.uak/PROJECT.md" > "$TXROOT/done-project" 2>/dev/null || : > "$TXROOT/done-project"
+  uak_cfg_var "$TXROOT/done-project" Merge-Engine human; [ "$CFG" = ci ] || ok=no
+  [ ! -s "$TXROOT/done-exempt" ] || ok=no
+  [ "$ok" = no ] || rm_released_lib "$wt" "origin/$BASE" > "$TXROOT/done-libok" 2>/dev/null || ok=no
+  [ "$ok" = no ] || git -C "$wt" -c core.quotePath=false diff --no-renames --name-only "origin/$BASE...$tip" > "$TXROOT/done-changed" 2>/dev/null || ok=no
+  cut -f 1 "$TXROOT/done-gen" > "$TXROOT/done-outputs"
+  : > "$TXROOT/done-genok"; : > "$TXROOT/done-cmdok"
+  while IFS= read -r f; do
+    [ "$ok" = yes ] || { bad="$bad $f"; continue; }
+    cmd=$(UAK_GENF=$f awk -F'\t' '$1 == ENVIRON["UAK_GENF"] { print substr($0, length($1) + 2); exit }' "$TXROOT/done-gen")
+    b=$(printf '%s' "${f##*/}" | tr '[:upper:]' '[:lower:]')
+    case "${f%/*}" in .uak/bin/lib|*/.uak/bin/lib) ;; *) bad="$bad $f"; continue;; esac
+    grep -qxF -- "$b" "$TXROOT/done-libok" && [ -n "$cmd" ] &&
+      rm_genlib_guard "$wt" "origin/$BASE" "$f" "$cmd" "$TXROOT/done-changed" "$TXROOT/done-outputs" && rm_genlib_claims "$f" ||
+      { bad="$bad $f"; continue; }
+    printf '%s\t%s\n' "$f" "$cmd" >> "$TXROOT/done-genok"
+  done < "$TXROOT/done-genlib"
+  if [ -s "$TXROOT/done-genok" ]; then
+    rm -rf "$proof"
+    if git clone -q --shared --no-checkout "$wt" "$proof" > /dev/null 2>&1 && git -C "$proof" checkout -q --detach "$tip" > /dev/null 2>&1 &&
+       head0=$(git -C "$proof" rev-parse HEAD 2>/dev/null); then
+      # Per command: failed, moved HEAD or left an untracked file: none of its files is proven. Otherwise each of its files
+      # it left alone is proven ("PATH<TAB>COMMAND" in done-cmdok), unless it changed a file that is not one of them.
+      cut -f 2- "$TXROOT/done-genok" | awk '!seen[$0]++' > "$TXROOT/done-cmds"
+      while IFS= read -r cmd; do
+        UAK_GENC=$cmd awk -F'\t' 'substr($0, length($1) + 2) == ENVIRON["UAK_GENC"] { print $1 }' "$TXROOT/done-genok" > "$TXROOT/done-mine"
+        (cd "$proof" && bash -c "$cmd" < /dev/null) > "$TXROOT/done-proof.log" 2>&1 &&
+          [ "$(git -C "$proof" rev-parse HEAD 2>/dev/null)" = "$head0" ] && git -C "$proof" diff --cached --quiet 2>/dev/null &&
+          [ -z "$(git -C "$proof" ls-files --others --exclude-standard 2>/dev/null)" ] &&
+          git -C "$proof" -c core.quotePath=false diff --name-only HEAD > "$TXROOT/done-touched" 2>/dev/null &&
+          ! grep -vxF -f "$TXROOT/done-mine" "$TXROOT/done-touched" > /dev/null || break
+        grep -vxF -f "$TXROOT/done-touched" "$TXROOT/done-mine" | while IFS= read -r f; do printf '%s\t%s\n' "$f" "$cmd"; done >> "$TXROOT/done-cmdok"
+        git -C "$proof" checkout -q -f "$head0" > /dev/null 2>&1 || break
+      done < "$TXROOT/done-cmds"
+    fi
+    rm -rf "$proof"
+  fi
+  while IFS= read -r line; do
+    grep -qxF -- "$line" "$TXROOT/done-cmdok" || bad="$bad ${line%%$tab*}"
+  done < "$TXROOT/done-genok"
+  printf '%s' "$bad"
+}
 done_region_check() { # $1 worktree, $2 tip
   local c fork out
   awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/done-regions" > "$TXROOT/done-region-specs"
@@ -570,7 +622,8 @@ done_mutate() {
     [ "$add" = - ] || normalize_paths "$add" > "$TXROOT/done-additive" 2>/dev/null || : > "$TXROOT/done-additive"
     # Generated: files (UAK-148) of the BASE's PROJECT.md (never the branch's): not out of scope unless a shared resource of
     # the human. The gate checks their content against the command, so there is nothing to revert. One normalized path a line.
-    local gp1 gx lp1 gm0 gm1
+    local gp1 gx glib lp1 gm0 gm1
+    : > "$TXROOT/done-genlib"; : > "$TXROOT/done-exempt"
     git -C "$task_worktree" show "origin/$BASE:.uak/PROJECT.md" 2>/dev/null | uak_generated_list > "$TXROOT/done-gen" 2>/dev/null || : > "$TXROOT/done-gen"
     cut -f1 "$TXROOT/done-gen" | sort | uniq -u > "$TXROOT/done-genpaths"
     git -C "$task_worktree" -c core.quotePath=false diff --no-renames --name-only "origin/$BASE...$tip" 2>/dev/null | head -n 200 > "$TXROOT/done-files"
@@ -586,19 +639,23 @@ done_mutate() {
       fi
       # The exact path, listed once, a plain file kept with its mode (as the gate releases it).
       if [ -s "$TXROOT/done-genpaths" ] && grep -qxF -- "$f" "$TXROOT/done-genpaths"; then
-        lp1="/$(cat "$TXROOT/done-one")/"; gx=yes
-        for gp1 in $UAK_SHARED_RES /.github/ /.uak/bin/guard/; do case "$lp1" in (*"$gp1"*) gx=no;; esac; done
+        lp1="/$(cat "$TXROOT/done-one")/"; gx=yes; glib=no
+        # A file of lib/ and of no other shared resource (UAK-213): not out of scope only when done_genlib proves it.
+        for gp1 in $UAK_SHARED_RES /.github/ /.uak/bin/guard/; do
+          case "$lp1" in (*"$gp1"*) if [ "$gp1" = /.uak/bin/lib/ ]; then glib=yes; else gx=no; fi;; esac
+        done
         gm1=$(git -C "$task_worktree" ls-tree "$tip" -- "$f" 2>/dev/null | cut -d' ' -f1)
         gm0=$(git -C "$task_worktree" ls-tree "origin/$BASE" -- "$f" 2>/dev/null | cut -d' ' -f1)
         [ "$gm1" = 100644 ] && { [ -z "$gm0" ] || [ "$gm0" = 100644 ]; } || gx=no
-        [ "$gx" = no ] || continue
+        [ "$gx" = no ] || { [ "$glib" = no ] || printf '%s\n' "$f" >> "$TXROOT/done-genlib"; continue; }
       fi
       if grep -qxF -- "$f" "$TXROOT/done-added"; then
-        { [ -s "$TXROOT/done-additive" ] && overlaps "$TXROOT/done-one" "$TXROOT/done-additive"; } && continue
-        [ "$(git -C "$task_worktree" cat-file -s "$tip:$f" 2>/dev/null)" != 0 ] || continue
+        { [ -s "$TXROOT/done-additive" ] && overlaps "$TXROOT/done-one" "$TXROOT/done-additive"; } && { printf '%s\n' "$f" >> "$TXROOT/done-exempt"; continue; }
+        [ "$(git -C "$task_worktree" cat-file -s "$tip:$f" 2>/dev/null)" != 0 ] || { printf '%s\n' "$f" >> "$TXROOT/done-exempt"; continue; }
       fi
       outside="$outside $f"
     done < "$TXROOT/done-files"
+    [ ! -s "$TXROOT/done-genlib" ] || outside="$outside$(done_genlib "$task_worktree" "$tip")"
     [ ! -s "$TXROOT/done-region-files" ] || done_region_check "$task_worktree" "$tip"
     done_reads "$task_worktree" "$tip"
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."

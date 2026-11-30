@@ -596,6 +596,7 @@ rm_coord_mutate() {
       put "$RECORD" Smoke "${RM_SMOKE_NOTE:-full}"
       [ -z "${RM_REGENERATED:-}" ] || put "$RECORD" Regenerated "$RM_REGENERATED"
       [ -z "${RM_ROWS_JOINED:-}" ] || put "$RECORD" Rows-Joined "$RM_ROWS_JOINED"
+      [ -z "${RM_GEN_ACCEPTED:-}" ] || put "$RECORD" Generated-Accepted "$RM_GEN_ACCEPTED"
       if [ -n "${RM_READS_LIST:-}" ]; then
         put "$RECORD" Reads-Changed "$RM_READS_LIST"
         local rd_msg rd_cmd
@@ -607,7 +608,7 @@ rm_coord_mutate() {
       if [ "$RM_CI_RELEASED" = yes ]; then put "$RECORD" Merge-Policy ci; put "$RECORD" Merge-Checks "$RM_CI_COUNT: $RM_CI_CHECKS"; fi
       [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
-      update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
+      update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}${RM_GEN_ACCEPTED:+; generated accepted $RM_GEN_ACCEPTED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
       rm -f "$CLAIM" "$lock"; put "$TX/queue/$ID.md" State INTEGRATED; put "$TX/queue/$ID.md" Commit "$RM_CANDIDATE"
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE";;
   esac
@@ -684,6 +685,7 @@ rm_path_owner() {
 # diff that touches PROJECT.md goes to the human anyway. Anything but exactly `ci` (a typo included) is `human`.
 # The checks a `ci` merge needs are named on the base side too (Merge-Engine-Checks, or the forge's required checks).
 RM_ENGINE=human RM_CI_RELEASED=no RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_PROJECT_MODE= RM_INDEPENDENCE= RM_ENGINE_CHECKS=
+RM_GEN_ACCEPTED=
 RM_CI_REQ= RM_CI_REQ_SRC=
 rm_merge_engine() {
   local f="$TXROOT/merge-engine-project"
@@ -853,6 +855,110 @@ rm_reads_check() {
   [ -z "$RM_READS_LINES" ] || RM_READS_LIST=$(printf '%s\n' "$RM_READS_LINES" | reads_summary)
   return 0
 }
+# A generated file under .uak/bin/lib/ (UAK-213): the scope pass lets in, under ci, a lib file `ci` may release that the
+# BASE tip's PROJECT.md declares `Generated:` (exact path, listed once, a plain file added or edited in place). It lands
+# without a human only when, besides the check of its content on the merge commit (UAK-148), nothing else could make that
+# proof say yes for the wrong reason: every other file the task changes is inside its Paths (nothing let in by
+# Additive-Paths or as an empty new file), the task changes neither its generator nor anything beside it, and no other
+# live claim holds it. Any doubt is the human's. Why (2026-11-29/30): UAK-166, UAK-163, UAK-211 and UAK-212 were each
+# approved and each sent to the human for the dashboard page alone; the person merged four pull requests adding no check.
+rm_genlib_scope() {
+  local line gp cmd p
+  p=$(head -n 1 "$TXROOT/merge-exempt")
+  [ -z "$p" ] || {
+    gp=$(head -n 1 "$TXROOT/merge-genlib" | cut -f 1)
+    RM_REASON="Generated file $gp is under .uak/bin/lib/: it lands without a human only when every other file the task changes is inside its Paths, and $p is not (Additive-Paths or an empty new file). Add $p to the Paths, or the human merges the PR"
+    return 1
+  }
+  awk 'NR % 2 == 0' "$TXROOT/merge-list" > "$TXROOT/genlib-changed"
+  cut -f 1 "$TXROOT/merge-generated" > "$TXROOT/genlib-outputs"
+  while IFS= read -r line || [ -n "$line" ]; do
+    gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
+    rm_genlib_guard "$RM_BUILD" "$RM_BASE_TIP" "$gp" "$cmd" "$TXROOT/genlib-changed" "$TXROOT/genlib-outputs" || return 1
+    rm_genlib_claims "$gp" || return 1
+  done < "$TXROOT/merge-genlib"
+  return 0
+}
+# The generator of a command, read only when the BASE's command is in the one form the guard reads whole; anything else
+# goes to the human (fail closed). The form: a plain list of words split at blanks, every character a letter, a digit
+# or one of . _ / , : @ % + - (no $, backtick, quote, ; & | < > ( ) * ? [ ] { } ~ \ # = or any other character); an
+# optional interpreter first (bash, sh, python, python3, node); then the generator, a file of REF (`./` dropped) that is
+# no generated file; then arguments, each a flag (-x, --x) or a file or directory of REF, never . or .. or an absolute
+# path. A flag before the generator (`python3 -m mod`, `bash -c`) or a word that is no file or directory of REF (`true`,
+# `make pages`, `perl x`) is refused. Why (the first review of UAK-213): the earlier split at blanks and quotes skipped
+# words with $ and cut "my scripts/gen.sh" at its blank, so `D=scripts; bash $D/gen.sh pages/head.part` let a
+# rewritten generator land as long as one other word named a file. Guarded: the generator and each file argument with
+# their directory (a word at the root: every path), each directory argument whole. A changed path (CHANGED, one a line;
+# a generated file too: OUTPUTS, the base's generated files, are never generators but are no exception here) that is
+# guarded is refused, letter case folded: the proof would run the branch's generator, or a module it imports from
+# beside it (scripts/random.py shadows the standard one), and say yes to whatever the branch wrote. Sets RM_REASON.
+rm_genlib_guard() {
+  local repo=$1 ref=$2 gp=$3 cmd=$4 changed=$5 outputs=$6 gens w t p why= gen= n=0 IFS=' 	'
+  gens="$TXROOT/genlib-gens"; : > "$gens"
+  # The character set is spelled out: a range such as a-z depends on the locale.
+  case "$cmd" in
+    *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/,:@%+\ \	-]*) why='it has shell syntax or a character outside the plain set';;
+  esac
+  [ -n "$why" ] || for w in $cmd; do
+    n=$((n + 1))
+    while :; do case "$w" in ./*) w=${w#./};; *) break;; esac; done
+    if [ -z "$gen" ]; then
+      [ "$n" != 1 ] || case "$w" in bash|sh|python|python3|node) continue;; esac
+      case "$w" in -*) why="the flag $w comes before its generator"; break;; esac
+    fi
+    case "$w" in -*) continue;; esac
+    w=${w%/}
+    case "$w" in ''|.|..|/*|../*|*/..|*/../*|*/.|*/./*|*//*) why="$w is no path inside $BASE"; break;; esac
+    t=$(git -C "$repo" cat-file -t "$ref:$w" 2>/dev/null)
+    if [ -z "$gen" ]; then
+      [ "$t" = blob ] || { why="$w is no file of $BASE"; break; }
+      ! grep -qxF -- "$w" "$outputs" || { why="$w is a generated file, not a generator"; break; }
+      gen=$w; printf '%s\n' "$w" >> "$gens"; continue
+    fi
+    case "$t" in
+      blob) grep -qxF -- "$w" "$outputs" || printf '%s\n' "$w" >> "$gens";;
+      tree) printf '%s/\n' "$w" >> "$gens";;
+      *) why="$w is no file or directory of $BASE"; break;;
+    esac
+  done
+  [ -n "$why" ] || [ -n "$gen" ] || why='it has no generator'
+  [ -z "$why" ] || {
+    RM_REASON="Generated file $gp is under .uak/bin/lib/ and its command ($cmd) names no file of $BASE the gate can hold: $why. The gate reads only [bash|sh|python|python3|node] FILE [ARG...], FILE a file of $BASE and each ARG a flag or a file or directory of $BASE, with no shell syntax: the human merges the PR"
+    return 1
+  }
+  # A line ending in / is a directory the command names: every path under it. A file: its directory (none: every path).
+  p=$(awk 'FILENAME == ARGV[1] { g = tolower($0); k = 0
+             if (substr(g, length(g), 1) == "/") { dir[g] = 1; next }
+             gen[g] = 1
+             for (i = length(g); i > 0; i--) if (substr(g, i, 1) == "/") { k = i; break }
+             if (k == 0) all = 1; else dir[substr(g, 1, k)] = 1; next }
+           { l = tolower($0); hit = all || (l in gen); for (d in dir) if (index(l, d) == 1) hit = 1; if (hit) { print; exit } }' \
+         "$gens" "$changed")
+  [ -z "$p" ] || {
+    RM_REASON="Generated file $gp is under .uak/bin/lib/ and the task changes $p, its generator or a file beside it ($(head -n 1 "$gens"), run by: $cmd): the human merges the PR"
+    return 1
+  }
+  return 0
+}
+# Another live claim ($TX/claims, not this task) whose Paths hold the generated file, whole or by any region, or a
+# directory of it: refused. A claim whose Paths do not parse is refused too (nothing says it does not hold it). A # that
+# starts no region name stays part of a path (`page.html#10-20`), so each such path counts also as the path before its
+# first #. Why (the first review of UAK-213): a claim on `PAGE#10-20` did not stop the release.
+rm_genlib_claims() {
+  local gp=$1 c
+  printf '%s' "$gp" | sed 's/#/\\#/g' > "$TXROOT/genlib-path"
+  normalize_paths "$(cat "$TXROOT/genlib-path")" > "$TXROOT/genlib-one" 2>/dev/null || { RM_REASON="Generated file $gp: its path does not parse"; return 1; }
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
+    if ! normalize_paths "$(field "$c" Paths)" > "$TXROOT/genlib-norm" 2>/dev/null ||
+       ! awk '{ print } index($0, "\t") == 0 && (k = index($0, "#")) > 1 { h = substr($0, 1, k - 1); sub(/\/+$/, "", h); if (h != "") print h }' "$TXROOT/genlib-norm" > "$TXROOT/genlib-held" ||
+       overlaps "$TXROOT/genlib-one" "$TXROOT/genlib-held"; then
+      RM_REASON="Generated file $gp is under .uak/bin/lib/ and $(field "$c" ID), a live claim, holds it in its Paths: the human merges the PR"
+      return 1
+    fi
+  done
+  return 0
+}
 rm_gate_scope() {
   local code path additive owner_t added
   normalize_paths "$(rm_task_value Paths)" > "$TXROOT/merge-allowed" || { RM_REASON='Invalid claim Paths'; return 1; }
@@ -892,8 +998,11 @@ rm_gate_scope() {
   rm_libok_file
   # Generated: files (UAK-148): a path named by the BASE tip's PROJECT.md that is no shared resource of the human is not
   # out of scope; each one is printed to merge-generated (with its command) for rm_generated_check, which holds the content.
-  : > "$TXROOT/merge-generated"
+  # Under ci a generated file of lib/ that `ci` may release (UAK-213) is printed to merge-genlib too, for rm_genlib_scope;
+  # the files let in without Paths (Additive-Paths, an empty new file) go to merge-exempt, which such a release refuses.
+  : > "$TXROOT/merge-generated"; : > "$TXROOT/merge-genlib"; : > "$TXROOT/merge-exempt"; RM_GEN_ACCEPTED=
   UAK_SCOPE_SHARED=$UAK_SHARED_RES UAK_SCOPE_GEN="$TXROOT/merge-generated-list" UAK_SCOPE_GENOUT="$TXROOT/merge-generated" \
+  UAK_SCOPE_GENLIB="$TXROOT/merge-genlib" UAK_SCOPE_EXEMPT="$TXROOT/merge-exempt" \
   UAK_SCOPE_ENGINE=$RM_ENGINE UAK_SCOPE_RELEASED="$TXROOT/merge-released" UAK_SCOPE_LIBOK="$TXROOT/merge-libok" \
   UAK_SCOPE_ALLOWED="$TXROOT/merge-allowed" UAK_SCOPE_ADDITIVE="$TXROOT/merge-additive" \
   UAK_SCOPE_REGIONS="$TXROOT/merge-regions" UAK_SCOPE_RGNOUT="$TXROOT/merge-region-files" awk '
@@ -929,7 +1038,8 @@ rm_gate_scope() {
       while ((getline l < ENVIRON["UAK_SCOPE_GEN"]) > 0) if ((t = index(l, "\t")) > 1) {
         gk = substr(l, 1, t - 1); if (gk in genset) gdup[gk] = 1; else genset[gk] = l
       }
-      close(ENVIRON["UAK_SCOPE_GEN"]); genout = ENVIRON["UAK_SCOPE_GENOUT"]
+      close(ENVIRON["UAK_SCOPE_GEN"]); genout = ENVIRON["UAK_SCOPE_GENOUT"]; genlib = ENVIRON["UAK_SCOPE_GENLIB"]
+      exempt = ENVIRON["UAK_SCOPE_EXEMPT"]
       na = load(ENVIRON["UAK_SCOPE_ALLOWED"], allow); nd = load(ENVIRON["UAK_SCOPE_ADDITIVE"], add)
       while ((getline l < ENVIRON["UAK_SCOPE_REGIONS"]) > 0) if ((t = index(l, "\t")) > 1) rset[substr(l, 1, t - 1)] = 1
       close(ENVIRON["UAK_SCOPE_REGIONS"]); rgnout = ENVIRON["UAK_SCOPE_RGNOUT"]
@@ -973,21 +1083,26 @@ rm_gate_scope() {
       # A generated file: only one the human did not keep (sk 0: no shared resource, and never .github/ or guard), never a
       # symlink; its content is checked against its command after the merge, not trusted here.
       # Only a plain file, added or edited with its mode kept (a deletion or a mode change goes to the human).
-      if (sk == 0 && (path in genset) && !(path in gdup) && nmode == "100644" && (st == "A" || (st == "M" && omode == nmode)) &&
+      # Or, under ci, a lib file `ci` may release (sk 2: a .py or .html of the base that nothing the gate loads names, never
+      # a symlink), on the conditions rm_genlib_scope checks after this pass (UAK-213).
+      if ((sk == 0 || sk == 2) && (path in genset) && !(path in gdup) && nmode == "100644" && (st == "A" || (st == "M" && omode == nmode)) &&
           index(lp, "/.github/") == 0 && index(lp, "/.uak/bin/guard/") == 0) {
-        if (!(path in genseen)) { genseen[path] = 1; print genset[path] >> genout }
+        if (!(path in genseen)) { genseen[path] = 1; print genset[path] >> genout; if (sk == 2) print genset[path] >> genlib }
         next
       }
       # A new EMPTY file (package marker such as __init__.py, .gitkeep) changes no behavior of other tasks: the empty
       # blob, SHA-1 or SHA-256. Why (MLB hackathon): an empty app/__init__.py and analysis/__init__.py sent two merges to the human.
       if (st == "A" && (under(p, add, nd) || blob == "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391" ||
-          blob == "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813")) next
+          blob == "473a0f4c3be8a93681a267e3b1e9a7dcda1185436fe141f7749120a303721813")) { print path >> exempt; next }
       print (st == "A" ? "added" : "edit"); print path; exit
     }' "$TXROOT/merge-list" > "$TXROOT/merge-verdict" || { RM_REASON='Scope check failed'; return 1; }
   { IFS= read -r code; IFS= read -r path; } < "$TXROOT/merge-verdict"
   case "$code" in
     '') [ ! -s "$TXROOT/merge-region-files" ] || rm_region_check || return 1
+        [ ! -s "$TXROOT/merge-genlib" ] || rm_genlib_scope || return 1
         [ ! -s "$TXROOT/merge-released" ] || rm_ci_release || return 1
+        # The generated files let in by their command, for the record of the merge (Generated-Accepted:).
+        RM_GEN_ACCEPTED=$(cut -f 1 "$TXROOT/merge-generated" | tr '\n' ' ' | sed 's/ $//')
         return 0;;
     regionfile) RM_REASON="Region claim on $path: regions allow editing lines of the file, not adding, deleting, renaming it or changing its mode (claim it whole)"; return 1;;
     newline) RM_REASON='Path with newline not supported'; return 1;;
