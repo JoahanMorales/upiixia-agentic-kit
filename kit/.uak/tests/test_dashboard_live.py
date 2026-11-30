@@ -1029,10 +1029,209 @@ def a_kept_answer_with_a_boolean_is_dropped(root, tmp):
     expect(mod.deploy_answers([dict(good, code=None, ms=None, miss="timeout")]) != [], "a miss with no code and no time stays")
 
 
+# ---------------------------------------------------------------- UAK-215: the bounds hold when the server or the disk misbehaves
+# A server in its own process (so its threads and sockets are not counted with the client's) that sends one byte every 0.2 s: "tls"
+# the first record of a TLS handshake (16 KB announced), "http" a plain answer, "tls-answer" a full-speed handshake (the test's
+# certificate) and then the answer. Each connection prints CLOSED and the seconds it lived once the client has closed it (or OPEN
+# after 20 s: the trickle stops there, so a failing case cannot hang the suite).
+TRICKLE = r'''import select, socket, ssl, sys, threading, time
+mode = sys.argv[1]
+ctx = None
+if mode == "tls-answer":
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.load_cert_chain(sys.argv[2], sys.argv[3])
+HANDSHAKE = b"\x16\x03\x03\x40\x00\x02\x00\x3f\xfc\x03\x03" + bytes(range(256)) * 64
+ANSWER = b"HTTP/1.1 200 OK\r\nX-Slow: " + b"a" * 60000
+srv = socket.socket()
+srv.bind(("127.0.0.1", 0))
+srv.listen(8)
+print("PORT %d" % srv.getsockname()[1], flush=True)
+
+
+def serve(c):
+    t0 = time.monotonic()
+    said = "OPEN"
+    try:
+        if ctx is not None:
+            c.settimeout(5)
+            c = ctx.wrap_socket(c, server_side=True)
+        data, i = (HANDSHAKE if mode == "tls" else ANSWER), 0
+        while time.monotonic() - t0 < 20:
+            ready, _, _ = select.select([c], [], [], 0.2)
+            if ready and not c.recv(65536):
+                said = "CLOSED"
+                break
+            c.sendall(data[i:i + 1])
+            i += 1
+    except (OSError, ValueError):
+        said = "CLOSED"
+    print("%s %.2f" % (said, time.monotonic() - t0), flush=True)
+    try:
+        c.close()
+    except OSError:
+        pass
+
+
+while True:
+    conn, _ = srv.accept()
+    threading.Thread(target=serve, args=(conn,), daemon=True).start()
+'''
+
+
+class Trickle:
+    """The trickling server above, started and ended by this test."""
+
+    def __init__(self, tmp, mode, tls=None):
+        script = tmp / "trickle.py"
+        script.write_text(TRICKLE, encoding="utf-8")
+        args = [sys.executable, "-u", str(script), mode] + ([str(tls["leaf"]), str(tls["key"])] if tls else [])
+        self.p = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        self.lines = []
+        threading.Thread(target=self._read, daemon=True).start()
+        end = time.monotonic() + 30
+        while not [x for x in self.lines if x.startswith("PORT ")]:
+            if time.monotonic() > end or self.p.poll() is not None:
+                self.stop()
+                raise AssertionError("the trickling server did not start: %r" % self.lines[-4:])
+            time.sleep(0.05)
+        self.port = int([x for x in self.lines if x.startswith("PORT ")][0].split()[1])
+
+    def _read(self):
+        for line in self.p.stdout:
+            self.lines.append(line.strip())
+
+    def ends(self, n, seconds):
+        """The first N connection ends the server printed, waiting SECONDS at most."""
+        end = time.monotonic() + seconds
+        while time.monotonic() < end:
+            got = [x for x in self.lines if x.startswith(("CLOSED ", "OPEN "))]
+            if len(got) >= n:
+                return got[:n]
+            time.sleep(0.05)
+        return [x for x in self.lines if x.startswith(("CLOSED ", "OPEN "))]
+
+    def stop(self):
+        if self.p.poll() is None:
+            self.p.terminate()
+            try:
+                self.p.wait(10)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+                self.p.wait(10)
+
+
+def open_sockets():
+    """The sockets of this process that still hold a connection (a socket marked closed while a reader holds it still does)."""
+    import gc
+    return {id(o) for o in gc.get_objects() if isinstance(o, socket.socket) and o.fileno() != -1}
+
+
+def a_trickled_handshake_leaves_no_thread(root, tmp):
+    """A server that sends its TLS handshake, or its answer, one byte at a time: the request is a timeout at the 3 s bound, and by then
+    the connection is closed whatever state it is in: no thread of the request is left, no socket stays open in this process, and the
+    server sees the client close it. Why: the review of UAK-212 showed a worker that outlived the bound (one thread per minute)."""
+    import http.client
+    mod = load(root)
+    tls = make_tls(tmp)
+    cases = [("tls", None), ("http", None)] + ([("tls-answer", tls)] if tls else [])
+    for mode, cert in cases:
+        sub = tmp / ("trickle-" + mode)
+        sub.mkdir()
+        srv = Trickle(sub, mode, cert)
+        try:
+            threads, socks = set(threading.enumerate()), open_sockets()
+            started = time.monotonic()
+            with Trust(cert):
+                if mode == "http":
+                    a = mod.http_answer(http.client.HTTPConnection("127.0.0.1", srv.port, timeout=mod.PROBE_SECONDS), "/", mod.PROBE_SECONDS)
+                else:
+                    a = mod.probe("https://127.0.0.1:%d/" % srv.port)
+            took = time.monotonic() - started
+            expect(a["code"] is None and a["ms"] is None and a["miss"] == "timeout" and took < 3.8, "%s: a timeout at the bound: %r %.1f s" % (mode, a, took))
+            end = started + 6   # a fixed bound: a worker that outlives it fails here instead of hanging the suite
+            while time.monotonic() < end:
+                left_threads = [t.name for t in threading.enumerate() if t not in threads and t.is_alive()]
+                left_socks = open_sockets() - socks
+                if not left_threads and not left_socks:
+                    break
+                time.sleep(0.05)
+            gone = time.monotonic() - started
+            expect(not left_threads and not left_socks and gone < 4.5, "%s: nothing of the request is left after the bound: threads %r, sockets %d, %.1f s" % (mode, left_threads, len(left_socks), gone))
+            ends = srv.ends(1, 4)
+            expect(len(ends) == 1 and ends[0].startswith("CLOSED ") and float(ends[0].split()[1]) < 4.5, "%s: the server sees the connection closed: %r" % (mode, ends))
+        finally:
+            srv.stop()
+    return "tls" if tls else "no openssl: handshake and plain answer"
+
+
+def unkept_site(tmp):
+    tls = make_tls(tmp)
+    return tls, Site(tls)
+
+
+def a_failed_write_keeps_the_once_a_minute_rule(root, tmp):
+    """The answers cannot be written beside the page (here a path under a file, and a directory named deploy.json, on every system):
+    the watcher still asks at most once a minute, from the time of the last request it keeps in memory for the run, and the data says
+    the answers could not be kept."""
+    mod = load(root)
+    tls, site = unkept_site(tmp)
+    gh = FakeGh(tmp)
+    try:
+        fx = project(tmp, "Mode: sprint\nLive-URL: %s\n" % site.url("/ok"))
+        (tmp / "a-file").write_text("not a directory\n", encoding="utf-8")
+        out = tmp / "a-file" / "out"
+        now = int(time.time())
+        with Trust(tls):
+            first = mod.deploy_refresh(out, fx, True, now=now)
+            expect(site.connections == 1, "one request: %d" % site.connections)
+            for later in (1, 30, 59):
+                dep = mod.deploy_refresh(out, fx, True, now=now + later)
+                expect(site.connections == 1, "%d s later, nothing asked although nothing was kept: %d" % (later, site.connections))
+            expect(first["state"] == "error" and "could not be kept" in first.get("why", "") and dep["state"] == "error" and dep.get("why") == first.get("why"), "the data says so: %r" % dep)
+            mod.deploy_refresh(out, fx, True, now=now + 61)
+            expect(site.connections == 2, "a minute later, one more: %d" % site.connections)
+        # the command: a directory where deploy.json would go, three refreshes, one request, no temporary file left
+        c = claims_dir(tmp)
+        page = tmp / "page"
+        (page / "deploy.json").mkdir(parents=True)
+        conns = site.connections
+        w = Watch(root, fx, page, c, gh, env=clean_env(SSL_CERT_FILE=str(tls["ca"])) if tls else clean_env())
+        try:
+            w.until(3)
+        finally:
+            w.stop()
+        d = page_data(page)["deploy"]
+        expect(site.connections == conns + 1, "three refreshes, one request: %d" % (site.connections - conns))
+        expect(d["state"] == "error" and "could not be kept" in d.get("why", "") and not (page / "deploy.json.tmp").exists(), "the page's data: %r" % d)
+    finally:
+        site.close()
+    return "tls" if tls else "no openssl"
+
+
+def the_page_says_the_answers_were_not_kept(root, tmp):
+    """What deploy_refresh returns when the answers cannot be kept is drawn as one row that says so, at every size."""
+    mod = load(root)
+    tls, site = unkept_site(tmp)
+    try:
+        fx = project(tmp, "Live-URL: %s\n" % site.url("/ok"))
+        (tmp / "a-file").write_text("x", encoding="utf-8")
+        with Trust(tls):
+            dep = mod.deploy_refresh(tmp / "a-file" / "out", fx, True)
+    finally:
+        site.close()
+    expect(site.connections == 1, "asked once: %d" % site.connections)
+    for z in SIZES:
+        t = comp(root, tmp, live_data(root, tmp, deploy=dep), "deploy", z)
+        li = find(t, lambda y: y["t"] == "li")
+        expect(len(li) == 1 and "why" in classes(li[0]) and "could not be kept" in text_of(li[0]), "%s: the row says the answers were not kept: %r" % (z, text_of(t)))
+    return "node"
+
+
 TESTS = [checks_show_pass_fail_running_and_missing, a_slow_forge_says_so_and_does_not_block, a_check_name_cannot_change_another,
          no_forge_takes_one_row, deployment_records_the_last_answers, only_https_and_no_redirect, a_run_without_watch_asks_nothing,
          the_check_can_be_turned_off, checks_matrix_in_three_sizes, a_project_file_with_windows_line_ends_is_read, checks_when_nothing_passes_or_fails, checks_names_are_text, each_state_of_checks_takes_one_row,
-         deployment_draws_the_answers, each_state_of_deployment_takes_one_row, both_have_three_sizes, a_kept_answer_with_a_boolean_is_dropped]
+         deployment_draws_the_answers, each_state_of_deployment_takes_one_row, both_have_three_sizes, a_kept_answer_with_a_boolean_is_dropped,
+         a_trickled_handshake_leaves_no_thread, a_failed_write_keeps_the_once_a_minute_rule, the_page_says_the_answers_were_not_kept]
 
 
 def main():

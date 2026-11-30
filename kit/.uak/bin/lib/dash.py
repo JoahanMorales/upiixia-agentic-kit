@@ -193,6 +193,7 @@ ASK_EVERY = 60
 DEPLOY_KEEP = 24
 CHECKS_FILE = "checks.json"   # in the page's directory (--out), never in the claims
 DEPLOY_FILE = "deploy.json"
+DEPLOY_RUN = {}   # per Live-URL, for this run: the time of the last request, and its answers when the file could not keep them (UAK-215)
 LIVE_CHECK_KEY = re.compile(r"(?m)^[-* ]*\**Live-Check\**:\**[ \t]*`?([A-Za-z]+)`?[ \t\r]*$")
 PR_URL = re.compile(r"^https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,8})$")
 SLUG = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
@@ -342,8 +343,15 @@ def write_json(path, value):
     """Write PATH whole or not at all (a temporary file renamed onto it)."""
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
-    os.replace(str(tmp), str(path))
+    try:
+        tmp.write_text(json.dumps(value, ensure_ascii=False, separators=(",", ":")), encoding="utf-8")
+        os.replace(str(tmp), str(path))
+    except OSError:
+        try:   # nothing half-written is left behind
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
 
 
 def checks_data(tasks, state="not_asked", why="", asked=0, slug=None, answer=None):
@@ -416,10 +424,78 @@ def live_check_off(*texts):
     return any((m.group(1).lower() in ("off", "no", "false")) for m in (LIVE_CHECK_KEY.search(t or "") for t in texts) if m)
 
 
+class _Timed:
+    """A socket whose every wait ends at DEADLINE (time.monotonic()): each step gets the time left, never a fresh limit of its own.
+    Why (UAK-215): a server that sent its handshake or its answer one byte at a time reset the per-step limit with every byte, and the
+    worker of the request outlived the 3 s bound with its connection open (one thread per minute under --watch)."""
+    __slots__ = ()
+    deadline = 0.0
+
+    def _left(self):
+        left = self.deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("the time of the request is over")
+        self.settimeout(left)
+
+    def do_handshake(self, *a, **kw):
+        self._left()
+        return super().do_handshake(*a, **kw)
+
+    def recv(self, *a, **kw):
+        self._left()
+        return super().recv(*a, **kw)
+
+    def recv_into(self, *a, **kw):
+        self._left()
+        return super().recv_into(*a, **kw)
+
+    def send(self, *a, **kw):
+        self._left()
+        return super().send(*a, **kw)
+
+    def sendall(self, *a, **kw):
+        self._left()
+        return super().sendall(*a, **kw)
+
+
+def miss_kind(exc):
+    if isinstance(exc, ssl.SSLError) or isinstance(exc, ssl.CertificateError):
+        return "tls"
+    if isinstance(exc, socket.timeout):
+        return "timeout"
+    if isinstance(exc, ConnectionRefusedError):
+        return "refused"
+    if isinstance(exc, socket.gaierror):
+        return "dns"
+    return "error"
+
+
 def http_answer(conn, path, seconds):
     """One GET of PATH on CONN (an http.client connection, not yet open), SECONDS at most in all: the status line and the headers are
-    read, the body is not, a redirect is its code. {"t", "code", "ms", "miss"}; a miss has no code and no time."""
+    read, the body is not, a redirect is its code. {"t", "code", "ms", "miss"}; a miss has no code and no time. Every step of the
+    connection (connect, TLS handshake, send, each read) waits only for the time left, so the worker ends by the bound and closes the
+    connection whatever state it is in; nothing of the request outlives it."""
     box, started = {}, time.monotonic()
+    deadline = started + seconds
+    timed = type("TimedSocket", (_Timed, socket.socket), {"__slots__": (), "deadline": deadline})
+    make = conn._create_connection   # http.client's own hook (socket.create_connection): the plain socket of the connection
+
+    def connect(address, timeout=None, *rest):
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise socket.timeout("the time of the request is over")
+        raw = make(address, min(timeout or left, left), *rest)
+        try:
+            s = timed(fileno=raw.detach())
+        except OSError:
+            raw.close()
+            raise
+        s.settimeout(max(deadline - time.monotonic(), 0.001))
+        return s
+    conn._create_connection = connect
+    ctx = getattr(conn, "_context", None)   # an https connection: the TLS socket that takes the plain one's place is timed too
+    if ctx is not None:
+        ctx.sslsocket_class = type("TimedSSLSocket", (_Timed, ctx.sslsocket_class), {"__slots__": (), "deadline": deadline})
 
     def go():
         try:
@@ -428,7 +504,7 @@ def http_answer(conn, path, seconds):
             box["code"] = r.status
             box["ms"] = int((time.monotonic() - started) * 1000)
         except BaseException as exc:  # noqa: BLE001  (the thread reports, never raises)
-            box["exc"] = exc
+            box["miss"] = miss_kind(exc)   # the kind only: the exception's frames would keep the response, and its socket, open
         finally:
             try:
                 conn.close()
@@ -437,28 +513,13 @@ def http_answer(conn, path, seconds):
     th = threading.Thread(target=go, daemon=True)
     th.start()
     th.join(seconds)
-    t = int(time.time())
     if th.is_alive():
-        try:
-            if conn.sock is not None:
-                conn.sock.close()
-        except Exception:  # noqa: BLE001
-            pass
-        return {"t": t, "code": None, "ms": None, "miss": "timeout"}
+        th.join(0.5)   # the worker's own wait ends at the same deadline: it closes the connection and returns
+        return {"t": int(time.time()), "code": None, "ms": None, "miss": "timeout"}
+    t = int(time.time())
     if "code" in box:
         return {"t": t, "code": box["code"], "ms": box["ms"], "miss": ""}
-    exc = box.get("exc")
-    if isinstance(exc, ssl.SSLError) or isinstance(exc, ssl.CertificateError):
-        miss = "tls"
-    elif isinstance(exc, socket.timeout):
-        miss = "timeout"
-    elif isinstance(exc, ConnectionRefusedError):
-        miss = "refused"
-    elif isinstance(exc, socket.gaierror):
-        miss = "dns"
-    else:
-        miss = "error"
-    return {"t": t, "code": None, "ms": None, "miss": miss}
+    return {"t": t, "code": None, "ms": None, "miss": box.get("miss", "error")}
 
 
 def probe(url):
@@ -491,14 +552,15 @@ def base_project_text(root):
     return git("show", "refs/uak/dash-base:.uak/PROJECT.md", cwd=root, check=False).decode("utf-8", "replace")
 
 
-def deploy_data(base_text, local_text="", watch=False, answers=None):
+def deploy_data(base_text, local_text="", watch=False, answers=None, why=""):
     """The data of the component Deployment from the base's PROJECT.md: none (no Live-URL), invalid (not an https address without
-    credentials), off (Live-Check: off), waiting (nothing kept yet) or ok (the answers kept)."""
+    credentials), off (Live-Check: off), waiting (nothing kept yet), ok (the answers kept) or error (WHY: the answers could not be
+    kept)."""
     m = LIVE_URL_KEY.search(base_text or "")
     raw = m.group(1).strip() if m else ""
     url = live_url(raw)
     data = {"state": "ok", "url": url or "", "watch": bool(watch), "every": ASK_EVERY, "seconds": PROBE_SECONDS, "keep": DEPLOY_KEEP,
-            "answers": [], "last": None}
+            "answers": [], "last": None, "why": ""}
     if live_check_off(base_text, local_text):
         data["state"] = "off"
     elif ":" not in raw:   # no value, or a word such as `none`: no address
@@ -510,12 +572,16 @@ def deploy_data(base_text, local_text="", watch=False, answers=None):
         data["answers"] = list(answers or [])
         data["last"] = data["answers"][-1] if data["answers"] else None
         data["state"] = "ok" if data["answers"] else "waiting"
+        if why:
+            data["state"], data["why"] = "error", why
     return data
 
 
 def deploy_refresh(out, root, watch, now=None):
-    """Deployment for one refresh. Under --watch (WATCH) the base's Live-URL is asked once unless the last kept answer is less than
-    ASK_EVERY seconds old; the answer joins the last DEPLOY_KEEP in OUT/deploy.json. Without --watch nothing is asked."""
+    """Deployment for one refresh. Under --watch (WATCH) the base's Live-URL is asked once unless the last kept answer, or the last
+    request of this run (DEPLOY_RUN, in memory), is less than ASK_EVERY seconds old; the answer joins the last DEPLOY_KEEP in
+    OUT/deploy.json. When that file cannot be written (a full disk, a read-only directory) the rule still holds, the answers of the
+    run stay in memory and the data says they could not be kept (state error, with why). Without --watch nothing is asked."""
     now = int(time.time()) if now is None else now
     base = base_project_text(root)
     data = deploy_data(base, read(Path(root) / ".uak/PROJECT.md"), watch)
@@ -523,15 +589,22 @@ def deploy_refresh(out, root, watch, now=None):
         return data
     kept = read_json(Path(out) / DEPLOY_FILE)
     answers = deploy_answers(kept.get("answers")) if isinstance(kept, dict) and kept.get("url") == data["url"] else []
-    if watch and (not answers or not 0 <= now - answers[-1]["t"] < ASK_EVERY):
+    run = DEPLOY_RUN.get(data["url"])
+    if run and run["why"]:   # this run could not keep its answers: its memory decides (the time of its last request, its answers)
+        answers = run["answers"]
+    recent = (answers and 0 <= now - answers[-1]["t"] < ASK_EVERY) or (run and run["why"] and 0 <= now - run["asked"] < ASK_EVERY)
+    if watch and not recent:
         got = probe(data["url"])
         if got:
             answers = (answers + [got])[-DEPLOY_KEEP:]
+            run = DEPLOY_RUN[data["url"]] = {"asked": now, "answers": answers, "why": ""}
             try:
                 write_json(Path(out) / DEPLOY_FILE, {"url": data["url"], "answers": answers})
-            except OSError:
-                pass
-    return deploy_data(base, read(Path(root) / ".uak/PROJECT.md"), watch, answers)
+            except OSError as exc:
+                last = "%d in %d ms" % (got["code"], got["ms"]) if got["code"] is not None else "a miss (%s)" % got["miss"]
+                run["why"] = "the answers could not be kept in %s beside the page (%s); the last answer: %s, asked again in a minute" \
+                    % (DEPLOY_FILE, exc.strerror or type(exc).__name__, last)
+    return deploy_data(base, read(Path(root) / ".uak/PROJECT.md"), watch, answers, run["why"] if run else "")
 
 
 # Mode (sprint or marathon) is a PROJECT.md key; claims' meta/config.md has it only when the engine wrote one.
