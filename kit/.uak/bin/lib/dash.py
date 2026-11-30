@@ -1348,6 +1348,452 @@ def page_html(template, pal):
     return html.replace('content="dev"', 'content="%s"' % page_version(template), 1).replace(LOOK_TAG, LOOK_TAG.replace("clasico", pal), 1)
 
 
+# ---- UAK-167: a component as a spec (a small JSON file), and the look of every component. What a spec is and cannot do: .uak/docs/SECURITY.md.
+# The page validates with the same table and the same sentences (pages/dash/js-22-spec.js); test_dashboard_widget_spec feeds both the same specs.
+SPEC_SOURCES = {   # source -> its fields, in the order a spec shows them by default; t = text, n = number
+    "tasks": (("id", "t"), ("title", "t"), ("state", "t"), ("owner", "t"), ("priority", "t"), ("age", "n")),
+    "agents": (("name", "t"), ("status", "t"), ("human", "t"), ("tasks", "n"), ("events", "n"), ("messages", "n"), ("age", "n")),
+    "reviews": (("task", "t"), ("verdict", "t"), ("reviewer", "t")),
+    "moves": (("task", "t"), ("kind", "t"), ("agent", "t"), ("age", "n")),
+    "messages": (("from", "t"), ("to", "t"), ("kind", "t"), ("text", "t"), ("age", "n")),
+    "tokens": (("name", "t"), ("tokens", "n")),
+    "merges": (("id", "t"), ("title", "t"), ("owner", "t"), ("age", "n")),
+    "checks": (("pr", "n"), ("task", "t"), ("state", "t"), ("title", "t")),
+    "deploy": (("code", "n"), ("ms", "n"), ("age", "n")),
+}
+SPEC_MARKS = ("number", "rows", "column", "lane", "fan", "line", "lollipop", "bars", "matrix", "curve")
+SPEC_VALUE_MARKS = ("column", "lane", "line", "lollipop", "bars", "curve")   # the marks that draw a number
+SPEC_ACCENTS = ("ink", "violet")   # names of tokens of the design system that are no state's colour; the page maps each to its CSS variable
+SPEC_PARTS = ("title", "sentence", "legend", "rows", "link")
+SPEC_OPS = ("is", "not", "has", "gt", "lt")
+SPEC_KEYS = ("v", "name", "title", "source", "mark", "where", "group", "order", "desc", "max", "fields", "value", "accent", "hide")
+SPEC_BYTES = 65536
+SPEC_MAX_LISTED = 24
+# Always used with .fullmatch: `$` also matches before a trailing newline, which the page's own check refuses.
+SPEC_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+SPEC_ECHO = re.compile(r"[A-Za-z0-9_.:-]{1,24}")
+
+
+def _spec_no(subject, phrase):
+    return None, "spec: %s %s" % (subject, phrase)
+
+
+def _spec_subject(key, value):
+    return '%s "%s"' % (key, value) if isinstance(value, str) and SPEC_ECHO.fullmatch(value) else key
+
+
+def _spec_text(v, limit):
+    return isinstance(v, str) and 1 <= len(v) <= limit and not re.search(r"[\x00-\x1f\x7f]", v)
+
+
+def _spec_urlish(v):
+    return "://" in v or re.match(r"(?i)\s*(javascript|data|vbscript|file):", v) is not None
+
+
+def _spec_in(v, table):
+    return isinstance(v, str) and v in table
+
+
+def _spec_number(v, lo, hi):
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi
+
+
+def spec_fields(source, group=None):
+    """The fields a spec can name for SOURCE: [(name, type)], or the group and the count when it groups."""
+    base = list(SPEC_SOURCES[source])
+    return [(group, dict(base)[group]), ("count", "n")] if group else base
+
+
+def spec_check(obj):
+    """(clean spec, None) or (None, the sentence that refuses it). Whitelist: only the keys of SPEC_KEYS, strings of bounded length with no control
+    character, numbers in a range, names from closed lists; text that looks like a URL is refused. The page's UAKSpec.check says the same sentences."""
+    if not isinstance(obj, dict):
+        return _spec_no("it", "is not a JSON object")
+    for k in obj:
+        if k not in SPEC_KEYS:
+            return _spec_no(_spec_subject("key", k), "is not a key a spec may have")
+    if obj.get("v", 1) != 1 or isinstance(obj.get("v"), bool):
+        return _spec_no("v", "must be 1")
+    for k in ("name", "title", "source", "mark"):
+        if k not in obj:
+            return _spec_no(k, "is missing")
+    name, title = obj["name"], obj["title"]
+    if not isinstance(name, str) or not SPEC_NAME.fullmatch(name):
+        return _spec_no(_spec_subject("name", name), "must be 1 to 32 characters: a-z, 0-9 and dashes, starting with a letter")
+    if name in LAYOUT_TILES:
+        return _spec_no(_spec_subject("name", name), "is the name of a built-in component")
+    if not _spec_text(title, 40) or _spec_urlish(title):
+        return _spec_no("title", "must be short text, 1 to 40 characters, and never an address")
+    if not _spec_in(obj["source"], SPEC_SOURCES):
+        return _spec_no(_spec_subject("source", obj["source"]), "is not a source of the dashboard's data")
+    if not _spec_in(obj["mark"], SPEC_MARKS):
+        return _spec_no(_spec_subject("mark", obj["mark"]), "is not one of the page's marks")
+    src = obj["source"]
+    where = obj.get("where", [])
+    if not isinstance(where, list) or len(where) > 3:
+        return _spec_no("where", "must be a list of at most 3 clauses")
+    for w in where:
+        if not isinstance(w, dict):
+            return _spec_no("where", "must be a list of clauses")
+        for k in w:
+            if k not in ("field", "op", "value"):
+                return _spec_no(_spec_subject("where key", k), "is not a key a clause may have")
+        ftype = dict(SPEC_SOURCES[src]).get(w.get("field")) if _spec_in(w.get("field"), dict(SPEC_SOURCES[src])) else None
+        if ftype is None:
+            return _spec_no(_spec_subject("field", w.get("field")), "is not a field of " + src)
+        if not _spec_in(w.get("op"), SPEC_OPS):
+            return _spec_no(_spec_subject("op", w.get("op")), "is not one of is, not, has, gt, lt")
+        v = w.get("value")
+        if isinstance(v, str):
+            ok = _spec_text(v, 64) and not _spec_urlish(v)
+        else:
+            ok = _spec_number(v, -10 ** 9, 10 ** 9)
+        if not ok or (w["op"] in ("gt", "lt") and (ftype != "n" or isinstance(v, str))):
+            return _spec_no("where value", "must be short text or a number in range (a number for gt and lt)")
+    group = obj.get("group")
+    if group is not None and not _spec_in(group, dict(SPEC_SOURCES[src])):
+        return _spec_no(_spec_subject("group", group), "is not a field of " + src)
+    have = dict(spec_fields(src, group))
+    order = obj.get("order")
+    if order is not None and not _spec_in(order, have):
+        return _spec_no(_spec_subject("order", order), "is not a field of the rows")
+    if "desc" in obj and not isinstance(obj["desc"], bool):
+        return _spec_no("desc", "must be true or false")
+    if "max" in obj:   # the page cannot tell 6.0 from 6 (JSON.parse), so a whole float is a whole number here too, kept as an int
+        mx = obj["max"]
+        if isinstance(mx, float) and mx.is_integer():
+            mx = obj["max"] = int(mx)
+        if isinstance(mx, bool) or not isinstance(mx, int) or not 1 <= mx <= 12:
+            return _spec_no("max", "must be a whole number from 1 to 12")
+    fields = obj.get("fields")
+    if fields is not None:
+        if not isinstance(fields, list) or not 1 <= len(fields) <= 3:
+            return _spec_no("fields", "must be a list of 1 to 3 fields")
+        for f in fields:
+            if not _spec_in(f, have):
+                return _spec_no(_spec_subject("field", f), "is not a field of the rows")
+    value = obj.get("value", "count" if group and obj["mark"] in SPEC_VALUE_MARKS else None)
+    if "value" in obj and (not isinstance(obj["value"], str) or have.get(obj["value"]) != "n"):
+        return _spec_no(_spec_subject("value", obj["value"]), "is not a number field of the rows")
+    if obj["mark"] in SPEC_VALUE_MARKS and value is None:
+        return _spec_no("value", "is needed by the mark " + obj["mark"] + " (a number field)")
+    if "accent" in obj and not _spec_in(obj["accent"], SPEC_ACCENTS):
+        return _spec_no(_spec_subject("accent", obj["accent"]), "is not one of the accents: " + ", ".join(SPEC_ACCENTS))
+    hide = obj.get("hide")
+    if hide is not None:
+        if not isinstance(hide, list) or len(hide) > len(SPEC_PARTS):
+            return _spec_no("hide", "must be a list of parts")
+        for p in hide:
+            if not _spec_in(p, SPEC_PARTS):
+                return _spec_no(_spec_subject("hide", p), "is not one of the parts: " + ", ".join(SPEC_PARTS))
+    clean = {"v": 1}
+    clean.update({k: json.loads(json.dumps(obj[k])) for k in SPEC_KEYS if k in obj and k != "v"})
+    return clean, None
+
+
+def spec_source_rows(source, data):
+    """The rows of one source, each a dict field -> text, int or None. A key the data lacks is None, never an error."""
+    g = data.get("generated") or 0
+
+    def age(t):
+        return max(0, int(g - t)) if isinstance(t, (int, float)) and not isinstance(t, bool) and t else None
+
+    def n(v):
+        return int(round(v)) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+    def t(v):
+        return None if v is None or isinstance(v, (dict, list)) else str(v)[:120]
+
+    def rows_of(items, build_row):
+        return [build_row(x) for x in items if isinstance(x, dict)]
+
+    tasks = data.get("tasks") if isinstance(data.get("tasks"), list) else []
+    if source == "tasks":
+        return rows_of(tasks, lambda x: {"id": t(x.get("id")), "title": t(x.get("title")), "state": t(x.get("state")), "owner": t(x.get("owner")), "priority": t(x.get("priority")), "age": age(x.get("updated"))})
+    if source == "merges":
+        done = sorted([x for x in tasks if isinstance(x, dict) and x.get("state") == "INTEGRATED"], key=lambda x: (-(x.get("updated") or 0), str(x.get("id"))))
+        return rows_of(done, lambda x: {"id": t(x.get("id")), "title": t(x.get("title")), "owner": t(x.get("owner")), "age": age(x.get("updated"))})
+    if source == "agents":
+        return rows_of([a for a in (data.get("agents") or []) if isinstance(a, dict) and not a.get("is_human")],
+                       lambda a: {"name": t(a.get("name")), "status": t(a.get("status")), "human": t(a.get("human")), "tasks": len(a["tasks"]) if isinstance(a.get("tasks"), list) else None,
+                                  "events": n(a.get("events")), "messages": n(a.get("messages")), "age": age(a.get("last_seen"))})
+    if source == "reviews":
+        return rows_of(data.get("reviews") or [], lambda r: {"task": t(r.get("task")), "verdict": t(r.get("verdict")), "reviewer": t(r.get("reviewer"))})
+    if source == "moves":
+        out = []
+        for tid, tl in (data.get("timelines") or {}).items():
+            for line in (tl.get("lines") if isinstance(tl, dict) and isinstance(tl.get("lines"), list) else []):
+                if isinstance(line, list) and len(line) > 2:
+                    out.append({"task": t(tid), "kind": t(line[1]), "agent": t(line[2]), "age": age(line[0])})
+        return out
+    if source == "messages":
+        msgs = [m for m in (data.get("messages") or []) if isinstance(m, dict)][::-1]
+        return [{"from": t(m.get("from")), "to": t(",".join(str(x) for x in m["to"]) if isinstance(m.get("to"), list) else None), "kind": t(m.get("kind")), "text": t(m.get("text")), "age": age(m.get("t"))} for m in msgs]
+    if source == "tokens":
+        by = ((data.get("tokens") or {}).get("by_task") or {}) if isinstance(data.get("tokens"), dict) else {}
+        return [{"name": t(k), "tokens": n(v)} for k, v in by.items()]
+    if source == "checks":
+        prs = (data.get("checks") or {}).get("prs") if isinstance(data.get("checks"), dict) else None
+        return rows_of(prs if isinstance(prs, list) else [], lambda p: {"pr": n(p.get("pr")), "task": t(p.get("task")), "state": t(p.get("state")), "title": t(p.get("title"))})
+    ans = (data.get("deploy") or {}).get("answers") if isinstance(data.get("deploy"), dict) else None
+    return rows_of(ans if isinstance(ans, list) else [], lambda a: {"code": n(a.get("code")), "ms": n(a.get("ms")), "age": age(a.get("t"))})
+
+
+def spec_rows(spec, data):
+    """What a valid spec shows for DATA: {"count": rows that matched (groups when it groups), "rows": [[field text, ...]] up to max}. Text only."""
+    src = spec["source"]
+    rows = spec_source_rows(src, data)
+    for w in spec.get("where", []):
+        f, op, val = w["field"], w["op"], w["value"]
+        keep = []
+        for r in rows:
+            v = r.get(f)
+            if op == "is":
+                ok = v is not None and str(v) == str(val)
+            elif op == "not":
+                ok = v is None or str(v) != str(val)
+            elif op == "has":
+                ok = v is not None and str(val).lower() in str(v).lower()
+            else:
+                ok = isinstance(v, int) and (v > val if op == "gt" else v < val)
+            if ok:
+                keep.append(r)
+        rows = keep
+    group = spec.get("group")
+    if group:
+        counts, seen = {}, []
+        for r in rows:
+            k = r.get(group)
+            if k not in counts:
+                counts[k] = 0
+                seen.append(k)
+            counts[k] += 1
+        rows = [{group: k, "count": counts[k]} for k in seen]
+    order = spec.get("order")
+    if order:
+        has = [r for r in rows if r.get(order) is not None]
+        lack = [r for r in rows if r.get(order) is None]
+        has.sort(key=lambda r: r[order], reverse=bool(spec.get("desc")))
+        rows = has + lack
+    names = spec_names(spec)
+    shown = rows[:spec.get("max", 6)]
+    return {"count": len(rows), "rows": [["" if r.get(f) is None else str(r.get(f)) for f in names] for r in shown]}
+
+
+def spec_names(spec):
+    """The fields a spec shows, in order: its own, else the group and the count, else the first three of the source."""
+    group = spec.get("group")
+    return spec.get("fields") or ([group, "count"] if group else [f for f, _ in SPEC_SOURCES[spec["source"]]][:3])
+
+
+def spec_text(spec, data):
+    out = spec_rows(spec, data)
+    lines = ["%s · %s · mark %s · %d %s" % (spec["title"], spec["source"], spec["mark"], out["count"], "row" if out["count"] == 1 else "rows"), "  " + " | ".join(spec_names(spec))]
+    lines += ["  " + " | ".join(c if c else "(empty)" for c in r) for r in out["rows"]]
+    if out["count"] > len(out["rows"]):
+        lines.append("  … %d more" % (out["count"] - len(out["rows"])))
+    return lines
+
+
+def spec_dirs(root):
+    home = os.environ.get("UAK_DASH_HOME") or os.path.join(os.path.expanduser("~"), ".uak", "dash")
+    return (("project", Path(root) / ".uak" / "dash" / "widgets") if root else None, ("person", Path(home) / "widgets"))
+
+
+def spec_read(path):
+    """(clean spec, None) or (None, sentence) for one file; never follows a symlink, never reads more than SPEC_BYTES."""
+    try:
+        if path.is_symlink() or not path.is_file():
+            return _spec_no("file", "is not a plain file (a symlink is never followed)")
+        if path.stat().st_size > SPEC_BYTES:
+            return _spec_no("file", "is larger than %d KiB" % (SPEC_BYTES // 1024))
+        obj = json.loads(path.read_bytes().decode("utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as exc:   # UnicodeDecodeError is a ValueError
+        return _spec_no("file", "cannot be read as JSON (%s)" % exc.__class__.__name__)
+    clean, why = spec_check(obj)
+    if clean and clean["name"] != path.stem:
+        return _spec_no(_spec_subject("name", clean["name"]), "is not the name of its file (%s)" % path.stem)
+    return clean, why
+
+
+def specs_collect(root):
+    """The specs of the person (UAK_DASH_HOME or ~/.uak/dash/widgets) and of the project (.uak/dash/widgets, which wins on a name): a list of
+    {name, scope, spec} or {name, scope, error}, at most SPEC_MAX_LISTED. A file whose name is no name is left out."""
+    found = {}
+    for scope, folder in [d for d in reversed(spec_dirs(root)) if d]:
+        try:
+            files = sorted(p for p in folder.glob("*.json") if SPEC_NAME.fullmatch(p.stem))
+        except OSError:
+            continue
+        for p in files:
+            clean, why = spec_read(p)
+            found[p.stem] = {"name": p.stem, "scope": scope, "spec": clean} if clean else {"name": p.stem, "scope": scope, "error": why}
+    return [found[k] for k in sorted(found)][:SPEC_MAX_LISTED]
+
+
+def spec_write(folder, name, body, top=None):
+    """Write FOLDER/NAME.json through a new temporary file (O_EXCL, random name) renamed onto it. Returns the sentence that refuses, or None."""
+    chain = [folder] if top is None else [top / ".uak", top / ".uak" / "dash", folder]
+    for part in chain:
+        if part.is_symlink():
+            return "widget: %s is a symlink; specs are written only inside real directories" % part
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(folder), prefix=".spec.", suffix=".tmp")
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(body)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, str(folder / (name + ".json")))
+    except OSError as exc:
+        return "widget: could not write %s (%s)" % (name, exc.strerror or exc)
+    return None
+
+
+def widget_main(argv):
+    """`uak dash widget --list | --add FILE | --remove NAME | --export NAME | --check FILE [--person] [--claims DIR]`."""
+    ap = argparse.ArgumentParser(prog="uak dash widget")
+    grp = ap.add_mutually_exclusive_group(required=True)
+    grp.add_argument("--list", action="store_true")
+    grp.add_argument("--add", metavar="FILE")
+    grp.add_argument("--remove", metavar="NAME")
+    grp.add_argument("--export", metavar="NAME")
+    grp.add_argument("--check", metavar="FILE")
+    ap.add_argument("--person", action="store_true", help="the person's own directory (every project of theirs), not this project")
+    ap.add_argument("--claims")
+    a = ap.parse_args(argv)
+    top = run_git("rev-parse", "--show-toplevel")
+    root = Path(top.stdout.decode("utf-8", "replace").strip()) if top.returncode == 0 else None
+    if root is None and not (a.person or a.check):
+        print("widget: not a Git repository (use --person for your own directory)", file=sys.stderr)
+        return 2
+    dirs = dict(d for d in spec_dirs(root) if d)
+
+    def need_name(name):
+        if not SPEC_NAME.fullmatch(name):
+            print("widget: %r is not a spec name (a-z, 0-9, dashes)" % name, file=sys.stderr)
+            return False
+        return True
+
+    if a.list:
+        items = specs_collect(root)
+        for e in items:
+            print("WIDGET %s · %s · %s" % (e["name"], e["scope"], ("%s on %s · %s" % (e["spec"]["mark"], e["spec"]["source"], e["spec"]["title"])) if "spec" in e else "refused: " + e["error"]))
+        if not items:
+            print("WIDGET none: uak dash widget --add FILE writes one to .uak/dash/widgets")
+        return 0
+    if a.add or a.check:
+        path = Path(a.add or a.check)
+        clean, why = spec_read_any(path)
+        if why:
+            print(why, file=sys.stderr)
+            return 2
+        if a.add:
+            scope = "person" if a.person else "project"
+            folder = dirs[scope]
+            why = spec_write(folder, clean["name"], json.dumps(clean, indent=2) + "\n", None if a.person else root)
+            if why:
+                print(why, file=sys.stderr)
+                return 2
+            print("WIDGET_ADDED %s · %s · commit it (project) or find it in every project of yours (person)" % (clean["name"], scope))
+            return 0
+        if root is None:
+            print("widget: --check needs the project's data: run it in a Git repository", file=sys.stderr)
+            return 2
+        tmp = None
+        try:
+            c, backlog = snapshot(root, a.claims)
+            tmp = None if a.claims else c
+            data = build(Path(c), backlog, project_name(root), root)
+            data["checks"] = data.get("checks") or {}
+        except Exception as exc:  # noqa: BLE001
+            print("widget: the project's data could not be read (%s)" % str(exc)[:200], file=sys.stderr)
+            return 2
+        finally:
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+        print("\n".join(spec_text(clean, data)))
+        return 0
+    if not need_name(a.export or a.remove):
+        return 2
+    name = a.export or a.remove
+    scopes = ["person"] if a.person else ["project", "person"] if a.export else ["project"]
+    for scope in scopes:
+        path = dirs[scope] / (name + ".json")
+        if path.is_file() or path.is_symlink():
+            if a.export:
+                clean, why = spec_read(path)
+                if why:
+                    print(why, file=sys.stderr)
+                    return 2
+                print(json.dumps(clean, indent=2))
+                return 0
+            try:
+                path.unlink()
+            except OSError as exc:
+                print("widget: could not remove %s (%s)" % (name, exc.strerror or exc), file=sys.stderr)
+                return 2
+            print("WIDGET_REMOVED %s · %s" % (name, scope))
+            return 0
+    print("widget: no spec named %s%s" % (name, "" if a.person else " in this project (--person for your own directory)"), file=sys.stderr)
+    return 2
+
+
+def spec_read_any(path):
+    """A file named on the command line: its name need not match its stem."""
+    try:
+        if path.stat().st_size > SPEC_BYTES:
+            return _spec_no("file", "is larger than %d KiB" % (SPEC_BYTES // 1024))
+        obj = json.loads(path.read_bytes().decode("utf-8-sig"))
+    except (OSError, ValueError, RecursionError) as exc:
+        return _spec_no("file", "cannot be read as JSON (%s)" % exc.__class__.__name__)
+    return spec_check(obj)
+
+
+def look_parse(text, known):
+    """`look=NAME:ACCENT:PART+PART,NAME:ACCENT:-` (a dash for none) -> ({name: {accent, hide}}, None) or (None, the sentence that refuses it)."""
+    out = {}
+    for item in [x for x in text.split(",") if x]:
+        bits = item.split(":")
+        if len(bits) != 3:
+            return None, "layout: look=%s is not NAME:ACCENT:PARTS (a dash for none, parts joined by +)" % item
+        name, accent, parts = bits
+        if name not in known:
+            return None, "layout: look names %r, which is not a component (known: %s)" % (name, ", ".join(known))
+        if name in out:
+            return None, "layout: look names %s twice" % name
+        if accent != "-" and accent not in SPEC_ACCENTS:
+            return None, "layout: the accent %r of %s is not one of %s" % (accent, name, ", ".join(SPEC_ACCENTS))
+        hide = []
+        for p in [x for x in parts.split("+") if x and x != "-"]:
+            if p not in SPEC_PARTS:
+                return None, "layout: the part %r of %s is not one of %s" % (p, name, ", ".join(SPEC_PARTS))
+            if p not in hide:
+                hide.append(p)
+        entry = dict(({"accent": accent} if accent != "-" else {}), **({"hide": hide} if hide else {}))
+        if not entry:
+            return None, "layout: look for %s names no accent and no part" % name
+        out[name] = entry
+    if not out:
+        return None, "layout: look= names nothing: leave it out instead"
+    return out, None
+
+
+def look_clean(raw, known):
+    """The look of a stored layout: only known component names, accents and parts from the closed lists."""
+    out = {}
+    for name, e in (raw.items() if isinstance(raw, dict) else []):
+        if name in known and isinstance(e, dict):
+            entry = {}
+            if e.get("accent") in SPEC_ACCENTS:
+                entry["accent"] = e["accent"]
+            hide = [p for p in SPEC_PARTS if isinstance(e.get("hide"), list) and p in e["hide"]]
+            if hide:
+                entry["hide"] = hide
+            if entry:
+                out[name] = entry
+    return out
+
+
 # The summary's components, in the default order and column (dash.html's BLOCKS; test_dashboard_layout checks both agree).
 LAYOUT_COMPONENTS = (("needs", "main"), ("map", "main"), ("tasks", "main"), ("lanes", "main"),
                      ("progress", "side"), ("agents", "side"), ("pace", "side"), ("tokens", "side"))
@@ -1358,12 +1804,14 @@ LAYOUT_SIZES = ("S", "M", "L")
 LAYOUT_FILE = ".uak/dash/layout.json"
 
 
-def layout_parse(words):
+def layout_parse(words, specs=()):
     """`main=A,B side=C hide=D tiles=queue:M,cost:S` -> ({main, side, hide[, tiles]}, None) or (None, the sentence that refuses it).
-    Strict: only the three columns and tiles, only known component names, each at most once, "needs" never hidden. A component it does not name takes its
+    `look=NAME:ACCENT:PART+PART,...` records the look of a component (UAK-167). SPECS are the names of the project's specs, which are tiles too.
+    Strict: only the three columns, tiles and look, only known component names, each at most once, "needs" never hidden. A component it does not name takes its
     default place in the page (a newer page may add components; an older team file keeps working)."""
     known = [n for n, _ in LAYOUT_COMPONENTS]
-    out, seen, tiles = {"main": [], "side": [], "hide": []}, set(), []
+    out, seen, tiles, tile_names = {"main": [], "side": [], "hide": []}, set(), [], list(LAYOUT_TILES) + [x for x in specs if x not in LAYOUT_TILES]
+    look = None
     if not words:
         return None, "layout --save needs the arrangement: main=NAME,NAME side=NAME,NAME [hide=NAME] (Edit in the page shows the command for yours)"
     for word in words:
@@ -1373,8 +1821,8 @@ def layout_parse(words):
                 return None, "layout: tiles= is given twice"
             for item in [x for x in names.split(",") if x]:
                 name, _, size = item.partition(":")
-                if name not in LAYOUT_TILES:
-                    return None, "layout: %r is not a tile (known: %s)" % (name, ", ".join(LAYOUT_TILES))
+                if name not in tile_names:
+                    return None, "layout: %r is not a tile (known: %s)" % (name, ", ".join(tile_names))
                 if size not in LAYOUT_SIZES:
                     return None, "layout: the size of %s is %r: it is S, M or L" % (name, size)
                 if name in [t["n"] for t in tiles]:
@@ -1383,8 +1831,15 @@ def layout_parse(words):
             if not tiles:
                 return None, "layout: tiles= names no tile: leave it out instead"
             continue
+        if col == "look" and eq:
+            if look is not None:
+                return None, "layout: look= is given twice"
+            look, why = look_parse(names, tile_names)
+            if why:
+                return None, why
+            continue
         if not eq or col not in out:
-            return None, "layout: %r is not main=, side=, hide= or tiles=" % word
+            return None, "layout: %r is not main=, side=, hide=, tiles= or look=" % word
         if out[col]:
             return None, "layout: %s= is given twice" % col
         if not [x for x in names.split(",") if x]:
@@ -1400,6 +1855,8 @@ def layout_parse(words):
             out[col].append(name)
     if tiles:
         out["tiles"] = tiles
+    if look:
+        out["look"] = look
     return out, None
 
 
@@ -1415,11 +1872,19 @@ def team_layout(root):
     known = {n for n, _ in LAYOUT_COMPONENTS}
     out = {k: [n for n in raw.get(k, []) if isinstance(n, str) and n in known] for k in ("main", "side", "hide")}
     tiles = []
+    try:
+        spec_names_known = [e["name"] for e in specs_collect(root)]
+    except OSError:
+        spec_names_known = []
+    known_tiles = list(LAYOUT_TILES) + spec_names_known
     for t in raw.get("tiles") if isinstance(raw.get("tiles"), list) else []:
-        if isinstance(t, dict) and t.get("n") in LAYOUT_TILES and t["n"] not in [x["n"] for x in tiles]:
+        if isinstance(t, dict) and t.get("n") in known_tiles and t["n"] not in [x["n"] for x in tiles]:
             tiles.append({"n": t["n"], "s": t.get("s") if t.get("s") in LAYOUT_SIZES else "S"})
     if tiles:
         out["tiles"] = tiles
+    look = look_clean(raw.get("look"), known_tiles)
+    if look:
+        out["look"] = look
     return out
 
 
@@ -1440,9 +1905,10 @@ def layout_main(argv):
             print("LAYOUT no team default (%s): every viewer starts from the page's own order" % LAYOUT_FILE)
         else:
             print("LAYOUT %s · main=%s side=%s hide=%s%s" % (LAYOUT_FILE, ",".join(cur["main"]), ",".join(cur["side"]), ",".join(cur["hide"]),
-                                                      " tiles=" + ",".join("%s:%s" % (t["n"], t["s"]) for t in cur["tiles"]) if cur.get("tiles") else ""))
+                                                      " tiles=" + ",".join("%s:%s" % (t["n"], t["s"]) for t in cur["tiles"]) if cur.get("tiles") else "")
+                  + (" look=" + ",".join("%s:%s:%s" % (n, e.get("accent", "-"), "+".join(e.get("hide", [])) or "-") for n, e in cur["look"].items()) if cur.get("look") else ""))
         return 0
-    lay, why = layout_parse(a.save)
+    lay, why = layout_parse(a.save, [e["name"] for e in specs_collect(root) if "spec" in e])
     if why:
         print(why, file=sys.stderr)
         return 2
@@ -1514,6 +1980,8 @@ def viewer_of(root, data):
 def main():
     if sys.argv[1:2] == ["layout"]:
         return layout_main(sys.argv[2:])
+    if sys.argv[1:2] == ["widget"]:
+        return widget_main(sys.argv[2:])
     ap = argparse.ArgumentParser(prog="uak dash")
     ap.add_argument("--watch", nargs="?", const=20, type=int, default=0)
     ap.add_argument("--open", action="store_true")
@@ -1557,6 +2025,10 @@ def main():
             data["live_url"] = (project_live_url(read(Path(root) / ".uak/PROJECT.md")) if a.claims
                                 else base_live_url(root))
             data["layout"] = team_layout(root)   # the team's default arrangement of the summary (UAK-165), or None
+            try:
+                data["specs"] = specs_collect(root)   # the components written as specs (UAK-167); the page validates them again
+            except OSError:
+                data["specs"] = []
             # UAK-212: the forge's checks (any run, once a minute at most) and the deployment (asked only under --watch). A failure
             # here is said in the component's data and never stops the refresh.
             try:
