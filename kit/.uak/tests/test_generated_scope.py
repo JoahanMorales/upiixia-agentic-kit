@@ -570,17 +570,23 @@ FLAG_FILE = "names a file of main, not a flag"
 LOCAL_TOOL = "names a file of main, not the interpreter"
 
 
+LINKS_ON_DISK = sys.platform.startswith("linux")
+
+
 def stage_link(r, repo, rel, to):
-    """A symbolic link of the base, staged in the index only: no link is written to disk on macOS and Windows. On Linux
-    it is checked out too, so the base's command follows it in the gate's checkout (the run before the fix lands)."""
+    """A symbolic link of the base, staged in the index only: no link is written to disk on macOS and Windows, where the
+    entry is marked skip-worktree instead (so `git add -A` keeps it and the proof sees no deleted file). On Linux it is
+    checked out too, so the base's command follows it in the gate's checkout (the run before the fix lands)."""
     blob = repo.parent / ("link-" + rel.replace("/", "_"))
     blob.write_bytes(to.encode("utf-8"))
     obj = r.g(repo, "hash-object", "-w", blob.as_posix()).stdout.strip()
     blob.unlink()
     r.run([r.git, "rm", "-q", "--cached", "--ignore-unmatch", "--", rel], cwd=repo, allowed=None)
     r.g(repo, "update-index", "--add", "--cacheinfo", "120000,%s,%s" % (obj, rel))
-    if sys.platform.startswith("linux"):
+    if LINKS_ON_DISK:
         r.g(repo, "checkout", "--", rel)
+    else:
+        r.g(repo, "update-index", "--skip-worktree", "--", rel)
 
 
 def with_links(r, links):
@@ -606,22 +612,22 @@ def a_generator_that_is_a_link_goes_to_the_human(r):
     gen_lines = lambda cmd: CI + "Generated: %s = %s\n" % (PAGE, cmd)
     labels = many(r, "link", [
         # A link elsewhere in the base changes nothing for a command that names none.
-        ("control", {"changes": regenerated(), "base_hook": with_links(r, {"docs/readme.link": "../pages/dash/head.part"}),
-                     "links": {"docs/readme.link": "../pages/dash/head.part"}}, accepted_check(PAGE)),
+        ("control", {"changes": regenerated(), "base_hook": with_links(r, {"docs/readme.link": "../pages/dash/head.part"})},
+         accepted_check(PAGE)),
         ("generator", {"changes": {"real/gen.sh": FORGED, PAGE: "forged\n"}, "paths": ("real/",),
                        "project": gen_lines("bash scripts/link.sh"), "base_extra": {"real/gen.sh": GEN_SH},
-                       "base_hook": with_links(r, linked), "links": linked},
+                       "base_hook": with_links(r, linked)},
          refused("Generated file " + PAGE, "scripts/link.sh", LINK)),
         ("argument", {"changes": {"real/body.part": "forged\n", PAGE: PARTS["pages/dash/head.part"] + "forged\n"},
                       "paths": ("real/",), "project": gen_lines("bash scripts/gen_arg.sh pages/link.part"),
                       "base_extra": {"scripts/gen_arg.sh": GEN_ARG, "real/body.part": "<p>old</p>\n"},
-                      "base_hook": with_links(r, arg), "links": arg},
+                      "base_hook": with_links(r, arg)},
          refused("Generated file " + PAGE, "pages/link.part", LINK)),
         # A link beside the generator, under the directory the guard watches for it, points out of it.
         ("beside", {"changes": {"real/helper.sh": FORGED_HELPER, PAGE: "forged\n"}, "paths": ("real/",),
                     "project": gen_lines("bash scripts/gen_src.sh"),
                     "base_extra": {"scripts/gen_src.sh": GEN_SRC, "real/helper.sh": HELPER},
-                    "base_hook": with_links(r, beside), "links": beside},
+                    "base_hook": with_links(r, beside)},
          refused("Generated file " + PAGE, "scripts/helper.sh", LINK)),
     ])
     # The guard alone, on a base whose links live only in its index: the word, a directory above it, a directory
