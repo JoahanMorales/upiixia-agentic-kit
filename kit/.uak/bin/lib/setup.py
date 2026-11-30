@@ -264,6 +264,7 @@ def windows_job_end(job, kill):
 CHILDREN = {}
 CHILD_LOCK = threading.Lock()
 CHILD_FILE = [None]
+CHILD_CLOSED = [False]  # UAK-214: set by the way out; the record is never written again
 CHILD_RECORD = "uak-wizard.children"
 KEY_FILE = "uak-wizard.key"
 
@@ -391,18 +392,38 @@ def report_left(pid, state):
 
 
 def write_children():
+    """UAK-214: the record is replaced whole (a temporary file beside it, then os.replace), so it is never seen empty or
+    half written; after the way out closed it nothing is written (a worker still starting git after the signal wrote it
+    again, and the process ended during that write)."""
     path = CHILD_FILE[0]
     if not path:
         return
     try:
         with CHILD_LOCK:
+            if CHILD_CLOSED[0]:
+                return
             lines = ["%d %s\n" % (pid, stamp) for pid, stamp in CHILDREN.items()]
             if lines:
-                Path(path).write_text("".join(lines), encoding="utf-8")
+                fresh = Path(str(path) + ".new")
+                fresh.write_text("".join(lines), encoding="utf-8")
+                os.replace(str(fresh), str(path))
             elif Path(path).exists():
                 Path(path).unlink()
     except OSError:
         pass
+
+
+def close_child_record():
+    """The way out (after stop_children): remove the record for good, under the lock every write takes, so a write and
+    the removal cannot cross and no later write creates it again."""
+    with CHILD_LOCK:
+        CHILD_CLOSED[0] = True
+        path = CHILD_FILE[0]
+        for name in ((str(path), str(path) + ".new") if path else ()):
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
 
 
 def track_child(pid, stamp=None):
@@ -5147,10 +5168,11 @@ def main():
     finally:
         server.server_close()  # the port is free before anything else is done
         stop_children()
+        close_child_record()
         server.forget_launcher()
         if announced:
             sweep_launchers(announced.parent / LAUNCH_RECORD)
-            for name in (announced.name, KEY_FILE, CHILD_RECORD):
+            for name in (announced.name, KEY_FILE):
                 try:
                     (announced.parent / name).unlink()
                 except OSError:

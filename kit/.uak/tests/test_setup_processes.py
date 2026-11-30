@@ -57,6 +57,15 @@ def alive(pid):
         return True
 
 
+def kill_if_alive(pid, is_alive=None):
+    """Clean-up by PID of a process this test started: it may still end on its own between the check and the signal."""
+    if pid and (is_alive or alive)(pid):
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:  # it ended by itself: that is what the clean-up wanted
+            pass
+
+
 def wait_until(check, seconds, step=0.1):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -238,6 +247,55 @@ def second_start_reuses_the_first(root, tmp):
     assert not listening(first.port), "the port is free once the first ends"
 
 
+def a_child_that_already_ended_is_not_an_error(root, tmp):
+    # The race of run 46332870612: the clean-up saw the child alive and it ended before the signal arrived.
+    if WINDOWS:
+        return
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(15)  # reaped: its number is free, os.kill says ProcessLookupError
+    kill_if_alive(proc.pid, lambda pid: True)  # the check said "alive" a moment before it ended
+    kill_if_alive(proc.pid)  # and the plain check after it ended
+    kill_if_alive(0)
+
+
+def a_write_after_the_way_out_leaves_no_record(root, tmp):
+    # The order traced on 2026-11-30: the way out removed uak-wizard.children, then the worker of the readiness check
+    # (refresh_progress -> branch_state -> git -> run_command -> track_child) wrote it again, and the process ended
+    # before or during that write: the record was left behind, with a line or empty.
+    m = wizard.MODULE
+    record = tmp / m.CHILD_RECORD
+    closed = getattr(m, "CHILD_CLOSED", None)
+    with m.CHILD_LOCK:
+        saved = dict(m.CHILDREN)
+        m.CHILDREN.clear()
+    saved_file, saved_closed = m.CHILD_FILE[0], closed[0] if closed else None
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait(15)  # a number this test owns that runs nothing: nothing here signals, the record only names it
+    try:
+        m.CHILD_FILE[0] = record
+        m.track_child(gone.pid, "1")
+        assert record.read_text(encoding="utf-8") == "%d 1\n" % gone.pid, "a running child is recorded, never empty"
+        way_out = getattr(m, "close_child_record", None) or (lambda: record.unlink())  # before the fix: main's unlink
+        way_out()
+        assert not record.exists(), "the way out removes the record"
+        late = threading.Thread(target=m.track_child, args=(gone.pid + 1, "2"))  # the worker, after the way out
+        late.start()
+        late.join(15)
+        assert not record.exists(), "a child recorded after the way out writes no record: %r" % (
+            record.read_text(encoding="utf-8") if record.exists() else "")
+        m.forget_child(gone.pid + 1)
+        m.forget_child(gone.pid)
+        assert not record.exists(), "nor does one forgotten after it"
+        assert not [p.name for p in tmp.iterdir() if p.name.startswith(m.CHILD_RECORD)], "and nothing of it is left"
+    finally:
+        with m.CHILD_LOCK:
+            m.CHILDREN.clear()
+            m.CHILDREN.update(saved)
+            if closed:
+                closed[0] = saved_closed
+        m.CHILD_FILE[0] = saved_file
+
+
 def stale_record_is_reaped(root, tmp):
     target = project(root, tmp)
     folder = gitdir(target)
@@ -279,8 +337,7 @@ def stale_record_is_reaped(root, tmp):
         assert "UAK SETUP http" in " ".join(second.out), second.out
     finally:
         second.stop()
-        if survivor and alive(survivor):
-            os.kill(survivor, signal.SIGKILL)  # by PID, only if the assertion above failed
+        kill_if_alive(survivor)  # by PID, only if the assertion above failed
 
 
 def idle_server_ends(root, tmp):
@@ -378,8 +435,8 @@ def no_child_survives_sigterm(root, tmp):
                 assert "install.sh --wizard" in said and "ended" in said, "it says why and how to open it again: %r" % said
         finally:
             wiz.stop()
-            if not WINDOWS and (pids / "child").is_file() and alive(int((pids / "child").read_text().strip())):
-                os.kill(int((pids / "child").read_text().strip()), signal.SIGKILL)  # by PID, only when an assertion failed
+            if not WINDOWS and (pids / "child").is_file():
+                kill_if_alive(int((pids / "child").read_text().strip()))  # by PID, only when an assertion failed
 
 
 def no_child_survives_sigkill_on_linux(root, tmp):
@@ -398,8 +455,7 @@ def no_child_survives_sigkill_on_linux(root, tmp):
         assert wait_until(lambda: not alive(child), 10), "the child dies with a server killed by SIGKILL (parent-death signal)"
     finally:
         wiz.stop()
-        if child and alive(child):
-            os.kill(child, signal.SIGKILL)  # by PID, only when the assertion failed
+        kill_if_alive(child)  # by PID, only when the assertion failed
     # stop() above removed nothing of the project's: the record is stale, and the next start cleans it
     again = Wizard(root, tmp, target)
     try:
@@ -859,7 +915,7 @@ def end(proc):
 def end_pid(pid, stamp):
     """A grandchild this test's own child started: ended by PID only while it is still that process."""
     if pid and stamp and wizard.MODULE.process_stamp(pid) == stamp:
-        os.kill(pid, signal.SIGKILL)
+        kill_if_alive(pid)
 
 
 def still_running_pid(pid):
@@ -1145,6 +1201,7 @@ TESTS = [second_start_reuses_the_first, idle_server_ends, closed_page_ends_the_s
          two_tabs_one_closes, cached_dashboard_keeps_time_moving, reopen_is_never_silent,
          two_simultaneous_starts_leave_one_server, invented_page_ids_are_not_kept,
          reopen_before_the_first_request_is_shown, reopen_notice_says_what_happened]
+TESTS += [a_child_that_already_ended_is_not_an_error, a_write_after_the_way_out_leaves_no_record]  # UAK-214
 TESTS += [stop_children_checks_the_start_time, start_time_check_is_pinned_in_three_places,  # UAK-196
           sweep_removes_only_its_own_folders, refused_record_is_bounded]
 
