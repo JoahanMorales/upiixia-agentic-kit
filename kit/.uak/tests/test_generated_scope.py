@@ -19,6 +19,12 @@ Paths, (c) the task changes nothing in the directory of the command's generator 
   a_variant_or_a_symlink_of_the_page_goes_to_the_human  DASH.html, PÁGINA.html for página.html, a symlink page
   a_page_another_live_task_holds_goes_to_the_human  another claim's Paths hold the page (or its directory)
   every_other_file_must_be_inside_the_paths         an Additive-Paths file, an empty new file, a part outside Paths
+  a_generator_the_guard_cannot_read_goes_to_the_human  a command with shell syntax, a flag before its generator, a word
+                                                    that is no file or directory of the base: the human (the first
+                                                    review's two reproductions run through the gate); the plain form lands
+  a_generated_output_beside_the_generator_goes_to_the_human  a changed Generated: file under the generator's directory,
+                                                    a changed file under a directory the command names: the human
+  a_page_another_live_task_holds_by_a_region_goes_to_the_human  a claim on the page by lines, function, block, row, new:
 
 Why: on 2026-11-29/30 the four tasks that changed the dashboard (UAK-166, UAK-163, UAK-211, UAK-212) were built,
 reviewed and approved, and each went to the human with "Edits a file outside Paths: kit/.uak/bin/lib/dash.html (Paths
@@ -52,6 +58,9 @@ GEN_LINES = "Generated: %s = %s\nGenerated: %s = %s\n" % (PAGE, CMD, SETUP, CMD)
 CI = "Merge-Engine: ci\nMerge-Engine-Checks: build (*, lint\n"
 DIFFERS = "Generated file %s differs from what its command produces (%s)" % (PAGE, CMD)
 SCOPE_HINT = "SCOPE? Files outside the Paths of HACK-001:"
+# A command with shell syntax, run by a plain one: PROJECT.md's `# proof: COMMAND` line (a_lib_page_whose_proof_fails_...).
+PROOF = "bash scripts/proof.sh"
+PROOF_SH = "eval \"$(sed -n 's/^# proof: //p' .uak/PROJECT.md)\"\n"
 
 
 def pages(parts):
@@ -114,6 +123,7 @@ def gate(r, name, changes, paths=("pages/",), project=None, base_extra=None, cla
     base.update(PARTS)
     base.update(pages(PARTS))
     base[GENERATOR] = GEN_SH
+    base["scripts/proof.sh"] = PROOF_SH
     base[".uak/PROJECT.md"] = "Mode: sprint\n" + (CI + GEN_LINES if project is None else project)
     base.update(base_extra or {})
     for rel, text in base.items():
@@ -359,7 +369,8 @@ def the_record_names_the_generated_files(r):
 
 def a_lib_page_whose_proof_fails_goes_to_the_human(r):
     def project(cmd, extra=""):
-        return CI + "Generated: %s = %s\n" % (PAGE, cmd) + extra
+        # Round 1: the guard reads only a plain command, so a proof that fails runs its command from PROOF_SH, a script of the base.
+        return CI + "Generated: %s = %s\n" % (PAGE, CMD if cmd == CMD else PROOF) + "# proof: %s\n" % cmd + extra
     def chmod(repo):
         r.g(repo, "update-index", "--chmod=+x", PAGE)
     edit = "Edits a file outside Paths: " + PAGE
@@ -417,11 +428,133 @@ def every_other_file_must_be_inside_the_paths(r):
     return "refused: " + ", ".join(labels[1:])
 
 
+# ---------------------------------------------------------------- the first review's holes (round 1)
+
+FORGED = "set -eu\nprintf 'forged\\n' > .uak/bin/lib/dash.html\n"
+NO_FORM = "names no file"  # the guard's refusal of a command it cannot read whole
+
+GUARD = r'''# $1 the engine's .uak/bin, $2 the repo, $3 the base SHA, $4 the page, $5 the commands (one a line), $6 the changed
+# paths, $7 the generated files, $8 a temp dir. The guard alone (rm_genlib_guard), one verdict a command.
+UAK_BIN=$1
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh; do . "$UAK_BIN/$l" || exit 9; done
+TXROOT=$8 BASE=main
+while IFS= read -r cmd <&3; do
+  if rm_genlib_guard "$2" "$3" "$4" "$cmd" "$6" "$7"; then echo "GUARD OK"; else printf 'GUARD REFUSED: %s\n' "$RM_REASON"; fi
+done 3< "$5"
+'''
+
+
+def guard(r, name, cmds, changed, outputs=(PAGE,)):
+    """rm_genlib_guard's verdict for each command on a base holding the generators, the parts and the page: a list of
+    "GUARD OK" / "GUARD REFUSED: reason", in the order of `cmds`."""
+    d = r.scratch / ("guard-" + name)
+    repo, tmp = d / "repo", d / "tmp"
+    for q in (repo, tmp):
+        q.mkdir(parents=True)
+    h = d / "guard.sh"
+    h.write_text(GUARD, encoding="utf-8", newline="\n")
+    r.g(repo, "init", "-q")
+    base = dict(PARTS, **pages(PARTS))
+    base.update({GENERATOR: GEN_SH, "scripts/gen_pages.py": "print('pages')\n", "scripts/kit_hashes.py": "print('hashes')\n",
+                 "my scripts/gen.sh": GEN_SH, "scripts/data.txt": "data\n", "pages/other/x.part": "x\n"})
+    for rel, text in base.items():
+        put(repo, rel, text)
+    r.g(repo, "add", "-A")
+    r.g(repo, "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-q", "-m", "base")
+    sha = r.g(repo, "rev-parse", "HEAD").stdout.strip()
+    for fname, lines in (("cmds", cmds), ("changed", changed), ("outputs", outputs)):
+        (d / fname).write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    out = r.run([r.bash, h.as_posix(), (r.package / ".uak/bin").as_posix(), repo.as_posix(), sha, PAGE, (d / "cmds").as_posix(),
+                 (d / "changed").as_posix(), (d / "outputs").as_posix(), tmp.as_posix()], cwd=d, allowed=None)
+    got = out.stdout.strip().splitlines()
+    expect(out.returncode == 0 and len(got) == len(cmds), "%s: the guard ran: %s" % (name, (out.stdout + out.stderr)[-600:]))
+    return got
+
+
+def a_generator_the_guard_cannot_read_goes_to_the_human(r):
+    # The two reproductions: the branch rewrites the generator to print "forged" and commits a "forged" page; the base's
+    # command names the generator in a form a split at blanks and quotes cannot read, next to a word that names a file.
+    quoted_gen = "my scripts/gen.sh"
+    labels = many(r, "form", [
+        ("dollar", {"changes": {GENERATOR: FORGED, PAGE: "forged\n"}, "paths": ("pages/", "scripts/"),
+                    "project": CI + "Generated: %s = D=scripts; bash $D/gen_page.sh pages/dash/head.part\n" % PAGE},
+         refused("Generated file " + PAGE, NO_FORM)),
+        ("quoted", {"changes": {quoted_gen: FORGED, PAGE: "forged\n"}, "paths": ("pages/", "my scripts/"),
+                    "project": CI + "Generated: %s = bash \"my scripts/gen.sh\" pages/dash/head.part\n" % PAGE,
+                    "base_extra": {quoted_gen: GEN_SH}},
+         refused("Generated file " + PAGE, NO_FORM)),
+        # The honest change under a command with shell syntax: it would pass the proof, it goes to the human all the same.
+        ("syntax", {"changes": regenerated(), "project": CI + "Generated: %s = %s && true\n" % (PAGE, CMD)},
+         refused("Generated file " + PAGE, NO_FORM)),
+        # The accepted form lands through the real gate: an interpreter, the generator, an argument that is a directory.
+        ("plain", {"changes": {"pages/setup/a.part": "<p>s2</p>\n", SETUP: "<p>s2</p>\n"},
+                   "project": CI + "Generated: %s = sh ./%s pages/other/\n" % (SETUP, GENERATOR),
+                   "base_extra": {"pages/other/x.part": "x\n"}}, accepted_check(SETUP)),
+    ])
+    human = [
+        "D=scripts; bash $D/gen_page.sh pages/dash/head.part",          # the first reproduction
+        "bash \"my scripts/gen.sh\" pages/dash/head.part",              # the second
+        CMD + " $UAK213_NONE",                                          # $
+        CMD + " `true`",                                                # backtick
+        "bash \"%s\"" % GENERATOR, "bash '%s'" % GENERATOR,             # quotes
+        CMD + "; true", CMD + " && true", CMD + " & wait",              # ; &
+        CMD + " | cat", CMD + " < pages/dash/head.part", CMD + " > /dev/null",  # | < >
+        "(%s)" % CMD,                                                   # ( )
+        CMD + " pages/dash/*.part", CMD + " pages/dash/head.par?", CMD + " pages/dash/[h]ead.part",  # * ? [
+        CMD + " pages/dash/{head,body}.part", CMD + " ~",               # { ~
+        CMD + " pages/dash/head\\.part",                                # backslash
+        "UAK213=1 " + CMD, CMD + " --out=pages/dash/head.part",         # = (assignment, a flag's value)
+        CMD + " #comment",                                              # #
+        "python3 -m scripts.gen_pages pages/dash/head.part",            # -m
+        "bash -c %s pages/dash/head.part" % GENERATOR,                  # a flag before the generator
+        CMD + " pages/dash/no-such.part",                               # an argument that is no file, beside a generator
+        "bash scripts/no-such.sh pages/dash/head.part",                 # a generator that is no file, beside a part
+        "perl " + GENERATOR,                                            # no known interpreter, no file
+        CMD + " /etc/hosts", CMD + " ../outside",                       # a path outside the repository
+        CMD + " pages/dash/cabezañ.part",                           # a character outside the plain set
+    ]
+    accepted = [
+        "python3 scripts/kit_hashes.py", "python3 scripts/gen_pages.py",  # this repository's own lines
+        CMD, "sh ./" + GENERATOR, GENERATOR + " --check", "python3 scripts/gen_pages.py --check",
+        CMD + " pages/other/x.part pages/other/", "\t" + CMD + "  " + PAGE + " ",
+    ]
+    got = guard(r, "forms", human + accepted, ["pages/setup/a.part", SETUP, PAGE])
+    wrong = ["%r: %s" % (c, v) for c, v in zip(human, got) if not (v.startswith("GUARD REFUSED: ") and NO_FORM in v)]
+    wrong += ["%r: %s" % (c, v) for c, v in zip(accepted, got[len(human):]) if v != "GUARD OK"]
+    expect(not wrong, "the guard reads a command whole or sends the page to the human:\n" + "\n".join(wrong))
+    return "gate: %s; guard: %d forms to the human, %d accepted" % (", ".join(labels), len(human), len(accepted))
+
+
+def a_generated_output_beside_the_generator_goes_to_the_human(r):
+    # Another Generated: file of the base that lies under the generator's directory, changed by the task: the proof of
+    # the page would run beside a file the branch wrote. A generated file elsewhere does not matter.
+    got = guard(r, "outputs", [CMD],
+                ["pages/setup/a.part", SETUP, PAGE, "scripts/data.txt"], outputs=(PAGE, SETUP, "scripts/data.txt"))
+    expect(got[0].startswith("GUARD REFUSED: ") and "scripts/data.txt" in got[0], "an output beside the generator: %r" % got[0])
+    far = guard(r, "outputs-far", [CMD], ["pages/setup/a.part", SETUP, PAGE], outputs=(PAGE, SETUP, "scripts/data.txt"))
+    expect(far == ["GUARD OK"], "an output the task does not change, a page elsewhere: %r" % far)
+    under = guard(r, "outputs-dir", [CMD + " pages/other/"], ["pages/other/x.part", PAGE])
+    expect(under[0].startswith("GUARD REFUSED: ") and "pages/other/x.part" in under[0], "a file under a directory the command names: %r" % under[0])
+    return "refused: scripts/data.txt beside the generator, a file under a named directory"
+
+
+def a_page_another_live_task_holds_by_a_region_goes_to_the_human(r):
+    held = [("lines", PAGE + "#10-20"), ("function", PAGE + "#render"), ("block", PAGE + "#block:header"),
+            ("row", PAGE + "#row:K1"), ("new", PAGE + "#new:panel"), ("new-row", PAGE + "#new:row:K2"),
+            ("case", ".uak/bin/lib/DASH.html#render"), ("second", "pages/other/, " + PAGE + "#10-20")]
+    labels = many(r, "region", [("control", {"changes": regenerated(), "claims": {"HACK-002": "pages/other/x.part#render"}}, accepted_check(PAGE))] +
+                  [(label, {"changes": regenerated(), "claims": {"HACK-002": paths}}, refused("Generated file " + PAGE, "HACK-002"))
+                   for label, paths in held])
+    return "refused: " + ", ".join(labels[1:])
+
+
 TESTS = [a_generated_page_under_lib_lands_without_a_human, a_page_that_differs_from_its_parts_is_refused,
          a_changed_generator_goes_to_the_human, another_lib_file_still_goes_to_the_human, done_does_not_warn_for_a_matching_page,
          the_record_names_the_generated_files, a_lib_page_whose_proof_fails_goes_to_the_human,
          a_variant_or_a_symlink_of_the_page_goes_to_the_human, a_page_another_live_task_holds_goes_to_the_human,
          every_other_file_must_be_inside_the_paths]
+TESTS += [a_generator_the_guard_cannot_read_goes_to_the_human, a_generated_output_beside_the_generator_goes_to_the_human,
+          a_page_another_live_task_holds_by_a_region_goes_to_the_human]
 NEEDS = {"a_generated_page_under_lib_lands_without_a_human": ("ok",), "a_page_that_differs_from_its_parts_is_refused": ("stale",),
          "a_changed_generator_goes_to_the_human": ("gen",), "done_does_not_warn_for_a_matching_page": ("ok", "stale", "other", "gen", "human", "empty"),
          "the_record_names_the_generated_files": ("ok", "stale", "other", "gen")}

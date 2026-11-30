@@ -879,50 +879,80 @@ rm_genlib_scope() {
   done < "$TXROOT/merge-genlib"
   return 0
 }
-# The generator of a command: each word of the BASE's command but a redirection's target (split at blanks, quotes and ; & | < > ( ) `) that names a
-# file of REF other than a generated file (`python3 scripts/gen.py` names scripts/gen.py). None: nothing proves the file
-# (`true`, `make pages`, a command that only reads the page), refused. A changed path (CHANGED, one a line) that is a
-# generator or lies under a generator's directory (letter case folded; a generator at the root: every path) is refused:
-# the proof would run the branch's generator, or a module it imports from beside it (scripts/random.py shadows the
-# standard one), and say yes to whatever the branch wrote. OUTPUTS: the generated files, never generators. Sets RM_REASON.
+# The generator of a command, read only when the BASE's command is in the one form the guard reads whole; anything else
+# goes to the human (fail closed). The form: a plain list of words split at blanks, every character a letter, a digit
+# or one of . _ / , : @ % + - (no $, backtick, quote, ; & | < > ( ) * ? [ ] { } ~ \ # = or any other character); an
+# optional interpreter first (bash, sh, python, python3, node); then the generator, a file of REF (`./` dropped) that is
+# no generated file; then arguments, each a flag (-x, --x) or a file or directory of REF, never . or .. or an absolute
+# path. A flag before the generator (`python3 -m mod`, `bash -c`) or a word that is no file or directory of REF (`true`,
+# `make pages`, `perl x`) is refused. Why (the first review of UAK-213): the earlier split at blanks and quotes skipped
+# words with $ and cut "my scripts/gen.sh" at its blank, so `D=scripts; bash $D/gen.sh pages/head.part` let a
+# rewritten generator land as long as one other word named a file. Guarded: the generator and each file argument with
+# their directory (a word at the root: every path), each directory argument whole. A changed path (CHANGED, one a line;
+# a generated file too: OUTPUTS, the base's generated files, are never generators but are no exception here) that is
+# guarded is refused, letter case folded: the proof would run the branch's generator, or a module it imports from
+# beside it (scripts/random.py shadows the standard one), and say yes to whatever the branch wrote. Sets RM_REASON.
 rm_genlib_guard() {
-  local repo=$1 ref=$2 gp=$3 cmd=$4 changed=$5 outputs=$6 gens tok p
+  local repo=$1 ref=$2 gp=$3 cmd=$4 changed=$5 outputs=$6 gens w t p why= gen= n=0 IFS=' 	'
   gens="$TXROOT/genlib-gens"; : > "$gens"
-  # The target of a redirection (> FILE, >> FILE) is written, never run: it is dropped before the split.
-  printf '%s\n' "$cmd" | sed 's/>>*[[:blank:]]*[^[:blank:];&|<>()]*//g' |
-    tr "\"';&|<>()\`$(printf '\t') " '\n\n\n\n\n\n\n\n\n\n\n\n' > "$TXROOT/genlib-words"
-  while IFS= read -r tok || [ -n "$tok" ]; do
-    while :; do case "$tok" in ./*) tok=${tok#./};; *) break;; esac; done
-    case "$tok" in ''|-*|*'='*|*'$'*|*'*'*|*'?'*|*'['*|/*|..|../*|*/../*) continue;; esac
-    grep -qxF -- "$tok" "$outputs" && continue
-    [ "$(git -C "$repo" cat-file -t "$ref:$tok" 2>/dev/null)" = blob ] && printf '%s\n' "$tok" >> "$gens"
-  done < "$TXROOT/genlib-words"
-  [ -s "$gens" ] || {
-    RM_REASON="Generated file $gp is under .uak/bin/lib/ and its command ($cmd) names no file of $BASE, so nothing proves its content: the human merges the PR"
+  # The character set is spelled out: a range such as a-z depends on the locale.
+  case "$cmd" in
+    *[!ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._/,:@%+\ \	-]*) why='it has shell syntax or a character outside the plain set';;
+  esac
+  [ -n "$why" ] || for w in $cmd; do
+    n=$((n + 1))
+    while :; do case "$w" in ./*) w=${w#./};; *) break;; esac; done
+    if [ -z "$gen" ]; then
+      [ "$n" != 1 ] || case "$w" in bash|sh|python|python3|node) continue;; esac
+      case "$w" in -*) why="the flag $w comes before its generator"; break;; esac
+    fi
+    case "$w" in -*) continue;; esac
+    w=${w%/}
+    case "$w" in ''|.|..|/*|../*|*/..|*/../*|*/.|*/./*|*//*) why="$w is no path inside $BASE"; break;; esac
+    t=$(git -C "$repo" cat-file -t "$ref:$w" 2>/dev/null)
+    if [ -z "$gen" ]; then
+      [ "$t" = blob ] || { why="$w is no file of $BASE"; break; }
+      ! grep -qxF -- "$w" "$outputs" || { why="$w is a generated file, not a generator"; break; }
+      gen=$w; printf '%s\n' "$w" >> "$gens"; continue
+    fi
+    case "$t" in
+      blob) grep -qxF -- "$w" "$outputs" || printf '%s\n' "$w" >> "$gens";;
+      tree) printf '%s/\n' "$w" >> "$gens";;
+      *) why="$w is no file or directory of $BASE"; break;;
+    esac
+  done
+  [ -n "$why" ] || [ -n "$gen" ] || why='it has no generator'
+  [ -z "$why" ] || {
+    RM_REASON="Generated file $gp is under .uak/bin/lib/ and its command ($cmd) names no file of $BASE the gate can hold: $why. The gate reads only [bash|sh|python|python3|node] FILE [ARG...], FILE a file of $BASE and each ARG a flag or a file or directory of $BASE, with no shell syntax: the human merges the PR"
     return 1
   }
-  p=$(awk 'FILENAME == ARGV[1] { g = tolower($0); gen[g] = 1; k = 0
+  # A line ending in / is a directory the command names: every path under it. A file: its directory (none: every path).
+  p=$(awk 'FILENAME == ARGV[1] { g = tolower($0); k = 0
+             if (substr(g, length(g), 1) == "/") { dir[g] = 1; next }
+             gen[g] = 1
              for (i = length(g); i > 0; i--) if (substr(g, i, 1) == "/") { k = i; break }
              if (k == 0) all = 1; else dir[substr(g, 1, k)] = 1; next }
-           FILENAME == ARGV[2] { out[$0] = 1; next }
-           ($0 in out) { next }
            { l = tolower($0); hit = all || (l in gen); for (d in dir) if (index(l, d) == 1) hit = 1; if (hit) { print; exit } }' \
-         "$gens" "$outputs" "$changed")
+         "$gens" "$changed")
   [ -z "$p" ] || {
     RM_REASON="Generated file $gp is under .uak/bin/lib/ and the task changes $p, its generator or a file beside it ($(head -n 1 "$gens"), run by: $cmd): the human merges the PR"
     return 1
   }
   return 0
 }
-# Another live claim ($TX/claims, not this task) whose Paths hold the generated file or a directory of it: refused. A
-# claim whose Paths do not parse is refused too (nothing says it does not hold it).
+# Another live claim ($TX/claims, not this task) whose Paths hold the generated file, whole or by any region, or a
+# directory of it: refused. A claim whose Paths do not parse is refused too (nothing says it does not hold it). A # that
+# starts no region name stays part of a path (`page.html#10-20`), so each such path counts also as the path before its
+# first #. Why (the first review of UAK-213): a claim on `PAGE#10-20` did not stop the release.
 rm_genlib_claims() {
   local gp=$1 c
   printf '%s' "$gp" | sed 's/#/\\#/g' > "$TXROOT/genlib-path"
   normalize_paths "$(cat "$TXROOT/genlib-path")" > "$TXROOT/genlib-one" 2>/dev/null || { RM_REASON="Generated file $gp: its path does not parse"; return 1; }
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
-    if ! normalize_paths "$(field "$c" Paths)" > "$TXROOT/genlib-held" 2>/dev/null || overlaps "$TXROOT/genlib-one" "$TXROOT/genlib-held"; then
+    if ! normalize_paths "$(field "$c" Paths)" > "$TXROOT/genlib-norm" 2>/dev/null ||
+       ! awk '{ print } index($0, "\t") == 0 && (k = index($0, "#")) > 1 { h = substr($0, 1, k - 1); sub(/\/+$/, "", h); if (h != "") print h }' "$TXROOT/genlib-norm" > "$TXROOT/genlib-held" ||
+       overlaps "$TXROOT/genlib-one" "$TXROOT/genlib-held"; then
       RM_REASON="Generated file $gp is under .uak/bin/lib/ and $(field "$c" ID), a live claim, holds it in its Paths: the human merges the PR"
       return 1
     fi
