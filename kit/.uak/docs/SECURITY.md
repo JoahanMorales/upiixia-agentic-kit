@@ -147,3 +147,25 @@ Anyone who can push to the repository can push to `claims`, and uak's commits th
 - `Review-Independence: human` in PROJECT.md makes the gate refuse an approval from another agent of the owner's own human.
 - Still trust-on-push: a collaborator who pushes raw commits to `claims` can forge a review by an existing identity or publish a backlog entry. With collaborators you do not trust, use `Review-Mode: gh` (approvals are GitHub reviews) and protect `main` with required reviews; the gate then cannot merge without them.
 
+
+## Dashboard components written as specs (UAK-167)
+
+A dashboard component can be a spec: a JSON file in `.uak/dash/widgets/` (committed, so it is reviewed like code) or in the person's `~/.uak/dash/widgets/`
+(or `UAK_DASH_HOME`). A spec is data, never a program:
+
+- **It never runs code.** The schema is a whitelist: only the keys `v name title source mark where group order desc max fields value accent hide`; any other
+  key (`script`, `url`, `style`, `onclick`…) is refused with a sentence naming it. Strings are bounded (a title 40 characters, a filter value 64, no control
+  character, and text that looks like an address or `javascript:` is refused); numbers are bounded; `source`, `mark`, `op`, fields, accents and parts are names
+  from closed lists. A file over 64 KiB, not JSON or not a plain file (a symlink is never followed) is refused.
+- **It never makes a request or reads outside the dashboard's data.** A source is a fixed projection of data the page already holds (`tasks`, `agents`,
+  `reviews`, `moves`, `messages`, `tokens`, `merges`, `checks`, `deploy`); the page's only network access is still the refresh of `data.js`.
+- **Its text is only text.** The page writes a title, a label or a value from a spec as a text node. It never builds `innerHTML`, a `style` string, or an
+  attribute value (including `aria-label` and `title`) from spec text; a test fails if its part uses any of them, `eval`, a function constructor, `fetch`,
+  a timer or an import, and feeds it markup in a title and in a filter value.
+- **An accent is a name, not a colour.** Only `ink` and `violet` are offered, tokens that are no state's colour; the page maps the name through a fixed table
+  to a CSS variable and sets `data-ac` to an element of that table, never to what the file said. A literal colour, `var(--…)` or a state token is refused. Parts
+  to hide work the same way (`data-hide`).
+- **Python and the page agree.** `dash.py` validates with `spec_check` when it reads a file, adds it to `data.specs` (with the sentence when refused) and the
+  page validates again from the same table: one test feeds both the same good and bad specs and compares the sentences.
+- **Writing a spec** (`uak dash widget --add`) validates first, writes through a new temporary file renamed onto `NAME.json`, never through a symlink, and only
+  in `.uak/dash/widgets/` or the person's directory; a name is a name (`a-z`, `0-9`, dashes), never a path.

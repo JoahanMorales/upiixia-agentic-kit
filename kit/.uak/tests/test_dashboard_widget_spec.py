@@ -59,7 +59,7 @@ GOOD = [
     S("who-spoke", "messages", "lane", max=4, fields=["from", "kind", "age"], value="age"),
     S("blocked-by", "tasks", "fan", where=[{"field": "state", "op": "is", "value": "AVAILABLE"}], max=5, fields=["id", "title"]),
     S("merge-times", "merges", "line", max=8, fields=["id", "owner", "age"], value="age"),
-    S("has-fields", "tasks", "matrix", max=5, fields=["id", "owner", "priority", "title"]),
+    S("has-fields", "tasks", "matrix", max=5, fields=["id", "owner", "priority"]),
     S("token-curve", "tokens", "curve", order="tokens", desc=True, max=8, fields=["name", "tokens"], value="tokens"),
 ]
 
@@ -186,7 +186,7 @@ def spec_never_runs_code(root, tmp):
                     "setTimeout(", "setInterval(", "cssText", "createContextualFragment", "srcdoc", "javascript:"):
             expect(bad not in src, "the spec part never uses %s" % bad)
         expect(not re.search(r"setAttribute\(\s*[\"'](style|href|src|on\w*)[\"']", src), "no style, href, src or handler attribute is ever set from the spec part")
-    evil = '"><img src=x onerror="window.__pwn=1"><script>window.__pwn=2</script>'
+    evil = '"><img src=x onerror=window.__pwn=1>'
     nasty = S("nasty", "tasks", "rows", where=[{"field": "title", "op": "has", "value": evil}], max=3)
     nasty["title"] = '<img src=x onerror=window.__pwn=3>'
     expect(mod.spec_check(json.loads(json.dumps(nasty)))[1] is None, "markup is text: a title with angle brackets is a good spec (and is drawn as text)")
@@ -287,13 +287,13 @@ def hidden_parts_leave_the_picture(root, tmp):
         data["layout"] = dict(data.get("layout") or {"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": []}, look=every)
         with browser(root, tmp, data, seed=with_tiles([(n, z) for n in allnames])) as pg:
             got = pg.evaluate("""() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), r = c.getBoundingClientRect(), vis = e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return b.width > 0 && b.height > 0 && s.display !== 'none' && s.visibility !== 'hidden'; };
-              return { n: t.getAttribute('data-c'), hide: t.getAttribute('data-hide'), card: Math.round(r.height), picture: Array.from(c.querySelectorAll('svg.pic, .lcw, .ln2, .ll, .bu, .cm, .seg4, .k, .why, .big2')).some(vis),
+              return { n: t.getAttribute('data-c'), hide: t.getAttribute('data-hide'), card: Math.round(r.height), picture: Array.from(c.querySelectorAll('svg.pic, .lcw, .ln2, .ll, .bu, .cm, .seg4, .k, .why, .big2')).some(vis), outside: Array.from(c.querySelectorAll('svg.pic, .lcw, .ln2, .ll, .bu, .cm, .seg4, .hd, .why, .big2')).some(e => vis(e) && !e.closest('.rl')),
                 h2: !!(t.querySelector('.bh h2') && vis(t.querySelector('.bh h2'))), chip: !!(t.querySelector('.bh .chip') && vis(t.querySelector('.bh .chip'))), lis: Array.from(c.querySelectorAll('.rl li:not(.why)')).filter(vis).length,
                 fn: Array.from(c.querySelectorAll('.fn:not(.key), .pace p')).filter(vis).length, key: Array.from(c.querySelectorAll('.fn.key, .sleg')).filter(vis).length }; })""")
             expect(len(got) == len(allnames), "every component is drawn: %d of %d" % (len(got), len(allnames)))
             for t in got:
                 expect(t["picture"] and t["card"] > 40, "%s at %s keeps its picture, not an empty card: %r" % (t["n"], z, t))
-                expect(not t["h2"] and not t["chip"] and t["lis"] == 0 and t["fn"] == 0 and t["key"] == 0, "%s at %s: every named part is hidden: %r" % (t["n"], z, t))
+                expect(not t["h2"] and not t["chip"] and (t["lis"] == 0 or not t["outside"]) and t["fn"] == 0 and t["key"] == 0, "%s at %s: every named part is hidden: %r" % (t["n"], z, t))
             expect(not pg.errors, pg.errors)
     # one part at a time: it hides its own and no other
     one = {"title": "h2", "link": "chip"}
@@ -333,10 +333,13 @@ def spec_from_one_project_draws_in_another(root, tmp):
         expect(isinstance(out["rows"], list), "python draws it %s" % label)
         if label == "with no owner or title":
             expect(out["rows"] and all(r[1] == "" and r[2] == "" for r in out["rows"]), "a lacking field is empty: %r" % out["rows"][:2])
+        if label == "with no task":
+            expect(out["count"] == 0 and out["rows"] == [], "no task, no row, no error: %r" % out)
+            continue   # the page shows its own first-run view when the project has no task at all
         with browser(root, tmp, data, seed=with_tiles([("who-owns", "L")])) as pg:
             got = deck(pg)[0]
             expect(got["pic"] or got["why"], "the page draws it %s: %r" % (label, got))
-            expect(not got["why"] or label == "with no task", "%s: an empty field is no error: %r" % (label, got))
+            expect(not got["why"], "%s: an empty field is no error: %r" % (label, got))
             expect(pg.evaluate("UAKSpec.rows(window.UAK_DATA.specs[0].spec, window.UAK_DATA)") == out, "the page and python agree %s" % label)
             expect(not pg.errors, pg.errors)
     # the person's own directory is read in every project

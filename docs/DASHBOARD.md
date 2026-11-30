@@ -479,3 +479,64 @@ from loading them. When a file is missing the welcome screen simply has no video
 | "Visual setup needs Python 3.8+." | Install Python, or use `install.sh --mode sprint|marathon TARGET`. |
 | No browser opened | Open the printed address yourself (or you used `--no-open`). |
 | You want to stop | Press Ctrl+C in the terminal. Closing the tab does not stop the server. |
+
+## Components written as specs, and the look of every component (UAK-167)
+
+A component of the area under the two columns can be a **spec**: a small JSON file, not code. It names a source of the dashboard's own data, a filter,
+a grouping, an order, a maximum, the fields to show and one of the page's own marks. The page draws it with the marks of the other components, in the same
+chrome (title line, link chip, card) and in S, M and L; the content changes with the size, not the scale. A spec is a first step of an agent's interface:
+an agent (or a person) writes the file, `uak dash` carries it to the page at its next refresh, and the page makes no request of its own.
+
+Where they live: `.uak/dash/widgets/NAME.json` (the project's; a task or the human commits it) and `$UAK_DASH_HOME/widgets/NAME.json`, by default
+`~/.uak/dash/widgets/` (the person's own, in every project of theirs; the project's wins on a name). The file name is the spec's name.
+
+```
+bash .uak/bin/uak dash widget --list
+bash .uak/bin/uak dash widget --check FILE [--claims DIR]    validates, then says as text what it would draw with this project's data
+bash .uak/bin/uak dash widget --add FILE [--person]          validates, writes .uak/dash/widgets/NAME.json (or the person's directory)
+bash .uak/bin/uak dash widget --export NAME [--person]       prints the spec as JSON
+bash .uak/bin/uak dash widget --remove NAME [--person]
+```
+
+The schema (`v` is 1; any other key is refused, naming it; `dash.py` `spec_check` and the page's `UAKSpec.check` say the same sentence):
+
+| Key | Meaning |
+|---|---|
+| `name`, `title`, `source`, `mark` | required. `name`: `a-z`, `0-9`, dashes, 1 to 32, not a built-in component. `title`: text of 1 to 40 characters, never an address. |
+| `source` | `tasks`, `agents`, `reviews`, `moves`, `messages`, `tokens`, `merges`, `checks` or `deploy`: a list of rows made from the data the page already holds. Each has fixed fields (text or number); a field the data lacks is empty. |
+| `mark` | `number`, `rows`, `column`, `lane`, `fan`, `line`, `lollipop`, `bars`, `matrix` or `curve`: the marks of the other components. |
+| `where` | up to 3 clauses `{"field", "op", "value"}`, all must hold. `op` is `is`, `not`, `has` (contains), `gt` or `lt` (numbers). `value` is text of at most 64 characters or a number within a billion. |
+| `group`, `order`, `desc`, `max` | count rows per value of a field (the rows become `{field, count}`); sort by a field of the rows; `max` rows, 1 to 12 (default 6). |
+| `fields` | 1 to 3 fields to show (default: the first three, or the group and its count). |
+| `value` | the number field the mark draws (needed by `column`, `lane`, `line`, `lollipop`, `bars`, `curve`; `count` when grouped). Marks scale it to the largest value shown; `lane` and `line` read it as seconds ago. |
+| `accent`, `hide` | optional default look (below). |
+
+Two example specs:
+
+```json
+{"v": 1, "name": "open-work", "title": "Oldest open work", "source": "tasks", "mark": "lollipop", "value": "age",
+ "where": [{"field": "state", "op": "not", "value": "INTEGRATED"}], "order": "age", "desc": true, "max": 5, "fields": ["id", "title", "age"]}
+{"v": 1, "name": "by-state", "title": "Tasks by state", "source": "tasks", "mark": "bars", "group": "state", "order": "count", "desc": true}
+```
+
+A spec is offered in the catalogue under its own category, **Specs** (shown only when the project has one), and is placed, sized, saved and removed like any
+component: `bash .uak/bin/uak dash layout --save tiles=open-work:M` records it by name (a name no spec has is refused). A spec the page cannot draw (refused
+by the schema, unreadable) is a component that says why in its place and changes nothing else. What a spec cannot do is in `.uak/docs/SECURITY.md`.
+
+### The look
+
+Every component, built in or spec, can be given a look from closed lists, never free values: an **accent** (`ink` or `violet`: names of tokens of the design
+system that are no state's colour, so pass, fail and wait keep theirs; the colour of each name is in every palette, light and dark) and **parts** that are
+hidden: `title` (the title line), `sentence` (the sentences that say what to look at), `legend`, `rows` (the detail rows) and `link` (the chip that goes to
+the tab). The page keeps its contrast and spacing; hiding every part leaves the picture (a part that would leave the card empty is kept).
+
+The look is stored in the layout, next to the arrangement, as `look` (a layout without it reads exactly as before):
+
+```json
+{"v": 1, "main": [...], "side": [...], "hide": [], "tiles": [{"n": "open-work", "s": "M"}],
+ "look": {"open-work": {"accent": "violet", "hide": ["title", "rows"]}, "queue": {"accent": "ink"}}}
+```
+
+`uak dash layout --save main=… tiles=… look=NAME:ACCENT:PART+PART,NAME:ACCENT:-` writes it (a dash means none; unknown names, accents and parts are refused;
+the file is replaced whole, like `--save` always does). The page reads the team's `look` for every viewer; a spec's own `accent` and `hide` are the default
+when the layout says nothing for it.

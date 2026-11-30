@@ -110,9 +110,9 @@
     ["merges", () => L('Last integrations'), "board", 'Board', mergesModel, 1], ["clock", () => L('Event clock'), "board", 'Board', clockModel, 2],
     ["cost", () => L('Cost per task'), "tokens", 'Tokens', costModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; });
   var TILE_NAMES = TILES.map(t => t.n);
-  var CATS = ['Decide', 'The team', 'Time and cost', 'Verify'];
+  var CATS = ['Decide', 'The team', 'Time and cost', 'Verify', 'Specs'];   // the fifth is offered only when the project has specs (js-22)
   var ASK = { queue: () => L('Which reviews are about to expire?'), blockers: () => L('What holds the rest back?'), talk: () => L('Who is talking to whom, and what do they want from me?'), mine: () => L('What are my agents doing right now?'), merges: () => L('What landed, and at what rhythm?'), clock: () => L('Is the plan keeping up with the clock?'), cost: () => L('Which task is over its estimate?') };
-  var CATSUB = [() => L('What needs a decision from you.'), () => L('Who is doing what, and who is talking to whom.'), () => L('The clock, the plan and the tokens.'), () => L('What fails and what is live.')];
+  var CATSUB = [() => L('What needs a decision from you.'), () => L('Who is doing what, and who is talking to whom.'), () => L('The clock, the plan and the tokens.'), () => L('What fails and what is live.'), () => L('Components written as a small JSON file.')];
   function rowNode(r, sz) {
     var big = sz === "L", sm = big ? r.l : r.s, txt = h("div", { style: "min-width:0" }, [h("span", { class: "t", text: r.t }), sm ? h("small", { text: sm }) : null, big && r.more ? h("small", { text: r.more }) : null]);
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
@@ -133,7 +133,9 @@
   }
   function tileNode(def, d, sz, x) {
     var o = def.model(d);
-    return h("section", { class: "blk tile sz-" + sz + (o.why ? " nil" : ""), "data-c": def.n, "data-sz": sz, "aria-label": def.title() }, [h("div", { class: "bh" }, [h("h2", { text: def.title() }), !o.why && o.n ? h("span", { class: "n", text: o.n }) : null,
-      h("div", { class: "x" }, [x || h("button", { class: "chip", type: "button", text: T(def.tabName), on: function () { go(def.tab); } })])]), h("div", { class: "card" }, [tileBody(o, sz)])]);
+    var sec = h("section", { class: "blk tile sz-" + sz + (o.why ? " nil" : ""), "data-c": def.n, "data-sz": sz, "aria-label": def.spec ? null : def.title() }, [h("div", { class: "bh" }, [h("h2", { text: def.title() }), !o.why && o.n ? h("span", { class: "n", text: o.n }) : null,
+      h("div", { class: "x" }, [x || h("button", { class: "chip lk", type: "button", text: T(def.tabName), on: function () { go(def.tab); } })])]), h("div", { class: "card" }, [tileBody(o, sz)])]);
+    lookApply(sec, def, d, !!x && x.className === "x");   // the look from the layout (js-22): an accent and parts hidden, from closed lists
+    return sec;
   }
   /* widgets:end */
