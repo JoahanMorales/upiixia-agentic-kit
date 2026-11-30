@@ -22,3 +22,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-205 | 1795905781 | JoahanMorales | las dos aserciones se movieron a una función nueva sin cambiar lo que comprueban
 - UAK-166 | 1795985083 | JoahanMorales | the bound of dash.html goes from 256 to 320 KiB, as the amend v612-amend-166-size.md says
 - UAK-163 | 1795992400 | JoahanMorales | the join screen is written like the other screens, so the order assertion of the ten setup screens leaves it out
+- UAK-214 | 1796063678 | JoahanMorales | the changed lines are clean-ups that signal a process by number, not assertions; kill_if_alive replaces the check-then-kill that raced (the first criterion of the task)
