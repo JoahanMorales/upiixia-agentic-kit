@@ -16,6 +16,7 @@ checks of the tasks' open pull requests, with gh, once a minute at most; and, on
 import argparse
 import http.client
 import json
+import math
 import os
 import re
 import shutil
@@ -2381,18 +2382,172 @@ def ui_actions(spec_names):
             "never": "the team's layout, PROJECT.md, the claims and the tasks are not touched by any action"}
 
 
+def un_round(x):
+    return int(math.floor(x + 0.5))   # the page's Math.round: halves go up
+
+
+def un_empty(why):
+    return {"state": "empty", "why": why}
+
+
+def un_viewer(data):
+    """Who the page takes as the person looking (js-10 viewer()): the human agent seen last."""
+    best = None
+    for a in data.get("agents") or []:
+        if a.get("is_human") and (best is None or (a.get("last_seen") or 0) > (best.get("last_seen") or 0)):
+            best = a
+    return best["name"] if best else ""
+
+
+def un_queue(d):
+    late = [t for t in d.get("tasks") or [] if t.get("state") == "REVIEW" and t.get("sub")]
+    if not late:
+        return un_empty("no review is waiting")
+    return {"waiting": len(late), "over_lease": len([t for t in late if t["sub"].get("late")])}
+
+
+def un_blockers(d):
+    tasks = d.get("tasks") or []
+    dep, openn = {}, {t["id"]: t for t in tasks if t.get("state") not in ("INTEGRATED", "CANCELLED")}
+    unb = {}
+    for t in tasks:
+        ids = []
+        for x in re.findall(r"[A-Z][A-Z0-9]*-\d+", re.sub(r"\([^)]*\)", "", t.get("depends") or "")):
+            if x != t["id"] and x not in ids:
+                ids.append(x)
+        for x in ids:
+            unb.setdefault(x, []).append(t["id"])
+    found = []
+    for tid in openn:
+        seen, todo = [], [tid]
+        while todo:
+            for x in unb.get(todo.pop(0), []):
+                if x in openn and x not in seen and x != tid:
+                    seen.append(x)
+                    todo.append(x)
+        if seen:
+            found.append((-len(seen), tid))
+    if not found:
+        return un_empty("nothing waits for another task")
+    found.sort()
+    return {"blockers": len(found), "behind_top": -found[0][0], "top": found[0][1]}
+
+
+def un_talk(d):
+    msgs, me = d.get("messages") or [], un_viewer(d)
+    if not msgs:
+        return un_empty("no messages yet")
+    def you(m):
+        return any(x == "human" or (me and x == me) for x in (re.sub(r"^(agent|task):", "", str(y)) for y in m.get("to") or []))
+    return {"messages": len(msgs), "for_you": len([m for m in msgs if you(m)])}
+
+
+def un_mine(d):
+    me = un_viewer(d)
+    if not me:
+        return un_empty("no identity: set UAK_HUMAN")
+    by_agent = {a["name"]: a for a in d.get("agents") or []}
+    by_task = {t["id"]: t for t in d.get("tasks") or []}
+    now, rows, building = d.get("generated") or 0, 0, 0
+    for a in d.get("agents") or []:
+        if a.get("is_human") or not (a["name"] == me or by_agent[a["name"]].get("human") == me):
+            continue
+        rows += 1
+        live = (a.get("tasks") or [None])[0]
+        t = by_task.get(live["id"]) if live else None
+        stalled = bool(t and (t.get("stalled") or (t.get("state") == "CLAIMED" and t.get("lease") and t["lease"] < now)))
+        waiting = bool(t and isinstance(t.get("waiting_on"), list) and t["waiting_on"])
+        if t and not stalled and t.get("state") == "CLAIMED" and not waiting:
+            building += 1
+    return {"agents": rows, "building": building} if rows else un_empty("none of the person's agents is working")
+
+
+def un_merges(d):
+    done = [t for t in d.get("tasks") or [] if t.get("state") == "INTEGRATED"]
+    if not done:
+        return un_empty("nothing has been integrated yet")
+    g = d.get("generated") or 0
+    return {"integrated": len(done), "since_last_s": max(0, g - (max(t.get("updated") or 0 for t in done) or g))}
+
+
+def un_clock(d):
+    p, g = d.get("progress") or {}, d.get("generated") or 0
+    if d.get("mode") != "sprint":
+        return un_empty("only in Hackathon mode")
+    fz, st = d.get("freeze") or 0, d.get("started") or 0
+    if not fz or not st or fz <= st:
+        return un_empty("no freeze set")
+    gone = max(0, min(100, un_round(100 * (g - st) / (fz - st))))
+    return {"plan_done_pct": p.get("done", 0), "time_gone_pct": gone, "gap_points": p.get("done", 0) - gone}
+
+
+def un_cost(d):
+    bt = (d.get("tokens") or {}).get("by_task") or {}
+    by, items, tok, hrs = {t["id"]: t for t in d.get("tasks") or []}, [], 0, 0.0
+    for k, v in bt.items():
+        m = re.match(r"^([\d.]+)\s*h\b", (by.get(k) or {}).get("estimate") or "")
+        hh = float(m.group(1)) if m else 0
+        if k in by and v > 0 and hh > 0:
+            tok, hrs = tok + v, hrs + hh
+            items.append((k, v / hh))
+    if not items:
+        return un_empty("no task with spend has an estimate in hours" if any(v > 0 for v in bt.values()) else "no token spend recorded")
+    avg = tok / hrs
+    pct = sorted(((-un_round(100 * r / avg), k) for k, r in items))
+    return {"tasks": len(items), "over_average": len([x for x in pct if -x[0] > 100]), "top_task": pct[0][1], "top_pct": -pct[0][0]}
+
+
+def un_countdown(d):
+    dl, p = (d.get("event") or {}).get("deadline") or 0, d.get("progress") or {}
+    if not dl:
+        return un_empty("no deadline set")
+    rem = dl - (d.get("generated") or 0)
+    left = max(0, (p.get("total") or 0) - ((p.get("states") or {}).get("INTEGRATED") or 0))
+    return {"seconds_left": max(0, rem), "past": rem <= 0, "tasks_left": left}
+
+
+def un_checks(d):
+    c = d.get("checks") or {}
+    if c.get("state") != "ok" or not c.get("prs"):
+        return un_empty("no pull request to show (%s)" % ("no_prs" if c.get("state") == "ok" else c.get("state") or "not_asked"))
+    prs = c["prs"]
+    n = {k: len([p for p in prs if p.get("state") == k]) for k in ("fail", "running", "missing")}
+    return {"pull_requests": len(prs), "failing": n["fail"], "running": n["running"], "not_reported": n["missing"], "figure": n["fail"] or n["running"] or n["missing"] or len(prs)}
+
+
+def un_deploy(d):
+    p = d.get("deploy") or {"state": "none"}
+    if p.get("state") != "ok":
+        return un_empty("no answer to show (%s)" % p.get("state"))
+    ans = p.get("answers") or []
+    return {"answers": len(ans), "misses": len([a for a in ans if a.get("code") is None]), "last_code": ans[-1].get("code"), "last_ms": ans[-1].get("ms")}
+
+
+# One entry per component the catalogue places (LAYOUT_TILES): a component without one is a bug the tests name.
+UI_NUMBERS = {"queue": un_queue, "blockers": un_blockers, "talk": un_talk, "mine": un_mine, "merges": un_merges, "clock": un_clock, "cost": un_cost,
+              "countdown": un_countdown, "checks": un_checks, "deploy": un_deploy}
+
+
 def ui_numbers(name, spec, data):
-    """The numbers a component shows now, from the dashboard's own data: the headline figures a person reads on its card."""
-    tasks = data.get("tasks") or []
+    """The numbers a component shows now, from the dashboard's own data: the headline figures a person reads on its card, or {"state": "empty", "why"}
+    when the card shows none (the data it draws from is absent)."""
     if spec is not None:
         return {"lines": [str(x)[:200] for x in spec_text(spec, data)[:8]]}
-    if name == "queue":
-        return {"waiting": len([t for t in tasks if t.get("state") == "REVIEW" and t.get("sub")])}
-    if name == "merges":
-        return {"integrated": len([t for t in tasks if t.get("state") == "INTEGRATED"])}
-    if name == "talk":
-        return {"messages": len(data.get("messages") or [])}
-    return {}
+    fn = UI_NUMBERS.get(name)
+    return fn(data) if fn else un_empty("no numbers are defined for this component")
+
+
+def ui_data(root, claims):
+    """The data the page draws from, as `uak dash` builds it (what --state and the page both read)."""
+    c, backlog = snapshot(root, claims)
+    tmp = None if claims else c
+    try:
+        data = build(Path(c), backlog, project_name(root), root)
+    finally:
+        if tmp:
+            shutil.rmtree(tmp, ignore_errors=True)
+    data["checks"] = data.get("checks") or {}
+    return data
 
 
 def ui_state(root, claims):
@@ -2400,15 +2555,7 @@ def ui_state(root, claims):
     spec_names = [e["name"] for e in entries if "spec" in e]
     st = ui_load(root, spec_names)
     lay, source = ui_base(root, st, spec_names)
-    tmp = None
-    try:
-        c, backlog = snapshot(root, claims)
-        tmp = None if claims else c
-        data = build(Path(c), backlog, project_name(root), root)
-        data["checks"] = data.get("checks") or {}
-    finally:
-        if tmp:
-            shutil.rmtree(tmp, ignore_errors=True)
+    data = ui_data(root, claims)
     specs = {e["name"]: e["spec"] for e in entries if "spec" in e}
     look = lay.get("look", {})
     placed = [{"name": n, "kind": "component", "column": "main" if n in lay["main"] else "side"} for n in lay["main"] + lay["side"]]
