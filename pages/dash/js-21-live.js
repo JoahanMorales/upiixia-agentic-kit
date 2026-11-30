@@ -1,7 +1,7 @@
   /* live:begin */
   // Checks and Deployment (UAK-212): what the forge says about the open pull requests of the tasks, and whether the Live-URL answers. Both draw the
   // data dash.py sends (data.checks, data.deploy) and nothing else: the page asks nobody. Names and titles come raw from the forge: text nodes only.
-  var CK = { pass: ["✓", "passed"], fail: ["×", "failed"], run: ["…", "running"], missing: ["–", "not reported"] };   // a letter or shape per state, never colour alone
+  var CK = { pass: ["✓", "passed"], fail: ["×", "failed"], run: ["", "running"], missing: ["–", "not reported"] };   // a letter or shape per state, never colour alone
   function ckKind(c) { return c === "running" ? "run" : c; }
   function ckCell(name, c, sm) {
     var k = ckKind(c), s = CK[k] || CK.missing;
@@ -31,9 +31,9 @@
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing'), "bad"] : run ? [run, L('pull requests running'), ""] : miss ? [miss, L('pull requests not reported'), ""] : [prs.length, L('pull requests passing'), ""];
     var rows = prs.map(function (p) { var say = ckSay(p); return row(h("span", { class: "tid", text: "#" + p.pr }), p.title || p.task, say, say + " · " + p.task + (p.unread ? " · " + p.unread + " " + L('unread') : ""), p.task, p.state === "fail"); });
-    var legend = [h("span", { text: CK.pass[0] + " " + L('passed') + " · " + CK.fail[0] + " " + L('failed') + " · " + CK.run[0] + " " + L('running') + " · " + CK.missing[0] + " " + L('not reported') })];
+    var legend = [h("span", { text: CK.pass[0] + " " + L('passed') + " · " + CK.fail[0] + " " + L('failed') + " · " + "\u25d0 " + L('running') + " · " + CK.missing[0] + " " + L('not reported') })];
     return { n: prs.length + (fail ? " · " + fail + " " + L('failing') : ""), k: String(k[0]), kc: k[2], cap: k[1],
-      pic: { S: () => ckMatrix(c, 4, 4, 1), M: () => ckMatrix(c, 4, 4, 0, 32), L: () => ckMatrix(c, 6, 6, 0, 56) }, mr: 3, lr: 6,
+      pic: { S: () => ckMatrix(c, 4, 4, 1), M: () => ckMatrix(c, 3, 4, 0, 32), L: () => ckMatrix(c, 6, 6, 0, 56) }, mr: 3, lr: 6,
       side: { M: () => h("ul", { class: "rl" }, rows.slice(0, 3).map(r => rowNode(r, "M"))), L: () => h("ul", { class: "rl" }, rows.slice(0, 5).map(r => rowNode(r, "L"))) },
       foot: { L: () => fnNode(legend) },
       fn: { S: [f.state === "pass" ? h("span", { text: prs.length + " " + L('pull requests passing') }) : h("span", { class: f.state === "fail" ? "bad" : null, text: "#" + f.pr + " " + ckSay(f) })] } };
@@ -64,8 +64,8 @@
       st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url : st === "off" ? L('The live check is off (Live-Check: off in .uak/PROJECT.md).') :
       st === "error" ? L('The live check failed:') + " " + (p.why || "") : L('No Live-URL: write Live-URL: https://your.app in .uak/PROJECT.md, on the base branch.'));
     var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
-    var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length : L('no miss in the last') + " " + ans.length), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
-    var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));
+    var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
+    var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));
     var side = big => h("div", { class: "big2" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (bad ? " bad" : ""), text: up ? String(last.code) : dpMiss(last) }), h("span", { class: "cap", text: up ? L('answered') : L('did not answer') })]),
       h("p", { class: "fn dpu", text: url }), h("p", { class: "fn" }, [h("span", { text: up ? last.ms + " ms, " + ago(last.t, now) + " " + L('ago') : ago(last.t, now) + " " + L('ago') })])].concat(big ? [h("p", { class: "fn", text: tail })] : []));
     return { n: dpHost(url), k: up ? last.ms + " ms" : dpMiss(last), kc: bad ? "bad" : "", cap: up ? when : L('last try') + ", " + ago(last.t, now) + " " + L('ago'),

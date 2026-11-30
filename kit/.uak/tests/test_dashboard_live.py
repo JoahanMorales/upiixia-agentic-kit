@@ -832,7 +832,7 @@ PRS = [
     {"task": "T-1", "title": "build the base", "pr": 7, "url": "https://x/pull/7", "state": "fail", "c": ["fail", "pass", "running", "missing"], "failed": ["lint"], "unread": 0},
     {"task": "T-2", "title": "first review", "pr": 8, "url": "https://x/pull/8", "state": "running", "c": ["pass", "pass", "running", "pass"], "failed": [], "unread": 0},
     {"task": "T-3", "title": "second review", "pr": 9, "url": "https://x/pull/9", "state": "pass", "c": ["pass", "pass", "pass", "pass"], "failed": [], "unread": 0}]
-GLYPH = {"pass": "✓", "fail": "×", "run": "…", "missing": "–"}
+GLYPH = {"pass": "✓", "fail": "×", "run": "", "missing": "–"}
 
 
 def checks_of(state="ok", prs=PRS, names=NAMES, why="", count=3):
@@ -940,11 +940,11 @@ def deployment_draws_the_answers(root, tmp):
     for t in (s, m, l):
         expect(len(find(t, lambda y: y["t"] == "path" and "x" in classes(y) and "miss" in classes(y))) == 1, "the missed answer is marked once")
         expect(len(find(t, lambda y: y["t"] == "line" and "miss" in classes(y))) == 1, "and has its line")
-    expect("223 ms" in text_of(s) and "1 miss in the last 24" in text_of(s), "S: %r" % text_of(s))
+    expect("223 ms" in text_of(s) and "1 miss in the last 24 answers" in text_of(s), "S: %r" % text_of(s))
     expect("demo.example.dev/app" in text_of(m) and "200" in text_of(m) and "1 miss" in text_of(m), "M: %r" % text_of(m))
     rows = [text_of(x) for x in find(l, lambda y: y["t"] == "li")]
     expect(len(rows) == 5 and "223 ms" in rows[0] and "200" in rows[0], "L: the last five, newest first: %r" % rows)
-    expect("https://demo.example.dev/app" in text_of(l) and "1 miss" in text_of(l), "L names the address")
+    expect("https://demo.example.dev/app" in text_of(l) and "1 miss in the last 24 answers" in text_of(l), "L names the address")
     only_miss = answers(3, miss_at=(0, 2))
     t = comp(root, tmp, live_data(root, tmp, deploy=deploy_of(ans=only_miss)), "deploy", "S")
     expect(len(find(t, lambda y: y["t"] == "path" and "x" in classes(y))) == 2 and "timed out" in text_of(t) and "bad" in "".join(" ".join(classes(y)) for y in find(t, lambda y: True)), "a last answer that missed says how: %r" % text_of(t))

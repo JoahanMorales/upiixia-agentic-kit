@@ -146,9 +146,11 @@ svg.pic{display:block;max-width:100%;height:auto}
 .ck.run{border:1px solid var(--claimed);color:var(--ink)}
 .ck.run>u{position:absolute;left:0;top:0;bottom:0;width:50%;background:var(--claimed)}
 .ck.missing{border:1px dashed var(--available);color:var(--muted)}
-.cm.sm{gap:4px}.cm.sm .ck{height:12px;min-height:12px}.cm.sm .ck>span{font-size:0}
+.cm.sm{gap:4px}.cm.sm .ck{height:12px;min-height:12px}.cm.sm .ck>span{font-size:11px;line-height:1}
 .pic .lat{stroke:var(--ink-2);stroke-width:2;fill:none}
 .pic .miss{stroke:var(--blocked);fill:none;stroke-dasharray:3 3}.pic .miss.x{stroke-dasharray:none;stroke-width:2}
 .fn.dpu{overflow-wrap:anywhere}
 .tile[data-c=checks] .ti.l .top>.ti,.tile[data-c=deploy] .ti.l .top>.ti{justify-content:flex-start}
+.tile.nil[data-c=checks] .rl,.tile.nil[data-c=deploy] .rl{height:100%;align-content:center}
+.tile.nil[data-c=checks] li.why,.tile.nil[data-c=deploy] li.why{font-size:13px;line-height:1.5;color:var(--ink-2)}
 /* live:end */
