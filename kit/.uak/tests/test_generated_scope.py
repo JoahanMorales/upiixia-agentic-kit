@@ -191,20 +191,23 @@ def seed(f):
 
 
 def run_scene(scratch, name):
-    """ok: the part and the page. stale: the part, and a page not regenerated (edited by hand). other: ok plus an edit of
-    .uak/bin/lib/metrics.py, a lib file outside Paths. gen: ok, and the generator (in the task's Paths) changed too."""
+    """ok: the parts and both pages. stale: the parts, and the dashboard page edited by hand. other: ok plus an edit of
+    .uak/bin/lib/metrics.py, a lib file outside Paths. gen: ok, and the generator (in the task's Paths) changed too.
+    human: ok under Merge-Engine human. empty: ok plus an empty new file outside Paths (the gate lets it in, not the pages)."""
     r = pol.runner(scratch)
     pol.forge(r, name)
     plist = ["pages/dash/body.part", "pages/setup/a.part"] + ([GENERATOR] if name == "gen" else [])
-    f = pol.fixture(r, name, plist, project=CI + GEN_LINES, seed_edit=seed)
+    f = pol.fixture(r, name, plist, project=(GEN_LINES if name == "human" else CI + GEN_LINES), seed_edit=seed)
     f.claim(0, "HACK-001")
     wt = f.worktrees[0]
-    changes = regenerated()
+    changes = dict(regenerated(), **{"pages/setup/a.part": "<p>setup HACK-001</p>\n", SETUP: "<p>setup HACK-001</p>\n"})
     if name == "stale":
         changes[PAGE] = page_for(BODY) + "<!-- edited by hand -->\n"
     if name == "other":
         metrics = wt / ".uak/bin/lib/metrics.py"
         changes[".uak/bin/lib/metrics.py"] = metrics.read_text(encoding="utf-8") + "# HACK-001\n"
+    if name == "empty":
+        changes["pkg/__init__.py"] = ""
     if name == "gen":
         changes[GENERATOR] = GEN_SH + "# HACK-001 tidies the generator\n"
     for rel, text in changes.items():
@@ -334,7 +337,13 @@ def done_does_not_warn_for_a_matching_page(r):
     expect(".uak/bin/lib/metrics.py" in other and PAGE not in other, "another lib file keeps the warning, the page does not: %r" % other)
     gen = scope_line(scene("gen")["done"].stdout)
     expect(PAGE in gen and SETUP in gen and GENERATOR not in gen, "a changed generator keeps the warning for its pages: %r" % gen)
-    return "ok: none; stale: the page; other: metrics.py; gen: both pages"
+    for name in ("human", "empty"):
+        line = scope_line(scene(name)["done"].stdout)
+        expect(PAGE in line and SETUP in line and "pkg/" not in line, "%s: the pages keep the warning: %r" % (name, line))
+        out = scene(name)["merge"]
+        expect(out.returncode == 3 and "MERGE_HUMAN" in out.stdout and PAGE in out.stdout and not scene(name)["moved"],
+               "%s: the gate sends the page to the human too: %s" % (name, out.stdout + out.stderr))
+    return "ok: none; stale: the page; other: metrics.py; gen, Merge-Engine human, an empty file: both pages"
 
 
 def the_record_names_the_generated_files(r):
@@ -413,7 +422,7 @@ TESTS = [a_generated_page_under_lib_lands_without_a_human, a_page_that_differs_f
          a_variant_or_a_symlink_of_the_page_goes_to_the_human, a_page_another_live_task_holds_goes_to_the_human,
          every_other_file_must_be_inside_the_paths]
 NEEDS = {"a_generated_page_under_lib_lands_without_a_human": ("ok",), "a_page_that_differs_from_its_parts_is_refused": ("stale",),
-         "a_changed_generator_goes_to_the_human": ("gen",), "done_does_not_warn_for_a_matching_page": ("ok", "stale", "other", "gen"),
+         "a_changed_generator_goes_to_the_human": ("gen",), "done_does_not_warn_for_a_matching_page": ("ok", "stale", "other", "gen", "human", "empty"),
          "the_record_names_the_generated_files": ("ok", "stale", "other", "gen")}
 
 
