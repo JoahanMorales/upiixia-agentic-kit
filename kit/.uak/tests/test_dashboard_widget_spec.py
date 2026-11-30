@@ -575,8 +575,50 @@ def schema_is_written_down(root, tmp):
     return None
 
 
+def a_name_with_a_line_break_is_refused_everywhere(root, tmp):
+    """`$` matches before a trailing newline: a name ending in one, or holding a carriage return, is refused by Python (spec_check, --check,
+    --add: no file, no exit 0), by the page, and by both with the same sentence; a spec nested 30000 deep is refused with a sentence, never a crash.
+    No file named with a newline is ever created (Windows cannot)."""
+    mod = load(root)
+    odd = [dict(GOOD[4], name=n) for n in ("x1\n", "x\ny", "x1\r", "x1\r\n", "\nx1")]
+    for s in odd:
+        _, why = mod.spec_check(json.loads(json.dumps(s)))
+        expect(why and "name" in why and "\n" not in why and "\r" not in why, "python refuses %r with one clean line: %r" % (s["name"], why))
+    repo = tmp / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True, capture_output=True)
+    env = dict(os.environ, UAK_DASH_HOME=str(tmp / "person"))
+
+    def cli(*a):
+        return subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/dash")] + list(a), cwd=str(repo), env=env, capture_output=True, text=True)
+
+    claims = tmp / "claims-fx"
+    lay.claims(root, tmp)
+    for i, s in enumerate(odd):
+        f = tmp / ("odd%d.json" % i)
+        f.write_text(json.dumps(s), encoding="utf-8")
+        for flag in ("--check", "--add"):
+            r = cli("widget", flag, str(f), *(["--claims", str(claims)] if flag == "--check" else []))
+            expect(r.returncode != 0 and "spec: name" in r.stderr and "DASH_ERROR" not in r.stderr, "%s refuses %r: %r %r" % (flag, s["name"], r.stdout, r.stderr))
+    expect(not (repo / ".uak/dash/widgets").exists(), "nothing was written")
+    expect(cli("widget", "--remove", "x1\n").returncode != 0 and cli("widget", "--export", "x1\n").returncode != 0, "a name with a newline is no name for --remove/--export")
+    deep = tmp / "deep.json"
+    deep.write_text("[" * 30000, encoding="utf-8")
+    for flag in ("--check", "--add"):
+        r = cli("widget", flag, str(deep))
+        expect(r.returncode != 0 and "spec:" in r.stderr and "DASH_ERROR" not in r.stderr and "recursion" not in r.stderr, "deep JSON refused with a sentence: %r" % r.stderr[-300:])
+    clean, why = mod.spec_read(deep)
+    expect(clean is None and why and why.startswith("spec:"), "spec_read says a sentence: %r" % why)
+    with browser(root, tmp, lay.claims(root, tmp)[0]) as pg:
+        for s in odd:
+            js = pg.evaluate("(s) => UAKSpec.check(s)", s)
+            expect(not js["ok"] and "name" in js["why"], "the page refuses %r: %r" % (s["name"], js))
+        same_verdicts(mod, pg, [(s, "") for s in odd])
+    return None
+
+
 TESTS = [spec_is_validated_and_drawn_by_the_page, spec_never_runs_code, a_spec_has_three_sizes, an_accent_is_a_token_of_the_system, hidden_parts_leave_the_picture, hidden_parts_keep_the_grid_cell,
-         spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, schema_is_written_down]
+         spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, a_name_with_a_line_break_is_refused_everywhere, schema_is_written_down]
 
 
 def main():
