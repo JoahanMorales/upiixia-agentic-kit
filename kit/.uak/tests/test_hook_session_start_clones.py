@@ -723,6 +723,12 @@ TESTS += [a_child_the_listing_missed_dies_with_the_tree]
 
 
 def main():
+    # TEMPORARY (UAK-221, reverted before the hand-in): on Windows the task's cases of this file run 20 times in a row.
+    # The whole file 20 times (about 3 min each there) would not fit the Windows job's 2400 s bound.
+    if os.name == "nt":
+        os.environ["UAK_SS_REPEAT"] = ",".join("%s:20" % n for n in (
+            "killed_bb_flush_is_recovered_and_published_once", "killed_flush_leaves_no_clone_on_windows",
+            "a_child_the_listing_missed_dies_with_the_tree"))
     return run_cases(TESTS, "SESSION_START_CLONES", "uak-ss-clones-")
 
 
