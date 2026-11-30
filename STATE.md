@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796063683
+Updated: 1796063711
 AVAILABLE: UAK-217 UAK-218 UAK-216 UAK-220 UAK-221 
 CLAIMED: UAK-219 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-219 | CLAIMED | kit-a5 | until 1796067214
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796052697 | deadline lease/UAK-167/1796032734 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052697 | deadline lease/UAK-214/1796032798 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052719 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-219 | Why: backlog without PR (Plan-Channel: claims)
 - 1796063307 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-220 UAK-221 | Why: backlog without PR (Plan-Channel: claims)
 - 1796063678 | allow | JoahanMorales | test change: UAK-214 | Why: the changed lines are clean-ups that signal a process by number, not assertions; kill_if_alive replaces the check
+- 1796063711 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-217 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, pages/dash/js-23-agent-changes.js, pages/dash/ORDER
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
