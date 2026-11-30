@@ -1369,8 +1369,9 @@ SPEC_OPS = ("is", "not", "has", "gt", "lt")
 SPEC_KEYS = ("v", "name", "title", "source", "mark", "where", "group", "order", "desc", "max", "fields", "value", "accent", "hide")
 SPEC_BYTES = 65536
 SPEC_MAX_LISTED = 24
-SPEC_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-SPEC_ECHO = re.compile(r"^[A-Za-z0-9_.:-]{1,24}$")
+# Always used with .fullmatch: `$` also matches before a trailing newline, which the page's own check refuses.
+SPEC_NAME = re.compile(r"[a-z][a-z0-9-]{0,31}")
+SPEC_ECHO = re.compile(r"[A-Za-z0-9_.:-]{1,24}")
 
 
 def _spec_no(subject, phrase):
@@ -1378,7 +1379,7 @@ def _spec_no(subject, phrase):
 
 
 def _spec_subject(key, value):
-    return '%s "%s"' % (key, value) if isinstance(value, str) and SPEC_ECHO.match(value) else key
+    return '%s "%s"' % (key, value) if isinstance(value, str) and SPEC_ECHO.fullmatch(value) else key
 
 
 def _spec_text(v, limit):
@@ -1417,7 +1418,7 @@ def spec_check(obj):
         if k not in obj:
             return _spec_no(k, "is missing")
     name, title = obj["name"], obj["title"]
-    if not isinstance(name, str) or not SPEC_NAME.match(name):
+    if not isinstance(name, str) or not SPEC_NAME.fullmatch(name):
         return _spec_no(_spec_subject("name", name), "must be 1 to 32 characters: a-z, 0-9 and dashes, starting with a letter")
     if name in LAYOUT_TILES:
         return _spec_no(_spec_subject("name", name), "is the name of a built-in component")
@@ -1458,8 +1459,12 @@ def spec_check(obj):
         return _spec_no(_spec_subject("order", order), "is not a field of the rows")
     if "desc" in obj and not isinstance(obj["desc"], bool):
         return _spec_no("desc", "must be true or false")
-    if "max" in obj and (isinstance(obj["max"], bool) or not isinstance(obj["max"], int) or not 1 <= obj["max"] <= 12):
-        return _spec_no("max", "must be a whole number from 1 to 12")
+    if "max" in obj:   # the page cannot tell 6.0 from 6 (JSON.parse), so a whole float is a whole number here too, kept as an int
+        mx = obj["max"]
+        if isinstance(mx, float) and mx.is_integer():
+            mx = obj["max"] = int(mx)
+        if isinstance(mx, bool) or not isinstance(mx, int) or not 1 <= mx <= 12:
+            return _spec_no("max", "must be a whole number from 1 to 12")
     fields = obj.get("fields")
     if fields is not None:
         if not isinstance(fields, list) or not 1 <= len(fields) <= 3:
@@ -1603,7 +1608,7 @@ def spec_read(path):
         if path.stat().st_size > SPEC_BYTES:
             return _spec_no("file", "is larger than %d KiB" % (SPEC_BYTES // 1024))
         obj = json.loads(path.read_bytes().decode("utf-8-sig"))
-    except (OSError, ValueError) as exc:   # UnicodeDecodeError is a ValueError
+    except (OSError, ValueError, RecursionError) as exc:   # UnicodeDecodeError is a ValueError
         return _spec_no("file", "cannot be read as JSON (%s)" % exc.__class__.__name__)
     clean, why = spec_check(obj)
     if clean and clean["name"] != path.stem:
@@ -1617,7 +1622,7 @@ def specs_collect(root):
     found = {}
     for scope, folder in [d for d in reversed(spec_dirs(root)) if d]:
         try:
-            files = sorted(p for p in folder.glob("*.json") if SPEC_NAME.match(p.stem))
+            files = sorted(p for p in folder.glob("*.json") if SPEC_NAME.fullmatch(p.stem))
         except OSError:
             continue
         for p in files:
@@ -1664,7 +1669,7 @@ def widget_main(argv):
     dirs = dict(d for d in spec_dirs(root) if d)
 
     def need_name(name):
-        if not SPEC_NAME.match(name):
+        if not SPEC_NAME.fullmatch(name):
             print("widget: %r is not a spec name (a-z, 0-9, dashes)" % name, file=sys.stderr)
             return False
         return True
@@ -1739,7 +1744,7 @@ def spec_read_any(path):
         if path.stat().st_size > SPEC_BYTES:
             return _spec_no("file", "is larger than %d KiB" % (SPEC_BYTES // 1024))
         obj = json.loads(path.read_bytes().decode("utf-8-sig"))
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         return _spec_no("file", "cannot be read as JSON (%s)" % exc.__class__.__name__)
     return spec_check(obj)
 

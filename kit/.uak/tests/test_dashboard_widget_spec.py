@@ -614,6 +614,8 @@ def a_name_with_a_line_break_is_refused_everywhere(root, tmp):
             js = pg.evaluate("(s) => UAKSpec.check(s)", s)
             expect(not js["ok"] and "name" in js["why"], "the page refuses %r: %r" % (s["name"], js))
         same_verdicts(mod, pg, [(s, "") for s in odd])
+        for mx in (6.0, 6.5, 0.0):   # the page cannot tell 6.0 from 6: both sides take a whole float and refuse a fraction
+            same_verdicts(mod, pg, [(dict(GOOD[4], max=mx), "")])
     return None
 
 
