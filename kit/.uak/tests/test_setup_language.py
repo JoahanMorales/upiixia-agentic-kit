@@ -9,12 +9,14 @@ The Spanish catalog is workspace.js; this file reads it as data and applies it t
 check's first line, t() for everything else). Real HTTP and real Git for the git failures; no browser."""
 import argparse
 import ast
+import http.client
 import importlib.util
 import json
 import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import test_setup_planning as tp
@@ -188,6 +190,24 @@ def spanish_page_has_no_engine_english(root, tmp):
         re.search(r'body\[data-profile="beginner"\]\s*\.beginner-only\s*\{', html), "the glossary is the beginner's"
 
 
+def call(srv, method, path, data=None, wait=120):
+    """tp.post/tp.get with the client's wait raised from wizard.request's 10 s to WAIT. The server's own bound for one
+    git on a remote is NET_TIMEOUT (30 s) and /api/plan runs several; on the Windows runner (a process start costs
+    seconds under load) the 10 s client gave up first (run 46451588451, windows (12): "TimeoutError: timed out", and the
+    temporary directory could not be removed because the server's git was still running in it). Returns (status, body,
+    seconds): the wait is for the answer the assertion is about, and a server that really hangs still fails at WAIT."""
+    began = time.monotonic()
+    conn = http.client.HTTPConnection("127.0.0.1", srv.server_port, timeout=wait)
+    headers = {"Content-Type": "application/json", "X-UAK-Token": srv.token, "Origin": "http://127.0.0.1:%d" % srv.server_port}
+    try:
+        conn.request(method, path, json.dumps(data).encode() if data is not None else None, headers)
+        res = conn.getresponse()
+        body = res.read()
+    finally:
+        conn.close()
+    return res.status, json.loads(body or b"{}"), time.monotonic() - began
+
+
 def git_failures_are_plain(root, tmp):
     """D-4.1: the page showed "fatal: '…/gone.git' does not appear to be a git repository …" with "check your
     connection"; each common failure is one plain sentence with the right advice, git's words under Technical details."""
@@ -226,16 +246,17 @@ def git_failures_are_plain(root, tmp):
     # The real thing: a remote that is gone, through POST /api/plan (a refusal) and GET /api/plan (a note).
     target, remote = tp.project(root, tmp)
     with tp.live(target, tp.FakePlanner()) as srv:
-        assert tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200
-        assert tp.post(srv, "/api/idea", tp.idea_fields())[0] == 200
+        assert call(srv, "POST", "/api/inspect", {"target": str(target)})[0] == 200
+        assert call(srv, "POST", "/api/idea", tp.idea_fields())[0] == 200
         tp.git(target, "remote", "set-url", "origin", str(tmp / "gone.git"))
-        status, body = tp.post(srv, "/api/plan", {"harness": "claude"})
+        status, body, took = call(srv, "POST", "/api/plan", {"harness": "claude"})
+        print("  note: POST /api/plan on a gone remote answered in %.1f s" % took)
         assert status == 400 and body["error"].startswith("Could not reach origin: "), body
         assert "fatal" not in body["error"] and "gone.git" not in body["error"], body
         assert "gone.git" in body.get("technical", ""), "git's message is kept for Technical details: %r" % body
         shown = cat.t(body["error"])
         assert shown != body["error"] and not english(shown), shown
-        plan = tp.get(srv, "/api/plan")[1]
+        plan = call(srv, "GET", "/api/plan")[1]
         note = plan.get("remote_note", "")
         assert note.startswith("Could not reach origin") and "fatal" not in note, plan
         assert "gone.git" in plan.get("remote_technical", ""), plan
