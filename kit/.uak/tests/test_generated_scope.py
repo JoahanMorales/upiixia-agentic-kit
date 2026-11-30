@@ -293,7 +293,8 @@ def a_changed_generator_goes_to_the_human(r):
          refused("Generated file " + PAGE, GENERATOR, CMD)),
         ("beside", {"changes": dict(regenerated(), **{"scripts/random.py": "x = 1\n"}), "paths": with_gen},
          refused("Generated file " + PAGE, "scripts/random.py")),
-        ("case", {"changes": dict(regenerated(), **{"Scripts/helper.sh": "x\n"}), "paths": with_gen},
+        # Staged without the working tree: a case-insensitive checkout (macOS, Windows) writes it into scripts/.
+        ("case", {"changes": regenerated(), "index": {"Scripts/helper.sh": "x\n"}, "paths": with_gen},
          refused("Generated file " + PAGE, "Scripts/helper.sh")),
         # A command that names no file of the base proves nothing: `true` leaves any page as it is.
         ("true", {"changes": {"pages/dash/body.part": BODY, PAGE: "anything\n"},
