@@ -57,6 +57,12 @@ def alive(pid):
         return True
 
 
+def kill_if_alive(pid, is_alive=None):
+    """Clean-up by PID of a process this test started: it may still end on its own between the check and the signal."""
+    if pid and (is_alive or alive)(pid):
+        os.kill(pid, signal.SIGKILL)
+
+
 def wait_until(check, seconds, step=0.1):
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -236,6 +242,17 @@ def second_start_reuses_the_first(root, tmp):
             second.stop()
         first.stop()
     assert not listening(first.port), "the port is free once the first ends"
+
+
+def a_child_that_already_ended_is_not_an_error(root, tmp):
+    # The race of run 46332870612: the clean-up saw the child alive and it ended before the signal arrived.
+    if WINDOWS:
+        return
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(15)  # reaped: its number is free, os.kill says ProcessLookupError
+    kill_if_alive(proc.pid, lambda pid: True)  # the check said "alive" a moment before it ended
+    kill_if_alive(proc.pid)  # and the plain check after it ended
+    kill_if_alive(0)
 
 
 def stale_record_is_reaped(root, tmp):
@@ -1145,6 +1162,7 @@ TESTS = [second_start_reuses_the_first, idle_server_ends, closed_page_ends_the_s
          two_tabs_one_closes, cached_dashboard_keeps_time_moving, reopen_is_never_silent,
          two_simultaneous_starts_leave_one_server, invented_page_ids_are_not_kept,
          reopen_before_the_first_request_is_shown, reopen_notice_says_what_happened]
+TESTS += [a_child_that_already_ended_is_not_an_error]  # UAK-214
 TESTS += [stop_children_checks_the_start_time, start_time_check_is_pinned_in_three_places,  # UAK-196
           sweep_removes_only_its_own_folders, refused_record_is_bounded]
 
