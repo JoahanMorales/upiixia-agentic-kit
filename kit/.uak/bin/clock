@@ -2,7 +2,7 @@
 # uak clock: the sprint schedule scaled to the event's length, with the exact epochs.
 #   clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [IANA_ZONE] [--write]
 # Prints design lock, first claim, walking skeleton, plan-B video, freeze, rehearsal and submission.
-# --write sets Freeze-Epoch in .uak/PROJECT.md.
+# --write sets Freeze-Epoch, Start-Epoch and Deadline-Epoch in .uak/PROJECT.md.
 # Why (Reap x AI Builders buildathon, Oct 2026): a fixed "deadline − 6 h" freeze does not fit a 4-hour event.
 # The team hand-compressed it, then setup and planning took 2 h, so the freeze landed 1 h after the first
 # claim: 153 refused claims, 3 PRs only to authorize tasks, and a moved deadline.
@@ -51,8 +51,12 @@ printf '%-22s %s\n' "start" "$(show "$s")" \
 if [ "$write" = yes ]; then
   top=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f "$top/.uak/PROJECT.md" ] || { printf 'clock: no .uak/PROJECT.md\n' >&2; exit 2; }
   f="$top/.uak/PROJECT.md"
-  if grep -Eq '^[-* ]*Freeze-Epoch:' "$f"; then
-    awk -v e="$freeze" '/^[-* ]*Freeze-Epoch:/ {sub(/Freeze-Epoch:.*/, "Freeze-Epoch: " e)} {print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
-  else printf 'Freeze-Epoch: %s\n' "$freeze" >> "$f"; fi
-  printf 'CLOCK wrote Freeze-Epoch: %s to .uak/PROJECT.md (commit it with the setup)\n' "$freeze"
+  # UAK-211: the start and the deadline go next to the freeze (the countdown of the dashboard reads them); a key found is replaced in place.
+  setkey() {
+    if grep -Eq "^[-* ]*$1:" "$f"; then
+      awk -v k="$1" -v e="$2" '$0 ~ "^[-* ]*" k ":" {sub(k ":.*", k ": " e)} {print}' "$f" > "$f.tmp" && mv "$f.tmp" "$f"
+    else printf '%s: %s\n' "$1" "$2" >> "$f"; fi
+  }
+  setkey Freeze-Epoch "$freeze"; setkey Start-Epoch "$s"; setkey Deadline-Epoch "$d"
+  printf 'CLOCK wrote Freeze-Epoch: %s, Start-Epoch: %s, Deadline-Epoch: %s to .uak/PROJECT.md (commit it with the setup)\n' "$freeze" "$s" "$d"
 fi

@@ -107,3 +107,31 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile.sz-L[data-c=cost] .top .rl li{height:48px;overflow:hidden}
 .tile.sz-L[data-c=mine] .ti.l>.rl,.tile.sz-L[data-c=merges] .ti.l>.rl{grid-auto-rows:minmax(40px,56px);align-content:start}
 /* widgets:end */
+/* countdown:begin */
+.ti .cdv.k{font-variant-numeric:tabular-nums;white-space:nowrap}
+.seg4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.seg4.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.seg4>div{border:1px solid var(--line);border-radius:6px;padding:8px 4px;text-align:center}
+.seg4 b{display:block;font:700 24px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.seg4 b.z{color:var(--muted)}
+.seg4 span{font:500 11px var(--mono);color:var(--muted)}
+.seg4.bad b{color:var(--blocked-ink)}
+.seg4.last>div{border-color:var(--accent-line)}
+.seg4.last b{color:var(--accent-ink)}
+.pace{display:grid;align-content:start;gap:8px;min-width:0;font-size:12px;color:var(--ink-2)}
+.pace p{margin:0}.pace b{color:var(--ink);font-weight:600}
+.stt{justify-self:start;display:inline-block;padding:0 8px;border-radius:6px;font:600 11px/24px var(--mono);background:var(--hover);color:var(--ink-2)}
+.stt.acc{background:var(--accent-wash);color:var(--accent-ink)}
+.fn .bad,.pace .bad{color:var(--blocked-ink);font-weight:600}
+.pic .tr{fill:var(--hover)}.pic .tb{fill:var(--ink-2)}.pic .pb{fill:var(--accent-line)}
+.pic .gapb{fill:none;stroke:var(--ink-2);stroke-dasharray:3 3}.pic .gapb.late{stroke:var(--blocked);stroke-dasharray:none}
+.pic .mk{stroke:var(--ink-2);fill:none}.pic .mk.dl{stroke:var(--ink);stroke-width:2}
+.pic .ah.late{fill:var(--blocked)}
+.tile[data-c=countdown] .ti.l .top{flex:none}
+.tile[data-c=countdown] .ti.l>.cdfoot{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.tile[data-c=countdown] .ti.l .cdfoot>*{flex:none}
+.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:32px}
+.tile[data-c=countdown] .ti.l .sbar{height:16px}
+.tile[data-c=countdown] .ti.l .sleg{font-size:12px}
+.tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
+/* countdown:end */

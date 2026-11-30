@@ -638,6 +638,34 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile.sz-L[data-c=cost] .top .rl li{height:48px;overflow:hidden}
 .tile.sz-L[data-c=mine] .ti.l>.rl,.tile.sz-L[data-c=merges] .ti.l>.rl{grid-auto-rows:minmax(40px,56px);align-content:start}
 /* widgets:end */
+/* countdown:begin */
+.ti .cdv.k{font-variant-numeric:tabular-nums;white-space:nowrap}
+.seg4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.seg4.two{grid-template-columns:repeat(2,minmax(0,1fr))}
+.seg4>div{border:1px solid var(--line);border-radius:6px;padding:8px 4px;text-align:center}
+.seg4 b{display:block;font:700 24px/1 var(--sans);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+.seg4 b.z{color:var(--muted)}
+.seg4 span{font:500 11px var(--mono);color:var(--muted)}
+.seg4.bad b{color:var(--blocked-ink)}
+.seg4.last>div{border-color:var(--accent-line)}
+.seg4.last b{color:var(--accent-ink)}
+.pace{display:grid;align-content:start;gap:8px;min-width:0;font-size:12px;color:var(--ink-2)}
+.pace p{margin:0}.pace b{color:var(--ink);font-weight:600}
+.stt{justify-self:start;display:inline-block;padding:0 8px;border-radius:6px;font:600 11px/24px var(--mono);background:var(--hover);color:var(--ink-2)}
+.stt.acc{background:var(--accent-wash);color:var(--accent-ink)}
+.fn .bad,.pace .bad{color:var(--blocked-ink);font-weight:600}
+.pic .tr{fill:var(--hover)}.pic .tb{fill:var(--ink-2)}.pic .pb{fill:var(--accent-line)}
+.pic .gapb{fill:none;stroke:var(--ink-2);stroke-dasharray:3 3}.pic .gapb.late{stroke:var(--blocked);stroke-dasharray:none}
+.pic .mk{stroke:var(--ink-2);fill:none}.pic .mk.dl{stroke:var(--ink);stroke-width:2}
+.pic .ah.late{fill:var(--blocked)}
+.tile[data-c=countdown] .ti.l .top{flex:none}
+.tile[data-c=countdown] .ti.l>.cdfoot{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
+.tile[data-c=countdown] .ti.l .cdfoot>*{flex:none}
+.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:32px}
+.tile[data-c=countdown] .ti.l .sbar{height:16px}
+.tile[data-c=countdown] .ti.l .sleg{font-size:12px}
+.tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
+/* countdown:end */
 /* A task's detail: a drawer, kept from v6.8 and restyled */
 dialog#story { position: fixed; inset: 0 0 0 auto; margin: 0; padding: 0; border: 0; border-left: 1px solid var(--line-2); width: min(760px,100vw); height: 100dvh; max-width: none; max-height: none; background: var(--surface); color: var(--ink); box-shadow: var(--shadow); overflow: hidden; }
 dialog#story::backdrop { background: var(--scrim); }
@@ -1080,7 +1108,41 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'What are my agents doing right now?': '¿Qué hacen mis agentes ahora?',
     'What landed, and at what rhythm?': '¿Qué se integró y a qué ritmo?',
     'Is the plan keeping up with the clock?': '¿El plan va al ritmo del reloj?',
-    'Which task is over its estimate?': '¿Qué tarea pasó su estimación?'
+    'Which task is over its estimate?': '¿Qué tarea pasó su estimación?',
+    'Countdown': 'Cuenta atrás',
+    'How long is left, and what pace does it take?': '¿Cuánto falta y qué ritmo hace falta?',
+    'No deadline set: uak clock START DEADLINE --write': 'Sin fecha de entrega: uak clock INICIO ENTREGA --write',
+    'to the deadline': 'a la entrega',
+    'last hour': 'última hora',
+    'past the deadline': 'entrega vencida',
+    'frozen: only what is in review may land': 'congelado: solo entra lo que ya está en revisión',
+    'days': 'días',
+    'hours': 'horas',
+    'minutes': 'minutos',
+    'seconds': 'segundos',
+    'Last hour': 'Última hora',
+    'Past the deadline': 'Entrega vencida',
+    'On the clock': 'En tiempo',
+    'task left': 'tarea pendiente',
+    'tasks left': 'tareas pendientes',
+    'after the deadline': 'después de la entrega',
+    'before the deadline': 'antes de la entrega',
+    'right on the deadline': 'justo en la entrega',
+    'on pace': 'al ritmo',
+    '%n, not integrated.': '%n sin integrar.',
+    'Every task is integrated.': 'Todas las tareas están integradas.',
+    'Not enough integrated tasks to tell the pace.': 'Aún hay pocas tareas integradas para decir el ritmo.',
+    '%n: it takes 1 every %a min to finish before %g, the team has done 1 every %b min since the start, and that pace ends %c.': '%n: para terminar antes de %g hace falta una tarea cada %a min, el equipo lleva una cada %b min desde el inicio y a ese paso termina %c.',
+    '%n: the team has done 1 every %b min since the start, and that pace ends %c.': '%n: el equipo lleva una tarea cada %b min desde el inicio y a ese paso termina %c.',
+    'the freeze': 'el congelamiento',
+    'the deadline': 'la entrega',
+    'deadline': 'entrega',
+    'time': 'tiempo',
+    'plan': 'plan hecho',
+    'Time gone': 'Tiempo transcurrido',
+    'at this pace': 'a este paso',
+    'at the deadline': 'a la entrega',
+    'Deadline': 'Entrega'
   };
   function L(s) { return window.UAKWorkspace && UAKWorkspace.language() === "es" && ES[s] || T(s); }
   var langBox = document.getElementById("dash-language");
@@ -2867,7 +2929,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var el = document.querySelector('.deck > [data-c="' + name + '"]'); if (el) { el.setAttribute("tabindex", "-1"); el.focus(); }
   }
   function trayNode(d, lay) {
-    var have = {}, names = TILES.filter(t => CATS[t.cat] === TRAY.cat), cl = [L('Decide'), L('The team'), L('Time and cost'), L('Verify')];
+    var have = {}, names = TILES.filter(t => CATS[t.cat] === TRAY.cat && (!t.offer || have[t.n] || t.offer(d))), cl = [L('Decide'), L('The team'), L('Time and cost'), L('Verify')];
     (lay.tiles || []).forEach(function (t) { have[t.n] = 1; });
     return h("div", { class: "tray", role: "region", "aria-label": L('Add a component') }, [
       h("div", { class: "th2" }, [h("h2", { text: L('Add a component') }), h("div", { class: "seg", role: "group", "aria-label": L('Category') }, CATS.map(function (c, i) {
@@ -2896,6 +2958,95 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     return h("div", { class: "wgs" }, kids);
   }
   /* widgets:end */
+  /* countdown:begin */
+  // The Countdown component (UAK-211): the time to the deadline `uak clock --write` records, counted by the page's own clock between two refreshes;
+  // two bars on one scale (time gone, plan integrated) with the gap drawn, the freeze and the deadline marked; one sentence of pace from the
+  // tasks the engine recorded. It joins the catalogue of UAK-166 through the same list as the other seven. Data is text nodes only.
+  var CD = { gen: 0, at: 0 };
+  function cntNow(d) {   // the build's clock plus what this page has counted since that data arrived
+    if (CD.gen !== d.generated) { CD.gen = d.generated; CD.at = Date.now(); }
+    return d.generated + Math.max(0, Math.floor((Date.now() - CD.at) / 1000));
+  }
+  function cdPad(n) { return (n < 10 ? "0" : "") + n; }
+  function cdParts(s) { s = Math.max(0, Math.floor(s)); return { d: Math.floor(s / 86400), h: Math.floor(s % 86400 / 3600), m: Math.floor(s % 3600 / 60), s: s % 60 }; }
+  function cdBig(t, last) { return last ? cdPad(t.m) + ":" + cdPad(t.s) : (t.d ? t.d + " d " + cdPad(t.h) : String(t.h)) + ":" + cdPad(t.m) + ":" + cdPad(t.s); }
+  function cdFill(tpl, vals) {   // a sentence with %x holes: text between them, a node (or text) in each hole
+    var out = [];
+    String(tpl).split(/(%[a-z])/).forEach(function (p) { if (!p) return; var v = /^%[a-z]$/.test(p) ? vals[p.charAt(1)] : p; if (v !== undefined && v !== null) out.push(typeof v === "string" ? h("span", { text: v }) : v); });
+    return out;
+  }
+  function cdWhen(e, lang) { try { return new Date(e * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); } catch (x) { return ""; } }
+  function countdownModel(d) {
+    var ev = d.event || {}, dl = ev.deadline || 0, st = ev.start || d.started || 0, p = d.progress || {};
+    if (!dl) return { why: L('No deadline set: uak clock START DEADLINE --write') };
+    var now = cntNow(d), rem = dl - now, past = rem <= 0, last = !past && rem < 3600, fz = d.freeze || 0, frozen = !!fz && now >= fz, t = cdParts(rem);
+    var span0 = dl - st, bars = st > 0 && span0 > 0, pct = v => Math.max(0, Math.min(100, Math.round(100 * v)));
+    var gone = bars ? pct((now - st) / span0) : 0, plan = p.done || 0, fzAt = bars && fz > st && fz < dl ? 100 * (fz - st) / span0 : -1;
+    var done = (p.states && p.states.INTEGRATED) || 0, left = Math.max(0, (p.total || 0) - done), known = bars && done >= 2 && left > 0 && !past;
+    var perDone = known ? (now - st) / 60 / done : 0, over = known ? now + left * perDone * 60 - dl : 0, target = fz > now ? fz : dl, need = known && target > now ? (target - now) / 60 / left : 0;
+    var late = known && over > 60, ahead = known && over < -60, tasks = () => B(left + " " + (left === 1 ? L('task left') : L('tasks left')));
+    var ends = () => !known ? null : late ? h("span", { class: "bad", text: span(over) + " " + L('after the deadline') }) : ahead ? h("span", { text: span(-over) + " " + L('before the deadline') }) : h("span", { text: L('right on the deadline') });
+    var sentence = past ? (left ? cdFill(L('%n, not integrated.'), { n: tasks() }) : [h("span", { text: L('Every task is integrated.') })]) :
+      !left ? [h("span", { text: L('Every task is integrated.') })] : !known ? [h("span", { text: L('Not enough integrated tasks to tell the pace.') })] :
+      cdFill(need ? L('%n: it takes 1 every %a min to finish before %g, the team has done 1 every %b min since the start, and that pace ends %c.') : L('%n: the team has done 1 every %b min since the start, and that pace ends %c.'),
+        { n: tasks(), a: B(String(Math.max(1, Math.round(need)))), g: fz > now ? L('the freeze') : L('the deadline'), b: B(String(Math.max(1, Math.round(perDone)))), c: ends() });
+    var chip = (frozen ? [L('Frozen')] : []).concat(past ? [L('Past the deadline')] : last ? [L('Last hour')] : frozen ? [] : [L('On the clock')]).join(" · ");
+    var boxes = last ? [["m", t.m, L('minutes')], ["s", t.s, L('seconds')]] : [["d", t.d, L('days')], ["h", t.h, L('hours')], ["m", t.m, L('minutes')], ["s", t.s, L('seconds')]];
+    var seg = () => h("div", { class: "seg4" + (last ? " two last" : "") + (past ? " bad" : "") }, boxes.map(function (x) { return h("div", {}, [h("b", { class: x[1] || x[0] === "s" || x[0] === "m" ? null : "z", text: cdPad(x[1]) }), h("span", { text: x[2] })]); }));
+    var pace = () => h("div", { class: "pace" }, [h("span", { class: "stt" + (past ? "" : last ? " acc" : ""), text: chip }), h("p", {}, sentence)]);
+    var bar = lab => bars ? bars2(lab) : null;
+    function bars2(lab) {
+      var w = lab || wide() < 400 ? wide() : 240, lim = over > 0 ? 100 + 100 * over / span0 : 100, X = v => 4 + (w - 8) * v / lim, y0 = lab ? 22 : 6, ht = lab ? 76 : 44, tr = X(100) - X(0);
+      var kids = [sv("rect", { class: "tr", x: X(0), y: y0, width: tr, height: 12, rx: 3 }), sv("rect", { class: "tb", x: X(0), y: y0, width: X(gone) - X(0), height: 12, rx: 3 }),
+        sv("rect", { class: "tr", x: X(0), y: y0 + 18, width: tr, height: 12, rx: 3 }), sv("rect", { class: "pb", x: X(0), y: y0 + 18, width: X(plan) - X(0), height: 12, rx: 3 })];
+      if (gone > plan) kids.push(sv("rect", { class: "gapb" + (late || past ? " late" : ""), x: X(plan), y: y0 + 18, width: X(gone) - X(plan), height: 12 }));
+      if (fzAt >= 0) kids.push(sv("line", { class: "mk", x1: X(fzAt), y1: y0 - 4, x2: X(fzAt), y2: y0 + 34 }));
+      kids.push(sv("line", { class: "mk dl", x1: X(100), y1: y0 - 4, x2: X(100), y2: y0 + 34 }));
+      if (lab) {
+        if (fzAt >= 0 && w >= 400 && X(100) - X(fzAt) > 96) kids.push(sx(X(fzAt) - 4, 10, L('freeze'), null, "end"));
+        kids.push(over > 0 ? sx(X(100) + 4, 10, L('deadline')) : sx(X(100) - 4, 10, L('deadline'), null, "end"), sx(4, ht - 4, L('time') + " " + gone + " % · " + L('plan') + " " + plan + " %", "ink2"));
+      }
+      if (lab && over > 0) kids.push(sv("line", { class: "gp", x1: X(100), y1: y0 + 4, x2: X(lim) - 2, y2: y0 + 4 }), sv("path", { class: "ah late", d: "M" + X(lim) + " " + (y0 + 4) + "l-6 -4v8z" }),
+        sx(X(lim), ht - 4, w < 400 ? "+" + span(over) + " " + L('late') : L('at this pace') + ": +" + span(over) + " " + L('past the deadline'), "redt", "end"));
+      return pic(w, ht, L('Time gone') + " " + gone + " %, " + L('Plan integrated') + " " + plan + " %", kids);
+    }
+    function stateBar() {
+      var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--claimed"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
+      d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
+      var segs = states.filter(x => cnt[x[0]]);
+      return h("div", { class: "sb" }, [h("div", { class: "sbar" }, segs.map(x => h("i", { style: "flex:" + cnt[x[0]] + ";background:var(" + x[1] + ")" }))),
+        h("div", { class: "sleg" }, segs.map(x => h("span", {}, [h("i", { style: "background:var(" + x[1] + ")" }), h("span", { text: rowLabel(x[0]) + " " + cnt[x[0]] })])))]);
+    }
+    var lang = window.UAKWorkspace && UAKWorkspace.language ? UAKWorkspace.language() : "en";
+    var fnS = past ? [left ? tasks() : h("span", { text: L('Every task is integrated.') }), left ? h("span", { text: " " + L('at the deadline') }) : null] :
+      frozen ? [B(L('Frozen'))].concat(known ? [h("span", { text: " · " }), ends()] : []) : (fz > now ? [h("span", { text: L('Freeze in') + " " }), B(span(fz - now))] : [h("span", { text: L('Deadline') + " " + cdWhen(dl, lang) })]).concat(known ? [h("span", { text: " · " }), late ? h("span", { class: "bad", text: "+" + span(over) + " " + L('late') }) : h("span", { text: L('on pace') })] : []);
+    var rank = { REVIEW: 0, CLAIMED: 1, BLOCKED: 2, AVAILABLE: 3 };
+    function leftList() {   // the next three tasks that are not integrated, the ones nearest to done first
+      var open = d.tasks.filter(x => x.state in rank).sort((x, y) => rank[x.state] - rank[y.state]).slice(0, 3);
+      return open.length ? h("ul", { class: "rl" }, open.map(x => rowNode({ lead: tid(x.id), t: x.title || x.id, w: rowLabel(x.state) }, "L"))) : null;
+    }
+    var foot = () => h("div", { class: "sb cdfoot" }, [bar(2), leftList(), stateBar()]);
+    var o = { k: cdBig(t, last), kc: past ? "bad cdv" : "cdv", cap: past ? L('past the deadline') : frozen ? L('frozen: only what is in review may land') : last ? L('last hour') : L('to the deadline'),
+      pic: { S: () => bar(0), M: () => [seg(), bar(0)], L: () => [seg()] }, side: { M: pace, L: pace }, foot: { L: foot }, fn: { S: fnS } };
+    if (!bars) { o.pic.S = () => null; }
+    return o;
+  }
+  // The same row shape as the seven of UAK-166 (name, title, tab, tab name, model, category), after them: dash.py's LAYOUT_TILES lists the same order.
+  TILES.push([["countdown", () => L('Countdown'), "board", 'Board', countdownModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; })[0]);
+  TILE_NAMES.push("countdown");
+  ASK.countdown = () => L('How long is left, and what pace does it take?');
+  // The page's own clock: once a second (a chain of timeouts) the countdown tiles on screen are drawn again from the data they already hold.
+  function cntTick() {
+    setTimeout(cntTick, 1000);
+    if (!D || typeof document === "undefined" || document.hidden || !document.querySelectorAll) return;
+    Array.prototype.slice.call(document.querySelectorAll(".deck > .tile[data-c=countdown], .opt .tile[data-c=countdown]")).forEach(function (tl) {
+      var card = tl.querySelector(".card"), def = TILES.filter(x => x.n === "countdown")[0], sz = tl.getAttribute("data-sz");
+      if (!card || !def || !sz) return;
+      try { var o = def.model(D); card.textContent = ""; card.appendChild(tileBody(o, sz)); } catch (e) { /* the next refresh draws it */ }
+    });
+  }
+  setTimeout(cntTick, 1000);   // a chain of timeouts, not a third interval: the page keeps its two timers (test_dashboard_truth)
+  /* countdown:end */
   storyEl.addEventListener("click", function (e) { if (e.target === storyEl) closeStory(); });   // a click on the backdrop
   storyEl.addEventListener("cancel", function (e) { e.preventDefault(); closeStory(); });         // Escape
   storyEl.addEventListener("close", function () { storyId = ""; });
