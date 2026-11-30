@@ -2,15 +2,16 @@
 
 Agent: joahanmorales-11
 Session: stable
-Checkpoint: 1795948480
+Checkpoint: 1796000867
 
 ## Live summary
-- Done: UAK-206..210 integrated; UAK-166 built to mock-up B2, PR 127, critic at FIX
-- Decision: UAK-163 and UAK-211 held by regions for the parallel trial (docs/plans/v612-regions-trial.md)
-- Why: the human asked to try shared files with pending tasks
-- Failing: UAK-166 is 162 bytes under the page bound; size amend waits for the human
-- Commands: uak plan docs/plans/v612-amend-166-size.md --amend (human)
-- Next: after the size amend: fix UAK-166 with the critic, show screens, review, merge; then UAK-163 and UAK-211 in parallel
+- Done: UAK-211 integrated (PR #133, tip b2697516, merge 5c52e034); region trial finished: UAK-163 and UAK-211 shared dash.py, CLI.md, DASHBOARD.md with no manual conflict
+- Decision: UAK-212 next; follow-up plan for reviewer notes and UAK-167 redesign needs the human's publication
+- Why: UAK-212 depends on UAK-211
+- Failing: none
+- Commands: uak merge UAK-211 -> MERGE_HUMAN (dash.html), gh pr merge 133, uak integrate
+- Next: wait main run 46332870612, then wt new UAK-212 with a Sonnet author; screens shown before review
 
 ## History
 - 1795948480 | checkpoint | joahanmorales-11 | session stable; next: after the size amend: fix UAK-166 with the critic, show screens, review, merge; then UAK-163 and UAK-211 in parallel
+- 1796000867 | checkpoint | joahanmorales-11 | session stable; next: wait main run 46332870612, then wt new UAK-212 with a Sonnet author; screens shown before review
