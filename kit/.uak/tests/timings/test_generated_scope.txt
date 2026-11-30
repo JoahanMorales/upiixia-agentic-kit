@@ -1,3 +1,4 @@
-# provisional (UAK-213): run 46366017153 measured linux 15.5 s; macos about 67 s and windows about 172 s with one case failing
-ci 90
-windows 220
+# measured 2026-11-30 46368714022
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21.2 s (46368714022), macos 53.2 s (46368714022), windows 135.0 s (46368714022)
+ci 67
+windows 169
