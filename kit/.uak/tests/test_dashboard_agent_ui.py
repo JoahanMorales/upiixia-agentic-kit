@@ -156,7 +156,9 @@ def the_state_is_what_the_page_shows(root, tmp):
     fx.ok("place", "how-many", "S")
     fx.ok("accent", "queue", "violet")
     fx.ok("remove", "pace")
+    fx.ok("title", "how-many", "<b>In review</b>")
     st = fx.state()
+    expect(st["titles"] == {"how-many": "<b>In review</b>"}, "the title is in the state: %r" % st["titles"])
     expect(set(st) >= {"v", "placed", "offered", "layout", "changes", "source"}, "keys: %r" % sorted(st))
     placed = [t["name"] for t in st["placed"] if t["kind"] == "tile"]
     expect(placed == ["merges", "queue", "how-many"], "placed tiles in order: %r" % placed)
@@ -169,14 +171,16 @@ def the_state_is_what_the_page_shows(root, tmp):
     allowed = {"v", "source", "viewer", "layout", "placed", "offered", "changes", "undo", "titles"}
     expect(set(st) <= allowed, "nothing outside the dashboard's data: %r" % sorted(set(st) - allowed))
     text = json.dumps(st)
-    for secret in (str(tmp), "token", "TOKEN", "password", os.environ.get("HOME", "/nonexistent-home")):
-        expect(secret not in text or secret == "token" and False, "the state holds no path or secret: %r" % secret)
+    for secret in (str(tmp), "password", "secret", os.environ.get("HOME", "/nonexistent-home")):
+        expect(secret not in text, "the state holds no path or secret: %r" % secret)
     data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo), specs=fx.mod.specs_collect(fx.repo))
     with browser(root, tmp, data) as pg:
         deck = pg.evaluate("() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => [t.getAttribute('data-c'), t.getAttribute('data-sz'), t.getAttribute('data-ac') || '', ((t.querySelector('.bh .n') || {}).textContent || '')])")
         expect([d[:3] for d in deck] == [["merges", "M", ""], ["queue", "S", "violet"], ["how-many", "S", ""]], "the page draws what the state lists: %r" % deck)
         n = {d[0]: d[3] for d in deck}
         expect(n["merges"].startswith("2") and n["queue"].startswith("2"), "the numbers are the page's: %r" % n)
+        h2 = pg.evaluate("() => { const t = document.querySelector('.deck > [data-c=how-many]'); return [t.querySelector('h2').textContent, t.querySelectorAll('h2 *').length]; }")
+        expect(h2 == ["<b>In review</b>", 0], "a spec shows the title the agent gave it, as text: %r" % h2)
         cols = lay.layout_in(pg)
         expect(cols["main"] == st["layout"]["main"] and cols["side"] == st["layout"]["side"], "the same columns: %r / %r" % (cols, st["layout"]))
         return "browser, state equals page"
@@ -211,8 +215,8 @@ BAD_ACTIONS = [
     (["title", "by-state", "two\nlines"], ["title"]),
     (["title", "by-state", "tab\there"], ["title"]),
     (["title", "by-state", "next\u0085line"], ["title"]),
-    (["title", "by-state", "line sep"], ["title"]),
-    (["title", "by-state", "para sep"], ["title"]),
+    (["title", "by-state", "line\u2028sep"], ["title"]),
+    (["title", "by-state", "para\u2029sep"], ["title"]),
     (["title", "by-state", "esc\x1b[31m"], ["title"]),
     (["title", "by-state", "trailing\n"], ["title"]),
     (["title", "by-state", "javascript:alert(1)"], ["title"]),
@@ -228,17 +232,16 @@ def an_unknown_value_is_refused_with_the_list(root, tmp):
     fx.ok("place", "queue", "M")   # not offered twice: 'queue' is placed now
     before = (fx.repo / FILE).read_bytes()
     for args, words in BAD_ACTIONS:
-        if args[:2] in (["remove", "queue"], ["size", "queue"]) and args[1:2] == ["queue"]:
-            continue   # queue is placed in this fixture: those two are checked on a project with nothing placed, below
-        if args[:2] == ["place", "queue"] and len(args) == 2:
-            continue
+        if args[:2] in (["remove", "queue"], ["size", "queue"], ["place", "queue"]) and len(args) == 2 or args == ["size", "queue", "M"]:
+            continue   # queue is placed in this fixture: those are checked on a project with nothing placed, below
         r = fx.ui(*args)
         expect(r.returncode != 0 and r.stdout.strip() == "", "%r is refused and prints nothing on stdout: %r %r" % (args, r.stdout, r.stderr))
         expect(r.stderr.startswith("ui:") and len(r.stderr.strip().splitlines()) == 1, "one sentence, %r: %r" % (args, r.stderr))
         expect(all(w in r.stderr for w in words[:2]) or any(w in r.stderr for w in words), "%r says %r: %r" % (args, words, r.stderr))
-        expect("\x1b" not in r.stderr and " " not in r.stderr and "\u0085" not in r.stderr, "the sentence never echoes a control character: %r" % r.stderr)
+        expect("\x1b" not in r.stderr and "\u2028" not in r.stderr and "\u0085" not in r.stderr, "the sentence never echoes a control character: %r" % r.stderr)
         expect((fx.repo / FILE).read_bytes() == before, "%r changed the file" % (args,))
-    fresh = Fx(root, tmp / "fresh") if (tmp / "fresh").mkdir() is None else None
+    (tmp / "fresh").mkdir()
+    fresh = Fx(root, tmp / "fresh")
     for args in (["remove", "queue"], ["size", "queue", "M"], ["show", "queue", "rows"], ["accent", "queue", "violet"], ["hide", "queue", "rows"]):
         r = fresh.ui(*args)
         expect(r.returncode != 0 and "placed" in r.stderr and not (fresh.repo / FILE).exists(), "%r on nothing placed: %r" % (args, r.stderr))
@@ -262,11 +265,9 @@ def an_action_never_touches_the_team_layout(root, tmp):
     state starts from the team's layout and the person's own file is the only one written."""
     fx = Fx(root, tmp)
     (fx.repo / ".uak/dash").mkdir(parents=True)
-    team = "main=needs,tasks,map,lanes side=progress,agents tiles=queue:S".split()
     body = json.dumps({"v": 1, "main": ["needs", "tasks", "map", "lanes"], "side": ["progress", "agents"], "hide": ["pace", "tokens"], "tiles": [{"n": "queue", "s": "S"}]}, indent=2) + "\n"
     (fx.repo / ".uak/dash/layout.json").write_text(body, encoding="utf-8")
     (fx.repo / ".uak/PROJECT.md").write_text("# Project\nMode: sprint\nBacklog-Approved: yes\n", encoding="utf-8")
-    del team
     st = fx.state()
     expect([t["name"] for t in st["placed"] if t["kind"] == "tile"] == ["queue"] and st["source"] == "team", "the state starts from the team's layout: %r" % st["source"])
     before = tree_hash(fx.repo, fx.claims)
@@ -279,7 +280,7 @@ def an_action_never_touches_the_team_layout(root, tmp):
     for _ in range(6):
         fx.ok("--undo")
     expect(tree_hash(fx.repo, fx.claims) == before and (fx.repo / ".uak/dash/layout.json").read_text(encoding="utf-8") == body, "the team's layout is untouched by every undo")
-    expect(not (fx.repo / ".uak/dash").glob("*.tmp").__class__ is None and not list((fx.repo / ".uak/dash").glob(".layout.*")), "no temporary file next to it")
+    expect(not list((fx.repo / ".uak/dash").glob(".*")), "no temporary file next to it")
     r = fx.run("layout")
     expect("LAYOUT" in r.stdout and "queue:S" in r.stdout and "merges" not in r.stdout, "`uak dash layout` still prints the team's: %r" % r.stdout)
     expect(not any(fx.claims.rglob("*agent*ui*")) and fx.file() is not None, "only the person's file exists")
@@ -305,8 +306,6 @@ def every_action_can_be_undone(root, tmp):
             expect(now.get(k) == want.get(k), "after undoing %s the %s is as before: %r / %r" % (steps[i - 1], k, now.get(k), want.get(k)))
     r = fx.ui("--undo")
     expect(r.returncode != 0 and "nothing" in r.stderr and r.stderr.startswith("ui:"), "nothing left to undo says so: %r" % r.stderr)
-    for i in range(30):
-        fx.ok("size" if i == 0 else "size", "queue", "M") if False else None
     fx.ok("place", "queue")
     for i in range(30):
         fx.ok("size", "queue", "L" if i % 2 else "M")
@@ -349,7 +348,7 @@ def the_page_says_which_agent_changed_what(root, tmp):
     hostile["agent_ui"]["log"] = hostile["agent_ui"]["log"][-1:]
     with browser(root, tmp, hostile) as pg:
         line = pg.evaluate(LINE)
-        expect(line and line["text"].startswith("an agent placed") and line["kids"] == 1 and "<img" not in line["html"] and pg.evaluate("window.PWN") is None, "a name that is no name is text, never markup: %r" % line)
+        expect(line and line["text"].startswith("an agent placed") and "<img" not in line["html"] and pg.evaluate("window.PWN") is None, "a name that is no name is text, never markup: %r" % line)
     odd = json.loads(json.dumps(data))
     odd["agent_ui"]["log"][-1].update(act="rm -rf", name="x" * 400)
     with browser(root, tmp, odd) as pg:

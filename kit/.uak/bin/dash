@@ -2,6 +2,7 @@
 # uak dash: the team's state on one local page (progress, agents, conversations, reviews, black box).
 #   bash .uak/bin/uak dash [--watch [SECONDS]] [--open] [--out DIR] [--claims DIR]
 #   bash .uak/bin/uak dash layout [--save main=A,B side=C,D [hide=E]]   the team's default arrangement of the summary
+#   bash .uak/bin/uak dash ui --actions | --state | --undo | ACTION ARGS   an agent acts on the person's own dashboard (UAK-217)
 #   bash .uak/bin/uak dash widget --list | --add FILE [--person] | --remove NAME | --export NAME | --check FILE   components written as specs
 # Read-only on the claims branch; Python 3.8+ standard library (lib/dash.py), like the MCP server.
 set -u

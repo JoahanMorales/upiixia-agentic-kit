@@ -179,3 +179,6 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-hide] :is(.ti,.fill)>:is(.ll,.ln2){flex:1;align-content:space-evenly}
 .tile[data-hide] .pic .pt{fill:var(--ink)}
 /* spec:end */
+/* What an agent did to the arrangement (UAK-217): one quiet line above the columns, and the command that takes it back. */
+.agent-line { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
+.agent-line .said { min-width: 0; overflow-wrap: anywhere; }

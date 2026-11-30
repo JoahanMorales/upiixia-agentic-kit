@@ -15,6 +15,7 @@
       // a stored null is no arrangement: the team's default applies
       if (typeof raw === "string" && raw !== "null") { var r = arrRead(arrDef(), raw, TILE_NAMES); LAYNOTE = r.note; if (r.note) keepLay(r.note === "corrupt" ? null : r.lay); else LAY = r.lay; }
     }
+    agentAdopt(d);   // what an agent did to the person's arrangement (js-23), taken once per change of the file
     return LAY || arrRead(arrDef(), d.layout, TILE_NAMES).lay;
   }
   // The button pressed stays where it was on the screen: the page scrolls by what the component moved, at once, so a component
@@ -112,7 +113,7 @@
     if (empty) cols.main.appendChild(h("div", { "class": "card next" }, [h("h2", { text: L('Your project has no plan yet') }), h("p", { text: L('Start the guide: it asks what you build and writes the plan.') }), copyBox("bash .uak/bin/uak start"),
       h("p", { "class": "muted", text: L('Nothing is claimed or integrated yet, so every figure is zero.') })]));
     var shown = ["main", "side"].filter(function (c) { return cols[c].children.length; }).map(function (c) { return cols[c]; });
-    fitSummary(v.appendChild(h("div", { "class": "page" + (arr ? " arranging" : "") + (shown.length < 2 ? " one" : ""), style: shown.length < 2 ? "grid-template-columns:minmax(0,1fr)" : null }, [empty ? null : guard("arrange", function () { return arrBar(d, lay, def); })].concat(shown, [empty ? null : guard("widgets", function () { return widgetsArea(d, lay, arr); })]))));
+    fitSummary(v.appendChild(h("div", { "class": "page" + (arr ? " arranging" : "") + (shown.length < 2 ? " one" : ""), style: shown.length < 2 ? "grid-template-columns:minmax(0,1fr)" : null }, [empty ? null : guard("arrange", function () { return arrBar(d, lay, def); }), empty ? null : guard("agent changes", function () { agentTitles(); return agentLine(d); })].concat(shown, [empty ? null : guard("widgets", function () { return widgetsArea(d, lay, arr); })]))));
   }
   // The summary at this width (sumCols): the side's width and how many columns each list shows. Nothing is set up to 1480 px.
   function fitSummary(p) {
