@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796063200
+Updated: 1796063307
 AVAILABLE: UAK-217 UAK-218 UAK-216 
 CLAIMED: UAK-214 UAK-219 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-219 | CLAIMED | kit-a5 | until 1796067214
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796022850 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-167 Paths: pages/dash/js-22-spec.js, pages/dash/ORDER, pages/dash/js-17-widgets.js, pages/dash/js-19-catalo
 - 1796052654 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-214 Paths: kit/.uak/tests/test_setup_processes.py, kit/.uak/tests/timings/test_setup_processes.txt → kit/
 - 1796052697 | deadline lease/UAK-167/1796032734 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052697 | deadline lease/UAK-214/1796032798 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052719 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-219 | Why: backlog without PR (Plan-Channel: claims)
+- 1796063307 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-220 UAK-221 | Why: backlog without PR (Plan-Channel: claims)
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

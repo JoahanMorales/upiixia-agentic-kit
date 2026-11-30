@@ -199,3 +199,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796052697 | deadline lease/UAK-167/1796032734 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052697 | deadline lease/UAK-214/1796032798 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796052719 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-219 | Why: backlog without PR (Plan-Channel: claims)
+- 1796063307 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-220 UAK-221 | Why: backlog without PR (Plan-Channel: claims)
