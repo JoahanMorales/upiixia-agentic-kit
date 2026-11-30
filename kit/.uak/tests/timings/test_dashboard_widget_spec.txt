@@ -1,3 +1,5 @@
+# measured 2026-11-30 46375549650
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 15.0 s (46375549650), macos 4.0 s (46375549650), windows 4.7 s (46375549650)
 # provisional 2026-11-30: not measured on CI yet; local Linux run 28 s (nine cases, eight in Chromium)
-ci 60
-windows 80
+ci 19
+windows 7
