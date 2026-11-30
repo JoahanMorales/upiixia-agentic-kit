@@ -60,7 +60,10 @@ def alive(pid):
 def kill_if_alive(pid, is_alive=None):
     """Clean-up by PID of a process this test started: it may still end on its own between the check and the signal."""
     if pid and (is_alive or alive)(pid):
-        os.kill(pid, signal.SIGKILL)
+        try:
+            os.kill(pid, signal.SIGKILL)
+        except ProcessLookupError:  # it ended by itself: that is what the clean-up wanted
+            pass
 
 
 def wait_until(check, seconds, step=0.1):
@@ -296,8 +299,7 @@ def stale_record_is_reaped(root, tmp):
         assert "UAK SETUP http" in " ".join(second.out), second.out
     finally:
         second.stop()
-        if survivor and alive(survivor):
-            os.kill(survivor, signal.SIGKILL)  # by PID, only if the assertion above failed
+        kill_if_alive(survivor)  # by PID, only if the assertion above failed
 
 
 def idle_server_ends(root, tmp):
@@ -395,8 +397,8 @@ def no_child_survives_sigterm(root, tmp):
                 assert "install.sh --wizard" in said and "ended" in said, "it says why and how to open it again: %r" % said
         finally:
             wiz.stop()
-            if not WINDOWS and (pids / "child").is_file() and alive(int((pids / "child").read_text().strip())):
-                os.kill(int((pids / "child").read_text().strip()), signal.SIGKILL)  # by PID, only when an assertion failed
+            if not WINDOWS and (pids / "child").is_file():
+                kill_if_alive(int((pids / "child").read_text().strip()))  # by PID, only when an assertion failed
 
 
 def no_child_survives_sigkill_on_linux(root, tmp):
@@ -415,8 +417,7 @@ def no_child_survives_sigkill_on_linux(root, tmp):
         assert wait_until(lambda: not alive(child), 10), "the child dies with a server killed by SIGKILL (parent-death signal)"
     finally:
         wiz.stop()
-        if child and alive(child):
-            os.kill(child, signal.SIGKILL)  # by PID, only when the assertion failed
+        kill_if_alive(child)  # by PID, only when the assertion failed
     # stop() above removed nothing of the project's: the record is stale, and the next start cleans it
     again = Wizard(root, tmp, target)
     try:
@@ -876,7 +877,7 @@ def end(proc):
 def end_pid(pid, stamp):
     """A grandchild this test's own child started: ended by PID only while it is still that process."""
     if pid and stamp and wizard.MODULE.process_stamp(pid) == stamp:
-        os.kill(pid, signal.SIGKILL)
+        kill_if_alive(pid)
 
 
 def still_running_pid(pid):
