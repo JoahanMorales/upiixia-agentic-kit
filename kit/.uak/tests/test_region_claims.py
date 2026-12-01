@@ -34,16 +34,31 @@ UAK-209, rows of Markdown tables (`PATH#row:KEY`, `PATH#new:row:KEY`):
   a_new_row_needs_a_declared_key            a row under a new KEY needs PATH#new:row:KEY; never a holder's KEY
   a_comment_between_rows_is_not_needed      adjacent rows of two tasks with no marker; a comment ends a table for the parser
   plans_without_rows_behave_as_before       UAK-204 values, overlaps and block sentences on Markdown files unchanged
+UAK-222, a statement at the top of a file that gives a name its value (`PATH#NAME`, `PATH#new:NAME`):
+  a_constant_is_a_region                    Python, JS and shell assignments with the comments above; the table of
+                                            definitions unchanged; plan, done, new:, Reads and the gate resolve it
+  a_table_of_many_lines_is_one_region       a list, a mapping, a string, an array, a $( ) over many lines; a statement
+                                            whose end cannot be told is no region and says its line
+  a_name_given_twice_is_refused             twice, +=, two arms of an if, a function too, several names in one statement
+  a_loose_line_is_still_nobodys             an import, a call, an expression: refused, with the line, the whole file or
+                                            an amend
+  two_tasks_hold_two_constants_of_one_file  by name no overlap; the gate lands one beside the other; adjacent statements
+  the_regions_of_the_kits_own_files_never_cross  every Python, shell and JS file of this repository: no two regions
+                                            cross, every name resolves or is refused, a change in and next to a region
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
 library only. Run: python3 kit/.uak/tests/test_region_claims.py [--case NAME]."""
 import argparse
+import ast
 import concurrent.futures
 import importlib.util
+import json
 import os
+import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1203,6 +1218,489 @@ def plans_without_rows_behave_as_before(r):
     return "UAK-204 values and overlaps unchanged; block claims on a Markdown file with tables unchanged"
 
 
+# ---------------------------------------------------------------- UAK-222: constants and tables
+
+K_PY = ('"""Fixture: constants beside functions."""\nimport os\n\n# the largest page\nLIMIT = 5\nNAME: str = "x"\nONLY: int\n'
+        '\n\ndef f():\n    return LIMIT\n')
+K_JS = "// the limit\nexport const LIMIT = 5;\nlet b = 2;\nvar c = 3\nconst add = (x, y) => x + y;\n"
+K_SH = ('#!/usr/bin/env bash\n# the limit\nLIMIT=5\nreadonly NAME="x"\nexport ZONE=utc\ndeclare -a LIST=(a b)\nTZ=utc date\n'
+        'f() {\n  INNER=1\n}\n')
+
+
+def line_edit(text, line, new):
+    """text with line `line` (1-based) replaced by `new` (a list inserts several lines)."""
+    lines = text.split("\n")
+    lines[line - 1:line] = new if isinstance(new, list) else [new]
+    return "\n".join(lines)
+
+
+def plan_cli(r, name, files, specs):
+    """regions.py plan on a scratch repository holding `files`: (exit code, sentences)."""
+    repo = r.scratch / ("plan-" + name)
+    repo.mkdir(parents=True)
+    r.g(repo, "init", "-q")
+    r.g(repo, "config", "user.name", "plan")
+    r.g(repo, "config", "user.email", "plan@example.test")
+    for rel, data in files.items():
+        write(repo, rel, data)
+    r.g(repo, "add", "-A")
+    r.g(repo, "commit", "-q", "-m", "base")
+    spec_file = repo.parent / ("plan-" + name + ".tsv")
+    spec_file.write_text("".join("%s\t%s\n" % (p, s) for p, s in specs), encoding="utf-8", newline="\n")
+    out = r.run([sys.executable, (r.package / ".uak/bin/lib/regions.py").as_posix(), "plan", "--repo", repo.as_posix(),
+                 "--rev", "HEAD", "--specs", spec_file.as_posix()], allowed=None)
+    return out.returncode, out.stdout
+
+
+def a_constant_is_a_region(r):
+    m = regions_module(r)
+    for path, text, defs, want, absent in (
+            ("app/k.py", K_PY, {"f": [(10, 11)]}, {"LIMIT": [(4, 5)], "NAME": [(6, 6)]}, ("ONLY", "os")),
+            ("web/k.js", K_JS, {"add": [(5, 5)]}, {"LIMIT": [(1, 2)], "b": [(3, 3)], "c": [(4, 4)]}, ()),
+            ("bin/k.sh", K_SH, {"f": [(8, 10)]}, {"LIMIT": [(2, 3)], "NAME": [(4, 4)], "ZONE": [(5, 5)], "LIST": [(6, 6)]},
+             ("TZ", "INNER"))):
+        regs, _, _ = m.find_regions(path, text)
+        expect(regs == defs, "%s: the table of definitions is as before (no constant in it): %s" % (path, regs))
+        consts, refused = m.top_statements(path, text)
+        expect(consts == want and not refused, "%s: the constants with the comments above: %s %s" % (path, consts, refused))
+        for name, spans in want.items():
+            expect(m.spans_for(name, regs) == spans, "%s#%s resolves to its statement: %s" % (path, name, m.spans_for(name, regs)))
+        for name in absent:
+            expect(m.spans_for(name, regs) == [] and name not in consts, "%s#%s is no region: %s" % (path, name, consts))
+        expect(m.spans_for("add" if path.endswith(".js") else "f", regs) == list(defs.values())[0], "the function keeps its one span")
+    # done and the gate: a change in the statement is the task's; the next statement is another region.
+    new = K_PY.replace("LIMIT = 5", "LIMIT = 6")
+    expect(m.check_file("app/k.py", K_PY, new, ["LIMIT"], [], "HACK-001") == [], "a change in LIMIT by its holder")
+    expect(m.check_file("app/k.py", K_PY, K_PY.replace("# the largest", "# the biggest"), ["LIMIT"], [], "HACK-001") == [],
+           "the comment above is the statement's")
+    errs = m.check_file("app/k.py", K_PY, new.replace('"x"', '"y"'), ["LIMIT"], [], "HACK-001")
+    expect(errs and "falls in region NAME, not a region of HACK-001" in errs[0], "NAME is not LIMIT's: %s" % errs)
+    for path, text, old, edited, own in (("web/k.js", K_JS, "let b = 2;", "let b = 3;", "b"),
+                                         ("bin/k.sh", K_SH, "declare -a LIST=(a b)", "declare -a LIST=(a b c)", "LIST")):
+        expect(m.check_file(path, text, text.replace(old, edited), [own], [], "HACK-001") == [], "%s#%s changed by its holder" % (path, own))
+        errs = m.check_file(path, text, text.replace(old, edited), ["LIMIT"], [], "HACK-001")
+        expect(errs and "not a region of HACK-001" in errs[0], "%s#%s is not LIMIT's: %s" % (path, own, errs))
+    # PATH#new:NAME adds one; it is refused when NAME is already a constant, at done and when the plan is checked.
+    expect(m.check_file("app/k.py", K_PY, K_PY + "EXTRA = 1\n", ["new:EXTRA"], [], "HACK-001") == [], "new:EXTRA adds it")
+    errs = m.check_file("app/k.py", K_PY, K_PY + "EXTRA = 1\n", ["new:OTHER"], [], "HACK-001")
+    expect(errs and "outside every region" in errs[0] and "app/k.py#new:EXTRA" in errs[0], "a new constant names its new: %s" % errs)
+    errs = m.check_file("app/k.py", K_PY, new, ["new:LIMIT"], [], "HACK-001")
+    expect(errs and "already exists in the base, so it is no longer new" in errs[0], "new:LIMIT at done: %s" % errs)
+    rc, out = plan_cli(r, "const", {"app/k.py": K_PY, "web/k.js": K_JS, "bin/k.sh": K_SH},
+                       [("app/k.py", "LIMIT"), ("app/k.py", "new:EXTRA"), ("web/k.js", "c"), ("bin/k.sh", "LIST")])
+    expect(rc == 0 and out == "", "a plan naming constants publishes: %s %s" % (rc, out))
+    rc, out = plan_cli(r, "const-new", {"app/k.py": K_PY, "bin/k.sh": K_SH}, [("app/k.py", "new:LIMIT"), ("bin/k.sh", "new:ZONE")])
+    expect(rc == 1 and "app/k.py#new:LIMIT: already has LIMIT in the base: it is not new; claim it as app/k.py#LIMIT." in out
+           and "bin/k.sh#new:ZONE: already has ZONE in the base" in out, "new: of a constant refused at plan: %s" % out)
+    # Reads: the bytes of the statement.
+    expect(m.region_text(K_PY, "app/k.py", "LIMIT") == "# the largest page\nLIMIT = 5\n", "Reads read the statement")
+    gate = gate_case(r, "const-in", "app/k.py#LIMIT", {"app/k.py": new}, base_extra={"app/k.py": K_PY})
+    expect(gate == "VERDICT OK", "the gate takes a change in the held constant: %s" % gate)
+    gate = gate_case(r, "const-out", "app/k.py#LIMIT", {"app/k.py": new.replace('"x"', '"y"')}, base_extra={"app/k.py": K_PY})
+    expect("Change outside the regions of HACK-001" in gate and "region NAME" in gate, "the gate refuses NAME: %s" % gate)
+    return "Python, JS, shell constants; done, new:, plan, Reads, gate"
+
+
+T_PY = ('# the tiles the dashboard knows\nTILES = [\n    "board",\n    "queue",\n]\nMAP = {\n    "a": 1,\n    "b": (2,\n          3),\n}\n'
+        'TEXT = """\nline one\n"""\n\n\ndef f():\n    return TILES\n')
+T_JS = ("const TABLE = {\n  a: 1,\n  b: [\n    2,\n  ],\n};\nconst T = `\nx ${y}\n`;\nconst NOSEMI = {\n  a: 1\n}\nconst V = base\n"
+        "  ++counter\nconst W = a\n  .b()\n  .c();\n")
+T_SH = ('ARR=(\n  a  # one\n  "b c"\n)\nMSG="line one\nline two"\nOUT=$(\n  echo hi\n)\nH=$(cat <<EOF\nbody\nEOF\n)\n'
+        'LONG=one\\\ntwo\nf() {\n  :\n}\n')
+
+
+def a_table_of_many_lines_is_one_region(r):
+    m = regions_module(r)
+    cases = (("app/t.py", T_PY, {"TILES": [(1, 5)], "MAP": [(6, 10)], "TEXT": [(11, 13)]}, {}),
+             ("web/t.js", T_JS, {"TABLE": [(1, 6)], "T": [(7, 9)], "NOSEMI": [(10, 12)], "W": [(15, 17)]}, {"V": "line 13"}),
+             ("bin/t.sh", T_SH, {"ARR": [(1, 4)], "MSG": [(5, 6)], "OUT": [(7, 9)], "LONG": [(14, 15)]}, {"H": "line 10"}))
+    for path, text, want, unsure in cases:
+        consts, refused = m.top_statements(path, text)
+        expect(consts == want, "%s: one region per statement, every line of it: %s" % (path, consts))
+        expect(sorted(refused) == sorted(unsure) and all(words in refused[n] for n, words in unsure.items()),
+               "%s: a statement whose end cannot be told is refused with its line: %s" % (path, refused))
+        regs, _, _ = m.find_regions(path, text)
+        for name in unsure:
+            expect(m.spans_for(name, regs) == [], "%s#%s is never guessed: %s" % (path, name, m.spans_for(name, regs)))
+    # A line in the middle of the table is its holder's; the line after the table is not.
+    new = T_PY.replace('    "queue",', '    "queue",\n    "agents",')
+    expect(m.check_file("app/t.py", T_PY, new, ["TILES"], [], "HACK-001") == [], "an entry added to TILES by its holder")
+    errs = m.check_file("app/t.py", T_PY, new, ["MAP"], [], "HACK-001")
+    expect(errs and "falls in region TILES, not a region of HACK-001" in errs[0], "TILES is not MAP's: %s" % errs)
+    errs = m.check_file("app/t.py", T_PY, T_PY.replace('    "a": 1,', '    "a": 9,'), ["TILES"], [], "HACK-001")
+    expect(errs and "falls in region MAP" in errs[0], "MAP is not TILES's: %s" % errs)
+    sh = T_SH.replace('  "b c"\n', '  "b c"\n  d\n')
+    expect(m.check_file("bin/t.sh", T_SH, sh, ["ARR"], [], "HACK-001") == [], "an entry added to the array by its holder")
+    errs = m.check_file("bin/t.sh", T_SH, T_SH.replace("body", "evil"), ["ARR", "OUT"], [], "HACK-001")
+    expect(errs and "line 11 of the branch" in errs[0], "the here-document of an unsure statement is nobody's: %s" % errs)
+    js = T_JS.replace("    2,\n", "    2,\n    3,\n")
+    expect(m.check_file("web/t.js", T_JS, js, ["TABLE"], [], "HACK-001") == [], "an entry added to the JS table by its holder")
+    errs = m.check_file("web/t.js", T_JS, T_JS.replace("  ++counter", "  ++other"), ["NOSEMI", "W"], [], "HACK-001")
+    expect(errs and "line 14 of the branch" in errs[0], "the line of an unsure statement is nobody's: %s" % errs)
+    # The statement grows over the next one: refused, as for a function.
+    swallow = T_PY.replace('    "queue",\n]\n', '    "queue",\n    dict(\n').replace("          3),\n}\n", "          3),\n}),\n]\n")
+    expect(swallow != T_PY and "dict(" in swallow and "}),\n]" in swallow, "the fixture: %s" % swallow)
+    errs = m.check_file("app/t.py", T_PY, swallow, ["TILES"], [], "HACK-001")
+    expect(errs, "TILES may not swallow MAP: %s" % errs)
+    return "%d files: lists, mappings, strings, templates, arrays, $( ); unsure statements refused" % len(cases)
+
+
+D_PY = ('X = 1\nX = 2\nY = 1\nY += 1\nif c:\n    Z = 1\nelse:\n    Z = 2\n\n\ndef g():\n    pass\n\n\ng = 3\nA, B = 1, 2\nC = D = 3\n'
+        'ONE = 1\n')
+D_JS = "var v = 1;\nv = 2;\nconst { a, b } = o;\nfunction g() {}\nvar g = 1;\nlet p = 1, q = 2;\nconst ONE = 1;\n"
+D_SH = "S=1\nS=2\nT=1\nT+=2\nif c; then\n  U=1\nelse\n  U=2\nfi\ng() {\n  :\n}\ng=1\nONE=1\n"
+
+
+def a_name_given_twice_is_refused(r):
+    m = regions_module(r)
+    cases = (("app/d.py", D_PY, {"ONE": [(18, 18)], "A": [(16, 16)], "C": [(17, 17)]},
+              {"X": ("line 1", "line 2"), "Y": ("line 3", "line 4"), "Z": ("line 6", "line 8"), "g": ("lines 11-12", "line 15"),
+               "B": ("line 16", "app/d.py#A"), "D": ("line 17", "app/d.py#C")}),
+             ("web/d.js", D_JS, {"ONE": [(7, 7)], "a": [(3, 3)], "p": [(6, 6)]},
+              {"v": ("line 1", "line 2"), "g": ("line 4", "line 5"), "b": ("line 3", "web/d.js#a"), "q": ("line 6", "web/d.js#p")}),
+             ("bin/d.sh", D_SH, {"ONE": [(14, 14)]},
+              {"S": ("line 1", "line 2"), "T": ("line 3", "line 4"), "U": ("line 6", "line 8"), "g": ("lines 10-12", "line 13")}))
+    for path, text, want, refused_want in cases:
+        consts, refused = m.top_statements(path, text)
+        expect(consts == want, "%s: only the names given once are regions: %s" % (path, consts))
+        expect(sorted(refused) == sorted(refused_want), "%s: the refused names: %s" % (path, sorted(refused)))
+        regs, _, _ = m.find_regions(path, text)
+        for name, words in refused_want.items():
+            expect(all(w in refused[name] for w in words), "%s#%s is refused with %s: %s" % (path, name, words, refused[name]))
+            expect(m.spans_for(name, regs) == [], "%s#%s never resolves to the first: %s" % (path, name, m.spans_for(name, regs)))
+        first = text.split("\n")[0]
+        name = first.split()[1] if first.startswith("var ") else first.split("=")[0].strip()
+        errs = m.check_file(path, text, line_edit(text, 1, first + " "), [name], [], "HACK-001")
+        expect(errs and refused[name] in " ".join(errs), "%s: done says why %s is refused: %s" % (path, name, errs))
+    rc, out = plan_cli(r, "twice", {"app/d.py": D_PY}, [("app/d.py", "X"), ("app/d.py", "B"), ("app/d.py", "g"), ("app/d.py", "ONE")])
+    expect(rc == 1 and "app/d.py#X: X is given a value more than once" in out and "write app/d.py#A" in out and
+           "app/d.py#g: g is a function or a class" in out and "app/d.py#ONE" not in out, "the plan refuses each with its lines: %s" % out)
+    # A function that was a region alone stays one; with a constant of its name it is refused, never the first.
+    expect(m.find_regions("app/d.py", D_PY)[0]["g"] == [(11, 12)], "the table of definitions still has g")
+    return "Python, JS, shell: twice, +=, if arms, function and constant, several names in one statement"
+
+
+L_PY = 'import os\n\nA = 1\nprint("x")\nB = 2\n\n\ndef f():\n    return A\n'
+L_SH = "set -e\nA=1\necho hi\nB=2\n"
+L_JS = "import x from './x.js';\nconst A = 1;\nconsole.log(A);\nconst B = 2;\n"
+
+
+def a_loose_line_is_still_nobodys(r):
+    m = regions_module(r)
+    checked = 0
+    for path, text, loose, held in (("app/l.py", L_PY, (1, 4), (3, 5)), ("bin/l.sh", L_SH, (1, 3), (2, 4)), ("web/l.js", L_JS, (1, 3), (2, 4))):
+        own = ["A", "B"] + (["f"] if path.endswith(".py") else [])
+        lines = text.split("\n")
+        for n in loose:
+            errs = m.check_file(path, text, line_edit(text, n, lines[n - 1] + " "), own, [], "HACK-001")
+            expect(len(errs) == 1 and "line %d of the branch" % n in errs[0] and "outside every region" in errs[0] and
+                   "the whole file claimed (%s)" % path in errs[0] and "amend" in errs[0] and "row:" not in errs[0],
+                   "%s: line %d is nobody's: %s" % (path, n, errs))
+            checked += 1
+        for n in held:
+            expect(m.check_file(path, text, line_edit(text, n, lines[n - 1] + " "), own, [], "HACK-001") == [],
+                   "%s: line %d is held: %s" % (path, n, lines[n - 1]))
+    # Nothing refused before is accepted: a loose line next to a held statement, a line added after it.
+    errs = m.check_file("app/l.py", L_PY, L_PY.replace("A = 1\n", "A = 1\nprint(A)\n"), ["A"], [], "HACK-001")
+    expect(errs and "outside every region" in errs[0], "a call added after A: %s" % errs)
+    errs = m.check_file("app/l.py", L_PY, L_PY.replace("A = 1\n", "A = 1; evil()\n"), ["A"], [], "HACK-001")
+    expect(errs, "a second statement on A's line makes A no region: %s" % errs)
+    gate = gate_case(r, "loose", "app/l.py#A,#B", {"app/l.py": L_PY.replace("import os", "import sys")}, base_extra={"app/l.py": L_PY})
+    expect("Change outside the regions of HACK-001" in gate and "outside every region" in gate, "the gate refuses the import: %s" % gate)
+    return "%d loose lines in Python, shell and JS refused, with the line and the way out" % checked
+
+
+P_PY = 'A = 1\n\nB = 2\nC = 3\nD = 4\n\n\ndef f():\n    return A\n'
+
+
+def two_tasks_hold_two_constants_of_one_file(r):
+    m = regions_module(r)
+    values = ["app/p.py#A", "app/p.py#B", "app/p.py#f", "app/p.py", "app/p.py#new:E", "app/p.py#block:x", "app/p.py#A"]
+    _, _, ov = lib_run(r, "constants", values)
+    for i, j, want in ((1, 2, "no"), (1, 3, "no"), (1, 5, "no"), (1, 4, "yes"), (1, 6, "yes"), (1, 7, "yes")):
+        expect(ov[(i, j)][0] == want and ov[(j, i)][0] == want, "%s and %s: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    # Two constants a blank line apart, and a function with a constant: the gate lands each beside the other.
+    for name, own, mine, theirs in (("ab", "app/p.py#B", ("B = 2", "B = 20"), ("A = 1", "A = 10")),
+                                    ("fa", "app/p.py#f", ("return A", "return A + 1"), ("D = 4", "D = 40"))):
+        gate = gate_case(r, "two-" + name, own, {"app/p.py": P_PY.replace(*mine)}, moved={"app/p.py": P_PY.replace(*theirs)},
+                         base_extra={"app/p.py": P_PY})
+        expect(gate == "VERDICT OK", "%s lands beside the other task's change: %s" % (name, gate))
+    # Next to each other: each task's change is inside its own statement and nowhere else.
+    both_c = P_PY.replace("B = 2\nC = 3", "B = 21\nC = 31")
+    for own, line, other in (("B", "B = 2", "C = 3"), ("C", "C = 3", "B = 2")):
+        expect(m.check_file("app/p.py", P_PY, P_PY.replace(line, line + "1"), [own], [("HACK-002 (agent-2)", other[0])], "HACK-001") == [],
+               "%s changes its own statement" % own)
+        errs = m.check_file("app/p.py", P_PY, both_c, [own], [("HACK-002 (agent-2)", other[0])], "HACK-001")
+        expect(errs and "falls in region %s, not a region of HACK-001" % other[0] in errs[0], "%s may not change %s: %s" % (own, other[0], errs))
+    gate = gate_case(r, "two-adjacent", "app/p.py#C", {"app/p.py": P_PY.replace("C = 3", "C = 31")},
+                     moved={"app/p.py": P_PY.replace("B = 2", "B = 21")}, base_extra={"app/p.py": P_PY})
+    expect(gate in ("VERDICT OK", "VERDICT CONFLICT"), "adjacent statements: landed or a textual conflict for the human, never "
+           "a scope refusal: %s" % gate)
+    return "overlap by name; the gate lands B beside A and f beside D; adjacent B and C stay apart (%s)" % gate
+
+
+# UAK-222, the kit's own files. The span of every constant is checked against a reading the code under test did not make:
+# Python by `ast` and a plain scan up for the comments; shell by `bash -n`; JavaScript by the parser inside Node (acorn).
+REFUSAL_KINDS = (("twice", "is given a value more than once"), ("also a function", "is a function or a class"),
+                 ("not the first name", "is given its value in the statement at"), ("end not certain", "cannot be told for certain"),
+                 ("crosses a region", "share lines: it is no region"))
+# Bounds on the counts of the kit's own files (they change every day, so a window, not an exact number): constants may not
+# fall below, nor a kind of refusal rise above, the value measured on 2026-12-01 by more than 10 % (and 5 names): a span
+# that is wrong everywhere moves a count by far more (every Python constant one line too long: the names that cross rise
+# from 0 to hundreds, the constants fall by half).
+MEASURED = {"constants": 1436, "twice": 450, "also a function": 1, "not the first name": 157, "end not certain": 0, "crosses a region": 0}
+JS_PARSE = r"""
+const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const out = items.map(function (it) {
+  let tree = null, err = '';
+  for (const type of ['module', 'script']) {
+    try { tree = acorn.parse(it.text, {ecmaVersion: 'latest', sourceType: type, locations: true, allowHashBang: true}); break; }
+    catch (e) { err = String(e.message); }
+  }
+  if (!tree) return {ok: false, why: err};
+  const body = tree.body, n = body[0];
+  const decl = n && (n.type === 'ExportNamedDeclaration' ? n.declaration : n);
+  const names = [];
+  if (decl && decl.type === 'VariableDeclaration') for (const d of decl.declarations) if (d.id.type === 'Identifier') names.push(d.id.name);
+  return {ok: true, count: body.length, kind: decl ? decl.type : '', first: n ? n.loc.start.line : 0, last: n ? n.loc.end.line : 0, names: names};
+});
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def _independent_python(text):
+    """{name: (first, last, shared)} for the first name of every assignment at the top of a Python file, by `ast` alone: the
+    comment lines right above are found by a plain scan up (a `#` in column 0, no blank line, nothing of another statement)."""
+    src = text.replace("\r\n", "\n")
+    raw = src.split("\n")
+    body = ast.parse(src).body
+    out, prev_end = {}, 0
+    for idx, node in enumerate(body):
+        if isinstance(node, ast.Assign) or (isinstance(node, ast.AnnAssign) and node.value is not None):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = sorted((x.lineno, x.col_offset, x.id) for t in targets for x in ast.walk(t)
+                           if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store))
+            if names:
+                first = node.lineno
+                while first - 1 > prev_end and raw[first - 2].startswith("#") and "uak-region:" not in raw[first - 2] \
+                        and not (first - 1 == 1 and raw[0].startswith("#!")):
+                    first -= 1
+                while first < node.lineno and first <= 2 and re.match(r"^[ \t\f]*#.*?coding[:=]", raw[first - 1]):
+                    first += 1
+                shared = prev_end >= node.lineno or (idx + 1 < len(body) and body[idx + 1].lineno <= node.end_lineno)
+                out.setdefault(names[0][2], []).append((first, node.end_lineno, shared))
+        prev_end = node.end_lineno
+    return out, body
+
+
+def _comment_start(raw, k, prefixes):
+    """The first line of the comments right above line k (1-based), the way a person reads them: lines with the same
+    indentation that start with one of prefixes, no blank line between, never the `#!` line or a region marker."""
+    cols = len(raw[k - 1]) - len(raw[k - 1].lstrip(" \t"))
+    first = k
+    while first > 1:
+        above = raw[first - 2]
+        if not above.strip().startswith(prefixes) or len(above) - len(above.lstrip(" \t")) != cols or "uak-region:" in above \
+                or (first == 2 and above.startswith("#!")):
+            break
+        first -= 1
+    return first
+
+
+def _bash_parses(bash, text):
+    done = subprocess.run([bash, "-n"], input=text.encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    return done.returncode == 0
+
+
+def the_regions_of_the_kits_own_files_never_cross(r):
+    m = regions_module(r)
+    top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
+    root = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else r.package
+    listed = r.run([r.git, "-C", root.as_posix(), "-c", "core.quotePath=false", "ls-files", "-z"], allowed=None)
+    files = sorted(p for p in listed.stdout.split("\0") if p)
+    expect(files, "git ls-files lists the repository: %s" % listed.stderr)
+    bash = resolve_binary("bash")
+    seen = regions = consts_n = changes = skipped = 0
+    kinds = {k: 0 for k, _ in REFUSAL_KINDS}
+    by_lang = {"python": 0, "shell": 0, "js": 0}
+    shell_items, js_items, jobs = [], [], []
+    for rel in files:
+        try:
+            data = (root / rel).read_bytes()
+        except OSError:
+            continue
+        text = data.decode("utf-8", "surrogateescape")
+        if b"\0" in data or m.kind_of(rel, text) is None:
+            continue
+        try:
+            regs, kind, _ = m.find_regions(rel, text)
+        except m.Refused:
+            skipped += 1
+            continue
+        consts, refused = m.top_statements(rel, text)
+        seen += 1
+        regions += len(regs) + len(consts)
+        consts_n += len(consts)
+        for n, why in refused.items():
+            hit = [k for k, words in REFUSAL_KINDS if words in why]
+            expect(len(hit) == 1, "%s#%s is refused for none of the stated kinds (or two): %s" % (rel, n, why))
+            kinds[hit[0]] += 1
+        spans = sorted([(s, e, n, "def") for n, sp in regs.items() for s, e in sp] + [(s, e, n, "const") for n, sp in consts.items() for s, e in sp])
+        for i, (s, e, n, k) in enumerate(spans):
+            for s2, e2, n2, k2 in spans[i + 1:]:
+                if s2 > e:
+                    break
+                nested = s <= s2 and e2 <= e or s2 <= s and e <= e2
+                if "const" in (k, k2):
+                    ok = nested and (n.startswith("block:") or n2.startswith("block:"))
+                else:
+                    ok = nested
+                expect(ok, "%s: %s (%d-%d) and %s (%d-%d) cross" % (rel, n, s, e, n2, s2, e2))
+        for n in set(regs) | set(consts) | set(refused):
+            if n.startswith("block:"):
+                continue
+            got = m.spans_for(n, regs)
+            if n in refused:
+                expect(got == [] and re.search(r"\blines? \d", refused[n]), "%s#%s is refused with its lines: %s" % (rel, n, refused[n]))
+            else:
+                expect(got and (n not in consts or (len(got) == 1 and n not in regs)), "%s#%s resolves to one region: %s" % (rel, n, got))
+        raw = m.split_lines(text)
+        by_lang[kind] += len(consts)
+        # The span of each constant against a reading of our own: where the statement starts, where it ends, and what lies
+        # next to it. `after` / `before`: the first line of another statement's code after / before, by the same reading.
+        after, before = {}, {}
+        if kind == "python":
+            indep, body = _independent_python(text)
+            for n, (s, e) in ((n, sp[0]) for n, sp in consts.items()):
+                mine = indep.get(n)
+                expect(mine and len(mine) == 1 and not mine[0][2] and mine[0][:2] == (s, e),
+                       "%s#%s: the kit says lines %d-%d, ast and the comments above say %s" % (rel, n, s, e, mine))
+                nxt = [min([b.lineno] + [d.lineno for d in getattr(b, "decorator_list", [])]) for b in body if b.lineno > mine[0][1]]
+                prev = [b.end_lineno for b in body if b.end_lineno < mine[0][0]]
+                after[n], before[n] = (nxt[0] if nxt else None), (prev[-1] if prev else None)  # another statement's code
+            for n in indep:
+                expect(n in consts or n in refused, "%s#%s is an assignment at the top of the file and the kit neither holds it nor refuses it" % (rel, n))
+        else:
+            for n, sp in consts.items():
+                s, e = sp[0]
+                (shell_items if kind == "shell" else js_items).append((rel, n, s, e, raw))
+                prefixes = ("#",) if kind == "shell" else ("//", "/*", "*", "@")
+                code = lambda k: raw[k - 1].strip() and not raw[k - 1].strip().startswith(prefixes)  # noqa: E731
+                nxt = [k for k in range(e + 1, len(raw) + 1) if code(k)]
+                after[n] = nxt[0] if nxt else None
+                stmt = next(k for k in range(s, e + 1) if code(k))
+                first = _comment_start(raw, stmt, prefixes)
+                expect(s == first, "%s#%s: the comments right above its statement start at line %d, the kit's span at %d" % (rel, n, first, s))
+                prv = [k for k in range(s - 1, 0, -1) if code(k)]
+                before[n] = prv[0] if prv else None
+
+        def editable(k):
+            line = raw[k - 1]
+            return line.strip() and not line.rstrip("\r").endswith("\\") and not re.match(r"^\s*[A-Za-z_]\w*\s*$", line)
+
+        def edit(k):
+            lines = text.replace("\r\n", "\n").split("\n")
+            crlf = "\r\n" in text
+            lines[k - 1] += " "
+            return ("\r\n" if crlf else "\n").join(lines)
+
+        # One constant and one definition a file (check_file reads the whole file twice: a change to every name took over 20
+        # minutes), the k-th of each for the k-th file.
+        for pool in (sorted(consts), sorted(n for n in regs if not n.startswith("block:") and n not in refused)):
+            if pool:
+                n = pool[seen % len(pool)]
+                got = m.spans_for(n, regs)
+                if n in consts:
+                    s, e = consts[n][0]
+                    inner = [k for k in (e, s) if editable(k) and s <= k <= e]
+                    out_after = [k for k in range(after[n], len(raw) + 1) if editable(k)][:1] if after.get(n) else []
+                    out_before = [k for k in range(before[n], 0, -1) if editable(k)][:1] if before.get(n) else []
+                else:
+                    inner = [k for s, e in got for k in range(e, s - 1, -1) if editable(k)][:1]
+                    last = max(e for _, e in got)
+                    out_after = [k for k in range(last + 1, len(raw) + 1) if editable(k)][:1]
+                    out_before = []
+                jobs.append((rel, text, edit, n, inner[:1], out_after[:1], out_before[:1], n in consts))
+    # Python was compared with ast above. Shell: the span is one complete statement and not a line more.
+    checked_sh = multi_sh = 0
+    by_file = {}
+    for item in shell_items:
+        by_file.setdefault(item[0], []).append(item)
+    for rel, items in by_file.items():
+        texts = []
+        for _, n, s, e, raw in items:
+            body = raw[s - 1:e]
+            stmt = next(i for i, l in enumerate(body) if l.strip() and not l.strip().startswith("#"))
+            expect(all(l.strip().startswith("#") or "uak-region:" in l for l in body[:stmt]), "%s#%s: lines before its statement are not comments" % (rel, n))
+            expect(re.match(r"[ \t]*(?:(?:readonly|export|declare|typeset)(?:[ \t]+-[A-Za-z]+)*[ \t]+)?%s(?:\[[^\]]*\])?\+?=" % re.escape(n), body[stmt]),
+                   "%s#%s: its span (lines %d-%d) does not start at its assignment: %s" % (rel, n, s, e, body[stmt]))
+            expect(not re.search(r"(?<!\\)(?:\\\\)*\\$", body[-1]) and not re.match(r"^\s*(?:&&|\|\||\||\)|;)", raw[e] if e < len(raw) else ""),
+                   "%s#%s: line %d continues past the end of its span (lines %d-%d)" % (rel, n, e + 1, s, e))
+            texts.append("\n".join(body[stmt:]))
+        if not _bash_parses(bash, "\n".join(texts) + "\n"):  # all of a file's statements at once; one by one only to name the culprit
+            for (_, n, s, e, _), t in zip(items, texts):
+                expect(_bash_parses(bash, t + "\n"), "%s#%s: `bash -n` does not take lines %d-%d as a complete statement" % (rel, n, s, e))
+        for (_, n, s, e, _), t in zip(items, texts):
+            checked_sh += 1
+            ls = t.split("\n")
+            if len(ls) > 1:
+                multi_sh += 1
+                # a proper prefix of the statement that ends on a line (not on a `\` continuation) and parses would be a
+                # whole statement of its own: the span would hold more than one
+                for k in range(1, len(ls)):
+                    if re.search(r"(?<!\\)(?:\\\\)*\\$", ls[k - 1]):
+                        continue
+                    expect(not _bash_parses(bash, "\n".join(ls[:k]) + "\n"),
+                           "%s#%s: lines %d-%d: its first %d lines are already a complete statement, the span holds more" % (rel, n, s, e, k))
+    # JavaScript: one statement, a declaration that starts and ends on the span's own lines, naming the name.
+    js_note = "no JavaScript constant"
+    if js_items:
+        node = shutil.which("node")
+        parsed = None
+        if node:
+            payload = json.dumps([{"text": "\n".join(raw[s - 1:e])} for _, _, s, e, raw in js_items])
+            done = subprocess.run([node, "--expose-internals", "-e", JS_PARSE], input=payload.encode("utf-8", "surrogateescape"),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+            if done.returncode == 0:
+                parsed = json.loads(done.stdout.decode("utf-8"))
+            else:
+                js_note = "JavaScript parts skipped: node has no acorn to load (%s)" % done.stderr.decode("utf-8", "replace").strip().splitlines()[-1][:120]
+        else:
+            js_note = "JavaScript parts skipped: node is not on PATH"
+        if parsed is not None:
+            for (rel, n, s, e, raw), got in zip(js_items, parsed):
+                width = e - s + 1
+                where = "%s#%s (lines %d-%d)" % (rel, n, s, e)
+                expect(got["ok"], "%s: the parser does not take the span as a program: %s" % (where, got.get("why")))
+                expect(got["count"] == 1 and got["kind"] == "VariableDeclaration", "%s: the span holds %d statements, not one declaration" % (where, got["count"]))
+                expect(got["last"] == width, "%s: the declaration ends at line %d of the span's %d" % (where, got["last"], width))
+                expect(all(raw[k - 1].strip().startswith(("//", "/*", "*", "@")) or not raw[k - 1].strip() or "uak-region:" in raw[k - 1]
+                           for k in range(s, s + got["first"] - 1)), "%s: lines before the declaration are not comments" % where)
+                expect(n in got["names"] or not got["names"], "%s: the declaration names %s" % (where, got["names"]))
+            js_note = "%d JavaScript spans parsed alone" % len(js_items)
+    # The probe: a change inside a constant (or definition) is accepted, a change on the line of the next (or the previous)
+    # statement, found by the reading of our own, is refused.
+    for rel, text, edit, n, inner, out_after, out_before, is_const in jobs:
+        for k in inner:
+            errs = m.check_file(rel, text, edit(k), [n], [], "HACK-001")
+            expect(errs == [], "%s: a change at line %d inside %s is refused: %s" % (rel, k, n, errs))
+            changes += 1
+        for k in out_after + out_before:
+            errs = m.check_file(rel, text, edit(k), [n], [], "HACK-001")
+            expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, k, n))
+            changes += 1
+    consts_min = int(MEASURED["constants"] * 0.9)
+    expect(seen > 50 and consts_n >= consts_min, "the kit's constants fell: %d, bound %d (measured %d on 2026-12-01)" % (consts_n, consts_min, MEASURED["constants"]))
+    for k, _ in REFUSAL_KINDS:
+        top_k = int(MEASURED[k] * 1.1) + 5
+        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, bound %d (measured %d on 2026-12-01)" % (k, kinds[k], top_k, MEASURED[k]))
+    return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
+            "(%s); %d names refused: %s; %d changes (one constant and one definition a file, in, and next to by the other reading); "
+            "%d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh, multi_sh,
+                                      js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()), changes, skipped, root.name))
+
+
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
          whole_file_overlaps_every_region, a_missing_region_is_refused_at_plan, change_outside_the_region_is_refused,
          new_code_needs_a_declared_new_region, refusal_names_the_holder_and_the_region, two_region_tasks_merge_without_a_human,
@@ -1217,6 +1715,11 @@ NEEDS = {"rows_are_found_in_a_markdown_table": (), "a_row_key_is_a_whole_word": 
          "a_missing_region_is_refused_at_plan": ("board",), "change_outside_the_region_is_refused": ("done",),
          "new_code_needs_a_declared_new_region": ("done", "board"), "refusal_names_the_holder_and_the_region": ("board",),
          "two_region_tasks_merge_without_a_human": ("merge",), "bare_paths_behave_as_before": ("board",)}
+TESTS += [a_constant_is_a_region, a_table_of_many_lines_is_one_region, a_name_given_twice_is_refused, a_loose_line_is_still_nobodys,
+          two_tasks_hold_two_constants_of_one_file, the_regions_of_the_kits_own_files_never_cross]
+NEEDS.update({"a_constant_is_a_region": (), "a_table_of_many_lines_is_one_region": (), "a_name_given_twice_is_refused": (),
+              "a_loose_line_is_still_nobodys": (), "two_tasks_hold_two_constants_of_one_file": (),
+              "the_regions_of_the_kits_own_files_never_cross": ()})
 
 
 def rmtree(path):
