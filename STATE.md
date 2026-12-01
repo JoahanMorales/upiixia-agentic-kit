@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796083439
+Updated: 1796086154
 AVAILABLE: UAK-218 UAK-216 
 CLAIMED: UAK-220 UAK-221 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-221 | CLAIMED | kit-a4 | until 1796079297 (EXPIRED: release --expired --read
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796072691 | allow | JoahanMorales | test change: UAK-221 | Why: two lines call another helper with a longer stated wait; the assertion (status 200) is the same
 - 1796083028 | allow | JoahanMorales | test change: UAK-217 | Why: the one changed line is the bound of dash.html, 320 KiB to 384 KiB, asked by the task's own criterion (the human 
 - 1796083041 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-220 Paths: kit/.uak/bin/lib/status.sh, kit/.uak/tests/test_generated_scope.py, kit/.uak/tests/timings/test_
 - 1796083046 | allow | JoahanMorales | test change: UAK-220 | Why: dash.py leaves the example loop of released_set_matches_the_source_chain; ledger_py.py stays; the rule and the eq
 - 1796083159 | deadline lease/UAK-221/1796079297 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796086154 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-221 Paths: kit/.uak/bin/hook, kit/.uak/tests/test_setup_language.py, kit/.uak/tests/test_hook_session_start
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
