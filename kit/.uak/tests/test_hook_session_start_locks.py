@@ -875,7 +875,8 @@ def moved_cases_are_the_same_cases(r):
     lists = {"locks": [t.__name__ for t in TESTS if t.__name__ != "moved_cases_are_the_same_cases"],
              "clones": [t.__name__ for t in clones.TESTS], "speed": [t.__name__ for t in speed.TESTS]}
     every = [n for v in lists.values() for n in v]
-    new_here = {"kill_guard_refuses_an_ancestor"}   # added by UAK-197 to the speed file
+    new_here = {"kill_guard_refuses_an_ancestor",   # added by UAK-197 to the speed file
+                "a_child_the_listing_missed_dies_with_the_tree"}   # added by UAK-221 to the clones file
     expect(len(every) == len(set(every)), "no case runs in two files: %s" % sorted({n for n in every if every.count(n) > 1}))
     expect(sorted(set(every) - new_here) == sorted(BEFORE), "every case of the file before the split runs once: missing %s, new %s"
            % (sorted(set(BEFORE) - set(every)), sorted(set(every) - set(BEFORE) - new_here)))
