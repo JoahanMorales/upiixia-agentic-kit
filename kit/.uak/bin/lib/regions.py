@@ -355,6 +355,11 @@ def block_regions(lines):
     return out
 
 
+def top_statements(path, text, found=None):
+    """UAK-222 (stub): the statements at the top of a file that give a name its value."""
+    return {}, {}
+
+
 def find_regions(path, text, rows=False):
     """{name: [(start, end), ...]} for one version of a file, and its kind (None: marked blocks only). rows: also the
     rows of a Markdown file's tables, one `row:KEY` region of one line per row (UAK-209)."""

@@ -34,6 +34,17 @@ UAK-209, rows of Markdown tables (`PATH#row:KEY`, `PATH#new:row:KEY`):
   a_new_row_needs_a_declared_key            a row under a new KEY needs PATH#new:row:KEY; never a holder's KEY
   a_comment_between_rows_is_not_needed      adjacent rows of two tasks with no marker; a comment ends a table for the parser
   plans_without_rows_behave_as_before       UAK-204 values, overlaps and block sentences on Markdown files unchanged
+UAK-222, a statement at the top of a file that gives a name its value (`PATH#NAME`, `PATH#new:NAME`):
+  a_constant_is_a_region                    Python, JS and shell assignments with the comments above; the table of
+                                            definitions unchanged; plan, done, new:, Reads and the gate resolve it
+  a_table_of_many_lines_is_one_region       a list, a mapping, a string, an array, a $( ) over many lines; a statement
+                                            whose end cannot be told is no region and says its line
+  a_name_given_twice_is_refused             twice, +=, two arms of an if, a function too, several names in one statement
+  a_loose_line_is_still_nobodys             an import, a call, an expression: refused, with the line, the whole file or
+                                            an amend
+  two_tasks_hold_two_constants_of_one_file  by name no overlap; the gate lands one beside the other; adjacent statements
+  the_regions_of_the_kits_own_files_never_cross  every Python, shell and JS file of this repository: no two regions
+                                            cross, every name resolves or is refused, a change in and next to a region
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
@@ -42,6 +53,7 @@ import argparse
 import concurrent.futures
 import importlib.util
 import os
+import re
 import shutil
 import stat
 import sys
@@ -1203,6 +1215,312 @@ def plans_without_rows_behave_as_before(r):
     return "UAK-204 values and overlaps unchanged; block claims on a Markdown file with tables unchanged"
 
 
+# ---------------------------------------------------------------- UAK-222: constants and tables
+
+K_PY = ('"""Fixture: constants beside functions."""\nimport os\n\n# the largest page\nLIMIT = 5\nNAME: str = "x"\nONLY: int\n'
+        '\n\ndef f():\n    return LIMIT\n')
+K_JS = "// the limit\nexport const LIMIT = 5;\nlet b = 2;\nvar c = 3\nconst add = (x, y) => x + y;\n"
+K_SH = ('#!/usr/bin/env bash\n# the limit\nLIMIT=5\nreadonly NAME="x"\nexport ZONE=utc\ndeclare -a LIST=(a b)\nTZ=utc date\n'
+        'f() {\n  INNER=1\n}\n')
+
+
+def line_edit(text, line, new):
+    """text with line `line` (1-based) replaced by `new` (a list inserts several lines)."""
+    lines = text.split("\n")
+    lines[line - 1:line] = new if isinstance(new, list) else [new]
+    return "\n".join(lines)
+
+
+def plan_cli(r, name, files, specs):
+    """regions.py plan on a scratch repository holding `files`: (exit code, sentences)."""
+    repo = r.scratch / ("plan-" + name)
+    repo.mkdir(parents=True)
+    r.g(repo, "init", "-q")
+    r.g(repo, "config", "user.name", "plan")
+    r.g(repo, "config", "user.email", "plan@example.test")
+    for rel, data in files.items():
+        write(repo, rel, data)
+    r.g(repo, "add", "-A")
+    r.g(repo, "commit", "-q", "-m", "base")
+    spec_file = repo.parent / ("plan-" + name + ".tsv")
+    spec_file.write_text("".join("%s\t%s\n" % (p, s) for p, s in specs), encoding="utf-8", newline="\n")
+    out = r.run([sys.executable, (r.package / ".uak/bin/lib/regions.py").as_posix(), "plan", "--repo", repo.as_posix(),
+                 "--rev", "HEAD", "--specs", spec_file.as_posix()], allowed=None)
+    return out.returncode, out.stdout
+
+
+def a_constant_is_a_region(r):
+    m = regions_module(r)
+    for path, text, defs, want, absent in (
+            ("app/k.py", K_PY, {"f": [(10, 11)]}, {"LIMIT": [(4, 5)], "NAME": [(6, 6)]}, ("ONLY", "os")),
+            ("web/k.js", K_JS, {"add": [(5, 5)]}, {"LIMIT": [(1, 2)], "b": [(3, 3)], "c": [(4, 4)]}, ()),
+            ("bin/k.sh", K_SH, {"f": [(8, 10)]}, {"LIMIT": [(2, 3)], "NAME": [(4, 4)], "ZONE": [(5, 5)], "LIST": [(6, 6)]},
+             ("TZ", "INNER"))):
+        regs, _, _ = m.find_regions(path, text)
+        expect(regs == defs, "%s: the table of definitions is as before (no constant in it): %s" % (path, regs))
+        consts, refused = m.top_statements(path, text)
+        expect(consts == want and not refused, "%s: the constants with the comments above: %s %s" % (path, consts, refused))
+        for name, spans in want.items():
+            expect(m.spans_for(name, regs) == spans, "%s#%s resolves to its statement: %s" % (path, name, m.spans_for(name, regs)))
+        for name in absent:
+            expect(m.spans_for(name, regs) == [] and name not in consts, "%s#%s is no region: %s" % (path, name, consts))
+        expect(m.spans_for("add" if path.endswith(".js") else "f", regs) == list(defs.values())[0], "the function keeps its one span")
+    # done and the gate: a change in the statement is the task's; the next statement is another region.
+    new = K_PY.replace("LIMIT = 5", "LIMIT = 6")
+    expect(m.check_file("app/k.py", K_PY, new, ["LIMIT"], [], "HACK-001") == [], "a change in LIMIT by its holder")
+    expect(m.check_file("app/k.py", K_PY, K_PY.replace("# the largest", "# the biggest"), ["LIMIT"], [], "HACK-001") == [],
+           "the comment above is the statement's")
+    errs = m.check_file("app/k.py", K_PY, new.replace('"x"', '"y"'), ["LIMIT"], [], "HACK-001")
+    expect(errs and "falls in region NAME, not a region of HACK-001" in errs[0], "NAME is not LIMIT's: %s" % errs)
+    for path, text, old, edited, own in (("web/k.js", K_JS, "let b = 2;", "let b = 3;", "b"),
+                                         ("bin/k.sh", K_SH, "declare -a LIST=(a b)", "declare -a LIST=(a b c)", "LIST")):
+        expect(m.check_file(path, text, text.replace(old, edited), [own], [], "HACK-001") == [], "%s#%s changed by its holder" % (path, own))
+        errs = m.check_file(path, text, text.replace(old, edited), ["LIMIT"], [], "HACK-001")
+        expect(errs and "not a region of HACK-001" in errs[0], "%s#%s is not LIMIT's: %s" % (path, own, errs))
+    # PATH#new:NAME adds one; it is refused when NAME is already a constant, at done and when the plan is checked.
+    expect(m.check_file("app/k.py", K_PY, K_PY + "EXTRA = 1\n", ["new:EXTRA"], [], "HACK-001") == [], "new:EXTRA adds it")
+    errs = m.check_file("app/k.py", K_PY, K_PY + "EXTRA = 1\n", ["new:OTHER"], [], "HACK-001")
+    expect(errs and "outside every region" in errs[0] and "app/k.py#new:EXTRA" in errs[0], "a new constant names its new: %s" % errs)
+    errs = m.check_file("app/k.py", K_PY, new, ["new:LIMIT"], [], "HACK-001")
+    expect(errs and "already exists in the base, so it is no longer new" in errs[0], "new:LIMIT at done: %s" % errs)
+    rc, out = plan_cli(r, "const", {"app/k.py": K_PY, "web/k.js": K_JS, "bin/k.sh": K_SH},
+                       [("app/k.py", "LIMIT"), ("app/k.py", "new:EXTRA"), ("web/k.js", "c"), ("bin/k.sh", "LIST")])
+    expect(rc == 0 and out == "", "a plan naming constants publishes: %s %s" % (rc, out))
+    rc, out = plan_cli(r, "const-new", {"app/k.py": K_PY, "bin/k.sh": K_SH}, [("app/k.py", "new:LIMIT"), ("bin/k.sh", "new:ZONE")])
+    expect(rc == 1 and "app/k.py#new:LIMIT: already has LIMIT in the base: it is not new; claim it as app/k.py#LIMIT." in out
+           and "bin/k.sh#new:ZONE: already has ZONE in the base" in out, "new: of a constant refused at plan: %s" % out)
+    # Reads: the bytes of the statement.
+    expect(m.region_text(K_PY, "app/k.py", "LIMIT") == "# the largest page\nLIMIT = 5\n", "Reads read the statement")
+    gate = gate_case(r, "const-in", "app/k.py#LIMIT", {"app/k.py": new}, base_extra={"app/k.py": K_PY})
+    expect(gate == "VERDICT OK", "the gate takes a change in the held constant: %s" % gate)
+    gate = gate_case(r, "const-out", "app/k.py#LIMIT", {"app/k.py": new.replace('"x"', '"y"')}, base_extra={"app/k.py": K_PY})
+    expect("Change outside the regions of HACK-001" in gate and "region NAME" in gate, "the gate refuses NAME: %s" % gate)
+    return "Python, JS, shell constants; done, new:, plan, Reads, gate"
+
+
+T_PY = ('# the tiles the dashboard knows\nTILES = [\n    "board",\n    "queue",\n]\nMAP = {\n    "a": 1,\n    "b": (2,\n          3),\n}\n'
+        'TEXT = """\nline one\n"""\n\n\ndef f():\n    return TILES\n')
+T_JS = ("const TABLE = {\n  a: 1,\n  b: [\n    2,\n  ],\n};\nconst T = `\nx ${y}\n`;\nconst NOSEMI = {\n  a: 1\n}\nconst V = base\n"
+        "  ++counter\nconst W = a\n  .b()\n  .c();\n")
+T_SH = ('ARR=(\n  a  # one\n  "b c"\n)\nMSG="line one\nline two"\nOUT=$(\n  echo hi\n)\nH=$(cat <<EOF\nbody\nEOF\n)\n'
+        'LONG=one\\\ntwo\nf() {\n  :\n}\n')
+
+
+def a_table_of_many_lines_is_one_region(r):
+    m = regions_module(r)
+    cases = (("app/t.py", T_PY, {"TILES": [(1, 5)], "MAP": [(6, 10)], "TEXT": [(11, 13)]}, {}),
+             ("web/t.js", T_JS, {"TABLE": [(1, 6)], "T": [(7, 9)], "NOSEMI": [(10, 12)], "W": [(15, 17)]}, {"V": "line 13"}),
+             ("bin/t.sh", T_SH, {"ARR": [(1, 4)], "MSG": [(5, 6)], "OUT": [(7, 9)], "LONG": [(14, 15)]}, {"H": "line 10"}))
+    for path, text, want, unsure in cases:
+        consts, refused = m.top_statements(path, text)
+        expect(consts == want, "%s: one region per statement, every line of it: %s" % (path, consts))
+        expect(sorted(refused) == sorted(unsure) and all(words in refused[n] for n, words in unsure.items()),
+               "%s: a statement whose end cannot be told is refused with its line: %s" % (path, refused))
+        regs, _, _ = m.find_regions(path, text)
+        for name in unsure:
+            expect(m.spans_for(name, regs) == [], "%s#%s is never guessed: %s" % (path, name, m.spans_for(name, regs)))
+    # A line in the middle of the table is its holder's; the line after the table is not.
+    new = T_PY.replace('    "queue",', '    "queue",\n    "agents",')
+    expect(m.check_file("app/t.py", T_PY, new, ["TILES"], [], "HACK-001") == [], "an entry added to TILES by its holder")
+    errs = m.check_file("app/t.py", T_PY, new, ["MAP"], [], "HACK-001")
+    expect(errs and "falls in region TILES, not a region of HACK-001" in errs[0], "TILES is not MAP's: %s" % errs)
+    errs = m.check_file("app/t.py", T_PY, T_PY.replace('    "a": 1,', '    "a": 9,'), ["TILES"], [], "HACK-001")
+    expect(errs and "falls in region MAP" in errs[0], "MAP is not TILES's: %s" % errs)
+    sh = T_SH.replace('  "b c"\n', '  "b c"\n  d\n')
+    expect(m.check_file("bin/t.sh", T_SH, sh, ["ARR"], [], "HACK-001") == [], "an entry added to the array by its holder")
+    errs = m.check_file("bin/t.sh", T_SH, T_SH.replace("body", "evil"), ["ARR", "OUT"], [], "HACK-001")
+    expect(errs and "line 11 of the branch" in errs[0], "the here-document of an unsure statement is nobody's: %s" % errs)
+    js = T_JS.replace("    2,\n", "    2,\n    3,\n")
+    expect(m.check_file("web/t.js", T_JS, js, ["TABLE"], [], "HACK-001") == [], "an entry added to the JS table by its holder")
+    errs = m.check_file("web/t.js", T_JS, T_JS.replace("  ++counter", "  ++other"), ["NOSEMI", "W"], [], "HACK-001")
+    expect(errs and "line 14 of the branch" in errs[0], "the line of an unsure statement is nobody's: %s" % errs)
+    # The statement grows over the next one: refused, as for a function.
+    swallow = T_PY.replace('    "queue",\n]\n', '    "queue",\n    dict(\n').replace("          3),\n}\n", "          3),\n}),\n]\n")
+    expect(swallow != T_PY and "dict(" in swallow and "}),\n]" in swallow, "the fixture: %s" % swallow)
+    errs = m.check_file("app/t.py", T_PY, swallow, ["TILES"], [], "HACK-001")
+    expect(errs, "TILES may not swallow MAP: %s" % errs)
+    return "%d files: lists, mappings, strings, templates, arrays, $( ); unsure statements refused" % len(cases)
+
+
+D_PY = ('X = 1\nX = 2\nY = 1\nY += 1\nif c:\n    Z = 1\nelse:\n    Z = 2\n\n\ndef g():\n    pass\n\n\ng = 3\nA, B = 1, 2\nC = D = 3\n'
+        'ONE = 1\n')
+D_JS = "var v = 1;\nv = 2;\nconst { a, b } = o;\nfunction g() {}\nvar g = 1;\nlet p = 1, q = 2;\nconst ONE = 1;\n"
+D_SH = "S=1\nS=2\nT=1\nT+=2\nif c; then\n  U=1\nelse\n  U=2\nfi\ng() {\n  :\n}\ng=1\nONE=1\n"
+
+
+def a_name_given_twice_is_refused(r):
+    m = regions_module(r)
+    cases = (("app/d.py", D_PY, {"ONE": [(18, 18)], "A": [(16, 16)], "C": [(17, 17)]},
+              {"X": ("line 1", "line 2"), "Y": ("line 3", "line 4"), "Z": ("line 6", "line 8"), "g": ("lines 11-12", "line 15"),
+               "B": ("line 16", "app/d.py#A"), "D": ("line 17", "app/d.py#C")}),
+             ("web/d.js", D_JS, {"ONE": [(7, 7)], "a": [(3, 3)], "p": [(6, 6)]},
+              {"v": ("line 1", "line 2"), "g": ("line 4", "line 5"), "b": ("line 3", "web/d.js#a"), "q": ("line 6", "web/d.js#p")}),
+             ("bin/d.sh", D_SH, {"ONE": [(14, 14)]},
+              {"S": ("line 1", "line 2"), "T": ("line 3", "line 4"), "U": ("line 6", "line 8"), "g": ("lines 10-12", "line 13")}))
+    for path, text, want, refused_want in cases:
+        consts, refused = m.top_statements(path, text)
+        expect(consts == want, "%s: only the names given once are regions: %s" % (path, consts))
+        expect(sorted(refused) == sorted(refused_want), "%s: the refused names: %s" % (path, sorted(refused)))
+        regs, _, _ = m.find_regions(path, text)
+        for name, words in refused_want.items():
+            expect(all(w in refused[name] for w in words), "%s#%s is refused with %s: %s" % (path, name, words, refused[name]))
+            expect(m.spans_for(name, regs) == [], "%s#%s never resolves to the first: %s" % (path, name, m.spans_for(name, regs)))
+        first = text.split("\n")[0]
+        name = first.split()[1] if first.startswith("var ") else first.split("=")[0].strip()
+        errs = m.check_file(path, text, line_edit(text, 1, first + " "), [name], [], "HACK-001")
+        expect(errs and refused[name] in " ".join(errs), "%s: done says why %s is refused: %s" % (path, name, errs))
+    rc, out = plan_cli(r, "twice", {"app/d.py": D_PY}, [("app/d.py", "X"), ("app/d.py", "B"), ("app/d.py", "g"), ("app/d.py", "ONE")])
+    expect(rc == 1 and "app/d.py#X: X is given a value more than once" in out and "write app/d.py#A" in out and
+           "app/d.py#g: g is a function or a class" in out and "app/d.py#ONE" not in out, "the plan refuses each with its lines: %s" % out)
+    # A function that was a region alone stays one; with a constant of its name it is refused, never the first.
+    expect(m.find_regions("app/d.py", D_PY)[0]["g"] == [(11, 12)], "the table of definitions still has g")
+    return "Python, JS, shell: twice, +=, if arms, function and constant, several names in one statement"
+
+
+L_PY = 'import os\n\nA = 1\nprint("x")\nB = 2\n\n\ndef f():\n    return A\n'
+L_SH = "set -e\nA=1\necho hi\nB=2\n"
+L_JS = "import x from './x.js';\nconst A = 1;\nconsole.log(A);\nconst B = 2;\n"
+
+
+def a_loose_line_is_still_nobodys(r):
+    m = regions_module(r)
+    checked = 0
+    for path, text, loose, held in (("app/l.py", L_PY, (1, 4), (3, 5)), ("bin/l.sh", L_SH, (1, 3), (2, 4)), ("web/l.js", L_JS, (1, 3), (2, 4))):
+        own = ["A", "B"] + (["f"] if path.endswith(".py") else [])
+        lines = text.split("\n")
+        for n in loose:
+            errs = m.check_file(path, text, line_edit(text, n, lines[n - 1] + " "), own, [], "HACK-001")
+            expect(len(errs) == 1 and "line %d of the branch" % n in errs[0] and "outside every region" in errs[0] and
+                   "the whole file claimed (%s)" % path in errs[0] and "amend" in errs[0] and "row:" not in errs[0],
+                   "%s: line %d is nobody's: %s" % (path, n, errs))
+            checked += 1
+        for n in held:
+            expect(m.check_file(path, text, line_edit(text, n, lines[n - 1] + " "), own, [], "HACK-001") == [],
+                   "%s: line %d is held: %s" % (path, n, lines[n - 1]))
+    # Nothing refused before is accepted: a loose line next to a held statement, a line added after it.
+    errs = m.check_file("app/l.py", L_PY, L_PY.replace("A = 1\n", "A = 1\nprint(A)\n"), ["A"], [], "HACK-001")
+    expect(errs and "outside every region" in errs[0], "a call added after A: %s" % errs)
+    errs = m.check_file("app/l.py", L_PY, L_PY.replace("A = 1\n", "A = 1; evil()\n"), ["A"], [], "HACK-001")
+    expect(errs, "a second statement on A's line makes A no region: %s" % errs)
+    gate = gate_case(r, "loose", "app/l.py#A,#B", {"app/l.py": L_PY.replace("import os", "import sys")}, base_extra={"app/l.py": L_PY})
+    expect("Change outside the regions of HACK-001" in gate and "outside every region" in gate, "the gate refuses the import: %s" % gate)
+    return "%d loose lines in Python, shell and JS refused, with the line and the way out" % checked
+
+
+P_PY = 'A = 1\n\nB = 2\nC = 3\nD = 4\n\n\ndef f():\n    return A\n'
+
+
+def two_tasks_hold_two_constants_of_one_file(r):
+    m = regions_module(r)
+    values = ["app/p.py#A", "app/p.py#B", "app/p.py#f", "app/p.py", "app/p.py#new:E", "app/p.py#block:x", "app/p.py#A"]
+    _, _, ov = lib_run(r, "constants", values)
+    for i, j, want in ((1, 2, "no"), (1, 3, "no"), (1, 5, "no"), (1, 4, "yes"), (1, 6, "yes"), (1, 7, "yes")):
+        expect(ov[(i, j)][0] == want and ov[(j, i)][0] == want, "%s and %s: %s" % (values[i - 1], values[j - 1], ov[(i, j)]))
+    # Two constants a blank line apart, and a function with a constant: the gate lands each beside the other.
+    for name, own, mine, theirs in (("ab", "app/p.py#B", ("B = 2", "B = 20"), ("A = 1", "A = 10")),
+                                    ("fa", "app/p.py#f", ("return A", "return A + 1"), ("D = 4", "D = 40"))):
+        gate = gate_case(r, "two-" + name, own, {"app/p.py": P_PY.replace(*mine)}, moved={"app/p.py": P_PY.replace(*theirs)},
+                         base_extra={"app/p.py": P_PY})
+        expect(gate == "VERDICT OK", "%s lands beside the other task's change: %s" % (name, gate))
+    # Next to each other: each task's change is inside its own statement and nowhere else.
+    both_c = P_PY.replace("B = 2\nC = 3", "B = 21\nC = 31")
+    for own, line, other in (("B", "B = 2", "C = 3"), ("C", "C = 3", "B = 2")):
+        expect(m.check_file("app/p.py", P_PY, P_PY.replace(line, line + "1"), [own], [("HACK-002 (agent-2)", other[0])], "HACK-001") == [],
+               "%s changes its own statement" % own)
+        errs = m.check_file("app/p.py", P_PY, both_c, [own], [("HACK-002 (agent-2)", other[0])], "HACK-001")
+        expect(errs and "falls in region %s, not a region of HACK-001" % other[0] in errs[0], "%s may not change %s: %s" % (own, other[0], errs))
+    gate = gate_case(r, "two-adjacent", "app/p.py#C", {"app/p.py": P_PY.replace("C = 3", "C = 31")},
+                     moved={"app/p.py": P_PY.replace("B = 2", "B = 21")}, base_extra={"app/p.py": P_PY})
+    expect(gate in ("VERDICT OK", "VERDICT CONFLICT"), "adjacent statements: landed or a textual conflict for the human, never "
+           "a scope refusal: %s" % gate)
+    return "overlap by name; the gate lands B beside A and f beside D; adjacent B and C stay apart (%s)" % gate
+
+
+def the_regions_of_the_kits_own_files_never_cross(r):
+    m = regions_module(r)
+    started = time.monotonic()
+    top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
+    root = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else r.package
+    listed = r.run([r.git, "-C", root.as_posix(), "-c", "core.quotePath=false", "ls-files", "-z"], allowed=None)
+    files = sorted(p for p in listed.stdout.split("\0") if p)
+    expect(files, "git ls-files lists the repository: %s" % listed.stderr)
+    seen = regions = consts_n = refused_n = changes = skipped = 0
+    for rel in files:
+        try:
+            data = (root / rel).read_bytes()
+        except OSError:
+            continue
+        text = data.decode("utf-8", "surrogateescape")
+        if b"\0" in data or m.kind_of(rel, text) is None:
+            continue
+        try:
+            regs, _, _ = m.find_regions(rel, text)
+        except m.Refused:
+            skipped += 1
+            continue
+        consts, refused = m.top_statements(rel, text)
+        seen += 1
+        regions += len(regs) + len(consts)
+        consts_n += len(consts)
+        refused_n += len(refused)
+        spans = sorted([(s, e, n, "def") for n, sp in regs.items() for s, e in sp] + [(s, e, n, "const") for n, sp in consts.items() for s, e in sp])
+        for i, (s, e, n, k) in enumerate(spans):
+            for s2, e2, n2, k2 in spans[i + 1:]:
+                if s2 > e:
+                    break
+                nested = s <= s2 and e2 <= e or s2 <= s and e <= e2
+                if "const" in (k, k2):
+                    ok = nested and (n.startswith("block:") or n2.startswith("block:"))
+                else:
+                    ok = nested
+                expect(ok, "%s: %s (%d-%d) and %s (%d-%d) cross" % (rel, n, s, e, n2, s2, e2))
+        for n in set(regs) | set(consts) | set(refused):
+            if n.startswith("block:"):
+                continue
+            got = m.spans_for(n, regs)
+            if n in refused:
+                expect(got == [] and re.search(r"\blines? \d", refused[n]), "%s#%s is refused with its lines: %s" % (rel, n, refused[n]))
+            else:
+                expect(got and (n not in consts or (len(got) == 1 and n not in regs)), "%s#%s resolves to one region: %s" % (rel, n, got))
+        raw = text.split("\n")
+        lines = m.split_lines(text)
+
+        def editable(k):
+            line = lines[k - 1]
+            return line.strip() and not line.rstrip("\r").endswith("\\") and not re.match(r"^\s*[A-Za-z_]\w*\s*$", line)
+
+        def edit(k):
+            line = raw[k - 1]
+            cr = "\r" if line.endswith("\r") else ""
+            return "\n".join(raw[:k - 1] + [line[:len(line) - len(cr)] + " " + cr] + raw[k:])
+
+        # A change in and next to a region: check_file reads the whole file twice, so not every name of every file is
+        # changed (that took over 20 minutes): one constant and one definition a file, the k-th of each for the k-th file.
+        picked = []
+        for pool in (sorted(consts), sorted(n for n in regs if not n.startswith("block:"))):
+            pool = [n for n in pool if n not in refused]
+            if pool:
+                picked.append(pool[seen % len(pool)])
+        for n in picked:
+            got = m.spans_for(n, regs)
+            inner = [k for s, e in got for k in range(e, s - 1, -1) if editable(k)]
+            if inner:
+                errs = m.check_file(rel, text, edit(inner[0]), [n], [], "HACK-001")
+                expect(errs == [], "%s: a change at line %d inside %s is refused: %s" % (rel, inner[0], n, errs))
+                changes += 1
+            owned = {k for s, e in got for k in range(s, e + 1)}
+            last = max(e for _, e in got)
+            outer = [k for k in range(last + 1, len(lines) + 1) if k not in owned and editable(k)][:1]
+            if outer:
+                errs = m.check_file(rel, text, edit(outer[0]), [n], [], "HACK-001")
+                expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, outer[0], n))
+                changes += 1
+    secs = time.monotonic() - started
+    expect(seen > 50 and consts_n > 100, "the kit has its files and constants: %d files, %d constants" % (seen, consts_n))
+    return "%d files, %d regions (%d constants), %d names refused, %d changes checked (one constant and one definition a file), %d files unread, %.1fs" % (
+        seen, regions, consts_n, refused_n, changes, skipped, secs)
+
+
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
          whole_file_overlaps_every_region, a_missing_region_is_refused_at_plan, change_outside_the_region_is_refused,
          new_code_needs_a_declared_new_region, refusal_names_the_holder_and_the_region, two_region_tasks_merge_without_a_human,
@@ -1217,6 +1535,11 @@ NEEDS = {"rows_are_found_in_a_markdown_table": (), "a_row_key_is_a_whole_word": 
          "a_missing_region_is_refused_at_plan": ("board",), "change_outside_the_region_is_refused": ("done",),
          "new_code_needs_a_declared_new_region": ("done", "board"), "refusal_names_the_holder_and_the_region": ("board",),
          "two_region_tasks_merge_without_a_human": ("merge",), "bare_paths_behave_as_before": ("board",)}
+TESTS += [a_constant_is_a_region, a_table_of_many_lines_is_one_region, a_name_given_twice_is_refused, a_loose_line_is_still_nobodys,
+          two_tasks_hold_two_constants_of_one_file, the_regions_of_the_kits_own_files_never_cross]
+NEEDS.update({"a_constant_is_a_region": (), "a_table_of_many_lines_is_one_region": (), "a_name_given_twice_is_refused": (),
+              "a_loose_line_is_still_nobodys": (), "two_tasks_hold_two_constants_of_one_file": (),
+              "the_regions_of_the_kits_own_files_never_cross": ()})
 
 
 def rmtree(path):
