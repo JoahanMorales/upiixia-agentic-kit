@@ -2045,7 +2045,7 @@ UI_KEEP = 20          # actions kept in the record (what --undo can take back, w
 UI_BYTES = 262144     # a file larger than this is not read
 UI_TITLE = 40
 UI_WHO = re.compile(r"[a-z0-9][a-z0-9_-]{0,31}")
-UI_BAD_TEXT = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]")   # controls, C1 (U+0085 among them) and the Unicode line and paragraph separators
+UI_BAD_TEXT = re.compile("[\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029\\ud800-\\udfff]")   # controls, C1 (U+0085 among them), the Unicode line and paragraph separators, and lone surrogates (text that is no UTF-8)
 UI_LOCK_STALE = 30    # seconds after which a lock left by a dead process is taken over
 
 

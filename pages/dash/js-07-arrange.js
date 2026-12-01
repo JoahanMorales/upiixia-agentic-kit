@@ -7,16 +7,16 @@
   // the page's life and says so). Without one of their own the viewer follows the team's (.uak/dash/layout.json), else the default.
   var LAY = null, LAYKEY = "", LAYNOTE = "", KEEPFAIL = false, FOCUS = "", ANN = "";
   function arrDef() { return BLOCKS.map(function (b) { return [b.name, b.col]; }); }
-  function keepLay(l) { LAY = l; try { if (l) store.setItem(LAYKEY, JSON.stringify(l)); else store.removeItem(LAYKEY); KEEPFAIL = false; } catch (e) { KEEPFAIL = true; } }
+  function keepLay(l) { LAY = l; agentOverride(); try { if (l) store.setItem(LAYKEY, JSON.stringify(l)); else store.removeItem(LAYKEY); KEEPFAIL = false; } catch (e) { KEEPFAIL = true; } }
   function arrangement(d) {
     if (LAYKEY !== "uak-layout:" + d.repo) {
-      LAYKEY = "uak-layout:" + d.repo; LAY = null; LAYNOTE = "";
+      LAYKEY = "uak-layout:" + d.repo; LAY = null; LAYNOTE = ""; AGOWN = null; AGLAY = null;
       var raw = null; try { raw = store.getItem(LAYKEY); } catch (e) {}
       // a stored null is no arrangement: the team's default applies
       if (typeof raw === "string" && raw !== "null") { var r = arrRead(arrDef(), raw, TILE_NAMES); LAYNOTE = r.note; if (r.note) keepLay(r.note === "corrupt" ? null : r.lay); else LAY = r.lay; }
     }
     agentAdopt(d);   // what an agent did to the person's arrangement (js-23), taken once per change of the file
-    return LAY || arrRead(arrDef(), d.layout, TILE_NAMES).lay;
+    return agentLayer() || LAY || arrRead(arrDef(), d.layout, TILE_NAMES).lay;
   }
   // The button pressed stays where it was on the screen: the page scrolls by what the component moved, at once, so a component
   // moved up or down keeps its place under the pointer and the eye, and pressing again moves it again. A hide sends focus to the

@@ -3,7 +3,7 @@
   // only reads it: it makes no request and grants nothing. Every field is checked again here, and every text goes into the page as text, never as markup.
   var AG_WHO = /^[a-z0-9][a-z0-9_-]{0,31}$/, AG_NAME = /^[a-z][a-z0-9-]{0,31}$/, AG_ACTS = ["place", "remove", "size", "move", "accent", "hide", "show", "title"], AG_TITLES = {};
   var AG_UNDO = "bash .uak/bin/uak dash ui --undo";
-  function agTitleOk(v) { return typeof v === "string" && v.length >= 1 && v.length <= 40 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(v) && v === v.trim() && !/:\/\/|^\s*(javascript|data|vbscript|file):/i.test(v); }
+  function agTitleOk(v) { return typeof v === "string" && v.length >= 1 && v.length <= 40 && !/[\u0000-\u001f\u007f-\u009f\u2028\u2029\ud800-\udfff]/.test(v) && v === v.trim() && !/:\/\/|^\s*(javascript|data|vbscript|file):/i.test(v); }
   function agData(d) {
     var a = d && d.agent_ui;
     if (!a || typeof a !== "object" || typeof a.rev !== "number" || a.rev < 0 || Math.floor(a.rev) !== a.rev) return null;
@@ -15,15 +15,21 @@
     });
     return { rev: String(a.rev), layout: a.layout && typeof a.layout === "object" ? a.layout : null, titles: titles, log: log };
   }
-  // The viewer's arrangement becomes the file's when the file changed since this browser last took it (its revision is kept here): the agent worked on what the file says.
+  // The agent's arrangement is kept apart: it is drawn over the person's own at draw time and never saved into the person's key (uak-layout:<repo>), so undoing
+  // every change shows the person's arrangement exactly as it was. If the person rearranges by hand while it is shown, keepLay marks this revision as overridden
+  // (kept in uak-agent-own:<repo>): their arrangement then shows again, until an agent changes the file again.
+  var AGLAY = null, AGREV = "", AGOWN = null;
   function agentAdopt(d) {
-    var a = agData(d), key = "uak-agent-rev:" + d.repo, seen = "";
+    var a = agData(d), key = "uak-agent-rev:" + d.repo;
     AG_TITLES = a ? a.titles : {};
+    AGLAY = a && a.layout ? arrRead(arrDef(), a.layout, TILE_NAMES).lay : null; AGREV = a ? a.rev : "";
     if (!a) return;
-    try { seen = store.getItem(key) || ""; } catch (e) {}
-    if (seen === a.rev) return;
-    keepLay(a.layout ? arrRead(arrDef(), a.layout, TILE_NAMES).lay : null); LAYNOTE = "";
-    try { store.setItem(key, a.rev); } catch (e) {}
+    try { if (AGOWN === null) AGOWN = store.getItem("uak-agent-own:" + d.repo) || ""; if (store.getItem(key) !== a.rev) store.setItem(key, a.rev); } catch (e) { AGOWN = AGOWN || ""; }
+  }
+  function agentLayer() { return AGLAY && AGOWN !== AGREV ? AGLAY : null; }
+  function agentOverride() {
+    if (!AGLAY || !AGREV || AGOWN === AGREV) return;
+    AGOWN = AGREV; try { store.setItem("uak-agent-own:" + LAYKEY.slice(11), AGREV); } catch (e) {}
   }
   // A spec shows the title an agent gave it: its title function answers with the stored text (a string, drawn as text) or its own.
   function agentTitles() {

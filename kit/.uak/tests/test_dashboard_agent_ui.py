@@ -514,21 +514,21 @@ def the_humans_own_layout_survives_an_agents_change(root, tmp):
     If the person rearranges by hand while an agent's change is shown, their arrangement is what is kept and shown from then on."""
     fx = Fx(root, tmp)
     key = lay.KEY.replace("demo", fx.data.get("repo", "demo"))
-    mine = json.dumps({"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": ["tokens"]})
-    tile = "() => Array.from(document.querySelectorAll('#view .b-merges, #view [data-blk=\"merges\"]')).length"
-    hidden = "() => !document.querySelector('#view .b-tokens, #view [data-blk=\"tokens\"]')"
+    mine = json.dumps({"main": lay.DEFAULT["main"], "side": [n for n in lay.DEFAULT["side"] if n != "tokens"], "hide": ["tokens"]})
+    tile = "!!document.querySelector('.deck > [data-c=merges]')"
+    hidden = lambda pg: not any("tokens" in c for c in lay.layout_in(pg).values())   # noqa: E731
     fx.ok("place", "merges", "M")
     data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo))
     with browser(root, tmp, data, seed={key: mine}) as pg:
         expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == mine, "the person's entry is untouched after the load: %r" % pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)))
-        expect(pg.evaluate("!!document.querySelector('.agent-line')") and pg.evaluate("document.body.textContent.indexOf('Last integrations') >= 0"), "the agent's change is shown")
-        expect(pg.evaluate(hidden), "the card the person hid stays hidden")
+        expect(pg.evaluate("!!document.querySelector('.agent-line')") and pg.evaluate(tile), "the agent's change is shown")
+        expect(not hidden(pg), "while the agent's change is in force the page shows the agent's arrangement, not the person's")
     fx.ok("--undo")
     data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo))
     with browser(root, tmp, data, seed={key: mine}) as pg:
         expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == mine, "the person's entry is untouched after the undo")
-        expect(pg.evaluate("document.body.textContent.indexOf('Last integrations') < 0"), "the agent's tile is gone")
-        expect(pg.evaluate(hidden), "after the undo the person's arrangement is back: the card is still hidden")
+        expect(not pg.evaluate(tile), "the agent's tile is gone")
+        expect(hidden(pg), "after the undo the person's arrangement is back: the card is still hidden")
     # the person rearranges by hand while an agent's change is shown: their own arrangement is kept from then on and wins over the agent's
     fx.ok("place", "merges", "M")
     data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo))
@@ -536,9 +536,10 @@ def the_humans_own_layout_survives_an_agents_change(root, tmp):
         lay.edit(pg)
         lay.tap(pg, '[data-f="tasks:up"], [data-f="needs:down"]')
         kept = pg.evaluate("localStorage.getItem(%s)" % json.dumps(key))
-        expect(kept and kept != mine and "tokens" in json.loads(kept)["hide"], "the hand arrangement is the person's own entry: %r" % kept)
+        expect(kept and kept != mine and json.loads(kept)["main"][0] == "map", "the hand arrangement starts from what is shown and becomes the person's own entry: %r" % kept)
         lay.carry(pg, [key])
         expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == kept, "kept across a reload")
+        expect(lay.layout_in(pg)["main"][0] == "map", "and it is what the page shows after the reload, over the agent's: %r" % lay.layout_in(pg))
     return "browser, own layout kept, undone, hand edit"
 
 
