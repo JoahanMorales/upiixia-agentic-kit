@@ -140,8 +140,12 @@ def load(claims):
             queue.append({"task": fl.get("Task") or fl.get("ID") or f.stem, "reason": fl["Reason"],
                           "updated": dash.num(fl.get("Updated"))})
     allows = []
+    planned = {}   # task -> when `plan` put it on the board (DECISIONS: "tasks added: A B"); older plans left no such line
     for line in lines_of(c / "DECISIONS.md"):
         p = line[2:].split(" | ") if line.startswith("- ") else []
+        if len(p) >= 4 and p[1] == "plan" and p[0].isdigit() and p[3].startswith("tasks added:"):
+            for tid in re.findall(r"[A-Z][A-Z0-9]*-\d+", p[3]):
+                planned.setdefault(tid, int(p[0]))
         if len(p) >= 4 and p[1] == "allow":
             allows.append({"epoch": dash.num(p[0]), "kind": "tests" if p[3].startswith("test change") else "freeze"})
     followups = {}
@@ -179,7 +183,7 @@ def load(claims):
             lessons.pop(int(fm.group(1)), None)
         elif p[0].strip().isdigit() and p[1].strip().isdigit():
             lessons[int(p[0])] = {"id": int(p[0]), "epoch": int(p[1]), "task": p[3].strip(), "paths": p[4].strip(), "text": p[5]}
-    return {"refusals": refusals, "lessons": lessons, "tasks": tasks, "ledger": ledger, "sums": sums, "queue": queue, "allows": allows, "followups": followups,
+    return {"planned": planned, "refusals": refusals, "lessons": lessons, "tasks": tasks, "ledger": ledger, "sums": sums, "queue": queue, "allows": allows, "followups": followups,
             "manual": manual, "humans": humans, "bb_versions": bb_versions}
 
 
@@ -276,6 +280,397 @@ def direct_commits(root, ref, cutoff=None):
     return (direct, total)
 
 
+# ---- UAK-225: how parallel the work really was ------------------------------------------------------------------------
+# Everything below is read from the task histories of the claims branch and, for false sharing only, from the merge commits of
+# the base. Hours are real hours between two history times, rounded to one decimal at the end only.
+LIVE = ("building", "review", "approved", "rework", "blocked", "unjudged")   # a task in one of these holds its paths
+IN_REVIEW = ("review", "approved", "rework", "unjudged")                      # the task's State is REVIEW
+
+
+def phases(t, now):
+    """[(label, start, end)] from the history: building (CLAIMED), review (handed in, waiting for a verdict), rework (rejected,
+    back with the owner: the state stays REVIEW), approved (waiting for the merge), blocked. A closed task leaves no open phase."""
+    out, label, since = [], None, 0
+
+    def close(at, ended=False):
+        if label is not None and at > since:
+            # handed in and integrated with no verdict: its wait for a review is not a wait for anybody's verdict
+            out.append(("unjudged" if ended and label == "review" else label, since, at))
+
+    for e in t["hist"]:
+        st, tx = e["state"], e["text"]
+        v = verdict_of(e)
+        if st == "CLAIMED":
+            new = "building"
+        elif st == "REVIEW":
+            new = "review" if tx.startswith("done") else "approved" if v and v["verdict"] == "approve" else \
+                "rework" if v and v["verdict"] == "reject" else (label or "review")
+        elif st in ("INTEGRATED", "CANCELLED", "AVAILABLE"):
+            new = None
+        else:
+            new = "blocked"
+        if new != label:
+            close(e["epoch"], new is None)
+            label, since = new, e["epoch"]
+    if label is not None and t["f"].get("State") not in ("INTEGRATED", "CANCELLED", "AVAILABLE"):
+        close(now)
+    return out
+
+
+def span_len(spans):
+    """Total length of disjoint-or-not spans [(a, b)] (their union)."""
+    total, end = 0, None
+    for a, b in sorted(spans):
+        if end is None or a > end:
+            total += b - a
+            end = b
+        elif b > end:
+            total += b - end
+            end = b
+    return total
+
+
+def clip(spans, lo, hi):
+    return [(max(a, lo), min(b, hi)) for a, b in spans if min(b, hi) > max(a, lo)]
+
+
+# The engine's reserve (backlog.sh normalize_paths + overlaps), in Python: (path, region) entries; the path is folded, cut at
+# its first glob segment, '.' for everything; a region is `NAME`, `block:NAME`, `new:NAME` or `row:KEY`.
+SHOWN = {}
+
+
+def reserve(paths):
+    out, last, depth, cur = [], None, 0, ""
+    parts = []
+    for ch in paths or "":
+        depth += ch == "{"
+        depth -= ch == "}" and depth > 0
+        if ch == "," and not depth:
+            parts.append(cur)
+            cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+
+    def expand(p):
+        m = re.search(r"\{([^{}]*)\}", p)
+        return [p] if not m else [x for alt in m.group(1).split(",") for x in expand(p[:m.start()] + alt + p[m.end():])]
+
+    for raw in parts:
+        for p in expand(raw.strip()):
+            if not p or p in ("-", "None", "none"):
+                continue
+            spec = ""
+            if p.startswith("#"):
+                if last is not None:
+                    path, spec = last, p[1:]
+                else:
+                    continue
+            else:
+                m = re.match(r"^(.*?)#([A-Za-z_].*)$", p)
+                path, spec = (m.group(1), m.group(2)) if m else (p, "")
+                path = path.replace("\\", "/")
+                while path.startswith("./"):
+                    path = path[2:]
+                path = re.sub(r"/+", "/", path).rstrip("/")
+                keep = []
+                for seg in path.split("/"):
+                    if re.search(r"[*?\[]", seg) and not re.match(r"^\[.*\]$", seg):
+                        break
+                    keep.append(seg)
+                path = "/".join(keep) or "."
+                SHOWN.setdefault(path.lower(), path)   # the folded name is compared, the written one is shown
+                path = path.lower()
+                last = path
+            out.append((path, spec))
+    return out
+
+
+def entry_overlap(x, y):
+    """backlog.sh region_overlap on two (path, region) entries."""
+    (px, sx), (py, sy) = x, y
+    if px == "." or py == "." or px.startswith(py + "/") or py.startswith(px + "/"):
+        return True
+    if px != py:
+        return False
+    if not sx or not sy:
+        return True
+    kx = ky = ""
+    nx, ny = sx, sy
+    if re.match(r"^(block|new):", sx):
+        kx, nx = sx.split(":", 1)
+    if re.match(r"^(block|new):", sy):
+        ky, ny = sy.split(":", 1)
+    if kx == "block" or ky == "block":
+        return nx == ny if kx == ky else True
+    if kx == "new" and ky == "new":
+        return nx == ny
+    if nx.startswith("row:") or ny.startswith("row:"):
+        return nx == ny
+    return nx == ny or nx.startswith(ny + ".") or ny.startswith(nx + ".")
+
+
+def overlap_pairs(a, b):
+    return [(x, y) for x in a for y in b if entry_overlap(x, y)]
+
+
+def merge_index(subjects):
+    """({task: sha of its engine merge}, {PR number: sha of its forge merge or squash}) from the base's subjects."""
+    eng, forge = {}, {}
+    for sha, sub in subjects.items():
+        m = re.match(r"^Merge ([A-Z][A-Z0-9]*-\d+) reviewed by ", sub)
+        if m:
+            eng.setdefault(m.group(1), sha)
+            continue
+        m = re.match(r"^Merge pull request #(\d+) ", sub) or re.search(r"\(#(\d+)\)$", sub)
+        if m:
+            forge.setdefault(m.group(1), sha)
+    return eng, forge
+
+
+def merge_sha(t, subjects, index):
+    """The commit of the base that brought the task's code, or None: its Merge-Commit when that is its own merge, else the
+    base's history by subject (the same rule as merge_kind)."""
+    tid = t["id"]
+    pr_m = re.search(r"/pull/(\d+)", t["f"].get("PR", ""))
+    pr = pr_m.group(1) if pr_m else None
+    field = t["f"].get("Merge-Commit", "").strip()
+    sub = subjects.get(field) if re.match(r"^[0-9a-f]{40}$", field) else None
+    if sub is not None and subject_kind(tid, pr, sub) in ("engine", "forge"):
+        return field
+    return index[0].get(tid) or (index[1].get(pr) if pr else None)
+
+
+def fetch_ranges(git, shas):
+    """Put into the cache, with ONE `git log` for all of `shas`, {file (folded): {"old": [(a, b)], "new": [(a, b)]}} of each
+    commit against its first parent (None for one git cannot say). A pure insertion after line n is the range (n, n + 1): it
+    touches the lines around it."""
+    cache = git["diffs"]
+    todo = [s for s in shas if s not in cache]
+    if not todo:
+        return
+    for s in todo:
+        cache[s] = None   # until git says otherwise: a number that cannot be told stays "not known"
+    try:
+        out = dash.run_git("log", "--no-walk=unsorted", "-m", "--first-parent", "-p", "--unified=0", "--no-color", "--no-ext-diff",
+                           "--no-renames", "--format=@@@%H", "--stdin", cwd=git["root"], input=("\n".join(todo) + "\n").encode())
+    except RuntimeError:
+        return
+    if out.returncode != 0:
+        return
+    got, cur = None, None
+    for line in out.stdout.decode("utf-8", "replace").splitlines():
+        if line.startswith("@@@"):
+            got = cache[line[3:]] = {}
+            continue
+        m = re.match(r"^diff --git a/.* b/(.*)$", line)
+        if m and got is not None:
+            cur = got.setdefault(m.group(1).lower(), {"old": [], "new": []})
+            continue
+        m = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
+        if m and cur is not None:
+            for side, a, n in (("old", m.group(1), m.group(2)), ("new", m.group(3), m.group(4))):
+                a, n = int(a), 1 if n is None else int(n)
+                cur[side].append((a, a + n - 1) if n else (a, a + 1))
+
+
+def changed_ranges(git, sha):
+    fetch_ranges(git, [sha])
+    return git["diffs"][sha]
+
+
+def lines_meet(a, b):
+    return any(s1 <= e2 + 1 and s2 <= e1 + 1 for s1, e1 in a for s2, e2 in b)
+
+
+def worked_for_nothing(git, T, H, overlaps, integrated):
+    """True when the two merged changes touched no line and no region in common, False when they did, None when it cannot be
+    told (a merge not found, or its diff unreadable). Regions: both reserved overlapping regions = a region in common. Lines:
+    the earlier merge's NEW lines against the later merge's OLD lines (the later one was written on top of the earlier)."""
+    if any(x[1] and y[1] for x, y in overlaps):
+        return False
+    if git is None or git["subjects"] is None:
+        return None
+    shas = [merge_sha(t, git["subjects"], git["index"]) for t in (T, H)]
+    if None in shas:
+        return None
+    diffs = [changed_ranges(git, s) for s in shas]
+    if None in diffs:
+        return None
+    first, second = (0, 1) if integrated[T["id"]] <= integrated[H["id"]] else (1, 0)
+    for f in set(diffs[0]) & set(diffs[1]):
+        if any(entry_overlap((f, ""), x) and entry_overlap((f, ""), y) for x, y in overlaps) \
+                and lines_meet(diffs[first][f]["new"], diffs[second][f]["old"]):
+            return False
+    return True
+
+
+def show_entry(x, y):
+    """The name a pair of overlapping reserve entries goes under: the narrower of the two."""
+    e = x if (len(x[0]), bool(x[1])) >= (len(y[0]), bool(y[1])) else y
+    return SHOWN.get(e[0], e[0]) + ("#" + e[1] if e[1] else "")
+
+
+def parallel(data, lo, hi, now, git=None):
+    """The width of the work in the period [lo, hi): tasks first claimed in it are the subjects of the waits; the building
+    spans of every task, clipped to it, give the width. A number that cannot be told is None, never 0."""
+    tasks = data["tasks"]
+    ph = data.setdefault("_phases", {})
+    for tid, t in tasks.items():
+        if tid not in ph:
+            ph[tid] = phases(t, now)
+    first = {tid: first_claim(t)["epoch"] for tid, t in tasks.items() if first_claim(t)}
+    subj = [tasks[tid] for tid in sorted(first) if lo <= first[tid] < hi]
+    end = min(hi, now)
+    # 1. How wide: building spans (CLAIMED, not REVIEW) of every task inside the period.
+    build_spans = []
+    for tid in tasks:
+        build_spans += clip([(a, b) for lab, a, b in ph[tid] if lab == "building"], lo, end)
+    built_tasks = sum(1 for tid in tasks if any(lab == "building" and b > lo and a < end for lab, a, b in ph[tid]))
+    integ = {tid: integrated_event(t)["epoch"] for tid, t in tasks.items() if integrated_event(t)}
+    merges = [e for e in integ.values() if lo <= e < end]
+    most = day_med = ratio_v = work_h = clock_h = None
+    ndays = 0
+    if built_tasks >= 2 and build_spans:
+        s0 = min(a for a, _ in build_spans)
+        s1 = max(merges) if merges else max(b for _, b in build_spans)
+
+        def peak(a, b):
+            ev = []
+            for x, y in clip(build_spans, a, b):
+                ev += [(x, 1), (y, -1)]
+            cur = best = 0
+            for _, d in sorted(ev, key=lambda z: (z[0], z[1])):
+                cur += d
+                best = max(best, cur)
+            return best
+
+        if s1 > s0:
+            most = peak(s0, s1)
+            days = [peak(d, min(d + 86400, s1)) for d in range((s0 // 86400) * 86400, s1, 86400)]
+            ndays, day_med = len(days), median(days)
+            work_h, clock_h = sum(b - a for a, b in clip(build_spans, s0, s1)) / 3600.0, (s1 - s0) / 3600.0
+            ratio_v = work_h / clock_h
+    # 2. Where the rest of each subject's time went.
+    queue_human = {q["task"] for q in data["queue"] if q["reason"].split(": ")[0] != "Waiting for queue"}
+    review = merge = person = 0
+    for t in subj:
+        for lab, a, b in ph[t["id"]]:
+            if lab == "review":
+                review += b - a
+            elif lab == "approved":
+                ie = integrated_event(t)
+                if t["id"] in queue_human or (ie and ie["actor"] in data["humans"]):
+                    person += b - a
+                else:
+                    merge += b - a
+    # 3. Ready and held out, and handed in and waited for.
+    path_span = dep_span = 0
+    path_tasks = dep_tasks = tried = 0
+    pairs, known = [], False
+    planned = data.get("planned", {})
+    refused = {}
+    for r in data.get("refusals", ()):
+        refused[r["task"]] = min(refused.get(r["task"], r["epoch"]), r["epoch"])
+    entries = {tid: reserve(t["f"].get("Paths", "")) for tid, t in tasks.items()}
+    for t in subj:
+        tid = t["id"]
+        if tid not in planned:
+            continue   # when it came onto the board is not recorded: when it was ready cannot be told
+        known = True
+        deps = [d for d in re.findall(r"[A-Z][A-Z0-9]*-\d+", t["f"].get("Depends", "")) if d in tasks and d != tid]
+        a0, claimed = planned[tid], first[tid]
+        if claimed <= a0:
+            continue
+        # Segments of [a0, claimed) cut at every moment a dependency changes.
+        cuts = {a0, claimed}
+        for d in deps:
+            cuts.add(integ.get(d, claimed))
+            for _, a, b in ph[d]:
+                cuts.update((a, b))
+        cuts = sorted(c for c in cuts if a0 <= c <= claimed)
+        ready_spans, dep_spans = [], []
+        for a, b in zip(cuts, cuts[1:]):
+            mid = (a + b) / 2.0
+            open_ = [d for d in deps if not (d in integ and integ[d] <= mid)]
+            if not open_:
+                ready_spans.append((a, b))
+            elif all(any(lab in IN_REVIEW and x <= mid < y for lab, x, y in ph[d]) for d in open_):
+                dep_spans.append((a, b))
+        if dep_spans:
+            dep_span += span_len(dep_spans)
+            dep_tasks += 1
+        held, per = [], {}
+        for hid, h in tasks.items():
+            if hid == tid:
+                continue
+            hs = [(a, b) for lab, a, b in ph[hid] if lab in LIVE]
+            if not hs or hs[-1][1] <= a0 or hs[0][0] >= claimed:
+                continue
+            cut = [s for s in (clip([(a, b)], x, y) for a, b in hs for x, y in ready_spans) if s]
+            cut = [z for s in cut for z in s]
+            if not cut:
+                continue
+            ov = overlap_pairs(entries[tid], entries[hid])
+            if not ov:
+                continue
+            held += cut
+            per[hid] = (span_len(cut), ov)
+        if held:
+            path_span += span_len(held)
+            path_tasks += 1
+            if tid in refused:
+                tried += span_len(clip(held, refused[tid], claimed))
+            for hid, (secs, ov) in per.items():
+                pairs.append((t, tasks[hid], secs, ov))
+    # 4. False sharing: of the pairs (waiter, holder), those that waited for nothing.
+    nfalse = nunknown = 0
+    files = {}
+    if git is not None and git["subjects"] is not None:
+        need = []   # every merge a pair needs, fetched together: the cost is one git call, not one per pair
+        for t, h, secs, ov in pairs:
+            if t["id"] in integ and h["id"] in integ and not any(x[1] and y[1] for x, y in ov):
+                need += [merge_sha(x, git["subjects"], git["index"]) for x in (t, h)]
+        fetch_ranges(git, sorted(set(x for x in need if x)))
+    for t, h, secs, ov in pairs:
+        res = worked_for_nothing(git, t, h, ov, integ) if t["id"] in integ and h["id"] in integ else None
+        if res is None:
+            nunknown += 1
+        elif res:
+            nfalse += 1
+            f = files.setdefault(show_entry(*ov[0]), [0, 0])
+            f[0] += secs
+            f[1] += 1
+    top = sorted(files.items(), key=lambda kv: (-kv[1][0], kv[0]))[:3]
+    nknown = len(pairs) - nunknown
+    hrs = lambda s: round(s / 3600.0, 1)
+    nreg = sum(1 for t in subj if any(s for _, s in entries[t["id"]]))
+    nsub = len(subj)
+    return {
+        "tasks": nsub,
+        "building": {"most_at_once": most, "median_day_peak": day_med, "days": ndays or None},
+        "work_per_clock_hour": {"value": round(ratio_v, 2) if ratio_v is not None else None,
+                                "work_hours": round(work_h, 1) if work_h is not None else None,
+                                "clock_hours": round(clock_h, 1) if clock_h is not None else None},
+        "waits": {"path": {"hours": hrs(path_span), "tried_hours": hrs(tried), "untried_hours": hrs(path_span - tried), "tasks": path_tasks} if known else None,
+                  "dependency_in_review": {"hours": hrs(dep_span), "tasks": dep_tasks} if known else None,
+                  "review": {"hours": hrs(review)} if nsub else None,
+                  "merge": {"hours": hrs(merge)} if nsub else None,
+                  "person": {"hours": hrs(person)} if nsub else None},
+        "false_sharing": {"share": count(nfalse, nknown) if nknown else None, "not_known": nunknown,
+                          "files": [{"on": k, "hours": hrs(v[0]), "pairs": v[1]} for k, v in top]},
+        "regions": count(nreg, nsub),
+    }
+
+
+def git_context(data, root, claims_given):
+    """The base's subjects and merge index, once per run (None fields when the base is not visible), and the diff cache."""
+    if "_git" not in data:
+        subjects = base_subjects(root, base_ref(root, claims_given)) if root else None
+        data["_git"] = {"root": root, "subjects": subjects, "index": merge_index(subjects) if subjects else ({}, {}), "diffs": {}}
+    return data["_git"]
+
+
 def build(data, since_days, now, git_root, claims_given):
     cutoff = now - since_days * 86400 if since_days else None
     inwin = (lambda e: True) if cutoff is None else (lambda e: e is not None and e >= cutoff)
@@ -358,7 +753,8 @@ def build(data, since_days, now, git_root, claims_given):
     # How each task reached INTEGRATED. With the base's history: the task's Merge-Commit on the base, by its subject (the
     # gate's "Merge UAK-N reviewed by", a forge "Merge pull request #N" or squash "(#N)", or neither / not found). Without
     # it (--claims runs, no base): the text of the INTEGRATED event, `merge` (the gate) vs `integrate` (recorded after).
-    subjects = base_subjects(git_root, base_ref(git_root, claims_given))
+    git = git_context(data, git_root, claims_given)
+    subjects = git["subjects"]
     paths = {"gate_pushed": 0, "gate_pushed_ci": 0, "gate_built_human_landed": 0, "forge": 0, "recorded_unclassified": 0}
     rec = []
     by_hist = 0
@@ -389,7 +785,7 @@ def build(data, since_days, now, git_root, claims_given):
     records_manual = any(v >= MANUAL_FROM and (cutoff is None or d >= day_of(cutoff)) for d, v in data["bb_versions"])
     return {
         "since_days": since_days or None,
-        "tasks": count(len(win), len(tasks)),
+        "tasks": dict(count(len(win), len(tasks)), parallel=parallel(data, cutoff or 0, now + 1, now, git)),
         "throughput": {"days": day_rows, "integrated": count(tot["integrated"], len(win)),
                        "reopened": count(tot["reopened"], tot["integrated"]),
                        "followed_up": count(tot["followed_up"], tot["integrated"]),
@@ -525,7 +921,7 @@ def window(data, lo, hi, label):
                     shown[n] = shown.get(n, 0) + 1
     few = len(done) < TREND_MIN
     wt = waiting(data, lo, hi)
-    return {"waiting": wt, "rejects_on_green": {"n": green, "of": rej_total, "tasks": len(green_tasks), "unknown": rej_unknown},
+    return {"parallel": parallel(data, lo, hi, data.get("_now", hi), data.get("_git")), "waiting": wt, "rejects_on_green": {"n": green, "of": rej_total, "tasks": len(green_tasks), "unknown": rej_unknown},
             "tasks_behind": {"integrated": len(done), "reviewed": len(reviewed), "rejected": rejected,
                              "reject_causes": {k: len(v) for k, v in sorted(cause_tasks.items(), key=lambda kv: (-len(kv[1]), kv[0]))},
                              "claim_to_integrated": len(hours), "lessons_shown": len(shown_tasks), "waiting": wt["tasks"],
@@ -566,6 +962,7 @@ def lesson_effect(data):
 
 
 def trend(data, now):
+    data["_now"] = now
     this = week_start(now)
     first = min([integrated_event(t)["epoch"] for t in data["tasks"].values() if integrated_event(t)] or [now])
     start = max(week_start(first), this - (TREND_WEEKS - 1) * 7 * 86400)
@@ -581,7 +978,7 @@ def render_trend(t):
     def block(w):
         o.append("%s (%s .. %s): %d task(s) integrated%s" % (w["label"], w["from"], w["to"], w["tasks"],
                  " · fewer than %d tasks" % t["min_tasks"] if w["few"] else ""))
-        if not w["tasks"] and not w["reject_causes"] and not w["lessons_shown"]["claims"] and not w["waiting"]["tasks"]:
+        if not w["tasks"] and not w["reject_causes"] and not w["lessons_shown"]["claims"] and not w["waiting"]["tasks"] and not w["parallel"]["tasks"]:
             return
         r = w["rejected"]
         o.append("  rejected at least once: %s reviewed tasks" % share(r["n"], r["of"]))
@@ -599,6 +996,7 @@ def render_trend(t):
                  if wt["tasks"] else "no data (no refused claim recorded)"))
         if wt["tasks"]:
             o.append("  most waited for: %s" % " · ".join("%s %.1f h (%d task%s)" % (f["on"], f["hours"], f["tasks"], "" if f["tasks"] == 1 else "s") for f in wt["files"]))
+        o.extend("  " + x for x in parallel_lines(w["parallel"], short=True))
         g = w["rejects_on_green"]
         o.append("  rejects given on a green commit: %d of %d rejects%s" % (g["n"], g["of"], " (%d with the checks unknown or not recorded)" % g["unknown"] if g["unknown"] else ""))
         ls = w["lessons_shown"]
@@ -637,6 +1035,45 @@ def fmt_ms(v):
     return "-" if v is None else ("%d ms" % v if v < 10000 else "%.1f s" % (v / 1000.0))
 
 
+def parallel_lines(p, short=False):
+    """The block "How parallel the work was" (a week of the trend gets the two lines `short`). Each line: a number next to
+    what it means; a number that cannot be told says "not known", never 0."""
+    nk = "not known"
+    b, k, w, f = p["building"], p["work_per_clock_hour"], p["waits"], p["false_sharing"]
+    pa, dp = w["path"], w["dependency_in_review"]
+    hours = lambda x: "%.1f h" % x["hours"] if x else nk
+    path = nk if not pa else "%.1f h in %d task(s)" % (pa["hours"], pa["tasks"])
+    tried = "" if not pa else "%.1f h after a refused claim, %.1f h nobody tried (parts of the line above, not more hours)" % (
+        pa["tried_hours"], pa["untried_hours"])
+    dep = nk if not dp else "%.1f h in %d task(s)" % (dp["hours"], dp["tasks"])
+    if f["share"]:
+        fs = "%s waited pair(s)" % ratio(f["share"]["n"], f["share"]["of"])
+    else:
+        fs = nk
+    if f["not_known"]:
+        fs += " (%d pair(s) not known: a merge not found)" % f["not_known"]
+    wide = "most tasks being built at once: %s · on a middle day: %s" % (
+        b["most_at_once"] if b["most_at_once"] is not None else nk, "%g" % b["median_day_peak"] if b["median_day_peak"] is not None else nk)
+    work = "%.2f h of work per hour of the clock (%.1f h of work in %.1f h from the first claim to the last merge)" % (
+        k["value"], k["work_hours"], k["clock_hours"]) if k["value"] is not None else nk
+    if short:
+        return ["work in parallel: %s · %s h of work per hour of the clock" % (wide, "%.2f" % k["value"] if k["value"] is not None else nk),
+                "waited for a path %s · for a dependency in review %s · false sharing: %s" % (hours(pa), hours(dp), fs)]
+    o = ["How parallel the work was (tasks claimed in the period):",
+         "  " + wide,
+         "  work done per hour of the clock: " + work,
+         "  waited for a path held by another task: " + path] + (["    of those: " + tried] if tried else []) + [
+         "  waited for a dependency that was handed in and not yet integrated: " + dep,
+         "  waited for the review (hand-in to verdict): %s · for the merge (approval to INTEGRATED): %s · for a person: %s"
+         % (hours(w["review"]), hours(w["merge"]), hours(w["person"])),
+         "  waits over a file where the merged changes touched no line in common: " + fs]
+    if f["files"]:
+        o.append("    most hours of it: " + " · ".join("%s %.1f h (%d pair(s))" % (x["on"], x["hours"], x["pairs"]) for x in f["files"]))
+    rg = p["regions"]
+    o.append("  tasks whose Paths hold a region and not only whole files: %s" % (ratio(rg["n"], rg["of"]) if rg["of"] else nk))
+    return o
+
+
 def render(m):
     o = []
     w = " (last %d days)" % m["since_days"] if m["since_days"] else ""
@@ -666,6 +1103,7 @@ def render(m):
             " · ".join("%s round%s %d" % (k, "" if k == "1" else "s", v) for k, v in sorted(rr["distribution"].items()))))
     else:
         o.append("  review rounds per task: no review yet")
+    o += parallel_lines(m["tasks"]["parallel"])
     o.append("per command (calls · errors of known outcomes · median · p95; p95 needs %d timed calls):" % MIN_PCT)
     for c in m["commands"]:
         e = c["errors"]
@@ -815,6 +1253,7 @@ def main(argv=None):
             print(json.dumps(v, ensure_ascii=False, indent=1) if a.json else render_task(v))
             return 0
         if a.trend:
+            data["_git"] = git_context(data, root, bool(a.claims))
             tr = trend(data, now)
             print(json.dumps(tr, ensure_ascii=False, indent=1) if a.json else render_trend(tr))
             return 0

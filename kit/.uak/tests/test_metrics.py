@@ -585,7 +585,7 @@ def parallel_claims(tmp, paths=("f.txt", "f.txt")):
 
 
 def pj(r, c, *args):
-    return json.loads(run(r, c, "--json", *args))["parallel"]
+    return json.loads(run(r, c, "--json", *args))["tasks"]["parallel"]
 
 
 def a_wait_nobody_tried_is_counted(r):
@@ -595,7 +595,7 @@ def a_wait_nobody_tried_is_counted(r):
     expect(w["hours"] == 2.0 and w["tried_hours"] == 1.0 and w["untried_hours"] == 1.0 and w["tasks"] == 1, json.dumps(w))
     expect(w["hours"] == w["tried_hours"] + w["untried_hours"], "the two parts add up to the whole, never to more")
     out = run(r, c)
-    expect("waited for a path held by another task: 2.0 h" in out and "1.0 h of them after a refused claim" in out
+    expect("waited for a path held by another task: 2.0 h" in out and "of those: 1.0 h after a refused claim" in out
            and "1.0 h nobody tried" in out, out)
     return "ready and held out: 2.0 h, 1.0 h of it after a refusal, 1.0 h nobody tried"
 
