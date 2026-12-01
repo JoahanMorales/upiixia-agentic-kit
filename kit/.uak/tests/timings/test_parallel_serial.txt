@@ -1,0 +1,4 @@
+# measured 2026-12-01 46732429237
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 151.5 s (46732429237), macos 352.5 s (46732429237), windows 228.7 s (46732429237)
+ci 441
+windows 286
