@@ -198,6 +198,7 @@
     'resized': 'cambió el tamaño de',
     'moved': 'movió',
     'renamed': 'renombró',
+    'To change this page by saying what you want to see, run this in your project folder:': 'Para cambiar esta página diciendo lo que quieres ver, ejecuta esto en la carpeta de tu proyecto:',
     'changed the look of': 'cambió el aspecto de',
     'an agent': 'un agente',
     'Added': 'añadido',

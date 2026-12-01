@@ -13,6 +13,7 @@ The tests never call a real model: a fake `claude` on PATH records what it recei
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -459,6 +460,27 @@ def in_browser(root, tmp, srv, tool):
             expect("<img src=x onerror=window.PWN=1>" in text and pg.evaluate("window.PWN") is None, "every string of the answer is text: %r" % text)
             expect(pg.evaluate("document.querySelectorAll('#dash-ask-preview img').length") == 0, "never markup")
             expect(pg.is_visible("#dash-ask-apply"), "the person applies it")
+            # the preview is read by a person: what a new component would draw is a sentence about the card, in English as in Spanish
+            card = pg.evaluate("document.getElementById('dash-ask-spec-what').textContent")
+            expect(card.startswith("It lists the tasks, as") and "with the columns" in card and "Today your project has" in card, "the card is a sentence: %r" % card)
+            expect("reviewing-now ·" not in text and "· mark" not in text and "Under the columns after this" not in text, "never the kit's summary line: %r" % text)
+            pg.click("#dash-ask-discard")
+            pg.wait_for_selector("#dash-ask-sentence:not([disabled])", timeout=10000)
+            tool.say("slow", seconds=1, text=json.dumps({"actions": [["place", "reviewing-now", "L"], ["accent", "reviewing-now", "violet"], ["hide", "reviewing-now", "legend"],
+                                                                      ["place", "cost", "S"]], "spec": {k: v for k, v in SPEC.items() if k not in ("accent", "hide")}}))
+            pg.fill("#dash-ask-sentence", SENTENCE)
+            pg.click("#dash-ask-go")
+            pg.wait_for_selector("#dash-ask-preview li", state="visible", timeout=30000)
+            english = pg.evaluate("document.getElementById('dash-ask-preview').innerText")
+            expect("Show Cost per task on your dashboard, size small." in english and "violet" in english and "Under the columns your dashboard will show" in english, "English: %r" % english)
+            pg.evaluate("UAKWorkspace.setLanguage('es')")   # the same preview, said in Spanish (the page redraws it)
+            es = pg
+            spanish = es.evaluate("document.getElementById('dash-ask-preview').innerText")
+            for word in ("violet", "ink", "legend", "title", "rows", "It lists", "mark", "summary", "small", "medium", "large", "Under the columns", "Cost per task", "reviewing-now ·"):
+                expect(not re.search(r"\b%s\b" % re.escape(word), spanish), "no English left in the Spanish preview (%s): %r" % (word, spanish))
+            for word in ("violeta", "leyenda", "Costo por tarea", "Lista las tareas", "con las columnas", "«id»", "Hoy tu proyecto", "Bajo las columnas", "tamaño grande"):
+                expect(word in spanish, "the Spanish preview says %r: %r" % (word, spanish))
+            expect(es.evaluate("document.getElementById('dash-ask-spec-note').hidden") is False, "the note about where it is saved is shown")
         finally:
             b.close()
     data = dict(lay.claims(root, tmp / "plain")[0]) if (tmp / "plain").mkdir() is None else None

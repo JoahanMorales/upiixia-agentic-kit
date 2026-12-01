@@ -2858,10 +2858,13 @@ def ask_view(plan, base, data):
         c = plan["spec"]
         try:
             lines = spec_text(c, data) if data is not None else None
+            out = spec_rows(c, data) if data is not None else None
         except Exception:  # noqa: BLE001
-            lines = None
-        view["spec"] = {"name": c["name"], "title": c["title"], "source": c["source"], "mark": c["mark"],
-                        "lines": [str(x)[:200] for x in lines[:10]] if lines else [], "data": lines is not None}
+            lines, out = None, None
+        # `lines` is the terminal's summary; the page says the card in its own sentence from `columns`, `count` and `rows` (what a person reads)
+        view["spec"] = {"name": c["name"], "title": c["title"], "source": c["source"], "mark": c["mark"], "columns": [str(x)[:40] for x in spec_names(c)],
+                        "count": out["count"] if out else 0, "rows": [[str(x)[:60] for x in r] for r in out["rows"][:5]] if out else [],
+                        "lines": [str(x)[:200] for x in lines[:10]] if lines else [], "data": lines is not None and out is not None}
     return view
 
 
