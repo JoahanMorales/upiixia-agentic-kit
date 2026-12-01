@@ -1159,11 +1159,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'Nothing waits for another task.': 'Nada espera a otra tarea.',
     'A task shows here when another open task lists it under Depends on in .uak/TASKS.md.': 'Una tarea aparece aquí cuando otra tarea abierta la incluye en Depends on de .uak/TASKS.md.',
     'Only in Hackathon mode.': 'Solo en modo Hackathon.',
-    'No freeze is set. Run this, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'No hay congelamiento definido. Ejecuta esto y haz commit y push de .uak/PROJECT.md; el siguiente comando de un agente lo lleva al tablero:',
+    'No freeze is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'No hay congelamiento definido. Ejecuta esto con START y DEADLINE como "AAAA-MM-DD HH:MM" y haz commit y push de .uak/PROJECT.md; el siguiente comando de un agente lo lleva al tablero:',
     'not readable': 'no legible',
     '1 d is 8 h': '1 d son 8 h',
     'Estimates that are not readable:': 'Estimaciones no legibles:',
-    'No token spend is on the board yet. This publishes the spend of this computer:': 'Aún no hay gasto de tokens en el tablero. Esto publica el gasto de este ordenador:',
+    'No token spend is on the board yet. This publishes the spend of this computer:': 'Aún no hay gasto de tokens en el tablero. Esto publica el gasto de esta computadora:',
     'plan %': 'plan, %',
     'freeze': 'congelamiento',
     'time gone, %': 'tiempo gastado, %',
@@ -1187,7 +1187,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'Which task is over its estimate?': '¿Qué tarea pasó su estimación?',
     'Countdown': 'Cuenta atrás',
     'How long is left, and what pace does it take?': '¿Cuánto falta y qué ritmo hace falta?',
-    'No deadline is set. Run this, then commit and push .uak/PROJECT.md:': 'No hay fecha de entrega definida. Ejecuta esto y luego haz commit y push de .uak/PROJECT.md:',
+    'No deadline is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", then commit and push .uak/PROJECT.md:': 'No hay fecha de entrega definida. Ejecuta esto con START y DEADLINE como "AAAA-MM-DD HH:MM" y luego haz commit y push de .uak/PROJECT.md:',
     'to the deadline': 'a la entrega',
     'last hour': 'última hora',
     'past the deadline': 'entrega vencida',
@@ -1230,7 +1230,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'Checks have not been read yet. The dashboard reads them:': 'Las comprobaciones aún no se han leído. El tablero las lee:',
     'No task has an open pull request in this repository.': 'Ninguna tarea tiene un pull request abierto en este repositorio.',
     'Checks are read from GitHub only, and the remote of this project is not on GitHub.': 'Las comprobaciones solo se leen de GitHub, y el remoto de este proyecto no está en GitHub.',
-    'The forge tool, gh, is not found on this computer. Install it from:': 'La herramienta de la forja, gh, no está en este ordenador. Instálala desde:',
+    'The forge tool, gh, is not found on this computer. Install it from:': 'La herramienta de la forja, gh, no está en esta computadora. Instálala desde:',
     'No network: the forge could not be reached.': 'Sin red: no se pudo llegar a la forja.',
     'The forge answered something that could not be read:': 'La forja respondió algo que no se pudo leer:',
     'The forge did not answer in': 'La forja no respondió en',
@@ -1277,7 +1277,8 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'This project is not in Hackathon mode, so there is no event to time.': 'Este proyecto no está en modo Hackathon, así que no hay evento que cronometrar.',
     'Nothing to time yet.': 'Aún no hay nada que cronometrar.',
     'The clock starts when the first agent or message is seen on the board.': 'El reloj empieza cuando se ve en el tablero el primer agente o mensaje.',
-    'The freeze is before the work began. Run this with the times of the event, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'El congelamiento es anterior al inicio del trabajo. Ejecuta esto con las horas del evento y haz commit y push de .uak/PROJECT.md; el siguiente comando de un agente lo lleva al tablero:',
+    'The freeze is before the work began. Run this with the times of the event as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'El congelamiento es anterior al inicio. Ejecuta esto con las horas del evento ("AAAA-MM-DD HH:MM"), haz commit y push de .uak/PROJECT.md; el siguiente comando de un agente lo lleva al tablero:',
+    'gh auth status, run in a terminal, says whether gh is signed in and as whom.': 'gh auth status, en una terminal, dice si gh tiene sesión iniciada y con qué cuenta.',
     'Write each like this under its task in .uak/TASKS.md, then commit and push:': 'Escribe cada una así bajo su tarea en .uak/TASKS.md y luego haz commit y push:',
     'Add this line under each in .uak/TASKS.md, then commit and push:': 'Añade esta línea bajo cada una en .uak/TASKS.md y luego haz commit y push:',
     'Tokens were spent, but on no task of the plan.': 'Se gastaron tokens, pero en ninguna tarea del plan.',
@@ -2977,9 +2978,9 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     // The mode is the team's choice and changes the project's rules: nothing to paste. The freeze reaches the board from the base's PROJECT.md
     // through the claims (meta/config.md), which the next command of an agent rewrites; the start is the first agent or message seen.
     if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.'), hint: L('This project is not in Hackathon mode, so there is no event to time.') };
-    if (!d.freeze) return { why: L('No freeze is set. Run this, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: 'uak clock START DEADLINE --write' };
+    if (!d.freeze) return { why: L('No freeze is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     if (!d.started) return { why: L('Nothing to time yet.'), hint: L('The clock starts when the first agent or message is seen on the board.') };
-    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: 'uak clock START DEADLINE --write' };
+    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
     var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
     d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
@@ -3037,10 +3038,10 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var unread = bad.length ? bad.length + " " + L('not readable') : "";
     if (!items.length) {   // the estimates are read from the base's .uak/TASKS.md, the spend from what each machine published to the claims
       var none = Object.keys(bt).filter(k => by[k] && bt[k] > 0).sort();
-      return bad.length ? { why: L('Estimates that are not readable:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
-        none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
+      return bad.length ? { why: L('Estimates that are not readable:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: pill('Estimate: 2 h') } :
+        none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: pill('Estimate: 2 h') } :
         Object.keys(bt).some(k => bt[k] > 0) ? { why: L('Tokens were spent, but on no task of the plan.'), hint: L('A task shows here once tokens are spent in its worktree.') } :
-        { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: 'uak tokens --publish' };
+        { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: pill('uak tokens --publish') };
     }
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
@@ -3066,10 +3067,13 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
     return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") + (r.hot ? " you" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
   }
+  // A pill: what the person runs or writes to fix an empty state. Every pill of the page is a call of this with its literal, one per state it fixes,
+  // and the card draws nothing else as a pill: every_fix_moves_its_state reads these calls from the page and matches them with its table (UAK-216).
+  function pill(s) { return { pill: s }; }
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
     var p = o.pic && (o.pic[sz] || o.pic.M) ? (o.pic[sz] || o.pic.M)() : null, kids = Array.isArray(p) ? p : p ? [p] : [], fn = o.fn || {};
-    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
+    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix.pill }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
     if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);
@@ -3256,7 +3260,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function cdWhen(e, lang) { try { return new Date(e * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); } catch (x) { return ""; } }
   function countdownModel(d) {
     var ev = d.event || {}, dl = ev.deadline || 0, st = ev.start || d.started || 0, p = d.progress || {};
-    if (!dl) return { why: L('No deadline is set. Run this, then commit and push .uak/PROJECT.md:'), fix: 'uak clock START DEADLINE --write' };   // read from the base's PROJECT.md (dash.py event_times)
+    if (!dl) return { why: L('No deadline is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", then commit and push .uak/PROJECT.md:'), fix: pill('uak clock START DEADLINE --write') };   // read from the base's PROJECT.md (dash.py event_times)
     var now = cntNow(d), rem = dl - now, past = rem <= 0, last = !past && rem < 3600, fz = d.freeze || 0, frozen = !!fz && now >= fz, t = cdParts(rem);
     var span0 = dl - st, bars = st > 0 && span0 > 0, pct = v => Math.max(0, Math.min(100, Math.round(100 * v)));
     var gone = bars ? pct((now - st) / span0) : 0, plan = p.done || 0, fzAt = bars && fz > st && fz < dl ? 100 * (fz - st) / span0 : -1;
@@ -3367,7 +3371,6 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     return key ? [cm, h("p", { class: "lck" }, prs.map((p, i) => h("span", { text: (i + 1) + " " + p.pr })))] : cm;
   }
   function ckSay(p) { return p.state === "fail" ? L('fails') + " " + p.failed.join(", ") : p.state === "running" ? L('running') : p.state === "missing" ? L('not reported') : L('all passed'); }
-  function liveWhy(why, fix) { return { why: why, fix: fix }; }
   // Each state from checks_refresh and ask_forge in dash.py. Only not_asked (build() alone, as setup's page has it) is fixed by a command: every
   // `uak dash` asks. The others are the forge's or the network's, or the project's choice of forge: the second line says what is true, no pill.
   var CHECKS_WHY = {
@@ -3375,18 +3378,25 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     no_tool: () => L('The forge tool, gh, is not found on this computer. Install it from:'), no_network: () => L('No network: the forge could not be reached.')
   };
   var CK_AGAIN = () => L('The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.');
-  function ckElse(t) { var p = String(t.pr || "").trim(); return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && !!p && p !== "-" && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(p); }   // a pull request not on GitHub (PR_URL in dash.py); a claim records `PR: -` before there is one
+  // A pull request is an address: a value of the PR field that is a URL (scheme://...), the only kind done.sh takes as one (--pr https://...). Every
+  // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
+  // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
+  function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address not on GitHub (PR_URL in dash.py)
+  var CK_AUTH = /\b401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
   function ckEmpty(c, d) {
     var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
-    // no_forge with no pull request on GitHub among the tasks: either a task links one elsewhere, or only `PR: -` was read as one (it has none)
+    // no_forge in checks_refresh: with a count, the remote is not on GitHub; with none, no task links a GitHub pull request and dash.py read some
+    // value of the PR field as one: an address elsewhere (ckElse), or only values that mean no pull request at all (then it is no_prs)
     if (st === "no_forge" && !c.count && !(d.tasks || []).some(ckElse)) st = "no_prs";
-    if (st === "not_asked") return liveWhy(CHECKS_WHY.not_asked(), "uak dash");
+    if (st === "not_asked") return { why: CHECKS_WHY.not_asked(), fix: pill('uak dash') };
     var more = c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : "";
     var say = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + why :
       st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub only, and the remote of this project is not on GitHub.') :
       L('Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
     var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request.') : st === "no_tool" ? "https://cli.github.com" :
-      st === "no_forge" ? (c.count ? L('They show here when the remote is a GitHub repository.') : L('A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.')) : CK_AGAIN();
+      st === "no_forge" ? (c.count ? L('They show here when the remote is a GitHub repository.') : L('A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.')) :
+      st === "error" && CK_AUTH.test(why) ? L('gh auth status, run in a terminal, says whether gh is signed in and as whom.') : CK_AGAIN();
     return { why: say + more, hint: hint };
   }
   function checksModel(d) {
@@ -3430,10 +3440,10 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     // or a 500 is an answer, drawn): the answers could not be kept beside the page, or the check itself threw; no command of the kit fixes either.
     // YOUR-HTTPS-ADDRESS has no colon: pasted as it is, the kit reads no address and asks nothing.
     if (st === "error") return { why: L('The live check ran into a problem:') + " " + (p.why || ""), hint: L('The dashboard tries again each time it is rebuilt.') };
-    if (st !== "ok") return liveWhy(st === "waiting" ? L('No answer yet from') + " " + dpHost(url) + L(': the live check asks only while this runs:') :
-      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url + ". " + L('Change the line, then commit and push:') :
-      st === "off" ? L('The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:') : L('No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:'),
-      st === "waiting" ? "uak dash --watch" : st === "off" ? "Live-Check: on" : "Live-URL: YOUR-HTTPS-ADDRESS");
+    if (st === "waiting") return { why: L('No answer yet from') + " " + dpHost(url) + L(': the live check asks only while this runs:'), fix: pill('uak dash --watch') };
+    if (st === "invalid") return { why: L('The Live-URL is not an https address without a password:') + " " + url + ". " + L('Change the line, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
+    if (st === "off") return { why: L('The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:'), fix: pill('Live-Check: on') };
+    if (st !== "ok") return { why: L('No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
     var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
     var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
     var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));

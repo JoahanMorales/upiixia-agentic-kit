@@ -54,9 +54,9 @@
     // The mode is the team's choice and changes the project's rules: nothing to paste. The freeze reaches the board from the base's PROJECT.md
     // through the claims (meta/config.md), which the next command of an agent rewrites; the start is the first agent or message seen.
     if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.'), hint: L('This project is not in Hackathon mode, so there is no event to time.') };
-    if (!d.freeze) return { why: L('No freeze is set. Run this, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: 'uak clock START DEADLINE --write' };
+    if (!d.freeze) return { why: L('No freeze is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     if (!d.started) return { why: L('Nothing to time yet.'), hint: L('The clock starts when the first agent or message is seen on the board.') };
-    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: 'uak clock START DEADLINE --write' };
+    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
     var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
     d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
@@ -114,10 +114,10 @@
     var unread = bad.length ? bad.length + " " + L('not readable') : "";
     if (!items.length) {   // the estimates are read from the base's .uak/TASKS.md, the spend from what each machine published to the claims
       var none = Object.keys(bt).filter(k => by[k] && bt[k] > 0).sort();
-      return bad.length ? { why: L('Estimates that are not readable:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
-        none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
+      return bad.length ? { why: L('Estimates that are not readable:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: pill('Estimate: 2 h') } :
+        none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: pill('Estimate: 2 h') } :
         Object.keys(bt).some(k => bt[k] > 0) ? { why: L('Tokens were spent, but on no task of the plan.'), hint: L('A task shows here once tokens are spent in its worktree.') } :
-        { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: 'uak tokens --publish' };
+        { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: pill('uak tokens --publish') };
     }
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
@@ -143,10 +143,13 @@
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
     return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") + (r.hot ? " you" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
   }
+  // A pill: what the person runs or writes to fix an empty state. Every pill of the page is a call of this with its literal, one per state it fixes,
+  // and the card draws nothing else as a pill: every_fix_moves_its_state reads these calls from the page and matches them with its table (UAK-216).
+  function pill(s) { return { pill: s }; }
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
     var p = o.pic && (o.pic[sz] || o.pic.M) ? (o.pic[sz] || o.pic.M)() : null, kids = Array.isArray(p) ? p : p ? [p] : [], fn = o.fn || {};
-    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
+    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix.pill }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
     if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);

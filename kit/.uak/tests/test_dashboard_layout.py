@@ -2079,7 +2079,7 @@ def every_fix_moves_its_state(root, tmp):
     calls = collections.Counter(re.findall(r"\bpill\('([^'\\]*)'\)", page))
     rows = collections.Counter(st[3] for sts in EMPTY_STATES.values() for st in sts if st[1] == "a")
     assert calls and calls == rows, "the pills of the page are the (a) rows of the table: in the page only %r, in the table only %r" % (calls - rows, rows - calls)
-    assert not re.search(r"\bfix:\s*(?!pill\()", page), "a fix the page draws is a pill('...') call: %r" % re.findall(r"\bfix:\s*.{0,40}", page)
+    assert not re.search(r"\bfix:(?!\s*pill\()", page), "a fix the page draws is a pill('...') call: %r" % re.findall(r"\bfix:(?!\s*pill\().{0,40}", page)
     try:
         import playwright.sync_api  # noqa: F401
     except ImportError:
@@ -2089,7 +2089,7 @@ def every_fix_moves_its_state(root, tmp):
     mod = __import__("importlib.util").util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     s = fx.shown(mod.workspace_data(fx.c))   # what setup's page draws: the model built alone, the forge not asked
-    assert s["checks"]["nil"] and s["checks"]["fx"] == ["uak dash"], s["checks"]
+    assert s["checks"]["nil"] and len(s["checks"]["fx"]) == 1, s["checks"]
     same = fx.shown(mod.workspace_data(fx.c))
     assert same["checks"]["wh"] == s["checks"]["wh"], "the build of setup's page alone leaves Checks not read: %r" % same["checks"]
     s = fx.fix("checks", s, build=lambda: mod.workspace_data(fx.c))

@@ -22,7 +22,6 @@
     return key ? [cm, h("p", { class: "lck" }, prs.map((p, i) => h("span", { text: (i + 1) + " " + p.pr })))] : cm;
   }
   function ckSay(p) { return p.state === "fail" ? L('fails') + " " + p.failed.join(", ") : p.state === "running" ? L('running') : p.state === "missing" ? L('not reported') : L('all passed'); }
-  function liveWhy(why, fix) { return { why: why, fix: fix }; }
   // Each state from checks_refresh and ask_forge in dash.py. Only not_asked (build() alone, as setup's page has it) is fixed by a command: every
   // `uak dash` asks. The others are the forge's or the network's, or the project's choice of forge: the second line says what is true, no pill.
   var CHECKS_WHY = {
@@ -30,18 +29,25 @@
     no_tool: () => L('The forge tool, gh, is not found on this computer. Install it from:'), no_network: () => L('No network: the forge could not be reached.')
   };
   var CK_AGAIN = () => L('The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.');
-  function ckElse(t) { var p = String(t.pr || "").trim(); return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && !!p && p !== "-" && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(p); }   // a pull request not on GitHub (PR_URL in dash.py); a claim records `PR: -` before there is one
+  // A pull request is an address: a value of the PR field that is a URL (scheme://...), the only kind done.sh takes as one (--pr https://...). Every
+  // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
+  // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
+  function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address not on GitHub (PR_URL in dash.py)
+  var CK_AUTH = /\b401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
   function ckEmpty(c, d) {
     var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
-    // no_forge with no pull request on GitHub among the tasks: either a task links one elsewhere, or only `PR: -` was read as one (it has none)
+    // no_forge in checks_refresh: with a count, the remote is not on GitHub; with none, no task links a GitHub pull request and dash.py read some
+    // value of the PR field as one: an address elsewhere (ckElse), or only values that mean no pull request at all (then it is no_prs)
     if (st === "no_forge" && !c.count && !(d.tasks || []).some(ckElse)) st = "no_prs";
-    if (st === "not_asked") return liveWhy(CHECKS_WHY.not_asked(), "uak dash");
+    if (st === "not_asked") return { why: CHECKS_WHY.not_asked(), fix: pill('uak dash') };
     var more = c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : "";
     var say = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + why :
       st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub only, and the remote of this project is not on GitHub.') :
       L('Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
     var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request.') : st === "no_tool" ? "https://cli.github.com" :
-      st === "no_forge" ? (c.count ? L('They show here when the remote is a GitHub repository.') : L('A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.')) : CK_AGAIN();
+      st === "no_forge" ? (c.count ? L('They show here when the remote is a GitHub repository.') : L('A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.')) :
+      st === "error" && CK_AUTH.test(why) ? L('gh auth status, run in a terminal, says whether gh is signed in and as whom.') : CK_AGAIN();
     return { why: say + more, hint: hint };
   }
   function checksModel(d) {
@@ -85,10 +91,10 @@
     // or a 500 is an answer, drawn): the answers could not be kept beside the page, or the check itself threw; no command of the kit fixes either.
     // YOUR-HTTPS-ADDRESS has no colon: pasted as it is, the kit reads no address and asks nothing.
     if (st === "error") return { why: L('The live check ran into a problem:') + " " + (p.why || ""), hint: L('The dashboard tries again each time it is rebuilt.') };
-    if (st !== "ok") return liveWhy(st === "waiting" ? L('No answer yet from') + " " + dpHost(url) + L(': the live check asks only while this runs:') :
-      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url + ". " + L('Change the line, then commit and push:') :
-      st === "off" ? L('The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:') : L('No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:'),
-      st === "waiting" ? "uak dash --watch" : st === "off" ? "Live-Check: on" : "Live-URL: YOUR-HTTPS-ADDRESS");
+    if (st === "waiting") return { why: L('No answer yet from') + " " + dpHost(url) + L(': the live check asks only while this runs:'), fix: pill('uak dash --watch') };
+    if (st === "invalid") return { why: L('The Live-URL is not an https address without a password:') + " " + url + ". " + L('Change the line, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
+    if (st === "off") return { why: L('The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:'), fix: pill('Live-Check: on') };
+    if (st !== "ok") return { why: L('No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
     var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
     var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
     var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));
