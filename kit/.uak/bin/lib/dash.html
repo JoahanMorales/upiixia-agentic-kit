@@ -560,7 +560,11 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .rl .w{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rl .bad .w{color:var(--blocked-ink);font-weight:600}.rl .you .t,.rl .you .w{color:var(--accent-ink);font-weight:600}
 .rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rl li.why{display:block;min-height:0;padding:0;color:var(--muted)}
+.rl li.why{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;min-height:0;padding:0;color:var(--ink-2)}
+.why .wh{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.why .hn{max-width:100%;font-size:12px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
+.why .fx{max-width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--hover);color:var(--ink);font:500 12px/1.4 var(--mono);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
+.tile.nil .rl{height:100%;align-content:center}
 .rl .tid{font:600 11px var(--mono);color:var(--ink-2)}
 svg.pic{display:block;max-width:100%;height:auto}
 .pic text{font:500 11px var(--mono);fill:var(--muted)}
@@ -578,7 +582,9 @@ svg.pic{display:block;max-width:100%;height:auto}
 .lc .c em{position:absolute;left:0;right:0;text-align:center;font:600 11px var(--mono);font-style:normal;color:var(--ink-2)}
 .lc .c em.bad{color:var(--blocked-ink)}
 .lc .ln{position:absolute;left:0;right:0;border-top:1px dashed var(--ink-2)}
-.lcl{display:flex;gap:8px;font:500 11px var(--mono);color:var(--muted);padding-top:4px}.lcl span{flex:1;text-align:center}
+.lcl{display:flex;gap:8px;font:500 11px var(--mono);color:var(--muted);padding-top:4px}.lcl span{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere}
+.ti:has(.lck) .fn,.sz-M .ti:has(.wl) .fn{display:none}
+.lck{display:flex;flex-wrap:wrap;gap:0 12px;margin:4px 0 0;font:500 11px/1.3 var(--mono);color:var(--muted)}.lck span{min-width:0;overflow-wrap:anywhere}
 .ln2{display:grid;gap:8px}
 .ti .lane{display:grid;grid-template-columns:48px minmax(0,1fr) 64px;gap:8px;align-items:center;min-height:0;font:500 11px var(--mono);color:var(--ink-2)}
 .ti .lane .t{position:relative;height:12px;background:var(--hover);border-radius:3px}
@@ -591,6 +597,8 @@ svg.pic{display:block;max-width:100%;height:auto}
 .axl>div{display:flex;justify-content:space-between}
 .ll{display:grid;gap:8px}
 .ll .r{display:grid;grid-template-columns:56px minmax(0,1fr) 44px;gap:8px;align-items:center;font:500 11px var(--mono);color:var(--ink-2)}
+.ll .r.wl{grid-template-columns:minmax(0,1fr) 44px;gap:4px 8px}.ll .r.wl>:first-child{grid-column:1 / -1;overflow-wrap:anywhere;line-height:1.3}
+.ti .lane>:first-child{min-width:0;overflow-wrap:anywhere;line-height:1.3}
 .ll .t{position:relative;height:16px}.ll .t:before{content:"";position:absolute;left:0;right:0;top:7px;border-top:1px solid var(--line-2)}
 .ll .t s{position:absolute;top:0;bottom:0;border-left:1px dashed var(--ink)}
 .ll .t u{position:absolute;top:7px;height:2px;background:var(--ink-2)}.ll .t u.o{background:var(--blocked)}
@@ -611,7 +619,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 @media (max-width:640px){
 .deck{grid-template-columns:1fr;grid-auto-rows:auto}
 .sz-M,.sz-L{grid-column:1;grid-row:auto}.tile{height:auto}
-.tile>.card{min-height:176px}.sz-L>.card{min-height:408px}
+.tile>.card{min-height:176px}.sz-L>.card{min-height:408px}.tile.nil>.card{min-height:176px}
 .ti.m,.ti.l .top{grid-template-columns:1fr}
 .rl li.fl{grid-template-columns:1fr;gap:8px}
 .opt .tile{height:auto}
@@ -625,7 +633,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .big2 .fn{margin:0}
 .sb{flex:none;display:grid;gap:8px}.sbar{display:flex;gap:4px;height:12px}.sbar i{border-radius:3px;min-width:4px}
 .sleg{display:flex;flex-wrap:wrap;gap:4px 12px;font:500 11px var(--mono);color:var(--muted)}.sleg>span{display:inline-flex;align-items:center;gap:4px}.sleg i{width:8px;height:8px;border-radius:50%}
-.ll.big{gap:0}.ll.big .r{height:48px}.ll{align-content:start}
+.ll.big{gap:0}.ll.big .r{min-height:48px}.ll{align-content:start}
 .tile.sz-L[data-c=talk] .top .rl{grid-auto-rows:64px;margin-top:24px}
 .tile.sz-L[data-c=cost] .top .rl{grid-auto-rows:48px}
 .sz-M .rl .t,.sz-L .rl .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -662,7 +670,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-c=countdown] .ti.l .top{flex:none}
 .tile[data-c=countdown] .ti.l>.cdfoot{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
 .tile[data-c=countdown] .ti.l .cdfoot>*{flex:none}
-.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:32px}
+.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:minmax(32px,auto)}
 .tile[data-c=countdown] .ti.l .sbar{height:16px}
 .tile[data-c=countdown] .ti.l .sleg{font-size:12px}
 .tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
@@ -670,7 +678,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 /* live:begin */
 .cm{display:grid;gap:4px 8px;align-items:center;font:500 11px var(--mono);color:var(--muted)}
 .cm .ph2{color:var(--ink);text-align:center}
-.cm .rl2{justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm .rl2{justify-self:start;max-width:100%;overflow-wrap:anywhere;line-height:1.3}
 .ck{position:relative;display:grid;place-items:center;min-height:12px;border-radius:3px;font:700 11px/1 var(--mono);overflow:hidden;box-sizing:border-box}
 .ck.pass{background:var(--integrated);color:var(--surface)}
 .ck.fail{background:var(--blocked);color:var(--surface)}
@@ -683,8 +691,6 @@ svg.pic{display:block;max-width:100%;height:auto}
 .pic .miss{stroke:var(--blocked);fill:none;stroke-dasharray:3 3}.pic .miss.x{stroke-dasharray:none;stroke-width:2}
 .fn.dpu{overflow-wrap:anywhere}
 .tile[data-c=checks] .ti.l .top>.ti,.tile[data-c=deploy] .ti.l .top>.ti{justify-content:flex-start}
-.tile.nil[data-c=checks] .rl,.tile.nil[data-c=deploy] .rl{height:100%;align-content:center}
-.tile.nil[data-c=checks] li.why,.tile.nil[data-c=deploy] li.why{font-size:13px;line-height:1.5;color:var(--ink-2)}
 /* live:end */
 /* spec:begin */
 /* The look of a component (UAK-167): data-ac is a name from the closed list of js-22 (each is a token of the system that is no state's colour), data-hide
@@ -696,7 +702,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-ac] :is(.pic .pb,.pic .tb,.pic .pt,.pic .gr,.pic .nb:not(.on)){background:none;fill:var(--ac)}
 .tile[data-ac] :is(.pic .ln,.pic .lat,.pic .ar:not(.you)){stroke:var(--ac)}
 .tile[data-ac] .pic .ah:not(.you):not(.late){fill:var(--ac)}
-.tile[data-hide~=title]>.bh h2,.tile[data-hide~=title]>.bh .n{display:none}
+.tile[data-hide~=title]>.bh h2,.tile[data-hide~=title]>.bh .n,.tile[data-hide~=title]>.bh .lk{display:none}
 .arranging .tile[data-hide~=title]>.bh h2{display:block}
 .tile[data-hide~=link] .bh .lk{display:none}
 .tile.nobh>.bh{display:none}
@@ -705,10 +711,14 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile:not(.nil)[data-hide~=rows] .rl{display:none}
 .tile[data-hide~=rows] .ti.m:has(>.rl),.tile[data-hide~=rows] .ti.l .top:has(>.rl){grid-template-columns:minmax(0,1fr)}
 [data-sp] .ll .r{grid-template-columns:84px minmax(0,1fr) 44px}
-[data-sp] .ll.big .r{height:56px}
+[data-sp] .ll .r.wl{grid-template-columns:minmax(0,1fr) 44px}
+[data-sp] .ll.big .r{min-height:56px}
 .tile[data-hide] svg.pic{margin-block:auto}
 .tile[data-hide] :is(.ti,.fill)>:is(.ll,.ln2){flex:1;align-content:space-evenly}
 .tile[data-hide] .pic .pt{fill:var(--ink)}
+.tile[data-hide] .cm{align-content:space-evenly}
+.tile[data-hide] .cm .ck{align-self:stretch;height:auto;max-height:40px;align-self:center;min-height:24px}
+.tile[data-hide] .cm.sm .ck{min-height:12px;max-height:24px}
 /* spec:end */
 /* What an agent did to the arrangement (UAK-217): one quiet line above the columns, and the command that takes it back. */
 .agent-line { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
@@ -1134,14 +1144,26 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'without one': 'sin ninguna',
     'No messages yet.': 'Aún no hay mensajes.',
     'No review is waiting.': 'Ninguna revisión espera.',
-    'No task with spend has an estimate in hours.': 'Ninguna tarea con gasto tiene estimación en horas.',
-    'None of your agents is working.': 'Ninguno de tus agentes está trabajando.',
-    'Set UAK_HUMAN=NAME (your name) to list your agents.': 'Define UAK_HUMAN=NOMBRE (tu nombre) para listar tus agentes.',
+    'Token spend without an estimate:': 'Gasto de tokens sin estimación:',
+    'No agent of yours is on the board.': 'No hay ningún agente tuyo en el tablero.',
+    'No agent of yours is known on the board yet.': 'Aún no se ve en el tablero ningún agente tuyo.',
+    'Your agents show here once you and an agent named after you are seen on the board.': 'Tus agentes aparecen aquí cuando se vean en el tablero tú y un agente con tu nombre.',
+    'An agent shows here once one named after you is seen on the board.': 'Un agente aparece aquí cuando se vea en el tablero uno con tu nombre.',
+    'A task shows here when its agent hands it in.': 'Una tarea aparece aquí cuando su agente la entrega.',
+    'A task shows here when it is integrated.': 'Una tarea aparece aquí cuando se integra.',
+    'A message shows here when someone sends one.': 'Un mensaje aparece aquí cuando alguien lo envía.',
+    'A row shows here when the data has one that matches it.': 'Una fila aparece aquí cuando los datos tienen una que coincide.',
+    'Checks show here when a task has an open pull request in this repository.': 'Las comprobaciones aparecen aquí cuando una tarea tiene un pull request abierto en este repositorio.',
+    'The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.': 'El tablero vuelve a preguntar cuando se reconstruye, como pronto un minuto después de la última consulta.',
     'Nothing has been integrated yet.': 'Aún no se integra nada.',
     'Nothing waits for another task.': 'Nada espera a otra tarea.',
+    'A task shows here when another open task lists it under Depends on in .uak/TASKS.md.': 'Una tarea aparece aquí cuando otra tarea abierta la incluye en Depends on de .uak/TASKS.md.',
     'Only in Hackathon mode.': 'Solo en modo Hackathon.',
-    'No freeze set: uak clock START DEADLINE --write': 'Sin congelamiento: uak clock INICIO ENTREGA --write',
-    'No token spend recorded: uak tokens --publish': 'Sin gasto de tokens registrado: uak tokens --publish',
+    'No freeze is set. Run this with START and DEADLINE quoted, each as YYYY-MM-DD HH:MM, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'Sin congelamiento. Ejecuta esto con START y DEADLINE entre comillas (AAAA-MM-DD HH:MM), haz commit y push de .uak/PROJECT.md; el próximo comando de un agente lo lleva al tablero:',
+    'not readable': 'no legible',
+    '1 d is 8 h': '1 d son 8 h',
+    'Estimates that are not readable:': 'Estimaciones no legibles:',
+    'No token spend is on the board yet. This publishes the spend of this computer:': 'Aún no hay gasto de tokens en el tablero. Esto publica el gasto de esta computadora:',
     'plan %': 'plan, %',
     'freeze': 'congelamiento',
     'time gone, %': 'tiempo gastado, %',
@@ -1165,11 +1187,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'Which task is over its estimate?': '¿Qué tarea pasó su estimación?',
     'Countdown': 'Cuenta atrás',
     'How long is left, and what pace does it take?': '¿Cuánto falta y qué ritmo hace falta?',
-    'No deadline set: uak clock START DEADLINE --write': 'Sin fecha de entrega: uak clock INICIO ENTREGA --write',
+    'No deadline is set. Run this with START and DEADLINE quoted, each as YYYY-MM-DD HH:MM, then commit and push .uak/PROJECT.md:': 'No hay fecha de entrega definida. Ejecuta esto con START y DEADLINE entre comillas, cada uno como AAAA-MM-DD HH:MM, y luego haz commit y push de .uak/PROJECT.md:',
     'to the deadline': 'a la entrega',
     'last hour': 'última hora',
     'past the deadline': 'entrega vencida',
-    'frozen: only what is in review may land': 'congelado: solo entra lo que ya está en revisión',
+    'frozen: only reviews land': 'congelado: solo entra lo revisado',
     'days': 'días',
     'hours': 'horas',
     'minutes': 'minutos',
@@ -1205,15 +1227,16 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'all passed': 'todo pasó',
     'passed': 'pasó',
     'failed': 'falló',
-    'The forge has not been asked yet.': 'Aún no se ha consultado a la forja.',
-    'No task has an open pull request.': 'Ninguna tarea tiene un pull request abierto.',
-    'No forge to ask: the project is not on GitHub.': 'No hay forja a quien preguntar: el proyecto no está en GitHub.',
-    'The forge tool (gh) is not installed.': 'La herramienta de la forja (gh) no está instalada.',
+    'Checks have not been read yet. The dashboard reads them:': 'Las comprobaciones aún no se han leído. El tablero las lee:',
+    'No task has an open pull request in this repository.': 'Ninguna tarea tiene un pull request abierto en este repositorio.',
+    'Checks are read from GitHub, and no GitHub repository is read from the remote of this project.': 'Las comprobaciones se leen de GitHub, y no se lee ningún repositorio de GitHub en el remoto del proyecto.',
+    'The forge tool, gh, is not found on this computer. Install it from:': 'La herramienta de la forja, gh, no está en esta computadora. Instálala desde:',
     'No network: the forge could not be reached.': 'Sin red: no se pudo llegar a la forja.',
-    'The forge answered something that could not be read.': 'La forja respondió algo que no se pudo leer.',
+    'The forge answered something that could not be read:': 'La forja respondió algo que no se pudo leer:',
     'The forge did not answer in': 'La forja no respondió en',
     'The forge failed:': 'La forja falló:',
     'open pull requests not shown.': 'pull requests abiertos sin mostrar.',
+    'open pull request not shown.': 'pull request abierto sin mostrar.',
     'pull requests failing': 'pull requests fallando',
     'pull requests running': 'pull requests en curso',
     'pull requests not reported': 'pull requests sin reporte',
@@ -1230,12 +1253,11 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'answers': 'respuestas',
     'missed': 'perdidas',
     'now': 'ahora',
-    'Waiting for the first answer from': 'Esperando la primera respuesta de',
-    'Run uak dash --watch to ask it.': 'Ejecuta uak dash --watch para preguntarle.',
+    'No answer yet from': 'Aún no hay respuesta de',
     'The Live-URL is not an https address without a password:': 'La Live-URL no es una dirección https sin contraseña:',
-    'The live check is off (Live-Check: off in .uak/PROJECT.md).': 'La comprobación en vivo está apagada (Live-Check: off en .uak/PROJECT.md).',
-    'The live check failed:': 'La comprobación en vivo falló:',
-    'No Live-URL: write Live-URL: https://your.app in .uak/PROJECT.md, on the base branch.': 'Sin Live-URL: escribe Live-URL: https://tu.app en .uak/PROJECT.md, en la rama base.',
+    'The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:': 'La comprobación en vivo está apagada en .uak/PROJECT.md. Cambia esa línea por esta y luego haz commit y push:',
+    'The live check ran into a problem:': 'La comprobación en vivo tuvo un problema:',
+    'No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:': 'No hay Live-URL en .uak/PROJECT.md. Añade esta línea con la dirección de tu app y luego haz commit y push:',
     'in the last': 'en las últimas',
     'no miss in the last': 'ningún fallo en las últimas',
     'last answer': 'última respuesta',
@@ -1253,6 +1275,23 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'A spec that cannot be drawn': 'Un spec que no se puede dibujar',
     'This spec could not be read.': 'No se pudo leer este spec.',
     'Nothing matches this spec.': 'Nada coincide con este spec.',
+    'This project is not in Hackathon mode, so there is no event to time.': 'Este proyecto no está en modo Hackathon, así que no hay evento que cronometrar.',
+    'Nothing to time yet.': 'Aún no hay nada que cronometrar.',
+    'The clock starts when the first agent or message is seen on the board.': 'El reloj empieza cuando se ve en el tablero el primer agente o mensaje.',
+    'The freeze is before the work began. Run this with the times of the event quoted, as YYYY-MM-DD HH:MM, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'El congelamiento es anterior al inicio. Ejecuta esto con las horas entre comillas (AAAA-MM-DD HH:MM), haz commit y push de .uak/PROJECT.md; el próximo comando de un agente lo lleva al tablero:',
+    'gh auth status, run in a terminal, says whether gh is signed in and as whom.': 'gh auth status, en una terminal, dice si gh tiene sesión iniciada y con qué cuenta.',
+    'Write each like this under its task in .uak/TASKS.md, then commit and push:': 'Escribe cada una así bajo su tarea en .uak/TASKS.md y luego haz commit y push:',
+    'Add this line under each in .uak/TASKS.md, then commit and push:': 'Añade esta línea bajo cada una en .uak/TASKS.md y luego haz commit y push:',
+    'Tokens were spent, but on no task of the plan.': 'Se gastaron tokens, pero en ninguna tarea del plan.',
+    'A task shows here once tokens are spent in its worktree.': 'Una tarea aparece aquí cuando se gastan tokens en su worktree.',
+    'Checks are read from GitHub pull requests, and no open task links one in this form:': 'Las comprobaciones se leen de pull requests de GitHub, y ninguna tarea abierta enlaza uno así:',
+    'They show here when the remote is https://github.com/OWNER/REPO.': 'Aparecen aquí cuando el remoto es https://github.com/OWNER/REPO.',
+    'The dashboard tries again each time it is rebuilt.': 'El tablero lo vuelve a intentar cada vez que se reconstruye.',
+    ': the live check asks only while this runs:': ': la comprobación en vivo solo pregunta mientras esto se ejecuta:',
+    'Change the line, then commit and push:': 'Cambia la línea y luego haz commit y push:',
+    'Correct': 'Corrige',
+    'in your own folder of specs': 'en tu propia carpeta de specs',
+    'the card reads it again when the dashboard is rebuilt.': 'la tarjeta lo vuelve a leer cuando se reconstruye el tablero.',
     'row': 'fila',
     'rows': 'filas',
     'Columns: share of the largest value.': 'Columnas: parte del valor mayor.',
@@ -2893,7 +2932,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var g = d.generated, lease = d.review_lease || 0, who = {};
     (d.reviews || []).forEach(function (r) { who[r.task] = r.reviewer; }); (d.locks || []).forEach(function (l) { who[l.task] = l.reviewer; });
     var list = d.tasks.filter(t => t.state === "REVIEW" && t.sub).map(function (t) { return { t: t, late: !!t.sub.late, v: lease ? Math.round(100 * (g - t.sub.since) / lease) : 0, who: who[t.id] || "", open: g - t.sub.since }; });
-    if (!list.length) return { why: L('No review is waiting.') };
+    if (!list.length) return { why: L('No review is waiting.'), hint: L('A task shows here when its agent hands it in.') };
     list.sort((a, c) => (c.late ? 1 : 0) - (a.late ? 1 : 0) || c.v - a.v || (a.t.id < c.t.id ? -1 : 1));
     var late = list.filter(x => x.late).length, f = list[0], items = list.slice(0, 6).map(function (x) { return { id: x.t.id, v: x.v }; });
     return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
@@ -2903,9 +2942,9 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
-    if (!me) return { why: L('Set UAK_HUMAN=NAME (your name) to list your agents.') };
+    if (!me) return { why: L('No agent of yours is known on the board yet.'), hint: L('Your agents show here once you and an agent named after you are seen on the board.') };   // a person is known when their bare name and NAME-x are both seen (dash.py human_names)
     var ags = d.agents.filter(a => !a.is_human && mine(a.name, me)).sort((a, c) => order[a.status] - order[c.status] || c.last_seen - a.last_seen || (a.name < c.name ? -1 : 1));
-    if (!ags.length) return { why: L('None of your agents is working.') };
+    if (!ags.length) return { why: L('No agent of yours is on the board.'), hint: L('An agent shows here once one named after you is seen on the board.') };   // an agent with no task still has its row
     var rows = ags.map(function (a) {
       var live = a.tasks[0], t = live && d.tasks.filter(x => x.id === live.id)[0], since = 0, tl = live && d.timelines && d.timelines[live.id];
       if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
@@ -2923,7 +2962,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var dg = depGraph(d.tasks), open = {}, by = idx(d.tasks, "id"); d.tasks.forEach(function (t) { if (openTask(t)) open[t.id] = t; });
     function behind(id) { var seen = {}, todo = [id], out = []; while (todo.length) (dg.unb[todo.shift()] || []).forEach(function (x) { if (open[x] && !seen[x] && x !== id) { seen[x] = 1; out.push(x); todo.push(x); } }); return out; }
     var list = Object.keys(open).map(function (id) { return { t: open[id], ids: behind(id) }; }).filter(x => x.ids.length);
-    if (!list.length) return { why: L('Nothing waits for another task.') };
+    if (!list.length) return { why: L('Nothing waits for another task.'), hint: L('A task shows here when another open task lists it under Depends on in .uak/TASKS.md.') };
     list.sort((a, c) => c.ids.length - a.ids.length || (a.t.id < c.t.id ? -1 : 1));
     var f = list[0], st = t => rowLabel(t.state) + (t.owner ? ", " + t.owner : "");
     return { n: list.length + " " + L('blockers'), k: String(f.ids.length), cap: L('tasks wait behind') + " " + f.t.id,
@@ -2936,8 +2975,12 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function clockModel(d) {
     var g = d.generated, p = d.progress || {};
-    if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.') };
-    if (!d.freeze || !d.started || d.freeze <= d.started) return { why: L('No freeze set: uak clock START DEADLINE --write') };
+    // The mode is the team's choice and changes the project's rules: nothing to paste. The freeze reaches the board from the base's PROJECT.md
+    // through the claims (meta/config.md), which the next command of an agent rewrites; the start is the first agent or message seen.
+    if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.'), hint: L('This project is not in Hackathon mode, so there is no event to time.') };
+    if (!d.freeze) return { why: L('No freeze is set. Run this with START and DEADLINE quoted, each as YYYY-MM-DD HH:MM, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
+    if (!d.started) return { why: L('Nothing to time yet.'), hint: L('The clock starts when the first agent or message is seen on the board.') };
+    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event quoted, as YYYY-MM-DD HH:MM, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
     var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
     d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
@@ -2952,7 +2995,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function mergesModel(d) {
     var g = d.generated, r = idx(d.reviews || [], "task"), done = d.tasks.filter(t => t.state === "INTEGRATED").sort((a, c) => (c.updated || 0) - (a.updated || 0) || (a.id < c.id ? -1 : 1));
-    if (!done.length) return { why: L('Nothing has been integrated yet.') };
+    if (!done.length) return { why: L('Nothing has been integrated yet.'), hint: L('A task shows here when it is integrated.') };
     var mins = done.filter(t => t.updated).map(t => (g - t.updated) / 60), gap = null, win = 360;
     mins.forEach(function (m, i) { var w = i ? m - mins[i - 1] : 0; if (w && (!gap || w > gap[2])) gap = [m, mins[i - 1], w]; });
     [180, 360, 720, 1440, 10080].some(function (w) { win = w; return !mins.length || mins[mins.length - 1] <= w; });
@@ -2964,7 +3007,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function talkModel(d) {
     var g = d.generated, me = viewer(), all = (d.messages || []).slice().sort((a, c) => (c.t || 0) - (a.t || 0) || (c.n || 0) - (a.n || 0));
-    if (!all.length) return { why: L('No messages yet.') };
+    if (!all.length) return { why: L('No messages yet.'), hint: L('A message shows here when someone sends one.') };
     var tos = m => (m.to || []).map(x => String(x).replace(/^(agent|task):/, "")), you = m => tos(m).some(x => x === "human" || (me && x === me));
     var n = all.filter(you).length, nameOf = x => x === "human" || x === me ? "you" : x, ms = function (c) { return all.slice(0, c).map(function (m) { return { f: nameOf(m.from), to: nameOf(tos(m)[0] || "all"), you: you(m), m: m }; }); };
     function seq(c, w, rh, names) { var l = ms(c), who = []; l.forEach(function (x) { [x.f, x.to].forEach(function (p) { if (who.indexOf(p) < 0) who.push(p); }); }); who.sort((a, b) => (b === "you") - (a === "you")); return seqMark(w, who.slice(0, 6), l.filter(x => who.indexOf(x.f) < 6 && who.indexOf(x.to) < 6), rh, names); }
@@ -2974,21 +3017,42 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       fn: { S: [B(f.from), " " + ago(f.t || g, g) + ": " + (f.text || "")] },
       rows: all.map(function (m) { var to = tos(m).join(", ") || L('all'); var r = row(m.task ? tid(m.task) : null, m.text || "", m.from + " " + L('to') + " " + to, m.from + " " + L('to') + " " + to + " · " + m.kind, ago(m.t || g, g)); r.hot = you(m); return r; }) };
   }
+  var EST_UNIT = { h: 1, hr: 1, hrs: 1, hour: 1, hours: 1, m: 1 / 60, min: 1 / 60, mins: 1 / 60, minute: 1 / 60, minutes: 1 / 60, d: 8, day: 8, days: 8 };   // a day is a working day of 8 hours
+  function estHours(est) {   // "2 h", "90 min", "0.5 d", "1 h 30 min": the hours it says, or null when it cannot be read (nothing, a zero, a sign, a unit it does not know)
+    var t = String(est || "").trim().toLowerCase(), m, tot = 0, n = 0;
+    while ((m = /^(\d+(?:[.,]\d+)?)\s*([a-z]+)\s*/.exec(t))) {
+      var u = EST_UNIT.hasOwnProperty(m[2]) ? EST_UNIT[m[2]] : null;
+      if (u === null) return null;
+      tot += parseFloat(m[1].replace(",", ".")) * u; n++; t = t.slice(m[0].length);
+    }
+    return n && tot > 0 && (!t || t === ".") ? tot : null;   // "2 h, 3 d" and "2h/3d" are two estimates: not read as the first
+  }
   function costModel(d) {
-    var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [];
+    var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [], bad = [];
     Object.keys(bt).forEach(function (k) {
-      var est = by[k] && by[k].estimate || "", m = /^([\d.]+)\s*h\b/.exec(est), hh = m ? parseFloat(m[1]) : 0;
-      if (by[k] && bt[k] > 0 && hh > 0) { tok += bt[k]; hrs += hh; items.push({ id: k, tok: bt[k], est: est, rate: bt[k] / hh }); }
+      var est = by[k] && by[k].estimate || "", hh = estHours(est);
+      if (!by[k] || !(bt[k] > 0)) return;
+      if (hh) { tok += bt[k]; hrs += hh; items.push({ id: k, tok: bt[k], est: est, rate: bt[k] / hh }); } else if (String(est).trim()) bad.push({ id: k, tok: bt[k], est: est });   // written, but not readable: never a zero
     });
-    if (!items.length) return { why: Object.keys(bt).some(k => bt[k] > 0) ? L('No task with spend has an estimate in hours.') : L('No token spend recorded: uak tokens --publish') };
+    bad.sort((a, c) => a.id < c.id ? -1 : 1);
+    var unread = bad.length ? bad.length + " " + L('not readable') : "";
+    if (!items.length) {   // the estimates are read from the base's .uak/TASKS.md, the spend from what each machine published to the claims
+      var none = Object.keys(bt).filter(k => by[k] && bt[k] > 0).sort();
+      return bad.length ? { why: L('Estimates that are not readable:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: pill('Estimate: 2 h') } :
+        none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: pill('Estimate: 2 h') } :
+        Object.keys(bt).some(k => bt[k] > 0) ? { why: L('Tokens were spent, but on no task of the plan.'), hint: L('A task shows here once tokens are spent in its worktree.') } :
+        { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: pill('uak tokens --publish') };
+    }
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
     var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 6); top.forEach(function (x, i) { x.red = x.v >= 120 || (i === 0 && x.v > 100); });
-    return { n: items.length + (over ? " · " + over + " " + L('over') : ""), k: f.v + " %", kc: f.red ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
+    return { n: items.length + (over ? " · " + over + " " + L('over') : "") + (unread ? " · " + unread : ""), k: f.v + " %", kc: f.red ? "bad" : "", cap: f.id + " " + L('· tokens per hour against the average'),
       pic: { S: () => barMark(f.v), M: () => popMark(top.slice(0, 4)), L: () => popMark(top.slice(0, 6), 1) }, mr: 0, lr: 6,
-      fn: { S: [tokFmt(Math.round(f.rate)) + "/h " + L('against') + " " + tokFmt(Math.round(avg)) + "/h"], M: [L('Dot: tokens per hour. Dashed line: the average.')], L: [B(tokFmt(tok)), " " + L('in') + " " + hrs + " h " + L('of estimates')] },
-      rows: top.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, tokFmt(Math.round(x.rate)) + "/h", false)) };
+      fn: { S: [tokFmt(Math.round(f.rate)) + "/h " + L('against') + " " + tokFmt(Math.round(avg)) + "/h" + (unread ? " · " + unread : "")], M: [L('Dot: tokens per hour. Dashed line: the average.') + (unread ? " " + unread + "." : "")],
+        L: [B(tokFmt(tok)), " " + L('in') + " " + Number(hrs.toFixed(1)) + " h " + L('of estimates') + " (" + L('1 d is 8 h') + ")"] },
+      rows: top.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, tokFmt(Math.round(x.rate)) + "/h", false)).concat(bad.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, L('not readable'), true))) };
   }
+  function ids3(l) { return l.length > 3 ? l.slice(0, 3).join(", ") + " " + L('and') + " " + (l.length - 3) + " " + L('more') : l.length > 1 ? l.slice(0, -1).join(", ") + " " + L('and') + " " + l[l.length - 1] : l.join(""); }   // T-1, T-2, T-3 and 2 more
   function tokFmt(n) { return n >= 1e3 ? M(n) : String(n); }
   var TILES = [["queue", () => L('Review queue'), "board", 'Board', queueModel, 0], ["blockers", () => L('What unblocks what'), "board", 'Board', blockersModel, 0],
     ["talk", () => L('Recent messages'), "messages", 'Messages', talkModel, 0], ["mine", () => L('My agents'), "agents", 'Agents', mineModel, 1],
@@ -3003,10 +3067,13 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (big && r.fan) return h("li", { class: "fl" + (r.bad ? " bad" : "") }, [r.fan(), txt]);
     return h("li", { class: "r" + (r.lead ? "" : " nl") + (r.bad ? " bad" : "") + (r.hot ? " you" : "") }, [r.lead, txt, h("span", { class: "w", text: r.w || "" })]);
   }
+  // A pill: what the person runs or writes to fix an empty state. Every pill of the page is a call of this with its literal, one per state it fixes,
+  // and the card draws nothing else as a pill: every_fix_moves_its_state reads these calls from the page and matches them with its table (UAK-216).
+  function pill(s) { return { pill: s }; }
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
     var p = o.pic && (o.pic[sz] || o.pic.M) ? (o.pic[sz] || o.pic.M)() : null, kids = Array.isArray(p) ? p : p ? [p] : [], fn = o.fn || {};
-    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why", text: o.why })]);
+    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix.pill }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
     if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);
@@ -3020,6 +3087,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var o = def.model(d);
     var sec = h("section", { class: "blk tile sz-" + sz + (o.why ? " nil" : ""), "data-c": def.n, "data-sz": sz, "aria-label": def.spec ? null : def.title() }, [h("div", { class: "bh" }, [h("h2", { text: def.title() }), !o.why && o.n ? h("span", { class: "n", text: o.n }) : null,
       h("div", { class: "x" }, [x || h("button", { class: "chip lk", type: "button", text: T(def.tabName), on: function () { go(def.tab); } })])]), h("div", { class: "card" }, [tileBody(o, sz)])]);
+    sec.__o = o;   // what growPic (js-22) draws again when the card has room left over
     lookApply(sec, def, d, !!x && x.className === "x");   // the look from the layout (js-22): an accent and parts hidden, from closed lists
     return sec;
   }
@@ -3034,6 +3102,22 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function sx(x, y, s, cls, end) { var e = sv("text", { x: x, y: y, class: cls || null, "text-anchor": end || null }); e.textContent = s; return e; }
   function pic(w, ht, label, kids) { return sv("svg", { class: "pic", width: w, height: ht, viewBox: "0 0 " + w + " " + ht, role: "img", "aria-label": label }, kids); }
+  var GX = 0;   // the height a hidden part left free (UAK-216): the marks drawn as a picture add it to their own, so a card with parts hidden is filled (js-22 sets it, measured)
+  function wrapLabel(s, n) {   // a label on as many lines as it needs, broken at a space or a dash, a word longer than a line broken where it must: nothing is cut, nothing ends in an ellipsis
+    var out = [], line = "";
+    (String(s).match(/[^ -]+[ -]?|[ -]/g) || [""]).forEach(function (w) {
+      while (w.length > n) { if (line) { out.push(line); line = ""; } out.push(w.slice(0, n)); w = w.slice(n); }
+      if (line.length + w.length > n && line) { out.push(line); line = ""; }
+      line += w;
+    });
+    if (line) out.push(line);
+    return out.map(x => x.replace(/ $/, ""));
+  }
+  function sxl(x, y, lines, cls, end) {   // the lines of a label under one another, the first at y
+    var e = sv("text", { x: x, y: y, class: cls || null, "text-anchor": end || null });
+    lines.forEach(function (l, i) { var t = sv("tspan", { x: x, dy: i ? 12 : 0 }); t.textContent = l; e.appendChild(t); });
+    return e;
+  }
   function nm(id) { return String(id).replace(/^[A-Z]+-/, ""); }
   function wide() { return window.matchMedia && matchMedia("(max-width:640px)").matches ? 296 : 524; }
   function colMark(items, labels) {
@@ -3042,33 +3126,49 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       return h("div", { class: "c" }, [h("i", { style: "height:" + H(Math.min(x.v, 100)) + "%" }), x.v > 100 ? h("i", { class: "o", style: "bottom:" + H(100) + "%;height:" + H(x.v - 100) + "%" }) : null,
         h("em", { class: x.v > 100 ? "bad" : null, style: "bottom:calc(" + H(x.v) + "% + 4px)", text: String(x.v) })]);
     })));
-    return h("div", { class: "lcw" }, [lc, labels ? h("div", { class: "lcl" }, items.map(function (x) { return h("span", { text: nm(x.id) }); })) : null]);
+    var key = labels && items.some(x => nm(x.id).length > 5);   // labels that do not fit under a column go in a key under the columns, whole
+    return h("div", { class: "lcw" }, [lc, labels ? h("div", { class: "lcl" }, items.map(function (x, i) { return h("span", { text: key ? String(i + 1) : nm(x.id) }); })) : null,
+      key ? h("p", { class: "lck" }, items.map(function (x, i) { return h("span", { text: (i + 1) + " " + nm(x.id) }); })) : null]);
   }
   function laneMark(rows) {
-    return [h("div", { class: "ln2" }, rows.map(function (r) {
-      return h("div", { class: "lane" }, [h("span", { text: r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
-    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")])];
+    var key = rows.some(r => String(r.a).length > 8);   // names too long for the first column go in a key under the lanes, whole
+    return [h("div", { class: "ln2" }, rows.map(function (r, i) {
+      return h("div", { class: "lane" }, [h("span", { text: key ? String(i + 1) : r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
+    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")]), key ? h("p", { class: "lck" }, rows.map((r, i) => h("span", { text: (i + 1) + " " + r.a }))) : null];
   }
   function fanMark(id, ids, w, rh, short) {
-    var more = ids.length > 5 ? ids.length - 4 : 0, sh = more ? ids.slice(0, 4) : ids, n = sh.length + (more ? 1 : 0), ht = Math.max(24, n * rh + 4), m = ht / 2, nw = short ? 36 : 60;
+    var more = ids.length > 5 ? ids.length - 4 : 0, sh = (more ? ids.slice(0, 4) : ids).concat(more ? ["+" + more] : []), n = sh.length, nw0 = short ? 36 : 60;
+    var tx = sh.map(x => short || x.charAt(0) === "+" ? nm(x) : x), nw = Math.max(nw0, Math.min(w - 56 - 24, Math.max.apply(null, tx.map(x => Math.min(x.length, 22))) * 7 + 12)), per = Math.max(4, Math.floor((nw - 12) / 7));
+    var ls = tx.map(x => wrapLabel(x, per)), hs = ls.map(l => Math.max(rh, l.length * 12 + 8) + Math.floor(GX / n)), ht = Math.max(24, hs.reduce((q, v) => q + v, 0) + 4), m = ht / 2, y = 2;
     var kids = [sv("rect", { class: "nb", x: 0, y: m - 8, width: 56, height: 16, rx: 3 }), sx(28, m + 4, nm(id), "nb on", "middle")];
-    sh.concat(more ? ["+" + more] : []).forEach(function (x, i) {
-      var y = i * rh + (ht - n * rh) / 2 + 1, ym = y + (rh - 2) / 2;
-      kids.push(sv("path", { class: "ln", d: "M56 " + m + "H" + (56 + (w - 56 - nw) / 2) + "V" + ym + "H" + (w - nw) }), sv("rect", { class: "nd", x: w - nw, y: y, width: nw, height: rh - 2, rx: 3 }), sx(w - nw / 2, ym + 4, short || x.charAt(0) === "+" ? nm(x) : x, "ink2", "middle"));
+    sh.forEach(function (x, i) {
+      var top = y, hh = Math.min(hs[i] - 2, ls[i].length * 12 + 12), ym = top + (hs[i] - 2) / 2;
+      kids.push(sv("path", { class: "ln", d: "M56 " + m + "H" + (56 + (w - 56 - nw) / 2) + "V" + ym + "H" + (w - nw) }), sv("rect", { class: "nd", x: w - nw, y: ym - hh / 2, width: nw, height: hh, rx: 3 }), sxl(w - nw / 2, ym + 4 - (ls[i].length - 1) * 6, ls[i], "ink2", "middle"));
+      y += hs[i];
     });
     return pic(w, ht, id + ": " + ids.length + " " + L('wait'), kids);
   }
   function lineMark(w, mins, win, gap, labels) {
-    var X = m => 8 + (w - 16) * (1 - m / win), ht = labels ? 60 : 36, y = labels ? 32 : 20, kids = [sv("line", { class: "ax", x1: 8, y1: y, x2: w - 8, y2: y })];
+    var X = m => 8 + (w - 16) * (1 - m / win), ht = (labels ? 60 : 36) + GX, y = (labels ? 32 : 20) + GX, kids = [];
+    if (GX > 0) for (var g = 0; g <= 6; g++) kids.push(sv("line", { class: "dg", x1: 8 + (w - 16) * g / 6, y1: labels ? 20 : 4, x2: 8 + (w - 16) * g / 6, y2: y }));   // the room is a time grid: the integrations that came close stack upward
+    kids.push(sv("line", { class: "ax", x1: 8, y1: y, x2: w - 8, y2: y }));
     for (var i = 0; i <= 6; i++) kids.push(sv("line", { class: "ax", x1: 8 + (w - 16) * i / 6, y1: y, x2: 8 + (w - 16) * i / 6, y2: y + 4 }));
     if (labels) {
-      if (gap) kids.push(sv("path", { class: "gap", d: "M" + (X(gap[0]) + 4) + " 18V12H" + (X(gap[1]) - 4) + "V18" }), sx((X(gap[0]) + X(gap[1])) / 2, 8, span(gap[2] * 60) + " " + L('without one'), "redt", "middle"));
+      var gl = gap ? span(gap[2] * 60) + " " + L('without one') : "";   // the label stays inside the picture whatever side the gap is on
+      if (gap) kids.push(sv("path", { class: "gap", d: "M" + (X(gap[0]) + 4) + " 18V12H" + (X(gap[1]) - 4) + "V18" }), sx(Math.max(8 + gl.length * 3.4, Math.min(w - 8 - gl.length * 3.4, (X(gap[0]) + X(gap[1])) / 2)), 10, gl, "redt", "middle"));
       kids.push(sx(8, ht - 2, "-" + win / 60 + " h"), sx(w - 8, ht - 2, L('now'), null, "end"));
     }
-    mins.forEach(function (m, i) { kids.push(sv("circle", { class: "gr", cx: X(m), cy: y, r: i ? 4 : 6 })); });
+    var xs = [];
+    mins.forEach(function (m, i) {
+      var r = i ? 4 : 6, cx = X(m), lvl = 0;
+      if (GX > 0) while (xs.some(q => q[2] === lvl && Math.abs(q[0] - cx) < r + q[1] + 1) && lvl < 12) lvl++;
+      xs.push([cx, r, lvl]);
+      kids.push(sv("circle", { class: "gr", cx: cx, cy: y - lvl * 10, r: r }));
+    });
     return pic(w, ht, L('Last integrations'), kids);
   }
   function plotMark(w, ht, plan, time, lab) {
+    ht += GX;
     var pl = lab ? 28 : 8, pb = lab ? 18 : 4, W = w - pl - 8, Hh = ht - pb - 4, X = v => pl + W * v / 100, Y = v => 4 + Hh * (1 - v / 100), gap = plan - time;
     var kids = [sv("rect", { class: "band", x: pl, y: 4, width: W, height: Hh }), sv("line", { class: "dg", x1: X(0), y1: Y(0), x2: X(100), y2: Y(100) }), sv("line", { class: "fz", x1: X(100), y1: 4, x2: X(100), y2: 4 + Hh }),
       sv("line", { class: "gp", x1: X(time), y1: Y(plan), x2: X(time), y2: Y(time) }), sv("circle", { class: "pt", cx: X(time), cy: Y(plan), r: 5 })];
@@ -3077,10 +3177,12 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     return pic(w, ht, L('Plan integrated') + " " + plan + " %, " + L('time gone') + " " + time + " %", kids);
   }
   function seqMark(w, who, ms, rh, names) {
-    var cw = (w - 24) / who.length, cx = i => 12 + cw * (i + .5), ht = 24 + ms.length * rh + 4, kids = [];
-    who.forEach(function (p, i) { kids.push(sx(cx(i), 12, names ? p : p === "you" ? p : p.replace(/^kit-/, "k"), p === "you" ? "acc" : null, "middle"), sv("line", { class: "dg", x1: cx(i), y1: 18, x2: cx(i), y2: ht - 2 })); });
+    var cw = (w - 24) / who.length, cx = i => 12 + cw * (i + .5), kids = [], per = Math.max(3, Math.floor((cw - 4) / 7));
+    var ns = who.map(p => wrapLabel(names ? p : p === "you" ? p : p.replace(/^kit-/, "k"), per)), top = 12 * Math.max.apply(null, ns.map(l => l.length)) + 12, rh2 = rh + Math.floor(GX / Math.max(1, ms.length)), ht = top + ms.length * rh2 + 4;
+    rh = rh2;
+    who.forEach(function (p, i) { kids.push(sxl(cx(i), 12, ns[i], p === "you" ? "acc" : null, "middle"), sv("line", { class: "dg", x1: cx(i), y1: top - 6, x2: cx(i), y2: ht - 2 })); });
     ms.forEach(function (m, i) {
-      var a = who.indexOf(m.f), b = who.indexOf(m.to), y = 24 + i * rh + rh / 2, d = b > a ? -1 : 1, y2 = m.you ? " you" : "";
+      var a = who.indexOf(m.f), b = who.indexOf(m.to), y = top + i * rh + rh / 2, d = b > a ? -1 : 1, y2 = m.you ? " you" : "";
       kids.push(sv("line", { class: "ar" + y2, x1: cx(a), y1: y, x2: cx(b) + d * 5, y2: y }), sv("path", { class: "ah" + y2, d: "M" + cx(b) + " " + y + "l" + d * 7 + " -4v8z" }), sv("circle", { class: "nb", cx: cx(a), cy: y, r: 3 }));
     });
     return pic(w, ht, L('Recent messages'), kids);
@@ -3089,7 +3191,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var mx = Math.max.apply(null, [150].concat(items.map(x => x.v))) * 1.1, X = v => (v / mx * 100).toFixed(1);
     return h("div", { class: "ll" + (gap ? " big" : "") }, items.map(function (x) {
       var o = !!x.red;
-      return h("div", { class: "r" }, [h("span", { text: x.id }), h("span", { class: "t" }, [h("s", { style: "left:" + X(100) + "%" }), h("u", { class: o ? "o" : null, style: "left:" + X(Math.min(x.v, 100)) + "%;width:" + (X(Math.max(x.v, 100)) - X(Math.min(x.v, 100))).toFixed(1) + "%" }), h("b", { class: o ? "o" : null, style: "left:" + X(x.v) + "%" })]), h("span", { class: "v" + (o ? " bad" : ""), text: x.v + " %" })]);
+      return h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), h("span", { class: "t" }, [h("s", { style: "left:" + X(100) + "%" }), h("u", { class: o ? "o" : null, style: "left:" + X(Math.min(x.v, 100)) + "%;width:" + (X(Math.max(x.v, 100)) - X(Math.min(x.v, 100))).toFixed(1) + "%" }), h("b", { class: o ? "o" : null, style: "left:" + X(x.v) + "%" })]), h("span", { class: "v" + (o ? " bad" : ""), text: x.v + " %" })]);
     }));
   }
   function barMark(v) {
@@ -3158,7 +3260,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function cdWhen(e, lang) { try { return new Date(e * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); } catch (x) { return ""; } }
   function countdownModel(d) {
     var ev = d.event || {}, dl = ev.deadline || 0, st = ev.start || d.started || 0, p = d.progress || {};
-    if (!dl) return { why: L('No deadline set: uak clock START DEADLINE --write') };
+    if (!dl) return { why: L('No deadline is set. Run this with START and DEADLINE quoted, each as YYYY-MM-DD HH:MM, then commit and push .uak/PROJECT.md:'), fix: pill('uak clock START DEADLINE --write') };   // read from the base's PROJECT.md (dash.py event_times)
     var now = cntNow(d), rem = dl - now, past = rem <= 0, last = !past && rem < 3600, fz = d.freeze || 0, frozen = !!fz && now >= fz, t = cdParts(rem);
     var span0 = dl - st, bars = st > 0 && span0 > 0, pct = v => Math.max(0, Math.min(100, Math.round(100 * v)));
     var gone = bars ? pct((now - st) / span0) : 0, plan = p.done || 0, fzAt = bars && fz > st && fz < dl ? 100 * (fz - st) / span0 : -1;
@@ -3206,7 +3308,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       return open.length ? h("ul", { class: "rl" }, open.map(x => rowNode({ lead: tid(x.id), t: x.title || x.id, w: rowLabel(x.state) }, "L"))) : null;
     }
     var foot = () => h("div", { class: "sb cdfoot" }, [bar(2), leftList(), stateBar()]);
-    var o = { k: cdBig(t, last), kc: past ? "bad cdv" : "cdv", cap: past ? L('past the deadline') : frozen ? L('frozen: only what is in review may land') : last ? L('last hour') : L('to the deadline'),
+    var o = { k: cdBig(t, last), kc: past ? "bad cdv" : "cdv", cap: past ? L('past the deadline') : frozen ? L('frozen: only reviews land') : last ? L('last hour') : L('to the deadline'),
       pic: { S: () => bar(0), M: () => [seg(), bar(0)], L: () => [seg()] }, side: { M: pace, L: pace }, foot: { L: foot }, fn: { S: fnS } };
     if (!bars) { o.pic.S = () => null; }
     return o;
@@ -3215,14 +3317,32 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   TILES.push([["countdown", () => L('Countdown'), "board", 'Board', countdownModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; })[0]);
   TILE_NAMES.push("countdown");
   ASK.countdown = () => L('How long is left, and what pace does it take?');
-  // The page's own clock: once a second (a chain of timeouts) the countdown tiles on screen are drawn again from the data they already hold.
+  // The page's own clock: once a second (a chain of timeouts) the countdown tiles on screen are drawn again from the data they already hold, and only the
+  // text of their numbers is set in the card that is there (UAK-216): nothing is emptied or drawn again, so a focus or a hover inside it stays. A card whose
+  // shape changed (the last hour begins, the deadline passes) is replaced once.
+  function cdSame(a, b) {   // the same nodes in the same order: kinds, names and classes (what a person or a screen reader added to an element, a focus or an id, is not looked at)
+    if (a.nodeType !== b.nodeType) return false;
+    if (a.nodeType !== 1) return true;
+    if (a.nodeName !== b.nodeName || a.childNodes.length !== b.childNodes.length || a.getAttribute("class") !== b.getAttribute("class")) return false;
+    for (var i = 0; i < a.childNodes.length; i++) if (!cdSame(a.childNodes[i], b.childNodes[i])) return false;
+    return true;
+  }
+  function cdSync(a, b) {   // the characters of a number; in a picture the few attributes that move (a bar's end when a whole percent passes)
+    if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    if (a.namespaceURI === NS) for (var j = 0; j < b.attributes.length; j++) if (a.getAttribute(b.attributes[j].name) !== b.attributes[j].value) a.setAttribute(b.attributes[j].name, b.attributes[j].value);
+    for (var i = 0; i < a.childNodes.length; i++) cdSync(a.childNodes[i], b.childNodes[i]);
+  }
   function cntTick() {
     setTimeout(cntTick, 1000);
     if (!D || typeof document === "undefined" || document.hidden || !document.querySelectorAll) return;
     Array.prototype.slice.call(document.querySelectorAll(".deck > .tile[data-c=countdown], .opt .tile[data-c=countdown]")).forEach(function (tl) {
-      var card = tl.querySelector(".card"), def = TILES.filter(x => x.n === "countdown")[0], sz = tl.getAttribute("data-sz");
+      var card = tl.querySelector(".card"), def = TILES.filter(x => x.n === "countdown")[0], sz = tl.getAttribute("data-sz"), g0 = GX;
       if (!card || !def || !sz) return;
-      try { var o = def.model(D); card.textContent = ""; card.appendChild(tileBody(o, sz)); } catch (e) { /* the next refresh draws it */ }
+      GX = tl.__gx || 0;   // the room a hidden part left (js-18) is drawn again as it was
+      try {
+        var fresh = tileBody(def.model(D), sz);
+        if (card.firstChild && cdSame(card.firstChild, fresh)) cdSync(card.firstChild, fresh); else { card.textContent = ""; card.appendChild(fresh); }
+      } catch (e) { /* the next refresh draws it */ } finally { GX = g0; }
     });
   }
   setTimeout(cntTick, 1000);   // a chain of timeouts, not a third interval: the page keeps its two timers (test_dashboard_truth)
@@ -3239,26 +3359,51 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     return m;
   }
   function ckMatrix(c, np, nn, sm, rh) {   // pull requests across, checks down; the failing ones come first, as dash.py sorts them
-    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")];
-    prs.forEach(function (p) { kids.push(h("span", { class: "ph2", text: sm ? "" : "#" + p.pr })); });
+    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")], gr = Math.floor(GX / Math.max(1, names.length));
+    var key = !sm && prs.some(p => String("#" + p.pr).length > 5);   // headers too long for their column go in a key under the matrix, whole, and the column says its number
+    prs.forEach(function (p, i) { kids.push(h("span", { class: "ph2", text: sm ? "" : key ? String(i + 1) : "#" + p.pr })); });
     names.forEach(function (n, i) {
       kids.push(h("span", { class: "rl2", text: sm ? "" : n, title: n }));
       prs.forEach(function (p) { kids.push(ckCell(n, p.c[i])); });
     });
-    return h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + (sm ? "" : ";grid-template-rows:auto repeat(" + names.length + ",minmax(24px," + rh + "px))") }, kids);
+    var rows = sm ? (gr ? ";grid-template-rows:auto repeat(" + names.length + ",minmax(" + (12 + gr) + "px,auto))" : "") : ";grid-template-rows:auto repeat(" + names.length + ",minmax(" + Math.max(24, rh + gr) + "px,auto))";
+    var cm = h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + rows }, kids);
+    return key ? [cm, h("p", { class: "lck" }, prs.map((p, i) => h("span", { text: (i + 1) + " " + p.pr })))] : cm;
   }
   function ckSay(p) { return p.state === "fail" ? L('fails') + " " + p.failed.join(", ") : p.state === "running" ? L('running') : p.state === "missing" ? L('not reported') : L('all passed'); }
-  function liveWhy(why) { return { why: why }; }
+  // Each state from checks_refresh and ask_forge in dash.py. Only not_asked (build() alone, as setup's page has it) is fixed by a command: every
+  // `uak dash` asks. The others are the forge's or the network's, or the project's choice of forge: the second line says what is true, no pill.
   var CHECKS_WHY = {
-    not_asked: () => L('The forge has not been asked yet.'), no_prs: () => L('No task has an open pull request.'), no_forge: () => L('No forge to ask: the project is not on GitHub.'),
-    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached.'), unparsable: () => L('The forge answered something that could not be read.')
+    not_asked: () => L('Checks have not been read yet. The dashboard reads them:'), no_prs: () => L('No task has an open pull request in this repository.'),
+    no_tool: () => L('The forge tool, gh, is not found on this computer. Install it from:'), no_network: () => L('No network: the forge could not be reached.')
   };
+  var CK_AGAIN = () => L('The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.');
+  // A pull request is an address: a value of the PR field that is a URL (scheme://...), the only kind done.sh takes as one (--pr https://...). Every
+  // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
+  // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
+  function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address that is not PR_URL in dash.py: elsewhere, or GitHub in another form
+  var CK_AUTH = /\bHTTP 401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
+  function ckEmpty(c, d) {
+    var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
+    // no_forge in checks_refresh: with a count, remote_slug read no GitHub repository from the remote (none set, one elsewhere, or a form it does
+    // not read); with none, no open task's PR value is PR_URL and dash.py read some value as a pull request: an address that is not PR_URL
+    // (ckElse: elsewhere, or GitHub in another form), or only values that mean no pull request at all (then it is no_prs). Each sentence says
+    // what the engine checked, never what the address or the remote is, so it holds for every value that reaches it
+    if (st === "no_forge" && !c.count && !(d.tasks || []).some(ckElse)) st = "no_prs";
+    if (st === "not_asked") return { why: CHECKS_WHY.not_asked(), fix: pill('uak dash') };
+    var more = c.count && st !== "no_prs" ? " " + c.count + " " + (c.count === 1 ? L('open pull request not shown.') : L('open pull requests not shown.')) : "";
+    var say = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + why :
+      st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub, and no GitHub repository is read from the remote of this project.') :
+      L('Checks are read from GitHub pull requests, and no open task links one in this form:')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
+    var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request in this repository.') : st === "no_tool" ? "https://cli.github.com" :
+      st === "no_forge" ? (c.count ? L('They show here when the remote is https://github.com/OWNER/REPO.') : "https://github.com/OWNER/REPO/pull/N") :
+      st === "error" && CK_AUTH.test(why) ? L('gh auth status, run in a terminal, says whether gh is signed in and as whom.') : CK_AGAIN();
+    return { why: say + more, hint: hint };
+  }
   function checksModel(d) {
     var c = d.checks || { state: "not_asked", prs: [], names: [], count: 0 };
-    if (c.state !== "ok" || !c.prs.length) {
-      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
-      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""));
-    }
+    if (c.state !== "ok" || !c.prs.length) return ckEmpty(c, d);
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
     var rows = prs.map(function (p) { var say = ckSay(p); return row(h("span", { class: "tid", text: "#" + p.pr }), p.title || p.task, say, say + " · " + p.task + (p.unread ? " · " + p.unread + " " + L('unread') : ""), p.task, p.state === "fail"); });
@@ -3274,7 +3419,8 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function dpHost(u) { return String(u || "").replace(/^https:\/\//, "").split("/")[0]; }
   function dpMiss(a) { return a.miss === "timeout" ? L('timed out') : a.miss === "refused" ? L('refused') : a.miss === "tls" ? L('TLS failed') : a.miss === "dns" ? L('no such name') : L('failed'); }
   function dpMisses(n) { return n + " " + (n === 1 ? L('miss') : L('misses')); }
-  function dpCurve(ans, w, ht, lab, now) {   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
+  function dpCurve(ans, w, ht, lab, now) {
+    ht += GX;   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
     var pl = lab ? 32 : 4, pb = lab ? 16 : 4, pt = 4, W = w - pl - 4, Hh = ht - pt - pb, ms = ans.map(a => a.ms || 0), mx = Math.max(500, Math.ceil(Math.max.apply(null, ms) / 100) * 100);
     var X = i => pl + (ans.length > 1 ? W * i / (ans.length - 1) : W), Y = v => pt + Hh * (1 - v / mx), path = "", pen = false, kids = [sv("rect", { class: "band", x: pl, y: Y(300), width: W, height: Y(0) - Y(300) })];
     ans.forEach(function (a, i) { if (a.code === null) { pen = false; return; } path += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(a.ms).toFixed(1); pen = true; });
@@ -3291,16 +3437,22 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function deployModel(d) {
     var p = d.deploy || { state: "none" }, st = p.state, url = p.url || "";
-    if (st !== "ok") return liveWhy(st === "waiting" ? L('Waiting for the first answer from') + " " + dpHost(url) + ". " + L('Run uak dash --watch to ask it.') :
-      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url : st === "off" ? L('The live check is off (Live-Check: off in .uak/PROJECT.md).') :
-      st === "error" ? L('The live check failed:') + " " + (p.why || "") : L('No Live-URL: write Live-URL: https://your.app in .uak/PROJECT.md, on the base branch.'));
+    // From deploy_data and deploy_refresh in dash.py: the address and the switch are read from the base's PROJECT.md (so a line is committed and
+    // pushed), and the address is asked only under --watch, which asks at once: waiting is a run without it. error is not the app's answer (a miss
+    // or a 500 is an answer, drawn): the answers could not be kept beside the page, or the check itself threw; no command of the kit fixes either.
+    // YOUR-HTTPS-ADDRESS has no colon: pasted as it is, the kit reads no address and asks nothing.
+    if (st === "error") return { why: L('The live check ran into a problem:') + " " + (p.why || ""), hint: L('The dashboard tries again each time it is rebuilt.') };
+    if (st === "waiting") return { why: L('No answer yet from') + " " + dpHost(url) + L(': the live check asks only while this runs:'), fix: pill('uak dash --watch') };
+    if (st === "invalid") return { why: L('The Live-URL is not an https address without a password:') + " " + url + ". " + L('Change the line, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
+    if (st === "off") return { why: L('The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:'), fix: pill('Live-Check: on') };
+    if (st !== "ok") return { why: L('No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
     var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
     var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
     var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));
     var side = big => h("div", { class: "big2" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (bad ? " bad" : ""), text: up ? String(last.code) : dpMiss(last) }), h("span", { class: "cap", text: up ? L('answered') : L('did not answer') })]),
       h("p", { class: "fn dpu", text: url }), h("p", { class: "fn" }, [h("span", { text: up ? last.ms + " ms, " + ago(last.t, now) + " " + L('ago') : ago(last.t, now) + " " + L('ago') })])].concat(big ? [h("p", { class: "fn", text: tail })] : []));
     return { n: dpHost(url), k: up ? last.ms + " ms" : dpMiss(last), kc: bad ? "bad" : "", cap: up ? when : L('last try') + ", " + ago(last.t, now) + " " + L('ago'),
-      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, dpW(), wide() < 400 ? 200 : 330, 1, now) },
+      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, GX && wide() > 400 ? wide() : dpW(), wide() < 400 ? 200 : 330, 1, now) },
       side: { M: () => side(0), L: () => h("ul", { class: "rl" }, rows.map(r => rowNode(r, "M"))) }, foot: { L: () => fnNode([h("span", { text: url + " · " + tail })]) },
       fn: { S: [h("span", { class: bad ? "bad" : null, text: String(last.code === null ? dpMiss(last) : last.code) }), h("span", { text: " · " + tail })] } };
   }
@@ -3440,18 +3592,18 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   // What each mark draws, from the records: a label (the first field), a number (the value field) as a share of the largest, up to the spec's maximum.
   function spDraw(sp, r, sz) {
-    var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]).replace(/^(.{11}).{2,}$/, "$1\u2026"), vf = sp.value || (sp.group ? "count" : r.names[0]);
+    var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]), vf = sp.value || (sp.group ? "count" : r.names[0]);
     var raw = r.recs.map(x => typeof x[vf] === "number" ? x[vf] : null), mx = Math.max.apply(null, [1].concat(raw.map(v => v || 0))), items = r.recs.map((x, i) => ({ id: lab(x), v: Math.round(100 * (raw[i] || 0) / mx), raw: raw[i] }));
     var now = D ? D.generated : 0, mins = raw.map(v => (v || 0) / 60), win = [180, 360, 720, 1440, 10080].filter(w => w >= Math.max.apply(null, [0].concat(mins)))[0] || 10080;
-    var key = c => h("p", { class: "fn key", text: c });
+    var lng = items.some(x => String(x.id).length > 8), key = c => h("p", { class: "fn key", text: c });   // a long label makes rows of two lines: fewer of them in M
     var hd = () => h("div", { class: "hd" }, [h("b", { class: "k", text: String(r.count) }), h("span", { class: "cap", text: r.count === 1 ? L('row') : L('rows') })]);
     function withKey(node, s) { return sz === "S" ? node : [].concat(node, key(s)); }
     switch (sp.mark) {
       case "number": case "rows": return sz === "S" ? null : hd();
       case "column": return withKey(colMark(items.slice(0, sz === "S" ? 6 : 12), sz !== "S"), L('Columns: share of the largest value.'));
-      case "lollipop": return withKey(popMark(items.slice(0, sz === "S" ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
-      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" ? 3 : 6).map(x => h("div", { class: "r" }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
-      case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
+      case "lollipop": return withKey(popMark(items.slice(0, sz === "S" || (sz === "M" && lng) ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
+      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" || (sz === "M" && lng) ? 3 : 6).map(x => h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
+      case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : sz === "M" && lng ? 3 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
       case "fan": return withKey(fanMark(String(r.count), r.recs.map(lab).slice(0, 6), sz === "S" ? 240 : 236, sz === "S" ? 17 : sz === "M" ? 19 : 24, 1), L('The number of rows on the left, the rows on the right.'));
       case "line": return withKey(lineMark(sz === "S" ? 240 : wide(), mins, win, null, sz !== "S"), L('Dot: how long ago, in the rows shown.'));
       case "matrix":
@@ -3468,13 +3620,35 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function spModel(sp, d) {
     var r = spRun(sp, d);
-    if (!r.count) return { why: L('Nothing matches this spec.') };
+    if (!r.count) return { why: L('Nothing matches this spec.'), hint: L('A row shows here when the data has one that matches it.') };
     var nm0 = r.names, say = x => nm0.map((f, i) => cell(x, i)).filter(Boolean).join(" · "), cell = (x, i) => nm0[i] === undefined || x[nm0[i]] === null || x[nm0[i]] === undefined ? "" : String(x[nm0[i]]);
     var from = L('From') + " " + spWord(sp.source) + (sp.group ? " · " + L('grouped by') + " " + spWord(sp.group) : "");
     var rows = r.recs.map(function (x) { var two = nm0.length > 1; return row(two ? h("span", { class: "tid", text: cell(x, 0) }) : null, two ? cell(x, 1) : cell(x, 0), null, null, cell(x, 2), false); });
     var o = { n: r.count + " " + (r.count === 1 ? L('row') : L('rows')), k: String(r.count), cap: r.count === 1 ? L('row') : L('rows'), rows: rows, mr: sp.mark === "number" ? 0 : 3, lr: sp.max || 6,
       pic: { S: () => spDraw(sp, r, "S"), M: () => spDraw(sp, r, "M"), L: () => spDraw(sp, r, "L") }, fn: { S: [say(r.recs[0])], M: [from], L: [from] } };
     return o;
+  }
+  // A card with parts hidden is filled (UAK-216): what the hidden rows, sentence and legend left free is measured once the card is in the page and given to the
+  // picture (js-18 reads GX), a few steps at most; a card that is as tall as its content (a phone) has nothing left over and is not touched.
+  function cardSlack(card) {   // the height the first picture's own box has over what it holds: its parent's height less its children and their gaps
+    var pic = Array.prototype.filter.call(card.querySelectorAll("svg.pic, .cm"), e => !e.closest(".rl") && e.getBoundingClientRect().height > 0)[0], par = pic && pic.parentElement;
+    if (!par) return 0;
+    var kids = Array.prototype.filter.call(par.children, e => e.getBoundingClientRect().height > 0), cs = getComputedStyle(par), gap = parseFloat(cs.rowGap) || 0;
+    return par.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - kids.reduce((q, e) => q + e.getBoundingClientRect().height, 0) - gap * Math.max(0, kids.length - 1);
+  }
+  function growPic(sec) {
+    var card = sec.querySelector(".card"), o = sec.__o, sz = sec.getAttribute("data-sz");
+    if (!card || !o || o.why || !sz || wide() < 400 || sec.__busy) return;
+    sec.__busy = 1;
+    try {
+      for (var i = 0; i < 3; i++) {
+        var slack = cardSlack(card), gx = Math.max(0, (sec.__gx || 0) + Math.round(slack));
+        if (Math.abs(slack) <= 2 || gx === (sec.__gx || 0)) break;
+        sec.__gx = gx; GX = gx;
+        try { card.textContent = ""; card.appendChild(tileBody(o, sz)); } finally { GX = 0; }
+      }
+    } catch (e) { /* the card keeps what it has */ }
+    sec.__busy = 0;
   }
   // The viewer's copy of the specs: registered as components after the built-in ones (tiles, names, the category 'Specs'); an invalid one is a component that says why.
   function specSync(d) {
@@ -3487,13 +3661,14 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       seen[e.name] = 1;
       var r = e.spec !== undefined ? spCheck(e.spec) : { ok: false, show: typeof e.error === "string" ? e.error.slice(0, 300) : "" }, sp = r.ok ? r.spec : null, name = e.name;
       var def = { n: name, title: () => sp ? sp.title : name, tab: sp ? SP_TAB[sp.source] : "board", tabName: sp ? SP_TABNAME[SP_TAB[sp.source]] : 'Board', cat: 4, spec: 1, look: sp ? { accent: sp.accent, hide: sp.hide } : {},
-        model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.') } };
+        model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.'), hint: (e.scope === "person" ? L('Correct') + " " + name + ".json " + L('in your own folder of specs') : L('Correct') + " .uak/dash/widgets/" + name + ".json") + "; " + L('the card reads it again when the dashboard is rebuilt.') } };   // what is wrong is said above; the file is the fix (dash.py spec_dirs)
       TILES.push(def); TILE_NAMES.push(name); SP_SPECS.push(name);
       ASK[name] = () => sp ? L('From') + " " + spWord(sp.source) + " · " + L('a spec') : L('A spec that cannot be drawn');
     });
   }
   // The look of a component (the person's own arrangement, else the team's layout.look[NAME], else the spec's own): an accent and parts hidden, both from closed lists. The attribute value is always an
   // element of SP_ACCENTS or SP_PARTS (this part's own strings), never the text that was asked for.
+  var GROW_RO = null;
   function lookApply(sec, def, d, arranging) {
     var all = arrangement(d).look || (d && d.layout && typeof d.layout.look === "object" && d.layout.look) || {}, lk = spHas(all, def.n) ? all[def.n] : {}, base = def.look || {};
     var a = spHas(lk, "accent") ? lk.accent : base.accent, hide = spHas(lk, "hide") ? lk.hide : base.hide, ai = SP_ACCENTS.indexOf(a);
@@ -3501,11 +3676,16 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     if (def.spec) sec.setAttribute("data-sp", "1");
     if (ai >= 0) sec.setAttribute("data-ac", SP_ACCENTS[ai]);
     if (parts.length) sec.setAttribute("data-hide", parts.join(" "));
-    if (parts.indexOf("title") >= 0 && parts.indexOf("link") >= 0 && !arranging) sec.classList.add("nobh");
+    if (parts.indexOf("title") >= 0 && !arranging) { sec.classList.add("nobh"); sec.setAttribute("aria-label", def.spec ? def.n : def.title()); }   // a title hidden takes its chip with it (UAK-216); the card keeps its name
+
     var card = sec.querySelector(".card");   // never an empty card: rows or sentence hidden from a card that has nothing else keep showing
     if (card && parts.length && !Array.prototype.some.call(card.querySelectorAll("svg.pic, .lcw, .ln2, .ll, .bu, .cm, .seg4, .hd, .big2, .why"), e => !e.closest(".rl"))) {
       var keep = parts.filter(p => p !== "rows" && p !== "sentence");
       if (keep.length) sec.setAttribute("data-hide", keep.join(" ")); else sec.removeAttribute("data-hide");
+    }
+    if (parts.length && card && typeof ResizeObserver === "function") {   // the room the hidden parts left goes to the picture: ONE observer for every card, and a card that left the page is let go
+      if (!GROW_RO) GROW_RO = new ResizeObserver(function (es) { es.forEach(function (e) { if (!e.target.isConnected) GROW_RO.unobserve(e.target); else if (e.target.__sec) growPic(e.target.__sec); }); });
+      card.__sec = sec; GROW_RO.observe(card);
     }
   }
   // The names are registered in TILE_NAMES with the built-in ones whenever the arrangement is read (js-02 calls ARR_SYNC) for data this part has not seen yet.
