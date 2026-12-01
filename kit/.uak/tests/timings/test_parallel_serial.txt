@@ -1,0 +1,3 @@
+# estimate before the first CI run (UAK-229): short set = one seed of 12 tasks + two merges at once, 129 s on Linux with 6 cores; to be set from the run with scripts/ci_timings.py
+ci 170
+windows 600
