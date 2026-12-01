@@ -385,9 +385,9 @@ def a_chain_of_shared_paths_is_marked(r):
     text = out.stdout
     expect("6 h of work, 6 h at best with any number of agents; the chain is HACK-010, HACK-011, HACK-012; 4 h of it is the wait for %s" % PLAN_SH in text,
            "the sentence with the wait: " + text)
-    expect("only shared paths" in text and "regions" in text and "a wait, not a dependency" in text, "marked as one regions could cut: " + text)
+    expect("made only of shared paths" in text and "regions" in text and "a wait, not a dependency" in text, "marked as one regions could cut: " + text)
     mixed = run_check(f, plan_file(f, timed("HACK-010", "src/a.txt", "2 h"), timed("HACK-011", "src/b.txt", "2 h", depends="HACK-010")))
-    expect("only shared paths" not in mixed.stdout and "of it is the wait" not in mixed.stdout, "a chain of dependencies is not marked: " + mixed.stdout)
+    expect("made only of shared paths" not in mixed.stdout and "of it is the wait" not in mixed.stdout, "a chain of dependencies is not marked: " + mixed.stdout)
     return "marked"
 
 
