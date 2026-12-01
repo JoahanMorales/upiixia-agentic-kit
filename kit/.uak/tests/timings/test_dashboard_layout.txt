@@ -1,5 +1,6 @@
 # measured 2026-11-26 45730747487
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 90.2 s (45730747487), macos 10.0 s (45705330053), windows 30.2 s (45638994194)
 # UAK-198: runs of this task's pull request (Linux runs the file's cases in Chromium, macOS and Windows its node parts; 45730747487 is the file of the scale-up, 13 cases) and 45638994194 for Windows (30.2 s, before UAK-198)
-ci 113
+ci 150
 windows 38
+# provisional 2026-11-30 (UAK-216): not measured on CI yet; local Linux run of the three new cases added about 35 s to the layout file, 20 s to the countdown file and 45 s to the spec file

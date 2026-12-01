@@ -10,25 +10,29 @@
     return m;
   }
   function ckMatrix(c, np, nn, sm, rh) {   // pull requests across, checks down; the failing ones come first, as dash.py sorts them
-    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")];
-    prs.forEach(function (p) { kids.push(h("span", { class: "ph2", text: sm ? "" : "#" + p.pr })); });
+    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")], gr = Math.floor(GX / Math.max(1, names.length));
+    var key = !sm && prs.some(p => String("#" + p.pr).length > 5);   // headers too long for their column go in a key under the matrix, whole, and the column says its number
+    prs.forEach(function (p, i) { kids.push(h("span", { class: "ph2", text: sm ? "" : key ? String(i + 1) : "#" + p.pr })); });
     names.forEach(function (n, i) {
       kids.push(h("span", { class: "rl2", text: sm ? "" : n, title: n }));
       prs.forEach(function (p) { kids.push(ckCell(n, p.c[i])); });
     });
-    return h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + (sm ? "" : ";grid-template-rows:auto repeat(" + names.length + ",minmax(24px," + rh + "px))") }, kids);
+    var rows = sm ? (gr ? ";grid-template-rows:auto repeat(" + names.length + ",minmax(" + (12 + gr) + "px,auto))" : "") : ";grid-template-rows:auto repeat(" + names.length + ",minmax(" + Math.max(24, rh + gr) + "px,auto))";
+    var cm = h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + rows }, kids);
+    return key ? [cm, h("p", { class: "lck" }, prs.map((p, i) => h("span", { text: (i + 1) + " " + p.pr })))] : cm;
   }
   function ckSay(p) { return p.state === "fail" ? L('fails') + " " + p.failed.join(", ") : p.state === "running" ? L('running') : p.state === "missing" ? L('not reported') : L('all passed'); }
-  function liveWhy(why) { return { why: why }; }
+  function liveWhy(why, fix) { return { why: why, fix: fix }; }
   var CHECKS_WHY = {
     not_asked: () => L('The forge has not been asked yet.'), no_prs: () => L('No task has an open pull request.'), no_forge: () => L('No forge to ask: the project is not on GitHub.'),
     no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached.'), unparsable: () => L('The forge answered something that could not be read.')
   };
+  var CHECKS_FIX = { not_asked: "uak dash --watch", no_prs: "uak done ID --pr URL", no_forge: "git remote add origin URL", no_tool: "https://cli.github.com", no_network: "uak dash --watch", unparsable: "gh auth status", timeout: "uak dash --watch", error: "gh auth status" };
   function checksModel(d) {
     var c = d.checks || { state: "not_asked", prs: [], names: [], count: 0 };
     if (c.state !== "ok" || !c.prs.length) {
       var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
-      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""));
+      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""), CHECKS_FIX[st] || CHECKS_FIX.not_asked);
     }
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
@@ -45,7 +49,8 @@
   function dpHost(u) { return String(u || "").replace(/^https:\/\//, "").split("/")[0]; }
   function dpMiss(a) { return a.miss === "timeout" ? L('timed out') : a.miss === "refused" ? L('refused') : a.miss === "tls" ? L('TLS failed') : a.miss === "dns" ? L('no such name') : L('failed'); }
   function dpMisses(n) { return n + " " + (n === 1 ? L('miss') : L('misses')); }
-  function dpCurve(ans, w, ht, lab, now) {   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
+  function dpCurve(ans, w, ht, lab, now) {
+    ht += GX;   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
     var pl = lab ? 32 : 4, pb = lab ? 16 : 4, pt = 4, W = w - pl - 4, Hh = ht - pt - pb, ms = ans.map(a => a.ms || 0), mx = Math.max(500, Math.ceil(Math.max.apply(null, ms) / 100) * 100);
     var X = i => pl + (ans.length > 1 ? W * i / (ans.length - 1) : W), Y = v => pt + Hh * (1 - v / mx), path = "", pen = false, kids = [sv("rect", { class: "band", x: pl, y: Y(300), width: W, height: Y(0) - Y(300) })];
     ans.forEach(function (a, i) { if (a.code === null) { pen = false; return; } path += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(a.ms).toFixed(1); pen = true; });
@@ -62,9 +67,10 @@
   }
   function deployModel(d) {
     var p = d.deploy || { state: "none" }, st = p.state, url = p.url || "";
-    if (st !== "ok") return liveWhy(st === "waiting" ? L('Waiting for the first answer from') + " " + dpHost(url) + ". " + L('Run uak dash --watch to ask it.') :
-      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url : st === "off" ? L('The live check is off (Live-Check: off in .uak/PROJECT.md).') :
-      st === "error" ? L('The live check failed:') + " " + (p.why || "") : L('No Live-URL: write Live-URL: https://your.app in .uak/PROJECT.md, on the base branch.'));
+    if (st !== "ok") return liveWhy(st === "waiting" ? L('Waiting for the first answer from') + " " + dpHost(url) + "." :
+      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url : st === "off" ? L('The live check is off in .uak/PROJECT.md.') :
+      st === "error" ? L('The live check failed:') + " " + (p.why || "") : L('No Live-URL is set in .uak/PROJECT.md, on the base branch.'),
+      st === "waiting" || st === "error" ? "uak dash --watch" : st === "off" ? "Live-Check: on" : "Live-URL: https://your.app");
     var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
     var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
     var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));

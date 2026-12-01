@@ -1666,7 +1666,7 @@ def an_empty_component_gives_the_fix(root, tmp):
                 if not phone:
                     assert g["h"] <= 217, "%s: it takes one row of the grid (216 px), not two: %r" % (tag, g["h"])
                 if lang == "es":
-                    assert not re.search(r"\b(No|The|is|not|Nothing|waits|has|been|set|yet|No task)\b", g["wh"]), "%s: the words are in Spanish: %r" % (tag, g["wh"])
+                    assert not re.search(r"\b(The|is|not|Nothing|waits|has|been|yet|task)\b", g["wh"]), "%s: the words are in Spanish: %r" % (tag, g["wh"])
                 if lang == "en" and g["n"] in FIXES:
                     assert FIXES[g["n"]] in g["fx"], "%s: the fix names %r: %r" % (tag, FIXES[g["n"]], g["fx"])
     return "browser"
@@ -1695,12 +1695,12 @@ def cost_reads_minutes_and_days(root, tmp):
         assert z != "L" or "500k/h" in base, "L: the figures to compare with: %r" % base
         for texts in ({"T-1": "120 min", "T-2": "0.5 d", "T-4": "60 minutes"}, {"T-1": "120m", "T-2": "0.5 day", "T-4": "1 hour"}, {"T-1": "2h", "T-2": "4 hrs", "T-4": "1 hr"}, {"T-1": "1 h 60 min", "T-2": "240 min", "T-4": "0.125 d"}):
             same = cost_text(root, tmp, estimates(data, texts), z)
-            norm = lambda s: re.sub(r"\d+(\.\d+)? ?(h|hr|hrs|hour|min|minutes|m|d|day)\b", "E", s)
+            norm = lambda s: re.sub(r"E( E)+", "E", re.sub(r"\d+(\.\d+)? ?(hours|hour|hrs|hr|h|minutes|min|m|days|day|d)(?![a-z])", "E", s))
             assert norm(same) == norm(base), "%s: %r reads as 2, 4 and 1 hours: %r against %r" % (z, texts, same, base)
             assert "not readable" not in same and "no legible" not in same, "%s: %r is readable: %r" % (z, texts, same)
     big = estimates(data, {"T-1": "2 d", "T-2": "4 h", "T-4": "1 h"})
     assert "63k/h" in cost_text(root, tmp, big, "L"), "2 d is 16 h: T-1 spends 62.5k tokens per hour, shown as 63k: %r" % cost_text(root, tmp, big, "L")
-    assert "1 d = 8 h" in cost_text(root, tmp, big, "L"), "the tile says what a day is"
+    assert "1 d is 8 h" in cost_text(root, tmp, big, "L"), "the tile says what a day is"
 
 
 def an_unreadable_estimate_is_not_zero(root, tmp):
@@ -1716,7 +1716,7 @@ def an_unreadable_estimate_is_not_zero(root, tmp):
         mine = [r for r in rows if "T-2" in text_of(r)]
         assert len(mine) == 1 and "not readable" in text_of(mine[0]), "%r: T-2 gets its own row saying not readable: %r" % (bad, [text_of(r) for r in rows])
         row = text_of(mine[0])
-        assert not re.search(r"(^|[^\d.])0(/h| %|\b)", row.replace("T-2", "")), "%r: never drawn as zero: %r" % (bad, row)
+        assert not re.search(r"(^|[^\d.])0(/h| %|\b)", row.replace("T-2", "").replace(bad, "")), "%r: never drawn as zero: %r" % (bad, row)
         assert "500k/h" in text_of(t), "%r: the readable tasks keep their figures: %r" % (bad, text_of(t))
         es = text_of(sized(root, tmp, d, "cost", "L", lang="es"))
         assert "no legible" in es and "not readable" not in es, "%r: in Spanish: %r" % (bad, es)

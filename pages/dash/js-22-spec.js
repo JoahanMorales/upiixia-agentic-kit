@@ -128,7 +128,7 @@
   }
   // What each mark draws, from the records: a label (the first field), a number (the value field) as a share of the largest, up to the spec's maximum.
   function spDraw(sp, r, sz) {
-    var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]).replace(/^(.{11}).{2,}$/, "$1\u2026"), vf = sp.value || (sp.group ? "count" : r.names[0]);
+    var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]), vf = sp.value || (sp.group ? "count" : r.names[0]);
     var raw = r.recs.map(x => typeof x[vf] === "number" ? x[vf] : null), mx = Math.max.apply(null, [1].concat(raw.map(v => v || 0))), items = r.recs.map((x, i) => ({ id: lab(x), v: Math.round(100 * (raw[i] || 0) / mx), raw: raw[i] }));
     var now = D ? D.generated : 0, mins = raw.map(v => (v || 0) / 60), win = [180, 360, 720, 1440, 10080].filter(w => w >= Math.max.apply(null, [0].concat(mins)))[0] || 10080;
     var key = c => h("p", { class: "fn key", text: c });
@@ -138,7 +138,7 @@
       case "number": case "rows": return sz === "S" ? null : hd();
       case "column": return withKey(colMark(items.slice(0, sz === "S" ? 6 : 12), sz !== "S"), L('Columns: share of the largest value.'));
       case "lollipop": return withKey(popMark(items.slice(0, sz === "S" ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
-      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" ? 3 : 6).map(x => h("div", { class: "r" }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
+      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" ? 3 : 6).map(x => h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
       case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
       case "fan": return withKey(fanMark(String(r.count), r.recs.map(lab).slice(0, 6), sz === "S" ? 240 : 236, sz === "S" ? 17 : sz === "M" ? 19 : 24, 1), L('The number of rows on the left, the rows on the right.'));
       case "line": return withKey(lineMark(sz === "S" ? 240 : wide(), mins, win, null, sz !== "S"), L('Dot: how long ago, in the rows shown.'));
@@ -156,13 +156,35 @@
   }
   function spModel(sp, d) {
     var r = spRun(sp, d);
-    if (!r.count) return { why: L('Nothing matches this spec.') };
+    if (!r.count) return { why: L('Nothing matches this spec.'), fix: 'uak dash widget --check FILE' };
     var nm0 = r.names, say = x => nm0.map((f, i) => cell(x, i)).filter(Boolean).join(" · "), cell = (x, i) => nm0[i] === undefined || x[nm0[i]] === null || x[nm0[i]] === undefined ? "" : String(x[nm0[i]]);
     var from = L('From') + " " + spWord(sp.source) + (sp.group ? " · " + L('grouped by') + " " + spWord(sp.group) : "");
     var rows = r.recs.map(function (x) { var two = nm0.length > 1; return row(two ? h("span", { class: "tid", text: cell(x, 0) }) : null, two ? cell(x, 1) : cell(x, 0), null, null, cell(x, 2), false); });
     var o = { n: r.count + " " + (r.count === 1 ? L('row') : L('rows')), k: String(r.count), cap: r.count === 1 ? L('row') : L('rows'), rows: rows, mr: sp.mark === "number" ? 0 : 3, lr: sp.max || 6,
       pic: { S: () => spDraw(sp, r, "S"), M: () => spDraw(sp, r, "M"), L: () => spDraw(sp, r, "L") }, fn: { S: [say(r.recs[0])], M: [from], L: [from] } };
     return o;
+  }
+  // A card with parts hidden is filled (UAK-216): what the hidden rows, sentence and legend left free is measured once the card is in the page and given to the
+  // picture (js-18 reads GX), a few steps at most; a card that is as tall as its content (a phone) has nothing left over and is not touched.
+  function cardSlack(card) {   // the height the first picture's own box has over what it holds: its parent's height less its children and their gaps
+    var pic = Array.prototype.filter.call(card.querySelectorAll("svg.pic, .cm"), e => !e.closest(".rl") && e.getBoundingClientRect().height > 0)[0], par = pic && pic.parentElement;
+    if (!par) return 0;
+    var kids = Array.prototype.filter.call(par.children, e => e.getBoundingClientRect().height > 0), cs = getComputedStyle(par), gap = parseFloat(cs.rowGap) || 0;
+    return par.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom) - kids.reduce((q, e) => q + e.getBoundingClientRect().height, 0) - gap * Math.max(0, kids.length - 1);
+  }
+  function growPic(sec) {
+    var card = sec.querySelector(".card"), o = sec.__o, sz = sec.getAttribute("data-sz");
+    if (!card || !o || o.why || !sz || wide() < 400 || sec.__busy) return;
+    sec.__busy = 1;
+    try {
+      for (var i = 0; i < 3; i++) {
+        var slack = cardSlack(card), gx = Math.max(0, (sec.__gx || 0) + Math.round(slack));
+        if (Math.abs(slack) <= 2 || gx === (sec.__gx || 0)) break;
+        sec.__gx = gx; GX = gx;
+        try { card.textContent = ""; card.appendChild(tileBody(o, sz)); } finally { GX = 0; }
+      }
+    } catch (e) { /* the card keeps what it has */ }
+    sec.__busy = 0;
   }
   // The viewer's copy of the specs: registered as components after the built-in ones (tiles, names, the category 'Specs'); an invalid one is a component that says why.
   function specSync(d) {
@@ -175,7 +197,7 @@
       seen[e.name] = 1;
       var r = e.spec !== undefined ? spCheck(e.spec) : { ok: false, show: typeof e.error === "string" ? e.error.slice(0, 300) : "" }, sp = r.ok ? r.spec : null, name = e.name;
       var def = { n: name, title: () => sp ? sp.title : name, tab: sp ? SP_TAB[sp.source] : "board", tabName: sp ? SP_TABNAME[SP_TAB[sp.source]] : 'Board', cat: 4, spec: 1, look: sp ? { accent: sp.accent, hide: sp.hide } : {},
-        model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.') } };
+        model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.'), fix: 'uak dash widget --check FILE' } };
       TILES.push(def); TILE_NAMES.push(name); SP_SPECS.push(name);
       ASK[name] = () => sp ? L('From') + " " + spWord(sp.source) + " · " + L('a spec') : L('A spec that cannot be drawn');
     });
@@ -189,12 +211,14 @@
     if (def.spec) sec.setAttribute("data-sp", "1");
     if (ai >= 0) sec.setAttribute("data-ac", SP_ACCENTS[ai]);
     if (parts.length) sec.setAttribute("data-hide", parts.join(" "));
-    if (parts.indexOf("title") >= 0 && parts.indexOf("link") >= 0 && !arranging) sec.classList.add("nobh");
+    if (parts.indexOf("title") >= 0 && !arranging) { sec.classList.add("nobh"); sec.setAttribute("aria-label", def.spec ? def.n : def.title()); }   // a title hidden takes its chip with it (UAK-216); the card keeps its name
+
     var card = sec.querySelector(".card");   // never an empty card: rows or sentence hidden from a card that has nothing else keep showing
     if (card && parts.length && !Array.prototype.some.call(card.querySelectorAll("svg.pic, .lcw, .ln2, .ll, .bu, .cm, .seg4, .hd, .big2, .why"), e => !e.closest(".rl"))) {
       var keep = parts.filter(p => p !== "rows" && p !== "sentence");
       if (keep.length) sec.setAttribute("data-hide", keep.join(" ")); else sec.removeAttribute("data-hide");
     }
+    if (parts.length && card && typeof ResizeObserver === "function") new ResizeObserver(function () { growPic(sec); }).observe(card);   // the room the hidden parts left goes to the picture
   }
   // The names are registered in TILE_NAMES with the built-in ones whenever the arrangement is read (js-02 calls ARR_SYNC) for data this part has not seen yet.
   ARR_SYNC = function () { if (window.UAK_DATA !== SP_SEEN) specSync(window.UAK_DATA); };

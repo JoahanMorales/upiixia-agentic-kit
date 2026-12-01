@@ -18,7 +18,7 @@
   function cdWhen(e, lang) { try { return new Date(e * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); } catch (x) { return ""; } }
   function countdownModel(d) {
     var ev = d.event || {}, dl = ev.deadline || 0, st = ev.start || d.started || 0, p = d.progress || {};
-    if (!dl) return { why: L('No deadline set: uak clock START DEADLINE --write') };
+    if (!dl) return { why: L('No deadline is set.'), fix: 'uak clock START DEADLINE --write' };
     var now = cntNow(d), rem = dl - now, past = rem <= 0, last = !past && rem < 3600, fz = d.freeze || 0, frozen = !!fz && now >= fz, t = cdParts(rem);
     var span0 = dl - st, bars = st > 0 && span0 > 0, pct = v => Math.max(0, Math.min(100, Math.round(100 * v)));
     var gone = bars ? pct((now - st) / span0) : 0, plan = p.done || 0, fzAt = bars && fz > st && fz < dl ? 100 * (fz - st) / span0 : -1;
@@ -66,7 +66,7 @@
       return open.length ? h("ul", { class: "rl" }, open.map(x => rowNode({ lead: tid(x.id), t: x.title || x.id, w: rowLabel(x.state) }, "L"))) : null;
     }
     var foot = () => h("div", { class: "sb cdfoot" }, [bar(2), leftList(), stateBar()]);
-    var o = { k: cdBig(t, last), kc: past ? "bad cdv" : "cdv", cap: past ? L('past the deadline') : frozen ? L('frozen: only what is in review may land') : last ? L('last hour') : L('to the deadline'),
+    var o = { k: cdBig(t, last), kc: past ? "bad cdv" : "cdv", cap: past ? L('past the deadline') : frozen ? L('frozen: only reviews land') : last ? L('last hour') : L('to the deadline'),
       pic: { S: () => bar(0), M: () => [seg(), bar(0)], L: () => [seg()] }, side: { M: pace, L: pace }, foot: { L: foot }, fn: { S: fnS } };
     if (!bars) { o.pic.S = () => null; }
     return o;
@@ -75,14 +75,32 @@
   TILES.push([["countdown", () => L('Countdown'), "board", 'Board', countdownModel, 2]].map(function (x) { return { n: x[0], title: x[1], tab: x[2], tabName: x[3], model: x[4], cat: x[5] }; })[0]);
   TILE_NAMES.push("countdown");
   ASK.countdown = () => L('How long is left, and what pace does it take?');
-  // The page's own clock: once a second (a chain of timeouts) the countdown tiles on screen are drawn again from the data they already hold.
+  // The page's own clock: once a second (a chain of timeouts) the countdown tiles on screen are drawn again from the data they already hold, and only the
+  // text of their numbers is set in the card that is there (UAK-216): nothing is emptied or drawn again, so a focus or a hover inside it stays. A card whose
+  // shape changed (the last hour begins, the deadline passes) is replaced once.
+  function cdSame(a, b) {   // the same nodes in the same order: kinds, names and classes (what a person or a screen reader added to an element, a focus or an id, is not looked at)
+    if (a.nodeType !== b.nodeType) return false;
+    if (a.nodeType !== 1) return true;
+    if (a.nodeName !== b.nodeName || a.childNodes.length !== b.childNodes.length || a.getAttribute("class") !== b.getAttribute("class")) return false;
+    for (var i = 0; i < a.childNodes.length; i++) if (!cdSame(a.childNodes[i], b.childNodes[i])) return false;
+    return true;
+  }
+  function cdSync(a, b) {   // the characters of a number; in a picture the few attributes that move (a bar's end when a whole percent passes)
+    if (a.nodeType !== 1) { if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue; return; }
+    if (a.namespaceURI === NS) for (var j = 0; j < b.attributes.length; j++) if (a.getAttribute(b.attributes[j].name) !== b.attributes[j].value) a.setAttribute(b.attributes[j].name, b.attributes[j].value);
+    for (var i = 0; i < a.childNodes.length; i++) cdSync(a.childNodes[i], b.childNodes[i]);
+  }
   function cntTick() {
     setTimeout(cntTick, 1000);
     if (!D || typeof document === "undefined" || document.hidden || !document.querySelectorAll) return;
     Array.prototype.slice.call(document.querySelectorAll(".deck > .tile[data-c=countdown], .opt .tile[data-c=countdown]")).forEach(function (tl) {
-      var card = tl.querySelector(".card"), def = TILES.filter(x => x.n === "countdown")[0], sz = tl.getAttribute("data-sz");
+      var card = tl.querySelector(".card"), def = TILES.filter(x => x.n === "countdown")[0], sz = tl.getAttribute("data-sz"), g0 = GX;
       if (!card || !def || !sz) return;
-      try { var o = def.model(D); card.textContent = ""; card.appendChild(tileBody(o, sz)); } catch (e) { /* the next refresh draws it */ }
+      GX = tl.__gx || 0;   // the room a hidden part left (js-18) is drawn again as it was
+      try {
+        var fresh = tileBody(def.model(D), sz);
+        if (card.firstChild && cdSame(card.firstChild, fresh)) cdSync(card.firstChild, fresh); else { card.textContent = ""; card.appendChild(fresh); }
+      } catch (e) { /* the next refresh draws it */ } finally { GX = g0; }
     });
   }
   setTimeout(cntTick, 1000);   // a chain of timeouts, not a third interval: the page keeps its two timers (test_dashboard_truth)

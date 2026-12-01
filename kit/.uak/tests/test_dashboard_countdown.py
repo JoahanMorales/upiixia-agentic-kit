@@ -329,8 +329,8 @@ def the_countdown_keeps_the_focus_while_it_ticks(root, tmp):
     for z in SIZES:
         with browser(root, tmp, data, seed=with_tiles([("countdown", z)])) as pg:
             before = pg.evaluate("""() => { const c = document.querySelector('.deck > .tile[data-c=countdown] .card'); window.__all = Array.from(c.querySelectorAll('*')); window.__card = c; window.__kid = c.firstElementChild;
-              window.__log = []; new MutationObserver(rs => rs.forEach(r => window.__log.push([r.type, r.target.nodeName, (r.addedNodes.length + r.removedNodes.length)]))).observe(c, { subtree: true, childList: true, attributes: true, characterData: true });
-              const b = c.querySelector('.hd, .seg4'); b.id = 'probe-focus'; b.tabIndex = 0; b.focus(); window.__log.length = 0;   // the focus is on a part of the card itself
+              window.__log = []; window.__obs = new MutationObserver(rs => rs.forEach(r => window.__log.push([r.type, r.target.nodeName, (r.addedNodes.length + r.removedNodes.length)]))); window.__obs.observe(c, { subtree: true, childList: true, attributes: true, characterData: true });
+              const b = c.querySelector('.hd, .seg4'); b.id = 'probe-focus'; b.tabIndex = 0; b.focus(); window.__obs.takeRecords(); window.__log.length = 0;   // the focus is on a part of the card itself
               return { n: window.__all.length, text: c.textContent, active: document.activeElement.id }; }""")
             assert before["active"] == "probe-focus", "the probe took the focus: %r" % before
             pg.wait_for_timeout(2600)
