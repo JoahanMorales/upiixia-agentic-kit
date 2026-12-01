@@ -1125,6 +1125,8 @@ def mutant_runner(r, key, scratch):
     for rel, old, new, count in MUTANTS[key][1]:
         path = copy / rel
         text = path.read_bytes().decode("utf-8")
+        if "\r\n" in text:   # a checkout with CRLF line endings (Windows): the replacement keeps them
+            old, new = old.replace("\n", "\r\n"), new.replace("\n", "\r\n")
         if text.count(old) != count:
             raise Failure("self-check %s: %s holds the text to break %d times, not %d (the engine changed: update MUTANTS) -- %r"
                           % (key, rel, text.count(old), count, old[:80]))
