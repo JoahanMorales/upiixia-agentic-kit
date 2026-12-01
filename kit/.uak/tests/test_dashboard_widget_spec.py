@@ -746,9 +746,39 @@ def no_label_of_a_mark_is_cut(root, tmp):
     return "browser"
 
 
+def a_spec_that_says_nothing_gives_the_fix_or_the_words(root, tmp):
+    """UAK-216 (review): the two empty states of a spec. A spec the page cannot read is something to fix: its second part is the whole command the kit
+    has for it, checked against the kit's registry. A spec that matches nothing has nothing wrong: plain words, no command pill."""
+    data = with_specs(root, tmp, [S("nothing-here", "tasks", "rows", where=[{"field": "state", "op": "is", "value": "CANCELLED"}])])
+    data["specs"].append({"name": "tampered", "scope": "project", "spec": dict(GOOD[0], name="tampered", script="x"), "error": ""})
+    probe = """() => { const o = {}; document.querySelectorAll('.deck > .tile').forEach(t => { const w = t.querySelector('li.why'); o[t.getAttribute('data-c')] = w && { fx: Array.from(w.querySelectorAll('code')).map(e => e.textContent.trim()), hn: (w.querySelector('.hn') || {}).textContent || null }; }); return o; }"""
+    with browser(root, tmp, data, seed=with_tiles([("nothing-here", "M"), ("tampered", "M")])) as pg:
+        got = pg.evaluate(probe)
+        expect(not pg.errors, pg.errors)
+    expect(got["nothing-here"] and got["nothing-here"]["fx"] == [] and len(got["nothing-here"]["hn"] or "") >= 12, "a spec that matches nothing: words, no pill: %r" % got["nothing-here"])
+    fx = got["tampered"]["fx"]
+    expect(len(fx) == 1 and fx[0].startswith("uak dash widget --check ") and not lay.command_problems(root, fx[0]), "a spec that cannot be read: a whole command: %r" % fx)
+
+
+def one_observer_serves_every_component(root, tmp):
+    """UAK-216 (review): the room the hidden parts free is watched by ONE ResizeObserver however many components are drawn, never one per render."""
+    data = with_specs(root, tmp, GOOD)
+    look = {n: {"hide": ["rows"]} for n in ("by-state", "open-work", "agent-load", "how-many")}
+    data["layout"] = dict(data.get("layout") or {"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": []}, look=look)
+    with browser(root, tmp, data, seed=with_tiles([(n, "M") for n in look])) as pg:
+        pg.context.add_init_script("""(function () { var R = window.ResizeObserver; window.__ro = 0; window.ResizeObserver = function (cb) { window.__ro++; return new R(cb); }; })();""")
+        pg.reload()
+        pg.wait_for_function("document.querySelector('#view .page .col')")
+        made = pg.evaluate("window.__ro")
+        expect(made <= 1, "one observer for four components with hidden parts: %r made" % made)
+        expect(not pg.errors, pg.errors)
+    return "browser"
+
+
 TESTS = [spec_is_validated_and_drawn_by_the_page, spec_never_runs_code, a_spec_has_three_sizes, an_accent_is_a_token_of_the_system, hidden_parts_leave_the_picture, hidden_parts_keep_the_grid_cell,
          spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, a_name_with_a_line_break_is_refused_everywhere, schema_is_written_down,
          a_picture_grows_when_rows_are_hidden, a_hidden_title_takes_its_chip, no_label_of_a_mark_is_cut]
+TESTS += [a_spec_that_says_nothing_gives_the_fix_or_the_words, one_observer_serves_every_component]
 
 
 def main():

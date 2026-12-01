@@ -1617,10 +1617,11 @@ def a_phone_shows_one_column(root, tmp):
 
 # ---------------------------------------------------------------- UAK-216: the empty component gives the fix, Cost per task reads minutes and days
 EMPTIES = ["queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown", "checks", "deploy"]
-FIXES = {"countdown": "uak clock", "deploy": "Live-URL", "clock": "Mode", "cost": "uak tokens", "merges": "uak merge", "talk": "uak msg", "blockers": "Depends on", "queue": "uak done"}
+FIXES = {"countdown": "uak clock", "deploy": "Live-URL", "clock": "Mode", "cost": "uak tokens"}   # the others have nothing wrong to fix: their second part is plain words (every_command_of_an_empty_state_is_whole)
+PLAIN = ("queue", "blockers", "talk", "mine", "merges")
 EMPTY_PROBE = """() => { const mono = (() => { const i = document.createElement('i'); i.style.fontFamily = 'var(--mono)'; document.body.append(i); const f = getComputedStyle(i).fontFamily; i.remove(); return f; })();
   const r = e => e.getBoundingClientRect();
-  return Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why'), wh = w && w.querySelector('.wh'), fx = w && w.querySelector('.fx');
+  return Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why'), wh = w && w.querySelector('.wh'), fx = w && (w.querySelector('.fx') || w.querySelector('.hn'));
     let picked = null; if (fx) { const s = getSelection(); s.removeAllRanges(); s.selectAllChildren(fx); picked = s.toString().trim(); s.removeAllRanges(); }
     return { n: t.getAttribute('data-c'), nil: t.classList.contains('nil'), lis: c.querySelectorAll('li').length, h: Math.round(r(t).height), svg: c.querySelectorAll('svg').length,
       wh: wh ? wh.textContent.trim() : null, fx: fx ? fx.textContent.trim() : null, mono: fx ? getComputedStyle(fx).fontFamily === mono : false, sel: fx ? getComputedStyle(fx).userSelect : null, picked: picked,
@@ -1660,7 +1661,7 @@ def an_empty_component_gives_the_fix(root, tmp):
                 assert g["nil"] and g["lis"] == 1 and not g["svg"], "%s: one row, no picture: %r" % (tag, g)
                 assert g["wh"] and len(g["wh"]) >= 8 and g["fx"] and len(g["fx"]) >= 6 and g["wh"] != g["fx"], "%s: two parts, what is missing and the fix: %r" % (tag, g)
                 assert g["fx"] not in g["wh"], "%s: the fix is its own part, not a piece of the sentence: %r" % (tag, g)
-                assert g["mono"], "%s: the fix is in the mono type: %r" % (tag, g)
+                assert g["mono"] or g["n"] in PLAIN, "%s: the fix is in the mono type: %r" % (tag, g)
                 assert g["sel"] != "none" and g["picked"] == g["fx"], "%s: the fix can be selected and copied: %r" % (tag, g)
                 assert g["below"] and g["inside"] and not g["cut"], "%s: the fix sits under the words, inside the card, uncut: %r" % (tag, g)
                 assert g["sw"] <= g["cw"], "%s: no sideways scroll" % tag
@@ -1734,7 +1735,164 @@ def an_unreadable_estimate_is_not_zero(root, tmp):
     return None
 
 
-NEW_LAYOUT_CASES = [an_empty_component_gives_the_fix, cost_reads_minutes_and_days, an_unreadable_estimate_is_not_zero]
+# ---------------------------------------------------------------- UAK-216 (after the first review): every command an empty state shows is a command of the kit, whole
+def registry_usages(root):
+    """{command: [usage line, ...]} from the registry the kit itself dispatches from (commands.tsv, the sixth column up to its description)."""
+    out = {}
+    for line in (root / ".uak/bin/lib/commands.tsv").read_text(encoding="utf-8").splitlines():
+        cols = line.split("\t")
+        if line.startswith("#") or len(cols) < 6:
+            continue
+        out.setdefault(cols[0], []).append(re.split(r"\s{3,}", cols[5])[0].strip())
+    return out
+
+
+def required_words(usage):
+    """The words of a usage line that are not in brackets (the command's own name dropped): what the command refuses to run without."""
+    depth, plain = 0, []
+    for ch in usage:
+        depth += ch == "["
+        plain.append(" " if depth else ch)
+        depth -= ch == "]"
+    return "".join(plain).split()[1:]
+
+
+def unmet(req, rest):
+    """What of the required words REQ (a usage line without its brackets) the words REST do not give: a flag (or one of `--a|--b`) with its value, then
+    as many plain words as the line has placeholders."""
+    bad, used, pos, k = [], set(), 0, 0
+    while k < len(req):
+        alts = req[k].split("|")
+        if any(a.startswith("--") for a in alts):
+            hit = [rest.index(a) for a in alts if a in rest]
+            if not hit:
+                bad.append("%s is missing" % req[k])
+            else:
+                used.add(hit[0])
+                if k + 1 < len(req) and not req[k + 1].startswith("--"):   # the next word of the usage is this flag's value
+                    k += 1
+                    if hit[0] + 1 >= len(rest) or rest[hit[0] + 1].startswith("--"):
+                        bad.append("%s has no value (%s)" % (alts[0], req[k]))
+                    else:
+                        used.add(hit[0] + 1)
+        else:
+            pos += 1
+        k += 1
+    free = [w for i, w in enumerate(rest) if i not in used and not w.startswith("--")]
+    if len(free) < pos:
+        bad.append("%d word(s) are required (%s), %d given" % (pos, " ".join(req), len(free)))
+    return bad
+
+
+def command_problems(root, pill):
+    """What is wrong with a `uak ...` command shown on the page, judged by the kit's own registry: [] when it is whole. The subcommand must be
+    registered; every word its usage line does not bracket (a flag with its value, a placeholder) must be there; placeholders are in capitals."""
+    import shlex
+    words = shlex.split(pill)
+    if words[:1] != ["uak"] or len(words) < 2:
+        return ["not a uak command: %r" % pill]
+    name, rest = words[1], words[2:]
+    usages = registry_usages(root)
+    if name not in usages:
+        return ["`uak %s` is not in the command registry" % name]
+    if name == "dash" and rest[:1] == ["widget"]:   # the actions of `dash widget` are listed in the header of its script, not in the registry
+        head = [l for l in (root / ".uak/bin/dash").read_text(encoding="utf-8").splitlines() if "uak dash widget" in l][0]
+        reqs = [required_words("x " + a) for a in re.split(r"\s{3,}", head.split("dash widget", 1)[1].strip())[0].split(" | ")]
+        rest = rest[1:]
+    else:
+        reqs = [required_words(u) for u in usages[name]]
+    bad = min((unmet(r, rest) for r in reqs), key=len)
+    loose = [w for w in rest if not w.startswith("--") and not re.match(r"^[A-Z][A-Z0-9_]*$", w)]
+    return bad + (["placeholders are in capitals: %r" % loose] if loose else [])
+
+
+EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the second line: the exact command or line (a) or what fills it (b), how the claims are changed)]
+    "queue": [("none", "b", "No review is waiting.", "A task shows here when its agent hands it in.", lambda d: None)],
+    "blockers": [("none", "b", "Nothing waits for another task.", "A task shows here when it lists another under Depends on in .uak/TASKS.md.", lambda d: None)],
+    "talk": [("none", "b", "No messages yet.", "A message shows here when someone sends one.", lambda d: None)],
+    "mine": [("unknown", "b", "No agent of yours is known yet.", "Your agents show here once one of them has started a task.", lambda d: None),
+             ("idle", "b", "None of your agents is working.", "An agent shows here while it works on a task of yours.", lambda d: d.update(agents=[dict(d["agents"][0], name="ana", is_human=True, human="ana", tasks=[])]))],
+    "merges": [("none", "b", "Nothing has been integrated yet.", "A task shows here when it is integrated.", lambda d: None)],
+    "clock": [("marathon", "a", "Only in Hackathon mode.", "Mode: sprint", lambda d: d.update(mode="marathon")),
+              ("no freeze", "a", "No freeze is set.", "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=0))],
+    "cost": [("no spend", "a", "No token spend recorded.", "uak tokens --publish", lambda d: None),
+             ("no estimate", "a", "No task with spend has an estimate to read.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate=""))),
+             ("unreadable", "a", "The estimates of the tasks with spend are not readable.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate="2 h, 3 d")))],
+    "countdown": [("no deadline", "a", "No deadline is set.", "uak clock START DEADLINE --write", lambda d: None)],
+    "checks": [("not_asked", "a", "The forge has not been asked yet.", "uak dash", lambda d: None),
+               ("no_prs", "b", "No task has an open pull request.", "Checks show here when a task has an open pull request.", lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
+               ("no_forge", "a", "No forge to ask", "git remote add origin URL", lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0})),
+               ("no_tool", "a", "The forge tool (gh) is not installed.", "https://cli.github.com", lambda d: d.update(checks={"state": "no_tool", "prs": [], "names": [], "count": 0})),
+               ("no_network", "a", "No network: the forge could not be reached.", "uak dash", lambda d: d.update(checks={"state": "no_network", "prs": [], "names": [], "count": 0})),
+               ("unparsable", "a", "The forge answered something that could not be read.", "gh --version", lambda d: d.update(checks={"state": "unparsable", "prs": [], "names": [], "count": 0})),
+               ("timeout", "a", "The forge did not answer in 5 s.", "uak dash", lambda d: d.update(checks={"state": "timeout", "seconds": 5, "prs": [], "names": [], "count": 0})),
+               ("error", "a", "The forge failed:", "gh auth status", lambda d: d.update(checks={"state": "error", "why": "bad credentials", "prs": [], "names": [], "count": 0}))],
+    "deploy": [("none", "a", "No Live-URL is set", "Live-URL: https://your.app", lambda d: None),
+               ("off", "a", "The live check is off", "Live-Check: on", lambda d: d.update(deploy={"state": "off"})),
+               ("invalid", "a", "The Live-URL is not an https address", "Live-URL: https://your.app", lambda d: d.update(deploy={"state": "invalid", "url": "http://x.dev"})),
+               ("waiting", "a", "Waiting for the first answer from", "uak dash --watch", lambda d: d.update(deploy={"state": "waiting", "url": "https://x.dev"})),
+               ("error", "a", "The live check failed:", "uak dash --watch", lambda d: d.update(deploy={"state": "error", "url": "https://x.dev", "why": "no answer"}))],
+}
+COMMAND_PROBE = """() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why');
+  return { n: t.getAttribute('data-c'), lis: c.querySelectorAll('li').length, wh: w && w.querySelector('.wh') ? w.querySelector('.wh').textContent.trim() : null,
+    fx: Array.from(c.querySelectorAll('code, .fx')).map(e => e.textContent.trim()), hn: w && w.querySelector('.hn') ? w.querySelector('.hn').textContent.trim() : null,
+    hnMono: w && w.querySelector('.hn') ? getComputedStyle(w.querySelector('.hn')).fontFamily.toLowerCase().includes('mono') : false }; })"""
+
+
+def every_command_of_an_empty_state_is_whole(root, tmp):
+    """UAK-216 (the first review rejected `uak done ID --pr URL`): every empty state of every component, driven with its own claims, is of one of two
+    kinds. (a) something the person can fix: the second part is the exact command or PROJECT.md line, and a `uak ...` command is checked against the
+    kit itself, its command registry (the subcommand exists, every flag its usage line does not bracket is there, placeholders in capitals). (b) nothing
+    is wrong, there is just nothing to show yet: the second part is plain words in the text type and no command pill is drawn."""
+    assert command_problems(root, "uak done ID --pr URL"), "the checker refuses the command the review rejected: it lacks --evidence"
+    assert not command_problems(root, "uak done ID --pr URL --evidence TEXT"), command_problems(root, "uak done ID --pr URL --evidence TEXT")
+    assert command_problems(root, "uak nosuchcommand ID") and command_problems(root, "uak clock START --write"), "an unknown command and a missing word are refused"
+    assert not command_problems(root, "uak dash") and not command_problems(root, "uak dash --watch") and not command_problems(root, "uak dash widget --check FILE")
+    assert command_problems(root, "uak dash widget"), "dash widget needs its action"
+    assert set(EMPTIES) <= set(EMPTY_STATES), "every component has its empty states listed"
+    data, _ = claims(root, tmp, mode="marathon")
+    base = emptied(data)
+    for lang in ("en", "es"):
+        for r in range(max(len(v) for v in EMPTY_STATES.values())):
+            d = json.loads(json.dumps(base))
+            now = [(n, st[r]) for n, st in EMPTY_STATES.items() if r < len(st)]
+            for n, st in now:
+                st[4](d)
+            with browser(root, tmp, d, lang=lang, seed=with_tiles([(n, "M") for n, _ in now])) as pg:
+                got = {g["n"]: g for g in pg.evaluate(COMMAND_PROBE)}
+                assert not pg.errors, pg.errors
+            for n, (state, kind, sentence, second, _) in now:
+                g, tag = got[n], "%s (%s) in %s" % (n, state, lang)
+                assert g["lis"] == 1 and g["wh"], "%s: one row, with its words: %r" % (tag, g)
+                if kind == "a":
+                    assert g["fx"] == [second] and g["hn"] is None, "%s: the fix is the one command or line %r, in its pill: %r" % (tag, second, g)
+                    if second.startswith("uak "):
+                        assert not command_problems(root, second), "%s: %r is not a whole command of the kit: %r" % (tag, second, command_problems(root, second))
+                else:
+                    assert g["fx"] == [] and g["hn"] and len(g["hn"]) >= 12, "%s: nothing is wrong, so no command pill; the second part says what fills it: %r" % (tag, g)
+                    assert not g["hn"].startswith(("uak ", "bash ")) and not g["hnMono"], "%s: plain words in the text type: %r" % (tag, g["hn"])
+                if lang == "en":
+                    assert g["wh"].startswith(sentence), "%s: says what is missing: %r" % (tag, g["wh"])
+                    if kind == "b":
+                        assert g["hn"] == second, "%s: %r" % (tag, g["hn"])
+    return "browser"
+
+
+def two_estimates_are_not_read_as_the_first(root, tmp):
+    """UAK-216 (review): "2 h, 3 d" and "2h/3d" write two estimates; reading only the first as 2 h is a partial read. They are shown as not readable,
+    like any other estimate the tile cannot read, and "2 h 30 min" (one estimate in two units) still reads."""
+    data, _ = claims(root, tmp)
+    for bad in ("2 h, 3 d", "2h/3d", "2 h; 1 d", "2 h + 30 min"):
+        d = estimates(data, {"T-1": "2 h", "T-2": bad, "T-4": "1 h"})
+        t = sized(root, tmp, d, "cost", "L")
+        mine = [r for r in rows_in(t, "r") + rows_in(t, "nl") if "T-2" in text_of(r)]
+        assert len(mine) == 1 and "not readable" in text_of(mine[0]), "%r: T-2 says not readable: %r" % (bad, [text_of(r) for r in mine])
+    d = estimates(data, {"T-1": "2 h", "T-2": "2 h 30 min", "T-4": "1 h"})
+    mine = [r for r in rows_in(sized(root, tmp, d, "cost", "L"), "r") if "T-2" in text_of(r)]
+    assert len(mine) == 1 and "not readable" not in text_of(mine[0]), "one estimate in two units is read: %r" % [text_of(r) for r in mine]
+
+
+NEW_LAYOUT_CASES = [an_empty_component_gives_the_fix, cost_reads_minutes_and_days, an_unreadable_estimate_is_not_zero, every_command_of_an_empty_state_is_whole, two_estimates_are_not_read_as_the_first]
 
 
 TESTS = [summary_is_a_list_of_components, arrange_mode_shakes_and_respects_reduced_motion, move_hide_and_add_persist_per_viewer,
