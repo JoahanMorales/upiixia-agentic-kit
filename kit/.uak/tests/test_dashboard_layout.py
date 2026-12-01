@@ -1833,7 +1833,7 @@ EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the se
                ("no_forge, PR: -", "b", "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request.", lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="-"))),
                ("no_forge, a pull request elsewhere", "b", "Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.", "A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.",
                 lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="https://gitlab.com/o/r/-/merge_requests/3"))),
-               ("no_forge, the remote", "b", "Checks are read from GitHub only, and this project's remote is not on GitHub.", "They show here when the remote is a GitHub repository.", lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 2})),
+               ("no_forge, the remote", "b", "Checks are read from GitHub only, and the remote of this project is not on GitHub.", "They show here when the remote is a GitHub repository.", lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 2})),
                ("no_tool", "b", "The forge tool, gh, is not found on this computer. Install it from:", "https://cli.github.com", lambda d: d.update(checks={"state": "no_tool", "prs": [], "names": [], "count": 0})),
                ("no_network", "b", "No network: the forge could not be reached.", ASK_AGAIN, lambda d: d.update(checks={"state": "no_network", "prs": [], "names": [], "count": 0})),
                ("unparsable", "b", "The forge answered something that could not be read:", ASK_AGAIN, lambda d: d.update(checks={"state": "unparsable", "why": "the answer is not the JSON asked for", "prs": [], "names": [], "count": 0})),
@@ -1908,7 +1908,7 @@ def two_estimates_are_not_read_as_the_first(root, tmp):
 # The second review found three fixes that fix nothing (a command already running, a mode that is the team's choice, a remote that
 # exists); the checks above compared the page with a table copied from the page. Here the kit itself is the judge: a project of the kit
 # is put in each empty state, the pill the page shows is done (a `uak` command run, a line written, its placeholders replaced), with
-# the steps the sentence names (commit and push, an agent's next command), and the dashboard is rebuilt by `uak dash`: the state must move.
+# the steps the sentence names (commit and push, the next command of an agent), and the dashboard is rebuilt by `uak dash`: the state must move.
 FIX_VALUES = {"START": "2026-12-01 09:00", "DEADLINE": "2026-12-02 09:00", "YOUR-HTTPS-ADDRESS": "https://127.0.0.1:9"}   # port 9 refuses at once: a miss, no network
 DRIVEN = {("checks", "not_asked"), ("countdown", "no deadline"), ("clock", "no freeze"), ("cost", "no spend"), ("cost", "no estimate"), ("cost", "unreadable"),
           ("deploy", "none"), ("deploy", "waiting"), ("deploy", "invalid"), ("deploy", "off")}
@@ -2024,7 +2024,7 @@ class FixProject:
         self.apply(g["fx"][0], task)
         if "commit and push" in g["wh"]:
             self.push("the fix of " + n)
-        if "agent's next command" in g["wh"]:
+        if "the next command of an agent" in g["wh"]:
             self.f.hack(0, "heartbeat", "HACK-001")
         after = self.shown(self.dash())
         assert not after[n]["nil"] or after[n]["wh"] != g["wh"], "%s: %r (%r) did not move its state: still %r" % (n, g["fx"][0], g["wh"], after[n]["wh"])
