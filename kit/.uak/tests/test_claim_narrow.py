@@ -186,6 +186,23 @@ def scene_region(r):
     return res
 
 
+CONSTS = "LIMIT = 5\nOTHER = 7\n\n\ndef use():\n    return LIMIT + OTHER\n"
+CONST_PATHS = {"HACK-001": "app/consts.py", "HACK-002": "app/consts.py#OTHER", "HACK-003": "app/consts.py#LIMIT"}
+
+
+def scene_const(r):
+    """HACK-001 holds app/consts.py whole and changes only the constant LIMIT."""
+    f = board(r, "const", CONST_PATHS, 3, files={"app/consts.py": CONSTS})
+    res = {"f": f}
+    claim(r, f, 0, "HACK-001", now=1000000)
+    commit(r, f, 0, {"app/consts.py": CONSTS.replace("LIMIT = 5", "LIMIT = 6")}, "Implement HACK-001")
+    res["done1"] = done(r, f, 0, "HACK-001", 1000010)
+    res["rec1"] = f.show("claims/HACK-001.md")
+    res["c2"] = claim(r, f, 1, "HACK-002", now=1000011)
+    res["c3"] = claim(r, f, 2, "HACK-003", now=1000012)
+    return res
+
+
 REJECT_PATHS = {"HACK-001": "src/one.txt, src/two.txt", "HACK-002": "src/two.txt", "HACK-003": "src/three.txt, src/four.txt",
                 "HACK-004": "src/four.txt"}
 
@@ -275,7 +292,7 @@ def scene_merge(r):
     return res
 
 
-SCENES = {"free": scene_free, "unread": scene_unread, "race": scene_race, "region": scene_region, "reject": scene_reject,
+SCENES = {"free": scene_free, "unread": scene_unread, "race": scene_race, "region": scene_region, "const": scene_const, "reject": scene_reject,
           "refusal": scene_refusal, "merge": scene_merge}
 
 
@@ -347,6 +364,15 @@ def a_region_it_did_not_change_is_free(r):
     return "alpha and Gamma.run held, beta and Gamma.stop free; a line outside every region keeps the file"
 
 
+def a_constant_it_changed_is_what_it_holds(r):
+    res = scene("const")
+    expect(res["done1"].returncode == 0 and field(res["rec1"], "Holds") == "app/consts.py#LIMIT",
+           "the constant it changed: %s / %s" % (both(res["done1"])[-1500:], res["rec1"]))
+    expect(res["c2"].returncode == 0, "OTHER is free: %s" % both(res["c2"])[-1500:])
+    expect(res["c3"].returncode == 3 and "on app/consts.py#LIMIT" in both(res["c3"]), "LIMIT is held: %s" % both(res["c3"])[-1500:])
+    return "a changed constant is held alone, the other constant is free"
+
+
 def a_reject_takes_back_what_is_free(r):
     res = scene("reject")
     expect(res["done1"].returncode == 0 and res["free_before"].returncode == 0, "src/two.txt free after the hand-in: %s" % both(res["free_before"])[-1500:])
@@ -410,10 +436,11 @@ def two_narrowed_tasks_on_one_line_are_refused_at_the_merge(r):
 
 
 TESTS = [next_offers_what_a_hand_in_freed, wait_for_free_returns_at_the_hand_in, a_handed_in_task_frees_what_it_did_not_touch,
-         a_region_it_did_not_change_is_free, a_reject_takes_back_what_is_free, a_part_lost_after_a_reject_is_named,
+         a_region_it_did_not_change_is_free, a_constant_it_changed_is_what_it_holds, a_reject_takes_back_what_is_free, a_part_lost_after_a_reject_is_named,
          the_refusal_says_what_would_not_wait, two_narrowed_tasks_on_one_line_are_refused_at_the_merge]
 NEEDS = {"next_offers_what_a_hand_in_freed": ["free"], "wait_for_free_returns_at_the_hand_in": ["free"],
          "a_handed_in_task_frees_what_it_did_not_touch": ["free", "unread", "race"], "a_region_it_did_not_change_is_free": ["region"],
+         "a_constant_it_changed_is_what_it_holds": ["const"],
          "a_reject_takes_back_what_is_free": ["reject"], "a_part_lost_after_a_reject_is_named": ["reject"],
          "the_refusal_says_what_would_not_wait": ["refusal"], "two_narrowed_tasks_on_one_line_are_refused_at_the_merge": ["merge"]}
 

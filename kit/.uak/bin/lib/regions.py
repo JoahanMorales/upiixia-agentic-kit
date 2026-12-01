@@ -2237,6 +2237,15 @@ def written(repo, old, new, paths_file):
             return nx == ny
         return nx == ny or nx.startswith(ny + ".") or ny.startswith(nx + ".")
 
+    def inner_of(regs, line):
+        # UAK-222: a constant is a region too; the smallest span holding the line, regions and constants alike.
+        best = innermost(regs, line)
+        for name, spans in getattr(regs, "consts", {}).items():
+            for s, e in spans:
+                if s <= line <= e and (best is None or e - s < best[2] - best[1]):
+                    best = (name, s, e)
+        return best
+
     p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "-z", old, new],
                        capture_output=True)
     if p.returncode != 0:
@@ -2268,7 +2277,7 @@ def written(repo, old, new, paths_file):
             for _, i1, i2, j1, j2 in opcodes(raw_lines(old_text), raw_lines(new_text)):
                 for regs, lines, lo, hi in ((old_regs, old_lines, i1, i2), (new_regs, new_lines, j1, j2)):
                     for n in range(lo + 1, hi + 1):
-                        inner = innermost(regs, n)
+                        inner = inner_of(regs, n)
                         if inner:
                             names.add(inner[0])
                             continue
@@ -2280,8 +2289,8 @@ def written(repo, old, new, paths_file):
                                 a -= 1
                             while b <= len(lines) and not lines[b - 1].strip():
                                 b += 1
-                            near = [x for x in (innermost(regs, a) if a >= 1 else None,
-                                                innermost(regs, b) if b <= len(lines) else None) if x]
+                            near = [x for x in (inner_of(regs, a) if a >= 1 else None,
+                                                inner_of(regs, b) if b <= len(lines) else None) if x]
                         if not near:
                             names = None
                             break
