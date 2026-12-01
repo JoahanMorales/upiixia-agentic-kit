@@ -899,5 +899,4 @@ def main():
 
 
 if __name__ == "__main__":
-    # TEMPORARY (UAK-221, reverted before the hand-in): on Windows the whole file runs 20 times in a row.
-    raise SystemExit(max([main() for _ in range(20 if os.name == "nt" else 1)]))
+    raise SystemExit(main())
