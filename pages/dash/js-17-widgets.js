@@ -18,9 +18,9 @@
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
-    if (!me) return { why: L('No agent of yours is known yet.'), hint: L('Your agents show here once one of them has started a task.') };
+    if (!me) return { why: L('No agent of yours is known on the board yet.'), hint: L('Your agents show here once you and an agent named after you are seen on the board.') };   // a person is known when their bare name and NAME-x are both seen (dash.py human_names)
     var ags = d.agents.filter(a => !a.is_human && mine(a.name, me)).sort((a, c) => order[a.status] - order[c.status] || c.last_seen - a.last_seen || (a.name < c.name ? -1 : 1));
-    if (!ags.length) return { why: L('None of your agents is working.'), hint: L('An agent shows here while it works on a task of yours.') };
+    if (!ags.length) return { why: L('No agent of yours is on the board.'), hint: L('An agent shows here once one named after you is seen on the board.') };   // an agent with no task still has its row
     var rows = ags.map(function (a) {
       var live = a.tasks[0], t = live && d.tasks.filter(x => x.id === live.id)[0], since = 0, tl = live && d.timelines && d.timelines[live.id];
       if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
@@ -38,7 +38,7 @@
     var dg = depGraph(d.tasks), open = {}, by = idx(d.tasks, "id"); d.tasks.forEach(function (t) { if (openTask(t)) open[t.id] = t; });
     function behind(id) { var seen = {}, todo = [id], out = []; while (todo.length) (dg.unb[todo.shift()] || []).forEach(function (x) { if (open[x] && !seen[x] && x !== id) { seen[x] = 1; out.push(x); todo.push(x); } }); return out; }
     var list = Object.keys(open).map(function (id) { return { t: open[id], ids: behind(id) }; }).filter(x => x.ids.length);
-    if (!list.length) return { why: L('Nothing waits for another task.'), hint: L('A task shows here when it lists another under Depends on in .uak/TASKS.md.') };
+    if (!list.length) return { why: L('Nothing waits for another task.'), hint: L('A task shows here when another open task lists it under Depends on in .uak/TASKS.md.') };
     list.sort((a, c) => c.ids.length - a.ids.length || (a.t.id < c.t.id ? -1 : 1));
     var f = list[0], st = t => rowLabel(t.state) + (t.owner ? ", " + t.owner : "");
     return { n: list.length + " " + L('blockers'), k: String(f.ids.length), cap: L('tasks wait behind') + " " + f.t.id,
@@ -51,8 +51,12 @@
   }
   function clockModel(d) {
     var g = d.generated, p = d.progress || {};
-    if (d.mode !== "sprint") return { why: L('Only in Hackathon mode. The mode is in .uak/PROJECT.md.'), fix: 'Mode: sprint' };
-    if (!d.freeze || !d.started || d.freeze <= d.started) return { why: L('No freeze is set.'), fix: 'uak clock START DEADLINE --write' };
+    // The mode is the team's choice and changes the project's rules: nothing to paste. The freeze reaches the board from the base's PROJECT.md
+    // through the claims (meta/config.md), which the next command of an agent rewrites; the start is the first agent or message seen.
+    if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.'), hint: L('This project is not in Hackathon mode, so there is no event to time.') };
+    if (!d.freeze) return { why: L('No freeze is set. Run this, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: 'uak clock START DEADLINE --write' };
+    if (!d.started) return { why: L('Nothing to time yet.'), hint: L('The clock starts when the first agent or message is seen on the board.') };
+    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: 'uak clock START DEADLINE --write' };
     var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
     var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
     d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
@@ -108,8 +112,13 @@
     });
     bad.sort((a, c) => a.id < c.id ? -1 : 1);
     var unread = bad.length ? bad.length + " " + L('not readable') : "";
-    if (!items.length) return bad.length ? { why: L('The estimates of the tasks with spend are not readable. Write one like 2 h, 90 min or 1 d.'), fix: 'Estimate: 2 h' } :
-      Object.keys(bt).some(k => bt[k] > 0) ? { why: L('No task with spend has an estimate to read. Write one in .uak/TASKS.md.'), fix: 'Estimate: 2 h' } : { why: L('No token spend recorded.'), fix: 'uak tokens --publish' };
+    if (!items.length) {   // the estimates are read from the base's .uak/TASKS.md, the spend from what each machine published to the claims
+      var none = Object.keys(bt).filter(k => by[k] && bt[k] > 0).sort();
+      return bad.length ? { why: L('Estimates that cannot be read:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
+        none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
+        Object.keys(bt).some(k => bt[k] > 0) ? { why: L('Tokens were spent, but on no task of the plan.'), hint: L('A task shows here once tokens are spent in its worktree.') } :
+        { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: 'uak tokens --publish' };
+    }
     var avg = tok / hrs; items.forEach(function (x) { x.v = Math.round(100 * x.rate / avg); });
     items.sort((a, c) => c.v - a.v || (a.id < c.id ? -1 : 1));
     var f = items[0], over = items.filter(x => x.v > 100).length, top = items.slice(0, 6); top.forEach(function (x, i) { x.red = x.v >= 120 || (i === 0 && x.v > 100); });
@@ -119,6 +128,7 @@
         L: [B(tokFmt(tok)), " " + L('in') + " " + Number(hrs.toFixed(1)) + " h " + L('of estimates') + " (" + L('1 d is 8 h') + ")"] },
       rows: top.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, tokFmt(Math.round(x.rate)) + "/h", false)).concat(bad.map(x => row(tid(x.id), tokFmt(x.tok) + " " + L('in') + " " + x.est, null, null, L('not readable'), true))) };
   }
+  function ids3(l) { return l.length > 3 ? l.slice(0, 3).join(", ") + " " + L('and') + " " + (l.length - 3) + " " + L('more') : l.length > 1 ? l.slice(0, -1).join(", ") + " " + L('and') + " " + l[l.length - 1] : l.join(""); }   // T-1, T-2, T-3 and 2 more
   function tokFmt(n) { return n >= 1e3 ? M(n) : String(n); }
   var TILES = [["queue", () => L('Review queue'), "board", 'Board', queueModel, 0], ["blockers", () => L('What unblocks what'), "board", 'Board', blockersModel, 0],
     ["talk", () => L('Recent messages'), "messages", 'Messages', talkModel, 0], ["mine", () => L('My agents'), "agents", 'Agents', mineModel, 1],

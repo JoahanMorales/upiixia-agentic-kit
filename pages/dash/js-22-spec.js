@@ -197,7 +197,7 @@
       seen[e.name] = 1;
       var r = e.spec !== undefined ? spCheck(e.spec) : { ok: false, show: typeof e.error === "string" ? e.error.slice(0, 300) : "" }, sp = r.ok ? r.spec : null, name = e.name;
       var def = { n: name, title: () => sp ? sp.title : name, tab: sp ? SP_TAB[sp.source] : "board", tabName: sp ? SP_TABNAME[SP_TAB[sp.source]] : 'Board', cat: 4, spec: 1, look: sp ? { accent: sp.accent, hide: sp.hide } : {},
-        model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.'), fix: 'uak dash widget --check FILE' } };
+        model: dd => sp ? spModel(sp, dd) : { why: r.show || L('This spec could not be read.'), hint: (e.scope === "person" ? L('Correct') + " " + name + ".json " + L('in your own folder of specs') : L('Correct') + " .uak/dash/widgets/" + name + ".json") + "; " + L('the card reads it again when the dashboard is rebuilt.') } };   // what is wrong is said above; the file is the fix (dash.py spec_dirs)
       TILES.push(def); TILE_NAMES.push(name); SP_SPECS.push(name);
       ASK[name] = () => sp ? L('From') + " " + spWord(sp.source) + " · " + L('a spec') : L('A spec that cannot be drawn');
     });

@@ -1937,7 +1937,7 @@ class FixProject:
         self.f.claim(0, "HACK-001")
 
     def push(self, why):
-        if self.r.g(self.c, "status", "--porcelain").stdout.strip():
+        if self.r.g(self.c, "status", "--porcelain", "--untracked-files=no").stdout.strip():   # what the commands leave untracked is not the fix
             self.r.g(self.c, "commit", "-qam", why)
             self.r.g(self.c, "push", "-q", "origin", "main")
 
