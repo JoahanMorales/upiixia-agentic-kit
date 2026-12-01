@@ -2647,6 +2647,12 @@ def ui_main(argv):
     return 0
 
 
+def ask_main(argv):
+    """`uak dash ask "SENTENCE" [--yes] [--claims DIR]` (UAK-218): stub."""
+    print("ask: not built yet", file=sys.stderr)
+    return 2
+
+
 def viewer_of(root, data):
     """UAK-163: who is looking, for the page's "Needs you". The Git identity of this checkout (the one `uak status` and
     setup read): UAK_HUMAN, else the human of UAK_AGENT, else the first word of user.name. Never from the page. `human` is
@@ -2678,6 +2684,8 @@ def main():
         return widget_main(sys.argv[2:])
     if sys.argv[1:2] == ["ui"]:
         return ui_main(sys.argv[2:])
+    if sys.argv[1:2] == ["ask"]:
+        return ask_main(sys.argv[2:])
     ap = argparse.ArgumentParser(prog="uak dash")
     ap.add_argument("--watch", nargs="?", const=20, type=int, default=0)
     ap.add_argument("--open", action="store_true")

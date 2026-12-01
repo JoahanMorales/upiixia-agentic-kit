@@ -1,0 +1,3 @@
+# provisional 2026-11-30: not measured on CI yet; local Linux run to be measured (seven cases, one in Chromium)
+ci 120
+windows 160
