@@ -42,7 +42,7 @@ Run: python3 kit/.uak/tests/test_parallel_serial.py            the short set of 
      python3 kit/.uak/tests/test_parallel_serial.py --long     the long set: twenty seeds (or UAK_PARALLEL_SERIAL=long)
      python3 kit/.uak/tests/test_parallel_serial.py --seed N   one seed, again, as it was drawn
      python3 kit/.uak/tests/test_parallel_serial.py --case NAME   one of the five names
-On Windows the short set is smaller (three tasks, no pair of merges) because the Windows shards are full; the result line
+On Windows the short set is smaller (two tasks that meet, no pair of merges) because the Windows shards are full; the result line
 and a NOTE say so, and --long runs everything there too.
 When a seed fails: the seed, the smallest order that still fails (tasks and steps dropped while it fails, a few tries),
 and the commands that reproduce it are printed, and the run stops there. The result line says which set ran and how many
@@ -409,8 +409,9 @@ class Plan:
         if width:
             self.widths = [width] * 400
         self.merge_jump = rng.random() < 0.5
-        if kills and len(self.tasks) >= 3:
-            picks = rng.sample(self.tasks, 3)
+        if kills and len(self.tasks) >= 2:
+            # three different tasks when there are three; with two, one of them is killed at two of its steps
+            picks = rng.sample(self.tasks, 3) if len(self.tasks) >= 3 else rng.sample(self.tasks, 2) + [rng.choice(self.tasks)]
             for kind, t in zip(("claim", "done", "merge"), picks):
                 for s in steps:
                     if s.task == t and s.kind == kind:
@@ -952,11 +953,11 @@ def main():
     reduced = None
     if os.name == "nt" and not long_set and not args.seed and not args.tasks:
         # The Windows shards are full (test_ci_shards keeps the longest under 80 % of its bound): the whole short set took
-        # 471 s there, and an entry above about 150 s makes that test fail. So the short set is three tasks, two of which
-        # meet (003 and 011, the same function), each killed once, and the pair of merges is not run. Said, never silent.
-        tasks = ["HACK-003", "HACK-011", "HACK-007"]
+        # 471 s there, and an entry above about 150 s makes that test fail. So the short set is two tasks that meet
+        # (003 and 011, the same function: one waits), with the three kills, and the pair of merges is not run. Said, never silent.
+        tasks = ["HACK-003", "HACK-011"]
         wanted = [c for c in wanted if c != "two_merges_at_once_write_the_base_once"]
-        reduced = "windows short set: 3 of 12 tasks (HACK-003, HACK-011, HACK-007), no two merges at once; --long runs everything"
+        reduced = "windows short set: 2 of 12 tasks (HACK-003, HACK-011), no two merges at once; --long runs everything"
     totals = collections.defaultdict(list)
     started = time.monotonic()
     two_seeds = [s for s in seeds]
