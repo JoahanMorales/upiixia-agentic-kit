@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796120797
+Updated: 1796121145
 AVAILABLE: UAK-223 UAK-227 UAK-228 UAK-229 
 CLAIMED: UAK-218 UAK-226 
 BLOCKED: -
@@ -19,11 +19,11 @@ UAK-226 | CLAIMED | kit-a5 | until 1796115803 (EXPIRED: release --expired --read
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796101410 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-222 Paths: kit/.uak/bin/lib/regions.py#python_regions,#shell_regions,#js_regions,#find_regions,#allowed_lin
-- 1796103255 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 - 1796103313 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-226 Paths: kit/.uak/bin/lib/done.sh, kit/.uak/bin/lib/claim.sh#check_collisions,#claim_refusal_record, kit/
 - 1796105749 | allow | JoahanMorales | test change: UAK-216 | Why: the one changed line is the assertion of hidden_parts_leave_the_picture that required the chip visible; the task'
 - 1796105803 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-226 Paths: kit/.uak/bin/lib/done.sh, kit/.uak/bin/lib/claim.sh#check_collisions,#claim_refusal_record, kit/
+- 1796121145 | deadline lease/UAK-218/1796114787 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796121145 | deadline lease/UAK-226/1796115803 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
