@@ -159,13 +159,20 @@ plan_waits_notice() {
     printf '%s\t%s\t%s\n' "$id" "$(field "$c" Owner)" "$st" >> "$d/live.tsv"; live=$((live + 1))
   done
   [ "$(printf '%s\n' $plan_ids | wc -l | tr -d ' ')" -gt 1 ] || [ "$live" -gt 0 ] || [ "$want" = 1 ] || return 0
-  regions_py >/dev/null 2>&1 || :
+  # The interpreter is found here, not by regions_py, and regions.py is named in the environment and not in the command
+  # line: a plan of bare paths never starts regions.py (test_region_claims), and this run only needs it for a shared file.
+  if [ -z "${UAK_REGIONS_PY:-}" ]; then
+    for py in python3 python py; do
+      "$py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && { UAK_REGIONS_PY=$py; break; }
+    done
+  fi
   [ -n "${UAK_REGIONS_PY:-}" ] || { say "PLAN: no Python 3.8+ found, so the waits and the hours of this plan were not computed."; return 0; }
   # A check with problems says only the problems (a plan that stops at its first one has no waits worth reading yet).
   [ "${PLAN_CHECKING:-no}" != yes ] || exec 3>&1 1>"$TXROOT/plan-waits.out"
-  "$UAK_REGIONS_PY" - "$PLAN_FILE" "$BACKLOG" "$d" "$TX" "$BASE" "$UAK_REGIONS_PY" "$UAK_BIN/lib/regions.py" "${UAK_PLAN_AGENTS:-}" "$want" <<'PY' || say "PLAN: the waits and the hours of this plan could not be computed."
+  UAK_WAITS_REGIONS="$UAK_BIN/lib/regions.py" "$UAK_REGIONS_PY" - "$PLAN_FILE" "$BACKLOG" "$d" "$TX" "$BASE" "$UAK_REGIONS_PY" "${UAK_PLAN_AGENTS:-}" "$want" <<'PY' || say "PLAN: the waits and the hours of this plan could not be computed."
 import json, os, re, subprocess, sys, tempfile
-plan_file, backlog_file, d, tx, base_ref, regions_py, regions_script, agents, want_json = sys.argv[1:10]
+plan_file, backlog_file, d, tx, base_ref, regions_py, agents, want_json = sys.argv[1:9]
+regions_script = os.environ.get("UAK_WAITS_REGIONS", "")
 try:
     sys.stdout.reconfigure(newline="\n")
 except (AttributeError, ValueError):
