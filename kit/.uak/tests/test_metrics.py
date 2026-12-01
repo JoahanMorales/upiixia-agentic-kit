@@ -616,7 +616,7 @@ def false_sharing_is_the_share_of_waits_for_nothing(r):
     base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
     f = pj(r, c)["false_sharing"]
     expect(f["share"] == {"n": 1, "of": 1} and f["not_known"] == 0 and f["files"][0]["on"] == "f.txt" and f["files"][0]["hours"] == 2.0, json.dumps(f))
-    expect("touched no line in common: 1 of 1" in run(r, c), run(r, c))
+    expect("touched no line in common, by the merged lines: 1 of 1" in run(r, c), run(r, c))
     sub = Path(r["tmp"]) / "same line"
     sub.mkdir()
     c = parallel_claims(sub)
@@ -677,6 +677,235 @@ def a_number_not_known_is_not_zero(r):
 
 TESTS += [a_wait_nobody_tried_is_counted, the_wait_for_a_dependency_in_review_is_counted, false_sharing_is_the_share_of_waits_for_nothing,
           the_width_of_the_work_is_shown, a_number_not_known_is_not_zero]
+
+
+# ---- UAK-225, after the first review: what the numbers must not get wrong ---------------------------------------------------
+def gx(cwd, *args, input=None):
+    p = subprocess.run(["git"] + list(args), cwd=str(cwd), input=input, capture_output=True)
+    expect(p.returncode == 0, "git %s: %s" % (args, p.stderr.decode("utf-8", "replace")))
+    return p.stdout.decode("utf-8", "replace").strip()
+
+
+def plumbing_repo(repo, commits):
+    """A repo on main with one commit per (subject, {path: text, or None to remove}), built with plumbing only: no file is written
+    on disk, so a name no file system can hold (or holds differently) is still a name in the commit."""
+    repo.mkdir(parents=True, exist_ok=True)
+    gx(repo, "init", "-q")
+    gx(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    for subject, files in commits:
+        for path, text in files.items():
+            if text is None:
+                gx(repo, "update-index", "--force-remove", "--", path)
+            else:
+                sha = gx(repo, "hash-object", "-w", "--stdin", input=text.encode("utf-8"))
+                gx(repo, "update-index", "--add", "--cacheinfo", "100644,%s,%s" % (sha, path))
+        gx(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", subject)
+
+
+def ten(**edit):
+    return ["line %d" % i if str(i) not in edit else edit[str(i)] for i in range(1, 11)]
+
+
+def txt(lines):
+    return "\n".join(lines) + "\n"
+
+
+def false_pair(r, name, commits, paths=("f.txt", "f.txt")):
+    """UAK-702 waited for UAK-701 (parallel_claims); the base has `commits` (701's merge and 702's among them)."""
+    sub = Path(r["tmp"]) / name
+    sub.mkdir()
+    c = parallel_claims(sub, paths=paths)
+    plumbing_repo(c.parent, commits)
+    return pj(r, c)["false_sharing"], run(r, c)
+
+
+def M(tid):
+    return "Merge %s reviewed by kit-r1" % tid
+
+
+def lines_follow_the_file_when_other_merges_shift_it(r):
+    root = ("root", {"f.txt": txt(ten())})
+    a = ten(**{"2": "A2"})
+    x = ["x%d" % i for i in range(1, 6)] + a
+    third = (M("UAK-799"), {"f.txt": txt(x)})
+    # B edits the line that was A's (now line 7, five lines pushed down): they met. Before the fix: "for nothing".
+    b7 = list(x)
+    b7[6] = "B7"
+    f, out = false_pair(r, "down", [root, (M("UAK-701"), {"f.txt": txt(a)}), third, (M("UAK-702"), {"f.txt": txt(b7)})])
+    expect(f["share"] == {"n": 0, "of": 1} and f["files"] == [] and f["not_known"] == 0, json.dumps(f))
+    # B edits line 2, which is one of the five new lines and not A's: for nothing. Before the fix: a real meeting.
+    b2 = list(x)
+    b2[1] = "B2"
+    f, out = false_pair(r, "up", [root, (M("UAK-701"), {"f.txt": txt(a)}), third, (M("UAK-702"), {"f.txt": txt(b2)})])
+    expect(f["share"] == {"n": 1, "of": 1} and f["files"][0]["on"] == "f.txt", json.dumps(f))
+    # Lines taken away above A's line pull it up: A edits 8, 3 lines go from the top, B edits 5 (A's line).
+    a8 = ten(**{"8": "A8"})
+    cut = a8[3:]
+    b5 = list(cut)
+    b5[4] = "B5"
+    f, out = false_pair(r, "pulled", [root, (M("UAK-701"), {"f.txt": txt(a8)}), (M("UAK-798"), {"f.txt": txt(cut)}), (M("UAK-702"), {"f.txt": txt(b5)})])
+    expect(f["share"] == {"n": 0, "of": 1}, json.dumps(f))
+    # The file is deleted and put back between the two: the lines cannot be followed, so the pair is not known.
+    f, out = false_pair(r, "deleted", [root, (M("UAK-701"), {"f.txt": txt(a)}), ("drop", {"f.txt": None}),
+                                       ("back", {"f.txt": txt(a)}), (M("UAK-702"), {"f.txt": txt(b7)})])
+    expect(f["share"] is None and f["not_known"] == 1, json.dumps(f))
+    return "A's line is followed through a merge that shifts it: both directions, upward, and a deleted file is not known"
+
+
+def adjacent_lines_meet_and_new_is_read_against_old(r):
+    root = ("root", {"f.txt": txt(ten())})
+    # Adjacent: A edits 5, B edits 6: they met. A line between: A edits 5, B edits 7: they did not.
+    for name, n, want in (("adj", "6", 0), ("gap", "7", 1)):
+        f, out = false_pair(r, name, [root, (M("UAK-701"), {"f.txt": txt(ten(**{"5": "A5"}))}),
+                                      (M("UAK-702"), {"f.txt": txt(ten(**{"5": "A5", n: "B"}))})])
+        expect(f["share"] == {"n": want, "of": 1}, name + " " + json.dumps(f))
+    # New against old: B puts four lines where line 3 was; A's line 5 is not one B changed. The new lines of B (3..6) would meet
+    # A's line 5, its old line (3) does not: for nothing.
+    a5 = ten(**{"5": "A5"})
+    b = a5[:2] + ["b1", "b2", "b3", "b4"] + a5[3:]
+    f, out = false_pair(r, "newold", [root, (M("UAK-701"), {"f.txt": txt(a5)}), (M("UAK-702"), {"f.txt": txt(b)})])
+    expect(f["share"] == {"n": 1, "of": 1}, json.dumps(f))
+    return "adjacent lines meet, one line apart does not, the later change is read by its old lines"
+
+
+def a_part_is_never_larger_than_its_whole(r):
+    c = Path(r["tmp"]) / "claims é dir"
+    hist = lambda cl, done, it: [(T0 + int(cl * 3600), "CLAIMED", "a-1", "claim"), (T0 + int(done * 3600), "REVIEW", "a-1", "done; PR x"),
+                                 (T0 + int(it * 3600), "INTEGRATED", "a-2", "merge; smoke PASS")]
+    # 701 holds f.txt 1..5 h, 702 holds it 2..7 h, 703 was ready from 0 and claimed at 8 h: it waited 6 h (1..7), not 4 + 5.
+    task(c, "UAK-701", hist=hist(1, 2, 5), extra="Paths: f.txt\n")
+    task(c, "UAK-702", hist=hist(2, 3, 7), extra="Paths: f.txt\n")
+    task(c, "UAK-703", hist=hist(8, 9, 10), extra="Paths: f.txt\n")
+    plan_line(c, ["UAK-701", "UAK-702", "UAK-703"], T0)
+    plumbing_repo(c.parent, [("root", {"f.txt": txt(ten())}), (M("UAK-701"), {"f.txt": txt(ten(**{"2": "A"}))}),
+                             (M("UAK-702"), {"f.txt": txt(ten(**{"2": "A", "5": "B"}))}), (M("UAK-703"), {"f.txt": txt(ten(**{"2": "A", "5": "B", "8": "C"}))})])
+    p = pj(r, c)
+    path, files = p["waits"]["path"]["hours"], p["false_sharing"]["files"]
+    expect(path == 7.0, json.dumps(p["waits"]["path"]))   # 702 waited 1 h for 701, 703 waited 6 h for both
+    expect(files and files[0]["on"] == "f.txt" and files[0]["hours"] == 7.0 and files[0]["pairs"] == 3, json.dumps(files))
+    expect(all(x["hours"] <= path for x in files), "no file's hours exceed the path line")
+    return "two holders at once: the file's hours are the clock hours (7.0), not the pair hours (10.0)"
+
+
+def a_file_name_git_quotes_is_read(r):
+    # git writes é.txt as "\303\251.txt" in a diff header unless told not to. Two merges edit it on the same line: a real meeting.
+    a, b = ten(**{"3": "A3"}), ten(**{"3": "A3", "4": "B4"})
+    for name, written, path in (("accent", "é.txt", "é.txt"), ("hash", "n\\#1.txt", "n#1.txt")):
+        f, out = false_pair(r, name, [("root", {"a.txt": txt(ten()), path: txt(ten())}),
+                                      (M("UAK-701"), {"a.txt": txt(ten(**{"5": "x"})), path: txt(a)}),
+                                      (M("UAK-702"), {path: txt(b)})], paths=(written, written))
+        expect(f["share"] == {"n": 0, "of": 1} and f["not_known"] == 0, "%s: %s" % (name, json.dumps(f)))
+    # A header that cannot be read is not known, never the previous file's: a file whose name has a quote in it.
+    if os.name != "nt":   # Windows refuses a quote in a path: there the case cannot exist
+        q = 'q"x.txt'
+        f, out = false_pair(r, "quote", [("root", {q: txt(ten())}), (M("UAK-701"), {q: txt(a)}), (M("UAK-702"), {q: txt(b)})], paths=(q, q))
+        expect(f["share"] is None and f["not_known"] == 1 or f["share"] == {"n": 0, "of": 1}, "never a number from another file: " + json.dumps(f))
+    return "é.txt and n#1.txt are found by their names; a name git cannot give plainly is not known or right, never another file's"
+
+
+def a_shallow_clone_is_not_known(r):
+    src = Path(r["tmp"]) / "src"
+    plumbing_repo(src, [("root", {"f.txt": txt(ten())}), (M("UAK-701"), {"f.txt": txt(ten(**{"2": "A"}))}), (M("UAK-702"), {"f.txt": txt(ten(**{"2": "A", "8": "B"}))})])
+    clone = Path(r["tmp"]) / "shallow clone é"
+    gx(r["tmp"], "clone", "-q", "--depth", "2", src.as_uri(), str(clone))
+    expect(gx(clone, "rev-parse", "--is-shallow-repository") == "true", "the clone is shallow")
+    c = parallel_claims(clone)
+    f = pj(r, c)["false_sharing"]
+    # 701's merge is the boundary: git shows its whole file as new lines. Not a number.
+    expect(f["share"] is None and f["not_known"] == 1, json.dumps(f))
+    return "the boundary merge of a shallow clone is not known"
+
+
+OVERLAP_CASES = [
+    ("a.py", "a.py"), ("src", "src/a.py"), ("src/a.py", "src"), ("a.py", "a.py#f"), ("a.py#f", "a.py#g"), ("a.py#C", "a.py#C.m"),
+    ("a.py#C.m", "a.py#C"), ("a.md#row:K", "a.md#row:K2"), ("a.md#row:K", "a.md#row:K"), ("a.md#new:X", "a.md#X"),
+    ("a.md#new:X", "a.md#new:X"), ("a.md#new:X", "a.md#new:Y"), ("a.py#block:1", "a.py#f"), ("a.py#block:1", "a.py#block:2"),
+    ("a.py#block:1", "a.py#block:1"), ("a.py#block:1", "a.py#new:x"), ("src/**", "src/a.py"), ("src/**", "lib/a.py"), (".", "x/y"),
+    ("**/*.py", "docs/a.md"), ("A.PY", "a.py"), ("Src/A.py", "src"), ("notes\\#1.txt", "notes#1.txt"), ("a\\#b.txt", "a.txt"),
+    ("a\\#b.txt", "a#b.txt"), ("a#b.txt", "a.txt"), ("`a.py` (new)", "a.py"), ("a.py (new)", "a.py"), ("a.py#f,#g", "a.py#g"),
+    ("a.py#f,#g", "a.py#h"), ("{a,b}/x", "a/x"), ("{a,b}/x", "c/x"), ("./a/./b", "a/b"), ("a//b", "a/b"), ("a/b/.", "a/b"),
+    ("a/b/", "a/b/c"), ("ÁB.md", "áb.md"), ("Ä.md", "ä.md"), ("Ö.md", "ö.md"), ("Ñ.md", "ñ.md"), ("src/[slug]/p.tsx", "src/x"),
+    ("a.md#row:K,#row:K2", "a.md#row:K2"), ("a.py#new:row:K", "a.py#row:K"), ("a.py#f", "a.py#f.g"), ("a.py#F", "a.py#f"),
+    ("a b.md", "a b.md"), ("a.py#f", "a.py#fx"), ("a.py#_x", "a.py#_x"), ("a.py#$x", "a.py#$x"), ("../x", "x"), ("/abs", "abs"),
+    ("a/./././b", "a/b"), ("a/b/./", "a/b"), ("`a.py`, `b.py` (new)", "b.py"), ("{a,b}.py#f", "b.py#f"), ("a/{b,c}/d", "a/c/d"),
+    ("a.py#C.m", "a.py#C.n"), ("a.py#block:x,#f", "a.py#f"), ("Dir\\sub\\f.txt", "dir/sub"), ("a.py#kind:x", "a.py"),
+    ("a.md#row:K 1", "a.md#row:K"), ("x/*/y", "x/z"), ("x/[a]/y", "x/[a]"), ("{a,b", "a"), ("a.py#f (new)", "a.py#f"),
+]
+
+OVERLAP_HARNESS = r"""# $1 the engine's .uak/bin, $2 a scratch dir, $3 the cases (two Paths values a line, tab between). Prints, per case, whether
+# `overlaps` says yes and what normalize_paths made of each value.
+UAK_BIN=$1; T=$2
+. "$UAK_BIN/lib/core.sh" && . "$UAK_BIN/lib/backlog.sh" || exit 9
+n=0
+while IFS=$'\t' read -r a b; do
+  n=$((n + 1))
+  normalize_paths "$a" > "$T/a" 2>/dev/null; normalize_paths "$b" > "$T/b" 2>/dev/null
+  if overlaps "$T/a" "$T/b"; then o=yes; else o=no; fi
+  printf 'CASE %s %s|%s|%s\n' "$n" "$o" "$(tr '\n\t' '~>' < "$T/a")" "$(tr '\n\t' '~>' < "$T/b")"
+done < "$3"
+"""
+
+
+def the_overlap_rule_is_the_engines(r):
+    sys.path.insert(0, str(r["pkg"] / "bin" / "lib"))
+    import metrics
+    tmp = Path(r["tmp"])
+    put(tmp / "cases.tsv", "".join("%s\t%s\n" % c for c in OVERLAP_CASES))
+    put(tmp / "h.sh", OVERLAP_HARNESS)
+    (tmp / "w").mkdir()
+    env = dict(os.environ, LC_ALL="C")   # the engine folds accents with sed, by name: Ä is not in its list whatever the locale
+    p = subprocess.run([r["bash"], str(tmp / "h.sh"), str(r["pkg"] / "bin"), str(tmp / "w"), str(tmp / "cases.tsv")], capture_output=True, text=True,
+                       encoding="utf-8", env=env, timeout=240)
+    expect(p.returncode == 0, p.stdout + p.stderr)
+    rows = [l for l in p.stdout.splitlines() if l.startswith("CASE ")]
+    expect(len(rows) == len(OVERLAP_CASES) >= 47, "%d rows: %s" % (len(rows), p.stdout[:300]))
+    mine_of = lambda es: set(path + (">" + spec if spec else "") for path, spec in es)
+    theirs = lambda text: set(x for x in text.split("~") if x)
+    for (a, b), row in zip(OVERLAP_CASES, rows):
+        head, na, nb = row.split("|", 2)
+        ea, eb = metrics.reserve(a), metrics.reserve(b)
+        mine = bool(metrics.overlap_pairs(ea, eb))
+        expect(head.split()[2] == ("yes" if mine else "no") and mine_of(ea) == theirs(na) and mine_of(eb) == theirs(nb),
+               "%r vs %r: engine %s (%r | %r), port %s (%r | %r)" % (a, b, head.split()[2], na, nb, mine, sorted(mine_of(ea)), sorted(mine_of(eb))))
+    return "%d pairs of Paths: the same normalized reserve and the same answer in the shell and in metrics" % len(rows)
+
+
+def a_zero_for_an_unknown_is_null(r):
+    c = Path(r["tmp"]) / "claims é dir"
+    task(c, "UAK-811", hist=[(T0, "CLAIMED", "a-1", "claim"), (T0 + 3600, "INTEGRATED", "a-2", "merge")], extra="Paths: a.py\n")
+    task(c, "UAK-812", hist=[(T0 + 600, "CLAIMED", "a-1", "claim"), (T0 + 4000, "INTEGRATED", "a-2", "merge")], extra="Paths: b.py\n")
+    w = pj(r, c)["waits"]
+    expect(w["review"] is None and w["merge"] is None and w["person"] is None, "no review event: " + json.dumps(w))
+    out = run(r, c)
+    expect("waited for the review (hand-in to verdict): not known · for the merge (approval to INTEGRATED): not known · for a person: not known" in out, out)
+    # No task at all in the period: the regions count is null, not 0 of 0.
+    c2 = Path(r["tmp"]) / "empty" / "claims é dir"
+    put(c2 / "DECISIONS.md", "# d\n")
+    task(c2, "UAK-813", state="AVAILABLE", hist=[], extra="Paths: a.py\n")
+    p = pj(r, c2)
+    expect(p["tasks"] == 0 and p["regions"] is None and p["waits"]["review"] is None, json.dumps(p))
+    expect("whose Paths hold a region and not only whole files: not known" in run(r, c2), run(r, c2))
+    return "review, merge, person and regions are null when nothing they are computed from happened"
+
+
+def a_released_task_waits_up_to_each_claim(r):
+    c = Path(r["tmp"]) / "claims é dir"
+    h = lambda x: T0 + int(x * 3600)
+    task(c, "UAK-901", hist=[(h(0), "CLAIMED", "a-1", "claim"), (h(9), "REVIEW", "a-1", "done; PR x"), (h(10), "INTEGRATED", "a-2", "merge; smoke PASS")], extra="Paths: f.txt\n")
+    # 902: ready at 0 h, claimed at 2 h (2 h held out), released at 3 h, claimed again at 6 h (3 h more), integrated at 8 h.
+    task(c, "UAK-902", hist=[(h(2), "CLAIMED", "a-1", "claim"), (h(3), "AVAILABLE", "a-1", "release"), (h(6), "CLAIMED", "a-1", "claim"),
+                             (h(7), "REVIEW", "a-1", "done; PR x"), (h(8), "INTEGRATED", "a-2", "merge; smoke PASS")], extra="Paths: f.txt\n")
+    plan_line(c, ["UAK-901", "UAK-902"], T0 - 100)
+    w = pj(r, c)["waits"]["path"]
+    expect(w["hours"] == 5.0 and w["tasks"] == 1, json.dumps(w))
+    out = run(r, c)
+    expect("whether or not an agent was free" in out and "tasks never claimed are not in this block" in out, out)
+    return "2 h up to the first claim and 3 h from the release to the second"
+
+
+TESTS += [lines_follow_the_file_when_other_merges_shift_it, adjacent_lines_meet_and_new_is_read_against_old, a_part_is_never_larger_than_its_whole,
+          a_file_name_git_quotes_is_read, a_shallow_clone_is_not_known, the_overlap_rule_is_the_engines, a_zero_for_an_unknown_is_null,
+          a_released_task_waits_up_to_each_claim]
 
 
 def main():
