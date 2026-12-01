@@ -364,6 +364,7 @@ def a_part_lost_after_a_reject_is_named(r):
     expect(res["c4"].returncode == 0, "HACK-004 takes src/four.txt, freed by HACK-003: %s" % both(res["c4"])[-1500:])
     st = both(res["status3"])
     expect("Lost: src/four.txt (HACK-004, agent-4" in st, "status names the part and its holder: %s" % st[-2000:])
+    expect("Holds: src/three.txt (after the reject of epoch 1000060:" in st, "its own reject, not another task's: %s" % st[-2000:])
     lost = both(res["redo3_lost"])
     expect(res["redo3_lost"].returncode == 3 and "src/four.txt" in lost and "HACK-004 (agent-4)" in lost,
            "done refuses a change in the part it lost, naming the holder: %s" % lost[-2000:])

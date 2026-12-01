@@ -153,6 +153,30 @@ status_reads() { # $1 the state
     INTEGRATED) fv "$RECORD" Reads-Changed; [ -z "$FV" ] || say "Reads-Changed (after the approval, at the merge): $FV";;
   esac
 }
+# What a live task holds after its hand-in (UAK-226, lib/done.sh held_paths): what it holds and since when, what it held,
+# the parts another task took since (done refuses a change there), or why it keeps all of its Paths. Nothing for a task
+# that was never handed in.
+status_holds() { # $1 the state
+  local c="$TX/claims/$ID.md" nar line owner
+  [ -f "$c" ] || return 0
+  nar=$(field "$c" Narrowed)
+  if [ -z "$nar" ]; then
+    line=$(field "$c" Not-Narrowed)
+    [ -z "$line" ] || [ "$1" != REVIEW ] || say "Holds: all of its Paths (not narrowed: $line)"
+    return 0
+  fi
+  [ "$1" = REVIEW ] || return 0
+  held_paths_var "$c"
+  if [ "$HP_BACK" = yes ]; then
+    say "Holds: ${HP:-nothing} (after the reject of epoch $HR_AT: what it changed, and back what nobody holds; it held: $(field "$c" Held))"
+  else
+    say "Holds: ${HP:-nothing} (narrowed at the hand-in, epoch $nar; it held: $(field "$c" Held))"
+  fi
+  line=$(field "$c" Not-Narrowed); [ -z "$line" ] || say "Not narrowed again: $line"
+  held_lost "$c" | while IFS="$(printf '\t')" read -r line nar owner; do
+    say "Lost: $line ($nar, $owner holds it since the hand-in of $ID freed it; done refuses a change there: uak wait $nar --for free $line)"
+  done
+}
 print_task() {
   # Direct reads (fv), no state cache: handoff prints this inside its own transaction, after writing.
   local away updated
@@ -171,6 +195,7 @@ print_task() {
       status_reads "$st"
       task_criteria
     fi
+    status_holds "$st"
     if [ "$st" = REVIEW ]; then review_line "$ID"; say "Review: $RS_LINE"; fi
     # Who took part and on what (UAK-118): where a reviewer or the human reads it, not on every live task (agents and
     # tests read the output of a CLAIMED task as it was).

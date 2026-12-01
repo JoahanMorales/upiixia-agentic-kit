@@ -1645,6 +1645,123 @@ def rows_cmd(cmd, opts):
 
 # ---------------------------------------------------------------- command line
 
+def written(repo, old, new, paths_file):
+    """UAK-226: what a branch wrote between OLD and NEW, as the reserve its task keeps after the hand-in.
+
+    regions.py written --repo DIR --old REV --new REV --paths FILE
+        FILE: the task's Paths as normalize_paths prints them ("path" or "path<TAB>spec" a line). Prints the entries the
+        task keeps, folded like Paths: a changed file it holds whole is "path"; inside a file with regions only the
+        regions its changed lines fall in ("path<TAB>name": a function, Class.method, block:NAME, row:KEY), as the base
+        and the branch versions number them; a changed line in no region (a blank one counts with the region next to
+        it), an added, deleted or binary file, or a name Paths cannot spell keeps the whole file. Never more than Paths
+        holds: a region of a file held by regions is kept as Paths names it. A changed file outside Paths is not kept.
+        Exit 1 with one sentence when the branch cannot be read (a revision, a file that does not parse, markers that
+        do not pair, a path Paths cannot spell): the task keeps its whole reserve."""
+    fn_re = re.compile(r"^[A-Za-z_$][A-Za-z0-9_$-]*(\.[A-Za-z_$][A-Za-z0-9_$-]*)*$")
+    entries = []
+    with open(paths_file, encoding="utf-8", errors="surrogateescape") as fh:
+        for line in fh:
+            line = line.rstrip("\n").rstrip("\r")
+            if line:
+                p, _, s = line.partition("\t")
+                entries.append((p, s))
+
+    def spellable(name):
+        if name.startswith("block:"):
+            return re.match(r"^[A-Za-z0-9_.$-]+$", name[6:]) is not None
+        if name.startswith("row:"):
+            return ROW_KEY.match(name[4:]) is not None
+        return fn_re.match(name) is not None
+
+    def names_overlap(x, y):
+        kx, nx = (x.split(":", 1) if re.match(r"^(block|new):", x) else ("", x))
+        ky, ny = (y.split(":", 1) if re.match(r"^(block|new):", y) else ("", y))
+        if kx == "block" or ky == "block":
+            return nx == ny if kx == ky else True
+        if kx == "new" and ky == "new":
+            return nx == ny
+        if nx.startswith("row:") or ny.startswith("row:"):
+            return nx == ny
+        return nx == ny or nx.startswith(ny + ".") or ny.startswith(nx + ".")
+
+    p = subprocess.run(["git", "-C", repo, "-c", "core.quotePath=false", "diff", "--no-renames", "--name-only", "-z", old, new],
+                       capture_output=True)
+    if p.returncode != 0:
+        raise Refused("cannot be compared: git diff %s %s failed" % (old[:12], new[:12]))
+    keep = set()
+    for real in sorted(n for n in p.stdout.decode("utf-8", "surrogateescape").split("\0") if n):
+        folded = fold(real)
+        mine = [(ep, es) for ep, es in entries if ep == "." or ep == folded or folded.startswith(ep + "/")]
+        if not mine:
+            continue
+        segs = folded.split("/")
+        if (any(c in folded for c in ",{}`*?\\") or folded != folded.strip() or re.search(r"\s\([^)]*\)$", folded)
+                or any("[" in s and not re.match(r"^\[[^\]]*\]$", s) for s in segs) or any(ord(c) < 32 for c in folded)):
+            raise Refused("%s cannot be written in Paths" % real)
+        whole = any(not es or ep != folded for ep, es in mine)
+        old_text, new_text = git_blob(repo, old, real), git_blob(repo, new, real)
+        names = None  # None: the whole file
+        if old_text is not None and new_text is not None and "\0" not in old_text + new_text:
+            md = is_markdown(real)
+            try:
+                old_regs, _, old_lines = find_regions(real, old_text, md)
+            except Refused as exc:
+                raise Refused("%s in the base %s" % (real, exc))
+            try:
+                new_regs, _, new_lines = find_regions(real, new_text, md)
+            except Refused as exc:
+                raise Refused("%s in the branch %s" % (real, exc))
+            names, blanks = set(), []
+            for _, i1, i2, j1, j2 in opcodes(raw_lines(old_text), raw_lines(new_text)):
+                for regs, lines, lo, hi in ((old_regs, old_lines, i1, i2), (new_regs, new_lines, j1, j2)):
+                    for n in range(lo + 1, hi + 1):
+                        inner = innermost(regs, n)
+                        if inner:
+                            names.add(inner[0])
+                            continue
+                        text = lines[n - 1] if 0 < n <= len(lines) else ""
+                        near = []
+                        if not text.strip():
+                            a, b = n - 1, n + 1
+                            while a >= 1 and not lines[a - 1].strip():
+                                a -= 1
+                            while b <= len(lines) and not lines[b - 1].strip():
+                                b += 1
+                            near = [x for x in (innermost(regs, a) if a >= 1 else None,
+                                                innermost(regs, b) if b <= len(lines) else None) if x]
+                        if not near:
+                            names = None
+                            break
+                        blanks.append(set(x[0] for x in near))
+                    if names is None:
+                        break
+                if names is None:
+                    break
+            # A blank line goes with a region next to it that the branch changed; else with the regions next to it.
+            for near in blanks if names is not None else ():
+                if not near & names:
+                    names.update(near)
+            if names is not None and (not names or not all(spellable(x) for x in names)):
+                names = None
+        if whole:
+            keep.update([(folded, "")] if names is None else [(folded, x) for x in names])
+            continue
+        specs = [es for _, es in mine]
+        if names is None:
+            keep.update((folded, s) for s in specs)
+            continue
+        for x in names:
+            for s in specs:
+                if names_overlap(x, s):
+                    narrower = not re.match(r"^(block|new|row):", s) and not re.match(r"^(block|row):", x) and x.startswith(s + ".")
+                    keep.add((folded, x if narrower else s))
+    for path, spec in sorted(keep):
+        if spec and (path, "") in keep:
+            continue
+        print(path + ("\t" + spec if spec else ""))
+    return 0
+
+
 def main(argv):
     # One sentence a line, LF only: on Windows Python writes CRLF, and the shell that reads the sentences (`head -n 4 |
     # tr '\n' ' '`) kept the CR, which cut the gate's reason after the first one (CI run 46182954444, windows (1)).
@@ -1681,7 +1798,13 @@ def main(argv):
             return reads(opts["repo"], opts["old"], opts["new"], opts["specs"], opts["merges"])
         if cmd == "suggest" and {"repo", "old", "new", "files", "specs"} <= set(opts):
             return suggest(opts["repo"], opts["old"], opts["new"], opts["files"], opts["specs"])
-        rows = {"repo", "mb", "base", "tip", "path", "specs"}
+        if cmd == "written" and {"repo", "old", "new", "paths"} <= set(opts):
+            try:
+                return written(opts["repo"], opts["old"], opts["new"], opts["paths"])
+            except Refused as exc:
+                print("%s." % exc)
+                return 1
+        rows ={"repo", "mb", "base", "tip", "path", "specs"}
         if (cmd == "rowjoin" and rows | {"out"} <= set(opts)) or (cmd == "rowproof" and rows | {"result"} <= set(opts)):
             return rows_cmd(cmd, opts)
     except Refused as exc:

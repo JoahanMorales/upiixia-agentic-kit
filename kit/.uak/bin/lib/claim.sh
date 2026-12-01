@@ -66,7 +66,7 @@ check_collisions() {
     if [ "$(field "$other" Branch)" = "$BRANCH" ] || [ "$(field "$other" Worktree)" = "$WORKTREE" ]; then
       UAK_CODE=branch-taken conflict "Branch/worktree already claimed by $(field "$other" ID); use one per task."
     fi
-    normalize_paths "$(field "$other" Paths)" > "$TXROOT/other-paths" || die "Claim with invalid Paths."
+    held_norm "$other" > "$TXROOT/other-paths" || die "Claim with invalid Paths."
     if overlaps "$TXROOT/paths-request" "$TXROOT/other-paths"; then
       # Why (MLB hackathon): HACK-033 and HACK-022 were refused for 9 h by an expired claim of a retired identity.
       other_until=$(field "$other" Lease-Until); case "$other_until" in ''|*[!0-9]*) other_until=0;; esac
@@ -76,10 +76,15 @@ check_collisions() {
       fi
       # A region overlap (UAK-204) names what the other holds and waits for what this task needs: "UAK-204 overlaps
       # UAK-160 (kit-a1) on setup.py#run_action". A whole-path overlap keeps today's sentence word for word.
-      local on; on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths")
-      [ -z "$on" ] || UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)) on ${on#*$'\t'}; pick another task, or wait once: uak wait $(field "$other" ID) --for free ${on%%$'\t'*} (retrying the claim changes nothing)."
+      # The way out (UAK-226) follows the first line, which stays as it was: what the holder changed so far, whether it is
+      # handed in, the Paths that would not wait. A probe of `uak next` says none of it and fetches nothing.
+      local on way=; on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths")
+      [ -n "${UAK_PROBE:-}" ] || way=$(claim_way_out "$other" 2>/dev/null)
+      [ -z "$on" ] || UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)) on ${on#*$'\t'}; pick another task, or wait once: uak wait $(field "$other" ID) --for free ${on%%$'\t'*} (retrying the claim changes nothing).${way:+
+$way}"
       # Why (Hacktoberfest): one agent retried "overlaps HACK-028" and "depends on HACK-028" 14 times in 40 min.
-      UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)); pick another task, or wait once: uak wait $(field "$other" ID) --for integrated (retrying the claim changes nothing)."
+      UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)); pick another task, or wait once: uak wait $(field "$other" ID) --for integrated (retrying the claim changes nothing).${way:+
+$way}"
     fi
   done
 }

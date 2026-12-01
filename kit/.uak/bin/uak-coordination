@@ -579,8 +579,7 @@ coord_candidate() {
   local coord_oid coord_oow
   for coord_other in "$TX"/claims/*.md; do
     [ -f "$coord_other" ] || continue
-    coord_rv "$coord_other" Paths
-    normalize_paths "$coord_r" > "$TXROOT/coord-paths" || return 1
+    held_norm "$coord_other" > "$TXROOT/coord-paths" || return 1
     overlaps "$TXROOT/paths-request" "$TXROOT/coord-paths" &&
       { coord_rv "$coord_other" ID; coord_oid=$coord_r; coord_rv "$coord_other" Owner; coord_oow=$coord_r; coord_rv "$coord_other" State
         say "CONFLICT: its Paths overlap $coord_oid of $coord_oow ($coord_r); it opens when that one merges." >&2; return 1; }
