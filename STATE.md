@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796160827
+Updated: 1796160893
 AVAILABLE: UAK-228 
 CLAIMED: UAK-223 UAK-227 
 BLOCKED: -
@@ -10,7 +10,7 @@ INTEGRATED: (186; last 12) ... UAK-213 UAK-214 UAK-215 UAK-216 UAK-217 UAK-219 U
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
 Claims (first 24; status --task ID shows detail):
-UAK-218 | REVIEW | kit-a3 | until 1796246136
+UAK-218 | REVIEW | kit-a3 | until 1796247293
 UAK-223 | CLAIMED | kit-a1 | until 1796174126
 UAK-227 | CLAIMED | kit-a4 | until 1796173402
 UAK-229 | REVIEW | kit-a7 | until 1796238989
