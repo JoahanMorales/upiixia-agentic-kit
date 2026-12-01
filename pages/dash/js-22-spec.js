@@ -131,15 +131,15 @@
     var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]), vf = sp.value || (sp.group ? "count" : r.names[0]);
     var raw = r.recs.map(x => typeof x[vf] === "number" ? x[vf] : null), mx = Math.max.apply(null, [1].concat(raw.map(v => v || 0))), items = r.recs.map((x, i) => ({ id: lab(x), v: Math.round(100 * (raw[i] || 0) / mx), raw: raw[i] }));
     var now = D ? D.generated : 0, mins = raw.map(v => (v || 0) / 60), win = [180, 360, 720, 1440, 10080].filter(w => w >= Math.max.apply(null, [0].concat(mins)))[0] || 10080;
-    var key = c => h("p", { class: "fn key", text: c });
+    var lng = items.some(x => String(x.id).length > 8), key = c => h("p", { class: "fn key", text: c });   // a long label makes rows of two lines: fewer of them in M
     var hd = () => h("div", { class: "hd" }, [h("b", { class: "k", text: String(r.count) }), h("span", { class: "cap", text: r.count === 1 ? L('row') : L('rows') })]);
     function withKey(node, s) { return sz === "S" ? node : [].concat(node, key(s)); }
     switch (sp.mark) {
       case "number": case "rows": return sz === "S" ? null : hd();
       case "column": return withKey(colMark(items.slice(0, sz === "S" ? 6 : 12), sz !== "S"), L('Columns: share of the largest value.'));
-      case "lollipop": return withKey(popMark(items.slice(0, sz === "S" ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
-      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" ? 3 : 6).map(x => h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
-      case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
+      case "lollipop": return withKey(popMark(items.slice(0, sz === "S" || (sz === "M" && lng) ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
+      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" || (sz === "M" && lng) ? 3 : 6).map(x => h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
+      case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : sz === "M" && lng ? 3 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
       case "fan": return withKey(fanMark(String(r.count), r.recs.map(lab).slice(0, 6), sz === "S" ? 240 : 236, sz === "S" ? 17 : sz === "M" ? 19 : 24, 1), L('The number of rows on the left, the rows on the right.'));
       case "line": return withKey(lineMark(sz === "S" ? 240 : wide(), mins, win, null, sz !== "S"), L('Dot: how long ago, in the rows shown.'));
       case "matrix":

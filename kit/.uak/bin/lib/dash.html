@@ -582,6 +582,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .lc .c em.bad{color:var(--blocked-ink)}
 .lc .ln{position:absolute;left:0;right:0;border-top:1px dashed var(--ink-2)}
 .lcl{display:flex;gap:8px;font:500 11px var(--mono);color:var(--muted);padding-top:4px}.lcl span{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere}
+.ti:has(.lck) .fn,.sz-M .ti:has(.wl) .fn{display:none}
 .lck{display:flex;flex-wrap:wrap;gap:0 12px;margin:4px 0 0;font:500 11px/1.3 var(--mono);color:var(--muted)}.lck span{min-width:0;overflow-wrap:anywhere}
 .ln2{display:grid;gap:8px}
 .ti .lane{display:grid;grid-template-columns:48px minmax(0,1fr) 64px;gap:8px;align-items:center;min-height:0;font:500 11px var(--mono);color:var(--ink-2)}
@@ -3089,9 +3090,10 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       key ? h("p", { class: "lck" }, items.map(function (x, i) { return h("span", { text: (i + 1) + " " + nm(x.id) }); })) : null]);
   }
   function laneMark(rows) {
-    return [h("div", { class: "ln2" }, rows.map(function (r) {
-      return h("div", { class: "lane" }, [h("span", { text: r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
-    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")])];
+    var key = rows.some(r => String(r.a).length > 8);   // names too long for the first column go in a key under the lanes, whole
+    return [h("div", { class: "ln2" }, rows.map(function (r, i) {
+      return h("div", { class: "lane" }, [h("span", { text: key ? String(i + 1) : r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
+    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")]), key ? h("p", { class: "lck" }, rows.map((r, i) => h("span", { text: (i + 1) + " " + r.a }))) : null];
   }
   function fanMark(id, ids, w, rh, short) {
     var more = ids.length > 5 ? ids.length - 4 : 0, sh = (more ? ids.slice(0, 4) : ids).concat(more ? ["+" + more] : []), n = sh.length, nw0 = short ? 36 : 60;
@@ -3383,7 +3385,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var side = big => h("div", { class: "big2" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (bad ? " bad" : ""), text: up ? String(last.code) : dpMiss(last) }), h("span", { class: "cap", text: up ? L('answered') : L('did not answer') })]),
       h("p", { class: "fn dpu", text: url }), h("p", { class: "fn" }, [h("span", { text: up ? last.ms + " ms, " + ago(last.t, now) + " " + L('ago') : ago(last.t, now) + " " + L('ago') })])].concat(big ? [h("p", { class: "fn", text: tail })] : []));
     return { n: dpHost(url), k: up ? last.ms + " ms" : dpMiss(last), kc: bad ? "bad" : "", cap: up ? when : L('last try') + ", " + ago(last.t, now) + " " + L('ago'),
-      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, dpW(), wide() < 400 ? 200 : 330, 1, now) },
+      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, GX && wide() > 400 ? wide() : dpW(), wide() < 400 ? 200 : 330, 1, now) },
       side: { M: () => side(0), L: () => h("ul", { class: "rl" }, rows.map(r => rowNode(r, "M"))) }, foot: { L: () => fnNode([h("span", { text: url + " · " + tail })]) },
       fn: { S: [h("span", { class: bad ? "bad" : null, text: String(last.code === null ? dpMiss(last) : last.code) }), h("span", { text: " · " + tail })] } };
   }
@@ -3526,15 +3528,15 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var lab = x => String(x[r.names[0]] === null || x[r.names[0]] === undefined ? "" : x[r.names[0]]), vf = sp.value || (sp.group ? "count" : r.names[0]);
     var raw = r.recs.map(x => typeof x[vf] === "number" ? x[vf] : null), mx = Math.max.apply(null, [1].concat(raw.map(v => v || 0))), items = r.recs.map((x, i) => ({ id: lab(x), v: Math.round(100 * (raw[i] || 0) / mx), raw: raw[i] }));
     var now = D ? D.generated : 0, mins = raw.map(v => (v || 0) / 60), win = [180, 360, 720, 1440, 10080].filter(w => w >= Math.max.apply(null, [0].concat(mins)))[0] || 10080;
-    var key = c => h("p", { class: "fn key", text: c });
+    var lng = items.some(x => String(x.id).length > 8), key = c => h("p", { class: "fn key", text: c });   // a long label makes rows of two lines: fewer of them in M
     var hd = () => h("div", { class: "hd" }, [h("b", { class: "k", text: String(r.count) }), h("span", { class: "cap", text: r.count === 1 ? L('row') : L('rows') })]);
     function withKey(node, s) { return sz === "S" ? node : [].concat(node, key(s)); }
     switch (sp.mark) {
       case "number": case "rows": return sz === "S" ? null : hd();
       case "column": return withKey(colMark(items.slice(0, sz === "S" ? 6 : 12), sz !== "S"), L('Columns: share of the largest value.'));
-      case "lollipop": return withKey(popMark(items.slice(0, sz === "S" ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
-      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" ? 3 : 6).map(x => h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
-      case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
+      case "lollipop": return withKey(popMark(items.slice(0, sz === "S" || (sz === "M" && lng) ? 3 : sz === "M" ? 4 : 6), sz === "L"), L('Dot: share of the largest value.'));
+      case "bars": return withKey(h("div", { class: "ll" + (sz === "L" ? " big" : "") }, items.slice(0, sz === "S" || (sz === "M" && lng) ? 3 : 6).map(x => h("div", { class: "r" + (String(x.id).length > 8 ? " wl" : "") }, [h("span", { text: x.id }), barMark(x.v), h("span", { class: "v", text: String(x.raw === null ? "" : x.raw) })]))), L('Bars: share of the largest value.'));
+      case "lane": return withKey(laneMark(r.recs.slice(0, sz === "S" ? 2 : sz === "M" && lng ? 3 : 5).map((x, i) => ({ a: lab(x), segs: [{ s: Math.min(mins[i], 120), e: 0, k: "" }], k: "", bad: false, d: span(raw[i] || 0) }))), L('Each lane is as long as its value, in minutes ago.'));
       case "fan": return withKey(fanMark(String(r.count), r.recs.map(lab).slice(0, 6), sz === "S" ? 240 : 236, sz === "S" ? 17 : sz === "M" ? 19 : 24, 1), L('The number of rows on the left, the rows on the right.'));
       case "line": return withKey(lineMark(sz === "S" ? 240 : wide(), mins, win, null, sz !== "S"), L('Dot: how long ago, in the rows shown.'));
       case "matrix":

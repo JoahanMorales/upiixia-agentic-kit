@@ -716,6 +716,8 @@ MARK_JS = """() => { const out = [], R = e => e.getBoundingClientRect(), HT = '.
       boxes.forEach(([x, b]) => { if (b.x < -0.5 || b.y < -0.5 || b.x + b.width > vb.width + 0.5 || b.y + b.height > vb.height + 3) out.push([n, 'outside', x.textContent.slice(0, 40), Math.round(b.x), Math.round(b.width), vb.width]); });
       for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) { const a = boxes[i][1], b = boxes[j][1];
         if (a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 2 && b.y < a.y + a.height - 2) out.push([n, 'overlap', boxes[i][0].textContent.slice(0, 20), boxes[j][0].textContent.slice(0, 20)]); } });
+    const cb = R(t.querySelector('.card')).bottom;
+    t.querySelectorAll('.card svg text, .card .cm *, .card .lane *, .card .ll *, .card .lcl *, .card .lck *, .card .fn, .card .axl *, .card .sleg *').forEach(e => { if (!e.children.length && R(e).width && R(e).bottom > cb + 1) out.push([n, 'clipped', e.textContent.slice(0, 30), Math.round(R(e).bottom - cb)]); });
     if (/\\u2026|\\.\\.\\./.test(Array.from(t.querySelectorAll('.card svg text, .card .cm *, .card .lane *, .card .ll *, .card .lcl *, .card .axl *, .card .sleg *, .card .lc *')).map(x => x.childElementCount ? '' : x.textContent).join(' '))) out.push([n, 'ellipsis', '']); });
   return out; }"""
 

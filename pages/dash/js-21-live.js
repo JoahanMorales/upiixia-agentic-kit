@@ -77,7 +77,7 @@
     var side = big => h("div", { class: "big2" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (bad ? " bad" : ""), text: up ? String(last.code) : dpMiss(last) }), h("span", { class: "cap", text: up ? L('answered') : L('did not answer') })]),
       h("p", { class: "fn dpu", text: url }), h("p", { class: "fn" }, [h("span", { text: up ? last.ms + " ms, " + ago(last.t, now) + " " + L('ago') : ago(last.t, now) + " " + L('ago') })])].concat(big ? [h("p", { class: "fn", text: tail })] : []));
     return { n: dpHost(url), k: up ? last.ms + " ms" : dpMiss(last), kc: bad ? "bad" : "", cap: up ? when : L('last try') + ", " + ago(last.t, now) + " " + L('ago'),
-      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, dpW(), wide() < 400 ? 200 : 330, 1, now) },
+      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, GX && wide() > 400 ? wide() : dpW(), wide() < 400 ? 200 : 330, 1, now) },
       side: { M: () => side(0), L: () => h("ul", { class: "rl" }, rows.map(r => rowNode(r, "M"))) }, foot: { L: () => fnNode([h("span", { text: url + " · " + tail })]) },
       fn: { S: [h("span", { class: bad ? "bad" : null, text: String(last.code === null ? dpMiss(last) : last.code) }), h("span", { text: " · " + tail })] } };
   }

@@ -37,9 +37,10 @@
       key ? h("p", { class: "lck" }, items.map(function (x, i) { return h("span", { text: (i + 1) + " " + nm(x.id) }); })) : null]);
   }
   function laneMark(rows) {
-    return [h("div", { class: "ln2" }, rows.map(function (r) {
-      return h("div", { class: "lane" }, [h("span", { text: r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
-    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")])];
+    var key = rows.some(r => String(r.a).length > 8);   // names too long for the first column go in a key under the lanes, whole
+    return [h("div", { class: "ln2" }, rows.map(function (r, i) {
+      return h("div", { class: "lane" }, [h("span", { text: key ? String(i + 1) : r.a }), h("span", { class: "t" }, r.segs.map(function (g) { return h("i", { class: g.k || null, style: "left:" + Math.max(0, 100 - g.s / 1.2).toFixed(1) + "%;width:" + ((Math.min(g.s, 120) - g.e) / 1.2).toFixed(1) + "%" }); })), h("span", { class: "d" + (r.bad ? " bad" : ""), text: r.d })]);
+    })), h("div", { class: "axl" }, [h("span"), h("div", {}, [h("span", { text: "-2 h" }), h("span", { text: "-1 h" }), h("span", { text: L('now') })]), h("span")]), key ? h("p", { class: "lck" }, rows.map((r, i) => h("span", { text: (i + 1) + " " + r.a }))) : null];
   }
   function fanMark(id, ids, w, rh, short) {
     var more = ids.length > 5 ? ids.length - 4 : 0, sh = (more ? ids.slice(0, 4) : ids).concat(more ? ["+" + more] : []), n = sh.length, nw0 = short ? 36 : 60;
