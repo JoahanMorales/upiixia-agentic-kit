@@ -2717,6 +2717,8 @@ def _item_build(path, mb, base, tip, specs):
         mset = set(m.keys())
         tip_held = t.held(keys)
         out = [(k, tip_held[k] if k in keys else x) for k, x, _ in b.entries if k not in keys or k in tip_held]
+        # Sorted is told from the merge base too: every task built on it decides alike, so any order of merge gives one
+        # file (a list the base made sorted by chance would make the first merge decide for the next ones).
         sorted_mode = m.is_sorted() and b.is_sorted()
         tkeys = t.keys()
         for idx, k in enumerate(tkeys):
@@ -2885,10 +2887,6 @@ def item_check(path, old_text, new_text, own):
         if not o.same_frame(n):
             errs.append("%s: the branch changes %s outside its entries (the lines that open and close it, or how its "
                         "entries are laid out): that changes only with the whole list held (%s)" % (path, name, whole))
-        if o.is_sorted() and not n.is_sorted():
-            # Git merges two branches that each keep it sorted into a sorted list; the gate's join sorts the rest.
-            errs.append("%s: %s is sorted in the base (every KEY in order) and not in the branch: put each new entry at "
-                        "its place in KEY order" % (path, name))
         a, b = o.unheld(keys), n.unheld(keys)
         if a != b:
             diff = [k for k, _ in a if (k, dict(a)[k]) not in b] + [k for k, _ in b if (k, dict(b)[k]) not in a]

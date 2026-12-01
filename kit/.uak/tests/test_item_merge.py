@@ -95,6 +95,12 @@ def metrics(r):
     return _mod["metrics"]
 
 
+def item_join_ok(r, path, mb, base, tip, specs):
+    got, why = api(r, "item_join")(path, mb, base, tip, specs)
+    expect(why is None, "%s: joined: %s" % (path, why))
+    return got
+
+
 def api(r, name):
     m = regions(r)
     expect(callable(getattr(m, name, None)), "lib/regions.py has no %s()" % name)
@@ -411,12 +417,10 @@ def an_entry_is_held_by_its_key(r):
                       ("a blank line", sub(PY_BASE, ("    beta,\n]", "    beta,\n\n    case_a,\n]")))):
         errs = check_file(PY, PY_BASE, new, own, [], "HACK-001")
         expect(errs, "%s is refused at done" % what)
-    # a list sorted in the base stays sorted in the branch (Git's clean merges then keep it sorted; the join sorts)
-    js_own = ["COMPONENTS:new:item:avatar"]
-    errs = check_file(JS, JS_BASE, sub(JS_BASE, ("  'card',\n", "  'card',\n  'avatar',\n")), js_own, [], "HACK-001")
-    expect(any("is sorted in the base" in e for e in errs), "a sorted list made unsorted is refused at done: %s" % errs)
-    errs = check_file(JS, JS_BASE, sub(JS_BASE, ("  'button',\n", "  'avatar',\n  'button',\n")), js_own, [], "HACK-001")
-    expect(errs == [], "at its place: %s" % errs)
+    # the gate's own check of the joined result (the base tip against it) passes where the base became sorted by chance
+    joined = item_join_ok(r, PY, "X = [a, m]\n", "X = [a, m, z]\n", "X = [a, m, b]\n", ["X:new:item:b"])
+    errs = check_file(PY, "X = [a, m, z]\n", joined, ["X:new:item:b"], [], "HACK-001")
+    expect(joined == "X = [a, m, b, z]\n" and errs == [], "the join after a list sorted by chance: %r %s" % (joined, errs))
     return "syntax, %d pairs in claim and metrics, plan waits, done by meaning" % len(pairs)
 
 
