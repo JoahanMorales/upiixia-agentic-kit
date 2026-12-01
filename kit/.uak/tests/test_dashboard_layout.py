@@ -7,6 +7,7 @@ touch, reduced motion) when Playwright is installed. A case that needs Chromium 
 (the convention of UAK-195), never PASS. No network, no server; Git only in a throwaway fixture (always `-C`, no inherited
 GIT_* variables)."""
 import argparse
+import collections
 import contextlib
 import hashlib
 import json
@@ -1368,7 +1369,7 @@ def my_agents_needs_an_identity(root, tmp):
     for z in SIZES:
         t = sized(root, tmp, data, "mine", z, mutate=nobody)
         why = rows_in(t, "why")
-        assert len(why) == 1 and "UAK_HUMAN" in text_of(why[0]) and len(find(t, lambda x: x["t"] == "li")) == 1, "%s: without an identity it says how to set one: %r" % (z, text_of(t))
+        assert len(why) == 1 and "No agent of yours" in text_of(why[0]) and len(find(t, lambda x: x["t"] == "li")) == 1, "%s: without an identity it says no agent of the person is known (UAK_HUMAN changes nothing the page reads): %r" % (z, text_of(t))
 
 
 def blockers_count_what_waits(root, tmp):
@@ -1615,6 +1616,555 @@ def a_phone_shows_one_column(root, tmp):
     return "browser"
 
 
+# ---------------------------------------------------------------- UAK-216: the empty component gives the fix, Cost per task reads minutes and days
+EMPTIES = ["queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown", "checks", "deploy"]
+FIXES = {"countdown": "uak clock", "deploy": "Live-URL", "cost": "uak tokens", "checks": "uak dash"}   # the others have nothing wrong to fix: their second part is plain words (every_command_of_an_empty_state_is_whole)
+PLAIN = ("queue", "blockers", "talk", "mine", "merges", "clock")   # clock: a marathon project is not broken, the mode is the team's choice
+EMPTY_PROBE = """() => { const mono = (() => { const i = document.createElement('i'); i.style.fontFamily = 'var(--mono)'; document.body.append(i); const f = getComputedStyle(i).fontFamily; i.remove(); return f; })();
+  const r = e => e.getBoundingClientRect();
+  return Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why'), wh = w && w.querySelector('.wh'), fx = w && (w.querySelector('.fx') || w.querySelector('.hn'));
+    let picked = null; if (fx) { const s = getSelection(); s.removeAllRanges(); s.selectAllChildren(fx); picked = s.toString().trim(); s.removeAllRanges(); }
+    return { n: t.getAttribute('data-c'), nil: t.classList.contains('nil'), lis: c.querySelectorAll('li').length, h: Math.round(r(t).height), svg: c.querySelectorAll('svg').length,
+      wh: wh ? wh.textContent.trim() : null, fx: fx ? fx.textContent.trim() : null, mono: fx ? getComputedStyle(fx).fontFamily === mono : false, sel: fx ? getComputedStyle(fx).userSelect : null, picked: picked,
+      below: wh && fx ? r(fx).top >= r(wh).bottom - 1 : false, inside: fx ? r(fx).bottom <= r(c).bottom + 0.5 && r(fx).right <= r(c).right + 0.5 && r(wh).bottom <= r(c).bottom + 0.5 : false,
+      cut: fx ? fx.scrollWidth > fx.clientWidth + 1 || wh.scrollWidth > wh.clientWidth + 1 : false, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; }); }"""
+
+
+def emptied(data):
+    """The claims of the fixture with nothing for any component to show."""
+    d = json.loads(json.dumps(data))
+    for t in d["tasks"]:
+        t["state"], t["depends"] = "AVAILABLE", "None"
+        t.pop("sub", None)
+    for a in d["agents"]:
+        a["is_human"] = False
+    d.update(messages=[], reviews=[], locks=[], offers=[], timelines={}, event={}, checks={"state": "not_asked", "prs": [], "names": [], "count": 0}, deploy={"state": "none"},
+             tokens={"total": 0, "by_task": {}, "by_harness": {}, "by_scope": {}})
+    return d
+
+
+def an_empty_component_gives_the_fix(root, tmp):
+    """UAK-216: a component with nothing to show takes one row of two parts: what is missing in plain words, then the command or the line of
+    PROJECT.md that fixes it, in the mono type and selectable (the design critic of UAK-212: a lone centred sentence, the command elsewhere).
+    Measured in Chromium at 1280 and 390, in English and in Spanish, in every size; the fix is never translated, the words are."""
+    data, _ = claims(root, tmp, mode="marathon")
+    data = emptied(data)
+    rows_seen = {}
+    for phone, lang in ((False, "en"), (True, "en"), (False, "es"), (True, "es")):
+        for z in SIZES:
+            with browser(root, tmp, data, phone=phone, lang=lang, seed=with_tiles([(n, z) for n in EMPTIES])) as pg:
+                got = pg.evaluate(EMPTY_PROBE)
+                assert not pg.errors, pg.errors
+            assert [g["n"] for g in got] == EMPTIES, "every component is drawn: %r" % [g["n"] for g in got]
+            where = "%s %s %s" % ("390" if phone else "1280", lang, z)
+            for g in got:
+                tag = "%s at %s" % (g["n"], where)
+                assert g["nil"] and g["lis"] == 1 and not g["svg"], "%s: one row, no picture: %r" % (tag, g)
+                assert g["wh"] and len(g["wh"]) >= 8 and g["fx"] and len(g["fx"]) >= 6 and g["wh"] != g["fx"], "%s: two parts, what is missing and the fix: %r" % (tag, g)
+                assert g["fx"] not in g["wh"], "%s: the fix is its own part, not a piece of the sentence: %r" % (tag, g)
+                assert g["mono"] or g["n"] in PLAIN, "%s: the fix is in the mono type: %r" % (tag, g)
+                assert g["sel"] != "none" and g["picked"] == g["fx"], "%s: the fix can be selected and copied: %r" % (tag, g)
+                assert g["below"] and g["inside"] and not g["cut"], "%s: the fix sits under the words, inside the card, uncut: %r" % (tag, g)
+                assert g["sw"] <= g["cw"], "%s: no sideways scroll" % tag
+                if not phone:
+                    assert g["h"] <= 217, "%s: it takes one row of the grid (216 px), not two: %r" % (tag, g["h"])
+                if lang == "es":
+                    assert not re.search(r"\b(The|is|not|Nothing|waits|has|been|yet|task)\b", g["wh"]), "%s: the words are in Spanish: %r" % (tag, g["wh"])
+                if lang == "en" and g["n"] in FIXES:
+                    assert FIXES[g["n"]] in g["fx"], "%s: the fix names %r: %r" % (tag, FIXES[g["n"]], g["fx"])
+            hs = [g["h"] for g in got]
+            assert max(hs) - min(hs) <= 1, "%s: every empty component takes the same one row, in every size: %r" % (where, dict((g["n"], g["h"]) for g in got))
+            one_row = rows_seen.setdefault((phone, lang), hs[0])
+            assert abs(hs[0] - one_row) <= 1, "%s: the row is the same in S, M and L: %r against %r" % (where, hs[0], one_row)
+    return "browser"
+
+
+def estimates(data, texts):
+    """The same claims with the estimate of T-1, T-2 and T-4 (the tasks the fixture gives tokens to) replaced."""
+    d = json.loads(json.dumps(data))
+    for t in d["tasks"]:
+        if t["id"] in texts:
+            t["estimate"] = texts[t["id"]]
+    return d
+
+
+def cost_text(root, tmp, data, z):
+    return text_of(sized(root, tmp, data, "cost", z))
+
+
+def cost_reads_minutes_and_days(root, tmp):
+    """UAK-216: Cost per task reads an estimate written in minutes or in days as well as in hours, alone or together ("2 h 30 min"):
+    the same work written in another unit draws exactly what hours draw. A day is a working day of 8 hours (the tile says so)."""
+    data, _ = claims(root, tmp)
+    hours = estimates(data, {"T-1": "2 h", "T-2": "4 h", "T-4": "1 h"})
+    for z in SIZES:
+        base = cost_text(root, tmp, hours, z)
+        assert z != "L" or "500k/h" in base, "L: the figures to compare with: %r" % base
+        for texts in ({"T-1": "120 min", "T-2": "0.5 d", "T-4": "60 minutes"}, {"T-1": "120m", "T-2": "0.5 day", "T-4": "1 hour"}, {"T-1": "2h", "T-2": "4 hrs", "T-4": "1 hr"}, {"T-1": "1 h 60 min", "T-2": "240 min", "T-4": "0.125 d"}):
+            same = cost_text(root, tmp, estimates(data, texts), z)
+            norm = lambda s: re.sub(r"E( E)+", "E", re.sub(r"\d+(\.\d+)? ?(hours|hour|hrs|hr|h|minutes|min|m|days|day|d)(?![a-z])", "E", s))
+            assert norm(same) == norm(base), "%s: %r reads as 2, 4 and 1 hours: %r against %r" % (z, texts, same, base)
+            assert "not readable" not in same and "no legible" not in same, "%s: %r is readable: %r" % (z, texts, same)
+    big = estimates(data, {"T-1": "2 d", "T-2": "4 h", "T-4": "1 h"})
+    assert "63k/h" in cost_text(root, tmp, big, "L"), "2 d is 16 h: T-1 spends 62.5k tokens per hour, shown as 63k: %r" % cost_text(root, tmp, big, "L")
+    assert "1 d is 8 h" in cost_text(root, tmp, big, "L"), "the tile says what a day is"
+
+
+def an_unreadable_estimate_is_not_zero(root, tmp):
+    """UAK-216: an estimate the tile cannot read ("soon", "?", an empty number, a negative, 0 h) is shown as not readable, in its own row,
+    in English and in Spanish; it is never drawn as 0, 0 % or 0/h, never leaves the other tasks' figures changed, and never counts as hours."""
+    data, _ = claims(root, tmp)
+    hours = estimates(data, {"T-1": "2 h", "T-2": "4 h", "T-4": "1 h"})
+    ok = cost_text(root, tmp, hours, "L")
+    for bad in ("soon", "?", "h", "-2 h", "0 h", "1..5 h", "2 weeks"):
+        d = estimates(data, {"T-1": "2 h", "T-2": bad, "T-4": "1 h"})
+        t = sized(root, tmp, d, "cost", "L")
+        rows = rows_in(t, "r") + rows_in(t, "nl")
+        mine = [r for r in rows if "T-2" in text_of(r)]
+        assert len(mine) == 1 and "not readable" in text_of(mine[0]), "%r: T-2 gets its own row saying not readable: %r" % (bad, [text_of(r) for r in rows])
+        row = text_of(mine[0])
+        assert not re.search(r"(^|[^\d.])0(/h| %|\b)", row.replace("T-2", "").replace(bad, "")), "%r: never drawn as zero: %r" % (bad, row)
+        assert "500k/h" in text_of(t), "%r: the readable tasks keep their figures: %r" % (bad, text_of(t))
+        es = text_of(sized(root, tmp, d, "cost", "L", lang="es"))
+        assert "no legible" in es and "not readable" not in es, "%r: in Spanish: %r" % (bad, es)
+        for z in ("S", "M"):
+            assert "T-1" in text_of(sized(root, tmp, d, "cost", z)), "%s: the others still lead" % z
+    alone = estimates(data, {"T-1": "soon", "T-2": "tbd", "T-4": "x"})
+    for z in SIZES:
+        t = text_of(sized(root, tmp, alone, "cost", z))
+        assert "not readable" in t and not re.search(r"(^|\s)0(/h| %)", t), "%s: nothing to compare, and the tile says why, never 0: %r" % (z, t)
+    return None
+
+
+# ---------------------------------------------------------------- UAK-216 (after the first review): every command an empty state shows is a command of the kit, whole
+def registry_usages(root):
+    """{command: [usage line, ...]} from the registry the kit itself dispatches from (commands.tsv, the sixth column up to its description)."""
+    out = {}
+    for line in (root / ".uak/bin/lib/commands.tsv").read_text(encoding="utf-8").splitlines():
+        cols = line.split("\t")
+        if line.startswith("#") or len(cols) < 6:
+            continue
+        out.setdefault(cols[0], []).append(re.split(r"\s{3,}", cols[5])[0].strip())
+    return out
+
+
+def required_words(usage):
+    """The words of a usage line that are not in brackets (the command's own name dropped): what the command refuses to run without."""
+    depth, plain = 0, []
+    for ch in usage:
+        depth += ch == "["
+        plain.append(" " if depth else ch)
+        depth -= ch == "]"
+    return "".join(plain).split()[1:]
+
+
+def unmet(req, rest):
+    """What of the required words REQ (a usage line without its brackets) the words REST do not give: a flag (or one of `--a|--b`) with its value, then
+    as many plain words as the line has placeholders."""
+    bad, used, pos, k = [], set(), 0, 0
+    while k < len(req):
+        alts = req[k].split("|")
+        if any(a.startswith("--") for a in alts):
+            hit = [rest.index(a) for a in alts if a in rest]
+            if not hit:
+                bad.append("%s is missing" % req[k])
+            else:
+                used.add(hit[0])
+                if k + 1 < len(req) and not req[k + 1].startswith("--"):   # the next word of the usage is this flag's value
+                    k += 1
+                    if hit[0] + 1 >= len(rest) or rest[hit[0] + 1].startswith("--"):
+                        bad.append("%s has no value (%s)" % (alts[0], req[k]))
+                    else:
+                        used.add(hit[0] + 1)
+        else:
+            pos += 1
+        k += 1
+    free = [w for i, w in enumerate(rest) if i not in used and not w.startswith("--")]
+    if len(free) < pos:
+        bad.append("%d word(s) are required (%s), %d given" % (pos, " ".join(req), len(free)))
+    return bad
+
+
+def command_problems(root, pill):
+    """What is wrong with a `uak ...` command shown on the page, judged by the kit's own registry: [] when it is whole. The subcommand must be
+    registered; every word its usage line does not bracket (a flag with its value, a placeholder) must be there; placeholders are in capitals."""
+    import shlex
+    words = shlex.split(pill)
+    if words[:1] != ["uak"] or len(words) < 2:
+        return ["not a uak command: %r" % pill]
+    name, rest = words[1], words[2:]
+    usages = registry_usages(root)
+    if name not in usages:
+        return ["`uak %s` is not in the command registry" % name]
+    if name == "dash" and rest[:1] == ["widget"]:   # the actions of `dash widget` are listed in the header of its script, not in the registry
+        head = [l for l in (root / ".uak/bin/dash").read_text(encoding="utf-8").splitlines() if "uak dash widget" in l][0]
+        reqs = [required_words("x " + a) for a in re.split(r"\s{3,}", head.split("dash widget", 1)[1].strip())[0].split(" | ")]
+        rest = rest[1:]
+    else:
+        reqs = [required_words(u) for u in usages[name]]
+    bad = min((unmet(r, rest) for r in reqs), key=len)
+    loose = [w for w in rest if not w.startswith("--") and not re.match(r"^[A-Z][A-Z0-9_]*$", w)]
+    return bad + (["placeholders are in capitals: %r" % loose] if loose else [])
+
+
+ASK_AGAIN = "The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest."
+NO_PR, NO_PR_HINT = "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request in this repository."
+# no_forge with count 0: no open task's PR value is PR_URL in dash.py, and some is an address (a URL). Said as what the engine checked, so it holds
+# for an address elsewhere and for a GitHub address in another form alike (http, an issue, /files, a trailing slash)
+ELSEWHERE = ("Checks are read from GitHub pull requests, and no open task links one in this form:", "https://github.com/OWNER/REPO/pull/N")
+# no_forge with a count: remote_slug read no GitHub repository from the remote (none set, one elsewhere, or one in a form forge_slug does not read)
+REMOTE = ("Checks are read from GitHub, and no GitHub repository is read from the remote of this project.", "They show here when the remote is https://github.com/OWNER/REPO.")
+GH_AUTH = "gh auth status, run in a terminal, says whether gh is signed in and as whom."
+WHEN = "YYYY-MM-DD HH:MM"   # the form of START and DEADLINE that bin/clock reads (its usage line), each in quotes
+
+
+def prs_are(d, *values):
+    """no_forge with no GitHub pull request (count 0), and the first tasks open with VALUES in their PR field."""
+    d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0})
+    for t, v in zip(d["tasks"], values):
+        t.update(state="REVIEW", pr=v)
+
+
+EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the second line: the exact command or line (a) or what fills it (b), how the claims are changed)]
+    # When each happens is read from the code that produces it (the page's model and lib/dash.py); every_fix_moves_its_state runs each (a)
+    # in a project of the kit and checks that it moves its state.
+    "queue": [("none", "b", "No review is waiting.", "A task shows here when its agent hands it in.", lambda d: None)],
+    "blockers": [("none", "b", "Nothing waits for another task.", "A task shows here when another open task lists it under Depends on in .uak/TASKS.md.", lambda d: None)],
+    "talk": [("none", "b", "No messages yet.", "A message shows here when someone sends one.", lambda d: None)],
+    "mine": [("unknown", "b", "No agent of yours is known on the board yet.", "Your agents show here once you and an agent named after you are seen on the board.", lambda d: None),
+             ("idle", "b", "No agent of yours is on the board.", "An agent shows here once one named after you is seen on the board.", lambda d: d.update(agents=[dict(d["agents"][0], name="ana", is_human=True, human="ana", tasks=[])]))],
+    "merges": [("none", "b", "Nothing has been integrated yet.", "A task shows here when it is integrated.", lambda d: None)],
+    "clock": [("marathon", "b", "Only in Hackathon mode.", "This project is not in Hackathon mode, so there is no event to time.", lambda d: d.update(mode="marathon")),
+              ("no mode", "b", "Only in Hackathon mode.", "This project is not in Hackathon mode, so there is no event to time.", lambda d: d.update(mode="")),
+              ("no freeze", "a", "No freeze is set. Run this with START and DEADLINE quoted, each as %s, commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=0)),
+              ("not started", "b", "Nothing to time yet.", "The clock starts when the first agent or message is seen on the board.", lambda d: d.update(mode="sprint", started=0)),
+              ("freeze before", "a", "The freeze is before the work began. Run this with the times of the event quoted, as %s" % WHEN, "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=d["started"] - 60))],
+    "cost": [("no spend", "a", "No token spend is on the board yet.", "uak tokens --publish", lambda d: None),
+             ("outside the plan", "b", "Tokens were spent, but on no task of the plan.", "A task shows here once tokens are spent in its worktree.", lambda d: d.update(tokens={"total": 9, "by_task": {"main": 9}, "by_harness": {}, "by_scope": {}})),
+             ("no estimate", "a", "Token spend without an estimate: T-1.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate=""))),
+             ("unreadable", "a", "Estimates that are not readable: T-1, T-2, T-3 and 2 more.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 45, "by_task": dict(("T-%d" % i, 9) for i in range(1, 6)), "by_harness": {}, "by_scope": {}}),
+                                                                                                                      [t.update(estimate="soon") for t in d["tasks"]]))],
+    "countdown": [("no deadline", "a", "No deadline is set. Run this with START and DEADLINE quoted, each as %s, then commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: None)],
+    "checks": [("not_asked", "a", "Checks have not been read yet.", "uak dash", lambda d: None),
+               ("no_prs", "b", "No task has an open pull request in this repository.", NO_PR_HINT, lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
+               # a claimed task records `PR: -` and dash.py counts it as a pull request that is not on GitHub (no_forge, count 0): it has none
+               ("no_forge, PR: -", "b", NO_PR, NO_PR_HINT, lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="-"))),
+               # every other value a task records with no pull request, which dash.py also counts as one (no_forge, count 0): `done --pr none` (NONE
+               # and None too) writes `none` (Review-Mode: claims, or a remote not on GitHub); `done --pr BRANCH` writes the task's branch; a
+               # record written by hand may keep NONE or None. Only a value that is a URL is a pull request.
+               ("no_forge, PR: none", "b", NO_PR, NO_PR_HINT, lambda d: prs_are(d, "none")),
+               ("no_forge, PR: NONE", "b", NO_PR, NO_PR_HINT, lambda d: prs_are(d, "NONE")),
+               ("no_forge, PR: None", "b", NO_PR, NO_PR_HINT, lambda d: prs_are(d, "None")),
+               ("no_forge, PR: the branch", "b", NO_PR, NO_PR_HINT, lambda d: prs_are(d, "task/agent-1")),
+               ("no_forge, PR: each of them", "b", NO_PR, NO_PR_HINT, lambda d: prs_are(d, "-", "none", "feat/uak-216", "None", " ")),
+               ("no_forge, a pull request elsewhere", "b", ELSEWHERE[0], ELSEWHERE[1],
+                lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="https://gitlab.com/o/r/-/merge_requests/3"))),
+               ("no_forge, one elsewhere among none", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "none", "-", "https://gitlab.com/o/r/-/merge_requests/3")),
+               # the fourth review: a GitHub address that is not PR_URL is no GitHub pull request to the engine either, and the sentence holds for it
+               ("no_forge, PR: http", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "http://github.com/o/r/pull/7")),
+               ("no_forge, PR: an issue", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "https://github.com/o/r/issues/7")),
+               ("no_forge, PR: its files", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "https://github.com/o/r/pull/7/files")),
+               ("no_forge, PR: a trailing slash", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "https://github.com/o/r/pull/7/")),
+               ("no_forge, a near miss among none", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "none", "https://github.com/o/r/pull/7/files")),
+               ("no_forge, the remote, one", "b", REMOTE[0] + " 1 open pull request not shown.", REMOTE[1], lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 1})),
+               ("no_forge, the remote", "b", REMOTE[0] + " 2 open pull requests not shown.", REMOTE[1], lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 2})),
+               ("no_tool", "b", "The forge tool, gh, is not found on this computer. Install it from:", "https://cli.github.com", lambda d: d.update(checks={"state": "no_tool", "prs": [], "names": [], "count": 0})),
+               ("no_network", "b", "No network: the forge could not be reached.", ASK_AGAIN, lambda d: d.update(checks={"state": "no_network", "prs": [], "names": [], "count": 0})),
+               ("unparsable", "b", "The forge answered something that could not be read:", ASK_AGAIN, lambda d: d.update(checks={"state": "unparsable", "why": "the answer is not the JSON asked for", "prs": [], "names": [], "count": 0})),
+               ("timeout", "b", "The forge did not answer in 5 s.", ASK_AGAIN, lambda d: d.update(checks={"state": "timeout", "seconds": 5, "prs": [], "names": [], "count": 0})),
+               ("error", "b", "The forge failed: HTTP 502: Bad Gateway", ASK_AGAIN, lambda d: d.update(checks={"state": "error", "why": "HTTP 502: Bad Gateway", "prs": [], "names": [], "count": 0})),
+               # ask_forge keeps the first line gh writes to stderr: a token refused, or no sign-in at all, say so in it
+               ("error, a token refused", "b", "The forge failed: HTTP 401: Bad credentials", GH_AUTH,
+                lambda d: d.update(checks={"state": "error", "why": "HTTP 401: Bad credentials (https://api.github.com/graphql)", "prs": [], "names": [], "count": 0})),
+               # a 401 that is not an HTTP status is no refused token
+               ("error, a 401 in passing", "b", "The forge failed: rate limit: 401 requests left", ASK_AGAIN,
+                lambda d: d.update(checks={"state": "error", "why": "rate limit: 401 requests left", "prs": [], "names": [], "count": 0})),
+               ("error, not signed in", "b", "The forge failed: To get started with GitHub CLI", GH_AUTH,
+                lambda d: d.update(checks={"state": "error", "why": "To get started with GitHub CLI, please run:  gh auth login", "prs": [], "names": [], "count": 0}))],
+    "deploy": [("none", "a", "No Live-URL is set in .uak/PROJECT.md.", "Live-URL: YOUR-HTTPS-ADDRESS", lambda d: None),
+               ("off", "a", "The live check is off in .uak/PROJECT.md.", "Live-Check: on", lambda d: d.update(deploy={"state": "off"})),
+               ("invalid", "a", "The Live-URL is not an https address without a password: http://x.dev.", "Live-URL: YOUR-HTTPS-ADDRESS", lambda d: d.update(deploy={"state": "invalid", "url": "http://x.dev"})),
+               ("waiting", "a", "No answer yet from x.dev: the live check asks only while this runs:", "uak dash --watch", lambda d: d.update(deploy={"state": "waiting", "url": "https://x.dev", "watch": False})),
+               ("error", "b", "The live check ran into a problem: no answer", "The dashboard tries again each time it is rebuilt.", lambda d: d.update(deploy={"state": "error", "url": "https://x.dev", "why": "no answer"}))],
+}
+COMMAND_PROBE = """() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why');
+  return { n: t.getAttribute('data-c'), lis: c.querySelectorAll('li').length, wh: w && w.querySelector('.wh') ? w.querySelector('.wh').textContent.trim() : null,
+    fx: Array.from(c.querySelectorAll('code, .fx')).map(e => e.textContent.trim()), hn: w && w.querySelector('.hn') ? w.querySelector('.hn').textContent.trim() : null,
+    hnMono: w && w.querySelector('.hn') ? getComputedStyle(w.querySelector('.hn')).fontFamily.toLowerCase().includes('mono') : false }; })"""
+
+
+def every_command_of_an_empty_state_is_whole(root, tmp):
+    """UAK-216 (the first review rejected `uak done ID --pr URL`): every empty state of every component, driven with its own claims, is of one of two
+    kinds. (a) something the person can fix: the second part is the exact command or PROJECT.md line, and a `uak ...` command is checked against the
+    kit itself, its command registry (the subcommand exists, every flag its usage line does not bracket is there, placeholders in capitals). (b) nothing
+    is wrong, there is just nothing to show yet: the second part is plain words in the text type and no command pill is drawn."""
+    assert command_problems(root, "uak done ID --pr URL"), "the checker refuses the command the review rejected: it lacks --evidence"
+    assert not command_problems(root, "uak done ID --pr URL --evidence TEXT"), command_problems(root, "uak done ID --pr URL --evidence TEXT")
+    assert command_problems(root, "uak nosuchcommand ID") and command_problems(root, "uak clock START --write"), "an unknown command and a missing word are refused"
+    assert not command_problems(root, "uak dash") and not command_problems(root, "uak dash --watch") and not command_problems(root, "uak dash widget --check FILE")
+    assert command_problems(root, "uak dash widget"), "dash widget needs its action"
+    assert set(EMPTIES) <= set(EMPTY_STATES), "every component has its empty states listed"
+    data, _ = claims(root, tmp, mode="marathon")
+    base = emptied(data)
+    for lang in ("en", "es"):
+        for r in range(max(len(v) for v in EMPTY_STATES.values())):
+            d = json.loads(json.dumps(base))
+            now = [(n, st[r]) for n, st in EMPTY_STATES.items() if r < len(st)]
+            for n, st in now:
+                st[4](d)
+            with browser(root, tmp, d, lang=lang, seed=with_tiles([(n, "M") for n, _ in now])) as pg:
+                got = {g["n"]: g for g in pg.evaluate(COMMAND_PROBE)}
+                assert not pg.errors, pg.errors
+            for n, (state, kind, sentence, second, _) in now:
+                g, tag = got[n], "%s (%s) in %s" % (n, state, lang)
+                assert g["lis"] == 1 and g["wh"], "%s: one row, with its words: %r" % (tag, g)
+                if kind == "a":
+                    assert g["fx"] == [second] and g["hn"] is None, "%s: the fix is the one command or line %r, in its pill: %r" % (tag, second, g)
+                    if second.startswith("uak "):
+                        assert not command_problems(root, second), "%s: %r is not a whole command of the kit: %r" % (tag, second, command_problems(root, second))
+                else:
+                    assert g["fx"] == [] and g["hn"] and len(g["hn"]) >= 12, "%s: nothing is wrong, so no command pill; the second part says what fills it: %r" % (tag, g)
+                    assert not g["hn"].startswith(("uak ", "bash ")) and not g["hnMono"], "%s: plain words in the text type: %r" % (tag, g["hn"])
+                if lang == "en":
+                    assert g["wh"].startswith(sentence), "%s: says what is missing: %r" % (tag, g["wh"])
+                    if kind == "b":
+                        assert g["hn"] == second, "%s: %r" % (tag, g["hn"])
+    return "browser"
+
+
+def two_estimates_are_not_read_as_the_first(root, tmp):
+    """UAK-216 (review): "2 h, 3 d" and "2h/3d" write two estimates; reading only the first as 2 h is a partial read. They are shown as not readable,
+    like any other estimate the tile cannot read, and "2 h 30 min" (one estimate in two units) still reads."""
+    data, _ = claims(root, tmp)
+    for bad in ("2 h, 3 d", "2h/3d", "2 h; 1 d", "2 h + 30 min"):
+        d = estimates(data, {"T-1": "2 h", "T-2": bad, "T-4": "1 h"})
+        t = sized(root, tmp, d, "cost", "L")
+        mine = [r for r in rows_in(t, "r") + rows_in(t, "nl") if "T-2" in text_of(r)]
+        assert len(mine) == 1 and "not readable" in text_of(mine[0]), "%r: T-2 says not readable: %r" % (bad, [text_of(r) for r in mine])
+    d = estimates(data, {"T-1": "2 h", "T-2": "2 h 30 min", "T-4": "1 h"})
+    mine = [r for r in rows_in(sized(root, tmp, d, "cost", "L"), "r") if "T-2" in text_of(r)]
+    assert len(mine) == 1 and "not readable" not in text_of(mine[0]), "one estimate in two units is read: %r" % [text_of(r) for r in mine]
+
+
+# ---------------------------------------------------------------- UAK-216 (after the second review): a fix the page shows is proved by doing it
+# The second review found three fixes that fix nothing (a command already running, a mode that is the team's choice, a remote that
+# exists); the checks above compared the page with a table copied from the page. Here the kit itself is the judge: a project of the kit
+# is put in each empty state, the pill the page shows is done (a `uak` command run, a line written, its placeholders replaced), with
+# the steps the sentence names (commit and push, the next command of an agent), and the dashboard is rebuilt by `uak dash`: the state must move.
+FIX_VALUES = {"START": "2026-12-01 09:00", "DEADLINE": "2026-12-02 09:00", "YOUR-HTTPS-ADDRESS": "https://127.0.0.1:9"}   # port 9 refuses at once: a miss, no network
+DRIVEN = {("checks", "not_asked"), ("countdown", "no deadline"), ("clock", "no freeze"), ("cost", "no spend"), ("cost", "no estimate"), ("cost", "unreadable"),
+          ("deploy", "none"), ("deploy", "waiting"), ("deploy", "invalid"), ("deploy", "off")}
+# (a) states not driven here, each with why. Every (b) state, driven or not, is checked to draw no pill in every_command_of_an_empty_state_is_whole;
+# the (b) states of Checks need a forge (gh and GitHub) and the error of Deployment a failed write or an exception: nothing a person runs fixes them.
+NOT_DRIVEN = {("clock", "freeze before"): "the same command as no freeze, driven here; reaching it needs a freeze set before the first agent was seen"}
+
+
+class FixProject:
+    """A project of the kit (test_hack's fixture: the kit copied in, a local bare remote, claims made by a real claim), its dashboard built
+    by the kit's own `uak dash`, and the page read in Chromium: what each component shows, by name."""
+
+    def __init__(self, root, tmp):
+        from test_hack import Runner
+        self.root, self.tmp, self.n = root, tmp, 0
+        self.r = Runner(root, tmp, resolve_binary("bash"), resolve_binary("git"))
+        self.f = self.r.fixture("fix", count=1, paths={"HACK-001": "src/one.txt"})
+        self.c = self.f.clones[0]
+        self.out = tmp / "dash-out"
+        self.env = {"UAK_AGENT": "agent-1", "UAK_REMOTE": "origin", "CLAUDE_CONFIG_DIR": str(tmp / "claude"), "CODEX_HOME": str(tmp / "nocodex")}
+        p = self.c / ".uak/PROJECT.md"
+        p.write_text(p.read_text(encoding="utf-8") + "Mode: sprint\n", encoding="utf-8")
+        t = self.c / ".uak/TASKS.md"
+        t.write_text(re.sub(r"(?m)^- \*\*Estimate:\*\*.*\n", "", t.read_text(encoding="utf-8")), encoding="utf-8")
+        self.push("a sprint project; HACK-001 has no estimate")
+        self.f.claim(0, "HACK-001")
+
+    def push(self, why):
+        if self.r.g(self.c, "status", "--porcelain", "--untracked-files=no").stdout.strip():   # what the commands leave untracked is not the fix
+            self.r.g(self.c, "commit", "-qam", why)
+            self.r.g(self.c, "push", "-q", "origin", "main")
+
+    def uak(self, *args):
+        return self.r.run([self.r.bash, ".uak/bin/uak"] + list(args), cwd=self.c, env=self.env, allowed=None)
+
+    def data(self):
+        text = (self.out / "data.js").read_text(encoding="utf-8")
+        return json.loads(text[text.index("=") + 1:].strip().rstrip(";"))
+
+    def dash(self):
+        done = self.uak("dash", "--out", str(self.out))
+        assert done.returncode == 0, done.stderr[-800:]
+        return self.data()
+
+    def shown(self, data):
+        self.n += 1
+        page = self.tmp / ("page-%d" % self.n)
+        page.mkdir()
+        data = dict(data, repo="demo")   # the viewer's arrangement is kept per project name (KEY)
+        with browser(self.root, page, data, seed=with_tiles([(n, "M") for n in EMPTIES])) as pg:
+            got = {g["n"]: g for g in pg.evaluate(COMMAND_PROBE)}
+            nil = pg.evaluate("() => Object.fromEntries(Array.from(document.querySelectorAll('.deck > .tile')).map(t => [t.getAttribute('data-c'), t.classList.contains('nil')]))")
+            assert not pg.errors, pg.errors
+        for n in got:
+            got[n]["nil"] = nil[n]
+        return got
+
+    def write_line(self, key, line, task=None):
+        """LINE in place of the line of KEY (bullets and bold tolerated), else added: in .uak/TASKS.md under TASK's heading, else in .uak/PROJECT.md."""
+        p = self.c / (".uak/TASKS.md" if task else ".uak/PROJECT.md")
+        lines = p.read_text(encoding="utf-8").splitlines()
+        lo, hi = 0, len(lines)
+        if task:
+            lo = [i for i, x in enumerate(lines) if x.startswith("## %s " % task)][0] + 1
+            hi = next((i for i in range(lo, len(lines)) if lines[i].startswith("## ")), len(lines))
+        same = [i for i in range(lo, hi) if re.match(r"^[-* ]*\**%s\**:" % re.escape(key), lines[i])]
+        if same:
+            lines[same[0]] = line
+        else:
+            lines.insert(lo if task else hi, line)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def watch(self, words):
+        """`uak dash --watch`, started here and ended here (its own process group) once its first refresh is written."""
+        before = (self.out / "data.js").stat().st_mtime_ns
+        with open(str(self.tmp / "watch.log"), "w") as log:
+            proc = subprocess.Popen([self.r.bash, ".uak/bin/uak"] + words, cwd=str(self.c), env=dict(self.r.env, **self.env), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                end = time.monotonic() + 90
+                while time.monotonic() < end and (self.out / "data.js").stat().st_mtime_ns == before:
+                    time.sleep(0.5)
+            finally:
+                try:
+                    os.killpg(proc.pid, 15)
+                except OSError:
+                    pass
+                try:
+                    proc.wait(15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, 9)
+                    proc.wait(15)
+        assert (self.out / "data.js").stat().st_mtime_ns != before, "--watch wrote no refresh: %s" % (self.tmp / "watch.log").read_text()[-600:]
+
+    def apply(self, pill, task=None):
+        """Do what PILL says, its placeholders replaced by valid values: run the `uak` command, or write the line."""
+        if pill.startswith("uak "):
+            import shlex
+            words = [FIX_VALUES.get(w, w) for w in shlex.split(pill)][1:]
+            if words[0] == "dash":
+                words += ["--out", str(self.out)]   # where this test reads the page's data; the command is the pill's
+            if "--watch" in words:
+                return self.watch(words)
+            done = self.uak(*words)
+            assert done.returncode == 0, "%r failed: %s %s" % (pill, done.stdout[-400:], done.stderr[-400:])
+            return
+        key, value = pill.split(":", 1)
+        self.write_line(key, key + ":" + " ".join(FIX_VALUES.get(w, w) for w in value.split(" ")), task)
+
+    def fix(self, n, shown, task=None, build=None):
+        """Do what component N says (its pill, then each step its sentence names), and check the state moved. The page is rebuilt the way
+        the state was built (BUILD, `uak dash` by default), so the rebuild alone moves nothing; a pill that is `uak dash ...` is that rebuild
+        itself: its page is read and nothing else is run. Why (the third review): every fix was followed by `uak dash`, so a pill of Checks
+        that said `uak status` passed, the rebuild doing what the pill did not."""
+        g = shown[n]
+        assert g["nil"] and len(g["fx"]) == 1 and g["hn"] is None, "%s: an empty state with one fix in its pill: %r" % (n, g)
+        before = (self.out / "data.js").stat().st_mtime_ns if (self.out / "data.js").exists() else None
+        self.apply(g["fx"][0], task)
+        if "commit and push" in g["wh"]:
+            self.push("the fix of " + n)
+        if "the next command of an agent" in g["wh"]:
+            self.f.hack(0, "heartbeat", "HACK-001")
+        if g["fx"][0].startswith("uak dash"):
+            assert (self.out / "data.js").exists() and (self.out / "data.js").stat().st_mtime_ns != before, "%s: %r wrote no page" % (n, g["fx"][0])
+            after = self.shown(self.data())
+        else:
+            after = self.shown((build or self.dash)())
+        assert not after[n]["nil"] or after[n]["wh"] != g["wh"], "%s: %r (%r) did not move its state: still %r" % (n, g["fx"][0], g["wh"], after[n]["wh"])
+        return after
+
+
+def every_fix_moves_its_state(root, tmp):
+    """UAK-216 (the second review): every pill of a kind-(a) empty state, done in a project of the kit that is in that state, moves the state;
+    a placeholder pasted unchanged moves nothing and asks nothing; the states with nothing to fix show no pill."""
+    a = {(n, st[0]) for n, sts in EMPTY_STATES.items() for st in sts if st[1] == "a"}
+    assert a == DRIVEN | set(NOT_DRIVEN), "every (a) state is driven here or says why not: %r" % (a ^ (DRIVEN | set(NOT_DRIVEN)))
+    # The table against the page itself (the third review: the table was only compared with the driven set, so a new (a) state of the page
+    # not written in the table passed): every pill the page can draw is written in its source as pill('...'), one call for each state it
+    # fixes, and the widget draws nothing else as a pill. Each call is a row (a) of the table, and each row (a) a call.
+    page = (root / ".uak/bin/lib/dash.html").read_text(encoding="utf-8")
+    calls = collections.Counter(re.findall(r"\bpill\('([^'\\]*)'\)", page))
+    rows = collections.Counter(st[3] for sts in EMPTY_STATES.values() for st in sts if st[1] == "a")
+    assert calls and calls == rows, "the pills of the page are the (a) rows of the table: in the page only %r, in the table only %r" % (calls - rows, rows - calls)
+    assert not re.search(r"\bfix:(?!\s*pill\()", page), "a fix the page draws is a pill('...') call: %r" % re.findall(r"\bfix:(?!\s*pill\().{0,40}", page)
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError:
+        raise NoBrowser()
+    fx = FixProject(root, tmp)
+    spec = __import__("importlib.util").util.spec_from_file_location("dash_fix_mod", root / ".uak/bin/lib/dash.py")
+    mod = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    s = fx.shown(mod.workspace_data(fx.c))   # what setup's page draws: the model built alone, the forge not asked
+    assert s["checks"]["nil"] and len(s["checks"]["fx"]) == 1, s["checks"]
+    same = fx.shown(mod.workspace_data(fx.c))
+    assert same["checks"]["wh"] == s["checks"]["wh"], "the build of setup's page alone leaves Checks not read: %r" % same["checks"]
+    s = fx.fix("checks", s, build=lambda: mod.workspace_data(fx.c))
+    for n, g in s.items():   # a new project of the kit: what it cannot fix draws words, no pill
+        if g["nil"] and n not in ("countdown", "clock", "cost", "deploy"):
+            assert not g["fx"] and g["hn"], "%s: nothing to fix, no pill: %r" % (n, g)
+    s = fx.fix("countdown", s)
+    s = fx.fix("clock", s)
+    talk = tmp / "claude" / "projects" / (re.sub(r"[^A-Za-z0-9]", "-", str(fx.c.resolve())) + "-wt-hack-001")   # a transcript of HACK-001's worktree
+    talk.mkdir(parents=True)
+    (talk / "t1.jsonl").write_text('{"type":"assistant","message":{"id":"msg_t1","model":"claude-x","usage":{"input_tokens":10,"cache_creation_input_tokens":0,'
+                                   '"cache_read_input_tokens":90000,"output_tokens":5}}}\n', encoding="utf-8")
+    s = fx.fix("cost", s)
+    assert s["cost"]["nil"] and "HACK-001" in s["cost"]["wh"], "the spend is on HACK-001, which has no estimate, and the card names it: %r" % s["cost"]
+    s = fx.fix("cost", s, task="HACK-001")
+    assert not s["cost"]["nil"], s["cost"]
+    fx.write_line("Estimate", "- **Estimate:** soon", "HACK-001")
+    fx.push("an estimate that cannot be read")
+    s = fx.shown(fx.dash())
+    assert s["cost"]["nil"] and "HACK-001" in s["cost"]["wh"], "the card names the task whose estimate it cannot read: %r" % s["cost"]
+    s = fx.fix("cost", s, task="HACK-001")
+    assert s["deploy"]["nil"] and s["deploy"]["fx"], s["deploy"]
+    fx.write_line("Live-URL", s["deploy"]["fx"][0])   # the line pasted as it is: the kit refuses the placeholder as an address
+    fx.push("the placeholder unchanged")
+    same = fx.shown(fx.dash())
+    assert same["deploy"]["wh"] == s["deploy"]["wh"] and not (fx.out / "deploy.json").exists(), "a placeholder moves nothing and asks nothing: %r" % same["deploy"]
+    s = fx.fix("deploy", s)          # no address: the line with an address -> waiting for --watch
+    s = fx.fix("deploy", s)          # waiting: uak dash --watch asks once -> an answer (a miss) is kept
+    fx.write_line("Live-URL", "Live-URL: http://127.0.0.1:9")
+    fx.push("not https")
+    s = fx.shown(fx.dash())
+    assert s["deploy"]["nil"] and "http://127.0.0.1:9" in s["deploy"]["wh"], s["deploy"]
+    s = fx.fix("deploy", s)          # invalid: the line again
+    fx.write_line("Live-Check", "Live-Check: off")
+    fx.push("the check off")
+    s = fx.shown(fx.dash())
+    assert s["deploy"]["nil"] and " off" in s["deploy"]["wh"], s["deploy"]
+    s = fx.fix("deploy", s)          # off: the line that turns it on
+    # UAK-216 (the third review): a task handed in with no pull request, the way the kit takes it on a remote not on GitHub with
+    # Review-Mode: claims (this fixture), records `PR: none`. It has no pull request, so Checks says so; it never calls it an address.
+    w = fx.f.worktrees[0]
+    (w / "src").mkdir(exist_ok=True)
+    (w / "src" / "one.txt").write_text("a change\n", encoding="utf-8")
+    fx.r.g(w, "add", "-A")
+    fx.r.g(w, "commit", "-qm", "HACK-001: a change")
+    fx.r.g(w, "push", "-q", "origin", fx.f.branches[0])
+    done = fx.f.hack(0, "done", "HACK-001", "--pr", "none", "--evidence", "fixture exit 0", "--no-red", "fixture", allowed=None)
+    assert done.returncode == 0, "done --pr none: %s" % (done.stdout + done.stderr)[-600:]
+    d = fx.dash()
+    mine = [t for t in d["tasks"] if t["id"] == "HACK-001"]
+    assert mine and mine[0]["state"] == "REVIEW" and mine[0]["pr"] == "none", "HACK-001 is in review with PR none: %r" % mine
+    assert d["checks"]["state"] in ("no_forge", "no_prs") and not d["checks"]["count"], d["checks"]
+    s = fx.shown(d)
+    assert s["checks"]["nil"] and s["checks"]["wh"] == NO_PR and s["checks"]["hn"] == NO_PR_HINT and not s["checks"]["fx"], \
+        "a task with PR: none has no pull request, and Checks says so: %r" % s["checks"]
+    return "browser"
+
+
+NEW_LAYOUT_CASES = [an_empty_component_gives_the_fix, cost_reads_minutes_and_days, an_unreadable_estimate_is_not_zero, every_command_of_an_empty_state_is_whole, two_estimates_are_not_read_as_the_first, every_fix_moves_its_state]
+
+
 TESTS = [summary_is_a_list_of_components, arrange_mode_shakes_and_respects_reduced_motion, move_hide_and_add_persist_per_viewer,
          needs_you_cannot_be_hidden, team_default_is_used_when_the_viewer_has_none, unknown_component_falls_back,
          arranging_works_with_the_keyboard, corrupt_arrangement_gives_the_default, language_is_applied_before_first_paint]
@@ -1624,6 +2174,7 @@ TESTS += [review_queue_orders_overdue_first, my_agents_needs_an_identity, blocke
           new_tiles_use_only_tokens, a_phone_shows_one_column]
 TESTS += [content_reaches_the_right_edge_on_wide_screens, wide_screens_scale_up_not_stretch, layout_is_unchanged_at_1280_and_below,
           no_sideways_scroll_from_320_to_3840]
+TESTS += NEW_LAYOUT_CASES
 
 
 def main():

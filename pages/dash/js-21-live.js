@@ -10,26 +10,51 @@
     return m;
   }
   function ckMatrix(c, np, nn, sm, rh) {   // pull requests across, checks down; the failing ones come first, as dash.py sorts them
-    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")];
-    prs.forEach(function (p) { kids.push(h("span", { class: "ph2", text: sm ? "" : "#" + p.pr })); });
+    var prs = c.prs.slice(0, np), names = c.names.slice(0, nn), kids = [h("span")], gr = Math.floor(GX / Math.max(1, names.length));
+    var key = !sm && prs.some(p => String("#" + p.pr).length > 5);   // headers too long for their column go in a key under the matrix, whole, and the column says its number
+    prs.forEach(function (p, i) { kids.push(h("span", { class: "ph2", text: sm ? "" : key ? String(i + 1) : "#" + p.pr })); });
     names.forEach(function (n, i) {
       kids.push(h("span", { class: "rl2", text: sm ? "" : n, title: n }));
       prs.forEach(function (p) { kids.push(ckCell(n, p.c[i])); });
     });
-    return h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + (sm ? "" : ";grid-template-rows:auto repeat(" + names.length + ",minmax(24px," + rh + "px))") }, kids);
+    var rows = sm ? (gr ? ";grid-template-rows:auto repeat(" + names.length + ",minmax(" + (12 + gr) + "px,auto))" : "") : ";grid-template-rows:auto repeat(" + names.length + ",minmax(" + Math.max(24, rh + gr) + "px,auto))";
+    var cm = h("div", { class: "cm" + (sm ? " sm" : ""), style: "grid-template-columns:" + (sm ? "0" : "minmax(0,auto)") + " repeat(" + prs.length + ",minmax(0,1fr))" + rows }, kids);
+    return key ? [cm, h("p", { class: "lck" }, prs.map((p, i) => h("span", { text: (i + 1) + " " + p.pr })))] : cm;
   }
   function ckSay(p) { return p.state === "fail" ? L('fails') + " " + p.failed.join(", ") : p.state === "running" ? L('running') : p.state === "missing" ? L('not reported') : L('all passed'); }
-  function liveWhy(why) { return { why: why }; }
+  // Each state from checks_refresh and ask_forge in dash.py. Only not_asked (build() alone, as setup's page has it) is fixed by a command: every
+  // `uak dash` asks. The others are the forge's or the network's, or the project's choice of forge: the second line says what is true, no pill.
   var CHECKS_WHY = {
-    not_asked: () => L('The forge has not been asked yet.'), no_prs: () => L('No task has an open pull request.'), no_forge: () => L('No forge to ask: the project is not on GitHub.'),
-    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached.'), unparsable: () => L('The forge answered something that could not be read.')
+    not_asked: () => L('Checks have not been read yet. The dashboard reads them:'), no_prs: () => L('No task has an open pull request in this repository.'),
+    no_tool: () => L('The forge tool, gh, is not found on this computer. Install it from:'), no_network: () => L('No network: the forge could not be reached.')
   };
+  var CK_AGAIN = () => L('The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.');
+  // A pull request is an address: a value of the PR field that is a URL (scheme://...), the only kind done.sh takes as one (--pr https://...). Every
+  // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
+  // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
+  function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address that is not PR_URL in dash.py: elsewhere, or GitHub in another form
+  var CK_AUTH = /\bHTTP 401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
+  function ckEmpty(c, d) {
+    var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
+    // no_forge in checks_refresh: with a count, remote_slug read no GitHub repository from the remote (none set, one elsewhere, or a form it does
+    // not read); with none, no open task's PR value is PR_URL and dash.py read some value as a pull request: an address that is not PR_URL
+    // (ckElse: elsewhere, or GitHub in another form), or only values that mean no pull request at all (then it is no_prs). Each sentence says
+    // what the engine checked, never what the address or the remote is, so it holds for every value that reaches it
+    if (st === "no_forge" && !c.count && !(d.tasks || []).some(ckElse)) st = "no_prs";
+    if (st === "not_asked") return { why: CHECKS_WHY.not_asked(), fix: pill('uak dash') };
+    var more = c.count && st !== "no_prs" ? " " + c.count + " " + (c.count === 1 ? L('open pull request not shown.') : L('open pull requests not shown.')) : "";
+    var say = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + why :
+      st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub, and no GitHub repository is read from the remote of this project.') :
+      L('Checks are read from GitHub pull requests, and no open task links one in this form:')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
+    var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request in this repository.') : st === "no_tool" ? "https://cli.github.com" :
+      st === "no_forge" ? (c.count ? L('They show here when the remote is https://github.com/OWNER/REPO.') : "https://github.com/OWNER/REPO/pull/N") :
+      st === "error" && CK_AUTH.test(why) ? L('gh auth status, run in a terminal, says whether gh is signed in and as whom.') : CK_AGAIN();
+    return { why: say + more, hint: hint };
+  }
   function checksModel(d) {
     var c = d.checks || { state: "not_asked", prs: [], names: [], count: 0 };
-    if (c.state !== "ok" || !c.prs.length) {
-      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
-      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""));
-    }
+    if (c.state !== "ok" || !c.prs.length) return ckEmpty(c, d);
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
     var rows = prs.map(function (p) { var say = ckSay(p); return row(h("span", { class: "tid", text: "#" + p.pr }), p.title || p.task, say, say + " · " + p.task + (p.unread ? " · " + p.unread + " " + L('unread') : ""), p.task, p.state === "fail"); });
@@ -45,7 +70,8 @@
   function dpHost(u) { return String(u || "").replace(/^https:\/\//, "").split("/")[0]; }
   function dpMiss(a) { return a.miss === "timeout" ? L('timed out') : a.miss === "refused" ? L('refused') : a.miss === "tls" ? L('TLS failed') : a.miss === "dns" ? L('no such name') : L('failed'); }
   function dpMisses(n) { return n + " " + (n === 1 ? L('miss') : L('misses')); }
-  function dpCurve(ans, w, ht, lab, now) {   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
+  function dpCurve(ans, w, ht, lab, now) {
+    ht += GX;   // the time of each answer in ms; a miss breaks the line and is marked with a cross on the base line
     var pl = lab ? 32 : 4, pb = lab ? 16 : 4, pt = 4, W = w - pl - 4, Hh = ht - pt - pb, ms = ans.map(a => a.ms || 0), mx = Math.max(500, Math.ceil(Math.max.apply(null, ms) / 100) * 100);
     var X = i => pl + (ans.length > 1 ? W * i / (ans.length - 1) : W), Y = v => pt + Hh * (1 - v / mx), path = "", pen = false, kids = [sv("rect", { class: "band", x: pl, y: Y(300), width: W, height: Y(0) - Y(300) })];
     ans.forEach(function (a, i) { if (a.code === null) { pen = false; return; } path += (pen ? "L" : "M") + X(i).toFixed(1) + " " + Y(a.ms).toFixed(1); pen = true; });
@@ -62,16 +88,22 @@
   }
   function deployModel(d) {
     var p = d.deploy || { state: "none" }, st = p.state, url = p.url || "";
-    if (st !== "ok") return liveWhy(st === "waiting" ? L('Waiting for the first answer from') + " " + dpHost(url) + ". " + L('Run uak dash --watch to ask it.') :
-      st === "invalid" ? L('The Live-URL is not an https address without a password:') + " " + url : st === "off" ? L('The live check is off (Live-Check: off in .uak/PROJECT.md).') :
-      st === "error" ? L('The live check failed:') + " " + (p.why || "") : L('No Live-URL: write Live-URL: https://your.app in .uak/PROJECT.md, on the base branch.'));
+    // From deploy_data and deploy_refresh in dash.py: the address and the switch are read from the base's PROJECT.md (so a line is committed and
+    // pushed), and the address is asked only under --watch, which asks at once: waiting is a run without it. error is not the app's answer (a miss
+    // or a 500 is an answer, drawn): the answers could not be kept beside the page, or the check itself threw; no command of the kit fixes either.
+    // YOUR-HTTPS-ADDRESS has no colon: pasted as it is, the kit reads no address and asks nothing.
+    if (st === "error") return { why: L('The live check ran into a problem:') + " " + (p.why || ""), hint: L('The dashboard tries again each time it is rebuilt.') };
+    if (st === "waiting") return { why: L('No answer yet from') + " " + dpHost(url) + L(': the live check asks only while this runs:'), fix: pill('uak dash --watch') };
+    if (st === "invalid") return { why: L('The Live-URL is not an https address without a password:') + " " + url + ". " + L('Change the line, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
+    if (st === "off") return { why: L('The live check is off in .uak/PROJECT.md. Change that line to this, then commit and push:'), fix: pill('Live-Check: on') };
+    if (st !== "ok") return { why: L('No Live-URL is set in .uak/PROJECT.md. Add this line with the address of your app, then commit and push:'), fix: pill('Live-URL: YOUR-HTTPS-ADDRESS') };
     var ans = p.answers, last = ans[ans.length - 1], now = d.generated, up = last.code !== null, misses = ans.filter(a => a.code === null).length, bad = !up || last.code >= 400;
     var tail = (misses ? dpMisses(misses) + " " + L('in the last') + " " + ans.length + " " + L('answers') : L('no miss in the last') + " " + ans.length + " " + L('answers')), when = L('last answer') + ", " + ago(last.t, now) + " " + L('ago');
     var rows = ans.slice(-5).reverse().map(a => row(h("span", { class: "tid", text: ago(a.t, now) + " " + L('ago') }), a.code === null ? dpMiss(a) : String(a.code), null, null, a.code === null ? "" : a.ms + " ms", a.code === null || a.code >= 400));
     var side = big => h("div", { class: "big2" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (bad ? " bad" : ""), text: up ? String(last.code) : dpMiss(last) }), h("span", { class: "cap", text: up ? L('answered') : L('did not answer') })]),
       h("p", { class: "fn dpu", text: url }), h("p", { class: "fn" }, [h("span", { text: up ? last.ms + " ms, " + ago(last.t, now) + " " + L('ago') : ago(last.t, now) + " " + L('ago') })])].concat(big ? [h("p", { class: "fn", text: tail })] : []));
     return { n: dpHost(url), k: up ? last.ms + " ms" : dpMiss(last), kc: bad ? "bad" : "", cap: up ? when : L('last try') + ", " + ago(last.t, now) + " " + L('ago'),
-      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, dpW(), wide() < 400 ? 200 : 330, 1, now) },
+      pic: { S: () => dpCurve(ans, 240, 72, 0, now), M: () => dpCurve(ans, dpW(), 148, 1, now), L: () => dpCurve(ans, GX && wide() > 400 ? wide() : dpW(), wide() < 400 ? 200 : 330, 1, now) },
       side: { M: () => side(0), L: () => h("ul", { class: "rl" }, rows.map(r => rowNode(r, "M"))) }, foot: { L: () => fnNode([h("span", { text: url + " · " + tail })]) },
       fn: { S: [h("span", { class: bad ? "bad" : null, text: String(last.code === null ? dpMiss(last) : last.code) }), h("span", { text: " · " + tail })] } };
   }

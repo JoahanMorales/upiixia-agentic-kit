@@ -29,7 +29,11 @@
 .rl .w{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .rl .bad .w{color:var(--blocked-ink);font-weight:600}.rl .you .t,.rl .you .w{color:var(--accent-ink);font-weight:600}
 .rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.rl li.why{display:block;min-height:0;padding:0;color:var(--muted)}
+.rl li.why{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;min-height:0;padding:0;color:var(--ink-2)}
+.why .wh{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.why .hn{max-width:100%;font-size:12px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
+.why .fx{max-width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--hover);color:var(--ink);font:500 12px/1.4 var(--mono);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
+.tile.nil .rl{height:100%;align-content:center}
 .rl .tid{font:600 11px var(--mono);color:var(--ink-2)}
 svg.pic{display:block;max-width:100%;height:auto}
 .pic text{font:500 11px var(--mono);fill:var(--muted)}
@@ -47,7 +51,9 @@ svg.pic{display:block;max-width:100%;height:auto}
 .lc .c em{position:absolute;left:0;right:0;text-align:center;font:600 11px var(--mono);font-style:normal;color:var(--ink-2)}
 .lc .c em.bad{color:var(--blocked-ink)}
 .lc .ln{position:absolute;left:0;right:0;border-top:1px dashed var(--ink-2)}
-.lcl{display:flex;gap:8px;font:500 11px var(--mono);color:var(--muted);padding-top:4px}.lcl span{flex:1;text-align:center}
+.lcl{display:flex;gap:8px;font:500 11px var(--mono);color:var(--muted);padding-top:4px}.lcl span{flex:1;min-width:0;text-align:center;overflow-wrap:anywhere}
+.ti:has(.lck) .fn,.sz-M .ti:has(.wl) .fn{display:none}
+.lck{display:flex;flex-wrap:wrap;gap:0 12px;margin:4px 0 0;font:500 11px/1.3 var(--mono);color:var(--muted)}.lck span{min-width:0;overflow-wrap:anywhere}
 .ln2{display:grid;gap:8px}
 .ti .lane{display:grid;grid-template-columns:48px minmax(0,1fr) 64px;gap:8px;align-items:center;min-height:0;font:500 11px var(--mono);color:var(--ink-2)}
 .ti .lane .t{position:relative;height:12px;background:var(--hover);border-radius:3px}
@@ -60,6 +66,8 @@ svg.pic{display:block;max-width:100%;height:auto}
 .axl>div{display:flex;justify-content:space-between}
 .ll{display:grid;gap:8px}
 .ll .r{display:grid;grid-template-columns:56px minmax(0,1fr) 44px;gap:8px;align-items:center;font:500 11px var(--mono);color:var(--ink-2)}
+.ll .r.wl{grid-template-columns:minmax(0,1fr) 44px;gap:4px 8px}.ll .r.wl>:first-child{grid-column:1 / -1;overflow-wrap:anywhere;line-height:1.3}
+.ti .lane>:first-child{min-width:0;overflow-wrap:anywhere;line-height:1.3}
 .ll .t{position:relative;height:16px}.ll .t:before{content:"";position:absolute;left:0;right:0;top:7px;border-top:1px solid var(--line-2)}
 .ll .t s{position:absolute;top:0;bottom:0;border-left:1px dashed var(--ink)}
 .ll .t u{position:absolute;top:7px;height:2px;background:var(--ink-2)}.ll .t u.o{background:var(--blocked)}
@@ -80,7 +88,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 @media (max-width:640px){
 .deck{grid-template-columns:1fr;grid-auto-rows:auto}
 .sz-M,.sz-L{grid-column:1;grid-row:auto}.tile{height:auto}
-.tile>.card{min-height:176px}.sz-L>.card{min-height:408px}
+.tile>.card{min-height:176px}.sz-L>.card{min-height:408px}.tile.nil>.card{min-height:176px}
 .ti.m,.ti.l .top{grid-template-columns:1fr}
 .rl li.fl{grid-template-columns:1fr;gap:8px}
 .opt .tile{height:auto}
@@ -94,7 +102,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .big2 .fn{margin:0}
 .sb{flex:none;display:grid;gap:8px}.sbar{display:flex;gap:4px;height:12px}.sbar i{border-radius:3px;min-width:4px}
 .sleg{display:flex;flex-wrap:wrap;gap:4px 12px;font:500 11px var(--mono);color:var(--muted)}.sleg>span{display:inline-flex;align-items:center;gap:4px}.sleg i{width:8px;height:8px;border-radius:50%}
-.ll.big{gap:0}.ll.big .r{height:48px}.ll{align-content:start}
+.ll.big{gap:0}.ll.big .r{min-height:48px}.ll{align-content:start}
 .tile.sz-L[data-c=talk] .top .rl{grid-auto-rows:64px;margin-top:24px}
 .tile.sz-L[data-c=cost] .top .rl{grid-auto-rows:48px}
 .sz-M .rl .t,.sz-L .rl .t{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
@@ -131,7 +139,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-c=countdown] .ti.l .top{flex:none}
 .tile[data-c=countdown] .ti.l>.cdfoot{flex:1;min-height:0;display:flex;flex-direction:column;justify-content:space-between;gap:16px}
 .tile[data-c=countdown] .ti.l .cdfoot>*{flex:none}
-.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:32px}
+.tile[data-c=countdown] .ti.l .cdfoot .rl{grid-auto-rows:minmax(32px,auto)}
 .tile[data-c=countdown] .ti.l .sbar{height:16px}
 .tile[data-c=countdown] .ti.l .sleg{font-size:12px}
 .tile[data-c=countdown] .ti:not(.l):not(.m) .fill{justify-content:center}
@@ -139,7 +147,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 /* live:begin */
 .cm{display:grid;gap:4px 8px;align-items:center;font:500 11px var(--mono);color:var(--muted)}
 .cm .ph2{color:var(--ink);text-align:center}
-.cm .rl2{justify-self:start;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cm .rl2{justify-self:start;max-width:100%;overflow-wrap:anywhere;line-height:1.3}
 .ck{position:relative;display:grid;place-items:center;min-height:12px;border-radius:3px;font:700 11px/1 var(--mono);overflow:hidden;box-sizing:border-box}
 .ck.pass{background:var(--integrated);color:var(--surface)}
 .ck.fail{background:var(--blocked);color:var(--surface)}
@@ -152,8 +160,6 @@ svg.pic{display:block;max-width:100%;height:auto}
 .pic .miss{stroke:var(--blocked);fill:none;stroke-dasharray:3 3}.pic .miss.x{stroke-dasharray:none;stroke-width:2}
 .fn.dpu{overflow-wrap:anywhere}
 .tile[data-c=checks] .ti.l .top>.ti,.tile[data-c=deploy] .ti.l .top>.ti{justify-content:flex-start}
-.tile.nil[data-c=checks] .rl,.tile.nil[data-c=deploy] .rl{height:100%;align-content:center}
-.tile.nil[data-c=checks] li.why,.tile.nil[data-c=deploy] li.why{font-size:13px;line-height:1.5;color:var(--ink-2)}
 /* live:end */
 /* spec:begin */
 /* The look of a component (UAK-167): data-ac is a name from the closed list of js-22 (each is a token of the system that is no state's colour), data-hide
@@ -165,7 +171,7 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile[data-ac] :is(.pic .pb,.pic .tb,.pic .pt,.pic .gr,.pic .nb:not(.on)){background:none;fill:var(--ac)}
 .tile[data-ac] :is(.pic .ln,.pic .lat,.pic .ar:not(.you)){stroke:var(--ac)}
 .tile[data-ac] .pic .ah:not(.you):not(.late){fill:var(--ac)}
-.tile[data-hide~=title]>.bh h2,.tile[data-hide~=title]>.bh .n{display:none}
+.tile[data-hide~=title]>.bh h2,.tile[data-hide~=title]>.bh .n,.tile[data-hide~=title]>.bh .lk{display:none}
 .arranging .tile[data-hide~=title]>.bh h2{display:block}
 .tile[data-hide~=link] .bh .lk{display:none}
 .tile.nobh>.bh{display:none}
@@ -174,10 +180,14 @@ svg.pic{display:block;max-width:100%;height:auto}
 .tile:not(.nil)[data-hide~=rows] .rl{display:none}
 .tile[data-hide~=rows] .ti.m:has(>.rl),.tile[data-hide~=rows] .ti.l .top:has(>.rl){grid-template-columns:minmax(0,1fr)}
 [data-sp] .ll .r{grid-template-columns:84px minmax(0,1fr) 44px}
-[data-sp] .ll.big .r{height:56px}
+[data-sp] .ll .r.wl{grid-template-columns:minmax(0,1fr) 44px}
+[data-sp] .ll.big .r{min-height:56px}
 .tile[data-hide] svg.pic{margin-block:auto}
 .tile[data-hide] :is(.ti,.fill)>:is(.ll,.ln2){flex:1;align-content:space-evenly}
 .tile[data-hide] .pic .pt{fill:var(--ink)}
+.tile[data-hide] .cm{align-content:space-evenly}
+.tile[data-hide] .cm .ck{align-self:stretch;height:auto;max-height:40px;align-self:center;min-height:24px}
+.tile[data-hide] .cm.sm .ck{min-height:12px;max-height:24px}
 /* spec:end */
 /* What an agent did to the arrangement (UAK-217): one quiet line above the columns, and the command that takes it back. */
 .agent-line { grid-column: 1 / -1; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
