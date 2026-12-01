@@ -656,12 +656,70 @@ def clone_removal_stays_inside_the_clone_directories(r):
     return "link removed, target intact; file, garbage, bad owner and PID 1 left alone"
 
 
+LATE_CHILD = r"""
+d=$1
+# The process start_kill_tree is given (as the hook gives it the job it started): it starts a child of its own only
+# when told, so the child is born after the listing and before the first signal.
+bash -c 'while [ ! -f "$1/go" ]; do sleep 0.05; done; sleep 300 & echo $! > "$1/late.tmp"; mv "$1/late.tmp" "$1/late"; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
+parent=$!
+echo "$parent" > "$d/parent"
+# The seam: the first listing returns, then the parent starts its child, then start_kill_tree goes on.
+eval "$(declare -f start_tree | sed '1s/^start_tree/listed_tree/; s/start_tree "\$c"/listed_tree "$c"/')"
+start_tree() {
+  listed_tree "$@"
+  [ ! -f "$d/go" ] || return 0
+  listed_tree "$@" | tr '\n' ' ' > "$d/listed"
+  : > "$d/go"
+  while [ ! -f "$d/late" ]; do sleep 0.05; done
+}
+start_kill_tree "$parent"
+sleep 1
+late=$(cat "$d/late")
+if kill -0 "$late" 2>/dev/null; then echo "late=$late alive"; else echo "late=$late dead"; fi
+"""
+
+
+def a_child_the_listing_missed_dies_with_the_tree(r):
+    """UAK-221. On Windows the owner of a killed `bb flush` died and the push under it did not (runs 46451325383,
+    46472464719, 46489288184, windows (8)): `bash.exe .uak/bin/bb flush --quiet`, its git.exe, sh.exe and
+    git-receive-pack.exe stayed and held the clone. KILL_GUARD wrote every signal start_kill_tree sent, and the push was
+    not among them: its parent (the bb Bash) was listed and killed, the push it started was not listed. A trace of the
+    listing (run 46514400182, windows (1)) showed why: a git born after the listing, under a listed Bash, was still
+    alive 2 s after the KILL, its parent PID 1; no child present at the listing was left out of it. Here the order
+    is forced: the listing returns, the listed process starts a child, and only then are the signals sent; the child
+    must die with the tree. The kill that does this is the one on Git Bash; on Linux and macOS the hook keeps its kill
+    (the same race exists there, in a window of microseconds, and nothing was seen), so the case selects the Git Bash
+    kill with UAK_TEST_WINDOWS=1 there, the hook's seam for what only Windows runs."""
+    script = Path(r.scratch) / "late-child.sh"
+    script.write_text(hook_functions(r, r.package, "start_pid_ok", "start_windows", "start_children", "start_tree",
+                                     "start_more", "start_kill_tree") + LATE_CHILD, encoding="utf-8")
+    d = Path(r.scratch) / "late-child"
+    d.mkdir()
+    late = None
+    try:
+        out = r.run([r.bash, script.as_posix(), d.as_posix()], cwd=r.scratch, env={"UAK_TEST_WINDOWS": "1"},
+                    allowed=None)
+        late = int((d / "late").read_text().strip())
+        listed = (d / "listed").read_text().split()
+        expect(str(late) not in listed, "the order is forced: the child was born after the listing %r" % listed)
+        expect(("late=%d dead" % late) in out.stdout, "a child started after the listing dies with the tree: %r %r"
+               % (out.stdout, out.stderr[-600:]))
+    finally:
+        if late:
+            r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", str(late)], cwd=r.scratch, allowed=None)
+        if (d / "parent").exists():
+            r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", (d / "parent").read_text().strip()],
+                  cwd=r.scratch, allowed=None)
+    return "a child born between the listing and the first signal died with the tree"
+
+
 TESTS = [every_background_job_has_a_limit, limited_jobs_poll_coarsely, killed_map_build_is_not_a_built_map,
          killed_tokens_publish_is_retried, counter_files_are_validated]
 TESTS += [killed_bb_flush_is_recovered_and_published_once, other_users_pending_file_is_left]
 TESTS += [killed_flush_leaves_no_clone_on_windows, leftover_clone_is_removed_by_the_next_flush,
           second_start_leaves_a_live_flushs_clone, eight_starts_with_a_held_push_publish_once,
           unremovable_clone_is_retried_then_left_to_the_next_flush, clone_removal_stays_inside_the_clone_directories]
+TESTS += [a_child_the_listing_missed_dies_with_the_tree]
 
 
 def main():

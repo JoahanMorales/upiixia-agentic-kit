@@ -304,10 +304,42 @@ start_tree() { # PID: itself and all its descendants, parents first
   printf '%s\n' "$1"
   for c in $(start_children "$1"); do start_tree "$c"; done
 }
-start_kill_tree() { # PID: the list is taken before the first signal, as a killed parent hides its children
-  local pids= p=
+# Git Bash: bash's own OSTYPE (no process); UAK_TEST_WINDOWS=1 is the tests' seam for what only Windows runs.
+start_windows() {
+  case "${OSTYPE:-}" in msys*|cygwin*) return 0;; esac
+  [ "${UAK_TEST_WINDOWS:-}" = 1 ]
+}
+start_more() { # PIDS...: their children that are not among them
+  local p= c=
+  for p in "$@"; do
+    for c in $(start_children "$p"); do
+      case " $* " in *" $c "*) ;; *) printf '%s\n' "$c";; esac
+    done
+  done
+}
+# PID: the list is taken before the first signal, as a killed parent hides its children (they are listed under PID 1).
+# On Git Bash a listed process that started a child between the listing and its own signal left that child out
+# (UAK-221): KILL_GUARD's record of runs 46451325383 and 46472464719 (windows (8)) has the TERM to the bb Bash and none
+# to its push, which lived on with its git.exe and held the clone; a trace of run 46514400182 (windows (1)) saw a git
+# absent before the listing and from it, present right after under a listed Bash, alive 2 s after the KILL under PID 1.
+# There every listed process is stopped first, and the children of the listed are listed again until a pass finds none
+# (at most 10 passes): a stopped process starts nothing more, and what it started is still listed under it. Then TERM,
+# CONT (a stopped process takes its TERM when it goes on), KILL. Linux and macOS keep the plain order (no escape seen).
+start_kill_tree() {
+  local pids= p= more= n=0 win=
   pids=$(start_tree "$1")
+  if start_windows; then
+    win=1
+    for p in $pids; do kill -STOP "$p" 2>/dev/null; done
+    while [ "$n" -lt 10 ]; do
+      more=$(start_more $pids)
+      [ -n "$more" ] || break
+      for p in $more; do kill -STOP "$p" 2>/dev/null; done
+      pids="$pids $more"; n=$((n + 1))
+    done
+  fi
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
+  [ -z "$win" ] || for p in $pids; do kill -CONT "$p" 2>/dev/null; done
   sleep 0.5
   for p in $pids; do ! kill -0 "$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null; done
   return 0
