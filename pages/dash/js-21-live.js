@@ -33,20 +33,22 @@
   // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
   // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
   function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
-  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address not on GitHub (PR_URL in dash.py)
-  var CK_AUTH = /\b401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address that is not PR_URL in dash.py: elsewhere, or GitHub in another form
+  var CK_AUTH = /\bHTTP 401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
   function ckEmpty(c, d) {
     var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
-    // no_forge in checks_refresh: with a count, the remote is not on GitHub; with none, no task links a GitHub pull request and dash.py read some
-    // value of the PR field as one: an address elsewhere (ckElse), or only values that mean no pull request at all (then it is no_prs)
+    // no_forge in checks_refresh: with a count, remote_slug read no GitHub repository from the remote (none set, one elsewhere, or a form it does
+    // not read); with none, no open task's PR value is PR_URL and dash.py read some value as a pull request: an address that is not PR_URL
+    // (ckElse: elsewhere, or GitHub in another form), or only values that mean no pull request at all (then it is no_prs). Each sentence says
+    // what the engine checked, never what the address or the remote is, so it holds for every value that reaches it
     if (st === "no_forge" && !c.count && !(d.tasks || []).some(ckElse)) st = "no_prs";
     if (st === "not_asked") return { why: CHECKS_WHY.not_asked(), fix: pill('uak dash') };
-    var more = c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : "";
+    var more = c.count && st !== "no_prs" ? " " + c.count + " " + (c.count === 1 ? L('open pull request not shown.') : L('open pull requests not shown.')) : "";
     var say = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + why :
-      st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub only, and the remote of this project is not on GitHub.') :
-      L('Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
-    var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request.') : st === "no_tool" ? "https://cli.github.com" :
-      st === "no_forge" ? (c.count ? L('They show here when the remote is a GitHub repository.') : L('A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.')) :
+      st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub, and no GitHub repository is read from the remote of this project.') :
+      L('Checks are read from GitHub pull requests, and no open task links one in this form:')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
+    var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request in this repository.') : st === "no_tool" ? "https://cli.github.com" :
+      st === "no_forge" ? (c.count ? L('They show here when the remote is https://github.com/OWNER/REPO.') : "https://github.com/OWNER/REPO/pull/N") :
       st === "error" && CK_AUTH.test(why) ? L('gh auth status, run in a terminal, says whether gh is signed in and as whom.') : CK_AGAIN();
     return { why: say + more, hint: hint };
   }

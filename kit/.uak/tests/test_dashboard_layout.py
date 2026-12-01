@@ -1813,7 +1813,7 @@ NO_PR, NO_PR_HINT = "No task has an open pull request in this repository.", "Che
 # for an address elsewhere and for a GitHub address in another form alike (http, an issue, /files, a trailing slash)
 ELSEWHERE = ("Checks are read from GitHub pull requests, and no open task links one in this form:", "https://github.com/OWNER/REPO/pull/N")
 # no_forge with a count: remote_slug read no GitHub repository from the remote (none set, one elsewhere, or one in a form forge_slug does not read)
-REMOTE = ("Checks are read from GitHub, and no GitHub repository is read from this project's remote.", "They show here when the remote is https://github.com/OWNER/REPO.")
+REMOTE = ("Checks are read from GitHub, and no GitHub repository is read from the remote of this project.", "They show here when the remote is https://github.com/OWNER/REPO.")
 GH_AUTH = "gh auth status, run in a terminal, says whether gh is signed in and as whom."
 WHEN = "YYYY-MM-DD HH:MM"   # the form of START and DEADLINE that bin/clock reads (its usage line), each in quotes
 

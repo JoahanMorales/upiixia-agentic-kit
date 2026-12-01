@@ -1153,7 +1153,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'A task shows here when it is integrated.': 'Una tarea aparece aquí cuando se integra.',
     'A message shows here when someone sends one.': 'Un mensaje aparece aquí cuando alguien lo envía.',
     'A row shows here when the data has one that matches it.': 'Una fila aparece aquí cuando los datos tienen una que coincide.',
-    'Checks show here when a task has an open pull request.': 'Las comprobaciones aparecen aquí cuando una tarea tiene un pull request abierto.',
+    'Checks show here when a task has an open pull request in this repository.': 'Las comprobaciones aparecen aquí cuando una tarea tiene un pull request abierto en este repositorio.',
     'The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.': 'El tablero vuelve a preguntar cuando se reconstruye, como pronto un minuto después de la última consulta.',
     'Nothing has been integrated yet.': 'Aún no se integra nada.',
     'Nothing waits for another task.': 'Nada espera a otra tarea.',
@@ -1229,13 +1229,14 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'failed': 'falló',
     'Checks have not been read yet. The dashboard reads them:': 'Las comprobaciones aún no se han leído. El tablero las lee:',
     'No task has an open pull request in this repository.': 'Ninguna tarea tiene un pull request abierto en este repositorio.',
-    'Checks are read from GitHub only, and the remote of this project is not on GitHub.': 'Las comprobaciones solo se leen de GitHub, y el remoto de este proyecto no está en GitHub.',
+    'Checks are read from GitHub, and no GitHub repository is read from the remote of this project.': 'Las comprobaciones se leen de GitHub, y no se lee ningún repositorio de GitHub en el remoto del proyecto.',
     'The forge tool, gh, is not found on this computer. Install it from:': 'La herramienta de la forja, gh, no está en esta computadora. Instálala desde:',
     'No network: the forge could not be reached.': 'Sin red: no se pudo llegar a la forja.',
     'The forge answered something that could not be read:': 'La forja respondió algo que no se pudo leer:',
     'The forge did not answer in': 'La forja no respondió en',
     'The forge failed:': 'La forja falló:',
     'open pull requests not shown.': 'pull requests abiertos sin mostrar.',
+    'open pull request not shown.': 'pull request abierto sin mostrar.',
     'pull requests failing': 'pull requests fallando',
     'pull requests running': 'pull requests en curso',
     'pull requests not reported': 'pull requests sin reporte',
@@ -1283,9 +1284,8 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'Add this line under each in .uak/TASKS.md, then commit and push:': 'Añade esta línea bajo cada una en .uak/TASKS.md y luego haz commit y push:',
     'Tokens were spent, but on no task of the plan.': 'Se gastaron tokens, pero en ninguna tarea del plan.',
     'A task shows here once tokens are spent in its worktree.': 'Una tarea aparece aquí cuando se gastan tokens en su worktree.',
-    'Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.': 'Las comprobaciones solo se leen de GitHub, y los pull requests de las tareas no son direcciones de GitHub.',
-    'They show here when the remote is a GitHub repository.': 'Aparecen aquí cuando el remoto es un repositorio de GitHub.',
-    'A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.': 'Un pull request aparece aquí cuando su tarea lo enlaza como https://github.com/OWNER/REPO/pull/N.',
+    'Checks are read from GitHub pull requests, and no open task links one in this form:': 'Las comprobaciones se leen de pull requests de GitHub, y ninguna tarea abierta enlaza uno así:',
+    'They show here when the remote is https://github.com/OWNER/REPO.': 'Aparecen aquí cuando el remoto es https://github.com/OWNER/REPO.',
     'The dashboard tries again each time it is rebuilt.': 'El tablero lo vuelve a intentar cada vez que se reconstruye.',
     ': the live check asks only while this runs:': ': la comprobación en vivo solo pregunta mientras esto se ejecuta:',
     'Change the line, then commit and push:': 'Cambia la línea y luego haz commit y push:',
@@ -3382,20 +3382,22 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
   // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
   function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
-  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address not on GitHub (PR_URL in dash.py)
-  var CK_AUTH = /\b401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address that is not PR_URL in dash.py: elsewhere, or GitHub in another form
+  var CK_AUTH = /\bHTTP 401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
   function ckEmpty(c, d) {
     var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
-    // no_forge in checks_refresh: with a count, the remote is not on GitHub; with none, no task links a GitHub pull request and dash.py read some
-    // value of the PR field as one: an address elsewhere (ckElse), or only values that mean no pull request at all (then it is no_prs)
+    // no_forge in checks_refresh: with a count, remote_slug read no GitHub repository from the remote (none set, one elsewhere, or a form it does
+    // not read); with none, no open task's PR value is PR_URL and dash.py read some value as a pull request: an address that is not PR_URL
+    // (ckElse: elsewhere, or GitHub in another form), or only values that mean no pull request at all (then it is no_prs). Each sentence says
+    // what the engine checked, never what the address or the remote is, so it holds for every value that reaches it
     if (st === "no_forge" && !c.count && !(d.tasks || []).some(ckElse)) st = "no_prs";
     if (st === "not_asked") return { why: CHECKS_WHY.not_asked(), fix: pill('uak dash') };
-    var more = c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : "";
+    var more = c.count && st !== "no_prs" ? " " + c.count + " " + (c.count === 1 ? L('open pull request not shown.') : L('open pull requests not shown.')) : "";
     var say = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + why :
-      st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub only, and the remote of this project is not on GitHub.') :
-      L('Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
-    var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request.') : st === "no_tool" ? "https://cli.github.com" :
-      st === "no_forge" ? (c.count ? L('They show here when the remote is a GitHub repository.') : L('A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.')) :
+      st === "unparsable" ? L('The forge answered something that could not be read:') + " " + why : st === "no_forge" ? (c.count ? L('Checks are read from GitHub, and no GitHub repository is read from the remote of this project.') :
+      L('Checks are read from GitHub pull requests, and no open task links one in this form:')) : (CHECKS_WHY[st] || CHECKS_WHY.no_prs)();
+    var hint = st === "no_prs" ? L('Checks show here when a task has an open pull request in this repository.') : st === "no_tool" ? "https://cli.github.com" :
+      st === "no_forge" ? (c.count ? L('They show here when the remote is https://github.com/OWNER/REPO.') : "https://github.com/OWNER/REPO/pull/N") :
       st === "error" && CK_AUTH.test(why) ? L('gh auth status, run in a terminal, says whether gh is signed in and as whom.') : CK_AGAIN();
     return { why: say + more, hint: hint };
   }
