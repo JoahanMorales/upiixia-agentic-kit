@@ -50,12 +50,15 @@ Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scop
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
 library only. Run: python3 kit/.uak/tests/test_region_claims.py [--case NAME]."""
 import argparse
+import ast
 import concurrent.futures
 import importlib.util
+import json
 import os
 import re
 import shutil
 import stat
+import subprocess
 import sys
 import tempfile
 import threading
@@ -1436,6 +1439,80 @@ def two_tasks_hold_two_constants_of_one_file(r):
     return "overlap by name; the gate lands B beside A and f beside D; adjacent B and C stay apart (%s)" % gate
 
 
+# UAK-222, the kit's own files. The span of every constant is checked against a reading the code under test did not make:
+# Python by `ast` and a plain scan up for the comments; shell by `bash -n`; JavaScript by the parser inside Node (acorn).
+REFUSAL_KINDS = (("twice", "is given a value more than once"), ("also a function", "is a function or a class"),
+                 ("not the first name", "is given its value in the statement at"), ("end not certain", "cannot be told for certain"),
+                 ("crosses a region", "share lines: it is no region"))
+# Bounds on the counts of the kit's own files (they change every day, so a window, not an exact number): constants may not
+# fall below, nor a kind of refusal rise above, the value measured on 2026-12-01 by more than 10 % (and 5 names): a span
+# that is wrong everywhere moves a count by far more (every Python constant one line too long: the names that cross rise
+# from 0 to hundreds, the constants fall by half).
+MEASURED = {"constants": 1436, "twice": 450, "also a function": 1, "not the first name": 157, "end not certain": 0, "crosses a region": 0}
+JS_PARSE = r"""
+const acorn = require('internal/deps/acorn/acorn/dist/acorn');
+const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+const out = items.map(function (it) {
+  let tree = null, err = '';
+  for (const type of ['module', 'script']) {
+    try { tree = acorn.parse(it.text, {ecmaVersion: 'latest', sourceType: type, locations: true, allowHashBang: true}); break; }
+    catch (e) { err = String(e.message); }
+  }
+  if (!tree) return {ok: false, why: err};
+  const body = tree.body, n = body[0];
+  const decl = n && (n.type === 'ExportNamedDeclaration' ? n.declaration : n);
+  const names = [];
+  if (decl && decl.type === 'VariableDeclaration') for (const d of decl.declarations) if (d.id.type === 'Identifier') names.push(d.id.name);
+  return {ok: true, count: body.length, kind: decl ? decl.type : '', first: n ? n.loc.start.line : 0, last: n ? n.loc.end.line : 0, names: names};
+});
+process.stdout.write(JSON.stringify(out));
+"""
+
+
+def _independent_python(text):
+    """{name: (first, last, shared)} for the first name of every assignment at the top of a Python file, by `ast` alone: the
+    comment lines right above are found by a plain scan up (a `#` in column 0, no blank line, nothing of another statement)."""
+    src = text.replace("\r\n", "\n")
+    raw = src.split("\n")
+    body = ast.parse(src).body
+    out, prev_end = {}, 0
+    for idx, node in enumerate(body):
+        if isinstance(node, ast.Assign) or (isinstance(node, ast.AnnAssign) and node.value is not None):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            names = sorted((x.lineno, x.col_offset, x.id) for t in targets for x in ast.walk(t)
+                           if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store))
+            if names:
+                first = node.lineno
+                while first - 1 > prev_end and raw[first - 2].startswith("#") and "uak-region:" not in raw[first - 2] \
+                        and not (first - 1 == 1 and raw[0].startswith("#!")):
+                    first -= 1
+                while first < node.lineno and first <= 2 and re.match(r"^[ \t\f]*#.*?coding[:=]", raw[first - 1]):
+                    first += 1
+                shared = prev_end >= node.lineno or (idx + 1 < len(body) and body[idx + 1].lineno <= node.end_lineno)
+                out.setdefault(names[0][2], []).append((first, node.end_lineno, shared))
+        prev_end = node.end_lineno
+    return out, body
+
+
+def _comment_start(raw, k, prefixes):
+    """The first line of the comments right above line k (1-based), the way a person reads them: lines with the same
+    indentation that start with one of prefixes, no blank line between, never the `#!` line or a region marker."""
+    cols = len(raw[k - 1]) - len(raw[k - 1].lstrip(" \t"))
+    first = k
+    while first > 1:
+        above = raw[first - 2]
+        if not above.strip().startswith(prefixes) or len(above) - len(above.lstrip(" \t")) != cols or "uak-region:" in above \
+                or (first == 2 and above.startswith("#!")):
+            break
+        first -= 1
+    return first
+
+
+def _bash_parses(bash, text):
+    done = subprocess.run([bash, "-n"], input=text.encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    return done.returncode == 0
+
+
 def the_regions_of_the_kits_own_files_never_cross(r):
     m = regions_module(r)
     top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
@@ -1443,7 +1520,11 @@ def the_regions_of_the_kits_own_files_never_cross(r):
     listed = r.run([r.git, "-C", root.as_posix(), "-c", "core.quotePath=false", "ls-files", "-z"], allowed=None)
     files = sorted(p for p in listed.stdout.split("\0") if p)
     expect(files, "git ls-files lists the repository: %s" % listed.stderr)
-    seen = regions = consts_n = refused_n = changes = skipped = 0
+    bash = resolve_binary("bash")
+    seen = regions = consts_n = changes = skipped = 0
+    kinds = {k: 0 for k, _ in REFUSAL_KINDS}
+    by_lang = {"python": 0, "shell": 0, "js": 0}
+    shell_items, js_items, jobs = [], [], []
     for rel in files:
         try:
             data = (root / rel).read_bytes()
@@ -1453,7 +1534,7 @@ def the_regions_of_the_kits_own_files_never_cross(r):
         if b"\0" in data or m.kind_of(rel, text) is None:
             continue
         try:
-            regs, _, _ = m.find_regions(rel, text)
+            regs, kind, _ = m.find_regions(rel, text)
         except m.Refused:
             skipped += 1
             continue
@@ -1461,7 +1542,10 @@ def the_regions_of_the_kits_own_files_never_cross(r):
         seen += 1
         regions += len(regs) + len(consts)
         consts_n += len(consts)
-        refused_n += len(refused)
+        for n, why in refused.items():
+            hit = [k for k, words in REFUSAL_KINDS if words in why]
+            expect(len(hit) == 1, "%s#%s is refused for none of the stated kinds (or two): %s" % (rel, n, why))
+            kinds[hit[0]] += 1
         spans = sorted([(s, e, n, "def") for n, sp in regs.items() for s, e in sp] + [(s, e, n, "const") for n, sp in consts.items() for s, e in sp])
         for i, (s, e, n, k) in enumerate(spans):
             for s2, e2, n2, k2 in spans[i + 1:]:
@@ -1481,42 +1565,140 @@ def the_regions_of_the_kits_own_files_never_cross(r):
                 expect(got == [] and re.search(r"\blines? \d", refused[n]), "%s#%s is refused with its lines: %s" % (rel, n, refused[n]))
             else:
                 expect(got and (n not in consts or (len(got) == 1 and n not in regs)), "%s#%s resolves to one region: %s" % (rel, n, got))
-        raw = text.split("\n")
-        lines = m.split_lines(text)
+        raw = m.split_lines(text)
+        by_lang[kind] += len(consts)
+        # The span of each constant against a reading of our own: where the statement starts, where it ends, and what lies
+        # next to it. `after` / `before`: the first line of another statement's code after / before, by the same reading.
+        after, before = {}, {}
+        if kind == "python":
+            indep, body = _independent_python(text)
+            for n, (s, e) in ((n, sp[0]) for n, sp in consts.items()):
+                mine = indep.get(n)
+                expect(mine and len(mine) == 1 and not mine[0][2] and mine[0][:2] == (s, e),
+                       "%s#%s: the kit says lines %d-%d, ast and the comments above say %s" % (rel, n, s, e, mine))
+                nxt = [min([b.lineno] + [d.lineno for d in getattr(b, "decorator_list", [])]) for b in body if b.lineno > mine[0][1]]
+                prev = [b.end_lineno for b in body if b.end_lineno < mine[0][0]]
+                after[n], before[n] = (nxt[0] if nxt else None), (prev[-1] if prev else None)  # another statement's code
+            for n in indep:
+                expect(n in consts or n in refused, "%s#%s is an assignment at the top of the file and the kit neither holds it nor refuses it" % (rel, n))
+        else:
+            for n, sp in consts.items():
+                s, e = sp[0]
+                (shell_items if kind == "shell" else js_items).append((rel, n, s, e, raw))
+                prefixes = ("#",) if kind == "shell" else ("//", "/*", "*", "@")
+                code = lambda k: raw[k - 1].strip() and not raw[k - 1].strip().startswith(prefixes)  # noqa: E731
+                nxt = [k for k in range(e + 1, len(raw) + 1) if code(k)]
+                after[n] = nxt[0] if nxt else None
+                stmt = next(k for k in range(s, e + 1) if code(k))
+                first = _comment_start(raw, stmt, prefixes)
+                expect(s == first, "%s#%s: the comments right above its statement start at line %d, the kit's span at %d" % (rel, n, first, s))
+                prv = [k for k in range(s - 1, 0, -1) if code(k)]
+                before[n] = prv[0] if prv else None
 
         def editable(k):
-            line = lines[k - 1]
+            line = raw[k - 1]
             return line.strip() and not line.rstrip("\r").endswith("\\") and not re.match(r"^\s*[A-Za-z_]\w*\s*$", line)
 
         def edit(k):
-            line = raw[k - 1]
-            cr = "\r" if line.endswith("\r") else ""
-            return "\n".join(raw[:k - 1] + [line[:len(line) - len(cr)] + " " + cr] + raw[k:])
+            lines = text.replace("\r\n", "\n").split("\n")
+            crlf = "\r\n" in text
+            lines[k - 1] += " "
+            return ("\r\n" if crlf else "\n").join(lines)
 
-        # A change in and next to a region: check_file reads the whole file twice, so not every name of every file is
-        # changed (that took over 20 minutes): one constant and one definition a file, the k-th of each for the k-th file.
-        picked = []
-        for pool in (sorted(consts), sorted(n for n in regs if not n.startswith("block:"))):
-            pool = [n for n in pool if n not in refused]
+        # One constant and one definition a file (check_file reads the whole file twice: a change to every name took over 20
+        # minutes), the k-th of each for the k-th file.
+        for pool in (sorted(consts), sorted(n for n in regs if not n.startswith("block:") and n not in refused)):
             if pool:
-                picked.append(pool[seen % len(pool)])
-        for n in picked:
-            got = m.spans_for(n, regs)
-            inner = [k for s, e in got for k in range(e, s - 1, -1) if editable(k)]
-            if inner:
-                errs = m.check_file(rel, text, edit(inner[0]), [n], [], "HACK-001")
-                expect(errs == [], "%s: a change at line %d inside %s is refused: %s" % (rel, inner[0], n, errs))
-                changes += 1
-            owned = {k for s, e in got for k in range(s, e + 1)}
-            last = max(e for _, e in got)
-            outer = [k for k in range(last + 1, len(lines) + 1) if k not in owned and editable(k)][:1]
-            if outer:
-                errs = m.check_file(rel, text, edit(outer[0]), [n], [], "HACK-001")
-                expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, outer[0], n))
-                changes += 1
-    expect(seen > 50 and consts_n > 100, "the kit has its files and constants: %d files, %d constants" % (seen, consts_n))
-    return ("%d files, %d regions (%d constants), %d names refused, %d changes checked (one constant and one definition a "
-            "file), %d files unread (%s)" % (seen, regions, consts_n, refused_n, changes, skipped, root.name))
+                n = pool[seen % len(pool)]
+                got = m.spans_for(n, regs)
+                if n in consts:
+                    s, e = consts[n][0]
+                    inner = [k for k in (e, s) if editable(k) and s <= k <= e]
+                    out_after = [k for k in range(after[n], len(raw) + 1) if editable(k)][:1] if after.get(n) else []
+                    out_before = [k for k in range(before[n], 0, -1) if editable(k)][:1] if before.get(n) else []
+                else:
+                    inner = [k for s, e in got for k in range(e, s - 1, -1) if editable(k)][:1]
+                    last = max(e for _, e in got)
+                    out_after = [k for k in range(last + 1, len(raw) + 1) if editable(k)][:1]
+                    out_before = []
+                jobs.append((rel, text, edit, n, inner[:1], out_after[:1], out_before[:1], n in consts))
+    # Python was compared with ast above. Shell: the span is one complete statement and not a line more.
+    checked_sh = multi_sh = 0
+    by_file = {}
+    for item in shell_items:
+        by_file.setdefault(item[0], []).append(item)
+    for rel, items in by_file.items():
+        texts = []
+        for _, n, s, e, raw in items:
+            body = raw[s - 1:e]
+            stmt = next(i for i, l in enumerate(body) if l.strip() and not l.strip().startswith("#"))
+            expect(all(l.strip().startswith("#") or "uak-region:" in l for l in body[:stmt]), "%s#%s: lines before its statement are not comments" % (rel, n))
+            expect(re.match(r"[ \t]*(?:(?:readonly|export|declare|typeset)(?:[ \t]+-[A-Za-z]+)*[ \t]+)?%s(?:\[[^\]]*\])?\+?=" % re.escape(n), body[stmt]),
+                   "%s#%s: its span (lines %d-%d) does not start at its assignment: %s" % (rel, n, s, e, body[stmt]))
+            expect(not re.search(r"(?<!\\)(?:\\\\)*\\$", body[-1]) and not re.match(r"^\s*(?:&&|\|\||\||\)|;)", raw[e] if e < len(raw) else ""),
+                   "%s#%s: line %d continues past the end of its span (lines %d-%d)" % (rel, n, e + 1, s, e))
+            texts.append("\n".join(body[stmt:]))
+        if not _bash_parses(bash, "\n".join(texts) + "\n"):  # all of a file's statements at once; one by one only to name the culprit
+            for (_, n, s, e, _), t in zip(items, texts):
+                expect(_bash_parses(bash, t + "\n"), "%s#%s: `bash -n` does not take lines %d-%d as a complete statement" % (rel, n, s, e))
+        for (_, n, s, e, _), t in zip(items, texts):
+            checked_sh += 1
+            ls = t.split("\n")
+            if len(ls) > 1:
+                multi_sh += 1
+                # a proper prefix of the statement that ends on a line (not on a `\` continuation) and parses would be a
+                # whole statement of its own: the span would hold more than one
+                for k in range(1, len(ls)):
+                    if re.search(r"(?<!\\)(?:\\\\)*\\$", ls[k - 1]):
+                        continue
+                    expect(not _bash_parses(bash, "\n".join(ls[:k]) + "\n"),
+                           "%s#%s: lines %d-%d: its first %d lines are already a complete statement, the span holds more" % (rel, n, s, e, k))
+    # JavaScript: one statement, a declaration that starts and ends on the span's own lines, naming the name.
+    js_note = "no JavaScript constant"
+    if js_items:
+        node = shutil.which("node")
+        parsed = None
+        if node:
+            payload = json.dumps([{"text": "\n".join(raw[s - 1:e])} for _, _, s, e, raw in js_items])
+            done = subprocess.run([node, "--expose-internals", "-e", JS_PARSE], input=payload.encode("utf-8", "surrogateescape"),
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+            if done.returncode == 0:
+                parsed = json.loads(done.stdout.decode("utf-8"))
+            else:
+                js_note = "JavaScript parts skipped: node has no acorn to load (%s)" % done.stderr.decode("utf-8", "replace").strip().splitlines()[-1][:120]
+        else:
+            js_note = "JavaScript parts skipped: node is not on PATH"
+        if parsed is not None:
+            for (rel, n, s, e, raw), got in zip(js_items, parsed):
+                width = e - s + 1
+                where = "%s#%s (lines %d-%d)" % (rel, n, s, e)
+                expect(got["ok"], "%s: the parser does not take the span as a program: %s" % (where, got.get("why")))
+                expect(got["count"] == 1 and got["kind"] == "VariableDeclaration", "%s: the span holds %d statements, not one declaration" % (where, got["count"]))
+                expect(got["last"] == width, "%s: the declaration ends at line %d of the span's %d" % (where, got["last"], width))
+                expect(all(raw[k - 1].strip().startswith(("//", "/*", "*", "@")) or not raw[k - 1].strip() or "uak-region:" in raw[k - 1]
+                           for k in range(s, s + got["first"] - 1)), "%s: lines before the declaration are not comments" % where)
+                expect(n in got["names"] or not got["names"], "%s: the declaration names %s" % (where, got["names"]))
+            js_note = "%d JavaScript spans parsed alone" % len(js_items)
+    # The probe: a change inside a constant (or definition) is accepted, a change on the line of the next (or the previous)
+    # statement, found by the reading of our own, is refused.
+    for rel, text, edit, n, inner, out_after, out_before, is_const in jobs:
+        for k in inner:
+            errs = m.check_file(rel, text, edit(k), [n], [], "HACK-001")
+            expect(errs == [], "%s: a change at line %d inside %s is refused: %s" % (rel, k, n, errs))
+            changes += 1
+        for k in out_after + out_before:
+            errs = m.check_file(rel, text, edit(k), [n], [], "HACK-001")
+            expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, k, n))
+            changes += 1
+    consts_min = int(MEASURED["constants"] * 0.9)
+    expect(seen > 50 and consts_n >= consts_min, "the kit's constants fell: %d, bound %d (measured %d on 2026-12-01)" % (consts_n, consts_min, MEASURED["constants"]))
+    for k, _ in REFUSAL_KINDS:
+        top_k = int(MEASURED[k] * 1.1) + 5
+        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, bound %d (measured %d on 2026-12-01)" % (k, kinds[k], top_k, MEASURED[k]))
+    return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
+            "(%s); %d names refused: %s; %d changes (one constant and one definition a file, in, and next to by the other reading); "
+            "%d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh, multi_sh,
+                                      js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()), changes, skipped, root.name))
 
 
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
