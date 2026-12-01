@@ -479,6 +479,69 @@ def the_page_says_which_agent_changed_what(root, tmp):
     return "browser, line, hostile names, es, 390"
 
 
+def a_lone_surrogate_is_refused_and_never_stops_the_page(root, tmp):
+    """D1 of the first review: a title given on the command line with a byte that is no UTF-8 (it reaches Python as a lone surrogate) is refused
+    plainly and nothing is written; a record edited by hand with a surrogate in a title, a name or a detail is dropped, never stops the page
+    from being built, and --state still works."""
+    fx = Fx(root, tmp)
+    fx.spec(GOOD[4])
+    r = fx.ui("title", "task-list", "a\udc85b")
+    expect(r.returncode != 0 and "Traceback" not in r.stderr and "UnicodeEncodeError" not in r.stderr + r.stdout, "refused plainly: rc=%r %r %r" % (r.returncode, r.stdout, r.stderr))
+    expect(fx.file() is None, "nothing is written: %r" % fx.file())
+    fx.ok("title", "task-list", "Plain")
+    fx.ok("place", "merges", "M")
+    rec = fx.file()
+    rec["titles"]["task-list"] = "a\udc85b"
+    rec["log"][0]["detail"] = "a\udc85b"
+    rec["log"][-1]["who"] = "kit-\udc85"
+    (fx.repo / FILE).write_text(json.dumps(rec), encoding="utf-8")   # ensure_ascii: the file holds the \\udc85 escape
+    out = tmp / "out-surrogate"
+    r = fx.run("--claims", str(fx.claims), "--out", str(out))
+    expect(r.returncode == 0 and "DASH_ERROR" not in r.stdout + r.stderr and (out / "index.html").exists(), "the page is built: %r %r" % (r.stdout[-300:], r.stderr[-300:]))
+    for f in out.iterdir():
+        if f.is_file():
+            f.read_bytes().decode("utf-8")
+    data = json.loads((out / "data.js").read_text(encoding="utf-8").split("=", 1)[1].rstrip().rstrip(";"))
+    expect("\udc85" not in json.dumps(data.get("agent_ui")), "the bad text is not carried: %r" % data.get("agent_ui"))
+    st = fx.state()
+    expect(isinstance(st.get("placed"), list), "--state works: %r" % st)
+    return None
+
+
+def the_humans_own_layout_survives_an_agents_change(root, tmp):
+    """D2 of the first review: the browser's own arrangement (a hidden card) is byte for byte what it was after an agent's `place` is shown, the
+    page shows the agent's change marked as such, and after --undo and a reload it shows the person's own arrangement, the card still hidden.
+    If the person rearranges by hand while an agent's change is shown, their arrangement is what is kept and shown from then on."""
+    fx = Fx(root, tmp)
+    key = lay.KEY.replace("demo", fx.data.get("repo", "demo"))
+    mine = json.dumps({"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": ["tokens"]})
+    tile = "() => Array.from(document.querySelectorAll('#view .b-merges, #view [data-blk=\"merges\"]')).length"
+    hidden = "() => !document.querySelector('#view .b-tokens, #view [data-blk=\"tokens\"]')"
+    fx.ok("place", "merges", "M")
+    data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo))
+    with browser(root, tmp, data, seed={key: mine}) as pg:
+        expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == mine, "the person's entry is untouched after the load: %r" % pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)))
+        expect(pg.evaluate("!!document.querySelector('.agent-line')") and pg.evaluate("document.body.textContent.indexOf('Last integrations') >= 0"), "the agent's change is shown")
+        expect(pg.evaluate(hidden), "the card the person hid stays hidden")
+    fx.ok("--undo")
+    data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo))
+    with browser(root, tmp, data, seed={key: mine}) as pg:
+        expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == mine, "the person's entry is untouched after the undo")
+        expect(pg.evaluate("document.body.textContent.indexOf('Last integrations') < 0"), "the agent's tile is gone")
+        expect(pg.evaluate(hidden), "after the undo the person's arrangement is back: the card is still hidden")
+    # the person rearranges by hand while an agent's change is shown: their own arrangement is kept from then on and wins over the agent's
+    fx.ok("place", "merges", "M")
+    data = dict(fx.data, agent_ui=fx.mod.agent_ui_data(fx.repo))
+    with browser(root, tmp, data, seed={key: mine}) as pg:
+        lay.edit(pg)
+        lay.tap(pg, '[data-f="tasks:up"], [data-f="needs:down"]')
+        kept = pg.evaluate("localStorage.getItem(%s)" % json.dumps(key))
+        expect(kept and kept != mine and "tokens" in json.loads(kept)["hide"], "the hand arrangement is the person's own entry: %r" % kept)
+        lay.carry(pg, [key])
+        expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == kept, "kept across a reload")
+    return "browser, own layout kept, undone, hand edit"
+
+
 def two_agents_do_not_lose_a_change(root, tmp):
     """Several agents act at the same instant: the file is rewritten under one lock, so every action lands and the record has them all; a lock
     left by a dead process is taken over after its time."""
@@ -539,7 +602,8 @@ def the_words_are_written_down(root, tmp):
 
 
 TESTS = [an_agent_places_sizes_and_removes, an_agent_sets_an_accent_and_hides_a_part, the_state_is_what_the_page_shows, the_numbers_are_what_the_cards_show, an_unknown_value_is_refused_with_the_list,
-         an_action_never_touches_the_team_layout, every_action_can_be_undone, the_page_says_which_agent_changed_what, two_agents_do_not_lose_a_change, the_words_are_written_down]
+         an_action_never_touches_the_team_layout, every_action_can_be_undone, the_page_says_which_agent_changed_what, two_agents_do_not_lose_a_change,
+         a_lone_surrogate_is_refused_and_never_stops_the_page, the_humans_own_layout_survives_an_agents_change, the_words_are_written_down]
 
 
 def main():
