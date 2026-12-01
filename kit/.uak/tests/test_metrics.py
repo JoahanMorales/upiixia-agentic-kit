@@ -543,6 +543,142 @@ TESTS = [a_refused_claim_is_recorded, waiting_hours_are_counted_per_week, verdic
          json_has_stable_keys, old_lines_are_counted_apart, direct_commits_inside_a_window, manual_notes_print_zero]
 
 
+# ---- UAK-225: how parallel the work really was ---------------------------------------------------------------------------
+def plan_line(c, ids, epoch):
+    p = c / "DECISIONS.md"
+    old = p.read_text(encoding="utf-8") if p.exists() else "# d\n"
+    put(p, old + "- %d | plan | h-1 | tasks added: %s | Why: x\n" % (epoch, " ".join(ids)))
+
+
+def base_repo(repo, merges):
+    """A repo whose main has a 10-line f.txt and one engine merge commit per (task, line number changed)."""
+    repo.mkdir(parents=True, exist_ok=True)
+    git(repo, "init", "-q")
+    git(repo, "symbolic-ref", "HEAD", "refs/heads/main")
+    lines = ["line %d" % i for i in range(1, 11)]
+    (repo / "f.txt").write_text("\n".join(lines) + "\n")
+    git(repo, "add", "f.txt")
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "root")
+    for tid, n in merges:
+        lines[n - 1] = "%s changed %d" % (tid, n)
+        (repo / "f.txt").write_text("\n".join(lines) + "\n")
+        git(repo, "add", "f.txt")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "Merge %s reviewed by kit-r1" % tid)
+
+
+def parallel_claims(tmp, paths=("f.txt", "f.txt")):
+    """UAK-701 holds f.txt from T0 to T0+2 h (in review from +1 h, approved +1.25 h). UAK-702 was planned before, wanted f.txt,
+    was refused once at +1 h and claimed at +3 h: ready and held out 2.0 h, of which 1.0 h after a refusal. UAK-703 depends on 701
+    and was claimed at +2.5 h: it waited 1.0 h for 701 while 701 was in review (+1 h .. +2 h)."""
+    c = Path(tmp) / "claims é dir"
+    task(c, "UAK-701", hist=[(T0, "CLAIMED", "a-1", "claim"), (T0 + 3600, "REVIEW", "a-1", "done; PR x"),
+                             (T0 + 4500, "REVIEW", "r-1", "review; approve; SHA 1234567abc; reviewer r-1"),
+                             (T0 + 7200, "INTEGRATED", "a-2", "merge; smoke PASS")], extra="Paths: %s\n" % paths[0])
+    task(c, "UAK-702", hist=[(T0 + 10800, "CLAIMED", "a-1", "claim"), (T0 + 14400, "REVIEW", "a-1", "done; PR x"),
+                             (T0 + 14500, "REVIEW", "r-1", "review; approve; SHA 7654321abc; reviewer r-1"),
+                             (T0 + 20000, "INTEGRATED", "a-2", "merge; smoke PASS")], extra="Paths: %s\n" % paths[1])
+    task(c, "UAK-703", hist=[(T0 + 9000, "CLAIMED", "a-1", "claim"), (T0 + 12600, "REVIEW", "a-1", "done; PR x"),
+                             (T0 + 16000, "INTEGRATED", "a-2", "merge; smoke PASS")], extra="Paths: g.txt\nDepends: UAK-701\n")
+    plan_line(c, ["UAK-701", "UAK-702", "UAK-703"], T0 - 100)
+    refusal(c, "UAK-702", "UAK-701", "f.txt", T0 + 3600)
+    return c
+
+
+def pj(r, c, *args):
+    return json.loads(run(r, c, "--json", *args))["parallel"]
+
+
+def a_wait_nobody_tried_is_counted(r):
+    c = parallel_claims(r["tmp"])
+    base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
+    w = pj(r, c)["waits"]["path"]
+    expect(w["hours"] == 2.0 and w["tried_hours"] == 1.0 and w["untried_hours"] == 1.0 and w["tasks"] == 1, json.dumps(w))
+    expect(w["hours"] == w["tried_hours"] + w["untried_hours"], "the two parts add up to the whole, never to more")
+    out = run(r, c)
+    expect("waited for a path held by another task: 2.0 h" in out and "1.0 h of them after a refused claim" in out
+           and "1.0 h nobody tried" in out, out)
+    return "ready and held out: 2.0 h, 1.0 h of it after a refusal, 1.0 h nobody tried"
+
+
+def the_wait_for_a_dependency_in_review_is_counted(r):
+    c = parallel_claims(r["tmp"])
+    base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
+    p = pj(r, c)
+    d = p["waits"]["dependency_in_review"]
+    expect(d["hours"] == 1.0 and d["tasks"] == 1, json.dumps(d))   # 701 handed in at +1 h, integrated at +2 h; before it was being built
+    expect(p["waits"]["path"]["tasks"] == 1, "703's wait is not also a path wait: " + json.dumps(p["waits"]))
+    expect("waited for a dependency that was handed in and not yet integrated: 1.0 h" in run(r, c), run(r, c))
+    return "1.0 h in review, not counted as a wait for a path"
+
+
+def false_sharing_is_the_share_of_waits_for_nothing(r):
+    c = parallel_claims(r["tmp"])
+    base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] == {"n": 1, "of": 1} and f["not_known"] == 0 and f["files"][0]["on"] == "f.txt" and f["files"][0]["hours"] == 2.0, json.dumps(f))
+    expect("touched no line in common: 1 of 1" in run(r, c), run(r, c))
+    sub = Path(r["tmp"]) / "same line"
+    sub.mkdir()
+    c = parallel_claims(sub)
+    base_repo(c.parent, [("UAK-701", 5), ("UAK-702", 5)])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] == {"n": 0, "of": 1} and f["files"] == [], json.dumps(f))
+    # Both reserved the same region: a region in common, whatever the lines.
+    sub = Path(r["tmp"]) / "same region"
+    sub.mkdir()
+    c = parallel_claims(sub, paths=("f.txt#top", "f.txt#top"))
+    base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
+    expect(pj(r, c)["false_sharing"]["share"] == {"n": 0, "of": 1}, "the same region is a real wait")
+    # Two different regions of one file do not wait for each other at all (the engine lets both claim).
+    sub = Path(r["tmp"]) / "other region"
+    sub.mkdir()
+    c = parallel_claims(sub, paths=("f.txt#top", "f.txt#bottom"))
+    base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
+    expect(pj(r, c)["waits"]["path"]["hours"] == 0.0, "different regions: no wait")
+    return "1 of 1 for other lines, 0 of 1 for the same line or region"
+
+
+def the_width_of_the_work_is_shown(r):
+    c = parallel_claims(r["tmp"])
+    base_repo(c.parent, [("UAK-701", 2), ("UAK-702", 8)])
+    p = pj(r, c)
+    b = p["building"]
+    expect(b["most_at_once"] == 2 and b["days"] == 1 and b["median_day_peak"] == 2, json.dumps(b))   # 702 and 703 are built together from +3 h
+    k = p["work_per_clock_hour"]
+    expect(k["work_hours"] == 3.0 and k["clock_hours"] == 5.6 and k["value"] == 0.54, json.dumps(k))
+    wt = p["waits"]
+    expect(wt["review"]["hours"] == 0.3 and wt["merge"]["hours"] == 2.3 and wt["person"]["hours"] == 0.0, json.dumps(wt))
+    expect(p["regions"] == {"n": 0, "of": 3}, json.dumps(p["regions"]))
+    out = run(r, c)
+    expect("How parallel the work was" in out and "most tasks being built at once: 2" in out and "0.54 h of work per hour of the clock" in out, out)
+    t = json.loads(run(r, c, "--trend", "--json"))
+    expect(all("parallel" in w for w in t["weeks"]) and "parallel" in t["last_7_days"], sorted(t["weeks"][0]))
+    return "peak, day median, work per clock hour, the five waits, the share with regions"
+
+
+def a_number_not_known_is_not_zero(r):
+    c = Path(r["tmp"]) / "claims é dir"
+    task(c, "UAK-801", hist=[(T0, "CLAIMED", "a-1", "claim"), (T0 + 3600, "INTEGRATED", "a-2", "merge")], extra="Paths: a.py\n")
+    p = pj(r, c)
+    expect(p["building"]["most_at_once"] is None and p["building"]["median_day_peak"] is None and p["work_per_clock_hour"]["value"] is None, json.dumps(p))
+    expect(p["waits"]["path"] is None and p["waits"]["dependency_in_review"] is None, "no plan record: ready cannot be told: " + json.dumps(p["waits"]))
+    expect(p["false_sharing"]["share"] is None, json.dumps(p["false_sharing"]))
+    out = run(r, c)
+    expect("How parallel the work was" in out and "most tasks being built at once: not known" in out, out)
+    # A pair that waited whose merges cannot be found is shown as not known, and the share stays unknown.
+    sub = Path(r["tmp"]) / "no merges"
+    sub.mkdir()
+    c = parallel_claims(sub)
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] is None and f["not_known"] == 1, json.dumps(f))
+    expect("1 pair(s) not known" in run(r, c), run(r, c))
+    return "null in JSON and not known in text, never 0"
+
+
+TESTS += [a_wait_nobody_tried_is_counted, the_wait_for_a_dependency_in_review_is_counted, false_sharing_is_the_share_of_waits_for_nothing,
+          the_width_of_the_work_is_shown, a_number_not_known_is_not_zero]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
