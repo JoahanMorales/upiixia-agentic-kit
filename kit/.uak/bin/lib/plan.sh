@@ -158,6 +158,13 @@ plan_waits_notice() {
     normalize_paths "$(field "$c" Paths)" > "$d/l.$id" 2>/dev/null || continue
     printf '%s\t%s\t%s\n' "$id" "$(field "$c" Owner)" "$st" >> "$d/live.tsv"; live=$((live + 1))
   done
+  # A task already INTEGRATED is satisfied: whoever depends on it is not waiting for it, and what it depends on is no order.
+  : > "$d/integrated"
+  for c in "$TX"/tasks/*.md; do
+    [ -f "$c" ] || continue
+    [ "$(field "$c" State)" = INTEGRATED ] || continue
+    c=${c##*/}; printf '%s\n' "${c%.md}" >> "$d/integrated"
+  done
   [ "$(printf '%s\n' $plan_ids | wc -l | tr -d ' ')" -gt 1 ] || [ "$live" -gt 0 ] || [ "$want" = 1 ] || return 0
   # The interpreter is found here, not by regions_py, and regions.py is named in the environment and not in the command
   # line: a plan of bare paths never starts regions.py (test_region_claims), and this run only needs it for a shared file.
@@ -174,7 +181,7 @@ import json, os, re, subprocess, sys, tempfile
 plan_file, backlog_file, d, tx, base_ref, regions_py, agents, want_json = sys.argv[1:9]
 regions_script = os.environ.get("UAK_WAITS_REGIONS", "")
 try:
-    sys.stdout.reconfigure(newline="\n")
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 except (AttributeError, ValueError):
     pass
 KEYS = ("Priority", "Paths", "Reads", "Depends on", "Verify", "Next step", "Estimate", "Acceptance", "Tests", "Type")
@@ -229,7 +236,15 @@ def entries(tid, kind):
 held = {t: entries(t, "p") for t in order}
 held.update({t: entries(t, "l") for t in live})
 sect = lambda t: plan.get(t) or board.get(t) or {}
-deps = {t: set(re.findall(r"[A-Z][A-Z0-9]*-\d+", re.sub(r"\([^)]*\)", "", sect(t).get("Depends on", "")))) for t in list(order) + list(live)}
+integrated = set(open(os.path.join(d, "integrated"), encoding="utf-8", errors="replace").read().split())
+dep_cache = {}
+
+
+def deps_of(t):
+    """What t depends on, whoever t is: a task of the plan, a live one or any other task of the board; an integrated one depends on nothing now."""
+    if t not in dep_cache:
+        dep_cache[t] = set() if t in integrated else set(re.findall(r"[A-Z][A-Z0-9]*-\d+", re.sub(r"\([^)]*\)", "", sect(t).get("Depends on", ""))))
+    return dep_cache[t]
 
 
 def ov(x, y):
@@ -267,16 +282,18 @@ def where(x, y):
 closure = {}
 
 
-def above(t, seen=None):
-    if t in closure:
-        return closure[t]
-    seen = seen or set()
-    out = set()
-    for u in deps.get(t, ()):
-        if u not in seen:
-            out |= {u} | above(u, seen | {t})
-    closure[t] = out
-    return out
+def above(t):
+    """Every task t waits for, through tasks of the plan, live ones and any other of the board; an integrated task is neither waited for nor a way through."""
+    if t not in closure:
+        out, stack = set(), list(deps_of(t))
+        while stack:
+            u = stack.pop()
+            if u in out or u in integrated:
+                continue
+            out.add(u)
+            stack.extend(deps_of(u))
+        closure[t] = out
+    return closure[t]
 
 
 def ordered(a, b):
@@ -354,7 +371,7 @@ def regions_of(fl):
                            capture_output=True, timeout=120)
     if r.returncode != 0:
         why = r.stdout.decode("utf-8", "replace").strip().splitlines()
-        return real, [], "it does not parse" + (": %s" % why[0].replace(p, real)[:90] if why else "")
+        return real, [], "it does not parse" + (": %s" % clip(why[0].replace(p, real).rstrip(".")) if why else "")
     names = [l.split("\t")[0] for l in r.stdout.decode("utf-8", "replace").splitlines() if l]
     if not names:
         return real, [], "it has no function, class, block or table row to hold"
@@ -365,8 +382,25 @@ def show(spec):
     return "#" + spec
 
 
+def pathw(name):
+    """A file name as Paths must have it: the # of a name is written \\#."""
+    return name.replace("#", "\\#")
+
+
+def writable(name):
+    """Paths splits at a comma, expands braces, drops backticks and reads a backslash as a slash: no entry can spell such a name."""
+    return not re.search(r"[,{}`\\]|\s\([^)]*\)$", name)
+
+
+def clip(text, n=160):
+    if len(text) <= n:
+        return text
+    cut = text[:n].rsplit(" ", 1)[0] if " " in text[:n] else text[:n]
+    return cut.rstrip(" ,;:(") + "\u2026"
+
+
 def entry(real, names):
-    return real + ",".join(show(n) for n in names)
+    return pathw(real) + ",".join(show(n) for n in names)
 
 
 def named(tid, names):
@@ -385,6 +419,7 @@ def named(tid, names):
 
 
 def raw_entry(tid, fl):
+    """The entry of the task's own Paths that holds fl, as the plan has it (None when it is a pattern or a list in braces), and whether it is broader than the file."""
     raw = sect(tid).get("Paths", "")
     parts, depth, cur = [], 0, ""
     for ch in raw.split("\n")[0]:
@@ -399,13 +434,26 @@ def raw_entry(tid, fl):
             cur += ch
     parts.append(cur)
     for p in parts:
-        q = p.strip().strip("`")
-        if "#" in q:
+        q = re.sub(r"\s+\([^)]*\)$", "", p.strip().strip("`"))
+        if "#" in q.replace("\\#", ""):
             continue
-        n = re.sub(r"^(\./)+", "", q.replace("\\", "/")).rstrip("/").lower()
+        n = q.replace("\\#", "\x03").replace("\\", "/")
+        n = re.sub(r"^(\./)+", "", n).rstrip("/").lower().replace("\x03", "#")
         if n == fl or fl.startswith(n + "/") or n == ".":
             return p.strip(), n != fl
     return None, False
+
+
+def own_entry(tid, fl):
+    """(the entry the task holds fl through, as written; whether it is broader than the file)."""
+    if tid in plan:
+        raw, broad = raw_entry(tid, fl)
+        if raw:
+            return raw, broad
+    for x in held[tid]:
+        if ov(x, (fl, "")) and x[0] != fl:
+            return pathw(real_of(x[0])[0]) + "/", True
+    return pathw(real_of(fl)[0]), False
 
 
 def holds_text(tid, fl):
@@ -420,17 +468,31 @@ def say(s):
 
 
 try:
-    listing = "python3 %s" % os.path.relpath(regions_script).replace("\\", "/")
+    listing = "%s %s" % (os.path.basename(regions_py), os.path.relpath(regions_script).replace("\\", "/"))
 except ValueError:
-    listing = "python3 %s" % regions_script
+    listing = "%s %s" % (os.path.basename(regions_py), regions_script)
 fixes = []
+CAVEAT = "check these are what it edits"
+ORDER = "one of them must wait, or order them with `Depends on`"
 for fl, g in groups.items():
     tasks = sorted(g["tasks"], key=lambda t: every.index(t))
     real, names, why = regions_of(fl)
+    if not why and not writable(real):
+        names, why = [], "its name has a comma, a brace, a backtick or a backslash, which no entry of Paths can spell"
+    wr = pathw(real)
     mine = [t for t in tasks if t not in live]
     hold = {t: holds_text(t, fl) for t in tasks}
+    ent = {t: own_entry(t, fl) for t in tasks}
+    broad = any(ent[t][1] for t in tasks)
+    if broad:  # a task holds a directory of the file: each one is named by what it wrote
+        for t in tasks:
+            if hold[t] == "whole":
+                hold[t] = "`%s`" % ent[t][0]
     pp = [p for p in g["pairs"] if p[0] not in live and p[1] not in live]
     side = [t for t in mine if any(t in p for p in pp)]
+
+    def phrase(h, plural=False):
+        return "%s %s" % ("hold" if plural else "holds", h if h.startswith("`") else "it " + h)
     parts = []
     if pp:
         kinds = []
@@ -440,63 +502,102 @@ for fl, g in groups.items():
         said_ = []
         for h in kinds:
             ts = [t for t in side if hold[t] == h]
-            said_.append("%s hold%s it %s" % (", ".join(ts) if len(ts) <= 4 else "%s, ... (%d tasks)" % (", ".join(ts[:3]), len(ts)), "s" if len(ts) == 1 else "", h))
+            said_.append("%s %s" % (", ".join(ts) if len(ts) <= 4 else "%s, ... (%d tasks)" % (", ".join(ts[:3]), len(ts)), phrase(h, len(ts) != 1)))
         parts.append("; ".join(said_) + "; none depends on another, so they are built one after the other, in the order of the plan (%d pair%s)" % (len(pp), "" if len(pp) == 1 else "s"))
     on_board = []
     for l in [t for t in tasks if t in live]:
         who = [t for t in mine if any(l in p and t in p for p in g["pairs"])]
-        on_board.append("%s (live, %s, %s) holds it %s, so %s will wait for it" % (l, live[l]["owner"], live[l]["state"], hold[l], ", ".join(who)))
-    say("WAIT %s: %s" % (real, "; ".join(parts + on_board)))
+        on_board.append("%s (live, %s, %s) %s, so %s will wait for it" % (l, live[l]["owner"], live[l]["state"], phrase(hold[l]), ", ".join(who)))
+    say("WAIT %s: %s" % (wr, "; ".join(parts + on_board)))
     taken = set(x[1] for t in tasks for x in held[t] if x[0] == fl and x[1] and not x[1].startswith("new:"))
-    wholes = [t for t in tasks if hold[t] == "whole"]
+    wholes = [t for t in tasks if hold[t] == "whole" or hold[t].startswith("`")]
     # two tasks that hold the same region: there is nothing to narrow, one of them has to move
     said = set()
     for a_, b_, x, y in g["hits"]:
         if x[1] and y[1] and (a_, b_, x[1], y[1]) not in said:
             said.add((a_, b_, x[1], y[1]))
             spec = x[1] if x[1] == y[1] else "%s and #%s" % (show(x[1]), y[1])
-            say("  FIX %s and %s%s both hold `%s%s`: one of them takes a function or block of its own (`%s#new:NAME` for what a task adds), or make one of them `Depends on` the other." % (a_, b_, " (live)" if b_ in live or a_ in live else "", real, show(x[1]) if x[1] == y[1] else show(x[1]) + "` and `" + real + show(y[1]), real))
+            say("  FIX %s and %s%s both hold `%s%s`: one of them takes a function or block of its own (`%s#new:NAME` for what a task adds), or make one of them `Depends on` the other." % (a_, b_, " (live)" if b_ in live or a_ in live else "", wr, show(x[1]) if x[1] == y[1] else show(x[1]) + "` and `" + wr + show(y[1]), wr))
             fixes.append({"task": a_, "with_task": b_, "file": real, "replace": None, "with": None, "how": "same-region", "region": spec, "live": a_ in live or b_ in live})
     if not wholes:
         continue
     if why:
-        say("  FIX %s: `%s` cannot be held by region (%s): give each task its own new file, or make one of them `Depends on` the other." % (", ".join(wholes), real, why))
+        say("  FIX %s: `%s` cannot be held by region (%s): give each task its own new file, or make one of them `Depends on` the other." % (", ".join(wholes), wr, why))
         for t in wholes:
-            fixes.append({"task": t, "file": real, "replace": raw_entry(t, fl)[0] or real, "with": None, "how": "not-holdable", "why": why, "live": t in live,
+            fixes.append({"task": t, "file": real, "replace": raw_entry(t, fl)[0] or wr, "with": None, "how": "not-holdable", "why": why, "live": t in live,
                           "other_ways": ["a new file per task", "Depends on"]})
         continue
-    picks = {}
-    for t in wholes:  # what each task's own words name first, so a task that names none cannot take it
-        picks[t] = [n for n in named(t, names) if not any(ov((fl, n), (fl, s)) for s in taken)]
-        taken |= set(picks[t])
-    shown = 0
+    dirs = [t for t in wholes if ent[t][1]]
+    if dirs:
+        # the directory's task wrote no entry on this file: it is told about the directory it wrote, never about a path of its own
+        for t in dirs:
+            others = [u for u in tasks if u != t and any(t in p and u in p for p in g["pairs"])]
+            say("  FIX %s%s holds the directory `%s`, which covers `%s` of %s: list the files of it that the task edits one by one in its Paths instead of `%s`%s, or order the tasks with `Depends on`." % (
+                t, " (live, %s)" % live[t]["owner"] if t in live else "", ent[t][0], wr, ", ".join(others), ent[t][0], " (the human runs `uak plan FILE --amend` for a live task)" if t in live else ""))
+            fixes.append({"task": t, "with_task": others, "file": real, "replace": ent[t][0], "with": None, "how": "directory", "why": "it holds the directory %s" % ent[t][0], "live": t in live})
+        continue
+    # what each task's own words name: a region named by two tasks (or held by another) is offered to none, so the entries offered never overlap
+    want = {t: named(t, names) for t in wholes}
+    picks, clash = {t: [] for t in wholes}, {t: [] for t in wholes}
     for t in wholes:
-        mine_n, how = picks[t], "regions"
-        if not mine_n:
-            how = "none-named"
-            free = [n for n in names if not any(ov((fl, n), (fl, s)) for s in taken)]
-            mine_n = sorted(free, key=lambda n: "." in n)[:5]
-        if not mine_n:
-            say("  FIX %s: every region of `%s` is held by another task: give it its own new file, or make it depend on the others." % (t, real))
-            fixes.append({"task": t, "file": real, "replace": raw_entry(t, fl)[0] or real, "with": None, "how": "not-holdable", "why": "every region is held", "live": t in live, "other_ways": ["a new file per task", "Depends on"]})
+        for n in want[t]:
+            b_ = None
+            for u in tasks:
+                if u == t:
+                    continue
+                theirs = want[u] if u in want else [x[1] for x in held[u] if x[0] == fl and x[1] and not x[1].startswith("new:")]
+                if any(ov((fl, n), (fl, s_)) for s_ in theirs):
+                    b_ = u
+                    break
+            if b_ is None:
+                picks[t].append(n)
+            else:
+                clash[t].append((n, b_))
+    told = set()
+    unnamed, shown = [], 0
+    for t in wholes:
+        mine_n = picks[t]
+        if not mine_n and clash[t]:
+            for b_ in sorted({b for _, b in clash[t]}, key=tasks.index):
+                ns = ", ".join("`%s`" % show(n) for n, bb in clash[t] if bb == b_)
+                key = (frozenset((t, b_)), ns)
+                if b_ in want and key not in told:
+                    say("  FIX %s and %s: both name %s of `%s`: %s." % (tuple(sorted((t, b_), key=tasks.index)) + (ns, wr, ORDER)))
+                elif b_ not in want:
+                    say("  FIX %s: %s of `%s` %s held by %s: %s." % (t, ns, wr, "is" if ns.count("`") == 2 else "are", b_, ORDER))
+                told.add(key)
+                fixes.append({"task": t, "with_task": b_, "file": real, "replace": raw_entry(t, fl)[0] or wr, "with": None, "how": "same-named", "regions": [show(n) for n, bb in clash[t] if bb == b_], "live": t in live})
             continue
-        rep, isdir = raw_entry(t, fl)
-        rep = rep or real
+        if not mine_n:
+            unnamed.append(t)
+            continue
+        rep, _ = raw_entry(t, fl)
         new = entry(real, mine_n)
         shown += t not in live
         loud = shown <= 3 or t in live
         if shown == 4 and t not in live:
-            rest = [u for u in wholes if u not in live][3:]
-            say("  FIX %s (%d more): the same, each with the regions it edits (`%s list %s`)." % (", ".join(rest[:3]) + (", ..." if len(rest) > 3 else ""), len(rest), listing, real))
-        more = " (and list its other files of %s one by one)" % rep if isdir else ""
-        guess = "" if how == "regions" else " (its text names no region in backticks: %d of the %d the file has, keep the ones it edits; all of them: `%s list %s`)" % (len(mine_n), len(names), listing, real)
+            rest = [u for u in wholes if u not in live and picks[u]][3:]
+            say("  FIX %s (%d more): each as above, from the regions its own text names (`%s list %s` lists them)." % (", ".join(rest[:3]) + (", ..." if len(rest) > 3 else ""), len(rest), listing, real))
+        also = "".join(" `%s` is also %s %s: if both edit it, %s." % (show(n), "named by" if b_ in want else "held by", b_, ORDER) for n, b_ in clash[t])
+        instead = "instead of `%s`" % rep if rep else "in place of the entry that holds `%s` (a pattern)" % wr
         if not loud:
             pass
         elif t in live:
-            say("  FIX %s (live, %s): its Paths can be narrowed by an amend (the human runs `uak plan FILE --amend`): write `%s` instead of `%s`%s." % (t, live[t]["owner"], new, rep, guess.replace("keep the ones it edits", "ask %s which it edits" % live[t]["owner"])))
+            say("  FIX %s (live, %s): its Paths can be narrowed by an amend (the human runs `uak plan FILE --amend`): write `%s` %s (named in backticks in its text: ask %s whether these are what it edits).%s" % (t, live[t]["owner"], new, instead, live[t]["owner"], also))
         else:
-            say("  FIX %s: in its Paths write `%s` instead of `%s`%s%s." % (t, new, rep, more, guess))
-        fixes.append({"task": t, "file": real, "replace": rep, "with": new, "how": how, "regions": [show(n) for n in mine_n], "live": t in live, "amend": t in live})
+            say("  FIX %s: in its Paths write `%s` %s (named in backticks in its text: %s).%s" % (t, new, instead, CAVEAT, also))
+        fixes.append({"task": t, "file": real, "replace": rep, "with": new, "how": "regions", "regions": [show(n) for n in mine_n], "live": t in live, "amend": t in live})
+    if unnamed:
+        free = [n for n in names if not any(ov((fl, n), (fl, s)) for s in taken) and not any(ov((fl, n), (fl, s)) for u in picks for s in picks[u])]
+        examples = sorted(free, key=lambda n: "." in n)[:5]
+        who = [("%s (live, %s)" % (t, live[t]["owner"])) if t in live else t for t in unnamed]
+        say("  FIX %s: %s text names no region of `%s`, so there is no entry to paste. `%s` can be held by region (%d regions; `%s list %s` lists them): each task must name only the regions IT edits (in backticks in its Acceptance or Next step, or in its Paths), and %s must name different ones%s. Syntax examples, NOT an answer for any task: %s." % (
+            ", ".join(who) if len(who) <= 4 else "%s, ... (%d tasks)" % (", ".join(who[:3]), len(who)), "its" if len(who) == 1 else "their", wr, wr, len(names), listing, real,
+            "it and the others on this file" if len(who) == 1 else "the tasks of this file",
+            "; a live task is narrowed by an amend (the human runs `uak plan FILE --amend`)" if any(t in live for t in unnamed) else "", ", ".join(show(n) for n in examples)))
+        for t in unnamed:
+            fixes.append({"task": t, "file": real, "replace": raw_entry(t, fl)[0] or wr, "with": None, "how": "none-named", "why": "its text names no region of the file; the file has %d" % len(names),
+                          "regions_count": len(names), "live": t in live})
 
 # ---- the time
 def pair_doc(a, b, fl):
@@ -542,7 +643,7 @@ if n < 2 or not (pairs_plan or any(plan[t].get("Estimate") for t in order) or ag
     sys.exit(0)
 
 idx = {t: i for i, t in enumerate(order)}
-preds = {t: {u for u in deps[t] if u in plan} for t in order}
+preds = {t: {u for u in above(t) if u in plan} for t in order}
 rank, left = [], set(order)
 while left:
     ready = [t for t in order if t in left and not (preds[t] & left)]
@@ -612,7 +713,7 @@ if not cyc:
                 done[t] = fin
             running = [r for r in running if r[1] not in done]
             ready = [t for t in order if t not in started and all(p in done for p in {u for (u, v) in kind if v == t})]
-            ready.sort(key=lambda t: (max([done[p] for p in {u for (u, v) in kind if v == t}] or [0]), idx[t]))
+            ready.sort(key=lambda t: (-est[t], idx[t]))  # the longest of the ready tasks first, then the order of the plan
             for t in ready[:max(0, ag - len(running))]:
                 started.add(t)
                 running.append((t_now + est[t], t))
@@ -634,7 +735,7 @@ if not cyc:
         say("PLAN: %d hop%s of that chain %s a wait for a shared path, not a dependency." % (sum(1 for _, _, k in hops if k[0] == "wait"), "" if sum(1 for _, _, k in hops if k[0] == "wait") == 1 else "s", "is" if sum(1 for _, _, k in hops if k[0] == "wait") == 1 else "are"))
     if ag:
         if known:
-            say("PLAN: with %d agent%s: %s h (an estimate: the %d tasks that have waited longest start first, no task is ever late)." % (ag, "" if ag == 1 else "s", fmt(sim), ag))
+            say("PLAN: with %d agent%s: %s h (an estimate: when more tasks are ready than agents, the longest start first; no task is ever late)." % (ag, "" if ag == 1 else "s", fmt(sim)))
         else:
             say("PLAN: with %d agent%s: not told, the hours above are not known." % (ag, "" if ag == 1 else "s"))
     doc.update({"chain": {"tasks": chain, "hours": atbest, "wait_hours": waith, "wait_files": waitfiles, "only_shared_paths": only,

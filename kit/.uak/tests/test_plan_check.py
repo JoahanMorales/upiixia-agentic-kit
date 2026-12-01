@@ -349,8 +349,8 @@ def a_live_task_of_the_board_counts(r):
     got = fixes(out)
     expect(len(got) == 2, "two lines, the live task has no region named so no entry, the new one has: %s" % got)
     expect(got[0].startswith("FIX HACK-010: in its Paths write `%s#row:plan` instead of `%s`" % (CLI_MD, CLI_MD)), "the new task's own entry: %s" % got)
-    expect(got[1].startswith("FIX HACK-001 (live, agent-1): its text names no region of `%s`, so there is no entry to paste" % CLI_MD)
-           and "--amend" in got[1], "the live task is named, with the amend that narrows it, and no entry: %s" % got)
+    expect(got[1].startswith("FIX HACK-012, HACK-001 (live, agent-1): their text names no region of `%s`, so there is no entry to paste" % CLI_MD)
+           and "a live task is narrowed by an amend (the human runs `uak plan FILE --amend`)" in got[1], "the live task is named, with the amend that narrows it, and no entry: %s" % got)
     # in REVIEW it still holds the file
     f.hack(0, "done", "HACK-001", "--pr", "https://example.invalid/pull/1", "--evidence", "fixture", now=1000010)
     review = waits(run_check(f, path))
@@ -515,7 +515,7 @@ def tasks_that_name_nothing_get_no_entry_to_paste(r):
     expect("must name only the regions IT edits" in got[0] and "different" in got[0], "each its own: %s" % got)
     tail = got[0].split("NOT an answer for any task:", 1)
     expect(len(tail) == 2 and 1 <= len(re.findall(r"#[A-Za-z_.:]+", tail[1])) <= 5 and "`" not in tail[1], "up to five examples of the syntax, marked, never in backticks: %s" % got)
-    expect("in its Paths write" not in out.stdout and "instead of" not in out.stdout, "nothing to paste: " + out.stdout)
+    expect("in its Paths write" not in out.stdout and "write `" not in out.stdout, "nothing to paste: " + out.stdout)
     data = json_of(hack(f, 0, "--json", "plan", path, "--check", UAK_HUMAN="", allowed=None))
     expect([x["with"] for x in data["fixes"]] == [None, None] and all(x["how"] == "none-named" and x["why"] for x in data["fixes"]),
            "json: with is null and says why: %s" % data["fixes"])
@@ -543,12 +543,24 @@ def the_entries_offered_to_two_tasks_never_overlap(r):
     out = run_check(f, mixed)
     data = json_of(hack(f, 0, "--json", "plan", mixed, "--check", UAK_HUMAN="", allowed=None))
     entries = {x["task"]: x["with"] for x in data["fixes"] if x["with"]}
-    expect(entries == {"HACK-010": PLAN_SH + "#plan_mutate", "HACK-011": PLAN_SH + "#plan_check_run", "HACK-012": PLAN_SH + "#plan_reads_check"}, "disjoint entries: %s" % entries)
-    expect(any(l.startswith("FIX HACK-011:") and "`#plan_mutate` is also named by HACK-010: if both edit it, one of them must wait, or order them with `Depends on`" in l for l in fixes(out)),
-           "the second is told: %s" % fixes(out))
-    pasted = plan_file(f, *[timed(t, e) for t, e in entries.items()])
-    expect(not waits(run_check(f, pasted)), "pasted, they are free")
+    expect(entries == {"HACK-011": PLAN_SH + "#plan_check_run", "HACK-012": PLAN_SH + "#plan_reads_check"}, "what both name is offered to neither: %s" % entries)
+    got = fixes(out)
+    expect("FIX HACK-010 and HACK-011: both name `#plan_mutate` of `%s`: one of them must wait, or order them with `Depends on`." % PLAN_SH in got, "the shared one is said: %s" % got)
+    expect(any(l.startswith("FIX HACK-011: in its Paths write `%s#plan_check_run` instead of" % PLAN_SH) and "`#plan_mutate` is also named by HACK-010: if both edit it, one of them must wait, or order them with `Depends on`" in l for l in got),
+           "the second keeps what is free and is told about the rest: %s" % got)
+    names = [set(w[len(PLAN_SH) + 1:].split(",#")) for w in entries.values()]
+    expect(not (names[0] & names[1]), "no two entries overlap: %s" % entries)
     return "disjoint"
+
+
+def the_reason_of_a_file_that_does_not_parse_is_whole(r):
+    f = r.fixture("pc-parse", count=1)
+    config(f, Plan_Channel="claims")
+    add_base(r, f, {"bad.py": "def (:\n  x = \n"})
+    out = run_check(f, plan_file(f, timed("HACK-010", "bad.py"), timed("HACK-011", "bad.py")))
+    expect(fixes(out) == ["FIX HACK-010, HACK-011: `bad.py` cannot be held by region (it does not parse: bad.py does not parse as Python (line 1: invalid syntax); its regions cannot be found: claim the whole file): "
+                         "give each task its own new file, or make one of them `Depends on` the other."], "the reason whole, not cut in a word: %s" % fixes(out))
+    return "reason whole"
 
 
 def a_directory_and_a_file_in_it_are_each_named(r):
@@ -627,7 +639,7 @@ TESTS += [two_tasks_on_one_file_are_named, the_rewritten_paths_are_offered, a_li
           the_plan_says_its_longest_chain_and_its_width, a_chain_of_shared_paths_is_marked, ordered_tasks_are_not_named,
           the_numbers_are_given_as_json, a_hash_in_a_file_name_is_written_as_paths_reads_it, a_space_in_a_file_name_needs_no_escape,
           tasks_that_name_nothing_get_no_entry_to_paste, the_entries_offered_to_two_tasks_never_overlap,
-          a_directory_and_a_file_in_it_are_each_named, the_hours_of_four_plans_are_exact,
+          the_reason_of_a_file_that_does_not_parse_is_whole, a_directory_and_a_file_in_it_are_each_named, the_hours_of_four_plans_are_exact,
           a_dependency_through_a_task_outside_the_plan_orders_them]
 
 
