@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""UAK-229: the kit's promise for parallel work, proved the way a database proves a schedule serializable. Fourteen tasks
+"""UAK-229: the kit's promise for parallel work, proved the way a database proves a schedule serializable. Sixteen tasks
 (and two that try to break the rule) whose `Paths` meet in every way the kit allows are claimed, built, handed in, reviewed and merged by four agents and two
 reviewers as real `uak` processes, several at the same instant, on a repository of its own with a claims branch and a
 local bare remote. The order is drawn from a seed that the test prints first. Whatever the order, the result must be one
@@ -22,10 +22,14 @@ that the tasks, done one after another, could have made:
                                                  in the way it must notice (an exact, asserted replacement in the copy: the
                                                  overlap check off, the gate's region check off, the merge lock off, the row
                                                  join broken, the merge dropping a line, the base and claims pushed in two
-                                                 pushes) and each must say so: a check that cannot fail proves nothing (UAK-229
-                                                 first review, 2026-12-01: two of seven broken kits went unnoticed)
+                                                 pushes; and each rule of the claim's overlap reading turned off one way and the
+                                                 other: the directory, the whole file, the function, the row, the new block and
+                                                 the different file) and each must say so: a check that cannot fail proves
+                                                 nothing (UAK-229 first review, 2026-12-01: two of seven broken kits went
+                                                 unnoticed; second review: the directory rule off went unnoticed). The output
+                                                 ends with one line per way two reserves meet: its pairs, its rules off, caught
 
-The tasks (HACK-001..014, every change one line with the task's ID, in its own region):
+The tasks (HACK-001..014, 017, 018, every change one line with the task's ID, in its own region):
   001 whole work/src/whole_a.py          002 whole work/src/whole_b.sh        (two whole files that do not meet)
   003 funcs.py#fn_one + 011 (below)      004 funcs.py#fn_two                    (two functions of one file)
   005 consts.py#RATE   006 consts.py#LEVEL                                      (two constants of one file, UAK-222)
@@ -35,6 +39,10 @@ The tasks (HACK-001..014, every change one line with the task's ID, in its own r
   012 work/lib/other.py (a file outside it) + the whole of consts.py    overlaps 005 and 006: a whole file against regions
   013 table.md#new:row:delta   014 table.md#new:row:epsilon            (two rows added at the end of one table: the result
                                                  depends on the order they are merged, and the reference repeats that order)
+  017 work/tools/keep.sh       a file under the directory 011 holds: one waits
+  018 table.md#row:beta        the row 008 holds: one waits (both write on that row; the reference repeats their order)
+  019 notes.md#new:block:one   the block 009 adds: claimed only by a self-check (done one after the other, the second
+                               would not be new: there is no serial result)
 Merges of 007+008 and of 013+014 are held back until both tasks of the pair are claimed, so that the second to merge always meets
 a conflict the gate must join (the record says Rows-Joined, and the files must equal the one-by-one reference byte for byte).
 A second phase of every seed, after the others, runs HACK-015 (holds consts.py#RATE and ALSO edits LEVEL) and HACK-016 (holds
@@ -59,8 +67,9 @@ Run: python3 kit/.uak/tests/test_parallel_serial.py            the short set of 
      python3 kit/.uak/tests/test_parallel_serial.py --long     the long set: twenty seeds (or UAK_PARALLEL_SERIAL=long)
      python3 kit/.uak/tests/test_parallel_serial.py --seed N   one seed, again, as it was drawn
      python3 kit/.uak/tests/test_parallel_serial.py --case NAME   one of the six names (the five of the plan and the_checks_can_fail)
-On Windows the short set is smaller (two tasks that meet, no breakers, no pair of merges, the cheapest self-check) because the Windows shards are full; the result line
-and a NOTE say so, and --long runs everything there too.
+On Windows the short set is smaller (the three tasks that meet on a function and on a directory, the kills, the two merges at
+once, the self-checks that only claim; no breakers, no self-check that builds and merges) so that the file stays under 300 s
+there; the result line and a NOTE say what it skips, and --long runs everything there too.
 When a seed fails: the seed, the smallest order that still fails (tasks and steps dropped while it fails, a few tries),
 and the commands that reproduce it are printed, and the run stops there. The result line says which set ran and how many
 seeds (PARALLEL_SERIAL_RESULT PASS short seeds=N ...). Standard library only."""
@@ -125,6 +134,15 @@ def block(name, task):
     return "<!-- uak-region:begin %s -->\n%s wrote this block.\n<!-- uak-region:end %s -->\n" % (name, task, name)
 
 
+def on_row(text, key, task):
+    """The task's ID at the end of the row KEY of the table, whatever other tasks wrote on that row before (two tasks that
+    hold one row run one after the other, in either order: the reference repeats that order)."""
+    new, n = re.subn(r"(?m)^(\| `%s` \| .*?) \|$" % re.escape(key), r"\1 %s |" % task, text)
+    if n != 1:
+        raise Failure("fixture: the row %s occurs %d times" % (key, n))
+    return new
+
+
 # task -> (Paths, {file: change(text) -> text}); the change is one line (or one block) with the task's ID in its own region
 TASKS = {
     "HACK-001": ("work/src/whole_a.py", {"work/src/whole_a.py": lambda t: t + "# HACK-001 was here\n"}),
@@ -140,7 +158,7 @@ TASKS = {
     "HACK-007": ("work/docs/table.md#row:alpha",
                  {"work/docs/table.md": lambda t: one_sub(t, "| `alpha` | first |\n", "| `alpha` | first HACK-007 |\n")}),
     "HACK-008": ("work/docs/table.md#row:beta",
-                 {"work/docs/table.md": lambda t: one_sub(t, "| `beta` | second |\n", "| `beta` | second HACK-008 |\n")}),
+                 {"work/docs/table.md": lambda t: on_row(t, "beta", "HACK-008")}),
     "HACK-009": ("work/docs/notes.md#new:block:one",
                  {"work/docs/notes.md": lambda t: one_sub(t, "<!-- anchor one -->\n", "<!-- anchor one -->\n" + block("one", "HACK-009"))}),
     "HACK-010": ("work/docs/notes.md#new:block:two",
@@ -154,6 +172,13 @@ TASKS["HACK-013"] = ("work/docs/table.md#new:row:delta",
                      {"work/docs/table.md": lambda t: t + "| `delta` | fourth HACK-013 |\n"})
 TASKS["HACK-014"] = ("work/docs/table.md#new:row:epsilon",
                      {"work/docs/table.md": lambda t: t + "| `epsilon` | fifth HACK-014 |\n"})
+# A file under the directory HACK-011 holds (work/tools/): the second of the two to claim waits for the first (UAK-229 second
+# review, 2026-12-01: no task held a path under a directory another held, and the kit's prefix test went untested).
+TASKS["HACK-017"] = ("work/tools/keep.sh",
+                     {"work/tools/keep.sh": lambda t: one_sub(t, "echo keep\n", "echo keep  # HACK-017\n")})
+# The same row as HACK-008 (row:beta): two rows of one table that meet, so one waits.
+TASKS["HACK-018"] = ("work/docs/table.md#row:beta",
+                     {"work/docs/table.md": lambda t: on_row(t, "beta", "HACK-018")})
 STRAY = {}
 TASKS["HACK-015"] = ("work/src/consts.py#RATE",
                      {"work/src/consts.py": lambda t: re.sub(r"^(RATE = 1.*)$", r"\1  # HACK-015", t, flags=re.M)})
@@ -161,7 +186,12 @@ STRAY["HACK-015"] = {"work/src/consts.py": lambda t: re.sub(r"^(LEVEL = 2.*)$", 
 TASKS["HACK-016"] = ("work/docs/table.md#row:gamma",
                      {"work/docs/table.md": lambda t: re.sub(r"^(\| `gamma` \| third.*) \|$", r"\1 HACK-016 |", t, flags=re.M)})
 STRAY["HACK-016"] = {"work/src/whole_a.py": lambda t: t + "# STRAY-016\n"}
-ALL_TASKS = tuple(t for t in TASKS if t not in STRAY)
+# Claimed only by a self-check, never run to the end: the same new block as HACK-009. Done one after the other, the second
+# would be refused by `done` ("already has block:one in the base, so it is not new"), so there is no serial result to compare.
+CLAIM_ONLY = ("HACK-019",)
+TASKS["HACK-019"] = ("work/docs/notes.md#new:block:one",
+                     {"work/docs/notes.md": lambda t: one_sub(t, "<!-- anchor one -->\n", "<!-- anchor one -->\n" + block("one", "HACK-019"))})
+ALL_TASKS = tuple(t for t in TASKS if t not in STRAY and t not in CLAIM_ONLY)
 BREAKERS = tuple(STRAY)   # the tasks that try to break the rule: a second phase of every seed, after the others
 # Pairs whose merges must meet: each merge waits until the other task is claimed, so the second one to merge was cut from a
 # base without the first one's lines and the gate has to join them (adjacent rows; two rows added at the end of one table).
@@ -430,6 +460,19 @@ class Plan:
             self.agent[task] = "agent-%d" % (index + 1)
             self.chain[self.agent[task]].append(task)
             self.reviewer[task] = rng.choice(REVIEWERS)
+        # The merge of a pair that must join waits for the other one's claim. A task that meets one of the pair (HACK-018 the
+        # row of HACK-008) waits for that one's merge, so it must not stand before the other one of the pair in its agent's
+        # chain (one identity = one live task): the other one moves up, just before it (seed 1, 2026-12-01: 018 before 007 in
+        # agent-3's chain, 008's merge waiting for 007's claim, 018 waiting for 008: nothing could move).
+        for a, b in JOIN_PAIRS:
+            for held, other in ((a, b), (b, a)):
+                if held not in self.agent or other not in self.agent:
+                    continue
+                mine = self.chain[self.agent[other]]
+                for x in list(mine):
+                    if x not in (a, b) and overlap(x, held) and mine.index(x) < mine.index(other):
+                        mine.remove(other)
+                        mine.insert(mine.index(x), other)
         # one random order of every step that keeps each task's steps in sequence, and an agent's next claim after its
         # previous hand-in (one identity = one live task)
         cursor = {t: 0 for t in self.tasks}
@@ -1115,7 +1158,53 @@ MUTANTS = {
          'git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims refs/uak/candidate:refs/heads/"$BASE" > "$TXROOT/merge-push" 2>&1 && return 0',
          '{ git -C "$TX" push --porcelain origin refs/uak/candidate:refs/heads/"$BASE" && git -C "$TX" push --porcelain origin HEAD:refs/heads/claims; } > "$TXROOT/merge-push" 2>&1 && return 0', 1)]),
 }
-CHEAPEST = ("overlap",)   # what runs on Windows, whose shard has no room (the second cheapest, split, did not fit: 1441 of 1440 s)
+# One rule of the kit's overlap reading (lib/backlog.sh overlaps and overlap_on, the same lines twice) turned off per entry, one
+# for each way the Paths of two tasks meet (UAK-229 second review: the prefix test was off and nothing noticed). A rule that
+# makes two reserves meet is turned off and the pair that meets that way is claimed by two agents: both get it, and the test
+# must say so; a rule that keeps two reserves apart is turned off and the pair that shares the file that way is claimed: the
+# second is refused, and the test must say the refusal names Paths that do not meet.
+_OV = ".uak/bin/lib/backlog.sh"
+_ROW = "if(nx ~ /^row:/ || ny ~ /^row:/) return nx==ny"
+MUTANTS.update({
+    "prefix": ("the directory rule off (a file under a directory another task holds never meets it)", [
+        (_OV, 'if(px=="." || py=="." || index(px,py "/")==1 || index(py,px "/")==1) return 1', 'if(px=="." || py==".") return 1', 2)]),
+    "whole": ("the whole-file rule off (a whole file never meets a region of it)", [
+        (_OV, '      if(sx=="" || sy=="") return 1\n', '      if(0) return 1\n', 2)]),
+    "function": ("the function rule off (one function of a file never meets itself)", [
+        (_OV, '      return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1\n', '      return 0\n', 2)]),
+    "function-apart": ("the function rule off the other way (two functions of one file always meet)", [
+        (_OV, '      return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1\n', '      return 1\n', 2)]),
+    "new-same": ("the new-block rule off one way (one new block of a file never meets itself)", [
+        (_OV, 'if(kx=="new" && ky=="new") return nx==ny', 'if(kx=="new" && ky=="new") return 0', 2)]),
+    "row-same": ("the row rule off one way (one row of a table never meets itself)", [
+        (_OV, _ROW, _ROW.replace("return nx==ny", "return 0"), 2)]),
+    "row-apart": ("the row rule off the other way (two rows of one table always meet)", [
+        (_OV, _ROW, _ROW.replace("return nx==ny", "return 1"), 2)]),
+    "new-apart": ("the new-block rule off (two new blocks of one file always meet)", [
+        (_OV, 'if(kx=="new" && ky=="new") return nx==ny', 'if(kx=="new" && ky=="new") return 1', 2)]),
+    "files-apart": ("the file rule off (two different whole files always meet)", [
+        (_OV, '      if(px!=py) return 0\n', '      if(0) return 0\n', 2)]),
+})
+# The pair each claim self-check claims, in this order (the second claim is the one the broken kit gets wrong).
+CLAIM_CHECKS = {
+    "overlap": ("HACK-003", "HACK-011"),       # one function, held by two tasks
+    "function": ("HACK-003", "HACK-011"),
+    "function-apart": ("HACK-003", "HACK-004"),  # fn_one and fn_two
+    "prefix": ("HACK-011", "HACK-017"),        # work/tools/ and work/tools/keep.sh
+    "whole": ("HACK-005", "HACK-012"),         # consts.py#RATE and the whole consts.py
+    "row-same": ("HACK-008", "HACK-018"),      # row:beta twice
+    "row-apart": ("HACK-007", "HACK-008"),     # row:alpha and row:beta
+    "new-apart": ("HACK-009", "HACK-010"),     # new:block:one and new:block:two
+    "new-same": ("HACK-009", "HACK-019"),      # new:block:one twice (HACK-019 is claimed only here, see CLAIM_ONLY)
+    "files-apart": ("HACK-001", "HACK-002"),   # whole_a.py and whole_b.sh
+}
+# The way each pair of tasks meets, and the self-check that turns the kit's rule for it off (printed with the result).
+WAYS = (("whole files", "HACK-001/002 (two files), HACK-012/005 (a whole file and a region of it)", ("files-apart", "whole")),
+        ("functions of one file", "HACK-003/011 (one function), HACK-003/004 (two functions)", ("function", "overlap", "function-apart")),
+        ("rows of one table", "HACK-008/018 (one row), HACK-007/008 (adjacent rows, joined by the gate)", ("row-same", "row-apart", "join")),
+        ("new blocks", "HACK-009/010 (two new blocks of one file), HACK-009/019 (one new block, claims only)", ("new-apart", "new-same")),
+        ("a file and a directory above it", "HACK-011/017 (work/tools/ and work/tools/keep.sh)", ("prefix",)))
+CHEAPEST = tuple(CLAIM_CHECKS)   # what runs on Windows: the claim self-checks (two claims each); the others build and merge
 
 
 def mutant_runner(r, key, scratch):
@@ -1145,14 +1234,20 @@ def selfcheck(r, key, scratch):
     """The test's own checks against the broken kit: returns (flagged, what it said). Never raises for a kit that behaves
     well: that is the finding (flagged False)."""
     mr = mutant_runner(r, key, scratch)
-    if key == "overlap":   # two tasks of one function: the kit must refuse the second claim; broken, it takes it
-        run = Run(mr, "sc-overlap", small_plan(1, ["HACK-003", "HACK-011"]))
-        for t in run.plan.tasks:
-            if run.do(Step(t, "claim")) != "ok":
-                return False, "the second claim was refused: the broken kit still holds the rule"
-        run.quiet("self-check")
-        said = run.problems.get("any_order_gives_what_one_after_another_gives", [])
-        return bool(said), (said or ["nothing said"])[0]
+    if key in CLAIM_CHECKS:   # two claims, one after the other: the test's own judge of a refusal (do) and of two live
+        pair = CLAIM_CHECKS[key]   # claims (quiet) must notice what the broken rule lets through or refuses
+
+        def claims(runner, name):
+            run = Run(runner, name, small_plan(1, list(pair)))
+            got = [run.do(Step(t, "claim")) for t in pair]
+            run.quiet("self-check")
+            return run.problems.get("any_order_gives_what_one_after_another_gives", []), got
+        if any(t in CLAIM_ONLY for t in pair):   # a pair the seeds never run: the real kit first, where nothing may be said
+            said, got = claims(r, "sc-real-" + key)
+            if said or got[1] == "ok":
+                return False, "the real kit is judged wrong on %s too (claims %s): %s" % (" and ".join(pair), got, (said or ["both claimed"])[0][:160])
+        said, got = claims(mr, "sc-" + key)
+        return bool(said), (said or ["nothing said (claims of %s: %s)" % (" and ".join(pair), ", ".join(got))])[0][:200]
     if key == "region":   # a branch that gained a line outside its region after the approval: the gate must refuse it
         run = Run(mr, "sc-region", small_plan(1, [], breakers=["HACK-015"]))
         run.until_refused = True
@@ -1190,12 +1285,17 @@ def the_checks_can_fail(r, keys=None):
         except Stop as exc:
             flagged, said = False, "the scenario could not run: %s" % exc
         return key, flagged, said, time.monotonic() - t0
+    caught = {}
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         for key, flagged, said, secs in pool.map(one, keys):
+            caught[key] = flagged
             lines.append("self-check %s: %s: %s (%.0fs)" % (key, MUTANTS[key][0], "flagged" if flagged else "NOT FLAGGED", secs))
             lines.append("    " + said.replace("\n", " ")[:200])
             if not flagged:
                 problems.append("against the kit with %s, this test's own checks said nothing: %s" % (MUTANTS[key][0], said))
+    for way, pairs, checks in WAYS:   # every way two reserves meet: its pairs, and its rule turned off (caught or not run here)
+        lines.append("way %s: %s; rule off: %s" % (way, pairs, ", ".join(
+            "%s %s" % (k, "caught" if caught.get(k) else "NOT CAUGHT" if k in caught else "not run here") for k in checks)))
     return problems, lines
 
 
@@ -1266,7 +1366,7 @@ def main():
     seeds = args.seed or (LONG_SEEDS if long_set else SHORT_SEEDS)
     label = "seeds %s" % ",".join(map(str, args.seed)) if args.seed else ("long" if long_set else "short")
     tasks = args.tasks.split(",") if args.tasks else list(ALL_TASKS)
-    bad = [t for t in tasks if t not in TASKS or t in STRAY]
+    bad = [t for t in tasks if t not in TASKS or t in STRAY or t in CLAIM_ONLY]
     if bad:
         print("unknown tasks: %s" % bad)
         return 2
@@ -1275,15 +1375,17 @@ def main():
     reduced = None
     breakers = BREAKERS
     if os.name == "nt" and not long_set and not args.seed and not args.tasks:
-        # The Windows shards are full (test_ci_shards keeps the longest under 80 % of its bound): the whole short set took
-        # 471 s there, and an entry above about 150 s makes that test fail. So the short set is two tasks that meet
-        # (003 and 011, the same function: one waits), with the three kills, and the pair of merges is not run. Said, never silent.
-        tasks = ["HACK-003", "HACK-011"]
+        # The whole short set took 471 s on Windows (before the cut of the first review), over the 300 s past which a failing file is
+        # not run again (test_ci_shards: no_file_takes_more_than_300_s_on_windows). So the short set there is the three tasks
+        # that meet (003 and 011 on one function, 011 and 017 on a directory and a file under it) with the kills, the two
+        # merges at once, and the self-checks that only claim (every rule of the overlap reading, one way and the other); the
+        # breakers and the self-checks that build and merge (region, lock, join, ours, split) run on Linux and macOS. Said, never silent.
+        tasks = ["HACK-003", "HACK-011", "HACK-017"]
         breakers = ()
-        wanted = [c for c in wanted if c != "two_merges_at_once_write_the_base_once"]
         checks_keys = list(CHEAPEST)
-        reduced = ("windows short set: 2 of 14 tasks (HACK-003, HACK-011), no breakers, no two merges at once, %d of %d self-checks (%s); "
-                   "--long runs everything" % (len(CHEAPEST), len(MUTANTS), ", ".join(CHEAPEST)))
+        skipped = [k for k in MUTANTS if k not in CHEAPEST]
+        reduced = ("windows short set: 3 of %d tasks (%s), no breakers (HACK-015, HACK-016), %d of %d self-checks (not %s); "
+                   "--long runs everything" % (len(ALL_TASKS), ", ".join(tasks), len(CHEAPEST), len(MUTANTS), ", ".join(skipped)))
     totals = collections.defaultdict(list)
     started = time.monotonic()
     if reduced:
@@ -1359,7 +1461,7 @@ def main():
                 note = "not run: stopped at seed %s before it, on: %s" % (failed[0], "; ".join(
                     "%s: %s" % (k, v[0][:200]) for k, v in sorted(failed[1].problems.items()) if v)[:400])
         print(("PASS " if ok else "FAIL ") + name + " (%s)" % note)
-    if reduced:
+    if reduced and "two_merges_at_once_write_the_base_once" not in wanted:
         print("SKIP two_merges_at_once_write_the_base_once (%s)" % reduced)
     secs = time.monotonic() - started
     print("PARALLEL_SERIAL_RESULT %s %s seeds=%d tasks=%d in %.0fs%s" % (
