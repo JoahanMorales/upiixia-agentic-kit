@@ -1617,8 +1617,8 @@ def a_phone_shows_one_column(root, tmp):
 
 # ---------------------------------------------------------------- UAK-216: the empty component gives the fix, Cost per task reads minutes and days
 EMPTIES = ["queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown", "checks", "deploy"]
-FIXES = {"countdown": "uak clock", "deploy": "Live-URL", "clock": "Mode", "cost": "uak tokens"}   # the others have nothing wrong to fix: their second part is plain words (every_command_of_an_empty_state_is_whole)
-PLAIN = ("queue", "blockers", "talk", "mine", "merges")
+FIXES = {"countdown": "uak clock", "deploy": "Live-URL", "cost": "uak tokens", "checks": "uak dash"}   # the others have nothing wrong to fix: their second part is plain words (every_command_of_an_empty_state_is_whole)
+PLAIN = ("queue", "blockers", "talk", "mine", "merges", "clock")   # clock: a marathon project is not broken, the mode is the team's choice
 EMPTY_PROBE = """() => { const mono = (() => { const i = document.createElement('i'); i.style.fontFamily = 'var(--mono)'; document.body.append(i); const f = getComputedStyle(i).fontFamily; i.remove(); return f; })();
   const r = e => e.getBoundingClientRect();
   return Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why'), wh = w && w.querySelector('.wh'), fx = w && (w.querySelector('.fx') || w.querySelector('.hn'));
@@ -1806,32 +1806,44 @@ def command_problems(root, pill):
     return bad + (["placeholders are in capitals: %r" % loose] if loose else [])
 
 
+ASK_AGAIN = "The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest."
 EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the second line: the exact command or line (a) or what fills it (b), how the claims are changed)]
+    # When each happens is read from the code that produces it (the page's model and lib/dash.py); every_fix_moves_its_state runs each (a)
+    # in a project of the kit and checks that it moves its state.
     "queue": [("none", "b", "No review is waiting.", "A task shows here when its agent hands it in.", lambda d: None)],
-    "blockers": [("none", "b", "Nothing waits for another task.", "A task shows here when it lists another under Depends on in .uak/TASKS.md.", lambda d: None)],
+    "blockers": [("none", "b", "Nothing waits for another task.", "A task shows here when another open task lists it under Depends on in .uak/TASKS.md.", lambda d: None)],
     "talk": [("none", "b", "No messages yet.", "A message shows here when someone sends one.", lambda d: None)],
-    "mine": [("unknown", "b", "No agent of yours is known yet.", "Your agents show here once one of them has started a task.", lambda d: None),
-             ("idle", "b", "None of your agents is working.", "An agent shows here while it works on a task of yours.", lambda d: d.update(agents=[dict(d["agents"][0], name="ana", is_human=True, human="ana", tasks=[])]))],
+    "mine": [("unknown", "b", "No agent of yours is known on the board yet.", "Your agents show here once you and an agent named after you are seen on the board.", lambda d: None),
+             ("idle", "b", "No agent of yours is on the board.", "An agent shows here once one named after you is seen on the board.", lambda d: d.update(agents=[dict(d["agents"][0], name="ana", is_human=True, human="ana", tasks=[])]))],
     "merges": [("none", "b", "Nothing has been integrated yet.", "A task shows here when it is integrated.", lambda d: None)],
-    "clock": [("marathon", "a", "Only in Hackathon mode.", "Mode: sprint", lambda d: d.update(mode="marathon")),
-              ("no freeze", "a", "No freeze is set.", "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=0))],
-    "cost": [("no spend", "a", "No token spend recorded.", "uak tokens --publish", lambda d: None),
-             ("no estimate", "a", "No task with spend has an estimate to read.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate=""))),
-             ("unreadable", "a", "The estimates of the tasks with spend are not readable.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate="2 h, 3 d")))],
-    "countdown": [("no deadline", "a", "No deadline is set.", "uak clock START DEADLINE --write", lambda d: None)],
-    "checks": [("not_asked", "a", "The forge has not been asked yet.", "uak dash", lambda d: None),
-               ("no_prs", "b", "No task has an open pull request.", "Checks show here when a task has an open pull request.", lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
-               ("no_forge", "a", "No forge to ask", "git remote add origin URL", lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0})),
-               ("no_tool", "a", "The forge tool (gh) is not installed.", "https://cli.github.com", lambda d: d.update(checks={"state": "no_tool", "prs": [], "names": [], "count": 0})),
-               ("no_network", "a", "No network: the forge could not be reached.", "uak dash", lambda d: d.update(checks={"state": "no_network", "prs": [], "names": [], "count": 0})),
-               ("unparsable", "a", "The forge answered something that could not be read.", "gh --version", lambda d: d.update(checks={"state": "unparsable", "prs": [], "names": [], "count": 0})),
-               ("timeout", "a", "The forge did not answer in 5 s.", "uak dash", lambda d: d.update(checks={"state": "timeout", "seconds": 5, "prs": [], "names": [], "count": 0})),
-               ("error", "a", "The forge failed:", "gh auth status", lambda d: d.update(checks={"state": "error", "why": "bad credentials", "prs": [], "names": [], "count": 0}))],
-    "deploy": [("none", "a", "No Live-URL is set", "Live-URL: https://your.app", lambda d: None),
-               ("off", "a", "The live check is off", "Live-Check: on", lambda d: d.update(deploy={"state": "off"})),
-               ("invalid", "a", "The Live-URL is not an https address", "Live-URL: https://your.app", lambda d: d.update(deploy={"state": "invalid", "url": "http://x.dev"})),
-               ("waiting", "a", "Waiting for the first answer from", "uak dash --watch", lambda d: d.update(deploy={"state": "waiting", "url": "https://x.dev"})),
-               ("error", "a", "The live check failed:", "uak dash --watch", lambda d: d.update(deploy={"state": "error", "url": "https://x.dev", "why": "no answer"}))],
+    "clock": [("marathon", "b", "Only in Hackathon mode.", "This project is not in Hackathon mode, so there is no event to time.", lambda d: d.update(mode="marathon")),
+              ("no mode", "b", "Only in Hackathon mode.", "This project is not in Hackathon mode, so there is no event to time.", lambda d: d.update(mode="")),
+              ("no freeze", "a", "No freeze is set. Run this, commit and push .uak/PROJECT.md", "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=0)),
+              ("not started", "b", "Nothing to time yet.", "The clock starts when the first agent or message is seen on the board.", lambda d: d.update(mode="sprint", started=0)),
+              ("freeze before", "a", "The freeze is before the work began.", "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=d["started"] - 60))],
+    "cost": [("no spend", "a", "No token spend is on the board yet.", "uak tokens --publish", lambda d: None),
+             ("outside the plan", "b", "Tokens were spent, but on no task of the plan.", "A task shows here once tokens are spent in its worktree.", lambda d: d.update(tokens={"total": 9, "by_task": {"main": 9}, "by_harness": {}, "by_scope": {}})),
+             ("no estimate", "a", "Token spend without an estimate: T-1.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate=""))),
+             ("unreadable", "a", "Estimates that cannot be read: T-1, T-2, T-3 and 2 more.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 45, "by_task": dict(("T-%d" % i, 9) for i in range(1, 6)), "by_harness": {}, "by_scope": {}}),
+                                                                                                                      [t.update(estimate="soon") for t in d["tasks"]]))],
+    "countdown": [("no deadline", "a", "No deadline is set. Run this, then commit and push .uak/PROJECT.md", "uak clock START DEADLINE --write", lambda d: None)],
+    "checks": [("not_asked", "a", "Checks have not been read yet.", "uak dash", lambda d: None),
+               ("no_prs", "b", "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request.", lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
+               # a claimed task records `PR: -` and dash.py counts it as a pull request that is not on GitHub (no_forge, count 0): it has none
+               ("no_forge, PR: -", "b", "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request.", lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="-"))),
+               ("no_forge, a pull request elsewhere", "b", "Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.", "A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.",
+                lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="https://gitlab.com/o/r/-/merge_requests/3"))),
+               ("no_forge, the remote", "b", "Checks are read from GitHub only, and this project's remote is not on GitHub.", "They show here when the remote is a GitHub repository.", lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 2})),
+               ("no_tool", "b", "The forge tool, gh, is not found on this computer. Install it from:", "https://cli.github.com", lambda d: d.update(checks={"state": "no_tool", "prs": [], "names": [], "count": 0})),
+               ("no_network", "b", "No network: the forge could not be reached.", ASK_AGAIN, lambda d: d.update(checks={"state": "no_network", "prs": [], "names": [], "count": 0})),
+               ("unparsable", "b", "The forge answered something that could not be read:", ASK_AGAIN, lambda d: d.update(checks={"state": "unparsable", "why": "the answer is not the JSON asked for", "prs": [], "names": [], "count": 0})),
+               ("timeout", "b", "The forge did not answer in 5 s.", ASK_AGAIN, lambda d: d.update(checks={"state": "timeout", "seconds": 5, "prs": [], "names": [], "count": 0})),
+               ("error", "b", "The forge failed: bad credentials", ASK_AGAIN, lambda d: d.update(checks={"state": "error", "why": "bad credentials", "prs": [], "names": [], "count": 0}))],
+    "deploy": [("none", "a", "No Live-URL is set in .uak/PROJECT.md.", "Live-URL: YOUR-HTTPS-ADDRESS", lambda d: None),
+               ("off", "a", "The live check is off in .uak/PROJECT.md.", "Live-Check: on", lambda d: d.update(deploy={"state": "off"})),
+               ("invalid", "a", "The Live-URL is not an https address without a password: http://x.dev.", "Live-URL: YOUR-HTTPS-ADDRESS", lambda d: d.update(deploy={"state": "invalid", "url": "http://x.dev"})),
+               ("waiting", "a", "No answer yet from x.dev: the live check asks only while this runs:", "uak dash --watch", lambda d: d.update(deploy={"state": "waiting", "url": "https://x.dev", "watch": False})),
+               ("error", "b", "The live check ran into a problem: no answer", "The dashboard tries again each time it is rebuilt.", lambda d: d.update(deploy={"state": "error", "url": "https://x.dev", "why": "no answer"}))],
 }
 COMMAND_PROBE = """() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why');
   return { n: t.getAttribute('data-c'), lis: c.querySelectorAll('li').length, wh: w && w.querySelector('.wh') ? w.querySelector('.wh').textContent.trim() : null,
@@ -1892,7 +1904,187 @@ def two_estimates_are_not_read_as_the_first(root, tmp):
     assert len(mine) == 1 and "not readable" not in text_of(mine[0]), "one estimate in two units is read: %r" % [text_of(r) for r in mine]
 
 
-NEW_LAYOUT_CASES = [an_empty_component_gives_the_fix, cost_reads_minutes_and_days, an_unreadable_estimate_is_not_zero, every_command_of_an_empty_state_is_whole, two_estimates_are_not_read_as_the_first]
+# ---------------------------------------------------------------- UAK-216 (after the second review): a fix the page shows is proved by doing it
+# The second review found three fixes that fix nothing (a command already running, a mode that is the team's choice, a remote that
+# exists); the checks above compared the page with a table copied from the page. Here the kit itself is the judge: a project of the kit
+# is put in each empty state, the pill the page shows is done (a `uak` command run, a line written, its placeholders replaced), with
+# the steps the sentence names (commit and push, an agent's next command), and the dashboard is rebuilt by `uak dash`: the state must move.
+FIX_VALUES = {"START": "2026-12-01 09:00", "DEADLINE": "2026-12-02 09:00", "YOUR-HTTPS-ADDRESS": "https://127.0.0.1:9"}   # port 9 refuses at once: a miss, no network
+DRIVEN = {("checks", "not_asked"), ("countdown", "no deadline"), ("clock", "no freeze"), ("cost", "no spend"), ("cost", "no estimate"), ("cost", "unreadable"),
+          ("deploy", "none"), ("deploy", "waiting"), ("deploy", "invalid"), ("deploy", "off")}
+# (a) states not driven here, each with why. Every (b) state, driven or not, is checked to draw no pill in every_command_of_an_empty_state_is_whole;
+# the (b) states of Checks need a forge (gh and GitHub) and the error of Deployment a failed write or an exception: nothing a person runs fixes them.
+NOT_DRIVEN = {("clock", "freeze before"): "the same command as no freeze, driven here; reaching it needs a freeze set before the first agent was seen"}
+
+
+class FixProject:
+    """A project of the kit (test_hack's fixture: the kit copied in, a local bare remote, claims made by a real claim), its dashboard built
+    by the kit's own `uak dash`, and the page read in Chromium: what each component shows, by name."""
+
+    def __init__(self, root, tmp):
+        from test_hack import Runner
+        self.root, self.tmp, self.n = root, tmp, 0
+        self.r = Runner(root, tmp, resolve_binary("bash"), resolve_binary("git"))
+        self.f = self.r.fixture("fix", count=1, paths={"HACK-001": "src/one.txt"})
+        self.c = self.f.clones[0]
+        self.out = tmp / "dash-out"
+        self.env = {"UAK_AGENT": "agent-1", "UAK_REMOTE": "origin", "CLAUDE_CONFIG_DIR": str(tmp / "claude"), "CODEX_HOME": str(tmp / "nocodex")}
+        p = self.c / ".uak/PROJECT.md"
+        p.write_text(p.read_text(encoding="utf-8") + "Mode: sprint\n", encoding="utf-8")
+        t = self.c / ".uak/TASKS.md"
+        t.write_text(re.sub(r"(?m)^- \*\*Estimate:\*\*.*\n", "", t.read_text(encoding="utf-8")), encoding="utf-8")
+        self.push("a sprint project; HACK-001 has no estimate")
+        self.f.claim(0, "HACK-001")
+
+    def push(self, why):
+        if self.r.g(self.c, "status", "--porcelain").stdout.strip():
+            self.r.g(self.c, "commit", "-qam", why)
+            self.r.g(self.c, "push", "-q", "origin", "main")
+
+    def uak(self, *args):
+        return self.r.run([self.r.bash, ".uak/bin/uak"] + list(args), cwd=self.c, env=self.env, allowed=None)
+
+    def data(self):
+        text = (self.out / "data.js").read_text(encoding="utf-8")
+        return json.loads(text[text.index("=") + 1:].strip().rstrip(";"))
+
+    def dash(self):
+        done = self.uak("dash", "--out", str(self.out))
+        assert done.returncode == 0, done.stderr[-800:]
+        return self.data()
+
+    def shown(self, data):
+        self.n += 1
+        page = self.tmp / ("page-%d" % self.n)
+        page.mkdir()
+        data = dict(data, repo="demo")   # the viewer's arrangement is kept per project name (KEY)
+        with browser(self.root, page, data, seed=with_tiles([(n, "M") for n in EMPTIES])) as pg:
+            got = {g["n"]: g for g in pg.evaluate(COMMAND_PROBE)}
+            nil = pg.evaluate("() => Object.fromEntries(Array.from(document.querySelectorAll('.deck > .tile')).map(t => [t.getAttribute('data-c'), t.classList.contains('nil')]))")
+            assert not pg.errors, pg.errors
+        for n in got:
+            got[n]["nil"] = nil[n]
+        return got
+
+    def write_line(self, key, line, task=None):
+        """LINE in place of the line of KEY (bullets and bold tolerated), else added: in .uak/TASKS.md under TASK's heading, else in .uak/PROJECT.md."""
+        p = self.c / (".uak/TASKS.md" if task else ".uak/PROJECT.md")
+        lines = p.read_text(encoding="utf-8").splitlines()
+        lo, hi = 0, len(lines)
+        if task:
+            lo = [i for i, x in enumerate(lines) if x.startswith("## %s " % task)][0] + 1
+            hi = next((i for i in range(lo, len(lines)) if lines[i].startswith("## ")), len(lines))
+        same = [i for i in range(lo, hi) if re.match(r"^[-* ]*\**%s\**:" % re.escape(key), lines[i])]
+        if same:
+            lines[same[0]] = line
+        else:
+            lines.insert(lo if task else hi, line)
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    def watch(self, words):
+        """`uak dash --watch`, started here and ended here (its own process group) once its first refresh is written."""
+        before = (self.out / "data.js").stat().st_mtime_ns
+        with open(str(self.tmp / "watch.log"), "w") as log:
+            proc = subprocess.Popen([self.r.bash, ".uak/bin/uak"] + words, cwd=str(self.c), env=dict(self.r.env, **self.env), stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                end = time.monotonic() + 90
+                while time.monotonic() < end and (self.out / "data.js").stat().st_mtime_ns == before:
+                    time.sleep(0.5)
+            finally:
+                try:
+                    os.killpg(proc.pid, 15)
+                except OSError:
+                    pass
+                try:
+                    proc.wait(15)
+                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, 9)
+                    proc.wait(15)
+        assert (self.out / "data.js").stat().st_mtime_ns != before, "--watch wrote no refresh: %s" % (self.tmp / "watch.log").read_text()[-600:]
+
+    def apply(self, pill, task=None):
+        """Do what PILL says, its placeholders replaced by valid values: run the `uak` command, or write the line."""
+        if pill.startswith("uak "):
+            import shlex
+            words = [FIX_VALUES.get(w, w) for w in shlex.split(pill)][1:]
+            if words[0] == "dash":
+                words += ["--out", str(self.out)]   # where this test reads the page's data; the command is the pill's
+            if "--watch" in words:
+                return self.watch(words)
+            done = self.uak(*words)
+            assert done.returncode == 0, "%r failed: %s %s" % (pill, done.stdout[-400:], done.stderr[-400:])
+            return
+        key, value = pill.split(":", 1)
+        self.write_line(key, key + ":" + " ".join(FIX_VALUES.get(w, w) for w in value.split(" ")), task)
+
+    def fix(self, n, shown, task=None):
+        """Do what component N says (its pill, then each step its sentence names), rebuild with `uak dash`, and check the state moved."""
+        g = shown[n]
+        assert g["nil"] and len(g["fx"]) == 1 and g["hn"] is None, "%s: an empty state with one fix in its pill: %r" % (n, g)
+        self.apply(g["fx"][0], task)
+        if "commit and push" in g["wh"]:
+            self.push("the fix of " + n)
+        if "agent's next command" in g["wh"]:
+            self.f.hack(0, "heartbeat", "HACK-001")
+        after = self.shown(self.dash())
+        assert not after[n]["nil"] or after[n]["wh"] != g["wh"], "%s: %r (%r) did not move its state: still %r" % (n, g["fx"][0], g["wh"], after[n]["wh"])
+        return after
+
+
+def every_fix_moves_its_state(root, tmp):
+    """UAK-216 (the second review): every pill of a kind-(a) empty state, done in a project of the kit that is in that state, moves the state;
+    a placeholder pasted unchanged moves nothing and asks nothing; the states with nothing to fix show no pill."""
+    try:
+        import playwright.sync_api  # noqa: F401
+    except ImportError:
+        raise NoBrowser()
+    a = {(n, st[0]) for n, sts in EMPTY_STATES.items() for st in sts if st[1] == "a"}
+    assert a == DRIVEN | set(NOT_DRIVEN), "every (a) state is driven here or says why not: %r" % (a ^ (DRIVEN | set(NOT_DRIVEN)))
+    fx = FixProject(root, tmp)
+    spec = __import__("importlib.util").util.spec_from_file_location("dash_fix_mod", root / ".uak/bin/lib/dash.py")
+    mod = __import__("importlib.util").util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    s = fx.shown(mod.workspace_data(fx.c))   # what setup's page draws: the model built alone, the forge not asked
+    s = fx.fix("checks", s)
+    for n, g in s.items():   # a new project of the kit: what it cannot fix draws words, no pill
+        if g["nil"] and n not in ("countdown", "clock", "cost", "deploy"):
+            assert not g["fx"] and g["hn"], "%s: nothing to fix, no pill: %r" % (n, g)
+    s = fx.fix("countdown", s)
+    s = fx.fix("clock", s)
+    talk = tmp / "claude" / "projects" / (re.sub(r"[^A-Za-z0-9]", "-", str(fx.c.resolve())) + "-wt-hack-001")   # a transcript of HACK-001's worktree
+    talk.mkdir(parents=True)
+    (talk / "t1.jsonl").write_text('{"type":"assistant","message":{"id":"msg_t1","model":"claude-x","usage":{"input_tokens":10,"cache_creation_input_tokens":0,'
+                                   '"cache_read_input_tokens":90000,"output_tokens":5}}}\n', encoding="utf-8")
+    s = fx.fix("cost", s)
+    assert s["cost"]["nil"] and "HACK-001" in s["cost"]["wh"], "the spend is on HACK-001, which has no estimate, and the card names it: %r" % s["cost"]
+    s = fx.fix("cost", s, task="HACK-001")
+    assert not s["cost"]["nil"], s["cost"]
+    fx.write_line("Estimate", "- **Estimate:** soon", "HACK-001")
+    fx.push("an estimate that cannot be read")
+    s = fx.shown(fx.dash())
+    assert s["cost"]["nil"] and "HACK-001" in s["cost"]["wh"], "the card names the task whose estimate it cannot read: %r" % s["cost"]
+    s = fx.fix("cost", s, task="HACK-001")
+    assert s["deploy"]["nil"] and s["deploy"]["fx"], s["deploy"]
+    fx.write_line("Live-URL", s["deploy"]["fx"][0])   # the line pasted as it is: the kit refuses the placeholder as an address
+    fx.push("the placeholder unchanged")
+    same = fx.shown(fx.dash())
+    assert same["deploy"]["wh"] == s["deploy"]["wh"] and not (fx.out / "deploy.json").exists(), "a placeholder moves nothing and asks nothing: %r" % same["deploy"]
+    s = fx.fix("deploy", s)          # no address: the line with an address -> waiting for --watch
+    s = fx.fix("deploy", s)          # waiting: uak dash --watch asks once -> an answer (a miss) is kept
+    fx.write_line("Live-URL", "Live-URL: http://127.0.0.1:9")
+    fx.push("not https")
+    s = fx.shown(fx.dash())
+    assert s["deploy"]["nil"] and "http://127.0.0.1:9" in s["deploy"]["wh"], s["deploy"]
+    s = fx.fix("deploy", s)          # invalid: the line again
+    fx.write_line("Live-Check", "Live-Check: off")
+    fx.push("the check off")
+    s = fx.shown(fx.dash())
+    assert s["deploy"]["nil"] and " off" in s["deploy"]["wh"], s["deploy"]
+    s = fx.fix("deploy", s)          # off: the line that turns it on
+    return "browser"
+
+
+NEW_LAYOUT_CASES = [an_empty_component_gives_the_fix, cost_reads_minutes_and_days, an_unreadable_estimate_is_not_zero, every_command_of_an_empty_state_is_whole, two_estimates_are_not_read_as_the_first, every_fix_moves_its_state]
 
 
 TESTS = [summary_is_a_list_of_components, arrange_mode_shakes_and_respects_reduced_motion, move_hide_and_add_persist_per_viewer,
