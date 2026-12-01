@@ -578,15 +578,10 @@ def file_chain(git, name, lo, hi):
             return chain
     text = git_plain(git, "log", "--first-parent", "-m", "-p", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames",
                      "--format=@@@%H", "%s^..%s" % (lo, hi) if git["parents"].get(lo) else hi, "--", name)
-    chain = None
-    if text is not None:
-        chain = []
-        for sha, d in reversed(list(parse_log(text).items())):
-            f = d["files"].get(fold(name))
-            if d["bad"] or f is None or f["name"] != name or sha in git["boundary"]:
-                chain.append((sha, None))
-            else:
-                chain.append((sha, f))
+    # Every commit git lists here changed `name` against its first parent (a merge that kept the first parent's file is not
+    # listed), `name` is a plain name (the two merges' own diffs read it without quotes) and the range starts after `lo`, which
+    # is no shallow boundary. An entry without the file is still kept as None: "cannot be followed", never a guess.
+    chain = None if text is None else [(sha, d["files"].get(fold(name))) for sha, d in reversed(list(parse_log(text).items()))]
     git["chains"].setdefault(name, []).append((order[lo], order[hi], chain))
     return chain
 
@@ -619,11 +614,28 @@ def lines_meet(a, b):
     return any(s1 <= e2 + 1 and s2 <= e1 + 1 for s1, e1 in a for s2, e2 in b)
 
 
+def present_at(git, probes):
+    """{(rev, path): True when the path exists in that commit's tree, False when not, None when git cannot say}, with ONE
+    `git cat-file --batch-check` for every probe of the run (cached)."""
+    cache = git.setdefault("present", {})
+    todo = sorted(p for p in probes if p not in cache)
+    if todo:
+        text = git_plain(git, "cat-file", "--batch-check", stdin="".join("%s:%s\n" % p for p in todo).encode())
+        rows = text.splitlines() if text is not None else []
+        for p, row in zip(todo, rows if len(rows) == len(todo) else [None] * len(todo)):
+            cache[p] = None if row is None else (False if row.endswith(" missing") else True if len(row.split()) == 3 else None)
+    return cache
+
+
 def judge_pairs(git, pairs, integ):
     """For (earlier-or-later task, other task, overlapping reserve entries) triples: True when the two merged changes touched no
     line and no region in common, False when they did, None when it cannot be told. Regions: both reserved overlapping regions =
     a region in common. Lines: the earlier merge's NEW lines, carried forward through every change the base took between the
-    two (git's own hunks of the file), against the later merge's OLD lines: both in the numbering of the later merge's parent."""
+    two (git's own hunks of the file), against the later merge's OLD lines: both in the numbering of the later merge's parent.
+    A file under the shared reserve that only the earlier merge changed met nothing when it is still there, by that name, at the
+    later merge's parent (or the earlier merge deleted it and added no file, so its lines are gone); when it is not (renamed,
+    deleted, moved into another directory between the two, or renamed by the earlier merge itself) the later merge may have
+    changed its lines under another name: not known. A shared reserve neither merge changed, or only one, is a wait for nothing."""
     res = [None] * len(pairs)
     work = []
     for i, (T, H, ov) in enumerate(pairs):
@@ -642,9 +654,11 @@ def judge_pairs(git, pairs, integ):
         dE, dL = git["diffs"].get(E), git["diffs"].get(L)
         if not dE or not dL or dE["bad"] or dL["bad"] or order is None or E not in order or L not in order or order[E] >= order[L]:
             continue
-        files = [f for f in sorted(set(dE["files"]) & set(dL["files"]))
-                 if any(entry_overlap((f, ""), x) and entry_overlap((f, ""), y) for x, y in ov)]
-        plan.append((i, E, L, files))
+        mine = [f for f in sorted(dE["files"]) if any(entry_overlap((f, ""), x) and entry_overlap((f, ""), y) for x, y in ov)]
+        files = [f for f in mine if f in dL["files"]]
+        added = any(e["status"] == "A" for e in dE["files"].values())
+        alone = [(L + "^1", dE["files"][f]["name"]) for f in mine if f not in dL["files"] and (dE["files"][f]["status"] != "D" or added)]
+        plan.append((i, E, L, files, alone))
         for f in files:
             name = dE["files"][f]["name"]
             lo, hi = span.get(name, (E, L))
@@ -655,19 +669,21 @@ def judge_pairs(git, pairs, integ):
             text = git_plain(git, "rev-list", "--parents", "-n", "1", lo)
             git["parents"][lo] = text.split()[1:] if text else []
         chains[name] = file_chain(git, name, lo, hi)
-    for i, E, L, files in plan:
+    there = present_at(git, {p for *_, alone in plan for p in alone})
+    for i, E, L, files, alone in plan:
         dE, dL = git["diffs"][E], git["diffs"][L]
-        state = True
+        # A file only the earlier merge changed: still there by its name, and the later merge did not touch it, or not known.
+        state = True if all(there.get(p) for p in alone) else None
         for f in files:
             name = dE["files"][f]["name"]
             chain = chains.get(name)
             shas = [s for s, _ in chain] if chain else []
             if dL["files"][f]["name"] != name or not chain or E not in shas or L not in shas:
-                state = None if state is True else state
+                state = None
                 continue
             between = chain[shas.index(E) + 1:shas.index(L)]
             if any(ent is None or ent["status"] != "M" for _, ent in between):
-                state = None if state is True else state   # created, deleted or renamed between: its lines cannot be followed
+                state = None   # created, deleted or renamed between: its lines cannot be followed
                 continue
             rngs = list(dE["files"][f]["new"])
             for _, ent in between:
@@ -861,7 +877,7 @@ def parallel(data, lo, hi, now, git=None):
     for r in data.get("refusals", ()):
         refused.setdefault(r["task"], []).append(r["epoch"])
     git_ok = git is not None and git["subjects"] is not None
-    npairs, idpairs, dropped, nregion = 0, [], 0, 0
+    npairs, idpairs, dropped, nregion, nopen = 0, [], 0, 0, 0
     for t in subj:
         tid = t["id"]
         wins = reclaims(t, planned, first[tid])
@@ -912,7 +928,9 @@ def parallel(data, lo, hi, now, git=None):
                 if not ident and not own and len(ready) == 1 and not g["multi"]:
                     # every member is one stretch: it held the path in the window if it began before the window ended and ended after
                     # it began (the members that began after it ended all ended after it began)
-                    npairs += bisect.bisect_left(g["starts"], rhi) - bisect.bisect_right(g["ends"], rlo)
+                    k = bisect.bisect_left(g["starts"], rhi) - bisect.bisect_right(g["ends"], rlo)
+                    npairs += k
+                    nopen += k if tid not in integ else 0
                     continue
                 for st, en, hid in g["members"]:
                     if st >= rhi:
@@ -926,10 +944,12 @@ def parallel(data, lo, hi, now, git=None):
                         seen.setdefault(hid, [[], ov])[0].extend(cut)
                     else:
                         npairs += 1
+                        nopen += tid not in integ or hid not in integ
         dep_tasks += dep_any
         path_tasks += hold_any
         for hid, (cut, ov) in seen.items():
             npairs += 1
+            nopen += tid not in integ or hid not in integ
             if git_ok and tid in integ and hid in integ and len(idpairs) < FS_CAP:
                 idpairs.append((t, tasks[hid], union(cut), ov))
             elif git_ok and tid in integ and hid in integ:
@@ -967,7 +987,7 @@ def parallel(data, lo, hi, now, git=None):
                   "review": {"hours": hrs(review)} if saw_review else None,
                   "merge": {"hours": hrs(merge)} if saw_approved else None,
                   "person": {"hours": hrs(person)} if saw_approved else None},
-        "false_sharing": {"share": count(nfalse, nknown) if nknown else None, "not_known": nunknown,
+        "false_sharing": {"share": count(nfalse, nknown) if nknown else None, "not_known": nunknown, "not_integrated": nopen,
                           "files": [{"on": k, "hours": hrs(v[0]), "pairs": v[1]} for k, v in top]},
         "regions": count(nreg, nsub) if nsub else None,
     }
@@ -1367,8 +1387,15 @@ def parallel_lines(p, short=False):
         fs = "%s waited pair(s)" % ratio(f["share"]["n"], f["share"]["of"])
     else:
         fs = nk
-    if f["not_known"]:
-        fs += " (%d pair(s) not known: a merge not found, a file whose lines cannot be followed, or more pairs than are read)" % f["not_known"]
+    why = ("a merge not found, a file renamed, deleted or created between the two merges, a diff git cannot give plainly, "
+           "or more pairs than are read")
+    n_open = f.get("not_integrated", 0)
+    if f["not_known"] and n_open == f["not_known"]:
+        fs += " (%d pair(s) not known: a task of the pair is not integrated yet)" % n_open
+    elif f["not_known"] and n_open:
+        fs += " (%d pair(s) not known: %d with a task of the pair not integrated yet; the others: %s)" % (f["not_known"], n_open, why)
+    elif f["not_known"]:
+        fs += " (%d pair(s) not known: %s)" % (f["not_known"], why)
     wide = "most tasks being built at once: %s · on a middle day: %s" % (
         b["most_at_once"] if b["most_at_once"] is not None else nk, "%g" % b["median_day_peak"] if b["median_day_peak"] is not None else nk)
     work = "%.2f h of work per hour of the clock (%.1f h of work in %.1f h from the first claim to the last merge)" % (
@@ -1386,7 +1413,7 @@ def parallel_lines(p, short=False):
          % (hours(w["review"]), hours(w["merge"]), hours(w["person"])),
          "  waits over a file where the merged changes touched no line in common, by the merged lines: " + fs]
     if f["files"]:
-        o.append("    most hours of it: " + " · ".join("%s %.1f h (%d pair(s))" % (x["on"], x["hours"], x["pairs"]) for x in f["files"]))
+        o.append("    most hours of it, per file (a task can wait over several files in the same hours, so these do not add up): " + " · ".join("%s %.1f h (%d pair(s))" % (x["on"], x["hours"], x["pairs"]) for x in f["files"]))
     rg = p["regions"]
     o.append("  tasks whose Paths hold a region and not only whole files: %s" % (ratio(rg["n"], rg["of"]) if rg else nk))
     return o
