@@ -59,7 +59,7 @@ Run: python3 kit/.uak/tests/test_parallel_serial.py            the short set of 
      python3 kit/.uak/tests/test_parallel_serial.py --long     the long set: twenty seeds (or UAK_PARALLEL_SERIAL=long)
      python3 kit/.uak/tests/test_parallel_serial.py --seed N   one seed, again, as it was drawn
      python3 kit/.uak/tests/test_parallel_serial.py --case NAME   one of the six names (the five of the plan and the_checks_can_fail)
-On Windows the short set is smaller (two tasks that meet, no breakers, no pair of merges, the two cheapest self-checks) because the Windows shards are full; the result line
+On Windows the short set is smaller (two tasks that meet, no breakers, no pair of merges, the cheapest self-check) because the Windows shards are full; the result line
 and a NOTE say so, and --long runs everything there too.
 When a seed fails: the seed, the smallest order that still fails (tasks and steps dropped while it fails, a few tries),
 and the commands that reproduce it are printed, and the run stops there. The result line says which set ran and how many
@@ -1115,7 +1115,7 @@ MUTANTS = {
          'git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims refs/uak/candidate:refs/heads/"$BASE" > "$TXROOT/merge-push" 2>&1 && return 0',
          '{ git -C "$TX" push --porcelain origin refs/uak/candidate:refs/heads/"$BASE" && git -C "$TX" push --porcelain origin HEAD:refs/heads/claims; } > "$TXROOT/merge-push" 2>&1 && return 0', 1)]),
 }
-CHEAPEST = ("overlap", "split")   # what runs on Windows, whose shard has no room
+CHEAPEST = ("overlap",)   # what runs on Windows, whose shard has no room (the second cheapest, split, did not fit: 1441 of 1440 s)
 
 
 def mutant_runner(r, key, scratch):
