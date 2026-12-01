@@ -78,7 +78,7 @@ claim_ahead_check() {
     fv "$rec" Ahead-Commit; prior=$FV
     case "$prior" in ''|*[!0-9a-f]*) ;; *) git -C "$WORKTREE" merge-base --is-ancestor "$prior" HEAD 2> /dev/null && { AHEAD_PRIOR=$prior; return 0; };; esac
   fi
-  UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit)."
+  UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit). If $AHEAD_ON's PR is already merged, any agent can run: uak integrate $AHEAD_ON."
 }
 # One line in the worklog of another task (a dependency's transaction writes it): $1 its record, $2 its state, $3 the text.
 ahead_log() {
