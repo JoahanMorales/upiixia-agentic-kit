@@ -414,7 +414,12 @@ def reserve(paths):
             continue
         if path == "":
             continue   # `#NAME` with no file before it: the engine refuses the whole value
-        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", spec) and not re.match(r"^(block|new|row):", spec):
+        item = re.match(r"^[A-Za-z_][A-Za-z0-9_]*:(?:new:)?item:(.*)$", spec)
+        if item and not re.match(r"^(block|new|row):", spec):  # UAK-223: an entry of a list, its KEY as a row's
+            key = item.group(1)
+            if not key or re.search(r"[\s\x00-\x1f\x7f]", key) or any(c in ROW_BAD for c in key):
+                continue
+        elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", spec) and not re.match(r"^(block|new|row):", spec):
             continue
         if re.match(r"^(new:)?row:", spec):
             key = spec[spec.index("row:") + 4:]
@@ -432,12 +437,20 @@ def reserve(paths):
 def entry_overlap(x, y):
     """backlog.sh region_overlap on two (path, region) entries."""
     (px, sx), (py, sy) = x, y
+
+    def _entry(s):
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*):(?:new:)?item:(.*)$", s)
+        return (m.group(1), m.group(2)) if m and m.group(1) not in ("block", "new", "row") else None
     if px == "." or py == "." or px.startswith(py + "/") or py.startswith(px + "/"):
         return True
     if px != py:
         return False
     if not sx or not sy:
         return True
+    ex, ey = _entry(sx), _entry(sy)  # UAK-223: entries by NAME and KEY; against anything else, NAME itself
+    if ex and ey:
+        return ex == ey
+    sx, sy = ex[0] if ex else sx, ey[0] if ey else sy
     kx = ky = ""
     nx, ny = sx, sy
     if re.match(r"^(block|new):", sx):

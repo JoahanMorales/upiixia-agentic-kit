@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """regions: the named regions of a version of a file, so two tasks can share a file (UAK-204).
 
-    regions.py list FILE [--as NAME]                       name<TAB>start-end[,start-end] per region, by line number
+    regions.py list FILE [--as NAME]                       name<TAB>start-end[,start-end] per region, by line number;
+                                                           a constant whose list is held by entry adds <TAB>items:KEY,...
     regions.py plan --repo DIR --rev REV --specs FILE [--rev-name NAME]   every region a plan names exists in the base: one sentence per
                                                            problem on stdout, exit 1
     regions.py check --repo DIR --old REV --new REV|:0 --files FILE --specs FILE --task ID
@@ -20,6 +21,9 @@
                                                            the tip has them, written to FILE when proved; exit 1 refused
     regions.py rowproof --repo DIR --mb REV --base REV --tip REV --path PATH --specs FILE --result BLOB
                                                            UAK-210: BLOB is the base plus the task's held rows (row_proof)
+    regions.py itemjoin|itemproof (the options of rowjoin|rowproof)
+                                                           UAK-223: the same for the entries a task holds in a list
+                                                           (NAME:item:KEY, NAME:new:item:KEY): item_join, item_proof
 
 A region is a name, never a line number: a function, a class or a method (`Class.method`, a nested function
 `outer.inner`) in Python (the standard `ast`), a function in shell, a top-level function, class or `name = function`/arrow
@@ -353,6 +357,11 @@ def block_regions(lines):
     if open_:
         raise Refused("opens block %s at line %d and never ends it (end %s)" % (open_[0], open_[1], open_[0]))
     return out
+
+
+class _Consts(dict):
+    """The constants of top_statements: {name: [(first, last)]}, and in firsts the line each statement starts at."""
+    firsts = None
 
 
 def top_statements(path, text, found=None):
@@ -831,7 +840,8 @@ def top_statements(path, text, found=None):
                 for m in var_re.finditer(line):
                     give(m.group(1), "other", n, n)
 
-    consts, refused = {}, {}
+    consts, refused = _Consts(), {}
+    consts.firsts = {}  # UAK-223: the first line of each constant's statement (its span starts at the comments above)
     for name, got in gives.items():
         seen = ", ".join(where(a, b) for _, a, b, _ in sorted(got, key=lambda g: (g[1], g[2])))
         if name.startswith("line "):
@@ -847,6 +857,7 @@ def top_statements(path, text, found=None):
             how, a, b, extra = got[0]
             if how == "const":
                 consts[name] = [(extra, b)]
+                consts.firsts[name] = a
             elif how == "with":
                 refused[name] = ("%s is given its value in the statement at %s, whose region is %s: write %s"
                                  % (name, where(a, b), extra, show(path, extra)))
@@ -898,7 +909,10 @@ def find_regions(path, text, rows=False):
 # ---------------------------------------------------------------- specs (what the plan names)
 
 def parse_spec(spec):
-    """("fn", "Class.method") | ("block", NAME) | ("row", KEY) | ("new", NAME or row:KEY)."""
+    """("fn", "Class.method") | ("block", NAME) | ("row", KEY) | ("new", NAME or row:KEY) | ("item", NAME): UAK-223, an
+    entry of the list NAME (NAME:item:KEY, NAME:new:item:KEY; item_spec gives the KEY)."""
+    if item_spec(spec):
+        return "item", item_spec(spec)[0]
     if spec.startswith("block:"):
         return "block", spec[6:]
     if spec.startswith("row:"):
@@ -938,6 +952,11 @@ def spans_for(spec, regs, old_regs=None):
         return list(regs.get("block:" + name, []))
     if kind == "row":
         return list(regs.get("row:" + name, []))
+    if kind == "item":  # UAK-223: an entry holds the lines of its list's statement, not the comments above it
+        if name in refused or name not in consts:
+            return []
+        first = (getattr(consts, "firsts", None) or {}).get(name)
+        return [(first or s, e) for s, e in consts[name]]
     if kind == "new":
         if old_regs is not None and (name in old_regs or "block:" + name in old_regs or name in getattr(old_regs, "consts", {})
                                      or name in getattr(old_regs, "refused", {})):
@@ -1002,7 +1021,7 @@ def read_tsv(path, width):
 
 def plan(repo, rev, specs_file, rev_name=None):
     problems = []
-    cache = {}
+    cache, texts = {}, {}
     specs = read_tsv(specs_file, 2)
     row_files = {folded for folded, spec in specs if is_row_spec(spec)}
     for folded, spec in specs:
@@ -1014,6 +1033,7 @@ def plan(repo, rev, specs_file, rev_name=None):
                                             % (rev_name or rev, folded))
                 else:
                     text = git_blob(repo, rev, real)
+                    texts[folded] = text or ""
                     try:
                         cache[folded] = (real,) + find_regions(real, text or "", folded in row_files)
                     except Refused as exc:
@@ -1023,6 +1043,25 @@ def plan(repo, rev, specs_file, rev_name=None):
                 raise got
             real, regs, kind, _ = got
             k, name = parse_spec(spec)
+            if k == "item":  # UAK-223: an entry of a list the base holds and can hold by entry
+                _, key, new = item_spec(spec)
+                if kind not in ("python", "shell", "js"):
+                    raise Refused("has no reader of lists (Python, shell and JavaScript have one): claim a marked block "
+                                  "(%s#block:NAME) or the whole file" % real)
+                if not ROW_KEY.match(key):
+                    raise Refused(ITEM_RULE)
+                it, why = items_of(real, texts[folded], name, regs, kind)
+                if why:
+                    raise Refused("cannot hold %s by entry: %s; hold the whole list (%s)" % (name, why, show(real, name)))
+                keys = it.keys()
+                if new and key in keys:
+                    raise Refused("already has the entry %s in %s: it is not new; claim it as %s"
+                                  % (key, name, show(real, name + ":item:" + key)))
+                if not new and key not in keys:
+                    listed = ", ".join(keys[:40]) + (" and %d more" % (len(keys) - 40) if len(keys) > 40 else "")
+                    raise Refused("has no entry %s in %s in the base; its entries are: %s (a new one is %s)"
+                                  % (key, name, listed or "none", show(real, name + ":new:item:" + key)))
+                continue
             if k == "fn" and kind is None:
                 raise Refused("has no parser for functions (Python, shell and JavaScript have one): claim a marked block "
                               "(%s#block:NAME) or the whole file" % real)
@@ -1542,7 +1581,7 @@ def check_file(path, old_text, new_text, own, others, task):
         if k == "new" and (name in old_regs or "block:" + name in old_regs or name in old_c or name in old_regs.refused):
             errs.append("%s: %s already exists in the base, so it is no longer new; a human amends the Paths to %s"
                         % (show(path, spec), name, show(path, name)))
-        elif k in ("fn", "new"):  # UAK-222: a name that cannot be held holds nothing; say why, once a version
+        elif k in ("fn", "new", "item"):  # UAK-222: a name that cannot be held holds nothing; say why, once a version
             said = None
             for side, regs_ in (("base", old_regs), ("branch", new_regs)):
                 why = regs_.refused.get(name)
@@ -1600,6 +1639,8 @@ def check_file(path, old_text, new_text, own, others, task):
     # The line check above takes each region where the branch says it is, so a region of the task that grows over
     # code it does not hold passes it; the invariant below is computed from both versions (UAK-204, review round 1).
     errs += unowned_unchanged(path, (old_text, old_regs, old_lines), (new_text, new_regs, new_lines), own, others, task, covered, md)
+    # UAK-223: an entry holds the lines of its list's statement; what it may change there is told by meaning.
+    errs += item_check(path, old_text, new_text, own)
     return errs
 
 
@@ -2196,6 +2237,667 @@ def rows_cmd(cmd, opts):
     return 1 if problems else 0
 
 
+# ---------------------------------------------------------------- entries of a list (UAK-223)
+#
+# `PATH#NAME:item:KEY` holds one entry of the list, tuple, set, array or mapping a constant NAME (top_statements) is, and
+# `PATH#NAME:new:item:KEY` one the task adds. KEY is the entry's first word with the rule of a row's KEY (ROW_KEY): a
+# name, the first word of a plain string, the first cell of a row (a tuple or array whose first element is one of
+# these), a mapping's plain string key (or a JavaScript key or shorthand). A list is held by entry only when every entry
+# is read for certain: one line each, all laid out alike (one a line with one indentation, or all on one line with one
+# separator), no comment, no spread, no call where a KEY is, no number as a KEY, no KEY twice, no carriage return; in
+# JavaScript no template literal, backslash or `/` anywhere in it, in shell no `$`, backquote, backslash or glob. Anything
+# else is said with its line and the list is held whole (PATH#NAME). Read in Items, rendered by Items.render: the reader
+# keeps only what render gives back byte for byte, so a list it reads is a list it can write.
+
+ITEM_SPEC = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(new:)?item:(.*)$")
+ITEM_RULE = ("an entry KEY is the entry's first word (a name, the first word of a plain string, the first cell of a row, "
+             "the key of a mapping; it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of "
+             "# | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %")
+SIMPLE_STR = re.compile(r"""^(?:'[^'\\\n\r]*'|"[^"\\\n\r]*")$""")
+JS_IDENT = re.compile(r"^[A-Za-z_$][\w$]*$")
+JS_KEY = re.compile(r"""^([A-Za-z_$][\w$]*|'[^'\\\n]*'|"[^"\\\n]*")[ \t]*:""")
+JS_ROW = re.compile(r"""^\[[ \t]*([A-Za-z_$][\w$]*|'[^'\\\n]*'|"[^"\\\n]*")[ \t]*(?:,|\]$)""")
+SH_PLAIN = re.compile(r"""[^\s'"$`\\*?{}\[\]~;&|<>()!#]+""")
+SH_INDEX = re.compile(r"""\[([^\]\s'"$`\\*?{}\[;&|<>()!~#]+)\]=""")
+SH_BAD = {"$": "a $ (an expansion)", "`": "a backquote (a command)", "\\": "a backslash", "*": "a glob (* ? [)",
+          "?": "a glob (* ? [)", "[": "a glob (* ? [)", "]": "a glob (* ? [)", "{": "a brace", "}": "a brace",
+          "~": "a ~ (a home directory)", "#": "a # (a comment)", "(": "a bracket inside it", ";": "a ; & | < or >",
+          "&": "a ; & | < or >", "|": "a ; & | < or >", "<": "a ; & | < or >", ">": "a ; & | < or >",
+          "!": "a ! (history)"}
+
+
+def item_spec(spec):
+    """(NAME, KEY, new) for NAME:item:KEY or NAME:new:item:KEY; None for any other spec."""
+    m = ITEM_SPEC.match(spec or "")
+    if not m or m.group(1) in ("block", "new", "row"):
+        return None
+    return m.group(1), m.group(3), bool(m.group(2))
+
+
+class NotHeld(Exception):
+    """Why a list cannot be held by entry, and where (an offset in its statement)."""
+
+    def __init__(self, why, at=0):
+        Exception.__init__(self, why)
+        self.at = at
+
+
+def first_word(s):
+    w = ROW_WORD.match(s.lstrip(" \t")).group(0)
+    return w if ROW_KEY.match(w) else None
+
+
+class Items:
+    """The entries of the list NAME is in one version of a file. S: its statement (lines first-last, line endings kept);
+    S[o] the bracket that opens the list, S[c] the one that closes it; entries: [(KEY, text, line)] in order; lay: how they
+    are laid out (multi: one a line, indent and close; else lead, sep, pad), trail: a comma after the last one."""
+
+    def __init__(self, kind, name, first, last, S, o, c, spans, comma, vtype):
+        self.kind, self.name, self.first, self.last, self.S, self.o, self.c = kind, name, first, last, S, o, c
+        self.comma, self.vtype = comma, vtype
+        self.entries = [(k, S[s:e], first + S.count("\n", 0, s)) for s, e, k in spans]
+        seen = {}
+        for (k, _, line), (s, _, _) in zip(self.entries, spans):
+            if k in seen:
+                raise NotHeld("the KEY %s is there twice (lines %d and %d)" % (k, seen[k], line), s)
+            seen[k] = line
+        inner = S[o + 1:c]
+        defsep = ", " if comma else " "
+        lay = {"multi": False, "lead": "", "pad": "", "sep": defsep, "trail": False, "n": len(spans)}
+        if not spans:
+            if "\n" in inner or inner.strip(" \t"):
+                raise NotHeld("it is empty over several lines, so how an entry would be laid out cannot be told", o)
+            lay["lead"] = inner
+        else:
+            gaps = [S[o + 1:spans[0][0]]] + [S[spans[k - 1][1]:spans[k][0]] for k in range(1, len(spans))] + [S[spans[-1][1]:c]]
+            for k, g in enumerate(gaps):
+                at = [g.find(x) for x in ("#", "//", "/*") if x in g]
+                if at:
+                    raise NotHeld("a comment among its entries", (o + 1 if k == 0 else spans[k - 1][1]) + min(at))
+            last_gap = gaps[-1]
+            lay["trail"] = bool(comma) and last_gap.startswith(comma)
+            rest = last_gap[len(comma):] if lay["trail"] else last_gap
+            if gaps[0].startswith("\n"):
+                lay.update(multi=True, indent=gaps[0][1:], close=rest[1:] if rest.startswith("\n") else None)
+            else:
+                lay.update(lead=gaps[0], pad=rest)
+                if len(gaps) > 2:
+                    lay["sep"] = gaps[1]
+        self.lay = lay
+        if (lay["multi"] and lay.get("close") is None) or self.inner([t for _, t, _ in self.entries]) != inner:
+            raise NotHeld("its entries are not laid out alike (one a line with one indentation, or all on one line with "
+                          "one separator), or a blank line is among them", spans[0][0] if spans else o)
+
+    def inner(self, texts):
+        lay, comma = self.lay, self.comma
+        for a in (lay.get("indent"), lay.get("close"), lay["lead"], lay["pad"]):
+            if a is not None and a.strip(" \t"):
+                return None
+        if lay["multi"]:
+            if not texts:
+                return "\n" + lay["close"]
+            return ("\n" + lay["indent"] + (comma + "\n" + lay["indent"]).join(texts) + (comma if lay["trail"] else "")
+                    + "\n" + lay["close"])
+        sep = lay["sep"]
+        if (comma and not re.match(r"^,[ \t]*$", sep)) or (not comma and not re.match(r"^[ \t]+$", sep)):
+            return None
+        return lay["lead"] + sep.join(texts) + (comma if lay["trail"] and texts else "") + lay["pad"]
+
+    def render(self, texts):
+        """The statement with these entry texts, laid out as this version lays out its own."""
+        return self.S[:self.o + 1] + self.inner(texts) + self.S[self.c:]
+
+    def keys(self):
+        return [k for k, _, _ in self.entries]
+
+    def unheld(self, held):
+        return [(k, t) for k, t, _ in self.entries if k not in held]
+
+    def held(self, held):
+        return dict((k, t) for k, t, _ in self.entries if k in held)
+
+    def is_sorted(self):
+        """Every KEY in order, with three entries or more (two are in order half the time by chance)."""
+        keys = self.keys()
+        return len(keys) >= 3 and all(a < b for a, b in zip(keys, keys[1:]))
+
+    def same_frame(self, other):
+        """The other version opens, closes and lays out the list as this one (what each cannot tell is not compared)."""
+        a, b = self.lay, other.lay
+        if (self.S[:self.o + 1], self.S[self.c:], self.vtype) != (other.S[:other.o + 1], other.S[other.c:], other.vtype):
+            return False
+        if not a["n"] or not b["n"]:
+            return a["n"] == b["n"] or (a["multi"] == b["multi"])
+        if a["multi"] != b["multi"] or a["trail"] != b["trail"]:
+            return False
+        if a["multi"]:
+            return (a["indent"], a["close"]) == (b["indent"], b["close"])
+        return (a["lead"], a["pad"]) == (b["lead"], b["pad"]) and (a["n"] < 2 or b["n"] < 2 or a["sep"] == b["sep"])
+
+
+def _offsets(S, first, raw):
+    """A function (line, column in UTF-8 bytes) -> offset in S, for the lines first.. of the file."""
+    starts, at = {}, 0
+    for n in range(first, first + len(raw)):
+        starts[n] = at
+        at += len(raw[n - first])
+
+    def off(line, col):
+        text = raw[line - first]
+        return starts[line] + len(text.encode("utf-8", "surrogateescape")[:col].decode("utf-8", "surrogateescape"))
+    return off
+
+
+def _py_items(text, S, name, first, raw):
+    tree = ast.parse(text.replace("\r\n", "\n"))
+    node = None
+    for n in tree.body:
+        if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name) and n.targets[0].id == name:
+            node = n
+        elif isinstance(n, ast.AnnAssign) and isinstance(n.target, ast.Name) and n.target.id == name and n.value is not None:
+            node = n
+    if node is None or node.lineno != first:
+        raise NotHeld("its statement is not `%s = [...]`" % name)
+    v = node.value
+    if not isinstance(v, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
+        raise NotHeld("its value is not a literal list, tuple, set or mapping")
+    off = _offsets(S, first, raw)
+    o, c = off(v.lineno, v.col_offset), off(v.end_lineno, v.end_col_offset) - 1
+    if S[o] not in "[({":
+        raise NotHeld("a tuple with no brackets around it", o)
+    if S[c + 1:].strip(" \t\n"):
+        raise NotHeld("something after the bracket that closes it", c)
+
+    def src(n):
+        return S[off(n.lineno, n.col_offset):off(n.end_lineno, n.end_col_offset)]
+
+    def key_of(n):
+        if isinstance(n, ast.Name):
+            return n.id if ROW_KEY.match(n.id) else None
+        if isinstance(n, ast.Constant) and isinstance(n.value, str) and SIMPLE_STR.match(src(n)):
+            return first_word(n.value)
+        return None
+
+    pairs = list(zip(v.keys, v.values)) if isinstance(v, ast.Dict) else [(e, e) for e in v.elts]
+    spans = []
+    for a, b in pairs:
+        if a is None or isinstance(a, ast.Starred):
+            raise NotHeld("a spread (* or **)", off(b.lineno, b.col_offset))
+        s, e = off(a.lineno, a.col_offset), off(b.end_lineno, b.end_col_offset)
+        if a.lineno != b.end_lineno:
+            raise NotHeld("an entry over several lines", s)
+        if isinstance(v, ast.Dict):
+            key = key_of(a) if not isinstance(a, ast.Name) else None
+        elif isinstance(a, (ast.Tuple, ast.List)) and a.elts:
+            key = key_of(a.elts[0])
+        else:
+            key = key_of(a)
+        if not key:
+            raise NotHeld("the entry `%s` has no KEY this reader can read (a name, a plain string, a row whose first cell "
+                          "is one, a mapping's plain string key)" % clip_text(S[s:e]), s)
+        spans.append((s, e, key))
+    return o, c, spans, ",", type(v).__name__
+
+
+def clip_text(t, n=40):
+    t = "".join("?" if ord(ch) < 32 else ch for ch in t)
+    return t if len(t) <= n else t[:n - 3] + "..."
+
+
+def _js_items(S, name):
+    m = re.match(r"(?:export[ \t]+)?(?:const|let|var)[ \t]+" + re.escape(name) + r"[ \t]*(?::[^=\n]*)?=[ \t]*", S)
+    if not m or S[m.end():m.end() + 1] not in ("[", "{"):
+        raise NotHeld("its value is not a literal array or object")
+    o = m.end()
+    obj = S[o] == "{"
+    stack, i, commas, c = [S[o]], o + 1, [], None
+    pair = {"]": "[", "}": "{", ")": "("}
+    while i < len(S):
+        ch = S[i]
+        if S.startswith("//", i) or S.startswith("/*", i):
+            raise NotHeld("a comment among its entries", i)
+        if ch in "/`\\":
+            raise NotHeld({"/": "a / (a division or a regular expression)", "`": "a template literal",
+                           "\\": "a backslash"}[ch], i)
+        if S.startswith("...", i):
+            raise NotHeld("a spread (...)", i)
+        if ch in "'\"":
+            j = S.find(ch, i + 1)
+            if j < 0 or "\n" in S[i + 1:j] or "\\" in S[i + 1:j]:
+                raise NotHeld("a string it cannot read (a backslash or a newline in it)", i)
+            i = j + 1
+            continue
+        if ch in "([{":
+            stack.append(ch)
+        elif ch in ")]}":
+            if not stack or stack[-1] != pair[ch]:
+                raise NotHeld("brackets that do not pair", i)
+            stack.pop()
+            if not stack:
+                c = i
+                break
+        elif ch == "," and len(stack) == 1:
+            commas.append(i)
+        i += 1
+    if c is None:
+        raise NotHeld("it is never closed", o)
+    if not re.match(r"^[ \t]*(?:as[ \t]+const[ \t]*)?;?[ \t]*\n?$", S[c + 1:]):
+        raise NotHeld("its value goes on after the bracket that closes it", c)
+    bounds = [o] + commas + [c]
+    spans = []
+    for k in range(len(bounds) - 1):
+        a, b = bounds[k] + 1, bounds[k + 1]
+        piece = S[a:b]
+        t = piece.strip(" \t\n")
+        if not t:
+            if k == len(bounds) - 2 and commas and k > 0:
+                continue  # the comma after the last entry
+            if len(bounds) == 2:
+                continue  # an empty list
+            raise NotHeld("an empty entry (two commas in a row)", a)
+        s = a + len(piece) - len(piece.lstrip(" \t\n"))
+        e = s + len(t)
+        if "\n" in t:
+            raise NotHeld("an entry over several lines", s)
+        key = None
+        if obj:
+            if JS_IDENT.match(t):
+                key = t
+            else:
+                km = JS_KEY.match(t)
+                if km:
+                    key = first_word(km.group(1)[1:-1]) if km.group(1)[0] in "'\"" else km.group(1)
+        elif JS_IDENT.match(t):
+            key = t
+        elif SIMPLE_STR.match(t):
+            key = first_word(t[1:-1])
+        else:
+            km = JS_ROW.match(t)
+            if km and t.endswith("]") and _closes_at_end(t):
+                key = first_word(km.group(1)[1:-1]) if km.group(1)[0] in "'\"" else km.group(1)
+        if not key or not ROW_KEY.match(key):
+            raise NotHeld("the entry `%s` has no KEY this reader can read (a name, a plain string, a row whose first cell "
+                          "is one, a key or a shorthand of an object)" % clip_text(t), s)
+        spans.append((s, e, key))
+    return o, c, spans, ",", "object" if obj else "array"
+
+
+def _closes_at_end(t):
+    depth, i = 0, 0
+    while i < len(t):
+        ch = t[i]
+        if ch in "'\"":
+            i = t.index(ch, i + 1) + 1
+            continue
+        if ch in "([{":
+            depth += 1
+        elif ch in ")]}":
+            depth -= 1
+            if depth == 0 and i != len(t) - 1:
+                return False
+        i += 1
+    return depth == 0
+
+
+def _sh_items(S, name):
+    m = re.match(r"(?:(?:readonly|declare|typeset|export)(?:[ \t]+[-+][A-Za-z]+)*[ \t]+)?" + re.escape(name) + r"=\(", S)
+    if not m:
+        raise NotHeld("its value is not an array `%s=( ... )`" % name)
+    o = m.end() - 1
+    i, spans, c = o + 1, [], None
+
+    def word(i, empty=False):
+        """(end, value) of the word at i: a plain word or one quoted string, never parts joined."""
+        ch = S[i] if i < len(S) else ""
+        if ch in ("'", '"'):
+            j = S.find(ch, i + 1)
+            seg = S[i + 1:j] if j > 0 else ""
+            if j < 0 or "\n" in seg or (ch == '"' and any(x in seg for x in "$`\\!")):
+                raise NotHeld("a string with a $, a backquote, a backslash or a newline in it", i)
+            end, value = j + 1, seg
+        else:
+            pm = SH_PLAIN.match(S, i)
+            if not pm and not empty:
+                raise NotHeld(SH_BAD.get(ch, "a character it cannot read"), i)
+            end, value = (pm.end(), pm.group(0)) if pm else (i, "")
+        nxt = S[end] if end < len(S) else ""
+        if nxt not in (" ", "\t", "\n", ")"):
+            raise NotHeld("a word joined from several parts" if nxt in "'\"" or ch in "'\"" else SH_BAD.get(nxt, "a character it cannot read"), end)
+        return end, value
+
+    while i < len(S):
+        ch = S[i]
+        if ch in " \t\n":
+            i += 1
+            continue
+        if ch == ")":
+            c = i
+            break
+        s = i
+        if ch == "[":
+            im = SH_INDEX.match(S, i)
+            if not im:
+                raise NotHeld("a [ that is not `[KEY]=value` (a glob)", i)
+            key = im.group(1) if ROW_KEY.match(im.group(1)) else None
+            i, _ = word(im.end(), empty=True)
+        else:
+            i, value = word(i)
+            key = first_word(value)
+        if not key:
+            raise NotHeld("the entry `%s` has no KEY this reader can read (its first word)" % clip_text(S[s:i]), s)
+        spans.append((s, i, key))
+    if c is None:
+        raise NotHeld("it is never closed", o)
+    if not re.match(r"^[ \t]*\n?$", S[c + 1:]):
+        raise NotHeld("something after the bracket that closes it", c)
+    return o, c, spans, "", "array"
+
+
+def items_of(path, text, name, regs=None, kind=None):
+    """(Items, None) for the list NAME is in this version of the file; (None, why with the line) when it cannot be held by
+    entry. regs, kind: find_regions of this text (read here when None)."""
+    if text is None:
+        return None, "the file is not there"
+    if regs is None:
+        try:
+            regs, kind, _ = find_regions(path, text)
+        except Refused as exc:
+            return None, "%s %s" % (path, exc)
+    if kind not in ("python", "shell", "js"):
+        return None, "%s has no reader of lists (Python, shell and JavaScript have one)" % path
+    refused = getattr(regs, "refused", {})
+    consts = getattr(regs, "consts", {})
+    if name in refused:
+        return None, refused[name]
+    if name not in consts:
+        return None, "%s is not a constant of %s (a statement at the top of the file that gives a name its value)" % (name, path)
+    first = (getattr(consts, "firsts", None) or {}).get(name, consts[name][0][0])
+    last = consts[name][0][1]
+    raw = raw_lines(text)[first - 1:last]
+    S = "".join(raw)
+    try:
+        if "\r" in S:
+            raise NotHeld("a carriage return (CR or CRLF line endings) in its statement", S.index("\r"))
+        if not S.endswith("\n"):
+            raise NotHeld("its statement is the end of the file with no newline after it", len(S) - 1)
+        if kind == "python":
+            o, c, spans, comma, vtype = _py_items(text, S, name, first, raw)
+        elif kind == "js":
+            o, c, spans, comma, vtype = _js_items(S, name)
+        else:
+            o, c, spans, comma, vtype = _sh_items(S, name)
+        return Items(kind, name, first, last, S, o, c, spans, comma, vtype), None
+    except NotHeld as exc:
+        return None, "%s at line %d" % (exc, first + S.count("\n", 0, max(0, min(exc.at, len(S)))))
+
+
+def held_items(specs):
+    """{NAME: {KEY: new}} of the entries the specs hold; Refused when a spec holds a list whole or no entry is held."""
+    out = {}
+    for spec in specs:
+        got = item_spec(spec)
+        if got:
+            if not ROW_KEY.match(got[1]):
+                raise Refused(ITEM_RULE)
+            out.setdefault(got[0], {})[got[1]] = got[2]
+    if not out:
+        raise Refused("holds no entry of a list in this file")
+    for spec in specs:
+        k, name = parse_spec(spec)
+        if k == "block" or (k in ("fn", "new") and name in out):
+            raise Refused("is held by %s too, a region that holds a list it holds by entry: the gate joins only entries" % spec)
+    return out
+
+
+def _versions(path, texts, names):
+    """{NAME: [Items per text]}; Refused with the first why."""
+    got = {name: [] for name in names}
+    for label, text in texts:
+        try:
+            regs, kind, _ = find_regions(path, text) if text is not None else (None, None, None)
+        except Refused as exc:
+            raise Refused("in the %s %s" % (label, exc))
+        for name in names:
+            it, why = items_of(path, text, name, regs, kind) if text is not None else (None, "the file is not there")
+            if why:
+                raise Refused("cannot hold %s by entry in the %s: %s" % (name, label, why))
+            got[name].append(it)
+    return got
+
+
+def _placeheld(text, items, tag):
+    """text with the statement of each list replaced by one line naming it (the rest of the file, as Git merges it)."""
+    raw = raw_lines(text)
+    for it in sorted(items, key=lambda x: -x.first):
+        raw[it.first - 1:it.last] = ["%s:%s\n" % (tag, it.name)]
+    return "".join(raw)
+
+
+def _merge_rest(mb, base, tip):
+    """git merge-file of the three versions (the base's side first); None on a conflict or a failure."""
+    import tempfile
+    import os
+    with tempfile.TemporaryDirectory(prefix="uak-items-") as d:
+        names = []
+        for n, text in (("base", base), ("mb", mb), ("tip", tip)):
+            p = os.path.join(d, n)
+            with open(p, "wb") as fh:
+                fh.write(text.encode("utf-8", "surrogateescape"))
+            names.append(p)
+        p = subprocess.run(["git", "merge-file", "-p", "-q"] + names, capture_output=True)
+    if p.returncode != 0:
+        return None
+    return p.stdout.decode("utf-8", "surrogateescape")
+
+
+def _rest_tag(*texts):
+    import hashlib
+    h = hashlib.sha1("\0".join(t or "" for t in texts).encode("utf-8", "surrogateescape")).hexdigest()[:16]
+    tag = "uak-item-placeholder-" + h
+    if any(tag in (t or "") for t in texts):
+        raise Refused("holds a line the join cannot tell from its own placeholder")
+    return tag
+
+
+def _item_build(path, mb, base, tip, specs):
+    names = held_items(specs)
+    if None in (mb, base, tip):
+        raise Refused("is not in the merge base, the base and the task's tip")
+    got = _versions(path, (("merge base", mb), ("base", base), ("tip", tip)), names)
+    built = {}
+    for name, keys in names.items():
+        m, b, t = got[name]
+        if not m.same_frame(t):
+            raise Refused("was changed by the task in %s outside its entries (the lines that open and close it, or how "
+                          "its entries are laid out)" % name)
+        if m.unheld(keys) != t.unheld(keys):
+            raise Refused("has an entry of %s the task does not hold changed, added, moved or deleted by the task" % name)
+        if m.held(keys) != b.held(keys):
+            raise Refused("has an entry of %s the task holds changed, added or deleted on the base" % name)
+        mset = set(m.keys())
+        tip_held = t.held(keys)
+        out = [(k, tip_held[k] if k in keys else x) for k, x, _ in b.entries if k not in keys or k in tip_held]
+        sorted_mode = m.is_sorted() and b.is_sorted()
+        tkeys = t.keys()
+        for idx, k in enumerate(tkeys):
+            if k not in keys or k in mset:
+                continue
+            have = [x for x, _ in out]
+            if sorted_mode:
+                pos = next((j for j, x in enumerate(have) if x > k), len(have))
+            else:
+                anchor = next((a for a in reversed(tkeys[:idx]) if a in mset and a in have), None)
+                pos = have.index(anchor) + 1 if anchor is not None else 0
+                while pos < len(have) and have[pos] not in mset and have[pos] < k:
+                    pos += 1
+            out.insert(pos, (k, tip_held[k]))
+        built[name] = b.render([x for _, x in out])
+    tag = _rest_tag(mb, base, tip)
+    rest = _merge_rest(_placeheld(mb, [v[0] for v in got.values()], tag), _placeheld(base, [v[1] for v in got.values()], tag),
+                       _placeheld(tip, [v[2] for v in got.values()], tag))
+    if rest is None:
+        raise Refused("has a conflict outside the lists it holds by entry")
+    lines = raw_lines(rest)
+    for name in names:
+        hits = [i for i, l in enumerate(lines) if l == "%s:%s\n" % (tag, name)]
+        if len(hits) != 1:
+            raise Refused("lost the place of %s in the merge of the rest of the file" % name)
+        lines[hits[0]] = built[name]
+    return "".join(lines)
+
+
+def item_join(path, mb_text, base_text, tip_text, specs):
+    """(text, None): the base with the task's held entries placed in each list as the tip has them, proved; (None, reason)."""
+    try:
+        text = _item_build(path, mb_text, base_text, tip_text, specs)
+    except Refused as exc:
+        return None, "%s %s." % (path, exc)
+    except Exception as exc:  # noqa: BLE001 - never a traceback, never a join
+        return None, "%s could not be joined (%s: %s)." % (path, type(exc).__name__, exc)
+    problems = item_proof(path, base_text, tip_text, text, specs, mb_text=mb_text)
+    if problems:
+        return None, " ".join(problems)
+    return text, None
+
+
+def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
+    """[] when RESULT is the base with the task's held entries as the tip has them: outside the lists it holds, the merge
+    of the three versions (git merge-file); in each list, the base's opening, closing and layout, the base's other
+    entries unchanged and in order, the held entries the tip's (none lost, none added), the base's order kept, a new
+    entry after the entry it follows in the tip and before the next one of the merge base (in key order where merge
+    base and base are sorted, then sorted); the file still read by find_regions. Never sees how RESULT was built."""
+    try:
+        names = held_items(specs)
+        if None in (mb_text, base_text, tip_text, result_text):
+            raise Refused("is missing in a version the proof reads")
+        try:
+            got = _versions(path, (("merge base", mb_text), ("base", base_text), ("tip", tip_text), ("result", result_text)),
+                            names)
+        except Refused as exc:
+            return ["%s %s." % (path, exc)]
+        out = []
+        for name, keys in names.items():
+            m, b, t, r = got[name]
+            if r.S != b.render([x for _, x, _ in r.entries]):
+                out.append("%s: %s is not opened, closed or laid out as the base has it." % (path, name))
+            if r.unheld(keys) != b.unheld(keys):
+                out.append("%s: an entry of %s the task does not hold is not the base's, byte for byte and in order." % (path, name))
+            if r.held(keys) != t.held(keys):
+                out.append("%s: the entries of %s the task holds are not the reviewed tip's." % (path, name))
+            if m.held(keys) != b.held(keys):
+                out.append("%s: the base changed, added or deleted an entry of %s the task holds." % (path, name))
+            rk, bk = r.keys(), b.keys()
+            both = [k for k in rk if k in bk]
+            if both != [k for k in bk if k in rk]:
+                out.append("%s: the entries of %s are not in the base's order." % (path, name))
+            mset = set(m.keys())
+            sorted_mode = m.is_sorted() and b.is_sorted()
+            if sorted_mode and not r.is_sorted():
+                out.append("%s: %s is sorted in the base and not in the result." % (path, name))
+            tk = t.keys()
+            for idx, k in enumerate(tk):
+                if k not in keys or k in mset or k not in rk or sorted_mode:
+                    continue
+                anchor = next((a for a in reversed(tk[:idx]) if a in mset and a in rk), None)
+                after = bk[bk.index(anchor) + 1:] if anchor in bk else bk
+                nxt = next((a for a in after if a in mset and a in rk), None)
+                if (anchor is not None and rk.index(k) < rk.index(anchor)) or (nxt is not None and rk.index(k) > rk.index(nxt)):
+                    out.append("%s: the new entry %s of %s is not where the tip puts it (after %s)." % (path, k, name, anchor or "the start"))
+        tag = _rest_tag(mb_text, base_text, tip_text, result_text)
+        rest = _merge_rest(_placeheld(mb_text, [v[0] for v in got.values()], tag),
+                           _placeheld(base_text, [v[1] for v in got.values()], tag),
+                           _placeheld(tip_text, [v[2] for v in got.values()], tag))
+        if rest is None or rest != _placeheld(result_text, [v[3] for v in got.values()], tag):
+            out.append("%s: outside the lists the task holds by entry, the file is not the merge of the base and the tip." % path)
+        return out
+    except Refused as exc:
+        return ["%s %s." % (path, exc)]
+    except Exception as exc:  # noqa: BLE001 - never a traceback, never a proof
+        return ["%s could not be proved (%s: %s)." % (path, type(exc).__name__, exc)]
+
+
+def file_item_specs(specs_file, path):
+    """The specs the Paths give for one file (held_items checks them); Refused when a whole entry covers it."""
+    folded, specs = fold(path), []
+    with open(specs_file, encoding="utf-8", errors="surrogateescape") as fh:
+        for line in fh:
+            line = line.rstrip("\n").rstrip("\r")
+            p, tab, spec = line.partition("\t")
+            if not line:
+                continue
+            if not tab:
+                if p in (".", folded) or folded.startswith(p + "/"):
+                    raise Refused("is held whole (%s), not only by entries: the gate joins only entries" % p)
+                continue
+            if p == folded:
+                specs.append(spec)
+    held_items(specs)
+    return specs
+
+
+def items_cmd(cmd, opts):
+    path, repo = opts["path"], opts["repo"]
+    try:
+        specs = file_item_specs(opts["specs"], path)
+    except Refused as exc:
+        print("%s %s." % (path, exc))
+        return 1
+    mb, base, tip = (git_blob(repo, opts[k], path) for k in ("mb", "base", "tip"))
+    if cmd == "itemjoin":
+        text, why = item_join(path, mb, base, tip, specs)
+        if why:
+            print(why)
+            return 1
+        with open(opts["out"], "wb") as fh:
+            fh.write(text.encode("utf-8", "surrogateescape"))
+        return 0
+    problems = item_proof(path, base, tip, blob_text(repo, opts["result"]), specs, mb_text=mb)
+    for p in problems:
+        print(p)
+    return 1 if problems else 0
+
+
+def item_check(path, old_text, new_text, own):
+    """Sentences for every way the branch changes a list the task holds by entry outside its entries (UAK-223): the base's
+    statement and the branch's, each with the task's entries taken out, are the same, byte for byte and in order."""
+    groups = {}
+    for spec in own:
+        got = item_spec(spec)
+        if got:
+            groups.setdefault(got[0], {})[got[1]] = got[2]
+    errs = []
+    for name, keys in sorted(groups.items()):
+        if name in own:
+            continue  # the list is held whole too
+        whole = show(path, name)
+        o, why_o = items_of(path, old_text, name)
+        n, why_n = items_of(path, new_text, name)
+        if why_o or why_n:
+            errs.append("%s: in the %s, %s cannot be held by entry: %s; a human amends the Paths to the whole list (%s)"
+                        % (show(path, name + ":item:" + sorted(keys)[0]), "base" if why_o else "branch", name, why_o or why_n, whole))
+            continue
+        for key, new in sorted(keys.items()):
+            if new and key in o.keys():
+                errs.append("%s: the base has the entry %s already, so it is not new; a human amends the Paths to %s"
+                            % (show(path, name + ":new:item:" + key), key, show(path, name + ":item:" + key)))
+            elif not new and key not in o.keys():
+                errs.append("%s: the base has no entry %s in %s" % (show(path, name + ":item:" + key), key, name))
+        if not o.same_frame(n):
+            errs.append("%s: the branch changes %s outside its entries (the lines that open and close it, or how its "
+                        "entries are laid out): that changes only with the whole list held (%s)" % (path, name, whole))
+        if o.is_sorted() and not n.is_sorted():
+            # Git merges two branches that each keep it sorted into a sorted list; the gate's join sorts the rest.
+            errs.append("%s: %s is sorted in the base (every KEY in order) and not in the branch: put each new entry at "
+                        "its place in KEY order" % (path, name))
+        a, b = o.unheld(keys), n.unheld(keys)
+        if a != b:
+            diff = [k for k, _ in a if (k, dict(a)[k]) not in b] + [k for k, _ in b if (k, dict(b)[k]) not in a]
+            what = ("the entry %s" % diff[0]) if diff else "the order of its entries"
+            errs.append("%s: the branch changes %s of %s, which is not an entry this task holds (it holds %s)"
+                        % (path, what, name, ", ".join(sorted(keys))))
+    return errs
+
+
 # ---------------------------------------------------------------- command line
 
 def written(repo, old, new, paths_file):
@@ -2227,6 +2929,10 @@ def written(repo, old, new, paths_file):
         return fn_re.match(name) is not None
 
     def names_overlap(x, y):
+        ix, iy = item_spec(x), item_spec(y)  # UAK-223: entries by NAME and KEY; against anything else, NAME itself
+        if ix and iy:
+            return ix[:2] == iy[:2]
+        x, y = ix[0] if ix else x, iy[0] if iy else y
         kx, nx = (x.split(":", 1) if re.match(r"^(block|new):", x) else ("", x))
         ky, ny = (y.split(":", 1) if re.match(r"^(block|new):", y) else ("", y))
         if kx == "block" or ky == "block":
@@ -2348,9 +3054,19 @@ def main(argv):
         if cmd == "list" and len(pos) == 1:
             with open(pos[0], "rb") as fh:
                 text = fh.read().decode("utf-8", "surrogateescape")
-            regs, _, _ = find_regions(opts.get("as", pos[0]), text, True)
-            for name in sorted(regs, key=lambda n: (regs[n][0][0], n)):
-                print("%s\t%s" % (name, ",".join("%d-%d" % se for se in regs[name])))
+            name_as = opts.get("as", pos[0])
+            regs, kind, _ = find_regions(name_as, text, True)
+            # UAK-223: the constants of UAK-222 too, and a third field `items:KEY,KEY` for a list held by entry.
+            consts = getattr(regs, "consts", {})
+            spans = dict(consts)
+            spans.update(regs)
+            for name in sorted(spans, key=lambda n: (spans[n][0][0], n)):
+                line = "%s\t%s" % (name, ",".join("%d-%d" % se for se in spans[name]))
+                if name in consts and name not in regs:
+                    it, _ = items_of(name_as, text, name, regs, kind)
+                    if it:
+                        line += "\titems:" + ",".join(it.keys())
+                print(line)
             return 0
         if cmd == "plan" and {"repo", "rev", "specs"} <= set(opts):
             return plan(opts["repo"], opts["rev"], opts["specs"], opts.get("rev-name"))
@@ -2369,6 +3085,11 @@ def main(argv):
         rows ={"repo", "mb", "base", "tip", "path", "specs"}
         if (cmd == "rowjoin" and rows | {"out"} <= set(opts)) or (cmd == "rowproof" and rows | {"result"} <= set(opts)):
             return rows_cmd(cmd, opts)
+        if (cmd == "itemjoin" and rows | {"out"} <= set(opts)) or (cmd == "itemproof" and rows | {"result"} <= set(opts)):
+            if "mb" in opts and cmd == "itemproof" and git_blob(opts["repo"], opts["mb"], opts["path"]) is None:
+                print("%s is not in the merge base: refused." % opts["path"])
+                return 1
+            return items_cmd(cmd, opts)
     except Refused as exc:
         print("%s %s." % (pos[0] if pos else "the file", exc))
         return 1

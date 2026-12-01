@@ -1466,11 +1466,13 @@ EOF
 rm_row_conflict() {
   local paths rs="$TXROOT/merge-row-specs" u="$TXROOT/merge-row-unmerged" gl="$TXROOT/merge-row-gen"
   local cand="$TXROOT/merge-row-files" st="$TXROOT/merge-row-staged" out="$TXROOT/merge-row-out" tab ok=yes mb= f s1 s2 s3 p blob
+  local j why="$TXROOT/merge-item-why"
   RM_ROWS_JOINED= RM_ROW_HINT=
   paths=$(rm_task_value Paths)
-  case "$paths" in *'#'*row:*) ;; *) rm_generated_conflict; return $?;; esac
+  # UAK-223: entries of a list (PATH#NAME:item:KEY, PATH#NAME:new:item:KEY) are joined like rows, by itemjoin/itemproof.
+  case "$paths" in *'#'*row:*|*'#'*:item:*) ;; *) rm_generated_conflict; return $?;; esac
   tab=$(printf '\t')
-  { normalize_paths "$paths" > "$rs" 2>/dev/null && grep -Eq "^[^$tab]+$tab(new:)?row:" "$rs"; } || { rm_generated_conflict; return $?; }
+  { normalize_paths "$paths" > "$rs" 2>/dev/null && grep -Eq "^[^$tab]+$tab((new:)?row:|[A-Za-z_][A-Za-z0-9_]*:(new:)?item:)" "$rs"; } || { rm_generated_conflict; return $?; }
   git -C "$RM_BUILD" show "$RM_BASE_TIP:.uak/PROJECT.md" 2>/dev/null | uak_generated_list 2>/dev/null | cut -f1 > "$gl"
   git -C "$RM_BUILD" ls-files -u -z > "$u.z" 2>/dev/null || { rm_generated_conflict; return $?; }
   tr '\n\000' '\001\n' < "$u.z" | awk '
@@ -1485,7 +1487,9 @@ rm_row_conflict() {
     case "$p" in *"$(printf '\001')"*|*"$(printf '\r')"*|'') ok=no; continue;; esac
     ! grep -qxF -- "$p" "$gl" || continue
     case "$p" in *.[mM][dD]|*.[mM][aA][rR][kK][dD][oO][wW][nN]) printf '%s\t%s\t%s\t%s\t%s\n' "$f" "$s1" "$s2" "$s3" "$p" >> "$cand";;
-      *) ok=no;; esac
+      *) if UAK_IP=$p awk -F'\t' 'BEGIN { p = tolower(ENVIRON["UAK_IP"]) } $1 == p && $2 ~ /^[A-Za-z_][A-Za-z0-9_]*:(new:)?item:/ { f = 1 } END { exit !f }' "$rs"; then
+           printf '%s\t%s\t%s\t%s\t%s\n' "$f" "$s1" "$s2" "$s3" "$p" >> "$cand"
+         else ok=no; fi;; esac
   done 3< "$u"
   # No Markdown file among the conflicts: the generated files' path, as before.
   [ -s "$cand" ] || { rm_generated_conflict; return $?; }
@@ -1497,13 +1501,16 @@ rm_row_conflict() {
       [ "$s1" = "$(git -C "$RM_BUILD" rev-parse -q --verify "$mb:$p" 2>/dev/null)" ] &&
       [ "$s2" = "$(git -C "$RM_BUILD" rev-parse -q --verify "$RM_BASE_TIP:$p" 2>/dev/null)" ] &&
       [ "$s3" = "$(git -C "$RM_BUILD" rev-parse -q --verify "$RM_REVIEWED_TIP:$p" 2>/dev/null)" ] || { ok=no; continue; }
-    rm -f "$out"
-    regions_py rowjoin --repo "$RM_BUILD" --mb "$mb" --base "$RM_BASE_TIP" --tip "$RM_REVIEWED_TIP" --path "$p" --specs "$rs" --out "$out" > /dev/null 2>&1 < /dev/null &&
-      [ -f "$out" ] || { ok=no; continue; }
+    rm -f "$out"; : > "$why"
+    case "$p" in *.[mM][dD]|*.[mM][aA][rR][kK][dD][oO][wW][nN]) j=row;; *) j=item;; esac
+    # An item file the gate could not join or prove: its reason is said, the merge goes to the human.
+    regions_py ${j}join --repo "$RM_BUILD" --mb "$mb" --base "$RM_BASE_TIP" --tip "$RM_REVIEWED_TIP" --path "$p" --specs "$rs" --out "$out" > "$why" 2>&1 < /dev/null &&
+      [ -f "$out" ] || { ok=no; [ "$j" = row ] || say "ITEMS $ID: $p was not joined: $(head -n 3 "$why" | tr '\n\r' '  ' | sed 's/ *$//')"; continue; }
     # The proof runs on the blob that will be staged, never on what the builder says it wrote.
     blob=$(git -C "$RM_BUILD" hash-object -w --no-filters --stdin < "$out") || { ok=no; continue; }
     case "$blob" in ''|*[!0-9a-f]*) ok=no; continue;; esac
-    regions_py rowproof --repo "$RM_BUILD" --mb "$mb" --base "$RM_BASE_TIP" --tip "$RM_REVIEWED_TIP" --path "$p" --specs "$rs" --result "$blob" > /dev/null 2>&1 < /dev/null || { ok=no; continue; }
+    regions_py ${j}proof --repo "$RM_BUILD" --mb "$mb" --base "$RM_BASE_TIP" --tip "$RM_REVIEWED_TIP" --path "$p" --specs "$rs" --result "$blob" > "$why" 2>&1 < /dev/null ||
+      { ok=no; [ "$j" = row ] || say "ITEMS $ID: $p was not joined: the proof refused it: $(head -n 3 "$why" | tr '\n\r' '  ' | sed 's/ *$//')"; continue; }
     printf '%s\t%s\n' "$blob" "$p" >> "$st"
     RM_ROW_HINT="$RM_ROW_HINT${RM_ROW_HINT:+$'\n'}$p"
   done 3< "$cand"
