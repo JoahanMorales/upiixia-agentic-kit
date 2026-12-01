@@ -11,6 +11,7 @@ Why (audit of v6.5.0, section 4; the human, 2026-11-20: "que todo sea medible y 
 Python 3.8+ standard library only. Every count is "N of M"; a percentage appears only when M >= 20.
 """
 import argparse
+import bisect
 import json
 import os
 import re
@@ -334,56 +335,98 @@ def clip(spans, lo, hi):
     return [(max(a, lo), min(b, hi)) for a, b in spans if min(b, hi) > max(a, lo)]
 
 
-# The engine's reserve (backlog.sh normalize_paths + overlaps), in Python: (path, region) entries; the path is folded, cut at
-# its first glob segment, '.' for everything; a region is `NAME`, `block:NAME`, `new:NAME` or `row:KEY`.
+# The engine's reserve (backlog.sh normalize_paths + overlaps), in Python, line by line: (path, region) entries; the path is
+# folded, cut at its first glob segment, '.' for everything; a region is `NAME`, `block:NAME`, `new:NAME` or `row:KEY`.
+# A Paths value the engine refuses (bad) gives no entry for the part it refuses, as the engine prints no line for it.
 SHOWN = {}
+ACCENTS = {ord(a): b for a, b in zip("ÁÉÍÓÚÜÑÀÈÌÒÙÂÊÎÔÛÇÃÕ", "áéíóúüñàèìòùâêîôûçãõ")}   # the engine's sed list, and no other letter
+ASCII_UPPER = {c: c + 32 for c in range(65, 91)}
+ROW_BAD = ",#|\\$\"()[]{};&<>*?!~^%'`"
+SPEC_OK = (re.compile(r"^(block|new):[A-Za-z0-9_.$-]+$"), re.compile(r"^[A-Za-z_][A-Za-z0-9_]*:"),
+           re.compile(r"^[A-Za-z_$][A-Za-z0-9_$-]*(\.[A-Za-z_$][A-Za-z0-9_$-]*)*$"))
+
+
+def fold(name):
+    """The name as the engine compares it: its accent list, then ASCII lower case (awk's tolower leaves other bytes alone)."""
+    return name.translate(ACCENTS).translate(ASCII_UPPER)
+
+
+def norm_path(p):
+    """(shown, folded, glob) of one path as normalize_paths' norm(), or None when the engine refuses it."""
+    p = p.replace("\\", "/")
+    while p.startswith("./"):
+        p = p[2:]
+    p = re.sub(r"/+", "/", p)
+    while "/./" in p:
+        p = p.replace("/./", "/")
+    if p.endswith("/."):
+        p = p[:-2]
+    if p.endswith("/"):
+        p = p[:-1]
+    if p == "" or p.startswith("/") or re.match(r"^[A-Za-z]:", p) or re.search(r"(^|/)\.\.(/|$)", p):
+        return None
+    keep, glob = [], False
+    for seg in p.split("/"):
+        if re.match(r"^\[.*\]$", seg):
+            keep.append(seg)
+        elif re.search(r"[*?\[]", seg):
+            glob = True
+            break
+        else:
+            keep.append(seg)
+    shown = "/".join(keep) or "."
+    return shown.replace("\x03", "#"), fold(shown).replace("\x03", "#"), glob
+
+
+def expand_braces(p, emit):
+    o = p.find("{")
+    c = p[o:].find("}") if o >= 0 else -1
+    if o < 0 or c < 0:
+        emit(p)
+        return
+    for alt in p[o + 1:o + c].split("\x01"):
+        expand_braces(p[:o] + alt + p[o + c + 1:], emit)
 
 
 def reserve(paths):
-    out, last, depth, cur = [], None, 0, ""
-    parts = []
-    for ch in paths or "":
+    out, prev, depth, buf = set(), "", 0, []
+    for ch in (paths or "").translate(ACCENTS):
         depth += ch == "{"
         depth -= ch == "}" and depth > 0
-        if ch == "," and not depth:
-            parts.append(cur)
-            cur = ""
-        else:
-            cur += ch
-    parts.append(cur)
+        buf.append("\x01" if ch == "," and depth > 0 else ch)
 
-    def expand(p):
-        m = re.search(r"\{([^{}]*)\}", p)
-        return [p] if not m else [x for alt in m.group(1).split(",") for x in expand(p[:m.start()] + alt + p[m.end():])]
+    def emit(p):
+        n = norm_path(p)
+        if n:
+            SHOWN.setdefault(n[1], n[0])
+            out.add((n[1], ""))
 
-    for raw in parts:
-        for p in expand(raw.strip()):
-            if not p or p in ("-", "None", "none"):
+    for s in "".join(buf).split(","):
+        s = s.replace("`", "").strip()
+        s = re.sub(r"\s+\([^)]*\)$", "", s).replace("\\#", "\x03")
+        h = s.find("#")
+        path, spec = (s[:h], s[h + 1:]) if h >= 0 else (s, "")
+        if h >= 0 and path == "":
+            path = prev
+        if h < 0 or (path != "" and not any(r.match(spec) for r in SPEC_OK)):
+            prev = s
+            expand_braces(s, emit)
+            continue
+        if path == "":
+            continue   # `#NAME` with no file before it: the engine refuses the whole value
+        if re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", spec) and not re.match(r"^(block|new|row):", spec):
+            continue
+        if re.match(r"^(new:)?row:", spec):
+            key = spec[spec.index("row:") + 4:]
+            if not key or re.search(r"[\s\x00-\x1f\x7f]", key) or any(c in ROW_BAD for c in key):
                 continue
-            spec = ""
-            if p.startswith("#"):
-                if last is not None:
-                    path, spec = last, p[1:]
-                else:
-                    continue
-            else:
-                m = re.match(r"^(.*?)#([A-Za-z_].*)$", p)
-                path, spec = (m.group(1), m.group(2)) if m else (p, "")
-                path = path.replace("\\", "/")
-                while path.startswith("./"):
-                    path = path[2:]
-                path = re.sub(r"/+", "/", path).rstrip("/")
-                keep = []
-                for seg in path.split("/"):
-                    if re.search(r"[*?\[]", seg) and not re.match(r"^\[.*\]$", seg):
-                        break
-                    keep.append(seg)
-                path = "/".join(keep) or "."
-                SHOWN.setdefault(path.lower(), path)   # the folded name is compared, the written one is shown
-                path = path.lower()
-                last = path
-            out.append((path, spec))
-    return out
+        prev = path
+        n = None if "{" in path else norm_path(path)
+        if n is None or n[2] or n[1] == ".":
+            continue
+        SHOWN.setdefault(n[1], n[0])
+        out.add((n[1], spec))
+    return sorted(out)
 
 
 def entry_overlap(x, y):
@@ -441,68 +484,199 @@ def merge_sha(t, subjects, index):
     return index[0].get(tid) or (index[1].get(pr) if pr else None)
 
 
+# ---- the lines two merges changed, read from git -----------------------------------------------------------------------------
+GIT_PLAIN = ("-c", "core.quotepath=off", "--literal-pathspecs")   # names come out as they are, not as "\303\251.txt"
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@")
+EVERYTHING = (1, 1 << 30)
+
+
+def parse_log(text):
+    """{sha: {"bad": bool, "files": {folded name: {"name", "status", "old", "new", "hunks"}}}} from a `git log -p -U0` with the
+    format `@@@SHA`. A header it cannot read plainly (a quoted name) makes the commit "bad": nothing is guessed from it, and no
+    hunk is ever given to the file before."""
+    out, got, cur = {}, None, None
+    for line in text.splitlines():
+        if line.startswith("@@@"):
+            got = out[line[3:]] = {"bad": False, "files": {}}
+            cur = None
+            continue
+        if got is None:
+            continue
+        if line.startswith("diff --git "):
+            cur = None
+            rest = line[11:]
+            n = (len(rest) - 5) // 2
+            name = rest[2:2 + n] if n > 0 and rest[:2] == "a/" else ""
+            if name and rest == "a/%s b/%s" % (name, name) and not rest.startswith('"'):
+                key = fold(name)
+                if key in got["files"]:
+                    got["bad"] = True   # two names that fold to one: which is which cannot be told
+                cur = got["files"].setdefault(key, {"name": name, "status": "M", "old": [], "new": [], "hunks": []})
+            else:
+                got["bad"] = True
+            continue
+        if cur is None:
+            continue
+        if line.startswith("new file mode"):
+            cur["status"] = "A"
+        elif line.startswith("deleted file mode"):
+            cur["status"] = "D"
+        elif line.startswith("Binary files ") or line.startswith("GIT binary patch"):
+            cur["old"], cur["new"] = [EVERYTHING], [EVERYTHING]
+        else:
+            m = HUNK.match(line)
+            if m:
+                oa, on, na, nn = (int(m.group(1)), 1 if m.group(2) is None else int(m.group(2)),
+                                  int(m.group(3)), 1 if m.group(4) is None else int(m.group(4)))
+                cur["hunks"].append((oa, on, na, nn))
+                # A pure insertion after line n is the range (n, n + 1): it touches the lines around it.
+                cur["old"].append((oa, oa + on - 1) if on else (oa, oa + 1))
+                cur["new"].append((na, na + nn - 1) if nn else (na, na + 1))
+    return out
+
+
+def git_plain(git, *args, stdin=None):
+    try:
+        out = dash.run_git(*GIT_PLAIN, *args, cwd=git["root"], input=stdin)
+    except RuntimeError:
+        return None
+    return out.stdout.decode("utf-8", "replace") if out.returncode == 0 else None
+
+
 def fetch_ranges(git, shas):
-    """Put into the cache, with ONE `git log` for all of `shas`, {file (folded): {"old": [(a, b)], "new": [(a, b)]}} of each
-    commit against its first parent (None for one git cannot say). A pure insertion after line n is the range (n, n + 1): it
-    touches the lines around it."""
+    """Put into the cache, with ONE `git log` for all of `shas`, the files each commit changed against its first parent and
+    their old and new line ranges (None for a commit git cannot say, or that is the boundary of a shallow clone)."""
     cache = git["diffs"]
     todo = [s for s in shas if s not in cache]
     if not todo:
         return
     for s in todo:
         cache[s] = None   # until git says otherwise: a number that cannot be told stays "not known"
-    try:
-        out = dash.run_git("log", "--no-walk=unsorted", "-m", "--first-parent", "-p", "--unified=0", "--no-color", "--no-ext-diff",
-                           "--no-renames", "--format=@@@%H", "--stdin", cwd=git["root"], input=("\n".join(todo) + "\n").encode())
-    except RuntimeError:
+    text = git_plain(git, "log", "--no-walk=unsorted", "-m", "--first-parent", "-p", "--unified=0", "--no-color", "--no-ext-diff",
+                     "--no-renames", "--format=@@@%H", "--stdin", stdin=("\n".join(todo) + "\n").encode())
+    if text is None:
         return
-    if out.returncode != 0:
-        return
-    got, cur = None, None
-    for line in out.stdout.decode("utf-8", "replace").splitlines():
-        if line.startswith("@@@"):
-            got = cache[line[3:]] = {}
-            continue
-        m = re.match(r"^diff --git a/.* b/(.*)$", line)
-        if m and got is not None:
-            cur = got.setdefault(m.group(1).lower(), {"old": [], "new": []})
-            continue
-        m = re.match(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line)
-        if m and cur is not None:
-            for side, a, n in (("old", m.group(1), m.group(2)), ("new", m.group(3), m.group(4))):
-                a, n = int(a), 1 if n is None else int(n)
-                cur[side].append((a, a + n - 1) if n else (a, a + 1))
+    for sha, d in parse_log(text).items():
+        if sha in cache and sha not in git["boundary"]:
+            cache[sha] = d
 
 
-def changed_ranges(git, sha):
-    fetch_ranges(git, [sha])
-    return git["diffs"][sha]
+def first_parent_order(git):
+    """{sha: position} along the base's first parents, oldest first; None when it cannot be read."""
+    if "order" not in git:
+        text = git_plain(git, "log", "--first-parent", "--format=%H", git["ref"]) if git["ref"] else None
+        git["order"] = None if text is None else {s: i for i, s in enumerate(reversed(text.split()))}
+    return git["order"]
+
+
+def file_chain(git, name, lo, hi):
+    """The commits of the base's first-parent line from `lo` to `hi` (shas) that changed file `name`, oldest first, with their
+    hunks: ONE `git log` per file (cached, and reused for any later range inside it). None when git cannot say."""
+    order = git["order"]
+    for a, b, chain in git["chains"].get(name, ()):
+        if a <= order[lo] and order[hi] <= b:
+            return chain
+    text = git_plain(git, "log", "--first-parent", "-m", "-p", "--unified=0", "--no-color", "--no-ext-diff", "--no-renames",
+                     "--format=@@@%H", "%s^..%s" % (lo, hi) if git["parents"].get(lo) else hi, "--", name)
+    chain = None
+    if text is not None:
+        chain = []
+        for sha, d in reversed(list(parse_log(text).items())):
+            f = d["files"].get(fold(name))
+            if d["bad"] or f is None or f["name"] != name or sha in git["boundary"]:
+                chain.append((sha, None))
+            else:
+                chain.append((sha, f))
+    git["chains"].setdefault(name, []).append((order[lo], order[hi], chain))
+    return chain
+
+
+def shift_point(hunks, x):
+    """The lines of the later numbering that old line x stands for: (first, last). A line inside a changed block stands for the
+    block's new lines (or, when it was only removed, the lines around where it was)."""
+    sh = 0
+    for oa, on, na, nn in hunks:
+        if on:
+            if x >= oa + on:
+                sh += nn - on
+                continue
+            if x >= oa:
+                return (na, na + nn - 1) if nn else (na, na + 1)
+        else:
+            if x > oa:
+                sh += nn
+                continue
+        break
+    return (x + sh, x + sh)
+
+
+def map_range(hunks, rng):
+    p, q = shift_point(hunks, rng[0]), shift_point(hunks, rng[1])
+    return (min(p[0], q[0]), max(p[1], q[1]))
 
 
 def lines_meet(a, b):
     return any(s1 <= e2 + 1 and s2 <= e1 + 1 for s1, e1 in a for s2, e2 in b)
 
 
-def worked_for_nothing(git, T, H, overlaps, integrated):
-    """True when the two merged changes touched no line and no region in common, False when they did, None when it cannot be
-    told (a merge not found, or its diff unreadable). Regions: both reserved overlapping regions = a region in common. Lines:
-    the earlier merge's NEW lines against the later merge's OLD lines (the later one was written on top of the earlier)."""
-    if any(x[1] and y[1] for x, y in overlaps):
-        return False
-    if git is None or git["subjects"] is None:
-        return None
-    shas = [merge_sha(t, git["subjects"], git["index"]) for t in (T, H)]
-    if None in shas:
-        return None
-    diffs = [changed_ranges(git, s) for s in shas]
-    if None in diffs:
-        return None
-    first, second = (0, 1) if integrated[T["id"]] <= integrated[H["id"]] else (1, 0)
-    for f in set(diffs[0]) & set(diffs[1]):
-        if any(entry_overlap((f, ""), x) and entry_overlap((f, ""), y) for x, y in overlaps) \
-                and lines_meet(diffs[first][f]["new"], diffs[second][f]["old"]):
-            return False
-    return True
+def judge_pairs(git, pairs, integ):
+    """For (earlier-or-later task, other task, overlapping reserve entries) triples: True when the two merged changes touched no
+    line and no region in common, False when they did, None when it cannot be told. Regions: both reserved overlapping regions =
+    a region in common. Lines: the earlier merge's NEW lines, carried forward through every change the base took between the
+    two (git's own hunks of the file), against the later merge's OLD lines: both in the numbering of the later merge's parent."""
+    res = [None] * len(pairs)
+    work = []
+    for i, (T, H, ov) in enumerate(pairs):
+        if any(x[1] and y[1] for x, y in ov):
+            res[i] = False
+            continue
+        shas = [merge_sha(t, git["subjects"], git["index"]) for t in (T, H)]
+        if None in shas or shas[0] == shas[1]:
+            continue
+        a, b = (0, 1) if integ[T["id"]] <= integ[H["id"]] else (1, 0)
+        work.append((i, shas[a], shas[b], ov))
+    fetch_ranges(git, sorted({s for _, e, l, _ in work for s in (e, l)}))
+    order = first_parent_order(git)
+    plan, span = [], {}
+    for i, E, L, ov in work:
+        dE, dL = git["diffs"].get(E), git["diffs"].get(L)
+        if not dE or not dL or dE["bad"] or dL["bad"] or order is None or E not in order or L not in order or order[E] >= order[L]:
+            continue
+        files = [f for f in sorted(set(dE["files"]) & set(dL["files"]))
+                 if any(entry_overlap((f, ""), x) and entry_overlap((f, ""), y) for x, y in ov)]
+        plan.append((i, E, L, files))
+        for f in files:
+            name = dE["files"][f]["name"]
+            lo, hi = span.get(name, (E, L))
+            span[name] = (E if order[E] < order[lo] else lo, L if order[L] > order[hi] else hi)
+    chains = {}
+    for name, (lo, hi) in span.items():
+        if lo not in git["parents"]:
+            text = git_plain(git, "rev-list", "--parents", "-n", "1", lo)
+            git["parents"][lo] = text.split()[1:] if text else []
+        chains[name] = file_chain(git, name, lo, hi)
+    for i, E, L, files in plan:
+        dE, dL = git["diffs"][E], git["diffs"][L]
+        state = True
+        for f in files:
+            name = dE["files"][f]["name"]
+            chain = chains.get(name)
+            shas = [s for s, _ in chain] if chain else []
+            if dL["files"][f]["name"] != name or not chain or E not in shas or L not in shas:
+                state = None if state is True else state
+                continue
+            between = chain[shas.index(E) + 1:shas.index(L)]
+            if any(ent is None or ent["status"] != "M" for _, ent in between):
+                state = None if state is True else state   # created, deleted or renamed between: its lines cannot be followed
+                continue
+            rngs = list(dE["files"][f]["new"])
+            for _, ent in between:
+                rngs = [map_range(ent["hunks"], r) for r in rngs]
+            if lines_meet(rngs, dL["files"][f]["old"]):
+                state = False
+                break
+        res[i] = state
+    return res
 
 
 def show_entry(x, y):
@@ -511,15 +685,127 @@ def show_entry(x, y):
     return SHOWN.get(e[0], e[0]) + ("#" + e[1] if e[1] else "")
 
 
-def parallel(data, lo, hi, now, git=None):
-    """The width of the work in the period [lo, hi): tasks first claimed in it are the subjects of the waits; the building
-    spans of every task, clipped to it, give the width. A number that cannot be told is None, never 0."""
+# ---- who held a path: the spans of every task, once per run ----------------------------------------------------------------------
+def union(spans):
+    """The disjoint, sorted spans that cover `spans` (touching spans become one)."""
+    out = []
+    for a, b in sorted(spans):
+        if out and a <= out[-1][1]:
+            if b > out[-1][1]:
+                out[-1] = (out[-1][0], b)
+        else:
+            out.append((a, b))
+    return out
+
+
+def touches(spans, ready):
+    return any(a < rb and b > ra for a, b in spans for ra, rb in ready)
+
+
+def make_union(spans):
+    """(spans, their starts, their ends, running totals): the union of `spans` ready to be measured inside any window."""
+    spans = union(spans)
+    cum = [0]
+    for a, b in spans:
+        cum.append(cum[-1] + b - a)
+    return spans, [a for a, _ in spans], [b for _, b in spans], cum
+
+
+def measure(u, lo, hi):
+    """Seconds of the union `u` inside [lo, hi): two bisects, whatever the number of spans."""
+    spans, starts, ends, cum = u
+    if hi <= lo or not spans:
+        return 0
+    i, j = bisect.bisect_right(ends, lo), bisect.bisect_left(starts, hi)
+    if j <= i:
+        return 0
+    return cum[j] - cum[i] - max(0, lo - spans[i][0]) - max(0, spans[j - 1][1] - hi)
+
+
+def par_index(data, now):
+    """What every window shares, computed once per run (the trend asks for ten windows): phases, reserves, live spans, the tasks
+    grouped by what they reserve and an index from each path to the groups that reserve it, so that only tasks that share a path
+    are ever compared."""
+    if "_par" in data:
+        return data["_par"]
     tasks = data["tasks"]
     ph = data.setdefault("_phases", {})
     for tid, t in tasks.items():
         if tid not in ph:
             ph[tid] = phases(t, now)
-    first = {tid: first_claim(t)["epoch"] for tid, t in tasks.items() if first_claim(t)}
+    live = {tid: union([(a, b) for lab, a, b in ph[tid] if lab in LIVE]) for tid in tasks}
+    sig = {tid: tuple(reserve(t["f"].get("Paths", ""))) for tid, t in tasks.items()}
+    groups, index = {}, {}
+    for tid in tasks:
+        if live[tid]:
+            groups.setdefault(sig[tid], []).append(tid)
+    for s, tids in groups.items():
+        members = sorted((live[t][0][0], live[t][-1][1], t) for t in tids)
+        merged = union([x for t in tids for x in live[t]])
+        groups[s] = {"members": members, "merged": merged, "multi": {t for t in tids if len(live[t]) > 1},
+                     "starts": [m[0] for m in members], "ends": sorted(m[1] for m in members)}
+        for p, _ in s:
+            index.setdefault(p, set()).add(s)
+    par = {"ph": ph, "live": live, "sig": sig, "groups": groups, "index": index, "paths": sorted(index), "near": {}, "union": {},
+           "first": {tid: first_claim(t)["epoch"] for tid, t in tasks.items() if first_claim(t)},
+           "integ": {tid: integrated_event(t)["epoch"] for tid, t in tasks.items() if integrated_event(t)}}
+    data["_par"] = par
+    return par
+
+
+def near_groups(par, s):
+    """The groups (by what they reserve) whose reserve overlaps `s`: [(group sig, [(x, y) overlapping entries])]."""
+    if s in par["near"]:
+        return par["near"][s]
+    cand = set()
+    if any(p == "." for p, _ in s):
+        cand = set(par["groups"])
+    else:
+        cand |= par["index"].get(".", set())
+        for p, _ in s:
+            parts = p.split("/")
+            for i in range(1, len(parts) + 1):
+                cand |= par["index"].get("/".join(parts[:i]), set())
+            k = bisect.bisect_left(par["paths"], p + "/")
+            while k < len(par["paths"]) and par["paths"][k].startswith(p + "/"):
+                cand |= par["index"][par["paths"][k]]
+                k += 1
+    out = []
+    for h in sorted(cand):
+        ov = overlap_pairs(list(s), list(h))
+        if ov:
+            out.append((h, ov))
+    par["near"][s] = out
+    return out
+
+
+def reclaims(t, planned, first):
+    """The windows [from, to) in which a task was ready and not yet claimed: from its plan line to its first claim, and from each
+    release to the claim after it."""
+    tid, out = t["id"], []
+    if tid in planned and first > planned[tid]:
+        out.append((planned[tid], first))
+    prev, rel, seen = None, None, False
+    for e in t["hist"]:
+        if e["state"] == "CLAIMED":
+            if seen and prev == "AVAILABLE" and rel is not None and e["epoch"] > rel:
+                out.append((rel, e["epoch"]))
+            seen = True
+        if e["state"] == "AVAILABLE":
+            rel = e["epoch"]
+        prev = e["state"]
+    return out
+
+
+FS_CAP = 3000   # pairs read from git per run: past that the rest is "not known", so the command stays light
+
+
+def parallel(data, lo, hi, now, git=None):
+    """The width of the work in the period [lo, hi): tasks first claimed in it are the subjects of the waits; the building
+    spans of every task, clipped to it, give the width. A number that cannot be told is None, never 0."""
+    tasks = data["tasks"]
+    par = par_index(data, now)
+    ph, first, integ = par["ph"], par["first"], par["integ"]
     subj = [tasks[tid] for tid in sorted(first) if lo <= first[tid] < hi]
     end = min(hi, now)
     # 1. How wide: building spans (CLAIMED, not REVIEW) of every task inside the period.
@@ -527,7 +813,6 @@ def parallel(data, lo, hi, now, git=None):
     for tid in tasks:
         build_spans += clip([(a, b) for lab, a, b in ph[tid] if lab == "building"], lo, end)
     built_tasks = sum(1 for tid in tasks if any(lab == "building" and b > lo and a < end for lab, a, b in ph[tid]))
-    integ = {tid: integrated_event(t)["epoch"] for tid, t in tasks.items() if integrated_event(t)}
     merges = [e for e in integ.values() if lo <= e < end]
     most = day_med = ratio_v = work_h = clock_h = None
     ndays = 0
@@ -551,14 +836,17 @@ def parallel(data, lo, hi, now, git=None):
             ndays, day_med = len(days), median(days)
             work_h, clock_h = sum(b - a for a, b in clip(build_spans, s0, s1)) / 3600.0, (s1 - s0) / 3600.0
             ratio_v = work_h / clock_h
-    # 2. Where the rest of each subject's time went.
+    # 2. Where the rest of each subject's time went. A sum is None when no task has the events it is made of.
     queue_human = {q["task"] for q in data["queue"] if q["reason"].split(": ")[0] != "Waiting for queue"}
     review = merge = person = 0
+    saw_review = saw_approved = False
     for t in subj:
         for lab, a, b in ph[t["id"]]:
             if lab == "review":
                 review += b - a
+                saw_review = True
             elif lab == "approved":
+                saw_approved = True
                 ie = integrated_event(t)
                 if t["id"] in queue_human or (ie and ie["actor"] in data["humans"]):
                     person += b - a
@@ -567,84 +855,106 @@ def parallel(data, lo, hi, now, git=None):
     # 3. Ready and held out, and handed in and waited for.
     path_span = dep_span = 0
     path_tasks = dep_tasks = tried = 0
-    pairs, known = [], False
+    known = False
     planned = data.get("planned", {})
     refused = {}
     for r in data.get("refusals", ()):
-        refused[r["task"]] = min(refused.get(r["task"], r["epoch"]), r["epoch"])
-    entries = {tid: reserve(t["f"].get("Paths", "")) for tid, t in tasks.items()}
+        refused.setdefault(r["task"], []).append(r["epoch"])
+    git_ok = git is not None and git["subjects"] is not None
+    npairs, idpairs, dropped, nregion = 0, [], 0, 0
     for t in subj:
         tid = t["id"]
-        if tid not in planned:
-            continue   # when it came onto the board is not recorded: when it was ready cannot be told
-        known = True
+        wins = reclaims(t, planned, first[tid])
+        if tid in planned or wins:
+            known = True
         deps = [d for d in re.findall(r"[A-Z][A-Z0-9]*-\d+", t["f"].get("Depends", "")) if d in tasks and d != tid]
-        a0, claimed = planned[tid], first[tid]
-        if claimed <= a0:
-            continue
-        # Segments of [a0, claimed) cut at every moment a dependency changes.
-        cuts = {a0, claimed}
-        for d in deps:
-            cuts.add(integ.get(d, claimed))
-            for _, a, b in ph[d]:
-                cuts.update((a, b))
-        cuts = sorted(c for c in cuts if a0 <= c <= claimed)
-        ready_spans, dep_spans = [], []
-        for a, b in zip(cuts, cuts[1:]):
-            mid = (a + b) / 2.0
-            open_ = [d for d in deps if not (d in integ and integ[d] <= mid)]
-            if not open_:
-                ready_spans.append((a, b))
-            elif all(any(lab in IN_REVIEW and x <= mid < y for lab, x, y in ph[d]) for d in open_):
-                dep_spans.append((a, b))
-        if dep_spans:
-            dep_span += span_len(dep_spans)
-            dep_tasks += 1
-        held, per = [], {}
-        for hid, h in tasks.items():
-            if hid == tid:
+        near = near_groups(par, par["sig"][tid])
+        seen, hold_any, dep_any = {}, False, False
+        need_ids = len(wins) > 1 or (git_ok and tid in integ)
+        for a0, claimed in wins:
+            # Segments of [a0, claimed) cut at every moment a dependency changes.
+            cuts = {a0, claimed}
+            for d in deps:
+                cuts.add(integ.get(d, claimed))
+                for _, a, b in ph[d]:
+                    cuts.update((a, b))
+            cuts = sorted(c for c in cuts if a0 <= c <= claimed)
+            ready, dep_spans = [], []
+            for a, b in zip(cuts, cuts[1:]):
+                mid = (a + b) / 2.0
+                open_ = [d for d in deps if not (d in integ and integ[d] <= mid)]
+                if not open_:
+                    ready.append((a, b))
+                elif all(any(lab in IN_REVIEW and x <= mid < y for lab, x, y in ph[d]) for d in open_):
+                    dep_spans.append((a, b))
+            if dep_spans:
+                dep_span += span_len(dep_spans)
+                dep_any = True
+            if not ready:
                 continue
-            hs = [(a, b) for lab, a, b in ph[hid] if lab in LIVE]
-            if not hs or hs[-1][1] <= a0 or hs[0][0] >= claimed:
-                continue
-            cut = [s for s in (clip([(a, b)], x, y) for a, b in hs for x, y in ready_spans) if s]
-            cut = [z for s in cut for z in s]
-            if not cut:
-                continue
-            ov = overlap_pairs(entries[tid], entries[hid])
-            if not ov:
-                continue
-            held += cut
-            per[hid] = (span_len(cut), ov)
-        if held:
-            path_span += span_len(held)
-            path_tasks += 1
-            if tid in refused:
-                tried += span_len(clip(held, refused[tid], claimed))
-            for hid, (secs, ov) in per.items():
-                pairs.append((t, tasks[hid], secs, ov))
+            rlo, rhi = ready[0][0], ready[-1][1]
+            own = touches(par["live"][tid], ready)
+            key = tuple(hs for hs, _ in near)
+            if own:   # a task's own live span is inside its window (an event before its first claim): leave it out of what held it
+                u = make_union([x for hs in key for m in par["groups"][hs]["members"] if m[2] != tid for x in par["live"][m[2]]])
+            else:
+                u = par["union"].get(key) or par["union"].setdefault(key, make_union([x for hs in key for x in par["groups"][hs]["merged"]]))
+            got = sum(measure(u, ra, rb) for ra, rb in ready)
+            if got:
+                path_span += got
+                hold_any = True
+                rs = [e for e in refused.get(tid, ()) if a0 <= e < claimed]
+                if rs:
+                    tried += sum(measure(u, max(ra, min(rs)), rb) for ra, rb in ready)
+            for hs, ov in near:
+                g = par["groups"][hs]
+                ident = need_ids or (tid in integ and any(x[1] and y[1] for x, y in ov))   # two reserved regions are a known wait
+                if not ident and not own and len(ready) == 1 and not g["multi"]:
+                    # every member is one stretch: it held the path in the window if it began before the window ended and ended after
+                    # it began (the members that began after it ended all ended after it began)
+                    npairs += bisect.bisect_left(g["starts"], rhi) - bisect.bisect_right(g["ends"], rlo)
+                    continue
+                for st, en, hid in g["members"]:
+                    if st >= rhi:
+                        break
+                    if en <= rlo or hid == tid:
+                        continue
+                    if (len(ready) > 1 or hid in g["multi"]) and not touches(par["live"][hid], ready):
+                        continue
+                    if ident:
+                        cut = [z for x, y in ready for z in clip(par["live"][hid], x, y)]
+                        seen.setdefault(hid, [[], ov])[0].extend(cut)
+                    else:
+                        npairs += 1
+        dep_tasks += dep_any
+        path_tasks += hold_any
+        for hid, (cut, ov) in seen.items():
+            npairs += 1
+            if git_ok and tid in integ and hid in integ and len(idpairs) < FS_CAP:
+                idpairs.append((t, tasks[hid], union(cut), ov))
+            elif git_ok and tid in integ and hid in integ:
+                dropped += 1
+            elif tid in integ and hid in integ and any(x[1] and y[1] for x, y in ov):
+                nregion += 1
     # 4. False sharing: of the pairs (waiter, holder), those that waited for nothing.
-    nfalse = nunknown = 0
+    nfalse = 0
+    nknown = nregion
     files = {}
-    if git is not None and git["subjects"] is not None:
-        need = []   # every merge a pair needs, fetched together: the cost is one git call, not one per pair
-        for t, h, secs, ov in pairs:
-            if t["id"] in integ and h["id"] in integ and not any(x[1] and y[1] for x, y in ov):
-                need += [merge_sha(x, git["subjects"], git["index"]) for x in (t, h)]
-        fetch_ranges(git, sorted(set(x for x in need if x)))
-    for t, h, secs, ov in pairs:
-        res = worked_for_nothing(git, t, h, ov, integ) if t["id"] in integ and h["id"] in integ else None
-        if res is None:
-            nunknown += 1
-        elif res:
-            nfalse += 1
-            f = files.setdefault(show_entry(*ov[0]), [0, 0])
-            f[0] += secs
-            f[1] += 1
-    top = sorted(files.items(), key=lambda kv: (-kv[1][0], kv[0]))[:3]
-    nknown = len(pairs) - nunknown
+    if idpairs:
+        for (t, h, cut, ov), res in zip(idpairs, judge_pairs(git, [(t, h, ov) for t, h, _, ov in idpairs], integ)):
+            if res is None:
+                continue
+            nknown += 1
+            if res:
+                nfalse += 1
+                f = files.setdefault(show_entry(*ov[0]), {})
+                f.setdefault(t["id"], []).extend(cut)
+                f.setdefault(" pairs", []).append(1)
+    nunknown = npairs - nknown
+    fhours = {k: (sum(span_len(union(v)) for w, v in d.items() if w != " pairs"), len(d[" pairs"])) for k, d in files.items()}
+    top = sorted(fhours.items(), key=lambda kv: (-kv[1][0], kv[0]))[:3]
     hrs = lambda s: round(s / 3600.0, 1)
-    nreg = sum(1 for t in subj if any(s for _, s in entries[t["id"]]))
+    nreg = sum(1 for t in subj if any(s for _, s in par["sig"][t["id"]]))
     nsub = len(subj)
     return {
         "tasks": nsub,
@@ -654,12 +964,12 @@ def parallel(data, lo, hi, now, git=None):
                                 "clock_hours": round(clock_h, 1) if clock_h is not None else None},
         "waits": {"path": {"hours": hrs(path_span), "tried_hours": hrs(tried), "untried_hours": hrs(path_span - tried), "tasks": path_tasks} if known else None,
                   "dependency_in_review": {"hours": hrs(dep_span), "tasks": dep_tasks} if known else None,
-                  "review": {"hours": hrs(review)} if nsub else None,
-                  "merge": {"hours": hrs(merge)} if nsub else None,
-                  "person": {"hours": hrs(person)} if nsub else None},
+                  "review": {"hours": hrs(review)} if saw_review else None,
+                  "merge": {"hours": hrs(merge)} if saw_approved else None,
+                  "person": {"hours": hrs(person)} if saw_approved else None},
         "false_sharing": {"share": count(nfalse, nknown) if nknown else None, "not_known": nunknown,
                           "files": [{"on": k, "hours": hrs(v[0]), "pairs": v[1]} for k, v in top]},
-        "regions": count(nreg, nsub),
+        "regions": count(nreg, nsub) if nsub else None,
     }
 
 
@@ -667,7 +977,14 @@ def git_context(data, root, claims_given):
     """The base's subjects and merge index, once per run (None fields when the base is not visible), and the diff cache."""
     if "_git" not in data:
         subjects = base_subjects(root, base_ref(root, claims_given)) if root else None
-        data["_git"] = {"root": root, "subjects": subjects, "index": merge_index(subjects) if subjects else ({}, {}), "diffs": {}}
+        shallow = set()
+        if root:
+            sp = dash.run_git("rev-parse", "--git-path", "shallow", cwd=root)
+            f = Path(root, sp.stdout.decode("utf-8", "replace").strip()) if sp.returncode == 0 else None
+            if f is not None and f.is_file():   # a shallow clone: the commits listed there have no parent here, their diff is the whole tree
+                shallow = set(f.read_text().split())
+        data["_git"] = {"root": root, "subjects": subjects, "index": merge_index(subjects) if subjects else ({}, {}), "diffs": {},
+                        "ref": base_ref(root, claims_given) if root else None, "boundary": shallow, "chains": {}, "parents": {}}
     return data["_git"]
 
 
@@ -1051,7 +1368,7 @@ def parallel_lines(p, short=False):
     else:
         fs = nk
     if f["not_known"]:
-        fs += " (%d pair(s) not known: a merge not found)" % f["not_known"]
+        fs += " (%d pair(s) not known: a merge not found, a file whose lines cannot be followed, or more pairs than are read)" % f["not_known"]
     wide = "most tasks being built at once: %s · on a middle day: %s" % (
         b["most_at_once"] if b["most_at_once"] is not None else nk, "%g" % b["median_day_peak"] if b["median_day_peak"] is not None else nk)
     work = "%.2f h of work per hour of the clock (%.1f h of work in %.1f h from the first claim to the last merge)" % (
@@ -1059,18 +1376,19 @@ def parallel_lines(p, short=False):
     if short:
         return ["work in parallel: %s · %s h of work per hour of the clock" % (wide, "%.2f" % k["value"] if k["value"] is not None else nk),
                 "waited for a path %s · for a dependency in review %s · false sharing: %s" % (hours(pa), hours(dp), fs)]
-    o = ["How parallel the work was (tasks claimed in the period):",
+    o = ["How parallel the work was (tasks claimed in the period; tasks never claimed are not in this block):",
          "  " + wide,
          "  work done per hour of the clock: " + work,
-         "  waited for a path held by another task: " + path] + (["    of those: " + tried] if tried else []) + [
+         "  waited for a path held by another task: " + path] + (["    (hours in which a claim was not possible because another task held a path, whether or not an agent was free)",
+                                                                  "    of those: " + tried] if tried else []) + [
          "  waited for a dependency that was handed in and not yet integrated: " + dep,
          "  waited for the review (hand-in to verdict): %s · for the merge (approval to INTEGRATED): %s · for a person: %s"
          % (hours(w["review"]), hours(w["merge"]), hours(w["person"])),
-         "  waits over a file where the merged changes touched no line in common: " + fs]
+         "  waits over a file where the merged changes touched no line in common, by the merged lines: " + fs]
     if f["files"]:
         o.append("    most hours of it: " + " · ".join("%s %.1f h (%d pair(s))" % (x["on"], x["hours"], x["pairs"]) for x in f["files"]))
     rg = p["regions"]
-    o.append("  tasks whose Paths hold a region and not only whole files: %s" % (ratio(rg["n"], rg["of"]) if rg["of"] else nk))
+    o.append("  tasks whose Paths hold a region and not only whole files: %s" % (ratio(rg["n"], rg["of"]) if rg else nk))
     return o
 
 
