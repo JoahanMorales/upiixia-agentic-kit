@@ -1,4 +1,4 @@
-# measured 2026-12-01 46753938858
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21 s, macos 62 s (46753938858), windows 185 s (46753938858, job 143024718358, read from its log: the file ran twice, 172 s and 185 s, and failed on a fixture written with CRLF, fixed since)
-ci 78
-windows 232
+# measured 2026-12-01 46761301483
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 29.7 s (46761301483), macos 50.0 s (46761301483), windows 172.6 s (46761301483)
+ci 63
+windows 216
