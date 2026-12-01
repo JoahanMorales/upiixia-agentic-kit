@@ -29,7 +29,7 @@ review_ci_failed() {
 # One derived sub-state per task in REVIEW, from what claims already hold (no new stored state): the task's Task-Tip, the
 # last verdict (reviews/ID.md), a live reviewer lock (reviews/ID.reviewing), the human merge queue (queue/ID.md), the
 # failed checks pr-sync told (messages from github) and the worklog (every `done` and `review` event). Sets RS_TEXT (the words every
-# surface prints: lib/dash.py computes the same ones, test_review_substates compares them), RS_SINCE (epoch it began),
+# surface prints: the dashboard's engine computes the same ones, test_review_substates compares them), RS_SINCE (epoch it began),
 # RS_ROUNDS (review verdicts so far), RS_REJECTS, RS_LATE (yes: it sat longer than the review lease).
 # Builtins only: status runs this per REVIEW task and its process count is tested.
 # Why (the human, 2026-11-21): "a veces esta en In review por horas y visualmente no sabes si hubo un rejected, esta en

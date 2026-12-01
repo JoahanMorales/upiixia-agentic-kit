@@ -461,7 +461,7 @@ def released_set_matches_the_source_chain(r):
     expect(all(x.endswith((".py", ".html")) for x in got), "only .py and .html can be released: %s" % got)
     want = sorted(f.name.lower() for f in list(lib.glob("*.py")) + list(lib.glob("*.html")) if f.name not in loaded_text)
     expect(got == want, "released %s, expected the .py/.html nobody names: %s" % (got, want))
-    for must_be_human in ("dash.py", "ledger_py.py"):  # named by status.sh and ledger.sh
+    for must_be_human in ("ledger_py.py",):  # named by ledger.sh
         expect(must_be_human not in got, "%s is named by a loaded file" % must_be_human)
     return "released: " + ", ".join(got)
 
