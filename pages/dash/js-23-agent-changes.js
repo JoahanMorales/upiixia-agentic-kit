@@ -42,15 +42,11 @@
     var b = blockOf(n), t = TILES.filter(function (x) { return x.n === n; })[0];
     return b ? b.title() : t ? t.title() : n;
   }
-  // This page has no server, so it has no field for a sentence (UAK-218): it says the command that takes one. It is shown with or without changes of an agent.
-  var AG_ASK = 'bash .uak/bin/uak dash ask "…"';
-  var AG_ASK_STYLE = "grid-column:1/-1;display:flex;align-items:center;flex-wrap:wrap;gap:4px 12px;font-size:12px;color:var(--muted)";   // the look of .agent-line, in the part
   function agentLine(d) {
     var a = agData(d), e = a && a.log[a.log.length - 1];
-    var ask = h("div", { "class": "agent-ask", role: "note", style: AG_ASK_STYLE }, [h("span", { style: "min-width:0;overflow-wrap:anywhere", text: L('To change this page by saying what you want to see, run this in your project folder:') }), copyBox(AG_ASK)]);
-    if (!e) return ask;
+    if (!e) return null;
     var verb = e.act === "place" ? L('placed') : e.act === "remove" ? L('removed') : e.act === "size" ? L('resized') : e.act === "move" ? L('moved') : e.act === "title" ? L('renamed') : L('changed the look of');
     var said = (e.who || L('an agent')) + " " + verb + " " + agName(e.name) + (e.size ? " " + L('to') + " " + e.size : "") + ", " + ago(e.at, d.generated) + " " + L('ago');
-    return h("div", { "class": "agent-lines", style: "grid-column:1/-1;display:grid;gap:6px" }, [h("div", { "class": "agent-line", role: "status" }, [h("span", { "class": "said", text: said }), copyBox(AG_UNDO)]), ask]);
+    return h("div", { "class": "agent-line", role: "status" }, [h("span", { "class": "said", text: said }), copyBox(AG_UNDO)]);
   }
   /* agent:end */

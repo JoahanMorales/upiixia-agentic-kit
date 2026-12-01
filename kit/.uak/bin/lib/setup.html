@@ -4547,8 +4547,13 @@ function landing(data, saved, wanted) {
           el("dash-ask-sentence").disabled = busy; el("dash-ask-go").disabled = busy || !el("dash-ask-sentence").value.trim();
           if (phase !== "asking" && ask.poll) { clearInterval(ask.poll); ask.poll = null; }
         }
+        // The new card of this answer is said by its title, in quotes (the person never wrote its id); any other name the person wrote goes in as it is.
+        function askName(key) {
+          var spec = ask.view && ask.view.spec;
+          return !Object.prototype.hasOwnProperty.call(ASK_NAMES, key) && spec && spec.name === key && spec.title ? "\u201c" + spec.title + "\u201d" : askWord(ASK_NAMES, key);
+        }
         function askStep(w) {
-          var v = { name: askWord(ASK_NAMES, w[1]), size: askWord(ASK_WORDS, w[2]), part: w[0] === "title" ? w[2] : askWord(ASK_WORDS, w[2]), other: askWord(ASK_NAMES, w[3]) },
+          var v = { name: askName(w[1]), size: askWord(ASK_WORDS, w[2]), part: w[0] === "title" ? w[2] : askWord(ASK_WORDS, w[2]), other: askName(w[3]) },
             text = ASK_STEPS[w[0]];
           if (w[0] === "place") text = w[2] ? "Show {name} on your dashboard, size {size}." : "Show {name} on your dashboard.";
           if (w[0] === "move") text = w[2] === "before" ? "Move {name} before {other}." : "Move {name} after {other}.";

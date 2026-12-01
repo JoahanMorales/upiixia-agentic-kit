@@ -473,6 +473,8 @@ def in_browser(root, tmp, srv, tool):
             pg.wait_for_selector("#dash-ask-preview li", state="visible", timeout=30000)
             english = pg.evaluate("document.getElementById('dash-ask-preview').innerText")
             expect("Show Cost per task on your dashboard, size small." in english and "violet" in english and "Under the columns your dashboard will show" in english, "English: %r" % english)
+            steps = pg.evaluate("document.getElementById('dash-ask-steps').innerText")
+            expect("Show \u201cReviewing now\u201d on your dashboard" in steps and "Give \u201cReviewing now\u201d the accent violet" in steps and "reviewing-now" not in steps, "a step says the card by its title, not its id: %r" % steps)
             pg.evaluate("UAKWorkspace.setLanguage('es')")   # the same preview, said in Spanish (the page redraws it)
             es = pg
             spanish = es.evaluate("document.getElementById('dash-ask-preview').innerText")
@@ -480,13 +482,25 @@ def in_browser(root, tmp, srv, tool):
                 expect(not re.search(r"\b%s\b" % re.escape(word), spanish), "no English left in the Spanish preview (%s): %r" % (word, spanish))
             for word in ("violeta", "leyenda", "Costo por tarea", "Lista las tareas", "con las columnas", "«id»", "Hoy tu proyecto", "Bajo las columnas", "tamaño grande"):
                 expect(word in spanish, "the Spanish preview says %r: %r" % (word, spanish))
+            steps = es.evaluate("document.getElementById('dash-ask-steps').innerText")
+            expect("Muestra \u201cReviewing now\u201d en tu panel" in steps and "Dale a \u201cReviewing now\u201d el acento violeta" in steps and "reviewing-now" not in steps, "Spanish steps use the title: %r" % steps)
             expect(es.evaluate("document.getElementById('dash-ask-spec-note').hidden") is False, "the note about where it is saved is shown")
         finally:
             b.close()
     data = dict(lay.claims(root, tmp / "plain")[0]) if (tmp / "plain").mkdir() is None else None
     with lay.browser(root, tmp / "plain", data) as pg:
         expect(pg.evaluate("document.querySelectorAll('input[type=text], textarea').length") == 0, "the plain dashboard page has no field")
-        expect("uak dash ask" in pg.evaluate("document.body.textContent"), "it says the command instead")
+        expect("uak dash ask" not in pg.evaluate("document.body.innerText"), "the summary does not show the command on first render")
+        pg.click("button[data-f='tray:open']")   # the person opens "Add a component": the command is said there, under the components
+        pg.wait_for_selector(".tray .cmd", state="visible", timeout=5000)
+        tray = pg.evaluate("document.querySelector('.tray').textContent")
+        expect("Or say what you want to see: run this in your project" in tray and "uak dash ask" in tray, "the tray says the command instead: %r" % tray)
+        expect(pg.evaluate("document.querySelectorAll('.tray .cmd button').length") == 1, "with its copy button")
+    with lay.browser(root, tmp / "plain", data, lang="es") as pg:   # the same, said in Spanish
+        pg.click("button[data-f='tray:open']")
+        pg.wait_for_selector(".tray .cmd", state="visible", timeout=5000)
+        tray = pg.evaluate("document.querySelector('.tray').textContent")
+        expect("O di lo que quieres ver: ejecuta esto en la carpeta de tu proyecto" in tray and "uak dash ask" in tray, "the tray says it in Spanish: %r" % tray)
 
 
 TESTS = [a_sentence_becomes_validated_actions, a_view_nobody_built_becomes_a_spec, the_change_is_previewed_before_it_is_applied, an_injected_sentence_is_refused,
