@@ -1368,7 +1368,7 @@ def my_agents_needs_an_identity(root, tmp):
     for z in SIZES:
         t = sized(root, tmp, data, "mine", z, mutate=nobody)
         why = rows_in(t, "why")
-        assert len(why) == 1 and "UAK_HUMAN" in text_of(why[0]) and len(find(t, lambda x: x["t"] == "li")) == 1, "%s: without an identity it says how to set one: %r" % (z, text_of(t))
+        assert len(why) == 1 and "No agent of yours" in text_of(why[0]) and len(find(t, lambda x: x["t"] == "li")) == 1, "%s: without an identity it says no agent of the person is known (UAK_HUMAN changes nothing the page reads): %r" % (z, text_of(t))
 
 
 def blockers_count_what_waits(root, tmp):

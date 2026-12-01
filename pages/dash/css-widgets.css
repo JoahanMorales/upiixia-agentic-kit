@@ -31,6 +31,7 @@
 .rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl li.why{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;min-height:0;padding:0;color:var(--ink-2)}
 .why .wh{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.why .hn{max-width:100%;font-size:12px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .why .fx{max-width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--hover);color:var(--ink);font:500 12px/1.4 var(--mono);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .tile.nil .rl{height:100%;align-content:center}
 .rl .tid{font:600 11px var(--mono);color:var(--ink-2)}

@@ -25,14 +25,16 @@
   function liveWhy(why, fix) { return { why: why, fix: fix }; }
   var CHECKS_WHY = {
     not_asked: () => L('The forge has not been asked yet.'), no_prs: () => L('No task has an open pull request.'), no_forge: () => L('No forge to ask: the project is not on GitHub.'),
-    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached.'), unparsable: () => L('The forge answered something that could not be read.')
+    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached. Ask again.'), unparsable: () => L('The forge answered something that could not be read. Check the version of gh.')
   };
-  var CHECKS_FIX = { not_asked: "uak dash --watch", no_prs: "uak done ID --pr URL", no_forge: "git remote add origin URL", no_tool: "https://cli.github.com", no_network: "uak dash --watch", unparsable: "gh auth status", timeout: "uak dash --watch", error: "gh auth status" };
+  // A refresh of the dashboard asks the forge (checks_refresh in dash.py), with or without --watch: only the Live-URL probe needs --watch. no_prs is not a fault: it has words, no command.
+  var CHECKS_FIX = { not_asked: "uak dash", no_forge: "git remote add origin URL", no_tool: "https://cli.github.com", no_network: "uak dash", unparsable: "gh --version", timeout: "uak dash", error: "gh auth status" };
   function checksModel(d) {
     var c = d.checks || { state: "not_asked", prs: [], names: [], count: 0 };
     if (c.state !== "ok" || !c.prs.length) {
-      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
-      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""), CHECKS_FIX[st] || CHECKS_FIX.not_asked);
+      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s. " + L('Ask again.') : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
+      var say = w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : "");
+      return st === "no_prs" ? { why: say, hint: L('Checks show here when a task has an open pull request.') } : liveWhy(say, CHECKS_FIX[st] || CHECKS_FIX.not_asked);
     }
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];

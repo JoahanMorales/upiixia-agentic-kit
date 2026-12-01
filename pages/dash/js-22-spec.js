@@ -156,7 +156,7 @@
   }
   function spModel(sp, d) {
     var r = spRun(sp, d);
-    if (!r.count) return { why: L('Nothing matches this spec.'), fix: 'uak dash widget --check FILE' };
+    if (!r.count) return { why: L('Nothing matches this spec.'), hint: L('A row shows here when the data has one that matches it.') };
     var nm0 = r.names, say = x => nm0.map((f, i) => cell(x, i)).filter(Boolean).join(" · "), cell = (x, i) => nm0[i] === undefined || x[nm0[i]] === null || x[nm0[i]] === undefined ? "" : String(x[nm0[i]]);
     var from = L('From') + " " + spWord(sp.source) + (sp.group ? " · " + L('grouped by') + " " + spWord(sp.group) : "");
     var rows = r.recs.map(function (x) { var two = nm0.length > 1; return row(two ? h("span", { class: "tid", text: cell(x, 0) }) : null, two ? cell(x, 1) : cell(x, 0), null, null, cell(x, 2), false); });
@@ -204,6 +204,7 @@
   }
   // The look of a component (the person's own arrangement, else the team's layout.look[NAME], else the spec's own): an accent and parts hidden, both from closed lists. The attribute value is always an
   // element of SP_ACCENTS or SP_PARTS (this part's own strings), never the text that was asked for.
+  var GROW_RO = null;
   function lookApply(sec, def, d, arranging) {
     var all = arrangement(d).look || (d && d.layout && typeof d.layout.look === "object" && d.layout.look) || {}, lk = spHas(all, def.n) ? all[def.n] : {}, base = def.look || {};
     var a = spHas(lk, "accent") ? lk.accent : base.accent, hide = spHas(lk, "hide") ? lk.hide : base.hide, ai = SP_ACCENTS.indexOf(a);
@@ -218,7 +219,10 @@
       var keep = parts.filter(p => p !== "rows" && p !== "sentence");
       if (keep.length) sec.setAttribute("data-hide", keep.join(" ")); else sec.removeAttribute("data-hide");
     }
-    if (parts.length && card && typeof ResizeObserver === "function") new ResizeObserver(function () { growPic(sec); }).observe(card);   // the room the hidden parts left goes to the picture
+    if (parts.length && card && typeof ResizeObserver === "function") {   // the room the hidden parts left goes to the picture: ONE observer for every card, and a card that left the page is let go
+      if (!GROW_RO) GROW_RO = new ResizeObserver(function (es) { es.forEach(function (e) { if (!e.target.isConnected) GROW_RO.unobserve(e.target); else if (e.target.__sec) growPic(e.target.__sec); }); });
+      card.__sec = sec; GROW_RO.observe(card);
+    }
   }
   // The names are registered in TILE_NAMES with the built-in ones whenever the arrangement is read (js-02 calls ARR_SYNC) for data this part has not seen yet.
   ARR_SYNC = function () { if (window.UAK_DATA !== SP_SEEN) specSync(window.UAK_DATA); };

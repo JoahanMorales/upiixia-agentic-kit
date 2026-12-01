@@ -562,6 +562,7 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .rl .t{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .rl li.why{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:12px;min-height:0;padding:0;color:var(--ink-2)}
 .why .wh{font-size:13px;line-height:1.4;overflow-wrap:anywhere}
+.why .hn{max-width:100%;font-size:12px;line-height:1.4;color:var(--muted);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .why .fx{max-width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--hover);color:var(--ink);font:500 12px/1.4 var(--mono);overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;cursor:text}
 .tile.nil .rl{height:100%;align-content:center}
 .rl .tid{font:600 11px var(--mono);color:var(--ink-2)}
@@ -1145,9 +1146,18 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'No review is waiting.': 'Ninguna revisión espera.',
     'No task with spend has an estimate to read. Write one in .uak/TASKS.md.': 'Ninguna tarea con gasto tiene una estimación legible. Escribe una en .uak/TASKS.md.',
     'None of your agents is working.': 'Ninguno de tus agentes está trabajando.',
-    'Your name is not set, so your agents cannot be listed.': 'Tu nombre no está definido, así que no se pueden listar tus agentes.',
+    'No agent of yours is known yet.': 'Aún no se conoce ningún agente tuyo.',
+    'Your agents show here once one of them has started a task.': 'Tus agentes aparecen aquí cuando uno de ellos empieza una tarea.',
+    'An agent shows here while it works on a task of yours.': 'Un agente aparece aquí mientras trabaja en una tarea tuya.',
+    'A task shows here when its agent hands it in.': 'Una tarea aparece aquí cuando su agente la entrega.',
+    'A task shows here when it is integrated.': 'Una tarea aparece aquí cuando se integra.',
+    'A message shows here when someone sends one.': 'Un mensaje aparece aquí cuando alguien lo envía.',
+    'A row shows here when the data has one that matches it.': 'Una fila aparece aquí cuando los datos tienen una que coincide.',
+    'Checks show here when a task has an open pull request.': 'Las comprobaciones aparecen aquí cuando una tarea tiene un pull request abierto.',
+    'Ask again.': 'Consulta de nuevo.',
     'Nothing has been integrated yet.': 'Aún no se integra nada.',
-    'Nothing waits for another task. A task says what it waits for in .uak/TASKS.md.': 'Nada espera a otra tarea. Una tarea dice de qué depende en .uak/TASKS.md.',
+    'Nothing waits for another task.': 'Nada espera a otra tarea.',
+    'A task shows here when it lists another under Depends on in .uak/TASKS.md.': 'Una tarea aparece aquí cuando indica otra en Depends on de .uak/TASKS.md.',
     'Only in Hackathon mode. The mode is in .uak/PROJECT.md.': 'Solo en modo Hackathon. El modo está en .uak/PROJECT.md.',
     'No freeze is set.': 'No hay congelamiento definido.',
     'not readable': 'no legible',
@@ -1221,8 +1231,8 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     'No task has an open pull request.': 'Ninguna tarea tiene un pull request abierto.',
     'No forge to ask: the project is not on GitHub.': 'No hay forja a quien preguntar: el proyecto no está en GitHub.',
     'The forge tool (gh) is not installed.': 'La herramienta de la forja (gh) no está instalada.',
-    'No network: the forge could not be reached.': 'Sin red: no se pudo llegar a la forja.',
-    'The forge answered something that could not be read.': 'La forja respondió algo que no se pudo leer.',
+    'No network: the forge could not be reached. Ask again.': 'Sin red: no se pudo llegar a la forja. Consulta de nuevo.',
+    'The forge answered something that could not be read. Check the version of gh.': 'La forja respondió algo que no se pudo leer. Revisa la versión de gh.',
     'The forge did not answer in': 'La forja no respondió en',
     'The forge failed:': 'La forja falló:',
     'open pull requests not shown.': 'pull requests abiertos sin mostrar.',
@@ -2904,7 +2914,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var g = d.generated, lease = d.review_lease || 0, who = {};
     (d.reviews || []).forEach(function (r) { who[r.task] = r.reviewer; }); (d.locks || []).forEach(function (l) { who[l.task] = l.reviewer; });
     var list = d.tasks.filter(t => t.state === "REVIEW" && t.sub).map(function (t) { return { t: t, late: !!t.sub.late, v: lease ? Math.round(100 * (g - t.sub.since) / lease) : 0, who: who[t.id] || "", open: g - t.sub.since }; });
-    if (!list.length) return { why: L('No review is waiting.'), fix: 'uak done ID --pr URL' };
+    if (!list.length) return { why: L('No review is waiting.'), hint: L('A task shows here when its agent hands it in.') };
     list.sort((a, c) => (c.late ? 1 : 0) - (a.late ? 1 : 0) || c.v - a.v || (a.t.id < c.t.id ? -1 : 1));
     var late = list.filter(x => x.late).length, f = list[0], items = list.slice(0, 6).map(function (x) { return { id: x.t.id, v: x.v }; });
     return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
@@ -2914,9 +2924,9 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
-    if (!me) return { why: L('Your name is not set, so your agents cannot be listed.'), fix: 'export UAK_HUMAN=NAME' };
+    if (!me) return { why: L('No agent of yours is known yet.'), hint: L('Your agents show here once one of them has started a task.') };
     var ags = d.agents.filter(a => !a.is_human && mine(a.name, me)).sort((a, c) => order[a.status] - order[c.status] || c.last_seen - a.last_seen || (a.name < c.name ? -1 : 1));
-    if (!ags.length) return { why: L('None of your agents is working.'), fix: 'bash .uak/bin/wt new ID' };
+    if (!ags.length) return { why: L('None of your agents is working.'), hint: L('An agent shows here while it works on a task of yours.') };
     var rows = ags.map(function (a) {
       var live = a.tasks[0], t = live && d.tasks.filter(x => x.id === live.id)[0], since = 0, tl = live && d.timelines && d.timelines[live.id];
       if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
@@ -2934,7 +2944,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
     var dg = depGraph(d.tasks), open = {}, by = idx(d.tasks, "id"); d.tasks.forEach(function (t) { if (openTask(t)) open[t.id] = t; });
     function behind(id) { var seen = {}, todo = [id], out = []; while (todo.length) (dg.unb[todo.shift()] || []).forEach(function (x) { if (open[x] && !seen[x] && x !== id) { seen[x] = 1; out.push(x); todo.push(x); } }); return out; }
     var list = Object.keys(open).map(function (id) { return { t: open[id], ids: behind(id) }; }).filter(x => x.ids.length);
-    if (!list.length) return { why: L('Nothing waits for another task. A task says what it waits for in .uak/TASKS.md.'), fix: 'Depends on: ID' };
+    if (!list.length) return { why: L('Nothing waits for another task.'), hint: L('A task shows here when it lists another under Depends on in .uak/TASKS.md.') };
     list.sort((a, c) => c.ids.length - a.ids.length || (a.t.id < c.t.id ? -1 : 1));
     var f = list[0], st = t => rowLabel(t.state) + (t.owner ? ", " + t.owner : "");
     return { n: list.length + " " + L('blockers'), k: String(f.ids.length), cap: L('tasks wait behind') + " " + f.t.id,
@@ -2963,7 +2973,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function mergesModel(d) {
     var g = d.generated, r = idx(d.reviews || [], "task"), done = d.tasks.filter(t => t.state === "INTEGRATED").sort((a, c) => (c.updated || 0) - (a.updated || 0) || (a.id < c.id ? -1 : 1));
-    if (!done.length) return { why: L('Nothing has been integrated yet.'), fix: 'uak merge ID' };
+    if (!done.length) return { why: L('Nothing has been integrated yet.'), hint: L('A task shows here when it is integrated.') };
     var mins = done.filter(t => t.updated).map(t => (g - t.updated) / 60), gap = null, win = 360;
     mins.forEach(function (m, i) { var w = i ? m - mins[i - 1] : 0; if (w && (!gap || w > gap[2])) gap = [m, mins[i - 1], w]; });
     [180, 360, 720, 1440, 10080].some(function (w) { win = w; return !mins.length || mins[mins.length - 1] <= w; });
@@ -2975,7 +2985,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function talkModel(d) {
     var g = d.generated, me = viewer(), all = (d.messages || []).slice().sort((a, c) => (c.t || 0) - (a.t || 0) || (c.n || 0) - (a.n || 0));
-    if (!all.length) return { why: L('No messages yet.'), fix: 'uak msg all "text" --kind info' };
+    if (!all.length) return { why: L('No messages yet.'), hint: L('A message shows here when someone sends one.') };
     var tos = m => (m.to || []).map(x => String(x).replace(/^(agent|task):/, "")), you = m => tos(m).some(x => x === "human" || (me && x === me));
     var n = all.filter(you).length, nameOf = x => x === "human" || x === me ? "you" : x, ms = function (c) { return all.slice(0, c).map(function (m) { return { f: nameOf(m.from), to: nameOf(tos(m)[0] || "all"), you: you(m), m: m }; }); };
     function seq(c, w, rh, names) { var l = ms(c), who = []; l.forEach(function (x) { [x.f, x.to].forEach(function (p) { if (who.indexOf(p) < 0) who.push(p); }); }); who.sort((a, b) => (b === "you") - (a === "you")); return seqMark(w, who.slice(0, 6), l.filter(x => who.indexOf(x.f) < 6 && who.indexOf(x.to) < 6), rh, names); }
@@ -2993,7 +3003,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       if (u === null) return null;
       tot += parseFloat(m[1].replace(",", ".")) * u; n++; t = t.slice(m[0].length);
     }
-    return n && tot > 0 && (!t || !/^[a-z0-9]/.test(t)) ? tot : null;
+    return n && tot > 0 && (!t || t === ".") ? tot : null;   // "2 h, 3 d" and "2h/3d" are two estimates: not read as the first
   }
   function costModel(d) {
     var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [], bad = [];
@@ -3032,7 +3042,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
     var p = o.pic && (o.pic[sz] || o.pic.M) ? (o.pic[sz] || o.pic.M)() : null, kids = Array.isArray(p) ? p : p ? [p] : [], fn = o.fn || {};
-    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix }) : null])]);   // what is missing, then what fixes it (UAK-216)
+    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
     if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);
@@ -3333,14 +3343,16 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   function liveWhy(why, fix) { return { why: why, fix: fix }; }
   var CHECKS_WHY = {
     not_asked: () => L('The forge has not been asked yet.'), no_prs: () => L('No task has an open pull request.'), no_forge: () => L('No forge to ask: the project is not on GitHub.'),
-    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached.'), unparsable: () => L('The forge answered something that could not be read.')
+    no_tool: () => L('The forge tool (gh) is not installed.'), no_network: () => L('No network: the forge could not be reached. Ask again.'), unparsable: () => L('The forge answered something that could not be read. Check the version of gh.')
   };
-  var CHECKS_FIX = { not_asked: "uak dash --watch", no_prs: "uak done ID --pr URL", no_forge: "git remote add origin URL", no_tool: "https://cli.github.com", no_network: "uak dash --watch", unparsable: "gh auth status", timeout: "uak dash --watch", error: "gh auth status" };
+  // A refresh of the dashboard asks the forge (checks_refresh in dash.py), with or without --watch: only the Live-URL probe needs --watch. no_prs is not a fault: it has words, no command.
+  var CHECKS_FIX = { not_asked: "uak dash", no_forge: "git remote add origin URL", no_tool: "https://cli.github.com", no_network: "uak dash", unparsable: "gh --version", timeout: "uak dash", error: "gh auth status" };
   function checksModel(d) {
     var c = d.checks || { state: "not_asked", prs: [], names: [], count: 0 };
     if (c.state !== "ok" || !c.prs.length) {
-      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s." : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
-      return liveWhy(w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : ""), CHECKS_FIX[st] || CHECKS_FIX.not_asked);
+      var st = c.state === "ok" ? "no_prs" : c.state, w = st === "timeout" ? L('The forge did not answer in') + " " + (c.seconds || 5) + " s. " + L('Ask again.') : st === "error" ? L('The forge failed:') + " " + (c.why || "") : (CHECKS_WHY[st] || CHECKS_WHY.not_asked)();
+      var say = w + (c.count && st !== "no_prs" ? " " + c.count + " " + L('open pull requests not shown.') : "");
+      return st === "no_prs" ? { why: say, hint: L('Checks show here when a task has an open pull request.') } : liveWhy(say, CHECKS_FIX[st] || CHECKS_FIX.not_asked);
     }
     var prs = c.prs, fail = prs.filter(p => p.state === "fail").length, run = prs.filter(p => p.state === "running").length, miss = prs.filter(p => p.state === "missing").length, f = prs[0];
     var k = fail ? [fail, L('pull requests failing')] : run ? [run, L('pull requests running')] : miss ? [miss, L('pull requests not reported')] : [prs.length, L('pull requests passing')];
@@ -3553,7 +3565,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   function spModel(sp, d) {
     var r = spRun(sp, d);
-    if (!r.count) return { why: L('Nothing matches this spec.'), fix: 'uak dash widget --check FILE' };
+    if (!r.count) return { why: L('Nothing matches this spec.'), hint: L('A row shows here when the data has one that matches it.') };
     var nm0 = r.names, say = x => nm0.map((f, i) => cell(x, i)).filter(Boolean).join(" · "), cell = (x, i) => nm0[i] === undefined || x[nm0[i]] === null || x[nm0[i]] === undefined ? "" : String(x[nm0[i]]);
     var from = L('From') + " " + spWord(sp.source) + (sp.group ? " · " + L('grouped by') + " " + spWord(sp.group) : "");
     var rows = r.recs.map(function (x) { var two = nm0.length > 1; return row(two ? h("span", { class: "tid", text: cell(x, 0) }) : null, two ? cell(x, 1) : cell(x, 0), null, null, cell(x, 2), false); });
@@ -3601,6 +3613,7 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   }
   // The look of a component (the person's own arrangement, else the team's layout.look[NAME], else the spec's own): an accent and parts hidden, both from closed lists. The attribute value is always an
   // element of SP_ACCENTS or SP_PARTS (this part's own strings), never the text that was asked for.
+  var GROW_RO = null;
   function lookApply(sec, def, d, arranging) {
     var all = arrangement(d).look || (d && d.layout && typeof d.layout.look === "object" && d.layout.look) || {}, lk = spHas(all, def.n) ? all[def.n] : {}, base = def.look || {};
     var a = spHas(lk, "accent") ? lk.accent : base.accent, hide = spHas(lk, "hide") ? lk.hide : base.hide, ai = SP_ACCENTS.indexOf(a);
@@ -3615,7 +3628,10 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
       var keep = parts.filter(p => p !== "rows" && p !== "sentence");
       if (keep.length) sec.setAttribute("data-hide", keep.join(" ")); else sec.removeAttribute("data-hide");
     }
-    if (parts.length && card && typeof ResizeObserver === "function") new ResizeObserver(function () { growPic(sec); }).observe(card);   // the room the hidden parts left goes to the picture
+    if (parts.length && card && typeof ResizeObserver === "function") {   // the room the hidden parts left goes to the picture: ONE observer for every card, and a card that left the page is let go
+      if (!GROW_RO) GROW_RO = new ResizeObserver(function (es) { es.forEach(function (e) { if (!e.target.isConnected) GROW_RO.unobserve(e.target); else if (e.target.__sec) growPic(e.target.__sec); }); });
+      card.__sec = sec; GROW_RO.observe(card);
+    }
   }
   // The names are registered in TILE_NAMES with the built-in ones whenever the arrangement is read (js-02 calls ARR_SYNC) for data this part has not seen yet.
   ARR_SYNC = function () { if (window.UAK_DATA !== SP_SEEN) specSync(window.UAK_DATA); };

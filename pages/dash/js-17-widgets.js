@@ -8,7 +8,7 @@
     var g = d.generated, lease = d.review_lease || 0, who = {};
     (d.reviews || []).forEach(function (r) { who[r.task] = r.reviewer; }); (d.locks || []).forEach(function (l) { who[l.task] = l.reviewer; });
     var list = d.tasks.filter(t => t.state === "REVIEW" && t.sub).map(function (t) { return { t: t, late: !!t.sub.late, v: lease ? Math.round(100 * (g - t.sub.since) / lease) : 0, who: who[t.id] || "", open: g - t.sub.since }; });
-    if (!list.length) return { why: L('No review is waiting.'), fix: 'uak done ID --pr URL' };
+    if (!list.length) return { why: L('No review is waiting.'), hint: L('A task shows here when its agent hands it in.') };
     list.sort((a, c) => (c.late ? 1 : 0) - (a.late ? 1 : 0) || c.v - a.v || (a.t.id < c.t.id ? -1 : 1));
     var late = list.filter(x => x.late).length, f = list[0], items = list.slice(0, 6).map(function (x) { return { id: x.t.id, v: x.v }; });
     return { n: list.length + (late ? " · " + late + " " + L('over the lease') : ""), k: String(late || list.length), kc: late ? "bad" : "", cap: late ? L('over the lease') : L('in review'),
@@ -18,9 +18,9 @@
   }
   function mineModel(d) {
     var me = viewer(), g = d.generated, order = { online: 0, recent: 1, away: 2, offline: 3, retired: 4 };
-    if (!me) return { why: L('Your name is not set, so your agents cannot be listed.'), fix: 'export UAK_HUMAN=NAME' };
+    if (!me) return { why: L('No agent of yours is known yet.'), hint: L('Your agents show here once one of them has started a task.') };
     var ags = d.agents.filter(a => !a.is_human && mine(a.name, me)).sort((a, c) => order[a.status] - order[c.status] || c.last_seen - a.last_seen || (a.name < c.name ? -1 : 1));
-    if (!ags.length) return { why: L('None of your agents is working.'), fix: 'bash .uak/bin/wt new ID' };
+    if (!ags.length) return { why: L('None of your agents is working.'), hint: L('An agent shows here while it works on a task of yours.') };
     var rows = ags.map(function (a) {
       var live = a.tasks[0], t = live && d.tasks.filter(x => x.id === live.id)[0], since = 0, tl = live && d.timelines && d.timelines[live.id];
       if (tl) tl.lines.forEach(function (l) { if (l[1] === "claim" && l[2] === a.name) since = l[0]; });
@@ -38,7 +38,7 @@
     var dg = depGraph(d.tasks), open = {}, by = idx(d.tasks, "id"); d.tasks.forEach(function (t) { if (openTask(t)) open[t.id] = t; });
     function behind(id) { var seen = {}, todo = [id], out = []; while (todo.length) (dg.unb[todo.shift()] || []).forEach(function (x) { if (open[x] && !seen[x] && x !== id) { seen[x] = 1; out.push(x); todo.push(x); } }); return out; }
     var list = Object.keys(open).map(function (id) { return { t: open[id], ids: behind(id) }; }).filter(x => x.ids.length);
-    if (!list.length) return { why: L('Nothing waits for another task. A task says what it waits for in .uak/TASKS.md.'), fix: 'Depends on: ID' };
+    if (!list.length) return { why: L('Nothing waits for another task.'), hint: L('A task shows here when it lists another under Depends on in .uak/TASKS.md.') };
     list.sort((a, c) => c.ids.length - a.ids.length || (a.t.id < c.t.id ? -1 : 1));
     var f = list[0], st = t => rowLabel(t.state) + (t.owner ? ", " + t.owner : "");
     return { n: list.length + " " + L('blockers'), k: String(f.ids.length), cap: L('tasks wait behind') + " " + f.t.id,
@@ -67,7 +67,7 @@
   }
   function mergesModel(d) {
     var g = d.generated, r = idx(d.reviews || [], "task"), done = d.tasks.filter(t => t.state === "INTEGRATED").sort((a, c) => (c.updated || 0) - (a.updated || 0) || (a.id < c.id ? -1 : 1));
-    if (!done.length) return { why: L('Nothing has been integrated yet.'), fix: 'uak merge ID' };
+    if (!done.length) return { why: L('Nothing has been integrated yet.'), hint: L('A task shows here when it is integrated.') };
     var mins = done.filter(t => t.updated).map(t => (g - t.updated) / 60), gap = null, win = 360;
     mins.forEach(function (m, i) { var w = i ? m - mins[i - 1] : 0; if (w && (!gap || w > gap[2])) gap = [m, mins[i - 1], w]; });
     [180, 360, 720, 1440, 10080].some(function (w) { win = w; return !mins.length || mins[mins.length - 1] <= w; });
@@ -79,7 +79,7 @@
   }
   function talkModel(d) {
     var g = d.generated, me = viewer(), all = (d.messages || []).slice().sort((a, c) => (c.t || 0) - (a.t || 0) || (c.n || 0) - (a.n || 0));
-    if (!all.length) return { why: L('No messages yet.'), fix: 'uak msg all "text" --kind info' };
+    if (!all.length) return { why: L('No messages yet.'), hint: L('A message shows here when someone sends one.') };
     var tos = m => (m.to || []).map(x => String(x).replace(/^(agent|task):/, "")), you = m => tos(m).some(x => x === "human" || (me && x === me));
     var n = all.filter(you).length, nameOf = x => x === "human" || x === me ? "you" : x, ms = function (c) { return all.slice(0, c).map(function (m) { return { f: nameOf(m.from), to: nameOf(tos(m)[0] || "all"), you: you(m), m: m }; }); };
     function seq(c, w, rh, names) { var l = ms(c), who = []; l.forEach(function (x) { [x.f, x.to].forEach(function (p) { if (who.indexOf(p) < 0) who.push(p); }); }); who.sort((a, b) => (b === "you") - (a === "you")); return seqMark(w, who.slice(0, 6), l.filter(x => who.indexOf(x.f) < 6 && who.indexOf(x.to) < 6), rh, names); }
@@ -97,7 +97,7 @@
       if (u === null) return null;
       tot += parseFloat(m[1].replace(",", ".")) * u; n++; t = t.slice(m[0].length);
     }
-    return n && tot > 0 && (!t || !/^[a-z0-9]/.test(t)) ? tot : null;
+    return n && tot > 0 && (!t || t === ".") ? tot : null;   // "2 h, 3 d" and "2h/3d" are two estimates: not read as the first
   }
   function costModel(d) {
     var bt = (d.tokens && d.tokens.by_task) || {}, by = idx(d.tasks, "id"), tok = 0, hrs = 0, items = [], bad = [];
@@ -136,7 +136,7 @@
   function fnNode(a) { return a ? h("p", { class: "fn" }, a.map(function (x) { return typeof x === "string" ? h("span", { text: x }) : x; })) : null; }
   function tileBody(o, sz) {
     var p = o.pic && (o.pic[sz] || o.pic.M) ? (o.pic[sz] || o.pic.M)() : null, kids = Array.isArray(p) ? p : p ? [p] : [], fn = o.fn || {};
-    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix }) : null])]);   // what is missing, then what fixes it (UAK-216)
+    if (o.why) return h("ul", { class: "rl" }, [h("li", { class: "why" }, [h("span", { class: "wh", text: o.why }), o.fix ? h("code", { class: "fx", text: o.fix }) : o.hint ? h("span", { class: "hn", text: o.hint }) : null])]);   // what is missing, then what fixes it: a command or a line (o.fix), or, when nothing is wrong, what will fill it (o.hint, words; UAK-216)
     var rows = function (c) { return h("ul", { class: "rl" }, o.rows.slice(0, c).map(r => rowNode(r, sz))); };
     if (sz === "S") return h("div", { class: "ti" }, [h("div", { class: "hd" }, [h("b", { class: "k" + (o.kc ? " " + o.kc : ""), text: o.k }), h("span", { class: "cap", text: o.cap })]), h("div", { class: "fill" }, kids), fnNode(fn.S)]);
     if (o.side) return sz === "M" ? h("div", { class: "ti m" }, [h("div", { class: "ti" }, kids), o.side.M()]) : h("div", { class: "ti l" }, [h("div", { class: "top" }, [h("div", { class: "ti" }, kids), o.side.L()]), o.foot.L()]);
