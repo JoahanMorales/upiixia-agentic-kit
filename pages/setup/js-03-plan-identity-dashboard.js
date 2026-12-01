@@ -381,6 +381,7 @@
           // The first claim of an agent shows without a reload: the team view reads the claims again every 20 s.
           if (name === "start") startTimer = setInterval(function () { if (!document.hidden && !gone) loadTeam().then(function () { drawStart(state); }); }, 20000);
           if (name === "dashboard" && !dashboardLoading) loadDashboard();
+          if (name === "dashboard") askLoad();
           if (focus !== false) {
             var heading = el("screen-" + name).querySelector("h1");
             if (heading) heading.focus({ preventScroll: true });
@@ -464,3 +465,134 @@
           li.append(k, v);
           return li;
         }
+        // UAK-218: say what you want to see. The server validates the person's own tool's whole answer; the page polls the wait once a second
+        // (never past ASK_BOUND s), previews plain sentences, applies nothing until Apply. Server and model strings go in with textContent.
+        var ASK_LIMIT = 60, ASK_BOUND = 75, ASK_EXAMPLE = "the agents of mine that are reviewing, with how long, in green",
+          ask = { phase: "open", poll: null, started: 0, view: null, checked: false },
+          ASK_STEPS = { remove: "Take {name} off your dashboard.", size: "Make {name} size {size}.", accent: "Give {name} the accent {part}.",
+            hide: "Hide the part \u201c{part}\u201d of {name}.", show: "Show the part \u201c{part}\u201d of {name}.", title: "Call {name} \u201c{part}\u201d." };
+        function askSay(text) { el("dash-ask-live").textContent = ""; setTimeout(function () { el("dash-ask-live").textContent = text; }, 30); }
+        function askShow(phase) {
+          ask.phase = phase;
+          ["wait:asking", "preview:preview", "applied:applied", "error:refused", "notool:notool"].forEach(function (p) {
+            el("dash-ask-" + p.split(":")[0]).hidden = phase !== p.split(":")[1]; });
+          var busy = phase === "asking" || phase === "preview";
+          el("dash-ask-send").hidden = busy;
+          el("dash-ask-sentence").disabled = busy; el("dash-ask-go").disabled = busy || !el("dash-ask-sentence").value.trim();
+          if (phase !== "asking" && ask.poll) { clearInterval(ask.poll); ask.poll = null; }
+        }
+        function askStep(w) {
+          var v = { name: w[1], size: w[2], part: w[2], other: w[3] }, text = ASK_STEPS[w[0]];
+          if (w[0] === "place") text = w[2] ? "Show {name} on your dashboard, size {size}." : "Show {name} on your dashboard.";
+          if (w[0] === "move") text = w[2] === "before" ? "Move {name} before {other}." : "Move {name} after {other}.";
+          return text ? UAKWorkspace.format(text, v) : UAKWorkspace.format("Change: {words}", { words: w.join(" ") });
+        }
+        function askDraw(view) {
+          ask.view = view;
+          el("dash-ask-steps").replaceChildren.apply(el("dash-ask-steps"), (view.steps || []).map(function (s) {
+            var li = document.createElement("li"); li.textContent = askStep(s.words || []); return li;
+          }));
+          el("dash-ask-layout").hidden = false;
+          el("dash-ask-layout").textContent = UAKWorkspace.format("Under the columns after this: {list}", { list: (view.after || []).join(", ") || UAKWorkspace.t("nothing") });
+          var spec = view.spec;
+          el("dash-ask-spec").hidden = !spec;
+          if (spec) {
+            el("dash-ask-spec-title").textContent = UAKWorkspace.format("The new component would draw: {title}", spec);
+            el("dash-ask-spec-lines").textContent = spec.data && spec.lines.length ? spec.lines.join("\n")
+              : UAKWorkspace.format("{title} · {source} · {mark}. Your project's data could not be read now, so it cannot be drawn here.", spec);
+          }
+          el("dash-ask-cost").textContent = view.tokens ? UAKWorkspace.format("Reading used {n} tokens.", { n: view.tokens }) : "";
+        }
+        function askFail(message) {
+          el("dash-ask-error").textContent = UAKWorkspace.t(message || "Nothing changed: the request could not run.");
+          askShow("refused"); askSay(el("dash-ask-error").textContent);
+        }
+        function askTick() {
+          var secs = Math.max(0, Math.floor((Date.now() - ask.started) / 1000)), clock = Math.floor(secs / 60) + ":" + (secs % 60 < 10 ? "0" : "") + (secs % 60);
+          el("dash-ask-elapsed").textContent = UAKWorkspace.format("{used} of {limit}", { used: clock, limit: "1:00" }); el("dash-ask-bar").style.width = Math.min(100, (secs / ASK_LIMIT) * 100 + 3) + "%";
+          el("dash-ask-barbox").setAttribute("aria-valuenow", String(Math.min(ASK_LIMIT, secs)));
+          return secs;
+        }
+        function askBegin() {
+          askShow("asking");
+          askTick();
+          if (ask.poll) clearInterval(ask.poll);
+          ask.poll = setInterval(async function () {
+            if (askTick() > ASK_BOUND) return askFail("Nothing changed: no answer came back in time.");
+            try { askApply(await api("dash/ask")); } catch (e) { if (e.gone) { clearInterval(ask.poll); ask.poll = null; } }
+          }, 1000);
+        }
+        function askApply(view) {
+          if (!view || (ask.phase === "preview" && view.phase === "preview")) return;
+          if (view.phase === "asking") {
+            if (ask.phase !== "asking") { ask.started = Date.now() - (view.elapsed || 0) * 1000; askBegin(); }
+          } else if (view.phase === "preview") {
+            askDraw(view); askShow("preview");
+            askSay(UAKWorkspace.format("The change is ready to look at: {n} steps. Nothing has changed yet.", { n: (view.steps || []).length }));
+            el("dash-ask-apply").focus();
+          } else if (view.phase === "refused" || view.phase === "failed") {
+            if (ask.phase === "asking") askFail(view.error);
+          } else if (ask.phase === "asking") { askShow("open"); el("dash-ask-sentence").focus(); }
+        }
+        // Once, when the screen first shows: a request that was running or waiting for a decision comes back.
+        async function askLoad() {
+          if (ask.checked) return;
+          ask.checked = true; try {
+            var view = await api("dash/ask");
+            if (view.phase === "asking" || view.phase === "preview") { el("dash-ask-sentence").value = view.sentence || ""; askApply(view); }
+          } catch (e) {}
+        }
+        // A check the page started may still be running (409): ask again every second, at most 30 times, with the wait already shown.
+        async function askSend() {
+          var sentence = el("dash-ask-sentence").value.trim();
+          if (!sentence || el("dash-ask-go").disabled) return;
+          ask.started = Date.now(); askShow("asking"); askTick(); el("dash-ask-cancel").focus();
+          for (var tries = 0; tries < 30 && ask.phase === "asking"; tries++) {
+            try {
+              await api("dash/ask", { sentence: sentence });
+              ask.started = Date.now();
+              askBegin();
+              return askSay(UAKWorkspace.t("Your coding tool is reading the sentence. It can be cancelled."));
+            } catch (e) {
+              if (e.gone) return;
+              if (e.status !== 409) {
+                if (!/^No coding tool here/.test(e.message)) return askFail(e.message);
+                el("dash-ask-notool-why").textContent = UAKWorkspace.t(e.message);
+                askShow("notool");
+                return askSay(el("dash-ask-notool-why").textContent);
+              }
+              askTick();
+              await new Promise(function (done) { setTimeout(done, 1000); });
+            }
+          }
+          if (ask.phase === "asking") askFail("Nothing changed: no answer came back in time.");
+        }
+        async function askLeave() {
+          try { if (this.id !== "dash-ask-again") await api("dash/ask/discard", {}); } catch (e) { if (e.gone) return; }
+          askShow("open"); el("dash-ask-sentence").focus();
+        }
+        el("dash-ask-go").onclick = askSend;
+        ["cancel", "discard", "again"].forEach(function (n) { el("dash-ask-" + n).onclick = askLeave; });
+        el("dash-ask-sentence").addEventListener("keydown", function (ev) {
+          if (ev.key === "Enter" && !ev.isComposing) { ev.preventDefault(); askSend(); }
+        });
+        el("dash-ask-sentence").addEventListener("input", function () {
+          el("dash-ask-go").disabled = !el("dash-ask-sentence").value.trim();
+          if (ask.phase === "refused" || ask.phase === "notool") askShow("open");
+        });
+        el("dash-ask-apply").onclick = async function () {
+          el("dash-ask-apply").disabled = true;
+          try {
+            var n = (await api("dash/ask/apply", {})).applied || 0, what = el("dash-ask-applied-what");
+            what.textContent = UAKWorkspace.format(n === 1 ? "Applied 1 change to your dashboard." : "Applied {n} changes to your dashboard.", { n: n });
+            el("dash-ask-sentence").value = "";
+            askShow("applied"); askSay(what.textContent); what.tabIndex = -1; what.focus();
+            if (!dashboardLoading) loadDashboard();
+          } catch (e) { if (!e.gone) askFail(e.message); } finally { el("dash-ask-apply").disabled = false; }
+        };
+        function askPlaceholder() {
+          el("dash-ask-sentence").placeholder = UAKWorkspace.format("For example: {example}", { example: UAKWorkspace.t(ASK_EXAMPLE) });
+          if (ask.phase === "preview" && ask.view) askDraw(ask.view);
+        }
+        window.addEventListener("uak:language", askPlaceholder);
+        askPlaceholder();

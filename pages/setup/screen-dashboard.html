@@ -62,6 +62,47 @@ Not deployed yet. When your app is online, add its link under More.
 <button type="button" class="secondary-button" id="copy-advanced-next">Copy</button>
 </div>
 </section>
+<section class="intake dash-ask" id="dash-ask" aria-labelledby="dash-ask-h">
+<h3 id="dash-ask-h">Change your dashboard with a sentence</h3>
+<p class="hint">Say what you want to see. A coding tool on this computer turns it into changes to your dashboard. You see them first, and nothing changes until you apply them.</p>
+<div class="fld"><div class="fld-h"><label class="field-label" for="dash-ask-sentence">What do you want to see?</label></div
+><input type="text" id="dash-ask-sentence" maxlength="300" autocomplete="off" spellcheck="false" aria-describedby="dash-ask-hint" /></div>
+<p class="hint" id="dash-ask-hint">One line, up to 300 characters.</p>
+<div class="actions in-actions" id="dash-ask-send"><button type="button" class="secondary-button" id="dash-ask-go" disabled>Show me the change</button></div>
+<div id="dash-ask-wait" role="group" aria-label="Waiting for the coding tool" data-i18n-aria="Waiting for the coding tool" hidden>
+<div class="reading-line"><strong>Working on your sentence</strong><span class="mono" id="dash-ask-elapsed" data-no-i18n>0:00</span></div>
+<div class="bar" id="dash-ask-barbox" role="progressbar" aria-label="Time used of the 60 s limit" data-i18n-aria="Time used of the 60 s limit" aria-valuemin="0" aria-valuemax="60" aria-valuenow="0"><i id="dash-ask-bar"></i></div>
+<p class="hint">Nothing changes while it works. It stops by itself at 60 s.</p>
+<button type="button" class="secondary-button" id="dash-ask-cancel">Cancel</button>
+</div>
+<div id="dash-ask-preview" role="group" aria-label="What would change" data-i18n-aria="What would change" hidden>
+<h4>What would change</h4>
+<ul class="list" id="dash-ask-steps" data-no-i18n></ul>
+<p class="hint" id="dash-ask-layout" data-no-i18n hidden></p>
+<div id="dash-ask-spec" hidden>
+<h4 id="dash-ask-spec-title" data-no-i18n></h4>
+<div class="next-command"><code id="dash-ask-spec-lines" data-no-i18n></code></div>
+<p class="hint" id="dash-ask-spec-note" hidden>It is saved in your own folder, so it is there in every project of yours.</p>
+</div>
+<div class="confirm" role="group" aria-label="Apply or discard" data-i18n-aria="Apply or discard">
+<span class="msg"><b>Nothing has changed yet</b><small id="dash-ask-cost" data-no-i18n></small></span>
+<button type="button" class="primary" id="dash-ask-apply">Apply these changes</button>
+<button type="button" class="secondary-button" id="dash-ask-discard">Discard</button>
+</div>
+</div>
+<div class="notice" id="dash-ask-applied" role="status" hidden>
+<strong id="dash-ask-applied-what" data-no-i18n></strong>
+<p>To take it back, run this in your project folder:</p>
+<div class="next-command"><code data-no-i18n>bash .uak/bin/uak dash ui --undo</code></div>
+<button type="button" class="link-button" id="dash-ask-again">Ask for another change</button>
+</div>
+<div class="notice error" id="dash-ask-error" role="alert" data-no-i18n hidden></div>
+<div class="notice warn" id="dash-ask-notool" role="status" hidden>
+<strong>Nothing was sent</strong>
+<p id="dash-ask-notool-why" data-no-i18n></p>
+</div>
+<p class="sr-only" id="dash-ask-live" role="status" aria-live="polite" data-no-i18n></p>
+</section>
 <iframe id="dashboard-frame" title="Project dashboard" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox" hidden></iframe>
 <h2 class="sec">More</h2>
 <ul class="list actions-list" id="more">
