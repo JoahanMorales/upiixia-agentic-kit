@@ -911,6 +911,160 @@ TESTS += [lines_follow_the_file_when_other_merges_shift_it, adjacent_lines_meet_
           a_released_task_waits_up_to_each_claim]
 
 
+# ---- UAK-225, after the second review: a file renamed between the merges, hours per file, a task not integrated ---------------
+def pair_only(r, name, p701, p702, commits=None, state702="INTEGRATED"):
+    """UAK-701 holds its Paths 0..2 h and is integrated; UAK-702 (planned before) is claimed at 3 h: one pair, 702 waited for 701."""
+    c = Path(r["tmp"]) / name / "claims é dir"
+    h = lambda x: T0 + int(x * 3600)
+    task(c, "UAK-701", hist=[(h(0), "CLAIMED", "a-1", "claim"), (h(1), "REVIEW", "a-1", "done; PR x"), (h(2), "INTEGRATED", "a-2", "merge; smoke PASS")],
+         extra="Paths: %s\n" % p701)
+    hist = [(h(3), "CLAIMED", "a-1", "claim"), (h(4), "REVIEW", "a-1", "done; PR x")]
+    if state702 == "INTEGRATED":
+        hist.append((h(5), "INTEGRATED", "a-2", "merge; smoke PASS"))
+    task(c, "UAK-702", state=state702, hist=hist, extra="Paths: %s\n" % p702)
+    plan_line(c, ["UAK-701", "UAK-702"], T0 - 100)
+    if commits:
+        plumbing_repo(c.parent, commits)
+    return c
+
+
+FS_LINE = "  waits over a file where the merged changes touched no line in common, by the merged lines: "
+NOT_FOLLOWED = ("a merge not found, a file renamed, deleted or created between the two merges, a diff git cannot give plainly, "
+                "or more pairs than are read")
+
+
+def fs_line(out):
+    got = [l for l in out.splitlines() if l.startswith(FS_LINE)]
+    expect(len(got) == 1, out)
+    return got[0][len(FS_LINE):]
+
+
+def a_rename_between_the_merges_is_not_known(r):
+    a, b = ten(**{"2": "A2"}), ten(**{"2": "B2"})
+    root = ("root", {"f.txt": txt(ten())})
+    # A third merge renames f.txt to g.txt; 702 edits g.txt on the line 701 wrote. Before the fix: "1 of 1" for nothing.
+    c = pair_only(r, "between", "f.txt", "f.txt, g.txt", [root, (M("UAK-701"), {"f.txt": txt(a)}), (M("UAK-799"), {"f.txt": None, "g.txt": txt(a)}),
+                                                         (M("UAK-702"), {"g.txt": txt(b)})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] is None and f["not_known"] == 1 and f["not_integrated"] == 0 and f["files"] == [], json.dumps(f))
+    expect(fs_line(run(r, c)) == "not known (1 pair(s) not known: %s)" % NOT_FOLLOWED, run(r, c))
+    # The same with a directory renamed between: d/f.txt becomes e/f.txt.
+    c = pair_only(r, "dir", "d", "d, e", [("root", {"d/f.txt": txt(ten())}), (M("UAK-701"), {"d/f.txt": txt(a)}),
+                                          (M("UAK-799"), {"d/f.txt": None, "e/f.txt": txt(a)}), (M("UAK-702"), {"e/f.txt": txt(b)})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] is None and f["not_known"] == 1, "directory: " + json.dumps(f))
+    # The earlier merge is the one that renamed (f.txt gone, g.txt added in it): where its lines went is not followed.
+    c = pair_only(r, "earlier", "f.txt", "f.txt, g.txt", [root, (M("UAK-701"), {"f.txt": None, "g.txt": txt(a)}), (M("UAK-702"), {"g.txt": txt(b)})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] is None and f["not_known"] == 1, "earlier renamed: " + json.dumps(f))
+    # The later merge is the one that renamed: it removed every line of f.txt, 701's among them: a real meeting.
+    c = pair_only(r, "later", "f.txt", "f.txt, g.txt", [root, (M("UAK-701"), {"f.txt": txt(a)}),
+                                                        (M("UAK-702"), {"f.txt": None, "g.txt": txt(ten(**{"2": "A2", "9": "B9"}))})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] == {"n": 0, "of": 1} and f["not_known"] == 0, "later renamed: " + json.dumps(f))
+    expect(fs_line(run(r, c)) == "0 of 1 waited pair(s)", run(r, c))
+    return "renamed between (file or directory) and renamed by the earlier merge: not known; renamed by the later merge: a real meeting"
+
+
+def a_path_reserved_and_never_touched_waits_for_nothing(r):
+    root = ("root", {"f.txt": txt(ten()), "g.txt": txt(ten())})
+    # 702 reserved f.txt too and changed only g.txt: f.txt is still there at its merge, untouched. A wait for nothing.
+    c = pair_only(r, "later", "f.txt", "f.txt, g.txt", [root, (M("UAK-701"), {"f.txt": txt(ten(**{"2": "A2"}))}), (M("UAK-702"), {"g.txt": txt(ten(**{"2": "B2"}))})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] == {"n": 1, "of": 1} and f["not_known"] == 0 and f["files"][0]["on"] == "f.txt", json.dumps(f))
+    expect(fs_line(run(r, c)) == "1 of 1 waited pair(s)", run(r, c))
+    # 701 reserved f.txt and changed only g.txt: nothing it merged is under the path 702 waited for.
+    c = pair_only(r, "earlier", "f.txt, g.txt", "f.txt", [root, (M("UAK-701"), {"g.txt": txt(ten(**{"2": "A2"}))}), (M("UAK-702"), {"f.txt": txt(ten(**{"2": "B2"}))})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] == {"n": 1, "of": 1} and f["not_known"] == 0, json.dumps(f))
+    # 701 deleted f.txt and added nothing: its lines are gone, 702 changed g.txt only. For nothing.
+    c = pair_only(r, "deleted", "f.txt", "f.txt, g.txt", [root, (M("UAK-701"), {"f.txt": None}), (M("UAK-702"), {"g.txt": txt(ten(**{"2": "B2"}))})])
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] == {"n": 1, "of": 1} and f["not_known"] == 0, "deleted: " + json.dumps(f))
+    return "a reserve one task never changed is a wait for nothing, in both orders, and so is a file the earlier merge only deleted"
+
+
+def the_hours_per_file_are_not_a_sum(r):
+    c = Path(r["tmp"]) / "claims é dir"
+    hist = lambda cl, done, it: [(T0 + int(cl * 3600), "CLAIMED", "a-1", "claim"), (T0 + int(done * 3600), "REVIEW", "a-1", "done; PR x"),
+                                 (T0 + int(it * 3600), "INTEGRATED", "a-2", "merge; smoke PASS")]
+    # 703 reserves f.txt and g.txt, ready at 0, claimed at 8 h; 701 holds f.txt 1..5 h, 702 holds g.txt 1..5.2 h: 4.2 h of waiting.
+    task(c, "UAK-701", hist=hist(1, 4, 5), extra="Paths: f.txt\n")
+    task(c, "UAK-702", hist=hist(1, 4, 5.2), extra="Paths: g.txt\n")
+    task(c, "UAK-703", hist=hist(8, 9, 10), extra="Paths: f.txt, g.txt\n")
+    plan_line(c, ["UAK-701", "UAK-702", "UAK-703"], T0)
+    t20 = ["line %d" % i for i in range(1, 21)]
+    f1, g1 = list(t20), list(t20)
+    f1[1], g1[1] = "701", "702"
+    f3, g3 = list(f1), list(g1)
+    f3[10] = g3[10] = "703"
+    plumbing_repo(c.parent, [("root", {"f.txt": txt(t20), "g.txt": txt(t20)}), (M("UAK-701"), {"f.txt": txt(f1)}), (M("UAK-702"), {"g.txt": txt(g1)}),
+                             (M("UAK-703"), {"f.txt": txt(f3), "g.txt": txt(g3)})])
+    p = pj(r, c)
+    expect(p["waits"]["path"]["hours"] == 4.2 and p["waits"]["path"]["tasks"] == 1, json.dumps(p["waits"]["path"]))
+    out = run(r, c)
+    expect("    most hours of it, per file (a task can wait over several files in the same hours, so these do not add up): "
+           "g.txt 4.2 h (1 pair(s)) · f.txt 4.0 h (1 pair(s))" in out.splitlines(), out)
+    return "4.2 h on the path line; g.txt 4.2 h and f.txt 4.0 h said not to be a sum"
+
+
+def a_pair_not_integrated_is_not_known_with_its_reason(r):
+    c = pair_only(r, "open", "f.txt", "f.txt", [("root", {"f.txt": txt(ten())}), (M("UAK-701"), {"f.txt": txt(ten(**{"2": "A2"}))})], state702="REVIEW")
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] is None and f["not_known"] == 1 and f["not_integrated"] == 1, json.dumps(f))
+    expect(fs_line(run(r, c)) == "not known (1 pair(s) not known: a task of the pair is not integrated yet)", run(r, c))
+    # Both reasons: 702 waited for 701 and their merges are not on the base; 704, still in review, waited for both.
+    c = parallel_claims(Path(r["tmp"]) / "mixed")
+    task(c, "UAK-704", state="REVIEW", hist=[(T0 + 6 * 3600, "CLAIMED", "a-1", "claim"), (T0 + 7 * 3600, "REVIEW", "a-1", "done; PR x")], extra="Paths: f.txt\n")
+    plan_line(c, ["UAK-704"], T0 - 100)
+    f = pj(r, c)["false_sharing"]
+    expect(f["share"] is None and f["not_known"] == 3 and f["not_integrated"] == 2, json.dumps(f))
+    expect(fs_line(run(r, c)) == "not known (3 pair(s) not known: 2 with a task of the pair not integrated yet; the others: %s)" % NOT_FOLLOWED, run(r, c))
+    return "a task not integrated is named as the reason, alone when it is the only one"
+
+
+def real_merge_repo(repo, steps):
+    """main with a 10-line f.txt, then per (subject, {path: text}, how): a branch off main that commits the files, merged into main
+    with --no-ff (how "merge") or with -s ours, which keeps main's tree (how "ours")."""
+    repo.mkdir(parents=True, exist_ok=True)
+    g = lambda *a: gx(repo, "-c", "user.name=t", "-c", "user.email=t@t", *a)
+    g("init", "-q")
+    g("symbolic-ref", "HEAD", "refs/heads/main")
+    put(repo / "f.txt", txt(ten()))
+    g("add", "f.txt")
+    g("commit", "-q", "-m", "root")
+    for i, (subject, files, how) in enumerate(steps):
+        g("checkout", "-q", "-b", "b%d" % i, "main")
+        for path, text in files.items():
+            put(repo / path, text)
+        g("add", "--", *files)
+        g("commit", "-q", "-m", "work %d" % i)
+        g("checkout", "-q", "main")
+        g("merge", "-q", "--no-ff", "-m", subject, *(("-s", "ours") if how == "ours" else ()), "b%d" % i)
+
+
+def lines_are_followed_through_real_merge_commits(r):
+    """The chain of a file is read along the base's first parents with -m: a merge that keeps main's file (-s ours) is not in it,
+    a merge that brings a change from its second parent is, with the hunks against its first parent. So every entry of the chain
+    changed the file, and nothing is guessed from a commit without it."""
+    a = ten(**{"2": "A2"})
+    x = ["x%d" % i for i in range(1, 6)] + a
+    rewrite = ["junk"] * 30
+    for name, n, want in (("met", 6, 0), ("apart", 1, 1)):
+        b = list(x)
+        b[n] = "B"
+        c = parallel_claims(Path(r["tmp"]) / name)
+        real_merge_repo(c.parent, [(M("UAK-701"), {"f.txt": txt(a)}, "merge"), (M("UAK-799"), {"f.txt": txt(x)}, "merge"),
+                                   ("Merge branch kept", {"f.txt": txt(rewrite)}, "ours"), (M("UAK-702"), {"f.txt": txt(b)}, "merge")])
+        f = pj(r, c)["false_sharing"]
+        expect(f["share"] == {"n": want, "of": 1} and f["not_known"] == 0, "%s: %s" % (name, json.dumps(f)))
+    return "701's line followed through a real merge that shifts it and past a merge that kept main's file: met on it, apart off it"
+
+
+TESTS += [a_rename_between_the_merges_is_not_known, a_path_reserved_and_never_touched_waits_for_nothing, the_hours_per_file_are_not_a_sum,
+          a_pair_not_integrated_is_not_known_with_its_reason, lines_are_followed_through_real_merge_commits]
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
