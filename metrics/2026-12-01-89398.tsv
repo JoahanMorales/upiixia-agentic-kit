@@ -1,0 +1,22 @@
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+1796083032	allow	-	0	-	8235	JoahanMorales	claude-code
+1796083045	plan	-	0	-	4123	JoahanMorales	claude-code
+1796083049	allow	-	0	-	3471	JoahanMorales	claude-code
+1796083080	done	UAK-217	0	-	8777	kit-a1	claude-code
+1796083162	status	UAK-217	0	-	3471	kit-r1	claude-code
+1796083173	lint	-	0	-	921	kit-lint	claude-code
+1796083203	plan	UAK-221	0	-	2326	joahanmorales-11	claude-code
+1796083220	lint	-	0	-	871	kit-lint	claude-code
+1796083258	lint	-	0	-	955	kit-a1	claude-code
+1796083390	lint	-	0	-	809	kit-a5	claude-code
+1796083431	review	UAK-217	2	error	3007	kit-r1	claude-code
+1796083447	review	UAK-217	0	-	8481	kit-r1	claude-code
+1796083498	status	UAK-217	0	-	2214	kit-a1	claude-code
+1796083501	status	UAK-217	2	error	96	kit-a1	claude-code
+1796083624	red	UAK-217	0	-	57020	kit-a1	claude-code
+1796084473	lint	-	0	-	898	kit-a1	claude-code
+1796084482	lint	-	0	-	950	kit-a1	claude-code
+1796084556	lint	-	0	-	970	kit-a1	claude-code
+1796084600	lint	-	0	-	945	kit-a1	claude-code
+1796084629	lint	-	0	-	957	kit-a1	claude-code
+1796084766	lint	-	0	-	951	kit-a1	claude-code
