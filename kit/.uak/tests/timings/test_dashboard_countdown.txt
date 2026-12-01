@@ -1,5 +1,4 @@
 # measured 2026-11-30 46327949609
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 12.4 s (46327949609), macos 13.4 s (46327949609), windows 10.8 s (46327949609)
-ci 40
+ci 17
 windows 14
-# provisional 2026-11-30 (UAK-216): not measured on CI yet; local Linux run of the three new cases added about 35 s to the layout file, 20 s to the countdown file and 45 s to the spec file

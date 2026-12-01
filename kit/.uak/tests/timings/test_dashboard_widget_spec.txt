@@ -1,6 +1,5 @@
 # measured 2026-11-30 46375549650
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 15.0 s (46375549650), macos 4.0 s (46375549650), windows 4.7 s (46375549650)
 # provisional 2026-11-30: not measured on CI yet; local Linux run 28 s (nine cases, eight in Chromium)
-ci 75
+ci 19
 windows 7
-# provisional 2026-11-30 (UAK-216): not measured on CI yet; local Linux run of the three new cases added about 35 s to the layout file, 20 s to the countdown file and 45 s to the spec file
