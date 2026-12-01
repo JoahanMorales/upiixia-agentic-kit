@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796153731
+Updated: 1796153769
 AVAILABLE: UAK-223 UAK-227 UAK-228 
 CLAIMED: UAK-218 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-229 | REVIEW | kit-a7 | until 1796238989
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796121145 | deadline lease/UAK-226/1796115803 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796144954 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-226 Paths: kit/.uak/bin/lib/done.sh, kit/.uak/bin/lib/claim.sh#check_collisions,#claim_refusal_record, kit/
 - 1796144960 | allow | JoahanMorales | test change: UAK-226 | Why: the one changed line is the assertion of a_task_without_reads_is_unchanged that regions.py never starts at a hand
 - 1796150708 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 - 1796152483 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-226 Paths: kit/.uak/bin/lib/done.sh, kit/.uak/bin/lib/claim.sh#check_collisions,#claim_refusal_record, kit/
+- 1796153769 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
