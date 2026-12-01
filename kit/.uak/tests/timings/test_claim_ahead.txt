@@ -1,3 +1,5 @@
+# measured 2026-12-01 46754577953
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 18.1 s (46754577953), macos 56.0 s (46754577953), windows 160.2 s (46754577953)
 # UAK-227: five scenes of real uak and wt on local bare remotes (a merge through the gate in two); an estimate from a local run (28 s on 6 cores), to be measured on CI
-ci 90
-windows 240
+ci 70
+windows 201
