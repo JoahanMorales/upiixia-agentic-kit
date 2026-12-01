@@ -1615,6 +1615,123 @@ def a_phone_shows_one_column(root, tmp):
     return "browser"
 
 
+# ---------------------------------------------------------------- UAK-216: the empty component gives the fix, Cost per task reads minutes and days
+EMPTIES = ["queue", "blockers", "talk", "mine", "merges", "clock", "cost", "countdown", "checks", "deploy"]
+FIXES = {"countdown": "uak clock", "deploy": "Live-URL", "clock": "Mode", "cost": "uak tokens", "merges": "uak merge", "talk": "uak msg", "blockers": "Depends on", "queue": "uak done"}
+EMPTY_PROBE = """() => { const mono = (() => { const i = document.createElement('i'); i.style.fontFamily = 'var(--mono)'; document.body.append(i); const f = getComputedStyle(i).fontFamily; i.remove(); return f; })();
+  const r = e => e.getBoundingClientRect();
+  return Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const c = t.querySelector('.card'), w = c.querySelector('li.why'), wh = w && w.querySelector('.wh'), fx = w && w.querySelector('.fx');
+    let picked = null; if (fx) { const s = getSelection(); s.removeAllRanges(); s.selectAllChildren(fx); picked = s.toString().trim(); s.removeAllRanges(); }
+    return { n: t.getAttribute('data-c'), nil: t.classList.contains('nil'), lis: c.querySelectorAll('li').length, h: Math.round(r(t).height), svg: c.querySelectorAll('svg').length,
+      wh: wh ? wh.textContent.trim() : null, fx: fx ? fx.textContent.trim() : null, mono: fx ? getComputedStyle(fx).fontFamily === mono : false, sel: fx ? getComputedStyle(fx).userSelect : null, picked: picked,
+      below: wh && fx ? r(fx).top >= r(wh).bottom - 1 : false, inside: fx ? r(fx).bottom <= r(c).bottom + 0.5 && r(fx).right <= r(c).right + 0.5 && r(wh).bottom <= r(c).bottom + 0.5 : false,
+      cut: fx ? fx.scrollWidth > fx.clientWidth + 1 || wh.scrollWidth > wh.clientWidth + 1 : false, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; }); }"""
+
+
+def emptied(data):
+    """The claims of the fixture with nothing for any component to show."""
+    d = json.loads(json.dumps(data))
+    for t in d["tasks"]:
+        t["state"], t["depends"] = "AVAILABLE", "None"
+        t.pop("sub", None)
+    for a in d["agents"]:
+        a["is_human"] = False
+    d.update(messages=[], reviews=[], locks=[], offers=[], timelines={}, event={}, checks={"state": "not_asked", "prs": [], "names": [], "count": 0}, deploy={"state": "none"},
+             tokens={"total": 0, "by_task": {}, "by_harness": {}, "by_scope": {}})
+    return d
+
+
+def an_empty_component_gives_the_fix(root, tmp):
+    """UAK-216: a component with nothing to show takes one row of two parts: what is missing in plain words, then the command or the line of
+    PROJECT.md that fixes it, in the mono type and selectable (the design critic of UAK-212: a lone centred sentence, the command elsewhere).
+    Measured in Chromium at 1280 and 390, in English and in Spanish, in every size; the fix is never translated, the words are."""
+    data, _ = claims(root, tmp, mode="marathon")
+    data = emptied(data)
+    for phone, lang in ((False, "en"), (True, "en"), (False, "es"), (True, "es")):
+        for z in SIZES:
+            with browser(root, tmp, data, phone=phone, lang=lang, seed=with_tiles([(n, z) for n in EMPTIES])) as pg:
+                got = pg.evaluate(EMPTY_PROBE)
+                assert not pg.errors, pg.errors
+            assert [g["n"] for g in got] == EMPTIES, "every component is drawn: %r" % [g["n"] for g in got]
+            where = "%s %s %s" % ("390" if phone else "1280", lang, z)
+            for g in got:
+                tag = "%s at %s" % (g["n"], where)
+                assert g["nil"] and g["lis"] == 1 and not g["svg"], "%s: one row, no picture: %r" % (tag, g)
+                assert g["wh"] and len(g["wh"]) >= 8 and g["fx"] and len(g["fx"]) >= 6 and g["wh"] != g["fx"], "%s: two parts, what is missing and the fix: %r" % (tag, g)
+                assert g["fx"] not in g["wh"], "%s: the fix is its own part, not a piece of the sentence: %r" % (tag, g)
+                assert g["mono"], "%s: the fix is in the mono type: %r" % (tag, g)
+                assert g["sel"] != "none" and g["picked"] == g["fx"], "%s: the fix can be selected and copied: %r" % (tag, g)
+                assert g["below"] and g["inside"] and not g["cut"], "%s: the fix sits under the words, inside the card, uncut: %r" % (tag, g)
+                assert g["sw"] <= g["cw"], "%s: no sideways scroll" % tag
+                if not phone:
+                    assert g["h"] <= 217, "%s: it takes one row of the grid (216 px), not two: %r" % (tag, g["h"])
+                if lang == "es":
+                    assert not re.search(r"\b(No|The|is|not|Nothing|waits|has|been|set|yet|No task)\b", g["wh"]), "%s: the words are in Spanish: %r" % (tag, g["wh"])
+                if lang == "en" and g["n"] in FIXES:
+                    assert FIXES[g["n"]] in g["fx"], "%s: the fix names %r: %r" % (tag, FIXES[g["n"]], g["fx"])
+    return "browser"
+
+
+def estimates(data, texts):
+    """The same claims with the estimate of T-1, T-2 and T-4 (the tasks the fixture gives tokens to) replaced."""
+    d = json.loads(json.dumps(data))
+    for t in d["tasks"]:
+        if t["id"] in texts:
+            t["estimate"] = texts[t["id"]]
+    return d
+
+
+def cost_text(root, tmp, data, z):
+    return text_of(sized(root, tmp, data, "cost", z))
+
+
+def cost_reads_minutes_and_days(root, tmp):
+    """UAK-216: Cost per task reads an estimate written in minutes or in days as well as in hours, alone or together ("2 h 30 min"):
+    the same work written in another unit draws exactly what hours draw. A day is a working day of 8 hours (the tile says so)."""
+    data, _ = claims(root, tmp)
+    hours = estimates(data, {"T-1": "2 h", "T-2": "4 h", "T-4": "1 h"})
+    for z in SIZES:
+        base = cost_text(root, tmp, hours, z)
+        assert z != "L" or "500k/h" in base, "L: the figures to compare with: %r" % base
+        for texts in ({"T-1": "120 min", "T-2": "0.5 d", "T-4": "60 minutes"}, {"T-1": "120m", "T-2": "0.5 day", "T-4": "1 hour"}, {"T-1": "2h", "T-2": "4 hrs", "T-4": "1 hr"}, {"T-1": "1 h 60 min", "T-2": "240 min", "T-4": "0.125 d"}):
+            same = cost_text(root, tmp, estimates(data, texts), z)
+            norm = lambda s: re.sub(r"\d+(\.\d+)? ?(h|hr|hrs|hour|min|minutes|m|d|day)\b", "E", s)
+            assert norm(same) == norm(base), "%s: %r reads as 2, 4 and 1 hours: %r against %r" % (z, texts, same, base)
+            assert "not readable" not in same and "no legible" not in same, "%s: %r is readable: %r" % (z, texts, same)
+    big = estimates(data, {"T-1": "2 d", "T-2": "4 h", "T-4": "1 h"})
+    assert "63k/h" in cost_text(root, tmp, big, "L"), "2 d is 16 h: T-1 spends 62.5k tokens per hour, shown as 63k: %r" % cost_text(root, tmp, big, "L")
+    assert "1 d = 8 h" in cost_text(root, tmp, big, "L"), "the tile says what a day is"
+
+
+def an_unreadable_estimate_is_not_zero(root, tmp):
+    """UAK-216: an estimate the tile cannot read ("soon", "?", an empty number, a negative, 0 h) is shown as not readable, in its own row,
+    in English and in Spanish; it is never drawn as 0, 0 % or 0/h, never leaves the other tasks' figures changed, and never counts as hours."""
+    data, _ = claims(root, tmp)
+    hours = estimates(data, {"T-1": "2 h", "T-2": "4 h", "T-4": "1 h"})
+    ok = cost_text(root, tmp, hours, "L")
+    for bad in ("soon", "?", "h", "-2 h", "0 h", "1..5 h", "2 weeks"):
+        d = estimates(data, {"T-1": "2 h", "T-2": bad, "T-4": "1 h"})
+        t = sized(root, tmp, d, "cost", "L")
+        rows = rows_in(t, "r") + rows_in(t, "nl")
+        mine = [r for r in rows if "T-2" in text_of(r)]
+        assert len(mine) == 1 and "not readable" in text_of(mine[0]), "%r: T-2 gets its own row saying not readable: %r" % (bad, [text_of(r) for r in rows])
+        row = text_of(mine[0])
+        assert not re.search(r"(^|[^\d.])0(/h| %|\b)", row.replace("T-2", "")), "%r: never drawn as zero: %r" % (bad, row)
+        assert "500k/h" in text_of(t), "%r: the readable tasks keep their figures: %r" % (bad, text_of(t))
+        es = text_of(sized(root, tmp, d, "cost", "L", lang="es"))
+        assert "no legible" in es and "not readable" not in es, "%r: in Spanish: %r" % (bad, es)
+        for z in ("S", "M"):
+            assert "T-1" in text_of(sized(root, tmp, d, "cost", z)), "%s: the others still lead" % z
+    alone = estimates(data, {"T-1": "soon", "T-2": "tbd", "T-4": "x"})
+    for z in SIZES:
+        t = text_of(sized(root, tmp, alone, "cost", z))
+        assert "not readable" in t and not re.search(r"(^|\s)0(/h| %)", t), "%s: nothing to compare, and the tile says why, never 0: %r" % (z, t)
+    return None
+
+
+NEW_LAYOUT_CASES = [an_empty_component_gives_the_fix, cost_reads_minutes_and_days, an_unreadable_estimate_is_not_zero]
+
+
 TESTS = [summary_is_a_list_of_components, arrange_mode_shakes_and_respects_reduced_motion, move_hide_and_add_persist_per_viewer,
          needs_you_cannot_be_hidden, team_default_is_used_when_the_viewer_has_none, unknown_component_falls_back,
          arranging_works_with_the_keyboard, corrupt_arrangement_gives_the_default, language_is_applied_before_first_paint]
@@ -1624,6 +1741,7 @@ TESTS += [review_queue_orders_overdue_first, my_agents_needs_an_identity, blocke
           new_tiles_use_only_tokens, a_phone_shows_one_column]
 TESTS += [content_reaches_the_right_edge_on_wide_screens, wide_screens_scale_up_not_stretch, layout_is_unchanged_at_1280_and_below,
           no_sideways_scroll_from_320_to_3840]
+TESTS += NEW_LAYOUT_CASES
 
 
 def main():

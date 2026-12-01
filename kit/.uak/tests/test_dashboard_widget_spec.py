@@ -301,7 +301,7 @@ def hidden_parts_leave_the_picture(root, tmp):
     with browser(root, tmp, data, seed=with_tiles([("how-many", "M"), ("task-list", "M"), ("by-state", "L"), ("agent-load", "M")])) as pg:
         got = pg.evaluate("""() => { const o = {}; document.querySelectorAll('.deck > .tile').forEach(t => { const v = e => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0;
           o[t.getAttribute('data-c')] = [v(t.querySelector('.bh h2')), v(t.querySelector('.bh .chip')), Array.from(t.querySelectorAll('.rl li')).filter(v).length]; }); return o; }""")
-        expect(got["how-many"][0] is False and got["how-many"][1] is True, "title hidden, link kept: %r" % got)
+        expect(got["how-many"][0] is False and got["how-many"][1] is False, "title hidden, and its chip with it (UAK-216): %r" % got)
         expect(got["task-list"][0] is True and got["task-list"][1] is False, "link hidden, title kept: %r" % got)
         expect(got["by-state"][2] == 0 and got["by-state"][0] and got["by-state"][1], "rows hidden, the rest kept: %r" % got)
         expect(got["agent-load"][0] and got["agent-load"][1] and got["agent-load"][2] > 0, "an accent alone hides nothing: %r" % got)
@@ -619,8 +619,131 @@ def a_name_with_a_line_break_is_refused_everywhere(root, tmp):
     return None
 
 
+# ---------------------------------------------------------------- UAK-216: a picture fills its cell, a hidden title takes its chip, no label of a mark is cut
+LONG = "a task with a long name"
+
+
+def with_deploy(data):
+    """The claims, a forge that answered and a live check with misses: the built-in marks of the line, the curve and the matrix draw from it."""
+    d = json.loads(json.dumps(data))
+    d["checks"] = {"state": "ok", "count": 3, "names": ["lint", "unit", "browser"], "prs": [
+        {"pr": 1, "task": "T-1", "title": "a", "state": "pass", "c": ["pass", "pass", "pass"], "failed": [], "unread": 0},
+        {"pr": 2, "task": "T-2", "title": "b", "state": "fail", "c": ["fail", "pass", "run"], "failed": ["lint"], "unread": 0},
+        {"pr": 3, "task": "T-3", "title": "c", "state": "missing", "c": ["missing", "missing", "missing"], "failed": [], "unread": 0}]}
+    g = lay.G
+    d["deploy"] = {"state": "ok", "url": "https://demo.example.app", "answers": [{"t": g - 60 * (12 - i), "code": None if i in (3, 4) else 200, "ms": 120 + 40 * i, "miss": "timeout" if i in (3, 4) else None} for i in range(12)]}
+    return d
+
+
+SPEC_MARKS = {"line": S("merge-times", "merges", "line", max=8, fields=["id", "owner", "age"], value="age"),
+              "curve": S("token-curve", "tokens", "curve", order="tokens", desc=True, max=8, fields=["name", "tokens"], value="tokens"),
+              "fan": S("blocked-by", "tasks", "fan", where=[{"field": "state", "op": "is", "value": "AVAILABLE"}], max=5, fields=["id", "title"]),
+              "matrix": S("has-fields", "tasks", "matrix", max=5, fields=["id", "owner", "priority"])}
+BUILT_IN_MARKS = {"line": "merges", "curve": "deploy", "fan": "blockers", "matrix": "checks"}
+FILL_PROBE = """() => { const o = {}, R = e => e.getBoundingClientRect();
+  document.querySelectorAll('.deck > .tile').forEach(t => { const c = t.querySelector('.card'), cs = getComputedStyle(c), cr = R(c), box = R(t);
+    const vis = e => { const b = R(e); return b.width > 0 && b.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+    const leaves = Array.from(c.querySelectorAll('*')).filter(e => vis(e) && (e.tagName === 'svg' || (!e.children.length && !e.closest('svg')))), inner = c.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const pics = Array.from(c.querySelectorAll('svg.pic, .cm')).filter(e => vis(e) && !e.closest('.rl')), top = Math.min.apply(null, leaves.map(e => R(e).top)), bottom = Math.max.apply(null, leaves.map(e => R(e).bottom));
+    const other = leaves.filter(e => !pics.some(p => p === e || p.contains(e))).reduce((s, e) => s + R(e).height, 0);
+    o[t.getAttribute('data-c') + ':' + t.getAttribute('data-sz')] = { box: [Math.round(box.left), Math.round(box.top), Math.round(box.width), Math.round(box.height)], inner: Math.round(inner), pic: Math.round(pics.reduce((s, e) => s + R(e).height, 0)),
+      other: Math.round(other), extent: Math.round(bottom - top), pics: pics.length }; });
+  return o; }"""
+
+
+def a_picture_grows_when_rows_are_hidden(root, tmp):
+    """UAK-216: a component with hidden parts fills its cell. The pictures drawn as a line, a curve, a fan or a matrix (a fixed height in pic()
+    today) grow to the height the hidden rows, sentence and legend free, in the three sizes, in a spec and in the built-in components with the
+    same marks; a spec in the large size with its rows hidden leaves no blank band (the content spans its card within 16 px) and keeps its
+    cell of the grid. Measured in Chromium at 1280 (where the cell is fixed) and at 390 (where the card follows its content)."""
+    data = with_deploy(with_specs(root, tmp, list(SPEC_MARKS.values())))
+    names = [s["name"] for s in SPEC_MARKS.values()] + list(BUILT_IN_MARKS.values())
+    for phone in (False, True):
+        for z in lay.SIZES:
+            base = dict(data, layout={"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": [], "look": {}})
+            hid = dict(data, layout=dict(base["layout"], look={n: {"hide": ["rows", "sentence", "legend"]} for n in names}))
+            got = []
+            for d in (base, hid):
+                with browser(root, tmp, d, phone=phone, seed=with_tiles([(n, z) for n in names])) as pg:
+                    pg.wait_for_timeout(250)
+                    got.append(pg.evaluate(FILL_PROBE))
+                    assert not pg.errors, pg.errors
+            for n in names:
+                a, b = got[0].get("%s:%s" % (n, z)), got[1].get("%s:%s" % (n, z))
+                tag = "%s at %s, %s" % (n, z, "390" if phone else "1280")
+                assert a and b and b["pics"] >= 1, "%s: drawn with a picture: %r %r" % (tag, a, b)
+                assert b["pic"] >= a["pic"] - 1, "%s: the picture is not smaller with parts hidden: %r then %r" % (tag, a["pic"], b["pic"])
+                if phone:
+                    continue
+                assert a["box"] == b["box"], "%s keeps its cell of the grid: %r then %r" % (tag, a["box"], b["box"])
+                assert b["inner"] - b["extent"] <= 16, "%s: no blank band, the content spans %d of %d px: %r" % (tag, b["extent"], b["inner"], b)
+                assert b["pic"] >= b["inner"] - b["other"] - 16, "%s: the picture takes what the hidden parts left: %r" % (tag, b)
+                if z != "S":
+                    assert b["pic"] >= a["pic"] + 8 or a["inner"] - a["extent"] <= 8, "%s: it grew into the room the rows left: %r then %r" % (tag, a, b)
+    return "browser"
+
+
+def a_hidden_title_takes_its_chip(root, tmp):
+    """UAK-216: a card whose title is hidden does not show its group's chip alone above it; the chip goes with the title (the header line is not
+    drawn, the card starts at the top of its cell) and the card keeps its name for a screen reader. A hidden link alone leaves the title, a
+    hidden title alone no longer leaves the chip. Measured in Chromium at 1280 and 390 in a spec and in built-in components."""
+    data = with_specs(root, tmp, [GOOD[3], GOOD[2]])
+    look = {n: {"hide": ["title"]} for n in ("how-many", "agent-load", "queue", "cost")}
+    names = [("how-many", "M"), ("agent-load", "S"), ("queue", "M"), ("cost", "L")]
+    data["layout"] = dict(data.get("layout") or {"main": lay.DEFAULT["main"], "side": lay.DEFAULT["side"], "hide": []}, look=look)
+    for phone in (False, True):
+        with browser(root, tmp, data, phone=phone, seed=with_tiles(names)) as pg:
+            got = pg.evaluate("""() => Array.from(document.querySelectorAll('.deck > .tile')).map(t => { const v = e => !!e && getComputedStyle(e).display !== 'none' && e.getBoundingClientRect().width > 0, bh = t.querySelector('.bh'), c = t.querySelector('.card');
+              return { n: t.getAttribute('data-c'), h2: v(t.querySelector('.bh h2')), chip: v(t.querySelector('.bh .chip')), bh: v(bh) && Array.from(bh.children).some(v), gap: Math.round(c.getBoundingClientRect().top - t.getBoundingClientRect().top),
+                name: (t.getAttribute('aria-label') || '').trim(), text: c.textContent.trim().length }; })""")
+            assert not pg.errors, pg.errors
+        assert [g["n"] for g in got] == [n for n, _ in names], got
+        for g in got:
+            assert not g["h2"] and not g["chip"] and not g["bh"], "%s: no chip alone above a card whose title is hidden: %r" % (g["n"], g)
+            assert g["gap"] <= 1 and g["text"] > 0, "%s: the card starts at the top of its cell and is not empty: %r" % (g["n"], g)
+            assert len(g["name"]) >= 3, "%s: the card still says its name: %r" % (g["n"], g)
+    return "browser"
+
+
+MARK_JS = """() => { const out = [], R = e => e.getBoundingClientRect(), HT = '.cm .rl2, .cm .ph2, .lane > span, .ll .r > span, .lcl span, .axl span, .sleg span, .fn.key span, .lc .c em, .rl .tid';
+  document.querySelectorAll('.deck > .tile').forEach(t => { const n = t.getAttribute('data-c') + ':' + t.getAttribute('data-sz');
+    t.querySelectorAll(HT).forEach(e => { if (!R(e).width) return; const cs = getComputedStyle(e);
+      if (e.scrollWidth > e.clientWidth + 1 || e.scrollHeight > e.clientHeight + 1 || (cs.textOverflow === 'ellipsis' && e.scrollWidth > e.clientWidth)) out.push([n, 'cut', e.textContent.slice(0, 40), e.scrollWidth, e.clientWidth, e.scrollHeight, e.clientHeight]); });
+    t.querySelectorAll('svg.pic').forEach(s => { const vb = s.viewBox.baseVal, boxes = Array.from(s.querySelectorAll('text')).filter(x => x.textContent.trim()).map(x => [x, x.getBBox()]);
+      boxes.forEach(([x, b]) => { if (b.x < -0.5 || b.y < -0.5 || b.x + b.width > vb.width + 0.5 || b.y + b.height > vb.height + 0.5) out.push([n, 'outside', x.textContent.slice(0, 40), Math.round(b.x), Math.round(b.width), vb.width]); });
+      for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) { const a = boxes[i][1], b = boxes[j][1];
+        if (a.x < b.x + b.width - 1 && b.x < a.x + a.width - 1 && a.y < b.y + b.height - 2 && b.y < a.y + a.height - 2) out.push([n, 'overlap', boxes[i][0].textContent.slice(0, 20), boxes[j][0].textContent.slice(0, 20)]); } });
+    if (/\\u2026|\\.\\.\\./.test(Array.from(t.querySelectorAll('.card svg text, .card .cm *, .card .lane *, .card .ll *, .card .lcl *, .card .axl *, .card .sleg *, .card .lc *')).map(x => x.childElementCount ? '' : x.textContent).join(' '))) out.push([n, 'ellipsis', '']); });
+  return out; }"""
+
+
+def no_label_of_a_mark_is_cut(root, tmp):
+    """UAK-216: no label of a mark is cut with an ellipsis, at 1280 or at 390, in any size: a label the mark cannot fit on one line goes on
+    another (today a spec's labels end in an ellipsis after eleven characters, "60 s witho..." in the mark of the missed answers). Each mark
+    is drawn from labels of two dozen characters, in a spec of every mark and in the built-in components; in Chromium, no label is wider than
+    its box (scrollWidth over clientWidth), none leaves its picture, none lies over another, and none carries an ellipsis."""
+    specs = [S("m-" + m, "tasks", m, max=6, fields=["title", "id", "age"], value="age") for m in MARKS if m not in ("number", "rows")] + [S("m-moves", "moves", "lollipop", max=6, fields=["kind", "task", "age"], value="age")]
+    specs += [S("m-deploy", "deploy", "bars", max=6, fields=["miss", "code", "age"], value="age"), S("m-checks", "checks", "matrix", max=6, fields=["title", "task", "state"])]
+    data = with_deploy(with_specs(root, tmp, specs))
+    for t in data["tasks"][:4]:
+        t["title"] = LONG + " " + t["id"]
+    for m in data["messages"]:
+        if m.get("from") == "kit-1":
+            m["from"] = "kit-research-assistant-12"
+    tiles = [s["name"] for s in specs] + ["queue", "mine", "blockers", "talk", "merges", "clock", "cost", "countdown", "checks", "deploy"]
+    for phone in (False, True):
+        for z in lay.SIZES:
+            with browser(root, tmp, data, phone=phone, seed=with_tiles([(n, z) for n in tiles])) as pg:
+                pg.wait_for_timeout(200)
+                got = pg.evaluate(MARK_JS)
+                assert not pg.errors, pg.errors
+            assert not got, "%s, size %s: a label of a mark is cut, outside its picture, over another or ends in an ellipsis: %r" % ("390" if phone else "1280", z, got[:6])
+    return "browser"
+
+
 TESTS = [spec_is_validated_and_drawn_by_the_page, spec_never_runs_code, a_spec_has_three_sizes, an_accent_is_a_token_of_the_system, hidden_parts_leave_the_picture, hidden_parts_keep_the_grid_cell,
-         spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, a_name_with_a_line_break_is_refused_everywhere, schema_is_written_down]
+         spec_from_one_project_draws_in_another, invalid_spec_shows_its_error, a_spec_is_placed_like_any_component, the_own_arrangement_keeps_the_look, widget_commands_manage_specs, a_name_with_a_line_break_is_refused_everywhere, schema_is_written_down,
+         a_picture_grows_when_rows_are_hidden, a_hidden_title_takes_its_chip, no_label_of_a_mark_is_cut]
 
 
 def main():

@@ -320,8 +320,72 @@ def countdown_is_a_full_component(root, tmp):
     assert [x for x in tiles_in_spanish(root, tmp, data) if x], "a placed countdown draws"
 
 
+# ---------------------------------------------------------------- UAK-216: the tick keeps the card, the frozen hint is short, the rows of the large size breathe
+def the_countdown_keeps_the_focus_while_it_ticks(root, tmp):
+    """UAK-216: each second the Countdown changes only the text of its numbers; its card is not emptied and drawn again (the review of UAK-211),
+    so a focused element or an open hover inside it stays. Measured in Chromium in the three sizes: the nodes are the same objects after the
+    ticks, a MutationObserver sees no node added or removed and no attribute changed, only characters, and the focus stays where it was put."""
+    data, _ = fixture(root, tmp)
+    for z in SIZES:
+        with browser(root, tmp, data, seed=with_tiles([("countdown", z)])) as pg:
+            before = pg.evaluate("""() => { const c = document.querySelector('.deck > .tile[data-c=countdown] .card'); window.__all = Array.from(c.querySelectorAll('*')); window.__card = c; window.__kid = c.firstElementChild;
+              window.__log = []; new MutationObserver(rs => rs.forEach(r => window.__log.push([r.type, r.target.nodeName, (r.addedNodes.length + r.removedNodes.length)]))).observe(c, { subtree: true, childList: true, attributes: true, characterData: true });
+              const b = c.querySelector('.hd, .seg4'); b.id = 'probe-focus'; b.tabIndex = 0; b.focus(); window.__log.length = 0;   // the focus is on a part of the card itself
+              return { n: window.__all.length, text: c.textContent, active: document.activeElement.id }; }""")
+            assert before["active"] == "probe-focus", "the probe took the focus: %r" % before
+            pg.wait_for_timeout(2600)
+            after = pg.evaluate("""() => { const c = document.querySelector('.deck > .tile[data-c=countdown] .card'), now = Array.from(c.querySelectorAll('*'));
+              return { same: c === window.__card && c.firstElementChild === window.__kid, kept: window.__all.every(e => e.isConnected && c.contains(e)), n: now.length, text: c.textContent, active: document.activeElement.id, log: window.__log }; }""")
+            assert after["same"] and after["kept"] and after["n"] + 0 == before["n"], "%s: no element of the card was replaced: %r" % (z, after)
+            assert after["active"] == "probe-focus", "%s: the focus stayed in the card: %r" % (z, after)
+            assert after["text"] != before["text"], "%s: the numbers did tick: %r" % (z, after["text"])
+            assert after["log"] and all(t == "characterData" for t, _, _ in after["log"]), "%s: only characters changed, nothing added, removed or set: %r" % (z, after["log"][:6])
+            assert not pg.errors, pg.errors
+    return "browser"
+
+
+def frozen_data(root, tmp, titles=""):
+    data, _ = fixture(root, tmp, start=G - 20000, deadline=G + 9000, freeze=G - 100)
+    for t in data["tasks"]:
+        t["title"] = t["title"] + titles
+    return data
+
+
+LINES_JS = """() => { const t = document.querySelector('.deck > .tile[data-c=countdown]'), c = t.querySelector('.card'), R = e => e.getBoundingClientRect(), lh = e => parseFloat(getComputedStyle(e).lineHeight);
+  const lines = e => e ? Math.round(R(e).height / lh(e)) : 0, hint = c.querySelector('.hd .cap'), fn = c.querySelector('.fn');
+  const text = e => { const g = document.createRange(); g.selectNodeContents(e); return R(g); };
+  const rows = Array.from(c.querySelectorAll('.cdfoot .rl li')).map(li => { const b = R(li), x = text(li.querySelector('.t')); return { top: b.top, bottom: b.bottom, ttop: x.top, tbottom: x.bottom }; });
+  const bar = c.querySelector('.cdfoot .sbar'), foot = c.querySelector('.cdfoot');
+  return { hint: lines(hint), fn: lines(fn), rows: rows, bar: bar ? R(bar).top : 0, bottom: R(c).bottom, foot: foot ? R(foot).bottom : 0, sw: document.documentElement.scrollWidth, cw: document.documentElement.clientWidth }; }"""
+
+
+def the_frozen_hint_takes_two_lines(root, tmp):
+    """UAK-216: the small Countdown, once frozen, says it in at most two lines at 1280 and at 390, in English and in Spanish (the hint beside the
+    figure and the line under the bars); in the large size at 390 the rows keep four pixels from their dividers and the last row keeps eight
+    from the bar under it, even when a title takes two lines. Measured in Chromium."""
+    data = frozen_data(root, tmp)
+    for phone in (False, True):
+        for lang in ("en", "es"):
+            with browser(root, tmp, data, phone=phone, lang=lang, seed=with_tiles([("countdown", "S")])) as pg:
+                got = pg.evaluate(LINES_JS)
+            assert 1 <= got["hint"] <= 2 and 1 <= got["fn"] <= 2, "S frozen at %d in %s: the hint and the line say it in two lines at most: %r" % (390 if phone else 1280, lang, got)
+    long = frozen_data(root, tmp, " with a title that goes on for two lines of a phone")
+    for lang in ("en", "es"):
+        with browser(root, tmp, long, phone=True, lang=lang, seed=with_tiles([("countdown", "L")])) as pg:
+            got = pg.evaluate(LINES_JS)
+            assert not pg.errors, pg.errors
+        rows = got["rows"]
+        assert len(rows) == 3, "L at 390 in %s: three rows: %r" % (lang, got)
+        for i, r in enumerate(rows):
+            assert r["ttop"] - r["top"] >= 4 and r["bottom"] - r["tbottom"] >= 4, "L at 390 in %s: row %d touches its divider: %r" % (lang, i, r)
+        assert got["bar"] - rows[-1]["tbottom"] >= 8, "L at 390 in %s: the last row touches the bar: %r" % (lang, got)
+        assert got["foot"] <= got["bottom"] + 0.5 and got["sw"] <= got["cw"], "L at 390 in %s: nothing is cut or scrolls: %r" % (lang, got)
+    return "browser"
+
+
 TESTS = [clock_writes_the_start_and_the_deadline, clock_without_write_changes_nothing, countdown_counts_to_the_deadline, the_last_hour_changes_state,
          the_pace_needed_and_the_pace_done, too_few_integrations_give_no_pace, no_deadline_gives_the_command, countdown_has_three_sizes, countdown_is_a_full_component]
+TESTS += [the_countdown_keeps_the_focus_while_it_ticks, the_frozen_hint_takes_two_lines]
 
 
 def main():
