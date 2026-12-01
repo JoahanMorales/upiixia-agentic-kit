@@ -1811,7 +1811,7 @@ ASK_AGAIN = "The dashboard asks again when it is rebuilt, a minute after the las
 NO_PR, NO_PR_HINT = "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request."
 ELSEWHERE = ("Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.", "A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.")
 GH_AUTH = "gh auth status, run in a terminal, says whether gh is signed in and as whom."
-WHEN = '"YYYY-MM-DD HH:MM"'   # the form of START and DEADLINE that bin/clock reads (its usage line)
+WHEN = "YYYY-MM-DD HH:MM"   # the form of START and DEADLINE that bin/clock reads (its usage line), each in quotes
 
 
 def prs_are(d, *values):
@@ -1832,15 +1832,15 @@ EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the se
     "merges": [("none", "b", "Nothing has been integrated yet.", "A task shows here when it is integrated.", lambda d: None)],
     "clock": [("marathon", "b", "Only in Hackathon mode.", "This project is not in Hackathon mode, so there is no event to time.", lambda d: d.update(mode="marathon")),
               ("no mode", "b", "Only in Hackathon mode.", "This project is not in Hackathon mode, so there is no event to time.", lambda d: d.update(mode="")),
-              ("no freeze", "a", "No freeze is set. Run this with START and DEADLINE as %s, commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=0)),
+              ("no freeze", "a", "No freeze is set. Run this with START and DEADLINE quoted, each as %s, commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=0)),
               ("not started", "b", "Nothing to time yet.", "The clock starts when the first agent or message is seen on the board.", lambda d: d.update(mode="sprint", started=0)),
-              ("freeze before", "a", "The freeze is before the work began. Run this with the times of the event as %s" % WHEN, "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=d["started"] - 60))],
+              ("freeze before", "a", "The freeze is before the work began. Run this with the times of the event quoted, as %s" % WHEN, "uak clock START DEADLINE --write", lambda d: d.update(mode="sprint", freeze=d["started"] - 60))],
     "cost": [("no spend", "a", "No token spend is on the board yet.", "uak tokens --publish", lambda d: None),
              ("outside the plan", "b", "Tokens were spent, but on no task of the plan.", "A task shows here once tokens are spent in its worktree.", lambda d: d.update(tokens={"total": 9, "by_task": {"main": 9}, "by_harness": {}, "by_scope": {}})),
              ("no estimate", "a", "Token spend without an estimate: T-1.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate=""))),
              ("unreadable", "a", "Estimates that are not readable: T-1, T-2, T-3 and 2 more.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 45, "by_task": dict(("T-%d" % i, 9) for i in range(1, 6)), "by_harness": {}, "by_scope": {}}),
                                                                                                                       [t.update(estimate="soon") for t in d["tasks"]]))],
-    "countdown": [("no deadline", "a", "No deadline is set. Run this with START and DEADLINE as %s, then commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: None)],
+    "countdown": [("no deadline", "a", "No deadline is set. Run this with START and DEADLINE quoted, each as %s, then commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: None)],
     "checks": [("not_asked", "a", "Checks have not been read yet.", "uak dash", lambda d: None),
                ("no_prs", "b", "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request.", lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
                # a claimed task records `PR: -` and dash.py counts it as a pull request that is not on GitHub (no_forge, count 0): it has none

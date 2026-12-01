@@ -18,7 +18,7 @@
   function cdWhen(e, lang) { try { return new Date(e * 1000).toLocaleString(lang, { weekday: "short", hour: "2-digit", minute: "2-digit", hour12: false }); } catch (x) { return ""; } }
   function countdownModel(d) {
     var ev = d.event || {}, dl = ev.deadline || 0, st = ev.start || d.started || 0, p = d.progress || {};
-    if (!dl) return { why: L('No deadline is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", then commit and push .uak/PROJECT.md:'), fix: pill('uak clock START DEADLINE --write') };   // read from the base's PROJECT.md (dash.py event_times)
+    if (!dl) return { why: L('No deadline is set. Run this with START and DEADLINE quoted, each as YYYY-MM-DD HH:MM, then commit and push .uak/PROJECT.md:'), fix: pill('uak clock START DEADLINE --write') };   // read from the base's PROJECT.md (dash.py event_times)
     var now = cntNow(d), rem = dl - now, past = rem <= 0, last = !past && rem < 3600, fz = d.freeze || 0, frozen = !!fz && now >= fz, t = cdParts(rem);
     var span0 = dl - st, bars = st > 0 && span0 > 0, pct = v => Math.max(0, Math.min(100, Math.round(100 * v)));
     var gone = bars ? pct((now - st) / span0) : 0, plan = p.done || 0, fzAt = bars && fz > st && fz < dl ? 100 * (fz - st) / span0 : -1;

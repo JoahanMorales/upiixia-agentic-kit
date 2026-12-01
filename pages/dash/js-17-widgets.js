@@ -54,9 +54,9 @@
     // The mode is the team's choice and changes the project's rules: nothing to paste. The freeze reaches the board from the base's PROJECT.md
     // through the claims (meta/config.md), which the next command of an agent rewrites; the start is the first agent or message seen.
     if (d.mode !== "sprint") return { why: L('Only in Hackathon mode.'), hint: L('This project is not in Hackathon mode, so there is no event to time.') };
-    if (!d.freeze) return { why: L('No freeze is set. Run this with START and DEADLINE as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
+    if (!d.freeze) return { why: L('No freeze is set. Run this with START and DEADLINE quoted, each as YYYY-MM-DD HH:MM, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     if (!d.started) return { why: L('Nothing to time yet.'), hint: L('The clock starts when the first agent or message is seen on the board.') };
-    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event as "YYYY-MM-DD HH:MM", commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
+    if (d.freeze <= d.started) return { why: L('The freeze is before the work began. Run this with the times of the event quoted, as YYYY-MM-DD HH:MM, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:'), fix: pill('uak clock START DEADLINE --write') };
     var t = Math.max(0, Math.min(100, Math.round(100 * (g - d.started) / (d.freeze - d.started)))), diff = p.done - t, left = d.freeze - g;
     var states = [["INTEGRATED", "--integrated"], ["REVIEW", "--review"], ["CLAIMED", "--warning"], ["BLOCKED", "--blocked"], ["AVAILABLE", "--available"]], cnt = {};
     d.tasks.forEach(function (x) { cnt[x.state] = (cnt[x.state] || 0) + 1; });
