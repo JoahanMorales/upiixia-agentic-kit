@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""UAK-229: the kit's promise for parallel work, proved the way a database proves a schedule serializable. Twelve tasks
-whose `Paths` meet in every way the kit allows are claimed, built, handed in, reviewed and merged by four agents and two
+"""UAK-229: the kit's promise for parallel work, proved the way a database proves a schedule serializable. Fourteen tasks
+(and two that try to break the rule) whose `Paths` meet in every way the kit allows are claimed, built, handed in, reviewed and merged by four agents and two
 reviewers as real `uak` processes, several at the same instant, on a repository of its own with a claims branch and a
 local bare remote. The order is drawn from a seed that the test prints first. Whatever the order, the result must be one
 that the tasks, done one after another, could have made:
@@ -18,8 +18,14 @@ that the tasks, done one after another, could have made:
                                                  the claims are either as before or fully moved, and the work goes on
   two_merges_at_once_write_the_base_once        two approved tasks, two `uak merge` released at the same instant: one wins,
                                                  the other waits or retries, both end INTEGRATED once
+  the_checks_can_fail                           this test's own detectors, each run against a copy of the kit broken on purpose
+                                                 in the way it must notice (an exact, asserted replacement in the copy: the
+                                                 overlap check off, the gate's region check off, the merge lock off, the row
+                                                 join broken, the merge dropping a line, the base and claims pushed in two
+                                                 pushes) and each must say so: a check that cannot fail proves nothing (UAK-229
+                                                 first review, 2026-12-01: two of seven broken kits went unnoticed)
 
-The twelve tasks (HACK-001..012, every change one line with the task's ID, in its own region):
+The tasks (HACK-001..014, every change one line with the task's ID, in its own region):
   001 whole work/src/whole_a.py          002 whole work/src/whole_b.sh        (two whole files that do not meet)
   003 funcs.py#fn_one + 011 (below)      004 funcs.py#fn_two                    (two functions of one file)
   005 consts.py#RATE   006 consts.py#LEVEL                                      (two constants of one file, UAK-222)
@@ -27,22 +33,33 @@ The twelve tasks (HACK-001..012, every change one line with the task's ID, in it
   009 notes.md#new:block:one   010 notes.md#new:block:two                       (two new blocks in one file)
   011 work/tools/ (a directory) + funcs.py#fn_one    overlaps 003 on the same function: one waits
   012 work/lib/other.py (a file outside it) + the whole of consts.py    overlaps 005 and 006: a whole file against regions
+  013 table.md#new:row:delta   014 table.md#new:row:epsilon            (two rows added at the end of one table: the result
+                                                 depends on the order they are merged, and the reference repeats that order)
+Merges of 007+008 and of 013+014 are held back until both tasks of the pair are claimed, so that the second to merge always meets
+a conflict the gate must join (the record says Rows-Joined, and the files must equal the one-by-one reference byte for byte).
+A second phase of every seed, after the others, runs HACK-015 (holds consts.py#RATE and ALSO edits LEVEL) and HACK-016 (holds
+table.md#row:gamma and ALSO appends to whole_a.py, a file it does not hold): `done` must refuse the first (and warns of the
+second, as the kit does), a branch that gained the stray line after the approval must be refused by the merge with the kit's own
+reason and leave the base alone, then the stray line is taken out and the task is integrated like the others.
 Four identities (agent-1..4) claim and build; reviewer-1 and reviewer-2 (registered in the test's own project) approve a
 task they did not write. A refused claim (an overlap, or one live task per identity) is retried later in the order, as an
 agent does after `uak wait`; a `merge` that finds the queue busy is retried too.
 
 The order: from the seed, every task gets an agent and a reviewer and its steps (claim, work, done, review, merge) are put
 in one random order that keeps each task's steps and each agent's tasks in sequence; the order is cut into waves of two to
-six steps that run at the same time (at most 8 processes), the waves one after another. Three waves of their own hold the
-kills: a claim, a `done` and a `merge`, each killed when its first push of the claims branch (or of the base, for the
-merge) is stalled by the remote's pre-receive hook: the test starts the process, waits until the hook says it is inside the
-push, and sends SIGKILL to the process group it created (taskkill /T on Windows). Never a process found by name.
+six steps that run at the same time (at most 8 processes), the waves one after another. Waves of their own hold the
+kills: a claim, a `done` and two merges, each killed inside the Nth push (of the claims branch or the base) the step makes,
+stalled by the remote's pre-receive hook: the test starts the process, waits until the hook says it is inside the push, and
+sends SIGKILL to the process group it created (taskkill /T on Windows). Never a process found by name. The kit pushes the
+base and the claims in ONE atomic push (lib/review-merge.sh, rm_coord_update: `git push --atomic ... claims ... main`) after two
+queue pushes: a claim makes 1 push, a `done` 1, a merge 3. N is drawn from the seed over those; the second merge is killed in its
+LAST push, counted in a merge that ran alone, so that a kit that splits the push (base, then claims) is killed between them.
 
 Run: python3 kit/.uak/tests/test_parallel_serial.py            the short set of seeds (always run by CI)
      python3 kit/.uak/tests/test_parallel_serial.py --long     the long set: twenty seeds (or UAK_PARALLEL_SERIAL=long)
      python3 kit/.uak/tests/test_parallel_serial.py --seed N   one seed, again, as it was drawn
-     python3 kit/.uak/tests/test_parallel_serial.py --case NAME   one of the five names
-On Windows the short set is smaller (two tasks that meet, no pair of merges) because the Windows shards are full; the result line
+     python3 kit/.uak/tests/test_parallel_serial.py --case NAME   one of the six names (the five of the plan and the_checks_can_fail)
+On Windows the short set is smaller (two tasks that meet, no breakers, no pair of merges, the two cheapest self-checks) because the Windows shards are full; the result line
 and a NOTE say so, and --long runs everything there too.
 When a seed fails: the seed, the smallest order that still fails (tasks and steps dropped while it fails, a few tries),
 and the commands that reproduce it are printed, and the run stops there. The result line says which set ran and how many
@@ -133,7 +150,35 @@ TASKS = {
     "HACK-012": ("work/lib/other.py, work/src/consts.py",
                  {"work/lib/other.py": lambda t: one_sub(t, "OTHER = 0\n", "OTHER = 0  # HACK-012\n")}),
 }
-ALL_TASKS = tuple(TASKS)
+TASKS["HACK-013"] = ("work/docs/table.md#new:row:delta",
+                     {"work/docs/table.md": lambda t: t + "| `delta` | fourth HACK-013 |\n"})
+TASKS["HACK-014"] = ("work/docs/table.md#new:row:epsilon",
+                     {"work/docs/table.md": lambda t: t + "| `epsilon` | fifth HACK-014 |\n"})
+STRAY = {}
+TASKS["HACK-015"] = ("work/src/consts.py#RATE",
+                     {"work/src/consts.py": lambda t: re.sub(r"^(RATE = 1.*)$", r"\1  # HACK-015", t, flags=re.M)})
+STRAY["HACK-015"] = {"work/src/consts.py": lambda t: re.sub(r"^(LEVEL = 2.*)$", r"\1  # STRAY-015", t, flags=re.M)}
+TASKS["HACK-016"] = ("work/docs/table.md#row:gamma",
+                     {"work/docs/table.md": lambda t: re.sub(r"^(\| `gamma` \| third.*) \|$", r"\1 HACK-016 |", t, flags=re.M)})
+STRAY["HACK-016"] = {"work/src/whole_a.py": lambda t: t + "# STRAY-016\n"}
+ALL_TASKS = tuple(t for t in TASKS if t not in STRAY)
+BREAKERS = tuple(STRAY)   # the tasks that try to break the rule: a second phase of every seed, after the others
+# Pairs whose merges must meet: each merge waits until the other task is claimed, so the second one to merge was cut from a
+# base without the first one's lines and the gate has to join them (adjacent rows; two rows added at the end of one table).
+JOIN_PAIRS = (("HACK-007", "HACK-008"), ("HACK-013", "HACK-014"))
+# What the kit answers to a task whose branch also changes something outside its reserve (read from the kit, 2026-12-02):
+# `done` refuses a line outside the regions (exit 3) but only WARNS of a file outside Paths (SCOPE?, exit 0); the merge
+# refuses both (exit 3, MERGE_HUMAN, the task stays in REVIEW, the base does not move).
+BREAK_EXPECT = {
+    "HACK-015": {"done_code": 3, "done_text": "HACK-015 changes lines outside its regions",
+                 "merge_text": "Change outside the regions of HACK-015"},
+    "HACK-016": {"done_code": 0, "done_text": "Files outside the Paths of HACK-016:work/src/whole_a.py",
+                 "merge_text": "Edits a file outside Paths: work/src/whole_a.py"},
+}
+# The pushes of one step that touch the claims branch or the base, read from the kit's remote hook (2026-12-02): a claim
+# makes 1, a done 1, a merge 3 (the queue lock, a second queue push, then ONE atomic push of the claims and the base:
+# lib/review-merge.sh rm_coord_update, `git push --atomic ... claims ... main`). A merge counts its own pushes at run time.
+PUSHES = {"claim": 1, "done": 1, "merge": 3}
 
 
 def verify_command(task):
@@ -214,15 +259,20 @@ class Proc:
 # ---------------------------------------------------------------- the world: one repository, one remote, four clones
 
 HOOK = r'''#!/bin/sh
-# pre-receive of the test's own remote. STALL (a file in the remote's directory) holds "WHAT N SECONDS": the Nth push that
-# updates WHAT (claims|main) waits SECONDS inside the hook, after writing INSIDE; the test kills the pusher meanwhile.
-# Nothing else changes: with no STALL file it reads the refs and exits 0.
+# pre-receive of the test's own remote. Every push is logged (the refs it updates, one line each, in `pushlog`: the test
+# counts the pushes of a step). STALL (a file in the remote's directory) holds "WHAT N SECONDS": the Nth push that updates
+# WHAT (claims, main, or any = either) waits SECONDS inside the hook, after writing INSIDE; the test kills the pusher
+# meanwhile. Nothing else changes: with no STALL file it exits 0.
 stall=$GIT_DIR/stall
 refs=$(cat)
+printf '%s\n' "$refs" | awk '{ printf "%s ", $3 } END { print "" }' >> "$GIT_DIR/pushlog"
 [ -f "$stall" ] || exit 0
 set -- $(cat "$stall")
 what=$1; nth=$2; secs=$3
-case "$refs" in *"refs/heads/$what"*) ;; *) exit 0;; esac
+case "$what" in
+  any) case "$refs" in *"refs/heads/claims"*|*"refs/heads/main"*) ;; *) exit 0;; esac;;
+  *) case "$refs" in *"refs/heads/$what"*) ;; *) exit 0;; esac;;
+esac
 count=$(cat "$GIT_DIR/stall-count" 2>/dev/null || echo 0)
 count=$((count + 1))
 echo "$count" > "$GIT_DIR/stall-count"
@@ -234,18 +284,16 @@ exit 0
 
 
 class World:
-    def __init__(self, r, name, tasks):
+    def __init__(self, r, name, tasks, breakers=()):
         self.r, self.tasks = r, list(tasks)
         self.clock = CLOCK0
-        self.f = r.fixture(name, paths={t: TASKS[t][0] for t in self.tasks}, count=AGENTS)
+        self.f = r.fixture(name, paths={t: TASKS[t][0] for t in self.tasks + list(breakers)}, count=AGENTS)
         f, seed = self.f, self.f.seed
         self.remote = f.remote
         text = (seed / ".uak/TASKS.md").read_text(encoding="utf-8")
-        for t in self.tasks:
-            text = text.replace("## %s — Fixture verificable" % t, "## %s — Fixture verificable" % t)
         parts = text.split("## ")
         for i, part in enumerate(parts):
-            for t in self.tasks:
+            for t in self.tasks + list(breakers):
                 if part.startswith(t):
                     parts[i] = part.replace(".uak/bin/smoke --package-only", verify_command(t))
         (seed / ".uak/TASKS.md").write_text("## ".join(parts), encoding="utf-8")
@@ -359,7 +407,7 @@ class Step:
         self.task, self.kind = task, kind
         self.not_before = 0       # wave number before which it is not tried again
         self.waits_for = set()    # tasks that must be INTEGRATED first (a refused claim: uak wait ID --for integrated)
-        self.kill = None          # None, or [nth push to stall, seconds]
+        self.kill = None          # None, or [what (claims|main|any), nth push to stall (or "last"), seconds]
         self.tries = 0
 
     def __repr__(self):
@@ -370,9 +418,10 @@ class Plan:
     """What the seed draws: who builds and who reviews each task, the order of all the steps, the widths of the waves and
     the three killed steps. Nothing else is random."""
 
-    def __init__(self, seed, tasks, kills=True, width=None):
+    def __init__(self, seed, tasks, kills=True, width=None, breakers=BREAKERS):
         rng = random.Random("parallel-serial-%s" % seed)
         self.seed, self.tasks = seed, list(tasks)
+        self.breakers = list(breakers)
         order = list(self.tasks)
         rng.shuffle(order)
         self.agent, self.reviewer, self.chain = {}, {}, collections.defaultdict(list)
@@ -409,18 +458,32 @@ class Plan:
         if width:
             self.widths = [width] * 400
         self.merge_jump = rng.random() < 0.5
+        self.kill_nth = {}
         if kills and len(self.tasks) >= 2:
-            # three different tasks when there are three; with two, one of them is killed at two of its steps
-            picks = rng.sample(self.tasks, 3) if len(self.tasks) >= 3 else rng.sample(self.tasks, 2) + [rng.choice(self.tasks)]
-            for kind, t in zip(("claim", "done", "merge"), picks):
+            # four different tasks when there are four: a claim, a done, a merge killed inside the Nth push of the step
+            # (N drawn over the pushes the kit makes: PUSHES) and a merge killed inside its LAST push (the push that moves
+            # the base, wherever the kit puts it); with fewer, one task is killed at two of its steps (no second merge)
+            if len(self.tasks) >= 4:
+                picks = rng.sample(self.tasks, 4)
+                kinds = ("claim", "done", "merge", "merge")
+            else:
+                picks = rng.sample(self.tasks, 3) if len(self.tasks) >= 3 else rng.sample(self.tasks, 2) + [rng.choice(self.tasks)]
+                kinds = ("claim", "done", "merge")
+            for i, (kind, t) in enumerate(zip(kinds, picks)):
                 for s in steps:
                     if s.task == t and s.kind == kind:
-                        s.kill = [rng.randint(1, 1), 4]
+                        s.kill = ["any", "last" if i == 3 else rng.randint(1, PUSHES[kind]), 4]
+                        self.kill_nth[(kind, t)] = s.kill[1]
         self.kills = [(s.kind, s.task) for s in steps if s.kill]
+        # the tasks that try to break the rule: their own agent and reviewer, drawn after everything else
+        for t, a in zip(self.breakers, rng.sample(range(AGENTS), AGENTS)):
+            self.agent[t] = "agent-%d" % (a + 1)
+            self.reviewer[t] = rng.choice(REVIEWERS)
 
     def describe(self):
         return "seed %s: %s | kills %s | jump after a killed merge: %s" % (
-            self.seed, ", ".join("%s:%s>%s" % (t, self.agent[t], self.reviewer[t]) for t in self.tasks), self.kills, self.merge_jump)
+            self.seed, ", ".join("%s:%s>%s" % (t, self.agent[t], self.reviewer[t]) for t in self.tasks + self.breakers),
+            ["%s %s push %s" % (k, t, self.kill_nth[(k, t)]) for k, t in self.kills], self.merge_jump)
 
 
 # ---------------------------------------------------------------- the run
@@ -432,7 +495,7 @@ class Stop(Exception):
 class Run:
     def __init__(self, r, name, plan):
         self.r, self.plan = r, plan
-        self.w = World(r, name, plan.tasks)
+        self.w = World(r, name, plan.tasks, plan.breakers)
         self.problems = collections.defaultdict(list)   # test name -> sentences
         self.log = []                                    # one line per step, in the order they ran
         self.wave = 0
@@ -442,6 +505,11 @@ class Run:
         self.reviewers = []
         self.lock = threading.Lock()
         self.kill_report = []
+        self.started = time.monotonic()
+        self.merge_pushes = None   # the pushes of a merge that touch the claims or the base, counted in a merge that ran alone
+        self.pending = []
+        self.checked = list(plan.tasks)   # the tasks the board and the base are compared on (the breakers join them in phase 2)
+        self.joined = []
         self.jumps = 0
         for i, reviewer in enumerate(REVIEWERS):
             clone = self.w.base_dir() / ("reviewer-clone-%d" % (i + 1))
@@ -452,7 +520,7 @@ class Run:
 
     def say(self, line):
         with self.lock:
-            self.log.append("wave %d: %s" % (self.wave, line))
+            self.log.append("wave %d (%.0fs): %s" % (self.wave, time.monotonic() - self.started, line))
 
     def problem(self, test, text):
         with self.lock:
@@ -469,10 +537,20 @@ class Run:
         return self.w.base_dir() / ("tree-" + task.lower())
 
     def arm(self, what, nth, secs):
+        if nth == "last":   # the last push the kit makes in a merge (counted in a merge that ran alone, else the known count)
+            nth = self.merge_pushes or PUSHES["merge"]
         rem = self.w.remote
         for name in ("inside", "stall-count"):
             (rem / name).unlink() if (rem / name).exists() else None
         (rem / "stall").write_text("%s %d %d\n" % (what, nth, secs), encoding="utf-8", newline="\n")
+
+    def clear_pushlog(self):
+        (self.w.remote / "pushlog").unlink() if (self.w.remote / "pushlog").exists() else None
+
+    def pushes_logged(self):
+        log = self.w.remote / "pushlog"
+        lines = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+        return len([l for l in lines if "refs/heads/claims" in l or "refs/heads/main" in l])
 
     def disarm(self):
         for name in ("stall", "inside", "stall-count"):
@@ -514,7 +592,7 @@ class Run:
             else:
                 w.git(clone, "worktree", "add", "-q", "-b", branch, wt.as_posix(), "origin/main")
             if step.kill:
-                self.arm("claims", step.kill[0], step.kill[1])
+                self.arm(*step.kill)
             proc, killed = self.run_command(step, who, wt, "claim", t, "--branch", branch, "--worktree", wt.as_posix(),
                                             "--next", "Implement it")
             self.say("%s claim %s -> %s%s" % (who, t, proc.code, " KILLED" if killed else ""))
@@ -549,7 +627,7 @@ class Run:
             return "ok"
         if kind == "done":
             if step.kill:
-                self.arm("claims", step.kill[0], step.kill[1])
+                self.arm(*step.kill)
             proc, killed = self.run_command(step, who, wt, "done", t, "--pr", PR % int(t[-3:]), "--evidence", "Fixture acceptance")
             self.say("%s done %s -> %s%s" % (who, t, proc.code, " KILLED" if killed else ""))
             if killed:
@@ -567,7 +645,7 @@ class Run:
             raise Stop("review %s refused: %s" % (t, proc.text.strip()[:600]))
         if kind == "merge":
             if step.kill:
-                self.arm("main", step.kill[0], step.kill[1])
+                self.arm(*step.kill)
             proc, killed = self.run_command(step, who, wt, "merge", t)
             self.say("%s merge %s -> %s%s" % (who, t, proc.code, " KILLED" if killed else ""))
             if killed:
@@ -587,6 +665,14 @@ class Run:
         t, kind = step.task, step.kind
         if step.not_before > self.wave or (step.waits_for - self.integrated):
             return False
+        if kind == "merge":
+            for a, b in JOIN_PAIRS:   # the second of a pair to merge must have been cut before the first one landed
+                partner = b if t == a else a if t == b else None
+                if partner in self.plan.tasks and (partner, "claim") not in reached:
+                    return False
+            if step.kill and step.kill[1] == "last" and self.merge_pushes is None and any(
+                    x.kind == "merge" and not x.kill for x in self.pending):
+                return False   # a merge that ran alone says how many pushes the kit makes in one
         if kind == "claim":
             mine = self.plan.chain[self.plan.agent[t]]
             k = mine.index(t)
@@ -602,7 +688,7 @@ class Run:
         return self.plan.reviewer[step.task] if step.kind == "review" else self.plan.agent[step.task]
 
     def go(self):
-        pending = list(self.plan.steps)
+        pending = self.pending = list(self.plan.steps)
         reached = set()
         guard = 0
         while pending:
@@ -619,7 +705,7 @@ class Run:
                     continue
                 if self.actor_of(s) in who or s.task in tasks:
                     continue
-                if s.kill:
+                if s.kill or (s.kind == "merge" and self.merge_pushes is None):   # a kill, or the merge that is counted, runs alone
                     if wave:
                         break
                     wave.append(s)
@@ -636,6 +722,9 @@ class Run:
                     continue
                 raise Stop("stuck: no step can run. Pending: %s; integrated %s" % (pending[:8], sorted(self.integrated)))
             results = {}
+            counting = len(wave) == 1 and wave[0].kind == "merge" and not wave[0].kill and self.merge_pushes is None
+            if counting:
+                self.clear_pushlog()
             with concurrent.futures.ThreadPoolExecutor(max_workers=len(wave)) as pool:
                 futs = {pool.submit(self.do, s): s for s in wave}
                 for fut in concurrent.futures.as_completed(futs):
@@ -644,6 +733,9 @@ class Run:
                         results[s] = fut.result()
                     except Stop:
                         raise
+            if counting and results[wave[0]] == "ok":
+                self.merge_pushes = self.pushes_logged()
+                self.say("a merge that ran alone made %d pushes to the claims branch or the base" % self.merge_pushes)
             killed_now = []
             for s, res in results.items():
                 if res == "ok":
@@ -672,6 +764,99 @@ class Run:
         return self
 
     after_kill_pending = None
+
+    # ---- the tasks that try to break the rule
+    def breaker(self, t):
+        """A task whose branch also changes what it does not hold (a line outside its regions, a file outside its Paths).
+        The kit must refuse it: `done` where it can, the merge always, with its own reason; the base must not move; then the
+        stray change is taken out and the task goes to the end like the others. The merge is reached the way a hand-edited
+        branch reaches it: `done` passed on a clean branch, the reviewer approved, then the branch gained a commit."""
+        test, exp, w = "no_line_outside_a_reserve_is_changed", BREAK_EXPECT[t], self.w
+        who, rv, wt, branch = self.plan.agent[t], self.plan.reviewer[t], self.tree(t), "feat/" + t.lower()
+        reviewer_clone = self.reviewers[REVIEWERS.index(rv)]
+        if self.do(Step(t, "claim")) != "ok":
+            raise Stop("%s could not be claimed in the second phase" % t)
+        own, stray = TASKS[t][1], STRAY[t]
+        rels = sorted(set(own) | set(stray))
+        base = {rel: (wt / rel).read_text(encoding="utf-8") if (wt / rel).exists() else "" for rel in rels}
+        clean = {rel: own[rel](base[rel]) if rel in own else base[rel] for rel in rels}
+        dirty = {rel: stray[rel](clean[rel]) if rel in stray else clean[rel] for rel in rels}
+
+        def commit(texts, message):
+            for rel, text in texts.items():
+                (wt / rel).parent.mkdir(parents=True, exist_ok=True)
+                (wt / rel).write_bytes(text.encode("utf-8"))
+            w.git(wt, "add", "-A")
+            w.git(wt, "commit", "-q", "-m", message)
+            w.git(wt, "push", "-q", "origin", branch)
+            return w.git(wt, "rev-parse", "HEAD").stdout.strip()
+
+        def command(who_, cwd, *args):
+            return w.spawn(who_, cwd, *args).finish()
+
+        def merge():
+            for _ in range(40):
+                proc = command(who, wt, "merge", t)
+                if not ("MERGE_BUSY" in proc.text or "Queue busy" in proc.text):
+                    return proc
+                time.sleep(1)
+            raise Stop("%s: the queue stayed busy for 40 tries" % t)
+        hand_in = ("done", t, "--pr", PR % int(t[-3:]), "--evidence", "Fixture acceptance")
+
+        commit(dirty, "Implement %s (and a change outside its reserve)" % t)
+        proc = command(who, wt, *hand_in)
+        self.say("%s done %s with a stray change -> %s" % (who, t, proc.code))
+        if proc.code != exp["done_code"] or exp["done_text"] not in proc.text:
+            self.problem(test, "`done` of %s with a change outside its reserve answered %s, not %s with %r: %s" % (
+                t, proc.code, exp["done_code"], exp["done_text"], proc.text.strip()[:500]))
+        tip = commit(clean, "Take the stray change out")
+        proc = command(who, wt, *hand_in)
+        if proc.code:
+            raise Stop("done %s on the clean branch was refused: %s" % (t, proc.text.strip()[:500]))
+        proc = command(rv, reviewer_clone, "review", t, "--sha", tip, "--verdict", "approve")
+        if proc.code:
+            raise Stop("review of %s refused: %s" % (t, proc.text.strip()[:500]))
+        tip = commit(dirty, "Hand edit: the stray change again")
+        proc = command(rv, reviewer_clone, "review", t, "--sha", tip, "--verdict", "approve")
+        if proc.code:
+            raise Stop("review of %s (hand-edited tip) refused: %s" % (t, proc.text.strip()[:500]))
+        proc = merge()
+        self.say("%s merge %s with a stray change -> %s" % (who, t, proc.code))
+        if proc.code == 0 or "INTEGRATED" in proc.stdout or w.state(t) == "INTEGRATED":
+            self.problem(test, "the merge of %s landed a change outside its reserve in the base: %s" % (t, proc.text.strip()[:400]))
+            with self.lock:
+                self.integrated.add(t)
+            return
+        if exp["merge_text"] not in proc.text:
+            self.problem(test, "the merge of %s refused, but not with %r: %s" % (t, exp["merge_text"], proc.text.strip()[:500]))
+        if w.state(t) == "INTEGRATED" or self.marker_in_base(t) or any("STRAY-" in (w.show("main", rel) or "") for rel in rels):
+            self.problem(test, "the merge of %s was refused and the base holds a line of it anyway" % t)
+        if self.until_refused:
+            return
+        tip = commit(clean, "Fix: the stray change taken out")
+        proc = command(rv, reviewer_clone, "review", t, "--sha", tip, "--verdict", "approve")
+        if proc.code:
+            raise Stop("review of %s (fixed) refused: %s" % (t, proc.text.strip()[:500]))
+        proc = merge()
+        self.say("%s merge %s fixed -> %s" % (who, t, proc.code))
+        if proc.code == 0 and "INTEGRATED" in proc.stdout:
+            with self.lock:
+                self.integrated.add(t)
+        else:
+            raise Stop("the fixed %s was not integrated: %s" % (t, proc.text.strip()[:600]))
+        self.release_tree(t)
+
+    until_refused = False
+
+    def second_phase(self):
+        """After the others: the breakers, together (their agents and reviewers differ)."""
+        if not self.plan.breakers:
+            return
+        self.checked += self.plan.breakers
+        self.wave += 1
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(self.plan.breakers)) as pool:
+            for fut in [pool.submit(self.breaker, t) for t in self.plan.breakers]:
+                fut.result()
 
     def jump(self, why):
         self.jumps += 1
@@ -714,8 +899,8 @@ class Run:
         """The board and the base agree at a moment when no process of ours runs."""
         test = "a_killed_step_leaves_nothing_between" if kill else "the_board_and_the_base_agree"
         in_base = collections.Counter(t for _, t in self.merges())
-        board = {t for t in self.plan.tasks if self.w.state(t) == "INTEGRATED"}
-        for t in self.plan.tasks:
+        board = {t for t in self.checked if self.w.state(t) == "INTEGRATED"}
+        for t in self.checked:
             if in_base[t] > 1:
                 self.problem(test, "%s: %s merged into the base %d times" % (label, t, in_base[t]))
             if (in_base[t] > 0) != (t in board):
@@ -735,12 +920,21 @@ class Run:
         w, r = self.w, self.w.r
         order = self.merges()
         ids = [t for _, t in order]
-        for t in self.plan.tasks:
+        for t in self.checked:
             n = ids.count(t)
             if n != 1:
                 self.problem("any_order_gives_what_one_after_another_gives", "%s was merged %d times (merges: %s)" % (t, n, ids))
             if w.state(t) != "INTEGRATED":
                 self.problem("any_order_gives_what_one_after_another_gives", "%s ends %s, not INTEGRATED" % (t, w.state(t)))
+        # the pairs whose merges must meet in a conflict: the gate joined their rows (the record says so), and the base has them
+        # in the order the merges were made (the reference below applies the tasks in that order and the files must be equal)
+        for a, b in JOIN_PAIRS:
+            if a in self.plan.tasks and b in self.plan.tasks:
+                got = [t for t in (a, b) if re.search(r"^Rows-Joined:", w.show("claims", "tasks/%s.md" % t) or "", re.M)]
+                self.joined += got
+                if not got:
+                    self.problem("any_order_gives_what_one_after_another_gives",
+                                 "%s and %s were both claimed before either merged and the gate never had to join their rows: the case did not happen" % (a, b))
         # the base against the same tasks one by one, in the order they were integrated, on a fresh copy
         ref = dict(BASE)
         for t in ids:
@@ -756,6 +950,9 @@ class Run:
             if got != ref[rel]:
                 self.problem("any_order_gives_what_one_after_another_gives",
                              "%s: the base has\n%s\nthe tasks one by one (%s) make\n%s" % (rel, got, " ".join(ids), ref[rel]))
+        for rel in main_tree:
+            if "STRAY-" in (w.show("main", rel) or ""):
+                self.problem("no_line_outside_a_reserve_is_changed", "%s holds a line a task wrote outside its reserve (STRAY-): the base has it" % rel)
         touched = r.g(w.remote, "diff", "--name-only", w.base_sha, "main").stdout.split()
         outside = [p for p in touched if not p.startswith("work/")]
         if outside:
@@ -768,10 +965,12 @@ class Run:
             parent = sha + "^1"
             changed = r.g(w.remote, "diff", "--name-only", parent, sha).stdout.split()
             specs, files = [], []
+            if not changed:
+                self.problem("no_line_outside_a_reserve_is_changed", "the merge of %s changed nothing" % t)
             for rel in changed:
                 holds = [(p, s) for p, s in paths_of(t) if p == rel or (p.endswith("/") and rel.startswith(p))]
                 if any(s is None for _, s in holds):
-                    continue
+                    continue   # held whole (a file or a directory): only the files it holds may change, which this is
                 reg = [(p, s) for p, s in paths_of(t) if p == rel and s]
                 if not reg:
                     self.problem("no_line_outside_a_reserve_is_changed", "%s changed %s, which its Paths (%s) do not reach" % (t, rel, TASKS[t][0]))
@@ -815,6 +1014,7 @@ def run_world(r, name, plan):
     run = Run(r, name, plan)
     try:
         run.go()
+        run.second_phase()
         run.finish()
     except Stop as exc:
         run.problem("any_order_gives_what_one_after_another_gives", "the run could not go on: %s" % exc)
@@ -823,22 +1023,25 @@ def run_world(r, name, plan):
 
 # ---------------------------------------------------------------- two merges at the same instant
 
-def two_merges(r, seed):
+def two_merges(r, seed, pair=None, name=None):
     """Two approved tasks that do not meet (drawn from the seed; the pair of adjacent rows is always the second pair),
     two `uak merge` released together. Returns (problems, log)."""
     rng = random.Random("two-merges-%s" % seed)
     free = [(a, b) for a in ALL_TASKS for b in ALL_TASKS if a < b and not overlap(a, b)]
-    pair = rng.choice(free) if seed % 2 == 0 else ("HACK-007", "HACK-008")
-    plan = Plan(seed, list(pair), kills=False, width=1)
-    run = Run(r, "two-%s" % seed, plan)
+    pair = pair or (rng.choice(free) if seed % 2 == 0 else ("HACK-007", "HACK-008"))
+    plan = Plan(seed, list(pair), kills=False, width=1, breakers=())
+    run = Run(r, name or "two-%s" % seed, plan)
     problems = []
+
+    def prepare(t):
+        for kind in ("claim", "work", "done", "review"):
+            res = run.do(Step(t, kind))
+            if res != "ok":
+                raise Stop("%s %s: %s" % (kind, t, res))
     try:
-        for t in pair:
-            for kind in ("claim", "work", "done", "review"):
-                step = Step(t, kind)
-                res = run.do(step)
-                if res != "ok":
-                    raise Stop("%s %s: %s" % (kind, t, res))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:   # the two tasks are built side by side
+            for fut in [pool.submit(prepare, t) for t in pair]:
+                fut.result()
         barrier = threading.Barrier(2)
         out = {}
 
@@ -889,17 +1092,123 @@ def two_merges(r, seed):
     return problems, run.log
 
 
+# ---------------------------------------------------------------- the checks can fail
+
+# Each entry: the kit broken on purpose in one way, by an exact replacement (file, old text, new text, how many times the old
+# text must occur: a change of the engine makes the replacement fail loudly, so that no self-check ever tests nothing).
+MUTANTS = {
+    "overlap": ("the claim's overlap check off (two regions of one file never meet)", [
+        (".uak/bin/lib/backlog.sh", '      if(px!=py) return 0\n      if(sx=="" || sy=="") return 1\n',
+         '      if(px!=py) return 0\n      if(sx!="" || sy!="") return 0\n      if(sx=="" || sy=="") return 1\n', 2)]),
+    "region": ("the merge gate's region check off", [
+        (".uak/bin/lib/review-merge.sh", "rm_region_check() {\n  local c out\n", "rm_region_check() {\n  return 0\n  local c out\n", 1)]),
+    "lock": ("the merge lock off (a second merge is never told the queue is busy)", [
+        (".uak/bin/lib/review-merge.sh", 'if [ -f "$lock" ] && ! rm_lock_owned && ! {', 'if false && ! rm_lock_owned && ! {', 1)]),
+    "join": ("the row join broken (the branch's file taken whole)", [
+        (".uak/bin/lib/regions.py", '    problems = row_proof(path, base_text, tip_text, text, specs, mb_text=mb_text)\n    if problems:\n'
+         '        return None, " ".join(problems)\n    return text, None', "    return tip_text, None", 1)]),
+    "ours": ("the merge of the gate drops the base's conflicting lines (-X ours)", [
+        (".uak/bin/lib/review-merge.sh", 'git -C "$RM_BUILD" merge --no-ff --no-commit "$RM_REVIEWED_TIP"',
+         'git -C "$RM_BUILD" merge --no-ff --no-commit -X ours "$RM_REVIEWED_TIP"', 1)]),
+    "split": ("the base pushed first, then the claims, in two pushes instead of one atomic push", [
+        (".uak/bin/lib/review-merge.sh",
+         'git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims refs/uak/candidate:refs/heads/"$BASE" > "$TXROOT/merge-push" 2>&1 && return 0',
+         '{ git -C "$TX" push --porcelain origin refs/uak/candidate:refs/heads/"$BASE" && git -C "$TX" push --porcelain origin HEAD:refs/heads/claims; } > "$TXROOT/merge-push" 2>&1 && return 0', 1)]),
+}
+CHEAPEST = ("overlap", "split")   # what runs on Windows, whose shard has no room
+
+
+def mutant_runner(r, key, scratch):
+    """A copy of the kit under test, broken in the one way MUTANTS[key] says, and a runner for it."""
+    copy = scratch / ("kit-" + key)
+    shutil.copytree(r.package, copy, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    for rel, old, new, count in MUTANTS[key][1]:
+        path = copy / rel
+        text = path.read_bytes().decode("utf-8")
+        if text.count(old) != count:
+            raise Failure("self-check %s: %s holds the text to break %d times, not %d (the engine changed: update MUTANTS) -- %r"
+                          % (key, rel, text.count(old), count, old[:80]))
+        path.write_bytes(text.replace(old, new).encode("utf-8"))
+    return Runner(copy, scratch / ("run-" + key), r.bash, r.git)
+
+
+def small_plan(seed, tasks, breakers=()):
+    plan = Plan(seed, list(tasks), kills=False, width=1, breakers=breakers)
+    for i, t in enumerate(plan.tasks):
+        plan.agent[t], plan.reviewer[t] = "agent-%d" % (i + 1), REVIEWERS[i % 2]
+    return plan
+
+
+def selfcheck(r, key, scratch):
+    """The test's own checks against the broken kit: returns (flagged, what it said). Never raises for a kit that behaves
+    well: that is the finding (flagged False)."""
+    mr = mutant_runner(r, key, scratch)
+    if key == "overlap":   # two tasks of one function: the kit must refuse the second claim; broken, it takes it
+        run = Run(mr, "sc-overlap", small_plan(1, ["HACK-003", "HACK-011"]))
+        for t in run.plan.tasks:
+            if run.do(Step(t, "claim")) != "ok":
+                return False, "the second claim was refused: the broken kit still holds the rule"
+        run.quiet("self-check")
+        said = run.problems.get("any_order_gives_what_one_after_another_gives", [])
+        return bool(said), (said or ["nothing said"])[0]
+    if key == "region":   # a branch that gained a line outside its region after the approval: the gate must refuse it
+        run = Run(mr, "sc-region", small_plan(1, [], breakers=["HACK-015"]))
+        run.until_refused = True
+        run.breaker("HACK-015")
+        said = [p for p in run.problems.get("no_line_outside_a_reserve_is_changed", []) if "landed a change outside" in p]
+        return bool(said), (said or ["nothing said"])[0][:160]
+    if key == "split":   # a merge killed inside its last push: base and claims must be both moved or both as before
+        run = Run(mr, "sc-split", small_plan(1, ["HACK-001"]))
+        for kind in ("claim", "work", "done", "review"):
+            if run.do(Step("HACK-001", kind)) != "ok":
+                raise Failure("self-check split: %s did not run" % kind)
+        step = Step("HACK-001", "merge")
+        step.kill = ["any", PUSHES["merge"] + 1, 4]   # the broken kit makes one push more than the real one
+        if run.do(step) != "killed":
+            return False, "the merge was not killed inside a fourth push: the kit makes no more pushes than the real one"
+        run.after_kill(step)
+        said = run.problems.get("a_killed_step_leaves_nothing_between", [])
+        return bool(said), (said or ["nothing said"])[0][:160]
+    # lock, join, ours: two merges at the same instant on adjacent rows (the second one meets a conflict the gate must join)
+    problems, _ = two_merges(mr, 1, pair=("HACK-007", "HACK-008"), name="sc-" + key)
+    return bool(problems), (problems or ["nothing said"])[0][:160]
+
+
+def the_checks_can_fail(r, keys=None):
+    """Every detector of this test run against a copy of the kit broken the way it must notice. Returns (problems, lines)."""
+    keys = keys or list(MUTANTS)
+    scratch = r.scratch / "selfcheck"
+    scratch.mkdir(exist_ok=True)
+    problems, lines = [], []
+
+    def one(key):
+        t0 = time.monotonic()
+        try:
+            flagged, said = selfcheck(r, key, scratch)
+        except Stop as exc:
+            flagged, said = False, "the scenario could not run: %s" % exc
+        return key, flagged, said, time.monotonic() - t0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        for key, flagged, said, secs in pool.map(one, keys):
+            lines.append("self-check %s: %s: %s (%.0fs)" % (key, MUTANTS[key][0], "flagged" if flagged else "NOT FLAGGED", secs))
+            lines.append("    " + said.replace("\n", " ")[:200])
+            if not flagged:
+                problems.append("against the kit with %s, this test's own checks said nothing: %s" % (MUTANTS[key][0], said))
+    return problems, lines
+
+
 # ---------------------------------------------------------------- shrinking and running seeds
 
 CASES = ("any_order_gives_what_one_after_another_gives", "no_line_outside_a_reserve_is_changed",
-         "the_board_and_the_base_agree", "a_killed_step_leaves_nothing_between", "two_merges_at_once_write_the_base_once")
+         "the_board_and_the_base_agree", "a_killed_step_leaves_nothing_between", "two_merges_at_once_write_the_base_once",
+         "the_checks_can_fail")
 
 
 def failing(run):
     return {k for k, v in run.problems.items() if v}
 
 
-def shrink(r, seed, tasks, test, tries=6):
+def shrink(r, seed, tasks, test, tries=6, breakers=BREAKERS):
     """Fewer tasks, then one process at a time, while the same test still fails; a few tries (each is a whole run)."""
     best, width, used = list(tasks), None, 0
     for t in list(tasks):
@@ -907,29 +1216,38 @@ def shrink(r, seed, tasks, test, tries=6):
             break
         cand = [x for x in best if x != t]
         used += 1
-        run = run_world(r, "shrink-%s-%d" % (seed, used), Plan(seed, cand))
+        run = run_world(r, "shrink-%s-%d" % (seed, used), Plan(seed, cand, breakers=breakers))
         if test in failing(run):
             best = cand
     if used < tries:
-        run = run_world(r, "shrink-%s-serial" % seed, Plan(seed, best, width=1))
+        run = run_world(r, "shrink-%s-serial" % seed, Plan(seed, best, width=1, breakers=breakers))
         if test in failing(run):
             width = 1
     return best, width
 
 
-def report(seed, run, r, tasks):
+def report(seed, run, r, tasks, breakers=BREAKERS, shrink_it=True):
     lines = ["", "SEED %s FAILED" % seed, run.plan.describe()]
     for test in sorted(failing(run)):
         for p in run.problems[test][:6]:
             lines.append("  [%s] %s" % (test, p))
     test = sorted(failing(run))[0]
-    best, width = shrink(r, seed, tasks, test)
+    if not shrink_it:
+        lines.append("  " + "\n  ".join(run.log[-30:]))
+        lines.append("reproduce: python3 kit/.uak/tests/test_parallel_serial.py --seed %s" % seed)
+        return "\n".join(lines)
+    best, width = shrink(r, seed, tasks, test, breakers=breakers)
     lines.append("smallest order found: tasks %s%s" % (",".join(best), ", one process at a time" if width else ""))
-    small = run_world(r, "shrink-final-%s" % seed, Plan(seed, best, width=width))
+    small = run_world(r, "shrink-final-%s" % seed, Plan(seed, best, width=width, breakers=breakers))
     lines += ["  " + l for l in small.log[-60:]]
     lines.append("reproduce: python3 kit/.uak/tests/test_parallel_serial.py --seed %s" % seed)
     lines.append("           python3 kit/.uak/tests/test_parallel_serial.py --seed %s --tasks %s%s" % (seed, ",".join(best), " --width 1" if width else ""))
     return "\n".join(lines)
+
+
+def timed(fn, *args):
+    t0 = time.monotonic()
+    return fn(*args), time.monotonic() - t0
 
 
 def main():
@@ -939,28 +1257,33 @@ def main():
     parser.add_argument("--case", choices=CASES)
     parser.add_argument("--tasks", help="only these tasks (from a shrunk failure), e.g. HACK-003,HACK-011")
     parser.add_argument("--width", type=int, help="processes per wave (1 = one at a time)")
+    parser.add_argument("--no-shrink", action="store_true", help="on a failure, print it and stop (no search for the smallest order)")
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     args = parser.parse_args()
     long_set = args.long or os.environ.get("UAK_PARALLEL_SERIAL", "").lower() == "long"
     seeds = args.seed or (LONG_SEEDS if long_set else SHORT_SEEDS)
     label = "seeds %s" % ",".join(map(str, args.seed)) if args.seed else ("long" if long_set else "short")
     tasks = args.tasks.split(",") if args.tasks else list(ALL_TASKS)
-    bad = [t for t in tasks if t not in TASKS]
+    bad = [t for t in tasks if t not in TASKS or t in STRAY]
     if bad:
         print("unknown tasks: %s" % bad)
         return 2
     wanted = [c for c in CASES if not args.case or c == args.case]
+    checks_keys = list(MUTANTS)
     reduced = None
+    breakers = BREAKERS
     if os.name == "nt" and not long_set and not args.seed and not args.tasks:
         # The Windows shards are full (test_ci_shards keeps the longest under 80 % of its bound): the whole short set took
         # 471 s there, and an entry above about 150 s makes that test fail. So the short set is two tasks that meet
         # (003 and 011, the same function: one waits), with the three kills, and the pair of merges is not run. Said, never silent.
         tasks = ["HACK-003", "HACK-011"]
+        breakers = ()
         wanted = [c for c in wanted if c != "two_merges_at_once_write_the_base_once"]
-        reduced = "windows short set: 2 of 12 tasks (HACK-003, HACK-011), no two merges at once; --long runs everything"
+        checks_keys = list(CHEAPEST)
+        reduced = ("windows short set: 2 of 14 tasks (HACK-003, HACK-011), no breakers, no two merges at once, %d of %d self-checks (%s); "
+                   "--long runs everything" % (len(CHEAPEST), len(MUTANTS), ", ".join(CHEAPEST)))
     totals = collections.defaultdict(list)
     started = time.monotonic()
-    two_seeds = [s for s in seeds]
     if reduced:
         print("NOTE " + reduced, flush=True)
     print("PARALLEL_SERIAL %s: seeds %s, %d tasks, %d agents + %d reviewers (python3 %s --seed N reruns one; --long runs twenty)" % (
@@ -968,42 +1291,72 @@ def main():
     failed = None
     with tempfile.TemporaryDirectory(prefix="uak-parallel-serial-") as tmp:
         r = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        # The two merges at once and the self-checks are worlds of their own (their own remote, their own clones): they run
+        # while the seed's main run waits on its stalled pushes and its queue, two of them at a time.
+        side = concurrent.futures.ThreadPoolExecutor(max_workers=2)
+        checks = side.submit(the_checks_can_fail, r, checks_keys) if "the_checks_can_fail" in wanted else None
         for seed in seeds:
             t0 = time.monotonic()
-            if wanted != ["two_merges_at_once_write_the_base_once"]:
-                plan = Plan(seed, tasks, width=args.width)
+            two = None
+            if "two_merges_at_once_write_the_base_once" in wanted:
+                two = (side.submit(timed, two_merges, r, seed), 0)
+            if [c for c in wanted if c in CASES[:4]]:
+                plan = Plan(seed, tasks, width=args.width, breakers=breakers)
                 print(plan.describe(), flush=True)
                 run = run_world(r, "seed-%s" % seed, plan)
                 for name in CASES[:4]:
                     totals[name].append("seed %s %d steps" % (seed, len(run.log)))
                     if run.problems.get(name):
                         totals[name + "!"] += run.problems[name]
-                print("seed %s: %.0fs, %d steps in %d waves, %d clock jumps, killed (SIGKILL): %s" % (seed, time.monotonic() - t0, len(run.log), run.wave, run.jumps, ", ".join(run.kill_report)), flush=True)
+                print("seed %s: %.0fs, %d steps in %d waves, %d clock jumps, rows joined: %s, a merge makes %s pushes, killed (SIGKILL): %s" % (
+                    seed, time.monotonic() - t0, len(run.log), run.wave, run.jumps, ",".join(run.joined) or "none", run.merge_pushes,
+                    ", ".join(run.kill_report)), flush=True)
                 if failing(run):
                     failed = (seed, run)
-                    break
-            if "two_merges_at_once_write_the_base_once" in wanted and seed in two_seeds:
-                t1 = time.monotonic()
-                problems, log = two_merges(r, seed)
+            if two:
+                (problems, log), took = two[0].result()
                 totals["two_merges_at_once_write_the_base_once"].append("seed %s" % seed)
-                print("two merges at once, seed %s: %.0fs, %s" % (seed, time.monotonic() - t1, "ok" if not problems else "FAILED"), flush=True)
+                print("two merges at once, seed %s: %.0fs, %s" % (seed, took, "ok" if not problems else "FAILED"), flush=True)
                 if problems:
                     totals["two_merges_at_once_write_the_base_once!"] += problems
                     print("\n".join(["SEED %s: two merges at the same instant" % seed] + problems + log))
                     print("reproduce: python3 kit/.uak/tests/test_parallel_serial.py --seed %s --case two_merges_at_once_write_the_base_once" % seed)
-                    failed = (seed, None)
-                    break
+                    failed = failed or (seed, None)
+            if failed:
+                break
         if failed and failed[1] is not None:
-            print(report(failed[0], failed[1], r, tasks))
+            print(report(failed[0], failed[1], r, tasks, breakers, shrink_it=not args.no_shrink))
+        if checks:
+            try:
+                problems, lines = checks.result()
+            except Failure as exc:
+                problems, lines = [str(exc)], []
+            totals["the_checks_can_fail"].append("seed 0")
+            print("\n".join(lines))
+            print("the checks can fail: %d detectors, %s" % (len(checks_keys), "ok" if not problems else "FAILED"), flush=True)
+            totals["the_checks_can_fail!"] += problems
+        side.shutdown()
     ok_all = True
     for name in wanted:
         if name == "a_killed_step_leaves_nothing_between" and name not in totals:
             continue
         errs = totals.get(name + "!", [])
         ran = totals.get(name, [])
-        ok = not errs and bool(ran) and not (failed and name in ("any_order_gives_what_one_after_another_gives",) and False)
+        ok = not errs and bool(ran)
         ok_all &= ok
-        print(("PASS " if ok else "FAIL ") + name + " (%s)" % ("%d seeds: %s" % (len(ran), ",".join(x.split()[1] for x in ran if x.startswith("seed"))) if ok else str(errs[:2])[:800]))
+        if ok:
+            note = "%d seeds: %s" % (len(ran), ",".join(x.split()[1] for x in ran if x.startswith("seed")))
+        elif errs:
+            note = str(errs[:2])[:800]
+        else:   # never ran: say why, not an empty list
+            if not failed:
+                note = "not run: nothing asked for it"
+            elif failed[1] is None:
+                note = "not run: stopped at seed %s, where the two merges at once case failed" % failed[0]
+            else:
+                note = "not run: stopped at seed %s before it, on: %s" % (failed[0], "; ".join(
+                    "%s: %s" % (k, v[0][:200]) for k, v in sorted(failed[1].problems.items()) if v)[:400])
+        print(("PASS " if ok else "FAIL ") + name + " (%s)" % note)
     if reduced:
         print("SKIP two_merges_at_once_write_the_base_once (%s)" % reduced)
     secs = time.monotonic() - started
