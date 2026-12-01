@@ -13,7 +13,9 @@
                                               command that waits; an approval given meanwhile merges nothing; once the
                                               dependency is merged `done` asks for the base to be merged in, then passes:
                                               the base becomes the real base, the PR diff holds only the task's own file,
-                                              and the hand-in names the dependency's commits as not under review
+                                              and the hand-in and `review --start` name the dependency's commits as not
+                                              under review; the merge gate refuses a task whose Depends on (changed after
+                                              its hand-in) is not INTEGRATED, approved or not
   a_new_commit_of_the_dependency_reaches_the_owner  a new commit of the dependency after a reject: the owner of the task
                                               standing on it gets one message with the commit (a second hand-in of the
                                               same commit sends none), `uak next` says it until it is merged in, the
@@ -76,7 +78,7 @@ def claim(r, f, index, task, now):
 def commit(r, wt, files, message, branch=None, push=True):
     for rel, text in files.items():
         write(wt, rel, text)
-    r.g(wt, "add", "-A")
+    r.g(wt, "add", "--", *files)  # only these: a wt worktree also holds .uak-env and .claude/ of its own
     r.g(wt, "commit", "-q", "-m", message)
     if push:
         r.g(wt, "push", "-q", "origin", branch or r.g(wt, "rev-parse", "--abbrev-ref", "HEAD").stdout.strip())
@@ -151,6 +153,7 @@ def scene_ahead(r):
     res["left_claimed"] = left_nothing(r, f, 1, "HACK-002")
     res["t1"], res["done1"] = hand_in(r, f, 0, "HACK-001", {"src/f1.txt": "ONE\n"}, now=1000020)
     res["status_before"] = uak(r, f, 1, "status", "--task", "HACK-002", now=1000021, env=NO_DEDUPE)
+    res["plain"] = claim(r, f, 1, "HACK-002", now=1000022)
     res["w2"] = wt_new(r, f, 1, "HACK-002", now=1000030)
     w2 = wt_dir(f, 1, "HACK-002")
     res["w2_dir"] = w2
@@ -183,6 +186,8 @@ def scene_ahead(r):
     r.g(w2, "fetch", "-q", "origin")
     res["pr_files"] = r.g(w2, "diff", "--name-only", "origin/main..." + res["tip2b"]).stdout.split()
     res["review_msgs"] = messages(r, f, task="HACK-002")
+    res["start2"] = r.run([r.bash, ".uak/bin/uak", "review", "HACK-002", "--start"], cwd=f.clones[0], env={
+        "UAK_AGENT": "judge", "UAK_HUMAN": "", "UAK_NOW": "1000110", "UAK_REVIEW_MODE": "claims"}, allowed=None)
     return res
 
 
@@ -271,13 +276,18 @@ def scene_depth(r):
     HACK-003, which depends on HACK-002, would stand on two levels of unmerged work."""
     paths = {"HACK-001": "src/f1.txt", "HACK-002": "src/f2.txt", "HACK-003": "src/f3.txt"}
     f = board(r, "depth", paths, 3, {"HACK-003": "HACK-002"})
+    judge(f)
     res = {"f": f}
     claim(r, f, 0, "HACK-001", now=1000000)
     hand_in(r, f, 0, "HACK-001", {"src/f1.txt": "ONE\n"}, now=1000010)
     claim(r, f, 1, "HACK-002", now=1000020)
-    hand_in(r, f, 1, "HACK-002", {"src/f2.txt": "TWO\n"}, now=1000030)
-    seed_main(r, f, ".uak/TASKS.md", lambda t: t.replace("## HACK-002 — Fixture verificable", "## HACK-002 — Fixture verificable", 1)
-              .replace("- **Paths:** src/f2.txt\n- **Depends on:** ninguna", "- **Paths:** src/f2.txt\n- **Depends on:** HACK-001", 1))
+    t2, _ = hand_in(r, f, 1, "HACK-002", {"src/f2.txt": "TWO\n"}, now=1000030)
+    seed_main(r, f, ".uak/TASKS.md", lambda t: t.replace("- **Paths:** src/f2.txt\n- **Depends on:** ninguna",
+                                                         "- **Paths:** src/f2.txt\n- **Depends on:** HACK-001", 1))
+    approve(f, "HACK-002", t2, now=1000031)
+    res["merge2"] = uak(r, f, 1, "merge", "HACK-002", now=1000032)
+    res["main2"] = r.g(f.remote, "show", "main:src/f2.txt").stdout
+    res["state2"] = field(show(r, f, "tasks/HACK-002.md"), "State")
     res["deps2"] = r.g(f.remote, "show", "main:.uak/TASKS.md").stdout
     res["w3_one"] = wt_new(r, f, 2, "HACK-003", now=1000040)
     res["left3"] = left_nothing(r, f, 2, "HACK-003")
@@ -306,6 +316,9 @@ def a_task_starts_on_a_dependency_in_review(r):
                "the claim and the record say which task and which commit: %s" % rec)
     expect(field(res["task2"], "Task-Base") == res["t1"], "its base is the commit it stands on: %s" % res["task2"])
     expect("AHEAD: HACK-002 starts on HACK-001's handed-in commit %s" % res["t1"][:7] in w2, "the claim says so: %s" % w2[-3000:])
+    p = both(res["plain"])
+    expect(res["plain"].returncode == 3 and "task/agent-2 does not contain it" in p and "bash .uak/bin/wt new HACK-002" in p,
+           "a claim on a branch made from main is refused with the command that starts it right: %s" % p[-2000:])
     st = both(res["status2"])
     expect("Stands on: HACK-001's handed-in commit %s (HACK-001 is REVIEW, not merged)" % res["t1"][:7] in st, "status: %s" % st[-2000:])
     un = scene("unread")
@@ -358,6 +371,14 @@ def done_waits_for_the_dependency(r):
     expect("are HACK-001's, reviewed as HACK-001 and not under this review" in d and res["t1"][:7] in d, "the hand-in names them: %s" % d[-3000:])
     rv = [l for l in res["review_msgs"] if " | review | " in l]
     expect(rv and "stood on HACK-001's %s" % res["t1"][:7] in rv[-1], "the reviewer's message says it: %s" % rv)
+    s2 = both(res["start2"])
+    expect(res["start2"].returncode == 0 and "AHEAD: HACK-002 started on HACK-001's handed-in commit %s" % res["t1"][:7] in s2
+           and "not under this review" in s2, "review --start names the dependency's commits: %s" % s2[-2000:])
+    dp = scene("depth")
+    m2 = both(dp["merge2"])
+    expect(dp["merge2"].returncode != 0 and "HACK-002 depends on HACK-001, which is REVIEW, not INTEGRATED: the gate merges nothing" in m2
+           and dp["main2"] == "file 2\n" and dp["state2"] == "REVIEW",
+           "the gate refuses a task whose Depends on gained a dependency in REVIEW, approved or not: %s / %s" % (m2[-2000:], dp["main2"]))
     st = both(res["status2_review"])
     expect("Stood on: HACK-001's handed-in commit %s" % res["t1"][:7] in st, "status for the reviewer: %s" % st[-2000:])
     return "refused, merge refused, base asked, handed in with only its file"
@@ -420,7 +441,7 @@ def the_depth_is_bounded(r):
 TESTS = [a_task_starts_on_a_dependency_in_review, a_dependency_only_claimed_is_still_refused, done_waits_for_the_dependency,
          a_new_commit_of_the_dependency_reaches_the_owner, a_cancelled_dependency_blocks_the_task, the_depth_is_bounded]
 NEEDS = {"a_task_starts_on_a_dependency_in_review": ["ahead", "unread", "cancel"], "a_dependency_only_claimed_is_still_refused": ["ahead"],
-         "done_waits_for_the_dependency": ["ahead"], "a_new_commit_of_the_dependency_reaches_the_owner": ["redo"],
+         "done_waits_for_the_dependency": ["ahead", "depth"], "a_new_commit_of_the_dependency_reaches_the_owner": ["redo"],
          "a_cancelled_dependency_blocks_the_task": ["cancel"], "the_depth_is_bounded": ["depth"]}
 
 
