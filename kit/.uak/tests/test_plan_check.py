@@ -7,6 +7,8 @@ is reserved to the human. Real Git, local bare remotes."""
 import argparse
 import concurrent.futures
 import itertools
+import json
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -256,9 +258,181 @@ def warnings_do_not_stop_the_publish(r):
     return "published with warnings"
 
 
+# UAK-224: the plan says which tasks will wait, what to write instead, and how long it takes. The fixture's base holds
+# the kit itself, so `.uak/bin/lib/plan.sh` (functions) and `.uak/docs/CLI.md` (table rows) are real files with regions.
+PLAN_SH = ".uak/bin/lib/plan.sh"
+CLI_MD = ".uak/docs/CLI.md"
+
+
+def timed(tid, paths, hours=None, depends="None", acceptance="salida comprobable", next_step=None):
+    lines = ["## %s \u2014 timed" % tid, "", "- **Priority:** P0", "- **Paths:** %s" % paths, "- **Depends on:** %s" % depends]
+    if hours is not None:
+        lines.append("- **Estimate:** %s" % hours)
+    lines.append("- **Acceptance:** %s" % acceptance)
+    if next_step:
+        lines.append("- **Next step:** %s" % next_step)
+    return "\n".join(lines + ["- **Verify:** echo ok", "", ""])
+
+
+def waits(out):
+    return [l for l in (out.stdout + out.stderr).splitlines() if l.startswith("WAIT ")]
+
+
+def fixes(out):
+    return [l.strip() for l in (out.stdout + out.stderr).splitlines() if l.strip().startswith("FIX ")]
+
+
+def two_tasks_on_one_file_are_named(r):
+    f = r.fixture("pc-pair", count=1)
+    config(f, Plan_Channel="claims")
+    out = run_check(f, plan_file(f, timed("HACK-010", PLAN_SH), timed("HACK-011", PLAN_SH)))
+    lines = waits(out)
+    expect(out.returncode == 0 and "OK plan --check | 2 tasks would be published" in out.stdout, "a notice, not a refusal: %s %s" % (out.returncode, out.stdout + out.stderr))
+    expect(len(lines) == 1 and PLAN_SH in lines[0] and "HACK-010" in lines[0] and "HACK-011" in lines[0] and "after" in lines[0],
+           "one line: the file, both tasks and that one waits: %s" % lines)
+    # many tasks on one file: the file once, then the tasks, never one line per pair
+    many = plan_file(f, *[timed("HACK-%03d" % (100 + i), PLAN_SH) for i in range(12)])
+    big = waits(run_check(f, many))
+    expect(len(big) == 1 and "66 pairs" in big[0], "twelve tasks, 66 pairs, one line: %s" % big)
+    # a plan of one task prints none of it
+    one = run_check(f, plan_file(f, timed("HACK-010", PLAN_SH, "2 h")))
+    expect(one.stdout.strip().splitlines()[0] == "OK plan --check | 1 tasks would be published" and len(one.stdout.splitlines()) == 2
+           and not waits(one) and not fixes(one), "one task, nothing new: " + one.stdout)
+    return "named once"
+
+
+def the_rewritten_paths_are_offered(r):
+    f = r.fixture("pc-fix", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f,
+                     timed("HACK-010", PLAN_SH, acceptance="`plan_check_run` prints it; `nothing_of_this_name` is not a region", next_step="`plan_mutate`"),
+                     timed("HACK-011", PLAN_SH + ", " + CLI_MD, acceptance="the row `plan` of the table and `plan_reads_check`"),
+                     timed("HACK-012", PLAN_SH, acceptance="text that names no region"),
+                     timed("HACK-013", "src/new-thing.txt, src/other.txt"),
+                     timed("HACK-014", "src/new-thing.txt"))
+    out = run_check(f, path)
+    text = out.stdout + out.stderr
+    got = fixes(out)
+    f10 = [l for l in got if "HACK-010" in l and PLAN_SH in l]
+    expect(f10 and "`%s#plan_check_run,#plan_mutate`" % PLAN_SH in f10[0], "its own words, as written: %s" % got)
+    expect("nothing_of_this_name" not in text, "never a region the base lacks: " + text)
+    f11 = [l for l in got if "HACK-011" in l]
+    expect(any("`%s#plan_reads_check`" % PLAN_SH in l for l in f11), "a function named in backticks: %s" % got)
+    f12 = [l for l in got if "HACK-012" in l]
+    expect(f12 and "names no region" in f12[0] and len(re.findall(r"#[A-Za-z_.]+", f12[0].split("names no region", 1)[1])) <= 5,
+           "none named: up to five of the file: %s" % got)
+    f13 = [l for l in got if "HACK-013" in l or "HACK-014" in l]
+    expect(f13 and all("cannot be held by region" in l and "new file" in l and "Depends on" in l for l in f13), "a file that cannot: both other ways: %s" % got)
+    # what it prints can be pasted: the same plan with those entries has no pair left
+    done = plan_file(f,
+                     timed("HACK-010", PLAN_SH + "#plan_check_run,#plan_mutate"),
+                     timed("HACK-011", PLAN_SH + "#plan_reads_check, " + CLI_MD + "#row:plan"),
+                     timed("HACK-012", PLAN_SH + "#plan_amend_mutate"))
+    again = run_check(f, done)
+    expect(again.returncode == 0 and not waits(again), "the rewritten Paths are valid and free: %s" % (again.stdout + again.stderr))
+    return "offered and pasteable"
+
+
+def a_live_task_of_the_board_counts(r):
+    f = r.fixture("pc-live", {"HACK-001": CLI_MD, "HACK-002": "src/two.txt"}, count=2)
+    config(f, Plan_Channel="claims")
+    f.claim(0, "HACK-001")
+    path = plan_file(f, timed("HACK-010", CLI_MD, acceptance="the row `plan` changes"), timed("HACK-011", "src/other.txt"),
+                     timed("HACK-012", CLI_MD, depends="HACK-001"))
+    out = run_check(f, path)
+    lines = waits(out)
+    expect(out.returncode == 0 and len(lines) == 1, "one pair with the live task, ordered one not named: %s %s" % (lines, out.stdout + out.stderr))
+    expect("HACK-001" in lines[0] and "HACK-010" in lines[0] and "agent-1" in lines[0] and "CLAIMED" in lines[0] and "whole" in lines[0],
+           "the live task, its owner, its state and what it holds: %s" % lines)
+    got = fixes(out)
+    expect(any("HACK-001" in l and "--amend" in l and "`%s#row:plan`" % CLI_MD in l or "HACK-001" in l and "--amend" in l and "#row:" in l for l in got),
+           "the live task is narrowed by an amend, with the entry to write: %s" % got)
+    expect(any("HACK-010" in l and "#row:plan" in l for l in got), "and the new task's own entry: %s" % got)
+    # in REVIEW it still holds the file
+    f.hack(0, "done", "HACK-001", "--pr", "https://example.invalid/pull/1", "--evidence", "fixture", now=1000010)
+    review = waits(run_check(f, path))
+    expect(len(review) == 1 and "REVIEW" in review[0], "REVIEW holds: %s" % review)
+    return "live named"
+
+
+def the_plan_says_its_longest_chain_and_its_width(r):
+    f = r.fixture("pc-time", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f, timed("HACK-010", "src/a.txt", "4 h"), timed("HACK-011", "src/b.txt", "3 h", depends="HACK-010"),
+                     timed("HACK-012", "src/c.txt", "120 min"))
+    out = run_check(f, path)
+    expect("9 h of work, 7 h at best with any number of agents; the chain is HACK-010, HACK-011" in out.stdout,
+           "the sentence: " + out.stdout + out.stderr)
+    expect("widest" in out.stdout and "2 tasks" in out.stdout, "the width: " + out.stdout)
+    one = hack(f, 0, "plan", path, "--check", UAK_HUMAN="", UAK_PLAN_AGENTS="1", allowed=None)
+    expect("1 agent: 9 h" in one.stdout and "estimate" in one.stdout, "one agent does it all one after another: " + one.stdout)
+    two = hack(f, 0, "plan", path, "--check", UAK_HUMAN="", UAK_PLAN_AGENTS="2", allowed=None)
+    expect("2 agents: 7 h" in two.stdout, "two agents: " + two.stdout)
+    day = run_check(f, plan_file(f, timed("HACK-010", "src/a.txt", "1 d"), timed("HACK-011", "src/b.txt", "30 min")))
+    expect("8.5 h of work" in day.stdout, "a day is eight hours, as the graph reads it: " + day.stdout)
+    # no number when a task has no Estimate or one that is not time
+    bad = run_check(f, plan_file(f, timed("HACK-010", "src/a.txt", "4 h"), timed("HACK-011", "src/b.txt"), timed("HACK-012", "src/c.txt", "a week")))
+    text = bad.stdout
+    expect("HACK-011 has no Estimate" in text and "HACK-012" in text and "'a week'" in text, "which tasks and why: " + text)
+    expect(" h of work" not in text and " 0 h" not in text, "no number, never zero: " + text)
+    return "sentence, agents, units, unknown"
+
+
+def a_chain_of_shared_paths_is_marked(r):
+    f = r.fixture("pc-chain", count=1)
+    config(f, Plan_Channel="claims")
+    out = run_check(f, plan_file(f, timed("HACK-010", PLAN_SH, "2 h"), timed("HACK-011", PLAN_SH, "2 h"), timed("HACK-012", PLAN_SH, "2 h")))
+    text = out.stdout
+    expect("6 h of work, 6 h at best with any number of agents; the chain is HACK-010, HACK-011, HACK-012; 4 h of it is the wait for %s" % PLAN_SH in text,
+           "the sentence with the wait: " + text)
+    expect("only shared paths" in text and "regions" in text and "a wait, not a dependency" in text, "marked as one regions could cut: " + text)
+    mixed = run_check(f, plan_file(f, timed("HACK-010", "src/a.txt", "2 h"), timed("HACK-011", "src/b.txt", "2 h", depends="HACK-010")))
+    expect("only shared paths" not in mixed.stdout and "of it is the wait" not in mixed.stdout, "a chain of dependencies is not marked: " + mixed.stdout)
+    return "marked"
+
+
+def ordered_tasks_are_not_named(r):
+    f = r.fixture("pc-ordered", count=1)
+    config(f, Plan_Channel="claims")
+    path = plan_file(f, timed("HACK-010", PLAN_SH), timed("HACK-011", "src/mid.txt", depends="HACK-010"),
+                     timed("HACK-012", PLAN_SH, depends="HACK-011"))
+    out = run_check(f, path)
+    expect(out.returncode == 0 and not waits(out) and not fixes(out), "ordered through another task: %s" % (out.stdout + out.stderr))
+    both = plan_file(f, timed("HACK-010", PLAN_SH, depends="HACK-011"), timed("HACK-011", PLAN_SH))
+    expect(not waits(run_check(f, both)), "ordered directly, in either order of the file")
+    return "ordered"
+
+
+def the_numbers_are_given_as_json(r):
+    f = r.fixture("pc-json", {"HACK-001": CLI_MD, "HACK-002": "src/two.txt"}, count=2)
+    config(f, Plan_Channel="claims")
+    f.claim(0, "HACK-001")
+    path = plan_file(f, timed("HACK-010", PLAN_SH, "2 h", acceptance="`plan_mutate`"), timed("HACK-011", PLAN_SH, "3 h", acceptance="`plan_reads_check`"),
+                     timed("HACK-012", CLI_MD, "1 h", acceptance="the row `plan`"))
+    out = hack(f, 0, "--json", "plan", path, "--check", UAK_HUMAN="", UAK_PLAN_AGENTS="2", allowed=None)
+    wrapper = json.loads(out.stdout)
+    lines = [l for l in wrapper["stdout"] if l.startswith("PLAN_JSON ")]
+    expect(wrapper["ok"] and len(lines) == 1, "one JSON line in the result of uak --json: " + out.stdout[-600:])
+    data = json.loads(lines[0][len("PLAN_JSON "):])
+    expect(data["v"] == 1 and data["tasks"] == 3, "version and size: %s" % data)
+    expect({p["file"] for p in data["pairs"]} == {PLAN_SH, CLI_MD}, "pairs by file: %s" % data["pairs"])
+    pair = [p for p in data["pairs"] if p["file"] == PLAN_SH][0]
+    expect(pair["tasks"] == ["HACK-010", "HACK-011"] and pair["live"] is False, "tasks of the pair: %s" % pair)
+    live = [p for p in data["pairs"] if p["file"] == CLI_MD][0]
+    expect(live["live"] is True and "HACK-001" in live["tasks"], "the live one: %s" % live)
+    fix = [x for x in data["fixes"] if x["task"] == "HACK-010"][0]
+    expect(fix["replace"] == PLAN_SH and fix["with"] == PLAN_SH + "#plan_mutate" and fix["how"] == "regions", "per-task fix: %s" % fix)
+    expect(data["chain"]["tasks"] == ["HACK-011", "HACK-010"] or data["chain"]["tasks"] == ["HACK-010", "HACK-011"], "chain: %s" % data["chain"])
+    expect(data["hours"]["work"] == 6 and data["hours"]["at_best"] == 5 and data["hours"]["agents"] == 2 and data["width"] == 2, "numbers: %s %s" % (data["hours"], data["width"]))
+    return "json line"
+
+
 TESTS = [check_passes_a_valid_plan, check_writes_nothing, check_needs_no_human, check_reports_every_problem,
          amend_check_names_a_task_in_review, a_command_named_without_its_file_is_reported, a_file_named_in_acceptance_is_reported,
          next_step_and_read_are_not_reported, a_wide_task_is_reported, a_clean_plan_prints_nothing_new, warnings_do_not_stop_the_publish]
+TESTS += [two_tasks_on_one_file_are_named, the_rewritten_paths_are_offered, a_live_task_of_the_board_counts,
+          the_plan_says_its_longest_chain_and_its_width, a_chain_of_shared_paths_is_marked, ordered_tasks_are_not_named,
+          the_numbers_are_given_as_json]
 
 
 def main():
