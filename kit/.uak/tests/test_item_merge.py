@@ -335,7 +335,7 @@ def the_listing_names_constants_and_entries(r):
     script = (r.package / ".uak/bin/lib/regions.py").as_posix()
     for name, text in files.items():
         p = r.scratch / ("list-" + name)
-        p.write_text(text, encoding="utf-8")
+        p.write_bytes(text.encode("utf-8"))  # LF on every system: a CR makes a list not held by entry
         out = r.run([sys.executable, script, "list", p.as_posix(), "--as", name], allowed=None)
         expect(out.returncode == 0 and out.stdout.splitlines() == want[name], "%s: list:\nwant %s\ngot  %s" % (name, want[name], out.stdout + out.stderr))
     # every file this task touched is still read (its own constants listed, no traceback)

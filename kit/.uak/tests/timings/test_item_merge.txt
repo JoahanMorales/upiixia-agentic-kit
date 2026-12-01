@@ -1,3 +1,4 @@
-# estimate 2026-12-01: 45 s on a 6-core ARM board (four boards through the gate, three for claims and plans, 20 harness merges); test_row_merge measured linux 16 s, windows 156 s for six boards
-ci 90
-windows 280
+# measured 2026-12-01 46753938858
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21 s, macos 62 s (46753938858), windows 185 s (46753938858, job 143024718358, read from its log: the file ran twice, 172 s and 185 s, and failed on a fixture written with CRLF, fixed since)
+ci 78
+windows 232
