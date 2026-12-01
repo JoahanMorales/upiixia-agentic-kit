@@ -167,11 +167,12 @@ plan_waits_readback() {
       done
   done
   [ -s "$d/rt.ov" ] || return 0
-  rule=$(awk '/^overlaps\(\)/ { f = 1 } f && /function region_overlap\(/ { p = 1 } p && /^    }'\''/ { print "    }"; exit } p { print }' "$UAK_BIN/lib/backlog.sh")
+  # The rule is taken only when its end is found inside overlaps(); an awk that still fails says nothing (the fallback answers).
+  rule=$(awk '/^overlaps\(\)/ { f = 1 } f && /^}/ { exit } f && /function region_overlap\(/ { p = 1 } p && /^    }'\''/ { printf "%s    }\n", b; exit } p { b = b $0 "\n" }' "$UAK_BIN/lib/backlog.sh")
   case "$rule" in
     *'function region_overlap('*)
       awk -F'\t' "$rule"'
-        { x = ($3 == "") ? $2 : $2 "\t" $3; y = ($5 == "") ? $4 : $4 "\t" $5; print $1 "\t" (region_overlap(x, y) ? 1 : 0) }' "$d/rt.ov" > "$d/rt.ova" && return 0;;
+        { x = ($3 == "") ? $2 : $2 "\t" $3; y = ($5 == "") ? $4 : $4 "\t" $5; print $1 "\t" (region_overlap(x, y) ? 1 : 0) }' "$d/rt.ov" > "$d/rt.ova" 2>/dev/null && return 0;;
   esac
   : > "$d/rt.ova"
   while IFS= read -r line; do
@@ -554,10 +555,10 @@ def raw_entry(tid, fl):
     parts.append(cur)
     for p in parts:
         q = re.sub(r"\s+\([^)]*\)$", "", p.strip().strip("`"))
-        if "#" in q.replace("\\#", ""):
-            continue
         n = q.replace("\\#", "\x03").replace("\\", "/")
         n = re.sub(r"^(\./)+", "", n).rstrip("/").lower().replace("\x03", "#")
+        if "#" in q.replace("\\#", "") and (n, "") not in held[tid]:
+            continue  # PATH#NAME, a region; a # that the kit reads as part of the name (`notes#1.txt`, held whole) is kept
         if n == fl or fl.startswith(n + "/") or n == ".":
             return p.strip(), n != fl
     return None, False
@@ -667,8 +668,10 @@ def readback(fl, real, n):
     rc, out, err = got
     if rc or err:
         return "uak refuses `%s`: %s" % (ent, re.sub(r"^uak: ", "", err) or "exit %d" % rc), None
-    if len(out) != 1 or out[0].partition("\t")[0] != fl or "\t" not in out[0]:
+    if len(out) != 1 or "\t" not in out[0]:
         return "uak reads `%s` as %s, not as a region of `%s`" % (ent, " and ".join(as_read(l) for l in out) or "nothing", pathw(real)), None
+    if out[0].partition("\t")[0] != fl:  # uak folds A-Z and some accented capitals, not Ä: the base's `Ärbol.py` is not `ärbol.py`
+        return "uak reads `%s` as a region of the file `%s`, which is not `%s`, the file the task holds" % (ent, pathw(out[0].partition("\t")[0]), pathw(fl)), None
     rb = out[0].split("\t", 1)[1]
     said = "" if rb == n else "uak reads `%s` as `%s#%s`" % (ent, pathw(real), rb)
     if out[0] not in cache["pub"]:
