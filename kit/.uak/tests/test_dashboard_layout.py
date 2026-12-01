@@ -1647,6 +1647,7 @@ def an_empty_component_gives_the_fix(root, tmp):
     Measured in Chromium at 1280 and 390, in English and in Spanish, in every size; the fix is never translated, the words are."""
     data, _ = claims(root, tmp, mode="marathon")
     data = emptied(data)
+    rows_seen = {}
     for phone, lang in ((False, "en"), (True, "en"), (False, "es"), (True, "es")):
         for z in SIZES:
             with browser(root, tmp, data, phone=phone, lang=lang, seed=with_tiles([(n, z) for n in EMPTIES])) as pg:
@@ -1669,6 +1670,10 @@ def an_empty_component_gives_the_fix(root, tmp):
                     assert not re.search(r"\b(The|is|not|Nothing|waits|has|been|yet|task)\b", g["wh"]), "%s: the words are in Spanish: %r" % (tag, g["wh"])
                 if lang == "en" and g["n"] in FIXES:
                     assert FIXES[g["n"]] in g["fx"], "%s: the fix names %r: %r" % (tag, FIXES[g["n"]], g["fx"])
+            hs = [g["h"] for g in got]
+            assert max(hs) - min(hs) <= 1, "%s: every empty component takes the same one row, in every size: %r" % (where, dict((g["n"], g["h"]) for g in got))
+            one_row = rows_seen.setdefault((phone, lang), hs[0])
+            assert abs(hs[0] - one_row) <= 1, "%s: the row is the same in S, M and L: %r against %r" % (where, hs[0], one_row)
     return "browser"
 
 
