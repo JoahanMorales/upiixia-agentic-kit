@@ -1,0 +1,3 @@
+# UAK-227: five scenes of real uak and wt on local bare remotes (a merge through the gate in two); an estimate from a local run (28 s on 6 cores), to be measured on CI
+ci 90
+windows 240

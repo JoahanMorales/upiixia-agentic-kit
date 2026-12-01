@@ -775,16 +775,16 @@ done_ahead_gate() { # $1 tip, $2 worktree
     if [ "$DO_ST" = CANCELLED ]; then way="$DO_DEP never merges$([ "$DO_DEP" != "$on" ] || printf ' and the branch of %s carries its commits' "$ID"): its human decides (uak msg human \"$ID depends on cancelled $DO_DEP\")"
     elif [ "$DO_DEP" = "$on" ]; then way="Wait once: uak wait $on --for integrated; then git fetch origin && git merge --no-edit origin/$BASE, push, and done again"
     else way="Wait once: uak wait $DO_DEP --for integrated, then done again"; fi
-    [ "$DO_DEP" != "$on" ] || UAK_CODE=dependency-not-integrated conflict "$ID stands on $on's handed-in commit $(short7 "$ac"), and $on is $DO_ST, not INTEGRATED: nothing of $ID is handed in before $on is merged. $way."
-    UAK_CODE=dependency-not-integrated conflict "$ID depends on $DO_DEP, and $DO_DEP is $DO_ST, not INTEGRATED: $ID is handed in after $DO_DEP is merged. $way."
+    [ "$DO_DEP" != "$on" ] || UAK_CODE=dependency-pending conflict "$ID stands on $on's handed-in commit $(short7 "$ac"), and $on is $DO_ST, not INTEGRATED: nothing of $ID is handed in before $on is merged. $way."
+    UAK_CODE=dependency-pending conflict "$ID depends on $DO_DEP, and $DO_DEP is $DO_ST, not INTEGRATED: $ID is handed in after $DO_DEP is merged. $way."
   fi
   [ -n "$on" ] || return 0
   fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
   git -C "$2" fetch -q origin "$BASE" 2> /dev/null || :
   case "$m" in ''|*[!0-9a-f]*) m=$(git -C "$2" rev-parse -q --verify "refs/remotes/origin/$BASE^{commit}" 2> /dev/null);; esac
-  [ -n "$m" ] || UAK_CODE=ahead-base conflict "$ID stands on $on, which is integrated, but neither its record (Merge-Commit) nor origin/$BASE names the commit that merged it, so the hand-in cannot check that the base is in: git fetch origin, then done again."
+  [ -n "$m" ] || UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated, but neither its record (Merge-Commit) nor origin/$BASE names the commit that merged it, so the hand-in cannot check that the base is in: git fetch origin, then done again."
   git -C "$2" merge-base --is-ancestor "$m" "$1" 2> /dev/null ||
-    UAK_CODE=ahead-base conflict "$ID stands on $on, which is integrated in $BASE ($(short7 "$m")), and its tip $(short7 "$1") does not contain $(short7 "$m"): take the base in, a merge and no rewrite: git fetch origin && git merge --no-edit origin/$BASE, push, then done again."
+    UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated in $BASE ($(short7 "$m")), and its tip $(short7 "$1") does not contain $(short7 "$m"): take the base in, a merge and no rewrite: git fetch origin && git merge --no-edit origin/$BASE, push, then done again."
   fv "$CLAIM" Ahead-Redos; n=${FV:-0}; fv "$CLAIM" Ahead-Since; since=$FV
   for f in "$CLAIM" "$RECORD"; do
     put "$f" Task-Base "$m"; put "$f" Ahead-Take ""

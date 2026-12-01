@@ -58,7 +58,7 @@ ahead_target() { # $1 DEP
     [ -n "$nxt" ] || return 0
     lvl=$((lvl + 1))
     if [ "$lvl" -gt "$AT_LIMIT" ] || [ "$lvl" -gt 50 ]; then
-      AT_CODE=ahead-depth
+      AT_CODE=dependency-in-review
       AT_WHY="$ID depends on $1; $1 (REVIEW, not merged) stands on unmerged work itself: $chain. Ahead-Depth is $AT_LIMIT in PROJECT.md (1 when absent), so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"
       return 1
     fi
@@ -78,7 +78,7 @@ claim_ahead_check() {
     fv "$rec" Ahead-Commit; prior=$FV
     case "$prior" in ''|*[!0-9a-f]*) ;; *) git -C "$WORKTREE" merge-base --is-ancestor "$prior" HEAD 2> /dev/null && { AHEAD_PRIOR=$prior; return 0; };; esac
   fi
-  UAK_CODE=ahead-base conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit)."
+  UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit)."
 }
 # One line in the worklog of another task (a dependency's transaction writes it): $1 its record, $2 its state, $3 the text.
 ahead_log() {
