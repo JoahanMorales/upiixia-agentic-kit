@@ -558,3 +558,20 @@ Every action is validated like `layout --save` and the spec (closed lists, `full
 records who and when. It never writes the team's layout, `PROJECT.md`, the claims or a task. Two agents acting at once take one lock, so no change is lost; a second that
 cannot get it in ten seconds is told to read the state again. The summary shows the last change in one line ("kit-a2 placed Review queue, 2 min ago") with the command that takes it back.
 `title` gives a spec another title for this person only (its file is not changed). Note: the first action of an agent replaces an arrangement kept only in the browser.
+
+## The person asks for a view in a sentence (UAK-218)
+
+```
+bash .uak/bin/uak dash ask "the agents of mine that are reviewing, with how long, without the legend"
+bash .uak/bin/uak dash ask "SENTENCE" --yes        apply after the preview without asking (an agent only when it was told to)
+```
+
+The sentence goes to the person's own coding tool, run headless as the plan screen's reader (Claude Code with no tools and no file access, in an empty folder; 60 s and
+256 KiB at most), with the list of actions, the format of a spec and the state without its numbers; nothing else. Its answer is one JSON object,
+`{"actions": [["place", "queue", "L"], ...], "spec": null}`, or a spec when no component fits, placed by its own `place`. The kit validates the whole answer exactly as
+`uak dash ui` and `uak dash widget --check` would, refuses it whole on any fault, prints what would change and what a new component draws with this project's data, and
+applies it only when the person confirms. A new spec goes in the person's own directory (`~/.uak/dash/widgets`, every project of theirs). Each action is recorded in
+`agent-ui.json` like any other and `uak dash ui --undo` takes it back. In `uak start --wizard` the same is a field of the dashboard with a visible wait and a preview;
+the plain dashboard page has no server, so it has no field. With no tool that can run this way, the command says how to do it by hand: `uak dash ui --actions`, and a spec file
+added with `uak dash widget --add FILE --person`. SECURITY.md lists what is sent and what is refused.
+

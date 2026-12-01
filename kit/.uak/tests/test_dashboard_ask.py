@@ -190,7 +190,11 @@ def a_view_nobody_built_becomes_a_spec(root, tmp):
         r = fx.ask(SENTENCE, "--yes")
         expect(r.returncode == 0, "applied: %r %r" % (r.stdout, r.stderr))
         clean, why = fx.mod.spec_check(json.loads(json.dumps(SPEC)))
-        data = fx.mod.ui_data(fx.repo, str(fx.claims))
+        os.environ["UAK_NOW"] = fx.env["UAK_NOW"]   # the same clock as the command's
+        try:
+            data = fx.mod.ui_data(fx.repo, str(fx.claims))
+        finally:
+            del os.environ["UAK_NOW"]
         for line in fx.mod.spec_text(clean, data):
             expect(line.strip() in r.stdout, "the preview draws the new component with the project's data: %r not in %r" % (line, r.stdout))
         expect(r.stdout.index("Reviewing now") < r.stdout.index("ASK_APPLIED"), "before it is applied")

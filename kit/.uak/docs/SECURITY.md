@@ -148,6 +148,28 @@ Anyone who can push to the repository can push to `claims`, and uak's commits th
 - Still trust-on-push: a collaborator who pushes raw commits to `claims` can forge a review by an existing identity or publish a backlog entry. With collaborators you do not trust, use `Review-Mode: gh` (approvals are GitHub reviews) and protect `main` with required reviews; the gate then cannot merge without them.
 
 
+## The person asks for a view in a sentence (UAK-218)
+
+`uak dash ask "SENTENCE"` (and the field of the dashboard in `uak start --wizard`) gives the sentence to the person's own coding tool and turns its answer into the actions of UAK-217.
+
+- **What is sent.** Exactly the sentence, the list of actions (`uak dash ui --actions`), the format of a spec (fixed by the kit) and the state without its numbers (`--state` minus the
+  numbers and the changes), as one JSON document on the tool's standard input; the prompt on the command line is fixed. Nothing else: never a message of the claims, never a task title, never a path
+  of this machine, never an environment value, never a secret. The test captures what the tool received and checks it.
+- **How the tool runs.** As the reader of UAK-164: only a tool that runs with no tools and no file access is given the sentence (Claude Code, `--tools ""`, in an empty folder of its own
+  that is removed after); Codex's read-only sandbox can still read files on this computer, so it is named and not used. It is stopped after 60 seconds or 256 KiB of output; a tool that
+  hangs, prints too much or exits non-zero is a plain sentence, and nothing changes. With no such tool the command says so and names `uak dash ui --actions` and the format of a spec.
+- **The answer is data.** It must be one JSON object and nothing else: `{"actions": [[ACTION, VALUE, ...]], "spec": null | SPEC}`, at most 12 actions of 1 to 4 short strings. A duplicated
+  key, an unknown key, extra text, a code fence, NaN, a control character, U+2028/U+2029 or text that is no UTF-8 refuses the whole answer. Every action goes through the same `ui_apply`
+  as `uak dash ui` typed by a person, in turn, and a spec through `spec_check`; a new spec must have a name nobody uses and be placed by the answer. One refusal refuses the whole answer:
+  the kit refuses the whole answer and nothing changes. A sentence that asks to write a file, add a script, name an address, change the team's layout or act outside the dashboard
+  can only produce answers that this validation refuses (tested one by one).
+- **Nothing without the person.** The command prints what would change and what a new component would draw with the project's data, and applies only after the person confirms (`--yes`
+  for an agent that was told to). The answer is checked again against the state read inside the lock. The spec is written in the person's own directory (`~/.uak/dash/widgets`), never
+  the project's; each action is recorded in `agent-ui.json` and `uak dash ui --undo` takes it back (the place that added a spec removes the spec too).
+- **The wizard.** `POST /api/dash/ask` is accepted like every acting request (the session token, the page's origin; the browser grants nothing), with a sentence of at most 300
+  characters on one line; `GET /api/dash/ask` shows the wait and the preview; `POST /api/dash/ask/apply` applies it as the person (their Git name). The page puts every string of the
+  answer in as text. The plain dashboard page has no field: it has no server.
+
 ## An agent acts on the dashboard (UAK-217)
 
 `uak dash ui` is a closed set of actions (`place remove size move accent hide show title`) on the person's own arrangement.
