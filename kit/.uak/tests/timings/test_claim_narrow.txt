@@ -1,0 +1,3 @@
+# provisional 2026-11-30: not measured on CI yet; seven scenes of real uak on local bare remotes
+ci 240
+windows 600
