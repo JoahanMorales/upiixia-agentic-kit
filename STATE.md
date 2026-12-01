@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796101460
+Updated: 1796103255
 AVAILABLE: UAK-223 UAK-225 UAK-227 UAK-228 UAK-229 
 CLAIMED: UAK-216 UAK-218 UAK-222 UAK-224 UAK-226 
 BLOCKED: -
@@ -18,11 +18,11 @@ UAK-226 | CLAIMED | kit-a5 | until 1796115803
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796100056 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-222 UAK-223 UAK-224 UAK-225 UAK-226 UAK-227 UAK-228 UAK-229 | Why: backlog without PR (Plan-Channel: claims)
 - 1796100387 | UAK-218 | paused the wizard field: workspace.js, screen-dashboard.html and a pages/dash part are outside Paths | Why: Spanish catalog and screens live in files the p
 - 1796100660 | deadline decision/UAK-218-1796099745/1796100645 | BLOCKED_OTHER_TASK | Option: build the command, the server request, docs and tests inside Paths; leave the wizard f
 - 1796101368 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 - 1796101410 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-222 Paths: kit/.uak/bin/lib/regions.py#python_regions,#shell_regions,#js_regions,#find_regions,#allowed_lin
+- 1796103255 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
