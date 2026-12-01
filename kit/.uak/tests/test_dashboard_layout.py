@@ -1808,8 +1808,12 @@ def command_problems(root, pill):
 
 
 ASK_AGAIN = "The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest."
-NO_PR, NO_PR_HINT = "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request."
-ELSEWHERE = ("Checks are read from GitHub only, and the pull requests of the tasks are not GitHub addresses.", "A pull request shows here when its task links it as https://github.com/OWNER/REPO/pull/N.")
+NO_PR, NO_PR_HINT = "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request in this repository."
+# no_forge with count 0: no open task's PR value is PR_URL in dash.py, and some is an address (a URL). Said as what the engine checked, so it holds
+# for an address elsewhere and for a GitHub address in another form alike (http, an issue, /files, a trailing slash)
+ELSEWHERE = ("Checks are read from GitHub pull requests, and no open task links one in this form:", "https://github.com/OWNER/REPO/pull/N")
+# no_forge with a count: remote_slug read no GitHub repository from the remote (none set, one elsewhere, or one in a form forge_slug does not read)
+REMOTE = ("Checks are read from GitHub, and no GitHub repository is read from this project's remote.", "They show here when the remote is https://github.com/OWNER/REPO.")
 GH_AUTH = "gh auth status, run in a terminal, says whether gh is signed in and as whom."
 WHEN = "YYYY-MM-DD HH:MM"   # the form of START and DEADLINE that bin/clock reads (its usage line), each in quotes
 
@@ -1842,7 +1846,7 @@ EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the se
                                                                                                                       [t.update(estimate="soon") for t in d["tasks"]]))],
     "countdown": [("no deadline", "a", "No deadline is set. Run this with START and DEADLINE quoted, each as %s, then commit and push .uak/PROJECT.md" % WHEN, "uak clock START DEADLINE --write", lambda d: None)],
     "checks": [("not_asked", "a", "Checks have not been read yet.", "uak dash", lambda d: None),
-               ("no_prs", "b", "No task has an open pull request in this repository.", "Checks show here when a task has an open pull request.", lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
+               ("no_prs", "b", "No task has an open pull request in this repository.", NO_PR_HINT, lambda d: d.update(checks={"state": "ok", "prs": [], "names": [], "count": 0})),
                # a claimed task records `PR: -` and dash.py counts it as a pull request that is not on GitHub (no_forge, count 0): it has none
                ("no_forge, PR: -", "b", NO_PR, NO_PR_HINT, lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="-"))),
                # every other value a task records with no pull request, which dash.py also counts as one (no_forge, count 0): `done --pr none` (NONE
@@ -1856,7 +1860,14 @@ EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the se
                ("no_forge, a pull request elsewhere", "b", ELSEWHERE[0], ELSEWHERE[1],
                 lambda d: (d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 0}), d["tasks"][0].update(state="CLAIMED", pr="https://gitlab.com/o/r/-/merge_requests/3"))),
                ("no_forge, one elsewhere among none", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "none", "-", "https://gitlab.com/o/r/-/merge_requests/3")),
-               ("no_forge, the remote", "b", "Checks are read from GitHub only, and the remote of this project is not on GitHub.", "They show here when the remote is a GitHub repository.", lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 2})),
+               # the fourth review: a GitHub address that is not PR_URL is no GitHub pull request to the engine either, and the sentence holds for it
+               ("no_forge, PR: http", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "http://github.com/o/r/pull/7")),
+               ("no_forge, PR: an issue", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "https://github.com/o/r/issues/7")),
+               ("no_forge, PR: its files", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "https://github.com/o/r/pull/7/files")),
+               ("no_forge, PR: a trailing slash", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "https://github.com/o/r/pull/7/")),
+               ("no_forge, a near miss among none", "b", ELSEWHERE[0], ELSEWHERE[1], lambda d: prs_are(d, "none", "https://github.com/o/r/pull/7/files")),
+               ("no_forge, the remote, one", "b", REMOTE[0] + " 1 open pull request not shown.", REMOTE[1], lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 1})),
+               ("no_forge, the remote", "b", REMOTE[0] + " 2 open pull requests not shown.", REMOTE[1], lambda d: d.update(checks={"state": "no_forge", "prs": [], "names": [], "count": 2})),
                ("no_tool", "b", "The forge tool, gh, is not found on this computer. Install it from:", "https://cli.github.com", lambda d: d.update(checks={"state": "no_tool", "prs": [], "names": [], "count": 0})),
                ("no_network", "b", "No network: the forge could not be reached.", ASK_AGAIN, lambda d: d.update(checks={"state": "no_network", "prs": [], "names": [], "count": 0})),
                ("unparsable", "b", "The forge answered something that could not be read:", ASK_AGAIN, lambda d: d.update(checks={"state": "unparsable", "why": "the answer is not the JSON asked for", "prs": [], "names": [], "count": 0})),
@@ -1865,6 +1876,9 @@ EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the se
                # ask_forge keeps the first line gh writes to stderr: a token refused, or no sign-in at all, say so in it
                ("error, a token refused", "b", "The forge failed: HTTP 401: Bad credentials", GH_AUTH,
                 lambda d: d.update(checks={"state": "error", "why": "HTTP 401: Bad credentials (https://api.github.com/graphql)", "prs": [], "names": [], "count": 0})),
+               # a 401 that is not an HTTP status is no refused token
+               ("error, a 401 in passing", "b", "The forge failed: rate limit: 401 requests left", ASK_AGAIN,
+                lambda d: d.update(checks={"state": "error", "why": "rate limit: 401 requests left", "prs": [], "names": [], "count": 0})),
                ("error, not signed in", "b", "The forge failed: To get started with GitHub CLI", GH_AUTH,
                 lambda d: d.update(checks={"state": "error", "why": "To get started with GitHub CLI, please run:  gh auth login", "prs": [], "names": [], "count": 0}))],
     "deploy": [("none", "a", "No Live-URL is set in .uak/PROJECT.md.", "Live-URL: YOUR-HTTPS-ADDRESS", lambda d: None),
