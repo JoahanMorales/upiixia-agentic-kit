@@ -1,0 +1,5 @@
+# measured 2026-12-01 46701872052
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 24.1 s (46589698574), macos 68.4 s (46589698574), windows 158 s (46701872052)
+# UAK-226: nine scenes of real uak on local bare remotes; measured on this task's runs (the provisional entry was ci 240, windows 600); the windows entry is the latest run's, so the longest Windows shard stays under 80 %
+ci 86
+windows 198

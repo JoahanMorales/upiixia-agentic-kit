@@ -505,11 +505,188 @@ done_region_check() { # $1 worktree, $2 tip
   awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/done-regions" > "$TXROOT/done-region-specs"
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
-    normalize_paths "$(field "$c" Paths)" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/done-region-specs"
+    held_norm "$c" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/done-region-specs"
   done
   fork=$(git -C "$1" merge-base "origin/$BASE" "$2" 2>/dev/null) || UAK_CODE=region-scope conflict "$ID: no merge base between origin/$BASE and $2, so its regions cannot be checked: git fetch origin, then done again."
   out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") ||
     UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
+}
+# What a live task holds (UAK-226). At the hand-in (done, the move to REVIEW) its reserve shrinks to what its branch
+# changed: the files, and inside a file with regions the regions (lib/regions.py written). That is a field of its own on
+# the claim and the task record, never a rewrite of Paths (an amend writes Paths into the claim and would widen it unseen):
+#   Holds: what it holds now (a Paths value; empty: nothing)   Held: what it held before   Narrowed: when (epoch)
+#   Not-Narrowed: why it keeps its whole reserve (a branch not pushed, a file that does not parse, …)
+# Every reader of "what a live task holds" asks held_paths / held_norm: the claim, uak next, wait --for free, the hand-in's
+# check of the regions of others and the merge gate's two. A narrowed task in REVIEW holds its Holds; after a reject (a
+# reject later than the narrowing) it also holds every entry of its Paths no other live claim holds, so a part nobody took
+# comes back at once and a part another task took is that task's ("Lost" in status; done refuses a change there). Two
+# rejected tasks that want one free part: the earlier reject (then the smaller ID) has it. Release, handover and cancel
+# change nothing here: a released claim holds nothing. Why: on 2026-11-30 a task held every file of its Paths from its
+# claim to its merge, hours of review, rejects and CI for code that was already written.
+held_static() { # $1 claim file: HS = Holds of a narrowed REVIEW claim, else its Paths (no reject read)
+  fv "$1" Paths; HS=$FV
+  fv "$1" Narrowed; [ -n "$FV" ] || return 0
+  fv "$1" State; [ "$FV" = REVIEW ] || return 0
+  fv "$1" Holds; HS=$FV
+}
+held_rejected() { # $1 claim file, $2 its Narrowed: true when its review is a reject given at or after the narrowing; HR_AT
+  local hr_d=${1%/claims/*}
+  fv "$1" ID; fv "$hr_d/reviews/$FV.md" Verdict; [ "$FV" = reject ] || return 1
+  fv "$1" ID; fv "$hr_d/reviews/$FV.md" Reviewed; HR_AT=$FV
+  case "$HR_AT:$2" in *[!0-9:]*|:*|*:) return 1;; esac
+  [ "$HR_AT" -ge "$2" ]
+}
+held_value() { # normalized lines on stdin -> one Paths value ("path", "path#spec"; a # of the path written \#)
+  awk -F'\t' '{ p = ""; s = $1; while ((i = index(s, "#")) > 0) { p = p substr(s, 1, i - 1) "\\#"; s = substr(s, i + 1) }
+    printf "%s%s%s", (n++ ? ", " : ""), p s, (NF > 1 ? "#" $2 : "") } END { if (n) printf "\n" }'
+}
+held_paths_var() { # $1 claim file: HP = what that live task holds now (a Paths value); HP_BACK=yes after a reject (HR_AT: its time)
+  local hp_f=$1 hp_nar hp_at hp_me hp_c hp_oid hp_line
+  HP_BACK=no; held_static "$hp_f"; HP=$HS
+  fv "$hp_f" Narrowed; hp_nar=$FV
+  [ -n "$hp_nar" ] || return 0
+  fv "$hp_f" State; [ "$FV" = REVIEW ] || return 0
+  held_rejected "$hp_f" "$hp_nar" || return 0
+  hp_at=$HR_AT; fv "$hp_f" ID; hp_me=$FV
+  : > "$TXROOT/held-others"
+  for hp_c in "${hp_f%/claims/*}"/claims/*.md; do
+    [ -f "$hp_c" ] && [ "$hp_c" != "$hp_f" ] || continue
+    held_static "$hp_c"
+    normalize_paths "$HS" >> "$TXROOT/held-others" 2>/dev/null || return 0
+    fv "$hp_c" Narrowed; [ -n "$FV" ] || continue
+    fv "$hp_c" State; [ "$FV" = REVIEW ] && held_rejected "$hp_c" "$(fv "$hp_c" Narrowed; printf '%s' "$FV")" || continue
+    fv "$hp_c" ID; hp_oid=$FV
+    if [ "$HR_AT" -lt "$hp_at" ] || { [ "$HR_AT" = "$hp_at" ] && [ "$hp_oid" \< "$hp_me" ]; }; then
+      fv "$hp_c" Paths; normalize_paths "$FV" >> "$TXROOT/held-others" 2>/dev/null || return 0
+    fi
+  done
+  fv "$hp_f" Paths; normalize_paths "$FV" > "$TXROOT/held-mine" 2>/dev/null || return 0
+  { [ -z "$HP" ] || normalize_paths "$HP" 2>/dev/null
+    while IFS= read -r hp_line; do
+      printf '%s\n' "$hp_line" > "$TXROOT/held-one"
+      overlaps "$TXROOT/held-one" "$TXROOT/held-others" || printf '%s\n' "$hp_line"
+    done < "$TXROOT/held-mine"; } | sort -u | awk -F'\t' 'NF == 1 { w[$1] = 1; print; next } !($1 in w)' > "$TXROOT/held-back"
+  HP=$(held_value < "$TXROOT/held-back"); HP_BACK=yes; HR_AT=$hp_at
+}
+held_paths() { held_paths_var "$1"; printf '%s\n' "$HP"; }
+held_norm() { held_paths_var "$1"; normalize_paths "$HP"; } # the same, one normalized line per entry (normalize_paths)
+# Parts of the task's Paths (claim file $1) another live claim holds now, as "ENTRY<TAB>ID<TAB>OWNER" lines: after a
+# narrowing, what another task took since. Empty for a task that holds all of its Paths.
+held_lost() {
+  local hl_c hl_line hl_who
+  held_paths_var "$1"; normalize_paths "$HP" > "$TXROOT/lost-held" 2>/dev/null || return 0
+  fv "$1" Paths; normalize_paths "$FV" > "$TXROOT/lost-mine" 2>/dev/null || return 0
+  while IFS= read -r hl_line; do
+    printf '%s\n' "$hl_line" > "$TXROOT/lost-one"
+    ! overlaps "$TXROOT/lost-one" "$TXROOT/lost-held" || continue
+    for hl_c in "${1%/claims/*}"/claims/*.md; do
+      [ -f "$hl_c" ] && [ "$hl_c" != "$1" ] || continue
+      held_norm "$hl_c" > "$TXROOT/lost-other" 2>/dev/null || continue
+      overlaps "$TXROOT/lost-one" "$TXROOT/lost-other" || continue
+      printf '%s\t%s\t%s\n' "$(printf '%s\n' "$hl_line" | held_value)" "$(field "$hl_c" ID)" "$(field "$hl_c" Owner)"; break
+    done
+  done < "$TXROOT/lost-mine"
+}
+# The hand-in narrows the reserve (UAK-226): what the branch changed against its merge base with the base, from its pushed
+# tip (the local tip must be the one on origin). A branch that cannot be read keeps the whole reserve and says why. A task
+# that was narrowed before (a second hand-in) is refused for a change in a part another live claim holds now. The
+# transaction's retries reuse the first reading of the branch (DONE_NARROW_KEY).
+done_narrow() { # $1 worktree, $2 tip
+  local wt=$1 tip=$2 why remote fork before holds c line
+  held_paths_var "$CLAIM"; before=$HP
+  if [ "${DONE_NARROW_KEY:-}" != "$tip" ]; then
+    DONE_NARROW_KEY=$tip; DONE_NARROW_OUT=; why=
+    if [ ! -d "$wt" ]; then why="its worktree is not on this machine, so its branch was not read"
+    elif ! remote=$(git -C "$wt" ls-remote origin "refs/heads/$task_branch" 2>/dev/null); then why="origin could not be read"
+    elif [ "${remote%%[[:space:]]*}" != "$tip" ]; then
+      why="its branch is not pushed (origin has ${remote:+${remote%"${remote#???????}"}}${remote:-no $task_branch}, the hand-in is ${tip%"${tip#???????}"}): git push, then done again"
+    elif ! fork=$(git -C "$wt" merge-base "origin/$BASE" "$tip" 2>/dev/null); then why="it has no merge base with origin/$BASE"
+    elif ! normalize_paths "$(field "$CLAIM" Paths)" > "$TXROOT/narrow-paths" 2>/dev/null; then why="its Paths do not parse"
+    elif ! DONE_NARROW_OUT=$(regions_py written --repo "$wt" --old "$fork" --new "$tip" --paths "$TXROOT/narrow-paths"); then
+      why=$(printf '%s\n' "$DONE_NARROW_OUT" | head -n 1 | tr -d '\r'); DONE_NARROW_OUT=
+    fi
+    DONE_NARROW_WHY=$why
+  fi
+  if [ -n "$DONE_NARROW_WHY" ]; then
+    put "$CLAIM" Not-Narrowed "$DONE_NARROW_WHY"; put "$RECORD" Not-Narrowed "$DONE_NARROW_WHY"
+    # Narrowed before: what it holds stays what it held (never back to all of Paths: a part another task took is theirs).
+    if [ -n "$(field "$CLAIM" Narrowed)" ]; then
+      for c in "$CLAIM" "$RECORD"; do put "$c" Holds "$before"; put "$c" Held "$before"; put "$c" Narrowed "$NOW"; done
+    fi
+    DONE_HINT="${DONE_HINT}${DONE_HINT:+
+}NARROW: $ID keeps what it holds until its merge, because $DONE_NARROW_WHY."
+    return 0
+  fi
+  printf '%s\n' "$DONE_NARROW_OUT" | grep -v '^$' > "$TXROOT/narrow-mine" || :
+  holds=$(held_value < "$TXROOT/narrow-mine")
+  if [ -n "$(field "$CLAIM" Held)" ] && [ -s "$TXROOT/narrow-mine" ]; then
+    for c in "$TX"/claims/*.md; do
+      [ -f "$c" ] && [ "$c" != "$CLAIM" ] || continue
+      held_norm "$c" > "$TXROOT/narrow-other" 2>/dev/null || continue
+      while IFS= read -r line; do
+        printf '%s\n' "$line" > "$TXROOT/narrow-one"
+        overlaps "$TXROOT/narrow-one" "$TXROOT/narrow-other" || continue
+        line=$(printf '%s\n' "$line" | held_value)
+        UAK_CODE=overlap conflict "$ID changes $line, which $(field "$c" ID) ($(field "$c" Owner)) holds: it took that part after the hand-in of $ID freed it. Undo that change on the branch (git checkout origin/$BASE -- FILE, or the region as the base has it), or wait once: uak wait $(field "$c" ID) --for free $line"
+      done < "$TXROOT/narrow-mine"
+    done
+  fi
+  for c in "$CLAIM" "$RECORD"; do put "$c" Holds "$holds"; put "$c" Held "$before"; put "$c" Narrowed "$NOW"; put "$c" Not-Narrowed ""; done
+  DONE_HINT="${DONE_HINT}${DONE_HINT:+
+}NARROW: $ID now holds what its branch changed: ${holds:-nothing} (it held: $before). The rest of its Paths is free for other tasks; a reject gives back what nobody took (uak status --task $ID)."
+}
+# The way out of a refused claim (UAK-226), the lines after the CONFLICT: what the holder's pushed branch changed so far
+# in the paths this task asks for, whether the holder is handed in, and this task's Paths that would not wait for it,
+# ready for an amend. $1 the holder's claim; $TXROOT/paths-request and $TXROOT/other-paths as check_collisions wrote them.
+# One fetch of the base and one of the holder's branch, in this checkout; never under UAK_PROBE (the caller checks).
+claim_way_out() {
+  local c=$1 hid hst hb tip fork out changed="nothing yet" e ref way
+  hid=$(field "$c" ID); hst=$(field "$c" State); hb=$(field "$c" Branch)
+  ref="$REMOTE/$BASE"
+  git -C "$ROOT" fetch -q "$REMOTE" "$BASE" > /dev/null 2>&1 || :
+  if ! git check-ref-format "refs/heads/$hb" > /dev/null 2>&1; then changed="unknown (its branch name is not valid)"
+  elif ! git -C "$ROOT" ls-remote --exit-code --heads "$REMOTE" "$hb" > /dev/null 2>&1; then changed="nothing yet ($hb is not on $REMOTE)"
+  elif git -C "$ROOT" fetch -q "$REMOTE" "refs/heads/$hb" > /dev/null 2>&1 && tip=$(git -C "$ROOT" rev-parse -q --verify "FETCH_HEAD^{commit}" 2>/dev/null) &&
+       fork=$(git -C "$ROOT" merge-base "$ref" "$tip" 2>/dev/null); then
+    cut -f 1 "$TXROOT/paths-request" | sort -u > "$TXROOT/way-paths"
+    if out=$(regions_py written --repo "$ROOT" --old "$fork" --new "$tip" --paths "$TXROOT/way-paths"); then
+      [ -z "$out" ] || changed=$(printf '%s\n' "$out" | held_value)
+    else changed="unknown ($(printf '%s\n' "$out" | head -n 1 | tr -d '\r'))"; fi
+  else changed="unknown ($hb could not be fetched)"; fi
+  printf '%s\n' "$hid's pushed branch changed so far: $changed"
+  if [ "$hst" = REVIEW ] && [ -n "$(field "$c" Narrowed)" ]; then
+    held_paths_var "$c"
+    if [ "$HP_BACK" = yes ]; then printf '%s\n' "$hid is handed in (REVIEW) and was rejected: it holds what it changed and took back the rest of its Paths that nobody held."
+    else printf '%s\n' "$hid is handed in (REVIEW): it holds only what it changed; the rest of its Paths is free."; fi
+  elif [ "$hst" = REVIEW ]; then printf '%s\n' "$hid is handed in (REVIEW) but holds all of its Paths: $(field "$c" Not-Narrowed)."
+  else printf '%s\n' "$hid is not handed in ($hst): it holds all of its Paths until uak done $hid."; fi
+  : > "$TXROOT/way-keep"
+  while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    printf '%s\n' "$e" > "$TXROOT/way-one"
+    if ! overlaps "$TXROOT/way-one" "$TXROOT/other-paths"; then printf '%s\n' "$e" >> "$TXROOT/way-keep"; continue; fi
+    # A whole file the holder holds only by regions: its other regions, as the base has them, would not wait.
+    case "$e" in *"$(printf '\t')"*) continue;; esac
+    awk -F'\t' -v p="$e" 'NF == 1 && ($1 == "." || $1 == p || index(p, $1 "/") == 1) { f = 1 } END { exit f }' "$TXROOT/other-paths" || continue
+    git -C "$ROOT" show "$ref:$e" > "$TXROOT/way-file" 2>/dev/null || continue
+    regions_py list "$TXROOT/way-file" --as "$e" > "$TXROOT/way-list" 2>/dev/null || continue
+    awk -F'\t' -v p="$e" 'NR == FNR { if ($1 == p && NF > 1) h[++n] = $2; next }
+      function kind(s) { return (s ~ /^(block|new):/) ? substr(s, 1, index(s, ":") - 1) : "" }
+      function bare(s) { return (s ~ /^(block|new):/) ? substr(s, index(s, ":") + 1) : s }
+      function ov(x, y,   kx, ky, nx, ny) {
+        kx = kind(x); ky = kind(y); nx = bare(x); ny = bare(y)
+        if (kx == "block" || ky == "block") return (kx == ky) ? nx == ny : 1
+        if (kx == "new" && ky == "new") return nx == ny
+        if (nx ~ /^row:/ || ny ~ /^row:/) return nx == ny
+        return nx == ny || index(nx, ny ".") == 1 || index(ny, nx ".") == 1
+      }
+      { for (i = 1; i <= n; i++) if (ov($1, h[i])) next
+        k = $1; while ((j = match(k, /\.[^.]*$/)) > 0) { k = substr(k, 1, j - 1); if (k in kept) next }
+        kept[$1] = 1; print p "\t" $1 }' "$TXROOT/other-paths" "$TXROOT/way-list" >> "$TXROOT/way-keep"
+  done < "$TXROOT/paths-request"
+  way=$(held_value < "$TXROOT/way-keep")
+  if [ -n "$way" ]; then printf '%s\n' "Paths of $ID that would not wait for $hid: $way (a human amends them: uak plan FILE --amend)"
+  else printf '%s\n' "Paths of $ID that would not wait for $hid: none (each of its entries waits for $hid)"; fi
 }
 # The read footprint at the hand-in (UAK-207): each file or region the task reads (`Reads:`), compared between the base it
 # was claimed on (Task-Base) and the base now (origin, fetched once): READ-CHANGED / READ-UNKNOWN lines in the hint, the
@@ -660,6 +837,7 @@ done_mutate() {
     done_reads "$task_worktree" "$tip"
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."
   fi
+  [ "$STATE" != REVIEW ] || done_narrow "$task_worktree" "$tip"
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
     local cfiles ctasks
     cfiles=$(git -C "$task_worktree" diff --name-only "$(field "$RECORD" Task-Base)" "$tip" 2>/dev/null | head -n 30)

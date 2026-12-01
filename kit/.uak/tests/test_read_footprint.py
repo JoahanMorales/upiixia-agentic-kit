@@ -491,7 +491,9 @@ def a_task_without_reads_is_unchanged(r):
         expect("READ" not in out and "Reads" not in out, "%s mentions reads: %s" % (k, out))
     expect("Reads" not in res["rec4"], "the record of a task with no Reads has a Reads field: " + res["rec4"])
     expect("reads" not in res["wl4"].lower(), "the worklog of a task with no Reads mentions reads: " + res["wl4"])
-    expect("regions.py" not in res["shim_log"], "a task with no Reads started regions.py: " + res["shim_log"])
+    starts = [l.split() for l in res["shim_log"].splitlines() if "regions.py" in l]
+    expect(not [a for a in starts if "reads" in a], "a task with no Reads started the check of Reads: " + res["shim_log"])
+    expect(all("written" in a for a in starts), "a task with no Reads started regions.py for more than written: " + res["shim_log"])
     msgs = [l for l in res["log"].splitlines() if "| HACK-004 |" in l and "READ" in l]
     expect(not msgs, "messages about reads for a task with no Reads: %r" % msgs)
     return "no line, field, message or regions.py"

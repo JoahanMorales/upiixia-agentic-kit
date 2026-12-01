@@ -828,10 +828,12 @@ rm_ci_release() {
 # claim holds is deleted or renamed. Out of scope otherwise, like a file outside Paths: the reason names the hunk.
 rm_region_check() {
   local c out
+  # What other live tasks hold comes from held_norm (lib/done.sh, UAK-226); a harness that sources this file alone loads it.
+  command -v held_norm > /dev/null 2>&1 || . "$UAK_BIN/lib/done.sh"
   awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/merge-regions" > "$TXROOT/merge-region-specs"
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
-    normalize_paths "$(field "$c" Paths)" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/merge-region-specs"
+    held_norm "$c" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/merge-region-specs"
   done
   out=$(regions_py check --repo "$RM_BUILD" --old "$RM_BASE_TIP" --new :0 --files "$TXROOT/merge-region-files" --specs "$TXROOT/merge-region-specs" --task "$ID") && return 0
   RM_REASON="Change outside the regions of $ID: $(printf '%s\n' "$out" | head -n 4 | tr '\n' ' ' | sed 's/ $//')"
@@ -984,11 +986,12 @@ rm_genlib_link() {
 # first #. Why (the first review of UAK-213): a claim on `PAGE#10-20` did not stop the release.
 rm_genlib_claims() {
   local gp=$1 c
+  command -v held_norm > /dev/null 2>&1 || . "$UAK_BIN/lib/done.sh"
   printf '%s' "$gp" | sed 's/#/\\#/g' > "$TXROOT/genlib-path"
   normalize_paths "$(cat "$TXROOT/genlib-path")" > "$TXROOT/genlib-one" 2>/dev/null || { RM_REASON="Generated file $gp: its path does not parse"; return 1; }
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
-    if ! normalize_paths "$(field "$c" Paths)" > "$TXROOT/genlib-norm" 2>/dev/null ||
+    if ! held_norm "$c" > "$TXROOT/genlib-norm" 2>/dev/null ||
        ! awk '{ print } index($0, "\t") == 0 && (k = index($0, "#")) > 1 { h = substr($0, 1, k - 1); sub(/\/+$/, "", h); if (h != "") print h }' "$TXROOT/genlib-norm" > "$TXROOT/genlib-held" ||
        overlaps "$TXROOT/genlib-one" "$TXROOT/genlib-held"; then
       RM_REASON="Generated file $gp is under .uak/bin/lib/ and $(field "$c" ID), a live claim, holds it in its Paths: the human merges the PR"
