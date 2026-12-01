@@ -1824,7 +1824,7 @@ EMPTY_STATES = {   # component: [(state, kind, the sentence or its start, the se
     "cost": [("no spend", "a", "No token spend is on the board yet.", "uak tokens --publish", lambda d: None),
              ("outside the plan", "b", "Tokens were spent, but on no task of the plan.", "A task shows here once tokens are spent in its worktree.", lambda d: d.update(tokens={"total": 9, "by_task": {"main": 9}, "by_harness": {}, "by_scope": {}})),
              ("no estimate", "a", "Token spend without an estimate: T-1.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 9, "by_task": {"T-1": 9}, "by_harness": {}, "by_scope": {}}), d["tasks"][0].update(estimate=""))),
-             ("unreadable", "a", "Estimates that cannot be read: T-1, T-2, T-3 and 2 more.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 45, "by_task": dict(("T-%d" % i, 9) for i in range(1, 6)), "by_harness": {}, "by_scope": {}}),
+             ("unreadable", "a", "Estimates that are not readable: T-1, T-2, T-3 and 2 more.", "Estimate: 2 h", lambda d: (d.update(tokens={"total": 45, "by_task": dict(("T-%d" % i, 9) for i in range(1, 6)), "by_harness": {}, "by_scope": {}}),
                                                                                                                       [t.update(estimate="soon") for t in d["tasks"]]))],
     "countdown": [("no deadline", "a", "No deadline is set. Run this, then commit and push .uak/PROJECT.md", "uak clock START DEADLINE --write", lambda d: None)],
     "checks": [("not_asked", "a", "Checks have not been read yet.", "uak dash", lambda d: None),

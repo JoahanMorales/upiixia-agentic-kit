@@ -747,8 +747,8 @@ def no_label_of_a_mark_is_cut(root, tmp):
 
 
 def a_spec_that_says_nothing_gives_the_fix_or_the_words(root, tmp):
-    """UAK-216 (review): the two empty states of a spec. A spec the page cannot read is something to fix: its second part is the whole command the kit
-    has for it, checked against the kit's registry. A spec that matches nothing has nothing wrong: plain words, no command pill."""
+    """UAK-216 (review): the two empty states of a spec. A spec the page cannot read is something to fix in its file: the row names the file. A spec
+    that matches nothing has nothing wrong: plain words, no command pill."""
     data = with_specs(root, tmp, [S("nothing-here", "tasks", "rows", where=[{"field": "state", "op": "is", "value": "CANCELLED"}])])
     data["specs"].append({"name": "tampered", "scope": "project", "spec": dict(GOOD[0], name="tampered", script="x"), "error": ""})
     probe = """() => { const o = {}; document.querySelectorAll('.deck > .tile').forEach(t => { const w = t.querySelector('li.why'); o[t.getAttribute('data-c')] = w && { fx: Array.from(w.querySelectorAll('code')).map(e => e.textContent.trim()), hn: (w.querySelector('.hn') || {}).textContent || null }; }); return o; }"""
@@ -756,8 +756,10 @@ def a_spec_that_says_nothing_gives_the_fix_or_the_words(root, tmp):
         got = pg.evaluate(probe)
         expect(not pg.errors, pg.errors)
     expect(got["nothing-here"] and got["nothing-here"]["fx"] == [] and len(got["nothing-here"]["hn"] or "") >= 12, "a spec that matches nothing: words, no pill: %r" % got["nothing-here"])
-    fx = got["tampered"]["fx"]
-    expect(len(fx) == 1 and fx[0].startswith("uak dash widget --check ") and not lay.command_problems(root, fx[0]), "a spec that cannot be read: a whole command: %r" % fx)
+    # UAK-216 (second review): `uak dash widget --check FILE` only says again what the row says; it moves nothing (every_fix_moves_its_state). The
+    # fix is the file: the row says what is wrong and names the file to correct, with no command pill.
+    fx, hn = got["tampered"]["fx"], got["tampered"]["hn"] or ""
+    expect(fx == [] and ".uak/dash/widgets/tampered.json" in hn, "a spec that cannot be read: what is wrong, then the file to correct, no pill: %r" % got["tampered"])
 
 
 def one_observer_serves_every_component(root, tmp):

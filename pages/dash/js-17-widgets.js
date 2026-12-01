@@ -114,7 +114,7 @@
     var unread = bad.length ? bad.length + " " + L('not readable') : "";
     if (!items.length) {   // the estimates are read from the base's .uak/TASKS.md, the spend from what each machine published to the claims
       var none = Object.keys(bt).filter(k => by[k] && bt[k] > 0).sort();
-      return bad.length ? { why: L('Estimates that cannot be read:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
+      return bad.length ? { why: L('Estimates that are not readable:') + " " + ids3(bad.map(x => x.id)) + ". " + L('Write each like this under its task in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
         none.length ? { why: L('Token spend without an estimate:') + " " + ids3(none) + ". " + L('Add this line under each in .uak/TASKS.md, then commit and push:'), fix: 'Estimate: 2 h' } :
         Object.keys(bt).some(k => bt[k] > 0) ? { why: L('Tokens were spent, but on no task of the plan.'), hint: L('A task shows here once tokens are spent in its worktree.') } :
         { why: L('No token spend is on the board yet. This publishes the spend of this computer:'), fix: 'uak tokens --publish' };

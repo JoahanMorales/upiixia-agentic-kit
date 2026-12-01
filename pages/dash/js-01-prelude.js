@@ -261,7 +261,7 @@
     'No freeze is set. Run this, commit and push .uak/PROJECT.md; the next command of an agent takes it to the board:': 'No hay congelamiento definido. Ejecuta esto y haz commit y push de .uak/PROJECT.md; el siguiente comando de un agente lo lleva al tablero:',
     'not readable': 'no legible',
     '1 d is 8 h': '1 d son 8 h',
-    'Estimates that cannot be read:': 'Estimaciones que no se pueden leer:',
+    'Estimates that are not readable:': 'Estimaciones no legibles:',
     'No token spend is on the board yet. This publishes the spend of this computer:': 'Aún no hay gasto de tokens en el tablero. Esto publica el gasto de este ordenador:',
     'plan %': 'plan, %',
     'freeze': 'congelamiento',
