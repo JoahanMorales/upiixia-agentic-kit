@@ -643,6 +643,224 @@ TESTS += [two_tasks_on_one_file_are_named, the_rewritten_paths_are_offered, a_li
           a_dependency_through_a_task_outside_the_plan_orders_them]
 
 
+# ---- an entry is offered only after the kit reads it back (the second reject of UAK-224: a FIX that, pasted, meant
+# another file or was refused). File names stay ASCII (macOS and Windows store some letters of a name otherwise);
+# the odd letters are in region names, which are the files' content.
+
+def check_with_json(f, path):
+    out = hack(f, 0, "plan", path, "--check", UAK_HUMAN="", UAK_PLAN_JSON="1", allowed=None)
+    lines = [l for l in out.stdout.splitlines() if l.startswith("PLAN_JSON ")]
+    expect(len(lines) == 1, "one PLAN_JSON line: rc %s %s" % (out.returncode, (out.stdout + out.stderr)[-1500:]))
+    return out, json.loads(lines[0][len("PLAN_JSON "):])
+
+
+def held_regions(wait_line):
+    """{task: set of regions} for every task of a WAIT line that holds regions (`HACK-010 holds it #a,#b`)."""
+    out = {}
+    for t, regs in re.findall(r"(HACK-\d+) holds it (#[^;]*?)(?=; |$)", wait_line):
+        out[t] = set(regs[1:].split(",#"))
+    return out
+
+
+def pasted_entries_hold_what_they_say(f, tasks, data, wholes):
+    """Paste every entry the check offered (`with` in place of `replace`) and add HACK-099, which holds each file of
+    `wholes` whole; then, through the kit's own --check: (a) the plan is accepted; (b) every pasted task still holds
+    the real file (it waits for HACK-099 on that file, never a phantom file); (c) the kit reads each region back as the
+    one offered (its WAIT line); (d) no two pasted entries wait for each other. `tasks` is [(ID, Paths)]."""
+    offered = {}
+    for x in data["fixes"]:
+        if x.get("with"):
+            expect(x["file"] in wholes, "an entry for a file of the test: %s" % x)
+            offered.setdefault(x["task"], []).append(x)
+    secs = []
+    for tid, paths in tasks:
+        p = paths
+        for x in offered.get(tid, []):
+            expect(x["replace"] and x["replace"] in p, "the entry it replaces is in its Paths: %s / %s" % (x, p))
+            p = p.replace(x["replace"], x["with"], 1)
+        secs.append(timed(tid, p))
+    secs.append(timed("HACK-099", ", ".join(wholes)))
+    out, again = check_with_json(f, plan_file(f, *secs))
+    text = out.stdout + out.stderr
+    expect(out.returncode == 0 and "ERROR" not in text and "CONFLICT" not in text, "(a) the pasted plan is accepted: " + text[-3000:])
+    lines = {l.split(": ", 1)[0][len("WAIT "):]: l for l in waits(out)}
+    pairs = {(tuple(sorted(p["tasks"])), p["file"]) for p in again["pairs"]}
+    for t, xs in offered.items():
+        for x in xs:
+            expect((tuple(sorted((t, "HACK-099"))), x["file"]) in pairs, "(b) %s still holds the real file %s: %s" % (t, x["file"], sorted(pairs)))
+            line = [l for name, l in lines.items() if name.replace("\\#", "#") == x["file"]]
+            expect(line, "(b) a WAIT line for %s: %s" % (x["file"], list(lines)))
+            got = held_regions(line[0]).get(t)
+            expect(got == {r[1:] for r in x["regions"]}, "(c) the kit reads %s's regions back as offered: %s, offered %s (%s)" % (t, got, x["regions"], line[0]))
+    both = [t for t in offered]
+    for a in both:
+        for b in both:
+            if a < b:
+                common = {x["file"] for x in offered[a]} & {x["file"] for x in offered[b]}
+                for fl in common:
+                    expect(((a, b), fl) not in pairs, "(d) %s and %s were offered entries of %s that the kit says overlap: %s" % (a, b, fl, text[-2000:]))
+    return out
+
+
+U_PY = ("def ñandú():\n    return 1\n\n\ndef ok():\n    return 2\n\n\nclass Árbol:\n    def m(self):\n        return 3\n\n\n"
+        "def Ok():\n    return 4\n\n\ndef nandu():\n    return 5\n")
+V_PY = "def Ñandú():\n    return 1\n\n\ndef ok():\n    return 2\n\n\ndef other():\n    return 3\n"
+T_MD = "# t\n\n| Key | What |\n|---|---|\n| Ünï | u |\n| Éxito | e |\n| Ñandú | n |\n| ñandú | n2 |\n| ok | o |\n"
+R1_SH = "foo:bar() {\n  echo 1\n}\n\nbaz() {\n  echo 2\n}\n"
+
+
+def names_the_kit_reads_otherwise_are_not_offered(r):
+    f = r.fixture("pc-readback", count=1)
+    config(f, Plan_Channel="claims")
+    add_base(r, f, {"u.py": U_PY, "v.py": V_PY, "t.md": T_MD, "r1.sh": R1_SH})
+    named_ = [("HACK-010", "u.py", "ñandú"), ("HACK-011", "u.py", "ok"), ("HACK-012", "u.py", "Árbol.m"), ("HACK-013", "u.py", "Ok"),
+              ("HACK-014", "u.py", "nandu"), ("HACK-020", "t.md", "Ünï"), ("HACK-021", "t.md", "Éxito"), ("HACK-022", "t.md", "Ñandú"),
+              ("HACK-023", "t.md", "ñandú"), ("HACK-024", "t.md", "ok"), ("HACK-030", "v.py", "Ñandú` and `ok"), ("HACK-031", "v.py", "other"),
+              ("HACK-040", "r1.sh", "foo:bar"), ("HACK-041", "r1.sh", "baz")]
+    path = plan_file(f, *[timed(t, p, acceptance="`%s` changes" % n) for t, p, n in named_])
+    out, data = check_with_json(f, path)
+    text = out.stdout + out.stderr
+    got = fixes(out)
+    by = {t: [l for l in got if l.startswith("FIX %s:" % t)] for t, _, _ in named_}
+    # 1. a name that is not ASCII is read as ANOTHER FILE: never offered, and the line says what the kit reads
+    for t, phantom in (("HACK-010", "u.py#ñandú"), ("HACK-012", "u.py#árbol.m")):
+        expect(by[t] and "cannot be written in Paths" in by[t][0] and "no entry to paste" in by[t][0] and "the file `%s`" % phantom in by[t][0],
+               "%s: the kit's reading, no entry: %s" % (t, got))
+    expect("write `u.py#ñandú" not in text and "write `u.py#Árbol" not in text and "#ñandú`" not in " ".join(l for l in got if "in its Paths write" in l),
+           "no phantom entry offered: %s" % got)
+    for t, entry in (("HACK-011", "u.py#ok"), ("HACK-013", "u.py#Ok"), ("HACK-014", "u.py#nandu"), ("HACK-023", "t.md#row:ñandú"),
+                     ("HACK-024", "t.md#row:ok"), ("HACK-030", "v.py#ok"), ("HACK-031", "v.py#other"), ("HACK-041", "r1.sh#baz")):
+        expect(by[t] and by[t][0].startswith("FIX %s: in its Paths write `%s` instead of" % (t, entry)), "%s gets %s: %s" % (t, entry, got))
+    # 2. a row key with an accented capital: the publish would refuse it (its words, whole), or read another row
+    for t, words in (("HACK-020", "has no row ünï in the base"), ("HACK-021", "has no row éxito in the base"), ("HACK-022", "lines")):
+        expect(by[t] and "cannot be written in Paths" in by[t][0] and "no entry to paste" in by[t][0] and words in by[t][0], "%s: %s" % (t, got))
+    expect(by["HACK-030"] and "`#Ñandú` cannot be written in Paths" in by["HACK-030"][0] and "v.py#ñandú#ok" not in text,
+           "a part that cannot be written is left out of the entry and said: %s" % got)
+    # 3. a shell function named foo:bar: the kit's refusal, whole
+    expect(by["HACK-040"] and "cannot be written in Paths" in by["HACK-040"][0] and "the region kind foo: is unknown to this uak" in by["HACK-040"][0], "foo:bar: %s" % got)
+    # a task left with the whole file still waits for those that got an entry, and a line says so
+    still = [l for l in got if "keep `u.py` whole" in l or "keeps `u.py` whole" in l]
+    expect(still and "HACK-010" in still[-1] and "HACK-012" in still[-1] and all(t in still[-1] for t in ("HACK-011", "HACK-013", "HACK-014")) and "still wait" in still[-1],
+           "the tasks left whole are told they still wait: %s" % got)
+    # the JSON says the same
+    js = {x["task"]: x for x in data["fixes"]}
+    for t in ("HACK-010", "HACK-012", "HACK-020", "HACK-021", "HACK-022", "HACK-040"):
+        expect(js[t]["with"] is None and js[t]["how"] == "not-writable" and js[t]["why"], "json %s: %s" % (t, js[t]))
+    expect(js["HACK-030"]["with"] == "v.py#ok" and [x["region"] for x in js["HACK-030"]["refused"]] == ["#Ñandú"], "json partial: %s" % js["HACK-030"])
+    expect(js["HACK-010"]["waits_for"] == ["HACK-011", "HACK-013", "HACK-014"], "json: who it still waits for: %s" % js["HACK-010"])
+    # end to end: pasted, the plan still holds the real files, regions as offered, and none of them waits for another
+    tasks = [(t, p) for t, p, _ in named_]
+    pasted_entries_hold_what_they_say(f, tasks, data, ["u.py", "t.md", "v.py", "r1.sh"])
+    return "no phantom file, the kit's reasons"
+
+
+PROP_SEED = 20261201
+ACCENTED = "áéíóúñüÁÉÍÓÚÑÜ"
+
+
+def prop_files(seed):
+    """A shell file with 22 functions and 8 marked blocks, and a Markdown table of 16 rows, names drawn from `seed` over
+    ASCII, accented letters, capitals, digits and _ . : - $ (a block takes $; a function and a row take the rest), with a
+    few families on purpose: a name and name.x, a name with an accented capital and the same name folded, ok and Ok."""
+    import random
+    import string
+    rnd = random.Random(seed)
+    tail = string.ascii_letters + string.digits + "_.:-" + ACCENTED
+
+    def word(first, rest, n):
+        return rnd.choice(first) + "".join(rnd.choice(rest) for _ in range(rnd.randint(0, n)))
+    funcs = []
+    while len(funcs) < 16:
+        w = word(string.ascii_letters + "_", tail, 5)
+        if w not in funcs:
+            funcs.append(w)
+    funcs += [funcs[0] + ".x1", funcs[1] + "-b", "ok", "Ok", "aÑo", "año"]
+    blocks = []
+    while len(blocks) < 8:
+        w = word(string.ascii_letters + string.digits + "_.$-", string.ascii_letters + string.digits + "_.$-", 5)
+        if w not in blocks:
+            blocks.append(w)
+    rows = []
+    while len(rows) < 12:
+        w = word(string.ascii_letters + ACCENTED, tail, 4)
+        if w not in rows:
+            rows.append(w)
+    rows += ["Ñu", "ñu", "ok", "Ok"]
+    sh = "".join("%s() {\n  echo %d\n}\n\n" % (n, i) for i, n in enumerate(funcs))
+    sh += "".join("# uak-region:begin %s\nV%d=1\n# uak-region:end %s\n\n" % (n, i, n) for i, n in enumerate(blocks))
+    md = "# p\n\n| Key | What |\n|---|---|\n" + "".join("| %s | %d |\n" % (n, i) for i, n in enumerate(rows))
+    return sh, md, rnd
+
+
+def every_offered_entry_reads_back_as_built(r):
+    f = r.fixture("pc-property", count=1)
+    config(f, Plan_Channel="claims")
+    sh, md, rnd = prop_files(PROP_SEED)
+    add_base(r, f, {"prop.sh": sh, "prop.md": md})
+    tmp = f.worktrees[0] / "prop-list"
+    tmp.mkdir(exist_ok=True)
+    listed = {}
+    for name, text in (("prop.sh", sh), ("prop.md", md)):
+        (tmp / name).write_text(text, encoding="utf-8")
+        listed[name] = [l.split("\t")[0] for l in subprocess.run([sys.executable, str(REGIONS_PY), "list", str(tmp / name)], capture_output=True,
+                                                                  check=True).stdout.decode("utf-8").splitlines() if l]
+    expect(len(listed["prop.sh"]) >= 28 and len(listed["prop.md"]) >= 14, "the base has the names drawn: %s" % listed)
+    tasks, secs = [], []
+    for i in range(16):
+        fl = "prop.sh" if i < 10 else "prop.md"
+        pick = rnd.sample(listed[fl], rnd.randint(1, 3))
+        words = [n.split(":", 1)[1] if n.startswith(("block:", "row:")) else n for n in pick]
+        tid = "HACK-%03d" % (200 + i)
+        tasks.append((tid, fl))
+        secs.append(timed(tid, fl, acceptance=" and ".join("`%s`" % w for w in words)))
+    out, data = check_with_json(f, plan_file(f, *secs))
+    got = fixes(out)
+    text_entries = sorted(re.findall(r"in its Paths write `([^`]*)`", "\n".join(got)))
+    json_entries = sorted(x["with"] for x in data["fixes"] if x.get("with"))
+    expect(text_entries == json_entries, "the text and the JSON offer the same entries: %s / %s" % (text_entries, json_entries))
+    refused = [x for x in data["fixes"] if x.get("how") == "not-writable"] + [y for x in data["fixes"] for y in x.get("refused", [])]
+    expect(all((x.get("why") or "").strip() for x in refused), "every refusal says why: %s" % refused)
+    expect(len(json_entries) >= 4 and len(refused) >= 2, "seed %d draws both kinds: %d offered, %d refused: %s" % (PROP_SEED, len(json_entries), len(refused), got))
+    pasted_entries_hold_what_they_say(f, tasks, data, ["prop.sh", "prop.md"])
+    return "seed %d: %d + %d names, 16 tasks, %d entries offered and read back, %d refused" % (
+        PROP_SEED, len(listed["prop.sh"]), len(listed["prop.md"]), len(json_entries), len(refused))
+
+
+def the_small_follow_ups(r):
+    f = r.fixture("pc-follow", count=1)
+    config(f, Plan_Channel="claims")
+    odd = "it's $(x).py"
+    add_base(r, f, {odd: TWO_FUNCS, "full.py": TWO_FUNCS, "w.py": TWO_FUNCS})
+    # the listing command is quoted for the shell: pasted, it lists the file instead of splitting or running $( )
+    out = run_check(f, plan_file(f, timed("HACK-010", odd), timed("HACK-011", odd)))
+    cmd = "%s 'it'\"'\"'s $(x).py'" % LISTING
+    line = [l for l in fixes(out) if "no entry to paste" in l]
+    expect(line and "`%s` lists them" % cmd in line[0], "quoted for the shell: %s" % fixes(out))
+    listed = r.run([r.bash, "-c", cmd], cwd=f.seed, allowed=None)
+    expect(listed.returncode == 0 and listed.stdout.startswith("q\t"), "pasted into a shell, it lists the file: %s %s" % (listed.stdout, listed.stderr))
+    # every region taken: no examples sentence with an empty list
+    out = run_check(f, plan_file(f, timed("HACK-020", "full.py#q"), timed("HACK-021", "full.py#r"), timed("HACK-022", "full.py")))
+    line = [l for l in fixes(out) if l.startswith("FIX HACK-022:")]
+    expect(line and "Syntax examples" not in line[0] and not line[0].endswith(": .") and line[0].endswith("."), "no empty examples: %s" % fixes(out))
+    # two tasks that name the same region keep the file whole and still wait for the one that got an entry: said
+    path = plan_file(f, timed("HACK-030", "w.py", acceptance="`q`"), timed("HACK-031", "w.py", acceptance="`q` too"), timed("HACK-032", "w.py", acceptance="`r`"))
+    out, data = check_with_json(f, path)
+    still = [l for l in fixes(out) if "keep `w.py` whole" in l]
+    expect(still and still[0].startswith("FIX HACK-030, HACK-031 keep `w.py` whole") and "still wait for HACK-032" in still[0], "said: %s" % fixes(out))
+    expect([x.get("waits_for") for x in data["fixes"] if x["task"] == "HACK-030"] == [["HACK-032"]], "json: %s" % data["fixes"])
+    # past the third task each gets its own entry, never "each as above"
+    funcs = ["plan_check_run", "plan_mutate", "plan_reads_check", "plan_amend_mutate", "plan_regions_check", "plan_waits_notice"]
+    out = run_check(f, plan_file(f, *[timed("HACK-%03d" % (40 + i), PLAN_SH, acceptance="`%s`" % n) for i, n in enumerate(funcs)]))
+    got = fixes(out)
+    for i, n in enumerate(funcs):
+        expect(any(l.startswith("FIX HACK-%03d: in its Paths write `%s#%s` instead of" % (40 + i, PLAN_SH, n)) for l in got), "own entry for HACK-%03d: %s" % (40 + i, got))
+    expect(not any("each as above" in l for l in got), "no collapse: %s" % got)
+    return "quoted, no empty examples, still waits said, no collapse"
+
+
+TESTS += [names_the_kit_reads_otherwise_are_not_offered, every_offered_entry_reads_back_as_built, the_small_follow_ups]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
