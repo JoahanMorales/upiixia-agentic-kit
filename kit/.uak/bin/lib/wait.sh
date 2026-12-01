@@ -18,7 +18,7 @@ wait_free_holders() {
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] || continue
     owner=$(field "$c" Owner); [ "$owner" != "$AGENT" ] || continue
-    normalize_paths "$(field "$c" Paths)" > "$TXROOT/wait-held" 2>/dev/null || continue
+    held_norm "$c" > "$TXROOT/wait-held" 2>/dev/null || continue
     overlaps "$TXROOT/wait-free" "$TXROOT/wait-held" || continue
     free=1; hid=$(field "$c" ID)
     say "HELD $WAIT_REGION by $hid ($owner)"
