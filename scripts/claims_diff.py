@@ -49,6 +49,9 @@ WHO = re.compile(r" \| Harness: [^|\n]* \| Model: [^|\n]*$|^(?:Harness|Model|Par
 # UAK-208 records the forge checks of the verdict: a `Checks: X` line in the review record and ` (checks X)` in the
 # review event. The old engine records neither; nothing else about the review is left out.
 CHECKS = re.compile(r"^Checks: .*\n| \(checks (?:green|red|running|unknown)\)", re.M)
+# UAK-226 narrows a handed-in task's reserve into fields of their own (`Holds:`, `Held:`, `Narrowed:`, `Not-Narrowed:`)
+# and prints one `NARROW: ...` line at the hand-in. The old engine has none; every other byte is still compared.
+NARROW = re.compile(r"^(?:Holds|Held|Narrowed|Not-Narrowed): .*\n|^NARROW: .*\n", re.M)
 SUBSTATE = re.compile(r"^Review: .*\n|^Review \(what each REVIEW task waits for[^\n]*\n(?:[A-Z][A-Z0-9]*-[0-9]+ \| [^\n]*\n)*", re.M)
 
 
@@ -97,7 +100,7 @@ def normalize(text, base, shas=None):
     for sha, label in (shas or {}).items():
         text = re.sub(r"(?<![0-9a-f])%s[0-9a-f]{0,33}(?![0-9A-Za-z])" % sha[:7], "<SHA %s>" % label, text)
     text = TOKEN.sub("<CKSUM>", AGO.sub("(<AGO>)", TEMP.sub("<TMP>", text.replace("\r\n", "\n"))))
-    return CHECKS.sub("", SUBSTATE.sub("", WHO.sub("", VERSION.sub("<VERSION>", text))))
+    return CHECKS.sub("", NARROW.sub("", SUBSTATE.sub("", WHO.sub("", VERSION.sub("<VERSION>", text)))))
 
 
 def fixture_shas(r, f):
