@@ -22,7 +22,7 @@
       names.length ? h("div", { class: "opts" }, names.map(function (def) {
         return h("button", { type: "button", class: "opt", "data-c": def.n, disabled: have[def.n] ? "" : null, on: function () { tilePlace(def.n, def); } }, [guard(def.n, function () { return tileNode(def, d, "S", h("span", { class: "chip", text: have[def.n] ? L('Placed') : L('Add') })); }), h("span", { class: "oq", text: ASK[def.n]() })]);
       })) : h("p", { class: "empty1", text: L('Checks and Deployment are coming.') }),
-      h("p", { class: "why", text: L('Or say what you want to see: run this in your project\'s folder') }), copyBox(AG_ASK)]);
+      h("div", { class: "dh" }, [h("div", { class: "th2" }, [h("span", { class: "sub", text: L('Or say what you want to see: run this in your project\'s folder') }), copyBox(AG_ASK)])])]);
   }
   function sizeControls(def, lay, sz) {
     var title = def.spec ? def.n : def.title();   // an attribute never carries the text of a spec
