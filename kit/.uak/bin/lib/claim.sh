@@ -78,13 +78,11 @@ check_collisions() {
       # UAK-160 (kit-a1) on setup.py#run_action". A whole-path overlap keeps today's sentence word for word.
       # The way out (UAK-226) follows the first line, which stays as it was: what the holder changed so far, whether it is
       # handed in, the Paths that would not wait. A probe of `uak next` says none of it and fetches nothing.
-      local on way=; on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths")
+      local on way= nl=$'\n'; on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths")
       [ -n "${UAK_PROBE:-}" ] || way=$(claim_way_out "$other" 2>/dev/null)
-      [ -z "$on" ] || UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)) on ${on#*$'\t'}; pick another task, or wait once: uak wait $(field "$other" ID) --for free ${on%%$'\t'*} (retrying the claim changes nothing).${way:+
-$way}"
+      [ -z "$on" ] || UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)) on ${on#*$'\t'}; pick another task, or wait once: uak wait $(field "$other" ID) --for free ${on%%$'\t'*} (retrying the claim changes nothing).${way:+$nl$way}"
       # Why (Hacktoberfest): one agent retried "overlaps HACK-028" and "depends on HACK-028" 14 times in 40 min.
-      UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)); pick another task, or wait once: uak wait $(field "$other" ID) --for integrated (retrying the claim changes nothing).${way:+
-$way}"
+      UAK_CODE=overlap conflict "$ID overlaps $(field "$other" ID) ($(field "$other" Owner)); pick another task, or wait once: uak wait $(field "$other" ID) --for integrated (retrying the claim changes nothing).${way:+$nl$way}"
     fi
   done
 }
