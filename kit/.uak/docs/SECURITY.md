@@ -148,6 +148,17 @@ Anyone who can push to the repository can push to `claims`, and uak's commits th
 - Still trust-on-push: a collaborator who pushes raw commits to `claims` can forge a review by an existing identity or publish a backlog entry. With collaborators you do not trust, use `Review-Mode: gh` (approvals are GitHub reviews) and protect `main` with required reviews; the gate then cannot merge without them.
 
 
+## An agent acts on the dashboard (UAK-217)
+
+`uak dash ui` is a closed set of actions (`place remove size move accent hide show title`) on the person's own arrangement.
+
+- **Closed.** Every name, size, part and accent is checked against its list with `fullmatch` (a trailing newline is no name); a title is 1 to 40 characters with no
+  control character, no C1 character (U+0085), no line or paragraph separator (U+2028, U+2029), no address. A refusal is one sentence that lists the valid values and changes nothing.
+- **Only the person's file.** The actions write `agent-ui.json` in the git directory of the checkout (`uak-dash/`), under a lock, through a new temporary file renamed onto it.
+  The team's `.uak/dash/layout.json`, `PROJECT.md`, the claims and the tasks are never written; the team's layout stays the act of the project's human.
+- **Recorded and bounded.** Each action keeps who (`UAK_AGENT`, validated) and when; the last 20 are kept, a file over 256 KiB is not read, and `--undo` takes them back.
+- **The page only shows.** It validates the record again, writes the agent's name and every text as text (never markup), and makes no request. `--state` prints only the dashboard's own data.
+
 ## Dashboard components written as specs (UAK-167)
 
 A dashboard component can be a spec: a JSON file in `.uak/dash/widgets/` (committed, so it is reviewed like code) or in the person's `~/.uak/dash/widgets/`

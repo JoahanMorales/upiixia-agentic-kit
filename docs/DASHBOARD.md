@@ -540,3 +540,21 @@ The look is stored in the layout, next to the arrangement, as `look` (a layout w
 `uak dash layout --save main=… tiles=… look=NAME:ACCENT:PART+PART,NAME:ACCENT:-` writes it (a dash means none; unknown names, accents and parts are refused;
 the file is replaced whole, like `--save` always does). The page reads the team's `look` for every viewer. A person's own arrangement (kept in the browser) keeps the look as it keeps the size: the arrangement a viewer starts from carries it, a move keeps it, names and values outside the lists are dropped, and an own arrangement written before the look has none, so the team's applies as before. A spec's own `accent` and `hide` are the default
 when the layout says nothing for it.
+
+## An agent acts on the dashboard (UAK-217)
+
+The person's own arrangement is kept in their browser, where an agent cannot reach it. `uak dash ui` gives an agent a closed set of actions on it, recorded in
+`.git/uak-dash/agent-ui.json` (the git directory of the checkout, beside the page's own output); `uak dash` carries the file to the page in `data.js`, and the page
+takes that arrangement once per change of the file. The page makes no request and grants nothing: it shows what the file says.
+
+```
+bash .uak/bin/uak dash ui --actions                  the actions with their values, as JSON
+bash .uak/bin/uak dash ui --state [--claims DIR]     what the person sees, as JSON: components placed (size, accent, hidden parts, the numbers they show), the ones offered
+bash .uak/bin/uak dash ui place NAME [SIZE]          also: remove NAME, size NAME SIZE, move NAME before|after OTHER, accent NAME TOKEN, hide|show NAME PART, title NAME "TEXT"
+bash .uak/bin/uak dash ui --undo                     takes back the last action, as many times as there are (the last 20 are kept)
+```
+
+Every action is validated like `layout --save` and the spec (closed lists, `fullmatch`) and refused with the sentence that lists the valid values. It needs `UAK_AGENT`, and
+records who and when. It never writes the team's layout, `PROJECT.md`, the claims or a task. Two agents acting at once take one lock, so no change is lost; a second that
+cannot get it in ten seconds is told to read the state again. The summary shows the last change in one line ("kit-a2 placed Review queue, 2 min ago") with the command that takes it back.
+`title` gives a spec another title for this person only (its file is not changed). Note: the first action of an agent replaces an arrangement kept only in the browser.
