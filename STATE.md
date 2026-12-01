@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796100387
+Updated: 1796100660
 AVAILABLE: UAK-222 UAK-223 UAK-224 UAK-225 UAK-226 UAK-227 UAK-228 UAK-229 
 CLAIMED: UAK-216 UAK-218 
 BLOCKED: -
@@ -15,11 +15,11 @@ UAK-218 | CLAIMED | kit-a3 | until 1796114787
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796083159 | deadline lease/UAK-221/1796079297 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796086154 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-221 Paths: kit/.uak/bin/hook, kit/.uak/tests/test_setup_language.py, kit/.uak/tests/test_hook_session_start
 - 1796090709 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-221 | Why: scope or criteria fixed before review
 - 1796100056 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-222 UAK-223 UAK-224 UAK-225 UAK-226 UAK-227 UAK-228 UAK-229 | Why: backlog without PR (Plan-Channel: claims)
 - 1796100387 | UAK-218 | paused the wizard field: workspace.js, screen-dashboard.html and a pages/dash part are outside Paths | Why: Spanish catalog and screens live in files the p
+- 1796100660 | deadline decision/UAK-218-1796099745/1796100645 | BLOCKED_OTHER_TASK | Option: build the command, the server request, docs and tests inside Paths; leave the wizard f
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
