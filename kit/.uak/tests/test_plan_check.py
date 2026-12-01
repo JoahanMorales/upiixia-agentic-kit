@@ -347,7 +347,9 @@ def a_live_task_of_the_board_counts(r):
     expect("HACK-001" in lines[0] and "HACK-010" in lines[0] and "agent-1" in lines[0] and "CLAIMED" in lines[0] and "whole" in lines[0],
            "the live task, its owner, its state and what it holds: %s" % lines)
     got = fixes(out)
-    expect(len(got) == 2, "two lines, the live task has no region named so no entry, the new one has: %s" % got)
+    expect(len(got) == 3, "three lines, the live task has no region named so no entry, the new one has, and those left whole still wait: %s" % got)
+    expect(got[2] == "FIX HACK-012, HACK-001 (live) keep `%s` whole (no entry above for them), so they still wait for HACK-010 even once the entries above are pasted: "
+           "one of them must wait, or order them with `Depends on`." % CLI_MD, "the tasks left whole still wait for the one with an entry: %s" % got)
     expect(got[0].startswith("FIX HACK-010: in its Paths write `%s#row:plan` instead of `%s`" % (CLI_MD, CLI_MD)), "the new task's own entry: %s" % got)
     expect(got[1].startswith("FIX HACK-012, HACK-001 (live, agent-1): their text names no region of `%s`, so there is no entry to paste" % CLI_MD)
            and "a live task is narrowed by an amend (the human runs `uak plan FILE --amend`)" in got[1], "the live task is named, with the amend that narrows it, and no entry: %s" % got)
@@ -726,8 +728,8 @@ def names_the_kit_reads_otherwise_are_not_offered(r):
     for t, phantom in (("HACK-010", "u.py#ñandú"), ("HACK-012", "u.py#árbol.m")):
         expect(by[t] and "cannot be written in Paths" in by[t][0] and "no entry to paste" in by[t][0] and "the file `%s`" % phantom in by[t][0],
                "%s: the kit's reading, no entry: %s" % (t, got))
-    expect("write `u.py#ñandú" not in text and "write `u.py#Árbol" not in text and "#ñandú`" not in " ".join(l for l in got if "in its Paths write" in l),
-           "no phantom entry offered: %s" % got)
+    written = re.findall(r"write `([^`]*)`", "\n".join(got))
+    expect(not any(bad in e for e in written for bad in ("u.py#ñandú", "Ñandú", "rbol", "foo:bar", "Ünï", "Éxito")), "no entry that the kit reads otherwise is offered: %s" % written)
     for t, entry in (("HACK-011", "u.py#ok"), ("HACK-013", "u.py#Ok"), ("HACK-014", "u.py#nandu"), ("HACK-023", "t.md#row:ñandú"),
                      ("HACK-024", "t.md#row:ok"), ("HACK-030", "v.py#ok"), ("HACK-031", "v.py#other"), ("HACK-041", "r1.sh#baz")):
         expect(by[t] and by[t][0].startswith("FIX %s: in its Paths write `%s` instead of" % (t, entry)), "%s gets %s: %s" % (t, entry, got))
@@ -759,60 +761,58 @@ ACCENTED = "áéíóúñüÁÉÍÓÚÑÜ"
 
 
 def prop_files(seed):
-    """A shell file with 22 functions and 8 marked blocks, and a Markdown table of 16 rows, names drawn from `seed` over
-    ASCII, accented letters, capitals, digits and _ . : - $ (a block takes $; a function and a row take the rest), with a
-    few families on purpose: a name and name.x, a name with an accented capital and the same name folded, ok and Ok."""
+    """A shell file with 22 functions, a file with no parser with 8 marked blocks and a Markdown table of 16 rows, names
+    drawn from `seed` over ASCII, accented letters, capitals, digits and _ . : - $ (a block takes $; a function and a
+    row take the rest), with a few families on purpose: a name and name.x1, a name with an accented capital and the
+    same name folded, ok and Ok. The blocks have a file of their own: a block overlaps every function of its file."""
     import random
     import string
     rnd = random.Random(seed)
     tail = string.ascii_letters + string.digits + "_.:-" + ACCENTED
 
-    def word(first, rest, n):
-        return rnd.choice(first) + "".join(rnd.choice(rest) for _ in range(rnd.randint(0, n)))
-    funcs = []
-    while len(funcs) < 16:
-        w = word(string.ascii_letters + "_", tail, 5)
-        if w not in funcs:
-            funcs.append(w)
+    def draw(k, first, rest, n):
+        out = []
+        while len(out) < k:
+            w = rnd.choice(first) + "".join(rnd.choice(rest) for _ in range(rnd.randint(0, n)))
+            if w not in out:
+                out.append(w)
+        return out
+    funcs = draw(16, string.ascii_letters + "_", tail, 5)
     funcs += [funcs[0] + ".x1", funcs[1] + "-b", "ok", "Ok", "aÑo", "año"]
-    blocks = []
-    while len(blocks) < 8:
-        w = word(string.ascii_letters + string.digits + "_.$-", string.ascii_letters + string.digits + "_.$-", 5)
-        if w not in blocks:
-            blocks.append(w)
-    rows = []
-    while len(rows) < 12:
-        w = word(string.ascii_letters + ACCENTED, tail, 4)
-        if w not in rows:
-            rows.append(w)
-    rows += ["Ñu", "ñu", "ok", "Ok"]
+    blocks = draw(8, string.ascii_letters + string.digits + "_.$-", string.ascii_letters + string.digits + "_.$-", 5)
+    rows = draw(12, string.ascii_letters + ACCENTED, tail, 4) + ["Ñu", "ñu", "ok", "Ok"]
     sh = "".join("%s() {\n  echo %d\n}\n\n" % (n, i) for i, n in enumerate(funcs))
-    sh += "".join("# uak-region:begin %s\nV%d=1\n# uak-region:end %s\n\n" % (n, i, n) for i, n in enumerate(blocks))
+    cfg = "".join("# uak-region:begin %s\nV%d=1\n# uak-region:end %s\n\n" % (n, i, n) for i, n in enumerate(blocks))
     md = "# p\n\n| Key | What |\n|---|---|\n" + "".join("| %s | %d |\n" % (n, i) for i, n in enumerate(rows))
-    return sh, md, rnd
+    return {"prop.sh": sh, "prop.cfg": cfg, "prop.md": md}, rnd
 
 
 def every_offered_entry_reads_back_as_built(r):
     f = r.fixture("pc-property", count=1)
     config(f, Plan_Channel="claims")
-    sh, md, rnd = prop_files(PROP_SEED)
-    add_base(r, f, {"prop.sh": sh, "prop.md": md})
+    files, rnd = prop_files(PROP_SEED)
+    add_base(r, f, files)
     tmp = f.worktrees[0] / "prop-list"
     tmp.mkdir(exist_ok=True)
     listed = {}
-    for name, text in (("prop.sh", sh), ("prop.md", md)):
+    for name, text in files.items():
         (tmp / name).write_text(text, encoding="utf-8")
         listed[name] = [l.split("\t")[0] for l in subprocess.run([sys.executable, str(REGIONS_PY), "list", str(tmp / name)], capture_output=True,
                                                                   check=True).stdout.decode("utf-8").splitlines() if l]
-    expect(len(listed["prop.sh"]) >= 28 and len(listed["prop.md"]) >= 14, "the base has the names drawn: %s" % listed)
+    expect(sum(len(v) for v in listed.values()) >= 42, "the base has the names drawn: %s" % listed)
+    # each task names its own share of a file's names (1 to 3, shuffled by the seed): what makes two of them wait is
+    # then only how the kit reads them (a name read as another, a family of names), never one name named twice
     tasks, secs = [], []
-    for i in range(16):
-        fl = "prop.sh" if i < 10 else "prop.md"
-        pick = rnd.sample(listed[fl], rnd.randint(1, 3))
-        words = [n.split(":", 1)[1] if n.startswith(("block:", "row:")) else n for n in pick]
-        tid = "HACK-%03d" % (200 + i)
-        tasks.append((tid, fl))
-        secs.append(timed(tid, fl, acceptance=" and ".join("`%s`" % w for w in words)))
+    for fl, names in listed.items():
+        names = list(names)
+        rnd.shuffle(names)
+        while names:
+            k = min(len(names), rnd.randint(1, 3))
+            pick, names = names[:k], names[k:]
+            words = [n.split(":", 1)[1] if n.startswith(("block:", "row:")) else n for n in pick]
+            tid = "HACK-%03d" % (200 + len(tasks))
+            tasks.append((tid, fl))
+            secs.append(timed(tid, fl, acceptance=" and ".join("`%s`" % w for w in words)))
     out, data = check_with_json(f, plan_file(f, *secs))
     got = fixes(out)
     text_entries = sorted(re.findall(r"in its Paths write `([^`]*)`", "\n".join(got)))
@@ -820,17 +820,17 @@ def every_offered_entry_reads_back_as_built(r):
     expect(text_entries == json_entries, "the text and the JSON offer the same entries: %s / %s" % (text_entries, json_entries))
     refused = [x for x in data["fixes"] if x.get("how") == "not-writable"] + [y for x in data["fixes"] for y in x.get("refused", [])]
     expect(all((x.get("why") or "").strip() for x in refused), "every refusal says why: %s" % refused)
-    expect(len(json_entries) >= 4 and len(refused) >= 2, "seed %d draws both kinds: %d offered, %d refused: %s" % (PROP_SEED, len(json_entries), len(refused), got))
-    pasted_entries_hold_what_they_say(f, tasks, data, ["prop.sh", "prop.md"])
-    return "seed %d: %d + %d names, 16 tasks, %d entries offered and read back, %d refused" % (
-        PROP_SEED, len(listed["prop.sh"]), len(listed["prop.md"]), len(json_entries), len(refused))
+    expect(len(json_entries) >= 6 and len(refused) >= 3, "seed %d draws both kinds: %d offered, %d refused: %s" % (PROP_SEED, len(json_entries), len(refused), got))
+    pasted_entries_hold_what_they_say(f, tasks, data, list(files))
+    return "seed %d: %d names in 3 files, %d tasks, %d entries offered and read back, %d refused" % (
+        PROP_SEED, sum(len(v) for v in listed.values()), len(tasks), len(json_entries), len(refused))
 
 
 def the_small_follow_ups(r):
     f = r.fixture("pc-follow", count=1)
     config(f, Plan_Channel="claims")
     odd = "it's $(x).py"
-    add_base(r, f, {odd: TWO_FUNCS, "full.py": TWO_FUNCS, "w.py": TWO_FUNCS})
+    add_base(r, f, {odd: TWO_FUNCS, "full.py": TWO_FUNCS, "w.py": TWO_FUNCS, "fam.py": "class A:\n    def b(self):\n        return 1\n"})
     # the listing command is quoted for the shell: pasted, it lists the file instead of splitting or running $( )
     out = run_check(f, plan_file(f, timed("HACK-010", odd), timed("HACK-011", odd)))
     cmd = "%s 'it'\"'\"'s $(x).py'" % LISTING
@@ -848,6 +848,12 @@ def the_small_follow_ups(r):
     still = [l for l in fixes(out) if "keep `w.py` whole" in l]
     expect(still and still[0].startswith("FIX HACK-030, HACK-031 keep `w.py` whole") and "still wait for HACK-032" in still[0], "said: %s" % fixes(out))
     expect([x.get("waits_for") for x in data["fixes"] if x["task"] == "HACK-030"] == [["HACK-032"]], "json: %s" % data["fixes"])
+    # two names that differ and overlap for uak (a class and its method) are said as such, never "both name"
+    path = plan_file(f, timed("HACK-035", "fam.py", acceptance="`A`"), timed("HACK-036", "fam.py", acceptance="`A.b`"))
+    out, data = check_with_json(f, path)
+    expect(fixes(out) == ["FIX HACK-035 and HACK-036: `#A` (HACK-035) and `#A.b` (HACK-036) of `fam.py` overlap by uak's rule (a region holds its methods, "
+                          "a block holds every region of its file): one of them must wait, or order them with `Depends on`."], "overlapping names: %s" % fixes(out))
+    expect(sorted((x["task"], x["how"], x["with"]) for x in data["fixes"]) == [("HACK-035", "overlapping", None), ("HACK-036", "overlapping", None)], "json: %s" % data["fixes"])
     # past the third task each gets its own entry, never "each as above"
     funcs = ["plan_check_run", "plan_mutate", "plan_reads_check", "plan_amend_mutate", "plan_regions_check", "plan_waits_notice"]
     out = run_check(f, plan_file(f, *[timed("HACK-%03d" % (40 + i), PLAN_SH, acceptance="`%s`" % n) for i, n in enumerate(funcs)]))
