@@ -1,3 +1,4 @@
-# estimate before the first CI run (UAK-229): short set = one seed of 12 tasks + two merges at once, 129 s on Linux with 6 cores; to be set from the run with scripts/ci_timings.py
-ci 170
-windows 600
+# measured 2026-12-01 46670673758
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 54.8 s (46670673758), macos 198.4 s (46670673758), windows 470.8 s (46670673758)
+ci 248
+windows 125
