@@ -60,19 +60,29 @@ thin launcher with no dependencies and no `postinstall` that carries the install
 by version (`@7.0.0`), published from CI on the tag with provenance; on Windows it finds Git Bash or says how to get
 it. The name is free on npm (`uak` is taken). Needs the human's npm account and a token as a repository secret.
 
-**v7.0 · A kit that improves itself, behind a gate.** Scenario evals (`uak eval`): seeded mini-repos that replay each
-failure class of the black boxes against the engine, reported as k of n; mutation tests of the guard and the gates (remove
-a rule, a scenario must fail). While agents work: a repeated error in a session brings its lesson into context, and a
-correction made twice becomes a candidate check. After an event: `uak improve` clusters the black box, proposes a
-lesson, a hint or a rule as a PR, and it is adopted only if the evals pass and a human approves; it never edits the guard
-or the gates, and every adoption can be reverted.
+**v7.0 · Many agents on the same files, without waiting for nothing.** The parallel engine, built on what a processor
+does. Finer reserves: a constant, a table or one entry of a list is held like a function, and the merge keeps the entries
+of two tasks. A task that is handed in holds only what it wrote. A task starts on the work it depends on while that work
+waits for its review, and what stands on unmerged work is kept apart until it is safe. Approved tasks are merged
+together: one run of CI for all, and the base is the commit that was tested. The plan's check says which tasks will wait,
+how long the plan takes at best and what to write instead, so that the agent that plans uses it. It is measured (how wide
+the work was, how much of the waiting was for nothing) and proved by one test: many agents, every order, a merge killed
+half way, and the result is what one agent after another would have made. Plan: `docs/plans/v70-parallel.md`. Order
+decided by the human on 2026-11-30: the engine, then an existing project, then the kit that improves itself.
 
 **v7.1 · Marathon in a codebase that already exists.** `install --adopt`: reads the stack, the test command and the CI
 that are there, writes a short PROJECT.md and a map for a human to trim, takes over no file; tasks imported from the
 issues the team already has; a pilot scope (one module's paths) before the whole repo; quality gates that use the
 project's own checks. Two modes stay (sprint, marathon): adoption is a way to install marathon, not a third mode.
 
-**v7.2 · The project's video.** `uak video`: a script built only from the repo's facts, ElevenLabs narration with word
+**v7.2 · A kit that improves itself, behind a gate.** Scenario evals (`uak eval`): seeded mini-repos that replay each
+failure class of the black boxes against the engine, reported as k of n; mutation tests of the guard and the gates (remove
+a rule, a scenario must fail). While agents work: a repeated error in a session brings its lesson into context, and a
+correction made twice becomes a candidate check. After an event: `uak improve` clusters the black box, proposes a
+lesson, a hint or a rule as a PR, and it is adopted only if the evals pass and a human approves; it never edits the guard
+or the gates, and every adoption can be reverted.
+
+**v7.3 · The project's video.** `uak video`: a script built only from the repo's facts, ElevenLabs narration with word
 timings, real captures of the app, the terminal and the dashboard, a HyperFrames render with burned captions and a
 measured MP4; `/uak-video` runs it end to end. Plan: `docs/plans/video.md` (written 2026-11-10, not published yet).
 
@@ -84,9 +94,9 @@ Waiting: the fork with the TLA+ model of claims, the revert rate in `stats`, WHY
 - **Process targets of the claims engine.** v6.0 shipped the redesign below (persistent claims repo, reads without a
   checkout, tip-keyed cache, reused worktree), but the counts did not reach their targets: `next` 93 processes (target
   40), `status` 61 (30), `heartbeat` 139 (20), kept as expected failures in `test_claims_perf`. The reads are in v6.8 (UAK-130); `heartbeat` stays open.
-- A harness eval set from black box failures, run per release → v7.0 (`uak eval`).
+- A harness eval set from black box failures, run per release → v7.2 (`uak eval`; the test of v7.0's engine is its first scenario).
 - Token budgets per task (`Token-Budget`, warned by `next`) → v6.7.
-- Lessons ranked by how often they were recalled, expiry for stale ones → v7.0.
+- Lessons ranked by how often they were recalled, expiry for stale ones → v7.2.
 - A live Windows Cursor session and a live Codex session with the rewritten hooks, drift recorded with `uak bb`.
 - Antigravity CLI support (the successor of Gemini CLI) once its hook and config docs settle.
 - Cursor token spend, if Cursor publishes a usage API or a local log.
