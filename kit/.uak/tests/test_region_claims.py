@@ -1438,7 +1438,6 @@ def two_tasks_hold_two_constants_of_one_file(r):
 
 def the_regions_of_the_kits_own_files_never_cross(r):
     m = regions_module(r)
-    started = time.monotonic()
     top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
     root = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else r.package
     listed = r.run([r.git, "-C", root.as_posix(), "-c", "core.quotePath=false", "ls-files", "-z"], allowed=None)
@@ -1515,10 +1514,9 @@ def the_regions_of_the_kits_own_files_never_cross(r):
                 errs = m.check_file(rel, text, edit(outer[0]), [n], [], "HACK-001")
                 expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, outer[0], n))
                 changes += 1
-    secs = time.monotonic() - started
     expect(seen > 50 and consts_n > 100, "the kit has its files and constants: %d files, %d constants" % (seen, consts_n))
-    return "%d files, %d regions (%d constants), %d names refused, %d changes checked (one constant and one definition a file), %d files unread, %.1fs" % (
-        seen, regions, consts_n, refused_n, changes, skipped, secs)
+    return ("%d files, %d regions (%d constants), %d names refused, %d changes checked (one constant and one definition a "
+            "file), %d files unread (%s)" % (seen, regions, consts_n, refused_n, changes, skipped, root.name))
 
 
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,

@@ -356,8 +356,520 @@ def block_regions(lines):
 
 
 def top_statements(path, text, found=None):
-    """UAK-222 (stub): the statements at the top of a file that give a name its value."""
-    return {}, {}
+    """UAK-222: the statements at the top of a file that give a name its value, held like a function: ({name: [(first,
+    last)]}, {name: sentence}). A region is the whole statement (every line of a list, a table or a string) with the
+    comments right above it. A name is refused, with the lines of each, when it is given a value more than once at the top
+    (twice, `+=`, both arms of an `if`), when it is also a function or a class, when it is not the first of several names
+    one statement gives (two names are never one region: tasks are compared by name), and when the end of its statement
+    cannot be told for certain (never a guessed span). Python: assignments, read with `ast`; shell: `NAME=…`, `readonly`,
+    `export`, `declare`/`typeset` and arrays, outside every function and here-document; JavaScript: `const`, `let`, `var`
+    at column 0, read with the scanner of js_context (no parser here). found: (regs, kind, lines) from find_regions; None
+    reads them from find_regions (the tables it keeps beside its result: the table of definitions stays as it was)."""
+    if found is None:
+        regs = find_regions(path, text)[0]
+        return dict(getattr(regs, "consts", {})), dict(getattr(regs, "refused", {}))
+    regs, kind, lines = found
+    if kind not in ("python", "shell", "js"):
+        return {}, {}
+    import bisect
+    total = len(lines)
+    defs = {n: sp for n, sp in regs.items() if not n.startswith(("block:", "row:"))}
+    in_def = set()
+    for sp in defs.values():
+        for s, e in sp:
+            in_def.update(range(s, e + 1))
+    gives = {}  # name -> [(how, first, last, extra)]: how is const (extra: the region's first line), with (extra: the
+    #             statement's first name), unsure (extra: why) or other (an import, a loop, `+=`, a nested assignment)
+
+    def give(name, how, a, b, extra=None):
+        gives.setdefault(name, []).append((how, a, b, extra))
+
+    def where(a, b):
+        return ("line %d" % a) if a == b else ("lines %d-%d" % (a, b))
+
+    if kind == "python":
+        tree = ast.parse(text.replace("\r\n", "\n"))  # python_regions parsed it already
+        scopes = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp,
+                  ast.GeneratorExp)
+        cookie = re.compile(r"^[ \t\f]*#.*?coding[:=]")
+
+        def bound(stmt):
+            """(line, column, name) of every name the statement binds at the top of the module, in source order."""
+            out = []
+
+            def walk(node):
+                for c in ast.iter_child_nodes(node):
+                    if isinstance(c, scopes):
+                        continue
+                    if isinstance(c, ast.Name) and isinstance(c.ctx, ast.Store):
+                        out.append((c.lineno, c.col_offset, c.id))
+                    elif isinstance(c, ast.alias) and c.name != "*":
+                        out.append((getattr(c, "lineno", stmt.lineno), getattr(c, "col_offset", 0), c.asname or c.name.split(".")[0]))
+                    elif isinstance(c, ast.ExceptHandler) and c.name:
+                        out.append((c.lineno, c.col_offset, c.name))
+                    elif type(c).__name__ in ("MatchAs", "MatchStar", "MatchMapping"):
+                        got = getattr(c, "rest" if type(c).__name__ == "MatchMapping" else "name", None)
+                        if got:
+                            out.append((c.lineno, c.col_offset, got))
+                    walk(c)
+            walk(stmt)
+            return sorted(out)
+
+        body = tree.body
+        for idx, node in enumerate(body):
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue  # python_regions has it (and every definition nested in an if or a try at the top)
+            names = bound(node)
+            a, b = node.lineno, node.end_lineno
+            if names and (isinstance(node, ast.Assign) or (isinstance(node, ast.AnnAssign) and node.value is not None)):
+                first = names[0][2]
+                if (idx and body[idx - 1].end_lineno >= a) or (idx + 1 < len(body) and body[idx + 1].lineno <= b):
+                    give(first, "unsure", a, b, "a line it shares with another statement (a `;`)")
+                else:
+                    start = max(comments_above(lines, a, 0, ("#",)), body[idx - 1].end_lineno + 1 if idx else 1)
+                    while start < a and start <= 2 and cookie.match(lines[start - 1]):
+                        start += 1  # the encoding line is the whole file's
+                    give(first, "const", a, b, start)
+                for line, _, nm in names[1:]:
+                    give(nm, "with", a, b, first)
+            else:
+                for line, _, nm in names:
+                    give(nm, "other", line, line)
+
+    elif kind == "shell":
+        ctx = shell_context(lines, lambda n: 0)
+        skip = heredoc_lines(lines)
+        full = "\n".join(lines) + "\n"
+        offs = [0]
+        for line in lines:
+            offs.append(offs[-1] + len(line) + 1)
+        head = re.compile(r"[ \t]*(?:(readonly|export|declare|typeset)((?:[ \t]+[-+][A-Za-z]+)*)[ \t]+)?"
+                          r"(?=[A-Za-z_][A-Za-z0-9_]*(?:\[|\+?=))")
+        word = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^\]\n]*\])?(\+?=)?")
+        nested = re.compile(r"(?:^|[;&|{(]|\b(?:then|do|else|elif)\b)[ \t]*(?:(?:export|readonly|declare|typeset|local)"
+                            r"(?:[ \t]+[-+]\w+)*[ \t]+)?([A-Za-z_]\w*)(?:\[[^\]]*\])?\+?=")
+
+        def clean(n):
+            return n not in in_def and n not in skip and ctx[n] == ((), False)
+
+        def value_end(i):
+            """The index just after the value that starts at i: quotes, $( ), ${ }, backquotes and an array ( ) may
+            hold spaces and newlines; -1 when it cannot be told."""
+            stack = []
+            if full.startswith("(", i):
+                stack.append("(")
+                i += 1
+            size = len(full)
+            while i < size:
+                c, top = full[i], (stack[-1] if stack else "")
+                if top == "'":
+                    j = full.find("'", i)
+                    if j < 0:
+                        return -1
+                    stack.pop()
+                    i = j + 1
+                elif top in ('"', "`", "$'"):
+                    if c == "\\":
+                        i += 2
+                    elif (top, c) in (('"', '"'), ("`", "`"), ("$'", "'")):
+                        stack.pop()
+                        i += 1
+                    elif top == '"' and full.startswith(("$(", "${"), i):
+                        stack.append(full[i:i + 2])
+                        i += 2
+                    elif top == '"' and c == "`":
+                        stack.append("`")
+                        i += 1
+                    else:
+                        i += 1
+                elif c == "\\":
+                    i += 2
+                elif full.startswith(("$(", "${", "$'"), i):
+                    stack.append(full[i:i + 2])
+                    i += 2
+                elif c in "'\"`":
+                    stack.append(c)
+                    i += 1
+                elif not stack:
+                    if c in " \t\n;&|<>":
+                        return i
+                    if c in "()":
+                        return -1
+                    i += 1
+                elif top == "${":
+                    if c == "}":
+                        stack.pop()
+                    i += 1
+                elif c == "#" and full[i - 1] in " \t\n(":
+                    j = full.find("\n", i)
+                    i = size if j < 0 else j
+                elif c == "(":
+                    stack.append("(")
+                    i += 1
+                elif c == ")":
+                    stack.pop()
+                    i += 1
+                else:
+                    i += 1
+            return -1
+
+        def statement(n):
+            """(how, names, last line or why) for the line n that starts with an assignment: const (only assignments,
+            one statement ending on a line of its own), other (assignments in a statement that does more), command (an
+            environment prefix: nothing is given), unsure."""
+            m = head.match(full, offs[n - 1])
+            if not m:
+                return None
+            kw, i, names, other = m.group(1), m.end(), [], False
+            while True:
+                w = word.match(full, i)
+                if w and w.group(3):
+                    names.append(w.group(1))
+                    other = other or bool(w.group(2)) or w.group(3) == "+="
+                    i = value_end(w.end())
+                    if i < 0:
+                        return "unsure", names, "a quote or a bracket it does not close"
+                elif w and kw and (w.end() == len(full) or full[w.end()] in " \t\n;"):
+                    i = w.end()  # export NAME, declare NAME: no value given
+                elif names and not kw:
+                    return "command", names, None
+                else:
+                    return "other", names, None
+                while full.startswith(("\\\n", " ", "\t"), i):
+                    i += 2 if full[i] == "\\" else 1
+                c = full[i] if i < len(full) else "\n"
+                if c == ";":
+                    i += 1
+                    while full.startswith((" ", "\t"), i):
+                        i += 1
+                    c = full[i] if i < len(full) else "\n"
+                    if c not in "\n#":
+                        return "other", names, None
+                if c == "#":
+                    i = full.find("\n", i)
+                    c = "\n"
+                if c == "\n":
+                    last = bisect.bisect_right(offs, i)  # the line of the newline that ends it
+                    break
+                if c in "&|<>()":
+                    return "other", names, None
+            body = full[offs[n - 1]:i]
+            if "<<" in body or re.search(r"\bcase\b", body):
+                return "unsure", names, "a here-document or a case in it"
+            if other or not names:
+                return "other", names, None
+            if any(k in in_def or k in skip or ctx[k] == ((), False) for k in range(n + 1, last + 1)) or \
+                    (last < total and ctx[last + 1] != ((), False)) or n in skip:
+                return "unsure", names, "the lines around it read differently to the shell reader"
+            return "const", names, last
+
+        n, done = 1, set()
+        while n <= total:
+            if not clean(n):
+                n += 1
+                continue
+            got = statement(n)
+            if got and got[0] == "const":
+                _, names, last = got
+                start = comments_above(lines, n, indent(lines[n - 1]), ("#",))
+                for k in range(n - 1, start - 1, -1):
+                    if not clean(k):
+                        start = k + 1
+                        break
+                give(names[0], "const", n, last, start)
+                for nm in names[1:]:
+                    give(nm, "with", n, last, names[0])
+                done.update(range(n, last + 1))
+                n = last + 1
+                continue
+            if got and got[0] == "unsure":
+                give(got[1][0], "unsure", n, n, got[2])
+                for nm in got[1][1:]:
+                    give(nm, "with", n, n, got[1][0])
+                done.add(n)
+            elif got and got[0] == "command":
+                done.add(n)
+                rest = lines[n - 1]
+                for mm in nested.finditer(rest):
+                    if mm.start() > indent(rest):
+                        give(mm.group(1), "other", n, n)
+            n += 1
+        for n in range(1, total + 1):
+            if n in done or n in in_def or n in skip:
+                continue
+            if any(k not in ("if", "elif", "else", "case", "do", "{", "(") for k, _ in ctx[n][0]):
+                continue  # inside a string or a $( ): text, or a command's own
+            for mm in nested.finditer(lines[n - 1]):
+                give(mm.group(1), "other", n, n)
+
+    else:
+        ctx = js_context(lines, lambda n: 0)
+        cont_end = set("+-*/%&|^!~?:=<>,.")
+        cont_words = ("in", "instanceof", "typeof", "void", "delete", "new", "await", "yield", "of", "as", "satisfies",
+                      "extends", "keyof")
+        cont_start = set(".([`,?:=*%&|^<>+-")
+        decl = re.compile(r"(?:export[ \t]+)?(?:const|let|var)[ \t]")
+        name_re = re.compile(JS_NAME + r"$")
+        assign = re.compile(r"(" + JS_NAME + r")[ \t]*(?:(?:[-+*/%&|^]|\*\*|<<|>>>?|&&|\|\||\?\?)?=(?!=)|\+\+|--)")
+        var_re = re.compile(r"(?:^|[^\w$.])var[ \t]+(" + JS_NAME + r")")
+
+        def scan(line, stack):
+            """js_context's reader on one line from its start stack: (stack after it, tokens (column, text, depth)).
+            A string's opening quote is a token, its end the token `a`, a regular expression `a`; comments none."""
+            stack, toks = list(stack), []
+            i, size, prev = 0, len(line), ""
+            while i < size:
+                top, c = (stack[-1] if stack else ""), line[i]
+                if top == "/*":
+                    j = line.find("*/", i)
+                    if j < 0:
+                        break
+                    stack.pop()
+                    i = j + 2
+                elif top in ("'", '"', "`"):
+                    if c == "\\":
+                        i += 2
+                        continue
+                    if c == top:
+                        stack.pop()
+                        prev = "a"
+                        toks.append((i, "a", len(stack)))
+                    elif top == "`" and line.startswith("${", i):
+                        stack.append("${")
+                        i += 1
+                    i += 1
+                elif c in " \t":
+                    i += 1
+                elif line.startswith("//", i):
+                    break
+                elif line.startswith("/*", i):
+                    stack.append("/*")
+                    i += 2
+                elif c in "'\"`":
+                    toks.append((i, c, len(stack)))
+                    stack.append(c)
+                    i += 1
+                elif c == "/" and (prev == "" or prev in JS_REGEX_AFTER or prev in JS_REGEX_WORDS):
+                    j, cls = i + 1, False
+                    while j < size and (line[j] != "/" or cls):
+                        if line[j] == "\\":
+                            j += 1
+                        elif line[j] in "[]":
+                            cls = line[j] == "["
+                        j += 1
+                    toks.append((i, "a", len(stack)))
+                    i, prev = j + 1, "a"
+                elif c in "{([":
+                    toks.append((i, c, len(stack)))
+                    stack.append(c)
+                    i, prev = i + 1, c
+                elif c in JS_CLOSE:
+                    if top in JS_CLOSE[c]:
+                        stack.pop()
+                    toks.append((i, c, len(stack)))
+                    i, prev = i + 1, c
+                elif c.isalnum() or c in "_$":
+                    j = i
+                    while j < size and (line[j].isalnum() or line[j] in "_$"):
+                        j += 1
+                    toks.append((i, line[i:j], len(stack)))
+                    i, prev = j, line[i:j]
+                else:
+                    toks.append((i, c, len(stack)))
+                    i, prev = i + 1, c
+            if stack and stack[-1] in ("'", '"') and not line.endswith("\\"):
+                stack.pop()
+            return stack, toks
+
+        def start_of(k):
+            return [c for c, _ in ctx[k]]
+
+        def next_code(k):
+            """(line, its tokens) of the first line after k with a token; (None, None) at the end of the file."""
+            for j in range(k + 1, total + 1):
+                toks = scan(lines[j - 1], start_of(j))[1]
+                if toks:
+                    return j, toks
+            return None, None
+
+        def statement(n):
+            """(last line, tokens (line, column, text, depth)) of the declaration at line n, or (None, why)."""
+            k, toks_all = n, []
+            while k <= total:
+                if k != n and k in in_def:
+                    return None, "it runs into a function"
+                stack, toks = scan(lines[k - 1], start_of(k))
+                if k < total and stack != start_of(k + 1):
+                    return None, "the reader of brackets and strings disagrees at line %d" % k
+                toks_all += [(k,) + t for t in toks]
+                semis = [t for t in toks if t[1] == ";" and t[2] == 0]
+                if semis:
+                    if any(t[0] > semis[0][0] for t in toks):
+                        return None, "line %d holds another statement after its `;`" % k
+                    return k, toks_all
+                if stack:
+                    k += 1
+                    continue
+                if not toks:
+                    k += 1
+                    continue
+                last = toks[-1][1]
+                if len(toks) > 1 and last in "+-" and toks[-2][1] == last and toks[-2][0] == toks[-1][0] - 1:
+                    return None, "line %d ends with %s" % (k, last * 2)
+                if last in cont_end or last in cont_words:
+                    k += 1
+                    continue
+                j, nxt = next_code(k)
+                if j is None:
+                    return k, toks_all
+                first = nxt[0][1]
+                if first in "+-" and len(nxt) > 1 and nxt[1][1] == first and nxt[1][0] == nxt[0][0] + 1:
+                    return None, "the line after it starts with %s" % (first * 2)
+                if first == "a":
+                    return None, "the line after it starts with a `/`"
+                if first in cont_start or first in ("in", "instanceof", "as", "satisfies"):
+                    k = j
+                    continue
+                if first in ("'", '"', "a", "@") or first[0].isalnum() or first[0] in "_$":
+                    return k, toks_all
+                return None, "the line after it starts with %s" % first
+            return None, "it is never closed"
+
+        def declared(toks):
+            """The names a declaration gives, in order; None when they cannot be told for certain."""
+            toks = [t for t in toks if not (t[3] == 0 and t[2] == ";")]
+            i = 0
+            while i < len(toks) and toks[i][2] in ("export", "const", "let", "var"):
+                i += 1
+            names = []
+            while i < len(toks):
+                t = toks[i]
+                if t[3] != 0:
+                    return None
+                if t[2] in ("{", "["):
+                    close = "}" if t[2] == "{" else "]"
+                    j = i + 1
+                    while j < len(toks) and not (toks[j][3] == 0 and toks[j][2] == close):
+                        j += 1
+                    inner = toks[i + 1:j]
+                    if j == len(toks) or any(x[3] != 1 or not (name_re.match(x[2]) or x[2] in ",:.") for x in inner):
+                        return None
+                    items, cur = [], []
+                    for x in inner + [(0, 0, ",", 1)]:
+                        if x[2] == ",":
+                            items.append([y[2] for y in cur])
+                            cur = []
+                        else:
+                            cur.append(x)
+                    for it in items:
+                        if t[2] == "[" and not it:
+                            continue
+                        if it[:3] == [".", ".", "."]:
+                            it = it[3:]
+                        if len(it) == 3 and it[1] == ":" and t[2] == "{":
+                            it = it[2:]
+                        if len(it) != 1 or not name_re.match(it[0]):
+                            return None
+                        names.append(it[0])
+                    i = j + 1
+                elif name_re.match(t[2]) and t[2] not in ("enum", "of", "in", "await", "yield"):
+                    names.append(t[2])
+                    i += 1
+                else:
+                    return None
+                if i < len(toks) and toks[i][2] == ":" and toks[i][3] == 0:  # a type
+                    while i < len(toks) and not (toks[i][3] == 0 and toks[i][2] in ("=", ",")):
+                        i += 1
+                if i < len(toks) and toks[i][2] == "=" and toks[i][3] == 0:
+                    while i < len(toks) and not (toks[i][3] == 0 and toks[i][2] == ","):
+                        i += 1
+                elif i < len(toks) and toks[i][2] != ",":
+                    return None
+                if i < len(toks):
+                    i += 1  # the comma before the next declarator
+            return names or None
+
+        jsx = path.lower().endswith((".jsx", ".tsx"))
+        n, done = 1, set()
+        while n <= total:
+            line = lines[n - 1]
+            if n in in_def or ctx[n] or not decl.match(line):
+                n += 1
+                continue
+            first = re.match(r"(?:export[ \t]+)?(?:const|let|var)[ \t]+(" + JS_NAME + r")", line)
+            label = first.group(1) if first else "line %d" % n
+            if jsx:
+                give(label, "unsure", n, n, "JSX, which this reader does not read")
+                n += 1
+                continue
+            last, got = statement(n)
+            names = declared(got) if last else None
+            if not last or not names:
+                why = got if not last else "names it cannot tell (a pattern with defaults or nesting, a type)"
+                give(label if first else "line %d" % n, "unsure", n, n, why)
+                n += 1
+                continue
+            start = comments_above(lines, n, 0, ("//", "/*", "*", "@"))
+            for k in range(n - 1, start - 1, -1):
+                if k in in_def or ctx[k] or k in done:
+                    start = k + 1
+                    break
+            give(names[0], "const", n, last, start)
+            for nm in names[1:]:
+                give(nm, "with", n, last, names[0])
+            done.update(range(n, last + 1))
+            n = last + 1
+        for n in range(1, total + 1):
+            if n in done or n in in_def:
+                continue
+            line = lines[n - 1]
+            if not ctx[n]:
+                m = assign.match(line) or re.match(r"(?:\+\+|--)[ \t]*(" + JS_NAME + r")", line)
+                if m and not decl.match(line):
+                    give(m.group(1), "other", n, n)
+            elif all(c in "{([" for c, _ in ctx[n]):
+                for m in var_re.finditer(line):
+                    give(m.group(1), "other", n, n)
+
+    consts, refused = {}, {}
+    for name, got in gives.items():
+        seen = ", ".join(where(a, b) for _, a, b, _ in sorted(got, key=lambda g: (g[1], g[2])))
+        if name.startswith("line "):
+            continue
+        if name in defs:
+            refused[name] = ("%s is a function or a class (%s) and is also given a value at the top of the file (%s): it "
+                             "is no region; claim the whole file (%s)" % (name, ", ".join(where(s, e) for s, e in defs[name]),
+                                                                         seen, path))
+        elif len(got) > 1:
+            refused[name] = ("%s is given a value more than once at the top of the file (%s): it is no region; claim the "
+                             "whole file (%s)" % (name, seen, path))
+        else:
+            how, a, b, extra = got[0]
+            if how == "const":
+                consts[name] = [(extra, b)]
+            elif how == "with":
+                refused[name] = ("%s is given its value in the statement at %s, whose region is %s: write %s"
+                                 % (name, where(a, b), extra, show(path, extra)))
+            elif how == "unsure":
+                refused[name] = ("%s is given its value at %s, whose statement cannot be told for certain (%s): it is no "
+                                 "region; claim the whole file (%s)" % (name, where(a, b), extra, path))
+    # Never two regions on one line: a statement that crosses another statement or a definition is no region (a block
+    # may hold it whole, or lie inside it: two tasks never hold both, a block overlaps every name by name).
+    spans = sorted((sp[0][0], sp[0][1], name) for name, sp in consts.items())
+    bad = {}
+    for i, (s, e, name) in enumerate(spans):
+        for s2, e2, other in spans[i + 1:]:
+            if s2 > e:
+                break
+            bad[name] = bad[other] = "the statement of %s (%s) and that of %s (%s)" % (name, where(s, e), other, where(s2, e2))
+        for rname, rsp in regs.items():
+            for rs, re_ in rsp:
+                if rs <= e and s <= re_ and not (rname.startswith("block:") and (rs <= s and e <= re_ or s <= rs and re_ <= e)):
+                    bad[name] = "the statement of %s (%s) and the region %s (%s)" % (name, where(s, e), rname, where(rs, re_))
+    for name, why in bad.items():
+        del consts[name]
+        refused[name] = "%s: %s share lines: it is no region; claim the whole file (%s)" % (name, why, path)
+    return consts, refused
 
 
 def find_regions(path, text, rows=False):
@@ -374,9 +886,12 @@ def find_regions(path, text, rows=False):
         found += js_regions(lines)
     if rows and is_markdown(path):
         found += [("row:" + key, n, n) for n, key in md_scan(lines)[1] if key]
-    regs = {}
+    # UAK-222: the table of definitions is as it was (a dict equal to the old one); the constants and the names that
+    # cannot be held are kept beside it, as attributes spans_for, plan and check_file read.
+    regs = type("Regions", (dict,), {})()
     for name, s, e in found:
         regs.setdefault(name, []).append((s, e))
+    regs.consts, regs.refused = top_statements(path, text, (regs, kind, lines))
     return regs, kind, lines
 
 
@@ -414,16 +929,25 @@ def held_by(others, name):
 
 
 def spans_for(spec, regs, old_regs=None):
+    """The spans a spec holds in one version. UAK-222: a constant (top_statements) is a name like a function; a name
+    that cannot be held (given twice, also a function, one of several names of a statement) holds nothing, never the
+    first of its lines."""
     kind, name = parse_spec(spec)
+    consts, refused = getattr(regs, "consts", {}), getattr(regs, "refused", {})
     if kind == "block":
         return list(regs.get("block:" + name, []))
     if kind == "row":
         return list(regs.get("row:" + name, []))
     if kind == "new":
-        if old_regs is not None and (name in old_regs or "block:" + name in old_regs):
+        if old_regs is not None and (name in old_regs or "block:" + name in old_regs or name in getattr(old_regs, "consts", {})
+                                     or name in getattr(old_regs, "refused", {})):
             return []
-        return list(regs.get(name, [])) + list(regs.get("block:" + name, []))
-    return list(regs.get(name, []))
+        if name in refused:
+            return list(regs.get("block:" + name, []))
+        return list(regs.get(name, [])) + list(regs.get("block:" + name, [])) + list(consts.get(name, []))
+    if name in refused:
+        return []
+    return list(regs.get(name, [])) + list(consts.get(name, []))
 
 
 def show(path, spec):
@@ -514,11 +1038,16 @@ def plan(repo, rev, specs_file, rev_name=None):
                     listed = ", ".join(keys[:40]) + (" and %d more" % (len(keys) - 40) if len(keys) > 40 else "")
                     raise Refused("has no row %s in the base; its rows are: %s" % (key, listed or "none (a table starts "
                                   "with a line `| ... |` and a delimiter line under it)"))
+            consts, refused = getattr(regs, "consts", {}), getattr(regs, "refused", {})
             if k == "new":
-                if name in regs or "block:" + name in regs:
+                if name in regs or "block:" + name in regs or name in consts:
                     raise Refused("already has %s in the base: it is not new; claim it as %s" % (
-                        name, show(real, name if name in regs else "block:" + name)))
+                        name, show(real, "block:" + name if "block:" + name in regs and name not in regs else name)))
+                if name in refused:  # UAK-222: given a value in the base already, so not new either
+                    raise Refused("already has %s in the base, so it is not new: %s" % (name, refused[name]))
                 continue
+            if k == "fn" and name in refused:
+                raise Refused(refused[name])
             if not spans_for(spec, regs):
                 names = sorted(regs)
                 listed = ", ".join(names[:25]) + (" and %d more" % (len(names) - 25) if len(names) > 25 else "")
@@ -562,7 +1091,7 @@ def allowed_line(n, lines, regs, owned, loose=None):
     for s, e in owned:
         if s <= n <= e:
             ok = True
-            for spans in regs.values():
+            for spans in list(regs.values()) + list(getattr(regs, "consts", {}).values()):  # UAK-222: constants too
                 for rs, re_ in spans:
                     if rs <= n <= re_ and not ((s <= rs and re_ <= e) or (rs <= s and e <= re_)):
                         ok = False
@@ -1007,11 +1536,19 @@ def check_file(path, old_text, new_text, own, others, task):
         new_regs, _, new_lines = find_regions(path, new_text, md)
     except Refused as exc:
         return ["%s in the branch %s" % (path, exc)]
+    old_c, new_c = getattr(old_regs, "consts", {}), getattr(new_regs, "consts", {})
     for spec in own:
         k, name = parse_spec(spec)
-        if k == "new" and (name in old_regs or "block:" + name in old_regs):
+        if k == "new" and (name in old_regs or "block:" + name in old_regs or name in old_c or name in old_regs.refused):
             errs.append("%s: %s already exists in the base, so it is no longer new; a human amends the Paths to %s"
                         % (show(path, spec), name, show(path, name)))
+        elif k in ("fn", "new"):  # UAK-222: a name that cannot be held holds nothing; say why, once a version
+            said = None
+            for side, regs_ in (("base", old_regs), ("branch", new_regs)):
+                why = regs_.refused.get(name)
+                if why and why != said and not (k == "new" and side == "base"):
+                    errs.append("%s: in the %s, %s" % (show(path, spec), side, why))
+                said = why
     owned_old = [s for spec in own for s in spans_for(spec, old_regs, old_regs) if parse_spec(spec)[0] != "new"]
     owned_new = [s for spec in own for s in spans_for(spec, new_regs, old_regs)]
     loose_old = [s for spec in own for s in spans_for(spec, old_regs, old_regs) if parse_spec(spec)[0] != "new" and not is_row_spec(spec)]
@@ -1038,6 +1575,17 @@ def check_file(path, old_text, new_text, own, others, task):
             covered["branch"].update(range(j1 + 1, j2 + 1))
     for side, a, b, hunk, region in bad[:6]:
         where = ("in region %s, not a region of %s%s" % (region, task, held_by(others, region))) if region else "outside every region"
+        if not region:  # UAK-222: a constant is a region by name; any other line at the top is nobody's
+            consts = new_c if side == "branch" else old_c
+            const = next((nm for nm, sp in sorted(consts.items()) for s, e in sp if s <= a <= e), None)
+            if const and const in old_c:
+                where = "in region %s, not a region of %s%s" % (const, task, held_by(others, const))
+            elif const:
+                where += (": line %d gives %s a value, a constant the base does not have: it is held as %s"
+                          % (a, const, show(path, "new:" + const)))
+            else:
+                where += (": %s nobody's; it changes only with the whole file claimed (%s), or after a human amends the Paths"
+                          % ("line %d is" % a if a == b else "lines %d-%d are" % (a, b), path))
         lines = "line %d" % a if a == b else "lines %d-%d" % (a, b)
         errs.append("%s: the change at %s of the %s (hunk %s) falls %s" % (path, lines, side, hunk, where))
     if len(bad) > 6:
@@ -1047,7 +1595,7 @@ def check_file(path, old_text, new_text, own, others, task):
         if k == "new":
             continue
         key = reg_name(spec)
-        if key in old_regs and key not in new_regs:
+        if (key in old_regs or key in old_c) and key not in new_regs and key not in new_c:
             errs.append("%s: the branch deletes or renames %s, which %s holds" % (path, show(path, spec), label))
     # The line check above takes each region where the branch says it is, so a region of the task that grows over
     # code it does not hold passes it; the invariant below is computed from both versions (UAK-204, review round 1).
