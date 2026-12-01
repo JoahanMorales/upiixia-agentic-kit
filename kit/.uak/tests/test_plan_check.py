@@ -867,6 +867,122 @@ def the_small_follow_ups(r):
 TESTS += [names_the_kit_reads_otherwise_are_not_offered, every_offered_entry_reads_back_as_built, the_small_follow_ups]
 
 
+def patch_overlaps(path, *swaps):
+    """Rewrite the rule of `overlaps` (backlog.sh, the function the read-back asks) in this copy of the kit: each
+    (old, new) must be found exactly once in that function, or the case fails here instead of testing nothing."""
+    text = path.read_text(encoding="utf-8")
+    start = text.find("\noverlaps() {\n")
+    end = text.find("\n}\n", start)
+    expect(start >= 0 and end > start, "overlaps() is in %s" % path)
+    body = text[start:end]
+    for old, new in swaps:
+        expect(body.count(old) == 1, "the text to patch is in overlaps() once, found %d times: %r" % (body.count(old), old))
+        body = body.replace(old, new)
+    path.write_text(text[:start] + body + text[end:], encoding="utf-8", newline="\n")
+
+
+# The kit's rule made to differ from the plan's own pre-filter (ov() in plan.sh) on purpose: aa and bb overlap, and cc
+# does not overlap its whole file. The read-back is what must follow it.
+RULE_AA_BB = ('      return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1\n',
+              '      if((nx ny)=="aabb" || (nx ny)=="bbaa") return 1\n      return nx==ny || index(nx,ny ".")==1 || index(ny,nx ".")==1\n')
+RULE_CC = ('      if(sx=="" || sy=="") return 1\n', '      if(sx=="" || sy=="") return (sx sy)!="cc"\n')
+# The rule's last line indented otherwise: plan.sh can no longer read the rule out of backlog.sh and asks `overlaps`
+# itself, once per pair (the same answers, slower).
+RULE_UNREADABLE = ("\n    }' \"$1\" \"$2\"", "\n     }' \"$1\" \"$2\"")
+W_PY = "".join("def %s():\n    return %d\n\n\n" % (n, i) for i, n in enumerate(("aa", "bb", "cc", "dd")))
+
+
+def the_kits_own_rule_decides_what_is_offered(r):
+    f = r.fixture("pc-rule", count=1)
+    config(f, Plan_Channel="claims")
+    add_base(r, f, {"w.py": W_PY, "e#.py": TWO_FUNCS, "d#1/x.py": TWO_FUNCS, "Ärbol.py": TWO_FUNCS})
+    backlog = f.worktrees[0] / ".uak" / "bin" / "lib" / "backlog.sh"
+    patch_overlaps(backlog, RULE_AA_BB, RULE_CC)
+    tasks = [("HACK-010", "w.py", "aa"), ("HACK-011", "w.py", "bb"), ("HACK-012", "w.py", "cc"), ("HACK-013", "w.py", "dd"),
+             ("HACK-020", "e#.py", "q"), ("HACK-021", "e#.py", "r"), ("HACK-030", "d#1/x.py", "q"), ("HACK-031", "d#1/x.py", "r"),
+             ("HACK-040", "ärbol.py", "q"), ("HACK-041", "ärbol.py", "r")]
+    path = plan_file(f, *[timed(t, p, acceptance="`%s` changes" % n) for t, p, n in tasks])
+    out, data = check_with_json(f, path)
+    got = fixes(out)
+    by = {t: [l for l in got if l.startswith("FIX %s:" % t)] for t, _, _ in tasks}
+    js = {x["task"]: x for x in data["fixes"]}
+    # (A) ov() finds aa and bb apart; the kit's rule says they overlap: bb is not offered, in the kit's words
+    expect(by["HACK-010"] and by["HACK-010"][0].startswith("FIX HACK-010: in its Paths write `w.py#aa` instead of `w.py`"), "aa offered: %s" % got)
+    expect(by["HACK-011"] and "no entry to paste" in by["HACK-011"][0] and "write `w.py#bb`" not in "\n".join(got)
+           and "uak's overlap rule (overlaps) finds `w.py#bb` overlaps `w.py#aa`, which HACK-010 is offered above" in by["HACK-011"][0],
+           "(A) bb follows the kit's rule, not ov(): %s" % got)
+    expect(js["HACK-011"]["with"] is None and [x["kind"] for x in js["HACK-011"]["refused"]] == ["overlap"], "json (A): %s" % js["HACK-011"])
+    # (B) the kit's rule says cc does not overlap its whole file: pasted, it would no longer hold the file
+    expect(by["HACK-012"] and "no entry to paste" in by["HACK-012"][0] and "write `w.py#cc`" not in "\n".join(got)
+           and "uak's overlap rule (overlaps) does not find `w.py#cc` overlapping the whole file `w.py`" in by["HACK-012"][0],
+           "(B) cc follows the kit's rule, not ov(): %s" % got)
+    expect(js["HACK-012"]["with"] is None and js["HACK-012"]["how"] == "not-writable", "json (B): %s" % js["HACK-012"])
+    expect(by["HACK-013"] and by["HACK-013"][0].startswith("FIX HACK-013: in its Paths write `w.py#dd` instead of `w.py`"), "dd, which no rule touches, is offered: %s" % got)
+    # a # in a file or directory name, written as the plan has it: the entry it replaces is given, never "(a pattern)"
+    for t, entry_, raw in (("HACK-020", "e\\#.py#q", "e#.py"), ("HACK-021", "e\\#.py#r", "e#.py"), ("HACK-030", "d\\#1/x.py#q", "d#1/x.py"),
+                           ("HACK-031", "d\\#1/x.py#r", "d#1/x.py")):
+        expect(by[t] and by[t][0].startswith("FIX %s: in its Paths write `%s` instead of `%s` (" % (t, entry_, raw)), "%s replaces %s: %s" % (t, raw, got))
+        expect(js[t]["replace"] == raw and js[t]["with"] == entry_, "json %s: %s" % (t, js[t]))
+    # the entry reads back as a region of ANOTHER file: uak folds the case of A to Z and of some accented capitals
+    # (normalize_paths), not of Ä, so `Ärbol.py` (the base's name) is not `ärbol.py`, the file the task holds
+    for t, n in (("HACK-040", "q"), ("HACK-041", "r")):
+        expect(by[t] and "no entry to paste" in by[t][0] and "uak reads `Ärbol.py#%s` as a region of the file `Ärbol.py`, which is not `ärbol.py`, the file the task holds" % n in by[t][0],
+               "%s: another file, said: %s" % (t, got))
+    expect("write `Ärbol.py#" not in "\n".join(got), "no entry for another file: %s" % got)
+    # the rule unreadable from backlog.sh: the same answers through `overlaps` itself, and no awk noise
+    first = got
+    patch_overlaps(backlog, RULE_UNREADABLE)
+    out = run_check(f, path)
+    expect(fixes(out) == first, "the same answers when the rule is asked pair by pair: %s / %s" % (fixes(out), first))
+    expect("syntax error" not in out.stderr and "awk:" not in out.stderr, "no awk noise: %s" % out.stderr[-1500:])
+    return "the kit's rule decides (A, B, another file, pair by pair); # names replaced as written"
+
+
+# ov() (plan.sh) groups the tasks of a file and keeps two tasks from being offered one region before anything is read
+# back; it is a copy of the rule of `overlaps` (backlog.sh), so both are asked the same pairs, in both orders.
+OV_TABLE = [
+    (("a.py", ""), ("a.py", ""), 1, "whole/whole"), (("src", ""), ("src/a.py", ""), 1, "dir/file"), (("src", ""), ("src/a.py", "q"), 1, "dir/region"),
+    (("src2", ""), ("src/a.py", ""), 0, "a prefix that is no directory"), ((".", ""), ("a.py", "q"), 1, "the repo"), (("a.b", ""), ("axb/c", ""), 0, "a dot is a dot"),
+    (("a.py", ""), ("a.py", "q"), 1, "whole/region"), (("a.py", "q"), ("a.py", "r"), 0, "region/other region"), (("a.py", "q"), ("b.py", "q"), 0, "two files"),
+    (("a.py", "Class"), ("a.py", "Class.method"), 1, "Class/Class.method"), (("a.py", "Class.m"), ("a.py", "Class.n"), 0, "two methods"),
+    (("a.py", "Cla"), ("a.py", "Class.m"), 0, "a prefix that is no parent"), (("t.md", "row:K"), ("t.md", "row:K2"), 0, "row:K/row:K2"),
+    (("t.md", "row:K"), ("t.md", "row:K"), 1, "one row"), (("t.md", "row:K"), ("t.md", "new:row:K"), 1, "row/new row"), (("t.md", "row:K"), ("t.md", "K"), 0, "row/function"),
+    (("a.py", "new:X"), ("a.py", "X"), 1, "new:X/X"), (("a.py", "new:X"), ("a.py", "new:Y"), 0, "two new"), (("a.py", "new:X"), ("a.py", "new:X"), 1, "one new"),
+    (("a.py", "block:N"), ("a.py", "q"), 1, "block/function"), (("a.py", "block:N"), ("a.py", "new:X"), 1, "block/new"), (("a.py", "block:N"), ("t.md", "q"), 0, "block/other file"),
+    (("t.md", "block:N"), ("t.md", "row:K"), 1, "block/row"), (("a.py", "block:N"), ("a.py", "block:M"), 0, "two blocks"), (("a.py", "block:N"), ("a.py", "block:N"), 1, "one block"),
+    (("a.py", "Ok"), ("a.py", "ok"), 0, "folded case"), (("t.md", "row:Ñu"), ("t.md", "row:ñu"), 0, "folded row"), (("a.py", "Árbol"), ("a.py", "Árbol.m"), 1, "non-ASCII parent"),
+    (("we#ird.py", "q"), ("we#ird.py", ""), 1, "# in a file name"), (("we#ird.py", "q"), ("we", "ird.py"), 0, "# in a name, not a region"),
+    (("d#1", ""), ("d#1/x.py", "q"), 1, "# in a directory"),
+]
+
+
+def ov_agrees_with_the_kits_rule(r):
+    text = (r.package / PLAN_SH).read_text(encoding="utf-8")
+    m = re.search(r"^def ov\(x, y\):\n.*?(?=^\S)", text, re.S | re.M)
+    expect(m, "ov() is in plan.sh")
+    space = {"re": re}
+    exec(m.group(0), space)  # noqa: S102 - the plan's own function, read from the kit under test
+    ov = space["ov"]
+    d = r.scratch / "ov-table"
+    d.mkdir(exist_ok=True)
+    pairs = [(x, y, want, why) for x, y, want, why in OV_TABLE] + [(y, x, want, why + " (swapped)") for x, y, want, why in OV_TABLE]
+    for i, (x, y, _, _) in enumerate(pairs):
+        for name, (p, s) in (("x", x), ("y", y)):
+            (d / ("%s%d" % (name, i))).write_text(p + ("\t" + s if s else "") + "\n", encoding="utf-8", newline="\n")
+    script = ('. "$1/.uak/bin/lib/backlog.sh"; i=0; while [ -f "$2/x$i" ]; do '
+              'if overlaps "$2/x$i" "$2/y$i"; then echo "$i 1"; else echo "$i 0"; fi; i=$((i + 1)); done')
+    out = r.run([r.bash, "-c", script, "bash", r.package.as_posix(), d.as_posix()], env={"LC_ALL": "C"})
+    kit = dict(l.split() for l in out.stdout.splitlines())
+    expect(len(kit) == len(pairs), "overlaps answered every pair: %s" % out.stdout)
+    wrong = ["%s: %s %s ov %s, overlaps %s, expected %s" % (why, x, y, ov(x, y), kit[str(i)], want) for i, (x, y, want, why) in enumerate(pairs)
+             if bool(ov(x, y)) != (kit[str(i)] == "1") or bool(ov(x, y)) != bool(want)]
+    expect(not wrong, "ov() and the kit's rule disagree: %s" % wrong)
+    return "%d pairs, ov() and overlaps agree" % len(pairs)
+
+
+TESTS += [the_kits_own_rule_decides_what_is_offered, ov_agrees_with_the_kits_rule]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
