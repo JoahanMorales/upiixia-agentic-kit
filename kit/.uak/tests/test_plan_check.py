@@ -9,6 +9,8 @@ import concurrent.futures
 import itertools
 import json
 import re
+import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -288,12 +290,13 @@ def two_tasks_on_one_file_are_named(r):
     out = run_check(f, plan_file(f, timed("HACK-010", PLAN_SH), timed("HACK-011", PLAN_SH)))
     lines = waits(out)
     expect(out.returncode == 0 and "OK plan --check | 2 tasks would be published" in out.stdout, "a notice, not a refusal: %s %s" % (out.returncode, out.stdout + out.stderr))
-    expect(len(lines) == 1 and PLAN_SH in lines[0] and "HACK-010" in lines[0] and "HACK-011" in lines[0] and "after" in lines[0],
-           "one line: the file, both tasks and that one waits: %s" % lines)
+    expect(lines == ["WAIT %s: HACK-010, HACK-011 hold it whole; none depends on another, so they are built one after the other, in the order of the plan (1 pair)" % PLAN_SH],
+           "one line: the file, both tasks and what they hold: %s" % lines)
     # many tasks on one file: the file once, then the tasks, never one line per pair
     many = plan_file(f, *[timed("HACK-%03d" % (100 + i), PLAN_SH) for i in range(12)])
     big = waits(run_check(f, many))
-    expect(len(big) == 1 and "66 pairs" in big[0], "twelve tasks, 66 pairs, one line: %s" % big)
+    expect(len(big) == 1 and big[0].startswith("WAIT %s: HACK-100, HACK-101, HACK-102, ... (12 tasks) hold it whole;" % PLAN_SH) and big[0].endswith("(66 pairs)"),
+           "twelve tasks, 66 pairs, one line: %s" % big)
     # a plan of one task prints none of it
     one = run_check(f, plan_file(f, timed("HACK-010", PLAN_SH, "2 h")))
     expect(one.stdout.strip().splitlines()[0] == "OK plan --check | 1 tasks would be published" and len(one.stdout.splitlines()) == 2
@@ -319,8 +322,7 @@ def the_rewritten_paths_are_offered(r):
     f11 = [l for l in got if "HACK-011" in l]
     expect(any("`%s#plan_reads_check`" % PLAN_SH in l for l in f11), "a function named in backticks: %s" % got)
     f12 = [l for l in got if "HACK-012" in l]
-    expect(f12 and "names no region" in f12[0] and len(re.findall(r"#[A-Za-z_.]+", f12[0].split("names no region", 1)[1])) <= 5,
-           "none named: up to five of the file: %s" % got)
+    expect(f12 and "no entry to paste" in f12[0] and "in its Paths write" not in f12[0], "none named: no entry to paste: %s" % got)
     f13 = [l for l in got if "HACK-013" in l or "HACK-014" in l]
     expect(f13 and all("cannot be held by region" in l and "new file" in l and "Depends on" in l for l in f13), "a file that cannot: both other ways: %s" % got)
     # what it prints can be pasted: the same plan with those entries has no pair left
@@ -345,9 +347,10 @@ def a_live_task_of_the_board_counts(r):
     expect("HACK-001" in lines[0] and "HACK-010" in lines[0] and "agent-1" in lines[0] and "CLAIMED" in lines[0] and "whole" in lines[0],
            "the live task, its owner, its state and what it holds: %s" % lines)
     got = fixes(out)
-    expect(any("HACK-001" in l and "--amend" in l and "`%s#row:plan`" % CLI_MD in l or "HACK-001" in l and "--amend" in l and "#row:" in l for l in got),
-           "the live task is narrowed by an amend, with the entry to write: %s" % got)
-    expect(any("HACK-010" in l and "#row:plan" in l for l in got), "and the new task's own entry: %s" % got)
+    expect(len(got) == 2, "two lines, the live task has no region named so no entry, the new one has: %s" % got)
+    expect(got[0].startswith("FIX HACK-010: in its Paths write `%s#row:plan` instead of `%s`" % (CLI_MD, CLI_MD)), "the new task's own entry: %s" % got)
+    expect(got[1].startswith("FIX HACK-001 (live, agent-1): its text names no region of `%s`, so there is no entry to paste" % CLI_MD)
+           and "--amend" in got[1], "the live task is named, with the amend that narrows it, and no entry: %s" % got)
     # in REVIEW it still holds the file
     f.hack(0, "done", "HACK-001", "--pr", "https://example.invalid/pull/1", "--evidence", "fixture", now=1000010)
     review = waits(run_check(f, path))
@@ -363,11 +366,11 @@ def the_plan_says_its_longest_chain_and_its_width(r):
     out = run_check(f, path)
     expect("9 h of work, 7 h at best with any number of agents; the chain is HACK-010, HACK-011" in out.stdout,
            "the sentence: " + out.stdout + out.stderr)
-    expect("widest" in out.stdout and "2 tasks" in out.stdout, "the width: " + out.stdout)
+    expect("PLAN: at most 2 tasks can be built at the same time (the widest point of the plan)." in out.stdout.splitlines(), "the width: " + out.stdout)
     one = hack(f, 0, "plan", path, "--check", UAK_HUMAN="", UAK_PLAN_AGENTS="1", allowed=None)
-    expect("1 agent: 9 h" in one.stdout and "estimate" in one.stdout, "one agent does it all one after another: " + one.stdout)
+    expect(any(l.startswith("PLAN: with 1 agent: 9 h (an estimate:") for l in one.stdout.splitlines()), "one agent does it all one after another: " + one.stdout)
     two = hack(f, 0, "plan", path, "--check", UAK_HUMAN="", UAK_PLAN_AGENTS="2", allowed=None)
-    expect("2 agents: 7 h" in two.stdout, "two agents: " + two.stdout)
+    expect(any(l.startswith("PLAN: with 2 agents: 7 h (an estimate:") for l in two.stdout.splitlines()), "two agents: " + two.stdout)
     day = run_check(f, plan_file(f, timed("HACK-010", "src/a.txt", "1 d"), timed("HACK-011", "src/b.txt", "30 min")))
     expect("8.5 h of work" in day.stdout, "a day is eight hours, as the graph reads it: " + day.stdout)
     # no number when a task has no Estimate or one that is not time
@@ -385,7 +388,8 @@ def a_chain_of_shared_paths_is_marked(r):
     text = out.stdout
     expect("6 h of work, 6 h at best with any number of agents; the chain is HACK-010, HACK-011, HACK-012; 4 h of it is the wait for %s" % PLAN_SH in text,
            "the sentence with the wait: " + text)
-    expect("made only of shared paths" in text and "regions" in text and "a wait, not a dependency" in text, "marked as one regions could cut: " + text)
+    expect("PLAN: that chain is made only of shared paths (a wait, not a dependency: no `Depends on` joins them): holding regions instead of whole files would cut it; see the FIX lines above." in text.splitlines(),
+           "marked as one regions could cut: " + text)
     mixed = run_check(f, plan_file(f, timed("HACK-010", "src/a.txt", "2 h"), timed("HACK-011", "src/b.txt", "2 h", depends="HACK-010")))
     expect("made only of shared paths" not in mixed.stdout and "of it is the wait" not in mixed.stdout, "a chain of dependencies is not marked: " + mixed.stdout)
     return "marked"
@@ -430,9 +434,201 @@ def the_numbers_are_given_as_json(r):
 TESTS = [check_passes_a_valid_plan, check_writes_nothing, check_needs_no_human, check_reports_every_problem,
          amend_check_names_a_task_in_review, a_command_named_without_its_file_is_reported, a_file_named_in_acceptance_is_reported,
          next_step_and_read_are_not_reported, a_wide_task_is_reported, a_clean_plan_prints_nothing_new, warnings_do_not_stop_the_publish]
+REGIONS_PY = Path(__file__).resolve().parents[1] / "bin" / "lib" / "regions.py"
+LISTING = "python3 .uak/bin/lib/regions.py list"
+
+
+def add_base(r, f, files):
+    """Files that the base branch holds (the fixture's base is the kit); the plan reads them from origin/main."""
+    for name, text in files.items():
+        (f.seed / name).parent.mkdir(parents=True, exist_ok=True)
+        (f.seed / name).write_text(text, encoding="utf-8")
+        r.g(f.seed, "add", name)
+    r.g(f.seed, "commit", "-m", "base files for the plan")
+    r.g(f.seed, "push", "origin", "main")
+
+
+TWO_FUNCS = "def q():\n    return 1\n\n\ndef r():\n    return 2\n"
+
+
+def count_regions(path):
+    out = subprocess.run([sys.executable, str(REGIONS_PY), "list", str(path)], capture_output=True, text=True, check=True)
+    return len([l for l in out.stdout.splitlines() if l])
+
+
+def json_of(out):
+    lines = [l for l in json.loads(out.stdout)["stdout"] if l.startswith("PLAN_JSON ")]
+    expect(len(lines) == 1, "one PLAN_JSON line: " + out.stdout[-500:])
+    return json.loads(lines[0][len("PLAN_JSON "):])
+
+
+def a_hash_in_a_file_name_is_written_as_paths_reads_it(r):
+    f = r.fixture("pc-hash", count=1)
+    config(f, Plan_Channel="claims")
+    add_base(r, f, {"we#ird.py": TWO_FUNCS})
+    plan_text = "we\\#ird.py"  # what CLI.md requires in a plan: the # of a file name is \\#
+    path = plan_file(f, timed("HACK-010", plan_text, acceptance="`q` is renamed"), timed("HACK-011", plan_text, acceptance="`r` is renamed"))
+    out = run_check(f, path)
+    expect(out.returncode == 0, "a notice, not a refusal: " + out.stdout + out.stderr)
+    expect(waits(out) == ["WAIT we\\#ird.py: HACK-010, HACK-011 hold it whole; none depends on another, so they are built one after the other, in the order of the plan (1 pair)"],
+           "the file as Paths writes it: %s" % waits(out))
+    expect(fixes(out) == ["FIX HACK-010: in its Paths write `we\\#ird.py#q` instead of `we\\#ird.py` (named in backticks in its text: check these are what it edits).",
+                         "FIX HACK-011: in its Paths write `we\\#ird.py#r` instead of `we\\#ird.py` (named in backticks in its text: check these are what it edits)."],
+           "the entry to paste and the entry it replaces, both as the plan has them: %s" % fixes(out))
+    # the JSON says the same: replace is in the plan, with is pasteable, file is the real name
+    data = json_of(hack(f, 0, "--json", "plan", path, "--check", UAK_HUMAN="", allowed=None))
+    one = [x for x in data["fixes"] if x["task"] == "HACK-010"][0]
+    expect(one["file"] == "we#ird.py" and one["replace"] == "we\\#ird.py" and one["with"] == "we\\#ird.py#q", "json entries: %s" % one)
+    # pasted: no wait left ...
+    pasted = plan_file(f, timed("HACK-010", "we\\#ird.py#q"), timed("HACK-011", "we\\#ird.py#r"))
+    again = run_check(f, pasted)
+    expect(again.returncode == 0 and not waits(again), "the pasted entries are free: " + again.stdout + again.stderr)
+    # ... and the real file is still held, not a phantom named `we#ird.py#q`: a third task that takes the whole file waits for both
+    third = run_check(f, plan_file(f, timed("HACK-010", "we\\#ird.py#q"), timed("HACK-011", "we\\#ird.py#r"), timed("HACK-012", plan_text)))
+    got = waits(third)
+    expect(len(got) == 1 and got[0].startswith("WAIT we\\#ird.py: ") and "HACK-012 holds it whole" in got[0] and "HACK-010 holds it #q" in got[0] and "HACK-011 holds it #r" in got[0],
+           "the real file is still held by the pasted entries: %s" % got)
+    return "hash name end to end"
+
+
+def a_space_in_a_file_name_needs_no_escape(r):
+    f = r.fixture("pc-space", count=1)
+    config(f, Plan_Channel="claims")
+    add_base(r, f, {"two words.py": TWO_FUNCS})
+    out = run_check(f, plan_file(f, timed("HACK-010", "two words.py", acceptance="`q`"), timed("HACK-011", "two words.py", acceptance="`r`")))
+    expect(waits(out)[0].startswith("WAIT two words.py: ") and fixes(out)[0].startswith("FIX HACK-010: in its Paths write `two words.py#q` instead of `two words.py` "), "space as is: %s" % (out.stdout + out.stderr))
+    again = run_check(f, plan_file(f, timed("HACK-010", "two words.py#q"), timed("HACK-011", "two words.py#r")))
+    expect(not waits(again) and again.returncode == 0, "pasted: " + again.stdout + again.stderr)
+    return "space"
+
+
+def tasks_that_name_nothing_get_no_entry_to_paste(r):
+    f = r.fixture("pc-none", count=1)
+    config(f, Plan_Channel="claims")
+    n = count_regions(Path(__file__).resolve().parents[1] / "bin" / "lib" / "plan.sh")
+    path = plan_file(f, timed("HACK-010", PLAN_SH, acceptance="text that names no region"), timed("HACK-011", PLAN_SH, acceptance="more text"))
+    out = run_check(f, path)
+    got = fixes(out)
+    expect(len(got) == 1, "one line for the file: %s" % got)
+    head = "FIX HACK-010, HACK-011: their text names no region of `%s`, so there is no entry to paste. `%s` can be held by region (%d regions; `%s %s` lists them)" % (PLAN_SH, PLAN_SH, n, LISTING, PLAN_SH)
+    expect(got[0].startswith(head), "what it says, the count and the command: %s" % got)
+    expect("must name only the regions IT edits" in got[0] and "different" in got[0], "each its own: %s" % got)
+    tail = got[0].split("NOT an answer for any task:", 1)
+    expect(len(tail) == 2 and 1 <= len(re.findall(r"#[A-Za-z_.:]+", tail[1])) <= 5 and "`" not in tail[1], "up to five examples of the syntax, marked, never in backticks: %s" % got)
+    expect("in its Paths write" not in out.stdout and "instead of" not in out.stdout, "nothing to paste: " + out.stdout)
+    data = json_of(hack(f, 0, "--json", "plan", path, "--check", UAK_HUMAN="", allowed=None))
+    expect([x["with"] for x in data["fixes"]] == [None, None] and all(x["how"] == "none-named" and x["why"] for x in data["fixes"]),
+           "json: with is null and says why: %s" % data["fixes"])
+    # one names its region, the other names none: the first gets its entry, the other none, and never the same entry
+    mixed = run_check(f, plan_file(f, timed("HACK-010", PLAN_SH, acceptance="`plan_mutate`"), timed("HACK-011", PLAN_SH, acceptance="no region")))
+    got = fixes(mixed)
+    expect(got[0].startswith("FIX HACK-010: in its Paths write `%s#plan_mutate` instead of `%s`" % (PLAN_SH, PLAN_SH)) and got[1].startswith("FIX HACK-011: its text names no region"),
+           "one entry, one none: %s" % got)
+    return "no entry, example marked"
+
+
+def the_entries_offered_to_two_tasks_never_overlap(r):
+    f = r.fixture("pc-overlap", count=1)
+    config(f, Plan_Channel="claims")
+    both = plan_file(f, timed("HACK-010", PLAN_SH, acceptance="`plan_mutate`"), timed("HACK-011", PLAN_SH, acceptance="`plan_mutate` too"))
+    out = run_check(f, both)
+    expect(fixes(out) == ["FIX HACK-010 and HACK-011: both name `#plan_mutate` of `%s`: one of them must wait, or order them with `Depends on`." % PLAN_SH],
+           "a FIX that changes nothing is not offered: %s" % fixes(out))
+    expect("in its Paths write" not in out.stdout, "no entry: " + out.stdout)
+    data = json_of(hack(f, 0, "--json", "plan", both, "--check", UAK_HUMAN="", allowed=None))
+    expect(all(x["with"] is None and x["how"] == "same-named" for x in data["fixes"]) and len(data["fixes"]) == 2, "json: %s" % data["fixes"])
+    # a partial overlap: the second keeps what is free and is told about the rest
+    mixed = plan_file(f, timed("HACK-010", PLAN_SH, acceptance="`plan_mutate`"), timed("HACK-011", PLAN_SH, acceptance="`plan_mutate` and `plan_check_run`"),
+                      timed("HACK-012", PLAN_SH, acceptance="`plan_reads_check`"))
+    out = run_check(f, mixed)
+    data = json_of(hack(f, 0, "--json", "plan", mixed, "--check", UAK_HUMAN="", allowed=None))
+    entries = {x["task"]: x["with"] for x in data["fixes"] if x["with"]}
+    expect(entries == {"HACK-010": PLAN_SH + "#plan_mutate", "HACK-011": PLAN_SH + "#plan_check_run", "HACK-012": PLAN_SH + "#plan_reads_check"}, "disjoint entries: %s" % entries)
+    expect(any(l.startswith("FIX HACK-011:") and "`#plan_mutate` is also named by HACK-010: if both edit it, one of them must wait, or order them with `Depends on`" in l for l in fixes(out)),
+           "the second is told: %s" % fixes(out))
+    pasted = plan_file(f, *[timed(t, e) for t, e in entries.items()])
+    expect(not waits(run_check(f, pasted)), "pasted, they are free")
+    return "disjoint"
+
+
+def a_directory_and_a_file_in_it_are_each_named(r):
+    f = r.fixture("pc-dir", count=1)
+    config(f, Plan_Channel="claims")
+    d = ".uak/bin/lib/"
+    out = run_check(f, plan_file(f, timed("HACK-010", d, acceptance="`plan_mutate`"), timed("HACK-011", PLAN_SH, acceptance="`plan_reads_check`")))
+    got = waits(out)
+    expect(len(got) == 1 and got[0] == "WAIT %s: HACK-010 holds `%s`; HACK-011 holds `%s`; none depends on another, so they are built one after the other, in the order of the plan (1 pair)" % (PLAN_SH, d, PLAN_SH),
+           "each task's own entry: %s" % got)
+    fx = fixes(out)
+    expect(len(fx) == 1 and fx[0].startswith("FIX HACK-010 holds the directory `%s`, which covers `%s` of HACK-011:" % (d, PLAN_SH)) and "one by one" in fx[0] and "Depends on" in fx[0],
+           "the directory's task is not told about a path it never wrote: %s" % fx)
+    expect("write `%s#" % PLAN_SH not in fx[0] and "instead of `%s`" % PLAN_SH not in " ".join(fx), "no entry on the file for it: %s" % fx)
+    data = json_of(hack(f, 0, "--json", "plan", plan_file(f, timed("HACK-010", d), timed("HACK-011", PLAN_SH)), "--check", UAK_HUMAN="", allowed=None))
+    expect([(x["task"], x["with"], x["how"]) for x in data["fixes"] if x["task"] == "HACK-010"] == [("HACK-010", None, "directory")], "json: %s" % data["fixes"])
+    return "directory"
+
+
+def the_hours_of_four_plans_are_exact(r):
+    f = r.fixture("pc-hours", count=1)
+    config(f, Plan_Channel="claims")
+
+    def lines(plan, agents=None):
+        env = {"UAK_HUMAN": ""}
+        if agents:
+            env["UAK_PLAN_AGENTS"] = str(agents)
+        out = hack(f, 0, "plan", plan, "--check", allowed=None, **env)
+        return out.stdout.splitlines()
+
+    def width(n):
+        return "PLAN: at most %d task%s can be built at the same time (the widest point of the plan)." % (n, "" if n == 1 else "s")
+    chain = plan_file(f, timed("HACK-010", "src/a.txt", "2 h"), timed("HACK-011", "src/b.txt", "2 h", depends="HACK-010"), timed("HACK-012", "src/c.txt", "2 h", depends="HACK-011"))
+    got = lines(chain)
+    expect("PLAN: 6 h of work, 6 h at best with any number of agents; the chain is HACK-010, HACK-011, HACK-012" in got and width(1) in got, "chain of 3: %s" % got)
+    free = plan_file(f, timed("HACK-010", "src/a.txt", "1 h"), timed("HACK-011", "src/b.txt", "2 h"), timed("HACK-012", "src/c.txt", "3 h"))
+    got = lines(free)
+    expect("PLAN: 6 h of work, 3 h at best with any number of agents; the chain is HACK-012" in got and width(3) in got, "three independent: %s" % got)
+    got = lines(free, 2)
+    expect(any(l.startswith("PLAN: with 2 agents: 3 h (an estimate:") for l in got), "longest first, 2 agents: 3 h and not 4: %s" % got)
+    got = lines(free, 1)
+    expect(any(l.startswith("PLAN: with 1 agent: 6 h (an estimate:") for l in got), "one agent: %s" % got)
+    shared = plan_file(f, timed("HACK-010", PLAN_SH, "2 h"), timed("HACK-011", PLAN_SH, "2 h"), timed("HACK-012", "src/c.txt", "3 h"))
+    got = lines(shared)
+    expect("PLAN: 7 h of work, 4 h at best with any number of agents; the chain is HACK-010, HACK-011; 2 h of it is the wait for %s" % PLAN_SH in got and width(2) in got
+           and any("made only of shared paths" in l for l in got), "two sharing a file plus one: %s" % got)
+    diamond = plan_file(f, timed("HACK-010", "src/a.txt", "1 h"), timed("HACK-011", "src/b.txt", "2 h", depends="HACK-010"),
+                        timed("HACK-012", "src/c.txt", "3 h", depends="HACK-010"), timed("HACK-013", "src/d.txt", "1 h", depends="HACK-011, HACK-012"))
+    got = lines(diamond)
+    expect("PLAN: 7 h of work, 5 h at best with any number of agents; the chain is HACK-010, HACK-012, HACK-013" in got and width(2) in got, "diamond: %s" % got)
+    got = lines(diamond, 2)
+    expect(any(l.startswith("PLAN: with 2 agents: 5 h (an estimate:") for l in got), "diamond with 2 agents: %s" % got)
+    # singular and plural of the agents line are right
+    expect(not any("the 1 tasks" in l for l in lines(free, 1)), "grammar")
+    return "four plans, exact"
+
+
+def a_dependency_through_a_task_outside_the_plan_orders_them(r):
+    f = r.fixture("pc-outside", {"HACK-001": CLI_MD, "HACK-002": "src/two.txt"}, count=2, dependencies={"HACK-002": "HACK-001"})
+    config(f, Plan_Channel="claims")
+    f.claim(0, "HACK-001")
+    tail = timed("HACK-010", CLI_MD, "2 h", depends="HACK-002", acceptance="`row`")
+    path = plan_file(f, tail)
+    out = run_check(f, path)
+    expect(out.returncode == 0 and not waits(out), "HACK-010 waits for HACK-002 which waits for HACK-001: not a pair with the live one: %s" % (out.stdout + out.stderr))
+    free = run_check(f, plan_file(f, timed("HACK-010", CLI_MD, "2 h", acceptance="`row`")))
+    expect(len(waits(free)) == 1 and "HACK-001 (live, agent-1, CLAIMED)" in waits(free)[0], "without the dependency it does wait: %s" % waits(free))
+    # in the plan too: A (plan) <- X (board, outside the plan) is not a way round the ordering of the plan's own tasks
+    both = plan_file(f, timed("HACK-010", "src/a.txt", "2 h"), timed("HACK-011", "src/b.txt", "3 h", depends="HACK-002"))
+    got = hack(f, 0, "plan", both, "--check", UAK_HUMAN="", allowed=None).stdout.splitlines()
+    expect("PLAN: 5 h of work, 3 h at best with any number of agents; the chain is HACK-011" in got, "a plan task depending on an open board task: %s" % got)
+    return "through the board"
+
+
 TESTS += [two_tasks_on_one_file_are_named, the_rewritten_paths_are_offered, a_live_task_of_the_board_counts,
           the_plan_says_its_longest_chain_and_its_width, a_chain_of_shared_paths_is_marked, ordered_tasks_are_not_named,
-          the_numbers_are_given_as_json]
+          the_numbers_are_given_as_json, a_hash_in_a_file_name_is_written_as_paths_reads_it, a_space_in_a_file_name_needs_no_escape,
+          tasks_that_name_nothing_get_no_entry_to_paste, the_entries_offered_to_two_tasks_never_overlap,
+          a_directory_and_a_file_in_it_are_each_named, the_hours_of_four_plans_are_exact,
+          a_dependency_through_a_task_outside_the_plan_orders_them]
 
 
 def main():
