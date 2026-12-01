@@ -250,7 +250,7 @@ def flaky_guard_cases_are_all_kept(r):
     for t in ("test_flaky_guard", "test_flaky_guard_race"):
         expect(t in lint.CI_SECONDS and t in lint.CI_WINDOWS_SECONDS, "%s has a macOS and a Windows entry" % t)
     jobs = 1 + 2 * 4 + lint.windows_shard_count()
-    expect(jobs <= 22, "a commit starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 22" % jobs)
+    expect(jobs <= 25, "a commit starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 25" % jobs)
     return "5 cases in 2 files, %d jobs per commit" % jobs
 
 
@@ -457,7 +457,7 @@ def first_tier_keeps_its_bounds(r):
                 worst = max(worst, s["seconds"])
                 expect(s["seconds"] < 600, "%s: a %s job is predicted %d s, not under 10 minutes" % (changed, system, s["seconds"]))
     whole = cs.matrices("full", cs.select([]))
-    expect(cs.job_count(whole) <= 22, "the second tier is at most 22 jobs (the human raised it from 19 on 2026-11-24): %d" % cs.job_count(whole))
+    expect(cs.job_count(whole) <= 25, "the second tier is at most 25 jobs (the human raised it from 22 on 2026-12-01): %d" % cs.job_count(whole))
     return "at most 9 jobs, longest first-tier job %d s" % worst
 
 
@@ -503,7 +503,7 @@ TESTS = TESTS + [job_bound_sits_under_the_time_limit]
 
 # UAK-197: a twelfth Windows shard when the longest passes 80 % of its bound. With the table of 2026-11-25, 11 shards put
 # the longest at 1445 of 1800 s (80.3 %): one slow runner turned it red. 12 put it at about 1326 s and the whole matrix is
-# 21 jobs, inside the cap of 22. The lint says which shard is the longest and its share.
+# 21 jobs, inside the cap (22 then, 25 since 2026-12-01). The lint says which shard is the longest and its share.
 def twelfth_shard_when_the_longest_passes_80(r):
     lint = kit_lint()
     if lint is None:
@@ -520,7 +520,7 @@ def twelfth_shard_when_the_longest_passes_80(r):
            "%d shards is the smallest count under 80 %%: %d s, and %d s with one fewer" % (n, longest, windows_load(lint, n - 1)))
     cs = ci_select()
     jobs = cs.job_count(cs.matrices("full", cs.select([])))
-    expect(jobs == 1 + 8 + n and jobs <= 22, "the whole matrix is %d jobs (at most 22)" % jobs)
+    expect(jobs == 1 + 8 + n and jobs <= 25, "the whole matrix is %d jobs (at most 25)" % jobs)
     report = lint.windows_shard_report()
     k = max(range(n), key=lambda i: (lint.windows_seconds(lint.ci_windows_shards(n)[i]), -i)) + 1
     share = "%.1f %%" % (100.0 * longest / lint.WINDOWS_BOUND_S)
