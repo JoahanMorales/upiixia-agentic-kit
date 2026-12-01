@@ -409,11 +409,11 @@ def the_wizard_field_shows_the_wait_and_the_preview(root, tmp):
             view = poll(tp, srv)
             expect(view["phase"] == "preview" and [s["words"] for s in view["steps"]] == [["place", "queue", "L"]], "the preview: %r" % view)
             expect(not record.exists(), "nothing is written before the person applies it")
-            status, done = tp.post(srv, "/api/dash/ask/apply", {})
+            status, done = tp.post(srv, "/api/dash/ask/apply", {"id": view["id"]})
             expect(status == 200 and done.get("applied") == 1, "applied: %r %r" % (status, done))
             log = json.loads(record.read_text(encoding="utf-8"))["log"]
             expect(log[-1]["act"] == "place" and log[-1]["name"] == "queue" and log[-1]["who"] == "ana", "recorded as the person: %r" % log[-1])
-            expect(tp.post(srv, "/api/dash/ask/apply", {})[0] in (400, 409), "a preview is applied once")
+            expect(tp.post(srv, "/api/dash/ask/apply", {"id": view["id"]})[0] in (400, 409), "a preview is applied once")
             tool.answer({"actions": [["layout", "--save", "main=tasks"]]})
             tp.post(srv, "/api/dash/ask", body)
             view = poll(tp, srv)
@@ -483,7 +483,8 @@ def in_browser(root, tmp, srv, tool):
             for word in ("violeta", "leyenda", "Costo por tarea", "Lista las tareas", "con las columnas", "«id»", "Hoy tu proyecto", "Bajo las columnas", "tamaño grande"):
                 expect(word in spanish, "the Spanish preview says %r: %r" % (word, spanish))
             steps = es.evaluate("document.getElementById('dash-ask-steps').innerText")
-            expect("Muestra \u201cReviewing now\u201d en tu panel" in steps and "Dale a \u201cReviewing now\u201d el acento violeta" in steps and "reviewing-now" not in steps, "Spanish steps use the title: %r" % steps)
+            expect("Muestra \u00abReviewing now\u00bb en tu panel" in steps and "Dale a \u00abReviewing now\u00bb el acento violeta" in steps and "reviewing-now" not in steps, "Spanish steps use the title: %r" % steps)
+            expect("Muestra \u00abCosto por tarea\u00bb en tu panel, de tama\u00f1o peque\u00f1o." in steps, "an existing card is quoted too in Spanish: %r" % steps)
             expect(es.evaluate("document.getElementById('dash-ask-spec-note').hidden") is False, "the note about where it is saved is shown")
         finally:
             b.close()
@@ -495,16 +496,194 @@ def in_browser(root, tmp, srv, tool):
         pg.wait_for_selector(".tray .cmd", state="visible", timeout=5000)
         tray = pg.evaluate("document.querySelector('.tray').textContent")
         expect("Or say what you want to see: run this in your project" in tray and "uak dash ask" in tray, "the tray says the command instead: %r" % tray)
+        cmd = pg.evaluate("document.querySelector('.tray .cmd').textContent")
+        expect('uak dash ask "what you want to see"' in cmd and "\u2026" not in cmd, "the command's placeholder reads as one for a person: %r" % cmd)
         expect(pg.evaluate("document.querySelectorAll('.tray .cmd button').length") == 1, "with its copy button")
     with lay.browser(root, tmp / "plain", data, lang="es") as pg:   # the same, said in Spanish
         pg.click("button[data-f='tray:open']")
         pg.wait_for_selector(".tray .cmd", state="visible", timeout=5000)
         tray = pg.evaluate("document.querySelector('.tray').textContent")
         expect("O di lo que quieres ver: ejecuta esto en la carpeta de tu proyecto" in tray and "uak dash ask" in tray, "the tray says it in Spanish: %r" % tray)
+        cmd = pg.evaluate("document.querySelector('.tray .cmd').textContent")
+        expect('uak dash ask "lo que quieres ver"' in cmd, "the placeholder in Spanish: %r" % cmd)
+
+def wizard_module(root):
+    import importlib.util
+    import test_setup_wizard as wizard
+    if wizard.MODULE is None:
+        spec = importlib.util.spec_from_file_location("ask_setup", str(root / ".uak/bin/lib/setup.py"))
+        wizard.MODULE = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(wizard.MODULE)
+    return wizard
+
+
+def steps(view):
+    return [s["words"] for s in view.get("steps") or []]
+
+
+def a_replaced_preview_is_never_applied(root, tmp):
+    """Review of fbba9e9: the person applies exactly what they were shown. Each preview has an id, and apply and discard name it. A second sentence
+    while a preview waits is refused (the waiting preview is never replaced under a page that shows it); a missing, unknown, replaced or used id is
+    refused and nothing is applied; the current id applies exactly the previewed actions. An unexpected error while applying never leaves the request
+    in `applying`: it ends with a sentence, and discard and a new sentence work again."""
+    import test_setup_planning as tp
+    wizard = wizard_module(root)
+    target, _ = tp.project(root, tmp)
+    tool = Tool(tmp)
+    saved = os.environ.get("PATH", "")
+    os.environ["PATH"] = tool.path()
+    record = target / ".git/uak-dash/agent-ui.json"
+
+    def log():
+        return [(e["act"], e["name"]) for e in json.loads(record.read_text(encoding="utf-8"))["log"]] if record.exists() else []
+
+    dash = wizard.MODULE.dashboard_module()
+    real = dash.ask_apply
+    try:
+        with wizard.LiveServer(str(target)) as srv:
+            expect(tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200, "inspect")
+            tool.answer({"actions": [["place", "queue", "L"]]})
+            status, started = tp.post(srv, "/api/dash/ask", {"sentence": "A"})
+            a = poll(tp, srv)
+            expect(status == 202 and a["phase"] == "preview" and a.get("id") == started.get("id") and steps(a) == [["place", "queue", "L"]], "preview A has an id: %r %r" % (started, a))
+            tool.answer({"actions": [["place", "merges", "M"]]})
+            status, body = tp.post(srv, "/api/dash/ask", {"sentence": "B"})
+            expect(status == 400 and body.get("stale") is True and "waiting for your decision" in body.get("error", ""), "a second sentence while A waits is refused: %r %r" % (status, body))
+            now = tp.get(srv, "/api/dash/ask")[1]
+            expect(now["phase"] == "preview" and now["id"] == a["id"] and steps(now) == steps(a), "A still waits, unchanged: %r" % now)
+            for bad, what in (({}, "no id"), ({"id": ""}, "an empty id"), ({"id": 7}, "an id that is no text"), ({"id": "0" * 16}, "an id that never was"),
+                              ({"id": a["id"], "actions": [["place", "merges"]]}, "an id with actions of the page's own")):
+                status, body = tp.post(srv, "/api/dash/ask/apply", bad)
+                expect(status == 400 and ("nothing changed" in body.get("error", "").lower() or "only the id" in body.get("error", "")), "%s: refused in a sentence: %r %r" % (what, status, body))
+                expect(log() == [] and tp.get(srv, "/api/dash/ask")[1]["phase"] == "preview", "%s: nothing applied, A still waits" % what)
+                if not bad:
+                    expect("did not say which change it showed" in body.get("error", ""), "no id: it says the page named none: %r" % body)
+            status, body = tp.post(srv, "/api/dash/ask/discard", {"id": "0" * 16})
+            expect(status == 400 and body.get("stale") is True and tp.get(srv, "/api/dash/ask")[1]["id"] == a["id"], "discard names the preview too: %r" % body)
+            # another page discards A and asks B: the page that still shows A applies nothing
+            expect(tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]}) == (200, {"discarded": True}), "A discarded by its id")
+            tp.post(srv, "/api/dash/ask", {"sentence": "B"})
+            b = poll(tp, srv)
+            expect(b["phase"] == "preview" and b["id"] != a["id"] and steps(b) == [["place", "merges", "M"]], "preview B: %r" % b)
+            status, body = tp.post(srv, "/api/dash/ask/apply", {"id": a["id"]})
+            expect(status == 400 and body.get("stale") is True and "no longer the one waiting" in body.get("error", ""), "A's id applies nothing: %r %r" % (status, body))
+            expect(log() == [] and tp.get(srv, "/api/dash/ask")[1]["phase"] == "preview", "nothing applied, B still waits")
+            status, body = tp.post(srv, "/api/dash/ask/apply", {"id": b["id"]})
+            expect(status == 200 and body.get("applied") == 1 and log() == [("place", "merges")], "B's id applies exactly B: %r %r" % (body, log()))
+            tiles = json.loads(record.read_text(encoding="utf-8"))
+            expect("queue" not in json.dumps(tiles.get("layout")), "nothing of A was applied: %r" % tiles.get("layout"))
+            status, body = tp.post(srv, "/api/dash/ask/apply", {"id": b["id"]})
+            expect(status == 400 and body.get("stale") is True and log() == [("place", "merges")], "a used id is refused: %r" % body)
+            # the wedge: an unexpected error while applying ends the request with a sentence; discard and a new sentence work again
+            tool.answer({"actions": [["place", "talk"]]})
+            tp.post(srv, "/api/dash/ask", {"sentence": "C"})
+            c = poll(tp, srv)
+
+            def broken(*args, **kwargs):
+                raise KeyError("an unexpected error")
+            dash.ask_apply = broken
+            status, body = tp.post(srv, "/api/dash/ask/apply", {"id": c["id"]})
+            dash.ask_apply = real
+            now = tp.get(srv, "/api/dash/ask")[1]
+            expect(status == 400 and "stopped before it finished" in body.get("error", "") and "--undo" in body.get("error", ""), "it says what happened: %r %r" % (status, body))
+            expect(now["phase"] == "refused" and "stopped before it finished" in now.get("error", ""), "the request left `applying`: %r" % now)
+            expect(log() == [("place", "merges")], "nothing more was recorded")
+            expect(tp.post(srv, "/api/dash/ask/discard", {"id": c["id"]}) == (200, {"discarded": True}), "discard works again")
+            tool.answer({"actions": [["place", "talk"]]})
+            expect(tp.post(srv, "/api/dash/ask", {"sentence": "D"})[0] == 202 and poll(tp, srv)["phase"] == "preview", "and a new sentence")
+    finally:
+        dash.ask_apply = real
+        os.environ["PATH"] = saved
+        tool.close()
+    return None
+
+
+def a_stale_page_says_the_preview_changed(root, tmp):
+    """Two pages of the wizard show the same preview. The second one discards it and asks again; the first one, still showing the old preview (its
+    look at the server held back), presses Apply: nothing is applied, it says in the person's language that the change was decided or replaced in another
+    page, and it shows the one waiting now, which its Apply then applies. A page that only watches redraws by itself when the preview is decided."""
+    import test_setup_planning as tp
+    import test_setup_guide as guide
+    wizard = wizard_module(root)
+    found = guide.chromium()
+    if not found:
+        raise NoBrowser()
+    sync_playwright, kwargs = found
+    target, _ = tp.project(root, tmp)
+    tool = Tool(tmp)
+    saved = os.environ.get("PATH", "")
+    os.environ["PATH"] = tool.path()
+    record = target / ".git/uak-dash/agent-ui.json"
+
+    def log():
+        return [(e["act"], e["name"]) for e in json.loads(record.read_text(encoding="utf-8"))["log"]] if record.exists() else []
+    try:
+        with wizard.LiveServer(str(target)) as srv, sync_playwright() as p:
+            expect(tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200, "inspect")
+            b = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+            try:
+                ctx = b.new_context(viewport={"width": 1280, "height": 1400}, reduced_motion="reduce", locale="en-US")
+
+                def page():
+                    pg = ctx.new_page()
+                    pg.goto("http://127.0.0.1:%d/?step=dashboard#code=%s" % (srv.server_port, srv.new_code()))
+                    pg.wait_for_selector("#dash-ask-sentence", state="visible", timeout=20000)
+                    return pg
+                one = page()
+                tool.say("slow", seconds=1, text=json.dumps({"actions": [["place", "queue", "L"]]}))
+                one.fill("#dash-ask-sentence", "the review queue, large")
+                one.click("#dash-ask-go")
+                one.wait_for_selector("#dash-ask-preview li", state="visible", timeout=30000)
+                old = tp.get(srv, "/api/dash/ask")[1]
+                # page one's look at the server is held at the old preview until it presses Apply (the moment between two of its looks)
+                held = {"on": True}
+                one.route("**/api/dash/ask", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(old))
+                          if held["on"] and route.request.method == "GET" else route.continue_())
+
+                def let_go(route):
+                    held["on"] = False
+                    route.continue_()
+                one.route("**/api/dash/ask/apply", let_go)
+                two = page()
+                two.wait_for_selector("#dash-ask-preview li", state="visible", timeout=10000)
+                expect("Review queue" in two.evaluate("document.getElementById('dash-ask-steps').innerText"), "page two shows the same preview")
+                two.click("#dash-ask-discard")
+                two.wait_for_selector("#dash-ask-sentence:not([disabled])", timeout=10000)
+                tool.say("slow", seconds=1, text=json.dumps({"actions": [["place", "merges", "M"]]}))
+                two.fill("#dash-ask-sentence", "the last integrations")
+                two.click("#dash-ask-go")
+                two.wait_for_selector("#dash-ask-steps li:has-text('Last integrations')", state="visible", timeout=30000)
+                expect("Review queue" in one.evaluate("document.getElementById('dash-ask-steps').innerText"), "page one still shows the old preview")
+                one.click("#dash-ask-apply")
+                one.wait_for_selector("#dash-ask-changed", state="visible", timeout=10000)
+                expect(log() == [], "the stale Apply applied nothing: %r" % log())
+                note = one.evaluate("document.getElementById('dash-ask-changed').textContent")
+                expect("decided or replaced in another page" in note and "nothing was applied" in note and "This is the one waiting now." in note, "it says why: %r" % note)
+                steps_now = one.evaluate("document.getElementById('dash-ask-steps').innerText")
+                expect("Last integrations" in steps_now and "Review queue" not in steps_now and one.is_visible("#dash-ask-apply"), "it shows the one waiting now: %r" % steps_now)
+                one.evaluate("UAKWorkspace.setLanguage('es')")
+                note = one.evaluate("document.getElementById('dash-ask-changed').textContent")
+                expect("se decidió o se reemplazó en otra página" in note and "no se aplicó nada" in note and not re.search(r"\b(change|page|applied)\b", note), "in Spanish: %r" % note)
+                one.evaluate("UAKWorkspace.setLanguage('en')")
+                one.click("#dash-ask-apply")
+                one.wait_for_selector("#dash-ask-applied", state="visible", timeout=10000)
+                expect(log() == [("place", "merges")], "the Apply of what it now shows applies exactly that: %r" % log())
+                # page two only watches: the preview it shows was applied in page one, so it redraws by itself and says so
+                two.wait_for_selector("#dash-ask-changed", state="visible", timeout=10000)
+                expect("No change is waiting now." in two.evaluate("document.getElementById('dash-ask-changed').textContent") and two.is_hidden("#dash-ask-preview")
+                       and two.evaluate("document.getElementById('dash-ask-sentence').value") == "", "page two shows the empty field")
+                ctx.close()
+            finally:
+                b.close()
+    finally:
+        os.environ["PATH"] = saved
+        tool.close()
+    return "browser, two pages, stale Apply refused, redraw, Spanish"
 
 
 TESTS = [a_sentence_becomes_validated_actions, a_view_nobody_built_becomes_a_spec, the_change_is_previewed_before_it_is_applied, an_injected_sentence_is_refused,
-         an_answer_outside_the_schema_changes_nothing, no_headless_tool_says_how_to_do_it_by_hand, the_wizard_field_shows_the_wait_and_the_preview]
+         an_answer_outside_the_schema_changes_nothing, no_headless_tool_says_how_to_do_it_by_hand, the_wizard_field_shows_the_wait_and_the_preview,
+         a_replaced_preview_is_never_applied, a_stale_page_says_the_preview_changed]
 
 
 def main():

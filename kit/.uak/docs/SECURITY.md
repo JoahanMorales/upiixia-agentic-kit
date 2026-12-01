@@ -169,6 +169,10 @@ Anyone who can push to the repository can push to `claims`, and uak's commits th
 - **The wizard.** `POST /api/dash/ask` is accepted like every acting request (the session token, the page's origin; the browser grants nothing), with a sentence of at most 300
   characters on one line; `GET /api/dash/ask` shows the wait and the preview; `POST /api/dash/ask/apply` applies it as the person (their Git name). The page puts every string of the
   answer in as text. The plain dashboard page has no field: it has no server.
+- **Exactly what was shown.** Each preview has a random id. Apply and discard must name it (`{"id": …}`): a missing id, an old one, a replaced one or one already applied is
+  refused and nothing is applied. A new sentence while a preview waits is refused until the person applies or discards it, so a preview is never replaced under a page that shows
+  it; a page whose preview was decided or replaced in another page says so and shows the one waiting now. An unexpected error while applying ends the request with a sentence
+  (it never stays "applying").
 
 ## An agent acts on the dashboard (UAK-217)
 

@@ -1268,6 +1268,12 @@ class WayOut(ValueError):
         self.way_out = way_out
 
 
+class AskStale(ValueError):
+    """UAK-218: an apply or a discard that does not name the preview waiting now (none, an old one, one already applied). Nothing is done; the
+    page reads `stale` and redraws the current state, so the person applies exactly what they were shown."""
+    stale = True
+
+
 # UAK-160: the page's own sentences ride beside the engine's by code. A check the engine coded says what it is, so the
 # decisions below read the code; a check with no code (an older kit's `uak start`) keeps its text patterns.
 COMMAND_ENV = {"UAK_START_CODES": "1"}
@@ -1817,7 +1823,7 @@ class SetupServer(ThreadingHTTPServer):
         self.planning = planning_module()
         self.plan = None
         self.intake, self.intake_seq = {"phase": "idle"}, 0  # UAK-164: the one reading of a document, in memory only
-        self.ask, self.ask_seq = {"phase": "idle"}, 0  # UAK-218: the one sentence about the dashboard, in memory until applied
+        self.ask = {"phase": "idle"}  # UAK-218: the one sentence about the dashboard, in memory until applied
         self.token = secrets.token_urlsafe(32)
         # UAK-153: the browser is opened on a one-time code, never on the token. The server exchanges the code once.
         self.clock, self.notify, self.ended, self.launcher = time.monotonic, lambda text: print(text, flush=True), False, None
@@ -2026,11 +2032,25 @@ class SetupServer(ThreadingHTTPServer):
         with self.lock:
             if self.ask.get("phase") in ("asking", "applying"):
                 raise ValueError("A request is already running. Wait for it to end.")
-            self.ask_seq += 1
-            job = {"id": self.ask_seq, "phase": "asking", "tool": tool, "started": time.time(), "pid": None, "cancel": False,
+            # A preview waiting for a decision is never replaced (review of fbba9e9): another page may be showing it, and its Apply must
+            # apply what it shows. The person applies or discards it first; the page that sent this sentence then shows that preview.
+            if self.ask.get("phase") == "preview":
+                raise AskStale("A change is waiting for your decision. Apply it or discard it before asking for another one.")
+            # Each request has its own id, random so that no page of an earlier run of this server names it by chance: apply and discard name it.
+            job = {"id": secrets.token_hex(8), "phase": "asking", "tool": tool, "started": time.time(), "pid": None, "cancel": False,
                    "sentence": sentence, "view": None, "acts": None, "spec": None, "error": ""}
             self.ask = job
         threading.Thread(target=self.ask_work, args=(job, root), daemon=True).start()
+        return job["id"]
+
+
+    def ask_current(self, ask_id):
+        """The request waiting now, when the page names it (under the lock); AskStale otherwise, and nothing is done."""
+        if not isinstance(ask_id, str) or not ask_id:
+            raise AskStale("Nothing changed: the page did not say which change it showed.")
+        if ask_id != self.ask.get("id"):
+            raise AskStale("Nothing changed: the change on this page is no longer the one waiting. Look at the one shown now.")
+        return self.ask
 
     NO_ASK_TOOL = ("No coding tool here can read the sentence with no tools and no file access, so nothing was sent. Do it by hand: "
                    "bash .uak/bin/uak dash ui --actions lists every action and its values.")
@@ -2080,16 +2100,16 @@ class SetupServer(ThreadingHTTPServer):
         phase = job.get("phase", "idle")
         out = {"phase": phase, "limit": self.planning.ASK_TIMEOUT, "max_chars": self.planning.ASK_SENTENCE_MAX}
         if phase != "idle":
-            out.update(elapsed=int(max(0, time.time() - job["started"])), sentence=job["sentence"])
+            out.update(id=job["id"], elapsed=int(max(0, time.time() - job["started"])), sentence=job["sentence"])
         if phase == "preview":
             out.update(job["view"], tokens=job.get("tokens"))
         if phase in ("failed", "refused"):
             out["error"] = job["error"]
         return out
 
-    def ask_discard(self):
+    def ask_discard(self, ask_id):
         with self.lock:
-            job = self.ask
+            job = self.ask_current(ask_id)
             pid = job.get("pid") if job.get("phase") == "asking" else None
             had = job.get("phase") in ("asking", "preview", "refused", "failed")
             if job.get("phase") == "asking":
@@ -2100,21 +2120,32 @@ class SetupServer(ThreadingHTTPServer):
             kill_recorded(pid, tree=True)
         return had
 
-    def ask_apply(self):
+    def ask_apply(self, ask_id):
+        """Apply the preview the page names, only while it is the one waiting; a used or replaced one is refused and nothing is applied."""
         with self.lock:
-            job = self.ask
+            job = self.ask_current(ask_id)
             if job.get("phase") != "preview":
-                raise ValueError("There is no preview to apply. Ask again.")
+                raise AskStale("Nothing changed: the change on this page is no longer the one waiting. Look at the one shown now.")
             job["phase"] = "applying"
             target = self.target
-        dash = dashboard_module()
+        # The phase always leaves `applying` (review of fbba9e9: an unexpected exception left it there for good, and nothing could reset it).
+        why = ("The change stopped before it finished. Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back each change "
+               "that was applied.")
         try:
+            dash = dashboard_module()
             root = project_root(target)
-            msg, why = dash.ask_apply(root, job["acts"], job["spec"], dash.ask_who(root))
+            _, why = dash.ask_apply(root, job["acts"], job["spec"], dash.ask_who(root))
         except (OSError, ValueError, RuntimeError) as exc:
-            msg, why = None, "Nothing changed: %s" % redact(exc)[:300]
-        with self.lock:
-            job.update(phase="refused", error=why[len("ask: "):] if why.startswith("ask: ") else why) if why else job.update(phase="applied")
+            why = "Nothing changed: %s" % redact(exc)[:300]
+        except Exception as exc:  # noqa: BLE001 - unexpected: it may have stopped half-way, so it says how to check and take it back
+            why = ("The change stopped before it finished (%s). Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back "
+                   "each change that was applied." % redact(exc)[:300])
+        finally:
+            with self.lock:
+                if why:
+                    job.update(phase="refused", error=why[len("ask: "):] if why.startswith("ask: ") else why)
+                else:
+                    job.update(phase="applied")
         if why:
             raise ValueError(job["error"])
         return len(job["acts"])
@@ -3187,9 +3218,9 @@ class SetupHandler(BaseHTTPRequestHandler):
                 self.reply(200, {"cancelled": self.server.intake_cancel(forget=self.path.endswith("discard"))})
                 return
             if self.path == "/api/dash/ask/discard":
-                if data:
-                    raise ValueError("Discarding accepts no options.")
-                self.reply(200, {"discarded": self.server.ask_discard()})
+                if set(data) - {"id"}:
+                    raise ValueError("Discarding accepts only the id of the change it shows.")
+                self.reply(200, {"discarded": self.server.ask_discard(data.get("id"))})
                 return
             if self.path == "/api/run/stop":
                 if data:
@@ -3468,12 +3499,11 @@ class SetupHandler(BaseHTTPRequestHandler):
         elif self.path == "/api/dash/ask":
             if set(data) != {"sentence"} or not isinstance(data["sentence"], str):
                 raise ValueError("Say what you want to see on your dashboard.")
-            s.ask_start(data["sentence"])
-            self.reply(202, {"phase": "asking"})
+            self.reply(202, {"phase": "asking", "id": s.ask_start(data["sentence"])})
         elif self.path == "/api/dash/ask/apply":
-            if data:
-                raise ValueError("Applying accepts no options.")
-            self.reply(200, {"applied": s.ask_apply()})
+            if set(data) - {"id"}:
+                raise ValueError("Applying accepts only the id of the change it shows.")
+            self.reply(200, {"applied": s.ask_apply(data.get("id"))})
         elif self.path == "/api/idea":
             s.engine()
             root = project_root(s.target)
@@ -3781,6 +3811,8 @@ def refusal(exc):
         body["need"] = exc.need
     if isinstance(exc, WayOut):
         body["way_out"] = exc.way_out
+    if isinstance(exc, AskStale):
+        body["stale"] = True
     return body
 
 
