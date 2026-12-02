@@ -9,6 +9,7 @@ and the page shows the last change in one line, as text, with the command that t
 Browser cases run in Chromium (Playwright) and print `PASS name (browser, ...)`; without a browser they print `SKIP name (no browser)`,
 counted in the result line. A run of no case fails."""
 import argparse
+import concurrent.futures
 import hashlib
 import json
 import os
@@ -537,10 +538,41 @@ def the_humans_own_layout_survives_an_agents_change(root, tmp):
         lay.tap(pg, '[data-f="tasks:up"], [data-f="needs:down"]')
         kept = pg.evaluate("localStorage.getItem(%s)" % json.dumps(key))
         expect(kept and kept != mine and json.loads(kept)["main"][0] == "map", "the hand arrangement starts from what is shown and becomes the person's own entry: %r" % kept)
-        lay.carry(pg, [key])
+        lay.carry(pg, [key, "uak-agent-own:" + fx.data.get("repo", "demo")])   # both keys the page wrote for this change (UAK-230)
         expect(pg.evaluate("localStorage.getItem(%s)" % json.dumps(key)) == kept, "kept across a reload")
         expect(lay.layout_in(pg)["main"][0] == "map", "and it is what the page shows after the reload, over the agent's: %r" % lay.layout_in(pg))
     return "browser, own layout kept, undone, hand edit"
+
+
+def the_layout_survives_twenty_runs_under_load(root, tmp):
+    """UAK-230: the case above failed by chance on CI (six times on 2026-12-01, twice on main) at its last assertion, the page showing the agent's
+    order after the reload. The cause, captured at a failing run (localStorage after the reload): `uak-layout:<repo>` held the person's order,
+    carried by lay.carry, but `uak-agent-own:<repo>`, the second key the page writes in the same change (agentOverride in js-23: "this revision
+    is overridden by the person"), was not carried; Chromium commits localStorage to disk asynchronously, so a reload read none (None in 3 of 6
+    probes under load), the marker was lost and the page, rightly by its own rule, drew the agent's layer over the person's order. The page
+    is not at fault (it wrote both keys at once); the test must carry both, as its helper says. This runs that case twenty times beside CPU
+    hogs, one after another in their own processes (one browser each; side by side they fail far less often: 1 of 20, against about half), and fails if any one run differs."""
+    started = time.monotonic()
+    hogs = [subprocess.Popen([sys.executable, "-c", "while True: pass"]) for _ in range(max(2, os.cpu_count() or 2))]
+    cmd = [sys.executable, str(Path(__file__).resolve()), "--package", str(root), "--case", "the_humans_own_layout_survives_an_agents_change"]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("UAK_")}
+
+    def once(_):
+        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=300, env=env)
+        return r.stdout + r.stderr
+
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+            outs = list(pool.map(once, range(20)))
+    finally:
+        for h in hogs:
+            h.kill()
+            h.wait()
+    if all("SKIP" in o and "(no browser)" in o for o in outs):
+        raise NoBrowser()
+    bad = [o for o in outs if "PASS the_humans_own_layout_survives_an_agents_change" not in o]
+    expect(not bad, "%d of 20 runs differed under load: %s" % (len(bad), " | ".join(b.strip()[-300:] for b in bad[:2])))
+    return "20 runs equal beside %d CPU hogs in %d s" % (len(hogs), time.monotonic() - started)
 
 
 def two_agents_do_not_lose_a_change(root, tmp):
@@ -604,7 +636,7 @@ def the_words_are_written_down(root, tmp):
 
 TESTS = [an_agent_places_sizes_and_removes, an_agent_sets_an_accent_and_hides_a_part, the_state_is_what_the_page_shows, the_numbers_are_what_the_cards_show, an_unknown_value_is_refused_with_the_list,
          an_action_never_touches_the_team_layout, every_action_can_be_undone, the_page_says_which_agent_changed_what, two_agents_do_not_lose_a_change,
-         a_lone_surrogate_is_refused_and_never_stops_the_page, the_humans_own_layout_survives_an_agents_change, the_words_are_written_down]
+         a_lone_surrogate_is_refused_and_never_stops_the_page, the_humans_own_layout_survives_an_agents_change, the_layout_survives_twenty_runs_under_load, the_words_are_written_down]
 
 
 def main():
