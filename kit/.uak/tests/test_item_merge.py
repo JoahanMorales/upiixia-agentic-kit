@@ -24,6 +24,13 @@ proved, instead of one waiting for the other.
                                             last or not, as the base; every literal of each language going to one entry
                                             and to none, joined right or refused; a task that moves its entry, refused
   every_order_of_merge_gives_the_same_file  three tasks merged by the gate's own functions in all six orders: one file
+  a_kind_changed_on_the_base_goes_to_the_human  UAK-231: the base changed the kind of the list (an array made associative)
+                                            while a task added an entry: builder and proof each refuse, naming both
+                                            kinds, and through the gate the merge goes to the human, main unchanged;
+                                            every ordered pair of kinds of each language, refused or joined and run
+  the_moved_entry_is_the_one_named          UAK-231: a moved entry is one outside a longest common subsequence of the two
+                                            orders (keeping every entry the task does not hold); the sentence names it,
+                                            or each of those that are equally valid
 
 Why: the registries are where every task meets (the cases at the end of each test file, a table of numbers, a catalogue):
 on 2026-11-30 UAK-218 waited for UAK-221 for one shared test file where each adds its own cases. Real Git and real `uak`
@@ -188,6 +195,9 @@ SCENES = {
     # the reviewer's case: each task deletes one entry of a set on one line; joined, the set would be `{}`, a dict
     "set": ({"HACK-001": "a.py#L:item:b", "HACK-002": "a.py#L:item:a"},
             {"a.py": 'L = {"a", "b"}\n'}, {"a.py": 'L = {"b"}\n'}, {"a.py": 'L = {"a"}\n'}, None),
+    # UAK-231: main makes the array associative (a push outside the kit) while HACK-001 adds an entry to it
+    "kind": ({"HACK-001": "a.sh#L:new:item:a", "HACK-002": "src/other.txt"},
+             {"a.sh": "L=(x)\n"}, None, {"a.sh": "L=(x a)\n"}, {"a.sh": "declare -A L=([x]=1)\n"}),
 }
 WANT = {
     "py": sub(PY_A, ("\n\n# every case", "\n\ndef case_b():\n    return 4\n\n\n# every case"),
@@ -196,6 +206,7 @@ WANT = {
     "sh": sub(SH_BASE, ("(one two)", "(one two four three)")),
 }
 FILE_OF = {"py": PY, "js": JS, "sh": SH, "human": PY, "set": "a.py"}
+FILE_OF["kind"] = "a.sh"
 
 
 def run_scene(r, name):
@@ -709,6 +720,185 @@ def every_order_of_merge_gives_the_same_file(r):
     return "six orders through the gate's functions give one file; JS and shell builders too"
 
 
+# ---------------------------------------------------------------- UAK-231: a kind changed on the base, a moved entry
+
+KIND_LITS = {  # (language, kind): (path, up to the first entry, after the last, one entry, separator, the kind in words)
+    ("python", "list"): ("a.py", "L = [", "]\n", '"%s"', ", ", "a list"),
+    ("python", "tuple"): ("a.py", "L = (", ")\n", '"%s"', ", ", "a tuple"),
+    ("python", "set"): ("a.py", "L = {", "}\n", '"%s"', ", ", "a set"),
+    ("python", "dict"): ("a.py", "L = {", "}\n", '"%s": %d', ", ", "a dict"),
+    ("js", "array"): ("a.js", "const L = [", "];\n", "'%s'", ", ", "an array"),
+    ("js", "object"): ("a.js", "const L = {", "};\n", "%s: %d", ", ", "an object"),
+    ("shell", "array"): ("a.sh", "L=(", ")\n", "%s", " ", "an array"),
+    ("shell", "assoc"): ("a.sh", "declare -A L=(", ")\n", "[%s]=%d", " ", "an associative array"),
+}
+KIND_VALUE = {"x": 1, "y": 2, "a": 3}
+# Every ordered pair of kinds the reader knows in each language: the merge base has L of the first kind with entry x,
+# the base L of the second with x and y (another task added y), the task's tip L of the first with x and a (it adds a).
+# Refused: the builder and the proof each say both kinds, nothing is written. Joined: the result is x, a, y in the kind
+# both wrote, and it is run (Python exec, bash -n and bash, node; the reader where node or an associative array is not
+# there) and compared with what both sides meant.
+KIND_TABLE = [
+    ("python", "list", "list", "joined"), ("python", "list", "tuple", "refused"), ("python", "list", "set", "refused"),
+    ("python", "list", "dict", "refused"), ("python", "tuple", "list", "refused"), ("python", "tuple", "tuple", "joined"),
+    ("python", "tuple", "set", "refused"), ("python", "tuple", "dict", "refused"), ("python", "set", "list", "refused"),
+    ("python", "set", "tuple", "refused"), ("python", "set", "set", "joined"), ("python", "set", "dict", "refused"),
+    ("python", "dict", "list", "refused"), ("python", "dict", "tuple", "refused"), ("python", "dict", "set", "refused"),
+    ("python", "dict", "dict", "joined"),
+    ("js", "array", "array", "joined"), ("js", "array", "object", "refused"), ("js", "object", "array", "refused"),
+    ("js", "object", "object", "joined"),
+    ("shell", "array", "array", "joined"), ("shell", "array", "assoc", "refused"), ("shell", "assoc", "array", "refused"),
+    ("shell", "assoc", "assoc", "joined"),
+]
+KIND_SAID = "L is %s in the merge base and %s in the base"
+
+
+def kind_entry(lk, key):
+    ent = KIND_LITS[lk][3]
+    return ent % ((key, KIND_VALUE[key]) if "%d" in ent else key)
+
+
+def kind_text(lk, texts):
+    _, head, tail, _, sep, _ = KIND_LITS[lk]
+    return head + sep.join(texts) + ("," if lk == ("python", "tuple") and len(texts) == 1 else "") + tail
+
+
+def kind_means(r, lk, text, keys):
+    """Run the joined file and compare what it holds with the entries KEYS meant in kind lk; says how it was checked."""
+    import json
+    import shutil
+    lang, kind = lk
+    d = r.scratch / "kind-means"
+    d.mkdir(exist_ok=True)
+    if lang == "python":
+        ns = {}
+        exec(compile(text, "a.py", "exec"), ns)  # noqa: S102 - the test's own fixture
+        want = {"list": list(keys), "tuple": tuple(keys), "set": set(keys), "dict": dict((k, KIND_VALUE[k]) for k in keys)}[kind]
+        expect(ns.get("L") == want and type(ns.get("L")) is type(want), "%s %s: exec gives %r, want %r" % (lang, kind, ns.get("L"), want))
+        return "exec"
+    if lang == "js":
+        node = shutil.which("node")
+        if node:
+            out = r.run([node, "-e", text + "process.stdout.write(JSON.stringify(L));\n"], cwd=d, allowed=None, timeout=60)
+            want = list(keys) if kind == "array" else dict((k, KIND_VALUE[k]) for k in keys)
+            expect(out.returncode == 0 and json.loads(out.stdout or "null") == want, "js %s: node gives %r, want %r (%s)" % (kind, out.stdout, want, out.stderr))
+            return "node"
+        it, why = api(r, "items_of")("a.js", text, "L")
+        expect(why is None and it.keys() == list(keys) and it.vtype == kind, "js %s: the reader: %s" % (kind, why))
+        return "the reader (no node)"
+    (d / "a.sh").write_bytes(text.encode("utf-8"))
+    out = r.run([r.bash, "-n", "a.sh"], cwd=d, allowed=None, timeout=60)
+    expect(out.returncode == 0, "shell %s: bash -n: %s" % (kind, out.stdout + out.stderr))
+    if kind == "array":
+        out = r.run([r.bash, "-c", '. ./a.sh && printf "%s\\n" "${L[@]}"'], cwd=d, allowed=None, timeout=60)
+        expect(out.returncode == 0 and out.stdout.split() == list(keys), "shell array: bash gives %r" % (out.stdout + out.stderr))
+        return "bash -n and bash"
+    probe = r.run([r.bash, "-c", "declare -A t=([k]=1) && [ \"${t[k]}\" = 1 ]"], cwd=d, allowed=None, timeout=60)
+    if probe.returncode != 0:  # bash 3.2 (macOS) has no associative array: what it means is read by the reader
+        it, why = api(r, "items_of")("a.sh", text, "L")
+        expect(why is None and it.keys() == list(keys), "shell assoc: the reader: %s" % why)
+        return "bash -n and the reader (no associative array in this bash)"
+    out = r.run([r.bash, "-c", '. ./a.sh && printf "%s\\n" "${#L[@]}" && for k in ' + " ".join(keys)
+                 + '; do printf "%s=%s\\n" "$k" "${L[$k]}"; done'], cwd=d, allowed=None, timeout=60)
+    want = [str(len(keys))] + ["%s=%d" % (k, KIND_VALUE[k]) for k in keys]
+    expect(out.returncode == 0 and out.stdout.split() == want, "shell assoc: bash gives %r, want %r" % (out.stdout + out.stderr, want))
+    return "bash -n and bash"
+
+
+def a_kind_changed_on_the_base_goes_to_the_human(r):
+    join, proof = api(r, "item_join"), api(r, "item_proof")
+    spec = ["L:new:item:a"]
+    # the reviewer's two cases: an array made associative on the base, and the other way
+    for mb, base, tip, naive, said in (
+            ("L=(x)\n", "declare -A L=([x]=1)\n", "L=(x a)\n", "declare -A L=([x]=1 a)\n", KIND_SAID % ("an array", "an associative array")),
+            ("declare -A L=([x]=1)\n", "L=(x)\n", "declare -A L=([x]=1 [a]=2)\n", "L=(x [a]=2)\n",
+             KIND_SAID % ("an associative array", "an array"))):
+        got, why = join("a.sh", mb, base, tip, spec)
+        expect(got is None and why and said in why, "the builder refuses a kind changed on the base: %r %s" % (got, why))
+        expect(why.startswith("a.sh has the kind of L changed on the base: " + said), "in the builder's own words: %s" % why)
+        wrong = proof("a.sh", base, tip, naive, spec, mb_text=mb)
+        expect(any(said in w for w in wrong), "the proof refuses %r by itself: %s" % (naive, wrong))
+    # the proof also reads the kind of the task's tip by itself: a tip that made the array associative is not proved
+    wrong = proof("a.sh", "L=(x)\n", "declare -A L=([x]=1 [a]=2)\n", "L=(x [a]=2)\n", spec, mb_text="L=(x)\n")
+    expect(any("L is an array in the merge base and an associative array in the task's tip" in w for w in wrong),
+           "the proof refuses a tip of another kind: %s" % wrong)
+    # every ordered pair of kinds of each language
+    expect(sorted((l, a, b) for l, a, b, _ in KIND_TABLE) == sorted((a[0], a[1], b[1]) for a in KIND_LITS for b in KIND_LITS if a[0] == b[0]),
+           "the table has every ordered pair of kinds the reader knows")
+    hows = {}
+    for lang, k1, k2, verdict in KIND_TABLE:
+        l1, l2 = (lang, k1), (lang, k2)
+        path = KIND_LITS[l1][0]
+        mb = kind_text(l1, [kind_entry(l1, "x")])
+        base = kind_text(l2, [kind_entry(l2, "x"), kind_entry(l2, "y")])
+        tip = kind_text(l1, [kind_entry(l1, "x"), kind_entry(l1, "a")])
+        label = "%s: %s in the merge base, %s in the base" % (lang, k1, k2)
+        got, why = join(path, mb, base, tip, spec)
+        if verdict == "refused":
+            said = KIND_SAID % (KIND_LITS[l1][5], KIND_LITS[l2][5])
+            expect(got is None and why and said in why, "%s: the builder refuses, naming both kinds: %r %s" % (label, got, why))
+            expect(why.startswith("%s has the kind of L changed on the base: %s" % (path, said)), "%s: in the builder's own words: %s" % (label, why))
+            # what a builder that kept the base's frame would write: the proof refuses it without the builder
+            naive = kind_text(l2, [kind_entry(l2, "x"), kind_entry(l2, "y"), kind_entry(l1, "a")])
+            wrong = proof(path, base, tip, naive, spec, mb_text=mb)
+            expect(any(said in w for w in wrong), "%s: the proof refuses %r, naming both kinds: %s" % (label, naive, wrong))
+            hows["refused"] = hows.get("refused", 0) + 1
+        else:
+            # the new entry follows x, the entry before it in the tip, and comes before y, a new one of the base that
+            # sorts after it: the builder's rule for two entries new since the merge base
+            want = kind_text(l1, [kind_entry(l1, k) for k in ("x", "a", "y")])
+            expect(why is None and got == want, "%s: joined:\nwant %r\ngot  %r (%s)" % (label, want, got, why))
+            expect(proof(path, base, tip, got, spec, mb_text=mb) == [], "%s: proved" % label)
+            how = kind_means(r, l1, got, ("x", "a", "y"))
+            hows[how] = hows.get(how, 0) + 1
+    # through the real gate: main made the array associative, the task's entry goes to the human, main unchanged
+    res = scene("kind")
+    out = res["merge"]
+    lines = out.stdout.splitlines()
+    expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | " + REFUSAL in lines, "the merge goes to the human: %s" % (out.stdout + out.stderr))
+    expect(any(l.startswith("ITEMS HACK-001: a.sh was not joined: ") and KIND_SAID % ("an array", "an associative array") in l
+               for l in lines), "with the reason naming both kinds: %s" % out.stdout)
+    expect(any(l.startswith("ITEMS HACK-001: a.sh was not joined: a.sh has the kind of L changed on the base: ") for l in lines),
+           "refused by the builder itself, before the proof: %s" % out.stdout)
+    expect(res["main_after"] == res["main_before"] and res["landed"] == "declare -A L=([x]=1)\n", "main is unchanged: %r" % res["landed"])
+    return "both of the reviewer's cases; %d pairs of kinds: %s; through the gate to the human" % (
+        len(KIND_TABLE), ", ".join("%s %d" % kv for kv in sorted(hows.items())))
+
+
+MOVES = [  # the merge base's order, the tip's, the entries the task holds, the entry named as moved
+    ("abc", "cab", "abc", "c"),
+    ("abc", "bca", "abc", "a"),
+    ("abc", "bac", "a", "a"),
+    ("abc", "bac", "b", "b"),
+    ("abc", "acb", "abc", "b or c"),
+    ("ab", "ba", "ab", "a or b"),
+    ("uxyz", "xyzu", "xyz", "x, y and z"),
+    ("abcde", "baecd", "abcde", "e and a or b"),
+    ("abc", "abc", "abc", None),
+    ("abc", "ac", "abc", None),
+    ("abc", "azbc", "abcz", None),
+]
+
+
+def the_moved_entry_is_the_one_named(r):
+    join, items_of, moved_held = api(r, "item_join"), api(r, "items_of"), api(r, "moved_held")
+    every = ["L:item:a", "L:item:b", "L:item:c"]
+    # the reviewer's case: every entry held, merge base a b c, tip c a b: c moved, not a
+    got, why = join("a.py", "L = [a, b, c]\n", "L = [a, b, c]\n", "L = [c, a, b]\n", every)
+    expect(got is None and "has the entry c of L moved by the task" in (why or "") and "entry a of" not in why,
+           "the builder names c: %r %s" % (got, why))
+    errs = api(r, "check_file")("a.py", "L = [a, b, c]\n", "L = [c, a, b]\n", every, [], "HACK-001")
+    expect(any("the branch moves the entry c of L" in e for e in errs) and not any("entry a of" in e for e in errs),
+           "done names c: %s" % errs)
+    for mb, tip, held, want in MOVES:
+        a, why_a = items_of("a.py", "L = [%s]\n" % ", ".join(mb), "L")
+        b, why_b = items_of("a.py", "L = [%s]\n" % ", ".join(tip), "L")
+        expect(not why_a and not why_b, "read: %s %s" % (why_a, why_b))
+        said = moved_held(a, b, dict((k, False) for k in held))
+        expect(said == want, "merge base %s, tip %s, held %s: want %r, got %r" % (mb, tip, held, want, said))
+    return "the reviewer's case at the join and at done; %d orders" % len(MOVES)
+
+
 TESTS = [
     the_listing_names_constants_and_entries,
     two_tasks_add_to_one_list,
@@ -718,8 +908,11 @@ TESTS = [
     a_join_that_is_not_proved_goes_to_the_human,
     the_order_of_the_base_is_kept,
     every_order_of_merge_gives_the_same_file,
+    a_kind_changed_on_the_base_goes_to_the_human,
+    the_moved_entry_is_the_one_named,
 ]
 NEEDS = {"two_tasks_add_to_one_list": ("py", "js", "sh"), "a_join_that_is_not_proved_goes_to_the_human": ("human", "set")}
+NEEDS["a_kind_changed_on_the_base_goes_to_the_human"] = ("kind",)
 
 
 def main():
