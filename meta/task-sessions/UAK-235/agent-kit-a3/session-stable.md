@@ -1,0 +1,5 @@
+Agent: kit-a3
+Session: stable
+Started: 1796250306
+Harness: claude-code
+Model: claude-fable-5-2
