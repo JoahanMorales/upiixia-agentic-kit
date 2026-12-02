@@ -1,4 +1,6 @@
+# measured 2026-12-02 46810044977
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 123.0 s (46810044977), macos 229.0 s (46810044977), windows 121.8 s (46810044977)
 # UAK-228: eight scenes of real uak on local bare remotes (two trains through a gh stub); an estimate from a local run
 # (about 460 s on 6 cores, the kills three boards), to be measured on CI; Windows runs the two short scenes only
-ci 420
-windows 290
+ci 287
+windows 153
