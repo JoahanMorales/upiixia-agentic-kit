@@ -771,7 +771,7 @@ rm_ci_required() {
   RM_CI_REQ= RM_CI_REQ_SRC=
   if command -v gh >/dev/null 2>&1; then
     gh_read "$f" api "repos/$repo/branches/$BASE/protection/required_status_checks" \
-      --template '{{range .contexts}}{{.}}{{"\n"}}{{end}}{{range .checks}}{{.context}}{{"\n"}}{{end}}uak-end {{len .contexts}}+{{len .checks}} -{{"\n"}}' || rc=$?
+      --jq "$GH_Q_REQUIRED" || rc=$?
     if [ "$rc" -eq 0 ]; then
       # Exit 0 is an answer only when it is whole and each line is a check name (UAK-228, third review: an HTML page or
       # a JSON error with exit 0 was taken for the list of names, and a green candidate went to the human).
@@ -794,13 +794,13 @@ rm_ci_required() {
   return 1
 }
 # The check names of FILE, one a line, trimmed, an empty one or a bare `*` left out (never a requirement), sorted once.
-# A line that holds the kit's separator `|` or a tab is no check name (the rule rm_ci_commit applies to a check run's
-# name): it prints why and returns 1.
+# A name may hold `|` or a tab (a check run's name is read from the end of its row: rm_ci_commit). A line `<no value>`
+# is what a Go template prints for a JSON null, not a name: it prints why and returns 1 (UAK-228, fourth review).
 rm_ci_names() {
   local names
   names=$(awk '
     { sub(/\r$/, "") }
-    /[|\t]/ { print "a line that is not a check name: " $0; bad = 1; exit 1 }
+    $0 == "<no value>" { print "a line that is not a check name: " $0; bad = 1; exit 1 }
     { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' "$1") || { printf '%s' "$names" | tail -n 1; return 1; }
   printf '%s\n' "$names" | sort -u | sed '/^$/d'
 }
@@ -831,26 +831,29 @@ rm_ci_commit() {
   command -v gh >/dev/null 2>&1 || { RM_REASON='Merge-Engine ci: gh is not available, so the checks of the tip cannot be read'; return 1; }
   rm_ci_required "$repo" || return 1
   printf '%s\n' "$RM_CI_REQ" > "$TXROOT/ci-req"
-  # Each read whole (gh_whole: the end line its template prints) and each field in the forge's closed set, or unread:
+  # Each read whole (gh_whole: the end line its query prints) and each field in the forge's closed set, or unread:
   # a verdict (green, red, a final answer) rests on nothing else (UAK-228, third review).
-  gh_whole "$TXROOT/ci-read" api "repos/$repo/commits/$tip/check-runs" --paginate \
-    --template '{{range .check_runs}}{{.name}}|{{.status}}|{{.conclusion}}{{"\n"}}{{end}}uak-end {{len .check_runs}} {{.total_count}}{{"\n"}}' || {
+  gh_whole "$TXROOT/ci-read" api "repos/$repo/commits/$tip/check-runs" --paginate --jq "$GH_Q_CHECKS" || {
     RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($GH_UNREAD)"; return 1; }
+  # A row is NAME|status|conclusion (GH_Q_CHECKS), the status and the conclusion read from the END: a check's name may
+  # hold `|` and is the rest of the line, whatever it holds. A name `<no value>` is what a Go template prints for a JSON
+  # null: a query gone wrong, unread (UAK-228, fourth review).
   bad=$(awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '
-    NF != 3 { print "a check run that is not name|status|conclusion: " $0; exit }
-    $2 !~ st { print "an unknown status of check " $1 ": " $2; exit }
-    $3 == "" && $2 != "completed" { next }
-    $3 !~ cc { print "an unknown conclusion of check " $1 ": " ($3 == "" ? "none, while completed" : $3); exit }' "$TXROOT/ci-read.rows")
+    NF < 3 { print "a check run that is not name|status|conclusion: " $0; exit }
+    { s = $(NF - 1); c = $NF; n = substr($0, 1, length($0) - length(s) - length(c) - 2) }
+    n == "<no value>" { print "a check run with no name (<no value>): " $0; exit }
+    s !~ st { print "an unknown status of check " n ": " s; exit }
+    c == "" && s != "completed" { next }
+    c !~ cc { print "an unknown conclusion of check " n ": " (c == "" ? "none, while completed" : c); exit }' "$TXROOT/ci-read.rows")
   [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($(one_line "$bad" | cut -c 1-160))"; return 1; }
   cp "$TXROOT/ci-read.rows" "$TXROOT/ci-checks"
-  gh_whole "$TXROOT/ci-st" api "repos/$repo/commits/$tip/status" --template '{{.state}}|{{.total_count}}{{"\n"}}uak-end 1 -{{"\n"}}' || {
+  gh_whole "$TXROOT/ci-st" api "repos/$repo/commits/$tip/status" --jq "$GH_Q_STATUS" || {
     RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip ($GH_UNREAD)"; return 1; }
   st=$(cat "$TXROOT/ci-st.rows")
   total=${st#*|}; st=${st%%|*}
   case "$total" in ''|*[!0-9]*) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (a count that is not a number: $(one_line "$total" | cut -c 1-60))"; return 1;; esac
   case "$st" in success|pending|failure|error) ;; *) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (an unknown state: $(one_line "$st" | cut -c 1-60))"; return 1;; esac
-  gh_whole "$TXROOT/ci-wf" api "repos/$repo/actions/runs?head_sha=$tip&per_page=100" --paginate \
-    --template '{{range .workflow_runs}}{{.status}}|{{.conclusion}}{{"\n"}}{{end}}uak-end {{len .workflow_runs}} {{.total_count}}{{"\n"}}' || {
+  gh_whole "$TXROOT/ci-wf" api "repos/$repo/actions/runs?head_sha=$tip&per_page=100" --paginate --jq "$GH_Q_RUNS" || {
     RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($GH_UNREAD)"; return 1; }
   bad=$(awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '
     NF != 2 { print "a workflow run that is not status|conclusion: " $0; exit }
@@ -872,9 +875,9 @@ rm_ci_commit() {
         if (substr(l, length(l)) == "*") { star[n] = 1; pre[n] = substr(l, 1, length(l) - 1) } else pre[n] = l }
     }
     $0 == "" { next }
-    NF != 3 { bad = add(bad, $1); next }
+    NF < 3 { bad = add(bad, $0); next }
     {
-      name = trim($1); st = $2; cc = $3; hit = 0
+      st = $(NF - 1); cc = $NF; name = trim(substr($0, 1, length($0) - length(st) - length(cc) - 2)); hit = 0
       if (name != "") for (i = 1; i <= n; i++) if (star[i] ? index(name, pre[i]) == 1 : name == pat[i]) { hit = 1; seen[i] = 1 }
       if (st != "completed") { pend = add(pend, name == "" ? "(unnamed)" : name); next }
       if (cc == "success") { if (hit && !(name in counted)) { counted[name] = 1; print name > names } next }

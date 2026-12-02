@@ -43,15 +43,22 @@ GH_STUB = """#!/usr/bin/env bash
 # gh api repos/org/repo/commits/SHA/check-runs | .../status | .../branches/main/protection/required_status_checks
 [ -z "${MOCK_GH_DOWN:-}" ] || exit 1
 [ "$1" = auth ] || [ "$1" = pr ] && exit 0
-# As gh does with the kit's templates (UAK-228), each list ends with `uak-end N T`: N its rows, T the forge's total.
+# As the real gh does with the kit's queries (UAK-228), each list ends with `uak-end N T`: N its rows, T the forge's total,
+# a null conclusion is empty and a count an integer. A read is answered only when gh is asked with the kit's own query for
+# it (GH_Q_* of lib/github.sh, copied as q-NAME into MOCK_Q by runner()): a Go template, which the real gh answers with
+# floats and `<no value>` (UAK-228, fourth review), or any other query reads nothing here.
 rows() { [ -s "$1" ] && awk 'END { print NR }' "$1" || echo 0; }
+q=; prev=; for a in "$@"; do [ "$prev" != --jq ] || q=$a; prev=$a; done
+kit() { [ "$q" = "$(cat "$MOCK_Q/q-$1")" ] || { echo "the stand-in answers this read only when asked with the kit's query for $1" >&2; exit 1; }; }
 case "$2" in
-  */check-runs) cat "$MOCK_CHECKS"; n=$(rows "$MOCK_CHECKS"); echo "uak-end $n $n";;
-  */commits/*/status) cat "$MOCK_STATUS"; echo 'uak-end 1 -';;
+  */check-runs) kit checks; cat "$MOCK_CHECKS"; n=$(rows "$MOCK_CHECKS"); echo "uak-end $n $n";;
+  */commits/*/status) kit status; cat "$MOCK_STATUS"; echo 'uak-end 1 -';;
   repos/org/repo) echo true,false,false;;
-  */protection/required_status_checks) [ -n "${MOCK_REQUIRED:-}" ] || exit 1
-    cat "$MOCK_REQUIRED"; echo "uak-end $(rows "$MOCK_REQUIRED")+0 -";;
-  */actions/runs*) n=0; [ -z "${MOCK_RUNS:-}" ] || { cat "$MOCK_RUNS"; n=$(rows "$MOCK_RUNS"); }; echo "uak-end $n $n";;
+  */protection/required_status_checks) [ -n "${MOCK_REQUIRED:-}" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
+    # doctor's own read of the names (a template of strings only, no end line: the real gh prints them as they are).
+    case "$*" in *"--template $(cat "$MOCK_Q/doctor-template")") cat "$MOCK_REQUIRED"; exit 0;; esac
+    kit required; cat "$MOCK_REQUIRED"; echo "uak-end $(rows "$MOCK_REQUIRED")+0 -";;
+  */actions/runs*) kit runs; n=0; [ -z "${MOCK_RUNS:-}" ] || { cat "$MOCK_RUNS"; n=$(rows "$MOCK_RUNS"); }; echo "uak-end $n $n";;
   *) exit 1;;
 esac
 """
@@ -72,6 +79,16 @@ def runner(scratch):
     r.env["MOCK_STATUS"] = (scratch / "status.txt").as_posix()
     r.env["MOCK_RUNS"] = (scratch / "runs.txt").as_posix()
     (scratch / "runs.txt").write_text("", encoding="utf-8")
+    # The kit's queries, read from lib/github.sh as they are (never retyped), for the stand-in to answer those only.
+    lib = (Path(__file__).resolve().parents[1] / "bin/lib/github.sh").read_text(encoding="utf-8")
+    for m in re.finditer(r"^GH_Q_([A-Z]+)='([^']*)'$", lib, re.M):
+        with open(str(scratch / ("q-" + m.group(1).lower())), "w", encoding="utf-8", newline="") as fh:
+            fh.write(m.group(2))
+    doctor = (Path(__file__).resolve().parents[1] / "bin/doctor").read_text(encoding="utf-8")
+    m = re.search(r"protection/required_status_checks\" --template '([^']*)'", doctor)
+    with open(str(scratch / "doctor-template"), "w", encoding="utf-8", newline="") as fh:
+        fh.write(m.group(1) if m else "(doctor reads no protection)")
+    r.env["MOCK_Q"] = scratch.as_posix()
     checks(r, GREEN)
     return r
 

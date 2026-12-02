@@ -78,8 +78,8 @@ pr_sync_mutate() {
 }
 # The runs of one commit (UAK-228, the merge train): a train's candidate is tested once by the forge on a branch of its own.
 # A call that failed is never an answer, and neither is one cut short (UAK-228, the merge train). Every read of the forge
-# that a verdict of the train rests on asks gh for its rows and then one last line printed by the template itself:
-# `uak-end N T`, N the rows it printed (the `len` of the list it ranged over; `A+B` for two lists), T the total the forge
+# that a verdict of the train rests on asks gh for its rows and then one last line printed by the query itself:
+# `uak-end N T`, N the rows it printed (the `length` of the list it went over; `A+B` for two lists), T the total the forge
 # says exists (`total_count`; `-` when the answer has none). A paginated read prints one such line a page, each page the
 # same T, and the pages' N add up to T. The answer is whole only when it ends with such a line and a newline and each end
 # line counts the rows before it: no end line, a wrong count or total, rows after the last end line, or no final newline
@@ -92,6 +92,24 @@ pr_sync_mutate() {
 GH_UNREAD=
 GH_RUN_STATUS='queued|in_progress|completed|waiting|requested|pending'
 GH_CONCLUSION='success|failure|cancelled|timed_out|skipped|neutral|action_required|stale|startup_failure'
+# The five queries, gh's own jq (`gh api --jq`, gojq inside gh: no jq binary), one per read, the end line printed by the
+# query itself. jq, never a Go template, for all five. Why (UAK-228, fourth review, run against the real gh 2.102.0): gh
+# decodes every JSON number into a float64 and a template prints it with %v, so a run id came out `4.6728318316e+10` and
+# a total of a million would come out `1e+06`; a JSON null prints `<no value>`, so every check or run in progress read
+# `in_progress|<no value>`, and the kit's parsers (rightly) took both for unread. In jq a null is turned into "" with
+# `// ""`, `length` is an integer, and a float64 that holds an integer below 1e17 prints all its digits. A float64 is
+# exact only up to 2^53, and gh's jq decodes into float64 too (proved: the JSON number
+# -237462374673276894279832749832423479823246327846 came out -2.374623746732769e+47), so a run id is never read from the
+# number `.id`: it is the last segment of the run's `url`, a JSON string, which no decoding changes. A count (total_count,
+# `length`) stays far below 2^53. Rows: a check run `name|status|conclusion` (the name may hold `|`: status and
+# conclusion are read from the end), a workflow run `status|conclusion` or `id|status|conclusion`, the commit status
+# `state|total_count`, the protection one check name a line. A name holding a newline splits its row in two, and the end
+# line's count then disagrees: unread, never misread.
+GH_Q_CHECKS='(.check_runs[] | "\(.name // "")|\(.status)|\(.conclusion // "")"), "uak-end \(.check_runs | length) \(.total_count)"'
+GH_Q_STATUS='"\(.state)|\(.total_count)", "uak-end 1 -"'
+GH_Q_RUNS='(.workflow_runs[] | "\(.status)|\(.conclusion // "")"), "uak-end \(.workflow_runs | length) \(.total_count)"'
+GH_Q_FAILED='(.workflow_runs[] | "\(.url | split("/") | last)|\(.status)|\(.conclusion // "")"), "uak-end \(.workflow_runs | length) \(.total_count)"'
+GH_Q_REQUIRED='(.contexts // [])[], ((.checks // [])[] | .context // ""), "uak-end \(.contexts | length)+\(.checks | length) -"'
 gh_unread() { GH_UNREAD=$(printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c 1-160); [ -n "$GH_UNREAD" ] || GH_UNREAD='no answer'; return 1; }
 # gh_read OUT ARGS...: `gh ARGS`, its answer in OUT and what it said on stderr in OUT.err, stopped after
 # UAK_FORGE_READ_SECONDS (the bounded wait of rm_forge_checks: the call in the background, `kill -0` until the bound).
@@ -147,13 +165,14 @@ gh_whole() {
   gh_complete "$out"
 }
 # gh_failed_runs REPO SHA: the ids of the workflow runs of SHA that ended in failure, one per line; nothing printed: the
-# whole listing holds no failed run. Every row is ID|status|conclusion, the conclusion empty only while the run goes.
+# whole listing holds no failed run. Every row is ID|status|conclusion (GH_Q_FAILED), the ID digits only, the conclusion
+# empty only while the run goes: an id printed as a float (`4.6728318316e+10`) or a `<no value>` is a query that went
+# wrong, and unread (UAK-228, fourth review).
 gh_failed_runs() {
   local tmp
   GH_UNREAD=
   tmp=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { gh_unread 'no temporary file to read the answer into'; return 1; }
-  if ! gh_whole "$tmp" api "repos/$1/actions/runs?head_sha=$2&per_page=100" --paginate \
-      --template '{{range .workflow_runs}}{{.id}}|{{.status}}|{{.conclusion}}{{"\n"}}{{end}}uak-end {{len .workflow_runs}} {{.total_count}}{{"\n"}}'; then
+  if ! gh_whole "$tmp" api "repos/$1/actions/runs?head_sha=$2&per_page=100" --paginate --jq "$GH_Q_FAILED"; then
     rm -f "$tmp" "$tmp.err" "$tmp.rows"; return 1
   fi
   if ! awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '

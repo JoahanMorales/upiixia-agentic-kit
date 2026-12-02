@@ -59,6 +59,7 @@ Standard library only. Run: python3 kit/.uak/tests/test_merge_train.py [--case N
 import argparse
 import os
 import re
+import shutil
 import signal
 import stat
 import subprocess
@@ -89,7 +90,11 @@ fi
 exit 0
 """
 # gh api .../commits/SHA/check-runs | .../status | .../actions/runs?head_sha=SHA, gh run rerun|view: per commit, from files.
-# As gh does with the kit's templates, every api answer ends with `uak-end N T` (N rows, T the forge's total, `-` none).
+# The stand-in prints what the real gh prints (UAK-228, fourth review): it answers an api call only when it is asked with
+# the kit's own query for that read (GH_Q_* of lib/github.sh, copied into the mock dir as q-NAME by runner()), and any
+# other call (a Go template, another query) is refused, so a kit that asks gh something else reads nothing here. Its rows
+# have the shape of the real gh's answers to those queries, recorded in RECORDED (the_templates_match_the_real_gh runs
+# the stand-in and compares): ids digits, an absent conclusion empty, every answer ending with `uak-end N T`.
 GH_STUB = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MOCK_DIR/calls"
 [ "$1" = auth ] && exit 0
@@ -97,8 +102,10 @@ end() { printf 'uak-end %s %s\n' "$1" "${2:-$1}"; }
 rows() { [ -s "$1" ] && awk 'END { print NR }' "$1" || echo 0; }
 if [ "$1" = run ]; then
   case "$2" in
-    rerun) # As GitHub: refused while the run is in progress; `rerun-refuse` holds another refusal to give.
+    rerun) # As GitHub: refused while the run is in progress; `rerun-refuse` holds another refusal to give. As gh: an id
+           # that is not an integer is no run (`4.6728318316e+10`, what a template prints for a run id).
       printf '%s\n' "$3" >> "$MOCK_DIR/rerun-asked"
+      case "$3" in ''|*[!0-9]*) echo "invalid run ID: $3" >&2; exit 1;; esac
       if [ -f "$MOCK_DIR/rerun-refuse" ]; then cat "$MOCK_DIR/rerun-refuse" >&2; exit 1; fi
       if [ -f "$MOCK_DIR/rerun-sha" ] && grep -Eq 'in_progress|queued' "$MOCK_DIR/checks-$(cat "$MOCK_DIR/rerun-sha")" 2>/dev/null; then
         echo "run $3 cannot be rerun; This workflow is already running" >&2; exit 1; fi
@@ -108,30 +115,36 @@ if [ "$1" = run ]; then
   exit 1
 fi
 [ "$1" = api ] || exit 1
+q=; prev=; for a in "$@"; do [ "$prev" != --jq ] || q=$a; prev=$a; done
+asked=; for n in checks status runs failed required; do [ "$q" != "$(cat "$MOCK_DIR/q-$n")" ] || asked=$n; done
+want() { [ "$asked" = "$1" ] || { echo "the stand-in answers this read only when asked with the kit's query for $1 (gh api --jq)" >&2; exit 1; }; }
 sha=$(printf '%s\n' "$2" | sed -n 's@.*/commits/\([0-9a-f]*\)/.*@\1@p;s@.*head_sha=\([0-9a-f]*\).*@\1@p' | head -n 1)
 case "$2" in
-  */check-runs) [ ! -f "$MOCK_DIR/checks-fail" ] || { cat "$MOCK_DIR/checks-fail" >&2; exit 1; }
+  */check-runs) want checks; [ ! -f "$MOCK_DIR/checks-fail" ] || { cat "$MOCK_DIR/checks-fail" >&2; exit 1; }
                 f="$MOCK_DIR/checks-$sha"; [ -f "$f" ] || f="$MOCK_DIR/checks-default"; cat "$f"; end "$(rows "$f")";;
-  */status) if [ -f "$MOCK_DIR/status-answer" ]; then cat "$MOCK_DIR/status-answer"; else echo 'pending|0'; fi; echo 'uak-end 1 -';;
+  */status) want status; if [ -f "$MOCK_DIR/status-answer" ]; then cat "$MOCK_DIR/status-answer"; else echo 'pending|0'; fi; echo 'uak-end 1 -';;
   */protection/required_status_checks) # Not protected (404), unless `protection-answer` holds the names (contexts, then checks).
-                [ ! -f "$MOCK_DIR/protection-fail" ] || { cat "$MOCK_DIR/protection-fail" >&2; exit 1; }
-                [ -f "$MOCK_DIR/protection-answer" ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
+                want required; [ ! -f "$MOCK_DIR/protection-fail" ] || { cat "$MOCK_DIR/protection-fail" >&2; exit 1; }
+                [ -f "$MOCK_DIR/protection-answer" ] || { echo 'gh: Not Found (HTTP 404)' >&2; exit 1; }
                 cat "$MOCK_DIR/protection-answer"; n=$(rows "$MOCK_DIR/protection-answer"); echo "uak-end $((n / 2))+$((n - n / 2)) -";;
   *actions/runs*) # One workflow run (77) per commit: in progress while a check is, failed when one failed; none when empty.
-                  # The listing of failed runs ({{.id}}): `runs-fail` fails the call with its text, `runs-answer` is the whole
-                  # answer as it is; `wf-answer` the same for the read of the workflow runs.
-                  case "$*" in *'{{.id}}'*)
-                    [ ! -f "$MOCK_DIR/runs-fail" ] || { cat "$MOCK_DIR/runs-fail" >&2; exit 1; }
-                    [ ! -f "$MOCK_DIR/runs-answer" ] || { cat "$MOCK_DIR/runs-answer"; exit 0; };;
-                  *) [ ! -f "$MOCK_DIR/wf-answer" ] || { cat "$MOCK_DIR/wf-answer"; exit 0; };; esac
+                  # The listing of failed runs (GH_Q_FAILED): `runs-fail` fails the call with its text, `runs-answer` is the
+                  # whole answer as it is; `wf-answer` the same for the read of the workflow runs (GH_Q_RUNS).
+                  case "$asked" in
+                    failed) [ ! -f "$MOCK_DIR/runs-fail" ] || { cat "$MOCK_DIR/runs-fail" >&2; exit 1; }
+                            [ ! -f "$MOCK_DIR/runs-answer" ] || { cat "$MOCK_DIR/runs-answer"; exit 0; };;
+                    runs) [ ! -f "$MOCK_DIR/wf-answer" ] || { cat "$MOCK_DIR/wf-answer"; exit 0; };;
+                    *) want runs;;
+                  esac
                   f="$MOCK_DIR/checks-$sha"; [ -f "$f" ] || f="$MOCK_DIR/checks-default"; [ -s "$f" ] || { end 0; exit 0; }
                   run=completed; concl=success; ! grep -q failure "$f" || concl=failure
                   if grep -Eq 'in_progress|queued' "$f"; then run=in_progress; concl=; fi
-                  case "$*" in *'{{.id}}'*) echo "77|$run|$concl";; *) echo "$run|$concl";; esac; end 1;;
+                  case "$asked" in failed) echo "77|$run|$concl";; *) echo "$run|$concl";; esac; end 1;;
   *) exit 1;;
 esac
 """
 _results = {}
+_skips = []  # cases or parts that did not run (SKIP ...), counted on the result line
 
 
 PACKAGE = Path(__file__).resolve().parents[2]
@@ -147,7 +160,25 @@ def runner(scratch):
     r.env["PATH"] = stub.as_posix() + os.pathsep + r.env["PATH"]
     r.env["MOCK_DIR"] = mock.as_posix()
     (mock / "checks-default").write_text("build|in_progress|\n", encoding="utf-8")
+    kit_queries_to(mock)
     return r
+
+
+def kit_words():
+    """The five queries (GH_Q_*) and the two closed sets (GH_RUN_STATUS, GH_CONCLUSION) as lib/github.sh holds them:
+    read from the file, never retyped."""
+    text = (PACKAGE / ".uak/bin/lib/github.sh").read_text(encoding="utf-8")
+    queries = {m.group(1).lower(): m.group(2) for m in re.finditer(r"^GH_Q_([A-Z]+)='([^']*)'$", text, re.M)}
+    sets = {m.group(1): m.group(2) for m in re.finditer(r"^GH_(RUN_STATUS|CONCLUSION)='([^']*)'$", text, re.M)}
+    return queries, sets
+
+
+def kit_queries_to(d):
+    """q-NAME in d: the kit's query of each read, for a stand-in that answers those queries only."""
+    queries, _ = kit_words()
+    for name in ("checks", "status", "runs", "failed", "required"):
+        with open(str(d / ("q-" + name)), "w", encoding="utf-8", newline="") as fh:
+            fh.write(queries.get(name, "(the kit has no query GH_Q_%s)" % name.upper()))
 
 
 def board(r, name, count, verify=None, project=TRAIN_PROJECT, forge=False, paths=None, seed=None):
@@ -759,14 +790,17 @@ def a_red_check_of_another_app_stands(r):
 
 # The five reads a verdict of the train rests on, and how each can come back wrong. FAULT wraps the stub: `fault` in the mock
 # dir names a read and a mode; that read of the next calls answers so. A whole answer is the stub's (`uak-end` last).
+# `float` and `novalue` are what the real gh prints for a Go template (UAK-228, fourth review): a number as a float
+# (`4.6728318316e+10`, a total `1.07e+02`) and a JSON null as `<no value>`; the kit's queries never print them (the
+# recordings, the_templates_match_the_real_gh), so where they appear the query went wrong and the read is unread.
 READS = ("checks", "status", "runswf", "runsid", "prot")
-MODES = ("exit1", "empty", "html", "json", "cutline", "cutrows", "count", "total", "after", "word", "hang")
-WORD = {"checks": "finished", "status": "okay", "runswf": "exploded", "runsid": "exploded", "prot": "build|x"}
+MODES = ("exit1", "empty", "html", "json", "cutline", "cutrows", "count", "total", "after", "word", "hang", "float", "novalue")
+WORD = {"checks": "finished", "status": "okay", "runswf": "exploded", "runsid": "exploded", "prot": "<no value>"}
 FAULT = r"""#!/usr/bin/env bash
 call=other
 case "$*" in
   *check-runs*) call=checks;; */status*) call=status;; *protection*) call=prot;;
-  *actions/runs*'{{.id}}'*) call=runsid;; *actions/runs*) call=runswf;;
+  *actions/runs*"$(cat "$MOCK_DIR/q-failed")"*) call=runsid;; *actions/runs*) call=runswf;;
 esac
 real="$(dirname "$0")/gh.real"
 [ -f "$MOCK_DIR/fault" ] && [ "$(cut -d'|' -f1 "$MOCK_DIR/fault")" = "$call" ] || exec "$real" "$@"
@@ -786,10 +820,24 @@ case "$(cut -d'|' -f2 "$MOCK_DIR/fault")" in
         case "$call" in
           checks) sed '1s/|[a-z_]*|/|finished|/' "$MOCK_DIR/fault-real";;
           status) sed '1s/^[a-z_]*|/okay|/' "$MOCK_DIR/fault-real";;
-          prot) sed '1s/$/|x/' "$MOCK_DIR/fault-real";;
+          prot) sed '1s/.*/<no value>/' "$MOCK_DIR/fault-real";;
           *) sed '1s/|[a-z_]*$/|exploded/' "$MOCK_DIR/fault-real";;
         esac;;
   hang) sleep "${FAULT_SLEEP:-5}"; exec "$real" "$@";;
+  float) answer "$@"
+         case "$call" in
+           runsid) sed '1s/^[0-9]*|/4.6728318316e+10|/' "$MOCK_DIR/fault-real";;
+           status) sed '1s/|[0-9]*$/|1.3e+01/' "$MOCK_DIR/fault-real";;
+           prot) sed '$s/^uak-end [0-9]*/uak-end 1e+00/' "$MOCK_DIR/fault-real";;
+           *) sed '$s/ [0-9]*$/ 1.07e+02/' "$MOCK_DIR/fault-real";;
+         esac;;
+  novalue) answer "$@"
+           case "$call" in
+             status) sed '1s/^[a-z_]*|/<no value>|/' "$MOCK_DIR/fault-real";;
+             prot) awk -v n="$(wc -l < "$MOCK_DIR/fault-real")" 'NR == n - 1 { $0 = "<no value>" } 1' "$MOCK_DIR/fault-real";;
+             runswf) sed '1s/.*/in_progress|<no value>/' "$MOCK_DIR/fault-real";;
+             *) sed '1s/|[a-z_]*|[a-z_]*$/|in_progress|<no value>/' "$MOCK_DIR/fault-real";;
+           esac;;
 esac
 exit 0
 """
@@ -838,7 +886,11 @@ def unread_cell(read, mode, color, text, secs=0):
     expect("MERGE_WAIT HACK-001 | " in text and "could not be read" in text, "%s: a wait, the forge unread: %s" % (label, text[-900:]))
     expect("MERGE_RETURNED" not in text and "MERGE_HUMAN" not in text and "OK merge" not in text, "%s: nobody blamed, nothing landed: %s" % (label, text[-900:]))
     if mode == "word":
-        expect(WORD[read].split("|")[0] in text, "%s: the unknown word is named: %s" % (label, text[-900:]))
+        expect(WORD[read] in text, "%s: the unknown word is named: %s" % (label, text[-900:]))
+    if mode == "novalue":
+        expect("<no value>" in text, "%s: the <no value> is named: %s" % (label, text[-900:]))
+    if mode == "float":
+        expect("e+" in text, "%s: the float is named: %s" % (label, text[-900:]))
     if mode == "hang":
         expect(secs <= 6 and "no answer in" in text, "%s: stopped at the bound (%s s): %s" % (label, secs, text[-900:]))
 
@@ -1164,6 +1216,642 @@ def conflict_tail(r, f, tip):
     return "CONFLICT line names HACK-001 and HACK-002 on src/a.txt"
 
 
+# ---- The real gh (UAK-228, fourth review) ------------------------------------------------------------------------------
+# Every read a verdict of the gate rests on had been tested against stand-ins only, and the real gh 2.102.0 did not print
+# what they printed: a run id as a float (`4.6728318316e+10`), a null conclusion as `<no value>`. What follows are the real
+# gh's answers to the kit's own queries, recorded on 2026-12-02 (gh 2.102.0, authenticated, GET only) from commits of
+# public repositories, kept as they came (repository and commit names are public): a commit whose checks and runs were in
+# progress, one red with a run still queued and a check named with `|`, one red and complete, one green, the two pages of
+# a listing of 109 runs, and one with commit statuses only. RECORDED_QUERIES are the queries they were recorded with: a
+# change of the kit's queries fails the_templates_match_the_real_gh until they are recorded again (run it with
+# UAK_TEST_REAL_GH=1 and copy each live answer). The protection's required checks cannot be read on a repository one does
+# not administer (the endpoint answers 404, as it did for cli/cli, pytorch/pytorch, microsoft/vscode, rust-lang/rust,
+# nodejs/node, astral-sh/ruff and kubernetes/kubernetes): the same object, documented as the same, is the branch's
+# `protection.required_status_checks`, and the kit's query was run on it (RECORDED_REQUIRED, `prefix` then the query).
+# RECORDED_OLD are the real gh's answers to the Go templates the kit used before (the defect, kept as evidence).
+RECORDED_QUERIES = {
+    'checks': '(.check_runs[] | "\\(.name // "")|\\(.status)|\\(.conclusion // "")"), "uak-end \\(.check_runs | length) \\(.total_count)"',
+    'status': '"\\(.state)|\\(.total_count)", "uak-end 1 -"',
+    'runs': '(.workflow_runs[] | "\\(.status)|\\(.conclusion // "")"), "uak-end \\(.workflow_runs | length) \\(.total_count)"',
+    'failed': '(.workflow_runs[] | "\\(.url | split("/") | last)|\\(.status)|\\(.conclusion // "")"), "uak-end \\(.workflow_runs | length) \\(.total_count)"',
+    'required': '(.contexts // [])[], ((.checks // [])[] | .context // ""), "uak-end \\(.contexts | length)+\\(.checks | length) -"',
+}
+RECORDED = {
+    'running': {
+        "repo": 'nodejs/node', "sha": '2bf7a7ccebbbd40f930b97fe39a9766d03bdfbef', "base": 'main', "required": 'lint-py, test-macOS',
+        'checks': ('test-tarball-linux|completed|success\n'
+            'aarch64-darwin: with shared libraries / build|in_progress|\n'
+            'x86_64-darwin: with shared libraries / build|in_progress|\n'
+            'x86_64-linux: with shared libraries and perfetto / build|in_progress|\n'
+            'aarch64-linux: Cache V8 build|in_progress|\n'
+            'lint-readme|completed|success\n'
+            'test-linux (ubuntu-24.04)|completed|success\n'
+            'Build slim tarball|completed|success\n'
+            'test-linux (ubuntu-24.04-arm)|completed|success\n'
+            'coverage-linux|in_progress|\n'
+            'build-tarball|completed|success\n'
+            'test-macOS|in_progress|\n'
+            'lint-yaml|completed|success\n'
+            'coverage-windows|in_progress|\n'
+            'lint-cpp|completed|success\n'
+            'lint-pr-url|completed|success\n'
+            'lint-js-and-md|completed|success\n'
+            'lint-addon-docs|completed|success\n'
+            'format-cpp|completed|success\n'
+            'lint-py|completed|success\n'
+            'lint-sh|completed|success\n'
+            'lint-commit-message|completed|success\n'
+            'lint-codeowners|completed|success\n'
+            'build-docs|completed|success\n'
+            'uak-end 24 24\n'),
+        'status': ('pending|0\n'
+            'uak-end 1 -\n'),
+        'runs': ('completed|success\n'
+            'in_progress|\n'
+            'in_progress|\n'
+            'completed|success\n'
+            'in_progress|\n'
+            'in_progress|\n'
+            'completed|success\n'
+            'completed|success\n'
+            'completed|success\n'
+            'uak-end 9 9\n'),
+        'failed': ('46921012486|completed|success\n'
+            '46921012119|in_progress|\n'
+            '46921012307|in_progress|\n'
+            '46921012021|completed|success\n'
+            '46921012455|in_progress|\n'
+            '46921012733|in_progress|\n'
+            '46921012587|completed|success\n'
+            '46921012209|completed|success\n'
+            '46921012437|completed|success\n'
+            'uak-end 9 9\n'),
+    },
+    'red': {
+        "repo": 'astral-sh/ruff', "sha": '477a51798a348e0a70a9fdcc2fdf94ccbfbc9637', "base": 'main', "required": 'cargo test (linux)',
+        'checks': ('CodSpeed Performance Analysis|completed|failure\n'
+            'all required checks passed|completed|success\n'
+            'benchmarks walltime (colour_science|static_frame)|completed|success\n'
+            'benchmarks walltime (pandas|tanjun)|completed|success\n'
+            'benchmarks walltime (pydantic|freqtrade|multithreaded|altair)|completed|success\n'
+            'benchmarks walltime (sympy)|completed|success\n'
+            'benchmarks instrumented ty (simulation: micro)|completed|success\n'
+            'benchmarks instrumented ty (simulation: module_resolution)|completed|success\n'
+            'benchmarks instrumented ty (memory: constraint_set)|completed|success\n'
+            'benchmarks instrumented ty (memory: projects)|completed|success\n'
+            'benchmarks instrumented ty (memory: micro)|completed|success\n'
+            'benchmarks instrumented ty (simulation: projects)|completed|success\n'
+            'benchmarks instrumented ty (simulation: constraint_set)|completed|success\n'
+            'formatter instabilities and black similarity|completed|skipped\n'
+            'fuzz parser|completed|skipped\n'
+            'ecosystem|completed|skipped\n'
+            'check playground|completed|skipped\n'
+            'benchmarks instrumented (ruff)|completed|skipped\n'
+            'ty completion evaluation|completed|success\n'
+            'Fuzz for new ty panics|completed|success\n'
+            'test ruff-lsp|completed|success\n'
+            'benchmarks walltime (build)|completed|success\n'
+            'test scripts|completed|success\n'
+            'cargo shear|completed|success\n'
+            'benchmarks instrumented ty (build)|completed|success\n'
+            'cargo test (wasm)|completed|success\n'
+            'cargo build (msrv)|completed|success\n'
+            'cargo test (namespace-profile-macos-15)|completed|success\n'
+            'cargo test (linux, release)|completed|success\n'
+            'cargo test (namespace-profile-windows-2022-x86-64-16x32)|completed|success\n'
+            'cargo publish dry-run|completed|success\n'
+            'cargo clippy|completed|success\n'
+            'cargo fuzz build|completed|success\n'
+            'cargo test (linux)|completed|success\n'
+            'custom-publish-mirror|completed|skipped\n'
+            'custom-notify-dependents|completed|skipped\n'
+            'custom-publish-playground|completed|skipped\n'
+            'announce|completed|skipped\n'
+            'custom-publish-docs|completed|skipped\n'
+            'custom-publish-versions|completed|skipped\n'
+            'custom-publish-crates|completed|skipped\n'
+            'custom-publish-wasm|completed|skipped\n'
+            'custom-publish-pypi|completed|skipped\n'
+            'host|completed|skipped\n'
+            'build-global-artifacts|completed|skipped\n'
+            'custom-build-wasm|completed|skipped\n'
+            'custom-build-docker|completed|skipped\n'
+            'custom-build-binaries|completed|skipped\n'
+            'release-gate|completed|skipped\n'
+            'plan|completed|cancelled\n'
+            'Compute memory usage diff|completed|success\n'
+            'Compute diagnostic diff|completed|success\n'
+            'Determine changes|completed|success\n'
+            'shellcheck|completed|success\n'
+            'mkdocs|completed|success\n'
+            'cargo fmt|completed|success\n'
+            'python package|completed|success\n'
+            'prek|completed|success\n'
+            'uak-end 58 58\n'),
+        'status': ('pending|0\n'
+            'uak-end 1 -\n'),
+        'runs': ('completed|failure\n'
+            'completed|success\n'
+            'completed|success\n'
+            'queued|\n'
+            'completed|success\n'
+            'uak-end 5 5\n'),
+        'failed': ('31124505157|completed|failure\n'
+            '31124505141|completed|success\n'
+            '31124503991|completed|success\n'
+            '31124503505|queued|\n'
+            '31124503880|completed|success\n'
+            'uak-end 5 5\n'),
+    },
+    'redfinal': {
+        "repo": 'cli/cli', "sha": '9f8d4886b951bb50cf5447c98c8038295f2b87c5', "base": 'main', "required": 'build (*',
+        'checks': ('CodeQL|completed|success\n'
+            'CodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml)|completed|success\n'
+            'CodeQL-Build (actions, none, security-and-quality)|completed|success\n'
+            'lint|completed|success\n'
+            'integration-tests (windows-latest)|completed|success\n'
+            'integration-tests (ubuntu-latest)|completed|success\n'
+            'build (windows-latest)|completed|failure\n'
+            'integration-tests (macos-latest)|completed|success\n'
+            'govulncheck|completed|success\n'
+            'build (macos-latest)|completed|failure\n'
+            'build (ubuntu-latest)|completed|failure\n'
+            'uak-end 11 11\n'),
+        'status': ('pending|0\n'
+            'uak-end 1 -\n'),
+        'runs': ('completed|success\n'
+            'completed|success\n'
+            'completed|failure\n'
+            'uak-end 3 3\n'),
+        'failed': ('46697246216|completed|success\n'
+            '46697246145|completed|success\n'
+            '46697246159|completed|failure\n'
+            'uak-end 3 3\n'),
+    },
+    'green': {
+        "repo": 'cli/cli', "sha": 'c93d9229bbee5cda699d19a474b5eaaef95f77d3', "base": 'trunk', "required": 'build (*',
+        'checks': ('CodeQL|completed|success\n'
+            'close-no-help-wanted|completed|skipped\n'
+            'close-from-default-branch|completed|skipped\n'
+            'check-requirements / close-unmet-requirements|completed|skipped\n'
+            'check-requirements / check-requirements|completed|skipped\n'
+            'label-external|completed|skipped\n'
+            'close-unmet-requirements|completed|skipped\n'
+            'ready-for-review|completed|skipped\n'
+            'build (windows-latest)|completed|success\n'
+            'integration-tests (macos-latest)|completed|success\n'
+            'build (macos-latest)|completed|success\n'
+            'integration-tests (ubuntu-latest)|completed|success\n'
+            'integration-tests (windows-latest)|completed|success\n'
+            'build (ubuntu-latest)|completed|success\n'
+            'CodeQL-Build (go, manual, ./.github/codeql/codeql-config.yml)|completed|success\n'
+            'govulncheck|completed|success\n'
+            'CodeQL-Build (actions, none, security-and-quality)|completed|success\n'
+            'lint|completed|success\n'
+            'uak-end 18 18\n'),
+        'status': ('pending|0\n'
+            'uak-end 1 -\n'),
+        'runs': ('completed|skipped\n'
+            'completed|success\n'
+            'completed|success\n'
+            'completed|success\n'
+            'uak-end 4 4\n'),
+        'failed': ('46699281707|completed|skipped\n'
+            '46699277787|completed|success\n'
+            '46699277747|completed|success\n'
+            '46699277917|completed|success\n'
+            'uak-end 4 4\n'),
+    },
+    'pages': {
+        "repo": 'cli/cli', "sha": '88e8d7abc3e5b1429f05d6902e7da61b91f23f1b', "base": 'main', "required": None,
+        'failed': ('46925121473|completed|success\n'
+            '46924621071|completed|success\n'
+            '46918774478|completed|success\n'
+            '46913098833|completed|success\n'
+            '46912555902|completed|success\n'
+            '46906808938|completed|success\n'
+            '46901959247|completed|success\n'
+            '46901422343|completed|success\n'
+            '46900608797|completed|success\n'
+            '46900084975|completed|success\n'
+            '46900081219|completed|success\n'
+            '46900068859|completed|success\n'
+            '46899503563|completed|success\n'
+            '46899502126|completed|success\n'
+            '46897943020|completed|success\n'
+            '46897943088|completed|success\n'
+            '46894951621|completed|success\n'
+            '46890788840|completed|success\n'
+            '46890124934|completed|success\n'
+            '46885672923|completed|success\n'
+            '46881624850|completed|success\n'
+            '46881061633|completed|success\n'
+            '46878178756|completed|success\n'
+            '46876898972|completed|success\n'
+            '46876819524|completed|success\n'
+            '46876022115|completed|success\n'
+            '46876021462|completed|success\n'
+            '46875949060|completed|success\n'
+            '46875948536|completed|success\n'
+            '46874376469|completed|success\n'
+            '46870394266|completed|success\n'
+            '46869825026|completed|success\n'
+            '46864468771|completed|success\n'
+            '46860345390|completed|success\n'
+            '46859928297|completed|success\n'
+            '46854632330|completed|success\n'
+            '46850529796|completed|success\n'
+            '46850489872|completed|success\n'
+            '46850011521|completed|success\n'
+            '46849512159|completed|success\n'
+            '46849511257|completed|success\n'
+            '46844991652|completed|success\n'
+            '46841409483|completed|success\n'
+            '46840942687|completed|success\n'
+            '46836052250|completed|success\n'
+            '46832836525|completed|success\n'
+            '46832336041|completed|success\n'
+            '46829075722|completed|success\n'
+            '46825694449|completed|success\n'
+            '46825244960|completed|success\n'
+            '46819738205|completed|success\n'
+            '46816655740|completed|success\n'
+            '46816246950|completed|success\n'
+            '46812591627|completed|success\n'
+            '46809648936|completed|success\n'
+            '46809316145|completed|success\n'
+            '46807790203|completed|success\n'
+            '46807790127|completed|success\n'
+            '46807732795|completed|success\n'
+            '46807734104|completed|success\n'
+            '46807436977|completed|success\n'
+            '46807161590|completed|success\n'
+            '46806886764|completed|success\n'
+            '46806887343|completed|success\n'
+            '46805884921|completed|success\n'
+            '46805421761|completed|success\n'
+            '46802404326|completed|success\n'
+            '46802056518|completed|success\n'
+            '46801352735|completed|success\n'
+            '46800435845|completed|success\n'
+            '46798090612|completed|success\n'
+            '46795460343|completed|success\n'
+            '46795069827|completed|success\n'
+            '46792305024|completed|success\n'
+            '46792253120|completed|success\n'
+            '46791928661|completed|success\n'
+            '46791578859|completed|success\n'
+            '46791578171|completed|success\n'
+            '46791548100|completed|success\n'
+            '46791547241|completed|success\n'
+            '46791212362|completed|success\n'
+            '46791212976|completed|success\n'
+            '46790772526|completed|success\n'
+            '46787420777|completed|success\n'
+            '46787161007|completed|success\n'
+            '46784235975|completed|success\n'
+            '46781798142|completed|success\n'
+            '46781338726|completed|success\n'
+            '46775125280|completed|success\n'
+            '46772379421|completed|success\n'
+            '46768570921|completed|success\n'
+            '46768075023|completed|success\n'
+            '46762672276|completed|success\n'
+            '46758776852|completed|success\n'
+            '46758162966|completed|success\n'
+            '46752204829|completed|success\n'
+            '46747784461|completed|success\n'
+            '46747099242|completed|success\n'
+            '46741363447|completed|success\n'
+            '46736905036|completed|success\n'
+            'uak-end 100 109\n'
+            '46736365482|completed|success\n'
+            '46729826269|completed|success\n'
+            '46728508406|completed|failure\n'
+            '46728375968|completed|success\n'
+            '46728336805|completed|success\n'
+            '46728318316|completed|failure\n'
+            '46728312593|completed|success\n'
+            '46728312711|completed|success\n'
+            '46728312620|completed|success\n'
+            'uak-end 9 109\n'),
+    },
+    'statuses': {
+        "repo": 'kubernetes/kubernetes', "sha": '9e04099552957d7192a8043c01c658d03a43fa1a', "base": 'master', "required": 'pull-kubernetes-e2e-gce',
+        'checks': 'uak-end 0 0\n',
+        'status': ('success|13\n'
+            'uak-end 1 -\n'),
+        'runs': 'uak-end 0 0\n',
+        'failed': 'uak-end 0 0\n',
+    },
+}
+RECORDED_REQUIRED = {"repo": "cli/cli", "base": "trunk", "endpoint": "repos/cli/cli/branches/trunk",
+                     "prefix": ".protection.required_status_checks | ",
+                     "answer": ('build (macos-latest)\n'
+                      'build (ubuntu-latest)\n'
+                      'build (windows-latest)\n'
+                      'build (macos-latest)\n'
+                      'build (ubuntu-latest)\n'
+                      'build (windows-latest)\n'
+                      'uak-end 3+3 -\n')}
+RECORDED_OLD = {
+    "running.checks": ('test-tarball-linux|completed|success\n'
+        'aarch64-darwin: with shared libraries / build|in_progress|<no value>\n'
+        'x86_64-darwin: with shared libraries / build|in_progress|<no value>\n'
+        'x86_64-linux: with shared libraries and perfetto / build|in_progress|<no value>\n'
+        'aarch64-linux: Cache V8 build|in_progress|<no value>\n'
+        'lint-readme|completed|success\n'
+        'test-linux (ubuntu-24.04)|completed|success\n'
+        'Build slim tarball|completed|success\n'
+        'test-linux (ubuntu-24.04-arm)|completed|success\n'
+        'coverage-linux|in_progress|<no value>\n'
+        'build-tarball|completed|success\n'
+        'test-macOS|in_progress|<no value>\n'
+        'lint-yaml|completed|success\n'
+        'coverage-windows|in_progress|<no value>\n'
+        'lint-cpp|completed|success\n'
+        'lint-pr-url|completed|success\n'
+        'lint-js-and-md|completed|success\n'
+        'lint-addon-docs|completed|success\n'
+        'format-cpp|completed|success\n'
+        'lint-py|completed|success\n'
+        'lint-sh|completed|success\n'
+        'lint-commit-message|completed|success\n'
+        'lint-codeowners|completed|success\n'
+        'build-docs|completed|success\n'
+        'uak-end 24 24\n'),
+    "red.failed": ('3.1124505157e+10|completed|failure\n'
+        '3.1124505141e+10|completed|success\n'
+        '3.1124503991e+10|completed|success\n'
+        '3.1124503505e+10|queued|<no value>\n'
+        '3.112450388e+10|completed|success\n'
+        'uak-end 5 5\n'),
+}
+# Replays RECORDED as the real gh answered: `gh api ENDPOINT ... --jq QUERY` prints the recording of that endpoint only
+# when QUERY is the one it was recorded with (q-NAME in REPLAY_DIR); a protection nobody recorded answers as the real gh
+# did (404). Any other call is refused. REPLAY_ANY=1 prints the recording whatever the query (RECORDED_OLD).
+REPLAY = r"""#!/usr/bin/env bash
+[ "$1" = api ] || { echo "replay: only gh api" >&2; exit 1; }
+q=; prev=; for a in "$@"; do [ "$prev" != --jq ] || q=$a; prev=$a; done
+case "$2" in */protection/required_status_checks)
+  grep -q "^$2	" "$REPLAY_DIR/index" || {
+    echo '{"message":"Not Found","documentation_url":"https://docs.github.com/rest/branches/branch-protection#get-status-checks-protection","status":"404"}'
+    echo 'gh: Not Found (HTTP 404)' >&2; exit 1; };;
+esac
+while IFS='	' read -r ep name file; do
+  [ "$ep" = "$2" ] || continue
+  [ -n "${REPLAY_ANY:-}" ] || [ "$q" = "$(cat "$REPLAY_DIR/q-$name")" ] || continue
+  cat "$REPLAY_DIR/$file"; exit 0
+done < "$REPLAY_DIR/index"
+echo "replay: the real gh was not recorded answering this: $*" >&2; exit 1
+"""
+# The kit's own reads on one commit, as `uak merge` makes them (rm_ci_commit: protection, check runs, commit status,
+# workflow runs; gh_failed_runs: the listing), with whatever gh is first in PATH. REQUIRED `-`: the listing only.
+KIT_READS = r"""UAK_BIN=$1 REPO=$2 SHA=$3 BASE=$4 REQUIRED=$5
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/github.sh; do . "$UAK_BIN/$l" || exit 9; done
+TXROOT=$(mktemp -d "${TMPDIR:-/tmp}/uak-reads.XXXXXX") || exit 9
+RM_ENGINE=ci RM_ENGINE_CHECKS=$REQUIRED
+if [ "$REQUIRED" != - ]; then
+  rc=0; rm_ci_commit "$REPO" "$SHA" || rc=$?
+  printf 'rc=%s\nunread=%s\nwait=%s\nrunning=%s\ncount=%s\nwf_failed=%s\nsrc=%s\nred=%s\nreason=%s\n' "$rc" "$RM_CI_UNREAD" \
+    "$RM_CI_WAIT" "$RM_CI_RUNNING" "$RM_CI_COUNT" "$RM_CI_WF_FAILED" "$RM_CI_REQ_SRC" "$RM_CI_RED" "$(one_line "$RM_REASON")"
+fi
+lrc=0; gh_failed_runs "$REPO" "$SHA" > "$TXROOT/ids" || lrc=$?
+printf 'listing=%s\nids=%s\nlisting_unread=%s\n' "$lrc" "$(tr '\n' ' ' < "$TXROOT/ids" | sed 's/ $//')" "$GH_UNREAD"
+rm -rf "$TXROOT"
+"""
+READ_OF = {"checks": "repos/{repo}/commits/{sha}/check-runs", "status": "repos/{repo}/commits/{sha}/status",
+           "runs": "repos/{repo}/actions/runs?head_sha={sha}&per_page=100",
+           "failed": "repos/{repo}/actions/runs?head_sha={sha}&per_page=100"}
+PAGED = ("checks", "runs", "failed")
+
+
+def shape(read, line, sets):
+    """What a line of a read's answer is, its values left out: `end`, `row` (the grammar the kit parses) or `OTHER: line`."""
+    st, cc = "(%s)" % sets["RUN_STATUS"], "(%s)" % sets["CONCLUSION"]
+    if re.fullmatch(r"uak-end [0-9]+(\+[0-9]+)? ([0-9]+|-)", line):
+        return "end"
+    grammar = {"checks": r"(?!<no value>\|).*\|%s\|%s?" % (st, cc), "status": r"(success|pending|failure|error)\|[0-9]+",
+               "runs": r"%s\|%s?" % (st, cc), "failed": r"[0-9]+\|%s\|%s?" % (st, cc), "required": r"(?!<no value>$).+"}[read]
+    return "row" if re.fullmatch(grammar, line) else "OTHER: " + line
+
+
+def shapes(read, text, sets):
+    return sorted(set(shape(read, l, sets) for l in text.splitlines()))
+
+
+def kit_reads(r, env, fx, gh_dir):
+    """KIT_READS on fixture fx with gh_dir first in PATH; its key=value lines."""
+    path = r.scratch / "kit-reads.sh"
+    path.write_text(KIT_READS, encoding="utf-8", newline="\n")
+    env = dict(env, PATH=gh_dir + os.pathsep + env["PATH"])
+    out = subprocess.run([r.bash, path.as_posix(), (PACKAGE / ".uak/bin").as_posix(), fx["repo"], fx["sha"], fx["base"],
+                          fx["required"] or "-"], env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         universal_newlines=True, encoding="utf-8", errors="replace", timeout=600)
+    got = dict(l.split("=", 1) for l in out.stdout.splitlines() if "=" in l and re.match(r"^[a-z_]+=", l))
+    expect(out.returncode == 0 and "listing" in got, "the kit's reads ran on %s@%s: %s" % (fx["repo"], fx["sha"][:12], out.stdout[-1500:]))
+    return got
+
+
+# What the kit must make of each recording: the verdict a single merge or a train rests on.
+def expect_recorded(tag, got):
+    say = "%s: %s" % (tag, got)
+    if tag != "pages":
+        expect(got["unread"] == "no" and "could not be read" not in got["reason"], "%s: read, not unread: %s" % (tag, say))
+    expect(got["listing"] == "0" and not got["listing_unread"], "the listing of the failed runs is read: " + say)
+    if tag == "running":   # checks and runs in progress, their conclusion null: running, a wait; nothing failed
+        expect(got["wait"] == "yes" and got["running"] == "yes" and got["reason"].startswith("Merge-Engine ci: waiting for ")
+               and "test-macOS" in got["reason"] and got["ids"] == "", "in progress: a wait: " + say)
+    elif tag == "red":     # a check failed, another cancelled, a workflow run still queued: red while running; one failed run
+        expect(got["running"] == "yes" and "CodSpeed Performance Analysis (failure)" in got["red"] and "plan (cancelled)" in got["red"]
+               and "colour_science" not in got["red"] and got["wf_failed"] == "1" and got["ids"] == "31124505157", "red, running: " + say)
+    elif tag == "redfinal":  # complete and red: the failed run's id, an integer that `gh run rerun` takes
+        expect(got["running"] == "no" and got["red"] == "build (windows-latest) (failure), build (macos-latest) (failure), build (ubuntu-latest) (failure)"
+               and got["wf_failed"] == "1" and got["ids"] == "46697246159", "red, complete: " + say)
+    elif tag == "green":   # the forge's required checks (RECORDED_REQUIRED) all success: green
+        expect(got["rc"] == "0" and got["count"] == "3" and got["src"] == "the required status checks of trunk on GitHub" and got["ids"] == "",
+               "green: " + say)
+    elif tag == "pages":   # two pages (100 + 9 of 109): both failed runs, on the second page
+        expect(got["ids"] == "46728508406 46728318316", "the pages add up, the failed runs listed: " + say)
+    elif tag == "statuses":  # 13 commit statuses, success; no check run yet: a wait for the required check
+        expect(got["wait"] == "yes" and "no check found on the tip yet" in got["reason"], "statuses only: a wait: " + say)
+
+
+def replay_dir(r, name, entries, queries):
+    d = r.scratch / name
+    d.mkdir()
+    index = []
+    for i, (endpoint, read, text) in enumerate(entries):
+        (d / ("a%d" % i)).write_text(text, encoding="utf-8", newline="\n")
+        index.append("%s\t%s\ta%d\n" % (endpoint, read, i))
+    (d / "index").write_text("".join(index), encoding="utf-8", newline="\n")
+    for read, q in queries.items():
+        with open(str(d / ("q-" + read)), "w", encoding="utf-8", newline="") as fh:
+            fh.write(q)
+    gh = d / "bin"
+    gh.mkdir()
+    (gh / "gh").write_text(REPLAY, encoding="utf-8", newline="\n")
+    os.chmod(str(gh / "gh"), 0o755)
+    return d, gh.as_posix()
+
+
+def real_gh_ready():
+    if os.environ.get("UAK_TEST_REAL_GH") != "1":
+        return "UAK_TEST_REAL_GH is not 1"
+    try:
+        ok = subprocess.run(["gh", "auth", "status"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60).returncode == 0
+    except (OSError, subprocess.SubprocessError) as e:
+        return "gh: %s" % e
+    return None if ok else "gh is not authenticated"
+
+
+def the_templates_match_the_real_gh(r):
+    """The kit asks the real gh what it parses (UAK-228, fourth review). Offline, always: the recordings were made with the
+    kit's queries as they are; none holds a float or a `<no value>`; every line has the shape the kit's parsers take; the
+    kit's own reads (rm_ci_commit, gh_failed_runs) on the replayed answers decide what each commit is (in progress: a
+    wait; red: its integer run ids; green: green; two pages: both failed runs); the real gh's answers to the old Go
+    templates (a float id, `<no value>`) are unread; the stand-in of this file, asked with the kit's queries, prints only
+    lines of the recordings' shapes and refuses a Go template. Live, with UAK_TEST_REAL_GH=1 and gh authenticated: the
+    same queries against the same public commits (GET only) give answers of the recorded shapes, and the kit reads them."""
+    queries, sets = kit_words()
+    expect(queries == RECORDED_QUERIES, "the kit's queries are the ones the real gh was recorded answering (record again "
+           "with UAK_TEST_REAL_GH=1 when they change): kit %s, recorded %s" % (queries, RECORDED_QUERIES))
+    expect(set(sets) == {"RUN_STATUS", "CONCLUSION"}, "the closed sets are read from github.sh: %s" % sets)
+    # 1. The recordings: whole, no float, no <no value>, every line of the grammar.
+    answers = [(tag, read, fx[read]) for tag, fx in RECORDED.items() for read in READ_OF if read in fx]
+    answers.append(("required", "required", RECORDED_REQUIRED["answer"]))
+    for tag, read, text in answers:
+        expect(text.endswith("\n") and text.splitlines()[-1].startswith("uak-end "), "%s/%s ends with its end line" % (tag, read))
+        expect("<no value>" not in text and not re.search(r"[0-9]e[+-][0-9]", text), "%s/%s: no null or float printed: %s" % (tag, read, text[:300]))
+        bad = [s for s in shapes(read, text, sets) if s.startswith("OTHER")]
+        expect(not bad, "%s/%s: every line is one the kit parses: %s" % (tag, read, bad))
+    expect(any("|" in l.rsplit("|", 2)[0] for l in RECORDED["red"]["checks"].splitlines()), "a real check name holds `|`")
+    expect(RECORDED["pages"]["failed"].count("uak-end ") == 2, "the listing came in two pages")
+    # 2. The kit's own reads on the replayed recordings.
+    entries = []
+    for tag, fx in RECORDED.items():
+        for read in READ_OF:
+            if read in fx:
+                entries.append((READ_OF[read].format(**fx), read, fx[read]))
+    entries.append(("repos/%(repo)s/branches/%(base)s/protection/required_status_checks" % RECORDED_REQUIRED, "required",
+                    RECORDED_REQUIRED["answer"]))
+    _, gh = replay_dir(r, "replay", entries, RECORDED_QUERIES)
+    env = dict(r.env, REPLAY_DIR=(r.scratch / "replay").as_posix())
+    said = []
+    for tag, fx in RECORDED.items():
+        expect_recorded(tag, kit_reads(r, env, fx, gh))
+        said.append(tag)
+    # 3. The real gh's answers to the old templates: unread, the float and the <no value> named.
+    old = [("repos/nodejs/node/commits/%s/check-runs" % RECORDED["running"]["sha"], "checks", RECORDED_OLD["running.checks"]),
+           ("repos/astral-sh/ruff/actions/runs?head_sha=%s&per_page=100" % RECORDED["red"]["sha"], "failed", RECORDED_OLD["red.failed"])]
+    _, ghold = replay_dir(r, "replay-old", old, RECORDED_QUERIES)
+    env_old = dict(r.env, REPLAY_DIR=(r.scratch / "replay-old").as_posix(), REPLAY_ANY="1")
+    got = kit_reads(r, env_old, RECORDED["running"], ghold)
+    expect(got["unread"] == "yes" and "<no value>" in got["reason"], "the old template's <no value>: unread: %s" % got)
+    got = kit_reads(r, env_old, dict(RECORDED["red"], required=None), ghold)
+    expect(got["listing"] == "1" and "3.1124505157e+10" in got["listing_unread"], "the old template's float id: unread: %s" % got)
+    # 4. The stand-in prints the recordings' shapes, and only for the kit's queries.
+    stub = Path(r.env["PATH"].split(os.pathsep)[0]) / "gh"
+    mock = Path(r.env["MOCK_DIR"])
+    sha = "d" * 40
+    seen = {}
+    for rows in ("build|in_progress|\nlint|queued|\n", "build|completed|failure\nlint|completed|success\n"):
+        (mock / ("checks-" + sha)).write_text(rows, encoding="utf-8")
+        for read in ("checks", "status", "runs", "failed"):
+            o = r.run([r.bash, stub.as_posix(), "api", READ_OF[read].format(repo="org/repo", sha=sha), "--paginate", "--jq", queries[read]])
+            seen.setdefault(read, set()).update(shapes(read, o.stdout, sets))
+    (mock / "protection-answer").write_text("build\nbuild\n", encoding="utf-8")
+    o = r.run([r.bash, stub.as_posix(), "api", "repos/org/repo/branches/main/protection/required_status_checks", "--jq", queries["required"]])
+    (mock / "protection-answer").unlink()
+    seen["required"] = set(shapes("required", o.stdout, sets))
+    for read, got_shapes in seen.items():
+        expect(got_shapes == {"row", "end"}, "the stand-in's %s answer has the real gh's shapes: %s" % (read, sorted(got_shapes)))
+    o = r.run([r.bash, stub.as_posix(), "api", READ_OF["failed"].format(repo="org/repo", sha=sha), "--paginate", "--template",
+               '{{range .workflow_runs}}{{.id}}|{{.status}}|{{.conclusion}}{{"\\n"}}{{end}}'], allowed=None)
+    expect(o.returncode != 0 and not o.stdout.strip(), "the stand-in refuses a Go template: %s" % both(o))
+    # 5. Live: the same queries, the same commits, the real gh.
+    why = real_gh_ready()
+    if why:
+        print("SKIP the_templates_match_the_real_gh live part (no live forge: %s)" % why, flush=True)
+        _skips.append("the_templates_match_the_real_gh/live")
+        return "recordings of %d commits read as recorded (%s), the old templates' float and <no value> unread, the stand-in of the real shapes; live: skipped" % (len(RECORDED), ", ".join(said))
+    live = dict(os.environ)
+    for tag, fx in RECORDED.items():
+        for read in READ_OF:
+            if read not in fx:
+                continue
+            cmd = ["gh", "api", READ_OF[read].format(**fx)] + (["--paginate"] if read in PAGED else []) + ["--jq", queries[read]]
+            o = subprocess.run(cmd, env=live, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=300)
+            expect(o.returncode == 0, "live %s/%s: gh answered: %s" % (tag, read, o.stderr[-400:]))
+            expect("<no value>" not in o.stdout and not re.search(r"[0-9]e[+-][0-9]", o.stdout), "live %s/%s: no null or float" % (tag, read))
+            expect(shapes(read, o.stdout, sets) == shapes(read, fx[read], sets),
+                   "live %s/%s: the shape of the recording: %s vs %s" % (tag, read, shapes(read, o.stdout, sets), shapes(read, fx[read], sets)))
+        got = kit_reads(r, live, fx, os.path.dirname(shutil.which("gh", path=live.get("PATH")) or "gh"))
+        expect(got.get("unread", "no") == "no" and got["listing"] == "0", "live %s: the kit reads the real gh: %s" % (tag, got))
+    o = subprocess.run(["gh", "api", RECORDED_REQUIRED["endpoint"], "--jq", RECORDED_REQUIRED["prefix"] + queries["required"]], env=live,
+                       stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=300)
+    expect(o.returncode == 0 and shapes("required", o.stdout, sets) == shapes("required", RECORDED_REQUIRED["answer"], sets),
+           "live required: the shape of the recording: %s" % (o.stdout + o.stderr)[-400:])
+    return "recordings of %d commits read as recorded (%s), the old templates' float and <no value> unread, the stand-in of the real shapes; live: the same shapes, read" % (len(RECORDED), ", ".join(said))
+
+
+def a_running_candidate_waits_then_lands_or_is_run_again(r):
+    """The healthy forge end to end, the stand-in answering with the real gh's recorded rows (RECORDED): checks and
+    workflow runs in progress (their conclusion empty, as the real gh prints a null for the kit's query) is a wait that
+    says the runs go, never "could not be read"; the same candidate complete and green lands. A complete red candidate:
+    its failed run is asked to run again once, by the integer id the real listing gave; red again, its task is sent back."""
+    def rows(text):
+        return "".join(l + "\n" for l in text.splitlines() if not l.startswith("uak-end "))
+    mock = Path(r.env["MOCK_DIR"])
+    f = board(r, "train-real-green", 1, project=CI_PROJECT, forge=True)
+    f.pr = GH_PR
+    ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
+    out = merge(r, f, 0, "HACK-001", now=1003000)
+    cand = field(show(r, f, "queue/train.md"), "Candidate")
+    expect(out.returncode == 3 and cand, "the forge tests it: " + both(out))
+    (mock / ("checks-" + cand)).write_text(rows(RECORDED["running"]["checks"]) + "build|in_progress|\n", encoding="utf-8")
+    (mock / "wf-answer").write_text(RECORDED["running"]["runs"], encoding="utf-8")
+    (mock / "runs-answer").write_text(RECORDED["running"]["failed"], encoding="utf-8")
+    out = merge(r, f, 0, "HACK-001", now=1003100)
+    text = both(out)
+    expect(out.returncode == 3 and ("MERGE_WAIT HACK-001 | TRAIN: candidate %s of HACK-001" % cand) in text and "waiting for " in text
+           and "build" in text and "when the runs have finished" in text, "in progress: a wait for the runs: " + text)
+    expect("could not be read" not in text and "MERGE_HUMAN" not in text, "in progress is not unread: " + text)
+    nobody_blamed(r, f, mock, ["HACK-001"], "in progress")
+    (mock / ("checks-" + cand)).write_text(rows(RECORDED["green"]["checks"]) + "build|completed|success\n", encoding="utf-8")
+    (mock / "wf-answer").write_text(RECORDED["green"]["runs"], encoding="utf-8")
+    (mock / "runs-answer").write_text(RECORDED["green"]["failed"], encoding="utf-8")
+    out = merge(r, f, 0, "HACK-001", now=1003200)
+    expect(out.returncode == 0 and main_of(r, f) == cand and state(r, f, "HACK-001") == "INTEGRATED", "green: it lands: " + both(out))
+    # Red and complete: run 46697246159 (the real listing's failed run) asked once, then blamed.
+    for name in ("wf-answer", "runs-answer"):
+        (mock / name).unlink()
+    g = board(r, "train-real-red", 1, project=CI_PROJECT, forge=True)
+    g.pr = GH_PR
+    ship(r, g, 0, "HACK-001", 1000100, approve_now=1000200)
+    out = merge(r, g, 0, "HACK-001", now=1003000)
+    cand = field(show(r, g, "queue/train.md"), "Candidate")
+    expect(out.returncode == 3 and cand, "the forge tests the red one: " + both(out))
+    red = rows(RECORDED["redfinal"]["checks"]) + "build|completed|failure\n"
+    (mock / ("checks-" + cand)).write_text(red, encoding="utf-8")
+    (mock / "rerun-sha").write_text(cand, encoding="utf-8")
+    (mock / "wf-answer").write_text(RECORDED["redfinal"]["runs"], encoding="utf-8")
+    (mock / "runs-answer").write_text(RECORDED["redfinal"]["failed"], encoding="utf-8")
+    (mock / "after-rerun").write_text(red.replace("build|completed|failure", "build|in_progress|"), encoding="utf-8")
+    out = merge(r, g, 0, "HACK-001", now=1003100)
+    text = both(out)
+    expect(out.returncode == 3 and (mock / "rerun-asked").read_text(encoding="utf-8").split() == ["46697246159"]
+           and "its failed jobs run again once (run 46697246159 started)" in text and field(show(r, g, "queue/train.md"), "Rerun") == "yes",
+           "red: the real failed run asked to run again, once, by its integer id: " + text)
+    (mock / ("checks-" + cand)).write_text(red, encoding="utf-8")
+    out = merge(r, g, 0, "HACK-001", now=1003200)
+    text = both(out)
+    expect(out.returncode == 3 and "MERGE_RETURNED HACK-001 | " in text and "(and again when run once more)" in text
+           and (mock / "rerun-asked").read_text(encoding="utf-8").split() == ["46697246159"], "red again: sent back, no second re-run: " + text)
+    expect(main_of(r, g) == g.main_head and field(show(r, g, "queue/HACK-001.md"), "State") == "RETURNED", "the base stayed")
+    return "real rows in progress: a wait; green: landed; red: run 46697246159 asked once, then HACK-001 sent back"
+
+
 CASES = [a_conflict_names_both_tasks, approved_tasks_land_in_one_candidate, the_base_is_the_commit_that_was_tested,
          a_red_candidate_sends_back_only_its_culprit, an_unstable_job_is_recorded_and_not_blamed,
          a_task_for_the_human_leaves_the_candidate, a_killed_merge_leaves_nothing_between, one_task_is_merged_as_today,
@@ -1171,7 +1859,8 @@ CASES = [a_conflict_names_both_tasks, approved_tasks_land_in_one_candidate, the_
          a_forged_candidate_branch_never_lands, rows_joined_belong_to_their_task,
          a_failed_job_is_run_again_only_when_it_really_starts, a_candidate_that_can_never_pass_does_not_hold_the_queue,
          a_red_forge_candidate_is_split_in_halves, a_forge_that_cannot_be_read_blames_nobody,
-         a_forge_unread_until_the_bound_goes_to_the_human, a_red_check_of_another_app_stands, a_forge_answer_cut_short_is_unread]
+         a_forge_unread_until_the_bound_goes_to_the_human, a_red_check_of_another_app_stands, a_forge_answer_cut_short_is_unread,
+         the_templates_match_the_real_gh, a_running_candidate_waits_then_lands_or_is_run_again]
 
 # Windows is about six times slower at spawning git and bash than Linux: the two short scenes keep the file under 300 s.
 WINDOWS_SET = ("a_conflict_names_both_tasks", "one_task_is_merged_as_today")
@@ -1207,9 +1896,13 @@ def main():
             print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
         finally:
             rmtree(scratch)
-    skipped = (" skipped=%d (on Windows only %s run: the others take over 300 s there; they run on Linux and macOS)"
-               % (len(CASES) - len(WINDOWS_SET), " and ".join(WINDOWS_SET))) if WINDOWS and not args.case else ""
-    print("MERGE_TRAIN_RESULT %s failed=%d%s" % ("PASS" if failed == 0 else "FAIL", failed, skipped))
+    skipped = len(_skips)
+    why = ["%s (no live forge)" % s for s in _skips]
+    if WINDOWS and not args.case:
+        skipped += len(CASES) - len(WINDOWS_SET)
+        why.append("on Windows only %s run: the others take over 300 s there; they run on Linux and macOS" % " and ".join(WINDOWS_SET))
+    print("MERGE_TRAIN_RESULT %s failed=%d skipped=%d%s" % ("PASS" if failed == 0 else "FAIL", failed, skipped,
+                                                           (" (%s)" % "; ".join(why)) if why else ""))
     return 1 if failed else 0
 
 
