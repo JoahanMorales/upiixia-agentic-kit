@@ -716,6 +716,15 @@ class Run:
             if step.kill and step.kill[1] == "last" and self.merge_pushes is None and any(
                     x.kind == "merge" and not x.kill for x in self.pending):
                 return False   # a merge that ran alone says how many pushes the kit makes in one
+        if kind == "review":
+            # UAK-228: a merge lands every approved task in one train, whichever task it was run for (seed 1: HACK-008 was
+            # approved in wave 13 and landed in the train of `merge HACK-014` that wave, before HACK-007 was claimed in wave
+            # 18; its own merge, held back, found it INTEGRATED and HACK-007 was cut from a base that held it: no join). So
+            # the pair is held back at the approval too: neither of the two is approved before the other one is claimed.
+            for a, b in JOIN_PAIRS:
+                partner = b if t == a else a if t == b else None
+                if partner in self.plan.tasks and (partner, "claim") not in reached:
+                    return False
         if kind == "claim":
             mine = self.plan.chain[self.plan.agent[t]]
             k = mine.index(t)
@@ -1135,6 +1144,117 @@ def two_merges(r, seed, pair=None, name=None):
     return problems, run.log
 
 
+# ---------------------------------------------------------------- what keeps two writers off the base (UAK-228)
+
+GUARD_STALL = {"lock": 20, "base": 12}   # seconds the first merge waits inside its publish (the remote's hook)
+
+
+def lock_holders(w):
+    """Problems of the merge lock's history on the claims branch: it never goes from one holder to another without being let
+    go between (two merges holding it at once)."""
+    revs = w.r.g(w.remote, "rev-list", "--reverse", "claims", "--", "queue/merge-lock.md").stdout.split()
+    held, out = None, []
+    for rev in revs:
+        text = w.show(rev, "queue/merge-lock.md")
+        who = None
+        if text:
+            f = dict(re.findall(r"(?m)^(Owner|Task): (.*)$", text))
+            who = (f.get("Owner"), f.get("Task"))
+        if held and who and who != held:
+            out.append("the merge lock went from %s to %s with no release between (claims %s): two merges held it at once" % (
+                "/".join(held), "/".join(who), rev[:12]))
+        held = who
+    return out
+
+
+def base_guards(r, name, parts=("lock", "base")):
+    """With a merge train the second of two merges is refused at its publish because the base moved, so a test of two merges
+    at once no longer sees what the lock does. What protects the base is the lock AND the base check, each seen here alone:
+      lock  HACK-001's merge holds the lock and waits inside its publish (the remote's hook); HACK-002's merge, started then,
+            must not take the lock: the claims branch's history of queue/merge-lock.md never goes from one holder to another
+            without the lock being let go between
+      base  HACK-004's merge waits inside its publish while the base is moved by a push that is not a merge of the kit (a
+            person's commit): the merge must refuse its candidate as built on a base that is no longer the base (the kit's
+            reason: "Base moved"), not offer it to the base again (a forge that merges by API, or a forced update, would take it)
+    Both end with every task INTEGRATED once and the base holding each change and the person's commit. Returns (problems, log)."""
+    tasks = (["HACK-001", "HACK-002"] if "lock" in parts else []) + (["HACK-004"] if "base" in parts else [])
+    plan = small_plan(1, tasks)
+    run = Run(r, name, plan)
+    problems = []
+
+    def prepare(t):
+        for kind in ("claim", "work", "done", "review"):
+            res = run.do(Step(t, kind))
+            if res != "ok":
+                raise Stop("%s %s: %s" % (kind, t, res))
+
+    def stalled(part, task):
+        """Starts the merge of `task` and returns (its Proc, whether it got inside its publish)."""
+        run.arm("main", 1, GUARD_STALL[part])
+        proc = run.w.spawn(plan.agent[task], run.tree(task), "merge", task)
+        deadline, inside = time.monotonic() + 200, run.w.remote / "inside"
+        while proc.p.poll() is None and time.monotonic() < deadline and not inside.exists():
+            time.sleep(0.05)
+        return proc, inside.exists()
+
+    def land(t, first):
+        out = first
+        for _ in range(3):
+            if run.w.state(t) == "INTEGRATED":
+                return
+            out = run.w.spawn(plan.agent[t], run.tree(t), "merge", t).finish()
+            run.say("merge %s again -> %s %s" % (t, out.code, out.stdout.strip().splitlines()[:1]))
+        if run.w.state(t) != "INTEGRATED":
+            problems.append("%s did not integrate after the guard was seen: %s" % (t, out.text.strip()[-400:]))
+    try:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            for fut in [pool.submit(prepare, t) for t in tasks]:
+                fut.result()
+        if "lock" in parts:
+            a, b = "HACK-001", "HACK-002"
+            pa, got_in = stalled("lock", a)
+            if not got_in:
+                problems.append("the merge of %s never reached its publish: %s" % (a, pa.finish().text.strip()[-400:]))
+            pb = run.w.spawn(plan.agent[b], run.tree(b), "merge", b)
+            outs = {b: pb.finish(), a: pa.finish()}
+            run.disarm()
+            for t in (a, b):
+                run.say("merge %s (lock) -> %s %s" % (t, outs[t].code, outs[t].stdout.strip().splitlines()[:1]))
+            problems += lock_holders(run.w)
+            for t in (a, b):
+                land(t, outs[t])
+        if "base" in parts:
+            c = "HACK-004"
+            pc, got_in = stalled("base", c)
+            if not got_in:
+                problems.append("the merge of %s never reached its publish: %s" % (c, pc.finish().text.strip()[-400:]))
+            else:
+                person = run.w.base_dir() / ("person-" + name)
+                run.w.git(run.w.base_dir(), "clone", "-q", run.w.remote.as_posix(), person.as_posix())
+                (person / "PERSON.md").write_text("a commit pushed by a person, not by the kit\n", encoding="utf-8")
+                run.w.git(person, "add", "PERSON.md")
+                run.w.git(person, "commit", "-q", "-m", "A person's commit")
+                run.w.git(person, "push", "-q", "origin", "HEAD:main")
+            out = pc.finish()
+            run.disarm()
+            run.say("merge %s (base moved) -> %s %s" % (c, out.code, out.stdout.strip().splitlines()[:1]))
+            if got_in and ("Base moved" not in out.text or "Contention exceeded" in out.text):
+                problems.append("the base moved while the merge of %s was publishing and the merge did not refuse its candidate as "
+                                "built on an old base (\"Base moved\"): %s" % (c, out.text.strip()[-500:]))
+            land(c, out)
+            if got_in and run.w.show("main", "PERSON.md") is None:
+                problems.append("the person's commit is not in the base after the merge of %s: it was written over" % c)
+        ids = [t for _, t in run.merges()]
+        for t in tasks:
+            if ids.count(t) != 1 or run.marker_in_base(t) != 1:
+                problems.append("%s is merged %d times and its line is in the base %d times (merges %s)" % (t, ids.count(t), run.marker_in_base(t), ids))
+        if run.w.claims_files("queue/merge-lock.md"):
+            problems.append("the merge lock is left")
+    except Stop as exc:
+        problems.append("could not set the guards up: %s" % exc)
+    return problems, run.log
+
+
 # ---------------------------------------------------------------- the checks can fail
 
 # Each entry: the kit broken on purpose in one way, by an exact replacement (file, old text, new text, how many times the old
@@ -1185,6 +1305,15 @@ MUTANTS.update({
     "files-apart": ("the file rule off (two different whole files always meet)", [
         (_OV, '      if(px!=py) return 0\n', '      if(0) return 0\n', 2)]),
 })
+# UAK-228: with a merge train, the lock off alone no longer shows in two merges at once (the base check refuses the second
+# publish), so what protects the base is seen one guard at a time (base_guards): the lock off is the entry above, the base
+# check off is this one (both checks: the single merge's finalize and the train's), and the real kit says nothing there.
+MUTANTS.update({
+    "base": ("the base check off (a candidate built on a base that moved is published anyway)", [
+        (".uak/bin/lib/review-merge.sh", '[ "$current_base" = "$RM_BASE_TIP" ] || {', 'true || {', 1),
+        (".uak/bin/lib/review-merge.sh", '[ "$current_base" = "$RM_TRAIN_BASE" ] || {', 'true || {', 1)]),
+})
+BASE_GUARDS = {"lock": ("lock",), "base": ("base",)}   # the part of base_guards each one is seen in
 # The pair each claim self-check claims, in this order (the second claim is the one the broken kit gets wrong).
 CLAIM_CHECKS = {
     "overlap": ("HACK-003", "HACK-011"),       # one function, held by two tasks
@@ -1266,6 +1395,15 @@ def selfcheck(r, key, scratch):
         run.after_kill(step)
         said = run.problems.get("a_killed_step_leaves_nothing_between", [])
         return bool(said), (said or ["nothing said"])[0][:160]
+    if key in BASE_GUARDS:   # the guard alone, after the real kit was seen to say nothing in the same scenario (both guards on;
+        if key == "lock":    # run with the lock, the third self-check, so that the longest of them starts early)
+            said, _ = base_guards(r, "sc-real-guards")
+            if said:
+                return False, "the real kit is judged wrong where the base is guarded: %s" % said[0][:160]
+        problems, _ = base_guards(mr, "sc-guard-" + key, BASE_GUARDS[key])
+        if key == "lock":   # and two merges at the same instant, as before the train
+            problems += two_merges(mr, 1, pair=("HACK-007", "HACK-008"), name="sc-" + key)[0]
+        return bool(problems), (problems or ["nothing said"])[0][:160]
     # lock, join, ours: two merges at the same instant on adjacent rows (the second one meets a conflict the gate must join)
     problems, _ = two_merges(mr, 1, pair=("HACK-007", "HACK-008"), name="sc-" + key)
     return bool(problems), (problems or ["nothing said"])[0][:160]
