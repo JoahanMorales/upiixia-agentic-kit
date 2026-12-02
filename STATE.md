@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796179294
+Updated: 1796179865
 AVAILABLE: -
 CLAIMED: UAK-228 
 BLOCKED: -
@@ -14,11 +14,11 @@ UAK-228 | CLAIMED | kit-a6 | until 1796193694
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796152483 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-226 Paths: kit/.uak/bin/lib/done.sh, kit/.uak/bin/lib/claim.sh#check_collisions,#claim_refusal_record, kit/
 - 1796153769 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 - 1796159232 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 - 1796159680 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-223 Paths: kit/.uak/bin/lib/regions.py, kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/lib/backlog.sh#overl
 - 1796161151 | UAK-227 | wt reads Starts on: from uak status --task; done and gate refuse any dependency not INTEGRATED; reused documented result codes | Why: Paths do not include 
+- 1796179865 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-230 UAK-231 UAK-232 UAK-233 UAK-234 UAK-235 UAK-236 UAK-237 | Why: backlog without PR (Plan-Channel: claims)
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
