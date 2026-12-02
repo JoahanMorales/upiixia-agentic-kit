@@ -1,5 +1,5 @@
 Agent: kit-a3
 Session: stable
 Started: 1796099745
-Harness: unknown
-Model: unknown
+Harness: claude-code
+Model: claude-opus-5-5
