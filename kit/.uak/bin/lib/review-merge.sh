@@ -610,7 +610,7 @@ rm_coord_mutate() {
       rm_record_integrated
       rm -f "$CLAIM" "$lock"; put "$TX/queue/$ID.md" State INTEGRATED; put "$TX/queue/$ID.md" Commit "$RM_CANDIDATE";;
     check) ;;
-    train_finalize|train_return|train_save|train_drop|train_human|train_tell) rm_train_mutate || return $?;;
+    train_finalize|train_return|train_save|train_drop|train_human) rm_train_mutate || return $?;;
   esac
   return 0
 }
@@ -651,6 +651,8 @@ rm_coord_update() {
     snapshot
     git -C "$TX" add -A || { RM_REASON='Could not prepare the queue transaction'; return 3; }
     git -C "$TX" diff --cached --quiet && return 0
+    # The lines of tasks left out of a train ride in a transaction the merge makes anyway: never a push of their own.
+    if [ -s "$TXROOT/train-tell" ]; then rm_train_tell; git -C "$TX" add -A || { RM_REASON='Could not prepare the queue transaction'; return 3; }; fi
     git -C "$TX" commit -q -m "uak: merge $ID $RM_ACTION ($AGENT)" || { RM_REASON='Queue commit failed'; return 3; }
     if [ "$RM_ACTION" = finalize ]; then
       git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims refs/uak/candidate:refs/heads/"$BASE" > "$TXROOT/merge-push" 2>&1 && return 0
@@ -1838,11 +1840,20 @@ rm_train_say_left() {
   local l
   [ -s "$TXROOT/train-left" ] || return 0
   while IFS= read -r l; do say "$l"; done < "$TXROOT/train-left"
-  # The task's owner is told too, as a request to task:ID (once per reason, not at every merge: rm_train_mutate).
+  # The task's owner is told too, as a request to task:ID, in the next transaction of this merge (rm_train_tell).
   # Why (review of UAK-228): the line reached only the identity that merged, and the owner never knew why it waited.
-  cp "$TXROOT/train-left" "$TXROOT/train-tell"
+  cat "$TXROOT/train-left" >> "$TXROOT/train-tell"
   cat "$TXROOT/train-left" >> "$TXROOT/train-left-said"; : > "$TXROOT/train-left"
-  l=${RM_REASON:-}; rm_coord_update train_tell >/dev/null 2>&1 || :; RM_REASON=$l
+}
+# Each line of a task left out, to its owner as a request, unless the same request with the same reason is already in the
+# message log: once per reason, not at every merge (a line said again in a later merge finds itself there).
+rm_train_tell() {
+  local l m text
+  while IFS= read -r l; do
+    m=$(printf '%s\n' "$l" | sed -n 's/^TRAIN: \([^ ]*\) left out of this candidate: .*/\1/p'); valid_id "$m" || continue
+    text="Merge of $m: ${l#TRAIN: }"
+    grep -qF -- "| task:$m | request | $m | $(one_line "$text" | tr '|' '/')" "$TX/$MSG_LOG" 2>/dev/null || msg_append "task:$m" request "$m" "$text"
+  done < "$TXROOT/train-tell"
 }
 rm_train_ok() { # $1 a task, $2 the identity that merges it (default: this one): may it join a candidate now? Why not: $TXROOT/train-ok-why
   : > "$TXROOT/train-ok-why"
@@ -2053,15 +2064,6 @@ rm_train_mutate() {
       for m in $RM_TRAIN_LAND; do ID=$m; RECORD=$(task_file); CLAIM=$(claim_file); rm_human_entry; done
       ID=$head; RECORD=$(task_file); CLAIM=$(claim_file)
       rm -f "$tr" "$lock"; rm -rf "$TX/queue/train";;
-    train_tell)
-      # Each line of a task left out, to its owner, unless the same request with the same reason was already sent.
-      local l text
-      while IFS= read -r l; do
-        m=$(printf '%s\n' "$l" | sed -n 's/^TRAIN: \([^ ]*\) left out of this candidate: .*/\1/p'); valid_id "$m" || continue
-        text="Merge of $m: ${l#TRAIN: }"
-        grep -qF -- "| task:$m | request | $m | $(one_line "$text" | tr '|' '/')" "$TX/$MSG_LOG" 2>/dev/null || msg_append "task:$m" request "$m" "$text"
-      done < "$TXROOT/train-tell"
-      ID=$head;;
     train_drop)
       rm_lock_owned || { RM_REASON='Lock lost'; return 3; }
       for m in $(field "$tr" Members); do [ "$(field "$TX/queue/$m.md" State)" != TESTING ] || put "$TX/queue/$m.md" State WAITING; done
