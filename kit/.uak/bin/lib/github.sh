@@ -76,3 +76,22 @@ pr_sync_mutate() {
     PR_SENT="${PR_SENT}${PR_SENT:+, }$id ($n)"
   done
 }
+# The runs of one commit (UAK-228, the merge train): a train's candidate is tested once by the forge on a branch of its own.
+# gh_failed_runs REPO SHA: the ids of the workflow runs of SHA that ended in failure, one per line.
+gh_failed_runs() {
+  gh api "repos/$1/actions/runs?head_sha=$2" --template '{{range .workflow_runs}}{{.id}}|{{.conclusion}}{{"\n"}}{{end}}' 2>/dev/null |
+    awk -F'|' '$1 ~ /^[0-9]+$/ && ($2 == "failure" || $2 == "timed_out" || $2 == "cancelled") { print $1 }'
+}
+# gh_rerun_failed REPO SHA: runs again, once, only the failed jobs of each failed run of SHA, with no change. Prints the ids.
+gh_rerun_failed() {
+  local id
+  for id in $(gh_failed_runs "$1" "$2"); do gh run rerun "$id" --failed -R "$1" >/dev/null 2>&1 && printf '%s\n' "$id"; done
+}
+# gh_failed_lines REPO SHA: the last lines that failed in the failed jobs of SHA (five a run), one line each, for the task
+# that is sent back.
+gh_failed_lines() {
+  local id
+  for id in $(gh_failed_runs "$1" "$2"); do
+    gh run view "$id" -R "$1" --log-failed 2>/dev/null | grep -Ei 'error|fail|assert|exit' | tail -n 5
+  done | cut -c 1-200
+}

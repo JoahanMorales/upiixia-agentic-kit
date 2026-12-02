@@ -1,0 +1,4 @@
+# UAK-228: eight scenes of real uak on local bare remotes (two trains through a gh stub); an estimate from a local run
+# (about 460 s on 6 cores, the kills three boards), to be measured on CI; Windows runs the two short scenes only
+ci 420
+windows 290
