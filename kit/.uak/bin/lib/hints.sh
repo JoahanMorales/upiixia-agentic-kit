@@ -177,3 +177,23 @@ plan_scope_hints() { # $1 the plan file
     END { flush() }
   ' "$1" 2>/dev/null | while IFS= read -r line; do say "$line"; done
 }
+# UAK-232: an event written with no harness or no model (coord_who found neither the variables nor the hook's files) says
+# so once per task and identity, on stderr (stdout stays as it was), and refuses nothing. Remembered in a file of this
+# worktree's git dir (uak-told-TASK-AGENT: not shared, no push; a fresh clone says it once more). Builtins only.
+# When that file cannot be written (read-only git dir, no git dir, a path that is not usable) the line may repeat on
+# every event, but no shell error is printed and the command never fails because of it.
+# coord_rej (set by coord_who) names what was given and not accepted because of its characters.
+who_hint() {
+  local miss= f= w=
+  for w in harness model; do
+    case "$w:$coord_harness:$coord_model" in harness:unknown:*|model:*:unknown) ;; *) continue;; esac
+    case " ${coord_rej:-} " in *" $w "*) w="$w (given, not accepted: only letters, digits and . _ : / - are allowed)";; esac
+    miss=${miss:+$miss and }$w
+  done
+  case "$ID$AGENT" in *[!A-Za-z0-9_.-]*) ;; *) [ -z "${coord_gd:-}" ] || f=$coord_gd/uak-told-$ID-$AGENT;; esac
+  if [ -n "$f" ]; then
+    [ ! -e "$f" ] || return 0
+    { : > "$f"; } 2>/dev/null || :
+  fi
+  printf 'uak: %s of %s not recorded: events say unknown. Give them on the command, which always works: UAK_HARNESS=NAME UAK_MODEL=NAME bash .uak/bin/uak ... The harness session hook saves them only when the harness itself starts the session (it reads the model from what the harness sends it), so an agent started by another agent must be given them by the one that starts it. Nothing was refused.\n' "$miss" "$AGENT" >&2
+}
