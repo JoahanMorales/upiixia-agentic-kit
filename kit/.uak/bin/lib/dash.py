@@ -225,7 +225,7 @@ def task_prs(tasks, slug=None, other=False):
     1. a pull request the kit reads: a GitHub pull request URL exactly `https://github.com/O/R/pull/N` (of SLUG when given), or a number
        (`12`, `#12`; its url is "" with no SLUG). Returned as [(task, number, url)].
     2. an address it cannot read (OTHER=True returns these tasks instead): a field that CONTAINS an address, anywhere and in any case, as the
-       page's ckIsPr reads it (`[A-Za-z][A-Za-z0-9+.-]*://` then one character that is not a space), and is not answer 1: another forge,
+       page's ckIsPr reads it (`[A-Za-z][A-Za-z0-9+.-]*://` then one character that is not an ASCII blank: space, tab, newline, return, form feed, vertical tab), and is not answer 1: another forge,
        another GitHub host, `http`, uppercase host or scheme, a GitHub pull request URL with `/files`, a query or a fragment, two URLs, a URL
        followed by a note, a URL with a space (not split or stripped: the engine stored what the task handed in, and the forge is asked for
        none of it). Answer 1 stays exact: a field with two readable pull request URLs is answer 2, never two pull requests.
@@ -237,11 +237,12 @@ def task_prs(tasks, slug=None, other=False):
         if t.get("state") in ("INTEGRATED", "CANCELLED"):
             continue
         pr = t.get("pr")
-        text = ("" if pr is None else pr if isinstance(pr, str) else str(pr)).strip()
+        # ASCII blanks only, written out: Python's strip() and \S and the page's trim() and \S disagree on U+FEFF, U+0085 and U+001C..1F.
+        text = ("" if pr is None else pr if isinstance(pr, str) else str(pr)).strip(" \t\n\r\f\v")
         m = PR_URL.fullmatch(text)
         n = None if m else re.fullmatch(r"#?([1-9][0-9]{0,8})", text)
         if other:
-            if not m and not n and re.search(r"[A-Za-z][A-Za-z0-9+.-]*://\S", text):
+            if not m and not n and re.search(r"[A-Za-z][A-Za-z0-9+.-]*://[^ \t\n\r\f\v]", text):
                 out.append(t)
         elif m and (slug is None or m.group(1).lower() == slug.lower()):
             out.append((t, int(m.group(2)), m.group(0)))

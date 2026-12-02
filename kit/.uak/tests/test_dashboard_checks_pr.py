@@ -37,13 +37,17 @@ TABLE = [
     # the reviewer's inputs (second round): a field that holds an address without being exactly one is answer 2, never "no pull request"
     (GH + "/pull/12 " + GH + "/pull/13", 2), (GH + "/pull/12\n" + GH + "/pull/13", 2), (GH + "/pull/12 (draft)", 2), (GH + "/pull/12 see notes", 2),
     ("see https://gitlab.com/o/r/-/merge_requests/1 for it", 2), ("PR:https://x.org/y", 2), ("Note HTTP://X", 2), ("12 https://x.org/y", 2),
-    ("#12 see notes", 3), ("https://", 3), ("HTTPS://", 3), ("https:// x", 3), ("https://\u00a0", 3), ("a://", 3), ("://x", 3), ("1http://x", 2),
+    ("#12 see notes", 3), ("https://", 3), ("HTTPS://", 3), ("https:// x", 3), ("a://", 3), ("://x", 3), ("1http://x", 2),
     ("a://b", 2),
     (GH, 2), (GH + "/", 2), (GH + "/commit/0123456789abcdef0123456789abcdef01234567", 2), (GH + "/tree/main", 2), (GH + "/issues/12", 2),
     (GH + "/pull/12/files", 2), (GH + "/pull/12/commits", 2), (GH + "/pull/12?x=1", 2), (GH + "/pull/12#issuecomment-1", 2),
     ("https://gitlab.com/o/r/-/merge_requests/12", 2), ("https://github.example.com/o/r/pull/12", 2), ("https://www.github.com/o/r/pull/12", 2),
     ("https://GITHUB.com/o/r/pull/12", 2), ("HTTPS://github.com/o/r/pull/12", 2), ("http://github.com/o/r/pull/12", 2),
     ("git+ssh://git@github.com/o/r", 2), ("feat/a://b", 2),   # git refuses ":" in a branch name
+    # the reviewer's inputs (third round): only ASCII blanks are blanks, in Python and in the page alike (their own \S and trim differ)
+    ("\ufeff" + GH + "/pull/12", 2), ("https://\ufeffx", 2), ("https://\x1cx", 2), ("https://\x85x", 2), ("https://\u00a0", 2),
+    ("\x1c" + GH + "/pull/12", 2), ("\x85" + GH + "/pull/12\x85", 2), ("\u00a0" + GH + "/pull/12", 2), (GH + "/pull/12\u2028", 2),
+    ("https://\t", 3), ("https://\v", 3), ("https://\f", 3), ("\t" + GH + "/pull/12\r\n", 1), ("\f\v12\f", 1),
 ]
 SENTENCE = {1: "no GitHub repository is read from the remote", 2: "no open task links one in this form", 3: "No task has an open pull request"}
 STATE = {1: "no_forge", 2: "no_forge", 3: "no_prs"}
