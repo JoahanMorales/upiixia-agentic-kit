@@ -84,8 +84,11 @@ esac
 _results = {}
 
 
+PACKAGE = Path(__file__).resolve().parents[2]
+
+
 def runner(scratch):
-    r = Runner(Path(__file__).resolve().parents[2], scratch, resolve_binary("bash"), resolve_binary("git"))
+    r = Runner(PACKAGE, scratch, resolve_binary("bash"), resolve_binary("git"))
     stub, mock = scratch / "stub", scratch / "mock"
     stub.mkdir()
     mock.mkdir()
@@ -392,7 +395,16 @@ def a_killed_merge_leaves_nothing_between(r):
     if WINDOWS:
         return "skipped on Windows (no process group to SIGKILL)"
     said = []
-    for n in (1, 2, 3):
+    # The pushes of a train's merge that runs alone, counted: every one of them is a point to kill it at, the last one
+    # included (a kit that split the push of base and claims would make more, and be killed between them).
+    f = board(r, "train-kill-count", 2)
+    f.pr = PR
+    ship_all(r, f)
+    reset_pushes(f)
+    expect(merge(r, f, 0, "HACK-001", now=1003000).returncode == 0, "the train lands alone")
+    total = pushes(f)
+    expect(total >= 3, "enqueue, lock and the publish: %d pushes" % total)
+    for n in range(1, total + 1):
         f = board(r, "train-kill-%d" % n, 2)
         f.pr = PR
         ship_all(r, f)
@@ -407,7 +419,7 @@ def a_killed_merge_leaves_nothing_between(r):
         out = merge(r, f, 0, "HACK-001", now=1003100)
         expect(out.returncode == 0, "push %d: the next merge lands: %s" % (n, both(out)))
         landed_together(r, f, ["HACK-001", "HACK-002"])
-        if n == 3:  # the lock was on the remote (pushes 1 and 2 never landed): taken back, and said
+        if n == total:  # the lock was on the remote (the publish never landed): taken back, and said
             expect("TRAIN: starts again" in both(out), "push %d: says it starts again: %s" % (n, both(out)))
         said.append(n)
     return "killed in pushes %s: nothing between, the next merge lands" % said
@@ -483,10 +495,12 @@ WINDOWS_SET = ("a_conflict_names_both_tasks", "one_task_is_merged_as_today")
 
 
 def main():
+    global FILES, PACKAGE
     parser = argparse.ArgumentParser()
     parser.add_argument("--case")
+    parser.add_argument("--package", type=Path, default=PACKAGE)
     args = parser.parse_args()
-    global FILES
+    PACKAGE = args.package.resolve()
     failed = 0
     for case in CASES:
         if args.case and case.__name__ != args.case:
