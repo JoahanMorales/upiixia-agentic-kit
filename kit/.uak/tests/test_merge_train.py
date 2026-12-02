@@ -1840,14 +1840,16 @@ def a_running_candidate_waits_then_lands_or_is_run_again(r):
     (mock / "after-rerun").write_text(red.replace("build|completed|failure", "build|in_progress|"), encoding="utf-8")
     out = merge(r, g, 0, "HACK-001", now=1003100)
     text = both(out)
-    expect(out.returncode == 3 and (mock / "rerun-asked").read_text(encoding="utf-8").split() == ["46697246159"]
+    def asked():
+        return (mock / "rerun-asked").read_text(encoding="utf-8").split() if (mock / "rerun-asked").exists() else []
+    expect(out.returncode == 3 and asked() == ["46697246159"]
            and "its failed jobs run again once (run 46697246159 started)" in text and field(show(r, g, "queue/train.md"), "Rerun") == "yes",
            "red: the real failed run asked to run again, once, by its integer id: " + text)
     (mock / ("checks-" + cand)).write_text(red, encoding="utf-8")
     out = merge(r, g, 0, "HACK-001", now=1003200)
     text = both(out)
     expect(out.returncode == 3 and "MERGE_RETURNED HACK-001 | " in text and "(and again when run once more)" in text
-           and (mock / "rerun-asked").read_text(encoding="utf-8").split() == ["46697246159"], "red again: sent back, no second re-run: " + text)
+           and asked() == ["46697246159"], "red again: sent back, no second re-run: " + text)
     expect(main_of(r, g) == g.main_head and field(show(r, g, "queue/HACK-001.md"), "State") == "RETURNED", "the base stayed")
     return "real rows in progress: a wait; green: landed; red: run 46697246159 asked once, then HACK-001 sent back"
 
