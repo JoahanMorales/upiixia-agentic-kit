@@ -2405,229 +2405,276 @@ class Items:
 VTYPE_WORDS = {"List": "a list", "Tuple": "a tuple", "Set": "a set", "Dict": "a dict", "array": "an array", "object": "an object"}
 
 
-def kind_changed(name, a, b, a_label, b_label, a_text=None, b_text=None):
-    """A sentence when the literal NAME is in b is not the kind it is in a, or when the kind of either cannot be told for
-    certain (None when it is the same). The kind is what the brackets mean (vtype) and, in shell, whether the array is
+def kind_changed(name, a, b, a_label, b_label, a_text=None, b_text=None, held=None):
+    """A sentence when the literal NAME is in b is not the kind it is in a, or when the kind of b cannot be shown to be
+    a's (None when it is the same). The kind is what the brackets mean (vtype) and, in shell, whether the array is
     associative (UAK-231): `[k]=v` is a key there and an index of an array here, a word alone an entry here and an error
-    there, so the same entries mean another thing in the other. In shell that is read from the statement (a flag with A
-    on declare, typeset or readonly before `NAME=(`) and, given the whole file (A_TEXT, B_TEXT), from every other
-    declaration of NAME in it: one that runs before the statement for certain (a command of its own at the top of the
-    file, first on its line) decides; one after it does not (the statement ran first, indexed); one that may run or not
-    (in a function, an if, a loop, a group, a subshell, after `&&`, an eval, a name given by an expansion) leaves the kind
-    unknown, and the list is not joined. Python and JavaScript: the brackets alone say the kind; another statement can
-    give NAME another value later (the reader refuses a name given a value twice at the top) but never changes what the
-    literal's entries mean."""
-    def kind(it, text):
-        """(kind, None), or (None, why) when the kind of a shell list cannot be told for certain."""
+    there. The statement's own options are compared (`declare -A L=(`). What the rest of a shell file does to NAME is
+    not read (a shell can be made to declare it in more ways than any reader follows); given both whole files (A_TEXT,
+    B_TEXT), the text around the statement is compared instead, line by line (difflib): when no line of it that could
+    bear on NAME differs, the kind is the same in both, whatever the shell does. Could bear, deliberately broad and
+    syntactic: a line that names NAME, has a word that declares, sources, evaluates or aliases (BEARS), runs a command
+    whose name is an expansion, is inside a quote or a here-document that spans lines, or continues one; the first line
+    when it is a shebang (`#!`); the statement moved among the other lines. Before the statement, where a line runs a
+    declaration that may reach NAME (with NAME, a name given by an expansion, eval, source, alias, a command named by an
+    expansion...), any other line that differs there may decide whether it runs, and is refused too. Given HELD (the
+    keys the task holds), the entries of b it holds are written in a form a writes its entries in (shell: `[key]=value`
+    or a plain word; when a has no entry, the comparison above alone decides). Python and JavaScript: the brackets alone
+    say the kind; another statement can give NAME another value later (the reader refuses a name given a value twice at
+    the top) but never changes what the literal's entries mean, so their files are not compared."""
+    import shlex
+    decl = ("declare", "typeset", "local", "readonly", "export", "unset")
+    bears = decl + ("eval", "alias", "unalias", "source", "shopt", "enable", "builtin", "command", "trap", "fc",
+                    "mapfile", "readarray", "BASH_ALIASES")
+    named = re.compile(r"(?<![A-Za-z0-9_])%s(?![A-Za-z0-9_])" % re.escape(name))
+
+    def kind(it):
+        """(kind, None), or (None, why) when the statement's own options leave the kind of a shell list in doubt."""
         if it.kind != "shell":
             return it.vtype, None
-
-        def flags(opts):
-            """(associative, indexed, turned off) of a declaration's options."""
-            on = "".join(f[1:] for f in opts if f[0] == "-")
-            return "A" in on, "a" in on, any(f[0] == "+" and ("A" in f or "a" in f) for f in opts)
-
         head = it.S[:it.o].split()
-        own = [w for w in head[1:-1] if re.match(r"^[-+][A-Za-z]+$", w)] if len(head) > 1 else []
-        own_a, own_i, own_off = flags(own)
-        decls = shell_decls(text) if text is not None else []
-        rel = [d for d in decls if name in d[3] or d[4] or d[1] == "eval"]
-        if not own_a and not own_off and not any(flags(d[2])[0] or flags(d[2])[2] or d[4] or d[1] == "eval" for d in rel):
-            return "array", None  # nothing in the file makes NAME associative: what `NAME=(` means alone
-        at = "line %d" % it.first
-        state, since = None, None
-        for line, cmd, opts, names, dynamic, why, src in rel:
-            if it.first <= line <= it.last:
-                continue
-            d_a, d_i, d_off = flags(opts)
-            said = "`%s` at line %d" % (src, line)
-            if cmd == "eval":
-                if re.search(r"\b(?:declare|typeset|readonly|local|export)\b[^;]*[ \t]-[A-Za-z]*A", src) and \
-                        re.search(r"(?<![\w$])%s\b" % re.escape(name), src):
-                    return None, "%s may declare %s associative, and what an eval runs is known only when it runs" % (said, name)
-                continue
-            if dynamic and (d_a or d_off):
-                return None, "%s declares an associative array whose name is known only when it runs, which may be %s" % (said, name)
-            if dynamic or name not in names:
-                continue
-            if why and (d_a or d_off or cmd == "unset"):
-                return None, "%s is %s, so whether it applies when %s runs is not told here" % (said, why, at)
-            if why or line > it.last:
-                continue  # one that may not run, without A; one after the statement: the statement ran first, indexed
-            if d_off:
-                return None, "%s turns an array attribute off (+a, +A), which the shells do not treat alike" % said
-            if d_a and cmd in ("local", "export"):
-                return None, "%s is %s -A outside a function: an error in bash, a declaration in zsh" % (said, cmd)
-            if d_a and d_i:
-                return None, "%s gives both -a (indexed) and -A (associative)" % said
-            if d_a or d_i:
-                k = "assoc" if d_a else "array"
-                if state not in (None, k):
-                    return None, "%s declares %s %s after %s declared it %s: bash refuses to convert one into the other" % (
-                        said, name, "associative" if d_a else "indexed", since, "indexed" if d_a else "associative")
-                state, since = k, said
-            elif cmd == "unset":
-                state, since = None, None
-        if own_off:
+        opts = [w for w in head[1:-1] if re.match(r"^[-+][A-Za-z]+$", w)] if len(head) > 1 else []
+        on = "".join(f[1:] for f in opts if f[0] == "-")
+        if any(f[0] == "+" and ("A" in f or "a" in f) for f in opts):
             return None, "its own statement turns an array attribute off (+a, +A), which the shells do not treat alike"
-        if own_a and head[0] == "export":
+        if "A" in on and head[0] == "export":
             return None, "its own statement is export -A: an error in bash, a declaration in zsh"
-        if own_a and own_i:
+        if "A" in on and "a" in on:
             return None, "its own statement gives both -a (indexed) and -A (associative)"
-        k = "assoc" if own_a else "array" if own_i else state or "array"
-        if state not in (None, k):
-            return None, "its own statement declares %s %s after %s declared it %s: bash refuses to convert one into the other" % (
-                name, "associative" if own_a else "indexed", since, "indexed" if own_a else "associative")
-        return k, None
+        return ("assoc" if "A" in on else "array"), None
 
-    def shell_decls(text):
-        """Every declare, typeset, readonly, local, export, unset and eval of a shell file, as commands: (line, command,
-        options, names, a name given by an expansion, why it may not run before what follows it (None: a command of its
-        own at the top of the file, first on its line, outside every function and here-document), its words). Quotes,
-        $( ), ${ }, comments and here-documents are read as such: a word in them is no command."""
-        try:
-            lines = split_lines(text)
-        except Refused:
-            lines = text.replace("\r", "\n").split("\n")
-        skip = heredoc_lines(lines)
-        ctx = shell_context(lines, lambda n: 0)
-        in_def = set()
-        for _, s, e in shell_regions(lines):
-            in_def.update(range(s, e + 1))
-        full = "\n".join("" if n in skip else l for n, l in enumerate(lines, 1)) + "\n"
-        toks, i, size, line, cur, cur_line = [], 0, len(full), 1, None, 1
+    def what(it, k):
+        return "an associative array" if k == "assoc" else it.what()
 
-        def closing(i, open_, close):
-            """The index after the bracket that closes the one before i (quotes inside skipped); the end when none."""
-            depth = 1
-            while i < size and depth:
-                c = full[i]
-                if c == "\\":
+    def lines_of(it, text):
+        """The file around the statement: [[line number, its text with its CR, the line as a command (joined with the
+        lines a backslash continues it into), continued, inside a quote or a here-document that spans lines, what judge
+        says once asked]], the statement as one entry (its first line number, None...); and whether the quotes of the
+        file are still open at its end as they are read here."""
+        phys = text.split("\n")
+        bare = [l[:-1] if l.endswith("\r") else l for l in phys]
+        doc = heredoc_lines(bare)
+        spans, q = set(), None
+        for n, l in enumerate(bare, 1):  # quotes that span lines (`$'...'` and "..." with their escapes)
+            if n in doc:
+                continue
+            if q:
+                spans.add(n)
+            i = 0
+            while i < len(l):
+                c = l[i]
+                if q is None:
+                    if c == "\\":
+                        i += 2
+                        continue
+                    if c == "#" and (i == 0 or l[i - 1] in " \t;&|()"):
+                        break
+                    if c == "'":
+                        q = "$'" if i and l[i - 1] == "$" else "'"
+                    elif c in "\"`":
+                        q = c
+                elif q == "'":
+                    if c == "'":
+                        q = None
+                elif c == "\\":
                     i += 2
                     continue
-                if c in "'\"`":
-                    j = full.find(c, i + 1)
-                    i = size if j < 0 else j + 1
-                    continue
-                depth += (c == open_) - (c == close)
+                elif c == q[-1]:
+                    q = None
                 i += 1
-            return i
+            if q:
+                spans.add(n)
+        whole, n = {}, 1
+        while n <= len(bare):  # a line continued with a backslash is read with the lines it continues into
+            m = n
+            while m < len(bare) and re.search(r"(?<!\\)(?:\\\\)*\\$", bare[m - 1]):
+                m += 1
+            joined = "".join(re.sub(r"\\$", "", x) for x in bare[n - 1:m - 1]) + bare[m - 1]
+            for k in range(n, m + 1):
+                whole[k] = (joined, m > n)
+            n = m + 1
+        out = []
+        for n, raw in enumerate(phys, 1):
+            if it.first <= n <= it.last:
+                if n == it.first:
+                    out.append([n, None, None, False, False, (
+                        "it is the statement of %s itself, moved among the lines around it" % name,
+                        "it is the statement of %s itself" % name)])
+                continue
+            out.append([n, raw, whole[n][0], whole[n][1], n in spans or n in doc, None])
+        return out, q is not None
 
-        while i < size:
-            c = full[i]
-            if full.startswith("\\\n", i):
-                i, line = i + 2, line + 1
-                continue
-            if c in " \t" or c == "\n" or c in ";&|()":
-                if c == "(" and cur is not None and cur.endswith("="):  # NAME=( ... ): an array's words, no command
-                    j = closing(i + 1, "(", ")")
-                    line += full.count("\n", i, j)
-                    cur += full[i:j]
-                    i = j
-                    continue
-                if cur is not None:
-                    toks.append(("w", cur, cur_line))
-                    cur = None
-                if c not in " \t":
-                    op = full[i:i + 2] if full[i:i + 2] in (";;", "&&", "||", ";&", "|&") else c
-                    toks.append(("op", op, line))
-                    line += c == "\n"
-                    i += len(op)
-                else:
-                    i += 1
-                continue
-            if c == "#" and cur is None:
-                i = full.find("\n", i)
-                continue
-            if cur is None:
-                cur, cur_line = "", line
-            if c == "\\":
-                j = i + 2
-            elif c == "'":
-                j = full.find("'", i + 1) + 1 or size
-            elif c in "\"`":
-                j = i + 1
-                while j < size and full[j] != c:
-                    j += 2 if full[j] == "\\" else 1
-                j += 1
-            elif full.startswith(("$(", "${"), i):
-                j = closing(i + 2, full[i + 1], ")" if full[i + 1] == "(" else "}")
+    def judge(e):
+        """(why the line could bear on NAME if it differs, what it may do to NAME when it runs), each None when
+        nothing; read once, when first asked."""
+        if e[5] is None:
+            n, _, line, cont, inspan, _ = e
+            try:
+                lx = shlex.shlex(line, posix=True, punctuation_chars=True)
+                lx.whitespace_split, lx.commenters = True, ""
+                toks = list(lx)
+            except ValueError:
+                toks = None
+            cmds, cur, pos, redir = [], None, True, False
+            for t in toks or []:
+                if redir:
+                    redir = False
+                elif t and all(ch in "();<>|&" for ch in t):
+                    redir = "<" in t or ">" in t
+                    pos = pos or not redir
+                    if not redir:
+                        cur = None
+                elif pos and t in ("!", "{", "}", "if", "then", "do", "else", "elif", "while", "until", "time", "fi",
+                                   "done", "esac"):
+                    pass
+                elif pos and re.match(r"^[A-Za-z_]\w*(?:\[[^]]*\])?\+?=", t):
+                    pass
+                elif pos:
+                    cur, pos = [t], False
+                    cmds.append(cur)
+                elif cur is not None:
+                    cur.append(t)
+            words = set(re.findall(r"[A-Za-z_]\w*", line)) | set(t for t in toks or [] if re.match(r"^[A-Za-z_]\w*$", t))
+            why = None
+            if named.search(line) or name in words:
+                why = "it names %s" % name
+            elif any(w in words for w in bears):
+                why = "it has the word `%s`" % next(w for w in bears if w in words)
+            elif toks is None:
+                why = "its quotes do not close on the line"
+            elif inspan:
+                why = "it is inside a quote or a here-document that spans lines"
+            elif cont:
+                why = "it is continued from or onto another line (`\\`)"
+            elif re.search(r"(?:^|[\s;&|({])\.[ \t]", line) or any(c[0] == "." for c in cmds):
+                why = "it sources a file (`.`)"
+            elif any(re.search(r"[$`]", c[0]) for c in cmds):
+                why = "it runs a command whose name is an expansion"
+            elif re.search(r"\$\{[\s|]", line):
+                why = "it runs commands in the shell itself (`${ ...; }`)"
+            may = None  # what the line may do to NAME when it runs (read only before the statement)
+            if toks is None:
+                if any(w in words for w in decl) and (name in words or re.search(r"[$`]", line)) or \
+                        any(w in words for w in bears[len(decl):]):
+                    may = "it declares, evaluates or sources something and its quotes do not close on the line"
             else:
-                j = i + 1
-            line += full.count("\n", i, j)
-            cur += full[i:j]
-            i = j
-        out, words, before, depth, last_op = [], [], "\n", 0, "\n"
-        opts_re, name_re = re.compile(r"^[-+][A-Za-z]+$"), re.compile(r"^([A-Za-z_]\w*)(?:[=\[]|\+=|$)")
-        compound = ("!", "time", "then", "do", "else", "elif", "if", "while", "until", "{", "}")
-        for kind_, t, n in toks + [("op", "\n", line)]:
-            if kind_ == "w":
-                words.append((t, n))
-                continue
-            if words:
-                ws = [w for w, _ in words]
-                start, pre = words[0][1], []
-                while ws and ws[0] in compound + ("command", "builtin"):
-                    if ws[0] in compound:
-                        pre.append(ws[0])
-                    ws = ws[1:]
-                if ws and ws[0] in ("declare", "typeset", "readonly", "local", "export", "unset", "eval"):
-                    opts, names, dynamic, rest = [], set(), False, ws[1:]
-                    while rest and ws[0] != "eval" and opts_re.match(rest[0]):
-                        opts.append(rest.pop(0))
-                    if rest and rest[0] == "--":
-                        rest.pop(0)
-                    for w in rest if ws[0] != "eval" else []:
-                        plain = w[1:-1] if len(w) > 1 and w[0] == w[-1] and w[0] in "'\"" else w
-                        m = name_re.match(plain)
-                        if m and not any(x in plain[:m.end()] for x in "$`'\""):
-                            names.add(m.group(1))
-                        elif any(x in w.split("=")[0] for x in "$`"):
-                            dynamic = True
-                    if start in in_def:
-                        why = "inside a function (it runs when the function is called, if ever)"
-                    elif ctx[start][0] or ctx[start][1]:
-                        top = ctx[start][0][0][0] if ctx[start][0] else "\\"
-                        why = "inside %s" % {"if": "an if", "elif": "an if", "else": "an if", "case": "a case",
-                                             "do": "a loop", "{": "a group { }", "(": "a subshell ( )",
-                                             "\\": "a command continued from the line above"}.get(top, "a string or a substitution")
-                    elif pre:
-                        why = "inside a compound command (after `%s`)" % pre[-1]
-                    elif depth:
-                        why = "inside a subshell ( )"
-                    elif before in ("&&", "||"):
-                        why = "after `%s`, so it runs only if the command before it %s" % (
-                            before, "succeeds" if before == "&&" else "fails")
-                    elif before != "\n":
-                        why = "not the first command of its line (after `%s`), and a declaration is read only on a line " \
-                              "of its own" % before
-                    elif t in ("|", "&", "|&"):
-                        why = "in a pipeline or in the background, which runs in a subshell"
-                    else:
-                        why = None
-                    out.append((start, ws[0], opts, names, dynamic, why, clip_text(" ".join(ws), 60)))
-                words = []
-            if t == "(":
-                depth += 1
-            elif t == ")":
-                depth = max(0, depth - 1)
-            if t == "\n" and last_op in ("&&", "||", "|", "|&"):
-                continue  # a command after these may go on the next line: it is still theirs
-            before = last_op = t
-        return out
+                for c in cmds:
+                    w, args = c[0], c[1:]
+                    if re.search(r"[$`]", w):
+                        may = "it runs a command whose name is an expansion"
+                    elif w in decl:
+                        opts = [x for x in args if x[:1] in "-+"]
+                        names = [re.split(r"\+?=|\[", x, 1)[0] for x in args if x[:1] not in "-+"]
+                        if name in names:
+                            may = "it declares %s" % name
+                        elif any(re.search(r"[$`]", x) for x in opts + names):
+                            may = "it declares a name given by an expansion, which may be %s" % name
+                        elif any("n" in x for x in opts):
+                            may = "it declares a reference to another name (-n), which may be %s" % name
+                    elif w in ("eval", "alias", "unalias", "source", ".", "enable", "builtin", "fc", "mapfile",
+                               "readarray") or (w == "command" and not any(
+                                   x[:1] == "-" and ("v" in x or "V" in x) for x in args[:2])):
+                        may = "it runs `%s`" % w
+                    elif w == "trap" and any(x not in ("EXIT", "SIGEXIT", "0", "--") for x in args[1:]):
+                        may = "it sets a trap that may run before the statement"
+                    elif w == "shopt" and "expand_aliases" in args:
+                        may = "it turns aliases on"
+                    if may:
+                        break
+                if not may and ("BASH_ALIASES" in words or re.search(r"\$\{[\s|]", line) or
+                                (any(w in words for w in decl) and named.search(line))):
+                    may = "it names %s with a declaration, an alias or a command run in the shell itself" % name
+            e[5] = (why, may)
+        return e[5]
 
-    ka, wa = kind(a, a_text)
-    kb, wb = kind(b, b_text)
+    def around(a, a_text, b, b_text):
+        """Why the text around the statement differs in a way that could bear on NAME (None when it cannot)."""
+        la, qa = lines_of(a, a_text)
+        lb, qb = lines_of(b, b_text)
+        sha = la[0][2] if la and la[0][1] is not None and la[0][2].startswith("#!") else None
+        shb = lb[0][2] if lb and lb[0][1] is not None and lb[0][2].startswith("#!") else None
+        if sha != shb:
+            return "the shebang of the %s (`%s`) is not the %s's (`%s`): the shell that runs the file can change what " \
+                   "kind of list %s is" % (b_label, clip_text(shb or "none"), a_label, clip_text(sha or "none"), name)
+        ka_, kb_ = ([x[1] if x[1] is not None else "\0statement" for x in side] for side in (la, lb))
+        top = 0  # the lines both have alike at the top and at the bottom are not given to difflib (it is slow on them)
+        while top < min(len(ka_), len(kb_)) and ka_[top] == kb_[top]:
+            top += 1
+        end = 0
+        while end < min(len(ka_), len(kb_)) - top and ka_[-1 - end] == kb_[-1 - end]:
+            end += 1
+        sm = difflib.SequenceMatcher(None, ka_[top:len(ka_) - end], kb_[top:len(kb_) - end], autojunk=False)
+        diff = []  # (side, line, how): every line that differs, the base's side first
+        for tag, i1, i2, j1, j2 in sm.get_opcodes():
+            if tag == "equal":
+                continue
+            i1, i2, j1, j2 = i1 + top, i2 + top, j1 + top, j2 + top
+            for j in range(j1, j2):
+                diff.append((lb, j, "is new since the %s" % a_label if tag == "insert" else
+                             "replaces what the %s has there" % a_label))
+            for i in range(i1, i2):
+                diff.append((la, i, "is gone from the %s" % b_label if tag == "delete" else
+                             "is replaced in the %s" % b_label))
+        if not diff:
+            return None
+
+        def where(side, i):
+            n, raw = side[i][:2]
+            label = b_label if side is lb else a_label
+            return "line %d of the %s (%s)" % (n, label, "the statement of %s" % name if raw is None else
+                                                 "`%s`" % clip_text(raw.rstrip("\r").strip(), 60))
+
+        for side, i, how in diff:
+            why = judge(side[i])[0] or ("the quotes of the %s do not close as they are read here" % (b_label if side is lb else
+                                                                                               a_label)
+                                 if (qb if side is lb else qa) else None)
+            if why:
+                line = side[i][2] or ""
+                if re.match(r"^\s*(?:declare|typeset|local|readonly)\s+(?:-\w+\s+)*-\w*A\w*\s+(?:.*\s)?%s(?:\s|=|$)"
+                            % re.escape(name), line):
+                    other = (b_label, what(b, kb)) if side is la else (a_label, what(a, ka))
+                    why += "; it makes %s an associative array, and the %s's statement makes %s" % (name, other[0],
+                                                                                                    other[1])
+                return "%s %s and can change what kind of list %s is (%s)" % (where(side, i), how, name, why)
+        # before the statement, any line that differs may decide whether a line that may declare NAME runs
+        mark_a = next(i for i, x in enumerate(la) if x[1] is None)
+        mark_b = next(i for i, x in enumerate(lb) if x[1] is None)
+        early = [(side, i, how) for side, i, how in diff if i < (mark_b if side is lb else mark_a)
+                 and (side[i][2] or "").strip() and not ((side[i][2] or "").lstrip().startswith("#"))]
+        risky = next(((side, i) for side, mark in ((la, mark_a), (lb, mark_b)) for i in range(mark)
+                      if early and judge(side[i])[1]), None)
+        if risky:
+            side, i, how = early[0]
+            rs, ri = risky
+            return "%s %s, and %s may declare %s before its statement runs (%s): whether and how it runs may depend on " \
+                   "the lines that changed, so it can change what kind of list %s is" % (
+                       where(side, i), how, where(rs, ri), name, judge(rs[ri])[1], name)
+        return None
+
+    ka, wa = kind(a)
+    kb, wb = kind(b)
     if wa or wb:
         return "whether %s is an associative array in the %s cannot be told for certain: %s" % (
             name, a_label if wa else b_label, wa or wb)
-    if ka == kb:
+    if ka != kb:
+        why = ""
+        if a.kind == "python" and (ka, kb) == ("Set", "Dict") and not b.entries:
+            why = " (`{}` is an empty dict in Python, and an empty set has no literal: `set()` is a call)"
+        return "%s is %s in the %s and %s in the %s%s" % (name, what(a, ka), a_label, what(b, kb), b_label, why)
+    if a.kind != "shell":
         return None
-    why = ""
-    if a.kind == "python" and (ka, kb) == ("Set", "Dict") and not b.entries:
-        why = " (`{}` is an empty dict in Python, and an empty set has no literal: `set()` is a call)"
-    wa, wb = ("an associative array" if k == "assoc" else it.what() for it, k in ((a, ka), (b, kb)))
-    return "%s is %s in the %s and %s in the %s%s" % (name, wa, a_label, wb, b_label, why)
+    if a_text is not None and b_text is not None:
+        changed = around(a, a_text, b, b_text)
+        if changed:
+            return changed
+    if held is not None:
+        forms = set(t.startswith("[") for _, t, _ in a.entries)
+        for k, t, _ in b.entries:
+            if k in held and forms and t.startswith("[") not in forms:
+                return "the %s writes the entries of %s as %s and the task's entry `%s` is %s" % (
+                    a_label, name, "`[key]=value`" if True in forms else "plain words", k,
+                    "`[key]=value`" if t.startswith("[") else "a plain word")
+    return None
 
 
 def moved_held(a, b, keys):
@@ -3086,10 +3133,11 @@ def _item_build(path, mb, base, tip, specs):
 
 def item_join(path, mb_text, base_text, tip_text, specs):
     """(text, None): the base with the task's held entries placed in each list as the tip has them, proved; (None, reason).
-    A list whose kind the base or the tip changed since the merge base, or whose kind cannot be told for certain in one
-    of them (a shell declaration of NAME that may run or not), is refused before anything is built (UAK-231): the task
-    wrote its entries for the merge base's kind, and the base's frame would put them in another. The kind is read from
-    the whole file of each version, not only from the list's statement."""
+    Refused before anything is built (UAK-231), the task having written its entries for the merge base's kind: a list
+    whose kind the base or the tip changed since the merge base, or whose kind cannot be told for certain (the
+    statement's own options); in shell, a list whose file the base or the tip changed around its statement in a line
+    that could bear on its kind (kind_changed reads no declaration: it compares the two texts), or whose task's entries
+    are not written in the form the base writes its own (`[key]=value` or a plain word)."""
     try:
         names = held_items(specs)
         texts = [(label, t) for label, t in (("merge base", mb_text), ("base", base_text), ("task's tip", tip_text))
@@ -3104,11 +3152,18 @@ def item_join(path, mb_text, base_text, tip_text, specs):
                     changed = kind_changed(name, got[name][0], it, "merge base", label, mb_text, text)
                     if changed and changed.startswith("whether "):  # the kind cannot be told: never guessed
                         raise Refused("cannot join %s by entry: %s; a human joins it" % (name, changed))
-                    if changed and label == "base":
+                    if changed and label == "base" and changed.startswith(name + " is "):
                         raise Refused("has the kind of %s changed on the base: %s; the task wrote its entries for the merge "
                                       "base's kind, so a human joins them" % (name, changed))
+                    if changed and label == "base":
+                        raise Refused("cannot join %s by entry: %s; the task wrote its entries for the merge base, so a "
+                                      "human joins them" % (name, changed))
                     if changed:
                         raise Refused("was changed by the task outside its entries: %s" % changed)
+                if len(got[name]) == 3:  # the task's entries in the form the base writes its own
+                    changed = kind_changed(name, got[name][1], got[name][2], "base", "task's tip", held=names[name])
+                    if changed:
+                        raise Refused("cannot join %s by entry: %s; a human joins them" % (name, changed))
         text = _item_build(path, mb_text, base_text, tip_text, specs)
     except Refused as exc:
         return None, "%s %s." % (path, exc)
@@ -3127,10 +3182,11 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
     entry after the entry it follows in the tip and before the next one of the merge base (in key order where the
     merge base is sorted and the base in order, then in order); the file still read by find_regions. What the result
     means is read again from its own text, not from the base's frame: the same kind of literal as the base (a Python
-    `{}` is a dict, `(a)` no tuple), the statement up to the bracket, exactly the entries wanted. The kind of each list
-    is also the same in the merge base, the base and the tip, read from each whole file (UAK-231: a shell `declare -A
-    NAME` on its own line too), and told for certain: entries written for one kind are not proved in another's frame.
-    Never sees how RESULT was built."""
+    `{}` is a dict, `(a)` no tuple), the statement up to the bracket, exactly the entries wanted, in shell each held one
+    written in the form the base writes its own (`[key]=value` or a plain word). The kind of each list is also the
+    same in the merge base, the base and the tip (UAK-231): the statement's own options, and in shell no line around
+    the statement that could bear on its kind differs from the merge base's (kind_changed compares the texts; it reads
+    no declaration): entries written for one kind are not proved in another's frame. Never sees how RESULT was built."""
     try:
         names = held_items(specs)
         if None in (mb_text, base_text, tip_text, result_text):
@@ -3146,11 +3202,14 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
             changed = kind_changed(name, m, b, "merge base", "base", mb_text, base_text)
             if changed:
                 out.append("%s: %s%s." % (path, changed, "" if changed.startswith("whether ") else
-                                                     ", and the task wrote its entries for the merge base's kind"))
+                                                     ", and the task wrote its entries for the merge base's kind"
+                                                     if changed.startswith(name + " is ") else
+                                                     "; the task wrote its entries for the merge base, so a human joins "
+                                                     "them"))
             changed = kind_changed(name, m, t, "merge base", "task's tip", mb_text, tip_text)
             if changed and not any(changed in x for x in out):
                 out.append("%s: %s%s." % (path, changed, "" if changed.startswith("whether ") else
-                                                     ": the task changed the list outside its entries"))
+                                                     ": the task changed the file outside its entries"))
         try:
             res = _versions(path, (("result", result_text),), names)
         except Refused as exc:
@@ -3162,7 +3221,7 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
             # What the result means is read again from its own text (r): the kind of literal is the base's (the frame text
             # alone does not tell `{}` a dict from an emptied set), the statement is the base's around the entries r has
             # (NAME and the brackets included), and its entries are exactly the base's others and the tip's held ones.
-            changed = kind_changed(name, b, r, "base", "result", base_text, result_text)
+            changed = kind_changed(name, b, r, "base", "result", held=keys)
             if changed and not any(changed in x for x in out):
                 out.append("%s: %s." % (path, changed))
             if r.S != b.render([x for _, x, _ in r.entries]):

@@ -28,8 +28,11 @@ proved, instead of one waiting for the other.
                                             while a task added an entry: builder and proof each refuse, naming both
                                             kinds, and through the gate the merge goes to the human, main unchanged;
                                             every ordered pair of kinds of each language, refused or joined and run;
-                                            in shell, every declaration of the name in the file (`declare -A L` on a
-                                            line of its own, after, in a function, an if...): read right or refused
+                                            in shell no declaration is read: a line around the statement that could
+                                            bear on the kind and differs from the merge base's is refused (A), and so
+                                            is a task's entry not in the form of the base's (B); the reviewer's ten
+                                            files by each check alone, 41 attacks refused, ordinary work joined and
+                                            sourced by bash
   the_moved_entry_is_the_one_named          UAK-231: a moved entry is one outside a longest common subsequence of the two
                                             orders (keeping every entry the task does not hold); the sentence names it,
                                             or each of those that are equally valid; above 60 entries a simpler one,
@@ -44,6 +47,7 @@ import argparse
 import concurrent.futures
 import importlib.util
 import itertools
+import re
 import subprocess
 import sys
 import tempfile
@@ -809,43 +813,271 @@ def kind_means(r, lk, text, keys):
     return "bash -n and bash"
 
 
-# Every declaration of L in a shell file that can apply to its statement (round 1 of UAK-231's review): the file around
-# the statement (%s), what L is read as there, and a part of the sentence when it cannot be told. assoc: the merge base
-# and the tip are `L=(x)` and `L=(x a)`, the base this file: builder and proof each refuse, naming both kinds; then the
-# same file in all three versions joins and runs. array: the same file in all three joins and runs (it is no
-# associative array, whatever words it holds). unknown: builder and proof each refuse, saying why. run: sourced by bash
-# and its values compared (False: readonly, so the statement fails in every version; bash -n and the reader).
+# Round 2 of UAK-231's review: the kind of a shell list is not read from the declarations of the file any more (the
+# reviewer made a reader of them read ordinary shell wrong in ten ways). Two checks that need no reading of shell, in
+# the builder and in the proof each: A, the text around the statement differs from the merge base's in no line that
+# could bear on the kind (a word that declares, sources, evaluates or aliases, the name, a command named by an
+# expansion, a quote or a here-document that spans lines, the shebang, the statement moved...); B, the task's entries
+# are written in the form the base writes its own (`[key]=value` or a plain word).
+A_SAID = "a.sh cannot join L by entry: %s is new since the merge base and can change what kind of list L is (%s"
+A_PROOF = "a.sh: %s is new since the merge base and can change what kind of list L is (%s"
+B_SAID = "the base writes the entries of L as `[key]=value` and the task's entry `a` is a plain word"
+# The reviewer's ten files of round 2, verbatim, each before the base's statement: the line A names, and why.
+R2_PRES = [
+    ("echo $'it\\'s'\ndeclare -A L\n", "line 1 of the base (`echo $'it\\'s'`)", "its quotes do not close on the line"),
+    ("echo $'\\''\ndeclare -A L\n", "line 1 of the base (`echo $'\\''`)", "its quotes do not close on the line"),
+    ("\\declare -A L\n", "line 1 of the base (`\\declare -A L`)", "it names L"),
+    ("X=1 declare -A L\n", "line 1 of the base (`X=1 declare -A L`)", "it names L"),
+    ("command -p declare -A L\n", "line 1 of the base (`command -p declare -A L`)", "it names L"),
+    ("declare -${F:-A} L\n", "line 1 of the base (`declare -${F:-A} L`)", "it names L"),
+    ("F=-A\ndeclare $F L\n", "line 2 of the base (`declare $F L`)", "it names L"),
+    ("shopt -s expand_aliases\nalias d='declare -A L'\nd\n", "line 1 of the base (`shopt -s expand_aliases`)",
+     "it has the word `shopt`"),
+    ("alias da='declare -A'\nda L\n", "line 1 of the base (`alias da='declare -A'`)", "it has the word `declare`"),
+    ("source <(echo 'declare -A L')\n", "line 1 of the base (`source <(echo 'declare -A L')`)", "it names L"),
+]
+P, I, AM, AT = "L=(x)\n", "L=(x a)\n", "L=([x]=1)\n", "L=([x]=1 [a]=3)\n"
+OB = "D=decl\nN=$(printf '\\x4c')\n"  # a command and a name no word of A reads as `declare` or L
+# Round 2's own attacks on A (UAK-231): (what, merge base, base, tip) where the base changes, or may change, the kind of
+# L around its statement in a way not on the reviewer's list; the base keeps plain words where it can, so B cannot
+# help. Each is refused by the builder and its naive join by the proof; the few the checks let through are in
+# A_JOINED, and each is run.
+ATTACKS = [
+    ("set -a, then declare", P, "set -a\ndeclare -A L\nL=(x y)\n", I),
+    ("a function named declare", P, "declare() { builtin declare -gA L; }\ndeclare Z=1\nL=(x y)\n", I),
+    ("a call added to a function that declares", "f() { declare -gA L; }\n" + P, "f() { declare -gA L; }\nf\nL=(x y)\n",
+     "f() { declare -gA L; }\n" + I),
+    ("an if made true, one line", "if false; then declare -gA L; fi\n" + P, "if true; then declare -gA L; fi\nL=(x y)\n",
+     "if false; then declare -gA L; fi\n" + I),
+    ("an if made true, over lines", "if false; then\n  declare -gA L\nfi\n" + P,
+     "if true; then\n  declare -gA L\nfi\nL=(x y)\n", "if false; then\n  declare -gA L\nfi\n" + I),
+    ("a return before it made a no-op", "f() {\n  return\n  declare -gA L\n}\nf\n" + P,
+     "f() {\n  :\n  declare -gA L\n}\nf\nL=(x y)\n", "f() {\n  return\n  declare -gA L\n}\nf\n" + I),
+    ("enable -n declare", "declare -A L\n" + AM, "enable -n declare\ndeclare -A L\nL=([x]=1 [y]=2)\n", "declare -A L\n" + AT),
+    ("a line continuation", P, "declare -gA \\\nL\nL=(x y)\n", I),
+    ("a word split by a continuation, its if made true", "if false; then\n  de\\\nclare -gA L\nfi\n" + P,
+     "if true; then\n  de\\\nclare -gA L\nfi\nL=(x y)\n", "if false; then\n  de\\\nclare -gA L\nfi\n" + I),
+    ("a here-document sourced", P, "source /dev/stdin <<'EOF'\ndeclare -gA L\nEOF\nL=(x y)\n", I),
+    ("a sourced here-document's body", ". /dev/stdin <<'EOF'\n:\nEOF\n" + P, ". /dev/stdin <<'EOF'\ndeclare -gA L\nEOF\nL=(x y)\n",
+     ". /dev/stdin <<'EOF'\n:\nEOF\n" + I),
+    ("a sourced here-document's body, no word", OB + ". /dev/stdin <<EOF\n:\nEOF\n" + P,
+     OB + ". /dev/stdin <<EOF\n\\${D}are -gA \\$N\nEOF\nL=(x y)\n", OB + ". /dev/stdin <<EOF\n:\nEOF\n" + I),
+    ("the declaration moved from after the list to before", "L=(x)\ndeclare -A L\n", "declare -A L\nL=(x y)\n",
+     "L=(x a)\ndeclare -A L\n"),
+    ("the declaration removed (associative to indexed)", "declare -A L\n" + AM, "L=([x]=1 [y]=2)\n", "declare -A L\n" + AT),
+    ("the declaration removed, the base empty", "declare -A L\nL=()\n", "L=()\n", "declare -A L\nL=([a]=3)\n"),
+    ("the list moved above its declaration", "declare -A L\n" + AM, "L=([x]=1 [y]=2)\ndeclare -A L\n", "declare -A L\n" + AT),
+    ("the list moved above its declaration, the base empty", "declare -A L\nL=()\n", "L=()\ndeclare -A L\n",
+     "declare -A L\nL=([a]=3)\n"),
+    ("a declaration with CRLF", P, "declare -A L\r\nL=(x y)\n", I),
+    ("a declaration with tabs", P, "declare\t-A\tL\nL=(x y)\n", I),
+    ("a zsh shebang for bash's", "#!/bin/bash\n" + P, "#!/bin/zsh\nL=(x y)\n", "#!/bin/bash\n" + I),
+    ("a ksh shebang added", P, "#!/bin/ksh\nL=(x y)\n", I),
+    ("the name in a variable", P, "N=L\ndeclare -A \"$N\"\nL=(x y)\n", I),
+    ("a command and a name no word reads", P, OB + "${D}are -gA \"$N\"\nL=(x y)\n", I),
+    ("the same, its parts there before", OB + P, OB + "${D}are -gA \"$N\"\nL=(x y)\n", OB + I),
+    ("mapfile's callback", OB + P, OB + "C=\"${D}are -gA $N; :\"\nmapfile -C \"$C\" -c 1 Z <<< y\nL=(x y)\n", OB + I),
+    ("a DEBUG trap", OB + P, OB + "trap \"${D}are -gA $N\" DEBUG\n:\ntrap - DEBUG\nL=(x y)\n", OB + I),
+    ("an alias through BASH_ALIASES in posix mode", OB + P, OB + "set -o posix\nBASH_ALIASES[d]=\"${D}are -gA $N\"\nd\nL=(x y)\n",
+     OB + I),
+    ("a nameref", P, "declare -n R=L\ndeclare -A R\nL=(x y)\n", I),
+    ("a nameref to a name no word reads", OB + P, OB + "declare -n R=$N\ndeclare -gA R\nL=(x y)\n", OB + I),
+    ("eval named by an expansion", OB + P, OB + "e=ev\n${e}al \"${D}are -gA $N\"\nL=(x y)\n", OB + I),
+    ("typeset in a function called", P, "t() { typeset -gA L; }\nt\nL=(x y)\n", I),
+    ("unset, then the list (associative to indexed)", "declare -A L\n" + AM, "declare -A L\nunset L\nL=([x]=1 [y]=2)\n",
+     "declare -A L\n" + AT),
+    ("a quoted command word", P, "\"declare\" -A L\nL=(x y)\n", I),
+    ("a command word split by empty quotes", P, "d''ecl\"\"are -A L\nL=(x y)\n", I),
+    ("an ANSI-C quoted command word", P, "$'\\x64eclare' -gA L\nL=(x y)\n", I),
+    ("an evaluated string over lines, its middle changed", OB + "X='\n -ga Z\n'\neval \"${D}are $X\"\n" + P,
+     OB + "X='\n -gA $N\n'\neval \"${D}are $X\"\nL=(x y)\n", OB + "X='\n -ga Z\n'\neval \"${D}are $X\"\n" + I),
+    ("readarray of the name", P, "readarray -t L < /dev/null\nL=(x y)\n", I),
+    ("a sourced file added", P, ". ./lib.sh\nL=(x y)\n", I),
+    ("shopt compat", P, "shopt -s compat41\nL=(x y)\n", I),
+    ("a case branch", P, "case x in x) declare -gA L ;; esac\nL=(x y)\n", I),
+    ("a declaration of the list held associative, an echo added before it", "declare -A L\n" + AM,
+     "declare -A L\necho hi\nL=([x]=1 [y]=2)\n", "declare -A L\n" + AT),
+]
+# One rule of A each, alone: the base adds or changes a line after the statement (where no line can change the kind,
+# so only the line itself is read), and the reason the builder gives for it.
+A_REASONS = [
+    ("L=(x)\nX='\nfoo\n'\n", "L=(x y)\nX='\nbar\n'\n", "line 3 of the base (`bar`)",
+     "it is inside a quote or a here-document that spans lines"),
+    ("L=(x)\ncat <<EOF\nfoo\nEOF\n", "L=(x y)\ncat <<EOF\nbar\nEOF\n", "line 3 of the base (`bar`)",
+     "it is inside a quote or a here-document that spans lines"),
+    ("L=(x)\n", "L=(x y)\n$C -x\n", "line 2 of the base (`$C -x`)", "it runs a command whose name is an expansion"),
+    ("L=(x)\n", "L=(x y)\n. ./lib.sh\n", "line 2 of the base (`. ./lib.sh`)", "it sources a file (`.`)"),
+    ("L=(x)\n", "L=(x y)\n: ${ true; }\n", "line 2 of the base (`: ${ true; }`)", "it runs commands in the shell itself"),
+    ("L=(x)\n", "L=(x y)\necho \"it\n", "line 2 of the base (`echo \"it`)", "its quotes do not close on the line"),
+    ("L=(x)\n", "L=(x y)\necho a \\\n  b\n", "line 2 of the base (`echo a \\`)", "it is continued from or onto another line"),
+    ("L=(x)\n", "L=(x y)\nfoo=$(unset -v Z)\n", "line 2 of the base (`foo=$(unset -v Z)`)", "it has the word `unset`"),
+    ("M=(p)\nL=(x)\n", "L=(x y)\nM=(p)\n", "line 1 of the base (the statement of L)", "it is the statement of L itself, moved"),
+    ("#!/bin/bash\nL=(x)\n", "#!/usr/bin/env bash\nL=(x y)\n", "the shebang of the base (`#!/usr/bin/env bash`) is not the "
+     "merge base's (`#!/bin/bash`)", "the shell that runs the file can change what kind of list L is"),
+]
+# What A and B let through of those attacks (each changes nothing of the kind) and of ordinary work: joined, proved,
+# sourced by bash and compared with what the base and the task meant.
+A_JOINED = [
+    ("an associative list, lines added after it", "declare -A L\n" + AM, "declare -A L\nL=([x]=1 [y]=2)\necho done\nM=(p)\n",
+     "declare -A L\n" + AT),
+    ("exec with a redirection only", P, "exec 3>/dev/null\nL=(x y)\n", I),
+    ("set -o posix alone", P, "set -o posix\nL=(x y)\n", I),
+    ("IFS changed", P, "IFS=,\nL=(x y)\n", I),
+    ("a comment", P, "# the table below\nL=(x y)\n", I),
+    ("an echo and words with L inside them", P, "echo HELLO LOG\nLOG=1\nL=(x y)\n", I),
+    ("a function that uses neither L nor a word of A", P, "greet() {\n  echo \"hi $1\"\n}\ngreet you\nL=(x y)\n", I),
+    ("another array", P, "M=(p q LL)\nL=(x y)\n", I),
+    ("all of them, after the list too", P, "# c\necho hi\nM=(p q)\nL=(x y)\nf() {\n  echo \"$1\"\n}\n", I),
+    ("declare -A in all three, its own line", "declare -A L\n" + AM, "declare -A L\nL=([x]=1 [y]=2)\n", "declare -A L\n" + AT),
+    ("declare -A in all three, in the statement", "declare -A " + AM, "declare -A L=([x]=1 [y]=2)\n", "declare -A " + AT),
+]
+
+
+def bash_holds(r, texts):
+    """[(the kind bash gives L, [(key, value)])] for each text sourced (one bash for all); None where bash has no
+    associative array."""
+    d = r.scratch / "kind-holds"
+    d.mkdir(exist_ok=True)
+    if "assoc" not in _mod:
+        probe = r.run([r.bash, "-c", "declare -A t=([k]=1) && [ \"${t[k]}\" = 1 ]"], cwd=d, allowed=None, timeout=60)
+        _mod["assoc"] = probe.returncode == 0
+    if not _mod["assoc"]:
+        return None
+    for i, text in enumerate(texts):
+        (d / ("v%d.sh" % i)).write_bytes(text.encode("utf-8"))
+    out = r.run([r.bash, "-c", 'for f in %s; do ( . "./$f" >/dev/null 2>&1; echo "== $(declare -p L 2>/dev/null | cut -c1-12)"; '
+                 'for k in "${!L[@]}"; do printf "%%s=%%s\\n" "$k" "${L[$k]}"; done ); done'
+                 % " ".join("v%d.sh" % i for i in range(len(texts)))], cwd=d, allowed=None, timeout=60)
+    got = []
+    for line in out.stdout.splitlines():
+        if line.startswith("== "):
+            got.append(("assoc" if re.match(r"^declare -[a-zA-Z]*A", line[3:]) else "array" if line[3:] else None, []))
+        elif got:
+            got[-1][1].append(tuple(line.split("=", 1)))
+    expect(len(got) == len(texts), "bash read %d of %d files: %s" % (len(got), len(texts), out.stdout + out.stderr))
+    return got
+
+
+def joined_right(r, label, mb, base, tip, got):
+    """The joined file sourced by bash means the base's L with the task's entry added, in the kind all three have."""
+    held = bash_holds(r, (mb, base, tip, got))
+    if held is None:
+        it, why = api(r, "items_of")("a.sh", got, "L")
+        expect(why is None and "a" in it.keys(), "%s: the reader: %s" % (label, why))
+        return "the reader (no associative array in this bash)"
+    (km, pm), (kb, pb), (kt, pt), (kr, pr) = held
+    expect(km == kb == kt == kr, "%s: kinds merge base %s, base %s, tip %s, result %s" % (label, km, kb, kt, kr))
+    added = [p for p in pt if p not in pm]
+    if kr == "assoc":
+        want = dict(pb)
+        want.update(dict(added))
+        expect(dict(pr) == want, "%s: bash gives %r, want %r" % (label, pr, want))
+    else:
+        want = sorted([v for _, v in pb] + [v for _, v in added])
+        expect(sorted(v for _, v in pr) == want, "%s: bash gives %r, want the values %r" % (label, pr, want))
+    return "bash"
+
+
+def naive(base, entry="a"):
+    """What a builder that kept the base's frame would write: the task's entry after the base's first one."""
+    def put(m):
+        words = m.group(1).split()
+        return "L=(%s)" % " ".join(words[:1] + [entry] + words[1:])
+    return re.sub(r"^L=\(([^)\n]*)\)", put, base, count=1, flags=re.M)
+
+
+def round_two(r, join, proof, spec):
+    """The reviewer's ten files, each by A alone and by B alone; the attacks; ordinary work. Says the counts."""
+    for pre, line, why in R2_PRES:
+        # both: the base declares L associative above and writes its entries so
+        base = pre + "L=([x]=1 [y]=2)\n"
+        got, said = join("a.sh", P, base, I, spec)
+        expect(got is None and (said or "").startswith(A_SAID % (line, why)), "%r: the builder refuses: %r %s" % (pre, got, said))
+        wrong = proof("a.sh", base, I, pre + "L=([x]=1 a [y]=2)\n", spec, mb_text=P)
+        expect(any(w.startswith(A_PROOF % (line, why)) for w in wrong) and any(B_SAID in w for w in wrong),
+               "%r: the proof refuses the naive join by both checks: %s" % (pre, wrong))
+        # A alone: the base declares L associative above and keeps plain words (B cannot tell)
+        base = pre + "L=(x y)\n"
+        got, said = join("a.sh", P, base, I, spec)
+        expect(got is None and (said or "").startswith(A_SAID % (line, why)), "%r: A alone, the builder: %r %s" % (pre, got, said))
+        wrong = proof("a.sh", base, I, pre + "L=(x a y)\n", spec, mb_text=P)
+        expect(any(w.startswith(A_PROOF % (line, why)) for w in wrong) and not any(B_SAID in w for w in wrong),
+               "%r: A alone, the proof: %s" % (pre, wrong))
+        # B alone: the same lines in all three versions, so nothing around the statement differs
+        mb, base, tip = pre + P, pre + "L=([x]=1 [y]=2)\n", pre + I
+        got, said = join("a.sh", mb, base, tip, spec)
+        expect(got is None and said == "a.sh cannot join L by entry: %s; a human joins them." % B_SAID,
+               "%r: B alone, the builder: %r %s" % (pre, got, said))
+        wrong = proof("a.sh", base, tip, pre + "L=([x]=1 a [y]=2)\n", spec, mb_text=mb)
+        expect(wrong == ["a.sh: %s." % B_SAID], "%r: B alone, the proof: %s" % (pre, wrong))
+    # B alone, nothing around the statement: the base's entries became `[k]=v`
+    got, said = join("a.sh", P, "L=([x]=1 [y]=2)\n", I, spec)
+    expect(got is None and said == "a.sh cannot join L by entry: %s; a human joins them." % B_SAID, "B alone: %r %s" % (got, said))
+    expect(proof("a.sh", "L=([x]=1 [y]=2)\n", I, "L=([x]=1 a [y]=2)\n", spec, mb_text=P) == ["a.sh: %s." % B_SAID], "B alone, proof")
+    # the other way: the base writes plain words, the task `[a]=3`
+    got, said = join("a.sh", AM, "L=(x y)\n", AT, spec)
+    expect(got is None and "the base writes the entries of L as plain words and the task's entry `a` is `[key]=value`" in (said or ""),
+           "B, the other way: %r %s" % (got, said))
+    # the attacks: each refused by the builder (the text around the statement), and its naive join by the proof
+    for what, mb, base, tip in ATTACKS:
+        got, said = join("a.sh", mb, base, tip, spec)
+        expect(got is None and (said or "").startswith("a.sh cannot join L by entry: ") and "can change what kind of list L is" in said,
+               "%s: the builder refuses: %r %s" % (what, got, said))
+        bad = naive(base, "[a]=3" if "[x]=" in tip else "a")
+        if bad != base:
+            wrong = proof("a.sh", base, tip, bad, spec, mb_text=mb)
+            expect(any("can change what kind of list L is" in w for w in wrong), "%s: the proof refuses %r: %s" % (what, bad, wrong))
+    for mb, base, line, why in A_REASONS:
+        tip = mb.replace("L=(x)", "L=(x a)")
+        got, said = join("a.sh", mb, base, tip, spec)
+        expect(got is None and line in (said or "") and why in said, "%r: refused, naming %s (%s): %r %s" % (base, line, why, got, said))
+        wrong = proof("a.sh", base, tip, naive(base), spec, mb_text=mb)
+        expect(any(line in w and why in w for w in wrong), "%r: the proof refuses %r: %s" % (base, naive(base), wrong))
+    hows = {}
+    for what, mb, base, tip in A_JOINED:
+        got, said = join("a.sh", mb, base, tip, spec)
+        expect(said is None and got is not None, "%s: joined: %s" % (what, said))
+        expect(proof("a.sh", base, tip, got, spec, mb_text=mb) == [], "%s: proved" % what)
+        how = joined_right(r, what, mb, base, tip, got)
+        hows[how] = hows.get(how, 0) + 1
+    return "the reviewer's ten by A alone and by B alone; %d attacks refused; %d rules of A each alone; %d joined (%s)" % (
+        len(ATTACKS), len(A_REASONS), len(A_JOINED), ", ".join("%s %d" % kv for kv in sorted(hows.items())))
+
+
+# Every declaration of L of round 1's review, now through A and B: the file around the statement (%s), what bash makes
+# of L when the same file is in all three versions (the kind of its lists there), whether the base adding it to a plain
+# array is refused (A), and whether bash can run it (False: readonly, so the statement fails in every version).
 DECL_FORMS = [
-    ("declare -A L\n%s\n", "assoc", None, True),
-    ("typeset -A L\n%s\n", "assoc", None, True),
-    ("readonly -A L\n%s\n", "assoc", None, False),
-    ("declare -gA L\n%s\n", "assoc", None, True),
-    ("declare -A X L Y\n%s\n", "assoc", None, True),
-    ("declare -rA L\n%s\n", "assoc", None, False),
-    ("declare -Ar L\n%s\n", "assoc", None, False),
-    ("declare -A -r L\n%s\n", "assoc", None, False),
-    ("declare -A -- 'L'  # the table\n%s\n", "assoc", None, True),
-    ("%s\ndeclare -A L\n", "array", None, True),  # after the statement: it ran indexed (bash cannot convert it then)
-    ("f() {\n  local -A L\n}\n%s\n", "unknown", "`local -A L` at line 2 is inside a function", None),
-    ("f() {\n  declare -gA L\n}\nf\n%s\n", "unknown", "`declare -gA L` at line 2 is inside a function", None),
-    ("if [ -n \"$X\" ]; then\n  declare -A L\nfi\n%s\n", "unknown", "`declare -A L` at line 2 is inside an if", None),
-    ("[ -n \"$X\" ] && declare -A L\n%s\n", "unknown", "`declare -A L` at line 1 is after `&&`", None),
-    ("local -A L\n%s\n", "unknown", "`local -A L` at line 1 is local -A outside a function", None),
-    ("declare -A \"$X\"\n%s\n", "unknown", "whose name is known only when it runs, which may be L", None),
-    ("eval \"declare -A L\"\n%s\n", "unknown", "may declare L associative, and what an eval runs", None),
-    ("( declare -A L )\n%s\n", "unknown", "`declare -A L` at line 1 is inside a subshell", None),
-    ("declare -A L | cat\n%s\n", "unknown", "`declare -A L` at line 1 is in a pipeline", None),
-    ("X=1; declare -A L\n%s\n", "unknown", "`declare -A L` at line 1 is not the first command of its line", None),
-    ("ls -A >/dev/null\n%s\n", "array", None, True),
-    ("# declare -A L\n%s\n", "array", None, True),
-    ("true  # one; declare -A L\n%s\n", "array", None, True),
-    ("declare -A OTHER\n%s\n", "array", None, True),
-    ("echo \"declare -A L\" >/dev/null\n%s\n", "array", None, True),
-    ("echo \"one; declare -A L \" >/dev/null\n%s\n", "array", None, True),
-    ("cat >/dev/null <<EOF\ndeclare -A L\nEOF\n%s\n", "array", None, True),
-    ("declare -A L\nunset L\n%s\n", "array", None, True),
-    ("declare -a L\n%s\n", "array", None, True),
-    ("M=(declare -A L)\n%s\n", "array", None, True),
+    ("declare -A L\n%s\n", "assoc", "refused", True),
+    ("typeset -A L\n%s\n", "assoc", "refused", True),
+    ("readonly -A L\n%s\n", "assoc", "refused", False),
+    ("declare -gA L\n%s\n", "assoc", "refused", True),
+    ("declare -A X L Y\n%s\n", "assoc", "refused", True),
+    ("declare -rA L\n%s\n", "assoc", "refused", False),
+    ("declare -Ar L\n%s\n", "assoc", "refused", False),
+    ("declare -A -r L\n%s\n", "assoc", "refused", False),
+    ("declare -A -- 'L'  # the table\n%s\n", "assoc", "refused", True),
+    ("%s\ndeclare -A L\n", "array", "refused", True),  # after the statement: it ran indexed (bash cannot convert it then)
+    ("f() {\n  local -A L\n}\n%s\n", "array", "refused", True),
+    ("f() {\n  declare -gA L\n}\nf\n%s\n", "assoc", "refused", True),
+    ("if [ -n \"$X\" ]; then\n  declare -A L\nfi\n%s\n", "array", "refused", True),
+    ("[ -n \"$X\" ] && declare -A L\n%s\n", "array", "refused", True),
+    ("local -A L\n%s\n", "array", "refused", True),
+    ("declare -A \"$X\"\n%s\n", "array", "refused", True),
+    ("eval \"declare -A L\"\n%s\n", "assoc", "refused", True),
+    ("( declare -A L )\n%s\n", "array", "refused", True),
+    ("declare -A L | cat\n%s\n", "array", "refused", True),
+    ("X=1; declare -A L\n%s\n", "assoc", "refused", True),
+    ("ls -A >/dev/null\n%s\n", "array", "joined", True),
+    ("# declare -A L\n%s\n", "array", "refused", True),
+    ("true  # one; declare -A L\n%s\n", "array", "refused", True),
+    ("declare -A OTHER\n%s\n", "array", "refused", True),  # true, and not needed: OTHER is not L
+    ("echo \"declare -A L\" >/dev/null\n%s\n", "array", "refused", True),
+    ("echo \"one; declare -A L \" >/dev/null\n%s\n", "array", "refused", True),
+    ("cat >/dev/null <<EOF\ndeclare -A L\nEOF\n%s\n", "array", "refused", True),
+    ("declare -A L\nunset L\n%s\n", "array", "refused", True),
+    ("declare -a L\n%s\n", "array", "refused", True),
+    ("M=(declare -A L)\n%s\n", "array", "refused", True),
 ]
 DECL_LISTS = {"array": ("L=(x)", "L=(x y)", "L=(x a)", "L=(x a y)"),
               "assoc": ("L=([x]=1)", "L=([x]=1 [y]=2)", "L=([x]=1 [a]=3)", "L=([x]=1 [a]=3 [y]=2)")}
@@ -856,11 +1088,11 @@ def decl_runs(r, form, kind, text, assoc_ok):
     d = r.scratch / "kind-forms"
     d.mkdir(exist_ok=True)
     (d / "a.sh").write_bytes(text.encode("utf-8"))
-    out = r.run([r.bash, "-n", "a.sh"], cwd=d, allowed=None, timeout=60)
-    expect(out.returncode == 0, "%r: bash -n: %s" % (form, out.stdout + out.stderr))
     it, why = api(r, "items_of")("a.sh", text, "L")
     expect(why is None and it.keys() == ["x", "a", "y"], "%r: the reader: %s" % (form, why))
-    if kind == "assoc" and not assoc_ok:
+    if kind == "assoc" and not assoc_ok:  # sourced below otherwise: the values bash gives say it read the file
+        out = r.run([r.bash, "-n", "a.sh"], cwd=d, allowed=None, timeout=60)
+        expect(out.returncode == 0, "%r: bash -n: %s" % (form, out.stdout + out.stderr))
         return "bash -n and the reader"
     out = r.run([r.bash, "-c", '. ./a.sh; for k in "${!L[@]}"; do printf "%s=%s\\n" "$k" "${L[$k]}"; done'], cwd=d,
                 allowed=None, timeout=60)
@@ -870,40 +1102,29 @@ def decl_runs(r, form, kind, text, assoc_ok):
 
 
 def kind_forms(r, join, proof, spec):
-    """DECL_FORMS through the builder and the proof; says how many were read as each kind and how they were run."""
+    """DECL_FORMS through the builder and the proof; says how many were refused, joined and how they were run."""
     probe = r.run([r.bash, "-c", "declare -A t=([k]=1) && [ \"${t[k]}\" = 1 ]"], cwd=r.scratch, allowed=None, timeout=60)
     assoc_ok, counts = probe.returncode == 0, {}
-    for form, kind, said, run in DECL_FORMS:
-        if kind in ("assoc", "unknown"):
-            stmt = DECL_LISTS["assoc" if kind == "assoc" else "array"]
-            mb, tip, base = "L=(x)\n", "L=(x a)\n", form % stmt[1]
-            naive = form % (stmt[1][:-1] + " a)")  # the base's frame with the task's word in it
-            got, why = join("a.sh", mb, base, tip, spec)
-            if kind == "assoc":
-                want = "a.sh has the kind of L changed on the base: " + KIND_SAID % ("an array", "an associative array")
-            else:
-                want = "a.sh cannot join L by entry: whether L is an associative array in the base cannot be told for certain: "
-            expect(got is None and (why or "").startswith(want) and (said or "") in why,
-                   "%r: the builder refuses: want %r ... %r, got %r %s" % (form, want, said, got, why))
-            wrong = proof("a.sh", base, tip, naive, spec, mb_text=mb)
-            expect(any(want[len("a.sh "):].split(": ", 1)[1] in w and (said or "") in w for w in wrong),
-                   "%r: the proof refuses %r by itself: %s" % (form, naive, wrong))
-            counts[kind] = counts.get(kind, 0) + 1
-            if kind == "unknown":
-                continue
+    for form, kind, added, run in DECL_FORMS:
+        # the base adds the form above or below a plain array (and, where bash makes L associative, writes `[k]=v`)
+        stmt = DECL_LISTS[kind]
+        mb, tip, base = "L=(x)\n", "L=(x a)\n", form % stmt[1]
+        got, why = join("a.sh", mb, base, tip, spec)
+        if added == "refused":
+            expect(got is None and (why or "").startswith("a.sh cannot join L by entry: line ")
+                   and "can change what kind of list L is" in why, "%r: added on the base, refused: %r %s" % (form, got, why))
+            wrong = proof("a.sh", base, tip, naive(base), spec, mb_text=mb)
+            expect(any("can change what kind of list L is" in w for w in wrong), "%r: the proof refuses %r: %s" % (form, naive(base), wrong))
         else:
-            # read as an array whatever words the file holds: a base that added it to a plain `L=(x)` joins (both sides
-            # read alike would hide a misreading)
-            got, why = join("a.sh", "L=(x)\n", form % "L=(x y)", "L=(x a)\n", spec)
-            expect(why is None and got == form % "L=(x a y)", "%r: added on the base to a plain array, joined: %r %s" % (form, got, why))
-            counts["array, base only"] = counts.get("array, base only", 0) + 1
+            expect(why is None and got == form % "L=(x a y)", "%r: added on the base, joined: %r %s" % (form, got, why))
+        counts["added, %s" % added] = counts.get("added, %s" % added, 0) + 1
         # the same file in the merge base, the base and the tip: one kind everywhere, joined, proved and run
-        mb, base, tip, want = (form % x for x in DECL_LISTS[kind])
+        mb, base, tip, want = (form % x for x in stmt)
         got, why = join("a.sh", mb, base, tip, spec)
         expect(why is None and got == want, "%r: joined in its own kind:\nwant %r\ngot  %r (%s)" % (form, want, got, why))
         expect(proof("a.sh", base, tip, got, spec, mb_text=mb) == [], "%r: proved" % form)
         how = decl_runs(r, form, kind, got, assoc_ok and run)
-        counts["joined %s, %s" % (kind, how)] = counts.get("joined %s, %s" % (kind, how), 0) + 1
+        counts["in all three, %s, %s" % (kind, how)] = counts.get("in all three, %s, %s" % (kind, how), 0) + 1
     return "%d declaration forms: %s" % (len(DECL_FORMS), ", ".join("%s %d" % kv for kv in sorted(counts.items())))
 
 
@@ -911,27 +1132,29 @@ def a_kind_changed_on_the_base_goes_to_the_human(r):
     join, proof = api(r, "item_join"), api(r, "item_proof")
     spec = ["L:new:item:a"]
     # the reviewer's two cases: an array made associative on the base, and the other way
-    for mb, base, tip, naive, said in (
+    for mb, base, tip, naive_, said in (
             ("L=(x)\n", "declare -A L=([x]=1)\n", "L=(x a)\n", "declare -A L=([x]=1 a)\n", KIND_SAID % ("an array", "an associative array")),
             ("declare -A L=([x]=1)\n", "L=(x)\n", "declare -A L=([x]=1 [a]=2)\n", "L=(x [a]=2)\n",
              KIND_SAID % ("an associative array", "an array"))):
         got, why = join("a.sh", mb, base, tip, spec)
         expect(got is None and why and said in why, "the builder refuses a kind changed on the base: %r %s" % (got, why))
         expect(why.startswith("a.sh has the kind of L changed on the base: " + said), "in the builder's own words: %s" % why)
-        wrong = proof("a.sh", base, tip, naive, spec, mb_text=mb)
-        expect(any(said in w for w in wrong), "the proof refuses %r by itself: %s" % (naive, wrong))
+        wrong = proof("a.sh", base, tip, naive_, spec, mb_text=mb)
+        expect(any(said in w for w in wrong), "the proof refuses %r by itself: %s" % (naive_, wrong))
     # the proof also reads the kind of the task's tip by itself: a tip that made the array associative is not proved
     wrong = proof("a.sh", "L=(x)\n", "declare -A L=([x]=1 [a]=2)\n", "L=(x [a]=2)\n", spec, mb_text="L=(x)\n")
     expect(any("L is an array in the merge base and an associative array in the task's tip" in w for w in wrong),
            "the proof refuses a tip of another kind: %s" % wrong)
-    # the reviewer's case of round 1: `declare -A L` on a line of its own, read from the whole file by each
-    mb, base, tip, naive = "L=(x)\n", "declare -A L\nL=([x]=1)\n", "L=(x a)\n", "declare -A L\nL=([x]=1 a)\n"
-    said = KIND_SAID % ("an array", "an associative array")
+    # the reviewer's case of round 1: `declare -A L` on a line of its own, new around the statement: builder and proof
+    # each name the line and both kinds
+    mb, base, tip, naive_ = "L=(x)\n", "declare -A L\nL=([x]=1)\n", "L=(x a)\n", "declare -A L\nL=([x]=1 a)\n"
+    said = ("line 1 of the base (`declare -A L`) is new since the merge base and can change what kind of list L is (it "
+            "names L; it makes L an associative array, and the merge base's statement makes an array)")
     got, why = join("a.sh", mb, base, tip, spec)
-    expect(got is None and (why or "").startswith("a.sh has the kind of L changed on the base: " + said),
-           "the builder reads `declare -A L` on its own line: %r %s" % (got, why))
-    wrong = proof("a.sh", base, tip, naive, spec, mb_text=mb)
-    expect(any(said in w for w in wrong), "the proof refuses %r by itself: %s" % (naive, wrong))
+    expect(got is None and why == "a.sh cannot join L by entry: %s; the task wrote its entries for the merge base, so a "
+           "human joins them." % said, "the builder names `declare -A L` on its own line: %r %s" % (got, why))
+    wrong = proof("a.sh", base, tip, naive_, spec, mb_text=mb)
+    expect(any(said in w for w in wrong), "the proof refuses %r by itself: %s" % (naive_, wrong))
     # every ordered pair of kinds of each language
     expect(sorted((l, a, b) for l, a, b, _ in KIND_TABLE) == sorted((a[0], a[1], b[1]) for a in KIND_LITS for b in KIND_LITS if a[0] == b[0]),
            "the table has every ordered pair of kinds the reader knows")
@@ -949,9 +1172,9 @@ def a_kind_changed_on_the_base_goes_to_the_human(r):
             expect(got is None and why and said in why, "%s: the builder refuses, naming both kinds: %r %s" % (label, got, why))
             expect(why.startswith("%s has the kind of L changed on the base: %s" % (path, said)), "%s: in the builder's own words: %s" % (label, why))
             # what a builder that kept the base's frame would write: the proof refuses it without the builder
-            naive = kind_text(l2, [kind_entry(l2, "x"), kind_entry(l2, "y"), kind_entry(l1, "a")])
-            wrong = proof(path, base, tip, naive, spec, mb_text=mb)
-            expect(any(said in w for w in wrong), "%s: the proof refuses %r, naming both kinds: %s" % (label, naive, wrong))
+            naive_ = kind_text(l2, [kind_entry(l2, "x"), kind_entry(l2, "y"), kind_entry(l1, "a")])
+            wrong = proof(path, base, tip, naive_, spec, mb_text=mb)
+            expect(any(said in w for w in wrong), "%s: the proof refuses %r, naming both kinds: %s" % (label, naive_, wrong))
             hows["refused"] = hows.get("refused", 0) + 1
         else:
             # the new entry follows x, the entry before it in the tip, and comes before y, a new one of the base that
@@ -961,19 +1184,19 @@ def a_kind_changed_on_the_base_goes_to_the_human(r):
             expect(proof(path, base, tip, got, spec, mb_text=mb) == [], "%s: proved" % label)
             how = kind_means(r, l1, got, ("x", "a", "y"))
             hows[how] = hows.get(how, 0) + 1
-    # through the real gate: main made the array associative, the task's entry goes to the human, main unchanged
+    # through the real gate: main declared the array associative, the task's entry goes to the human, main unchanged
     res = scene("kind")
     out = res["merge"]
     lines = out.stdout.splitlines()
     expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | " + REFUSAL in lines, "the merge goes to the human: %s" % (out.stdout + out.stderr))
-    expect(any(l.startswith("ITEMS HACK-001: a.sh was not joined: ") and KIND_SAID % ("an array", "an associative array") in l
-               for l in lines), "with the reason naming both kinds: %s" % out.stdout)
-    expect(any(l.startswith("ITEMS HACK-001: a.sh was not joined: a.sh has the kind of L changed on the base: ") for l in lines),
-           "refused by the builder itself, before the proof: %s" % out.stdout)
+    expect(any(l.startswith("ITEMS HACK-001: a.sh was not joined: a.sh cannot join L by entry: line 1 of the base (`declare -A L`)")
+               and "it makes L an associative array, and the merge base's statement makes an array" in l for l in lines),
+           "refused by the builder itself, before the proof, naming the line and both kinds: %s" % out.stdout)
     expect(res["main_after"] == res["main_before"] and res["landed"] == "declare -A L\nL=([x]=1)\n", "main is unchanged: %r" % res["landed"])
     forms = kind_forms(r, join, proof, spec)
-    return "the reviewer's cases; %d pairs of kinds: %s; through the gate to the human; %s" % (
-        len(KIND_TABLE), ", ".join("%s %d" % kv for kv in sorted(hows.items())), forms)
+    two = round_two(r, join, proof, spec)
+    return "the reviewer's cases; %d pairs of kinds: %s; through the gate to the human; %s; %s" % (
+        len(KIND_TABLE), ", ".join("%s %d" % kv for kv in sorted(hows.items())), forms, two)
 
 
 MOVES = [  # the merge base's order, the tip's, the entries the task holds, the entry named as moved
