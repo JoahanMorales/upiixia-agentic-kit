@@ -2,7 +2,7 @@
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 123.0 s (46810044977), macos 229.0 s (46810044977), windows 121.8 s (46810044977)
 # UAK-228 review fixes: fifteen scenes (seven new: the guards of later members, a push during the test, a forged train
 # branch, rows joined in a candidate, the forge's re-run, a candidate that can never pass, the split); an estimate from
-# the measured run scaled by the local time (236 s then, 495 s now on 6 cores), to be measured on CI; Windows runs the
+# the local time (236 s then, 495 s now on 6 cores); the entry stays the measured one until a CI run measures it; Windows runs the
 # two short scenes only (a_conflict_names_both_tasks, one_task_is_merged_as_today), as before
-ci 600
+ci 287
 windows 153

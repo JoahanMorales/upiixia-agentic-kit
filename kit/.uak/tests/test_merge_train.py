@@ -523,7 +523,7 @@ def a_member_that_pushes_during_the_test_is_not_landed(r):
     ship_all(r, f)
     out = merge(r, f, 0, "HACK-001", now=1003000)
     text = both(out)
-    expect((r.scratch / "moved").exists(), "HACK-003's author pushed during the test")
+    expect((r.scratch / "moved").exists(), "HACK-003's author pushed during the test: " + text)
     expect(out.returncode == 0, "the others land: " + text)
     landed_together(r, f, ["HACK-001", "HACK-002"])
     expect(state(r, f, "HACK-003") == "REVIEW", "HACK-003 is not landed: " + text)
@@ -774,7 +774,8 @@ def one_task_is_merged_as_today(r):
         expect(pushes(f) == 3, "%s: 3 pushes: %d" % (label, pushes(f)))
         rec = show(r, f, "tasks/HACK-001.md")
         # Every field and its value; the commits and the scratch names differ between the two boards.
-        norm = re.sub(r"[0-9a-f]{40}", "SHA", rec.replace(f.base.as_posix(), "BOARD").replace(str(f.base), "BOARD"))
+        # The board's folder in Worktree: is written as the shell sees it (/tmp/... on Git Bash): the board's name is enough.
+        norm = re.sub(r"[0-9a-f]{40}", "SHA", rec.replace("train-one-" + label, "BOARD"))
         outs[label] = sorted(re.sub(r"hack\.[A-Za-z0-9]+", "hack.X", l) for l in norm.splitlines() if ":" in l)
         expect(field(rec, "Smoke") == "full" and field(rec, "Integration-Proof") == "ancestry", "%s record: %s" % (label, rec))
         q = show(r, f, "queue/HACK-001.md")
