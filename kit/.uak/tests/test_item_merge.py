@@ -472,6 +472,12 @@ def an_entry_is_held_by_its_key(r):
     expect(any("the branch moves the entry alpha of TESTS" in e and "(%s#TESTS)" % PY in e for e in moved), "a moved entry at done: %s" % moved)
     emptied = check_file("a.py", 'L = {"a"}\n', "L = {}\n", ["L:item:a"], [], "HACK-001")
     expect(any("L is a set in the base and a dict in the branch" in e for e in emptied), "an emptied set at done: %s" % emptied)
+    # a NAME that is no constant of the base: done does not send the human to a whole list that is not there
+    none = check_file(PY, PY_BASE, PY_BASE, ["Q:new:item:x"], [], "HACK-001")
+    expect(none and all("whole list (" not in e for e in none) and any("the base has no constant Q" in e for e in none),
+           "no constant at done: %s" % none)
+    unread = check_file(PY, sub(PY_BASE, ("    beta,\n]", "    beta,\n    *more,\n]")), PY_BASE, ["TESTS:item:alpha"], [], "HACK-001")
+    expect(any("a human amends the Paths to the whole list (%s#TESTS)" % PY in e for e in unread), "a list that is there: %s" % unread)
     # the gate's own check of the joined result (the base tip against it) passes where the base became sorted by chance
     joined = item_join_ok(r, PY, "X = [a, m]\n", "X = [a, m, z]\n", "X = [a, m, b]\n", ["X:new:item:b"])
     errs = check_file(PY, "X = [a, m, z]\n", joined, ["X:new:item:b"], [], "HACK-001")

@@ -2947,8 +2947,14 @@ def item_check(path, old_text, new_text, own):
         o, why_o = items_of(path, old_text, name)
         n, why_n = items_of(path, new_text, name)
         if why_o or why_n:
-            errs.append("%s: in the %s, %s cannot be held by entry: %s; a human amends the Paths to the whole list (%s)"
-                        % (show(path, name + ":item:" + sorted(keys)[0]), "base" if why_o else "branch", name, why_o or why_n, whole))
+            try:
+                in_base = old_text is not None and name in top_statements(path, old_text)[0]
+            except Exception:  # noqa: BLE001 - a base no reader reads has no list to hold whole either
+                in_base = False
+            fix = ("a human amends the Paths to the whole list (%s)" % whole if in_base else
+                   "the base has no constant %s, so no list to hold whole either: a human amends the Paths" % name)
+            errs.append("%s: in the %s, %s cannot be held by entry: %s; %s"
+                        % (show(path, name + ":item:" + sorted(keys)[0]), "base" if why_o else "branch", name, why_o or why_n, fix))
             continue
         for key, new in sorted(keys.items()):
             if new and key in o.keys():
