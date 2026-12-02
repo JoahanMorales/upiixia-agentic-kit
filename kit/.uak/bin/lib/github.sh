@@ -82,10 +82,16 @@ gh_failed_runs() {
   gh api "repos/$1/actions/runs?head_sha=$2" --template '{{range .workflow_runs}}{{.id}}|{{.conclusion}}{{"\n"}}{{end}}' 2>/dev/null |
     awk -F'|' '$1 ~ /^[0-9]+$/ && ($2 == "failure" || $2 == "timed_out" || $2 == "cancelled") { print $1 }'
 }
-# gh_rerun_failed REPO SHA: runs again, once, only the failed jobs of each failed run of SHA, with no change. Prints the ids.
+# gh_rerun_failed REPO SHA: asks the forge to run again, once, only the failed jobs of each failed run of SHA, with no
+# change, and says what it answered, one line a run: `started ID`, or `refused ID: its message`. Nothing printed: no
+# failed run to run again. Why (UAK-228 review): the answer was ignored, and a re-run GitHub refused (the run was still in
+# progress) was recorded as done; the job that failed by chance was then blamed on a task.
 gh_rerun_failed() {
-  local id
-  for id in $(gh_failed_runs "$1" "$2"); do gh run rerun "$id" --failed -R "$1" >/dev/null 2>&1 && printf '%s\n' "$id"; done
+  local id msg
+  for id in $(gh_failed_runs "$1" "$2"); do
+    if msg=$(gh run rerun "$id" --failed -R "$1" 2>&1); then printf 'started %s\n' "$id"
+    else printf 'refused %s: %s\n' "$id" "$(printf '%s' "$msg" | tr '\r\n' '  ' | cut -c 1-200)"; fi
+  done
 }
 # gh_failed_lines REPO SHA: the last lines that failed in the failed jobs of SHA (five a run), one line each, for the task
 # that is sent back.

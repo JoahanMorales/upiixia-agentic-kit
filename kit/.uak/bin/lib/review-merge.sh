@@ -790,7 +790,7 @@ rm_ci_checks() {
 # The same verdict for any commit of the repository (the tip of a PR, or a train's candidate pushed to its own branch).
 rm_ci_commit() {
   local repo=$1 tip=$2 st total okn bad red pend missing wf
-  RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_CI_RED=
+  RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_CI_RED= RM_CI_RUNNING=no
   command -v gh >/dev/null 2>&1 || { RM_REASON='Merge-Engine ci: gh is not available, so the checks of the tip cannot be read'; return 1; }
   rm_ci_required "$repo" || return 1
   printf '%s\n' "$RM_CI_REQ" > "$TXROOT/ci-req"
@@ -829,6 +829,10 @@ rm_ci_commit() {
   bad=$(sed -n 's/^bad=//p' "$TXROOT/ci-verdict"); red=$(sed -n 's/^red=//p' "$TXROOT/ci-verdict")
   pend=$(sed -n 's/^pend=//p' "$TXROOT/ci-verdict"); missing=$(sed -n 's/^missing=//p' "$TXROOT/ci-verdict")
   [ -z "$bad" ] || { RM_REASON="Merge-Engine ci: a check of the tip could not be read ($bad)"; return 1; }
+  # Still running (a check or a workflow run not complete), said even when a check is already red: the forge runs no
+  # failed job again while its run is in progress (UAK-228 review: a re-run asked then was refused and nobody saw it).
+  RM_CI_RUNNING=no
+  if [ -n "$pend" ] || printf '%s\n' "$wf" | grep -Eqv '^(completed)?$'; then RM_CI_RUNNING=yes; fi
   [ -z "$red" ] || { RM_CI_RED=$red; RM_REASON="Merge-Engine ci: a check of the tip is red or not a success: $red"; return 1; }
   case "$st" in failure|error) RM_REASON="Merge-Engine ci: a commit status of the tip is $st"; return 1;; esac
   if [ -n "$pend" ]; then RM_CI_WAIT=yes; RM_REASON="Merge-Engine ci: waiting for $pend to finish on the tip"; return 1; fi
@@ -1775,20 +1779,57 @@ rm_train_pick() {
         key=$(field "$TX/reviews/$t.md" Reviewed)
       fi
       case "$key" in ''|*[!0-9]*) key=$NOW;; esac
-      rm_train_ok "$t" "$who" || continue
+      if ! rm_train_ok "$t" "$who"; then
+        # Told why, one line per task, when it was reviewed or queued (a task nobody reviewed yet is not waiting).
+        [ -f "$TX/reviews/$t.md" ] || [ -f "$TX/queue/$t.md" ] || continue
+        rm_train_left "$t" "$(cat "$TXROOT/train-ok-why" 2>/dev/null)"
+        continue
+      fi
       printf '%s %s\n' "$key" "$t" >> "$out"
     done
   fi
   # The head first among equals of the cap: the others by queue order, then the head put back in its place.
   { printf '%s\n' "$head"; sort -n -k1,1 -k2,2 "$out" | awk -v h="$head" '$2 != h { print $2 }' | head -n "$((max - 1))"; } > "$out.ids"
-  sort -n -k1,1 -k2,2 "$out" | awk '{ print $2 }' | while IFS= read -r t; do grep -qxF -- "$t" "$out.ids" && printf '%s\n' "$t"; done
+  sort -n -k1,1 -k2,2 "$out" | awk '{ print $2 }' | while IFS= read -r t; do
+    if grep -qxF -- "$t" "$out.ids"; then printf '%s\n' "$t"
+    else rm_train_left "$t" "the candidate is full (Merge-Train-Max: $max); it joins the next one"; fi
+  done
 }
-rm_train_ok() { # $1 a task, $2 the identity that merges it (default: this one): may it join a candidate now?
-  ( ID=$1; AGENT=${2:-$AGENT}; RECORD=$(task_file); CLAIM=$(claim_file)
+# A task that does not join this candidate, and why: kept in a file (rm_train_pick runs in $(...)) and said once per merge
+# by rm_train_say_left. Why (review of UAK-228): a task left out was not told, and nobody knew why it stayed in REVIEW.
+rm_train_left() {
+  [ -n "$2" ] || return 0
+  cat "$TXROOT/train-left" "$TXROOT/train-left-said" 2>/dev/null | grep -q "^TRAIN: $1 left out" && return 0
+  printf '%s\n' "TRAIN: $1 left out of this candidate: $(one_line "$2"). It stays in REVIEW; nothing was queued for a human." >> "$TXROOT/train-left"
+}
+rm_train_say_left() {
+  local l
+  [ -s "$TXROOT/train-left" ] || return 0
+  while IFS= read -r l; do say "$l"; done < "$TXROOT/train-left"
+  cat "$TXROOT/train-left" >> "$TXROOT/train-left-said"; : > "$TXROOT/train-left"
+}
+rm_train_ok() { # $1 a task, $2 the identity that merges it (default: this one): may it join a candidate now? Why not: $TXROOT/train-ok-why
+  : > "$TXROOT/train-ok-why"
+  ( ID=$1; AGENT=${2:-$AGENT}; RECORD=$(task_file); CLAIM=$(claim_file); why="$TXROOT/train-ok-why"
     [ "$(field "$RECORD" State)" = REVIEW ] || exit 1
-    resolve_task_tip >/dev/null 2>&1 || exit 1
-    approval_check "$RM_TIP" "$(field "$RECORD" PR)" >/dev/null 2>&1 || exit 1
-    RM_ACTION=check; rm_coord_mutate >/dev/null 2>&1 || exit 1 )
+    resolve_task_tip >/dev/null 2>&1 || { printf '%s' "$RM_REASON" > "$why"; exit 1; }
+    approval_check "$RM_TIP" "$(field "$RECORD" PR)" >/dev/null 2>&1 || { rm_approval_why "$RM_TIP" > "$why"; exit 1; }
+    RM_ACTION=check; rm_coord_mutate >/dev/null 2>&1 && exit 0
+    case "$RM_REASON" in
+      "$ID depends on "*) printf 'it depends on %s, which is %s, not INTEGRATED: it joins a candidate once %s has landed' "$DO_DEP" "$DO_ST" "$DO_DEP" > "$why";;
+      *) printf '%s' "$RM_REASON" > "$why";;
+    esac
+    exit 1 )
+}
+# Why the approval of $ID does not hold for the tip $1, in words: rejected, made by its own author, for an older tip.
+rm_approval_why() {
+  local rv="$TX/reviews/$ID.md" who sha
+  [ "$RM_REVIEW_MODE" = claims ] && [ -f "$rv" ] || { printf '%s' "$RM_REASON"; return 0; }
+  who=$(field "$rv" Reviewer); sha=$(field "$rv" SHA)
+  if [ "$(field "$rv" Verdict)" != approve ]; then printf 'its last review is a %s by %s on %s' "$(field "$rv" Verdict)" "$who" "$(printf '%s' "$sha" | cut -c 1-7)"
+  elif [ "$who" = "$(field "$RECORD" Owner)" ]; then printf 'its only approval is by its own author, %s' "$who"
+  elif [ "$sha" != "$1" ]; then printf 'its approval is for an older tip (%s approved %s; the tip is now %s): it needs a review of the tip' "$who" "$(printf '%s' "$sha" | cut -c 1-7)" "$(printf '%s' "$1" | cut -c 1-7)"
+  else printf '%s' "$RM_REASON"; fi
 }
 # What the finalize needs of each task of the train, kept beside the candidate (and on claims while the forge tests it).
 rm_train_save_vals() {
@@ -1816,6 +1857,7 @@ rm_train_load() { # $1 ID, from $TXROOT/train: sets the globals rm_record_integr
 rm_train_build() {
   local head=$ID m prev
   RM_TRAIN_IDS= RM_TRAIN_COMMITS= RM_TRAIN_LEFT= RM_TRAIN_AT=
+  rm_train_say_left
   rm -rf "$TXROOT/candidate" "$TXROOT/train"; RM_BUILD="$TXROOT/candidate"
   git clone -q --no-checkout "$REMOTE_URL" "$RM_BUILD" || { RM_REASON='Could not clone the current base'; return 1; }
   git -C "$RM_BUILD" config user.name "$USER_NAME"; git -C "$RM_BUILD" config user.email "$USER_EMAIL"
@@ -1832,6 +1874,10 @@ rm_train_build() {
     git -C "$RM_BUILD" checkout -q -f --detach "$prev" > /dev/null 2>&1 || { RM_REASON='Could not go back to the candidate'; ID=$head; RM_TRAIN_AT=; return 1; }
     case "$RM_REASON" in
       'Merge-Engine ci: waiting'*) say "MERGE_WAIT $m | $RM_REASON. Left out of this candidate; nothing was queued for a human.";;
+      # Its approval no longer holds for its tip (the author pushed since the candidate was chosen): it waits for a review,
+      # as a single merge's precheck says, never a human's problem.
+      'Missing verifiable approval on claims'|'Approval missing, rejected, self-made or stale for the current SHA'|'GitHub shows no current independent approval on this SHA'*)
+         rm_train_left "$m" "while the candidate was built, $(rm_approval_why "$RM_REVIEWED_TIP")"; rm_train_say_left;;
       *) RM_QUEUE_REASON=$RM_REASON
          RM_KEEP_LOCK=yes rm_coord_update human || :
          say "MERGE_HUMAN $m | $RM_QUEUE_REASON"; rm_human_hint; RM_CONFLICT_WITH=
@@ -1922,14 +1968,21 @@ rm_train_mutate() {
         rm_train_load "$m" || { ID=$head; return 3; }
         [ "$(field "$RECORD" State)" = REVIEW ] && [ -f "$CLAIM" ] || { RM_REASON="$m is no longer in REVIEW; the train starts again"; ID=$head; return 3; }
         resolve_task_tip || { ID=$head; return 3; }
-        [ "$RM_TIP" = "$RM_REVIEWED_TIP" ] || { RM_REASON='Task SHA changed during validation'; ID=$head; return 3; }
-        approval_check "$RM_TIP" "$(field "$RECORD" PR)" || { ID=$head; return 3; }
+        # A member whose author pushed while the candidate was tested: what was tested is not its tip any more.
+        [ "$RM_TIP" = "$RM_REVIEWED_TIP" ] || {
+          RM_TRAIN_CHANGED=$m
+          RM_REASON="$m changed while the candidate was tested (its tip is now $(printf '%s' "$RM_TIP" | cut -c 1-7), the candidate holds $(printf '%s' "$RM_REVIEWED_TIP" | cut -c 1-7))"
+          ID=$head; return 3; }
+        approval_check "$RM_TIP" "$(field "$RECORD" PR)" || { RM_TRAIN_CHANGED=$m; RM_REASON="$m lost its approval while the candidate was tested: $RM_REASON"; ID=$head; return 3; }
         # A check of the tip that releases an engine file is read again, as the single merge does.
         [ "$(field "$TXROOT/train/$m.md" CI-Released)" != yes ] || rm_ci_checks "$(field "$RECORD" PR)" "$RM_TIP" || { ID=$head; return 3; }
       done
       ID=$head
       git -C "$TX" fetch -q "$RM_TRAIN_SRC" "+$RM_TRAIN_SRCREF:refs/uak/candidate" || { RM_REASON='Candidate not available'; return 3; }
-      [ "$(git -C "$TX" rev-parse refs/uak/candidate)" = "$RM_TRAIN_LAND_COMMIT" ] || { RM_REASON='The candidate on the remote is not the one that was tested'; return 3; }
+      [ "$(git -C "$TX" rev-parse refs/uak/candidate)" = "$RM_TRAIN_LAND_COMMIT" ] || {
+        RM_TRAIN_FORGED=yes
+        RM_REASON="$RM_TRAIN_BRANCH holds $(git -C "$TX" rev-parse --short refs/uak/candidate), not the candidate that was tested ($(printf '%s' "$RM_TRAIN_LAND_COMMIT" | cut -c 1-7)): someone pushed to it"
+        return 3; }
       for m in $RM_TRAIN_LAND; do
         rm_train_load "$m"; rm_record_integrated
         rm -f "$CLAIM"; [ -f "$TX/queue/$m.md" ] || printf '%s\n' "ID: $m" "Owner: $AGENT" "Queued: $NOW" > "$TX/queue/$m.md"
@@ -2000,6 +2053,13 @@ rm_train_land() {
   for m in $RM_TRAIN_LAND; do
     line=$(field "$TXROOT/train/$m.md" Approved-By)
     say "OK merge $m | INTEGRATED | $(field "$TXROOT/train/$m.md" Commit) | review $line | atomic claims+$BASE"
+  done
+  # The notes of a single merge, each for its own task only.
+  for m in $RM_TRAIN_LAND; do
+    line=$(field "$TXROOT/train/$m.md" Regenerated)
+    [ -z "$line" ] || say "NOTE $m: the gate regenerated $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
+    line=$(field "$TXROOT/train/$m.md" Rows-Joined)
+    [ -z "$line" ] || say "NOTE $m: the gate joined the rows of $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   done
   say "TRAIN: $(rm_count $RM_TRAIN_LAND) task(s) landed in one push ($RM_TRAIN_LAND); $BASE is $RM_TRAIN_LAND_COMMIT, the commit that was tested ($RM_TRAIN_TESTED)."
   [ -z "${RM_TRAIN_UNSTABLE:-}" ] || say "UNSTABLE: $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
@@ -2101,7 +2161,17 @@ rm_train_run() {
          rm_coord_update lock || { say "MERGE_BUSY $ID | another merge holds the lock; nothing was lost. Run uak merge $ID again."; return 3; }
          RM_HELD=yes; RM_TRAIN_COMMITS=$RM_TRAIN_LAND_COMMIT; RM_TRAIN_IDS=$RM_TRAIN_LAND
          RM_TRAIN_COMMITS=$(for m in $RM_TRAIN_LAND; do field "$TXROOT/train/$m.md" Commit; done | tr '\n' ' ')
-         rm_train_land "$(rm_count $RM_TRAIN_LAND)" || { rc=$?; RM_QUEUE_REASON=${RM_REASON:-'Atomic publish failed'}; say "MERGE_WAIT $ID | $RM_QUEUE_REASON. Nothing was lost: run uak merge $ID again."; rm_coord_update unlock || :; RM_HELD=no; return 3; }
+         RM_TRAIN_CHANGED=; RM_TRAIN_FORGED=
+         if ! rm_train_land "$(rm_count $RM_TRAIN_LAND)"; then
+           RM_QUEUE_REASON=${RM_REASON:-'Atomic publish failed'}
+           # A member that changed, or a branch that no longer holds the commit that was tested: this candidate can never
+           # land, so it is dropped (its branch deleted) and the next merge starts clean.
+           if [ -n "$RM_TRAIN_CHANGED" ] || [ -n "$RM_TRAIN_FORGED" ]; then
+             RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"; rm_coord_update train_drop || :
+             say "TRAIN: starts again: $RM_QUEUE_REASON; the candidate $RM_TRAIN_LAND_COMMIT on $RM_TRAIN_BRANCH is dropped, nothing of it reached $BASE. Run uak merge $ID again."
+           else say "MERGE_WAIT $ID | $RM_QUEUE_REASON. Nothing was lost: run uak merge $ID again."; fi
+           rm_coord_update unlock || :; RM_HELD=no; return 3
+         fi
          RM_HELD=no
          [ "$(field "$(task_file)" State)" = INTEGRATED ] && return 0
          say "MERGE_WAIT $ID | the candidate that landed did not hold $ID; it joins the next one: run uak merge $ID again."
@@ -2143,7 +2213,14 @@ rm_train_run() {
     fi
     if [ "$RM_TRAIN_GREEN" -gt 0 ]; then
       [ -z "$members" ] || RM_TRAIN_MORE=yes
-      rm_train_land "$RM_TRAIN_GREEN" || { rc=$?; RM_TRAIN_MORE=no; break; }
+      RM_TRAIN_CHANGED=
+      if ! rm_train_land "$RM_TRAIN_GREEN"; then
+        rc=3; RM_TRAIN_MORE=no
+        [ -n "$RM_TRAIN_CHANGED" ] || break
+        # Nothing landed; the candidate is built again without what changed (it waits for a review of its new tip).
+        say "TRAIN: nothing landed: $RM_REASON. A new candidate is built without it."
+        RM_REASON=; members=$(rm_train_pick); continue
+      fi
       landed=yes; RM_TRAIN_CULPRIT=
       [ "$RM_TRAIN_MORE" = yes ] || RM_HELD=no
       RM_TRAIN_MORE=no
@@ -2267,8 +2344,10 @@ merge_run_gate() {
   if [ -f "$TX/queue/train.md" ] || { RM_TRAIN_FIRST=$(rm_train_pick); [ "$(rm_count $RM_TRAIN_FIRST)" -gt 1 ]; }; then
     rm_train_run; rc=$?
     kill "$RM_RENEWER" 2>/dev/null; wait "$RM_RENEWER" 2>/dev/null
+    rm_train_say_left
     return "$rc"
   fi
+  rm_train_say_left
   if ! rm_prepare_candidate; then
     kill "$RM_RENEWER" 2>/dev/null; wait "$RM_RENEWER" 2>/dev/null
     # A check of the tip still running (Merge-Engine: ci) is a wait, not a human's problem: nothing is queued.
