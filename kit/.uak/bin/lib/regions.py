@@ -2564,7 +2564,7 @@ def kind_changed(name, a, b, a_label, b_label, a_text=None, b_text=None, held=No
                         may = "it runs a command whose name is an expansion"
                     elif w in decl:
                         opts = [x for x in args if x[:1] in "-+"]
-                        names = [re.split(r"\+?=|\[", x, 1)[0] for x in args if x[:1] not in "-+"]
+                        names = [re.split(r"\+?=|\[", x, maxsplit=1)[0] for x in args if x[:1] not in "-+"]
                         if name in names:
                             may = "it declares %s" % name
                         elif any(re.search(r"[$`]", x) for x in opts + names):
