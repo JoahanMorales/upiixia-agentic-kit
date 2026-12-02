@@ -30,5 +30,6 @@ setup/js-05-requests-feedback.js
 setup/js-06-blocked-resume.js
 setup/js-07-closed-roles.js
 setup/js-08-team-folder.js
+setup/js-10-dash-ask.js
 setup/js-09-prepare-boot.js
 setup/04-end.html

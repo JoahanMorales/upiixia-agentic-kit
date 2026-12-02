@@ -198,6 +198,8 @@
     'resized': 'cambió el tamaño de',
     'moved': 'movió',
     'renamed': 'renombró',
+    'Or say what you want to see: run this in your project\'s folder': 'O di lo que quieres ver: ejecuta esto en la carpeta de tu proyecto',
+    'what you want to see': 'lo que quieres ver',
     'changed the look of': 'cambió el aspecto de',
     'an agent': 'un agente',
     'Added': 'añadido',

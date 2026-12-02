@@ -27,7 +27,7 @@ ROW = re.compile(r'\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,?\s*\]'
 ENGLISH = re.compile(r"\b(the|and|has|then|keeps|your|when|must|blocking|purpose|after|needs|waits|offered|here|stay|"
                      r"agrees|CLAIMED|BLOCKED|fatal|could not|cannot)\b")
 # Every refusal setup.py and planning.py can send to the page: these classes and the "error" of a reply.
-REFUSALS = {"ValueError", "Need", "WayOut", "Conflict", "FieldError", "GitFailure"}
+REFUSALS = {"ValueError", "Need", "WayOut", "Conflict", "FieldError", "GitFailure", "AskStale"}
 
 
 def lib(name):

@@ -15,6 +15,7 @@ checks of the tasks' open pull requests, with gh, once a minute at most; and, on
 """
 import argparse
 import http.client
+import importlib.util
 import json
 import math
 import os
@@ -2083,7 +2084,10 @@ def ui_entry_clean(e, spec_names):
     lay = layout_clean(before.get("layout"), spec_names) if before.get("layout") is not None else None
     if before.get("layout") is not None and lay is None:
         return None
-    return {"id": eid, "who": e["who"], "at": at, "act": e["act"], "name": name, "detail": detail, "before": {"layout": lay, "titles": ui_titles_clean(before.get("titles"), spec_names)}}
+    out = {"id": eid, "who": e["who"], "at": at, "act": e["act"], "name": name, "detail": detail, "before": {"layout": lay, "titles": ui_titles_clean(before.get("titles"), spec_names)}}
+    if e["act"] == "place" and e.get("added") == name:   # UAK-218: this place added the person's spec NAME; --undo removes it again
+        out["added"] = name
+    return out
 
 
 def ui_load(root, spec_names):
@@ -2550,12 +2554,12 @@ def ui_data(root, claims):
     return data
 
 
-def ui_state(root, claims):
+def ui_state(root, claims, numbers=True):
     entries = specs_collect(root)
     spec_names = [e["name"] for e in entries if "spec" in e]
     st = ui_load(root, spec_names)
     lay, source = ui_base(root, st, spec_names)
-    data = ui_data(root, claims)
+    data = ui_data(root, claims) if numbers else None   # UAK-218: what goes to a coding tool carries no numbers (they hold the project's data)
     specs = {e["name"]: e["spec"] for e in entries if "spec" in e}
     look = lay.get("look", {})
     placed = [{"name": n, "kind": "component", "column": "main" if n in lay["main"] else "side"} for n in lay["main"] + lay["side"]]
@@ -2568,7 +2572,8 @@ def ui_state(root, claims):
             item["hidden_parts"] = e["hide"]
         if t["n"] in st["titles"]:
             item["title"] = st["titles"][t["n"]]
-        item["numbers"] = ui_numbers(t["n"], specs.get(t["n"]), data)
+        if numbers:
+            item["numbers"] = ui_numbers(t["n"], specs.get(t["n"]), data)
         placed.append(item)
     on = {t["n"] for t in lay.get("tiles", [])}
     offered = [n for n in list(LAYOUT_TILES) + spec_names if n not in on] + list(lay["hide"])
@@ -2614,7 +2619,8 @@ def ui_main(argv):
                 return None, "ui: nothing to undo: no action of an agent is recorded"
             last = st["log"][-1]
             new = dict(st, layout=last["before"]["layout"], titles=last["before"]["titles"], log=st["log"][:-1])
-            return new, "UI_UNDONE %s %s %s" % (last["who"], last["act"], last["name"])
+            gone = ask_remove_spec(root, last["added"]) if last.get("added") else ""
+            return new, "UI_UNDONE %s %s %s%s" % (last["who"], last["act"], last["name"], gone)
         msg, why = ui_change(root, spec_names, back)
     else:
         who = os.environ.get("UAK_AGENT", "")
@@ -2643,6 +2649,369 @@ def ui_main(argv):
     if why:
         print(why.splitlines()[0], file=sys.stderr)
         return 2
+    print(msg)
+    return 0
+
+
+# ---------------------------------------------------------------- `uak dash ask` (UAK-218): the person says what they want to see
+# The sentence goes to the person's own coding tool, run headless as the reader of UAK-164 (planning.py: no tools, no file access, a fixed prompt,
+# the data on standard input only), bounded in time and output (setup.py's run_command). What is sent: the sentence, the list of actions
+# (ui_actions), the format of a spec (fixed by the kit) and the state without its numbers (ask_state). Its answer is DATA: one JSON object
+# {"actions": [[ACTION, VALUE, ...], ...], "spec": null | SPEC}, parsed strictly (ask_parse), every action through ui_apply exactly as
+# `uak dash ui` typed by a person, a spec through spec_check; anything else refuses the whole answer and nothing changes. Nothing is applied
+# without the person's confirmation; what is applied is recorded in agent-ui.json like any action and taken back with --undo.
+ASK_MAX_ACTIONS = 12
+ASK_ANSWER_MAX = 16384
+ASK_KEYS = ("actions", "spec")
+ASK_DEPTH = 8
+
+
+class AskRefused(ValueError):
+    """The answer (or the sentence) is refused by the kit's validation: nothing changes."""
+
+
+class AskFailed(ValueError):
+    """The tool could not give an answer (time, size, exit, no result): nothing changes."""
+
+
+def ask_module(name, file):
+    spec = importlib.util.spec_from_file_location(name, str(Path(__file__).with_name(file)))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def ask_seconds(limit):
+    """The time bound: planning.ASK_TIMEOUT, lowered (never raised) by UAK_ASK_SECONDS."""
+    try:
+        v = float(os.environ.get("UAK_ASK_SECONDS") or limit)
+    except ValueError:
+        v = limit
+    return max(1, min(int(v), limit))
+
+
+def ask_sentence(v, limit):
+    if not isinstance(v, str) or not v.strip():
+        raise AskRefused("say what you want to see on your dashboard")
+    if len(v) > limit:
+        raise AskRefused("the sentence is over %d characters" % limit)
+    if UI_BAD_TEXT.search(v):
+        raise AskRefused("the sentence is one line of plain text, with no line break or control character")
+    return v.strip()
+
+
+def ask_spec_format():
+    """The format of a spec as the tool reads it: the kit's own constants, no project data."""
+    return {"keys": list(SPEC_KEYS), "required": ["name", "title", "source", "mark"],
+            "name": "1 to 32 characters: a-z, 0-9 and dashes, starting with a letter; never a built-in component or a spec that exists",
+            "title": "1 to 40 characters of plain text, never an address",
+            "sources": {src: {f: ("number" if t == "n" else "text") for f, t in fields} for src, fields in SPEC_SOURCES.items()},
+            "marks": list(SPEC_MARKS), "value_marks": list(SPEC_VALUE_MARKS),
+            "where": "at most 3 clauses {field, op, value}; op is one of %s; gt and lt take a number" % ", ".join(SPEC_OPS),
+            "group": "a field of the source: the rows become that field and count", "order": "a field of the rows", "desc": "true or false",
+            "max": "a whole number from 1 to 12", "fields": "1 to 3 fields of the rows", "value": "a number field of the rows, needed by the value marks",
+            "accent": list(SPEC_ACCENTS), "hide": list(SPEC_PARTS)}
+
+
+def ask_state(st):
+    """The state the tool reads: --state without the numbers (they carry task titles, names and messages) and without the changes."""
+    keep = ("name", "kind", "column", "size", "accent", "hidden_parts", "title")
+    return {"v": 1, "source": st["source"], "layout": st["layout"], "placed": [{k: p[k] for k in keep if k in p} for p in st["placed"]],
+            "offered": st["offered"], "titles": st["titles"], "undo": st["undo"]}
+
+
+def ask_payload(sentence, spec_names, state):
+    """Exactly what goes on the tool's standard input, as ASCII JSON."""
+    return json.dumps({"sentence": sentence, "actions": ui_actions(spec_names), "spec": ask_spec_format(), "state": ask_state(state)},
+                      ensure_ascii=True, separators=(",", ":"))
+
+
+def _ask_pairs(items):
+    out = {}
+    for k, v in items:
+        if k in out:
+            raise AskRefused("the answer repeats the key %s" % ui_show(k))
+        out[k] = v
+    return out
+
+
+def _ask_constant(name):
+    raise AskRefused("the answer has %s, which is not a JSON value" % name)
+
+
+def ask_texts(v, depth=0):
+    """Every string of the answer, keys too: no control character, line or paragraph separator, or text that is no UTF-8."""
+    if depth > ASK_DEPTH:
+        raise AskRefused("the answer is nested too deeply")
+    if isinstance(v, str):
+        if UI_BAD_TEXT.search(v):
+            raise AskRefused("a value of the answer has a line break, a control character or text that is no UTF-8")
+    elif isinstance(v, dict):
+        for k, x in v.items():
+            ask_texts(k, depth + 1)
+            ask_texts(x, depth + 1)
+    elif isinstance(v, list):
+        for x in v:
+            ask_texts(x, depth + 1)
+
+
+def ask_parse(text):
+    """(actions, spec or None) from the model's text, or AskRefused. The text is one JSON object and nothing else (whitespace around it aside)."""
+    if not isinstance(text, str) or len(text) > ASK_ANSWER_MAX:
+        raise AskRefused("the answer is over %d characters" % ASK_ANSWER_MAX)
+    try:
+        obj = json.loads(text.strip(), object_pairs_hook=_ask_pairs, parse_constant=_ask_constant)
+    except AskRefused:
+        raise
+    except (ValueError, RecursionError):
+        raise AskRefused("the answer is not one JSON object and nothing else")
+    if not isinstance(obj, dict):
+        raise AskRefused("the answer is not a JSON object")
+    for k in obj:
+        if k not in ASK_KEYS:
+            raise AskRefused("the answer has the key %s; only actions and spec are read" % ui_show(k))
+    acts = obj.get("actions")
+    if not isinstance(acts, list):
+        raise AskRefused("the answer has no list of actions")
+    if len(acts) > ASK_MAX_ACTIONS:
+        raise AskRefused("the answer has more than %d actions" % ASK_MAX_ACTIONS)
+    ask_texts(obj)
+    out = []
+    for i, a in enumerate(acts, 1):
+        if not isinstance(a, list) or not 1 <= len(a) <= 4 or not all(isinstance(w, str) and 1 <= len(w) <= UI_TITLE for w in a):
+            raise AskRefused("action %d is not a list of 1 to 4 short strings" % i)
+        if a[0] not in UI_ACTIONS:
+            raise AskRefused("action %d: %s is not an action (actions: %s)" % (i, ui_show(a[0]), ", ".join(UI_ACTIONS)))
+        out.append(list(a))
+    spec = obj.get("spec")
+    if spec is not None and not isinstance(spec, dict):
+        raise AskRefused("spec is neither null nor a JSON object")
+    if not out:
+        raise AskRefused("the answer has no action")
+    return out, spec
+
+
+def ask_taken(root):
+    """Every spec name in use: the files of the project's and the person's directories (a refused file still holds its name)."""
+    names = set(LAYOUT_TILES)
+    for d in spec_dirs(root):
+        if d:
+            try:
+                names.update(p.stem for p in d[1].glob("*.json"))
+            except OSError:
+                pass
+    return names
+
+
+def ask_plan(root, st, spec_names, taken, acts, spec):
+    """Validate the whole answer against the state ST, as if a person typed each action in turn: {"steps", "spec", "layout", "titles"} or AskRefused."""
+    clean, names = None, list(spec_names)
+    if spec is not None:
+        clean, why = spec_check(json.loads(json.dumps(spec)))
+        if why:
+            raise AskRefused(why)
+        if clean["name"] in taken:
+            raise AskRefused("a spec or a component named %s exists already" % clean["name"])
+        if not any(a[0] == "place" and len(a) > 1 and a[1] == clean["name"] for a in acts):
+            raise AskRefused("the new spec %s is placed by no action" % clean["name"])
+        names.append(clean["name"])
+    lay, _ = ui_base(root, st, names)
+    titles, prev, steps = st["titles"], st["layout"], []
+    for i, a in enumerate(acts, 1):
+        new, new_titles, detail, why = ui_apply(lay, titles, a[0], a[1:], names)
+        if why:
+            raise AskRefused("action %d (%s): %s" % (i, a[0], why[4:] if why.startswith("ui: ") else why))
+        steps.append({"words": a, "detail": detail, "before": {"layout": prev, "titles": titles}})
+        lay, titles, prev = new, new_titles, new
+    return {"steps": steps, "spec": clean, "layout": lay, "titles": titles}
+
+
+def ask_run(run, planning, tool, payload, seconds):
+    """One reading of the payload by TOOL in an empty folder of its own; (text, tokens) or AskFailed."""
+    work = tempfile.mkdtemp(prefix="uak-ask-")
+    try:
+        command = planning.ask_command(tool, cwd=work)
+        done = run(command, cwd=work, timeout=seconds, group=True, input=payload, limit=planning.ASK_OUTPUT_MAX)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    if done.returncode == 124:
+        raise AskFailed("the coding tool took longer than %d seconds and was stopped" % seconds)
+    if done.returncode == 125:
+        raise AskFailed("the coding tool printed more than %d KiB and was stopped" % (planning.ASK_OUTPUT_MAX // 1024))
+    if done.returncode != 0:
+        raise AskFailed("the coding tool ended with an error (exit %d)" % done.returncode)
+    text, tokens = planning.headless_result(done.stdout or "")
+    if text is None:
+        raise AskFailed("the coding tool's output is not its JSON answer")
+    return text, tokens
+
+
+def ask_tiles(lay):
+    return ["%s %s" % (t["n"], t["s"]) for t in lay.get("tiles", [])]
+
+
+def ask_view(plan, base, data):
+    """What the preview shows (the page's and the terminal's): the actions, the components placed before and after, and what a new spec draws."""
+    view = {"steps": [{"words": s["words"], "detail": s["detail"]} for s in plan["steps"]], "before": ask_tiles(base), "after": ask_tiles(plan["layout"]),
+            "hidden": [n for n in plan["layout"]["hide"]], "spec": None}
+    if plan["spec"]:
+        c = plan["spec"]
+        try:
+            lines = spec_text(c, data) if data is not None else None
+            out = spec_rows(c, data) if data is not None else None
+        except Exception:  # noqa: BLE001
+            lines, out = None, None
+        # `lines` is the terminal's summary; the page says the card in its own sentence from `columns`, `count` and `rows` (what a person reads)
+        view["spec"] = {"name": c["name"], "title": c["title"], "source": c["source"], "mark": c["mark"], "columns": [str(x)[:40] for x in spec_names(c)],
+                        "count": out["count"] if out else 0, "rows": [[str(x)[:60] for x in r] for r in out["rows"][:5]] if out else [],
+                        "lines": [str(x)[:200] for x in lines[:10]] if lines else [], "data": lines is not None and out is not None}
+    return view
+
+
+def ask_text(view):
+    out = ["ASK_PREVIEW %d action%s, nothing applied yet:" % (len(view["steps"]), "" if len(view["steps"]) == 1 else "s")]
+    out += ["  " + " ".join(s["words"]) for s in view["steps"]]
+    out.append("  placed under the columns now: %s" % (", ".join(view["before"]) or "none"))
+    out.append("  placed after:                 %s" % (", ".join(view["after"]) or "none"))
+    sp = view["spec"]
+    if sp:
+        out.append("  a new component, written in your own directory (every project of yours), as it draws with this project's data:")
+        out += ["    " + x for x in sp["lines"]] if sp["data"] else ["    %s · %s · mark %s (the project's data could not be read now)" % (sp["title"], sp["source"], sp["mark"])]
+    return out
+
+
+def ask_who(root):
+    who = os.environ.get("UAK_AGENT", "")
+    if UI_WHO.fullmatch(who):
+        return who
+    try:
+        words = git("config", "user.name", cwd=root, check=False).decode("utf-8", "replace").split()
+    except (OSError, RuntimeError):
+        words = []
+    name = re.sub(r"[^a-z0-9_-]", "", words[0].lower())[:32] if words else ""
+    return name if UI_WHO.fullmatch(name) else "you"
+
+
+def ask_remove_spec(root, name):
+    """--undo of the place that added the person's spec NAME: the file goes too (a plain file of the person's directory only)."""
+    if not SPEC_NAME.fullmatch(name):
+        return ""
+    path = spec_dirs(root)[1][1] / (name + ".json")
+    try:
+        if path.is_file() and not path.is_symlink():
+            path.unlink()
+            return " (and removed the spec %s)" % name
+    except OSError:
+        pass
+    return ""
+
+
+def ask_apply(root, acts, spec, who):
+    """Apply a validated answer under the lock of agent-ui.json: the answer is checked again against the state read inside the lock, the new spec
+    is written in the person's directory, and each action is recorded as one entry (--undo takes them back one by one). Returns (message, sentence)."""
+    spec_names = [e["name"] for e in specs_collect(root) if "spec" in e]
+    taken = ask_taken(root)
+    wrote = []
+
+    def change(st):
+        try:
+            plan = ask_plan(root, st, spec_names, taken, acts, spec)
+        except AskRefused as exc:
+            return None, "ask: the answer was refused, nothing changed: %s" % exc
+        if plan["spec"]:
+            folder = spec_dirs(root)[1][1]
+            why = spec_write(folder, plan["spec"]["name"], json.dumps(plan["spec"], indent=2) + "\n")
+            if why:
+                return None, "ask: nothing changed: %s" % why
+            wrote.append(folder / (plan["spec"]["name"] + ".json"))
+        eid = (st["log"][-1]["id"] + 1) if st["log"] else st["rev"] + 1
+        added = plan["spec"]["name"] if plan["spec"] else None
+        entries = []
+        for s in plan["steps"]:
+            e = {"id": eid, "who": who, "at": ui_now(), "act": s["words"][0], "name": s["words"][1] if len(s["words"]) > 1 else "", "detail": s["detail"], "before": s["before"]}
+            if added and s["words"][0] == "place" and e["name"] == added:
+                e["added"], added = added, None
+            entries.append(e)
+            eid += 1
+        return dict(st, layout=plan["layout"], titles=plan["titles"], log=st["log"] + entries), "ASK_APPLIED %d action%s · take each back with: bash .uak/bin/uak dash ui --undo" % (len(entries), "" if len(entries) == 1 else "s")
+
+    msg, why = ui_change(root, spec_names, change)
+    if why:
+        for p in wrote:
+            try:
+                p.unlink()
+            except OSError:
+                pass
+    return msg, why
+
+
+def ask_by_hand(offers):
+    codex = any(o.get("harness") == "codex" and o.get("available") for o in offers)
+    return ("no coding tool here can read the sentence with no tools and no file access (Claude Code, installed in this project and signed in). %s"
+            "Nothing was sent and nothing changed. Do it by hand: `bash .uak/bin/uak dash ui --actions` lists every action and its values, "
+            "`bash .uak/bin/uak dash ui ACTION ...` makes one, and a component nobody built is a spec: a JSON file with the keys v, name, title, source, mark "
+            "(and where, group, order, desc, max, fields, value, accent, hide; docs/DASHBOARD.md), added with `bash .uak/bin/uak dash widget --add FILE --person`."
+            % ("Codex can read files on this computer, so the sentence is not sent to it. " if codex else ""))
+
+
+def ask_main(argv):
+    """`uak dash ask "SENTENCE" [--yes] [--claims DIR]`."""
+    ap = argparse.ArgumentParser(prog="uak dash ask")
+    ap.add_argument("sentence")
+    ap.add_argument("--yes", action="store_true", help="apply the answer after the preview, without asking (an agent only when it was told to)")
+    ap.add_argument("--claims")
+    a = ap.parse_args(argv)
+    planning = ask_module("uak_planning_ask", "planning.py")
+    try:
+        sentence = ask_sentence(a.sentence, planning.ASK_SENTENCE_MAX)
+    except AskRefused as exc:
+        print("ask: %s; nothing was sent and nothing changed" % exc, file=sys.stderr)
+        return 2
+    top = run_git("rev-parse", "--show-toplevel")
+    if top.returncode != 0:
+        print("ask: not a Git repository", file=sys.stderr)
+        return 2
+    root = Path(top.stdout.decode("utf-8", "replace").strip())
+    setup = ask_module("uak_setup_ask", "setup.py")
+    offers = planning.available_planners(root, lambda command, cwd=None, timeout=20, **kw: setup.run_command(command, cwd=cwd, timeout=min(timeout, 20), group=True))
+    tool = planning.ask_tool(offers)
+    if not tool:
+        print("ask: " + ask_by_hand(offers), file=sys.stderr)
+        return 2
+    seconds = ask_seconds(planning.ASK_TIMEOUT)
+    try:
+        spec_names = [e["name"] for e in specs_collect(root) if "spec" in e]
+        payload = ask_payload(sentence, spec_names, ui_state(root, a.claims, numbers=False))
+        print("ASK your sentence goes to Claude Code, run with no tools and no file access, for up to %d s; it gets the sentence, the actions, the format of a spec and the state, nothing else" % seconds, flush=True)
+        text, tokens = ask_run(setup.run_command, planning, tool, payload, seconds)
+        acts, spec = ask_parse(text)
+        st = ui_load(root, spec_names)
+        plan = ask_plan(root, st, spec_names, ask_taken(root), acts, spec)
+    except AskRefused as exc:
+        print("ask: the answer was refused, nothing changed: %s" % exc, file=sys.stderr)
+        return 1
+    except (AskFailed, OSError, RuntimeError) as exc:
+        print("ask: nothing changed: %s" % str(exc)[:300], file=sys.stderr)
+        return 1
+    try:
+        data = ui_data(root, a.claims)
+    except Exception:  # noqa: BLE001 - the preview says the data could not be read
+        data = None
+    print("\n".join(ask_text(ask_view(plan, ui_base(root, st, spec_names)[0], data))) + ("\n  the reading used %d tokens" % tokens if tokens else ""), flush=True)
+    if not a.yes:
+        ok = False
+        if sys.stdin.isatty() and sys.stdout.isatty():
+            try:
+                ok = input("Apply these changes? [y/N] ").strip().lower() in ("y", "yes")
+            except EOFError:
+                ok = False
+        if not ok:
+            print("Nothing changed. To apply it, run the same command with --yes (an agent only when it was told to): the sentence is asked again and shown before it is applied.")
+            return 0
+    msg, why = ask_apply(root, acts, spec, ask_who(root))
+    if why:
+        print(why.splitlines()[0], file=sys.stderr)
+        return 1
     print(msg)
     return 0
 
@@ -2678,6 +3047,8 @@ def main():
         return widget_main(sys.argv[2:])
     if sys.argv[1:2] == ["ui"]:
         return ui_main(sys.argv[2:])
+    if sys.argv[1:2] == ["ask"]:
+        return ask_main(sys.argv[2:])
     ap = argparse.ArgumentParser(prog="uak dash")
     ap.add_argument("--watch", nargs="?", const=20, type=int, default=0)
     ap.add_argument("--open", action="store_true")

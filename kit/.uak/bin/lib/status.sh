@@ -177,6 +177,70 @@ status_holds() { # $1 the state
     say "Lost: $line ($nar, $owner holds it since the hand-in of $ID freed it; done refuses a change there: uak wait $nar --for free $line)"
   done
 }
+# A task and the handed-in work it depends on (UAK-227). Not claimed: "Starts on: DEP at SHA (branch B; …)" when it may
+# start ahead now (`wt new` reads that line to make the branch from SHA). Claimed: what it stands on, what to take in, why
+# it is BLOCKED. In REVIEW or later: what it stood on, and that those commits are not under its review.
+status_ahead() { # $1 the state
+  local on ac st m take lost res d one= bad=
+  case "$1" in
+    AVAILABLE)
+      for d in $(dep_ids "$(task_field "Depends on")"); do
+        fv "$TX/tasks/$d.md" State
+        case "$FV" in INTEGRATED) ;; REVIEW) [ -z "$one" ] && one=$d || bad=yes;; *) bad=yes;; esac
+      done
+      [ -n "$one" ] && [ -z "$bad" ] && ahead_target "$one" || return 0
+      say "Starts on: $one at $AT_TIP (branch $AT_BRANCH; $one is handed in, not merged): bash .uak/bin/wt new $ID makes its branch from it; done waits for $one's merge."
+      return 0;;
+  esac
+  fv "$RECORD" Ahead-On; on=$FV; [ -n "$on" ] || return 0
+  fv "$RECORD" Ahead-Commit; ac=$FV; fv "$TX/tasks/$on.md" State; st=${FV:-AVAILABLE}; fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
+  case "$1" in
+    CLAIMED|BLOCKED)
+      if [ "$st" = INTEGRATED ]; then
+        say "Stands on: $on's handed-in commit $(short7 "$ac") ($on is integrated in $(short7 "$m")): take the base in, then done: git fetch origin && git merge --no-edit origin/$BASE"
+      else say "Stands on: $on's handed-in commit $(short7 "$ac") ($on is $st, not merged): done waits for $on's merge (uak wait $on --for integrated)"; fi
+      fv "$RECORD" Ahead-Take; take=$FV
+      [ -z "$take" ] || say "Take in: $(short7 "$take"), handed in by $on after $(short7 "$ac"): git fetch origin $(field "$TX/tasks/$on.md" Branch) && git merge --no-edit $take"
+      fv "$RECORD" Ahead-Lost; lost=$FV; [ -z "$lost" ] || say "Blocked: $lost";;
+    REVIEW|INTEGRATED)
+      fv "$RECORD" Ahead-Result; res=$FV
+      say "Stood on: $on's handed-in commit $(short7 "$ac") ($on is $st${m:+, merged in $(short7 "$m")}): its commits are $on's and not under this review; review git diff origin/$BASE...TIP${res:+ ($res)}";;
+  esac
+}
+# What `uak next` adds for the agent's live task that stands on handed-in work (UAK-227), until it is done: the new commit
+# of the dependency to take in, the base to merge once the dependency is integrated, why it is BLOCKED. A worktree of this
+# machine that already holds the commit says nothing more.
+next_ahead() {
+  local c id on st take m wt lost
+  [ -n "$AGENT" ] || return 0
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] || continue
+    fv "$c" Owner; [ "$FV" = "$AGENT" ] || continue
+    fv "$c" State; case "$FV" in CLAIMED|BLOCKED) ;; *) continue;; esac
+    fv "$c" Ahead-On; on=$FV; [ -n "$on" ] || continue
+    fv "$c" ID; id=$FV; fv "$c" Worktree; wt=$FV
+    [ -n "$wt" ] && [ -d "$wt" ] && same_repo_worktree "$wt" || wt=
+    fv "$c" Ahead-Lost; lost=$FV
+    fv "$TX/tasks/$on.md" State; st=${FV:-AVAILABLE}
+    if [ -n "$lost" ] && [ "$st" = CANCELLED ]; then
+      say "AHEAD: $id is BLOCKED: $lost. $on never merges and the branch of $id carries its commits: its human decides (uak msg human \"$id stands on cancelled $on\")."
+    elif [ -n "$lost" ] && [ "$st" != INTEGRATED ]; then
+      say "AHEAD: $id is BLOCKED: $lost. Nothing of it can be handed in before $on is INTEGRATED: uak wait $on --for integrated (or give it up: uak release $id)."
+    elif [ "$st" = INTEGRATED ]; then
+      fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
+      [ -n "$wt" ] && git -C "$wt" merge-base --is-ancestor "$m" HEAD 2> /dev/null && continue
+      say "AHEAD: $on is integrated ($(short7 "$m")): take the base in, then hand $id in: git fetch origin && git merge --no-edit origin/$BASE && git push"
+    else
+      fv "$c" Ahead-Take; take=$FV
+      if [ -n "$take" ] && ! { [ -n "$wt" ] && git -C "$wt" merge-base --is-ancestor "$take" HEAD 2> /dev/null; }; then
+        fv "$c" Ahead-Commit
+        say "AHEAD: $on was handed in again at $(short7 "$take"); $id stands on $(short7 "$FV"). Take it in, a merge: git fetch origin $(field "$TX/tasks/$on.md" Branch) && git merge --no-edit $take"
+      else
+        say "AHEAD: $id stands on $on's handed-in work ($on is $st, not merged): done waits for its merge (uak wait $on --for integrated)."
+      fi
+    fi
+  done
+}
 print_task() {
   # Direct reads (fv), no state cache: handoff prints this inside its own transaction, after writing.
   local away updated
@@ -196,6 +260,7 @@ print_task() {
       task_criteria
     fi
     status_holds "$st"
+    status_ahead "$st"
     if [ "$st" = REVIEW ]; then review_line "$ID"; say "Review: $RS_LINE"; fi
     # Who took part and on what (UAK-118): where a reviewer or the human reads it, not on every live task (agents and
     # tests read the output of a CLAIMED task as it was).
@@ -221,6 +286,7 @@ print_task() {
     say "$ID | $cst | $FV"; say "Next: pick another task (uak next)"
   else
     load_task; say "$ID | AVAILABLE | $PRIORITY"; say "Next: $DEFAULT_NEXT"; say "Paths: $PATHS"; say "Verify: $VERIFY"
+    status_ahead AVAILABLE
     status_reads AVAILABLE
     task_criteria
   fi
@@ -478,7 +544,10 @@ freeze_warning() {
 # offered HACK-001 to claim to the registered reviewer identity. Tasks it holds and reviews waiting stay offered.
 next_for_role() {
   local saved_backlog=$BACKLOG line out= rc=0 text
-  if [ -z "$AGENT" ] || [ ! -f "$TX/roles/reviewers/$AGENT.md" ] || [ -f "$TX/meta/retired/$AGENT.md" ]; then coord_next; return; fi
+  if [ -z "$AGENT" ] || [ ! -f "$TX/roles/reviewers/$AGENT.md" ] || [ -f "$TX/meta/retired/$AGENT.md" ]; then
+    coord_next || rc=$?
+    next_ahead; return "$rc"
+  fi
   BACKLOG=$TXROOT/no-backlog-for-reviewers
   text=$(coord_next) || rc=$?
   BACKLOG=$saved_backlog

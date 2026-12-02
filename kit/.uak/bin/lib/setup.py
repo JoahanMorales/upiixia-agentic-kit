@@ -752,7 +752,7 @@ def die_with_parent():
         pass
 
 
-def run_command(command, cwd=None, timeout=120, group=False, env=None, on_line=None, input=None, binary=False, on_start=None, **kwargs):
+def run_command(command, cwd=None, timeout=120, group=False, env=None, on_line=None, input=None, binary=False, on_start=None, limit=None, **kwargs):
     """`env` adds a few named variables to the sanitized environment (UI-006: UAK_HUMAN for one human act).
     `on_line` (UI-010) receives each line of standard output while the process runs. UAK-156: whatever `group` says, the
     child has a process group of its own that is recorded and killed when it ends, times out or the server ends."""
@@ -784,6 +784,40 @@ def run_command(command, cwd=None, timeout=120, group=False, env=None, on_line=N
                     pass
         readers = [threading.Thread(target=read_out, daemon=True),
                    threading.Thread(target=lambda: errors.extend(proc.stderr), daemon=True)]
+        for thread in readers:
+            thread.start()
+    over = []
+    if limit and not on_line and not binary:
+        # UAK-218: a bounded reading. Both pipes are drained in chunks; past LIMIT characters in all the process is killed
+        # (its group ends below, as for every child) and the run answers 125. Standard input is written by a thread.
+        size, guard = [0], threading.Lock()
+
+        def drain(stream, sink):
+            for chunk in iter(lambda: stream.read(8192), ""):
+                with guard:
+                    size[0] += len(chunk)
+                    if over or size[0] > limit:
+                        if not over:
+                            over.append(True)
+                            try:
+                                proc.kill()
+                            except OSError:
+                                pass
+                        continue
+                sink.append(chunk)
+
+        def feed():
+            try:
+                if input is not None:
+                    proc.stdin.write(input)
+                proc.stdin.close()
+            except (OSError, ValueError):
+                pass
+
+        readers = [threading.Thread(target=drain, args=(proc.stdout, lines), daemon=True),
+                   threading.Thread(target=drain, args=(proc.stderr, errors), daemon=True)]
+        if input is not None:
+            readers.append(threading.Thread(target=feed, daemon=True))
         for thread in readers:
             thread.start()
 
@@ -827,6 +861,8 @@ def run_command(command, cwd=None, timeout=120, group=False, env=None, on_line=N
             if not group:
                 raise subprocess.TimeoutExpired(command, timeout, output=out, stderr=err)
             return subprocess.CompletedProcess(command, 124, out, err + "\nThe run took too long and was stopped.")
+        if over:
+            return subprocess.CompletedProcess(command, 125, out, err + "\nThe output was over %d characters and was stopped." % limit)
         return subprocess.CompletedProcess(command, proc.returncode, out, err)
     finally:
         if os.name == "nt":
@@ -1230,6 +1266,12 @@ class WayOut(ValueError):
     def __init__(self, message, way_out):
         super().__init__(message)
         self.way_out = way_out
+
+
+class AskStale(ValueError):
+    """UAK-218: an apply or a discard that does not name the preview waiting now (none, an old one, one already applied). Nothing is done; the
+    page reads `stale` and redraws the current state, so the person applies exactly what they were shown."""
+    stale = True
 
 
 # UAK-160: the page's own sentences ride beside the engine's by code. A check the engine coded says what it is, so the
@@ -1781,6 +1823,7 @@ class SetupServer(ThreadingHTTPServer):
         self.planning = planning_module()
         self.plan = None
         self.intake, self.intake_seq = {"phase": "idle"}, 0  # UAK-164: the one reading of a document, in memory only
+        self.ask = {"phase": "idle"}  # UAK-218: the one sentence about the dashboard, in memory until applied
         self.token = secrets.token_urlsafe(32)
         # UAK-153: the browser is opened on a one-time code, never on the token. The server exchanges the code once.
         self.clock, self.notify, self.ended, self.launcher = time.monotonic, lambda text: print(text, flush=True), False, None
@@ -1968,6 +2011,144 @@ class SetupServer(ThreadingHTTPServer):
         if phase == "failed":
             out["error"] = job["error"]
         return out
+
+    # UAK-218: the dashboard's field. The sentence goes to the person's coding tool exactly as `uak dash ask` sends it (dash.py: ask_payload,
+    # ask_run, ask_parse, ask_plan); the answer is validated whole before the page sees a preview, and nothing is written until the person
+    # applies it (POST /api/dash/ask/apply), as themselves. Discard ends a running request (only a process this server recorded).
+    def ask_start(self, sentence):
+        dash, planning = dashboard_module(), self.planning
+        try:
+            sentence = dash.ask_sentence(sentence, planning.ASK_SENTENCE_MAX)
+        except dash.AskRefused as exc:
+            raise ValueError(str(exc)[:1].upper() + str(exc)[1:] + ".")
+        with self.lock:
+            target = self.target
+        if not target:
+            raise ValueError("Choose a project first.")
+        root = project_root(target)
+        tool = planning.ask_tool(planners(self, root))
+        if not tool:
+            raise ValueError(self.NO_ASK_TOOL)
+        with self.lock:
+            if self.ask.get("phase") in ("asking", "applying"):
+                raise ValueError("A request is already running. Wait for it to end.")
+            # A preview waiting for a decision is never replaced (review of fbba9e9): another page may be showing it, and its Apply must
+            # apply what it shows. The person applies or discards it first; the page that sent this sentence then shows that preview.
+            if self.ask.get("phase") == "preview":
+                raise AskStale("A change is waiting for your decision. Apply it or discard it before asking for another one.")
+            # Each request has its own id, random so that no page of an earlier run of this server names it by chance: apply and discard name it.
+            job = {"id": secrets.token_hex(8), "phase": "asking", "tool": tool, "started": time.time(), "pid": None, "cancel": False,
+                   "sentence": sentence, "view": None, "acts": None, "spec": None, "error": ""}
+            self.ask = job
+        threading.Thread(target=self.ask_work, args=(job, root), daemon=True).start()
+        return job["id"]
+
+
+    def ask_current(self, ask_id):
+        """The request waiting now, when the page names it (under the lock); AskStale otherwise, and nothing is done."""
+        if not isinstance(ask_id, str) or not ask_id:
+            raise AskStale("Nothing changed: the page did not say which change it showed.")
+        if ask_id != self.ask.get("id"):
+            raise AskStale("Nothing changed: the change on this page is no longer the one waiting. Look at the one shown now.")
+        return self.ask
+
+    NO_ASK_TOOL = ("No coding tool here can read the sentence with no tools and no file access, so nothing was sent. Do it by hand: "
+                   "bash .uak/bin/uak dash ui --actions lists every action and its values.")
+
+    def ask_work(self, job, root):
+        dash, planning = dashboard_module(), self.planning
+
+        def started(pid):
+            with self.lock:
+                job["pid"] = pid
+                late = job["cancel"]
+            if late:
+                kill_recorded(pid, tree=True)
+
+        def run(command, **kwargs):
+            return self.run(command, on_start=started, **kwargs)
+
+        phase, update = "failed", {}
+        try:
+            names = [e["name"] for e in dash.specs_collect(root) if "spec" in e]
+            payload = dash.ask_payload(job["sentence"], names, dash.ui_state(root, None, numbers=False))
+            text, tokens = dash.ask_run(run, planning, job["tool"], payload, planning.ASK_TIMEOUT)
+            acts, spec = dash.ask_parse(text)
+            st = dash.ui_load(root, names)
+            plan = dash.ask_plan(root, st, names, dash.ask_taken(root), acts, spec)
+            try:
+                data = dash.ui_data(root, None)
+            except Exception:  # noqa: BLE001 - the preview says the data could not be read
+                data = None
+            phase, update = "preview", {"view": dash.ask_view(plan, dash.ui_base(root, st, names)[0], data), "acts": acts, "spec": spec, "tokens": tokens}
+        except dash.AskRefused as exc:
+            phase, update = "refused", {"error": "The answer was refused and nothing changed: %s." % exc}
+        except dash.AskFailed as exc:
+            update = {"error": "Nothing changed: %s." % exc}
+        except Exception as exc:  # noqa: BLE001 - the page needs an answer, whatever happened
+            update = {"error": "Nothing changed: the request could not run (%s)." % redact(exc)[:300]}
+        with self.lock:
+            job["pid"] = None
+            if job["cancel"]:
+                job["phase"] = "cancelled"
+            else:
+                job.update(update, phase=phase)
+
+    def ask_view(self):
+        with self.lock:
+            job = dict(self.ask)
+        phase = job.get("phase", "idle")
+        out = {"phase": phase, "limit": self.planning.ASK_TIMEOUT, "max_chars": self.planning.ASK_SENTENCE_MAX}
+        if phase != "idle":
+            out.update(id=job["id"], elapsed=int(max(0, time.time() - job["started"])), sentence=job["sentence"])
+        if phase == "preview":
+            out.update(job["view"], tokens=job.get("tokens"))
+        if phase in ("failed", "refused"):
+            out["error"] = job["error"]
+        return out
+
+    def ask_discard(self, ask_id):
+        with self.lock:
+            job = self.ask_current(ask_id)
+            pid = job.get("pid") if job.get("phase") == "asking" else None
+            had = job.get("phase") in ("asking", "preview", "refused", "failed")
+            if job.get("phase") == "asking":
+                job["cancel"] = True
+            if job.get("phase") != "applying":
+                self.ask = {"phase": "idle"}
+        if pid:
+            kill_recorded(pid, tree=True)
+        return had
+
+    def ask_apply(self, ask_id):
+        """Apply the preview the page names, only while it is the one waiting; a used or replaced one is refused and nothing is applied."""
+        with self.lock:
+            job = self.ask_current(ask_id)
+            if job.get("phase") != "preview":
+                raise AskStale("Nothing changed: the change on this page is no longer the one waiting. Look at the one shown now.")
+            job["phase"] = "applying"
+            target = self.target
+        # The phase always leaves `applying` (review of fbba9e9: an unexpected exception left it there for good, and nothing could reset it).
+        why = ("The change stopped before it finished. Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back each change "
+               "that was applied.")
+        try:
+            dash = dashboard_module()
+            root = project_root(target)
+            _, why = dash.ask_apply(root, job["acts"], job["spec"], dash.ask_who(root))
+        except (OSError, ValueError, RuntimeError) as exc:
+            why = "Nothing changed: %s" % redact(exc)[:300]
+        except Exception as exc:  # noqa: BLE001 - unexpected: it may have stopped half-way, so it says how to check and take it back
+            why = ("The change stopped before it finished (%s). Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back "
+                   "each change that was applied." % redact(exc)[:300])
+        finally:
+            with self.lock:
+                if why:
+                    job.update(phase="refused", error=why[len("ask: "):] if why.startswith("ask: ") else why)
+                else:
+                    job.update(phase="applied")
+        if why:
+            raise ValueError(job["error"])
+        return len(job["acts"])
 
     def stop_run(self):
         """The Stop button: end the running action's process group. False when nothing runs."""
@@ -2714,6 +2895,8 @@ class SetupHandler(BaseHTTPRequestHandler):
                 self.reply(200, join_view(root, human))
             except (ValueError, OSError, subprocess.SubprocessError) as exc:
                 self.reply(400, refusal(exc))
+        elif self.path == "/api/dash/ask":
+            self.reply(200, self.server.ask_view())  # UAK-218: a copy of the request's state; never waits
         elif self.path == "/api/intake":
             self.reply(200, self.server.intake_view())  # UAK-164: a copy of the reading's state; never waits
         elif self.path == "/api/status":
@@ -3034,6 +3217,11 @@ class SetupHandler(BaseHTTPRequestHandler):
                     raise ValueError("Cancelling a reading accepts no options.")
                 self.reply(200, {"cancelled": self.server.intake_cancel(forget=self.path.endswith("discard"))})
                 return
+            if self.path == "/api/dash/ask/discard":
+                if set(data) - {"id"}:
+                    raise ValueError("Discarding accepts only the id of the change it shows.")
+                self.reply(200, {"discarded": self.server.ask_discard(data.get("id"))})
+                return
             if self.path == "/api/run/stop":
                 if data:
                     raise ValueError("Stopping an action accepts no options.")
@@ -3308,6 +3496,14 @@ class SetupHandler(BaseHTTPRequestHandler):
                 raise ValueError("Give the form to fill and the text to read.")
             s.intake_start(data["kind"], data.get("name", ""), data["text"], data.get("harness"))
             self.reply(202, {"phase": "reading"})
+        elif self.path == "/api/dash/ask":
+            if set(data) != {"sentence"} or not isinstance(data["sentence"], str):
+                raise ValueError("Say what you want to see on your dashboard.")
+            self.reply(202, {"phase": "asking", "id": s.ask_start(data["sentence"])})
+        elif self.path == "/api/dash/ask/apply":
+            if set(data) - {"id"}:
+                raise ValueError("Applying accepts only the id of the change it shows.")
+            self.reply(200, {"applied": s.ask_apply(data.get("id"))})
         elif self.path == "/api/idea":
             s.engine()
             root = project_root(s.target)
@@ -3615,6 +3811,8 @@ def refusal(exc):
         body["need"] = exc.need
     if isinstance(exc, WayOut):
         body["way_out"] = exc.way_out
+    if isinstance(exc, AskStale):
+        body["stale"] = True
     return body
 
 
