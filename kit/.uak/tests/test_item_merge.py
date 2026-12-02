@@ -838,8 +838,10 @@ DECL_FORMS = [
     ("X=1; declare -A L\n%s\n", "unknown", "`declare -A L` at line 1 is not the first command of its line", None),
     ("ls -A >/dev/null\n%s\n", "array", None, True),
     ("# declare -A L\n%s\n", "array", None, True),
+    ("true  # one; declare -A L\n%s\n", "array", None, True),
     ("declare -A OTHER\n%s\n", "array", None, True),
     ("echo \"declare -A L\" >/dev/null\n%s\n", "array", None, True),
+    ("echo \"one; declare -A L \" >/dev/null\n%s\n", "array", None, True),
     ("cat >/dev/null <<EOF\ndeclare -A L\nEOF\n%s\n", "array", None, True),
     ("declare -A L\nunset L\n%s\n", "array", None, True),
     ("declare -a L\n%s\n", "array", None, True),
@@ -889,6 +891,12 @@ def kind_forms(r, join, proof, spec):
             counts[kind] = counts.get(kind, 0) + 1
             if kind == "unknown":
                 continue
+        else:
+            # read as an array whatever words the file holds: a base that added it to a plain `L=(x)` joins (both sides
+            # read alike would hide a misreading)
+            got, why = join("a.sh", "L=(x)\n", form % "L=(x y)", "L=(x a)\n", spec)
+            expect(why is None and got == form % "L=(x a y)", "%r: added on the base to a plain array, joined: %r %s" % (form, got, why))
+            counts["array, base only"] = counts.get("array, base only", 0) + 1
         # the same file in the merge base, the base and the tip: one kind everywhere, joined, proved and run
         mb, base, tip, want = (form % x for x in DECL_LISTS[kind])
         got, why = join("a.sh", mb, base, tip, spec)
