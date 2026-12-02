@@ -44,10 +44,13 @@ TABLE = [
     ("https://gitlab.com/o/r/-/merge_requests/12", 2), ("https://github.example.com/o/r/pull/12", 2), ("https://www.github.com/o/r/pull/12", 2),
     ("https://GITHUB.com/o/r/pull/12", 2), ("HTTPS://github.com/o/r/pull/12", 2), ("http://github.com/o/r/pull/12", 2),
     ("git+ssh://git@github.com/o/r", 2), ("feat/a://b", 2),   # git refuses ":" in a branch name
-    # the reviewer's inputs (third round): only ASCII blanks are blanks, in Python and in the page alike (their own \S and trim differ)
-    ("\ufeff" + GH + "/pull/12", 2), ("https://\ufeffx", 2), ("https://\x1cx", 2), ("https://\x85x", 2), ("https://\u00a0", 2),
-    ("\x1c" + GH + "/pull/12", 2), ("\x85" + GH + "/pull/12\x85", 2), ("\u00a0" + GH + "/pull/12", 2), (GH + "/pull/12\u2028", 2),
-    ("https://\t", 3), ("https://\v", 3), ("https://\f", 3), ("\t" + GH + "/pull/12\r\n", 1), ("\f\v12\f", 1),
+    # the reviewer's inputs (third and fourth rounds): the blanks are those Python's strip() removes, written out for the page too. A pull
+    # request pasted with a no-break space counted before UAK-235 and still does; U+FEFF and U+200B are not blanks on either side.
+    ("\u00a0" + GH + "/pull/12", 1), (GH + "/pull/12\u2028", 1), ("\x1c" + GH + "/pull/12", 1), ("\x85" + GH + "/pull/12\x85", 1),
+    ("\u3000" + GH + "/pull/12\u2003", 1), ("\t" + GH + "/pull/12\r\n", 1), ("\f\v12\f", 1), ("\u00a012\u00a0", 1),
+    ("\ufeff" + GH + "/pull/12", 2), (GH + "/pull/12\ufeff", 2), ("\u200b" + GH + "/pull/12", 2), ("https://\ufeffx", 2), ("https://\u200bx", 2),
+    ("https://\u00a0", 3), ("https://\x1cx", 3), ("https://\x85x", 3), ("https://\u2028x", 3), ("https://\t", 3), ("https://\v", 3),
+    ("https://\f", 3), ("\ufeff12", 3),
 ]
 SENTENCE = {1: "no GitHub repository is read from the remote", 2: "no open task links one in this form", 3: "No task has an open pull request"}
 STATE = {1: "no_forge", 2: "no_forge", 3: "no_prs"}
