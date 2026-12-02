@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796243584
+Updated: 1796246945
 AVAILABLE: UAK-233 UAK-234 UAK-236 UAK-237 
 CLAIMED: UAK-235 
 BLOCKED: -
@@ -14,11 +14,11 @@ UAK-235 | CLAIMED | kit-a3 | until 1796239562 (EXPIRED: release --expired --read
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796220468 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-235 Paths: kit/.uak/bin/lib/dash.py#checks_refresh,#un_empty,#task_prs, kit/.uak/tests/test_dashboard_check
 - 1796220887 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-235 | Why: scope or criteria fixed before review
 - 1796222977 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-228 Paths: kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/lib/github.sh, kit/.uak/tests/test_merge_train.py
 - 1796224601 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-235 Paths: kit/.uak/bin/lib/dash.py#checks_refresh,#un_empty,#task_prs,#un_checks, kit/.uak/tests/test_dash
 - 1796233979 | UAK-228 | jq for all five reads; run id from the run's url string | Why: real gh 2.102.0 prints floats and <no value> in Go templates; gh's jq decodes numbers as flo
+- 1796246945 | deadline lease/UAK-235/1796239562 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
