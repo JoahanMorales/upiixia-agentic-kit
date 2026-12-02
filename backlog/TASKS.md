@@ -2286,3 +2286,16 @@ Append-only; added to .uak/TASKS.md from main. Why: adding tasks never waits for
 - **Tests:** a_discard_that_lost_says_it_was_applied, a_cancel_before_the_answer_is_not_called_stale, eight_applies_at_once_apply_once, an_apply_racing_a_discard_ends_whole
 - **Verify:** `python3 kit/.uak/tests/test_dashboard_ask_pages.py && python3 kit/.uak/tests/test_dashboard_ask.py`
 - **Next step:** `ask_discard` and `ask_apply` in kit/.uak/bin/lib/setup.py (what `discarded: false` means); `askCancel` and the stale notice in pages/setup/js-10-dash-ask.js
+## UAK-238 · Every blank is tried at each place of a pull request field
+
+- **Type:** test
+- **Priority:** P2
+- **Estimate:** 1 h
+- **Depends on:** UAK-235
+- **Paths:** kit/.uak/tests/test_dashboard_checks_pr.py, kit/.uak/tests/timings/test_dashboard_checks_pr.txt
+- **Reads:** kit/.uak/bin/lib/dash.py, pages/dash/js-21-live.js
+- **Test-First:** no (the case passes on the code as it is; it is shown to fail by breaking the code in a copy)
+- **Acceptance:** the blanks of a `PR` field are written out three times in the page (`ckIsPr`, and the start and the end of the trim in `ckElse`) and once in `task_prs`. The table of the test holds a handful of rows written by hand; with U+00A0 taken out of the page's trim at the END of the field, every test still passes (the reviewer of UAK-235, 2026-12-02, round 5). A new case generates the rows instead: each of the 29 characters Python's `strip()` removes, and U+FEFF and U+200B which are not blanks, at the start, at the end, at both ends and right after `://` of a readable pull request address, and around a number; for each row the answer of `task_prs` is the one the rule gives (a padded readable address or number is still read; a blank right after `://` leaves no address; U+FEFF and U+200B are text), and the page's own code, run under node as the file already does, gives the same answer, the case fails when any one of the four places loses any one blank: shown, in a copy of the kit, for U+00A0 and U+2028 taken out of each place in turn (eight broken copies, eight reds), and the hand-in lists them, where node is missing the case prints `SKIP … (no node)` for the half that needs the page and the result line counts it, as the file's other case does; the Python half always runs, no existing line of the test changes
+- **Tests:** every_blank_is_tried_at_each_place
+- **Verify:** `python3 kit/.uak/tests/test_dashboard_checks_pr.py`
+- **Next step:** `TABLE` and `the_page_agrees_on_every_row` in kit/.uak/tests/test_dashboard_checks_pr.py (how the page's code is taken from the generated dash.html and run under node); `ws` in `task_prs` of kit/.uak/bin/lib/dash.py
