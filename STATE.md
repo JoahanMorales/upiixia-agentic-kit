@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796189022
+Updated: 1796189060
 AVAILABLE: UAK-232 UAK-233 UAK-234 UAK-235 UAK-236 UAK-237 
 CLAIMED: UAK-228 UAK-230 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-231 | REVIEW | kit-a5 | until 1796275422
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796159232 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-218 Paths: kit/.uak/bin/lib/dash.py, kit/.uak/bin/dash, kit/.uak/bin/lib/planning.py, kit/.uak/bin/lib/setu
 - 1796159680 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-223 Paths: kit/.uak/bin/lib/regions.py, kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/lib/backlog.sh#overl
 - 1796161151 | UAK-227 | wt reads Starts on: from uak status --task; done and gate refuse any dependency not INTEGRATED; reused documented result codes | Why: Paths do not include 
 - 1796179865 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-230 UAK-231 UAK-232 UAK-233 UAK-234 UAK-235 UAK-236 UAK-237 | Why: backlog without PR (Plan-Channel: claims)
 - 1796184053 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-228 Paths: kit/.uak/bin/lib/review-merge.sh, kit/.uak/bin/lib/github.sh, kit/.uak/tests/test_merge_train.py
+- 1796189060 | allow | JoahanMorales | test change: UAK-230 | Why: One line of the_humans_own_layout_survives_an_agents_change: lay.carry(pg, [key]) now carries the second key the 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
