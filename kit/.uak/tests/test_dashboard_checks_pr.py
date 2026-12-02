@@ -2,12 +2,18 @@
 """UAK-235: what the dashboard takes as a pull request: three answers from ONE function (`task_prs`), for the Checks component
 (`checks_refresh`) and the card's empty state (`un_empty`, via `un_checks`).
   1 a pull request the kit reads: `https://github.com/O/R/pull/N` exactly, or a number (`12`, `#12`)
-  2 an address it cannot read: `scheme://` plus text without spaces (the page's `ckIsPr`) that is not answer 1: another forge, another GitHub
-    host, http, uppercase host or scheme, and a GitHub pull request URL with `/files`, `/commits`, a query or a fragment (not stripped)
-  3 none: not an address (`-`, `none` in any case, a branch, empty, spaces, a bare word, `0`, `#`, two URLs, a URL with a space).
+  2 an address it cannot read: a field that CONTAINS an address, `[A-Za-z][A-Za-z0-9+.-]*://` then one character that is not a space,
+    anywhere (the page's `ckIsPr`), and is not answer 1: another forge, another GitHub host, http, uppercase host or scheme, a GitHub pull
+    request URL with `/files`, `/commits`, a query or a fragment (not stripped), two URLs (two readable ones too: answer 1 is exact), a URL
+    and a note, a URL with a space, an address among words (`1http://x` holds `http://x`)
+  3 none: no address in it (`-`, `none` in any case, a branch, empty, spaces, a bare word, `0`, `#`, `https://` with nothing or a space after
+    it, `a://`, `://x`).
 State: a pull request of answer 1 among the open tasks decides; else any address of answer 2 gives `no_forge`; only none everywhere gives
-`no_prs`. The page's rule is read from the generated page and run under node on every row of the table. No request leaves this machine."""
+`no_prs`. The page's rule is read from the generated page and run under node on every row of the table; without node that case prints
+SKIP and the result line counts it (`failed=N skipped=K`, root AGENTS.md rule 9). No request leaves this machine."""
+import contextlib
 import importlib.util
+import io
 import json
 import re
 import shutil
@@ -27,12 +33,17 @@ TABLE = [
     ("-", 3), ("none", 3), ("None", 3), ("NONE", 3), ("", 3), ("   ", 3), ("feat/x", 3), ("feat/uak-235", 3), ("word", 3), ("#", 3), ("0", 3),
     ("12", 1), ("#12", 1), (" 12 ", 1), ("12x", 3), ("1 2", 3),
     (GH + "/pull/12", 1), (GH + "/pull/12  ", 1), (GH + "/pull/12\n", 1), ("\n" + GH + "/pull/12", 1), (GH + "/pull/0", 2),
-    (GH + "/pull/12\nfeat/x", 3), (GH + "/pull/12 https://gitlab.com/o/r/-/merge_requests/1", 3), ("https://gitlab.com/o/a b", 3),
+    (GH + "/pull/12\nfeat/x", 2), (GH + "/pull/12 https://gitlab.com/o/r/-/merge_requests/1", 2), ("https://gitlab.com/o/a b", 2),
+    # the reviewer's inputs (second round): a field that holds an address without being exactly one is answer 2, never "no pull request"
+    (GH + "/pull/12 " + GH + "/pull/13", 2), (GH + "/pull/12\n" + GH + "/pull/13", 2), (GH + "/pull/12 (draft)", 2), (GH + "/pull/12 see notes", 2),
+    ("see https://gitlab.com/o/r/-/merge_requests/1 for it", 2), ("PR:https://x.org/y", 2), ("Note HTTP://X", 2), ("12 https://x.org/y", 2),
+    ("#12 see notes", 3), ("https://", 3), ("HTTPS://", 3), ("https:// x", 3), ("https://\u00a0", 3), ("a://", 3), ("://x", 3), ("1http://x", 2),
+    ("a://b", 2),
     (GH, 2), (GH + "/", 2), (GH + "/commit/0123456789abcdef0123456789abcdef01234567", 2), (GH + "/tree/main", 2), (GH + "/issues/12", 2),
     (GH + "/pull/12/files", 2), (GH + "/pull/12/commits", 2), (GH + "/pull/12?x=1", 2), (GH + "/pull/12#issuecomment-1", 2),
     ("https://gitlab.com/o/r/-/merge_requests/12", 2), ("https://github.example.com/o/r/pull/12", 2), ("https://www.github.com/o/r/pull/12", 2),
     ("https://GITHUB.com/o/r/pull/12", 2), ("HTTPS://github.com/o/r/pull/12", 2), ("http://github.com/o/r/pull/12", 2),
-    ("git+ssh://git@github.com/o/r", 2), ("feat/a://b", 3),
+    ("git+ssh://git@github.com/o/r", 2), ("feat/a://b", 2),   # git refuses ":" in a branch name
 ]
 SENTENCE = {1: "no GitHub repository is read from the remote", 2: "no open task links one in this form", 3: "No task has an open pull request"}
 STATE = {1: "no_forge", 2: "no_forge", 3: "no_prs"}
@@ -55,11 +66,14 @@ def a_dash_is_not_a_pull_request():
         assert bool(mod.task_prs([task(value)], other=True)) == (want == 2), "task_prs other for %r" % value
     assert [n for _, n, _ in mod.task_prs([task("#12")], "o/r")] == [12]
     assert mod.task_prs([task(GH + "/pull/12")], "x/y") == []
+    # answer 1 is exact: two readable pull request URLs in one field are not counted as pull requests, with or without a slug
+    two = [task(GH + "/pull/12 " + GH + "/pull/13")]
+    assert mod.task_prs(two, "o/r") == [] and mod.task_prs(two) == [] and mod.checks_refresh("/nonexistent-out", two, "o/r", now=1)["count"] == 0
     # a closed task's value counts for nothing, whatever it says
     for v in (GH + "/pull/12", "https://gitlab.com/o/r/-/merge_requests/1"):
         assert not mod.task_prs([task(v, "INTEGRATED")], "o/r") and not mod.task_prs([task(v, "CANCELLED")], other=True)
     # a value that is not text does not raise: None is none, the others are read as their text
-    for v, want in ((None, 3), (12, 1), (0, 3), (["https://gitlab.com/o/r"], 3), ({"a": 1}, 3), (1.5, 3), (True, 3)):
+    for v, want in ((None, 3), (12, 1), (0, 3), (["https://gitlab.com/o/r"], 2), ({"a": 1}, 3), (1.5, 3), (True, 3)):
         assert answer(v) == want, "non-string %r: %d, expected %d" % (v, answer(v), want)
         mod.checks_refresh("/nonexistent-out", [task(v)], None, now=1)
         mod.un_checks({"checks": {"state": "no_forge"}, "tasks": [task(v)]})
@@ -119,20 +133,38 @@ def the_page_agrees_on_every_row():
         assert not any(o in r["say"] for o in others), (r["value"], r["say"])
 
 
-def main():
-    ran = failed = 0
-    for fn in (a_dash_is_not_a_pull_request, each_value_gives_its_state, the_page_agrees_on_every_row):
-        ran += 1
+def the_skip_is_counted():
+    # the root AGENTS.md (rule 9): a case that cannot run prints SKIP and the result line counts it. Node is hidden (shutil.which finds
+    # nothing), the page's case is run through the same loop as main, and its output is read
+    hidden, out = shutil.which, io.StringIO()
+    shutil.which = lambda name, *a, **k: None if name == "node" else hidden(name, *a, **k)
+    try:
+        with contextlib.redirect_stdout(out):
+            code = run((the_page_agrees_on_every_row,))
+    finally:
+        shutil.which = hidden
+    lines = out.getvalue().splitlines()
+    assert code == 0 and lines == ["SKIP the_page_agrees_on_every_row (no node)", "TEST_DASHBOARD_CHECKS_PR_RESULT PASS failed=0 skipped=1"], lines
+
+
+def run(cases):
+    failed = skipped = 0
+    for fn in cases:
         try:
             if fn() == "SKIP":
+                skipped += 1
                 print("SKIP %s (no node)" % fn.__name__, flush=True)
                 continue
             print("PASS %s" % fn.__name__, flush=True)
         except AssertionError as exc:
             failed += 1
             print("FAIL %s (%s)" % (fn.__name__, str(exc)[:1500]), flush=True)
-    print("TEST_DASHBOARD_CHECKS_PR_RESULT %s failed=%d" % ("PASS" if not failed else "FAIL", failed))
+    print("TEST_DASHBOARD_CHECKS_PR_RESULT %s failed=%d skipped=%d" % ("PASS" if not failed else "FAIL", failed, skipped), flush=True)
     return 1 if failed else 0
+
+
+def main():
+    return run((a_dash_is_not_a_pull_request, each_value_gives_its_state, the_page_agrees_on_every_row, the_skip_is_counted))
 
 
 if __name__ == "__main__":

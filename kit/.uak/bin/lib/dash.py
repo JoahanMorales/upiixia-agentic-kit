@@ -224,10 +224,13 @@ def task_prs(tasks, slug=None, other=False):
     """What the open tasks (not INTEGRATED or CANCELLED) hold in their PR field, the ONE place that decides it (UAK-235). Three answers:
     1. a pull request the kit reads: a GitHub pull request URL exactly `https://github.com/O/R/pull/N` (of SLUG when given), or a number
        (`12`, `#12`; its url is "" with no SLUG). Returned as [(task, number, url)].
-    2. an address it cannot read (OTHER=True returns these tasks instead): `scheme://` plus text without spaces, any case, as the page's ckIsPr
-       reads it, that is not answer 1: another forge, another GitHub host, `http`, uppercase host or scheme, and a GitHub pull request URL
-       with `/files`, a query or a fragment (not stripped: the engine stored what the task handed in, and the forge is asked for none of it).
-    3. none: `-`, `none` in any case, a branch name, empty or blank text, `0`, `#`, two URLs or a URL with a space. Not returned.
+    2. an address it cannot read (OTHER=True returns these tasks instead): a field that CONTAINS an address, anywhere and in any case, as the
+       page's ckIsPr reads it (`[A-Za-z][A-Za-z0-9+.-]*://` then one character that is not a space), and is not answer 1: another forge,
+       another GitHub host, `http`, uppercase host or scheme, a GitHub pull request URL with `/files`, a query or a fragment, two URLs, a URL
+       followed by a note, a URL with a space (not split or stripped: the engine stored what the task handed in, and the forge is asked for
+       none of it). Answer 1 stays exact: a field with two readable pull request URLs is answer 2, never two pull requests.
+    3. none: no address in it: `-`, `none` in any case, a branch name (git refuses `:` in one), empty or blank text, `0`, `#`, `https://`
+       with nothing after it. Not returned.
     A value that is not text: None is none, anything else is read as its text. Checks and the card's empty state both ask here."""
     out = []
     for t in tasks:
@@ -238,7 +241,7 @@ def task_prs(tasks, slug=None, other=False):
         m = PR_URL.fullmatch(text)
         n = None if m else re.fullmatch(r"#?([1-9][0-9]{0,8})", text)
         if other:
-            if not m and not n and re.fullmatch(r"[a-z][a-z\d+.-]*://\S+", text, re.I):
+            if not m and not n and re.search(r"[A-Za-z][A-Za-z0-9+.-]*://\S", text):
                 out.append(t)
         elif m and (slug is None or m.group(1).lower() == slug.lower()):
             out.append((t, int(m.group(2)), m.group(0)))
