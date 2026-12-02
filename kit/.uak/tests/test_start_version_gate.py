@@ -217,7 +217,7 @@ def unpublished_project_is_blocked_by_any_release(r):
 
 
 def versions_compare_as_numbers(r):
-    """UAK-154: 6.10.0 is newer than 6.9.99; 6.9.99 is not newer than 6.10.0; an unreadable version blocks nothing and says so."""
+    """UAK-154: the kit's version is newer than 6.9.99 and 6.10.0 is not newer than the kit; an unreadable version blocks nothing and says so."""
     t, env, start, kit_src, kit_bare, _ = ready_project(r, "gate-num")
     version = t / ".uak/VERSION"
 
@@ -225,14 +225,17 @@ def versions_compare_as_numbers(r):
         version.write_text(text + "\n", encoding="utf-8")
         r.run([r.git, "commit", "-qam", "chore: version " + text], cwd=t, env=env)
         r.run([r.git, "push", "-q", "origin", "main"], cwd=t, env=env)
+    # The kit under test is the newest release the clone holds (its VERSION: 6.13.0 at v6.13.0), and an older tag
+    # (6.10.0) is behind it. 6.9.99 is older than both as numbers, and a text comparison ("6.13.0" < "6.9.99") would miss it.
+    kit_version = (r.package / ".uak/VERSION").read_text(encoding="utf-8").strip()
     set_version("6.9.99")
     release(r, kit_src, kit_bare, "6.10.0")
     out = start()
-    expect(out.returncode == 0 and "START READY" in out.stdout and [l for l in out.stdout.splitlines() if l.startswith("NOTE") and "6.10.0" in l],
-           "6.10.0 is newer than 6.9.99: " + out.stdout)
-    set_version("6.11.0")
+    expect(out.returncode == 0 and "START READY" in out.stdout and [l for l in out.stdout.splitlines() if l.startswith("NOTE") and kit_version in l],
+           "%s is newer than 6.9.99: %s" % (kit_version, out.stdout))
+    set_version(kit_version)
     out = start()
-    expect("6.10.0" not in out.stdout and "TODO" not in out.stdout, "6.11.0 is not older than 6.10.0: " + out.stdout)
+    expect("6.10.0" not in out.stdout and "TODO" not in out.stdout, "%s is not older than 6.10.0: %s" % (kit_version, out.stdout))
     set_version("banana")
     out = start()
     expect(out.returncode == 0 and "TODO" not in out.stdout and [l for l in out.stdout.splitlines() if l.startswith("NOTE") and "unreadable" in l],

@@ -43,6 +43,8 @@ Then open your agent in the repo:
 | Why is a card stuck in review | `bash .uak/bin/uak timeline ID` (every move, who, which model, each reject with its reason), or click the card in `uak dash` |
 | Set up from a browser instead of the terminal | `bash ~/.uak-kit/install.sh --wizard .` (a local page: install, rules, people, plan, one button per agent; it acts only when a person runs it and ends by itself) |
 | Follow the work on one page | `bash .uak/bin/uak dash` (Edit arranges the summary, Share saves a card, a wide monitor scales the page up) |
+| Change what the dashboard shows | `bash .uak/bin/uak dash ask "SENTENCE"` (your own coding tool proposes, you see a preview and confirm); an agent uses `uak dash ui` and `--undo` takes it back |
+| Two tasks need the same file | write the function, constant or table row in `Paths` (`PATH#NAME`, `PATH#row:KEY`); the check of a plan (`uak plan`, flag `--check`) prints who will wait and what to write instead |
 | A quick check before pushing | `bash .uak/bin/smoke --affected` (the tests your change touches; the full suite runs at the merge gate) |
 | Your repo already has husky or lefthook | `bash .uak/bin/doctor` says what to add; call `bash .uak/githooks/pre-commit` and `bash .uak/githooks/pre-push "$@"` from your own hooks |
 | How the event went, in numbers | `bash .uak/bin/uak metrics`, and `bash .uak/bin/uak autopsy --out report.md` afterwards |
