@@ -45,7 +45,12 @@
   a_forge_unread_until_the_bound_goes_to_the_human  the listing of the runs fails until Merge-Train-Wait-Seconds: each
                                          member to the human ("the forge could not be read"), branch and record removed
   a_red_check_of_another_app_stands      the listing is read and holds no failed workflow run: the red stands, the task
-                                         is sent back and the line says why
+                                         is sent back and the line says why, when the read of the workflow runs agrees;
+                                         disagreeing, it waits
+  a_forge_answer_cut_short_is_unread     each of the five forge reads, answered in each wrong way (failed, empty, HTML,
+                                         JSON error, cut mid-line, cut before its end line, a wrong count or total, a
+                                         line after it, an unknown word, no answer in time) on a green and a red
+                                         candidate: a wait, nobody blamed, nothing asked, recorded, landed or sent on
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the forge is a `gh` stub in PATH that answers per commit.
 Windows runs a_conflict_names_both_tasks and one_task_is_merged_as_today only (the others take over 300 s there; the
@@ -84,9 +89,12 @@ fi
 exit 0
 """
 # gh api .../commits/SHA/check-runs | .../status | .../actions/runs?head_sha=SHA, gh run rerun|view: per commit, from files.
+# As gh does with the kit's templates, every api answer ends with `uak-end N T` (N rows, T the forge's total, `-` none).
 GH_STUB = r"""#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$MOCK_DIR/calls"
 [ "$1" = auth ] && exit 0
+end() { printf 'uak-end %s %s\n' "$1" "${2:-$1}"; }
+rows() { [ -s "$1" ] && awk 'END { print NR }' "$1" || echo 0; }
 if [ "$1" = run ]; then
   case "$2" in
     rerun) # As GitHub: refused while the run is in progress; `rerun-refuse` holds another refusal to give.
@@ -103,19 +111,23 @@ fi
 sha=$(printf '%s\n' "$2" | sed -n 's@.*/commits/\([0-9a-f]*\)/.*@\1@p;s@.*head_sha=\([0-9a-f]*\).*@\1@p' | head -n 1)
 case "$2" in
   */check-runs) [ ! -f "$MOCK_DIR/checks-fail" ] || { cat "$MOCK_DIR/checks-fail" >&2; exit 1; }
-                if [ -f "$MOCK_DIR/checks-$sha" ]; then cat "$MOCK_DIR/checks-$sha"; else cat "$MOCK_DIR/checks-default"; fi;;
-  */status) if [ -f "$MOCK_DIR/status-answer" ]; then cat "$MOCK_DIR/status-answer"; else echo 'pending|0'; fi;;
-  */protection/required_status_checks) [ ! -f "$MOCK_DIR/protection-fail" ] || cat "$MOCK_DIR/protection-fail" >&2; exit 1;;
+                f="$MOCK_DIR/checks-$sha"; [ -f "$f" ] || f="$MOCK_DIR/checks-default"; cat "$f"; end "$(rows "$f")";;
+  */status) if [ -f "$MOCK_DIR/status-answer" ]; then cat "$MOCK_DIR/status-answer"; else echo 'pending|0'; fi; echo 'uak-end 1 -';;
+  */protection/required_status_checks) # Not protected (404), unless `protection-answer` holds the names (contexts, then checks).
+                [ ! -f "$MOCK_DIR/protection-fail" ] || { cat "$MOCK_DIR/protection-fail" >&2; exit 1; }
+                [ -f "$MOCK_DIR/protection-answer" ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
+                cat "$MOCK_DIR/protection-answer"; n=$(rows "$MOCK_DIR/protection-answer"); echo "uak-end $((n / 2))+$((n - n / 2)) -";;
   *actions/runs*) # One workflow run (77) per commit: in progress while a check is, failed when one failed; none when empty.
-                  # The listing of failed runs (.id): `runs-fail` fails the call with its text, `runs-answer` is the answer.
-                  case "$*" in *'.id'*)
+                  # The listing of failed runs ({{.id}}): `runs-fail` fails the call with its text, `runs-answer` is the whole
+                  # answer as it is; `wf-answer` the same for the read of the workflow runs.
+                  case "$*" in *'{{.id}}'*)
                     [ ! -f "$MOCK_DIR/runs-fail" ] || { cat "$MOCK_DIR/runs-fail" >&2; exit 1; }
                     [ ! -f "$MOCK_DIR/runs-answer" ] || { cat "$MOCK_DIR/runs-answer"; exit 0; };;
                   *) [ ! -f "$MOCK_DIR/wf-answer" ] || { cat "$MOCK_DIR/wf-answer"; exit 0; };; esac
-                  f="$MOCK_DIR/checks-$sha"; [ -f "$f" ] || f="$MOCK_DIR/checks-default"; [ -s "$f" ] || exit 0
+                  f="$MOCK_DIR/checks-$sha"; [ -f "$f" ] || f="$MOCK_DIR/checks-default"; [ -s "$f" ] || { end 0; exit 0; }
                   run=completed; concl=success; ! grep -q failure "$f" || concl=failure
                   if grep -Eq 'in_progress|queued' "$f"; then run=in_progress; concl=; fi
-                  case "$*" in *'.id'*) echo "77|$concl";; *) echo "$run";; esac;;
+                  case "$*" in *'{{.id}}'*) echo "77|$run|$concl";; *) echo "$run|$concl";; esac; end 1;;
   *) exit 1;;
 esac
 """
@@ -676,13 +688,15 @@ def a_forge_that_cannot_be_read_blames_nobody(r):
             ("rate limit", "runs-fail", "HTTP 403: API rate limit exceeded for installation ID 1\n",
              "the forge could not be read for its failed workflow runs (gh exited 1: HTTP 403: API rate limit exceeded"),
             ("html", "runs-answer", "<!DOCTYPE html>\n<html><body>Unicorn! 502</body></html>\n",
-             "the forge could not be read for its failed workflow runs (an answer that is not a list of runs: <!DOCTYPE html> <html>"),
+             "the forge could not be read for its failed workflow runs (no end line after the last 2 row(s): the answer was cut short)"),
             ("checks 502", "checks-fail", "HTTP 502: Bad Gateway\n",
              "TRAIN: the forge could not be read for candidate %s of HACK-001" % cand),
             ("protection 502", "protection-fail", "gh: Server Error (HTTP 502)\n",
              "(GitHub could not be read for the required status checks of main (gh: Server Error (HTTP 502)))"),
-            ("status html", "status-answer", "<html>Bad Gateway</html>|0\n", "(the commit statuses of the tip are unreadable)"),
-            ("runs html", "wf-answer", "<html>\n", "(the workflow runs of the tip are unreadable)")):
+            ("status html", "status-answer", "<html>Bad Gateway</html>|0\n",
+             "(GitHub could not be read for the commit statuses of the tip (an unknown state: <html>Bad Gateway</html>))"),
+            ("runs html", "wf-answer", "<html>\n",
+             "(GitHub could not be read for the workflow runs of the tip (no end line after the last 1 row(s): the answer was cut short))")):
         (mock / knob).write_text(text, encoding="utf-8")
         out = merge(r, f, 0, "HACK-001", now=1003100 + 10 * len(said))
         (mock / knob).unlink()
@@ -722,16 +736,204 @@ def a_forge_unread_until_the_bound_goes_to_the_human(r):
 
 
 def a_red_check_of_another_app_stands(r):
-    """The listing of the runs is read and holds no failed workflow run (the red check is another app's): nothing to run
-    again, the red stands, the task goes back to its owner and the line says why."""
+    """The whole listing of the runs holds no failed workflow run (the red check is another app's): when the read of the
+    workflow runs of the same commit agrees (none failed there either), nothing to run again, the red stands, the task
+    goes back to its owner and the line says why. When they disagree (the read of the workflow runs says one failed),
+    that is no answer: the merge waits, nobody is blamed, nothing is asked or recorded (UAK-228, third review)."""
     f, mock, cand, _ = red_candidate(r, "train-other-app", 1)
-    (mock / "runs-answer").write_text("77|success\n", encoding="utf-8")
+    (mock / "runs-answer").write_text("77|completed|success\nuak-end 1 1\n", encoding="utf-8")
     out = merge(r, f, 0, "HACK-001", now=1003100)
+    text = both(out)
+    expect(out.returncode == 3 and "MERGE_WAIT HACK-001 | TRAIN: candidate %s is red (build (failure)) and the forge could not be read for its "
+           "failed workflow runs (the listing holds no failed run, and the read of the workflow runs of the same commit counts 1 failed: "
+           "they disagree): nobody was blamed" % cand in text, "disagreeing: it waits: " + text)
+    nobody_blamed(r, f, mock, ["HACK-001"], "disagreeing")
+    (mock / "wf-answer").write_text("completed|success\nuak-end 1 1\n", encoding="utf-8")
+    out = merge(r, f, 0, "HACK-001", now=1003200)
     text = both(out)
     expect(out.returncode == 3 and "MERGE_RETURNED HACK-001 | build (failure) failed on the forge for candidate %s (the forge lists no failed "
            "workflow run of it to run again: the red check is not of a workflow, so the red stands)" % cand in text, "sent back, said why: " + text)
     expect(not (mock / "rerun-asked").exists() and field(show(r, f, "queue/HACK-001.md"), "State") == "RETURNED", "no re-run, returned")
-    return "no failed workflow run: the red stands, HACK-001 returned"
+    return "the listing and the workflow runs disagree: waited; they agree, no failed workflow run: the red stands, HACK-001 returned"
+
+
+# The five reads a verdict of the train rests on, and how each can come back wrong. FAULT wraps the stub: `fault` in the mock
+# dir names a read and a mode; that read of the next calls answers so. A whole answer is the stub's (`uak-end` last).
+READS = ("checks", "status", "runswf", "runsid", "prot")
+MODES = ("exit1", "empty", "html", "json", "cutline", "cutrows", "count", "total", "after", "word", "hang")
+WORD = {"checks": "finished", "status": "okay", "runswf": "exploded", "runsid": "exploded", "prot": "build|x"}
+FAULT = r"""#!/usr/bin/env bash
+call=other
+case "$*" in
+  *check-runs*) call=checks;; */status*) call=status;; *protection*) call=prot;;
+  *actions/runs*'{{.id}}'*) call=runsid;; *actions/runs*) call=runswf;;
+esac
+real="$(dirname "$0")/gh.real"
+[ -f "$MOCK_DIR/fault" ] && [ "$(cut -d'|' -f1 "$MOCK_DIR/fault")" = "$call" ] || exec "$real" "$@"
+echo "$call" >> "$MOCK_DIR/faulted"
+answer() { "$real" "$@" > "$MOCK_DIR/fault-real" 2>/dev/null; }
+case "$(cut -d'|' -f2 "$MOCK_DIR/fault")" in
+  exit1) echo 'HTTP 502: Bad Gateway' >&2; exit 1;;
+  empty) exit 0;;
+  html) printf '<!DOCTYPE html>\n<html><body>Unicorn!</body></html>\n';;
+  json) printf '{"message":"API rate limit exceeded for installation ID 1","documentation_url":"https://docs.github.com/rest"}\n';;
+  cutline) answer "$@"; head -n 1 "$MOCK_DIR/fault-real" | awk '{ printf "%s", substr($0, 1, int(length($0) / 2) + 1) }';;
+  cutrows) answer "$@"; sed '$d' "$MOCK_DIR/fault-real";;
+  count) answer "$@"; sed '$s/^uak-end [0-9+]* /uak-end 9 /' "$MOCK_DIR/fault-real";;
+  total) answer "$@"; sed '$s/ [0-9-]*$/ 99/' "$MOCK_DIR/fault-real";;
+  after) answer "$@"; cat "$MOCK_DIR/fault-real"; echo 'build|completed|success';;
+  word) answer "$@"
+        case "$call" in
+          checks) sed '1s/|[a-z_]*|/|finished|/' "$MOCK_DIR/fault-real";;
+          status) sed '1s/^[a-z_]*|/okay|/' "$MOCK_DIR/fault-real";;
+          prot) sed '1s/$/|x/' "$MOCK_DIR/fault-real";;
+          *) sed '1s/|[a-z_]*$/|exploded/' "$MOCK_DIR/fault-real";;
+        esac;;
+  hang) sleep "${FAULT_SLEEP:-5}"; exec "$real" "$@";;
+esac
+exit 0
+"""
+# rm_train_ci itself, on a candidate the forge has tested (resumed), the coordination calls only written down: each line of
+# $3 is `read mode color`; one block a cell.
+CI_HARNESS = r"""UAK_BIN=$1 TXROOT=$2 CELLS=$3 SHA=$4
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/github.sh; do . "$UAK_BIN/$l" || exit 9; done
+rm_coord_update() { printf '%s\n' "$1" >> "$TXROOT/log"; return 0; }
+rm_train_human() { printf 'human\n' >> "$TXROOT/log"; say "MERGE_HUMAN $RM_TRAIN_LAND | $1"; }
+rm_base_config() { printf '%s' "$2"; }
+ID=HACK-001 BASE=main REMOTE_URL=https://github.com/org/repo.git RM_ENGINE=ci RM_ENGINE_CHECKS=build NOW=1003100
+while read -r read mode color; do
+  cp "$MOCK_DIR/checks-$color" "$MOCK_DIR/checks-$SHA"
+  rm -f "$MOCK_DIR/rerun-asked" "$MOCK_DIR/reruns" "$MOCK_DIR/faulted" "$TXROOT/log"
+  printf '%s|%s\n' "$read" "$mode" > "$MOCK_DIR/fault"
+  s0=$SECONDS
+  out=$( (RM_TRAIN_LAND=HACK-001 RM_TRAIN_LAND_COMMIT=$SHA RM_TRAIN_RESUMED=yes RM_TRAIN_BRANCH=uak-train/main-x RM_TRAIN_RERUN=no \
+          RM_TRAIN_FAILED= RM_TRAIN_STARTED=1003000 RM_HELD=no
+          rm_train_ci; echo "RC=$? RERUN=$RM_TRAIN_RERUN STARTED=$RM_TRAIN_STARTED") 2>&1 )
+  printf 'CELL %s %s %s secs=%s faulted=%s asked=%s log=%s\n' "$read" "$mode" "$color" "$((SECONDS - s0))" \
+    "$(cat "$MOCK_DIR/faulted" 2>/dev/null | head -n 1)" "$(cat "$MOCK_DIR/rerun-asked" 2>/dev/null | tr '\n' ' ')" "$(cat "$TXROOT/log" 2>/dev/null | tr '\n' ' ')"
+  printf '%s\n' "$out" | sed 's/^/  /'
+done < "$CELLS"
+"""
+
+
+def install_fault(r):
+    stub = Path(r.env["PATH"].split(os.pathsep)[0])
+    if not (stub / "gh.real").exists():
+        (stub / "gh").rename(stub / "gh.real")
+        (stub / "gh").write_text(FAULT, encoding="utf-8", newline="\n")
+        os.chmod(str(stub / "gh"), 0o755)
+
+
+def fault(mock, read=None, mode=None):
+    for name in ("fault", "faulted", "rerun-asked", "reruns"):
+        if (mock / name).exists():
+            (mock / name).unlink()
+    if read:
+        (mock / "fault").write_text("%s|%s\n" % (read, mode), encoding="utf-8")
+
+
+def unread_cell(read, mode, color, text, secs=0):
+    """What every cell must show: a wait that says the forge could not be read, nobody blamed, nothing sent to the human."""
+    label = "%s/%s/%s" % (read, mode, color)
+    expect("MERGE_WAIT HACK-001 | " in text and "could not be read" in text, "%s: a wait, the forge unread: %s" % (label, text[-900:]))
+    expect("MERGE_RETURNED" not in text and "MERGE_HUMAN" not in text and "OK merge" not in text, "%s: nobody blamed, nothing landed: %s" % (label, text[-900:]))
+    if mode == "word":
+        expect(WORD[read].split("|")[0] in text, "%s: the unknown word is named: %s" % (label, text[-900:]))
+    if mode == "hang":
+        expect(secs <= 6 and "no answer in" in text, "%s: stopped at the bound (%s s): %s" % (label, secs, text[-900:]))
+
+
+def a_forge_answer_cut_short_is_unread(r):
+    """Each of the five reads a verdict of the train rests on (the check runs, the commit status, the workflow runs, the
+    listing of the failed runs, the protection's required checks), answered in each wrong way (gh exits 1; exit 0 with
+    nothing, an HTML page, a JSON error object; cut in the middle of a line; cut between lines, the end line missing; the
+    end line with a wrong count, a wrong total; a line after it; an unknown word in a field; no answer within the bound),
+    on a green and on a red candidate: a wait, nobody blamed, no re-run asked or recorded, the bound's clock not reset,
+    nothing landed or sent to the human. Function level (rm_train_ci on a resumed candidate) for the whole table; full
+    `uak merge` runs for one mode of each read on each candidate, the cut listing `77|failure` + half of run 78 end to end,
+    and the forge whole again: the green lands, the red's failed jobs are asked to run again once. Why (UAK-228, third
+    review): an answer cut short with exit 0 passed a check made line by line and the task was sent back with no re-run."""
+    install_fault(r)
+    mock = Path(r.env["MOCK_DIR"])
+    sha = "c" * 40
+    (mock / "checks-green").write_text("build|completed|success\n", encoding="utf-8")
+    (mock / "checks-red").write_text("build|completed|failure\n", encoding="utf-8")
+    (mock / "protection-answer").write_text("build\nbuild\n", encoding="utf-8")
+    (mock / "rerun-sha").write_text(sha, encoding="utf-8")
+    cells = [(rd, m, c) for c in ("green", "red") for rd in READS for m in MODES]
+    (r.scratch / "cells").write_text("".join("%s %s %s\n" % c for c in cells), encoding="utf-8")
+    (r.scratch / "ci-harness.sh").write_text(CI_HARNESS, encoding="utf-8", newline="\n")
+    tx = r.scratch / "harness-tx"
+    tx.mkdir()
+    t0 = time.monotonic()
+    out = r.run([r.bash, (r.scratch / "ci-harness.sh").as_posix(), (PACKAGE / ".uak/bin").as_posix(), tx.as_posix(),
+                 (r.scratch / "cells").as_posix(), sha], env={"UAK_FORGE_READ_SECONDS": "1", "FAULT_SLEEP": "5"}, allowed=None, timeout=600)
+    blocks = re.split(r"(?m)^CELL ", out.stdout)[1:]
+    expect(len(blocks) == len(cells), "every cell ran (%d of %d): %s" % (len(blocks), len(cells), both(out)[-2000:]))
+    unread = not_read = 0
+    for (rd, m, c), block in zip(cells, blocks):
+        head, text = block.split("\n", 1)
+        meta = dict(kv.split("=", 1) for kv in head.split(" ")[3:] if "=" in kv)
+        tail = re.search(r"RC=(\d+) RERUN=(\S*) STARTED=(\S*)", text)
+        expect(head.startswith("%s %s %s " % (rd, m, c)) and tail, "cell %s %s %s: %s" % (rd, m, c, block[-900:]))
+        if rd == "runsid" and c == "green":
+            # A green candidate's verdict does not rest on the listing of failed runs: it is not read, and it lands.
+            expect(tail.group(1) == "0" and not meta.get("faulted"), "%s/%s/green: not read, green: %s" % (rd, m, block[-600:]))
+            not_read += 1
+            continue
+        expect(meta.get("faulted") == rd, "%s/%s/%s: the read was reached: %s" % (rd, m, c, block[-600:]))
+        unread_cell(rd, m, c, text, int(meta.get("secs", "0")))
+        expect(tail.group(1) == "3" and tail.group(2) == "no" and tail.group(3) == "1003000",
+               "%s/%s/%s: rc 3, no re-run recorded, the clock kept: %s" % (rd, m, c, tail.group(0)))
+        expect(not meta.get("asked") and not meta.get("log"), "%s/%s/%s: nothing asked or recorded: %s" % (rd, m, c, head))
+        unread += 1
+    took = time.monotonic() - t0
+    # Full merges: one mode of each read on each candidate (the protection's HTML page on the green one: review 3's second
+    # finding), then the cut listing, then the forge whole.
+    full = []
+    for color in ("green", "red"):
+        f = board(r, "train-cut-" + color, 1, project=CI_PROJECT, forge=True)
+        f.pr = GH_PR
+        ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
+        fault(mock)
+        out = merge(r, f, 0, "HACK-001", now=1003000)
+        cand = field(show(r, f, "queue/train.md"), "Candidate")
+        expect(out.returncode == 3 and cand, "%s: the forge tests it: %s" % (color, both(out)))
+        (mock / ("checks-" + cand)).write_text("build|completed|%s\n" % ("success" if color == "green" else "failure"), encoding="utf-8")
+        (mock / "rerun-sha").write_text(cand, encoding="utf-8")
+        picks = [("checks", "cutrows"), ("status", "word"), ("runswf", "count"), ("prot", "html" if color == "green" else "json")]
+        if color == "red":
+            picks += [("runsid", "cutline"), ("runsid", "total")]
+        now = 1003100
+        for rd, m in picks:
+            fault(mock, rd, m)
+            now += 10
+            out = merge(r, f, 0, "HACK-001", now=now)
+            expect(out.returncode == 3 and (mock / "faulted").exists(), "%s %s/%s: reached: %s" % (color, rd, m, both(out)))
+            unread_cell(rd, m, color, both(out))
+            nobody_blamed(r, f, mock, ["HACK-001"], "%s %s/%s" % (color, rd, m))
+            expect(field(show(r, f, "queue/train.md"), "Started") == "1003000", "%s %s/%s: the bound's clock kept" % (color, rd, m))
+            full.append("%s/%s/%s" % (rd, m, color))
+        fault(mock)
+        if color == "red":
+            # The reviewer's row: the listing cut inside its second line, exit 0.
+            (mock / "runs-answer").write_text("77|completed|failure\n78|completed|su", encoding="utf-8")
+            out = merge(r, f, 0, "HACK-001", now=now + 10)
+            text = both(out)
+            expect(out.returncode == 3 and "could not be read for its failed workflow runs (an answer cut short, with no final newline: 78|completed|su)" in text,
+                   "the cut listing: a wait that says so: " + text)
+            nobody_blamed(r, f, mock, ["HACK-001"], "the cut listing")
+            (mock / "runs-answer").unlink()
+            (mock / "after-rerun").write_text("build|in_progress|\n", encoding="utf-8")
+            out = merge(r, f, 0, "HACK-001", now=now + 20)
+            expect((mock / "rerun-asked").read_text(encoding="utf-8").split() == ["77"] and field(show(r, f, "queue/train.md"), "Rerun") == "yes"
+                   and "its failed jobs run again once (run 77 started)" in both(out), "the forge whole: run 77 again, once: " + both(out))
+        else:
+            out = merge(r, f, 0, "HACK-001", now=now + 10)
+            expect(out.returncode == 0 and main_of(r, f) == cand and state(r, f, "HACK-001") == "INTEGRATED", "the forge whole: it lands: " + both(out))
+    return ("table %d cells (%d reads x %d modes x 2 candidates): %d a wait, %d not read (the listing on a green candidate, which "
+            "lands) in %.0fs; full merges %d (%s), the cut listing waited; whole again: the green landed, run 77 asked once"
+            % (len(cells), len(READS), len(MODES), unread, not_read, took, len(full), ", ".join(full)))
 
 
 def a_candidate_that_can_never_pass_does_not_hold_the_queue(r):
@@ -969,7 +1171,7 @@ CASES = [a_conflict_names_both_tasks, approved_tasks_land_in_one_candidate, the_
          a_forged_candidate_branch_never_lands, rows_joined_belong_to_their_task,
          a_failed_job_is_run_again_only_when_it_really_starts, a_candidate_that_can_never_pass_does_not_hold_the_queue,
          a_red_forge_candidate_is_split_in_halves, a_forge_that_cannot_be_read_blames_nobody,
-         a_forge_unread_until_the_bound_goes_to_the_human, a_red_check_of_another_app_stands]
+         a_forge_unread_until_the_bound_goes_to_the_human, a_red_check_of_another_app_stands, a_forge_answer_cut_short_is_unread]
 
 # Windows is about six times slower at spawning git and bash than Linux: the two short scenes keep the file under 300 s.
 WINDOWS_SET = ("a_conflict_names_both_tasks", "one_task_is_merged_as_today")

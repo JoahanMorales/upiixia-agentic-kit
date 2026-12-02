@@ -77,56 +77,121 @@ pr_sync_mutate() {
   done
 }
 # The runs of one commit (UAK-228, the merge train): a train's candidate is tested once by the forge on a branch of its own.
-# A call that failed is never an answer. Each function returns 1 when the forge could not be read (gh's exit status, an
-# answer that is not the lines asked for: an HTML error page, a rate-limit message, a truncated line), with what it said
-# in GH_UNREAD, and prints nothing then; 0 with an empty output is the forge saying "none". Why (UAK-228, second review):
-# a listing that failed with HTTP 502 printed nothing, read as "no failed workflow run", and a task was sent back with
-# no re-run asked.
+# A call that failed is never an answer, and neither is one cut short (UAK-228, the merge train). Every read of the forge
+# that a verdict of the train rests on asks gh for its rows and then one last line printed by the template itself:
+# `uak-end N T`, N the rows it printed (the `len` of the list it ranged over; `A+B` for two lists), T the total the forge
+# says exists (`total_count`; `-` when the answer has none). A paginated read prints one such line a page, each page the
+# same T, and the pages' N add up to T. The answer is whole only when it ends with such a line and a newline and each end
+# line counts the rows before it: no end line, a wrong count or total, rows after the last end line, or no final newline
+# is unread (gh_complete). Each field a decision reads is then checked against the closed set the forge documents
+# (GH_RUN_STATUS, GH_CONCLUSION: an unknown word is unread, and the reason names it). A read with no answer in
+# UAK_FORGE_READ_SECONDS (default 60) is stopped and unread (gh_read). Unread: the function returns 1 with what was wrong
+# in GH_UNREAD and prints nothing. Why: a listing that failed with HTTP 502 printed nothing and read as "no failed run"
+# (second review); then one cut short with exit 0 (`77|fa`, `77|failure` and half of the next line) passed a check made
+# line by line, and the task was sent back with no re-run asked (third review).
 GH_UNREAD=
+GH_RUN_STATUS='queued|in_progress|completed|waiting|requested|pending'
+GH_CONCLUSION='success|failure|cancelled|timed_out|skipped|neutral|action_required|stale|startup_failure'
 gh_unread() { GH_UNREAD=$(printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c 1-160); [ -n "$GH_UNREAD" ] || GH_UNREAD='no answer'; return 1; }
-# gh_failed_runs REPO SHA: the ids of the workflow runs of SHA that ended in failure, one per line.
+# gh_read OUT ARGS...: `gh ARGS`, its answer in OUT and what it said on stderr in OUT.err, stopped after
+# UAK_FORGE_READ_SECONDS (the bounded wait of rm_forge_checks: the call in the background, `kill -0` until the bound).
+# Returns gh's status, or 124 when it was stopped (said in OUT.err). Why (third review of UAK-228): a forge call that
+# hung held `uak merge`, and the merge lock, for as long as it hung.
+gh_read() {
+  local out=$1 pid end secs
+  shift
+  secs=${UAK_FORGE_READ_SECONDS:-60}; case "$secs" in ''|0|*[!0-9]*) secs=60;; esac
+  gh "$@" > "$out" 2> "$out.err" < /dev/null &
+  pid=$!
+  end=$((SECONDS + secs))
+  while kill -0 "$pid" 2>/dev/null; do
+    if [ "$SECONDS" -ge "$end" ]; then
+      kill "$pid" 2>/dev/null; { wait "$pid"; } 2>/dev/null
+      printf 'no answer in %s s (UAK_FORGE_READ_SECONDS), the call was stopped\n' "$secs" >> "$out.err"; return 124
+    fi
+    sleep 0.05 2>/dev/null || sleep 1
+  done
+  wait "$pid"
+}
+# gh_complete FILE: 0 when FILE is a whole answer (see above), its rows (end lines removed) in FILE.rows; else 1 and why.
+gh_complete() {
+  local f=$1 why
+  [ -s "$f" ] || { gh_unread 'an empty answer, with no end line'; return 1; }
+  [ -z "$(tail -c 1 "$f")" ] || { gh_unread "an answer cut short, with no final newline: $(tail -n 1 "$f" | cut -c 1-60)"; return 1; }
+  if ! why=$(awk '
+      { sub(/\r$/, "") }
+      $1 == "uak-end" {
+        if (NF != 3 || $2 !~ /^[0-9]+([+][0-9]+)?$/ || $3 !~ /^([0-9]+|-)$/) { print "a malformed end line: " $0; bad = 1; exit 1 }
+        k = split($2, p, "+"); n = 0; for (i = 1; i <= k; i++) n += p[i]
+        if (n != rows) { print "the end line counts " n " row(s) and " rows " came before it"; bad = 1; exit 1 }
+        if (pages && $3 != total) { print "its pages disagree on the total (" total ", " $3 ")"; bad = 1; exit 1 }
+        total = $3; sum += rows; rows = 0; pages++; last = 1; next
+      }
+      { rows++; last = 0 }
+      END {
+        if (bad) exit 1
+        if (!pages || !last) { print "no end line after the last " rows " row(s): the answer was cut short"; exit 1 }
+        if (total != "-" && sum != total + 0) { print "it holds " sum " of the " total " the forge counts: a page is missing"; exit 1 }
+      }' "$f"); then
+    gh_unread "$why"; return 1
+  fi
+  grep -v '^uak-end ' "$f" | tr -d '\r' > "$f.rows" || :
+}
+# gh_whole OUT ARGS...: gh_read, then gh_complete. 0: the whole answer, its rows in OUT.rows. 1: unread, GH_UNREAD says why.
+gh_whole() {
+  local out=$1 rc=0
+  shift
+  GH_UNREAD=
+  gh_read "$out" "$@" || rc=$?
+  if [ "$rc" -ne 0 ]; then gh_unread "gh exited $rc: $(cat "$out.err" "$out" 2>/dev/null)"; return 1; fi
+  gh_complete "$out"
+}
+# gh_failed_runs REPO SHA: the ids of the workflow runs of SHA that ended in failure, one per line; nothing printed: the
+# whole listing holds no failed run. Every row is ID|status|conclusion, the conclusion empty only while the run goes.
 gh_failed_runs() {
-  local tmp rc=0
+  local tmp
   GH_UNREAD=
   tmp=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { gh_unread 'no temporary file to read the answer into'; return 1; }
-  gh api "repos/$1/actions/runs?head_sha=$2" --template '{{range .workflow_runs}}{{.id}}|{{.conclusion}}{{"\n"}}{{end}}' > "$tmp" 2> "$tmp.err" || rc=$?
-  if [ "$rc" -ne 0 ]; then gh_unread "gh exited $rc: $(cat "$tmp.err" "$tmp")"; rm -f "$tmp" "$tmp.err"; return 1; fi
-  # Every line is ID|conclusion (the conclusion empty while the run goes); anything else is not the list asked for.
-  if ! awk -F'|' '
-      $0 == "" { next }
-      $0 !~ /^[0-9]+[|][a-z_]*$/ { bad = 1; exit }
-      $2 == "failure" || $2 == "timed_out" || $2 == "cancelled" { ids = ids $1 "\n" }
-      END { if (bad) exit 1; printf "%s", ids }' "$tmp" > "$tmp.ids"; then
-    gh_unread "an answer that is not a list of runs: $(head -n 2 "$tmp")"; rm -f "$tmp" "$tmp.err" "$tmp.ids"; return 1
+  if ! gh_whole "$tmp" api "repos/$1/actions/runs?head_sha=$2&per_page=100" --paginate \
+      --template '{{range .workflow_runs}}{{.id}}|{{.status}}|{{.conclusion}}{{"\n"}}{{end}}uak-end {{len .workflow_runs}} {{.total_count}}{{"\n"}}'; then
+    rm -f "$tmp" "$tmp.err" "$tmp.rows"; return 1
   fi
-  cat "$tmp.ids"; rm -f "$tmp" "$tmp.err" "$tmp.ids"
+  if ! awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '
+      NF != 3 || $1 !~ /^[0-9]+$/ { print "a row that is not ID|status|conclusion: " $0; exit 1 }
+      $2 !~ st { print "an unknown status of run " $1 ": " $2; exit 1 }
+      $3 == "" && $2 != "completed" { next }
+      $3 !~ cc { print "an unknown conclusion of run " $1 ": " ($3 == "" ? "none, while completed" : $3); exit 1 }
+      $3 == "failure" || $3 == "timed_out" || $3 == "cancelled" { print $1 }' "$tmp.rows" > "$tmp.ids"; then
+    gh_unread "$(tail -n 1 "$tmp.ids")"; rm -f "$tmp" "$tmp.err" "$tmp.rows" "$tmp.ids"; return 1
+  fi
+  cat "$tmp.ids"; rm -f "$tmp" "$tmp.err" "$tmp.rows" "$tmp.ids"
 }
 # gh_rerun_failed REPO SHA: asks the forge to run again, once, only the failed jobs of each failed run of SHA, with no
-# change, and says what it answered, one line a run: `started ID`, or `refused ID: its message`. Nothing printed: the
-# listing was read and holds no failed workflow run. The listing could not be read: `unread: what the forge said`, return
-# 1, and nothing is asked. Why (UAK-228 review): the answer was ignored, and a re-run GitHub refused (the run was still in
-# progress) was recorded as done; the job that failed by chance was then blamed on a task.
+# change, and says what it answered, one line a run: `started ID`, or `refused ID: its message` (no answer in time is a
+# refusal too). Nothing printed: the whole listing holds no failed workflow run. The listing unread: `unread: what was
+# wrong`, return 1, and nothing is asked. Why (UAK-228 review): the answer was ignored, and a re-run GitHub refused (the
+# run was still in progress) was recorded as done; the job that failed by chance was then blamed on a task.
 gh_rerun_failed() {
-  local id msg ids
+  local id ids
   ids=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { printf '%s\n' 'unread: no temporary file to read the answer into'; return 1; }
   if ! gh_failed_runs "$1" "$2" > "$ids"; then rm -f "$ids"; printf 'unread: %s\n' "${GH_UNREAD:-no answer}"; return 1; fi
   for id in $(cat "$ids"); do
-    if msg=$(gh run rerun "$id" --failed -R "$1" 2>&1); then printf 'started %s\n' "$id"
-    else printf 'refused %s: %s\n' "$id" "$(printf '%s' "$msg" | tr '\r\n' '  ' | cut -c 1-200)"; fi
+    if gh_read "$ids.rr" run rerun "$id" --failed -R "$1"; then printf 'started %s\n' "$id"
+    else printf 'refused %s: %s\n' "$id" "$(cat "$ids.rr.err" "$ids.rr" 2>/dev/null | tr '\r\n' '  ' | sed 's/  */ /g;s/ $//' | cut -c 1-200)"; fi
   done
-  rm -f "$ids"
+  rm -f "$ids" "$ids.rr" "$ids.rr.err"
 }
 # gh_failed_lines REPO SHA: the last lines that failed in the failed jobs of SHA (five a run), one line each, for the task
 # that is sent back. A listing or a log that could not be read is said in a line of its own (it never makes a verdict:
 # the verdict was read before, from the checks).
 gh_failed_lines() {
-  local id ids log
+  local id ids
   ids=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || return 0
   if ! gh_failed_runs "$1" "$2" > "$ids"; then rm -f "$ids"; printf '%s\n' '(the failed lines could not be read from the forge)'; return 0; fi
   for id in $(cat "$ids"); do
-    if log=$(gh run view "$id" -R "$1" --log-failed 2>/dev/null); then
-      printf '%s\n' "$log" | grep -Ei 'error|fail|assert|exit' | tail -n 5
+    if gh_read "$ids.log" run view "$id" -R "$1" --log-failed; then
+      grep -Ei 'error|fail|assert|exit' "$ids.log" | tail -n 5
     else printf '%s\n' "(the log of run $id could not be read from the forge)"; fi
   done | cut -c 1-200
-  rm -f "$ids"
+  rm -f "$ids" "$ids.log" "$ids.log.err"
 }
