@@ -1,7 +1,7 @@
-# measured 2026-12-02 46873537367
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 358.7 s (46873537367), macos 750.7 s (46873537367), windows 137.1 s (46873537367)
+# measured 2026-12-02 46910343543
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 437.2 s (46910343543), macos 852.7 s (46910343543), windows 96.4 s (46910343543)
 # UAK-228 second review: eighteen scenes (three new: a forge that cannot be read, unread until the bound, a red check of
 # another app; two more boards in the bound's scene), measured on the PR's run; Windows runs the two short scenes only
 # (a_conflict_names_both_tasks, one_task_is_merged_as_today), as before
-ci 939
-windows 172
+ci 1066
+windows 121
