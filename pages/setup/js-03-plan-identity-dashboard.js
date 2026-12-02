@@ -381,6 +381,7 @@
           // The first claim of an agent shows without a reload: the team view reads the claims again every 20 s.
           if (name === "start") startTimer = setInterval(function () { if (!document.hidden && !gone) loadTeam().then(function () { drawStart(state); }); }, 20000);
           if (name === "dashboard" && !dashboardLoading) loadDashboard();
+          if (name === "dashboard") askLoad();
           if (focus !== false) {
             var heading = el("screen-" + name).querySelector("h1");
             if (heading) heading.focus({ preventScroll: true });
