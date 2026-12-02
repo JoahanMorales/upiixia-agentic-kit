@@ -29,11 +29,12 @@
     no_tool: () => L('The forge tool, gh, is not found on this computer. Install it from:'), no_network: () => L('No network: the forge could not be reached.')
   };
   var CK_AGAIN = () => L('The dashboard asks again when it is rebuilt, a minute after the last ask at the earliest.');
-  // A pull request is an address: a value of the PR field that is a URL (scheme://...), the only kind done.sh takes as one (--pr https://...). Every
-  // other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or None: Review-Mode: claims or
-  // a remote not on GitHub), the task's branch (done --pr BRANCH; a branch name holds no "://"), or nothing. A rule, not a list of those words.
-  function ckIsPr(v) { return /^[a-z][a-z\d+.-]*:\/\/\S+$/i.test(String(v || "").trim()); }
-  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).trim()); }   // an address that is not PR_URL in dash.py: elsewhere, or GitHub in another form
+  // A pull request is an address: a value of the PR field that CONTAINS a URL (scheme:// then a character that is not a space, anywhere, any case),
+  // the only kind done.sh takes as one (--pr https://..., spaces and all). The rule is task_prs's in dash.py: two URLs, a URL and a note, a URL with a
+  // space hold an address. Every other value means the task has none: `-` (claim.sh, and done.sh outside the gate), `none` (done --pr none, NONE or
+  // None: Review-Mode: claims or a remote not on GitHub), the task's branch (done --pr BRANCH; git refuses ":" in a branch name), or nothing.
+  function ckIsPr(v) { return /[A-Za-z][A-Za-z0-9+.-]*:\/\/[^ \t\n\r\f\v\x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]/.test(String(v || "")); }   // the blanks written out are those of dash.py's task_prs (what Python's strip() removes): \S and trim() take U+FEFF and not U+0085 or U+001C..1F
+  function ckElse(t) { return t.state !== "INTEGRATED" && t.state !== "CANCELLED" && ckIsPr(t.pr) && !/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/[1-9]\d{0,8}$/.test(String(t.pr).replace(/^[ \t\n\r\f\v\x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+|[ \t\n\r\f\v\x1c-\x1f\x85\xa0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]+$/g, "")); }   // an address that is not PR_URL in dash.py: elsewhere, or GitHub in another form
   var CK_AUTH = /\bHTTP 401\b|bad credentials|gh auth login|not logged in|authenticat/i;   // the first line of gh's stderr, kept by ask_forge: a token refused, or no sign-in
   function ckEmpty(c, d) {
     var st = c.state === "ok" ? "no_prs" : c.state, why = c.why || "";
