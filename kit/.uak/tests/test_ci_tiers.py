@@ -104,7 +104,7 @@ def main_runs_the_whole_matrix(r):
     expect(jobs <= 25, "the whole matrix is at most 25 jobs (discover, 8 suite shards, Windows shards; the human raised it from 22 on 2026-12-01): %d" % jobs)
     ci = workflow()
     head = ci.split("\njobs:")[0]
-    expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*\]", head) is not None and re.search(r"(?s)push:.*tags:", head) is not None, "main and tags are triggers")
+    expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*,\s*'uak-train/\*\*'\s*\]", head) is not None and re.search(r"(?s)push:.*tags:", head) is not None, "main and tags are triggers")
     expect(re.search(r"cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}", ci) is not None, "only a pull request run is cancelled: every commit on main keeps its result")
     return "%d jobs on main" % jobs
 
@@ -1083,6 +1083,91 @@ TESTS = TESTS + [one_stale_entry_cannot_trip_the_slow_rule, truly_slow_job_trips
                  bound_kill_reaches_the_grandchild, event_text_lint_reads_expressions,
                  shard_replays_do_not_read_the_live_table, cancelled_driver_leaves_no_test_running,
                  bound_timeout_takes_the_whole_tree]
+
+
+def a_train_candidate_runs_the_matrix_and_main_does_not_run_it_again(r):
+    """UAK-228: `uak merge` (Merge-Engine: ci) pushes the candidate to uak-train/BASE-SHA12 and moves main to that same commit
+    only when its runs are green. The candidate's push runs the whole matrix; the push of main to the commit it tested runs
+    only discover and `ci` (tier `tested`, naming the run); without such a run main runs the whole matrix as before."""
+    cs = select_module()
+    sha, url = "a" * 40, "https://github.com/o/r/actions/runs/7"
+    tier, why = cs.decide("push", [], "", [], ref="refs/heads/uak-train/main-aaaaaaaaaaaa")
+    expect(tier == "full", "a push of a train's candidate runs the whole matrix: %s %s" % (tier, why))
+    tier, why = cs.decide("push", [], "", [], ref="refs/heads/main", tested=url)
+    expect(tier == "tested" and url in why, "main pushed to a commit a candidate passed names that run and runs nothing again: %s %s" % (tier, why))
+    for event, ref, want in (("push", "refs/tags/v7.0.0", "full"), ("push", "refs/heads/uak-train/main-x", "full"), ("pull_request", "refs/pull/1/merge", "first")):
+        got, _ = cs.decide(event, [], "", [("M", "docs/x.md")] if event == "pull_request" else [], ref=ref, tested=url)
+        expect(got == want, "only a push of main is spared by a tested run: %s %s -> %s" % (event, ref, got))
+    expect(cs.decide("push", [], "", [], ref="refs/heads/main")[0] == "full", "main with no tested run runs the whole matrix")
+    m = cs.matrices("tested", cs.select([]))
+    expect(m == {"shards": [], "wshards": []}, "the tier tested runs no test job: %s" % m)
+    out = cs.github_output("tested", why, m)
+    expect(re.search(r"(?m)^planned=discover$", out) and re.search(r"(?m)^tier=tested$", out), "the gate is told only discover was planned: %s" % out[:200])
+    skipped = {"discover": {"result": "success"}, "suite": {"result": "skipped"}, "windows": {"result": "skipped"}}
+    expect(cs.gate(skipped, ["discover"]) == [], "ci passes on main when discover succeeded and the matrix was not planned")
+    expect(cs.gate(dict(skipped, discover={"result": "failure"}), ["discover"]) != [], "a failed discover still fails ci on main")
+    expect(cs.gate(skipped, ["discover", "suite", "windows"]) != [], "a skipped matrix the tier planned still fails ci")
+    expect(url in cs.report("tested", why, [], cs.select([]), m, markdown=True), "the summary names the run that tested the commit")
+    # which run counts: this workflow's, a push of uak-train/..., exactly this commit, completed with success, its ci job a success
+    good = {"id": 7, "head_sha": sha, "head_branch": "uak-train/main-aaaaaaaaaaaa", "event": "push", "path": ".github/workflows/test.yml",
+            "status": "completed", "conclusion": "success", "html_url": url}
+    jobs = {7: [{"name": "discover", "conclusion": "success"}, {"name": "ci", "conclusion": "success"}]}
+    expect(cs.tested_by(sha, [good], jobs.get)[0] == url, "a green candidate run of the commit tested it")
+    for why_not, run, jobs_ in (("another commit", dict(good, head_sha="b" * 40), jobs), ("a feature branch", dict(good, head_branch="feat/uak-1"), jobs),
+                                ("main's own earlier run", dict(good, head_branch="main"), jobs), ("a pull request", dict(good, event="pull_request"), jobs),
+                                ("still running", dict(good, status="in_progress", conclusion=None), jobs), ("red", dict(good, conclusion="failure"), jobs),
+                                ("cancelled", dict(good, conclusion="cancelled"), jobs), ("another workflow", dict(good, path=".github/workflows/pages.yml"), jobs),
+                                ("no ci job", good, {7: [{"name": "discover", "conclusion": "success"}]}),
+                                ("a red ci job", good, {7: [{"name": "ci", "conclusion": "failure"}]}), ("this run itself", good, jobs)):
+        got, said = cs.tested_by(sha, [run], jobs_.get, own_id="7" if why_not == "this run itself" else "")
+        expect(got == "", "%s does not count as the run that tested the commit: %s" % (why_not, said))
+    # the command: what the forge answers, and a forge that cannot be read (the whole matrix runs)
+    keep = cs._gh
+    try:
+        with tempfile.TemporaryDirectory(prefix="uak-ci-tested-") as tmp:
+            envf = Path(tmp) / "env"
+            cs._gh = lambda *a: json.dumps({"workflow_runs": [good]} if "jobs" not in a[1] else {"jobs": jobs[7]})
+            expect(cs.cmd_tested(["--sha", sha, "--repo", "o/r", "--run-id", "9", "--github-env", str(envf)]) == 0, "tested exits 0")
+            expect(envf.read_text(encoding="utf-8") == "TESTED_RUN=%s\n" % url, "tested hands the run to the pick step: %r" % envf.read_text(encoding="utf-8"))
+
+            def down(*a):
+                raise SystemExit("ci_select: gh api failed: HTTP 502")
+            cs._gh = down
+            envf.write_text("", encoding="utf-8")
+            expect(cs.cmd_tested(["--sha", sha, "--repo", "o/r", "--github-env", str(envf)]) == 0 and envf.read_text(encoding="utf-8") == "",
+                   "a forge that cannot be read sets nothing and does not fail discover")
+    finally:
+        cs._gh = keep
+    # the workflow: the trigger, the step that asks, the jobs it spares, and what a red main means
+    ci = workflow()
+    head = ci.split("\njobs:")[0]
+    expect(re.search(r"(?s)push:\s*\n\s*branches:\s*\[[^\]]*'uak-train/\*\*'[^\]]*\]", head), "a push of a uak-train/ branch runs the workflow: %s" % head[-400:])
+    m_t = re.search(r"(?ms)^      - id: tested\n(.*?)(?=^      - )", ci)
+    expect(m_t and "if: github.event_name == 'push' && github.ref == 'refs/heads/main'" in m_t.group(1) and "ci_select.py tested" in m_t.group(1)
+           and "--github-env \"$GITHUB_ENV\"" in m_t.group(1), "discover asks for the tested run on a push of main only: %s" % (m_t.group(1) if m_t else "no step"))
+    expect(ci.index("- id: tested") < ci.index("- id: pick"), "the tested step runs before pick")
+    disc = re.search(r"(?s)\n  discover:\n(.*?)(?=\n  [a-z][a-z-]*:\n)", ci).group(1)
+    expect(re.search(r"(?m)^      actions: read", disc), "discover may read the runs of the commit (actions: read)")
+    for job in ("suite", "windows"):
+        body = re.search(r"(?s)\n  %s:\n(.*?)(?=\n  [a-z][a-z-]*:\n)" % job, ci).group(1)
+        expect(re.search(r"(?m)^    if: needs\.discover\.outputs\.tier != 'tested'", body), "%s is skipped when the commit was tested" % job)
+    red = re.search(r"(?s)\n  red-main:(.*?)(?=\n  [a-z][a-z-]*:\n|\Z)", ci).group(1)
+    expect("github.ref == 'refs/heads/main'" in red, "a red candidate is not a red main: the issue job runs for main only")
+    with tempfile.TemporaryDirectory(prefix="uak-ci-pick-") as tmp:
+        tmp = Path(tmp)
+        p, got = run_pick_step(cs, tmp, {"EVENT": "push", "REF": "refs/heads/uak-train/main-aaaaaaaaaaaa"})
+        expect(p.returncode == 0 and re.search(r"(?m)^tier=full$", got), "the pick step runs the whole matrix for a candidate: %s" % (p.stdout[-300:] + got[:200]))
+        os.environ["TESTED_RUN"] = url
+        try:
+            p, got = run_pick_step(cs, tmp, {"EVENT": "push", "REF": "refs/heads/main"})
+        finally:
+            del os.environ["TESTED_RUN"]
+        expect(p.returncode == 0 and re.search(r"(?m)^tier=tested$", got) and re.search(r"(?m)^planned=discover$", got) and url in got,
+               "the pick step reads TESTED_RUN and plans nothing more: %s" % (p.stdout[-300:] + got[:300]))
+    return "candidate full, main tested, %d runs that do not count" % 11
+
+
+TESTS = TESTS + [a_train_candidate_runs_the_matrix_and_main_does_not_run_it_again]
 
 
 def main():

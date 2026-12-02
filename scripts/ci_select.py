@@ -6,6 +6,7 @@
     python3 scripts/ci_select.py run --kind smoke --retry --job NAME --out result.json test_a test_b
     python3 scripts/ci_select.py gate                 # reads NEEDS (toJSON(needs)) and PLANNED; fails unless discover and every planned job succeeded
     python3 scripts/ci_select.py issue --sha SHA --run-id ID --repo OWNER/REPO [--apply]
+    python3 scripts/ci_select.py tested --sha SHA --repo OWNER/REPO --run-id ID [--github-env FILE]   # the merge train's run of SHA
     python3 scripts/ci_select.py browser-install --dir DIR --playwright X.Y.Z [--node-playwright X.Y.Z] [--github-env FILE]
     python3 scripts/ci_select.py browser-check       # Chromium launches from Python's Playwright (and Node's, with UAK_TEST_NODE_PLAYWRIGHT)
 
@@ -13,8 +14,8 @@ Why: every push of every pull request paid the whole matrix (19 jobs, macOS 15 t
 wait for a runner). Two tiers: a pull request runs the whole suite on Linux and, on macOS and Windows, the test files it
 adds or edits, the tests that name a command or a library it touches (the selector of `smoke --affected`, kit/.uak/bin/lib/
 tests.sh, WITHOUT its escalation to the whole suite: a shared file is listed as "runs on main") and a fixed portability set
-(kit_lint.PORTABILITY_SET). Main and tags run the whole matrix. The workflow always runs and decides here, so the one
-required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
+(kit_lint.PORTABILITY_SET). Main, tags and merge-train candidates (uak-train/**) run the whole matrix; main runs no test job
+again for a commit whose candidate passed (tier `tested`). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
 import argparse
 import json
 import os
@@ -74,8 +75,11 @@ def forced_by(changed):
     return ""
 
 
-def decide(event, labels, dispatch_tier, changed, ref=""):
-    """('full'|'first', why). Push and tags: the second tier. A pull request: the first, unless the label or the files say otherwise."""
+def decide(event, labels, dispatch_tier, changed, ref="", tested=""):
+    """('full'|'first'|'tested', why). Push and tags: the second tier. A pull request: the first, unless the label or the files say
+    otherwise. A push of main to a commit a merge train's candidate already passed (`tested`, that run's URL): nothing runs again."""
+    if event == "push" and ref == "refs/heads/main" and tested:
+        return "tested", "this commit was tested by %s: the whole matrix passed there (a merge train's candidate, uak merge)" % tested
     if event == "push":
         return "full", "a push to %s runs the whole matrix" % (ref or "main or a tag")
     if event == "workflow_dispatch":
@@ -241,6 +245,8 @@ def predict(sel):
 
 def matrices(tier, sel, full_shards=None, full_windows=None):
     """The job matrices the workflow runs: {"shards": [{os, n, tests, checks}], "wshards": [{n, tests}]}."""
+    if tier == "tested":   # the commit's whole matrix already passed on its candidate branch: no job runs it again
+        return {"shards": [], "wshards": []}
     linux = full_shards or lint.ci_shards(4)
     shards = [dict(s, os="ubuntu-latest", checks=s["n"] == 1) for s in linux]
     if tier == "full":
@@ -265,6 +271,9 @@ def report(tier, why, changed, sel, m, markdown=False):
     lines = ["%stier: %s (%s)" % (h, tier, why), "changed files: %d" % len(changed)]
     if tier == "full":
         lines.append("the whole matrix runs (%d jobs): nothing is left for main" % job_count(m))
+        return "\n".join(lines) + "\n"
+    if tier == "tested":
+        lines.append("no test job runs: the same commit already passed the whole matrix on its candidate branch")
         return "\n".join(lines) + "\n"
     for system, label in (("macos", "macOS"), ("windows", "Windows")):
         p = pred[system]
@@ -1126,6 +1135,57 @@ def plan_issue(sha, failed_jobs, failed_both, pr, open_issues, run_url, ci_resul
     return {"action": "create", "title": RED_TITLE + short, "body": body}
 
 
+# ---- the merge train (UAK-228) --------------------------------------------------------------------------------------
+# `uak merge` with Merge-Engine: ci pushes the candidate to a branch uak-train/BASE-SHA12; this workflow runs the whole
+# matrix there, and when it is green the kit moves main to that same commit. That push of main must not pay the matrix a
+# second time for the commit that was just tested: discover asks for the train's run of the commit and, when it passed,
+# the tier is `tested` and no test job runs (the run ends at once and names the run that tested it).
+TRAIN_PREFIX = "uak-train/"
+WORKFLOW_PATH = ".github/workflows/test.yml"
+
+
+def tested_by(sha, runs, jobs_of, own_id=""):
+    """(the html_url of the run that tested `sha` on a train branch, why). A run counts when it is this workflow's, of a
+    push to uak-train/..., of exactly this commit, completed with success, and its job `ci` concluded success.
+    `jobs_of(run_id)` returns the jobs of a run ([{name, conclusion}])."""
+    seen = []
+    for run in runs:
+        if str(run.get("id")) == str(own_id) or run.get("head_sha") != sha:
+            continue
+        if not str(run.get("head_branch") or "").startswith(TRAIN_PREFIX) or run.get("event") != "push":
+            continue
+        if str(run.get("path") or WORKFLOW_PATH).split("@")[0] != WORKFLOW_PATH:   # another workflow's run proves nothing here
+            continue
+        if run.get("status") != "completed" or run.get("conclusion") != "success":
+            seen.append("%s is %s/%s" % (run.get("html_url"), run.get("status"), run.get("conclusion")))
+            continue
+        ci = [j for j in jobs_of(run.get("id")) if j.get("name") == "ci"]
+        if ci and all(j.get("conclusion") == "success" for j in ci):
+            return run.get("html_url") or str(run.get("id")), "its job ci passed"
+        seen.append("%s has no successful ci job" % run.get("html_url"))
+    return "", ("; ".join(seen) or "no run of a uak-train/ branch tested %s" % sha[:12])
+
+
+def cmd_tested(argv):
+    ap = argparse.ArgumentParser(prog="ci_select.py tested", description="the merge train's run that already tested this commit, if any")
+    ap.add_argument("--sha", required=True)
+    ap.add_argument("--repo", required=True)
+    ap.add_argument("--run-id", default="")
+    ap.add_argument("--github-env", help="append TESTED_RUN=URL to this file (GITHUB_ENV) when a run tested the commit")
+    a = ap.parse_args(argv)
+    # Any failure to read the forge runs the whole matrix: the safe side, never a commit of main that nothing tested.
+    try:
+        runs = json.loads(_gh("api", "repos/%s/actions/runs?head_sha=%s&event=push&per_page=100" % (a.repo, a.sha))).get("workflow_runs", [])
+        url, why = tested_by(a.sha, runs, lambda rid: json.loads(_gh("api", "repos/%s/actions/runs/%s/jobs?per_page=100" % (a.repo, rid))).get("jobs", []), a.run_id)
+    except (SystemExit, ValueError) as exc:
+        url, why = "", "the runs of the commit could not be read (%s): the whole matrix runs" % str(exc)[:200]
+    print("tested: %s (%s)" % (url or "no", why))
+    if url and a.github_env:
+        with open(a.github_env, "a", encoding="utf-8") as fh:
+            fh.write("TESTED_RUN=%s\n" % url)
+    return 0
+
+
 def _gh(*args):
     r = subprocess.run(["gh"] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     if r.returncode != 0:
@@ -1296,7 +1356,7 @@ def cmd_browser_install(argv):
 # ---- the command line ------------------------------------------------------------------------------------------------
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"run": cmd_run, "gate": cmd_gate, "issue": cmd_issue, "browser-check": cmd_browser_check, "browser-install": cmd_browser_install}
+    commands = {"run": cmd_run, "gate": cmd_gate, "issue": cmd_issue, "tested": cmd_tested, "browser-check": cmd_browser_check, "browser-install": cmd_browser_install}
     if argv and argv[0] in commands:
         return commands[argv[0]](argv[1:])
     ap = argparse.ArgumentParser(description="the files a pull request runs on macOS and Windows, and the predicted seconds")
@@ -1308,6 +1368,7 @@ def main(argv=None):
     ap.add_argument("--ref", default="")
     ap.add_argument("--labels", default="", help="the pull request's labels, comma separated")
     ap.add_argument("--dispatch-tier", default="", help="workflow_dispatch input: full or first")
+    ap.add_argument("--tested-run", default="", help="the URL of the merge train's run that already tested this commit (ci_select.py tested)")
     ap.add_argument("--full-shards", help="JSON of the suite's shards (kit_lint.py --ci-shards), used on the second tier")
     ap.add_argument("--full-windows", help="JSON of the Windows shards (kit_lint.py --ci-windows), used on the second tier")
     ap.add_argument("--github-output", action="store_true", help="print tier, reason, shards and wshards for $GITHUB_OUTPUT")
@@ -1321,7 +1382,7 @@ def main(argv=None):
         changed = []
     else:
         ap.error("give BASE and HEAD (or --changed)")
-    tier, why = decide(a.event, [l for l in a.labels.split(",") if l], a.dispatch_tier, changed, ref=a.ref)
+    tier, why = decide(a.event, [l for l in a.labels.split(",") if l], a.dispatch_tier, changed, ref=a.ref, tested=a.tested_run)
     sel = select(changed)
     m = matrices(tier, sel, json.loads(a.full_shards) if a.full_shards else None, json.loads(a.full_windows) if a.full_windows else None)
     if a.github_output:

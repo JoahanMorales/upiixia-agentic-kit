@@ -83,7 +83,7 @@ resolve_task_tip() {
   branch=$(field "$RECORD" Branch); worktree=$(field "$RECORD" Worktree)
   git check-ref-format "refs/heads/$branch" >/dev/null 2>&1 || { RM_REASON='Invalid task branch'; return 1; }
   if git -C "$TX" ls-remote --exit-code --heads origin "$branch" >/dev/null 2>&1; then
-    git -C "$TX" fetch -q origin "refs/heads/$branch:refs/uak/task" || { RM_REASON='Could not read the remote task branch'; return 1; }
+    git -C "$TX" fetch -q origin "+refs/heads/$branch:refs/uak/task" || { RM_REASON='Could not read the remote task branch'; return 1; }
     RM_TIP=$(git -C "$TX" rev-parse refs/uak/task) || return 1
     # A newer local HEAD also invalidates the review; push first to remove ambiguity.
     if [ -d "$worktree" ] && [ "$(git -C "$worktree" symbolic-ref --short HEAD 2>/dev/null)" = "$branch" ]; then
@@ -512,11 +512,29 @@ rm_authority_check() {
   fi
   return 0
 }
+# The human queue entry of $ID (RECORD, CLAIM, RM_QUEUE_REASON): the queue, Next, the worklog, one message to the human
+# (not a second one for the same reason) and the other task of a conflict named to the owner.
+rm_human_entry() {
+  local again=no
+  # The same reason already waits for the human: no second message. Why (Hacktoberfest): the human queue got the
+  # same reason twice for two tasks.
+  [ "$(field "$TX/queue/$ID.md" State)" = HUMAN ] && [ "$(field "$TX/queue/$ID.md" Reason)" = "$(one_line "$RM_QUEUE_REASON")" ] && again=yes
+  printf '%s\n' "ID: $ID" 'State: HUMAN' "Owner: $AGENT" "Updated: $NOW" "Reason: $(one_line "$RM_QUEUE_REASON")" > "$TX/queue/$ID.md"
+  if [ -f "$RECORD" ]; then
+    put "$RECORD" Next "Humano: $(one_line "$RM_QUEUE_REASON")"
+    [ ! -f "$CLAIM" ] || put "$CLAIM" Next "Humano: $(one_line "$RM_QUEUE_REASON")"
+    WL=$(field "$RECORD" Worklog); STATE=$(field "$RECORD" State)
+    [ ! -f "$TX/$WL" ] || { update_summary_field Next "Humano: $RM_QUEUE_REASON"; event "merge rechazado; $RM_QUEUE_REASON"; }
+  fi
+  [ "$again" = yes ] || msg_append human human "$ID" "Merge of $ID in human queue: $RM_QUEUE_REASON"
+  # The other task of a conflict is named to the task's owner too (UAK-228).
+  [ -z "${RM_CONFLICT_WITH:-}" ] || [ "$again" = yes ] || msg_append "task:$ID" request "$ID" "$RM_CONFLICT_WITH"
+}
 rm_coord_mutate() {
   local lock="$TX/queue/merge-lock.md" until current_base
   RECORD=$(task_file); CLAIM=$(claim_file); mkdir -p "$TX/queue"
   case "$RM_ACTION" in
-    enqueue|lock|finalize)
+    enqueue|lock|finalize|check)
       # Merged by another agent while this one waited for the queue: done, not a human problem.
       # Why (Chilangatón): the owner's merge waited on "Queue busy" while an adopter merged PB-024; it then went
       # to the human queue as "Task without claim" and wrote "Humano: …" on the INTEGRATED record.
@@ -556,27 +574,21 @@ rm_coord_mutate() {
       # it, because the token is the temp dir name; 16 enqueues by 5 identities waited.
       if [ -f "$lock" ] && ! rm_lock_owned && ! { [ "$(field "$lock" Owner)" = "$AGENT" ] && [ "$(field "$lock" Task)" = "$ID" ]; }; then
         RM_REASON='Queue busy'; return 4; fi
+      # A lock of this identity on this task left by a merge that was stopped (the train says it starts again).
+      RM_TAKEN_BACK=
+      [ ! -f "$lock" ] || rm_lock_owned || RM_TAKEN_BACK=$(field "$lock" Token)
       printf '%s\n' "Owner: $AGENT" "Task: $ID" "Token: $RM_TOKEN" "Lease-Until: $((NOW + RM_LOCK_LEASE))" "Updated: $NOW" > "$lock"
       put "$TX/queue/$ID.md" State MERGING;;
     human)
       # Merged meanwhile (another agent's merge, or `integrate` after a forge merge): release the lock, nothing else.
       if [ "$(field "$RECORD" State)" = INTEGRATED ]; then rm_lock_owned && rm -f "$lock"; return 0; fi
-      # The same reason already waits for the human: no second message. Why (Hacktoberfest): the human queue got the
-      # same reason twice for two tasks.
-      local again=no
-      [ "$(field "$TX/queue/$ID.md" State)" = HUMAN ] && [ "$(field "$TX/queue/$ID.md" Reason)" = "$(one_line "$RM_QUEUE_REASON")" ] && again=yes
-      printf '%s\n' "ID: $ID" 'State: HUMAN' "Owner: $AGENT" "Updated: $NOW" "Reason: $(one_line "$RM_QUEUE_REASON")" > "$TX/queue/$ID.md"
-      if [ -f "$RECORD" ]; then
-        put "$RECORD" Next "Humano: $(one_line "$RM_QUEUE_REASON")"
-        [ ! -f "$CLAIM" ] || put "$CLAIM" Next "Humano: $(one_line "$RM_QUEUE_REASON")"
-        WL=$(field "$RECORD" Worklog); STATE=$(field "$RECORD" State)
-        [ ! -f "$TX/$WL" ] || { update_summary_field Next "Humano: $RM_QUEUE_REASON"; event "merge rechazado; $RM_QUEUE_REASON"; }
-      fi
-      [ "$again" = yes ] || msg_append human human "$ID" "Merge of $ID in human queue: $RM_QUEUE_REASON"
-      rm_lock_owned && rm -f "$lock";;
+      rm_human_entry
+      # A task that leaves a train goes to the human; the lock stays with the train (UAK-228).
+      [ "${RM_KEEP_LOCK:-no}" = yes ] || { rm_lock_owned && rm -f "$lock"; };;
     unlock)
       if rm_lock_owned; then rm -f "$lock"; else return 6; fi
-      [ ! -f "$TX/queue/$ID.md" ] || put "$TX/queue/$ID.md" State WAITING;;
+      # A task the gate just sent back stays RETURNED (UAK-228): its owner merges it again after the fix.
+      [ ! -f "$TX/queue/$ID.md" ] || [ "$(field "$TX/queue/$ID.md" State)" = RETURNED ] || put "$TX/queue/$ID.md" State WAITING;;
     renew)
       # A long gate keeps its lock: renewed every third of the lease while smoke and Verify run.
       rm_lock_owned || { RM_REASON='Lock no longer ours'; return 3; }
@@ -595,6 +607,16 @@ rm_coord_mutate() {
       # The smoke took minutes: read the forge again, so a check that went red or was re-run meanwhile stops the merge.
       [ "$RM_CI_RELEASED" != yes ] || rm_ci_checks "$(field "$RECORD" PR)" "$RM_TIP" || return 3
       git -C "$TX" fetch -q "$RM_BUILD" "$RM_CANDIDATE:refs/uak/candidate" || { RM_REASON='Candidate not available'; return 3; }
+      rm_record_integrated
+      rm -f "$CLAIM" "$lock"; put "$TX/queue/$ID.md" State INTEGRATED; put "$TX/queue/$ID.md" Commit "$RM_CANDIDATE";;
+    check) ;;
+    train_finalize|train_return|train_save|train_drop|train_human) rm_train_mutate || return $?;;
+  esac
+  return 0
+}
+# The record of a task the gate lands (one merge, or each task of a train): every line the single merge wrote, from the
+# globals of that task (RECORD, CLAIM, RM_CANDIDATE: the merge commit of THIS task, APPROVED_BY, RM_REVIEWED_TIP, ...).
+rm_record_integrated() {
       STATE=INTEGRATED; WL=$(field "$RECORD" Worklog)
       put "$RECORD" State INTEGRATED; put "$RECORD" Merge-Commit "$RM_CANDIDATE"; put "$RECORD" Reviewer "$APPROVED_BY"
       put "$RECORD" Task-Tip "$RM_REVIEWED_TIP"; put "$RECORD" Integration-Proof ancestry
@@ -614,10 +636,7 @@ rm_coord_mutate() {
       [ "${RM_ADOPTED:-no}" != yes ] || put "$RECORD" Merged-By "$AGENT"
       put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"; put "$RECORD" Next "Integrated in $BASE: $RM_CANDIDATE"
       update_summary_field Next "Integrated in $BASE: $RM_CANDIDATE"; event "merge; smoke and Verify PASS (smoke: ${RM_SMOKE_NOTE:-full}); commit $RM_CANDIDATE; reviewer $APPROVED_BY${RM_REGENERATED:+; regenerated $RM_REGENERATED}${RM_ROWS_JOINED:+; rows joined $RM_ROWS_JOINED}${RM_GEN_ACCEPTED:+; generated accepted $RM_GEN_ACCEPTED}$([ "$RM_CI_RELEASED" != yes ] || printf '; policy ci (%s checks)' "$RM_CI_COUNT")"
-      rm -f "$CLAIM" "$lock"; put "$TX/queue/$ID.md" State INTEGRATED; put "$TX/queue/$ID.md" Commit "$RM_CANDIDATE"
-      msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE";;
-  esac
-  return 0
+      msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
 }
 rm_coord_update() {
   local rc attempts=0
@@ -632,9 +651,20 @@ rm_coord_update() {
     snapshot
     git -C "$TX" add -A || { RM_REASON='Could not prepare the queue transaction'; return 3; }
     git -C "$TX" diff --cached --quiet && return 0
+    # The lines of tasks left out of a train ride in a transaction the merge makes anyway: never a push of their own.
+    if [ -s "$TXROOT/train-tell" ]; then rm_train_tell; git -C "$TX" add -A || { RM_REASON='Could not prepare the queue transaction'; return 3; }; fi
     git -C "$TX" commit -q -m "uak: merge $ID $RM_ACTION ($AGENT)" || { RM_REASON='Queue commit failed'; return 3; }
     if [ "$RM_ACTION" = finalize ]; then
       git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims refs/uak/candidate:refs/heads/"$BASE" > "$TXROOT/merge-push" 2>&1 && return 0
+    elif [ "$RM_ACTION" = train_finalize ]; then
+      # One push: the claims of every task of the train, the base moved to the tested commit, the train's branches gone.
+      # shellcheck disable=SC2086
+      git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims refs/uak/candidate:refs/heads/"$BASE" $RM_TRAIN_DELREFS > "$TXROOT/merge-push" 2>&1 && return 0
+    elif [ "$RM_ACTION" = train_save ] && [ -n "${RM_TRAIN_PUSHREF:-}" ]; then
+      git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims "$RM_TRAIN_PUSHREF" > "$TXROOT/merge-push" 2>&1 && return 0
+    elif { [ "$RM_ACTION" = train_drop ] || [ "$RM_ACTION" = train_human ]; } && [ -n "${RM_TRAIN_DELREFS:-}" ]; then
+      # shellcheck disable=SC2086
+      git -C "$TX" push --atomic --porcelain origin HEAD:refs/heads/claims $RM_TRAIN_DELREFS > "$TXROOT/merge-push" 2>&1 && return 0
     else
       git -C "$TX" push --porcelain origin HEAD:refs/heads/claims > "$TXROOT/merge-push" 2>&1 && return 0
     fi
@@ -689,14 +719,15 @@ rm_path_owner() {
 # (the merged-to side), never from the task's branch or from claims: a task cannot turn the policy on for itself, and a
 # diff that touches PROJECT.md goes to the human anyway. Anything but exactly `ci` (a typo included) is `human`.
 # The checks a `ci` merge needs are named on the base side too (Merge-Engine-Checks, or the forge's required checks).
-RM_ENGINE=human RM_CI_RELEASED=no RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_PROJECT_MODE= RM_INDEPENDENCE= RM_ENGINE_CHECKS=
+RM_ENGINE=human RM_CI_RELEASED=no RM_CI_WAIT=no RM_CI_UNREAD=no RM_CI_WF_READ=no RM_CI_WF_FAILED= RM_CI_CHECKS= RM_CI_COUNT=0 RM_PROJECT_MODE= RM_INDEPENDENCE= RM_ENGINE_CHECKS=
 RM_GEN_ACCEPTED=
 RM_CI_REQ= RM_CI_REQ_SRC=
 rm_merge_engine() {
   local f="$TXROOT/merge-engine-project"
   RM_ENGINE=human RM_PROJECT_MODE= RM_INDEPENDENCE=agent RM_ENGINE_CHECKS=; : > "$TXROOT/merge-generated-list"
   [ -n "${RM_BUILD:-}" ] && [ -n "${RM_BASE_TIP:-}" ] || return 0
-  git -C "$RM_BUILD" show "$RM_BASE_TIP:.uak/PROJECT.md" > "$f" 2>/dev/null || return 0
+  # A task of a train reads the policy of the base the train is built on, never of the commit before it (UAK-228).
+  git -C "$RM_BUILD" show "${RM_TRAIN_BASE:-$RM_BASE_TIP}:.uak/PROJECT.md" > "$f" 2>/dev/null || return 0
   uak_cfg_var "$f" Merge-Engine human; [ "$CFG" != ci ] || RM_ENGINE=ci
   uak_cfg_var "$f" Mode ''; RM_PROJECT_MODE=$(printf '%s' "$CFG" | tr '[:upper:]' '[:lower:]')
   uak_cfg_var "$f" Review-Independence agent; RM_INDEPENDENCE=$CFG
@@ -725,7 +756,7 @@ rm_released_lib() {
 rm_libok_file() {
   : > "$TXROOT/merge-libok"
   [ "$RM_ENGINE" = ci ] && [ -n "${RM_BUILD:-}" ] && [ -n "${RM_BASE_TIP:-}" ] || return 0
-  rm_released_lib "$RM_BUILD" "$RM_BASE_TIP" > "$TXROOT/merge-libok" || : > "$TXROOT/merge-libok"
+  rm_released_lib "$RM_BUILD" "${RM_TRAIN_BASE:-$RM_BASE_TIP}" > "$TXROOT/merge-libok" || : > "$TXROOT/merge-libok"
 }
 # The checks a `ci` merge requires, from the BASE side only: (a) the forge's required status checks of the base branch,
 # exact names, when readable and non-empty; else (b) `Merge-Engine-Checks:` in the base tip's PROJECT.md, comma-separated
@@ -734,17 +765,44 @@ rm_libok_file() {
 # Why (UAK-131 review): counting whatever checks exist proved nothing: one status posted by a collaborator, or a single
 # `x` check, made an engine change "green".
 rm_ci_required() {
-  local repo=$1 out
+  # The forge is read through gh_read and gh_whole (lib/github.sh, UAK-228); a harness that sources this file alone loads it.
+  command -v gh_whole > /dev/null 2>&1 || . "$UAK_BIN/lib/github.sh"
+  local repo=$1 out rc=0 f="$TXROOT/ci-req-read"
   RM_CI_REQ= RM_CI_REQ_SRC=
-  if command -v gh >/dev/null 2>&1 &&
-     out=$(gh api "repos/$repo/branches/$BASE/protection/required_status_checks" --template '{{range .contexts}}{{.}}{{"\n"}}{{end}}{{range .checks}}{{.context}}{{"\n"}}{{end}}' 2>/dev/null); then
-    out=$(printf '%s\n' "$out" | awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' | sort -u)
-    [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="the required status checks of $BASE on GitHub"; return 0; }
+  if command -v gh >/dev/null 2>&1; then
+    gh_read "$f" api "repos/$repo/branches/$BASE/protection/required_status_checks" \
+      --jq "$GH_Q_REQUIRED" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      # Exit 0 is an answer only when it is whole and each line is a check name (UAK-228, third review: an HTML page or
+      # a JSON error with exit 0 was taken for the list of names, and a green candidate went to the human).
+      if ! gh_complete "$f" || ! out=$(rm_ci_names "$f.rows"); then
+        [ -n "${out:-}" ] && gh_unread "$out"
+        RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($GH_UNREAD)"; return 1
+      fi
+      [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="the required status checks of $BASE on GitHub"; return 0; }
+    # Not protected, or not readable with this token (404, 403): the list of PROJECT.md. The forge down, rate-limited or
+    # silent past the bound is not an answer: no list replaces the one it could not give (UAK-228).
+    elif [ "$rc" -eq 124 ] || grep -Eqi 'HTTP (5[0-9][0-9]|429)|rate limit|error connecting|timed? ?out|connection (refused|reset)|could not resolve' "$f.err" 2>/dev/null; then
+      RM_CI_UNREAD=yes
+      RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($(one_line "$(cat "$f.err")" | cut -c 1-160))"
+      return 1
+    fi
   fi
   out=$(printf '%s\n' "$RM_ENGINE_CHECKS" | tr ',' '\n' | awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' | sort -u)
   [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="Merge-Engine-Checks in PROJECT.md on $BASE"; return 0; }
   RM_REASON="Merge-Engine ci needs the checks to require: protect $BASE on GitHub with required status checks, or set Merge-Engine-Checks: in .uak/PROJECT.md on $BASE (check-run names, comma-separated, a trailing * is a prefix: suite (*, windows (*)"
   return 1
+}
+# The check names of FILE, one a line, trimmed, an empty one or a bare `*` left out (never a requirement), sorted once.
+# A name may hold `|` or a tab (a check run's name is read from the end of its row: rm_ci_commit). A line `<no value>`
+# is what a Go template prints for a JSON null, not a name: it prints why and returns 1 (UAK-228, fourth review).
+rm_ci_names() {
+  local names
+  names=$(awk '
+    { sub(/\r$/, "") }
+    $0 == "<no value>" { print "a line that is not a check name: " $0; bad = 1; exit 1 }
+    { sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' "$1") || { printf '%s' "$names" | tail -n 1; return 1; }
+  printf '%s\n' "$names" | sort -u | sed '/^$/d'
 }
 # Every required check of the approved tip, on the forge. Each required name or pattern must match at least one check RUN
 # of the tip, and every run it matches must be completed/success (skipped is not success here). A run outside the list
@@ -762,18 +820,52 @@ rm_ci_checks() {
   remote_repo=$(printf '%s\n' "$REMOTE_URL" | sed 's@^git\@github.com:@@;s@^https://github.com/@@;s@\.git$@@')
   [ "$(printf '%s' "$remote_repo" | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ] || {
     RM_REASON='Merge-Engine ci: the PR does not belong to the configured github.com remote'; return 1; }
+  rm_ci_commit "$repo" "$tip"
+}
+# The same verdict for any commit of the repository (the tip of a PR, or a train's candidate pushed to its own branch).
+rm_ci_commit() {
+  # The forge is read through gh_read and gh_whole (lib/github.sh, UAK-228); a harness that sources this file alone loads it.
+  command -v gh_whole > /dev/null 2>&1 || . "$UAK_BIN/lib/github.sh"
+  local repo=$1 tip=$2 st total okn bad red pend missing wf
+  RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_CI_RED= RM_CI_RUNNING=no RM_CI_UNREAD=no RM_CI_WF_READ=no RM_CI_WF_FAILED=
   command -v gh >/dev/null 2>&1 || { RM_REASON='Merge-Engine ci: gh is not available, so the checks of the tip cannot be read'; return 1; }
   rm_ci_required "$repo" || return 1
   printf '%s\n' "$RM_CI_REQ" > "$TXROOT/ci-req"
-  gh api "repos/$repo/commits/$tip/check-runs" --paginate \
-    --template '{{range .check_runs}}{{.name}}|{{.status}}|{{.conclusion}}{{"\n"}}{{end}}' > "$TXROOT/ci-checks" 2>/dev/null || {
-    RM_REASON='Merge-Engine ci: GitHub could not be read for the checks of the tip'; return 1; }
-  st=$(gh api "repos/$repo/commits/$tip/status" --template '{{.state}}|{{.total_count}}' 2>/dev/null) || {
-    RM_REASON='Merge-Engine ci: GitHub could not be read for the commit statuses of the tip'; return 1; }
+  # Each read whole (gh_whole: the end line its query prints) and each field in the forge's closed set, or unread:
+  # a verdict (green, red, a final answer) rests on nothing else (UAK-228, third review).
+  gh_whole "$TXROOT/ci-read" api "repos/$repo/commits/$tip/check-runs" --paginate --jq "$GH_Q_CHECKS" || {
+    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($GH_UNREAD)"; return 1; }
+  # A row is NAME|status|conclusion (GH_Q_CHECKS), the status and the conclusion read from the END: a check's name may
+  # hold `|` and is the rest of the line, whatever it holds. A name `<no value>` is what a Go template prints for a JSON
+  # null: a query gone wrong, unread (UAK-228, fourth review).
+  bad=$(awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '
+    NF < 3 { print "a check run that is not name|status|conclusion: " $0; exit }
+    { s = $(NF - 1); c = $NF; n = substr($0, 1, length($0) - length(s) - length(c) - 2) }
+    n == "<no value>" { print "a check run with no name (<no value>): " $0; exit }
+    s !~ st { print "an unknown status of check " n ": " s; exit }
+    c == "" && s != "completed" { next }
+    c !~ cc { print "an unknown conclusion of check " n ": " (c == "" ? "none, while completed" : c); exit }' "$TXROOT/ci-read.rows")
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($(one_line "$bad" | cut -c 1-160))"; return 1; }
+  cp "$TXROOT/ci-read.rows" "$TXROOT/ci-checks"
+  gh_whole "$TXROOT/ci-st" api "repos/$repo/commits/$tip/status" --jq "$GH_Q_STATUS" || {
+    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip ($GH_UNREAD)"; return 1; }
+  st=$(cat "$TXROOT/ci-st.rows")
   total=${st#*|}; st=${st%%|*}
-  case "$total" in ''|*[!0-9]*) RM_REASON='Merge-Engine ci: the commit statuses of the tip are unreadable'; return 1;; esac
-  wf=$(gh api "repos/$repo/actions/runs?head_sha=$tip" --template '{{range .workflow_runs}}{{.status}}{{"\n"}}{{end}}' 2>/dev/null) || {
-    RM_REASON='Merge-Engine ci: GitHub could not be read for the workflow runs of the tip'; return 1; }
+  case "$total" in ''|*[!0-9]*) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (a count that is not a number: $(one_line "$total" | cut -c 1-60))"; return 1;; esac
+  case "$st" in success|pending|failure|error) ;; *) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (an unknown state: $(one_line "$st" | cut -c 1-60))"; return 1;; esac
+  gh_whole "$TXROOT/ci-wf" api "repos/$repo/actions/runs?head_sha=$tip&per_page=100" --paginate --jq "$GH_Q_RUNS" || {
+    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($GH_UNREAD)"; return 1; }
+  bad=$(awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '
+    NF != 2 { print "a workflow run that is not status|conclusion: " $0; exit }
+    $1 !~ st { print "an unknown status of a workflow run: " $1; exit }
+    $2 == "" && $1 != "completed" { next }
+    $2 !~ cc { print "an unknown conclusion of a workflow run: " ($2 == "" ? "none, while completed" : $2); exit }' "$TXROOT/ci-wf.rows")
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($(one_line "$bad" | cut -c 1-160))"; return 1; }
+  wf=$(cut -d'|' -f1 "$TXROOT/ci-wf.rows")
+  # The workflow runs of this commit that failed, by this read: what the listing of the failed runs must agree with
+  # before a red is taken for "no workflow run to run again" (rm_train_ci).
+  RM_CI_WF_FAILED=$(awk -F'|' '$2 == "failure" || $2 == "timed_out" || $2 == "cancelled"' "$TXROOT/ci-wf.rows" | wc -l | tr -d ' ')
+  RM_CI_WF_READ=yes
   : > "$TXROOT/ci-names"
   awk -F'|' -v req="$TXROOT/ci-req" -v names="$TXROOT/ci-names" '
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
@@ -783,9 +875,9 @@ rm_ci_checks() {
         if (substr(l, length(l)) == "*") { star[n] = 1; pre[n] = substr(l, 1, length(l) - 1) } else pre[n] = l }
     }
     $0 == "" { next }
-    NF != 3 { bad = add(bad, $1); next }
+    NF < 3 { bad = add(bad, $0); next }
     {
-      name = trim($1); st = $2; cc = $3; hit = 0
+      st = $(NF - 1); cc = $NF; name = trim(substr($0, 1, length($0) - length(st) - length(cc) - 2)); hit = 0
       if (name != "") for (i = 1; i <= n; i++) if (star[i] ? index(name, pre[i]) == 1 : name == pat[i]) { hit = 1; seen[i] = 1 }
       if (st != "completed") { pend = add(pend, name == "" ? "(unnamed)" : name); next }
       if (cc == "success") { if (hit && !(name in counted)) { counted[name] = 1; print name > names } next }
@@ -799,8 +891,12 @@ rm_ci_checks() {
     }' "$TXROOT/ci-checks" > "$TXROOT/ci-verdict"
   bad=$(sed -n 's/^bad=//p' "$TXROOT/ci-verdict"); red=$(sed -n 's/^red=//p' "$TXROOT/ci-verdict")
   pend=$(sed -n 's/^pend=//p' "$TXROOT/ci-verdict"); missing=$(sed -n 's/^missing=//p' "$TXROOT/ci-verdict")
-  [ -z "$bad" ] || { RM_REASON="Merge-Engine ci: a check of the tip could not be read ($bad)"; return 1; }
-  [ -z "$red" ] || { RM_REASON="Merge-Engine ci: a check of the tip is red or not a success: $red"; return 1; }
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: a check of the tip could not be read ($bad)"; return 1; }
+  # Still running (a check or a workflow run not complete), said even when a check is already red: the forge runs no
+  # failed job again while its run is in progress (UAK-228 review: a re-run asked then was refused and nobody saw it).
+  RM_CI_RUNNING=no
+  if [ -n "$pend" ] || printf '%s\n' "$wf" | grep -Eqv '^(completed)?$'; then RM_CI_RUNNING=yes; fi
+  [ -z "$red" ] || { RM_CI_RED=$red; RM_REASON="Merge-Engine ci: a check of the tip is red or not a success: $red"; return 1; }
   case "$st" in failure|error) RM_REASON="Merge-Engine ci: a commit status of the tip is $st"; return 1;; esac
   if [ -n "$pend" ]; then RM_CI_WAIT=yes; RM_REASON="Merge-Engine ci: waiting for $pend to finish on the tip"; return 1; fi
   if [ "$st" = pending ] && [ "$total" -gt 0 ]; then RM_CI_WAIT=yes; RM_REASON='Merge-Engine ci: waiting for a commit status of the tip to finish'; return 1; fi
@@ -1285,7 +1381,12 @@ rm_smoke_scope() {
   local changed="$TXROOT/smoke-changed" tests="$TXROOT/smoke-tests" pats="$TXROOT/smoke-pats" hit="$TXROOT/smoke-hit" total n
   RM_SMOKE_NOTE=full; unset RM_SMOKE_TESTS RM_SMOKE_NONE
   [ "$(coord_source_field Merge-Smoke full)" = affected ] || return 0
-  git -C "$RM_BUILD" diff --cached --name-only HEAD > "$changed" 2>/dev/null || { RM_SMOKE_NOTE='full (changed files not readable)'; return 0; }
+  # A train's candidate: what every task of it changes on the base (UAK-228); a single merge: the staged merge.
+  if [ -n "${RM_SMOKE_FROM:-}" ]; then
+    git -C "$RM_BUILD" diff --name-only "$RM_SMOKE_FROM" HEAD > "$changed" 2>/dev/null || { RM_SMOKE_NOTE='full (changed files not readable)'; return 0; }
+  else
+    git -C "$RM_BUILD" diff --cached --name-only HEAD > "$changed" 2>/dev/null || { RM_SMOKE_NOTE='full (changed files not readable)'; return 0; }
+  fi
   # Any change under .uak/bin is the engine: every test sources its libs, and no test names lib/claim.sh by file name.
   # Why (review of UAK-052): basename matching ran 0 of 52 tests for a change to lib/claim.sh.
   if grep -Eq '(^|/)\.uak/bin/|(^|/)\.uak/tests/test_hack\.py$' "$changed"; then
@@ -1306,7 +1407,47 @@ rm_smoke_scope() {
   RM_SMOKE_NOTE="affected $n of $total test files"
 }
 rm_prepare_candidate() {
-  local branch task_base verify missing
+  local verify missing
+  rm_cand_merge || return 1
+  rm_gate_env
+  rm_smoke_scope
+  rm_run_smoke || { RM_REASON="Smoke red or product unverified$(rm_gate_log smoke)"; return 1; }
+  verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
+  [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
+  rm_run_verify "$verify" || { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
+  rm_gate_stop
+  # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
+  # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
+  # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
+  missing=$(rm_verify_missing)
+  [ -z "$missing" ] || {
+    RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
+  }
+  git -C "$RM_BUILD" diff --quiet && [ "$(git -C "$RM_BUILD" write-tree)" = "$RM_TREE" ] || {
+    RM_REASON='Smoke/Verify modified tracked files of the candidate; needs a new review'; return 1;
+  }
+  git -C "$RM_BUILD" diff --quiet && git -C "$RM_BUILD" diff --cached --quiet && {
+    RM_REASON='Candidate adds no changes'; return 1;
+  }
+  rm_commit_and_check
+}
+# The project's smoke and a task's Verify on the gate's checkout, with the gate's environment (one place for the single
+# merge and the train). The project's commands run with the caller's SSH settings, not uak's (lib/net.sh, uak_caller_ssh).
+rm_run_smoke() {
+  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN && { [ -z "${RM_SMOKE_TESTS:-}" ] || export UAK_SMOKE_TESTS="$RM_SMOKE_TESTS"; } && { [ -z "${RM_SMOKE_NONE:-}" ] || export UAK_SMOKE_GATE_NONE="$RM_SMOKE_NONE"; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash .uak/bin/smoke) > "$TXROOT/gate-smoke.log" 2>&1
+}
+rm_run_verify() {
+  local verify=$1
+  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash -c "$verify" < /dev/null) > "$TXROOT/gate-verify.log" 2>&1
+}
+rm_verify_missing() {
+  grep -E ': command not found$' "$TXROOT/gate-verify.log" | head -n 1 | sed 's/: command not found$//;s/.*: //'
+}
+# The merge of one task on the gate's checkout and every check of it that does not run the project: approved commit,
+# scope, regions, rows and entries joined and proved, secrets, generated files. A single merge clones the base; a task of
+# a train (RM_TRAIN_AT set) is merged on the commit before it, which is its base for every check (RM_BASE_TIP).
+rm_cand_merge() {
+  local branch task_base
   RECORD=$(task_file); CLAIM=$(claim_file)
   rm_authority_check || return 1
   resolve_task_tip || return 1; RM_REVIEWED_TIP=$RM_TIP
@@ -1315,20 +1456,26 @@ rm_prepare_candidate() {
   git -C "$TX" cat-file -e "$task_base^{commit}" 2>/dev/null || { RM_REASON='Task-Base not available'; return 1; }
   git -C "$TX" merge-base --is-ancestor "$task_base" "$RM_REVIEWED_TIP" || { RM_REASON='Task-Base is not in the current history'; return 1; }
   git -C "$TX" diff --quiet "$task_base" "$RM_REVIEWED_TIP" && { RM_REASON='The task has no implementation'; return 1; }
-  RM_BUILD="$TXROOT/candidate"
-  git clone -q --no-checkout "$REMOTE_URL" "$RM_BUILD" || { RM_REASON='Could not clone the current base'; return 1; }
-  git -C "$RM_BUILD" config user.name "$USER_NAME"; git -C "$RM_BUILD" config user.email "$USER_EMAIL"
-  git -C "$RM_BUILD" fetch -q origin "refs/heads/$BASE:refs/uak/base" || { RM_REASON='Remote base not available'; return 1; }
-  RM_BASE_TIP=$(git -C "$RM_BUILD" rev-parse refs/uak/base)
-  git -C "$RM_BUILD" fetch -q "$TX" "$RM_REVIEWED_TIP:refs/uak/task" || { RM_REASON='Task TIP not available'; return 1; }
-  git -C "$RM_BUILD" checkout -q --detach "$RM_BASE_TIP" || return 1
+  if [ -z "${RM_TRAIN_AT:-}" ]; then
+    RM_BUILD="$TXROOT/candidate"
+    git clone -q --no-checkout "$REMOTE_URL" "$RM_BUILD" || { RM_REASON='Could not clone the current base'; return 1; }
+    git -C "$RM_BUILD" config user.name "$USER_NAME"; git -C "$RM_BUILD" config user.email "$USER_EMAIL"
+    git -C "$RM_BUILD" fetch -q origin "refs/heads/$BASE:refs/uak/base" || { RM_REASON='Remote base not available'; return 1; }
+    RM_BASE_TIP=$(git -C "$RM_BUILD" rev-parse refs/uak/base)
+  else RM_BASE_TIP=$RM_TRAIN_AT; fi
+  git -C "$RM_BUILD" fetch -q "$TX" "+$RM_REVIEWED_TIP:refs/uak/task" || { RM_REASON='Task TIP not available'; return 1; }
+  git -C "$RM_BUILD" checkout -q -f --detach "$RM_BASE_TIP" || return 1
   # Validates the merge with the current base without rewriting the approved SHA.
   # A conflict only in files the base declares Generated: is resolved by regenerating them (UAK-203, rm_generated_conflict).
   # A conflict only in rows the task holds (and generated files) is joined and proved (UAK-210, rm_row_conflict).
-  RM_REGEN= RM_REGENERATED= RM_GEN_HINT= RM_ROWS_JOINED= RM_ROW_HINT=
-  git -C "$RM_BUILD" merge --no-ff --no-commit "$RM_REVIEWED_TIP" > "$TXROOT/candidate-merge.log" 2>&1 || rm_row_conflict || {
-    RM_REASON='Conflict with current base; a human must resolve and request a new review'; return 1;
-  }
+  RM_REGEN= RM_REGENERATED= RM_GEN_HINT= RM_ROWS_JOINED= RM_ROW_HINT= RM_CONFLICT_WITH=
+  if ! git -C "$RM_BUILD" merge --no-ff --no-commit "$RM_REVIEWED_TIP" > "$TXROOT/candidate-merge.log" 2>&1; then
+    git -C "$RM_BUILD" diff --name-only --diff-filter=U > "$TXROOT/candidate-unmerged" 2>/dev/null || :
+    rm_row_conflict || {
+      rm_conflict_names
+      RM_REASON='Conflict with current base; a human must resolve and request a new review'; return 1;
+    }
+  fi
   RM_TREE=$(git -C "$RM_BUILD" write-tree) || { RM_REASON='Could not capture the candidate tree'; return 1; }
   rm_gate_scope || return 1
   [ -f "$RM_BUILD/.uak/bin/secret-scan" ] || { RM_REASON='Missing built-in secret scanner'; return 1; }
@@ -1343,30 +1490,6 @@ rm_prepare_candidate() {
       RM_REASON='Secret gate red'; return 1;
     }
   fi
-  rm_gate_env
-  rm_smoke_scope
-  # The project's commands run with the caller's SSH settings, not uak's (lib/net.sh, uak_caller_ssh).
-  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN && { [ -z "${RM_SMOKE_TESTS:-}" ] || export UAK_SMOKE_TESTS="$RM_SMOKE_TESTS"; } && { [ -z "${RM_SMOKE_NONE:-}" ] || export UAK_SMOKE_GATE_NONE="$RM_SMOKE_NONE"; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash .uak/bin/smoke) > "$TXROOT/gate-smoke.log" 2>&1 ||
-    { RM_REASON="Smoke red or product unverified$(rm_gate_log smoke)"; return 1; }
-  verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
-  [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
-  (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && PATH="$RM_GATE_PATH" UAK_MAIN_CHECKOUT="$RM_MAIN" UAK_PORT="$RM_GATE_PORT" bash -c "$verify" < /dev/null) > "$TXROOT/gate-verify.log" 2>&1 ||
-    { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
-  rm_gate_stop
-  # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
-  # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
-  # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  missing=$(grep -E ': command not found$' "$TXROOT/gate-verify.log" | head -n 1 | sed 's/: command not found$//;s/.*: //')
-  [ -z "$missing" ] || {
-    RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
-  }
-  git -C "$RM_BUILD" diff --quiet && [ "$(git -C "$RM_BUILD" write-tree)" = "$RM_TREE" ] || {
-    RM_REASON='Smoke/Verify modified tracked files of the candidate; needs a new review'; return 1;
-  }
-  git -C "$RM_BUILD" diff --quiet && git -C "$RM_BUILD" diff --cached --quiet && {
-    RM_REASON='Candidate adds no changes'; return 1;
-  }
-  rm_commit_and_check
 }
 # Generated files (UAK-148): the gate does not trust the content of a file it released from Paths. On the merge COMMIT
 # (HEAD = the result with both parents, so a generator that reads history sees the task's commits, as it does on the
@@ -1638,10 +1761,708 @@ rm_human_hint() {
   say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
   [ -z "${RM_GEN_HINT:-}" ] || generated_conflict_hint "$RM_GEN_HINT"
   [ -z "${RM_ROW_HINT:-}" ] || row_conflict_hint "$RM_ROW_HINT"
+  [ -z "${RM_CONFLICT_WITH:-}" ] || say "$RM_CONFLICT_WITH"
+}
+# A conflict names the other task (UAK-228): for each conflicting file (three at most), the tasks whose merges changed it
+# on the base side since the merge base (the gate's "Merge ID reviewed by" commits, or a forge merge of a task's branch).
+# Why (UAK-226, 2026-12-01): the gate said only "Conflict with current base" and the task being merged.
+rm_conflict_names() {
+  local f mb others list= n=0
+  RM_CONFLICT_WITH=
+  [ -s "$TXROOT/candidate-unmerged" ] || return 0
+  mb=$(git -C "$RM_BUILD" merge-base "$RM_BASE_TIP" "$RM_REVIEWED_TIP" 2>/dev/null) || return 0
+  while IFS= read -r f; do
+    [ -n "$f" ] && [ "$n" -lt 3 ] || continue
+    others=$(rm_tasks_of_file "$mb" "$f")
+    [ -n "$others" ] || continue
+    n=$((n + 1)); list="${list}${list:+; }$f: $ID (being merged) and $others"
+  done < "$TXROOT/candidate-unmerged"
+  [ -z "$list" ] || RM_CONFLICT_WITH="CONFLICT $ID: two tasks changed the same lines: $list. The owner of $ID merges origin/$BASE into its branch, resolves, pushes and hands in again: uak done $ID"
+}
+rm_tasks_of_file() { # $1 merge base, $2 file: "HACK-002 (in main since abc1234), ..." for the task merges that changed it
+  local c s t br out= where
+  git -C "$RM_BUILD" log --first-parent --format='%H %s' "$1..$RM_BASE_TIP" -- "$2" 2>/dev/null > "$TXROOT/conflict-log" || return 0
+  while read -r c s; do
+    t=$(printf '%s\n' "$s" | sed -n 's/^Merge \([A-Za-z][A-Za-z0-9]*-[0-9][0-9]*\) reviewed by .*/\1/p')
+    if [ -z "$t" ]; then
+      br=$(printf '%s\n' "$s" | sed -n 's@^Merge pull request #[0-9]* from [^/ ]*/\([^ ]*\)$@\1@p')
+      [ -z "$br" ] || t=$(grep -lxF -- "Branch: $br" "$TX"/tasks/*.md 2>/dev/null | head -n 1 | sed 's@.*/@@;s@\.md$@@')
+    fi
+    valid_id "$t" 2>/dev/null || continue
+    case ", $out" in *", $t ("*) continue;; esac
+    where="in $BASE since $(printf '%s' "$c" | cut -c 1-7)"
+    if [ -n "${RM_TRAIN_BASE:-}" ] && ! git -C "$RM_BUILD" merge-base --is-ancestor "$c" "$RM_TRAIN_BASE" 2>/dev/null; then where='earlier in this candidate'; fi
+    out="${out}${out:+, }$t ($where)"
+  done < "$TXROOT/conflict-log"
+  printf '%s' "$out"
 }
 rm_already_integrated() {
   local rec; rec=$(task_file)
   say "OK merge $ID | already INTEGRATED by $(field "$rec" Merged-By | grep . || field "$rec" Owner) | $(field "$rec" Merge-Commit | cut -c 1-12) | nothing to do"
+}
+# ---- The merge train (UAK-228). Every task that is approved and waiting is merged into ONE candidate, each on the tree as
+# it is at its turn and checked as a single merge is (rm_cand_merge); the candidate is tested once, and the base becomes
+# exactly that commit in one atomic push of base and claims. Why: on 2026-11-30 four approved tasks took two hours to land,
+# one at a time, each waiting for the base's CI after the one before; the base was red six times on commits that were
+# never the commit that had been tested.
+# Merge-Train-Max (PROJECT.md, default 8): the most tasks in one candidate; 1 is today's merge, one task at a time.
+# The train's keys are read from PROJECT.md on the remote base, as coord_init read it (coord-source), never from claims.
+# Why (review of UAK-228): rm_config reads only the authority keys and meta/config.md, so these were never seen.
+rm_base_config() { uak_cfg_var "$TXROOT/coord-source" "$1" "$2"; printf '%s' "$CFG"; }
+rm_train_max() {
+  local m; m=$(rm_base_config Merge-Train-Max 8)
+  case "$m" in ''|*[!0-9]*) m=8;; esac
+  [ "$m" -ge 1 ] || m=1
+  printf '%s' "$m"
+}
+rm_nth() { local n=$1; shift; printf '%s\n' "$@" | sed -n "${n}p"; }
+rm_count() { printf '%s\n' "$@" | grep -c . | tr -d ' '; }
+# The tasks of the next candidate, in order, the head ($ID) always one of them. A task joins when it is in REVIEW, its
+# current tip has its approval, its dependencies are INTEGRATED (one that depends on another task of the train waits for
+# the next candidate) and the merge would be allowed today: as the identity that queued it when it waits in the queue, or
+# as this identity (the owner's minutes after the approval, Merge-Adopt-Seconds, hold). The order: the queue's (Queued, or
+# the approval's time for a task nobody queued), then the ID; at most Merge-Train-Max, the head kept.
+rm_train_pick() {
+  local max t key who head=$ID out="$TXROOT/train-pick" split n
+  max=$(rm_train_max); : > "$out"
+  key=$(field "$TX/queue/$head.md" Queued); case "$key" in ''|*[!0-9]*) key=$NOW;; esac
+  printf '%s %s\n' "$key" "$head" >> "$out"
+  split=
+  [ "$(field "$TX/queue/train.md" State)" != SPLIT ] || split=" $(field "$TX/queue/train.md" Split-Members) "
+  if [ "$max" -gt 1 ]; then
+    for t in "$TX"/tasks/*.md; do
+      [ -f "$t" ] || continue
+      t=$(field "$t" ID); valid_id "$t" || continue
+      [ "$t" != "$head" ] || continue
+      [ "$(field "$TX/tasks/$t.md" State)" = REVIEW ] || continue
+      who=$AGENT
+      if [ "$(field "$TX/queue/$t.md" State)" = WAITING ]; then
+        who=$(field "$TX/queue/$t.md" Owner); [ -n "$who" ] || who=$AGENT
+        key=$(field "$TX/queue/$t.md" Queued)
+      else
+        case "$(field "$TX/queue/$t.md" State)" in HUMAN|RETURNED|TESTING) continue;; esac
+        key=$(field "$TX/reviews/$t.md" Reviewed)
+      fi
+      case "$key" in ''|*[!0-9]*) key=$NOW;; esac
+      if ! rm_train_ok "$t" "$who"; then
+        # Told why, one line per task, when it was reviewed or queued (a task nobody reviewed yet is not waiting).
+        [ -f "$TX/reviews/$t.md" ] || [ -f "$TX/queue/$t.md" ] || continue
+        rm_train_left "$t" "$(cat "$TXROOT/train-ok-why" 2>/dev/null)"
+        continue
+      fi
+      printf '%s %s\n' "$key" "$t" >> "$out"
+    done
+  fi
+  sort -n -k1,1 -k2,2 "$out" | awk '{ print $2 }' > "$out.all"
+  # A candidate red on the forge was split: its first half alone is the next one, the head only when it is in that half.
+  # Why (review of UAK-228): the head was always added back, so the "half" could be the same set in another order.
+  if [ -n "$split" ]; then
+    while IFS= read -r t; do case "$split" in *" $t "*) printf '%s\n' "$t";; esac; done < "$out.all" > "$out.half"
+    if [ -s "$out.half" ]; then
+      while IFS= read -r t; do
+        grep -qxF -- "$t" "$out.half" || rm_train_left "$t" "the last candidate was red on the forge, and the first half of it ($(printf '%s' "$split" | sed 's/^ //;s/ $//')) is tested alone first"
+      done < "$out.all"
+      cp "$out.half" "$out.all"; grep -qxF -- "$head" "$out.all" || head=
+    fi
+  fi
+  # The head first among equals of the cap: the others by queue order, then the head put back in its place.
+  n=$max; [ -z "$head" ] || n=$((max - 1))
+  { [ -z "$head" ] || printf '%s\n' "$head"; awk -v h="$head" '$0 != h' "$out.all" | head -n "$n"; } > "$out.ids"
+  while IFS= read -r t; do
+    if grep -qxF -- "$t" "$out.ids"; then printf '%s\n' "$t"
+    else rm_train_left "$t" "the candidate is full (Merge-Train-Max: $max); it joins the next one"; fi
+  done < "$out.all"
+}
+# A task that does not join this candidate, and why: kept in a file (rm_train_pick runs in $(...)) and said once per merge
+# by rm_train_say_left. Why (review of UAK-228): a task left out was not told, and nobody knew why it stayed in REVIEW.
+rm_train_left() {
+  [ -n "$2" ] || return 0
+  cat "$TXROOT/train-left" "$TXROOT/train-left-said" 2>/dev/null | grep -q "^TRAIN: $1 left out" && return 0
+  printf '%s\n' "TRAIN: $1 left out of this candidate: $(one_line "$2"). It stays in REVIEW; nothing was queued for a human." >> "$TXROOT/train-left"
+}
+rm_train_say_left() {
+  local l
+  [ -s "$TXROOT/train-left" ] || return 0
+  while IFS= read -r l; do say "$l"; done < "$TXROOT/train-left"
+  # The task's owner is told too, as a request to task:ID, in the next transaction of this merge (rm_train_tell).
+  # Why (review of UAK-228): the line reached only the identity that merged, and the owner never knew why it waited.
+  cat "$TXROOT/train-left" >> "$TXROOT/train-tell"
+  cat "$TXROOT/train-left" >> "$TXROOT/train-left-said"; : > "$TXROOT/train-left"
+}
+# Each line of a task left out, to its owner as a request, unless the same request with the same reason is already in the
+# message log: once per reason, not at every merge (a line said again in a later merge finds itself there).
+rm_train_tell() {
+  local l m text
+  while IFS= read -r l; do
+    m=$(printf '%s\n' "$l" | sed -n 's/^TRAIN: \([^ ]*\) left out of this candidate: .*/\1/p'); valid_id "$m" || continue
+    text="Merge of $m: ${l#TRAIN: }"
+    grep -qF -- "| task:$m | request | $m | $(one_line "$text" | tr '|' '/')" "$TX/$MSG_LOG" 2>/dev/null || msg_append "task:$m" request "$m" "$text"
+  done < "$TXROOT/train-tell"
+}
+rm_train_ok() { # $1 a task, $2 the identity that merges it (default: this one): may it join a candidate now? Why not: $TXROOT/train-ok-why
+  : > "$TXROOT/train-ok-why"
+  ( ID=$1; AGENT=${2:-$AGENT}; RECORD=$(task_file); CLAIM=$(claim_file); why="$TXROOT/train-ok-why"
+    [ "$(field "$RECORD" State)" = REVIEW ] || exit 1
+    resolve_task_tip >/dev/null 2>&1 || { printf '%s' "$RM_REASON" > "$why"; exit 1; }
+    approval_check "$RM_TIP" "$(field "$RECORD" PR)" >/dev/null 2>&1 || { rm_approval_why "$RM_TIP" > "$why"; exit 1; }
+    RM_ACTION=check; rm_coord_mutate >/dev/null 2>&1 && exit 0
+    case "$RM_REASON" in
+      "$ID depends on "*) printf 'it depends on %s, which is %s, not INTEGRATED: it joins a candidate once %s has landed' "$DO_DEP" "$DO_ST" "$DO_DEP" > "$why";;
+      *) printf '%s' "$RM_REASON" > "$why";;
+    esac
+    exit 1 )
+}
+# Why the approval of $ID does not hold for the tip $1, in words: rejected, made by its own author, for an older tip.
+rm_approval_why() {
+  local rv="$TX/reviews/$ID.md" who sha
+  [ "$RM_REVIEW_MODE" = claims ] && [ -f "$rv" ] || { printf '%s' "$RM_REASON"; return 0; }
+  who=$(field "$rv" Reviewer); sha=$(field "$rv" SHA)
+  if [ "$(field "$rv" Verdict)" != approve ]; then printf 'its last review is a %s by %s on %s' "$(field "$rv" Verdict)" "$who" "$(printf '%s' "$sha" | cut -c 1-7)"
+  elif [ "$who" = "$(field "$RECORD" Owner)" ]; then printf 'its only approval is by its own author, %s' "$who"
+  elif [ "$sha" != "$1" ]; then printf 'its approval is for an older tip (%s approved %s; the tip is now %s): it needs a review of the tip' "$who" "$(printf '%s' "$sha" | cut -c 1-7)" "$(printf '%s' "$1" | cut -c 1-7)"
+  else printf '%s' "$RM_REASON"; fi
+}
+# What the finalize needs of each task of the train, kept beside the candidate (and on claims while the forge tests it).
+rm_train_save_vals() {
+  mkdir -p "$TXROOT/train"
+  printf '%s\n' "ID: $ID" "Tip: $RM_REVIEWED_TIP" "Approved-By: $APPROVED_BY" "Commit: $RM_CANDIDATE" \
+    "Regenerated: ${RM_REGENERATED:-}" "Rows-Joined: ${RM_ROWS_JOINED:-}" "Generated-Accepted: ${RM_GEN_ACCEPTED:-}" \
+    "Reads-List: ${RM_READS_LIST:-}" "Reads-Lines: $(printf '%s' "${RM_READS_LINES:-}" | tr '\n' '\036')" \
+    "CI-Released: $RM_CI_RELEASED" "CI-Count: $RM_CI_COUNT" "CI-Checks: $(one_line "$RM_CI_CHECKS")" > "$TXROOT/train/$ID.md"
+}
+rm_train_load() { # $1 ID, from $TXROOT/train: sets the globals rm_record_integrated reads
+  local v="$TXROOT/train/$1.md"
+  [ -f "$v" ] || { RM_REASON="The values of $1 in the train are missing"; return 1; }
+  ID=$1; RECORD=$(task_file); CLAIM=$(claim_file)
+  RM_REVIEWED_TIP=$(field "$v" Tip); APPROVED_BY=$(field "$v" Approved-By); RM_CANDIDATE=$(field "$v" Commit)
+  RM_REGENERATED=$(field "$v" Regenerated); RM_ROWS_JOINED=$(field "$v" Rows-Joined); RM_GEN_ACCEPTED=$(field "$v" Generated-Accepted)
+  RM_READS_LIST=$(field "$v" Reads-List); RM_READS_LINES=$(field "$v" Reads-Lines | tr '\036' '\n')
+  RM_CI_RELEASED=$(field "$v" CI-Released); RM_CI_COUNT=$(field "$v" CI-Count); RM_CI_CHECKS=$(field "$v" CI-Checks)
+  RM_SMOKE_NOTE=${RM_TRAIN_SMOKE:-full}
+  RM_ADOPTED=no; [ "$(field "$RECORD" Owner)" = "$AGENT" ] || RM_ADOPTED=yes
+  return 0
+}
+# Builds the candidate: the base, then each task merged in turn on the commit before it. A task that cannot be merged
+# leaves the candidate: to the human with its reason (what a single merge sends there), or out of this candidate when it
+# only waits (its checks still running), and the rest go on. Sets RM_TRAIN_BASE, RM_TRAIN_IDS and RM_TRAIN_COMMITS.
+rm_train_build() {
+  local head=$ID m prev
+  RM_TRAIN_IDS= RM_TRAIN_COMMITS= RM_TRAIN_LEFT= RM_TRAIN_AT=
+  rm_train_say_left
+  rm -rf "$TXROOT/candidate" "$TXROOT/train"; RM_BUILD="$TXROOT/candidate"
+  git clone -q --no-checkout "$REMOTE_URL" "$RM_BUILD" || { RM_REASON='Could not clone the current base'; return 1; }
+  git -C "$RM_BUILD" config user.name "$USER_NAME"; git -C "$RM_BUILD" config user.email "$USER_EMAIL"
+  git -C "$RM_BUILD" fetch -q origin "refs/heads/$BASE:refs/uak/base" || { RM_REASON='Remote base not available'; return 1; }
+  RM_TRAIN_BASE=$(git -C "$RM_BUILD" rev-parse refs/uak/base); prev=$RM_TRAIN_BASE
+  for m in "$@"; do
+    ID=$m; RM_TRAIN_AT=$prev; RM_CI_RELEASED=no RM_CI_COUNT=0 RM_CI_CHECKS= RM_GEN_ACCEPTED=
+    if rm_cand_merge && rm_gate_env && rm_commit_and_check; then
+      rm_reads_check; rm_train_save_vals
+      prev=$RM_CANDIDATE; RM_TRAIN_IDS="$RM_TRAIN_IDS $m"; RM_TRAIN_COMMITS="$RM_TRAIN_COMMITS $prev"
+      continue
+    fi
+    git -C "$RM_BUILD" merge --abort > /dev/null 2>&1 || :
+    git -C "$RM_BUILD" checkout -q -f --detach "$prev" > /dev/null 2>&1 || { RM_REASON='Could not go back to the candidate'; ID=$head; RM_TRAIN_AT=; return 1; }
+    case "$RM_REASON" in
+      'Merge-Engine ci: waiting'*) say "MERGE_WAIT $m | $RM_REASON. Left out of this candidate; nothing was queued for a human.";;
+      # Its approval no longer holds for its tip (the author pushed since the candidate was chosen): it waits for a review,
+      # as a single merge's precheck says, never a human's problem.
+      'Missing verifiable approval on claims'|'Approval missing, rejected, self-made or stale for the current SHA'|'GitHub shows no current independent approval on this SHA'*)
+         rm_train_left "$m" "while the candidate was built, $(rm_approval_why "$RM_REVIEWED_TIP")"; rm_train_say_left;;
+      *) RM_QUEUE_REASON=$RM_REASON
+         RM_KEEP_LOCK=yes rm_coord_update human || :
+         say "MERGE_HUMAN $m | $RM_QUEUE_REASON"; rm_human_hint; RM_CONFLICT_WITH=
+         RM_TRAIN_LEFT="$RM_TRAIN_LEFT $m";;
+    esac
+  done
+  ID=$head; RECORD=$(task_file); CLAIM=$(claim_file); RM_TRAIN_AT=
+  RM_TRAIN_IDS=${RM_TRAIN_IDS# }; RM_TRAIN_COMMITS=${RM_TRAIN_COMMITS# }
+  return 0
+}
+# Tests the candidate up to its Kth task (the commit after it): the project's smoke once, then the Verify of each of its
+# tasks, on that exact commit. A job that fails is run again alone, with no change, only when $2 is yes and only once
+# for the candidate: green the second time, it is recorded as unstable (RM_TRAIN_UNSTABLE) and blames nobody. A red sets
+# RM_TRAIN_JOB and RM_TRAIN_LINES (the job and the lines that failed).
+rm_train_test() {
+  local k=$1 again=$2 c i m verify job missing
+  RM_TRAIN_JOB= RM_TRAIN_LINES=
+  c=$(rm_nth "$k" $RM_TRAIN_COMMITS)
+  git -C "$RM_BUILD" checkout -q -f --detach "$c" || { RM_TRAIN_JOB='checkout'; RM_TRAIN_LINES="could not check out $c"; return 1; }
+  rm_gate_env
+  RM_SMOKE_FROM=$RM_TRAIN_BASE; rm_smoke_scope; RM_SMOKE_FROM=; RM_TRAIN_SMOKE="train of $k: $RM_SMOKE_NOTE"
+  i=0
+  while [ "$i" -le "$k" ]; do
+    if [ "$i" -eq 0 ]; then job=smoke; m=$ID
+    else m=$(rm_nth "$i" $RM_TRAIN_IDS); job="Verify of $m"; fi
+    i=$((i + 1))
+    if rm_train_job "$job" "$m"; then continue; fi
+    if [ "$again" = yes ]; then
+      again=no
+      git -C "$RM_BUILD" checkout -q -f --detach "$c" > /dev/null 2>&1 || :
+      if rm_train_job "$job" "$m"; then RM_TRAIN_UNSTABLE="${RM_TRAIN_UNSTABLE}${RM_TRAIN_UNSTABLE:+|}$job"; continue; fi
+    fi
+    RM_TRAIN_JOB=$job
+    if [ "$job" = smoke ]; then RM_TRAIN_LINES=$(ID=$m; rm_gate_log smoke); else RM_TRAIN_LINES=$(ID=$m; rm_gate_log verify); fi
+    RM_TRAIN_LINES=${RM_TRAIN_LINES#: }
+    return 1
+  done
+  git -C "$RM_BUILD" diff --quiet && git -C "$RM_BUILD" diff --cached --quiet && [ "$(git -C "$RM_BUILD" write-tree)" = "$(git -C "$RM_BUILD" rev-parse "$c^{tree}")" ] || {
+    RM_TRAIN_JOB='the tests'; RM_TRAIN_LINES='smoke or a Verify modified tracked files of the candidate'; return 1; }
+  return 0
+}
+rm_train_job() { # $1 job, $2 its task: one run, green or red
+  local verify missing
+  if [ "$1" = smoke ]; then rm_run_smoke; return $?; fi
+  verify=$(ID=$2; rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
+  [ -n "$verify" ] || { printf 'Missing runnable Verify\n' > "$TXROOT/gate-verify.log"; return 1; }
+  rm_run_verify "$verify" || { rm_gate_stop; return 1; }
+  rm_gate_stop
+  missing=$(rm_verify_missing)
+  [ -z "$missing" ] || { printf 'Verify passed while %s was missing on this machine\n' "$missing" >> "$TXROOT/gate-verify.log"; return 1; }
+  return 0
+}
+# The local test of a train (smoke and Verify on the gate's checkout): the whole candidate once; red, the culprit is found
+# by halves over the commits the candidate already has (the first half alone, then the half that holds the failure), at
+# most ceil(log2 N) more tests. Sets RM_TRAIN_GREEN (how many tasks, from the first, are green together: they land) and
+# RM_TRAIN_CULPRIT (the task that turns it red, or empty) with RM_TRAIN_WHY.
+rm_train_local() {
+  local n lo=0 hi=0 k job lines
+  n=$(rm_count $RM_TRAIN_IDS); k=$n
+  RM_TRAIN_CULPRIT= RM_TRAIN_WHY= RM_TRAIN_GREEN=0
+  while :; do
+    if rm_train_test "$k" "$([ "$hi" -eq 0 ] && printf yes || printf no)"; then
+      [ "$hi" -ne 0 ] || { RM_TRAIN_GREEN=$n; return 0; }
+      lo=$k
+    else
+      hi=$k; job=$RM_TRAIN_JOB; lines=$RM_TRAIN_LINES
+    fi
+    [ $((hi - lo)) -gt 1 ] || break
+    k=$(( (lo + hi) / 2 ))
+    say "TRAIN: the candidate is red ($job); testing its first $k task(s) alone to find which task breaks it."
+  done
+  RM_TRAIN_GREEN=$lo; RM_TRAIN_CULPRIT=$(rm_nth "$hi" $RM_TRAIN_IDS)
+  RM_TRAIN_WHY="$job failed on the candidate with $( [ "$lo" -eq 0 ] && printf 'nothing before it' || printf '%s before it' "$(rm_nth_list "$lo" $RM_TRAIN_IDS)")${lines:+: $lines}"
+}
+rm_nth_list() { local n=$1; shift; printf '%s\n' "$@" | head -n "$n" | tr '\n' ' ' | sed 's/ $//'; }
+# The claims side of the train: one transaction each, under the merge lock.
+rm_train_mutate() {
+  local lock="$TX/queue/merge-lock.md" tr="$TX/queue/train.md" head=$ID m current_base
+  case "$RM_ACTION" in
+    train_finalize)
+      rm_authority_check || return 3
+      rm_lock_owned || { RM_REASON='Lock lost; candidate cancelled'; return 3; }
+      [ "$NOW" -lt "$(field "$lock" Lease-Until)" ] || { RM_REASON='Lock expired; candidate cancelled'; return 3; }
+      git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/base" || { RM_REASON='Could not revalidate the base'; return 3; }
+      current_base=$(git -C "$TX" rev-parse refs/uak/base)
+      [ "$current_base" = "$RM_TRAIN_BASE" ] || { RM_REASON='Base moved; revalidate the candidate'; return 3; }
+      for m in $RM_TRAIN_LAND; do
+        rm_train_load "$m" || { ID=$head; return 3; }
+        [ "$(field "$RECORD" State)" = REVIEW ] && [ -f "$CLAIM" ] || { RM_REASON="$m is no longer in REVIEW; the train starts again"; ID=$head; return 3; }
+        resolve_task_tip || { ID=$head; return 3; }
+        # A member whose author pushed while the candidate was tested: what was tested is not its tip any more.
+        [ "$RM_TIP" = "$RM_REVIEWED_TIP" ] || {
+          RM_TRAIN_CHANGED=$m
+          RM_REASON="$m changed while the candidate was tested (its tip is now $(printf '%s' "$RM_TIP" | cut -c 1-7), the candidate holds $(printf '%s' "$RM_REVIEWED_TIP" | cut -c 1-7))"
+          ID=$head; return 3; }
+        approval_check "$RM_TIP" "$(field "$RECORD" PR)" || { RM_TRAIN_CHANGED=$m; RM_REASON="$m lost its approval while the candidate was tested: $RM_REASON"; ID=$head; return 3; }
+        # A check of the tip that releases an engine file is read again, as the single merge does.
+        [ "$(field "$TXROOT/train/$m.md" CI-Released)" != yes ] || rm_ci_checks "$(field "$RECORD" PR)" "$RM_TIP" || { ID=$head; return 3; }
+      done
+      ID=$head
+      git -C "$TX" fetch -q "$RM_TRAIN_SRC" "+$RM_TRAIN_SRCREF:refs/uak/candidate" || { RM_REASON='Candidate not available'; return 3; }
+      [ "$(git -C "$TX" rev-parse refs/uak/candidate)" = "$RM_TRAIN_LAND_COMMIT" ] || {
+        RM_TRAIN_FORGED=yes
+        RM_REASON="$RM_TRAIN_BRANCH holds $(git -C "$TX" rev-parse --short refs/uak/candidate), not the candidate that was tested ($(printf '%s' "$RM_TRAIN_LAND_COMMIT" | cut -c 1-7)): someone pushed to it"
+        return 3; }
+      for m in $RM_TRAIN_LAND; do
+        rm_train_load "$m"; rm_record_integrated
+        rm -f "$CLAIM"; [ -f "$TX/queue/$m.md" ] || printf '%s\n' "ID: $m" "Owner: $AGENT" "Queued: $NOW" > "$TX/queue/$m.md"
+        put "$TX/queue/$m.md" State INTEGRATED; put "$TX/queue/$m.md" Commit "$RM_CANDIDATE"; put "$TX/queue/$m.md" Train "$RM_TRAIN_LAND_COMMIT"
+      done
+      ID=$head; RECORD=$(task_file); CLAIM=$(claim_file)
+      rm_train_side_records
+      rm -f "$tr"; rm -rf "$TX/queue/train"
+      [ "${RM_TRAIN_MORE:-no}" = yes ] || rm -f "$lock";;
+    train_return)
+      rm_lock_owned || { RM_REASON='Lock lost; nothing was returned'; return 3; }
+      rm_train_side_records
+      [ "${RM_TRAIN_DROP:-no}" != yes ] || { rm -f "$tr"; rm -rf "$TX/queue/train"; };;
+    train_save)
+      # The candidate is on its branch and the forge tests it: the train is recorded and the lock let go, so a merge
+      # meanwhile reads its runs instead of building another (a task approved now waits for the next candidate).
+      rm_lock_owned || { RM_REASON='Lock lost; candidate cancelled'; return 3; }
+      [ -z "${RM_TRAIN_PUSHREF:-}" ] || git -C "$TX" fetch -q "$RM_BUILD" "$RM_TRAIN_LAND_COMMIT:refs/uak/probe" || { RM_REASON='Candidate not available'; return 3; }
+      rm -rf "$TX/queue/train"; mkdir -p "$TX/queue/train"
+      for m in $RM_TRAIN_LAND; do cp "$TXROOT/train/$m.md" "$TX/queue/train/$m.md"; done
+      printf '%s\n' 'State: TESTING' "Candidate: $RM_TRAIN_LAND_COMMIT" "Base: $RM_TRAIN_BASE" "Branch: $RM_TRAIN_BRANCH" \
+        "Members: $RM_TRAIN_LAND" "Rerun: ${RM_TRAIN_RERUN:-no}" "Failed: ${RM_TRAIN_FAILED:-}" "Smoke: ${RM_TRAIN_SMOKE:-}" \
+        "Owner: $AGENT" "Started: ${RM_TRAIN_STARTED:-$NOW}" > "$tr"
+      for m in $RM_TRAIN_LAND; do
+        [ -f "$TX/queue/$m.md" ] || printf '%s\n' "ID: $m" "Owner: $AGENT" "Queued: $NOW" > "$TX/queue/$m.md"
+        put "$TX/queue/$m.md" State TESTING; put "$TX/queue/$m.md" Train "$RM_TRAIN_LAND_COMMIT"
+      done
+      [ -f "$TX/queue/$head.md" ] && [ "$(field "$TX/queue/$head.md" State)" != TESTING ] && put "$TX/queue/$head.md" State WAITING
+      rm -f "$lock";;
+    train_human)
+      rm_lock_owned || { RM_REASON='Lock lost'; return 3; }
+      for m in $RM_TRAIN_LAND; do ID=$m; RECORD=$(task_file); CLAIM=$(claim_file); rm_human_entry; done
+      ID=$head; RECORD=$(task_file); CLAIM=$(claim_file)
+      rm -f "$tr" "$lock"; rm -rf "$TX/queue/train";;
+    train_drop)
+      rm_lock_owned || { RM_REASON='Lock lost'; return 3; }
+      for m in $(field "$tr" Members); do [ "$(field "$TX/queue/$m.md" State)" != TESTING ] || put "$TX/queue/$m.md" State WAITING; done
+      rm -f "$tr"; rm -rf "$TX/queue/train"
+      [ -z "${RM_TRAIN_SPLIT:-}" ] || printf '%s\n' 'State: SPLIT' "Split-Members: $RM_TRAIN_SPLIT" "Owner: $AGENT" "Updated: $NOW" > "$tr";;
+  esac
+  return 0
+}
+# The task sent back (RM_TRAIN_CULPRIT) and the unstable jobs (RM_TRAIN_UNSTABLE), written in the transaction that lands
+# the rest, or in one of their own when nothing lands.
+rm_train_side_records() {
+  local head=$ID job u="$TX/meta/unstable.md" cand
+  cand=${RM_TRAIN_CAND:-$RM_TRAIN_LAND_COMMIT}
+  if [ -n "${RM_TRAIN_UNSTABLE:-}" ]; then
+    mkdir -p "$TX/meta"; [ -f "$u" ] || printf '%s\n' '# Unstable jobs: failed, then passed when run again alone with no change (uak merge, UAK-228)' > "$u"
+    printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do
+      [ -n "$job" ] || continue
+      grep -qF -- "| $cand | $job |" "$u" || printf '%s\n' "- $NOW | $cand | $job | $(one_line "$RM_TRAIN_IDS")" >> "$u"
+    done
+  fi
+  [ -n "${RM_TRAIN_CULPRIT:-}" ] || return 0
+  ID=$RM_TRAIN_CULPRIT; RECORD=$(task_file); CLAIM=$(claim_file)
+  [ -f "$TX/queue/$ID.md" ] || printf '%s\n' "ID: $ID" "Owner: $AGENT" "Queued: $NOW" > "$TX/queue/$ID.md"
+  put "$TX/queue/$ID.md" State RETURNED; put "$TX/queue/$ID.md" Updated "$NOW"; put "$TX/queue/$ID.md" Reason "$(one_line "$RM_TRAIN_WHY")"
+  if [ -f "$RECORD" ]; then
+    put "$RECORD" Next "Fix: $(one_line "$RM_TRAIN_WHY")"
+    [ ! -f "$CLAIM" ] || put "$CLAIM" Next "Fix: $(one_line "$RM_TRAIN_WHY")"
+  fi
+  msg_append "task:$ID" request "$ID" "Merge of $ID sent back by the gate: $(one_line "$RM_TRAIN_WHY"). Fix it on the branch, push, and hand it in again: uak done $ID"
+  ID=$head; RECORD=$(task_file); CLAIM=$(claim_file)
+}
+# Lands the first $1 tasks of the train: the base becomes the commit after the last of them, the one that was tested.
+rm_train_land() {
+  local k=$1 m line
+  RM_TRAIN_LAND=$(rm_nth_list "$k" $RM_TRAIN_IDS); RM_TRAIN_LAND_COMMIT=$(rm_nth "$k" $RM_TRAIN_COMMITS)
+  [ -n "${RM_TRAIN_SRC:-}" ] || { RM_TRAIN_SRC=$RM_BUILD; RM_TRAIN_SRCREF=$RM_TRAIN_LAND_COMMIT; }
+  clock_now
+  rm_coord_update train_finalize || return $?
+  for m in $RM_TRAIN_LAND; do
+    line=$(field "$TXROOT/train/$m.md" Approved-By)
+    say "OK merge $m | INTEGRATED | $(field "$TXROOT/train/$m.md" Commit) | review $line | atomic claims+$BASE"
+  done
+  # The notes of a single merge, each for its own task only.
+  for m in $RM_TRAIN_LAND; do
+    line=$(field "$TXROOT/train/$m.md" Regenerated)
+    [ -z "$line" ] || say "NOTE $m: the gate regenerated $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
+    line=$(field "$TXROOT/train/$m.md" Rows-Joined)
+    [ -z "$line" ] || say "NOTE $m: the gate joined the rows of $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
+  done
+  say "TRAIN: $(rm_count $RM_TRAIN_LAND) task(s) landed in one push ($RM_TRAIN_LAND); $BASE is $RM_TRAIN_LAND_COMMIT, the commit that was tested ($RM_TRAIN_TESTED)."
+  [ -z "${RM_TRAIN_UNSTABLE:-}" ] || say "UNSTABLE: $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  [ -z "${RM_TRAIN_UNSTABLE:-}" ] || [ ! -f "$TX/meta/unstable.md" ] ||
+    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "%s%s %d", (NR > 1 ? ", " : ""), $0, c }')."
+  return 0
+}
+rm_train_repo() {
+  printf '%s\n' "$REMOTE_URL" | grep -Eq '^(git@github\.com:|https://github\.com/)[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' || return 1
+  printf '%s\n' "$REMOTE_URL" | sed 's@^git\@github.com:@@;s@^https://github.com/@@;s@\.git$@@'
+}
+# Merge-Engine: ci. The candidate goes to a branch of its own (uak-train/BASE-SHA) and the forge's runs of that commit are
+# its test: green, the base is moved to it; running, the train is recorded and the merge returns (the next `uak merge`
+# reads the runs and goes on); red, once the run is complete its failed jobs are run again once with no change (green
+# then: unstable, recorded), and red again sends back the task when it is alone, or splits the train: the first half
+# alone is the next candidate. A final answer that can never turn green, or no answer for Merge-Train-Wait-Seconds, sends
+# its tasks to the human queue and drops it (rm_train_human). A forge that could not be read (a call that failed or ran
+# past its bound, an answer that is not whole or holds an unknown word: github.sh, gh_whole) is no answer: the merge
+# waits, nobody is blamed, nothing is recorded and the bound's clock is not reset (UAK-228, second and third reviews: a
+# listing that failed with HTTP 502, then one cut short with exit 0, was read as "no failed run" and the task sent back).
+# Returns 0 when it landed, 3 when it waits or went to the human, 4 when nothing landed and the caller goes on.
+rm_train_ci() {
+  local repo n verdict started refused bound last rr unread
+  repo=$(rm_train_repo) || { say "MERGE_WAIT $ID | Merge-Engine ci: the remote is not on github.com, so the runs of the candidate cannot be read; nothing reaches $BASE untested. Nothing was queued for a human."; return 3; }
+  RM_TRAIN_CAND=$RM_TRAIN_LAND_COMMIT
+  if [ -z "${RM_TRAIN_RESUMED:-}" ]; then
+    RM_TRAIN_BRANCH="uak-train/$BASE-$(printf '%s' "$RM_TRAIN_CAND" | cut -c 1-12)"
+    RM_TRAIN_PUSHREF="refs/uak/probe:refs/heads/$RM_TRAIN_BRANCH"; RM_TRAIN_RERUN=no RM_TRAIN_FAILED=
+    clock_now; RM_TRAIN_STARTED=$NOW
+    rm_coord_update train_save || { say "MERGE_WAIT $ID | $RM_REASON. Nothing reached $BASE: run uak merge $ID again."; return 3; }
+    RM_HELD=no; RM_TRAIN_PUSHREF=
+    say "TRAIN: candidate $RM_TRAIN_CAND ($RM_TRAIN_LAND) pushed to $RM_TRAIN_BRANCH; the forge tests it."
+  fi
+  rm_ci_commit "$repo" "$RM_TRAIN_CAND"; verdict=$?
+  if [ "$verdict" -eq 0 ]; then
+    RM_TRAIN_TESTED="its runs on the forge: $RM_CI_COUNT required check(s) green"
+    [ "$RM_TRAIN_RERUN" != yes ] || RM_TRAIN_TESTED="its runs on the forge, $(printf '%s' "$RM_TRAIN_FAILED" | sed 's/|/, /g') run a second time after failing once: $RM_CI_COUNT required check(s) green"
+    return 0
+  fi
+  # A final answer: nothing the forge runs later can make this commit green. Dropped at once.
+  if [ -z "$RM_CI_RED" ] && [ "$RM_CI_WAIT" != yes ] && rm_train_final; then rm_train_human "$RM_REASON"; return 3; fi
+  # No final answer for too long: the forge never started a run, a check never ends, a re-run it keeps refusing, a forge
+  # that cannot be read.
+  rm_train_bound; bound=$RM_TRAIN_BOUND
+  case "${RM_TRAIN_STARTED:-}" in ''|*[!0-9]*) RM_TRAIN_STARTED=$NOW;; esac
+  if [ $((NOW - RM_TRAIN_STARTED)) -ge "$bound" ]; then
+    last=${RM_REASON#Merge-Engine ci: }
+    # Red and complete, its failed jobs never asked to run again: the listing of the runs is what the last merges waited for.
+    if [ -n "$RM_CI_RED" ] && [ "$RM_CI_RUNNING" != yes ] && [ "$RM_TRAIN_RERUN" != yes ] && ! gh_failed_runs "$repo" "$RM_TRAIN_CAND" > /dev/null; then
+      last="$RM_CI_RED is red and the forge could not be read for the failed workflow runs of the candidate ($GH_UNREAD); nobody was blamed and no re-run was asked"
+    fi
+    rm_train_human "the forge gave no final answer for candidate $RM_TRAIN_CAND in $((NOW - RM_TRAIN_STARTED)) s (Merge-Train-Wait-Seconds: $bound); the last: $last"
+    return 3
+  fi
+  if [ "$RM_CI_UNREAD" = yes ]; then
+    say "MERGE_WAIT $ID | TRAIN: the forge could not be read for candidate $RM_TRAIN_CAND of $RM_TRAIN_LAND on $RM_TRAIN_BRANCH (${RM_REASON#Merge-Engine ci: }): that is no answer, so nobody was blamed and nothing was recorded. $BASE stays where it is: run uak merge $ID again (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+    return 3
+  fi
+  if [ -z "$RM_CI_RED" ]; then
+    say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND of $RM_TRAIN_LAND on $RM_TRAIN_BRANCH: $RM_REASON. $BASE stays where it is; a task approved meanwhile waits for the next candidate: run uak merge $ID again when the runs have finished (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+    return 3
+  fi
+  # The forge runs no failed job again while its run is in progress, and a verdict waits for the whole run.
+  if [ "$RM_CI_RUNNING" = yes ]; then
+    say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) while its run is still in progress; $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'its failed jobs already ran again once' || printf 'when the run is complete, its failed jobs are asked to run a second time, with no change')$(printf '. ')Run uak merge $ID again when the runs have finished."
+    return 3
+  fi
+  if [ "$RM_TRAIN_RERUN" != yes ] && [ "$RM_TRAIN_RERUN" != none ]; then
+    RM_TRAIN_FAILED=$(printf '%s' "$RM_CI_RED" | sed 's/ ([a-z_]*)//g;s/, /|/g')
+    rr=0; gh_rerun_failed "$repo" "$RM_TRAIN_CAND" > "$TXROOT/train-rerun" 2>&1 || rr=$?
+    unread=$(sed -n 's/^unread: //p' "$TXROOT/train-rerun" | head -n 1)
+    # The listing of the runs could not be read: no answer, not "no failed run". Nothing asked, recorded or blamed.
+    if [ "$rr" -ne 0 ] || [ -n "$unread" ]; then
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge could not be read for its failed workflow runs (${unread:-no answer}): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      return 3
+    fi
+    started=$(sed -n 's/^started //p' "$TXROOT/train-rerun" | tr '\n' ' ' | sed 's/ $//')
+    refused=$(sed -n 's/^refused //p' "$TXROOT/train-rerun" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
+    if [ -n "$started" ]; then
+      RM_TRAIN_RERUN=yes; RM_TRAIN_STARTED=$NOW
+      rm_train_resave || { say "MERGE_WAIT $ID | ${RM_REASON:-the train could not be recorded}. Nothing reached $BASE: run uak merge $ID again."; return 3; }
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED); its failed jobs run again once (run $started started), with no change, to tell an unstable job from a real failure. Run uak merge $ID again when they have finished."
+      return 3
+    fi
+    if [ -n "$refused" ]; then
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge did not run its failed jobs again (refused $refused); nothing was blamed or recorded: run uak merge $ID again to ask once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      return 3
+    fi
+    # The whole listing holds no failed workflow run. That is "the red check is not of a workflow (another app's check):
+    # nothing to run again, the red stands" only when the read of the workflow runs of the same commit (rm_ci_commit, a
+    # moment before) agrees that none of them failed; disagreeing, or not read, it is no answer (UAK-228, third review).
+    if [ "${RM_CI_WF_READ:-no}" != yes ] || [ "${RM_CI_WF_FAILED:-x}" != 0 ]; then
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge could not be read for its failed workflow runs (the listing holds no failed run, and the read of the workflow runs of the same commit $( [ "${RM_CI_WF_READ:-no}" = yes ] && printf 'counts %s failed: they disagree' "$RM_CI_WF_FAILED" || printf 'is missing')): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      return 3
+    fi
+    RM_TRAIN_RERUN=none
+  fi
+  n=$(rm_count $RM_TRAIN_LAND)
+  if [ "$n" -le 1 ]; then
+    RM_TRAIN_CULPRIT=$RM_TRAIN_LAND
+    RM_TRAIN_WHY="$RM_CI_RED failed on the forge for candidate $RM_TRAIN_CAND $( [ "$RM_TRAIN_RERUN" = yes ] && printf '(and again when run once more)' || printf '(the forge lists no failed workflow run of it to run again: the red check is not of a workflow, so the red stands)')$(gh_failed_lines "$repo" "$RM_TRAIN_CAND" | tr '\n' ' ' | sed 's/^./: &/')"
+    RM_TRAIN_DROP=yes; RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
+    rm_coord_update train_return || return $?
+    rm_coord_update train_drop || :
+    say "MERGE_RETURNED $RM_TRAIN_CULPRIT | $RM_TRAIN_WHY. Sent back to its owner; $BASE did not move."
+    RM_TRAIN_CULPRIT= RM_TRAIN_DROP=; return 4
+  fi
+  RM_TRAIN_SPLIT=$(rm_nth_list "$(( (n + 1) / 2 ))" $RM_TRAIN_LAND); RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
+  rm_coord_update train_drop || return $?
+  say "TRAIN: candidate $RM_TRAIN_CAND is red on the forge ($RM_CI_RED) $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'and again when run once more' || printf 'and the forge lists no failed workflow run of it to run again (the red check is not of a workflow, so the red stands)'); nothing lands. The first half alone ($RM_TRAIN_SPLIT) is the next candidate, then the rest."
+  RM_TRAIN_SPLIT=; return 4
+}
+# Merge-Train-Wait-Seconds (PROJECT.md on the base): 1 to 999999999 s. Empty: the default, 10800 s. 0, a word or a number
+# too large for the shell's arithmetic: the default too, said once a merge. Why (review of UAK-228): 0 dropped every
+# candidate at once, and 99999999999999999999 made the bound never expire ("integer expression expected").
+rm_train_bound() {
+  RM_TRAIN_BOUND=$(rm_base_config Merge-Train-Wait-Seconds '')
+  case "$RM_TRAIN_BOUND" in
+    '') RM_TRAIN_BOUND=10800; return 0;;
+    *[!0-9]*) ;;
+    *) [ "${#RM_TRAIN_BOUND}" -gt 9 ] || [ "$RM_TRAIN_BOUND" -eq 0 ] || return 0;;
+  esac
+  [ -n "${RM_TRAIN_BOUND_SAID:-}" ] || say "TRAIN: Merge-Train-Wait-Seconds: $(one_line "$RM_TRAIN_BOUND" | cut -c 1-40) in PROJECT.md is not a number of seconds from 1 to 999999999; the default, 10800 s, is used."
+  RM_TRAIN_BOUND_SAID=yes RM_TRAIN_BOUND=10800
+}
+# Is the forge's answer final (RM_REASON of rm_ci_commit, not a wait and not a red job)? A required check that no run of
+# the commit has while everything else is complete, a failed commit status, no required check green, no checks to require.
+# A forge that could not be read is not an answer: it waits, bounded by Merge-Train-Wait-Seconds.
+rm_train_final() {
+  case "$RM_REASON" in
+    'Merge-Engine ci: no check run of the tip matches the required'*|'Merge-Engine ci: a commit status of the tip is'*|\
+    'Merge-Engine ci: no required check run succeeded'*|'Merge-Engine ci needs the checks to require'*) return 0;;
+  esac
+  return 1
+}
+# A candidate that can never pass, or got no answer in time: its tasks go where a single merge sends the same refusal
+# (the human queue, with the reason), its branch and queue/train.md are removed in one push, and the next merge starts
+# clean. Why (review of UAK-228): a required check that never existed for the candidate held every later merge in
+# MERGE_WAIT for ever, with no bound and no way to a person.
+rm_train_human() {
+  local m
+  RM_QUEUE_REASON="Merge-Engine ci: the train's candidate $RM_TRAIN_CAND ($RM_TRAIN_LAND) on $RM_TRAIN_BRANCH cannot land: ${1#Merge-Engine ci: }"
+  if [ "$RM_HELD" != yes ]; then
+    rm_coord_update lock || { say "MERGE_BUSY $ID | another merge holds the lock; nothing was lost. Run uak merge $ID again."; return 3; }
+    RM_HELD=yes
+  fi
+  RM_TRAIN_DELREFS=
+  ! git -C "$TX" ls-remote --exit-code --heads origin "$RM_TRAIN_BRANCH" >/dev/null 2>&1 || RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
+  rm_coord_update train_human || { say "MERGE_WAIT $ID | ${RM_REASON:-the train could not be recorded}. Nothing reached $BASE: run uak merge $ID again."; return 3; }
+  RM_HELD=no
+  for m in $RM_TRAIN_LAND; do say "MERGE_HUMAN $m | $RM_QUEUE_REASON"; ( ID=$m; RM_GEN_HINT= RM_ROW_HINT= RM_CONFLICT_WITH=; rm_human_hint ); done
+  say "TRAIN: the candidate $RM_TRAIN_CAND is dropped (its branch deleted, queue/train.md removed); $BASE did not move. The next uak merge starts clean."
+}
+rm_train_resave() {
+  RM_TRAIN_PUSHREF=
+  rm_coord_update lock || return $?
+  RM_HELD=yes; rm_coord_update train_save || return $?; RM_HELD=no
+}
+# A train the forge is testing (queue/train.md, State TESTING): read back so that this merge goes on with it, or starts
+# again (and says why) when the base moved, a task of it changed or lost its approval.
+rm_train_resume() {
+  local tr="$TX/queue/train.md" m why=
+  [ "$(field "$tr" State)" = TESTING ] || return 1
+  RM_TRAIN_LAND=$(field "$tr" Members); RM_TRAIN_LAND_COMMIT=$(field "$tr" Candidate); RM_TRAIN_BASE=$(field "$tr" Base)
+  RM_TRAIN_BRANCH=$(field "$tr" Branch); RM_TRAIN_RERUN=$(field "$tr" Rerun); RM_TRAIN_FAILED=$(field "$tr" Failed)
+  RM_TRAIN_SMOKE=$(field "$tr" Smoke); RM_TRAIN_IDS=$RM_TRAIN_LAND; RM_TRAIN_STARTED=$(field "$tr" Started)
+  rm -rf "$TXROOT/train"; mkdir -p "$TXROOT/train"
+  git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/base" || why='the base could not be read'
+  [ -n "$why" ] || [ "$(git -C "$TX" rev-parse refs/uak/base)" = "$RM_TRAIN_BASE" ] || why="$BASE moved since the candidate was built"
+  for m in $RM_TRAIN_LAND; do
+    [ -z "$why" ] || break
+    cp "$TX/queue/train/$m.md" "$TXROOT/train/$m.md" 2>/dev/null || { why="the values of $m are missing"; break; }
+    ( rm_train_load "$m" && [ "$(field "$RECORD" State)" = REVIEW ] && resolve_task_tip >/dev/null 2>&1 &&
+      [ "$RM_TIP" = "$RM_REVIEWED_TIP" ] && approval_check "$RM_TIP" "$(field "$RECORD" PR)" >/dev/null 2>&1 ) ||
+      why="$m changed, left REVIEW or lost its approval"
+  done
+  if [ -n "$why" ]; then
+    RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"; rm_coord_update train_drop || :
+    say "TRAIN: starts again: $why; the candidate $RM_TRAIN_LAND_COMMIT on $RM_TRAIN_BRANCH is dropped, nothing of it reached $BASE."
+    return 1
+  fi
+  # The policy and the checks to require, from the base the train is built on (no candidate was built in this process).
+  local keep=$RM_BUILD; RM_BUILD=$TX; RM_BASE_TIP=$RM_TRAIN_BASE; rm_merge_engine; RM_BUILD=$keep
+  RM_TRAIN_SRC=origin; RM_TRAIN_SRCREF="refs/heads/$RM_TRAIN_BRANCH"; RM_TRAIN_RESUMED=yes
+  say "TRAIN: goes on with candidate $RM_TRAIN_LAND_COMMIT ($RM_TRAIN_LAND) on $RM_TRAIN_BRANCH: reading its runs."
+  return 0
+}
+# The train, with the merge lock held. Returns what merge_run_gate returns.
+rm_train_run() {
+  local members round=0 rc=0 head=$ID n landed=
+  RM_TRAIN_UNSTABLE= RM_TRAIN_CULPRIT= RM_TRAIN_SRC= RM_TRAIN_SRCREF= RM_TRAIN_RESUMED= RM_TRAIN_DELREFS= RM_TRAIN_MORE=no
+  if [ -n "${RM_TAKEN_BACK:-}" ]; then say "TRAIN: starts again: an earlier merge by $AGENT of $ID was stopped before it finished; nothing of it reached $BASE."; fi
+  if [ -f "$TX/queue/train.md" ] && rm_train_resume; then
+    RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
+    rm_train_ci; rc=$?
+    case "$rc" in
+      0) RM_TRAIN_UNSTABLE=$( [ "$RM_TRAIN_RERUN" = yes ] && printf '%s' "$RM_TRAIN_FAILED")
+         rm_coord_update lock || { say "MERGE_BUSY $ID | another merge holds the lock; nothing was lost. Run uak merge $ID again."; return 3; }
+         RM_HELD=yes; RM_TRAIN_COMMITS=$RM_TRAIN_LAND_COMMIT; RM_TRAIN_IDS=$RM_TRAIN_LAND
+         RM_TRAIN_COMMITS=$(for m in $RM_TRAIN_LAND; do field "$TXROOT/train/$m.md" Commit; done | tr '\n' ' ')
+         RM_TRAIN_CHANGED=; RM_TRAIN_FORGED=
+         if ! rm_train_land "$(rm_count $RM_TRAIN_LAND)"; then
+           RM_QUEUE_REASON=${RM_REASON:-'Atomic publish failed'}
+           # A member that changed, or a branch that no longer holds the commit that was tested: this candidate can never
+           # land, so it is dropped (its branch deleted) and the next merge starts clean.
+           if [ -n "$RM_TRAIN_CHANGED" ] || [ -n "$RM_TRAIN_FORGED" ]; then
+             RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"; rm_coord_update train_drop || :
+             say "TRAIN: starts again: $RM_QUEUE_REASON; the candidate $RM_TRAIN_LAND_COMMIT on $RM_TRAIN_BRANCH is dropped, nothing of it reached $BASE. Run uak merge $ID again."
+           else say "MERGE_WAIT $ID | $RM_QUEUE_REASON. Nothing was lost: run uak merge $ID again."; fi
+           rm_coord_update unlock || :; RM_HELD=no; return 3
+         fi
+         RM_HELD=no
+         [ "$(field "$(task_file)" State)" = INTEGRATED ] && return 0
+         say "MERGE_WAIT $ID | the candidate that landed did not hold $ID; it joins the next one: run uak merge $ID again."
+         return 3;;
+      3) if [ "$RM_HELD" = yes ]; then rm_coord_update unlock || :; RM_HELD=no; fi; return 3;;
+    esac
+    # Nothing landed: go on with a new candidate under the lock, unless this merge's own task was just sent back.
+    [ "$(field "$TX/queue/$ID.md" State)" != RETURNED ] || { rm_coord_update unlock || :; RM_HELD=no; RM_FINISHED=yes; return 3; }
+    rm_coord_update lock || { say "MERGE_BUSY $ID | another merge holds the lock; nothing was lost. Run uak merge $ID again."; return 3; }
+    RM_HELD=yes; RM_TRAIN_FIRST=
+  fi
+  members=${RM_TRAIN_FIRST:-$(rm_train_pick)}
+  while [ -n "$members" ] && [ "$round" -lt 8 ]; do
+    round=$((round + 1)); RM_TRAIN_UNSTABLE= RM_TRAIN_CULPRIT= RM_TRAIN_SRC= RM_TRAIN_SRCREF= RM_TRAIN_RESUMED= RM_TRAIN_DELREFS=
+    # shellcheck disable=SC2086
+    rm_train_build $members || { RM_QUEUE_REASON=${RM_REASON:-'Candidate validation failed'}; break; }
+    [ -n "$RM_TRAIN_IDS" ] || break
+    n=$(rm_count $RM_TRAIN_IDS); RM_TRAIN_CAND=$(rm_nth "$n" $RM_TRAIN_COMMITS)
+    say "TRAIN: one candidate of $n task(s) on $BASE $(printf '%s' "$RM_TRAIN_BASE" | cut -c 1-12): $RM_TRAIN_IDS."
+    rm_train_local
+    if [ -n "$RM_TRAIN_UNSTABLE" ] && [ "$RM_TRAIN_GREEN" -eq "$n" ]; then
+      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed once and passed when run a second time alone, with no change"
+    else RM_TRAIN_TESTED="smoke and the Verify of each task, once, on that commit"; fi
+    members=
+    if [ -n "$RM_TRAIN_CULPRIT" ]; then
+      say "MERGE_RETURNED $RM_TRAIN_CULPRIT | $RM_TRAIN_WHY. Sent back to its owner; the others go on."
+      # The tasks after the culprit were never tested without it: the next round builds them again.
+      members=$(printf '%s\n' $RM_TRAIN_IDS | awk -v c="$RM_TRAIN_CULPRIT" 'f { print } $0 == c { f = 1 }' | tr '\n' ' ')
+    fi
+    if [ "$RM_TRAIN_GREEN" -gt 0 ] && [ "$RM_ENGINE" = ci ]; then
+      RM_TRAIN_LAND=$(rm_nth_list "$RM_TRAIN_GREEN" $RM_TRAIN_IDS); RM_TRAIN_LAND_COMMIT=$(rm_nth "$RM_TRAIN_GREEN" $RM_TRAIN_COMMITS)
+      if [ -n "$RM_TRAIN_CULPRIT" ] || [ -n "$RM_TRAIN_UNSTABLE" ]; then rm_coord_update train_return || :; RM_TRAIN_CULPRIT=; fi
+      rm_train_ci; rc=$?
+      case "$rc" in
+        0) rm_coord_update lock || { say "MERGE_BUSY $ID | another merge holds the lock; nothing was lost. Run uak merge $ID again."; return 3; }
+           RM_HELD=yes; RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"; RM_TRAIN_UNSTABLE=
+           rm_train_land "$RM_TRAIN_GREEN" || { rc=$?; break; }
+           RM_HELD=no; landed=yes; break;;
+        3) if [ "$RM_HELD" = yes ]; then rm_coord_update unlock || :; RM_HELD=no; fi; return 3;;
+        *) [ "$(field "$TX/queue/$ID.md" State)" != RETURNED ] || break
+           rm_coord_update lock || return 3; RM_HELD=yes; members=$(rm_train_pick); continue;;
+      esac
+    fi
+    if [ "$RM_TRAIN_GREEN" -gt 0 ]; then
+      [ -z "$members" ] || RM_TRAIN_MORE=yes
+      RM_TRAIN_CHANGED=
+      if ! rm_train_land "$RM_TRAIN_GREEN"; then
+        rc=3; RM_TRAIN_MORE=no
+        [ -n "$RM_TRAIN_CHANGED" ] || break
+        # Nothing landed; the candidate is built again without what changed (it waits for a review of its new tip).
+        say "TRAIN: nothing landed: $RM_REASON. A new candidate is built without it."
+        RM_REASON=; members=$(rm_train_pick); continue
+      fi
+      landed=yes; RM_TRAIN_CULPRIT=
+      [ "$RM_TRAIN_MORE" = yes ] || RM_HELD=no
+      RM_TRAIN_MORE=no
+    elif [ -n "$RM_TRAIN_CULPRIT" ]; then
+      rm_coord_update train_return || :
+    fi
+    # Who goes on: the tasks after the culprit, still approved and allowed (rm_train_pick decides again).
+    # shellcheck disable=SC2086
+    [ -z "$members" ] || members=$(rm_train_pick_only $members)
+  done
+  ID=$head
+  if [ "$RM_HELD" = yes ]; then rm_coord_update unlock || :; RM_HELD=no; fi
+  RM_FINISHED=yes
+  [ "$(field "$(task_file)" State)" != INTEGRATED ] || return 0
+  [ "$rc" -eq 0 ] || [ -z "${RM_REASON:-}" ] || say "MERGE_WAIT $ID | ${RM_REASON}. Nothing was lost: run uak merge $ID again."
+  return 3
+}
+# One task under Merge-Engine: ci: the merge built and checked as today, then the forge tests that exact commit on its own
+# branch before the base moves to it (the protected check of the forge is met by the candidate's own runs).
+rm_train_single_ci() {
+  local rc
+  RM_TRAIN_UNSTABLE= RM_TRAIN_CULPRIT= RM_TRAIN_SRC= RM_TRAIN_SRCREF= RM_TRAIN_RESUMED= RM_TRAIN_DELREFS= RM_TRAIN_MORE=no
+  RM_TRAIN_IDS=$ID RM_TRAIN_COMMITS=$RM_CANDIDATE RM_TRAIN_BASE=$RM_BASE_TIP RM_TRAIN_GREEN=1 RM_TRAIN_SMOKE=${RM_SMOKE_NOTE:-full}
+  RM_TRAIN_LAND=$ID RM_TRAIN_LAND_COMMIT=$RM_CANDIDATE
+  rm -rf "$TXROOT/train"; rm_train_save_vals
+  rm_train_ci; rc=$?
+  case "$rc" in
+    0) rm_coord_update lock || { say "MERGE_BUSY $ID | another merge holds the lock; nothing was lost. Run uak merge $ID again."; return 3; }
+       RM_HELD=yes; RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
+       rm_train_land 1 || { say "MERGE_WAIT $ID | ${RM_REASON:-Atomic publish failed}. Nothing was lost: run uak merge $ID again."; rm_coord_update unlock || :; RM_HELD=no; return 3; }
+       RM_HELD=no; RM_FINISHED=yes; return 0;;
+  esac
+  if [ "$RM_HELD" = yes ]; then rm_coord_update unlock || :; RM_HELD=no; fi
+  RM_FINISHED=yes; return 3
+}
+# Of the IDs given (the tasks after a culprit, in their order), those that may still join a candidate.
+rm_train_pick_only() {
+  local t who out=
+  for t in "$@"; do
+    who=$AGENT; [ "$(field "$TX/queue/$t.md" State)" != WAITING ] || who=$(field "$TX/queue/$t.md" Owner)
+    rm_train_ok "$t" "${who:-$AGENT}" && out="$out $t"
+  done
+  printf '%s' "${out# }"
 }
 # merge is not a claims transaction (it pushes the queue and the base itself): the read cache is forgotten before and after.
 merge_run() { local rc=0; rc_drop; merge_run_gate || rc=$?; rc_drop; return "$rc"; }
@@ -1716,6 +2537,16 @@ merge_run_gate() {
       rm_coord_update renew || break
     done ) </dev/null >/dev/null 2>&1 &
   RM_RENEWER=$!
+  # The merge train (UAK-228): a candidate the forge is testing is read back first; other approved tasks waiting go in one
+  # candidate with this one. Alone (or Merge-Train-Max: 1), the merge below is the single merge of before.
+  RM_TRAIN_FIRST=
+  if [ -f "$TX/queue/train.md" ] || { RM_TRAIN_FIRST=$(rm_train_pick); [ "$(rm_count $RM_TRAIN_FIRST)" -gt 1 ]; }; then
+    rm_train_run; rc=$?
+    kill "$RM_RENEWER" 2>/dev/null; wait "$RM_RENEWER" 2>/dev/null
+    rm_train_say_left
+    return "$rc"
+  fi
+  rm_train_say_left
   if ! rm_prepare_candidate; then
     kill "$RM_RENEWER" 2>/dev/null; wait "$RM_RENEWER" 2>/dev/null
     # A check of the tip still running (Merge-Engine: ci) is a wait, not a human's problem: nothing is queued.
@@ -1731,6 +2562,8 @@ merge_run_gate() {
   fi
   kill "$RM_RENEWER" 2>/dev/null; wait "$RM_RENEWER" 2>/dev/null
   rm_reads_check
+  # Merge-Engine: ci: the base moves only to a commit whose own runs on the forge are green (UAK-228).
+  if [ "$RM_ENGINE" = ci ]; then rm_train_single_ci; return $?; fi
   clock_now
   rm_coord_update finalize; rc=$?
   if [ "$rc" -ne 0 ]; then
