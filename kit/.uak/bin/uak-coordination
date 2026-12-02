@@ -373,8 +373,9 @@ coord_who() {
     [ -n "$coord_model" ] || [ ! -f "$coord_gd/uak-model" ] || { IFS= read -r coord_model < "$coord_gd/uak-model" || :; }
   fi
   coord_harness=${coord_harness%$'\r'} coord_model=${coord_model%$'\r'}
-  case "$coord_harness" in ''|*[!A-Za-z0-9._:/-]*) coord_harness=unknown;; esac
-  case "$coord_model" in ''|*[!A-Za-z0-9._:/-]*) coord_model=unknown;; esac
+  coord_rej=
+  case "$coord_harness" in '') coord_harness=unknown;; *[!A-Za-z0-9._:/-]*) coord_rej=harness coord_harness=unknown;; esac
+  case "$coord_model" in '') coord_model=unknown;; *[!A-Za-z0-9._:/-]*) coord_rej=${coord_rej:+$coord_rej }model coord_model=unknown;; esac
   coord_harness=${coord_harness:0:40} coord_model=${coord_model:0:64}
 }
 # A field of a record read with builtins (coord_read forks awk; this runs on every event).
