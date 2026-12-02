@@ -55,12 +55,20 @@ and deployment; Spanish written from the engine's codes, not its sentences; the 
 both reach the same place; the dashboard redrawn, still one file with no server. With it ships what plan v6.9 already
 landed (generated files at the gate, the split of `test_flaky_guard`).
 
+**v6.13 · The agentic dashboard, and the start of the parallel engine (shipped 2026-12-01).** Plans v6.10 to v6.13
+(`docs/plans/v610-*` to `v613-*`; v6.10 to v6.12 were names of plans and were never released). The dashboard: an agent
+changes a person's dashboard through validated actions (`uak dash ui`), a person says what they want to see and their own
+coding tool proposes the actions with a preview (`uak dash ask`), nine more components, components written as specs, a
+countdown, checks and deployment, the join path and a form filled from a document (UAK-163 to 167, 209 to 218). The
+engine: tasks that claim regions, rows of tables, the declared footprint (UAK-204 to 210). It also carries six of the
+eight tasks of v7.0 (UAK-222, 224, 225, 226, 227, 229).
+
 Later, after v6.9: **`npx upiixia-agentic-kit`**, a second way to install, never a requirement (git clone stays): a
 thin launcher with no dependencies and no `postinstall` that carries the installed files and runs `install.sh`, pinned
 by version (`@7.0.0`), published from CI on the tag with provenance; on Windows it finds Git Bash or says how to get
 it. The name is free on npm (`uak` is taken). Needs the human's npm account and a token as a repository secret.
 
-**v7.0 · Many agents on the same files, without waiting for nothing.** The parallel engine, built on what a processor
+**v7.0 · Many agents on the same files, without waiting for nothing (in progress: six of eight tasks are on main and in v6.13; UAK-223 and UAK-228 are not built).** The parallel engine, built on what a processor
 does. Finer reserves: a constant, a table or one entry of a list is held like a function, and the merge keeps the entries
 of two tasks. A task that is handed in holds only what it wrote. A task starts on the work it depends on while that work
 waits for its review, and what stands on unmerged work is kept apart until it is safe. Approved tasks are merged

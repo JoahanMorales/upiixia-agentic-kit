@@ -1,5 +1,90 @@
 # Changelog
 
+## v6.13.0 · 2026-12-01 · The agentic dashboard, and the start of the parallel engine
+
+Versions 6.10 to 6.12 were names of plans and were never released: everything built since v6.9.0 is in this release.
+It also carries the first six tasks of the v7.0 parallel engine (UAK-222, 224, 225, 226, 227, 229); v7.0 itself is
+announced when the engine is complete (UAK-223 and UAK-228 are not in this version).
+
+### The agentic dashboard
+
+- **An agent changes a person's dashboard, and only through validated actions (UAK-217).** `uak dash ui` takes a closed
+  set of actions (place, remove, size, move, accent, hide, show, title) on the person's own arrangement, prints what the
+  person sees as JSON (`--state`), and takes the last change back (`--undo`). Each action is recorded with who made it
+  and when (the last 20), and the summary shows the last change in one line with the command that undoes it. It never
+  touches the team's layout, `PROJECT.md`, the claims or a task.
+- **A person says what they want to see (UAK-218).** `uak dash ask "SENTENCE"` hands the sentence to the person's own
+  coding tool (Claude Code, headless, no tools, 60 s, 256 KiB of output). The answer is data: it must be one JSON object
+  with `actions` and a component `spec`, and one fault refuses all of it. The command shows a preview of what would
+  change and what a new component draws with the project's data, and applies it only after the person confirms (or
+  passes `--yes`). The browser setup has the same field, and the plain dashboard page shows the command.
+- **The rule behind both: the browser grants no authority; the person applies exactly what they were shown.** The
+  wizard routes for `ask` pass the same token and origin checks as the others, the sentence is at most 300 characters,
+  and the apply step re-checks under a lock. `kit/.uak/docs/SECURITY.md` lists what each command can and cannot do.
+- **Components the person arranges (UAK-166, 167, 211, 212, 216).** Nine more components in the catalogue: review
+  queue, my agents, what unblocks what, event clock, last integrations, recent messages, cost per task, checks and
+  deployment (UAK-166). A component can be a small JSON spec managed with `uak dash widget`, drawn with the page's
+  marks in three sizes, and every component takes a look: an accent from a closed list and parts that can be hidden
+  (UAK-167). A Countdown to the deadline, and `uak clock --write` records the start and the deadline (UAK-211). Checks
+  and Deployment read what the forge and the deployed address say, with bounds on time and on the answers (UAK-212,
+  215). An empty component says what is missing and the command that fixes it, the Countdown keeps the focus when it
+  ticks, and pictures use the room that hidden parts leave (UAK-216).
+- **Joining a project and starting from a document (UAK-163, 164).** A person who clones a project that already has the
+  kit sees three screens (The team, Your machine, Start), in the browser and in `uak start`, and Needs you is per
+  person (UAK-163). The Plan screen takes a dropped or pasted `.md` or `.txt` file; the person's coding tool proposes
+  the idea's fields, each with the sentence it came from, and nothing is saved until the person says so
+  (`uak start --from FILE` does the same in the terminal) (UAK-164).
+
+### Two tasks in one file: the parallel engine so far
+
+- **Regions (UAK-204, 209, 210, 222).** A task can claim `PATH#NAME`, a function, a class or a method, or a block
+  between `uak-region:begin` and `uak-region:end`, so two tasks work in one file when they hold different parts
+  (UAK-204). A row of a Markdown table is a region too, `PATH#row:KEY`, and the merge gate joins two tasks that changed
+  different rows instead of sending them to a person (UAK-209, 210). A constant or a table at the top of a file is held
+  like a function: Python `NAME = ...`, JavaScript `const`, `let`, `var`, shell `NAME=...`; a name given a value twice is
+  refused with the lines of each (UAK-222).
+- **Declared reads and honest claims (UAK-206, 207, 208).** `uak plan --check` warns about files a task names and its
+  `Paths` lack (UAK-206). `Reads:` says what a task depends on and does not change; `uak done` shows a `READ-CHANGED`
+  line and the diff when another task changed it, and nothing is refused (UAK-207). A refused claim is recorded, a
+  verdict records what CI said, and `uak metrics --trend` gives waiting hours per week and the files most waited for
+  (UAK-208).
+- **The plan says who will wait (UAK-224).** `uak plan FILE --check` prints, for every two tasks that hold the same file
+  or region and are not ordered, a `WAIT` line, the `Paths` entry to write instead (`FIX`), the hours the plan takes, the
+  longest chain and the widest point. `UAK_PLAN_AGENTS=N` adds the hours with N agents, and `/uak-plan` tells the agent
+  to read them and rewrite `Paths`.
+- **A handed-in task holds only what it wrote (UAK-226).** At `uak done` the reserve of a task shrinks to the files and
+  regions its branch changed; the rest is free for another claim, `uak next` and `uak wait --for free` read the same
+  reserve, and a refused claim says what the holder changed so far and which `Paths` entry would not wait. After a
+  reject the task takes back what is free and is told what it lost.
+- **A task starts on a dependency that is in review (UAK-227).** `wt new` makes the branch from the dependency's
+  handed-in commit instead of refusing with `dependency-in-review`. The task cannot be handed in until the dependency is
+  integrated and the commit that merged it is in the branch; the merge gate merges nothing whose dependency is not
+  integrated. A dependency that is rejected, released or cancelled tells the tasks standing on it.
+- **`uak metrics` says how parallel the work was (UAK-225).** Hours a task waited for a path that another task held (and
+  how many of those nobody tried to claim), hours waited for a dependency that was handed in and not yet integrated,
+  the share of waits where the two merged changes touched no line in common, the most tasks built at once, hours of
+  work per hour of the clock, and the share of tasks that hold regions. A number that cannot be told is `null` in
+  `--json` and "not known" in text.
+- **A test of the promise (UAK-229).** `test_parallel_serial.py` runs twelve tasks whose `Paths` meet in every way the
+  kit allows, claimed, built, reviewed and merged by several identities at once in an order drawn from a seed, with a
+  claim, a hand-in and a merge killed half way. After each run every task is integrated once or refused with a reason,
+  and the files are what merging the same tasks one after another gives.
+
+### Fixes and the gate
+
+- **Generated pages at the gate (UAK-213, 219, 220).** A generated page under `.uak/bin/lib/` lands when the gate proves
+  it matches its parts (UAK-213); the guard refuses a generator that is a symbolic link, a file named like a flag or a
+  local file named like the interpreter (UAK-219); a comment no longer keeps `dash.py` with a person at the gate
+  (UAK-220).
+- **Tests that failed by chance (UAK-205, 214, 221).** The test of the generated pages finds the split commit by its
+  hash and says so when the history is missing (UAK-205). A clean-up signal sent to a process that already ended is not
+  an error, and the setup server leaves no record of children after it ends (UAK-214). Two tests that failed now and then
+  on Windows are fixed, one of them in the hook, which left a push running after a killed flush (UAK-221).
+- **CI.** The limit is 25 jobs per commit, with up to 16 Windows shards (the human decided on 2026-12-01: 13 shards were
+  full at 1444 to 1445 s each against 1440 s).
+- **Release files.** `make_media.py --dash` opens UAK-217 on the dashboard shot; `docs/media/demo.svg` is recorded again
+  (it still said uak 6.8.0); `docs/EVIDENCE.md` counts 180 test files.
+
 ## v6.9.0 · 2026-11-28 · The visual setup
 
 What landed after the contribution below (UAK-152), by task:

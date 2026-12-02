@@ -66,11 +66,23 @@ While agents work, a person follows them on one local page drawn from the `claim
 
 <img src="docs/media/dash.png" alt="This repository's own dashboard in the dark theme: what needs a person, one square per task coloured by state, progress and the agents online" width="860">
 
-A click on a task tells its whole story:
+A click on a task tells its whole story (here, the task that gave agents the dashboard):
 
 <img src="docs/media/dash-task.png" alt="One task of this repository opened on the dashboard: what it waits for and what it unblocks, the time it spent in each state and who took part" width="860">
 
 There is also a [74-second video](kit/.uak/media/tutorial.mp4) (UAK-199): a demonstration, with drawn screens of the setup page and the dashboard, from an empty project to a deployed app, with [English](kit/.uak/media/tutorial-en.vtt) and [Spanish](kit/.uak/media/tutorial-es.vtt) captions.
+
+## New in v6.13
+
+**The dashboard can be changed by an agent, and by a sentence.** The summary page is made of components a person arranges. Now an agent can arrange them too, through a closed list of actions that are checked before they apply (`uak dash ui`: place, remove, size, move, accent, hide, show, title), and every change can be taken back. A person who would rather not learn the actions types what they want to see:
+
+```bash
+bash .uak/bin/uak dash ask "the agents of mine that are reviewing, with how long, without the legend"
+```
+
+Their own coding tool turns the sentence into actions, the command shows a preview with the project's data, and nothing changes until the person confirms. The browser grants no authority: the person applies exactly what they were shown. Nine more components came with it (review queue, event clock, countdown to the deadline, checks, deployment and others), and a component can be a small JSON spec.
+
+**The start of the parallel engine.** Two agents can now work in the same file: a task claims a function, a constant at the top of a file (`PATH#NAME`) or a row of a table (`PATH#row:KEY`), and a task that is handed in holds only what it wrote. A task can start on work that is still waiting for its review. The check of a plan (`uak plan`, flag `--check`) says which tasks will wait and what to write instead, and `uak metrics` says how parallel the work was. On this repository's own history (read on 2026-12-01): at most 5 tasks built at once, 0.53 hours of work per hour of the clock, 260.8 hours spent waiting for a file another task held, and in 58 of 81 waited pairs (72%) the two merged changes touched no line in common. That waiting is what the engine is for. This version carries six of the eight tasks of the v7.0 plan; v7.0 is announced when the engine is complete ([ROADMAP](docs/ROADMAP.md)).
 
 ## Get started
 
@@ -164,7 +176,7 @@ What this kit adds to that list: several people on several machines coordinate t
 - [docs/GUIDE.md](docs/GUIDE.md): walkthroughs. The setup page, a task from claim to merge, working alone, fix loops, the code map, screens, deploying, the black box.
 - [docs/REFERENCE.md](docs/REFERENCE.md): lists. Install options, modes, stacks, coding tools, commands, what the install adds.
 - [docs/EVIDENCE.md](docs/EVIDENCE.md): what was measured, when and how, the team events and the wins with their proof.
-- [docs/DASHBOARD.md](docs/DASHBOARD.md): the setup page and the dashboard in detail.
+- [docs/DASHBOARD.md](docs/DASHBOARD.md): the setup page and the dashboard in detail, including `uak dash ui` and `uak dash ask`.
 - [docs/HACKATHON.md](docs/HACKATHON.md): one page for a hackathon.
 - [CHANGELOG.md](CHANGELOG.md): what changed in each release.
 

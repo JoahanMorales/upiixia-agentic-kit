@@ -127,7 +127,8 @@ Run as `bash .uak/bin/uak COMMAND`. The most used ones:
 | `integrate ID` | record a task whose approved commit reached `main` another way |
 | `up N [--tmux]` | claim N tasks and start one agent per worktree |
 | `board` · `dash [--watch] [--open]` | the team's state in a terminal · on a local page |
-| `metrics` · `timeline ID` · `stats` · `autopsy` | speed next to instability · one task's story · counts · an event's report |
+| `dash ui ACTION` · `dash ask "SENTENCE"` | an agent arranges the person's dashboard through checked actions, with undo · the person's own coding tool turns a sentence into those actions, with a preview |
+| `metrics` · `timeline ID` · `stats` · `autopsy` | speed next to instability and how parallel the work was (`--trend` per week) · one task's story · counts · an event's report |
 | `graph` · `map` · `learn` · `recall` | the task graph · the code map · lessons tied to paths |
 | `loop --verify CMD --agent CMD` | a bounded fix loop |
 | `deploy [--write]` | how the project deploys, and the files for it |

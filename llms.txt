@@ -19,7 +19,8 @@ Start, in the root of a Git repository (a person, in a browser): `git clone --de
 - The plan is `.uak/TASKS.md`, the rules `.uak/PROJECT.md`, the live state commits on the `claims` branch of the Git remote. No server.
 - A task names its `Paths`, `Tests` and `Verify`; a claim whose files overlap a live claim is refused.
 - The agent writes the tests first (`uak red`), then the code; `uak done` asks a reviewer who is not the author; `uak merge` checks again and pushes `main` and `claims` together.
-- `uak next` says what to do now; `uak dash` and `uak board` show the team.
+- `uak next` says what to do now; `uak dash` and `uak board` show the team. An agent arranges a person's dashboard with `uak dash ui` (checked actions, with undo), and a person asks for a change in a sentence with `uak dash ask` (a preview first).
+- Two tasks can hold different functions, constants or table rows of one file (`PATH#NAME`, `PATH#row:KEY`); the check of a plan (`uak plan`, flag `--check`) says which tasks will wait, and `uak metrics` says how parallel the work was.
 
 ## What it has won
 - First place at the OpenAI × Kavak hackathon, HackADA, Chilangatón and ISAC × Diablos Rojos, each with the kit in the entry; the proof of each is in [Evidence](docs/EVIDENCE.md).

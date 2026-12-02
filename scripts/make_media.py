@@ -350,7 +350,7 @@ def framed(src, dest, pad=16, radius=18):
     out.save(dest, optimize=True)
 
 
-def dash_shots(task="UAK-165"):
+def dash_shots(task="UAK-217"):
     """docs/media/dash.png and dash-task.png: this repository's own dashboard (its public claims branch), dark theme,
     Lavanda, 1280x760, English; the task opened is TASK. Run from a checkout of this repository with its claims."""
     import tempfile
