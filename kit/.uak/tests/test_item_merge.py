@@ -877,6 +877,8 @@ MOVES = [  # the merge base's order, the tip's, the entries the task holds, the 
     ("abc", "abc", "abc", None),
     ("abc", "ac", "abc", None),
     ("abc", "azbc", "abcz", None),
+    # entries it does not hold out of order too (no caller asks then): only the held one is named, when one moved
+    ("abh", "hba", "h", "h"),
 ]
 
 
