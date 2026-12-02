@@ -177,3 +177,17 @@ plan_scope_hints() { # $1 the plan file
     END { flush() }
   ' "$1" 2>/dev/null | while IFS= read -r line; do say "$line"; done
 }
+# UAK-232: an event written with no harness or no model (coord_who found neither the variables nor the hook's files) says
+# so once per task and identity, on stderr (stdout stays as it was), and refuses nothing. Remembered in a file of this
+# worktree's git dir (uak-told-TASK-AGENT: not shared, no push; a fresh clone says it once more). Builtins only.
+who_hint() {
+  local miss= f=
+  [ "$coord_harness" != unknown ] || miss=harness
+  [ "$coord_model" != unknown ] || miss=${miss:+$miss and }model
+  case "$ID$AGENT" in *[!A-Za-z0-9_.-]*) ;; *) [ -z "${coord_gd:-}" ] || f=$coord_gd/uak-told-$ID-$AGENT;; esac
+  if [ -n "$f" ]; then
+    [ ! -e "$f" ] || return 0
+    : > "$f" 2>/dev/null || :
+  fi
+  printf 'uak: %s of %s not recorded: events say unknown. Give it on the command (UAK_HARNESS=NAME UAK_MODEL=NAME bash .uak/bin/uak ...) or run the harness session hook (bash .uak/bin/hook session-start), which saves it in this worktree. Nothing was refused.\n' "$miss" "$AGENT" >&2
+}
