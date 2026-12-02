@@ -729,6 +729,91 @@ READ: the task reads what changed above since its claim; the hand-in is not refu
 }$sug
 READS?: your diff calls these and neither Paths nor Reads of $ID names them: a suggestion for the next plan (Reads: PATH#NAME); nothing was changed."
 }
+# Dependencies at the hand-in and at the merge (UAK-227): the first dependency of $ID that is not INTEGRATED, of its
+# Depends on as the backlog has it now and of the commit it stands on (Ahead-On of $1, its claim or record), into DO_DEP and
+# DO_ST; fails when there is none. A Depends on added after the claim counts too: nothing is merged before what it needs.
+deps_open() { # $1 the claim or record of $ID
+  local on d deps
+  DO_DEP= DO_ST=
+  fv "$1" Ahead-On; on=$FV
+  deps=$(rm_task_value "Depends on"); [ -n "$deps" ] || deps=$(field "$RECORD" Depends)
+  for d in $on $(dep_ids "$deps"); do
+    fv "$TX/tasks/$d.md" State; [ "$FV" = INTEGRATED ] && continue
+    DO_DEP=$d DO_ST=${FV:-AVAILABLE}; return 0
+  done
+  return 1
+}
+# What the reviewer of a task that started ahead is told (AHEAD_NOTE): which commits on its branch are the dependency's,
+# reviewed as the dependency and not under this review, and the diff that is. $1 a repository with the task's history, $2
+# its tip; RECORD is the task's record.
+ahead_commits_note() {
+  local on ac db st m list n what
+  AHEAD_NOTE=
+  fv "$RECORD" Ahead-On; on=$FV; [ -n "$on" ] || return 0
+  fv "$RECORD" Ahead-Commit; ac=$FV
+  fv "$TX/tasks/$on.md" Task-Base; db=$FV; fv "$TX/tasks/$on.md" State; st=${FV:-AVAILABLE}; fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
+  case "$m" in *[!0-9a-f]*) m=;; esac
+  list=; n=0
+  case "$db$ac" in *[!0-9a-f]*|'') ;; *)
+    list=$(git -C "$1" log --format=%h "$db..$ac" 2> /dev/null | head -n 6 | tr '\n' ' ')
+    n=$(git -C "$1" rev-list --count "$db..$ac" 2> /dev/null) || n=0;;
+  esac
+  if [ -n "$list" ]; then
+    what="The $n commit(s) $(short7 "$db")..$(short7 "$ac") (${list% }$([ "$n" -le 6 ] || printf ' and more'))"
+  else what="The commits of $on up to $(short7 "$ac") (git log --oneline $(short7 "$ac"))"; fi
+  AHEAD_NOTE="AHEAD: $ID started on $on's handed-in commit $(short7 "$ac") ($on is $st${m:+, merged in $(short7 "$m")}). $what are $on's, reviewed as $on and not under this review; what $ID changed is git diff origin/$BASE...$(short7 "$2") (the PR's diff)."
+}
+# The hand-in of a task whose dependency is not INTEGRATED is refused (UAK-227), with the one command that waits. A task
+# that started ahead hands in once its dependency is merged and the base that merged it is in its tip (a merge, never a
+# rewrite): its base becomes that commit (Task-Base), the outcome is recorded (Ahead-Result: paid, with the redos), and
+# the hand-in names the dependency's commits as not under review (DONE_AHEAD).
+done_ahead_gate() { # $1 tip, $2 worktree
+  local on ac m n since way f
+  DONE_AHEAD= DONE_AHEAD_REV=
+  fv "$CLAIM" Ahead-On; on=$FV; fv "$CLAIM" Ahead-Commit; ac=$FV
+  if deps_open "$CLAIM"; then
+    if [ "$DO_ST" = CANCELLED ]; then way="$DO_DEP never merges$([ "$DO_DEP" != "$on" ] || printf ' and the branch of %s carries its commits' "$ID"): its human decides (uak msg human \"$ID depends on cancelled $DO_DEP\")"
+    elif [ "$DO_DEP" = "$on" ]; then way="Wait once: uak wait $on --for integrated; then git fetch origin && git merge --no-edit origin/$BASE, push, and done again"
+    else way="Wait once: uak wait $DO_DEP --for integrated, then done again"; fi
+    [ "$DO_DEP" != "$on" ] || UAK_CODE=dependency-pending conflict "$ID stands on $on's handed-in commit $(short7 "$ac"), and $on is $DO_ST, not INTEGRATED: nothing of $ID is handed in before $on is merged. $way."
+    UAK_CODE=dependency-pending conflict "$ID depends on $DO_DEP, and $DO_DEP is $DO_ST, not INTEGRATED: $ID is handed in after $DO_DEP is merged. $way."
+  fi
+  [ -n "$on" ] || return 0
+  fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
+  git -C "$2" fetch -q origin "$BASE" 2> /dev/null || :
+  case "$m" in ''|*[!0-9a-f]*) m=$(git -C "$2" rev-parse -q --verify "refs/remotes/origin/$BASE^{commit}" 2> /dev/null);; esac
+  [ -n "$m" ] || UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated, but neither its record (Merge-Commit) nor origin/$BASE names the commit that merged it, so the hand-in cannot check that the base is in: git fetch origin, then done again."
+  git -C "$2" merge-base --is-ancestor "$m" "$1" 2> /dev/null ||
+    UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated in $BASE ($(short7 "$m")), and its tip $(short7 "$1") does not contain $(short7 "$m"): take the base in, a merge and no rewrite: git fetch origin && git merge --no-edit origin/$BASE, push, then done again."
+  fv "$CLAIM" Ahead-Redos; n=${FV:-0}; fv "$CLAIM" Ahead-Since; since=$FV
+  for f in "$CLAIM" "$RECORD"; do
+    put "$f" Task-Base "$m"; put "$f" Ahead-Take ""
+    put "$f" Ahead-Result "paid: $on integrated in $(short7 "$m"), handed in at epoch $NOW; $n redo(s) since the start at epoch ${since:--}"
+  done
+  ahead_commits_note "$2" "$1"; DONE_AHEAD=$AHEAD_NOTE
+  DONE_AHEAD_REV=" · stood on $on's $(short7 "$ac") ($on integrated in $(short7 "$m")): its commits are not under this review; review git diff origin/$BASE...$(short7 "$1")"
+}
+# $ID is handed in at a new commit ($1): every live task standing on an earlier one of its commits is told once which to
+# take in (Ahead-Take; uak next repeats it until it is merged in, the heartbeat records it). A second hand-in of the same
+# commit tells nobody.
+done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
+  local c cid cur ow rec st br after= gone=
+  DONE_AHEAD_TOLD=
+  br=$(field "$RECORD" Branch)
+  [ "$(field "$TX/reviews/$ID.md" Verdict)" != reject ] || after=" after a reject"
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] && [ "$c" != "$CLAIM" ] || continue
+    fv "$c" Ahead-On; [ "$FV" = "$ID" ] || continue
+    fv "$c" State; st=$FV; case "$st" in CLAIMED|BLOCKED) ;; *) continue;; esac
+    fv "$c" Ahead-Commit; cur=$FV; fv "$c" Ahead-Take
+    [ "$1" != "$cur" ] && [ "$1" != "$FV" ] || continue
+    fv "$c" ID; cid=$FV; fv "$c" Owner; ow=$FV; rec="$TX/tasks/$cid.md"
+    gone=; git -C "$2" merge-base --is-ancestor "$cur" "$1" 2> /dev/null || gone=" Its history no longer holds $(short7 "$cur") (rewritten): the merge may conflict; resolve it in $cid, or wait for $ID's merge."
+    put "$c" Ahead-Take "$1"; [ ! -f "$rec" ] || { put "$rec" Ahead-Take "$1"; ahead_log "$rec" "$st" "ahead: $ID handed in again at $(short7 "$1")$after; $cid stands on $(short7 "$cur"): to take in"; }
+    DONE_AHEAD_TOLD="${DONE_AHEAD_TOLD:+$DONE_AHEAD_TOLD, }$cid ($ow)"
+    msg_append "agent:$ow" request "$cid" "$ID was handed in again at $1$after; $cid stands on its earlier commit $(short7 "$cur"). Take it in, a merge and no rewrite: git fetch origin $br && git merge --no-edit $1, then push (uak next says it until it is merged in).$gone"
+  done
+}
 done_mutate() {
   require_owner; STATE=REVIEW
   rm_auto_note_for "$PR_URL"
@@ -772,6 +857,8 @@ done_mutate() {
     find_merge_commit "$tip"; [ "$MERGE_REC" = unknown ] || merged=$MERGE_REC
     put "$RECORD" Merge-Commit "$merged"; put "$RECORD" Reviewer "$REVIEWER"
   fi
+  DONE_AHEAD= DONE_AHEAD_REV=
+  [ "$STATE" != REVIEW ] || done_ahead_gate "$tip" "$task_worktree"
   [ "$STATE" != REVIEW ] || ui_gate "$tip" "$task_worktree"
   [ "$STATE" != REVIEW ] || test_gate "$tip" "$task_worktree"
   put "$RECORD" Task-Tip "$tip"
@@ -871,6 +958,12 @@ done_mutate() {
     # One review message: --to picks the reviewer, --note says what changed. Why (MLB hackathon): a re-review
     # was 3 messages (rotation + "re-review X" to the task + "ready" to the rejecter) 9 times.
     local why_r="your turn by rotation" note_r=; [ -z "$REVIEW_NOTE" ] || note_r=" · $REVIEW_NOTE"
+    # UAK-227: the tasks standing on this one hear of its new commit; this one's reviewer hears what it stood on.
+    done_ahead_notify "$tip" "$task_worktree"
+    note_r="$note_r$DONE_AHEAD_REV"
+    local nl_a=$'\n'
+    [ -z "$DONE_AHEAD" ] || DONE_HINT="${DONE_HINT}${DONE_HINT:+$nl_a}$DONE_AHEAD"
+    [ -z "$DONE_AHEAD_TOLD" ] || DONE_HINT="${DONE_HINT}${DONE_HINT:+$nl_a}AHEAD: told to take in $(short7 "$tip"), as they stand on an earlier commit of $ID: $DONE_AHEAD_TOLD."
     if [ -n "$DONE_TO" ]; then
       [ "$DONE_TO" != "$AGENT" ] || UAK_CODE=own-review conflict "--to: the reviewer is never the author."
       # Someone who can review: not retired, not a human, seen on claims. Why (audit, Oct 2026): --to took any

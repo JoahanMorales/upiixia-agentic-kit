@@ -1,19 +1,123 @@
 # A task's life before done: claim, heartbeat, release, log, checkpoint, handoff, handover, away, retire, followup.
 # Sourced by .uak/bin/uak (docs/ARCHITECTURE.md: where to change what). Bash 3.2+, POSIX tools.
 
-check_dependencies() {
-  deps=$(printf '%s\n' "$DEPENDS" | awk '{
+dep_ids() { # Depends on text -> its IDs, one a line (an ID in parentheses is not a dependency)
+  printf '%s\n' "$1" | awk '{
     s=$0; gsub(/\([^)]*\)/, "", s); while(match(s,/[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+/)) {
       print substr(s,RSTART,RLENGTH); s=substr(s,RSTART+RLENGTH)
-    }}')
+    }}'
+}
+# A dependency handed in (REVIEW) and not merged is not a wait (UAK-227): the task starts on its handed-in commit (wt new
+# makes the branch from it) and what it builds stays apart until that commit is merged: done refuses before (done.sh
+# done_ahead_gate), the merge gate too, a new hand-in of the dependency reaches the owner (done_ahead_notify), its cancel or
+# release blocks the task (ahead_lost). One handed-in dependency at a time; the others INTEGRATED. A dependency only
+# CLAIMED, BLOCKED or AVAILABLE is refused as before: its work is not finished. `uak next` probes keep the old refusal.
+# Why: on 2026-11-30 two tasks waited hours for UAK-217 after its code was written (89 h in all for dependencies in review).
+check_dependencies() {
+  deps=$(dep_ids "$DEPENDS")
+  AHEAD_ON= AHEAD_TIP= AHEAD_PRIOR=
   for dep in $deps; do
     dep_state=$(field "$TX/tasks/$dep.md" State)
     [ "$dep_state" = INTEGRATED ] && continue
     # A cancelled dependency never integrates: waiting on it is forever (audit, Oct 2026).
     [ "$dep_state" != CANCELLED ] || UAK_CODE=dependency-cancelled conflict "$ID depends on $dep, which is CANCELLED: it never integrates. A human drops it from Depends on: UAK_HUMAN=NAME bash .uak/bin/uak plan --amend FILE (or cancels $ID too)."
+    if [ "$dep_state" = REVIEW ] && [ -z "${UAK_PROBE:-}" ] && [ -z "$AHEAD_ON" ]; then AHEAD_ON=$dep; continue; fi
+    [ "$dep_state" != REVIEW ] || [ -z "$AHEAD_ON" ] || UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON and $dep, both handed in (REVIEW) and not merged: a task starts on one handed-in task at a time. Take other work, or wait once: uak wait $dep --for integrated"
     [ "$dep_state" != REVIEW ] || UAK_CODE=dependency-in-review conflict "$ID depends on $dep (REVIEW). If its PR is already merged, any agent can run: uak integrate $dep. Otherwise do not retry the claim: take other work, or wait once: uak wait $dep --for integrated"
     UAK_CODE=dependency-pending conflict "$ID depends on $dep; claim it after INTEGRATED (do not retry: uak wait $dep --for integrated, once)."
   done
+  [ -z "$AHEAD_ON" ] || claim_ahead_check
+}
+short7() { printf '%.7s' "$1"; }
+# May $ID start on DEP, handed in (REVIEW)? Its handed-in commit (AT_TIP) and branch (AT_BRANCH), and the chain under it:
+# DEP's own dependencies that are handed in and not merged count one level each, up to Ahead-Depth of PROJECT.md (1 when
+# absent, 0 = never ahead); one only claimed or available anywhere under it is unfinished work. Fails with AT_WHY and
+# AT_CODE, a sentence that says what to do. Reads claims and the backlog only (status runs it too).
+ahead_target() { # $1 DEP
+  local q t x st nxt lvl=1 chain=
+  AT_WHY= AT_CODE=dependency-in-review AT_TIP= AT_BRANCH=
+  uak_cfg_var "${TXROOT:-/nonexistent}/coord-source" Ahead-Depth 1; AT_LIMIT=$CFG
+  case "$AT_LIMIT" in ''|*[!0-9]*) AT_WHY="$ID depends on $1 (REVIEW), and Ahead-Depth in PROJECT.md is '$AT_LIMIT', not a whole number, so no task starts on a handed-in one. Take other work, or wait once: uak wait $1 --for integrated"; return 1;; esac
+  [ "$AT_LIMIT" -gt 0 ] || { AT_WHY="$ID depends on $1 (REVIEW), and Ahead-Depth is 0 in PROJECT.md: no task starts on a handed-in one. Take other work, or wait once: uak wait $1 --for integrated"; return 1; }
+  fv "$TX/tasks/$1.md" Task-Tip; AT_TIP=$FV; fv "$TX/tasks/$1.md" Branch; AT_BRANCH=$FV
+  case "$AT_TIP" in ''|*[!0-9a-f]*) AT_WHY="$ID depends on $1 (REVIEW), whose record names no handed-in commit (Task-Tip: ${AT_TIP:-none}), so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"; return 1;; esac
+  git check-ref-format "refs/heads/$AT_BRANCH" > /dev/null 2>&1 || { AT_WHY="$ID depends on $1 (REVIEW), whose branch '$AT_BRANCH' is not a valid branch name, so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"; return 1; }
+  q=$1
+  while :; do
+    nxt=
+    for t in $q; do
+      for x in $(dep_ids "$(ID=$t task_field "Depends on")"); do
+        fv "$TX/tasks/$x.md" State; st=${FV:-AVAILABLE}
+        case "$st" in
+          INTEGRATED) ;;
+          REVIEW) nxt="$nxt $x"; [ -n "$chain" ] || chain="$t depends on $x (REVIEW)";;
+          *) AT_WHY="$ID depends on $1; $1 (REVIEW, not merged) stands on unfinished work: $t depends on $x ($st). Take other work, or wait once: uak wait $1 --for integrated"; return 1;;
+        esac
+      done
+    done
+    [ -n "$nxt" ] || return 0
+    lvl=$((lvl + 1))
+    if [ "$lvl" -gt "$AT_LIMIT" ] || [ "$lvl" -gt 50 ]; then
+      AT_CODE=dependency-in-review
+      AT_WHY="$ID depends on $1; $1 (REVIEW, not merged) stands on unmerged work itself: $chain. Ahead-Depth is $AT_LIMIT in PROJECT.md (1 when absent), so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"
+      return 1
+    fi
+    q=$nxt
+  done
+}
+# The claim of a task that starts ahead: its worktree's branch must hold the dependency's handed-in commit (wt new makes it
+# from that commit). A takeover whose branch holds the commit an earlier owner stood on keeps it, and the newer one is to
+# take in (Ahead-Take). Sets AHEAD_TIP (and AHEAD_PRIOR).
+claim_ahead_check() {
+  local prior rec
+  ahead_target "$AHEAD_ON" || UAK_CODE=$AT_CODE conflict "$AT_WHY"
+  AHEAD_TIP=$AT_TIP
+  git -C "$WORKTREE" merge-base --is-ancestor "$AT_TIP" HEAD 2> /dev/null && return 0
+  rec=$(task_file); fv "$rec" Ahead-On
+  if [ "$FV" = "$AHEAD_ON" ]; then
+    fv "$rec" Ahead-Commit; prior=$FV
+    case "$prior" in ''|*[!0-9a-f]*) ;; *) git -C "$WORKTREE" merge-base --is-ancestor "$prior" HEAD 2> /dev/null && { AHEAD_PRIOR=$prior; return 0; };; esac
+  fi
+  UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit). If $AHEAD_ON's PR is already merged, any agent can run: uak integrate $AHEAD_ON."
+}
+# One line in the worklog of another task (a dependency's transaction writes it): $1 its record, $2 its state, $3 the text.
+ahead_log() {
+  local wl; fv "$1" Worklog; wl=$FV
+  valid_worklog "$wl" && [ -f "$TX/$wl" ] || return 0
+  printf '%s\n' "- $NOW | $2 | ${AGENT:-scheduler} | $(one_line "$3")" >> "$TX/$wl"
+}
+# $ID is released or cancelled ($1: its new state): every live task standing on its handed-in commit is BLOCKED with the
+# reason, recorded, and its owner gets one message. Nothing of it can be handed in before $ID is INTEGRATED (done).
+ahead_lost() {
+  local c cid rec how why ow text nx
+  how=released; [ "$1" != CANCELLED ] || how=cancelled
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] && [ "$c" != "$CLAIM" ] || continue
+    fv "$c" Ahead-On; [ "$FV" = "$ID" ] || continue
+    fv "$c" State; case "$FV" in CLAIMED|BLOCKED) ;; *) continue;; esac
+    fv "$c" ID; cid=$FV; rec="$TX/tasks/$cid.md"; fv "$c" Owner; ow=$FV; fv "$c" Ahead-Commit
+    why="$ID was $how by $AGENT at epoch $NOW (now $1); $cid stands on its handed-in commit $(short7 "$FV")"
+    nx="Blocked: $ID was $how; nothing of $cid is handed in before $ID is INTEGRATED (uak next says what to do)"
+    put "$c" State BLOCKED; put "$c" Ahead-Lost "$why"; put "$c" Next "$nx"
+    [ ! -f "$rec" ] || { put "$rec" State BLOCKED; put "$rec" Ahead-Lost "$why"; put "$rec" Next "$nx"; ahead_log "$rec" BLOCKED "ahead: blocked; $why"; }
+    if [ "$how" = cancelled ]; then
+      text="$cid is BLOCKED: $why. $ID never merges, and $cid's branch carries its commits, so nothing of $cid can be handed in. Its human decides (uak msg human \"$cid stands on cancelled $ID\"): drop $ID from Depends on and start $cid again on a new branch, or cancel $cid."
+    else
+      text="$cid is BLOCKED: $why. Until $ID is INTEGRATED nothing of $cid can be handed in (its next owner may change it). Keep the branch and wait once: uak wait $ID --for integrated, then git fetch origin && git merge --no-edit origin/$BASE; or give $cid up: uak release $cid"
+    fi
+    msg_append "agent:$ow" blocker "$cid" "$text"
+  done
+}
+# A newer handed-in commit of the dependency (Ahead-Take), merged into the task's worktree: recorded once, at the heartbeat.
+ahead_progress() { # $1 the task's worktree, on its branch; RECORD and ID set
+  local take n c="$TX/claims/$ID.md" f
+  fv "$RECORD" Ahead-Take; take=$FV
+  case "$take" in ''|*[!0-9a-f]*) return 0;; esac
+  git -C "$1" merge-base --is-ancestor "$take" HEAD 2> /dev/null || return 0
+  fv "$RECORD" Ahead-Redos; n=$FV; case "$n" in ''|*[!0-9]*) n=0;; esac; n=$((n + 1))
+  for f in "$RECORD" "$c"; do [ -f "$f" ] || continue; put "$f" Ahead-Commit "$take"; put "$f" Ahead-Take ""; put "$f" Ahead-Redos "$n"; done
+  fv "$RECORD" State; local st=$FV; fv "$RECORD" Ahead-On
+  ahead_log "$RECORD" "$st" "ahead: took in $FV's $(short7 "$take") (redo $n)"
 }
 # A refused claim leaves one record on claims (UAK-208): which task was refused, which task held what (PATH or PATH#NAME) and
 # when, so `uak metrics --trend` can say how long tasks waited for another task's claim. One record per task, holder and
@@ -101,6 +205,7 @@ task_progress() {
   # When the work last moved (a new HEAD, or a different set of uncommitted files): stall detection reads it.
   local head; head="$(git -C "$wt" rev-parse --short HEAD 2>/dev/null)/$(git -C "$wt" status --porcelain 2>/dev/null | cksum | awk '{print $1}')"
   if [ "$(field "$RECORD" Progress-Head)" != "$head" ]; then put "$RECORD" Progress-Head "$head"; put "$RECORD" Progress-Changed "$NOW"; fi
+  ahead_progress "$wt"
 }
 # Stalled: a CLAIMED task whose work has not moved for Stall-Seconds (default 90 min) while its lease is live.
 # Prints "minutes" or nothing. Why (MLB hackathon): 43 lease recoveries; Addy Osmani's orchestra notes: kill and
@@ -268,6 +373,8 @@ claim_mutate() {
       [ -n "$REQUEST_NEXT" ] || NEXT_TEXT=$(field "$RECORD" Next)
     fi
   fi
+  # Ahead (UAK-227): its base is the handed-in commit it stands on, so its progress and its diff are its own work.
+  [ -z "$AHEAD_ON" ] || task_base=${AHEAD_PRIOR:-$AHEAD_TIP}
   {
     printf '# %s\n' "$ID"
     printf '%s\n' "ID: $ID" "State: $STATE" "Owner: $AGENT" "Branch: $BRANCH" "Worktree: $WORKTREE" \
@@ -275,6 +382,14 @@ claim_mutate() {
       "Depends: $(one_line "$DEPENDS")" "Verify: $(one_line "$VERIFY")" \
       "Lease-Until: $UNTIL" "Updated: $NOW" "Task-Base: $task_base" "Next: $(one_line "$NEXT_TEXT")" "PR: -" "Evidence: -"
   } > "$RECORD"
+  local ahead_ev=
+  if [ -n "$AHEAD_ON" ]; then
+    put "$RECORD" Ahead-On "$AHEAD_ON"; put "$RECORD" Ahead-Commit "$task_base"; put "$RECORD" Ahead-Since "$NOW"; put "$RECORD" Ahead-Redos 0
+    [ -z "$AHEAD_PRIOR" ] || put "$RECORD" Ahead-Take "$AHEAD_TIP"
+    ahead_ev="; ahead on $AHEAD_ON's handed-in commit $(short7 "$task_base")"
+    DONE_HINT="AHEAD: $ID starts on $AHEAD_ON's handed-in commit $(short7 "$task_base") ($AHEAD_ON is REVIEW, not merged). What it builds stays apart: done waits for $AHEAD_ON's merge (uak wait $AHEAD_ON --for integrated), then the base is merged in; if $AHEAD_ON gets a new commit, uak next says which to take in."
+    [ -z "$AHEAD_PRIOR" ] || DONE_HINT="$DONE_HINT Already now: take in $(short7 "$AHEAD_TIP"), handed in after the commit this branch holds: git fetch origin $(field "$TX/tasks/$AHEAD_ON.md" Branch) && git merge --no-edit $AHEAD_TIP"
+  fi
   cp "$RECORD" "$CLAIM"; put "$CLAIM" Thread-Read 0; rm -f "$TX/meta/retired/$AGENT.md"
   DONE_TEXT="Claim created; implementation pending"
   DECISION_TEXT="Own branch and worktree"
@@ -283,7 +398,7 @@ claim_mutate() {
   if [ -f "$TX/$WL" ]; then update_summary_field Next "$NEXT_TEXT"; else set_summary; fi
   # The lessons the claim shows (memory.sh, three per path) are named in its record: "did the lesson reach anyone?" (UAK-201).
   mem_shown_ids "$ID"; local shown=$MEM_CACHE_IDS
-  event "claim; next: $NEXT_TEXT${shown:+; lessons shown $shown}"
+  event "claim; next: $NEXT_TEXT${shown:+; lessons shown $shown}$ahead_ev"
 }
 # heartbeat: renew the lease and record the worktree's progress. A no-op (MUTATE_NOOP) on the owner's own task that
 # already left CLAIMED/REVIEW.
@@ -324,6 +439,7 @@ release_mutate() {
   fi
   put "$RECORD" State "$STATE"; put "$RECORD" Updated "$NOW"; put "$RECORD" Lease-Until 0
   [ "$(field "$CLAIM" Owner)" = "$AGENT" ] || put "$RECORD" Released-By "$AGENT"
+  ahead_lost "$STATE"
   rm "$CLAIM"; event "release; claim released by $AGENT; reason: ${CANCEL_REASON:--}; summary kept"
 }
 # log: one event line; --state moves CLAIMED <-> BLOCKED.

@@ -257,6 +257,8 @@ review_mutate() {
     mkdir -p "$TX/reviews"
     printf '%s\n' "Reviewer: $AGENT" "SHA: $RM_TIP" "Started: $NOW" "Until: $((NOW + ${UAK_REVIEW_LOCK_SECONDS:-1200}))" > "$lock"
     REVIEW_STARTED=yes
+    # A task that started ahead (UAK-227): which commits on its branch are its dependency's and not under this review.
+    ahead_commits_note "$TX" "$RM_TIP"; REVIEW_HINT=$AHEAD_NOTE
     return 0
   fi
   [ -n "$REVIEW_SHA" ] || die "review needs --sha SHA: the reviewed commit (Task-Tip: $(printf '%s' "$RM_TIP" | cut -c 1-7); uak status --task $ID)."
@@ -521,6 +523,9 @@ rm_coord_mutate() {
       [ "$(field "$RECORD" State)" != INTEGRATED ] || return 5
       [ -f "$RECORD" ] && [ -f "$CLAIM" ] || { RM_REASON='Task without claim; cannot merge'; return 3; }
       [ "$(field "$RECORD" State)" = REVIEW ] || { RM_REASON='Run done first to enter REVIEW'; return 3; }
+      # Nothing is merged before its dependencies (UAK-227), whatever the order of approval: Depends on as the backlog has
+      # it now (one added to a task already in REVIEW too) and the handed-in commit it stood on.
+      ! deps_open "$RECORD" || { RM_REASON="$ID depends on $DO_DEP, which is $DO_ST, not INTEGRATED: the gate merges nothing before its dependencies. Wait once: uak wait $DO_DEP --for integrated, then uak merge $ID again"; return 3; }
       # An approved task waits for nobody: after Merge-Adopt-Seconds (20 min) any eligible agent may merge it.
       # The lease does not matter in REVIEW: the approval of the exact SHA is what is verified.
       # Why (MLB hackathon): approved tasks waited 7-13 h for their owner's `uak merge` (HACK-016 blocked 4

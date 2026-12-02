@@ -307,6 +307,32 @@ if git -C "$root" fetch -q "$REMOTE" "+refs/heads/$branch:refs/remotes/$REMOTE/$
   behind=$(git -C "$root" rev-list --count "$start..$REMOTE/$BASE" 2>/dev/null || echo 0)
   say "wt: $branch is already on $REMOTE ($(git -C "$root" rev-list --count "$REMOTE/$BASE..$start" 2>/dev/null || echo '?') commit(s) of earlier work): the worktree starts from it.$([ "${behind:-0}" -eq 0 ] || printf ' It is %s commit(s) behind %s: git merge --no-edit %s/%s.' "$behind" "$BASE" "$REMOTE" "$BASE")" >&2
 fi
+# UAK-227: a dependency handed in (REVIEW) and not merged: the branch starts on its handed-in commit, which the claim checks
+# and records. `uak status --task ID` says it ("Starts on:"); it is asked only when some task is in REVIEW on claims. A commit
+# the remote does not have (a branch not pushed, rewritten or unreadable) is refused here, before anything is made.
+if [ "$start" = "$REMOTE/$BASE" ] && git -C "$root" fetch -q "$REMOTE" "+refs/heads/claims:refs/uak/wt-ahead-$$" 2>/dev/null; then
+  ahead=
+  if git -C "$root" grep -q '^State: REVIEW' "refs/uak/wt-ahead-$$" -- claims/ 2>/dev/null; then
+    ahead=$( (cd "$root" && UAK_AGENT=$agent UAK_CACHE=off UAK_DEDUPE=off bash .uak/bin/uak status --task "$id" 2>/dev/null) |
+      sed -n 's/^Starts on: \([A-Z][A-Z0-9]*-[0-9][0-9]*\) at \([0-9a-f][0-9a-f]*\) (branch \([^;]*\);.*/\1 \2 \3/p' | head -n 1)
+  fi
+  git -C "$root" update-ref -d "refs/uak/wt-ahead-$$" 2>/dev/null
+  if [ -n "$ahead" ]; then
+    read -r a_dep a_tip a_branch <<EOF_AHEAD
+$ahead
+EOF_AHEAD
+    if git check-ref-format "refs/heads/$a_branch" >/dev/null 2>&1 &&
+       git -C "$root" fetch -q "$REMOTE" "+refs/heads/$a_branch:refs/remotes/$REMOTE/$a_branch" 2>/dev/null &&
+       git -C "$root" merge-base --is-ancestor "$a_tip" "refs/remotes/$REMOTE/$a_branch" 2>/dev/null; then
+      start=$a_tip
+      say "wt: $id depends on $a_dep, handed in (REVIEW) and not merged: the branch starts on its handed-in commit $(printf '%.7s' "$a_tip") ($a_branch)." >&2
+    else
+      say "CONFLICT: $id depends on $a_dep (REVIEW), whose handed-in commit $(printf '%.7s' "$a_tip") is not on $REMOTE (its branch $a_branch is not pushed, was rewritten, or cannot be read), so $id cannot start on it. Take other work, or wait once: bash .uak/bin/uak wait $a_dep --for integrated" >&2
+      say "WT_CLAIM_FAILED (3): pick another task with bash .uak/bin/uak next." >&2
+      exit 3
+    fi
+  fi
+fi
 mkdir -p "$(dirname "$path")"
 # --no-track: no upstream means no .git/config write (avoids lock contention).
 added=no
