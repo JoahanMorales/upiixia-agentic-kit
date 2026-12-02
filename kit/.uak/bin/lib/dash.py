@@ -221,14 +221,21 @@ def remote_slug(root):
 
 
 def task_prs(tasks, slug=None):
-    """The open pull requests of the tasks (not INTEGRATED or CANCELLED) on GitHub, of the repository SLUG when given: [(task, number, url)]."""
+    """The open pull requests of the tasks (not INTEGRATED or CANCELLED), of the repository SLUG when given: [(task, number, url)]. The ONE place
+    that decides what a task's PR field is (UAK-235): a GitHub pull request URL, or a number (`12`, `#12`, of SLUG; its url is "" with no SLUG);
+    `-`, `none`, a branch name, empty text, a repository or commit URL are no pull request. Checks and the card's empty state both ask here."""
     out = []
     for t in tasks:
         if t.get("state") in ("INTEGRATED", "CANCELLED"):
             continue
-        m = PR_URL.match((t.get("pr") or "").strip())
+        text = (t.get("pr") or "").strip()
+        m = PR_URL.fullmatch(text)
         if m and (slug is None or m.group(1).lower() == slug.lower()):
             out.append((t, int(m.group(2)), m.group(0)))
+            continue
+        n = re.fullmatch(r"#?([1-9][0-9]{0,8})", text)
+        if n:
+            out.append((t, int(n.group(1)), "https://github.com/%s/pull/%s" % (slug, n.group(1)) if slug else ""))
     return out
 
 
@@ -400,8 +407,7 @@ def checks_refresh(out, tasks, slug, now=None):
     now = int(time.time()) if now is None else now
     gh_prs = task_prs(tasks)
     if not gh_prs:
-        any_pr = any((t.get("pr") or "").strip() and t.get("state") not in ("INTEGRATED", "CANCELLED") for t in tasks)
-        return checks_data(tasks, "no_forge" if any_pr else "no_prs", slug=slug)
+        return checks_data(tasks, "no_prs", slug=slug)
     if not slug:
         return checks_data(tasks, "no_forge")
     if not task_prs(tasks, slug):
@@ -2390,7 +2396,10 @@ def un_round(x):
     return int(math.floor(x + 0.5))   # the page's Math.round: halves go up
 
 
-def un_empty(why):
+def un_empty(why, tasks=None):
+    """The card's empty state. With TASKS, a data that says "no_forge" while no task has a pull request (task_prs) says "no_prs" (UAK-235)."""
+    if tasks is not None and "(no_forge)" in why and not task_prs(tasks):
+        why = why.replace("(no_forge)", "(no_prs)")
     return {"state": "empty", "why": why}
 
 
@@ -2513,7 +2522,7 @@ def un_countdown(d):
 def un_checks(d):
     c = d.get("checks") or {}
     if c.get("state") != "ok" or not c.get("prs"):
-        return un_empty("no pull request to show (%s)" % ("no_prs" if c.get("state") == "ok" else c.get("state") or "not_asked"))
+        return un_empty("no pull request to show (%s)" % ("no_prs" if c.get("state") == "ok" else c.get("state") or "not_asked"), d.get("tasks") or [])
     prs = c["prs"]
     n = {k: len([p for p in prs if p.get("state") == k]) for k in ("fail", "running", "missing")}
     return {"pull_requests": len(prs), "failing": n["fail"], "running": n["running"], "not_reported": n["missing"], "figure": n["fail"] or n["running"] or n["missing"] or len(prs)}
