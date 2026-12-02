@@ -516,7 +516,7 @@ def a_member_that_pushes_during_the_test_is_not_landed(r):
     sh.write_text("#!/usr/bin/env bash\nmark=\"$(dirname \"$0\")/moved\"\n[ -f \"$mark\" ] && exit 0\ntouch \"$mark\"\n"
                   "cd '%s' && echo late > %s && git -c user.name=p -c user.email=p@x commit -q -am 'late push' && git push -q origin HEAD\n"
                   % (f.worktrees[2].as_posix(), FILES["HACK-003"]), encoding="utf-8", newline="\n")
-    backlog_edit(r, f, "HACK-002", "grep -q ready-HACK-002", "bash %s && grep -q ready-HACK-002" % sh.as_posix())
+    backlog_edit(r, f, "HACK-002", "grep -q ready-HACK-002", "bash '%s' && grep -q ready-HACK-002" % sh.as_posix())  # CI's temp folder has a space
     for wt in f.worktrees:
         r.g(wt, "merge", "-q", "--ff-only", "origin/main")
     f.main_head = main_of(r, f)
