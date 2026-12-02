@@ -765,6 +765,8 @@ rm_libok_file() {
 # Why (UAK-131 review): counting whatever checks exist proved nothing: one status posted by a collaborator, or a single
 # `x` check, made an engine change "green".
 rm_ci_required() {
+  # The forge is read through gh_read and gh_whole (lib/github.sh, UAK-228); a harness that sources this file alone loads it.
+  command -v gh_whole > /dev/null 2>&1 || . "$UAK_BIN/lib/github.sh"
   local repo=$1 out rc=0 f="$TXROOT/ci-req-read"
   RM_CI_REQ= RM_CI_REQ_SRC=
   if command -v gh >/dev/null 2>&1; then
@@ -822,6 +824,8 @@ rm_ci_checks() {
 }
 # The same verdict for any commit of the repository (the tip of a PR, or a train's candidate pushed to its own branch).
 rm_ci_commit() {
+  # The forge is read through gh_read and gh_whole (lib/github.sh, UAK-228); a harness that sources this file alone loads it.
+  command -v gh_whole > /dev/null 2>&1 || . "$UAK_BIN/lib/github.sh"
   local repo=$1 tip=$2 st total okn bad red pend missing wf
   RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_CI_RED= RM_CI_RUNNING=no RM_CI_UNREAD=no RM_CI_WF_READ=no RM_CI_WF_FAILED=
   command -v gh >/dev/null 2>&1 || { RM_REASON='Merge-Engine ci: gh is not available, so the checks of the tip cannot be read'; return 1; }

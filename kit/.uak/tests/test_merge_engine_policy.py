@@ -43,12 +43,15 @@ GH_STUB = """#!/usr/bin/env bash
 # gh api repos/org/repo/commits/SHA/check-runs | .../status | .../branches/main/protection/required_status_checks
 [ -z "${MOCK_GH_DOWN:-}" ] || exit 1
 [ "$1" = auth ] || [ "$1" = pr ] && exit 0
+# As gh does with the kit's templates (UAK-228), each list ends with `uak-end N T`: N its rows, T the forge's total.
+rows() { [ -s "$1" ] && awk 'END { print NR }' "$1" || echo 0; }
 case "$2" in
-  */check-runs) cat "$MOCK_CHECKS";;
-  */commits/*/status) cat "$MOCK_STATUS";;
+  */check-runs) cat "$MOCK_CHECKS"; n=$(rows "$MOCK_CHECKS"); echo "uak-end $n $n";;
+  */commits/*/status) cat "$MOCK_STATUS"; echo 'uak-end 1 -';;
   repos/org/repo) echo true,false,false;;
-  */protection/required_status_checks) [ -n "${MOCK_REQUIRED:-}" ] && cat "$MOCK_REQUIRED" || exit 1;;
-  */actions/runs*) [ -z "${MOCK_RUNS:-}" ] || cat "$MOCK_RUNS";;
+  */protection/required_status_checks) [ -n "${MOCK_REQUIRED:-}" ] || exit 1
+    cat "$MOCK_REQUIRED"; echo "uak-end $(rows "$MOCK_REQUIRED")+0 -";;
+  */actions/runs*) n=0; [ -z "${MOCK_RUNS:-}" ] || { cat "$MOCK_RUNS"; n=$(rows "$MOCK_RUNS"); }; echo "uak-end $n $n";;
   *) exit 1;;
 esac
 """
@@ -378,12 +381,12 @@ def shards_match_by_prefix(r):
 
 def a_missing_required_check_waits_then_refuses(r):
     project = "Merge-Engine: ci\nMerge-Engine-Checks: build (*, lint, windows (*\n"
-    Path(r.env["MOCK_RUNS"]).write_text("in_progress\n", encoding="utf-8")
+    Path(r.env["MOCK_RUNS"]).write_text("in_progress|\n", encoding="utf-8")
     checks(r, GREEN)
     f, _, out = attempt(r, "missing-wait", project=project)
     expect("MERGE_WAIT" in out.stdout and "MERGE_HUMAN" not in out.stdout and not merged(r, f), "a workflow run is still going: " + out.stdout + out.stderr)
     expect("State: HUMAN" not in f.show("queue/HACK-001.md"), "nothing queued for a human")
-    Path(r.env["MOCK_RUNS"]).write_text("completed\n", encoding="utf-8")
+    Path(r.env["MOCK_RUNS"]).write_text("completed|success\n", encoding="utf-8")
     out = f.hack(0, "merge", "HACK-001", now=1000040, allowed=None)
     expect("MERGE_HUMAN" in out.stdout and "windows (*" in out.stdout and not merged(r, f), "everything is complete: refused: " + out.stdout)
     Path(r.env["MOCK_RUNS"]).write_text("", encoding="utf-8")
