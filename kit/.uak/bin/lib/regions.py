@@ -2405,24 +2405,159 @@ class Items:
 VTYPE_WORDS = {"List": "a list", "Tuple": "a tuple", "Set": "a set", "Dict": "a dict", "array": "an array", "object": "an object"}
 
 
-def kind_changed(name, a, b, a_label, b_label):
-    """A sentence when the literal NAME is in b is not the kind it is in a (None when it is the same)."""
-    if a.vtype == b.vtype:
-        return None
-    why = ""
-    if a.kind == "python" and (a.vtype, b.vtype) == ("Set", "Dict") and not b.entries:
-        why = " (`{}` is an empty dict in Python, and an empty set has no literal: `set()` is a call)"
-    return "%s is %s in the %s and %s in the %s%s" % (name, a.what(), a_label, b.what(), b_label, why)
+def kind_changed(name, a, b, a_label, b_label, files=None, held=None):
+    """A sentence when the literal NAME is in b is not the kind it is in a, or when the kind of b cannot be shown to be
+    a's (None when it is the same). The kind is what the brackets mean (vtype) and, in shell, whether the array is
+    associative (UAK-231): `[k]=v` is a key there and an index of an array here, a word alone an entry here and an error
+    there. The statement's own options are compared (`declare -A L=(`). Python and JavaScript: the brackets alone say
+    the kind (the reader refuses a name given a value twice at the top). Shell (Rule S), given FILES (path, a's text,
+    b's text, the lists whose entries b may change above NAME): what else in the file makes NAME associative is not read
+    at all. Each statement the reader holds by entry (inert: it refuses $, backquotes, globs and expansions in it) is
+    one line naming its list; every other line is compared byte for byte, and a difference is refused (first at line
+    N): when no code outside the lists differs, the code gives NAME the same kind in both. The entries of a list above
+    NAME's statement are data the code before NAME may run or use as a name, so a list above it that b changed (other
+    than those FILES names) is refused too; below it, the statements at the top run once, in order, after NAME's. What
+    the file sources and its environment are not seen. Given HELD (the keys the task holds), the entries of b it holds
+    are written in a form a writes its entries in (`[key]=value` or a plain word; when a has no entry, not compared)."""
+    def kind(it):
+        """(kind, None), or (None, why) when the statement's own options leave the kind of a shell list in doubt."""
+        if it.kind != "shell":
+            return it.vtype, None
+        head = it.S[:it.o].split()
+        opts = [w for w in head[1:-1] if re.match(r"^[-+][A-Za-z]+$", w)] if len(head) > 1 else []
+        on = "".join(f[1:] for f in opts if f[0] == "-")
+        if any(f[0] == "+" and ("A" in f or "a" in f) for f in opts):
+            return None, "its own statement turns an array attribute off (+a, +A), which the shells do not treat alike"
+        if "A" in on and head[0] == "export":
+            return None, "its own statement is export -A: an error in bash, a declaration in zsh"
+        if "A" in on and "a" in on:
+            return None, "its own statement gives both -a (indexed) and -A (associative)"
+        return ("assoc" if "A" in on else "array"), None
+
+    def what(it, k):
+        return "an associative array" if k == "assoc" else it.what()
+
+    def marked(path, text):
+        """[(the line, or ("list", NAME) for a statement the reader holds by entry), its first line number, Items)]."""
+        regs, k, _ = find_regions(path, text)
+        lists = {}
+        for nm in getattr(regs, "consts", {}):
+            it = items_of(path, text, nm, regs, k)[0]
+            if it:
+                lists[it.first] = it
+        raw, out, n = raw_lines(text), [], 1
+        while n <= len(raw):
+            it = lists.get(n)
+            out.append((("list", it.name), n, it) if it else (raw[n - 1], n, None))
+            n = it.last + 1 if it else n + 1
+        return out
+
+    ka, wa = kind(a)
+    kb, wb = kind(b)
+    if wa or wb:
+        return "whether %s is an associative array in the %s cannot be told for certain: %s" % (
+            name, a_label if wa else b_label, wa or wb)
+    if ka != kb:
+        why = ""
+        if a.kind == "python" and (ka, kb) == ("Set", "Dict") and not b.entries:
+            why = " (`{}` is an empty dict in Python, and an empty set has no literal: `set()` is a call)"
+        return "%s is %s in the %s and %s in the %s%s" % (name, what(a, ka), a_label, what(b, kb), b_label, why)
+    if a.kind == "shell" and files:
+        path, a_text, b_text, own = files
+        ma, mb = marked(path, a_text), marked(path, b_text)
+        i = next((i for i, (x, y) in enumerate(zip(ma, mb)) if x[0] != y[0]), min(len(ma), len(mb)))
+        if i < max(len(ma), len(mb)):
+            line, n, it = mb[i] if i < len(mb) else ma[i]
+            at = ("line %d: the list %s" % (n, it.name) if it else "line %d: `%s`" % (n, clip_text(line.rstrip("\r\n"), 60))) \
+                + ("" if i < len(mb) else " of the %s, gone" % a_label)
+            return "the %s changed lines of this file outside its lists since the %s (first at %s); in a shell file " \
+                   "any such line can change what kind of list %s is, so a human joins the entries" % (
+                       b_label, a_label, at, name)
+        for (_, _, x), (_, n, y) in zip(ma, mb):
+            if x and x.name == name:
+                break
+            if x and x.name not in own and x.S != y.S:
+                return "the %s changed the list %s above the statement of %s since the %s (line %d); the lines of a " \
+                       "shell file can run its entries or use them as names, so it can change what kind of list %s is, " \
+                       "and a human joins the entries" % (b_label, x.name, name, a_label, n, name)
+    if held is not None:
+        forms = set(t.startswith("[") for _, t, _ in a.entries)
+        for k, t, _ in b.entries:
+            if k in held and forms and t.startswith("[") not in forms:
+                return "the %s writes the entries of %s as %s and the task's entry `%s` is %s" % (
+                    a_label, name, "`[key]=value`" if True in forms else "plain words", k,
+                    "`[key]=value`" if t.startswith("[") else "a plain word")
+    return None
 
 
 def moved_held(a, b, keys):
-    """The first entry the task holds that b has at another place among the entries a has too (None when none moved)."""
-    akeys, bkeys = a.keys(), b.keys()
-    ca, cb = [k for k in akeys if k in bkeys], [k for k in bkeys if k in akeys]
-    for x, y in zip(ca, cb):
-        if x != y:
-            return x if x in keys else y
-    return None
+    """The entries the task holds that b moved among the entries a has too, as words ("c", "x, y and z", "a or b"); None
+    when none moved. Moved (UAK-231): an entry outside a longest common subsequence of the two orders of the entries
+    both have, among the subsequences that keep every entry the task does not hold (those it cannot move; when even they
+    changed order, the longest of all). Each entry outside every such subsequence moved ("and"); where several
+    subsequences are equally long, each entry outside one of them, and not all, is one that may have moved ("or"). That
+    search grows as the cube of the entries: above 60 entries in both, the words name only the held entries outside every
+    such subsequence (its first pass, the square), above 600 or when there is none every held entry whose order the task
+    changed against another (one pass each way), and say so; never None when one moved."""
+    bset = set(b.keys())
+    ca = [k for k in a.keys() if k in bset]
+    at = dict((k, i) for i, k in enumerate(ca))
+    seq = [at[k] for k in b.keys() if k in at]
+    if all(x < y for x, y in zip(seq, seq[1:])):
+        return None
+    n = len(seq)
+
+    def words(xs, joint):
+        return xs[0] if len(xs) == 1 else "%s %s %s" % (", ".join(xs[:-1]), joint, xs[-1])
+    full, some = 60, 600  # the search below grows as the cube of the entries (about 1 s for 200); its first pass as the
+    #                       square (about 0.1 s for 500): above each, a simpler sentence that says so
+
+    def crossed():
+        """Each held entry that is before some entry in one order and after it in the other (one pass each way)."""
+        hi, lo, out = -1, [n] * (n + 1), set()
+        for i in range(n - 1, -1, -1):
+            lo[i] = min(seq[i], lo[i + 1])
+        for i in range(n):
+            if seq[i] < hi or seq[i] > lo[i + 1]:
+                out.add(i)
+            hi = max(hi, seq[i])
+        named = sorted((ca[seq[i]] for i in out if ca[seq[i]] in keys), key=at.get) or \
+            sorted((ca[seq[i]] for i in out), key=at.get)
+        shown = named[:8] + (["one of %d more" % (len(named) - 8)] if len(named) > 8 else [])
+        return "%s (of %d entries in both, more than %d: the entries whose order the task changed, not which of them " \
+               "moved)" % (words(shown, "or"), n, full)
+    if n > some:
+        return crossed()
+    w = [1 if ca[p] in keys else n + 1 for p in seq]
+
+    def runs(skip, order):
+        """Best weight of a run in order (increasing in a) ending at each place (from the end when order is -1)."""
+        idx = list(range(n))[::order]
+        f = [None] * n
+        for x, i in enumerate(idx):
+            if i == skip:
+                continue
+            f[i] = w[i] + max([f[j] for j in idx[:x] if f[j] is not None and (seq[j] < seq[i]) == (order == 1)] or [0])
+        return f
+
+    fw, bw = runs(None, 1), runs(None, -1)
+    best = max(fw)
+    in_none = set(i for i in range(n) if fw[i] + bw[i] - w[i] < best)
+    if n > full:
+        sure = sorted((ca[seq[i]] for i in in_none if ca[seq[i]] in keys), key=at.get)
+        if not sure:
+            return crossed()
+        sure = sure[:8] + (["%d more" % (len(sure) - 8)] if len(sure) > 8 else [])
+        return "%s (of %d entries in both, more than %d: only the held entries that moved for certain are named)" % (
+            words(sure, "and"), n, full)
+
+    def out_one(places):
+        """The places some longest run leaves out: in none of them, or the best is as long without it."""
+        return [i for i in places if i in in_none or max([v for v in runs(i, 1) if v is not None] or [0]) == best]
+    held = out_one([i for i in range(n) if ca[seq[i]] in keys]) or out_one(range(n))
+    sure = sorted((ca[seq[i]] for i in held if i in in_none), key=at.get)
+    maybe = sorted((ca[seq[i]] for i in held if i not in in_none), key=at.get)
+    return " and ".join(([words(sure, "and")] if sure else []) + ([words(maybe, "or")] if maybe else []))
 
 
 def _offsets(S, first, raw):
@@ -2810,8 +2945,34 @@ def _item_build(path, mb, base, tip, specs):
 
 
 def item_join(path, mb_text, base_text, tip_text, specs):
-    """(text, None): the base with the task's held entries placed in each list as the tip has them, proved; (None, reason)."""
+    """(text, None): the base with the task's held entries placed in each list as the tip has them, proved; (None, reason).
+    Refused before anything is built (UAK-231), the task having written its entries for the merge base's kind: a list
+    whose kind the base or the tip changed since the merge base, or whose kind cannot be told for certain (the
+    statement's own options); in shell (Rule S of kind_changed), a file the base or the tip changed outside its lists,
+    a list above the statement the base changed, or a task's entry not in the form the base writes its own."""
     try:
+        names = held_items(specs)
+        if None not in (mb_text, base_text, tip_text):
+            try:
+                got = _versions(path, (("merge base", mb_text), ("base", base_text), ("task's tip", tip_text)), names)
+            except Refused:
+                got = {}  # a list that cannot be read: the builder says why
+            for name in sorted(got):
+                m, b, t = got[name]
+                for it, label, text, own in ((b, "base", base_text, ()), (t, "task's tip", tip_text, names)):
+                    changed = kind_changed(name, m, it, "merge base", label, (path, mb_text, text, own))
+                    if changed and changed.startswith("whether "):  # the kind cannot be told: never guessed
+                        raise Refused("cannot join %s by entry: %s; a human joins it" % (name, changed))
+                    if changed and label == "base" and changed.startswith(name + " is "):
+                        raise Refused("has the kind of %s changed on the base: %s; the task wrote its entries for the merge "
+                                      "base's kind, so a human joins them" % (name, changed))
+                    if changed and label == "base":
+                        return None, "%s: %s." % (path, changed)
+                    if changed:
+                        raise Refused("was changed by the task outside its entries: %s" % changed)
+                changed = kind_changed(name, b, t, "base", "task's tip", held=names[name])  # the form of the base's entries
+                if changed:
+                    raise Refused("cannot join %s by entry: %s; a human joins them" % (name, changed))
         text = _item_build(path, mb_text, base_text, tip_text, specs)
     except Refused as exc:
         return None, "%s %s." % (path, exc)
@@ -2830,25 +2991,41 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
     entry after the entry it follows in the tip and before the next one of the merge base (in key order where the
     merge base is sorted and the base in order, then in order); the file still read by find_regions. What the result
     means is read again from its own text, not from the base's frame: the same kind of literal as the base (a Python
-    `{}` is a dict, `(a)` no tuple), the statement up to the bracket, exactly the entries wanted. Never sees how RESULT
-    was built."""
+    `{}` is a dict, `(a)` no tuple), the statement up to the bracket, exactly the entries wanted, in shell each held one
+    written in the form the base writes its own (`[key]=value` or a plain word). The kind of each list is also the
+    same in the merge base, the base and the tip (UAK-231): the statement's own options, and in shell Rule S of
+    kind_changed, on its own (the file outside its lists as the merge base's, no list above the statement changed by
+    the base): entries written for one kind are not proved in another's frame. Never sees how RESULT was built."""
     try:
         names = held_items(specs)
         if None in (mb_text, base_text, tip_text, result_text):
             raise Refused("is missing in a version the proof reads")
         try:
-            got = _versions(path, (("merge base", mb_text), ("base", base_text), ("tip", tip_text), ("result", result_text)),
-                            names)
+            got = _versions(path, (("merge base", mb_text), ("base", base_text), ("tip", tip_text)), names)
         except Refused as exc:
             return ["%s %s." % (path, exc)]
+        # the kinds of the three versions first: said even when the result cannot be read at all
         out = []
+        for name in sorted(names):
+            m, b, t = got[name]
+            for it, label, text, own, why in ((b, "base", base_text, (), "the task wrote its entries for the merge base's kind"),
+                                              (t, "task's tip", tip_text, names, "the task changed the file outside its entries")):
+                changed = kind_changed(name, m, it, "merge base", label, (path, mb_text, text, own))
+                if changed:
+                    out.append("%s: %s%s." % (path, changed, ", and " + why if changed.startswith(name + " is ") else ""))
+        try:
+            res = _versions(path, (("result", result_text),), names)
+        except Refused as exc:
+            return out + ["%s %s." % (path, exc)]
+        for name in names:
+            got[name].append(res[name][0])
         for name, keys in names.items():
             m, b, t, r = got[name]
             # What the result means is read again from its own text (r): the kind of literal is the base's (the frame text
             # alone does not tell `{}` a dict from an emptied set), the statement is the base's around the entries r has
             # (NAME and the brackets included), and its entries are exactly the base's others and the tip's held ones.
-            changed = kind_changed(name, b, r, "base", "result")
-            if changed:
+            changed = kind_changed(name, b, r, "base", "result", held=keys)
+            if changed and not any(changed in x for x in out):
                 out.append("%s: %s." % (path, changed))
             if r.S != b.render([x for _, x, _ in r.entries]):
                 out.append("%s: %s is not opened, closed or laid out as the base has it." % (path, name))
