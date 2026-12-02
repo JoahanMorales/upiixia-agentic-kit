@@ -77,27 +77,56 @@ pr_sync_mutate() {
   done
 }
 # The runs of one commit (UAK-228, the merge train): a train's candidate is tested once by the forge on a branch of its own.
+# A call that failed is never an answer. Each function returns 1 when the forge could not be read (gh's exit status, an
+# answer that is not the lines asked for: an HTML error page, a rate-limit message, a truncated line), with what it said
+# in GH_UNREAD, and prints nothing then; 0 with an empty output is the forge saying "none". Why (UAK-228, second review):
+# a listing that failed with HTTP 502 printed nothing, read as "no failed workflow run", and a task was sent back with
+# no re-run asked.
+GH_UNREAD=
+gh_unread() { GH_UNREAD=$(printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c 1-160); [ -n "$GH_UNREAD" ] || GH_UNREAD='no answer'; return 1; }
 # gh_failed_runs REPO SHA: the ids of the workflow runs of SHA that ended in failure, one per line.
 gh_failed_runs() {
-  gh api "repos/$1/actions/runs?head_sha=$2" --template '{{range .workflow_runs}}{{.id}}|{{.conclusion}}{{"\n"}}{{end}}' 2>/dev/null |
-    awk -F'|' '$1 ~ /^[0-9]+$/ && ($2 == "failure" || $2 == "timed_out" || $2 == "cancelled") { print $1 }'
+  local tmp rc=0
+  GH_UNREAD=
+  tmp=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { gh_unread 'no temporary file to read the answer into'; return 1; }
+  gh api "repos/$1/actions/runs?head_sha=$2" --template '{{range .workflow_runs}}{{.id}}|{{.conclusion}}{{"\n"}}{{end}}' > "$tmp" 2> "$tmp.err" || rc=$?
+  if [ "$rc" -ne 0 ]; then gh_unread "gh exited $rc: $(cat "$tmp.err" "$tmp")"; rm -f "$tmp" "$tmp.err"; return 1; fi
+  # Every line is ID|conclusion (the conclusion empty while the run goes); anything else is not the list asked for.
+  if ! awk -F'|' '
+      $0 == "" { next }
+      $0 !~ /^[0-9]+[|][a-z_]*$/ { bad = 1; exit }
+      $2 == "failure" || $2 == "timed_out" || $2 == "cancelled" { ids = ids $1 "\n" }
+      END { if (bad) exit 1; printf "%s", ids }' "$tmp" > "$tmp.ids"; then
+    gh_unread "an answer that is not a list of runs: $(head -n 2 "$tmp")"; rm -f "$tmp" "$tmp.err" "$tmp.ids"; return 1
+  fi
+  cat "$tmp.ids"; rm -f "$tmp" "$tmp.err" "$tmp.ids"
 }
 # gh_rerun_failed REPO SHA: asks the forge to run again, once, only the failed jobs of each failed run of SHA, with no
-# change, and says what it answered, one line a run: `started ID`, or `refused ID: its message`. Nothing printed: no
-# failed run to run again. Why (UAK-228 review): the answer was ignored, and a re-run GitHub refused (the run was still in
+# change, and says what it answered, one line a run: `started ID`, or `refused ID: its message`. Nothing printed: the
+# listing was read and holds no failed workflow run. The listing could not be read: `unread: what the forge said`, return
+# 1, and nothing is asked. Why (UAK-228 review): the answer was ignored, and a re-run GitHub refused (the run was still in
 # progress) was recorded as done; the job that failed by chance was then blamed on a task.
 gh_rerun_failed() {
-  local id msg
-  for id in $(gh_failed_runs "$1" "$2"); do
+  local id msg ids
+  ids=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { printf '%s\n' 'unread: no temporary file to read the answer into'; return 1; }
+  if ! gh_failed_runs "$1" "$2" > "$ids"; then rm -f "$ids"; printf 'unread: %s\n' "${GH_UNREAD:-no answer}"; return 1; fi
+  for id in $(cat "$ids"); do
     if msg=$(gh run rerun "$id" --failed -R "$1" 2>&1); then printf 'started %s\n' "$id"
     else printf 'refused %s: %s\n' "$id" "$(printf '%s' "$msg" | tr '\r\n' '  ' | cut -c 1-200)"; fi
   done
+  rm -f "$ids"
 }
 # gh_failed_lines REPO SHA: the last lines that failed in the failed jobs of SHA (five a run), one line each, for the task
-# that is sent back.
+# that is sent back. A listing or a log that could not be read is said in a line of its own (it never makes a verdict:
+# the verdict was read before, from the checks).
 gh_failed_lines() {
-  local id
-  for id in $(gh_failed_runs "$1" "$2"); do
-    gh run view "$id" -R "$1" --log-failed 2>/dev/null | grep -Ei 'error|fail|assert|exit' | tail -n 5
+  local id ids log
+  ids=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || return 0
+  if ! gh_failed_runs "$1" "$2" > "$ids"; then rm -f "$ids"; printf '%s\n' '(the failed lines could not be read from the forge)'; return 0; fi
+  for id in $(cat "$ids"); do
+    if log=$(gh run view "$id" -R "$1" --log-failed 2>/dev/null); then
+      printf '%s\n' "$log" | grep -Ei 'error|fail|assert|exit' | tail -n 5
+    else printf '%s\n' "(the log of run $id could not be read from the forge)"; fi
   done | cut -c 1-200
+  rm -f "$ids"
 }

@@ -39,6 +39,13 @@
                                          drops it after Merge-Train-Wait-Seconds; its tasks to the human, branch and record
                                          removed, the next merge starts clean
   a_red_forge_candidate_is_split_in_halves  red twice on the forge: the next candidate is its first half alone
+  a_forge_that_cannot_be_read_blames_nobody  a forge call that fails (502, a rate limit) or answers something else (an
+                                         HTML page) is no answer: the merge waits and blames nobody; the forge back, the
+                                         failed jobs are asked to run again
+  a_forge_unread_until_the_bound_goes_to_the_human  the listing of the runs fails until Merge-Train-Wait-Seconds: each
+                                         member to the human ("the forge could not be read"), branch and record removed
+  a_red_check_of_another_app_stands      the listing is read and holds no failed workflow run: the red stands, the task
+                                         is sent back and the line says why
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the forge is a `gh` stub in PATH that answers per commit.
 Windows runs a_conflict_names_both_tasks and one_task_is_merged_as_today only (the others take over 300 s there; the
@@ -95,10 +102,16 @@ fi
 [ "$1" = api ] || exit 1
 sha=$(printf '%s\n' "$2" | sed -n 's@.*/commits/\([0-9a-f]*\)/.*@\1@p;s@.*head_sha=\([0-9a-f]*\).*@\1@p' | head -n 1)
 case "$2" in
-  */check-runs) if [ -f "$MOCK_DIR/checks-$sha" ]; then cat "$MOCK_DIR/checks-$sha"; else cat "$MOCK_DIR/checks-default"; fi;;
-  */status) echo 'pending|0';;
-  */protection/required_status_checks) exit 1;;
+  */check-runs) [ ! -f "$MOCK_DIR/checks-fail" ] || { cat "$MOCK_DIR/checks-fail" >&2; exit 1; }
+                if [ -f "$MOCK_DIR/checks-$sha" ]; then cat "$MOCK_DIR/checks-$sha"; else cat "$MOCK_DIR/checks-default"; fi;;
+  */status) if [ -f "$MOCK_DIR/status-answer" ]; then cat "$MOCK_DIR/status-answer"; else echo 'pending|0'; fi;;
+  */protection/required_status_checks) [ ! -f "$MOCK_DIR/protection-fail" ] || cat "$MOCK_DIR/protection-fail" >&2; exit 1;;
   *actions/runs*) # One workflow run (77) per commit: in progress while a check is, failed when one failed; none when empty.
+                  # The listing of failed runs (.id): `runs-fail` fails the call with its text, `runs-answer` is the answer.
+                  case "$*" in *'.id'*)
+                    [ ! -f "$MOCK_DIR/runs-fail" ] || { cat "$MOCK_DIR/runs-fail" >&2; exit 1; }
+                    [ ! -f "$MOCK_DIR/runs-answer" ] || { cat "$MOCK_DIR/runs-answer"; exit 0; };;
+                  *) [ ! -f "$MOCK_DIR/wf-answer" ] || { cat "$MOCK_DIR/wf-answer"; exit 0; };; esac
                   f="$MOCK_DIR/checks-$sha"; [ -f "$f" ] || f="$MOCK_DIR/checks-default"; [ -s "$f" ] || exit 0
                   run=completed; concl=success; ! grep -q failure "$f" || concl=failure
                   if grep -Eq 'in_progress|queued' "$f"; then run=in_progress; concl=; fi
@@ -433,6 +446,12 @@ def backlog_edit(r, f, task, old, new):
         r.g(wt, "fetch", "-q", "origin", "main")
 
 
+def told(r, f, task, line):
+    """How many requests to task:TASK in the claims message log carry this TRAIN line."""
+    want = "| task:%s | request | %s | Merge of %s: %s" % (task, task, task, line[len("TRAIN: "):].replace("|", "/"))
+    return sum(1 for l in show(r, f, "inbox/log.md").splitlines() if l.endswith(want))
+
+
 def left_line(task, why):
     return "TRAIN: %s left out of this candidate: %s. It stays in REVIEW; nothing was queued for a human." % (task, why)
 
@@ -492,6 +511,10 @@ def a_member_that_may_not_merge_alone_waits_out(r):
     lines = out.stdout.splitlines()
     for w in want:
         expect(lines.count(w) == 1, "said once: %s\nin: %s" % (w, text))
+    # The owner of each task left out is told too, as a request to task:ID (UAK-228 review: only the merger saw it).
+    for w in want:
+        t = w.split()[1]
+        expect(told(r, f, t, w) == 1, "%s's owner is told: %s\nlog: %s" % (t, w, show(r, f, "inbox/log.md")[-3000:]))
     q7 = show(r, f, "queue/HACK-007.md")
     expect(field(q7, "State") == "HUMAN" and "src/outside.txt" in field(q7, "Reason"), "HACK-007 (not first) to the human: " + q7)
     for t in ("HACK-002", "HACK-003", "HACK-004", "HACK-005", "HACK-008"):
@@ -504,6 +527,10 @@ def a_member_that_may_not_merge_alone_waits_out(r):
     # The task that waited for its dependency joins the next candidate.
     out = merge(r, f, 4, "HACK-005", now=1003100)
     expect(out.returncode == 0 and state(r, f, "HACK-005") == "INTEGRATED", "HACK-005 lands after HACK-006: " + both(out))
+    # Left out again for the same reason: said again, but its owner is not told a second time.
+    for w in want[:3]:
+        t = w.split()[1]
+        expect(w in out.stdout.splitlines() and told(r, f, t, w) == 1, "%s told once, not at every merge: %s" % (t, both(out)))
     return "6 guards of later members held; HACK-006 and HACK-001 landed, then HACK-005"
 
 
@@ -597,23 +624,127 @@ def a_failed_job_is_run_again_only_when_it_really_starts(r):
     o, text, rerun = step(1003300, "build|completed|failure\n")
     expect((mock / "reruns").read_text(encoding="utf-8").split() == ["77"] and rerun == "yes", "started and recorded: " + text)
     expect("its failed jobs run again once (run 77 started), with no change" in text, "said: " + text)
-    # 4. red again once complete: a real failure, the task goes back to its owner, the base stays.
+    # 4. red again once complete: a real failure, the task goes back to its owner, the base stays. The verdict was read
+    # from the checks; the lines that failed come from the listing of the runs, which fails here: said, not invented.
+    (mock / "runs-fail").write_text("HTTP 502: Bad Gateway\n", encoding="utf-8")
     o, text, rerun = step(1003400, "build|completed|failure\n")
     expect(o.returncode == 3 and "MERGE_RETURNED HACK-001 | build (failure) failed on the forge for candidate %s (and again when run once more)" % cand in text,
            "sent back: " + text)
+    expect("(and again when run once more): (the failed lines could not be read from the forge)" in text, "the lines unread, said: " + text)
     expect((mock / "reruns").read_text(encoding="utf-8").split() == ["77"], "never a second re-run")
     expect(main_of(r, f) == f.main_head and field(show(r, f, "queue/HACK-001.md"), "State") == "RETURNED", "the base stayed")
     return "in progress: waited; refused: said; started: recorded once; red again: sent back"
 
 
+def red_candidate(r, name, count, project=CI_PROJECT):
+    """`count` tasks in one candidate on the forge, its build check red and complete (one failed workflow run, 77)."""
+    f = board(r, name, count, project=project, forge=True)
+    f.pr = GH_PR
+    mock = Path(r.env["MOCK_DIR"])
+    if count == 1:
+        ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
+    else:
+        ship_all(r, f)
+    out = merge(r, f, 0, "HACK-001", now=1003000)
+    tr = show(r, f, "queue/train.md")
+    cand = field(tr, "Candidate")
+    expect(out.returncode == 3 and cand, "the forge tests it: " + both(out))
+    (mock / ("checks-" + cand)).write_text("build|completed|failure\n", encoding="utf-8")
+    (mock / "rerun-sha").write_text(cand, encoding="utf-8")
+    return f, mock, cand, field(tr, "Branch")
+
+
+def nobody_blamed(r, f, mock, tasks, label):
+    expect(not (mock / "rerun-asked").exists() and not (mock / "reruns").exists(), "%s: no re-run asked" % label)
+    expect(field(show(r, f, "queue/train.md"), "Rerun") == "no", "%s: nothing recorded as a re-run" % label)
+    for t in tasks:
+        expect(state(r, f, t) == "REVIEW" and field(show(r, f, "queue/%s.md" % t), "State") not in ("RETURNED", "HUMAN"),
+               "%s: %s is not blamed" % (label, t))
+    expect(main_of(r, f) == f.main_head, "%s: the base stayed" % label)
+
+
+def a_forge_that_cannot_be_read_blames_nobody(r):
+    """A forge call that fails (HTTP 502, a rate limit) or answers something else (an HTML page) is no answer: the
+    merge waits, says the forge could not be read and that nobody was blamed, records nothing; once the forge answers,
+    the failed jobs are asked to run again. Why (UAK-228, second review): the listing of the runs failed, printed
+    nothing, was read as "no failed run", and the task was sent back with no re-run asked."""
+    f, mock, cand, _ = red_candidate(r, "train-unread", 1)
+    said = []
+    for label, knob, text, want in (
+            ("502", "runs-fail", "HTTP 502: Bad Gateway (https://api.github.com/repos/org/repo/actions/runs)\n",
+             "the forge could not be read for its failed workflow runs (gh exited 1: HTTP 502: Bad Gateway"),
+            ("rate limit", "runs-fail", "HTTP 403: API rate limit exceeded for installation ID 1\n",
+             "the forge could not be read for its failed workflow runs (gh exited 1: HTTP 403: API rate limit exceeded"),
+            ("html", "runs-answer", "<!DOCTYPE html>\n<html><body>Unicorn! 502</body></html>\n",
+             "the forge could not be read for its failed workflow runs (an answer that is not a list of runs: <!DOCTYPE html> <html>"),
+            ("checks 502", "checks-fail", "HTTP 502: Bad Gateway\n",
+             "TRAIN: the forge could not be read for candidate %s of HACK-001" % cand),
+            ("protection 502", "protection-fail", "gh: Server Error (HTTP 502)\n",
+             "(GitHub could not be read for the required status checks of main (gh: Server Error (HTTP 502)))"),
+            ("status html", "status-answer", "<html>Bad Gateway</html>|0\n", "(the commit statuses of the tip are unreadable)"),
+            ("runs html", "wf-answer", "<html>\n", "(the workflow runs of the tip are unreadable)")):
+        (mock / knob).write_text(text, encoding="utf-8")
+        out = merge(r, f, 0, "HACK-001", now=1003100 + 10 * len(said))
+        (mock / knob).unlink()
+        t = both(out)
+        expect(out.returncode == 3 and ("MERGE_WAIT HACK-001 | " in t) and want in t, "%s: it waits and says why: %s" % (label, t))
+        expect("nobody was blamed" in t and "MERGE_RETURNED" not in t and "MERGE_HUMAN" not in t, "%s: nobody blamed: %s" % (label, t))
+        nobody_blamed(r, f, mock, ["HACK-001"], label)
+        said.append(label)
+    # The forge answers again: the failed jobs are asked to run again, once.
+    (mock / "after-rerun").write_text("build|in_progress|\n", encoding="utf-8")
+    out = merge(r, f, 0, "HACK-001", now=1003200)
+    expect((mock / "rerun-asked").read_text(encoding="utf-8").split() == ["77"] and field(show(r, f, "queue/train.md"), "Rerun") == "yes"
+           and "its failed jobs run again once (run 77 started)" in both(out), "the forge back: the re-run is asked: " + both(out))
+    return "%s: waited, nobody blamed; the forge back: run 77 again" % ", ".join(said)
+
+
+def a_forge_unread_until_the_bound_goes_to_the_human(r):
+    """The listing of the runs fails at every merge until Merge-Train-Wait-Seconds: each member to the human queue with
+    the reason that the forge could not be read, the branch and the record removed; no re-run asked, nobody sent back."""
+    f, mock, cand, branch = red_candidate(r, "train-unread-bound", 2, project=CI_PROJECT + "Merge-Train-Wait-Seconds: 600\n")
+    (mock / "runs-fail").write_text("HTTP 502: Bad Gateway\n", encoding="utf-8")
+    out = merge(r, f, 0, "HACK-001", now=1003100)
+    expect(out.returncode == 3 and "could not be read for its failed workflow runs" in both(out), "within the bound it waits: " + both(out))
+    nobody_blamed(r, f, mock, ["HACK-001", "HACK-002"], "within the bound")
+    out = merge(r, f, 0, "HACK-001", now=1003700)
+    text = both(out)
+    why = ("the forge gave no final answer for candidate %s in 700 s (Merge-Train-Wait-Seconds: 600); the last: build (failure) is red and "
+           "the forge could not be read for the failed workflow runs of the candidate (gh exited 1: HTTP 502: Bad Gateway); nobody was blamed") % cand
+    for t in ("HACK-002", "HACK-001"):
+        q = show(r, f, "queue/%s.md" % t)
+        expect(field(q, "State") == "HUMAN" and why in field(q, "Reason"), "%s to the human with the reason: %s\n%s" % (t, q, text))
+        expect(("MERGE_HUMAN %s | " % t) in text and state(r, f, t) == "REVIEW", "said for %s: %s" % (t, text))
+    expect(not (mock / "rerun-asked").exists() and "MERGE_RETURNED" not in text, "no re-run asked, nobody sent back: " + text)
+    expect(main_of(r, f) == f.main_head and not show(r, f, "queue/train.md").strip(), "the base stayed, the record is gone")
+    expect(r.g(f.remote, "rev-parse", "-q", "--verify", "refs/heads/" + branch, allowed=None).returncode != 0, "its branch is gone")
+    return "502 until 600 s: both to the human, the forge could not be read"
+
+
+def a_red_check_of_another_app_stands(r):
+    """The listing of the runs is read and holds no failed workflow run (the red check is another app's): nothing to run
+    again, the red stands, the task goes back to its owner and the line says why."""
+    f, mock, cand, _ = red_candidate(r, "train-other-app", 1)
+    (mock / "runs-answer").write_text("77|success\n", encoding="utf-8")
+    out = merge(r, f, 0, "HACK-001", now=1003100)
+    text = both(out)
+    expect(out.returncode == 3 and "MERGE_RETURNED HACK-001 | build (failure) failed on the forge for candidate %s (the forge lists no failed "
+           "workflow run of it to run again: the red check is not of a workflow, so the red stands)" % cand in text, "sent back, said why: " + text)
+    expect(not (mock / "rerun-asked").exists() and field(show(r, f, "queue/HACK-001.md"), "State") == "RETURNED", "no re-run, returned")
+    return "no failed workflow run: the red stands, HACK-001 returned"
+
+
 def a_candidate_that_can_never_pass_does_not_hold_the_queue(r):
     """A final answer of the forge (no run of the required check, everything else complete) drops the candidate at
     once; no answer at all drops it after Merge-Train-Wait-Seconds. Its members go to the human with the reason, its
-    branch and record are removed, and the next merge starts clean."""
+    branch and record are removed, and the next merge starts clean. A bound of 0, or too large for the shell, is the
+    default (10800 s), said once a merge: 0 dropped every candidate at once, 99999999999999999999 never expired."""
     said = []
     for label, project, checks, nows in (
             ("final", CI_PROJECT, "other|completed|success\n", [1003100]),
-            ("silent", CI_PROJECT + "Merge-Train-Wait-Seconds: 600\n", "", [1003300, 1003700])):
+            ("silent", CI_PROJECT + "Merge-Train-Wait-Seconds: 600\n", "", [1003300, 1003700]),
+            ("zero", CI_PROJECT + "Merge-Train-Wait-Seconds: 0\n", "", [1003300, 1013900]),
+            ("huge", CI_PROJECT + "Merge-Train-Wait-Seconds: 99999999999999999999\n", "", [1003300, 1013900])):
         f = board(r, "train-never-" + label, 2, project=project, forge=True)
         f.pr = GH_PR
         mock = Path(r.env["MOCK_DIR"])
@@ -626,12 +757,19 @@ def a_candidate_that_can_never_pass_does_not_hold_the_queue(r):
         for k, now in enumerate(nows):
             out = merge(r, f, 0, "HACK-001", now=now)
             text = both(out)
+            if label in ("zero", "huge"):
+                value = "0" if label == "zero" else "99999999999999999999"
+                default = ("TRAIN: Merge-Train-Wait-Seconds: %s in PROJECT.md is not a number of seconds from 1 to 999999999; "
+                           "the default, 10800 s, is used." % value)
+                expect(out.stdout.splitlines().count(default) == 1 and "integer expression" not in text,
+                       "%s: the default, said once: %s" % (label, text))
             if k < len(nows) - 1:
                 expect(out.returncode == 3 and "MERGE_WAIT HACK-001 | TRAIN: candidate" in text and field(show(r, f, "queue/train.md"), "State") == "TESTING",
                        "%s: within the bound it waits: %s" % (label, text))
         expect(out.returncode == 3, "%s: refused: %s" % (label, text))
         why = ("no check run of the tip matches the required build" if label == "final"
-               else "the forge gave no final answer for candidate %s in 700 s (Merge-Train-Wait-Seconds: 600)" % cand)
+               else "the forge gave no final answer for candidate %s in 700 s (Merge-Train-Wait-Seconds: 600)" % cand if label == "silent"
+               else "the forge gave no final answer for candidate %s in 10900 s (Merge-Train-Wait-Seconds: 10800)" % cand)
         for t in ("HACK-002", "HACK-001"):
             q = show(r, f, "queue/%s.md" % t)
             expect(field(q, "State") == "HUMAN" and why in field(q, "Reason"), "%s: %s to the human with the reason: %s\n%s" % (label, t, q, text))
@@ -830,7 +968,8 @@ CASES = [a_conflict_names_both_tasks, approved_tasks_land_in_one_candidate, the_
          a_member_that_may_not_merge_alone_waits_out, a_member_that_pushes_during_the_test_is_not_landed,
          a_forged_candidate_branch_never_lands, rows_joined_belong_to_their_task,
          a_failed_job_is_run_again_only_when_it_really_starts, a_candidate_that_can_never_pass_does_not_hold_the_queue,
-         a_red_forge_candidate_is_split_in_halves]
+         a_red_forge_candidate_is_split_in_halves, a_forge_that_cannot_be_read_blames_nobody,
+         a_forge_unread_until_the_bound_goes_to_the_human, a_red_check_of_another_app_stands]
 
 # Windows is about six times slower at spawning git and bash than Linux: the two short scenes keep the file under 300 s.
 WINDOWS_SET = ("a_conflict_names_both_tasks", "one_task_is_merged_as_today")

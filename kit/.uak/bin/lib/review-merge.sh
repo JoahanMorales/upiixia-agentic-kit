@@ -610,7 +610,7 @@ rm_coord_mutate() {
       rm_record_integrated
       rm -f "$CLAIM" "$lock"; put "$TX/queue/$ID.md" State INTEGRATED; put "$TX/queue/$ID.md" Commit "$RM_CANDIDATE";;
     check) ;;
-    train_finalize|train_return|train_save|train_drop|train_human) rm_train_mutate || return $?;;
+    train_finalize|train_return|train_save|train_drop|train_human|train_tell) rm_train_mutate || return $?;;
   esac
   return 0
 }
@@ -717,7 +717,7 @@ rm_path_owner() {
 # (the merged-to side), never from the task's branch or from claims: a task cannot turn the policy on for itself, and a
 # diff that touches PROJECT.md goes to the human anyway. Anything but exactly `ci` (a typo included) is `human`.
 # The checks a `ci` merge needs are named on the base side too (Merge-Engine-Checks, or the forge's required checks).
-RM_ENGINE=human RM_CI_RELEASED=no RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_PROJECT_MODE= RM_INDEPENDENCE= RM_ENGINE_CHECKS=
+RM_ENGINE=human RM_CI_RELEASED=no RM_CI_WAIT=no RM_CI_UNREAD=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_PROJECT_MODE= RM_INDEPENDENCE= RM_ENGINE_CHECKS=
 RM_GEN_ACCEPTED=
 RM_CI_REQ= RM_CI_REQ_SRC=
 rm_merge_engine() {
@@ -765,10 +765,17 @@ rm_libok_file() {
 rm_ci_required() {
   local repo=$1 out
   RM_CI_REQ= RM_CI_REQ_SRC=
-  if command -v gh >/dev/null 2>&1 &&
-     out=$(gh api "repos/$repo/branches/$BASE/protection/required_status_checks" --template '{{range .contexts}}{{.}}{{"\n"}}{{end}}{{range .checks}}{{.context}}{{"\n"}}{{end}}' 2>/dev/null); then
-    out=$(printf '%s\n' "$out" | awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' | sort -u)
-    [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="the required status checks of $BASE on GitHub"; return 0; }
+  if command -v gh >/dev/null 2>&1; then
+    if out=$(gh api "repos/$repo/branches/$BASE/protection/required_status_checks" --template '{{range .contexts}}{{.}}{{"\n"}}{{end}}{{range .checks}}{{.context}}{{"\n"}}{{end}}' 2>"$TXROOT/ci-req-err"); then
+      out=$(printf '%s\n' "$out" | awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' | sort -u)
+      [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="the required status checks of $BASE on GitHub"; return 0; }
+    # Not protected, or not readable with this token (404, 403): the list of PROJECT.md. The forge down or rate-limited
+    # is not an answer: no list replaces the one it could not give (UAK-228: a call that failed is never an answer).
+    elif grep -Eqi 'HTTP (5[0-9][0-9]|429)|rate limit|error connecting|timed? ?out|connection (refused|reset)|could not resolve' "$TXROOT/ci-req-err" 2>/dev/null; then
+      RM_CI_UNREAD=yes
+      RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($(one_line "$(cat "$TXROOT/ci-req-err")" | cut -c 1-160))"
+      return 1
+    fi
   fi
   out=$(printf '%s\n' "$RM_ENGINE_CHECKS" | tr ',' '\n' | awk '{ sub(/^[ \t]+/, ""); sub(/[ \t]+$/, ""); if ($0 != "" && $0 != "*") print }' | sort -u)
   [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="Merge-Engine-Checks in PROJECT.md on $BASE"; return 0; }
@@ -796,19 +803,23 @@ rm_ci_checks() {
 # The same verdict for any commit of the repository (the tip of a PR, or a train's candidate pushed to its own branch).
 rm_ci_commit() {
   local repo=$1 tip=$2 st total okn bad red pend missing wf
-  RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_CI_RED= RM_CI_RUNNING=no
+  RM_CI_WAIT=no RM_CI_CHECKS= RM_CI_COUNT=0 RM_CI_RED= RM_CI_RUNNING=no RM_CI_UNREAD=no
   command -v gh >/dev/null 2>&1 || { RM_REASON='Merge-Engine ci: gh is not available, so the checks of the tip cannot be read'; return 1; }
   rm_ci_required "$repo" || return 1
   printf '%s\n' "$RM_CI_REQ" > "$TXROOT/ci-req"
   gh api "repos/$repo/commits/$tip/check-runs" --paginate \
     --template '{{range .check_runs}}{{.name}}|{{.status}}|{{.conclusion}}{{"\n"}}{{end}}' > "$TXROOT/ci-checks" 2>/dev/null || {
-    RM_REASON='Merge-Engine ci: GitHub could not be read for the checks of the tip'; return 1; }
+    RM_CI_UNREAD=yes; RM_REASON='Merge-Engine ci: GitHub could not be read for the checks of the tip'; return 1; }
   st=$(gh api "repos/$repo/commits/$tip/status" --template '{{.state}}|{{.total_count}}' 2>/dev/null) || {
-    RM_REASON='Merge-Engine ci: GitHub could not be read for the commit statuses of the tip'; return 1; }
+    RM_CI_UNREAD=yes; RM_REASON='Merge-Engine ci: GitHub could not be read for the commit statuses of the tip'; return 1; }
   total=${st#*|}; st=${st%%|*}
-  case "$total" in ''|*[!0-9]*) RM_REASON='Merge-Engine ci: the commit statuses of the tip are unreadable'; return 1;; esac
+  case "$total" in ''|*[!0-9]*) RM_CI_UNREAD=yes; RM_REASON='Merge-Engine ci: the commit statuses of the tip are unreadable'; return 1;; esac
+  case "$st" in ''|*[!a-z_]*) RM_CI_UNREAD=yes; RM_REASON='Merge-Engine ci: the commit statuses of the tip are unreadable'; return 1;; esac
   wf=$(gh api "repos/$repo/actions/runs?head_sha=$tip" --template '{{range .workflow_runs}}{{.status}}{{"\n"}}{{end}}' 2>/dev/null) || {
-    RM_REASON='Merge-Engine ci: GitHub could not be read for the workflow runs of the tip'; return 1; }
+    RM_CI_UNREAD=yes; RM_REASON='Merge-Engine ci: GitHub could not be read for the workflow runs of the tip'; return 1; }
+  # One status a line (queued, in_progress, completed...): anything else (an HTML page, a message) is no answer.
+  ! printf '%s\n' "$wf" | grep -Eqv '^([a-z_]+)?$' || {
+    RM_CI_UNREAD=yes; RM_REASON='Merge-Engine ci: the workflow runs of the tip are unreadable'; return 1; }
   : > "$TXROOT/ci-names"
   awk -F'|' -v req="$TXROOT/ci-req" -v names="$TXROOT/ci-names" '
     function trim(x) { sub(/^[ \t]+/, "", x); sub(/[ \t]+$/, "", x); return x }
@@ -834,7 +845,7 @@ rm_ci_commit() {
     }' "$TXROOT/ci-checks" > "$TXROOT/ci-verdict"
   bad=$(sed -n 's/^bad=//p' "$TXROOT/ci-verdict"); red=$(sed -n 's/^red=//p' "$TXROOT/ci-verdict")
   pend=$(sed -n 's/^pend=//p' "$TXROOT/ci-verdict"); missing=$(sed -n 's/^missing=//p' "$TXROOT/ci-verdict")
-  [ -z "$bad" ] || { RM_REASON="Merge-Engine ci: a check of the tip could not be read ($bad)"; return 1; }
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: a check of the tip could not be read ($bad)"; return 1; }
   # Still running (a check or a workflow run not complete), said even when a check is already red: the forge runs no
   # failed job again while its run is in progress (UAK-228 review: a re-run asked then was refused and nobody saw it).
   RM_CI_RUNNING=no
@@ -1827,7 +1838,11 @@ rm_train_say_left() {
   local l
   [ -s "$TXROOT/train-left" ] || return 0
   while IFS= read -r l; do say "$l"; done < "$TXROOT/train-left"
+  # The task's owner is told too, as a request to task:ID (once per reason, not at every merge: rm_train_mutate).
+  # Why (review of UAK-228): the line reached only the identity that merged, and the owner never knew why it waited.
+  cp "$TXROOT/train-left" "$TXROOT/train-tell"
   cat "$TXROOT/train-left" >> "$TXROOT/train-left-said"; : > "$TXROOT/train-left"
+  l=${RM_REASON:-}; rm_coord_update train_tell >/dev/null 2>&1 || :; RM_REASON=$l
 }
 rm_train_ok() { # $1 a task, $2 the identity that merges it (default: this one): may it join a candidate now? Why not: $TXROOT/train-ok-why
   : > "$TXROOT/train-ok-why"
@@ -2038,6 +2053,15 @@ rm_train_mutate() {
       for m in $RM_TRAIN_LAND; do ID=$m; RECORD=$(task_file); CLAIM=$(claim_file); rm_human_entry; done
       ID=$head; RECORD=$(task_file); CLAIM=$(claim_file)
       rm -f "$tr" "$lock"; rm -rf "$TX/queue/train";;
+    train_tell)
+      # Each line of a task left out, to its owner, unless the same request with the same reason was already sent.
+      local l text
+      while IFS= read -r l; do
+        m=$(printf '%s\n' "$l" | sed -n 's/^TRAIN: \([^ ]*\) left out of this candidate: .*/\1/p'); valid_id "$m" || continue
+        text="Merge of $m: ${l#TRAIN: }"
+        grep -qF -- "| task:$m | request | $m | $(one_line "$text" | tr '|' '/')" "$TX/$MSG_LOG" 2>/dev/null || msg_append "task:$m" request "$m" "$text"
+      done < "$TXROOT/train-tell"
+      ID=$head;;
     train_drop)
       rm_lock_owned || { RM_REASON='Lock lost'; return 3; }
       for m in $(field "$tr" Members); do [ "$(field "$TX/queue/$m.md" State)" != TESTING ] || put "$TX/queue/$m.md" State WAITING; done
@@ -2102,10 +2126,12 @@ rm_train_repo() {
 # reads the runs and goes on); red, once the run is complete its failed jobs are run again once with no change (green
 # then: unstable, recorded), and red again sends back the task when it is alone, or splits the train: the first half
 # alone is the next candidate. A final answer that can never turn green, or no answer for Merge-Train-Wait-Seconds, sends
-# its tasks to the human queue and drops it (rm_train_human). Returns 0 when it landed, 3 when it waits or went to the
-# human, 4 when nothing landed and the caller goes on.
+# its tasks to the human queue and drops it (rm_train_human). A forge that could not be read (a call that failed, an
+# answer that is not what was asked) is no answer: the merge waits, nobody is blamed and nothing is recorded (UAK-228,
+# second review: a listing of the runs that failed with HTTP 502 was read as "no failed run" and the task sent back).
+# Returns 0 when it landed, 3 when it waits or went to the human, 4 when nothing landed and the caller goes on.
 rm_train_ci() {
-  local repo n verdict started refused bound
+  local repo n verdict started refused bound last rr unread
   repo=$(rm_train_repo) || { say "MERGE_WAIT $ID | Merge-Engine ci: the remote is not on github.com, so the runs of the candidate cannot be read; nothing reaches $BASE untested. Nothing was queued for a human."; return 3; }
   RM_TRAIN_CAND=$RM_TRAIN_LAND_COMMIT
   if [ -z "${RM_TRAIN_RESUMED:-}" ]; then
@@ -2124,11 +2150,21 @@ rm_train_ci() {
   fi
   # A final answer: nothing the forge runs later can make this commit green. Dropped at once.
   if [ -z "$RM_CI_RED" ] && [ "$RM_CI_WAIT" != yes ] && rm_train_final; then rm_train_human "$RM_REASON"; return 3; fi
-  # No final answer for too long: the forge never started a run, a check never ends, a re-run it keeps refusing.
-  bound=$(rm_base_config Merge-Train-Wait-Seconds 10800); case "$bound" in ''|*[!0-9]*) bound=10800;; esac
+  # No final answer for too long: the forge never started a run, a check never ends, a re-run it keeps refusing, a forge
+  # that cannot be read.
+  rm_train_bound; bound=$RM_TRAIN_BOUND
   case "${RM_TRAIN_STARTED:-}" in ''|*[!0-9]*) RM_TRAIN_STARTED=$NOW;; esac
   if [ $((NOW - RM_TRAIN_STARTED)) -ge "$bound" ]; then
-    rm_train_human "the forge gave no final answer for candidate $RM_TRAIN_CAND in $((NOW - RM_TRAIN_STARTED)) s (Merge-Train-Wait-Seconds: $bound); the last: ${RM_REASON#Merge-Engine ci: }"
+    last=${RM_REASON#Merge-Engine ci: }
+    # Red and complete, its failed jobs never asked to run again: the listing of the runs is what the last merges waited for.
+    if [ -n "$RM_CI_RED" ] && [ "$RM_CI_RUNNING" != yes ] && [ "$RM_TRAIN_RERUN" != yes ] && ! gh_failed_runs "$repo" "$RM_TRAIN_CAND" > /dev/null; then
+      last="$RM_CI_RED is red and the forge could not be read for the failed workflow runs of the candidate ($GH_UNREAD); nobody was blamed and no re-run was asked"
+    fi
+    rm_train_human "the forge gave no final answer for candidate $RM_TRAIN_CAND in $((NOW - RM_TRAIN_STARTED)) s (Merge-Train-Wait-Seconds: $bound); the last: $last"
+    return 3
+  fi
+  if [ "$RM_CI_UNREAD" = yes ]; then
+    say "MERGE_WAIT $ID | TRAIN: the forge could not be read for candidate $RM_TRAIN_CAND of $RM_TRAIN_LAND on $RM_TRAIN_BRANCH (${RM_REASON#Merge-Engine ci: }): that is no answer, so nobody was blamed and nothing was recorded. $BASE stays where it is: run uak merge $ID again (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
     return 3
   fi
   if [ -z "$RM_CI_RED" ]; then
@@ -2142,7 +2178,13 @@ rm_train_ci() {
   fi
   if [ "$RM_TRAIN_RERUN" != yes ] && [ "$RM_TRAIN_RERUN" != none ]; then
     RM_TRAIN_FAILED=$(printf '%s' "$RM_CI_RED" | sed 's/ ([a-z_]*)//g;s/, /|/g')
-    gh_rerun_failed "$repo" "$RM_TRAIN_CAND" > "$TXROOT/train-rerun" 2>&1 || :
+    rr=0; gh_rerun_failed "$repo" "$RM_TRAIN_CAND" > "$TXROOT/train-rerun" 2>&1 || rr=$?
+    unread=$(sed -n 's/^unread: //p' "$TXROOT/train-rerun" | head -n 1)
+    # The listing of the runs could not be read: no answer, not "no failed run". Nothing asked, recorded or blamed.
+    if [ "$rr" -ne 0 ] || [ -n "$unread" ]; then
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge could not be read for its failed workflow runs (${unread:-no answer}): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      return 3
+    fi
     started=$(sed -n 's/^started //p' "$TXROOT/train-rerun" | tr '\n' ' ' | sed 's/ $//')
     refused=$(sed -n 's/^refused //p' "$TXROOT/train-rerun" | awk 'NR > 1 { printf "; " } { printf "%s", $0 }')
     if [ -n "$started" ]; then
@@ -2155,12 +2197,14 @@ rm_train_ci() {
       say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge did not run its failed jobs again (refused $refused); nothing was blamed or recorded: run uak merge $ID again to ask once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
       return 3
     fi
-    RM_TRAIN_RERUN=none  # no failed workflow run to run again (a red check of another app): the red stands as it is
+    # The listing was read and holds no failed workflow run: the red check is not of a workflow (another app's check),
+    # there is nothing to run again, and the red stands as it is.
+    RM_TRAIN_RERUN=none
   fi
   n=$(rm_count $RM_TRAIN_LAND)
   if [ "$n" -le 1 ]; then
     RM_TRAIN_CULPRIT=$RM_TRAIN_LAND
-    RM_TRAIN_WHY="$RM_CI_RED failed on the forge for candidate $RM_TRAIN_CAND $( [ "$RM_TRAIN_RERUN" = yes ] && printf '(and again when run once more)' || printf '(it has no failed workflow run that could be run again)')$(gh_failed_lines "$repo" "$RM_TRAIN_CAND" | tr '\n' ' ' | sed 's/^./: &/')"
+    RM_TRAIN_WHY="$RM_CI_RED failed on the forge for candidate $RM_TRAIN_CAND $( [ "$RM_TRAIN_RERUN" = yes ] && printf '(and again when run once more)' || printf '(the forge lists no failed workflow run of it to run again: the red check is not of a workflow, so the red stands)')$(gh_failed_lines "$repo" "$RM_TRAIN_CAND" | tr '\n' ' ' | sed 's/^./: &/')"
     RM_TRAIN_DROP=yes; RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
     rm_coord_update train_return || return $?
     rm_coord_update train_drop || :
@@ -2169,8 +2213,21 @@ rm_train_ci() {
   fi
   RM_TRAIN_SPLIT=$(rm_nth_list "$(( (n + 1) / 2 ))" $RM_TRAIN_LAND); RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
   rm_coord_update train_drop || return $?
-  say "TRAIN: candidate $RM_TRAIN_CAND is red on the forge ($RM_CI_RED) $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'and again when run once more' || printf 'and could not be run again'); nothing lands. The first half alone ($RM_TRAIN_SPLIT) is the next candidate, then the rest."
+  say "TRAIN: candidate $RM_TRAIN_CAND is red on the forge ($RM_CI_RED) $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'and again when run once more' || printf 'and the forge lists no failed workflow run of it to run again (the red check is not of a workflow, so the red stands)'); nothing lands. The first half alone ($RM_TRAIN_SPLIT) is the next candidate, then the rest."
   RM_TRAIN_SPLIT=; return 4
+}
+# Merge-Train-Wait-Seconds (PROJECT.md on the base): 1 to 999999999 s. Empty: the default, 10800 s. 0, a word or a number
+# too large for the shell's arithmetic: the default too, said once a merge. Why (review of UAK-228): 0 dropped every
+# candidate at once, and 99999999999999999999 made the bound never expire ("integer expression expected").
+rm_train_bound() {
+  RM_TRAIN_BOUND=$(rm_base_config Merge-Train-Wait-Seconds '')
+  case "$RM_TRAIN_BOUND" in
+    '') RM_TRAIN_BOUND=10800; return 0;;
+    *[!0-9]*) ;;
+    *) [ "${#RM_TRAIN_BOUND}" -gt 9 ] || [ "$RM_TRAIN_BOUND" -eq 0 ] || return 0;;
+  esac
+  [ -n "${RM_TRAIN_BOUND_SAID:-}" ] || say "TRAIN: Merge-Train-Wait-Seconds: $(one_line "$RM_TRAIN_BOUND" | cut -c 1-40) in PROJECT.md is not a number of seconds from 1 to 999999999; the default, 10800 s, is used."
+  RM_TRAIN_BOUND_SAID=yes RM_TRAIN_BOUND=10800
 }
 # Is the forge's answer final (RM_REASON of rm_ci_commit, not a wait and not a red job)? A required check that no run of
 # the commit has while everything else is complete, a failed commit status, no required check green, no checks to require.

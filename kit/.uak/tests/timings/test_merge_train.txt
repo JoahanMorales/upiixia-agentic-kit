@@ -4,5 +4,8 @@
 # branch, rows joined in a candidate, the forge's re-run, a candidate that can never pass, the split); an estimate from
 # the local time (236 s then, 495 s now on 6 cores); the entry stays the measured one until a CI run measures it; Windows runs the
 # two short scenes only (a_conflict_names_both_tasks, one_task_is_merged_as_today), as before
-ci 742
+# UAK-228 second review: eighteen scenes (three new: a forge that cannot be read, unread until the bound, a red check of
+# another app; two more boards in the bound's scene); local time 598 s (was 495): macOS 593.2 x 598 / 495 = 717 s, x 1.25
+# = 896 s, an estimate until a CI run measures it
+ci 896
 windows 169
