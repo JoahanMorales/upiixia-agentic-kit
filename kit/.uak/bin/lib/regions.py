@@ -2473,8 +2473,8 @@ def kind_changed(name, a, b, a_label, b_label, files=None, held=None):
             return "the %s changed lines of this file outside its lists since the %s (first at %s); in a shell file " \
                    "any such line can change what kind of list %s is, so a human joins the entries" % (
                        b_label, a_label, at, name)
-        for (key, _, x), (_, n, y) in zip(ma, mb):
-            if key == ("list", name):
+        for (_, _, x), (_, n, y) in zip(ma, mb):
+            if x and x.name == name:
                 break
             if x and x.name not in own and x.S != y.S:
                 return "the %s changed the list %s above the statement of %s since the %s (line %d); the lines of a " \

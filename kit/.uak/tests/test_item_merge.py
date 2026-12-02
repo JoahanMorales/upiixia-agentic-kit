@@ -904,6 +904,8 @@ AFTER = [
     ("M=(p)\nL=(x)\n", "L=(x y)\nM=(p)\n", "line 1: the list L"),
     ("#!/bin/bash\nL=(x)\n", "#!/usr/bin/env bash\nL=(x y)\n", "line 1: `#!/usr/bin/env bash`"),
     ("L=(x)\necho hi\n", "L=(x y)\n", "line 2: `echo hi` of the merge base, gone"),
+    ("L=(x)\nM=(p)\n", "L=(x y)\nN=(p)\n", "line 2: the list N"),  # a list renamed
+    ("L=(x)\nm=(p)\n", "L=(x y)\nM=(p)\n", "line 2: the list M"),  # renamed by case only
 ]
 # The price: ordinary work on the base outside the lists, joined by round 3, now goes to the human.
 PRICE = [
