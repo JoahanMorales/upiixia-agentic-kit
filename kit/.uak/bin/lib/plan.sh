@@ -357,6 +357,13 @@ def ov(x, y):
         return False
     if sx == "" or sy == "":
         return True
+    ent = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*):(?:new:)?item:(.*)$")  # UAK-223: an entry, by NAME and KEY
+    ex, ey = ent.match(sx), ent.match(sy)
+    ex = ex.groups() if ex and ex.group(1) not in ("block", "new", "row") else None
+    ey = ey.groups() if ey and ey.group(1) not in ("block", "new", "row") else None
+    if ex and ey:
+        return ex == ey
+    sx, sy = ex[0] if ex else sx, ey[0] if ey else sy
     kx = ky = ""
     nx, ny = sx, sy
     if re.match(r"(block|new):", sx):
