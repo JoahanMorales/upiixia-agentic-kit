@@ -104,7 +104,7 @@ def main_runs_the_whole_matrix(r):
     expect(jobs <= 25, "the whole matrix is at most 25 jobs (discover, 8 suite shards, Windows shards; the human raised it from 22 on 2026-12-01): %d" % jobs)
     ci = workflow()
     head = ci.split("\njobs:")[0]
-    expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*[,\]]", head) is not None and re.search(r"(?s)push:.*tags:", head) is not None, "main and tags are triggers")
+    expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*,\s*'uak-train/\*\*'\s*\]", head) is not None and re.search(r"(?s)push:.*tags:", head) is not None, "main and tags are triggers")
     expect(re.search(r"cancel-in-progress:\s*\$\{\{\s*github\.event_name == 'pull_request'\s*\}\}", ci) is not None, "only a pull request run is cancelled: every commit on main keeps its result")
     return "%d jobs on main" % jobs
 

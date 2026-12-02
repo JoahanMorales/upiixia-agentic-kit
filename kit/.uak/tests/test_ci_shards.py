@@ -169,7 +169,7 @@ def workflow_runs_once_per_commit(r):
     ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     head = ci.split("\njobs:")[0]
     expect("pull_request" in head, "the workflow runs on pull_request: %r" % head)
-    expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*\]", head) is not None, "pushes run on main only: %r" % head)
+    expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*,\s*'uak-train/\*\*'\s*\]", head) is not None, "pushes run on main and on the merge train's candidates (uak-train/**, UAK-228), nothing else: %r" % head)
     expect(re.search(r"(?s)push:.*tags:", head) is not None, "and on tags: %r" % head)
     expect("on: [push, pull_request]" not in head, "the bare push trigger is gone")
     jobs = 1 + 2 * 4 + lint.windows_shard_count()
