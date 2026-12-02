@@ -362,19 +362,20 @@ coord_session() {
 coord_who() {
   [ -z "${coord_who_done:-}" ] || return 0
   coord_who_done=yes coord_harness=${UAK_HARNESS:-} coord_model=${UAK_MODEL:-}
-  local gd= l=
+  local l=; coord_gd=
   if [ -z "$coord_harness" ] || [ -z "$coord_model" ]; then
     # This worktree's git dir with builtins only (a linked worktree's .git is a file "gitdir: PATH"): no process on the hot path.
-    if [ -d "$ROOT/.git" ]; then gd=$ROOT/.git
-    elif [ -f "$ROOT/.git" ]; then IFS= read -r l < "$ROOT/.git" || :; l=${l%$'\r'}; gd=${l#gitdir: }; fi
+    if [ -d "$ROOT/.git" ]; then coord_gd=$ROOT/.git
+    elif [ -f "$ROOT/.git" ]; then IFS= read -r l < "$ROOT/.git" || :; l=${l%$'\r'}; coord_gd=${l#gitdir: }; fi
   fi
-  if [ -n "$gd" ]; then
-    [ -n "$coord_harness" ] || [ ! -f "$gd/uak-harness" ] || { IFS= read -r coord_harness < "$gd/uak-harness" || :; }
-    [ -n "$coord_model" ] || [ ! -f "$gd/uak-model" ] || { IFS= read -r coord_model < "$gd/uak-model" || :; }
+  if [ -n "$coord_gd" ]; then
+    [ -n "$coord_harness" ] || [ ! -f "$coord_gd/uak-harness" ] || { IFS= read -r coord_harness < "$coord_gd/uak-harness" || :; }
+    [ -n "$coord_model" ] || [ ! -f "$coord_gd/uak-model" ] || { IFS= read -r coord_model < "$coord_gd/uak-model" || :; }
   fi
   coord_harness=${coord_harness%$'\r'} coord_model=${coord_model%$'\r'}
-  case "$coord_harness" in ''|*[!A-Za-z0-9._:/-]*) coord_harness=unknown;; esac
-  case "$coord_model" in ''|*[!A-Za-z0-9._:/-]*) coord_model=unknown;; esac
+  coord_rej=
+  case "$coord_harness" in '') coord_harness=unknown;; *[!A-Za-z0-9._:/-]*) coord_rej=harness coord_harness=unknown;; esac
+  case "$coord_model" in '') coord_model=unknown;; *[!A-Za-z0-9._:/-]*) coord_rej=${coord_rej:+$coord_rej }model coord_model=unknown;; esac
   coord_harness=${coord_harness:0:40} coord_model=${coord_model:0:64}
 }
 # A field of a record read with builtins (coord_read forks awk; this runs on every event).
@@ -440,6 +441,10 @@ coord_event() {
     coord_counter_inc "$coord_taskstats" Sessions
   fi
   coord_who
+  # UAK-232: unknown harness or model, and not a person under their own name (UAK_HUMAN = the identity): say it once.
+  if [ "$coord_harness" = unknown ] || [ "$coord_model" = unknown ]; then
+    [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || who_hint
+  fi
   coord_bi_read "$coord_tf" Harness; [ "$coord_bi_v" = "$coord_harness" ] || coord_put "$coord_tf" Harness "$coord_harness"
   coord_bi_read "$coord_tf" Model; [ "$coord_bi_v" = "$coord_model" ] || coord_put "$coord_tf" Model "$coord_model"
   coord_participant
