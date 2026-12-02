@@ -22,8 +22,23 @@
   a_killed_merge_leaves_nothing_between  the train's merge is SIGKILLed inside each of its pushes (stalled by the
                                          remote's pre-receive hook): the base and the claims are as they were or fully
                                          moved, never between; the next `uak merge` lands everything and says it starts again
-  one_task_is_merged_as_today            one approved task: today's lines, record and pushes (3), no TRAIN line, in the
-                                         same time as with Merge-Train-Max: 1 (today's merge) or less
+  one_task_is_merged_as_today            one approved task: today's lines, record, queue entry and pushes (3), no TRAIN
+                                         line; the time against Merge-Train-Max: 1 (today's merge) is printed, loosely bounded
+  a_member_that_may_not_merge_alone_waits_out  later members: an approval for an older tip, a reject, an approval by its
+                                         own author, a push while the candidate is built, a dependency on another member
+                                         (left out, one line each with the reason, joins later) and a file outside its
+                                         Paths (to the human); the rest land, tested once
+  a_member_that_pushes_during_the_test_is_not_landed  a member pushed while the candidate was tested: nothing lands,
+                                         it is named, a new candidate without it lands the rest
+  a_forged_candidate_branch_never_lands  the train branch moved to another commit while its runs went green: the base
+                                         stays, nothing INTEGRATED, the candidate and its branch dropped
+  rows_joined_belong_to_their_task       a row join inside the candidate is recorded (Rows-Joined, NOTE) on its task only
+  a_failed_job_is_run_again_only_when_it_really_starts  forge: no re-run while the run is in progress; a refused
+                                         re-run is said and not recorded; a started one is recorded once; red again: sent back
+  a_candidate_that_can_never_pass_does_not_hold_the_queue  forge: a final answer drops the candidate at once, no answer
+                                         drops it after Merge-Train-Wait-Seconds; its tasks to the human, branch and record
+                                         removed, the next merge starts clean
+  a_red_forge_candidate_is_split_in_halves  red twice on the forge: the next candidate is its first half alone
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the forge is a `gh` stub in PATH that answers per commit.
 Windows runs a_conflict_names_both_tasks and one_task_is_merged_as_today only (the others take over 300 s there; the
@@ -341,6 +356,9 @@ def an_unstable_job_is_recorded_and_not_blamed(r):
     lines = [l for l in u.splitlines() if l.startswith("- ")]
     expect(len(lines) == 1 and "| Verify of HACK-002 |" in lines[0], "recorded once with its name: " + u)
     expect("UNSTABLE: Verify of HACK-002 failed, then passed" in text, "said: " + text)
+    expect("the commit that was tested (smoke and the Verify of each task on that commit; Verify of HACK-002 failed once and passed "
+           "when run a second time alone, with no change)" in text and "once, on that commit" not in text, "says what ran: " + text)
+    expect("UNSTABLE: times each job is recorded in meta/unstable.md: Verify of HACK-002 1." in out.stdout.splitlines(), "the count: " + text)
     expect(field(show(r, f, "queue/HACK-002.md"), "State") == "INTEGRATED", "not sent back")
     # On the forge: red, the failed jobs run again once with no change, green: recorded the same way, nobody blamed.
     g = board(r, "train-flaky-ci", 1, project=CI_PROJECT, forge=True)

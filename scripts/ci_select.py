@@ -14,8 +14,8 @@ Why: every push of every pull request paid the whole matrix (19 jobs, macOS 15 t
 wait for a runner). Two tiers: a pull request runs the whole suite on Linux and, on macOS and Windows, the test files it
 adds or edits, the tests that name a command or a library it touches (the selector of `smoke --affected`, kit/.uak/bin/lib/
 tests.sh, WITHOUT its escalation to the whole suite: a shared file is listed as "runs on main") and a fixed portability set
-(kit_lint.PORTABILITY_SET). Main and tags run the whole matrix. The workflow always runs and decides here, so the one
-required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
+(kit_lint.PORTABILITY_SET). Main, tags and merge-train candidates (uak-train/**) run the whole matrix; main runs no test job
+again for a commit whose candidate passed (tier `tested`). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
 import argparse
 import json
 import os
