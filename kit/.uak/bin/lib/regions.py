@@ -1050,6 +1050,14 @@ def plan(repo, rev, specs_file, rev_name=None):
                                   "(%s#block:NAME) or the whole file" % real)
                 if not ROW_KEY.match(key):
                     raise Refused(ITEM_RULE)
+                consts, refused = getattr(regs, "consts", {}), getattr(regs, "refused", {})
+                if name in refused:  # no region at all (UAK-222): the sentence says what to claim instead
+                    raise Refused("cannot hold %s by entry: %s" % (name, refused[name]))
+                if name not in consts:
+                    names = sorted(consts)
+                    listed = ", ".join(names[:25]) + (" and %d more" % (len(names) - 25) if len(names) > 25 else "")
+                    raise Refused("has no constant %s in the base (a statement at the top of the file that gives a name its "
+                                  "value), so no list to hold an entry of; its constants are: %s" % (name, listed or "none"))
                 it, why = items_of(real, texts[folded], name, regs, kind)
                 if why:
                     raise Refused("cannot hold %s by entry: %s; hold the whole list (%s)" % (name, why, show(real, name)))
@@ -2290,11 +2298,16 @@ def first_word(s):
 class Items:
     """The entries of the list NAME is in one version of a file. S: its statement (lines first-last, line endings kept);
     S[o] the bracket that opens the list, S[c] the one that closes it; entries: [(KEY, text, line)] in order; lay: how they
-    are laid out (multi: one a line, indent and close; else lead, sep, pad), trail: a comma after the last one."""
+    are laid out (multi: one a line, indent and close; else lead, sep, pad), trail: a comma after the last one (None
+    where it cannot be told: a Python tuple of one entry has it because it must). vtype: the kind of literal (Python List,
+    Tuple, Set, Dict; JavaScript array, object; shell array): what its brackets mean, which the frame text alone does not
+    say (`{}` is a dict in Python, `(a)` no tuple)."""
 
     def __init__(self, kind, name, first, last, S, o, c, spans, comma, vtype):
         self.kind, self.name, self.first, self.last, self.S, self.o, self.c = kind, name, first, last, S, o, c
         self.comma, self.vtype = comma, vtype
+        # a Python tuple of one entry needs the comma after it: `(a)` is `a`, and `((x, y))` the tuple (x, y)
+        self.one_needs_comma = kind == "python" and vtype == "Tuple"
         self.entries = [(k, S[s:e], first + S.count("\n", 0, s)) for s, e, k in spans]
         seen = {}
         for (k, _, line), (s, _, _) in zip(self.entries, spans):
@@ -2317,6 +2330,8 @@ class Items:
             last_gap = gaps[-1]
             lay["trail"] = bool(comma) and last_gap.startswith(comma)
             rest = last_gap[len(comma):] if lay["trail"] else last_gap
+            if self.one_needs_comma and len(spans) == 1:
+                lay["trail"] = None
             if gaps[0].startswith("\n"):
                 lay.update(multi=True, indent=gaps[0][1:], close=rest[1:] if rest.startswith("\n") else None)
             else:
@@ -2333,15 +2348,18 @@ class Items:
         for a in (lay.get("indent"), lay.get("close"), lay["lead"], lay["pad"]):
             if a is not None and a.strip(" \t"):
                 return None
+        trail = lay["multi"] if lay["trail"] is None else lay["trail"]
+        if self.one_needs_comma and len(texts) == 1:
+            trail = True
         if lay["multi"]:
             if not texts:
-                return "\n" + lay["close"]
-            return ("\n" + lay["indent"] + (comma + "\n" + lay["indent"]).join(texts) + (comma if lay["trail"] else "")
+                return ""  # an empty list over several lines tells no layout to the next reader: `[]`, as people write it
+            return ("\n" + lay["indent"] + (comma + "\n" + lay["indent"]).join(texts) + (comma if trail else "")
                     + "\n" + lay["close"])
         sep = lay["sep"]
         if (comma and not re.match(r"^,[ \t]*$", sep)) or (not comma and not re.match(r"^[ \t]+$", sep)):
             return None
-        return lay["lead"] + sep.join(texts) + (comma if lay["trail"] and texts else "") + lay["pad"]
+        return lay["lead"] + sep.join(texts) + (comma if trail and texts else "") + lay["pad"]
 
     def render(self, texts):
         """The statement with these entry texts, laid out as this version lays out its own."""
@@ -2356,23 +2374,55 @@ class Items:
     def held(self, held):
         return dict((k, t) for k, t, _ in self.entries if k in held)
 
+    def in_order(self):
+        """Every KEY in order (by code point), whatever their number."""
+        keys = self.keys()
+        return all(a < b for a, b in zip(keys, keys[1:]))
+
     def is_sorted(self):
         """Every KEY in order, with three entries or more (two are in order half the time by chance)."""
-        keys = self.keys()
-        return len(keys) >= 3 and all(a < b for a, b in zip(keys, keys[1:]))
+        return len(self.entries) >= 3 and self.in_order()
+
+    def what(self):
+        return VTYPE_WORDS.get(self.vtype, self.vtype)
 
     def same_frame(self, other):
         """The other version opens, closes and lays out the list as this one (what each cannot tell is not compared)."""
         a, b = self.lay, other.lay
         if (self.S[:self.o + 1], self.S[self.c:], self.vtype) != (other.S[:other.o + 1], other.S[other.c:], other.vtype):
             return False
-        if not a["n"] or not b["n"]:
-            return a["n"] == b["n"] or (a["multi"] == b["multi"])
-        if a["multi"] != b["multi"] or a["trail"] != b["trail"]:
+        if not b["n"]:
+            return True  # the other has no entry left: it cannot show a layout, and an empty list is written `[]`
+        if not a["n"]:
+            return a["multi"] == b["multi"]
+        if a["multi"] != b["multi"] or None not in (a["trail"], b["trail"]) and a["trail"] != b["trail"]:
             return False
         if a["multi"]:
             return (a["indent"], a["close"]) == (b["indent"], b["close"])
         return (a["lead"], a["pad"]) == (b["lead"], b["pad"]) and (a["n"] < 2 or b["n"] < 2 or a["sep"] == b["sep"])
+
+
+VTYPE_WORDS = {"List": "a list", "Tuple": "a tuple", "Set": "a set", "Dict": "a dict", "array": "an array", "object": "an object"}
+
+
+def kind_changed(name, a, b, a_label, b_label):
+    """A sentence when the literal NAME is in b is not the kind it is in a (None when it is the same)."""
+    if a.vtype == b.vtype:
+        return None
+    why = ""
+    if a.kind == "python" and (a.vtype, b.vtype) == ("Set", "Dict") and not b.entries:
+        why = " (`{}` is an empty dict in Python, and an empty set has no literal: `set()` is a call)"
+    return "%s is %s in the %s and %s in the %s%s" % (name, a.what(), a_label, b.what(), b_label, why)
+
+
+def moved_held(a, b, keys):
+    """The first entry the task holds that b has at another place among the entries a has too (None when none moved)."""
+    akeys, bkeys = a.keys(), b.keys()
+    ca, cb = [k for k in akeys if k in bkeys], [k for k in bkeys if k in akeys]
+    for x, y in zip(ca, cb):
+        if x != y:
+            return x if x in keys else y
+    return None
 
 
 def _offsets(S, first, raw):
@@ -2707,6 +2757,9 @@ def _item_build(path, mb, base, tip, specs):
     built = {}
     for name, keys in names.items():
         m, b, t = got[name]
+        changed = kind_changed(name, m, t, "merge base", "task's tip")
+        if changed:
+            raise Refused("was changed by the task outside its entries: %s" % changed)
         if not m.same_frame(t):
             raise Refused("was changed by the task in %s outside its entries (the lines that open and close it, or how "
                           "its entries are laid out)" % name)
@@ -2714,12 +2767,17 @@ def _item_build(path, mb, base, tip, specs):
             raise Refused("has an entry of %s the task does not hold changed, added, moved or deleted by the task" % name)
         if m.held(keys) != b.held(keys):
             raise Refused("has an entry of %s the task holds changed, added or deleted on the base" % name)
+        moved = moved_held(m, t, keys)
+        if moved:
+            raise Refused("has the entry %s of %s moved by the task: the join keeps each entry of the base where the base "
+                          "has it; moving it needs the whole list held (%s)" % (moved, name, show(path, name)))
         mset = set(m.keys())
         tip_held = t.held(keys)
         out = [(k, tip_held[k] if k in keys else x) for k, x, _ in b.entries if k not in keys or k in tip_held]
         # Sorted is told from the merge base too: every task built on it decides alike, so any order of merge gives one
-        # file (a list the base made sorted by chance would make the first merge decide for the next ones).
-        sorted_mode = m.is_sorted() and b.is_sorted()
+        # file (a list the base made sorted by chance would make the first merge decide for the next ones). In the base
+        # its keys need only be in order: a task that deleted entries since leaves fewer, still sorted.
+        sorted_mode = m.is_sorted() and b.in_order()
         tkeys = t.keys()
         for idx, k in enumerate(tkeys):
             if k not in keys or k in mset:
@@ -2733,6 +2791,9 @@ def _item_build(path, mb, base, tip, specs):
                 while pos < len(have) and have[pos] not in mset and have[pos] < k:
                     pos += 1
             out.insert(pos, (k, tip_held[k]))
+        if not out and b.kind == "python" and b.vtype == "Set":
+            raise Refused("would leave the set %s with no entry, and Python has no literal for an empty set (`{}` is an "
+                          "empty dict, `set()` a call): a human writes it" % name)
         built[name] = b.render([x for _, x in out])
     tag = _rest_tag(mb, base, tip)
     rest = _merge_rest(_placeheld(mb, [v[0] for v in got.values()], tag), _placeheld(base, [v[1] for v in got.values()], tag),
@@ -2766,8 +2827,11 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
     """[] when RESULT is the base with the task's held entries as the tip has them: outside the lists it holds, the merge
     of the three versions (git merge-file); in each list, the base's opening, closing and layout, the base's other
     entries unchanged and in order, the held entries the tip's (none lost, none added), the base's order kept, a new
-    entry after the entry it follows in the tip and before the next one of the merge base (in key order where merge
-    base and base are sorted, then sorted); the file still read by find_regions. Never sees how RESULT was built."""
+    entry after the entry it follows in the tip and before the next one of the merge base (in key order where the
+    merge base is sorted and the base in order, then in order); the file still read by find_regions. What the result
+    means is read again from its own text, not from the base's frame: the same kind of literal as the base (a Python
+    `{}` is a dict, `(a)` no tuple), the statement up to the bracket, exactly the entries wanted. Never sees how RESULT
+    was built."""
     try:
         names = held_items(specs)
         if None in (mb_text, base_text, tip_text, result_text):
@@ -2780,6 +2844,12 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
         out = []
         for name, keys in names.items():
             m, b, t, r = got[name]
+            # What the result means is read again from its own text (r): the kind of literal is the base's (the frame text
+            # alone does not tell `{}` a dict from an emptied set), the statement is the base's around the entries r has
+            # (NAME and the brackets included), and its entries are exactly the base's others and the tip's held ones.
+            changed = kind_changed(name, b, r, "base", "result")
+            if changed:
+                out.append("%s: %s." % (path, changed))
             if r.S != b.render([x for _, x, _ in r.entries]):
                 out.append("%s: %s is not opened, closed or laid out as the base has it." % (path, name))
             if r.unheld(keys) != b.unheld(keys):
@@ -2793,9 +2863,11 @@ def item_proof(path, base_text, tip_text, result_text, specs, mb_text=None):
             if both != [k for k in bk if k in rk]:
                 out.append("%s: the entries of %s are not in the base's order." % (path, name))
             mset = set(m.keys())
-            sorted_mode = m.is_sorted() and b.is_sorted()
-            if sorted_mode and not r.is_sorted():
-                out.append("%s: %s is sorted in the base and not in the result." % (path, name))
+            sorted_mode = m.is_sorted() and b.in_order()
+            if sorted_mode and not r.in_order():
+                bad = next(a for a, z in zip(rk, rk[1:]) if not a < z)
+                out.append("%s: the keys of %s are in order in the merge base (three or more) and in the base, and not in "
+                           "the result (%s is before %s)." % (path, name, bad, rk[rk.index(bad) + 1]))
             tk = t.keys()
             for idx, k in enumerate(tk):
                 if k not in keys or k in mset or k not in rk or sorted_mode:
@@ -2884,7 +2956,10 @@ def item_check(path, old_text, new_text, own):
                             % (show(path, name + ":new:item:" + key), key, show(path, name + ":item:" + key)))
             elif not new and key not in o.keys():
                 errs.append("%s: the base has no entry %s in %s" % (show(path, name + ":item:" + key), key, name))
-        if not o.same_frame(n):
+        changed = kind_changed(name, o, n, "base", "branch")
+        if changed:
+            errs.append("%s: %s: that changes only with the whole list held (%s)" % (path, changed, whole))
+        elif not o.same_frame(n):
             errs.append("%s: the branch changes %s outside its entries (the lines that open and close it, or how its "
                         "entries are laid out): that changes only with the whole list held (%s)" % (path, name, whole))
         a, b = o.unheld(keys), n.unheld(keys)
@@ -2893,6 +2968,12 @@ def item_check(path, old_text, new_text, own):
             what = ("the entry %s" % diff[0]) if diff else "the order of its entries"
             errs.append("%s: the branch changes %s of %s, which is not an entry this task holds (it holds %s)"
                         % (path, what, name, ", ".join(sorted(keys))))
+        else:
+            moved = moved_held(o, n, keys)
+            if moved:
+                errs.append("%s: the branch moves the entry %s of %s: the gate keeps each entry of the base where the base "
+                            "has it, so the move would not land; moving it needs the whole list held (%s)"
+                            % (show(path, name + ":item:" + moved), moved, name, whole))
     return errs
 
 

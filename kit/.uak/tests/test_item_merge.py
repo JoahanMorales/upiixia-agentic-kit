@@ -13,11 +13,16 @@ proved, instead of one waiting for the other.
   the_same_key_twice_is_refused             a second task adding the same KEY, or holding the list whole, is refused at
                                             its claim
   a_list_that_cannot_be_read_is_taken_whole a comment, a spread, a call, a number, a regex, an expansion, a CR: the plan
-                                            says why with the line and to hold PATH#NAME; the whole list can be claimed
-  a_join_that_is_not_proved_goes_to_the_human  a builder whose output the proof refuses, and a base that changed an entry
-                                            the task holds: nothing staged, the reason said, the merge to the human
-  the_order_of_the_base_is_kept             an entry added at the end stays after the base's; a sorted list stays sorted;
-                                            one a line or several on one, with a comma after the last or not, as the base
+                                            says why with the line and to hold PATH#NAME; the whole list can be claimed;
+                                            a NAME that is no constant is said so, with no list to hold
+  a_join_that_is_not_proved_goes_to_the_human  a builder whose output the proof refuses, a base that changed an entry the
+                                            task holds, two deletions that would empty a Python set (`{}` is a dict):
+                                            nothing staged, the reason said, the merge to the human; results whose frame
+                                            text is the base's and whose meaning is not, refused by the proof
+  the_order_of_the_base_is_kept             an entry added at the end stays after the base's; a sorted list stays sorted,
+                                            a deletion from it too; one a line or several on one, with a comma after the
+                                            last or not, as the base; every literal of each language going to one entry
+                                            and to none, joined right or refused; a task that moves its entry, refused
   every_order_of_merge_gives_the_same_file  three tasks merged by the gate's own functions in all six orders: one file
 
 Why: the registries are where every task meets (the cases at the end of each test file, a table of numbers, a catalogue):
@@ -180,6 +185,9 @@ SCENES = {
     # the base changes the entry HACK-001 holds (a push outside the kit): the join refuses, the merge goes to the human
     "human": ({"HACK-001": PY + "#TABLE:item:beta", "HACK-002": "src/other.txt"},
               {PY: HUMAN_BASE}, None, {PY: sub(HUMAN_BASE, ('"beta": 2', '"beta": 3'))}, {PY: sub(HUMAN_BASE, ('"beta": 2', '"beta": 5'))}),
+    # the reviewer's case: each task deletes one entry of a set on one line; joined, the set would be `{}`, a dict
+    "set": ({"HACK-001": "a.py#L:item:b", "HACK-002": "a.py#L:item:a"},
+            {"a.py": 'L = {"a", "b"}\n'}, {"a.py": 'L = {"b"}\n'}, {"a.py": 'L = {"a"}\n'}, None),
 }
 WANT = {
     "py": sub(PY_A, ("\n\n# every case", "\n\ndef case_b():\n    return 4\n\n\n# every case"),
@@ -187,7 +195,7 @@ WANT = {
     "js": sub(JS_BASE, ("  'list',\n", "  'list',\n  'menu',\n  'nav',\n")),
     "sh": sub(SH_BASE, ("(one two)", "(one two four three)")),
 }
-FILE_OF = {"py": PY, "js": JS, "sh": SH, "human": PY}
+FILE_OF = {"py": PY, "js": JS, "sh": SH, "human": PY, "set": "a.py"}
 
 
 def run_scene(r, name):
@@ -318,6 +326,48 @@ def scratch_repo(r, name, rel, base_text, tips):
     return d, repo, base, shas
 
 
+# ---------------------------------------------------------------- every literal going to one entry and to none
+
+LITS = {  # (language, literal): (path, up to the bracket, open, close, after it, one entry)
+    ("python", "list"): ("a.py", "L = ", "[", "]", "", "%s"),
+    ("python", "tuple"): ("a.py", "L = ", "(", ")", "", "%s"),
+    ("python", "set"): ("a.py", "L = ", "{", "}", "", '"%s"'),
+    ("python", "dict"): ("a.py", "L = ", "{", "}", "", '"%s": 1'),
+    ("js", "array"): ("a.js", "const L = ", "[", "]", ";", "'%s'"),
+    ("js", "object"): ("a.js", "const L = ", "{", "}", ";", "%s: 1"),
+    ("shell", "array"): ("a.sh", "L=", "(", ")", "", "%s"),
+    ("shell", "assoc"): ("a.sh", "declare -A L=", "(", ")", "", "[%s]=1"),
+}
+# mb, base, tip, the entries of the result: a task deletes `b` of two (2->1); another deleted `a` first (1->0); the only one
+COUNTS = {"2->1": (["a", "b"], ["a", "b"], ["a"], ["a"]), "1->0": (["a", "b"], ["b"], ["a"], []),
+          "1->0 one task": (["b"], ["b"], [], [])}
+NO_EMPTY_SET = "would leave the set L with no entry, and Python has no literal for an empty set (`{}` is an empty dict, `set()` a call)"
+TIP_DICT = "L is a set in the merge base and a dict in the task's tip (`{}` is an empty dict in Python"
+
+
+def lit(lk, layout, keys):
+    """The statement of L as a person writes it: one line or one per line, a comma after the last or not; a Python tuple of
+    one entry with its comma; no entry, on one line."""
+    _, head, o, c, tail, ent = LITS[lk]
+    t = [ent % k for k in keys]
+    trail = "trailing" in layout or (lk == ("python", "tuple") and len(t) == 1)
+    if not t:
+        body = ""
+    elif layout.startswith("one line"):
+        body = (" " if lk[0] == "shell" else ", ").join(t) + ("," if trail else "")
+    elif lk[0] == "shell":
+        body = "\n" + "".join("  " + x + "\n" for x in t)
+    else:
+        body = "\n" + ",\n".join("    " + x for x in t) + ("," if trail else "") + "\n"
+    return head + o + body + c + tail + "\n"
+
+
+def layouts(lk):
+    if lk[0] == "shell":
+        return ("one line", "one per line")
+    return ("one line", "one line, trailing comma", "one per line", "one per line, trailing comma")
+
+
 # ---------------------------------------------------------------- the named tests
 
 def the_listing_names_constants_and_entries(r):
@@ -417,6 +467,11 @@ def an_entry_is_held_by_its_key(r):
                       ("a blank line", sub(PY_BASE, ("    beta,\n]", "    beta,\n\n    case_a,\n]")))):
         errs = check_file(PY, PY_BASE, new, own, [], "HACK-001")
         expect(errs, "%s is refused at done" % what)
+    # done says a move of the task's own entry and an emptied set, each in its own words
+    moved = check_file(PY, PY_BASE, sub(PY_BASE, ("    alpha,\n    beta,\n", "    beta,\n    alpha,\n")), ["TESTS:item:alpha"], [], "HACK-001")
+    expect(any("the branch moves the entry alpha of TESTS" in e and "(%s#TESTS)" % PY in e for e in moved), "a moved entry at done: %s" % moved)
+    emptied = check_file("a.py", 'L = {"a"}\n', "L = {}\n", ["L:item:a"], [], "HACK-001")
+    expect(any("L is a set in the base and a dict in the branch" in e for e in emptied), "an emptied set at done: %s" % emptied)
     # the gate's own check of the joined result (the base tip against it) passes where the base became sorted by chance
     joined = item_join_ok(r, PY, "X = [a, m]\n", "X = [a, m, z]\n", "X = [a, m, b]\n", ["X:new:item:b"])
     errs = check_file(PY, "X = [a, m, z]\n", joined, ["X:new:item:b"], [], "HACK-001")
@@ -485,6 +540,13 @@ def a_list_that_cannot_be_read_is_taken_whole(r):
     text = out.stdout + out.stderr
     expect(out.returncode != 0 and "cannot hold TESTS by entry: a spread (* or **) at line 16" in text
            and "hold the whole list (%s#TESTS)" % PY in text, "the plan's sentence: %s" % text[-800:])
+    # a NAME that is no constant: no list to hold, so no "hold the whole list" either
+    plan.write_text("# Plan\n\n## HACK-021 \u2014 entries\n\n- **Priority:** P0\n- **Paths:** %s#Q:new:item:x\n"
+                    "- **Depends on:** None\n- **Acceptance:** salida\n- **Verify:** echo ok\n\n" % PY, encoding="utf-8")
+    out = uak(r, f, 0, "plan", plan, "--check", now=1000150)
+    text = out.stdout + out.stderr
+    expect(out.returncode != 0 and "has no constant Q in the base" in text and "its constants are: TESTS" in text
+           and "hold the whole list" not in text, "a NAME that is no constant: %s" % text[-800:])
     whole = claim(r, f, 0, "HACK-001", 1000200)
     expect(whole.returncode == 0, "the whole list is claimed: %s" % (whole.stdout + whole.stderr))
     return "%d shapes said with their line; the plan says to hold PATH#NAME; the whole list claimed" % len(cases)
@@ -515,6 +577,32 @@ def a_join_that_is_not_proved_goes_to_the_human(r):
                          ("before its anchor", sub(PY_BASE, ("    alpha,\n    beta,\n]", "    case_a,\n    alpha,\n    beta,\n    case_b,\n]"))),
                          ("not parsing", joined_text.replace("def beta():", "def beta(:"))):
         expect(item_proof(PY, moved, tip_a, result, ["TESTS:new:item:case_a"], mb_text=PY_BASE), "the proof refuses a result %s" % what)
+    # the reviewer's case: each task deletes one entry of a set on one line. The join would give `L = {}`, a dict: refused
+    # with the reason; and a builder that wrote it anyway is refused by the proof, which reads the result again
+    mb, one_b, one_a = 'L = {"a", "b"}\n', 'L = {"b"}\n', 'L = {"a"}\n'
+    got, why = api(r, "item_join")("a.py", mb, one_b, one_a, ["L:item:b"])
+    expect(got is None and why and NO_EMPTY_SET in why, "the emptied set is not joined: %r %s" % (got, why))
+    wrong = item_proof("a.py", one_b, one_a, "L = {}\n", ["L:item:b"], mb_text=mb)
+    expect(any("L is a set in the base and a dict in the result" in w for w in wrong), "the proof refuses `{}` for a set: %s" % wrong)
+    # results whose frame text is the base's and whose meaning is not: a tuple of one with no comma, a row unwrapped, a list
+    for what, b_, t_, m_, result, spec in (
+            ("a tuple of one with no comma", "L = (a, b)\n", "L = (a,)\n", "L = (a, b)\n", "L = (a)\n", "L:item:b"),
+            ("a tuple of one row unwrapped", 'L = (("a", "b"), ("c", "d"))\n', 'L = (("a", "b"),)\n',
+             'L = (("a", "b"), ("c", "d"))\n', 'L = (("a", "b"))\n', "L:item:c"),
+            ("a list for a tuple", "L = (a, b)\n", "L = (a, b, c)\n", "L = (a, b)\n", "L = [a, b, c]\n", "L:new:item:c"),
+            ("a set for a mapping", 'L = {"a": 1}\n', 'L = {"a": 1, "c": 2}\n', 'L = {"a": 1}\n', 'L = {"a", "c"}\n', "L:new:item:c")):
+        expect(item_proof("a.py", b_, t_, result, [spec], mb_text=m_), "the proof refuses %s" % what)
+    expect(any("L is a tuple in the base and a list in the result" in w for w in
+               item_proof("a.py", "L = (a, b)\n", "L = (a, b, c)\n", "L = [a, b, c]\n", ["L:new:item:c"], mb_text="L = (a, b)\n")),
+           "the proof names the kinds")
+    # through the real gate: the second task goes to the human with the reason, main keeps the first task's set
+    res = scene("set")
+    out = res["merge"]
+    lines = out.stdout.splitlines()
+    expect(res["first"].returncode == 0 and "INTEGRATED" in res["first"].stdout, "the first deletion lands: %s" % res["first"].stdout)
+    expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | " + REFUSAL in lines, "the emptied set goes to the human: %s" % (out.stdout + out.stderr))
+    expect(any(l.startswith("ITEMS HACK-001: a.py was not joined: ") and NO_EMPTY_SET in l for l in lines), "with the reason: %s" % out.stdout)
+    expect(res["main_after"] == res["main_before"] and res["landed"] == one_b, "main is unchanged: %r" % res["landed"])
     # through the real gate: the base changed the entry the task holds
     res = scene("human")
     out = res["merge"]
@@ -523,7 +611,8 @@ def a_join_that_is_not_proved_goes_to_the_human(r):
     expect(any(l.startswith("ITEMS HACK-001: %s was not joined: " % PY) and "changed, added or deleted on the base" in l for l in lines),
            "with the reason: %s" % out.stdout)
     expect(res["main_after"] == res["main_before"], "the base did not move")
-    return "a damaged join and six bad results refused by the proof; a held entry the base changed goes to the human"
+    return ("a damaged join and ten bad results refused by the proof; an emptied set and a held entry the base changed go "
+            "to the human")
 
 
 def the_order_of_the_base_is_kept(r):
@@ -552,7 +641,34 @@ def the_order_of_the_base_is_kept(r):
     one("a.sh", "X=(\n  m\n  b\n)\n", "X=(\n  m\n  b\n  a\n)\n", "X=(\n  m\n  b\n  c\n)\n", ["X:new:item:c"], "X=(\n  m\n  b\n  a\n  c\n)\n")
     # a mapping of rows, and an entry the task deletes
     one("a.py", "M = {\"m\": 1, \"b\": 2}\n", "M = {\"m\": 1, \"b\": 2, \"z\": 0}\n", "M = {\"m\": 1}\n", ["M:item:b"], "M = {\"m\": 1, \"z\": 0}\n")
-    return "end, middle, sorted, trailing comma or not, inline and one a line, rows, a deletion"
+    # every literal of each language going to one entry and to none, in every layout: joined as a person writes it (a
+    # tuple of one keeps its comma, an empty list is one line), or refused where Python has no literal (an empty set)
+    proof = api(r, "item_proof")
+    rows = 0
+    for lk in LITS:
+        for layout in layouts(lk):
+            for count, (m_, b_, t_, want) in COUNTS.items():
+                path = LITS[lk][0]
+                texts = [lit(lk, layout, k) for k in (m_, b_, t_)]
+                got, why = join(path, *texts, ["L:item:b"])
+                label = "%s %s, %s, %s" % (lk[0], lk[1], layout, count)
+                if lk == ("python", "set") and not want:
+                    expect(got is None and why and (NO_EMPTY_SET if count == "1->0" else TIP_DICT) in why, "%s: refused: %r %s" % (label, got, why))
+                else:
+                    expect(why is None and got == lit(lk, layout, want), "%s:\nwant %r\ngot  %r (%s)" % (label, lit(lk, layout, want), got, why))
+                    expect(proof(path, texts[1], texts[2], got, ["L:item:b"], mb_text=texts[0]) == [], "%s: proved" % label)
+                rows += 1
+    # a deletion from a sorted list: the two left are in order, the join is right, and an entry added later goes to its place
+    one("a.py", 'L = ["a", "c", "d"]\n', 'L = ["a", "c", "d"]\n', 'L = ["a", "d"]\n', ["L:item:c"], 'L = ["a", "d"]\n')
+    one("a.py", "L = [a, c, d]\n", "L = [a, d]\n", "L = [a, c, d, b]\n", ["L:new:item:b"], "L = [a, b, d]\n")
+    one("a.py", "L = [a, c, d]\n", "L = [a, b, c, d]\n", "L = [a, d]\n", ["L:item:c"], "L = [a, b, d]\n")
+    said = proof("a.py", "L = [a, d]\n", "L = [a, c, d, b]\n", "L = [a, d, b]\n", ["L:new:item:b"], mb_text="L = [a, c, d]\n")
+    expect(said == ["a.py: the keys of L are in order in the merge base (three or more) and in the base, and not in the result "
+                    "(d is before b)."], "the proof says what it checked: %s" % said)
+    # a task that moves its own entry: the gate keeps the base's order, so the join refuses rather than drop the move
+    got, why = join("a.py", "L = [a, b, c]\n", "L = [a, b, c, z]\n", "L = [b, a, c]\n", ["L:item:a"])
+    expect(got is None and "has the entry a of L moved by the task" in (why or "") and "(a.py#L)" in why, "a moved entry: %r %s" % (got, why))
+    return "end, middle, sorted, trailing comma or not, inline and one a line, rows, a deletion; %d literal rows; a sorted deletion; a move" % rows
 
 
 def every_order_of_merge_gives_the_same_file(r):
@@ -597,7 +713,7 @@ TESTS = [
     the_order_of_the_base_is_kept,
     every_order_of_merge_gives_the_same_file,
 ]
-NEEDS = {"two_tasks_add_to_one_list": ("py", "js", "sh"), "a_join_that_is_not_proved_goes_to_the_human": ("human",)}
+NEEDS = {"two_tasks_add_to_one_list": ("py", "js", "sh"), "a_join_that_is_not_proved_goes_to_the_human": ("human", "set")}
 
 
 def main():
