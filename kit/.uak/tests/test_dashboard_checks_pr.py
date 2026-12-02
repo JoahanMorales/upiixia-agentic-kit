@@ -209,9 +209,10 @@ def run_the_page(values):
                "open pull request in this repository.'};\n" + code + "\nvar rows = " + json.dumps(rows) + ";\n"
                "console.log(JSON.stringify(rows.map(function (r) { var t = {state: 'CLAIMED', pr: r.value};\n"
                "return {value: r.value, isElse: ckElse(t), say: ckEmpty(r.checks, {tasks: [t]}).why}; })));")
-    done = subprocess.run([shutil.which("node"), "-e", program], capture_output=True, text=True, timeout=120)
-    assert done.returncode == 0, done.stderr[:800]
-    return json.loads(done.stdout)
+    # the program goes in through stdin: 310 rows are too long for a command line on Windows (WinError 206)
+    done = subprocess.run([shutil.which("node"), "-"], input=program.encode("utf-8"), capture_output=True, timeout=120)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[:800]
+    return json.loads(done.stdout.decode("utf-8"))
 
 
 def every_blank_is_tried_at_each_place():
