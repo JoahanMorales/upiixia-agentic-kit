@@ -1,0 +1,3 @@
+# why: UAK-250, a file of subprocess runs of bin/clock (about 1 s); a first guess until CI measures it
+ci 8
+windows 12

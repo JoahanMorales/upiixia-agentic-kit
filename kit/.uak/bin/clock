@@ -20,8 +20,32 @@ done
   printf '%s\n' 'Usage: clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [IANA_ZONE] [--write]' >&2; exit 2; }
 zone=${zone:-${TZ:-UTC}}
 # BSD date (macOS) fills unspecified fields from the current time, seconds included: pass :00 explicitly.
-epoch() { TZ=$zone date -d "$1" +%s 2>/dev/null || TZ=$zone date -j -f '%Y-%m-%d %H:%M:%S' "$1:00" +%s 2>/dev/null; }
-show() { TZ=$zone date -d "@$1" '+%a %H:%M' 2>/dev/null || TZ=$zone date -r "$1" '+%a %H:%M'; }
+epoch_in() { TZ=$1 date -d "$2" +%s 2>/dev/null || TZ=$1 date -j -f '%Y-%m-%d %H:%M:%S' "$2:00" +%s 2>/dev/null; }
+epoch() { epoch_in "$zone" "$1"; }
+fmt_in() { TZ=$1 date -d "@$2" "+$3" 2>/dev/null || TZ=$1 date -r "$2" "+$3"; }
+showl() { fmt_in "$zone" "$1" '%a %H:%M'; }
+showu() { fmt_in UTC "$1" '%a %H:%M'; }
+show() { printf '%s  (UTC %s)' "$(showl "$1")" "$(showu "$1")"; }
+# UAK-250: a zone the machine cannot resolve is read as UTC with no warning (Git Bash for Windows has no zoneinfo), and every epoch came out
+# wrong by the zone's offset: a hackathon was told FREEZE before it began. Accepted: UTC and its aliases; a POSIX zone with its offset
+# (CST6, CST6CDT, IST-5:30), which every libc parses by itself; an IANA zone only when it gives an offset other than UTC's, on 1 January
+# or on 1 July (a zone that does not resolve gives none on either day, on Linux, macOS and Git Bash alike).
+zone_resolves() {
+  case $1 in UTC|Etc/UTC|GMT|Etc/GMT|UCT|Etc/UCT|Zulu|Etc/Zulu) return 0;; esac
+  posix='^[A-Za-z]{3,}[+-]?[0-9]{1,2}(:[0-9]{2}){0,2}([A-Za-z]{3,}.*)?$'
+  [[ $1 =~ $posix ]] && return 0
+  y=${start%%-*}; [[ $y =~ ^[0-9]{4}$ ]] || y=2026
+  for md in 01-01 07-01; do
+    local_e=$(epoch_in "$1" "$y-$md 12:00") && utc_e=$(epoch_in UTC "$y-$md 12:00") || continue
+    [ "$local_e" = "$utc_e" ] || return 0
+  done
+  return 1
+}
+zone_resolves "$zone" || {
+  printf "clock: the time zone '%s' cannot be resolved on this computer (no zoneinfo here, or no such zone): every time would be read as UTC and every epoch would be wrong by the zone's offset.\n" "$zone" >&2
+  printf 'Pass a POSIX zone with its offset instead: CST6 for UTC-6 (the number counts hours west of UTC; east flips the sign, IST-5:30), CST6CDT where daylight time applies, or UTC for UTC.\n' >&2
+  printf 'Nothing was computed or written.\n' >&2
+  exit 2; }
 s=$(epoch "$start") && d=$(epoch "$deadline") || { printf 'clock: dates must be "YYYY-MM-DD HH:MM"\n' >&2; exit 2; }
 dur=$((d - s))
 [ "$dur" -gt 0 ] || { printf 'clock: the deadline must be after the start\n' >&2; exit 2; }
@@ -41,7 +65,7 @@ printf '%-22s %s\n' "start" "$(show "$s")" \
   "first claim by" "$(show "$first")  (setup + plan are timeboxed; claim wave 1 by now)" \
   "walking skeleton" "$(show "$skeleton")" \
   "plan-B video" "$(show "$planb")" \
-  "freeze" "$(show "$freeze")  Freeze-Epoch: $freeze" \
+  "freeze" "$(showl "$freeze")  Freeze-Epoch: $freeze  (UTC $(showu "$freeze"))" \
   "clean rehearsal" "$(show "$rehearsal")" \
   "submit (internal)" "$(show "$submit")" \
   "official deadline" "$(show "$d")"
@@ -58,5 +82,6 @@ if [ "$write" = yes ]; then
     else printf '%s: %s\n' "$1" "$2" >> "$f"; fi
   }
   setkey Freeze-Epoch "$freeze"; setkey Start-Epoch "$s"; setkey Deadline-Epoch "$d"
-  printf 'CLOCK wrote Freeze-Epoch: %s, Start-Epoch: %s, Deadline-Epoch: %s to .uak/PROJECT.md (commit it with the setup)\n' "$freeze" "$s" "$d"
+  both() { printf '%s (%s %s, %s UTC)' "$1" "$(fmt_in "$zone" "$1" '%Y-%m-%d %H:%M')" "$zone" "$(fmt_in UTC "$1" '%Y-%m-%d %H:%M')"; }
+  printf 'CLOCK wrote Freeze-Epoch: %s, Start-Epoch: %s, Deadline-Epoch: %s to .uak/PROJECT.md (commit it with the setup)\n' "$(both "$freeze")" "$(both "$s")" "$(both "$d")"
 fi
