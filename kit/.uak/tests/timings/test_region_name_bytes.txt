@@ -1,3 +1,4 @@
-# estimated 2026-12-03 from a local run on a 6-core ARM board and the ratios of test_region_names; measure on CI
-ci 120
-windows 320
+# measured 2026-12-03 47215417900 (linux, windows); macos: that run's 313.5 s less the 240 s the awk version helper hung
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 23.7 s, macos 73.5 s, windows 309.3 s (47215417900)
+ci 92
+windows 387
