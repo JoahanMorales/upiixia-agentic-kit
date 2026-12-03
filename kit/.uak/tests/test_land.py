@@ -361,6 +361,7 @@ def a_second_land_finishes_after_the_forge_merged(r):
     (r.mock / "after-merge-fail").write_text("error connecting to api.github.com: connection reset by peer\n", encoding="utf-8")
     out = land(r, f)
     (r.mock / "after-merge-fail").unlink()
+    expect((r.mock / "pr-merged").exists(), "the forge merged it: rc %d %s" % (out.returncode, both(out)[-1500:]))
     merged = (r.mock / "pr-merged").read_text(encoding="utf-8").strip()
     expect(out.returncode != 0 and "land HACK-001" in both(out) and "again" in both(out),
            "the first land stops and says to run it again: rc %d %s" % (out.returncode, both(out)[-1500:]))
