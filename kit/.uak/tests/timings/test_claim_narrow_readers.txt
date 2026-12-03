@@ -1,0 +1,3 @@
+# UAK-236: three scenes of real uak on local bare remotes and the readers alone (a copy of the engine per reader put back); provisional, 17 s on a 6-core Linux machine
+ci 60
+windows 200

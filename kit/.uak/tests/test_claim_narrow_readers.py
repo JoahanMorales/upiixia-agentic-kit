@@ -210,12 +210,14 @@ def each_gate_reader_can_fail(r):
            "HACK-001 holds what it changed: %s / %s" % (both(res["done1"])[-1500:], res["rec1"]))
     expect(res["c2"].returncode == 0, "HACK-002 claims beta, which the hand-in freed: %s" % both(res["c2"])[-1500:])
     args = ("HACK-002", res["build"].as_posix(), res["base"], res["regions2"].as_posix())
-    real, back = reader(r, res, "gate", False, *args), reader(r, res, "gate", True, *args)
+    real = reader(r, res, "gate", False, *args)
     expect(real == "OK", "the gate lets HACK-002 delete beta, which HACK-001 no longer holds: %s" % real)
+    back = reader(r, res, "gate", True, *args)
     expect(back.startswith("REFUSED: ") and "deletes or renames app/core.py#beta, which HACK-001 (agent-1) holds" in back,
            "with the reader put back the gate refuses it (the case differs): %s" % back)
-    real, back = reader(r, res, "genlib", False, "HACK-002", PAGE), reader(r, res, "genlib", True, "HACK-002", PAGE)
+    real = reader(r, res, "genlib", False, "HACK-002", PAGE)
     expect(real == "OK", "a generated file HACK-001 named but did not change is not held: %s" % real)
+    back = reader(r, res, "genlib", True, "HACK-002", PAGE)
     expect(back.startswith("REFUSED: Generated file %s" % PAGE) and "HACK-001, a live claim, holds it" in back,
            "with the reader put back it goes to the human (the case differs): %s" % back)
     held = reader(r, res, "genlib", False, "HACK-002", "app/core.py")
@@ -228,8 +230,9 @@ def the_hand_in_reader_can_fail(r):
     expect(res["done2"].returncode == 0, "uak done of HACK-002, which deleted the beta HACK-001 freed: %s" % both(res["done2"])[-2000:])
     expect("which HACK-001" not in both(res["done2"]), "nothing of HACK-001 in the hand-in: %s" % both(res["done2"])[-2000:])
     args = ("HACK-002", res["f"].worktrees[1].as_posix(), res["tip2"], res["regions2"].as_posix())
-    real, back = reader(r, res, "hand-in", False, *args), reader(r, res, "hand-in", True, *args)
+    real = reader(r, res, "hand-in", False, *args)
     expect(real == "OK", "the hand-in's region check alone: %s" % real)
+    back = reader(r, res, "hand-in", True, *args)
     expect(back.startswith("REFUSED: CONFLICT: HACK-002 changes lines outside its regions") and
            "deletes or renames app/core.py#beta, which HACK-001 (agent-1) holds" in back,
            "with the reader put back the hand-in is refused (the case differs): %s" % back)

@@ -74,7 +74,8 @@ plan_amend_mutate() {
         [ -f "$c" ] && [ "$(field "$c" ID)" != "$id" ] || continue
         # A task amended in the same file counts with its NEW Paths, so an amend that drops a file frees it for another
         # in the file whatever their order. Why (v6.1.0 session): four amends had to run in a fixed order.
-        other=$(field "$c" ID); other_p=$(field "$c" Paths)
+        # Another live task counts with what it holds now (held_paths, lib/done.sh): a handed-in task freed the rest.
+        other=$(field "$c" ID); other_p=$(held_paths "$c")
         if printf '%s\n' "$plan_ids" | grep -qx "$other"; then other_p=$(ID=$other BACKLOG=$PLAN_FILE task_field Paths); fi
         normalize_paths "$other_p" > "$TXROOT/other-paths" || continue
         ! overlaps "$TXROOT/paths-added" "$TXROOT/other-paths" || {
@@ -87,6 +88,30 @@ plan_amend_mutate() {
     if [ -f "$TX/tasks/$id.md" ] && [ "$st" != AVAILABLE ]; then
       put "$TX/tasks/$id.md" Paths "$(one_line "$new_p")"; put "$TX/tasks/$id.md" Verify "$(one_line "$new_v")"
       [ ! -f "$TX/claims/$id.md" ] || { put "$TX/claims/$id.md" Paths "$(one_line "$new_p")"; put "$TX/claims/$id.md" Verify "$(one_line "$new_v")"; }
+      # A task narrowed at its hand-in (UAK-226) keeps in Holds only what its new Paths hold (UAK-236): an entry the amend
+      # removed is dropped; of an entry and a new one that overlap, the narrower is kept (a whole file it held that the
+      # new Paths hold by a region is held by that region; a region of a directory it held, by the file).
+      if [ -n "$(field "$TX/tasks/$id.md" Narrowed)" ]; then
+        normalize_paths "$(field "$TX/tasks/$id.md" Holds)" > "$TXROOT/amend-holds" 2>/dev/null || : > "$TXROOT/amend-holds"
+        normalize_paths "$new_p" > "$TXROOT/amend-paths" 2>/dev/null || : > "$TXROOT/amend-paths"
+        : > "$TXROOT/amend-kept"
+        while IFS= read -r e; do
+          [ -n "$e" ] || continue
+          printf '%s\n' "$e" > "$TXROOT/amend-one"
+          while IFS= read -r c; do
+            printf '%s\n' "$c" > "$TXROOT/amend-new"
+            overlaps "$TXROOT/amend-one" "$TXROOT/amend-new" || continue
+            cat "$TXROOT/amend-one" "$TXROOT/amend-new" | awk -F'\t' 'NR == 1 { h = $0; hp = $1; hs = $2; hn = NF } NR == 2 { p = $0; pp = $1; ps = $2; pn = NF }
+              END { if (hp != pp) k = (pp == "." || index(hp, pp "/") == 1)
+                    else if (hn == 1) k = 0
+                    else if (pn == 1) k = 1
+                    else k = (hs == ps || index(hs, ps ".") == 1 || (index(hs, ps ":") == 1 && hs ~ /:(new:)?item:/))
+                    print (k ? h : p) }' >> "$TXROOT/amend-kept"
+          done < "$TXROOT/amend-paths"
+        done < "$TXROOT/amend-holds"
+        e=$(LC_ALL=C sort -u "$TXROOT/amend-kept" | awk -F'\t' 'NF == 1 { w[$1] = 1; print; next } !($1 in w)' | held_value)
+        put "$TX/tasks/$id.md" Holds "$e"; [ ! -f "$TX/claims/$id.md" ] || put "$TX/claims/$id.md" Holds "$e"
+      fi
     fi
     changes="$changes $id"
     [ "$old_p" = "$new_p" ] || changes="$changes Paths: $old_p → $new_p;"
@@ -195,7 +220,8 @@ plan_waits_notice() {
     id=$(field "$c" ID); st=$(field "$c" State)
     case "$st" in CLAIMED|BLOCKED|REVIEW) ;; *) continue;; esac
     printf '%s\n' "$plan_ids" | grep -qx "$id" && continue
-    normalize_paths "$(field "$c" Paths)" > "$d/l.$id" 2>/dev/null || continue
+    # What it holds now (held_norm, lib/done.sh): a task handed in holds what it changed, so a plan waits for no more.
+    held_norm "$c" > "$d/l.$id" 2>/dev/null || continue
     printf '%s\t%s\t%s\n' "$id" "$(field "$c" Owner)" "$st" >> "$d/live.tsv"; live=$((live + 1))
   done
   # A task already INTEGRATED is satisfied: whoever depends on it is not waiting for it, and what it depends on is no order.
