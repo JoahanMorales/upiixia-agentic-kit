@@ -2,11 +2,41 @@
 
 Thanks for helping agent teams ship faster. The kit lives in `kit/`; `install.sh` copies it into projects.
 
+## Your first pull request
+
+You do not need to be on the team, a task id or a plan. The maintainers' own work goes through the kit's merge gate (plans,
+tasks, a reviewer who is not the author); a pull request from a fork is read by a maintainer instead.
+
+1. **Pick an issue.** Each open issue ends with a "How to contribute" paragraph that names the files to touch and when it is done.
+   A change with no issue is welcome too: say in the pull request what you saw and how to see it.
+2. **Fork, branch from `main`, keep the change small**: the files the issue names, and nothing else.
+3. **Add a test that fails without your change** (rule 2 below). Add cases; do not change or delete the lines of a test that exists.
+4. **Before you push, run these three** from the root of the repository:
+   ```bash
+   python3 scripts/gen_pages.py     # only if you edited a part under pages/: it rebuilds the page under kit/.uak/bin/lib/
+   python3 scripts/kit_hashes.py    # rewrites kit/.uak/settings/known-files.txt; commit what it changes
+   python3 scripts/kit_lint.py      # must end with KIT_LINT_PASS
+   ```
+   CI fails when `known-files.txt` is stale. It is the step people skip most.
+5. **Run the test file you touched**, for example `python3 kit/.uak/tests/test_dashboard_truth.py`. The whole suite takes tens of
+   minutes on a laptop; CI runs it for you.
+6. **Open the pull request.** No attribution lines of tools in commits or in the description (`Co-Authored-By` of an assistant,
+   "Generated with …").
+
+What happens next:
+- **CI waits for a maintainer the first time.** GitHub holds the workflows of a first-time contributor until a maintainer
+  approves the run. Nothing is wrong with your pull request while it says so.
+- A pull request runs the first tier of CI; a maintainer adds the label `ci-full` when the whole matrix (Linux, macOS, Windows)
+  is needed.
+- A maintainer may add a small commit on top of yours (regenerated files, a line of style). When the fork cannot be written to,
+  your commits are carried, unchanged and under your name, in a branch of this repository; your pull request then shows as merged.
+
 ## Quick loop
 ```bash
-git clone https://github.com/JoahanMorales/upiixia-agentic-kit && cd upiixia-agentic-kit/kit
-bash .uak/bin/smoke --package-only      # ~4 min: 70+ tests with real Git and bare remotes, no network
-python3 .uak/tests/test_v3.py           # fastest suite: plan, deps, leases, guard, graph, loop
+git clone https://github.com/JoahanMorales/upiixia-agentic-kit && cd upiixia-agentic-kit
+python3 kit/.uak/tests/test_v3.py                 # a fast suite: plan, deps, leases, guard, graph, loop
+python3 scripts/kit_lint.py                       # the kit's own rules
+cd kit && bash .uak/bin/smoke --package-only      # everything, with real Git and bare remotes, no network: tens of minutes
 ```
 
 ## Rules for a mergeable PR
