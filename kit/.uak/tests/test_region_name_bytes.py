@@ -14,6 +14,9 @@ ASCII counted as a letter, so `x.py#new:a<U+200B>b` and `x.py#new:ab` were two r
                                         same lines, for the table of this file and of test_region_names.py
   a_part_left_out_is_listed             `plan --check` offers an entry without the one row the kit refuses (a KEY with
                                         U+200B) and its JSON lists that row under `refused`, with the code point
+  a_capital_beyond_the_fold_list_reads_as_the_gate_does
+                                        in a UTF-8 locale (`locale -a`), `Ärbol.py#g` and `Ú.py` read as awk's tolower and
+                                        the fold list say (gawk folds Ä there, mawk does not) and the gate holds both
 
 Real Git and real `uak` on local bare remotes (helpers of test_region_claims and test_plan_check). Standard library only.
 Run: python3 kit/.uak/tests/test_region_name_bytes.py [--case NAME] [--package DIR]."""
@@ -220,8 +223,47 @@ def a_part_left_out_is_listed(r):
     return mine[0]
 
 
+def utf8_locale(r):
+    """A UTF-8 locale this machine has (`locale -a`), C.UTF-8 or en_US first; None when it lists none."""
+    out = r.run([r.bash, "-c", "locale -a 2>/dev/null"], allowed=None)
+    found = [l.strip() for l in out.stdout.splitlines() if l.strip().lower().replace("-", "").endswith(".utf8")]
+    for want in ("c.utf8", "en_us.utf8"):
+        for l in found:
+            if l.lower().replace("-", "") == want:
+                return l
+    return found[0] if found else None
+
+
+def a_capital_beyond_the_fold_list_reads_as_the_gate_does(r):
+    """normalize_paths reads a path in the caller's locale, as the gate's fold of a changed file's name does: gawk folds
+    Ä there (a capital the kit's list does not hold), mawk and BSD awk leave it; both readers must say the same."""
+    loc = utf8_locale(r)
+    env = {"LC_ALL": loc} if loc else {}
+    which = r.run([r.bash, "-c", "{ awk --version 2>/dev/null; awk -W version 2>/dev/null; } | sed -n '/./{p;q;}'"],
+                  env=env, allowed=None).stdout.strip() or "an awk that names no version"
+    folds = r.run([r.bash, "-c", "printf '%s\\n' 'Ärbol.py' | awk '{ print tolower($0) }'"], env=env).stdout.strip()
+    values = ["Ú.py", "Ärbol.py", "Ú.py#f", "Ärbol.py#g", "src/a.py,Ärbol.py#g"]
+    norm, err, _ = norm_bytes(r, "fold", values, env=env)
+    want = {1: ["ú.py"], 2: [folds], 3: ["ú.py>f"], 4: [folds + ">g"], 5: [folds + ">g", "src/a.py"]}
+    where = "%s in %s" % (which, loc or "the caller's locale (no UTF-8 locale listed)")
+    for i, lines in want.items():
+        expect(norm[i] == ("rc=0", sorted(lines)), "%s: %r is %s as awk's tolower says, read %s (stderr %r)" % (where, values[i - 1], lines, norm[i], err.get(i)))
+    saved = dict(r.env)
+    r.env.update(env)
+    try:
+        verdict = rc.gate_case(r, "bytes-fold", "Ärbol.py#g,Ú.py", {"Ärbol.py": NU_PY.replace("return 2", "return 20"), "Ú.py": "y = 2\n"},
+                               base_extra={"Ärbol.py": NU_PY, "Ú.py": "y = 1\n"})
+    finally:
+        r.env.clear()
+        r.env.update(saved)
+    expect(verdict == "VERDICT OK", "%s: the gate holds Ärbol.py#g and Ú.py as the claim reads them: %s" % (where, verdict))
+    return "%s: Ärbol.py reads %s, Ú.py reads ú.py, the gate agrees" % (where, folds)
+
+
+NU_PY = "def f():\n    return 1\n\n\ndef g():\n    return 2\n"
+
 TESTS = [an_invisible_character_is_refused, a_name_of_combining_marks_is_refused, both_forms_of_a_name_are_said,
-         metrics_reads_names_as_the_claim_does, a_part_left_out_is_listed]
+         metrics_reads_names_as_the_claim_does, a_part_left_out_is_listed, a_capital_beyond_the_fold_list_reads_as_the_gate_does]
 
 
 def main():

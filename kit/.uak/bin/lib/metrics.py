@@ -446,8 +446,11 @@ def reserve(paths):
 
     kind = r"^[A-Za-z_][A-Za-z0-9_]*:"
     for s in "".join(buf).split(","):
-        s = s.replace("`", "").strip(" \t\n\r\f\v")   # the blanks of awk under LC_ALL=C: a U+2028 is not stripped
-        s = re.sub(r"[ \t\n\r\f\v]+\([^)]*\)$", "", s).replace("\\#", "\x03")
+        s = s.replace("`", "")
+        # The engine's check reads bytes (LC_ALL=C): a blank beyond ASCII at the end stays in its name, which it refuses.
+        c_read = re.sub(r"[ \t\n\r\f\v]+\([^)]*\)$", "", s.strip(" \t\n\r\f\v"))
+        hidden = c_read != c_read.rstrip()
+        s = re.sub(r"\s+\([^)]*\)$", "", s.strip()).replace("\\#", "\x03")
         h = s.find("#")
         path, spec = (s[:h], s[h + 1:]) if h >= 0 else (s, "")
         if h >= 0 and path == "":
@@ -460,6 +463,8 @@ def reserve(paths):
             continue
         if path == "":
             continue   # `#NAME` with no file before it: the engine refuses the whole value
+        if hidden:
+            continue
         if re.match(r"^(new:)?block:", spec):
             if bad_name(spec[spec.index("block:") + 6:], "block"):
                 continue

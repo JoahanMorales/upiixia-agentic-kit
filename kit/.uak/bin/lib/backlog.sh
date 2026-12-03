@@ -91,13 +91,15 @@ normalize_paths() {
   # reason, never read as part of a file name. A # followed by anything else (a digit, a -, a path with /) stays a path.
   # Names and KEYs are compared byte for byte, never folded: only the path is (see FOLD).
   # UAK-241: a name or KEY holds no character that cannot be seen (unseen()): two reserves that look the same on the screen
-  # are one. The awk reads bytes (LC_ALL=C, so every awk reads them alike) and decodes UTF-8 by their values.
-  local rv=
-  case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'};; esac
-  printf '%s\n' "$1" | LC_ALL=C awk -v rv="${rv:-?}" '
+  # are one. The reading itself runs in the caller's locale, as before (gawk's tolower folds Ä there, and so does the
+  # gate's fold of a changed file's name: they must agree). Only a value with a # and a byte beyond ASCII is read once
+  # more, first, under LC_ALL=C (chk=1: every awk reads bytes there), which prints only the entries it refuses for a
+  # character that cannot be seen (skip, their numbers) and why; the reading then leaves those entries out.
+  local rv= skip= prog
+  prog='
     BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
       for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
-      BYTES=ASCII; for(i=128;i<256;i++) BYTES=BYTES sprintf("%c", i)
+      if(chk) { BYTES=ASCII; for(i=128;i<256;i++) BYTES=BYTES sprintf("%c", i)
       # The code points no name or KEY holds (UAK-241; reserve() of the metrics reads both lists from here, written once):
       # UNSEEN anywhere (Unicode 13: the controls, format characters and blanks, every blank of Python isspace(), and
       # U+FFFD, what a reader shows for bytes that are not UTF-8); MARKS, the common blocks of combining marks, at the start
@@ -105,7 +107,7 @@ normalize_paths() {
       UNSEEN="80-A0 AD 600-605 61C 6DD 70F 8E2 1680 180E 2000-200F 2028-202F 205F-2064 2066-206F 3000 FEFF FFF9-FFFB FFFD 110BD 110CD 13430-13438 1BCA0-1BCA3 1D173-1D17A E0001 E0020-E007F"
       MARKS="300-36F 1AB0-1AFF 1DC0-1DFF 20D0-20FF FE20-FE2F"
       # An awk that reads characters even under LC_ALL=C cannot see bytes: it refuses nothing new (as before UAK-241).
-      RAW=(length("\303\251") == 2)
+      RAW=(length("\303\251") == 2) }
       # Accented capitals fold too in a path (tolower leaves UTF-8 bytes alone in most awks): Botón and BOTÓN are one
       # file on macOS and Windows. Byte-sequence replacements, the same in every awk; the list is regions.py fold().
       nfold=split("Á á É é Í í Ó ó Ú ú Ü ü Ñ ñ À à È è Ì ì Ò ò Ù ù Â â Ê ê Î î Ô ô Û û Ç ç Ã ã Õ õ", FOLD, " ")}
@@ -117,9 +119,10 @@ normalize_paths() {
         if(d ? (cp >= hexv(substr(w[i], 1, d-1)) && cp <= hexv(substr(w[i], d+1))) : cp == hexv(w[i])) return 1 }
       return 0
     }
-    # "" when every character of n beyond ASCII can be seen, else where and why not; dot: a part starts after each dot.
+    # "" when every character of n beyond ASCII can be seen, else where and why not (U: a refusal of this kind is said);
+    # dot: a part starts after each dot. Only the read under LC_ALL=C (chk) asks.
     function unseen(n, dot,   i, k, b, c, cp, need, lo, hi, at, start) {
-      if(!RAW) return ""
+      if(!chk || !RAW) return ""
       at=0; start=1
       for(i=1;i<=length(n);i++) { b=index(BYTES, substr(n,i,1)); at++
         if(b<128) { start=(dot && b==46); continue }
@@ -130,10 +133,10 @@ normalize_paths() {
         for(k=1;k<=need;k++) { c=(i+k<=length(n)) ? index(BYTES, substr(n,i+k,1)) : 0
           if(c<lo || c>hi) { need=0; break }
           cp=cp*64+c-128; lo=128; hi=191 }
-        if(!need) return sprintf("the byte 0x%02X (byte %d) is not UTF-8", b, i)
+        if(!need) { U=1; return sprintf("the byte 0x%02X (byte %d) is not UTF-8", b, i) }
         i+=need
-        if(within(cp, UNSEEN)) return sprintf("U+%04X (character %d) cannot be seen: it is a control, a blank or an invisible character", cp, at)
-        if(start && within(cp, MARKS)) return sprintf("U+%04X (character %d) is a combining mark, which never starts a name or a part after a dot", cp, at)
+        if(within(cp, UNSEEN)) { U=1; return sprintf("U+%04X (character %d) cannot be seen: it is a control, a blank or an invisible character", cp, at) }
+        if(start && within(cp, MARKS)) { U=1; return sprintf("U+%04X (character %d) is a combining mark, which never starts a name or a part after a dot", cp, at) }
         start=0
       }
       return ""
@@ -181,14 +184,15 @@ normalize_paths() {
       gsub(/\003/,"#",out)
       return out
     }
-    function emit(p,   out) { out=norm(p); if(out!="") print out }
+    function emit(p,   out) { out=norm(p); if(out!="" && !chk) print out }
     function expand(p,   o, c, pre, body, post, n, alt, i) {
       o=index(p,"{"); if(!o) { emit(p); return }
       c=index(substr(p,o),"}"); if(!c) { emit(p); return }
       pre=substr(p,1,o-1); body=substr(p,o+1,c-2); post=substr(p,o+c)
       n=split(body,alt,"\001"); for(i=1;i<=n;i++) expand(pre alt[i] post)
     }
-    function say(m) { printf "%s\n", m | "cat 1>&2" }
+    # chk says only its own refusals (U), and keeps the entry'"'"'s number; the reading says every other one.
+    function say(m) { if(chk) { if(!U) return; skip=skip " " cur }; printf "%s\n", m | "cat 1>&2" }
     function item(s,   h, path, spec, out, c) {
       gsub(sprintf("%c",96),"",s);
       sub(/^[[:space:]]*/,"",s); sub(/[[:space:]]*$/,"",s);
@@ -223,7 +227,7 @@ normalize_paths() {
       out=norm(path)
       if(out=="") return
       if(glob || out==".") { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
-      print out "\t" spec
+      if(!chk) print out "\t" spec
     }
     {
       line=$0; out=""; depth=0; prev=""
@@ -232,9 +236,13 @@ normalize_paths() {
         if(ch=="," && depth>0) ch="\001"
         out=out ch }
       n=split(out,a,",");
-      for(i=1;i<=n;i++) item(a[i]);
+      for(i=1;i<=n;i++) { cur=NR ":" i; U=0; if(!index(skip " ", " " cur " ")) item(a[i]) }
     }
-    END {exit bad}' | sort -u
+    END { if(chk) { print skip; exit 0 } exit bad }'
+  case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'}
+    case "$1" in *[![:ascii:]]*) skip=$(printf '%s\n' "$1" | LC_ALL=C awk -v chk=1 "$prog");; esac;; esac
+  printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" | sort -u || return
+  [ -z "$skip" ]
 }
 # Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either
 # is the whole file, or their regions overlap: one function name is the other or its parent (Class and Class.method),
