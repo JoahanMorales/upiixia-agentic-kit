@@ -9,20 +9,20 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from test_hack import expect
+from test_hack import expect, resolve_binary
 
 PKG = Path(__file__).resolve().parents[2]
-SH = ""
+BASH = GIT = None
 
 
 def sh(script, cwd=None):
-    r = subprocess.run(["bash", "-c", ". '%s/.uak/bin/lib/tests.sh'; %s" % (PKG.as_posix(), script)], cwd=cwd,
+    r = subprocess.run([BASH, "-c", ". '%s/.uak/bin/lib/tests.sh'; %s" % (PKG.as_posix(), script)], cwd=cwd,
                        capture_output=True, text=True, encoding="utf-8")
     return r.stdout
 
 
 def git(repo, *args):
-    subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
+    subprocess.run([GIT, "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True,
                    capture_output=True)
 
 
@@ -34,7 +34,7 @@ def repo_with(tmp, name, files, change):
     for rel, text in files.items():
         p = repo / rel
         p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text, encoding="utf-8")
+        p.write_bytes(text.encode("utf-8"))
     git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "base")
     git(repo, "checkout", "-q", "-b", "feat")
     change(repo)
@@ -52,7 +52,7 @@ def missing(repo, names):
 
 def kind(tmp, text):
     log = tmp / "log.txt"
-    log.write_text(text, encoding="utf-8")
+    log.write_bytes(text.encode("utf-8"))
     return sh('tf_red_kind "%s"' % log.as_posix()).strip()
 
 
@@ -68,7 +68,7 @@ def swift_test_files_are_tests(tmp):
     def change(repo):
         (repo / "Tests/AppTests/CartTests.swift").unlink()
         (repo / "Tests/AppTests/Helpers.swift").unlink()
-        (repo / "MyAppTests/PriceTests.swift").write_text(XC.replace("4)", "5)"), encoding="utf-8")
+        (repo / "MyAppTests/PriceTests.swift").write_bytes((XC.replace("4)", "5)")).encode("utf-8"))
         (repo / "Sources/App/Cart.swift").unlink()
     out = findings(repo_with(tmp, "protect", base, change))
     expect("Tests/AppTests/CartTests.swift: an existing test file was deleted" in out, out)
@@ -82,24 +82,24 @@ def xctest_and_swift_testing_names_count(tmp):
     """A `Tests:` name matches `func testX` and `@Test func x`, as it matches a Python def; dropping one is a change."""
     def add(repo):
         (repo / "Tests/AppTests").mkdir(parents=True)
-        (repo / "Tests/AppTests/CartTests.swift").write_text(XC + ST, encoding="utf-8")
+        (repo / "Tests/AppTests/CartTests.swift").write_bytes((XC + ST).encode("utf-8"))
     repo = repo_with(tmp, "names", {"README.md": "x\n"}, add)
     got = missing(repo, "total, empty cart totals zero, adds an item")
     expect(got == ["adds an item"], "only the name no test has is missing: %r" % got)
 
     def backtick(repo):
         (repo / "Tests").mkdir()
-        (repo / "Tests/CartTests.swift").write_text("@Test func `places order when stock is enough`() {}\n", encoding="utf-8")
+        (repo / "Tests/CartTests.swift").write_bytes(("@Test func `places order when stock is enough`() {}\n").encode("utf-8"))
     got = missing(repo_with(tmp, "tick", {"README.md": "x\n"}, backtick), "places order when stock is enough")
     expect(got == [], "a Swift Testing backtick name matches as words: %r" % got)
 
     def drop(repo):
-        (repo / "Tests/CartTests.swift").write_text(XC.replace("    func testTotal() {\n        XCTAssertEqual(total([2, 2]), 4)\n    }\n", "") + "", encoding="utf-8")
+        (repo / "Tests/CartTests.swift").write_bytes((XC.replace("    func testTotal() {\n        XCTAssertEqual(total([2, 2]), 4)\n    }\n", "") + "").encode("utf-8"))
     out = findings(repo_with(tmp, "drop", {"Tests/CartTests.swift": XC + ST}, drop))
     expect("func testTotal" in out and "changed or removed" in out, "a removed `func test…` is a lost test: " + out)
 
     def drop2(repo):
-        (repo / "Tests/CartTests.swift").write_text(XC, encoding="utf-8")
+        (repo / "Tests/CartTests.swift").write_bytes((XC).encode("utf-8"))
     out = findings(repo_with(tmp, "drop2", {"Tests/CartTests.swift": XC + ST}, drop2))
     expect("@Test func emptyCartTotalsZero" in out, "a removed `@Test` is a lost test: " + out)
     return "XCTest, @Test, backticks, removals"
@@ -168,7 +168,8 @@ TESTS = [swift_test_files_are_tests, xctest_and_swift_testing_names_count, a_swi
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
-    global PKG
+    global PKG, BASH, GIT
+    BASH, GIT = resolve_binary("bash"), resolve_binary("git")
     PKG = parser.parse_args().package.resolve()
     failed = 0
     with tempfile.TemporaryDirectory(prefix="uak swift-") as tmp:
