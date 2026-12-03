@@ -10,7 +10,8 @@ import tempfile
 import time
 from pathlib import Path
 
-from test_hack import expect, resolve_binary
+from test_hack import Runner, expect, resolve_binary
+import test_review_merge as rm
 
 LESSON = "- 1 | 1000000 | judge | HACK-009 | src/a.txt | a label that shifts with altitude was rejected, pin it\n"
 
@@ -78,7 +79,58 @@ def a_long_lesson_says_its_length(package, bash):
     return "length and cut named; 300 and 12 unchanged"
 
 
-TESTS = [next_survives_a_task_without_paths_under_set_u, a_long_lesson_says_its_length]
+def a_lesson_counts_characters_not_bytes(runner):
+    """UAK-253 round 2: the kit runs under LC_ALL=C, where bash counts bytes: 200 x "é" said "400 characters", and a Spanish
+    lesson got half the room the sentence promised. Through the real `uak learn` (which sets LC_ALL=C) on a scratch board."""
+    f = rm.fixture(runner, "chars", count=1)
+
+    def learn(text, now):
+        return rm.actor(f, "judge", "learn", text, "--path", "src/value-1.txt", now=now, allowed=None)
+
+    def lines():
+        return [l for l in f.show("memory/LESSONS.md").splitlines() if l.startswith("- ")] if "memory/LESSONS.md" in f.files("memory/") else []
+
+    ok = learn("\u00e9" * 300, 1000001)
+    expect(ok.returncode == 0 and len(lines()) == 1 and "\u00e9" * 300 in f.show("memory/LESSONS.md"), "300 accented characters (600 bytes) are accepted: " + ok.stdout + ok.stderr)
+    big = learn("\u00e9" * 301, 1000002)
+    msg = big.stdout + big.stderr
+    expect(big.returncode != 0 and "301 characters" in msg and "cut 1." in msg and "300 characters or fewer" in msg, "301 accented characters are refused with the count: " + msg)
+    expect(len(lines()) == 1, "a refused lesson recorded nothing")
+    emoji = learn("\U0001F600" * 301, 1000003)
+    expect(emoji.returncode != 0 and "301 characters" in emoji.stdout + emoji.stderr and "cut 1." in emoji.stdout + emoji.stderr, "emoji: " + emoji.stdout + emoji.stderr)
+    emoji_ok = learn("\U0001F600" * 300, 1000004)
+    expect(emoji_ok.returncode == 0, "300 emoji are accepted: " + emoji_ok.stdout + emoji_ok.stderr)
+    # Mixed, and the kit's own joining of lines: 150 "é" + newline + 150 "a" = 301 characters.
+    mixed = learn("\u00e9" * 150 + "\n" + "a" * 150, 1000005)
+    expect(mixed.returncode != 0 and "301 characters" in mixed.stdout + mixed.stderr, "lines joined, characters counted: " + mixed.stdout + mixed.stderr)
+    # ASCII as before, and the least of 12.
+    ascii_long = learn("x" * 301, 1000006)
+    expect(ascii_long.returncode != 0 and "301 characters" in ascii_long.stdout + ascii_long.stderr, "ascii: " + ascii_long.stdout + ascii_long.stderr)
+    expect(learn("x" * 300, 1000007).returncode == 0, "300 ascii are accepted")
+    short = learn("\u00e9" * 11, 1000008)
+    expect(short.returncode != 0 and "needs the fact itself" in short.stdout + short.stderr, "11 characters are too few: " + short.stdout + short.stderr)
+    expect(learn("\u00e9" * 12, 1000009).returncode == 0, "12 accented characters (24 bytes) are enough")
+    return "characters counted through uak under LC_ALL=C: 300 accepted, 301 refused with the count, emoji, joined lines"
+
+
+def a_stored_lesson_is_shown_whole(runner):
+    """UAK-253 round 2: mem_select cut each lesson at 300 BYTES (awk substr under LC_ALL=C): a lesson of 300 "é" showed 150,
+    and a cut inside a UTF-8 sequence left an invalid byte. Through the real `uak recall` and `uak next`."""
+    f = rm.fixture(runner, "whole", count=1)
+    texts = ["\u00e9" * 300, "a" + "\u00e9" * 299, "\U0001F600" * 300, "\u00e9" * 100 + "\U0001F600" * 100 + "z" * 100]
+    for n, text in enumerate(texts):
+        ok = rm.actor(f, "judge", "learn", text, "--path", "src/value-1.txt", now=1000001 + n)
+        expect(ok.returncode == 0, "stored: " + ok.stdout + ok.stderr)
+    for name, args in (("recall", ["recall", "HACK-001"]), ("next", ["next"])):
+        out = rm.actor(f, "judge", *args, now=1000020, allowed=None)
+        got = out.stdout + out.stderr
+        expect("\ufffd" not in got, name + ": a broken character in the output")
+        for text in (texts if name == "recall" else texts[1:]):   # next shows the three newest per path
+            expect(text in got, "%s shows the lesson whole (%d characters): %s" % (name, len(text), got[:300]))
+    return "300 accented, mixed and emoji lessons shown whole by recall and next, no broken character"
+
+
+TESTS = [next_survives_a_task_without_paths_under_set_u, a_long_lesson_says_its_length, a_lesson_counts_characters_not_bytes, a_stored_lesson_is_shown_whole]
 
 
 def main():
@@ -88,13 +140,16 @@ def main():
     args = parser.parse_args()
     bash = resolve_binary("bash")
     results = []
+    scratch = tempfile.TemporaryDirectory(prefix="uak memory unset ")
+    runner = Runner(args.package.resolve(), Path(scratch.name), bash, resolve_binary("git"))
     for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
         started = time.monotonic()
         try:
-            note = test(args.package.resolve(), bash)
+            note = test(runner) if test in (a_lesson_counts_characters_not_bytes, a_stored_lesson_is_shown_whole) else test(args.package.resolve(), bash)
             results.append((test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)))
         except Exception as exc:  # noqa: BLE001
             results.append((test.__name__, False, str(exc)[:2500]))
+    scratch.cleanup()
     for name, ok, info in results:
         print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
     passed = sum(1 for _, ok, _ in results if ok)
