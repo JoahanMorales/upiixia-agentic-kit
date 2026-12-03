@@ -98,7 +98,7 @@ normalize_paths() {
     BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
       for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
       BYTES=ASCII; for(i=128;i<256;i++) BYTES=BYTES sprintf("%c", i)
-      # The code points no name or KEY holds (UAK-241; metrics.py reserve() reads both lists from here, written once):
+      # The code points no name or KEY holds (UAK-241; reserve() of the metrics reads both lists from here, written once):
       # UNSEEN anywhere (Unicode 13: the controls, format characters and blanks, every blank of Python isspace(), and
       # U+FFFD, what a reader shows for bytes that are not UTF-8); MARKS, the common blocks of combining marks, at the start
       # of a name or of a part after a dot. The kit carries no table of every combining mark of Unicode.
