@@ -80,7 +80,7 @@ def a_posix_zone_works_without_zoneinfo(root, tmp):
     """UTC, Etc/UTC, GMT and POSIX zones with an offset are accepted where there is no zoneinfo, and give the right epochs."""
     repo, empty = project(tmp)
     s, d = utc(START), utc(END)
-    wanted = {"UTC": 0, "Etc/UTC": 0, "GMT": 0, "CST6": 6 * 3600, "CST6CDT": 6 * 3600, "EST5": 5 * 3600, "IST-5:30": -(5 * 3600 + 1800)}
+    wanted = {"UTC": 0, "Etc/UTC": 0, "GMT": 0, "CST6": 6 * 3600, "CST6CDT,M3.2.0,M11.1.0": 6 * 3600, "EST5": 5 * 3600, "IST-5:30": -(5 * 3600 + 1800)}
     for zone, shift in wanted.items():
         r = run_clock(root, repo, [START, END, zone, "--write"], empty)
         assert r.returncode == 0, "%s: accepted: %r %r" % (zone, r.stdout, r.stderr)
@@ -89,6 +89,10 @@ def a_posix_zone_works_without_zoneinfo(root, tmp):
         assert got["Start"] == s + shift and got["Deadline"] == d + shift, "%s: start and deadline %r, wanted %d, %d" % (zone, got, s + shift, d + shift)
         assert got["Freeze"] == d + shift - FREEZE_BEFORE, "%s: the freeze is 15 %% of 8 h before the deadline: %r" % (zone, got)
         print("  %s: start epoch %d" % (zone, got["Start"]))
+    # A POSIX zone libc cannot read whole is refused, never read as UTC: bare CST6CDT with no zoneinfo is right or refused.
+    r = run_clock(root, repo, [START, END, "CST6CDT", "--write"], empty)
+    assert r.returncode == 2 or epochs((repo / ".uak/PROJECT.md").read_text(encoding="utf-8"))["Start"] == s + 6 * 3600, "CST6CDT is never silently UTC: %r" % r.stdout
+    print("  bare CST6CDT with no zoneinfo: %s" % ("refused" if r.returncode == 2 else "read correctly"))
     # A zone that resolves on this machine (no empty folder) gives the same epochs as before: UTC-6 for Mexico City in December.
     r = run_clock(root, repo, [START, END, MEXICO])
     if r.returncode == 0:
@@ -130,7 +134,7 @@ def the_refusal_names_a_posix_zone(root, tmp):
     for word in (BOGUS, "zoneinfo", "CST6", "CST6CDT", "UTC-6", "daylight", "UTC"):
         assert word in err, "the refusal says %r: %r" % (word, err)
     assert len(err.strip().splitlines()) <= 6, "short enough to read at an event: %r" % err
-    ok = run_clock(root, repo, [START, END, "CST6CDT"], empty)   # following the advice works
+    ok = run_clock(root, repo, [START, END, "CST6CDT,M3.2.0,M11.1.0"], empty)   # following the advice works
     assert ok.returncode == 0 and "Freeze-Epoch" in ok.stdout, "what the refusal says to pass is accepted: %r" % ok.stderr
     print("  " + err.strip().replace("\n", "\n  "))
 

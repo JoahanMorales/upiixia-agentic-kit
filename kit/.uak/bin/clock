@@ -28,12 +28,19 @@ showu() { fmt_in UTC "$1" '%a %H:%M'; }
 show() { printf '%s  (UTC %s)' "$(showl "$1")" "$(showu "$1")"; }
 # UAK-250: a zone the machine cannot resolve is read as UTC with no warning (Git Bash for Windows has no zoneinfo), and every epoch came out
 # wrong by the zone's offset: a hackathon was told FREEZE before it began. Accepted: UTC and its aliases; a POSIX zone with its offset
-# (CST6, CST6CDT, IST-5:30), which every libc parses by itself; an IANA zone only when it gives an offset other than UTC's, on 1 January
+# (CST6, CST6CDT, IST-5:30), which libc parses by itself, checked below; an IANA zone only when it gives an offset other than UTC's, on 1 January
 # or on 1 July (a zone that does not resolve gives none on either day, on Linux, macOS and Git Bash alike).
 zone_resolves() {
   case $1 in UTC|Etc/UTC|GMT|Etc/GMT|UCT|Etc/UCT|Zulu|Etc/Zulu) return 0;; esac
-  posix='^[A-Za-z]{3,}[+-]?[0-9]{1,2}(:[0-9]{2}){0,2}([A-Za-z]{3,}.*)?$'
-  [[ $1 =~ $posix ]] && return 0
+  # A POSIX zone is parsed by libc itself, but not always whole: CST6CDT with no rules needs zoneinfo's posixrules, and where that is
+  # missing glibc reads it as UTC (seen in CI, Ubuntu). So one with a non-zero offset must also give an offset on 1 January.
+  posix='^[A-Za-z]{3,}([+-]?[0-9]{1,2})(:[0-9]{2}){0,2}([A-Za-z]{3,}.*)?$'
+  if [[ $1 =~ $posix ]]; then
+    [[ ${BASH_REMATCH[1]} =~ ^[+-]?0+$ && -z ${BASH_REMATCH[2]} ]] && return 0
+    y=${start%%-*}; [[ $y =~ ^[0-9]{4}$ ]] || y=2026
+    local_e=$(epoch_in "$1" "$y-01-01 12:00") && utc_e=$(epoch_in UTC "$y-01-01 12:00") && [ "$local_e" != "$utc_e" ]
+    return
+  fi
   y=${start%%-*}; [[ $y =~ ^[0-9]{4}$ ]] || y=2026
   for md in 01-01 07-01; do
     local_e=$(epoch_in "$1" "$y-$md 12:00") && utc_e=$(epoch_in UTC "$y-$md 12:00") || continue
@@ -43,7 +50,7 @@ zone_resolves() {
 }
 zone_resolves "$zone" || {
   printf "clock: the time zone '%s' cannot be resolved on this computer (no zoneinfo here, or no such zone): every time would be read as UTC and every epoch would be wrong by the zone's offset.\n" "$zone" >&2
-  printf 'Pass a POSIX zone with its offset instead: CST6 for UTC-6 (the number counts hours west of UTC; east flips the sign, IST-5:30), CST6CDT where daylight time applies, or UTC for UTC.\n' >&2
+  printf 'Pass a POSIX zone with its offset instead: CST6 for UTC-6 (the number counts hours west of UTC; east flips the sign, IST-5:30), CST6CDT,M3.2.0,M11.1.0 where US daylight time applies, or UTC for UTC.\n' >&2
   printf 'Nothing was computed or written.\n' >&2
   exit 2; }
 s=$(epoch "$start") && d=$(epoch "$deadline") || { printf 'clock: dates must be "YYYY-MM-DD HH:MM"\n' >&2; exit 2; }
