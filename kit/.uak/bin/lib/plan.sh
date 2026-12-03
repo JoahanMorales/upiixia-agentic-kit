@@ -64,7 +64,7 @@ plan_amend_mutate() {
   # A plan written on Windows is CRLF: "## PB-030\r" was an invalid ID and a list-form Verify kept a \r that broke
   # the gate's bash -c (portability audit, Oct 2026). Read an LF copy.
   [ "$PLAN_FILE" = "$TXROOT/plan-lf.md" ] || { tr -d '\r' < "$PLAN_FILE" > "$TXROOT/plan-lf.md" && coord_fold_backlog "$TXROOT/plan-lf.md" && PLAN_FILE="$TXROOT/plan-lf.md"; }
-  local id st c e old_p new_p old_v new_v changes=
+  local id st c e old_p new_p old_v new_v changes= back
   for id in $plan_ids; do
     valid_id "$id" || die "Invalid ID in plan: $id"
     [ "$(awk -v id="$id" '/^## / && $2==id {n++} END {print n+0}' "$BACKLOG")" -eq 1 ] || conflict "$id is not in the backlog: publish it with uak plan FILE (no --amend)."
@@ -75,7 +75,7 @@ plan_amend_mutate() {
     ! e=$(verify_parse_error "$(ID=$id BACKLOG=$PLAN_FILE task_field Verify)") ||
       die "$id's Verify does not parse ($e): check its quotes. The merge gate runs it with bash -c."
     plan_reads_check "$id" "$(ID=$id BACKLOG=$PLAN_FILE task_field Reads)"
-    st=$(field "$TX/tasks/$id.md" State); st=${st:-AVAILABLE}
+    st=$(field "$TX/tasks/$id.md" State); st=${st:-AVAILABLE}; back=no
     case "$st" in
       AVAILABLE|CLAIMED|BLOCKED) ;;
       # A REVIEW task whose current SHA was rejected may be amended: it goes back to CLAIMED and its owner runs done
@@ -84,7 +84,7 @@ plan_amend_mutate() {
       REVIEW) [ "$(field "$TX/reviews/$id.md" Verdict)" = reject ] && [ -n "$(field "$TX/tasks/$id.md" Task-Tip)" ] &&
                 [ "$(field "$TX/reviews/$id.md" SHA)" = "$(field "$TX/tasks/$id.md" Task-Tip)" ] ||
                 conflict "$id is in REVIEW: its review covers the old criteria. Once a reviewer rejects its current SHA, amend moves it back to CLAIMED; more work after INTEGRATED is uak followup $id."
-              put "$TX/tasks/$id.md" State CLAIMED; [ ! -f "$TX/claims/$id.md" ] || put "$TX/claims/$id.md" State CLAIMED;;
+              back=yes;; # CLAIMED after the overlap check: it reads what the task holds in REVIEW (UAK-240)
       *) conflict "$id is $st: more work on it is uak followup $id --title TEXT.";;
     esac
     new_p=$(ID=$id BACKLOG=$PLAN_FILE task_field Paths); new_v=$(ID=$id BACKLOG=$PLAN_FILE task_field Verify)
@@ -97,8 +97,16 @@ plan_amend_mutate() {
       check_owners
       normalize_paths "$old_p" > "$TXROOT/paths-old" 2>/dev/null || : > "$TXROOT/paths-old"
       grep -vxF -f "$TXROOT/paths-old" "$TXROOT/paths-request" > "$TXROOT/paths-added" || :
-      [ ! -s "$TXROOT/paths-old" ] || [ -s "$TXROOT/paths-added" ] || exit 0
       [ -s "$TXROOT/paths-old" ] || cp "$TXROOT/paths-request" "$TXROOT/paths-added"
+      # A task narrowed at its hand-in and rejected holds what held_paths gives (lib/done.sh), not its old Paths: an entry
+      # it keeps but does not hold now (another task took it after the hand-in freed it) is checked too. Why (UAK-240):
+      # an amend that kept the Paths checked nothing and moved the task to CLAIMED, so two tasks held one region.
+      : > "$TXROOT/paths-lost"
+      if [ -s "$TXROOT/paths-old" ] && [ -f "$TX/claims/$id.md" ] && [ -n "$(field "$TX/claims/$id.md" Narrowed)" ]; then
+        held_norm "$TX/claims/$id.md" > "$TXROOT/paths-held" 2>/dev/null || :
+        grep -xF -f "$TXROOT/paths-old" "$TXROOT/paths-request" | grep -vxF -f "$TXROOT/paths-held" > "$TXROOT/paths-lost" || :
+      fi
+      [ -s "$TXROOT/paths-added" ] || [ -s "$TXROOT/paths-lost" ] || exit 0
       for c in "$TX"/claims/*.md; do
         [ -f "$c" ] && [ "$(field "$c" ID)" != "$id" ] || continue
         # A task amended in the same file counts with its NEW Paths, so an amend that drops a file frees it for another
@@ -107,12 +115,19 @@ plan_amend_mutate() {
         other=$(field "$c" ID); other_p=$(held_paths "$c")
         if printf '%s\n' "$plan_ids" | grep -qx "$other"; then other_p=$(ID=$other BACKLOG=$PLAN_FILE task_field Paths); fi
         normalize_paths "$other_p" > "$TXROOT/other-paths" || continue
+        while IFS= read -r e; do
+          printf '%s\n' "$e" > "$TXROOT/paths-lost-one"
+          overlaps "$TXROOT/paths-lost-one" "$TXROOT/other-paths" || continue
+          e=$(printf '%s\n' "$e" | held_value)
+          conflict "The Paths of $id name $e, which $other (claimed by $(field "$c" Owner)) took after the hand-in of $id freed it: an amend does not give it back. Drop $e from the Paths of $id in the amend, or wait for $other to free it (uak wait $other --for free $e) and amend again. Nothing was written: $id stays in $st."
+        done < "$TXROOT/paths-lost"
         ! overlaps "$TXROOT/paths-added" "$TXROOT/other-paths" || {
           # An AVAILABLE task holds no reservation: its amend publishes and its claim waits (the claim gate decides).
           # Why (v6.1.0 session): UAK-038 (AVAILABLE) was refused twice for tasks only waiting for review.
           [ "$st" != AVAILABLE ] || { say "$id's new Paths overlap $other (CLAIMED/REVIEW): its claim will wait for it"; continue; }
           conflict "The new Paths of $id overlap $other (claimed by $(field "$c" Owner)): split the work or ask them."; }
       done ) || exit $?
+    [ "$back" != yes ] || { put "$TX/tasks/$id.md" State CLAIMED; [ ! -f "$TX/claims/$id.md" ] || put "$TX/claims/$id.md" State CLAIMED; }
     [ "$PLAN_CHECKING" != yes ] || continue
     if [ -f "$TX/tasks/$id.md" ] && [ "$st" != AVAILABLE ]; then
       put "$TX/tasks/$id.md" Paths "$(one_line "$new_p")"; put "$TX/tasks/$id.md" Verify "$(one_line "$new_v")"
