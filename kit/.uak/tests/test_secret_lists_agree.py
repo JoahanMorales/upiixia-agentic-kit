@@ -171,22 +171,32 @@ def secret_like_refuses(ctx, text):
     return out.returncode == 0 and out.stdout != ""
 
 
-def scan_dir(ctx, files, name):
-    """secret-scan --directory over FILES ({relative path: text}); returns {path: [rules]} of its findings."""
-    root = ctx["tmp"] / name
-    for rel, text in files.items():
-        p = root / rel
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(text + "\n", encoding="utf-8", newline="\n")
-    out = run(ctx, [str(ctx["pkg"] / ".uak/bin/secret-scan"), "--directory", str(root), "--decisions",
-                    str(ctx["tmp"] / "no-decisions")], ctx["tmp"])
+def findings(out):
     found = {}
     for line in out.stderr.splitlines():
         m = re.match(r"^SECRET_FOUND: (.+):[0-9]+ (SEC_[A-Z_]+)$", line)
         if m:
             found.setdefault(m.group(1), []).append(m.group(2))
     expect(out.returncode in (0, 1), "secret-scan: rc %d %s" % (out.returncode, out.stderr[-400:]))
-    return found
+    return {k: sorted(set(v)) for k, v in found.items()}
+
+
+def scan_dir(ctx, files, name):
+    """secret-scan over FILES ({relative path: text}) from the directory (grep) and from the index of a repository
+    (git grep), which must find the same; returns {path: [rules]} of its findings."""
+    root = ctx["tmp"] / name
+    for rel, text in files.items():
+        p = root / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(text + "\n", encoding="utf-8", newline="\n")
+    scan = [str(ctx["pkg"] / ".uak/bin/secret-scan")]
+    no = ["--decisions", str(ctx["tmp"] / "no-decisions")]
+    by_dir = findings(run(ctx, scan + ["--directory", str(root)] + no, ctx["tmp"]))
+    subprocess.run([ctx["git"], "-C", str(root), "init", "-q"], check=True, capture_output=True, env=env())
+    subprocess.run([ctx["git"], "-C", str(root), "add", "-f", "--", *files], check=True, capture_output=True, env=env())
+    by_index = findings(run(ctx, scan + ["--tracked"] + no, root))
+    expect(by_dir == by_index, "the directory scan and the tracked scan differ: %r / %r" % (by_dir, by_index))
+    return by_dir
 
 
 def verdicts(ctx, rows):
@@ -195,7 +205,7 @@ def verdicts(ctx, rows):
     ctx["runs"] = ctx.get("runs", 0) + 1
     found = scan_dir(ctx, {"row-%03d.txt" % i: t for i, t in enumerate(texts)}, "rows-%d" % ctx["runs"])
     return [(t, {"guard": guard_refuses(ctx, t), "secret_like": secret_like_refuses(ctx, t),
-                 "secret-scan": "row-%03d.txt" % i in found, "rules": sorted(set(found.get("row-%03d.txt" % i, [])))})
+                 "secret-scan": "row-%03d.txt" % i in found, "rules": found.get("row-%03d.txt" % i, [])})
             for i, t in enumerate(texts)]
 
 
@@ -239,32 +249,20 @@ REAL_ENV = [".env", ".env.local", ".env.test", ".env.production", ".env.example.
 
 
 def env_files_scan(ctx, names, label):
-    """Each name through the name rule of secret-scan, from a directory and from the tracked files of a repository."""
-    files = {n: "VARIABLE=" for n in names}
-    by_dir = scan_dir(ctx, files, "env-" + label)
-    repo = ctx["tmp"] / ("env-" + label)
-    subprocess.run([ctx["git"], "-C", str(repo), "init", "-q"], check=True, capture_output=True, env=env())
-    subprocess.run([ctx["git"], "-C", str(repo), "add", "-f", "--", *names], check=True, capture_output=True, env=env())
-    out = run(ctx, [str(ctx["pkg"] / ".uak/bin/secret-scan"), "--tracked", "--decisions", str(ctx["tmp"] / "no-decisions")], repo)
-    by_index = {}
-    for line in out.stderr.splitlines():
-        m = re.match(r"^SECRET_FOUND: (.+):[0-9]+ (SEC_[A-Z_]+)$", line)
-        if m:
-            by_index.setdefault(m.group(1), []).append(m.group(2))
-    return by_dir, by_index
+    """Each name through the name rule of secret-scan (from a directory and from the tracked files: the same)."""
+    return scan_dir(ctx, {n: "VARIABLE=" for n in names}, "env-" + label)
 
 
 def a_compound_example_env_is_not_a_secret(ctx):
-    by_dir, by_index = env_files_scan(ctx, EXAMPLES, "examples")
-    expect(not by_dir and not by_index, "example files refused: directory %r, tracked %r" % (by_dir, by_index))
+    found = env_files_scan(ctx, EXAMPLES, "examples")
+    expect(not found, "example files refused: %r" % found)
     return "%d example names pass (directory and tracked)" % len(EXAMPLES)
 
 
 def a_real_env_file_is_still_refused(ctx):
-    by_dir, by_index = env_files_scan(ctx, REAL_ENV, "real")
-    for found, how in ((by_dir, "directory"), (by_index, "tracked")):
-        missing = [n for n in REAL_ENV if "SEC_ENV" not in found.get(n, [])]
-        expect(not missing, "%s scan let through %r" % (how, missing))
+    found = env_files_scan(ctx, REAL_ENV, "real")
+    missing = [n for n in REAL_ENV if "SEC_ENV" not in found.get(n, [])]
+    expect(not missing, "let through %r" % missing)
     return "%d .env names refused (directory and tracked)" % len(REAL_ENV)
 
 
@@ -301,10 +299,10 @@ def table(ctx):
         print("%-8s %-6s %-6s %-6s %-6s %s [own: %s]" % ("own", "block", word(got["guard"]), word(got["secret_like"]),
                                                          word(got["secret-scan"]), shown(text), owner))
     for names, label in ((EXAMPLES, "examples"), (REAL_ENV, "real")):
-        by_dir, by_index = env_files_scan(ctx, names, "table-" + label)
+        found = env_files_scan(ctx, names, "table-" + label)
         for n in names:
             print("%-8s %-6s %-6s %-6s %-6s %s" % ("env", "pass" if label == "examples" else "block", "-", "-",
-                                                   word("SEC_ENV" in by_dir.get(n, []) + by_index.get(n, [])), n))
+                                                   word("SEC_ENV" in found.get(n, [])), n))
 
 
 def main():
