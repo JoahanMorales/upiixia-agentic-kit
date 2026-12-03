@@ -37,15 +37,42 @@ bad_id() {
 # Why (Chilangatón): `done` failed with a bare "Invalid option." and the agent guessed again.
 bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)"; }
 # Prints the kind of the first secret-looking token on stdin; fails when there is none. Shared by every claims
-# write. A token must carry a digit and be long: "task-assignment-service" is not an sk- key.
+# write. The kinds the guard's prompt scan (check_prompt) and secret-scan's RULES also read are read as they read them
+# (test_secret_lists_agree.py runs one table through the three). Why (2026-12-03): the kit refused to publish its own
+# plan, which quoted `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
 secret_like() {
-  local inp t
+  local inp t tok b seg rest
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
-  t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])(sk-[A-Za-z0-9_-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)' | grep -E '[0-9]|://' | head -n 1)
+  # sk- at a word boundary: a documented prefix and 16 or more characters, a UUID, or a body of 20 or more with a run of
+  # 16 or more letters and digits that holds a digit (as check_prompt). Also, here and in secret-scan (not in
+  # check_prompt): 20 or more letters and digits in one run (check_prompt: 32, or a digit), and a body of 20 or more that
+  # mixes upper case, lower case and digits, a base64url key in short runs (a LiteLLM key).
+  # "task-assignment-service" and "sk-learn-<digits>-<letters>" are names.
+  case "$inp" in *sk-*)
+    printf '%s\n' "$inp" | grep -Eq '(^|[^A-Za-z0-9])sk-((proj|ant|live|test|svcacct|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})' &&
+      { printf 'an API key'; return 0; }
+    t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}')
+    while IFS= read -r tok; do
+      b=${tok#*sk-}
+      case "$b" in *[[:digit:]]*) ;; *) continue;; esac
+      case "$b" in *[[:upper:]]*) case "$b" in *[[:lower:]]*) printf 'an API key'; return 0;; esac;; esac
+      rest=$b
+      while [ -n "$rest" ]; do
+        seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
+        case "$seg" in *[[:digit:]]*) [ "${#seg}" -lt 16 ] || { printf 'an API key'; return 0; };; esac
+      done
+    done <<< "$t";;
+  esac
+  # Stripe, GitHub, AWS (AKIA and ASIA), Google and Slack: the shapes of check_prompt, except a Stripe or Slack
+  # placeholder (`sk_test_your_key`, `xoxb-your-token`): a real one is letters and digits, a Slack one starts with digits.
+  t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}' | head -n 1)
+  # The kinds only this reader has: npm and Hugging Face tokens, JWTs, database URLs with a password.
+  [ -n "$t" ] || t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])(npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)' | grep -E '[0-9]|://' | head -n 1)
   [ -n "$t" ] || return 1
-  case "$t" in *sk-*|*sk_*|*rk_*) printf 'an API key';; *gh?_*|*github_pat_*) printf 'a GitHub token';; *AKIA*) printf 'an AWS key';;
-    *AIza*) printf 'a Google key';; *xox*) printf 'a Slack token';; *eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
+  case "$t" in [!A-Za-z0-9]*) t=${t#?};; esac   # the boundary character
+  case "$t" in [sr]k_*) printf 'an API key';; gh?_*|github_pat_*) printf 'a GitHub token';; AKIA*|ASIA*) printf 'an AWS key';;
+    AIza*) printf 'a Google key';; xox*) printf 'a Slack token';; eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
 }
 one_line() { local text=$1; text=${text//$'\r'/ }; text=${text//$'\n'/ }; printf '%s' "$text"; }
 field() {
