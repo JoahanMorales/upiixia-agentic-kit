@@ -260,7 +260,14 @@ def a_capital_beyond_the_fold_list_reads_as_the_gate_does(r):
     folds, fu = (r.run([r.bash, "-c", "printf '%s\\n' 'Ärbol.py' 'ú.py' | awk '{ print tolower($0) }'"], env=env,
                        timeout=20).stdout.split("\n") + ["", ""])[:2]
     values = ["Ú.py", "Ärbol.py", "Ú.py#f", "Ärbol.py#g", "src/a.py,Ärbol.py#g"]
-    norm, err, _ = norm_bytes(r, "fold", values, env=env)
+    # normalize_paths called straight, its output read here: the harness's tr would stop at a byte that is not UTF-8 in
+    # this locale on macOS, if this awk's tolower made one.
+    norm, err = {}, {}
+    for i, v in enumerate(values, 1):
+        out = r.run([r.bash, "-c", 'UAK_BIN=$1; . "$1/lib/core.sh" && . "$1/lib/backlog.sh" && normalize_paths "$2"', "_",
+                     (r.package / ".uak/bin").as_posix(), v], env=env, allowed=None, timeout=60)
+        norm[i] = ("rc=%d" % out.returncode, sorted(l.replace("\t", ">") for l in out.stdout.split("\n") if l))
+        err[i] = out.stderr
     want = {1: [fu], 2: [folds], 3: [fu + ">f"], 4: [folds + ">g"], 5: [folds + ">g", "src/a.py"]}
     where = "%s in %s" % (which, loc or "the caller's locale (no UTF-8 locale listed)")
     for i, lines in want.items():
