@@ -1204,10 +1204,219 @@ plan_mutate() {
   printf '%s\n' "- $NOW | plan | $HUMAN/$AGENT | tasks added: $(printf '%s ' $plan_ids)| Why: backlog without PR (Plan-Channel: claims)" >> "$TX/DECISIONS.md"
   msg_append all info - "Backlog: new tasks $(printf '%s ' $plan_ids)published by $HUMAN. uak next shows them."
 }
+# `uak extend ID --add ENTRY --why TEXT` (UAK-278): the owner of a CLAIMED task adds ONE entry to its Paths by itself, when
+# every check below passes; anything else stays a human's amend. Why (2026-12-01 to 03): five times an author found that
+# its fix needed one more region its plan did not name (a row of a table, the function that prints a message), stopped
+# and waited for the human to write and publish an amend; twice it ran out of context while it waited.
+# extend_args: the arguments, read by bin/uak before the parsing every task command shares (EXTEND_ID, EXTEND_ADD,
+# EXTEND_WHY, EXTEND_WAY); what needs no Git is refused here: a usage error exits 2, a folder, a pattern or a path only a
+# human changes is refused (exit 3) before any fetch.
 extend_args() {
+  local usage="Usage: extend ID --add ENTRY --why TEXT (one region PATH#NAME, PATH#new:NAME, a row PATH#row:KEY, or one file of the base)."
+  local a=no w=no e id norm seg rest why
   while [ "$#" -gt 0 ]; do
-    case "$1" in --add) EXTEND_ADD=$2; shift 2;; --why) EXTEND_WHY=$2; shift 2;; *) EXTEND_ID=$1; shift;; esac
+    case "$1" in
+      --add|--why)
+        [ "$#" -gt 1 ] || UAK_CODE=invalid-option die "Missing value for $1. $usage"
+        case "$1:$a:$w" in --add:yes:*|--why:*:yes) UAK_CODE=invalid-option die "extend takes one $1: it adds one entry for one reason. $usage";; esac
+        if [ "$1" = --add ]; then EXTEND_ADD=$2; a=yes; else EXTEND_WHY=$2; w=yes; fi
+        shift 2;;
+      -*) UAK_CODE=invalid-option die "Invalid option $1 for extend. $usage";;
+      *) [ -z "$EXTEND_ID" ] || UAK_CODE=invalid-option die "Unexpected argument: $1 (a --why of several words goes in quotes). $usage"
+         EXTEND_ID=$1; shift;;
+    esac
   done
+  [ -n "$EXTEND_ID" ] || die "Missing ID. $usage"
+  id=$(norm_id "$EXTEND_ID"); valid_id "$id" || bad_id "$EXTEND_ID"
+  [ -n "$EXTEND_ADD" ] || die "extend needs --add ENTRY. $usage"
+  why=$(one_line "$EXTEND_WHY"); why=${why#"${why%%[![:space:]]*}"}; why=${why%"${why##*[![:space:]]}"}; EXTEND_WHY=$why
+  [ -n "$why" ] || die "extend needs --why TEXT: one sentence of why the fix needs $EXTEND_ADD (the human and the reviewer read it). $usage"
+  [ "${#why}" -le 300 ] || die "--why is ${#why} characters, at most 300: one sentence of why the fix needs $EXTEND_ADD."
+  e=$EXTEND_ADD
+  # The entry is shown inside suggested commands ("uak msg human ..."): no character a shell reads there.
+  rest=${e//\\#/}
+  case "$rest" in
+    *[[:space:]]*|*[[:cntrl:]]*|*'"'*|*"'"*|*'`'*|*'$'*|*'|'*|*';'*|*'&'*|*'<'*|*'>'*|*'\'*|*'!'*)
+      die "--add takes one entry with no space, quote, backslash (but \\# for a # of a file name) or shell character: $e";;
+    '#'*) die "--add $e names no file: write PATH#NAME.";;
+  esac
+  # The way out, in every refusal from here on (the why without what a shell would read inside double quotes).
+  why=${why//\"/\'}; why=${why//\`/\'}; why=${why//\$/}; why=${why//\\//}
+  EXTEND_WAY="The way out: ask the human for an amend: uak msg human \"$id needs $e in its Paths: $why\" (the human publishes it with uak plan FILE --amend)."
+  case "$e" in
+    */|.|./) conflict "$e is a folder: extend adds one file or one region of a file, never a folder (everything under it). $EXTEND_WAY";;
+    *'*'*|*'?'*|*'{'*|*'}'*) conflict "$e is a pattern: extend adds one file or one region of a file, never a pattern of many. $EXTEND_WAY";;
+  esac
+  case "${e//\\#/}" in
+    *,*) die "--add takes ONE entry, and $e names several: run extend once for each (Extend-Max bounds how many).";;
+  esac
+  # A [ outside a whole segment [name] (a route such as app/[id]/page.tsx) is a glob to the Paths reader.
+  rest=${e%%#*}
+  while [ -n "$rest" ]; do
+    seg=${rest%%/*}
+    case "$seg" in \[*\]) ;; *'['*|*']'*) conflict "$e is a pattern: extend adds one file or one region of a file, never a pattern of many. $EXTEND_WAY";; esac
+    case "$rest" in */*) rest=${rest#*/};; *) rest=;; esac
+  done
+  if ! norm=$(normalize_paths "$e" 2>&1); then
+    norm=$(printf '%s\n' "$norm" | sed 's/^uak: //' | head -n 2 | tr '\n' ' ')
+    die "${norm:-$e is not a path inside the repository (relative, without ..). }An entry is a file or PATH#NAME inside the repository."
+  fi
+  [ "$(printf '%s\n' "$norm" | wc -l | tr -d ' ')" = 1 ] || die "--add takes ONE entry, and $e names several: run extend once for each."
+  [ "$norm" != . ] || conflict "$e is the whole repository: extend adds one file or one region of a file, never a folder. $EXTEND_WAY"
+  if why=$(extend_human_path "${norm%%$'\t'*}"); then
+    UAK_CODE=human-only conflict "$e is $why; extend never adds such an entry, only a human's amend does. $EXTEND_WAY"
+  fi
+  return 0
 }
-extend_human_path() { return 1; }
-extend_mutate() { MUTATE_NOOP=yes; say "OK extend $ID"; }
+# A path that only a human changes, as the merge gate decides (rm_gate_scope): the gate's shared list (UAK_SHARED_RES, and
+# what it adds under Merge-Engine ci: .github/ and the guard), matched as the gate matches it, on "/lower-case/path/", with
+# test data under a fixtures directory let through as the gate lets it through; plus the backlog and the owners file. Two
+# kinds of the gate's list go on to extend's other checks: the engine's own code (lib/, uak, uak-coordination: its merge is
+# the human's, the reserve is the claims' business) and contracts and types (an OWNERS row decides: check_owners). With a
+# tree of the base ($2, `ls-tree -r -t` lines) and its Generated: paths ($3, lower case): a symbolic link (the path or a
+# folder above it) and a generated file. $1 is the path as normalize_paths prints it. Prints what it is, status 0; else 1.
+# tests/test_extend.py runs every path the gate sends to a human through extend, so the two lists cannot drift.
+extend_human_path() {
+  local lp="/$1/" t pre why= fx=no
+  for t in /fixtures/ /testdata/ /__fixtures__/ /test-fixtures/; do
+    case "$lp" in *"$t"*) ;; *) continue;; esac
+    pre=${lp%%"$t"*}/
+    case "$pre" in */contracts/*|*/types/*|*/shared-types/*|*/migrations/*|*/db/migration/*|*/.github/*|*/.uak/*|*/.githooks/*) ;; *) fx=yes;; esac
+  done
+  if [ "$fx" = no ]; then
+    for t in $UAK_SHARED_RES /.uak/bin/guard/ /.github/ /.uak/tasks.md/ /.uak/owners.md/; do
+      case "$t" in /.uak/bin/uak/|/.uak/bin/lib/|/.uak/bin/uak-coordination/|/contracts/|/types/|/shared-types/) continue;; esac
+      case "$lp" in *"$t"*) ;; *) continue;; esac
+      case "$t" in
+        /.uak/project.md/) why="the project's settings (.uak/PROJECT.md)";;
+        /.uak/tasks.md/) why="the backlog (.uak/TASKS.md)";;
+        /.uak/owners.md/) why="the owners file (.uak/OWNERS.md)";;
+        /.github/*|/.gitlab-ci.yml/|/azure-pipelines.yml/) why="part of the CI (the workflows and the rest of .github/)";;
+        /.githooks/) why="a git hook";;
+        /.uak/bin/guard/) why="the guard";;
+        /.uak/bin/smoke/|/.uak/bin/smoke-project/|/.uak/bin/.smoke-project.provenance/) why="part of the smoke";;
+        /.uak/bin/secret-scan/) why="the secret scan";;
+        /migrations/|/db/migration/) why="a migration";;
+        /hackathon.md/) why="the event's file (hackathon.md)";;
+        *lock*|/go.sum/) why="a lock file";;
+        *) why="a shared resource the merge gate sends to a human";;
+      esac
+      break
+    done
+  fi
+  if [ -z "$why" ] && [ -n "${2:-}" ] && [ -f "$2" ]; then
+    UAK_EX_P=$1 awk -F'\t' 'BEGIN { p = ENVIRON["UAK_EX_P"] }
+      substr($1, 1, 7) == "120000 " { q = tolower($2); if (q == p || index(p, q "/") == 1) { f = 1; exit } } END { exit !f }' "$2" &&
+      why="a symbolic link in the base (or under one): what it points to is not what the Paths would name"
+  fi
+  if [ -z "$why" ] && [ -n "${3:-}" ] && [ -f "$3" ] && grep -qxF -- "$1" "$3"; then
+    why="a generated file (Generated: in PROJECT.md: the gate accepts it when it matches its command, so it needs no entry; change what it is generated from)"
+  fi
+  [ -n "$why" ] || return 1
+  printf '%s\n' "$why"
+}
+# The transaction (claims, like a claim: two agents extending into one free region at the same moment, one push wins and
+# the other is judged again on the new state). Every refusal comes before the first write and names the way out.
+extend_mutate() {
+  local e=$EXTEND_ADD way=$EXTEND_WAY who st max n norm path spec c on line kind out code old_p new_p tab=$'\t'
+  DONE_HINT=
+  [ -f "$CLAIM" ] && [ -f "$RECORD" ] || UAK_CODE=no-claim conflict "$ID has no live claim: extend widens the Paths of a task you hold (CLAIMED). $way"
+  who=$(field "$CLAIM" Owner)
+  [ "$who" = "$AGENT" ] || UAK_CODE=not-owner conflict "$ID belongs to $who: only its owner extends its Paths. $way"
+  require_owner
+  st=$(field "$RECORD" State)
+  [ "$st" = CLAIMED ] && [ "$(field "$CLAIM" State)" = CLAIMED ] ||
+    conflict "$ID is ${st:-AVAILABLE}: extend widens the Paths of a CLAIMED task only (a task in REVIEW is judged on the Paths it was handed in with). $way"
+  [ -z "$(field "$CLAIM" Narrowed)" ] ||
+    conflict "$ID's claim was narrowed at its hand-in to what its branch changed (Holds: $(field "$CLAIM" Holds)): extend does not widen a narrowed claim. $way"
+  check_renewable
+  uak_cfg_var "$TXROOT/coord-source" Extend-Max 3; max=$CFG
+  case "$max" in ''|*[!0-9]*) UAK_CODE=extend-limit conflict "Extend-Max in PROJECT.md is '$max', not a whole number: extend stays off until the human fixes it. $way";; esac
+  [ "${#max}" -le 4 ] || max=9999
+  max=$((10#$max))
+  [ "$max" -gt 0 ] || UAK_CODE=extend-limit conflict "extend is off in this project (Extend-Max: 0 in PROJECT.md): an author does not widen its own Paths here. $way"
+  n=$(grep -c -- "^- [0-9]* | extend $ID | " "$TX/DECISIONS.md" 2>/dev/null) || n=0
+  [ "$n" -lt "$max" ] ||
+    UAK_CODE=extend-limit conflict "$ID already has $n extensions, the most Extend-Max allows ($max, PROJECT.md; 3 when absent): a fix that keeps growing is the human's to rescope. $way"
+  normalize_paths "$e" > "$TXROOT/paths-request" 2>/dev/null || die "Invalid entry: $e."
+  norm=$(cat "$TXROOT/paths-request"); path=${norm%%"$tab"*}; spec=
+  case "$norm" in *"$tab"*) spec=${norm#*"$tab"};; esac
+  old_p=$(field "$CLAIM" Paths)
+  # Already held by its own Paths (the same entry, the whole file, a folder above it, Class for Class.method): nothing to do.
+  normalize_paths "$old_p" > "$TXROOT/extend-mine" 2>/dev/null || : > "$TXROOT/extend-mine"
+  if UAK_EX_P=$path UAK_EX_S=$spec awk -F'\t' 'BEGIN { p = ENVIRON["UAK_EX_P"]; s = ENVIRON["UAK_EX_S"] }
+      $1 == "." || index(p, $1 "/") == 1 || ($1 == p && (NF == 1 || $2 == s || (s != "" && $2 !~ /:/ && index(s, $2 ".") == 1))) { f = 1; exit }
+      END { exit !f }' "$TXROOT/extend-mine"; then
+    MUTATE_NOOP=yes
+    say "OK extend $ID | $e is already in its Paths: nothing added, nothing counted"
+    say "Paths: $old_p"
+    return 0
+  fi
+  # The base as the remote has it: a file (not a folder, a link or a generated file), and the region there.
+  git -C "$TX" ls-tree -r -t -z --full-tree refs/uak/config > "$TXROOT/extend-tree-z" 2>/dev/null ||
+    conflict "Could not read the base $BASE to check $e. Nothing was written; run extend again."
+  tr '\n\000' '\001\n' < "$TXROOT/extend-tree-z" > "$TXROOT/extend-tree"
+  uak_generated_list < "$TXROOT/coord-source" | cut -f 1 | tr '[:upper:]' '[:lower:]' > "$TXROOT/extend-gen"
+  if line=$(extend_human_path "$path" "$TXROOT/extend-tree" "$TXROOT/extend-gen"); then
+    UAK_CODE=human-only conflict "$e is $line; extend never adds such an entry, only a human's amend does. $way"
+  fi
+  kind=$(UAK_EX_P=$path awk -F'\t' 'BEGIN { p = ENVIRON["UAK_EX_P"] } tolower($2) == p { split($1, m, " "); print m[1] " " m[2]; exit }' "$TXROOT/extend-tree")
+  case "$kind" in
+    '') conflict "$e is not a file of the base ($BASE): extend adds a file that exists, or a region of one (PATH#new:NAME for a function or block you create). A new file is a new reserve that could be a folder (everything under its name). $way";;
+    *' tree') conflict "$e is a folder of the base: extend adds one file or one region of a file, never a folder (everything under it). $way";;
+    *' blob') ;;
+    *) conflict "$e is not a plain file of the base ($kind): extend adds a file or a region of one. $way";;
+  esac
+  if [ -n "$spec" ]; then
+    printf '%s\n' "$norm" > "$TXROOT/extend-spec"
+    out=$(regions_py plan --repo "$TX" --rev refs/uak/config --rev-name "$BASE" --specs "$TXROOT/extend-spec") || {
+      out=$(printf '%s\n' "$out" | head -n 3 | tr '\n' ' ')
+      case "$spec" in
+        new:*|*:new:*) conflict "$e is not new in the base ($BASE): ${out}A region that exists is named without new:. $way";;
+        *) conflict "$e is not in the base ($BASE) as written: ${out}Regions are names in the base; a function or block you create is PATH#new:NAME. $way";;
+      esac; }
+  fi
+  # An OWNERS row of another task, or a shared resource (lock file, migration, contract) no row gives it: check_owners, the
+  # claim's own check, its first sentence kept.
+  rm -f "$TXROOT/extend-refusal"
+  ( conflict() { printf '%s\t%s\n' "${UAK_CODE:-conflict}" "$*" > "$TXROOT/extend-refusal"; exit 3; }; check_owners ) || {
+    c=$?; [ -s "$TXROOT/extend-refusal" ] || exit "$c"
+    IFS="$tab" read -r code line < "$TXROOT/extend-refusal"
+    UAK_CODE=$code conflict "${line%%;*}: extend does not add it to $ID. $way"
+  }
+  # Another live task (CLAIMED, BLOCKED or REVIEW) by what it holds now (held_norm: a narrowed reserve freed the rest).
+  for c in "$TX"/claims/*.md; do
+    [ -f "$c" ] && [ "$c" != "$CLAIM" ] || continue
+    held_norm "$c" > "$TXROOT/other-paths" 2>/dev/null ||
+      UAK_CODE=overlap conflict "The Paths of $(field "$c" ID) do not parse, so nothing says it does not hold $e. $way"
+    overlaps "$TXROOT/paths-request" "$TXROOT/other-paths" || continue
+    on=$(overlap_on "$TXROOT/paths-request" "$TXROOT/other-paths"); on=${on#*"$tab"}
+    UAK_CODE=overlap conflict "$e overlaps what $(field "$c" ID) (claimed by $(field "$c" Owner)) holds now${on:+ ($on)}: extend never takes a part of another live task. To wait instead: uak wait $(field "$c" ID) --for free $e (once). $way"
+  done
+  # Every check passed: the record and the claim, the backlog (an amend section that differs only in its Paths), the
+  # record's Extended: line (what UAK-279 shows the reviewer), the worklog, DECISIONS.md and one message to the human.
+  new_p=${old_p:+$old_p, }$e
+  UAK_EX_PATHS=$new_p awk -v id="$ID" 'BEGIN { P = ENVIRON["UAK_EX_PATHS"] }
+    /^## [A-Z][A-Z0-9]*-[0-9]/ { if (on) exit; on = ($2 == id) }
+    /^# / { if (on) exit }
+    on && !d { s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-?[[:space:]]*/, "", s)
+      if (index(s, "Paths:") == 1) { k = index($0, "Paths"); r = substr($0, k + 5); match(r, /^(\*\*)?:(\*\*)?/)
+        $0 = substr($0, 1, k + 4) substr(r, 1, RLENGTH) " " P; d = 1 } }
+    on { print }
+    END { exit !d }' "$BACKLOG" > "$TXROOT/extend-section" ||
+    conflict "$ID has no Paths line in the backlog to amend, so extend cannot carry $e there. Nothing was written. $way"
+  put "$RECORD" Paths "$new_p"; put "$CLAIM" Paths "$new_p"
+  printf 'Extended: %s | %s | %s | %s\n' "$e" "$AGENT" "$NOW" "$(printf '%s' "$EXTEND_WHY" | tr '|' '/')" >> "$RECORD"
+  mkdir -p "$TX/backlog"
+  [ -f "$TX/backlog/AMEND.md" ] || printf '%s\n' '# Amended tasks (uak plan --amend)' '' \
+    'Append-only; the last section of an ID replaces its section in the backlog. Why: Paths can grow before review.' '' > "$TX/backlog/AMEND.md"
+  { printf '\n'; cat "$TXROOT/extend-section"; } >> "$TX/backlog/AMEND.md"
+  [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n\nCoordination decisions on the claims branch.\n" > "$TX/DECISIONS.md"
+  printf '%s\n' "- $NOW | extend $ID | $AGENT | +$e | Why: $(printf '%s' "$EXTEND_WHY" | tr '|' '/')" >> "$TX/DECISIONS.md"
+  STATE=CLAIMED; event "Paths extended: +$e · why: $EXTEND_WHY"
+  msg_append human human "$ID" "$ID: Paths extended by $AGENT: $e · $EXTEND_WHY"
+  DONE_HINT="Paths: $new_p"
+  ! printf '%s\n' "$path" | grep -Eq "$TF_PROTECT" ||
+    DONE_HINT="$DONE_HINT"$'\n'"NOTE: $e is an existing test file: extend let the task change it, and tests only grow still holds (add cases; changing or deleting its existing lines needs the human's allow --tests)."
+  return 0
+}

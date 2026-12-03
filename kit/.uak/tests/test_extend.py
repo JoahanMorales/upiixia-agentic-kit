@@ -247,7 +247,7 @@ def scene_main(r):
     res["owned"] = ext(r, f, 0, "HACK-001", "app/owned.py", now=1000016)
     res["shapes"] = {e: ext(r, f, 0, "HACK-001", e, now=1000017) for e in
                      ("app/", "app", "app/*.py", ".", "docs/{a,b}.md", "app/core.py#alpha,#beta", "#beta",
-                      "app/core.py#delta", "app/new.py", "app/core.py#new:beta", "../outside.py")}
+                      "app/core.py#zeta", "app/new.py", "app/core.py#new:beta", "../outside.py")}
     res["why_empty"] = ext(r, f, 0, "HACK-001", "app/core.py#beta", why="  ", now=1000018)
     res["why_long"] = ext(r, f, 0, "HACK-001", "app/core.py#beta", why="w" * 301, now=1000018)
     res["tip_refused"] = claims_tip(r, f)
@@ -400,8 +400,8 @@ def extend_adds_a_free_region_to_the_owners_paths(r):
         expect(shapes[e][0].get("exit") in (2, 3) and ("folder" in text or "pattern" in text), "%s is refused as a folder or a pattern: %s" % (e, text[-1500:]))
     for e in ("app/core.py#alpha,#beta", "#beta", "../outside.py"):
         expect(shapes[e][0].get("exit") == 2, "%s is refused as no single entry: %s" % (e, shapes[e][1][-1500:]))
-    text = refused(shapes["app/core.py#delta"], "conflict", "app/core.py#delta", "not in the base")
-    way_out(text, "app/core.py#delta")
+    text = refused(shapes["app/core.py#zeta"], "conflict", "app/core.py#zeta", "not in the base")
+    way_out(text, "app/core.py#zeta")
     text = refused(shapes["app/core.py#new:beta"], "conflict", "app/core.py#new:beta")
     text = refused(shapes["app/new.py"], "conflict", "app/new.py", "not a file of the base")
     way_out(text, "app/new.py")
@@ -497,8 +497,9 @@ def extend_is_refused_past_the_bound(r):
 def extend_changes_no_acceptance_text(r):
     res = scene("main")
     for p in ("tasks/HACK-001.md", "claims/HACK-001.md"):
-        old = [l for l in res["before"][p].splitlines() if not l.startswith("Paths: ")]
-        new = [l for l in res["after"][p].splitlines() if not l.startswith(("Paths: ", "Extended: "))]
+        # Events: is the worklog's event count (one more event), bookkeeping of every command, not a field of the task.
+        old = [l for l in res["before"][p].splitlines() if not l.startswith(("Paths: ", "Events: "))]
+        new = [l for l in res["after"][p].splitlines() if not l.startswith(("Paths: ", "Extended: ", "Events: "))]
         expect(old == new, "%s changes only in Paths and Extended: %s\n---\n%s" % (p, res["before"][p], res["after"][p]))
     crit = lambda s: s[s.index("Criteria:"):s.index("Events:")] if "Criteria:" in s and "Events:" in s else s  # noqa: E731
     expect(crit(res["status_before"]) == crit(res["status_after"]) and "Criteria:" in res["status_after"],
