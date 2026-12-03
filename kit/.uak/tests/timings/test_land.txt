@@ -1,2 +1,3 @@
-ci 22
-windows 147
+# UAK-276: estimated from a local run (10 cases, 110 s on Linux under load); macOS about 2x, Windows runs three cases
+ci 330
+windows 240

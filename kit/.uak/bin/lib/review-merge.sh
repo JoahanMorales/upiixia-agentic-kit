@@ -2589,6 +2589,124 @@ merge_run_gate() {
   [ -z "${RM_REGENERATED:-}" ] || say "NOTE $ID: the gate regenerated $RM_REGENERATED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   [ -z "${RM_ROWS_JOINED:-}" ] || say "NOTE $ID: the gate joined the rows of $RM_ROWS_JOINED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
 }
-# UAK-276 stub: land ID --reason TEXT.
-land_ready() { return 1; }
-land_run() { say "LAND $ID | not implemented"; return 3; }
+# land ID --reason TEXT (UAK-276): the human's merge in one command. Why (2026-12-01 to 03): after MERGE_HUMAN the person
+# checked that the pull request was mergeable and green, merged it on the forge, updated the main checkout and ran
+# `UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID --reason TEXT` from memory, ten times in three days.
+# land_ready REPO N: reads pull request N (GH_Q_PR, bounded and whole: gh_whole; mergeable null is read again twice, 2 s
+# apart, while the forge computes it). 2: merged (LAND_MERGE, its merge commit). 0: open and ready to merge at LAND_HEAD:
+# the base and branch are the task's, the gate's approval_check passes for that head, the forge says it merges with no
+# conflict, and rm_ci_commit finds every required check of that head green. 1: not (LAND_CODE land-not-ready, or
+# forge-unread for a read that failed or was not whole: never a guess; LAND_WHY says what failed and what to do).
+land_ready() {
+  local repo=$1 n=$2 f="$TXROOT/land-pr" try=0 bad v
+  LAND_CODE=land-not-ready LAND_WHY= LAND_MERGE=
+  while :; do
+    try=$((try + 1))
+    if ! gh_whole "$f" api "repos/$repo/pulls/$n" --jq "$GH_Q_PR"; then
+      LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for pull request #$n ($GH_UNREAD)"; return 1
+    fi
+    IFS='|' read -r LAND_HEAD LAND_PR_BASE LAND_PR_REF LAND_PR_STATE LAND_PR_MERGED LAND_PR_MERGEABLE LAND_PR_MSTATE LAND_MC LAND_PR_N LAND_TITLE < "$f.rows"
+    bad=
+    [ "$(wc -l < "$f.rows" | tr -d ' ')" = 1 ] || bad="$(wc -l < "$f.rows" | tr -d ' ') rows for one pull request"
+    for v in "$LAND_HEAD" "${LAND_MC:-0000000000000000000000000000000000000000}"; do
+      [ -n "$bad" ] || { [ "${#v}" -eq 40 ] && case "$v" in *[!0-9a-f]*) false;; esac; } || bad="a commit that is not a SHA: $v"
+    done
+    [ -n "$bad" ] || case "$LAND_PR_STATE:$LAND_PR_MERGED" in open:false|closed:false|closed:true) ;; *) bad="an unknown state: $LAND_PR_STATE, merged $LAND_PR_MERGED";; esac
+    [ -n "$bad" ] || case "$LAND_PR_MERGEABLE" in true|false|null) ;; *) bad="an unknown mergeable: $LAND_PR_MERGEABLE";; esac
+    [ -n "$bad" ] || case "$LAND_PR_MSTATE" in clean|dirty|unstable|blocked|behind|unknown|has_hooks|draft) ;; *) bad="an unknown mergeable_state: $LAND_PR_MSTATE";; esac
+    [ -n "$bad" ] || [ "$LAND_PR_N" = "$n" ] || bad="pull request number $LAND_PR_N, not $n"
+    [ -n "$bad" ] || { [ -n "$LAND_PR_BASE" ] && [ -n "$LAND_PR_REF" ]; } || bad='no base or head branch'
+    [ -z "$bad" ] || { LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for pull request #$n ($(one_line "$bad" | cut -c 1-160))"; return 1; }
+    if [ "$LAND_PR_MERGED" = true ]; then
+      [ -n "$LAND_MC" ] || { LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for pull request #$n (merged, with no merge commit)"; return 1; }
+      LAND_MERGE=$LAND_MC; return 2
+    fi
+    [ "$LAND_PR_STATE" = open ] || { LAND_WHY="pull request #$n was closed without a merge: reopen it on the forge, or hand in another (bash .uak/bin/uak done $ID --pr URL)"; return 1; }
+    [ "$LAND_PR_MERGEABLE" = null ] && [ "$try" -lt 3 ] || break
+    sleep 2
+  done
+  [ "$LAND_PR_REF" = "$(field "$RECORD" Branch)" ] && [ "$LAND_PR_BASE" = "$BASE" ] || {
+    LAND_WHY="pull request #$n merges $LAND_PR_REF into $LAND_PR_BASE, not $ID's branch $(field "$RECORD" Branch) into $BASE"; return 1; }
+  if ! approval_check "$LAND_HEAD" "$PR_URL"; then
+    case "$RM_REASON" in 'GitHub API could not verify'*) LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for the approval of head ${LAND_HEAD:0:7} ($RM_REASON)"; return 1;; esac
+    LAND_WHY="no approval of the head ${LAND_HEAD:0:7} by a reviewer who is not the author ($RM_REASON). Another identity reviews that commit: bash .uak/bin/uak review $ID --sha $LAND_HEAD --verdict approve"; return 1
+  fi
+  case "$LAND_PR_MERGEABLE:$LAND_PR_MSTATE" in
+    *:draft) LAND_WHY="pull request #$n is a draft: mark it ready for review on the forge"; return 1;;
+    false:*|*:dirty) LAND_WHY="pull request #$n conflicts with $BASE (mergeable $LAND_PR_MERGEABLE, $LAND_PR_MSTATE): its owner merges $BASE into the branch, and the new head needs its review"; return 1;;
+    null:*) LAND_WHY="GitHub says its mergeability is not computed yet for pull request #$n (read 3 times): run land again in a minute"; return 1;;
+  esac
+  uak_cfg_var "$TXROOT/coord-source" Merge-Engine-Checks ''; RM_ENGINE_CHECKS=$CFG
+  rm_ci_commit "$repo" "$LAND_HEAD" || { [ "$RM_CI_UNREAD" != yes ] || LAND_CODE=forge-unread; LAND_WHY=${RM_REASON#Merge-Engine ci: }; return 1; }
+  return 0
+}
+# land_run: who (a human, by integrate_human_only, from the main checkout with no tracked change), the task (REVIEW, a pull
+# request of this GitHub remote), land_ready, then `gh pr merge --merge --match-head-commit HEAD` with its own message,
+# a fetch of the base (and a fast-forward of the main checkout when it is on the base), and the record by
+# `integrate ID --integrated MERGE --reason TEXT` run as that human. One line a step. Run again after the forge merged, it
+# skips the checks and the merge and only records. Without gh, or off GitHub, it prints the two steps by hand.
+land_run() {
+  local gd common main st repo n rc=0 out m line why ch q
+  gd=$(cd "$(git -C "$ROOT" rev-parse --absolute-git-dir)" 2>/dev/null && pwd -P) || gd=
+  common=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || common=
+  main=${common%/.git}
+  [ "$gd" = "$common" ] || UAK_CODE=human-only conflict "land runs from the main checkout, never a task worktree${UAK_AGENT:+ (here UAK_AGENT is $UAK_AGENT)}: cd \"$main\" && UAK_HUMAN=${HUMAN:-NAME} UAK_AGENT= bash .uak/bin/uak land $ID --reason \"…\""
+  why=
+  [ -n "$HUMAN" ] || why="no UAK_HUMAN in the shell"
+  [ -n "$why" ] || [ -z "${UAK_AGENT:-}" ] || why="UAK_AGENT is $UAK_AGENT"
+  [ -n "$why" ] || integrate_human_only || why="$AGENT is not $HUMAN"
+  ATTEMPT=land; fresh_state; coord_init; RECORD=$(task_file)
+  [ -n "$why" ] || integrate_human_only || why="$HUMAN works on claims as an agent"
+  [ -z "$why" ] || UAK_CODE=human-only conflict "land is a human's command ($why): the person runs UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak land $ID --reason \"…\" in their own shell, from the main checkout. An agent asks: bash .uak/bin/uak msg human \"$ID: please land it\""
+  st=$(field "$RECORD" State 2>/dev/null)
+  if [ "$st" = INTEGRATED ]; then say "OK land $ID | already INTEGRATED ($(field "$RECORD" Merge-Commit | cut -c 1-7)); nothing to do"; return 0; fi
+  [ "$st" = REVIEW ] || UAK_CODE=land-not-ready conflict "land $ID: it is ${st:-AVAILABLE}, not REVIEW: land merges a task handed in for review (bash .uak/bin/uak done $ID --pr URL)"
+  PR_URL=$(field "$RECORD" PR)
+  repo=$(printf '%s\n' "$REMOTE_URL" | sed 's@^git\@github.com:@@;s@^ssh://git\@github.com/@@;s@^https://github.com/@@;s@\.git$@@')
+  why=
+  case "$REMOTE_URL" in *github.com[:/]*) ;; *) why="the remote is not on GitHub";; esac
+  [ -n "$why" ] || command -v gh >/dev/null 2>&1 || why="gh is not on PATH"
+  if [ -n "$why" ]; then
+    q=$(printf '%s' "$(one_line "$LAND_REASON")" | sed 's/[\\"$`]/\\&/g')
+    say "LAND $ID | $why: nothing changed. The two steps by hand:"
+    say "  1. merge ${PR_URL:-the pull request} on the forge with a merge commit (not squash or rebase), once it is approved at its head and its required checks are green"
+    say "  2. UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak integrate $ID --integrated SHA --reason \"$q\"   (SHA: that merge commit)"
+    UAK_CODE=land-not-ready conflict "land $ID: $why, so it merges nothing; the two steps above do it by hand."
+  fi
+  printf '%s\n' "$PR_URL" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' &&
+    [ "$(printf '%s' "${PR_URL#https://github.com/}" | sed 's@/pull/.*@@' | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ] ||
+    UAK_CODE=land-not-ready conflict "land $ID: its PR (${PR_URL:-none}) is not a pull request of $repo on GitHub: hand it in with that URL (bash .uak/bin/uak done $ID --pr URL)"
+  n=${PR_URL##*/}
+  ch=$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | head -n 3 | cut -c 4- | tr '\n' ' ')
+  [ -z "$ch" ] || UAK_CODE=land-not-ready conflict "land $ID: the main checkout has changes to tracked files (${ch% }): land fast-forwards it after the merge; commit or stash them first. Nothing changed."
+  land_ready "$repo" "$n" || rc=$?
+  case $rc in
+    0) say "LAND $ID | checked: head ${LAND_HEAD:0:7} approved by $APPROVED_BY (author $(field "$RECORD" Owner)), mergeable ($LAND_PR_MSTATE), required checks green: $RM_CI_CHECKS"
+       if ! gh_read "$TXROOT/land-merge" pr merge "$n" -R "$repo" --merge --match-head-commit "$LAND_HEAD" \
+            --subject "Merge pull request #$n: $LAND_TITLE" --body "Landed $ID by $HUMAN: $(one_line "$LAND_REASON")"; then
+         UAK_CODE=land-not-ready conflict "land $ID: gh pr merge at head ${LAND_HEAD:0:7} did not succeed ($(cat "$TXROOT/land-merge.err" "$TXROOT/land-merge" 2>/dev/null | tr '\r\n' '  ' | sed 's/  */ /g;s/ $//' | cut -c 1-240)). Nothing was recorded. Run it again: bash .uak/bin/uak land $ID --reason \"…\"; if the forge merged it, land only records it; if the head moved, the new head needs its review first."
+       fi
+       rc=0; land_ready "$repo" "$n" || rc=$?
+       [ "$rc" = 2 ] || UAK_CODE=${LAND_CODE:-land-not-ready} conflict "land $ID: the forge took the merge, but pull request #$n does not read as merged${LAND_WHY:+ ($LAND_WHY)} (a merge queue or auto-merge?). Nothing was recorded: run land $ID again once it is merged."
+       m=$LAND_MERGE
+       say "LAND $ID | merged: #$n at head ${LAND_HEAD:0:7}, merge commit ${m:0:7} (Merge pull request #$n: $LAND_TITLE)";;
+    2) m=$LAND_MERGE
+       say "LAND $ID | merged already: #$n at merge commit ${m:0:7} (merged on the forge before this run); the checks and the merge are skipped";;
+    *) UAK_CODE=$LAND_CODE conflict "land $ID: $LAND_WHY. Nothing changed.";;
+  esac
+  git -C "$ROOT" fetch -q "$REMOTE" "+refs/heads/$BASE:refs/remotes/$REMOTE/$BASE" 2> "$TXROOT/land-fetch" ||
+    gitfail "land $ID: the fetch of $BASE failed ($(head -n 1 "$TXROOT/land-fetch")). Pull request #$n is merged on the forge (${m:0:7}): run land $ID again to record it."
+  git -C "$ROOT" merge-base --is-ancestor "$m" "refs/remotes/$REMOTE/$BASE" 2>/dev/null ||
+    UAK_CODE=land-not-ready conflict "land $ID: the merge commit ${m:0:7} is not on $REMOTE/$BASE yet: run land $ID again in a minute (it only records)."
+  line="the main checkout is on $(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null || printf 'a detached HEAD'); left as it was"
+  if [ "$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)" = "$BASE" ]; then
+    if git -C "$ROOT" merge -q --ff-only "refs/remotes/$REMOTE/$BASE" > "$TXROOT/land-ff" 2>&1; then line="the main checkout is at $(git -C "$ROOT" rev-parse --short HEAD)"
+    else line="the main checkout did not fast-forward ($(one_line "$(head -n 2 "$TXROOT/land-ff")" | cut -c 1-160)); left as it was"; fi
+  fi
+  say "LAND $ID | fetched: $REMOTE/$BASE at $(git -C "$ROOT" rev-parse --short "refs/remotes/$REMOTE/$BASE"); $line"
+  rc=0
+  out=$(cd "$ROOT" && unset UAK_JSON UAK_JSON_META && UAK_HUMAN=$HUMAN UAK_AGENT= bash "$UAK_BIN/uak" integrate "$ID" --integrated "$m" --reason "$LAND_REASON" 2>&1) || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ "$rc" = 0 ] || UAK_CODE=land-not-ready conflict "land $ID: integrate did not record it (above). Pull request #$n is merged on the forge (${m:0:7}): fix what integrate says, then run land $ID again (it only records)."
+  say "LAND $ID | recorded: INTEGRATED with merge commit ${m:0:7} (integrate, as $HUMAN)"
+}

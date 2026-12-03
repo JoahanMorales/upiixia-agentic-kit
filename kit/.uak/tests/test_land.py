@@ -23,10 +23,12 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
   a_second_land_finishes_after_the_forge_merged  merged on the forge, then the connection dropped: the next land only
                                                  records (no second merge, no checks); a third says INTEGRATED
   land_without_gh_prints_the_manual_steps        no gh on PATH, or a remote not on GitHub: the two steps, nothing changed
+  land_refuses_a_dirty_main_checkout             a tracked change in the main checkout: refused before the forge is asked
 
 Real Git, real `uak` (claims review mode, as this repository) on local bare remotes; the forge is the `gh` stand-in of
 test_merge_train.py for the checks, wrapped by one that answers the pull request read (GH_Q_PR) and `gh pr merge` the
 way GitHub does (a merge commit pushed to the bare remote; refused when the head is not --match-head-commit).
+Windows runs three cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
 Standard library only. Run: python3 kit/.uak/tests/test_land.py [--case NAME] [--package KIT]."""
 import argparse
 import importlib.machinery
@@ -431,10 +433,28 @@ def land_without_gh_prints_the_manual_steps(r):
     return "no gh and a remote off GitHub: the manual steps, nothing changed"
 
 
+def land_refuses_a_dirty_main_checkout(r):
+    """It fast-forwards the main checkout after the merge, so a tracked change there is a refusal before anything."""
+    f = scene(r, "land-dirty")
+    before = claims_tip(r, f)
+    (f.clones[0] / ".uak/PROJECT.md").write_text("an edit nobody committed\n", encoding="utf-8")
+    out = land(r, f)
+    expect(out.returncode == 3 and "changes to tracked files (.uak/PROJECT.md)" in both(out) and "Nothing changed" in both(out),
+           "a dirty main checkout is refused, saying why: rc %d %s" % (out.returncode, both(out)[-1500:]))
+    nothing_changed(r, f, "dirty", claims_before=before)
+    expect(not calls(r), "the forge was not asked: %s" % calls(r))
+    return "refused before the forge"
+
+
 CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_agent,
          land_is_refused_without_an_approval_of_the_head, land_is_refused_for_an_unmergeable_pr,
          land_is_refused_when_a_required_check_is_not_green, an_unread_forge_refuses_land, land_names_the_head_it_checked,
-         a_second_land_finishes_after_the_forge_merged, land_without_gh_prints_the_manual_steps]
+         a_second_land_finishes_after_the_forge_merged, land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
+# Windows spawns git and bash about six times slower than Linux: the landing, the refusal of an agent and the second landing
+# keep the file near 300 s there; every case runs on Linux and macOS.
+WINDOWS = os.name == "nt"
+WINDOWS_SET = ("land_merges_and_records_an_approved_green_pr", "land_is_refused_to_an_agent",
+               "a_second_land_finishes_after_the_forge_merged")
 
 
 def main():
@@ -444,9 +464,12 @@ def main():
     parser.add_argument("--package", type=Path, default=PACKAGE)
     args = parser.parse_args()
     PACKAGE = tmt.PACKAGE = args.package.resolve()
-    failed = 0
+    failed = skipped = 0
     for case in CASES:
         if args.case and case.__name__ not in args.case:
+            continue
+        if WINDOWS and not args.case and case.__name__ not in WINDOWS_SET:
+            skipped += 1
             continue
         scratch = Path(tempfile.mkdtemp(prefix="uak-land-"))
         t0 = time.monotonic()
@@ -458,7 +481,9 @@ def main():
             print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
         finally:
             rmtree(scratch)
-    print("LAND_RESULT %s failed=%d" % ("PASS" if failed == 0 else "FAIL", failed))
+    print("LAND_RESULT %s failed=%d skipped=%d%s" % ("PASS" if failed == 0 else "FAIL", failed, skipped,
+                                                    " (on Windows only %s run: the others run on Linux and macOS)"
+                                                    % ", ".join(WINDOWS_SET) if skipped else ""))
     return 1 if failed else 0
 
 
