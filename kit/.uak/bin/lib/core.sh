@@ -113,12 +113,14 @@ clock_now() {
   case "$LEASE" in ''|*[!0-9]*|0) die "UAK_LEASE_SECONDS must be positive.";; esac
 }
 identity() {
-  [ -n "$AGENT" ] || AGENT=$(git config --get uak.agent 2>/dev/null || true)
-  [ -n "$AGENT" ] || AGENT=$HUMAN
+  local id_src=UAK_AGENT id_shown
+  [ -n "$AGENT" ] || { id_src="uak.agent of the git config"; AGENT=$(git config --get uak.agent 2>/dev/null || true); }
+  [ -n "$AGENT" ] || { id_src=UAK_HUMAN; AGENT=$HUMAN; }
   # Why (MLB hackathon): 16 "No identity" errors, mostly reviews and inbox from the main checkout, where several
   # agents share one git config: a per-command prefix is the only identity that cannot leak to another agent.
   [ -n "$AGENT" ] || UAK_CODE=no-identity die "No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak $CMD ... (inside a task worktree, .uak-env sets it). A human: UAK_HUMAN=NAME."
-  case "$AGENT" in *[!A-Za-z0-9_.-]*) die "Identity: use letters, digits, dot, dash or underscore.";; esac
+  case "$AGENT" in *[!A-Za-z0-9_.-]*) { id_shown=$(printf '%s' "${AGENT:0:40}" | tr '[:cntrl:]' '?'); [ "${#AGENT}" -le 40 ] && id_shown="\"$id_shown\"" || id_shown="\"$id_shown...\" (cut at 40 characters)"
+        die "Identity: use letters, digits, dot, dash or underscore. Refused: $id_shown, from $id_src."; };; esac
 }
 cleanup() {
   ledger_end "$?"  # first: $? is the command's exit status

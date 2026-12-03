@@ -42,6 +42,11 @@ backlog_read_note() {
   local base=- planned=0
   [ -z "${TX:-}" ] || base=$(git -C "$TX" rev-parse --short refs/uak/config 2>/dev/null) || base=-
   [ -z "${TX:-}" ] || [ ! -f "$TX/backlog/TASKS.md" ] || planned=$(grep -c '^## [A-Z][A-Z0-9]*-[0-9]' "$TX/backlog/TASKS.md" 2>/dev/null || true)
+  local held=1 chan=
+  [ -f "${BACKLOG:-/nonexistent}" ] && held=$(grep -c '^## [A-Z][A-Z0-9]*-[0-9]' "$BACKLOG" 2>/dev/null || true)
+  # Plan-Channel main, as main's PROJECT.md says, and no task anywhere: uak plan is refused in that channel.
+  [ "${held:-0}" -gt 0 ] || [ "$planned" -gt 0 ] || [ ! -s "${TXROOT:-/nonexistent}/coord-source" ] || chan=$(coord_source_field Plan-Channel main)
+  [ "$chan" != main ] || printf '%s ' "Plan-Channel is main and no task is published: a plan reaches agents only through .uak/TASKS.md on $BASE (uak plan is refused in this channel). A human publishes it by a PR (or a push) of .uak/TASKS.md to $BASE."
   printf '%s' "Read: .uak/TASKS.md of main (remote commit $base) + the claims branch's backlog/TASKS.md ($planned planned) + backlog/AMEND.md. Refresh: git fetch origin, then ask whoever ran uak plan to confirm it published (uak status lists what the claims branch has)."
 }
 load_task() {
