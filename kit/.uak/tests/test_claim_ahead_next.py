@@ -16,6 +16,14 @@
                                       old commits rejected, never "reviewed as" the dependency
   done_asks_for_the_pending_take_in   a new hand-in of the dependency not taken in: `done` asks for it first; taken in with
                                       the base, `Ahead-Result` counts it (never "0 redo(s)"); `status` prints the real tip
+  an_offer_ahead_is_told_apart_in_json  `uak --json next` of an offer ahead carries {"ahead": {"task", "on", "commit"}};
+                                      a plain offer's object has no `ahead` key and the same keys as before (UAK-243)
+  a_task_of_no_listed_priority_is_answered  a task whose Priority is not P0, P1 or P2 waiting on a handed-in dependency is
+                                      not offered ahead, and `next` says so in one line with the reason (claim refuses it)
+  one_open_dependency_is_said_in_the_singular  the note of `integrate` says "before it was merged" for one open dependency
+                                      and "before they were merged" for two
+  the_plain_case_says_reviewed_as     the dependency's history kept (a fix on top): the hand-in calls its commits
+                                      "reviewed as" the dependency, never rejected
 
 Real Git, real `uak` and `wt` (claims review mode) on local bare remotes. Standard library only.
 Run: python3 kit/.uak/tests/test_claim_ahead_next.py [--case NAME]."""
@@ -77,8 +85,10 @@ def scene_next(r):
     claim(r, f, 0, "HACK-001", now=1000000)
     res["t1"], res["done1"] = hand_in(r, f, 0, "HACK-001", {"src/f1.txt": "ONE\n"}, now=1000010)
     res["next_free"] = uak(r, f, 1, "next", now=1000020, env=FRESH)
+    res["json_free"] = uak(r, f, 1, "--json", "next", now=1000021, env=FRESH)  # a plain offer: HACK-003
     res["claim3"] = claim(r, f, 2, "HACK-003", now=1000030)
     res["next_ahead"] = uak(r, f, 1, "next", now=1000040, env=FRESH)
+    res["json_ahead"] = uak(r, f, 1, "--json", "next", now=1000041, env=FRESH)
     res["json_base"] = json_claim(r, f, 1, "HACK-002", now=1000045)  # the fixture's branch is made from main
     seed_main(r, f, ".uak/PROJECT.md", depth(0))
     res["next_zero"] = uak(r, f, 1, "next", now=1000050, env=FRESH)
@@ -191,6 +201,45 @@ SCENES = {"next": scene_next, "integrate": scene_integrate, "rewrite": scene_rew
           "chain": scene_chain}
 
 
+def scene_priority(r):
+    """HACK-002 depends on HACK-001, handed in; main's TASKS.md then gives HACK-002 the Priority P3. agent-2 is free."""
+    f = board(r, "priority", {"HACK-001": "src/f1.txt", "HACK-002": "src/f2.txt"}, 2, {"HACK-002": "HACK-001"})
+    res = {"f": f}
+    claim(r, f, 0, "HACK-001", now=1000000)
+    res["t1"], res["done1"] = hand_in(r, f, 0, "HACK-001", {"src/f1.txt": "ONE\n"}, now=1000010)
+    seed_main(r, f, ".uak/TASKS.md", lambda t: t.replace("## HACK-002 — Fixture verificable\n\n- **Type:** vertical\n"
+                                                         "- **Priority:** P0", "## HACK-002 — Fixture verificable\n\n"
+                                                         "- **Type:** vertical\n- **Priority:** P3", 1))
+    res["next_p3"] = uak(r, f, 1, "next", now=1000020, env=FRESH)
+    res["claim_p3"] = claim(r, f, 1, "HACK-002", now=1000030)
+    return res
+
+
+def scene_two_open(r):
+    """HACK-003 starts on HACK-001's hand-in and reaches main by hand; then main's TASKS.md makes it depend on HACK-002
+    too (never claimed): `integrate` names two open dependencies."""
+    paths = {"HACK-001": "src/f1.txt", "HACK-002": "src/f2.txt", "HACK-003": "src/f3.txt"}
+    f = board(r, "two-open", paths, 3, {"HACK-003": "HACK-001"})
+    res = {"f": f}
+    claim(r, f, 0, "HACK-001", now=1000000)
+    res["t1"], _ = hand_in(r, f, 0, "HACK-001", {"src/f1.txt": "ONE\n"}, now=1000010)
+    res["w3"] = wt_new(r, f, 2, "HACK-003", now=1000020)
+    w3 = wt_dir(f, 2, "HACK-003")
+    if not w3.exists():
+        return res
+    commit(r, w3, {"src/f3.txt": "THREE\n"}, "Implement HACK-003")
+    r.run([r.git, "push", "-q", "origin", "HEAD:main"], cwd=w3, env={"UAK_DIRECT_MAIN": "1", "UAK_AGENT": ""})  # a human's hotfix
+    seed_main(r, f, ".uak/TASKS.md", lambda t: t.replace("- **Paths:** src/f3.txt\n- **Depends on:** HACK-001",
+                                                         "- **Paths:** src/f3.txt\n- **Depends on:** HACK-001, HACK-002", 1))
+    res["int3"] = at(r, w3, 2, "integrate", "HACK-003", now=1000030)
+    res["rec3"] = show(r, f, "tasks/HACK-003.md")
+    return res
+
+
+SCENES["priority"] = scene_priority
+SCENES["two_open"] = scene_two_open
+
+
 # ---------------------------------------------------------------- tests
 
 def next_offers_a_task_ahead(r):
@@ -291,6 +340,68 @@ def done_asks_for_the_pending_take_in(r):
     return "take-in asked first, counted, real tip in status"
 
 
+ENVELOPE = ["v", "cmd", "id", "ok", "exit", "result", "code", "message", "state", "next", "stdout", "stderr"]
+
+
+def json_of(out):
+    try:
+        return json.loads(out.stdout)
+    except ValueError:
+        raise Failure("no JSON object: %s" % both(out)[-1500:])
+
+
+def an_offer_ahead_is_told_apart_in_json(r):
+    res = scene("next")
+    plain, ahead = json_of(res["json_free"]), json_of(res["json_ahead"])
+    expect(plain.get("stdout", [""])[0] == "HACK-003 | AVAILABLE | P0" and plain.get("code") == "ok",
+           "the plain offer is HACK-003: %s" % plain)
+    expect("ahead" not in plain and list(plain) == ENVELOPE, "a plain offer has the keys it always had: %s" % list(plain))
+    expect(ahead.get("stdout", [""])[0] == "HACK-002 | AVAILABLE | P0" and ahead.get("code") == "ok" and ahead.get("exit") == 0,
+           "the offer ahead is HACK-002 with code ok: %s" % ahead)
+    expect(list(ahead) == ENVELOPE + ["ahead"], "and one key more, last: %s" % list(ahead))
+    want = {"task": "HACK-002", "on": "HACK-001", "commit": res["t1"]}
+    expect(ahead["ahead"] == want, "the task, the dependency and its handed-in commit: %s, not %s" % (ahead["ahead"], want))
+    return "ahead = %s" % ahead["ahead"]
+
+
+def a_task_of_no_listed_priority_is_answered(r):
+    res = scene("priority")
+    expect(res["done1"].returncode == 0, "HACK-001 is handed in: %s" % both(res["done1"])[-1500:])
+    out = both(res["next_p3"])
+    expect("wt new HACK-002" not in out and "HACK-002 | AVAILABLE" not in out, "a P3 task is not offered: %s" % out[-2000:])
+    lines = [l for l in out.splitlines() if l.startswith("Not offered ahead:")]
+    expect(len(lines) == 1, "one line says it is not offered ahead: %s" % out[-2000:])
+    expect("HACK-002" in lines[0] and "HACK-001 (REVIEW)" in lines[0] and "Priority P3" in lines[0]
+           and "P0, P1 or P2" in lines[0], "it names the task, the dependency and the reason: %s" % lines[0])
+    cl = both(res["claim_p3"])
+    expect(res["claim_p3"].returncode != 0 and "Priority P0/P1/P2" in cl, "what it says is true: claim refuses it: %s" % cl[-1500:])
+    return lines[0]
+
+
+def one_open_dependency_is_said_in_the_singular(r):
+    one, two = scene("integrate"), scene("two_open")
+    o1 = [l for l in both(one["int2"]).splitlines() if l.startswith("NOTE integrate HACK-002:")]
+    expect(o1 and "before it was merged" in o1[0] and "before they were merged" not in o1[0],
+           "one open dependency, the singular: %s" % both(one["int2"])[-2000:])
+    expect(two["w3"].returncode == 0, "HACK-003 starts ahead: %s" % both(two["w3"])[-2000:])
+    expect(two["int3"].returncode == 0 and field(two["rec3"], "State") == "INTEGRATED",
+           "HACK-003 is recorded: %s / %s" % (both(two["int3"])[-2000:], two["rec3"]))
+    o2 = [l for l in both(two["int3"]).splitlines() if l.startswith("NOTE integrate HACK-003:")]
+    expect(o2 and "HACK-001 (REVIEW), HACK-002 (AVAILABLE)" in o2[0] and "before they were merged" in o2[0],
+           "two, the plural: %s" % both(two["int3"])[-2000:])
+    return "it was / they were"
+
+
+def the_plain_case_says_reviewed_as(r):
+    res = scene("take")
+    expect(res["done2"].returncode == 0, "HACK-002 is handed in: %s" % both(res["done2"])[-2000:])
+    note = [l for l in both(res["done2"]).splitlines() if l.startswith("AHEAD: HACK-002 started on")]
+    expect(note and res["t1"][:7] in note[0], "the hand-in names the commit it stood on: %s" % both(res["done2"])[-3000:])
+    expect("are HACK-001's, reviewed as HACK-001 and not under this review" in note[0] and "rejected" not in note[0],
+           "HACK-001 kept them (a fix on top): reviewed as HACK-001, never rejected: %s" % note[0])
+    return "reviewed as HACK-001"
+
+
 TESTS = [next_offers_a_task_ahead, depth_zero_offers_nothing, integrate_names_an_open_dependency,
          a_huge_depth_is_refused_as_too_large, a_rewritten_dependency_is_called_rejected, done_asks_for_the_pending_take_in,
          the_ahead_refusals_have_their_codes]
@@ -298,6 +409,11 @@ NEEDS = {"next_offers_a_task_ahead": ["next"], "depth_zero_offers_nothing": ["ne
          "integrate_names_an_open_dependency": ["integrate"], "a_huge_depth_is_refused_as_too_large": ["next"],
          "a_rewritten_dependency_is_called_rejected": ["rewrite"], "done_asks_for_the_pending_take_in": ["take"],
          "the_ahead_refusals_have_their_codes": ["next", "chain", "take"]}
+TESTS += [an_offer_ahead_is_told_apart_in_json, a_task_of_no_listed_priority_is_answered,
+          one_open_dependency_is_said_in_the_singular, the_plain_case_says_reviewed_as]
+NEEDS.update({"an_offer_ahead_is_told_apart_in_json": ["next"], "a_task_of_no_listed_priority_is_answered": ["priority"],
+              "one_open_dependency_is_said_in_the_singular": ["integrate", "two_open"],
+              "the_plain_case_says_reviewed_as": ["take"]})
 
 
 def main():
