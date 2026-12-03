@@ -1,0 +1,3 @@
+# estimate before CI (UAK-247): 11 s on a shared 6-core Linux machine; measured again on the first green CI run
+ci 40
+windows 150
