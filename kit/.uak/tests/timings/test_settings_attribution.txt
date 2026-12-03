@@ -1,4 +1,5 @@
 # measured 2026-12-03 47203607199
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 14.0 s (47203607199), macos 37.4 s (47203607199), windows 78.1 s (47203607199)
-ci 47
-windows 98
+# measured 2026-12-03 47220790565 (three cases added: links and a read-only file)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21 s, macos 60 s, windows 165 s (47220790565, elapsed between the file's start and the next file's)
+ci 75
+windows 207

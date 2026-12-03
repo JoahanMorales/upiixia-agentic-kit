@@ -283,7 +283,7 @@ def a_dangling_settings_link_is_left_untouched(r):
         expect((d / SETTINGS).is_symlink() and not shared.exists(), "%s run: the link is left as it was, nothing is created" % run)
         expect((d / (SETTINGS + ".uak-new")).is_file() and not (d / (SETTINGS + ".uak-new")).is_symlink(), "%s run: .uak-new" % run)
         said = lines_naming(out, MERGE_CMD)
-        expect(len(said) == 1 and "link" in said[0] and "does not exist" in said[0] and "not added" in said[0],
+        expect(len(said) == 1 and "link" in said[0] and "does not exist" in said[0] and "not added" in said[0] and said[0].startswith("  ! %s: it is a link" % SETTINGS),
                "%s run: one line says why and the command: %r" % (run, said))
     return said[0].strip()
 
@@ -303,7 +303,7 @@ def a_read_only_settings_file_is_left_untouched(r):
             expect(stat.S_IMODE(p.stat().st_mode) == mode, "%s run: and keeps its mode %o: %o" % (run, mode, stat.S_IMODE(p.stat().st_mode)))
             expect((d / (SETTINGS + ".uak-new")).is_file(), "%s run: .uak-new" % run)
             said = lines_naming(out, MERGE_CMD)
-            expect(len(said) == 1 and "read-only" in said[0] and "not added" in said[0], "%s run: one line says why and the command: %r" % (run, said))
+            expect(len(said) == 1 and "read-only" in said[0] and "not added" in said[0] and said[0].startswith("  ! %s: it is read-only" % SETTINGS), "%s run: one line says why and the command: %r" % (run, said))
     finally:
         p.chmod(0o644)  # Windows cannot remove a read-only file with the temporary folder
     return "mode %o kept; %s" % (mode, said[0].strip())

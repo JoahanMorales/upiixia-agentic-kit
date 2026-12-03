@@ -127,12 +127,12 @@ putsettings() { # putsettings SRC DEST
   _in=; [ ! -L "$2" ] || _in=" (in the file it links to)"
   for _py in python3 python py; do
     "$_py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 || continue
-    _st=0; _why=$("$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$2" 2>&1 >/dev/null) || _st=$?
+    _st=0; _why=$(cd "$target" && "$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$_rel" 2>&1 >/dev/null) || _st=$?
     case "$_st" in
       0) say "  + $_rel: attribution added$_in (Claude Code leaves its name out of commits and pull requests); the rest of yours is unchanged";;
       3) ;;
       2) say "  ! $_rel is not valid JSON, so the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix the file, then run: $_fix";;
-      5) say "  ! $_rel: ${_why#"$2: "} and the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix that, then run: $_fix";;
+      5) say "  ! $_rel: ${_why#"$_rel: "} and the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix that, then run: $_fix";;
       *) say "  ! the attribution setting could not be added to $_rel: Claude Code will name itself in commits and pull requests. Run: $_fix (it says why)";;
     esac
     return 0
