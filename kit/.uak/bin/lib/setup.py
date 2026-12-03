@@ -2110,6 +2110,15 @@ class SetupServer(ThreadingHTTPServer):
     def ask_discard(self, ask_id):
         with self.lock:
             job = self.ask_current(ask_id)
+            # Another page's Apply got there first: this Discard cannot take the change back, and "discarded: false" would read as "nothing happened".
+            if job.get("phase") in ("applying", "applied"):
+                running = job.get("phase") == "applying"
+                if not running:
+                    self.ask = {"phase": "idle"}
+                raise AskStale("Nothing was discarded: the change on this page is being applied from another page right now. When it ends, "
+                               "bash .uak/bin/uak dash ui --undo takes back each change that was applied." if running else
+                               "Nothing was discarded: the change on this page was applied from another page. "
+                               "bash .uak/bin/uak dash ui --undo takes back each change that was applied.")
             pid = job.get("pid") if job.get("phase") == "asking" else None
             had = job.get("phase") in ("asking", "preview", "refused", "failed")
             if job.get("phase") == "asking":

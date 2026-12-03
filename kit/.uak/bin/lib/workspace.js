@@ -1147,6 +1147,8 @@
     ["Nothing changed: the change on this page is no longer the one waiting. Look at the one shown now.", "No se cambió nada: el cambio de esta página ya no es el que está esperando. Mira el que se muestra ahora."],
     ["Nothing changed: the page did not say which change it showed.", "No se cambió nada: la página no dijo qué cambio mostraba."],
     ["The change on this page was decided or replaced in another page, so nothing was applied from here.", "El cambio de esta página se decidió o se reemplazó en otra página, así que desde aquí no se aplicó nada."],
+    ["Nothing was discarded: the change on this page is being applied from another page right now. When it ends, bash .uak/bin/uak dash ui --undo takes back each change that was applied.", "No se descartó nada: el cambio de esta página se está aplicando desde otra página ahora mismo. Cuando termine, bash .uak/bin/uak dash ui --undo deshace cada cambio que se aplicó."],
+    ["Nothing was discarded: the change on this page was applied from another page. bash .uak/bin/uak dash ui --undo takes back each change that was applied.", "No se descartó nada: el cambio de esta página se aplicó desde otra página. bash .uak/bin/uak dash ui --undo deshace cada cambio que se aplicó."],
     ["This is the one waiting now.", "Este es el que está esperando ahora."],
     ["Another one is being prepared.", "Se está preparando otro."],
     ["No change is waiting now.", "Ahora no hay ningún cambio esperando."],
