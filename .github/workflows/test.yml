@@ -8,6 +8,10 @@ name: test
 # the whole matrix like main; green, the kit moves main to that same commit (its `ci` check is the one branch protection
 # requires) and deletes the branch in the same atomic push. That push of main runs only discover and `ci`: the tier
 # `tested` names the run that passed the commit (ci_select.py tested); without such a run, main runs the whole matrix.
+# UAK-273: a push of main, or a pull request, whose every changed file is a document (a file under docs/ or a top-level .md
+# that no test names, never anything under kit/; scripts/ci_select.py docs_only) runs the tier `docs`: discover and the job
+# `docs` (kit_lint, kit_hashes --check, gen_harness --check), no suite and no Windows job. A push's files are before..after of
+# the event; a before that is all zeros or not in the history runs the whole matrix. A candidate (uak-train/**) is always whole.
 on:
   pull_request:
     types: [opened, synchronize, reopened, labeled]
@@ -64,6 +68,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/ci_select.py tested --sha "$GITHUB_SHA" --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" --github-env "$GITHUB_ENV"
+      - id: before
+        # A push's `before`, for the files of before..after (tier docs). Read through env:, never inside a run: line. The
+        # selector checks it (all zeros, not in the history, not an ancestor): any doubt runs the whole matrix.
+        if: github.event_name == 'push'
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: echo "PUSH_BEFORE=$BEFORE" >> "$GITHUB_ENV"
       - id: pick
         env:
           EVENT: ${{ github.event_name }}
@@ -78,6 +89,7 @@ jobs:
           if [ "$EVENT" = pull_request ] || [ "$EVENT" = workflow_dispatch ]; then pos=("$BASE" "$GITHUB_SHA"); fi
           args=(--event "$EVENT" --ref "$REF" --labels="$LABELS" --dispatch-tier="$TIER_INPUT" --full-shards "$FULL_S" --full-windows "$FULL_W")
           args+=(--tested-run="${TESTED_RUN:-}")
+          if [ "$EVENT" = push ]; then args+=(--before="${PUSH_BEFORE:-}" --after "$GITHUB_SHA"); fi
           # To a file first, then shown: a selector that fails fails this step (a pipe into tee and cut hid its exit code).
           python3 scripts/ci_select.py ${pos[@]+"${pos[@]}"} "${args[@]}" --github-output > "$RUNNER_TEMP/pick.txt"
           cut -c1-200 "$RUNNER_TEMP/pick.txt"
@@ -89,7 +101,7 @@ jobs:
     # shard.checks come from the discover job). The checks that are not test files run once per OS in the whole matrix, and
     # on Linux in every tier.
     needs: discover
-    if: needs.discover.outputs.tier != 'tested'   # the commit already passed the whole matrix on its train branch
+    if: needs.discover.outputs.tier != 'tested' && needs.discover.outputs.tier != 'docs'   # tested: the commit passed the whole matrix on its train branch; docs: only documents changed
     name: suite (${{ matrix.shard.os }}, ${{ matrix.shard.n }})
     strategy:
       fail-fast: false
@@ -172,7 +184,7 @@ jobs:
     # is slow at forking, so the count is the smallest that keeps the longest shard within its margin of 30 minutes); a
     # pull request runs one or two jobs of its selection. The MCP tools of tests/ are in a shard as `mcp_tools`.
     needs: discover
-    if: needs.discover.outputs.tier != 'tested'
+    if: needs.discover.outputs.tier != 'tested' && needs.discover.outputs.tier != 'docs'
     name: windows (${{ matrix.w.n }})
     strategy:
       fail-fast: false
@@ -211,11 +223,34 @@ jobs:
           name: result-windows-${{ matrix.w.n }}
           path: ${{ runner.temp }}/result.json
           if-no-files-found: ignore
+  docs:
+    # UAK-273: the tier `docs` (only documents changed): the checks that read documents and the generated files, on Linux, no suite.
+    # kit_lint.py checks the pages (gen_pages.py --check) and the structure, kit_hashes.py --check the hashes of every kit
+    # version ever shipped (it reads the history), gen_harness.py --check the generated subagents.
+    needs: discover
+    if: needs.discover.outputs.tier == 'docs'
+    name: docs
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # kit_hashes --check reads every kit version ever shipped
+      - name: mawk too (Debian/Ubuntu default awk)
+        run: sudo apt-get install -y mawk && awk -W version | head -1
+      - name: Git identity for fixtures
+        run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: Codex/Cursor/Gemini subagents are generated from .claude/agents
+        run: python3 scripts/gen_harness.py --check
+      - name: The kit's own rules as checks (portability, structure, pages)
+        run: python3 scripts/kit_lint.py
+      - name: install --update recognizes every kit version ever shipped
+        run: python3 scripts/kit_hashes.py --check
   ci:
     # The one check to require, on a pull request and on main (and the only name Merge-Engine-Checks needs). It always
     # runs and passes only when discover and every job the tier planned concluded success: skipped and cancelled fail it.
     name: ci
-    needs: [discover, suite, windows]
+    needs: [discover, docs, suite, windows]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -233,11 +268,11 @@ jobs:
   red-main:
     # The whole matrix of a commit on main failed (after each file that failed on macOS or Windows already ran a second
     # time in its job, when the second run fits): open one issue "main is red at SHA" or add to the open one. Only a run whose
-    # `ci` job succeeded closes it; a run cancelled by hand closes nothing. A failure outside a file that ran twice (Linux,
+    # `ci` job succeeded and whose tier ran the matrix on that code (full, tested; never docs, UAK-273) closes it; a run cancelled by hand closes nothing. A failure outside a file that ran twice (Linux,
     # a set-up failure, a slow runner, a time limit) is "not confirmed" until the failed jobs run again: GitHub refuses a
     # re-run while the run is in progress (HTTP 403 "This workflow is already running"), so the issue says so and gives
     # the command, and attempt 2 of this job (it is a dependent of the failed `ci`) confirms it or closes it.
-    needs: [ci]
+    needs: [ci, discover]
     if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -257,4 +292,5 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           CI_RESULT: ${{ needs.ci.result }}
           ATTEMPT: ${{ github.run_attempt }}
-        run: python3 scripts/ci_select.py issue --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --results results --ci-result "$CI_RESULT" --attempt "$ATTEMPT" --apply
+          TIER: ${{ needs.discover.outputs.tier }}   # a run of tier docs ran no matrix: it never closes the issue
+        run: python3 scripts/ci_select.py issue --sha "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --results results --ci-result "$CI_RESULT" --attempt "$ATTEMPT" --tier "$TIER" --apply

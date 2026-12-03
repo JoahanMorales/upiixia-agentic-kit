@@ -15,7 +15,7 @@ wait for a runner). Two tiers: a pull request runs the whole suite on Linux and,
 adds or edits, the tests that name a command or a library it touches (the selector of `smoke --affected`, kit/.uak/bin/lib/
 tests.sh, WITHOUT its escalation to the whole suite: a shared file is listed as "runs on main") and a fixed portability set
 (kit_lint.PORTABILITY_SET). Main, tags and merge-train candidates (uak-train/**) run the whole matrix; main runs no test job
-again for a commit whose candidate passed (tier `tested`). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
+again for a commit whose candidate passed (tier `tested`). A push of main or a pull request that changes only documents (docs/, a top-level .md no test names; never anything under kit/) runs tier `docs`: the checks, not the matrix (UAK-273). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
 import argparse
 import json
 import os
@@ -41,6 +41,7 @@ TIMINGS_PREFIX = "kit/.uak/tests/timings/"
 FORCE_PREFIXES = (".github/workflows/",)
 FORCE_FILES = ("scripts/ci_select.py", "kit/.uak/bin/lib/tests.sh")
 RED_TITLE = "main is red at "
+MATRIX_TIERS = ("full", "tested")   # the tiers whose run proves the code of main: the whole matrix ran on it (here or on its candidate)
 NOT_COUNTED = ("ci", "red-main")   # jobs that are not the matrix: the gate and the issue job
 # UAK-169: a failed file runs once more only when the second run fits.
 RETRY_MAX_S = 300             # a file whose timing entry is over this fails the job on its first failure
@@ -75,11 +76,77 @@ def forced_by(changed):
     return ""
 
 
-def decide(event, labels, dispatch_tier, changed, ref="", tested=""):
-    """('full'|'first'|'tested', why). Push and tags: the second tier. A pull request: the first, unless the label or the files say
-    otherwise. A push of main to a commit a merge train's candidate already passed (`tested`, that run's URL): nothing runs again."""
+# UAK-273: a change of documents only runs the checks, not the matrix. A document is a file under docs/ or a *.md at the top of the
+# repository (DOC_PATHS), and then only when no test names it (the selector of smoke --affected answers `-` for it). Nothing under
+# kit/ is ever one: those files are installed into projects, hashed in known-files.txt, and read by agents and by tests. When in
+# doubt a file is not a document: the tier is then the one of before.
+DOC_PATHS = ("docs/",)
+DOC_NOT_PATHS = ("docs/video/",)   # a test reads this folder by name (test_tutorial_video.py), not by a file name the selector can match
+DOC_STATUSES = ("A", "M", "D")     # a type change (a link in place of a file), or anything else, is not a document edit
+
+
+def _document_path(path):
+    if not path or any(c in path for c in "\\\t\r\n\0") or path.startswith("/") or ".." in path.split("/"):
+        return False
+    if "/" not in path:
+        return path.endswith(".md") and len(path) > 3 and not path.startswith(".")
+    return path.startswith(DOC_PATHS) and not path.startswith(DOC_NOT_PATHS) and not path.endswith("/")
+
+
+def docs_only(changed, kit=None):
+    """True only when `changed` ([(status, path)]) is not empty, every file is a document by DOC_PATHS and no test file names it.
+    A deleted document counts as a changed one. Any doubt, or a selector that fails, is False."""
+    if not changed:
+        return False
+    paths = []
+    for item in changed:
+        try:
+            status, path = item
+        except (TypeError, ValueError):
+            return False
+        if status not in DOC_STATUSES or not _document_path(path):
+            return False
+        paths.append(path)
+    kit = kit or KIT
+    try:
+        if not tests_on_disk(kit):
+            return False   # nothing to ask: not a kit that can say a file is read by no test
+        answers = _affected(sorted(set(paths)), kit)
+    except (SystemExit, Exception):  # noqa: BLE001
+        return False
+    if set(answers) != set(paths):
+        return False
+    return all(rows and all(t == "-" for t, _ in rows) for rows in answers.values())
+
+
+def pushed_files(repo, before, after):
+    """[(status, path)] of a push, `before..after` of the event. Raises ValueError for a before the run cannot trust: empty, all
+    zeros, not in the fetched history, or not an ancestor of the new tip (a force push), and for any failure of the diff."""
+    before, after = (before or "").strip(), (after or "").strip()
+    if not before or set(before) == {"0"} or not after:
+        raise ValueError("no usable before (%r)" % before)
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo)] + list(a), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if git("cat-file", "-e", before + "^{commit}").returncode != 0:
+        raise ValueError("before %s is not in the fetched history" % before)
+    if git("merge-base", "--is-ancestor", before, after).returncode != 0:
+        raise ValueError("before %s is not an ancestor of %s (a force push)" % (before, after))
+    out = git("-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", "-z", before, after)
+    if out.returncode != 0:
+        raise ValueError("git diff failed: %s" % out.stderr.decode(errors="replace").strip()[-200:])
+    parts = out.stdout.decode("utf-8", "replace").split("\0")
+    return [(parts[i][:1], parts[i + 1]) for i in range(0, len(parts) - 1, 2) if parts[i]]
+
+
+def decide(event, labels, dispatch_tier, changed, ref="", tested="", kit=None):
+    """('full'|'first'|'tested'|'docs', why). Push and tags: the second tier. A pull request: the first, unless the label or the files
+    say otherwise. A push of main to a commit a merge train's candidate already passed (`tested`, that run's URL): nothing runs again.
+    A push of main, or a pull request, that changes only documents (docs_only): the tier `docs`, the checks and no matrix."""
     if event == "push" and ref == "refs/heads/main" and tested:
         return "tested", "this commit was tested by %s: the whole matrix passed there (a merge train's candidate, uak merge)" % tested
+    if event == "push" and ref == "refs/heads/main" and not forced_by(changed) and docs_only(changed, kit):
+        return "docs", _docs_why(changed)
     if event == "push":
         return "full", "a push to %s runs the whole matrix" % (ref or "main or a tag")
     if event == "workflow_dispatch":
@@ -91,7 +158,14 @@ def decide(event, labels, dispatch_tier, changed, ref="", tested=""):
     path = forced_by(changed)
     if path:
         return "full", "the change touches %s (the workflow or the selector itself)" % path
+    if docs_only(changed, kit):
+        return "docs", _docs_why(changed)
     return "first", "a pull request runs the first tier"
+
+
+def _docs_why(changed):
+    return ("only documents changed (%d file%s under docs/ or a top-level .md that no test names): the checks run, not the matrix"
+            % (len(changed), "" if len(changed) == 1 else "s"))
 
 
 # ---- the selection --------------------------------------------------------------------------------------------------
@@ -245,7 +319,7 @@ def predict(sel):
 
 def matrices(tier, sel, full_shards=None, full_windows=None):
     """The job matrices the workflow runs: {"shards": [{os, n, tests, checks}], "wshards": [{n, tests}]}."""
-    if tier == "tested":   # the commit's whole matrix already passed on its candidate branch: no job runs it again
+    if tier in ("tested", "docs"):   # tested: the whole matrix passed on its candidate branch. docs: the checks job runs, no suite and no Windows job
         return {"shards": [], "wshards": []}
     linux = full_shards or lint.ci_shards(4)
     shards = [dict(s, os="ubuntu-latest", checks=s["n"] == 1) for s in linux]
@@ -271,6 +345,9 @@ def report(tier, why, changed, sel, m, markdown=False):
     lines = ["%stier: %s (%s)" % (h, tier, why), "changed files: %d" % len(changed)]
     if tier == "full":
         lines.append("the whole matrix runs (%d jobs): nothing is left for main" % job_count(m))
+        return "\n".join(lines) + "\n"
+    if tier == "docs":
+        lines.append("only documents changed: the job `docs` runs scripts/kit_lint.py, scripts/kit_hashes.py --check and scripts/gen_harness.py --check; no suite, no macOS, no Windows job")
         return "\n".join(lines) + "\n"
     if tier == "tested":
         lines.append("no test job runs: the same commit already passed the whole matrix on its candidate branch")
@@ -300,7 +377,7 @@ def report(tier, why, changed, sel, m, markdown=False):
 
 
 def github_output(tier, why, m):
-    planned = ["discover"] + (["suite"] if m["shards"] else []) + (["windows"] if m["wshards"] else [])
+    planned = ["discover"] + (["docs"] if tier == "docs" else []) + (["suite"] if m["shards"] else []) + (["windows"] if m["wshards"] else [])
     return "tier=%s\nreason=%s\nplanned=%s\nshards=%s\nwshards=%s\n" % (tier, why.replace("\n", " "), ",".join(planned),
                                                                        json.dumps(m["shards"], separators=(",", ":")), json.dumps(m["wshards"], separators=(",", ":")))
 
@@ -1090,16 +1167,16 @@ def job_outcome(job):
     return "time limit" if limit and ran >= limit - 90 else "cancelled"
 
 
-def plan_issue(sha, failed_jobs, failed_both, pr, open_issues, run_url, ci_result="success", causes=None, attempt=1):
+def plan_issue(sha, failed_jobs, failed_both, pr, open_issues, run_url, ci_result="success", causes=None, attempt=1, tier="full"):
     """What to do about the issue of a red main, as data: create one, add to the open one, close it, or nothing. The issue is
     closed only by a run whose `ci` job succeeded (a run cancelled by hand, or one that failed without a named job, closes
-    nothing). `causes` = {job: failed|time limit|slow runner|set-up}; a file that failed both times needs no re-run, any other
+    nothing). A run of tier `docs` ran no matrix on the code, so it closes nothing: only `full` and `tested` do (UAK-273). `causes` = {job: failed|time limit|slow runner|set-up}; a file that failed both times needs no re-run, any other
     failure is not confirmed until the failed jobs ran again (attempt 2 of the run)."""
     short = sha[:7]
     causes = causes or {}
     existing = next((i for i in open_issues if i.get("title", "").startswith(RED_TITLE)), None)
     if not failed_jobs:
-        if existing and ci_result == "success":
+        if existing and ci_result == "success" and tier in MATRIX_TIERS:
             return {"action": "close", "number": existing["number"], "body": "main is green again at %s (%s). Closing." % (short, run_url)}
         return {"action": "none"}
     lines = ["The whole matrix failed at %s (%s)." % (short, run_url), "", "Failed jobs:"]
@@ -1201,6 +1278,7 @@ def cmd_issue(argv):
     ap.add_argument("--results", help="the folder of the jobs' result JSON files (artifacts)")
     ap.add_argument("--ci-result", default="success", help="the result of the run's `ci` job (needs.ci.result): only success closes the issue")
     ap.add_argument("--attempt", type=int, default=1, help="the run's attempt (github.run_attempt): 2 or more is a re-run of the failed jobs")
+    ap.add_argument("--tier", default="full", help="the tier discover chose (needs.discover.outputs.tier): a run of tier docs ran no matrix and never closes the issue")
     ap.add_argument("--apply", action="store_true", help="open, comment or close the issue; without it the plan is only printed")
     a = ap.parse_args(argv)
     rows = _gh("api", "repos/%s/actions/runs/%s/jobs" % (a.repo, a.run_id), "--paginate", "--jq", ".jobs[] | {name, conclusion, started_at, completed_at}")
@@ -1230,7 +1308,7 @@ def cmd_issue(argv):
             pr = None
     listing = _gh("issue", "list", "--repo", a.repo, "--state", "open", "--search", RED_TITLE + " in:title", "--json", "number,title")
     plan = plan_issue(a.sha, failed, both, pr, json.loads(listing or "[]"), "https://github.com/%s/actions/runs/%s" % (a.repo, a.run_id),
-                      ci_result=a.ci_result, causes=causes, attempt=a.attempt)
+                      ci_result=a.ci_result, causes=causes, attempt=a.attempt, tier=a.tier)
     print(json.dumps(plan, indent=2))
     if not a.apply or plan["action"] == "none":
         return 0
@@ -1369,6 +1447,8 @@ def main(argv=None):
     ap.add_argument("--labels", default="", help="the pull request's labels, comma separated")
     ap.add_argument("--dispatch-tier", default="", help="workflow_dispatch input: full or first")
     ap.add_argument("--tested-run", default="", help="the URL of the merge train's run that already tested this commit (ci_select.py tested)")
+    ap.add_argument("--before", help="a push: the `before` of the event; the changed files are before..after (empty, all zeros or unreadable: the whole matrix)")
+    ap.add_argument("--after", default="HEAD", help="a push: the new tip (default HEAD)")
     ap.add_argument("--full-shards", help="JSON of the suite's shards (kit_lint.py --ci-shards), used on the second tier")
     ap.add_argument("--full-windows", help="JSON of the Windows shards (kit_lint.py --ci-windows), used on the second tier")
     ap.add_argument("--github-output", action="store_true", help="print tier, reason, shards and wshards for $GITHUB_OUTPUT")
@@ -1378,6 +1458,11 @@ def main(argv=None):
         changed = [tuple(c.split("\t", 1)) for c in a.changed]
     elif a.base and a.head:
         changed = changed_files(a.repo, a.base, a.head)
+    elif a.event == "push" and a.before is not None:
+        try:
+            changed = pushed_files(a.repo, a.before, a.after)
+        except ValueError:   # any doubt about the diff of a push: the whole matrix, as before UAK-273
+            changed = []
     elif a.event in ("push", "workflow_dispatch") and not (a.base or a.head):
         changed = []
     else:
