@@ -1,0 +1,3 @@
+# estimated 2026-12-03 from a local run on a 6-core ARM board and the ratios of test_region_names; measure on CI
+ci 120
+windows 320
