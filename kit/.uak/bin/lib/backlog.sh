@@ -119,22 +119,37 @@ normalize_paths() {
         if(d ? (cp >= hexv(substr(w[i], 1, d-1)) && cp <= hexv(substr(w[i], d+1))) : cp == hexv(w[i])) return 1 }
       return 0
     }
+    # The length of the UTF-8 character that starts at byte i of s, CP its code point; 0 when that byte starts none
+    # (CP is then the byte). Only the read under LC_ALL=C (chk), where every awk reads bytes, asks.
+    function u8(s, i,   k, b, c, need, lo, hi) {
+      CP=index(BYTES, substr(s,i,1))
+      if(CP<128) return 1
+      lo=128; hi=191
+      if(CP>=194 && CP<=223) { need=1; c=CP-192 }
+      else if(CP>=224 && CP<=239) { need=2; c=CP-224; if(CP==224) lo=160; if(CP==237) hi=159 }
+      else if(CP>=240 && CP<=244) { need=3; c=CP-240; if(CP==240) lo=144; if(CP==244) hi=143 }
+      else return 0
+      for(k=1;k<=need;k++) { b=(i+k<=length(s)) ? index(BYTES, substr(s,i+k,1)) : 0
+        if(b<lo || b>hi) return 0
+        c=c*64+b-128; lo=128; hi=191 }
+      CP=c; return need+1
+    }
+    # m with each byte that starts no UTF-8 character written \xNN (u.py#a\xFFb): the refusal is text in every locale,
+    # for every tool that reads it after (BSD tr and sed stop at such a byte in a UTF-8 locale) and on every terminal.
+    function visible(m,   i, w, o) {
+      o=""
+      for(i=1;i<=length(m);i+=w) if((w=u8(m, i))) o=o substr(m, i, w); else { o=o sprintf("\\x%02X", CP); w=1 }
+      return o
+    }
     # "" when every character of n beyond ASCII can be seen, else where and why not (U: a refusal of this kind is said);
     # dot: a part starts after each dot. Only the read under LC_ALL=C (chk) asks.
-    function unseen(n, dot,   i, k, b, c, cp, need, lo, hi, at, start) {
+    function unseen(n, dot,   i, w, cp, at, start) {
       if(!chk || !RAW) return ""
       at=0; start=1
-      for(i=1;i<=length(n);i++) { b=index(BYTES, substr(n,i,1)); at++
-        if(b<128) { start=(dot && b==46); continue }
-        need=0; lo=128; hi=191
-        if(b>=194 && b<=223) { need=1; cp=b-192 }
-        else if(b>=224 && b<=239) { need=2; cp=b-224; if(b==224) lo=160; if(b==237) hi=159 }
-        else if(b>=240 && b<=244) { need=3; cp=b-240; if(b==240) lo=144; if(b==244) hi=143 }
-        for(k=1;k<=need;k++) { c=(i+k<=length(n)) ? index(BYTES, substr(n,i+k,1)) : 0
-          if(c<lo || c>hi) { need=0; break }
-          cp=cp*64+c-128; lo=128; hi=191 }
-        if(!need) { U=1; return sprintf("the byte 0x%02X (byte %d) is not UTF-8", b, i) }
-        i+=need
+      for(i=1;i<=length(n);i+=w) { at++
+        if(!(w=u8(n, i))) { U=1; return sprintf("the byte 0x%02X (byte %d) is not UTF-8", CP, i) }
+        cp=CP
+        if(cp<128) { start=(dot && cp==46); continue }
         if(within(cp, UNSEEN)) { U=1; return sprintf("U+%04X (character %d) cannot be seen: it is a control, a blank or an invisible character", cp, at) }
         if(start && within(cp, MARKS)) { U=1; return sprintf("U+%04X (character %d) is a combining mark, which never starts a name or a part after a dot", cp, at) }
         start=0
@@ -192,7 +207,7 @@ normalize_paths() {
       n=split(body,alt,"\001"); for(i=1;i<=n;i++) expand(pre alt[i] post)
     }
     # chk says only its own refusals (U), and keeps the entry'"'"'s number; the reading says every other one.
-    function say(m) { if(chk) { if(!U) return; skip=skip " " cur }; printf "%s\n", m | "cat 1>&2" }
+    function say(m) { if(chk) { if(!U) return; skip=skip " " cur; m=visible(m) }; printf "%s\n", m | "cat 1>&2" }
     function item(s,   h, path, spec, out, c) {
       gsub(sprintf("%c",96),"",s);
       sub(/^[[:space:]]*/,"",s); sub(/[[:space:]]*$/,"",s);
@@ -243,8 +258,9 @@ normalize_paths() {
     case "$1" in *[![:ascii:]]*) skip=$(printf '%s\n' "$1" | LC_ALL=C awk -v chk=1 "$prog");; esac;; esac
   if [ -z "$skip" ]; then printf '%s\n' "$1" | awk -v rv="${rv:-?}" "$prog" | sort -u; return; fi
   # A refused entry stays in the line the reading gets (its number is skipped): gawk in a UTF-8 locale warns once about
-  # bytes that are not UTF-8 there, which the check has already said; that one line is dropped, on this path only.
-  { printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" 2>&1 1>&3 | grep -v 'Invalid multibyte data' >&2; } 3>&1 | sort -u
+  # bytes that are not UTF-8 there, which the check has already said; that one line is dropped, on this path only, by a
+  # grep that reads bytes (in a UTF-8 locale grep takes a line with such a byte for binary data).
+  { printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" 2>&1 1>&3 | LC_ALL=C grep -v 'Invalid multibyte data' >&2; } 3>&1 | sort -u
   return 1
 }
 # Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either

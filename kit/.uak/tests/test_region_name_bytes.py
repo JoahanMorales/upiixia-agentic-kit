@@ -22,6 +22,8 @@ Real Git and real `uak` on local bare remotes (helpers of test_region_claims and
 Run: python3 kit/.uak/tests/test_region_name_bytes.py [--case NAME] [--package DIR]."""
 import argparse
 import importlib
+import re
+import subprocess
 import sys
 import tempfile
 import time
@@ -88,7 +90,9 @@ def raw(v):
 
 
 def shown(v):
-    return raw(v).decode("utf-8", "replace")
+    """The entry as a refusal shows it: each byte that starts no UTF-8 character written \\xNN (uppercase), so the line
+    is text in every locale (BSD tr and sed in a UTF-8 locale stop at such a byte: macOS cut the refusal there)."""
+    return re.sub(r"\\x([0-9a-f]{2})", lambda m: "\\x" + m.group(1).upper(), raw(v).decode("utf-8", "backslashreplace"))
 
 
 def norm_bytes(r, name, values, env=None):
@@ -132,6 +136,8 @@ def refused_and_held(r, name, refused, held):
         expect(("uak: %s: " % shown(v)) in err[i], "%r: the refusal names the entry: %r" % (v, err[i]))
         for w in words:
             expect(w in err[i], "%r: the refusal says %r: %r" % (v, w, err[i]))
+        if isinstance(v, bytes):
+            expect("�" not in err[i], "%r: the refusal is UTF-8 text, the bad byte written \\xNN: %r" % (v, err[i]))
     for k, (v, lines) in enumerate(held, len(refused) + 1):
         expect(norm[k] == ("rc=0", lines), "%r is %s, read %s (stderr %r)" % (v, lines, norm[k], err.get(k)))
         expect(err[k].strip() == "", "%r is read in silence: %r" % (v, err[k]))
@@ -241,9 +247,15 @@ def a_capital_beyond_the_fold_list_reads_as_the_gate_does(r):
     Ä there (a capital the kit's list does not hold), mawk and BSD awk leave it; both readers must say the same."""
     loc = utf8_locale(r)
     env = {"LC_ALL": loc} if loc else {}
-    which = r.run([r.bash, "-c", "{ awk --version 2>/dev/null; awk -W version 2>/dev/null; } | sed -n '/./{p;q;}'"],
-                  env=env, allowed=None).stdout.strip() or "an awk that names no version"
-    folds = r.run([r.bash, "-c", "printf '%s\\n' 'Ärbol.py' | awk '{ print tolower($0) }'"], env=env).stdout.strip()
+    # Every awk here reads /dev/null and is bounded: BSD awk warns that -W is unknown and runs `version` as its program,
+    # which reads its input (macOS hung here 240 s); -version and --version are how it names itself.
+    try:
+        which = r.run([r.bash, "-c", "{ awk --version; awk -W version; awk -version; } </dev/null 2>/dev/null | sed -n '/[0-9]/{p;q;}'"],
+                      env=env, allowed=None, timeout=20).stdout.strip()
+    except subprocess.TimeoutExpired:
+        which = ""
+    which = which or "an awk that names no version"
+    folds = r.run([r.bash, "-c", "printf '%s\\n' 'Ärbol.py' | awk '{ print tolower($0) }'"], env=env, timeout=20).stdout.strip()
     values = ["Ú.py", "Ärbol.py", "Ú.py#f", "Ärbol.py#g", "src/a.py,Ärbol.py#g"]
     norm, err, _ = norm_bytes(r, "fold", values, env=env)
     want = {1: ["ú.py"], 2: [folds], 3: ["ú.py>f"], 4: [folds + ">g"], 5: [folds + ">g", "src/a.py"]}
