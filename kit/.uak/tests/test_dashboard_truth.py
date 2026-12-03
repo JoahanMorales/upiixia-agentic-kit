@@ -1073,11 +1073,36 @@ def share_export_failure_says_so(root, tmp):
         assert reopened["open"] and reopened["text"] > 0, "a dialog opened right after a close keeps its content: %r" % reopened
 
 
+def task_drawer_follows_reopen(root, tmp):
+    """The task drawer closed and opened again for the same task in one task: the close event of the first, which runs later,
+    must not clear the id of the drawer that is open now, so the open task still refreshes with the data (UAK-99)."""
+    dash = dash_source(root)
+    body = dash[dash.index("function openStory("):dash.index("storyEl.addEventListener(\"close\"")]
+    assert "closeStory" in dash and "storyId = id" in body, "the drawer names the task it opens"
+    with browser_page(root, tmp, rich_data(), "sum", phone=True) as pg:
+        if pg is None:
+            return
+        pg.evaluate("document.querySelector('.tid').click()")
+        pg.wait_for_function("document.getElementById('story').open")
+        task_id = pg.evaluate("document.querySelector('#story .mono').textContent")
+        # close and open the same task in one task: the close event of the first runs after the second open
+        pg.evaluate("""() => { const d = document.getElementById('story');
+          d.close(); document.querySelector('.tid').click(); }""")
+        pg.wait_for_timeout(100)
+        assert pg.evaluate("document.getElementById('story').open"), "the drawer is open after the reopen"
+        # the data refreshes: the open task must show its new title
+        pg.evaluate("""() => { const d = JSON.parse(JSON.stringify(window.UAK_DATA)); d.generated += 1;
+          d.tasks.forEach(t => { if (t.id === '%s') t.title = 'REFRESHED TITLE'; }); window.UAK_TEST_RENDER('sum', d); }""" % task_id)
+        shown = pg.evaluate("document.getElementById('story').innerText")
+        assert "REFRESHED TITLE" in shown, "the open task still refreshes after a close and a reopen in one task: %r" % shown[:200]
+        assert not pg.errors, "a page error escaped: %r" % pg.errors
+
+
 TESTS = [blocked_tasks_are_not_available, frozen_is_frozen, needs_human_comes_first, offline_uses_last_claims,
          dashboard_meets_contrast_and_targets, dashboard_keeps_every_field, empty_project_says_the_next_step, no_server_no_request,
          page_is_not_heavier, both_profiles_and_languages_are_complete, messages_are_one_conversation_per_task, every_task_is_visible, square_says_why_it_waits,
          agents_show_model_and_harness, black_box_filter_finds_an_error, memory_graph_edges_come_from_data, tokens_break_down, share_card_matches_the_page,
-         share_card_has_both_formats, share_dialog_shows_a_real_image, share_buttons_follow_capability, share_refusal_says_what_to_do, share_image_equals_the_download, share_export_failure_says_so, project_name_is_not_the_worktree, page_reloads_when_a_newer_page_is_written, no_native_select, one_definition_of_stalled, figures_agree_across_tabs, agents_are_compact_cards, board_opens_on_columns, memory_graph_is_readable, every_tab_renders_with_partial_data, titles_never_overflow]
+         share_card_has_both_formats, share_dialog_shows_a_real_image, share_buttons_follow_capability, share_refusal_says_what_to_do, share_image_equals_the_download, share_export_failure_says_so, task_drawer_follows_reopen, project_name_is_not_the_worktree, page_reloads_when_a_newer_page_is_written, no_native_select, one_definition_of_stalled, figures_agree_across_tabs, agents_are_compact_cards, board_opens_on_columns, memory_graph_is_readable, every_tab_renders_with_partial_data, titles_never_overflow]
 
 
 def main():
