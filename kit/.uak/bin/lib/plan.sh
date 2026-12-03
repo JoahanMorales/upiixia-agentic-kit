@@ -8,7 +8,9 @@ plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (
   case "$2" in *'#'*) ;; *) return 0;; esac
   local out what="$1 names" field=${3:-Paths}
   [ "$field" = Paths ] || what="$1's $field names"
-  normalize_paths "$2" > "$TXROOT/plan-regions-all" || { die "Invalid $field for $1."; return 0; }
+  # The reason normalize_paths gives (a name it cannot hold, UAK-234) is part of the sentence, so `plan --check` lists it.
+  normalize_paths "$2" > "$TXROOT/plan-regions-all" 2> "$TXROOT/plan-regions-err" ||
+    { die "Invalid $field for $1: $(head -n 3 "$TXROOT/plan-regions-err" | sed 's/^uak: //' | tr '\n' ' ')"; return 0; }
   grep "$(printf '\t')" "$TXROOT/plan-regions-all" > "$TXROOT/plan-regions" || return 0
   git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/plan-base" 2>/dev/null || { conflict "Could not read the base branch $BASE to check the regions of $1."; return 0; }
   out=$(regions_py plan --repo "$TX" --rev refs/uak/plan-base --rev-name "$BASE" --specs "$TXROOT/plan-regions") ||

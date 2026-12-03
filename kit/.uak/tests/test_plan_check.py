@@ -724,36 +724,31 @@ def names_the_kit_reads_otherwise_are_not_offered(r):
     text = out.stdout + out.stderr
     got = fixes(out)
     by = {t: [l for l in got if l.startswith("FIX %s:" % t)] for t, _, _ in named_}
-    # 1. a name that is not ASCII is read as ANOTHER FILE: never offered, and the line says what the kit reads
-    for t, phantom in (("HACK-010", "u.py#ñandú"), ("HACK-012", "u.py#árbol.m")):
-        expect(by[t] and "cannot be written in Paths" in by[t][0] and "no entry to paste" in by[t][0] and "the file `%s`" % phantom in by[t][0],
-               "%s: the kit's reading, no entry: %s" % (t, got))
-    written = re.findall(r"write `([^`]*)`", "\n".join(got))
-    expect(not any(bad in e for e in written for bad in ("u.py#ñandú", "Ñandú", "rbol", "foo:bar", "Ünï", "Éxito")), "no entry that the kit reads otherwise is offered: %s" % written)
-    for t, entry in (("HACK-011", "u.py#ok"), ("HACK-013", "u.py#Ok"), ("HACK-014", "u.py#nandu"), ("HACK-023", "t.md#row:ñandú"),
-                     ("HACK-024", "t.md#row:ok"), ("HACK-030", "v.py#ok"), ("HACK-031", "v.py#other"), ("HACK-041", "r1.sh#baz")):
+    # 1. a name beyond ASCII is a region as written (UAK-234): offered, never folded, never another file
+    for t, entry in (("HACK-010", "u.py#ñandú"), ("HACK-012", "u.py#Árbol.m"), ("HACK-020", "t.md#row:Ünï"), ("HACK-021", "t.md#row:Éxito"),
+                     ("HACK-022", "t.md#row:Ñandú"), ("HACK-030", "v.py#Ñandú,#ok"), ("HACK-011", "u.py#ok"), ("HACK-013", "u.py#Ok"),
+                     ("HACK-014", "u.py#nandu"), ("HACK-023", "t.md#row:ñandú"), ("HACK-024", "t.md#row:ok"), ("HACK-031", "v.py#other"),
+                     ("HACK-041", "r1.sh#baz")):
         expect(by[t] and by[t][0].startswith("FIX %s: in its Paths write `%s` instead of" % (t, entry)), "%s gets %s: %s" % (t, entry, got))
-    # 2. a row key with an accented capital: the publish would refuse it (its words, whole), or read another row
-    for t, words in (("HACK-020", "has no row ünï in the base"), ("HACK-021", "has no row éxito in the base"), ("HACK-022", "lines")):
-        expect(by[t] and "cannot be written in Paths" in by[t][0] and "no entry to paste" in by[t][0] and words in by[t][0], "%s: %s" % (t, got))
-    expect(by["HACK-030"] and "`#Ñandú` cannot be written in Paths" in by["HACK-030"][0] and "v.py#ñandú#ok" not in text,
-           "a part that cannot be written is left out of the entry and said: %s" % got)
-    # 3. a shell function named foo:bar: the kit's refusal, whole
+    written = re.findall(r"write `([^`]*)`", "\n".join(got))
+    expect(not any(bad in e for e in written for bad in ("foo:bar", "ñandú#", "árbol", "ünï", "éxito")), "no entry that the kit reads otherwise is offered: %s" % written)
+    expect("cannot be written in Paths" not in "\n".join(by[t][0] for t in ("HACK-010", "HACK-012", "HACK-020", "HACK-021", "HACK-022", "HACK-030")),
+           "no name beyond ASCII is refused: %s" % got)
+    # 2. a shell function named foo:bar: the kit's refusal, whole
     expect(by["HACK-040"] and "cannot be written in Paths" in by["HACK-040"][0] and "the region kind foo: is unknown to this uak" in by["HACK-040"][0], "foo:bar: %s" % got)
     # a task left with the whole file still waits for those that got an entry, and a line says so
-    still = [l for l in got if "keep `u.py` whole" in l or "keeps `u.py` whole" in l]
-    expect(still and "HACK-010" in still[-1] and "HACK-012" in still[-1] and all(t in still[-1] for t in ("HACK-011", "HACK-013", "HACK-014")) and "still wait" in still[-1],
-           "the tasks left whole are told they still wait: %s" % got)
+    still = [l for l in got if "keep `r1.sh` whole" in l or "keeps `r1.sh` whole" in l]
+    expect(still and "HACK-040" in still[-1] and "HACK-041" in still[-1] and "still wait" in still[-1], "the task left whole is told it still waits: %s" % got)
+    expect(not [l for l in got if "keep `u.py` whole" in l or "keeps `u.py` whole" in l], "no task of u.py is left whole: %s" % got)
     # the JSON says the same
     js = {x["task"]: x for x in data["fixes"]}
-    for t in ("HACK-010", "HACK-012", "HACK-020", "HACK-021", "HACK-022", "HACK-040"):
-        expect(js[t]["with"] is None and js[t]["how"] == "not-writable" and js[t]["why"], "json %s: %s" % (t, js[t]))
-    expect(js["HACK-030"]["with"] == "v.py#ok" and [x["region"] for x in js["HACK-030"]["refused"]] == ["#Ñandú"], "json partial: %s" % js["HACK-030"])
-    expect(js["HACK-010"]["waits_for"] == ["HACK-011", "HACK-013", "HACK-014"], "json: who it still waits for: %s" % js["HACK-010"])
+    expect(js["HACK-040"]["with"] is None and js["HACK-040"]["how"] == "not-writable" and js["HACK-040"]["why"], "json HACK-040: %s" % js["HACK-040"])
+    for t, entry in (("HACK-010", "u.py#ñandú"), ("HACK-020", "t.md#row:Ünï"), ("HACK-030", "v.py#Ñandú,#ok")):
+        expect(js[t]["with"] == entry and not js[t].get("refused"), "json %s: %s" % (t, js[t]))
     # end to end: pasted, the plan still holds the real files, regions as offered, and none of them waits for another
     tasks = [(t, p) for t, p, _ in named_]
     pasted_entries_hold_what_they_say(f, tasks, data, ["u.py", "t.md", "v.py", "r1.sh"])
-    return "no phantom file, the kit's reasons"
+    return "names beyond ASCII offered as written; foo:bar refused with the kit's reason"
 
 
 PROP_SEED = 20261201
@@ -778,7 +773,7 @@ def prop_files(seed):
                 out.append(w)
         return out
     funcs = draw(16, string.ascii_letters + "_", tail, 5)
-    funcs += [funcs[0] + ".x1", funcs[1] + "-b", "ok", "Ok", "aÑo", "año"]
+    funcs += [funcs[0] + ".x1", funcs[1] + "-b", "ok", "Ok", "aÑo", "año", "k:v", "p:q"]   # two names the kit cannot hold
     blocks = draw(8, string.ascii_letters + string.digits + "_.$-", string.ascii_letters + string.digits + "_.$-", 5)
     rows = draw(12, string.ascii_letters + ACCENTED, tail, 4) + ["Ñu", "ñu", "ok", "Ok"]
     sh = "".join("%s() {\n  echo %d\n}\n\n" % (n, i) for i, n in enumerate(funcs))
