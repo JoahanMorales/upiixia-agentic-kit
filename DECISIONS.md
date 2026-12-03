@@ -244,3 +244,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796246945 | deadline lease/UAK-235/1796239562 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796252099 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-238 | Why: backlog without PR (Plan-Channel: claims)
 - 1796260875 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-239 | Why: backlog without PR (Plan-Channel: claims)
+- 1796262868 | allow | JoahanMorales | test change: UAK-239 | Why: The one existing line that changes is the env of the harness call in a_forge_answer_cut_short_is_unread: the global UAK_FORGE_READ_SECONDS=1 goes (the bound is now set per cell inside CI_HARNESS: 3 s for hang cells, 120 s for the rest) and FAULT_SLEEP goes from 5 to 8 to stay above the hang bound. No cell or assertion is dropped. Read by Claude under the standing delegation of 2026-12-01.
