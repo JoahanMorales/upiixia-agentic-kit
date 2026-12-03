@@ -5,9 +5,10 @@
 # The patterns reach awk through ENVIRON: -v would turn their backslashes into escape sequences.
 
 # Test files (the same set `uak loop` protects).
-TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$'
-# A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust.
-TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_'
+TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$'
+# Swift: a Tests/ folder (SwiftPM) or a file named *Tests.swift (Xcode). Case matters: Contests.swift is a source file.
+# A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust, Swift (XCTest `func testX`, Swift Testing `@Test`).
+TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_|^[[:space:]]*([@A-Za-z]+[[:space:]]+)*func[[:space:]]+test'
 TF_ASSERT='assert|expect[[:space:]]*\(|\.should|t\.(Error|Errorf|Fatal|Fatalf|Fail)|require\.|XCTAssert|refute'
 # Turning a test off without deleting it.
 TF_SKIP='@pytest\.mark\.(skip|xfail)|pytest\.(skip|xfail|importorskip)[[:space:]]*\(|unittest\.skip|@skip|(^|[^A-Za-z0-9_])(it|test|describe|context)\.(skip|only|todo|fixme)[[:space:]]*\(|(^|[^A-Za-z0-9_.])x(it|test|describe)[[:space:]]*\(|t\.Skip|@Disabled|@Ignore|#\[ignore\]'
@@ -16,10 +17,11 @@ TF_DESELECT='--deselect|--ignore[= ]|testPathIgnorePatterns|modulePathIgnorePatt
 TF_CONFIG='(^|/)(pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|conftest\.py|package\.json|(jest|vitest|playwright|vite)\.config\.[a-z]+)$'
 TF_MOCKCALL='assert_called|assert_any_call|assert_has_calls|toHaveBeenCalled|toBeCalled|verify[[:space:]]*\(|\.called[[:space:]]*(==|is)'
 # A red that says nothing about behavior: the file, the module or the tests are missing, or the code does not parse.
-TF_WRONG_RED='ModuleNotFoundError|ImportError|Cannot find module|Module not found|No such file or directory|command not found|SyntaxError|IndentationError|collected 0 items|no tests ran|No tests found|No test files found|ERROR: file or directory not found|is not recognized as|Failed to resolve import|undefined: |cannot find package|error\[E04(25|32|33)\]|NameError|ReferenceError: [A-Za-z_]+ is not defined'
+# Swift: a build failure is not a red (compiler `file.swift:L:C: error:`, SwiftPM `error: Build failed`, xcodebuild `** BUILD FAILED **`).
+TF_WRONG_RED='ModuleNotFoundError|ImportError|Cannot find module|Module not found|No such file or directory|command not found|SyntaxError|IndentationError|collected 0 items|no tests ran|No tests found|No test files found|ERROR: file or directory not found|is not recognized as|Failed to resolve import|undefined: |cannot find package|error\[E04(25|32|33)\]|NameError|ReferenceError: [A-Za-z_]+ is not defined|\.swift:[0-9]+:[0-9]+: error:|error: cannot find|error: no such module|error: Build failed|no tests found; create a target|\*\* (TEST )?BUILD FAILED \*\*'
 # A red on an assertion: the behavior is wrong, which is what a new test must show.
-# Not a bare "expected": Python's SyntaxError says "expected ':'".
-TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expected value|Received:|to equal|--- FAIL:|AssertionFailedError|assertion failed|FAILED [^ ]+::|XCTAssert'
+# Not a bare "expected": Python's SyntaxError says "expected ':'". Not a bare XCTAssert: the compiler echoes that source line in a build error.
+TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expected value|Received:|to equal|--- FAIL:|AssertionFailedError|assertion failed|FAILED [^ ]+::|XCTAssert[A-Za-z]* failed|Test Case .* failed|Expectation failed'
 
 # Findings of a branch against its base, one per line: "FAIL text" or "WARN text".
 #   tf_findings WORKTREE RANGE TMPDIR      (RANGE: origin/main...TIP)
