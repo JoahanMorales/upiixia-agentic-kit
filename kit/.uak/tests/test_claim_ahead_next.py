@@ -380,13 +380,13 @@ def a_task_of_no_listed_priority_is_answered(r):
 
 def one_open_dependency_is_said_in_the_singular(r):
     one, two = scene("integrate"), scene("two_open")
-    o1 = [l for l in both(one["int2"]).splitlines() if l.startswith("NOTE integrate HACK-002:")]
+    o1 = [l for l in both(one["int2"]).splitlines() if l.startswith("NOTE integrate HACK-002: recorded INTEGRATED while")]
     expect(o1 and "before it was merged" in o1[0] and "before they were merged" not in o1[0],
            "one open dependency, the singular: %s" % both(one["int2"])[-2000:])
     expect(two["w3"].returncode == 0, "HACK-003 starts ahead: %s" % both(two["w3"])[-2000:])
     expect(two["int3"].returncode == 0 and field(two["rec3"], "State") == "INTEGRATED",
            "HACK-003 is recorded: %s / %s" % (both(two["int3"])[-2000:], two["rec3"]))
-    o2 = [l for l in both(two["int3"]).splitlines() if l.startswith("NOTE integrate HACK-003:")]
+    o2 = [l for l in both(two["int3"]).splitlines() if l.startswith("NOTE integrate HACK-003: recorded INTEGRATED while")]
     expect(o2 and "HACK-001 (REVIEW), HACK-002 (AVAILABLE)" in o2[0] and "before they were merged" in o2[0],
            "two, the plural: %s" % both(two["int3"])[-2000:])
     return "it was / they were"
