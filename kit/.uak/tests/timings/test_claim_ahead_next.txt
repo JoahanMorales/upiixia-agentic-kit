@@ -1,0 +1,3 @@
+# UAK-233: five scenes of real uak and wt on local bare remotes (two merges through the gate); an estimate from a local run (38 s on 6 cores, 4 jobs) and test_claim_ahead's measured maxima (linux 18.1 s, macos 56.0 s, windows 160.2 s), to be measured on CI
+ci 70
+windows 201
