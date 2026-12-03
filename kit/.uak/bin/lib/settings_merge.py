@@ -9,18 +9,23 @@ one of Claude Code's settings reference (https://code.claude.com/docs/en/setting
 
 Only the key is added, as the first key of the file, in the file's own indent; every other byte of the team's file stays
 (CRLF line endings become LF, as .gitattributes asks). A value the team set is kept: `attribution` in any form, or
-`includeCoAuthoredBy: true` (they asked for the trailer). Exit 0: added; 3: the team's value, file untouched;
-2: the project file is not a JSON object, file untouched; 4: anything else (the kit's file, reading or writing), file
-untouched. Python 3.8 standard library."""
+`includeCoAuthoredBy: true` (they asked for the trailer). A link (a settings file the team shares) is written through:
+the key goes into its real target, which keeps its mode, and the link stays. A dangling link, a target that is not a regular
+file, a read-only file or a folder this user cannot write is left untouched, with the reason (review of UAK-246: the
+rename replaced a link with a file and a read-only file with a writable one). Exit 0: added; 3: the team's value, file
+untouched; 2: the project file is not a JSON object, file untouched; 5: left untouched for what the file is (the reason
+follows "PROJECT_SETTINGS: " on stderr); 4: anything else (the kit's file, reading or writing), file untouched. Python
+3.8 standard library."""
 import json
 import os
 import re
 import shutil
+import stat
 import sys
 import tempfile
 
 KEY = "attribution"
-ADDED, KEPT, NOT_JSON, CANNOT = 0, 3, 2, 4
+ADDED, KEPT, NOT_JSON, CANNOT, LEFT = 0, 3, 2, 4, 5
 
 
 def team_value(data):
@@ -50,16 +55,36 @@ def insert_key(text, value):
     return text[:after] + entry + ", " + text[after:]
 
 
+def why_not_writable(path):
+    """(the file the harness reads, None) or (None, why it must be left untouched). A link is followed to its real target."""
+    real = os.path.realpath(path)
+    link = "it is a link to %s, which " % os.readlink(path) if os.path.islink(path) else "it "
+    if not os.path.lexists(path):
+        return None, "it does not exist"
+    if not os.path.exists(real):
+        return None, link + "does not exist"
+    if not os.path.isfile(real):
+        return None, link + "is not a regular file"
+    if not os.access(real, os.W_OK) or not os.stat(real).st_mode & (stat.S_IWUSR | stat.S_IWGRP | stat.S_IWOTH):
+        return None, link + "is read-only"
+    if not os.access(os.path.dirname(real), os.W_OK):
+        return None, link + "is in a folder this user cannot write"
+    return real, None
+
+
 def merge(kit_path, project_path):
-    """(exit code, message)"""
+    """(exit code, message); a LEFT message is only the reason."""
     try:
         with open(kit_path, encoding="utf-8-sig") as fh:
             kit = json.load(fh)
         value = kit[KEY]
     except (OSError, ValueError, KeyError, TypeError) as exc:
         return CANNOT, "%s has no %s setting to add (%s)" % (kit_path, KEY, exc)
+    real, why = why_not_writable(project_path)
+    if why:
+        return LEFT, why
     try:
-        with open(project_path, "rb") as fh:
+        with open(real, "rb") as fh:
             raw = fh.read()
         bom = raw.startswith(b"\xef\xbb\xbf")
         text = raw[3 if bom else 0:].decode("utf-8").replace("\r\n", "\n")
@@ -82,21 +107,21 @@ def merge(kit_path, project_path):
     if got != want or list(got) != [KEY] + list(data):
         return CANNOT, "could not add %s to %s without changing another key" % (KEY, project_path)
     out = (b"\xef\xbb\xbf" if bom else b"") + merged.encode("utf-8")
-    folder = os.path.dirname(os.path.abspath(project_path))
     try:
-        fd, tmp = tempfile.mkstemp(prefix=".settings-merge-", dir=folder)
+        fd, tmp = tempfile.mkstemp(prefix=".settings-merge-", dir=os.path.dirname(real))
         try:
             with os.fdopen(fd, "wb") as fh:
                 fh.write(out)
-            shutil.copymode(project_path, tmp)
-            os.replace(tmp, project_path)
+            shutil.copymode(real, tmp)
+            os.replace(tmp, real)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
     except OSError as exc:
         return CANNOT, "could not write %s (%s)" % (project_path, exc)
-    return ADDED, "%s: added %s %s" % (project_path, KEY, json.dumps(value))
+    where = " (in %s, the file it links to)" % real if os.path.islink(project_path) else ""
+    return ADDED, "%s: added %s %s%s" % (project_path, KEY, json.dumps(value), where)
 
 
 def main(argv):
@@ -104,7 +129,9 @@ def main(argv):
         print("usage: settings_merge.py KIT_SETTINGS PROJECT_SETTINGS", file=sys.stderr)
         return CANNOT
     code, message = merge(argv[1], argv[2])
-    print(message, file=sys.stderr if code in (NOT_JSON, CANNOT) else sys.stdout)
+    if code == LEFT:
+        message = "%s: %s, so it was left as it is" % (argv[2], message)
+    print(message, file=sys.stderr if code in (NOT_JSON, CANNOT, LEFT) else sys.stdout)
     return code
 
 
