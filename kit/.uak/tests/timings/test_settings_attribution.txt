@@ -1,3 +1,4 @@
-# estimated 2026-12-03 from a local run (33 s on a 6-core ARM board under load 11) and test_install_light ratios; measure on CI
-ci 70
-windows 300
+# measured 2026-12-03 47203607199
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 14.0 s (47203607199), macos 37.4 s (47203607199), windows 78.1 s (47203607199)
+ci 47
+windows 98
