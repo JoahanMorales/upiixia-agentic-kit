@@ -60,6 +60,9 @@ tokens	exec	-	tokens	uak_tokens	tokens [--team] [--by task|harness|model|scope|a
 map	exec	-	map	uak_map	map [show|find|callers|calls|deps|users|path|related|impact|notes]   code graph: symbols, imports, calls (+ optional semantic notes)
 bb	exec	-	bb	uak_cli	bb add bug|friction|idea|need|praise TEXT [--fix IDEA] · bb flush · bb show · bb export   black box for kit fixes
 plan	tx	plan_mutate	plan.sh	uak_cli	plan FILE [--amend]   publish new tasks to claims without a PR, or amend published ones before review (Plan-Channel: claims; UAK_HUMAN)
+# uak-region:begin cmd-extend
+extend	tx	extend_mutate	plan.sh	uak_cli	extend ID --add ENTRY --why TEXT   the owner of a CLAIMED task adds one region, row or file to its Paths when it is free (Extend-Max per task; the human is told)
+# uak-region:end cmd-extend
 msg	msg_run	msg_mutate	messages.sh	uak_message	msg TO TEXT [--kind KIND] [--task HACK-NNN]   TO: NAME|HACK-NNN|related:HACK-NNN|all|human
 inbox	msg_inbox_run	msg_ack_mutate	messages.sh	uak_inbox	inbox [--ack] [--all] [--peek] [--task HACK-NNN] [--human]
 wait	wait_run	-	wait.sh	uak_wait	wait [ID] --for approve|integrated|message|free [PATH#NAME] [--timeout S]   one call that returns when it happens (instead of polling)

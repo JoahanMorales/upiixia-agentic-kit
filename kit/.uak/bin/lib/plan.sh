@@ -1204,3 +1204,10 @@ plan_mutate() {
   printf '%s\n' "- $NOW | plan | $HUMAN/$AGENT | tasks added: $(printf '%s ' $plan_ids)| Why: backlog without PR (Plan-Channel: claims)" >> "$TX/DECISIONS.md"
   msg_append all info - "Backlog: new tasks $(printf '%s ' $plan_ids)published by $HUMAN. uak next shows them."
 }
+extend_args() {
+  while [ "$#" -gt 0 ]; do
+    case "$1" in --add) EXTEND_ADD=$2; shift 2;; --why) EXTEND_WHY=$2; shift 2;; *) EXTEND_ID=$1; shift;; esac
+  done
+}
+extend_human_path() { return 1; }
+extend_mutate() { MUTATE_NOOP=yes; say "OK extend $ID"; }
