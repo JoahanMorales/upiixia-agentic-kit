@@ -30,12 +30,37 @@ def utc(s):
     return calendar.timegm(time.strptime(s, "%Y-%m-%d %H:%M"))
 
 
+STUB = """#!/bin/bash
+# A `date` with no zone data, like Git Bash for Windows: an IANA name (it holds a slash) is read as UTC, everything else is the real date.
+case "${TZ:-}" in */*) TZ=UTC; export TZ;; esac
+exec "%s" "$@"
+"""
+
+
+def hidden_env(empty):
+    """The environment of a machine with no zone data. TZDIR points at an empty folder (glibc, BSD libc); Python's zoneinfo reads its
+    own path, so PYTHONTZPATH points there too; and a `date` that ignores TZDIR (uutils date, the one of Ubuntu 26.04, carries its own
+    zone data; macOS ignores TZDIR) is replaced by a stub that reads an IANA name as UTC. On Windows the machine itself has no zone data."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("UAK_", "GIT_", "TZ", "PYTHONTZPATH"))}
+    env["TZDIR"] = str(empty)
+    env["PYTHONTZPATH"] = str(empty)
+    if os.name != "nt":
+        stub = Path(empty).parent / "stub"
+        stub.mkdir(exist_ok=True)
+        real = shutil.which("date", path=os.environ.get("PATH"))
+        (stub / "date").write_text(STUB % real, encoding="utf-8")
+        (stub / "date").chmod(0o755)
+        env["PATH"] = str(stub) + os.pathsep + env.get("PATH", "")
+    return env
+
+
 def run_clock(root, repo, args, empty_tzdir=None, hide_python=False):
+    """empty_tzdir: no zone data for `date` (and for Python's zoneinfo too when hide_python)."""
     env = {k: v for k, v in os.environ.items() if not k.startswith(("UAK_", "GIT_", "TZ", "PYTHONTZPATH"))}
     if empty_tzdir is not None:
-        env["TZDIR"] = str(empty_tzdir)   # libc reads the zone files from here: an empty folder is "no zoneinfo"
-        if hide_python:
-            env["PYTHONTZPATH"] = str(empty_tzdir)   # Python's zoneinfo reads its own path, not TZDIR
+        env = hidden_env(empty_tzdir)
+        if not hide_python:
+            env.pop("PYTHONTZPATH")
     return subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/clock")] + list(args), cwd=str(repo), env=env,
                           capture_output=True, text=True, timeout=60)
 
@@ -74,11 +99,6 @@ def an_unresolvable_zone_is_refused(root, tmp):
     repo, empty = project(tmp)
     before = (repo / ".uak/PROJECT.md").read_bytes()
     cases = [(BOGUS, None), ("America/New_York", empty)]   # daylight time and no data: refused, never guessed (the list has no such zone)
-    # The real zone with the zoneinfo folder empty. Where the platform ignores TZDIR the zone still resolves: say so, do not pass for it.
-    probe = subprocess.run([resolve_binary("bash"), "-c", "TZDIR=%s TZ=%s date -d '%s' +%%s 2>/dev/null || TZDIR=%s TZ=%s date -j -f '%%Y-%%m-%%d %%H:%%M:%%S' '%s:00' +%%s"
-                            % (empty.as_posix(), MEXICO, START, empty.as_posix(), MEXICO, START)], capture_output=True, text=True)
-    plain = probe.stdout.strip()
-    print("  note: %s with an empty TZDIR is %s here" % (MEXICO, "read as UTC: the missing zoneinfo is reproduced" if plain == str(utc(START)) else "still resolved (probe gave %r)" % plain))
     for zone, tzdir in cases:
         if tzdir is not None and not python_lacks_data(zone):
             print("  note: Python has the data of %s here, so it answers (tested in an_iana_zone_reads_through_python)" % zone)
@@ -247,9 +267,7 @@ def the_setup_page_shows_the_refusal_whole(root, tmp):
 
         @staticmethod
         def run(cmd, cwd=None, timeout=60):
-            env = {k: v for k, v in os.environ.items() if not k.startswith(("UAK_", "GIT_", "TZ", "PYTHONTZPATH"))}
-            env.update(TZDIR=str(empty), PYTHONTZPATH=str(empty))
-            return subprocess.run(cmd, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout)
+            return subprocess.run(cmd, cwd=cwd, env=hidden_env(empty), capture_output=True, text=True, timeout=timeout)
 
     handler = object.__new__(module.SetupHandler)
     handler.server = Server()
