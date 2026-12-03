@@ -1142,25 +1142,32 @@ tier_of() { # $1 model param, $2 subagent type → strong|balanced|fast|inherit
   tier_class "$m"
 }
 # One launch at a time reads, checks and writes the reservations: 12 parallel launches with Max-Parallel 4 let 6
-# through and lost reservations (audit, Oct 2026). mkdir is atomic everywhere; a lock older than 10 s is a crashed
-# hook's (the hook timeout is 5 s), and the wait stays under that timeout.
+# through and lost reservations (audit, Oct 2026). mkdir is atomic everywhere, and the wait stays under the hook timeout.
+# The holder names itself in the lock: a file o.PID.TOKEN, made right after the mkdir. A lock whose holder is gone (kill -0)
+# is broken by removing that very file, one rm that fails when the lock is no longer the one read: then the waiter looks
+# again. Before UAK-282 it moved the whole lock away: a waiter read A, A released and exited, C took the lock, and the
+# waiter moved C's live lock away (CI run 46928023905: 8 allowed, 4 active, cap 4; earlier 7 with cap 4), and C, leaving,
+# removed the next one's. Only the process whose rm took a lock's holder file away removes that lock (rmdir, empty only),
+# a launcher leaves only its own, and a lock with no holder file yet is one being taken: it is waited for, never removed.
 agents_lock() {
-  local l="$1/uak-agents.lock" i=0 t now pid
+  local l="$1/uak-agents.lock" me="o.$$.$RANDOM$RANDOM" i=0 o pid j
   while ! mkdir "$l" 2>/dev/null; do
-    now=$(date +%s); t=$(cat "$l/at" 2>/dev/null); pid=$(cat "$l/pid" 2>/dev/null)
-    case "$t" in ''|*[!0-9]*) t=$now;; esac
-    # Stale: its hook died (no such process), or it has no PID and is older than 10 s. Broken by renaming it first, which only one
-    # waiter can do: two waiters removing it in turn freed a lock a third had just taken (CI: 7 launches with cap 4).
-    if { [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; } || { [ -z "$pid" ] && [ $((now - t)) -gt 10 ]; }; then
-      if mv "$l" "$l.stale.$$" 2>/dev/null; then rm -rf "$l.stale.$$"; fi
-      continue
+    # The holder's file; "pid" is the lock of a guard before UAK-282 (its content the pid, with an "at" file beside it).
+    pid=; for o in "$l"/o.* "$l/pid"; do [ -f "$o" ] && break; done
+    case "$o" in */pid) [ ! -f "$o" ] || pid=$(cat "$o" 2>/dev/null);; *) pid=${o##*/o.}; pid=${pid%%.*};; esac
+    # Tests only (UAK_TEST_LOCK_PAUSE=FILE): a line in FILE.at per look at the lock, then a stop, the holder read and not
+    # judged yet, until FILE exists (30 s at most).
+    if [ -n "${UAK_TEST_LOCK_PAUSE:-}" ]; then printf '%s\n' "$pid" >> "$UAK_TEST_LOCK_PAUSE.at"; j=0
+      while [ ! -e "$UAK_TEST_LOCK_PAUSE" ] && [ "$j" -lt 600 ]; do j=$((j + 1)); sleep 0.05 2>/dev/null || sleep 1; done; fi
+    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && rm "$o" 2>/dev/null; then
+      case "$o" in */pid) rm -f "$l/at";; esac; rmdir "$l" 2>/dev/null; continue
     fi
     i=$((i + 1)); [ "$i" -lt 80 ] || block "another subagent launch is being counted; try again in a few seconds."
     sleep 0.1 2>/dev/null || sleep 1
   done
-  printf '%s\n' "$$" > "$l/pid" 2>/dev/null; date +%s > "$l/at" 2>/dev/null
-  AGENTS_LOCK=$l
-  trap 'rm -f "$AGENTS_LOCK/at" "$AGENTS_LOCK/pid"; rmdir "$AGENTS_LOCK" 2>/dev/null' EXIT
+  : > "$l/$me"
+  AGENTS_OWN=$l/$me
+  trap 'rm "$AGENTS_OWN" 2>/dev/null && rmdir "${AGENTS_OWN%/*}" 2>/dev/null' EXIT
 }
 check_agent() {
   input=$1 gd=$(git rev-parse --git-dir 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")
