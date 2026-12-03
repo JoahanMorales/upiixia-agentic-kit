@@ -26,7 +26,7 @@ learn_mutate() {
     MEM_DONE="forgot #$MEM_FORGET"; return 0
   fi
   local text; text=$(one_line "$MEM_TEXT" | tr '|' '/')
-  [ "${#text}" -le 300 ] || die "A lesson is one fact of 300 characters or fewer: what bites, where, and what to do instead."
+  [ "${#text}" -le 300 ] || die "A lesson is one fact of 300 characters or fewer: what bites, where, and what to do instead. Yours has ${#text} characters (after the kit joins its lines); cut $((${#text} - 300))."
   [ "${#text}" -ge 12 ] || die "A lesson needs the fact itself (what bites and what to do)."
   if awk -F' [|] ' -v t="$text" '$6 == t {found = 1} END {exit !found}' "$TX/$MEM_LOG"; then MEM_DONE="already known"; return 0; fi
   local task=${ID:-${UAK_TASK:-}} paths=$MEM_PATHS
@@ -131,7 +131,7 @@ mem_similar() {
 }
 # For `next` and `claim`: the lessons of a task's paths, then what the team learned on similar work; silent when none.
 mem_for_task() {
-  local paths out shown= sim line
+  local paths= out= shown= sim= line=
   if [ -n "$MEM_CACHE_ID" ] && [ "$MEM_CACHE_ID" = "$1" ]; then out=$MEM_CACHE_OUT
   else
     paths=$(mem_paths_of "$1")
