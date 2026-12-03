@@ -118,17 +118,25 @@ def a_discard_that_lost_says_it_was_applied(root, tmp):
                     pg.route("**/api/dash/ask", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(shown))
                              if route.request.method == "GET" else route.continue_())
                     other = {}
-                    t = threading.Thread(target=lambda: other.update(zip(("status", "body"), tp.post(srv, "/api/dash/ask/apply", {"id": b_view["id"]}))))
+                    def apply_other():   # the page's own look at the dashboard may hold the server for an instant (409): ask again
+                        for _ in range(100):
+                            res = tp.post(srv, "/api/dash/ask/apply", {"id": b_view["id"]})
+                            if res[0] != 409:
+                                break
+                            time.sleep(0.1)
+                        other.update(zip(("status", "body"), res))
+                    t = threading.Thread(target=apply_other)
                     t.start()
-                    expect(held.inside.wait(10), "the other page's Apply is running")
+                    expect(held.inside.wait(10), "the other page's Apply is running: %r" % (other,))
+                    pg.unroute("**/api/dash/ask")   # from here on the page sees the real server
                     pg.click("#dash-ask-discard")
                     pg.wait_for_selector("#dash-ask-changed", state="visible", timeout=10000)
                     note = pg.evaluate("document.getElementById('dash-ask-changed').textContent")
-                    expect("applied from another page" in note and "dash ui --undo" in note and "decided or replaced" not in note, "it says it was applied: %r" % note)
+                    expect("applied from another page" in note and "dash ui --undo" in note and "decided or replaced" not in note and "No change is waiting" not in note, "it says it was applied: %r" % note)
                     shot(pg, "discard-lost-en.png")
                     pg.evaluate("UAKWorkspace.setLanguage('es')")
                     note = pg.evaluate("document.getElementById('dash-ask-changed').textContent")
-                    expect("se aplicó desde otra página" in note and "dash ui --undo" in note and not re.search(r"\b(applied|another page|change)\b", note), "in Spanish: %r" % note)
+                    expect("se está aplicando desde otra página" in note and "dash ui --undo" in note and not re.search(r"\b(applied|another page|change)\b", note), "in Spanish: %r" % note)
                     shot(pg, "discard-lost-es.png")
                     held.release.set()
                     t.join(20)
@@ -239,7 +247,8 @@ def an_apply_racing_a_discard_ends_whole(root, tmp):
             expect(tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200, "inspect")
             for round_ in range(12):
                 before = held.calls
-                a = preview(tp, srv, tool, [["place", "queue", "L"]], "R%d" % round_)
+                placed = record.exists() and bool(json.loads(record.read_text(encoding="utf-8"))["log"])
+                a = preview(tp, srv, tool, [["size", "queue", "SML"[round_ % 3]]] if placed else [["place", "queue", "L"]], "R%d" % round_)
                 barrier, res = threading.Barrier(2), {}
 
                 def apply():

@@ -1,7 +1,7 @@
         // UAK-218: say what you want to see. The server validates the person's own tool's whole answer; the page polls the wait once a second
         // (never past ASK_BOUND s), previews plain sentences, applies nothing until Apply. Server and model strings go in with textContent.
         var ASK_LIMIT = 60, ASK_BOUND = 75, ASK_EXAMPLE = "the agents of mine that are reviewing, with how long, in green",
-          ask = { phase: "open", poll: null, watch: null, started: 0, view: null, checked: false, id: "", busy: false, changed: null },
+          ask = { seq: 0, phase: "open", poll: null, watch: null, started: 0, view: null, checked: false, id: "", busy: false, changed: null },
           ASK_STEPS = { remove: "Take {name} off your dashboard.", size: "Make {name} size {size}.", accent: "Give {name} the accent {part}.",
             hide: "Hide the part \u201c{part}\u201d of {name}.", show: "Show the part \u201c{part}\u201d of {name}.", title: "Call {name} \u201c{part}\u201d." },
           // What the server names by a closed word is said in the person's language here (each one has its Spanish in the catalogue); a name it does
@@ -39,7 +39,8 @@
         }
         function askChanged(view, lead) {
           ask.changed = { lead: lead || "The change on this page was decided or replaced in another page, so nothing was applied from here.",
-            tail: view.phase === "preview" ? "This is the one waiting now." : view.phase === "asking" ? "Another one is being prepared." : "No change is waiting now." };
+            tail: view.phase === "preview" ? "This is the one waiting now." : view.phase === "asking" ? "Another one is being prepared." :
+              view.phase === "applying" ? "" : "No change is waiting now." };   // while it is applied the lead already says so: "none waiting" would be false
           ask.id = view.id || "";
           el("dash-ask-sentence").value = view.phase === "preview" || view.phase === "asking" ? view.sentence || "" : "";
           if (view.phase === "preview") { askDraw(view); askShow("preview"); }
@@ -49,7 +50,7 @@
         }
         function askNote() {
           el("dash-ask-changed").hidden = !ask.changed;
-          el("dash-ask-changed").textContent = ask.changed ? UAKWorkspace.t(ask.changed.lead) + " " + UAKWorkspace.t(ask.changed.tail) : "";
+          el("dash-ask-changed").textContent = ask.changed ? UAKWorkspace.t(ask.changed.lead) + (ask.changed.tail ? " " + UAKWorkspace.t(ask.changed.tail) : "") : "";
         }
         function askQuiet() { ask.changed = null; askNote(); }
         // A refusal that says this page's change is not the one waiting: read what waits now and show it (never apply it).
@@ -142,14 +143,23 @@
           var sentence = el("dash-ask-sentence").value.trim();
           if (!sentence || el("dash-ask-go").disabled) return;
           askQuiet(); ask.started = Date.now(); askShow("asking"); askTick(); el("dash-ask-cancel").focus();
-          for (var tries = 0; tries < 30 && ask.phase === "asking"; tries++) {
+          // Cancel before the server named the request: there is no id to send yet. The page leaves at once (seq moves on) and, when the id
+          // arrives, discards that request quietly: it is not "another page's" change.
+          var mine = ++ask.seq;
+          for (var tries = 0; tries < 30 && mine === ask.seq && ask.phase === "asking"; tries++) {
             try {
-              ask.id = (await api("dash/ask", { sentence: sentence })).id || "";
+              var sent = (await api("dash/ask", { sentence: sentence })).id || "";
+              if (mine !== ask.seq) {
+                ask.busy = true;
+                try { if (sent) await api("dash/ask/discard", { id: sent }); } catch (e) {} finally { ask.busy = false; }
+                return;
+              }
+              ask.id = sent;
               ask.started = Date.now();
               askBegin();
               return askSay(UAKWorkspace.t("Your coding tool is reading the sentence. It can be cancelled."));
             } catch (e) {
-              if (e.gone) return;
+              if (e.gone || mine !== ask.seq) return;
               if (e.body && e.body.stale) return askStale(e.message);   // a change waits for a decision (maybe from another page): show it
               if (e.status !== 409) {
                 if (!/^No coding tool here/.test(e.message)) return askFail(e.message);
@@ -165,9 +175,11 @@
         }
         async function askLeave() {
           askQuiet();
-          if (this.id !== "dash-ask-again") {
+          if (this.id === "dash-ask-cancel" && ask.phase === "asking" && !ask.id) ask.seq++;   // still starting: nothing to name yet (see askSend)
+          else if (this.id !== "dash-ask-again") {
             ask.busy = true;
-            try { await api("dash/ask/discard", { id: ask.id }); } catch (e) { if (e.gone) return; if (e.body && e.body.stale) return askStale(); }
+            // A Discard that lost to another page's Apply is refused with the truth (it was applied, and how to take it back): show that sentence.
+            try { await api("dash/ask/discard", { id: ask.id }); } catch (e) { if (e.gone) return; if (e.body && e.body.stale) return askStale(e.message); }
             finally { ask.busy = false; }
           }
           askShow("open"); el("dash-ask-sentence").focus();
