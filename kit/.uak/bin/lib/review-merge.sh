@@ -2589,3 +2589,6 @@ merge_run_gate() {
   [ -z "${RM_REGENERATED:-}" ] || say "NOTE $ID: the gate regenerated $RM_REGENERATED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   [ -z "${RM_ROWS_JOINED:-}" ] || say "NOTE $ID: the gate joined the rows of $RM_ROWS_JOINED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
 }
+# UAK-276 stub: land ID --reason TEXT.
+land_ready() { return 1; }
+land_run() { say "LAND $ID | not implemented"; return 3; }

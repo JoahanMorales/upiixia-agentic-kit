@@ -132,6 +132,23 @@ MERGE_COMMIT= REVIEWER= CANCEL_REASON=
 REVIEW_LEARN=no REVIEW_LEARN_TEXT= REVIEW_LEARN_GIVEN=no REVIEW_CAUSE= WAIT_FOR=message WAIT_REGION= WAIT_TIMEOUT=${UAK_WAIT_TIMEOUT:-540} WAIT_EVERY=${UAK_WAIT_EVERY:-15}
 EXPIRED=no SHOW_SUMMARY=no LINT_SECRETS=no QUIET=no SESSION_ONLY=no ALLOW_INFLIGHT=no ALLOW_IDS= ALLOW_DONE= REVIEW_NOTE= FULL=no READ_FRESH=no REVIEW_START=no REVIEW_STARTED=no
 NO_UI_TEXT= NO_RED_TEXT= ALLOW_TESTS=no RETIRE_NAMES= DONE_TO= FOLLOWUP_TITLE= REVIEW_STOP=no REVIEW_DECLINE=no NEW_ID= REVIEW_HINT= DONE_HINT=
+# uak-region:begin land-args
+# land ID --reason TEXT (UAK-276, lib/review-merge.sh land_run): the reason is read here and only the ID goes on.
+LAND_REASON=
+if [ "$CMD" = land ]; then
+  land_id=
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --reason) [ "$#" -gt 1 ] || die "Missing value for --reason."; LAND_REASON=$2; shift;;
+      -*) opt=$1; bad_opt;;
+      *) [ -z "$land_id" ] || { opt=$1; unexpected_arg; }; land_id=$1;;
+    esac
+    shift
+  done
+  [ -n "$land_id" ] && [ -n "$LAND_REASON" ] || die "Usage: $(usage | grep -E '^land( |$)' | head -n 1)"
+  set -- "$land_id"
+fi
+# uak-region:end land-args
 REVIEW_SHA= REVIEW_VERDICT= REGISTER_REVIEWER= SMOKE_COMMAND= SECRET_PATH= SECRET_RULE= SECRET_FP= SECRET_REASON=
 DECISION_OPTION= DECISION_REVERSIBLE=no DECISION_AUTHORIZED=no DECISION_CLASS=routine
 DONE_TEXT= DECISION_TEXT= WHY_TEXT= FAILS_TEXT= COMMANDS_TEXT=
