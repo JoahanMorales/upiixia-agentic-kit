@@ -37,6 +37,16 @@ def preview(tp, srv, tool, actions, sentence="A"):
     return view
 
 
+def post_again(tp, srv, path, body):
+    """A POST that answers 409 (an operation of the page holds the server for an instant) is sent again."""
+    for _ in range(100):
+        res = tp.post(srv, path, body)
+        if res[0] != 409:
+            break
+        time.sleep(0.1)
+    return res
+
+
 class Held:
     """dash.ask_apply held until released (and counted), so that a second page acts while the first Apply runs."""
 
@@ -88,14 +98,14 @@ def a_discard_that_lost_says_it_was_applied(root, tmp):
             applier.start()
             expect(held.inside.wait(10), "the Apply is running")
             status, body = tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]})
-            expect(status == 400 and body.get("stale") is True and "applied from another page" in body.get("error", "") and "dash ui --undo" in body.get("error", ""),
+            expect(status == 400 and body.get("stale") is True and "is being applied right now" in body.get("error", "") and "dash ui --undo" in body.get("error", ""),
                    "a Discard during the Apply says it is being applied, and how to take it back: %r %r" % (status, body))
             expect("discarded" not in body, "it never answers discarded: false: %r" % body)
             held.release.set()
             applier.join(20)
             expect(result.get("status") == 200 and result["body"].get("applied") == 1, "the Apply finished: %r" % result)
             status, body = tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]})
-            expect(status == 400 and body.get("stale") is True and "was applied from another page" in body.get("error", "") and "dash ui --undo" in body.get("error", ""),
+            expect(status == 400 and body.get("stale") is True and "was applied" in body.get("error", "") and "another page" not in body.get("error", "") and "dash ui --undo" in body.get("error", ""),
                    "a Discard after the Apply says it was applied: %r %r" % (status, body))
             expect(len(json.loads(record.read_text(encoding="utf-8"))["log"]) == 1, "the change stays applied once")
             if not found:
@@ -129,14 +139,14 @@ def a_discard_that_lost_says_it_was_applied(root, tmp):
                     t.start()
                     expect(held.inside.wait(10), "the other page's Apply is running: %r" % (other,))
                     pg.unroute("**/api/dash/ask")   # from here on the page sees the real server
-                    pg.click("#dash-ask-discard")
+                    pg.evaluate("document.getElementById('dash-ask-discard').click()")   # at once: the page looks again every 2 s and would see "applying" first
                     pg.wait_for_selector("#dash-ask-changed", state="visible", timeout=10000)
                     note = pg.evaluate("document.getElementById('dash-ask-changed').textContent")
-                    expect("applied from another page" in note and "dash ui --undo" in note and "decided or replaced" not in note and "No change is waiting" not in note, "it says it was applied: %r" % note)
+                    expect("is being applied right now" in note and "dash ui --undo" in note and "decided or replaced" not in note and "No change is waiting" not in note, "it says it was applied: %r" % note)
                     shot(pg, "discard-lost-en.png")
                     pg.evaluate("UAKWorkspace.setLanguage('es')")
                     note = pg.evaluate("document.getElementById('dash-ask-changed').textContent")
-                    expect("se está aplicando desde otra página" in note and "dash ui --undo" in note and not re.search(r"\b(applied|another page|change)\b", note), "in Spanish: %r" % note)
+                    expect("se está aplicando ahora mismo" in note and "dash ui --undo" in note and not re.search(r"\b(applied|another page|change)\b", note), "in Spanish: %r" % note)
                     shot(pg, "discard-lost-es.png")
                     held.release.set()
                     t.join(20)
@@ -270,7 +280,7 @@ def an_apply_racing_a_discard_ends_whole(root, tmp):
                 gone = ds == 200 and db.get("discarded") is True
                 expect(applied != gone, "applied once or not at all, never both or neither: %r %r" % (res["apply"], res["discard"]))
                 if applied:
-                    expect(ds == 400 and db.get("stale") is True and "applied from another page" in db.get("error", ""), "the loser is told: %r" % (res["discard"],))
+                    expect(ds == 400 and db.get("stale") is True and "applied" in db.get("error", "") and "another page" not in db.get("error", ""), "the loser is told: %r" % (res["discard"],))
                     expect(held.calls == before + 1, "applied once")
                 else:
                     expect(as_ == 400 and ab.get("stale") is True and held.calls == before, "nothing applied: %r" % (res["apply"],))
@@ -279,16 +289,134 @@ def an_apply_racing_a_discard_ends_whole(root, tmp):
                 expect(len(entries) == held.calls, "the record has one entry per Apply that ran: %d %d" % (len(entries), held.calls))
                 expect(tp.get(srv, "/api/dash/ask")[1]["phase"] in ("idle", "applied"), "the request is not stuck: %r" % tp.get(srv, "/api/dash/ask")[1])
                 tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]})
-                if entries:
-                    dash.ui_undo_all = None
     finally:
         os.environ["PATH"] = saved
         tool.close()
     return "server, 12 races, ended %s" % "+".join(sorted(seen))
 
+def a_discard_cannot_be_pressed_during_its_own_apply(root, tmp):
+    """UAK-242: the page that presses Apply cannot press Discard until the Apply ends; and the server, which cannot know which page applies,
+    never says "from another page"."""
+    import test_setup_guide as guide
+    tp, wizard, target, tool = setup(root, tmp)
+    saved = os.environ.get("PATH", "")
+    os.environ["PATH"] = tool.path()
+    dash = wizard.MODULE.dashboard_module()
+    found = guide.chromium()
+    real = dash.ask_apply
+    try:
+        with wizard.LiveServer(str(target)) as srv, Held(dash) as held:
+            expect(tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200, "inspect")
+            # the server: a Discard during an Apply and after it says the change is being applied / was applied, not where from
+            a = preview(tp, srv, tool, [["place", "queue", "L"]])
+            applier = threading.Thread(target=lambda: post_again(tp, srv, "/api/dash/ask/apply", {"id": a["id"]}))
+            applier.start()
+            expect(held.inside.wait(10), "the Apply is running")
+            status, body = tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]})
+            err = body.get("error", "")
+            expect(status == 400 and body.get("stale") is True and "is being applied right now" in err and "another page" not in err, "during: %r" % err)
+            held.release.set()
+            applier.join(20)
+            status, body = tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]})
+            err = body.get("error", "")
+            expect(status == 400 and "was applied" in err and "another page" not in err, "after: %r" % err)
+            if not found:
+                raise NoBrowser()
+            sync_playwright, kwargs = found
+            with sync_playwright() as p:
+                b = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+                try:
+                    ctx = b.new_context(viewport={"width": 1280, "height": 1100}, reduced_motion="reduce", locale="en-US")
+                    for outcome, lang in (("applied", "en"), ("failed", "en"), ("failed", "es")):
+                        held.release.clear()
+                        held.inside.clear()
+                        held.real = (lambda *args, **kwargs: (_ for _ in ()).throw(KeyError("boom"))) if outcome == "failed" else real
+                        preview(tp, srv, tool, [["size", "queue", "S"]], "own %s" % outcome)
+                        pg = ctx.new_page()   # a new page: the same address with another code in it would not load again
+                        pg.goto("http://127.0.0.1:%d/?step=dashboard#code=%s" % (srv.server_port, srv.new_code()))
+                        pg.wait_for_selector("#dash-ask-preview li", state="visible", timeout=20000)
+                        pg.wait_for_load_state("networkidle")
+                        pg.evaluate("UAKWorkspace.setLanguage('%s')" % lang)
+                        tp.wait_idle(srv, 30)   # a check the page started holds the server for an instant: Apply would answer 409
+                        pg.click("#dash-ask-apply")
+                        held.inside.wait(10)
+                        expect(held.inside.is_set(), "the page's own Apply is running (%s): %s" % (outcome, pg.evaluate("document.getElementById('dash-ask-error').textContent")))
+                        expect(pg.is_disabled("#dash-ask-discard"), "Discard cannot be pressed while this page's Apply runs")
+                        shot(pg, "own-apply-running-%s.png" % lang if outcome == "applied" else "own-apply-running-failed-%s.png" % lang)
+                        pg.evaluate("document.getElementById('dash-ask-discard').click()")
+                        pg.wait_for_timeout(300)
+                        expect(tp.get(srv, "/api/dash/ask")[1]["phase"] == "applying", "the click did nothing: %r" % tp.get(srv, "/api/dash/ask")[1])
+                        held.release.set()
+                        if outcome == "applied":
+                            pg.wait_for_selector("#dash-ask-applied", state="visible", timeout=20000)
+                            shot(pg, "own-apply-applied-en.png")
+                        else:
+                            pg.wait_for_selector("#dash-ask-error", state="visible", timeout=20000)
+                            expect(not pg.is_disabled("#dash-ask-discard"), "Discard is pressable again once the Apply ended")
+                            text = pg.evaluate("document.getElementById('dash-ask-error').textContent")
+                            if lang == "en":
+                                expect("stopped before it finished" in text and "takes back the last action; run it again for the one before." in text, "it says what happened: %r" % text)
+                            else:
+                                expect("se detuvo antes de terminar" in text and "deshace la última acción; vuelve a ejecutarlo para deshacer la anterior." in text
+                                       and not re.search(r"\b(takes|change|action)\b", text), "in Spanish: %r" % text)
+                            shot(pg, "own-apply-failed-%s.png" % lang)
+                        pg.close()
+                    ctx.close()
+                finally:
+                    held.real = real   # the next case runs against the same module
+                    b.close()
+    finally:
+        os.environ["PATH"] = saved
+        tool.close()
+    return "server, then browser, English and Spanish"
+
+
+def the_undo_sentence_says_what_one_run_does(root, tmp):
+    """UAK-242: `uak dash ui --undo` takes back the last action, not each change: every sentence that names it says so and says to run it again."""
+    import subprocess
+    tp, wizard, target, tool = setup(root, tmp)
+    saved = os.environ.get("PATH", "")
+    os.environ["PATH"] = tool.path()
+    record = target / ".git/uak-dash/agent-ui.json"
+    dash = wizard.MODULE.dashboard_module()
+    real = dash.ask_apply
+    try:
+        with wizard.LiveServer(str(target)) as srv, Held(dash, hold=False) as held:
+            expect(tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200, "inspect")
+            texts = {}
+            a = preview(tp, srv, tool, [["place", "queue", "L"], ["place", "merges", "M"]])
+            res = post_again(tp, srv, "/api/dash/ask/apply", {"id": a["id"]})
+            expect(res[1].get("applied") == 2, "two actions applied: %r" % (res,))
+            texts["after"] = tp.post(srv, "/api/dash/ask/discard", {"id": a["id"]})[1].get("error", "")
+            held.hold = True
+            held.inside.clear()
+            b = preview(tp, srv, tool, [["size", "queue", "S"]])
+            applier = threading.Thread(target=lambda: post_again(tp, srv, "/api/dash/ask/apply", {"id": b["id"]}))
+            applier.start()
+            expect(held.inside.wait(10), "the Apply is running")
+            texts["during"] = tp.post(srv, "/api/dash/ask/discard", {"id": b["id"]})[1].get("error", "")
+            held.release.set()
+            applier.join(20)
+            held.real = lambda *args, **kwargs: (_ for _ in ()).throw(KeyError("boom"))
+            held.hold = False
+            c = preview(tp, srv, tool, [["size", "queue", "M"]])
+            texts["crash"] = tp.post(srv, "/api/dash/ask/apply", {"id": c["id"]})[1].get("error", "")
+            held.real = real
+            for name, text in texts.items():
+                expect("--undo takes back the last action" in text and "run it again for the one before" in text and "each change" not in text, "%s: %r" % (name, text))
+            # and it is true: one run takes back one action of the two the first change made
+            before = len(json.loads(record.read_text(encoding="utf-8"))["log"])
+            r = subprocess.run([sys.executable, str(root / ".uak/bin/lib/dash.py"), "ui", "--undo"], cwd=str(target), capture_output=True, text=True, timeout=60)
+            expect(r.returncode == 0, "undo: %r %r" % (r.stdout, r.stderr))
+            expect(len(json.loads(record.read_text(encoding="utf-8"))["log"]) == before - 1, "one run takes back one action, not the whole change")
+    finally:
+        os.environ["PATH"] = saved
+        tool.close()
+    return "server, the sentences and one real --undo"
+
 
 TESTS = [a_discard_that_lost_says_it_was_applied, a_cancel_before_the_answer_is_not_called_stale, eight_applies_at_once_apply_once,
-         an_apply_racing_a_discard_ends_whole]
+         an_apply_racing_a_discard_ends_whole, a_discard_cannot_be_pressed_during_its_own_apply, the_undo_sentence_says_what_one_run_does]
 
 
 def main():

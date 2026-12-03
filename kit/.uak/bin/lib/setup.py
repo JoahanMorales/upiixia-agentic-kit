@@ -2110,21 +2110,21 @@ class SetupServer(ThreadingHTTPServer):
     def ask_discard(self, ask_id):
         with self.lock:
             job = self.ask_current(ask_id)
-            # Another page's Apply got there first: this Discard cannot take the change back, and "discarded: false" would read as "nothing happened".
+            # An Apply got there first (this page's own cannot be: its Discard is off while it runs). The server cannot know from which page, so it says
+            # only that the change is being applied or was applied; "discarded: false" would read as "nothing happened".
             if job.get("phase") in ("applying", "applied"):
                 running = job.get("phase") == "applying"
                 if not running:
                     self.ask = {"phase": "idle"}
-                raise AskStale("Nothing was discarded: the change on this page is being applied from another page right now. When it ends, "
-                               "bash .uak/bin/uak dash ui --undo takes back each change that was applied." if running else
-                               "Nothing was discarded: the change on this page was applied from another page. "
-                               "bash .uak/bin/uak dash ui --undo takes back each change that was applied.")
+                raise AskStale("Nothing was discarded: the change on this page is being applied right now. When it ends, "
+                               "bash .uak/bin/uak dash ui --undo takes back the last action; run it again for the one before." if running else
+                               "Nothing was discarded: the change on this page was applied. "
+                               "bash .uak/bin/uak dash ui --undo takes back the last action; run it again for the one before.")
             pid = job.get("pid") if job.get("phase") == "asking" else None
             had = job.get("phase") in ("asking", "preview", "refused", "failed")
             if job.get("phase") == "asking":
                 job["cancel"] = True
-            if job.get("phase") != "applying":
-                self.ask = {"phase": "idle"}
+            self.ask = {"phase": "idle"}
         if pid:
             kill_recorded(pid, tree=True)
         return had
@@ -2138,8 +2138,8 @@ class SetupServer(ThreadingHTTPServer):
             job["phase"] = "applying"
             target = self.target
         # The phase always leaves `applying` (review of fbba9e9: an unexpected exception left it there for good, and nothing could reset it).
-        why = ("The change stopped before it finished. Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back each change "
-               "that was applied.")
+        why = ("The change stopped before it finished. Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back the last action; "
+               "run it again for the one before.")
         try:
             dash = dashboard_module()
             root = project_root(target)
@@ -2148,7 +2148,7 @@ class SetupServer(ThreadingHTTPServer):
             why = "Nothing changed: %s" % redact(exc)[:300]
         except Exception as exc:  # noqa: BLE001 - unexpected: it may have stopped half-way, so it says how to check and take it back
             why = ("The change stopped before it finished (%s). Look at your dashboard: bash .uak/bin/uak dash ui --undo takes back "
-                   "each change that was applied." % redact(exc)[:300])
+                   "the last action; run it again for the one before." % redact(exc)[:300])
         finally:
             with self.lock:
                 if why:
