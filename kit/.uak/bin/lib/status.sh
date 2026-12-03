@@ -181,14 +181,15 @@ status_holds() { # $1 the state
 # start ahead now (`wt new` reads that line to make the branch from SHA). Claimed: what it stands on, what to take in, why
 # it is BLOCKED. In REVIEW or later: what it stood on, and that those commits are not under its review.
 status_ahead() { # $1 the state
-  local on ac st m take lost res d one= bad=
+  local on ac st m take lost res d one= bad= tip
   case "$1" in
     AVAILABLE)
       for d in $(dep_ids "$(task_field "Depends on")"); do
         fv "$TX/tasks/$d.md" State
         case "$FV" in INTEGRATED) ;; REVIEW) [ -z "$one" ] && one=$d || bad=yes;; *) bad=yes;; esac
       done
-      [ -n "$one" ] && [ -z "$bad" ] && ahead_target "$one" || return 0
+      # Its stderr is quiet: a depth the shell cannot hold is said by the claim (claim_ahead_check), never here.
+      [ -n "$one" ] && [ -z "$bad" ] && ahead_target "$one" 2> /dev/null || return 0
       say "Starts on: $one at $AT_TIP (branch $AT_BRANCH; $one is handed in, not merged): bash .uak/bin/wt new $ID makes its branch from it; done waits for $one's merge."
       return 0;;
   esac
@@ -204,7 +205,9 @@ status_ahead() { # $1 the state
       fv "$RECORD" Ahead-Lost; lost=$FV; [ -z "$lost" ] || say "Blocked: $lost";;
     REVIEW|INTEGRATED)
       fv "$RECORD" Ahead-Result; res=$FV
-      say "Stood on: $on's handed-in commit $(short7 "$ac") ($on is $st${m:+, merged in $(short7 "$m")}): its commits are $on's and not under this review; review git diff origin/$BASE...TIP${res:+ ($res)}";;
+      # The task's own tip in the command, never the word TIP (UAK-233); with no Task-Tip on record, its branch.
+      fv "$RECORD" Task-Tip; tip=$FV; case "$tip" in ''|*[!0-9a-f]*) tip="origin/$(field "$RECORD" Branch)";; *) tip=$(short7 "$tip");; esac
+      say "Stood on: $on's handed-in commit $(short7 "$ac") ($on is $st${m:+, merged in $(short7 "$m")}): its commits are $on's and not under this review; review git diff origin/$BASE...$tip${res:+ ($res)}";;
   esac
 }
 # What `uak next` adds for the agent's live task that stands on handed-in work (UAK-227), until it is done: the new commit

@@ -70,6 +70,12 @@ ahead_target() { # $1 DEP
 # take in (Ahead-Take). Sets AHEAD_TIP (and AHEAD_PRIOR).
 claim_ahead_check() {
   local prior rec
+  # A depth of digits the shell cannot hold (over 2^63 - 1) is refused as too large, before ahead_target's test reads
+  # it as 0 (UAK-233: "Ahead-Depth is 0" for 99999999999999999999).
+  uak_cfg_var "${TXROOT:-/nonexistent}/coord-source" Ahead-Depth 1
+  case "$CFG" in ''|*[!0-9]*) ;; *)
+    [ "$CFG" -ge 0 ] 2> /dev/null || UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW), and Ahead-Depth in PROJECT.md is $CFG, too large for the shell (at most 9223372036854775807; past 50 levels a deeper value changes nothing), so no task starts on a handed-in one. Set a whole number such as 1 or 2, or take other work, or wait once: uak wait $AHEAD_ON --for integrated";;
+  esac
   ahead_target "$AHEAD_ON" || UAK_CODE=$AT_CODE conflict "$AT_WHY"
   AHEAD_TIP=$AT_TIP
   git -C "$WORKTREE" merge-base --is-ancestor "$AT_TIP" HEAD 2> /dev/null && return 0

@@ -267,7 +267,7 @@ integrate_human_only() {
   [ -z "${UAK_AGENT:-}" ]
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner unreviewed=no rsha mrec
+  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one=
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable, so any identity may record it.
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
@@ -346,6 +346,16 @@ integrate_mutate() {
     say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
   fi
   STATE=INTEGRATED
+  # The code is in the base, so it is recorded; a dependency that is not INTEGRATED (this task's code reached the base
+  # by hand, outside the gate that waits for it) is named in the output, the record (Open-Dependencies) and the event (UAK-233):
+  # the commit it stood on (Ahead-On) and the Depends on of the backlog now, else of the record.
+  deps=$(rm_task_value "Depends on"); [ -n "$deps" ] || deps=$(field "$RECORD" Depends)
+  for d in $(field "$RECORD" Ahead-On) $(dep_ids "$deps"); do
+    case " $seen " in *" $d "*) continue;; esac; seen="$seen $d"
+    fv "$TX/tasks/$d.md" State; [ "$FV" != INTEGRATED ] || continue
+    open="${open:+$open, }$d (${FV:-AVAILABLE})"; [ -n "$one" ] || one=$d
+  done
+  [ -z "$open" ] || say "NOTE integrate $ID: recorded INTEGRATED while it depends on $open, not INTEGRATED: the code of $ID reached $BASE before they were merged (by hand, outside the gate); each keeps its own state and review (uak status --task $one)."
   # Merge-Commit: the forge's own answer or the COMMIT given, else the commit that brought this tip in; `unknown` when
   # none is found (never the base's tip by default, UAK-132).
   if [ -n "$MERGE_COMMIT" ] || { [ "$RM_REVIEW_MODE" = gh ] && [ -n "$RM_GH_MERGE" ]; }; then mrec=$merged; MERGE_WHY=
@@ -354,12 +364,13 @@ integrate_mutate() {
   if [ "$outside" = yes ]; then put "$RECORD" Integrated-Outside yes; put "$RECORD" Approval "$approval"; put "$RECORD" Recorded-By "$AGENT"
     [ "$unreviewed" != yes ] || put "$RECORD" Unreviewed yes
   else put "$RECORD" Reviewer "$APPROVED_BY"; [ "$unreviewed" != yes ] || put "$RECORD" Unreviewed yes; fi
+  [ -z "$open" ] || put "$RECORD" Open-Dependencies "$open"
   put "$RECORD" Task-Tip "$tip"; put "$RECORD" State INTEGRATED
   put "$RECORD" Next "Integrated in $BASE: $mrec; claim next P0"
   put "$RECORD" Lease-Until 0; put "$RECORD" Updated "$NOW"
   update_summary_field Next "Integrated in $BASE: $mrec (recorded by $AGENT)"
   rm -f "$CLAIM"
-  event "integrate; recorded by $AGENT; PR $PR_URL; merged $mrec; proof $RM_PROOF$([ -z "$MERGE_WHY" ] || printf '; Merge-Commit unknown: %s' "$MERGE_WHY")$([ "$outside" != yes ] || printf '; outside the gate, approval %s' "$approval")$([ "$unreviewed" != yes ] || printf '; unreviewed')$([ -z "${INT_UNREVIEWED:-}" ] || printf '; %s' "$INT_UNREVIEWED")"
+  event "integrate; recorded by $AGENT; PR $PR_URL; merged $mrec; proof $RM_PROOF$([ -z "$MERGE_WHY" ] || printf '; Merge-Commit unknown: %s' "$MERGE_WHY")$([ "$outside" != yes ] || printf '; outside the gate, approval %s' "$approval")$([ "$unreviewed" != yes ] || printf '; unreviewed')$([ -z "${INT_UNREVIEWED:-}" ] || printf '; %s' "$INT_UNREVIEWED")$([ -z "$open" ] || printf '; open dependencies: %s' "$open")"
   msg_notify_related "$ID" integrated "$ID integrated in $BASE ($mrec), recorded by $AGENT. If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
 }
 # done --pr BRANCH (harvest 2026-11 x2): a branch name is not a URL; the PR's URL comes from wt pr. Same first words as
@@ -747,12 +758,21 @@ deps_open() { # $1 the claim or record of $ID
 # reviewed as the dependency and not under this review, and the diff that is. $1 a repository with the task's history, $2
 # its tip; RECORD is the task's record.
 ahead_commits_note() {
-  local on ac db st m list n what
-  AHEAD_NOTE=
+  local on ac db st m list n what dt kept rc
+  AHEAD_NOTE= AHEAD_KEPT=
   fv "$RECORD" Ahead-On; on=$FV; [ -n "$on" ] || return 0
   fv "$RECORD" Ahead-Commit; ac=$FV
   fv "$TX/tasks/$on.md" Task-Base; db=$FV; fv "$TX/tasks/$on.md" State; st=${FV:-AVAILABLE}; fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
   case "$m" in *[!0-9a-f]*) m=;; esac
+  # Were they reviewed as $on? Only while $on's last hand-in (its Task-Tip, what was reviewed and merged) still holds the
+  # commit $ID stood on. A history rewritten after a reject does not: those commits were rejected, and what is left of
+  # them in the tip is $ID's diff. Not checked (a commit not in this repository): the sentence says neither (UAK-233).
+  fv "$TX/tasks/$on.md" Task-Tip; dt=$FV; kept=unknown
+  case "$dt$ac" in *[!0-9a-f]*|'') ;; *)
+    rc=0; git -C "$1" merge-base --is-ancestor "$ac" "$dt" 2> /dev/null || rc=$?
+    case "$rc" in 0) kept=yes;; 1) kept=no;; esac;;
+  esac
+  AHEAD_KEPT=$kept
   list=; n=0
   case "$db$ac" in *[!0-9a-f]*|'') ;; *)
     list=$(git -C "$1" log --format=%h "$db..$ac" 2> /dev/null | head -n 6 | tr '\n' ' ')
@@ -761,20 +781,33 @@ ahead_commits_note() {
   if [ -n "$list" ]; then
     what="The $n commit(s) $(short7 "$db")..$(short7 "$ac") (${list% }$([ "$n" -le 6 ] || printf ' and more'))"
   else what="The commits of $on up to $(short7 "$ac") (git log --oneline $(short7 "$ac"))"; fi
-  AHEAD_NOTE="AHEAD: $ID started on $on's handed-in commit $(short7 "$ac") ($on is $st${m:+, merged in $(short7 "$m")}). $what are $on's, reviewed as $on and not under this review; what $ID changed is git diff origin/$BASE...$(short7 "$2") (the PR's diff)."
+  case "$kept" in
+    yes) what="$what are $on's, reviewed as $on and not under this review";;
+    no) what="$what were $on's hand-in before its history was rewritten (its last hand-in $(short7 "$dt") does not hold them): rejected, never merged as $on, and what is left of them in $(short7 "$2") is under this review";;
+    *) what="$what are $on's and not under this review";;
+  esac
+  AHEAD_NOTE="AHEAD: $ID started on $on's handed-in commit $(short7 "$ac") ($on is $st${m:+, merged in $(short7 "$m")}). $what; what $ID changed is git diff origin/$BASE...$(short7 "$2") (the PR's diff)."
 }
 # The hand-in of a task whose dependency is not INTEGRATED is refused (UAK-227), with the one command that waits. A task
 # that started ahead hands in once its dependency is merged and the base that merged it is in its tip (a merge, never a
 # rewrite): its base becomes that commit (Task-Base), the outcome is recorded (Ahead-Result: paid, with the redos), and
 # the hand-in names the dependency's commits as not under review (DONE_AHEAD).
 done_ahead_gate() { # $1 tip, $2 worktree
-  local on ac m n since way f
+  local on ac m n since way f take first= w="Wait once"
   DONE_AHEAD= DONE_AHEAD_REV=
   fv "$CLAIM" Ahead-On; on=$FV; fv "$CLAIM" Ahead-Commit; ac=$FV
+  # A new hand-in of $on that $ID has not taken in (UAK-233): while $on is not merged, done asks for it first, before
+  # the wait. At the hand-in after $on's merge the base brought it in: it is counted as the redo it was, recorded by a
+  # heartbeat or not (Ahead-Result never says "0 redo(s)" over a change of $on that reached $ID).
+  fv "$CLAIM" Ahead-Take; take=$FV
+  case "$take" in ''|*[!0-9a-f]*) take=;; *)
+    git -C "$2" merge-base --is-ancestor "$take" "$1" 2> /dev/null || {
+      first="$on was handed in again at $(short7 "$take") after the commit $ID stands on, and $ID has not taken it in: first take it in, a merge and no rewrite: git fetch origin $(field "$TX/tasks/$on.md" Branch) && git merge --no-edit $take, push. "; w="Then wait once"; };;
+  esac
   if deps_open "$CLAIM"; then
     if [ "$DO_ST" = CANCELLED ]; then way="$DO_DEP never merges$([ "$DO_DEP" != "$on" ] || printf ' and the branch of %s carries its commits' "$ID"): its human decides (uak msg human \"$ID depends on cancelled $DO_DEP\")"
-    elif [ "$DO_DEP" = "$on" ]; then way="Wait once: uak wait $on --for integrated; then git fetch origin && git merge --no-edit origin/$BASE, push, and done again"
-    else way="Wait once: uak wait $DO_DEP --for integrated, then done again"; fi
+    elif [ "$DO_DEP" = "$on" ]; then way="$first$w: uak wait $on --for integrated; then git fetch origin && git merge --no-edit origin/$BASE, push, and done again"
+    else way="$first$w: uak wait $DO_DEP --for integrated, then done again"; fi
     [ "$DO_DEP" != "$on" ] || UAK_CODE=dependency-pending conflict "$ID stands on $on's handed-in commit $(short7 "$ac"), and $on is $DO_ST, not INTEGRATED: nothing of $ID is handed in before $on is merged. $way."
     UAK_CODE=dependency-pending conflict "$ID depends on $DO_DEP, and $DO_DEP is $DO_ST, not INTEGRATED: $ID is handed in after $DO_DEP is merged. $way."
   fi
@@ -786,12 +819,15 @@ done_ahead_gate() { # $1 tip, $2 worktree
   git -C "$2" merge-base --is-ancestor "$m" "$1" 2> /dev/null ||
     UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated in $BASE ($(short7 "$m")), and its tip $(short7 "$1") does not contain $(short7 "$m"): take the base in, a merge and no rewrite: git fetch origin && git merge --no-edit origin/$BASE, push, then done again."
   fv "$CLAIM" Ahead-Redos; n=${FV:-0}; fv "$CLAIM" Ahead-Since; since=$FV
+  case "$n" in *[!0-9]*) n=0;; esac; [ -z "$take" ] || n=$((n + 1))
   for f in "$CLAIM" "$RECORD"; do
     put "$f" Task-Base "$m"; put "$f" Ahead-Take ""
     put "$f" Ahead-Result "paid: $on integrated in $(short7 "$m"), handed in at epoch $NOW; $n redo(s) since the start at epoch ${since:--}"
   done
   ahead_commits_note "$2" "$1"; DONE_AHEAD=$AHEAD_NOTE
-  DONE_AHEAD_REV=" · stood on $on's $(short7 "$ac") ($on integrated in $(short7 "$m")): its commits are not under this review; review git diff origin/$BASE...$(short7 "$1")"
+  if [ "$AHEAD_KEPT" = no ]; then
+    DONE_AHEAD_REV=" · stood on $on's $(short7 "$ac"), a hand-in rejected and rewritten since ($on integrated in $(short7 "$m")): what is left of it is under this review; review git diff origin/$BASE...$(short7 "$1")"
+  else DONE_AHEAD_REV=" · stood on $on's $(short7 "$ac") ($on integrated in $(short7 "$m")): its commits are not under this review; review git diff origin/$BASE...$(short7 "$1")"; fi
 }
 # $ID is handed in at a new commit ($1): every live task standing on an earlier one of its commits is told once which to
 # take in (Ahead-Take; uak next repeats it until it is merged in, the heartbeat records it). A second hand-in of the same

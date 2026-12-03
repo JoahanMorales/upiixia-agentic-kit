@@ -747,6 +747,36 @@ coord_next() {
         [ ! -s "$TXROOT/next-probe" ] || mv "$TXROOT/next-probe" "$TXROOT/next-why-$coord_id"
       done
     done
+    # Nothing waits for nothing: a task whose one dependency not INTEGRATED is handed in (REVIEW) is offered when it may
+    # start on that hand-in now (UAK-227's rule: ahead_target, with Ahead-Depth and the chain under it), with the command
+    # that starts it and the cost (UAK-233). Every other gate of the claim runs as for any candidate: only the probe's
+    # check_dependencies, which refuses REVIEW under UAK_PROBE, is replaced in the subshell by the check just made.
+    # Why: on 2026-12-01 a free agent was told "waits on X (REVIEW)" and only `status --task` said it could start.
+    for coord_p in P0 P1 P2; do
+      while IFS=' ' read -r coord_id coord_l coord_rst || [ -n "$coord_id" ]; do
+        [ "$coord_rst" = REVIEW ] || continue
+        ID=$coord_id
+        if (UAK_PROBE=1; load_task; [ "$PRIORITY" = "$coord_p" ] || exit 1
+            coord_one=
+            for coord_d in $(dep_ids "$DEPENDS"); do
+              coord_rv "$TX/tasks/$coord_d.md" State
+              case "$coord_r" in INTEGRATED) ;; REVIEW) [ -z "$coord_one" ] || exit 1; coord_one=$coord_d;; *) exit 1;; esac
+            done
+            [ -n "$coord_one" ] && ahead_target "$coord_one" 2> /dev/null || exit 1
+            check_dependencies() { :; }
+            coord_candidate &&
+              printf '%s\n' "$PRIORITY" "$PATHS" "$VERIFY" "$DEFAULT_NEXT" "$coord_one" "$AT_TIP" > "$TXROOT/next-pick") > "$TXROOT/next-probe" 2>&1; then
+          { IFS= read -r PRIORITY; IFS= read -r PATHS; IFS= read -r VERIFY; IFS= read -r DEFAULT_NEXT; IFS= read -r coord_l; IFS= read -r coord_r; } < "$TXROOT/next-pick"
+          say "$ID | AVAILABLE | $PRIORITY"
+          say "Next: $DEFAULT_NEXT"; say "Verify: $VERIFY"; say "Paths: $PATHS"
+          say "Ahead: $ID can start now on $coord_l's handed-in commit $(short7 "$coord_r") ($coord_l is REVIEW, not merged): bash .uak/bin/wt new $ID${AGENT:+ --agent $AGENT}. The cost: it is redone if $coord_l changes before its merge, and done waits for that merge."
+          mem_for_task "$ID"
+          msg_orphans
+          coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
+          return 0
+        fi
+      done < "$TXROOT/next-waiting"
+    done
   fi
   coord_cfg Freeze-Epoch 0; coord_freeze=$coord_v
   if [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ]; then
