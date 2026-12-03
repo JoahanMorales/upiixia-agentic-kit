@@ -131,12 +131,12 @@ def env():
 
 def check(ctx, text, cwd=None):
     return subprocess.run([ctx["bash"], guard(ctx["pkg"]), "check-prompt", text], capture_output=True, text=True,
-                          errors="replace", cwd=str(cwd or ctx["tmp"]), env=env(), timeout=60)
+                          encoding="utf-8", errors="replace", cwd=str(cwd or ctx["tmp"]), env=env(), timeout=60)
 
 
 def hook(ctx, text, cwd=None):
     return subprocess.run([ctx["bash"], guard(ctx["pkg"]), "prompt"], input=json.dumps({"prompt": text}, ensure_ascii=False),
-                          capture_output=True, text=True, errors="replace", cwd=str(cwd or ctx["tmp"]), env=env(),
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(cwd or ctx["tmp"]), env=env(),
                           timeout=60)
 
 
