@@ -52,7 +52,7 @@ def norm_run(r, name, values, env=None):
         if p[0] == "NORM":
             rest = line.split(" ", 3)[3]
             code, _, lines = rest.partition(" ")
-            norm[int(p[1])] = (code, [x for x in lines.split("|") if x])
+            norm[int(p[1])] = (code, sorted(x for x in lines.split("|") if x))   # sort -u orders by the locale
         elif p[0] == "ERR":
             err[int(p[1])] = line.split(" ", 2)[2] if len(line.split(" ", 2)) > 2 else ""
         elif p[0] == "OV":
@@ -80,10 +80,11 @@ def plan_specs(r, name, files, lines):
 
 def an_accented_region_is_a_region(r):
     values = ["u.py#ñandú", "u.py#ok", "u.py", "u.py#ñandú", "u.py#Árbol.m", "u.py#Árbol", "u.py#new:función", "t.md#row:Ñandú",
-              "web/k.js#función", "u.py#ñandú,#ok", "u.py#nandu"]
+              "web/k.js#función", "u.py#ñandú,#ok", "u.py#nandu", "n.md#new:block:one"]
     norm, err, ov = both_locales(r, "accented", values)
     want = {1: ["u.py>ñandú"], 2: ["u.py>ok"], 3: ["u.py"], 5: ["u.py>Árbol.m"], 6: ["u.py>Árbol"], 7: ["u.py>new:función"],
-            8: ["t.md>row:Ñandú"], 9: ["web/k.js>función"], 10: ["u.py>ok", "u.py>ñandú"], 11: ["u.py>nandu"]}
+            8: ["t.md>row:Ñandú"], 9: ["web/k.js>función"], 10: ["u.py>ok", "u.py>ñandú"], 11: ["u.py>nandu"],
+            12: ["n.md>new:block:one"]}
     for i, lines in want.items():
         expect(norm[i] == ("rc=0", lines), "%r is %s, read %s (stderr %r)" % (values[i - 1], lines, norm[i], err.get(i)))
         expect(err[i].strip() == "", "%r is read in silence: %r" % (values[i - 1], err[i]))
@@ -124,7 +125,7 @@ def a_capital_accent_is_not_folded(r):
 def a_name_that_cannot_be_held_is_refused(r):
     refused = [("u.py#block:ñandú", "a block name"), ("u.py#ÑANDÚ:item:a", "an entry"), ("notes#a b.txt", "a space"),
                ("u.py#ñandú()", "the character ("), ("u.py#ok.", "a dot"), ("u.py#new:a b", "a space"), ("u.py#Árbol..m", "a dot"),
-               ("u.py#ñandú;rm", "the character ;")]
+               ("u.py#ñandú;rm", "the character ;"), ("n.md#new:block:ñ", "a block name")]
     files = ["notes#1.txt", "d#r/x.py", "notes\\#a b.txt", "a/b#2", "x#-y"]
     values = [v for v, _ in refused] + files
     norm, err, _ = both_locales(r, "refused", values)
@@ -137,11 +138,11 @@ def a_name_that_cannot_be_held_is_refused(r):
         expect(norm[k] == ("rc=0", lines), "%r stays a file: %s" % (values[k - 1], norm[k]))
     res = scene(r)
     out = rc.both(res["check"])
-    for t, v, why in (("HACK-106", "app/u.py#block:ñandú", "a block name"), ("HACK-107", "app/u.py#ñandú()", "the character (")):
+    for t, v, why in (("HACK-107", "app/u.py#block:ñandú", "a block name"), ("HACK-108", "app/u.py#ñandú()", "the character (")):
         line = [l for l in out.splitlines() if l.startswith("ERROR: Invalid Paths for %s:" % t)]
         expect(line and v in line[0] and why in line[0], "the plan's problem line names %s and the reason: %s" % (v, out[-3000:]))
-    o = rc.both(res["claims"]["HACK-006"])
-    expect(res["claims"]["HACK-006"].returncode != 0 and "app/u.py#block:ñandú" in o and "a block name" in o,
+    o = rc.both(res["claims"]["HACK-007"])
+    expect(res["claims"]["HACK-007"].returncode != 0 and "app/u.py#block:ñandú" in o and "a block name" in o,
            "the claim refuses it with the name and the reason: %s" % o)
     return "%d names refused with the reason, %d files kept" % (len(refused), len(files))
 
@@ -154,14 +155,15 @@ TABLE = [
     ("app/u.py#Ámbito", True, "app/u.py", U_PY, ("return 3", "return 30")),
     ("app/u.py#ámbito", True, "app/u.py", U_PY, ("return 4", "return 40")),
     ("app/u.py#Árbol.m", True, "app/u.py", U_PY, ("return 5", "return 50")),
-    ("App/Ñu.py#f", True, "App/Ñu.py", NU_PY, ("return 1", "return 10")),
+    ("Ñu.py#f", True, "Ñu.py", NU_PY, ("return 1", "return 10")),
+    ("Ärbol.py#g", True, "Ärbol.py", NU_PY, ("return 2", "return 20")),
     ("app/u.py#block:ñandú", "a block name", "app/u.py", U_PY, ("return 1", "return 10")),
     ("app/u.py#ñandú()", "the character (", "app/u.py", U_PY, ("return 1", "return 10")),
     ("app/n#a b.txt", "a space", "app/n#a b.txt", "x\n", ("x", "y")),
 ]
 IDS = ["HACK-%03d" % (i + 1) for i in range(len(TABLE))]
 PLAN_IDS = ["HACK-%03d" % (i + 101) for i in range(len(TABLE))]
-BASE_FILES = {"app/u.py": U_PY, "App/Ñu.py": NU_PY, "app/n#a b.txt": "x\n"}
+BASE_FILES = {"app/u.py": U_PY, "Ñu.py": NU_PY, "Ärbol.py": NU_PY, "app/n#a b.txt": "x\n"}
 
 
 def scene(r):
@@ -180,8 +182,8 @@ def scene(r):
 def build(r):
     paths = dict(zip(IDS, [p for p, *_ in TABLE]))
     paths["HACK-020"] = "app/u.py#ñandú"   # the same region again
-    paths["HACK-021"] = "app/ñu.py"        # the file of row 5, written in lower case
-    f = rc.board(r, "names", paths, 7, files=BASE_FILES)
+    paths["HACK-021"] = "ñu.py"            # the file of row 5, written in lower case
+    f = rc.board(r, "names", paths, 8, files=BASE_FILES)
     res = {"f": f, "claims": {}, "done": {}, "gate": {}, "publish": {}}
     now = 1000000
     held = [i for i, row in enumerate(TABLE) if row[1] is True]
@@ -191,9 +193,9 @@ def build(r):
     for i, row in enumerate(TABLE):
         if row[1] is not True:
             now += 10
-            res["claims"][IDS[i]] = rc.claim(r, f, 6, IDS[i], now=now)
-    res["again"] = rc.claim(r, f, 5, "HACK-020", now=now + 10)
-    res["lower"] = rc.claim(r, f, 6, "HACK-021", now=now + 20)
+            res["claims"][IDS[i]] = rc.claim(r, f, 7, IDS[i], now=now)
+    res["again"] = rc.claim(r, f, 6, "HACK-020", now=now + 10)
+    res["lower"] = rc.claim(r, f, 7, "HACK-021", now=now + 20)
     now += 100
     for k, i in enumerate(held):
         if res["claims"][IDS[i]].returncode != 0:
@@ -251,7 +253,7 @@ def every_reader_agrees_on_the_names(r):
                 expect(paths in why[reader] and held in why[reader], "%s: %s names it and says why (%r): %s" % (paths, reader, held, why[reader]))
     expect(res["again"].returncode == 3 and "on app/u.py#ñandú" in rc.both(res["again"]), "ñandú held: %s" % rc.both(res["again"]))
     lower = rc.both(res["lower"])
-    expect(res["lower"].returncode == 3 and "HACK-021 overlaps HACK-005" in lower, "app/ñu.py meets App/Ñu.py#f: %s" % lower)
+    expect(res["lower"].returncode == 3 and "HACK-021 overlaps HACK-005" in lower, "ñu.py meets Ñu.py#f: %s" % lower)
     expect("falls in region ámbito, not a region of HACK-001" in res["gate_case"], "the gate: Ámbito is not ámbito: %s" % res["gate_case"])
     return "%d names x 5 readers agree: %s" % (len(rows), "; ".join("%s %s" % (p, w) for p, w, _ in rows))
 

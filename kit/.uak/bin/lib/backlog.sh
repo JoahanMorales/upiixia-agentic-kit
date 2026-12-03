@@ -85,12 +85,41 @@ normalize_paths() {
   # UAK-209: `PATH#row:KEY` and `PATH#new:row:KEY`, rows of a Markdown table (lib/regions.py says which); a KEY has no
   # space, comma, quote, backslash, control or shell character (it reaches messages and suggested commands as written).
   # UAK-223: `PATH#NAME:item:KEY` and `PATH#NAME:new:item:KEY`, one entry of the list a constant NAME is; KEY as a row's.
+  # UAK-234: a NAME is what the file's language allows as a name: letters (also beyond ASCII: Python and JavaScript take
+  # them), digits, _, $ and -, parts joined by dots (Class.method); a # followed by such a letter starts a region, and a
+  # name the kit cannot hold (a space, a parenthesis, a block or list NAME beyond ASCII) is refused with the name and the
+  # reason, never read as part of a file name. A # followed by anything else (a digit, a -, a path with /) stays a path.
+  # Names and KEYs are compared byte for byte, never folded: only the path is (see FOLD).
   local rv=
   case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'};; esac
-  # Accented capitals fold too (awk's tolower leaves UTF-8 bytes alone): Botón and BOTÓN are one file on macOS and
-  # Windows. Byte-sequence replacements, the same under GNU and BSD sed.
-  printf '%s\n' "$1" | sed 's/Á/á/g;s/É/é/g;s/Í/í/g;s/Ó/ó/g;s/Ú/ú/g;s/Ü/ü/g;s/Ñ/ñ/g;s/À/à/g;s/È/è/g;s/Ì/ì/g;s/Ò/ò/g;s/Ù/ù/g;s/Â/â/g;s/Ê/ê/g;s/Î/î/g;s/Ô/ô/g;s/Û/û/g;s/Ç/ç/g;s/Ã/ã/g;s/Õ/õ/g' | awk -v rv="${rv:-?}" '
-    BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)}
+  printf '%s\n' "$1" | awk -v rv="${rv:-?}" '
+    BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
+      for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
+      # Accented capitals fold too in a path (tolower leaves UTF-8 bytes alone in most awks): Botón and BOTÓN are one
+      # file on macOS and Windows. Byte-sequence replacements, the same in every awk; the list is regions.py fold().
+      nfold=split("Á á É é Í í Ó ó Ú ú Ü ü Ñ ñ À à È è Ì ì Ò ò Ù ù Â â Ê ê Î î Ô ô Û û Ç ç Ã ã Õ õ", FOLD, " ")}
+    function ascii(c) { return index(ASCII, c) > 0 }
+    # "" when n is a name the kit can hold, else why not. how: fn (Class.method: each part starts with a letter, _ or
+    # $), new (as written after new:, a digit first too), block (ASCII only: the markers read no other).
+    function whyname(n, how,   i, c, part, dot) {
+      if(n=="") return "the name is empty"
+      part=0; dot=(how=="fn")
+      for(i=1;i<=length(n);i++) { c=substr(n,i,1)
+        if(c=="." && dot) { if(!part) return "a dot joins two names (Class.method), never starts, ends or doubles one"; part=0; continue }
+        if(how=="block" && (!ascii(c) || c !~ /[A-Za-z0-9_$.-]/)) return "a block name is ASCII letters, digits and _ . $ - (its begin and end markers read no other)"
+        if(!ascii(c)) { part++; continue }
+        if(c !~ /[A-Za-z0-9_$.-]/)
+          return "a name holds letters (also beyond ASCII), digits, _, $ and -, and this one holds " (c==" " ? "a space" : c ~ /[[:cntrl:]]/ ? "a control character" : "the character " c)
+        if(!part && how=="fn" && c ~ /[0-9-]/) return "a name starts with a letter, _ or $"
+        part++
+      }
+      if(dot && !part) return "a dot joins two names (Class.method), never starts, ends or doubles one"
+      return ""
+    }
+    function refuse(path, spec, why,   h, i) {
+      h=path "#" spec; while((i=index(h, "\003"))) h=substr(h, 1, i-1) "\\#" substr(h, i+1); gsub(/[[:cntrl:]]/, "?", h)
+      bad=1; say("uak: " h ": " why "; if " h " is a file name, write its # as \\#.")
+    }
     function rowkey(k,   i) {
       if(k=="" || k ~ /[[:space:][:cntrl:]]/) return 0
       for(i=1;i<=length(KEYBAD);i++) if(index(k, substr(KEYBAD,i,1))) return 0
@@ -100,7 +129,7 @@ normalize_paths() {
       gsub(/\\/,"/",p); while(p ~ /^\.\//) sub(/^\.\//,"",p);
       gsub(/\/+/,"/",p);
       while(p ~ /\/\.\//) gsub(/\/\.\//,"/",p);
-      sub(/\/\.$/,"",p); sub(/\/$/,"",p); p=tolower(p);
+      sub(/\/\.$/,"",p); sub(/\/$/,"",p); for(i=1;i<nfold;i+=2) gsub(FOLD[i],FOLD[i+1],p); p=tolower(p);
       if(p=="" || p ~ /^\// || p ~ /^[A-Za-z]:/ || p ~ /(^|\/)\.\.(\/|$)/) {bad=1; return ""}
       n=split(p,seg,"/"); out=""; glob=0
       for(i=1;i<=n;i++) {
@@ -120,16 +149,23 @@ normalize_paths() {
       n=split(body,alt,"\001"); for(i=1;i<=n;i++) expand(pre alt[i] post)
     }
     function say(m) { printf "%s\n", m | "cat 1>&2" }
-    function item(s,   h, path, spec, out) {
+    function item(s,   h, path, spec, out, c) {
       gsub(sprintf("%c",96),"",s);
       sub(/^[[:space:]]*/,"",s); sub(/[[:space:]]*$/,"",s);
       sub(/[[:space:]]+\([^)]*\)$/,"",s);
       gsub(/\\#/,"\003",s)
       h=index(s,"#")
-      if(h) { path=substr(s,1,h-1); spec=substr(s,h+1); if(path=="") path=prev }
-      if(!h || (path!="" && spec !~ /^(block|new):[A-Za-z0-9_.$-]+$/ && spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ &&
-               spec !~ /^[A-Za-z_$][A-Za-z0-9_$-]*(\.[A-Za-z_$][A-Za-z0-9_$-]*)*$/)) { prev=s; expand(s); return }
+      if(h) { path=substr(s,1,h-1); spec=substr(s,h+1); if(path=="") path=prev; c=substr(spec,1,1) }
+      # A region starts with a letter (any beyond ASCII too), _ or $; a kind (row:, block:, new:, NAME:item:) may hold a
+      # / in its KEY, a name never holds a / or a \# (`d#r/x.py` and `x#a\#b` are paths, as before).
+      if(!h || (path!="" && (c=="" || (ascii(c) && c !~ /[A-Za-z_$]/) ||
+                             (spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec ~ /[\/\\\003]/)))) { prev=s; expand(s); return }
       if(path=="") { bad=1; say("uak: #" spec " names no file: write it after one (PATH#NAME,#OTHER)."); return }
+      if(spec ~ /^(new:)?block:/ && (h=whyname(substr(spec, index(spec, "block:") + 6), "block")) != "") { refuse(path, spec, h); return }
+      if(spec ~ /^new:/ && spec !~ /^new:(row|block):/ && (h=whyname(substr(spec, 5), "new")) != "") { refuse(path, spec, h); return }
+      if(spec !~ /^[A-Za-z_][A-Za-z0-9_]*:/ && (h=whyname(spec, "fn")) != "") {
+        if(spec ~ /:(new:)?item:/) h="an entry is NAME:item:KEY with a NAME of ASCII letters, digits and _ (the readers of lists know no other); hold the whole list (" path "#" substr(spec, 1, index(spec, ":") - 1) ")"
+        refuse(path, spec, h); return }
       if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:(new:)?item:/ && spec !~ /^(block|new|row):/) {
         k=substr(spec, index(spec, ":") + 1); sub(/^new:/, "", k); k=substr(k, 6)
         if(!rowkey(k)) { h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
