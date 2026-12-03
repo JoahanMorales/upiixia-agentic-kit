@@ -37,8 +37,8 @@ ahead_target() { # $1 DEP
   local q t x st nxt lvl=1 chain=
   AT_WHY= AT_CODE=dependency-in-review AT_TIP= AT_BRANCH=
   uak_cfg_var "${TXROOT:-/nonexistent}/coord-source" Ahead-Depth 1; AT_LIMIT=$CFG
-  case "$AT_LIMIT" in ''|*[!0-9]*) AT_WHY="$ID depends on $1 (REVIEW), and Ahead-Depth in PROJECT.md is '$AT_LIMIT', not a whole number, so no task starts on a handed-in one. Take other work, or wait once: uak wait $1 --for integrated"; return 1;; esac
-  [ "$AT_LIMIT" -gt 0 ] || { AT_WHY="$ID depends on $1 (REVIEW), and Ahead-Depth is 0 in PROJECT.md: no task starts on a handed-in one. Take other work, or wait once: uak wait $1 --for integrated"; return 1; }
+  case "$AT_LIMIT" in ''|*[!0-9]*) AT_CODE=ahead-depth AT_WHY="$ID depends on $1 (REVIEW), and Ahead-Depth in PROJECT.md is '$AT_LIMIT', not a whole number, so no task starts on a handed-in one. Take other work, or wait once: uak wait $1 --for integrated"; return 1;; esac
+  [ "$AT_LIMIT" -gt 0 ] || { AT_CODE=ahead-depth AT_WHY="$ID depends on $1 (REVIEW), and Ahead-Depth is 0 in PROJECT.md: no task starts on a handed-in one. Take other work, or wait once: uak wait $1 --for integrated"; return 1; }
   fv "$TX/tasks/$1.md" Task-Tip; AT_TIP=$FV; fv "$TX/tasks/$1.md" Branch; AT_BRANCH=$FV
   case "$AT_TIP" in ''|*[!0-9a-f]*) AT_WHY="$ID depends on $1 (REVIEW), whose record names no handed-in commit (Task-Tip: ${AT_TIP:-none}), so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"; return 1;; esac
   git check-ref-format "refs/heads/$AT_BRANCH" > /dev/null 2>&1 || { AT_WHY="$ID depends on $1 (REVIEW), whose branch '$AT_BRANCH' is not a valid branch name, so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"; return 1; }
@@ -58,7 +58,7 @@ ahead_target() { # $1 DEP
     [ -n "$nxt" ] || return 0
     lvl=$((lvl + 1))
     if [ "$lvl" -gt "$AT_LIMIT" ] || [ "$lvl" -gt 50 ]; then
-      AT_CODE=dependency-in-review
+      AT_CODE=ahead-depth
       AT_WHY="$ID depends on $1; $1 (REVIEW, not merged) stands on unmerged work itself: $chain. Ahead-Depth is $AT_LIMIT in PROJECT.md (1 when absent), so $ID cannot start on it. Take other work, or wait once: uak wait $1 --for integrated"
       return 1
     fi
@@ -74,7 +74,7 @@ claim_ahead_check() {
   # it as 0 (UAK-233: "Ahead-Depth is 0" for 99999999999999999999).
   uak_cfg_var "${TXROOT:-/nonexistent}/coord-source" Ahead-Depth 1
   case "$CFG" in ''|*[!0-9]*) ;; *)
-    [ "$CFG" -ge 0 ] 2> /dev/null || UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW), and Ahead-Depth in PROJECT.md is $CFG, too large for the shell (at most 9223372036854775807; past 50 levels a deeper value changes nothing), so no task starts on a handed-in one. Set a whole number such as 1 or 2, or take other work, or wait once: uak wait $AHEAD_ON --for integrated";;
+    [ "$CFG" -ge 0 ] 2> /dev/null || UAK_CODE=ahead-depth conflict "$ID depends on $AHEAD_ON (REVIEW), and Ahead-Depth in PROJECT.md is $CFG, too large for the shell (at most 9223372036854775807; past 50 levels a deeper value changes nothing), so no task starts on a handed-in one. Set a whole number such as 1 or 2, or take other work, or wait once: uak wait $AHEAD_ON --for integrated";;
   esac
   ahead_target "$AHEAD_ON" || UAK_CODE=$AT_CODE conflict "$AT_WHY"
   AHEAD_TIP=$AT_TIP
@@ -84,7 +84,7 @@ claim_ahead_check() {
     fv "$rec" Ahead-Commit; prior=$FV
     case "$prior" in ''|*[!0-9a-f]*) ;; *) git -C "$WORKTREE" merge-base --is-ancestor "$prior" HEAD 2> /dev/null && { AHEAD_PRIOR=$prior; return 0; };; esac
   fi
-  UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit). If $AHEAD_ON's PR is already merged, any agent can run: uak integrate $AHEAD_ON."
+  UAK_CODE=ahead-base conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit). If $AHEAD_ON's PR is already merged, any agent can run: uak integrate $AHEAD_ON."
 }
 # One line in the worklog of another task (a dependency's transaction writes it): $1 its record, $2 its state, $3 the text.
 ahead_log() {

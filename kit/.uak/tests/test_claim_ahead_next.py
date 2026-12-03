@@ -8,6 +8,10 @@
   integrate_names_an_open_dependency  `uak integrate` of a task whose code reached the base by hand while its dependency is
                                       in REVIEW still records it, and the output and the record name that dependency
   a_huge_depth_is_refused_as_too_large  an `Ahead-Depth` too large for the shell is refused as too large, never as "is 0"
+  the_ahead_refusals_have_their_codes  the refusals of a start ahead carry their own result codes (`--json`): a branch
+                                      without the handed-in commit and a tip without the dependency's merge are
+                                      `ahead-base`; `Ahead-Depth` 0, not a whole number, too large, or a deeper chain is
+                                      `ahead-depth`
   a_rewritten_dependency_is_called_rejected  the dependency's history was rewritten after the start: the hand-in calls the
                                       old commits rejected, never "reviewed as" the dependency
   done_asks_for_the_pending_take_in   a new hand-in of the dependency not taken in: `done` asks for it first; taken in with
@@ -17,6 +21,7 @@ Real Git, real `uak` and `wt` (claims review mode) on local bare remotes. Standa
 Run: python3 kit/.uak/tests/test_claim_ahead_next.py [--case NAME]."""
 import argparse
 import concurrent.futures
+import json
 import sys
 import tempfile
 import time
@@ -26,7 +31,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hack import Failure, Runner, expect, resolve_binary  # noqa: E402
 from test_review_merge import approve, judge  # noqa: E402
 from test_region_claims import both, field, rmtree, uak  # noqa: E402
-from test_claim_ahead import board, claim, commit, done_at, hand_in, seed_main, show, wt_dir, wt_new, at  # noqa: E402
+from test_claim_ahead import PR, board, claim, commit, done_at, hand_in, seed_main, show, wt_dir, wt_new, at  # noqa: E402
 
 _results = {}
 FRESH = {"UAK_DEDUPE": "off", "UAK_CACHE": "off"}
@@ -49,6 +54,19 @@ def depth(value):
     return change
 
 
+def json_claim(r, f, index, task, now):
+    """The claim with `--json`: its result code is read from the object."""
+    return uak(r, f, index, "--json", "claim", task, "--branch", f.branches[index], "--worktree",
+               f.worktrees[index].as_posix(), "--next", "Implement it", now=now, env=FRESH)
+
+
+def code(out):
+    try:
+        return json.loads(out.stdout)["code"]
+    except (ValueError, KeyError, TypeError):
+        return "no JSON object: %s" % both(out)[-1500:]
+
+
 # ---------------------------------------------------------------- scenes
 
 def scene_next(r):
@@ -61,12 +79,33 @@ def scene_next(r):
     res["next_free"] = uak(r, f, 1, "next", now=1000020, env=FRESH)
     res["claim3"] = claim(r, f, 2, "HACK-003", now=1000030)
     res["next_ahead"] = uak(r, f, 1, "next", now=1000040, env=FRESH)
+    res["json_base"] = json_claim(r, f, 1, "HACK-002", now=1000045)  # the fixture's branch is made from main
     seed_main(r, f, ".uak/PROJECT.md", depth(0))
     res["next_zero"] = uak(r, f, 1, "next", now=1000050, env=FRESH)
+    res["json_zero"] = json_claim(r, f, 1, "HACK-002", now=1000055)
+    seed_main(r, f, ".uak/PROJECT.md", depth("two"))
+    res["json_word"] = json_claim(r, f, 1, "HACK-002", now=1000057)
     seed_main(r, f, ".uak/PROJECT.md", depth(HUGE))
     res["next_huge"] = uak(r, f, 1, "next", now=1000060, env=FRESH)
     res["claim_huge"] = claim(r, f, 1, "HACK-002", now=1000070)
     res["wt_huge"] = wt_new(r, f, 1, "HACK-002", now=1000080)
+    res["json_huge"] = json_claim(r, f, 1, "HACK-002", now=1000085)
+    return res
+
+
+def scene_chain(r):
+    """HACK-001 and HACK-002 are handed in; then main's TASKS.md makes HACK-002 depend on HACK-001: HACK-003, which
+    depends on HACK-002, would stand on two levels of unmerged work (Ahead-Depth 1 when PROJECT.md is silent)."""
+    paths = {"HACK-001": "src/f1.txt", "HACK-002": "src/f2.txt", "HACK-003": "src/f3.txt"}
+    f = board(r, "chain", paths, 3, {"HACK-003": "HACK-002"})
+    res = {"f": f}
+    claim(r, f, 0, "HACK-001", now=1000000)
+    hand_in(r, f, 0, "HACK-001", {"src/f1.txt": "ONE\n"}, now=1000010)
+    claim(r, f, 1, "HACK-002", now=1000020)
+    hand_in(r, f, 1, "HACK-002", {"src/f2.txt": "TWO\n"}, now=1000030)
+    seed_main(r, f, ".uak/TASKS.md", lambda t: t.replace("- **Paths:** src/f2.txt\n- **Depends on:** ninguna",
+                                                         "- **Paths:** src/f2.txt\n- **Depends on:** HACK-001", 1))
+    res["json_chain"] = json_claim(r, f, 2, "HACK-003", now=1000040)
     return res
 
 
@@ -136,6 +175,8 @@ def scene_take(r):
     res["done2_early"] = done_at(r, w2, 1, "HACK-002", now=1000050)
     approve(f, "HACK-001", res["t2"], now=1000060)
     res["merge1"] = uak(r, f, 0, "merge", "HACK-001", now=1000070)
+    res["json_nobase"] = at(r, w2, 1, "--json", "done", "HACK-002", "--pr", PR, "--evidence", "Fixture acceptance",
+                            now=1000075, env=FRESH)  # HACK-001 is merged, and the tip lacks its merge
     r.g(w2, "fetch", "-q", "origin")
     r.g(w2, "merge", "-q", "--no-edit", "origin/main")
     r.g(w2, "push", "-q", "origin", "feat/hack-002")
@@ -146,7 +187,8 @@ def scene_take(r):
     return res
 
 
-SCENES = {"next": scene_next, "integrate": scene_integrate, "rewrite": scene_rewrite, "take": scene_take}
+SCENES = {"next": scene_next, "integrate": scene_integrate, "rewrite": scene_rewrite, "take": scene_take,
+          "chain": scene_chain}
 
 
 # ---------------------------------------------------------------- tests
@@ -203,6 +245,20 @@ def a_huge_depth_is_refused_as_too_large(r):
     return "claim and wt new refused as too large"
 
 
+def the_ahead_refusals_have_their_codes(r):
+    nx, ch, tk = scene("next"), scene("chain"), scene("take")
+    cases = [("a claim on a branch without the handed-in commit", nx["json_base"], "ahead-base", "does not contain"),
+             ("done before the dependency's merge is in the tip", tk["json_nobase"], "ahead-base", "does not contain"),
+             ("Ahead-Depth: 0", nx["json_zero"], "ahead-depth", "Ahead-Depth is 0"),
+             ("Ahead-Depth: two", nx["json_word"], "ahead-depth", "not a whole number"),
+             ("Ahead-Depth too large for the shell", nx["json_huge"], "ahead-depth", "too large"),
+             ("a chain deeper than Ahead-Depth", ch["json_chain"], "ahead-depth", "stands on unmerged work itself")]
+    for what, out, want, words in cases:
+        expect(out.returncode == 3 and words in both(out), "%s is refused: %s" % (what, both(out)[-2000:]))
+        expect(code(out) == want, "%s: code %s, not %s" % (what, code(out), want))
+    return "ahead-base twice, ahead-depth four times"
+
+
 def a_rewritten_dependency_is_called_rejected(r):
     res = scene("rewrite")
     expect(res["w2"].returncode == 0, "HACK-002 starts: %s" % both(res["w2"])[-2000:])
@@ -236,10 +292,12 @@ def done_asks_for_the_pending_take_in(r):
 
 
 TESTS = [next_offers_a_task_ahead, depth_zero_offers_nothing, integrate_names_an_open_dependency,
-         a_huge_depth_is_refused_as_too_large, a_rewritten_dependency_is_called_rejected, done_asks_for_the_pending_take_in]
+         a_huge_depth_is_refused_as_too_large, a_rewritten_dependency_is_called_rejected, done_asks_for_the_pending_take_in,
+         the_ahead_refusals_have_their_codes]
 NEEDS = {"next_offers_a_task_ahead": ["next"], "depth_zero_offers_nothing": ["next"],
          "integrate_names_an_open_dependency": ["integrate"], "a_huge_depth_is_refused_as_too_large": ["next"],
-         "a_rewritten_dependency_is_called_rejected": ["rewrite"], "done_asks_for_the_pending_take_in": ["take"]}
+         "a_rewritten_dependency_is_called_rejected": ["rewrite"], "done_asks_for_the_pending_take_in": ["take"],
+         "the_ahead_refusals_have_their_codes": ["next", "chain", "take"]}
 
 
 def main():

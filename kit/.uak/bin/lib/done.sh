@@ -815,9 +815,9 @@ done_ahead_gate() { # $1 tip, $2 worktree
   fv "$TX/tasks/$on.md" Merge-Commit; m=$FV
   git -C "$2" fetch -q origin "$BASE" 2> /dev/null || :
   case "$m" in ''|*[!0-9a-f]*) m=$(git -C "$2" rev-parse -q --verify "refs/remotes/origin/$BASE^{commit}" 2> /dev/null);; esac
-  [ -n "$m" ] || UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated, but neither its record (Merge-Commit) nor origin/$BASE names the commit that merged it, so the hand-in cannot check that the base is in: git fetch origin, then done again."
+  [ -n "$m" ] || UAK_CODE=ahead-base conflict "$ID stands on $on, which is integrated, but neither its record (Merge-Commit) nor origin/$BASE names the commit that merged it, so the hand-in cannot check that the base is in: git fetch origin, then done again."
   git -C "$2" merge-base --is-ancestor "$m" "$1" 2> /dev/null ||
-    UAK_CODE=dependency-pending conflict "$ID stands on $on, which is integrated in $BASE ($(short7 "$m")), and its tip $(short7 "$1") does not contain $(short7 "$m"): take the base in, a merge and no rewrite: git fetch origin && git merge --no-edit origin/$BASE, push, then done again."
+    UAK_CODE=ahead-base conflict "$ID stands on $on, which is integrated in $BASE ($(short7 "$m")), and its tip $(short7 "$1") does not contain $(short7 "$m"): take the base in, a merge and no rewrite: git fetch origin && git merge --no-edit origin/$BASE, push, then done again."
   fv "$CLAIM" Ahead-Redos; n=${FV:-0}; fv "$CLAIM" Ahead-Since; since=$FV
   case "$n" in *[!0-9]*) n=0;; esac; [ -z "$take" ] || n=$((n + 1))
   for f in "$CLAIM" "$RECORD"; do
