@@ -174,5 +174,70 @@ def main():
     return run((a_dash_is_not_a_pull_request, each_value_gives_its_state, the_page_agrees_on_every_row, the_skip_is_counted))
 
 
+# UAK-238: the blanks of the field are written out in four places (`ws` in task_prs, the class in ckIsPr, the start and the end of the trim
+# in ckElse). The hand-written TABLE tries a few of them; this case makes the rows: every character Python's strip() removes, and U+FEFF and
+# U+200B (not blanks), at the start, at the end, at both ends and right after `://` of a readable address, and around a number.
+# The expected answer is the RULE written here, not dash.py's code: strip() of the field is exactly the address or a number: 1; else the
+# field holds `scheme://` followed by one character that is not a blank: 2; else 3.
+BLANKS = [chr(c) for c in range(0x110000) if chr(c).isspace()]
+NOT_BLANKS = ["\ufeff", "\u200b"]
+ADDRESS = GH + "/pull/12"
+
+
+def generated_rows():
+    rows = []
+    for ch in BLANKS + NOT_BLANKS:
+        rows += [ch + ADDRESS, ADDRESS + ch, ch + ADDRESS + ch, ADDRESS.replace("://", "://" + ch, 1)]
+        for n in ("12", "#12"):
+            rows += [ch + n, n + ch, ch + n + ch]
+    return rows
+
+
+def the_rule(value):
+    if value.strip() in (ADDRESS, "12", "#12"):
+        return 1
+    blank = "[" + "".join(re.escape(b) for b in BLANKS) + "]"
+    return 2 if re.search("[A-Za-z][A-Za-z0-9+.-]*://(?!" + blank + ").", value, re.DOTALL) else 3
+
+
+def run_the_page(values):
+    """The page's own code (from the generated page) under node, as the_page_agrees_on_every_row does: one answer per value."""
+    page = HTML.read_text(encoding="utf-8")
+    code = page[page.index("function ckIsPr("):page.index("function checksModel(")]
+    rows = [{"value": v, "checks": mod.checks_refresh("/nonexistent-out", [task(v)], None, now=1)} for v in values]
+    program = ("var L = x => x, pill = x => x, CK_AGAIN = () => 'again', CK_AUTH = /x^/, CHECKS_WHY = {not_asked: () => 'not asked', no_prs: () => 'No task has an "
+               "open pull request in this repository.'};\n" + code + "\nvar rows = " + json.dumps(rows) + ";\n"
+               "console.log(JSON.stringify(rows.map(function (r) { var t = {state: 'CLAIMED', pr: r.value};\n"
+               "return {value: r.value, isElse: ckElse(t), say: ckEmpty(r.checks, {tasks: [t]}).why}; })));")
+    # the program goes in through stdin: 310 rows are too long for a command line on Windows (WinError 206)
+    done = subprocess.run([shutil.which("node"), "-"], input=program.encode("utf-8"), capture_output=True, timeout=120)
+    assert done.returncode == 0, done.stderr.decode("utf-8", "replace")[:800]
+    return json.loads(done.stdout.decode("utf-8"))
+
+
+def every_blank_is_tried_at_each_place():
+    assert len(BLANKS) == 29, len(BLANKS)
+    values = generated_rows()
+    assert len(values) == 31 * 10 and len(set(values)) == len(values), len(values)
+    for v in values:
+        want = the_rule(v)
+        got = answer(v)
+        assert got == want, "task_prs for %r: answer %d, the rule says %d" % (v, got, want)
+    node = shutil.which("node")
+    if not node or not HTML.is_file():
+        return "SKIP"   # the Python half above has run; run() counts the whole case as skipped, as it does for the other case of the page
+    for r in run_the_page(values):
+        want = the_rule(r["value"])
+        assert r["isElse"] == (want == 2), "the page's ckElse for %r: %s, the rule says %d" % (r["value"], r["isElse"], want)
+        assert SENTENCE[want] in r["say"], "the page's empty state for %r: %r, the rule says %d" % (r["value"], r["say"], want)
+        assert not any(o in r["say"] for k, o in SENTENCE.items() if k != want), (r["value"], r["say"])
+
+
+# UAK-238: the list of cases of main() above is one line that is left as it was; this one runs the same cases and the new one
+def main():  # noqa: F811
+    return run((a_dash_is_not_a_pull_request, each_value_gives_its_state, the_page_agrees_on_every_row, the_skip_is_counted,
+                every_blank_is_tried_at_each_place))
+
+
 if __name__ == "__main__":
     sys.exit(main())
