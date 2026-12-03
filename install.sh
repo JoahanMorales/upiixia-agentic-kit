@@ -109,6 +109,31 @@ put() { # put SRC DEST: copy if missing; an unedited earlier kit version is upda
   else cp "$1" "$2.uak-new"; say "  ~ ${2#$target/} exists: merge ${2#$target/}.uak-new"
   fi
 }
+# Claude Code's settings, with LF whatever the kit clone's line endings are, and the setting that keeps Claude Code's name
+# out of commits and pull requests (`attribution`, code.claude.com/docs/en/settings-reference). A file the team edited
+# still gets the kit's version as .uak-new, and gains that one key in place (settings_merge.py keeps every other line of
+# theirs, and a value they set). Why (UAK-246, harvest of 2026-12-03): 10 of 19 repositories had AI trailers in their
+# commits; the key reached no team that had edited its settings, and a Windows clone wrote the file with CRLF.
+putsettings() { # putsettings SRC DEST
+  tr -d '\r' < "$1" > "$keep/settings.json"
+  if [ ! -e "$2" ] || cmp -s "$keep/settings.json" "$2" || known "$2"; then put "$keep/settings.json" "$2"; return; fi
+  put "$keep/settings.json" "$2"
+  _rel=${2#$target/}; _src=.uak/settings/${1##*/}
+  _fix="python3 .uak/bin/lib/settings_merge.py $_src $_rel"
+  for _py in python3 python py; do
+    "$_py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 || continue
+    _st=0; "$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$2" >/dev/null 2>&1 || _st=$?
+    case "$_st" in
+      0) say "  + $_rel: attribution added (Claude Code leaves its name out of commits and pull requests); the rest of yours is unchanged";;
+      3) ;;
+      2) say "  ! $_rel is not valid JSON, so the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix the file, then run: $_fix";;
+      *) say "  ! the attribution setting could not be added to $_rel: Claude Code will name itself in commits and pull requests. Run: $_fix (it says why)";;
+    esac
+    return 0
+  done
+  grep -qs '"attribution"' "$2" ||
+    say "  ! $_rel has no attribution setting and there is no Python 3.8+ here to add it: Claude Code will name itself in commits and pull requests. With Python, run: $_fix (or copy the attribution block from $_rel.uak-new)"
+}
 drop() { # drop FILE...: the other mode's kit files, only when they are the kit's (yours stay)
   for f in "$@"; do
     if [ -f "$f" ] && { cmp -s "$kit/${f#$target/}" "$f" || known "$f"; }; then rm -f "$f"; fi
@@ -235,7 +260,7 @@ if has claude; then
     mkdir -p "$target/.claude"; cp "$keep/CLAUDE.md" "$target/.claude/CLAUDE.md.uak-new"
   else put "$keep/CLAUDE.md" "$target/.claude/CLAUDE.md"; fi
 fi
-put "$kit/.uak/settings/settings.$mode.json" "$target/.claude/settings.json"
+putsettings "$kit/.uak/settings/settings.$mode.json" "$target/.claude/settings.json"
 putdir "$kit/.claude/commands" "$target/.claude/commands"
 putdir "$kit/.claude/agents" "$target/.claude/agents"
 case "$mode" in
@@ -360,8 +385,12 @@ done
 # .githooks/pre-commit that is the kit's own is removed; a changed one stays and keeps working until you move it.
 # Why: an --update removed a pre-commit the team had extended (it still called secret-scan) with everything they added.
 # pre-push (UAK-124) sits next to it under the same rules: an agent's push to the base or claims branch is refused.
-mkdir -p "$target/.uak/githooks"; cp "$kit/.githooks/pre-commit" "$kit/.githooks/pre-push" "$target/.uak/githooks/"
-chmod +x "$target/.uak/githooks/pre-commit" "$target/.uak/githooks/pre-push" 2>/dev/null || true
+# Every hook of kit/.githooks is copied, so a new one (commit-msg, UAK-247) reaches projects with no change here.
+mkdir -p "$target/.uak/githooks"
+for h in "$kit/.githooks"/*; do
+  [ -f "$h" ] || continue
+  cp "$h" "$target/.uak/githooks/"; chmod +x "$target/.uak/githooks/${h##*/}" 2>/dev/null || true
+done
 hooks_path=.uak/githooks
 if [ -f "$target/.githooks/pre-commit" ]; then
   if { cmp -s "$kit/.githooks/pre-commit" "$target/.githooks/pre-commit" || known "$target/.githooks/pre-commit"; } &&
@@ -392,7 +421,8 @@ case "$stack" in spring-boot) # Maven/Gradle build output
 # checkout stop at "$'\r': command not found". text=auto leaves binary files alone.
 touch "$target/.gitattributes"
 [ ! -s "$target/.gitattributes" ] || [ -z "$(tail -c 1 "$target/.gitattributes")" ] || printf '\n' >> "$target/.gitattributes"
-for line in '.uak/** text=auto eol=lf' '.githooks/** text=auto eol=lf' '*.sh text=auto eol=lf'; do
+# .claude/settings.json too (UAK-246): a hand edit re-saved all 217 lines of a marathon settings file with other endings.
+for line in '.uak/** text=auto eol=lf' '.githooks/** text=auto eol=lf' '*.sh text=auto eol=lf' '.claude/settings.json text eol=lf'; do
   grep -qxF -- "$line" "$target/.gitattributes" || { printf '%s\n' "$line" >> "$target/.gitattributes"; say "  + .gitattributes: $line"; }
 done
 # Another hook manager (husky, lefthook, pre-commit) owns core.hooksPath: keep it and say how to add the scan.
