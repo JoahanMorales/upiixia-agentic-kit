@@ -1,0 +1,4 @@
+# UAK-274: first estimate from a local run on a loaded 6-core machine (about 350 s on Linux), doubled for macOS;
+# Windows runs three cases (registry, at once, unchanged); to be measured again on the PR's run
+ci 800
+windows 240
