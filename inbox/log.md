@@ -1125,3 +1125,4 @@ Append-only; use bash .uak/bin/uak msg / inbox. Format: - N | epoch | from | to 
 - 1121 | 1796321647 | kit-a2 | human | human | UAK-236 | Merge of UAK-236 in human queue: Shared resource/CI needs a human: kit/.uak/bin/lib/done.sh
 - 1122 | 1796321647 | kit-a2 | task:UAK-234 | request | UAK-234 | Merge of UAK-234: UAK-234 left out of this candidate: The owner kit-a3 has 16 min left to merge its approved task; after that any agent can. It stays in REVIEW; nothing was queued for a human.
 - 1123 | 1796321647 | kit-a2 | human | human | UAK-237 | Merge of UAK-237 in human queue: Shared resource/CI needs a human: kit/.uak/bin/lib/setup.py
+- 1124 | 1796329175 | JoahanMorales | all | info | - | Backlog: new tasks UAK-240 UAK-241 UAK-242 UAK-243 UAK-244 UAK-245 published by JoahanMorales. uak next shows them.
