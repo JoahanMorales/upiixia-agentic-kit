@@ -90,15 +90,54 @@ normalize_paths() {
   # name the kit cannot hold (a space, a parenthesis, a block or list NAME beyond ASCII) is refused with the name and the
   # reason, never read as part of a file name. A # followed by anything else (a digit, a -, a path with /) stays a path.
   # Names and KEYs are compared byte for byte, never folded: only the path is (see FOLD).
+  # UAK-241: a name or KEY holds no character that cannot be seen (unseen()): two reserves that look the same on the screen
+  # are one. The awk reads bytes (LC_ALL=C, so every awk reads them alike) and decodes UTF-8 by their values.
   local rv=
   case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'};; esac
-  printf '%s\n' "$1" | awk -v rv="${rv:-?}" '
+  printf '%s\n' "$1" | LC_ALL=C awk -v rv="${rv:-?}" '
     BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
       for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
+      BYTES=ASCII; for(i=128;i<256;i++) BYTES=BYTES sprintf("%c", i)
+      # The code points no name or KEY holds (UAK-241; metrics.py reserve() reads both lists from here, written once):
+      # UNSEEN anywhere (Unicode 13: the controls, format characters and blanks, every blank of Python isspace(), and
+      # U+FFFD, what a reader shows for bytes that are not UTF-8); MARKS, the common blocks of combining marks, at the start
+      # of a name or of a part after a dot. The kit carries no table of every combining mark of Unicode.
+      UNSEEN="80-A0 AD 600-605 61C 6DD 70F 8E2 1680 180E 2000-200F 2028-202F 205F-2064 2066-206F 3000 FEFF FFF9-FFFB FFFD 110BD 110CD 13430-13438 1BCA0-1BCA3 1D173-1D17A E0001 E0020-E007F"
+      MARKS="300-36F 1AB0-1AFF 1DC0-1DFF 20D0-20FF FE20-FE2F"
+      # An awk that reads characters even under LC_ALL=C cannot see bytes: it refuses nothing new (as before UAK-241).
+      RAW=(length("\303\251") == 2)
       # Accented capitals fold too in a path (tolower leaves UTF-8 bytes alone in most awks): Botón and BOTÓN are one
       # file on macOS and Windows. Byte-sequence replacements, the same in every awk; the list is regions.py fold().
       nfold=split("Á á É é Í í Ó ó Ú ú Ü ü Ñ ñ À à È è Ì ì Ò ò Ù ù Â â Ê ê Î î Ô ô Û û Ç ç Ã ã Õ õ", FOLD, " ")}
     function ascii(c) { return index(ASCII, c) > 0 }
+    function hexv(s,   i, v) { v=0; for(i=1;i<=length(s);i++) v=v*16+index("0123456789ABCDEF", substr(s,i,1))-1; return v }
+    function within(cp, list,   n, w, i, d) {
+      n=split(list, w, " ")
+      for(i=1;i<=n;i++) { d=index(w[i], "-")
+        if(d ? (cp >= hexv(substr(w[i], 1, d-1)) && cp <= hexv(substr(w[i], d+1))) : cp == hexv(w[i])) return 1 }
+      return 0
+    }
+    # "" when every character of n beyond ASCII can be seen, else where and why not; dot: a part starts after each dot.
+    function unseen(n, dot,   i, k, b, c, cp, need, lo, hi, at, start) {
+      if(!RAW) return ""
+      at=0; start=1
+      for(i=1;i<=length(n);i++) { b=index(BYTES, substr(n,i,1)); at++
+        if(b<128) { start=(dot && b==46); continue }
+        need=0; lo=128; hi=191
+        if(b>=194 && b<=223) { need=1; cp=b-192 }
+        else if(b>=224 && b<=239) { need=2; cp=b-224; if(b==224) lo=160; if(b==237) hi=159 }
+        else if(b>=240 && b<=244) { need=3; cp=b-240; if(b==240) lo=144; if(b==244) hi=143 }
+        for(k=1;k<=need;k++) { c=(i+k<=length(n)) ? index(BYTES, substr(n,i+k,1)) : 0
+          if(c<lo || c>hi) { need=0; break }
+          cp=cp*64+c-128; lo=128; hi=191 }
+        if(!need) return sprintf("the byte 0x%02X (byte %d) is not UTF-8", b, i)
+        i+=need
+        if(within(cp, UNSEEN)) return sprintf("U+%04X (character %d) cannot be seen: it is a control, a blank or an invisible character", cp, at)
+        if(start && within(cp, MARKS)) return sprintf("U+%04X (character %d) is a combining mark, which never starts a name or a part after a dot", cp, at)
+        start=0
+      }
+      return ""
+    }
     # "" when n is a name the kit can hold, else why not. how: fn (Class.method: each part starts with a letter, _ or
     # $), new (as written after new:, a digit first too), block (ASCII only: the markers read no other).
     function whyname(n, how,   i, c, part, dot) {
@@ -114,6 +153,7 @@ normalize_paths() {
         part++
       }
       if(dot && !part) return "a dot joins two names (Class.method), never starts, ends or doubles one"
+      if((c=unseen(n, dot)) != "") return "a name holds only characters that can be seen, written in UTF-8, and in this one " c
       return ""
     }
     function refuse(path, spec, why,   h, i) {
@@ -168,10 +208,13 @@ normalize_paths() {
         refuse(path, spec, h); return }
       if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:(new:)?item:/ && spec !~ /^(block|new|row):/) {
         k=substr(spec, index(spec, ":") + 1); sub(/^new:/, "", k); k=substr(k, 6)
+        if((h=unseen(k, 0)) != "") { bad=1; say("uak: " path "#" spec ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
         if(!rowkey(k)) { h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
           bad=1; say("uak: " h ": an entry KEY is the entry" sprintf("%c",39) "s first word (a name, the first word of a plain string, the first cell of a row, the key of a mapping; it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a list with another KEY is claimed whole (" path "#" substr(spec, 1, index(spec, ":") - 1) ")."); return }
       } else if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec !~ /^(block|new|row):/) {
         bad=1; say("uak: " path "#" spec ": the region kind " substr(spec,1,index(spec,":")) " is unknown to this uak (" rv "); the plan needs a newer uak: update the kit."); return }
+      if(spec ~ /^(new:)?row:/ && (h=unseen(substr(spec, index(spec, "row:") + 4), 0)) != "") {
+        bad=1; say("uak: " path "#" spec ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
       if(spec ~ /^(new:)?row:/ && !rowkey(substr(spec, index(spec, "row:") + 4))) {
         h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
         bad=1; say("uak: " h ": a row KEY is the first word of the row" sprintf("%c",39) "s first cell (it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a row with another KEY is claimed with the whole file."); return }

@@ -12,6 +12,33 @@ plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (
   normalize_paths "$2" > "$TXROOT/plan-regions-all" 2> "$TXROOT/plan-regions-err" ||
     { die "Invalid $field for $1: $(head -n 3 "$TXROOT/plan-regions-err" | sed 's/^uak: //' | tr '\n' ' ')"; return 0; }
   grep "$(printf '\t')" "$TXROOT/plan-regions-all" > "$TXROOT/plan-regions" || return 0
+  # UAK-241: one name written in two forms (`ñ` as one code point, `n` + U+0303) is two regions, since the file's bytes
+  # decide; a plan that holds both in one file is told in one line, a note. Only names beyond ASCII ask, and only where
+  # Python is found (its unicodedata knows the forms); this is the one place that sees every task of the plan.
+  if [ "$field" = Paths ] && LC_ALL=C grep -q "$(printf '[\200-\377]')" "$TXROOT/plan-regions"; then
+    local names="$TXROOT/plan-names.${TX##*/}" p
+    awk -v id="$1" '{ print id "\t" $0 }' "$TXROOT/plan-regions" >> "$names"
+    [ -n "${UAK_REGIONS_PY:-}" ] || for p in python3 python py; do
+      "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && { UAK_REGIONS_PY=$p; break; }
+    done
+    [ -z "${UAK_REGIONS_PY:-}" ] || "$UAK_REGIONS_PY" -c 'if 1:
+      import sys, unicodedata
+      rows = [l.rstrip("\n").split("\t") for l in open(sys.argv[1], encoding="utf-8", errors="surrogateescape")]
+      said = set()
+      for i, (t, p, s) in enumerate(rows):
+          for u, q, z in rows[:i] if t == sys.argv[2] else []:
+              if q == p and z != s and (u, z, s) not in said and unicodedata.normalize("NFC", z) == unicodedata.normalize("NFC", s):
+                  said.add((u, z, s))
+                  k = 0
+                  while k < min(len(z), len(s)) and z[k] == s[k]:
+                      k += 1
+                  e = 0
+                  while e < min(len(z), len(s)) - k and z[-1 - e] == s[-1 - e]:
+                      e += 1
+                  cps = lambda x: " ".join("U+%04X" % ord(c) for c in x)
+                  sys.stdout.buffer.write(("PLAN NOTE: `%s#%s` (%s, %s) and `%s#%s` (%s, %s) are one name in two forms (composed and decomposed): uak compares the bytes of the file, so they are two regions; write them one way if they are one.\n" % (
+                      p, z, u, cps(z[k:len(z) - e]), p, s, t, cps(s[k:len(s) - e]))).encode("utf-8", "surrogateescape"))' "$names" "$1"
+  fi
   git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/plan-base" 2>/dev/null || { conflict "Could not read the base branch $BASE to check the regions of $1."; return 0; }
   out=$(regions_py plan --repo "$TX" --rev refs/uak/plan-base --rev-name "$BASE" --specs "$TXROOT/plan-regions") ||
     conflict "$what regions that cannot be found in the base ($BASE): $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Regions are names in the base, never line numbers; a new one is PATH#new:NAME."
