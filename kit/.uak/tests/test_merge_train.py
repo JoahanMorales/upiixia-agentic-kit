@@ -853,6 +853,9 @@ while read -r read mode color; do
   cp "$MOCK_DIR/checks-$color" "$MOCK_DIR/checks-$SHA"
   rm -f "$MOCK_DIR/rerun-asked" "$MOCK_DIR/reruns" "$MOCK_DIR/faulted" "$TXROOT/log"
   printf '%s|%s\n' "$read" "$mode" > "$MOCK_DIR/fault"
+  # Only a cell about the bound has a short one (HANG_BOUND, below the stub's FAULT_SLEEP); a read that is not the faulted
+  # one must never run out on a busy machine, so every other cell has a bound a loaded machine does not reach.
+  if [ "$mode" = hang ]; then export UAK_FORGE_READ_SECONDS=${HANG_BOUND:-3}; else export UAK_FORGE_READ_SECONDS=120; fi
   s0=$SECONDS
   out=$( (RM_TRAIN_LAND=HACK-001 RM_TRAIN_LAND_COMMIT=$SHA RM_TRAIN_RESUMED=yes RM_TRAIN_BRANCH=uak-train/main-x RM_TRAIN_RERUN=no \
           RM_TRAIN_FAILED= RM_TRAIN_STARTED=1003000 RM_HELD=no
@@ -919,7 +922,7 @@ def a_forge_answer_cut_short_is_unread(r):
     tx.mkdir()
     t0 = time.monotonic()
     out = r.run([r.bash, (r.scratch / "ci-harness.sh").as_posix(), (PACKAGE / ".uak/bin").as_posix(), tx.as_posix(),
-                 (r.scratch / "cells").as_posix(), sha], env={"UAK_FORGE_READ_SECONDS": "1", "FAULT_SLEEP": "5"}, allowed=None, timeout=600)
+                 (r.scratch / "cells").as_posix(), sha], env={"HANG_BOUND": "3", "FAULT_SLEEP": "8"}, allowed=None, timeout=600)
     blocks = re.split(r"(?m)^CELL ", out.stdout)[1:]
     expect(len(blocks) == len(cells), "every cell ran (%d of %d): %s" % (len(blocks), len(cells), both(out)[-2000:]))
     unread = not_read = 0
