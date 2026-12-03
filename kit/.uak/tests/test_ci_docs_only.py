@@ -178,7 +178,7 @@ def a_docs_only_push_runs_the_checks_only(r):
                "%s does not run for tier docs" % job)
     agents = (REPO / "AGENTS.md").read_text(encoding="utf-8")
     rule8 = [l for l in agents.splitlines() if l.startswith("8. ")]
-    expect(rule8 and "tier `docs`" in rule8[0] and "no suite and no Windows job" in rule8[0], "rule 8 of AGENTS.md says the tier docs in a sentence")
+    expect(rule8 and "tier `docs`" in rule8[0] and "no suite, no Windows job" in rule8[0], "rule 8 of AGENTS.md says the tier docs in a sentence")
     return "docs push: 2 files, deletion, mixed, two commits"
 
 
