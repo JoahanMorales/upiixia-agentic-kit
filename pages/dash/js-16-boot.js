@@ -1,6 +1,6 @@
   storyEl.addEventListener("click", function (e) { if (e.target === storyEl) closeStory(); });   // a click on the backdrop
   storyEl.addEventListener("cancel", function (e) { e.preventDefault(); closeStory(); });         // Escape
-  storyEl.addEventListener("close", function () { storyId = ""; });
+  storyEl.addEventListener("close", function () { if (storyEl.open) return; storyId = ""; });   // reopened before this event ran: keep the open task
   var tip = document.getElementById("tip");
   document.addEventListener("mouseover", function (e) {
     var el = e.target.closest ? e.target.closest("[data-tip]") : null;
