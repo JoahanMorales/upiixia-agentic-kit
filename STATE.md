@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796331123
+Updated: 1796331128
 AVAILABLE: (25; last 12) ... UAK-261 UAK-262 UAK-263 UAK-264 UAK-265 UAK-266 UAK-267 UAK-268 UAK-269 UAK-270 UAK-271 UAK-272 
 CLAIMED: UAK-240 UAK-241 UAK-244 UAK-245 UAK-246 UAK-250 UAK-251 UAK-253 
 BLOCKED: -
@@ -21,11 +21,11 @@ UAK-253 | CLAIMED | kit-1 | until 1796345405
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796319174 | allow | JoahanMorales | test change: UAK-234 | Why: Two cases of test_plan_check.py asserted the bug this task removes: that a region name beyond ASCII (u.py#ñandú
 - 1796329175 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-240 UAK-241 UAK-242 UAK-243 UAK-244 UAK-245 | Why: backlog without PR (Plan-Channel: claims)
 - 1796329556 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-241 Paths: kit/.uak/bin/lib/backlog.sh#normalize_paths, kit/.uak/bin/lib/metrics.py#reserve, kit/.uak/tests
 - 1796330826 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-246 UAK-247 UAK-248 UAK-249 UAK-250 UAK-251 UAK-252 UAK-253 UAK-254 UAK-255 UAK-256 UAK-257 UAK-258 UAK-259 UAK
 - 1796331123 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-244 Paths: kit/.uak/tests/test_v57_tools.py#subagent_cap_holds_under_parallel_launches, kit/.uak/tests/test
+- 1796331128 | allow | JoahanMorales | test change: UAK-244 | Why: claim_is_not_slower: the absolute bound of 300 ms (1 s on Windows) between a claim with ten lessons and one with 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
