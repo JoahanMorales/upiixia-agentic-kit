@@ -2645,8 +2645,23 @@ land_ready() {
 # a fetch of the base (and a fast-forward of the main checkout when it is on the base), and the record by
 # `integrate ID --integrated MERGE --reason TEXT` run as that human. One line a step. Run again after the forge merged, it
 # skips the checks and the merge and only records. Without gh, or off GitHub, it prints the two steps by hand.
+# `land_run --args ARGS` (bin/uak, block land-args, before its generic parser): reads ID and --reason into LAND_ID and
+# LAND_REASON, so the dispatcher stays small.
 land_run() {
   local gd common main st repo n rc=0 out m line why ch q
+  if [ "${1:-}" = --args ]; then
+    shift; LAND_ID= LAND_REASON=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --reason) [ "$#" -gt 1 ] || die "Missing value for --reason."; LAND_REASON=$2; shift;;
+        -*) opt=$1; bad_opt;;
+        *) [ -z "$LAND_ID" ] || { opt=$1; unexpected_arg; }; LAND_ID=$1;;
+      esac
+      shift
+    done
+    [ -n "$LAND_ID" ] && [ -n "$LAND_REASON" ] || die "Usage: $(usage | grep -E '^land( |$)' | head -n 1)"
+    return 0
+  fi
   gd=$(cd "$(git -C "$ROOT" rev-parse --absolute-git-dir)" 2>/dev/null && pwd -P) || gd=
   common=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || common=
   main=${common%/.git}
