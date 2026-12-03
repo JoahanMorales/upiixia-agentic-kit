@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796339706
+Updated: 1796339930
 AVAILABLE: (21; last 12) ... UAK-266 UAK-267 UAK-268 UAK-269 UAK-270 UAK-271 UAK-272 UAK-275 UAK-277 UAK-279 UAK-280 UAK-281 
 CLAIMED: UAK-241 UAK-247 UAK-252 UAK-256 UAK-257 UAK-258 UAK-260 UAK-262 UAK-273 UAK-274 UAK-276 UAK-278 
 BLOCKED: -
@@ -27,11 +27,11 @@ UAK-278 | CLAIMED | kit-a2 | until 1796353927
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796333277 | UAK-241 | awk under LC_ALL=C, bytes decoded by value | Why: same answers in every locale
 - 1796334141 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-250 Paths: kit/.uak/bin/clock, kit/.uak/tests/test_clock_zone.py, kit/.uak/tests/timings/test_clock_zone.tx
 - 1796337658 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-253 Paths: kit/.uak/bin/lib/memory.sh#mem_for_task,#learn_mutate, kit/.uak/tests/test_memory_unset.py, kit/
 - 1796338360 | UAK-247 | range = commits no remote-tracking ref has; escape UAK_KEEP_AI_LINE=1 logged | Why: old history must never block a push; one git log per push
 - 1796338561 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-258 Paths: kit/.uak/bin/uak-coordination#coord_next, kit/.uak/bin/lib/status.sh#new:machine_notes, kit/.uak
+- 1796339930 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-283 UAK-284 UAK-285 UAK-286 | Why: backlog without PR (Plan-Channel: claims)
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
