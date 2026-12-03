@@ -267,7 +267,7 @@ integrate_human_only() {
   [ -z "${UAK_AGENT:-}" ]
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one=
+  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was'
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable, so any identity may record it.
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
@@ -354,8 +354,9 @@ integrate_mutate() {
     case " $seen " in *" $d "*) continue;; esac; seen="$seen $d"
     fv "$TX/tasks/$d.md" State; [ "$FV" != INTEGRATED ] || continue
     open="${open:+$open, }$d (${FV:-AVAILABLE})"; [ -n "$one" ] || one=$d
+    [ "$one" = "$d" ] || were='they were'
   done
-  [ -z "$open" ] || say "NOTE integrate $ID: recorded INTEGRATED while it depends on $open, not INTEGRATED: the code of $ID reached $BASE before they were merged (by hand, outside the gate); each keeps its own state and review (uak status --task $one)."
+  [ -z "$open" ] || say "NOTE integrate $ID: recorded INTEGRATED while it depends on $open, not INTEGRATED: the code of $ID reached $BASE before $were merged (by hand, outside the gate); each keeps its own state and review (uak status --task $one)."
   # Merge-Commit: the forge's own answer or the COMMIT given, else the commit that brought this tip in; `unknown` when
   # none is found (never the base's tip by default, UAK-132).
   if [ -n "$MERGE_COMMIT" ] || { [ "$RM_REVIEW_MODE" = gh ] && [ -n "$RM_GH_MERGE" ]; }; then mrec=$merged; MERGE_WHY=
