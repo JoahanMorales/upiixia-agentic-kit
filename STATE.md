@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796333277
+Updated: 1796334141
 AVAILABLE: (31; last 12) ... UAK-271 UAK-272 UAK-273 UAK-274 UAK-275 UAK-276 UAK-277 UAK-278 UAK-279 UAK-280 UAK-281 UAK-282 
 CLAIMED: UAK-240 UAK-241 UAK-242 UAK-243 UAK-244 UAK-245 UAK-246 UAK-250 UAK-251 UAK-253 UAK-256 UAK-262 
 BLOCKED: -
@@ -25,11 +25,11 @@ UAK-262 | CLAIMED | kit-5 | until 1796345776
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796331881 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-273 UAK-274 UAK-275 UAK-276 UAK-277 UAK-278 UAK-279 UAK-280 UAK-281 UAK-282 | Why: backlog without PR (Plan-Cha
 - 1796331914 | UAK-246 | attribution object form, not false (pre-v2.1.281 skips the file); includeCoAuthoredBy not written | Why: settings-reference: compatible form for files earl
 - 1796331964 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-246 Paths: kit/.uak/settings/settings.sprint.json, kit/.uak/settings/settings.marathon.json, install.sh, ki
 - 1796332968 | allow | JoahanMorales | test change: UAK-242 | Why: test_dashboard_ask_pages.py: five assertions held the old sentence 'applied from another page' (EN and ES), which
 - 1796333277 | UAK-241 | awk under LC_ALL=C, bytes decoded by value | Why: same answers in every locale
+- 1796334141 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-250 Paths: kit/.uak/bin/clock, kit/.uak/tests/test_clock_zone.py, kit/.uak/tests/timings/test_clock_zone.tx
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
