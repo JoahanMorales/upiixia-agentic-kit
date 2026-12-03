@@ -89,8 +89,9 @@ plan_amend_mutate() {
       put "$TX/tasks/$id.md" Paths "$(one_line "$new_p")"; put "$TX/tasks/$id.md" Verify "$(one_line "$new_v")"
       [ ! -f "$TX/claims/$id.md" ] || { put "$TX/claims/$id.md" Paths "$(one_line "$new_p")"; put "$TX/claims/$id.md" Verify "$(one_line "$new_v")"; }
       # A task narrowed at its hand-in (UAK-226) keeps in Holds only what its new Paths hold (UAK-236): an entry the amend
-      # removed is dropped; of an entry and a new one that overlap, the narrower is kept (a whole file it held that the
-      # new Paths hold by a region is held by that region; a region of a directory it held, by the file).
+      # removed is dropped; of an entry and a new one that overlap, the one inside the other is kept (a whole file it held
+      # that the new Paths hold by a region is held by that region, a directory by the file), else the new one (a block
+      # and a function of one file).
       if [ -n "$(field "$TX/tasks/$id.md" Narrowed)" ]; then
         normalize_paths "$(field "$TX/tasks/$id.md" Holds)" > "$TXROOT/amend-holds" 2>/dev/null || : > "$TXROOT/amend-holds"
         normalize_paths "$new_p" > "$TXROOT/amend-paths" 2>/dev/null || : > "$TXROOT/amend-paths"
