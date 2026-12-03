@@ -513,6 +513,8 @@ done_genlib() { # $1 worktree, $2 tip
 }
 done_region_check() { # $1 worktree, $2 tip
   local c fork out
+  # The others: what each live task holds now (held_norm), not its whole Paths. It differs when a narrowed task freed a
+  # region and the task that took it deletes or renames it (test_claim_narrow_readers, the_hand_in_reader_can_fail).
   awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/done-regions" > "$TXROOT/done-region-specs"
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
@@ -651,7 +653,7 @@ done_narrow() { # $1 worktree, $2 tip
 # ready for an amend. $1 the holder's claim; $TXROOT/paths-request and $TXROOT/other-paths as check_collisions wrote them.
 # One fetch of the base and one of the holder's branch, in this checkout; never under UAK_PROBE (the caller checks).
 claim_way_out() {
-  local c=$1 hid hst hb tip fork out changed="nothing yet" e ref way
+  local c=$1 hid hst hb tip fork out changed="nothing yet" e ref way name
   hid=$(field "$c" ID); hst=$(field "$c" State); hb=$(field "$c" Branch)
   ref="$REMOTE/$BASE"
   git -C "$ROOT" fetch -q "$REMOTE" "$BASE" > /dev/null 2>&1 || :
@@ -676,24 +678,23 @@ claim_way_out() {
     [ -n "$e" ] || continue
     printf '%s\n' "$e" > "$TXROOT/way-one"
     if ! overlaps "$TXROOT/way-one" "$TXROOT/other-paths"; then printf '%s\n' "$e" >> "$TXROOT/way-keep"; continue; fi
-    # A whole file the holder holds only by regions: its other regions, as the base has them, would not wait.
+    # A whole file the holder holds only by regions: its other regions, as the base has them, would not wait. Each one is
+    # asked of overlaps (lib/backlog.sh), the rule the claim itself asks, never a copy of it: a copy did not know the
+    # entries of a list (UAK-223) and offered LIST while the holder held LIST:item:KEY (UAK-236). A region whose parent
+    # is offered is not offered again (Gamma, not Gamma.run too).
     case "$e" in *"$(printf '\t')"*) continue;; esac
     awk -F'\t' -v p="$e" 'NF == 1 && ($1 == "." || $1 == p || index(p, $1 "/") == 1) { f = 1 } END { exit f }' "$TXROOT/other-paths" || continue
     git -C "$ROOT" show "$ref:$e" > "$TXROOT/way-file" 2>/dev/null || continue
     regions_py list "$TXROOT/way-file" --as "$e" > "$TXROOT/way-list" 2>/dev/null || continue
-    awk -F'\t' -v p="$e" 'NR == FNR { if ($1 == p && NF > 1) h[++n] = $2; next }
-      function kind(s) { return (s ~ /^(block|new):/) ? substr(s, 1, index(s, ":") - 1) : "" }
-      function bare(s) { return (s ~ /^(block|new):/) ? substr(s, index(s, ":") + 1) : s }
-      function ov(x, y,   kx, ky, nx, ny) {
-        kx = kind(x); ky = kind(y); nx = bare(x); ny = bare(y)
-        if (kx == "block" || ky == "block") return (kx == ky) ? nx == ny : 1
-        if (kx == "new" && ky == "new") return nx == ny
-        if (nx ~ /^row:/ || ny ~ /^row:/) return nx == ny
-        return nx == ny || index(nx, ny ".") == 1 || index(ny, nx ".") == 1
-      }
-      { for (i = 1; i <= n; i++) if (ov($1, h[i])) next
-        k = $1; while ((j = match(k, /\.[^.]*$/)) > 0) { k = substr(k, 1, j - 1); if (k in kept) next }
-        kept[$1] = 1; print p "\t" $1 }' "$TXROOT/other-paths" "$TXROOT/way-list" >> "$TXROOT/way-keep"
+    cut -f 1 "$TXROOT/way-list" > "$TXROOT/way-names"
+    : > "$TXROOT/way-free"
+    while IFS= read -r name; do
+      [ -n "$name" ] || continue
+      printf '%s\t%s\n' "$e" "$name" > "$TXROOT/way-region"
+      overlaps "$TXROOT/way-region" "$TXROOT/other-paths" || printf '%s\n' "$name" >> "$TXROOT/way-free"
+    done < "$TXROOT/way-names"
+    awk -v p="$e" '{ k = $0; while ((j = match(k, /\.[^.]*$/)) > 0) { k = substr(k, 1, j - 1); if (k in kept) next }
+      kept[$0] = 1; print p "\t" $0 }' "$TXROOT/way-free" >> "$TXROOT/way-keep"
   done < "$TXROOT/paths-request"
   way=$(held_value < "$TXROOT/way-keep")
   if [ -n "$way" ]; then printf '%s\n' "Paths of $ID that would not wait for $hid: $way (a human amends them: uak plan FILE --amend)"
