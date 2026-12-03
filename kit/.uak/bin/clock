@@ -20,10 +20,24 @@ done
   printf '%s\n' 'Usage: clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [IANA_ZONE] [--write]' >&2; exit 2; }
 zone=${zone:-${TZ:-UTC}}
 # BSD date (macOS) fills unspecified fields from the current time, seconds included: pass :00 explicitly.
-epoch_in() { TZ=$1 date -d "$2" +%s 2>/dev/null || TZ=$1 date -j -f '%Y-%m-%d %H:%M:%S' "$2:00" +%s 2>/dev/null; }
-epoch() { epoch_in "$zone" "$1"; }
-fmt_in() { TZ=$1 date -d "@$2" "+$3" 2>/dev/null || TZ=$1 date -r "$2" "+$3"; }
-showl() { fmt_in "$zone" "$1" '%a %H:%M'; }
+# $calc is the zone the arithmetic runs in: the zone as given, or the POSIX zone the short list gives it; $via is date, or python when
+# `date` has no data for the zone and Python's zoneinfo does (UAK-250).
+calc=$zone via=date py=
+pyrun() { "$py" -c "$@" 2>/dev/null; }
+epoch_in() {
+  if [ "$via" = python ] && [ "$1" = "$calc" ]; then
+    pyrun 'import sys, datetime, zoneinfo
+print(int(datetime.datetime.strptime(sys.argv[2], "%Y-%m-%d %H:%M").replace(tzinfo=zoneinfo.ZoneInfo(sys.argv[1])).timestamp()))' "$1" "$2"
+  else TZ=$1 date -d "$2" +%s 2>/dev/null || TZ=$1 date -j -f '%Y-%m-%d %H:%M:%S' "$2:00" +%s 2>/dev/null; fi
+}
+epoch() { epoch_in "$calc" "$1"; }
+fmt_in() {
+  if [ "$via" = python ] && [ "$1" = "$calc" ]; then
+    pyrun 'import sys, datetime, zoneinfo
+print(datetime.datetime.fromtimestamp(int(sys.argv[2]), zoneinfo.ZoneInfo(sys.argv[1])).strftime(sys.argv[3]))' "$1" "$2" "$3"
+  else TZ=$1 date -d "@$2" "+$3" 2>/dev/null || TZ=$1 date -r "$2" "+$3"; fi
+}
+showl() { fmt_in "$calc" "$1" '%a %H:%M'; }
 showu() { fmt_in UTC "$1" '%a %H:%M'; }
 show() { printf '%s  (UTC %s)' "$(showl "$1")" "$(showu "$1")"; }
 # UAK-250: a zone the machine cannot resolve is read as UTC with no warning (Git Bash for Windows has no zoneinfo), and every epoch came out
@@ -48,11 +62,41 @@ zone_resolves() {
   done
   return 1
 }
-zone_resolves "$zone" || {
-  printf "clock: the time zone '%s' cannot be resolved on this computer (no zoneinfo here, or no such zone): every time would be read as UTC and every epoch would be wrong by the zone's offset.\n" "$zone" >&2
-  printf 'Pass a POSIX zone with its offset instead: CST6 for UTC-6 (the number counts hours west of UTC; east flips the sign, IST-5:30), CST6CDT,M3.2.0,M11.1.0 where US daylight time applies, or UTC for UTC.\n' >&2
-  printf 'Nothing was computed or written.\n' >&2
-  exit 2; }
+# When `date` cannot resolve an IANA zone (Git Bash for Windows has no zone data at all, and the setup page offers America/Mexico_City
+# first), two ways are tried before the refusal: (1) Python's zoneinfo, if it has the zone; (2) the short list below.
+# The list: zones with ONE offset all year that have had it since 2023, each with a POSIX zone, which every date reads without data.
+# A zone with daylight time is never in it (left out on purpose: Tijuana, Ciudad_Juarez, Ojinaga, Matamoros, Santiago, Asuncion:
+# its permanent -03 only began on 2024-10-15, so 2023 had daylight time). Checked 2026-12-03 against the official tz source, release
+# 2026c (https://github.com/eggert/tz, tag 2026c, files northamerica, southamerica): the last rule of Mexico is 2022 (no daylight
+# time from 2023, and Chihuahua, Cancun and Hermosillo have a fixed zone line); Guat, CR, Salv, Hond, Nic, Belize, CO, Peru and
+# Ecuador end before 1995 or in 2006; Uruguay ends in 2015, Brazil in 2019, Arg in 2009; La_Paz and Caracas have no rule. A test
+# compares every entry with Python's zone data (2023-2027).
+list_posix() {
+  lp=
+  case $1 in
+    America/Mexico_City|America/Monterrey|America/Merida|America/Chihuahua|America/Guatemala|America/Costa_Rica|America/El_Salvador|America/Tegucigalpa|America/Managua|America/Belize) lp=CST6;;
+    America/Cancun|America/Panama|America/Bogota|America/Lima|America/Guayaquil) lp=EST5;;
+    America/Hermosillo|America/Mazatlan) lp=MST7;;
+    America/La_Paz|America/Caracas) lp=AST4;;
+    America/Argentina/Buenos_Aires|America/Montevideo|America/Sao_Paulo) lp=ART3;;
+  esac
+  [ -n "$lp" ]
+}
+if ! zone_resolves "$zone"; then
+  for py in python3 python; do command -v "$py" >/dev/null 2>&1 && pyrun 'import sys, zoneinfo; zoneinfo.ZoneInfo(sys.argv[1])' "$zone" && break; py=; done
+  if [ -n "$py" ] && [[ $zone =~ ^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$ ]]; then
+    via=python
+    printf "zone %s read through Python's zoneinfo: this computer's date has no zone data\n" "$zone"
+  elif list_posix "$zone" && zone_resolves "$lp"; then
+    calc=$lp
+    printf 'zone %s read as %s: this computer has no zone data\n' "$zone" "$lp"
+  else
+    printf "clock: the time zone '%s' cannot be resolved on this computer (no zoneinfo here, or no such zone): every time would be read as UTC and every epoch would be wrong by the zone's offset.\n" "$zone" >&2
+    printf 'Pass a POSIX zone with its offset instead: CST6 for UTC-6 (the number counts hours west of UTC; east flips the sign, IST-5:30), CST6CDT,M3.2.0,M11.1.0 where US daylight time applies, or UTC for UTC.\n' >&2
+    printf 'Nothing was computed or written.\n' >&2
+    exit 2
+  fi
+fi
 s=$(epoch "$start") && d=$(epoch "$deadline") || { printf 'clock: dates must be "YYYY-MM-DD HH:MM"\n' >&2; exit 2; }
 dur=$((d - s))
 [ "$dur" -gt 0 ] || { printf 'clock: the deadline must be after the start\n' >&2; exit 2; }
@@ -89,6 +133,6 @@ if [ "$write" = yes ]; then
     else printf '%s: %s\n' "$1" "$2" >> "$f"; fi
   }
   setkey Freeze-Epoch "$freeze"; setkey Start-Epoch "$s"; setkey Deadline-Epoch "$d"
-  both() { printf '%s (%s %s, %s UTC)' "$1" "$(fmt_in "$zone" "$1" '%Y-%m-%d %H:%M')" "$zone" "$(fmt_in UTC "$1" '%Y-%m-%d %H:%M')"; }
+  both() { printf '%s (%s %s, %s UTC)' "$1" "$(fmt_in "$calc" "$1" '%Y-%m-%d %H:%M')" "$zone" "$(fmt_in UTC "$1" '%Y-%m-%d %H:%M')"; }
   printf 'CLOCK wrote Freeze-Epoch: %s, Start-Epoch: %s, Deadline-Epoch: %s to .uak/PROJECT.md (commit it with the setup)\n' "$(both "$freeze")" "$(both "$s")" "$(both "$d")"
 fi
