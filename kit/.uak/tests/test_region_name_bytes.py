@@ -16,7 +16,7 @@ ASCII counted as a letter, so `x.py#new:a<U+200B>b` and `x.py#new:ab` were two r
                                         U+200B) and its JSON lists that row under `refused`, with the code point
   a_capital_beyond_the_fold_list_reads_as_the_gate_does
                                         in a UTF-8 locale (`locale -a`), `Ärbol.py#g` and `Ú.py` read as awk's tolower and
-                                        the fold list say (gawk folds Ä there, mawk does not) and the gate holds both
+                                        the fold list say on the awk at hand (gawk folds Ä there, mawk does not) and the gate holds both
 
 Real Git and real `uak` on local bare remotes (helpers of test_region_claims and test_plan_check). Standard library only.
 Run: python3 kit/.uak/tests/test_region_name_bytes.py [--case NAME] [--package DIR]."""
@@ -255,10 +255,13 @@ def a_capital_beyond_the_fold_list_reads_as_the_gate_does(r):
     except subprocess.TimeoutExpired:
         which = ""
     which = which or "an awk that names no version"
-    folds = r.run([r.bash, "-c", "printf '%s\\n' 'Ärbol.py' | awk '{ print tolower($0) }'"], env=env, timeout=20).stdout.strip()
+    # What this awk's tolower makes of each path after the fold list (Ú is in it, Ä is not): asserted as this awk says,
+    # never as a fixed spelling (BSD awk's tolower in a UTF-8 locale may read a byte as a Latin-1 capital).
+    folds, fu = (r.run([r.bash, "-c", "printf '%s\\n' 'Ärbol.py' 'ú.py' | awk '{ print tolower($0) }'"], env=env,
+                       timeout=20).stdout.split("\n") + ["", ""])[:2]
     values = ["Ú.py", "Ärbol.py", "Ú.py#f", "Ärbol.py#g", "src/a.py,Ärbol.py#g"]
     norm, err, _ = norm_bytes(r, "fold", values, env=env)
-    want = {1: ["ú.py"], 2: [folds], 3: ["ú.py>f"], 4: [folds + ">g"], 5: [folds + ">g", "src/a.py"]}
+    want = {1: [fu], 2: [folds], 3: [fu + ">f"], 4: [folds + ">g"], 5: [folds + ">g", "src/a.py"]}
     where = "%s in %s" % (which, loc or "the caller's locale (no UTF-8 locale listed)")
     for i, lines in want.items():
         expect(norm[i] == ("rc=0", sorted(lines)), "%s: %r is %s as awk's tolower says, read %s (stderr %r)" % (where, values[i - 1], lines, norm[i], err.get(i)))
@@ -271,7 +274,7 @@ def a_capital_beyond_the_fold_list_reads_as_the_gate_does(r):
         r.env.clear()
         r.env.update(saved)
     expect(verdict == "VERDICT OK", "%s: the gate holds Ärbol.py#g and Ú.py as the claim reads them: %s" % (where, verdict))
-    return "%s: Ärbol.py reads %s, Ú.py reads ú.py, the gate agrees" % (where, folds)
+    return "%s: Ärbol.py reads %s, Ú.py reads %s, the gate agrees" % (where, folds, fu)
 
 
 NU_PY = "def f():\n    return 1\n\n\ndef g():\n    return 2\n"
