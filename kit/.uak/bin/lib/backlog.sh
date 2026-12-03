@@ -241,8 +241,11 @@ normalize_paths() {
     END { if(chk) { print skip; exit 0 } exit bad }'
   case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'}
     case "$1" in *[![:ascii:]]*) skip=$(printf '%s\n' "$1" | LC_ALL=C awk -v chk=1 "$prog");; esac;; esac
-  printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" | sort -u || return
-  [ -z "$skip" ]
+  if [ -z "$skip" ]; then printf '%s\n' "$1" | awk -v rv="${rv:-?}" "$prog" | sort -u; return; fi
+  # A refused entry stays in the line the reading gets (its number is skipped): gawk in a UTF-8 locale warns once about
+  # bytes that are not UTF-8 there, which the check has already said; that one line is dropped, on this path only.
+  { printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" 2>&1 1>&3 | grep -v 'Invalid multibyte data' >&2; } 3>&1 | sort -u
+  return 1
 }
 # Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either
 # is the whole file, or their regions overlap: one function name is the other or its parent (Class and Class.method),

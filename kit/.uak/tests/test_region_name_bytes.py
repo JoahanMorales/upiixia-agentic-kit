@@ -11,7 +11,7 @@ ASCII counted as a letter, so `x.py#new:a<U+200B>b` and `x.py#new:ab` were two r
   both_forms_of_a_name_are_said         a plan that holds `ñ` and `n` + U+0303 in one name of one file: `uak plan --check`
                                         says so in one line, a note and not a refusal; other files and other names say nothing
   metrics_reads_names_as_the_claim_does reserve() of metrics.py accepts and refuses what normalize_paths does, and reads the
-                                        same lines, for the table of this file and of test_region_names.py
+                                        same lines (under LC_ALL=C), for the table of this file and of test_region_names.py
   a_part_left_out_is_listed             `plan --check` offers an entry without the one row the kit refuses (a KEY with
                                         U+200B) and its JSON lists that row under `refused`, with the code point
   a_capital_beyond_the_fold_list_reads_as_the_gate_does
@@ -183,7 +183,9 @@ def metrics_module(r):
 
 def metrics_reads_names_as_the_claim_does(r):
     table = [v for v, _ in REFUSED + HELD + MARKS_REFUSED + MARKS_HELD] + [row[0] for row in rn.TABLE]
-    norm, err, _ = norm_bytes(r, "metrics", table)
+    # Under LC_ALL=C, where every awk reads bytes as reserve() does: in a UTF-8 locale gawk also folds a capital beyond
+    # the fold list in a path (Ärbol.py), which reserve() leaves, as on main (a_capital_beyond_the_fold_list_... reads that).
+    norm, err, _ = norm_bytes(r, "metrics", table, env={"LC_ALL": "C"})
     m = metrics_module(r)
     for i, v in enumerate(table, 1):
         code, lines = norm[i]
