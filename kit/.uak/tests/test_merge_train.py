@@ -895,7 +895,7 @@ def unread_cell(read, mode, color, text, secs=0):
     if mode == "float":
         expect("e+" in text, "%s: the float is named: %s" % (label, text[-900:]))
     if mode == "hang":
-        expect(secs <= 6 and "no answer in" in text, "%s: stopped at the bound (%s s): %s" % (label, secs, text[-900:]))
+        expect(secs <= 8 and "no answer in" in text, "%s: stopped at the bound (%s s): %s" % (label, secs, text[-900:]))
 
 
 def a_forge_answer_cut_short_is_unread(r):
@@ -922,7 +922,7 @@ def a_forge_answer_cut_short_is_unread(r):
     tx.mkdir()
     t0 = time.monotonic()
     out = r.run([r.bash, (r.scratch / "ci-harness.sh").as_posix(), (PACKAGE / ".uak/bin").as_posix(), tx.as_posix(),
-                 (r.scratch / "cells").as_posix(), sha], env={"HANG_BOUND": "3", "FAULT_SLEEP": "8"}, allowed=None, timeout=600)
+                 (r.scratch / "cells").as_posix(), sha], env={"HANG_BOUND": "4", "FAULT_SLEEP": "10"}, allowed=None, timeout=600)
     blocks = re.split(r"(?m)^CELL ", out.stdout)[1:]
     expect(len(blocks) == len(cells), "every cell ran (%d of %d): %s" % (len(blocks), len(cells), both(out)[-2000:]))
     unread = not_read = 0

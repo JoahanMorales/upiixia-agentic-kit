@@ -170,10 +170,6 @@ def run(cases):
     return 1 if failed else 0
 
 
-def main():
-    return run((a_dash_is_not_a_pull_request, each_value_gives_its_state, the_page_agrees_on_every_row, the_skip_is_counted))
-
-
 # UAK-238: the blanks of the field are written out in four places (`ws` in task_prs, the class in ckIsPr, the start and the end of the trim
 # in ckElse). The hand-written TABLE tries a few of them; this case makes the rows: every character Python's strip() removes, and U+FEFF and
 # U+200B (not blanks), at the start, at the end, at both ends and right after `://` of a readable address, and around a number.
@@ -233,8 +229,7 @@ def every_blank_is_tried_at_each_place():
         assert not any(o in r["say"] for k, o in SENTENCE.items() if k != want), (r["value"], r["say"])
 
 
-# UAK-238: the list of cases of main() above is one line that is left as it was; this one runs the same cases and the new one
-def main():  # noqa: F811
+def main():
     return run((a_dash_is_not_a_pull_request, each_value_gives_its_state, the_page_agrees_on_every_row, the_skip_is_counted,
                 every_blank_is_tried_at_each_place))
 
