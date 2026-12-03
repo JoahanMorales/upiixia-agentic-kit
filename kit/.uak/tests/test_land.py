@@ -225,12 +225,16 @@ def land_is_refused_to_an_agent(r):
     f = scene(r, "land-agent")
     before = claims_tip(r, f)
     w = f.worktrees[0]
+    # A task worktree, even one with no .uak-env: land runs from the main checkout.
+    out = land(r, f, cwd=w)
+    expect(out.returncode == 3 and "never a task worktree" in both(out), "a worktree with no .uak-env: rc %d %s" % (out.returncode, both(out)[-1500:]))
+    nothing_changed(r, f, "a worktree with no .uak-env", claims_before=before)
     (w / ".uak-env").write_text("UAK_TASK=HACK-001\nUAK_AGENT=agent-1\n", encoding="utf-8")
     cases = [
         ("an agent", dict(human="", agent="agent-1"), None, ""),
         ("an agent naming itself the human", dict(human="agent-1", agent="agent-1"), None, "human"),
         ("an agent's human name with another agent", dict(human="boss", agent="agent-1"), None, "human"),
-        ("a task worktree", dict(human="boss", agent=""), w, "main checkout"),
+        ("a task worktree", dict(human="boss", agent=""), w, "never a task worktree"),
         ("a name that works on claims as an agent", dict(human="judge", agent=""), None, "human"),
     ]
     for label, who, cwd, said in cases:
