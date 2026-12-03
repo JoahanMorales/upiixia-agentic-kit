@@ -24,6 +24,11 @@ from test_integrate_unreviewed import landed, marathon
 HUMAN_LINE = re.compile(r"UAK_HUMAN=NAME UAK_AGENT= bash \.uak/bin/uak integrate HACK-001[^\n]*")
 
 
+def refusal(text):
+    """The refusal's own line (a note of the shell, such as a UAK_TASK taken from .uak-env, may come before it)."""
+    return next((line for line in text.splitlines() if line.startswith("CONFLICT: ")), "")
+
+
 def env(now="1000100"):
     return {"UAK_NOW": now, "UAK_REMOTE": "origin"}
 
@@ -64,7 +69,7 @@ def the_refusal_prints_the_humans_whole_command(r):
         out = integrate(f)
         text = out.stdout + out.stderr
         expect(out.returncode != 0 and "State: INTEGRATED" not in record(f, "HACK-001"), "%s: an agent is refused: %s" % (mode, text))
-        expect(text.startswith("CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: "),
+        expect(refusal(text).startswith("CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: "),
                "%s: the first words stay: %s" % (mode, text))
         expect("uak review HACK-001 --sha %s --verdict approve" % tip in text, "%s: the approve line keeps the merged SHA: %s" % (mode, text))
         lines = HUMAN_LINE.findall(text)
@@ -83,6 +88,7 @@ def the_refusal_prints_the_humans_whole_command(r):
     commit_file(r, w, "src/two.txt", "second\n", "HACK-001: a second file")
     r.g(w, "push", "-q", "origin", f.branches[0])
     seed_pull(r, f)
+    commit_file(r, f.seed, "docs/other.txt", "someone else's work\n", "unrelated work on main")  # no tree is the tip's
     commit_file(r, f.seed, "src/one.txt", "the work\n", "landed by another commit")
     commit_file(r, f.seed, "src/two.txt", "second\n", "landed too")
     seed(r, f, "push", "-q", "origin", "main")
@@ -99,7 +105,7 @@ def the_refusal_prints_the_humans_whole_command(r):
                             ("no reason", as_human(r, f), "CONFLICT: marathon mode: say why HACK-001 is recorded without a review: ")):
         text = out.stdout + out.stderr
         expect(out.returncode != 0 and "State: INTEGRATED" not in record(f, "HACK-001"), "%s: refused: %s" % (who, text))
-        expect(text.startswith(first) and HUMAN_LINE.findall(text) == [want], "%s: the first words and the whole line: %s" % (who, text))
+        expect(refusal(text).startswith(first) and HUMAN_LINE.findall(text) == [want], "%s: the first words and the whole line: %s" % (who, text))
     return "pasted in sprint and marathon"
 
 
@@ -234,7 +240,7 @@ def verdicts_and_first_words_are_unchanged(r):
         if recorded:
             ok = out.returncode == 0 and "State: INTEGRATED" in rec
         else:
-            ok = out.returncode == 3 and "State: INTEGRATED" not in rec and text.startswith(first)
+            ok = out.returncode == 3 and "State: INTEGRATED" not in rec and refusal(text).startswith(first)
         return label, ok, "rc %d %s" % (out.returncode, text[-500:])
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         results = list(pool.map(one, TABLE))

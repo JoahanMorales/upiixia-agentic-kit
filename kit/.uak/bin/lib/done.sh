@@ -118,10 +118,11 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
 # diff is on main (integrated_outside_check); the normal proof is tried first and `uak merge` is untouched.
 # Why (deus-ex-machina, 2026-11-09): 11 integrate refusals and 6 of 23 integrated while the product had shipped.
 integrate_normal() { # TIP: the approval and the proof of the reviewed content; INT_WHY says what failed
-  INT_WHY=
+  INT_WHY= INT_ASKS_HUMAN=
   if ! approval_check "$1" "$PR_URL"; then
+    # INT_ASKS_HUMAN: INT_WHY ends with the human's line, which integrate_mutate completes when it refuses (UAK-260).
     [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || {
-      INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID"; return 1; }
+      INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID"; INT_ASKS_HUMAN=yes; return 1; }
     APPROVED_BY="human:$HUMAN"
     # A human merge over a reject that still covers this code is a decision: it says why, it is logged, and the
     # rejecter hears it. Why (Hacktoberfest): a task rejected for files outside its Paths was merged on GitHub a
@@ -267,7 +268,7 @@ integrate_human_only() {
   [ -z "${UAK_AGENT:-}" ]
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was'
+  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was' hline
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable, so any identity may record it.
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
@@ -323,7 +324,18 @@ integrate_mutate() {
     if [ "$approval" != none ] && [ -n "$rsha" ] && [ "$rsha" = "$tip" ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
     # Unreviewed work under review is a human's to record, as before (v5.x); an approval of any earlier SHA, or a task
     # whose owner records its own claim, or one nobody claimed, needs no human.
-    [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } || conflict "${INT_WHY:-No approval on claims}"
+    # The refusal prints the human's whole line (UAK-260): --integrated with the commit that merged the task when it is
+    # found, --reason in marathon. Why (harvest, 2026-11-20 to 2026-12-02): 11 refusals "Missing verifiable approval on
+    # claims" in 3 projects, and a line composed from memory has no merge commit and no reason.
+    [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } || {
+      if [ "${INT_ASKS_HUMAN:-}" = yes ]; then
+        if [ -n "$MERGE_COMMIT" ]; then mrec=$(git -C "$TX" rev-parse -q --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) || mrec=unknown
+        else find_merge_commit "$tip"; mrec=$MERGE_REC; fi
+        [ "$mrec" = unknown ] || INT_WHY="$INT_WHY --integrated $mrec"
+        uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
+        case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) INT_WHY="$INT_WHY --reason \"…\"";; esac
+      fi
+      conflict "${INT_WHY:-No approval on claims}"; }
     # Why (v6.1.0 review of UAK-033): one file whose content equals main by coincidence, with nobody's approval, would
     # be credited as integrated. Two or more matching files, or any approval, are proof enough for an agent.
     [ "$RM_PROOF" != outside:content:1 ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } ||
@@ -338,8 +350,14 @@ integrate_mutate() {
     # spaces, CR and bold are trimmed there; the case is folded here.
     uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
     case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn])
-      integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason TEXT"
-      [ -n "$WHY_TEXT" ] || conflict "marathon mode: say why $ID is recorded without a review: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason TEXT"
+      if ! integrate_human_only || [ -z "$WHY_TEXT" ]; then
+        # The human's whole line, as at the refusal above (UAK-260).
+        if [ -n "$MERGE_COMMIT" ]; then mrec=$(git -C "$TX" rev-parse -q --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) || mrec=unknown
+        else find_merge_commit "$tip"; mrec=$MERGE_REC; fi
+        hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID$([ "$mrec" = unknown ] || printf ' --integrated %s' "$mrec") --reason \"…\""
+        integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
+        conflict "marathon mode: say why $ID is recorded without a review: $hline"
+      fi
       [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
       printf '%s\n' "- $NOW | $ID | recorded INTEGRATED without a review by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md";;
     esac
