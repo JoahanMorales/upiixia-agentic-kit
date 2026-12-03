@@ -9,6 +9,22 @@
   twelve_launches_keep_the_cap     twelve real launches at once against Max-Parallel-Subagents 4, twenty rounds: never
                                    more reservations kept than launches allowed, never more than four, no launch looks at
                                    the lock more than the 80 times the function allows
+UAK-284, a lock left by a launcher that died is taken again (the second stop of the seam holds a launcher between making
+the lock and writing its name in it: a line in FILE.mk, then the same wait for FILE):
+  an_empty_lock_is_taken_again     an empty lock an hour old, and the lock of a launcher killed between making it and
+                                   writing its name, then older than the bound: the next launch removes it and gets in at
+                                   once, where before it waited 80 looks and was refused, for ever
+  a_lock_being_signed_is_never_removed  a launcher held between making the lock and writing its name: its lock, young or
+                                   15 s old, is waited for and never removed; held for longer than the bound, its lock is
+                                   taken, and it notices (its name lands beside the new holder's, or its lock is gone) and
+                                   starts over instead of counting while another launcher holds the lock; a lock read
+                                   empty and old that gets a name before the waiter removes it is not removed
+  a_number_given_to_another_process_is_dead  a holder's file carries when its process started (Linux, macOS); a file
+                                   whose number now belongs to a live process started later is broken at once, a live
+                                   holder with its own start is waited for; elsewhere the rule of today: a live number waits
+  the_name_must_be_removed_first   a waiter reads a dead holder and stops; another launch breaks that lock, a third makes
+                                   the lock again and is held before writing its name; the waiter goes on: its rm of the
+                                   dead holder's name fails, so it must leave that young empty lock alone and wait
 Why (CI run 46928023905, job 143628472427, 2026-12-02): "parallel launches respect the cap: 8 allowed, 4 active, cap 4";
 it was listed as a test that fails by chance. Holders A and C run the function itself, taken from the guard under test
 (they must hold the lock for as long as the test says); the waiter and the launches are the real guard.
@@ -18,6 +34,7 @@ import concurrent.futures
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -238,6 +255,284 @@ def twelve_launches_keep_the_cap(r):
 
 
 TESTS = [a_live_lock_is_never_moved_away, a_dead_holders_lock_is_broken, twelve_launches_keep_the_cap]
+
+# UAK-284. Where the guard reads when a process started: Linux (/proc/PID/stat) and macOS (ps -o lstart=); elsewhere
+# (Git Bash, BSD) a holder's file carries no start and a holder is judged by its number alone, as before.
+STAMPED = sys.platform.startswith("linux") or sys.platform == "darwin"
+OLD = 3600  # an hour: the reviewer's abandoned lock, far above the bound
+YOUNG = 15  # seconds: above the function's own wait (80 looks), below the bound
+
+
+def held(s, name, sign=None, die=False):
+    """A holder running the guard's own function; with `sign`, the seam holds it between making the lock and writing
+    its name until that signal exists (and at each look at a lock someone else holds)."""
+    extra = {"UAK_TEST_LOCK_PAUSE": (s.d / sign).as_posix()} if sign else {}
+    p = subprocess.Popen([s.r.bash, s.script.as_posix(), s.gd.as_posix(), s.d.as_posix(), name] + (["die"] if die else []),
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_of(s.r, extra))
+    s.procs.append(p)
+    return p
+
+
+def lines(s, name):
+    f = s.d / name
+    return f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+
+
+def lock(s):
+    return s.gd / "uak-agents.lock"
+
+
+def names(s):
+    """The holder files in the lock, or None when there is no lock."""
+    try:
+        return sorted(n for n in os.listdir(lock(s)) if n.startswith("o.") or n == "pid")
+    except OSError:
+        return None
+
+
+def age(s, seconds):
+    t = time.time() - seconds
+    os.utime(lock(s), (t, t))
+
+
+def done(s, *signals):
+    for n in signals:
+        s.let_go(n)
+    s.close()
+
+
+def an_empty_lock_is_taken_again(r):
+    """An empty lock an hour old (a launcher killed between taking its name out and removing the lock leaves exactly
+    this), then the lock of a launcher killed between making it and writing its name, once older than the bound."""
+    s = Scene(r, "empty")
+    (s.gd / "uak-agents.active").write_text("1 a x\n2 b y\n", encoding="utf-8")
+    try:
+        lock(s).mkdir()
+        age(s, OLD)
+        s.let_go("go")
+        started = time.monotonic()
+        code, out = s.end(s.waiter())
+        took = time.monotonic() - started
+        expect(code == 0, "the launch took the empty lock an hour old and got in: %d %s" % (code, out.strip()[-300:]))
+        expect(len(s.looks()) < 10, "it got in after a few looks, not at the bound of %d: %d looks" % (LOOKS, len(s.looks())))
+        expect(len(s.reservations()) == 1 and names(s) is None, "it counted and left no lock: %r %r" % (s.reservations(), names(s)))
+        k = held(s, "K", sign="sign.K")
+        expect(s.until(lambda: len(lines(s, "sign.K.mk")) == 1), "launcher K never stopped between making the lock and its name")
+        expect(names(s) == [], "K made the lock and has not written its name: %r" % names(s))
+        # Killed from bash by its own number: on Windows the process Python started may be Git's launcher, not this bash.
+        subprocess.run([r.bash, "-c", "kill -9 " + lines(s, "sign.K.mk")[0]], env=env_of(r), capture_output=True, timeout=60)
+        expect(s.end(k)[0] != 0, "K was killed")
+        expect(names(s) == [], "K, killed there, left an empty lock: %r" % names(s))
+        age(s, OLD)
+        n = len(s.looks())
+        code, out = s.end(s.waiter())
+        expect(code == 0, "the launch took the lock K left and got in: %d %s" % (code, out.strip()[-300:]))
+        expect(len(s.looks()) - n < 10, "after a few looks: %d" % (len(s.looks()) - n))
+        expect(s.reservations() == [] and names(s) is None, "it counted and left no lock: %r %r" % (s.reservations(), names(s)))
+        return "taken in %.2fs (%d looks), K's in %d looks" % (took, n, len(s.looks()) - n)
+    finally:
+        done(s, "sign.K")
+
+
+def a_lock_being_signed_is_never_removed(r):
+    """Four scenes. 1: C is held between making the lock and writing its name; the waiter looks, young and 15 s old,
+    and waits; C signs and holds; the waiter gets in after C. 2: C held longer than the bound; W takes the lock; C goes
+    on, its name lands in W's lock beside W's: C takes it out and waits for W. 3: the same, and the launch that took the
+    lock has already left: C's lock is gone, its name cannot be written, it makes the lock again. 4: the waiter reads C's
+    lock empty and stops; C signs; the lock is made old; the waiter goes on: its removal fails, the lock is not empty."""
+    s = Scene(r, "signing")
+    (s.gd / "uak-agents.active").write_text("1 a x\n2 b y\n3 c z\n", encoding="utf-8")
+    notes = []
+    try:
+        c = held(s, "C", sign="sign.C")
+        expect(s.until(lambda: len(lines(s, "sign.C.mk")) == 1), "C never stopped between making the lock and its name")
+        expect(names(s) == [], "C's lock is empty while C is held: %r" % names(s))
+        s.let_go("go")
+        w = s.waiter()
+        expect(s.until(lambda: w.poll() is not None or len(s.looks()) >= 6), "the waiter never looked at C's lock")
+        expect(w.poll() is None, "a young empty lock, one being signed, is waited for, never removed: the waiter ran its count "
+                                 "while C was writing its name: " + (s.end(w, 5)[1][-300:] if w.poll() is not None else ""))
+        age(s, YOUNG)
+        n = len(s.looks())
+        expect(s.until(lambda: w.poll() is not None or len(s.looks()) >= n + 6), "the waiter stopped looking")
+        expect(w.poll() is None and names(s) == [], "an empty lock %d s old (above the function's own wait) is still waited for: "
+                                                     "%r %s" % (YOUNG, names(s), s.end(w, 5)[1][-300:] if w.poll() is not None else ""))
+        s.let_go("sign.C")
+        expect(s.until(lambda: s.has("in.C")), "C signed its lock and holds it")
+        expect(len(names(s) or []) == 1 and names(s)[0].startswith("o.%s." % s.pid("in.C")), "C's lock holds its name: %r" % names(s))
+        time.sleep(0.3)
+        expect(w.poll() is None, "the waiter waits for C: " + (s.end(w, 5)[1][-300:] if w.poll() is not None else ""))
+        s.let_go("out.C")
+        expect(s.end(c)[0] == 0, "C released the lock")
+        code, out = s.end(w)
+        expect(code == 0 and len(s.reservations()) == 2 and names(s) is None, "the waiter got in after C: %d %r %r %s"
+               % (code, s.reservations(), names(s), out[-300:]))
+        notes.append("waited %d looks" % len(s.looks()))
+    finally:
+        done(s, "sign.C")
+    s = Scene(r, "signing-late")
+    try:
+        c = held(s, "C", sign="sign.C")
+        expect(s.until(lambda: len(lines(s, "sign.C.mk")) == 1), "C never stopped between making the lock and its name")
+        age(s, OLD)
+        w = s.holder("W")
+        expect(s.until(lambda: s.has("in.W")), "W never took the empty lock older than the bound")
+        expect(not s.has("in.C") and len(names(s) or []) == 1 and names(s)[0].startswith("o.%s." % s.pid("in.W")),
+               "W holds the lock, alone: %r" % names(s))
+        s.let_go("sign.C")
+        expect(s.until(lambda: s.has("in.C") or len(lines(s, "sign.C.at")) >= 2), "C neither went on nor looked at W's lock")
+        expect(not s.has("in.C"), "two launchers held the lock at once: C, held past the bound while W took its lock, went on "
+                                  "and wrote its name into W's lock: %r" % names(s))
+        expect(set(lines(s, "sign.C.at")) == {s.pid("in.W")}, "C looked at W's lock and found W: %r (W %s)" % (lines(s, "sign.C.at"), s.pid("in.W")))
+        expect(len(names(s)) == 1 and names(s)[0].startswith("o.%s." % s.pid("in.W")), "C took its name out of W's lock: %r" % names(s))
+        s.let_go("out.W")
+        expect(s.end(w)[0] == 0, "W released the lock")
+        expect(s.until(lambda: s.has("in.C")), "C got the lock after W")
+        expect(len(names(s) or []) == 1 and names(s)[0].startswith("o.%s." % s.pid("in.C")), "C holds the lock, alone: %r" % names(s))
+        s.let_go("out.C")
+        expect(s.end(c)[0] == 0 and names(s) is None, "C released the lock: %r" % names(s))
+        notes.append("late C waited for W (%d looks)" % len(lines(s, "sign.C.at")))
+    finally:
+        done(s, "sign.C", "out.W")
+    s = Scene(r, "signing-gone")
+    (s.gd / "uak-agents.active").write_text("1 a x\n2 b y\n", encoding="utf-8")
+    try:
+        c = held(s, "C", sign="sign.C")
+        expect(s.until(lambda: len(lines(s, "sign.C.mk")) == 1), "C never stopped between making the lock and its name")
+        age(s, OLD)
+        code, out = s.end(s.waiter(pause=False))
+        expect(code == 0 and names(s) is None and len(s.reservations()) == 1,
+               "a launch took C's lock older than the bound, counted and left: %d %r %s" % (code, names(s), out[-300:]))
+        s.let_go("sign.C")
+        expect(s.until(lambda: s.has("in.C")), "C got the lock in the end")
+        expect(len(lines(s, "sign.C.mk")) == 2, "C found its lock gone and made it again: %d makes" % len(lines(s, "sign.C.mk")))
+        expect(len(names(s) or []) == 1 and names(s)[0].startswith("o.%s." % s.pid("in.C")), "C holds a lock with its name: %r" % names(s))
+        s.let_go("out.C")
+        expect(s.end(c)[0] == 0 and names(s) is None, "C released the lock: %r" % names(s))
+        notes.append("C made the lock again")
+    finally:
+        done(s, "sign.C")
+    s = Scene(r, "signing-meanwhile")
+    (s.gd / "uak-agents.active").write_text("1 a x\n2 b y\n", encoding="utf-8")
+    try:
+        c = held(s, "C", sign="sign.C")
+        expect(s.until(lambda: len(lines(s, "sign.C.mk")) == 1), "C never stopped between making the lock and its name")
+        s.let_go("go")
+        w = s.waiter()
+        expect(s.until(lambda: w.poll() is not None or len(s.looks()) >= 4), "the waiter never looked at C's lock")
+        (s.d / "go").unlink()
+        n = -1
+        while n != len(s.looks()) and w.poll() is None:  # stopped: its last look read the empty lock and is not judged yet
+            n = len(s.looks())
+            time.sleep(1.5)
+        expect(w.poll() is None and s.looks()[-1] == "", "the waiter stopped at a look at the empty lock: %r" % s.looks()[-3:])
+        s.let_go("sign.C")
+        expect(s.until(lambda: s.has("in.C")), "C signed its lock")
+        age(s, OLD)
+        s.let_go("go")
+        expect(s.until(lambda: w.poll() is not None or len(s.looks()) >= n + 3), "the waiter never looked again")
+        expect(w.poll() is None and len(names(s) or []) == 1, "the waiter judged the lock empty and old, and removed it after C "
+                                                             "had written its name in it: the step must fail on a lock that is no "
+                                                             "longer empty (lock %r)" % names(s))
+        expect(s.looks()[n:] and set(s.looks()[n:]) == {s.pid("in.C")}, "it looked again and found C: %r" % s.looks()[n - 1:])
+        s.let_go("out.C")
+        expect(s.end(c)[0] == 0, "C released the lock")
+        code, out = s.end(w)
+        expect(code == 0 and len(s.reservations()) == 1 and names(s) is None, "the waiter got in after C: %d %r %s"
+               % (code, s.reservations(), out[-300:]))
+        notes.append("an old lock signed meanwhile was not removed")
+    finally:
+        done(s, "sign.C")
+    return ", ".join(notes)
+
+
+def a_number_given_to_another_process_is_dead(r):
+    """A holds the lock and leaves; Q, started later, is alive. A lock whose file names Q's number with A's start is
+    the file of a dead holder whose number was given to Q: broken at once. With Q's own start it is Q's: waited for."""
+    s = Scene(r, "reused")
+    q = Scene(r, "reused-q")
+    (s.gd / "uak-agents.active").write_text("1 a x\n2 b y\n3 c z\n", encoding="utf-8")
+    try:
+        a = s.holder("A")
+        expect(s.until(lambda: s.has("in.A")), "holder A never got the lock")
+        fa = names(s)[0].split(".")
+        expect(fa[1] == s.pid("in.A"), "A's file carries its number: %r" % fa)
+        expect(len(fa) == (4 if STAMPED else 3) and fa[-1] != "", "A's file %s when its process started: %r"
+               % ("carries" if STAMPED else "does not carry (the system cannot tell)", fa))
+        s.let_go("out.A")
+        expect(s.end(a)[0] == 0 and names(s) is None, "A released the lock")
+        time.sleep(1.2 if sys.platform == "darwin" else 0.2)  # ps -o lstart= counts whole seconds
+        qp = q.holder("Q")
+        expect(q.until(lambda: q.has("in.Q")), "Q never got its lock")
+        fq = names(q)[0].split(".")
+        expect(fq[1] == q.pid("in.Q"), "Q's file carries its number: %r" % fq)
+        if STAMPED:
+            expect(fq[3] != fa[3], "Q started after A: %r %r" % (fa, fq))
+        lock(s).mkdir()
+        (lock(s) / ("o.%s.4242.%s" % (fq[1], fa[3] if STAMPED else "1"))).write_text("", encoding="utf-8")
+        s.let_go("go")
+        w = s.waiter()
+        if STAMPED:
+            code, out = s.end(w)
+            expect(code == 0, "a holder whose number now belongs to a process started later is dead: the launch broke its "
+                              "lock and got in: %d %s" % (code, out.strip()[-300:]))
+            expect(s.looks() == [fq[1]], "at once, at its first look: %r" % s.looks())
+            expect(len(s.reservations()) == 2 and names(s) is None, "it counted and left no lock: %r %r" % (s.reservations(), names(s)))
+            lock(s).mkdir()
+            (lock(s) / ("o.%s.4343.%s" % (fq[1], fq[3]))).write_text("", encoding="utf-8")
+            w = s.waiter()
+        expect(s.until(lambda: w.poll() is not None or len(s.looks()) >= 4 + (1 if STAMPED else 0)), "the launch never looked again")
+        expect(w.poll() is None, "a live holder (its number, %s) is waited for, never broken: %s"
+               % ("its own start" if STAMPED else "no start read here", s.end(w, 5)[1][-300:] if w.poll() is not None else ""))
+        q.let_go("out.Q")
+        expect(q.end(qp)[0] == 0, "Q left")
+        code, out = s.end(w)
+        expect(code == 0 and names(s) is None, "once Q's process is gone its lock is broken: %d %r %s" % (code, names(s), out[-300:]))
+        return "start read: %s" % ("yes, " + " ".join(fq[3:]) if STAMPED else "no (%s): number only" % sys.platform)
+    finally:
+        q.let_go("out.Q")
+        q.close()
+        s.close()
+
+
+def the_name_must_be_removed_first(r):
+    """W reads dead A and stops; B breaks A's lock and leaves; C makes the lock and is held before writing its name.
+    W goes on: A is dead but its rm of A's name fails (gone): it must not remove the lock, which is C's now."""
+    s = Scene(r, "rmfirst")
+    (s.gd / "uak-agents.active").write_text("1 a x\n2 b y\n3 c z\n", encoding="utf-8")
+    try:
+        a = s.holder("A", die=True)
+        expect(s.until(lambda: s.has("in.A")), "holder A never got the lock")
+        expect(s.end(a)[0] != 0 and names(s), "A was killed holding the lock: %r" % names(s))
+        w = s.waiter()
+        expect(s.until(lambda: len(s.looks()) >= 1), "the waiter never looked at the lock")
+        expect(s.looks() == [s.pid("in.A")], "the waiter read dead A: %r" % s.looks())
+        code, out = s.end(s.waiter(pause=False))
+        expect(code == 0 and names(s) is None, "launch B broke A's lock, counted and left: %d %r %s" % (code, names(s), out[-300:]))
+        c = held(s, "C", sign="sign.C")
+        expect(s.until(lambda: len(lines(s, "sign.C.mk")) == 1), "C never stopped between making the lock and its name")
+        s.let_go("go")
+        expect(s.until(lambda: w.poll() is not None or len(s.looks()) >= 5), "the waiter never looked again")
+        expect(w.poll() is None and names(s) == [], "the waiter, whose rm of dead A's name failed, removed the lock anyway: it "
+                                                    "was C's, being signed (lock %r): %s"
+               % (names(s), s.end(w, 5)[1][-300:] if w.poll() is not None else ""))
+        s.let_go("sign.C")
+        expect(s.until(lambda: s.has("in.C")), "C signed its lock")
+        expect(len(lines(s, "sign.C.mk")) == 1 and len(names(s) or []) == 1, "in the lock it made: %r" % names(s))
+        time.sleep(0.3)
+        expect(w.poll() is None, "the waiter waits for C")
+        s.let_go("out.C")
+        expect(s.end(c)[0] == 0, "C released the lock")
+        code, out = s.end(w)
+        expect(code == 0 and len(s.reservations()) == 1 and names(s) is None, "the waiter got in after C: %d %r %s"
+               % (code, s.reservations(), out[-300:]))
+        return "the waiter waited for C (%d looks)" % len(s.looks())
+    finally:
+        done(s, "sign.C")
+
+
+TESTS += [an_empty_lock_is_taken_again, a_lock_being_signed_is_never_removed, a_number_given_to_another_process_is_dead,
+          the_name_must_be_removed_first]
 
 
 def main():

@@ -1190,24 +1190,62 @@ tier_of() { # $1 model param, $2 subagent type → strong|balanced|fast|inherit
 # again. Before UAK-282 it moved the whole lock away: a waiter read A, A released and exited, C took the lock, and the
 # waiter moved C's live lock away (CI run 46928023905: 8 allowed, 4 active, cap 4; earlier 7 with cap 4), and C, leaving,
 # removed the next one's. Only the process whose rm took a lock's holder file away removes that lock (rmdir, empty only),
-# a launcher leaves only its own, and a lock with no holder file yet is one being taken: it is waited for, never removed.
+# and a launcher leaves only its own.
+# UAK-284: a launcher killed between its mkdir and its file, or between its rm and its rmdir, left an EMPTY lock that every
+# later launch waited for and was refused by, for ever. An empty lock unchanged for 30 s (a dead launcher's: mkdir and the
+# file took 63 ms at most in 12000 tries on a loaded Linux; a whole launch took 10 s on a loaded Windows machine) is
+# removed with rmdir, which fails if a name was written in it meanwhile. A launcher stopped in its gap for longer can lose
+# its lock that way, so holding is two steps: the file is written (it fails when the lock is gone; the empty lock, if one
+# is there, is removed) and then it is the only name in the lock; a launcher that finds another name takes its own out and
+# waits. Of two names in one lock the later one sees the earlier, and a lock with a name cannot be removed: two launchers
+# never hold it at once, whoever removed an empty lock and whenever.
+# A holder's file also carries when its process started, where it reads one way and stays the same: Linux, field 22 of
+# /proc/PID/stat; macOS, `ps -o lstart=` in C and UTC (whole seconds). A holder whose number now belongs to a process
+# started at another time is dead. Elsewhere (Git Bash, Cygwin, BSD) the file has no start and kill -0 alone judges it.
 agents_lock() {
-  local l="$1/uak-agents.lock" me="o.$$.$RANDOM$RANDOM" i=0 o pid j
-  while ! mkdir "$l" 2>/dev/null; do
-    # The holder's file; "pid" is the lock of a guard before UAK-282 (its content the pid, with an "at" file beside it).
-    pid=; for o in "$l"/o.* "$l/pid"; do [ -f "$o" ] && break; done
-    case "$o" in */pid) [ ! -f "$o" ] || pid=$(cat "$o" 2>/dev/null);; *) pid=${o##*/o.}; pid=${pid%%.*};; esac
+  local l="$1/uak-agents.lock" i=0 e=0 w=0 o pid j m me st s how= at seen=
+  case "${OSTYPE:-}" in linux*) how=proc;; darwin*) how=ps;; esac
+  pid=$$ s=
+  if [ "$how" = proc ]; then { read -r s < "/proc/$pid/stat"; } 2>/dev/null; set -- ${s##*)}; s=${20:-}
+  elif [ "$how" = ps ]; then s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null); s=${s//[!A-Za-z0-9]/}; fi   # kit-lint: ok (a date)
+  me="o.$$.$RANDOM$RANDOM${s:+.$s}"
+  while :; do
+    if mkdir "$l" 2>/dev/null; then at=mk pid=$$; else at=at
+      # The holder's file; "pid" is the lock of a guard before UAK-282 (its content the pid, with an "at" file beside it).
+      pid=; for o in "$l"/o.* "$l/pid"; do [ -f "$o" ] && break; done
+      st=; case "$o" in */pid) if [ -f "$o" ]; then pid=$(cat "$o" 2>/dev/null); else o=; fi;;
+        *) pid=${o##*/o.}; st=${pid#*.}; pid=${pid%%.*}; case "$st" in *.*) st=${st#*.};; *) st=;; esac;; esac
+    fi
     # Tests only (UAK_TEST_LOCK_PAUSE=FILE): a line in FILE.at per look at the lock, then a stop, the holder read and not
-    # judged yet, until FILE exists (30 s at most).
-    if [ -n "${UAK_TEST_LOCK_PAUSE:-}" ]; then printf '%s\n' "$pid" >> "$UAK_TEST_LOCK_PAUSE.at"; j=0
+    # judged yet, until FILE exists (30 s at most); a line in FILE.mk per lock made, and the same stop before the name.
+    if [ -n "${UAK_TEST_LOCK_PAUSE:-}" ]; then printf '%s\n' "$pid" >> "$UAK_TEST_LOCK_PAUSE.$at"; j=0
       while [ ! -e "$UAK_TEST_LOCK_PAUSE" ] && [ "$j" -lt 600 ]; do j=$((j + 1)); sleep 0.05 2>/dev/null || sleep 1; done; fi
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && rm "$o" 2>/dev/null; then
-      case "$o" in */pid) rm -f "$l/at";; esac; rmdir "$l" 2>/dev/null; continue
+    if [ "$at" = mk ]; then
+      if { : > "$l/$me"; } 2>/dev/null; then w=0
+        for o in "$l"/o.* "$l/pid"; do [ "$o" = "$l/$me" ] || [ ! -f "$o" ] || break; done
+        [ "$o" != "$l/$me" ] && [ -f "$o" ] || break
+        rm "$l/$me" 2>/dev/null
+      else rmdir "$l" 2>/dev/null; w=$((w + 1))
+        [ "$w" -lt 3 ] || block "the subagent lock cannot be written in ${l%/*} (three tries): check that folder's space and permissions."
+      fi
+    elif [ -n "$o" ]; then e=0 s=
+      if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then s=dead
+      elif [ -n "$pid" ] && [ -n "$st" ] && [ "$o" != "$seen" ]; then seen=$o
+        if [ "$how" = proc ]; then { read -r s < "/proc/$pid/stat"; } 2>/dev/null; set -- ${s##*)}; s=${20:-}
+        elif [ "$how" = ps ]; then s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null); s=${s//[!A-Za-z0-9]/}; fi   # kit-lint: ok (a date)
+        [ -z "$s" ] || [ "$s" = "$st" ] || s=dead
+      fi
+      if [ "$s" = dead ] && rm "$o" 2>/dev/null; then
+        case "$o" in */pid) rm -f "$l/at";; esac; rmdir "$l" 2>/dev/null; continue
+      fi
+    else e=$((e + 1))
+      if [ "$e" -ge 3 ]; then m=$(stat -c %Y "$l" 2>/dev/null || stat -f %m "$l" 2>/dev/null)
+        case "$m" in ''|*[!0-9]*) ;; *) [ $(($(date +%s) - m)) -le 30 ] || ! rmdir "$l" 2>/dev/null || { e=0; continue; };; esac
+      fi
     fi
     i=$((i + 1)); [ "$i" -lt 80 ] || block "another subagent launch is being counted; try again in a few seconds."
     sleep 0.1 2>/dev/null || sleep 1
   done
-  : > "$l/$me"
   AGENTS_OWN=$l/$me
   trap 'rm "$AGENTS_OWN" 2>/dev/null && rmdir "${AGENTS_OWN%/*}" 2>/dev/null' EXIT
 }
