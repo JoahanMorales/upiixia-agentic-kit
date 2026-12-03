@@ -101,7 +101,8 @@ def engine_is_split_and_finds_its_libraries(r):
     f = r.fixture("v511-split", paths={"HACK-001": "src/a/"}, count=1)
     wt = f.worktrees[0]
     uak = (wt / ".uak/bin/uak").read_text(encoding="utf-8")
-    expect(len(uak.splitlines()) <= 300, "uak grew back to %d lines: put a command's code in its family file" % len(uak.splitlines()))
+    # The dispatcher only dispatches (a command's code goes to its family file); v7.0 adds a few lines for merge --wait, land and extend.
+    expect(len(uak.splitlines()) <= 330, "uak grew back to %d lines: put a command's code in its family file" % len(uak.splitlines()))
     for lib in ("core", "backlog", "tx", "claim", "done", "plan", "status", "wait", "lint", "config", "json"):
         expect((wt / ".uak/bin/lib" / (lib + ".sh")).is_file(), lib)
     (wt / "src/a").mkdir(parents=True)
