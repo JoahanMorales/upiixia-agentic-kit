@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796413790
+Updated: 1796414073
 AVAILABLE: (25; last 12) ... UAK-301 UAK-303 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-320 
 CLAIMED: UAK-279 UAK-280 UAK-292 UAK-299 UAK-302 UAK-312 UAK-313 UAK-319 
 BLOCKED: -
@@ -24,7 +24,7 @@ UAK-283 | REVIEW | kit-a26 | until 1796495094
 UAK-292 | CLAIMED | kit-a36 | until 1796418089
 UAK-299 | CLAIMED | kit-a43 | until 1796419929
 UAK-302 | CLAIMED | kit-a41 | until 1796417271
-UAK-312 | CLAIMED | kit-a33 | until 1796413998
+UAK-312 | CLAIMED | kit-a33 | until 1796413998 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-313 | CLAIMED | kit-a34 | until 1796415581
 UAK-315 | REVIEW | kit-a37 | until 1796499439
 UAK-318 | REVIEW | kit-a38 | until 1796492652
@@ -32,11 +32,11 @@ UAK-319 | CLAIMED | kit-a44 | until 1796427924
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796404955 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-318 Paths: kit/.uak/bin/lib/tests.sh#TF_PROTECT, kit/.uak/bin/loop#protect, kit/.uak/tests/test_test_names_
 - 1796406538 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-299 | Why: scope or criteria fixed before review
 - 1796409575 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-315 | Why: scope or criteria fixed before review
 - 1796411680 | deadline lease/UAK-249/1796411590 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796413000 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-315 | Why: scope or criteria fixed before review
+- 1796414073 | deadline lease/UAK-312/1796413998 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
