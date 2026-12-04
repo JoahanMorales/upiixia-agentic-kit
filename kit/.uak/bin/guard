@@ -1203,10 +1203,10 @@ tier_of() { # $1 model param, $2 subagent type → strong|balanced|fast|inherit
 # /proc/PID/stat; macOS, `ps -o lstart=` in C and UTC (whole seconds). A holder whose number now belongs to a process
 # started at another time is dead. Elsewhere (Git Bash, Cygwin, BSD) the file has no start and kill -0 alone judges it.
 agents_lock() {
-  local l="$1/uak-agents.lock" i=0 e=0 w=0 o pid j m me st s how= at seen=
+  local l="$1/uak-agents.lock" i=0 e=0 w=0 o pid j m me st s how= at seen= rp=")"
   case "${OSTYPE:-}" in linux*) how=proc;; darwin*) how=ps;; esac
   pid=$$ s=
-  if [ "$how" = proc ]; then { read -r s < "/proc/$pid/stat"; } 2>/dev/null; set -- ${s##*)}; s=${20:-}
+  if [ "$how" = proc ]; then { read -r s < "/proc/$pid/stat"; } 2>/dev/null; set -- ${s##*$rp}; s=${20:-}
   elif [ "$how" = ps ]; then s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null); s=${s//[!A-Za-z0-9]/}; fi   # kit-lint: ok (a date)
   me="o.$$.$RANDOM$RANDOM${s:+.$s}"
   while :; do
@@ -1231,7 +1231,7 @@ agents_lock() {
     elif [ -n "$o" ]; then e=0 s=
       if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null; then s=dead
       elif [ -n "$pid" ] && [ -n "$st" ] && [ "$o" != "$seen" ]; then seen=$o
-        if [ "$how" = proc ]; then { read -r s < "/proc/$pid/stat"; } 2>/dev/null; set -- ${s##*)}; s=${20:-}
+        if [ "$how" = proc ]; then { read -r s < "/proc/$pid/stat"; } 2>/dev/null; set -- ${s##*$rp}; s=${20:-}
         elif [ "$how" = ps ]; then s=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null); s=${s//[!A-Za-z0-9]/}; fi   # kit-lint: ok (a date)
         [ -z "$s" ] || [ "$s" = "$st" ] || s=dead
       fi
