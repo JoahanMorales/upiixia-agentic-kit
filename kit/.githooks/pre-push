@@ -8,6 +8,14 @@
 # Deleting a ref is refused only for those two branches as well; creating the base on a remote without it passes.
 set -u
 root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+refs=$(cat)
+# UAK-247: before every exit below (no backlog yet, a human, no identity, UAK_DIRECT_MAIN=1), the commits about to be
+# sent that no remote has are read for a line that names an AI tool as co-author or source (.uak/bin/lib/trailers.sh:
+# the rule, the range, the way out without a force-push), in any project with the kit, a fresh install with no
+# .uak/TASKS.md yet included. Commit-msg can be skipped with --no-verify; this is the second look.
+lib=$root/.uak/bin/lib/trailers.sh
+[ -f "$lib" ] || lib=$(dirname "$0")/../.uak/bin/lib/trailers.sh   # the kit's own repository: kit/.githooks
+if [ -f "$lib" ]; then printf '%s\n' "$refs" | bash "$lib" pre-push || exit 1; fi
 [ -f "$root/.uak/TASKS.md" ] && [ -f "$root/.uak/bin/guard" ] || exit 0
 if [ "${UAK_DIRECT_MAIN:-}" = 1 ]; then
   cd "$root" 2>/dev/null && gd=$(git rev-parse --git-common-dir 2>/dev/null) &&
@@ -34,5 +42,7 @@ while read -r _lref lsha rref rsha; do
   fi
   UAK_AGENT=$agent bash "$root/.uak/bin/guard" push-ref "$rref" || {
     printf '%s\n' "pre-push: $rref refused (a human, for a hotfix: UAK_DIRECT_MAIN=1 git push …)" >&2; exit 1; }
-done
+done <<EOF
+$refs
+EOF
 exit 0
