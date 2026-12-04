@@ -110,10 +110,11 @@ def claim_shows_the_lessons_of_its_paths(r):
 
 
 def claim_is_not_slower(r):
-    """A claim with ten lessons on its paths costs at most 300 ms more than one with none, and no more processes.
-    Processes are counted with test_claims_perf's PATH shims (bash 3.2 has no $BASHPID: there they count 0); the wall clock of a
-    Windows runner moves by more than 300 ms between two identical claims (CI run 46117727894: 4.7 to 5.0 s), so there the
-    time is held to 1 s and the process count is the proof."""
+    """A claim with ten lessons on its paths starts no more than 2 processes more, and its best time is under 2.5 times the
+    best time of a claim with none (both taken in this run, so a busy machine moves the two together). Why not "300 ms more":
+    that bound is the machine's speed, not the lessons' cost (UAK-244: CI run 46699812648, plain 0.52 s and lessons 0.97 s, a
+    busy shard; under six busy loops the same case moved by seconds in both directions). Processes are counted with
+    test_claims_perf's PATH shims (bash 3.2 has no $BASHPID: there they count 0), and the count is the proof."""
     from test_claims_perf import processes
 
     def fourth_claim(name, lessons, count_processes):
@@ -139,8 +140,8 @@ def claim_is_not_slower(r):
         for lessons in (False, True):
             times[lessons].append(fourth_claim("slow-%d-%d" % (rnd, lessons), lessons, False))
     delta = min(times[True]) - min(times[False])
-    limit = 1.0 if os.name == "nt" else 0.3
-    expect(delta <= limit, "a claim with ten lessons took %.0f ms longer (%r)" % (delta * 1000, times))
+    ratio = min(times[True]) / min(times[False])
+    expect(ratio <= 2.5, "a claim with ten lessons took %.0f ms and %.2fx longer (%r)" % (delta * 1000, ratio, times))
     procs = {k: fourth_claim("count-%d" % k, k, True) for k in (False, True)}
     expect(procs[True] - procs[False] <= 2, "a claim with ten lessons started %d processes more than one with none: %r" % (procs[True] - procs[False], procs))
     return "%+.0f ms and %+d processes with ten lessons (plain %.2f s, lessons %.2f s, best of three)" % (

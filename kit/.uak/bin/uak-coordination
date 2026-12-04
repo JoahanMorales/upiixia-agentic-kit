@@ -641,7 +641,7 @@ coord_why() {
 }
 coord_next() {
   [ -z "$AGENT" ] || identity
-  local coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow
+  local coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow coord_np=
   # Each worktree runs the kit copy of its own branch: a branch from before an upgrade keeps the old engine.
   # Why (MLB hackathon): 37 black box events came from v4.2.1 days after main moved to v5.0.0.
   if git -C "$TX" show refs/uak/config:.uak/VERSION > "$TXROOT/base-version" 2>/dev/null; then
@@ -720,7 +720,7 @@ coord_next() {
         if (s ~ /^Depends on:/) { gsub(/\([^)]*\)/, "", s); d[id] = s } }
       END { for (i = 1; i <= n; i++) { t = order[i]; if (t in st && st[t] != "AVAILABLE") continue
               ok = 1; w = ""; s = d[t]; while (match(s, /[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+/)) { x = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); xs = (x in st) ? st[x] : ""; if (xs != "INTEGRATED") { ok = 0; if (w == "") w = x " " (xs != "" ? xs : "AVAILABLE") } }
-              if (ok) print t, (pr[t] ~ /^P[012]$/ ? pr[t] : "any"); else print t, w > wf } }' wf="$TXROOT/next-waiting" "$BACKLOG" > "$TXROOT/next-candidates"
+              if (ok) print t, (pr[t] ~ /^P[012]$/ ? pr[t] : "any"); else print t, w, pr[t] > wf } }' wf="$TXROOT/next-waiting" "$BACKLOG" > "$TXROOT/next-candidates"
     : >> "$TXROOT/next-waiting"
     while IFS=' ' read -r coord_id coord_pri || [ -n "$coord_id" ]; do coord_ids="$coord_ids $coord_id:$coord_pri"; done < "$TXROOT/next-candidates"
     for coord_p in P0 P1 P2; do
@@ -752,9 +752,18 @@ coord_next() {
     # that starts it and the cost (UAK-233). Every other gate of the claim runs as for any candidate: only the probe's
     # check_dependencies, which refuses REVIEW under UAK_PROBE, is replaced in the subshell by the check just made.
     # Why: on 2026-12-01 a free agent was told "waits on X (REVIEW)" and only `status --task` said it could start.
+    # A task is probed only in its own priority's pass. One whose Priority is not P0, P1 or P2 is never offered or
+    # claimed (load_task refuses it): it is not probed, and when nothing is offered `next` says so in one line (UAK-243).
     for coord_p in P0 P1 P2; do
-      while IFS=' ' read -r coord_id coord_l coord_rst || [ -n "$coord_id" ]; do
+      while IFS=' ' read -r coord_id coord_l coord_rst coord_pri || [ -n "$coord_id" ]; do
         [ "$coord_rst" = REVIEW ] || continue
+        coord_pri=${coord_pri//$'\r'/}
+        case "$coord_pri" in
+          P0|P1|P2) [ "$coord_pri" = "$coord_p" ] || continue;;
+          *) [ "$coord_p" != P0 ] ||
+               coord_np="${coord_np:+$coord_np, }$coord_id (Priority ${coord_pri:-missing}) waits on $coord_l (REVIEW)"
+             continue;;
+        esac
         ID=$coord_id
         if (UAK_PROBE=1; load_task; [ "$PRIORITY" = "$coord_p" ] || exit 1
             coord_one=
@@ -770,6 +779,9 @@ coord_next() {
           say "$ID | AVAILABLE | $PRIORITY"
           say "Next: $DEFAULT_NEXT"; say "Verify: $VERIFY"; say "Paths: $PATHS"
           say "Ahead: $ID can start now on $coord_l's handed-in commit $(short7 "$coord_r") ($coord_l is REVIEW, not merged): bash .uak/bin/wt new $ID${AGENT:+ --agent $AGENT}. The cost: it is redone if $coord_l changes before its merge, and done waits for that merge."
+          # `uak --json next`: the offer ahead in fields, not only in this text (lib/json.sh prints them as "ahead").
+          [ -z "${UAK_JSON_META:-}" ] ||
+            printf 'ahead_task\t%s\nahead_on\t%s\nahead_commit\t%s\n' "$ID" "$coord_l" "$coord_r" >> "$UAK_JSON_META" 2> /dev/null || :
           mem_for_task "$ID"
           msg_orphans
           coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
@@ -785,6 +797,8 @@ coord_next() {
   else
     say 'No eligible candidate (priority, dependencies, claims or authorization).'
     coord_why
+    [ -z "$coord_np" ] ||
+      say "Not offered ahead: $coord_np; only a task of Priority P0, P1 or P2 is offered or claimed: set its Priority in the backlog."
   fi
   # An approval older than Merge-Adopt-Seconds whose owner did not merge: the most valuable idle work.
   coord_cfg Merge-Adopt-Seconds 1200; coord_adopt=$coord_v; case "$coord_adopt" in ''|*[!0-9]*) coord_adopt=1200;; esac
