@@ -1,3 +1,4 @@
-ci 90
-windows 300
-# first guess (UAK-282, 2026-12-03): 29 s on a loaded Linux machine; replaced by the CI measurement
+ci 105
+windows 430
+# measured 2026-12-03 locally (UAK-284): 83.5 s on a loaded Linux machine for the whole file (x1.25 = 105); Windows: 211 s for
+# the 7 cases before UAK-284 on CI run 47230060023 (windows (1)) plus about 130 s for the shimmed stress (10 rounds there), x1.25
