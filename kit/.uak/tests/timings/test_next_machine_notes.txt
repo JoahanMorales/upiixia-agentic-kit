@@ -1,0 +1,3 @@
+# UAK-258: five tests of real uak on local bare remotes; measured on CI run 47255329802 (windows 44 s, macos 25 s) x 1.25
+ci 32
+windows 55
