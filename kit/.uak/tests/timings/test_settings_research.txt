@@ -1,3 +1,5 @@
-# UAK-254: two real installs (sprint, marathon) and about 100 runs of the installed guard; provisional, 3 s on a 6-core ARM board
-ci 30
-windows 180
+# measured 2026-12-04 47259654726
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 2.9 s (47259654726), macos 3.6 s (47259654726), windows 13.3 s (47259654726)
+# UAK-254: two real installs (sprint, marathon) and the installed guard on the rows that name it or that the settings let through
+ci 6
+windows 17
