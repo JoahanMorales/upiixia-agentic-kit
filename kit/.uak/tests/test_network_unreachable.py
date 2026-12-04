@@ -53,7 +53,7 @@ def probe(r, f, stand, url, says=None, env=None):
     e = {"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": "",
          "PATH": str(stand) + os.pathsep + os.environ.get("PATH", "")}
     if says is not None:
-        e.update({"GIT_SSH_COMMAND": "bash " + (stand / "fake-ssh.sh").as_posix(), "FAKE_SSH_SAYS": says})
+        e.update({"GIT_SSH_COMMAND": "bash " + (stand / "fake-ssh.sh").as_posix(), "FAKE_SSH_SAYS": says, "GIT_SSH_VARIANT": "ssh"})
     e.update(env or {})
     res = r.run([r.bash, ".uak/bin/uak", "--json", "inbox"], cwd=f.worktrees[0], env=e, allowed=None, timeout=240)
     try:
@@ -80,7 +80,7 @@ def an_ssh_port_22_failure_names_https(r):
     stand = tools(r.scratch)
     cmd = "git remote set-url origin https://github.com/acme/widgets.git"
     forms = ["git@github.com:acme/widgets.git", "ssh://git@github.com/acme/widgets.git", "ssh://git@github.com:22/acme/widgets",
-             "git@GitHub.com:acme/widgets.git/", "https://octo:s3cret@github.com/acme/widgets.git"]
+             "git@GitHub.com:acme/widgets.git/", "ssh://octo:s3cret@github.com/acme/widgets.git"]
     for says in (REFUSED, "ssh: connect to host github.com port 22: Connection timed out",
                  "ssh: connect to host github.com port 22: Operation timed out"):
         for url in forms:
@@ -113,6 +113,12 @@ def an_ssh_port_22_failure_names_https(r):
                           "ssh: connect to host github.com port 2222: Connection refused")
     unchanged(rc, code, err, "port 2222")
     expect("Port 443" not in err and "the network" in err, "port 22 advice for another port:\n" + err)
+    # An https address with a token: the function alone (a real https remote would reach the real network).
+    errfile = Path(r.scratch) / "git-says.txt"
+    errfile.write_text("fatal: unable to access 'x': Could not resolve host: github.com\n", encoding="utf-8")
+    out = r.run([r.bash, "-c", '. "$1/.uak/bin/lib/net.sh" && net_unreachable_hint "$2" "$3"', "x", str(r.package), errfile.as_posix(),
+                 "https://octo:s3cret@github.com/acme/widgets.git"]).stdout
+    expect("the network" in out and "s3cret" not in out and "octo" not in out, "a token in an https address was shown:\n" + out)
     # The kit changed no git config of the person.
     cfg = r.g(f.clones[0], "config", "--get-all", "remote.origin.url").stdout.strip()
     expect(cfg == "git@github.com:acme/widgets.git", "the remote address was rewritten: " + cfg)
