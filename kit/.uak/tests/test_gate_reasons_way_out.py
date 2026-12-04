@@ -366,7 +366,10 @@ def a_copied_backtick_marks_nothing(r):
     setup = load_setup(root)
     rows = (("one backtick", "unverified", COPIED_LINES[0][1], SMOKE_RED, suggest),
             ("a forged (log: note", "unverified", FORGED_NOTE, SMOKE_RED, suggest),
-            ("the gate's command itself", "unverified", "error: `%s`" % suggest, SMOKE_RED, suggest),
+            # Main's smoke-init.sh now suggests a line with "&&" (one the readers would not keep whole, its path cut): the
+            # gate gives way to the engine's suggestion.
+            ("the gate's command itself, the candidate's line not one plain command", "unverified", "error: `%s`" % suggest,
+             SMOKE_RED, suggest),
             ("a smoke red of another cause", "plain", FORGED, SMOKE_RED, None),
             ("a Verify red", "verify", "\x1b[31m" + FORGED + "\x1b]0;owned\x07", VERIFY_RED, None),
             ("a generated file", "pass", FORGED, GENERATED_RED, None))
@@ -399,6 +402,10 @@ def a_copied_backtick_marks_nothing(r):
                 r.g(wt, "push", "-q", "origin", f.branches[0])
                 hand_in(f, 1000050)
                 rm.approve(f, "HACK-001", r.g(wt, "rev-parse", "HEAD").stdout.strip(), now=1000051)
+            if label.startswith("the gate's command itself"):
+                push_main(f, "suggest-and", lambda h: (h / ".uak/bin/lib/smoke-init.sh").write_text(
+                    "#!/usr/bin/env bash\nprintf '%s\\n' 'bash .uak/bin/uak init-smoke --command \"npm ci && npm start\" --path /api/queue'\n",
+                    encoding="utf-8"), (".uak/bin/lib/smoke-init.sh",))
             line_file.write_bytes((line + "\n").encode("utf-8"))
             mode_file.write_text(mode + "\n", encoding="utf-8")
             out = merge(f, 1000060 + n, env)
