@@ -1,0 +1,3 @@
+# why: UAK-312, subprocess runs of bin/up with a stand-in tmux; first guess until CI measures it
+ci 60
+windows 120

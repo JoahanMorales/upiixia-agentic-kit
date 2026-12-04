@@ -1,29 +1,144 @@
 #!/usr/bin/env bash
 # uak up: start a team in one command. Claims the N best eligible tasks into their own worktrees.
-#   up N [--prefix NAME] [--tool "claude"] [--tmux]
+#   up N [--prefix NAME] [--tool "claude"] [--tmux]    |    up --tidy
 # Agents are named PREFIX-1..N (default: the human's name). With --tmux and tmux installed, opens one
 # window per worktree running --tool; otherwise prints the command to run in each terminal.
+# Every window it opens is marked (tmux user option @uak-task ID, @uak-up on a session it created). `up --tidy`, and every
+# `up N --tmux`, closes the marked windows of INTEGRATED or CANCELLED tasks after ONE read of the board (UAK-312); a window
+# without the mark is only counted and named, and no session is ever killed.
 set -u
 [ -z "${UAK_LG_OWED:-}" ] || { . "${0%/*}/lib/ledger.sh"; ledger_owed; }  # closes the ledger line (UAK-136)
 LC_ALL=C; export LC_ALL
-n=${1:-}; [ "$#" -eq 0 ] || shift
-prefix= tool=claude tmux=no
+n=${1:-}
+case "$n" in -*) n=;; *) [ "$#" -eq 0 ] || shift;; esac
+prefix= tool=claude tmux=no tidy=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --prefix) prefix=${2:-}; shift $(($# > 1 ? 2 : 1));;
     --tool) tool=${2:-}; shift $(($# > 1 ? 2 : 1));;
     --tmux) tmux=yes; shift;;
-    *) printf 'Usage: up N [--prefix NAME] [--tool CMD] [--tmux]\n' >&2; exit 2;;
+    --tidy) tidy=yes; shift;;
+    *) printf 'Usage: up N [--prefix NAME] [--tool CMD] [--tmux]  |  up --tidy\n' >&2; exit 2;;
   esac
 done
-case "$n" in ''|*[!0-9]*|0) printf 'Usage: up N [--prefix NAME] [--tool CMD] [--tmux]  (N = agents to start)\n' >&2; exit 2;; esac
+if [ "$tidy" = yes ]; then
+  [ -z "$n" ] || { printf 'Usage: up --tidy  (it closes windows and claims nothing, so it takes no N; `up N --tmux` also tidies before it opens)\n' >&2; exit 2; }
+else
+  case "$n" in ''|*[!0-9]*|0) printf 'Usage: up N [--prefix NAME] [--tool CMD] [--tmux]  (N = agents to start)  |  up --tidy\n' >&2; exit 2;; esac
+fi
 here=$(cd "$(dirname "$0")" && pwd)
 # Hard limit on worktree agents per `up`: each one is a full lead session on the same plan.
 top=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 . "$here/lib/config.sh"
 cap=$(uak_cfg "$top/.uak/PROJECT.md" Max-Worktree-Agents)
 case "$cap" in ''|*[!0-9]*) case "$(uak_cfg "$top/.uak/PROJECT.md" Mode)" in marathon) cap=4;; *) cap=6;; esac;; esac
-[ "$n" -le "$cap" ] || { printf 'UP: %s agents exceeds Max-Worktree-Agents (%s). Sprint advice: 2 per human. A human can raise it in .uak/PROJECT.md.\n' "$n" "$cap" >&2; exit 2; }
+[ "$tidy" = yes ] || [ "$n" -le "$cap" ] || { printf 'UP: %s agents exceeds Max-Worktree-Agents (%s). Sprint advice: 2 per human. A human can raise it in .uak/PROJECT.md.\n' "$n" "$cap" >&2; exit 2; }
+# ---- the tmux windows `up` opened (UAK-312). Names, marks and ids that tmux lists are untrusted text: a window is found
+# by its tmux id (@N), a task id is compared whole, and what is printed is printable ASCII only.
+s=$(printf '%s' "uak-$(basename "$top")" | tr -c 'A-Za-z0-9_-' '_')   # tmux turns . and : of a session name into _
+up_idok() { case "$1" in ''|[!A-Za-z0-9]*|*[!A-Za-z0-9_-]*) return 1;; esac; [ "${#1}" -le 40 ]; }
+up_clean() { printf '%s' "$1" | tr -c ' -~' '?' | cut -c1-"${2:-60}"; }
+up_n() { if [ "$1" = 1 ]; then printf '1 %s' "$2"; else printf '%s %s' "$1" "$3"; fi; }
+up_major() { local v; v=$(tmux -V 2>/dev/null) || v=; UP_VER=$(up_clean "$v" 40); UP_MAJOR=$(printf '%s' "$v" | sed -n 's/^tmux [^0-9]*\([0-9][0-9]*\)\..*/\1/p'); }
+up_state() { printf '%s\n' "$UP_BOARD" | awk -v k="$1" '$1 == k { print $2; exit }'; }
+up_board() { # one read of the board: UP_BOARD = lines "ID STATE"; returns 1 and sets UP_WHY when it cannot be read
+  local out rc; UP_BOARD=
+  out=$(bash "$here/uak" --json status 2>/dev/null); rc=$?
+  [ "$rc" -eq 0 ] || { UP_WHY="uak status failed (exit $rc)"; return 1; }
+  case "$out" in *'"ok":true'*'"tasks":['*) ;; *) UP_WHY="uak status gave no list of tasks"; return 1;; esac
+  UP_BOARD=$(printf '%s' "${out#*'"tasks":['}" | tr '{' '\n' | sed -n 's/^"id":"\([A-Za-z0-9_-]*\)","state":"\([A-Z]*\)".*/\1 \2/p')
+}
+# up_tidy close|report EXPLICIT: close = close the marked windows of finished tasks; report = only count them (a plain `up N`).
+up_tidy() {
+  local mode=$1 explicit=$2 list line wid mark st name cur uakcmd
+  local all=0 marked=0 other=0 work=0 rev=0 rel=0 unclear=0 nfin=0 cand= namedlines= i c k W
+  command -v tmux >/dev/null 2>&1 || { [ "$explicit" = 1 ] && printf 'UP: tmux is not here (not installed, or not on PATH): there is no window to close\n'; return 0; }
+  up_major
+  case "$UP_MAJOR" in ''|*[!0-9]*) ;; *) [ "$UP_MAJOR" -ge 3 ] || { [ "$mode" = close ] && printf 'UP: %s is older than tmux 3.0, which marks windows with user options: no window was closed\n' "$UP_VER"; return 1; };; esac
+  tmux has-session -t "=$s" 2>/dev/null || { [ "$explicit" = 1 ] && printf 'UP: 0 windows alive: 0 working, 0 in review, 0 released\n'; return 0; }
+  list=$(tmux list-windows -t "=$s" -F '#{window_id} #{@uak-task}' 2>/dev/null) || { [ "$mode" = close ] && printf 'UP: tmux could not list the windows of %s, so no window was closed\n' "$s"; return 1; }
+  W=
+  while IFS= read -r line; do
+    wid=${line%% *}
+    case "$wid" in @[0-9]*) case "${wid#@}" in *[!0-9]*) continue;; esac;; *) continue;; esac
+    mark=; [ "$line" = "$wid" ] || mark=${line#"$wid "}
+    up_idok "$mark" || mark=
+    W="$W$wid $mark
+"; all=$((all + 1)); [ -z "$mark" ] || marked=$((marked + 1))
+  done <<EOF2
+$list
+EOF2
+  if [ "$all" -eq 0 ]; then [ "$explicit" = 1 ] && printf 'UP: 0 windows alive: 0 working, 0 in review, 0 released\n'; return 0; fi
+  [ "$mode" = close ] || [ "$marked" -gt 0 ] || return 0
+  up_board || {
+    if [ "$mode" = close ]; then printf 'UP: the board could not be read (%s), so no window was closed\n' "$UP_WHY"
+    else printf 'UP: %s opened by up %s alive; the board could not be read, so their state is unknown\n' "$(up_n "$marked" window windows)" "$([ "$marked" = 1 ] && echo is || echo are)"; fi
+    return 1; }
+  while IFS=' ' read -r wid mark; do
+    [ -n "$wid" ] || continue
+    if [ -n "$mark" ]; then
+      st=$(up_state "$mark")
+      case "$st" in
+        INTEGRATED|CANCELLED) cand="$cand$wid $mark $st
+";;
+        CLAIMED|BLOCKED) work=$((work + 1));;
+        REVIEW) rev=$((rev + 1));;
+        AVAILABLE) rel=$((rel + 1));;
+        *) unclear=$((unclear + 1));;
+      esac
+    else
+      other=$((other + 1))
+      [ "$mode" = close ] || continue
+      name=$(tmux display-message -p -t "$wid" '#{window_name}' 2>/dev/null; printf x); name=${name%x}; name=${name%$'\n'}
+      up_idok "$name" || continue
+      st=$(up_state "$name")
+      case "$st" in INTEGRATED|CANCELLED) namedlines="${namedlines}UP: not closed $name ($st): window $wid was not opened by up. Close it yourself: tmux kill-window -t $wid
+";; esac
+    fi
+  done <<EOF2
+$W
+EOF2
+  c=0; [ -z "$cand" ] || c=$(printf '%s' "$cand" | grep -c '^')
+  cur=
+  if [ "$mode" = close ] && [ "$c" -gt 0 ]; then
+    case "${TMUX_PANE:-}" in %[0-9]*) case "${TMUX_PANE#%}" in *[!0-9]*) ;; *) cur=$(tmux display-message -p -t "$TMUX_PANE" '#{window_id}' 2>/dev/null);; esac;; esac
+  fi
+  i=0
+  while IFS=' ' read -r wid mark st; do
+    [ -n "$wid" ] || continue
+    i=$((i + 1))
+    if [ "$mode" != close ]; then nfin=$((nfin + 1)); continue; fi
+    if [ "$wid" = "$cur" ]; then printf 'UP: kept %s (%s): it is the window this command runs in\n' "$mark" "$st"; nfin=$((nfin + 1)); continue; fi
+    if [ "$c" -eq "$all" ] && [ "$i" -eq "$c" ]; then
+      printf 'UP: kept %s (%s): it is the last window of session %s, and closing it would end the session. Close it yourself: tmux kill-window -t %s\n' "$mark" "$st" "$s" "$wid"
+      nfin=$((nfin + 1)); continue
+    fi
+    if tmux kill-window -t "$wid" 2>/dev/null; then printf 'UP: closed %s (%s)\n' "$mark" "$st"
+    else printf 'UP: could not close %s (%s): tmux refused to close window %s\n' "$mark" "$st" "$wid"; nfin=$((nfin + 1)); fi
+  done <<EOF2
+$cand
+EOF2
+  [ -z "$namedlines" ] || printf '%s' "$namedlines"
+  if [ "$mode" = close ] && [ "$other" -gt 0 ]; then
+    if [ "$other" = 1 ]; then printf 'UP: 1 other window in session %s was not opened by up and is never closed by it\n' "$s"
+    else printf 'UP: %s other windows in session %s were not opened by up and are never closed by it\n' "$other" "$s"; fi
+  fi
+  k=$((work + rev + rel + unclear + nfin))
+  if [ "$explicit" = 1 ] || [ "$marked" -gt 0 ]; then
+    printf 'UP: %s alive: %s working, %s in review, %s released' "$(up_n "$k" window windows)" "$work" "$rev" "$rel"
+    [ "$nfin" -eq 0 ] || printf ', %s finished' "$nfin"
+    [ "$unclear" -eq 0 ] || printf ', %s unclear' "$unclear"
+    printf '\n'
+  fi
+  if [ "$mode" != close ] && [ "$nfin" -gt 0 ]; then
+    uakcmd="bash $(printf '%q' "$here")/uak up --tidy"
+    if [ "$nfin" = 1 ]; then printf 'UP: 1 of them is finished; close it with: %s\n' "$uakcmd"
+    else printf 'UP: %s of them are finished; close them with: %s\n' "$nfin" "$uakcmd"; fi
+  fi
+  return 0
+}
+if [ "$tidy" = yes ]; then up_tidy close 1; exit $?; fi
+if [ "$tmux" = yes ]; then up_tidy close 0; else up_tidy report 0; fi
 [ -n "$prefix" ] || prefix=$(printf '%s' "${UAK_HUMAN:-$(git config user.name 2>/dev/null)}" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9\n' '-' | cut -d- -f1)
 [ -n "$prefix" ] || prefix=agent
 started=0 lines=
@@ -40,11 +155,19 @@ while [ "$started" -lt "$n" ] && [ "$i" -lt $((n + 5)) ]; do
 done
 [ "$started" -gt 0 ] || exit 3
 if [ "$tmux" = yes ] && command -v tmux >/dev/null 2>&1; then
-  s="uak-$(basename "$(git rev-parse --show-toplevel)")"
+  up_major; eq="="; wt="=$s:"; case "$UP_MAJOR" in ''|*[!0-9]*) ;; *) [ "$UP_MAJOR" -ge 3 ] || { eq=; wt=$s; };; esac
   printf '%s' "$lines" | while read -r agent id path; do
     [ -n "$path" ] || continue
-    if tmux has-session -t "$s" 2>/dev/null; then tmux new-window -t "$s" -n "$id" -c "$path" "$tool"
-    else tmux new-session -d -s "$s" -n "$id" -c "$path" "$tool"; fi
+    sid= wid=
+    if tmux has-session -t "$eq$s" 2>/dev/null; then
+      wid=$(tmux new-window -P -F '#{window_id}' -t "$wt" -n "$id" -c "$path" "$tool" 2>/dev/null) || wid=
+      [ -n "$wid" ] || tmux new-window -t "$wt" -n "$id" -c "$path" "$tool"
+    else
+      o=$(tmux new-session -d -P -F '#{session_id} #{window_id}' -s "$s" -n "$id" -c "$path" "$tool" 2>/dev/null) || o=
+      if [ -n "$o" ]; then sid=${o%% *}; wid=${o#* }; else tmux new-session -d -s "$s" -n "$id" -c "$path" "$tool"; fi
+      [ -z "$sid" ] || tmux set-option -t "$sid" @uak-up 1 2>/dev/null
+    fi
+    case "$wid" in @[0-9]*) { up_idok "$id" && tmux set-option -w -t "$wid" @uak-task "$id" 2>/dev/null; } || printf 'UP: could not mark the window of %s (tmux refused the option @uak-task): uak up --tidy will leave it alone\n' "$(up_clean "$id" 40)";; esac
   done
   printf 'UP: %s agent(s) running in tmux · attach: tmux attach -t %s\n' "$started" "$s"
 else
