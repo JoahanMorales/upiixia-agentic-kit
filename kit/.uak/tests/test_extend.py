@@ -103,9 +103,17 @@ FIXTURE = "tests/fixtures/migrations/0001.sql"
 
 # ---------------------------------------------------------------- helpers
 
+# The entry and the why reach uak through the environment and a quoted script, never as arguments of a native program:
+# Git Bash globs (and brace-expands) the arguments a native Windows program such as this test passes it, so app/*.py
+# would arrive as two files. An agent's quoted argument inside bash is never expanded.
+EXT = 'exec "$BASH" .uak/bin/uak --json extend "$UAK_T_TASK" --add "$UAK_T_ENTRY" --why "$UAK_T_WHY"'
+
+
 def ext(r, f, index, task, entry, why=WHY, now=1000100):
     """`uak --json extend`: (the JSON object, its text)."""
-    out = uak(r, f, index, "--json", "extend", task, "--add", entry, "--why", why, now=now)
+    env = {"UAK_AGENT": "agent-%d" % (index + 1), "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_HUMAN": "",
+           "UAK_T_TASK": task, "UAK_T_ENTRY": entry, "UAK_T_WHY": why}
+    out = r.run([r.bash, "-c", EXT], cwd=f.worktrees[index], env=env, allowed=None, timeout=400)
     try:
         obj = json.loads(out.stdout)
     except ValueError:
@@ -248,10 +256,8 @@ def scene_main(r):
     res["generated"] = ext(r, f, 0, "HACK-001", "app/gen.txt", now=1000014)
     res["symlink"] = ext(r, f, 0, "HACK-001", "app/link.py", now=1000015)
     res["owned"] = ext(r, f, 0, "HACK-001", "app/owned.py", now=1000016)
-    # A pattern that matches no file: Git Bash expands a glob in the arguments a native Windows program (this test) passes
-    # it, so app/*.py would arrive as two files; an agent's quoted argument inside bash is never expanded.
     res["shapes"] = {e: ext(r, f, 0, "HACK-001", e, now=1000017) for e in
-                     ("app/", "app", "app/*.rb", ".", "docs/{a,b}.md", "app/core.py#alpha,#beta", "#beta",
+                     ("app/", "app", "app/*.py", ".", "docs/{a,b}.md", "app/core.py#alpha,#beta", "#beta",
                       "app/core.py#zeta", "app/new.py", "app/core.py#new:beta", "../outside.py")}
     res["why_empty"] = ext(r, f, 0, "HACK-001", "app/core.py#beta", why="  ", now=1000018)
     res["why_long"] = ext(r, f, 0, "HACK-001", "app/core.py#beta", why="w" * 301, now=1000018)
@@ -419,7 +425,7 @@ def extend_adds_a_free_region_to_the_owners_paths(r):
     obj, text = res["again"]
     expect(obj.get("exit") == 0 and "already" in text, "an entry the Paths already hold changes nothing: %s" % text[-1500:])
     shapes = res["shapes"]
-    for e in ("app/", "app", "app/*.rb", ".", "docs/{a,b}.md"):
+    for e in ("app/", "app", "app/*.py", ".", "docs/{a,b}.md"):
         text = refused(shapes[e], shapes[e][0].get("code"), rc=shapes[e][0].get("exit"))
         expect(shapes[e][0].get("exit") in (2, 3) and ("folder" in text or "pattern" in text), "%s is refused as a folder or a pattern: %s" % (e, text[-1500:]))
     for e in ("app/core.py#alpha,#beta", "#beta", "../outside.py"):
