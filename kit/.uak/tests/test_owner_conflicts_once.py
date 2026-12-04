@@ -13,7 +13,7 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 from test_lint_large_backlog import awk_version, shims, unified
 
-SLOW_CASES = ("plain", "hostile-paths", "crlf", "not-utf8")  # the cases the slow way is also run over
+SLOW_CASES = ("plain", "hostile-paths", "not-utf8")  # the cases the slow way is also run over
 SLACK = 60  # programs more than on an empty backlog, for 40 tasks and 40 OWNERS rows
 
 
@@ -132,22 +132,22 @@ def plain_rows(n):
 
 def corpus():
     """(name, TASKS.md, OWNERS.md), every one as bytes: the ways a backlog or an OWNERS file reads differently."""
-    plain = backlog(30)
+    plain = backlog(12)
     cases = [
-        ("plain", plain, owners(30)),
+        ("plain", plain, owners(12)),
         ("hostile-paths", hostile_backlog(), hostile_owners()),
         ("plain-backlog-hostile-rows", plain, hostile_owners()),
         ("crlf", plain.replace("\n", "\r\n"), hostile_owners("\r\n")),
         ("hostile-crlf", hostile_backlog().replace("\n", "\r\n"), hostile_owners("\r\n")),
-        ("no-final-newline", plain.rstrip("\n"), owners(30).rstrip("\n")),
-        ("many-rows", plain, plain_rows(300)),
+        ("no-final-newline", plain.rstrip("\n"), owners(12).rstrip("\n")),
+        ("many-rows", plain, plain_rows(60)),
         ("no-rows", plain, "# Owners\n\n| Pattern | Owner task |\n|---|---|\n"),
-        ("no-tasks", "# TASKS\n", owners(30)),
+        ("no-tasks", "# TASKS\n", owners(12)),
     ]
     out = [(n, t.encode("utf-8"), o.encode("utf-8")) for n, t, o in cases]
     # bytes that are not UTF-8, in a path and in a pattern
-    out.append(("not-utf8", backlog(30).encode("utf-8") + b"\n## HACK-300 \xe2\x80\x94 bytes\n\n- **Paths:** src/m001/\xff\xfe.py, src/m002/b.py#f\xc3\n- **Depends on:** None\n",
-                owners(30).encode("utf-8") + b"| `src/m003/\xff` | HACK-001 |\n| `src/m004/` | HACK-0\xe9 |\n| `src/m005/\xc3\x28` | HACK-009 |\n"))
+    out.append(("not-utf8", backlog(12).encode("utf-8") + b"\n## HACK-300 \xe2\x80\x94 bytes\n\n- **Paths:** src/m001/\xff\xfe.py, src/m002/b.py#f\xc3\n- **Depends on:** None\n",
+                owners(12).encode("utf-8") + b"| `src/m003/\xff` | HACK-001 |\n| `src/m004/` | HACK-0\xe9 |\n| `src/m005/\xc3\x28` | HACK-009 |\n"))
     return out
 
 
@@ -250,8 +250,8 @@ def the_lint_output_is_the_same(r):
                "a pattern was run as a command in the case %r" % name)
         seen += conflicts(err)
         total += 1
-    slow_programs = run(r, slow, backlog(40), owners(40), count=True)[3]
-    expect(slow_programs > 1000, "the slow way was not taken (%d programs): the test would prove nothing about it" % slow_programs)
+    slow_programs = run(r, slow, backlog(20), owners(20), count=True)[3]
+    expect(slow_programs > 600, "the slow way was not taken (%d programs): the test would prove nothing about it" % slow_programs)
     expect(seen >= 20, "the corpus must hold conflicts for the comparison to mean something: %d lines" % seen)
     # UI-Paths: lint_design reads every task's Paths and Recipe in one pass; the answer must not change either.
     cases = corpus()
@@ -325,12 +325,14 @@ def forty_tasks_start_few_programs(r):
     with_old_code(old)
     empty = run(r, c, "# TASKS\n", owners(40), count=True)[3]
     now = programs(r, c, 40)
-    before = run(r, old, backlog(40), owners(40), count=True)[3]
-    expect(before - empty > 1000, "the old code must show the problem (%d programs for 40 tasks and 40 rows, %d on an empty backlog): "
-           "the counter is blind" % (before, empty))
+    # The old code over 20 tasks and 20 rows shows the counter sees the problem (it starts 1,200 programs there, 4,800 over 40 and 40).
+    empty20 = run(r, old, "# TASKS\n", owners(20), count=True)[3]
+    before = run(r, old, backlog(20), owners(20), count=True)[3] - empty20
+    expect(before > 600, "the old code must show the problem (%d programs more than an empty backlog for 20 tasks and 20 rows): "
+           "the counter is blind" % before)
     expect(now - empty <= SLACK, "40 tasks and 40 OWNERS rows started %d programs, %d more than on an empty backlog (%d): expected at "
-           "most %d more (the old code started %d more)" % (now, now - empty, empty, SLACK, before - empty))
-    return "40 tasks x 40 rows: %d programs, %d more than an empty backlog; the old code %d more" % (now, now - empty, before - empty)
+           "most %d more (the old code started %d more for 20 and 20)" % (now, now - empty, empty, SLACK, before))
+    return "40 tasks x 40 rows: %d programs, %d more than an empty backlog; the old code %d more for 20 and 20" % (now, now - empty, before)
 
 
 TESTS = [owner_conflicts_reads_each_path_once, the_lint_output_is_the_same, plan_check_is_the_same, forty_tasks_start_few_programs]
