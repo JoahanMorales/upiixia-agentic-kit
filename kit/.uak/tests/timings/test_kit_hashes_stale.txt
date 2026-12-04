@@ -1,1 +1,3 @@
-# UAK-272: three scenes of the script on throwaway repositories; provisional
+# UAK-272: three scenes on throwaway repositories; 1.1 s measured on a 6-core Linux machine, x1.25
+ci 2
+windows 3

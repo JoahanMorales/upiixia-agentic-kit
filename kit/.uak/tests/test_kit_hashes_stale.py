@@ -84,8 +84,9 @@ def a_stale_list_says_the_fix_in_one_line(tmp):
     for want in (LIST, "stale", "1 missing", "2 extra", "kit/b/b.txt", FIX, "commit", "never edit it by hand"):
         expect(want in first, "the line says %r: %r" % (want, first))
     expect("::error" not in r.stderr, "no annotation outside GitHub Actions")
-    expect("and " not in first, "no 'and N more' for one file: %r" % first)
+    expect(" more" not in first, "no and-N-more for one file: %r" % first)
     # many files: a few, then "and N more"
+    run(root, [])
     stale(root, ["a.txt", "b/b.txt", "c.txt", "d.txt", "e.txt", "f.txt"], 0)
     first = run(root, ["--check"]).stderr.splitlines()[0]
     expect("6 missing" in first and "0 extra" in first, "counts: %r" % first)
