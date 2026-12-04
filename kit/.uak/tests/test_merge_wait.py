@@ -97,6 +97,7 @@ def clock(r, value):
 class Wait:
     """`uak merge TASK --wait` in the background, its output in files (never a pipe a grandchild could hold open)."""
     n = 0
+    live = []  # killed when a case ends, passed or failed: a wait left running would go on for hours
 
     def __init__(self, r, f, index, task, now, every, env=None):
         Wait.n += 1
@@ -113,6 +114,7 @@ class Wait:
         self.t0 = time.monotonic()
         self.p = subprocess.Popen([r.bash, ".uak/bin/uak", "merge", task, "--wait"], cwd=str(f.worktrees[index]), env=e,
                                   stdin=subprocess.DEVNULL, stdout=self.out, stderr=self.err, **kw)
+        Wait.live.append(self)
         self.rc = None
 
     def text(self):
@@ -504,6 +506,11 @@ def main():
             failed += 1
             print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
         finally:
+            for w in Wait.live:
+                w.killpg(signal.SIGKILL if not WINDOWS else None)
+                for fh in (w.out, w.err):
+                    fh.close()
+            Wait.live = []
             rmtree(scratch)
     skipped = len(_skips)
     why = list(_skips)
