@@ -232,17 +232,25 @@ local_patches() {
   if [ "$_have" = no ]; then
     if [ -z "$_ver" ]; then _why=".uak/VERSION is missing or unreadable"
     else _why="it has no .uak/MANIFEST and this kit clone has no tag v$_ver"; fi
-    say "  ? Could not check this project's kit files for local changes ($_why). This update replaces .uak/bin, docs, modes, templates, settings and stacks: if you changed a file there, copy it now."
+    _do=
+    if [ -n "$_ver" ] && git -C "$here" rev-parse --git-dir >/dev/null 2>&1; then _do=" To check, fetch the tags of this kit clone and run the update again: git -C $(shq "$here") fetch --tags"
+    elif [ -n "$_ver" ]; then _do=" To check, update from a Git clone of the kit that has the tag v$_ver (git clone https://github.com/JoahanMorales/upiixia-agentic-kit)."; fi
+    say "  ? Could not check this project's kit files for local changes ($_why). This update replaces .uak/bin, docs, modes, templates, settings and stacks: if you changed a file there, copy it now.$_do"
     return 0
   fi
   hashlist "$target/.uak" $parts > "$keep/now"
   : > "$keep/patched"
   awk 'NR==FNR { p = substr($0, 42); e[p] = substr($0, 1, 40); next }
-       { p = substr($0, 42); if ((p in e) && substr($0, 1, 40) != e[p]) print e[p] " " p }' "$keep/shipped" "$keep/now" |
+       { p = substr($0, 42); if (!(p in e)) print "- " p; else if (substr($0, 1, 40) != e[p]) print e[p] " " p }' "$keep/shipped" "$keep/now" |
     while IFS= read -r _l; do
       _exp=${_l%% *}; _rel=${_l#* }
       [ "$_rel" != settings/known-files.txt ] || continue
       _mine="$target/.uak/$_rel"
+      if [ "$_exp" = - ]; then # not in the shipped version: a file of the team's own, unless the kit has it or the installer puts it there
+        [ ! -f "$kit/.uak/$_rel" ] || continue
+        [ "$_rel" != bin/smoke-project.example ] || continue   # put below from the stack, after this folder is replaced
+        printf '%s %s\n' "$_exp" "$_rel" >> "$keep/patched"; continue
+      fi
       _lf=$(tr -d '\r' < "$_mine" | git hash-object --no-filters --stdin 2>/dev/null) || continue
       [ "$_lf" != "$_exp" ] || continue                         # the shipped file with CRLF line endings
       if [ -f "$kit/.uak/$_rel" ]; then
@@ -256,16 +264,16 @@ local_patches() {
   _day=$(date +%Y-%m-%d); _name="${_ver:-unknown}-$_day"; _i=1
   while [ -e "$target/.uak/local-patches/$_name" ] || [ -e "$target/.uak/local-patches/$_name.patch" ]; do _i=$((_i + 1)); _name="${_ver:-unknown}-$_day-$_i"; done
   _lp=".uak/local-patches/$_name"
-  if [ "$_n" = 1 ]; then say "  ! 1 kit file in this project was changed here (it differs from the version this project installed):"
-  else say "  ! $_n kit files in this project were changed here (they differ from the version this project installed):"; fi
+  if [ "$_n" = 1 ]; then say "  ! 1 file in the kit's folders was changed here (it differs from the version this project installed, or is not the kit's):"
+  else say "  ! $_n files in the kit's folders were changed here (they differ from the version this project installed, or are not the kit's):"; fi
   _saved=yes; _first=; _patch=
   : > "$keep/patch.out"
   while IFS= read -r _l; do
     _exp=${_l%% *}; _rel=${_l#* }
-    say "      .uak/$_rel"
+    if [ "$_exp" = - ]; then say "      .uak/$_rel  (added here: not a kit file)"; else say "      .uak/$_rel"; fi
     if mkdir -p "$target/$_lp/$(dirname "$_rel")" && cp -p "$target/.uak/$_rel" "$target/$_lp/$_rel"; then :; else _saved=no; fi
     [ -n "$_first" ] || _first=$_rel
-    if git -C "$here" cat-file blob "$_exp" > "$keep/old.blob" 2>/dev/null; then
+    if [ "$_exp" != - ] && git -C "$here" cat-file blob "$_exp" > "$keep/old.blob" 2>/dev/null; then
       rm -rf "$keep/pt"; mkdir -p "$keep/pt/a/.uak/$(dirname "$_rel")" "$keep/pt/b/.uak/$(dirname "$_rel")"
       cp "$keep/old.blob" "$keep/pt/a/.uak/$_rel"
       if grep -q "$(printf '\r')" "$keep/old.blob"; then cp "$target/.uak/$_rel" "$keep/pt/b/.uak/$_rel"

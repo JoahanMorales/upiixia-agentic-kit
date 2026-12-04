@@ -141,6 +141,7 @@ def an_install_without_manifest_says_it_cannot_tell(r):
     out = update(r, root, d)
     line = [ln for ln in out.splitlines() if "Could not check" in ln]
     expect(len(line) == 1 and "no .uak/MANIFEST" in line[0], "one line says it cannot tell: " + out[:800])
+    expect(" To check, update from a Git clone of the kit that has the tag v" in line[0], "and what to do when the kit is no clone: " + line[0])
     expect("changed here" not in out and not (d / ".uak/local-patches").exists(), "and claims nothing about files")
     expect((d / ".uak/MANIFEST").is_file(), "the update writes the manifest for the next one")
     # the kit clone has the tag of the project's version: the shipped files are known without a manifest
@@ -152,6 +153,16 @@ def an_install_without_manifest_says_it_cannot_tell(r):
                  ("add", "-A"), ("commit", "-q", "-m", "kit"),
                  ("tag", "v" + (root / "kit/.uak/VERSION").read_text(encoding="utf-8").strip())):
         r.g(git_root, *args)
+    # the clone without that tag: the line says how to get it, and the command works
+    d2b = repo(r, "nomanifest-notag")
+    run_install(r, git_root, d2b, "--mode", "sprint")
+    (d2b / ".uak/MANIFEST").unlink()
+    (d2b / ".uak/VERSION").write_text("0.0.1\n", encoding="utf-8")
+    out2b = update(r, git_root, d2b)
+    line2 = [ln for ln in out2b.splitlines() if "Could not check" in ln]
+    expect(len(line2) == 1 and "v0.0.1" in line2[0] and "fetch --tags" in line2[0], "the line gives the fetch command: " + out2b[:800])
+    res, cmd = paste(r, out2b, "run the update again: ", r.scratch)
+    expect(res.returncode == 0, "the fetch command works as pasted (a clone with no remote: Git says so): %s %s" % (cmd, res.stderr))
     out2 = update(r, git_root, d2)
     expect("Could not check" not in out2 and len(shown(out2, "      " + PATCHED)) == 1, "the tag tells: " + out2[:1000])
     # no VERSION: also one honest line
@@ -168,10 +179,27 @@ def a_removed_part_or_missing_file_is_not_a_patch(r):
     root, d = fresh(r, "gone")
     (d / ".uak/bin/lib/tests.sh").unlink()
     shutil.rmtree(d / ".uak/stacks")
-    (d / ".uak/bin/lib/ours.sh").write_text("echo ours\n", encoding="utf-8")   # a file of the team's own: not a kit file
     out = update(r, root, d)
-    expect("changed here" not in out, "a missing or added file is not named a patch: " + out[:800])
+    expect("changed here" not in out, "a missing file is not a patch: " + out[:800])
     return "quiet"
+
+
+def a_file_added_to_a_kit_folder_is_named_and_saved(r):
+    root, d = fresh(r, "added")
+    (d / ".uak/bin/lib/ours.sh").write_text("echo ours\n", encoding="utf-8")
+    (d / ".uak/docs/NOTES-OURS.md").write_text("# ours\n", encoding="utf-8")
+    (d / ".uak/bin/smoke-project.example").write_text("echo installer's own\n", encoding="utf-8")   # the installer puts it
+    out = update(r, root, d)
+    expect(len(shown(out, "      .uak/bin/lib/ours.sh  (added here")) == 1 and len(shown(out, "      .uak/docs/NOTES-OURS.md  (added here")) == 1,
+           "each added file is named once: " + out[:1500])
+    expect("smoke-project.example" not in out.split("+ .uak/ (engine")[0], "the installer's own file is not named: " + out[:1500])
+    saved = list((d / ".uak/local-patches").glob("*/bin/lib/ours.sh"))
+    expect(len(saved) == 1 and saved[0].read_text(encoding="utf-8") == "echo ours\n", "saved whole")
+    expect(not list((d / ".uak/local-patches").glob("*.patch")), "no patch for a file the kit never shipped")
+    expect(not (d / ".uak/bin/lib/ours.sh").exists(), "and the update replaced the folder, as it says")
+    res, cmd = paste(r, out, "To compare one with the new file: ", r.scratch)
+    expect(res.returncode in (0, 1) and not res.stderr or "ours" in res.stderr + res.stdout, "the printed command runs: %s %s" % (cmd, res.stderr))
+    return "named and saved"
 
 
 def earlier_versions_are_never_a_patch(r):
@@ -179,7 +207,7 @@ def earlier_versions_are_never_a_patch(r):
     tags = [t for t in ("v6.9.0", "v6.13.0")
             if subprocess.run([r.git, "-C", str(here), "rev-parse", "-q", "--verify", "refs/tags/" + t], capture_output=True).returncode == 0]
     if len(tags) < 2:
-        return "skipped: this checkout has no tags (%s)" % ",".join(tags)
+        return "SKIP this checkout has no tags (a shallow clone): runs on full clones (the ci job of Linux and macOS)"
     hits = []
     for tag in tags:
         src = r.scratch / ("src-" + tag)
@@ -210,6 +238,7 @@ def earlier_versions_are_never_a_patch(r):
 
 TESTS = [an_update_names_a_patched_kit_file, the_patch_is_saved_before_the_replace, an_unpatched_update_is_quiet,
          an_install_without_manifest_says_it_cannot_tell, a_removed_part_or_missing_file_is_not_a_patch,
+         a_file_added_to_a_kit_folder_is_named_and_saved,
          earlier_versions_are_never_a_patch]
 
 
@@ -218,7 +247,7 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
-    fails = 0
+    fails = skipped = 0
     with tempfile.TemporaryDirectory(prefix="uak-local-patches-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         for test in TESTS:
@@ -227,11 +256,13 @@ def main():
             started = time.monotonic()
             try:
                 note = test(runner)
-                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started))
+                skip = note.startswith("SKIP")
+                skipped += skip
+                print("%s %s (%s, %.2fs)" % ("SKIP" if skip else "PASS", test.__name__, note, time.monotonic() - started))
             except Exception as exc:  # noqa: BLE001
                 fails += 1
                 print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
-    print("UPDATE_LOCAL_PATCHES_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
+    print("UPDATE_LOCAL_PATCHES_RESULT %s failed=%d skipped=%d" % ("PASS" if not fails else "FAIL", fails, skipped))
     return 1 if fails else 0
 
 
