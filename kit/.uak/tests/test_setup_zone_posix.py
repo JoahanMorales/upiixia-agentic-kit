@@ -432,7 +432,6 @@ PROPERTY = [
     ("America/New_York", -300, -240, "data"), ("America/Tijuana", -480, -420, "data"), ("America/Santiago", -180, -240, "data"),
     ("Europe/Madrid", 60, 120, "data"), ("Europe/London", 0, 60, "data"), ("Asia/Kolkata", 330, 330, "data"), ("Asia/Tokyo", 540, 540, "data"),
     ("Australia/Sydney", 660, 600, "data"), ("Asia/Kathmandu", 345, 345, "data"), ("America/Argentina/Cordoba", -180, -180, "data"),
-    ("Japan", 540, 540, "data"),
     ("America/Buenos_Aires2", None, None, "never"), ("America/New_Yorkk", None, None, "never"), ("Mexico/Genera", None, None, "never"),
     ("Foo/Bar7", None, None, "never"), ("UTC+25", None, None, "never"), ("GMT+13", None, None, "never"), ("UTC-6", None, None, "never"),
     ("UTC+3", None, None, "never"), ("<+03>3", None, None, "never"), ("Etc/GMT+13", None, None, "never"), ("Etc/GMT-15", None, None, "never"),
@@ -440,6 +439,7 @@ PROPERTY = [
     ("America/Mexico City", None, None, "never"), ("", None, None, "never"), ("Mars/Base", None, None, "never"), ("CST25", None, None, "never"),
     ("right/America/New_York", None, None, "never"),
     ("CST6CDT", -360, -300, "either"), ("CST6CDT5", -360, -300, "either"), ("EST5EDT", -300, -240, "either"),
+    ("Japan", 540, 540, "either"),   # a name of the file backward: Ubuntu 24.04 and later keep those in tzdata-legacy, often absent
     ("america/mexico_city", -360, -360, "either"), ("utc", 0, 0, "either"), ("<-04>4<-03>,M9.1.6/24,M4.1.6/24", -180, -240, "either"),
 ]
 REAL_PATH = os.environ.get("PATH", "")
