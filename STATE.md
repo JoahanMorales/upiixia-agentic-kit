@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796372222
+Updated: 1796372277
 AVAILABLE: (30; last 12) ... UAK-298 UAK-299 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 
 CLAIMED: UAK-259 UAK-261 UAK-265 UAK-268 UAK-271 UAK-272 UAK-275 UAK-280 UAK-283 UAK-291 UAK-296 
 BLOCKED: -
@@ -31,11 +31,11 @@ UAK-296 | CLAIMED | kit-a22 | until 1796372166 (EXPIRED: release --expired --rea
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796372170 | deadline lease/UAK-275/1796372158 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372170 | deadline lease/UAK-296/1796372166 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372181 | deadline lease/UAK-268/1796372181 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372181 | deadline lease/UAK-271/1796372174 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372222 | UAK-291 | wait for test change allow before the one push | Why: test_agents_lock_race.py holders run agents_lock cut out of the guard: no $here, cannot load lock.sh 
+- 1796372277 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-291 Paths: kit/.uak/bin/lib/lock.sh, kit/.uak/bin/guard#agents_lock, kit/.uak/tests/test_lock_shared.py, ki
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
