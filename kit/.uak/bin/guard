@@ -1062,10 +1062,15 @@ check_prompt() {
   # placeholder glued to \n and the next line, and held back; and `line one\n` then a key hid the key's word boundary
   # behind the letter n. Main read the hook's text as it came: compose files whose `PASSWORD: ${X}` line is followed by
   # an indented one were held back through the hook only. Builtins up to SHORT (see the top), one awk past it.
+  # The rule, the same bytes on both paths and every system: each backslash followed by n, r, t or / becomes a newline,
+  # a carriage return, a tab or a slash, read left to right (so \\n is a backslash and a newline); any other backslash
+  # stays. The awk's regexes are literals (no dynamic string, no escape in a replacement); a dot after it keeps the
+  # text's own trailing newlines from $( ), and the newline <<< adds is taken off.
   t=$text
   case "$t" in *\\[nrt/]*)
     if [ "${#t}" -le "$SHORT" ]; then t=${t//\\n/$NL}; t=${t//\\r/$CR}; t=${t//\\t/$TAB}; t=${t//\\\//\/}
-    else t=$(awk '{ gsub(/\\n/, "\n"); gsub(/\\r/, "\r"); gsub(/\\t/, "\t"); gsub(/\\\//, "/"); print }' <<< "$t"); fi;;
+    else t=$(awk '{ gsub(/\\n/, "\n"); gsub(/\\r/, "\r"); gsub(/\\t/, "\t"); gsub(/\\\//, "/"); print }' <<< "$t"; printf .)
+      t=${t%.}; t=${t%"$NL"}; fi;;
   esac
   dec=$t
   # A value split by a character nobody sees (zero-width space, non-joiner, joiner, word joiner, BOM, soft hyphen:

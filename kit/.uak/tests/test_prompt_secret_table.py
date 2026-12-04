@@ -703,7 +703,9 @@ def differential(ctx, wide=False):
     if os.name == "nt" and not wide:
         # A program costs 20-50 ms on Git Bash: Windows reads every tenth input (the same code reads all on Linux and
         # macOS), which still puts each key shape in several placements.
-        items = items[::10]
+        # Each intended pass is always read: it is checked to pass, and a sample without it cannot (CI run 47409960103:
+        # the printf row is the 3300th input, outside every tenth).
+        items = [it for i, it in enumerate(items) if i % 10 == 0 or it[1] in INTENDED_PASSES]
     texts = [t for _, t in items]
     before = [rc for rc, _ in check_many(ctx, texts, MAIN_CHECK_PROMPT)]
     after = [rc for rc, _ in check_many(ctx, texts)]
@@ -1119,12 +1121,12 @@ def entry_rows():
     return rows
 
 
-def answers(ctx, texts, entry):
+def answers(ctx, texts, entry, fn=None, extra=None):
     """[(exit code, kind)] of the guard's own entry over each text, in one bash: `check` calls check_prompt with the
     text as typed (check-prompt); `hook` gives it the JSON the harness sends (a newline as \\n), read by the guard's
-    json_field_var, as `guard prompt` does."""
+    json_field_var, as `guard prompt` does. FN replaces the function's source; EXTRA adds to the environment."""
     text = (ctx["pkg"] / ".uak/bin/guard").read_text(encoding="utf-8")
-    parts = [function_source(ctx).replace("  exit 2\n}", "  return 2\n}")]
+    parts = [(fn if fn is not None else function_source(ctx)).replace("  exit 2\n}", "  return 2\n}")]
     for name in ("json_field", "json_field_var"):
         m = re.search(r"^%s\(\) \{.*?\n.*?^\}\n" % name, text, re.M | re.S)
         expect(m, "%s is not in the guard" % name)
@@ -1142,8 +1144,10 @@ def answers(ctx, texts, entry):
              'while IFS= read -r -d "" t; do if [ "$3" = hook ]; then json_field_var prompt "$t"; t=$JF; fi; '
              'check_prompt "$t" 2> err.txt; rc=$?; line=; IFS= read -r line < err.txt || :; printf "%s\\t%s\\n" "$rc" "$line"; '
              'done < "$2"')
+    e = env()
+    e.update(extra or {})
     out = subprocess.run([ctx["bash"], "-c", drive, "drive", "entry-%d.sh" % n, "entry-in-%d" % n, entry], capture_output=True,
-                         cwd=str(ctx["tmp"]), env=env(), timeout=1800)
+                         cwd=str(ctx["tmp"]), env=e, timeout=1800)
     rows = out.stdout.decode("utf-8", "replace").split("\n")[:-1]
     expect(len(rows) == len(texts), "the driver answered %d of %d texts: %s" % (len(rows), len(texts),
                                                                                out.stderr.decode("utf-8", "replace")[-400:]))
@@ -1156,7 +1160,9 @@ def both_entries_give_one_answer(ctx):
     2 through the guard itself, `guard prompt` and `guard check-prompt` (the driver above is that code, read from it)."""
     items = [(f, k) for t, k in entry_rows() for f in forms(t)]
     if os.name == "nt":
-        items = items[::19]   # a program costs 20-50 ms on Git Bash: one in 19, each form in turn
+        # A program costs 20-50 ms on Git Bash: one in 19, each form in turn, and every text with a backslash (what the
+        # two entries decode) in all its forms.
+        items = [it for i, it in enumerate(items) if i % 19 == 0 or "\\" in it[0]]
     texts = [t for t, _ in items]
     typed, hooked = answers(ctx, texts, "check"), answers(ctx, texts, "hook")
     wrong = []
@@ -1175,10 +1181,83 @@ def both_entries_give_one_answer(ctx):
         len(items), len(rejected))
 
 
+# The decoder alone: (typed, the bytes check_prompt judges). The rule: each backslash followed by n, r, t or / becomes a
+# newline, a carriage return, a tab or a slash, read left to right; any other backslash stays. Typed by a person
+# (check-prompt) or sent as the hook's JSON (a real newline as \n, a typed backslash as \\), the same bytes.
+DECODED = [
+    ("a\\nb", "a\nb"), ("a\\rb", "a\rb"), ("a\\tb", "a\tb"), ("a\\/b", "a/b"),
+    ("a\\\\nb", "a\\\nb"),                 # an escaped backslash then n: a backslash and a newline
+    ("a\\\\\\nb", "a\\\\\nb"),             # three backslashes then n: two backslashes and a newline
+    ("a\\/b\\", "a/b\\"),                   # a lone trailing backslash stays
+    ("a\\/b\\x\\u00f1", "a/b\\x\\u00f1"),   # \x and \u are not decoded
+    ("a\\/b\nc", "a/b\nc"),                 # a real newline stays
+    ("a\\/b\r\nc", "a/b\r\nc"),             # CRLF stays
+    ("a\\/b\n\n", "a/b\n\n"),               # trailing newlines stay
+    ("\\n\\n", "\n\n"), ("\\r\\n", "\r\n"), ("\\\\", "\\\\"), ("\\", "\\"),
+    ("x\\\\/y\\\\\\/z", "x\\/y\\\\/z"),
+    ("año\\tñ\\/\\nend", "año\tñ/\nend"),
+    ("no escape here", "no escape here"),
+]
+# Rows whose answer depends on the decoding, through the guard itself on both entries. Undecoded, `${X}\n` and
+# `${X}\r` are text glued to a placeholder, and `postgres:\/\/` is no address.
+DECODED_ROWS = [
+    ("password: ${X}\\n  next: 1", None), ("password: ${X}\\r\\nnext: 1", None), ("password: ${X}\\tnext", None),
+    ('printf("password: %s\\n", masked);', None),
+    ("postgres:\\/\\/app:" + "Zq7" + "vR!m41" + "@db\\/x", "address with a password"),
+    ("password: " + "Zq7" + "vR!m41" + "\\n", "password"), ("password: ${X}\\x", "password"),
+]
+
+
+def a_typed_escape_is_decoded_alike(ctx):
+    """Each row of DECODED through check_prompt's decoding, on both entries (the text as typed, and the hook's JSON
+    read by json_field_var), on its short path (bash builtins) and its long path (awk, SHORT=0, as on bash 3.2): the
+    exact bytes the table says, on every system. Then the rows of DECODED_ROWS through `guard check-prompt` (from a
+    file) and `guard prompt` on both paths: the answer the table says."""
+    src = function_source(ctx)
+    probe = src.replace("  dec=$t\n", "  dec=$t; printf '%s\\0' \"$dec\" >> \"$UAK_DEC_OUT\"; return 0\n", 1)
+    expect(probe != src, "check_prompt has no `dec=$t` line to read the decoded text at")
+    texts = [t for t, _ in DECODED]
+    wrong, runs = [], 0
+    for short in ("1024", "0"):
+        for entry in ("check", "hook"):
+            runs += 1
+            out = ctx["tmp"] / ("dec-%s-%s.bin" % (entry, short))
+            if out.exists():
+                out.unlink()
+            answers(ctx, texts, entry, probe, {"UAK_TEST_SHORT": short, "UAK_DEC_OUT": out.name})
+            got = out.read_bytes().split(b"\0")[:-1] if out.exists() else []
+            if len(got) != len(texts):
+                wrong.append("%s SHORT=%s: %d decoded texts of %d" % (entry, short, len(got), len(texts)))
+                continue
+            for (typed, want), g in zip(DECODED, got):
+                if g != want.encode("utf-8"):
+                    wrong.append("%s SHORT=%s %r: got %r, want %r" % (entry, short, typed, g, want.encode("utf-8")))
+    for short in ("1024", "0"):
+        e = env()
+        e["UAK_TEST_SHORT"] = short
+        for text, kind in DECODED_ROWS:
+            (ctx["tmp"] / "prompt.txt").write_text(text, encoding="utf-8", newline="\n")
+            typed = subprocess.run([ctx["bash"], "-c", '"$1" check-prompt "$(cat prompt.txt)"', "guard", guard(ctx["pkg"])],
+                                   capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(ctx["tmp"]),
+                                   env=e, timeout=60)
+            hooked = subprocess.run([ctx["bash"], guard(ctx["pkg"]), "prompt"], input=json.dumps({"prompt": text}, ensure_ascii=False),
+                                    capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(ctx["tmp"]),
+                                    env=e, timeout=60)
+            want = (2, kind) if kind else (0, None)
+            for name, r in (("check-prompt", typed), ("prompt", hooked)):
+                got = (r.returncode, kind_of(r.stderr) if r.returncode == 2 else None)
+                if got != want:
+                    wrong.append("guard %s SHORT=%s %r: %s, want %s" % (name, short, text, got, want))
+    expect(not wrong, "; ".join(wrong[:20]))
+    return "%d typed texts decoded to the exact bytes on %d entry and path pairs; %d rows answer alike on both entries " \
+           "and paths of the guard" % (len(DECODED), runs, len(DECODED_ROWS))
+
+
 TESTS += [a_password_said_in_a_sentence_is_held_back, a_value_must_be_the_lookup, a_long_message_is_answered_quickly,
           a_match_costs_the_same_in_a_longer_message, an_address_with_a_password_is_held_back, a_bearer_line_is_held_back, a_token_of_another_service_is_held_back,
           ordinary_code_and_examples_pass_as_on_main, a_value_across_two_pieces_is_read, what_passed_still_passes, nothing_held_back_today_passes,
-          a_line_of_a_hook_message_is_read, what_is_shown_is_clean, both_entries_give_one_answer]
+          a_line_of_a_hook_message_is_read, what_is_shown_is_clean, both_entries_give_one_answer,
+          a_typed_escape_is_decoded_alike]
 
 
 def review_table(ctx, wide):
