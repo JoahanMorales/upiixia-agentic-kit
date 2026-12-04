@@ -35,6 +35,12 @@ GONE = "uakzz-missing-tool-one"
 GONE2 = "uakzz-missing-tool-two"
 
 
+# Git Bash puts its own /usr/bin first in PATH when it starts, so a stand-in directory given in the environment is never
+# reached on Windows: PATH is set INSIDE bash (directories before "--"; cygpath turns D:/x into /d/x, a colon would split it).
+PRE = ('pre=; while [ "$1" != -- ]; do d=$(cygpath -u "$1" 2>/dev/null) || d=$1; pre="$pre$d:"; shift; done; shift; '
+       'PATH="$pre$PATH"; export PATH; ')
+
+
 def script(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("#!/usr/bin/env bash\n" + text, encoding="utf-8", newline="\n")
@@ -78,11 +84,11 @@ class Box:
         for t in tags:
             r.g(src, "tag", "v" + t)
         r.g(src, "push", "-q", str(self.kit), "--tags")
-        self.env = {"PATH": self.bin.as_posix() + os.pathsep + r.env.get("PATH", ""), "UAK_KIT_URL": self.kit.as_posix()}
+        self.env = {"UAK_KIT_URL": self.kit.as_posix()}
 
     def next(self, *args, now=NOW, env=None, allowed=(0,)):
         e = {"UAK_AGENT": "agent-1", "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_HUMAN": "", **self.env, **(env or {})}
-        return self.r.run([self.r.bash, ".uak/bin/uak", *args, "next", "--full"],
+        return self.r.run([self.r.bash, "-c", PRE + 'exec bash .uak/bin/uak "$@"', "x", self.bin.as_posix(), "--", *args, "next", "--full"],
                           cwd=self.f.worktrees[0], env=e, allowed=allowed)
 
     def calls(self):
@@ -126,10 +132,11 @@ def next_prefers_a_task_whose_tools_are_here(r):
 def lacking(r, verify, path_dirs=(), home=None):
     """The tools machine_notes finds missing in a Verify: the function itself, sourced, with a PATH of our own."""
     status = (r.package / ".uak/bin/lib/status.sh").as_posix()
-    env = {"PATH": os.pathsep.join([*map(str, path_dirs), r.env.get("PATH", "")])}
+    env = {}
     if home:
         env["HOME"] = str(home)
-    out = r.run([r.bash, "-c", 'set -u; source "$1"; machine_notes lacking "$2"; printf "%s" "$MN_MISSING"', "x", status, verify],
+    out = r.run([r.bash, "-c", PRE + 'set -u; source "$1"; machine_notes lacking "$2"; printf "%s" "$MN_MISSING"', "x",
+              *[Path(d).as_posix() for d in path_dirs], "--", status, verify],
                 env=env)
     return out.stdout.strip()
 
