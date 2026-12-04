@@ -4,6 +4,7 @@ ran one process per task PAIR, and a process costs about six times more on Windo
 the programs lint starts (PATH shims that tick a file), never seconds: a clock bound fails on a busy machine.
 Real Git, a local bare remote, one fixture whose backlog is rewritten for each size."""
 import argparse
+import difflib
 import os
 import re
 import tempfile
@@ -85,8 +86,10 @@ def lint(r, c, text, count=False):
         return out.returncode, out.stdout + out.stderr, 0
     mark.write_bytes(b"")
     env["UAK_COUNT"] = mark.as_posix()
-    out = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; shift; exec "$@"', "_", shims(r).as_posix(),
-                 "bash", ".uak/bin/uak", "lint"], cwd=c, env=env, allowed=None)
+    # The shim directory goes on PATH from inside bash, as an MSYS path: on Windows the runner's PATH is not the one bash
+    # builds, and C:/dir would be split at its drive colon (the counter saw nothing there, tip e9e33d5).
+    out = r.run([r.bash, "-c", 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec bash .uak/bin/uak "$@"',
+                 "_", shims(r).as_posix(), "lint"], cwd=c, env=env, allowed=None)
     return out.returncode, out.stdout + out.stderr, mark.stat().st_size
 
 
@@ -127,14 +130,98 @@ def checks(out):
                    if (l.startswith("LINT WARNING") or l.startswith("LINT: ")) and not re.match(r"LINT: (CYCLE|MISSING|DUPLICATE)", l))
 
 
+# The four checks as they were on main before the one-pass rewrite: appended to the lint.sh of a second clone, where a later
+# definition replaces the earlier one. The golden lines above were made on Linux; this old code runs on THIS system, with its
+# awk and its line ends, so that "as before" holds everywhere (a CRLF section reads differently under each awk).
+OLD_CHECKS = r'''
+lint_verify_syntax() {
+  [ -s "$BACKLOG" ] || return 0
+  local id v e
+  for id in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
+    v=$(ID=$id task_field Verify); [ -n "$v" ] || continue
+    if e=$(verify_parse_error "$v"); then
+      say "LINT: $id's Verify does not parse ($e): check its quotes; the merge gate runs it with bash -c (uak plan FILE --amend)." >&2
+      LINT_ERRORS=$((LINT_ERRORS + 1))
+    fi
+    ! verify_negates_rg "$v" ||
+      say "LINT WARNING: $id's Verify negates rg: where rg is missing (Git Bash on Windows), \`! rg …\` passes for any code. Use \`! grep -rniE …\`." >&2
+  done
+}
+lint_tests_named() {
+  [ -s "$BACKLOG" ] || return 0
+  local id t policy
+  policy=$(uak_cfg "$ROOT/.uak/PROJECT.md" Test-First)
+  [ "$policy" = yes ] || return 0
+  for id in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
+    t=$(ID=$id task_field Type | tr -d '`'); case "$t" in feature*|bug*) ;; *) continue;; esac
+    case "$(ID=$id task_field Test-First)" in no*|No*) continue;; esac
+    [ -n "$(ID=$id task_field Tests)" ] ||
+      say "LINT WARNING: $id ($t) lists no Tests: name its behaviors (places_order_when_stock_is_enough, does_not_charge_when_payment_fails); done checks each exists. Nothing to test first? Test-First: no (why)." >&2
+  done
+}
+lint_reads() {
+  [ -s "$BACKLOG" ] || return 0
+  local id rd
+  for id in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
+    rd=$(ID=$id task_field Reads); [ -n "$rd" ] || continue
+    if ! normalize_paths "$rd" > "$TXROOT/lint-reads" 2>/dev/null; then
+      say "LINT: $id's Reads does not parse: a read is a file, a directory or PATH#NAME inside the repository." >&2; LINT_ERRORS=$((LINT_ERRORS + 1))
+    elif grep -q "$(printf '\t')new:" "$TXROOT/lint-reads"; then
+      say "LINT: $id's Reads names a new: region: a task reads what exists; what it creates goes in its Paths." >&2; LINT_ERRORS=$((LINT_ERRORS + 1))
+    fi
+  done
+}
+lint_verify_scaffold() {
+  [ -s "$BACKLOG" ] || return 0
+  local id v dir need f t tp dep
+  for id in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
+    v=$(ID=$id task_field Verify | tr -d '`'); dir=
+    case "$v" in "cd "*" && "*) dir=${v#cd }; dir=${dir%% &&*}; dir=${dir%/}/; v=${v#*&& };; esac
+    case "$v" in "uv run"*|pytest*|"python -m pytest"*|"python3 -m pytest"*|"poetry run"*) need=pyproject.toml;;
+      npm\ *|pnpm\ *|yarn\ *|npx\ *|bun\ *) need=package.json;; "go test"*|"go run"*|"go build"*) need=go.mod;;
+      mvn*|./mvnw*) need=pom.xml;; cargo\ *) need=Cargo.toml;; *) continue;; esac
+    f="$dir$need"
+    git -C "$ROOT" cat-file -e "refs/remotes/$REMOTE/$BASE:$f" 2>/dev/null || [ -f "$ROOT/$f" ] && continue
+    dep=" $(ID=$id task_field 'Depends on' | tr ',()' '   ') "
+    for t in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
+      [ "$t" != "$id" ] || continue
+      tp=$(ID=$t task_field Paths | tr -d '`' | tr ',' '\n' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//;s#^\./##')
+      printf '%s\n' "$tp" | grep -qxF -- "$f" || continue
+      case "$dep" in *" $t "*) ;; *) say "LINT WARNING: $id's Verify needs $f, which $t creates; add Depends on: $t (or its Verify runs on someone's local merge of $t)." >&2;; esac
+      break
+    done
+  done
+}
+'''
+
+
+def awk_version(r):
+    out = r.run([r.bash, "-c", 'v=$(awk --version 2>/dev/null) || v=$(awk -W version 2>/dev/null) || v=$(awk -version 2>/dev/null); printf "%s\\n" "$v" | head -n 1'], allowed=None, cwd=r.scratch)
+    return " / ".join(l.strip() for l in out.stdout.splitlines() if l.strip())[:120] or "unknown"
+
+
+def unified(a, b, na, nb):
+    return "".join(l if l.endswith("\n") else l + "\n" for l in list(difflib.unified_diff(
+        a.splitlines(True), b.splitlines(True), na, nb))[:40])
+
+
 def lint_output_is_unchanged(r):
     f, c = project(r, "ll-same")
+    g, old = project(r, "ll-old")
+    with open(old / ".uak/bin/lib/lint.sh", "a", encoding="utf-8", newline="\n") as fh:
+        fh.write(OLD_CHECKS)
+    version = awk_version(r)
     for name, text, golden in (("the 40-task backlog", backlog(40), GOLDEN_40), ("the edge-case backlog", EDGE, GOLDEN_EDGE)):
         code, out, _ = lint(r, c, text)
         expect("LINT_FAILED" in out and code != 0, "lint over %s must fail (it holds parse errors): exit %d: %s" % (name, code, out[-300:]))
-        expect(checks(out) == golden, "lint over %s printed other lines than before the change:\n--- now\n%s--- before\n%s"
-               % (name, checks(out), golden))
-    return "40 tasks: %d lines, edge cases: %d lines, as before" % (len(GOLDEN_40.splitlines()), len(GOLDEN_EDGE.splitlines()))
+        ocode, oout, _ = lint(r, old, text)
+        expect(ocode == code and checks(oout) == checks(out),
+               "awk: %s\nlint over %s printed other lines than the old code (exit %d, was %d); diff old to new, 40 lines:\n%s"
+               % (version, name, code, ocode, unified(checks(oout), checks(out), "old code", "now")))
+        if golden is GOLDEN_40 or os.name != "nt":  # the edge backlog holds a CRLF section: read differently under each awk
+            expect(checks(out) == golden, "awk: %s\nlint over %s printed other lines than the Linux golden; diff golden to now:\n%s"
+                   % (version, name, unified(golden, checks(out), "golden", "now")))
+    return "40 tasks: %d lines, edge cases: %d lines, as the old code; awk %s" % (len(GOLDEN_40.splitlines()), len(GOLDEN_EDGE.splitlines()), version)
 
 
 TESTS = [lint_processes_grow_linearly, lint_output_is_unchanged]
@@ -155,7 +242,7 @@ def main():
                 print("PASS %s (%s)" % (test.__name__, test(runner)))
             except Exception as exc:  # noqa: BLE001
                 fails += 1
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:12000]))
     print("LINT_LARGE_BACKLOG_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
     return 1 if fails else 0
 
