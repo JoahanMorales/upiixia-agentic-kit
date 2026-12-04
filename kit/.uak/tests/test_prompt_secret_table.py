@@ -225,11 +225,722 @@ TESTS = [code_that_reads_a_password_passes, a_placeholder_password_passes, a_rea
          every_prompt_block_reaches_the_black_box]
 
 
+# ---------------------------------------------------------------------------------------------------------------------
+# UAK-283: the prompt scan holds back a password said in a sentence, and the secrets it never looked for.
+# Why (review of UAK-251, 2026-12-03, 208 inputs before and after): `the password is hunter_two` and `la contraseña es
+# Mexico_lindo`, held back before UAK-251, reached the agent; `getenv(x)hunter2` passed as code; a 100 KB message with a
+# password near its end took 16 to 23 s (`${text#*"$p"}` cut the whole message once per match). And the scan never
+# looked for a database address with a password, an Authorization line, curl -u, a JWT, npm, Hugging Face, Slack app and
+# SendGrid tokens, an AWS secret on its line, SECRET_KEY= and NAME_KEY= or NAME_TOKEN=, a password in JSON, CONTRASEÑA
+# in capitals, or a password of plain words in quotes. Found while building this test (2026-12-04): through the hook,
+# where a newline is the two characters \n, a key or a password at the start of any line but the first reached the
+# agent (`line one\n` + a key: the n before it is a letter, and no word boundary saw it).
+# `nothing_held_back_today_passes` runs main's check_prompt of 2026-12-04 (kept below as data: an installed kit has no
+# git history) and this one over the same inputs: what main held back and this one lets through must be exactly
+# INTENDED_PASSES (none), and what this one holds back more must be a kind or a sentence the task names.
+import re  # noqa: E402
+import time  # noqa: E402
+
+import test_secret_lists_agree as agree  # noqa: E402
+
+
+def letters_only(n, seed):
+    rng = random.Random(seed)
+    return "".join(rng.choice(string.ascii_letters) for _ in range(n))
+
+
+def digit_run(n, seed):
+    rng = random.Random(seed)
+    return "".join(rng.choice(string.digits) for _ in range(n))
+
+
+def b64(n, seed):
+    rng = random.Random(seed)
+    s = [rng.choice(ALNUM + "+/") for _ in range(n)]
+    s[3], s[9] = "/", "+"
+    return "".join(s)
+
+
+PW = "p4ss" + mixed(12, 300)
+JWT = "ey" + "J" + mixed(24, 301) + ".ey" + "J" + mixed(40, 302) + "." + mixed(43, 303)
+JWT_TWO = "ey" + "J" + mixed(24, 304) + ".ey" + "J" + mixed(40, 305)
+NPM = "np" + "m_" + mixed(36, 306)
+HF = "h" + "f_" + letters_only(34, 307)
+SENDGRID = "S" + "G." + mixed(22, 308) + "." + mixed(43, 309)
+XAPP = "xa" + "pp-1-A0" + upper(9, 310) + "-" + digit_run(13, 311) + "-" + hexs(64, 312)
+AWS_SECRET = b64(40, 313)
+ADDRESSES = [scheme + "://app:" + PW + "@db.example.com:5432/app"
+             for scheme in ("postgres", "postgresql", "mysql", "mongodb+srv", "redis", "amqp")] + [
+    "redis" + "://:" + PW + "@cache:6379/0", "https" + "://deploy:" + PW + "@git.example.com/team/repo.git"]
+# Secret shapes this task adds (each also read in every placement by the differential).
+NEW_KEYS = [JWT, NPM, HF, SENDGRID, XAPP, ADDRESSES[0], ADDRESSES[3], ADDRESSES[7],
+            "aws_secret_access_key = " + AWS_SECRET]
+
+# (tag, text, kind): held back, with this kind in the message. Tags name the test that reads the row.
+HELD = [
+    ("sentence", "the password is hunter_two", "password"),
+    ("sentence", "la contraseña es Mexico_lindo", "password"),
+    ("sentence", "my password was super_secret", "password"),
+    ("sentence", "la contraseña era Mexico_lindo", "password"),
+    ("sentence", "la clave será Mexico_lindo", "password"),
+    ("sentence", "la clave sera mi_clave_secreta", "password"),
+    ("sentence", "the sudo password is hunter_two", "password"),
+    ("sentence", "CONTRASEÑA ES Mexico_lindo", "password"),
+    ("sentence", "the password is: hunter_two", "password"),
+    ("sentence", "the password is $DB_PASSWORD", "password"),
+    ("sentence", "my password is min-8-caracteres", "password"),
+    ("sentence", "the password is xx-xx-xx", "password"),
+    ("sentence", "the password is <hunter2!>", "password"),
+    ("sentence", "the password is hunter_two.", "password"),
+    ("lookup", "password: getenv(x)hunter2", "password"),
+    ("lookup", 'password = os.getenv("DB_PASSWORD")hunter2', "password"),
+    ("lookup", 'password: ENV["DB_PASSWORD"]Hunter2', "password"),
+    ("lookup", "password: process.env.DB_PASSWORD;hunter2", "password"),
+    ("lookup", 'password = os.environ["DB_PASSWORD"]+"hunter2"', "password"),
+    ("lookup", 'password = getenv("A") || "hunter2!"', "password"),
+    ("lookup", 'password = process.env.A || "secreto"', "password"),
+    ("lookup", 'password = getenv("DB_PASS")\npassword = getenv("DB_PASS") || "hunter2!"', "password"),
+    ("lookup", "password: xgetenv(a)Hunter2", "password"),
+    ("address", "DATABASE_URL=" + ADDRESSES[0], "address with a password"),
+    ("address", "use " + ADDRESSES[1], "address with a password"),
+    ("address", "MYSQL_URL=" + ADDRESSES[2], "address with a password"),
+    ("address", "mongo: " + ADDRESSES[3], "address with a password"),
+    ("address", "REDIS_URL=" + ADDRESSES[4], "address with a password"),
+    ("address", ADDRESSES[5], "address with a password"),
+    ("address", "redis with no user " + ADDRESSES[6], "address with a password"),
+    ("address", "git clone " + ADDRESSES[7], "address with a password"),
+    ("address", '{"url": "' + ADDRESSES[0] + '"}', "address with a password"),
+    ("header", "Authorization: Bearer " + mixed(32, 320), "Authorization header"),
+    ("header", "curl -H 'Authorization: Bearer abc.def.ghi' https://api.example.com", "Authorization header"),
+    ("header", 'headers = {"Authorization": "Bearer ' + letters_only(40, 321) + '"}', "Authorization header"),
+    ("header", "authorization: basic " + b64(24, 322), "Authorization header"),
+    ("header", "AUTHORIZATION: BEARER " + mixed(30, 323), "Authorization header"),
+    ("header", 'Authorization: Bearer "' + mixed(30, 324) + '"', "Authorization header"),
+    ("header", "Authorization: Bearer <token>x", "Authorization header"),
+    ("header", "Authorization: Bearer $TOKEN-prod", "Authorization header"),
+    ("header", "curl -u admin:hunter2 https://api.example.com", "password in curl -u"),
+    ("header", "curl --user deploy:S3cret https://api.example.com", "password in curl -u"),
+    ("header", "curl -sS -uadmin:pw https://api.example.com", "password in curl -u"),
+    ("header", 'curl -u "admin:correct horse" https://x', "password in curl -u"),
+    ("header", "curl -u admin:$PASS-prod https://x", "password in curl -u"),
+    ("token", "token " + JWT, "JWT"),
+    ("token", "Bearer%20" + JWT, "JWT"),
+    ("token", "NPM_TOKEN in .npmrc: " + NPM, "npm token"),
+    ("token", "huggingface " + HF, "Hugging Face token"),
+    ("token", "slack app " + XAPP, "Slack token"),
+    ("token", "sendgrid " + SENDGRID, "SendGrid key"),
+    ("token", "aws_secret_access_key = " + AWS_SECRET, "AWS secret key"),
+    ("token", "AWS_SECRET_ACCESS_KEY=" + AWS_SECRET, "AWS secret key"),
+    ("token", "aws_secret_access_key = short-but-real", "AWS secret key"),
+    ("token", "SECRET_KEY=django-insecure-" + mixed(20, 325), "secret key"),
+    ("token", "SECRET_KEY = 'dev'", "secret key"),
+    ("token", "app.secret_key = 'my flask secret'", "secret key"),
+    ("token", "export OPENAI_KEY=abc123", "secret key"),
+    ("token", "export ANTHROPIC_TOKEN=whatever", "token"),
+    ("token", "GITHUB_TOKEN=abcdef", "token"),
+    ("token", "export STRIPE_SECRET=" + mixed(16, 326), "secret key"),
+    ("token", "export API_KEY=$OTHER-prod", "secret key"),
+    ("token", 'API_KEY = os.getenv("API_KEY") or "abc123"', "secret key"),
+    ("token", "API_KEY=<your-key>x", "secret key"),
+    # Placeholders of x's in a key's shape: held back before (the other readers let them pass), and still.
+    ("token", "use " + SK + "proj-" + "x" * 40, "API key"),
+    ("token", "s" + "k_live_" + "x" * 20, "Stripe key"),
+    ("json", '{"password": "secreto"}', "password"),
+    ("json", '{"password":"hunter_two"}', "password"),
+    ("json", "{'password': 'S3cr3t'}", "password"),
+    ("json", '{"user": "ana", "password": "correct horse battery staple"}', "password"),
+    ("json", '"contraseña": "perro fido"', "password"),
+    ("json", "CONTRASEÑA: Hunter2024!", "password"),
+    ("json", "CONTRASEÑA = Mexico#1", "password"),
+    ("json", "LA CONTRASEÑA ES Mexico_lindo", "password"),
+    ("json", 'my password is "correct horse battery"', "password"),
+    ("json", "password: 'plain words here'", "password"),
+    ("json", "la contraseña es 'mi perro fido'", "password"),
+    ("json", 'password = "hunter_two"', "password"),
+    ("json", "password: `secreto`", "password"),
+]
+# (tag, text): passes. What the task names, and what passed after UAK-251 and still must.
+PASSES = [
+    ("sentence", "the password is <your-password>"),
+    ("sentence", "la contraseña es ${DB_PASSWORD}"),
+    ("sentence", "the password is ********"),
+    ("sentence", "the password reset email is broken"),
+    ("sentence", "La contraseña es obligatoria"),
+    ("sentence", "my password is incorrect"),
+    ("sentence", "la contraseña es de mínimo 8 caracteres"),
+    ("sentence", "la clave: id_usuario es la llave"),
+    ("sentence", "password: hunter_two"),
+    ("sentence", "contraseña = Mexico_lindo"),
+    ("sentence", "password: settings.DB_PASSWORD"),
+    ("lookup", 'password = os.getenv("DB_PASSWORD")'),
+    ("lookup", 'password = os.getenv("DB_PASSWORD").strip()'),
+    ("lookup", "password: process.env.DB_PASSWORD"),
+    ("lookup", "const password = process.env.DB_PASSWORD;"),
+    ("lookup", 'DB_PASSWORD = ENV["DB_PASSWORD"]'),
+    ("lookup", 'password = os.environ["DB_PASSWORD"]'),
+    ("lookup", "password = os.environ.get('DB_PASSWORD')"),
+    ("lookup", "$password = getenv('DB_PASSWORD');"),
+    ("lookup", "$password = $_ENV['DB_PASSWORD'];"),
+    ("lookup", 'String password = System.getenv("DB_PASSWORD");'),
+    ("lookup", 'char *password = std::getenv("DB_PASSWORD");'),
+    ("lookup", "const password = import.meta.env.VITE_DB_PASSWORD"),
+    ("lookup", "const password = `${process.env.DB_PASSWORD}`"),
+    ("lookup", 'password = input("Password: ")'),
+    ("lookup", 'password = getpass.getpass("Password: ")'),
+    ("address", "postgres" + "://app@db.example.com/app"),
+    ("address", "redis" + "://localhost:6379/0"),
+    ("address", "https://example.com/path"),
+    ("address", "open http://localhost:3000/@vite/client"),
+    ("address", "ssh" + "://git@github.com:22/team/repo.git"),
+    ("address", "docs at https://user@example.com/x and https://example.com:8443/a@b"),
+    ("header", "Authorization: Bearer <token>"),
+    ("header", "Authorization: Bearer"),
+    ("header", 'headers = {"Authorization": f"Bearer {API_KEY}"}'),
+    ("header", 'headers = {"Authorization": "Bearer " + token}'),
+    ("header", "fetch(url, { headers: { Authorization: `Bearer ${token}` } })"),
+    ("header", 'curl -H "Authorization: Bearer $TOKEN" https://api.example.com'),
+    ("header", "Authorization: Bearer ${API_TOKEN}"),
+    ("header", "curl -u $USER:$PASS https://x"),
+    ("header", 'curl -u "$CLIENT_ID:$CLIENT_SECRET" https://x'),
+    ("header", "curl -u admin: https://x"),
+    ("header", "curl -u admin https://x"),
+    ("header", "git push -u origin main"),
+    ("header", "docker run -u 1000:1000 node"),
+    ("header", "curl --user-agent Foo:bar https://x"),
+    ("token", "a JWT-looking word of two parts " + JWT_TWO),
+    ("token", "export API_KEY=$OTHER"),
+    ("token", 'SECRET_KEY = os.environ["SECRET_KEY"]'),
+    ("token", "commit " + hexs(40, 330) + " fixed it"),
+    ("token", "task " + UUID),
+    ("token", 'API_KEY = os.getenv("API_KEY")'),
+    ("token", "const API_KEY = process.env.API_KEY;"),
+    ("token", 'export GITHUB_TOKEN="$GH_TOKEN"'),
+    ("token", "OPENAI_API_KEY="),
+    ("token", 'if API_KEY == "":'),
+    ("token", "export API_KEY=${OPENAI_API_KEY}"),
+    ("token", "API_KEY=<your-api-key>"),
+    ("token", "SECRET_KEY=********"),
+    ("token", "AWS_ACCESS_KEY_ID=see-the-vault"),
+    ("token", "the MAX_TOKENS=4096 setting"),
+    ("token", "set npm_config_registry and hf_hub_download"),
+    ("json", '{"password": ""}'),
+    ("json", '{"type": "password", "label": "Password"}'),
+    ("json", '<input type="password" name="password">'),
+    ("json", "password: string"),
+]
+
+
+def check_many(ctx, texts, fn=None):
+    """[(exit code, first line of stderr)] of check_prompt over each text, in one bash: the function as the guard (or
+    FN) defines it, with `exit 2` read as `return 2` and the black box left out. Each text goes through a file: a
+    Windows command line is globbed and its quotes rewritten."""
+    ctx["runs"] = ctx.get("runs", 0) + 1
+    n = ctx["runs"]
+    src = fn if fn is not None else function_source(ctx)
+    (ctx["tmp"] / ("fn-%d.sh" % n)).write_text(src.replace("  exit 2\n}", "  return 2\n}"), encoding="utf-8", newline="\n")
+    (ctx["tmp"] / ("in-%d" % n)).write_bytes(b"".join(t.encode("utf-8") + b"\0" for t in texts))
+    drive = ('set -u; LC_ALL=C; export LC_ALL; NL=$\'\\n\'; SHORT=1024; [ "${BASH_VERSINFO[0]}" -ge 4 ] || SHORT=0; '
+             'SHORT=${UAK_TEST_SHORT:-$SHORT}; here=.; bash() { :; }; . "./$1"; '
+             'while IFS= read -r -d "" t; do check_prompt "$t" 2> err.txt; rc=$?; line=; '
+             'IFS= read -r line < err.txt || :; printf "%s\\t%s\\n" "$rc" "$line"; done < "$2"')
+    out = subprocess.run([ctx["bash"], "-c", drive, "drive", "fn-%d.sh" % n, "in-%d" % n], capture_output=True,
+                         cwd=str(ctx["tmp"]), env=env(), timeout=1800)
+    rows = out.stdout.decode("utf-8", "replace").split("\n")[:-1]
+    expect(len(rows) == len(texts), "the driver answered %d of %d texts: %s" % (len(rows), len(texts),
+                                                                               out.stderr.decode("utf-8", "replace")[-400:]))
+    return [(int(r.split("\t", 1)[0]), r.split("\t", 1)[1]) for r in rows]
+
+
+def function_source(ctx):
+    text = (ctx["pkg"] / ".uak/bin/guard").read_text(encoding="utf-8")
+    m = re.search(r"^check_prompt\(\) \{\n.*?^\}\n", text, re.M | re.S)
+    expect(m, "check_prompt is not in the guard")
+    return m.group(0)
+
+
+def check_file(ctx, text):
+    """guard check-prompt TEXT, the text read from a file (a Windows command line is globbed, its quotes rewritten)."""
+    (ctx["tmp"] / "prompt.txt").write_text(text, encoding="utf-8", newline="\n")
+    return subprocess.run([ctx["bash"], "-c", '"$1" check-prompt "$(cat prompt.txt)"', "guard", guard(ctx["pkg"])],
+                          capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=str(ctx["tmp"]), env=env(),
+                          timeout=60)
+
+
+def kind_of(line):
+    m = re.search(r"secret \((.+), line [0-9]+, column [0-9]+, starts with", line)
+    return m.group(1) if m else None
+
+
+def rows_named(ctx, tags):
+    """Every HELD row of TAGS is held back with its kind, and every PASSES row of TAGS passes (one bash for all), and
+    one of each through the guard itself."""
+    held = [r for r in HELD if r[0] in tags]
+    passes = [r for r in PASSES if r[0] in tags]
+    got = check_many(ctx, [r[1] for r in held] + [r[1] for r in passes])
+    wrong = ["%r -> rc %d %s, want %s" % (t, rc, kind_of(line), k) for (_, t, k), (rc, line) in zip(held, got)
+             if rc != 2 or kind_of(line) != k]
+    wrong += ["%r -> rc %d %s, want a pass" % (t, rc, kind_of(line)) for (_, t), (rc, line) in zip(passes, got[len(held):])
+              if rc != 0]
+    for _, text, kind in held[:1]:
+        out = check_file(ctx, text)
+        if out.returncode != 2 or "(%s," % kind not in out.stderr:
+            wrong.append("guard check-prompt %r -> %d %s" % (text, out.returncode, out.stderr[:200]))
+    for _, text in passes[:1]:
+        out = check_file(ctx, text)
+        if out.returncode != 0:
+            wrong.append("guard check-prompt %r -> %d %s" % (text, out.returncode, out.stderr[:200]))
+    expect(held and passes and not wrong, "; ".join(wrong) or "no rows")
+    return "%d held back with their kind, %d pass" % (len(held), len(passes))
+
+
+def a_password_said_in_a_sentence_is_held_back(ctx):
+    return rows_named(ctx, ("sentence",))
+
+
+def a_value_must_be_the_lookup(ctx):
+    return rows_named(ctx, ("lookup",))
+
+
+def an_address_with_a_password_is_held_back(ctx):
+    return rows_named(ctx, ("address",))
+
+
+def a_bearer_line_is_held_back(ctx):
+    return rows_named(ctx, ("header",))
+
+
+def a_password_in_json_is_held_back(ctx):
+    return rows_named(ctx, ("json",))
+
+
+def a_token_of_another_service_is_held_back(ctx):
+    """The new kinds, and UAK-252's table through this reader: every text secret_like and secret-scan refuse is held
+    back (SHARED, the guard's differences, OWN), the near misses pass, and the placeholders of x's this scan held back
+    before stay held back (no row held back today passes)."""
+    said = rows_named(ctx, ("token",))
+    rows = [(t, want) for _, t, want in agree.SHARED] + [(t, True) for _, t, _ in agree.GUARD_DIFFERS] + [
+        (t, True) for _, t in agree.OWN]
+    got = check_many(ctx, [t for t, _ in rows])
+    wrong = ["%r -> rc %d, want %s" % (agree.shown(t), rc, "held" if want else "passed")
+             for (t, want), (rc, _) in zip(rows, got) if rc != (2 if want else 0)]
+    expect(not wrong, "; ".join(wrong))
+    return "%s; UAK-252's %d rows (%d shared, %d differences, %d own kinds) as secret_like and secret-scan read them" % (
+        said, len(rows), len(agree.SHARED), len(agree.GUARD_DIFFERS), len(agree.OWN))
+
+
+# ---- what passed still passes, and nothing held back today passes ----
+
+# The reviewer's 208 inputs of 2026-12-03 rebuilt from their description: env lookups in 7 languages, placeholders,
+# field names, sk-learn, the accepted class (a word with _ and no digit), contrived lookups, provider keys, PEM, a
+# segmented sk- body of digit groups, accents. Each row: (tag, text); a tag in NEW_HELD may be held back where main let
+# it pass, every other row must get main's answer.
+LOOKUPS = ['os.getenv("DB_PASSWORD")', 'os.environ["DB_PASSWORD"]', "os.environ.get('DB_PASSWORD')",
+           "process.env.DB_PASSWORD", 'ENV["DB_PASSWORD"]', 'ENV.fetch("DB_PASSWORD")', "getenv('DB_PASSWORD')",
+           'System.getenv("DB_PASSWORD")', 'os.Getenv("DB_PASSWORD")', 'std::env::var("DB_PASSWORD")',
+           'Environment.GetEnvironmentVariable("DB_PASSWORD")']
+KEYWORDS = ["password", "DB_PASSWORD", "contraseña", "clave"]
+REAL_PASSWORDS = ["hunter2!", "S3cr3t#2026", "p4ss-w0rd", "$ecret99", "Hunter2024!", "tr0ub4dor&3", "x9Kq!vR2"]
+ACCEPTED = ["hunter_two", "Mexico_lindo", "super_secret", "mi_clave_secreta"]
+
+
+def review_rows():
+    rows = [("lookup-lang", "%s%s%s" % (k, sep, lk)) for k in KEYWORDS for sep in (": ", " = ") for lk in LOOKUPS]
+    for sep in (": ", " = ", "="):
+        rows += [("placeholder", "password%s%s" % (sep, ph)) for ph in (
+            "${DB_PASSWORD}", "$DB_PASSWORD", "<your-password>", "<password>", "********", "xxxxxxxx", "min-8-caracteres",
+            '"********"')]
+    rows += [("field", "%s: %s" % (k, f)) for k in ("clave", "password") for f in (
+        "id_usuario", "user_password", "settings.DB_PASSWORD", "config.password_field", "password_hash", "form.password")]
+    rows += [("near", t) for _, t in PASS if _ == "sk"] + [("near", t) for _, t, w in agree.SHARED if not w]
+    rows += [("accepted", "%s: %s" % (k, a)) for k in ("password", "contraseña") for a in ACCEPTED]
+    rows += [("accepted", "password = %s" % a) for a in ACCEPTED]
+    rows += [("accepted-sentence", "%s %s" % (s, a)) for s in ("the password is", "la contraseña es") for a in ACCEPTED]
+    rows += [("contrived", t) for t in ("password: getenv(x)hunter2", "password = xgetenv(a)Hunter2",
+                                         "password: os.environ_hunter2!", "clave: process.env.X-hunter2",
+                                         'password: ENV["X"]Hunter2024!', "contraseña: getenv(a)S3cr3t")]
+    rows += [("real", tpl % p) for p in REAL_PASSWORDS for tpl in (
+        "password: %s", "la contraseña es %s", "my password is %s", 'password = "%s"')]
+    rows += [("provider", t) for _, t, k, _ in BLOCK if k not in ("password",)]
+    rows += [("pem", agree.BEGIN + k + " PRIVATE KEY-----") for k in ("RSA", "EC", "OPENSSH", "ENCRYPTED")]
+    rows += [("segmented", "key " + SK + "-".join(digit_run(8, 340 + i) for i in range(4)))]
+    rows += [("accent", t) for t in ("año ñandú " + "gh" + "p_" + mixed(36, 341), "contraseña: Ñandú_2024!",
+                                      "la contraseña es: ñandú", "CONTRASEÑA es obligatoria")]
+    rows += [("prose", t) for t in ("open PR 67 and review task 31", "the password field is required",
+                                     "reset your password: it expires", "commit " + hexs(40, 342), "id " + UUID,
+                                     "La clave del éxito es la constancia", "passwords: two of them",
+                                     "my password manager is great", "the passwd file", "enclave mode on")]
+    return rows
+
+
+REVIEW = review_rows()
+# Tags whose rows main let pass and this task holds back (its sentences, its lookups, the shapes it adds).
+NEW_HELD = {"accepted-sentence", "contrived", "segmented"}
+
+# What main held back and this task lets through: none. A pass added on purpose is a row here and a change of this
+# number.
+INTENDED_PASSES = {}
+INTENDED_COUNT = 0
+
+# Every key shape the three readers know, and the shapes this task adds, in every placement: what stands before or
+# after it (UAK-252's placements and glue), in a sentence, after a key word, in JSON, on a second line as the hook
+# gives it (\n) or as a person types it.
+KEY_SHAPES = list(agree.KEYS) + NEW_KEYS
+MORE_PLACES = [("password: ", ""), ("the key is ", "."), ('{"k": "', '"}'), ("export X=", ""), ("line one\\n", ""),
+               ("line one\n", ""), ("line one\\n  ", " ok"), ("Authorization: Bearer ", ""), ("`", "`"), ("(", "),"),
+               ("año ñandú ", ""), ("\\t", ""), ("x\\r\\n", ""), ("-H 'X-Key: ", "'"), ("\u00a0", ""),
+               ("key=", "&b=1"), ("<", "/>"), ("\x1b[31m", "\x1b[0m")]
+
+
+def key_placements():
+    out = []
+    for i, key in enumerate(KEY_SHAPES):
+        out += [b + key + a for b, a in agree.PLACES + MORE_PLACES]
+        out += [key + g for g in agree.GLUE_AFTER] + [g + key for g in agree.GLUE_BEFORE]
+        out += [key + "-" + key, key + KEY_SHAPES[(i + 1) % len(KEY_SHAPES)]]
+    return out
+
+
+PASSWORD_TEMPLATES = ["password: %s", "password=%s", "Password = %s", "PASSWORD: %s", "contraseña: %s", "contraseña es %s",
+                      "la contraseña de sudo es %s", "my password is %s", "the password was %s", "clave: %s", "passwd: %s",
+                      "DB_PASSWORD=%s", 'password = "%s"', '{"password": "%s"}', "password: '%s'", "sudo password is %s",
+                      "password for db: %s", "line one\\npassword: %s", "line one\npassword: %s", "hola\\n  la password: %s ok",
+                      "mypassword of password: %s", "password: password: %s", "password:password: %s",
+                      "password = getenv(\"A\")\npassword: %s", "CONTRASEÑA: %s", "la clave era %s", "la clave será %s",
+                      "password: %s, user: ana", "password is: %s", "the root password is %s", "the password is %s.",
+                      "la contraseña es %s, ok", "password: %s.", "password: %s)", "password = %s;", "(password: %s)"]
+PASSWORD_VALUES = REAL_PASSWORDS + ACCEPTED + ["Mexico lindo", "correct horse battery", "${DB_PASSWORD}", "<your-password>",
+                                               "********", "obligatoria", 'os.getenv("X")', "getenv(x)hunter2", "abc12"]
+
+
+def differential_inputs(wide=False):
+    """(tag, text): the rows of this file and UAK-252's, the review rows, every key shape in every placement, and every
+    password value in every template; WIDE adds random joins of their pieces (the hand-in's 10,000)."""
+    items = [("row", t) for _, t, _, _ in BLOCK] + [("row", t) for _, t in PASS]
+    items += [(tag, t) for tag, t, _ in HELD] + [("must-pass", t) for _, t in PASSES]
+    items += [("row", t) for _, t, _ in agree.SHARED] + [("key", t) for _, t, _ in agree.GUARD_DIFFERS] + [
+        ("key", t) for _, t in agree.OWN] + [("key", t) for t in agree.IN_THE_RUN]
+    items += [(tag, t) for tag, t in REVIEW]
+    items += [("key", t) for t in key_placements()]
+    items += [("password", tpl % v) for tpl in PASSWORD_TEMPLATES for v in PASSWORD_VALUES]
+    seen, out = set(), []
+    for tag, t in items:
+        if t not in seen:
+            seen.add(t)
+            out.append((tag, t))
+    if wide:
+        rng = random.Random(283)
+        pieces = ([k for k in KEY_SHAPES] + [tpl % v for tpl in PASSWORD_TEMPLATES for v in PASSWORD_VALUES[:9]] +
+                  [t for _, t in PASSES] + [t for _, t in REVIEW] + ["the", "is", "=", ":", '"', "'", "\\n", "\n", "-", "_"])
+        while len(out) < 10000:
+            t = "".join(rng.choice(pieces) + rng.choice(("", " ", "-", "\\n", "\n", "\t")) for _ in range(rng.randint(2, 4)))
+            if t not in seen:
+                seen.add(t)
+                out.append(("random", t))
+    return out
+
+
+def differential(ctx, wide=False):
+    items = differential_inputs(wide)
+    if os.name == "nt" and not wide:
+        # A program costs 20-50 ms on Git Bash: Windows reads every tenth input (the same code reads all on Linux and
+        # macOS), which still puts each key shape in several placements.
+        items = items[::10]
+    texts = [t for _, t in items]
+    before = [rc for rc, _ in check_many(ctx, texts, MAIN_CHECK_PROMPT)]
+    after = [rc for rc, _ in check_many(ctx, texts)]
+    lost = [(tag, t) for (tag, t), b, a in zip(items, before, after) if b == 2 and a == 0]
+    gained = [(tag, t) for (tag, t), b, a in zip(items, before, after) if b == 0 and a == 2]
+    return items, before, after, lost, gained
+
+
+# Where this task holds back what main let pass: its named kinds and sentences (tags of HELD), the key shapes that
+# secret_like and secret-scan refuse, and keys or passwords placed where main missed them (glued, a hook's second line).
+GAINED_TAGS = {"sentence", "lookup", "address", "header", "token", "json", "key", "password", "random"} | NEW_HELD
+
+
+def nothing_held_back_today_passes(ctx, wide=None):
+    wide = ctx.get("wide") if wide is None else wide
+    items, before, after, lost, gained = differential(ctx, wide)
+    expect(len(INTENDED_PASSES) == INTENDED_COUNT, "%d intended passes, %d expected" % (len(INTENDED_PASSES), INTENDED_COUNT))
+    bad = ["main held back, now passes: %r" % agree.shown(t) for _, t in lost if t not in INTENDED_PASSES]
+    bad += ["intended pass %r is not a pass" % agree.shown(t) for t in INTENDED_PASSES if t not in [x for _, x in lost]]
+    bad += ["now held back, %s: %r" % (tag, agree.shown(t)) for tag, t in gained if tag not in GAINED_TAGS]
+    keys = sum(1 for tag, _ in items if tag == "key")
+    part = 10 if os.name == "nt" and not wide else 1
+    expect(len(items) >= (10000 if wide else 2000) // part and keys >= 40 * len(KEY_SHAPES) // part,
+           "too few inputs: %d (%d keys)" % (len(items), keys))
+    expect(not bad, "; ".join(bad[:40]))
+    return "%d inputs (%d key placements of %d shapes): main held back %d, this %d; %d pass now that main held back " \
+           "(%d intended), %d held back now that main let pass (%s)" % (
+               len(items), keys, len(KEY_SHAPES), before.count(2), after.count(2), len(lost), INTENDED_COUNT, len(gained),
+               ", ".join("%s %d" % (k, sum(1 for tag, _ in gained if tag == k)) for k in sorted(set(t for t, _ in gained))))
+
+
+def what_passed_still_passes(ctx):
+    """Every row that must pass (the task's, this file's, the review's that main let pass and no new kind names) passes,
+    and the review rows get main's answer except where this task holds back more on purpose."""
+    rows = [t for _, t in PASSES] + [t for _, t in PASS]
+    got = check_many(ctx, rows)
+    wrong = ["%r -> rc %d %s" % (t, rc, kind_of(line)) for t, (rc, line) in zip(rows, got) if rc != 0]
+    texts = [t for _, t in REVIEW]
+    before = check_many(ctx, texts, MAIN_CHECK_PROMPT)
+    after = check_many(ctx, texts)
+    for (tag, t), (b, _), (a, line) in zip(REVIEW, before, after):
+        want = 2 if tag in NEW_HELD else b
+        if a != want:
+            wrong.append("review %s %r: main %d, now %d (%s), want %d" % (tag, agree.shown(t), b, a, kind_of(line), want))
+    expect(len(REVIEW) >= 200 and not wrong, "; ".join(wrong) or "%d review rows" % len(REVIEW))
+    return "%d rows pass; %d review rows: %d held back by main, %d now (%d on purpose)" % (
+        len(rows), len(REVIEW), sum(1 for b, _ in before if b == 2), sum(1 for a, _ in after if a == 2),
+        sum(1 for tag, _ in REVIEW if tag in NEW_HELD))
+
+
+def a_line_of_a_hook_message_is_read(ctx):
+    """Through the hook a newline is \\n: a key or a password at the start of a later line is held back, and its place
+    is the line and column the person sees."""
+    key = SK + "admin-" + mixed(40, 350)
+    cases = [("first line\n" + key, "API key", 2, 1), ("hola\npassword: hunter2!", "password", 2, 1),
+             ("a\nb\n  " + NPM + " c", "npm token", 3, 3), ("x\n" + "DATABASE_URL=" + ADDRESSES[0], "address with a password", 2, 14),
+             ("uno\ndos\nla contraseña es Mexico_lindo", "password", 3, 4),
+             ("set it:\nexport GITHUB_TOKEN=abc", "token", 2, 1), ("x\n\tSECRET_KEY='dev'", "secret key", 2, 2)]
+    wrong = []
+    for text, kind, line, col in cases:
+        for how in (hook, check_file):
+            out = how(ctx, text)
+            want = "(%s, line %d, column %d," % (kind, line, col)
+            if out.returncode != 2 or want not in out.stderr:
+                wrong.append("%s %r: want %s, got %d %s" % (how.__name__, text, want, out.returncode, out.stderr[:160]))
+    for text in ("first line\nsecond line", "line one\nthe password reset email is broken", "a\\nb\nc"):
+        out = hook(ctx, text)
+        if out.returncode != 0:
+            wrong.append("hook %r held back: %s" % (text, out.stderr[:160]))
+    expect(not wrong, "; ".join(wrong))
+    return "%d messages, through the hook and check-prompt" % len(cases)
+
+
+def what_is_shown_is_clean(ctx):
+    """The message names the kind, the place and the first four characters of the match, which start at the kind's
+    prefix or key word: at most one character of a long token, none of a password. No control character reaches the
+    terminal, whatever surrounds the secret (read as bytes)."""
+    cases = [("the password is hunter_two", "pass"), ("la contraseña es Mexico_lindo", "cont"), ("CONTRASEÑA: Hunter2024!", "CONT"),
+             ('{"password": "secreto"}', "pass"), ("DATABASE_URL=" + ADDRESSES[0], "post"), ("token " + JWT, JWT[:4]),
+             ("x " + NPM, "npm_"), ("x " + HF, HF[:4]), ("x " + SENDGRID, SENDGRID[:4]), ("x " + XAPP, "xapp"),
+             ("Authorization: Bearer " + mixed(30, 351), "Auth"), ("curl -u admin:hunter2 x", "-u "),
+             ("export OPENAI_KEY=abc123", "expo"), ("GITHUB_TOKEN=abcdef", "GITH"), ("aws_secret_access_key = " + AWS_SECRET, "aws_")]
+    wrong = []
+    for text, four in cases:
+        out = check_file(ctx, text)
+        if out.returncode != 2 or 'starts with "%s")' % four not in out.stderr:
+            wrong.append("%r: want %r in %r" % (text, four, out.stderr[:200]))
+    junk = "".join(chr(c) for c in list(range(1, 9)) + list(range(11, 32)) + [127])
+    for text in (junk + "\npassword: hunter2!" + junk, "\x1b]0;x\x07" + "AK" + "IA" + upper(16, 352) + "\x1b[2J",
+                 "\x1b[31m" + NPM + "\x08\x08", junk + "\n" + "Authorization: Bearer " + junk + mixed(20, 353),
+                 "\x1b[31m" + "postgres" + "://u:" + PW + "@h\x07", "curl -u\x0b\x0cadmin:hunter2 https://x"):
+        (ctx["tmp"] / "junk.txt").write_bytes(text.encode("utf-8"))
+        out = subprocess.run([ctx["bash"], "-c", '"$1" check-prompt "$(cat junk.txt)"', "guard", guard(ctx["pkg"])],
+                             capture_output=True, cwd=str(ctx["tmp"]), env=env(), timeout=60)
+        bad = sorted(set(b for b in out.stderr if (b < 32 and b != 10) or b >= 127))
+        if out.returncode != 2 or bad:
+            wrong.append("%r: rc %d, bytes %r in %r" % (text[:30], out.returncode, bad, out.stderr[:160]))
+    expect(not wrong, "; ".join(wrong))
+    return "%d kinds show their prefix; messages with control bytes print none" % len(cases)
+
+
+def timed_hook(ctx, text):
+    started = time.monotonic()
+    out = hook(ctx, text)
+    return out, time.monotonic() - started
+
+
+def work(ctx, text):
+    """The programs check_prompt starts for TEXT (grep, awk, tr, wc), counted in one bash: each is a function that
+    appends a mark to a file and runs the program."""
+    (ctx["tmp"] / "work-fn.sh").write_text(function_source(ctx).replace("  exit 2\n}", "  return 2\n}"), encoding="utf-8",
+                                           newline="\n")
+    (ctx["tmp"] / "work-in.txt").write_text(text, encoding="utf-8", newline="\n")
+    drive = ('LC_ALL=C; export LC_ALL; NL=$\'\\n\'; SHORT=1024; [ "${BASH_VERSINFO[0]}" -ge 4 ] || SHORT=0; here=.; '
+             'bash() { :; }; : > marks; for p in grep awk tr wc; do eval "$p() { printf x >> marks; command $p \\"\\$@\\"; }"; '
+             'done; . ./work-fn.sh; t=$(cat work-in.txt); check_prompt "$t" 2>/dev/null; rc=$?; '
+             'printf "%s %s" "$rc" "$(command wc -c < marks)"')
+    out = subprocess.run([ctx["bash"], "-c", drive], capture_output=True, text=True, cwd=str(ctx["tmp"]), env=env(), timeout=600)
+    rc, n = out.stdout.split()
+    return int(rc), int(n)
+
+
+def timed_driver(ctx, text):
+    """Seconds of one check_prompt over TEXT in one bash (the function alone: no hook, no JSON), the best of three."""
+    (ctx["tmp"] / "time-fn.sh").write_text(function_source(ctx).replace("  exit 2\n}", "  return 2\n}"), encoding="utf-8",
+                                           newline="\n")
+    (ctx["tmp"] / "time-in.txt").write_text(text, encoding="utf-8", newline="\n")
+    drive = ('LC_ALL=C; export LC_ALL; NL=$\'\\n\'; SHORT=1024; [ "${BASH_VERSINFO[0]}" -ge 4 ] || SHORT=0; here=.; '
+             'bash() { :; }; . ./time-fn.sh; t=$(cat time-in.txt); check_prompt "$t" 2>/dev/null; printf "%s" "$?"')
+    best = None
+    for _ in range(3):
+        started = time.monotonic()
+        out = subprocess.run([ctx["bash"], "-c", drive], capture_output=True, text=True, cwd=str(ctx["tmp"]), env=env(),
+                             timeout=600)
+        took = time.monotonic() - started
+        expect(out.stdout == "0", "the driver answered %r %s" % (out.stdout, out.stderr[-200:]))
+        best = took if best is None else min(best, took)
+    return best
+
+
+def a_match_costs_the_same_in_a_longer_message(ctx):
+    """The same 500 matches, alone and followed by 300 KB of plain text: a scan that reads the rest of the message at
+    each match (`${text#*"$p"}`, or a copy of the rest) pays 500 times the 300 KB (2.4 times slower with 100 KB, a
+    mutant measured on 2026-12-04); this one reads a window of 12 KB per match (1.2 times). A ratio of times on the
+    same machine, so a slow or loaded machine does not change it."""
+    matches = "\n".join("password: process.env.DB_PASSWORD_%d ok" % i for i in range(500))
+    plain = ("the build passed and the parser keeps the last line of the file " * 4700)[:300000]
+    alone, padded = timed_driver(ctx, matches), timed_driver(ctx, matches + "\n" + plain)
+    said = "500 matches: %.2f s alone, %.2f s with 300 KB after them" % (alone, padded)
+    expect(padded < 1.6 * alone + 0.2, said)
+    return said
+
+
+def a_long_message_is_answered_quickly(ctx):
+    """100 KB with a password near its end, 100 KB that passes, and a thousand matches (each line, and one line). The
+    work is counted (the programs started do not grow with the matches) and the time is bounded loosely (a loaded
+    machine meets it); the times are printed, and CI's are the ones the acceptance reads (1 s and 3 s). How a match's
+    cost does not grow with the message's length: a_match_costs_the_same_in_a_longer_message."""
+    prose = ("the build passed and the parser keeps the last line of the file, " * 1600)[:100000]
+    lookups = "\n".join("password: process.env.DB_PASSWORD_%d ok" % i for i in range(1000))
+    one_line = " ".join("password: process.env.DB_PASSWORD_%d" % i for i in range(1000))
+    cases = [("100 KB, a password near its end", prose + " password: hunter_2x!", 2, 1.0),
+             ("100 KB that passes", prose + " the password reset email is broken", 0, 1.0),
+             ("1000 matches that pass, then a password", lookups + "\npassword: hunter2!", 2, 3.0),
+             ("1000 matches on one line", one_line, 0, 3.0),
+             ("1000 keys of a near shape", " ".join(SK + "learn-model-%d-version-two" % i for i in range(1000)), 0, 3.0)]
+    wrong, said = [], []
+    for label, text, rc, bound in cases:
+        expect(len(text) >= 30000, label)
+        got, n = work(ctx, text)
+        if got != rc or n > 12:
+            wrong.append("%s: rc %d (want %d), %d programs started" % (label, got, rc, n))
+        best = None
+        for _ in range(2):
+            out, took = timed_hook(ctx, text)
+            best = took if best is None else min(best, took)
+            if out.returncode != rc:
+                wrong.append("%s: the hook answered %d" % (label, out.returncode))
+            if took <= bound:
+                break
+        said.append("%s %.2f s, %d programs" % (label, best, n))
+        if best > 3 * bound:
+            wrong.append("%s took %.1f s (bound %.0f s on CI, %.0f s here)" % (label, best, bound, 3 * bound))
+    expect(not wrong, "; ".join(wrong))
+    return "; ".join(said)
+
+
+TESTS += [a_password_said_in_a_sentence_is_held_back, a_value_must_be_the_lookup, a_long_message_is_answered_quickly,
+          a_match_costs_the_same_in_a_longer_message, an_address_with_a_password_is_held_back, a_bearer_line_is_held_back, a_token_of_another_service_is_held_back,
+          a_password_in_json_is_held_back, what_passed_still_passes, nothing_held_back_today_passes,
+          a_line_of_a_hook_message_is_read, what_is_shown_is_clean]
+
+
+def review_table(ctx, wide):
+    """The hand-in's table: each review row with main's answer and this one's, then the differential's counts and
+    every input whose answer changed."""
+    texts = [t for _, t in REVIEW]
+    before = check_many(ctx, texts, MAIN_CHECK_PROMPT)
+    after = check_many(ctx, texts)
+    word = {0: "pass", 2: "block"}
+    for (tag, t), (b, _), (a, line) in zip(REVIEW, before, after):
+        print("%-17s main=%-5s now=%-5s %s%s" % (tag, word.get(b, b), word.get(a, a), agree.shown(t),
+                                                 "" if a == 0 else "  [%s]" % kind_of(line)))
+    print(nothing_held_back_today_passes(ctx, wide))
+    items, before, after, lost, gained = differential(ctx, wide)
+    for tag, t in gained:
+        print("gained %-10s %s" % (tag, agree.shown(t)))
+    for tag, t in lost:
+        print("LOST   %-10s %s" % (tag, agree.shown(t)))
+
+
+MAIN_CHECK_PROMPT = r'''check_prompt() {
+  text=$1
+  hit=
+  local m= tok rest seg p v s r after sym='*[0-9!@#$%^&*_+?~-]*' sep pre n c
+  # A key starts at a word boundary. sk-: a documented prefix (OpenAI proj/svcacct/admin/None, Anthropic ant,
+  # OpenRouter or-v1, Langfuse lf; sk_live_/rk_test_: Stripe), `sk-` and 32 or more letters and digits, or a UUID.
+  # Otherwise a body that mixes in digits counts only when a run of 16 or more letters and digits holds one: a random
+  # key does, a name does not. Why: "task-assignment-notification-service" (audit, Oct 2026) and
+  # "use sk-learn-<digits>-<letters> model" (2026-12-03) were blocked as keys.
+  # Each grep runs only when its literal prefix is in the text (case is a builtin; most messages have none).
+  case "$text" in *sk-*|*sk_*|*rk_*)
+    m=$(grep -Eo '(^|[^A-Za-z0-9])((sk-(proj|ant|live|test|svcacct|admin|None|lf|or-v1)[-_]|[sr]k_(live|test)_)[A-Za-z0-9_-]{16,}|sk-([A-Za-z0-9]{32,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}))' <<< "$text")
+    case "$text" in *sk-*) [ -n "$m" ] ||
+      while IFS= read -r tok; do
+        rest=${tok#*sk-}
+        while [ -n "$rest" ]; do
+          seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
+          case "$seg" in *[0-9]*) [ "${#seg}" -lt 16 ] || { m=$tok; break 2; };; esac
+        done
+      done <<< "$(grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}' <<< "$text")";;
+    esac
+    m=${m%%"$NL"*}
+    case "$m" in [sr]k[-_]*) ;; ?*) m=${m#?};; esac
+    case "$m" in '') ;; [sr]k_*) hit='Stripe key';; *) hit='API key';; esac;;
+  esac
+  [ -n "$hit" ] || case "$text" in *gh[pousr]_*|*github_pat_*)
+    m=$(grep -Eo 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}' <<< "$text") && hit='GitHub token';;
+  esac
+  [ -n "$hit" ] || case "$text" in *AKIA*|*ASIA*) m=$(grep -Eo 'AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}' <<< "$text") && hit='AWS key';; esac
+  [ -n "$hit" ] || case "$text" in *AIza*) m=$(grep -Eo 'AIza[0-9A-Za-z_-]{35}' <<< "$text") && hit='Google API key';; esac
+  [ -n "$hit" ] || case "$text" in *xox*) m=$(grep -Eo 'xox[abprs]-[A-Za-z0-9-]{10,}' <<< "$text") && hit='Slack token';; esac
+  [ -n "$hit" ] || case "$text" in *'PRIVATE KEY-----'*) m=$(grep -Eo -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' <<< "$text") && hit='private key';; esac
+  # A password is a whole word, then `:`, `=`, or the word is/es/of sudo…, then a value with a digit or a symbol:
+  # "the password reset email is broken" is a bug report (audit: blocked, and so was "La contraseña es obligatoria").
+  # The prefilter folds ASCII case as grep -i does in the C locale.
+  # A value that is code or a placeholder is not a password (2026-12-03, a friend of the maintainer, again and again:
+  # `password = os.getenv("DB_PASSWORD")`, `password: ********`): a lookup (getenv(, process.env., ENV[, os.environ),
+  # ${NAME}, $NAME, <words>, a run of * or x, an identifier with no digit, a length rule (min-8-caracteres). It still
+  # counts when it holds a comma or its line goes on with a quote: a default such as `|| "hunter2!"` is a password.
+  [ -n "$hit" ] || case "$text" in *[Pp][Aa][Ss][Ss][Ww]*|*[Cc][Ll][Aa][Vv][Ee]*|*[Cc][Oo][Nn][Tt][Rr][Aa][Ss][Ee]*)
+    while IFS= read -r p; do
+      v=${p##*[[:space:]:=]}   # the value, as `sed 's/.*[[:space:]:=]//'` read it before
+      case "$v" in $sym) ;; *) continue;; esac
+      s=${v#[\"\'\`]}; s=${s%[;,]}; s=${s%[\"\'\`]}
+      after=${text#*"$p"}; after=${after%%"$NL"*}; after=${after%%'\n'*}
+      case "$v" in *,*) m=$p; hit='password'; break;; esac
+      case "$after" in *[\"\'\`]*) m=$p; hit='password'; break;; esac
+      case "$s" in *getenv\(*|*process.env.*|*ENV\[*|*os.environ*) continue;; esac
+      r=$s
+      case "$r" in '${'*'}') r=${r#??}; r=${r%?};; '$'*) r=${r#?};; '<'*'>') r=${r#?}; r=${r%?}; r=${r//-/_};; esac
+      case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) continue;; esac
+      case "$s" in *[!*]*) ;; *) continue;; esac
+      case "$s" in *[!xX]*) ;; *) continue;; esac
+      grep -Eiq '^(min|max)(imo|imum|ima)?[-_]?[0-9]{1,3}[-_]?(caracteres|caracter|characters|character|chars|char|digitos|digits|letras|letters)$' <<< "$s" && continue
+      m=$p; hit='password'; break
+    done <<< "$(grep -Eio '(^|[^A-Za-z])(contrase(n|ñ|\\u00f1)a|password|passwd|clave)([[:space:]]+(de|of|for|del|para)[[:space:]]+[^[:space:]]+)?[[:space:]]*(:|=|[[:space:]](es|is|sudo|root|admin)[[:space:]:=]+)[[:space:]]*[^[:space:]]{6,}' <<< "$text")"
+    case "$m" in [A-Za-z]*) ;; ?*) m=${m#?};; esac;;
+  esac
+  [ -z "$hit" ] && return 0
+  m=${m%%"$NL"*}
+  # Where it is: line and column of the match (a hook payload keeps its newlines as \n), and its first 4 characters.
+  # A column counts characters: the UTF-8 continuation bytes are dropped first.
+  case "$text" in *"$NL"*) sep=$NL;; *) sep='\n';; esac
+  pre=${text%%"$m"*}; c=${pre##*"$sep"}
+  if [ "$sep" = "$NL" ]; then n=$(printf '%s' "$pre" | wc -l); else n=$(printf '%s' "$pre" | grep -o '\\n' | wc -l); fi
+  c=$(printf '%s' "$c" | tr -d '\200-\277')
+  printf 'UAK_GUARD: your message looks like it contains a secret (%s, line %d, column %d, starts with "%s"); it was NOT sent to the agent.\n' \
+    "$hit" "$((n + 1))" "$((${#c} + 1))" "${m:0:4}" >&2
+  printf '%s\n' '- Put it in .env (git-ignored) from your editor; the agent only needs the variable name.' \
+    '- If you already pasted it elsewhere, rotate it.' \
+    '- Run sudo commands yourself; the agent never needs your password.' >&2
+  # The black box gets the kind only: no character of the value, no place.
+  bash "$here/bb" auto guard prompt "a message was held back as a secret: $hit" >/dev/null 2>&1 || true
+  exit 2
+}
+'''
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case")
     parser.add_argument("--table", action="store_true", help="print each row and the guard's exit code")
+    parser.add_argument("--review", action="store_true", help="print main's answer and this one's for each review row")
+    parser.add_argument("--wide", action="store_true", help="with --review or --case: 10,000 inputs in the differential")
     args = parser.parse_args()
     ok_all = True
     with tempfile.TemporaryDirectory(prefix="uak-prompt-table-") as tmp:
@@ -241,10 +952,14 @@ def main():
                 shown = shown if len(shown) <= 48 else shown[:44] + "…"
                 print("%-11s want=%-5s got=%-5s %s" % (tag, "block" if kind else "pass", "block" if rc == 2 else "pass", shown))
             return 0
+        if args.review:
+            review_table(ctx, args.wide)
+            return 0
         for test in TESTS:
             if args.case and test.__name__ != args.case:
                 continue
             try:
+                ctx["wide"] = args.wide
                 print("PASS %s (%s)" % (test.__name__, test(ctx)))
             except Exception as exc:  # noqa: BLE001
                 ok_all = False
