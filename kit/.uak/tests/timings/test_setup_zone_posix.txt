@@ -1,0 +1,5 @@
+# measured 2026-12-04 47294247943
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 55.4 s (47294247943), macos 113.2 s (47294247943), windows 135.2 s (47294247943)
+# why: UAK-296, subprocess runs of bin/clock (the property table runs 65 zones in up to three environments) and one browser case; a loaded local Linux run took 160 s
+ci 142
+windows 169
