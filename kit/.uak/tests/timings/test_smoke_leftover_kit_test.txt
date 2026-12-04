@@ -1,3 +1,3 @@
-ci 12
+ci 20
 windows 30
-# local 9.1 s wall on a loaded Linux box x 1.25; windows is an estimate (not measured: three smoke runs, git forks are slower there)
+# first CI run of the 3-test version: Windows 14 s, macOS 9 s (x1.25 = 18 and 12); the version with the ast rows runs about twice as long locally (11 s), so both are doubled and rounded up

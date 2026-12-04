@@ -55,20 +55,70 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
   [ -n "$tests" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: no .uak/tests/test_*.py found.' >&2; exit 2; }
   # UAK-267: a light install keeps a kit test the project edited but not test_hack.py, the helper it imports: that file cannot
   # run here (ModuleNotFoundError), so it is left out, named, and counted in the result line. With test_hack.py present (the
-  # kit's repository, install.sh --with-tests) this block does nothing and every file runs. Any other import error still fails.
-  left_out=0 helper=test_hack   # no literal path: kit_lint refuses a test file named by hand in smoke
+  # kit's repository, install.sh --with-tests) this block does nothing and every file runs. Which files import the helper is
+  # decided by parsing (ast), in one python process for all: a module-level `import test_hack`, `import a, test_hack`,
+  # `from test_hack import x`, outside a try that catches ImportError. A comment, a docstring, `pkg.test_hack`, a relative
+  # import, an import inside a function, a guarded import and a file that does not parse are NOT left out: they run, and a
+  # failure is loud. The installed project has no list of the kit's test file names (installed-files.txt lists no kept test),
+  # so the rule is the import itself: a test that imports the helper at module level cannot run without it, and it is said.
+  left_out=0 left_names='' helper=test_hack   # no literal path: kit_lint refuses a test file named by hand in smoke
   if [ ! -f ".uak/tests/$helper.py" ]; then
+    leave_code='import ast, sys
+CATCH = ("ImportError", "ModuleNotFoundError", "Exception", "BaseException")
+def catches(h):
+    t = h.type
+    if t is None:
+        return True
+    for n in (t.elts if isinstance(t, ast.Tuple) else [t]):
+        name = n.id if isinstance(n, ast.Name) else (n.attr if isinstance(n, ast.Attribute) else "")
+        if name in CATCH:
+            return True
+    return False
+def imports(stmts):
+    for st in stmts:
+        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if isinstance(st, ast.Import) and any(a.name == "test_hack" for a in st.names):
+            return True
+        if isinstance(st, ast.ImportFrom) and st.module == "test_hack" and not st.level:
+            return True
+        if isinstance(st, ast.Try) or st.__class__.__name__ == "TryStar":
+            guarded = any(catches(h) for h in st.handlers)
+            if (not guarded and imports(st.body)) or any(imports(h.body) for h in st.handlers) or imports(st.orelse) or imports(st.finalbody):
+                return True
+            continue
+        for field in ("body", "orelse"):
+            sub = getattr(st, field, None)
+            if isinstance(sub, list) and imports([x for x in sub if isinstance(x, ast.stmt)]):
+                return True
+        for case in getattr(st, "cases", []):
+            if imports(case.body):
+                return True
+    return False
+for f in sys.argv[1:]:
+    try:
+        with open(f, "rb") as fh:
+            tree = ast.parse(fh.read(), f)
+    except Exception:
+        continue
+    if imports(tree.body):
+        print(f)'
+    leave=$(cd .uak/tests && "$python_runtime" -I -c "$leave_code" $tests 2>/dev/null | tr -d '\r' || :)
     kept=''
     for t in $tests; do
-      if grep -Eq '^[[:space:]]*(import|from)[[:space:]]+(.*[^A-Za-z0-9_])?test_hack([^A-Za-z0-9_]|$)' ".uak/tests/$t" 2>/dev/null; then
+      if printf '%s\n' "$leave" | grep -qx -- "$t"; then
         printf 'Left out: .uak/tests/%s imports test_hack, which is not installed (a kit test kept by the light install; the kit'"'"'s suite runs in the kit'"'"'s repository).\n' "$t"
-        left_out=$((left_out + 1))
+        left_out=$((left_out + 1)); left_names="$left_names .uak/tests/$t"
       else
         kept="$kept$t
 "
       fi
     done
     tests=$kept
+    if [ -z "$tests" ]; then
+      printf 'PACKAGE_UNVERIFIED: no test could run: %s test file%s left out because test_hack is not installed (kept kit tests; the kit'"'"'s suite runs in the kit'"'"'s repository).\n' "$left_out" "$([ "$left_out" -eq 1 ] || printf s)" >&2
+      exit 2
+    fi
   fi
   # CI runs the suite in shards (UAK-018: 15.6 min on one macOS job): UAK_SMOKE_TESTS names this shard's files, as
   # `scripts/kit_lint.py --ci-shards` prints them. Every name must be a test found here, or the shard fails: a typo never
@@ -112,6 +162,14 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
     fi
     printf 'Affected: %s of %s test files; left %s of %s test files for the merge gate (it runs the whole suite).\n' "$n_picked" "$n_all" "$((n_all - n_picked))" "$n_all"
     [ -z "$list_only" ] || exit 0
+    # UAK-267: a changed test file that was left out ran nowhere: with nothing else selected, nothing was verified.
+    if [ "$left_out" -gt 0 ] && [ "$n_picked" -eq 0 ]; then
+      for lt in $left_names; do
+        if grep -qx -- "$lt" "$aw/changed"; then
+          printf 'PACKAGE_UNVERIFIED: the changed test file %s was left out (test_hack is not installed) and no other test was selected: nothing ran.\n' "$lt" >&2; exit 2
+        fi
+      done
+    fi
     tests=$picked
     # The lint and the task's Verify run whatever the diff selected.
     for c in "$root/../scripts/kit_lint.py" "$root/scripts/kit_lint.py"; do
