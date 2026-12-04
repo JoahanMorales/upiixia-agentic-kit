@@ -1,0 +1,237 @@
+#!/usr/bin/env python3
+"""UAK-261: two reasons of the merge gate say the way out, and the gate decides as before.
+Why: "merge of an approved task falls to MERGE_HUMAN with 'Task-Base not available' after rewriting the base branch's
+history" (an agent, v6.9.0, 2026-12-01), and "merge gate sends every PR to the human because .uak/bin/smoke-project does
+not exist and setup never asked for it" (a project on v6.7.0, 2026-11-21): both reasons named nothing to do.
+The lost Task-Base shows only when neither the base nor the branch holds it (the base rewritten, the branch moved onto
+it): merging the base and handing in again keep the recorded base, so the reason says so, and names the way out that
+works there, a human merge on the forge (a merge commit or a squash) and `uak integrate ID`. Each test pastes the
+command the reason prints and checks that the work then goes on.
+Real Git, a local bare remote, the real gate; the smoke case uses the kit's real smoke and a stdlib Python server."""
+import argparse
+import os
+import re
+import tempfile
+import time
+from pathlib import Path
+
+import test_review_merge as rm
+import test_smoke_onboarding as tso
+from test_hack import Runner, expect, resolve_binary
+
+MERGE_ENV = {"UAK_REMOTE": "origin", "UAK_HUMAN": ""}
+
+
+def human_line(out):
+    m = re.search(r"^MERGE_HUMAN HACK-001 \| (.*)$", out.stdout, re.M)
+    expect(out.returncode == 3 and m, "the merge goes to the human (rc 3, MERGE_HUMAN): rc %d %s" % (
+        out.returncode, (out.stdout + out.stderr)[-1500:]))
+    return m.group(1)
+
+
+def merge(f, now, env=None):
+    e = dict(MERGE_ENV, UAK_AGENT="agent-1", UAK_NOW=str(now))
+    e.update(env or {})
+    return f.r.run([f.r.bash, ".uak/bin/uak", "merge", "HACK-001"], cwd=f.worktrees[0], env=e, allowed=None, timeout=480)
+
+
+def queued(f, reason):
+    q = f.show("queue/HACK-001.md")
+    expect("State: HUMAN" in q and ("Reason: " + reason) in q, "the human queue holds the reason: " + q)
+
+
+def hand_in(f, now):
+    f.hack(0, "done", "HACK-001", "--pr", "https://example.test/pull/1", "--evidence", "fixture", "--no-red", "fixture",
+           now=now)
+
+
+def rewritten_base(r, name):
+    """HACK-001 claimed on main M; main rewritten (M amended, force-pushed); the branch moved onto the new main."""
+    f = rm.fixture(r, name, count=1)
+    f.claim(0, "HACK-001")
+    old = f.main_head
+    r.g(f.seed, "commit", "--amend", "-q", "-m", "Fixture gates, rewritten")
+    r.g(f.seed, "push", "-q", "-f", "origin", "main")
+    wt = f.worktrees[0]
+    rm.publish(f, 0, "HACK-001")
+    r.g(wt, "fetch", "-q", "origin")
+    r.g(wt, "rebase", "-q", "--onto", "origin/main", old)
+    r.g(wt, "push", "-q", "-f", "origin", f.branches[0])
+    tip = r.g(wt, "rev-parse", "HEAD").stdout.strip()
+    hand_in(f, 1000010)
+    rm.judge(f)
+    rm.approve(f, "HACK-001", tip)
+    return f, old
+
+
+def set_claims_field(f, path, key, value):
+    """Rewrite one field of a claims file on the remote (what a record of an older kit, or a hand edit, leaves)."""
+    work = f.base / ("claims-edit-%d" % len(list(f.base.glob("claims-edit-*"))))
+    f.r.g(f.base, "clone", "-q", "--branch", "claims", f.remote, work)
+    p = work / path
+    text = p.read_text(encoding="utf-8")
+    text, n = re.subn(r"(?m)^%s: .*$" % re.escape(key), "%s: %s" % (key, value) if value else "%s: " % key, text)
+    expect(n == 1, "%s has one %s line" % (path, key))
+    p.write_text(text, encoding="utf-8")
+    f.r.g(work, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-qam", "fixture: " + key)
+    f.r.g(work, "push", "-q", "origin", "claims")
+
+
+def forge_merge(f, squash):
+    """A human merges the pull request on the forge: a merge commit, or a squash."""
+    h = f.base / ("forge-%s" % ("squash" if squash else "merge"))
+    f.r.g(f.base, "clone", "-q", f.remote, h)
+    f.r.g(h, "fetch", "-q", "origin", f.branches[0])
+    who = ["-c", "user.name=Human", "-c", "user.email=human@example.invalid"]
+    if squash:
+        f.r.g(h, "merge", "--squash", "FETCH_HEAD")
+        f.r.g(h, *who, "commit", "-q", "-m", "HACK-001 (#1)")
+    else:
+        f.r.g(h, *who, "merge", "--no-ff", "--no-edit", "FETCH_HEAD")
+    f.r.g(h, "push", "-q", "origin", "main")
+
+
+def paste_integrate(f, reason, now):
+    m = re.search(r"then (bash \.uak/bin/uak integrate HACK-001) records it", reason)
+    expect(m, "the reason prints the integrate command: " + reason)
+    out = f.r.run([f.r.bash, "-c", m.group(1)], cwd=f.worktrees[0],
+                  env=dict(MERGE_ENV, UAK_AGENT="agent-1", UAK_NOW=str(now)), allowed=None)
+    expect(out.returncode == 0 and "INTEGRATED" in out.stdout, "the pasted command records the forge merge: rc %d %s" % (
+        out.returncode, (out.stdout + out.stderr)[-800:]))
+    expect("State: INTEGRATED" in f.show("tasks/HACK-001.md"), "the record is INTEGRATED")
+
+
+def a_lost_task_base_names_the_way_out(r):
+    f, old = rewritten_base(r, "lost-base")
+    reason = human_line(merge(f, 1000030))
+    expect(reason.startswith("Task-Base not available: "), "the first words stay: " + reason)
+    for part in (old[:7], "rewritten or force-pushed", "neither the history of main nor the branch",
+                 "merging main into the branch and handing in again keep that base",
+                 "merges the pull request on the forge", "bash .uak/bin/uak integrate HACK-001"):
+        expect(part in reason, "the reason says %r: %s" % (part, reason))
+    for wrong in ("-s ours", "merge %s" % old[:7], "git rebase", "reset"):
+        expect(wrong not in reason, "the reason never suggests putting the old base back (%r): %s" % (wrong, reason))
+    queued(f, reason)
+    # What the reason says does not help, does not: the base merged in (nothing to take) and a new hand-in, approved.
+    wt = f.worktrees[0]
+    took = r.g(wt, "merge", "--no-edit", "origin/main")
+    r.g(wt, "-c", "user.name=A", "-c", "user.email=a@example.invalid", "commit", "-q", "--allow-empty", "-m", "Hand in again")
+    r.g(wt, "push", "-q", "origin", f.branches[0])
+    tip = r.g(wt, "rev-parse", "HEAD").stdout.strip()
+    hand_in(f, 1000031)
+    rm.approve(f, "HACK-001", tip, now=1000032)
+    again = human_line(merge(f, 1000033))
+    expect(again.startswith("Task-Base not available: ") and old[:7] in again,
+           "the gate answers the same after a base merge (%s) and a new hand-in: %s" % (took.stdout.strip(), again))
+    # The way out, done: a merge commit on the forge, then the pasted command.
+    forge_merge(f, squash=False)
+    paste_integrate(f, again, 1000040)
+    # A squash also works: the same state, the pasted command records it.
+    g, gold = rewritten_base(r, "lost-base-squash")
+    # No Task-Base recorded at all: the reason says that, never an empty SHA, and the decision is the same.
+    set_claims_field(g, "tasks/HACK-001.md", "Task-Base", "")
+    empty = human_line(merge(g, 1000030))
+    expect(empty.startswith("Task-Base not available: ") and "no Task-Base is recorded for HACK-001" in empty and
+           "claimed on  " not in empty and "bash .uak/bin/uak integrate HACK-001" in empty, "no recorded base: " + empty)
+    set_claims_field(g, "tasks/HACK-001.md", "Task-Base", gold)
+    forge_merge(g, squash=True)
+    paste_integrate(g, empty, 1000041)
+    return "named %s, the same after a base merge and a new hand-in; merge commit and squash integrate" % old[:7]
+
+
+def smoke_fixture(r):
+    """A sprint project with a stdlib web app and the kit's own smoke, and no .uak/bin/smoke-project on main."""
+    f = rm.fixture(r, "no-smoke", count=1)
+    seed = f.seed
+    (seed / ".uak/bin/smoke-project").unlink()
+    (seed / ".uak/bin/smoke").write_bytes((r.package / ".uak/bin/smoke").read_bytes())
+    tso.stdlib_app(seed, broken=False)
+    r.g(seed, "add", "-A")
+    r.g(seed, "commit", "-q", "-m", "fixture: a web app, the kit's smoke, no product smoke")
+    r.g(seed, "push", "-q", "origin", "main")
+    r.g(f.clones[0], "fetch", "-q", "origin", "main")
+    r.g(f.clones[0], "merge", "-q", "--ff-only", "origin/main")
+    r.g(f.worktrees[0], "reset", "-q", "--hard", "origin/main")
+    return f
+
+
+def push_main(f, name, change, paths=(".githooks/pre-commit",)):
+    h = f.base / name
+    f.r.g(f.base, "clone", "-q", f.remote, h)
+    change(h)
+    f.r.g(h, "add", "--", *paths)
+    f.r.g(h, "-c", "user.name=Human", "-c", "user.email=human@example.invalid", "commit", "-q", "-m", name)
+    f.r.g(h, "push", "-q", "origin", "main")
+    return h
+
+
+def a_missing_smoke_project_names_init_smoke(r):
+    f = smoke_fixture(r)
+    env = {"PATH": tso.py_shim(r) + os.pathsep + r.env.get("PATH", "")}
+    suggest = r.run([r.bash, ".uak/bin/lib/smoke-init.sh", "suggest"], cwd=f.clones[0], env=env).stdout.strip()
+    expect("init-smoke --command" in suggest and "app.server" in suggest, "uak start's line boots the app: " + suggest)
+    f.claim(0, "HACK-001")
+    tip = rm.publish(f, 0, "HACK-001")
+    hand_in(f, 1000010)
+    rm.judge(f)
+    rm.approve(f, "HACK-001", tip)
+    reason = human_line(merge(f, 1000030, env))
+    today = "Smoke red or product unverified: PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project; exit 2. (log: "
+    expect(reason.startswith(today), "the first words and today's reason stay: " + reason)
+    for part in ("main has no .uak/bin/smoke-project", suggest,
+                 "a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to main"):
+        expect(part in reason, "the reason says %r: %s" % (part, reason))
+    queued(f, reason)
+    # Another cause, with main still without the product smoke: today's reason, no init-smoke line.
+    hook = f.seed / ".githooks/pre-commit"
+    good = hook.read_bytes()
+    push_main(f, "broken-hook", lambda h: (h / ".githooks/pre-commit").write_bytes(good + b"\nif then\n"))
+    other = human_line(merge(f, 1000031, env))
+    expect(other.startswith("Smoke red or product unverified: ") and "init-smoke" not in other and
+           "has no .uak/bin/smoke-project" not in other and re.search(r"\(log: [^)]*\)$", other),
+           "a smoke red for another cause keeps today's reason: " + other)
+    # The way out, done: the printed line pasted in a checkout of main, a human commits the two files; the gate goes on.
+    port = str(tso.free_port())
+
+    def init_smoke(h):
+        (h / ".githooks/pre-commit").write_bytes(good)
+        out = r.run([r.bash, "-c", suggest], cwd=h, env=dict(env, UAK_PORT=port), allowed=None, timeout=180)
+        expect(out.returncode == 0 and "SMOKE_ADAPTER_CREATED" in out.stdout,
+               "the pasted line creates the product smoke: rc %d %s" % (out.returncode, (out.stdout + out.stderr)[-800:]))
+    # Only what the reason names (the boot left app/__pycache__ behind, which nobody commits).
+    push_main(f, "human-smoke", init_smoke,
+              (".githooks/pre-commit", ".uak/bin/smoke-project", ".uak/bin/.smoke-project.provenance"))
+    done = merge(f, 1000040, env)
+    expect(done.returncode == 0 and "INTEGRATED" in done.stdout, "the gate then runs the product smoke and merges: rc %d %s" % (
+        done.returncode, (done.stdout + done.stderr)[-1500:]))
+    return "init-smoke line printed, pasted, merged; another cause keeps today's reason"
+
+
+TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    tso.clean_env()
+    fails = 0
+    with tempfile.TemporaryDirectory(prefix="uak-gate-way-out-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp).resolve(), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ not in args.case:
+                continue
+            started = time.monotonic()
+            try:
+                note = test(runner)
+                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started), flush=True)
+            except Exception as exc:  # noqa: BLE001
+                fails += 1
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:3000]), flush=True)
+    print("GATE_REASONS_WAY_OUT_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

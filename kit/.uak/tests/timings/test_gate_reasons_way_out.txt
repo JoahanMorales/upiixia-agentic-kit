@@ -1,0 +1,3 @@
+ci 125
+windows 560
+# measured 2026-12-03 on the dev machine (100 s, load ~20) x1.25; windows from the neighbours ratio (test_merge_affected, test_review_merge)
