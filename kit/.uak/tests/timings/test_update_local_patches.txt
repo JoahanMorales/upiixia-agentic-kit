@@ -1,0 +1,4 @@
+# measured 2026-12-03 locally (no CI run yet)
+# each entry is ceil(MAXIMUM over the runs read) + 1 s: Linux 47 s local; to be set from the first CI run
+ci 60
+windows 120
