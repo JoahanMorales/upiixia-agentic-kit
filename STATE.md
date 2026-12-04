@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796403819
+Updated: 1796403844
 AVAILABLE: (28; last 12) ... UAK-303 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-319 UAK-320 
 CLAIMED: UAK-248 UAK-249 UAK-255 UAK-268 UAK-279 UAK-280 UAK-283 UAK-292 UAK-296 UAK-302 UAK-305 UAK-312 UAK-313 UAK-314 UAK-315 
 BLOCKED: -
@@ -36,11 +36,11 @@ UAK-318 | REVIEW | kit-a38 | until 1796489918
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796399862 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-313 Paths: kit/.uak/bin/lib/untrusted.sh, kit/.uak/bin/lib/untrusted.py, kit/.uak/bin/lib/memory.sh#mem_sel
 - 1796399869 | allow | JoahanMorales | test change: UAK-313 | Why: One line of the_cut_keeps_whole_letters in test_lesson_read_cap.py pins the old form of a byte that is not UTF-8 
 - 1796400012 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-283 | Why: scope or criteria fixed before review
 - 1796401181 | UAK-313 | invalid byte = one ?; U+FE0F/ZWJ/ZWNJ = ? on purpose; always source untrusted.sh | Why: one cleaner, one contract
 - 1796403819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-292 Paths: kit/.uak/bin/lib/cache.sh#rc_lock,#rc_reap,#rc_held,#rc_unlock,#rc_get,#rc_put,#cache_put, kit/.
+- 1796403844 | allow | JoahanMorales | test change: UAK-292 | Why: Three cases of test_read_cache.py pin the old cache lock's files (lock/pid, a reaper lock) that UAK-291's lock do
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
