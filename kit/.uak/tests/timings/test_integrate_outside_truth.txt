@@ -1,4 +1,7 @@
 # measured 2026-12-03 47224848826: group time on Linux (suite 2) 36.9 s, on macOS (suite 1) 97.0 s, on Windows (shard 1) 231.7 s
 # rule: max x 1.25 rounded up, never less than max + 2 s (`ci` over Linux and macOS, `windows` over Windows)
-ci 122
-windows 290
+# UAK-260 after the reject: ten pasted lines whose whole record is read, four more table rows; an estimate from local runs
+# of the file of before and after (50 s and 57 s on 6 cores at a load of 4, x 1.14): Linux 42.1 s, macOS 110.6 s,
+# Windows 264.1 s, to be measured on CI
+ci 139
+windows 331

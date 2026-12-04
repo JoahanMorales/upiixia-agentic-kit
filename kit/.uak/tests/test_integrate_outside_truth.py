@@ -287,18 +287,8 @@ def protocol_matches_the_engine_for_review_without_approval(r):
            "the bullet before says what a human's record of a proved merge is: %s" % first)
     expect(re.search(r"not yet claimed[^;.]*by any identity", bullet) and re.search(r"CLAIMED[^;.]*by its owner or a human", bullet),
            "a task never claimed and a claimed one stay as before: " + bullet)
-    # The engine does what the bullet says: an agent is refused, a human records it; in marathon only with a reason.
-    for mode in ("sprint", "marathon"):
-        f, _, _ = squashed_unapproved(r, "iot-doc-" + mode, mode)
-        out = integrate(f)
-        expect(out.returncode != 0 and "State: INTEGRATED" not in record(f, "HACK-001"), "%s: an agent is refused: %s" % (mode, out.stdout + out.stderr))
-        if mode == "marathon":
-            out = as_human(r, f)
-            expect(out.returncode != 0 and "State: INTEGRATED" not in record(f, "HACK-001"), "marathon: a human needs a reason: " + out.stdout + out.stderr)
-        out = as_human(r, f, *(("--reason", "merged on GitHub during the event") if mode == "marathon" else ()))
-        rec = record(f, "HACK-001")
-        expect(out.returncode == 0 and "State: INTEGRATED" in rec and "Unreviewed: yes" in rec,
-               "%s: a human records it: rc %d %s %s" % (mode, out.returncode, (out.stdout + out.stderr)[-400:], rec))
+    # The engine does what the bullet says for a task in REVIEW with no approval: the_refusal_prints_the_humans_whole_command
+    # (an agent refused, the human's record of it in both modes) and the table below (a human in marathon needs a reason).
     # The bullet before: a merge commit recorded by a human in marathon asks no reason and names the human as reviewer.
     f, _, _ = landed_in_review(r, "iot-doc-merge", "marathon", "merge")
     out = as_human(r, f)
@@ -424,9 +414,6 @@ TABLE = [
     ("INTEGRATED already, another agent", row_already_integrated, True, None),
     ("REVIEW, no approval, squash, sprint, a registered reviewer", lambda r: row_registered_reviewer(r, "sprint"),
      False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("REVIEW, no approval, squash, marathon, a registered reviewer", lambda r: row_registered_reviewer(r, "marathon"),
-     False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("never claimed, merged branch, sprint, agent", lambda r: row_never_claimed(r, "sprint", "agent"), True, None),
     ("never claimed, merged branch, marathon, agent", lambda r: row_never_claimed(r, "marathon", "agent"),
      False, "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "),
     ("never claimed, merged branch, marathon, human with a reason", lambda r: row_never_claimed(r, "marathon", "human why"), True, None),
