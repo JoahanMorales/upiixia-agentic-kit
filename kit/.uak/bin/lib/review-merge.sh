@@ -2627,8 +2627,21 @@ land_ready() {
   done
   [ "$LAND_PR_REF" = "$(field "$RECORD" Branch)" ] && [ "$LAND_PR_BASE" = "$BASE" ] || {
     LAND_WHY="pull request #$n merges $LAND_PR_REF into $LAND_PR_BASE, not $ID's branch $(field "$RECORD" Branch) into $BASE"; return 1; }
-  if ! approval_check "$LAND_HEAD" "$PR_URL"; then
-    case "$RM_REASON" in 'GitHub API could not verify'*) LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for the approval of head ${LAND_HEAD:0:7} ($RM_REASON)"; return 1;; esac
+  # approval_check reads the forge itself in Review-Mode gh (the pull request, then its reviews) with a bare `gh`: while it
+  # runs, `gh` is this function, which sends each call through gh_read (UAK_FORGE_READ_SECONDS); gh_read's own background
+  # call, marked by LAND_GH_BOUND, execs the real gh, so a call stopped at the bound is the gh process itself.
+  gh() {
+    [ -z "${LAND_GH_BOUND:-}" ] || exec gh "$@"
+    local LAND_GH_BOUND=1 rc=0
+    gh_read "$TXROOT/land-gh" "$@" || rc=$?
+    cat "$TXROOT/land-gh"; [ "$rc" = 0 ] || { cat "$TXROOT/land-gh.err" >&2; cat "$TXROOT/land-gh.err" >> "$TXROOT/land-gh.why"; }
+    return "$rc"
+  }
+  rm -f "$TXROOT/land-gh.why"
+  v=0; approval_check "$LAND_HEAD" "$PR_URL" || v=$?
+  unset -f gh
+  if [ "$v" != 0 ]; then
+    case "$RM_REASON" in 'GitHub API could not verify'*) LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for the approval of head ${LAND_HEAD:0:7} ($RM_REASON$([ ! -s "$TXROOT/land-gh.why" ] || printf ': %s' "$(one_line "$(head -n 1 "$TXROOT/land-gh.why")" | cut -c 1-120)"))"; return 1;; esac
     LAND_WHY="no approval of the head ${LAND_HEAD:0:7} by a reviewer who is not the author ($RM_REASON). Another identity reviews that commit: bash .uak/bin/uak review $ID --sha $LAND_HEAD --verdict approve"; return 1
   fi
   case "$LAND_PR_MERGEABLE:$LAND_PR_MSTATE" in
@@ -2660,6 +2673,13 @@ land_run() {
       shift
     done
     [ -n "$LAND_ID" ] && [ -n "$LAND_REASON" ] || die "Usage: $(usage | grep -E '^land( |$)' | head -n 1)"
+    # The reason goes into the merge commit on the base (public, pushed): printable text only (tab, CR and LF become a
+    # space, any other control character `?`), 300 characters at most, and never a secret (secret_like, the claims scan),
+    # all checked here, before anything is read or written.
+    LAND_REASON=$(printf '%s' "$LAND_REASON" | tr '\t\r\n' '   ' | tr '\000-\037\177' '?')
+    [ "${#LAND_REASON}" -le 300 ] || die "land $LAND_ID: the reason has ${#LAND_REASON} characters; say it in 300 at most (it is the body of the merge commit). Nothing changed."
+    ch=$(printf '%s\n' "$LAND_REASON" | secret_like) &&
+      UAK_CODE=secret-refused conflict "land $LAND_ID: the reason holds something that looks like a secret ($ch); it would be pushed in the merge commit, which every clone can read. Say it without the value (rotate it if it was real). Nothing was merged or recorded."
     return 0
   fi
   gd=$(cd "$(git -C "$ROOT" rev-parse --absolute-git-dir)" 2>/dev/null && pwd -P) || gd=
@@ -2696,15 +2716,19 @@ land_run() {
   [ -z "$ch" ] || UAK_CODE=land-not-ready conflict "land $ID: the main checkout has changes to tracked files (${ch% }): land fast-forwards it after the merge; commit or stash them first. Nothing changed."
   land_ready "$repo" "$n" || rc=$?
   case $rc in
-    0) say "LAND $ID | checked: head ${LAND_HEAD:0:7} approved by $APPROVED_BY (author $(field "$RECORD" Owner)), mergeable ($LAND_PR_MSTATE), required checks green: $RM_CI_CHECKS"
+    0) # The title is the author's text, read from the forge: printable, 256 characters at most (GitHub's own cap), no secret.
+       ch=$(printf '%s' "$LAND_TITLE" | tr '\t\r\n' '   ' | tr '\000-\037\177' '?'); q=${ch:0:256}
+       ch=$(printf '%s\n' "$q" | secret_like) &&
+         UAK_CODE=secret-refused conflict "land $ID: the title of pull request #$n holds something that looks like a secret ($ch); it would be the subject of the merge commit. Its author renames it on the forge (rotate it if it was real). Nothing was merged or recorded."
+       say "LAND $ID | checked: head ${LAND_HEAD:0:7} approved by $APPROVED_BY (author $(field "$RECORD" Owner)), mergeable ($LAND_PR_MSTATE), required checks green: $RM_CI_CHECKS"
        if ! gh_read "$TXROOT/land-merge" pr merge "$n" -R "$repo" --merge --match-head-commit "$LAND_HEAD" \
-            --subject "Merge pull request #$n: $LAND_TITLE" --body "Landed $ID by $HUMAN: $(one_line "$LAND_REASON")"; then
+            --subject "Merge pull request #$n: $q" --body "Landed $ID by $HUMAN: $(one_line "$LAND_REASON")"; then
          UAK_CODE=land-not-ready conflict "land $ID: gh pr merge at head ${LAND_HEAD:0:7} did not succeed ($(cat "$TXROOT/land-merge.err" "$TXROOT/land-merge" 2>/dev/null | tr '\r\n' '  ' | sed 's/  */ /g;s/ $//' | cut -c 1-240)). Nothing was recorded. Run it again: bash .uak/bin/uak land $ID --reason \"…\"; if the forge merged it, land only records it; if the head moved, the new head needs its review first."
        fi
        rc=0; land_ready "$repo" "$n" || rc=$?
        [ "$rc" = 2 ] || UAK_CODE=${LAND_CODE:-land-not-ready} conflict "land $ID: the forge took the merge, but pull request #$n does not read as merged${LAND_WHY:+ ($LAND_WHY)} (a merge queue or auto-merge?). Nothing was recorded: run land $ID again once it is merged."
        m=$LAND_MERGE
-       say "LAND $ID | merged: #$n at head ${LAND_HEAD:0:7}, merge commit ${m:0:7} (Merge pull request #$n: $LAND_TITLE)";;
+       say "LAND $ID | merged: #$n at head ${LAND_HEAD:0:7}, merge commit ${m:0:7} (Merge pull request #$n: $q)";;
     2) m=$LAND_MERGE
        say "LAND $ID | merged already: #$n at merge commit ${m:0:7} (merged on the forge before this run); the checks and the merge are skipped";;
     *) UAK_CODE=$LAND_CODE conflict "land $ID: $LAND_WHY. Nothing changed.";;

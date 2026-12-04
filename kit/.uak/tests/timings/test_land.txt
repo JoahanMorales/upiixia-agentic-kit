@@ -1,4 +1,5 @@
-# UAK-276: 11 cases; measured on run 47258574028 (linux 49 s, macos 142 s, windows 111 s for its three cases) x 1.25
+# UAK-276: measured on run 47258574028 with 11 cases (linux 49 s, macos 142 s, windows 111 s for its three cases), x 1.25;
+# then 13 cases (two more, about 12 s each on macOS) and five on Windows (about 37 s a case there): estimated from those
 # measured 2026-12-03 47258574028
-ci 178
-windows 139
+ci 210
+windows 235

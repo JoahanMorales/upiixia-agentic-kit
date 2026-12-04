@@ -24,13 +24,16 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
                                                  records (no second merge, no checks); a third says INTEGRATED
   a_squash_on_the_forge_is_recorded_as_the_reviewers   squashed on the forge and main moved on: recorded with the forge's
                                                  merge commit, Reviewer judge, never "outside the gate"
+  land_refuses_a_secret_and_cleans_control_characters   a key-shaped reason or title, a reason over 300 characters:
+                                                 refused before the forge (kind named, value never); ESC, tab cleaned
+  land_bounds_every_forge_read_in_gh_review_mode Review-Mode gh: approval_check's reads bounded too; then it lands
   land_without_gh_prints_the_manual_steps        no gh on PATH, or a remote not on GitHub: the two steps, nothing changed
   land_refuses_a_dirty_main_checkout             a tracked change in the main checkout: refused before the forge is asked
 
 Real Git, real `uak` (claims review mode, as this repository) on local bare remotes; the forge is the `gh` stand-in of
 test_merge_train.py for the checks, wrapped by one that answers the pull request read (GH_Q_PR) and `gh pr merge` the
 way GitHub does (a merge commit pushed to the bare remote; refused when the head is not --match-head-commit).
-Windows runs three cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
+Windows runs five cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
 Standard library only. Run: python3 kit/.uak/tests/test_land.py [--case NAME] [--package KIT]."""
 import argparse
 import importlib.machinery
@@ -106,7 +109,21 @@ if [ "$1 $2" = "pr merge" ]; then
   exit 0
 fi
 case "$1 $2" in
+  "api repos/org/repo/pulls/1/reviews")
+    # Review-Mode gh: approval_check reads the reviews (--template): judge approved the head.
+    printf '%s\n' "$*" >> "$M/calls"
+    [ ! -f "$M/gh-hang" ] || exec sleep 30
+    printf 'judge|APPROVED|%s\n' "$(git --git-dir="$R" rev-parse "refs/heads/$B")"
+    exit 0;;
   "api repos/org/repo/pulls/1")
+    case " $* " in *" --template "*)
+      # Review-Mode gh: approval_check reads the pull request (--template), merged once the stand-in merged it.
+      printf '%s\n' "$*" >> "$M/calls"
+      [ ! -f "$M/gh-hang" ] || exec sleep 30
+      if [ -f "$M/pr-merged" ]; then st=closed; merged=true; mc=$(cat "$M/pr-merged"); else st=open; merged=false; mc=; fi
+      printf '%s|agent-one|main|%s|org/repo|%s|%s|%s' "$(git --git-dir="$R" rev-parse "refs/heads/$B")" "$B" "$st" "$merged" "$mc"
+      exit 0;;
+    esac
     q=; prev=; for a in "$@"; do [ "$prev" != --jq ] || q=$a; prev=$a; done
     [ "$q" = "$(cat "$M/q-pr")" ] || { echo "the stand-in answers the pull request only when asked with GH_Q_PR" >&2; exit 1; }
     printf '%s\n' "$*" >> "$M/calls"
@@ -143,9 +160,9 @@ def runner(scratch):
     return r
 
 
-def scene(r, name, forge=True):
+def scene(r, name, forge=True, project=LAND_PROJECT):
     """One task, HACK-001, handed in on a github.com pull request and approved at its tip by judge; its check is green."""
-    f = tmt.board(r, name, 1, project=LAND_PROJECT, forge=forge)
+    f = tmt.board(r, name, 1, project=project, forge=forge)
     f.pr = tmt.GH_PR
     f.tip = tmt.ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
     m = r.mock
@@ -430,6 +447,71 @@ def a_squash_on_the_forge_is_recorded_as_the_reviewers(r):
     return "squash %s under %s: Reviewer judge, Merge-Commit %s" % (sq[:7], later[:7], sq[:7])
 
 
+def land_refuses_a_secret_and_cleans_control_characters(r):
+    """The reason and the title go into the merge commit on the base, which is pushed and public. A key-shaped reason, a
+    key-shaped title or a reason over 300 characters merges nothing and records nothing, and the refusal names the kind
+    of secret, never its value; tab, CR and LF become a space and any other control character `?`, in the commit and
+    in what land prints."""
+    f = scene(r, "land-secret")
+    before = claims_tip(r, f)
+    aws = "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"
+    api = "sk-" + "ant-" + "api03-" + "a1B2" * 6
+    for label, reason, kind in (("an AWS-style key", "the key is " + aws + " ok", "an AWS key"),
+                                ("an API key", "used " + api, "an API key")):
+        out = land(r, f, args=["--reason", reason])
+        text = both(out)
+        expect(out.returncode == 3 and kind in text and "secret" in text, "%s in the reason is refused, naming %r: rc %d %s"
+               % (label, kind, out.returncode, text[-1500:]))
+        expect(aws not in text and api not in text, "the refusal never prints the value: " + text[-1500:])
+        expect(not calls(r), "nothing asked of the forge, no merge call: %s" % calls(r))
+        nothing_changed(r, f, label, claims_before=before)
+    out = land(r, f, args=["--reason", "x" * 301])
+    expect(out.returncode == 2 and "300" in both(out) and not calls(r), "a reason over 300 characters: rc %d %s" % (out.returncode, both(out)[-800:]))
+    nothing_changed(r, f, "a long reason", claims_before=before)
+    (r.mock / "pr-title").write_text("HACK-001: token " + aws, encoding="utf-8")
+    out = land(r, f)
+    text = both(out)
+    expect(out.returncode == 3 and "an AWS key" in text and "title" in text and aws not in text,
+           "a key-shaped title is refused before the merge: rc %d %s" % (out.returncode, text[-1500:]))
+    nothing_changed(r, f, "a secret title", claims_before=before)
+    (r.mock / "pr-title").write_text("HACK-001:\tFixture \x1b[31mred\x07", encoding="utf-8")
+    out = land(r, f, args=["--reason", "read\tit\x1b[2Jall"])
+    text = both(out)
+    expect(out.returncode == 0 and "\x1b" not in text and "\x07" not in text, "landed, with no control character printed: rc %d %r"
+           % (out.returncode, text[-1500:]))
+    msg = r.g(f.remote, "log", "-1", "--format=%B", tmt.main_of(r, f)).stdout
+    expect(msg.splitlines()[0] == "Merge pull request #1: HACK-001: Fixture ?[31mred?" and
+           "Landed HACK-001 by boss: read it?[2Jall" in msg and "\x1b" not in msg and "\t" not in msg,
+           "the subject and body are cleaned: %r" % msg)
+    return "AWS and API keys refused unnamed, long reason refused, secret title refused; ESC and tab cleaned"
+
+
+def land_bounds_every_forge_read_in_gh_review_mode(r):
+    """Review-Mode gh (the marathon template): approval_check reads the pull request and its reviews from the forge.
+    Each of those reads is bounded by UAK_FORGE_READ_SECONDS as land's own; a forge that hangs is forge-unread in about
+    the bound, never 30 s a call. The same stand-in answering, land merges and records in gh mode."""
+    f = scene(r, "land-gh", project=LAND_PROJECT.replace("Review-Mode: claims", "Review-Mode: gh"))
+    before = claims_tip(r, f)
+    (r.mock / "gh-hang").write_text("", encoding="utf-8")
+    t0 = time.monotonic()
+    out = land(r, f, env={"UAK_FORGE_READ_SECONDS": "1"})
+    took = time.monotonic() - t0
+    (r.mock / "gh-hang").unlink()
+    text = both(out)
+    expect(out.returncode == 3 and "could not be read" in text and "no answer in 1 s" in text,
+           "a hanging approval read is forge-unread: rc %d %s" % (out.returncode, text[-1500:]))
+    expect(any("--template" in c for c in calls(r)), "the gh-mode read was asked: %s" % calls(r))
+    expect(took < 20, "bounded: %.0f s with a forge that hangs 30 s a call" % took)
+    nothing_changed(r, f, "a hanging gh-mode read", claims_before=before)
+    out = land(r, f)
+    text = both(out)
+    expect(out.returncode == 0 and [l.split(" | ", 1)[1].split(":", 1)[0] for l in step_lines(out)] == ["checked", "merged", "fetched", "recorded"],
+           "gh mode lands through the bounded reads: rc %d %s" % (out.returncode, text[-2000:]))
+    rec = tmt.show(r, f, "tasks/HACK-001.md")
+    expect(field(rec, "Reviewer") == "judge" and field(rec, "Merge-Commit") == tmt.main_of(r, f), "recorded: " + rec[-800:])
+    return "a hang refused in %.0f s; then landed in gh mode" % took
+
+
 def path_without_gh(r):
     """PATH with no gh: a folder that holds one is replaced by a folder of links to everything else in it."""
     out = []
@@ -494,11 +576,14 @@ CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_age
          land_is_refused_without_an_approval_of_the_head, land_is_refused_for_an_unmergeable_pr,
          land_is_refused_when_a_required_check_is_not_green, an_unread_forge_refuses_land, land_names_the_head_it_checked,
          a_second_land_finishes_after_the_forge_merged, a_squash_on_the_forge_is_recorded_as_the_reviewers,
+         land_refuses_a_secret_and_cleans_control_characters, land_bounds_every_forge_read_in_gh_review_mode,
          land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
-# Windows spawns git and bash about six times slower than Linux: the landing, the refusal of an agent and the second landing
-# keep the file near 300 s there; every case runs on Linux and macOS.
+# Windows spawns git and bash about six times slower than Linux (about 37 s a case on run 47258574028): the landing, the
+# refusal of an agent, the refusals of an unapproved head and of a red check (land never merges unapproved or red work
+# there either) and the second landing keep the file under 300 s there; every case runs on Linux and macOS.
 WINDOWS = os.name == "nt"
 WINDOWS_SET = ("land_merges_and_records_an_approved_green_pr", "land_is_refused_to_an_agent",
+               "land_is_refused_without_an_approval_of_the_head", "land_is_refused_when_a_required_check_is_not_green",
                "a_second_land_finishes_after_the_forge_merged")
 
 
