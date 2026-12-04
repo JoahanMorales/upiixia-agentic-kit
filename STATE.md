@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1796368393
+Updated: 1796368644
 AVAILABLE: (32; last 12) ... UAK-298 UAK-299 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 
-CLAIMED: UAK-259 UAK-265 UAK-268 UAK-271 UAK-272 UAK-275 UAK-280 UAK-296 UAK-297 
+CLAIMED: UAK-259 UAK-261 UAK-265 UAK-268 UAK-271 UAK-272 UAK-275 UAK-280 UAK-296 UAK-297 
 BLOCKED: -
-REVIEW: UAK-247 UAK-252 UAK-254 UAK-258 UAK-260 UAK-261 UAK-267 UAK-274 UAK-276 UAK-278 UAK-284 
+REVIEW: UAK-247 UAK-252 UAK-254 UAK-258 UAK-260 UAK-267 UAK-274 UAK-276 UAK-278 UAK-284 
 INTEGRATED: (220; last 12) ... UAK-250 UAK-251 UAK-253 UAK-256 UAK-257 UAK-262 UAK-263 UAK-264 UAK-266 UAK-273 UAK-282 UAK-300 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -14,9 +14,9 @@ UAK-247 | REVIEW | kit-a8 | until 1796446431
 UAK-252 | REVIEW | kit-a7 | until 1796454325
 UAK-254 | REVIEW | kit-a4 | until 1796448502
 UAK-258 | REVIEW | kit-2 | until 1796446013
-UAK-259 | CLAIMED | kit-a12 | until 1796368475
+UAK-259 | CLAIMED | kit-a12 | until 1796368475 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-260 | REVIEW | kit-a9 | until 1796454554
-UAK-261 | REVIEW | kit-a13 | until 1796452364
+UAK-261 | CLAIMED | kit-a13 | until 1796452364
 UAK-265 | CLAIMED | kit-a14 | until 1796372213
 UAK-267 | REVIEW | kit-a17 | until 1796449031
 UAK-268 | CLAIMED | kit-a18 | until 1796372181
@@ -33,11 +33,11 @@ UAK-297 | CLAIMED | kit-a24 | until 1796375827
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796357547 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-287 UAK-288 UAK-289 UAK-290 UAK-291 UAK-292 UAK-293 UAK-294 UAK-295 UAK-296 UAK-297 UAK-298 UAK-299 UAK-300 UAK
 - 1796358221 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
 - 1796358368 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
 - 1796358402 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-295 | Why: scope or criteria fixed before review
 - 1796360746 | allow | JoahanMorales | test change: UAK-256 | Why: The flagged lines are data rows of the new file test_swift_tests.py (strings such as a pytest skip mark, it.skip,
+- 1796368644 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate, kit/.uak/tests/test_gate_r
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
