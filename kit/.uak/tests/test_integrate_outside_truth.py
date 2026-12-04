@@ -2,20 +2,28 @@
 """UAK-260: `integrate` and PROTOCOL.md say the same about work merged outside the gate. Harvest: 11 lines "Missing
 verifiable approval on claims" at `integrate` in 3 repositories, and an agent's note (v6.9.0, 2026-12-02): "PROTOCOL.md
 says any identity records a REVIEW task merged outside the gate with Approval none, but integrate refused it".
-The engine was right (an agent does not record unapproved work under review; a human does, in marathon with a reason),
-so the document is made to say it, and the refusal prints the human's whole line, with `--reason "…"` wherever the engine
-will ask for one (marathon, and a reject that stands on the code), so nobody composes it from memory. Never
-`--integrated SHA` (review of UAK-260): a human who names the commit vouches for it, and the record said
-`Reviewer: human:NAME` for work nobody reviewed, with no `Unreviewed` and, in marathon, no line in DECISIONS.md.
-  - the_refusal_prints_the_humans_whole_command: the line printed is pasted as is (only NAME filled), and the WHOLE record
-    it leaves is read: the fields that say the work was not reviewed, who recorded it, and the reason in DECISIONS.md;
-  - protocol_matches_the_engine_for_review_without_approval: the bullet says it, and the engine does what it says;
-  - verdicts_and_first_words_are_unchanged: who may record what is as before; run it with --package on the kit of before.
+The engine was right (an agent does not record unapproved work under review; a human does), so the document is made to
+say it, and the refusal prints the human's whole line, with `--reason "…"` in marathon and over a reject, never
+`--integrated SHA` (a human who names the commit is recorded as its reviewer).
+MATRIX is the engine's answer in every case of a task in REVIEW merged outside the gate: 2 modes x 4 reviews of the tip
+(none, a reject, an approval of an older SHA, a valid approval) x 4 ways it reached main (a merge commit of the branch, a
+squash at main's tip, a squash main moved past, not merged) x 6 lines (an agent, an agent with --integrated, and a human
+bare, with --reason, with --integrated, with both). Second review of UAK-260: sentences of PROTOCOL.md were false in cells
+nobody had built, so the document's table is read and checked against MATRIX cell by cell, and the engine is run against
+MATRIX cell by cell (Windows runs 3 of the 8 boards: WINDOWS_BOARDS).
+  - the_refusal_prints_the_humans_whole_command: every refusal of an agent that a human can record prints one human
+    line, the line is pasted as is (NAME and the reason filled) and records; work not on main prints none;
+  - protocol_matches_the_engine_for_review_without_approval: PROTOCOL.md's table and sentences against MATRIX (and
+    mutations of the document are caught), and the engine against MATRIX;
+  - verdicts_and_first_words_are_unchanged: the cases outside MATRIX (claimed, never claimed, a poser, one file, twice).
+    With --package on the kit of before, this test and the engine half of the one above pass: the verdicts are as before.
 Real Git, a local bare remote; the fixtures of test_integrate_outside."""
 import argparse
 import concurrent.futures
+import os
 import re
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -25,6 +33,9 @@ from test_integrate_outside import (approve, claimed_with_pushed_work, commit_fi
 from test_integrate_unreviewed import landed, marathon
 
 HUMAN_LINE = re.compile(r"UAK_HUMAN=NAME UAK_AGENT= bash \.uak/bin/uak integrate HACK-001[^\n]*")
+BARE = "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001"
+WITH_REASON = BARE + ' --reason "…"'
+REASON = "R260 why it went in"
 
 
 def refusal(text):
@@ -43,31 +54,26 @@ def as_human(r, f, *extra, name="boss"):
 
 
 def as_poser(r, f, *extra):
-    """An agent that sets UAK_HUMAN to its own name: never a human (UAK-114)."""
+    """An agent that sets UAK_HUMAN to its own name: never a human in marathon (UAK-114)."""
     return r.run([r.bash, ".uak/bin/uak", "integrate", "HACK-001", *extra], cwd=f.worktrees[0],
                  env={"UAK_AGENT": "agent-1", "UAK_HUMAN": "agent-1", **env()}, allowed=None)
 
 
-def squashed_unapproved(r, name, mode="sprint", later=True):
-    """HACK-001 in REVIEW with no approval, squash-merged on main by a human (the commit names the PR), and main moved on
-    after it when `later`: the squash commit is not the base's tip. Returns (fixture, task tip, squash commit)."""
+def squashed_unapproved(r, name, mode="sprint"):
+    """HACK-001 in REVIEW with no approval, squash-merged on main by a human (the commit names the PR), main moved on
+    after it. Returns (fixture, task tip, squash commit)."""
     f = fx(r, name)
     tip = task_in_review(r, f)
-    squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)",
-                     also=("docs/later.txt", "landed after the squash\n") if later else None)
-    squash = r.g(f.seed, "rev-parse", "HEAD~1" if later else "HEAD").stdout.strip()
+    squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)", also=("docs/later.txt", "landed after the squash\n"))
+    squash = r.g(f.seed, "rev-parse", "HEAD~1").stdout.strip()
     if mode == "marathon":
         marathon(r, f)
     return f, tip, squash
 
 
-def paste(r, f, line):
-    """A human pastes the printed line in their clone and fills in only their NAME."""
-    return r.run([r.bash, "-c", line.replace("NAME", "boss", 1)], cwd=f.clones[0], env=env(), allowed=None)
-
-
-BARE = "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001"
-WITH_REASON = BARE + ' --reason "…"'
+def paste(r, f, line, reason="…"):
+    """A human pastes the printed line in their clone and fills in their NAME (and writes why in place of …)."""
+    return r.run([r.bash, "-c", line.replace("NAME", "boss", 1).replace("…", reason)], cwd=f.clones[0], env=env(), allowed=None)
 
 
 def decisions(f):
@@ -93,51 +99,6 @@ def review_as(r, f, tip, verdict):
     expect(rv.returncode == 0, "reject: " + rv.stdout + rv.stderr)
 
 
-def landed_in_review(r, name, mode, how, verdict=None):
-    """HACK-001 in REVIEW, agent-2's verdict (none, reject of the tip, or approve of the tip and one more commit after
-    it), then merged on main by a human: a squash that names the PR with main moving on after it ("squash"), or a real
-    merge commit of the branch ("merge"). Returns (fixture, tip, the commit that merged it)."""
-    f = fx(r, name)
-    tip = task_in_review(r, f)
-    if verdict:
-        review_as(r, f, tip, verdict)
-    if verdict == "approve":
-        commit_file(r, f.worktrees[0], "src/one.txt", "changed after the approval\n", "HACK-001: more")
-        r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
-        tip = r.g(f.worktrees[0], "rev-parse", "HEAD").stdout.strip()
-    if how == "squash":
-        squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)", also=("docs/later.txt", "landed after the squash\n"))
-        merged = r.g(f.seed, "rev-parse", "HEAD~1").stdout.strip()
-    else:
-        seed_pull(r, f)
-        seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge PR 1", "origin/" + f.branches[0])
-        seed(r, f, "push", "-q", "origin", "main")
-        merged = r.g(f.seed, "rev-parse", "HEAD").stdout.strip()
-    if mode == "marathon":
-        marathon(r, f)
-    return f, tip, merged
-
-
-def printed_and_pasted(r, label, mode, how, verdict, first, want, check):
-    """The agent is refused with FIRST words and one human line; the human pastes it; CHECK(fixture, merged, record
-    fields, DECISIONS lines) reads the whole record it left; then the line is exactly WANT (never --integrated). The
-    record is read before the line is compared, so a wrong line shows what it records."""
-    f, tip, merged = landed_in_review(r, "iot-line-%s-%s-%s" % (mode, how, verdict or "none"), mode, how, verdict)
-    out = integrate(f)
-    text = out.stdout + out.stderr
-    expect(out.returncode != 0 and "State: INTEGRATED" not in record(f, "HACK-001"), "%s: an agent is refused: %s" % (label, text))
-    expect(refusal(text).startswith(first), "%s: the first words stay: %s" % (label, text))
-    lines = HUMAN_LINE.findall(text)
-    expect(len(lines) == 1, "%s: one human line: %s" % (label, text))
-    done = paste(r, f, lines[0])
-    expect(done.returncode == 0, "%s: the pasted line works: %s: rc %d %s" % (label, lines[0], done.returncode, (done.stdout + done.stderr)[-600:]))
-    rec = record(f, "HACK-001")
-    expect("State: INTEGRATED" in rec, "%s: recorded: %s" % (label, rec))
-    check(f, merged, fields(rec), decisions(f))
-    expect("--integrated" not in refusal(text), "%s: the line names no commit: %s" % (label, text))
-    expect(lines == [want], "%s: the whole line\n got: %s\nwant: %s" % (label, lines, want))
-
-
 def unreviewed_record(label, rec, dec, mode, approval, merged, reject=False):
     """What a human's record of work nobody reviewed says: all of it."""
     expect(rec.get("Approval") == approval and rec.get("Integrated-Outside") == "yes" and rec.get("Unreviewed") == "yes"
@@ -153,42 +114,353 @@ def unreviewed_record(label, rec, dec, mode, approval, merged, reject=False):
            "%s: DECISIONS.md says %s: %s" % (label, want, dec))
 
 
+# ---- MATRIX: the engine's answers, built on 2026-12-03 from the kit of this task (the verdicts are main's) ----------
+LINES = ("agent", "agent --integrated", "human", "human --reason", "human --integrated", "human --integrated --reason")
+# Refused: the first words of the refusal, or `not-on-main` (it says "Not on main either"). Recorded: the record's fields
+# (CODE_FIELDS; Recorded-By is who ran it whenever Integrated-Outside is there, and Merge-Commit is the commit that merged
+# it), and each line the reason left in DECISIONS.md: `+reject` (merged by NAME over the reject of agent-2) and
+# `+marathon` (recorded INTEGRATED without a review by NAME). With neither, the reason given is written nowhere.
+REFUSALS = {
+    "missing": "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha ",
+    "rejected": "CONFLICT: Approval missing, rejected, self-made or stale for the current SHA. Approve the merged SHA first: ",
+    "marathon-human": "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: ",
+    "say-why": "CONFLICT: marathon mode: say why HACK-001 is recorded without a review: ",
+    "reject-why": "CONFLICT: agent-2 rejected this code of HACK-001. A human who merged it anyway records why: ",
+}
+CODE_FIELDS = {
+    "rev-agent2": {"Reviewer": "REVIEWER"},
+    "rev-human": {"Reviewer": "human:NAME"},
+    "out-tip": {"Integrated-Outside": "yes", "Approval": "REVIEWER@SHA"},
+    "out-older": {"Integrated-Outside": "yes", "Approval": "REVIEWER@SHA", "Unreviewed": "yes"},
+    "out-none": {"Integrated-Outside": "yes", "Approval": "none", "Unreviewed": "yes"},
+}
+MATRIX_TEXT = """
+# mode   review  merged as    | agent | agent --integrated | human | human --reason | human --integrated | human --integrated --reason
+sprint   none    merge        | missing | missing | rev-human | rev-human | rev-human | rev-human
+sprint   none    squash-tip   | missing | missing | rev-human | rev-human | rev-human | rev-human
+sprint   none    squash-moved | missing | missing | out-none | out-none | rev-human | rev-human
+sprint   none    unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+sprint   reject  merge        | rejected | rejected | reject-why | rev-human+reject | reject-why | rev-human+reject
+sprint   reject  squash-tip   | rejected | rejected | reject-why | rev-human+reject | reject-why | rev-human+reject
+sprint   reject  squash-moved | rejected | rejected | reject-why | out-none+reject | reject-why | rev-human+reject
+sprint   reject  unmerged     | not-on-main | not-on-main | reject-why | not-on-main | reject-why | not-on-main
+sprint   older   merge        | out-older | out-older | rev-human | rev-human | rev-human | rev-human
+sprint   older   squash-tip   | out-older | out-older | rev-human | rev-human | rev-human | rev-human
+sprint   older   squash-moved | out-older | out-older | out-older | out-older | rev-human | rev-human
+sprint   older   unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+sprint   approve merge        | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+sprint   approve squash-tip   | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+sprint   approve squash-moved | out-tip | rev-agent2 | out-tip | out-tip | rev-agent2 | rev-agent2
+sprint   approve unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+marathon none    merge        | missing | missing | rev-human | rev-human | rev-human | rev-human
+marathon none    squash-tip   | missing | missing | rev-human | rev-human | rev-human | rev-human
+marathon none    squash-moved | missing | missing | say-why | out-none+marathon | rev-human | rev-human
+marathon none    unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+marathon reject  merge        | rejected | rejected | reject-why | rev-human+reject | reject-why | rev-human+reject
+marathon reject  squash-tip   | rejected | rejected | reject-why | rev-human+reject | reject-why | rev-human+reject
+marathon reject  squash-moved | rejected | rejected | reject-why | out-none+reject+marathon | reject-why | rev-human+reject
+marathon reject  unmerged     | not-on-main | not-on-main | reject-why | not-on-main | reject-why | not-on-main
+marathon older   merge        | marathon-human | marathon-human | rev-human | rev-human | rev-human | rev-human
+marathon older   squash-tip   | marathon-human | marathon-human | rev-human | rev-human | rev-human | rev-human
+marathon older   squash-moved | marathon-human | marathon-human | say-why | out-older+marathon | rev-human | rev-human
+marathon older   unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+marathon approve merge        | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+marathon approve squash-tip   | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+marathon approve squash-moved | out-tip | rev-agent2 | out-tip | out-tip | rev-agent2 | rev-agent2
+marathon approve unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+"""
+
+
+def parse_matrix():
+    cells = {}
+    for line in MATRIX_TEXT.strip().splitlines():
+        if line.startswith("#"):
+            continue
+        head, *codes = [part.strip() for part in line.split("|")]
+        mode, state, merge = head.split()
+        expect(len(codes) == len(LINES), "MATRIX row %s: %d codes" % (head, len(codes)))
+        for who, code in zip(LINES, codes):
+            cells[(mode, state, merge, who)] = code
+    expect(len(cells) == 2 * 4 * 4 * len(LINES), "MATRIX has every cell: %d" % len(cells))
+    return cells
+
+
+MATRIX = parse_matrix()
+MODES = ("sprint", "marathon")
+STATES = ("none", "reject", "older", "approve")
+MERGES = ("merge", "squash-tip", "squash-moved", "unmerged")
+
+
+def code_parts(code):
+    """'rev-human+reject' -> ('rev-human', ['reject'])."""
+    base, *dec = code.split("+")
+    return base, dec
+
+
+# ---- The engine against MATRIX ------------------------------------------------------------------------------------
+def matrix_board(r, mode, state):
+    """HACK-001 in REVIEW with STATE, and on the remote the three ways main can hold it (a merge commit of the branch; a
+    squash naming the PR; that squash and one commit after it), kept under refs of their own. Main itself is unchanged.
+    Returns (fixture, {merged as: (main's commit, the commit that merged it)})."""
+    f = fx(r, "iot-m-%s-%s" % (mode, state))
+    if mode == "marathon":
+        marathon(r, f)  # before the work, so a squash can be main's tip
+    tip = task_in_review(r, f)
+    if state != "none":
+        review_as(r, f, tip, "reject" if state == "reject" else "approve")
+    if state == "older":
+        commit_file(r, f.worktrees[0], "src/one.txt", "changed after the approval\n", "HACK-001: more")
+        r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
+    seed_pull(r, f)
+    head = lambda: r.g(f.seed, "rev-parse", "HEAD").stdout.strip()  # noqa: E731
+    base = head()
+    seed(r, f, "checkout", "-q", "-b", "matrix-merge", base)
+    seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge PR 1", "origin/" + f.branches[0])
+    merge = head()
+    seed(r, f, "checkout", "-q", "-b", "matrix-squash", base)
+    seed(r, f, "merge", "--squash", "-q", "origin/" + f.branches[0])
+    seed(r, f, "commit", "-q", "-m", "HACK-001: the work (#1)")
+    squash = head()
+    commit_file(r, f.seed, "docs/later.txt", "landed after the squash\n", "unrelated")
+    moved = head()
+    seed(r, f, "push", "-q", "origin", "matrix-merge", "matrix-squash")
+    seed(r, f, "checkout", "-q", "main")
+    return f, {"merge": (merge, merge), "squash-tip": (squash, squash), "squash-moved": (moved, squash), "unmerged": (base, base)}
+
+
+def run_line(r, f, who, commit):
+    """One line of LINES: an agent (agent-2) with its own name, or the human's line pasted with NAME and the reason."""
+    if who.startswith("agent"):
+        extra = ["--integrated", commit] if "--integrated" in who else []
+        return f.hack(1, "integrate", "HACK-001", *extra, now=1000100, allowed=None)
+    line = BARE + (" --integrated " + commit if "--integrated" in who else "") + (' --reason "…"' if "--reason" in who else "")
+    return paste(r, f, line, REASON)
+
+
+def observe(r, f, out, who, commit, before, sha7, dec_before):
+    """The cell's code as MATRIX writes it, from the exit code, the refusal, the whole record, DECISIONS.md and claims."""
+    text = out.stdout + out.stderr
+    rec = fields(record(f, "HACK-001"))
+    if rec.get("State") != "INTEGRATED":
+        line = refusal(text)
+        if out.returncode != 3:
+            return "rc %d: %s" % (out.returncode, text[-300:])
+        if "Not on main either: " in line:
+            return "not-on-main"
+        return next((code for code, first in REFUSALS.items() if line.startswith(first)), "refused: " + line[:200])
+    names = {"agent-2": "REVIEWER", "human:boss": "human:NAME", "agent-2@" + sha7: "REVIEWER@SHA"}
+    got = {k: names.get(rec[k], rec[k]) for k in ("Reviewer", "Integrated-Outside", "Approval", "Unreviewed") if k in rec}
+    code = next((c for c, want in CODE_FIELDS.items() if want == got), "record %s" % got)
+    actor = "agent-2" if who.startswith("agent") else "boss"
+    if ("Integrated-Outside" in rec) != (rec.get("Recorded-By") == actor) or ("Integrated-Outside" not in rec and "Recorded-By" in rec):
+        code += " !Recorded-By %s" % rec.get("Recorded-By")
+    if rec.get("Merge-Commit") != commit:
+        code += " !Merge-Commit %s" % rec.get("Merge-Commit")
+    dec = decisions(f)[dec_before:]
+    for line in dec:
+        if "| merged by boss over the reject of agent-2 | Why: " + REASON in line:
+            code += "+reject"
+        elif "| recorded INTEGRATED without a review by boss | Why: " + REASON in line:
+            code += "+marathon"
+        else:
+            code += "+? " + line
+    kept = REASON in r.g(f.remote, "diff", before, "claims").stdout
+    if kept != bool(dec):
+        code += " !the reason is %s" % ("written outside DECISIONS.md" if kept else "missing")
+    return code
+
+
+def matrix_board_cells(r, mode, state):
+    """Every cell of one board: main is set to each way it reached main, and claims is put back after each line."""
+    f, ways = matrix_board(r, mode, state)
+    before = r.g(f.remote, "rev-parse", "claims").stdout.strip()
+    review = fields(f.show("reviews/HACK-001.md")) if "reviews/HACK-001.md" in f.files("reviews/") else {}
+    sha7 = review.get("SHA", "")[:7] or "-"
+    dec_before = len(decisions(f))
+    seen = {}
+    for merge in MERGES:
+        main, commit = ways[merge]
+        r.g(f.remote, "update-ref", "refs/heads/main", main)
+        for who in LINES:
+            out = run_line(r, f, who, commit)
+            seen[(mode, state, merge, who)] = (observe(r, f, out, who, commit, before, sha7, dec_before), out.stdout + out.stderr)
+            r.g(f.remote, "update-ref", "refs/heads/claims", before)
+    return seen
+
+
+_MATRIX_LOCK = threading.Lock()
+_MATRIX_SEEN = {}
+# Windows runs these boards only (a bash start there costs about five times Linux's, and the whole MATRIX would take
+# over 600 s, past the 300 s a file may take to be run again): an agent refused and the human's line printed, bare and
+# with --reason, in both modes, and the work not on main; Linux and macOS run all eight.
+WINDOWS_BOARDS = (("sprint", "none"), ("marathon", "none"), ("marathon", "reject"))
+
+
+def engine_matrix(r):
+    """The engine's answer in every cell of MATRIX (on Windows, of WINDOWS_BOARDS), built once per run (both tests read
+    it): {cell: (code, output)}."""
+    with _MATRIX_LOCK:
+        if not _MATRIX_SEEN:
+            boards = list(WINDOWS_BOARDS) if os.name == "nt" else [(mode, state) for mode in MODES for state in STATES]
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                for seen in pool.map(lambda b: matrix_board_cells(r, *b), boards):
+                    _MATRIX_SEEN.update(seen)
+        return _MATRIX_SEEN
+
+
+# ---- PROTOCOL.md against MATRIX -------------------------------------------------------------------------------------
+STATE_ROWS = {"a valid approval": ("approve",), "an approval of an older SHA": ("older",), "none, or a reject": ("none", "reject"),
+              "any": STATES}
+BASE_ROWS = {"the tip in the base's history": "proved", "the tip's own diff only": "content", "the work is not on the base": "absent"}
+HEADER = ["Review of the branch tip", "What the base shows", "An agent", "A human"]
+# The sentences around the table that the cells of MATRIX back (a reason kept only where asked; who ran it; the line
+# printed), and the engine's old rule, which rows 1, 3 and 5 of the table show.
+SENTENCES = (
+    "a reason the table asks for is written to DECISIONS.md, and one it does not ask for is accepted and written nowhere",
+    "When the table refuses an agent and lets a human record it, the agent's refusal prints the human's whole line, "
+    "`UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID`, plus `--reason \"…\"` in marathon and over a reject",
+    "for work not on the base the agent's refusal prints no such line",
+    "a human who records a merge the base proves (a merge commit of the branch, a squash nothing has followed yet, or any "
+    "commit the human names with `--integrated`) is recorded as its reviewer, `Reviewer: human:NAME`, even when nobody "
+    "reviewed the code, in both modes: no reason is asked except over a reject, and none is kept",
+    "A record with `Integrated-Outside: yes` also says who ran it: `Recorded-By: NAME`",
+    "a CLAIMED task is recorded by its owner or a human, a task not yet claimed by any identity; with no valid approval "
+    "of its tip, in marathon only a human records it, with `--reason`",
+)
+
+
+def doc_section(text):
+    return text.split("\n## Merged outside uak\n", 1)[-1].split("\n## ", 1)[0] if "\n## Merged outside uak\n" in text else ""
+
+
+def doc_table(section):
+    rows = [[c.strip() for c in line.strip().strip("|").split("|")] for line in section.splitlines()
+            if line.startswith("|") and not line.startswith("|---")]
+    return (rows[0], rows[1:]) if rows else ([], [])
+
+
+def doc_cell(cell, mode, reject, reason):
+    """What a cell of the table says for this mode, a reject or not, and a reason given or not: 'refused', or (the
+    record's fields with their placeholders, whether the reason is asked and so kept); or a problem (a str)."""
+    m = re.fullmatch(r"sprint: (.+); marathon: (.+)", cell)
+    part = (m.group(1) if mode == "sprint" else m.group(2)) if m else cell
+    if part == "refused":
+        return "refused"
+    record_part, _, cond = part.partition("; with `--reason` ")
+    if cond not in ("", "in marathon", "over a reject", "in marathon and over a reject"):
+        return "cannot read the condition `%s`" % cond
+    fields_ = dict(re.findall(r"`([A-Za-z-]+): ([^`]+)`", record_part))
+    if re.sub(r"`[A-Za-z-]+: [^`]+`(, )?", "", record_part):
+        return "cannot read the record `%s`" % record_part
+    asked = ("in marathon" in cond and mode == "marathon") or ("over a reject" in cond and reject)
+    if asked and not reason:
+        return "refused"
+    return (tuple(sorted(fields_.items())), asked)
+
+
+def matrix_says(code):
+    base, dec = code_parts(code)
+    if base not in CODE_FIELDS:
+        return "refused"
+    return (tuple(sorted(CODE_FIELDS[base].items())), bool(dec))
+
+
+def doc_check(text):
+    """Every way PROTOCOL.md's section disagrees with MATRIX (empty when it agrees in every cell)."""
+    section = doc_section(text)
+    problems = ["the sentence is missing: " + s for s in SENTENCES if s not in " ".join(section.split())]
+    header, rows = doc_table(section)
+    if header != HEADER:
+        return problems + ["the table's header is %s, not %s" % (header, HEADER)]
+    for mode, state, merge, who in MATRIX:
+        integ = "--integrated" in who
+        base = "absent" if merge == "unmerged" else "proved" if merge in ("merge", "squash-tip") or integ else "content"
+        found = [row for row in rows if len(row) == 4 and state in next((v for k, v in STATE_ROWS.items() if row[0] == k), ())
+                 and base == next((v for k, v in BASE_ROWS.items() if row[1].startswith(k)), None)]
+        if len(found) != 1:
+            problems.append("%s: %d rows of the table cover it" % ((mode, state, merge, who), len(found)))
+            continue
+        says = doc_cell(found[0][2 if who.startswith("agent") else 3], mode, state == "reject", "--reason" in who)
+        want = matrix_says(MATRIX[(mode, state, merge, who)])
+        if says != want:
+            problems.append("%s %s %s %s: the table says %s, the engine %s (%s)"
+                            % (mode, state, merge, who, says, want, MATRIX[(mode, state, merge, who)]))
+    return problems
+
+
+def table_row(text, first, second, old, new):
+    """TEXT with OLD replaced by NEW in the one table row whose first cells are FIRST and SECOND (a mutation)."""
+    out, done = [], 0
+    for line in text.split("\n"):
+        cells = [c.strip() for c in line.strip().strip("|").split("|")]
+        if line.startswith("|") and len(cells) == 4 and cells[0] == first and cells[1].startswith(second) and old in line:
+            line, done = line.replace(old, new, 1), done + 1
+        out.append(line)
+    expect(done == 1, "the mutation applies to one row: %s / %s / %s" % (first, second, old))
+    return "\n".join(out)
+
+
+def mutations(text):
+    """The document's errors of before and their kin, each one a false claim the check must catch."""
+    proved, content = "the tip in the base's history", "the tip's own diff only"
+    human_e = "| `Reviewer: human:NAME`; with `--reason` over a reject |"
+    agent_d = ("sprint: `Integrated-Outside: yes`, `Approval: REVIEWER@SHA`, `Unreviewed: yes`; marathon: refused |"
+               " `Integrated-Outside: yes`, `Approval: REVIEWER@SHA`, `Unreviewed: yes`; with `--reason` in marathon |")
+    return [
+        ("a human's unreviewed squash main moved past: no reason asked in marathon",
+         table_row(text, "none, or a reject", content, "with `--reason` in marathon and over a reject", "with `--reason` over a reject")),
+        ("a human's merge commit: a reason asked in marathon",
+         table_row(text, "none, or a reject", proved, human_e, "| `Reviewer: human:NAME`; with `--reason` in marathon and over a reject |")),
+        ("an approval of an older SHA: any identity in marathon",
+         table_row(text, "an approval of an older SHA", content, agent_d, agent_d.replace("sprint: ", "", 1).replace("; marathon: refused", "", 1))),
+        ("a human's merge commit: Integrated-Outside: yes",
+         table_row(text, "none, or a reject", proved, human_e, "| `Reviewer: human:NAME`, `Integrated-Outside: yes`; with `--reason` over a reject |")),
+        ("a human's unreviewed squash: no Unreviewed",
+         table_row(text, "none, or a reject", content, "`Approval: none`, `Unreviewed: yes`", "`Approval: none`")),
+        ("a human's merge commit with no review: in sprint only", text.replace("reviewed the code, in both modes:", "reviewed the code, in sprint:", 1)),
+        ("the printed line: --reason in marathon only", text.replace("in marathon and over a reject (write why", "in marathon (write why", 1)),
+    ]
+
+
+def protocol_matches_the_engine_for_review_without_approval(r):
+    text = (r.package / ".uak/docs/PROTOCOL.md").read_text(encoding="utf-8")
+    problems = doc_check(text)
+    expect(not problems, "PROTOCOL.md, ## Merged outside uak, against MATRIX:\n" + "\n".join(problems[:40]))
+    for label, mutated in mutations(text):
+        expect(mutated != text and doc_check(mutated), "a document that says %s is caught" % label)
+    for old in ("a task in REVIEW or not yet claimed by any identity", "no reason asked in marathon"):
+        expect(old not in text, "PROTOCOL.md no longer says: " + old)
+    seen = engine_matrix(r)
+    expect(len(seen) == (len(WINDOWS_BOARDS) * len(MERGES) * len(LINES) if os.name == "nt" else len(MATRIX)), "cells built: %d" % len(seen))
+    bad = ["%s %s %s %s: MATRIX %s, the engine %s\n    %s" % (*cell, MATRIX[cell], seen[cell][0], seen[cell][1][-300:].replace("\n", " | "))
+           for cell in MATRIX if cell in seen and seen[cell][0] != MATRIX[cell]]
+    expect(not bad, "%d of %d cells differ from MATRIX:\n%s" % (len(bad), len(seen), "\n".join(bad[:30])))
+    return "the table agrees with %d cells, %d mutations caught, the engine agrees with the %d cells run" % (len(MATRIX), len(mutations(text)), len(seen))
+
+
+# ---- The printed line ---------------------------------------------------------------------------------------------
 def the_refusal_prints_the_humans_whole_command(r):
-    missing = "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: "
-    rejected = "CONFLICT: Approval missing, rejected, self-made or stale for the current SHA. Approve the merged SHA first: "
-    older = "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "
-    cases = []
-    for mode in ("sprint", "marathon"):
-        reason = WITH_REASON if mode == "marathon" else BARE
-        # No review, a squash with main moved on: the record says nobody reviewed it (the reviewer's case of UAK-260).
-        label = mode + ", no review, squash"
-        cases.append(lambda label=label, mode=mode, reason=reason: printed_and_pasted(
-            r, label, mode, "squash", None, missing, reason,
-            lambda f, merged, rec, dec: unreviewed_record(label, rec, dec, mode, "none", merged)))
-        # A reject that stands on the code: the engine asks the human why in both modes, so the line carries --reason.
-        label = mode + ", a reject, squash"
-        cases.append(lambda label=label, mode=mode: printed_and_pasted(
-            r, label, mode, "squash", "reject", rejected, WITH_REASON,
-            lambda f, merged, rec, dec: unreviewed_record(label, rec, dec, mode, "none", merged, reject=True)))
-        # A real merge commit of the branch: the engine's old rule (Chilangatón, integrate_normal: "a human who merged it
-        # on the forge is the approval") records the human as the reviewer, with the ancestry proof, no Unreviewed and no
-        # line in DECISIONS.md even in marathon. Not this task's doing; PROTOCOL.md says it; the bare line, as printed.
-        label = mode + ", no review, merge commit"
-
-        def human_merge(f, merged, rec, dec, label=label):
-            expect(rec.get("Reviewer") == "human:boss" and rec.get("Integration-Proof") == "ancestry" and rec.get("Merge-Commit") == merged
-                   and "Unreviewed" not in rec and "Integrated-Outside" not in rec and not dec,
-                   "%s: the engine's rule of a human merge: Reviewer human:boss, ancestry, Merge-Commit %s, nothing else: %s %s"
-                   % (label, merged, rec, dec))
-        cases.append(lambda label=label, mode=mode, reason=reason, check=human_merge: printed_and_pasted(
-            r, label, mode, "merge", None, missing, reason, check))
-
-    # Marathon, an approval of an older SHA: an agent is refused, and the human's line records the approval it had.
-    def older_approval(f, merged, rec, dec):
-        rv = fields(f.show("reviews/HACK-001.md"))
-        unreviewed_record("marathon, approval of an older SHA", rec, dec, "marathon", rv["Reviewer"] + "@" + rv["SHA"][:7], merged)
-    cases.append(lambda: printed_and_pasted(r, "marathon, approval of an older SHA, squash", "marathon", "squash", "approve",
-                                            older, WITH_REASON, older_approval))
+    seen = engine_matrix(r)
+    bad, printed = [], 0
+    for (mode, state, merge, who), code in MATRIX.items():
+        if not who.startswith("agent") or code_parts(code)[0] in CODE_FIELDS or (mode, state, merge, who) not in seen:
+            continue
+        text = seen[(mode, state, merge, who)][1]
+        lines = HUMAN_LINE.findall(text)
+        label = "%s %s %s %s" % (mode, state, merge, who)
+        if merge == "unmerged":
+            # Not on main: no human records it, so no line (it ended in a stray "." before: "integrate HACK-001. Not on").
+            if lines or "Not on main either: " not in refusal(text):
+                bad.append("%s: not on main, no human line: %s" % (label, refusal(text)))
+            continue
+        want = WITH_REASON if mode == "marathon" or state == "reject" else BARE
+        human = "human --reason" if want == WITH_REASON else "human"
+        if lines != [want]:
+            bad.append("%s: the line %s, not [%s]: %s" % (label, lines, want, refusal(text)))
+        elif code_parts(MATRIX[(mode, state, merge, human)])[0] not in CODE_FIELDS or seen[(mode, state, merge, human)][0] != MATRIX[(mode, state, merge, human)]:
+            bad.append("%s: the line pasted (%s) does not record: %s" % (label, human, seen[(mode, state, merge, human)][0]))
+        printed += 1
+    expect(not bad, "\n".join(bad))
 
     def no_merge_commit():
         """Equal content from commits that name no task: the same bare line, and it works."""
@@ -201,8 +473,7 @@ def the_refusal_prints_the_humans_whole_command(r):
         commit_file(r, f.seed, "docs/other.txt", "someone else's work\n", "unrelated work on main")  # no tree is the tip's
         commit_file(r, f.seed, "src/one.txt", "the work\n", "landed by another commit")
         commit_file(r, f.seed, "src/two.txt", "second\n", "landed too")
-        # main moves on: with "landed too" at its tip the human's tree proof against the tip would hold (the engine's rule
-        # of a proved human merge, said in PROTOCOL.md); here the line records the work as unreviewed, with no merge commit.
+        # main moves on, so no commit of main proves the tip: the line records the work as unreviewed, no merge commit.
         commit_file(r, f.seed, "docs/after.txt", "after\n", "more unrelated work on main")
         seed(r, f, "push", "-q", "origin", "main")
         out = integrate(f)
@@ -212,7 +483,6 @@ def the_refusal_prints_the_humans_whole_command(r):
         rec = record(f, "HACK-001")
         expect(done.returncode == 0 and "State: INTEGRATED" in rec, "it works: " + done.stdout + done.stderr)
         unreviewed_record("no merge commit found", fields(rec), decisions(f), "sprint", "none", "unknown")
-    cases.append(no_merge_commit)
 
     def marathon_human_refusals():
         """The refusals a human can still meet (no reason; an agent posing as the human) print the same whole line."""
@@ -225,7 +495,6 @@ def the_refusal_prints_the_humans_whole_command(r):
         done = paste(r, f, WITH_REASON)
         expect(done.returncode == 0, "marathon, the human's line after those refusals works: " + done.stdout + done.stderr)
         unreviewed_record("marathon, after the human's refusals", fields(record(f, "HACK-001")), decisions(f), "marathon", "none", squash)
-    cases.append(marathon_human_refusals)
 
     def marathon_claimed_owner():
         """A CLAIMED task's owner in marathon gets the same line."""
@@ -239,7 +508,6 @@ def the_refusal_prints_the_humans_whole_command(r):
         expect(done.returncode == 0 and rec.get("State") == "INTEGRATED" and rec.get("Unreviewed") == "yes" and rec.get("Recorded-By") == "boss"
                and "Reviewer" not in rec and len(decisions(f)) == 1,
                "marathon, a CLAIMED task: the human's line records it unreviewed, with the reason: %s %s %s" % (done.stdout + done.stderr, rec, decisions(f)))
-    cases.append(marathon_claimed_owner)
 
     def one(case):
         try:
@@ -247,92 +515,17 @@ def the_refusal_prints_the_humans_whole_command(r):
             return None
         except Exception as exc:  # noqa: BLE001
             return str(exc)
+    cases = [no_merge_commit, marathon_human_refusals, marathon_claimed_owner]
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
         bad = [e for e in pool.map(one, cases) if e]
     expect(not bad, "\n".join(bad))
-    return "%d cases pasted in sprint and marathon; whole records read" % len(cases)
+    return "%d refusals of MATRIX print the line and it records; %d more cases pasted" % (printed, len(cases))
 
 
-def protocol_bullet(r):
-    text = (r.package / ".uak/docs/PROTOCOL.md").read_text(encoding="utf-8")
-    found = [line for line in text.splitlines() if line.startswith("- Work that reached the base outside the gate")]
-    expect(len(found) == 1, "one bullet 'Work that reached the base outside the gate' in PROTOCOL.md: %d" % len(found))
-    return found[0]
-
-
-def protocol_matches_the_engine_for_review_without_approval(r):
-    bullet = protocol_bullet(r)
-    expect("a task in REVIEW or not yet claimed by any identity" not in bullet,
-           "the bullet no longer lets any identity record a task in REVIEW: " + bullet)
-    m = re.search(r"a task in REVIEW with no approval[^;.]*", bullet)
-    expect(m is not None, "the bullet names a task in REVIEW with no approval: " + bullet)
-    clause = m.group(0)
-    expect("only a human" in clause and "not an agent" in clause and "--reason" in clause and "marathon" in clause
-           and "standing reject" in clause,
-           "it says a human records it, not an agent, with --reason in marathon and over a standing reject: " + clause)
-    expect("UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID" in bullet, "it shows the human's line: " + bullet)
-    # Review of UAK-260: the line it shows names no commit, and an approval of an older SHA is said per mode.
-    m = re.search(r"An agent's refusal prints the human's whole line[^\n]*", bullet)
-    expect(m is not None and "--integrated" not in m.group(0) and '--reason "…"' in m.group(0), "the printed line, never --integrated: " + bullet)
-    m = re.search(r"a task in REVIEW with an approval of an older SHA[^;]*", bullet)
-    expect(m is not None and "any identity in sprint" in m.group(0) and "only a human with `--reason` in marathon" in m.group(0),
-           "an approval of an older SHA, per mode: " + bullet)
-    expect("any identity" in re.search(r"a task in REVIEW with a valid approval of the branch tip[^;]*", bullet).group(0),
-           "a valid approval of the tip, any identity: " + bullet)
-    # The engine's old rule of a human merge (Chilangatón) is said, so a human knows recording one makes them its reviewer.
-    text = (r.package / ".uak/docs/PROTOCOL.md").read_text(encoding="utf-8")
-    first = [line for line in text.splitlines() if line.startswith("- A human merged the PR on GitHub")]
-    expect(len(first) == 1 and "`Reviewer: human:NAME`" in first[0] and "vouching for it as its reviewer" in first[0]
-           and "For a squash merge of the approved SHA, pass `--integrated COMMIT`" in first[0],
-           "the bullet before says what a human's record of a proved merge is: %s" % first)
-    expect(re.search(r"not yet claimed[^;.]*by any identity", bullet) and re.search(r"CLAIMED[^;.]*by its owner or a human", bullet),
-           "a task never claimed and a claimed one stay as before: " + bullet)
-    # The engine does what the bullet says for a task in REVIEW with no approval: the_refusal_prints_the_humans_whole_command
-    # (an agent refused, the human's record of it in both modes) and the table below (a human in marathon needs a reason).
-    # The bullet before: a merge commit recorded by a human in marathon asks no reason and names the human as reviewer.
-    f, _, _ = landed_in_review(r, "iot-doc-merge", "marathon", "merge")
-    out = as_human(r, f)
-    rec = fields(record(f, "HACK-001"))
-    expect(out.returncode == 0 and rec.get("Reviewer") == "human:boss" and "Unreviewed" not in rec,
-           "marathon, a merge commit, a human with no reason: Reviewer human:boss, no Unreviewed: %s %s" % (out.stdout + out.stderr, rec))
-    return "bullet and engine agree"
-
-
-# Each row: what is run, and the verdict of before: recorded (True) or refused, and the first words of the refusal.
-def row_review_unapproved_squash(r, mode, who):
-    f, _, _ = squashed_unapproved(r, "iot-v-sq-%s-%s" % (mode, who.replace(" ", "")), mode)
-    if who == "agent":
-        return f, integrate(f)
-    if who == "poser":
-        return f, as_poser(r, f, "--reason", "trust me")
-    return f, as_human(r, f, *(("--reason", "why") if who == "human why" else ()))
-
-
-def row_review_unapproved_not_on_main(r):
-    f = fx(r, "iot-v-notmain")
-    task_in_review(r, f)
-    return f, integrate(f)
-
-
-def row_review_unapproved_merged_whole(r, who):
-    """A real merge commit of the branch on main, no approval: the tip is in main's history."""
-    f = fx(r, "iot-v-merge-" + who)
-    task_in_review(r, f)
-    seed_pull(r, f)
-    seed(r, f, "merge", "-q", "--no-ff", "-m", "Merge PR 1", "origin/" + f.branches[0])
-    seed(r, f, "push", "-q", "origin", "main")
-    return f, (integrate(f) if who == "agent" else as_human(r, f))
-
-
-def row_review_approved_older_marathon(r):
-    f = fx(r, "iot-v-older")
-    tip = task_in_review(r, f)
-    approve(r, f, "HACK-001", tip)
-    commit_file(r, f.worktrees[0], "src/one.txt", "changed after the approval\n", "HACK-001: more")
-    r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
-    squash_into_main(r, f, f.branches[0])
-    marathon(r, f)
-    return f, integrate(f)
+# ---- Verdicts outside MATRIX: recorded (True) or refused, and the first words of the refusal, as before ------------------
+def row_poser(r):
+    f, _, _ = squashed_unapproved(r, "iot-v-poser", "marathon")
+    return f, as_poser(r, f, "--reason", "trust me")
 
 
 def row_review_approved_squash(r, name="iot-v-approved"):
@@ -365,9 +558,9 @@ def row_already_integrated(r):
     return f, integrate(f, agent=0)
 
 
-def row_registered_reviewer(r, mode):
+def row_registered_reviewer(r):
     """agent-2 is a registered reviewer (it may review), not a reviewer of this tip: as the actor it is an agent."""
-    f, _, _ = squashed_unapproved(r, "iot-v-reviewer-" + mode, mode)
+    f, _, _ = squashed_unapproved(r, "iot-v-reviewer")
     f.hack(0, "register-reviewer", "agent-2", human=True, now=1000011)
     return f, integrate(f)
 
@@ -387,35 +580,17 @@ def row_never_claimed(r, mode, who):
     return f, (integrate(f) if who == "agent" else as_human(r, f, "--reason", "why"))
 
 
+MARATHON_REFUSAL = "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "
 TABLE = [
-    ("REVIEW, no approval, squash, sprint, agent", lambda r: row_review_unapproved_squash(r, "sprint", "agent"),
+    ("REVIEW, no approval, squash, marathon, agent posing as the human", row_poser, False, MARATHON_REFUSAL),
+    ("REVIEW, no approval, squash, sprint, a registered reviewer", row_registered_reviewer,
      False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("REVIEW, no approval, squash, sprint, human", lambda r: row_review_unapproved_squash(r, "sprint", "human"), True, None),
-    ("REVIEW, no approval, squash, marathon, agent", lambda r: row_review_unapproved_squash(r, "marathon", "agent"),
-     False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("REVIEW, no approval, squash, marathon, human with no reason", lambda r: row_review_unapproved_squash(r, "marathon", "human"),
-     False, "CONFLICT: marathon mode: say why HACK-001 is recorded without a review: "),
-    ("REVIEW, no approval, squash, marathon, human with a reason", lambda r: row_review_unapproved_squash(r, "marathon", "human why"), True, None),
-    ("REVIEW, no approval, squash, marathon, agent posing as the human", lambda r: row_review_unapproved_squash(r, "marathon", "poser"),
-     False, "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "),
-    ("REVIEW, no approval, not on main", row_review_unapproved_not_on_main,
-     False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("REVIEW, no approval, merge commit, agent", lambda r: row_review_unapproved_merged_whole(r, "agent"),
-     False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("REVIEW, no approval, merge commit, human", lambda r: row_review_unapproved_merged_whole(r, "human"), True, None),
-    ("REVIEW, approval of an older SHA, marathon, agent", row_review_approved_older_marathon,
-     False, "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "),
-    ("REVIEW, approved tip, squash, agent", row_review_approved_squash, True, None),
     ("CLAIMED, another agent", lambda r: row_claimed(r, 1), False, "CONFLICT: HACK-001 is CLAIMED, held by agent-1: only its owner or a human"),
     ("CLAIMED, its owner, sprint", lambda r: row_claimed(r, 0), True, None),
-    ("CLAIMED, its owner, marathon", lambda r: row_claimed(r, 0, "marathon"),
-     False, "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "),
+    ("CLAIMED, its owner, marathon", lambda r: row_claimed(r, 0, "marathon"), False, MARATHON_REFUSAL),
     ("CLAIMED, one file, nobody approved", row_single_file, False, "CONFLICT: only one file matched main and nobody approved it: "),
     ("INTEGRATED already, another agent", row_already_integrated, True, None),
-    ("REVIEW, no approval, squash, sprint, a registered reviewer", lambda r: row_registered_reviewer(r, "sprint"),
-     False, "CONFLICT: Missing verifiable approval on claims. Approve the merged SHA first: uak review HACK-001 --sha "),
-    ("never claimed, merged branch, marathon, agent", lambda r: row_never_claimed(r, "marathon", "agent"),
-     False, "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: "),
+    ("never claimed, merged branch, marathon, agent", lambda r: row_never_claimed(r, "marathon", "agent"), False, MARATHON_REFUSAL),
     ("never claimed, merged branch, marathon, human with a reason", lambda r: row_never_claimed(r, "marathon", "human why"), True, None),
 ]
 
@@ -439,8 +614,8 @@ def verdicts_and_first_words_are_unchanged(r):
     return "%d cases as before" % len(TABLE)
 
 
-TESTS = [the_refusal_prints_the_humans_whole_command, protocol_matches_the_engine_for_review_without_approval,
-         verdicts_and_first_words_are_unchanged]
+TESTS = [the_refusal_prints_the_humans_whole_command, verdicts_and_first_words_are_unchanged,
+         protocol_matches_the_engine_for_review_without_approval]
 
 
 def main():
@@ -457,7 +632,7 @@ def main():
                 note = test(runner)
                 return test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)
             except Exception as exc:  # noqa: BLE001
-                return test.__name__, False, str(exc)[:4000]
+                return test.__name__, False, str(exc)[:6000]
         selected = [t for t in TESTS if not args.case or t.__name__ in args.case]
         with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
             results = list(pool.map(one, selected))

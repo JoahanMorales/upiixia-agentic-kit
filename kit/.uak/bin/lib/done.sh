@@ -309,7 +309,9 @@ integrate_mutate() {
     # Later commits of the branch that are already ON the base are code in main nobody reviewed (UAK-092 names them).
     [ -z "${INT_UNREVIEWED:-}" ] || unreviewed=yes
   else
-    integrated_outside_check "$tip" || conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"
+    # Not on the base: no human records it either, so the human's line is dropped (UAK-260: it ended in a stray ".").
+    integrated_outside_check "$tip" || { [ "${INT_ASKS_HUMAN:-}" != yes ] || INT_WHY=${INT_WHY%". A human merged it? "*}
+      conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }
     outside=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
       approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
