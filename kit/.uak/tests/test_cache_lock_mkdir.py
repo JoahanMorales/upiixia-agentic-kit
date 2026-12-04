@@ -451,15 +451,16 @@ def a_temp_folder_that_exists_is_not_reused(r):
             bar = c.d / "bar"
             env = {"SHIM": shim.as_posix(), "UAK_TEST_MKDIR_BARRIER": bar.as_posix(), "UAK_TEST_MKDIR_RACE": race}
             out_f = c.d / "out"
-            p = subprocess.Popen(c.args(c.script("temps", TEMPS), what), stdin=subprocess.DEVNULL, stdout=open(out_f, "w"),
-                                 stderr=subprocess.PIPE, env=env_of(r, env))
+            with open(out_f, "w") as fh:  # the child has its own handle: this one is closed at once (Windows)
+                p = subprocess.Popen(c.args(c.script("temps", TEMPS), what), stdin=subprocess.DEVNULL, stdout=fh,
+                                     stderr=subprocess.PIPE, env=env_of(r, env))
             c.procs.append(p)
             expect(until(lambda: lines(bar)), "%s never reached its mkdir of a temp folder" % what)
             path = lines(bar)[0].split(" ", 1)[1]
             code = subprocess.run([r.bash, "-c", 'mkdir "$1" && printf "theirs\\n" > "$1/theirs" && printf "test %s\\n" "$1" >> "$2"',
                                    "x", path, bar.as_posix()], env=env_of(r), timeout=60).returncode
             expect(code == 0, "the test made %s" % path)
-            p.wait(timeout=120)
+            p.communicate(timeout=120)
             answer = lines(out_f)
             real = subprocess.run([r.bash, "-c", 'cygpath -w "$1" 2>/dev/null || printf "%s" "$1"', "x", path], capture_output=True,
                                   text=True, env=env_of(r), timeout=60).stdout.strip()
