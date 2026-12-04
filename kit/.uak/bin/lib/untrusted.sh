@@ -36,9 +36,11 @@
 #   never empty text with a zero status; a caller's END that prints without calling uak_clean starts with
 #   `if (UAK_BAD) exit UAK_BAD`.
 # - uak_clean MAX: stdin, all of it, as ONE text (a final newline is a character too, as `$(…)` would not keep it) to
-#   stdout, then a newline. A NUL byte, which no bash variable can hold and some awks end a line at, is `?` (tr maps it
-#   to 0x01 before the awk). A failed awk: a message on stderr and its non-zero status, never an empty success.
-#   A NUL in a FILE a caller's own awk reads is that awk's: mawk and gawk show `?`, BSD awk may end the line there.
+#   stdout, then a newline. NUL and CR become 0x01 (tr) before the awk, so both show as `?` like any C0 control: no
+#   bash variable holds a NUL and BSD awk ends a line at one; Git for Windows' gawk drops a CR before a newline (CI run
+#   47393069322, windows). A failed awk: a message on stderr and its non-zero status, never an empty success.
+#   In a FILE a caller's own awk reads, those two are that awk's: a NUL shows `?` on mawk and gawk and may end the line
+#   on BSD awk; on Windows a CR that ends a line is dropped before the cleaner sees it. Neither reaches a terminal raw.
 # Sourced by the files that use it (memory.sh), never by the dispatcher: kit/.uak/bin/uak keeps its line cap.
 #
 # Portable to mawk, gawk, BSD awk (macOS 20200816) and busybox awk: no {n} intervals, no gensub, no length(array), no
@@ -87,7 +89,7 @@ BEGIN { UAK_BYTES = ""; for (UAK_I = 1; UAK_I < 256; UAK_I++) UAK_BYTES = UAK_BY
 # uak_clean MAX: stdin (one text) cleaned to stdout, a newline after it. The "." marks the end of the input, so a final
 # newline stays a character of the text (awk cannot see whether the last line had one).
 uak_clean() {
-  { LC_ALL=C tr '\000' '\001'; printf '.'; } | LC_ALL=C awk -v max="${1:-0}" "$UAK_CLEAN_AWK"'
+  { LC_ALL=C tr '\000\015' '\001\001'; printf '.'; } | LC_ALL=C awk -v max="${1:-0}" "$UAK_CLEAN_AWK"'
     { t = (NR > 1) ? t "\n" $0 : $0 }
     END { if (UAK_BAD) exit UAK_BAD; printf "%s\n", uak_show(substr(t, 1, length(t) - 1), max) }' && return 0
   set -- "$?"; printf 'uak_clean: the awk failed (exit %s): the text is not shown\n' "$1" >&2; return "$1"

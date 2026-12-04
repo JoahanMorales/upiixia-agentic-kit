@@ -126,7 +126,7 @@ def check_portability(findings):
                         break
                     if (rel.as_posix(), region) in CLEAN_COPIES:
                         continue
-                    findings.append("%s:%d · %s · %s (in %s)" % (rel, n, rid, msg, region or "no function"))
+                    findings.append("%s:%d · %s · %s (in %s)" % (rel.as_posix(), n, rid, msg, region or "no function"))  # / on Windows too
                     continue
                 findings.append("%s:%d · %s · %s" % (rel, n, rid, msg))
             if AWK_INTERVAL.search(line):

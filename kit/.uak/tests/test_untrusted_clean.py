@@ -158,7 +158,7 @@ def compare(what, items, got, want, awk):
     bad = [(i, g, w) for i, (g, w) in enumerate(zip(got, want)) if g != w]
     if bad or len(got) != len(want):
         lines = ["%s: %d of %d differ (awk %s)" % (what, len(bad), len(want), awk)]
-        for i, g, w in bad[:12]:
+        for i, g, w in bad[:40]:
             lines.append("  in %s\n   got  %s\n   want %s" % (items[i].hex(" "), g.hex(" "), w.hex(" ")))
         raise AssertionError("\n".join(lines))
 
@@ -215,12 +215,15 @@ def both_cleaners_agree_on_the_byte_table(package, bash, scratch):
         want = [oracle(t, mx).encode() for t in table]
         compare("untrusted.py clean(text, %d) against the oracle" % mx, table, [py.clean(t, mx).encode() for t in table], want, "-")
         compare("untrusted.py clean(str, %d)" % mx, table, [py.clean(t.decode("utf-8", "surrogateescape"), mx).encode() for t in table], want, "-")
-        lw = [oracle(t, mx).encode() for t in line_items]
+        # Git for Windows' gawk reads a line in text mode: a CR that ends the line is gone before the cleaner sees it (nothing
+        # raw reaches the terminal; a CR anywhere else is `?`). Only there, such an item is expected without that CR.
+        lw = [oracle(t[:-1] if os.name == "nt" and t.endswith(b"\r") else t, mx).encode() for t in line_items]
         for where in ("C", loc):
             compare("UAK_CLEAN_AWK, max %d, a caller's awk under LC_ALL=C (shell started in %s)" % (mx, where), line_items,
                     sh.lines(line_items, mx, where), lw, sh.awk_version())
     # The items a line cannot carry (a newline, NUL), the empty text and the 10,000-byte line, through uak_clean, in both locales.
-    special = [b"", long_line, b"two\nlines\n", b"\n", b"nul\x00inside\x00", b"\x00", b"a\x00z", b"xy\n", "\u00e9\n\u20ac".encode()]
+    special = [b"", long_line, b"two\nlines\n", b"\n", b"nul\x00inside\x00", b"\x00", b"a\x00z", b"xy\n", "\u00e9\n\u20ac".encode(),
+               b"\r", b"xy\r", b"a\r\nb", b"\r\n", b"crlf\r\nlines\r\n", b"\xc3\r\n"]
     whole = [t for t in table if b"\n" in t or b"\x00" in t] + special
     for where in ("C", loc):
         for mx, items in ((0, whole), (3, special), (9999, special), (10000, special)):
@@ -284,11 +287,9 @@ def a_failing_awk_is_never_empty_text(package, bash, scratch):
     an awk that reads characters instead of bytes (gawk under a UTF-8 locale, when this machine has gawk; its END follows
     the header's rule and starts with `if (UAK_BAD) exit UAK_BAD`)."""
     sh = Shell(package, bash, scratch)
-    shim = Path(scratch) / "dead-awk"
-    shim.mkdir()
-    (shim / "awk").write_text("#!/bin/sh\nexit 2\n", encoding="utf-8")
-    (shim / "awk").chmod(0o755)
-    r = sh.run('PATH="$2:$PATH"; . "$1/untrusted.sh" && x=$(printf "%s" "text" | uak_clean 5); echo "rc=$? out=[$x]"', [shim.as_posix()])
+    # The dead awk is a shell function named awk (it wins over PATH on every system; a PATH entry "C:/..." splits at its
+    # colon in Git Bash, so a shim folder on PATH was never found there): uak_clean calls `awk` by name.
+    r = sh.run('awk() { return 2; }; . "$1/untrusted.sh" && x=$(printf "%s" "text" | uak_clean 5); echo "rc=$? out=[$x]"', [])
     expect(b"rc=2 out=[]" in r.stdout and b"uak_clean: the awk failed (exit 2)" in r.stderr, "a dead awk: %r %r" % (r.stdout, r.stderr))
     ok = sh.run('. "$1/untrusted.sh" && x=$(printf "" | uak_clean 5); echo "rc=$? out=[$x]"', [])
     expect(b"rc=0 out=[]" in ok.stdout and not ok.stderr, "an empty text is an empty success: %r %r" % (ok.stdout, ok.stderr))
