@@ -53,73 +53,101 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
   # shellcheck disable=SC2012
   tests=$(LC_ALL=C ls -1 .uak/tests 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$' || :)
   [ -n "$tests" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: no .uak/tests/test_*.py found.' >&2; exit 2; }
-  # UAK-267: a light install keeps a kit test the project edited but not test_hack.py, the helper it imports: that file cannot
-  # run here (ModuleNotFoundError), so it is left out, named, and counted in the result line. With test_hack.py present (the
-  # kit's repository, install.sh --with-tests) this block does nothing and every file runs. Which files import the helper is
-  # decided by parsing (ast), in one python process for all: a module-level `import test_hack`, `import a, test_hack`,
-  # `from test_hack import x`, outside a try that catches ImportError. A comment, a docstring, `pkg.test_hack`, a relative
-  # import, an import inside a function, a guarded import and a file that does not parse are NOT left out: they run, and a
-  # failure is loud. The installed project has no list of the kit's test file names (installed-files.txt lists no kept test),
-  # so the rule is the import itself: a test that imports the helper at module level cannot run without it, and it is said.
-  left_out=0 left_names='' helper=test_hack   # no literal path: kit_lint refuses a test file named by hand in smoke
-  if [ ! -f ".uak/tests/$helper.py" ]; then
-    leave_code='import ast, sys
+  # UAK-267: a light install keeps a kit test the project edited (prune_known), but not the kit test modules it imports
+  # (test_hack, a sibling test_*.py): such a file cannot run here (ModuleNotFoundError, at import or in a case), so it is
+  # left out, named with the module it needs, and counted in the result line. The rule is the import, read by parsing (ast),
+  # never by text: any `import test_x`, `from test_x import y`, `importlib.import_module("test_x")` or `__import__("test_x")`
+  # with a literal, at any depth (a function's import fails when its case runs), of a test_* module .uak/tests has neither
+  # as test_x.py nor as a folder; and a file that imports a present module that is itself left out. An import in the body
+  # of a try that catches ImportError (or a broader class, or bare) is guarded: the file deals with the absence itself and
+  # runs. A comment, a docstring, `pkg.test_x`, a relative import, a computed name and a file that does not parse are no
+  # import: they run, and a failure is loud. With every module present (the kit's repository, install.sh --with-tests)
+  # nothing is left out and every file runs. The files read are the ones this run would run (every file for --affected, so
+  # that it names what it leaves out whatever the diff), and what they import; the merge gate's "none affected" reads none.
+  left_out=0 left_mods='' gate_none='' verify_ran='' n_picked='' n_all='' ran_files=0 zero_names='' not_run=''
+  smoke_clean='for d in "${aw:-}" "${work:-}" "${capd:-}"; do [ -z "$d" ] || rm -rf "$d"; done'
+  leave_code='import ast, os, sys
 CATCH = ("ImportError", "ModuleNotFoundError", "Exception", "BaseException")
 def catches(h):
-    t = h.type
-    if t is None:
+    if h.type is None:
         return True
-    for n in (t.elts if isinstance(t, ast.Tuple) else [t]):
-        name = n.id if isinstance(n, ast.Name) else (n.attr if isinstance(n, ast.Attribute) else "")
-        if name in CATCH:
+    for n in (h.type.elts if isinstance(h.type, ast.Tuple) else [h.type]):
+        if (n.id if isinstance(n, ast.Name) else getattr(n, "attr", "")) in CATCH:
             return True
     return False
-def imports(stmts):
-    for st in stmts:
-        if isinstance(st, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            continue
-        if isinstance(st, ast.Import) and any(a.name == "test_hack" for a in st.names):
-            return True
-        if isinstance(st, ast.ImportFrom) and st.module == "test_hack" and not st.level:
-            return True
-        if isinstance(st, ast.Try) or st.__class__.__name__ == "TryStar":
-            guarded = any(catches(h) for h in st.handlers)
-            if (not guarded and imports(st.body)) or any(imports(h.body) for h in st.handlers) or imports(st.orelse) or imports(st.finalbody):
-                return True
-            continue
-        for field in ("body", "orelse"):
-            sub = getattr(st, field, None)
-            if isinstance(sub, list) and imports([x for x in sub if isinstance(x, ast.stmt)]):
-                return True
-        for case in getattr(st, "cases", []):
-            if imports(case.body):
-                return True
-    return False
-for f in sys.argv[1:]:
+def present(m):
+    return os.path.isfile(m + ".py") or os.path.isdir(m)
+def imports(path):
     try:
-        with open(f, "rb") as fh:
-            tree = ast.parse(fh.read(), f)
+        with open(path, "rb") as fh:
+            tree = ast.parse(fh.read(), path)
     except Exception:
+        return []
+    found, stack = set(), [(tree, False)]
+    while stack:
+        node, guarded = stack.pop()
+        if isinstance(node, ast.Try) or node.__class__.__name__ == "TryStar":
+            inner = guarded or any(catches(h) for h in node.handlers)
+            stack.extend((st, inner) for st in node.body)
+            stack.extend((st, guarded) for st in node.handlers + node.orelse + node.finalbody)
+            continue
+        names = []
+        if isinstance(node, ast.Import):
+            names = [a.name for a in node.names]
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            names = [node.module]
+        elif isinstance(node, ast.Call) and node.args and isinstance(node.args[0], ast.Constant) and isinstance(node.args[0].value, str):
+            f = node.func
+            if (f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")) in ("import_module", "__import__"):
+                names = [node.args[0].value]
+        for name in names:
+            top = name.split(".")[0]
+            if top.startswith("test_") and not guarded:
+                found.add(top)
+        stack.extend((child, guarded) for child in ast.iter_child_nodes(node))
+    return sorted(found)
+files = sys.argv[1:]
+graph, todo = {}, [f[:-3] for f in files]
+while todo:
+    n = todo.pop()
+    if n in graph:
         continue
-    if imports(tree.body):
-        print(f)'
+    p = n + ".py" if os.path.isfile(n + ".py") else os.path.join(n, "__init__.py")
+    graph[n] = imports(p) if os.path.isfile(p) else []
+    todo.extend(m for m in graph[n] if present(m) and m not in graph)
+why, changed = {}, True
+while changed:
+    changed = False
+    for n in sorted(graph):
+        for m in ([] if n in why else graph[n]):
+            if not present(m) or m in why:
+                why[n] = (m, why[m][1] if m in why else m)
+                changed = True
+                break
+for f in files:
+    n = f[:-3]
+    print("L %s %s %s" % (f, why[n][0], why[n][1]) if n in why else "K " + f)
+print("END")'
+  helper=test_hack   # the kit suite's helper: present, the suite is here (no literal path: kit_lint refuses a test file named by hand)
+  said_no_case() { tr -d '\r' < "$1" | grep -E '^[A-Z0-9_]+_RESULT PASS( |$)' | grep -qE '(^| )passed=0( |$)'; }
+  leave_out_unrunnable() {
+    [ -n "$tests" ] || return 0
     leave=$(cd .uak/tests && "$python_runtime" -I -c "$leave_code" $tests 2>/dev/null | tr -d '\r' || :)
+    # No END line: the reader broke. Nothing is left out then: every file runs, and a failure is loud.
+    printf '%s\n' "$leave" | grep -qx END || return 0
     kept=''
-    for t in $tests; do
-      if printf '%s\n' "$leave" | grep -qx -- "$t"; then
-        printf 'Left out: .uak/tests/%s imports test_hack, which is not installed (a kit test kept by the light install; the kit'"'"'s suite runs in the kit'"'"'s repository).\n' "$t"
-        left_out=$((left_out + 1)); left_names="$left_names .uak/tests/$t"
-      else
-        kept="$kept$t
-"
-      fi
-    done
+    while read -r kind f via miss; do
+      case "$kind" in
+        K) kept="$kept $f" ;;
+        L)
+          if [ "$via" = "$miss" ]; then need="imports $miss, which .uak/tests does not have"; else need="imports $via, which needs $miss, which .uak/tests does not have"; fi
+          printf 'Left out: .uak/tests/%s %s: it cannot run here (a kit test a light install kept needs the kit'"'"'s suite, which runs in the kit'"'"'s repository).\n' "$f" "$need"
+          left_out=$((left_out + 1))
+          case ", $left_mods, " in *", $miss, "*) ;; *) left_mods=${left_mods:+$left_mods, }$miss ;; esac ;;
+      esac
+    done <<< "$leave"
     tests=$kept
-    if [ -z "$tests" ]; then
-      printf 'PACKAGE_UNVERIFIED: no test could run: %s test file%s left out because test_hack is not installed (kept kit tests; the kit'"'"'s suite runs in the kit'"'"'s repository).\n' "$left_out" "$([ "$left_out" -eq 1 ] || printf s)" >&2
-      exit 2
-    fi
-  fi
+  }
   # CI runs the suite in shards (UAK-018: 15.6 min on one macOS job): UAK_SMOKE_TESTS names this shard's files, as
   # `scripts/kit_lint.py --ci-shards` prints them. Every name must be a test found here, or the shard fails: a typo never
   # runs less quietly. Unset (the merge gate, a laptop), every test runs.
@@ -129,6 +157,7 @@ for f in sys.argv[1:]:
     # shellcheck disable=SC1091
     . .uak/bin/lib/tests.sh
     unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE   # a shard list or a stale token of the caller is not this run's choice (lesson #4)
+    leave_out_unrunnable   # before the choice: a left-out file is named whether the diff touches it or not
     top=$(git rev-parse --show-toplevel 2>/dev/null) || { printf '%s\n' 'smoke --affected needs a Git checkout.' >&2; exit 2; }
     prefix=$(git rev-parse --show-prefix)
     if [ -z "$base_ref" ]; then
@@ -139,7 +168,7 @@ for f in sys.argv[1:]:
     git rev-parse --verify -q "$base_ref^{commit}" >/dev/null 2>&1 || { printf 'smoke --affected: no such base %s\n' "$base_ref" >&2; exit 2; }
     mb=$(git merge-base "$base_ref" HEAD 2>/dev/null) || mb=$(git rev-parse "$base_ref^{commit}")
     aw=$(mktemp -d "${TMPDIR:-/tmp}/uak-smoke-affected.XXXXXX")
-    trap 'rm -rf "$aw"' EXIT
+    trap "$smoke_clean" EXIT
     # The branch's commits, the working tree and the files not yet added: what the author is about to hand over.
     { git -C "$top" -c core.quotePath=false diff --name-only "$mb"; git -C "$top" -c core.quotePath=false ls-files -o --exclude-standard; } | LC_ALL=C sort -u |
       while IFS= read -r p; do
@@ -162,14 +191,6 @@ for f in sys.argv[1:]:
     fi
     printf 'Affected: %s of %s test files; left %s of %s test files for the merge gate (it runs the whole suite).\n' "$n_picked" "$n_all" "$((n_all - n_picked))" "$n_all"
     [ -z "$list_only" ] || exit 0
-    # UAK-267: a changed test file that was left out ran nowhere: with nothing else selected, nothing was verified.
-    if [ "$left_out" -gt 0 ] && [ "$n_picked" -eq 0 ]; then
-      for lt in $left_names; do
-        if grep -qx -- "$lt" "$aw/changed"; then
-          printf 'PACKAGE_UNVERIFIED: the changed test file %s was left out (test_hack is not installed) and no other test was selected: nothing ran.\n' "$lt" >&2; exit 2
-        fi
-      done
-    fi
     tests=$picked
     # The lint and the task's Verify run whatever the diff selected.
     for c in "$root/../scripts/kit_lint.py" "$root/scripts/kit_lint.py"; do
@@ -177,7 +198,7 @@ for f in sys.argv[1:]:
     done
   elif [ -f "${UAK_SMOKE_GATE_NONE:-/nonexistent}" ] && [ "$(cat "$UAK_SMOKE_GATE_NONE" 2>/dev/null)" = affected-none ] && [ -z "${UAK_SMOKE_TESTS+set}" ]; then
     printf 'Shard: 0 of %s test files (merge gate: no test file affected).\n' "$(printf '%s\n' $tests | wc -l | tr -d ' ')"
-    tests=''
+    tests='' gate_none=1
   elif [ -n "${UAK_SMOKE_TESTS+set}" ]; then
     picked='' n_all=0 n_picked=0
     for t in $tests; do n_all=$((n_all + 1)); done
@@ -192,6 +213,9 @@ for f in sys.argv[1:]:
     [ -n "$picked" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: UAK_SMOKE_TESTS is set and empty: no test to run.' >&2; exit 2; }
     printf 'Shard: %s of %s test files (UAK_SMOKE_TESTS).\n' "$n_picked" "$n_all"
     tests=$picked
+    leave_out_unrunnable   # after the choice: only the shard's files and what they import are read
+  else
+    leave_out_unrunnable
   fi
   # The shard list and the gate's none-signal are this run's choice, not the tests': a test that starts its own smoke
   # inherited them and looked for files its package does not have. Why (v6.1.1 CI, the second time after lesson #4).
@@ -220,7 +244,7 @@ for f in sys.argv[1:]:
       if [ -z "$lint" ] && [ -f "$c" ]; then lint=$c; fi
     done
     work=$(mktemp -d "${TMPDIR:-/tmp}/uak-smoke-shards.XXXXXX")
-    trap 'rm -rf "$work"' EXIT
+    trap "$smoke_clean" EXIT
     secs=''
     if [ -n "$lint" ]; then
       secs=$(for t in $tests; do printf '%s\n' "${t%.py}"; done | "$python_runtime" -c 'import importlib.util as u, sys
@@ -243,8 +267,11 @@ for line in sys.stdin:
         TMPDIR="$work/shard$k/tmp" TEMP="$work/shard$k/tmp" TMP="$work/shard$k/tmp" HOME="$work/shard$k/home"
         export TMPDIR TEMP TMP HOME
         for t in $list; do
-          [ "$t" != test_v57_install.py ] || [ -f "$root/../install.sh" ] || continue
-          "$python_runtime" ".uak/tests/$t" --package "$root" || exit 1
+          [ "$t" != test_v57_install.py ] || [ -f "$root/../install.sh" ] || { printf '%s\n' "$t" >> "$work/notrun$k"; continue; }
+          "$python_runtime" ".uak/tests/$t" --package "$root" > "$work/out$k" 2>&1 || { cat "$work/out$k"; exit 1; }
+          cat "$work/out$k"
+          printf '%s\n' "$t" >> "$work/ran$k"
+          if said_no_case "$work/out$k"; then printf '%s\n' "$t" >> "$work/zero$k"; fi
         done
       ) < /dev/null > "$work/shard$k.log" 2>&1 &
       pids="$pids $!"; k=$((k + 1))
@@ -267,12 +294,29 @@ for line in sys.stdin:
       printf 'PACKAGE_FAIL: shard%s failed.\n' "$failed" >&2
       exit 1
     fi
+    ran_files=$(cat "$work"/ran* 2>/dev/null | grep -c . || :)
+    zero_names=$(cat "$work"/zero* 2>/dev/null | tr '\n' ' ')
+    not_run=$(cat "$work"/notrun* 2>/dev/null | tr '\n' ' ')
   else
+    # Outside the kit's suite (no test_hack.py, its helper: a light install) a file's output is kept and read once it ends,
+    # to see whether it ran a case; with the suite here every file prints as it runs, as before UAK-267.
+    capture=''
+    if [ ! -f ".uak/tests/$helper.py" ] && [ -n "$tests" ]; then
+      capd=$(mktemp -d "${TMPDIR:-/tmp}/uak-smoke-out.XXXXXX"); trap "$smoke_clean" EXIT; capture=1
+    fi
     # Names are [A-Za-z0-9_.] only: plain word splitting, and stdin stays the caller's (a test may read it).
     for t in $tests; do
       # The installer lives next to the kit in the source repository, not in an installed project.
-      [ "$t" != test_v57_install.py ] || [ -f "$root/../install.sh" ] || continue
-      "$python_runtime" ".uak/tests/$t" --package "$root"
+      if [ "$t" = test_v57_install.py ] && [ ! -f "$root/../install.sh" ]; then not_run="$not_run $t"; continue; fi
+      if [ -n "$capture" ]; then
+        rc=0; "$python_runtime" ".uak/tests/$t" --package "$root" > "$capd/out" || rc=$?
+        cat "$capd/out"
+        [ "$rc" -eq 0 ] || exit "$rc"
+        if said_no_case "$capd/out"; then zero_names="$zero_names $t"; fi
+      else
+        "$python_runtime" ".uak/tests/$t" --package "$root"
+      fi
+      ran_files=$((ran_files + 1))
     done
   fi
   if [ -n "$affected" ]; then
@@ -290,12 +334,34 @@ for line in sys.stdin:
     if [ -n "$verify" ]; then
       printf 'Verify (%s): %s\n' "$task" "$verify"
       (cd "$top" && bash -c "$verify") || { printf 'PACKAGE_FAIL: the task Verify failed.\n' >&2; exit 1; }
+      verify_ran=1
     else
       printf '%s\n' 'Verify: no task in this checkout (.uak-env), none run.'
     fi
   fi
-  if [ "$left_out" -gt 0 ]; then
-    printf 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote (%s test file%s left out: helper test_hack is not installed).\n' "$left_out" "$([ "$left_out" -eq 1 ] || printf s)"
+  # UAK-267: a pass needs a test case that ran (or, with --affected, the task's Verify). A file ran no case when its result line
+  # says so (`NAME_RESULT PASS passed=0`: a kit test with nothing to check outside the kit's repository). Otherwise the run is
+  # UNVERIFIED (exit 2), and the line says what was left out and why. The merge gate's own "no test file affected" is its
+  # choice, said above and in its record.
+  n_zero=$(printf '%s\n' $zero_names | grep -c . || :)
+  extra=''
+  [ "$left_out" -eq 0 ] || extra="$left_out test file$([ "$left_out" -eq 1 ] || printf s) left out: they need $left_mods, which .uak/tests does not have"
+  [ "$n_zero" -eq 0 ] || extra="${extra:+$extra; }$n_zero test file$([ "$n_zero" -eq 1 ] || printf s) ran no test case ($(printf '%s\n' $zero_names | tr '\n' ' ' | sed 's/ $//'): the result line says passed=0)"
+  if [ "$((ran_files - n_zero))" -le 0 ] && [ -z "$gate_none" ]; then
+    if [ -n "$verify_ran" ]; then
+      extra="${extra:+$extra; }no test file ran a case; the task Verify passed"
+    else
+      [ -z "$not_run" ] || extra="${extra:+$extra; }not run: $(printf '%s\n' $not_run | tr '\n' ' ' | sed 's/ $//') (it needs the kit's install.sh)"
+      if [ -n "$affected" ] && [ "${n_picked:-0}" -eq 0 ] && [ "${n_all:-0}" -gt 0 ]; then
+        extra="${extra:+$extra; }the diff against $base_ref touches none of the $n_all test files that can run here and no task Verify ran: the merge gate runs the whole suite"
+      fi
+      [ "$left_out" -eq 0 ] || extra="$extra; a kit test a light install kept needs the kit's suite, which runs in the kit's repository"
+      printf 'PACKAGE_UNVERIFIED: no test case ran: %s.\n' "${extra:-no test file ran}" >&2
+      exit 2
+    fi
+  fi
+  if [ -n "$extra" ]; then
+    printf 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote (%s).\n' "$extra"
   else
     printf '%s\n' 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote.'
   fi

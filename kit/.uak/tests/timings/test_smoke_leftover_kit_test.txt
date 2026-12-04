@@ -1,3 +1,5 @@
-ci 20
-windows 30
 # first CI run of the 3-test version: Windows 14 s, macOS 9 s (x1.25 = 18 and 12); the version with the ast rows runs about twice as long locally (11 s), so both are doubled and rounded up
+# measured 2026-12-04 47276739468: the 6-case version took Linux 7 s, macOS 14 s, Windows 31 s (10.1 s locally: macOS x1.4, Windows x3.1)
+# round 3 (10 cases, one copies the whole real suite): 27.7 s locally on 6 cores at load 4-7; x1.4 = 39 -> ci 45, x3.1 = 86 plus the copy of 199 files on Windows -> 110, to be measured on CI
+ci 45
+windows 110
