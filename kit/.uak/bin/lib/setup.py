@@ -1146,21 +1146,29 @@ def zone_database():
     return any(os.path.isfile(os.path.join(folder, "Etc", "UTC")) for folder in ZONE_DIRS)
 
 
-def real_zone(zone):
-    """An IANA time zone this computer knows; without a zone database, one in an IANA area."""
-    if zone not in ("UTC", "GMT") and not (TIME_ZONE.fullmatch(zone) and zone.split("/")[0] in ZONE_AREAS):
+def real_zone(zone, why=None):
+    """A time zone the clock resolves on this computer: `uak clock --check ZONE` decides, the one rule (UAK-296). Of the form's shape
+    (TIME_ZONE) only; the zone is ONE argument of the program, never part of a shell string. `why`, a list, receives the clock's own
+    sentence when it refuses (and what Python's zone data does for an IANA name)."""
+    if zone in ("UTC", "GMT"):
+        return True
+    if not isinstance(zone, str) or not TIME_ZONE.fullmatch(zone):
         return False
+    clock = Path(__file__).resolve().parent.parent / "clock"
     try:
-        import zoneinfo
-        if zoneinfo.available_timezones():
-            zoneinfo.ZoneInfo(zone)
-            return True
-    except ImportError:
-        pass
-    except (ValueError, OSError, LookupError):  # ZoneInfoNotFoundError is a KeyError
+        done = subprocess.run([bash_binary(), str(clock), "--check", zone], capture_output=True, text=True, timeout=30,
+                              stdin=subprocess.DEVNULL, errors="replace")
+    except (OSError, subprocess.SubprocessError):
         return False
-    folders = [folder for folder in ZONE_DIRS if os.path.isfile(os.path.join(folder, "Etc", "UTC"))]
-    return not folders or any(os.path.isfile(os.path.join(folder, *zone.split("/"))) for folder in folders)
+    if done.returncode == 0:
+        return True
+    if why is not None:
+        said = " ".join((done.stderr or done.stdout or "").split())
+        if "/" in zone and "cannot be resolved" in said:
+            said += (" A real zone also works once Python has its zone data: pip install tzdata, then try again "
+                     "(https://docs.python.org/3/library/zoneinfo.html#data-sources).")
+        why.append(said)
+    return False
 
 
 def dated(shown, start, end, last=False):
@@ -1188,7 +1196,14 @@ def signed_line(field, name):
 
 
 SCHEDULE_TIME = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}\Z")
-TIME_ZONE = re.compile(r"(UTC|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2})\Z")
+# What can be a zone, by shape only (the clock decides whether it resolves, real_zone): an IANA name (UTC, Japan, Area/Place), or a POSIX zone of the shapes the clock
+# prints in its refusal (CST6, IST-5:30, <+03>-3, CST6CDT,M3.2.0,M11.1.0). It starts with a letter or "<" (never an option of the clock),
+# holds no space, quote or shell character, and is short.
+TIME_ZONE = re.compile(
+    r"(?=.{1,80}\Z)([A-Za-z]{2,20}(?:-[A-Za-z]{1,20})?|[A-Za-z]+(/[A-Za-z0-9_+-]+){1,2}"
+    r"|(?:[A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)[+-]?(?:2[0-4]|1[0-9]|[0-9])(?::[0-5][0-9]){0,2}"
+    r"(?:(?:[A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)(?:[+-]?(?:2[0-4]|1[0-9]|[0-9])(?::[0-5][0-9]){0,2})?"
+    r"(?:(?:,M(?:1[0-2]|[1-9])\.[1-5]\.[0-6](?:/[+-]?[0-9]{1,3}(?::[0-5][0-9]){0,2})?){2})?)?)\Z")
 # The IANA areas: without a zone database (Python on Windows has none unless tzdata is installed) a zone must at least
 # start with one of them (UI-021, QA round D: "Mars/Base" was accepted and a Freeze-Epoch computed).
 ZONE_AREAS = ("Africa", "America", "Antarctica", "Arctic", "Asia", "Atlantic", "Australia", "Europe", "Indian",
@@ -3293,9 +3308,11 @@ class SetupHandler(BaseHTTPRequestHandler):
             raise FieldError("The event must end after it starts.", "end")
         if not TIME_ZONE.fullmatch(data["zone"]):
             raise FieldError("Choose a time zone such as America/Mexico_City or UTC.", "zone")
-        if not real_zone(data["zone"]):
-            raise FieldError("%s is not a time zone this computer knows. Choose one from the list, such as "
-                             "America/Mexico_City or UTC." % data["zone"], "zone")
+        # UAK-296: the form takes what the clock takes; when the clock refuses, its own sentence is shown (it says what to pass instead).
+        refusal = []
+        if not real_zone(data["zone"], refusal):
+            raise FieldError("The schedule could not be set: %s" % (redact(refusal[0]) if refusal else
+                             "%s is not a time zone this computer can read." % data["zone"]), "zone")
         uak = s.engine()
         root = project_root(s.target)
         # The engine computes the schedule; setup writes Freeze-Epoch itself, never through a symlinked PROJECT.md or

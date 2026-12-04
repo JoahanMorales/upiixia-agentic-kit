@@ -1,0 +1,3 @@
+# why: UAK-296, subprocess runs of bin/clock and one browser case; measured 132 s on a loaded Linux x 1.25, Windows a first guess until CI measures it
+ci 165
+windows 330

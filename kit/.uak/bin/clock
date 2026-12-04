@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # uak clock: the sprint schedule scaled to the event's length, with the exact epochs.
-#   clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [IANA_ZONE] [--write]
+#   clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [ZONE] [--write]
+#   clock --check ZONE      says whether the zone resolves (exit 0) or refuses it (exit 2); writes nothing (UAK-296: the setup page asks this)
 # Prints design lock, first claim, walking skeleton, plan-B video, freeze, rehearsal and submission.
 # --write sets Freeze-Epoch, Start-Epoch and Deadline-Epoch in .uak/PROJECT.md.
 # Why (Reap x AI Builders buildathon, Oct 2026): a fixed "deadline − 6 h" freeze does not fit a 4-hour event.
@@ -9,16 +10,23 @@
 set -u
 [ -z "${UAK_LG_OWED:-}" ] || { . "${0%/*}/lib/ledger.sh"; ledger_owed; }  # closes the ledger line (UAK-136)
 LC_ALL=C; export LC_ALL
-start= deadline= zone= write=no
+start= deadline= zone= write=no check=no
 for a in "$@"; do
   case "$a" in
     --write) write=yes;;
+    --check) check=yes;;
     *) if [ -z "$start" ]; then start=$a; elif [ -z "$deadline" ]; then deadline=$a; else zone=$a; fi;;
   esac
 done
-[ -n "$start" ] && [ -n "$deadline" ] || {
-  printf '%s\n' 'Usage: clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [IANA_ZONE] [--write]' >&2; exit 2; }
-zone=${zone:-${TZ:-UTC}}
+if [ "$check" = yes ]; then
+  # One argument, the zone; the year of the arithmetic is the one of the first January 1 the zone is read on.
+  [ -n "$start" ] && [ -z "$deadline" ] && [ "$write" = no ] || { printf '%s\n' 'Usage: clock --check ZONE' >&2; exit 2; }
+  zone=$start start=
+else
+  [ -n "$start" ] && [ -n "$deadline" ] || {
+    printf '%s\n' 'Usage: clock "YYYY-MM-DD HH:MM" "YYYY-MM-DD HH:MM" [ZONE] [--write]' >&2; exit 2; }
+  zone=${zone:-${TZ:-UTC}}
+fi
 # BSD date (macOS) fills unspecified fields from the current time, seconds included: pass :00 explicitly.
 # $calc is the zone the arithmetic runs in: the zone as given, or the POSIX zone the short list gives it; $via is date, or python when
 # `date` has no data for the zone and Python's zoneinfo does (UAK-250).
@@ -46,15 +54,29 @@ show() { printf '%s  (UTC %s)' "$(showl "$1")" "$(showu "$1")"; }
 # or on 1 July (a zone that does not resolve gives none on either day, on Linux, macOS and Git Bash alike).
 zone_resolves() {
   case $1 in UTC|Etc/UTC|GMT|Etc/GMT|UCT|Etc/UCT|Zulu|Etc/Zulu) return 0;; esac
-  # A POSIX zone is parsed by libc itself, but not always whole: CST6CDT with no rules needs zoneinfo's posixrules, and where that is
-  # missing glibc reads it as UTC (seen in CI, Ubuntu). So one with a non-zero offset must also give an offset on 1 January.
-  posix='^[A-Za-z]{3,}([+-]?[0-9]{1,2})(:[0-9]{2}){0,2}([A-Za-z]{3,}.*)?$'
+  # A POSIX zone is parsed by libc itself, but a malformed one is not refused by it: it reads the part it understands and drops the rest, so
+  # CST6CDT,M13.1.0,M11.1.0 would be CST6 all year, silently. So only the grammar below is taken (UAK-296): a name of 3 letters or more
+  # (or <+03>), an offset of 0 to 24 hours, then optionally a daylight name, its offset and two rules M<month>.<week>.<day>[/<time>].
+  nm='([A-Za-z]{3,}|<[A-Za-z0-9+-]{3,}>)'; off='[+-]?(2[0-4]|1[0-9]|[0-9])(:[0-5][0-9]){0,2}'
+  rule='M(1[0-2]|[1-9])\.[1-5]\.[0-6](/[+-]?[0-9]{1,3}(:[0-5][0-9]){0,2})?'
+  posix="^$nm$off($nm($off)?(,$rule,$rule)?)?\$" zero="^$nm[+-]?0{1,2}\$" dst="^$nm$off$nm"
   if [[ $1 =~ $posix ]]; then
-    [[ ${BASH_REMATCH[1]} =~ ^[+-]?0+$ && -z ${BASH_REMATCH[2]} ]] && return 0
+    [[ $1 =~ $zero ]] && return 0
+    # A zone with no rules needs zoneinfo's posixrules, and where that is missing glibc reads it as UTC (seen in CI, Ubuntu): the offset
+    # on 1 January must differ from UTC's, and a daylight name must show: 1 January and 1 July must differ from each other.
     y=${start%%-*}; [[ $y =~ ^[0-9]{4}$ ]] || y=2026
-    local_e=$(epoch_in "$1" "$y-01-01 12:00") && utc_e=$(epoch_in UTC "$y-01-01 12:00") && [ "$local_e" != "$utc_e" ]
-    return
+    local_e=$(epoch_in "$1" "$y-01-01 12:00") && utc_e=$(epoch_in UTC "$y-01-01 12:00") && [ "$local_e" != "$utc_e" ] || return 1
+    if [[ $1 =~ $dst ]]; then
+      jul_e=$(epoch_in "$1" "$y-07-01 12:00") && utc_j=$(epoch_in UTC "$y-07-01 12:00") || return 1
+      [ $((local_e - utc_e)) -ne $((jul_e - utc_j)) ]
+      return
+    fi
+    return 0
   fi
+  # Anything else must have the shape of an IANA name (Area/Place, or one word such as Japan): libc would read a string of another shape
+  # as a POSIX zone, part by part, and give some time that is not the person's.
+  iana='^[A-Za-z_]+(/[A-Za-z0-9_+-]+)+$' word='^[A-Za-z]+(-[A-Za-z]+)?$'
+  [[ $1 =~ $iana || $1 =~ $word ]] || return 1
   y=${start%%-*}; [[ $y =~ ^[0-9]{4}$ ]] || y=2026
   for md in 01-01 07-01; do
     local_e=$(epoch_in "$1" "$y-$md 12:00") && utc_e=$(epoch_in UTC "$y-$md 12:00") || continue
@@ -71,14 +93,22 @@ zone_resolves() {
 # time from 2023, and Chihuahua, Cancun and Hermosillo have a fixed zone line); Guat, CR, Salv, Hond, Nic, Belize, CO, Peru and
 # Ecuador end before 1995 or in 2006; Uruguay ends in 2015, Brazil in 2019, Arg in 2009; La_Paz and Caracas have no rule. A test
 # compares every entry with Python's zone data (2023-2027).
+# UAK-296, same files and release: America/Bahia_Banderas has "-6:00 Mexico C%sT" as its last line and no Mexico rule after 2022, so it
+# is UTC-6 from 2022-10-30; Mexico/General is "Link America/Mexico_City Mexico/General" and America/Buenos_Aires is "Link
+# America/Argentina/Buenos_Aires America/Buenos_Aires", both in the file `backward` (an alias reads the same data as its target).
+# Etc/GMT+N and Etc/GMT-N (file etcetera: Etc/GMT+1 to +12, Etc/GMT-1 to -14; Etc/GMT0, Etc/GMT+0 and Etc/GMT-0 link to Etc/GMT) are
+# worked out, not listed: the sign is POSIX's, so Etc/GMT+6 is UTC-6 and its POSIX zone is GMT6.
 list_posix() {
   lp=
   case $1 in
-    America/Mexico_City|America/Monterrey|America/Merida|America/Chihuahua|America/Guatemala|America/Costa_Rica|America/El_Salvador|America/Tegucigalpa|America/Managua|America/Belize) lp=CST6;;
+    America/Mexico_City|Mexico/General|America/Bahia_Banderas|America/Monterrey|America/Merida|America/Chihuahua|America/Guatemala|America/Costa_Rica|America/El_Salvador|America/Tegucigalpa|America/Managua|America/Belize) lp=CST6;;
     America/Cancun|America/Panama|America/Bogota|America/Lima|America/Guayaquil) lp=EST5;;
     America/Hermosillo|America/Mazatlan) lp=MST7;;
     America/La_Paz|America/Caracas) lp=AST4;;
-    America/Argentina/Buenos_Aires|America/Montevideo|America/Sao_Paulo) lp=ART3;;
+    America/Argentina/Buenos_Aires|America/Buenos_Aires|America/Montevideo|America/Sao_Paulo) lp=ART3;;
+    Etc/GMT[+-][0-9]|Etc/GMT[+-][1-9][0-9])
+      n=${1#Etc/GMT}   # +6 is UTC-6, as tz writes it: the same sign, and the same number, as the POSIX zone GMT6
+      case $n in +0|-0) lp=GMT0;; +[1-9]|+1[0-2]) lp=GMT${n#+};; -[1-9]|-1[0-4]) lp=GMT$n;; esac;;
   esac
   [ -n "$lp" ]
 }
@@ -97,6 +127,7 @@ if ! zone_resolves "$zone"; then
     exit 2
   fi
 fi
+[ "$check" = no ] || exit 0
 s=$(epoch "$start") && d=$(epoch "$deadline") || { printf 'clock: dates must be "YYYY-MM-DD HH:MM"\n' >&2; exit 2; }
 dur=$((d - s))
 [ "$dur" -gt 0 ] || { printf 'clock: the deadline must be after the start\n' >&2; exit 2; }
