@@ -95,15 +95,40 @@ def shown(v):
     return re.sub(r"\\x([0-9a-f]{2})", lambda m: "\\x" + m.group(1).upper(), raw(v).decode("utf-8", "backslashreplace"))
 
 
-def norm_bytes(r, name, values, env=None):
-    """normalize_paths and overlaps of the engine on each value written as bytes (test_region_claims' harness):
-    ({i: (rc, lines)}, {i: stderr}, {(i, j): yes/no})."""
+# test_region_claims' harness without the old reader, and overlaps only among the values from $4 on (0: none): every pair
+# of 46 values was 2,116 calls of overlaps, most of this file's four minutes on Windows.
+LEAN_HARNESS = r'''# $1 the engine's .uak/bin, $2 a scratch dir, $3 a corpus file (one Paths value a line), $4: the overlaps of
+# every pair of values from this one on are printed (0: none).
+set -o pipefail
+UAK_BIN=$1; T=$2
+. "$UAK_BIN/lib/core.sh" && . "$UAK_BIN/lib/backlog.sh" || exit 9
+n=0
+while IFS= read -r v || [ -n "$v" ]; do
+  n=$((n + 1)); normalize_paths "$v" > "$T/new-$n" 2> "$T/err-$n"; printf 'NORM %s new rc=%s %s\n' "$n" "$?" "$(tr '\n\t' '|>' < "$T/new-$n")"
+  printf 'ERR %s %s\n' "$n" "$(tr '\n' ' ' < "$T/err-$n")"
+done < "$3"
+i=$4
+while [ "$i" -gt 0 ] && [ "$i" -le "$n" ]; do
+  j=$4
+  while [ "$j" -le "$n" ]; do
+    if overlaps "$T/new-$i" "$T/new-$j"; then a=yes; else a=no; fi
+    printf 'OV %s %s %s\n' "$i" "$j" "$a"
+    j=$((j + 1))
+  done
+  i=$((i + 1))
+done
+'''
+
+
+def norm_bytes(r, name, values, env=None, ov_from=0):
+    """normalize_paths and overlaps of the engine on each value written as bytes (LEAN_HARNESS; overlaps among the values
+    from ov_from on): ({i: (rc, lines)}, {i: stderr}, {(i, j): yes/no})."""
     d = r.scratch / ("bytes-" + name)
     d.mkdir(parents=True)
     corpus = d / "corpus.txt"
     corpus.write_bytes(b"".join(raw(v) + b"\n" for v in values))
-    out = r.run([r.bash, rc.harness(r, "lib-harness.sh", rc.LIB_HARNESS).as_posix(), (r.package / ".uak/bin").as_posix(),
-                 d.as_posix(), corpus.as_posix(), ""], env=env, timeout=600)
+    out = r.run([r.bash, rc.harness(r, "lean-harness.sh", LEAN_HARNESS).as_posix(), (r.package / ".uak/bin").as_posix(),
+                 d.as_posix(), corpus.as_posix(), str(ov_from)], env=env, timeout=600)
     norm, err, ov = {}, {}, {}
     for line in out.stdout.split("\n"):   # not splitlines(): U+0085 and U+2028 of a name are no line ends here
         p = line.split(" ", 4)
@@ -118,9 +143,9 @@ def norm_bytes(r, name, values, env=None):
     return norm, err, ov
 
 
-def both_locales(r, name, values):
-    a = norm_bytes(r, name + "-env", values)
-    b = norm_bytes(r, name + "-c", values, env={"LC_ALL": "C"})
+def both_locales(r, name, values, ov_from=0):
+    a = norm_bytes(r, name + "-env", values, ov_from=ov_from)
+    b = norm_bytes(r, name + "-c", values, env={"LC_ALL": "C"}, ov_from=ov_from)
     for i in range(1, len(values) + 1):
         expect(a[0][i] == b[0][i] and a[1][i] == b[1][i], "%r: the same answer in both locales: %s %r / %s %r" % (
             values[i - 1], a[0][i], a[1][i], b[0][i], b[1][i]))
@@ -130,7 +155,7 @@ def both_locales(r, name, values):
 
 def refused_and_held(r, name, refused, held):
     values = [v for v, _ in refused] + [v for v, _ in held]
-    norm, err, ov = both_locales(r, name, values)
+    norm, err, ov = both_locales(r, name, values, ov_from=len(refused) + 1)   # a refused value reads as no file
     for i, (v, words) in enumerate(refused, 1):
         expect(norm[i] == ("rc=1", []), "%r is refused and read as no file: %s" % (v, norm[i]))
         expect(("uak: %s: " % shown(v)) in err[i], "%r: the refusal names the entry: %r" % (v, err[i]))
