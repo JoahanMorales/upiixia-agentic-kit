@@ -224,7 +224,15 @@ def uak_ui(c, ui):
 def the_lint_output_is_the_same(r):
     f, c = project(r, "oc-same")
     g, old = project(r, "oc-old")
+    h, slow = project(r, "oc-slow")
     with_old_code(old)
+    # The new code finds the pairs one at a time, as the old code did, when normalize_paths is no longer the text it expects
+    # (here: one space more in the line that prints a region): slower, the same answer.
+    lib = slow / ".uak/bin/lib/backlog.sh"
+    text = lib.read_text(encoding="utf-8")
+    mark = 'if(!chk) print out "\\t" spec'
+    expect(mark in text, "normalize_paths prints its regions as this test expects")
+    lib.write_bytes(text.replace(mark, 'if(!chk)  print out "\\t" spec', 1).encode("utf-8"))
     version = awk_version(r)
     seen = total = 0
     for name, tasks, own in corpus():
@@ -234,12 +242,19 @@ def the_lint_output_is_the_same(r):
                "awk: %s\nlint over the case %r printed other than the old code (exit %d, was %d)\nstdout, old to new:\n%s\nstderr, old to new:\n%s"
                % (version, name, code, ocode, unified(same(oout, old), same(out, c), "old code", "now"),
                   unified(same(oerr, old), same(err, c), "old code", "now")))
-        expect(not list(c.rglob("PWN*")) and not list(old.rglob("PWN*")), "a pattern was run as a command in the case %r" % name)
+        scode, sout, serr, _ = run(r, slow, tasks, own)
+        expect((scode, same(sout, slow), same(serr, slow)) == (ocode, same(oout, old), same(oerr, old)),
+               "awk: %s\nthe slow way over the case %r printed other than the old code:\n%s"
+               % (version, name, unified(same(oerr, old), same(serr, slow), "old code", "slow way")))
+        expect(not list(c.rglob("PWN*")) and not list(old.rglob("PWN*")) and not list(slow.rglob("PWN*")),
+               "a pattern was run as a command in the case %r" % name)
         seen += conflicts(err)
         total += 1
+    slow_programs = run(r, slow, backlog(40), owners(40), count=True)[3]
+    expect(slow_programs > 1000, "the slow way was not taken (%d programs): the test would prove nothing about it" % slow_programs)
     expect(seen >= 20, "the corpus must hold conflicts for the comparison to mean something: %d lines" % seen)
     # UI-Paths: lint_design reads every task's Paths and Recipe in one pass; the answer must not change either.
-    for name, ui in (("a directory", "src/m001/, src/m002/"), ("a glob", "src/*/a.py"), ("unreadable", "../x"), ("refused", ".")):
+    for name, ui in (("a directory", "src/m001/, src/m002/"), ("a glob", "src/*/a.py"), ("unreadable", "../x"), ("refused", "."), ("only the second Paths of a repeated ID", "src/other/")):
         shown = 0
         for case, tasks, own in corpus()[:3]:
             tasks = tasks.replace(b"- **Priority:** P1", b"- **Priority:** P1\n- **Acceptance:** Recipe: list \xc2\xb7 Hero: x", 1)
@@ -254,7 +269,7 @@ def the_lint_output_is_the_same(r):
             shown += texts[0][2].count("writes UI but names no recipe")
         if name == "a directory":
             expect(shown > 0, "lint_design must have said something for the comparison to mean something")
-    return "%d cases and 4 UI-Paths the same as the old code; %d conflict lines; awk %s" % (total, seen, version)
+    return "%d cases and 5 UI-Paths the same as the old code; %d conflict lines; awk %s" % (total, seen, version)
 
 
 def plan_check_is_the_same(r):
@@ -290,16 +305,18 @@ def programs(r, c, n, own_rows=None):
 
 
 def owner_conflicts_reads_each_path_once(r):
-    """Twice the tasks and twice the rows start (nearly) the same programs: no program belongs to a pair or to a path."""
+    """Four times the tasks and four times the rows start (nearly) the same programs more than an empty backlog with the
+    same rows: no program belongs to a pair or to a path. (Other checks of lint start one program for each OWNERS row,
+    and those are in the empty backlog's count too.)"""
     f, c = project(r, "oc-once")
-    sizes = (10, 20, 40)
-    counts = {}
-    for n in sizes:
-        counts[n] = programs(r, c, n)
-    expect(counts[10] > 0, "the counter saw nothing")
-    expect(counts[40] - counts[10] <= 10, "10 tasks and 10 rows started %d programs, 40 and 40 started %d: a fixed start-up, not "
-           "one program for each path (%s)" % (counts[10], counts[40], counts))
-    return "programs %s" % counts
+    more = {}
+    for n in (10, 40):
+        empty = run(r, c, "# TASKS\n", owners(n), count=True)[3]
+        more[n] = programs(r, c, n) - empty
+    expect(more[10] > 0, "the counter saw nothing")
+    expect(more[40] - more[10] <= 10, "10 tasks and 10 rows started %d programs more than an empty backlog, 40 and 40 started %d: "
+           "expected a fixed start-up, not one program for each path" % (more[10], more[40]))
+    return "programs more than an empty backlog: %s" % more
 
 
 def forty_tasks_start_few_programs(r):
