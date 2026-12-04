@@ -38,7 +38,7 @@ def an_invalid_identity_shows_the_value_and_source(r):
         ("UAK_AGENT", {"UAK_AGENT": "bad name"}, '"bad name"'),
         ("UAK_HUMAN", {"UAK_HUMAN": "ana maria"}, '"ana maria"'),
         ("UAK_AGENT", {"UAK_AGENT": "tab\there"}, '"tab?here"'),
-        ("UAK_AGENT", {"UAK_AGENT": "x y" + "z" * 60}, '"x yzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz'),
+        ("UAK_AGENT", {"UAK_AGENT": "x y" + "z" * 60}, '"x y' + "z" * 37 + '..."'),
     ]
     for source, env, shown in table:
         for cmd in (["status"], ["claim", "HACK-001", "--branch", "task/x", "--worktree", "/nonexistent"]):
@@ -46,9 +46,9 @@ def an_invalid_identity_shows_the_value_and_source(r):
             expect(res.returncode == 2 and "Identity: use letters, digits, dot, dash or underscore." in res.stderr,
                    "the words that were: " + res.stdout + res.stderr)
             expect(shown in res.stderr and source in res.stderr, "value %s and source %s: %s" % (shown, source, res.stderr))
-    # a long value is cut at 40 characters: the 41st is not shown
+    # a long value is cut at 40 shown characters
     cut = uak(f, {"UAK_AGENT": "x y" + "z" * 60}, "status")
-    expect("z" * 38 not in cut.stderr.replace("z" * 37 + "...", ""), "cut at 40: " + cut.stderr)
+    expect('"x y' + "z" * 37 + '..." (cut at 40)' in cut.stderr, "cut at 40: " + cut.stderr)
     # git config: no env identity at all
     f.r.g(f.clones[0], "config", "uak.agent", "from config")
     res = uak(f, {}, "claim", "HACK-001", "--branch", "task/x", "--worktree", "/nonexistent")
@@ -125,6 +125,78 @@ def an_expired_claim_says_it_expired(r):
     return codes
 
 
+def raw_json_status(f, value):
+    """`uak --json status` with this identity, its stdout as BYTES (the harness decodes with replace, which hides bad UTF-8)."""
+    import os
+    import subprocess
+    env = f.r.env.copy()
+    env.update({"UAK_AGENT": value, "UAK_HUMAN": "", "UAK_NOW": "1000020", "UAK_REVIEW_MODE": "claims"})
+    p = subprocess.run([f.r.bash, ".uak/bin/uak", "--json", "status"], cwd=f.clones[0], env=env, capture_output=True, timeout=120)
+    return p
+
+
+def a_hostile_identity_value_is_shown_clean(r):
+    """A value echoed back to a person is cleaned by an allow-list (A-Z a-z 0-9 space . _ - else ?), cut after, and the
+    --json envelope stays valid UTF-8 whatever bytes the value held."""
+    import os
+    f = rm.fixture(r, "n264-hostile", count=1)
+    f.r.g(f.clones[0], "config", "--unset-all", "uak.agent", allowed=(0, 5))
+    values = {"quote": 'a"b', "backslash": "a\\b", "newline": "a\nb", "esc": "a\x1b[31mb", "c1": "a\u009bb\u009dc",
+              "accents": "\u00e9" * 43, "long": "a b" + "x" * 5000}
+    if os.name != "nt":  # a Windows environment cannot hold bytes that are not text
+        values["not-utf8"] = "a\udcff\udcfeb"
+    allowed = re.compile(r'Refused: "([A-Za-z0-9 ._?-]*?)(\.\.\.)?"( \(cut at 40\))?, from UAK_AGENT\.')
+    for label, value in values.items():
+        res = uak(f, {"UAK_AGENT": value}, "claim", "HACK-001", "--branch", "task/x", "--worktree", "/nonexistent")
+        m = allowed.search(res.stderr)
+        expect(res.returncode == 2 and m is not None, "%s: only allow-listed characters and ?: %r" % (label, res.stderr[:400]))
+        shown = m.group(1) + (m.group(2) or "")
+        expect(len(m.group(1)) <= 40 and bool(m.group(3)) == bool(m.group(2)), "%s: cut at 40: %r" % (label, shown))
+        expect("\ufffd" not in res.stderr and "\x1b" not in res.stderr, "%s: nothing raw" % label)
+        p = raw_json_status(f, value)
+        try:
+            doc = json.loads(p.stdout.decode("utf-8"))
+        except ValueError as exc:
+            raise AssertionError("%s: --json output is not valid UTF-8 JSON (%s): %r" % (label, exc, p.stdout[:300]))
+        expect(doc.get("exit") == 2, "%s: the envelope keeps the exit code: %r" % (label, p.stdout[:200]))
+    one = uak(f, {"UAK_AGENT": "a\u00e9b"}, "status")
+    expect('"a??b"' in one.stderr, "an accented byte pair shows as two ?: " + one.stderr)
+    return {"values": len(values)}
+
+
+def a_lease_note_needs_the_exact_record(r):
+    """The sentence 'released it ... after your lease ended' is printed only for a record that is this identity's, AVAILABLE
+    and released by ANOTHER identity. Records made one detail different say the plain line."""
+    from test_v55 import write_claims
+    plain = "HACK-001 has no active claim; do not modify someone else's work."
+    # 1. expired, released by bob-1, taken again by agent-1 and released by itself: nothing expired for it any more
+    f, later = lease_case(r, "n264-again")
+    release_expired(f, "bob-1", later)
+    f.hack(0, "claim", "HACK-001", "--branch", f.branches[0], "--worktree", f.worktrees[0], now=later + 100)
+    f.hack(0, "release", "HACK-001", now=later + 200)
+    res = f.hack(0, "log", "HACK-001", "--text", "x", now=later + 300, allowed=None)
+    expect(res.returncode == 3 and res.stderr.strip().endswith(plain) and "lease" not in res.stderr, "re-claimed and self-released: " + res.stderr)
+    # 2. records one detail away from the true case: the same Released-By line must not be believed
+    g, later = lease_case(r, "n264-records")
+    release_expired(g, "bob-1", later)
+    record = g.show("tasks/HACK-001.md")
+    expect("Released-By: bob-1" in record and "State: AVAILABLE" in record, "the true record: " + record)
+    variants = {
+        "state REVIEW": record.replace("State: AVAILABLE", "State: REVIEW"),
+        "state INTEGRATED": record.replace("State: AVAILABLE", "State: INTEGRATED"),
+        "released by itself": record.replace("Released-By: bob-1", "Released-By: agent-1"),
+        "owner is someone else": record.replace("Owner: agent-1", "Owner: agent-2"),
+    }
+    for label, text in variants.items():
+        write_claims(g, {"tasks/HACK-001.md": text}, label)
+        res = g.hack(0, "log", "HACK-001", "--text", "x", now=later + 400, allowed=None)
+        expect(res.returncode == 3 and "released it" not in res.stderr and "lease ended" not in res.stderr, "%s: %s" % (label, res.stderr))
+    write_claims(g, {"tasks/HACK-001.md": record}, "the true record again")
+    res = g.hack(0, "log", "HACK-001", "--text", "x", now=later + 500, allowed=None)
+    expect("bob-1 released it" in res.stderr and "your lease ended" in res.stderr, "the true record says it: " + res.stderr)
+    return {"variants": len(variants)}
+
+
 def an_empty_main_channel_says_a_human_publishes(r):
     f = rm.fixture(r, "n264-channel", count=1)
     # a project whose plan goes through main (the default) and whose main holds no task yet
@@ -161,7 +233,8 @@ def an_empty_main_channel_says_a_human_publishes(r):
 
 
 TESTS = [an_invalid_identity_shows_the_value_and_source, an_expired_claim_says_it_expired,
-         an_empty_main_channel_says_a_human_publishes]
+         an_empty_main_channel_says_a_human_publishes, a_hostile_identity_value_is_shown_clean,
+         a_lease_note_needs_the_exact_record]
 
 
 def main():
