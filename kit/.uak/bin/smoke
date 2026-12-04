@@ -53,6 +53,23 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
   # shellcheck disable=SC2012
   tests=$(LC_ALL=C ls -1 .uak/tests 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$' || :)
   [ -n "$tests" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: no .uak/tests/test_*.py found.' >&2; exit 2; }
+  # UAK-267: a light install keeps a kit test the project edited but not test_hack.py, the helper it imports: that file cannot
+  # run here (ModuleNotFoundError), so it is left out, named, and counted in the result line. With test_hack.py present (the
+  # kit's repository, install.sh --with-tests) this block does nothing and every file runs. Any other import error still fails.
+  left_out=0
+  if [ ! -f .uak/tests/test_hack.py ]; then
+    kept=''
+    for t in $tests; do
+      if grep -Eq '^[[:space:]]*(import|from)[[:space:]]+(.*[^A-Za-z0-9_])?test_hack([^A-Za-z0-9_]|$)' ".uak/tests/$t" 2>/dev/null; then
+        printf 'Left out: .uak/tests/%s imports test_hack, which is not installed (a kit test kept by the light install; the kit'"'"'s suite runs in the kit'"'"'s repository).\n' "$t"
+        left_out=$((left_out + 1))
+      else
+        kept="$kept$t
+"
+      fi
+    done
+    tests=$kept
+  fi
   # CI runs the suite in shards (UAK-018: 15.6 min on one macOS job): UAK_SMOKE_TESTS names this shard's files, as
   # `scripts/kit_lint.py --ci-shards` prints them. Every name must be a test found here, or the shard fails: a typo never
   # runs less quietly. Unset (the merge gate, a laptop), every test runs.
@@ -219,7 +236,11 @@ for line in sys.stdin:
       printf '%s\n' 'Verify: no task in this checkout (.uak-env), none run.'
     fi
   fi
-  printf '%s\n' 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote.'
+  if [ "$left_out" -gt 0 ]; then
+    printf 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote (%s test file%s left out: helper test_hack is not installed).\n' "$left_out" "$([ "$left_out" -eq 1 ] || printf s)"
+  else
+    printf '%s\n' 'PACKAGE_PASS: coordination verified with real Git processes and a local bare remote.'
+  fi
 fi
 if [ "$mode" = package ] || [ "$mode" = light ]; then
   printf '%s\n' 'PRODUCT_UNVERIFIED: --package-only does not run the app nor enable product auto-merge.'

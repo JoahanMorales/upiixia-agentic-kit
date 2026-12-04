@@ -57,7 +57,8 @@ def a_kept_kit_test_without_its_helper_is_left_out(r):
         both = out.stdout + out.stderr
         expect(out.returncode == 0, "%s: rc %d: %s" % (args, out.returncode, both[-800:]))
         expect("ModuleNotFoundError" not in both, "no import crash: " + both[-500:])
-        expect("RAN mine" in out.stdout and "RAN other" in out.stdout, "the project's own tests run: %s" % ran(out))
+        expect("RAN mine" in out.stdout, "the project's own test runs: %s" % ran(out))
+        expect("--affected" in args or "RAN other" in out.stdout, "a comment naming test_hack is no import: %s" % ran(out))
         for t in ("test_kitlike.py", "test_multi.py", "test_from.py"):
             line = [l for l in out.stdout.splitlines() if t in l and "test_hack" in l and "left out" in l.lower()]
             expect(len(line) == 1, "one line names %s and the missing helper: %s" % (t, out.stdout[-900:]))

@@ -1,2 +1,3 @@
-ci 58
-windows 244
+ci 12
+windows 30
+# local 9.1 s wall on a loaded Linux box x 1.25; windows is an estimate (not measured: three smoke runs, git forks are slower there)
