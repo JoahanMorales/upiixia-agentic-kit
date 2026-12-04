@@ -1,3 +1,5 @@
-# why: UAK-312, subprocess runs of bin/up with a stand-in tmux; first guess until CI measures it
-ci 60
-windows 120
+# measured 2026-12-04 47412013057
+# why: UAK-312, subprocess runs of bin/up with a stand-in tmux. Run 47412013057 measured linux 12.3 s, macos 21.7 s, windows 135.8 s for the file before the project mark; the reject's round adds five cases and one tmux call per mark read, and the file takes 21 s here against 14 s for that version (x1.5), so each maximum below is the measured one x1.5, an estimate until a CI run measures it.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 18.5 s, macos 32.6 s, windows 203.7 s
+ci 41
+windows 255

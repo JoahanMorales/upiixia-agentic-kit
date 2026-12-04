@@ -11,6 +11,7 @@ INSIDE bash: Git Bash puts /usr/bin first) that records every call with its exac
 directory. The board is a stub `uak` next to a copy of `bin/up`, and one case runs the real `uak` against a real fixture. One case
 runs a real tmux (on a private socket) where it is installed and prints a counted SKIP where it is not."""
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -30,7 +31,8 @@ KEPT = ("AVAILABLE", "CLAIMED", "BLOCKED", "REVIEW")
 ENTER = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec bash "$@"'
 
 TMUX = r'''#!/usr/bin/env bash
-# A stand-in tmux: records every call (arguments separated by 0x1f) and plays back the windows of $TMUXSTUB.
+# A stand-in tmux: records every call (arguments separated by 0x1f) and plays back the windows of $TMUXSTUB. A window's
+# @uak-task is the file mark, its @uak-project the file project (absent = the option is not set).
 shopt -u patsub_replacement 2>/dev/null
 S=$TMUXSTUB
 a=; for x in "$@"; do a="$a$x"$'\037'; done; printf '%s\n' "$a" >> "$S/calls"
@@ -50,14 +52,15 @@ winof() { # @N or %P -> N
   esac
 }
 expand() { # FORMAT WINDOW
-  local f=$1 w=$2 rest m n sid
+  local f=$1 w=$2 rest m n sid pj
   rest=$f
-  for m in '#{window_id}' '#{@uak-task}' '#{window_name}' '#{session_id}'; do rest=${rest//"$m"/}; done
+  for m in '#{window_id}' '#{@uak-task}' '#{@uak-project}' '#{window_name}' '#{session_id}'; do rest=${rest//"$m"/}; done
   case $rest in *'#{'*) echo "stand-in tmux: unknown format $f" >&2; return 1;; esac
   m=$(cat "$S/win/$w/mark" 2>/dev/null; printf x); m=${m%x}
+  pj=$(cat "$S/win/$w/project" 2>/dev/null; printf x); pj=${pj%x}
   n=$(cat "$S/win/$w/name"; printf x); n=${n%x}
   sid=$(cat "$S/sessions/$(cat "$S/win/$w/session")/id")
-  f=${f//'#{window_id}'/@$w}; f=${f//'#{@uak-task}'/$m}; f=${f//'#{session_id}'/$sid}; f=${f//'#{window_name}'/$n}
+  f=${f//'#{window_id}'/@$w}; f=${f//'#{@uak-task}'/$m}; f=${f//'#{@uak-project}'/$pj}; f=${f//'#{session_id}'/$sid}; f=${f//'#{window_name}'/$n}
   printf '%s' "$f"
 }
 newwin() { # SESSION NAME PATH CMD
@@ -105,8 +108,8 @@ case $sub in
     shift; K=; while [ $# -gt 0 ]; do case $1 in -w) K=w; shift;; -t) T=$2; shift 2;; *) break;; esac; done
     if [ "$K" = w ]; then
       w=$(winof "$T"); [ -n "$w" ] || { echo "can't find window: $T" >&2; exit 1; }
-      [ "$1" = @uak-task ] || { echo "stand-in tmux: window option $1" >&2; exit 1; }
-      printf '%s' "$2" > "$S/win/$w/mark"
+      case $1 in @uak-task) o=mark;; @uak-project) o=project;; *) echo "stand-in tmux: window option $1" >&2; exit 1;; esac
+      printf '%s' "$2" > "$S/win/$w/$o"
     else
       for d in "$S"/sessions/*; do [ "$(cat "$d/id")" = "$T" ] && s=${d##*/}; done
       [ -n "${s:-}" ] || { echo "can't find session: $T" >&2; exit 1; }
@@ -151,18 +154,21 @@ def board_json(states):
 class Scene:
     """A project folder named `repo` (so the session is `uak-repo`), a copy of bin/up with a stub uak and wt, a stand-in tmux."""
 
-    def __init__(self, root, package, name="repo", tmux=True):
+    def __init__(self, root, package, name="repo", tmux=True, share=None):
+        """share=SCENE: another project on the same machine: its own folder, git and board, the same tmux server (and PATH)."""
         self.root, self.package = Path(root), Path(package)
         self.bash = resolve_binary("bash")
         self.top = self.root / name
         self.stub = self.root / "stub"
-        self.bin = self.root / "bin"
-        self.tmuxdir = self.root / "tmux-state"
-        for d in (self.top, self.stub, self.bin, self.tmuxdir):
+        self.bin = share.bin if share else self.root / "bin"
+        self.tmuxdir = share.tmuxdir if share else self.root / "tmux-state"
+        self._identity = None
+        for d in (self.top, self.stub) + (() if share else (self.bin, self.tmuxdir)):
             d.mkdir(parents=True)
-        for sub in ("win", "sessions", "fail", "panes"):
-            (self.tmuxdir / sub).mkdir()
-        (self.tmuxdir / "calls").write_text("", encoding="utf-8")
+        if not share:
+            for sub in ("win", "sessions", "fail", "panes"):
+                (self.tmuxdir / sub).mkdir()
+            (self.tmuxdir / "calls").write_text("", encoding="utf-8")
         subprocess.run([resolve_binary("git"), "init", "-q", str(self.top)], check=True, capture_output=True)
         kit = self.top / ".uak/bin"
         (kit / "lib").mkdir(parents=True)
@@ -173,7 +179,7 @@ class Scene:
         for name_, text in (("uak", UAK), ("wt", WT)):
             (kit / name_).write_text(text, encoding="utf-8", newline="\n")
         (self.top / ".uak/PROJECT.md").write_text("Mode: sprint\nMax-Worktree-Agents: 4\n", encoding="utf-8")
-        if tmux:
+        if tmux and not share:
             (self.bin / "tmux").write_text(TMUX, encoding="utf-8", newline="\n")
             (self.bin / "tmux").chmod(0o755)
         self.states = {}
@@ -190,8 +196,19 @@ class Scene:
         if up:
             (d / "up").write_text("1", encoding="utf-8")
 
-    def window(self, session, name, mark=None):
-        """A window of `session`: its name and its @uak-task mark are raw bytes. Returns its tmux id, as `@N`."""
+    def identity(self):
+        """This project's mark as `up` makes it: the SHA-256 of the physical path of the common git folder, as bash prints it
+        (macOS /private/var, Git Bash /c/...): the bytes are bash's, never a path built here."""
+        if self._identity is None:
+            out = subprocess.run([self.bash, "-c", 'LC_ALL=C; cd "$(git rev-parse --git-common-dir)" && pwd -P'], cwd=str(self.top),
+                                 env=self.env(), capture_output=True, check=True).stdout
+            assert out.endswith(b"\n"), out
+            self._identity = hashlib.sha256(out[:-1]).hexdigest()
+        return self._identity
+
+    def window(self, session, name, mark=None, project=True):
+        """A window of `session`: its name and its @uak-task mark are raw bytes. Returns its tmux id, as `@N`.
+        project: True = this project's mark when the window has a task mark; None = no @uak-project; bytes or str = that value."""
         if not (self.tmuxdir / "sessions" / session).is_dir():
             self.session(session)
         n = int((self.tmuxdir / "next").read_text() or 0) + 1 if (self.tmuxdir / "next").exists() else 1
@@ -201,7 +218,15 @@ class Scene:
         (d / "session").write_text(session, encoding="utf-8")
         (d / "name").write_bytes(name if isinstance(name, bytes) else name.encode("utf-8"))
         (d / "mark").write_bytes(b"" if mark is None else (mark if isinstance(mark, bytes) else mark.encode("utf-8")))
+        if project is True:
+            project = self.identity() if mark is not None else None
+        if project is not None:
+            (d / "project").write_bytes(project if isinstance(project, bytes) else project.encode("utf-8"))
         return "@%d" % n
+
+    def project_of(self, wid):
+        p = self.tmuxdir / "win" / wid[1:] / "project"
+        return p.read_bytes() if p.exists() else None
 
     def alive(self):
         """{window id: (session, name bytes, mark bytes)} in the stand-in's state now."""
@@ -236,7 +261,7 @@ class Scene:
         env.update(extra or {})
         return env
 
-    def run(self, *args, extra=None, with_tmux=True, script=None, timeout=120):
+    def run(self, *args, extra=None, with_tmux=True, script=None, timeout=120, cwd=None):
         """`bash .uak/bin/up ARGS` in the project, with the stand-in on PATH (set from inside bash), or a PATH with no tmux."""
         env = self.env(extra)
         if with_tmux:
@@ -244,7 +269,7 @@ class Scene:
         else:
             env["PATH"] = without_tmux(self.root / "no-tmux")
             cmd = [self.bash, *(["-c", script] if script else [".uak/bin/up", *args])]
-        return subprocess.run(cmd, cwd=str(self.top), env=env, capture_output=True, timeout=timeout)
+        return subprocess.run(cmd, cwd=str(cwd or self.top), env=env, capture_output=True, timeout=timeout)
 
     def paste(self, command):
         """Run a command the kit printed, as a person would paste it, with the stand-in on PATH."""
@@ -328,7 +353,7 @@ def tidy_closes_only_finished_marked_windows(root, package):
     assert set(names) <= {"-V", "has-session", "list-windows", "display-message", "kill-window"}, names
     assert [c for c in s.calls() if c[0] == "kill-window"] == [["kill-window", "-t", w] for w in want], s.calls()
     assert s.calls()[0] == ["-V"] and s.calls()[1] == ["has-session", "-t", "=uak-repo"], s.calls()[:3]
-    assert s.calls()[2] == ["list-windows", "-t", "=uak-repo", "-F", "#{window_id} #{@uak-task}"], s.calls()[2]
+    assert s.calls()[2] == ["list-windows", "-t", "=uak-repo", "-F", "#{window_id}"], s.calls()[2]
     assert sum(1 for l in s.uak_calls() if l == "--json status") == 1 and len(s.uak_calls()) == 1, s.uak_calls()
     no_session_killed(s)
     m = SUMMARY.search(text)
@@ -367,10 +392,10 @@ def an_unmarked_window_is_named_not_closed(root, package):
     assert code == 0, (code, text, err)
     assert s.killed() == [w5], s.killed()
     for task, st, w in (("T-001", "INTEGRATED", w1), ("T-002", "CANCELLED", w2)):
-        line = "UP: not closed %s (%s): window %s was not opened by up. Close it yourself: tmux kill-window -t %s\n" % (task, st, w, w)
+        line = "UP: not closed %s (%s): window %s does not carry this project's two marks. Close it yourself: tmux kill-window -t %s\n" % (task, st, w, w)
         assert line in text, (line, text)
     assert "T-003" not in text and "notes" not in text and w3 not in text and w4 not in text, text      # unfinished or unrelated: not named
-    assert "UP: 4 other windows in session uak-repo were not opened by up and are never closed by it\n" in text, text
+    assert "UP: 4 other windows in session uak-repo do not carry this project's two marks (@uak-task, @uak-project) and are never closed by up\n" in text, text
     return "named 2"
 
 
@@ -449,6 +474,8 @@ def up_says_how_many_are_alive(root, package):
     fresh = sorted(set(s.alive()) - {w2})
     assert len(fresh) == 1 and s.alive()[fresh[0]][2] == b"T-060", s.alive()
     assert ["set-option", "-w", "-t", fresh[0], "@uak-task", "T-060"] in s.calls(), s.calls()
+    assert ["set-option", "-w", "-t", fresh[0], "@uak-project", s.identity()] in s.calls(), s.calls()
+    assert s.project_of(fresh[0]) == s.identity().encode() and re.fullmatch(r"[0-9a-f]{64}", s.identity()), s.project_of(fresh[0])
     assert "UP: closed T-001 (INTEGRATED)\n" in text and "UP: 1 agent(s) running in tmux · attach: tmux attach -t uak-repo\n" in text, text
     # a session that up creates is marked, and so is its first window
     s = Scene(root / "e", package)
@@ -565,7 +592,7 @@ def hostile_text_never_reaches_the_terminal_or_the_target(root, package):
     # a name that IS an id (and nothing else) is named, with its own window id
     s.window("uak-repo", "UAK-001")
     text, err, code = out_of(s.run("--tidy"))
-    assert re.search(r"^UP: not closed UAK-001 \(INTEGRATED\): window @\d+ was not opened by up\. Close it yourself: tmux kill-window -t @\d+$", text, re.M), text
+    assert re.search(r"^UP: not closed UAK-001 \(INTEGRATED\): window @\d+ does not carry this project's two marks\. Close it yourself: tmux kill-window -t @\d+$", text, re.M), text
     return "bytes clean"
 
 
@@ -632,10 +659,172 @@ def an_old_tmux_closes_nothing(root, package):
     (s.tmuxdir / "fail/set-option").write_text("unknown option\n", encoding="utf-8")
     (s.stub / "avail").write_text("T-095\n", encoding="utf-8")
     text, err, code = out_of(s.run("1", "--tmux", "--prefix", "zed"))
-    assert code == 0 and "UP: could not mark the window of T-095 (tmux refused the option @uak-task): uak up --tidy will leave it alone\n" in text, text
+    assert code == 0 and "UP: could not mark the window of T-095 (tmux refused the option @uak-project): uak up --tidy will leave it alone\n" in text, text
     assert [v[2] for v in s.alive().values() if v[1] == b"T-095"] == [b""]
     (s.tmuxdir / "fail/set-option").unlink()
     return "refused"
+
+
+def open_with_up(scene, *tasks, cwd=None):
+    """`up N --tmux` opens one window per task (the stub hands them out in order); returns the new window ids in that order."""
+    before = set(scene.alive())
+    (scene.stub / "avail").write_text("".join(t + "\n" for t in tasks), encoding="utf-8")
+    text, err, code = out_of(scene.run(str(len(tasks)), "--tmux", "--prefix", "zed", "--tool", "sleep 5", cwd=cwd))
+    assert code == 0 and "%d agent(s) running in tmux" % len(tasks) in text, (code, text, err)
+    fresh = {w: v[2].decode() for w, v in scene.alive().items() if w not in before}
+    assert sorted(fresh.values()) == sorted(tasks), (fresh, tasks)
+    return [w for t in tasks for w, m in fresh.items() if m == t], text
+
+
+def two_projects_sharing_a_session_never_close_each_others_windows(root, package):
+    """Two kit projects whose folders give the same session name (`~/a/app` and `~/b/app`; `my.app` and `my_app`), the same task
+    IDs, one tmux: T-001 is INTEGRATED in A and live in B. Tidy in A closes A's window only; B's window is never killed."""
+    for label, na, nb, session in (("same", "app", "app", "uak-app"), ("dots", "my.app", "my_app", "uak-my_app")):
+        a = Scene(root / label / "a", package, name=na)
+        b = Scene(root / label / "b", package, name=nb, share=a)
+        a.board({"T-001": "CLAIMED"})
+        b.board({"T-001": "CLAIMED", "T-002": "CLAIMED"})
+        (wa,), _ = open_with_up(a, "T-001")
+        (wb1, wb2), _ = open_with_up(b, "T-001", "T-002")
+        assert {v[0] for v in a.alive().values()} == {session}, a.alive()
+        a.board({"T-001": "INTEGRATED"})
+        a.reset_calls()
+        text, err, code = out_of(a.run("--tidy"))
+        assert code == 0, (code, text, err)
+        assert a.killed() == [wa], "%s: killed %r, only A's %s may go" % (label, a.killed(), wa)
+        kills = [c for c in a.calls() if c[0] == "kill-window"]
+        assert kills == [["kill-window", "-t", wa]], kills
+        assert wb1 in a.alive() and wb2 in a.alive()
+        assert "UP: closed T-001 (INTEGRATED)\n" in text, text
+        assert "UP: 2 windows in session %s carry another project's mark (@uak-project) and are never closed by up here\n" % session in text, text
+        assert "Close it yourself" not in text, "a window of another project was offered for closing: " + text
+        assert "UP: 0 windows alive: 0 working, 0 in review, 0 released\n" in text, text
+        no_session_killed(a)
+        # and from B: its own two windows are alive and working; nothing is closed
+        text, err, code = out_of(b.run("--tidy"))
+        assert a.killed() == [wa] and "UP: 2 windows alive: 2 working, 0 in review, 0 released\n" in text, text
+        # each window carried its own project's mark: 64 lowercase hex, A's differs from B's
+        assert b.project_of(wb1) == b.project_of(wb2) == b.identity().encode(), (b.project_of(wb1), b.identity())
+        assert a.identity() != b.identity() and re.fullmatch(r"[0-9a-f]{64}", a.identity()), (a.identity(), b.identity())
+    return "A closed its own, B kept"
+
+
+def a_window_without_both_marks_is_never_closed(root, package):
+    """A finished task mark with no project mark, or a project mark that is not exactly this project's (shorter, longer, upper
+    case, a trailing newline, a tmux format that would run a command): never closed, named with the command a person runs."""
+    s = Scene(root, package)
+    ours = s.identity()
+    s.board({"T-001": "INTEGRATED", "T-002": "INTEGRATED", "T-003": "CANCELLED", "T-004": "INTEGRATED", "T-005": "INTEGRATED",
+             "T-006": "INTEGRATED", "T-008": "CANCELLED", "T-009": "INTEGRATED", "T-007": "CLAIMED"})
+    ok = s.window("uak-repo", "T-001", mark="T-001")
+    bad = {"T-002": s.window("uak-repo", "w2", mark="T-002", project=None),       # opened by hand, another tool, or with no digest
+           "T-003": s.window("uak-repo", "w3", mark="T-003", project=ours[:40]),  # a prefix of ours (40 hex)
+           "T-004": s.window("uak-repo", "w4", mark="T-004", project=ours.upper()),
+           "T-005": s.window("uak-repo", "w5", mark="T-005", project="#(touch PWN)"),
+           "T-006": s.window("uak-repo", "w6", mark="T-006", project=ours + "\n"),
+           "T-008": s.window("uak-repo", "w8", mark="T-008", project=ours + "0"),  # ours is a prefix of it
+           "T-009": s.window("uak-repo", "w9", mark="T-009", project="")}
+    live = s.window("uak-repo", "T-007", mark="T-007")
+    text, err, code = out_of(s.run("--tidy"))
+    assert code == 0, (code, text, err)
+    assert s.killed() == [ok], "killed %r, only %s carries both marks" % (s.killed(), ok)
+    assert [c for c in s.calls() if c[0] == "kill-window"] == [["kill-window", "-t", ok]], s.calls()
+    for d in (s.top, s.bin, s.root):
+        assert not (d / "PWN").exists(), "a mark became a command"
+    for task, w in bad.items():
+        st = s.states[task]
+        line = "UP: not closed %s (%s): window %s does not carry this project's two marks. Close it yourself: tmux kill-window -t %s\n" % (task, st, w, w)
+        assert line in text and w in s.alive(), (line, text)
+    assert "UP: 7 other windows in session uak-repo do not carry this project's two marks (@uak-task, @uak-project) and are never closed by up\n" in text, text
+    assert "UP: 1 window alive: 1 working, 0 in review, 0 released\n" in text and live in s.alive(), text
+    assert "another project" not in text, "a malformed mark is not a project's: " + text
+    no_session_killed(s)
+    return "1 of 8 closed"
+
+
+def two_worktrees_of_one_project_share_its_mark(root, package):
+    """The main checkout and a task worktree (`git worktree add`) of one clone share the board and the common git folder, so the
+    same mark: tidy from either closes the finished window opened from the other."""
+    s = Scene(root, package)
+    git = resolve_binary("git")
+    g = lambda *a: subprocess.run([git, "-C", str(s.top), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *a],
+                                  env=s.env(), check=True, capture_output=True)
+    g("config", "core.autocrlf", "false")
+    g("add", "-A")
+    g("commit", "-q", "-m", "fixture")
+    wt = root / "wts" / "repo"        # the same folder name, so the same session: what differs is only where `up` runs
+    g("worktree", "add", "-q", "-b", "feat/x", str(wt))
+    assert (wt / ".uak/bin/up").is_file()
+    s.board({"T-001": "CLAIMED", "T-002": "CLAIMED", "T-003": "CLAIMED"})
+    (wm, w3), _ = open_with_up(s, "T-001", "T-003")
+    (ww,), _ = open_with_up(s, "T-002", cwd=wt)
+    assert s.project_of(wm) == s.project_of(ww) == s.project_of(w3) == s.identity().encode(), (s.project_of(wm), s.project_of(ww))
+    # opened from the worktree, finished, closed from the main checkout
+    s.board({"T-001": "CLAIMED", "T-002": "INTEGRATED", "T-003": "CLAIMED"})
+    text, err, code = out_of(s.run("--tidy"))
+    assert s.killed() == [ww] and "UP: closed T-002 (INTEGRATED)\n" in text, (s.killed(), text, err)
+    # opened from the main checkout, finished, closed from the worktree
+    s.board({"T-001": "INTEGRATED", "T-002": "INTEGRATED", "T-003": "CLAIMED"})
+    text, err, code = out_of(s.run("--tidy", cwd=wt))
+    assert s.killed() == [ww, wm] and "UP: closed T-001 (INTEGRATED)\n" in text, (s.killed(), text, err)
+    assert "UP: 1 window alive: 1 working, 0 in review, 0 released\n" in text and w3 in s.alive(), text
+    return "one mark for both"
+
+
+FAILING_DIGESTS = {
+    "sha256sum": 'printf "%s  -\\n" "' + "a" * 63 + '"',       # one character short
+    "shasum": "exit 1",
+    "openssl": 'echo "SHA2-256(stdin)= not-hex"',
+    "python3": "exit 1",
+    "python": 'echo "Python was not found"; exit 9009',
+}
+
+
+def no_digest_tool_marks_no_project_and_closes_none(root, package):
+    """No working sha256sum, shasum, openssl, python3 or python: up still opens the windows (task mark only), says once why they
+    carry no project mark, and tidy closes none of them: it never falls back to the task ID alone."""
+    s = Scene(root, package)
+    for name, body in FAILING_DIGESTS.items():
+        (s.bin / name).write_text("#!/usr/bin/env bash\n" + body + "\n", encoding="utf-8", newline="\n")
+        (s.bin / name).chmod(0o755)
+    why = "none of sha256sum, shasum, openssl, python3 or python made a SHA-256 digest"
+    s.board({})
+    (s.stub / "avail").write_text("T-001\nT-002\n", encoding="utf-8")
+    text, err, code = out_of(s.run("2", "--tmux", "--prefix", "zed"))
+    assert code == 0 and "2 agent(s) running in tmux" in text, (code, text, err)
+    line = "UP: the windows opened now carry no project mark (%s), so uak up --tidy will never close them\n" % why
+    assert text.count(line) == 1, text
+    assert sorted(v[2] for v in s.alive().values()) == [b"T-001", b"T-002"], s.alive()
+    assert all(s.project_of(w) is None for w in s.alive()), "a project mark was set with no digest"
+    assert not [c for c in s.calls() if "@uak-project" in c], s.calls()
+    s.board({"T-001": "INTEGRATED", "T-002": "CANCELLED"})
+    s.reset_calls()
+    text, err, code = out_of(s.run("--tidy"))
+    assert code == 1 and text == "UP: this project has no mark (%s), so no window was closed\n" % why, (code, text, err)
+    assert not s.killed() and not subs(s, "kill-window") and len(s.alive()) == 2, s.calls()
+    # up N --tmux again: the tidy before it closes nothing, and the one line says why once more
+    (s.stub / "avail").write_text("T-003\n", encoding="utf-8")
+    text, err, code = out_of(s.run("1", "--tmux", "--prefix", "zed"))
+    assert code == 0 and not s.killed() and text.count(line) == 1 and len(s.alive()) == 3, (text, err)
+    return "said why, closed none"
+
+
+def a_forged_newline_in_a_mark_is_one_window(root, package):
+    """A mark holding a newline and a fake window line (`x\\n@N T-001`) is one window's value, never a second record."""
+    s = Scene(root, package)
+    s.board({"T-001": "INTEGRATED", "T-002": "CLAIMED"})
+    victim = s.window("uak-repo", "shell")                                       # a window nobody marked
+    live = s.window("uak-repo", "T-002", mark="T-002")
+    s.window("uak-repo", "x", mark=b"x\n" + victim.encode() + b" T-001")
+    s.window("uak-repo", "y", mark=b"T-001", project=(s.identity() + "\n" + live + " " + s.identity()).encode())
+    s.window("uak-repo", "z", mark=b"T-002\n" + victim.encode() + b" T-001")
+    ok = s.window("uak-repo", "T-001", mark="T-001")
+    text, err, code = out_of(s.run("--tidy"))
+    assert code == 0, (code, text, err)
+    assert s.killed() == [ok], "killed %r: a forged line was read as a window" % s.killed()
+    assert victim in s.alive() and live in s.alive()
+    assert re.findall(r"^UP: closed .*$", text, re.M) == ["UP: closed T-001 (INTEGRATED)"], text
+    return "one record per window"
 
 
 def the_real_board_closes_a_cancelled_task_window(root, package):
@@ -701,13 +890,31 @@ def a_real_tmux_closes_the_window(root, package):
                               capture_output=True, timeout=120)
         text, err, code = out_of(done)
         assert code == 0 and "3 agent(s) running in tmux" in text, (text, err)
-        listing = lambda: subprocess.run([real, "list-windows", "-t", "=uak-repo", "-F", "#{window_id} #{@uak-task}"], env=s.env(env),
-                                         capture_output=True, text=True).stdout.split("\n")
-        assert sorted(x.split(" ")[1] for x in listing() if x) == ["T-001", "T-002", "T-003"], listing()
-        done = subprocess.run([s.bash, ".uak/bin/up", "--tidy"], cwd=str(s.top), env=s.env(env), capture_output=True, timeout=120)
-        text, err, code = out_of(done)
+        rows = lambda: [x.split(" ") for x in subprocess.run(
+            [real, "list-windows", "-t", "=uak-repo", "-F", "#{window_id} #{@uak-task} #{@uak-project}"], env=s.env(env),
+            capture_output=True, text=True).stdout.split("\n") if x]
+        # real tmux keeps both user options: the task, and this project's mark (64 hex, the same on every window up opened)
+        assert sorted(r[1] for r in rows()) == ["T-001", "T-002", "T-003"], rows()
+        assert {r[2] for r in rows()} == {s.identity()} and re.fullmatch(r"[0-9a-f]{64}", s.identity()), rows()
+        tidy = lambda extra=None: out_of(subprocess.run([s.bash, ".uak/bin/up", "--tidy"], cwd=str(s.top), env=s.env(dict(env, **(extra or {}))),
+                                                        capture_output=True, timeout=120))
+        # the window this command runs in (its pane, as tmux gives it to the shell inside) is kept
+        w1 = [r[0] for r in rows() if r[1] == "T-001"][0]
+        pane = subprocess.run([real, "display-message", "-p", "-t", w1, "#{pane_id}"], env=s.env(env), capture_output=True, text=True).stdout.strip()
+        assert re.fullmatch(r"%\d+", pane), pane
+        text, err, code = tidy({"TMUX_PANE": pane})
+        assert "UP: kept T-001 (INTEGRATED): it is the window this command runs in\n" in text and "closed" not in text, (text, err)
+        assert len(rows()) == 3, rows()
+        text, err, code = tidy()
         assert "UP: closed T-001 (INTEGRATED)\n" in text and "UP: 2 windows alive: 2 working, 0 in review, 0 released\n" in text, (text, err)
-        assert sorted(x.split(" ")[1] for x in listing() if x) == ["T-002", "T-003"], listing()
+        assert sorted(r[1] for r in rows()) == ["T-002", "T-003"], rows()
+        # both left are finished: one is closed, the last is kept, and the session lives on
+        s.board({"T-001": "INTEGRATED", "T-002": "INTEGRATED", "T-003": "CANCELLED"})
+        text, err, code = tidy()
+        assert "UP: closed T-002 (INTEGRATED)\n" in text, (text, err)
+        assert "UP: kept T-003 (CANCELLED): it is the last window of session uak-repo, and closing it" in text, text
+        assert [r[1] for r in rows()] == ["T-003"], rows()
+        assert subprocess.run([real, "has-session", "-t", "=uak-repo"], env=s.env(env), capture_output=True).returncode == 0
     finally:
         subprocess.run([real, "kill-server"], env=s.env(env), capture_output=True)
         shutil.rmtree(str(sockdir), ignore_errors=True)
@@ -717,7 +924,10 @@ def a_real_tmux_closes_the_window(root, package):
 TESTS = [tidy_closes_only_finished_marked_windows, a_window_in_review_is_kept, an_unmarked_window_is_named_not_closed,
          the_pasted_kill_command_closes_that_window, up_says_how_many_are_alive, tidy_without_tmux_says_so, no_session_is_ever_killed,
          hostile_text_never_reaches_the_terminal_or_the_target, an_unreadable_board_closes_nothing, an_old_tmux_closes_nothing,
-         the_real_board_closes_a_cancelled_task_window, a_real_tmux_closes_the_window]
+         the_real_board_closes_a_cancelled_task_window, a_real_tmux_closes_the_window,
+         two_projects_sharing_a_session_never_close_each_others_windows, a_window_without_both_marks_is_never_closed,
+         two_worktrees_of_one_project_share_its_mark, no_digest_tool_marks_no_project_and_closes_none,
+         a_forged_newline_in_a_mark_is_one_window]
 
 
 def main():
