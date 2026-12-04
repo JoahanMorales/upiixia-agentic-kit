@@ -17,6 +17,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796340584	status	UAK-284	0	-	5058	kit-a6	claude-code
 1796340605	red	UAK-274	0	-	366009	kit-a1	claude-code
 1796340655	lint	-	0	-	1603	kit-a7	claude-code
@@ -503,3 +504,25 @@
 1796362343	review	UAK-254	2	error	2020	kit-r1	claude-code
 1796362358	review	UAK-254	0	-	9084	kit-r1	claude-code
 1796362431	status	UAK-254	0	-	4044	kit-a4	claude-code
+1796362600	status	UAK-267	0	-	3802	kit-r9	claude-code
+1796362621	done	UAK-267	0	-	9854	kit-a17	claude-code
+1796362642	done	UAK-267	0	-	11334	kit-a17	claude-code
+1796362960	review	UAK-267	2	error	3160	kit-r1	claude-code
+1796362975	review	UAK-267	0	-	9089	kit-r1	claude-code
+1796363086	review	UAK-274	3	head-moved	6565	kit-r2	claude-code
+1796363121	review	UAK-274	0	-	8949	kit-r2	claude-code
+1796363249	lint	-	0	-	1128	kit-a17	claude-code
+1796363324	lint	-	0	-	943	kit-a17	claude-code
+1796363388	lint	-	0	-	939	kit-a4	claude-code
+1796363393	recall	UAK-267	0	-	3129	kit-a17	claude-code
+1796363400	learn	UAK-267	2	error	2059	kit-a17	claude-code
+1796363487	recall	UAK-254	0	-	1772	kit-a4	claude-code
+1796363493	learn	-	2	error	1906	kit-a4	claude-code
+1796363500	learn	-	0	-	3617	kit-a4	claude-code
+1796363737	status	UAK-300	0	-	4942	kit-r9	claude-code
+1796363753	done	UAK-300	0	-	25085	kit-a23	claude-code
+1796363772	status	-	0	-	5750	joahanmorales-11	claude-code
+1796363781	done	UAK-300	0	-	28377	kit-a23	claude-code
+1796363793	done	UAK-278	0	-	46309	kit-a2	claude-code
+1796363801	status	UAK-278	0	-	4830	kit-a2	claude-code
+1796363808	status	UAK-300	0	-	1289	kit-r1	claude-code
