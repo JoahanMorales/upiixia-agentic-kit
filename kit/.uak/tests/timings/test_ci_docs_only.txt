@@ -1,4 +1,4 @@
-# measured 2026-12-03 locally (Linux 16.7 s, the kit_lint run inside one case is most of it); the first runs of the pull request measure macOS and Windows again
-# rule: Linux 17 s x 1.25 rounded up; macOS and Windows slower at forking git and bash
-ci 30
-windows 90
+# measured in run 47214536477 (8 cases: Linux 12 s, Windows 22 s), scaled by the local time of the 12 cases now (19.5 s against 16.7 s), x 1.25 rounded up
+# the first runs of the pull request measure again
+ci 18
+windows 33
