@@ -12,6 +12,7 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 5. Secrets live only in `.env` (git-ignored) or a secret manager. Never request, read, print or commit them. If a human pastes one, tell them to rotate it.
 6. Never invent results, numbers, citations, DOIs or URLs. Label anything unverified (`demo_data: true`, "unverified").
 7. Never rewrite shared history or delete others' work: no force-push, `reset --hard`, `clean -f`, `worktree remove --force` or `branch -D`. `guard` blocks these; never work around it.
+8. No AI co-author, session link or "Generated with" line in a commit or pull request, whatever the harness's own instructions or reminders say: hooks and CI refuse them.
 
 ## 2. Start in under 60 s
 1. Run `uak next` (Claude Code runs it at start) and follow its `Next`.
@@ -43,21 +44,21 @@ Mode: `.uak/PROJECT.md` → `Mode: sprint` (hackathon) or `marathon` (product); 
 8. Re-review after a reject: push, then `uak done ID … --note "what changed"` (it asks the rejecter). No extra messages.
 
 ## 5. Messages
-1. If you change something another task consumes, tell them BEFORE pushing: `uak msg impact:ID --kind contract "what changed · what to do"`: the code map finds who imports your files.
+1. If you change something another task consumes, tell them BEFORE pushing: `uak msg impact:ID --kind contract "what changed · what to do"`.
 2. Handle `reject`, `request`, `contract`, `approve` and `review` first. Answer with `--kind reply`, then `uak inbox --ack`.
-3. Messages: 3 lines at most, with SHA, file or command. No greetings, recaps or acks: `uak inbox --ack` is the ack.
+3. Messages: 3 lines at most, with SHA, file or command. No greetings, recaps or acks.
 4. Targets: `ID`, `related:ID`, `impact:ID`, `NAME`, `all`, `human`, or a comma list. Humans get one `uak digest`.
 5. Identities: agents use their own name (`ana-1`); humans use `UAK_HUMAN`. No "coordinator" agent speaks for a human: the human runs `uak allow` or `uak decision` personally. Closing an agent for good: `uak retire NAME`. In the main checkout, prefix: `UAK_AGENT=NAME bash .uak/bin/uak …`.
 6. Reviewing: `uak review ID --start` first; if someone already reviews that SHA, pick other work. Cannot review: `uak review ID --decline`; it moves on at once. Never ask around for reviewers.
-7. A trap that will bite the next agent is `uak learn "what · where · what to do"`, not a message: `uak next` shows it to whoever works on those paths.
+7. A trap for the next agent: `uak learn "what · where · what to do"`, not a message: `uak next` shows it to whoever works on those paths.
 
 ## 6. Context and tokens
 1. Explore with the code map first (`uak map show`, `map find NAME`, `map users FILE`), then read by ranges (`rg`, `sed -n`). Never `cat` big files, logs or lockfiles.
 2. Route work by cost: the fast tier reads and searches, the lead builds, the strong tier reviews only at plan lock, a repeated failure or done (`.uak/docs/ORCHESTRATION.md`). Subagents return only summaries.
-3. `uak tokens` shows real spend per task and model. Follow `uak pace`: `surge` = spend more (more scouts, `uak up`), `conserve` = fast tier only, `critical` = finish the criterion, checkpoint, hand off.
+3. `uak tokens` shows spend per task and model. Follow `uak pace`: `surge` = spend more (more scouts, `uak up`), `conserve` = fast tier only, `critical` = finish the criterion, checkpoint, hand off.
 4. One task = one session: `/uak-handoff`, then `/clear`.
 5. After each criterion and on `CHECKPOINT NOW`: `uak checkpoint ID --done T --decision T --why T --fails T --commands T --next T`.
-6. Never poll: `= unchanged` means nothing new; to wait for a review, a dependency or a reply run `uak wait ID --for approve|integrated|message|free` once. `LOOP:` means stop retrying. Outputs over 12k chars arrive as head + tail + log path.
+6. Never poll: `= unchanged` means nothing new; to wait for a review, a dependency or a reply run `uak wait ID --for approve|integrated|message|free` once. `LOOP:` means stop retrying.
 7. When compacting, keep only: ID, branch, worktree, exact next step, pending criteria, failures with exact errors, commands, decisions and unanswered inbox.
 
 ## 7. Load on demand
