@@ -299,3 +299,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796372170 | deadline lease/UAK-296/1796372166 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372181 | deadline lease/UAK-268/1796372181 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372181 | deadline lease/UAK-271/1796372174 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796372222 | UAK-291 | wait for test change allow before the one push | Why: test_agents_lock_race.py holders run agents_lock cut out of the guard: no $here, cannot load lock.sh (8/10 red unchanged)
