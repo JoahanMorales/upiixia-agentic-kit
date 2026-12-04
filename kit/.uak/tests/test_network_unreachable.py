@@ -51,9 +51,10 @@ def probe(r, f, stand, url, says=None, env=None):
     """`uak --json inbox` from the first worktree with origin set to URL: (exit code, result code, stderr)."""
     r.g(f.clones[0], "remote", "set-url", "origin", url)
     e = {"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": "",
-         "PATH": str(stand) + os.pathsep + os.environ.get("PATH", "")}
+         "PATH": str(stand) + os.pathsep + os.environ.get("PATH", ""),
+         "UAK_SSH_MUX": "off"}  # a long temp path made macOS refuse the ControlPath socket: not what is tested here
     if says is not None:
-        e.update({"GIT_SSH_COMMAND": "bash " + (stand / "fake-ssh.sh").as_posix(), "FAKE_SSH_SAYS": says, "GIT_SSH_VARIANT": "ssh"})
+        e.update({"GIT_SSH_COMMAND": "bash '%s'" % (stand / "fake-ssh.sh").as_posix(), "FAKE_SSH_SAYS": says, "GIT_SSH_VARIANT": "ssh"})
     e.update(env or {})
     res = r.run([r.bash, ".uak/bin/uak", "--json", "inbox"], cwd=f.worktrees[0], env=e, allowed=None, timeout=240)
     try:
