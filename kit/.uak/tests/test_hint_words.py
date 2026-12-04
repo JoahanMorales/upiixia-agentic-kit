@@ -57,7 +57,9 @@ def a_name_in_other_case_is_not_a_script(r):
     f = r.fixture("hw-case", count=1)
     # a disk that ignores case answers `-f .uak/bin/UAK` for the engine; the same entry here (a link) stands for it
     for name in ("UAK", "Uak", "uAK"):
-        os.symlink("uak", str(f.worktrees[0] / ".uak/bin" / name))
+        link = f.worktrees[0] / ".uak/bin" / name
+        if not os.path.lexists(str(link)):  # on a disk that ignores case `UAK` IS the script `uak`: nothing to make
+            os.symlink("uak", str(link))
         err = fail(f, name)
         expect("is a script" not in err and "bash .uak/bin/%s" % name not in err, "%s is the engine: %s" % (name, err))
     for name in ("WT", "Smoke", "Q"):
@@ -72,8 +74,11 @@ def merge_has_no_reviewer_tail(r):
     for args in (("merge", "HACK-001", "--flag"), ("merge", "HACK-001", "word"), ("merge", "HACK-001", "--reviewr")):
         err = fail(f, *args)
         expect("ERROR: Unexpected argument: %s" % args[2] in err, "the old words first: " + err)
-        expect("reviewer" not in err and "goes to done" not in err, "no tail about done: " + err)
-        expect("merge takes only the task ID (bash .uak/bin/uak merge HACK-001)." in err, "the way on stays: " + err)
+        if args[2] == "word":  # a bare word that could be an identity keeps the pointer test_cli_spelling_hints pins
+            expect("goes to done: --reviewer word" in err, "a bare word keeps its pointer: " + err)
+        else:
+            expect("reviewer" not in err and "goes to done" not in err, "no tail about done for a flag: " + err)
+        expect("merge takes only the task ID (bash .uak/bin/uak merge HACK-001)" in err, "the way on stays: " + err)
         out = run_hint(f, "bash .uak/bin/uak merge HACK-001")
         expect("Unexpected argument" not in out.stdout + out.stderr, "the hint is accepted: " + out.stdout + out.stderr)
     return "merge ID --flag, word, --reviewer"

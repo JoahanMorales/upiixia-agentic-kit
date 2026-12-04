@@ -50,7 +50,9 @@ unexpected_arg() { # a word where a flag or nothing goes: the base message, then
       case "$opt" in *[!0-9a-f]*|'') ;; *) if [ "${#opt}" -ge 7 ] && [ "${#opt}" -le 40 ]; then
         if [ "$CMD" = review ]; then hint=" A SHA needs its flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"
         else hint=" status takes no SHA; a verdict names its SHA with a flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"; fi; fi;; esac;;
-    merge:*) hint=" merge takes only the task ID (bash .uak/bin/uak merge ${ID:-ID}).";;
+    merge:*) hint=" merge takes only the task ID (bash .uak/bin/uak merge ${ID:-ID})."
+      # a bare word that could be an identity (the case test_cli_spelling_hints pins) keeps its pointer; a flag or anything else gets none
+      case "$opt" in -*|*[!A-Za-z0-9_.-]*) ;; *) [ "${#opt}" -gt 40 ] || hint="${hint%.}; a reviewer name goes to done: --reviewer $opt";; esac;;
   esac
   case "$opt" in
     -?*) # a flag the command does not have: its usage line says which it has (a bare word keeps the quoting hint)
