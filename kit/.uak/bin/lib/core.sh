@@ -37,15 +37,77 @@ bad_id() {
 # Why (Chilangatón): `done` failed with a bare "Invalid option." and the agent guessed again.
 bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)"; }
 # Prints the kind of the first secret-looking token on stdin; fails when there is none. Shared by every claims
-# write. A token must carry a digit and be long: "task-assignment-service" is not an sk- key.
+# write. The kinds the guard's prompt scan (check_prompt) and secret-scan's RULES also read are read as secret-scan
+# reads them (test_secret_lists_agree.py runs one table through the three, and checks that nothing main refused on
+# 2026-12-03 passes). Why (2026-12-03): the kit refused to publish its own plan, which quoted
+# `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
 secret_like() {
-  local inp t
+  local inp t tok b r seg rest l mode num
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
-  t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])(sk-[A-Za-z0-9_-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)' | grep -E '[0-9]|://' | head -n 1)
+  # sk-, sk_live_, rk_test_: a key glued to what stands before it (`Bearer%20`, `\n`, `line12`) is still a key, so
+  # sk-proj-, sk-svcacct-, sk-ant- and sk- + 20 letters and digits need no word boundary (secret-scan never had one);
+  # the other prefixes, a UUID and Stripe do ("desk-admin-panel", "task-<uuid>"). Each match runs to the end of its
+  # run of letters, digits, _ and - (so a key with text glued after it, `-prod`, is one match, read whole). Two rules
+  # let a match through, and each reads only the match, never the text around it; text glued to the run only adds
+  # characters and parts to it, which can only make it a key (second review of UAK-252: a Slack rule that let a part
+  # of lower-case letters through passed a real token followed by `-prod`; it is gone, a Slack shape is a token):
+  # - a placeholder: a match is let through only when EVERY character of its body (after sk-, sk-proj-, sk_live_…) is
+  #   x, X, _ or - (`sk-proj-xxxx…`), and the body is at most 256 characters (a glob over a long string is quadratic
+  #   in bash). One other character repeated is a key: the kit's tests use such keys.
+  # - a name (an sk- run that no prefix above matched): let through only when it holds no digit, or when its FIRST part
+  #   starts with 3 letters and EVERY part is a word, and it is at most 256 characters; a word is lower case,
+  #   Capitalized, CAPITALS, a number under 16 digits (one number of 5 or more digits at most), or 1-3 letters and 1-4
+  #   digits (V2, api03). "sk-learn-<digits>-<letters>", "sk-Learn-Model-V2-2024" and "sk-uak218-marker-do-not-send"
+  #   are names; sk- and groups of digits, or a UUID without its last part, are not, and stay keys with words glued
+  #   after them or before them in the run (`sk-learn-` + `sk-<digits>-<digits>`).
+  case "$inp" in *sk-*|*sk_*|*rk_*)
+    for mode in prefix runs; do
+      if [ "$mode" = prefix ]; then
+        t=$(printf '%s\n' "$inp" | grep -Eo 'sk-(proj|svcacct|ant)[-_][A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{20,}[A-Za-z0-9_-]*|(^|[^A-Za-z0-9])(sk-((live|test|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})|[sr]k_(live|test)_[A-Za-z0-9]{16,})[A-Za-z0-9_-]*')
+      else t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}'); fi
+      while IFS= read -r tok; do
+        [ -n "$tok" ] || continue
+        b=${tok#*k[-_]}
+        case "$b" in proj[-_]*|svcacct[-_]*|ant[-_]*|live[-_]*|test[-_]*|admin[-_]*|None[-_]*|lf[-_]*) b=${b#*[-_]};;
+          or-v1[-_]*) b=${b#or-v1?};; esac
+        if [ "${#b}" -le 256 ]; then case "$b" in *[!xX_-]*) ;; *) continue;; esac; fi   # a placeholder: only x's
+        [ "$mode" = runs ] || { printf 'an API key'; return 0; }
+        b=${tok#*sk-}
+        case "$b" in ant[-_]*) continue;; esac
+        [ "${#b}" -le 256 ] || { printf 'an API key'; return 0; }
+        case "$b" in *[[:digit:]]*) ;; *) continue;; esac
+        case "$b" in [[:alpha:]][[:alpha:]][[:alpha:]]*) ;; *) printf 'an API key'; return 0;; esac   # the first part
+        rest=$b num=
+        while [ -n "$rest" ]; do
+          seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
+          l=${seg%%[[:digit:]]*}; r=${seg#"$l"}   # the letters it starts with, and the rest
+          if [ -z "$r" ]; then
+            case "$l" in *[![:lower:]]*) case "$l" in *[![:upper:]]*) case "$l" in
+              [[:upper:]]*) case "${l#?}" in *[![:lower:]]*) printf 'an API key'; return 0;; esac;;
+              *) printf 'an API key'; return 0;; esac;; esac;; esac
+          else
+            case "$r" in *[![:digit:]]*) printf 'an API key'; return 0;; esac
+            if [ -z "$l" ]; then [ "${#r}" -lt 16 ] || { printf 'an API key'; return 0; }
+              [ "${#r}" -lt 5 ] || [ -z "$num" ] || { printf 'an API key'; return 0; }   # a second number of 5+
+              [ "${#r}" -lt 5 ] || num=y
+            else [ "${#l}" -le 3 ] && [ "${#r}" -le 4 ] || { printf 'an API key'; return 0; }; fi
+          fi
+        done
+      done <<< "$t"
+    done;;
+  esac
+  # GitHub, AWS (AKIA and ASIA), Google and Slack, with no word boundary. GitHub from 20 characters (secret-scan read
+  # gh?_ from 20, this function github_pat_ from 20; the guard reads 30: a known difference). A Slack shape is a token,
+  # whatever it holds or is glued to: a documentation placeholder (xoxb- and digits, then `-your-token`) is a known
+  # false alarm (as on main).
+  t=$(printf '%s\n' "$inp" | grep -Eo 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}' | head -n 1)
+  # The kinds only this reader has: npm and Hugging Face tokens, JWTs, database URLs with a password.
+  [ -n "$t" ] || t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])(npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)' | grep -E '[0-9]|://' | head -n 1)
   [ -n "$t" ] || return 1
-  case "$t" in *sk-*|*sk_*|*rk_*) printf 'an API key';; *gh?_*|*github_pat_*) printf 'a GitHub token';; *AKIA*) printf 'an AWS key';;
-    *AIza*) printf 'a Google key';; *xox*) printf 'a Slack token';; *eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
+  case "$t" in [!A-Za-z0-9]*) t=${t#?};; esac   # the boundary character
+  case "$t" in gh?_*|github_pat_*) printf 'a GitHub token';; AKIA*|ASIA*) printf 'an AWS key';;
+    AIza*) printf 'a Google key';; xox*) printf 'a Slack token';; eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
 }
 one_line() { local text=$1; text=${text//$'\r'/ }; text=${text//$'\n'/ }; printf '%s' "$text"; }
 field() {
@@ -113,18 +175,40 @@ clock_now() {
   case "$LEASE" in ''|*[!0-9]*|0) die "UAK_LEASE_SECONDS must be positive.";; esac
 }
 identity() {
-  local id_src=UAK_AGENT id_shown
+  local id_src=UAK_AGENT id_shown id_l id_where
   [ -n "$AGENT" ] || { id_src="uak.agent of the git config"; AGENT=$(git config --get uak.agent 2>/dev/null || true); }
   [ -n "$AGENT" ] || { id_src=UAK_HUMAN; AGENT=$HUMAN; }
   # Why (MLB hackathon): 16 "No identity" errors, mostly reviews and inbox from the main checkout, where several
   # agents share one git config: a per-command prefix is the only identity that cannot leak to another agent.
-  [ -n "$AGENT" ] || UAK_CODE=no-identity die "No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak $CMD ... (inside a task worktree, .uak-env sets it). A human: UAK_HUMAN=NAME."
+  if [ -z "$AGENT" ]; then
+    # UAK-275: the fix depends on where it ran (an error path: a process here costs nothing on the hot path). A .uak-env
+    # value the engine did not take (a character outside the list) is shown cleaned, as below.
+    if [ -f "$ROOT/.uak-env" ]; then
+      id_shown="it has no UAK_AGENT line"
+      while IFS= read -r id_l || [ -n "$id_l" ]; do
+        case "$id_l" in UAK_AGENT=*) id_shown=$(printf '%s' "${id_l#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
+          [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
+      done < "$ROOT/.uak-env"
+      id_where=" This checkout's .uak-env names no usable agent ($id_shown; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line."
+    elif [ -d "$ROOT/.git" ]; then
+      id_where=" This is the main checkout, which several agents may share: use the prefix, or run the same command from your task worktree, whose .uak-env names you."
+    else
+      git_dir_var "$ROOT"; id_l=; [ -z "$GD" ] || { IFS= read -r id_l < "$GD/HEAD"; } 2> /dev/null || :
+      case "$id_l" in
+        "ref: "*) id_where=" This worktree has no .uak-env: use the prefix. bash .uak/bin/wt new ID --agent NAME makes a task worktree and writes its .uak-env, so commands there need no UAK_AGENT.";;
+        *) id_where=" This is a review checkout (detached, no .uak-env): use the prefix, or run the same command from your task worktree, whose .uak-env names you.";;
+      esac
+    fi
+    UAK_CODE=no-identity die "No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak $CMD ...$id_where A human: UAK_HUMAN=NAME."
+  fi
   case "$AGENT" in *[!A-Za-z0-9_.-]*) {
         # The value goes back to a person (and into --json): every byte outside this list is shown as ?, THEN it is cut,
         # so what is printed is plain ASCII whatever the bytes were (an accented letter shows as two ?).
         id_shown=$(printf '%s' "$AGENT" | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
         [ "${#id_shown}" -le 40 ] && id_shown="\"$id_shown\"" || id_shown="\"${id_shown:0:40}...\" (cut at 40)"
         die "Identity: use letters, digits, dot, dash or underscore. Refused: $id_shown, from $id_src. Any other character, an accented letter too, is shown as ?."; };; esac
+  # UAK-275: the harness and the model, read (and kept once in a task worktree) by every command that has an identity.
+  ! declare -F coord_who > /dev/null || coord_who
 }
 cleanup() {
   ledger_end "$?"  # first: $? is the command's exit status

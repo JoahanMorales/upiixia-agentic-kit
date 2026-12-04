@@ -541,6 +541,148 @@ freeze_warning() {
   [ "$f" -gt 0 ] && [ "$NOW" -lt "$f" ] && [ $((f - NOW)) -le 1800 ] || return 0
   say "FREEZE in $(((f - NOW + 59) / 60)) min: finish the criterion and run uak done, or release; after the freeze a task needs a human uak allow."
 }
+# What THIS machine lacks, said by `uak next` (UAK-258). Notes, never gates: nothing here hides, reorders or blocks a task
+# (coord_next only prefers a task whose tools are here to one that needs a missing one, inside the same priority).
+#   machine_notes lacking VERIFY   sets MN_MISSING to the tools of VERIFY this machine does not have (blank-separated)
+#   machine_notes tools ID VERIFY  prints the one line naming them (nothing when none), and the --json field
+#   machine_notes kit              prints the one line about a newer kit release (nothing when none), and the --json fields
+# What counts as a tool: VERIFY is cut at && || ; and newlines outside quotes; in each part the words NAME=value, ! time exec
+# command env nohup and a whole `cd DIR` are passed over and the next word is judged, only when it is a plain name of
+# lower-case letters, digits and . _ + - (not a path, a variable, a quoted or composed word: a file the task is to create or
+# a shell construct is never judged). It is missing when `command -v` does not find it (builtins and keywords are found)
+# and no file of that name is in the usual tool folders PATH can lack (an agent's shell often has a shorter PATH). A part
+# of four or more plain lower-case words is prose ("check the demo by hand"), not judged. On macOS `xcodebuild` is a stub
+# without a full Xcode: it counts only with an Xcode.app developer directory. Why (the iPhone project, v6.9.0): a task that
+# needed xcodebuild and xcodegen was offered to a Mac without them and found out after the claim.
+# The newer kit: the answer of `git ls-remote --tags` (the command and low-speed limit of `uak start`) is cached with its time
+# in the clone's common git directory (uak-kit-latest) and asked again after a day, a failed ask included (an offline laptop
+# does not wait on every next); UAK_KIT_PIN set: nothing, no ask.
+machine_notes() {
+  local mode=$1 id= v= part= parts= i c= q= n w= d= found= seen= pure= out=
+  local mine= newest= tag= at= home= cdir= line= kurl= tdir= tfrom= pull= kmode= qh= x= a= b= e= na=0 ntag=0 nmine=0
+  case "$mode" in
+  lacking|tools)
+    if [ "$mode" = tools ]; then v=$3 id=$2; else v=$2 id=; fi
+    MN_MISSING=
+    v=${v#\`}; v=${v%\`}
+    n=${#v}
+    for ((i = 0; i < n; i++)); do
+      c=${v:i:1}
+      if [ -n "$q" ]; then
+        [ "$c" != "$q" ] || q=
+        [ "$c" != $'\n' ] || c=' '
+        part="$part$c"; continue
+      fi
+      case "$c" in
+        "'"|'"') q=$c; part="$part$c";;
+        '\') part="$part$c${v:i+1:1}"; i=$((i + 1));;
+        ';'|$'\n') parts="$parts$part"$'\n'; part=;;
+        '&'|'|') if [ "${v:i+1:1}" = "$c" ]; then i=$((i + 1)); parts="$parts$part"$'\n'; part=; else part="$part$c"; fi;;
+        *) part="$part$c";;
+      esac
+    done
+    parts="$parts$part"
+    set -f
+    while IFS= read -r part || [ -n "$part" ]; do
+      set -- $part
+      [ $# -gt 0 ] || continue
+      [ "$1" != cd ] || continue
+      pure=yes; for w in "$@"; do case "$w" in ''|*[!a-z]*) pure=no;; esac; done
+      [ "$pure" = no ] || [ $# -lt 4 ] || continue
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          '!'|time|exec|command|env|nohup|[A-Za-z_]*=*) shift; continue;;
+        esac
+        break
+      done
+      [ $# -gt 0 ] || continue
+      w=$1
+      case "$w" in ''|-*|*[!a-z0-9._+-]*) continue;; esac
+      case " $seen " in *" $w "*) continue;; esac
+      seen="$seen $w"
+      found=no
+      if command -v "$w" > /dev/null 2>&1; then found=yes; fi
+      if [ "$found" = no ]; then
+        for d in /opt/homebrew/bin /usr/local/bin /usr/local/sbin /snap/bin "$HOME/.local/bin" "$HOME/.cargo/bin" "$HOME/go/bin" "$HOME/.bun/bin" "$HOME/.deno/bin"; do
+          if [ -x "$d/$w" ] || [ -x "$d/$w.exe" ]; then found=yes; break; fi
+        done
+      fi
+      if [ "$found" = yes ] && [ "$w" = xcodebuild ] && [ "$(uname -s 2> /dev/null)" = Darwin ]; then
+        d=$(xcode-select -p 2> /dev/null) || d=
+        case "$d" in *.app/Contents/Developer*) ;; *) found=no;; esac
+      fi
+      [ "$found" = yes ] || MN_MISSING="${MN_MISSING:+$MN_MISSING }$w"
+    done <<EOF2
+$parts
+EOF2
+    set +f
+    [ "$mode" = tools ] && [ -n "$MN_MISSING" ] || return 0
+    out=${MN_MISSING// /, }
+    say "Missing here: the Verify of $id names $out, which this machine does not have (not on PATH or in the usual tool folders). It is still yours to take: install what it names first, or run another task."
+    [ -z "${UAK_JSON_META:-}" ] || printf 'missing_tools\t%s\n' "$MN_MISSING" >> "$UAK_JSON_META" 2> /dev/null || :
+    return 0;;
+  kit)
+    [ -z "${UAK_KIT_PIN:-}" ] || return 0
+    IFS= read -r mine 2> /dev/null < "$UAK_BIN/../VERSION" || :
+    mine=${mine//$'\r'/}
+    case "$mine" in [0-9]*.[0-9]*.[0-9]*) ;; *) return 0;; esac
+    case "$mine" in *[!0-9.]*|*.*.*.*|*..*|*.) return 0;; esac
+    git_dir_var "$ROOT"; [ -n "$GD" ] || return 0
+    cdir=$GD
+    if [ -f "$cdir/commondir" ]; then
+      IFS= read -r line < "$cdir/commondir" || :
+      line=${line//$'\r'/}
+      case "$line" in '') ;; /*|[A-Za-z]:[\\/]*) cdir=$line;; *) cdir=$cdir/$line;; esac
+    fi
+    if [ -f "$cdir/uak-kit-latest" ]; then { { IFS=' ' read -r at tag; IFS= read -r home; } < "$cdir/uak-kit-latest"; } 2> /dev/null || :; fi
+    home=${home//$'\r'/}
+    case "$at" in ''|*[!0-9]*) at=;; esac
+    kurl=${UAK_KIT_URL:-https://github.com/JoahanMorales/upiixia-agentic-kit}
+    if [ -z "$at" ] || [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -ge 86400 ]; then
+      home=
+      if [ -z "${UAK_KIT_HOME:-}" ]; then
+        home=$(git -C "$ROOT" config --get uak.kitHome 2> /dev/null) || home=
+        [ -z "$home" ] || [ -f "$home/install.sh" ] || home=
+      fi
+      if [ -n "${UAK_KIT_HOME:-}" ]; then tdir=$UAK_KIT_HOME; else tdir=$home; fi
+      if [ -n "$tdir" ] && [ -e "$tdir/.git" ]; then tfrom=origin; else tdir=$ROOT tfrom=$kurl; fi
+      tag=$(GIT_TERMINAL_PROMPT=0 git -C "$tdir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 \
+            ls-remote --tags --refs "$tfrom" 'v*' 2> /dev/null | sed 's#.*refs/tags/v##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
+            sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1) || tag=
+      printf '%s %s\n%s\n' "$NOW" "$tag" "$home" > "$cdir/uak-kit-latest" 2> /dev/null || :
+    fi
+    [ -z "${UAK_KIT_HOME:-}" ] || home=$UAK_KIT_HOME
+    if [ -n "$home" ]; then { IFS= read -r newest < "$home/kit/.uak/VERSION"; } 2> /dev/null || :; newest=${newest//$'\r'/}; fi
+    case "$newest" in [0-9]*.[0-9]*.[0-9]*) case "$newest" in *[!0-9.]*|*.*.*.*|*..*|*.) newest=;; esac;; *) newest=;; esac
+    case "$tag" in [0-9]*.[0-9]*.[0-9]*) ;; *) tag=;; esac
+    IFS=. read -r a b e <<< "${newest:-0.0.0}"; na=$((10#$a * 1000000 + 10#$b * 1000 + 10#$e))
+    IFS=. read -r a b e <<< "${tag:-0.0.0}"; ntag=$((10#$a * 1000000 + 10#$b * 1000 + 10#$e))
+    IFS=. read -r a b e <<< "$mine"; nmine=$((10#$a * 1000000 + 10#$b * 1000 + 10#$e))
+    if [ "$ntag" -gt "$na" ]; then
+      newest=$tag na=$ntag
+      if [ -n "$home" ] && [ -e "$home/.git" ]; then pull="git -C @H pull --ff-only, then "
+      elif [ -n "$home" ]; then pull="git clone --depth 1 $kurl @H, then "; fi
+    fi
+    [ -n "$newest" ] && [ "$na" -gt "$nmine" ] || return 0
+    uak_cfg_var "$ROOT/.uak/PROJECT.md" Mode sprint; kmode=$CFG
+    case "$kmode" in sprint|marathon) ;; *) kmode=sprint;; esac
+    if [ -n "$home" ]; then
+      case "$home" in
+        *[\$\`\"\\\'[:cntrl:]]*) x=$(printf '%sx' "$home" | sed "s/'/'\\\\''/g"); qh="'${x%x}'";;
+        *' '*) qh="\"$home\"";;
+        *) qh=$home;;
+      esac
+      line="${pull//@H/$qh}bash $qh/install.sh --mode $kmode --update ."
+    else
+      line="git clone --depth 1 $kurl <folder>, then bash <folder>/install.sh --mode $kmode --update \"$ROOT\""
+    fi
+    say "Kit: this project runs uak $mine and $newest is out. Not blocking; to update: $line   (keeps PROJECT.md, TASKS.md and OWNERS.md; commit and push it)"
+    if [ -n "${UAK_JSON_META:-}" ]; then
+      printf 'kit_here\t%s\nkit_newest\t%s\nkit_command\t%s\n' "$mine" "$newest" "$line" >> "$UAK_JSON_META" 2> /dev/null || :
+    fi
+    return 0;;
+  esac
+}
 # A registered reviewer (not retired) is never offered implementation work by `next`: the candidate loop runs on a
 # missing backlog, and the "no candidate" lines it then prints are replaced by what a reviewer can do. An identity that
 # is not a reviewer runs coord_next untouched. Why (test round 2026-11-13, r3 P3-6): `UAK_AGENT=luis-r uak next`

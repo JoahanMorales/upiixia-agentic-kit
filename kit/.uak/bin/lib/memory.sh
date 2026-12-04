@@ -40,10 +40,39 @@ learn_mutate() {
 }
 # Lessons whose paths overlap $1 (comma-separated paths; "*" = all). Newest first, at most $2 (default 5), or with
 # $3 = path at most $2 per path of $1 (a lesson that fits several paths shows once). One awk, whatever the paths.
-# A lesson shows whole: `learn` holds it to 300 characters, and an awk substr counts bytes under LC_ALL=C (it cut "é" lessons in half).
+# A lesson shows whole up to 1,000 characters (UAK-300: `learn` holds one to 300, but a line planted by hand is not held), cut at a character,
+# never at a byte (an awk substr counts bytes under LC_ALL=C: it cut "é" in half); control characters are shown as `?`.
 mem_select() {
   [ -f "$TX/$MEM_LOG" ] || return 0
-  awk -F' [|] ' -v want="$1" -v max="${2:-5}" -v now="$NOW" -v perpath="${3:-}" '
+  LC_ALL=C awk -F' [|] ' -v want="$1" -v max="${2:-5}" -v now="$NOW" -v perpath="${3:-}" '
+    # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn). clean() walks the
+    # UTF-8 characters (every awk reads BYTES under LC_ALL=C): a control character (tab a space, the others and the C1 controls
+    # `?`) never reaches the terminal, a byte that starts no UTF-8 letter is written \xNN (as UAK-241 does), and at most `max`
+    # characters are kept, never half a letter. NCH: the characters of s, KEPT: the ones returned; show() says what was left out.
+    function u8(s, i,   k, b, c, need, lo, hi) {
+      CP = index(BYTES, substr(s, i, 1)); if (CP < 128) return 1
+      lo = 128; hi = 191
+      if (CP >= 194 && CP <= 223) { need = 1; c = CP - 192 }
+      else if (CP >= 224 && CP <= 239) { need = 2; c = CP - 224; if (CP == 224) lo = 160; if (CP == 237) hi = 159 }
+      else if (CP >= 240 && CP <= 244) { need = 3; c = CP - 240; if (CP == 240) lo = 144; if (CP == 244) hi = 143 }
+      else return 0
+      for (k = 1; k <= need; k++) { b = (i + k <= length(s)) ? index(BYTES, substr(s, i + k, 1)) : 0
+        if (b < lo || b > hi) return 0
+        c = c * 64 + b - 128; lo = 128; hi = 191 }
+      CP = c; return need + 1 }
+    function clean(s, max,   n, i, w, o, t, u, wd, full) {
+      NCH = KEPT = 0; o = ""; wd = 0; full = 0
+      if (s ~ /^[ -~]*$/) { NCH = length(s); KEPT = (NCH > max) ? max : NCH; return substr(s, 1, KEPT) }
+      n = length(s)
+      for (i = 1; i <= n; i += w) { w = u8(s, i); NCH++
+        if (w) { t = substr(s, i, w); u = 1
+          if (w == 1 && (CP < 32 || CP == 127)) t = (CP == 9) ? " " : "?"
+          else if (w == 2 && CP >= 128 && CP <= 159) t = "?" }
+        else { t = sprintf("\\x%02X", CP); w = 1; u = 4 }
+        if (!full && wd + u <= max) { o = o t; wd += u; KEPT = NCH } else full = 1 }
+      return o }
+    function show(s, max,   r) { r = clean(s, max); return (NCH > KEPT) ? r "\342\200\246 (cut: " (NCH - KEPT) " characters)" : r }
+    BEGIN { BYTES = ""; for (i = 1; i < 256; i++) BYTES = BYTES sprintf("%c", i) }
     function ov(a, b,   x, y) { x = a; y = b; sub(/\*.*$/, "", x); sub(/\*.*$/, "", y)
       if (x == "" || y == "") return 1
       return index(x, y) == 1 || index(y, x) == 1 }
@@ -59,7 +88,7 @@ mem_select() {
           for (a = 1; a <= np && !hit; a++) for (b = 1; b <= nw && !hit; b++) if (ov(p[a], w[b])) hit = 1
           if (!hit) continue }
         age = now - E[i]; ag = (age >= 86400) ? int(age / 86400) "d" : (age >= 3600 ? int(age / 3600) "h" : int(age / 60) "m")
-        printf "  #%d · %s ago · %s%s: %s\n", i, ag, W[i], (K[i] != "-" ? " · " K[i] : ""), T[i]; shown++ } }' "$TX/$MEM_LOG"
+        printf "  #%d · %s ago · %s%s: %s\n", i, ag, show(W[i], 80), (K[i] != "-" ? " · " show(K[i], 80) : ""), show(T[i], 1000); shown++ } }' "$TX/$MEM_LOG"
 }
 # The words of a task for retrieval: its title, acceptance and Paths in the backlog.
 mem_task_text() {
@@ -102,14 +131,42 @@ mem_similar() {
   fi
   for f in "$TX/$MEM_LOG" "$TX/inbox/log.md" "$TX/DECISIONS.md" "$TXROOT/done-summaries"; do [ -s "$f" ] && set -- "$@" "$f"; done
   [ "$#" -gt 0 ] && [ -n "$q" ] || return 0
-  awk -F' [|] ' -v q="$q" -v max="$max" -v now="$NOW" -v skip="$skip" '
+  LC_ALL=C awk -F' [|] ' -v q="$q" -v max="$max" -v now="$NOW" -v skip="$skip" '
+    # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn). clean() walks the
+    # UTF-8 characters (every awk reads BYTES under LC_ALL=C): a control character (tab a space, the others and the C1 controls
+    # `?`) never reaches the terminal, a byte that starts no UTF-8 letter is written \xNN (as UAK-241 does), and at most `max`
+    # characters are kept, never half a letter. NCH: the characters of s, KEPT: the ones returned; show() says what was left out.
+    function u8(s, i,   k, b, c, need, lo, hi) {
+      CP = index(BYTES, substr(s, i, 1)); if (CP < 128) return 1
+      lo = 128; hi = 191
+      if (CP >= 194 && CP <= 223) { need = 1; c = CP - 192 }
+      else if (CP >= 224 && CP <= 239) { need = 2; c = CP - 224; if (CP == 224) lo = 160; if (CP == 237) hi = 159 }
+      else if (CP >= 240 && CP <= 244) { need = 3; c = CP - 240; if (CP == 240) lo = 144; if (CP == 244) hi = 143 }
+      else return 0
+      for (k = 1; k <= need; k++) { b = (i + k <= length(s)) ? index(BYTES, substr(s, i + k, 1)) : 0
+        if (b < lo || b > hi) return 0
+        c = c * 64 + b - 128; lo = 128; hi = 191 }
+      CP = c; return need + 1 }
+    function clean(s, max,   n, i, w, o, t, u, wd, full) {
+      NCH = KEPT = 0; o = ""; wd = 0; full = 0
+      if (s ~ /^[ -~]*$/) { NCH = length(s); KEPT = (NCH > max) ? max : NCH; return substr(s, 1, KEPT) }
+      n = length(s)
+      for (i = 1; i <= n; i += w) { w = u8(s, i); NCH++
+        if (w) { t = substr(s, i, w); u = 1
+          if (w == 1 && (CP < 32 || CP == 127)) t = (CP == 9) ? " " : "?"
+          else if (w == 2 && CP >= 128 && CP <= 159) t = "?" }
+        else { t = sprintf("\\x%02X", CP); w = 1; u = 4 }
+        if (!full && wd + u <= max) { o = o t; wd += u; KEPT = NCH } else full = 1 }
+      return o }
+    function show(s, max,   r) { r = clean(s, max); return (NCH > KEPT) ? r "\342\200\246 (cut: " (NCH - KEPT) " characters)" : r }
     function toks(s, arr,   n, i, t, a, c) { s = tolower(s); gsub(/[^a-z0-9_\200-\377]+/, " ", s); n = split(s, a, " "); c = 0
       for (i = 1; i <= n; i++) { t = a[i]; if (length(t) < 3 || (t in stop) || (length(t) >= 7 && t ~ /^[0-9a-f]+$/) || t ~ /^[0-9]+$/) continue; arr[++c] = t }
       return c }
     function add(kind, t, who, task, text,   n, i, a, w, sw2) { D++; K[D] = kind; TM[D] = t + 0; WHO[D] = who; TK[D] = task; TXT[D] = text
       n = toks(text, a); L[D] = n; tot += n; split("", sw2)
       for (i = 1; i <= n; i++) { w = a[i]; tf[D, w]++; if (!(w in sw2)) { sw2[w] = 1; df[w]++ } } }
-    BEGIN { n = split("the and for with that this from into are was were not but you your have has had its our out all any can will one two per via use used uses using when what where which who how why than then them they also each more most such only over under after before able los las del que con por para una uno sus como mas sin sobre entre este esta estos estas cada pero tambien ser son fue debe hay todo todos task tasks file files done next fix test tests add new must should hack sha approved rejected review reviewed agent paths path verify acceptance priority depends type estimate area rubric ninguna none", sw, " ")
+    BEGIN { BYTES = ""; for (i = 1; i < 256; i++) BYTES = BYTES sprintf("%c", i)
+      n = split("the and for with that this from into are was were not but you your have has had its our out all any can will one two per via use used uses using when what where which who how why than then them they also each more most such only over under after before able los las del que con por para una uno sus como mas sin sobre entre este esta estos estas cada pero tambien ser son fue debe hay todo todos task tasks file files done next fix test tests add new must should hack sha approved rejected review reviewed agent paths path verify acceptance priority depends type estimate area rubric ninguna none", sw, " ")
       for (i = 1; i <= n; i++) stop[sw[i]] = 1
       nq = toks(q, Q); for (i = 1; i <= nq; i++) qs[Q[i]] = 1 }
     FILENAME ~ /LESSONS/ { if ($0 !~ /^- [0-9]/) next
@@ -130,8 +187,8 @@ mem_similar() {
         for (d in S) if (!(d in used) && (best == 0 || S[d] > S[best])) best = d
         if (!best) break; used[best] = 1
         age = now - TM[best]; ag = (age >= 86400) ? int(age / 86400) "d" : (age >= 3600 ? int(age / 3600) "h" : int(age / 60) "m")
-        txt = TXT[best]; if (length(txt) > 170) txt = substr(txt, 1, 167) "..."
-        printf "  %s%s · %s ago%s: %s  [%s]\n", K[best], (TK[best] != "-" && TK[best] != "" ? " on " TK[best] : ""), ag, (WHO[best] != "" ? " · " WHO[best] : ""), txt, M[best] } }' "$@"
+        txt = clean(TXT[best], 170); if (NCH > 170) { txt = clean(TXT[best], 167); txt = txt (NCH > 1000 ? "\342\200\246 (cut: " (NCH - KEPT) " characters)" : "...") }
+        printf "  %s%s · %s ago%s: %s  [%s]\n", K[best], (TK[best] != "-" && TK[best] != "" ? " on " show(TK[best], 80) : ""), ag, (WHO[best] != "" ? " · " show(WHO[best], 80) : ""), txt, show(M[best], 200) } }' "$@"
 }
 # For `next` and `claim`: the lessons of a task's paths, then what the team learned on similar work; silent when none.
 mem_for_task() {
