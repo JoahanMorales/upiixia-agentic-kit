@@ -103,7 +103,7 @@ def windows_matrix_is_shards(r):
         return "no kit source repository here"
     ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     n = lint.windows_shard_count()
-    expect(1 <= n <= 16, "the Windows shard count leaves room for 25 jobs a commit (the cap of 2026-12-01): %r" % n)
+    expect(1 <= n <= 20, "the Windows shard count leaves room for 29 jobs a commit (the cap of 2026-12-03): %r" % n)
     out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--ci-windows"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     m = re.fullmatch(r"wshards=(\[.*\])\n", out.stdout)
@@ -173,7 +173,7 @@ def workflow_runs_once_per_commit(r):
     expect(re.search(r"(?s)push:.*tags:", head) is not None, "and on tags: %r" % head)
     expect("on: [push, pull_request]" not in head, "the bare push trigger is gone")
     jobs = 1 + 2 * 4 + lint.windows_shard_count()
-    expect(jobs <= 25, "a commit on main starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 25" % jobs)
+    expect(jobs <= 29, "a commit on main starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 29" % jobs)
     expect("GITHUB_STEP_SUMMARY" in ci, "a failing shard names its test file in the job summary")
     return "%d jobs on main" % jobs
 
@@ -250,7 +250,7 @@ def flaky_guard_cases_are_all_kept(r):
     for t in ("test_flaky_guard", "test_flaky_guard_race"):
         expect(t in lint.CI_SECONDS and t in lint.CI_WINDOWS_SECONDS, "%s has a macOS and a Windows entry" % t)
     jobs = 1 + 2 * 4 + lint.windows_shard_count()
-    expect(jobs <= 25, "a commit starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 25" % jobs)
+    expect(jobs <= 29, "a commit starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 29" % jobs)
     return "5 cases in 2 files, %d jobs per commit" % jobs
 
 
@@ -457,7 +457,7 @@ def first_tier_keeps_its_bounds(r):
                 worst = max(worst, s["seconds"])
                 expect(s["seconds"] < 600, "%s: a %s job is predicted %d s, not under 10 minutes" % (changed, system, s["seconds"]))
     whole = cs.matrices("full", cs.select([]))
-    expect(cs.job_count(whole) <= 25, "the second tier is at most 25 jobs (the human raised it from 22 on 2026-12-01): %d" % cs.job_count(whole))
+    expect(cs.job_count(whole) <= 29, "the second tier is at most 29 jobs (the human raised it from 25 on 2026-12-03): %d" % cs.job_count(whole))
     return "at most 9 jobs, longest first-tier job %d s" % worst
 
 
@@ -520,7 +520,7 @@ def twelfth_shard_when_the_longest_passes_80(r):
            "%d shards is the smallest count under 80 %%: %d s, and %d s with one fewer" % (n, longest, windows_load(lint, n - 1)))
     cs = ci_select()
     jobs = cs.job_count(cs.matrices("full", cs.select([])))
-    expect(jobs == 1 + 8 + n and jobs <= 25, "the whole matrix is %d jobs (at most 25)" % jobs)
+    expect(jobs == 1 + 8 + n and jobs <= 29, "the whole matrix is %d jobs (at most 29)" % jobs)
     report = lint.windows_shard_report()
     k = max(range(n), key=lambda i: (lint.windows_seconds(lint.ci_windows_shards(n)[i]), -i)) + 1
     share = "%.1f %%" % (100.0 * longest / lint.WINDOWS_BOUND_S)
