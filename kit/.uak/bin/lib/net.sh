@@ -53,42 +53,54 @@ ssh_mux() {
 # LC_ALL=C, so the words are English whatever the person's language; under a custom GIT_SSH_COMMAND that prints other
 # words nothing is added. Only prints: it never changes anyone's git or ssh config. Why (4 harvested projects, 13 lines): a
 # university network closed port 22 and the error never said it was the network, nor how to get around it.
+# Nothing of the URL is echoed except what the parsing below positively validated (host, owner, repo): never a remainder of
+# the raw string (it may hold a token, a newline or an escape sequence), and a printed command is one line of allow-listed
+# characters.
 net_unreachable_hint() {
-  local err=$1 url=${2:-} shown host path owner repo hostpart rest class= p22= nl
+  local err=$1 url=${2:-} shown= class= p22= NET_HOST= NET_OWNER= NET_REPO= rest auth path hostpart owner repo
+  local az=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
   [ -r "$err" ] || return 0
   if grep -Eqi 'connection refused|timed out|could not resolve host|network is unreachable|no route to host|name or service not known|temporary failure in name resolution' "$err"; then class=net
-  elif grep -Eqi 'permission denied|repository not found|does not appear to be a git repository|authentication failed|could not read username|invalid username or password' "$err"; then class=addr
+  elif grep -Eqi 'permission denied \((publickey|password|keyboard|gssapi)|repository not found|does not appear to be a git repository|authentication failed|could not read username|invalid username or password' "$err"; then class=addr
   else return 0; fi
-  # A login or token inside the address is never printed.
-  shown=$url
-  case "$url" in *://*@*) shown="${url%%://*}://${url#*@}";; esac
+  # One pass; "break" means: not certain, print no address. A control character (a newline too) or a space: nothing parsed.
+  while :; do
+    case "$url" in *[[:cntrl:]]*|*" "*|"") break;; esac
+    [ "${#url}" -le 400 ] || break
+    case "$url" in
+      *://*) rest=${url#*://}; auth=${rest%%/*}; path=; [ "$rest" = "$auth" ] || path=${rest#*/}
+             case "$auth" in *[?#]*) break;; esac
+             hostpart=${auth##*@}; hostpart=${hostpart%%:*};;
+      /*|[A-Za-z]:*|.*) break;;
+      *:*) hostpart=${url%%:*}; case "$hostpart" in */*) break;; esac; path=${url#*:}; hostpart=${hostpart##*@};;
+      *) break;;
+    esac
+    case "$hostpart" in ""|*[!${az}.-]*|-*) ;; *) [ "${#hostpart}" -gt 253 ] || NET_HOST=$(printf '%s' "$hostpart" | tr '[:upper:]' '[:lower:]');; esac
+    path=${path%/}; path=${path%.git}
+    case "$path" in */*) ;; *) break;; esac
+    owner=${path%%/*}; repo=${path#*/}
+    case "$owner" in ""|-*|*[!${az}-]*) break;; esac
+    case "$repo" in ""|-*|.|..|*[!${az}._-]*) break;; esac
+    [ "${#owner}" -le 39 ] && [ "${#repo}" -le 100 ] && { NET_OWNER=$owner; NET_REPO=$repo; }
+    break
+  done
+  [ -z "$NET_HOST" ] || shown=" ($NET_HOST${NET_OWNER:+, $NET_OWNER/$NET_REPO})"
   if [ "$class" = addr ]; then
-    printf '%s\n' "The problem is your credentials or the address of the remote ($shown), not the network and not the kit: the remote was reached or its address is wrong, and this command changed nothing." \
+    printf '%s\n' "The problem is your credentials or the address of the remote$shown, not the network and not the kit: the remote was reached or its address is wrong, and this command changed nothing." \
       "Next step: check the address with  git remote -v  and your access to it; to correct the address:  git remote set-url origin ADDRESS"
     return 0
   fi
-  printf '%s\n' "This is the network, not the kit: this machine cannot reach the remote ($shown), and this command changed nothing. Editing, committing and testing in your worktree still work; commands that read or write the team's claims (claim, tick, inbox, checkpoint, done, ...) need the network: run them again when it is back."
+  printf '%s\n' "This is the network, not the kit: this machine cannot reach the remote$shown, and this command changed nothing. Editing, committing and testing in your worktree still work; commands that read or write the team's claims (claim, tick, inbox, checkpoint, done, ...) need the network: run them again when it is back."
   grep -Eqi 'port 22: (connection refused|connection timed out|operation timed out)' "$err" && p22=yes
   [ -n "$p22" ] || return 0
-  # Which host: scp-like (git@host:path), ssh:// or https://.
-  case "$url" in
-    *://*) rest=${url#*://}; hostpart=${rest%%/*}; path=; [ "$rest" = "$hostpart" ] || path=${rest#*/};;
-    *:*) hostpart=${url%%:*}; path=${url#*:};;
-    *) hostpart=; path=;;
-  esac
-  host=${hostpart##*@}; host=${host%%:*}
-  host=$(printf '%s' "$host" | tr '[:upper:]' '[:lower:]')
-  if [ "$host" != github.com ]; then
-    printf '%s\n' "Port 22 (ssh) is closed or silent on this network, common at universities and events. Ask whoever runs ${host:-the remote} for ssh on another port, or use its https address:  git remote set-url origin ADDRESS"
+  if [ "$NET_HOST" != github.com ]; then
+    printf '%s\n' "Port 22 (ssh) is closed or silent on this network, common at universities and events. Whoever runs the remote may offer ssh on another port or an https address."
     return 0
   fi
-  path=${path%/}; path=${path%.git}; path=${path#/}
-  owner=${path%%/*}; repo=${path#*/}
-  printf '%s\n' "Port 22 (ssh) is closed or silent on this network, common at universities and events. GitHub also answers on port 443 (GitHub Docs: https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port). Two ways; the kit changes none of your settings, you paste:"
-  if [ "$owner" != "$path" ] && [ -n "$owner" ] && [ -n "$repo" ] && ! printf '%s%s' "$owner" "$repo" | grep -q '[^A-Za-z0-9._-]' && [ "${repo#*/}" = "$repo" ]; then
-    printf '%s\n' "  1. https (your git asks for your GitHub login or token):  git remote set-url origin https://github.com/$owner/$repo.git"
-    nl=2
-  else nl=1; fi
-  printf '%s\n' "  $nl. ssh over port 443: add this to ~/.ssh/config, then test with  ssh -T -p 443 git@ssh.github.com" \
+  printf '%s\n' "Port 22 (ssh) is closed or silent on this network, common at universities and events. GitHub also answers ssh on port 443 (GitHub Docs: https://docs.github.com/en/authentication/troubleshooting-ssh/using-ssh-over-the-https-port). The kit changes none of your settings; you paste:" \
+    "  1. ssh over port 443 (uses the ssh key you already set up for GitHub): add this to ~/.ssh/config, then test with  ssh -T -p 443 git@ssh.github.com" \
     "       Host github.com" "           Hostname ssh.github.com" "           Port 443" "           User git"
+  [ -n "$NET_REPO" ] || return 0
+  printf '%s\n' "  2. https, only if you have a credential set up first (GitHub takes no password: a personal access token through a credential helper, or  gh auth login ). Without one, the kit's commands fail asking for a username, because the kit never prompts without a terminal:" \
+    "       git remote set-url origin https://github.com/$NET_OWNER/$NET_REPO.git"
 }
