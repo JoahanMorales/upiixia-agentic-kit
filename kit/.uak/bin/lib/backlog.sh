@@ -95,15 +95,72 @@ normalize_paths() {
   # name the kit cannot hold (a space, a parenthesis, a block or list NAME beyond ASCII) is refused with the name and the
   # reason, never read as part of a file name. A # followed by anything else (a digit, a -, a path with /) stays a path.
   # Names and KEYs are compared byte for byte, never folded: only the path is (see FOLD).
-  local rv=
-  case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'};; esac
-  printf '%s\n' "$1" | awk -v rv="${rv:-?}" '
+  # UAK-241: a name or KEY holds no character that cannot be seen (unseen()): two reserves that look the same on the screen
+  # are one. The reading itself runs in the caller's locale, as before (gawk's tolower folds Ä there, and so does the
+  # gate's fold of a changed file's name: they must agree). Only a value with a # and a byte beyond ASCII is read once
+  # more, first, under LC_ALL=C (chk=1: every awk reads bytes there), which prints only the entries it refuses for a
+  # character that cannot be seen (skip, their numbers) and why; the reading then leaves those entries out.
+  local rv= skip= prog
+  prog='
     BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
       for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
+      if(chk) { BYTES=ASCII; for(i=128;i<256;i++) BYTES=BYTES sprintf("%c", i)
+      # The code points no name or KEY holds (UAK-241; reserve() of the metrics reads both lists from here, written once):
+      # UNSEEN anywhere (Unicode 13: the controls, format characters and blanks, every blank of Python isspace(), and
+      # U+FFFD, what a reader shows for bytes that are not UTF-8); MARKS, the common blocks of combining marks, at the start
+      # of a name or of a part after a dot. The kit carries no table of every combining mark of Unicode.
+      UNSEEN="80-A0 AD 600-605 61C 6DD 70F 8E2 1680 180E 2000-200F 2028-202F 205F-2064 2066-206F 3000 FEFF FFF9-FFFB FFFD 110BD 110CD 13430-13438 1BCA0-1BCA3 1D173-1D17A E0001 E0020-E007F"
+      MARKS="300-36F 1AB0-1AFF 1DC0-1DFF 20D0-20FF FE20-FE2F"
+      # An awk that reads characters even under LC_ALL=C cannot see bytes: it refuses nothing new (as before UAK-241).
+      RAW=(length("\303\251") == 2) }
       # Accented capitals fold too in a path (tolower leaves UTF-8 bytes alone in most awks): Botón and BOTÓN are one
       # file on macOS and Windows. Byte-sequence replacements, the same in every awk; the list is regions.py fold().
       nfold=split("Á á É é Í í Ó ó Ú ú Ü ü Ñ ñ À à È è Ì ì Ò ò Ù ù Â â Ê ê Î î Ô ô Û û Ç ç Ã ã Õ õ", FOLD, " ")}
     function ascii(c) { return index(ASCII, c) > 0 }
+    function hexv(s,   i, v) { v=0; for(i=1;i<=length(s);i++) v=v*16+index("0123456789ABCDEF", substr(s,i,1))-1; return v }
+    function within(cp, list,   n, w, i, d) {
+      n=split(list, w, " ")
+      for(i=1;i<=n;i++) { d=index(w[i], "-")
+        if(d ? (cp >= hexv(substr(w[i], 1, d-1)) && cp <= hexv(substr(w[i], d+1))) : cp == hexv(w[i])) return 1 }
+      return 0
+    }
+    # The length of the UTF-8 character that starts at byte i of s, CP its code point; 0 when that byte starts none
+    # (CP is then the byte). Only the read under LC_ALL=C (chk), where every awk reads bytes, asks.
+    function u8(s, i,   k, b, c, need, lo, hi) {
+      CP=index(BYTES, substr(s,i,1))
+      if(CP<128) return 1
+      lo=128; hi=191
+      if(CP>=194 && CP<=223) { need=1; c=CP-192 }
+      else if(CP>=224 && CP<=239) { need=2; c=CP-224; if(CP==224) lo=160; if(CP==237) hi=159 }
+      else if(CP>=240 && CP<=244) { need=3; c=CP-240; if(CP==240) lo=144; if(CP==244) hi=143 }
+      else return 0
+      for(k=1;k<=need;k++) { b=(i+k<=length(s)) ? index(BYTES, substr(s,i+k,1)) : 0
+        if(b<lo || b>hi) return 0
+        c=c*64+b-128; lo=128; hi=191 }
+      CP=c; return need+1
+    }
+    # m with each byte that starts no UTF-8 character written \xNN (u.py#a\xFFb): the refusal is text in every locale,
+    # for every tool that reads it after (BSD tr and sed stop at such a byte in a UTF-8 locale) and on every terminal.
+    function visible(m,   i, w, o) {
+      o=""
+      for(i=1;i<=length(m);i+=w) if((w=u8(m, i))) o=o substr(m, i, w); else { o=o sprintf("\\x%02X", CP); w=1 }
+      return o
+    }
+    # "" when every character of n beyond ASCII can be seen, else where and why not (U: a refusal of this kind is said);
+    # dot: a part starts after each dot. Only the read under LC_ALL=C (chk) asks.
+    function unseen(n, dot,   i, w, cp, at, start) {
+      if(!chk || !RAW) return ""
+      at=0; start=1
+      for(i=1;i<=length(n);i+=w) { at++
+        if(!(w=u8(n, i))) { U=1; return sprintf("the byte 0x%02X (byte %d) is not UTF-8", CP, i) }
+        cp=CP
+        if(cp<128) { start=(dot && cp==46); continue }
+        if(within(cp, UNSEEN)) { U=1; return sprintf("U+%04X (character %d) cannot be seen: it is a control, a blank or an invisible character", cp, at) }
+        if(start && within(cp, MARKS)) { U=1; return sprintf("U+%04X (character %d) is a combining mark, which never starts a name or a part after a dot", cp, at) }
+        start=0
+      }
+      return ""
+    }
     # "" when n is a name the kit can hold, else why not. how: fn (Class.method: each part starts with a letter, _ or
     # $), new (as written after new:, a digit first too), block (ASCII only: the markers read no other).
     function whyname(n, how,   i, c, part, dot) {
@@ -119,6 +176,7 @@ normalize_paths() {
         part++
       }
       if(dot && !part) return "a dot joins two names (Class.method), never starts, ends or doubles one"
+      if((c=unseen(n, dot)) != "") return "a name holds only characters that can be seen, written in UTF-8, and in this one " c
       return ""
     }
     function refuse(path, spec, why,   h, i) {
@@ -146,14 +204,15 @@ normalize_paths() {
       gsub(/\003/,"#",out)
       return out
     }
-    function emit(p,   out) { out=norm(p); if(out!="") print out }
+    function emit(p,   out) { out=norm(p); if(out!="" && !chk) print out }
     function expand(p,   o, c, pre, body, post, n, alt, i) {
       o=index(p,"{"); if(!o) { emit(p); return }
       c=index(substr(p,o),"}"); if(!c) { emit(p); return }
       pre=substr(p,1,o-1); body=substr(p,o+1,c-2); post=substr(p,o+c)
       n=split(body,alt,"\001"); for(i=1;i<=n;i++) expand(pre alt[i] post)
     }
-    function say(m) { printf "%s\n", m | "cat 1>&2" }
+    # chk says only its own refusals (U), and keeps the entry'"'"'s number; the reading says every other one.
+    function say(m) { if(chk) { if(!U) return; skip=skip " " cur; m=visible(m) }; printf "%s\n", m | "cat 1>&2" }
     function item(s,   h, path, spec, out, c) {
       gsub(sprintf("%c",96),"",s);
       sub(/^[[:space:]]*/,"",s); sub(/[[:space:]]*$/,"",s);
@@ -173,10 +232,13 @@ normalize_paths() {
         refuse(path, spec, h); return }
       if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:(new:)?item:/ && spec !~ /^(block|new|row):/) {
         k=substr(spec, index(spec, ":") + 1); sub(/^new:/, "", k); k=substr(k, 6)
+        if((h=unseen(k, 0)) != "") { bad=1; say("uak: " path "#" spec ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
         if(!rowkey(k)) { h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
           bad=1; say("uak: " h ": an entry KEY is the entry" sprintf("%c",39) "s first word (a name, the first word of a plain string, the first cell of a row, the key of a mapping; it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a list with another KEY is claimed whole (" path "#" substr(spec, 1, index(spec, ":") - 1) ")."); return }
       } else if(spec ~ /^[A-Za-z_][A-Za-z0-9_]*:/ && spec !~ /^(block|new|row):/) {
         bad=1; say("uak: " path "#" spec ": the region kind " substr(spec,1,index(spec,":")) " is unknown to this uak (" rv "); the plan needs a newer uak: update the kit."); return }
+      if(spec ~ /^(new:)?row:/ && (h=unseen(substr(spec, index(spec, "row:") + 4), 0)) != "") {
+        bad=1; say("uak: " path "#" spec ": a KEY holds only characters that can be seen, written in UTF-8, and in this one " h "."); return }
       if(spec ~ /^(new:)?row:/ && !rowkey(substr(spec, index(spec, "row:") + 4))) {
         h=path "#" spec; gsub(/[[:cntrl:]]/, "?", h)
         bad=1; say("uak: " h ": a row KEY is the first word of the row" sprintf("%c",39) "s first cell (it ends at a space, a tab or a comma) and has no quote, backslash, backtick or any of # | $ ( ) [ ] { } ; & < > * ? ! ~ ^ %; a row with another KEY is claimed with the whole file."); return }
@@ -185,7 +247,7 @@ normalize_paths() {
       out=norm(path)
       if(out=="") return
       if(glob || out==".") { bad=1; say("uak: " path "#" spec ": a region names one file, not a pattern."); return }
-      print out "\t" spec
+      if(!chk) print out "\t" spec
     }
     {
       line=$0; out=""; depth=0; prev=""
@@ -194,9 +256,17 @@ normalize_paths() {
         if(ch=="," && depth>0) ch="\001"
         out=out ch }
       n=split(out,a,",");
-      for(i=1;i<=n;i++) item(a[i]);
+      for(i=1;i<=n;i++) { cur=NR ":" i; U=0; if(!index(skip " ", " " cur " ")) item(a[i]) }
     }
-    END {exit bad}' | sort -u
+    END { if(chk) { print skip; exit 0 } exit bad }'
+  case "$1" in *'#'*) IFS= read -r rv 2>/dev/null < "${UAK_BIN:-.}/../VERSION" || rv=; rv=${rv%$'\r'}
+    case "$1" in *[![:ascii:]]*) skip=$(printf '%s\n' "$1" | LC_ALL=C awk -v chk=1 "$prog");; esac;; esac
+  if [ -z "$skip" ]; then printf '%s\n' "$1" | awk -v rv="${rv:-?}" "$prog" | sort -u; return; fi
+  # A refused entry stays in the line the reading gets (its number is skipped): gawk in a UTF-8 locale warns once about
+  # bytes that are not UTF-8 there, which the check has already said; that one line is dropped, on this path only, by a
+  # grep that reads bytes (in a UTF-8 locale grep takes a line with such a byte for binary data).
+  { printf '%s\n' "$1" | awk -v rv="${rv:-?}" -v skip="$skip" "$prog" 2>&1 1>&3 | LC_ALL=C grep -v 'Invalid multibyte data' >&2; } 3>&1 | sort -u
+  return 1
 }
 # Two reserves overlap when one path is a directory of the other (or the repo, "."), or both are one file and either
 # is the whole file, or their regions overlap: one function name is the other or its parent (Class and Class.method),
