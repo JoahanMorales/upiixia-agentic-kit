@@ -135,7 +135,8 @@ def main(argv):
         doc = build(docs)
         target = Path(out) if out else default_path()
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=False) + "\n", encoding="utf-8", newline="\n")
+        with open(str(target), "w", encoding="utf-8", newline="\n") as f:  # Path.write_text(newline=) is Python 3.10+
+            f.write(json.dumps(doc, indent=2, ensure_ascii=False, sort_keys=False) + "\n")
         print("DESIGN_PRIOR written %s: %s" % (target, describe(doc)))
         for g, vals in doc["genes"].items():
             print("  %-10s %s" % (g, "; ".join("%s %.2f (lift %.2f, %d/%d, %d projects)" % (v, e["weight"], e["lift"], e["picked"], e["shown"], e["projects"]) for v, e in vals.items())))
