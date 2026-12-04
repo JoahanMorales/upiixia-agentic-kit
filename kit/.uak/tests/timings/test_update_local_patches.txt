@@ -1,3 +1,5 @@
-# measured 2026-12-04 run 47297364735: macOS 70 s, Linux 37 s, Windows 202 s; each times 1.25 (Windows has no tags: its run skips one case, so the entry has room for it)
-ci 94
-windows 254
+# measured 2026-12-04 47297364735
+# That run had the first 8 cases: macOS 70 s, Linux 37 s, Windows 202 s. The 5 cases added after the review (on a loaded machine
+# here: 85 s against 131 s for those 8) scale it to about macOS 115 s and Windows 380 s; each times 1.25. Measure again on the next run.
+ci 144
+windows 475

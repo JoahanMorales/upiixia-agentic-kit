@@ -295,18 +295,30 @@ def an_update_that_cannot_check_saves_the_folders_whole_first(r):
     res, cmd = paste(r, out, "(the kit's own changes since then are listed too): ", r.scratch)
     expect("bin/lib/tests.sh" in res.stdout and "fatal" not in res.stderr, "the printed command lists the changed file: %s %s %s" % (cmd, res.stdout[-800:], res.stderr))
     size = re.search(r"\((\d+(\.\d)? (MB|KB))\)", line[0]).group(1)
+    # a save that fails (here .uak/local-patches is a file, so no folder can be made in it) stops the update before any replace
+    root5, d5 = fresh(r, "whole-cannot-save", root)
+    (d5 / ".uak/local-patches").write_text("not a folder\n", encoding="utf-8")
+    edit(d5)
+    out5 = run_install(r, root5, d5, "--mode", "sprint", "--update")
+    expect(out5.returncode != 0 and "Nothing was replaced" in out5.stderr, "the update stops and says so: " + out5.stdout[-600:] + out5.stderr[-600:])
+    expect(b"uak-259 marker" in (d5 / PATCHED).read_bytes(), "and the team's file is still in place")
     if os.name == "nt":
         return "saved whole before the replace, %s; the newline name not tried (Windows has none)" % size
-    # names that cannot be listed one per line (a newline in one, a space at the end of another) with a whole manifest: cannot check either, so the same, and the true name is kept
+    # a name git cannot list one per line (a newline in it) with a whole manifest: cannot check either, so the same, and the true name is kept
     root2, d2 = fresh(r, "whole-newline", root)
     (d2 / ".uak/docs/two\nlines.md").write_text("ours\n", encoding="utf-8")
-    (d2 / ".uak/docs/ends in a space ").write_text("ours too\n", encoding="utf-8")   # `read` would drop that space
     edit(d2)
     out2 = update(r, root2, d2)
     expect("Could not check" in out2 and "git could not read" in out2 and "changed here" not in out2, "says it could not check: " + out2[:1200])
     saved2 = saved_dirs(d2)
     expect(len(saved2) == 1 and (saved2[0] / "docs/two\nlines.md").read_text(encoding="utf-8") == "ours\n", "saved under its true name")
-    expect((saved2[0] / "docs/ends in a space ").read_text(encoding="utf-8") == "ours too\n", "a name ending in a space too")
+    # a name ending in a space (`read` would drop it): the same
+    root3, d3 = fresh(r, "whole-space", root)
+    (d3 / ".uak/docs/ends in a space ").write_text("ours too\n", encoding="utf-8")
+    out3 = update(r, root3, d3)
+    saved3 = saved_dirs(d3)
+    expect("Could not check" in out3 and len(saved3) == 1 and (saved3[0] / "docs/ends in a space ").read_text(encoding="utf-8") == "ours too\n",
+           "a name ending in a space: saved whole: " + out3[:1200])
     expect(b"uak-259 marker" in (saved2[0] / "bin/lib/tests.sh").read_bytes(), "and the patch with it")
     return "saved whole before the replace, " + size
 

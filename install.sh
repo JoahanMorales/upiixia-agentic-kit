@@ -381,7 +381,8 @@ local_patches() {
     [ "$_src" != tag ] || say "    Compared with the tag v$_ver, not with what this project installed: a file listed may only differ from the tag."
     [ -n "$_whole" ] || say "    This update replaces .uak/bin, docs, modes, templates, settings and stacks, so the kit's version takes their place. Your versions are saved whole in $_lp/"
     if [ -s "$keep/patch.out" ]; then
-      say "    and your changes as a patch against the $_ver files: $_lp.patch"
+      if [ "$_src" = tag ]; then say "    and your changes as a patch against the files of the tag v$_ver: $_lp.patch"
+      else say "    and your changes as a patch against the files this project installed: $_lp.patch"; fi
       [ "$_src" != tag ] || say "    Read it before applying it: if this project was installed from a commit after v$_ver, it also holds that commit's kit lines, and applying them would put older lines over the new files."
       say "    To apply them to the new files: git -C $_qt apply --reject $(shq "$_lp.patch")"
       say "    It applies what it can and names the rest: 'No such file' (the kit removed or moved that file) or a .rej file next to it (the kit changed the same lines)."
