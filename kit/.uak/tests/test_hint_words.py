@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""UAK-299: the hints offer what a person runs, and two sentences say what is true (review of UAK-263, UAK-264 and UAK-242).
+`uak hook`, `uak cap` and `uak statusline` were answered "a script of its own", though only the harness calls them; `UAK` was
+a script on a disk that ignores case; `merge ID --flag` kept a tail about `done --reviewer`; the usage line of `integrate`, `allow`,
+`pr-sync` and `retire` ran on into the registry's description; the identity refusal said "as ?" for an accented letter (two bytes,
+two ?); and `ASK_APPLIED` said each action is taken back by `--undo`, which takes back the last one. Only words change: the first
+words, exit codes and UAK_CODE stay. Every command a hint prints is run here; what the person typed is never inside one."""
+import argparse
+import os
+import stat
+import tempfile
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+
+HUMAN = {"UAK_HUMAN": "ana"}
+
+
+def call(f, *args, env=None, cwd=None):
+    e = {"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": ""}
+    e.update(env or {})
+    return f.r.run([f.r.bash, ".uak/bin/uak", *args], cwd=cwd or f.worktrees[0], allowed=None, env=e)
+
+
+def fail(f, *args, env=None):
+    out = call(f, *args, env=env)
+    expect(out.returncode == 2, "exit code 2 for %s, got %s: %s" % (args, out.returncode, out.stdout + out.stderr))
+    return out.stderr
+
+
+def run_hint(f, command):
+    words = command.split()
+    expect(words[0] == "bash" and words[1].startswith(".uak/bin/"), "a command of the kit: %r" % words)
+    return f.r.run([f.r.bash] + words[1:], cwd=f.worktrees[0], allowed=None,
+                   env={"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": ""})
+
+
+def a_harness_script_is_not_offered(r):
+    f = r.fixture("hw-harness", count=1)
+    for name in ("hook", "cap", "statusline", "uak-mcp"):
+        for env in ({}, HUMAN):
+            err = fail(f, name, env=env)
+            expect(err.startswith("ERROR: Unknown command: %s (uak help lists them)." % name), "the old words first: " + err)
+            expect("script of its own" not in err and "bash .uak/bin/%s" % name not in err, "%s is called by the harness: %s" % (name, err))
+    # the ones a person runs are still offered, to a person and to an agent alike, and the command runs
+    for name in ("wt", "smoke", "q", "guard", "secret-scan"):
+        for env in ({}, HUMAN):
+            err = fail(f, name, env=env)
+            expect("%s is a script of its own, not a uak command: bash .uak/bin/%s " % (name, name) in err, "%s is offered: %s" % (name, err))
+            expect("UAK_HUMAN" not in err, "no identity is offered: " + err)
+    out = run_hint(f, "bash .uak/bin/wt")
+    expect("Unknown command" not in out.stdout + out.stderr, "the offer runs: " + out.stdout + out.stderr)
+    return "hook, cap, statusline, uak-mcp not offered; wt, smoke, q, guard, secret-scan offered"
+
+
+def a_name_in_other_case_is_not_a_script(r):
+    f = r.fixture("hw-case", count=1)
+    # a disk that ignores case answers `-f .uak/bin/UAK` for the engine; the same entry here (a link) stands for it
+    for name in ("UAK", "Uak", "uAK"):
+        os.symlink("uak", str(f.worktrees[0] / ".uak/bin" / name))
+        err = fail(f, name)
+        expect("is a script" not in err and "bash .uak/bin/%s" % name not in err, "%s is the engine: %s" % (name, err))
+    for name in ("WT", "Smoke", "Q"):
+        err = fail(f, name)
+        expect("is a script" not in err and "bash .uak/bin/%s" % name not in err, "%s is not the script's name: %s" % (name, err))
+    expect("is a script of its own" in fail(f, "wt"), "the right case is still offered")
+    return "UAK, Uak, uAK, WT, Smoke, Q"
+
+
+def merge_has_no_reviewer_tail(r):
+    f = r.fixture("hw-merge", count=1)
+    for args in (("merge", "HACK-001", "--flag"), ("merge", "HACK-001", "word"), ("merge", "HACK-001", "--reviewer")):
+        err = fail(f, *args)
+        expect("ERROR: Unexpected argument: %s" % args[2] in err, "the old words first: " + err)
+        expect("reviewer" not in err and "goes to done" not in err, "no tail about done: " + err)
+        expect("merge takes only the task ID (bash .uak/bin/uak merge HACK-001)." in err, "the way on stays: " + err)
+        out = run_hint(f, "bash .uak/bin/uak merge HACK-001")
+        expect("Unexpected argument" not in out.stdout + out.stderr, "the hint is accepted: " + out.stdout + out.stderr)
+    return "merge ID --flag, word, --reviewer"
+
+
+def a_usage_line_ends_before_the_description(r):
+    f = r.fixture("hw-usage", count=1)
+    for cmd, usage in (("integrate", "integrate ID"), ("allow", "allow ID... --reason TEXT | allow --in-flight --reason TEXT"),
+                       ("pr-sync", "pr-sync [ID]"), ("retire", "retire NAME...")):
+        err = fail(f, cmd, "HACK-001", "--wat")
+        expect("--wat is not a flag of %s; usage: %s (bash .uak/bin/uak %s --help prints it)." % (cmd, usage, cmd) in err,
+               "%s: the usage ends where the description starts: %s" % (cmd, err))
+        expect("   " not in err, "no run of spaces (the description is gone): " + err)
+        out = run_hint(f, "bash .uak/bin/uak %s --help" % cmd)
+        expect(out.returncode == 0 and out.stdout.startswith(usage), "the hint runs: " + out.stdout + out.stderr)
+    err = fail(f, "claim", "HACK-001", "--agents", "a b")
+    expect("usage: claim ID --branch BRANCH --worktree PATH" in err, "a usage line with no description is whole: " + err)
+    return "integrate, allow, pr-sync, retire"
+
+
+def the_identity_refusal_says_each_byte(r):
+    f = r.fixture("hw-identity", count=1)
+    # bytes that are not UTF-8 text (surrogateescape gives them to the environment as they are)
+    for raw, shown in (("caf\udcc3\udca9", "caf??"), ("a\udcff\udcfeb", "a??b"), ("\udce9", "?")):
+        err = fail(f, "status", env={"UAK_AGENT": raw})
+        expect('Refused: "%s"' % shown in err, "each byte is one ?: " + err)
+        expect(err.startswith("ERROR: Identity: use letters, digits, dot, dash or underscore. Refused:"), "the old words first: " + err)
+        expect("one ? for each byte" in err and "accented letter" in err and "as ?." not in err, "the sentence says each byte: " + err)
+        expect(all(ord(c) < 128 for c in err.strip()), "plain ASCII whatever the bytes were: %r" % err)
+    return "caf + 2 bytes, two bytes, one byte"
+
+
+def ask_applied_words_match_the_page(r):
+    import shutil
+    import test_dashboard_ask as ask
+    for n, fragment in ((1, "ASK_APPLIED 1 action ·"), (3, "ASK_APPLIED 3 actions ·")):
+        tmp = Path(tempfile.mkdtemp(prefix="uak-hw-ask-"))
+        try:
+            fx = ask.Ask(ROOT, tmp)
+            try:
+                acts = [["place", "queue", "L"], ["place", "merges", "M"], ["hide", "queue", "legend"]][:n]
+                fx.tool.answer({"actions": acts, "spec": None})
+                res = fx.ask("the review queue large, the last integrations, and no legend on the queue", "--yes")
+                expect(res.returncode == 0, "applied: %r %r" % (res.stdout, res.stderr))
+                line = [x for x in res.stdout.splitlines() if x.startswith("ASK_APPLIED")]
+                expect(len(line) == 1, "one terminal line: %r" % res.stdout)
+                expect(line[0] == fragment + " bash .uak/bin/uak dash ui --undo takes back the last action; run it again for the one before",
+                       "the words of the setup server: %r" % line[0])
+                expect("each" not in line[0], "no 'each': " + line[0])
+            finally:
+                fx.tool.close()
+        finally:
+            shutil.rmtree(str(tmp), ignore_errors=True)
+    return "one action, three actions"
+
+
+def what_was_typed_is_never_in_a_command(r):
+    f = r.fixture("hw-untrusted", count=1)
+    hostile = ["\x1b[31mred", "a\x07b", "line1\nline2", "x" * 10000, "$(touch /tmp/hw-pwned)", "`id`", "-" + "y" * 300, "--$(id)", "tab\there",
+               "café", "a\r\nb"]
+    for word in hostile:
+        for cmd in ("heartbeat", "status", "merge"):
+            args = (cmd, "HACK-001", word)
+            err = fail(f, *args)
+            expect(err.startswith("ERROR: Unexpected argument: "), "the old words first: " + err[:200])
+            expect(len(err) < 900, "bounded (%d) for %r" % (len(err), word[:20]))
+            expect(all((c == "\n" or 32 <= ord(c) < 127) for c in err), "plain printable text only: %r" % err[:300])
+            expect(err.count("\n") == 1, "one line: %r" % err[:300])
+            for line in err.split("bash .uak/bin/uak")[1:]:
+                head = line.split(")")[0]
+                expect(not any(bad in head for bad in ("$", "`", "\x1b")), "typed bytes in a pasted command: %r" % head)
+    # a hint that is a command is run: the review hints take a SHA only when the word is one
+    err = fail(f, "review", "HACK-001", "abcdef1234")
+    expect("--sha abcdef1234 --verdict approve|reject" in err, "a SHA is the only typed word a command holds: " + err)
+    err = fail(f, "review", "HACK-001", "abcdef1234" + "$(id)")
+    expect("$(id)" not in err and "--sha" not in err, "a word that is not a SHA is not put in a command: " + err)
+    expect(not Path("/tmp/hw-pwned").exists(), "nothing ran")
+    # a clean word is shown as it was
+    expect("Unexpected argument: word (quote multi-word values" in fail(f, "heartbeat", "HACK-001", "word"), "clean words are unchanged")
+    return "ESC, BEL, newline, 10000 chars, $(), backticks, leading -, tab, accent, CR"
+
+
+def no_process_is_added_on_the_error_path(r):
+    f = r.fixture("hw-procs", count=1)
+    shim = Path(tempfile.mkdtemp(prefix="uak-hw-shim-"))
+    log = shim / "calls.log"
+    log.write_text("")
+    real = {}
+    for tool in ("awk", "grep", "head", "tr", "sed", "cat", "git", "cut", "sort", "wc", "date", "mktemp", "rm", "find", "uname", "ls", "basename", "dirname"):
+        for d in os.environ["PATH"].split(os.pathsep):
+            p = Path(d) / tool
+            if p.is_file() and os.access(str(p), os.X_OK):
+                real[tool] = str(p)
+                break
+    for tool, path in real.items():  # builtins only inside a shim: printf and exec
+        w = shim / tool
+        w.write_text('#!%s\nprintf "%s\\n" >> "$HW_SHIM_LOG"\nexec %s "$@"\n' % (r.bash, tool, path), encoding="utf-8")
+        w.chmod(w.stat().st_mode | stat.S_IXUSR)
+    env = {"PATH": str(shim) + os.pathsep + os.environ["PATH"], "HW_SHIM_LOG": str(log)}
+
+    def count(*args):
+        log.write_text("")
+        call(f, *args, env=env)
+        return len(log.read_text().split())
+
+    pairs = [(("heartbeat", "HACK-001", "word"), ("heartbeat", "HACK-001", "\x1b[31m$(id)`x`" + "z" * 5000)),
+             (("heartbeat", "HACK-001", "--flag"), ("heartbeat", "HACK-001", "--\x1b[31m$(id)`x`" + "z" * 5000)),
+             (("merge", "HACK-001", "word"), ("merge", "HACK-001", "a\nb\x07")),
+             (("zzcmd",), ("zz$(id)",))]
+    for clean, dirty in pairs:
+        a, b = count(*clean), count(*dirty)
+        expect(a == b, "cleaning adds no process: %d for %s, %d for the hostile one" % (a, clean, b))
+    # a usage line costs what it cost (grep and head of the engine), cutting it costs nothing
+    base = count("claim", "HACK-001", "--wat")
+    cut = count("integrate", "HACK-001", "--wat")
+    expect(cut == base, "cutting the usage line adds no process: %d and %d" % (base, cut))
+    return "equal counts for clean and hostile words (%d for an unknown flag)" % base
+
+
+TESTS = [a_harness_script_is_not_offered, a_name_in_other_case_is_not_a_script, merge_has_no_reviewer_tail,
+         a_usage_line_ends_before_the_description, the_identity_refusal_says_each_byte, ask_applied_words_match_the_page,
+         what_was_typed_is_never_in_a_command, no_process_is_added_on_the_error_path]
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def main():
+    global ROOT
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=ROOT)
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    ROOT = args.package.resolve()
+    for key in [k for k in os.environ if k.startswith("UAK_")]:
+        del os.environ[key]
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="uak hint-words-") as tmp:
+        runner = Runner(ROOT, Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
+            try:
+                print("PASS %s (%s)" % (test.__name__, test(runner)), flush=True)
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]), flush=True)
+    print("HINT_WORDS_RESULT %s" % ("PASS" if not failed else "FAIL"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
