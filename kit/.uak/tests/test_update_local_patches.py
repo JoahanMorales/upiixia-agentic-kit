@@ -82,6 +82,7 @@ def the_patch_is_saved_before_the_replace(r):
     mine = (d / PATCHED).read_bytes() + b"\n# kit: reconocer pruebas de Swift\n"
     (d / PATCHED).write_bytes(mine)
     out = update(r, root, d)
+    expect((d / ".uak/local-patches").is_dir(), "the changed file is saved under .uak/local-patches: " + out[:600])
     sub = [p for p in (d / ".uak/local-patches").iterdir()]
     version = (root / "kit/.uak/VERSION").read_text(encoding="utf-8").strip()
     expect(len(sub) == 2 and all(p.name.startswith(version + "-") for p in sub), "a folder and a patch named <version>-<date>: %s" % sub)
@@ -125,6 +126,7 @@ def an_unpatched_update_is_quiet(r):
     edit(d, ".uak/OWNERS.md", "\nAna\n")
     out3 = update(r, root, d)
     expect("changed here" not in out3 and (d / ".uak/bin/smoke-project").is_file(), "adapter and OWNERS stay quiet: " + out3[:800])
+    expect((d / ".uak/MANIFEST").is_file(), "the install writes .uak/MANIFEST")
     manifest = (d / ".uak/MANIFEST").read_text(encoding="utf-8")
     lines = manifest.splitlines()
     expect(any(ln.endswith(" bin/uak") for ln in lines) and not any(ln.endswith("/smoke-project") or ln.endswith(" smoke-project") for ln in lines), "the manifest lists the kit's files, not the adapter")
@@ -133,6 +135,7 @@ def an_unpatched_update_is_quiet(r):
 
 def an_install_without_manifest_says_it_cannot_tell(r):
     root, d = fresh(r, "nomanifest")
+    expect((d / ".uak/MANIFEST").is_file(), "the install writes .uak/MANIFEST")
     (d / ".uak/MANIFEST").unlink()
     edit(d)
     out = update(r, root, d)
@@ -142,6 +145,7 @@ def an_install_without_manifest_says_it_cannot_tell(r):
     expect((d / ".uak/MANIFEST").is_file(), "the update writes the manifest for the next one")
     # the kit clone has the tag of the project's version: the shipped files are known without a manifest
     git_root, d2 = fresh(r, "nomanifest-tag")
+    expect((d2 / ".uak/MANIFEST").is_file(), "the install writes .uak/MANIFEST")
     (d2 / ".uak/MANIFEST").unlink()
     edit(d2)
     for args in (("init", "-q", "-b", "main"), ("config", "user.name", "Ana"), ("config", "user.email", "ana@example.invalid"),
@@ -152,6 +156,7 @@ def an_install_without_manifest_says_it_cannot_tell(r):
     expect("Could not check" not in out2 and len(shown(out2, "      " + PATCHED)) == 1, "the tag tells: " + out2[:1000])
     # no VERSION: also one honest line
     root3, d3 = fresh(r, "noversion")
+    expect((d3 / ".uak/MANIFEST").is_file(), "the install writes .uak/MANIFEST")
     (d3 / ".uak/MANIFEST").unlink()
     (d3 / ".uak/VERSION").unlink()
     out3 = update(r, root3, d3)
