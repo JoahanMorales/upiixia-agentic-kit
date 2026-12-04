@@ -208,15 +208,21 @@ for f in smoke-project .smoke-project.provenance; do [ ! -f "$target/.uak/bin/$f
 # A file that differs from that version and from the new one is named, saved whole under .uak/local-patches/ and, when the clone
 # has the shipped file, as a patch against it. Never stops the update. A CRLF copy of an unedited file is not a change.
 parts="bin docs modes templates settings stacks"
-hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" of the files, as they are (no line-ending conversion)
+hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" of the files, as they are (no line-ending conversion); 1 when git could not hash them all
   (_dir=$1; cd "$_dir" && shift && _ds=; for _p in "$@"; do [ ! -d "$_p" ] || _ds="$_ds $_p"; done
    [ -n "$_ds" ] || exit 0
    # shellcheck disable=SC2086
    find $_ds -name __pycache__ -prune -o -type f ! -name '*.pyc' ! -name smoke-project ! -name .smoke-project.provenance -print |
      LC_ALL=C sort > "$keep/hl.names"
    [ -s "$keep/hl.names" ] || exit 0
-   # Absolute paths: git hash-object --no-filters --stdin-paths cannot find relative ones from inside a repository.
-   awk -v d="$_dir" '{ print d "/" $0 }' "$keep/hl.names" | git hash-object --no-filters --stdin-paths | paste -d ' ' - "$keep/hl.names")
+   # Absolute paths (git hash-object --no-filters --stdin-paths cannot find relative ones from inside a repository), in the
+   # form git itself reads: on Windows git.exe is handed this text as it is, so /tmp/x must become C:/.../x (cygpath -m).
+   if command -v cygpath >/dev/null 2>&1; then _dir=$(cygpath -m "$_dir"); fi
+   awk -v d="$_dir" '{ print d "/" $0 }' "$keep/hl.names" | git hash-object --no-filters --stdin-paths 2>/dev/null | tr -d '\r' > "$keep/hl.hashes" || exit 1
+   # one hash per name, each 40 hex digits: anything else and nothing below can be trusted
+   [ "$(wc -l < "$keep/hl.names" | tr -d ' ')" = "$(wc -l < "$keep/hl.hashes" | tr -d ' ')" ] || exit 1
+   ! grep -qv '^[0-9a-f]\{40\}$' "$keep/hl.hashes" || exit 1
+   paste -d ' ' "$keep/hl.hashes" "$keep/hl.names")
 }
 local_patches() {
   _ver=; [ ! -f "$target/.uak/VERSION" ] || _ver=$(tr -d '\r\n ' < "$target/.uak/VERSION" 2>/dev/null) || _ver=
@@ -238,7 +244,10 @@ local_patches() {
     say "  ? Could not check this project's kit files for local changes ($_why). This update replaces .uak/bin, docs, modes, templates, settings and stacks: if you changed a file there, copy it now.$_do"
     return 0
   fi
-  hashlist "$target/.uak" $parts > "$keep/now"
+  if ! hashlist "$target/.uak" $parts > "$keep/now"; then
+    say "  ? Could not check this project's kit files for local changes (git could not hash them). This update replaces .uak/bin, docs, modes, templates, settings and stacks: if you changed a file there, copy it now."
+    return 0
+  fi
   : > "$keep/patched"
   awk 'NR==FNR { p = substr($0, 42); e[p] = substr($0, 1, 40); next }
        { p = substr($0, 42); if (!(p in e)) print "- " p; else if (substr($0, 1, 40) != e[p]) print e[p] " " p }' "$keep/shipped" "$keep/now" |
@@ -301,7 +310,8 @@ for part in $parts; do
   copytree "$kit/.uak/$part" "$target/.uak/$part" || exit 1
 done
 # What this install placed (blob hash and path), for the next update's comparison above. The project's smoke adapter is not listed.
-hashlist "$target/.uak" $parts | LC_ALL=C sort -k2 > "$target/.uak/MANIFEST"
+# No manifest is better than a wrong one: when git cannot hash the files, none is written (the next update then says it cannot tell).
+if hashlist "$target/.uak" $parts > "$keep/manifest"; then LC_ALL=C sort -k2 "$keep/manifest" > "$target/.uak/MANIFEST"; else rm -f "$target/.uak/MANIFEST"; fi
 # The kit's protocol tests and the skill library are not project files (UAK-127: 111 + 114 of 535 files). A file of an
 # earlier install goes when its hash is one the kit shipped (known-files.txt); an edited or added one stays, with its folder.
 prune_known() { # prune_known DIR

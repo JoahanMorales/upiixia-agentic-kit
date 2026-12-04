@@ -202,6 +202,25 @@ def a_file_added_to_a_kit_folder_is_named_and_saved(r):
     return "named and saved"
 
 
+def when_git_cannot_hash_the_files_nothing_false_is_said(r):
+    """Windows' git.exe once read the file list as text it could not open (CI of UAK-259): every file looked changed."""
+    root = kit_copy(r, "nohash")
+    shim = r.scratch / "shim"
+    shim.mkdir()
+    (shim / "git").write_text('#!/bin/sh\ncase " $* " in *" --stdin-paths "*) exit 1;; esac\nexec "%s" "$@"\n' % r.git.replace("\\", "/"), encoding="utf-8", newline="\n")
+    (shim / "git").chmod(0o755)
+    env = {"PATH": str(shim) + os.pathsep + r.env.get("PATH", os.environ.get("PATH", ""))}
+    d = repo(r, "nohash")
+    out = run_install(r, root, d, "--mode", "sprint", env=env)
+    expect(out.returncode == 0, "install still works: " + out.stdout[-400:] + out.stderr[-400:])
+    expect(not (d / ".uak/MANIFEST").exists(), "no manifest rather than a wrong one")
+    edit(d)
+    out2 = run_install(r, root, d, "--mode", "sprint", "--update", env=env)
+    expect(out2.returncode == 0 and "changed here" not in out2.stdout and "Could not check" in out2.stdout,
+           "says it could not check and names no file: " + out2.stdout[:1000])
+    return "no false claim"
+
+
 def earlier_versions_are_never_a_patch(r):
     here = r.package.parent
     tags = [t for t in ("v6.9.0", "v6.13.0")
@@ -238,7 +257,7 @@ def earlier_versions_are_never_a_patch(r):
 
 TESTS = [an_update_names_a_patched_kit_file, the_patch_is_saved_before_the_replace, an_unpatched_update_is_quiet,
          an_install_without_manifest_says_it_cannot_tell, a_removed_part_or_missing_file_is_not_a_patch,
-         a_file_added_to_a_kit_folder_is_named_and_saved,
+         a_file_added_to_a_kit_folder_is_named_and_saved, when_git_cannot_hash_the_files_nothing_false_is_said,
          earlier_versions_are_never_a_patch]
 
 
