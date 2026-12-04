@@ -207,6 +207,21 @@ def scene_plain(runner, tag):
     return res
 
 
+def scene_counts(runner, tag):
+    """Processes `status --task` starts for a task extended, and for one whose record holds forged lines, on one kit."""
+    f = board(runner, "counts", {"HACK-001": "app/core.py#alpha", "HACK-002": "app/core.py#Gamma.run"}, 2)
+    for i, t in enumerate(("HACK-001", "HACK-002")):
+        expect(claim(runner, f, i, t, now=1000000 + i).returncode == 0, "claim %s" % t)
+    sh = shim(runner, tag)
+    res = {"none": counted(runner, f, 0, sh, "status", "--task", "HACK-001", now=1000010)[1]}
+    expect(ext(runner, f, 0, "HACK-001", "app/core.py#beta", now=1000020)[0].get("exit") == 0, "extend")
+    res["extended"] = counted(runner, f, 0, sh, "status", "--task", "HACK-001", now=1000021)[1]
+    res["plain2"] = counted(runner, f, 1, sh, "status", "--task", "HACK-002", now=1000022)[1]
+    forge(runner, f, "HACK-002", HOSTILE)
+    res["forged"] = counted(runner, f, 1, sh, "status", "--task", "HACK-002", now=1000023)[1]
+    return res
+
+
 def normal(text, base):
     text = text.replace(str(base), "<B>").replace(base.as_posix(), "<B>")
     text = re.sub(r"\.[A-Za-z0-9]{6}\.md", ".<R>.md", text)
@@ -252,9 +267,12 @@ def status_shows_paths_extended_by_the_author(r):
     expect("app/a?[2Jb.py (ag?ent: one?two ?]0;pwned? bell ? del ? csi ? nel)" in line, "controls shown as ?: %r" % line)
     expect(line.count("; ") == 5 and line.endswith("; and 5 more"), "five entries shown, the rest counted: %r" % line[-200:])
     expect(len([l for l in forged.splitlines() if l.startswith(LABEL)]) == 1, "one line")
-    # No process more than with no extension: the read is the shell's own.
-    expect(n1 == n0 and n2 == n0 and nr and nf == n0, "processes of status --task: %d with none, %d, %d, %d (review), %d (forged)" % (n0, n1, n2, nr, nf))
-    return "line under Paths:, REVIEW too, hostile text cleaned and bounded, %d processes always" % n0
+    # No process more than without the line: the same kit with the line switched off starts as many (the extension itself
+    # makes the backlog read the amended section: UAK-278's, the same on both).
+    a, b = scene("counts_mine"), scene("counts_main")
+    expect(a == b, "processes of status --task, with the line and without it: %s and %s" % (a, b))
+    expect(a["none"] == n0 and a["extended"] >= a["none"], "the fixtures agree: %s %s" % (a, n0))
+    return "line under Paths:, REVIEW too, hostile text cleaned and bounded, processes %s as without it" % a
 
 
 def the_review_request_names_the_extensions(r):
@@ -315,7 +333,7 @@ def an_unextended_task_prints_as_before(r):
 
 TESTS = [status_shows_paths_extended_by_the_author, the_review_request_names_the_extensions,
          the_scope_hint_names_extend_when_it_would_pass, an_unextended_task_prints_as_before]
-NEEDS = {"status_shows_paths_extended_by_the_author": ["seen"], "the_review_request_names_the_extensions": ["seen"],
+NEEDS = {"status_shows_paths_extended_by_the_author": ["seen", "counts_mine", "counts_main"], "the_review_request_names_the_extensions": ["seen"],
          "the_scope_hint_names_extend_when_it_would_pass": ["refuse"], "an_unextended_task_prints_as_before": ["plain_mine", "plain_main"]}
 
 
@@ -332,10 +350,11 @@ def main():
         bash, git = resolve_binary("bash"), resolve_binary("git")
         r = Runner(args.package.resolve(), Path(tmp), bash, git)
         other = None
-        if "plain_main" in scenes:
+        if "plain_main" in scenes or "counts_main" in scenes:
             other = Runner(neutral_package(r), Path(tmp) / "without", bash, git)
         builders = {"seen": lambda: scene_seen(r), "refuse": lambda: scene_refuse(r),
-                    "plain_mine": lambda: scene_plain(r, "mine"), "plain_main": lambda: scene_plain(other, "main")}
+                    "plain_mine": lambda: scene_plain(r, "mine"), "plain_main": lambda: scene_plain(other, "main"),
+                    "counts_mine": lambda: scene_counts(r, "cmine"), "counts_main": lambda: scene_counts(other, "cmain")}
 
         def build(name):
             started = time.monotonic()
