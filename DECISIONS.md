@@ -322,3 +322,6 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796413000 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-315 | Why: scope or criteria fixed before review
 - 1796414073 | deadline lease/UAK-312/1796413998 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796415927 | deadline lease/UAK-313/1796415581 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796419346 | deadline lease/UAK-279/1796417262 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796419346 | deadline lease/UAK-292/1796418089 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796419346 | deadline lease/UAK-302/1796417271 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
