@@ -641,7 +641,7 @@ coord_why() {
 }
 coord_next() {
   [ -z "$AGENT" ] || identity
-  local coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow coord_np=
+  local coord_lack=' ' coord_pass coord_vf coord_vv coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow coord_np=
   # Each worktree runs the kit copy of its own branch: a branch from before an upgrade keeps the old engine.
   # Why (MLB hackathon): 37 black box events came from v4.2.1 days after main moved to v5.0.0.
   if git -C "$TX" show refs/uak/config:.uak/VERSION > "$TXROOT/base-version" 2>/dev/null; then
@@ -688,7 +688,7 @@ coord_next() {
       [ -z "$coord_rc" ] || say "Meanwhile (yours waits on its review): review ${coord_rc#* } of ${coord_rc%% *}: /uak-review ${coord_rc%% *}"
     fi
     msg_orphans
-    coord_status_budget
+    machine_notes kit; coord_status_budget
     [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
     return 0
   fi
@@ -701,7 +701,7 @@ coord_next() {
       msg_orphans
       say "Review first (registered reviewer): ${coord_rc#* } of ${coord_rc%% *}: /uak-review ${coord_rc%% *}"
       say "Coding work comes after: uak next again once no review waits for you."
-      coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
+      machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
     fi
   fi
   if [ -f "$BACKLOG" ]; then
@@ -717,15 +717,23 @@ coord_next() {
       id != "" { s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s)
         p = s; sub(/^[[:space:]]*/, "", p)
         if (!(id in pr) && index(p, "Priority:") == 1) { sub(/^[^:]*:[[:space:]]*/, "", p); pr[id] = p }
-        if (s ~ /^Depends on:/) { gsub(/\([^)]*\)/, "", s); d[id] = s } }
+        if (s ~ /^Depends on:/) { gsub(/\([^)]*\)/, "", s); d[id] = s }
+        if (!(id in vv) && s ~ /^Verify:/) { x = s; sub(/^[^:]*:[[:space:]]*/, "", x); vv[id] = x } }
       END { for (i = 1; i <= n; i++) { t = order[i]; if (t in st && st[t] != "AVAILABLE") continue
               ok = 1; w = ""; s = d[t]; while (match(s, /[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+/)) { x = substr(s, RSTART, RLENGTH); s = substr(s, RSTART + RLENGTH); xs = (x in st) ? st[x] : ""; if (xs != "INTEGRATED") { ok = 0; if (w == "") w = x " " (xs != "" ? xs : "AVAILABLE") } }
-              if (ok) print t, (pr[t] ~ /^P[012]$/ ? pr[t] : "any"); else print t, w, pr[t] > wf } }' wf="$TXROOT/next-waiting" "$BACKLOG" > "$TXROOT/next-candidates"
-    : >> "$TXROOT/next-waiting"
+              if (ok) { print t, (pr[t] ~ /^P[012]$/ ? pr[t] : "any"); print t "\t" vv[t] > vf } else print t, w, pr[t] > wf } }' wf="$TXROOT/next-waiting" vf="$TXROOT/next-verify" "$BACKLOG" > "$TXROOT/next-candidates"
+    : >> "$TXROOT/next-waiting"; : >> "$TXROOT/next-verify"
+    # Inside a priority, a task whose Verify needs a tool this machine lacks comes after those it can run (UAK-258); none is hidden.
+    while IFS=$'\t' read -r coord_vf coord_vv || [ -n "$coord_vf" ]; do
+      machine_notes lacking "$coord_vv"
+      [ -z "$MN_MISSING" ] || coord_lack="$coord_lack$coord_vf "
+    done < "$TXROOT/next-verify"
     while IFS=' ' read -r coord_id coord_pri || [ -n "$coord_id" ]; do coord_ids="$coord_ids $coord_id:$coord_pri"; done < "$TXROOT/next-candidates"
     for coord_p in P0 P1 P2; do
+     for coord_pass in here lacking; do
       for coord_l in $coord_ids; do
         coord_id=${coord_l%%:*}; coord_pri=${coord_l#*:}
+        case "$coord_lack" in *" $coord_id "*) [ "$coord_pass" = lacking ] || continue;; *) [ "$coord_pass" = here ] || continue;; esac
         # Another priority's task: its probe would stop at the priority check, silently. A Priority that is not
         # P0/P1/P2 ("any") is probed in every pass, so its load_task error is the reason coord_why gives.
         [ "$coord_pri" = "$coord_p" ] || [ "$coord_pri" = any ] || continue
@@ -739,13 +747,15 @@ coord_next() {
           say "$ID | AVAILABLE | $PRIORITY"
           say "Next: $DEFAULT_NEXT"; say "Verify: $VERIFY"; say "Paths: $PATHS"
           say "Before editing: bash .uak/bin/wt new $ID${AGENT:+ --agent $AGENT} (branch + worktree + claim)."
+          machine_notes tools "$ID" "$VERIFY"
           mem_for_task "$ID"
           msg_orphans
-          coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
+          machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
           return 0
         fi
         [ ! -s "$TXROOT/next-probe" ] || mv "$TXROOT/next-probe" "$TXROOT/next-why-$coord_id"
       done
+     done
     done
     # Nothing waits for nothing: a task whose one dependency not INTEGRATED is handed in (REVIEW) is offered when it may
     # start on that hand-in now (UAK-227's rule: ahead_target, with Ahead-Depth and the chain under it), with the command
@@ -779,12 +789,13 @@ coord_next() {
           say "$ID | AVAILABLE | $PRIORITY"
           say "Next: $DEFAULT_NEXT"; say "Verify: $VERIFY"; say "Paths: $PATHS"
           say "Ahead: $ID can start now on $coord_l's handed-in commit $(short7 "$coord_r") ($coord_l is REVIEW, not merged): bash .uak/bin/wt new $ID${AGENT:+ --agent $AGENT}. The cost: it is redone if $coord_l changes before its merge, and done waits for that merge."
+          machine_notes tools "$ID" "$VERIFY"
           # `uak --json next`: the offer ahead in fields, not only in this text (lib/json.sh prints them as "ahead").
           [ -z "${UAK_JSON_META:-}" ] ||
             printf 'ahead_task\t%s\nahead_on\t%s\nahead_commit\t%s\n' "$ID" "$coord_l" "$coord_r" >> "$UAK_JSON_META" 2> /dev/null || :
           mem_for_task "$ID"
           msg_orphans
-          coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
+          machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
           return 0
         fi
       done < "$TXROOT/next-waiting"
@@ -814,13 +825,13 @@ coord_next() {
     [ $((NOW - ${coord_rt:-$NOW})) -ge "$coord_adopt" ] || continue
     sv queue "$coord_rid" State; [ "$SV" != HUMAN ] || continue
     say "Idle: $coord_rid is approved ($(( (NOW - coord_rt) / 60 )) min ago) and its owner $coord_ow has not merged it: bash .uak/bin/uak merge $coord_rid"
-    coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
+    machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
   done
   coord_review_candidate
   if [ -n "$coord_rc" ]; then
     msg_orphans
     say "Idle: review ${coord_rc#* } of ${coord_rc%% *} (not yours; no verdict or reviewer on its SHA yet): /uak-review ${coord_rc%% *}"
-    coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
+    machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
   fi
   msg_orphans
   # Someone else's task that stopped moving: the idle agent can ask (it cannot take a live claim).
@@ -837,5 +848,5 @@ coord_next() {
   else
     say 'Idle: improve tests → polish demo → rehearse. Do not poll uak next in a loop; wait for a message or a new task.'
   fi
-  coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
+  machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"
 }

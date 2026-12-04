@@ -7,7 +7,7 @@
 # Test files. `uak loop` protects the same set less the two Swift-era additions (`Tests/`, `*Tests.swift`), which it does not
 # know yet. `Tests/` with a capital counts in every language, as `tests/` does (UAK-256: SwiftPM's folder; C#, PHP and Ruby
 # projects that name it so gained it too). A file named *Tests.swift is Xcode's: case matters, Contests.swift is a source file.
-TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$'
+TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$|[a-z0-9]Tests?\.(swift|java|kt)$|[a-z0-9]Spec\.(swift|kt)$'
 # A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust. Swift has its own set below: these four are read in every
 # protected file that does not end in .swift, and only there.
 TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_'
@@ -22,14 +22,15 @@ TF_SKIP='@pytest\.mark\.(skip|xfail)|pytest\.(skip|xfail|importorskip)[[:space:]
 #   Swift Testing: a line with the `@Test` attribute (after other attributes or alone), and a function line whose old-side
 #   line above is such an attribute line (attribute-only lines between them are skipped): TF_SWIFT_UNDER is that attribute.
 TF_SWIFT_UNDER='^[[:space:]]*(@[A-Za-z_]+(\([^)]*\))?[[:space:]]+)*@Test([^A-Za-z0-9_]|$)'
-TF_SWIFT_DEF="$TF_SWIFT_UNDER"'|^[[:space:]]*([@A-Za-z_]+(\([^)]*\))?[[:space:]]+)*func[[:space:]]+test[A-Za-z0-9_]*[[:space:]]*\([[:space:]]*\)'
-# Assertions: XCTest (swift-corelibs-xctest XCTAssert.swift: XCTAssert*, XCTFail, XCTUnwrap) and Swift Testing (#expect,
-# #require, Issue.record).
-TF_SWIFT_ASSERT='XCTAssert[A-Za-z]*[[:space:]]*\(|XCTFail[[:space:]]*\(|XCTUnwrap[[:space:]]*\(|#expect[[:space:]]*\(|#require[[:space:]]*\(|Issue\.record[[:space:]]*\('
+#   Quick (UAK-297): `describe("…")`, `context("…")` and `it("…")` at the start of a line.
+TF_SWIFT_DEF="$TF_SWIFT_UNDER"'|^[[:space:]]*(describe|context|it)[[:space:]]*\(|^[[:space:]]*([@A-Za-z_]+(\([^)]*\))?[[:space:]]+)*func[[:space:]]+test[A-Za-z0-9_]*[[:space:]]*\([[:space:]]*\)'
+# Assertions: XCTest (swift-corelibs-xctest XCTAssert.swift: XCTAssert*, XCTFail, XCTUnwrap), Swift Testing (#expect,
+# #require, Issue.record) and Nimble's `expect(…)` and `expect { … }` (which also reads `#expect(`).
+TF_SWIFT_ASSERT='XCTAssert[A-Za-z]*[[:space:]]*\(|XCTFail[[:space:]]*\(|XCTUnwrap[[:space:]]*\(|(^|[^A-Za-z0-9_])expect[[:space:]]*[({]|#require[[:space:]]*\(|Issue\.record[[:space:]]*\('
 # Skips: XCTest's XCTSkip/XCTSkipIf/XCTSkipUnless (XCTSkip.swift) and XCTExpectFailure (Apple's XCTest, an xfail), Swift
 # Testing's condition traits `.disabled(…)`/`.enabled(if: …)` and their trailing-closure forms (ConditionTrait.swift), and
-# withKnownIssue (an xfail). SwiftUI's `.disabled(…)` modifier on an added line of a test file reads as a skip too.
-TF_SWIFT_SKIP='XCTSkip(If|Unless)?[[:space:]]*\(|XCTExpectFailure[[:space:]]*\(|\.(disabled|enabled)[[:space:]]*[({]|withKnownIssue[[:space:]]*[({]'
+# withKnownIssue (an xfail), Quick's xit/xdescribe/xcontext/pending and focus fit/fdescribe/fcontext. SwiftUI's `.disabled(…)` modifier on an added line of a test file reads as a skip too.
+TF_SWIFT_SKIP='XCTSkip(If|Unless)?[[:space:]]*\(|XCTExpectFailure[[:space:]]*\(|\.(disabled|enabled)[[:space:]]*[({]|withKnownIssue[[:space:]]*[({]|^[[:space:]]*(xit|xdescribe|xcontext|fit|fdescribe|fcontext|pending)[[:space:]]*\('
 # Taking tests out of the run from the runner's config.
 TF_DESELECT='--deselect|--ignore[= ]|testPathIgnorePatterns|modulePathIgnorePatterns|testIgnore|norecursedirs|collect_ignore|exclude[[:space:]]*[:=].*(test|spec)'
 TF_CONFIG='(^|/)(pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|conftest\.py|package\.json|(jest|vitest|playwright|vite)\.config\.[a-z]+)$'
