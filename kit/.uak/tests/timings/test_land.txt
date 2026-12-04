@@ -1,5 +1,6 @@
-# UAK-276: measured on run 47258574028 with 11 cases (linux 49 s, macos 142 s, windows 111 s for its three cases), x 1.25;
-# then 13 cases (two more, about 12 s each on macOS) and five on Windows (about 37 s a case there): estimated from those
-# measured 2026-12-03 47258574028
-ci 210
-windows 235
+# measured 2026-12-03 47271310648
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 80 s (47271310648: 70 s + 10 s), macos 128 s (47271310648: 113 s + 15 s), windows 198 s (47271310648: 183 s + 15 s)
+# UAK-276: measured with 13 cases (five on Windows); the third hand-in adds two cases (about 10 s on a Linux machine, its
+# cleaner case 1 s of it) and one of them to Windows: their seconds are added as estimated, scaled to each system.
+ci 160
+windows 248

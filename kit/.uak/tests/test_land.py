@@ -26,6 +26,13 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
                                                  merge commit, Reviewer judge, never "outside the gate"
   land_refuses_a_secret_and_cleans_control_characters   a key-shaped reason or title, a reason over 300 characters:
                                                  refused before the forge (kind named, value never); ESC, tab cleaned
+  the_cleaner_is_byte_exact_and_counts_characters   land's one cleaner, byte for byte (every C0, DEL, each C1, bytes
+                                                 that are not UTF-8, zero-width and bidi characters: `?` or a space;
+                                                 letters kept); a cut at a character; the reason counted in characters
+                                                 (200 x "é" is 200); keys glued to a word refused before any forge call
+  a_landing_carries_no_control_character         a C1 CSI in the title, 200 x "é" and C1 in the reason: landed; the
+                                                 title cut at 256 characters; stdout, stderr, the commit and the
+                                                 forge's merge call are valid UTF-8 with no C0 (but newline), DEL or C1
   land_bounds_every_forge_read_in_gh_review_mode Review-Mode gh: approval_check's reads bounded too; then it lands
   land_without_gh_prints_the_manual_steps        no gh on PATH, or a remote not on GitHub: the two steps, nothing changed
   land_refuses_a_dirty_main_checkout             a tracked change in the main checkout: refused before the forge is asked
@@ -33,7 +40,7 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
 Real Git, real `uak` (claims review mode, as this repository) on local bare remotes; the forge is the `gh` stand-in of
 test_merge_train.py for the checks, wrapped by one that answers the pull request read (GH_Q_PR) and `gh pr merge` the
 way GitHub does (a merge commit pushed to the bare remote; refused when the head is not --match-head-commit).
-Windows runs five cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
+Windows runs six cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
 Standard library only. Run: python3 kit/.uak/tests/test_land.py [--case NAME] [--package KIT]."""
 import argparse
 import importlib.machinery
@@ -486,6 +493,128 @@ def land_refuses_a_secret_and_cleans_control_characters(r):
     return "AWS and API keys refused unnamed, long reason refused, secret title refused; ESC and tab cleaned"
 
 
+# land_clean, the cleaner inside land_run, driven alone: the engine's libraries sourced, land_run --args run once to define
+# it. Each input line is the octal escapes of one row's bytes (a file, never argv: Windows passes argv as UTF-16, so bytes
+# that are not UTF-8 could not reach bash). "clean MAX": LAND_NCH TAB LAND_CLEAN per row; "reason": land_run --args with
+# that reason: its exit code TAB what it printed or LAND_REASON.
+CLEAN_HARNESS = r"""UAK_BIN=$1; LC_ALL=C; export LC_ALL UAK_BIN
+. "$UAK_BIN/lib/core.sh" && . "$UAK_BIN/lib/review-merge.sh" || exit 9
+land_run --args HACK-001 --reason define || exit 8
+while IFS= read -r line; do
+  x=$(printf "${line}x"); x=${x%x}
+  if [ "$2" = reason ]; then
+    out=$( (land_run --args HACK-001 --reason "$x" && printf 'REASON %s' "$LAND_REASON") 2>&1 ); rc=$?
+    printf '%s\t%s\n' "$rc" "$(one_line "$out")"
+  else land_clean "$3" "$x"; printf '%s\t%s\n' "$LAND_NCH" "$LAND_CLEAN"; fi
+done < "$4" > "$5"
+"""
+
+
+def clean_rows(r, mode, rows, cut=0):
+    """Each row (bytes) through land_clean (mode clean, cut at CUT characters) or land_run --args (mode reason): the
+    output rows, as bytes."""
+    inp, outp = r.scratch / ("clean-%s.in" % mode), r.scratch / ("clean-%s.out" % mode)
+    inp.write_bytes(b"".join(b"".join(b"\\%03o" % c for c in row) + b"\n" for row in rows))
+    out = r.run([r.bash, "-c", CLEAN_HARNESS, "_", (PACKAGE / ".uak/bin").as_posix(), mode, str(cut), inp.as_posix(),
+                 outp.as_posix()], cwd=r.scratch, env={"UAK_BLACKBOX": "off"}, allowed=None, timeout=120)
+    got = outp.read_bytes().split(b"\n")[:-1] if outp.exists() else []
+    expect(out.returncode == 0 and len(got) == len(rows), "the cleaner ran on %d rows: rc %d, %d rows %s"
+           % (len(rows), out.returncode, len(got), both(out)[-1500:]))
+    return [g.split(b"\t", 1) for g in got]
+
+
+def control_bytes(label, data):
+    """Fails unless DATA is strict UTF-8 holding no C0 control but newline, no DEL and no C1 control."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError as e:
+        raise Failure("%s: not valid UTF-8 (%s): %r" % (label, e, data[-600:]))
+    bad = sorted({"U+%04X" % ord(c) for c in text if (ord(c) < 0x20 and c != "\n") or 0x7F <= ord(c) <= 0x9F})
+    expect(not bad, "%s: control characters %s in %r" % (label, bad, data[-600:]))
+    return text
+
+
+def the_cleaner_is_byte_exact_and_counts_characters(r):
+    """land_clean, byte for byte: tab, CR and LF a space; every other C0, DEL, each C1 (C2 80 to C2 9F), a lone
+    continuation, a lead cut short or at the end, an overlong lead (C0 80, E0 80 80), a surrogate (ED A0 80), F4 90 and
+    F5 to FF: `?` per character or bad byte, never deleted (so the `<` and `>` around it stay apart by one); zero-width
+    and bidi characters `?` too; printable ASCII and 2-, 3- and 4-byte letters kept. The count is of characters and a cut
+    falls between two. Through land_run --args (the shell and tools of this platform): 200 and 300 x "é" accepted,
+    301 refused saying 301; a key glued after a word (the old secret_like let both through) refused, value unprinted.
+    Through uak land: a key-shaped reason refused before the forge is asked anything."""
+    table = []
+    for b in range(1, 32):
+        table.append((bytes([b]), b" " if b in (9, 10, 13) else b"?"))
+    table.append((b"\x7f", b"?"))
+    for cp in range(0x80, 0xA0):
+        table.append((chr(cp).encode("utf-8"), b"?"))
+    for bad, want in ((b"\x9b", b"?"), (b"\xc0\x80", b"??"), (b"\xc1\xbf", b"??"), (b"\xe0\x80\x80", b"???"),
+                      (b"\xed\xa0\x80", b"???"), (b"\xf4\x90\x80\x80", b"????"), (b"\xf5", b"?"), (b"\xfe", b"?"),
+                      (b"\xff", b"?"), (b"\xe2\x82", b"??"), (b"\xc3", b"?"), (b"\xf0\x9f\x98", b"???")):
+        table.append((bad, want))
+    for cp in (0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2028, 0x2029, 0x202A, 0x202E, 0x2060, 0x2066, 0x2069, 0xFEFF):
+        table.append((chr(cp).encode("utf-8"), b"?"))
+    for ok in ("é", "€", "中", "😀", "ñandú", bytes(range(0x20, 0x7F)).decode("ascii")):
+        table.append((ok.encode("utf-8"), ok.encode("utf-8")))
+    rows = [b"<" + i + b">" for i, _ in table] + [b"a\xc3", b"a\xc3\xa9", b""]
+    want = [(b"%d" % (len(w.decode("utf-8")) + 2), b"<" + w + b">") for _, w in table] + [(b"2", b"a?"), (b"2", b"a\xc3\xa9"), (b"0", b"")]
+    got = clean_rows(r, "clean", rows)
+    wrong = [(rows[i], tuple(got[i]), want[i]) for i in range(len(rows)) if tuple(got[i]) != want[i]]
+    expect(not wrong, "byte for byte (input, got, want): %r" % wrong[:8])
+    long_title = ("a" + "é" * 300).encode("utf-8")
+    got = clean_rows(r, "clean", [long_title, "aé€😀".encode("utf-8")], cut=256) + clean_rows(r, "clean", ["aé€😀".encode("utf-8")], cut=3)
+    expect(tuple(got[0]) == (b"301", ("a" + "é" * 255).encode("utf-8")), "a + 300 x é cut at 256 characters: %r" % got[0][:1])
+    control_bytes("the cut title", got[0][1])
+    expect(tuple(got[1]) == (b"4", "aé€😀".encode("utf-8")) and tuple(got[2]) == (b"4", "aé€".encode("utf-8")),
+           "counted and cut by characters: %r" % got[1:])
+    aws = "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"
+    api = "sk-" + "ant-" + "api03-" + "a1B2" * 6
+    reasons = ["é" * 200, "é" * 300, "é" * 301, "token" + aws, "used" + api, "read\tit \u009b[2J" + "ü" * 3]
+    got = clean_rows(r, "reason", [x.encode("utf-8") for x in reasons])
+    expect(tuple(got[0]) == (b"0", ("REASON " + "é" * 200).encode("utf-8")) and tuple(got[1]) == (b"0", ("REASON " + "é" * 300).encode("utf-8")),
+           "200 and 300 x é are reasons of 200 and 300 characters: %r" % [g[0] + g[1][:40] for g in got[:2]])
+    expect(got[2][0] == b"2" and b"the reason has 301 characters; say it in 300 at most" in got[2][1],
+           "301 x é is refused saying 301: %r" % got[2])
+    for i, kind in ((3, b"an AWS key"), (4, b"an API key")):
+        expect(got[i][0] == b"3" and kind in got[i][1] and b"secret" in got[i][1] and aws.encode() not in got[i][1]
+               and api.encode() not in got[i][1], "a key glued after a word is refused, unnamed: %r" % got[i])
+    expect(tuple(got[5]) == (b"0", ("REASON read it ?[2J" + "ü" * 3).encode("utf-8")), "the reason is cleaned: %r" % got[5])
+    repo = r.scratch / "repo"
+    repo.mkdir()
+    r.g(repo, "init", "-q")
+    out = r.run([r.bash, (PACKAGE / ".uak/bin/uak").as_posix(), "land", "HACK-001", "--reason", "the key is " + aws], cwd=repo,
+                env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_BLACKBOX": "off"}, allowed=None, timeout=120)
+    expect(out.returncode == 3 and "an AWS key" in both(out) and aws not in both(out) and not calls(r),
+           "uak land refuses a key-shaped reason before any forge call: rc %d %s %s" % (out.returncode, both(out)[-800:], calls(r)))
+    return "%d rows byte for byte; cut and counted by characters; 301 x é refused saying 301; glued keys refused" % len(rows)
+
+
+def a_landing_carries_no_control_character(r):
+    """The round-2 reproductions in one landing: a title with U+009B (CSI) and 300 x "é", a reason of 200 x "é" with
+    U+0085 and U+009B. It lands; the title is cut at 256 characters; what land prints (stdout and stderr, as bytes), the
+    merge commit and the merge call the forge received are valid UTF-8 with no C0 control but newline, no DEL, no C1."""
+    f = scene(r, "land-c1")
+    (r.mock / "pr-title").write_text("a\u009b[2J" + "é" * 300, encoding="utf-8")
+    o, e = r.scratch / "land.out", r.scratch / "land.err"
+    env = {"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_NOW": "1003000", "UAK_REMOTE": "origin"}
+    out = r.run([r.bash, "-c", '"$1" .uak/bin/uak land HACK-001 --reason "$2" > "$3" 2> "$4"', "_", r.bash,
+                 "é" * 200 + "\u0085\u009b", o.as_posix(), e.as_posix()], cwd=f.clones[0], env=env, allowed=None, timeout=400)
+    stdout, stderr = control_bytes("land's stdout", o.read_bytes()), control_bytes("land's stderr", e.read_bytes())
+    expect(out.returncode == 0, "landed: rc %d %s" % (out.returncode, (stdout + stderr)[-2000:]))
+    title = "a?[2J" + "é" * 251
+    expect("merged: #1 at head %s, merge commit %s (Merge pull request #1: %s)" % (f.tip[:7], tmt.main_of(r, f)[:7], title) in stdout,
+           "the merged line holds the cleaned title, cut at 256 characters: %s" % stdout[-1500:])
+    m = r.scratch / "msg"
+    r.run([r.bash, "-c", 'git --git-dir="$1" log -1 --format=%B "$2" > "$3"', "_", (r.scratch / "land-c1" / "remote.git").as_posix(),
+           tmt.main_of(r, f), m.as_posix()])
+    msg = control_bytes("the merge commit", m.read_bytes())
+    expect(msg.splitlines()[0] == "Merge pull request #1: " + title and "Landed HACK-001 by boss: " + "é" * 200 + "??" in msg,
+           "the commit's subject and body: %r" % msg[:600])
+    call = control_bytes("the merge call", b"".join(l for l in (r.mock / "calls").read_bytes().splitlines(True) if l.startswith(b"pr merge")))
+    expect("Merge pull request #1: " + title in call, "the forge was asked for that subject: %r" % call[:400])
+    return "landed; title cut at 256 characters; stdout, stderr, commit and merge call clean UTF-8"
+
+
 def land_bounds_every_forge_read_in_gh_review_mode(r):
     """Review-Mode gh (the marathon template): approval_check reads the pull request and its reviews from the forge.
     Each of those reads is bounded by UAK_FORGE_READ_SECONDS as land's own; a forge that hangs is forge-unread in about
@@ -576,15 +705,18 @@ CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_age
          land_is_refused_without_an_approval_of_the_head, land_is_refused_for_an_unmergeable_pr,
          land_is_refused_when_a_required_check_is_not_green, an_unread_forge_refuses_land, land_names_the_head_it_checked,
          a_second_land_finishes_after_the_forge_merged, a_squash_on_the_forge_is_recorded_as_the_reviewers,
-         land_refuses_a_secret_and_cleans_control_characters, land_bounds_every_forge_read_in_gh_review_mode,
+         land_refuses_a_secret_and_cleans_control_characters, the_cleaner_is_byte_exact_and_counts_characters,
+         a_landing_carries_no_control_character, land_bounds_every_forge_read_in_gh_review_mode,
          land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
 # Windows spawns git and bash about six times slower than Linux (about 37 s a case on run 47258574028): the landing, the
 # refusal of an agent, the refusals of an unapproved head and of a red check (land never merges unapproved or red work
-# there either) and the second landing keep the file under 300 s there; every case runs on Linux and macOS.
+# there either), the second landing (183 s for those five on run 47271310648) and the cleaner's byte table with the secret
+# refusal before the forge (no board: one bash and one uak; the cleaning and the scan are shell and tool code that can
+# differ there) keep the file under 300 s there; every case runs on Linux and macOS.
 WINDOWS = os.name == "nt"
 WINDOWS_SET = ("land_merges_and_records_an_approved_green_pr", "land_is_refused_to_an_agent",
                "land_is_refused_without_an_approval_of_the_head", "land_is_refused_when_a_required_check_is_not_green",
-               "a_second_land_finishes_after_the_forge_merged")
+               "a_second_land_finishes_after_the_forge_merged", "the_cleaner_is_byte_exact_and_counts_characters")
 
 
 def main():
