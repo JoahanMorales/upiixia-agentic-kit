@@ -5,8 +5,8 @@ lines (Claude, Cursor, Devin); UAK-246 turns Claude Code's own setting off, and 
 
 kit/.uak/bin/lib/trailers.sh holds the one list (sourced by the hooks, the guard and CI, or run as
 `trailers.sh msg FILE` and `trailers.sh range BASE HEAD`). The rule: a line counts only when it starts (after blanks) with
-a trailer key, Co-authored-by, Co-developed-by or Signed-off-by, whose identity is a tool's (a known tool address, a
-`[bot]` account, an exact tool or model name; a bare first name that is also a tool's, Claude, Devin, Jules, Kiro, only
+a trailer key, Co-authored-by, Co-developed-by or Signed-off-by, whose identity is a tool's (a known tool address, the
+`[bot]` account of an AI tool (other bots, dependabot or renovate, pass), an exact tool or model name; a bare first name that is also a tool's, Claude, Devin, Jules, Kiro, only
 with no address or a noreply one), or with Claude-Session, or is a whole "Generated with TOOL" line. Prose that mentions a
 tool, and people whose name merely contains one (Claude Monet), pass.
 
@@ -59,6 +59,48 @@ MUST_REFUSE = [
     "Co-authored-by: gemini-code-assist[bot] <176961590+gemini-code-assist[bot]@users.noreply.github.com>",
     "Co-authored-by: aider (anthropic/claude-sonnet-4) <aider@aider.chat>",
 ]
+# The GitHub [bot] accounts of AI coding tools (trailers.sh BOT), each with where it was seen (2026-12-03): "app" is the
+# owner GET /apps/NAME gives; "commit" a public commit that carries the account next to the tool's own line.
+GH = "@users.noreply.github.com>"
+AI_BOTS = [
+    "Co-authored-by: claude[bot] <209825114+claude[bot]" + GH,                    # app: anthropics
+    "Co-authored-by: claude[bot] <41898282+claude[bot]" + GH,                     # commit search, a wrong id
+    "Co-authored-by: cursor[bot] <206951365+cursor[bot]" + GH,                    # app: cursor
+    "Co-authored-by: cursoragent[bot] <106554669+cursoragent[bot]" + GH,          # commit, next to cursoragent@cursor.com
+    "Co-authored-by: copilot[bot] <167198135+copilot[bot]" + GH,                  # account apps/copilot (private app)
+    "Co-authored-by: github-copilot[bot] <github-copilot[bot]" + GH,              # commit search (no such account)
+    "Signed-off-by: devin-ai-integration[bot] <158243242+devin-ai-integration[bot]" + GH,  # app: usacognition
+    "Co-authored-by: chatgpt-codex-connector[bot] <199175422+chatgpt-codex-connector[bot]" + GH,  # app: openai
+    "Co-authored-by: google-labs-jules[bot] <161369871+google-labs-jules[bot]" + GH,  # app: google-labs-code
+    "Co-authored-by: kiro-agent[bot] <245459735+kiro-agent[bot]" + GH,            # app: kiro-agent
+    "Co-authored-by: amazon-q-developer[bot] <208079219+amazon-q-developer[bot]" + GH,  # app: Amazon-Q-Developer
+    "Co-authored-by: coderabbitai[bot] <136622811+coderabbitai[bot]" + GH,        # app: coderabbitai
+    "Co-authored-by: codegen-sh[bot] <131295404+codegen-sh[bot]" + GH,            # app: codegen-sh
+    "Co-authored-by: factory-droid[bot] <138933559+factory-droid[bot]" + GH,      # app: Factory-AI
+    "Co-authored-by: openhands-ai[bot] <188912522+openhands-ai[bot]" + GH,        # app: All-Hands-AI
+    "Co-authored-by: windsurf-bot[bot] <189301087+windsurf-bot[bot]" + GH,        # app: Exafunction
+    "Co-authored-by: sweep-ai[bot] <128439645+sweep-ai[bot]" + GH,                # commit; app sweep-ai-deprecated: sweepai
+    "Co-authored-by: aider[bot] <aider@github-actions>",                          # commit, next to aider@aider.chat
+    "Co-authored-by: amp[bot] <noreply@ampcode.com>",                             # commit, next to amp@ampcode.com
+    "Co-authored-by: Amp <amp@ampcode.com>",
+    "Co-authored-by: Amp Agent <amp@ampcode.com>",                                # the address alone
+    "Co-authored-by: Agent <noreply@ampcode.com>",
+    "Co-authored-by: Helper <209825114+claude[bot]" + GH,                         # the account in the address only
+    "CO-AUTHORED-BY: CURSOR[BOT] <206951365+CURSOR[BOT]" + GH.upper(),
+]
+MUST_REFUSE += AI_BOTS
+# Bots that are not AI tools pass: a developer who rebases a Dependabot branch and pushes it must not be refused.
+OTHER_BOTS = [
+    "Signed-off-by: dependabot[bot] <support@github.com>",
+    "Co-authored-by: dependabot[bot] <49699333+dependabot[bot]" + GH,
+    "Co-authored-by: renovate[bot] <29139614+renovate[bot]" + GH,
+    "Signed-off-by: Renovate Bot <bot@renovateapp.com>",
+    "Co-authored-by: github-actions[bot] <41898282+github-actions[bot]" + GH,
+    "Co-authored-by: release-please[bot] <55107282+release-please[bot]" + GH,
+    "Co-authored-by: pre-commit-ci[bot] <66853113+pre-commit-ci[bot]" + GH,
+    "Co-authored-by: my-release-bot[bot] <1+my-release-bot[bot]" + GH,
+    "Co-authored-by: [bot] <bot@example.com>",
+]
 MUST_PASS = [
     "Co-Authored-By: Ana Pérez <ana@example.com>",
     "Co-Authored-By: Claude Monet <monet@example.com>",
@@ -77,6 +119,7 @@ MUST_PASS = [
     "Fix the cursor at the end of a line",
     "# Co-Authored-By: Claude <noreply@anthropic.com>",
 ]
+MUST_PASS += OTHER_BOTS
 AI = MUST_REFUSE[0]
 SESSION = MUST_REFUSE[13]
 
@@ -183,6 +226,9 @@ def an_ai_coauthor_line_is_refused_at_commit(r):
     expect(out.returncode != 0 and "line 5: " + AI in text(out), "refused, naming the line and its number: " + text(out)[-500:])
     expect("Remove the line and commit again" in text(out) and "UAK_KEEP_AI_LINE=1" in text(out), "says how to commit without it: " + text(out)[-500:])
     expect(head(r, repo) == before, "no commit was made")
+    said = " ".join(text(out).split())
+    expect("turn its attribution off in the tool's settings" in said and "\"attribution\" in .claude/settings.json" in said
+           and "this hook refuses it then too" in said, "names the setting the kit installs, true for other tools: " + said[-600:])
     out = commit(r, repo, "feat: a change\r\n\r\n" + MUST_REFUSE[3] + "\r\n", change=False)
     expect(out.returncode != 0 and "line 3: " + MUST_REFUSE[3] in text(out), "a CRLF message is read: " + text(out)[-300:])
     # --amend cannot add it either.
@@ -427,9 +473,82 @@ def the_escape_is_explicit_and_logged(r):
     return "logged"
 
 
+def only_the_bots_of_ai_tools_are_refused(r):
+    """A Dependabot branch rebased by hand and pushed (its commits sign off as dependabot[bot]) goes through, and so do
+    renovate, github-actions and a release bot; claude[bot] or cursor[bot] in the same place are refused."""
+    repo, remote = project(r, "c-bots")
+    r.g(repo, "checkout", "-q", "-b", "dependabot/npm/left-pad-2")
+    for i, line in enumerate(OTHER_BOTS[:7]):
+        out = commit(r, repo, "build(deps): bump %d\n\n%s\n" % (i, line))
+        expect(out.returncode == 0, "%r commits: %s" % (line, text(out)[-300:]))
+    r.g(repo, "rebase", "-q", "main")
+    out = push(r, repo, "-u", "origin", "dependabot/npm/left-pad-2")
+    expect(out.returncode == 0 and remote_ref(r, remote, "refs/heads/dependabot/npm/left-pad-2") == head(r, repo), "the bots' branch pushes: " + text(out)[-300:])
+    for line in (AI_BOTS[0], AI_BOTS[2], AI_BOTS[6]):
+        out = commit(r, repo, "feat: by a bot\n\n" + line + "\n")
+        expect(out.returncode != 0 and "line 3: " + line in text(out), "%r refused at commit: %s" % (line, text(out)[-300:]))
+        expect(commit(r, repo, "feat: by a bot\n\n" + line + "\n", "--no-verify", change=False).returncode == 0, "setup")
+        bad = short(r, repo)
+        out = push(r, repo, "origin", "dependabot/npm/left-pad-2")
+        expect(out.returncode != 0 and ("%s line 3: %s" % (bad, line)) in text(out), "%r refused at push: %s" % (line, text(out)[-300:]))
+        r.g(repo, "reset", "-q", "--soft", "HEAD~1")
+    return "%d AI bots refused, %d other bots pass" % (len(AI_BOTS), len(OTHER_BOTS))
+
+
+def a_replayed_line_is_refused_at_push(r):
+    """git 2.34 runs commit-msg neither for cherry-pick nor for revert (even revert -e) nor for a rebase pick: pre-push is
+    what reads the commits they make. Each case is pushed and must be refused, naming the new commit."""
+    repo, remote = project(r, "c-replay")
+    r.g(repo, "checkout", "-q", "-b", "old")
+    expect(commit(r, repo, "old: before the kit\n\n" + AI + "\n", "--no-verify").returncode == 0, "setup")
+    expect(push(r, repo, "--no-verify", "-u", "origin", "old").returncode == 0, "setup: the old line is on the remote")
+    r.g(repo, "checkout", "-q", "main")
+    expect(commit(r, repo, "main: work\n").returncode == 0, "commit")
+    expect(push(r, repo, "origin", "main").returncode == 0, "main pushes")
+    seen = []
+    empty = r.scratch / "no-hooks"
+    empty.mkdir(exist_ok=True)
+
+    def replay(label, args, env=None):
+        out = r.run([r.git, *args], cwd=repo, env=env, allowed=None)
+        if out.returncode != 0:
+            # A newer git ran commit-msg here and refused: that is the first look; replay without it for the second.
+            expect(AI in text(out), label + ": failed for another reason: " + text(out)[-300:])
+            seen.append(label + " stopped by commit-msg")
+            for abort in (["cherry-pick", "--abort"], ["revert", "--abort"], ["rebase", "--abort"]):
+                r.run([r.git, *abort], cwd=repo, allowed=None)
+            out = r.run([r.git, "-c", "core.hooksPath=" + str(empty), *args], cwd=repo, env=env, allowed=None)
+            expect(out.returncode == 0, label + " without hooks: " + text(out)[-300:])
+        else:
+            seen.append(label + " not read by commit-msg")
+        expect(AI in r.g(repo, "log", "-1", "--format=%B").stdout, label + ": the new commit carries the line")
+
+    replay("cherry-pick", ["cherry-pick", "old"])
+    bad = short(r, repo)
+    out = push(r, repo, "origin", "main")
+    expect(out.returncode != 0 and ("%s line 3: %s" % (bad, AI)) in text(out), "a cherry-pick is refused at push: " + text(out)[-400:])
+    r.g(repo, "reset", "-q", "--keep", "HEAD~1")  # dropped: a rebase of old below must still have its commit to replay
+    # revert -e: the editor appends the line (a shell command, as git runs GIT_EDITOR).
+    editor = "printf '\\n%s\\n' '" + AI + "' >>"
+    replay("revert -e", ["revert", "-e", "HEAD"], env={"GIT_EDITOR": editor})
+    bad = short(r, repo)
+    out = push(r, repo, "origin", "main")
+    expect(out.returncode != 0 and bad in text(out) and AI in text(out), "a revert is refused at push: " + text(out)[-400:])
+    r.g(repo, "reset", "-q", "--keep", "HEAD~1")
+    # A rebase replays the old commit as a new one: pushed under a new name, it is read.
+    r.g(repo, "checkout", "-q", "-b", "replay", "old")
+    replay("rebase", ["rebase", "-q", "main"])
+    bad = short(r, repo)
+    out = push(r, repo, "origin", "replay")
+    expect(out.returncode != 0 and ("%s line 3: %s" % (bad, AI)) in text(out), "a rebased commit is refused at push: " + text(out)[-400:])
+    expect(remote_ref(r, remote, "refs/heads/replay") == "", "the branch was not created")
+    return "; ".join(seen)
+
+
 TESTS = [the_table_of_lines_is_held, an_ai_coauthor_line_is_refused_at_commit, a_human_coauthor_passes,
          ordinary_git_operations_pass, a_session_link_is_refused, a_pushed_range_with_an_ai_line_is_refused,
-         a_direct_main_push_is_still_checked, the_refusal_needs_no_force_push, the_escape_is_explicit_and_logged]
+         a_direct_main_push_is_still_checked, the_refusal_needs_no_force_push, the_escape_is_explicit_and_logged,
+         only_the_bots_of_ai_tools_are_refused, a_replayed_line_is_refused_at_push]
 
 
 def main():

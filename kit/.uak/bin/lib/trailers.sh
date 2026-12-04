@@ -6,15 +6,18 @@
 #
 # The rule, line by line (blanks before it, a CR after it and letter case do not matter):
 #   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a known tool address
-#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …), any `[bot]` account, an
+#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …), the GitHub `[bot]` account
+#     of an AI coding tool (claude[bot], cursor[bot], copilot-swe-agent[bot], devin-ai-integration[bot] …: the list BOT
+#     below, as the name or in the address; dependabot[bot], renovate[bot], github-actions[bot], a release bot and any
+#     other bot pass: they are not AI tools, and Dependabot signs its own commits), an
 #     exact tool or model name (Cursor, Copilot, Codex, Claude Code, Claude Opus 5.5, Claude Sonnet, GPT-5 …). A bare
 #     name that is also a person's first name (Claude, Devin, Jules, Kiro) counts only with no address or a noreply one,
 #     so `Claude <claude.dupont@example.org>` and `Claude Monet <…>` pass: the name is never matched as a substring;
 #   - a Claude-Session (or "Link to Devin run") trailer, whatever its value;
 #   - a whole line that is only "Generated with/by TOOL", with or without a link and a leading emoji.
 # Prose that mentions a tool passes: the key has to start the line. What it cannot tell apart: an AI that signs with a
-# person's name and address, a tool missing from the list, and a person who signs only as a bare tool name with no
-# address. Comment lines (#) and everything under git's scissors line in a commit message file are not the message.
+# person's name and address, a tool missing from the list (a new AI app's `[bot]` passes until it is added here), and a
+# person who signs only as a bare tool name with no address. Comment lines (#) and everything under git's scissors line in a commit message file are not the message.
 #
 # Sourced: trailers_scan_text MODE (stdin; MODE msg stops at the scissors line, text does not) and trailers_scan_revs
 # GIT-LOG-ARGS print "  [SHA ]line N: LINE" per hit and return 1 when there is one. Run:
@@ -26,18 +29,24 @@
 
 TRAILERS_AWK='
 function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+function bot(n,   l) {
+  l = length(n); if (l < 6 || substr(n, l - 4) != "[bot]") return 0
+  return (substr(n, 1, l - 5) in BOT)
+}
 function tool(n) {
-  if ((n in TOOL) || index(n, "[bot]")) return 1
+  if ((n in TOOL) || bot(n)) return 1
   if ((n " ") ~ /^claude[ -](code|opus|sonnet|haiku|fable|instant)[^a-z]/ || n ~ /^claude[ -]?[0-9]/) return 1
   if (n ~ /^gpt[ -]?o?[0-9]/ || n ~ /^gemini[ -]([0-9]|pro|flash|ultra)/ || n ~ /^aider[ (]/) return 1
   return 0
 }
 function ai_addr(a,   at, lp, d) {
-  if (index(a, "[bot]")) return 1
-  at = index(a, "@"); if (!at) return 0
+  at = index(a, "@"); if (!at) return bot(a)
   lp = substr(a, 1, at - 1); d = substr(a, at + 1)
-  if (d == "users.noreply.github.com") { sub(/^[0-9]+[+]/, "", lp); return lp == "copilot" }
+  if (d == "users.noreply.github.com") sub(/^[0-9]+[+]/, "", lp)
+  if (bot(lp)) return 1
+  if (d == "users.noreply.github.com") return lp == "copilot"
   if (lp == "noreply" || lp == "no-reply") return (d in TOOLDOMAIN)
+  if (d == "ampcode.com") return lp == "amp"
   if (d == "anthropic.com") return lp ~ /^claude/
   if (d == "cursor.com" || d == "cursor.sh") return lp == "cursoragent"
   if (d == "openai.com") return lp ~ /^codex/
@@ -84,7 +93,12 @@ BEGIN {
   n = split("claude code|claude-code|cursor|cursor agent|cursoragent|cursor-agent|copilot|github copilot|copilot agent|copilot coding agent|copilot-swe-agent|devin ai|devin-ai|devin-ai-integration|codex|codex cli|openai codex|chatgpt|chatgpt codex|gemini|gemini cli|gemini code assist|google gemini|google jules|aider|windsurf|cascade|windsurf cascade|amp|sourcegraph amp|amazon q|amazon q developer|q developer|openhands|opencode|cline|roo code|tabnine|sweep|codegen|coderabbit|qodo", w, "|")
   for (i = 1; i <= n; i++) TOOL[w[i]] = 1
   n = split("claude|devin|jules|kiro", w, "|"); for (i = 1; i <= n; i++) FIRST[w[i]] = 1
-  n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat", w, "|")
+  # GitHub accounts "NAME[bot]" of AI coding tools only (dependabot[bot], renovate[bot], github-actions[bot] and every
+  # other bot pass): the owner of the app read from the GitHub API (GET /apps/NAME, 2026-12-03), or the account seen next to
+  # the own line of the tool in public commits. The source of each name is in the note of UAK-247 and the test table.
+  n = split("copilot|github-copilot|copilot-swe-agent|claude|cursor|cursoragent|devin-ai-integration|chatgpt-codex-connector|gemini-code-assist|google-labs-jules|kiro-agent|amazon-q-developer|coderabbitai|codegen-sh|factory-droid|openhands-ai|windsurf-bot|sweep-ai|sweep-ai-deprecated|aider|amp", w, "|")
+  for (i = 1; i <= n; i++) BOT[w[i]] = 1
+  n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
   for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
   SCISSORS = "------------------------ >8 ------------------------"
   RSEP = sprintf("%c", 30)
@@ -129,7 +143,8 @@ trailers_msg() {
   trailers_keep commit "$hits" && return 0
   printf '%s\n' "This commit message names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history:" \
     "$hits" \
-    "Remove the line and commit again (the message is kept in $f). To stop the tool writing it, turn its attribution off (Claude Code: \"attribution\" in .claude/settings.json, which bash install.sh --update adds)." \
+    "Remove the line and commit again (the message is kept in $f)." \
+    "To stop the tool writing it, turn its attribution off in the tool's settings. Claude Code: \"attribution\" in .claude/settings.json (the kit installs it; bash install.sh --update adds it to an older project); an instruction in the project or the session can still make it write the line, and this hook refuses it then too." \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git commit … (logged)." >&2
   return 1
 }
