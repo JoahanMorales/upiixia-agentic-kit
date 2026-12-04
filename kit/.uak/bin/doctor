@@ -83,7 +83,7 @@ kit_src=; for s in kit/.githooks "${UAK_KIT_HOME:-$HOME/.uak-kit}/kit/.githooks"
   if [ -f "$s/pre-commit" ] && [ -f "$s/pre-push" ]; then kit_src=$s; break; fi
 done
 restore_hook() { # $1 = hook name: the kit's own copy back into $hooks_dir (never over a file; never in the kit's own repo)
-  [ "$fix" = yes ] && [ -n "$kit_src" ] && [ ! -d kit/.githooks ] && [ ! -e "$hooks_dir/$1" ] || return 1
+  [ "$fix" = yes ] && [ -n "$kit_src" ] && [ -f "$kit_src/$1" ] && [ ! -d kit/.githooks ] && [ ! -e "$hooks_dir/$1" ] || return 1
   mkdir -p "$hooks_dir" && cp "$kit_src/$1" "$hooks_dir/$1" && chmod +x "$hooks_dir/$1" 2>/dev/null
   git update-index --chmod=+x "$hooks_dir/$1" 2>/dev/null; return 0
 }
@@ -107,12 +107,22 @@ elif [ -z "$cur_dir" ]; then
     bad "core.hooksPath is $cur_hooks, which is not a directory: git runs no hook at all (secret scan, main-checkout guard and pre-push are off). Fix: git config --unset core.hooksPath, or point it at a directory with the kit's hooks (doctor --fix cannot: there is no $hooks_dir here)"
   fi
 elif [ "$own_hooks" = yes ]; then
-  for hk in pre-commit pre-push; do
+  for hk in pre-commit pre-push commit-msg; do   # commit-msg: UAK-247, UAK-255
+    # The kit's own repository keeps its hooks in kit/.githooks and wraps them in .githooks (dogfooding): no commit-msg there.
+    [ "$hk" != commit-msg ] || { [ ! -d kit/.githooks ] && ! grep -qs 'kit/\.githooks/' "$hooks_dir/pre-commit" "$hooks_dir/pre-push"; } || continue
     if [ -f "$hooks_dir/$hk" ]; then
-      if [ "$hk" = pre-commit ]; then ok "pre-commit secret scanner active ($hooks_dir)"
-      else ok "pre-push guard active ($hooks_dir): an agent cannot push to the base or claims branch"; fi
+      case "$hk" in
+        pre-commit) ok "pre-commit secret scanner active ($hooks_dir)";;
+        pre-push) ok "pre-push guard active ($hooks_dir): an agent cannot push to the base or claims branch";;
+        *) ok "commit-msg active ($hooks_dir): a commit that names an AI tool as co-author is refused";;
+      esac
     elif restore_hook "$hk"; then ok "$hooks_dir/$hk restored from the kit (fixed; commit it)"
-    else bad "$hooks_dir/$hk is missing: git runs no $hk (doctor --fix restores the kit's own, or bash install.sh --update)"; fi
+    else bad "$hooks_dir/$hk is missing: git runs no $hk (doctor --fix restores the kit's own, or bash install.sh --update)"
+      # --fix copies from a kit clone; when none has this hook, say so (the line above names both ways)
+      if [ "$hk" = commit-msg ] && { [ -z "$kit_src" ] || [ ! -f "$kit_src/commit-msg" ]; }; then
+        warn "doctor --fix cannot restore $hooks_dir/commit-msg here: no copy of the kit's commit-msg hook to copy from. Run bash install.sh --update from an up-to-date kit clone"
+      fi
+    fi
   done
 else
   if calls_kit "$cur_hooks" pre-commit; then
@@ -128,6 +138,8 @@ else
   else
     warn "your $cur_hooks pre-push does not run the kit's (or is missing): an agent's push to the base or claims branch is not stopped. Add 'bash $hooks_dir/pre-push \"\$@\"' to it (it reads git's stdin)"
   fi
+  # The kit's commit-msg (UAK-247) is not asked of a project's own hooks: pre-push reads the same trailers again, and its WARN above
+  # already names what to add.
 fi
 # Skills for Codex, Cursor and Gemini: .agents/skills is a real folder with a copy of .claude/skills. A link checked out
 # on Windows (core.symlinks=false) is a one-line text file, and a copy can go stale. Why (DevDay and deus-ex-machina,
@@ -174,9 +186,16 @@ if [ -d .claude/skills ]; then
 fi
 # External skills (settings/external-skills.tsv, fetched by install.sh): a warning, never a failure; landing-story works alone.
 if [ -d .claude/skills/landing-story ] && [ -f .uak/settings/external-skills.tsv ]; then
+  # .uak/skills-removed (UAK-269): the names the team took out on purpose, one per line; those are not missing.
+  removed=; [ ! -f .uak/skills-removed ] || removed=$(tr -d '\r' < .uak/skills-removed | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')
   while IFS="$(printf '\t')" read -r en eu ec es et || [ -n "$en" ]; do
     [ -n "$en" ] || continue
     if [ -f ".claude/skills/$en/SKILL.md" ]; then ok "external skills: $en ok ($(printf %.7s "$ec"))"
+    elif case "
+$removed
+" in *"
+$en
+"*) true;; *) false;; esac; then ok "external skills: $en removed by your team (.uak/skills-removed)"
     else warn "external skills: $en missing (offline or no git at install); landings use landing-story alone. Install it: bash .uak/bin/uak start --update (or bash install.sh --update TARGET from the kit clone)"; fi
   done < .uak/settings/external-skills.tsv
 fi
@@ -274,21 +293,202 @@ if [ -f .mcp.json ] || [ -f .cursor/mcp.json ]; then
   if [ -n "$py" ] && "$py" .uak/bin/uak-mcp --version >/dev/null 2>&1; then ok "MCP server: $("$py" .uak/bin/uak-mcp --version) (Claude Code asks once to approve the project server)"
   else warn "MCP server configured but no Python 3.8+ to run it: the uak CLI still works; install Python or remove .mcp.json"; fi
 fi
+# What the project lacks that doctor can name (UAK-255). Why (harvest of 2026-12-03, v6.7.0 review): a student runs doctor
+# when something is off, and it said nothing of the attribution setting (UAK-246), the allow entries of the research tools
+# (UAK-254), the Python and Playwright the design steps need, or the tool a Verify starts. Reads only; one Python process
+# for the settings, one to tell the version and one to import Playwright; every sentence names what to run.
+py38=; for c in python3 python py; do "$c" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { py38=$c; break; }; done
+settings_py='
+import json, os, sys
+mode, update_cmd, py = sys.argv[1], sys.argv[2], sys.argv[3]
+Q = chr(39)
+PROJ = ".claude/settings.json"
+TPL = ".uak/settings/settings.%s.json" % mode
+def clean(s):
+    return "".join(c if " " <= c <= "~" else "?" for c in str(s))[:700]
+def say(kind, msg):
+    if "<kit folder>" in msg:
+        msg += ". <kit folder> is the clone you installed the kit from"
+    print(kind + " " + clean(msg))
+try:
+    with open(TPL, encoding="utf-8-sig") as fh:
+        tdata = json.load(fh)
+except (OSError, ValueError):
+    sys.exit(0)
+if not isinstance(tdata, dict) or not os.path.isdir(".claude"):
+    sys.exit(0)
+restore = "tr -d " + Q + "\\r" + Q + " < " + TPL + " > " + PROJ
+again = " (then run doctor again)"
+if not os.path.lexists(PROJ):
+    say("W", PROJ + " is missing: Claude Code runs here without the kit hooks, permissions and attribution setting. Restore: " + restore + again)
+    sys.exit(0)
+if os.path.islink(PROJ) and not os.path.exists(PROJ):
+    say("W", PROJ + " is a link to " + os.readlink(PROJ) + ", which does not exist: Claude Code reads no settings from it. Restore: rm " + PROJ + " && " + restore + again)
+    sys.exit(0)
+if not os.path.isfile(PROJ):
+    say("W", PROJ + " is not a file: Claude Code reads no settings from it. Replace it with the kit" + chr(39) + "s: " + TPL)
+    sys.exit(0)
+try:
+    with open(PROJ, "rb") as fh:
+        raw = fh.read()
+    text = raw.decode("utf-8-sig")
+except OSError as exc:
+    say("W", PROJ + " cannot be read (" + str(exc.strerror) + "): Claude Code reads no settings from it")
+    sys.exit(0)
+except ValueError:
+    say("W", PROJ + " is not valid UTF-8 text: Claude Code cannot read it. Restore: " + restore + again)
+    sys.exit(0)
+if not text.strip():
+    say("W", PROJ + " is empty: it carries none of the kit hooks, permissions or attribution setting. Restore: " + restore + again)
+    sys.exit(0)
+try:
+    data = json.loads(text)
+except ValueError as exc:
+    say("W", PROJ + " is not valid JSON (" + str(exc) + "): Claude Code cannot read it, so none of the kit hooks or permissions apply. Find the error: " + py + " -m json.tool " + PROJ)
+    sys.exit(0)
+if not isinstance(data, dict):
+    say("W", PROJ + " is not a JSON object: Claude Code cannot read it. Restore: " + restore + again)
+    sys.exit(0)
+real = os.path.realpath(PROJ)
+writable = os.access(real, os.W_OK) and os.access(os.path.dirname(real) or ".", os.W_OK)
+if "attribution" in tdata and "attribution" not in data and data.get("includeCoAuthoredBy") is not True:
+    if os.path.isfile(".uak/bin/lib/settings_merge.py"):
+        cmd = "%s .uak/bin/lib/settings_merge.py %s %s" % (py, TPL, PROJ)
+    else:
+        cmd = update_cmd
+    why = "" if writable else "The file cannot be written (it is read-only, or its folder is): make it writable first. "
+    say("W", PROJ + " has no attribution setting (the kit " + mode + " settings carry it): Claude Code names itself as co-author in your commits and pull requests. " + why + "Run: " + cmd + again)
+def allow_of(d):
+    p = d.get("permissions")
+    a = p.get("allow") if isinstance(p, dict) else None
+    return [e for e in a if isinstance(e, str)] if isinstance(a, list) else []
+tallow = allow_of(tdata)
+pallow = set(allow_of(data))
+def covered(e):
+    if e in pallow:
+        return True
+    tool, _, inner = e.partition("(")
+    if tool in pallow or (tool + "(*)") in pallow or (tool + "(:*)") in pallow:
+        return True
+    inner = inner[:-1] if inner.endswith(")") else inner
+    for p in pallow:
+        pt, _, pi = p.partition("(")
+        if pt != tool or not p.endswith(")"):
+            continue
+        pi = pi[:-1]
+        if pi.endswith(":*") and len(pi) > 2:
+            pre = pi[:-2]
+            if inner == pre or inner.startswith(pre + " ") or inner.startswith(pre + ":"):
+                return True
+    return False
+missing = []
+for e in tallow:
+    if e not in missing and not covered(e):
+        missing.append(e)
+if missing:
+    head = "%s lacks %d of the %d allow entries of the kit %s settings (first: %s): Claude Code asks before each of those commands unless a rule of yours allows it. " % (PROJ, len(missing), len(tallow), mode, ", ".join(missing[:3]))
+    if os.path.lexists(PROJ + ".uak-new"):
+        say("W", head + "An update already wrote " + PROJ + ".uak-new: merge it into " + PROJ + ", then delete it. If your team removed them on purpose, ignore this")
+    else:
+        say("W", head + "Run: " + update_cmd + " (then merge the " + PROJ + ".uak-new it writes). If your team removed them on purpose, ignore this")
+'
+mode_ok=; case "${mode:-}" in sprint|marathon) mode_ok=yes;; esac
+if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
+  kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kh=${kh:-$HOME/.uak-kit}
+  kq='<kit folder>'
+  if [ -f "$kh/install.sh" ]; then
+    case "$kh" in *[!\ -~]*|*[\"\$\`\\]*) ;; *\ *) kq="\"$kh\"";; *) kq=$kh;; esac
+  fi
+  sres=$("$py38" -I -c "$settings_py" "$mode" "bash $kq/install.sh --mode $mode --update ." "$py38" 2>/dev/null)
+  while IFS= read -r sl; do
+    case "$sl" in "W "*) warn "${sl#W }";; esac
+  done <<EOF
+$sres
+EOF
+fi
+# The design chain: skills and steps that run on Python 3.8+, and capture screens with Playwright. Why (v6.7.0, 2026-11-21):
+# "design pick fails on python 3.9 … design shoot needs playwright not preinstalled". A project without the chain hears nothing.
+if [ -f .uak/bin/design ] && [ -f .uak/bin/lib/design_round.py ] && { [ -d .claude/skills/product-ui ] || [ -d .claude/skills/frontend-design ]; }; then
+  if [ -n "$py38" ]; then
+    dv=$("$py38" -c 'import sys;print(sys.version.split()[0])' 2>/dev/null)
+    if [ -n "${UAK_DESIGN_SHOOT:-}" ] || command -v uak-design-shoot >/dev/null 2>&1 || "$py38" -c 'import playwright' >/dev/null 2>&1; then
+      ok "design steps run on $py38 ${dv:-?} (uak design round, shoot, pick)"
+    else
+      if [ -f .claude/skills/motionsites-web-builder/scripts/shoot.py ] || [ -f "$HOME/.claude/skills/motionsites-web-builder/scripts/shoot.py" ]; then
+        dcap="captures with MotionSites' shoot.py and without the QA report (WebGL, page errors, overflow)"
+      else dcap="has no capture tool, so it captures nothing"; fi
+      warn "Playwright cannot be imported by $py38 ${dv:-?}, the Python that runs the design steps: uak design shoot $dcap. Install it: $py38 -m pip install playwright && $py38 -m playwright install chromium (then run doctor again)"
+    fi
+  elif [ -n "$py_v" ]; then
+    warn "the design steps (uak design round, shoot, pick) need Python 3.8 or newer and the Python here is $py_c $py_v, older than 3.8: they stop with \"needs Python 3.8+\". Install Python 3.8 or newer (python.org, or brew install python@3.12), then run doctor again"
+  fi
+fi
 # The tools the plan's Verify commands run, on this machine. Why (HackADA, Windows): uv was not on PATH and rg was
-# missing; agents found out task by task, and a Verify that negated rg passed for any code.
+# missing; agents found out task by task, and a Verify that negated rg passed for any code. UAK-255: the first word of
+# each part between && || ; | (outside quotes, after assignments and `!`), one line per command naming its tasks.
 if [ -s .uak/TASKS.md ]; then
   vfile=$(mktemp "${TMPDIR:-/tmp}/uak-doctor-verify.XXXXXX") || vfile=
   trap '[ -z "$vfile" ] || rm -f "$vfile"' EXIT   # every exit path, not just the end of the block
-  { cat .uak/TASKS.md; git show "$remote/claims:backlog/TASKS.md" 2>/dev/null; } | grep -E '^[-* ]*Verify:' | tr -d '\r' > "${vfile:-/dev/null}"
-  lacking=
-  for t in uv npm npx pnpm yarn bun node rg go mvn cargo docker make java; do
-    grep -Eq "(^|[;&|(\`'\"!:[:space:]])$t([[:space:]]|\$)" "${vfile:-/dev/null}" || continue
-    command -v "$t" >/dev/null 2>&1 || lacking="$lacking $t"
-  done
+  { cat .uak/TASKS.md; git show "$remote/claims:backlog/TASKS.md" 2>/dev/null; } | tr -d '\r' | awk '
+    function rec(c, t,   k) { k = c SUBSEP t; if (!(k in seen)) { seen[k] = 1; print c "\t" t } }
+    function endword(   x) {
+      x = w; w = ""
+      if (!have) return
+      have = 0
+      if (got) return
+      if (x ~ /^[A-Za-z_][A-Za-z0-9_]*=/) return
+      if (x ~ /^(!|\{|\}|time|then|do|else|elif|if|while|until)$/) return
+      got = 1
+      if (x ~ /^[A-Za-z][A-Za-z0-9._+-]*$/) rec(x, id)
+    }
+    function scan(s,   n, i, c, q, p, nx) {
+      n = length(s); q = ""; w = ""; have = 0; got = 0
+      for (i = 1; i <= n; i++) {
+        c = substr(s, i, 1)
+        if (q == "\047") { if (c == "\047") q = ""; else w = w c; continue }
+        if (q == "\"") { if (c == "\"") q = ""; else if (c == "\\") { i++; w = w substr(s, i, 1) } else w = w c; continue }
+        if (c == "\047" || c == "\"") { q = c; have = 1; continue }
+        if (c == "\\") { i++; w = w substr(s, i, 1); have = 1; continue }
+        if (c == " " || c == "\t") { endword(); continue }
+        if (c == "&") {
+          p = substr(s, i - 1, 1); nx = substr(s, i + 1, 1)
+          if (p == ">" || p == "<" || nx == ">") { w = w c; have = 1; continue }
+        }
+        if (c == ";" || c == "&" || c == "|" || c == "(" || c == ")" || c == "`") { endword(); got = 0; continue }
+        w = w c; have = 1
+      }
+      endword()
+    }
+    BEGIN { nt = split("uv npm npx pnpm yarn bun node rg go mvn cargo docker make java", T, " "); id = "-" }
+    /^#/ { if (match($0, /[A-Z][A-Z0-9]*-[0-9]+/)) id = substr($0, RSTART, RLENGTH); next }
+    /^[-* ]*Verify:/ {
+      line = $0
+      for (i = 1; i <= nt; i++) if (line ~ ("(^|[;&|(`\047\"!:[:space:]])" T[i] "([[:space:]]|$)")) rec(T[i], id)
+      sub(/^[-* ]*Verify:[* ]*/, "", line)
+      scan(line)
+    }' | LC_ALL=C sort -u > "${vfile:-/dev/null}"
+  vtab=$(printf '\t'); vnl='
+'
+  vprev=; vmiss=no; vrows=
+  while IFS="$vtab" read -r vc vt; do
+    [ -n "$vc" ] || continue
+    if [ "$vc" != "$vprev" ]; then vprev=$vc; vmiss=no; command -v "$vc" >/dev/null 2>&1 || vmiss=yes; fi
+    [ "$vmiss" != yes ] || vrows="$vrows$vc$vtab$vt$vnl"
+  done < "${vfile:-/dev/null}"
   [ -z "$vfile" ] || rm -f "$vfile"
-  if [ -z "$lacking" ]; then ok "the tools the plan's Verify commands run are on PATH"
+  if [ -z "$vrows" ]; then ok "the tools the plan's Verify commands run are on PATH"
   else
-    warn "Verify commands run$lacking, missing on this machine: install them before claiming$(case " $lacking " in (*" uv "*) printf ' (uv on Windows: winget install astral-sh.uv, then open a new terminal)';; esac)$(case " $lacking " in (*" rg "*) printf '; a negated rg (! rg) passes when rg is missing';; esac)"
+    vlines=$(printf '%s' "$vrows" | awk -F '\t' '
+      function out() { if (c != "") printf "%s\t%s\n", c, (list == "" ? "" : " (" list (n > 3 ? " and " (n - 3) " more" : "") ")") }
+      $1 != c { out(); c = $1; n = 0; list = "" }
+      $2 != "-" { n++; if (n <= 3) list = list (list == "" ? "" : ", ") $2 }
+      END { out() }')
+    while IFS="$vtab" read -r vc vl; do
+      [ -n "$vc" ] || continue
+      warn "Verify commands run $vc, missing on this machine: install it before claiming$vl$([ "$vc" != uv ] || printf ' (uv on Windows: winget install astral-sh.uv, then open a new terminal)')$([ "$vc" != rg ] || printf '; a negated rg (! rg) passes when rg is missing')"
+    done <<EOF
+$vlines
+EOF
   fi
 fi
 # The product's own setup, which install.sh --update never touches. Why (Windows audit of HackADA, Oct 2026): the

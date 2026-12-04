@@ -83,7 +83,7 @@ def lock_function(r):
     lines = (r.package / ".uak/bin/guard").read_text(encoding="utf-8").splitlines()
     start = lines.index("agents_lock() {")
     end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
-    return "\n".join(lines[start:end + 1])
+    return (r.package / ".uak/bin/lib/lock.sh").read_text(encoding="utf-8") + "\n" + "\n".join(lines[start:end + 1])
 
 
 class Scene:
@@ -227,7 +227,9 @@ def twelve_launches_keep_the_cap(r):
     sig.mkdir()
     (sig / "go").write_text("", encoding="utf-8")
     g = str(r.package / ".uak/bin/guard")
-    rounds, bad, most_looks, waited, blocked = 20, [], 0, 0.0, 0
+    # Windows: 8 rounds, about 12 to 13 s each there (20 rounds took 241 to 254 s, CI runs 47229464729 and 47296347527), so
+    # that the file fits the 300 s a re-run is given; Linux and macOS: 20, as before.
+    rounds, bad, most_looks, waited, blocked = 8 if os.name == "nt" else 20, [], 0, 0.0, 0
 
     def launch(k, i, start):
         pause = (sig / ("go.%d.%d" % (k, i))).as_posix()
@@ -256,7 +258,8 @@ def twelve_launches_keep_the_cap(r):
                 blocked += c == 2 and "being counted" in err
             if allowed > 4 or kept != allowed or (gd / "uak-agents.lock").exists():
                 bad.append("round %d: %d allowed, %d reservations kept, cap 4, lock left %s" % (k, allowed, kept, (gd / "uak-agents.lock").exists()))
-    note = "%d rounds, at most %d looks, longest launch %.1fs, %d blocked at the bound" % (rounds, most_looks, waited, blocked)
+    note = "%d rounds%s, at most %d looks (the bound is %d), longest launch %.1fs, %d blocked at the bound" % (
+        rounds, " (Windows: fewer, for the 300 s a re-run is given)" if os.name == "nt" else "", most_looks, LOOKS, waited, blocked)
     expect(not bad, "; ".join(bad[:6]) + " (" + note + ")")
     expect(most_looks <= LOOKS, "a launch looked at the lock %d times (the bound is %d)" % (most_looks, LOOKS))
     return note

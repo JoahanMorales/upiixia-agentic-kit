@@ -2,6 +2,8 @@
 name: uak
 on:
   pull_request:
+    # edited: a changed title or description is checked again (a squash merge takes them as the commit message).
+    types: [opened, synchronize, reopened, edited]
   push:
     branches: [main]
 permissions:
@@ -16,6 +18,129 @@ jobs:
       - uses: actions/checkout@v4
       - name: Secrets in tracked files
         run: bash .uak/bin/secret-scan --tracked
+      # Hooks can be skipped (--no-verify) and a merge or squash on the forge's web page makes a commit no local hook sees,
+      # so the commits (and a pull request's title and text, which a squash takes as the message) are checked here with the
+      # same list the hooks use (.uak/bin/lib/trailers.sh). The title and body are text anyone can write: they reach the
+      # script only as environment variables, never as an expression inside it. The event is the plain pull request one: a
+      # fork's pull request runs with the read-only token and fetches only what a public repository gives.
+      - name: No AI attribution lines (commits and pull request text)
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          lib=.uak/bin/lib/trailers.sh
+          failed=0
+          # A workflow command in the log is a line that starts with two colons: every line printed here starts with "uak:"
+          # or with the annotation we write, and what goes into an annotation has %, CR and LF escaped.
+          esc() { printf '%s' "$1" | sed -e 's/%/%25/g' -e "s/$(printf '\r')/%0D/g" | awk 'NR > 1 { printf "%%0A" } { printf "%s", $0 }'; }
+          say() { printf '%s\n' "uak: $1"; }
+          fail() { say "$1"; printf '::error title=AI attribution line::%s\n' "$(esc "uak: $1")"; failed=1; }
+          have() { git cat-file -e "$1^{commit}" 2>/dev/null; }
+          # No base: empty, or the all-zero id of a branch that is new (or whose old tip was lost).
+          nobase() { case "$1" in *[!0]*) return 1;; esac; return 0; }
+          hint() { say "$1"; printf '::notice title=How to fix it::%s\n' "$(esc "uak: $1")"; }
+          if [ ! -f "$lib" ]; then
+            fail "$lib is missing, so nothing was checked: run bash install.sh --update"
+            exit 1
+          fi
+          unset UAK_KEEP_AI_LINE
+          . "$lib"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            kind=pr; base=$BASE_SHA; tip=$HEAD_SHA
+          else
+            kind=push; base=$BEFORE_SHA; tip=$AFTER_SHA
+          fi
+          if [ -z "$tip" ] || { [ "$kind" = pr ] && [ -z "$base" ]; }; then
+            fail "the event names no commit to check, so nothing was checked"
+            exit 1
+          fi
+          # A runner clones one commit deep (the merge commit of a pull request): the range base..head is not there. Fetch both
+          # ends with their whole history; read-only is enough because the repository is public to the fork's token.
+          wants=$tip
+          nobase "$base" || wants="$wants $base"
+          shallow=$(git rev-parse --is-shallow-repository 2>/dev/null) || shallow=
+          missing=0
+          for w in $wants; do have "$w" || missing=1; done
+          if [ "$shallow" = true ] || [ "$missing" = 1 ]; then
+            if [ "$shallow" = true ]; then flag=--unshallow; else flag=; fi
+            # shellcheck disable=SC2086
+            git fetch -q --no-tags $flag origin $wants >/dev/null 2>&1 || true
+          fi
+          if ! have "$tip"; then
+            fail "the commit $(printf '%s' "$tip" | trailers_clean | cut -c1-12) is not in this clone and could not be fetched, so nothing was checked"
+            exit 1
+          fi
+          if ! nobase "$base" && ! have "$base"; then
+            if [ "$kind" = pr ]; then
+              fail "the base commit $(printf '%s' "$base" | trailers_clean | cut -c1-12) is not in this clone and could not be fetched, so nothing was checked"
+              exit 1
+            fi
+            say "the old tip of main ($(printf '%s' "$base" | trailers_clean | cut -c1-12)) is not in this clone (main was rewritten): checking the commits that no other branch has"
+            base=
+          fi
+          if nobase "$base"; then
+            # A new branch or a rewritten one: the commits main has and no other branch has. The clone of a push to main is the
+            # tip of main: take main's own ref away and read the other branches.
+            git fetch -q --no-tags origin '+refs/heads/*:refs/remotes/origin/*' >/dev/null 2>&1 || true
+            git update-ref -d refs/remotes/origin/main 2>/dev/null || true
+            git update-ref --no-deref -d refs/remotes/origin/HEAD 2>/dev/null || true
+            n=$(git rev-list --count "$tip" --not --remotes 2>/dev/null) || n=
+            label="the commits of $(git rev-parse --short "$tip") that no other branch has"
+          else
+            n=$(git rev-list --count "$base..$tip" 2>/dev/null) || n=
+            label="$(git rev-parse --short "$base")..$(git rev-parse --short "$tip")"
+          fi
+          if [ -z "$n" ]; then
+            fail "could not list the commits of $label, so nothing was checked"
+            exit 1
+          fi
+          if [ "$n" = 0 ]; then say "no commits in $label: nothing to check in commits"
+          else say "checking $n commit(s): $label"; fi
+          if [ "$n" != 0 ]; then
+            out=$(bash "$lib" range "$base" "$tip" 2>&1) && rc=0 || rc=$?
+            if [ "$rc" != 0 ] && [ "$rc" != 1 ]; then
+              fail "the commit check did not run (exit $rc), so nothing was checked"
+              exit 1
+            fi
+            if [ "$rc" = 1 ]; then
+              while IFS= read -r l; do
+                case "$l" in
+                  "  "*" line "*": "*) b=${l#  }; fail "commit ${b%% *} names an AI tool as a co-author or its source, in its message ${b#* }";;
+                  "  and "*" more") fail "and ${l#  and } lines like it in other commits";;
+                esac
+              done <<EOF
+          $out
+          EOF
+              if [ "$kind" = pr ]; then
+                hint "way out without a force-push: run this, then open a new pull request from the branch fixed and close this one:"
+                hint "  git fetch origin && git switch -c fixed $(git rev-parse --short "$base") && git merge --squash $(git rev-parse --short "$tip") && git commit -m \"what the change does\" && git push -u origin fixed"
+              else
+                hint "way out: main already has these commits and this check cannot undo that; whoever owns the repository decides whether to rewrite main (a force-push). Later pushes check only their own new commits"
+              fi
+            fi
+          fi
+          if [ "$kind" = pr ]; then
+            for part in title body; do
+              if [ "$part" = title ]; then text=$PR_TITLE; name="the pull request title"; else text=$PR_BODY; name="the pull request description"; fi
+              hits=$(printf '%s\n' "$text" | trailers_scan_text text) && continue
+              while IFS= read -r l; do
+                case "$l" in
+                  "  line "*": "*) fail "$name names an AI tool as a co-author or its source, in ${l#  }";;
+                  "  and "*" more") fail "and ${l#  and } lines like it in $name";;
+                esac
+              done <<EOF
+          $hits
+          EOF
+              hint "way out: edit $name on GitHub and delete that line; this check runs again by itself"
+            done
+          fi
+          if [ "$failed" = 1 ]; then exit 1; fi
+          say "no AI attribution lines found"
       - name: Kit syntax
         # Shell scripts only (by shebang): .uak/bin/uak-mcp is Python. Why (MLB hackathon): bash -n on it failed
         # every product PR after the v5 upgrade.
