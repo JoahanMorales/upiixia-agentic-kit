@@ -1,0 +1,3 @@
+# UAK-266: AST scan of every kit Python file plus three tiny subprocess writes; provisional
+ci 5
+windows 10

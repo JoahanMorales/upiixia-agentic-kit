@@ -1,0 +1,5 @@
+# measured 2026-12-04 47259587847
+# round 1 on CI, the maxima over runs 47221838379 and 47259587847: Linux 10, macOS 24 (19 in the second), Windows 68 seconds. Round 2 adds rows: the file takes 18.3 s here against 14.6 s for round 1 (x1.25), so each maximum below is round 1's x1.25, an estimate until a CI run measures it.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 13 s, macos 30 s, windows 85 s
+ci 38
+windows 107
