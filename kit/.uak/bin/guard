@@ -1032,28 +1032,85 @@ strip_prose() {
 check_prompt() {
   text=$1
   hit=
-  local m= at= t dec= pass src hits tok rest seg b l r num key x y f p v s w cur abs ms mode ph lk rem arg a ok nosym W e qp long K nk tl pos ci co \
-    sep pre n c four i ch re re_shape re_pw re_auth re_user \
-    P_LP='(' P_RP=')' sym='*[0-9!@#$%^&*_+?~-]*'   # ( ) as variables: bash 3.2 misparses them inside ${…}
-  # A hook gives the message as JSON, where a newline is the two characters \n: the first word of every line but the
-  # first then follows the letter n, and no word boundary saw it (2026-12-04: `line one\n` and a key, or `\npassword:
-  # hunter2!`, reached the agent). A text with a backslash is read twice, as it came and with \n, \r, \t and \/ read as
-  # JSON reads them; a finding in either holds it back. Builtins up to SHORT (see the top), one awk past it.
-  case "$text" in *\\*)
-    if [ "${#text}" -le "$SHORT" ]; then dec=${text//\\n/$NL}; dec=${dec//\\r/ }; dec=${dec//\\t/ }; dec=${dec//\\\//\/}
-    else dec=$(awk '{ gsub(/\\n/, "\n"); gsub(/\\[rt]/, " "); gsub(/\\\//, "/"); print }' <<< "$text"); fi
-    [ "$dec" != "$text" ] || dec=;;
+  local m= at= t dec cln= pass src hits tok rest seg b l r num key x y f p v s w cur abs ms mode ph lk rem arg a ok nosym W e qp long K nk tl pos ci co \
+    sep pre n c four i ch re re_shape re_pw re_auth re_user u rl \
+    P_LP='(' P_RP=')' P_RB='}' sym='*[0-9!@#$%^&*_+?~-]*' \
+    B64=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ A7=' !"#$%&'\''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~' \
+    CR=$'\r' TAB=$'\t' Z1=$'\xe2\x80\x8b' Z2=$'\xe2\x80\x8c' Z3=$'\xe2\x80\x8d' Z4=$'\xe2\x81\xa0' Z5=$'\xef\xbb\xbf' Z6=$'\xc2\xad'
+  # ( ) } as variables: bash 3.2 misparses them inside ${…}.
+  # ONE text is judged: the message as the person typed it. A hook gives it as JSON, where a newline is the two
+  # characters \n (a tab \t, a carriage return \r, a slash \/); check-prompt gives it as typed. Both are read as typed,
+  # so the two entries answer alike and a value ends where its line ends, however the line ended. Why (review of
+  # UAK-283, round 2): through the hook `DB_PASSWORD=${DB_PASSWORD}` and a second line was read as one value, the
+  # placeholder glued to \n and the next line, and held back; and `line one\n` then a key hid the key's word boundary
+  # behind the letter n. Main read the hook's text as it came: compose files whose `PASSWORD: ${X}` line is followed by
+  # an indented one were held back through the hook only. Builtins up to SHORT (see the top), one awk past it.
+  t=$text
+  case "$t" in *\\[nrt/]*)
+    if [ "${#t}" -le "$SHORT" ]; then t=${t//\\n/$NL}; t=${t//\\r/$CR}; t=${t//\\t/$TAB}; t=${t//\\\//\/}
+    else t=$(awk '{ gsub(/\\n/, "\n"); gsub(/\\r/, "\r"); gsub(/\\t/, "\t"); gsub(/\\\//, "/"); print }' <<< "$t"); fi;;
   esac
+  dec=$t
+  # A value split by a character nobody sees (zero-width space, non-joiner, joiner, word joiner, BOM, soft hyphen:
+  # `npm_` or `hf_` and a zero-width space in the token passed) is read a second time with them deleted (pass 2), by the
+  # key shapes and the rules this task adds; main's password rule reads only the text as it is. A place found there is
+  # counted without them (they take no column on the screen).
+  case "$t" in *"$Z1"*|*"$Z2"*|*"$Z3"*|*"$Z4"*|*"$Z5"*|*"$Z6"*)
+    if [ "${#t}" -le "$SHORT" ]; then cln=${t//"$Z1"/}; cln=${cln//"$Z2"/}; cln=${cln//"$Z3"/}; cln=${cln//"$Z4"/}; cln=${cln//"$Z5"/}; cln=${cln//"$Z6"/}
+    else cln=$(awk "{ gsub(/$Z1|$Z2|$Z3|$Z4|$Z5|$Z6/, \"\"); print }" <<< "$t"); fi;;
+  esac
+  # A placeholder, one judgement for every rule this task adds (an address's password, the value after Bearer, Basic
+  # or Token, curl -u's password). $1 the value, $2 the user beside it; 0 when it stands for a value instead of being
+  # one: empty; the user name again (guest:guest); ${NAME} (or ${NAME:-X} with X a placeholder, or cut before its }),
+  # $NAME, $(…), <words>, {NAME}, {{NAME}}, [WORDS], %NAME%, %s; code (a quote, a call, a lookup); a mask (*, x, ., #
+  # only) or a cut (…, ...); a default word (password, pass, secret, changeme, example, guest, postgres, root, admin,
+  # test, user, token, null, undefined…); a name in capitals (YOUR_TOKEN, PASSWORD); a word of letters, _ . and - that
+  # says it stands for one (your…, …here, …secret…, …token…, …password…, redacted, replace…).
+  prompt_ph() {
+    local v=$1 w x i c U=ABCDEFGHIJKLMNOPQRSTUVWXYZ L=abcdefghijklmnopqrstuvwxyz
+    [ -n "$v" ] || return 0
+    [ "${#v}" -le 200 ] || return 1
+    [ -z "${2:-}" ] || [ "$v" != "$2" ] || return 0
+    case "$v" in
+      '${'*) x=${v#??}; w=${x%%"$P_RB"*}
+        [ "${#w}" -lt "${#x}" ] || return 0   # cut before its }: a template the reader stopped in
+        [ -z "${x#"$w"?}" ] || return 1       # text glued after the }
+        x=${w%%[!A-Za-z0-9_.]*}; w=${w#"$x"}
+        case "$w" in '') return 0;; :-*|:=*) prompt_ph "${w#??}"; return;; -*|=*) prompt_ph "${w#?}"; return;; esac
+        return 0;;
+      '$('*|'$env:'*|'$_ENV'*|'$'[0-9]) return 0;;
+      '$'[A-Za-z_]*) x=${v#?}; x=${x#"${x%%[!A-Za-z0-9_]*}"}; [ -z "$x" ]; return;;
+      '<'*'>') x=${v#?}; x=${x%?}; case "$x" in [A-Za-z]*) case "$x" in *[!A-Za-z0-9_.-]*) return 1;; *) return 0;; esac;; esac; return 1;;
+      '{'*'}'|'['*']') x=${v#?}; x=${x%?}; x=${x#\{}; x=${x%"$P_RB"}
+        case "$x" in [A-Za-z_]*) case "$x" in *[!A-Za-z0-9_.-]*) return 1;; *) return 0;; esac;; esac; return 1;;
+      '%s'|'%('[A-Za-z_]*')s'|'%'[A-Za-z_]*'%') return 0;;
+      *[\"\'\`\(]*|*getenv*|*environ*|*process.env.*|*ENV\[*|*'...'*|*…*) return 0;;
+    esac
+    x=${v//[*xX.#]/}; [ -n "$x" ] || return 0   # kit-lint: ok (at most 200 characters, checked above)
+    case "$v" in *[!A-Z_]*) ;; *) return 0;; esac   # a NAME in capitals
+    w=$v
+    case "$w" in *[A-Z]*) w= i=0
+      while [ "$i" -lt "${#v}" ]; do c=${v:i:1}; case "$c" in [A-Z]) x=${U%%"$c"*}; c=${L:${#x}:1};; esac; w=$w$c; i=$((i + 1)); done;;
+    esac
+    case "$w" in password|pass|passwd|pwd|pw|secret|changeme|change_me|change-me|example|guest|postgres|postgresql|root| \
+      admin|administrator|test|testing|user|username|usuario|mysql|redis|mongo|mongodb|rabbitmq|demo|sample|dummy|default| \
+      foo|bar|baz|null|nil|none|undefined|token|apikey|api_key|key|value|string|redacted|hidden|masked|todo|tbd|replaceme| \
+      replace_me|contrase*a|clave|'open sesame') return 0;; esac
+    case "$w" in *[!a-z_.-]*) return 1;; esac   # a word, with no digit and nothing glued to it
+    case "$w" in *your*|*here|*password*|*passwd*|*secret*|*token*|*example*|*changeme*|*placeholder*|*redacted*|*replace*| \
+      *sample*|*dummy*|*fake*|*contrase*|*clave*|my_*|my-*) return 0;; esac
+    return 1
+  }
   # Shapes that are a secret by themselves: an address with a password (postgres://, mysql://, mongodb+srv://, redis://,
   # https://user:pass@host), a JWT, npm, Hugging Face and SendGrid tokens, and secret-scan's cloud secret on its line.
-  re_shape='[A-Za-z][A-Za-z0-9+.-]*://[^ :/@]*:[^ @/]+@|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}'
+  re_shape='[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]:/@]*:[^[:space:]@/]+@|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}'
   re_shape=$re_shape'|([Aa][Ww][Ss]_[Ss][Ee][Cc][Rr][Ee][Tt]_[Aa][Cc][Cc][Ee][Ss][Ss]_[Kk][Ee][Yy]|[Aa][Ww][Ss]_[Ss][Ee][Ss][Ss][Ii][Oo][Nn]_[Tt][Oo][Kk][Ee][Nn]|[Aa][Cc][Cc][Oo][Uu][Nn][Tt][Kk][Ee][Yy])[[:space:]"'"'"'=:]+[A-Za-z0-9+/=]{40,}'
   # The key word and what joins it to its value (the value is read after the match, from its line).
-  re_pw='(contrase(n|ñ|Ñ|\\u00f1|\\u00d1)a|password|passwd|clave)([[:space:]]+(de|of|for|del|para)[[:space:]]+[^[:space:]]+)?[[:space:]]*(:|=|[[:space:]](es|is|was|era|sera|será|serÁ|ser\\u00e1|ser\\u00c1|sudo|root|admin)[[:space:]:=]+)[[:space:]]*'
+  re_pw='(^|[^A-Za-z])(contrase(n|ñ|Ñ|\\u00f1|\\u00d1)a|password|passwd|clave)([[:space:]]+(de|of|for|del|para)[[:space:]]+[^[:space:]]+)?[[:space:]]*(:|=|[[:space:]](es|is|was|era|sera|será|serÁ|ser\\u00e1|ser\\u00c1|sudo|root|admin)[[:space:]:=]+)[[:space:]]*'
   re_auth='[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]["'"'"']?[[:space:]]*[:=][[:space:]]*[fF]?["'"'"'`]?([Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc]|[Tt][Oo][Kk][Ee][Nn])[[:space:]]+'
   re_user='[[:space:]](-u|--user)[[:space:]=]*["'"'"']?'
   for pass in 1 2; do
-    if [ "$pass" = 1 ]; then t=$text; else [ -n "$dec" ] || break; t=$dec; fi
+    if [ "$pass" = 1 ]; then t=$dec; else [ -n "$cln" ] || break; t=$cln; fi
     m= at= qp=-1 nk= tl=${#t}
     # Keys. A key starts at a word boundary, except sk-proj-, sk-svcacct-, sk-ant- and sk- with 20 letters and digits,
     # which may follow anything (`Bearer%20`): the shapes secret_like (lib/core.sh) and secret-scan read
@@ -1102,7 +1159,7 @@ check_prompt() {
     [ -n "$hit" ] || case "$t" in *AKIA*|*ASIA*) m=$(grep -Eo 'AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}' <<< "$t") && hit='AWS key';; esac
     [ -n "$hit" ] || case "$t" in *AIza*) m=$(grep -Eo 'AIza[0-9A-Za-z_-]{35}' <<< "$t") && hit='Google API key';; esac
     [ -n "$hit" ] || case "$t" in *xox*|*xapp-*)
-      m=$(grep -Eo 'xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}' <<< "$t") && hit='Slack token';;
+      m=$(grep -Eo 'xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[0-9]-[A-Za-z0-9-]{10,}' <<< "$t") && hit='Slack token';;
     esac
     # A private key's header anywhere before PRIVATE KEY (secret_like's rule; a PGP block ends in "KEY BLOCK-----").
     [ -n "$hit" ] || case "$t" in *'-----BEGIN '*'PRIVATE KEY'*)
@@ -1111,19 +1168,12 @@ check_prompt() {
     esac
     [ -n "$hit" ] || case "$t" in *://*|*eyJ*|*npm_*|*hf_*|*SG.*|*[Aa][Ww][Ss]_*|*[Aa][Cc][Cc][Oo][Uu][Nn][Tt][Kk][Ee][Yy]*)
       # An address whose password is a placeholder passes (postgres://user:password@localhost in every .env.example;
-      # the human, 2026-12-04): what a header and curl -u let pass too, below (ph).
+      # the human, 2026-12-04), as a header's and curl -u's do (prompt_ph).
       while IFS= read -r m; do
         [ -n "$m" ] || continue
         case "$m" in *://*)
-          r=${m#*://}; r=${r#*:}; r=${r%@}; ph=
-          case "$r" in
-            '<'*'>') r=${r#?}; r=${r%?}; case "$r" in ''|[!A-Za-z]*|*[!A-Za-z0-9_.-]*) ;; *) ph=y;; esac;;
-            '${'*'}') r=${r#??}; r=${r%?}; case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) ph=y;; esac;;
-            '$'*) r=${r#?}; case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) ph=y;; esac;;
-            *[!*]*) case "$r" in [Pp][Aa][Ss][Ss]|[Pp][Aa][Ss][Ss][Ww][Oo][Rr][Dd]|[Ss][Ee][Cc][Rr][Ee][Tt]|[Cc][Hh][Aa][Nn][Gg][Ee][Mm][Ee]|[Ee][Xx][Aa][Mm][Pp][Ll][Ee]) ph=y;; esac;;
-            *) ph=y;;
-          esac
-          [ -z "$ph" ] || continue;;
+          r=${m#*://}; u=${r%%:*}; r=${r#*:}; r=${r%@}
+          ! prompt_ph "$r" "$u" || continue;;
         esac
         case "$m" in
           *://*) hit='address with a password';; eyJ*) hit='JWT';; npm_*) hit='npm token';; hf_*) hit='Hugging Face token';;
@@ -1141,10 +1191,9 @@ check_prompt() {
       [ -z "$hit" ] || break
       hits=
       if [ "$src" = pw ]; then
+        [ "$pass" = 1 ] || continue
         case "$t" in *[Pp][Aa][Ss][Ss][Ww]*|*[Cc][Ll][Aa][Vv][Ee]*|*[Cc][Oo][Nn][Tt][Rr][Aa][Ss][Ee]*) hits=$(grep -Eio "$re_pw" <<< "$t");; esac
       else
-        # Never looked for before: read in the text as JSON reads it, so a hook's \n is never part of a value.
-        [ "$pass" = 2 ] || [ -z "$dec" ] || continue
         re=
         case "$t" in *[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]*) re=$re_auth;; esac
         case "$t" in *curl*) re=${re:+$re|}$re_user;; esac
@@ -1169,6 +1218,8 @@ check_prompt() {
         fi
         [ "${#pre}" -lt "${#cur}" ] || { m=$p hit=secret; break; }
         ms=$((pos + ${#pre})) pos=$((pos + ${#pre} + ${#p}))
+        # The key word's match starts with the character before it, as main's: the place shown is the word's.
+        [ "$src" != pw ] || case "$p" in [A-Za-z]*) ;; *) ms=$((ms + 1));; esac
         ci=$((pos / 4096)) co=$((pos % 4096)); cur=${K[ci]:co}${K[ci+1]-}${K[ci+2]-}; abs=$pos
         # A value is read in the next 4 KB of the text (W): one that runs past them is held back.
         if [ "$src" = pw ]; then
@@ -1189,15 +1240,18 @@ check_prompt() {
           esac
           w=${cur:0:4097}
         fi
-        # The value: up to a space (in a header or after -u, up to a quote too: `"Bearer " + token`).
+        # The value: up to a space (in a header or after -u, up to a quote too: `"Bearer " + token`). A quote first
+        # opens the value, unless the scheme stood inside quotes: then it closes them (`="Bearer "+n.token`, round 3).
         lk= nosym= ok= W=${#cur}; [ "$W" -le 4097 ] || W=4097
         case "$mode" in
-          auth|user) w=${w#[\"\'\`]}; v=${w%%[[:space:]\"\'\`]*};;
+          auth|user) case "$mode$p" in auth*[\"\'\`][BbTt][EeAaOo]*) ;; *) w=${w#[\"\'\`]};; esac; v=${w%%[[:space:]\"\'\`]*};;
           *) v=${w%%[[:space:]]*};;
         esac
         long=; [ "$W" -le 4096 ] || [ "${#v}" -lt "${#w}" ] || long=y
         case "$mode" in
           code|sentence)
+            # As main reads it: the word after the key word (6 or more characters), its value after its last : or =.
+            rl=${#v} v=${v##*[:=]}
             case "$v" in $sym) ;; *) nosym=y;; esac
             s=${v#[\"\'\`]}; s=${s%[;,]}; s=${s%[\"\'\`]};;   # as before
           user) case "$v" in *:*) s=${v#*:};; *) continue;; esac;;
@@ -1206,7 +1260,7 @@ check_prompt() {
         # A lookup passes only when the value IS the lookup: getenv(…), process.env.NAME, ENV[…], os.environ[…] or
         # os.environ.get(…), the four that passed as code before, each of one name; it ends where the call or the name
         # ends, and what follows is judged as a value (`getenv(x)hunter2` passed as code, review of UAK-251).
-        [ "$mode" = sentence ] || while :; do
+        [ "$mode" != code ] || while :; do
           case "$s" in
             os.environ\[*) x=${s#os.environ?}; arg=${x%%\]*};;
             os.environ.get\(*) x=${s#os.environ.get?}; arg=${x%%"$P_RP"*};;
@@ -1250,9 +1304,9 @@ check_prompt() {
         [ -z "$long" ] || mode=long$mode
         case "$mode" in
           code|sentence)
-            [ "${#v}" -ge 6 ] || continue   # as before: shorter than 6, or no digit and no symbol, is not a password,
+            [ "$rl" -ge 6 ] || continue   # as before: shorter than 6, or no digit and no symbol, is not a password,
             [ -z "$nosym" ] || [ "$mode$lk" = codey ] || continue   # but a lookup is read on: getenv("A") || "x"
-            [ -n "$nosym" ] || case "$v" in *,*) at=$ms m=$p hit=password; break;; esac   # a comma: a default
+            [ -n "$nosym" ] || case "$v" in *,*) at=$ms m=${p#[!A-Za-z]} hit=password; break;; esac   # a comma: a default
             if [ "$mode" = sentence ]; then [ "$ph" != sentence ] || ok=y
             else case "$s" in *[\"\'\`]*) ;; *)   # a quote in what is left: a literal, held back
               case "$ph" in sentence|dollar|code) ok=y;; esac
@@ -1261,14 +1315,37 @@ check_prompt() {
               [ -z "$lk" ] || case "$s" in $sym) ;; *) ok=y;; esac;;
             esac; fi;;
           long*) ;;
-          *) if [ -z "$s" ]; then ok=y   # no value, or exactly a lookup
-            elif [ -z "$lk" ]; then case "$mode$ph" in *sentence|*dollar|authauth|*word) ok=y;; esac; fi;;
+          user) ! prompt_ph "$s" "${v%%:*}" || ok=y;;
+          *) case "$p" in
+              *[Bb][Aa][Ss][Ii][Cc][[:space:]]*)
+                # Basic: base64 of user:password, the password judged as curl -u's. A word that is not base64 is prose
+                # (`Basic authentication`); base64 of text with no colon is not a pair; bytes that are not text, an
+                # opaque value of 16 or more.
+                x=$s; while :; do case "$x" in *=) x=${x%=};; *) break;; esac; done
+                case "$x" in ''|*[!A-Za-z0-9+/]*) ok=y;; *)
+                  if [ "${#x}" -le 400 ]; then
+                    y= f=0 n=0 i=0 a=
+                    while [ "$i" -lt "${#x}" ]; do
+                      ch=${x:i:1}; ch=${B64%%"$ch"*}; f=$(((f << 6) | ${#ch})) n=$((n + 6)) i=$((i + 1))
+                      if [ "$n" -ge 8 ]; then
+                        n=$((n - 8)) c=$(((f >> n) & 255)); f=$((f & ((1 << n) - 1)))
+                        if [ "$c" -ge 32 ] && [ "$c" -le 126 ]; then y=$y${A7:c-32:1}; else a=y; break; fi
+                      fi
+                    done
+                    if [ -z "$a" ]; then case "$y" in *:*) ! prompt_ph "${y#*:}" "${y%%:*}" || ok=y;; *) ok=y;; esac
+                    else [ "${#x}" -ge 16 ] || ok=y; fi
+                  fi;;
+                esac;;
+              # Bearer and Token: a placeholder, fewer than 12 characters, or lower-case letters only (a word, as in
+              # `the Authorization: Bearer scheme is…`) is not a token.
+              *) if prompt_ph "$s" || [ "${#s}" -lt 12 ]; then ok=y; else case "$s" in *[!a-z-]*) ;; *) ok=y;; esac; fi;;
+            esac;;
         esac
         # A value that passes still counts when its line goes on with a quote: a default such as `|| "hunter2!"`.
         # qp: the first quote, backslash (a hook's \n) or newline from a place on, kept for the next value.
         if [ -n "$ok" ]; then
           case "$mode" in auth|user) ;; *)
-            e=$((abs + W - ${#w} + ${#v}))
+            e=$((abs + W - ${#w} + rl))
             while :; do
               if [ "$e" -gt "$qp" ]; then
                 qp=$e
@@ -1292,7 +1369,7 @@ check_prompt() {
         [ -n "$ok" ] && continue
         at=$ms m=$p mode=${mode#long}
         case "$mode" in
-          code|sentence) hit=password;;
+          code|sentence) m=${p#[!A-Za-z]} hit=password;;
           user) at=$((ms + 1)) m=${p#?} hit='password in curl -u';;
           *) hit='Authorization header';;
         esac

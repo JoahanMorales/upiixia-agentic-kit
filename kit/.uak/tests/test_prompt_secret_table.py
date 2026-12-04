@@ -240,6 +240,7 @@ TESTS = [code_that_reads_a_password_passes, a_placeholder_password_passes, a_rea
 # `nothing_held_back_today_passes` runs main's check_prompt of 2026-12-04 (kept below as data: an installed kit has no
 # git history) and this one over the same inputs: what main held back and this one lets through must be exactly
 # INTENDED_PASSES (none), and what this one holds back more must be a kind or a sentence the task names.
+import base64  # noqa: E402
 import re  # noqa: E402
 import time  # noqa: E402
 
@@ -264,6 +265,20 @@ def b64(n, seed):
 
 
 PW = "p4ss" + mixed(12, 300)
+# Characters nobody sees: zero-width space, non-joiner, joiner, word joiner, BOM, soft hyphen.
+HIDDEN = ["\u200b", "\u200c", "\u200d", "\u2060", "\ufeff", "\u00ad"]
+
+
+def glue(text, z):
+    """TEXT with Z put in the middle of its last word (the value)."""
+    head, _, word = text.rpartition(" ")
+    return head + (" " if head else "") + word[:len(word) // 2] + z + word[len(word) // 2:]
+
+
+def basic(user, password):
+    return base64.b64encode(("%s:%s" % (user, password)).encode("utf-8")).decode("ascii")
+
+
 JWT = "ey" + "J" + mixed(24, 301) + ".ey" + "J" + mixed(40, 302) + "." + mixed(43, 303)
 JWT_TWO = "ey" + "J" + mixed(24, 304) + ".ey" + "J" + mixed(40, 305)
 NPM = "np" + "m_" + mixed(36, 306)
@@ -313,16 +328,16 @@ HELD = [
     ("address", "git clone " + ADDRESSES[7], "address with a password"),
     ("address", '{"url": "' + ADDRESSES[0] + '"}', "address with a password"),
     ("header", "Authorization: Bearer " + mixed(32, 320), "Authorization header"),
-    ("header", "curl -H 'Authorization: Bearer abc.def.ghi' https://api.example.com", "Authorization header"),
+    ("header", "curl -H 'Authorization: Bearer " + mixed(24, 325) + "' https://api.example.com", "Authorization header"),
     ("header", 'headers = {"Authorization": "Bearer ' + letters_only(40, 321) + '"}', "Authorization header"),
     ("header", "authorization: basic " + b64(24, 322), "Authorization header"),
     ("header", "AUTHORIZATION: BEARER " + mixed(30, 323), "Authorization header"),
     ("header", 'Authorization: Bearer "' + mixed(30, 324) + '"', "Authorization header"),
-    ("header", "Authorization: Bearer <token>x", "Authorization header"),
-    ("header", "Authorization: Bearer $TOKEN-prod", "Authorization header"),
+    ("header", "Authorization: Bearer <token>" + mixed(14, 326), "Authorization header"),
+    ("header", "Authorization: Bearer $TOKEN-" + mixed(14, 327), "Authorization header"),
     ("header", "curl -u admin:hunter2 https://api.example.com", "password in curl -u"),
     ("header", "curl --user deploy:S3cret https://api.example.com", "password in curl -u"),
-    ("header", "curl -sS -uadmin:pw https://api.example.com", "password in curl -u"),
+    ("header", "curl -sS -uadmin:hunter2 https://api.example.com", "password in curl -u"),
     ("header", 'curl -u "admin:correct horse" https://x', "password in curl -u"),
     ("header", "curl -u admin:$PASS-prod https://x", "password in curl -u"),
     ("token", "token " + JWT, "JWT"),
@@ -341,13 +356,17 @@ HELD = [
     ("token", "CONTRASEÑA = Mexico#1", "password"),
     ("token", "LA CONTRASEÑA ES Mexico_lindo", "password"),
     # A placeholder after Bearer or curl -u passes; text glued to it does not.
-    ("header", "Authorization: Bearer password1", "Authorization header"),
     ("header", "curl -u admin:<password>x https://x", "password in curl -u"),
-    ("header", "Authorization: Basic <dXNlcjpwYXNz!>", "Authorization header"),
     ("address", "postgres" + "://user:<password>x@db/app", "address with a password"),
-    ("address", "postgres" + "://user:passwords@db/app", "address with a password"),
     ("address", "postgres" + "://user:${DB_PASS}2@db/app", "address with a password"),
-]
+    # Round 3: Basic is base64 of user:password, the password judged as curl -u's; a ${…} default is judged too.
+    ("header", "Authorization: Basic " + basic("deploy", PW), "Authorization header"),
+    ("header", "Authorization: Basic " + basic("admin", "hunter2"), "Authorization header"),
+    ("address", "postgres" + "://u:${DB_PASS:-" + PW + "}@db/app", "address with a password"),
+    # A value of a new kind split by a character nobody sees, held back as the same value without it.
+] + [("token", glue(t, z), k) for z in HIDDEN for t, k in (
+    (NPM, "npm token"), (HF, "Hugging Face token"), (SENDGRID, "SendGrid key"), (JWT, "JWT"),
+    ("DATABASE_URL=" + ADDRESSES[0], "address with a password"), ("Authorization: Bearer " + mixed(30, 328), "Authorization header"))]
 # (tag, text): passes. What the task names, and what passed after UAK-251 and still must.
 PASSES = [
     ("sentence", "the password is <your-password>"),
@@ -432,6 +451,32 @@ PASSES = [
     ("header", "curl -u user:pass https://api.example.com"),
     ("header", "curl -u admin:password https://x"),
     ("header", "curl -u $USER:<password> https://x"),
+    # Round 3 (review of round 2): a placeholder after Bearer, Basic or Token, in an address or after curl -u is one
+    # judgement (prompt_ph in the guard); prose and words that are not a token pass.
+    ("header", "Authorization: Bearer YOUR_TOKEN"), ("header", "Authorization: Bearer your_token_here"),
+    ("header", "Authorization: Bearer undefined"), ("header", "Authorization: Bearer null"),
+    ("header", "Authorization: Bearer [REDACTED]"), ("header", "Authorization: Bearer {{token}}"),
+    ("header", "Authorization: Bearer ${localStorage.getItem('token')}"),
+    ("header", "headers: { Authorization: `Bearer ${localStorage.getItem(\"token\")}` }"),
+    ("header", "The Authorization: Bearer scheme is defined in RFC 6750"),
+    ("header", "Authorization: Basic base64(user:pass)"), ("header", "Authorization: Basic " + basic("user", "pass")),
+    ("header", "Authorization: Basic " + basic("admin", "admin")), ("header", "Authorization: Basic authentication is weak"),
+    ("header", "Authorization: Basic " + basic("Aladdin", "open sesame")),
+    ("header", "curl -H 'Authorization: Bearer abc.def.ghi' https://api.example.com"),
+    ("header", "Authorization: Bearer password1"), ("header", "Authorization: Bearer eyJhbGciOi..."),
+    ("header", 'o.headers.Authorization="Bearer "+n.token,o.headers["X-Id"]=n.id'),
+    ("header", "Authorization: Token token=\"YOUR_TOKEN\""), ("header", "curl -u elastic:changeme https://x"),
+    ("header", "curl -u api:YOUR_API_KEY https://x"), ("header", "curl -u guest:guest https://x"),
+    ("address", "postgresql" + "://postgres:postgres@localhost:5432/app"), ("address", "amqp" + "://guest:guest@rabbit:5672"),
+    ("address", "mysql" + "://root:root@127.0.0.1:3306/shop"), ("address", "postgres" + "://app:app@db/app"),
+    ("address", "postgres" + "://user:passwords@db/app"), ("address", "postgres" + "://postgres:mysecretpassword@localhost"),
+    ("address", "postgresql" + "://postgres:[YOUR-PASSWORD]@db.example.supabase.co:5432/postgres"),
+    ("address", 'f"postgresql' + '://{user}:{password}@{host}/{db}"'), ("address", "postgres" + "://u:%s@h/db"),
+    ("address", "postgres" + "://u:${DB_PASS:-}@db/app"), ("address", "git clone https" + "://<user>:<token>@github.com/o/r.git"),
+    ("address", "postgres" + "://usuario:contraseña@localhost/db"),
+    # As main reads the key word: at a word's start (`enclave` is not `clave`), its value after the last : or = of the
+    # word after it (round 3: the minified line was held back for the comma of `"",user:""`).
+    ("json", "enclave: Abc12345"), ("json", '(()=>{var e={password:"",user:""};window.__cfg=e})();'),
     # What the rules that guess held back (removed, 2026-12-04): judged as main judges them.
     ("token", "const API_KEY = import.meta.env.VITE_API_KEY"),
     ("token", "SECRET_KEY = None"),
@@ -585,8 +630,13 @@ NEW_HELD = {"accepted-sentence", "contrived", "segmented"}
 
 # What main held back and this task lets through: none. A pass added on purpose is a row here and a change of this
 # number.
-INTENDED_PASSES = {}
-INTENDED_COUNT = 0
+INTENDED_PASSES = {
+    # Round 3: main read the two characters \n as part of the value (`%s\n",` has a comma: a default) and held it back;
+    # through the hook a newline arrives as those two characters, so the text is read with \n as a line's end, and a
+    # value ends there (the review of round 2): the value is `%s`, a placeholder too short to be a password.
+    'printf("password: %s\\n", masked);': "a value ends at \\n as at a newline",
+}
+INTENDED_COUNT = 1
 
 # Every key shape the three readers know, and the shapes this task adds, in every placement: what stands before or
 # after it (UAK-252's placements and glue), in a sentence, after a key word, in a JSON string, on a second line as the hook
@@ -630,6 +680,7 @@ def differential_inputs(wide=False):
     items += [(tag, t) for tag, t in REVIEW]
     items += [("key", t) for t in key_placements()]
     items += [("password", tpl % v) for tpl in PASSWORD_TEMPLATES for v in PASSWORD_VALUES]
+    items += [("must-pass", t) for t in REJECTED_ROUND_2]
     seen, out = set(), []
     for tag, t in items:
         if t not in seen:
@@ -743,7 +794,7 @@ def what_is_shown_is_clean(ctx):
             wrong.append("%r: want %r in %r" % (text, four, out.stderr[:200]))
     junk = "".join(chr(c) for c in list(range(1, 9)) + list(range(11, 32)) + [127])
     for text in (junk + "\npassword: hunter2!" + junk, "\x1b]0;x\x07" + "AK" + "IA" + upper(16, 352) + "\x1b[2J",
-                 "\x1b[31m" + NPM + "\x08\x08", junk + "\n" + "Authorization: Bearer " + junk + mixed(20, 353),
+                 "\x1b[31m" + NPM + "\x08\x08", junk + "\n" + "Authorization: Bearer " + mixed(20, 353) + junk,
                  "\x1b[31m" + "postgres" + "://u:" + PW + "@h\x07", "curl -u\x0b\x0cadmin:hunter2 https://x"):
         (ctx["tmp"] / "junk.txt").write_bytes(text.encode("utf-8"))
         out = subprocess.run([ctx["bash"], "-c", '"$1" check-prompt "$(cat junk.txt)"', "guard", guard(ctx["pkg"])],
@@ -1001,9 +1052,9 @@ def ordinary_code_and_examples_pass_as_on_main(ctx):
             wrong.append("held back now (%s): %r" % (kind_of(line), agree.shown(t)))
         elif kind is not None and (a != 2 or kind_of(line) != kind):
             wrong.append("%r: rc %d %s, want %s" % (agree.shown(t), a, kind_of(line), kind))
-    # Not the docker-compose file: through the hook its newlines are \n, and main holds back
-    # `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n` as it came, as this one does (a follow-up, not a rule of this task).
-    for snip in [x for x in SNIPPETS if x is not COMPOSE]:
+    # The docker-compose file too (round 3): main holds `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n` back through the hook
+    # only, reading \n and the next line as part of the value; the text is now judged as typed.
+    for snip in SNIPPETS:
         out = hook(ctx, snip)
         if out.returncode != 0:
             wrong.append("the hook held back %r: %s" % (snip[:40], out.stderr[:160]))
@@ -1040,10 +1091,94 @@ def a_value_across_two_pieces_is_read(ctx):
         len(texts), took)
 
 
+# ---- the two entries answer alike (round 3) ----
+# Review of round 2 (2026-12-04): through `guard prompt`, where the harness's JSON gives a newline as the two characters
+# \n, `DB_PASSWORD=${DB_PASSWORD}` and a second line `DB_USER=app` was held back (the placeholder was read together with
+# \n and the next line); check-prompt, given a real newline, let it pass, and the tests read only check-prompt. Every
+# row of this file's tables goes through both entries, alone and in four forms of several lines, and gets one answer:
+# the row's own, with the same kind.
+REJECTED_ROUND_2 = [
+    "DB_PASSWORD=${DB_PASSWORD}\nDB_USER=app", "DB_PASSWORD=<password>\nDB_USER=app", "DB_PASSWORD=********\nDB_USER=app",
+    "DB_PASSWORD=$DB_PASSWORD\nDB_USER=app", "password: ${DB_PASS}\nuser: app", "MYSQL_PASSWORD: <password>\nMYSQL_USER: app",
+    "password = os.getenv('X')\nuser = 'a'", "POSTGRES_PASSWORD=${POSTGRES_PASSWORD}\nPOSTGRES_USER=postgres",
+    "services:\n  db:\n    environment:\n      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n      POSTGRES_USER: app",
+    "stringData:\n  password: ${DB_PASSWORD}\n  username: app", "  password: $DB_PASS\n  user: app",
+    "printf(\"password: %s\\n\", masked);"]
+
+
+def forms(text):
+    """TEXT alone, followed by an ordinary line, preceded by one, between two lines ended by CRLF, and tab-indented."""
+    return [text, text + "\nuser = 'app'", "first line\n" + text, "first line\r\n" + text + "\r\nlast line",
+            "\t" + text + "\n\tnext: 1"]
+
+
+def entry_rows():
+    """(text, kind): every row of the tables, the kind None when it passes."""
+    rows = [(t, k) for _, t, k, _ in BLOCK] + [(t, None) for _, t in PASS] + [(t, k) for _, t, k in HELD]
+    rows += [(t, None) for _, t in PASSES] + [(t, k) for t, k in ORDINARY] + [(t, None) for t in REJECTED_ROUND_2]
+    return rows
+
+
+def answers(ctx, texts, entry):
+    """[(exit code, kind)] of the guard's own entry over each text, in one bash: `check` calls check_prompt with the
+    text as typed (check-prompt); `hook` gives it the JSON the harness sends (a newline as \\n), read by the guard's
+    json_field_var, as `guard prompt` does."""
+    text = (ctx["pkg"] / ".uak/bin/guard").read_text(encoding="utf-8")
+    parts = [function_source(ctx).replace("  exit 2\n}", "  return 2\n}")]
+    for name in ("json_field", "json_field_var"):
+        m = re.search(r"^%s\(\) \{.*?\n.*?^\}\n" % name, text, re.M | re.S)
+        expect(m, "%s is not in the guard" % name)
+        parts.append(m.group(0))
+    m = re.search(r"^P_ESC=.*\n", text, re.M)
+    expect(m, "P_ESC is not in the guard")
+    parts.append(m.group(0))
+    ctx["runs"] = ctx.get("runs", 0) + 1
+    n = ctx["runs"]
+    (ctx["tmp"] / ("entry-%d.sh" % n)).write_text("".join(parts), encoding="utf-8", newline="\n")
+    items = [json.dumps({"prompt": t}, ensure_ascii=False) if entry == "hook" else t for t in texts]
+    (ctx["tmp"] / ("entry-in-%d" % n)).write_bytes(b"".join(t.encode("utf-8") + b"\0" for t in items))
+    drive = ('set -u; LC_ALL=C; export LC_ALL; NL=$\'\\n\'; SHORT=1024; [ "${BASH_VERSINFO[0]}" -ge 4 ] || SHORT=0; '
+             'SHORT=${UAK_TEST_SHORT:-$SHORT}; here=.; bash() { :; }; . "./$1"; '
+             'while IFS= read -r -d "" t; do if [ "$3" = hook ]; then json_field_var prompt "$t"; t=$JF; fi; '
+             'check_prompt "$t" 2> err.txt; rc=$?; line=; IFS= read -r line < err.txt || :; printf "%s\\t%s\\n" "$rc" "$line"; '
+             'done < "$2"')
+    out = subprocess.run([ctx["bash"], "-c", drive, "drive", "entry-%d.sh" % n, "entry-in-%d" % n, entry], capture_output=True,
+                         cwd=str(ctx["tmp"]), env=env(), timeout=1800)
+    rows = out.stdout.decode("utf-8", "replace").split("\n")[:-1]
+    expect(len(rows) == len(texts), "the driver answered %d of %d texts: %s" % (len(rows), len(texts),
+                                                                               out.stderr.decode("utf-8", "replace")[-400:]))
+    return [(int(r.split("\t", 1)[0]), kind_of(r.split("\t", 1)[1])) for r in rows]
+
+
+def both_entries_give_one_answer(ctx):
+    """Each row of the tables, in its five forms, through check-prompt (real newlines) and through the hook (the
+    harness's JSON): the same exit code and kind from both, and the row's own answer. Then the rows of the review of round
+    2 through the guard itself, `guard prompt` and `guard check-prompt` (the driver above is that code, read from it)."""
+    items = [(f, k) for t, k in entry_rows() for f in forms(t)]
+    if os.name == "nt":
+        items = items[::19]   # a program costs 20-50 ms on Git Bash: one in 19, each form in turn
+    texts = [t for t, _ in items]
+    typed, hooked = answers(ctx, texts, "check"), answers(ctx, texts, "hook")
+    wrong = []
+    for (text, kind), a, b in zip(items, typed, hooked):
+        want = (2, kind) if kind else (0, None)
+        if a != b or a != want:
+            wrong.append("%r: check-prompt %s, hook %s, want %s" % (agree.shown(text), a, b, want))
+    rejected = REJECTED_ROUND_2[:4 if os.name == "nt" else 8]
+    for text in rejected:
+        for how in (hook, check_file):
+            out = how(ctx, text)
+            if out.returncode != 0:
+                wrong.append("guard %s %r held back: %s" % (how.__name__, text, out.stderr[:160]))
+    expect(len(items) >= (2000 if os.name != "nt" else 100) and not wrong, "; ".join(wrong[:30]) or "%d texts" % len(items))
+    return "%d texts (rows in five forms), one answer from both entries; %d rows of round 2 pass through the guard" % (
+        len(items), len(rejected))
+
+
 TESTS += [a_password_said_in_a_sentence_is_held_back, a_value_must_be_the_lookup, a_long_message_is_answered_quickly,
           a_match_costs_the_same_in_a_longer_message, an_address_with_a_password_is_held_back, a_bearer_line_is_held_back, a_token_of_another_service_is_held_back,
           ordinary_code_and_examples_pass_as_on_main, a_value_across_two_pieces_is_read, what_passed_still_passes, nothing_held_back_today_passes,
-          a_line_of_a_hook_message_is_read, what_is_shown_is_clean]
+          a_line_of_a_hook_message_is_read, what_is_shown_is_clean, both_entries_give_one_answer]
 
 
 def review_table(ctx, wide):
