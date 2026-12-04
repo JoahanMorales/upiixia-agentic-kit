@@ -81,10 +81,18 @@
   }
   // Only the human queue is a person's job (a merge waiting for the queue is not), and reasons carry no disk path.
   function humanQueue(d) { return openHumanQueue(d.queue, d.tasks); }
+  // Text between a pair of backticks is a command a person pastes: it stays whole (UAK-261: `--path /api/queue` showed as
+  // `--path queue`). Outside the pairs (and after an unclosed backtick) the "(log: …)" note goes and a path keeps its last
+  // part; a path right after a backtick is kept. setup.py's without_paths does the same.
   function noPath(text) {
-    return String(text || "").replace(/\s*\(log: [^)]*\)/g, "").replace(/(^|[\s"'=])(?:[A-Za-z]:[\\/]|\/)[^\s;,()]+/g, function (m, pre) {
-      var parts = m.slice(pre.length).replace(/[\\/]+$/, "").split(/[\\/]/); return pre + (parts[parts.length - 1] || "…");
-    });
+    var seg = String(text || "").split("`");
+    return seg.map(function (s, i) {
+      if (i % 2 && i < seg.length - 1) return s;
+      return s.replace(/\s*\(log: [^)]*\)/g, "").replace(/(^|[\s"'=])(?:[A-Za-z]:[\\/]|\/)[^\s;,()]+/g, function (m, pre, at) {
+        if (i && !at && !pre) return m;
+        var parts = m.slice(pre.length).replace(/[\\/]+$/, "").split(/[\\/]/); return pre + (parts[parts.length - 1] || "…");
+      });
+    }).join("`");
   }
   function frozenNow(d) { return !!d.freeze && d.freeze <= Math.max(d.generated, Math.floor(Date.now() / 1000)); }
   function viewHeading(v, text) { v.appendChild(h("h2", { "class": "sr-only", id: "view-h", text: text })); }

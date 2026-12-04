@@ -1411,9 +1411,18 @@ LOG_NOTE = re.compile(r"\s*\(log: [^)]*\)")
 
 
 def without_paths(text):
-    """UI-023 (B-07): a reason shown on the page names files, never where they are on someone's disk."""
-    text = LOG_NOTE.sub("", str(text or ""))
-    return ABSOLUTE_PATH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", text).strip()
+    """UI-023 (B-07): a reason shown on the page names files, never where they are on someone's disk.
+    Text between a pair of backticks is a command a person pastes and stays whole (UAK-261: `--path /api/queue` showed as
+    `--path queue`); outside the pairs, and after an unclosed backtick, the log note goes and a path keeps its last part,
+    except a path right after a backtick. The page's noPath (pages/dash/js-03-helpers.js) does the same."""
+    seg = str(text or "").split("`")
+
+    def short(i, s):
+        if i % 2 and i < len(seg) - 1:
+            return s
+        return ABSOLUTE_PATH.sub(lambda m: m.group(0) if i and not m.start() else
+                                 re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", LOG_NOTE.sub("", s))
+    return "`".join(short(i, s) for i, s in enumerate(seg)).strip()
 
 
 # Why the merge gate handed a task to a person, as one plain sentence each (Spanish pairs in workspace.js).

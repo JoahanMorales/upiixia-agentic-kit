@@ -9,17 +9,36 @@ works there, a human merge on the forge (a merge commit or a squash) and `uak in
 command the reason prints and checks that the work then goes on.
 Real Git, a local bare remote, the real gate; the smoke case uses the kit's real smoke and a stdlib Python server."""
 import argparse
+import importlib.util
+import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 import time
 from pathlib import Path
 
+import test_dashboard_layout as layout
+import test_dashboard_truth as truth
 import test_review_merge as rm
 import test_smoke_onboarding as tso
 from test_hack import Runner, expect, resolve_binary
 
 MERGE_ENV = {"UAK_REMOTE": "origin", "UAK_HUMAN": ""}
+SHOTS = os.environ.get("UAK_SHOTS", "")
+# What the gate printed in the cases above, kept for the card case: {name: reason}.
+REASONS = {}
+
+
+def commands_of(reason):
+    """The commands a reason marks for pasting: the text between each pair of backticks."""
+    return re.findall(r"`([^`]*)`", reason)
+
+
+def clean_joins(label, reason):
+    """The sentences of a reason are joined once: no '..' and no double space (a page drops the "(log: …)" note)."""
+    expect(".." not in reason and "  " not in reason, "%s: no '..' and no double space: %r" % (label, reason))
 
 
 def human_line(out):
@@ -92,7 +111,7 @@ def forge_merge(f, squash):
 
 
 def paste_integrate(f, reason, now):
-    m = re.search(r"then (bash \.uak/bin/uak integrate HACK-001) records it", reason)
+    m = re.search(r"then `(bash \.uak/bin/uak integrate HACK-001)` records it", reason)
     expect(m, "the reason prints the integrate command: " + reason)
     out = f.r.run([f.r.bash, "-c", m.group(1)], cwd=f.worktrees[0],
                   env=dict(MERGE_ENV, UAK_AGENT="agent-1", UAK_NOW=str(now)), allowed=None)
@@ -104,6 +123,8 @@ def paste_integrate(f, reason, now):
 def a_lost_task_base_names_the_way_out(r):
     f, old = rewritten_base(r, "lost-base")
     reason = human_line(merge(f, 1000030))
+    REASONS["lost"] = reason
+    clean_joins("lost base", reason)
     expect(reason.startswith("Task-Base not available: "), "the first words stay: " + reason)
     for part in (old[:7], "rewritten or force-pushed", "neither the history of main nor the branch",
                  "merging main into the branch and handing in again keep that base",
@@ -121,6 +142,7 @@ def a_lost_task_base_names_the_way_out(r):
     hand_in(f, 1000031)
     rm.approve(f, "HACK-001", tip, now=1000032)
     again = human_line(merge(f, 1000033))
+    clean_joins("lost base, handed in again", again)
     expect(again.startswith("Task-Base not available: ") and old[:7] in again,
            "the gate answers the same after a base merge (%s) and a new hand-in: %s" % (took.stdout.strip(), again))
     # The way out, done: a merge commit on the forge, then the pasted command.
@@ -131,8 +153,23 @@ def a_lost_task_base_names_the_way_out(r):
     # No Task-Base recorded at all: the reason says that, never an empty SHA, and the decision is the same.
     set_claims_field(g, "tasks/HACK-001.md", "Task-Base", "")
     empty = human_line(merge(g, 1000030))
+    REASONS["none"] = empty
+    clean_joins("no base recorded", empty)
     expect(empty.startswith("Task-Base not available: ") and "no Task-Base is recorded for HACK-001" in empty and
            "claimed on  " not in empty and "bash .uak/bin/uak integrate HACK-001" in empty, "no recorded base: " + empty)
+    # A planted value with escape sequences (a colour, a window title): the reason says what it is, never shows its bytes.
+    set_claims_field(g, "tasks/HACK-001.md", "Task-Base", "\x1b[31m" + gold[:12] + "\x1b]0;owned\x07")
+    out = merge(g, 1000034)
+    planted = human_line(out)
+    clean_joins("a planted base", planted)
+    expect("the base recorded for HACK-001, a value that is not a commit id, is in neither" in planted,
+           "a value that is not a commit id is named so: " + planted)
+    q = g.show("queue/HACK-001.md")
+    for where, text in (("the terminal", out.stdout + out.stderr), ("the queue file", q)):
+        expect("\x1b" not in text and "\x07" not in text, "no escape byte reaches %s: %r" % (where, text[-600:]))
+    set_claims_field(g, "tasks/HACK-001.md", "Task-Base", "abc12")
+    short = human_line(merge(g, 1000035))
+    expect("HACK-001, a value that is not a commit id, is" in short, "fewer than 7 hex characters is no commit id: " + short)
     set_claims_field(g, "tasks/HACK-001.md", "Task-Base", gold)
     forge_merge(g, squash=True)
     paste_integrate(g, empty, 1000041)
@@ -176,9 +213,13 @@ def a_missing_smoke_project_names_init_smoke(r):
     rm.judge(f)
     rm.approve(f, "HACK-001", tip)
     reason = human_line(merge(f, 1000030, env))
-    today = "Smoke red or product unverified: PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project; exit 2. (log: "
-    expect(reason.startswith(today), "the first words and today's reason stay: " + reason)
-    for part in ("main has no .uak/bin/smoke-project", suggest,
+    REASONS["smoke"] = reason
+    clean_joins("no product smoke", reason)
+    today = "Smoke red or product unverified: PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project; exit 2. main has no "
+    expect(reason.startswith(today) and re.search(r"[^ ] \(log: [^)]*\)$", reason),
+           "the first words and today's reason stay, the log note last: " + reason)
+    expect(commands_of(reason) == [suggest], "the one command marked is uak start's line: %r" % commands_of(reason))
+    for part in ("main has no .uak/bin/smoke-project", "`%s`" % suggest,
                  "a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to main"):
         expect(part in reason, "the reason says %r: %s" % (part, reason))
     queued(f, reason)
@@ -207,7 +248,174 @@ def a_missing_smoke_project_names_init_smoke(r):
     return "init-smoke line printed, pasted, merged; another cause keeps today's reason"
 
 
-TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke)
+# ---------------------------------------------------------------- the card of the dashboard
+# main's two functions, verbatim (pages/dash/js-03-helpers.js#noPath, kit/.uak/bin/lib/setup.py#without_paths): a text with
+# no backtick reads exactly as before.
+MAIN_NOPATH_JS = r"""  function noPath(text) {
+    return String(text || "").replace(/\s*\(log: [^)]*\)/g, "").replace(/(^|[\s"'=])(?:[A-Za-z]:[\\/]|\/)[^\s;,()]+/g, function (m, pre) {
+      var parts = m.slice(pre.length).replace(/[\\/]+$/, "").split(/[\\/]/); return pre + (parts[parts.length - 1] || "…");
+    });
+  }"""
+MAIN_ABSOLUTE_PATH = re.compile(r"(?<![\w.:/\\])(?:[A-Za-z]:[\\/]|/)[^\s;,()]+")
+MAIN_LOG_NOTE = re.compile(r"\s*\(log: [^)]*\)")
+
+
+def main_without_paths(text):
+    text = MAIN_LOG_NOTE.sub("", str(text or ""))
+    return MAIN_ABSOLUTE_PATH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", text).strip()
+
+
+# Rows both functions must give exactly: pairs kept whole, the text outside shortened as before.
+EDGE_ROWS = (
+    ("run `bash x --path /a/b` now /c/d", "run `bash x --path /a/b` now d"),
+    ("run `bash x --path /a/b and /c/d", "run `bash x --path b and d"),          # unclosed: shortened as before
+    ("a /x/y `cmd\n--path /p/q` b /m/n", "a y `cmd\n--path /p/q` b n"),           # a pair across a newline
+    ("run `a --path /x/y` then `b -C /z/w` (log: /l/m) end /k/j", "run `a --path /x/y` then `b -C /z/w` end j"),
+    ("x `` /a/b", "x `` b"),                                                      # an empty pair
+    ("`cmd`/a/b c", "`cmd`/a/b c"),                                               # a path right after a backtick
+    ("`x (log: /a)` y /b/c", "`x (log: /a)` y c"),
+    ("`C:\\x\\y` C:\\p\\q", "`C:\\x\\y` q"),
+    ("``", "``"),
+    ("`", "`"),
+    ("a ` /b/c ` d /e/f ` /g/h", "a ` /b/c ` d f ` h"),                          # two pairs and an unclosed third
+)
+AGREE = [a for a, _ in EDGE_ROWS] + [
+    'x="/a/b" y', "C:\\Users\\me\\f.txt", "see /a/b/ now", "a\t/x/y", "/root/only", "plain words",
+    "Smoke red: x; exit 2. (log: /p/q.log)", "path '/a/b'", "`bash .uak/bin/uak integrate X-1` records it"]
+
+
+def own_texts():
+    """50 texts with no backtick: ten paths in five places."""
+    paths = ("/private/tmp/x y/gate.log", "C:\\Users\\a\\b.txt", "D:/w/x/", "/", "/api/queue", ".uak/bin/uak",
+             "../rel/path", "http://h/x/y", "a/b/c", "/x/y,z")
+    places = ("{p}", "see {p} now", 'x="{p}"', "fail ({p}) end", "a, {p}; b (log: {p}) tail")
+    return [pl.format(p=p) for p in paths for pl in places]
+
+
+def kit_texts(root):
+    """Every reason the gate can write (its RM_REASON lines, with their variables) and every queue Reason of the tests."""
+    out = re.findall(r"""RM_REASON=["']([^"'\n]*)""", (root / ".uak/bin/lib/review-merge.sh").read_text(encoding="utf-8"))
+    for t in sorted((root / ".uak/tests").glob("test_*.py")):
+        out += re.findall(r"Reason: ([^\\\n\"%]+)", t.read_text(encoding="utf-8", errors="replace"))
+    return sorted(set(out))
+
+
+def node_program(tmp, root, body, cfg):
+    """Run BODY under node with the tip's noPath, main's as mainNoPath, and CFG; returns what BODY prints as JSON."""
+    node = shutil.which("node")
+    expect(node, "node runs the page's function (every CI runner has it)")
+    dash = (root / ".uak/bin/lib/dash.html").read_text(encoding="utf-8")
+    m = re.search(r"\n  function noPath\(text\) \{.*?\n  \}\n", dash, re.S)
+    expect(m, "the page has its noPath")
+    prog = ("var fs = require('fs'); var cfg = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));\n" + m.group(0) +
+            "var mainNoPath = (function () {\n" + MAIN_NOPATH_JS + "\n  return noPath; })();\n" + body)
+    (tmp / "nopath.js").write_text(prog, encoding="utf-8")
+    (tmp / "nopath.json").write_text(json.dumps(cfg), encoding="utf-8")
+    done = subprocess.run([node, str(tmp / "nopath.js"), str(tmp / "nopath.json")], capture_output=True, text=True,
+                          encoding="utf-8", timeout=120)
+    expect(done.returncode == 0, done.stderr[:1500])
+    return json.loads(done.stdout)
+
+
+def load_setup(root):
+    spec = importlib.util.spec_from_file_location("uak261_setup", str(root / ".uak/bin/lib/setup.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def queue_data(reason):
+    d = truth.rich_data()
+    d["queue"] = [{"task": "T-6", "state": "HUMAN", "reason": reason, "at": d["generated"] - 50}]
+    return d
+
+
+def card_in_browser(root, tmp, reason, name):
+    """The card in Chromium (a screenshot into UAK_SHOTS when set); its text, or None without a browser."""
+    try:
+        with layout.browser(root, tmp, queue_data(reason)) as pg:
+            card = pg.locator(".need li", has_text="needs a human").first
+            text = card.inner_text()
+            if SHOTS:
+                Path(SHOTS).mkdir(parents=True, exist_ok=True)
+                card.screenshot(path=str(Path(SHOTS) / ("card-%s.png" % name)))
+                pg.screenshot(path=str(Path(SHOTS) / ("page-%s.png" % name)))
+            return text
+    except layout.NoBrowser:
+        return None
+
+
+def card_under_node(root, tmp, reason):
+    """The card's sentence as the page's own script draws it under node (the stub of test_dashboard_layout)."""
+    res = layout.page_load(root, tmp, [{"tab": "sum"}], base=queue_data(reason))
+    expect(res is not None, "node draws the page")
+    # The stub's tree keeps elements only (" needs a human" is a text node): the card is the list item whose sentence
+    # starts as the reason does, and its copy button names the task.
+    head = reason.split(":")[0]
+    cards = [t for t in layout.walk(res[0]["tree"]) if t["t"] == "li" and
+             [k for k in layout.walk(t) if k["t"] == "p" and (k.get("x") or "").startswith(head)]]
+    expect(len(cards) == 1, "one card starts %r: %d" % (head, len(cards)))
+    expect("uak status --task T-6" in json.dumps(cards[0]), "the card is T-6's")
+    return [k for k in layout.walk(cards[0]) if k["t"] == "p"][0]["x"]
+
+
+def the_card_shows_the_command_whole(r):
+    root = r.package
+    setup = load_setup(root)
+    browser = []
+    with tempfile.TemporaryDirectory(prefix="uak-261-card-") as t:
+        tmp = Path(t)
+        if not all(k in REASONS for k in ("lost", "none", "smoke")):
+            for case in (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke):
+                try:
+                    case(r)
+                except Exception:  # noqa: BLE001  (that case reports its own failure; the reasons it printed are kept)
+                    pass
+        # The real reasons, as uak dash serves them (written) and as the setup server serves them (without_paths first):
+        # the screens first, so a run on an older kit still leaves its "before" pictures.
+        served = []
+        for key in sorted(REASONS):
+            for form, text in (("dash", REASONS[key]), ("setup", setup.without_paths(REASONS[key]))):
+                served.append((key, form, text))
+                (tmp / key / form).mkdir(parents=True)
+                got = card_in_browser(root, tmp / key / form, text, "%s-%s" % (key, form))
+                if got is not None:
+                    browser.append((key, form, got))
+        expect(sorted(REASONS) == ["lost", "none", "smoke"], "the three reasons were printed: %r" % sorted(REASONS))
+        want = {"lost": ["bash .uak/bin/uak integrate HACK-001"], "none": ["bash .uak/bin/uak integrate HACK-001"]}
+        for key, form, text in served:
+            cmds = commands_of(REASONS[key])
+            marked = (len(cmds) == 1 and cmds[0].startswith("bash .uak/bin/uak init-smoke --command ")) if key == "smoke" else cmds == want[key]
+            expect(marked, "%s: the reason marks its command: %r" % (key, cmds))
+            shown = card_under_node(root, tmp / key / form, text)
+            for c in cmds:
+                expect(c in shown, "%s (%s): the card shows the command byte for byte:\n%r\nin %r" % (key, form, c, shown))
+            expect("`" not in shown and "(log:" not in shown and "/private/" not in shown, "%s (%s): %r" % (key, form, shown))
+            clean_joins("%s on the card (%s)" % (key, form), shown)
+        for key, form, got in browser:
+            for c in commands_of(REASONS[key]):
+                expect(c in got, "%s (%s) in Chromium: %r not in %r" % (key, form, c, got))
+        # The two functions: the rows, the same answer on a table, and main's answer wherever a text has no backtick.
+        texts = sorted(set(own_texts() + kit_texts(root)))
+        expect(len(own_texts()) == 50 and len(kit_texts(root)) >= 20, "texts: %d of the kit" % len(kit_texts(root)))
+        plain = [x for x in texts if "`" not in x]
+        out = node_program(tmp, root, "console.log(JSON.stringify({ rows: cfg.rows.map(noPath), agree: cfg.agree.map(noPath),"
+                           " tip: cfg.plain.map(noPath), main: cfg.plain.map(mainNoPath) }));",
+                           {"rows": [a for a, _ in EDGE_ROWS], "agree": AGREE, "plain": plain})
+        for (text, want_row), js in zip(EDGE_ROWS, out["rows"]):
+            expect(js == want_row and setup.without_paths(text) == want_row.strip(),
+                   "row %r: page %r, server %r, want %r" % (text, js, setup.without_paths(text), want_row))
+        for text, js in zip(AGREE, out["agree"]):
+            expect(js == setup.without_paths(text), "the page and the server agree on %r: %r vs %r" % (text, js, setup.without_paths(text)))
+        for text, tip, before in zip(plain, out["tip"], out["main"]):
+            expect(tip == before, "the page reads %r as on main: %r vs %r" % (text, tip, before))
+            expect(setup.without_paths(text) == main_without_paths(text), "the server reads %r as on main" % text)
+    return "%s; %d rows, %d agree, %d texts as on main; %s" % (
+        ", ".join("%s/%s" % (k, f) for k, f, _ in served), len(EDGE_ROWS), len(AGREE), len(plain),
+        ("browser, %d cards" % len(browser)) if browser else "no browser: node only")
+
+
+TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke, the_card_shows_the_command_whole)
 
 
 def main():

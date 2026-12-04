@@ -1,3 +1,4 @@
-ci 125
-windows 560
-# measured 2026-12-03 on the dev machine (100 s, load ~20) x1.25; windows from the neighbours ratio (test_merge_affected, test_review_merge)
+# measured 2026-12-04 47269077545
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 29 s (47269077545), macos 62 s (47269077545), windows 176 s (47269077545)
+ci 78
+windows 220
