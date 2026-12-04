@@ -44,8 +44,9 @@ learn_mutate() {
 # never at a byte (an awk substr counts bytes under LC_ALL=C: it cut "é" in half); control characters are shown as `?`.
 mem_select() {
   [ -f "$TX/$MEM_LOG" ] || return 0
-  # UAK-313: the cleaner is untrusted.sh's (sourced here, once, never by the dispatcher); it runs inside this one awk.
-  [ -n "${UAK_CLEAN_AWK:-}" ] || . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  # UAK-313: the cleaner is untrusted.sh's (sourced here, never by the dispatcher: a builtin, no process; always, so a
+  # UAK_CLEAN_AWK from the environment is never run); it runs inside this one awk.
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
   LC_ALL=C awk -F' [|] ' -v want="$1" -v max="${2:-5}" -v now="$NOW" -v perpath="${3:-}" "$UAK_CLEAN_AWK"'
     # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn): each
     # field is shown through uak_show (lib/untrusted.sh): controls, invisible and bidi characters and bad bytes are `?`, a
@@ -108,8 +109,9 @@ mem_similar() {
   fi
   for f in "$TX/$MEM_LOG" "$TX/inbox/log.md" "$TX/DECISIONS.md" "$TXROOT/done-summaries"; do [ -s "$f" ] && set -- "$@" "$f"; done
   [ "$#" -gt 0 ] && [ -n "$q" ] || return 0
-  # UAK-313: the cleaner is untrusted.sh's (sourced here, once, never by the dispatcher); it runs inside this one awk.
-  [ -n "${UAK_CLEAN_AWK:-}" ] || . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  # UAK-313: the cleaner is untrusted.sh's (sourced here, never by the dispatcher: a builtin, no process; always, so a
+  # UAK_CLEAN_AWK from the environment is never run); it runs inside this one awk.
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
   LC_ALL=C awk -F' [|] ' -v q="$q" -v max="$max" -v now="$NOW" -v skip="$skip" "$UAK_CLEAN_AWK"'
     # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn): what
     # is printed goes through uak_clean and uak_show (lib/untrusted.sh): controls, invisible and bidi characters and bad

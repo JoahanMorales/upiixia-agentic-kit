@@ -395,6 +395,7 @@ task_field() { :; }
 UAK_BIN=$1/.uak/bin
 . "$1/.uak/bin/lib/memory.sh"
 TX=$2/tx TXROOT=$2 BACKLOG=$2/TASKS.md NOW=1000100 AGENT=judge ID=
+UAK_CLEAN_AWK='BEGIN { print "planted awk ran" }'; export UAK_CLEAN_AWK
 mem_similar "café résumé naïve" 5 ""; echo "rc=$?"
 '''
     outs = {}
@@ -404,6 +405,7 @@ mem_similar "café résumé naïve" 5 ""; echo "rc=$?"
         r = subprocess.run([bash, "-c", script, "sh", str(package), str(scratch)], capture_output=True, env=env, timeout=60)
         outs[loc] = r.stdout
         expect(r.stdout.rstrip().endswith(b"rc=0"), "mem_similar under %s: %r %r" % (loc, r.stdout[-300:], r.stderr[-300:]))
+        expect(b"planted awk ran" not in r.stdout, "a UAK_CLEAN_AWK from the environment is never run: %r" % r.stdout[:300])
         left = raw_left(r.stdout + r.stderr)
         expect(not left, "mem_similar under %s printed raw: %s\n%r" % (loc, left, r.stdout[-800:]))
         text = r.stdout.decode()
@@ -436,7 +438,9 @@ def lint_tree(package, scratch, plant_in=None, patch=""):
         p.write_text(src, encoding="utf-8")
     code = ("import sys; sys.path.insert(0, sys.argv[1]); import kit_lint\n" + patch +
             "f = []; kit_lint.check_portability(f); print('\\n'.join(x for x in f if ' clean-copy ' in x))")
-    r = subprocess.run([sys.executable, "-c", code, (root / "scripts").as_posix()], capture_output=True, text=True, timeout=120)
+    # The lint runs `bash -n` by name: the bash this test uses comes first (on Windows, Git's, never WSL's).
+    env = {**os.environ, "PATH": os.path.dirname(resolve_binary("bash")) + os.pathsep + os.environ.get("PATH", "")}
+    r = subprocess.run([sys.executable, "-c", code, (root / "scripts").as_posix()], capture_output=True, text=True, timeout=300, env=env)
     expect(r.returncode == 0, "the lint ran: " + r.stderr[-800:])
     return [l for l in r.stdout.splitlines() if l.strip()]
 
