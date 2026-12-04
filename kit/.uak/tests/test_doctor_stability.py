@@ -23,7 +23,11 @@ from test_skills_windows_clone import doctor as plain_doctor, installer, repo
 NEW_WORDS = ("attribution", "allow entries", "commit-msg", "Playwright", "Python 3.8", "Verify commands run", "settings.json")
 
 
+PACKAGE_PARENT = [""]
+
+
 def kit_env(r, **more):
+    PACKAGE_PARENT[0] = r.package.parent.as_posix()
     env = {"UAK_KIT_HOME": str(r.package.parent), "UAK_EXTERNAL_SKILLS": "off"}
     env.update(more)
     return env
@@ -73,7 +77,9 @@ def write_settings(d, data):
 
 def command_of(line, start="Run: ", end=" (then"):
     expect(start in line and end in line, "the line names a command: " + line)
-    return line.split(start, 1)[1].split(end, 1)[0]
+    cmd = line.split(start, 1)[1].split(end, 1)[0]
+    # A kit folder with a character the line cannot quote safely (a Windows path) is shown as <kit folder>: the person fills it in.
+    return cmd.replace("<kit folder>", '"%s"' % PACKAGE_PARENT[0])
 
 
 def sh(r, d, command, **env):
@@ -150,7 +156,7 @@ def doctor_counts_missing_allow_entries(r):
     gone = ["Bash(grep:*)", "Bash(git blame:*)", "WebSearch", "Bash(gh run view:*)", "Bash(du:*)"]
     data["permissions"]["allow"] = [e for e in data["permissions"]["allow"] if e not in gone]
     write_settings(d, data)
-    out = doctor(r, d)
+    out = doctor(r, d, **kit_env(r))
     hit = mentioning(out, "allow entries")
     expect(len(hit) == 1 and hit[0].startswith("WARN"), "one WARN, never a FAIL: %s" % hit)
     expect(" 5 " in hit[0], "with the count: " + hit[0])
@@ -190,22 +196,20 @@ def doctor_fails_without_commit_msg(r):
     expect(hook.is_file() and os.access(str(hook), os.X_OK), "--fix restores it, executable: " + fixed.stdout[-600:])
     expect(mentioning(fixed, "commit-msg") == [] and "commit-msg restored from the kit" in fixed.stdout, "and says so: " + fixed.stdout[-600:])
     expect(not mentioning(doctor(r, d), "commit-msg"), "and the line is gone")
-    # No copy of the kit's hook to restore from: the line does not promise --fix.
+    # No copy of the kit's hook to restore from: the FAIL keeps its words (the Spanish catalog translates them), and a WARN
+    # says --fix cannot, so the person does not run it for nothing.
     hook.unlink()
     out = doctor(r, d, "--fix", UAK_KIT_HOME=str(r.scratch / "no-kit-home"))
     hit = mentioning(out, "commit-msg")
-    expect(len(hit) == 1 and "no copy of the kit's" in hit[0] and "--fix restores" not in hit[0] and not hook.exists(), "honest when it cannot: %s" % hit)
-    # A project with its own hooks folder: what doctor does is say whether the kit's commit-msg runs through it.
+    expect(any(l.startswith("FAIL") and "is missing: git runs no commit-msg" in l for l in hit) and any(l.startswith("WARN") and "--fix cannot restore" in l and "install.sh --update" in l for l in hit) and not hook.exists(),
+           "honest when it cannot: %s" % hit)
+    # A project with its own hooks: the kit's commit-msg is not asked of them (pre-push reads the same trailers again).
     d2 = fresh(r, "cm-own")
     r.g(d2, "config", "core.hooksPath", ".githooks")
     (d2 / ".githooks").mkdir()
     (d2 / ".githooks/pre-commit").write_text("#!/bin/sh\nbash .uak/githooks/pre-commit\n", encoding="utf-8")
     (d2 / ".githooks/pre-push").write_text('#!/bin/sh\nbash .uak/githooks/pre-push "$@"\n', encoding="utf-8")
-    out = doctor(r, d2)
-    hit = mentioning(out, "commit-msg")
-    expect(len(hit) == 1 and hit[0].startswith("WARN") and "does not run the kit's" in hit[0], "a WARN, not a FAIL, for hooks that are theirs: %s" % hit)
-    (d2 / ".githooks/commit-msg").write_text('#!/bin/sh\nbash .uak/githooks/commit-msg "$1"\n', encoding="utf-8")
-    expect(not mentioning(doctor(r, d2), "commit-msg"), "once their hook calls the kit's, the line is gone")
+    expect(not mentioning(doctor(r, d2), "commit-msg"), "their own hooks folder: no commit-msg finding, no new warning")
     return "fails, restores, honest"
 
 
@@ -276,7 +280,7 @@ def doctor_checks_playwright_for_design(r):
     expect(not mentioning(doctor(r, d, PYTHONPATH=stub_dir(r, "ok", True)), "Playwright"), "installed (simulated): the line is gone")
     # Python older than 3.8: named, with the version.
     old = doctor(r, d, PATH=old_python_shims(r) + os.pathsep + r.env["PATH"], PYTHONPATH=stub_dir(r, "missing", False))
-    hit = mentioning(old, "Python 3.8")
+    hit = mentioning(old, "design steps")
     expect(len(hit) == 1 and hit[0].startswith("WARN") and "python3 3.6.9" in hit[0] and "older than 3.8" in hit[0], "older than 3.8 is named: %s" % hit)
     expect(not mentioning(old, "Playwright"), "and Playwright is not judged by a Python that cannot run the steps")
     # No design chain, nothing to say.
@@ -339,7 +343,7 @@ def doctor_only_reads(r):
     shim = r.scratch / "count-bin"
     shim.mkdir(exist_ok=True)
     real = shutil.which("python3")
-    (shim / "python3").write_text('#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' % (log, real), encoding="utf-8")
+    (shim / "python3").write_text('#!/bin/sh\necho x >> "%s"\nexec "%s" "$@"\n' % (Path(log).as_posix(), Path(real).as_posix()), encoding="utf-8")
     (shim / "python3").chmod(0o755)
     runs = []
     for name, many in (("few", 0), ("many", 60)):

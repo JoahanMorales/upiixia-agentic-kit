@@ -1,2 +1,2 @@
-ci 60
-windows 240
+ci 80
+windows 260
