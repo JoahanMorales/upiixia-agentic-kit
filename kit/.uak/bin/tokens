@@ -21,7 +21,8 @@
 # (coordination: the main checkout, `uak claim|done|status … ID` from there). Only counts, model names and task IDs
 # are read out of a transcript, never its text.
 # --publish writes this machine's totals to claims:tokens/<machine>.md (one file per machine, replaced); a failed
-# publish leaves one black box line with the reason. --team adds every machine's file (the agent column comes from the
+# publish leaves one black box line with the reason; after a failure to reach the remote the quiet publish of the hooks
+# waits 24 h (git dir uak-tokens.unreachable). --team adds every machine's file (the agent column comes from the
 # task owner on claims), names the machines that worked but never published, and shows the main checkout's share.
 # Why: "it burns tokens reading the same stuff again and again" was the top complaint at Reap and MLB, and the
 # kit could only count calls; tiers, the output cap and dedupe are only real if the bill shows it.
@@ -200,17 +201,24 @@ fold() { awk -F'|' '{k = $1 "|" $2 "|" $3 "|" $4 "|" $10; s[k] += $5; i[k] += $6
 machine() { (hostname 2>/dev/null || uname -n) | cksum | awk '{print $1 % 100000}'; }
 publish_rows() {
   local url ok=1 rel attempt
-  PUB_WHY=
+  PUB_WHY= PUB_UNREACHED=no
   url=$(git -C "$top" config --get "remote.$REMOTE.url") || { PUB_WHY="no remote $REMOTE"; return 1; }
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="$main/$url";; esac
   rel="tokens/$(machine).md"
   git -C "$tmp" init -q repo && git -C "$tmp/repo" remote add origin "$url" &&
     git -C "$tmp/repo" config user.name "${UAK_AGENT:-uak}" && git -C "$tmp/repo" config user.email uak@localhost || { PUB_WHY="git init failed"; return 1; }
   for attempt in 1 2 3 4; do
-    if git -C "$tmp/repo" ls-remote --exit-code --heads origin claims >/dev/null 2>&1; then
+    # ls-remote --exit-code: 0 the branch exists, 2 the remote answered and has no such branch, anything else (128) the
+    # remote could not be read at all (no network, no credentials, a wrong path). Why: all three said "no claims branch".
+    reach=0; git -C "$tmp/repo" ls-remote --exit-code --heads origin claims >/dev/null 2> "$tmp/reach-err" || reach=$?
+    if [ "$reach" = 0 ]; then
       git -C "$tmp/repo" fetch -q --depth 1 origin refs/heads/claims 2> "$tmp/pub-err" && git -C "$tmp/repo" checkout -q -B claims FETCH_HEAD || { PUB_WHY="fetch of claims failed: $(head -n 1 "$tmp/pub-err" 2>/dev/null)"; return 1; }
+    elif [ "$reach" = 2 ]; then
+      git -C "$tmp/repo" checkout -q --orphan claims 2> "$tmp/pub-err" || { PUB_WHY="no claims branch to publish to: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"; return 1; }
     else
-      git -C "$tmp/repo" checkout -q --orphan claims 2>/dev/null || { PUB_WHY="no claims branch to publish to"; return 1; }
+      PUB_UNREACHED=yes
+      PUB_WHY="could not reach the remote $REMOTE: $(grep -v '^[[:space:]]*$' "$tmp/reach-err" 2>/dev/null | head -n 1)"
+      return 1
     fi
     mkdir -p "$tmp/repo/tokens"
     { printf '# Tokens · machine %s · updated %s · last %s days\n\n' "$(machine)" "$(date -u +%Y-%m-%dT%H:%MZ)" "$since"
@@ -366,8 +374,19 @@ if [ "$team" = yes ]; then
 else
   scan_local; fold < "$tmp/rows" > "$tmp/view"
   if [ "$publish" = yes ]; then
-    if publish_rows "$tmp/view"; then [ "$quiet" = yes ] || say "TOKENS: published to claims:tokens/$(machine).md"
+    # After a failure to reach the remote the hooks' quiet publish waits 24 h (stamp = epoch seconds, in the git directory,
+    # shared by the worktrees); a person's publish always tries. Why: the same line was written at every Stop hook.
+    unreached="$common/uak-tokens.unreachable"
+    if [ "$quiet" = yes ] && [ -f "$unreached" ]; then
+      since_fail=$(head -n 1 "$unreached" 2>/dev/null | tr -cd '0-9')
+      now_s=$(date +%s)
+      if [ -n "$since_fail" ] && [ "$since_fail" -le "$now_s" ] && [ $((now_s - since_fail)) -lt 86400 ]; then exit 0; fi
+    fi
+    if publish_rows "$tmp/view"; then
+      rm -f "$unreached" 2>/dev/null || :
+      [ "$quiet" = yes ] || say "TOKENS: published to claims:tokens/$(machine).md"
     else
+      [ "$PUB_UNREACHED" != yes ] || date +%s > "$unreached" 2>/dev/null || :
       [ "$quiet" = yes ] || say "TOKENS: could not publish: ${PUB_WHY:-unknown reason}" >&2
       # A silent background failure left a whole machine out of the bill. Why (deus-ex-machina): 1 of 3 Macs published.
       bash "$here/bb" add friction "tokens publish failed: ${PUB_WHY:-unknown reason}" --fix "tokens --publish must reach claims from every machine; check the remote and the claims branch permissions" --cmd "uak tokens --publish" > /dev/null 2>&1 || true

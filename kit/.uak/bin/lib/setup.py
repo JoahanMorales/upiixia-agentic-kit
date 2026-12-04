@@ -3307,7 +3307,9 @@ class SetupHandler(BaseHTTPRequestHandler):
         freeze = re.search(r"(?m)^freeze\s+(.+?)\s+Freeze-Epoch: (\d+)", output)
         first = re.search(r"(?m)^first claim by\s+(\S+ \S+)", output)
         if result.returncode or not freeze:
-            raise ValueError("The schedule could not be set: %s" % redact(output.strip())[-400:])
+            # UAK-250: the clock's refusal of a zone it cannot resolve says what to pass instead: show it whole, not its last 400 characters.
+            refused = "cannot be resolved on this computer" in output
+            raise ValueError("The schedule could not be set: %s" % (redact(output.strip()) if refused else redact(output.strip())[-400:]))
         # The page shows dates, in the order they happen (UI-021); "freeze"/"first_claim" stay the engine's words.
         freeze_at = dated(freeze.group(1), data["start"], data["end"], last=True)
         first_at = dated(first.group(1), data["start"], data["end"]) if first else ""
