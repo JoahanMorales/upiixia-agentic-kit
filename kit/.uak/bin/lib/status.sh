@@ -554,17 +554,25 @@ freeze_warning() {
 # of four or more plain lower-case words is prose ("check the demo by hand"), not judged. On macOS `xcodebuild` is a stub
 # without a full Xcode: it counts only with an Xcode.app developer directory. Why (the iPhone project, v6.9.0): a task that
 # needed xcodebuild and xcodegen was offered to a Mac without them and found out after the claim.
+#   machine_notes version V        sets MN_VER and MN_NUM (a strict vN.N.N check), quote P sets MN_Q, cache FILE MN_AT/TAG/HOME
 # The newer kit: the answer of `git ls-remote --tags` (the command and low-speed limit of `uak start`) is cached with its time
 # in the clone's common git directory (uak-kit-latest) and asked again after a day, a failed ask included (an offline laptop
-# does not wait on every next); UAK_KIT_PIN set: nothing, no ask.
+# does not wait on every next); UAK_KIT_PIN set: nothing, no ask. UAK-314: `next` never waits on that ask (a server that
+# accepted and stayed silent made the first `next` of the day wait 31 s): one `next` starts it in the background
+# (kit_latest_ask, stopped after 20 s) and waits for it under 2 s (about 1 s); the cache is untrusted input, read only
+# when it is exactly what the kit writes, and no value of it reaches arithmetic before its digits are checked.
 machine_notes() {
   local mode=$1 id= v= part= parts= i c= q= n w= d= found= seen= pure= out=
-  local mine= newest= tag= at= home= cdir= line= kurl= tdir= tfrom= pull= kmode= qh= x= a= b= e= na=0 ntag=0 nmine=0
+  local mine= newest= tag= at= home= cdir= line= kurl= tdir= tfrom= pull= kmode= qh= x= a= b= e= na=0 ntag=0 nmine=0 kc= kl=
   case "$mode" in
   lacking|tools)
     if [ "$mode" = tools ]; then v=$3 id=$2; else v=$2 id=; fi
     MN_MISSING=
     v=${v#\`}; v=${v%\`}
+    # A Verify that says there is no command is no tool (UAK-314): none, manual, n/a or - as the whole of it, any case.
+    x=$v
+    while :; do case "$x" in [[:space:]]*) x=${x#?};; *[[:space:]]) x=${x%?};; *) break;; esac; done
+    case "$x" in [Nn][Oo][Nn][Ee]|[Mm][Aa][Nn][Uu][Aa][Ll]|[Nn]/[Aa]|-) return 0;; esac
     n=${#v}
     for ((i = 0; i < n; i++)); do
       c=${v:i:1}
@@ -621,60 +629,170 @@ EOF2
     say "Missing here: the Verify of $id names $out, which this machine does not have (not on PATH or in the usual tool folders). It is still yours to take: install what it names first, or run another task."
     [ -z "${UAK_JSON_META:-}" ] || printf 'missing_tools\t%s\n' "$MN_MISSING" >> "$UAK_JSON_META" 2> /dev/null || :
     return 0;;
+  version)
+    # MN_VER: V when it is three numbers of 1 to 6 digits joined by dots (all a cache, a VERSION file or a tag of the
+    # server may say), else empty; MN_NUM: its value, for comparing. The digits are checked before any arithmetic.
+    v=$2 MN_VER= MN_NUM=0
+    case "$v" in ''|*[!0-9.]*|.*|*.|*..*) return 0;; esac
+    a=${v%%.*} x=${v#*.}
+    case "$x" in *.*) ;; *) return 0;; esac
+    b=${x%%.*} e=${x#*.}
+    case "$e" in *.*) return 0;; esac
+    [ "${#a}" -le 6 ] && [ "${#b}" -le 6 ] && [ "${#e}" -le 6 ] || return 0
+    MN_VER=$v MN_NUM=$((10#$a * 1000000000000 + 10#$b * 1000000 + 10#$e))
+    return 0;;
+  quote)
+    # MN_Q: the path P as one word to paste into a shell: as it is when it has only letters, digits and / . _ : + , @ % = -,
+    # in double quotes when it adds only spaces, else in single quotes (each ' written '\'').
+    v=$2 q="'"
+    case "$v" in
+      *[!A-Za-z0-9/._:+,@%=-]*)
+        case "$v" in
+          *[!A-Za-z0-9/._:+,@%=\ -]*)
+            x=$v MN_Q=
+            while :; do case "$x" in *"$q"*) MN_Q="$MN_Q${x%%"$q"*}$q\\$q$q"; x=${x#*"$q"};; *) break;; esac; done
+            MN_Q="$q$MN_Q$x$q";;
+          *) MN_Q="\"$v\"";;
+        esac;;
+      *) MN_Q=$v;;
+    esac
+    return 0;;
+  cache)
+    # MN_AT, MN_TAG, MN_HOME: what the cache FILE says, only when it is exactly what the kit writes: "EPOCH VERSION" (the
+    # version may be empty: no tag) and a line with the kit's folder (absolute, no control character; empty when unknown
+    # or when that folder has no install.sh). Anything else is no cache: nothing of it is used or printed.
+    MN_AT= MN_TAG= MN_HOME=
+    [ -f "$2" ] || return 0
+    { IFS= read -r -n 40 line && IFS= read -r -n 1024 home; } 2> /dev/null < "$2" || :
+    [ "${#line}" -lt 40 ] && [ "${#home}" -lt 1024 ] || return 0
+    case "$line" in [1-9]*' '*) at=${line%% *} tag=${line#* };; *) return 0;; esac
+    case "$at" in *[!0-9]*) return 0;; esac
+    [ "${#at}" -le 11 ] || return 0
+    if [ -n "$tag" ]; then machine_notes version "$tag"; [ "$MN_VER" = "$tag" ] || return 0; fi
+    case "$home" in
+      '') ;;
+      /*|[A-Za-z]:[\\/]*)
+        # C0 and DEL, a C1 control written in UTF-8 (\302 then one of the 32 bytes) and a lone C1 byte after an ASCII
+        # one (after a lead byte it is part of a letter: an N with a tilde is \303\221). The bytes are listed, not a range.
+        x=$'\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+        case "$home" in *[[:cntrl:]]*|*$'\302'[$x]*|*[[:print:]][$x]*) return 0;; esac
+        [ -f "$home/install.sh" ] || home=;;
+      *) return 0;;
+    esac
+    MN_AT=$at MN_TAG=$tag MN_HOME=$home
+    return 0;;
   kit)
     [ -z "${UAK_KIT_PIN:-}" ] || return 0
-    IFS= read -r mine 2> /dev/null < "$UAK_BIN/../VERSION" || :
-    mine=${mine//$'\r'/}
-    case "$mine" in [0-9]*.[0-9]*.[0-9]*) ;; *) return 0;; esac
-    case "$mine" in *[!0-9.]*|*.*.*.*|*..*|*.) return 0;; esac
+    { IFS= read -r -n 40 mine < "$UAK_BIN/../VERSION"; } 2> /dev/null || :
+    machine_notes version "${mine%$'\r'}"; mine=$MN_VER nmine=$MN_NUM
+    [ -n "$mine" ] || return 0
     git_dir_var "$ROOT"; [ -n "$GD" ] || return 0
-    cdir=$GD
+    cdir=${GD%/}
     if [ -f "$cdir/commondir" ]; then
       IFS= read -r line < "$cdir/commondir" || :
       line=${line//$'\r'/}
-      case "$line" in '') ;; /*|[A-Za-z]:[\\/]*) cdir=$line;; *) cdir=$cdir/$line;; esac
+      case "$line" in
+        '') ;;
+        /*|[A-Za-z]:[\\/]*) cdir=$line;;
+        *) # ../.. (what git writes) is taken off the end, so the main checkout below is a plain path
+          while :; do case "$line" in ..|../*) cdir=${cdir%/*} line=${line#..}; line=${line#/};; *) break;; esac; done
+          [ -z "$line" ] || cdir=$cdir/$line;;
+      esac
     fi
-    if [ -f "$cdir/uak-kit-latest" ]; then { { IFS=' ' read -r at tag; IFS= read -r home; } < "$cdir/uak-kit-latest"; } 2> /dev/null || :; fi
-    home=${home//$'\r'/}
-    case "$at" in ''|*[!0-9]*) at=;; esac
+    kc=$cdir/uak-kit-latest kl=$cdir/uak-kit-latest.ask
+    machine_notes cache "$kc"; at=$MN_AT tag=$MN_TAG home=$MN_HOME
+    [ -z "$at" ] || [ "$at" -le "$NOW" ] || at= tag= home=
     kurl=${UAK_KIT_URL:-https://github.com/JoahanMorales/upiixia-agentic-kit}
-    if [ -z "$at" ] || [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -ge 86400 ]; then
-      home=
-      if [ -z "${UAK_KIT_HOME:-}" ]; then
-        home=$(git -C "$ROOT" config --get uak.kitHome 2> /dev/null) || home=
-        [ -z "$home" ] || [ -f "$home/install.sh" ] || home=
+    if [ -z "$at" ] || [ $((NOW - at)) -ge 86400 ]; then
+      # Older than a day (or none): one next asks. The claim KL, made with noclobber (O_EXCL, never a mkdir), says who:
+      # "EPOCH ask" for 60 s, or "EPOCH off" for a day when the cache cannot be written (a folder, a read-only file).
+      # A claim past its time or not in that form is removed and the claim tried once more (a folder there: no ask).
+      d=
+      if [ -d "$kc" ] || { [ ! -L "$kc" ] && [ -e "$kc" ] && [ ! -w "$kc" ]; }; then d=$kc; fi
+      w=ask; [ -z "$d" ] || w=off
+      found=
+      if ( set -C; printf '%s %s\n' "$NOW" "$w" > "$kl" ) 2> /dev/null; then found=yes
+      elif [ -f "$kl" ]; then
+        x=; { IFS= read -r -n 40 x; } 2> /dev/null < "$kl" || :
+        c=; case "$x" in [1-9]*' 'ask|[1-9]*' 'off) c=${x%% *};; esac
+        case "$c" in *[!0-9]*) c=;; esac
+        [ "${#c}" -le 11 ] || c=
+        n=60; case "$x" in *' 'off) n=86400; [ -n "$d" ] || n=0;; esac
+        if [ -n "$c" ] && [ "$c" -le "$NOW" ] && [ $((NOW - c)) -lt "$n" ]; then :
+        # an empty claim is one being written, unless it is a minute old (a process killed between open and write)
+        elif [ -n "$x" ] || [ -n "$(find "$kl" -mmin +1 2> /dev/null)" ]; then
+          rm -f "$kl" 2> /dev/null
+          if ( set -C; printf '%s %s\n' "$NOW" "$w" > "$kl" ) 2> /dev/null; then found=yes; fi
+        fi
       fi
-      if [ -n "${UAK_KIT_HOME:-}" ]; then tdir=$UAK_KIT_HOME; else tdir=$home; fi
-      if [ -n "$tdir" ] && [ -e "$tdir/.git" ]; then tfrom=origin; else tdir=$ROOT tfrom=$kurl; fi
-      tag=$(GIT_TERMINAL_PROMPT=0 git -C "$tdir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 \
-            ls-remote --tags --refs "$tfrom" 'v*' 2> /dev/null | sed 's#.*refs/tags/v##' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' |
-            sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1) || tag=
-      printf '%s %s\n%s\n' "$NOW" "$tag" "$home" > "$cdir/uak-kit-latest" 2> /dev/null || :
+      if [ "$found" = yes ] && [ -z "$d" ]; then
+        # Ours. The cache once more (another next may have just finished an ask), then the time first, so no other next
+        # asks within the day even if this ask fails or is stopped; then the ask, in the background.
+        machine_notes cache "$kc"
+        if [ -n "$MN_AT" ] && [ "$MN_AT" -le "$NOW" ] && [ $((NOW - MN_AT)) -lt 86400 ]; then
+          at=$MN_AT tag=$MN_TAG home=$MN_HOME
+          rm -f "$kl" 2> /dev/null
+        else
+          home=
+          if [ -z "${UAK_KIT_HOME:-}" ]; then
+            home=$(git -C "$ROOT" config --get uak.kitHome 2> /dev/null) || home=
+            [ -z "$home" ] || [ -f "$home/install.sh" ] || home=
+          fi
+          if [ -n "${UAK_KIT_HOME:-}" ]; then tdir=$UAK_KIT_HOME; else tdir=$home; fi
+          # asked from the git directory, not the worktree: a Windows process holds its folder, and a worktree must be removable
+          if [ -n "$tdir" ] && [ -e "$tdir/.git" ]; then tfrom=origin; else tdir=$cdir tfrom=$kurl; fi
+          x=$kc.$NOW.$$.tmp
+          if { printf '%s %s\n%s\n' "$NOW" "$tag" "$home" > "$x" && mv -f "$x" "$kc"; } 2> /dev/null; then
+            # a folder from git config that the cache refuses (a control character) is dropped: the cache must read back
+            machine_notes cache "$kc"
+            if [ "$MN_AT" != "$NOW" ]; then home=; { printf '%s %s\n\n' "$NOW" "$tag" > "$x" && mv -f "$x" "$kc"; } 2> /dev/null || :; fi
+            kit_latest_ask "$kc" "$kl" "$tdir" "$tfrom" "$home" "$NOW" < /dev/null > /dev/null 2>&1 &
+            # Wait for it a little (a server that answers does so in well under a second): at most 10 rounds of 0.1 s
+            # and under 2 s by the clock; a silent server is left to the ask, its answer shows from the next `next` on.
+            c=$! n=0 a=$SECONDS
+            while [ "$n" -lt 10 ] && [ $((SECONDS - a)) -lt 2 ] && kill -0 "$c" 2> /dev/null; do
+              sleep 0.1 2> /dev/null || :
+              n=$((n + 1))
+            done
+            machine_notes cache "$kc"
+            [ "$MN_AT" != "$NOW" ] || tag=$MN_TAG home=$MN_HOME
+          else
+            rm -f "$x" 2> /dev/null
+            d=$kc
+            { printf '%s off\n' "$NOW" > "$kl"; } 2> /dev/null || :
+          fi
+        fi
+      fi
+      if [ "$found" = yes ] && [ -n "$d" ]; then
+        x=${d//[[:cntrl:]]/?}   # kit-lint: ok (a path of the git directory: short by construction)
+        say "Kit: the check for a newer kit is off: $x cannot be written (a folder or a read-only file is there). It stays off, and this is said once a day, until that path can be written."
+      fi
     fi
     [ -z "${UAK_KIT_HOME:-}" ] || home=$UAK_KIT_HOME
-    if [ -n "$home" ]; then { IFS= read -r newest < "$home/kit/.uak/VERSION"; } 2> /dev/null || :; newest=${newest//$'\r'/}; fi
-    case "$newest" in [0-9]*.[0-9]*.[0-9]*) case "$newest" in *[!0-9.]*|*.*.*.*|*..*|*.) newest=;; esac;; *) newest=;; esac
-    case "$tag" in [0-9]*.[0-9]*.[0-9]*) ;; *) tag=;; esac
-    IFS=. read -r a b e <<< "${newest:-0.0.0}"; na=$((10#$a * 1000000 + 10#$b * 1000 + 10#$e))
-    IFS=. read -r a b e <<< "${tag:-0.0.0}"; ntag=$((10#$a * 1000000 + 10#$b * 1000 + 10#$e))
-    IFS=. read -r a b e <<< "$mine"; nmine=$((10#$a * 1000000 + 10#$b * 1000 + 10#$e))
-    if [ "$ntag" -gt "$na" ]; then
+    newest= na=0
+    if [ -n "$home" ]; then
+      x=; { IFS= read -r -n 40 x < "$home/kit/.uak/VERSION"; } 2> /dev/null || :
+      machine_notes version "${x%$'\r'}"; newest=$MN_VER na=$MN_NUM
+    fi
+    machine_notes version "$tag"; tag=$MN_VER ntag=$MN_NUM
+    if [ -n "$tag" ] && [ "$ntag" -gt "$na" ]; then
       newest=$tag na=$ntag
-      if [ -n "$home" ] && [ -e "$home/.git" ]; then pull="git -C @H pull --ff-only, then "
-      elif [ -n "$home" ]; then pull="git clone --depth 1 $kurl @H, then "; fi
+      if [ -n "$home" ] && [ -e "$home/.git" ]; then pull=git; elif [ -n "$home" ]; then pull=clone; fi
     fi
     [ -n "$newest" ] && [ "$na" -gt "$nmine" ] || return 0
     uak_cfg_var "$ROOT/.uak/PROJECT.md" Mode sprint; kmode=$CFG
     case "$kmode" in sprint|marathon) ;; *) kmode=sprint;; esac
+    # --update names the main checkout (the folder of the common git directory), wherever this next runs: a task
+    # worktree is not where the kit is installed. A bare repository's worktree has none: this checkout then.
+    x=$ROOT
+    case "$cdir" in */.git) [ ! -d "${cdir%/.git}" ] || x=${cdir%/.git};; esac
+    machine_notes quote "$x"; x=$MN_Q
     if [ -n "$home" ]; then
-      case "$home" in
-        *[\$\`\"\\\'[:cntrl:]]*) x=$(printf '%sx' "$home" | sed "s/'/'\\\\''/g"); qh="'${x%x}'";;
-        *' '*) qh="\"$home\"";;
-        *) qh=$home;;
-      esac
-      line="${pull//@H/$qh}bash $qh/install.sh --mode $kmode --update ."
+      machine_notes quote "$home"; qh=$MN_Q
+      case "$pull" in git) line="git -C $qh pull --ff-only, then ";; clone) line="git clone --depth 1 $kurl $qh, then ";; *) line=;; esac
+      line="${line}bash $qh/install.sh --mode $kmode --update $x"
     else
-      line="git clone --depth 1 $kurl <folder>, then bash <folder>/install.sh --mode $kmode --update \"$ROOT\""
+      line="git clone --depth 1 $kurl <folder>, then bash <folder>/install.sh --mode $kmode --update $x"
     fi
     say "Kit: this project runs uak $mine and $newest is out. Not blocking; to update: $line   (keeps PROJECT.md, TASKS.md and OWNERS.md; commit and push it)"
     if [ -n "${UAK_JSON_META:-}" ]; then
@@ -682,6 +800,58 @@ EOF2
     fi
     return 0;;
   esac
+}
+# The ask of `machine_notes kit`, run in the background (stdin, stdout and stderr on /dev/null) by the one `next` that
+# holds the claim KL: `git ls-remote --tags` of the kit (the command and low-speed limit of `uak start`) from TDIR at FROM,
+# stopped by its own clock after 20 s (no `timeout` needed): the ask and every process under it (an https helper, a
+# stand-in's child) are listed before the first signal and ended one PID at a time, as the hook's start_kill_tree does
+# (on Git Bash each is stopped first and the listing repeated, UAK-221; never a process group nor PID 0: KILL_GUARD).
+# Its answer is read like the cache (a tag counts only as vN.N.N, machine_notes version) and the newest is written to a
+# temp file renamed over KC with the time AT and the kit's folder HOME. A failed or stopped ask writes nothing: the time
+# its caller wrote first stays, so it is not repeated within the day. Then the claim goes (when it is still this ask's).
+kit_latest_ask() {
+  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out tmp g ok= l= p= v best= bn=-1 k=0 s=$SECONDS tb=$'\t'
+  out=$kc.$at.$$.out tmp=$kc.$at.$$.tmp
+  cd / 2> /dev/null || :
+  ! type uak_caller_ssh > /dev/null 2>&1 || uak_caller_ssh
+  GIT_TERMINAL_PROMPT=0 git -C "$tdir" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=5 ls-remote --tags --refs "$from" 'v*' > "$out" 2> /dev/null &
+  g=$!
+  while kill -0 "$g" 2> /dev/null; do
+    if [ $((SECONDS - s)) -ge 20 ]; then
+      p=$g k=0
+      while [ -n "$p" ] && [ "$k" -lt 10 ]; do
+        l="$l $p"
+        case "${OSTYPE:-}" in msys*|cygwin*) for v in $p; do kill -STOP "$v" 2> /dev/null; done;; esac
+        p=$({ ps -A -o pid= -o ppid= 2> /dev/null || ps -e 2> /dev/null; } |
+            awk -v s="$l " '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } }   # Git Bash: a flag (I, S, O) may come first
+              a ~ /^[0-9]+$/ && index(s, " " b " ") && !index(s, " " a " ") { printf " %s", a }')
+        k=$((k + 1))
+      done
+      for v in $l; do kill -TERM "$v" 2> /dev/null; done
+      case "${OSTYPE:-}" in msys*|cygwin*) for v in $l; do kill -CONT "$v" 2> /dev/null; done;; esac
+      sleep 1 2> /dev/null || :
+      for v in $l; do ! kill -0 "$v" 2> /dev/null || kill -KILL "$v" 2> /dev/null; done
+      break
+    fi
+    # 0.1 s for the first second (the caller waits about that long for the answer), then 0.5 s
+    if [ "$k" -lt 10 ]; then sleep 0.1 2> /dev/null || sleep 1; else sleep 0.5 2> /dev/null || sleep 1; fi
+    k=$((k + 1))
+  done
+  wait "$g" 2> /dev/null && ok=yes
+  k=0
+  if [ "$ok" = yes ]; then
+    while [ "$k" -lt 10000 ] && IFS= read -r -n 300 l; do
+      k=$((k + 1))
+      case "$l" in *"$tb"refs/tags/v*) v=${l##*"$tb"refs/tags/v};; *) continue;; esac
+      machine_notes version "$v"
+      [ -n "$MN_VER" ] && [ "$MN_NUM" -gt "$bn" ] || continue
+      best=$MN_VER bn=$MN_NUM
+    done < "$out"
+    { printf '%s %s\n%s\n' "$at" "$best" "$home" > "$tmp" && mv -f "$tmp" "$kc"; } 2> /dev/null || :
+  fi
+  rm -f "$out" "$tmp" 2> /dev/null
+  l=; { IFS= read -r -n 40 l < "$kl"; } 2> /dev/null || :
+  [ "$l" != "$at ask" ] || rm -f "$kl" 2> /dev/null
 }
 # A registered reviewer (not retired) is never offered implementation work by `next`: the candidate loop runs on a
 # missing backlog, and the "no candidate" lines it then prints are replaced by what a reviewer can do. An identity that

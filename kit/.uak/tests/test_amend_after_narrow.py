@@ -16,6 +16,11 @@
                                              overlap, the one inside the other: old app/core.py#alpha with new app/core.py,
                                              old app/consts.py#LIMITS:item:a with new app/consts.py#LIMITS
 
+  a_narrowed_holder_still_counts             UAK-285: the other task of the overlap was itself narrowed at its hand-in. HACK-002
+                                             claims the beta HACK-001 freed, changes beta, hands in (Holds: beta): the amend
+                                             of HACK-001 that keeps beta is refused, nothing written. HACK-002 changes only
+                                             another file (narrowed AWAY from beta): the same amend passes
+
 Real Git, real `uak` (claims review mode) on local bare remotes. Standard library only.
 Run: python3 kit/.uak/tests/test_amend_after_narrow.py [--case NAME]."""
 import argparse
@@ -227,6 +232,52 @@ TESTS = [an_amend_does_not_take_back_what_another_task_took, an_amend_that_drops
          a_task_that_lost_nothing_amends_as_before, the_entry_inside_the_other_is_kept]
 NEEDS = {"an_amend_does_not_take_back_what_another_task_took": ["lost"], "an_amend_that_drops_the_lost_entry_passes": ["lost"],
          "a_task_that_lost_nothing_amends_as_before": ["nothing"], "the_entry_inside_the_other_is_kept": ["inside"]}
+
+
+# ---------------------------------------------------------------- UAK-285 (added after the cases above, none of them changed)
+
+def scene_narrowed_other(r, name, changed):
+    """HACK-001 narrows to alpha; HACK-002 (beta and a file) claims beta, changes `changed` and is handed in, so it is
+    narrowed too; HACK-001 is rejected; then the amend of HACK-001 that keeps its whole Paths."""
+    f = board(r, name, {"HACK-001": WHOLE, "HACK-002": "app/core.py#beta, src/two.txt"}, 2)
+    judge(f)
+    res = {"f": f}
+    tip = hand_in(r, f, 0, "HACK-001", {"app/core.py": ALPHA}, 1000000)
+    hand_in(r, f, 1, "HACK-002", changed, 1000020)
+    res["two"] = f.show("claims/HACK-002.md")
+    approve(f, "HACK-001", tip, verdict="reject", now=1000050)
+    res["before"] = {p: f.show(p) for p in ("claims/HACK-001.md", "tasks/HACK-001.md", "reviews/HACK-001.md")}
+    res["tip_before"] = claims_tip(r, f)
+    res["amend"] = amend(r, f, ("HACK-001", WHOLE), now=1000060)
+    res["tip_after"] = claims_tip(r, f)
+    res["after"] = {p: f.show(p) for p in res["before"]}
+    res["st1"] = status(r, f, "HACK-001", 1000061)
+    return res
+
+
+SCENES["narrowed_holds"] = lambda r: scene_narrowed_other(
+    r, "amend-other-holds", {"app/core.py": CORE.replace('return "beta"', 'return "ready-beta"')})
+SCENES["narrowed_away"] = lambda r: scene_narrowed_other(r, "amend-other-away", {"src/two.txt": "TWO\n"})
+
+
+def a_narrowed_holder_still_counts(r):
+    held, away = scene("narrowed_holds"), scene("narrowed_away")
+    expect(field(held["two"], "Narrowed") != "" and field(held["two"], "Holds") == "app/core.py#beta",
+           "HACK-002 was narrowed at its own hand-in and holds beta: %s" % held["two"])
+    text = both(held["amend"])
+    expect(held["amend"].returncode == 3 and "The Paths of HACK-001 name app/core.py#beta, which HACK-002 (claimed by agent-2) took" in text,
+           "the amend that keeps beta is refused, though HACK-002 was narrowed: rc %d %s" % (held["amend"].returncode, text[-2000:]))
+    expect(held["tip_after"] == held["tip_before"] and held["after"] == held["before"], "nothing was written: %s" % held["after"])
+    expect(field(away["two"], "Narrowed") != "" and field(away["two"], "Holds") == "src/two.txt",
+           "HACK-002 was narrowed away from beta: %s" % away["two"])
+    expect(away["amend"].returncode == 0 and "OK plan" in both(away["amend"]),
+           "the same amend passes when HACK-002 let beta go: rc %d %s" % (away["amend"].returncode, both(away["amend"])[-2000:]))
+    expect(away["st1"].startswith("HACK-001 | CLAIMED"), "HACK-001 is CLAIMED again: %s" % away["st1"][-1500:])
+    return "refused while the narrowed HACK-002 holds beta; passes once it holds only its file"
+
+
+TESTS.append(a_narrowed_holder_still_counts)
+NEEDS["a_narrowed_holder_still_counts"] = ["narrowed_holds", "narrowed_away"]
 
 
 def main():
