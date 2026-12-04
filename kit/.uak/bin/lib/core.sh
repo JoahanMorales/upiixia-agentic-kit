@@ -37,41 +37,79 @@ bad_id() {
 # Why (Chilangatón): `done` failed with a bare "Invalid option." and the agent guessed again.
 bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)"; }
 # Prints the kind of the first secret-looking token on stdin; fails when there is none. Shared by every claims
-# write. The kinds the guard's prompt scan (check_prompt) and secret-scan's RULES also read are read as they read them
-# (test_secret_lists_agree.py runs one table through the three). Why (2026-12-03): the kit refused to publish its own
-# plan, which quoted `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
+# write. The kinds the guard's prompt scan (check_prompt) and secret-scan's RULES also read are read as secret-scan
+# reads them (test_secret_lists_agree.py runs one table through the three, and checks that nothing main refused on
+# 2026-12-03 passes). Why (2026-12-03): the kit refused to publish its own plan, which quoted
+# `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
 secret_like() {
-  local inp t tok b seg rest
+  local inp t tok b r seg rest l word mode
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
-  # sk- at a word boundary: a documented prefix and 16 or more characters, a UUID, or a body of 20 or more with a run of
-  # 16 or more letters and digits that holds a digit (as check_prompt). Also, here and in secret-scan (not in
-  # check_prompt): 20 or more letters and digits in one run (check_prompt: 32, or a digit), and a body of 20 or more that
-  # mixes upper case, lower case and digits, a base64url key in short runs (a LiteLLM key).
-  # "task-assignment-service" and "sk-learn-<digits>-<letters>" are names.
-  case "$inp" in *sk-*)
-    printf '%s\n' "$inp" | grep -Eq '(^|[^A-Za-z0-9])sk-((proj|ant|live|test|svcacct|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|[A-Za-z0-9]{20,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})' &&
-      { printf 'an API key'; return 0; }
-    t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}')
-    while IFS= read -r tok; do
-      b=${tok#*sk-}
-      case "$b" in *[[:digit:]]*) ;; *) continue;; esac
-      case "$b" in *[[:upper:]]*) case "$b" in *[[:lower:]]*) printf 'an API key'; return 0;; esac;; esac
-      rest=$b
-      while [ -n "$rest" ]; do
-        seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
-        case "$seg" in *[[:digit:]]*) [ "${#seg}" -lt 16 ] || { printf 'an API key'; return 0; };; esac
-      done
-    done <<< "$t";;
+  # sk-, sk_live_, rk_test_: a key glued to what stands before it (`Bearer%20`, `\n`, `line12`) is still a key, so
+  # sk-proj-, sk-svcacct-, sk-ant- and sk- + 20 letters and digits need no word boundary (secret-scan never had one);
+  # the other prefixes, a UUID and Stripe do ("desk-admin-panel", "task-<uuid>"). A body of only x's is a
+  # placeholder (`sk-proj-xxxx…`; one other character repeated is not: the kit's tests use it as a key). A body in runs (`sk-a1b2_c3d4…`) is a key when it is over 256
+  # characters, or holds a digit and a run of 16 or more digits, a part that is not a word, or no word of 3 or more
+  # letters; a word is lower case, Capitalized, CAPITALS, digits, or 1-3 letters and 1-4 digits (V2, api03).
+  # "sk-learn-<digits>-<letters>" and "sk-Learn-Model-V2-2024" are names; sk- and a UUID without its last part, or
+  # groups of digits alone, are not.
+  case "$inp" in *sk-*|*sk_*|*rk_*)
+    for mode in prefix runs; do
+      if [ "$mode" = prefix ]; then
+        t=$(printf '%s\n' "$inp" | grep -Eo 'sk-(proj|svcacct|ant)[-_][A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])(sk-((live|test|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})|[sr]k_(live|test)_[A-Za-z0-9]{16,})')
+      else t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}'); fi
+      while IFS= read -r tok; do
+        [ -n "$tok" ] || continue
+        b=${tok#*k[-_]}
+        case "$b" in proj[-_]*|svcacct[-_]*|ant[-_]*|live[-_]*|test[-_]*|admin[-_]*|None[-_]*|lf[-_]*) b=${b#*[-_]};;
+          or-v1[-_]*) b=${b#or-v1?};; esac
+        if [ "${#b}" -le 256 ]; then case "$b" in *[!xX_-]*) ;; *) continue;; esac; fi   # a placeholder: only x's
+        [ "$mode" = runs ] || { printf 'an API key'; return 0; }
+        b=${tok#*sk-}
+        case "$b" in ant[-_]*) continue;; esac
+        # Over 256 characters is a key (no name is that long), and every check stays short: a glob over a long
+        # string is quadratic in bash.
+        [ "${#b}" -le 256 ] || { printf 'an API key'; return 0; }
+        case "$b" in *[[:digit:]]*) ;; *) continue;; esac
+        word= rest=$b
+        while [ -n "$rest" ]; do
+          seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
+          l=${seg%%[[:digit:]]*}; r=${seg#"$l"}   # the letters it starts with, and the rest
+          if [ -z "$r" ]; then
+            case "$l" in *[![:lower:]]*) case "$l" in *[![:upper:]]*) case "$l" in
+              [[:upper:]]*) case "${l#?}" in *[![:lower:]]*) printf 'an API key'; return 0;; esac;;
+              *) printf 'an API key'; return 0;; esac;; esac;; esac
+            [ "${#l}" -lt 3 ] || word=y
+          else
+            case "$r" in *[![:digit:]]*) printf 'an API key'; return 0;; esac
+            if [ -z "$l" ]; then [ "${#r}" -lt 16 ] || { printf 'an API key'; return 0; }
+            else [ "${#l}" -le 3 ] && [ "${#r}" -le 4 ] || { printf 'an API key'; return 0; }; fi
+          fi
+        done
+        [ -n "$word" ] || { printf 'an API key'; return 0; }
+      done <<< "$t"
+    done;;
   esac
-  # Stripe, GitHub, AWS (AKIA and ASIA), Google and Slack: the shapes of check_prompt, except a Stripe or Slack
-  # placeholder (`sk_test_your_key`, `xoxb-your-token`): a real one is letters and digits, a Slack one starts with digits.
-  t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}' | head -n 1)
+  # GitHub, AWS (AKIA and ASIA) and Google, with no word boundary. GitHub from 20 characters (secret-scan read gh?_
+  # from 20, this function github_pat_ from 20; the guard reads 30: a known difference).
+  t=$(printf '%s\n' "$inp" | grep -Eo 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}' | head -n 1)
+  # Slack: a real token is digits, letters and digits, or hex; a part that is only lower-case letters is a placeholder
+  # (`xoxb-1234-your-token`; `xoxb-your-token` does not start with a digit).
+  [ -n "$t" ] || case "$inp" in *xox*)
+    while IFS= read -r tok; do
+      rest=${tok#xox?-}; [ "${#rest}" -le 256 ] || rest=   # a long one is a token
+      while [ -n "$rest" ]; do
+        seg=${rest%%-*}; rest=${rest#"$seg"}; rest=${rest#-}
+        case "$seg" in ''|*[![:lower:]]*) ;; *) tok=; break;; esac
+      done
+      [ -z "$tok" ] || { t=$tok; break; }
+    done <<< "$(printf '%s\n' "$inp" | grep -Eo 'xox[abprs]-[0-9][A-Za-z0-9-]{10,}')";;
+  esac
   # The kinds only this reader has: npm and Hugging Face tokens, JWTs, database URLs with a password.
   [ -n "$t" ] || t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])(npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)' | grep -E '[0-9]|://' | head -n 1)
   [ -n "$t" ] || return 1
   case "$t" in [!A-Za-z0-9]*) t=${t#?};; esac   # the boundary character
-  case "$t" in [sr]k_*) printf 'an API key';; gh?_*|github_pat_*) printf 'a GitHub token';; AKIA*|ASIA*) printf 'an AWS key';;
+  case "$t" in gh?_*|github_pat_*) printf 'a GitHub token';; AKIA*|ASIA*) printf 'an AWS key';;
     AIza*) printf 'a Google key';; xox*) printf 'a Slack token';; eyJ*) printf 'a JWT';; *://*) printf 'a database URL with a password';; *) printf 'a token';; esac
 }
 one_line() { local text=$1; text=${text//$'\r'/ }; text=${text//$'\n'/ }; printf '%s' "$text"; }

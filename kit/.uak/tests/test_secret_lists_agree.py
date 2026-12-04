@@ -6,6 +6,9 @@
 Why (2026-12-03): the kit refused to publish its own plan because it quoted `sk-learn-` + ten digits + ten letters,
 which `secret_like` called an API key and the other two did not; the readers disagreed on sk- keys, AWS session keys,
 Stripe and Slack. And the `.env` rule of secret-scan refused example files with a compound name (`.env.test.example`).
+A first version let a key glued to a letter or a digit before it (`Bearer%20`, a JSON `\\n`, `line12`) through secret-scan,
+which refused it before (review of UAK-252): `nothing_main_refused_passes` runs main's two readers of 2026-12-03, kept
+as data, over every row and every real key shape in 25 placements; refusing wins over agreeing.
 Every key-shaped text here is built at run time from pieces: the kit's own scans refuse a whole key in a file.
 `--table` prints each row with what each reader does (the before/after table of the hand-in; `--package COPY` runs
 another copy of the kit)."""
@@ -75,10 +78,19 @@ SHARED = [
     ("sk", SK + "ant-api03-" + "_".join(mixed(10, 30 + i) for i in range(6)), True),
     ("sk", SK + "ant-admin01-" + mixed(80, 22), True),
     ("sk", "a key with no digit " + SK + "proj-" + letters(40, 23), True),
+    # A part of 16 letters and digits that holds a digit is the shape of a hex key, even inside a path: refused.
+    ("sk", "node_modules/" + SK + "learn-extras-1234567890abcdef", True),
+    # Glued to a mark before it, as in JSON, a URL or a shell line: refused by all three.
+    ("sk", '{"key":"' + SK + "proj-" + mixed(48, 120) + '"}', True),
+    ("sk", "curl -H Authorization=" + SK + mixed(48, 121), True),
+    ("sk", "(" + SK + "ant-api03-" + mixed(93, 122) + "AA)", True),
     ("stripe", "STRIPE_SECRET_KEY=" + "s" + "k_live_51" + mixed(96, 24), True),
     ("stripe", "s" + "k_test_" + mixed(24, 25), True),
     ("stripe", "restricted " + "r" + "k_live_" + mixed(24, 26), True),
     ("stripe", "no digit " + "s" + "k_live_" + letters(24, 27), True),
+    # One character repeated is a key (the kit's own tests use such keys); only x's is a placeholder.
+    ("stripe", "s" + "k_test_" + "0" * 24, True),
+    ("sk", "synthetic=" + SK + "ant-" + "Z" * 35, True),
     ("github", "token gh" + "p_" + mixed(36, 40), True),
     ("github", "gh" + "o_" + mixed(36, 41), True),
     ("github", "gh" + "u_" + mixed(36, 42), True),
@@ -89,6 +101,8 @@ SHARED = [
     ("aws", "AK" + "IA" + upper(16, 50), True),
     ("aws", "session AS" + "IA" + upper(16, 51), True),
     ("aws", "AK" + "IA" + letters(16, 52, string.ascii_uppercase), True),
+    # ASIA + 16 capitals and digits is exactly a temporary AWS key id, even when it reads as words: it stays refused.
+    ("aws", "region AS" + "IA" + "PACIFICREGION123", True),
     ("google", "maps AI" + "za" + mixed(35, 53), True),
     ("google", "AI" + "za" + letters(35, 54), True),
     ("slack", "slack xo" + "xb-" + digits(12, 60) + "-" + digits(13, 61) + "-" + mixed(24, 62), True),
@@ -106,7 +120,9 @@ SHARED = [
     ("near", "commit " + hexs(40, 81) + " fixed it", False),
     ("near", "task id " + UUID, False),
     ("near", "open PR 67 and review task 31", False),
-    ("near", "short gh" + "p_" + mixed(24, 82), False),
+    ("near", "short gh" + "p_" + mixed(12, 82), False),
+    ("near", "rename " + SK + "Learn-Model-Assignment-V2-2024-Final-Release", False),
+    ("near", "a " + SK + "Learn" + "-v2-api03-" + "Final-Release" + "-2024-12-03 tag", False),
     ("near", "AK" + "IA" + upper(12, 83), False),
     ("near", "publishable " + "p" + "k_live_" + mixed(24, 84), False),
     ("near", BEGIN + "PUBLIC KEY-----\n" + mixed(64, 85), False),
@@ -123,6 +139,28 @@ GUARD_DIFFERS = [
      True),
     ("sk- base64url in short runs (guard lets it through)",
      "LITELLM_KEY=" + SK + "_".join((mixed(7, 90), mixed(7, 91), mixed(6, 92))), True),
+    ("sk- base64url in lower case (guard lets it through)",
+     "key " + SK + "_".join(("k7" + letters(6, 93, string.ascii_lowercase + string.digits) + "q",
+                            "a" + digits(2, 94) + letters(5, 95, string.ascii_lowercase), letters(6, 96, string.ascii_lowercase) + "9")),
+     True),
+    ("sk- and a UUID without its last part (guard lets it through)", "key " + SK + "-".join(UUID.split("-")[:4]), True),
+    ("sk- and groups of digits, no word (guard lets it through)", "key " + SK + digits(10, 97) + "-" + digits(10, 98), True),
+    # A key glued to a letter or a digit before it: percent-encoded, after a JSON or log escape, after glued digits.
+    # The guard reads sk- at a word boundary; the other two never did for these prefixes (main, 2026-12-03).
+    ("sk- key after Bearer%20 (guard lets it through)", "GET /v1?h=Bearer%20" + SK + "proj-" + mixed(48, 123), True),
+    ("sk- key after api_key%3D (guard lets it through)", "/v1?api_key%3D" + SK + mixed(48, 124), True),
+    ("sk- key after a JSON \\n (guard lets it through)", '{"log":"key:\\n' + SK + "ant-api03-" + mixed(93, 125) + 'AA"}', True),
+    ("sk- key after a log \\t (guard lets it through)", "key\\t" + SK + "svcacct-" + mixed(40, 126), True),
+    ("sk- key after glued digits (guard lets it through)", "line12" + SK + mixed(48, 127), True),
+    ("sk- key after \\x20 (guard lets it through)", "\\x20" + SK + "a3" + hexs(30, 128), True),
+    ("GitHub token of 20 to 29 characters (guard lets it through)", "short gh" + "p_" + mixed(24, 129), True),
+    ("fine-grained GitHub token of 20 to 29 characters (guard lets it through)", "github" + "_pat_" + mixed(25, 130), True),
+    # Placeholders: a body that is one character or only x's, a Slack part of only lower-case letters.
+    ("Stripe placeholder of x's (guard refuses it)", "STRIPE_SECRET_KEY=" + "s" + "k_live_" + "x" * 20, False),
+    ("sk-proj- placeholder of x's (guard refuses it)", "OPENAI_API_KEY=" + SK + "proj-" + "x" * 40, False),
+    ("Slack placeholder with digits (guard refuses it)", "SLACK_BOT_TOKEN=xo" + "xb-1234-your-token", False),
+    # Over 256 characters after sk- is a key: no name is that long, and the readers' loops stay short.
+    ("sk- and over 256 characters of words (guard lets it through)", "x " + SK + "word-" * 52 + "1", True),
 ]
 
 # The kinds only one reader has: they stay its own (the owner must refuse them; the others are printed).
@@ -166,9 +204,27 @@ def secret_like_source(ctx):
     return m.group(0)
 
 
-def secret_like_refuses(ctx, text):
-    out = run(ctx, ["-c", secret_like_source(ctx) + "secret_like"], ctx["tmp"], stdin=text + "\n")
-    return out.returncode == 0 and out.stdout != ""
+def secret_like_many(ctx, texts):
+    """[refused] for each text, in one bash process (one per text costs seconds on Windows); a text read before is not
+    read again."""
+    cache = ctx.setdefault("claims", {})
+    todo = list(dict.fromkeys(t for t in texts if t not in cache))
+    if todo:
+        cache.update(zip(todo, secret_like_batch(ctx, todo)))
+    return [cache[t] for t in texts]
+
+
+def secret_like_batch(ctx, texts):
+    ctx["runs"] = ctx.get("runs", 0) + 1
+    data, fn = "texts-%d" % ctx["runs"], "secret-like-%d.sh" % ctx["runs"]
+    (ctx["tmp"] / data).write_bytes(b"".join(t.encode("utf-8") + b"\0" for t in texts))
+    (ctx["tmp"] / fn).write_text(secret_like_source(ctx), encoding="utf-8", newline="\n")
+    drive = ('. "./$1"; while IFS= read -r -d "" t; do k=$(secret_like <<< "$t") && [ -n "$k" ] && printf 1 || printf 0; '
+             'done < "$2"')
+    out = run(ctx, ["-c", drive, "drive", fn, data], ctx["tmp"])
+    expect(len(out.stdout) == len(texts) and set(out.stdout) <= {"0", "1"}, "secret_like batch: %r %s" % (
+        out.stdout[:80], out.stderr[:300]))
+    return [c == "1" for c in out.stdout]
 
 
 def findings(out):
@@ -199,12 +255,31 @@ def scan_dir(ctx, files, name):
     return by_dir
 
 
+def scan_lines(ctx, texts, name):
+    """{index of each text secret-scan refuses}: one tracked file, one text per line (a finding names its line; one file
+    per text costs a process per finding on Windows)."""
+    lines, owner = [], []
+    for i, t in enumerate(texts):
+        for part in t.split("\n"):
+            lines.append(part)
+            owner.append(i)
+    root = ctx["tmp"] / name
+    root.mkdir()
+    (root / "lines.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    subprocess.run([ctx["git"], "-C", str(root), "init", "-q"], check=True, capture_output=True, env=env())
+    subprocess.run([ctx["git"], "-C", str(root), "add", "-f", "--", "lines.txt"], check=True, capture_output=True, env=env())
+    out = run(ctx, [str(ctx["pkg"] / ".uak/bin/secret-scan"), "--tracked", "--decisions", str(ctx["tmp"] / "no-decisions")], root)
+    expect(out.returncode in (0, 1), "secret-scan: rc %d %s" % (out.returncode, out.stderr[-400:]))
+    return set(owner[int(m.group(1)) - 1] for m in re.finditer(r"^SECRET_FOUND: lines\.txt:([0-9]+) ", out.stderr, re.M))
+
+
 def verdicts(ctx, rows):
     """[(text, {reader: refused})] for every text, secret-scan in one run over one file per text."""
     texts = [r[1] for r in rows]
     ctx["runs"] = ctx.get("runs", 0) + 1
     found = scan_dir(ctx, {"row-%03d.txt" % i: t for i, t in enumerate(texts)}, "rows-%d" % ctx["runs"])
-    return [(t, {"guard": guard_refuses(ctx, t), "secret_like": secret_like_refuses(ctx, t),
+    claims = secret_like_many(ctx, texts)
+    return [(t, {"guard": guard_refuses(ctx, t), "secret_like": claims[i],
                  "secret-scan": "row-%03d.txt" % i in found, "rules": found.get("row-%03d.txt" % i, [])})
             for i, t in enumerate(texts)]
 
@@ -240,6 +315,114 @@ def the_three_readers_agree_on_shared_kinds(ctx):
     expect(not wrong, "; ".join(wrong))
     return "%d shared rows agree in 3 readers (%d refused, %d passed), %d guard differences, %d own kinds" % (
         len(SHARED), refused, len(SHARED) - refused, len(GUARD_DIFFERS), len(OWN))
+
+
+# Main's two readers of 2026-12-03 (the merge base of UAK-252), kept as data: the case below runs them over every row
+# and over real key shapes in every placement, so that no later change lets through what they refused. A placement is
+# what stands before or after a key: percent-encoding, a JSON or log escape, glued digits, a mark, a tab, nothing.
+# git show at test time is not available in an installed kit: the patterns are copied here, built from pieces.
+MAIN_SCAN_RULES = [  # RULES of secret-scan: a line matching any rule is a finding
+    ("-E", BEGIN + "([A-Z0-9 ]+ )?PRIVATE KEY-----"),
+    ("-E", "(AKIA|ASIA)[A-Z0-9]{16}|AIza[A-Za-z0-9_-]{35}"),
+    ("-E", "gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{40,}"),
+    ("-E", SK + "ant-[A-Za-z0-9_-]{20,}"),
+    ("-E", SK + "proj-[A-Za-z0-9_-]{20,}|" + SK + "svcacct-[A-Za-z0-9_-]{20,}|" + SK + "[A-Za-z0-9]{20,}"),
+    ("-iE", "(aws_secret_access_key|aws_session_token|accountkey)[[:space:]\"'=:]+[a-z0-9+/=]{40,}"),
+]
+# secret_like of lib/core.sh: a text holding "-----BEGIN " and later "PRIVATE KEY", or a match of this pattern (grep -Eo
+# per line) that holds a digit or "://".
+MAIN_SECRET_LIKE = ("(^|[^A-Za-z0-9])(" + SK + "[A-Za-z0-9_-]{20,}|[sr]k_(live|test)_[A-Za-z0-9]{16,}|gh[pousr]_[A-Za-z0-9]{30,}|"
+                    "github_pat_[A-Za-z0-9_]{20,}|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}|"
+                    "npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\\.eyJ[A-Za-z0-9_-]{10,}\\.[A-Za-z0-9_-]{10,}|"
+                    "(postgres(ql)?|mysql|mongodb(\\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)")
+# Real key shapes, each in every placement.
+KEYS = [
+    SK + mixed(48, 140), SK + "proj-" + mixed(48, 141) + "-" + mixed(20, 142), SK + "svcacct-" + mixed(40, 143),
+    SK + "admin-" + mixed(40, 144), SK + "ant-api03-" + mixed(93, 145) + "AA", SK + "a3" + hexs(30, 146),
+    SK + "lf-" + UUID, SK + "or-v1-" + hexs(64, 147), SK + UUID, SK + "-".join(UUID.split("-")[:4]),
+    SK + "_".join((mixed(7, 148), mixed(7, 149), mixed(6, 150))),
+    "s" + "k_live_51" + mixed(40, 151), "r" + "k_test_" + mixed(24, 152),
+    "AK" + "IA" + upper(16, 153), "AS" + "IA" + upper(16, 154), "AI" + "za" + mixed(35, 155),
+    "gh" + "p_" + mixed(36, 156), "gh" + "s_" + mixed(24, 157), "github" + "_pat_" + mixed(22, 158) + "_" + mixed(59, 159),
+    "github" + "_pat_" + mixed(25, 160), "xo" + "xb-" + digits(12, 161) + "-" + digits(13, 162) + "-" + mixed(24, 163),
+    "npm" + "_" + mixed(36, 164), "hf" + "_" + mixed(34, 165),
+    "aws_secret_access_key=" + letters(40, 166, string.ascii_lowercase + string.digits),
+]
+PLACES = [("a", " x"), ("7", " x"), ("Bearer%20", ""), ("api_key%3D", ""), ("?k%3D", "&v=1"), ("x\\n", ""), ("x\\t", ""),
+          ("\\x20", ""), ("line12", ""), ('"', '"'), ("'", "'"), ("=", ""), (":", ""), ("/", "/"), ("_", ""), ("-", ""),
+          ("(", ")"), ("[", "]"), ("<", ">"), (",", ","), ("\t", ""), ("", ""), ("text ", ""), ("x ", "Z"), ("x ", "9")]
+# secret_like costs a few processes per text (seconds on Windows), so it reads each key in four placements: the only
+# placement main's secret_like reads is its boundary, a mark or nothing before the key, and every mark is alike to it.
+PLACES_CLAIMS = [('"', '"'), ("\t", ""), ("", ""), ("x ", "9")]
+# What main refused and this task lets through on purpose, with the reason: placeholders and names, never a key shape.
+INTENDED_PASSES = {
+    "OPENAI_API_KEY=" + SK + "proj-" + "x" * 40: "a placeholder: only x's",
+    "SLACK_BOT_TOKEN=xo" + "xb-1234-your-token": "a placeholder: a part of only lower-case letters",
+    LEARN: "a name: words and groups of digits",
+    "rename " + SK + "Learn-Model-Assignment-V2-2024-Final-Release": "a name: words",
+    "a " + SK + "Learn" + "-v2-api03-" + "Final-Release" + "-2024-12-03 tag": "a name: words and groups of digits",
+}
+
+
+def main_readers(ctx, texts):
+    """[(main secret-scan refused, main secret_like refused)] for each text: main's patterns through grep, one text per
+    line (both readers read line by line)."""
+    lines, owner = [], []
+    for i, t in enumerate(texts):
+        for part in t.split("\n"):
+            lines.append(part)
+            owner.append(i)
+    (ctx["tmp"] / "main-lines.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+
+    def grep(flags, pattern, only=False):
+        args = ["-c", 'grep -a -n %s "$1" -e "$2" main-lines.txt || [ "$?" = 1 ]' % ("-o" if only else ""), "grep", flags,
+                pattern]
+        out = run(ctx, args, ctx["tmp"])
+        expect(out.returncode == 0, "grep: %s" % out.stderr[:300])
+        return [(owner[int(line.split(":", 1)[0]) - 1], line.split(":", 1)[1]) for line in out.stdout.splitlines()]
+
+    scan = set(i for flags, pattern in MAIN_SCAN_RULES for i, _ in grep(flags, pattern))
+    claims = set(i for i, m in grep("-E", MAIN_SECRET_LIKE, only=True) if re.search(r"[0-9]|://", m))
+    claims |= set(i for i, t in enumerate(texts) if re.search(r"-----BEGIN .*PRIVATE KEY", t, re.S))
+    return [(i in scan, i in claims) for i in range(len(texts))]
+
+
+def nothing_main_refused_passes(ctx):
+    rows = [r[1] for r in SHARED] + [r[1] for r in GUARD_DIFFERS] + [r[1] for r in OWN] + list(INTENDED_PASSES)
+    texts = list(dict.fromkeys(rows + [before + key + after for key in KEYS for before, after in PLACES]))
+    old = main_readers(ctx, texts)
+    found = scan_lines(ctx, texts, "main-compare")
+    claims_too = set(rows + [before + key + after for key in KEYS for before, after in PLACES_CLAIMS])
+    asked = [i for i, (_, claims) in enumerate(old) if claims and texts[i] in claims_too]   # only where main refused
+    now = dict(zip(asked, secret_like_many(ctx, [texts[i] for i in asked])))
+    lost = []
+    for i, (scan, claims) in enumerate(old):
+        for reader, before, after in (("secret-scan", scan, i in found), ("secret_like", i in now, now.get(i))):
+            if before and not after and texts[i] not in INTENDED_PASSES:
+                lost.append("%s let through %r" % (reader, shown(texts[i])))
+    used = [t for t in INTENDED_PASSES if not any(old[texts.index(t)])]
+    expect(not used, "an intended pass that main did not refuse (move it to the table): %r" % used)
+    expect(sum(1 for o in old if o[0]) >= 300 and len(asked) >= 100, "too few texts main refused: the fixture is stale")
+    expect(not lost, "; ".join(lost))
+    return "%d texts: %d refused by main's secret-scan, %d by main's secret_like (%d read); none passes now but %d intended" % (
+        len(texts), sum(1 for o in old if o[0]), sum(1 for o in old if o[1]), len(asked), len(INTENDED_PASSES))
+
+
+def a_long_line_is_read_in_time(ctx):
+    """A line of 200 kB that holds sk- and a word list, and a long Slack-shaped run: the first version of UAK-252 took
+    94 s on it in secret-scan (a glob over a long string is quadratic in bash); main took 0.04 s."""
+    line = "x \"" + SK + "word-" * 40000 + "1\" y\n" + "xo" + "xb-1-" + "Ab1-" * 50000 + "\n"
+    root = ctx["tmp"] / "long-line"
+    root.mkdir()
+    (root / "long.txt").write_text(line, encoding="utf-8", newline="\n")
+    scan = [str(ctx["pkg"] / ".uak/bin/secret-scan"), "--directory", str(root), "--decisions", str(ctx["tmp"] / "none")]
+    out = subprocess.run([ctx["bash"]] + scan, capture_output=True, text=True, cwd=str(ctx["tmp"]), env=env(), timeout=60)
+    expect(sorted(re.findall(r"^SECRET_FOUND: long\.txt:([0-9]+) ", out.stderr, re.M)) == ["1", "2"], out.stderr[-300:])
+    (ctx["tmp"] / "long-fn.sh").write_text(secret_like_source(ctx), encoding="utf-8", newline="\n")
+    out = subprocess.run([ctx["bash"], "-c", '. ./long-fn.sh; secret_like < "$1"', "x", str(root / "long.txt")],
+                         capture_output=True, text=True, cwd=str(ctx["tmp"]), env=env(), timeout=60)
+    expect(out.returncode == 0 and out.stdout == "an API key", out.stdout + out.stderr[-300:])
+    return "secret-scan and secret_like read it in time, and refuse it"
 
 
 EXAMPLES = [".env.example", ".env.sample", ".env.template", ".env.dist", ".env.test.example", ".env.local.sample",
@@ -282,7 +465,7 @@ def a_learn_word_reaches_claims(ctx):
 
 
 TESTS = [the_three_readers_agree_on_shared_kinds, a_compound_example_env_is_not_a_secret, a_real_env_file_is_still_refused,
-         a_learn_word_reaches_claims]
+         a_learn_word_reaches_claims, nothing_main_refused_passes, a_long_line_is_read_in_time]
 
 
 def table(ctx):
@@ -298,6 +481,14 @@ def table(ctx):
     for (owner, _), (text, got) in zip(OWN, verdicts(ctx, OWN)):
         print("%-8s %-6s %-6s %-6s %-6s %s [own: %s]" % ("own", "block", word(got["guard"]), word(got["secret_like"]),
                                                          word(got["secret-scan"]), shown(text), owner))
+    texts = list(dict.fromkeys([before + key + after for key in KEYS for before, after in PLACES] + list(INTENDED_PASSES)))
+    old, found = main_readers(ctx, texts), scan_lines(ctx, texts, "table-compare")
+    claims = secret_like_many(ctx, texts)
+    print("%-8s %-6s %-6s %-6s %-6s %s" % ("main/now", "files", "files", "claims", "claims", "text (every row where they differ)"))
+    for i, t in enumerate(texts):
+        if old[i] != (i in found, claims[i]):
+            print("%-8s %-6s %-6s %-6s %-6s %s %s" % ("compare", word(old[i][0]), word(i in found), word(old[i][1]),
+                                                     word(claims[i]), shown(t), INTENDED_PASSES.get(t, "")))
     for names, label in ((EXAMPLES, "examples"), (REAL_ENV, "real")):
         found = env_files_scan(ctx, names, "table-" + label)
         for n in names:
