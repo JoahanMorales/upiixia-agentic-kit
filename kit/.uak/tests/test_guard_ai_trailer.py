@@ -21,6 +21,7 @@ import argparse
 import itertools
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -393,6 +394,11 @@ def the_reader_is_bounded_on_any_input(r):
         ("an AI line padded with 1 MB of no-break spaces", None, False),
         ("a heredoc with a 512 KB delimiter", "-F - <<" + "E" * half + NL + "x" + NL + "E" * half, True),
         ("1 MB of control bytes \\001", '"' + "\x01" * MB + '"', False),
+        # Quadratic in BSD awk only (a substr of the whole text per word, a substr per letter of a word): run 47410532544.
+        ("1 MB of short words", "a " * half + "x", False),
+        ("an option cluster of 1 MB", "x -" + "z" * MB, False),
+        ("1 MB of $(x)", '"' + "$(x)" * (MB // 4) + '"', False),
+        ("1 MB of 'a' pieces", "'a'" * (MB // 3), False),
     ]
     slowest = (0.0, "")
     for name, junk, first in rows:
@@ -417,6 +423,7 @@ def the_reader_is_bounded_on_any_input(r):
              ("a 1 MB heredoc, a pull request", "gh pr create --title x --body-file - <<'EOF'" + NL + body + NL + GENERATED + NL + "EOF"),
              ("a heredoc of 500 000 short lines", "git commit -F - <<'EOF'" + NL + "x" + NL * 2 * 250000 + AI + NL + "EOF"),
              ("a 1 MB $(cat <<'EOF')", 'git commit -m "$(cat <<\'EOF\'' + NL + body + NL + AI + NL + "EOF" + NL + ')"'),
+             ("a file name of 1 MB of \\001", 'git commit -m "%s" -F "%s"' % (AI, "\x01" * MB)),
              ("a 1 MB heredoc written to the body file", "cat > b.md <<'EOF'" + NL + body + NL + GENERATED + NL + "EOF" + NL + "gh pr create --title x --body-file b.md")]
     for name, cmd in other:
         took, out = timed(name, lambda: reader(r, d, cmd))
@@ -430,6 +437,84 @@ def the_reader_is_bounded_on_any_input(r):
         took, (rc, err) = timed(name + " (hook)", lambda: hook(r, d, cmd, timeout=LIMIT + 10))
         expect(rc == BLOCK, "%s (hook): rc %d" % (name, rc))
     return "%d rows, the slowest %.2f s (%s)" % (2 * len(rows) + len(other), slowest[0], slowest[1])
+
+
+COST_FUNCS = r"""
+function CS_substr(s, m, n) { COSTX += length(s); return (n == "" ? substr(s, m) : substr(s, m, n)) }
+function CS_length(s) { COSTX += length(s); return length(s) }
+function CS_index(s, t) { COSTX += length(s); return index(s, t) }
+"""
+COST_READER = """set -u
+LC_ALL=C; export LC_ALL
+NL=$'\\n'; input=
+. "$1"
+TRAILERS_AWK="$(cat "$2")$TRAILERS_AWK"
+eval "$(cat "$3")"
+commit_text "$(cat "$4")"
+"""
+
+
+def costed(text):
+    """substr, length and index of an awk program, each adding the length of the string it reads to COSTX."""
+    return re.sub(r"(^|[^A-Za-z_])(substr|length|index)\(", r"\1CS_\2(", text)
+
+
+def the_reader_reads_each_byte_a_bounded_number_of_times(r):
+    """Run 47410532544: 1 MB of backslashes was read in under 1 s here (mawk) and not in 15 s on macOS. BSD awk keeps no
+    string length: substr, length and index read their whole string, and a split on a regular expression measures the
+    rest of the string again for each field. mawk and gawk keep the length, so time here cannot show it: the reader's
+    awk is run with each substr, length and index counting the bytes of its string (what BSD awk reads), and doubling
+    the text must about double that count, at most 1 000 bytes read per byte of text (the reader of round 2 read 262 000
+    per byte of 512 KB of backslashes: 4 times as many for twice the text). No split of the reader takes a regular
+    expression."""
+    d = r.scratch / "t248-cost"
+    d.mkdir()
+    bin_ = r.package / ".uak" / "bin"
+    guard = (bin_ / "guard").read_text(encoding="utf-8")
+    fn = guard[guard.index("\ncommit_text() {") + 1:]
+    fn = fn[:fn.index("\n}\n") + 3]
+    progs = fn[fn.index("  cut='"):fn.index("  # A command over 2 MiB")]
+    expect(not re.search(r"split\([^()]*,\s*/", progs), "a split on a regular expression in the reader: quadratic in BSD awk")
+    fn = costed(fn).replace("if (!hits) for (C0 = 1; C0 <= NNEED", 'printf "%.0f\\n", COSTX > ENVIRON["T248_COST"]; if (!hits) for (C0 = 1; C0 <= NNEED')
+    expect("T248_COST" in fn, "the reader's BEGIN changed: the cost line is not placed")
+    trailers = costed((bin_ / "lib" / "trailers.sh").read_text(encoding="utf-8"))
+    files = {}
+    for name, text in (("trailers.sh", trailers), ("funcs.awk", COST_FUNCS), ("fn.sh", fn), ("reader.sh", COST_READER)):
+        files[name] = d / name
+        files[name].write_bytes(text.encode("utf-8"))
+    out = d / "cost.txt"
+
+    def cost(cmd):
+        src = d / "cmd.txt"
+        src.write_bytes(cmd.encode("utf-8"))
+        out.write_bytes(b"")
+        res = r.run([r.bash, files["reader.sh"].as_posix(), files["trailers.sh"].as_posix(), files["funcs.awk"].as_posix(),
+                     files["fn.sh"].as_posix(), src.as_posix()], cwd=d, env={"T248_COST": out.as_posix()}, allowed=None, timeout=120)
+        expect(res.returncode == 0, "the costed reader failed (rc %d): %s" % (res.returncode, res.stderr[-600:]))
+        got = out.read_text().strip()
+        expect(got.isdigit(), "no cost was written: %r %r" % (got, res.stderr[-600:]))
+        return int(got)
+
+    rows = [
+        ("backslashes", lambda n: 'git commit -m "' + "\\" * n + '" -m "%s"' % AI),
+        ("backslash escapes", lambda n: "git commit -m " + "\\a" * (n // 2) + ' -m "%s"' % AI),
+        ("$'\\x41'", lambda n: "git commit -m $'" + "\\x41" * (n // 4) + "' -m \"%s\"" % AI),
+        ("short words", lambda n: "git commit " + "a " * (n // 2) + '-m "%s"' % AI),
+        ("heredoc lines", lambda n: "git commit -F - <<'EOF'" + NL + "x" + NL * (n // 2) + AI + NL + "EOF"),
+        ("an option cluster", lambda n: "git commit -" + "z" * n + ' -m "%s"' % AI),
+        ("$(x)", lambda n: 'git commit -m "' + "$(x)" * (n // 4) + '" -m "%s"' % AI),
+        ("'a' pieces", lambda n: "git commit -m " + "'a'" * (n // 3) + ' -m "%s"' % AI),
+        ("a delimiter of 'a' pieces", lambda n: "git commit -F - <<" + "'a'" * (n // 3) + NL + "x" + NL),
+        ("$(", lambda n: 'git commit -m "%s" -m ' % AI + "$(" * (n // 2)),
+    ]
+    k = 128 * 1024
+    worst = (0.0, "")
+    for name, make in rows:
+        small, big = cost(make(k)), cost(make(2 * k))
+        expect(big <= 2.5 * small, "%s: %d bytes read for 128 KB, %d for 256 KB: grows faster than the text" % (name, small, big))
+        expect(big <= 1000 * 2 * k, "%s: %d bytes read for 256 KB of text" % (name, big))
+        worst = max(worst, (big / (2.0 * k), name))
+    return "%d rows, at most %.0f bytes read per byte (%s)" % (len(rows), worst[0], worst[1])
 
 
 def a_message_file_is_read_up_to_its_cap(r):
@@ -481,18 +566,36 @@ def a_file_after_cd_or_from_a_heredoc_is_read(r):
     (d / "x").mkdir()
     (d / "x" / "m.txt").write_bytes(("fix" + NL + NL + AI + NL).encode("utf-8"))
     (d / "m.txt").write_bytes(("fix" + NL).encode("utf-8"))
+    # A folder with a space and accents (CI's temp folder has both on purpose): the word as the shell reads it.
+    sp = d / "x y" / "José Pérez"
+    sp.mkdir(parents=True)
+    (sp / "m.txt").write_bytes(("fix" + NL + NL + AI + NL).encode("utf-8"))
+    ab, ax = sp.as_posix(), (d / "x").as_posix()
     for cmd, line in (("cd x && git commit -F m.txt", AI), ("cd x && git add . && gh pr create --title t --body-file m.txt", AI),
-                      ("git status; cd x && git commit -F m.txt", AI), ("cd %s && git commit -F m.txt" % (d / "x").as_posix(), AI),
+                      ("git status; cd x && git commit -F m.txt", AI), ('cd "%s" && git commit -F m.txt' % ax, AI),
+                      ('cd "x y/José Pérez" && git commit -F m.txt', AI), ("cd 'x y/José Pérez' && git commit -F m.txt", AI),
+                      ("cd x\\ y/José\\ Pérez && git commit -F m.txt", AI), ('cd "%s" && git commit -F m.txt' % ab, AI),
+                      ("cd '%s' && gh pr create --title t --body-file m.txt" % ab, AI),
+                      ("cd %s && git commit -F m.txt" % ab.replace(" ", "\\ "), AI),
+                      # At most 8 literal cd are followed (each keeps its path: a chain of them grew as the square).
+                      ("cd x" + " && cd ." * 7 + " && git commit -F m.txt", AI),
                       ("cd x && bash -c 'git commit -F m.txt'", AI),
                       ("cat > b.md <<'EOF'" + NL + "## Summary" + NL + GENERATED + NL + "EOF" + NL + "gh pr create --title x --body-file b.md", GENERATED),
                       ("cat <<'EOF' > b.md && git commit -F b.md" + NL + "fix" + NL + NL + SESSION + NL + "EOF", SESSION),
                       ("tee m2.txt >/dev/null <<'EOF'" + NL + "fix" + NL + NL + CURSOR + NL + "EOF" + NL + "git commit -F m2.txt", CURSOR),
                       ("cd x && cat > n.md <<'EOF' && git commit -F n.md" + NL + AI + NL + "EOF", AI)):
         refused_naming(r, d, cmd, line, cwd=str(d))
+    # A harness that sends non-ASCII text as \u escapes: the same folder.
+    refused_naming(r, d, 'cd "%s" && git commit -F m.txt' % ab, AI, cwd=str(d), ascii_only=True)
     expect_all(r, d, [
         # The directory is not certain: the file is not read (the commit-msg hook still is).
         ("cd x; git commit -F m.txt", ALLOW), ("cd x || true && git commit -F m.txt", ALLOW), ("(cd x && git commit -F m.txt)", ALLOW),
         ("cd $D && git commit -F m.txt", ALLOW), ("cd x && echo" + NL + "git commit -F m.txt", ALLOW), ("cd x && cd .. && git commit -F m.txt", ALLOW), ("pushd x && git commit -F m.txt", ALLOW),
+        # Unquoted, a space makes two words: no `cd DIR` (bash 5 refuses it, bash 3.2 goes to the first word only), so
+        # the relative file is not read. x/m.txt holds the line, so a reader that took the first word would refuse.
+        ("cd x y/José Pérez && git commit -F m.txt", ALLOW), ("cd x Pérez && git commit -F m.txt", ALLOW),
+        ("cd %s && git commit -F m.txt" % ab, ALLOW),
+        ("cd x" + " && cd ." * 8 + " && git commit -F m.txt", ALLOW),
         # The heredoc written is the text read, not the file on disk; a heredoc written elsewhere is not this file.
         ("cat > x/m.txt <<'EOF'" + NL + "fix" + NL + "EOF" + NL + "git commit -F x/m.txt", ALLOW),
         ("cat > other.md <<'EOF'" + NL + AI + NL + "EOF" + NL + "git commit -F m.txt", ALLOW),
@@ -501,6 +604,7 @@ def a_file_after_cd_or_from_a_heredoc_is_read(r):
 
 TESTS = [a_commit_message_with_an_ai_line_is_refused, a_heredoc_commit_message_is_read, a_pr_body_with_generated_with_is_refused,
          reading_the_log_for_the_line_passes, a_human_coauthor_commit_passes, the_reader_is_bounded_on_any_input,
+         the_reader_reads_each_byte_a_bounded_number_of_times,
          a_message_file_is_read_up_to_its_cap, a_file_after_cd_or_from_a_heredoc_is_read]
 
 
