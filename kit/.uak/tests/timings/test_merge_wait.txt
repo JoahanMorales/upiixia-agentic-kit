@@ -1,4 +1,5 @@
-# UAK-274: estimate from a local run (204 s on a loaded 6-core Linux machine) x 1.25, until the PR's run is measured;
-# Windows runs three cases (registry, at once, unchanged) and was not measured: kept at the first estimate
-ci 255
-windows 240
+# measured 2026-12-04 47259086670
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 111.1 s (47259086670), macos 258.2 s (47259086670), windows 153.7 s (47259086670)
+# UAK-274: eight cases; Windows runs three (registry, at once, unchanged) and prints a counted SKIP for the five others
+ci 323
+windows 193
