@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1796399869
+Updated: 1796400012
 AVAILABLE: (34; last 12) ... UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-315 UAK-316 UAK-317 UAK-318 UAK-319 UAK-320 
-CLAIMED: UAK-248 UAK-249 UAK-255 UAK-259 UAK-261 UAK-268 UAK-280 UAK-296 UAK-312 UAK-313 UAK-314 
+CLAIMED: UAK-248 UAK-249 UAK-255 UAK-259 UAK-261 UAK-268 UAK-280 UAK-283 UAK-296 UAK-312 UAK-313 UAK-314 
 BLOCKED: -
-REVIEW: UAK-267 UAK-271 UAK-272 UAK-276 UAK-278 UAK-283 UAK-291 
+REVIEW: UAK-267 UAK-271 UAK-272 UAK-276 UAK-278 UAK-291 
 INTEGRATED: (230; last 12) ... UAK-262 UAK-263 UAK-264 UAK-265 UAK-266 UAK-273 UAK-274 UAK-275 UAK-282 UAK-284 UAK-297 UAK-300 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -22,7 +22,7 @@ UAK-272 | REVIEW | kit-a20 | until 1796482215
 UAK-276 | REVIEW | kit-a5 | until 1796482232
 UAK-278 | REVIEW | kit-a2 | until 1796461290
 UAK-280 | CLAIMED | kit-a21 | until 1796372188 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-283 | REVIEW | kit-a26 | until 1796484456
+UAK-283 | CLAIMED | kit-a26 | until 1796484456
 UAK-291 | REVIEW | kit-a25 | until 1796482328
 UAK-296 | CLAIMED | kit-a22 | until 1796372166 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-312 | CLAIMED | kit-a33 | until 1796413998
@@ -31,11 +31,11 @@ UAK-314 | CLAIMED | kit-a35 | until 1796414012
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796395550 | deadline lease/UAK-291/1796386622 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796399449 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-311 UAK-312 UAK-313 UAK-314 UAK-315 UAK-316 UAK-317 UAK-318 UAK-319 UAK-320 | Why: backlog without PR (Plan-Cha
 - 1796399493 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-306 UAK-307 UAK-308 UAK-310 | Why: scope or criteria fixed before review
 - 1796399862 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-313 Paths: kit/.uak/bin/lib/untrusted.sh, kit/.uak/bin/lib/untrusted.py, kit/.uak/bin/lib/memory.sh#mem_sel
 - 1796399869 | allow | JoahanMorales | test change: UAK-313 | Why: One line of the_cut_keeps_whole_letters in test_lesson_read_cap.py pins the old form of a byte that is not UTF-8 
+- 1796400012 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-283 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
