@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796400935
+Updated: 1796401181
 AVAILABLE: (34; last 12) ... UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-315 UAK-316 UAK-317 UAK-318 UAK-319 UAK-320 
 CLAIMED: UAK-248 UAK-249 UAK-255 UAK-259 UAK-268 UAK-280 UAK-283 UAK-296 UAK-312 UAK-313 UAK-314 
 BLOCKED: -
@@ -26,16 +26,16 @@ UAK-283 | CLAIMED | kit-a26 | until 1796484456
 UAK-291 | REVIEW | kit-a25 | until 1796482328
 UAK-296 | CLAIMED | kit-a22 | until 1796372166 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-312 | CLAIMED | kit-a33 | until 1796413998
-UAK-313 | CLAIMED | kit-a34 | until 1796414004
+UAK-313 | CLAIMED | kit-a34 | until 1796415581
 UAK-314 | CLAIMED | kit-a35 | until 1796414012
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796399449 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-311 UAK-312 UAK-313 UAK-314 UAK-315 UAK-316 UAK-317 UAK-318 UAK-319 UAK-320 | Why: backlog without PR (Plan-Cha
 - 1796399493 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-306 UAK-307 UAK-308 UAK-310 | Why: scope or criteria fixed before review
 - 1796399862 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-313 Paths: kit/.uak/bin/lib/untrusted.sh, kit/.uak/bin/lib/untrusted.py, kit/.uak/bin/lib/memory.sh#mem_sel
 - 1796399869 | allow | JoahanMorales | test change: UAK-313 | Why: One line of the_cut_keeps_whole_letters in test_lesson_read_cap.py pins the old form of a byte that is not UTF-8 
 - 1796400012 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-283 | Why: scope or criteria fixed before review
+- 1796401181 | UAK-313 | invalid byte = one ?; U+FE0F/ZWJ/ZWNJ = ? on purpose; always source untrusted.sh | Why: one cleaner, one contract
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
