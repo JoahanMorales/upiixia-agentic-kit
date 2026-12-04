@@ -104,10 +104,10 @@ def the_cut_keeps_whole_letters(package, bash):
             kept = out.split(": ", 1)[1].split("… (cut")[0]
             expect(kept == text[:1000], "%s, pad %d: exactly 1,000 characters kept (%d)" % (name, pad, len(kept)))
             expect(out.rstrip().endswith("(cut: %d characters)" % (len(text) - 1000)), "%s, pad %d: the count: %s" % (name, pad, out[-50:]))
-    # Bytes that are not text: shown as \xNN (as UAK-241 shows them), the cut still valid UTF-8, the terminal safe.
+    # Bytes that are not text: each shown as one `?` (UAK-313: the one cleaner, lib/untrusted.sh), the cut still valid UTF-8, the terminal safe.
     raw = b"ab\xff\xc3(\xed\xa0\x80\xf8\x88\x80\x80\x80" + "é".encode() * 1200
     out = select(package, bash, [line(1, raw)])
-    expect("ab\\xFF\\xC3(\\xED\\xA0\\x80\\xF8\\x88\\x80\\x80\\x80é" in out, "bytes that are not UTF-8 are written \\xNN: " + out[:80])
+    expect("ab??(????????é" in out, "bytes that are not UTF-8 are one ? each: " + out[:80])
     expect("(cut: " in out and "�" not in out, "cut and valid: " + out[-60:])
     # A planted line is shown cut by `similar` at a letter too (the old cut was 167 BYTES).
     sim = similar(package, bash, [line(1, b"alpha beta gamma " + "é".encode() * 400)])
