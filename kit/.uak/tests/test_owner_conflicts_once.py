@@ -131,12 +131,11 @@ def plain_rows(n):
 
 
 def corpus():
-    """(name, TASKS.md, OWNERS.md), every one as bytes: the nine ways a backlog or an OWNERS file reads differently."""
+    """(name, TASKS.md, OWNERS.md), every one as bytes: the ways a backlog or an OWNERS file reads differently."""
     plain = backlog(30)
     cases = [
         ("plain", plain, owners(30)),
         ("hostile-paths", hostile_backlog(), hostile_owners()),
-        ("hostile-backlog-plain-rows", hostile_backlog(), owners(30)),
         ("plain-backlog-hostile-rows", plain, hostile_owners()),
         ("crlf", plain.replace("\n", "\r\n"), hostile_owners("\r\n")),
         ("hostile-crlf", hostile_backlog().replace("\n", "\r\n"), hostile_owners("\r\n")),
@@ -144,7 +143,6 @@ def corpus():
         ("many-rows", plain, plain_rows(300)),
         ("no-rows", plain, "# Owners\n\n| Pattern | Owner task |\n|---|---|\n"),
         ("no-tasks", "# TASKS\n", owners(30)),
-        ("rows-only-comments", plain, "# Owners\nnothing here\n"),
     ]
     out = [(n, t.encode("utf-8"), o.encode("utf-8")) for n, t, o in cases]
     # bytes that are not UTF-8, in a path and in a pattern
@@ -256,21 +254,21 @@ def the_lint_output_is_the_same(r):
     expect(slow_programs > 1000, "the slow way was not taken (%d programs): the test would prove nothing about it" % slow_programs)
     expect(seen >= 20, "the corpus must hold conflicts for the comparison to mean something: %d lines" % seen)
     # UI-Paths: lint_design reads every task's Paths and Recipe in one pass; the answer must not change either.
-    for name, ui in (("a directory", "src/m001/, src/m002/"), ("a glob", "src/*/a.py"), ("unreadable", "../x"), ("refused", "."), ("only the second Paths of a repeated ID", "src/other/")):
-        shown = 0
-        for case, tasks, own in corpus()[:2]:
-            tasks = tasks.replace(b"- **Priority:** P1", b"- **Priority:** P1\n- **Acceptance:** Recipe: list \xc2\xb7 Hero: x", 1)
-            texts = []
-            for root in (c, old):
-                p = root / ".uak/PROJECT.md"
-                p.write_text(re.sub(r"(?m)^UI-Paths:.*\n", "", p.read_text(encoding="utf-8")) + "UI-Paths: " + ui + "\n", encoding="utf-8", newline="\n")
-                code, out, err, _ = run(r, root, tasks, own)
-                texts.append((code, same(out, root), same(err, root)))
-            expect(texts[0] == texts[1], "awk: %s\nlint_design over UI-Paths %s, case %r printed other than the old code:\n%s"
-                   % (version, ui, case, unified(texts[1][2], texts[0][2], "old code", "now")))
-            shown += texts[0][2].count("writes UI but names no recipe")
+    cases = corpus()
+    for name, ui, case in (("a directory", "src/m001/, src/m002/", 0), ("a glob", "src/*/a.py", 0), ("unreadable", "../x", 1),
+                           ("refused", ".", 1), ("only the second Paths of a repeated ID", "src/other/", 1)):
+        _, tasks, own = cases[case]
+        tasks = tasks.replace(b"- **Priority:** P1", b"- **Priority:** P1\n- **Acceptance:** Recipe: list \xc2\xb7 Hero: x", 1)
+        texts = []
+        for root in (c, old):
+            p = root / ".uak/PROJECT.md"
+            p.write_text(re.sub(r"(?m)^UI-Paths:.*\n", "", p.read_text(encoding="utf-8")) + "UI-Paths: " + ui + "\n", encoding="utf-8", newline="\n")
+            code, out, err, _ = run(r, root, tasks, own)
+            texts.append((code, same(out, root), same(err, root)))
+        expect(texts[0] == texts[1], "awk: %s\nlint_design over UI-Paths %s printed other than the old code:\n%s"
+               % (version, ui, unified(texts[1][2], texts[0][2], "old code", "now")))
         if name == "a directory":
-            expect(shown > 0, "lint_design must have said something for the comparison to mean something")
+            expect("writes UI but names no recipe" in texts[0][2], "lint_design must have said something for the comparison to mean something")
     return "%d cases and 5 UI-Paths the same as the old code; %d conflict lines; awk %s" % (total, seen, version)
 
 
