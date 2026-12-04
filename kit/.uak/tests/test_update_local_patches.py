@@ -18,6 +18,7 @@ from test_install_light import kit_copy, repo, run_install, tree
 
 PATCHED = ".uak/bin/lib/tests.sh"
 DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+PARTS = ("bin", "docs", "modes", "templates", "settings", "stacks")   # the folders an update replaces
 
 
 def update(r, root, d, *extra):
@@ -141,8 +142,8 @@ def an_install_without_manifest_says_it_cannot_tell(r):
     out = update(r, root, d)
     line = [ln for ln in out.splitlines() if "Could not check" in ln]
     expect(len(line) == 1 and "no .uak/MANIFEST" in line[0], "one line says it cannot tell: " + out[:800])
-    expect(" To check, update from a Git clone of the kit that has the tag v" in line[0], "and what to do when the kit is no clone: " + line[0])
-    expect("changed here" not in out and not (d / ".uak/local-patches").exists(), "and claims nothing about files")
+    expect("A Git clone of the kit that has the tag v" in out, "and what would name each file when the kit is no clone: " + out[:800])
+    expect("changed here" not in out and len(saved_dirs(d)) == 1, "claims nothing about files, and saves the folders whole")
     expect((d / ".uak/MANIFEST").is_file(), "the update writes the manifest for the next one")
     # the kit clone has the tag of the project's version: the shipped files are known without a manifest
     git_root, d2 = fresh(r, "nomanifest-tag")
@@ -160,8 +161,8 @@ def an_install_without_manifest_says_it_cannot_tell(r):
     (d2b / ".uak/VERSION").write_text("0.0.1\n", encoding="utf-8")
     out2b = update(r, git_root, d2b)
     line2 = [ln for ln in out2b.splitlines() if "Could not check" in ln]
-    expect(len(line2) == 1 and "v0.0.1" in line2[0] and "fetch --tags" in line2[0], "the line gives the fetch command: " + out2b[:800])
-    res, cmd = paste(r, out2b, "run the update again: ", r.scratch)
+    expect(len(line2) == 1 and "v0.0.1" in line2[0] and "fetch --tags" in out2b, "the fetch command is given: " + out2b[:800])
+    res, cmd = paste(r, out2b, "To fetch the tags: ", r.scratch)
     expect(res.returncode == 0, "the fetch command works as pasted (a clone with no remote: Git says so): %s %s" % (cmd, res.stderr))
     out2 = update(r, git_root, d2)
     expect("Could not check" not in out2 and len(shown(out2, "      " + PATCHED)) == 1, "the tag tells: " + out2[:1000])
@@ -197,7 +198,7 @@ def a_file_added_to_a_kit_folder_is_named_and_saved(r):
     expect(len(saved) == 1 and saved[0].read_text(encoding="utf-8") == "echo ours\n", "saved whole")
     expect(not list((d / ".uak/local-patches").glob("*.patch")), "no patch for a file the kit never shipped")
     expect(not (d / ".uak/bin/lib/ours.sh").exists(), "and the update replaced the folder, as it says")
-    res, cmd = paste(r, out, "To compare one with the new file: ", r.scratch)
+    res, cmd = paste(r, out, "To put back one the new kit does not have: ", r.scratch)
     expect(res.returncode in (0, 1) and not res.stderr or "ours" in res.stderr + res.stdout, "the printed command runs: %s %s" % (cmd, res.stderr))
     return "named and saved"
 
@@ -257,10 +258,183 @@ def earlier_versions_are_never_a_patch(r):
     return "unedited " + ", ".join(hits)
 
 
+def commit_kit(r, root, message="kit", tag=None):
+    """Make the kit copy a Git clone (first call) and commit it: the shipped files can then be read from it."""
+    if not (root / ".git").exists():
+        for args in (("init", "-q", "-b", "main"), ("config", "user.name", "Ana"), ("config", "user.email", "ana@example.invalid")):
+            r.g(root, *args)
+    r.g(root, "add", "-A")
+    r.g(root, "commit", "-q", "-m", message)
+    if tag:
+        r.g(root, "tag", tag)
+    return root
+
+
+def saved_dirs(d):
+    lp = d / ".uak/local-patches"
+    return sorted(p for p in lp.iterdir() if p.is_dir()) if lp.is_dir() else []
+
+
+def an_update_that_cannot_check_saves_the_folders_whole_first(r):
+    """Review of UAK-259: with no manifest and no tag in the clone (a zip, a shallow or tagless clone: every project installed
+    before the manifest) the update printed 'copy it now' and replaced the folders in the same run; the patch was gone."""
+    root, d = fresh(r, "whole")
+    (d / ".uak/MANIFEST").unlink()
+    edit(d)
+    mine = (d / PATCHED).read_bytes()
+    out = update(r, root, d)
+    expect("copy it now" not in out, "no sentence asks for a copy the update does not wait for: " + out[:1200])
+    line = [ln for ln in out.splitlines() if "Could not check" in ln]
+    expect(len(line) == 1 and "saved them whole in .uak/local-patches/" in line[0] and re.search(r"\(\d+(\.\d)? (MB|KB)\)", line[0]),
+           "one line says where the folders went and their size: " + out[:1200])
+    expect(shown(out, "Could not check")[0] < shown(out, "+ .uak/ (engine")[0], "said before the folders are replaced")
+    saved = saved_dirs(d)
+    expect(len(saved) == 1 and all((saved[0] / p).is_dir() for p in PARTS), "the six folders, whole: %s" % saved)
+    expect((saved[0] / "bin/lib/tests.sh").read_bytes() == mine, "the team's version, byte for byte")
+    expect(b"uak-259 marker" not in (d / PATCHED).read_bytes(), "and the kit's version took its place")
+    res, cmd = paste(r, out, "(the kit's own changes since then are listed too): ", r.scratch)
+    expect("bin/lib/tests.sh" in res.stdout and "fatal" not in res.stderr, "the printed command lists the changed file: %s %s %s" % (cmd, res.stdout[-800:], res.stderr))
+    size = re.search(r"\((\d+(\.\d)? (MB|KB))\)", line[0]).group(1)
+    if os.name == "nt":
+        return "saved whole before the replace, %s; the newline name not tried (Windows has none)" % size
+    # names that cannot be listed one per line (a newline in one, a space at the end of another) with a whole manifest: cannot check either, so the same, and the true name is kept
+    root2, d2 = fresh(r, "whole-newline", root)
+    (d2 / ".uak/docs/two\nlines.md").write_text("ours\n", encoding="utf-8")
+    (d2 / ".uak/docs/ends in a space ").write_text("ours too\n", encoding="utf-8")   # `read` would drop that space
+    edit(d2)
+    out2 = update(r, root2, d2)
+    expect("Could not check" in out2 and "git could not read" in out2 and "changed here" not in out2, "says it could not check: " + out2[:1200])
+    saved2 = saved_dirs(d2)
+    expect(len(saved2) == 1 and (saved2[0] / "docs/two\nlines.md").read_text(encoding="utf-8") == "ours\n", "saved under its true name")
+    expect((saved2[0] / "docs/ends in a space ").read_text(encoding="utf-8") == "ours too\n", "a name ending in a space too")
+    expect(b"uak-259 marker" in (saved2[0] / "bin/lib/tests.sh").read_bytes(), "and the patch with it")
+    return "saved whole before the replace, " + size
+
+
+def a_damaged_manifest_is_checked_only_where_it_covers(r):
+    """A manifest is a project file: truncated, garbage, without one valid line, or missing a line, it leaves files unchecked
+    (the folders are then saved whole, and it is said); with CRLF line endings it is the same manifest."""
+    root, d = fresh(r, "damaged")
+    seen = []
+    for kind in ("truncated", "garbage", "no valid line", "a line missing", "crlf"):
+        text = (d / ".uak/MANIFEST").read_bytes()
+        lines = text.decode().splitlines()
+        expect(re.fullmatch(r"# end: \d+ files", lines[-1]) is not None, "the manifest ends with its count line: " + lines[-1])
+        late = lines[-2][41:]                                   # the last file it lists
+        rel = PATCHED if kind in ("a line missing", "crlf") else ".uak/" + late
+        edit(d, rel)
+        mine = (d / rel).read_bytes()
+        damaged = {"truncated": text[:len(text) // 2],
+                   "garbage": b"\x00\xff not a manifest\n",
+                   "no valid line": b"abc bin/uak\n# end: 1 files\n",
+                   "a line missing": "".join(ln + "\n" for ln in lines if not ln.endswith(" bin/lib/tests.sh")).encode(),
+                   "crlf": text.replace(b"\n", b"\r\n")}[kind]
+        (d / ".uak/MANIFEST").write_bytes(damaged)
+        before = set(saved_dirs(d))
+        out = update(r, root, d)
+        new = [p for p in saved_dirs(d) if p not in before]
+        copy = new[0] / rel[len(".uak/"):] if len(new) == 1 else None
+        expect(copy is not None and copy.read_bytes() == mine, "%s: the changed file is saved (%s): %s" % (kind, new, out[:1200]))
+        if kind == "crlf":
+            expect("Could not check" not in out and len(shown(out, "      " + PATCHED)) == 1, "crlf: checked as usual: " + out[:1200])
+        else:
+            line = [ln for ln in out.splitlines() if "Could not check" in ln]
+            expect(len(line) == 1 and ".uak/MANIFEST is damaged" in line[0] and "saved them whole" in line[0], "%s: said: %s" % (kind, out[:1200]))
+            expect(all((new[0] / p).is_dir() for p in PARTS), "%s: the six folders, whole" % kind)
+        seen.append(kind)
+    return ", ".join(seen)
+
+
+def the_printed_commands_work_as_pasted_per_kind(r):
+    """The apply command when the next kit deleted one patched file and renamed another (git apply is all or nothing without
+    --reject), the compare command for a kit file, and the put-back command for a file the team added, listed first."""
+    root = commit_kit(r, kit_copy(r, "kinds"))
+    root, d = fresh(r, "kinds", root)
+    edit(d)
+    edit(d, ".uak/docs/COSTS.md")                          # the next kit deletes it
+    edit(d, ".uak/docs/GRAPH.md")                          # the next kit renames it
+    (d / ".uak/bin/aaa-ours.sh").write_text("echo ours\n", encoding="utf-8")   # the team's own file, first in the list
+    (root / "kit/.uak/docs/COSTS.md").unlink()
+    (root / "kit/.uak/docs/GRAPH.md").rename(root / "kit/.uak/docs/GRAPH-2.md")
+    commit_kit(r, root, "next kit")
+    out = update(r, root, d)
+    expect(len(shown(out, "      .uak/docs/COSTS.md  (the new kit has no such file)")) == 1, "said: " + out[:1500])
+    res, cmd = paste(r, out, "To apply them to the new files: ", r.scratch)
+    expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "the change that can apply is applied: %s %s" % (cmd, res.stderr))
+    expect("docs/COSTS.md" in res.stderr and "docs/GRAPH.md" in res.stderr, "and the two it cannot are named: " + res.stderr)
+    res2, cmd2 = paste(r, out, "compare by hand: ", r.scratch)
+    expect(res2.returncode in (0, 1) and not res2.stderr.strip() and "tests.sh" in cmd2, "the compare command works: %s %s" % (cmd2, res2.stderr))
+    res3, cmd3 = paste(r, out, "To put back one the new kit does not have: ", r.scratch)
+    expect(res3.returncode == 0 and (d / ".uak/bin/aaa-ours.sh").read_text(encoding="utf-8") == "echo ours\n",
+           "the put-back command works for the added file: %s %s" % (cmd3, res3.stderr))
+    return "apply --reject applies one, names two; compare and put-back run"
+
+
+def a_tag_comparison_says_so_and_skips_the_kits_own_lines(r):
+    """A project installed from an unreleased commit whose VERSION equals a tag got every file the kit changed since the tag
+    named (23 of 24 false in the review of UAK-259), and a patch that would put older kit lines back, without a word."""
+    root = kit_copy(r, "unreleased")
+    version = (root / "kit/.uak/VERSION").read_text(encoding="utf-8").strip()
+    commit_kit(r, root, "release", tag="v" + version)
+    later = [".uak/docs/LOOPS.md", ".uak/docs/WHY.md", ".uak/modes/sprint.md"]
+    for rel in later:
+        edit(root / "kit", rel, "\nA line of a commit after the tag.\n")
+    (root / "kit/.uak/docs/BRIEF.md").write_text("A file added after the tag, removed again before the next version.\n", encoding="utf-8")
+    commit_kit(r, root, "unreleased")
+    root, d = fresh(r, "unreleased", root)
+    (d / ".uak/MANIFEST").unlink()
+    edit(d)
+    for rel in later:
+        edit(root / "kit", rel, "\nA line of the next version.\n")
+    (root / "kit/.uak/docs/BRIEF.md").unlink()
+    commit_kit(r, root, "next")
+    out = update(r, root, d)
+    names = [ln.strip() for ln in out.splitlines() if ln.startswith("      .uak/")]
+    expect(names == [PATCHED], "only the team's change is named: %s %s" % (names, out[:1500]))
+    caveat = shown(out, "Compared with the tag v%s, not with what this project installed" % version)
+    warn = shown(out, "Read it before applying it")
+    expect(len(caveat) == 1 and len(warn) == 1 and warn[0] < shown(out, "To apply them to the new files: ")[0],
+           "the tag is said, and the warning comes before the apply command: " + out[:1500])
+    return "1 name of 1 change (%d later kit files skipped)" % (len(later) + 1)
+
+
+def links_deletions_and_odd_names_are_named(r):
+    """A kit file replaced by a link, a kit file and a whole folder deleted, and a file name with an ESC byte: each is named
+    (the name cleaned), the link and the file are saved as they were, and nothing saved is listed as the kit's."""
+    root, d = fresh(r, "odd")
+    (d / ".uak/docs/WHY.md").unlink()
+    shutil.rmtree(d / ".uak/stacks")
+    nt = os.name == "nt"
+    if not nt:      # Windows: no ESC in a file name, and a link needs a privilege the runner lacks
+        (d / ".uak/docs/ours\x1b[31mred.md").write_text("ours\n", encoding="utf-8")
+        (d / PATCHED).unlink()
+        os.symlink("../../PROJECT.md", d / PATCHED)
+    mode = d / ".uak/docs/CLI.md"                              # the mode bit alone: the install sets modes itself
+    mode.chmod(0o755)
+    out = update(r, root, d)
+    expect("\x1b" not in out, "no raw control byte reaches the terminal: %r" % out[:1500])
+    dl = shown(out, "deleted here; this update puts them back")
+    expect(len(dl) == 1 and len(shown(out, "      .uak/docs/WHY.md")) == 1 and len(shown(out, "      .uak/stacks/")) == 1
+           and shown(out, "      .uak/stacks/")[0] > dl[0], "the deleted file and folder, each once: " + out[:1500])
+    expect(".uak/docs/CLI.md" not in out, "a mode bit alone is quiet: " + out[:1500])
+    listed = (d / ".uak/installed-files.txt").read_text(encoding="utf-8")
+    expect("local-patches" not in listed, "saved copies are not the kit's files")
+    if nt:
+        return "deletions named, saved copies unlisted; link and ESC name not tried (Windows)"
+    expect(len(shown(out, "      .uak/docs/ours?[31mred.md  (added here")) == 1, "the name, cleaned: " + out[:1500])
+    expect(len(shown(out, "      " + PATCHED + "  (a link here)")) == 1, "the link is named: " + out[:1500])
+    saved = saved_dirs(d)
+    expect(len(saved) == 1 and (saved[0] / "docs/ours\x1b[31mred.md").read_text(encoding="utf-8") == "ours\n", "saved under its true name")
+    expect(os.readlink(saved[0] / "bin/lib/tests.sh") == "../../PROJECT.md", "the link saved as a link")
+    return "link, deletions and ESC name named; saved copies unlisted"
+
+
 TESTS = [an_update_names_a_patched_kit_file, the_patch_is_saved_before_the_replace, an_unpatched_update_is_quiet,
          an_install_without_manifest_says_it_cannot_tell, a_removed_part_or_missing_file_is_not_a_patch,
          a_file_added_to_a_kit_folder_is_named_and_saved, when_git_cannot_hash_the_files_nothing_false_is_said,
-         earlier_versions_are_never_a_patch]
+         earlier_versions_are_never_a_patch, an_update_that_cannot_check_saves_the_folders_whole_first,
+         a_damaged_manifest_is_checked_only_where_it_covers, the_printed_commands_work_as_pasted_per_kind,
+         a_tag_comparison_says_so_and_skips_the_kits_own_lines, links_deletions_and_odd_names_are_named]
 
 
 def main():

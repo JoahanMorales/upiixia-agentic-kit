@@ -194,9 +194,10 @@ trap 'rm -rf "$keep" "$ext_tmp"' EXIT
 # The files this install places or changes, for setup's "Publish the kit to main": ownership is what the installer
 # wrote, never a directory prefix (a person's own file under .github/ or .uak/ is not the kit's). Why (UI-005 review):
 # publishing by prefix pushed .github/private-note.txt. A snapshot of the kit's paths now, another at the end.
+# .uak/local-patches holds the team's own versions saved by an update (UAK-259): never the kit's, never listed.
 kit_snapshot() {
   (cd "$target" && for p in .uak .claude .codex .cursor .gemini .agents .githooks .github AGENTS.md CLAUDE.md \
-     .gitattributes .gitignore .mcp.json; do [ -e "$p" ] && find "$p" -type f ! -path .uak/INSTALLING -exec cksum {} +; done) |
+     .gitattributes .gitignore .mcp.json; do [ -e "$p" ] && find "$p" -path .uak/local-patches -prune -o -type f ! -path .uak/INSTALLING -exec cksum {} +; done) |
     LC_ALL=C sort   # whole lines: comm compares whole lines (a sort by name made it report unchanged files)
 }
 kit_snapshot > "$keep/kit-before"
@@ -205,15 +206,26 @@ for f in smoke-project .smoke-project.provenance; do [ ! -f "$target/.uak/bin/$f
 # one of them (iPhone project, v6.9.0: a Swift test recognizer in .uak/bin/lib/tests.sh) went without a word. Before the
 # removal, each file is compared with the version the project's .uak/VERSION shipped: its hash comes from .uak/MANIFEST (written
 # by every install, below) or, for a project installed before the manifest, from the tag of that version in this kit clone.
-# A file that differs from that version and from the new one is named, saved whole under .uak/local-patches/ and, when the clone
-# has the shipped file, as a patch against it. Never stops the update. A CRLF copy of an unedited file is not a change.
+# A file that differs from that version and from the new one is named and saved whole under .uak/local-patches/, a link or a
+# file the team added too, and when the clone has the shipped file its change is saved as a patch; a kit file the team deleted
+# is named (the update puts it back). A CRLF copy of an unedited file is not a change; neither is a change of the mode bit
+# alone (the install sets the modes itself). Nothing is replaced unsaved: when the update cannot tell (no manifest and no tag,
+# a damaged manifest, a name or file git cannot read), it saves the six folders whole first (review of UAK-259: the update said
+# "copy it now" and replaced them in the same run). When a save fails, the update stops before it removes anything.
 parts="bin docs modes templates settings stacks"
-hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" of the files, as they are (no line-ending conversion); 1 when git could not hash them all
-  (_dir=$1; cd "$_dir" && shift && _ds=; for _p in "$@"; do [ ! -d "$_p" ] || _ds="$_ds $_p"; done
+hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" per file as it is (no line-ending conversion), "L <path>" per link; 1 when git could not hash them all or a name holds a newline
+  (_dir=$1; cd "$_dir" && shift && _ds=; for _p in "$@"; do [ ! -d "$_p" ] && [ ! -L "$_p" ] || _ds="$_ds $_p"; done
    [ -n "$_ds" ] || exit 0
+   _nl=$(printf '\nx'); _nl=${_nl%x}
+   # one name per line below, read back by `read`: a newline in a name, or a space at its end, breaks that
+   # shellcheck disable=SC2086
+   ! find $_ds \( -name "*$_nl*" -o -name '* ' \) -print 2>/dev/null | grep -q . || exit 1
+   # shellcheck disable=SC2086
+   find $_ds -name __pycache__ -prune -o -type l -print | LC_ALL=C sort | sed 's/^/L /' > "$keep/hl.links" || exit 1
    # shellcheck disable=SC2086
    find $_ds -name __pycache__ -prune -o -type f ! -name '*.pyc' ! -name smoke-project ! -name .smoke-project.provenance -print |
-     LC_ALL=C sort > "$keep/hl.names"
+     LC_ALL=C sort > "$keep/hl.names" || exit 1
+   cat "$keep/hl.links"
    [ -s "$keep/hl.names" ] || exit 0
    # Absolute paths (git hash-object --no-filters --stdin-paths cannot find relative ones from inside a repository), in the
    # form git itself reads: on Windows git.exe is handed this text as it is, so /tmp/x must become C:/.../x (cygpath -m).
@@ -224,65 +236,99 @@ hashlist() { # hashlist DIR PART...: "<blob hash> <path from DIR>" of the files,
    ! grep -qv '^[0-9a-f]\{40\}$' "$keep/hl.hashes" || exit 1
    paste -d ' ' "$keep/hl.hashes" "$keep/hl.names")
 }
+clean() { printf '%s' "$1" | tr '\001-\037\177' '?'; }   # a name as shown: a control byte (ESC…) never reaches the terminal raw
+lfhash() { tr -d '\r' < "$1" | git hash-object --no-filters --stdin 2>/dev/null; }
 local_patches() {
   _ver=; [ ! -f "$target/.uak/VERSION" ] || _ver=$(tr -d '\r\n ' < "$target/.uak/VERSION" 2>/dev/null) || _ver=
   case "$_ver" in ''|*[!A-Za-z0-9._-]*) _ver=;; esac
-  : > "$keep/shipped"; _have=no
-  if [ -s "$target/.uak/MANIFEST" ]; then cp "$target/.uak/MANIFEST" "$keep/shipped"; _have=yes
+  # What the project installed. .uak/MANIFEST is a project file: only lines "<40 hex> <path in one of the six folders>" count,
+  # and it covers every file only when it ends with the line the install writes, "# end: N files", N being its line count.
+  # A manifest that is not whole leaves the files it does not list unchecked, so the folders are saved whole.
+  : > "$keep/shipped"; _src=none; _whole=; _why=; _notag=
+  if [ -f "$target/.uak/MANIFEST" ] || [ -L "$target/.uak/MANIFEST" ]; then
+    _src=manifest
+    _mv=$(tr -d '\r' < "$target/.uak/MANIFEST" 2>/dev/null | awk -v out="$keep/shipped" '
+      { last = 0 }
+      /^# end: [0-9]+ files$/ { end = $3; last = 1; next }
+      length($0) > 41 && substr($0, 41, 1) == " " && substr($0, 1, 40) !~ /[^0-9a-f]/ &&
+        substr($0, 42) ~ /^(bin|docs|modes|templates|settings|stacks)\// { print > out; n++; next }
+      { bad++ }
+      END { if (!n) print "it lists no file"
+            else if (bad) print bad " of its lines are not <hash> <path>"
+            else if (!last || end != n) print "it does not end with the line # end: " n " files" }') || _mv="it cannot be read"
+    [ -z "$_mv" ] || { _whole=yes; _why=".uak/MANIFEST is damaged: $_mv"; }
   elif [ -n "$_ver" ] && git -C "$here" rev-parse -q --verify "refs/tags/v$_ver" >/dev/null 2>&1; then
     _tab=$(printf '\t')
     git -C "$here" ls-tree -r "refs/tags/v$_ver" -- kit/.uak/bin kit/.uak/docs kit/.uak/modes kit/.uak/templates kit/.uak/settings kit/.uak/stacks 2>/dev/null |
       sed -n "s|^[0-9]* blob \([0-9a-f]*\)$_tab""kit/\.uak/|\1 |p" > "$keep/shipped" || true
-    [ ! -s "$keep/shipped" ] || _have=yes
-  fi
-  if [ "$_have" = no ]; then
+    if [ -s "$keep/shipped" ]; then _src=tag; else _whole=yes; _why="the tag v$_ver of this kit clone could not be read"; fi
+  else
+    _whole=yes
     if [ -z "$_ver" ]; then _why=".uak/VERSION is missing or unreadable"
-    else _why="it has no .uak/MANIFEST and this kit clone has no tag v$_ver"; fi
-    _do=
-    if [ -n "$_ver" ] && git -C "$here" rev-parse --git-dir >/dev/null 2>&1; then _do=" To check, fetch the tags of this kit clone and run the update again: git -C $(shq "$here") fetch --tags"
-    elif [ -n "$_ver" ]; then _do=" To check, update from a Git clone of the kit that has the tag v$_ver (git clone https://github.com/JoahanMorales/upiixia-agentic-kit)."; fi
-    say "  ? Could not check this project's kit files for local changes ($_why). This update replaces .uak/bin, docs, modes, templates, settings and stacks: if you changed a file there, copy it now.$_do"
-    return 0
+    else _why="it has no .uak/MANIFEST and this kit clone has no tag v$_ver"; _notag=yes; fi
   fi
-  if ! hashlist "$target/.uak" $parts > "$keep/now"; then
-    say "  ? Could not check this project's kit files for local changes (git could not hash them). This update replaces .uak/bin, docs, modes, templates, settings and stacks: if you changed a file there, copy it now."
-    return 0
+  # The project's files now and the new kit's, then each file that may hold a change of the team's:
+  # "KIND IN-NEW-KIT SHIPPED-HASH HASH PATH", KIND C (differs from what was shipped), A (not in it), L (a link), D (deleted here).
+  : > "$keep/cand"
+  if ! hashlist "$target/.uak" $parts > "$keep/now" || ! hashlist "$kit/.uak" $parts > "$keep/kitnew"; then
+    [ -n "$_whole" ] || _why="git could not read every name or file in them"
+    _whole=yes; : > "$keep/now"
+  elif [ "$_src" != none ]; then
+    awk 'FILENAME == ARGV[1] { s[substr($0, 42)] = substr($0, 1, 40); next }
+         FILENAME == ARGV[2] { k[substr($0, 42)] = substr($0, 1, 40); next }
+         { if ($1 == "L") { p = substr($0, 3); h = "L" } else { p = substr($0, 42); h = substr($0, 1, 40) }
+           seen[p] = 1; f = (p in k) ? "k" : "n"
+           if (h == "L") print "L " f " - - " p
+           else if (p in s && s[p] == h) next
+           else if (p in k && k[p] == h) next
+           else if (p in s) print "C " f " " s[p] " " h " " p
+           else print "A " f " - " h " " p }
+         END { for (p in s) if (!(p in seen) && (p in k)) print "D k - - " p }' "$keep/shipped" "$keep/kitnew" "$keep/now" > "$keep/cand"
   fi
-  : > "$keep/patched"
-  awk 'NR==FNR { p = substr($0, 42); e[p] = substr($0, 1, 40); next }
-       { p = substr($0, 42); if (!(p in e)) print "- " p; else if (substr($0, 1, 40) != e[p]) print e[p] " " p }' "$keep/shipped" "$keep/now" |
-    while IFS= read -r _l; do
-      _exp=${_l%% *}; _rel=${_l#* }
-      [ "$_rel" != settings/known-files.txt ] || continue
-      _mine="$target/.uak/$_rel"
-      if [ "$_exp" = - ]; then # not in the shipped version: a file of the team's own, unless the kit has it or the installer puts it there
-        [ ! -f "$kit/.uak/$_rel" ] || continue
-        [ "$_rel" != bin/smoke-project.example ] || continue   # put below from the stack, after this folder is replaced
-        printf '%s %s\n' "$_exp" "$_rel" >> "$keep/patched"; continue
-      fi
-      _lf=$(tr -d '\r' < "$_mine" | git hash-object --no-filters --stdin 2>/dev/null) || continue
-      [ "$_lf" != "$_exp" ] || continue                         # the shipped file with CRLF line endings
-      if [ -f "$kit/.uak/$_rel" ]; then
-        cmp -s "$kit/.uak/$_rel" "$_mine" && continue           # already the new version
-        [ "$(tr -d '\r' < "$kit/.uak/$_rel" | git hash-object --no-filters --stdin 2>/dev/null)" != "$_lf" ] || continue
-      fi
-      printf '%s %s\n' "$_exp" "$_rel" >> "$keep/patched"
-    done
-  [ -s "$keep/patched" ] || return 0
-  _n=$(wc -l < "$keep/patched" | tr -d ' ')
+  : > "$keep/named"; : > "$keep/deleted"; : > "$keep/maybe"
+  while IFS=' ' read -r _k _f _exp _h _rel; do
+    case "$_rel" in settings/known-files.txt|bin/smoke-project.example) continue;; esac   # regenerated; put from the stack below
+    case "$_k" in
+      L) printf '%s\n' "L n - $_rel" >> "$keep/named"; continue;;
+      D) printf '%s\n' "$_rel" >> "$keep/deleted"; continue;;
+    esac
+    _lf=$(lfhash "$target/.uak/$_rel") || _lf=
+    [ "$_k" != C ] || [ "$_lf" != "$_exp" ] || continue                        # the shipped file with CRLF line endings
+    if [ "$_f" = k ] && [ -n "$_lf" ] && [ "$(lfhash "$kit/.uak/$_rel")" = "$_lf" ]; then continue; fi   # already the new version
+    if [ "$_k" = A ] && [ -n "$_whole" ]; then continue; fi                     # not listed by a damaged manifest: in the whole copy
+    printf '%s %s %s %s %s %s\n' "$_k" "$_f" "$_exp" "$_h" "${_lf:--}" "$_rel" >> "$keep/maybe"
+  done < "$keep/cand"
+  # Compared with a tag, a project installed from a later commit of that version differs from it in the kit's own lines: a file
+  # whose content is a blob of this kit clone (any commit it holds, raw or with LF) is the kit's, not a change of the team's,
+  # when that path is the kit's: shipped by the tag, in the new kit, or touched by a commit of the clone since the tag.
+  if [ "$_src" = tag ] && [ -s "$keep/maybe" ]; then
+    awk '{ print $4; if ($5 != "-") print $5 }' "$keep/maybe" | git -C "$here" cat-file --batch-check 2>/dev/null | awk '$2 == "blob" { print $1 }' > "$keep/inclone" || : > "$keep/inclone"
+    git -C "$here" log --format= --name-only --all "^refs/tags/v$_ver" -- kit/.uak/bin kit/.uak/docs kit/.uak/modes kit/.uak/templates kit/.uak/settings kit/.uak/stacks 2>/dev/null |
+      sed -n 's|^kit/\.uak/||p' > "$keep/since" || : > "$keep/since"
+    awk 'FILENAME == ARGV[1] { b[$1] = 1; next } FILENAME == ARGV[2] { t[$0] = 1; next }
+         { p = $0; sub(/^[^ ]+ [^ ]+ [^ ]+ [^ ]+ [^ ]+ /, "", p) }
+         !(($1 == "C" || $2 == "k" || p in t) && ($4 in b || $5 in b))' "$keep/inclone" "$keep/since" "$keep/maybe" > "$keep/maybe2"
+    mv "$keep/maybe2" "$keep/maybe"
+  fi
+  while IFS=' ' read -r _k _f _exp _h _lf _rel; do printf '%s %s %s %s\n' "$_k" "$_f" "$_exp" "$_rel" >> "$keep/named"; done < "$keep/maybe"
+  # A part the team deleted, or a folder of it, is said once, not file by file.
+  if [ -s "$keep/deleted" ]; then
+    awk 'FILENAME == ARGV[1] { if ($1 == "L") { p = substr($0, 3); lk[p] = 1 } else p = substr($0, 42); while (sub(/\/[^\/]*$/, "", p)) d[p] = 1; next }
+         { p = $0; q = ""; n = split(p, c, "/"); out = p
+           for (i = 1; i < n; i++) { q = (i == 1) ? c[1] : q "/" c[i]; if (q in lk) { out = ""; break } if (!(q in d)) { out = q "/"; break } }
+           if (out != "" && !(out in done)) { done[out] = 1; print out } }' "$keep/now" "$keep/deleted" | LC_ALL=C sort > "$keep/deleted2"
+    mv "$keep/deleted2" "$keep/deleted"
+  fi
+  [ -n "$_whole" ] || [ -s "$keep/named" ] || [ -s "$keep/deleted" ] || return 0
   _day=$(date +%Y-%m-%d); _name="${_ver:-unknown}-$_day"; _i=1
   while [ -e "$target/.uak/local-patches/$_name" ] || [ -e "$target/.uak/local-patches/$_name.patch" ]; do _i=$((_i + 1)); _name="${_ver:-unknown}-$_day-$_i"; done
-  _lp=".uak/local-patches/$_name"
-  if [ "$_n" = 1 ]; then say "  ! 1 file in the kit's folders was changed here (it differs from the version this project installed, or is not the kit's):"
-  else say "  ! $_n files in the kit's folders were changed here (they differ from the version this project installed, or are not the kit's):"; fi
-  _saved=yes; _first=; _patch=
-  : > "$keep/patch.out"
-  while IFS= read -r _l; do
-    _exp=${_l%% *}; _rel=${_l#* }
-    if [ "$_exp" = - ]; then say "      .uak/$_rel  (added here: not a kit file)"; else say "      .uak/$_rel"; fi
-    if mkdir -p "$target/$_lp/$(dirname "$_rel")" && cp -p "$target/.uak/$_rel" "$target/$_lp/$_rel"; then :; else _saved=no; fi
-    [ -n "$_first" ] || _first=$_rel
-    if [ "$_exp" != - ] && git -C "$here" cat-file blob "$_exp" > "$keep/old.blob" 2>/dev/null; then
+  _lp=".uak/local-patches/$_name"; _qt=$(shq "$target")
+  # The patch first, from the shipped blobs (the files are still in place), then the copies; any failed copy stops the update.
+  : > "$keep/patch.out"; _cmp=; _back=
+  while IFS=' ' read -r _k _f _exp _rel; do
+    case "$_rel" in *[[:cntrl:]]*) ;; *)                                  # a printed command never carries a control byte
+      if [ "$_k" = C ] && [ "$_f" = k ]; then [ -n "$_cmp" ] || _cmp=$_rel; elif [ "$_k" != D ]; then [ -n "$_back" ] || _back=$_rel; fi;; esac
+    if [ "$_k" = C ] && git -C "$here" cat-file blob "$_exp" > "$keep/old.blob" 2>/dev/null; then
       rm -rf "$keep/pt"; mkdir -p "$keep/pt/a/.uak/$(dirname "$_rel")" "$keep/pt/b/.uak/$(dirname "$_rel")"
       cp "$keep/old.blob" "$keep/pt/a/.uak/$_rel"
       if grep -q "$(printf '\r')" "$keep/old.blob"; then cp "$target/.uak/$_rel" "$keep/pt/b/.uak/$_rel"
@@ -290,28 +336,83 @@ local_patches() {
       (cd "$keep/pt" && git -c core.autocrlf=false diff --no-index --no-color --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -- "a/.uak/$_rel" "b/.uak/$_rel") |
         sed -e '1,5s|^diff --git a/a/|diff --git a/|' -e '1,5s| b/b/| b/|' -e '1,5s|^--- a/a/|--- a/|' -e '1,5s|^+++ b/b/|+++ b/|' >> "$keep/patch.out" || true
     fi
-  done < "$keep/patched"
-  if [ "$_saved" = no ]; then
-    say "    These could not all be saved under $_lp: copy them yourself before going on, this update replaces them."
+  done < "$keep/named"
+  _ok=yes
+  if [ -n "$_whole" ]; then
+    mkdir -p "$target/$_lp" || _ok=no
+    for _p in $parts; do
+      if [ -e "$target/.uak/$_p" ] || [ -L "$target/.uak/$_p" ]; then cp -RPp "$target/.uak/$_p" "$target/$_lp/" || _ok=no; fi
+    done
   else
-    say "    This update replaces .uak/bin, docs, modes, templates, settings and stacks, so the kit's version takes their place. Your versions are saved whole in $_lp/"
+    while IFS=' ' read -r _k _f _exp _rel; do
+      mkdir -p "$target/$_lp/$(dirname "$_rel")" && cp -RPp "$target/.uak/$_rel" "$target/$_lp/$_rel" || _ok=no
+    done < "$keep/named"
   fi
-  if [ -s "$keep/patch.out" ] && cp "$keep/patch.out" "$target/$_lp.patch"; then
-    say "    and your changes as a patch against the $_ver files: $_lp.patch"
-    say "    To apply them to the new files: git -C $(shq "$target") apply $(shq "$_lp.patch")"
-    say "    If that does not apply (the kit changed the same lines), compare by hand: git -C $(shq "$target") diff --no-index -- $(shq ".uak/$_first") $(shq "$_lp/$_first")"
-  else
-    say "    To compare one with the new file: git -C $(shq "$target") diff --no-index -- $(shq ".uak/$_first") $(shq "$_lp/$_first")"
+  if [ -s "$keep/patch.out" ] && [ "$_ok" = yes ]; then cp "$keep/patch.out" "$target/$_lp.patch" || _ok=no; fi
+  if [ "$_ok" = no ]; then
+    rm -rf "$target/$_lp" "$target/$_lp.patch"
+    say "Could not save this project's kit files under $_lp (see the message above: disk full, or no permission?). Nothing was replaced: fix that and run the update again." >&2
+    exit 1
+  fi
+  if [ -n "$_whole" ]; then
+    _kb=$(du -sk "$target/$_lp" 2>/dev/null | awk '{ print $1 }'); _size=
+    case "$_kb" in ''|*[!0-9]*) ;; *) _size=$(awk -v k="$_kb" 'BEGIN { if (k >= 1024) printf " (%.1f MB)", k / 1024; else printf " (%d KB)", k }');; esac
+    say "  ? Could not check this project's kit files for local changes ($_why). Before replacing .uak/bin, docs, modes, templates, settings and stacks, this update saved them whole in $_lp/$_size: every file of yours there is kept."
+    _saved=; for _p in $parts; do [ ! -e "$target/$_lp/$_p" ] && [ ! -L "$target/$_lp/$_p" ] || _saved="$_saved $_p"; done
+    [ -z "$_saved" ] || say "    To list the files that differ from the new kit's (the kit's own changes since then are listed too): cd $_qt && for p in$_saved; do git diff --no-index --stat -- $(shq "$_lp")/\$p .uak/\$p; done"
+    if [ -n "$_notag" ] && git -C "$here" rev-parse --git-dir >/dev/null 2>&1; then
+      say "    A kit clone with the tag v$_ver lets the update name each changed file; this one has none. To fetch the tags: git -C $(shq "$here") fetch --tags"
+    elif [ -n "$_notag" ]; then
+      say "    A Git clone of the kit that has the tag v$_ver lets the update name each changed file (git clone https://github.com/JoahanMorales/upiixia-agentic-kit)."
+    fi
+  fi
+  if [ -s "$keep/named" ]; then
+    _n=$(wc -l < "$keep/named" | tr -d ' ')
+    if [ "$_n" = 1 ]; then say "  ! 1 file in the kit's folders was changed here (it differs from the version this project installed, or is not the kit's):"
+    else say "  ! $_n files in the kit's folders were changed here (they differ from the version this project installed, or are not the kit's):"; fi
+    while IFS=' ' read -r _k _f _exp _rel; do
+      case "$_k$_f" in
+        L*) say "      .uak/$(clean "$_rel")  (a link here)";;
+        An) say "      .uak/$(clean "$_rel")  (added here: not a kit file)";;
+        Cn) say "      .uak/$(clean "$_rel")  (the new kit has no such file)";;
+        *) say "      .uak/$(clean "$_rel")";;
+      esac
+    done < "$keep/named"
+    [ "$_src" != tag ] || say "    Compared with the tag v$_ver, not with what this project installed: a file listed may only differ from the tag."
+    [ -n "$_whole" ] || say "    This update replaces .uak/bin, docs, modes, templates, settings and stacks, so the kit's version takes their place. Your versions are saved whole in $_lp/"
+    if [ -s "$keep/patch.out" ]; then
+      say "    and your changes as a patch against the $_ver files: $_lp.patch"
+      [ "$_src" != tag ] || say "    Read it before applying it: if this project was installed from a commit after v$_ver, it also holds that commit's kit lines, and applying them would put older lines over the new files."
+      say "    To apply them to the new files: git -C $_qt apply --reject $(shq "$_lp.patch")"
+      say "    It applies what it can and names the rest: 'No such file' (the kit removed or moved that file) or a .rej file next to it (the kit changed the same lines)."
+      if [ -n "$_cmp" ]; then say "    For those, compare by hand: git -C $_qt diff --no-index -- $(shq ".uak/$_cmp") $(shq "$_lp/$_cmp")"; fi
+    elif [ -n "$_cmp" ]; then
+      say "    To compare one with the new file: git -C $_qt diff --no-index -- $(shq ".uak/$_cmp") $(shq "$_lp/$_cmp")"
+    fi
+    [ -z "$_back" ] ||
+      say "    To put back one the new kit does not have: cd $_qt && mkdir -p $(shq ".uak/$(dirname "$_back")") && cp -RPp $(shq "$_lp/$_back") $(shq ".uak/$_back")"
+  fi
+  if [ -s "$keep/deleted" ]; then
+    _n=$(wc -l < "$keep/deleted" | tr -d ' ')
+    if [ "$_n" = 1 ]; then say "  ! 1 kit file or folder was deleted here; this update puts it back (delete it again if you meant it):"
+    else say "  ! $_n kit files or folders were deleted here; this update puts them back (delete them again if you meant it):"; fi
+    while IFS= read -r _rel; do say "      .uak/$(clean "$_rel")"; done < "$keep/deleted"
+    [ "$_src" != tag ] || [ -s "$keep/named" ] || say "    Compared with the tag v$_ver, not with what this project installed: a file listed may only differ from the tag."
   fi
 }
-if [ "$update" = yes ] && [ -d "$target/.uak/bin" ]; then local_patches; fi
+if [ "$update" = yes ]; then
+  for _p in $parts; do if [ -e "$target/.uak/$_p" ] || [ -L "$target/.uak/$_p" ]; then local_patches; break; fi; done
+fi
 for part in $parts; do
   rm -rf "$target/.uak/$part"
   copytree "$kit/.uak/$part" "$target/.uak/$part" || exit 1
 done
-# What this install placed (blob hash and path), for the next update's comparison above. The project's smoke adapter is not listed.
-# No manifest is better than a wrong one: when git cannot hash the files, none is written (the next update then says it cannot tell).
-if hashlist "$target/.uak" $parts > "$keep/manifest"; then LC_ALL=C sort -k2 "$keep/manifest" > "$target/.uak/MANIFEST"; else rm -f "$target/.uak/MANIFEST"; fi
+# What this install placed (blob hash and path), for the next update's comparison above, and the line that says it is whole.
+# The project's smoke adapter is not listed. No manifest is better than a wrong one: when git cannot hash the files, none is
+# written (the next update then saves the folders whole).
+if hashlist "$target/.uak" $parts > "$keep/manifest" && grep -v '^L ' "$keep/manifest" | LC_ALL=C sort -k2 > "$keep/manifest.s"; then
+  { cat "$keep/manifest.s"; printf '# end: %s files\n' "$(wc -l < "$keep/manifest.s" | tr -d ' ')"; } > "$target/.uak/MANIFEST"
+else rm -f "$target/.uak/MANIFEST"; fi
 # The kit's protocol tests and the skill library are not project files (UAK-127: 111 + 114 of 535 files). A file of an
 # earlier install goes when its hash is one the kit shipped (known-files.txt); an edited or added one stays, with its folder.
 prune_known() { # prune_known DIR
