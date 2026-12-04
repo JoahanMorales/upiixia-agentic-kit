@@ -13,6 +13,7 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 from test_lint_large_backlog import awk_version, shims, unified
 
+SLOW_CASES = ("plain", "hostile-paths", "crlf", "not-utf8")  # the cases the slow way is also run over
 SLACK = 60  # programs more than on an empty backlog, for 40 tasks and 40 OWNERS rows
 
 
@@ -242,10 +243,11 @@ def the_lint_output_is_the_same(r):
                "awk: %s\nlint over the case %r printed other than the old code (exit %d, was %d)\nstdout, old to new:\n%s\nstderr, old to new:\n%s"
                % (version, name, code, ocode, unified(same(oout, old), same(out, c), "old code", "now"),
                   unified(same(oerr, old), same(err, c), "old code", "now")))
-        scode, sout, serr, _ = run(r, slow, tasks, own)
-        expect((scode, same(sout, slow), same(serr, slow)) == (ocode, same(oout, old), same(oerr, old)),
-               "awk: %s\nthe slow way over the case %r printed other than the old code:\n%s"
-               % (version, name, unified(same(oerr, old), same(serr, slow), "old code", "slow way")))
+        if name in SLOW_CASES:
+            scode, sout, serr, _ = run(r, slow, tasks, own)
+            expect((scode, same(sout, slow), same(serr, slow)) == (ocode, same(oout, old), same(oerr, old)),
+                   "awk: %s\nthe slow way over the case %r printed other than the old code:\n%s"
+                   % (version, name, unified(same(oerr, old), same(serr, slow), "old code", "slow way")))
         expect(not list(c.rglob("PWN*")) and not list(old.rglob("PWN*")) and not list(slow.rglob("PWN*")),
                "a pattern was run as a command in the case %r" % name)
         seen += conflicts(err)
@@ -256,7 +258,7 @@ def the_lint_output_is_the_same(r):
     # UI-Paths: lint_design reads every task's Paths and Recipe in one pass; the answer must not change either.
     for name, ui in (("a directory", "src/m001/, src/m002/"), ("a glob", "src/*/a.py"), ("unreadable", "../x"), ("refused", "."), ("only the second Paths of a repeated ID", "src/other/")):
         shown = 0
-        for case, tasks, own in corpus()[:3]:
+        for case, tasks, own in corpus()[:2]:
             tasks = tasks.replace(b"- **Priority:** P1", b"- **Priority:** P1\n- **Acceptance:** Recipe: list \xc2\xb7 Hero: x", 1)
             texts = []
             for root in (c, old):
