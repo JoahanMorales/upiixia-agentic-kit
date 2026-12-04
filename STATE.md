@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796417577
+Updated: 1796419248
 AVAILABLE: (24; last 12) ... UAK-301 UAK-303 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-320 
 CLAIMED: UAK-279 UAK-280 UAK-292 UAK-298 UAK-299 UAK-302 UAK-312 UAK-313 UAK-319 
 BLOCKED: -
@@ -12,7 +12,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149
 Claims (first 24; status --task ID shows detail):
 UAK-248 | REVIEW | kit-a30 | until 1796495760
 UAK-249 | REVIEW | kit-a31 | until 1796499868
-UAK-261 | REVIEW | kit-a13 | until 1796487031
+UAK-261 | REVIEW | kit-a13 | until 1796505648
 UAK-267 | REVIEW | kit-a17 | until 1796500833
 UAK-271 | REVIEW | kit-a19 | until 1796498902
 UAK-272 | REVIEW | kit-a20 | until 1796498504
@@ -20,7 +20,7 @@ UAK-276 | REVIEW | kit-a5 | until 1796502504
 UAK-279 | CLAIMED | kit-a39 | until 1796417262 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-280 | CLAIMED | kit-a21 | until 1796372188 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-283 | REVIEW | kit-a26 | until 1796495094
-UAK-292 | CLAIMED | kit-a36 | until 1796418089
+UAK-292 | CLAIMED | kit-a36 | until 1796418089 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-298 | CLAIMED | kit-a45 | until 1796428814
 UAK-299 | CLAIMED | kit-a43 | until 1796419929
 UAK-302 | CLAIMED | kit-a41 | until 1796417271 (EXPIRED: release --expired --read-summary TOKEN)
