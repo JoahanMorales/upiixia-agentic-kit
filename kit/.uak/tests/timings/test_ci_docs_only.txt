@@ -1,4 +1,3 @@
-# measured in run 47214536477 (8 cases: Linux 12 s, Windows 22 s), scaled by the local time of the 12 cases now (19.5 s against 16.7 s), x 1.25 rounded up
-# the first runs of the pull request measure again
-ci 18
-windows 33
+# measured in run 47240638455 (this test, 12 cases): Linux 14 s, macOS 31 s, Windows 27 s; each x 1.25, rounded up
+ci 39
+windows 34
