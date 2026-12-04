@@ -26,8 +26,11 @@ learn_mutate() {
     MEM_DONE="forgot #$MEM_FORGET"; return 0
   fi
   local text; text=$(one_line "$MEM_TEXT" | tr '|' '/')
-  [ "${#text}" -le 300 ] || die "A lesson is one fact of 300 characters or fewer: what bites, where, and what to do instead."
-  [ "${#text}" -ge 12 ] || die "A lesson needs the fact itself (what bites and what to do)."
+  # Characters, not bytes: the kit runs under LC_ALL=C, where ${#text} counts bytes (200 x "é" is 400). A UTF-8 character is
+  # one byte that is not a continuation byte (octal 200-277); `tr` ranges in octal are POSIX, the same on GNU, BSD and Git Bash.
+  local len; len=$(printf '%s' "$text" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
+  [ "$len" -le 300 ] || die "A lesson is one fact of 300 characters or fewer: what bites, where, and what to do instead. Yours has $len characters (after the kit joins its lines); cut $((len - 300))."
+  [ "$len" -ge 12 ] || die "A lesson needs the fact itself (what bites and what to do)."
   if awk -F' [|] ' -v t="$text" '$6 == t {found = 1} END {exit !found}' "$TX/$MEM_LOG"; then MEM_DONE="already known"; return 0; fi
   local task=${ID:-${UAK_TASK:-}} paths=$MEM_PATHS
   [ -n "$paths" ] || { [ -z "$task" ] || paths=$(mem_paths_of "$task"); }
@@ -37,6 +40,7 @@ learn_mutate() {
 }
 # Lessons whose paths overlap $1 (comma-separated paths; "*" = all). Newest first, at most $2 (default 5), or with
 # $3 = path at most $2 per path of $1 (a lesson that fits several paths shows once). One awk, whatever the paths.
+# A lesson shows whole: `learn` holds it to 300 characters, and an awk substr counts bytes under LC_ALL=C (it cut "é" lessons in half).
 mem_select() {
   [ -f "$TX/$MEM_LOG" ] || return 0
   awk -F' [|] ' -v want="$1" -v max="${2:-5}" -v now="$NOW" -v perpath="${3:-}" '
@@ -55,7 +59,7 @@ mem_select() {
           for (a = 1; a <= np && !hit; a++) for (b = 1; b <= nw && !hit; b++) if (ov(p[a], w[b])) hit = 1
           if (!hit) continue }
         age = now - E[i]; ag = (age >= 86400) ? int(age / 86400) "d" : (age >= 3600 ? int(age / 3600) "h" : int(age / 60) "m")
-        printf "  #%d · %s ago · %s%s: %s\n", i, ag, W[i], (K[i] != "-" ? " · " K[i] : ""), substr(T[i], 1, 300); shown++ } }' "$TX/$MEM_LOG"
+        printf "  #%d · %s ago · %s%s: %s\n", i, ag, W[i], (K[i] != "-" ? " · " K[i] : ""), T[i]; shown++ } }' "$TX/$MEM_LOG"
 }
 # The words of a task for retrieval: its title, acceptance and Paths in the backlog.
 mem_task_text() {
@@ -131,7 +135,7 @@ mem_similar() {
 }
 # For `next` and `claim`: the lessons of a task's paths, then what the team learned on similar work; silent when none.
 mem_for_task() {
-  local paths out shown= sim line
+  local paths= out= shown= sim= line=
   if [ -n "$MEM_CACHE_ID" ] && [ "$MEM_CACHE_ID" = "$1" ]; then out=$MEM_CACHE_OUT
   else
     paths=$(mem_paths_of "$1")
