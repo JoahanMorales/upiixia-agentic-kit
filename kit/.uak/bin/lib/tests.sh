@@ -4,29 +4,55 @@
 # called" passes whatever the code does. A rule in prose is a suggestion, so each of these is a check here.
 # The patterns reach awk through ENVIRON: -v would turn their backslashes into escape sequences.
 
-# Test files (the same set `uak loop` protects).
+# Test files. `uak loop` protects the same set less the two Swift-era additions (`Tests/`, `*Tests.swift`), which it does not
+# know yet. `Tests/` with a capital counts in every language, as `tests/` does (UAK-256: SwiftPM's folder; C#, PHP and Ruby
+# projects that name it so gained it too). A file named *Tests.swift is Xcode's: case matters, Contests.swift is a source file.
 TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$'
-# Swift: a Tests/ folder (SwiftPM) or a file named *Tests.swift (Xcode). Case matters: Contests.swift is a source file.
-# A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust, Swift (XCTest `func testX`, Swift Testing `@Test`).
-TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_|^[[:space:]]*([@A-Za-z]+[[:space:]]+)*func[[:space:]]+test'
+# A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust. Swift has its own set below: these four are read in every
+# protected file that does not end in .swift, and only there.
+TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_'
 TF_ASSERT='assert|expect[[:space:]]*\(|\.should|t\.(Error|Errorf|Fatal|Fatalf|Fail)|require\.|XCTAssert|refute'
 # Turning a test off without deleting it.
 TF_SKIP='@pytest\.mark\.(skip|xfail)|pytest\.(skip|xfail|importorskip)[[:space:]]*\(|unittest\.skip|@skip|(^|[^A-Za-z0-9_])(it|test|describe|context)\.(skip|only|todo|fixme)[[:space:]]*\(|(^|[^A-Za-z0-9_.])x(it|test|describe)[[:space:]]*\(|t\.Skip|@Disabled|@Ignore|#\[ignore\]'
+# Swift (UAK-256), read only in files ending in .swift. Why per language: a shared `func test` read a Go helper
+# `func testServer() int` in a_test.go as a test, and its refactor was refused (review of 2026-12-03).
+#   XCTest runs a method whose name starts with `test` and that takes no parameters: `func testX()` (async/throws after the
+#   parentheses, modifiers and attributes before `func`). `func testHelper(_ x: Int)` is not one; a helper named
+#   `testSomething()` with no parameters is, as XCTest itself would run it inside an XCTestCase: no class is parsed here.
+#   Swift Testing: a line with the `@Test` attribute (after other attributes or alone), and a function line whose old-side
+#   line above is such an attribute line (attribute-only lines between them are skipped): TF_SWIFT_UNDER is that attribute.
+TF_SWIFT_UNDER='^[[:space:]]*(@[A-Za-z_]+(\([^)]*\))?[[:space:]]+)*@Test([^A-Za-z0-9_]|$)'
+TF_SWIFT_DEF="$TF_SWIFT_UNDER"'|^[[:space:]]*([@A-Za-z_]+(\([^)]*\))?[[:space:]]+)*func[[:space:]]+test[A-Za-z0-9_]*[[:space:]]*\([[:space:]]*\)'
+# Assertions: XCTest (swift-corelibs-xctest XCTAssert.swift: XCTAssert*, XCTFail, XCTUnwrap) and Swift Testing (#expect,
+# #require, Issue.record).
+TF_SWIFT_ASSERT='XCTAssert[A-Za-z]*[[:space:]]*\(|XCTFail[[:space:]]*\(|XCTUnwrap[[:space:]]*\(|#expect[[:space:]]*\(|#require[[:space:]]*\(|Issue\.record[[:space:]]*\('
+# Skips: XCTest's XCTSkip/XCTSkipIf/XCTSkipUnless (XCTSkip.swift) and XCTExpectFailure (Apple's XCTest, an xfail), Swift
+# Testing's condition traits `.disabled(…)`/`.enabled(if: …)` and their trailing-closure forms (ConditionTrait.swift), and
+# withKnownIssue (an xfail). SwiftUI's `.disabled(…)` modifier on an added line of a test file reads as a skip too.
+TF_SWIFT_SKIP='XCTSkip(If|Unless)?[[:space:]]*\(|XCTExpectFailure[[:space:]]*\(|\.(disabled|enabled)[[:space:]]*[({]|withKnownIssue[[:space:]]*[({]'
 # Taking tests out of the run from the runner's config.
 TF_DESELECT='--deselect|--ignore[= ]|testPathIgnorePatterns|modulePathIgnorePatterns|testIgnore|norecursedirs|collect_ignore|exclude[[:space:]]*[:=].*(test|spec)'
 TF_CONFIG='(^|/)(pytest\.ini|pyproject\.toml|setup\.cfg|tox\.ini|conftest\.py|package\.json|(jest|vitest|playwright|vite)\.config\.[a-z]+)$'
 TF_MOCKCALL='assert_called|assert_any_call|assert_has_calls|toHaveBeenCalled|toBeCalled|verify[[:space:]]*\(|\.called[[:space:]]*(==|is)'
 # A red that says nothing about behavior: the file, the module or the tests are missing, or the code does not parse.
-# Swift: a build failure is not a red (compiler `file.swift:L:C: error:`, SwiftPM `error: Build failed`, xcodebuild `** BUILD FAILED **`).
-TF_WRONG_RED='ModuleNotFoundError|ImportError|Cannot find module|Module not found|No such file or directory|command not found|SyntaxError|IndentationError|collected 0 items|no tests ran|No tests found|No test files found|ERROR: file or directory not found|is not recognized as|Failed to resolve import|undefined: |cannot find package|error\[E04(25|32|33)\]|NameError|ReferenceError: [A-Za-z_]+ is not defined|\.swift:[0-9]+:[0-9]+: error:|error: cannot find|error: no such module|error: Build failed|no tests found; create a target|\*\* (TEST )?BUILD FAILED \*\*'
+# A log has no language, so Swift's lines need Swift's shape (UAK-256): the compiler's `File.swift:L:C: error:` (swift
+# test/NameLookup/accessibility.swift: `:L:10: error: cannot find 'z' in scope`; XCTest's failure line has no column),
+# SwiftPM's `error: Build failed` (SwiftBuildSystem.swift) and `error: no tests found; …` (SwiftTestCommand.swift),
+# xcodebuild's `** BUILD FAILED **` / `** TEST BUILD FAILED **` (not open source: Apple's documented output), and XCTest's
+# `Executed 0 tests, with` (PrintObserver.swift): nothing ran.
+TF_WRONG_RED='ModuleNotFoundError|ImportError|Cannot find module|Module not found|No such file or directory|command not found|SyntaxError|IndentationError|collected 0 items|no tests ran|No tests found|No test files found|ERROR: file or directory not found|is not recognized as|Failed to resolve import|undefined: |cannot find package|error\[E04(25|32|33)\]|NameError|ReferenceError: [A-Za-z_]+ is not defined|\.swift:[0-9]+:[0-9]+: error: |^error: Build failed|^error: no tests found; create a target in the '"'"'Tests'"'"' directory|\*\* (TEST )?BUILD FAILED \*\*|Executed 0 tests, with'
 # A red on an assertion: the behavior is wrong, which is what a new test must show.
-# Not a bare "expected": Python's SyntaxError says "expected ':'". Not a bare XCTAssert: the compiler echoes that source line in a build error.
-TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expected value|Received:|to equal|--- FAIL:|AssertionFailedError|assertion failed|FAILED [^ ]+::|XCTAssert[A-Za-z]* failed|Test Case .* failed|Expectation failed'
+# Not a bare "expected": Python's SyntaxError says "expected ':'". Not a bare XCTAssert: the compiler echoes the source line
+# it choked on in a build error. XCTest (PrintObserver.swift, XCTAssert.swift): `XCTAssertEqual failed`, `XCTUnwrap failed`,
+# `Test Case 'NAME' failed (`. Swift Testing (Event.HumanReadableOutputRecorder.swift, Issue.swift): `Test NAME recorded an
+# issue … : KIND`, KIND one of Expectation failed, Issue recorded, Caught error:, Time limit was exceeded (not a warning,
+# not a known issue: those say "recorded a warning" / "recorded a known issue").
+TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expected value|Received:|to equal|--- FAIL:|AssertionFailedError|assertion failed|FAILED [^ ]+::|XCT(Assert[A-Za-z]*|Unwrap) failed|Test Case '"'"'[^'"'"']+'"'"' failed \(|(Test|Suite) .+ recorded an issue.*: (Expectation failed|Issue recorded|Caught error:|Time limit was exceeded)'
 
 # Findings of a branch against its base, one per line: "FAIL text" or "WARN text".
 #   tf_findings WORKTREE RANGE TMPDIR      (RANGE: origin/main...TIP)
 tf_findings() {
-  local wt=$1 range=$2 tmp=$3 st f
+  local wt=$1 range=$2 tmp=$3 st f def as sk under ctx
   git -C "$wt" -c core.quotePath=false diff --no-renames --name-status "$range" 2>/dev/null > "$tmp/tf-ns" || return 0
   while IFS="$(printf '\t')" read -r st f; do
     [ -n "$f" ] || continue
@@ -36,11 +62,24 @@ tf_findings() {
         A|M) ;;
         *) continue;;
       esac
-      git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null |
-        TF_F=$f TF_NEW=$st TF_DEF=$TF_DEF TF_ASSERT=$TF_ASSERT TF_SKIP=$TF_SKIP TF_MOCKCALL=$TF_MOCKCALL awk '
+      # A language's patterns in that language's files: Swift's in .swift, the shared set (unchanged) everywhere else. Swift
+      # reads 3 lines of context to see an `@Test` above a function line; every other file keeps -U0 and no context rule.
+      case "$f" in
+        *.swift) def=$TF_SWIFT_DEF as=$TF_SWIFT_ASSERT sk=$TF_SWIFT_SKIP under=$TF_SWIFT_UNDER ctx=-U3;;
+        *) def=$TF_DEF as=$TF_ASSERT sk=$TF_SKIP under='' ctx=-U0;;
+      esac
+      git -C "$wt" -c core.quotePath=false diff --no-renames "$ctx" "$range" -- "$f" 2>/dev/null |
+        TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
           function trim(t) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); return substr(t, 1, 90) }
-          BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"] }
+          BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"] }
           /^(\+\+\+|---) / { next }
+          # Swift only (un set): the old side, context and removed lines in order, tells whether a function line sits under
+          # an @Test attribute; a hunk starts with nothing above.
+          un != "" && /^@@/ { above = 0; next }
+          un != "" && /^ / { s = substr($0, 2); above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
+          un != "" && /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n)
+                  if (s ~ def || s ~ as || (above && s ~ /(^|[[:space:]])func[[:space:]]/)) { nr++; rem[nr] = n; txt[nr] = s }
+                  above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
           /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); if (s ~ def || s ~ as) { nr++; rem[nr] = n; txt[nr] = s }; next }
           /^\+/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1
                   if (s ~ sk && skip == "") skip = s

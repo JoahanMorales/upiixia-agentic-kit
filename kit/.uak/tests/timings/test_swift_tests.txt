@@ -1,2 +1,2 @@
-ci 2
-windows 4
+ci 10
+windows 40
