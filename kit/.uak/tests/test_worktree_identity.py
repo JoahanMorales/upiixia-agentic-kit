@@ -32,7 +32,9 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 from test_coordination import config
 
-BARE = {"UAK_AGENT": "", "UAK_HUMAN": "", "UAK_HARNESS": "", "UAK_MODEL": "", "UAK_REMOTE": "origin"}
+# The caller's own session (an agent running this suite in its task worktree) must not reach the fixtures.
+BARE = {"UAK_AGENT": "", "UAK_HUMAN": "", "UAK_HARNESS": "", "UAK_MODEL": "", "UAK_REMOTE": "origin", "UAK_SESSION": "",
+        "UAK_TASK": "", "UAK_AGENT_HUMAN": "", "UAK_ENV_OVERRIDE": ""}
 
 
 def fixture(r, name, **kw):
@@ -150,7 +152,8 @@ def the_environment_overrides_the_recorded_values(r):
     expect(res.returncode == 0 and "| ana-1 |" in event(f, "HACK-001", "export ignored"), "the worktree's agent: " + res.stderr)
     expect("using UAK_AGENT=ana-1 from .uak-env (the shell had lead-1)" in res.stderr, "said: " + res.stderr)
     res = uak(f, wt, "log", "HACK-001", "export kept", UAK_AGENT="lead-1", UAK_ENV_OVERRIDE="1")
-    expect(res.returncode != 0 and "lead-1" in res.stdout + res.stderr, "the export is kept, and lead-1 owns nothing: " + res.stdout + res.stderr)
+    expect(res.returncode == 3 and "belongs to ana-1" in res.stdout + res.stderr and "from .uak-env" not in res.stderr,
+           "the export is kept, and lead-1 owns nothing: " + res.stdout + res.stderr)
     return "variables win per command; .uak-env rule unchanged"
 
 
@@ -243,7 +246,7 @@ def a_planted_value_is_refused_and_shown_cleaned(r):
     expect(res.returncode == 0, "nothing refused: " + res.stderr)
     expect("Harness: harness-a | Model: unknown" in event(f, "HACK-001", "planted escape"), "the planted model is not used")
     line = told(res)
-    expect(len(line) == 1 and '"mo?[2Jdel"' in line[0] and "uak-model" in line[0], "shown cleaned, with its file: " + res.stderr)
+    expect(len(line) == 1 and '"mo??2Jdel"' in line[0] and "uak-model" in line[0], "shown cleaned, with its file: " + res.stderr)
     expect("\x1b" not in res.stderr + res.stdout, "the control character is never printed")
     # a secret-looking kept value: not used, never echoed
     token = "sk" + "-" + "Ab3" * 9
@@ -261,6 +264,8 @@ def a_planted_value_is_refused_and_shown_cleaned(r):
     res = uak(f2, wt2, "log", "HACK-001", "secret on the command", UAK_MODEL=token)
     expect(kept(f2, wt2) == ("harness-a\n", None), "a secret-looking variable is not kept: %s" % (kept(f2, wt2),))
     expect(token not in res.stdout + res.stderr, "and not echoed: " + res.stderr)
+    for told_file in gitdir(f2, wt2).glob("uak-told-*"):
+        told_file.unlink()
     res = uak(f2, wt2, "log", "HACK-001", "bad chars", UAK_MODEL="two words")
     expect(kept(f2, wt2) == ("harness-a\n", None), "a value outside the allowed set is not kept: %s" % (kept(f2, wt2),))
     expect(told(res) and "model (given, not accepted: only letters, digits and . _ : / - are allowed)" in told(res)[0], "said as before: " + res.stderr)

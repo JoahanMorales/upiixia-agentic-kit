@@ -362,21 +362,40 @@ coord_session() {
 coord_who() {
   [ -z "${coord_who_done:-}" ] || return 0
   coord_who_done=yes coord_harness=${UAK_HARNESS:-} coord_model=${UAK_MODEL:-}
-  local l=; coord_gd=
-  if [ -z "$coord_harness" ] || [ -z "$coord_model" ]; then
-    # This worktree's git dir with builtins only (a linked worktree's .git is a file "gitdir: PATH"): no process on the hot path.
-    if [ -d "$ROOT/.git" ]; then coord_gd=$ROOT/.git
-    elif [ -f "$ROOT/.git" ]; then IFS= read -r l < "$ROOT/.git" || :; l=${l%$'\r'}; coord_gd=${l#gitdir: }; fi
+  local l= w v f n; coord_gd= coord_rej= coord_keep=
+  # This worktree's git dir with builtins only (a linked worktree's .git is a file "gitdir: PATH"): no process on the hot path.
+  if [ -d "$ROOT/.git" ]; then coord_gd=$ROOT/.git
+  elif [ -f "$ROOT/.git" ]; then
+    IFS= read -r l < "$ROOT/.git" || :; l=${l%$'\r'}; coord_gd=${l#gitdir: }
+    case $coord_gd in ''|/*|[A-Za-z]:[\\/]*) ;; *) coord_gd=$ROOT/$coord_gd;; esac
+    # UAK-275: a task worktree (wt new wrote its .uak-env) keeps its agent's harness and model, so later commands there
+    # need no variable. Why (2026-12-03): agents wrote UAK_HARNESS=… UAK_MODEL=… on every command and forgot them. The
+    # main checkout (several agents share it) and a review checkout (no .uak-env) keep none: nothing new is written there.
+    [ ! -f "$ROOT/.uak-env" ] || coord_keep=yes
   fi
-  if [ -n "$coord_gd" ]; then
-    [ -n "$coord_harness" ] || [ ! -f "$coord_gd/uak-harness" ] || { IFS= read -r coord_harness < "$coord_gd/uak-harness" || :; }
-    [ -n "$coord_model" ] || [ ! -f "$coord_gd/uak-model" ] || { IFS= read -r coord_model < "$coord_gd/uak-model" || :; }
-  fi
-  coord_harness=${coord_harness%$'\r'} coord_model=${coord_model%$'\r'}
-  coord_rej=
-  case "$coord_harness" in '') coord_harness=unknown;; *[!A-Za-z0-9._:/-]*) coord_rej=harness coord_harness=unknown;; esac
-  case "$coord_model" in '') coord_model=unknown;; *[!A-Za-z0-9._:/-]*) coord_rej=${coord_rej:+$coord_rej }model coord_model=unknown;; esac
-  coord_harness=${coord_harness:0:40} coord_model=${coord_model:0:64}
+  # A variable wins for its command; else the file (the session hook's, or one kept here). The same allow-list for both.
+  for w in harness model; do
+    eval "v=\$coord_$w"; f=; n=40; [ "$w" = harness ] || n=64
+    if [ -z "$v" ] && [ -n "$coord_gd" ] && [ -f "$coord_gd/uak-$w" ]; then IFS= read -r v < "$coord_gd/uak-$w" || :; f=file; fi
+    v=${v%$'\r'}
+    case "$v" in
+      '') v=unknown;;
+      *[!A-Za-z0-9._:/-]*) coord_rej="${coord_rej:+$coord_rej }$w${f:+:file}" v=unknown;;
+      *) # A file holding something that looks like a key is not used (it would refuse every later write to claims), and
+         # such a variable is used for its command (the claims scan refuses it, as before) but never kept. A process
+         # only when a key's prefix is in the value.
+         if [ -n "$f" ] || { [ -n "$coord_keep" ] && [ ! -e "$coord_gd/uak-$w" ]; }; then
+           case "$v" in *sk-*|*sk_*|*rk_*|*gh[pousr]_*|*github_pat_*|*AKIA*|*AIza*|*xox[abprs]-*|*npm_*|*hf_*|*eyJ*)
+             if printf '%s\n' "$v" | secret_like > /dev/null; then
+               if [ -n "$f" ]; then coord_rej="${coord_rej:+$coord_rej }$w:secret" v=unknown; else f=secret; fi
+             fi;; esac
+         fi
+         # Kept once: a file that exists is never replaced (noclobber, also against a command running at the same time).
+         [ -n "$f" ] || [ -z "$coord_keep" ] || [ -e "$coord_gd/uak-$w" ] ||
+           { set -C; printf '%s\n' "${v:0:$n}" > "$coord_gd/uak-$w"; set +C; } 2> /dev/null;;
+    esac
+    eval "coord_$w=\${v:0:$n}"
+  done
 }
 # A field of a record read with builtins (coord_read forks awk; this runs on every event).
 coord_bi_read() {

@@ -202,10 +202,19 @@ plan_scope_hints() { # $1 the plan file
 # every event, but no shell error is printed and the command never fails because of it.
 # coord_rej (set by coord_who) names what was given and not accepted because of its characters.
 who_hint() {
-  local miss= f= w=
+  local miss= f= w= v= keep=
   for w in harness model; do
     case "$w:$coord_harness:$coord_model" in harness:unknown:*|model:*:unknown) ;; *) continue;; esac
-    case " ${coord_rej:-} " in *" $w "*) w="$w (given, not accepted: only letters, digits and . _ : / - are allowed)";; esac
+    case " ${coord_rej:-} " in
+      *" $w "*) w="$w (given, not accepted: only letters, digits and . _ : / - are allowed)";;
+      # UAK-275: a value read from a file (planted, or written by hand) is said with the file and shown cleaned, as an
+      # identity is: every byte outside the list as ?, cut at 40. One that looks like a key is never shown.
+      *" $w:file "*) v=; { IFS= read -r v < "$coord_gd/uak-$w"; } 2> /dev/null || :
+        v=$(printf '%s' "${v%$'\r'}" | LC_ALL=C tr -c 'A-Za-z0-9 ._:/-' '?')
+        [ "${#v}" -le 40 ] && v="\"$v\"" || v="\"${v:0:40}...\" (cut at 40)"
+        w="$w (read from $coord_gd/uak-$w, not accepted: $v; only letters, digits and . _ : / - are allowed, any other character is shown as ?; delete that file)";;
+      *" $w:secret "*) w="$w (read from $coord_gd/uak-$w, not accepted: it looks like a secret, so it is not shown; delete that file)";;
+    esac
     miss=${miss:+$miss and }$w
   done
   case "$ID$AGENT" in *[!A-Za-z0-9_.-]*) ;; *) [ -z "${coord_gd:-}" ] || f=$coord_gd/uak-told-$ID-$AGENT;; esac
@@ -213,5 +222,7 @@ who_hint() {
     [ ! -e "$f" ] || return 0
     { : > "$f"; } 2>/dev/null || :
   fi
-  printf 'uak: %s of %s not recorded: events say unknown. Give them on the command, which always works: UAK_HARNESS=NAME UAK_MODEL=NAME bash .uak/bin/uak ... The harness session hook saves them only when the harness itself starts the session (it reads the model from what the harness sends it), so an agent started by another agent must be given them by the one that starts it. Nothing was refused.\n' "$miss" "$AGENT" >&2
+  # UAK-275: a task worktree (coord_keep, set by coord_who) keeps what a command gives; the main checkout keeps nothing.
+  [ -z "${coord_keep:-}" ] || keep=" A task worktree made by wt new keeps an accepted value from the first command that gives it, for every later command there; a command never replaces a value already kept."
+  printf 'uak: %s of %s not recorded: events say unknown. Give them on the command, which always works: UAK_HARNESS=NAME UAK_MODEL=NAME bash .uak/bin/uak ... The harness session hook saves them only when the harness itself starts the session (it reads the model from what the harness sends it), so an agent started by another agent must be given them by the one that starts it.%s Nothing was refused.\n' "$miss" "$AGENT" "$keep" >&2
 }

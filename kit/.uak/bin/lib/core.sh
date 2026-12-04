@@ -113,18 +113,40 @@ clock_now() {
   case "$LEASE" in ''|*[!0-9]*|0) die "UAK_LEASE_SECONDS must be positive.";; esac
 }
 identity() {
-  local id_src=UAK_AGENT id_shown
+  local id_src=UAK_AGENT id_shown id_l id_where
   [ -n "$AGENT" ] || { id_src="uak.agent of the git config"; AGENT=$(git config --get uak.agent 2>/dev/null || true); }
   [ -n "$AGENT" ] || { id_src=UAK_HUMAN; AGENT=$HUMAN; }
   # Why (MLB hackathon): 16 "No identity" errors, mostly reviews and inbox from the main checkout, where several
   # agents share one git config: a per-command prefix is the only identity that cannot leak to another agent.
-  [ -n "$AGENT" ] || UAK_CODE=no-identity die "No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak $CMD ... (inside a task worktree, .uak-env sets it). A human: UAK_HUMAN=NAME."
+  if [ -z "$AGENT" ]; then
+    # UAK-275: the fix depends on where it ran (an error path: a process here costs nothing on the hot path). A .uak-env
+    # value the engine did not take (a character outside the list) is shown cleaned, as below.
+    if [ -f "$ROOT/.uak-env" ]; then
+      id_shown="it has no UAK_AGENT line"
+      while IFS= read -r id_l || [ -n "$id_l" ]; do
+        case "$id_l" in UAK_AGENT=*) id_shown=$(printf '%s' "${id_l#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
+          [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
+      done < "$ROOT/.uak-env"
+      id_where=" This checkout's .uak-env names no usable agent ($id_shown; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line."
+    elif [ -d "$ROOT/.git" ]; then
+      id_where=" This is the main checkout, which several agents may share: use the prefix, or run the same command from your task worktree, whose .uak-env names you."
+    else
+      git_dir_var "$ROOT"; id_l=; [ -z "$GD" ] || { IFS= read -r id_l < "$GD/HEAD"; } 2> /dev/null || :
+      case "$id_l" in
+        "ref: "*) id_where=" This worktree has no .uak-env: use the prefix. bash .uak/bin/wt new ID --agent NAME makes a task worktree and writes its .uak-env, so commands there need no UAK_AGENT.";;
+        *) id_where=" This is a review checkout (detached, no .uak-env): use the prefix, or run the same command from your task worktree, whose .uak-env names you.";;
+      esac
+    fi
+    UAK_CODE=no-identity die "No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak $CMD ...$id_where A human: UAK_HUMAN=NAME."
+  fi
   case "$AGENT" in *[!A-Za-z0-9_.-]*) {
         # The value goes back to a person (and into --json): every byte outside this list is shown as ?, THEN it is cut,
         # so what is printed is plain ASCII whatever the bytes were (an accented letter shows as two ?).
         id_shown=$(printf '%s' "$AGENT" | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
         [ "${#id_shown}" -le 40 ] && id_shown="\"$id_shown\"" || id_shown="\"${id_shown:0:40}...\" (cut at 40)"
         die "Identity: use letters, digits, dot, dash or underscore. Refused: $id_shown, from $id_src. Any other character, an accented letter too, is shown as ?."; };; esac
+  # UAK-275: the harness and the model, read (and kept once in a task worktree) by every command that has an identity.
+  ! declare -F coord_who > /dev/null || coord_who
 }
 cleanup() {
   ledger_end "$?"  # first: $? is the command's exit status
