@@ -1,5 +1,6 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796340584	status	UAK-284	0	-	5058	kit-a6	claude-code
 1796340605	red	UAK-274	0	-	366009	kit-a1	claude-code
 1796340655	lint	-	0	-	1603	kit-a7	claude-code
@@ -73,3 +74,32 @@
 1796344410	lint	-	0	-	1050	kit-lint	claude-code
 1796344671	lint	-	0	-	5050	kit-a8	claude-code
 1796344706	done	UAK-252	0	-	30160	kit-a7	claude-code
+1796344719	lint	-	0	-	4792	kit-a8	claude-code
+1796344723	status	UAK-252	0	-	13443	kit-a7	claude-code
+1796344742	review	UAK-273	2	error	2863	kit-r2	claude-code
+1796344763	review	UAK-273	0	-	13544	kit-r2	claude-code
+1796344779	lint	-	0	-	4793	kit-lint	claude-code
+1796344828	lint	-	0	-	4949	kit-lint	claude-code
+1796344888	lint	-	0	-	3482	kit-lint	claude-code
+1796344901	lint	-	0	-	1263	kit-lint	claude-code
+1796344913	lint	-	0	-	1053	kit-lint	claude-code
+1796344924	lint	-	0	-	1003	kit-lint	claude-code
+1796344936	lint	-	0	-	1044	kit-lint	claude-code
+1796344947	lint	-	1	-	1048	kit-6	claude-code
+1796344956	lint	-	0	-	886	kit-lint	claude-code
+1796344982	done	UAK-247	3	dependency-pending	6034	kit-a8	claude-code
+1796344989	lint	-	1	-	1030	kit-6	claude-code
+1796345016	lint	-	1	-	939	kit-6	claude-code
+1796345034	lint	-	0	-	978	kit-6	claude-code
+1796345075	lint	-	1	-	948	kit-6	claude-code
+1796345094	lint	-	0	-	971	kit-a10	claude-code
+1796345122	lint	-	1	-	1004	kit-6	claude-code
+1796345134	lint	-	1	-	1111	kit-6	claude-code
+1796345149	lint	-	0	-	1043	kit-6	claude-code
+1796345163	lint	-	1	-	915	kit-6	claude-code
+1796345177	lint	-	1	-	928	kit-6	claude-code
+1796345184	lint	-	1	-	970	kit-6	claude-code
+1796345189	lint	-	1	-	930	kit-6	claude-code
+1796345193	lint	-	0	-	932	kit-6	claude-code
+1796345203	lint	-	0	-	1005	kit-6	claude-code
+1796345220	lint	-	0	-	999	kit-6	claude-code
