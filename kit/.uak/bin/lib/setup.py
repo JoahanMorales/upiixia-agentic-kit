@@ -1616,7 +1616,8 @@ def write_launcher(command):
     folder = Path(tempfile.mkdtemp(prefix="uak-agent-"))
     remember_launcher(folder)
     path = folder / "start.sh"
-    path.write_text(launcher_text(command), encoding="utf-8", newline="\n")
+    with open(str(path), "w", encoding="utf-8", newline="\n") as f:  # Path.write_text(newline=) is Python 3.10+
+        f.write(launcher_text(command))
     os.chmod(str(path), 0o700)
     return path
 
