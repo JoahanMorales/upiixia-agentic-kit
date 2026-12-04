@@ -60,7 +60,7 @@ net_unreachable_hint() {
   local err=$1 url=${2:-} shown= class= p22= NET_HOST= NET_OWNER= NET_REPO= rest auth path hostpart owner repo
   local az=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
   [ -r "$err" ] || return 0
-  if grep -Eqi 'connection refused|timed out|could not resolve host|network is unreachable|no route to host|name or service not known|temporary failure in name resolution' "$err"; then class=net
+  if grep -Eqi 'connection refused|timed out|could not resolve host|network is unreachable|no route to host|name or service not known|temporary failure in name resolution|unable to access .*(failed to connect|could(n.t| not) connect|could(n.t| not) resolve|timeout|connection reset|network is unreachable)' "$err"; then class=net
   elif grep -Eqi 'permission denied \((publickey|password|keyboard|gssapi)|repository not found|does not appear to be a git repository|authentication failed|could not read username|invalid username or password' "$err"; then class=addr
   else return 0; fi
   # One pass; "break" means: not certain, print no address. A control character (a newline too) or a space: nothing parsed.
