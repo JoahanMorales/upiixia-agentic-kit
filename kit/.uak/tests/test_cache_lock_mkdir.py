@@ -73,6 +73,10 @@ w() { local n=0; while [ ! -e "$1" ] && [ "$n" -lt 600 ]; do n=$((n + 1)); sleep
 # the lock (rc_bump) it marks itself, checks no other writer is marked, holds HOLD s, checks again, and records the
 # generation it wrote. A line in bad per fault; put.ME / miss.ME per round.
 WRITER = HEAD + r'''me=$1 n=$2 rounds=$3 hold=$4
+# Its own copy of the clone, as each command has its own TX: with ONE clone shared, rc_put's cp -R of it failed now and
+# then while the other writer's git ran in it (about 1 run in 5 locally: a put missed before the lock, so its round
+# had one taker at the barrier).
+cp -R "$tx" "$d/tx.$me" && tx=$d/tx.$me || exit 9
 f=$(declare -f rc_bump); eval "rc_bump_real${f#rc_bump}"
 others() { local h c=0; for h in "$d"/hold.*; do [ -e "$h" ] && c=$((c + 1)); done; [ "$c" -le 1 ] || printf 'round %s: %s under the lock with %s other(s)\n' "$r" "$me" $((c - 1)) >> "$d/bad"; }
 rc_bump() { : > "$d/hold.$me"; others; sleep "$hold"; others; rm -f "$d/hold.$me"; rc_bump_real; rc_gen; printf '%s\n' "$RC_GEN" >> "$d/gens"; }
