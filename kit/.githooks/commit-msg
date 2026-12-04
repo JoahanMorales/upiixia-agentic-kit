@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+# Refuses a commit message with a line that names an AI tool as a co-author or as the commit's source (UAK-247), naming
+# the line and its number; the list and the rule live in .uak/bin/lib/trailers.sh. Why (harvest of 2026-12-03): 10 of the
+# 19 repositories that use the kit carry such lines, whatever harness wrote them. Git runs it from the folder of
+# core.hooksPath, as pre-commit, so a task worktree made by `wt new` is covered too. merge, revert, cherry-pick and rebase
+# keep working: a line is refused only where the new message holds it. --no-verify skips it: pre-push reads it again.
+set -u
+[ -f "${1:-}" ] || exit 0
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+lib=$root/.uak/bin/lib/trailers.sh
+[ -f "$lib" ] || lib=$(dirname "$0")/../.uak/bin/lib/trailers.sh   # the kit's own repository: kit/.githooks
+[ -f "$lib" ] || exit 0
+exec bash "$lib" msg "$1"

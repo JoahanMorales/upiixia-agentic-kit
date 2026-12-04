@@ -531,7 +531,8 @@ def make_handler(rnd, k, hosts):
 
 
 def serve_foreground(rnd, name, k, port, project):
-    (rnd / "pick.html").write_text(build_page(rnd, name, k, project), encoding="utf-8", newline="\n")
+    with open(str(rnd / "pick.html"), "w", encoding="utf-8", newline="\n") as f:  # Path.write_text(newline=) is Python 3.10+
+        f.write(build_page(rnd, name, k, project))
     addrs = bind_addresses()
     for p in range(port, port + 20):
         servers, bound = [], []

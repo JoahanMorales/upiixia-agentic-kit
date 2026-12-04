@@ -24,7 +24,24 @@ mode_var() { # sets m: sprint or marathon
 mode() { mode_var; printf '%s' "$m"; }
 
 # The reasons for a push to the base or the claims branch, said by the text filter and by the pre-push hook alike.
-push_base_msg() { printf 'a push to %s skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it on %s.' "$1" "$1"; }
+push_base_msg() {
+  # Only the words depend on the backlog; every caller blocks whatever they are. Before the first task (no `## ID `
+  # heading without `<` in .uak/TASKS.md, the test pre-commit uses) there is no task to merge, so the words name the
+  # person's way. Why (UAK-265): right after the install the kit's first push was refused with "uak merge ID", and one
+  # project's setup commit landed 69 minutes later. Run only on a refusal, so its processes cost nothing on a pass.
+  local top f way
+  way="from their own bash terminal (UAK_DIRECT_MAIN=1 git push origin $1) or with \"Publish the kit to main\" on the setup page (bash .uak/bin/uak start --wizard)"
+  if top=$(git rev-parse --show-toplevel 2>/dev/null) && f=$top/.uak/TASKS.md && [ -f "$f" ] && [ -r "$f" ]; then
+    if grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$f" | grep -qv '<'; then
+      printf 'a push to %s skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it on %s.' "$1" "$1"
+    else
+      printf 'a push to %s skips the merge gate. This project has no task yet (.uak/TASKS.md), so nothing can land through the gate: until it has one, a person pushes to %s (the kit'"'"'s setup first) %s. An agent does not push to %s.' "$1" "$1" "$way" "$1"
+    fi
+  else
+    # The backlog cannot be read (no repository at the working directory, no .uak/TASKS.md): both cases, no guess.
+    printf 'a push to %s skips the merge gate: with tasks, push your feat/ branch and bash .uak/bin/uak merge ID lands it on %s; before the first task (the kit'"'"'s setup), a person pushes to %s %s.' "$1" "$1" "$1" "$way"
+  fi
+}
 push_claims_msg() { printf 'the claims branch is written only by uak commands (claim, done, release…), never by a push of yours.'; }
 
 # No dirname and no subshell: guard never changes directory, so the relative path works. Why (Windows): a process
@@ -1184,32 +1201,17 @@ tier_of() { # $1 model param, $2 subagent type → strong|balanced|fast|inherit
   tier_class "$m"
 }
 # One launch at a time reads, checks and writes the reservations: 12 parallel launches with Max-Parallel 4 let 6
-# through and lost reservations (audit, Oct 2026). mkdir is atomic everywhere, and the wait stays under the hook timeout.
-# The holder names itself in the lock: a file o.PID.TOKEN, made right after the mkdir. A lock whose holder is gone (kill -0)
-# is broken by removing that very file, one rm that fails when the lock is no longer the one read: then the waiter looks
-# again. Before UAK-282 it moved the whole lock away: a waiter read A, A released and exited, C took the lock, and the
-# waiter moved C's live lock away (CI run 46928023905: 8 allowed, 4 active, cap 4; earlier 7 with cap 4), and C, leaving,
-# removed the next one's. Only the process whose rm took a lock's holder file away removes that lock (rmdir, empty only),
-# a launcher leaves only its own, and a lock with no holder file yet is one being taken: it is waited for, never removed.
+# through and lost reservations (audit, Oct 2026). The wait stays under the hook timeout: 80 looks, a look every 0.1 s.
+# The lock is lib/lock.sh's (UAK-291: the mechanism of UAK-284, which does not trust mkdir to be exclusive; why there),
+# read only here: a plain `guard bash` call never sources it. An empty lock older than 30 s is a dead launcher's. The
+# EXIT trap takes this launch's name out when the guard ends; the test seam is UAK_TEST_LOCK_PAUSE (lock.sh, PAUSE).
 agents_lock() {
-  local l="$1/uak-agents.lock" me="o.$$.$RANDOM$RANDOM" i=0 o pid j
-  while ! mkdir "$l" 2>/dev/null; do
-    # The holder's file; "pid" is the lock of a guard before UAK-282 (its content the pid, with an "at" file beside it).
-    pid=; for o in "$l"/o.* "$l/pid"; do [ -f "$o" ] && break; done
-    case "$o" in */pid) [ ! -f "$o" ] || pid=$(cat "$o" 2>/dev/null);; *) pid=${o##*/o.}; pid=${pid%%.*};; esac
-    # Tests only (UAK_TEST_LOCK_PAUSE=FILE): a line in FILE.at per look at the lock, then a stop, the holder read and not
-    # judged yet, until FILE exists (30 s at most).
-    if [ -n "${UAK_TEST_LOCK_PAUSE:-}" ]; then printf '%s\n' "$pid" >> "$UAK_TEST_LOCK_PAUSE.at"; j=0
-      while [ ! -e "$UAK_TEST_LOCK_PAUSE" ] && [ "$j" -lt 600 ]; do j=$((j + 1)); sleep 0.05 2>/dev/null || sleep 1; done; fi
-    if [ -n "$pid" ] && ! kill -0 "$pid" 2>/dev/null && rm "$o" 2>/dev/null; then
-      case "$o" in */pid) rm -f "$l/at";; esac; rmdir "$l" 2>/dev/null; continue
-    fi
-    i=$((i + 1)); [ "$i" -lt 80 ] || block "another subagent launch is being counted; try again in a few seconds."
-    sleep 0.1 2>/dev/null || sleep 1
-  done
-  : > "$l/$me"
-  AGENTS_OWN=$l/$me
-  trap 'rm "$AGENTS_OWN" 2>/dev/null && rmdir "${AGENTS_OWN%/*}" 2>/dev/null' EXIT
+  declare -F uak_lock_take >/dev/null || . "$here/lib/lock.sh" ||
+    block "the kit's lock library is missing ($here/lib/lock.sh): reinstall the kit with install.sh --update."
+  trap 'uak_lock_exit' EXIT
+  uak_lock_take "$1/uak-agents.lock" 80 30 "${UAK_TEST_LOCK_PAUSE:-}" && return 0
+  [ $? != 2 ] || block "the subagent lock cannot be written in $1 (three tries): check that folder's space and permissions."
+  block "another subagent launch is being counted; try again in a few seconds."
 }
 check_agent() {
   input=$1 gd=$(git rev-parse --git-dir 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")
