@@ -76,7 +76,7 @@ def a_planted_long_lesson_is_cut_when_read(package, bash):
     # The same in `recall --similar` (each hit is one line, bounded; the cut says how much is not shown).
     sim = similar(package, bash, [line(1, b"alpha beta gamma " + b"w" * 5000)])
     expect("alpha beta gamma" in sim and "w" * 1001 not in sim and len(sim) < 1200, "similar bounded: %d" % len(sim))
-    expect("(cut: " in sim and "characters)" in sim, "similar says it was cut: " + sim[-120:])
+    expect("(cut: " in sim and "characters)" in sim and "w" * 168 not in sim, "similar says it was cut, at 167 characters as before: " + sim[-120:])
     # The text before the cut still reads as before.
     expect("#1 ·" in out and ": " + "x" * 10 in out, "the line keeps its shape: " + out[:60])
     # Lessons of 300 characters or fewer print as before, whole.
@@ -111,7 +111,7 @@ def the_cut_keeps_whole_letters(package, bash):
     expect("(cut: " in out and "�" not in out, "cut and valid: " + out[-60:])
     # A planted line is shown cut by `similar` at a letter too (the old cut was 167 BYTES).
     sim = similar(package, bash, [line(1, b"alpha beta gamma " + "é".encode() * 400)])
-    expect("alpha beta gamma" in sim and "�" not in sim and ("..." in sim or "(cut" in sim), "similar cuts at a letter: " + sim[:120])
+    expect("alpha beta gamma" in sim and "�" not in sim and "\u00e9" * 150 + "..." in sim and "\u00e9" * 151 not in sim, "similar cuts at the 167th character: " + sim[:120])
     sim2 = similar(package, bash, [line(1, b"alpha beta gamma " + "\U0001F600".encode() * 5000)])
     expect("(cut: " in sim2 and len(sim2) < 1200, "similar, emoji: %d" % len(sim2))
     # The agent and task fields of a planted line are data too.
