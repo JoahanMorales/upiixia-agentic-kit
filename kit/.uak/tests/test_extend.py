@@ -13,7 +13,9 @@ whole command, so most of this file is refusals, each one before anything is wri
                                              narrowed at its hand-in and is CLAIMED again after a reject and an amend
   extend_is_refused_for_a_region_another_task_holds  overlap, with what the other task holds now; after an extension a
                                              claim of another task on that entry is refused; two agents extending two
-                                             tasks into one free region at the same moment: exactly one wins
+                                             tasks into one free region at the same moment: exactly one wins; what a
+                                             reserve narrowed at its hand-in freed is free to extend into, what it holds
+                                             is not
   extend_is_refused_for_an_owned_path        owned-path (an OWNERS row of another task), shared-unowned (a contract)
   extend_is_refused_for_a_path_only_a_human_changes  one table: every path the merge gate sends to a human under either
                                              Merge-Engine is refused by extend as human-only, or is in the table with the
@@ -21,8 +23,9 @@ whole command, so most of this file is refusals, each one before anything is wri
                                              human's, the reserve is the task's; contracts and types: an OWNERS row
                                              decides); every pattern of the gate's list has a row, so the two cannot drift.
                                              Also the backlog and owners files, a Generated: file and a symlink
-  extend_is_refused_past_the_bound           the fourth extension with the default Extend-Max (3); Extend-Max: 0 turns it
-                                             off; an empty or over-long --why
+  extend_is_refused_past_the_bound           the fourth extension with the default Extend-Max (3), also after a release
+                                             and a claim again; another task's first is not counted; Extend-Max: 0 turns
+                                             it off; an empty or over-long --why
   extend_changes_no_acceptance_text          the record, the claim and the backlog section change only in Paths (and the
                                              record's Extended: lines); an existing test file is added with the note that
                                              changing its lines still needs the human's allow --tests
@@ -267,6 +270,12 @@ def scene_main(r):
     res["final"] = {p: show(r, f, p) for p in ("tasks/HACK-001.md", "claims/HACK-001.md", "inbox/log.md", "DECISIONS.md")}
     res["gate_in"] = gate(r, f, "in", {"app/core.py": BETA})
     res["gate_out"] = gate(r, f, "out", {"app/extra.py": EXTRA.replace("1", "2")})
+    # The bound is per task: another task's first extension is not its fourth; a release and a claim again keep the count.
+    res["other_task"] = ext(r, f, 1, "HACK-002", "docs/readme.md", why="the readme names the command", now=1000028)
+    res["release"] = uak(r, f, 0, "release", "HACK-001", now=1000029)
+    res["reclaim"] = claim(r, f, 0, "HACK-001", now=1000029)
+    res["reclaimed"] = show(r, f, "claims/HACK-001.md")
+    res["after_reclaim"] = ext(r, f, 0, "HACK-001", "app/extra.py", now=1000029)
     push_main(r, f, {".uak/PROJECT.md": PROJECT + GENERATED + "Extend-Max: 0\n"}, "Extend off")
     res["off"] = ext(r, f, 1, "HACK-002", "app/extra.py", now=1000030)
     return res
@@ -288,6 +297,18 @@ def scene_review(r):
     res["tip"] = claims_tip(r, f)
     res["narrowed"] = ext(r, f, 0, "HACK-001", "app/extra.py", now=1000035)
     res["tip_after"] = claims_tip(r, f)
+    return res
+
+
+def scene_freed(r):
+    """HACK-001 holds alpha and beta, changes alpha and hands in (REVIEW, narrowed to alpha: beta is free again); HACK-002
+    extends into beta, and not into alpha."""
+    f = board(r, "freed", {"HACK-001": "app/core.py#alpha, app/core.py#beta", "HACK-002": "src/two.txt"}, 2)
+    judge(f)
+    hand_in(r, f, 0, "HACK-001", {"app/core.py": ALPHA}, 1000000)
+    res = {"holds": field(show(r, f, "claims/HACK-001.md"), "Holds"), "c2": claim(r, f, 1, "HACK-002", now=1000015)}
+    res["freed"] = ext(r, f, 1, "HACK-002", "app/core.py#beta", now=1000016)
+    res["held"] = ext(r, f, 1, "HACK-002", "app/core.py#alpha", now=1000017)
     return res
 
 
@@ -340,7 +361,7 @@ def scene_table(r):
     return {"verdicts": verdicts, "shared": shared, "extra": extra}
 
 
-SCENES = {"main": scene_main, "review": scene_review, "race": scene_race, "table": scene_table}
+SCENES = {"main": scene_main, "review": scene_review, "freed": scene_freed, "race": scene_race, "table": scene_table}
 
 
 def scene(name):
@@ -437,7 +458,13 @@ def extend_is_refused_for_a_region_another_task_holds(r):
     expect(codes == [(0, "ok"), (3, "overlap")], "exactly one of two simultaneous extensions wins: %s" % [run[1][-600:] for run in race["runs"]])
     holders = [t for t, p in race["claims"].items() if "app/core.py#beta" in p]
     expect(len(holders) == 1, "exactly one claim holds beta: %s" % race["claims"])
-    return "overlap refused, the claim after it refused, one winner of two"
+    # What the other task holds NOW (held_norm): a reserve narrowed at its hand-in freed the rest, and only the rest.
+    fr = scene("freed")
+    expect(fr["holds"] == "app/core.py#alpha" and fr["c2"].returncode == 0, "HACK-001 handed in, narrowed to alpha: %s %s" % (fr["holds"], both(fr["c2"])[-800:]))
+    obj, text = fr["freed"]
+    expect(obj.get("exit") == 0 and "Paths: src/two.txt, app/core.py#beta" in text, "beta, freed by the narrowing, is extended into: %s" % text[-1500:])
+    text = refused(fr["held"], "overlap", "HACK-001", "app/core.py#alpha")
+    return "overlap refused, the claim after it refused, one winner of two, a narrowed reserve's rest is free"
 
 
 def extend_is_refused_for_an_owned_path(r):
@@ -485,13 +512,19 @@ def extend_is_refused_past_the_bound(r):
     res = scene("main")
     text = refused(res["fourth"], "extend-limit", "3", "Extend-Max")
     way_out(text, "app/extra.py")
+    obj, text = res["other_task"]
+    expect(obj.get("exit") == 0, "the bound counts one task's extensions: HACK-002's first is not refused: %s" % text[-1500:])
+    expect(res["release"].returncode == 0 and res["reclaim"].returncode == 0, "HACK-001 released and claimed again: %s %s" % (
+        both(res["release"])[-800:], both(res["reclaim"])[-800:]))
+    expect("app/core.py#beta" in field(res["reclaimed"], "Paths"), "the claim again takes the extended Paths (the backlog's amend): %s" % res["reclaimed"])
+    text = refused(res["after_reclaim"], "extend-limit", "3", "Extend-Max")
     text = refused(res["off"], "extend-limit", "Extend-Max: 0")
     way_out(text, "app/extra.py")
     for name in ("why_empty", "why_long"):
         obj, text = res[name]
         expect(obj.get("exit") == 2 and "--why" in text, "%s is refused as usage: %s" % (name, text[-800:]))
     expect(len(re.findall(r"(?m)^Extended: ", res["final"]["tasks/HACK-001.md"])) == 3, "three extensions recorded: %s" % res["final"]["tasks/HACK-001.md"])
-    return "the fourth refused, 0 is off, --why bounded"
+    return "the fourth refused, also after a release and a claim; another task's first passes; 0 is off; --why bounded"
 
 
 def extend_changes_no_acceptance_text(r):
@@ -554,7 +587,7 @@ TESTS = [extend_adds_a_free_region_to_the_owners_paths, extend_is_refused_to_ano
          extend_is_refused_for_a_path_only_a_human_changes, extend_is_refused_past_the_bound,
          extend_changes_no_acceptance_text, the_gate_takes_the_extended_region, extend_tells_the_human]
 NEEDS = {"extend_adds_a_free_region_to_the_owners_paths": ["main"], "extend_is_refused_to_another_identity": ["main", "review"],
-         "extend_is_refused_for_a_region_another_task_holds": ["main", "race"], "extend_is_refused_for_an_owned_path": ["main"],
+         "extend_is_refused_for_a_region_another_task_holds": ["main", "freed", "race"], "extend_is_refused_for_an_owned_path": ["main"],
          "extend_is_refused_for_a_path_only_a_human_changes": ["main", "table"], "extend_is_refused_past_the_bound": ["main"],
          "extend_changes_no_acceptance_text": ["main"], "the_gate_takes_the_extended_region": ["main"],
          "extend_tells_the_human": ["main"]}
