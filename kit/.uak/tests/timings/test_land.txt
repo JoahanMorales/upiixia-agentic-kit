@@ -1,3 +1,4 @@
-# UAK-276: estimated from a local run (10 cases, 110 s on Linux under load); macOS about 2x, Windows runs three cases
-ci 330
-windows 240
+# UAK-276: 11 cases; measured on run 47258574028 (linux 49 s, macos 142 s, windows 111 s for its three cases) x 1.25
+# measured 2026-12-03 47258574028
+ci 178
+windows 139
