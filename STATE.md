@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796341769
+Updated: 1796344142
 AVAILABLE: (22; last 12) ... UAK-269 UAK-270 UAK-271 UAK-272 UAK-275 UAK-277 UAK-279 UAK-280 UAK-281 UAK-283 UAK-285 UAK-286 
 CLAIMED: UAK-241 UAK-247 UAK-252 UAK-256 UAK-257 UAK-258 UAK-260 UAK-263 UAK-264 UAK-273 UAK-274 UAK-276 UAK-278 UAK-284 
 BLOCKED: -
@@ -28,11 +28,11 @@ UAK-284 | CLAIMED | kit-a6 | until 1796354408
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796341284 | UAK-278 | no push until the bin/uak 300-line bound is resolved | Why: test_v511 engine_is_split_and_finds_its_libraries caps bin/uak at 300 lines; base is 300, any b
 - 1796341336 | UAK-276 | stop before push: test_v511 caps bin/uak at 300 lines and main is at 300; the plan's #new:block:land-args makes it 317 | Why: tests only grow; an existing 
 - 1796341351 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-263 Paths: kit/.uak/bin/lib/hints.sh#unknown_hint,#unexpected_arg, kit/.uak/bin/lib/claim.sh#claim_args_che
 - 1796341357 | allow | JoahanMorales | test change: UAK-263 | Why: test_v511.py engine_is_split_and_finds_its_libraries: the bound on the lines of kit/.uak/bin/uak goes from 300 to
 - 1796341769 | UAK-274 | rounds are foreground child uak merge processes; dedup on the MERGE_* ID line; clock date +%s, tests shim date | Why: gate logic reused unchanged; nothing 
+- 1796344142 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-273 Paths: .github/workflows/test.yml, scripts/ci_select.py#decide,#matrices,#report,#github_output,#plan_i
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
