@@ -223,7 +223,11 @@ def scene_counts(runner, tag):
 
 
 def normal(text, base):
+    # The kit prints the scene's folder in the form its shell sees (physical path, /tmp/... or /d/... in Git Bash, macOS /private/var),
+    # not the one Python holds: so besides the two forms Python knows, any path ENDING in the scene's own folder name (after a
+    # separator, whole name) becomes <B>. Only the prefix of such a path is lost; every other byte of every line is compared.
     text = text.replace(str(base), "<B>").replace(base.as_posix(), "<B>")
+    text = re.sub(r"[^\s'\"]*[/\\]" + re.escape(base.name) + r"(?![\w.-])", "<B>", text)
     text = re.sub(r"\.[A-Za-z0-9]{6}\.md", ".<R>.md", text)
     return re.sub(r"\b[0-9a-f]{7,40}\b", "<SHA>", text)
 
