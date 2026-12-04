@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796353941
+Updated: 1796354070
 AVAILABLE: (22; last 12) ... UAK-269 UAK-270 UAK-271 UAK-272 UAK-275 UAK-277 UAK-279 UAK-280 UAK-281 UAK-283 UAK-285 UAK-286 
 CLAIMED: UAK-241 UAK-247 UAK-256 UAK-257 UAK-258 UAK-274 UAK-276 UAK-278 UAK-284 
 BLOCKED: -
@@ -26,11 +26,11 @@ UAK-284 | CLAIMED | kit-a6 | until 1796354408
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796341769 | UAK-274 | rounds are foreground child uak merge processes; dedup on the MERGE_* ID line; clock date +%s, tests shim date | Why: gate logic reused unchanged; nothing 
-- 1796344142 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-273 Paths: .github/workflows/test.yml, scripts/ci_select.py#decide,#matrices,#report,#github_output,#plan_i
-- 1796346353 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-256 Paths: kit/.uak/bin/lib/tests.sh#TF_PROTECT,#TF_DEF,#TF_WRONG_RED,#TF_RIGHT_RED, kit/.uak/tests/test_sw
 - 1796347906 | deadline lease/UAK-241/1796347677 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796350403 | allow | JoahanMorales | test change: UAK-284 | Why: test_agents_lock_race.py twelve_launches_keep_the_cap: two lines change so that a failed run also prints the look
+- 1796354070 | deadline lease/UAK-247/1796352760 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796354070 | deadline lease/UAK-257/1796353905 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796354070 | deadline lease/UAK-258/1796352904 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
