@@ -90,9 +90,9 @@ def an_expired_claim_says_it_expired(r):
         expect("UAK_AGENT=agent-1 bash .uak/bin/uak claim HACK-001 --branch task/agent-1 --worktree " in err, "the way on: " + err)
     # the printed command works as printed
     cmdline = [l for l in err.splitlines() if "uak claim HACK-001" in l][-1]
-    command = cmdline[cmdline.index("UAK_AGENT=agent-1 bash") + len("UAK_AGENT=agent-1 "):]
-    import shlex
-    again = f.r.run(shlex.split(command), cwd=f.worktrees[0], env={"UAK_AGENT": "agent-1", "UAK_NOW": str(later + 1300), "UAK_REMOTE": "origin"}, allowed=None)
+    command = cmdline[cmdline.index("UAK_AGENT=agent-1 bash"):]
+    # the line is for a shell (a path with a space or an accent is quoted for bash): run it with bash, as a person pastes it
+    again = f.r.run([f.r.bash, "-c", command], cwd=f.worktrees[0], env={"UAK_NOW": str(later + 1300), "UAK_REMOTE": "origin"}, allowed=None)
     expect(again.returncode == 0, "the claim command it names: " + again.stdout + again.stderr)
 
     # 2. the table: the same exit and result codes as before, and no word about a lease where none ended
