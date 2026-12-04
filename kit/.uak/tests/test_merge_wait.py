@@ -495,7 +495,8 @@ def run_case(case):
     t0 = time.monotonic()
     r = runner(scratch)
     try:
-        return "PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, case(r)), 0, 0
+        said = case(r)
+        return "PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, said), 0, 0
     except Skip as e:
         return "SKIP %s (%s)" % (case.__name__, e), 0, 1
     except Failure as e:
