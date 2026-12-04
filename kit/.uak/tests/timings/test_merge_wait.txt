@@ -1,5 +1,5 @@
-# measured 2026-12-04 47259086670
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 111.1 s (47259086670), macos 258.2 s (47259086670), windows 153.7 s (47259086670)
+# measured 2026-12-04 47387551530
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 51.5 s (47387551530), macos 178.3 s (47387551530), windows 146.5 s (47387551530)
 # UAK-274: eight cases; Windows runs three (registry, at once, unchanged) and prints a counted SKIP for the five others
-ci 323
-windows 193
+ci 223
+windows 184
