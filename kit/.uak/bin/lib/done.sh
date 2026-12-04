@@ -311,6 +311,12 @@ integrate_mutate() {
   else
     # Not on the base: no human records it either, so the human's line is dropped (UAK-260: it ended in a stray ".").
     integrated_outside_check "$tip" || { [ "${INT_ASKS_HUMAN:-}" != yes ] || INT_WHY=${INT_WHY%". A human merged it? "*}
+      # Its reason ended "(or BASE changed it again; merge it with uak merge or record it as a human)", false here: a
+      # human is refused like anyone. Only a task under review whose file the base changed after it landed is recorded,
+      # by naming the commit that merged it (integrated_check). Third review of UAK-260; the verdict is unchanged.
+      hline=" (or $BASE changed it again; merge it with uak merge or record it as a human)"
+      case "$RM_REASON" in *"$hline") RM_REASON="${RM_REASON%"$hline"}, or $BASE changed it again after it landed$(
+        [ "$st" != REVIEW ] || printf '. Changed again: name the commit that merged it, uak integrate %s --integrated COMMIT (a human, or any identity with a valid approval of the tip; over a reject with --reason). Not landed: uak merge lands it once approved' "$ID")";; esac
       conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }
     outside=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
