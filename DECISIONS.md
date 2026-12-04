@@ -318,3 +318,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796404955 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-318 Paths: kit/.uak/bin/lib/tests.sh#TF_PROTECT, kit/.uak/bin/loop#protect, kit/.uak/tests/test_test_names_acronyms.py, kit/.uak/tests/timings/test_test_names_acronyms.txt → kit/.uak/bin/lib/tests.sh#TF_PROTECT, kit/.uak/bin/loop, kit/.uak/tests/test_test_names_acronyms.py, kit/.uak/tests/timings/test_test_names_acronyms.txt; | Why: scope or criteria fixed before review
 - 1796406538 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-299 | Why: scope or criteria fixed before review
 - 1796409575 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-315 | Why: scope or criteria fixed before review
+- 1796411680 | deadline lease/UAK-249/1796411590 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
