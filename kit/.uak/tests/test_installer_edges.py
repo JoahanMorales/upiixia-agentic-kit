@@ -306,8 +306,67 @@ def a_file_nobody_can_use_says_so(r):
     return said[0].strip()
 
 
+def a_loop_is_known_whatever_the_system_says(r):
+    """Windows raises error 1921 (no ELOOP) for a link that loops: the line must be the same there. Stood in here by making
+    the system's answer carry only that code, or only a generic one."""
+    import errno
+    import importlib.util
+    import unittest.mock
+    spec = importlib.util.spec_from_file_location("settings_merge_under_test", str(r.package / ".uak" / "bin" / "lib" / "settings_merge.py"))
+    sm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(sm)
+    d = r.scratch / "loop-stand-in"
+    d.mkdir()
+    plain = d / "settings.json"
+    plain.write_text(TEAM, encoding="utf-8", newline="\n")
+
+    def win1921(*_a, **_k):
+        exc = OSError(22, "The name of the file cannot be resolved by the system")   # any text: it is localised there
+        exc.winerror = 1921
+        raise exc
+
+    def generic(*_a, **_k):
+        raise OSError(errno.EIO, "something else")
+
+    with unittest.mock.patch.object(sm.os, "stat", win1921):
+        real, why = sm.why_not_writable(str(plain))
+    expect(real is None and why and "loops" in why, "winerror 1921 alone says it loops: %r" % why)
+    with unittest.mock.patch.object(sm.os, "stat", generic):
+        real, why = sm.why_not_writable(str(plain))
+    expect(real is None and why and "loops" not in why and "cannot be looked at" in why and str(errno.EIO) in why,
+           "another error is not called a loop, and its code is shown: %r" % why)
+    seen = []
+    for shape in ("to itself", "two links", "three links"):
+        sub = d / ("s-" + shape.replace(" ", "-"))
+        sub.mkdir()
+        link = sub / "settings.json"
+        if shape == "to itself":
+            need_symlink(link, "settings.json")
+        elif shape == "two links":
+            need_symlink(sub / "b.json", "settings.json")
+            need_symlink(link, "b.json")
+        else:
+            need_symlink(sub / "b.json", "c.json")
+            need_symlink(sub / "c.json", "settings.json")
+            need_symlink(link, "b.json")
+        with unittest.mock.patch.object(sm.os, "stat", generic):    # the system says nothing useful: the chain decides
+            real, why = sm.why_not_writable(str(link))
+        expect(real is None and why and "loops" in why, "%s: the chain alone says it loops: %r" % (shape, why))
+        seen.append(shape)
+    ok = d / "ok"
+    ok.mkdir()
+    need_symlink(ok / "a", "b")
+    need_symlink(ok / "b", "plain.json")
+    (ok / "plain.json").write_text(TEAM, encoding="utf-8", newline="\n")
+    expect(not sm.chain_loops(str(ok / "a")) and not sm.chain_loops(str(ok / "b")) and not sm.chain_loops(str(ok / "plain.json")),
+           "a chain that ends is not a loop")
+    need_symlink(ok / "dangling", "nowhere")
+    expect(not sm.chain_loops(str(ok / "dangling")), "a dangling link is not a loop")
+    return "1921 alone; generic error; " + ", ".join(seen)
+
+
 TESTS = [a_settings_link_names_its_target, a_hard_link_is_said, a_fifo_settings_does_not_hang, a_link_loop_says_it_loops,
-         an_unwritable_folder_is_said, a_file_nobody_can_use_says_so]
+         a_loop_is_known_whatever_the_system_says, an_unwritable_folder_is_said, a_file_nobody_can_use_says_so]
 
 
 def main():

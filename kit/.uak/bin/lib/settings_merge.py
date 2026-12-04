@@ -76,22 +76,49 @@ def kind_of(mode):
     return "not a file"
 
 
+def says_loop(exc, path):
+    """True when `exc` (raised by looking at `path`) is a link that loops. Three witnesses, none of them an error TEXT (it is
+    localised on Windows): errno ELOOP (POSIX), Windows error 1921 (ERROR_CANT_RESOLVE_FILENAME: Python raises it with no
+    ELOOP there), and the links themselves, followed here one by one, which needs no help from the system."""
+    return (getattr(exc, "errno", None) == errno.ELOOP or getattr(exc, "winerror", None) == 1921 or chain_loops(path))
+
+
+def chain_loops(path, bound=40):
+    """True when the link at `path` leads, through links alone, back to a name it already went through, or through more than
+    `bound` of them (what the systems themselves call too many). False when the chain ends, or cannot be read."""
+    seen = set()
+    here = os.path.abspath(path)
+    for _ in range(bound):
+        if here in seen:
+            return True
+        seen.add(here)
+        try:
+            if not os.path.islink(here):
+                return False
+            there = os.readlink(here)
+        except (OSError, ValueError):
+            return False
+        here = os.path.normpath(os.path.join(os.path.dirname(here), there))
+    return True
+
+
 def why_not_writable(path):
     """(the file the harness reads, None) or (None, why it must be left untouched). A link is followed to its real target.
     Nothing is opened here: a pipe or a device is told apart by stat alone, so this never waits for one."""
     try:
         os.lstat(path)
     except OSError as exc:
-        return None, ("a link on the way to it loops" if exc.errno == errno.ELOOP else "it does not exist")
+        return None, ("a link on the way to it loops" if says_loop(exc, path) else "it does not exist")
     link = "it is a link to %s, which " % shown(os.readlink(path)) if os.path.islink(path) else "it "
     try:
         info = os.stat(path)
     except OSError as exc:
-        if exc.errno == errno.ELOOP:
+        if says_loop(exc, path):
             return None, "it is a link that loops (it leads back to itself), so there is no file to edit"
         if exc.errno == errno.ENOENT:
             return None, link + "does not exist"
-        return None, link + "cannot be looked at (%s)" % (exc.strerror or exc)
+        return None, link + "cannot be looked at (error %s: %s)" % (
+            getattr(exc, "winerror", None) or exc.errno, exc.strerror or exc)
     real = os.path.realpath(path)
     if not stat.S_ISREG(info.st_mode):
         return None, link + "is not a regular file (it is %s)" % kind_of(info.st_mode)
