@@ -1,0 +1,5 @@
+# measured 2026-12-04 47391318568
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 1.5 s (47391318568), macos 6.7 s (47391318568), windows 5.2 s (47391318568)
+# UAK-272: three scenes on throwaway repositories; 1.1 s measured on a 6-core Linux machine, x1.25
+ci 9
+windows 8
