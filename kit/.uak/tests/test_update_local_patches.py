@@ -35,7 +35,7 @@ def fresh(r, name, source=None):
     return root, d
 
 
-def edit(d, rel=PATCHED, text="\n# kit: reconocer pruebas de Swift\n"):
+def edit(d, rel=PATCHED, text="\n# local patch of this project (uak-259 marker)\n"):
     p = d / rel
     p.write_bytes(p.read_bytes() + text.encode())
 
@@ -69,7 +69,7 @@ def an_update_names_a_patched_kit_file(r):
     expect("PROJECT.md" not in out.split("+ .uak/")[0], "project data is not a patch: " + out[:1500])
     expect(hit[0] < shown(out, "+ .uak/ (engine")[0], "named before the folders are replaced")
     expect("replaces .uak/bin" in out and "saved whole" in out, "says what happens to it: " + out[:1500])
-    expect(b"Swift" not in (d / PATCHED).read_bytes(), "the kit's version took its place")
+    expect(b"uak-259 marker" not in (d / PATCHED).read_bytes(), "the kit's version took its place")
     return "named once, before the replace"
 
 
@@ -79,7 +79,7 @@ def the_patch_is_saved_before_the_replace(r):
                  ("add", "-A"), ("commit", "-q", "-m", "kit")):
         r.g(root, *args)
     root, d = fresh(r, "saved", root)
-    mine = (d / PATCHED).read_bytes() + b"\n# kit: reconocer pruebas de Swift\n"
+    mine = (d / PATCHED).read_bytes() + b"\n# local patch of this project (uak-259 marker)\n"
     (d / PATCHED).write_bytes(mine)
     out = update(r, root, d)
     expect((d / ".uak/local-patches").is_dir(), "the changed file is saved under .uak/local-patches: " + out[:600])
@@ -91,7 +91,7 @@ def the_patch_is_saved_before_the_replace(r):
     expect(copy.read_bytes() == mine, "the whole file, as the project had it")
     res, cmd = paste(r, out, "To apply them to the new files: ", d)
     expect(res.returncode == 0, "the printed command works as pasted: %s %s %s" % (cmd, res.stdout, res.stderr))
-    expect(b"Swift" in (d / PATCHED).read_bytes(), "and puts the change back on the new file")
+    expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "and puts the change back on the new file")
     res2, cmd2 = paste(r, out, "compare by hand: ", d)
     expect(res2.returncode in (0, 1) and not res2.stderr, "the compare command runs: %s %s" % (cmd2, res2.stderr))
     # a folder with a space and a quote in its name: the commands are one word per path
@@ -109,7 +109,7 @@ def the_patch_is_saved_before_the_replace(r):
     expect(not list((d4 / ".uak/local-patches").glob("*.patch")) and "patch against" not in out4 and "To apply them" not in out4,
            "no patch is claimed when none could be made: " + out4[:1200])
     res4, cmd4 = paste(r, out4, "To compare one with the new file: ", r.scratch)
-    expect(res4.returncode == 1 and "Swift" in res4.stdout, "the compare command shows the change: %s %s" % (cmd4, res4.stderr))
+    expect(res4.returncode == 1 and "uak-259 marker" in res4.stdout, "the compare command shows the change: %s %s" % (cmd4, res4.stderr))
     return "saved whole and as a patch; the commands run"
 
 
