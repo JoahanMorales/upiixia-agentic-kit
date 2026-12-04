@@ -191,7 +191,10 @@ def run(ctx, args, cwd, stdin=None):
 
 
 def guard_refuses(ctx, text):
-    out = run(ctx, [str(ctx["pkg"] / ".uak/bin/guard"), "check-prompt", text], ctx["tmp"])
+    """The text goes through a file, not the command line: on Windows the command line of a Git Bash program is globbed
+    and its quotes and braces rewritten (CI, windows (2), 2026-12-03: a row with quotes reached the guard changed)."""
+    (ctx["tmp"] / "prompt.txt").write_text(text, encoding="utf-8", newline="\n")
+    out = run(ctx, ["-c", '"$1" check-prompt "$(cat prompt.txt)"', "guard", str(ctx["pkg"] / ".uak/bin/guard")], ctx["tmp"])
     expect(out.returncode in (0, 2), "guard check-prompt: rc %d %s" % (out.returncode, out.stderr[:200]))
     return out.returncode == 2
 
@@ -375,13 +378,17 @@ def main_readers(ctx, texts):
     (ctx["tmp"] / "main-lines.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
 
     def grep(flags, pattern, only=False):
-        args = ["-c", 'grep -a -n %s "$1" -e "$2" main-lines.txt || [ "$?" = 1 ]' % ("-o" if only else ""), "grep", flags,
-                pattern]
+        # The pattern goes through a file: on Windows a command line is globbed and {20,} brace-expanded (CI, 2026-12-03).
+        (ctx["tmp"] / "main-pattern.txt").write_text(pattern + "\n", encoding="utf-8", newline="\n")
+        args = ["-c", 'grep -a -n %s "$1" -f main-pattern.txt main-lines.txt || [ "$?" = 1 ]' % ("-o" if only else ""),
+                "grep", flags]
         out = run(ctx, args, ctx["tmp"])
         expect(out.returncode == 0, "grep: %s" % out.stderr[:300])
         return [(owner[int(line.split(":", 1)[0]) - 1], line.split(":", 1)[1]) for line in out.stdout.splitlines()]
 
-    scan = set(i for flags, pattern in MAIN_SCAN_RULES for i, _ in grep(flags, pattern))
+    per_rule = [set(i for i, _ in grep(flags, pattern)) for flags, pattern in MAIN_SCAN_RULES]
+    expect(all(per_rule), "a rule of main's secret-scan matched nothing: the fixture does not run as main ran")
+    scan = set().union(*per_rule)
     claims = set(i for i, m in grep("-E", MAIN_SECRET_LIKE, only=True) if re.search(r"[0-9]|://", m))
     claims |= set(i for i, t in enumerate(texts) if re.search(r"-----BEGIN .*PRIVATE KEY", t, re.S))
     return [(i in scan, i in claims) for i in range(len(texts))]
