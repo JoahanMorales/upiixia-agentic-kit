@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796372157
+Updated: 1796372170
 AVAILABLE: (31; last 12) ... UAK-298 UAK-299 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 
 CLAIMED: UAK-259 UAK-261 UAK-265 UAK-268 UAK-271 UAK-272 UAK-275 UAK-280 UAK-291 UAK-296 
 BLOCKED: -
@@ -21,20 +21,20 @@ UAK-267 | REVIEW | kit-a17 | until 1796449031
 UAK-268 | CLAIMED | kit-a18 | until 1796372181
 UAK-271 | CLAIMED | kit-a19 | until 1796372174
 UAK-272 | CLAIMED | kit-a20 | until 1796372135 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-275 | CLAIMED | kit-a15 | until 1796372158
+UAK-275 | CLAIMED | kit-a15 | until 1796372158 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-276 | REVIEW | kit-a5 | until 1796445552
 UAK-278 | REVIEW | kit-a2 | until 1796450183
 UAK-280 | CLAIMED | kit-a21 | until 1796372188
 UAK-291 | CLAIMED | kit-a25 | until 1796383472
-UAK-296 | CLAIMED | kit-a22 | until 1796372166
+UAK-296 | CLAIMED | kit-a22 | until 1796372166 (EXPIRED: release --expired --read-summary TOKEN)
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796360746 | allow | JoahanMorales | test change: UAK-256 | Why: The flagged lines are data rows of the new file test_swift_tests.py (strings such as a pytest skip mark, it.skip,
-- 1796368644 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate, kit/.uak/tests/test_gate_r
 - 1796369048 | deadline lease/UAK-259/1796368475 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796370370 | allow | JoahanMorales | test change: UAK-297 | Why: The flagged lines are data rows of the new file test_singular_test_names.py (strings such as Disabled, Ignore, XC
 - 1796372157 | deadline lease/UAK-272/1796372135 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796372170 | deadline lease/UAK-275/1796372158 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796372170 | deadline lease/UAK-296/1796372166 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
