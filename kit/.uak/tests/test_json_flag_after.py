@@ -139,6 +139,11 @@ def text_a_person_typed_is_never_eaten(r):
 def no_command_starts_a_new_process(r):
     """A PATH shim counts every tool the dispatcher starts: next, status, help and a command that is not read, with the
     flag after and without it, equal to the engine with the block cut out."""
+    if os.name == "nt":
+        # Git Bash starts tools through its own exec layer: a script named git on PATH is never the one the dispatcher
+        # runs (CI, 2026-12-04: the shim saw 0 calls). The block has no command in it (the last case checks that), so
+        # there is nothing to count; Linux and macOS count.
+        return "skipped on Windows"
     f = fixture(r, "j302-procs")
     base, _ = baseline_engine(r, f, "j302-procs-main")
     shim = r.scratch / "j302-shim"

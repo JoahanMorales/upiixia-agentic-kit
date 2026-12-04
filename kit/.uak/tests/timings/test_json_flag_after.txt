@@ -1,3 +1,3 @@
-# UAK-302: five cases on real uak with local bare remotes (two fixtures run the whole list twice, with and without the block); 76 s on a loaded 6-core Linux machine
+# UAK-302: five cases on real uak with local bare remotes (two fixtures run the whole list twice, with and without the block); 76 s on a loaded 6-core Linux machine, 160 s on the first Windows run (the process count is skipped there)
 ci 120
-windows 400
+windows 200
