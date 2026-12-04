@@ -76,10 +76,11 @@ posix_resolves() {
 }
 # A POSIX zone whose name is itself an offset is refused, never read either way: the number of a POSIX zone counts hours WEST of UTC, so
 # UTC-6 is UTC+6 to libc (the reverse of what the person wrote), and <+03>3 is named +03 but is UTC-3.
+utcname='^([Uu][Tt][Cc]|[Gg][Mm][Tt]|[Uu][Cc][Tt])'
 bracket='^<([+-])([0-9][0-9])([0-9][0-9])?>([+-]?)([0-9]{1,2})(:([0-9][0-9]))?([^0-9:]|$)'
 misleading() {
   local o label west
-  if [[ $1 =~ ^([Uu][Tt][Cc]|[Gg][Mm][Tt]|[Uu][Cc][Tt]) ]]; then
+  if [[ $1 =~ $utcname ]]; then
     o=${1:3}; o=${o%%[A-Za-z<,]*}; [[ ${o#[+-]} =~ [1-9] ]]; return
   fi
   [[ $1 =~ $bracket ]] || return 1
