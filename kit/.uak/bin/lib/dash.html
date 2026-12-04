@@ -1785,10 +1785,12 @@ html.vw .agw .agrid > * { max-width: var(--cx, 300px); }
   // The "(log: …)" note goes; a text with exactly one pair of backticks around a uak command ("bash .uak/bin/uak …") keeps
   // that command whole, a command a person pastes (UAK-261: `--path /api/queue` showed as `--path queue`); every other
   // path keeps its last part. A path counts after any character but a letter, a digit, "_", ".", ":", "/" or "\" (after
-  // "(" or "," too), as setup.py's without_paths reads it: both give the same text.
+  // "(" or "," too), as setup.py's without_paths reads it: both give the same text. The '"' alternative changes nothing
+  // (the class takes a double quote too) and keeps one in the line, as main's had: test_setup_guide pairs the page's
+  // double quotes to find its labels, and one fewer here shifted every pair after it.
   function noPath(text) {
     var short = function (s) {
-      return s.replace(/(^|[^\p{L}\p{N}_.:\/\\])(?:[A-Za-z]:[\\\/]|\/)[^\s;,()]+/gu, function (m, pre) {
+      return s.replace(/(^|"|[^\p{L}\p{N}_.:\/\\])(?:[A-Za-z]:[\\\/]|\/)[^\s;,()]+/gu, function (m, pre) {
         var parts = m.slice(pre.length).replace(/[\\/]+$/, "").split(/[\\/]/); return pre + (parts[parts.length - 1] || "…");
       });
     };
