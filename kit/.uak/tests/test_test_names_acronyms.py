@@ -59,7 +59,7 @@ def loop_table():
     src = (PKG / ".uak/bin/loop").read_text(encoding="utf-8").splitlines()
     line = [x for x in src if x.startswith("protect=")]
     expect(len(line) == 1, "loop must set protect= on exactly one line, found %d" % len(line))
-    return run('cd "%s/.uak/bin" && set -u && %s; printf "%%s" "$protect"' % (PKG.as_posix(), line[0].replace('"${0%/*}', '"."').replace("${0%/*}", ".")))
+    return run('cd "%s/.uak/bin" && set -u && %s; printf "%%s" "$protect"' % (PKG.as_posix(), line[0].split("  # ")[0].replace("${0%/*}", ".")))
 
 
 def git(repo, *args):
