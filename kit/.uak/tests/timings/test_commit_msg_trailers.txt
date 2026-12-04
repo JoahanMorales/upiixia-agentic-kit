@@ -1,3 +1,4 @@
-# estimate before CI (UAK-247): 11 s on a shared 6-core Linux machine; measured again on the first green CI run
-ci 40
-windows 150
+# measured 2026-12-03 47221838379
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 6 s, macos 24 s, windows 55 s (47221838379)
+ci 30
+windows 69
