@@ -305,3 +305,5 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796372306 | deadline lease/UAK-265/1796372213 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372306 | deadline lease/UAK-280/1796372188 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796378961 | UAK-283 | union of main and secret_like/secret-scan shapes; lookups limited to main's four; decoded second pass for hook \n | Why: no row main held back may pass (differential 10k: 0 losses)
+- 1796395550 | deadline lease/UAK-283/1796393361 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796395550 | deadline lease/UAK-291/1796386622 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
