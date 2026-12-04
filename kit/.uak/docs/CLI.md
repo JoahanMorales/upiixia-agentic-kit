@@ -14,7 +14,8 @@ Every command runs as `bash .uak/bin/uak CMD`. It needs Bash 3.2+, Git with work
 | `UAK_NOW`, `UAK_REMOTE_NOW` | Simulated clocks, for tests only. |
 | `UAK_BLACKBOX=off` · `UAK_PACE=off` | Turn off the black box or pacing for one person. |
 | `UAK_ENV_OVERRIDE=1` | Keep an exported `UAK_AGENT`/`UAK_TASK` even inside a worktree whose `.uak-env` says otherwise. |
-| `UAK_HARNESS` | Overrides harness detection in black box lines. |
+| `UAK_HARNESS` | The harness (`claude-code`, `codex`…) recorded on every event; also overrides harness detection in black box lines. Set on a command, it wins for that command. In a task worktree (one with `.uak-env`), the first command that gives an accepted value keeps it in that worktree's git folder (`uak-harness`), so `UAK_HARNESS=H UAK_MODEL=M bash .uak/bin/wt new ID --agent NAME` gives both once; a command never replaces a kept value (the session hook writes its own when the harness starts a session there). The main checkout, shared by several agents, and a review checkout keep none. Only letters, digits and `. _ : / -` are taken; a kept value that looks like a key is not used. No file grants `UAK_HUMAN`. |
+| `UAK_MODEL` | The model id recorded on every event and in the task's participants; kept like `UAK_HARNESS` (`uak-model`). |
 | `UAK_JSON=1` | Same as `uak --json CMD`: the result as one JSON object (see Result codes and `--json`). |
 | `UAK_MAIN_CHECKOUT` | Set by the merge gate for smoke and Verify: the main checkout, where git-ignored data and `.venv` live. |
 
@@ -182,7 +183,7 @@ Every command prints its result as text (`OK …`, `CONFLICT: …`, `ERROR: …`
 
 | Code | Meaning, and what to do |
 |---|---|
-| `no-identity` | No agent name: prefix `UAK_AGENT=NAME` (inside a task worktree `.uak-env` sets it). |
+| `no-identity` | No agent name: prefix `UAK_AGENT=NAME`, or run the command from your task worktree, whose `.uak-env` (written by `wt new`) names you. The message says where it ran (main checkout, review checkout, a worktree with no `.uak-env`, or a `.uak-env` with no usable name, shown cleaned) and the fix there. |
 | `invalid-id` · `invalid-option` | The ID or a flag is wrong; the message has the usage line. |
 | `unknown-command` | Not a uak command (`uak help`). |
 | `not-in-backlog` | The ID is in neither TASKS.md nor what `uak plan` published. |
