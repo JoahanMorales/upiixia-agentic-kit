@@ -22,6 +22,8 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
   land_names_the_head_it_checked                 a push between the check and the merge: the forge refuses, nothing lands
   a_second_land_finishes_after_the_forge_merged  merged on the forge, then the connection dropped: the next land only
                                                  records (no second merge, no checks); a third says INTEGRATED
+  a_squash_on_the_forge_is_recorded_as_the_reviewers   squashed on the forge and main moved on: recorded with the forge's
+                                                 merge commit, Reviewer judge, never "outside the gate"
   land_without_gh_prints_the_manual_steps        no gh on PATH, or a remote not on GitHub: the two steps, nothing changed
   land_refuses_a_dirty_main_checkout             a tracked change in the main checkout: refused before the forge is asked
 
@@ -190,6 +192,19 @@ def step_lines(out):
     return [l for l in out.stdout.splitlines() if l.startswith("LAND HACK-001 | ")]
 
 
+def reviewed_record(rec, f, merge, proof):
+    """The whole record of work a reviewer approved at the head that landed: the reviewer is named, the merge commit is the
+    forge's, and nothing in it says the work reached the base outside the gate, unreviewed, or as a human's approval."""
+    want = {"State": "INTEGRATED", "Reviewer": "judge", "Merge-Commit": merge, "Integration-Proof": proof, "Task-Tip": f.tip,
+            "Next": "Integrated in main: %s; claim next P0" % merge}
+    got = {k: field(rec, k) for k in want}
+    expect(got == want, "the record names the reviewer and the forge's merge: %s != %s\n%s" % (got, want, rec[-1200:]))
+    for k in ("Integrated-Outside", "Approval", "Recorded-By", "Unreviewed", "Open-Dependencies"):
+        expect(not re.search(r"^%s:" % k, rec, re.M), "no %s field for reviewed work: %s" % (k, rec[-1200:]))
+    expect("human:" not in rec and "nreviewed" not in rec and "outside" not in rec,
+           "nothing says human:, unreviewed or outside: %s" % rec[-1200:])
+
+
 # ------------------------------------------------------------------------------------------------------------- tests
 def land_merges_and_records_an_approved_green_pr(r):
     f = scene(r, "land-ok")
@@ -215,6 +230,7 @@ def land_merges_and_records_an_approved_green_pr(r):
     rec = tmt.show(r, f, "tasks/HACK-001.md")
     expect(field(rec, "State") == "INTEGRATED" and field(rec, "Merge-Commit") == m and field(rec, "Reviewer") == "judge",
            "recorded by integrate: " + rec[-800:])
+    reviewed_record(rec, f, m, "ancestry")
     expect(r.g(f.clones[0], "rev-parse", "HEAD").stdout.strip() == m, "the main checkout moved to the merge")
     expect(ROW_SHAPE.match(r.run([r.bash, (r.stub / "gh").as_posix(), "api", "repos/org/repo/pulls/1", "--jq",
                                   kit_pr_query(PACKAGE)]).stdout.splitlines()[0]), "the stand-in prints the real shape")
@@ -383,11 +399,35 @@ def a_second_land_finishes_after_the_forge_merged(r):
     expect(len(merge_calls(r)) == 1, "no second merge: %s" % merge_calls(r))
     rec = tmt.show(r, f, "tasks/HACK-001.md")
     expect(field(rec, "State") == "INTEGRATED" and field(rec, "Merge-Commit") == merged, "recorded with that merge: " + rec[-600:])
+    reviewed_record(rec, f, merged, "ancestry")
     after = claims_tip(r, f)
     out = land(r, f, now=1003200)
     expect(out.returncode == 0 and "already INTEGRATED" in both(out) and claims_tip(r, f) == after and len(merge_calls(r)) == 1,
            "a third land changes nothing: rc %d %s" % (out.returncode, both(out)[-800:]))
     return "stopped after the merge; the second land recorded %s; the third did nothing" % merged[:7]
+
+
+def a_squash_on_the_forge_is_recorded_as_the_reviewers(r):
+    """Someone squashed the approved head on the forge and main moved on before land ran: land records it with the forge's
+    merge commit (integrate --integrated), so the record names the reviewer. Without that commit integrate reads the base's
+    tip, proves nothing by ancestry or by rebuilding it, and records the work as outside the gate (Integrated-Outside,
+    Approval judge@..., no Reviewer) although judge approved exactly what landed."""
+    f = scene(r, "land-squash")
+    remote = r.scratch / "land-squash" / "remote.git"
+    who = ["-c", "user.name=forge", "-c", "user.email=forge@example.invalid"]
+    sq = r.g(remote, *who, "commit-tree", f.tip + "^{tree}", "-p", f.main_head, "-m", TITLE + " (#1)").stdout.strip()
+    later = r.g(remote, *who, "commit-tree", sq + "^{tree}", "-p", sq, "-m", "another task merged after it").stdout.strip()
+    r.g(remote, "update-ref", "refs/heads/main", later)
+    (r.mock / "pr-merged").write_text(sq + "\n", encoding="utf-8")
+    out = land(r, f)
+    text = both(out)
+    steps = [l.split(" | ", 1)[1].split(":", 1)[0] for l in step_lines(out)]
+    expect(out.returncode == 0 and steps == ["merged already", "fetched", "recorded"] and sq[:7] in text,
+           "land records the squash the forge names: rc %d %s" % (out.returncode, text[-2000:]))
+    expect(not merge_calls(r), "no merge asked: %s" % merge_calls(r))
+    rec = tmt.show(r, f, "tasks/HACK-001.md")
+    reviewed_record(rec, f, sq, "tree:" + r.g(remote, "rev-parse", f.tip + "^{tree}").stdout.strip())
+    return "squash %s under %s: Reviewer judge, Merge-Commit %s" % (sq[:7], later[:7], sq[:7])
 
 
 def path_without_gh(r):
@@ -453,7 +493,8 @@ def land_refuses_a_dirty_main_checkout(r):
 CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_agent,
          land_is_refused_without_an_approval_of_the_head, land_is_refused_for_an_unmergeable_pr,
          land_is_refused_when_a_required_check_is_not_green, an_unread_forge_refuses_land, land_names_the_head_it_checked,
-         a_second_land_finishes_after_the_forge_merged, land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
+         a_second_land_finishes_after_the_forge_merged, a_squash_on_the_forge_is_recorded_as_the_reviewers,
+         land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
 # Windows spawns git and bash about six times slower than Linux: the landing, the refusal of an agent and the second landing
 # keep the file near 300 s there; every case runs on Linux and macOS.
 WINDOWS = os.name == "nt"
