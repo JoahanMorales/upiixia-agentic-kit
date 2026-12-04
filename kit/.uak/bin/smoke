@@ -53,9 +53,14 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
   # shellcheck disable=SC2012
   tests=$(LC_ALL=C ls -1 .uak/tests 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$' || :)
   [ -n "$tests" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: no .uak/tests/test_*.py found.' >&2; exit 2; }
-  # UAK-267: a light install keeps a kit test the project edited (prune_known), but not the kit test modules it imports
-  # (test_hack, a sibling test_*.py): such a file cannot run here (ModuleNotFoundError, at import or in a case), so it is
-  # left out, named with the module it needs, and counted in the result line. The rule is the import, read by parsing (ast),
+  # UAK-267. The rule: a test file is left out only when its content is a version the kit shipped (its Git blob hash, as it
+  # is or without CRs, is in .uak/settings/known-files.txt) and it imports a test_* module .uak/tests does not have; every
+  # other file runs, and a failing import fails loudly. Why: a kit test without the kit's suite (test_hack, a sibling
+  # test_*.py) dies with ModuleNotFoundError, which says nothing about the project; but a gate must never hide a project's
+  # own test (an import in a helper, under `if False:`, a typo), so identity is by content, never by name: a project file
+  # named like a kit test runs, and a kit test edited here is the project's and runs. When the list cannot be read (missing,
+  # not a file, unreadable, no hash, a line that is not a hash) nothing is left out, said in one line. Only the files the
+  # import rule would leave out are hashed. A file needs a module when the import is read by parsing (ast),
   # never by text: any `import test_x`, `from test_x import y`, `importlib.import_module("test_x")` or `__import__("test_x")`
   # with a literal, at any depth (a function's import fails when its case runs), of a test_* module .uak/tests has neither
   # as test_x.py nor as a folder; and a file that imports a present module that is itself left out. An import in the body
@@ -66,7 +71,7 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
   # that it names what it leaves out whatever the diff), and what they import; the merge gate's "none affected" reads none.
   left_out=0 left_mods='' gate_none='' verify_ran='' n_picked='' n_all='' ran_files=0 zero_names='' not_run=''
   smoke_clean='for d in "${aw:-}" "${work:-}" "${capd:-}"; do [ -z "$d" ] || rm -rf "$d"; done'
-  leave_code='import ast, os, sys
+  leave_code='import ast, hashlib, os, sys
 CATCH = ("ImportError", "ModuleNotFoundError", "Exception", "BaseException")
 def catches(h):
     if h.type is None:
@@ -124,9 +129,44 @@ while changed:
                 why[n] = (m, why[m][1] if m in why else m)
                 changed = True
                 break
+def blob(data):
+    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+def shipped(path):
+    if not os.path.lexists(path):
+        return None, "is missing"
+    if not os.path.isfile(path):
+        return None, "is a directory" if os.path.isdir(path) else "is not a regular file"
+    try:
+        with open(path, "rb") as fh:
+            lines = fh.read().decode("ascii", "replace").splitlines()
+    except Exception:
+        return None, "cannot be read"
+    hashes, bad = set(), 0
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#"):
+            continue
+        if len(line) == 40 and not line.strip("0123456789abcdef"):
+            hashes.add(line)
+        else:
+            bad += 1
+    if bad:
+        return None, "is damaged (%d of its lines are not a hash)" % bad
+    return (hashes, None) if hashes else (None, "lists no hash")
+def kit_file(f, hashes):
+    try:
+        with open(f, "rb") as fh:
+            data = fh.read()
+    except Exception:
+        return False
+    return blob(data) in hashes or blob(data.replace(b"\r", b"")) in hashes
+cand = [f for f in files if f[:-3] in why]
+hashes, broken = shipped(os.path.join("..", "settings", "known-files.txt")) if cand else (None, None)
+if broken:
+    print("U %d %s" % (len(cand), broken))
 for f in files:
     n = f[:-3]
-    print("L %s %s %s" % (f, why[n][0], why[n][1]) if n in why else "K " + f)
+    print("L %s %s %s" % (f, why[n][0], why[n][1]) if n in why and hashes and kit_file(f, hashes) else "K " + f)
 print("END")'
   helper=test_hack   # the kit suite's helper: present, the suite is here (no literal path: kit_lint refuses a test file named by hand)
   said_no_case() { tr -d '\r' < "$1" | grep -E '^[A-Z0-9_]+_RESULT PASS( |$)' | grep -qE '(^| )passed=0( |$)'; }
@@ -139,9 +179,10 @@ print("END")'
     while read -r kind f via miss; do
       case "$kind" in
         K) kept="$kept $f" ;;
+        U) printf 'Left out: none: .uak/settings/known-files.txt %s, so no test file can be shown to be a version the kit shipped; every test file runs (%s import a test_* module .uak/tests does not have, and fail loudly if that import runs).\n' "$via${miss:+ $miss}" "$f" ;;
         L)
           if [ "$via" = "$miss" ]; then need="imports $miss, which .uak/tests does not have"; else need="imports $via, which needs $miss, which .uak/tests does not have"; fi
-          printf 'Left out: .uak/tests/%s %s: it cannot run here (a kit test a light install kept needs the kit'"'"'s suite, which runs in the kit'"'"'s repository).\n' "$f" "$need"
+          printf 'Left out: .uak/tests/%s %s: it is a kit test (its content is a version the kit shipped, .uak/settings/known-files.txt) and the kit'"'"'s suite runs in the kit'"'"'s repository.\n' "$f" "$need"
           left_out=$((left_out + 1))
           case ", $left_mods, " in *", $miss, "*) ;; *) left_mods=${left_mods:+$left_mods, }$miss ;; esac ;;
       esac
@@ -355,7 +396,7 @@ for line in sys.stdin:
       if [ -n "$affected" ] && [ "${n_picked:-0}" -eq 0 ] && [ "${n_all:-0}" -gt 0 ]; then
         extra="${extra:+$extra; }the diff against $base_ref touches none of the $n_all test files that can run here and no task Verify ran: the merge gate runs the whole suite"
       fi
-      [ "$left_out" -eq 0 ] || extra="$extra; a kit test a light install kept needs the kit's suite, which runs in the kit's repository"
+      [ "$left_out" -eq 0 ] || extra="$extra; a kit test needs the kit's suite, which runs in the kit's repository"
       printf 'PACKAGE_UNVERIFIED: no test case ran: %s.\n' "${extra:-no test file ran}" >&2
       exit 2
     fi
