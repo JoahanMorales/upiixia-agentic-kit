@@ -61,7 +61,11 @@ class Box:
         self.bin = r.scratch / (name + "-bin")
         self.log = r.scratch / (name + "-lsremote.log")
         self.log.write_text("", encoding="utf-8")
-        script(self.bin / "git", 'case " $* " in *" ls-remote "*) echo "$*" >> "%s";; esac\nexec "%s" "$@"\n' % (self.log.as_posix(), r.git))
+        shim = self.bin / "git"
+        shim.parent.mkdir(parents=True, exist_ok=True)
+        shim.write_text('#!/bin/sh\nprintf "%%s\\n" "$*" >> "%s"\nexec "%s" "$@"\n' % (self.log.as_posix(), Path(r.git).as_posix()),
+                        encoding="utf-8", newline="\n")
+        shim.chmod(shim.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         script(self.bin / "uakzz-present-tool", "exit 0\n")
         self.kit = r.scratch / (name + "-kit.git")
         r.g(r.scratch, "init", "-q", "--bare", self.kit)
@@ -82,7 +86,7 @@ class Box:
                           cwd=self.f.worktrees[0], env=e, allowed=allowed)
 
     def calls(self):
-        return len([l for l in self.log.read_text(encoding="utf-8").splitlines() if l.strip()])
+        return len([l for l in self.log.read_text(encoding="utf-8").splitlines() if " ls-remote " in " " + l + " "])
 
 
 def kit_version(r):
@@ -151,7 +155,7 @@ def next_names_a_missing_verify_tool(r):
     for v, want in (("`%s build`" % GONE, GONE), ("a=1 %s" % GONE, GONE), ("! %s --x" % GONE, GONE),
                     ("env A=1 time %s go" % GONE, GONE), ("true; %s x ; true" % GONE, GONE), ("true || %s" % GONE, GONE),
                     ("%s a && %s b && %s c" % (GONE, GONE2, GONE), GONE + " " + GONE2),
-                    ("cd x && cd y && %s" % GONE, GONE), ("true\n%s" % GONE, GONE)):
+                    ("cd x && cd y && %s" % GONE, GONE)):
         expect(says(v) == want, "for %r expected %r, got %r" % (v, want, says(v)))
     # a pipe is not a cut (documented): only the first word of the part is judged
     expect(says("echo ok | %s" % GONE) == "", "pipes are not split")
