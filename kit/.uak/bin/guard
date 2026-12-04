@@ -24,7 +24,24 @@ mode_var() { # sets m: sprint or marathon
 mode() { mode_var; printf '%s' "$m"; }
 
 # The reasons for a push to the base or the claims branch, said by the text filter and by the pre-push hook alike.
-push_base_msg() { printf 'a push to %s skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it on %s.' "$1" "$1"; }
+push_base_msg() {
+  # Only the words depend on the backlog; every caller blocks whatever they are. Before the first task (no `## ID `
+  # heading without `<` in .uak/TASKS.md, the test pre-commit uses) there is no task to merge, so the words name the
+  # person's way. Why (UAK-265): right after the install the kit's first push was refused with "uak merge ID", and one
+  # project's setup commit landed 69 minutes later. Run only on a refusal, so its processes cost nothing on a pass.
+  local top f way
+  way="from their own bash terminal (UAK_DIRECT_MAIN=1 git push origin $1) or with \"Publish the kit to main\" on the setup page (bash .uak/bin/uak start --wizard)"
+  if top=$(git rev-parse --show-toplevel 2>/dev/null) && f=$top/.uak/TASKS.md && [ -f "$f" ] && [ -r "$f" ]; then
+    if grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$f" | grep -qv '<'; then
+      printf 'a push to %s skips the merge gate. Push your feat/ branch; bash .uak/bin/uak merge ID lands it on %s.' "$1" "$1"
+    else
+      printf 'a push to %s skips the merge gate. This project has no task yet (.uak/TASKS.md), so nothing can land through the gate: until it has one, a person pushes to %s (the kit'"'"'s setup first) %s. An agent does not push to %s.' "$1" "$1" "$way" "$1"
+    fi
+  else
+    # The backlog cannot be read (no repository at the working directory, no .uak/TASKS.md): both cases, no guess.
+    printf 'a push to %s skips the merge gate: with tasks, push your feat/ branch and bash .uak/bin/uak merge ID lands it on %s; before the first task (the kit'"'"'s setup), a person pushes to %s %s.' "$1" "$1" "$1" "$way"
+  fi
+}
 push_claims_msg() { printf 'the claims branch is written only by uak commands (claim, done, release…), never by a push of yours.'; }
 
 # No dirname and no subshell: guard never changes directory, so the relative path works. Why (Windows): a process
