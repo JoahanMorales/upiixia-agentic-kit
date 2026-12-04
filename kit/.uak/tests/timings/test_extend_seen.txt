@@ -1,0 +1,3 @@
+# UAK-279: four scenes of real uak on local bare remotes (extensions, hand-ins, a forged record, a refusal, a copy of the kit without the additions); provisional
+ci 90
+windows 300
