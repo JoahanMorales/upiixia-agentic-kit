@@ -41,6 +41,7 @@ signal the wait's process group and read it with ps (none on Windows), and the g
 30 s each here, minutes on Windows, past its 300 s per file. Each case it does not run prints SKIP and is counted.
 Standard library only. Run: python3 kit/.uak/tests/test_merge_wait.py [--case NAME] [--package KIT]."""
 import argparse
+import concurrent.futures
 import os
 import re
 import signal
@@ -90,6 +91,7 @@ def runner(scratch):
         os.chmod(str(shim / name), os.stat(str(shim / name)).st_mode | stat.S_IXUSR)
     r.env["PATH"] = shim.as_posix() + os.pathsep + r.env["PATH"]
     r.env["UAK_TEST_CLOCK"] = (scratch / "clock").as_posix()
+    r.waits = []
     return r
 
 
@@ -105,7 +107,6 @@ def clock(r, value):
 class Wait:
     """`uak merge TASK --wait` in the background, its output in files (never a pipe a grandchild could hold open)."""
     n = 0
-    live = []  # killed when a case ends, passed or failed: a wait left running would go on for hours
 
     def __init__(self, r, f, index, task, now, every, env=None):
         Wait.n += 1
@@ -122,7 +123,7 @@ class Wait:
         self.t0 = time.monotonic()
         self.p = subprocess.Popen([r.bash, ".uak/bin/uak", "merge", task, "--wait"], cwd=str(f.worktrees[index]), env=e,
                                   stdin=subprocess.DEVNULL, stdout=self.out, stderr=self.err, **kw)
-        Wait.live.append(self)
+        r.waits.append(self)  # killed when its case ends, passed or failed: a wait left running would go on for hours
         self.rc = None
 
     def text(self):
@@ -487,15 +488,39 @@ WINDOWS_WHY = {"merge_wait_holds_nothing_while_it_sleeps": "no process group to 
                "a_killed_wait_leaves_the_next_merge_as_today": "no process group to signal on Windows"}
 
 
+def run_case(case):
+    """One case in its own scratch folder; returns (the line it prints, failed, skipped). It stops only the waits it
+    started: other cases may be running at the same time."""
+    scratch = Path(tempfile.mkdtemp(prefix="uak-wait-"))
+    t0 = time.monotonic()
+    r = runner(scratch)
+    try:
+        return "PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, case(r)), 0, 0
+    except Skip as e:
+        return "SKIP %s (%s)" % (case.__name__, e), 0, 1
+    except Failure as e:
+        return "FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), 1, 0
+    finally:
+        for w in r.waits:
+            w.killpg(signal.SIGKILL if not WINDOWS else None)
+            for fh in (w.out, w.err):
+                fh.close()
+        rmtree(scratch)
+
+
 def main():
     global PACKAGE
     parser = argparse.ArgumentParser()
     parser.add_argument("--case")
     parser.add_argument("--package", type=Path, default=PACKAGE)
+    # Cases share nothing (a scratch folder, a runner and the waits each), so two run at a time where the machine has
+    # the cores: macOS took 258 s one after the other (CI run 47259086670), over the 300 s a re-run is given.
+    parser.add_argument("--jobs", type=int, default=1 if WINDOWS else 2)
     args = parser.parse_args()
     PACKAGE = args.package.resolve()
     mt.PACKAGE = PACKAGE
     failed = skipped = 0
+    todo = []
     for case in CASES:
         if args.case and case.__name__ != args.case:
             continue
@@ -504,24 +529,11 @@ def main():
             print("SKIP %s (%s)" % (case.__name__, WINDOWS_WHY.get(case.__name__, "minutes on Windows, past its 300 s per file")),
                   flush=True)
             continue
-        scratch = Path(tempfile.mkdtemp(prefix="uak-wait-"))
-        t0 = time.monotonic()
-        try:
-            said = case(runner(scratch))
-            print("PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, said), flush=True)
-        except Skip as e:
-            skipped += 1
-            print("SKIP %s (%s)" % (case.__name__, e), flush=True)
-        except Failure as e:
-            failed += 1
-            print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
-        finally:
-            for w in Wait.live:
-                w.killpg(signal.SIGKILL if not WINDOWS else None)
-                for fh in (w.out, w.err):
-                    fh.close()
-            Wait.live = []
-            rmtree(scratch)
+        todo.append(case)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
+        for line, f, s in pool.map(run_case, todo):
+            print(line, flush=True)
+            failed, skipped = failed + f, skipped + s
     skipped += len(_skips)
     why = list(_skips)
     print("MERGE_WAIT_RESULT %s failed=%d skipped=%d%s" % ("PASS" if failed == 0 else "FAIL", failed, skipped,
