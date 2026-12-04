@@ -288,3 +288,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796357501 | deadline lease/UAK-274/1796356169 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796357547 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-287 UAK-288 UAK-289 UAK-290 UAK-291 UAK-292 UAK-293 UAK-294 UAK-295 UAK-296 UAK-297 UAK-298 UAK-299 UAK-300 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 | Why: backlog without PR (Plan-Channel: claims)
 - 1796358221 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
+- 1796358368 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
