@@ -25,16 +25,20 @@ second `uak merge ID` does today.
   a_stale_candidate_ends_as_the_next_merge_does  the base moves while the wait sleeps: the next round drops the
                                          candidate and builds a new one, as a second merge does today, and the wait
                                          lands it once its runs are green
-  merge_without_wait_is_unchanged        without --wait: the forge cases of test_merge_train.py pass unchanged;
-                                         --wait is no flag of another command; the MCP tool uak_merge does not pass it
+  merge_without_wait_is_unchanged        without --wait: one_task_is_merged_as_today of test_merge_train.py passes
+                                         unchanged (its forge cases run in that file on every pull request, and every
+                                         case here compares a plain merge with the wait); --wait is no flag of another
+                                         command; the MCP tool uak_merge does not pass it
   the_registry_skips_its_block_markers   the block markers of commands.tsv are comment lines every reader skips:
                                          `uak help`, gen_registry.py's checks and uak-mcp's registry, with the block in
                                          place, and the second `merge` row only adds a usage line
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the forge is test_merge_train.py's `gh` stand-in. The
 wait's clock is `date +%s`: a test puts a `date` first in PATH that prints the seconds of a file it controls (no
-variable of the kit). The interval is UAK_MERGE_WAIT_EVERY. Windows runs the registry, the at-once and the unchanged
-cases only (no process group to signal; the others take minutes there); the result line says what it skipped.
+variable of the kit). The interval is UAK_MERGE_WAIT_EVERY (1 to 3 s here; a case that sets more kills the wait or
+expects no sleep). Windows runs the registry, the at-once and the unchanged cases only: the holds-nothing and killed cases
+signal the wait's process group and read it with ps (none on Windows), and the green, bound and stale cases take about
+30 s each here, minutes on Windows, past its 300 s per file. Each case it does not run prints SKIP and is counted.
 Standard library only. Run: python3 kit/.uak/tests/test_merge_wait.py [--case NAME] [--package KIT]."""
 import argparse
 import os
@@ -69,6 +73,10 @@ fi
 PATH=${PATH#*:}; exec gh "$@"
 """
 _skips = []
+
+
+class Skip(Exception):
+    """A case that cannot run here: printed SKIP and counted in the result line, never PASS."""
 PACKAGE = Path(__file__).resolve().parents[2]
 SCRIPTS = Path(__file__).resolve().parents[3] / "scripts"
 
@@ -295,8 +303,7 @@ def merge_wait_stops_at_the_train_bound(r):
 
 def merge_wait_holds_nothing_while_it_sleeps(r):
     if WINDOWS:
-        _skips.append("merge_wait_holds_nothing_while_it_sleeps (no process group on Windows)")
-        return "skipped on Windows"
+        raise Skip("no process group to signal or read on Windows")
     f = ci_board(r, "wait-nothing", count=3)
     ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
     w = Wait(r, f, 0, "HACK-001", 1003000, every=120, env={"UAK_BLACKBOX": "off"})
@@ -322,8 +329,7 @@ def merge_wait_holds_nothing_while_it_sleeps(r):
 
 def a_killed_wait_leaves_the_next_merge_as_today(r):
     if WINDOWS:
-        _skips.append("a_killed_wait_leaves_the_next_merge_as_today (no process group on Windows)")
-        return "skipped on Windows"
+        raise Skip("no process group to signal on Windows")
     mock = Path(r.env["MOCK_DIR"])
     f = ci_board(r, "wait-killed")
     ship(r, f, 0, "HACK-001", 1000100, approve_now=1000200)
@@ -414,15 +420,11 @@ def merge_without_wait_is_unchanged(r):
             "print(json.dumps(m.TOOL_BY_NAME['uak_merge'][4]({'task': 'HACK-001'})))\n")
     out = subprocess.run([sys.executable, "-c", code, str(PACKAGE / ".uak/bin/uak-mcp")], capture_output=True, text=True)
     expect(out.returncode == 0 and out.stdout.strip() == '["uak", "merge", "HACK-001"]', "uak_merge: %s %s" % (out.stdout, out.stderr))
-    cases = ["one_task_is_merged_as_today"] + ([] if WINDOWS else
-             ["the_base_is_the_commit_that_was_tested", "a_running_candidate_waits_then_lands_or_is_run_again"])
-    for case in cases:
-        out = subprocess.run([sys.executable, str(Path(mt.__file__).resolve()), "--case", case, "--package", str(PACKAGE)],
-                             capture_output=True, text=True, timeout=900)
-        expect(out.returncode == 0 and "PASS %s" % case in out.stdout, "test_merge_train %s: %s %s" % (case, out.stdout[-3000:], out.stderr[-2000:]))
-    if WINDOWS:
-        _skips.append("two forge cases of test_merge_train.py in merge_without_wait_is_unchanged (over 300 s on Windows)")
-    return "%d case(s) of test_merge_train.py pass; --wait refused elsewhere; uak_merge passes no flag" % len(cases)
+    case = "one_task_is_merged_as_today"
+    out = subprocess.run([sys.executable, str(Path(mt.__file__).resolve()), "--case", case, "--package", str(PACKAGE)],
+                         capture_output=True, text=True, timeout=900)
+    expect(out.returncode == 0 and "PASS %s" % case in out.stdout, "test_merge_train %s: %s %s" % (case, out.stdout[-3000:], out.stderr[-2000:]))
+    return "%s of test_merge_train.py passes; --wait refused elsewhere; uak_merge passes no flag" % case
 
 
 def the_registry_skips_its_block_markers(r):
@@ -481,6 +483,8 @@ CASES = [the_registry_skips_its_block_markers, merge_wait_returns_at_once_withou
 # Windows is about six times slower at spawning git and bash, and has no process group to signal.
 WINDOWS_SET = ("the_registry_skips_its_block_markers", "merge_wait_returns_at_once_without_an_approval",
                "merge_without_wait_is_unchanged")
+WINDOWS_WHY = {"merge_wait_holds_nothing_while_it_sleeps": "no process group to signal or read on Windows",
+               "a_killed_wait_leaves_the_next_merge_as_today": "no process group to signal on Windows"}
 
 
 def main():
@@ -491,17 +495,23 @@ def main():
     args = parser.parse_args()
     PACKAGE = args.package.resolve()
     mt.PACKAGE = PACKAGE
-    failed = 0
+    failed = skipped = 0
     for case in CASES:
         if args.case and case.__name__ != args.case:
             continue
         if WINDOWS and not args.case and case.__name__ not in WINDOWS_SET:
+            skipped += 1
+            print("SKIP %s (%s)" % (case.__name__, WINDOWS_WHY.get(case.__name__, "minutes on Windows, past its 300 s per file")),
+                  flush=True)
             continue
         scratch = Path(tempfile.mkdtemp(prefix="uak-wait-"))
         t0 = time.monotonic()
         try:
             said = case(runner(scratch))
             print("PASS %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, said), flush=True)
+        except Skip as e:
+            skipped += 1
+            print("SKIP %s (%s)" % (case.__name__, e), flush=True)
         except Failure as e:
             failed += 1
             print("FAIL %s (%.0fs): %s" % (case.__name__, time.monotonic() - t0, str(e)[:6000]), flush=True)
@@ -512,11 +522,8 @@ def main():
                     fh.close()
             Wait.live = []
             rmtree(scratch)
-    skipped = len(_skips)
+    skipped += len(_skips)
     why = list(_skips)
-    if WINDOWS and not args.case:
-        skipped += len(CASES) - len(WINDOWS_SET)
-        why.append("on Windows only %s run: no process group to signal, and the others take minutes there" % ", ".join(WINDOWS_SET))
     print("MERGE_WAIT_RESULT %s failed=%d skipped=%d%s" % ("PASS" if failed == 0 else "FAIL", failed, skipped,
                                                           (" (%s)" % "; ".join(why)) if why else ""))
     return 1 if failed else 0
