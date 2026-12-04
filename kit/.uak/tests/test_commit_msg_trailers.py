@@ -12,7 +12,13 @@ tool, and people whose name merely contains one (Claude Monet), pass.
 
 commit-msg refuses at commit time (line number and line); pre-push refuses the commits it is about to send that no
 remote-tracking ref has (so old history never blocks a push), for every identity, before the early exits, and says a way
-out that needs no force-push. UAK_KEEP_AI_LINE=1 keeps a line on purpose and is logged. Real Git, local bare remotes."""
+out that needs no force-push. UAK_KEEP_AI_LINE=1 keeps a line on purpose and is logged. Real Git, local bare remotes.
+
+Round 2 (review of round 1): every row goes through both hooks; invisible characters and Cyrillic/Greek look-alikes are
+read through; the session link alone, an address without <>, Claude (Anthropic) and friends are refused; a common word
+a person can be called (Amp, Gemini, Cascade …) needs more than the name; what a hook prints of a message passes an
+allow-list (no control byte reaches the terminal) and is capped at 20 lines; the way out is true for a tag and says what
+a squash loses; a fresh install with no backlog is checked at push."""
 import argparse
 import re
 import shutil
@@ -55,7 +61,6 @@ MUST_REFUSE = [
     "Co-authored-by: devin-ai-integration[bot] <158243242+devin-ai-integration[bot]@users.noreply.github.com>",
     "Co-authored-by: Codex <codex@openai.com>",
     "Co-authored-by: GPT-5 Codex <noreply@openai.com>",
-    "Co-authored-by: Gemini <gemini@example.com>",
     "Co-authored-by: gemini-code-assist[bot] <176961590+gemini-code-assist[bot]@users.noreply.github.com>",
     "Co-authored-by: aider (anthropic/claude-sonnet-4) <aider@aider.chat>",
 ]
@@ -122,6 +127,165 @@ MUST_PASS = [
 MUST_PASS += OTHER_BOTS
 AI = MUST_REFUSE[0]
 SESSION = MUST_REFUSE[13]
+
+# Round 2 (review of round 1, every row reproduced with real commits). A neutral address, so only the rule under test
+# can refuse the line; each list has its passing neighbours.
+K = "Co-Authored-By: "
+N = " <pair@example.com>"
+# Invisible characters: Unicode spaces read as a space, zero-width, BOM, soft hyphen and bidi controls removed.
+INVISIBLE = [K + "Claude" + sp + "Opus 5.5" + N for sp in "\u00a0\u202f\u2000\u2003\u200a\u205f\u3000"]
+INVISIBLE += [K + "Cl" + c + "aude Opus 5.5" + N for c in
+              "\u200b\u200c\u200d\u2060\u2061\ufeff\u00ad\u180e\u200e\u200f\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069"]
+INVISIBLE += [
+    "Co-Authored-By:\u00a0Claude Opus 5.5" + N,
+    "Co-Auth\u200bored-By: Claude <noreply@anthropic.com>",
+    "\ufeffCo-Authored-By: Claude Opus 5.5" + N,
+    "Claude-Ses\u200dsion: https://claude.ai/code/session_01AbCdEfGh",
+    "Generated\u00a0with [Claude Code](https://claude.com/claude-code)",
+    "Generated with [Claude\u00a0Code](https://claude.com/claude-code)",
+    "\u202eGenerated with [Devin](https://devin.ai/)",
+    K + "Cursor\u00a0Agent" + N,
+    K + "Cl\u200baude",
+]
+# Look-alikes: a word that mixes ASCII letters with Cyrillic or Greek ones that look Latin, read as Latin; any tool name
+# so spelled is refused whatever the address. A name written fully in another script, or with accents, passes.
+HOMOGLYPHS = [
+    K + "Cl\u0430ude" + N, K + "Cl\u0430ude Opus 5.5" + N, K + "Copil\u043et" + N, K + "\u0441ursor" + N,
+    K + "Dev\u0456n" + N, K + "Gemin\u0456" + N, K + "\u0421laude Code" + N, K + "Cl\u03b1ude" + N, K + "Cl\u0430ud\u0435" + N,
+    K + "Claude <noreply@\u0430nthropic.com>", K + "Anthr\u043epic" + N,
+    "Generated with [Cl\u0430ude Code](https://claude.com/claude-code)",
+]
+HOMOGLYPHS_PASS = [
+    K + "\u041a\u043b\u0430\u0432\u0434\u0438\u044f <k@example.com>",                 # Klavdiya, all Cyrillic
+    K + "\u0421\u0435\u0440\u0433\u0435\u0439 <s@example.com>",                       # Sergey: look-alikes, no ASCII
+    K + "\u0395\u03bb\u03ad\u03bd\u03b7 <e@example.com>",                              # Eleni
+    K + "\u0391\u03bb\u03ad\u03be\u03b1\u03bd\u03b4\u03c1\u03bf\u03c2 <a@example.com>",
+    K + "S\u00f8ren Kierkegaard <s@example.com>", K + "Jos\u00e9 P\u00e9rez <j@example.com>",
+    K + "Cl\u00e1udio <c@example.com>",
+]
+# A Claude Code session link alone on a line (it writes exactly that under "Generated with"); only that form.
+SESSION_ALONE = ["https://claude.ai/code/session_01AbCdEfGh", "  https://claude.ai/code/session_01AbCdEfGh  ",
+                 "<https://claude.ai/code/session_01AbCdEfGh>", "HTTPS://CLAUDE.AI/CODE/SESSION_01ABCDEFGH"]
+SESSION_PASS = ["https://claude.ai/share/0123abcd", "The run is at https://claude.ai/code/session_01AbCdEfGh for review.",
+                "https://claude.ai/code", "https://example.com/claude.ai/code/session_01"]
+# The address written without angle brackets.
+NO_BRACKETS = [K + "Claude noreply@anthropic.com", K + "noreply@anthropic.com", "Signed-off-by: noreply@anthropic.com",
+               "Co-authored-by: Helper cursoragent@cursor.com", "Co-authored-by: Helper (cursoragent@cursor.com)"]
+NO_BRACKETS_PASS = [K + "Ana ana@example.com", K + "Claude claude.dupont@example.org"]
+# Names refused alone: product names nobody is called.
+NAMES = [K + n + N for n in ("Claude (Anthropic)", "Claude by Anthropic", "Claude AI", "Anthropic", "Anthropic Claude",
+                             "claude.ai", "Claude Haiku", "Claude 3.5 Sonnet", "Cursor", "Cursor Agent", "Devin AI",
+                             "GitHub Copilot", "Copilot", "Codex", "ChatGPT", "Windsurf", "Gemini Pro", "GPT-5")]
+# Every address rule of trailers.sh ai_addr, each next to a neutral name: removing a rule leaves its row refused by
+# nothing else (a review mutation of round 1: the cursor.com rule went and the tests stayed green).
+TOOL_DOMAINS = ("anthropic.com", "cursor.com", "cursor.sh", "openai.com", "cognition.ai", "cognition-labs.com", "devin.ai",
+                "aider.chat", "ampcode.com")
+ADDRESSES = ["Co-authored-by: Helper <noreply@%s>" % d for d in TOOL_DOMAINS] + ["Co-authored-by: Helper <" + a + ">" for a in (
+    "no-reply@cursor.com", "12345+Copilot@users.noreply.github.com", "1+cursor[bot]@users.noreply.github.com", "amp[bot]",
+    "amp@ampcode.com", "claude-code@anthropic.com", "cursoragent@cursor.com", "cursoragent@cursor.sh", "codex@openai.com",
+    "devin@cognition.ai", "devin-ai@cognition-labs.com", "devin@devin.ai", "aider@aider.chat")]
+ADDRESSES_PASS = ["Co-authored-by: Helper <ana@%s>" % d for d in TOOL_DOMAINS] + [
+    "Co-authored-by: Helper <12345+ana@users.noreply.github.com>", "Co-authored-by: Helper <noreply@example.com>"]
+# Names that need more than the name (a first name or a common word a person can be called): no address, a noreply
+# address, a tool's address, the [bot] account or the "Generated with" form. With a person's own address they pass.
+NEED = ("Claude", "Devin", "Jules", "Kiro", "Gemini", "Aider", "Amp", "Cascade", "Sweep", "Qodo", "Cline", "Codegen")
+NEED_PASS = [K + n + " <" + n.lower().replace(" ", ".") + ".r@example.com>" for n in NEED + ("Claudia", "Claudio", "Devin Smith")]
+NEED_REFUSE = [K + n for n in NEED] + [K + n + " <noreply@example.com>" for n in NEED] + [
+    "Generated with [Amp](https://ampcode.com)", "Generated with Gemini", "Generated with cursor",
+    "Generated with [Sweep](https://sweep.dev)", "Generated with Cascade."]
+# Refused in round 1 and passing now, on purpose: a common word a person can be called, with a person's address.
+MOVED = ["Co-authored-by: Gemini <gemini@example.com>"]
+# Where: a trailer-shaped line anywhere, indented or in a code block too (see the head of trailers.sh); inside a
+# sentence or after a quote mark it passes.
+POSITION = ["    Claude-Session: refused by the hook", "\tCo-Authored-By: Claude <noreply@anthropic.com>",
+            "        " + K + "Claude Opus 5.5" + N, "Co-Authored-By : Claude Opus 5.5" + N]
+POSITION_PASS = ["The hook refuses a Claude-Session: line too.", "> " + AI, "- " + AI, "`" + AI + "`"]
+ROUND2_REFUSE = INVISIBLE + HOMOGLYPHS + SESSION_ALONE + NO_BRACKETS + NAMES + ADDRESSES + NEED_REFUSE + POSITION
+ROUND2_PASS = HOMOGLYPHS_PASS + SESSION_PASS + NO_BRACKETS_PASS + ADDRESSES_PASS + NEED_PASS + MOVED + POSITION_PASS
+MUST_REFUSE += ROUND2_REFUSE
+MUST_PASS += ROUND2_PASS
+
+# What a hook may print of a message: printable ASCII and valid UTF-8 as is, a tab as a space, every other control
+# character (C0, DEL, C1, also as UTF-8), the invisible and bidi characters and every invalid byte as "?", 200 at most.
+HIDDEN = set("\u00a0\u202f\u205f\u3000\u00ad\u180e\ufeff\u2028\u2029") | {chr(c) for c in range(0x2000, 0x200b)} | {
+    chr(c) for c in range(0x200b, 0x2010)} | {chr(c) for c in range(0x202a, 0x202f)} | {chr(c) for c in range(0x2060, 0x2065)} | {
+    chr(c) for c in range(0x2066, 0x206a)}
+
+
+def shown(data):
+    """The reference of the allow-list (trailers.sh clean), byte by byte."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
+    out, i, chars = [], 0, 0
+    while i < len(data):
+        if chars >= 200:
+            out.append("...")
+            break
+        b, chars = data[i], chars + 1
+        if 32 <= b < 127:
+            out.append(chr(b))
+            i += 1
+            continue
+        if b == 9:
+            out.append(" ")
+            i += 1
+            continue
+        need = 1 if 0xC2 <= b < 0xE0 else 2 if 0xE0 <= b < 0xF0 else 3 if 0xF0 <= b <= 0xF4 else 0
+        try:
+            c = data[i:i + need + 1].decode("utf-8") if need else None
+        except UnicodeDecodeError:
+            c = None
+        if c is None or len(c) != 1:
+            out.append("?")
+            i += 1
+            continue
+        i += need + 1
+        out.append("?" if 0x80 <= ord(c) <= 0x9F or c in HIDDEN else c)
+    return "".join(out)
+
+
+def terminal_safe(data):
+    """No byte below 0x20 but a newline, no DEL, valid UTF-8, no C1 and no hidden or bidi character. A CRLF line end
+    (Git for Windows) counts as a newline."""
+    data = data.replace(b"\r\n", b"\n")
+    bad = sorted({b for b in data if (b < 0x20 and b != 0x0A) or b == 0x7F})
+    if bad:
+        return "control bytes %r" % bad
+    try:
+        said = data.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        return "not UTF-8: %s" % exc
+    odd = sorted({hex(ord(c)) for c in said if 0x80 <= ord(c) <= 0x9F or c in HIDDEN})
+    return "hidden characters %r" % odd if odd else ""
+
+
+def raw(r, command, cwd, env=None, stdin=None):
+    """Bytes in, bytes out: what reaches a terminal, unchanged."""
+    effective = r.env.copy()
+    effective.update(env or {})
+    out = subprocess.run([str(c) for c in command], cwd=cwd, env=effective, input=stdin, capture_output=True, timeout=240)
+    if out.returncode and "push" in command and b"hung up unexpectedly" in out.stderr:
+        out = subprocess.run([str(c) for c in command], cwd=cwd, env=effective, input=stdin, capture_output=True, timeout=240)
+    return out
+
+
+def batches(rows, size=20):
+    return [rows[i:i + size] for i in range(0, len(rows), size)]
+
+
+def import_commits(r, repo, branch, base, messages):
+    """One commit per message on a new branch from base, with exactly these bytes (no hook runs); their short SHAs."""
+    stream = []
+    for i, msg in enumerate(messages):
+        msg = msg.encode("utf-8") if isinstance(msg, str) else msg
+        stream.append(b"commit refs/heads/%s\ncommitter Ana <ana@example.com> %d +0000\ndata %d\n%s\n" % (
+            branch.encode(), 1700000000 + i, len(msg), msg))
+        if i == 0:
+            stream.append(b"from " + base.encode() + b"\n")
+    subprocess.run([r.git, "fast-import", "--quiet", "--force"], cwd=repo, env=r.env, input=b"".join(stream), check=True, capture_output=True)
+    out = r.g(repo, "log", "--reverse", "--format=%h", base + ".." + branch).stdout.split()
+    expect(len(out) == len(messages), "imported %d of %d" % (len(out), len(messages)))
+    return out
 
 
 def text(out):
@@ -202,21 +366,162 @@ def scan_msg(r, cwd, message):
 
 
 def the_table_of_lines_is_held(r):
-    """Every line of MUST_REFUSE is refused with its number; every line of MUST_PASS passes, alone and all at once."""
+    """Every line of MUST_REFUSE is refused by the project's commit-msg hook, named with its number as shown (cleaned);
+    every line of MUST_PASS passes. Twenty lines a message: each is named on its own line, so each is checked alone."""
+    repo, _ = project(r, "c-table")
+    hook = repo / ".uak/githooks/commit-msg"
+    for k, chunk in enumerate(batches(MUST_REFUSE)):
+        path = put(r.scratch / "msgs" / ("table%d.txt" % k), "a subject\n\n" + "\n".join(chunk) + "\n")
+        out = raw(r, [r.bash, hook, path], repo)
+        said = out.stderr.decode("utf-8", "replace")
+        expect(out.returncode == 1 and not terminal_safe(out.stderr), "batch %d: rc %d %s" % (k, out.returncode, terminal_safe(out.stderr)))
+        for i, line in enumerate(chunk):
+            expect("  line %d: %s\n" % (i + 3, shown(line)) in said, "refused and named %r: %s" % (line, said[-600:]))
+    for k, chunk in enumerate(batches(MUST_PASS)):
+        path = put(r.scratch / "msgs" / ("pass%d.txt" % k), "a subject\n\n" + "\n".join(chunk) + "\n")
+        out = raw(r, [r.bash, hook, path], repo)
+        expect(out.returncode == 0, "passes %r: %s" % (chunk, out.stderr.decode("utf-8", "replace")[-600:]))
     cwd = r.scratch
-    for line in MUST_REFUSE:
-        out = scan_msg(r, cwd, "a subject\n\n" + line + "\n")
-        expect(out.returncode == 1 and ("line 3: " + line) in text(out), "refused %r: rc %d %s" % (line, out.returncode, text(out)[-300:]))
-    for line in MUST_PASS:
-        out = scan_msg(r, cwd, "a subject\n\n" + line + "\n")
-        expect(out.returncode == 0, "passes %r: rc %d %s" % (line, out.returncode, text(out)[-300:]))
     together = "\r\n".join(["docs: how to use Claude Code", ""] + MUST_PASS) + "\r\n"
     out = scan_msg(r, cwd, together)
     expect(out.returncode == 0, "all the passing lines in one CRLF message: " + text(out)[-300:])
     out = scan_msg(r, cwd, together + MUST_REFUSE[16] + "\r\n")
     n = len(MUST_PASS) + 3
     expect(out.returncode == 1 and ("line %d: %s" % (n, MUST_REFUSE[16])) in text(out) and "\r" not in text(out), "CRLF: the line and its number: " + text(out)[-300:])
-    return "%d refused, %d pass" % (len(MUST_REFUSE), len(MUST_PASS))
+    return "%d refused (%d of round 2), %d pass" % (len(MUST_REFUSE), len(ROUND2_REFUSE), len(MUST_PASS))
+
+
+def the_table_is_held_at_push(r):
+    """The same rows through pre-push: one commit per row (exact bytes), twenty commits a push; every commit is named
+    with its short SHA and its line as shown, nothing reaches the remote; the passing rows push."""
+    repo, remote = project(r, "c-table-push")
+    base = head(r, repo)
+    for k, chunk in enumerate(batches(MUST_REFUSE)):
+        branch = "t%d" % k
+        shas = import_commits(r, repo, branch, base, ["a subject\n\n" + line + "\n" for line in chunk])
+        out = raw(r, [r.git, "push", "-q", "origin", branch], repo)
+        said = out.stderr.decode("utf-8", "replace")
+        expect(out.returncode != 0 and not terminal_safe(out.stderr), "push %d: rc %d %s" % (k, out.returncode, terminal_safe(out.stderr)))
+        for sha, line in zip(shas, chunk):
+            expect("  %s line 3: %s\n" % (sha, shown(line)) in said, "refused at push %r: %s" % (line, said[-600:]))
+        expect(remote_ref(r, remote, "refs/heads/" + branch) == "", branch + " did not reach the remote")
+    import_commits(r, repo, "passing", base, ["a subject\n\n" + line + "\n" for line in MUST_PASS])
+    out = raw(r, [r.git, "push", "-q", "origin", "passing"], repo)
+    expect(out.returncode == 0, "the passing rows push: " + out.stderr.decode("utf-8", "replace")[-600:])
+    return "%d pushes refused, %d passing commits pushed" % (len(batches(MUST_REFUSE)), len(MUST_PASS))
+
+
+# Lines that are refused and carry what a terminal acts on. Bytes, as a fetched branch can hold them.
+EVIL = [
+    ("ESC", AI.encode() + b" \x1b[2J\x1b[31mred"),
+    ("BEL", SESSION.encode() + b"\x07"),
+    ("OSC title and link", b"Claude-Session: \x1b]0;owned\x07\x1b]8;;https://evil.example/\x1b\\link\x1b]8;;\x1b\\"),
+    ("CR", AI.encode() + b"\rCo-Authored-By: Ana <ana@example.com>"),
+    ("C1 byte", SESSION.encode() + b" \x9b31m \x9d0;t\x9c"),
+    ("C1 as UTF-8", SESSION.encode() + " \u009b31m \u0085".encode()),
+    ("DEL and NUL-free C0", SESSION.encode() + b"\x7f\x01\x08\x0b\x0c\x1f"),
+    ("invalid UTF-8", b"Claude-Session: \xff\xfe\xc3( \xe2\x82 \xed\xa0\x80 \xf0\x82\x82\xac"),
+    ("bidi", "Claude-Session: \u202eevil\u2066x".encode()),
+    ("long", b"Claude-Session: " + b"x" * 5000),
+]
+
+
+def what_is_shown_is_cleaned(r):
+    """A commit message is untrusted text: commit-msg (through git) and pre-push print it through the allow-list, the
+    log of UAK_KEEP_AI_LINE=1 too; no byte below 0x20 but a newline reaches the terminal, and a line is cut at 200."""
+    repo, remote = project(r, "c-clean")
+    base = head(r, repo)
+    for label, line in EVIL:
+        msg = b"a subject\n\n" + line + b"\n"
+        path = put(r.scratch / "msgs" / "evil.txt", msg)
+        put(repo / "work" / "evil.txt", label + "\n")
+        r.g(repo, "add", "-A")
+        out = raw(r, [r.git, "commit", "-q", "-F", path], repo)
+        bad = terminal_safe(out.stdout + out.stderr)
+        expect(out.returncode != 0 and not bad, "%s at commit: rc %d %s %r" % (label, out.returncode, bad, out.stderr[-300:]))
+        expect(("  line 3: %s\n" % shown(line)).encode() in out.stderr, "%s: named as shown: %r" % (label, out.stderr[-400:]))
+    named = [l for l in out.stderr.decode().splitlines() if "line 3: " in l]
+    expect(len(named) == 1 and named[0].endswith("x...") and len(named[0].split("line 3: ", 1)[1]) == 203, "cut at 200: %r" % named[:1])
+    shas = import_commits(r, repo, "evil", base, [b"a subject\n\n" + line + b"\n" for _, line in EVIL])
+    out = raw(r, [r.git, "push", "-q", "origin", "evil"], repo)
+    bad = terminal_safe(out.stdout + out.stderr)
+    expect(out.returncode != 0 and not bad, "at push: rc %d %s %r" % (out.returncode, bad, out.stderr[-300:]))
+    for sha, (label, line) in zip(shas, EVIL):
+        expect(("  %s line 3: %s\n" % (sha, shown(line))).encode() in out.stderr, "%s at push: %r" % (label, out.stderr[-400:]))
+    # A message line cannot pose as the header of another commit (the header carries a tag made at run time).
+    fake = import_commits(r, repo, "fake", base, [b"a subject\n\n\x1euak1.2.3 deadbee\n" + SESSION.encode() + b"\n"])
+    out = raw(r, [r.git, "push", "-q", "origin", "fake"], repo)
+    expect(out.returncode != 0 and ("  %s line 4: %s\n" % (fake[0], SESSION)).encode() in out.stderr and b"deadbee" not in out.stderr,
+           "a forged header: %r" % out.stderr[-300:])
+    # The ref name is shown cleaned too (git allows bytes over 0x7f in a ref name; C1 as UTF-8 is one).
+    odd = "evil-\u009b2J"
+    r.g(repo, "branch", odd, "evil")
+    out = raw(r, [r.git, "push", "-q", "origin", odd], repo)
+    expect(out.returncode != 0 and not terminal_safe(out.stderr) and b"refs/heads/evil-?2J" in out.stderr, "a ref name: %r" % out.stderr[-300:])
+    # Kept on purpose: the log holds each line as shown, never more.
+    out = raw(r, [r.git, "push", "-q", "origin", "evil"], repo, env={"UAK_KEEP_AI_LINE": "1", "UAK_HUMAN": "ana\x1b[31m"})
+    expect(out.returncode == 0 and not terminal_safe(out.stderr), "kept: %r" % out.stderr[-300:])
+    common = r.g(repo, "rev-parse", "--git-common-dir").stdout.strip()
+    log = (repo / common / "uak-ai-line.log").read_bytes()
+    expect(not terminal_safe(log) and log.count(b"\n") == len(EVIL) and b" ana31m push " in log, "the log is cleaned: %r" % log[:600])
+    for sha, (label, line) in zip(shas, EVIL):
+        expect((" ana31m push %s line 3: %s\n" % (sha, shown(line))).encode() in log, "%s logged as shown: %r" % (label, log[-400:]))
+    expect(max(len(l) for l in log.splitlines()) < 260, "no log line holds more than the cut line")
+    return "%d lines, commit-msg and pre-push, ref and log" % len(EVIL)
+
+
+def the_printout_is_capped(r):
+    """Thousands of bad lines print 20 and "and N more", in a message and in a push."""
+    repo, _ = project(r, "c-cap")
+    out = scan_msg(r, repo, "a subject\n\n" + "\n".join([SESSION] * 30) + "\n")
+    named = [l for l in text(out).splitlines() if re.search(r"line \d+: ", l)]
+    expect(out.returncode == 1 and len(named) == 20 and "  and 10 more" in text(out), "a message: %s" % text(out)[-400:])
+    base = head(r, repo)
+    import_commits(r, repo, "many", base, ["c %d\n\n%s\n" % (i, SESSION) for i in range(25)])
+    out = push(r, repo, "origin", "many")
+    named = [l for l in text(out).splitlines() if re.search(r"line \d+: ", l)]
+    expect(out.returncode != 0 and len(named) == 20 and "  and 5 more" in text(out), "a push: %s" % text(out)[-400:])
+    return "capped"
+
+
+def a_trailer_line_is_refused_wherever_it_is(r):
+    """In a code block or indented the line is refused too (GitHub credits a Co-authored-by line it finds in the
+    message; a rule by position would let an agent keep one by indenting it); the refusal says how to quote one."""
+    repo, _ = project(r, "c-where")
+    msg = "docs: the trailer rule\n\nAn example:\n\n```\n" + AI + "\n```\n\n    " + SESSION + "\n"
+    out = commit(r, repo, msg)
+    said = " ".join(text(out).split())
+    expect(out.returncode != 0 and "line 6: " + AI in text(out) and "line 9: " + SESSION in said, "fenced and indented: " + text(out)[-400:])
+    expect("refused wherever it is in the message, indented or in a code block too" in said and "put it inside a sentence" in said, "how to quote one: " + said[-600:])
+    out = commit(r, repo, "docs: the trailer rule\n\nA line like " + AI + " is refused.\n", change=False)
+    expect(out.returncode == 0, "inside a sentence it passes: " + text(out)[-300:])
+    return "strict"
+
+
+def the_way_out_is_true_for_each_ref(r):
+    """A branch: the reword way keeps authors and dates, the squash says it loses them. A tag: no "On refs/tags/…",
+    the tag is moved to the rewritten commit. A fresh install without .uak/TASKS.md is checked at push too."""
+    repo, remote = project(r, "c-ways")
+    r.g(repo, "checkout", "-q", "-b", "feat/w")
+    expect(commit(r, repo, "w: one\n\n" + AI + "\n", "--no-verify").returncode == 0, "commit")
+    out = push(r, repo, "origin", "feat/w")
+    said = " ".join(text(out).split())
+    expect(out.returncode != 0 and "On feat/w:" in said and "(each commit keeps its author and date)" in said
+           and "a squash: the commits' own authors and dates are lost" in said, "a branch: " + said[-700:])
+    r.g(repo, "tag", "v9")
+    out = push(r, repo, "origin", "v9")
+    said = " ".join(text(out).split())
+    expect(out.returncode != 0 and "On refs/tags" not in said and "The tag points at these commits, which are not on the remote yet" in said
+           and "git tag -f v9 <new commit>" in said and "reset --soft" not in said and "push -f" not in said, "a tag: " + said[-700:])
+    # A project with the kit and no backlog yet: the trailer check runs before that early exit.
+    r.g(repo, "checkout", "-q", "main")
+    r.g(repo, "rm", "-q", ".uak/TASKS.md")
+    expect(commit(r, repo, "no backlog yet\n").returncode == 0, "commit")
+    expect(push(r, repo, "origin", "main").returncode == 0, "a clean push without a backlog")
+    expect(commit(r, repo, "fresh\n\n" + SESSION + "\n", "--no-verify").returncode == 0, "commit")
+    out = push(r, repo, "origin", "main", env={"UAK_DIRECT_MAIN": ""})
+    expect(out.returncode != 0 and SESSION in text(out), "no .uak/TASKS.md, still checked: " + text(out)[-400:])
+    return "true for a branch, a tag and a fresh install"
 
 
 def an_ai_coauthor_line_is_refused_at_commit(r):
@@ -545,7 +850,8 @@ def a_replayed_line_is_refused_at_push(r):
     return "; ".join(seen)
 
 
-TESTS = [the_table_of_lines_is_held, an_ai_coauthor_line_is_refused_at_commit, a_human_coauthor_passes,
+TESTS = [the_table_of_lines_is_held, the_table_is_held_at_push, what_is_shown_is_cleaned, the_printout_is_capped,
+         a_trailer_line_is_refused_wherever_it_is, the_way_out_is_true_for_each_ref, an_ai_coauthor_line_is_refused_at_commit, a_human_coauthor_passes,
          ordinary_git_operations_pass, a_session_link_is_refused, a_pushed_range_with_an_ai_line_is_refused,
          a_direct_main_push_is_still_checked, the_refusal_needs_no_force_push, the_escape_is_explicit_and_logged,
          only_the_bots_of_ai_tools_are_refused, a_replayed_line_is_refused_at_push]

@@ -6,18 +6,38 @@
 #
 # The rule, line by line (blanks before it, a CR after it and letter case do not matter):
 #   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a known tool address
-#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …), the GitHub `[bot]` account
-#     of an AI coding tool (claude[bot], cursor[bot], copilot-swe-agent[bot], devin-ai-integration[bot] …: the list BOT
-#     below, as the name or in the address; dependabot[bot], renovate[bot], github-actions[bot], a release bot and any
-#     other bot pass: they are not AI tools, and Dependabot signs its own commits), an
-#     exact tool or model name (Cursor, Copilot, Codex, Claude Code, Claude Opus 5.5, Claude Sonnet, GPT-5 …). A bare
-#     name that is also a person's first name (Claude, Devin, Jules, Kiro) counts only with no address or a noreply one,
-#     so `Claude <claude.dupont@example.org>` and `Claude Monet <…>` pass: the name is never matched as a substring;
+#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …, with or without <>), the
+#     GitHub `[bot]` account of an AI coding tool (the list BOT below, as the name or in the address; dependabot[bot],
+#     renovate[bot], github-actions[bot], a release bot and any other bot pass: they are not AI tools), or a name:
+#       refused by the name alone (TOOL, and the patterns in tool()): product names nobody is called, Cursor, Copilot,
+#       GitHub Copilot, Codex, ChatGPT, Windsurf, Devin AI, Claude Code, Claude with a model word or a version (Claude
+#       Opus 5.5, Claude Sonnet), Claude AI, Claude (Anthropic), Claude by Anthropic, Anthropic, GPT-5, Gemini Pro …;
+#       refused only with no address, a noreply address or a tool's address (NEED): a first name or a common word a
+#       person can be called, Claude, Devin, Jules, Kiro, Gemini, Aider, Amp, Cascade, Sweep, Qodo, Cline, Codegen; so
+#       `Claude <claude.dupont@example.org>`, `Amp <amp@example.com>` and `Claude Monet <…>` pass (never a substring);
 #   - a Claude-Session (or "Link to Devin run") trailer, whatever its value;
-#   - a whole line that is only "Generated with/by TOOL", with or without a link and a leading emoji.
-# Prose that mentions a tool passes: the key has to start the line. What it cannot tell apart: an AI that signs with a
-# person's name and address, a tool missing from the list (a new AI app's `[bot]` passes until it is added here), and a
-# person who signs only as a bare tool name with no address. Comment lines (#) and everything under git's scissors line in a commit message file are not the message.
+#   - a whole line that is only "Generated with/by TOOL" (a name of TOOL or NEED), with or without a link and an emoji;
+#   - a whole line that is only a Claude Code session link, https://claude.ai/code/session_… (Claude Code writes it
+#     alone under "Generated with"); other claude.ai links, and a session link inside a sentence, pass.
+# Where: a trailer-shaped line counts wherever it is in the message, at column 0 or indented, in a code block or not.
+# GitHub credits a Co-authored-by line it finds in the message (docs.github.com, "Creating a commit with multiple
+# authors": one `Co-authored-by: name <email>` line per co-author after the description; the page sets no column or
+# paragraph rule), git interpret-trailers reads only the last paragraph, and every reader of `git log` sees all of it:
+# a rule by position would let an agent keep a real line by moving it. An example in a commit message goes inside a
+# sentence ("a line like Co-authored-by: …"): prose that mentions a tool passes, the key has to start the line.
+# Before matching (on a copy; the message is never altered): NBSP, narrow NBSP and the other Unicode spaces become a
+# space; zero-width characters, the BOM, the soft hyphen and the bidi controls are removed; and in a word that mixes ASCII
+# letters with Cyrillic or Greek look-alikes (FOLD: а е о с р х у і ѕ ј, ο α ε ρ …) those are read as the Latin letters,
+# and a trailer whose name, so read, is any name of TOOL or NEED (Clаude with a Cyrillic а) is refused whatever its address.
+# The table is small on purpose: a name written fully in Cyrillic or Greek, or with accents (Pérez, Søren, Ελένη), is
+# not folded and passes; fullwidth or mathematical letters are not read. What it cannot tell apart: an AI that signs
+# with a person's name and address, a tool missing from the list (a new AI app's `[bot]` passes until it is added here).
+# Comment lines (#) and everything under git's scissors line in a commit message file are not the message.
+#
+# What is shown: a line of a commit message is untrusted text (another agent or a fetched branch wrote it), so every
+# line, commit id and ref printed passes an allow-list (clean()): printable ASCII and valid UTF-8 letters as they are, a
+# tab as a space, any other control character (C0, DEL, C1, also as UTF-8), the invisible and bidi characters above and
+# every invalid byte as `?`, cut at 200 characters. At most 20 lines are named, then "and N more".
 #
 # Sourced: trailers_scan_text MODE (stdin; MODE msg stops at the scissors line, text does not) and trailers_scan_revs
 # GIT-LOG-ARGS print "  [SHA ]line N: LINE" per hit and return 1 when there is one. Run:
@@ -25,10 +45,36 @@
 #   bash trailers.sh range BASE HEAD   the commits of BASE..HEAD (an empty or all-zero BASE: what no remote ref has)
 #   bash trailers.sh pre-push          git's pre-push lines on stdin (the pre-push hook)
 # A human who wants a line on purpose says UAK_KEEP_AI_LINE=1 (exactly 1): it passes and is logged in
-# <git common dir>/uak-ai-line.log. Bash 3.2 and POSIX tools: one awk per message file or per range, never per line.
+# <git common dir>/uak-ai-line.log, one entry per named line as shown above (cleaned and cut; never more than the line).
+# Bash 3.2 and POSIX tools under LC_ALL=C, bytes only: one awk per message file or per range, never per line.
 
 TRAILERS_AWK='
 function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+function rep(s, from, to,   i, out, n) {
+  n = length(from); out = ""
+  while ((i = index(s, from)) > 0) { out = out substr(s, 1, i - 1) to; s = substr(s, i + n) }
+  return out s
+}
+# Unicode spaces to a space, invisible and bidi characters removed: by their UTF-8 bytes (index, no regex).
+function nz(s,   k) {
+  if (!index(s, B194) && !index(s, B225) && !index(s, B226) && !index(s, B227) && !index(s, B239)) return s
+  for (k = 1; k <= NSP; k++) if (index(s, SPC[k])) s = rep(s, SPC[k], " ")
+  for (k = 1; k <= NDEL; k++) if (index(s, DEL[k])) s = rep(s, DEL[k], "")
+  return s
+}
+function lookalike(s) { return index(s, B206) || index(s, B207) || index(s, B208) || index(s, B209) || index(s, B210) || index(s, B211) || index(s, B212) }
+function fold(s,   k) {
+  if (!lookalike(s)) return s
+  for (k = 1; k <= NFOLD; k++) if (index(s, FOLDK[k])) s = rep(s, FOLDK[k], FOLDV[k])
+  return s
+}
+# A word that mixes ASCII letters with look-alikes: the whole value is read folded.
+function unmask(v,   n, w, i) {
+  if (!lookalike(v)) return v
+  n = split(v, w, /[ <>@.()_+-]+/)
+  for (i = 1; i <= n; i++) if (w[i] ~ /[a-z]/ && fold(w[i]) != w[i]) return fold(v)
+  return v
+}
 function bot(n,   l) {
   l = length(n); if (l < 6 || substr(n, l - 4) != "[bot]") return 0
   return (substr(n, 1, l - 5) in BOT)
@@ -36,6 +82,8 @@ function bot(n,   l) {
 function tool(n) {
   if ((n in TOOL) || bot(n)) return 1
   if ((n " ") ~ /^claude[ -](code|opus|sonnet|haiku|fable|instant)[^a-z]/ || n ~ /^claude[ -]?[0-9]/) return 1
+  if (n ~ /^claude[ .-]/ && (index(n, "anthropic") || (n " ") ~ /^claude[ .-]ai[^a-z]/)) return 1
+  if (n == "anthropic" || n ~ /^anthropic[ -]/) return 1
   if (n ~ /^gpt[ -]?o?[0-9]/ || n ~ /^gemini[ -]([0-9]|pro|flash|ultra)/ || n ~ /^aider[ (]/) return 1
   return 0
 }
@@ -54,14 +102,21 @@ function ai_addr(a,   at, lp, d) {
   if (d == "aider.chat") return lp == "aider"
   return 0
 }
-function identity(v,   lt, gt, name, addr, at) {
+function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
+  masked = unmask(v); masked = (masked != v) ? 1 : 0; if (masked) v = fold(v)
   lt = index(v, "<")
   if (lt) { name = substr(v, 1, lt - 1); addr = substr(v, lt + 1); gt = index(addr, ">"); if (gt) addr = substr(addr, 1, gt - 1) }
-  else { name = v; addr = "" }
-  name = norm(name); addr = norm(addr)
+  else {
+    # An address written without <>: the word with an @ is the address, the rest the name.
+    name = ""; addr = ""; n = split(v, w, /[ \t]+/)
+    for (i = 1; i <= n; i++) if (addr == "" && index(w[i], "@")) addr = w[i]; else name = name " " w[i]
+    gsub(/[(),;:"]/, "", addr); sub(/[.]+$/, "", addr)
+  }
+  gsub(/"/, "", name); name = norm(name); addr = norm(addr)
   if (addr != "" && ai_addr(addr)) return 1
   if (tool(name)) return 1
-  if (!(name in FIRST)) return 0
+  if (!(name in NEED)) return 0
+  if (masked) return 1
   if (addr == "") return 1
   at = index(addr, "@")
   return at && (substr(addr, 1, at - 1) == "noreply" || substr(addr, 1, at - 1) == "no-reply")
@@ -76,23 +131,70 @@ function generated(g,   rest, e, name, after) {
   if (substr(after, 1, 1) == "(") { e = index(after, ")"); if (!e) return 0; after = substr(after, e + 1) }
   gsub(/[ \t.!]/, "", after)
   if (after != "") return 0
-  name = norm(name); sub(/[ .!:]+$/, "", name)
-  return tool(name) || (name in FIRST)
+  name = norm(name); name = unmask(name); sub(/[ .!:]+$/, "", name)
+  return tool(name) || (name in NEED)
 }
-function ai_line(line,   t, c, key) {
-  t = tolower(line); sub(/^[ \t]+/, "", t)
+function ai_line(line,   t, c, key, u) {
+  t = tolower(nz(line)); sub(/^[ \t]+/, "", t)
   c = index(t, ":")
   if (c > 1) {
-    key = substr(t, 1, c - 1)
+    key = substr(t, 1, c - 1); sub(/[ \t]+$/, "", key)
     if (key == "claude-session" || key == "link to devin run") return 1
     if (key == "co-authored-by" || key == "co-developed-by" || key == "signed-off-by") return identity(substr(t, c + 1))
   }
+  u = t; sub(/[ \t]+$/, "", u)
+  if (u ~ /^<?https?:\/\/(www\.)?claude\.ai\/code\/session_[^ \t]*$/) return 1
   return index(t, "generated ") ? generated(t) : 0
 }
+# The allow-list of what is printed: see the head of this file.
+function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
+  out = ""; n = length(s); chars = 0; i = 1
+  while (i <= n) {
+    if (chars >= MAXC) { out = out "..."; break }
+    c = substr(s, i, 1); b = (c in ORD) ? ORD[c] : 0; chars++
+    if (b >= 32 && b < 127) { out = out c; i++; continue }
+    if (b == 9) { out = out " "; i++; continue }
+    if (b < 194 || b > 244) { out = out "?"; i++; continue }
+    need = (b < 224) ? 1 : ((b < 240) ? 2 : 3); ok = (i + need <= n)
+    for (j = 1; ok && j <= need; j++) { k = substr(s, i + j, 1); k = (k in ORD) ? ORD[k] : 0; if (k < 128 || k > 191) ok = 0 }
+    if (ok) {
+      b2 = ORD[substr(s, i + 1, 1)]
+      if ((b == 224 && b2 < 160) || (b == 237 && b2 > 159) || (b == 240 && b2 < 144) || (b == 244 && b2 > 143)) ok = 0
+    }
+    if (!ok) { out = out "?"; i++; continue }
+    c = substr(s, i, need + 1); i += need + 1
+    if ((b == 194 && b2 < 160) || (c in HIDE)) c = "?"
+    out = out c
+  }
+  return out
+}
+function b3(x, y, z) { return sprintf("%c%c%c", x, y, z) }
 BEGIN {
-  n = split("claude code|claude-code|cursor|cursor agent|cursoragent|cursor-agent|copilot|github copilot|copilot agent|copilot coding agent|copilot-swe-agent|devin ai|devin-ai|devin-ai-integration|codex|codex cli|openai codex|chatgpt|chatgpt codex|gemini|gemini cli|gemini code assist|google gemini|google jules|aider|windsurf|cascade|windsurf cascade|amp|sourcegraph amp|amazon q|amazon q developer|q developer|openhands|opencode|cline|roo code|tabnine|sweep|codegen|coderabbit|qodo", w, "|")
+  for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
+  MAXC = 200; MAXHITS = 20
+  B194 = sprintf("%c", 194); B225 = sprintf("%c", 225); B226 = sprintf("%c", 226); B227 = sprintf("%c", 227); B239 = sprintf("%c", 239)
+  B206 = sprintf("%c", 206); B207 = sprintf("%c", 207); B208 = sprintf("%c", 208); B209 = sprintf("%c", 209)
+  B210 = sprintf("%c", 210); B211 = sprintf("%c", 211); B212 = sprintf("%c", 212)
+  # Spaces: U+00A0, U+2000..U+200A, U+202F, U+205F, U+3000.
+  NSP = 0; SPC[++NSP] = sprintf("%c%c", 194, 160)
+  for (i = 128; i <= 138; i++) SPC[++NSP] = b3(226, 128, i)
+  SPC[++NSP] = b3(226, 128, 175); SPC[++NSP] = b3(226, 129, 159); SPC[++NSP] = b3(227, 128, 128)
+  # Removed: U+00AD, U+180E, U+200B..U+200F, U+202A..U+202E, U+2060..U+2064, U+2066..U+2069, U+FEFF.
+  NDEL = 0; DEL[++NDEL] = sprintf("%c%c", 194, 173); DEL[++NDEL] = b3(225, 160, 142); DEL[++NDEL] = b3(239, 187, 191)
+  for (i = 139; i <= 143; i++) DEL[++NDEL] = b3(226, 128, i)
+  for (i = 170; i <= 174; i++) DEL[++NDEL] = b3(226, 128, i)
+  for (i = 160; i <= 164; i++) DEL[++NDEL] = b3(226, 129, i)
+  for (i = 166; i <= 169; i++) DEL[++NDEL] = b3(226, 129, i)
+  for (i = 1; i <= NSP; i++) HIDE[SPC[i]] = 1
+  for (i = 1; i <= NDEL; i++) HIDE[DEL[i]] = 1
+  HIDE[b3(226, 128, 168)] = 1; HIDE[b3(226, 128, 169)] = 1
+  # FOLD: Cyrillic and Greek letters that look like Latin ones, as "lead second latin".
+  n = split("208 176 a|208 181 e|208 190 o|209 129 c|209 128 p|209 133 x|209 131 y|209 150 i|209 149 s|209 152 j|212 129 d|210 187 h|211 143 l|208 144 a|208 146 b|208 149 e|208 154 k|208 156 m|208 157 h|208 158 o|208 160 p|208 161 c|208 162 t|208 165 x|208 134 i|208 136 j|208 133 s|206 191 o|206 177 a|206 181 e|207 129 p|206 189 v|207 132 t|206 185 i|206 186 k|207 133 u|206 145 a|206 146 b|206 149 e|206 150 z|206 151 h|206 153 i|206 154 k|206 156 m|206 157 n|206 159 o|206 161 p|206 164 t|206 167 x|206 165 y", w, "|")
+  NFOLD = 0
+  for (i = 1; i <= n; i++) { split(w[i], p, " "); FOLDK[++NFOLD] = sprintf("%c%c", p[1] + 0, p[2] + 0); FOLDV[NFOLD] = p[3] }
+  n = split("claude code|claude-code|cursor|cursor agent|cursoragent|cursor-agent|copilot|github copilot|copilot agent|copilot coding agent|copilot-swe-agent|devin ai|devin-ai|devin-ai-integration|codex|codex cli|openai codex|chatgpt|chatgpt codex|gemini cli|gemini code assist|google gemini|google jules|windsurf|windsurf cascade|sourcegraph amp|amazon q|amazon q developer|q developer|openhands|opencode|roo code|tabnine|coderabbit", w, "|")
   for (i = 1; i <= n; i++) TOOL[w[i]] = 1
-  n = split("claude|devin|jules|kiro", w, "|"); for (i = 1; i <= n; i++) FIRST[w[i]] = 1
+  n = split("claude|devin|jules|kiro|gemini|aider|amp|cascade|sweep|qodo|cline|codegen", w, "|"); for (i = 1; i <= n; i++) NEED[w[i]] = 1
   # GitHub accounts "NAME[bot]" of AI coding tools only (dependabot[bot], renovate[bot], github-actions[bot] and every
   # other bot pass): the owner of the app read from the GitHub API (GET /apps/NAME, 2026-12-03), or the account seen next to
   # the own line of the tool in public commits. The source of each name is in the note of UAK-247 and the test table.
@@ -101,34 +203,39 @@ BEGIN {
   n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
   for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
   SCISSORS = "------------------------ >8 ------------------------"
-  RSEP = sprintf("%c", 30)
+  HDR = sprintf("%c", 30) tag " "
 }
-mode == "log" && substr($0, 1, 1) == RSEP { sha = substr($0, 2) " "; ln = 0; stop = 0; next }
+mode == "clean" { print clean($0); next }
+mode == "log" && index($0, HDR) == 1 { sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
 {
   ln++
   if (stop) next
   line = $0; sub(/\r$/, "", line)
   if (mode == "msg" && index(line, SCISSORS) && line !~ /^[ \t]*[A-Za-z0-9]/) { stop = 1; next }
-  if (ai_line(line)) { hits++; printf "  %sline %d: %s\n", sha, ln, line }
+  if (ai_line(line)) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", sha, ln, clean(line) }
 }
-END { exit hits ? 1 : 0 }'
+END { if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; exit hits ? 1 : 0 }'
 
-trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" "$TRAILERS_AWK"; }
+trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" -v tag= "$TRAILERS_AWK"; }
 
+# The commit header carries a tag nobody can know when writing a message, so a message line cannot pose as a header.
 trailers_scan_revs() {
-  git -c log.showSignature=false log --no-color --format='%x1e%h%n%B' "$@" | LC_ALL=C awk -v mode=log "$TRAILERS_AWK"
+  local tag="uak$$.${RANDOM:-0}.$(date +%s 2>/dev/null)"
+  git -c log.showSignature=false log --no-color --format="%x1e$tag %h%n%B" "$@" | LC_ALL=C awk -v mode=log -v tag="$tag" "$TRAILERS_AWK"
 }
+
+trailers_clean() { LC_ALL=C awk -v mode=clean -v tag= "$TRAILERS_AWK"; }
 
 trailers_zeros() { case "$1" in *[!0]*) return 1;; *) return 0;; esac; }
 
-# UAK_KEEP_AI_LINE=1: kept on purpose, one log line per kept line (WHAT is commit or push).
+# UAK_KEEP_AI_LINE=1: kept on purpose, one log line per named line (WHAT is commit or push), as shown: cleaned and cut.
 trailers_keep() {
   [ "${UAK_KEEP_AI_LINE:-}" = 1 ] || return 1
   local gd now who l
   gd=$(git rev-parse --git-common-dir 2>/dev/null) || gd=
-  now=$(date +%s 2>/dev/null); who=${UAK_HUMAN:-${UAK_AGENT:-human}}
+  now=$(date +%s 2>/dev/null); who=$(printf '%s' "${UAK_HUMAN:-${UAK_AGENT:-human}}" | LC_ALL=C tr -cd 'A-Za-z0-9._@+-')
   if [ -n "$gd" ]; then
-    while IFS= read -r l; do printf '%s %s %s %s\n' "$now" "$who" "$1" "${l#  }"; done <<EOF >> "$gd/uak-ai-line.log"
+    while IFS= read -r l; do printf '%s %s %s %s\n' "$now" "${who:-human}" "$1" "${l#  }"; done <<EOF >> "$gd/uak-ai-line.log"
 $2
 EOF
   fi
@@ -144,6 +251,7 @@ trailers_msg() {
   printf '%s\n' "This commit message names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history:" \
     "$hits" \
     "Remove the line and commit again (the message is kept in $f)." \
+    "Such a line is refused wherever it is in the message, indented or in a code block too (a '?' above stands for a hidden or control character). To quote one as an example, put it inside a sentence: only a line that starts with the trailer, or holds only \"Generated with …\" or a session link, is refused." \
     "To stop the tool writing it, turn its attribution off in the tool's settings. Claude Code: \"attribution\" in .claude/settings.json (the kit installs it; bash install.sh --update adds it to an older project); an instruction in the project or the session can still make it write the line, and this hook refuses it then too." \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git commit … (logged)." >&2
   return 1
@@ -151,10 +259,10 @@ trailers_msg() {
 
 trailers_range() {
   local base=${1:-} tip=${2:-} hits
-  git rev-parse -q --verify "$tip^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $tip is not a commit" >&2; return 2; }
+  git rev-parse -q --verify "$tip^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $(printf '%s' "$tip" | trailers_clean) is not a commit" >&2; return 2; }
   if [ -z "$base" ] || trailers_zeros "$base"; then set -- "$tip" --not --remotes
   else
-    git rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $base is not a commit" >&2; return 2; }
+    git rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $(printf '%s' "$base" | trailers_clean) is not a commit" >&2; return 2; }
     set -- "$base..$tip"
   fi
   hits=$(trailers_scan_revs "$@") && return 0
@@ -167,7 +275,7 @@ trailers_range() {
 # already has (old commits from before the kit) never blocks a push, and a thousand new commits are one git log. A
 # deletion sends nothing; a tag is read through the commit it names; a force push sends its rewritten commits, read so.
 trailers_pre_push() {
-  local refs lref lsha rref rsha revs= nots= hits base bounds out=
+  local refs lref lsha rref rsha revs= nots= hits base bounds out= rname where how
   refs=$(cat)
   while read -r lref lsha rref rsha; do
     [ -n "${rref:-}" ] && ! trailers_zeros "${lsha:-0}" || continue
@@ -196,17 +304,36 @@ EOF
       # shellcheck disable=SC2086
       if [ -n "$bounds" ]; then base=$(git log --no-walk --format=%h $bounds | head -n 1); else base=--root; fi
     fi
-    out="$out
-$rref (from ${lref#refs/heads/}):
+    rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
+    how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
+    case "$rref" in
+      refs/tags/*)
+        if trailers_zeros "${rsha:-0}"; then where="  The tag points at these commits, which are not on the remote yet: on the branch that holds them,"
+        else where="  The tag points at these commits: on the branch that holds them,"; fi
+        out="$out
+${rname%%
+*}:
 $hits
-  These commits are not on the remote yet, so rewriting them needs no force-push. On ${lref#refs/heads/}:
-    git rebase -i $base    then mark each commit above 'reword' and delete the line; or, as one commit:
+$where
+    $how;
+  then point the tag at the new commit (git tag -f $(printf '%s' "${rref#refs/tags/}" | trailers_clean) <new commit>, a local move) and push again.";;
+      *)
+        case "$lref" in refs/heads/*) where="On ${rname#*
+}:";; *) where="On the branch that holds them:";; esac
+        out="$out
+${rname%%
+*} (from ${rname#*
+}):
+$hits
+  These commits are not on the remote yet, so rewriting them needs no force-push. $where
+    $how; or, as one commit (a squash: the commits' own authors and dates are lost, the new one is yours, dated now):
     git reset --soft $base && git commit -m \"<the message, without the line>\"
-  then push again."
+  then push again.";;
+    esac
   done <<EOF
 $refs
 EOF
-  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history.$out" \
+  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history ('?' stands for a hidden or control character).$out" \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git push … (logged)." >&2
   return 1
 }
