@@ -88,10 +88,10 @@ def main():
                    f", {len(extra)} extra" + (f" ({gone})" if extra else "") +
                    "; run python3 scripts/kit_hashes.py and commit what it changes (never edit it by hand)")
             if os.environ.get("GITHUB_ACTIONS"):
-                # Workflow command; escaping as actions/toolkit command.ts: data % \r \n, a property also : and ,
+                # Workflow command; escaping as actions/toolkit command.ts (`escapeData`): % \r \n. The properties are
+                # constants without : or , (a path and a title), so they need only the same escape.
                 esc = lambda t: t.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
-                prop = lambda t: esc(t).replace(":", "%3A").replace(",", "%2C")
-                print(f"::error file={prop(rel)},title={prop('known-files.txt is stale')}::{esc(msg)}", flush=True)
+                print(f"::error file={esc(rel)},title={esc('known-files.txt is stale')}::{esc(msg)}", flush=True)
             print("kit_hashes: " + msg, file=sys.stderr)
             return 1
         print(f"kit_hashes: {len(hashes)} known versions, up to date")

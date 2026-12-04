@@ -6,6 +6,7 @@
   a_stale_list_is_an_annotation_in_ci    with GITHUB_ACTIONS set, stdout's first line is a GitHub error annotation
                                          (`::error file=...,title=...::message`, escaped as GitHub's toolkit does); the plain
                                          line follows on stderr; exit code 1
+  a_stale_list_escapes_what_a_file_name_can_carry  file names with %, a comma, a colon and a literal %0A::error:: stay one annotation
   a_current_list_is_quiet_as_before      a current file: one line on stdout, nothing on stderr, exit 0, in CI too
 Why: the first outside pull request (#170) edited known-files.txt by hand; CI printed a message nobody could act on.
 Syntax: https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands (error annotation); escaping
@@ -109,7 +110,7 @@ def a_stale_list_is_an_annotation_in_ci(tmp):
     lines = r.stdout.splitlines()
     expect(len(lines) == 1, "stdout is the annotation only: %r" % r.stdout)
     head, _, message = lines[0].partition("::error ")[2].partition("::")
-    expect(lines[0].startswith("::error file=" + LIST.replace(",", "%2C").replace(":", "%3A") + ",title="),
+    expect(lines[0].startswith("::error file=" + LIST + ",title="),
            "annotation starts '::error file=%s,title=': %r" % (LIST, lines[0]))
     props = dict(p.split("=", 1) for p in head.split(","))
     expect(set(props) == {"file", "title"} and props["file"] == LIST and props["title"], "properties: %r" % head)
@@ -119,6 +120,26 @@ def a_stale_list_is_an_annotation_in_ci(tmp):
     expect("\n" not in message and "\r" not in message, "one line")
     expect(r.stderr.splitlines() and FIX in r.stderr.splitlines()[0], "the plain line follows on stderr: %r" % r.stderr)
     return "annotation %d chars" % len(lines[0])
+
+
+def a_stale_list_escapes_what_a_file_name_can_carry(tmp):
+    """File names with % , : and a literal '%0A::error::' must not forge a second annotation or lose a character."""
+    names = {"a%0A::error::b.txt": "a%250A::error::b.txt", "co:lon,x.txt": "co:lon,x.txt", "p%25c.txt": "p%2525c.txt"}
+    if os.name == "nt":  # Windows cannot hold a colon in a file name
+        names = {"a%0A,error,b.txt": "a%250A,error,b.txt", "co,x.txt": "co,x.txt", "p%25c.txt": "p%2525c.txt"}
+    root = fixture(tmp, "esc", dict(FILES, **{n: n + "\n" for n in names}))
+    stale(root, list(names), 0)
+    r = run(root, ["--check"], ci=True)
+    expect(r.returncode == 1, "exit code is 1, got %d" % r.returncode)
+    lines = r.stdout.splitlines()
+    expect(len(lines) == 1 and lines[0].startswith("::error "), "stdout is exactly one '::error ' line: %r" % r.stdout)
+    expect("%0A" not in lines[0].partition("::error ")[2].partition("::")[2].replace("%250A", ""),
+           "no raw %%0A made from a file name: %r" % lines[0])
+    expect(lines[0].count("::") == 2 + sum(w.count("::") for w in names.values()), "no second '::' made by a name: %r" % lines[0])
+    for want in names.values():
+        expect(want in lines[0], "the name is escaped as %r: %r" % (want, lines[0]))
+    expect(lines[0].startswith("::error file=%s,title=known-files.txt is stale::" % LIST), "properties: %r" % lines[0])
+    return "names with %, comma, colon and %0A::error::"
 
 
 def a_current_list_is_quiet_as_before(tmp):
@@ -133,7 +154,8 @@ def a_current_list_is_quiet_as_before(tmp):
     return "quiet, plain and in CI"
 
 
-TESTS = [a_stale_list_says_the_fix_in_one_line, a_stale_list_is_an_annotation_in_ci, a_current_list_is_quiet_as_before]
+TESTS = [a_stale_list_says_the_fix_in_one_line, a_stale_list_is_an_annotation_in_ci,
+         a_stale_list_escapes_what_a_file_name_can_carry, a_current_list_is_quiet_as_before]
 
 
 def main():
