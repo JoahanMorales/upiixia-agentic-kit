@@ -16,7 +16,7 @@ set -u
 [ -z "${UAK_LG_OWED:-}" ] || { . "${0%/*}/lib/ledger.sh"; ledger_owed; }  # closes the ledger line (UAK-136)
 LC_ALL=C; export LC_ALL
 verify= agent=${UAK_LOOP_AGENT:-} prompt_file= max=5 minutes=0 tail_n=40 task= parallel=0 each=
-protect=$(. "${0%/*}/lib/tests.sh"; printf '%s' "$TF_PROTECT")  # the one table of test files (UAK-318)
+protect=$(. "$(cd "$(dirname "$0")" && pwd)/lib/tests.sh" 2>/dev/null; printf '%s' "${TF_PROTECT:-}")  # the one table of test files (UAK-318)
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --verify) verify=${2:-}; shift $(($# > 1 ? 2 : 1));;
@@ -34,6 +34,12 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 [ -n "$verify" ] || { printf 'loop: --verify CMD is required (a machine check; no verifier, no loop)\n' >&2; exit 2; }
+# An empty or broken table matches every file (or none): never run the loop on it, and never blame the agent for it.
+printf '' | grep -E "$protect" >/dev/null 2>&1; rc=$?
+if [ -z "$protect" ] || [ "$rc" -gt 1 ]; then
+  printf 'LOOP_STOP the table of test files is empty or unusable: %s must define TF_PROTECT as a valid regular expression (lib/tests.sh missing, unreadable or edited?). Restore that file from the kit, or pass --protect REGEX; nothing was run.\n' "$(cd "$(dirname "$0")" && pwd)/lib/tests.sh"
+  exit 3
+fi
 for n in "$max" "$minutes" "$tail_n" "$parallel"; do case "$n" in ''|*[!0-9]*) printf 'loop: numeric options need integers\n' >&2; exit 2;; esac; done
 [ -z "$prompt_file" ] || [ -f "$prompt_file" ] || { printf 'loop: --prompt %s not found\n' "$prompt_file" >&2; exit 2; }
 [ "$parallel" -eq 0 ] || { [ -n "$each" ] && [ -n "$agent" ]; } || { printf 'loop: --parallel needs --each "CMD {}" and --agent\n' >&2; exit 2; }

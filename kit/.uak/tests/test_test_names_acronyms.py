@@ -5,6 +5,8 @@ uppercase letter) made the name a non-test: "tests only grow" did not guard it a
 shorter copy of the table with no Swift, Java or Kotlin names at all. Now `loop` reads TF_PROTECT from lib/tests.sh.
 OLD_PROTECT below is main's table (before this task), kept as data: the widening may add names, never lose one."""
 import argparse
+import os
+import shutil
 import subprocess
 import tempfile
 import time
@@ -59,7 +61,7 @@ def loop_table():
     src = (PKG / ".uak/bin/loop").read_text(encoding="utf-8").splitlines()
     line = [x for x in src if x.startswith("protect=")]
     expect(len(line) == 1, "loop must set protect= on exactly one line, found %d" % len(line))
-    return run('cd "%s/.uak/bin" && set -u && %s; printf "%%s" "$protect"' % (PKG.as_posix(), line[0].split("  # ")[0].replace("${0%/*}", ".")))
+    return run('cd "%s/.uak/bin" && set -u && %s; printf "%%s" "$protect"' % (PKG.as_posix(), line[0].split("  # ")[0].replace("$0", "./loop")))
 
 
 def git(repo, *args):
@@ -158,7 +160,93 @@ def the_old_names_keep_their_answers(tmp):
     return "%d names, %d added, 0 lost" % (len(names), len(added))
 
 
-TESTS = [acronym_test_names_are_test_files, loop_and_done_protect_the_same_files, the_old_names_keep_their_answers]
+def kit_copy(tmp, folder="kit"):
+    """A copy of the package's bin folder, where lib/tests.sh may be spoiled: returns the path of its `loop`."""
+    dst = tmp / folder / ".uak"
+    shutil.copytree(PKG / ".uak/bin", dst / "bin")
+    return dst / "bin"
+
+
+def work_repo(tmp):
+    repo = tmp / "work"
+    repo.mkdir(exist_ok=True)
+    git(repo, "init", "-q", "-b", "main")
+    (repo / "src").mkdir(exist_ok=True)
+    (repo / "src/a.py").write_bytes(b"x\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "base")
+    return repo
+
+
+AGENT = "echo y >> src/a.py"
+
+
+def loop_out(binfolder, repo, how="abs"):
+    """Run loop with an agent that edits a source file; `how`: abs path, from inside bin, or relative from the repo."""
+    cmd = 'bash "%s/loop" --verify "exit 1" --agent "%s" --max 2' % (binfolder.as_posix(), AGENT)
+    cwd = repo
+    if how == "inside":
+        cmd, cwd = 'bash loop --verify "exit 1" --agent "echo y >> %s/src/a.py" --max 2' % repo.as_posix(), binfolder
+    r = subprocess.run([BASH, "-c", cmd], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+    return r.returncode, r.stdout + r.stderr
+
+
+def loop_stops_when_the_table_is_unusable(tmp):
+    """A missing, unreadable, garbled or empty lib/tests.sh stops the loop with a sentence that names that file, exit 3,
+    and never the 'agent edited a test' sentence (an empty table matched every file)."""
+    cases = {"missing": None, "empty file": "", "garbled": "TF_PROTECT=(((\n", "empty table": "TF_PROTECT=''\n",
+             "bad regex": "TF_PROTECT='((('\n", "unset": "x=1\n"}
+    if os.name != "nt" and os.geteuid() != 0:
+        cases["unreadable"] = "TF_PROTECT='x'\n"
+    bad = []
+    for i, (name, body) in enumerate(cases.items()):
+        sub = tmp / str(i)
+        sub.mkdir()
+        b = kit_copy(sub)
+        lib = b / "lib/tests.sh"
+        if body is None:
+            lib.unlink()
+        else:
+            lib.write_bytes(body.encode("utf-8"))
+            if name == "unreadable":
+                lib.chmod(0)
+        rc, out = loop_out(b, work_repo(sub))
+        if name == "unreadable":
+            lib.chmod(0o644)
+        if not (rc == 3 and "LOOP_STOP the table of test files" in out and "lib/tests.sh" in out and "verifier edited" not in out):
+            bad.append("%s: exit %s, %s" % (name, rc, out.strip()[:200]))
+    expect(not bad, "%d case(s) wrong:\n%s" % (len(bad), "\n".join(bad)))
+    return "%d spoiled tables" % len(cases)
+
+
+def loop_finds_the_table_from_any_folder(tmp):
+    """The table is read from loop's own folder: started from inside bin (the kit's own repo), from another folder, or through a
+    path with a space, a good table protects tests and a source edit is not 'a test edited'."""
+    ways = [("kit", "outside"), ("a folder with space", "outside"), ("kit", "inside"), ("a folder with space", "inside")]
+    for i, (folder, where) in enumerate(ways):
+        sub = tmp / str(i)
+        sub.mkdir()
+        repo = work_repo(sub)
+        (repo / "tests").mkdir()
+        (repo / "tests/t.py").write_bytes(b"x\n")
+        git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "t")
+        b = kit_copy(repo if where == "inside" else sub, folder)
+        if where == "inside":  # git ls-files lists from the folder loop runs in: the protected file must be under it
+            (b / "tests").mkdir()
+            (b / "tests/t.py").write_bytes(b"x\n")
+            git(repo, "add", "-f", "-A"); git(repo, "commit", "-q", "-m", "t2")
+        tests_root = b if where == "inside" else repo
+        for edited, want_stop in (("src/a.py", False), ("tests/t.py", True)):
+            cmd = 'bash %s --verify "exit 1" --agent "echo y >> \\"%s/%s\\"" --max 2' % (
+                "loop" if where == "inside" else '"%s/loop"' % b.as_posix(), (repo if edited.startswith("src") else tests_root).as_posix(), edited)
+            r = subprocess.run([BASH, "-c", cmd], cwd=b if where == "inside" else repo, capture_output=True, text=True, encoding="utf-8")
+            out = r.stdout + r.stderr
+            expect(("verifier edited" in out) == want_stop and "the table of test files" not in out and "Not a directory" not in out
+                   and "unbound" not in out, "%s/%s editing %s: %s" % (folder, where, edited, out.strip()[:300]))
+    return "%d ways to start it" % len(ways)
+
+
+TESTS = [acronym_test_names_are_test_files, loop_and_done_protect_the_same_files, the_old_names_keep_their_answers,
+         loop_stops_when_the_table_is_unusable, loop_finds_the_table_from_any_folder]
 
 
 def main():
