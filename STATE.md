@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796395936
+Updated: 1796395955
 AVAILABLE: (30; last 12) ... UAK-298 UAK-299 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 
 CLAIMED: UAK-259 UAK-261 UAK-265 UAK-268 UAK-280 UAK-283 UAK-296 
 BLOCKED: -
@@ -16,7 +16,7 @@ UAK-259 | CLAIMED | kit-a12 | until 1796368475 (EXPIRED: release --expired --rea
 UAK-260 | REVIEW | kit-a9 | until 1796469963
 UAK-261 | CLAIMED | kit-a13 | until 1796452364
 UAK-265 | CLAIMED | kit-a14 | until 1796372213 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-267 | REVIEW | kit-a17 | until 1796449031
+UAK-267 | REVIEW | kit-a17 | until 1796482355
 UAK-268 | CLAIMED | kit-a18 | until 1796372181 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-271 | REVIEW | kit-a19 | until 1796458816
 UAK-272 | REVIEW | kit-a20 | until 1796482215
