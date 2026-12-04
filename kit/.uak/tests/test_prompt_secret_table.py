@@ -231,8 +231,10 @@ TESTS = [code_that_reads_a_password_passes, a_placeholder_password_passes, a_rea
 # Mexico_lindo`, held back before UAK-251, reached the agent; `getenv(x)hunter2` passed as code; a 100 KB message with a
 # password near its end took 16 to 23 s (`${text#*"$p"}` cut the whole message once per match). And the scan never
 # looked for a database address with a password, an Authorization line, curl -u, a JWT, npm, Hugging Face, Slack app and
-# SendGrid tokens, an AWS secret on its line, SECRET_KEY= and NAME_KEY= or NAME_TOKEN=, a password in JSON, CONTRASEÑA
-# in capitals, or a password of plain words in quotes. Found while building this test (2026-12-04): through the hook,
+# SendGrid tokens, an AWS secret on its line, or CONTRASEÑA in capitals: kinds with a fixed shape only. The rules that
+# guess (a name ending in _KEY, _TOKEN or _SECRET with any value, a password in JSON, plain words in quotes) held back
+# ordinary code in the first review (`const API_KEY = import.meta.env.VITE_API_KEY`, a pasted .env.example) and were
+# removed (the human, 2026-12-04): main's answer stands there. Found while building this test (2026-12-04): through the hook,
 # where a newline is the two characters \n, a key or a password at the start of any line but the first reached the
 # agent (`line one\n` + a key: the n before it is a letter, and no word boundary saw it).
 # `nothing_held_back_today_passes` runs main's check_prompt of 2026-12-04 (kept below as data: an installed kit has no
@@ -331,33 +333,20 @@ HELD = [
     ("token", "sendgrid " + SENDGRID, "SendGrid key"),
     ("token", "aws_secret_access_key = " + AWS_SECRET, "AWS secret key"),
     ("token", "AWS_SECRET_ACCESS_KEY=" + AWS_SECRET, "AWS secret key"),
-    ("token", "aws_secret_access_key = short-but-real", "AWS secret key"),
-    ("token", "SECRET_KEY=django-insecure-" + mixed(20, 325), "secret key"),
-    ("token", "SECRET_KEY = 'dev'", "secret key"),
-    ("token", "app.secret_key = 'my flask secret'", "secret key"),
-    ("token", "export OPENAI_KEY=abc123", "secret key"),
-    ("token", "export ANTHROPIC_TOKEN=whatever", "token"),
-    ("token", "GITHUB_TOKEN=abcdef", "token"),
-    ("token", "export STRIPE_SECRET=" + mixed(16, 326), "secret key"),
-    ("token", "export API_KEY=$OTHER-prod", "secret key"),
-    ("token", 'API_KEY = os.getenv("API_KEY") or "abc123"', "secret key"),
-    ("token", "API_KEY=<your-key>x", "secret key"),
     # Placeholders of x's in a key's shape: held back before (the other readers let them pass), and still.
     ("token", "use " + SK + "proj-" + "x" * 40, "API key"),
     ("token", "s" + "k_live_" + "x" * 20, "Stripe key"),
-    ("json", '{"password": "secreto"}', "password"),
-    ("json", '{"password":"hunter_two"}', "password"),
-    ("json", "{'password': 'S3cr3t'}", "password"),
-    ("json", '{"user": "ana", "password": "correct horse battery staple"}', "password"),
-    ("json", '"contraseña": "perro fido"', "password"),
-    ("json", "CONTRASEÑA: Hunter2024!", "password"),
-    ("json", "CONTRASEÑA = Mexico#1", "password"),
-    ("json", "LA CONTRASEÑA ES Mexico_lindo", "password"),
-    ("json", 'my password is "correct horse battery"', "password"),
-    ("json", "password: 'plain words here'", "password"),
-    ("json", "la contraseña es 'mi perro fido'", "password"),
-    ("json", 'password = "hunter_two"', "password"),
-    ("json", "password: `secreto`", "password"),
+    # The key word in capitals with its accent (main folds only ASCII).
+    ("token", "CONTRASEÑA: Hunter2024!", "password"),
+    ("token", "CONTRASEÑA = Mexico#1", "password"),
+    ("token", "LA CONTRASEÑA ES Mexico_lindo", "password"),
+    # A placeholder after Bearer or curl -u passes; text glued to it does not.
+    ("header", "Authorization: Bearer password1", "Authorization header"),
+    ("header", "curl -u admin:<password>x https://x", "password in curl -u"),
+    ("header", "Authorization: Basic <dXNlcjpwYXNz!>", "Authorization header"),
+    ("address", "postgres" + "://user:<password>x@db/app", "address with a password"),
+    ("address", "postgres" + "://user:passwords@db/app", "address with a password"),
+    ("address", "postgres" + "://user:${DB_PASS}2@db/app", "address with a password"),
 ]
 # (tag, text): passes. What the task names, and what passed after UAK-251 and still must.
 PASSES = [
@@ -427,10 +416,32 @@ PASSES = [
     ("json", '{"type": "password", "label": "Password"}'),
     ("json", '<input type="password" name="password">'),
     ("json", "password: string"),
+    # An address or a header whose password is a placeholder, and prose after Authorization: (the human, 2026-12-04).
+    ("address", "postgres" + "://<username>:<password>@host/db"),
+    ("address", "postgres" + "://user:password@localhost:5432/app"),
+    ("address", "mysql" + "://root:${MYSQL_PASSWORD}@db/app"),
+    ("address", "redis" + "://:$REDIS_PASSWORD@cache:6379"),
+    ("address", "mongodb+srv" + "://admin:********@cluster0.example.net/app"),
+    ("address", "amqp" + "://guest:changeme@rabbit:5672"),
+    ("address", "https" + "://user:example@git.example.com/x.git"),
+    ("address", "postgres" + "://USER:SECRET@db/app"),
+    ("header", "the Authorization: header is required"),
+    ("header", "Authorization: Basically the token goes in a header"),
+    ("header", "Authorization: Token <your-token>"),
+    ("header", "curl -H 'Authorization: Basic <base64>' https://x"),
+    ("header", "curl -u user:pass https://api.example.com"),
+    ("header", "curl -u admin:password https://x"),
+    ("header", "curl -u $USER:<password> https://x"),
+    # What the rules that guess held back (removed, 2026-12-04): judged as main judges them.
+    ("token", "const API_KEY = import.meta.env.VITE_API_KEY"),
+    ("token", "SECRET_KEY = None"),
+    ("token", "API_KEY=your_api_key_here"),
+    ("json", '{"password": "${DB_PASS}"}'),
+    ("json", '{"password": "********"}'),
 ]
 
 
-def check_many(ctx, texts, fn=None):
+def check_many(ctx, texts, fn=None, timeout=1800):
     """[(exit code, first line of stderr)] of check_prompt over each text, in one bash: the function as the guard (or
     FN) defines it, with `exit 2` read as `return 2` and the black box left out. Each text goes through a file: a
     Windows command line is globbed and its quotes rewritten."""
@@ -444,7 +455,7 @@ def check_many(ctx, texts, fn=None):
              'while IFS= read -r -d "" t; do check_prompt "$t" 2> err.txt; rc=$?; line=; '
              'IFS= read -r line < err.txt || :; printf "%s\\t%s\\n" "$rc" "$line"; done < "$2"')
     out = subprocess.run([ctx["bash"], "-c", drive, "drive", "fn-%d.sh" % n, "in-%d" % n], capture_output=True,
-                         cwd=str(ctx["tmp"]), env=env(), timeout=1800)
+                         cwd=str(ctx["tmp"]), env=env(), timeout=timeout)
     rows = out.stdout.decode("utf-8", "replace").split("\n")[:-1]
     expect(len(rows) == len(texts), "the driver answered %d of %d texts: %s" % (len(rows), len(texts),
                                                                                out.stderr.decode("utf-8", "replace")[-400:]))
@@ -507,10 +518,6 @@ def an_address_with_a_password_is_held_back(ctx):
 
 def a_bearer_line_is_held_back(ctx):
     return rows_named(ctx, ("header",))
-
-
-def a_password_in_json_is_held_back(ctx):
-    return rows_named(ctx, ("json",))
 
 
 def a_token_of_another_service_is_held_back(ctx):
@@ -582,7 +589,7 @@ INTENDED_PASSES = {}
 INTENDED_COUNT = 0
 
 # Every key shape the three readers know, and the shapes this task adds, in every placement: what stands before or
-# after it (UAK-252's placements and glue), in a sentence, after a key word, in JSON, on a second line as the hook
+# after it (UAK-252's placements and glue), in a sentence, after a key word, in a JSON string, on a second line as the hook
 # gives it (\n) or as a person types it.
 KEY_SHAPES = list(agree.KEYS) + NEW_KEYS
 MORE_PLACES = [("password: ", ""), ("the key is ", "."), ('{"k": "', '"}'), ("export X=", ""), ("line one\\n", ""),
@@ -609,7 +616,8 @@ PASSWORD_TEMPLATES = ["password: %s", "password=%s", "Password = %s", "PASSWORD:
                       "password: %s, user: ana", "password is: %s", "the root password is %s", "the password is %s.",
                       "la contraseña es %s, ok", "password: %s.", "password: %s)", "password = %s;", "(password: %s)"]
 PASSWORD_VALUES = REAL_PASSWORDS + ACCEPTED + ["Mexico lindo", "correct horse battery", "${DB_PASSWORD}", "<your-password>",
-                                               "********", "obligatoria", 'os.getenv("X")', "getenv(x)hunter2", "abc12"]
+                                               "********", "obligatoria", 'os.getenv("X")', "getenv(x)hunter2", "abc12",
+                                               "<api2key>"]
 
 
 def differential_inputs(wide=False):
@@ -655,7 +663,7 @@ def differential(ctx, wide=False):
 
 # Where this task holds back what main let pass: its named kinds and sentences (tags of HELD), the key shapes that
 # secret_like and secret-scan refuse, and keys or passwords placed where main missed them (glued, a hook's second line).
-GAINED_TAGS = {"sentence", "lookup", "address", "header", "token", "json", "key", "password", "random"} | NEW_HELD
+GAINED_TAGS = {"sentence", "lookup", "address", "header", "token", "key", "password", "random"} | NEW_HELD
 
 
 def nothing_held_back_today_passes(ctx, wide=None):
@@ -679,7 +687,7 @@ def nothing_held_back_today_passes(ctx, wide=None):
 def what_passed_still_passes(ctx):
     """Every row that must pass (the task's, this file's, the review's that main let pass and no new kind names) passes,
     and the review rows get main's answer except where this task holds back more on purpose."""
-    rows = [t for _, t in PASSES] + [t for _, t in PASS]
+    rows = [t for _, t in PASSES] + [t for _, t in PASS] + [t for t, k in ORDINARY if k is None]
     got = check_many(ctx, rows)
     wrong = ["%r -> rc %d %s" % (t, rc, kind_of(line)) for t, (rc, line) in zip(rows, got) if rc != 0]
     texts = [t for _, t in REVIEW]
@@ -702,7 +710,8 @@ def a_line_of_a_hook_message_is_read(ctx):
     cases = [("first line\n" + key, "API key", 2, 1), ("hola\npassword: hunter2!", "password", 2, 1),
              ("a\nb\n  " + NPM + " c", "npm token", 3, 3), ("x\n" + "DATABASE_URL=" + ADDRESSES[0], "address with a password", 2, 14),
              ("uno\ndos\nla contraseña es Mexico_lindo", "password", 3, 4),
-             ("set it:\nexport GITHUB_TOKEN=abc", "token", 2, 1), ("x\n\tSECRET_KEY='dev'", "secret key", 2, 2)]
+             ("set it:\nAuthorization: Bearer " + mixed(30, 354), "Authorization header", 2, 1),
+             ("x\n\tcurl -u admin:hunter2 https://x", "password in curl -u", 2, 7)]
     wrong = []
     for text, kind, line, col in cases:
         for how in (hook, check_file):
@@ -723,10 +732,10 @@ def what_is_shown_is_clean(ctx):
     prefix or key word: at most one character of a long token, none of a password. No control character reaches the
     terminal, whatever surrounds the secret (read as bytes)."""
     cases = [("the password is hunter_two", "pass"), ("la contraseña es Mexico_lindo", "cont"), ("CONTRASEÑA: Hunter2024!", "CONT"),
-             ('{"password": "secreto"}', "pass"), ("DATABASE_URL=" + ADDRESSES[0], "post"), ("token " + JWT, JWT[:4]),
+             ("DATABASE_URL=" + ADDRESSES[0], "post"), ("token " + JWT, JWT[:4]),
              ("x " + NPM, "npm_"), ("x " + HF, HF[:4]), ("x " + SENDGRID, SENDGRID[:4]), ("x " + XAPP, "xapp"),
              ("Authorization: Bearer " + mixed(30, 351), "Auth"), ("curl -u admin:hunter2 x", "-u "),
-             ("export OPENAI_KEY=abc123", "expo"), ("GITHUB_TOKEN=abcdef", "GITH"), ("aws_secret_access_key = " + AWS_SECRET, "aws_")]
+             ("aws_secret_access_key = " + AWS_SECRET, "aws_")]
     wrong = []
     for text, four in cases:
         out = check_file(ctx, text)
@@ -835,9 +844,205 @@ def a_long_message_is_answered_quickly(ctx):
     return "; ".join(said)
 
 
+# ---- ordinary code and examples: what main lets pass still passes, but for the fixed shapes, each named ----
+
+VITE = """import { createClient } from '@supabase/supabase-js'
+import axios from 'axios'
+
+const SUPABASE_URL = import.meta.env.VITE_SUPABASE_URL
+const SUPABASE_KEY = import.meta.env.VITE_SUPABASE_ANON_KEY
+const API_KEY = import.meta.env.VITE_API_KEY
+const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:3000'
+
+export const supabase = createClient(SUPABASE_URL, SUPABASE_KEY)
+
+export async function getItems() {
+  const res = await fetch(`${API_URL}/items`, {
+    headers: { Authorization: `Bearer ${API_KEY}`, 'Content-Type': 'application/json' },
+  })
+  return res.json()
+}
+
+export const api = axios.create({ baseURL: API_URL, headers: { 'X-API-Key': API_KEY } })"""
+DJANGO = """import os
+from pathlib import Path
+from decouple import config
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+SECRET_KEY = config('SECRET_KEY')
+DEBUG = config('DEBUG', default=False, cast=bool)
+ALLOWED_HOSTS = ['localhost', '127.0.0.1']
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.postgresql',
+        'NAME': os.environ.get('DB_NAME', 'app'),
+        'USER': os.environ.get('DB_USER', 'postgres'),
+        'PASSWORD': os.environ.get('DB_PASSWORD'),
+        'HOST': os.environ.get('DB_HOST', 'localhost'),
+        'PORT': '5432',
+    }
+}
+AUTH_PASSWORD_VALIDATORS = [
+    {'NAME': 'django.contrib.auth.password_validation.MinimumLengthValidator'},
+]
+STRIPE_SECRET_KEY = os.environ["STRIPE_SECRET_KEY"]
+SECRET_KEY = env('SECRET_KEY')
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD")"""
+ENV_EXAMPLE = """# Copy to .env and fill in your own values
+PORT=3000
+DATABASE_URL=postgres://user:password@localhost:5432/app
+OPENAI_API_KEY=your-key-here
+API_KEY=your_api_key_here
+SECRET_KEY=changeme
+STRIPE_SECRET_KEY=
+JWT_SECRET=YOUR_JWT_SECRET
+GITHUB_TOKEN=xxxxxxxx
+SESSION_SECRET=<random-string>"""
+COMPOSE = """services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: app
+    ports:
+      - "5432:5432"
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgres://postgres:${POSTGRES_PASSWORD}@db:5432/app
+      REDIS_URL: redis://cache:6379/0
+      API_KEY: ${API_KEY}
+    depends_on: [db, cache]
+  cache:
+    image: redis:7"""
+JSON_PLACEHOLDERS = """{
+  "database": {
+    "host": "localhost",
+    "user": "app",
+    "password": "${DB_PASSWORD}",
+    "port": 5432
+  },
+  "api": {"key": "<your-api-key>", "token": "********"},
+  "smtp": {"password": "", "user": "noreply@example.com"}
+}"""
+HOWTO = ("How do I call the API with basic auth? The docs say `curl -u user:pass https://api.example.com/v1/items` "
+         "but I get a 401, and with -H 'Authorization: Basic <base64>' too.")
+SNIPPETS = [VITE, DJANGO, ENV_EXAMPLE, COMPOSE, JSON_PLACEHOLDERS, HOWTO]
+ORDINARY_LINES = [
+    # JavaScript and TypeScript
+    "const password = req.body.password;", "const hash = await bcrypt.hash(password, 10)",
+    "const token = jwt.sign({ id: user.id }, process.env.JWT_SECRET, { expiresIn: '1h' })",
+    "headers: { Authorization: 'Bearer ' + token }", "axios.defaults.headers.common['Authorization'] = `Bearer ${token}`",
+    "localStorage.setItem('token', data.token)", "const API_KEY = process.env.API_KEY || ''",
+    "export const STRIPE_KEY = process.env.STRIPE_PUBLISHABLE_KEY!", '<input type="password" placeholder="Contraseña" />',
+    "if (password !== confirmPassword) setError('Passwords do not match')", "const { email, password } = await req.json()",
+    "res.cookie('token', token, { httpOnly: true, secure: true })", "const API_KEY = import.meta.env.VITE_API_KEY",
+    # Python
+    "password = getpass.getpass()", "user.set_password(form.cleaned_data['password'])",
+    'SECRET_KEY = os.environ["SECRET_KEY"]', 'API_KEY = os.getenv("API_KEY")', "SECRET_KEY = None",
+    "STRIPE_SECRET_KEY = None", "SECRET_KEY = config('SECRET_KEY')", "SECRET_KEY = env('SECRET_KEY')",
+    'token = request.headers.get("Authorization", "").removeprefix("Bearer ")', "MAX_TOKEN=100",
+    "hashed = bcrypt.hashpw(password.encode(), bcrypt.gensalt())", "class LoginForm(forms.Form): password = forms.CharField()",
+    # shell and .env
+    "SECRET_KEY=$(openssl rand -hex 32)", "export GITHUB_TOKEN=$(cat ~/.token)", "SSH_KEY=~/.ssh/id_rsa",
+    "OPENAI_API_KEY=your-key-here", "API_KEY=YOUR_API_KEY", "SECRET_KEY=changeme", "API_KEY=xxxxxxxx",
+    "API_KEY=your_api_key_here", "export DATABASE_URL=postgres://localhost/app", "psql -h localhost -U postgres -W",
+    "docker login -u myuser --password-stdin < token.txt", "git push -u origin feature/login",
+    'ssh-keygen -t ed25519 -C "you@example.com"', 'curl -H "Authorization: Bearer $TOKEN" https://api.example.com/me',
+    'curl -u "$USER:$PASS" https://api.example.com', "mysql -u root -p", "export API_KEY=$OTHER",
+    # JSON and YAML
+    '{"password": "${DB_PASS}"}', '{"password": "********"}', '{"password": "<your-password>"}',
+    '"token": "${GITHUB_TOKEN}",', "password: ${DB_PASSWORD}", "  POSTGRES_PASSWORD: example",
+    # SQL
+    "CREATE TABLE users (id serial primary key, email text unique, password_hash text not null);",
+    "SELECT id, email FROM users WHERE email = $1 AND deleted_at IS NULL;",
+    # prose, in both languages
+    "¿Cómo guardo la contraseña con bcrypt en Node?", "the login form says the password is required",
+    "El campo contraseña es obligatorio", "Where should I put the API key in a Vite app?",
+    "the Authorization: header is required", "use postgres://user:password@localhost/app in your .env",
+    "the token expires after an hour and the refresh token after a week",
+]
+# Rows of a fixed-shape kind: main lets them pass, this one holds them back with the kind named.
+ORDINARY_HELD = [
+    ("DATABASE_URL=postgres" + "://app:" + "s3cret" + "Pass@db:5432/app", "address with a password"),
+    ("curl -u admin:" + "Adm1n" + "2024 https://api.example.com", "password in curl -u"),
+    ("Authorization: Bearer " + "abc123" + "def456ghi789", "Authorization header"),
+    ("CONTRASEÑA: " + "Hunter" + "2024!", "password"),
+]
+
+
+def ordinary_rows():
+    rows, seen = [], set()
+    for t in SNIPPETS + [line for snip in SNIPPETS for line in snip.split("\n")] + ORDINARY_LINES:
+        if t.strip() and t not in seen:
+            seen.add(t)
+            rows.append((t, None))
+    return rows + ORDINARY_HELD
+
+
+ORDINARY = ordinary_rows()
+
+
+def ordinary_code_and_examples_pass_as_on_main(ctx):
+    """At least 100 lines of ordinary code and examples (a Vite snippet, a Django settings file, a pasted .env.example,
+    a docker-compose file, JSON with placeholders, a how-to with curl -u user:pass), each whole and line by line: main
+    lets every one pass, and so does this one, but for the rows of a fixed shape, each held back with its kind. The
+    whole snippets go through the hook too."""
+    texts = [t for t, _ in ORDINARY]
+    before = check_many(ctx, texts, MAIN_CHECK_PROMPT)
+    after = check_many(ctx, texts)
+    wrong = []
+    for (t, kind), (b, _), (a, line) in zip(ORDINARY, before, after):
+        if b != 0:
+            wrong.append("main holds back %r" % agree.shown(t))
+        elif kind is None and a != 0:
+            wrong.append("held back now (%s): %r" % (kind_of(line), agree.shown(t)))
+        elif kind is not None and (a != 2 or kind_of(line) != kind):
+            wrong.append("%r: rc %d %s, want %s" % (agree.shown(t), a, kind_of(line), kind))
+    # Not the docker-compose file: through the hook its newlines are \n, and main holds back
+    # `POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}\n` as it came, as this one does (a follow-up, not a rule of this task).
+    for snip in [x for x in SNIPPETS if x is not COMPOSE]:
+        out = hook(ctx, snip)
+        if out.returncode != 0:
+            wrong.append("the hook held back %r: %s" % (snip[:40], out.stderr[:160]))
+    expect(len(ORDINARY) - len(ORDINARY_HELD) >= 100 and not wrong, "; ".join(wrong[:40]) or "%d rows" % len(ORDINARY))
+    return "%d rows (%d snippets whole and by line) pass as on main; %d of a fixed shape held back, each named" % (
+        len(ORDINARY) - len(ORDINARY_HELD), len(SNIPPETS), len(ORDINARY_HELD))
+
+
+def a_value_across_two_pieces_is_read(ctx):
+    """The text is read in pieces of 4 KB, a place in a window of three: a key word, a value, a header or the quote of a
+    default that crosses from one piece to the next is read whole. Without the window the value is cut where its piece
+    ends (it passes), or the search for the next place stops moving (it hangs: a time limit makes that a failure)."""
+    targets = [("password: hunter2!x", "password"), ("Authorization: Bearer " + mixed(30, 356), "Authorization header"),
+               ("curl -u admin:hunter2 x", "password in curl -u"),
+               ('password: process.env.DB_PASSWORD || "hunter2!"', "password")]
+    plain = "the build passed and the parser keeps the last line of the file " * 400
+    passing = "password: process.env.DB_PASSWORD ok\n" * 200
+    texts, kinds = [], []
+    for target, kind in targets:
+        for cut in range(1, len(target)):   # every place, in two pieces
+            texts.append(plain[:4096 - cut - 1] + "\n" + target + "\n" + plain[:10])
+            kinds.append(kind)
+        for cut in sorted(set((1, 3, len(target) // 2, len(target) - 3, len(target) - 1))):
+            for fill in (plain, passing):   # after matches that pass, and more than three pieces after it
+                texts.append(fill[:4096 - cut - 1] + "\n" + target + "\n" + plain[:16000])
+                kinds.append(kind)
+    started = time.monotonic()
+    got = check_many(ctx, texts, timeout=180)
+    took = time.monotonic() - started
+    wrong = ["%s cut at %d: rc %d %s" % (k, len(t.split("\n")[0]), rc, kind_of(line))
+             for t, k, (rc, line) in zip(texts, kinds, got) if rc != 2 or kind_of(line) != k]
+    expect(not wrong, "; ".join(wrong[:20]))
+    return "%d texts, each crossing a piece's end at its key word, value or quote, held back with their kind (%.1f s)" % (
+        len(texts), took)
+
+
 TESTS += [a_password_said_in_a_sentence_is_held_back, a_value_must_be_the_lookup, a_long_message_is_answered_quickly,
           a_match_costs_the_same_in_a_longer_message, an_address_with_a_password_is_held_back, a_bearer_line_is_held_back, a_token_of_another_service_is_held_back,
-          a_password_in_json_is_held_back, what_passed_still_passes, nothing_held_back_today_passes,
+          ordinary_code_and_examples_pass_as_on_main, a_value_across_two_pieces_is_read, what_passed_still_passes, nothing_held_back_today_passes,
           a_line_of_a_hook_message_is_read, what_is_shown_is_clean]
 
 
