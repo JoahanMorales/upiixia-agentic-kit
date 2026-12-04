@@ -53,14 +53,19 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
   # shellcheck disable=SC2012
   tests=$(LC_ALL=C ls -1 .uak/tests 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$' || :)
   [ -n "$tests" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: no .uak/tests/test_*.py found.' >&2; exit 2; }
-  # UAK-267. The rule: a test file is left out only when its content is a version the kit shipped (its Git blob hash, as it
-  # is or without CRs, is in .uak/settings/known-files.txt) and it imports a test_* module .uak/tests does not have; every
-  # other file runs, and a failing import fails loudly. Why: a kit test without the kit's suite (test_hack, a sibling
-  # test_*.py) dies with ModuleNotFoundError, which says nothing about the project; but a gate must never hide a project's
-  # own test (an import in a helper, under `if False:`, a typo), so identity is by content, never by name: a project file
-  # named like a kit test runs, and a kit test edited here is the project's and runs. When the list cannot be read (missing,
-  # not a file, unreadable, no hash, a line that is not a hash) nothing is left out, said in one line. Only the files the
-  # import rule would leave out are hashed. A file needs a module when the import is read by parsing (ast),
+  # UAK-267. The rule: a test file that needs a test_* module .uak/tests does not have is left out when its content is a
+  # version the kit shipped (its Git blob hash, as it is or without CRs, is in .uak/settings/known-files.txt), or when the
+  # missing module is test_hack, the kit suite's helper, imported by a statement that runs when the file loads (directly or
+  # through present files). Every other file runs, and a failing import fails loudly. Why: a kit test kept by a light install
+  # (prune_known keeps the ones the project edited) without test_hack dies with ModuleNotFoundError, which says nothing about
+  # the project (v6.9.0); but a gate must never hide a project's own test, so the import of any other module is no reason
+  # unless the content is the kit's (identity by content, never by name), and an import of test_hack counts only when it runs
+  # at load: at module level, in a try's body (guard rules below), else or finally, a with, a class or `if __name__ ==
+  # "__main__":`; never in a function, another if (`if False:`, TYPE_CHECKING), a loop or an except. Known limit: known-files
+  # holds hashes, not names, so a kit test the project edited whose missing module is another kit module (test_setup_planning)
+  # cannot be shown to be the kit's: it runs and fails loudly. When the list cannot be read (missing, not a file, unreadable,
+  # no hash, a line that is not a hash) the content cannot be checked: only the test_hack rule leaves files out, said in one
+  # line. Only the files the import rule would leave out are hashed. A file needs a module when the import is read by parsing (ast),
   # never by text: any `import test_x`, `from test_x import y`, `importlib.import_module("test_x")` or `__import__("test_x")`
   # with a literal, at any depth (a function's import fails when its case runs), of a test_* module .uak/tests has neither
   # as test_x.py nor as a folder; and a file that imports a present module that is itself left out. An import in the body
@@ -87,7 +92,7 @@ def imports(path):
         with open(path, "rb") as fh:
             tree = ast.parse(fh.read(), path)
     except Exception:
-        return []
+        return [], []
     found, stack = set(), [(tree, False)]
     while stack:
         node, guarded = stack.pop()
@@ -110,15 +115,42 @@ def imports(path):
             if top.startswith("test_") and not guarded:
                 found.add(top)
         stack.extend((child, guarded) for child in ast.iter_child_nodes(node))
-    return sorted(found)
-files = sys.argv[1:]
-graph, todo = {}, [f[:-3] for f in files]
+    return sorted(found), sorted(loads(tree.body, False))
+def main_guard(t):
+    if not (isinstance(t, ast.Compare) and len(t.ops) == 1 and isinstance(t.ops[0], ast.Eq)):
+        return False
+    pair = [t.left, t.comparators[0]]
+    return any(isinstance(x, ast.Name) and x.id == "__name__" for x in pair) and any(isinstance(x, ast.Constant) and x.value == "__main__" for x in pair)
+def loads(body, guarded):
+    out = set()
+    for st in body:
+        if isinstance(st, ast.Try) or st.__class__.__name__ == "TryStar":
+            out |= loads(st.body, guarded or any(catches(h) for h in st.handlers))
+            out |= loads(st.orelse + st.finalbody, guarded)
+            continue
+        if isinstance(st, (ast.With, ast.ClassDef)) or (isinstance(st, ast.If) and main_guard(st.test)):
+            out |= loads(st.body, guarded)
+            continue
+        names = []
+        if isinstance(st, ast.Import):
+            names = [a.name for a in st.names]
+        elif isinstance(st, ast.ImportFrom) and not st.level and st.module:
+            names = [st.module]
+        elif isinstance(st, (ast.Expr, ast.Assign)) and isinstance(st.value, ast.Call):
+            c = st.value
+            f = c.func
+            if c.args and isinstance(c.args[0], ast.Constant) and isinstance(c.args[0].value, str) and (f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")) in ("import_module", "__import__"):
+                names = [c.args[0].value]
+        out.update(n.split(".")[0] for n in names if n.split(".")[0].startswith("test_") and not guarded)
+    return out
+HELPER, files = sys.argv[1], sys.argv[2:]
+graph, lgraph, todo = {}, {}, [f[:-3] for f in files]
 while todo:
     n = todo.pop()
     if n in graph:
         continue
     p = n + ".py" if os.path.isfile(n + ".py") else os.path.join(n, "__init__.py")
-    graph[n] = imports(p) if os.path.isfile(p) else []
+    graph[n], lgraph[n] = imports(p) if os.path.isfile(p) else ([], [])
     todo.extend(m for m in graph[n] if present(m) and m not in graph)
 why, changed = {}, True
 while changed:
@@ -127,6 +159,15 @@ while changed:
         for m in ([] if n in why else graph[n]):
             if not present(m) or m in why:
                 why[n] = (m, why[m][1] if m in why else m)
+                changed = True
+                break
+helper_why, changed = {}, not present(HELPER)
+while changed:
+    changed = False
+    for n in sorted(graph):
+        for m in ([] if n in helper_why else lgraph[n]):
+            if m == HELPER or (present(m) and m in helper_why):
+                helper_why[n] = (m, HELPER)
                 changed = True
                 break
 def blob(data):
@@ -163,26 +204,36 @@ def kit_file(f, hashes):
 cand = [f for f in files if f[:-3] in why]
 hashes, broken = shipped(os.path.join("..", "settings", "known-files.txt")) if cand else (None, None)
 if broken:
-    print("U %d %s" % (len(cand), broken))
+    print("U %d %s" % (len([f for f in cand if f[:-3] not in helper_why]), broken))
 for f in files:
     n = f[:-3]
-    print("L %s %s %s" % (f, why[n][0], why[n][1]) if n in why and hashes and kit_file(f, hashes) else "K " + f)
+    if n in why and hashes and kit_file(f, hashes):
+        print("L %s shipped %s %s" % (f, why[n][0], why[n][1]))
+    elif n in helper_why:
+        print("L %s helper %s %s" % (f, helper_why[n][0], helper_why[n][1]))
+    else:
+        print("K " + f)
 print("END")'
   helper=test_hack   # the kit suite's helper: present, the suite is here (no literal path: kit_lint refuses a test file named by hand)
   said_no_case() { tr -d '\r' < "$1" | grep -E '^[A-Z0-9_]+_RESULT PASS( |$)' | grep -qE '(^| )passed=0( |$)'; }
   leave_out_unrunnable() {
     [ -n "$tests" ] || return 0
-    leave=$(cd .uak/tests && "$python_runtime" -I -c "$leave_code" $tests 2>/dev/null | tr -d '\r' || :)
+    leave=$(cd .uak/tests && "$python_runtime" -I -c "$leave_code" "$helper" $tests 2>/dev/null | tr -d '\r' || :)
     # No END line: the reader broke. Nothing is left out then: every file runs, and a failure is loud.
     printf '%s\n' "$leave" | grep -qx END || return 0
     kept=''
-    while read -r kind f via miss; do
+    while read -r kind f clause via miss; do
       case "$kind" in
         K) kept="$kept $f" ;;
-        U) printf 'Left out: none: .uak/settings/known-files.txt %s, so no test file can be shown to be a version the kit shipped; every test file runs (%s import a test_* module .uak/tests does not have, and fail loudly if that import runs).\n' "$via${miss:+ $miss}" "$f" ;;
+        U) printf 'Left out by content: none: .uak/settings/known-files.txt %s, so no test file can be shown to be a version the kit shipped; a file that needs %s when it loads is still left out (that needs no list), and every other test file runs (%s import a test_* module .uak/tests does not have, and fail loudly if that import runs).\n' "$clause${via:+ $via}${miss:+ $miss}" "$helper" "$f" ;;
         L)
-          if [ "$via" = "$miss" ]; then need="imports $miss, which .uak/tests does not have"; else need="imports $via, which needs $miss, which .uak/tests does not have"; fi
-          printf 'Left out: .uak/tests/%s %s: it is a kit test (its content is a version the kit shipped, .uak/settings/known-files.txt) and the kit'"'"'s suite runs in the kit'"'"'s repository.\n' "$f" "$need"
+          at=''; [ "$clause" = shipped ] || at=' when it loads'
+          if [ "$via" = "$miss" ]; then need="imports $miss$at, which .uak/tests does not have"; else need="imports $via$at, which needs $miss, which .uak/tests does not have"; fi
+          if [ "$clause" = shipped ]; then
+            printf 'Left out: .uak/tests/%s %s: it is a kit test (its content is a version the kit shipped, .uak/settings/known-files.txt) and the kit'"'"'s suite runs in the kit'"'"'s repository.\n' "$f" "$need"
+          else
+            printf 'Left out: .uak/tests/%s %s: it needs %s, the kit'"'"'s suite helper, which a light install does not place (the kit'"'"'s suite runs in the kit'"'"'s repository).\n' "$f" "$need" "$helper"
+          fi
           left_out=$((left_out + 1))
           case ", $left_mods, " in *", $miss, "*) ;; *) left_mods=${left_mods:+$left_mods, }$miss ;; esac ;;
       esac
@@ -396,7 +447,7 @@ for line in sys.stdin:
       if [ -n "$affected" ] && [ "${n_picked:-0}" -eq 0 ] && [ "${n_all:-0}" -gt 0 ]; then
         extra="${extra:+$extra; }the diff against $base_ref touches none of the $n_all test files that can run here and no task Verify ran: the merge gate runs the whole suite"
       fi
-      [ "$left_out" -eq 0 ] || extra="$extra; a kit test needs the kit's suite, which runs in the kit's repository"
+      [ "$left_out" -eq 0 ] || extra="$extra; a file left out needs the kit's suite, which runs in the kit's repository"
       printf 'PACKAGE_UNVERIFIED: no test case ran: %s.\n' "${extra:-no test file ran}" >&2
       exit 2
     fi

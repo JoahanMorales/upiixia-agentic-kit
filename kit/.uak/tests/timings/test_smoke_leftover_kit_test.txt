@@ -2,6 +2,6 @@
 # measured 2026-12-04 47276739468: the 6-case version took Linux 7 s, macOS 14 s, Windows 31 s (10.1 s locally: macOS x1.4, Windows x3.1)
 # round 3 (10 cases, one copies the whole real suite): 27.7 s locally on 6 cores at load 4-7; x1.4 = 39 -> ci 45, x3.1 = 86 plus the copy of 199 files on Windows -> 110, to be measured on CI
 # measured 2026-12-04 47391576536: round 3 took Linux 16 s, macOS 30 s, Windows 106 s (rule: x1.25, at least +2 -> ci 38, windows 133)
-# round 4 adds 3 cases (15 smokes) that take 18.0 s locally beside 39.3 s for the 10 before (x1.46): macOS 44, Windows 155 estimated; x1.25 -> ci 55, windows 194, to be measured on CI
-ci 55
-windows 194
+# round 4 adds 5 cases (21 smokes) that take 23.2 s locally beside 39.3 s for the 10 before (x1.59): macOS 48, Windows 169 estimated; x1.25 -> ci 60, windows 211, to be measured on CI
+ci 60
+windows 211

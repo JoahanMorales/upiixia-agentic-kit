@@ -8,9 +8,11 @@ Round 3: the rule is the class, any kit test module (test_*) the file imports th
 import a sibling, not test_hack), read from the imports, through a present module that is itself left out too; and the smoke
 never says PACKAGE_PASS when no test case ran (all left out, nothing chosen by --affected without a Verify, every file that
 ran says passed=0): it says PACKAGE_UNVERIFIED, exit 2, with what was left out and why.
-Round 4: only a file whose content is a version the kit shipped (its blob hash, as is or without CRs, in
-.uak/settings/known-files.txt) can be left out; a project's own file always runs (a failing one fails the smoke, as on main),
-a kit test edited here runs, and when the list cannot be read nothing is left out. Fixtures write the list they need.
+Round 4: a file that needs an absent test_* module is left out only when its content is a version the kit shipped (its
+blob hash, as is or without CRs, in .uak/settings/known-files.txt), or when the missing module is test_hack imported by a
+statement that runs at load (the v6.9.0 case: an edited kit test; and, by the plan's words, any such file). Every other file
+runs: a project's typo, an import in a function, under `if False:` or TYPE_CHECKING fail loudly, as on main. When the list
+cannot be read only the test_hack clause applies. Fixtures write the list they need.
 Real bash and Git; the fixture is a tiny package whose test files print a marker when they run."""
 import argparse
 import hashlib
@@ -79,7 +81,7 @@ def a_kept_kit_test_without_its_helper_is_left_out(r):
              "test_multi.py": "import os, test_hack\nprint('RAN multi')\n",
              "test_from.py": "from test_hack import Runner\nprint('RAN from')\n",
              "test_other.py": "# the word test_hack in a comment, import test_hacker_not\nprint('RAN other')\n"}
-    base = project(r, "left", files, shipped=[KIT_TEST, KIT_TEST + "# edited\n", files["test_multi.py"], files["test_from.py"]])
+    base = project(r, "left", files)
     for args in (("--package-only",), ("--package-only", "--affected", "HEAD")):
         if "--affected" in args:
             (base / ".uak" / "tests" / "test_kitlike.py").write_text(KIT_TEST + "# edited\n", encoding="utf-8")
@@ -93,18 +95,18 @@ def a_kept_kit_test_without_its_helper_is_left_out(r):
         for t in ("test_kitlike.py", "test_multi.py", "test_from.py"):
             line = [l for l in out.stdout.splitlines() if t in l and "test_hack" in l and "left out" in l.lower()]
             expect(len(line) == 1, "one line names %s and the missing helper: %s" % (t, out.stdout[-900:]))
-            expect(WHY in line[0], "the line says why: " + line[0])
+            expect("light install" in line[0], "the line says why: " + line[0])
         expect("RAN kitlike" not in out.stdout and "RAN multi" not in out.stdout and "RAN from" not in out.stdout, "left out ran: %s" % ran(out))
         expect("PACKAGE_PASS" in out.stdout and "3 test files left out" in out.stdout, "the result line counts them: " + out.stdout[-400:])
     # Only kit tests left: nothing ran, so it is UNVERIFIED (exit 2), and it is said.
-    base = project(r, "alone", {"test_kitlike.py": KIT_TEST}, shipped=[KIT_TEST])
+    base = project(r, "alone", {"test_kitlike.py": KIT_TEST})
     out = smoke(r, base, "--package-only")
     expect(out.returncode == 2 and "1 test file left out" in out.stderr, "all left out is unverified and says so: %d %s" % (out.returncode, (out.stdout + out.stderr)[-500:]))
     return "kit tests without their helper are left out, named, counted"
 
 
 def a_projects_broken_import_still_fails(r):
-    base = project(r, "broken", {"test_kitlike.py": KIT_TEST, "test_mine.py": "import module_that_is_not_there\nprint('RAN mine')\n"}, shipped=[KIT_TEST])
+    base = project(r, "broken", {"test_kitlike.py": KIT_TEST, "test_mine.py": "import module_that_is_not_there\nprint('RAN mine')\n"})
     for args in (("--package-only",), ("--package-only", "--affected", "HEAD")):
         if "--affected" in args:
             (base / ".uak" / "tests" / "test_mine.py").write_text("import module_that_is_not_there\nprint('RAN mine')\n# edited\n", encoding="utf-8")
@@ -189,14 +191,14 @@ def a_failing_test_with_the_comment_form_still_fails(r):
 
 
 def all_left_out_is_unverified(r):
-    base = project(r, "allout", {"test_kitlike.py": KIT_TEST, "test_kit2.py": "from test_hack import Runner\n"}, shipped=[KIT_TEST, "from test_hack import Runner\n"])
+    base = project(r, "allout", {"test_kitlike.py": KIT_TEST, "test_kit2.py": "from test_hack import Runner\n"})
     for args in (("--package-only",), ("--package-only", "--jobs", "2"), ("--package-only", "--affected", "HEAD")):
         out = smoke(r, base, *args)
         expect(out.returncode == 2, "%s: UNVERIFIED exits 2 like no tests found: rc %d %s" % (args, out.returncode, (out.stdout + out.stderr)[-500:]))
         expect("PACKAGE_UNVERIFIED" in out.stderr and "2 test files left out" in out.stderr and "test_hack" in out.stderr, "it says so: " + out.stderr[-400:])
         expect("PACKAGE_PASS" not in out.stdout, "no pass line: " + out.stdout[-300:])
     # --affected: the only change is a left-out test file and another test exists that it does not select.
-    base = project(r, "changedout", {"test_kitlike.py": KIT_TEST, "test_mine.py": "print('RAN mine')  # exercises .uak/bin/guard\n"}, shipped=[KIT_TEST, KIT_TEST + "# edited\n"])
+    base = project(r, "changedout", {"test_kitlike.py": KIT_TEST, "test_mine.py": "print('RAN mine')  # exercises .uak/bin/guard\n"})
     (base / ".uak" / "tests" / "test_kitlike.py").write_text(KIT_TEST + "# edited\n", encoding="utf-8")
     out = smoke(r, base, "--package-only", "--affected", "HEAD")
     expect(out.returncode == 2 and "PACKAGE_UNVERIFIED" in out.stderr, "a changed left-out test with nothing selected is unverified: rc %d %s" % (out.returncode, (out.stdout + out.stderr)[-500:]))
@@ -372,22 +374,69 @@ def a_kit_test_is_known_by_content_not_by_name(r):
         mine = [l for l in left_lines(out) if l.startswith("Left out: .uak/tests/%s imports test_" % n)]
         expect(len(mine) == 1 and WHY in mine[0] and "light install" not in mine[0], "%s is left out, said truly: %s" % (n, out.stdout[-1200:]))
     expect(out.returncode == 0 and "2 test files left out" in out.stdout, "rc %d %s" % (out.returncode, (out.stdout + out.stderr)[-600:]))
-    # The kit's file edited by one byte is the project's now: it runs, and fails loudly (it needs the kit's suite).
+    # The known limit: the kit's file edited by one byte whose missing module is another kit module (test_setup_planning), not
+    # test_hack: known-files holds hashes, not names, so it cannot be shown to be the kit's. It runs and fails loudly.
     edited = roles[:-1] + (b" " if roles[-1:] != b" " else b"\t")
     base = project(r, "onebyte", {"test_mine.py": "print('MINE_RESULT PASS passed=1 failed=0')\n"}, shipped="real")
     (base / ".uak" / "tests" / "test_setup_roles.py").write_bytes(edited)
     out = smoke(r, base, "--package-only")
     both = out.stdout + out.stderr
     expect(out.returncode != 0 and "PACKAGE_PASS" not in out.stdout and not left_lines(out) and "ModuleNotFoundError" in both,
-           "a kit test edited by one byte runs and fails loudly: rc %d %s" % (out.returncode, both[-700:]))
-    return "by content: same name other content runs; byte-identical and CRLF left out; one byte edited runs"
+           "a kit test edited by one byte that misses another kit module runs and fails loudly: rc %d %s" % (out.returncode, both[-700:]))
+    return "by content: same name other content runs; byte-identical and CRLF left out; edited, missing a module other than test_hack, runs"
 
 
-def without_a_readable_list_nothing_is_left_out(r):
+# Round 4, second clause (the coordinator): the v6.9.0 case IS a kit test the project edited (prune_known keeps exactly those),
+# and the acceptance says a file that imports test_hack while test_hack.py is absent is left out. So a file whose import of
+# test_hack runs when it loads is left out whatever its content or name, in the words of that clause, never "a kit test".
+HELPER_WHY = "it needs test_hack, the kit's suite helper, which a light install does not place"
+
+
+def an_edited_kit_test_that_needs_test_hack_is_left_out_as_in_v690(r):
+    real = (r.package / ".uak" / "tests" / "test_agents_lock_race.py").read_bytes()
+    edited = real[:-1] + (b" " if real[-1:] != b" " else b"\t")
+    base = project(r, "v690", {"test_mine.py": "print('MINE_RESULT PASS passed=1 failed=0')\n"}, shipped="real")
+    (base / ".uak" / "tests" / "test_agents_lock_race.py").write_bytes(edited)
+    r.g(base, "add", "-A"); r.g(base, "commit", "-q", "-m", "the project edits a kit test")
+    for args in (("--package-only",), ("--package-only", "--jobs", "2"), ("--package-only", "--affected", "HEAD~1")):
+        out = smoke(r, base, *args)
+        both = out.stdout + out.stderr
+        mine = [l for l in left_lines(out) if l.startswith("Left out: .uak/tests/test_agents_lock_race.py imports test_hack when it loads")]
+        expect(len(mine) == 1 and HELPER_WHY in mine[0] and "kit test" not in mine[0] and "ModuleNotFoundError" not in both,
+               "%s: the edited kit test is left out by the test_hack clause, in its words: %s" % (args, both[-900:]))
+    return "an edited kit test whose test_hack import runs at load is left out (v6.9.0), serial, parallel, --affected"
+
+
+def a_projects_file_and_test_hack(r):
+    """By the plan's words: a project's own file with a top-level import of test_hack is left out (it cannot load without it).
+    An import of test_hack that does not run at load (a function, `if False:`, TYPE_CHECKING) leaves the file to run."""
+    top = "import test_hack\nprint('RAN top')\nassert 1 == 2, 'FAILING CASE top'\n"
+    base = project(r, "hacktop", {"test_top.py": top, "test_fine.py": "print('FINE_RESULT PASS passed=1 failed=0')\n"}, shipped="real")
+    out = smoke(r, base, "--package-only")
+    mine = [l for l in left_lines(out) if l.startswith("Left out: .uak/tests/test_top.py imports test_hack when it loads")]
+    expect(out.returncode == 0 and len(mine) == 1 and HELPER_WHY in mine[0] and "RAN top" not in out.stdout,
+           "a top-level test_hack import is left out by the plan's words: rc %d %s" % (out.returncode, (out.stdout + out.stderr)[-700:]))
+    forms = [("test_hack_func.py", "def helper():\n    import test_hack\n"),
+             ("test_hack_iffalse.py", "if False:\n    import test_hack\n"),
+             ("test_hack_typing.py", "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    from test_hack import Runner\n")]
+    for n, head in forms:
+        tag = n[5:-3]
+        base = project(r, tag, {n: head + FAILING % (tag, tag), "test_fine.py": "print('FINE_RESULT PASS passed=1 failed=0')\n"}, shipped="real")
+        out = smoke(r, base, "--package-only")
+        both = out.stdout + out.stderr
+        expect(out.returncode != 0 and "PACKAGE_PASS" not in out.stdout and not left_lines(out) and "FAILING CASE %s" % tag in both and n in both,
+               "%s: an import of test_hack that does not run at load leaves the file to run and fail: rc %d %s" % (n, out.returncode, both[-700:]))
+    return "top-level test_hack left out; function, if False, TYPE_CHECKING imports of it run and fail"
+
+
+KIT_OTHER = "import test_absent_kit\nprint('RAN kitother')\n"
+
+
+def without_a_readable_list_only_the_test_hack_clause_applies(r):
     states = ["missing", "empty", "comments only", "damaged", "a directory", "unreadable"]
     done = []
     for state in states:
-        base = project(r, "list" + state.split()[-1], {"test_kitlike.py": KIT_TEST, "test_mine.py": "print('MINE_RESULT PASS passed=1 failed=0')\n"}, shipped=[KIT_TEST])
+        base = project(r, "list" + state.split()[-1], {"test_kitlike.py": KIT_TEST, "test_kitother.py": KIT_OTHER, "test_mine.py": "print('MINE_RESULT PASS passed=1 failed=0')\n"}, shipped=[KIT_TEST, KIT_OTHER])
         known = base / ".uak" / "settings" / "known-files.txt"
         if state == "missing":
             known.unlink()
@@ -415,10 +464,13 @@ def without_a_readable_list_nothing_is_left_out(r):
         out = smoke(r, base, "--package-only")
         known.chmod(0o755) if known.is_dir() else (known.chmod(0o644) if known.exists() else None)
         both = out.stdout + out.stderr
-        why = [l for l in left_lines(out) if l.startswith("Left out: none: .uak/settings/known-files.txt ")]
-        expect(len(why) == 1 and len(left_lines(out)) == 1 and "every test file runs" in why[0], "%s: one line says why nothing is left out: %s" % (state, out.stdout[-800:]))
-        expect(out.returncode != 0 and "PACKAGE_PASS" not in out.stdout and "RAN kitlike" not in out.stdout and "test_hack" in both,
-               "%s: the kit test runs and fails loudly: rc %d %s" % (state, out.returncode, both[-600:]))
+        why = [l for l in out.stdout.splitlines() if l.startswith("Left out by content: none: .uak/settings/known-files.txt ")]
+        expect(len(why) == 1 and "every other test file runs" in why[0] and "needs test_hack when it loads is still left out" in why[0],
+               "%s: one line says the content cannot be checked and what still applies: %s" % (state, out.stdout[-800:]))
+        hack = [l for l in left_lines(out) if l.startswith("Left out: .uak/tests/test_kitlike.py ")]
+        expect(len(hack) == 1 and HELPER_WHY in hack[0] and len(left_lines(out)) == 1, "%s: the top-level test_hack importer is still left out: %s" % (state, left_lines(out)))
+        expect(out.returncode != 0 and "PACKAGE_PASS" not in out.stdout and "test_absent_kit" in both,
+               "%s: the kit file that needs another module runs and fails loudly: rc %d %s" % (state, out.returncode, both[-600:]))
         expect(time.monotonic() - started < 120, "%s: no hang" % state)
         done.append("%s (%s)" % (state, why[0].split("known-files.txt ", 1)[1].split(",", 1)[0]))
     return "; ".join(done)
@@ -449,7 +501,7 @@ ZERO = "print('ZERO_RESULT PASS passed=0 failed=0 (no kit source repository here
 def a_file_that_ran_no_case_is_not_a_check(r):
     real = (r.package / ".uak" / "tests" / "test_ci_tiers.py").read_text(encoding="utf-8")
     files = {"test_ci_tiers.py": real, "test_zero.py": ZERO, "test_kitlike.py": KIT_TEST}
-    base = project(r, "zero", files, shipped=[KIT_TEST, KIT_TEST + "# edited\n"])
+    base = project(r, "zero", files)
     for args in (("--package-only",), ("--package-only", "--jobs", "2"), ("--package-only", "--affected", "HEAD")):
         if "--affected" in args:
             for n in files:
@@ -461,7 +513,7 @@ def a_file_that_ran_no_case_is_not_a_check(r):
         expect("2 test files ran no test case" in out.stderr and "test_ci_tiers.py" in out.stderr and "test_zero.py" in out.stderr
                and "1 test file left out" in out.stderr, "%s: it says so: %s" % (args, out.stderr[-600:]))
     # One file that runs a case makes it a check; the zero-case files are still named.
-    base = project(r, "zero2", dict(files, **{"test_some.py": "print('SOME_RESULT PASS passed=10 failed=0')\n", "test_late.py": "print('LATE_RESULT PASS failed=0 passed=0')\n"}), shipped=[KIT_TEST])
+    base = project(r, "zero2", dict(files, **{"test_some.py": "print('SOME_RESULT PASS passed=10 failed=0')\n", "test_late.py": "print('LATE_RESULT PASS failed=0 passed=0')\n"}))
     for args in (("--package-only",), ("--package-only", "--jobs", "3")):
         out = smoke(r, base, *args)
         expect(out.returncode == 0 and "PACKAGE_PASS" in out.stdout and "3 test files ran no test case" in out.stdout, "%s: rc %d %s" % (args, out.returncode, (out.stdout + out.stderr)[-600:]))
@@ -476,7 +528,8 @@ TESTS = [a_kept_kit_test_without_its_helper_is_left_out, a_projects_broken_impor
          every_form_of_the_import_is_decided_by_parsing, a_failing_test_with_the_comment_form_still_fails, all_left_out_is_unverified,
          a_kit_test_that_imports_an_absent_sibling_is_left_out, the_real_suite_without_its_helper_leaves_out_every_file_that_needs_it,
          affected_with_nothing_chosen_is_not_a_pass, a_file_that_ran_no_case_is_not_a_check, a_projects_own_failing_test_is_never_left_out,
-         a_kit_test_is_known_by_content_not_by_name, without_a_readable_list_nothing_is_left_out]
+         a_kit_test_is_known_by_content_not_by_name, without_a_readable_list_only_the_test_hack_clause_applies,
+         an_edited_kit_test_that_needs_test_hack_is_left_out_as_in_v690, a_projects_file_and_test_hack]
 
 
 def main():
