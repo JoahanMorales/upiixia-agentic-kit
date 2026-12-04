@@ -24,6 +24,9 @@ the tokens scan's locks can take too (UAK-292, UAK-293).
                                    twice; the exit function drops every lock still held
   a_callers_exit_trap_still_runs   the library sets no trap: a caller's EXIT trap is the same after sourcing it, taking and
                                    dropping, and it runs
+  a_taker_refused_at_the_bound_leaves_no_name  a taker whose name is in the lock and that gives up at its bound takes
+                                   its name out before it returns (the guard's EXIT trap did it before UAK-291): no name
+                                   of it and no empty lock left; a waiter that never got its name in leaves the lock as is
   an_uncontended_take_starts_no_more_processes  a take and a drop with no one else start the processes `agents_lock` of
                                    UAK-284 started: mkdir, rm, rmdir (and ps on macOS), and no subshell (bash 4+)
 Run: python3 kit/.uak/tests/test_lock_shared.py [--case NAME] [--package KIT]."""
@@ -93,14 +96,16 @@ done
 '''
 
 # One taker of the library cases: takes LOCK with LOOKS, SECONDS and PAUSE from the environment, writes its exit and
-# pid to took.NAME, holds until out.NAME exists; its EXIT trap is the caller's, calling the library's exit function.
+# pid to took.NAME (refused: the names left in the lock to left.NAME), holds until out.NAME exists; its EXIT trap is
+# the caller's, calling the library's exit function.
 HOLDER = r'''set -u
 . "$1"
 l=$2 d=$3 n=$4
 trap 'uak_lock_exit' EXIT
 uak_lock_take "$l" "${LOOKS:-80}" "${SECS:-30}" "${PAUSE:-}"; c=$?
 printf '%s %s\n' "$c" "$$" > "$d/took.$n.tmp" && mv "$d/took.$n.tmp" "$d/took.$n"
-[ "$c" = 0 ] || exit "$c"
+# Refused: the names in the lock as the take left them, before this script's EXIT trap runs.
+[ "$c" = 0 ] || { for f in "$l"/o.*; do [ -f "$f" ] && printf '%s\n' "${f##*/}"; done > "$d/left.$n"; exit "$c"; }
 i=0; while [ ! -e "$d/out.$n" ] && [ "$i" -lt 600 ]; do i=$((i + 1)); sleep 0.05 2>/dev/null || sleep 1; done
 '''
 
@@ -500,9 +505,63 @@ def an_uncontended_take_starts_no_more_processes(r):
     return "%d processes (%s), %s" % (len(got), " ".join(got), "%d shell(s)" % len(pids) if pids else "bash 3.2: shells not told apart")
 
 
+SLEEPER = r'''printf '%s\n' "$$" > "$1.tmp" && mv "$1.tmp" "$1"; exec sleep 60
+'''
+
+
+def a_taker_refused_at_the_bound_leaves_no_name(r):
+    """T makes the lock and writes its name (held there by the seam); a live process S, started after T (a later
+    number), gets a name beside T's. T comes first: it stays and waits for S, and gives up at its 5 looks. Before
+    UAK-291 the guard's EXIT trap took T's name out; now the library does before it returns: no name of T is left, so
+    when S leaves (its name, then rmdir) no lock is left either (the next taker gets in at once)."""
+    s = Scene(r, "bound")
+    sl = None
+    try:
+        go = s.d / "go.T"
+        go.write_text("", encoding="utf-8")
+        s.let_go("go.T.in.hold")
+        s.let_go("out.T")
+        t = s.holder("T", PAUSE=go.as_posix(), LOOKS=5)
+        expect(until(lambda: len(lines(s.d / "go.T.in")) == 1), "T never wrote its name")
+        tn = lines(s.d / "go.T.in")[0]
+        (s.d / "sleeper.sh").write_text(SLEEPER, encoding="utf-8", newline="\n")
+        sl = subprocess.Popen([r.bash, (s.d / "sleeper.sh").as_posix(), (s.d / "spid").as_posix()], stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_of(r))
+        expect(until(lambda: lines(s.d / "spid")), "the sleeper never started")
+        sp = lines(s.d / "spid")[0]
+        sn = "o.%s.7" % sp
+        (s.l / sn).write_text("", encoding="utf-8")
+        (s.d / "go.T.in.hold").unlink()
+        t.communicate(timeout=60)
+        stays = int(sp) > int(tn.split(".")[1])
+        expect(t.returncode == 1, "T gave up at the bound: exit %d" % t.returncode)
+        expect(not stays or lines(s.d / "go.T.saw")[:1] == ["stay"], "T, the earlier name, stayed beside S's: %r" % lines(s.d / "go.T.saw"))
+        expect(lines(s.d / "left.T") == [sn], "the take took T's name out before it returned (not T's EXIT trap): %r (T %s)"
+               % (lines(s.d / "left.T"), tn))
+        expect(s.names() == [sn], "T's name left with T, S's stays: %r (T %s)" % (s.names(), tn))
+        (s.l / sn).unlink()  # S leaves as a holder does: its name, then the lock, which nothing of T keeps
+        os.rmdir(s.l)
+        code, looks = s.run("N", LOOKS=5)
+        expect(code == 0 and len(looks) == 0 and s.names() is None, "the next taker got in at once: exit %d, %d looks, %r"
+               % (code, len(looks), s.names()))
+        # A taker that never got its name in (the lock someone else's): it gives up and leaves the lock as it was.
+        s.l.mkdir()
+        (s.l / sn).write_text("", encoding="utf-8")
+        code, looks = s.run("M", LOOKS=3)
+        expect(code == 1 and len(looks) == 3 and s.names() == [sn], "a waiter refused at the bound leaves the lock as it found "
+                                                                   "it: exit %d, %d looks, %r" % (code, len(looks), s.names()))
+        return "T %s (%s), its name gone; next taker in at once" % ("stayed and gave up" if stays else "backed off (S's number came first)", tn)
+    finally:
+        if sl is not None and sl.poll() is None:
+            sl.kill()
+            sl.communicate()
+        s.close()
+
+
 TESTS = [two_takers_never_both_hold_under_a_non_exclusive_mkdir, a_plain_mkdir_lock_fails_the_same_race,
          a_dead_takers_lock_is_taken_again, the_subagent_lock_runs_through_the_library, two_locks_in_one_process,
-         a_callers_exit_trap_still_runs, an_uncontended_take_starts_no_more_processes]
+         a_callers_exit_trap_still_runs, an_uncontended_take_starts_no_more_processes,
+         a_taker_refused_at_the_bound_leaves_no_name]
 
 
 def main():
