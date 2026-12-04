@@ -1,5 +1,5 @@
-ci 105
-windows 515
-# measured 2026-12-03 47250694364 (UAK-284): Linux, locally 83.5 s for the whole file on a loaded machine (x1.25 = 105);
-# Windows, windows (1) 326 s for the 7 cases before UAK-284 (the shimmed ones failed at once there) plus about 85 s for
-# the shimmed cases (the stress: 5 rounds on Windows), x1.25
+# measured 2026-12-04 47387551530
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 77.3 s (47387551530), macos 136.5 s (47387551530), windows 184.2 s (47387551530)
+# UAK-315: twelve_launches_keep_the_cap runs 8 rounds on Windows (20 before: 254 s there), so the file fits the 300 s of a re-run
+ci 171
+windows 231
