@@ -1,3 +1,4 @@
-# UAK-278: five scenes of real uak on local bare remotes (claims, extends, two hand-ins, a reject, a release, a race) and the gate harness; provisional, 55 s on a loaded 6-core Linux machine
-ci 75
-windows 260
+# UAK-278: five scenes of real uak on local bare remotes (claims, extends, two hand-ins, a reject, a release, a race) and the gate harness
+# measured 2026-12-04 47259990124: 23 s on Linux, 50 s on macOS, 157 s on Windows (x1.25)
+ci 63
+windows 200

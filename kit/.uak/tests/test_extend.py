@@ -248,8 +248,10 @@ def scene_main(r):
     res["generated"] = ext(r, f, 0, "HACK-001", "app/gen.txt", now=1000014)
     res["symlink"] = ext(r, f, 0, "HACK-001", "app/link.py", now=1000015)
     res["owned"] = ext(r, f, 0, "HACK-001", "app/owned.py", now=1000016)
+    # A pattern that matches no file: Git Bash expands a glob in the arguments a native Windows program (this test) passes
+    # it, so app/*.py would arrive as two files; an agent's quoted argument inside bash is never expanded.
     res["shapes"] = {e: ext(r, f, 0, "HACK-001", e, now=1000017) for e in
-                     ("app/", "app", "app/*.py", ".", "docs/{a,b}.md", "app/core.py#alpha,#beta", "#beta",
+                     ("app/", "app", "app/*.rb", ".", "docs/{a,b}.md", "app/core.py#alpha,#beta", "#beta",
                       "app/core.py#zeta", "app/new.py", "app/core.py#new:beta", "../outside.py")}
     res["why_empty"] = ext(r, f, 0, "HACK-001", "app/core.py#beta", why="  ", now=1000018)
     res["why_long"] = ext(r, f, 0, "HACK-001", "app/core.py#beta", why="w" * 301, now=1000018)
@@ -334,7 +336,7 @@ def scene_table(r):
     repo, tx, tmp = d / "repo", d / "tx", d / "tmp"
     for p in (repo, tx / "tasks", tmp):
         p.mkdir(parents=True)
-    (tx / "tasks/HACK-001.md").write_text("ID: HACK-001\nState: REVIEW\nPaths: src/app/\n", encoding="utf-8")
+    (tx / "tasks/HACK-001.md").write_text("ID: HACK-001\nState: REVIEW\nPaths: src/app/\n", encoding="utf-8", newline="\n")
     ident = ("-c", "user.name=fixture", "-c", "user.email=fixture@example.test")
     r.g(repo, "init", "-q")
     bases = {}
@@ -345,7 +347,8 @@ def scene_table(r):
         r.g(repo, *ident, "commit", "-q", "-m", "base " + eng)
         bases[eng] = r.g(repo, "rev-parse", "HEAD").stdout.strip()
     rows = d / "rows.txt"
-    rows.write_text("".join(p + "\n" for p, _ in GATE_HUMAN) + FIXTURE + "\n", encoding="utf-8")
+    # LF on every system: `read` in Git Bash would keep the \r of a CRLF line in the path.
+    rows.write_text("".join(p + "\n" for p, _ in GATE_HUMAN) + FIXTURE + "\n", encoding="utf-8", newline="\n")
     bindir = (r.package / ".uak" / "bin").as_posix()
     out = r.run([r.bash, harness(r, "extend-table.sh", TABLE).as_posix(), bindir, repo.as_posix(), tx.as_posix(),
                  tmp.as_posix(), rows.as_posix(), bases["human"], bases["ci"]], cwd=d, allowed=None)
@@ -416,7 +419,7 @@ def extend_adds_a_free_region_to_the_owners_paths(r):
     obj, text = res["again"]
     expect(obj.get("exit") == 0 and "already" in text, "an entry the Paths already hold changes nothing: %s" % text[-1500:])
     shapes = res["shapes"]
-    for e in ("app/", "app", "app/*.py", ".", "docs/{a,b}.md"):
+    for e in ("app/", "app", "app/*.rb", ".", "docs/{a,b}.md"):
         text = refused(shapes[e], shapes[e][0].get("code"), rc=shapes[e][0].get("exit"))
         expect(shapes[e][0].get("exit") in (2, 3) and ("folder" in text or "pattern" in text), "%s is refused as a folder or a pattern: %s" % (e, text[-1500:]))
     for e in ("app/core.py#alpha,#beta", "#beta", "../outside.py"):
