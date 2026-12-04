@@ -10,7 +10,8 @@ ui_brief() {
   overlaps "$TXROOT/ui-task" "$TXROOT/ui-paths" || return 0
   r=$(awk -v id="$ID" '/^## / { on = ($2 == id) } on && /Recipe:/ { s = $0; sub(/.*Recipe:[* ]*/, "", s); print s; exit }' "$BACKLOG" 2>/dev/null)
   say "UI TASK: before the first line, read web/DESIGN.md (your row of ## Screens${r:+: $r}), open the locked screen with that recipe in web/public/design-lock/screens/ (Read the PNG), and load the skill product-ui. Build only from web/src/lib/ui."
-  say "Before done: capture 1280 and 390 into .uak-shots/$ID/ and run the design-critic subagent; done checks its SHIP verdict."
+  if ui_gate --widths; then say "Before done: capture ${UI_WIDTHS// / and } into .uak-shots/$ID/ and run the design-critic subagent; done checks its SHIP verdict."
+  else say "Before done: capture the screens into .uak-shots/$ID/ and run the design-critic subagent; done checks its SHIP verdict. $UI_WIDTHS_ERR"; fi
 }
 # At claim: the task's tests and the red, before the first line of code. Why (v5.10, harness review): the agent heard
 # of the test-first gate only when done refused it, one round trip late; a rule reaches agents at the moment it applies.
@@ -28,17 +29,42 @@ test_brief() { # [next]: only where the gate is on (next keeps its 15-line budge
 # 390 wide and the design critic's verdict on this commit, in <worktree>/.uak-shots/ID/ (git-ignored). Why
 # (Hacktoberfest): approvals said "UI not walked in browser" and "no 390x844 screenshot", the critic ran on a few PRs,
 # and ten screens shipped as copies of one template.
+# The widths come from UI-Widths in PROJECT.md (UAK-257; default "1280, 390"): an iPhone-only app asks for 390, a desktop tool
+# for 1280. `ui_gate --widths` only reads them: UI_WIDTHS ("1280 390"), UI_WIDTHS_SET (yes when the key is there) and, with
+# status 1, UI_WIDTHS_ERR when the value is not 1 to 6 whole numbers from 200 to 4000.
 ui_gate() {
-  local ui d f missing= short
+  local ui d f missing= short raw raw_ok tok w seen= shotwords
+  if [ "${1:-}" = --widths ]; then
+    UI_WIDTHS="1280 390" UI_WIDTHS_SET= UI_WIDTHS_ERR=; raw=
+    if [ -f "$TXROOT/coord-source" ]; then CFG=@absent@; uak_cfg_scan UI-Widths < "$TXROOT/coord-source"; raw=$CFG; fi
+    [ "$raw" != @absent@ ] || return 0
+    UI_WIDTHS_SET=yes; UI_WIDTHS=
+    tok=${raw// /}; case ",$tok," in *,,*) tok=x;; esac  # an empty entry ("390,,1280") is a typo, not a list
+    case "$tok$raw" in *[!0-9,\ ]*) raw_ok=no;; *) raw_ok=yes;; esac  # nothing a glob or a word split could turn into something else
+    for tok in $([ "$raw_ok" = yes ] && printf '%s\n' "$raw" | tr ',' ' '); do
+      case "$tok" in ""|*[!0-9]*) UI_WIDTHS=; break;; esac
+      w=${tok#"${tok%%[!0]*}"}
+      if [ -z "$w" ] || [ "${#w}" -gt 4 ] || [ "$w" -lt 200 ] || [ "$w" -gt 4000 ]; then UI_WIDTHS=; break; fi
+      case " $seen " in *" $w "*) continue;; esac
+      seen="$seen $w"; UI_WIDTHS="${UI_WIDTHS:+$UI_WIDTHS }$w"
+    done
+    if [ -z "$UI_WIDTHS" ] || [ "$(printf '%s\n' $UI_WIDTHS | wc -l)" -gt 6 ]; then
+      UI_WIDTHS="1280 390"
+      UI_WIDTHS_ERR="UI-Widths in .uak/PROJECT.md is \"$raw\": it must be 1 to 6 widths in px, whole numbers from 200 to 4000, comma-separated (default: 1280, 390; an iPhone-only app: 390)."
+      return 1
+    fi
+    return 0
+  fi
   ui=$(coord_source_field UI-Paths -); [ -n "$ui" ] && [ "$ui" != - ] || return 0
   normalize_paths "$ui" > "$TXROOT/ui-paths" 2>/dev/null || return 0
   normalize_paths "$(rm_task_value Paths)" > "$TXROOT/ui-task" 2>/dev/null || return 0
   overlaps "$TXROOT/ui-task" "$TXROOT/ui-paths" || return 0
   if [ -n "$NO_UI_TEXT" ]; then EVIDENCE="$EVIDENCE · no visible change: $NO_UI_TEXT"; return 0; fi
+  ui_gate --widths || UAK_CODE=invalid-option conflict "$UI_WIDTHS_ERR"
   d="$2/.uak-shots/$ID"; short=$(printf '%s' "$1" | cut -c 1-7)
   # 1280.png / 390.png, or exactly one <screen>-1280.png / <screen>-390.png. Why (DevDay hackathon, 2026-11-08): the critic
   # approved landing-1280.png and voz-1280.png and done refused twice for the exact name; two candidates stay ambiguous.
-  for f in 1280 390; do
+  for f in $UI_WIDTHS; do
     [ ! -s "$d/$f.png" ] || continue
     cand=; ncand=0
     for c in "$d"/*-"$f".png; do [ -s "$c" ] || continue; cand="$cand ${c##*/}"; ncand=$((ncand + 1)); done
@@ -48,8 +74,10 @@ ui_gate() {
     fi
     missing="$missing $f.png"
   done
+  if [ -n "$UI_WIDTHS_SET" ]; then shotwords="at ${UI_WIDTHS// / and } px wide (the widths of UI-Widths in .uak/PROJECT.md)"
+  else shotwords="at 1280x720 and 390x844"; fi
   [ -s "$d/critic.txt" ] || missing="$missing critic.txt"
-  [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed at 1280x720 and 390x844 there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
+  [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed $shotwords there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
   grep -q '^VERDICT: SHIP' "$d/critic.txt" ||
     UAK_CODE=critic-fix conflict "The design critic said FIX for $ID ($(grep -m 1 '^VERDICT' "$d/critic.txt" 2>/dev/null)). Fix its P1s (.uak-shots/$ID/critic.txt), capture again and rerun it."
   grep -q "$short" "$d/critic.txt" || critic_covers_tip "$1" "$2" "$d/critic.txt" ||
@@ -118,10 +146,12 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
 # diff is on main (integrated_outside_check); the normal proof is tried first and `uak merge` is untouched.
 # Why (deus-ex-machina, 2026-11-09): 11 integrate refusals and 6 of 23 integrated while the product had shipped.
 integrate_normal() { # TIP: the approval and the proof of the reviewed content; INT_WHY says what failed
-  INT_WHY=
-  if ! approval_check "$1" "$PR_URL"; then
+  INT_WHY= INT_ASKS_HUMAN= INT_APPROVED=
+  # INT_APPROVED: the tip has a valid approval, so a line naming the commit credits its reviewer (UAK-260).
+  if approval_check "$1" "$PR_URL"; then INT_APPROVED=yes; else
+    # INT_ASKS_HUMAN: INT_WHY ends with the human's line, which integrate_mutate completes when it refuses (UAK-260).
     [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || {
-      INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID"; return 1; }
+      INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID"; INT_ASKS_HUMAN=yes; return 1; }
     APPROVED_BY="human:$HUMAN"
     # A human merge over a reject that still covers this code is a decision: it says why, it is logged, and the
     # rejecter hears it. Why (Hacktoberfest): a task rejected for files outside its Paths was merged on GitHub a
@@ -267,7 +297,7 @@ integrate_human_only() {
   [ -z "${UAK_AGENT:-}" ]
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was'
+  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was' hline
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable, so any identity may record it.
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
@@ -308,7 +338,20 @@ integrate_mutate() {
     # Later commits of the branch that are already ON the base are code in main nobody reviewed (UAK-092 names them).
     [ -z "${INT_UNREVIEWED:-}" ] || unreviewed=yes
   else
-    integrated_outside_check "$tip" || conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"
+    # Not on the base: no human records it either, so the human's line is dropped (UAK-260: it ended in a stray ".").
+    integrated_outside_check "$tip" || { [ "${INT_ASKS_HUMAN:-}" != yes ] || INT_WHY=${INT_WHY%". A human merged it? "*}
+      # Its reason ended "(or BASE changed it again; merge it with uak merge or record it as a human)", false here: a
+      # human is refused like anyone. Only a task under review whose file the base changed after it landed is recorded,
+      # by naming the commit that merged it (integrated_check). Third review of UAK-260; the verdict is unchanged.
+      # The line naming the commit only with a valid approval of the tip: without one, a human who pastes it is recorded
+      # as the reviewer (Reviewer: human:NAME) of code nobody reviewed, with no reason. Fourth review of UAK-260.
+      [ -z "${INT_WHY:-}" ] || [ "${INT_APPROVED:-}" = yes ] || INT_WHY=${INT_WHY%" (squash merge: pass --integrated COMMIT)"}
+      hline=" (or $BASE changed it again; merge it with uak merge or record it as a human)"
+      case "$RM_REASON" in *"$hline") RM_REASON="${RM_REASON%"$hline"}, or $BASE changed it again after it landed$(
+        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
+          else printf '. Changed again: the tip has no valid approval, so it needs a review first (uak review %s by a reviewer other than its author) or a human'"'"'s decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a human'"'"'s record means)' "$ID"; fi
+          printf '. Not landed: uak merge lands it once approved'; })";; esac
+      conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }
     outside=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
       approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
@@ -322,8 +365,19 @@ integrate_mutate() {
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
     if [ "$approval" != none ] && [ -n "$rsha" ] && [ "$rsha" = "$tip" ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
     # Unreviewed work under review is a human's to record, as before (v5.x); an approval of any earlier SHA, or a task
-    # whose owner records its own claim, or one nobody claimed, needs no human.
-    [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } || conflict "${INT_WHY:-No approval on claims}"
+    # whose owner records its own claim, or one nobody claimed, needs no human here (marathon asks for one below).
+    # The refusal prints the human's whole line (UAK-260): with --reason in marathon, or when a reject stands on this
+    # code (integrate_normal asks the human why in every mode). Never --integrated: naming a commit lets the human's
+    # tree proof record them as the reviewer (Reviewer: human:NAME) of code nobody reviewed, and the commit is found
+    # without it (find_merge_commit). Why (harvest, 2026-11-20 to 2026-12-02): 11 refusals "Missing verifiable approval
+    # on claims" in 3 projects; review of UAK-260: the line with --integrated recorded unreviewed work as reviewed.
+    [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } || {
+      if [ "${INT_ASKS_HUMAN:-}" = yes ]; then
+        uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
+        case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) INT_WHY="$INT_WHY --reason \"…\"";;
+          *) ! rm_standing_reject || INT_WHY="$INT_WHY --reason \"…\"";; esac
+      fi
+      conflict "${INT_WHY:-No approval on claims}"; }
     # Why (v6.1.0 review of UAK-033): one file whose content equals main by coincidence, with nobody's approval, would
     # be credited as integrated. Two or more matching files, or any approval, are proof enough for an agent.
     [ "$RM_PROOF" != outside:content:1 ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } ||
@@ -338,8 +392,10 @@ integrate_mutate() {
     # spaces, CR and bold are trimmed there; the case is folded here.
     uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
     case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn])
-      integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason TEXT"
-      [ -n "$WHY_TEXT" ] || conflict "marathon mode: say why $ID is recorded without a review: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason TEXT"
+      # The human's whole line, as at the refusal above and never with --integrated (UAK-260).
+      hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
+      integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
+      [ -n "$WHY_TEXT" ] || conflict "marathon mode: say why $ID is recorded without a review: $hline"
       [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
       printf '%s\n' "- $NOW | $ID | recorded INTEGRATED without a review by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md";;
     esac
