@@ -219,8 +219,11 @@ def lint_output_is_unchanged(r):
                "awk: %s\nlint over %s printed other lines than the old code (exit %d, was %d); diff old to new, 40 lines:\n%s"
                % (version, name, code, ocode, unified(checks(oout), checks(out), "old code", "now")))
         if golden is GOLDEN_40 or os.name != "nt":  # the edge backlog holds a CRLF section: read differently under each awk
-            expect(checks(out) == golden, "awk: %s\nlint over %s printed other lines than the Linux golden; diff golden to now:\n%s"
-                   % (version, name, unified(golden, checks(out), "golden", "now")))
+            # bash words its own parse error by version: "line 1" on bash 5, "line 0" on macOS's bash 3.2 (the old code too,
+            # which the exact comparison above already proves), so the golden is compared with that number set aside.
+            now, was = (re.sub(r"\(line \d+:", "(line N:", s) for s in (checks(out), golden))
+            expect(now == was, "awk: %s\nlint over %s printed other lines than the Linux golden; diff golden to now:\n%s"
+                   % (version, name, unified(was, now, "golden", "now")))
     return "40 tasks: %d lines, edge cases: %d lines, as the old code; awk %s" % (len(GOLDEN_40.splitlines()), len(GOLDEN_EDGE.splitlines()), version)
 
 
