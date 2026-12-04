@@ -8,19 +8,25 @@ pull request body was never seen at all.
 What is read: -m (several, glued, -am, --message, --message=, abbreviated --me), --trailer, -F/--file of a regular file
 that exists when the hook runs (relative to the payload's cwd), -F - fed by a heredoc or a here-string, the body of
 `"$(cat <<'EOF' … EOF)"`, $'…' quoting, chains, subshells and `bash -c '…'`; for gh: --body, -b, --body-file, -F,
---title, -t, also in `gh -R o/r pr create` and `gh pr new`. What is not read (for a commit, the commit-msg hook still
-checks it): a variable or any other command substitution, a file under a `cd` or `git -C`, a file that does not exist,
-a pipe. A command that is not a commit or a pull request does not load the list nor start its awk.
+--title, -t, also in `gh -R o/r pr create` and `gh pr new`; a relative file after a literal `cd DIR &&`, and a file a
+`cat > FILE <<'EOF'` of the same command writes (its heredoc). What is not read (for a commit, the commit-msg hook still
+checks it): a variable or any other command substitution, a file under any other `cd` or `git -C`, a file that does not
+exist, a pipe. A command that is not a commit or a pull request does not load the list nor start its awk.
+Bounded on any input (review of UAK-248): a file is read through head -c, at most 1 MiB (over that, its first and last
+512 KiB), a line is judged by its first 1 KiB, and the reader is linear; the table of hostile inputs runs each row under
+a time limit.
 Every command goes through `guard bash claude` with a JSON payload on stdin from a file (Git Bash expands arguments a
 native program passes); what is printed is checked as bytes."""
 import argparse
 import itertools
 import json
 import os
+import subprocess
 import tempfile
+import time
 from pathlib import Path
 
-from test_hack import Runner, expect, resolve_binary
+from test_hack import Failure, Runner, expect, resolve_binary
 
 BLOCK, ALLOW = 2, 0
 NL = "\n"
@@ -55,7 +61,7 @@ def payload(cmd, cwd=None, ascii_only=False):
 CALLS = itertools.count()
 
 
-def hook(r, d, cmd, cwd=None, ascii_only=False, env=None, trace=None):
+def hook(r, d, cmd, cwd=None, ascii_only=False, env=None, trace=None, timeout=60):
     """guard bash claude, the payload on stdin from a file; stderr kept as bytes in a file. env T248_SHIMS: a folder put
     in front of PATH inside bash (a Windows PATH from here would be ;-separated)."""
     n = next(CALLS)
@@ -71,7 +77,7 @@ def hook(r, d, cmd, cwd=None, ascii_only=False, env=None, trace=None):
                   "exec env BASH_XTRACEFD=9 'PS4=+$BASHPID ' SHELLOPTS=xtrace \"$@\"")
         # `bash` from PATH: Git for Windows' bin/bash.exe is a launcher, and fd 9 does not reach the shell it starts.
         args = [r.bash, "-c", script, "_", src.as_posix(), err.as_posix(), trace.as_posix(), "bash", guard, "bash", "claude"]
-    out = r.run(args, cwd=d, env=env or {}, allowed=None)
+    out = r.run(args, cwd=d, env=env or {}, allowed=None, timeout=timeout)
     return out.returncode, err.read_bytes()
 
 
@@ -82,9 +88,9 @@ def repo(r, name):
     return d
 
 
-def expect_all(r, d, cases, cwd=None, ascii_only=False):
+def expect_all(r, d, cases, cwd=None, ascii_only=False, timeout=60):
     for cmd, want in cases:
-        rc, err = hook(r, d, cmd, cwd=cwd, ascii_only=ascii_only)
+        rc, err = hook(r, d, cmd, cwd=cwd, ascii_only=ascii_only, timeout=timeout)
         expect(rc == want, "%r: expected rc %d, got %d (%s)" % (cmd, want, rc, err.decode("utf-8", "replace")[-400:]))
 
 
@@ -155,8 +161,9 @@ def a_commit_message_with_an_ai_line_is_refused(r):
                 'gh pr create --title x --body-file "Jos\u00e9 P\u00e9rez notes/m s g.txt"'):
         refused_naming(r, d, cmd, AI, cwd=str(d))
         refused_naming(r, d, cmd, AI, ascii_only=True)
-    # Only a regular file is opened: a device is not read (and does not hang the hook).
-    expect_all(r, d, [("git commit -F /dev/zero", ALLOW), ("git commit -F sub", ALLOW)])
+    # Only a regular file is opened: a device is not read (and does not hang the hook: a reader that opened it fails here
+    # in seconds, by the timeout, instead of hanging the suite).
+    expect_all(r, d, [("git commit -F /dev/zero", ALLOW), ("git commit -F sub", ALLOW)], timeout=20)
     # The payload's cwd is the shell's: the file read is the one there, not the one where the hook process stands.
     (d / "sub" / "msg.txt").write_bytes(("fix" + NL + NL + SESSION + NL).encode("utf-8"))
     refused_naming(r, d, "git commit -F msg.txt", SESSION, cwd=str(d / "sub"))
@@ -320,8 +327,178 @@ def a_human_coauthor_commit_passes(r):
     return "%d human or prose messages" % len(cases)
 
 
+# The reader alone: commit_text as the guard holds it (cut out by its column-0 braces), on a command read from a file.
+READER = """set -u
+LC_ALL=C; export LC_ALL
+NL=$'\\n'; input=
+here=$1/.uak/bin
+. "$here/lib/trailers.sh"
+eval "$(sed -n '/^commit_text() {/,/^}/p' "$here/guard")"
+commit_text "$(cat "$2")"
+printf '%s' "$CT"
+"""
+WINDOWS = os.name == "nt"
+# Seconds a row may take: 5 on Linux and macOS (each row takes under 1 s on the slow dev machine); Windows starts
+# processes slowly and its runner is the slowest, so 20 there.
+LIMIT = 20.0 if WINDOWS else 5.0
+MB = 1 << 20
+
+
+def timed(what, fn):
+    """fn() under LIMIT: a reader that hangs is killed by fn's own timeout (LIMIT + 10 s) and fails the row."""
+    t = time.monotonic()
+    try:
+        got = fn()
+    except subprocess.TimeoutExpired:
+        raise Failure("%s: no answer in %d s (killed)" % (what, LIMIT + 10))
+    took = time.monotonic() - t
+    expect(took < LIMIT, "%s: %.1f s, the bound is %d s" % (what, took, LIMIT))
+    return took, got
+
+
+def reader(r, d, cmd):
+    n = next(CALLS)
+    script = r.scratch / "t248-reader.sh"
+    if not script.exists():
+        script.write_bytes(READER.encode("utf-8"))
+    src = r.scratch / ("t248-cmd-%d.txt" % n)
+    src.write_bytes(cmd.encode("utf-8"))
+    out = r.run([r.bash, script.as_posix(), r.package.as_posix(), src.as_posix()], cwd=d, allowed=None, timeout=LIMIT + 10)
+    expect(out.returncode == 0, "the reader failed (rc %d): %s" % (out.returncode, out.stderr[-600:]))
+    return out.stdout
+
+
+def the_reader_is_bounded_on_any_input(r):
+    """Review of UAK-248 (kit-r2): 1 MB of backslashes in a -m took over 50 s, a 2 GB one-line file never answered.
+    Each row is a hostile text in a commit and in a pull request, read by the reader alone (the rest of the guard costs
+    what it cost on main, and main itself takes over a minute on some of these: 1 MB of quotes or of $( ), under LIMIT
+    seconds, with its verdict: the line of the other flag is still found."""
+    d = r.scratch / "t248-bound"
+    d.mkdir()
+    half = MB // 2
+    body = NL.join("line %d of a long message, with words to fill it up to sixty bytes" % k for k in range(16000))
+    # (name, junk, the AI flag goes first: the junk never closes, so nothing after it is a flag)
+    rows = [
+        ("1 MB of backslashes", '"' + "\\" * MB + '"', False),
+        ("1 MB of double quotes", '"' * MB, False),
+        ("1 MB of single quotes", "'" * MB, False),
+        ("1 MB of $(", "$(" * half, True),
+        ('1 MB of "$( nested', '"' + '$("' * (MB // 3), True),
+        ("1 MB of backslash escapes", "\\a" * half, False),
+        ("1 MB of $'\\x41'", "$'" + "\\x41" * (MB // 4) + "'", False),
+        ("1 MB of plain bytes", "a" * MB, False),
+        ("60 000 lines", '"' + "x\n" * 60000 + '"', False),
+        ("1 MB of no-break spaces in one line", '"' + "\u00a0" * half + '"', False),
+        ("a trailer of 1 MB of words", '"Co-authored-by: ' + "a " * half + '"', False),
+        ("an AI line padded with 1 MB of no-break spaces", None, False),
+        ("a heredoc with a 1 MB delimiter", "-F - <<" + "E" * MB + NL + "x" + NL + "E" * MB, True),
+        ("1 MB of control bytes \\001", '"' + "\x01" * MB + '"', False),
+    ]
+    slowest = (0.0, "")
+    for name, junk, first in rows:
+        for kind, head, flag in (("commit", "git commit", "-m"), ("pull request", "gh pr create --title x", "--body")):
+            line = AI if kind == "commit" else GENERATED
+            if junk is None:
+                cmd = '%s %s "fix" %s "%s"' % (head, flag, flag, line + "\u00a0" * half)
+            elif first and junk.startswith("-F - "):
+                cmd = '%s %s "%s" %s' % (head, flag, line, junk if kind == "commit" else junk.replace("-F - ", "--body-file - "))
+            elif first:
+                cmd = '%s %s "%s" %s %s' % (head, flag, line, flag, junk)
+            else:
+                cmd = '%s %s %s %s "%s"' % (head, flag, junk, flag, line)
+            took, out = timed("%s in a %s" % (name, kind), lambda: reader(r, d, cmd))
+            expect(line in out, "%s in a %s: the line is not found: %r" % (name, kind, out[-300:]))
+            slowest = max(slowest, (took, name))
+    # Texts with no flag to find: answered in time.
+    nested = 'bash -c "' * 5000 + 'git commit -m "%s"' % AI + '"' * 5000
+    other = [("5 000 nested bash -c", nested), ("5 000 nested bash -c, a pull request", nested.replace("git commit -m", "gh pr create -b")),
+             ("10 000 -m", "git commit" + " -m a" * 10000 + ' -m "%s"' % AI), ("10 000 -b", "gh pr create" + " -b a" * 10000 + ' -b "%s"' % GENERATED),
+             ("a 1 MB heredoc", "git commit -F - <<'EOF'" + NL + body + NL + AI + NL + "EOF"),
+             ("a 1 MB heredoc, a pull request", "gh pr create --title x --body-file - <<'EOF'" + NL + body + NL + GENERATED + NL + "EOF"),
+             ("a heredoc of 500 000 short lines", "git commit -F - <<'EOF'" + NL + "x" + NL * 2 * 250000 + AI + NL + "EOF"),
+             ("a 1 MB $(cat <<'EOF')", 'git commit -m "$(cat <<\'EOF\'' + NL + body + NL + AI + NL + "EOF" + NL + ')"'),
+             ("a 1 MB heredoc written to the body file", "cat > b.md <<'EOF'" + NL + body + NL + GENERATED + NL + "EOF" + NL + "gh pr create --title x --body-file b.md")]
+    for name, cmd in other:
+        took, out = timed(name, lambda: reader(r, d, cmd))
+        expect("nested" in name or AI in out or GENERATED in out, "%s: the line is not found: %r" % (name, out[-300:]))
+        slowest = max(slowest, (took, name))
+    # The whole hook on the cheap ones (main answers these in about 0.1 s).
+    for name, cmd in other[2:4]:
+        took, (rc, err) = timed(name + " (hook)", lambda: hook(r, d, cmd, timeout=LIMIT + 10))
+        expect(rc == BLOCK, "%s (hook): rc %d" % (name, rc))
+    return "%d rows, the slowest %.2f s (%s)" % (2 * len(rows) + len(other), slowest[0], slowest[1])
+
+
+def a_message_file_is_read_up_to_its_cap(r):
+    """A -F or --body-file file is read through head -c: up to 1 MiB whole; over that its first and its last 512 KiB (a
+    trailer ends a message), never the middle; a FIFO or a device is never opened, at most 4 files a command."""
+    d = repo(r, "t248-files")
+    tail = (NL + AI + NL).encode("utf-8")
+    (d / "one-line-20mb.txt").write_bytes(b"a" * (20 * MB))
+    (d / "one-line-20mb-ai.txt").write_bytes(b"a" * (20 * MB) + tail)
+    with open(d / "middle.txt", "wb") as f:
+        f.write(b"x\n" * (768 * 1024) + tail[1:] + b"y\n" * (768 * 1024))
+    (d / "head.txt").write_bytes(("fix" + NL + NL + AI + NL).encode("utf-8") + b"y" * (3 * MB))
+    (d / "exactly-1mib.txt").write_bytes(b"z" * (MB - len(tail)) + tail)
+    rows = [("one-line-20mb.txt", ALLOW, None), ("one-line-20mb-ai.txt", BLOCK, " (its last 512 KiB), line 1:"),
+            ("middle.txt", ALLOW, None), ("head.txt", BLOCK, ", line 3:"), ("exactly-1mib.txt", BLOCK, ", line 2:")]
+    skipped = []
+    if WINDOWS:
+        skipped.append("the 2 GB sparse files (NTFS would allocate them) and the FIFO")
+    else:
+        # Sparse: 2 GB that cost no disk. One with nothing, one with the line after the hole.
+        for name, extra in (("sparse-2gb.bin", b""), ("sparse-2gb-ai.bin", tail)):
+            with open(d / name, "wb") as f:
+                f.truncate(2 << 30)
+                f.seek(2 << 30)
+                f.write(extra)
+        rows += [("sparse-2gb.bin", ALLOW, None), ("sparse-2gb-ai.bin", BLOCK, " (its last 512 KiB), line 1:")]
+        os.mkfifo(str(d / "fifo"))
+        rows.append(("fifo", ALLOW, None))
+    for name, want, where in rows:
+        for cmd in ("git commit -F %s" % name, "gh pr create --title x --body-file %s" % name):
+            took, (rc, err) = timed(cmd, lambda: hook(r, d, cmd, cwd=str(d), timeout=LIMIT + 10))
+            text = err.decode("utf-8", "replace")
+            expect(rc == want, "%r: expected rc %d, got %d (%s)" % (cmd, want, rc, text[-300:]))
+            expect(where is None or (name + where) in text, "%r: the refusal does not say %r:\n%s" % (cmd, where, text))
+    # At most 4 files a command: six files with the line, four named.
+    for k in range(6):
+        (d / ("f%d.txt" % k)).write_bytes(("fix" + NL + NL + CURSOR + NL).encode("utf-8"))
+    rc, err = hook(r, d, "git commit" + "".join(" -F f%d.txt" % k for k in range(6)), cwd=str(d))
+    named = sorted(k for k in range(6) if ("-F f%d.txt" % k).encode() in err)
+    expect(rc == BLOCK and named == [0, 1, 2, 3], "six files: expected the first four named, got %r (rc %d)" % (named, rc))
+    return "%d files%s" % (len(rows), ("; skipped on Windows: " + skipped[0]) if skipped else "")
+
+
+def a_file_after_cd_or_from_a_heredoc_is_read(r):
+    """A relative file after a literal `cd DIR &&` is DIR's (from the payload's cwd); a file that a `cat > FILE <<'EOF'`
+    or `tee FILE <<'EOF'` of the same command writes is judged by that heredoc (it does not exist yet when the hook runs).
+    Any other change of directory leaves a relative file unread."""
+    d = repo(r, "t248-cd")
+    (d / "x").mkdir()
+    (d / "x" / "m.txt").write_bytes(("fix" + NL + NL + AI + NL).encode("utf-8"))
+    (d / "m.txt").write_bytes(("fix" + NL).encode("utf-8"))
+    for cmd, line in (("cd x && git commit -F m.txt", AI), ("cd x && git add . && gh pr create --title t --body-file m.txt", AI),
+                      ("git status; cd x && git commit -F m.txt", AI), ("cd %s && git commit -F m.txt" % (d / "x").as_posix(), AI),
+                      ("cd x && bash -c 'git commit -F m.txt'", AI),
+                      ("cat > b.md <<'EOF'" + NL + "## Summary" + NL + GENERATED + NL + "EOF" + NL + "gh pr create --title x --body-file b.md", GENERATED),
+                      ("cat <<'EOF' > b.md && git commit -F b.md" + NL + "fix" + NL + NL + SESSION + NL + "EOF", SESSION),
+                      ("tee m2.txt >/dev/null <<'EOF'" + NL + "fix" + NL + NL + CURSOR + NL + "EOF" + NL + "git commit -F m2.txt", CURSOR),
+                      ("cd x && cat > n.md <<'EOF' && git commit -F n.md" + NL + AI + NL + "EOF", AI)):
+        refused_naming(r, d, cmd, line, cwd=str(d))
+    expect_all(r, d, [
+        # The directory is not certain: the file is not read (the commit-msg hook still is).
+        ("cd x; git commit -F m.txt", ALLOW), ("cd x || true && git commit -F m.txt", ALLOW), ("(cd x && git commit -F m.txt)", ALLOW),
+        ("cd $D && git commit -F m.txt", ALLOW), ("cd x && echo" + NL + "git commit -F m.txt", ALLOW), ("cd x && cd .. && git commit -F m.txt", ALLOW), ("pushd x && git commit -F m.txt", ALLOW),
+        # The heredoc written is the text read, not the file on disk; a heredoc written elsewhere is not this file.
+        ("cat > x/m.txt <<'EOF'" + NL + "fix" + NL + "EOF" + NL + "git commit -F x/m.txt", ALLOW),
+        ("cat > other.md <<'EOF'" + NL + AI + NL + "EOF" + NL + "git commit -F m.txt", ALLOW),
+    ], cwd=str(d))
+    return "cd and heredoc files"
+
 TESTS = [a_commit_message_with_an_ai_line_is_refused, a_heredoc_commit_message_is_read, a_pr_body_with_generated_with_is_refused,
-         reading_the_log_for_the_line_passes, a_human_coauthor_commit_passes]
+         reading_the_log_for_the_line_passes, a_human_coauthor_commit_passes, the_reader_is_bounded_on_any_input,
+         a_message_file_is_read_up_to_its_cap, a_file_after_cd_or_from_a_heredoc_is_read]
 
 
 def main():

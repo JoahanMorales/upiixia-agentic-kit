@@ -1,3 +1,7 @@
-# estimate 2026-12-04, until a CI run measures it: 145 guard calls, 7.3 s on the slow dev machine; Windows at about 0.45 s a call (test_guard_substitution: 27 s for about 60)
-ci 20
-windows 100
+# measured 2026-12-04 47386673759
+# that run (before the review of UAK-248): linux 5.3, macos 16.2 and windows 73.0 seconds for the five cases it had. Its three
+# new cases are an estimate until a run measures them: 35 s on the slow dev machine (the five old ones 12 s there), counted
+# as +45 s on Linux and macOS and +120 s on Windows (about 50 more calls, 37 of them reading 1 MB).
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima (measured plus that estimate) macos 61.2 s, windows 193.0 s
+ci 77
+windows 242

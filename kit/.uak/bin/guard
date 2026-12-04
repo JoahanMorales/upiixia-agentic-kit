@@ -861,19 +861,39 @@ idioms() { # sets rcmd
 # was (cleaned by the list's allow-list, at most 20 then "and N more"), or nothing. Why (2026-12-03): the guard dropped
 # the text of `git commit -m`, so the line was seen only after the commit existed, and a pull request body never.
 # Read, one awk for the whole command: -m (several, glued, in a cluster such as -am), --message[=] and its abbreviations,
-# --trailer, -F/--file of a regular file (a second awk), -F - fed by a heredoc or a here-string, the body of
-# "$(cat <<'EOF' … EOF)", '…', "…", $'…' (\n \xHH \uHHHH …), chains, ( … ), if/for/{ }, `bash -c '…'`; gh: --body, -b,
-# --title, -t, --body-file, -F. A payload's \n and \uXXXX are read as the characters (the JSON of a harness that escapes
-# non-ASCII text).
+# --trailer, -F/--file of a regular file, -F - fed by a heredoc or a here-string, the body of "$(cat <<'EOF' … EOF)",
+# '…', "…", $'…' (\n \xHH \uHHHH …), chains, ( … ), if/for/{ }, `bash -c '…'`; gh: --body, -b, --title, -t,
+# --body-file, -F. A payload's \n and \uXXXX are read as the characters (the JSON of a harness that escapes non-ASCII
+# text). A relative file is found from the payload's cwd (the shell's), else from here, after a literal `cd DIR &&`
+# that leads to the command (`cd x && git commit -F m.txt` reads x/m.txt); a file that a `cat > FILE <<'EOF'` or
+# `tee FILE <<'EOF'` earlier in the same command writes is judged by that heredoc's body (the file does not exist yet,
+# or not with that text, when the hook runs).
 # Not read (for a commit the commit-msg hook of UAK-247 still checks the real message; a pull request's text has no
 # other check): a variable or any other substitution (kept as written, so "$MSG" names nothing), a pipe into -F -, a git
-# alias, `eval`, a file that does not exist or is not a regular file (a FIFO, /dev/…), a relative file after a `cd` or
-# under `git -C`/--git-dir/--work-tree, gh --fill (the commits' own messages), gh pr comment and review, git merge -m and
-# git tag -m (the task names git commit and gh pr create/edit). A relative file is found from the payload's cwd (the
-# shell's), else from here. A literal "\n" typed inside a message reads as a line break.
+# alias, `eval`, a file that does not exist or is not a regular file (a FIFO, /dev/…), a relative file after any other
+# change of directory (a cd joined by ; || | or a newline, in ( ) or { }, with a variable, ~, - or an option, pushd,
+# popd, a sourced script) or under `git -C`/--git-dir/--work-tree, a file written by anything but cat or tee from a
+# heredoc, gh --fill (the commits' own messages), gh pr comment and review, git merge -m and git tag -m (the task names
+# git commit and gh pr create/edit). A literal "\n" typed inside a message reads as a line break; a `cd x` is taken as
+# x under the payload's cwd (a CDPATH is not known here).
+# Bounded on any input (review of UAK-248: a 2 GB one-line file and 1 MB of backslashes hung it): every string is built
+# from pieces joined in halves (a string grown one piece at a time is quadratic in mawk and BSD awk), each loop moves
+# its cursor forward, a $( … ) nests at most 32 deep (deeper, the rest of the command is not read) and `bash -c` 3 deep;
+# a line is judged by its first 1 KiB (a trailer is one short line; UAK-247's matcher costs a line's length squared);
+# at most 4 files are looked up, and a file is read only up to 1 MiB, by head -c before any awk sees it: a file over
+# 1 MiB is no commit message (GitHub takes at most 65 536 characters in a body), so its first and its last 512 KiB are
+# judged (a trailer ends a message) and the middle is not.
 commit_text() { # $1 the command (norm_cmd) → CT
-  local c=$1 soh=$'\001' x f files= cwd= rc prog pass=1 oifs
+  local c=$1 soh=$'\001' x f lbl out cwd= rc cut prog scan oifs sz cap=1048576 half=524288 mark
   CT=
+  # A line as judged: its first 1 KiB, less a character the cut splits (ORD: the byte values, from trailers.sh).
+  cut='
+    function ct_cut(x,   k, b) {
+      if (length(x) <= 1024) return x
+      x = substr(x, 1, 1024)
+      for (k = 1024; k > 1020; k--) { b = ORD[substr(x, k, 1)]; if (b < 128) break; if (b >= 192) { x = substr(x, 1, k - 1); break } }
+      return x
+    }'
   prog='
     function ct_hex(h,   v, k, x) {
       v = 0
@@ -888,62 +908,100 @@ commit_text() { # $1 the command (norm_cmd) → CT
       return sprintf("%c%c%c%c", 240 + int(cp / 262144), 128 + int(cp / 4096) % 64, 128 + int(cp / 64) % 64, 128 + cp % 64)
     }
     function ct_byte(v) { v = v % 256; return v ? sprintf("%c", v) : "" }
-    # The payload keeps \n, \r and \uXXXX as text: read as the characters (a surrogate pair as one).
-    function ct_unesc(s,   out, k, x, cp, lo) {
-      out = ""
-      while ((k = index(s, "\\")) > 0) {
-        out = out substr(s, 1, k - 1); x = substr(s, k + 1, 1)
-        if (x == "n" || x == "r") { out = out (x == "n" ? "\n" : "\r"); s = substr(s, k + 2); continue }
-        if (x == "u" && (cp = ct_hex(substr(s, k + 2, 4))) >= 0 && length(substr(s, k + 2, 4)) == 4) {
-          s = substr(s, k + 6)
-          if (cp >= 55296 && cp < 56320 && substr(s, 1, 2) == "\\u" && length(substr(s, 3, 4)) == 4 && (lo = ct_hex(substr(s, 3, 4))) >= 56320 && lo < 57344) {
-            cp = 65536 + (cp - 55296) * 1024 + (lo - 56320); s = substr(s, 7)
-          }
-          out = out ct_utf8(cp); continue
-        }
-        out = out "\\" x; s = substr(s, k + 2)
-      }
-      return out s
+    # The pieces A[lo..hi] as one string, joined in halves: each byte is copied about log2(pieces) times.
+    function ct_join(A, lo, hi,   m, s, k) {
+      if (hi - lo < 16) { s = ""; for (k = lo; k <= hi; k++) s = s A[k]; return s }
+      m = int((lo + hi) / 2)
+      return ct_join(A, lo, m) ct_join(A, m + 1, hi)
     }
-    # The shell, as far as a message needs it. S the text, CH its bytes, I the cursor; W0 the word being read.
-    function ct_new(pipe) { NC++; WN[NC] = 0; PIPED[NC] = pipe; CDC[NC] = CDF; DEP[NC] = DEP0 }
-    function ct_word() {
+    # The payload keeps \n, \r and \uXXXX as text: read as the characters (a surrogate pair as one). UP holds the
+    # pieces between backslashes, so each piece is looked at once.
+    function ct_unesc(s,   np, k, x, c, cp, lo, no) {
+      if (!index(s, "\\")) return s
+      np = split(s, UP, /\\/); no = 0; UO[++no] = UP[1]; k = 2
+      while (k <= np) {
+        x = UP[k]
+        if (x == "") {
+          if (k == np) { UO[++no] = "\\"; break }
+          UO[++no] = "\\\\"; UO[++no] = UP[k + 1]; k += 2; continue
+        }
+        c = substr(x, 1, 1)
+        if (c == "n" || c == "r") { UO[++no] = (c == "n") ? "\n" : "\r"; UO[++no] = substr(x, 2); k++; continue }
+        if (c == "u" && length(x) >= 5 && (cp = ct_hex(substr(x, 2, 4))) >= 0) {
+          x = substr(x, 6)
+          if (cp >= 55296 && cp < 56320 && x == "" && k < np && length(UP[k + 1]) >= 5 && substr(UP[k + 1], 1, 1) == "u" &&
+              (lo = ct_hex(substr(UP[k + 1], 2, 4))) >= 56320 && lo < 57344) {
+            cp = 65536 + (cp - 55296) * 1024 + (lo - 56320); k++; x = substr(UP[k], 6)
+          }
+          UO[++no] = ct_utf8(cp); UO[++no] = x; k++; continue
+        }
+        UO[++no] = "\\" x; k++
+      }
+      return ct_join(UO, 1, no)
+    }
+    # The shell, as far as a message needs it. S the text, CH its bytes, I the cursor; WB[1..WBN] the pieces of the
+    # word being read. CDU: the directory is unknown from here on; CDDIR: where a literal `cd DIR &&` led ("" = start).
+    function ct_put(x) { WB[++WBN] = x }
+    function ct_w0() { if (WBN > 1) { WB[1] = ct_join(WB, 1, WBN); WBN = 1 } return WBN ? WB[1] : "" }
+    function ct_new(pipe, sep) {
+      NC++; WN[NC] = 0; PIPED[NC] = pipe; PREV[NC] = sep; CDC[NC] = CDU; CDD[NC] = CDDIR; DEP[NC] = DEP0; OUTF[NC] = ""
+    }
+    function ct_word(   w) {
       if (INW) {
-        if (MODE == "here") { STDIN[NC] = W0 "\n"; HASIN[NC] = 1 }
-        else if (MODE != "drop") W[NC, ++WN[NC]] = W0
+        w = ct_w0()
+        if (MODE == "here") { STDIN[NC] = w "\n"; HASIN[NC] = 1 }
+        else if (MODE == "out") OUTF[NC] = w
+        else if (MODE != "drop") W[NC, ++WN[NC]] = w
         MODE = ""
       }
-      W0 = ""; INW = 0; WQ = 0
+      WBN = 0; INW = 0; WQ = 0
     }
-    function ct_end(pipe) {
+    function ct_lit(d) { return d != "" && d !~ /[$`*?[\n]/ && substr(d, 1, 1) != "-" && substr(d, 1, 1) != "~" }
+    function ct_abs(v) { return v ~ /^\// || v ~ /^[A-Za-z]:[\/\\]/ }
+    function ct_path(base, d) { return (ct_abs(d) || base == "") ? d : base "/" d }
+    function ct_iscd(c,   k, x) {
+      for (k = 1; k <= WN[c]; k++) {
+        x = W[c, k]
+        if (x ~ /^[A-Za-z_][A-Za-z0-9_]*=/ || x ~ /^(if|then|else|elif|while|until|do|!|[{]|builtin|command)$/) continue
+        return x == "cd" || x == "pushd" || x == "popd"
+      }
+      return 0
+    }
+    # A command ends at SEP. Its directory is certain along a chain of && from a plain `cd DIR` that starts a list.
+    function ct_end(pipe, sep,   p) {
       ct_word(); MODE = ""
-      if (WN[NC] && (W[NC, 1] == "cd" || W[NC, 1] == "pushd")) CDF = 1
-      ct_new(pipe)
+      if (WN[NC] && ct_iscd(NC)) {
+        p = PREV[NC]
+        if (!CDU && sep == "&&" && W[NC, 1] == "cd" && WN[NC] == 2 && ct_lit(W[NC, 2]) && (p == "" || p == ";" || p == "nl" || p == "&&")) {
+          CDDIR = ct_path(CDDIR, W[NC, 2]); CDCH = 1
+        } else CDU = 1
+      } else if (CDCH && sep != "&&") CDU = 1
+      ct_new(pipe, sep)
     }
-    function ct_delim(   d, x) {
-      d = ""
+    function ct_delim(   n, x, j) {
+      n = 0
       while (I <= N) {
         x = CH[I]
-        if (x == Q) { I++; while (I <= N && CH[I] != Q) { d = d CH[I]; I++ } I++; continue }
-        if (x == "\"") { I++; while (I <= N && CH[I] != "\"") { if (CH[I] == "\\") I++; d = d CH[I]; I++ } I++; continue }
-        if (x == "\\") { I++; d = d CH[I]; I++; continue }
+        if (x == Q) { j = I + 1; while (j <= N && CH[j] != Q) j++; DB[++n] = substr(S, I + 1, j - I - 1); I = j + 1; continue }
+        if (x == "\"") { I++; while (I <= N && CH[I] != "\"") { if (CH[I] == "\\") I++; DB[++n] = CH[I]; I++ } I++; continue }
+        if (x == "\\") { I++; DB[++n] = CH[I]; I++; continue }
         if (index(" \t\r\n;&|()<>", x)) break
-        d = d x; I++
+        DB[++n] = x; I++
       }
-      return d
+      return ct_join(DB, 1, n)
     }
     # A heredoc body from I up to its delimiter line; I ends after that line.
-    function ct_body(delim, dash,   b, j, l, t) {
-      b = ""
+    function ct_body(delim, dash,   n, j, l, t) {
+      n = 0
       while (I <= N) {
         j = I; while (j <= N && CH[j] != "\n") j++
         l = substr(S, I, j - I); I = j + 1
         if (dash) sub(/^[ \t]+/, "", l)
         t = l; sub(/\r$/, "", t)
-        if (t == delim) return b
-        b = b l "\n"
+        if (t == delim) break
+        BB[++n] = l; BB[++n] = "\n"
       }
-      return b
+      return ct_join(BB, 1, n)
     }
     function ct_bq(   j, s0) {
       s0 = I; j = I + 1
@@ -953,7 +1011,9 @@ commit_text() { # $1 the command (norm_cmd) → CT
     }
     # $( … ) from I at "(": its value when it is cat with one heredoc and nothing else (the body less its last
     # newlines), else the text as written. Quotes, nested ( ) and heredoc bodies inside are skipped as the shell does.
+    # A $( inside double quotes inside $( … ) is a call deeper: past 32, the rest of the command is not read.
     function ct_sub(   start, depth, x, nh, rd, L1, D1, NL1, HB, BEND, PD, PX, k, b) {
+      if (++SUBD > 32) { SUBD--; I = N + 1; return "" }
       start = I; I++; depth = 1; nh = 0; rd = 0
       while (I <= N) {
         x = CH[I]
@@ -985,6 +1045,7 @@ commit_text() { # $1 the command (norm_cmd) → CT
         if (x == "#" && index(" \t\n;&|(", CH[I - 1])) { while (I <= N && CH[I] != "\n") I++; continue }
         I++
       }
+      SUBD--
       if (nh == 1 && rd == 1 && depth == 0 && substr(S, start + 1, L1 - start - 1) ~ /^[ \t\n]*cat[ \t]+$/ &&
           substr(S, D1, NL1 - D1) ~ /^[ \t\r]*$/ && substr(S, BEND, I - 1 - BEND) ~ /^[ \t\r\n]*$/) {
         sub(/\n+$/, "", HB); return HB
@@ -993,7 +1054,7 @@ commit_text() { # $1 the command (norm_cmd) → CT
     }
     function ct_sq(   j) {
       j = I + 1; while (j <= N && CH[j] != Q) j++
-      W0 = W0 substr(S, I + 1, j - I - 1); I = j + 1; INW = 1; WQ = 1
+      ct_put(substr(S, I + 1, j - I - 1)); I = j + 1; INW = 1; WQ = 1
     }
     function ct_dq(   j, x, y) {
       I++; INW = 1; WQ = 1
@@ -1002,46 +1063,46 @@ commit_text() { # $1 the command (norm_cmd) → CT
         if (x == "\"") { I++; return }
         if (x == "\\") {
           y = CH[I + 1]
-          if (y == "$" || y == "`" || y == "\"" || y == "\\") { W0 = W0 y; I += 2; continue }
+          if (y == "$" || y == "`" || y == "\"" || y == "\\") { ct_put(y); I += 2; continue }
           if (y == "\n") { I += 2; continue }
-          W0 = W0 x; I++; continue
+          ct_put(x); I++; continue
         }
-        if (x == "$" && CH[I + 1] == "(") { I++; W0 = W0 ct_sub(); continue }
-        if (x == "`") { W0 = W0 ct_bq(); continue }
-        j = I; while (j <= N && CH[j] != "\"" && CH[j] != "\\" && CH[j] != "$" && CH[j] != "`") j++
-        if (j == I) { W0 = W0 x; I++; continue }
-        W0 = W0 substr(S, I, j - I); I = j
+        if (x == "$" && CH[I + 1] == "(") { I++; ct_put(ct_sub()); continue }
+        if (x == "`") { ct_put(ct_bq()); continue }
+        j = I + 1; while (j <= N && CH[j] != "\"" && CH[j] != "\\" && CH[j] != "$" && CH[j] != "`") j++
+        ct_put(substr(S, I, j - I)); I = j
       }
     }
-    function ct_ansi(   x, y, h, lim) {
+    function ct_ansi(   x, y, h, lim, j) {
       I += 2; INW = 1; WQ = 1
       while (I <= N && CH[I] != Q) {
         x = CH[I]
-        if (x != "\\") { W0 = W0 x; I++; continue }
+        if (x != "\\") { j = I + 1; while (j <= N && CH[j] != Q && CH[j] != "\\") j++; ct_put(substr(S, I, j - I)); I = j; continue }
         y = CH[I + 1]; I += 2
-        if (y == "n") W0 = W0 "\n"; else if (y == "t") W0 = W0 "\t"; else if (y == "r") W0 = W0 "\r"
-        else if (y == "a") W0 = W0 ct_byte(7); else if (y == "b") W0 = W0 ct_byte(8); else if (y == "e" || y == "E") W0 = W0 ct_byte(27)
-        else if (y == "f") W0 = W0 ct_byte(12); else if (y == "v") W0 = W0 ct_byte(11)
-        else if (y == "\\" || y == Q || y == "\"" || y == "?") W0 = W0 y
+        if (y == "n") ct_put("\n"); else if (y == "t") ct_put("\t"); else if (y == "r") ct_put("\r")
+        else if (y == "a") ct_put(ct_byte(7)); else if (y == "b") ct_put(ct_byte(8)); else if (y == "e" || y == "E") ct_put(ct_byte(27))
+        else if (y == "f") ct_put(ct_byte(12)); else if (y == "v") ct_put(ct_byte(11))
+        else if (y == "\\" || y == Q || y == "\"" || y == "?") ct_put(y)
         else if (y == "x" || y == "u" || y == "U") {
           lim = (y == "x") ? 2 : ((y == "u") ? 4 : 8); h = ""
           while (I <= N && length(h) < lim && index("0123456789abcdefABCDEF", CH[I])) { h = h CH[I]; I++ }
-          if (h == "") W0 = W0 "\\" y; else W0 = W0 ((y == "x") ? ct_byte(ct_hex(h)) : ct_utf8(ct_hex(h)))
+          if (h == "") ct_put("\\" y); else ct_put((y == "x") ? ct_byte(ct_hex(h)) : ct_utf8(ct_hex(h)))
         }
         else if (y ~ /^[0-7]$/) {
           h = y + 0; lim = 1
           while (I <= N && lim < 3 && CH[I] ~ /^[0-7]$/) { h = h * 8 + CH[I]; I++; lim++ }
-          W0 = W0 ct_byte(h)
+          ct_put(ct_byte(h))
         }
-        else W0 = W0 "\\" y
+        else ct_put("\\" y)
       }
       I++
     }
-    function ct_redir(   fd, x, d, dash) {
+    # A redirection. > FILE (or 1> FILE) names where the command writes (a cat or tee of a heredoc, see ct_cmd).
+    function ct_redir(   fd, x, d, dash, op) {
       fd = ""
-      if (INW && !WQ && W0 ~ /^[0-9]+$/) { fd = W0; W0 = ""; INW = 0 } else ct_word()
+      if (INW && !WQ && (d = ct_w0()) ~ /^[0-9]+$/) { fd = d; WBN = 0; INW = 0 } else ct_word()
       x = CH[I]
-      if ((x == "<" || x == ">") && CH[I + 1] == "(") { I++; W0 = W0 ct_sub(); INW = 1; return }
+      if ((x == "<" || x == ">") && CH[I + 1] == "(") { I++; ct_put(ct_sub()); INW = 1; return }
       if (x == "<" && CH[I + 1] == "<" && CH[I + 2] == "<") { I += 3; MODE = (fd == "" || fd == "0") ? "here" : "drop"; return }
       if (x == "<" && CH[I + 1] == "<") {
         I += 2; dash = 0
@@ -1051,54 +1112,61 @@ commit_text() { # $1 the command (norm_cmd) → CT
         PEND[++NPEND] = d; PENDX[NPEND] = dash; PENDC[NPEND] = (fd == "" || fd == "0") ? NC : 0
         return
       }
-      I++
-      while (CH[I] == ">" || CH[I] == "<" || CH[I] == "&" || CH[I] == "|") I++
-      MODE = "drop"
+      I++; op = x
+      if (x == ">" && CH[I] == "|") I++
+      while (CH[I] == ">" || CH[I] == "<" || CH[I] == "&" || CH[I] == "|") { op = "x"; I++ }
+      MODE = (op == ">" && (fd == "" || fd == "1")) ? "out" : "drop"
     }
     function ct_bodies(   k, b) {
       for (k = 1; k <= NPEND; k++) { b = ct_body(PEND[k], PENDX[k]); if (PENDC[k]) { STDIN[PENDC[k]] = b; HASIN[PENDC[k]] = 1 } }
       NPEND = 0
     }
-    function ct_parse(s, depth, cd,   x) {
-      S = s; N = split(s, CH, ""); I = 1; CDF = cd; DEP0 = depth
-      NPEND = 0; W0 = ""; INW = 0; WQ = 0; MODE = ""; ct_new(0)
+    # One pass over the text; a run of plain bytes is taken as one piece.
+    function ct_parse(s, depth, cdu, cdd,   x, j) {
+      S = s; N = split(s, CH, ""); I = 1; CDU = cdu; CDDIR = cdd; CDCH = 0; DEP0 = depth; SUBD = 0
+      NPEND = 0; WBN = 0; INW = 0; WQ = 0; MODE = ""; ct_new(0, "")
       while (I <= N) {
         x = CH[I]
         if (x == " " || x == "\t" || x == "\r") { ct_word(); I++; continue }
-        if (x == "\n") { ct_end(0); I++; ct_bodies(); continue }
-        if (x == ";" || x == "(" || x == ")") { ct_end(0); I++; continue }
-        if (x == "|") { I++; if (CH[I] == "|") { I++; ct_end(0) } else { if (CH[I] == "&") I++; ct_end(1) } continue }
-        if (x == "&") { ct_word(); I++; if (CH[I] == ">") { ct_redir(); continue } if (CH[I] == "&") I++; ct_end(0); continue }
+        if (x == "\n") { ct_end(0, "nl"); I++; ct_bodies(); continue }
+        if (x == ";" || x == "(" || x == ")") { ct_end(0, x); I++; continue }
+        if (x == "|") { I++; if (CH[I] == "|") { I++; ct_end(0, "||") } else { if (CH[I] == "&") I++; ct_end(1, "|") } continue }
+        if (x == "&") { ct_word(); I++; if (CH[I] == ">") { ct_redir(); continue } if (CH[I] == "&") { I++; ct_end(0, "&&") } else ct_end(0, "&"); continue }
         if (x == "<" || x == ">") { ct_redir(); continue }
         if (x == "#" && !INW) { while (I <= N && CH[I] != "\n") I++; continue }
-        if (x == "\\") { I++; if (I <= N) { if (CH[I] != "\n") W0 = W0 CH[I]; I++ } INW = 1; WQ = 1; continue }
+        if (x == "\\") { I++; if (I <= N) { if (CH[I] != "\n") ct_put(CH[I]); I++ } INW = 1; WQ = 1; continue }
         if (x == Q) { ct_sq(); continue }
         if (x == "$" && CH[I + 1] == Q) { ct_ansi(); continue }
         if (x == "\"") { ct_dq(); continue }
-        if (x == "$" && CH[I + 1] == "(") { I++; W0 = W0 ct_sub(); INW = 1; continue }
-        if (x == "`") { W0 = W0 ct_bq(); INW = 1; continue }
-        W0 = W0 x; INW = 1; I++
+        if (x == "$" && CH[I + 1] == "(") { I++; ct_put(ct_sub()); INW = 1; continue }
+        if (x == "`") { ct_put(ct_bq()); INW = 1; continue }
+        j = I + 1; while (j <= N && !index(PLAIN, CH[j])) j++
+        ct_put(substr(S, I, j - I)); INW = 1; I = j
       }
-      ct_end(0)
+      ct_end(0, "")
     }
-    # Each line of a text through UAK-247 ai_line; what is shown through its clean().
-    function ct_scan(label, text,   L, nl, k, x) {
-      nl = split(text, L, "\n")
+    # Each line of a text through UAK-247 ai_line (ct_cut: its first 1 KiB); what is shown through its clean().
+    function ct_scan(label, text,   nl, k, x) {
+      nl = split(text, SL, "\n")
       for (k = 1; k <= nl; k++) {
-        x = L[k]; sub(/\r$/, "", x)
-        if (ai_line(x)) { hits++; if (hits <= MAXHITS) printf "  %s, line %d: %s\n", clean(label), k, clean(x) }
+        x = SL[k]; sub(/\r$/, "", x)
+        if (ai_line(ct_cut(x))) { hits++; if (hits <= MAXHITS) printf "  %s, line %d: %s\n", clean(label), k, clean(x) }
       }
     }
-    function ct_file(c, v, gc, opt,   rel, p, t, l, k) {
+    # A file: a heredoc this command wrote to it, else (after the scan, when no line was found) its name for the
+    # shell, which reads it only when it is a regular file.
+    function ct_file(c, v, gc, opt,   rel, p) {
       if (v == "-" || v == "/dev/stdin") { if (HASIN[c]) ct_scan(opt " - (stdin)", STDIN[c]); return }
-      rel = (v !~ /^\// && v !~ /^[A-Za-z]:[\/\\]/)
+      rel = !ct_abs(v)
       if (rel && (gc || CDC[c])) return
-      p = (rel && CWD != "") ? CWD "/" v : v
-      if (!(p in OKF)) { if (!(v in ASKED)) { ASKED[v] = 1; NEED[++NNEED] = v } return }
-      t = ""; k = 0
-      while (k < 5000 && (getline l < p) > 0) { t = t l "\n"; k++ }
-      close(p)
-      ct_scan(opt " " v, t)
+      p = rel ? ct_path(CDD[c], v) : v
+      if (p in WROTE) { ct_scan(opt " " v, WROTE[p]); return }
+      if (index(p, "\n") || (p in ASKED) || NNEED >= 4) return
+      ASKED[p] = 1; v = opt " " v; gsub(SOH, "", v); gsub(/\n/, " ", v); NEED[++NNEED] = v SOH p
+    }
+    function ct_wrote(c, v) {
+      if (!HASIN[c] || !ct_lit(v) || (!ct_abs(v) && CDC[c])) return
+      WROTE[ct_abs(v) ? v : ct_path(CDD[c], v)] = STDIN[c]
     }
     function ct_pre(o, full, min) { return length(o) >= min && o == substr(full, 1, length(o)) }
     function ct_commit(c, k, n, gc,   x, o, v, hv, e, t, j, y, nm) {
@@ -1170,7 +1238,9 @@ commit_text() { # $1 the command (norm_cmd) → CT
       }
       if (k > n) return
       b = ct_base(W[c, k]); k++
-      if (b == "git") {
+      if (b == "cat") { if (OUTF[c] != "" && (k > n || (k == n && W[c, k] == "-"))) ct_wrote(c, OUTF[c]) }
+      else if (b == "tee") { if (k == n && W[c, k] !~ /^-/) ct_wrote(c, W[c, k]) }
+      else if (b == "git") {
         gc = 0
         while (k <= n && W[c, k] ~ /^-/) {
           x = W[c, k]; k++
@@ -1197,45 +1267,69 @@ commit_text() { # $1 the command (norm_cmd) → CT
           if (x == "-o" || x == "+o" || x == "-O" || x == "+O") { k++; continue }
           if (x ~ /^-[A-Za-z]*c/) hasc = 1
         }
-        if (hasc && k <= n && DEP[c] < 3) ct_parse(W[c, k], DEP[c] + 1, CDC[c])
+        if (hasc && k <= n && DEP[c] < 3) ct_parse(W[c, k], DEP[c] + 1, CDC[c], CDD[c])
       }
     }
     BEGIN {
-      Q = sprintf("%c", 39)
+      Q = sprintf("%c", 39); SOH = sprintf("%c", 1); PLAIN = " \t\r\n;()&|<>\\\"$`" Q
       if (ENVIRON["CT_VIA"] == "env") SRC = ENVIRON["CT_CMD"]
-      else { RS = sprintf("%c", 1); SRC = ""; K0 = 0; while ((getline L0) > 0) SRC = SRC (K0++ ? RS : "") L0 }
-      CWD = ENVIRON["CT_CWD"]
-      K0 = split(ENVIRON["CT_FILES"], L0S, "\n"); for (C0 = 1; C0 <= K0; C0++) if (L0S[C0] != "") OKF[L0S[C0]] = 1
-      NC = 0; ct_parse(ct_unesc(SRC), 0, 0)
+      else { RS = SOH; K0 = 0; while ((getline L0) > 0) { if (K0) RB[++K0] = RS; RB[++K0] = L0 } SRC = ct_join(RB, 1, K0) }
+      NC = 0; ct_parse(ct_unesc(SRC), 0, 0, "")
       for (C0 = 1; C0 <= NC; C0++) ct_cmd(C0)
-      if (!hits && ENVIRON["CT_PASS"] == "1") for (C0 = 1; C0 <= NNEED; C0++) printf "%c%s\n", 1, NEED[C0]
+      if (!hits) for (C0 = 1; C0 <= NNEED; C0++) printf "%s%s\n", SOH, NEED[C0]
     }'
-  # Through the environment (no extra process); past 16 KB through a pipe (one process more), far below the limit of an
-  # environment string (128 KB on Linux, 32767 characters on Windows). A file is read only when it is a regular file
-  # ([ -f ], a builtin): with no line found, the first awk names (after \001) the files the text comes from, and a second
-  # awk reads those of them that are regular files. So a FIFO or /dev/zero is never opened, and a path is the awk's own
-  # reading of the word (quotes, spaces, any letters).
-  while :; do
-    if [ "${#c}" -le 16384 ]; then
-      CT=$(CT_PASS=$pass CT_VIA=env CT_CMD=$c CT_CWD=$cwd CT_FILES=$files awk -v mode=guard -v tag= "$TRAILERS_AWK$prog" </dev/null 2>/dev/null)
-    else
-      CT=$(printf '%s' "$c" | CT_PASS=$pass CT_VIA=pipe CT_CWD=$cwd CT_FILES=$files awk -v mode=guard -v tag= "$TRAILERS_AWK$prog" 2>/dev/null)
-    fi
-    rc=$?
-    case "$CT" in "$soh"*) [ "$pass" = 1 ] || { CT=; break; };; *) break;; esac
-    [ -z "${input:-}" ] || { json_field_var cwd "$input"; cwd=$JF; }
-    oifs=$IFS; IFS=$NL; set -f; set -- $CT; set +f; IFS=$oifs
-    for x; do
-      x=${x#"$soh"}
-      case "$x" in /*|[A-Za-z]:[\\/]*) f=$x;; *) f=${cwd:+$cwd/}$x;; esac
-      [ ! -f "$f" ] || files=$files$f$NL
-    done
-    [ -n "$files" ] || { CT=; break; }
-    pass=2
-  done
+  # A file named: "label\001path", the path relative to the payload's cwd unless absolute. Its lines, one at a time,
+  # through ai_line (ct_cut), numbered; MARK (a line no file holds: the pid and a random number) starts the tail of
+  # a file over the cap, whose first line, cut, is skipped, as is the last line of the head.
+  scan='
+    function ct_one(x, k) {
+      sub(/\r$/, "", x)
+      if (ai_line(ct_cut(x))) { hits++; if (hits <= MAXHITS) printf "  %s%s, line %d: %s\n", LAB, (PART ? " (its last 512 KiB)" : ""), k, clean(x) }
+    }
+    BEGIN {
+      LAB = clean(ENVIRON["CT_LABEL"]); MARK = ENVIRON["CT_MARK"]; PART = 0; LN = 0; HAVE = 0; SKIP = 0
+      while ((getline L0) > 0) {
+        if (MARK != "" && L0 == MARK) { PART = 1; HAVE = 0; LN = 0; SKIP = 1; continue }
+        if (SKIP) { SKIP = 0; continue }
+        if (HAVE) ct_one(PEND0, LN)
+        PEND0 = L0; HAVE = 1; LN++
+      }
+      if (HAVE) ct_one(PEND0, LN)
+    }'
+  # The command through the environment (no extra process); past 16 KB through a pipe (one process more), far below
+  # the limit of an environment string (128 KB on Linux, 32767 characters on Windows).
+  if [ "${#c}" -le 16384 ]; then
+    CT=$(CT_VIA=env CT_CMD=$c awk -v mode=guard -v tag= "$TRAILERS_AWK$cut$prog" </dev/null 2>/dev/null)
+  else
+    CT=$(printf '%s' "$c" | CT_VIA=pipe awk -v mode=guard -v tag= "$TRAILERS_AWK$cut$prog" 2>/dev/null)
+  fi
+  rc=$?
   # 1 with lines: found. 0: none. Anything else (an awk that cannot run this program): not decided here, the
   # commit-msg hook still reads the message.
-  [ "$rc" = 1 ] && [ -n "$CT" ] || CT=
+  case "$CT" in "$soh"*) [ "$rc" = 0 ] || { CT=; return 0; };; *) [ "$rc" = 1 ] && [ -n "$CT" ] || CT=; return 0;; esac
+  # Files named and no line found in the text: each that is a regular file ([ -f ], a builtin: a FIFO or /dev/zero
+  # is never opened) is read through head -c, at most cap bytes, before awk sees a byte of it.
+  [ -z "${input:-}" ] || { json_field_var cwd "$input"; cwd=$JF; }
+  mark="${soh}uak-tail-$$-${RANDOM:-0}"
+  oifs=$IFS; IFS=$NL; set -f; set -- $CT; set +f; IFS=$oifs
+  CT=
+  for x; do
+    x=${x#"$soh"}; lbl=${x%%"$soh"*}; x=${x#*"$soh"}
+    case "$x" in /*|[A-Za-z]:[\\/]*) f=$x;; *) f=${cwd:+$cwd/}$x;; esac
+    [ -f "$f" ] || continue
+    # The size from ls (a stat; the 5th field), so a file is never read to learn it.
+    set -f; set -- $(ls -lnL -- "$f" 2>/dev/null); set +f
+    sz=${5:-}
+    case "$sz" in ''|*[!0-9]*) continue;; esac
+    if [ "${#sz}" -lt 8 ] && [ "$sz" -le "$cap" ]; then
+      out=$(head -c "$cap" -- "$f" 2>/dev/null | CT_LABEL=$lbl CT_MARK= awk -v mode=guard -v tag= "$TRAILERS_AWK$cut$scan" 2>/dev/null)
+    else
+      out=$({ head -c "$half" -- "$f"; printf '\n%s\n' "$mark"; tail -c "$half" -- "$f"; } 2>/dev/null |
+        CT_LABEL=$lbl CT_MARK=$mark awk -v mode=guard -v tag= "$TRAILERS_AWK$cut$scan" 2>/dev/null)
+    fi
+    [ "$?" != 1 ] || [ -z "$out" ] || CT=$CT$out$NL
+  done
+  CT=${CT%"$NL"}
   return 0
 }
 
