@@ -42,6 +42,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796340584	status	UAK-284	0	-	5058	kit-a6	claude-code
 1796340605	red	UAK-274	0	-	366009	kit-a1	claude-code
 1796340655	lint	-	0	-	1603	kit-a7	claude-code
@@ -1017,3 +1018,47 @@
 1796402719	status	UAK-318	0	-	590	joahanmorales-11	claude-code
 1796402720	status	UAK-319	0	-	566	joahanmorales-11	claude-code
 1796402721	status	UAK-320	0	-	563	joahanmorales-11	claude-code
+1796402751	review	UAK-259	2	error	2421	kit-r1	claude-code
+1796402767	review	UAK-259	0	-	9618	kit-r1	claude-code
+1796402830	status	UAK-279	0	-	2718	kit-a39	claude-code
+1796402831	status	UAK-292	0	-	560	kit-a36	claude-code
+1796402837	status	UAK-318	0	-	3147	kit-a38	claude-code
+1796402838	status	UAK-302	0	-	3324	kit-a41	claude-code
+1796402838	status	UAK-315	0	-	3186	kit-a37	claude-code
+1796402843	status	UAK-279	0	-	3173	kit-a39	claude-code
+1796402844	status	UAK-292	0	-	3109	kit-a36	claude-code
+1796402848	claim	UAK-318	0	-	8427	kit-a38	claude-code
+1796402852	inbox	-	0	-	3793	kit-a38	claude-code
+1796402853	status	UAK-305	0	-	4709	kit-a40	claude-code
+1796402857	claim	UAK-292	3	overlap	10352	kit-a36	claude-code
+1796402857	status	UAK-259	0	-	5686	kit-a12	claude-code
+1796402862	claim	UAK-305	0	-	7396	kit-a40	claude-code
+1796402865	inbox	-	0	-	2737	kit-a40	claude-code
+1796402870	claim	UAK-279	0	-	24540	kit-a39	claude-code
+1796402870	recall	UAK-259	0	-	2588	kit-a12	claude-code
+1796402873	inbox	-	0	-	2565	kit-a39	claude-code
+1796402879	claim	UAK-302	0	-	39352	kit-a41	claude-code
+1796402881	inbox	-	0	-	1977	kit-a41	claude-code
+1796402889	claim	UAK-315	0	-	47122	kit-a37	claude-code
+1796402892	inbox	-	0	-	1974	kit-a37	claude-code
+1796402907	next --json	-	2	unknown-command	66	kit-a41	claude-code
+1796402907	status --json	-	2	unknown-command	72	kit-a41	claude-code
+1796402907	digest --json	-	2	unknown-command	69	kit-a41	claude-code
+1796402907	stats --json	-	2	unknown-command	69	kit-a41	claude-code
+1796402907	metrics --json	-	2	unknown-command	68	kit-a41	claude-code
+1796402910	next	-	2	error	110	kit-a41	claude-code
+1796402910	status	-	2	error	115	kit-a41	claude-code
+1796402911	digest	-	2	error	120	kit-a41	claude-code
+1796402913	stats	-	1	-	2076	kit-a41	claude-code
+1796402913	status	UAK-302	2	error	127	kit-a41	claude-code
+1796402913	status	-	2	invalid-id	135	kit-a41	claude-code
+1796402921	status	UAK-318	0	-	3217	kit-a38	claude-code
+1796402924	red	UAK-318	0	-	6001	kit-a38	claude-code
+1796402985	lint	-	0	-	907	kit-a38	claude-code
+1796403270	lint	-	0	-	2549	kit-a13	claude-code
+1796403304	status	UAK-305	0	-	5632	kit-a40	claude-code
+1796403323	red	UAK-305	1	-	24600	kit-a40	claude-code
+1796403333	status	UAK-305	0	-	6437	kit-a40	claude-code
+1796403334	red	UAK-305	2	-	6989	kit-a40	claude-code
+1796403343	status	UAK-279	0	-	3236	kit-a39	claude-code
+1796403365	red	UAK-305	0	-	27901	kit-a40	claude-code
