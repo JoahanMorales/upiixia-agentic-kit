@@ -26,8 +26,8 @@ tasks, a reviewer who is not the author); a pull request from a fork is read by 
 What happens next:
 - **CI waits for a maintainer the first time.** GitHub holds the workflows of a first-time contributor until a maintainer
   approves the run. Nothing is wrong with your pull request while it says so.
-- A pull request runs the first tier of CI; a maintainer adds the label `ci-full` when the whole matrix (Linux, macOS, Windows)
-  is needed.
+- A pull request runs the first tier of CI: Linux and Windows, no macOS (macOS runs on `main` after the merge). A maintainer
+  adds the label `ci-full` when the whole matrix (Linux, macOS, Windows) is needed on the pull request.
 - A maintainer may add a small commit on top of yours (regenerated files, a line of style). When the fork cannot be written to,
   your commits are carried, unchanged and under your name, in a branch of this repository; your pull request then shows as merged.
 
