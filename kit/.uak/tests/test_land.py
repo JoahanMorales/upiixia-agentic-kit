@@ -33,6 +33,10 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
   a_landing_carries_no_control_character         a C1 CSI in the title, 200 x "é" and C1 in the reason: landed; the
                                                  title cut at 256 characters; stdout, stderr, the commit and the
                                                  forge's merge call are valid UTF-8 with no C0 (but newline), DEL or C1
+  a_split_key_is_refused_in_the_title_and_the_reason   a key split by U+200B, U+0085 or a tab, in the reason or the
+                                                 title: refused before the merge (the scan reads the raw, the cleaned
+                                                 and the stripped text)
+  a_failing_cleaner_stops_land_in_a_sentence     an awk that fails: land says so, nothing merged, no forge call
   land_bounds_every_forge_read_in_gh_review_mode Review-Mode gh: approval_check's reads bounded too; then it lands
   land_without_gh_prints_the_manual_steps        no gh on PATH, or a remote not on GitHub: the two steps, nothing changed
   land_refuses_a_dirty_main_checkout             a tracked change in the main checkout: refused before the forge is asked
@@ -496,7 +500,7 @@ def land_refuses_a_secret_and_cleans_control_characters(r):
 # land_clean, the cleaner inside land_run, driven alone: the engine's libraries sourced, land_run --args run once to define
 # it. Each input line is the octal escapes of one row's bytes (a file, never argv: Windows passes argv as UTF-16, so bytes
 # that are not UTF-8 could not reach bash). "clean MAX": LAND_NCH TAB LAND_CLEAN per row; "reason": land_run --args with
-# that reason: its exit code TAB what it printed or LAND_REASON.
+# that reason: its exit code TAB what it printed or LAND_REASON. ("clean" rows: LAND_NCH TAB LAND_CLEAN TAB LAND_STRIP.)
 CLEAN_HARNESS = r"""UAK_BIN=$1; LC_ALL=C; export LC_ALL UAK_BIN
 . "$UAK_BIN/lib/core.sh" && . "$UAK_BIN/lib/review-merge.sh" || exit 9
 land_run --args HACK-001 --reason define || exit 8
@@ -505,7 +509,7 @@ while IFS= read -r line; do
   if [ "$2" = reason ]; then
     out=$( (land_run --args HACK-001 --reason "$x" && printf 'REASON %s' "$LAND_REASON") 2>&1 ); rc=$?
     printf '%s\t%s\n' "$rc" "$(one_line "$out")"
-  else land_clean "$3" "$x"; printf '%s\t%s\n' "$LAND_NCH" "$LAND_CLEAN"; fi
+  else land_clean "$3" "$x"; printf '%s\t%s\t%s\n' "$LAND_NCH" "$LAND_CLEAN" "$LAND_STRIP"; fi
 done < "$4" > "$5"
 """
 
@@ -520,7 +524,7 @@ def clean_rows(r, mode, rows, cut=0):
     got = outp.read_bytes().split(b"\n")[:-1] if outp.exists() else []
     expect(out.returncode == 0 and len(got) == len(rows), "the cleaner ran on %d rows: rc %d, %d rows %s"
            % (len(rows), out.returncode, len(got), both(out)[-1500:]))
-    return [g.split(b"\t", 1) for g in got]
+    return [g.split(b"\t", 2 if mode == "clean" else 1) for g in got]
 
 
 def control_bytes(label, data):
@@ -541,7 +545,9 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
     and bidi characters `?` too; printable ASCII and 2-, 3- and 4-byte letters kept. The count is of characters and a cut
     falls between two. Through land_run --args (the shell and tools of this platform): 200 and 300 x "é" accepted,
     301 refused saying 301; a key glued after a word (the old secret_like let both through) refused, value unprinted.
-    Through uak land: a key-shaped reason refused before the forge is asked anything."""
+    A key split by a character that becomes `?` or a space, or by a variation selector, refused (the scan reads the raw,
+    the cleaned and the stripped text); one split by a plain space is the person's own text and passes. Through uak land:
+    a key-shaped reason, and one split by a zero-width space, refused before the forge is asked anything."""
     table = []
     for b in range(1, 32):
         table.append((bytes([b]), b" " if b in (9, 10, 13) else b"?"))
@@ -552,20 +558,24 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
                       (b"\xed\xa0\x80", b"???"), (b"\xf4\x90\x80\x80", b"????"), (b"\xf5", b"?"), (b"\xfe", b"?"),
                       (b"\xff", b"?"), (b"\xe2\x82", b"??"), (b"\xc3", b"?"), (b"\xf0\x9f\x98", b"???")):
         table.append((bad, want))
-    for cp in (0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2028, 0x2029, 0x202A, 0x202E, 0x2060, 0x2066, 0x2069, 0xFEFF):
+    for cp in (0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x2028, 0x2029, 0x202A, 0x202E, 0x2060, 0x2066, 0x2069, 0xFEFF,
+               0x00AD, 0x034F, 0x061C, 0x115F, 0x180E, 0x206F, 0x3164, 0xFFA0, 0xFFF9, 0x1D173, 0xE0001, 0xE0041):
         table.append((chr(cp).encode("utf-8"), b"?"))
     for ok in ("é", "€", "中", "😀", "ñandú", bytes(range(0x20, 0x7F)).decode("ascii")):
         table.append((ok.encode("utf-8"), ok.encode("utf-8")))
-    rows = [b"<" + i + b">" for i, _ in table] + [b"a\xc3", b"a\xc3\xa9", b""]
-    want = [(b"%d" % (len(w.decode("utf-8")) + 2), b"<" + w + b">") for _, w in table] + [(b"2", b"a?"), (b"2", b"a\xc3\xa9"), (b"0", b"")]
+    # LAND_STRIP: what became `?` or a space is deleted; a variation selector is kept in LAND_CLEAN and deleted there.
+    rows = [b"<" + i + b">" for i, _ in table] + [b"a\xc3", b"a\xc3\xa9", b"", "\u2764\ufe0f".encode("utf-8"), b"a\n"]
+    want = [(b"%d" % (len(w.decode("utf-8")) + 2), b"<" + w + b">", b"<>" if w.strip(b"? ") == b"" else b"<" + w + b">") for _, w in table]
+    want += [(b"2", b"a?", b"a"), (b"2", b"a\xc3\xa9", b"a\xc3\xa9"), (b"0", b"", b""),
+             (b"2", "\u2764\ufe0f".encode("utf-8"), "\u2764".encode("utf-8")), (b"2", b"a ", b"a")]
     got = clean_rows(r, "clean", rows)
     wrong = [(rows[i], tuple(got[i]), want[i]) for i in range(len(rows)) if tuple(got[i]) != want[i]]
     expect(not wrong, "byte for byte (input, got, want): %r" % wrong[:8])
     long_title = ("a" + "é" * 300).encode("utf-8")
     got = clean_rows(r, "clean", [long_title, "aé€😀".encode("utf-8")], cut=256) + clean_rows(r, "clean", ["aé€😀".encode("utf-8")], cut=3)
-    expect(tuple(got[0]) == (b"301", ("a" + "é" * 255).encode("utf-8")), "a + 300 x é cut at 256 characters: %r" % got[0][:1])
+    expect(tuple(got[0][:2]) == (b"301", ("a" + "é" * 255).encode("utf-8")), "a + 300 x é cut at 256 characters: %r" % got[0][:1])
     control_bytes("the cut title", got[0][1])
-    expect(tuple(got[1]) == (b"4", "aé€😀".encode("utf-8")) and tuple(got[2]) == (b"4", "aé€".encode("utf-8")),
+    expect(tuple(got[1][:2]) == (b"4", "aé€😀".encode("utf-8")) and tuple(got[2][:2]) == (b"4", "aé€".encode("utf-8")),
            "counted and cut by characters: %r" % got[1:])
     aws = "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"
     api = "sk-" + "ant-" + "api03-" + "a1B2" * 6
@@ -579,6 +589,18 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
         expect(got[i][0] == b"3" and kind in got[i][1] and b"secret" in got[i][1] and aws.encode() not in got[i][1]
                and api.encode() not in got[i][1], "a key glued after a word is refused, unnamed: %r" % got[i])
     expect(tuple(got[5]) == (b"0", ("REASON read it ?[2J" + "ü" * 3).encode("utf-8")), "the reason is cleaned: %r" % got[5])
+    # A key split by a character the cleaner turns into `?` or a space, or by a variation selector, is still a key: the
+    # scan also reads the raw text and the text with those characters deleted (round 3: AKIAZ7 U+200B Q2X9... landed).
+    # A key split by a plain space is the person's own text: it is not joined, and lands.
+    splits = ["\u200b", "\u200d", "\ufeff", "\u00ad", "\u2066", "\ufe0f", "\u009b", "\u0085", "\x01", "\x7f", "\t", "\r", "\n"]
+    rows = [("key " + aws[:6] + c + aws[6:] + " ok").encode("utf-8") for c in splits]
+    rows += [b"key " + aws[:6].encode() + b"\xff" + aws[6:].encode() + b" ok", ("used " + api[:12] + "\u200b" + api[12:]).encode("utf-8"),
+             ("key " + aws[:6] + " " + aws[6:] + " ok").encode("utf-8")]
+    got = clean_rows(r, "reason", rows)
+    for i, g in enumerate(got[:-1]):
+        expect(g[0] == b"3" and (b"an AWS key" in g[1] or b"an API key" in g[1]) and aws[6:].encode() not in g[1]
+               and api[12:].encode() not in g[1], "a key split by %r is refused, unnamed: %r" % (rows[i], g))
+    expect(got[-1][0] == b"0", "a key split by a plain space is the person's text, not joined: %r" % got[-1])
     repo = r.scratch / "repo"
     repo.mkdir()
     r.g(repo, "init", "-q")
@@ -586,7 +608,11 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
                 env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_BLACKBOX": "off"}, allowed=None, timeout=120)
     expect(out.returncode == 3 and "an AWS key" in both(out) and aws not in both(out) and not calls(r),
            "uak land refuses a key-shaped reason before any forge call: rc %d %s %s" % (out.returncode, both(out)[-800:], calls(r)))
-    return "%d rows byte for byte; cut and counted by characters; 301 x é refused saying 301; glued keys refused" % len(rows)
+    out = r.run([r.bash, (PACKAGE / ".uak/bin/uak").as_posix(), "land", "HACK-001", "--reason", "key " + aws[:6] + "\u200b" + aws[6:]],
+                cwd=repo, env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_BLACKBOX": "off"}, allowed=None, timeout=120)
+    expect(out.returncode == 3 and "an AWS key" in both(out) and aws[6:] not in both(out) and not calls(r),
+           "uak land refuses a key split by a zero-width space before any forge call: rc %d %s" % (out.returncode, both(out)[-800:]))
+    return "%d rows byte for byte; cut and counted by characters; 301 x é refused saying 301; glued and split keys refused" % len(table)
 
 
 def a_landing_carries_no_control_character(r):
@@ -613,6 +639,54 @@ def a_landing_carries_no_control_character(r):
     call = control_bytes("the merge call", b"".join(l for l in (r.mock / "calls").read_bytes().splitlines(True) if l.startswith(b"pr merge")))
     expect("Merge pull request #1: " + title in call, "the forge was asked for that subject: %r" % call[:400])
     return "landed; title cut at 256 characters; stdout, stderr, commit and merge call clean UTF-8"
+
+
+def a_split_key_is_refused_in_the_title_and_the_reason(r):
+    """Round 3: a key split by a zero-width space was clean, became `AKIAZ7?Q2X9...` in the merge commit and landed. Split
+    by U+200B, U+0085 or a tab, in the reason or in the title: refused, nothing asked of the forge's merge, the base and
+    claims unchanged."""
+    f = scene(r, "land-split")
+    before = claims_tip(r, f)
+    aws = "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"
+    for c in ("\u200b", "\u0085", "\t"):
+        out = land(r, f, args=["--reason", "key " + aws[:6] + c + aws[6:] + " ok"])
+        expect(out.returncode == 3 and "an AWS key" in both(out) and "reason" in both(out) and aws[6:] not in both(out),
+               "a key split by %r in the reason is refused: rc %d %s" % (c, out.returncode, both(out)[-1200:]))
+        nothing_changed(r, f, "a split key in the reason", claims_before=before)
+        (r.mock / "pr-title").write_text("HACK-001: " + aws[:6] + c + aws[6:], encoding="utf-8")
+        out = land(r, f)
+        expect(out.returncode == 3 and "an AWS key" in both(out) and "title" in both(out) and aws[6:] not in both(out),
+               "a key split by %r in the title is refused: rc %d %s" % (c, out.returncode, both(out)[-1200:]))
+        nothing_changed(r, f, "a split key in the title", claims_before=before)
+    return "split by U+200B, U+0085 and a tab: refused in the reason and in the title, no merge asked"
+
+
+# An awk that fails, for land_clean's program only (its first line names it); every other awk call is the real one.
+FAILING_AWK = r"""#!/usr/bin/env bash
+case "$*" in *"# land_clean (review-merge.sh)"*) echo "awk: stand-in failure" >&2; exit 2;; esac
+exec "$REAL_AWK" "$@"
+"""
+
+
+def a_failing_cleaner_stops_land_in_a_sentence(r):
+    """Round 3: with an awk that failed, land said "land ID: . Nothing changed." and "integer expression expected". Now it
+    says that its cleaner failed (with awk's words) and that nothing was merged or recorded, before any forge call."""
+    bin_dir = r.scratch / "failing-awk"
+    bin_dir.mkdir()
+    (bin_dir / "awk").write_text(FAILING_AWK, encoding="utf-8", newline="\n")
+    os.chmod(str(bin_dir / "awk"), 0o755)
+    repo = r.scratch / "repo"
+    repo.mkdir()
+    r.g(repo, "init", "-q")
+    env = {"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_BLACKBOX": "off", "REAL_AWK": shutil.which("awk", path=r.env["PATH"]),
+           "PATH": bin_dir.as_posix() + os.pathsep + r.env["PATH"]}
+    out = r.run([r.bash, (PACKAGE / ".uak/bin/uak").as_posix(), "land", "HACK-001", "--reason", REASON], cwd=repo, env=env,
+                allowed=None, timeout=120)
+    text = both(out)
+    expect(out.returncode == 3 and "land HACK-001: its text cleaner (awk) failed (awk: stand-in failure)" in text and
+           "Nothing was merged or recorded." in text and "integer expression" not in text and ": . " not in text and not calls(r),
+           "a failing cleaner stops land in a sentence: rc %d %s" % (out.returncode, text[-1500:]))
+    return "refused in a sentence naming awk's failure"
 
 
 def land_bounds_every_forge_read_in_gh_review_mode(r):
@@ -706,7 +780,8 @@ CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_age
          land_is_refused_when_a_required_check_is_not_green, an_unread_forge_refuses_land, land_names_the_head_it_checked,
          a_second_land_finishes_after_the_forge_merged, a_squash_on_the_forge_is_recorded_as_the_reviewers,
          land_refuses_a_secret_and_cleans_control_characters, the_cleaner_is_byte_exact_and_counts_characters,
-         a_landing_carries_no_control_character, land_bounds_every_forge_read_in_gh_review_mode,
+         a_landing_carries_no_control_character, a_split_key_is_refused_in_the_title_and_the_reason,
+         a_failing_cleaner_stops_land_in_a_sentence, land_bounds_every_forge_read_in_gh_review_mode,
          land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
 # Windows spawns git and bash about six times slower than Linux (about 37 s a case on run 47258574028): the landing, the
 # refusal of an agent, the refusals of an unapproved head and of a red check (land never merges unapproved or red work

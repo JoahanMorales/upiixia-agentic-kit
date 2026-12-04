@@ -2714,19 +2714,24 @@ land_ready() {
 # `land_run --args ARGS` (bin/uak, block land-args, before its generic parser): reads ID and --reason into LAND_ID and
 # LAND_REASON, so the dispatcher stays small.
 land_run() {
-  local gd common main st repo n rc=0 out m line why ch q who ow
+  local gd common main st repo n rc=0 out m line why ch q who ow raw LAND_ASKED=
   # land_clean MAX TEXT: the one cleaner of what land takes from a person or the forge and prints or sends (the reason, the
   # title, the approver, check names, the forge's answers). An allow-list walked by bytes (an awk reads bytes under
   # LC_ALL=C; u8 as mem_select's in memory.sh): printable ASCII and whole UTF-8 characters (accents, CJK, emoji) are kept;
   # tab, CR and LF become a space; any other C0 control, DEL, a C1 control (U+0080-U+009F: U+009B is a CSI on VTE and
   # xterm), each byte that starts no valid UTF-8 character (a lone continuation, a lead cut short, an overlong C0/C1 lead,
-  # a surrogate, F5-FF), and the invisible characters that split or reorder text (U+200B-U+200F, U+2028-U+202E,
-  # U+2060-U+2064, U+2066-U+2069, U+FEFF) become `?`, one each. Nothing is deleted, so no two pieces are joined before the
-  # secret scan (a key split by a zero-width space stays two fragments). LAND_NCH: its characters, not bytes (200 x "é"
-  # is 200); LAND_CLEAN: its first MAX characters (0: all), so a cut falls between two characters and is valid UTF-8.
+  # a surrogate, F5-FF), and the invisible characters (zero-width, bidi, fillers, soft hyphen, tags: hide() below) become
+  # `?`, one each, so a cut is never a join. LAND_NCH: its characters, not bytes (200 x "é" is 200); LAND_CLEAN: its first
+  # MAX characters (0: all), so a cut falls between two characters and is valid UTF-8. LAND_STRIP: the whole text with
+  # every character that became `?` or a space, and the variation selectors (kept in LAND_CLEAN), DELETED: what a key
+  # split by them reads as once a person removes them. The secret scan judges the raw text, LAND_CLEAN and LAND_STRIP
+  # (UAK-276 round 3: `AKIAZ7` U+200B `Q2X9…` was clean, became `AKIAZ7?Q2X9…` and landed). A plain space is not
+  # deleted: a key split by one is the person's own text. An awk that fails or answers in another shape stops land in a
+  # sentence (round 3: it said "land ID: . Nothing changed." and "integer expression expected").
   land_clean() {
-    local out
-    out=$(printf '%s' "$2" | LC_ALL=C tr '\t\r\n' '   ' | LC_ALL=C awk -v max="$1" '
+    local out sep=$'\001'
+    out=$(printf '%s.' "$2" | LC_ALL=C awk -v max="$1" '
+      # land_clean (review-merge.sh): the sentinel "." ends the text, so a final newline is a character too.
       function u8(s, i,   k, b, c, need, lo, hi) {
         CP = index(BYTES, substr(s, i, 1)); if (CP < 128) return 1
         lo = 128; hi = 191
@@ -2738,16 +2743,28 @@ land_run() {
           if (b < lo || b > hi) return 0
           c = c * 64 + b - 128; lo = 128; hi = 191 }
         CP = c; return need + 1 }
+      function hide(c) { return c < 32 || c == 127 || (c >= 128 && c <= 159) || c == 173 || c == 847 || c == 1564 ||
+        c == 4447 || c == 4448 || c == 6068 || c == 6069 || (c >= 6155 && c <= 6159) || (c >= 8203 && c <= 8207) ||
+        (c >= 8232 && c <= 8238) || (c >= 8288 && c <= 8292) || (c >= 8294 && c <= 8303) || c == 12644 || c == 65279 ||
+        c == 65440 || (c >= 65529 && c <= 65531) || (c >= 119155 && c <= 119162) || (c >= 917504 && c <= 917631) }
       BEGIN { BYTES = ""; for (i = 1; i < 256; i++) BYTES = BYTES sprintf("%c", i) }
-      { s = s $0 }
-      END { n = length(s); o = ""; nch = 0
-        for (i = 1; i <= n; i += w) { w = u8(s, i); nch++; t = "?"
-          if (w && !(CP < 32 || CP == 127 || (CP >= 128 && CP <= 159) || (CP >= 8203 && CP <= 8207) || (CP >= 8232 && CP <= 8238) ||
-                     (CP >= 8288 && CP <= 8292) || (CP >= 8294 && CP <= 8297) || CP == 65279)) t = substr(s, i, w)
-          if (!w) w = 1
-          if (max == 0 || nch <= max) o = o t }
-        printf "%d:%s", nch, o }') || out=0:
-    LAND_NCH=${out%%:*} LAND_CLEAN=${out#*:}
+      { s = (NR > 1) ? s "\n" $0 : $0 }
+      END { n = length(s) - 1; o = ""; d = ""; nch = 0
+        for (i = 1; i <= n; i += w) { w = u8(s, i); nch++; k = ""
+          if (!w) { t = "?"; w = 1 }
+          else if (CP == 9 || CP == 10 || CP == 13) t = " "
+          else if (hide(CP)) t = "?"
+          else { t = substr(s, i, w); if (!((CP >= 65024 && CP <= 65039) || (CP >= 917760 && CP <= 917999))) k = t }
+          if (max == 0 || nch <= max) o = o t
+          d = d k }
+        printf "%d\001%s\001%s", nch, o, d }' 2>&1) && case $out in [0-9]*"$sep"*"$sep"*) ;; *) false;; esac || {
+      out=$(printf '%s' "$out" | head -n 3 | LC_ALL=C tr -c ' -~' ' ' | cut -c 1-160)
+      if [ "${LAND_ASKED:-}" = yes ]; then
+        UAK_CODE=land-not-ready conflict "land $LAND_ID: its text cleaner (awk) failed${out:+ ($out)} after the merge was asked of the forge. Nothing was recorded: run land $LAND_ID again once awk works (if the forge merged it, land only records it)."
+      fi
+      UAK_CODE=land-not-ready conflict "land $LAND_ID: its text cleaner (awk) failed${out:+ ($out)}, so nothing it would send to the forge could be judged. Nothing was merged or recorded."
+    }
+    LAND_NCH=${out%%"$sep"*}; out=${out#*"$sep"}; LAND_CLEAN=${out%%"$sep"*}; LAND_STRIP=${out#*"$sep"}
   }
   if [ "${1:-}" = --args ]; then
     shift; LAND_ID= LAND_REASON=
@@ -2763,9 +2780,9 @@ land_run() {
     # The reason goes into the merge commit on the base (public, pushed): cleaned (land_clean), 300 characters at most
     # (counted as characters), and never a secret (secret_like, the claims scan), all checked here, before anything is
     # read or written.
-    land_clean 301 "$LAND_REASON"; LAND_REASON=$LAND_CLEAN
+    raw=$LAND_REASON; land_clean 301 "$raw"; LAND_REASON=$LAND_CLEAN
     [ "$LAND_NCH" -le 300 ] || die "land $LAND_ID: the reason has $LAND_NCH characters; say it in 300 at most (it is the body of the merge commit). Nothing changed."
-    ch=$(printf '%s\n' "$LAND_REASON" | secret_like) &&
+    ch=$(printf '%s\n%s\n%s\n' "$raw" "$LAND_REASON" "$LAND_STRIP" | secret_like) &&
       UAK_CODE=secret-refused conflict "land $LAND_ID: the reason holds something that looks like a secret ($ch); it would be pushed in the merge commit, which every clone can read. Say it without the value (rotate it if it was real). Nothing was merged or recorded."
     return 0
   fi
@@ -2805,11 +2822,12 @@ land_run() {
   case $rc in
     0) # The title is the author's text, read from the forge: cleaned, no secret in the whole of it, cut at 256 characters
        # (GitHub's own cap). The approver and the check names are the forge's text too.
-       land_clean 0 "$LAND_TITLE"; ch=$(printf '%s\n' "$LAND_CLEAN" | secret_like) &&
+       land_clean 0 "$LAND_TITLE"; ch=$(printf '%s\n%s\n%s\n' "$LAND_TITLE" "$LAND_CLEAN" "$LAND_STRIP" | secret_like) &&
          UAK_CODE=secret-refused conflict "land $ID: the title of pull request #$n holds something that looks like a secret ($ch); it would be the subject of the merge commit. Its author renames it on the forge (rotate it if it was real). Nothing was merged or recorded."
        land_clean 256 "$LAND_TITLE"; q=$LAND_CLEAN
        land_clean 0 "$APPROVED_BY"; who=$LAND_CLEAN; land_clean 0 "$(field "$RECORD" Owner)"; ow=$LAND_CLEAN; land_clean 0 "$RM_CI_CHECKS"
        say "LAND $ID | checked: head ${LAND_HEAD:0:7} approved by $who (author $ow), mergeable ($LAND_PR_MSTATE), required checks green: $LAND_CLEAN"
+       LAND_ASKED=yes
        if ! gh_read "$TXROOT/land-merge" pr merge "$n" -R "$repo" --merge --match-head-commit "$LAND_HEAD" \
             --subject "Merge pull request #$n: $q" --body "Landed $ID by $HUMAN: $LAND_REASON"; then
          land_clean 240 "$(cat "$TXROOT/land-merge.err" "$TXROOT/land-merge" 2>/dev/null | tr '\r\n' '  ' | sed 's/  */ /g;s/ $//')"
