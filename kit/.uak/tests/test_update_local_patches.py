@@ -94,9 +94,9 @@ def the_patch_is_saved_before_the_replace(r):
     expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "and puts the change back on the new file")
     res2, cmd2 = paste(r, out, "compare by hand: ", d)
     expect(res2.returncode in (0, 1) and "fatal" not in res2.stderr and "error" not in res2.stderr, "the compare command runs: %s %s" % (cmd2, res2.stderr))
-    # a folder with a space and a quote in its name: the commands are one word per path
+    # a folder with a space (and a quote, off Windows) in its name: the commands are one word per path
     root2, d2 = fresh(r, "saved-odd", root)
-    odd = r.scratch / "odd 'dir"
+    odd = r.scratch / ("odd dir" if os.name == "nt" else "odd 'dir")   # Git Bash on Windows cannot open a folder with a quote in its name
     shutil.move(str(d2), str(odd))
     edit(odd)
     out2 = update(r, root, odd)
