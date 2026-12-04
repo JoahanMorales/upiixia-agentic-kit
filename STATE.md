@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796357501
+Updated: 1796357547
 AVAILABLE: (20; last 12) ... UAK-269 UAK-270 UAK-271 UAK-272 UAK-275 UAK-277 UAK-279 UAK-280 UAK-281 UAK-283 UAK-285 UAK-286 
 CLAIMED: UAK-247 UAK-254 UAK-256 UAK-257 UAK-258 UAK-259 UAK-274 UAK-276 UAK-278 
 BLOCKED: -
@@ -26,11 +26,11 @@ UAK-284 | REVIEW | kit-a6 | until 1796443099
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796354769 | deadline lease/UAK-284/1796354408 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796355033 | UAK-247 | BOT list from GitHub API app owners / commit evidence | Why: dependabot sign-offs must pass
 - 1796355686 | deadline lease/UAK-278/1796355684 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796356011 | deadline lease/UAK-276/1796355736 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796357501 | deadline lease/UAK-274/1796356169 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796357547 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-287 UAK-288 UAK-289 UAK-290 UAK-291 UAK-292 UAK-293 UAK-294 UAK-295 UAK-296 UAK-297 UAK-298 UAK-299 UAK-300 UAK
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
