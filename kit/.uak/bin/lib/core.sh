@@ -42,21 +42,29 @@ bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(
 # 2026-12-03 passes). Why (2026-12-03): the kit refused to publish its own plan, which quoted
 # `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
 secret_like() {
-  local inp t tok b r seg rest l word mode
+  local inp t tok b r seg rest l mode num
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
   # sk-, sk_live_, rk_test_: a key glued to what stands before it (`Bearer%20`, `\n`, `line12`) is still a key, so
   # sk-proj-, sk-svcacct-, sk-ant- and sk- + 20 letters and digits need no word boundary (secret-scan never had one);
-  # the other prefixes, a UUID and Stripe do ("desk-admin-panel", "task-<uuid>"). A body of only x's is a
-  # placeholder (`sk-proj-xxxx…`; one other character repeated is not: the kit's tests use it as a key). A body in runs (`sk-a1b2_c3d4…`) is a key when it is over 256
-  # characters, or holds a digit and a run of 16 or more digits, a part that is not a word, or no word of 3 or more
-  # letters; a word is lower case, Capitalized, CAPITALS, digits, or 1-3 letters and 1-4 digits (V2, api03).
-  # "sk-learn-<digits>-<letters>" and "sk-Learn-Model-V2-2024" are names; sk- and a UUID without its last part, or
-  # groups of digits alone, are not.
+  # the other prefixes, a UUID and Stripe do ("desk-admin-panel", "task-<uuid>"). Each match runs to the end of its
+  # run of letters, digits, _ and - (so a key with text glued after it, `-prod`, is one match, read whole). Two rules
+  # let a match through, and each reads only the match, never the text around it; text glued to the run only adds
+  # characters and parts to it, which can only make it a key (second review of UAK-252: a Slack rule that let a part
+  # of lower-case letters through passed a real token followed by `-prod`; it is gone, a Slack shape is a token):
+  # - a placeholder: a match is let through only when EVERY character of its body (after sk-, sk-proj-, sk_live_…) is
+  #   x, X, _ or - (`sk-proj-xxxx…`), and the body is at most 256 characters (a glob over a long string is quadratic
+  #   in bash). One other character repeated is a key: the kit's tests use such keys.
+  # - a name (an sk- run that no prefix above matched): let through only when it holds no digit, or when its FIRST part
+  #   starts with 3 letters and EVERY part is a word, and it is at most 256 characters; a word is lower case,
+  #   Capitalized, CAPITALS, a number under 16 digits (one number of 5 or more digits at most), or 1-3 letters and 1-4
+  #   digits (V2, api03). "sk-learn-<digits>-<letters>", "sk-Learn-Model-V2-2024" and "sk-uak218-marker-do-not-send"
+  #   are names; sk- and groups of digits, or a UUID without its last part, are not, and stay keys with words glued
+  #   after them or before them in the run (`sk-learn-` + `sk-<digits>-<digits>`).
   case "$inp" in *sk-*|*sk_*|*rk_*)
     for mode in prefix runs; do
       if [ "$mode" = prefix ]; then
-        t=$(printf '%s\n' "$inp" | grep -Eo 'sk-(proj|svcacct|ant)[-_][A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])(sk-((live|test|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})|[sr]k_(live|test)_[A-Za-z0-9]{16,})')
+        t=$(printf '%s\n' "$inp" | grep -Eo 'sk-(proj|svcacct|ant)[-_][A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{20,}[A-Za-z0-9_-]*|(^|[^A-Za-z0-9])(sk-((live|test|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12})|[sr]k_(live|test)_[A-Za-z0-9]{16,})[A-Za-z0-9_-]*')
       else t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}'); fi
       while IFS= read -r tok; do
         [ -n "$tok" ] || continue
@@ -67,11 +75,10 @@ secret_like() {
         [ "$mode" = runs ] || { printf 'an API key'; return 0; }
         b=${tok#*sk-}
         case "$b" in ant[-_]*) continue;; esac
-        # Over 256 characters is a key (no name is that long), and every check stays short: a glob over a long
-        # string is quadratic in bash.
         [ "${#b}" -le 256 ] || { printf 'an API key'; return 0; }
         case "$b" in *[[:digit:]]*) ;; *) continue;; esac
-        word= rest=$b
+        case "$b" in [[:alpha:]][[:alpha:]][[:alpha:]]*) ;; *) printf 'an API key'; return 0;; esac   # the first part
+        rest=$b num=
         while [ -n "$rest" ]; do
           seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
           l=${seg%%[[:digit:]]*}; r=${seg#"$l"}   # the letters it starts with, and the rest
@@ -79,32 +86,22 @@ secret_like() {
             case "$l" in *[![:lower:]]*) case "$l" in *[![:upper:]]*) case "$l" in
               [[:upper:]]*) case "${l#?}" in *[![:lower:]]*) printf 'an API key'; return 0;; esac;;
               *) printf 'an API key'; return 0;; esac;; esac;; esac
-            [ "${#l}" -lt 3 ] || word=y
           else
             case "$r" in *[![:digit:]]*) printf 'an API key'; return 0;; esac
             if [ -z "$l" ]; then [ "${#r}" -lt 16 ] || { printf 'an API key'; return 0; }
+              [ "${#r}" -lt 5 ] || [ -z "$num" ] || { printf 'an API key'; return 0; }   # a second number of 5+
+              [ "${#r}" -lt 5 ] || num=y
             else [ "${#l}" -le 3 ] && [ "${#r}" -le 4 ] || { printf 'an API key'; return 0; }; fi
           fi
         done
-        [ -n "$word" ] || { printf 'an API key'; return 0; }
       done <<< "$t"
     done;;
   esac
-  # GitHub, AWS (AKIA and ASIA) and Google, with no word boundary. GitHub from 20 characters (secret-scan read gh?_
-  # from 20, this function github_pat_ from 20; the guard reads 30: a known difference).
-  t=$(printf '%s\n' "$inp" | grep -Eo 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}' | head -n 1)
-  # Slack: a real token is digits, letters and digits, or hex; a part that is only lower-case letters is a placeholder
-  # (`xoxb-1234-your-token`; `xoxb-your-token` does not start with a digit).
-  [ -n "$t" ] || case "$inp" in *xox*)
-    while IFS= read -r tok; do
-      rest=${tok#xox?-}; [ "${#rest}" -le 256 ] || rest=   # a long one is a token
-      while [ -n "$rest" ]; do
-        seg=${rest%%-*}; rest=${rest#"$seg"}; rest=${rest#-}
-        case "$seg" in ''|*[![:lower:]]*) ;; *) tok=; break;; esac
-      done
-      [ -z "$tok" ] || { t=$tok; break; }
-    done <<< "$(printf '%s\n' "$inp" | grep -Eo 'xox[abprs]-[0-9][A-Za-z0-9-]{10,}')";;
-  esac
+  # GitHub, AWS (AKIA and ASIA), Google and Slack, with no word boundary. GitHub from 20 characters (secret-scan read
+  # gh?_ from 20, this function github_pat_ from 20; the guard reads 30: a known difference). A Slack shape is a token,
+  # whatever it holds or is glued to: a documentation placeholder (xoxb- and digits, then `-your-token`) is a known
+  # false alarm (as on main).
+  t=$(printf '%s\n' "$inp" | grep -Eo 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|(AKIA|ASIA)[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{35}|xox[abprs]-[0-9][A-Za-z0-9-]{10,}' | head -n 1)
   # The kinds only this reader has: npm and Hugging Face tokens, JWTs, database URLs with a password.
   [ -n "$t" ] || t=$(printf '%s\n' "$inp" | grep -Eo '(^|[^A-Za-z0-9])(npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|(postgres(ql)?|mysql|mongodb(\+srv)?|redis|amqp)://[^ :/@]+:[^ @/]+@)' | grep -E '[0-9]|://' | head -n 1)
   [ -n "$t" ] || return 1

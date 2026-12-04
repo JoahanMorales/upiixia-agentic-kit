@@ -8,7 +8,10 @@ which `secret_like` called an API key and the other two did not; the readers dis
 Stripe and Slack. And the `.env` rule of secret-scan refused example files with a compound name (`.env.test.example`).
 A first version let a key glued to a letter or a digit before it (`Bearer%20`, a JSON `\\n`, `line12`) through secret-scan,
 which refused it before (review of UAK-252): `nothing_main_refused_passes` runs main's two readers of 2026-12-03, kept
-as data, over every row and every real key shape in 25 placements; refusing wins over agreeing.
+as data, over every row and every real key shape in 25 placements; refusing wins over agreeing. A second version let a
+real Slack token followed by `-prod` through, because a "placeholder" rule read the text after the token (second review
+of UAK-252): every key shape is also read with ordinary text glued after it, before it, and joined to another key, and
+the texts main refused that pass now must be exactly INTENDED_PASSES.
 Every key-shaped text here is built at run time from pieces: the kit's own scans refuse a whole key in a file.
 `--table` prints each row with what each reader does (the before/after table of the hand-in; `--package COPY` runs
 another copy of the kit)."""
@@ -108,6 +111,9 @@ SHARED = [
     ("slack", "slack xo" + "xb-" + digits(12, 60) + "-" + digits(13, 61) + "-" + mixed(24, 62), True),
     ("slack", "xo" + "xp-" + digits(12, 63) + "-" + digits(12, 64) + "-" + digits(13, 65) + "-" + hexs(32, 66), True),
     ("slack", "xo" + "xa-2-" + digits(12, 67) + "-" + mixed(30, 68), True),
+    # A known false alarm: a documentation placeholder of Slack's shape is refused, as main's secret_like refused it.
+    # Telling it from a real token followed by a word (`-prod`) is not safe (second review of UAK-252).
+    ("slack", "SLACK_BOT_TOKEN=xo" + "xb-1234-your-token", True),
     ("private", BEGIN + "RSA PRIVATE KEY-----\n" + mixed(64, 70), True),
     ("private", BEGIN + "PRIVATE KEY-----\n" + mixed(64, 71), True),
     ("private", BEGIN + "EC PRIVATE KEY-----", True),
@@ -155,10 +161,9 @@ GUARD_DIFFERS = [
     ("sk- key after \\x20 (guard lets it through)", "\\x20" + SK + "a3" + hexs(30, 128), True),
     ("GitHub token of 20 to 29 characters (guard lets it through)", "short gh" + "p_" + mixed(24, 129), True),
     ("fine-grained GitHub token of 20 to 29 characters (guard lets it through)", "github" + "_pat_" + mixed(25, 130), True),
-    # Placeholders: a body that is one character or only x's, a Slack part of only lower-case letters.
+    # Placeholders: a body of only x's.
     ("Stripe placeholder of x's (guard refuses it)", "STRIPE_SECRET_KEY=" + "s" + "k_live_" + "x" * 20, False),
     ("sk-proj- placeholder of x's (guard refuses it)", "OPENAI_API_KEY=" + SK + "proj-" + "x" * 40, False),
-    ("Slack placeholder with digits (guard refuses it)", "SLACK_BOT_TOKEN=xo" + "xb-1234-your-token", False),
     # Over 256 characters after sk- is a key: no name is that long, and the readers' loops stay short.
     ("sk- and over 256 characters of words (guard lets it through)", "x " + SK + "word-" * 52 + "1", True),
 ]
@@ -170,6 +175,9 @@ OWN = [
     ("secret_like", "jwt " + "ey" + "J" + mixed(20, 102) + ".ey" + "J" + mixed(30, 103) + "." + mixed(43, 104)),
     ("secret_like", "DATABASE_URL=postgres" + "://app:" + "p4ss" + mixed(12, 105) + "@db.example.com/app"),
     ("secret-scan", "AWS_SECRET_ACCESS_KEY=" + mixed(40, 106)),
+    # An sk- name glued before a cloud secret: secret_like lets the name through and never read this kind (main's
+    # secret_like refused the text only for the name's digit); the owner refuses it.
+    ("secret-scan", SK + "Learn-V2-aws_secret_access_key=" + letters(40, 107, string.ascii_lowercase + string.digits)),
     ("guard", "password: hunter2!"),
 ]
 
@@ -294,7 +302,7 @@ SCAN_RULE = {"stripe": "SEC_STRIPE", "github": "SEC_GITHUB", "aws": "SEC_CLOUD_A
 
 def shown(text):
     s = text.replace("\n", "\\n")
-    return s if len(s) <= 60 else s[:56] + "…"
+    return s if len(s) <= 60 else s[:40] + "…" + s[-16:]   # the tail too: what is glued after a key
 
 
 def the_three_readers_agree_on_shared_kinds(ctx):
@@ -348,6 +356,8 @@ KEYS = [
     "AK" + "IA" + upper(16, 153), "AS" + "IA" + upper(16, 154), "AI" + "za" + mixed(35, 155),
     "gh" + "p_" + mixed(36, 156), "gh" + "s_" + mixed(24, 157), "github" + "_pat_" + mixed(22, 158) + "_" + mixed(59, 159),
     "github" + "_pat_" + mixed(25, 160), "xo" + "xb-" + digits(12, 161) + "-" + digits(13, 162) + "-" + mixed(24, 163),
+    "xo" + "xp-" + digits(12, 167) + "-" + digits(12, 168) + "-" + digits(13, 169) + "-" + hexs(32, 170),
+    "xo" + "xa-2-" + digits(12, 171) + "-" + mixed(30, 172), SK + digits(10, 173) + "-" + digits(10, 174),
     "npm" + "_" + mixed(36, 164), "hf" + "_" + mixed(34, 165),
     "aws_secret_access_key=" + letters(40, 166, string.ascii_lowercase + string.digits),
 ]
@@ -357,14 +367,43 @@ PLACES = [("a", " x"), ("7", " x"), ("Bearer%20", ""), ("api_key%3D", ""), ("?k%
 # secret_like costs a few processes per text (seconds on Windows), so it reads each key in four placements: the only
 # placement main's secret_like reads is its boundary, a mark or nothing before the key, and every mark is alike to it.
 PLACES_CLAIMS = [('"', '"'), ("\t", ""), ("", ""), ("x ", "9")]
-# What main refused and this task lets through on purpose, with the reason: placeholders and names, never a key shape.
+# Ordinary text glued to a key (second review of UAK-252: a real Slack token followed by `-prod` passed): after it, before
+# it, and a key joined to a key of its own kind (itself) or of another kind (the next shape), by a dash or by nothing.
+# Each key is read in each of these by both readers (secret_like too: these are where a rule that reads around the
+# token goes wrong).
+GLUE_AFTER = ["-prod", "-token", "-a", "-bot-1", "_prod", ".prod"]
+GLUE_BEFORE = ["prod-", "my-", "x-", SK + "learn-", SK + "learn"]   # words in the same run too (an sk- name)
+
+
+def glued(i, key):
+    other = KEYS[(i + 1) % len(KEYS)]
+    return ([key + a for a in GLUE_AFTER] + [b + key for b in GLUE_BEFORE] +
+            [key + "-" + key, key + key, key + "-" + other, key + other])
+
+
+# The two rules that let an sk- match through (a placeholder of x's, a name of words) read only the match: a real key
+# body inside the same run of letters, digits, _ and - (after words, after x's, before x's), and a glued letter before
+# it, keep it a key.
+REAL = mixed(48, 175)
+IN_THE_RUN = [SK + "my-prod-" + REAL, SK + "learn-" + REAL, SK + "Learn-Model-" + REAL + "-prod", SK + REAL + "-xxxx",
+              SK + "learn-1234567890-" + REAL] + [
+    before + ph + sep + REAL for ph in (SK + "x" * 24, SK + "proj-" + "x" * 40, "s" + "k_live_" + "x" * 20)
+    for sep in ("", "-", "_") for before in ("", "my", "x-")] + [
+    "xxxx-" + SK + "proj-" + REAL, "xxxx-" + "s" + "k_live_" + REAL]
+
+
+# What main refused and this task lets through on purpose, with the reader and the reason: one placeholder and three
+# names, never a key shape. The texts main refused and a reader passes now must be exactly these, no more and no fewer.
 INTENDED_PASSES = {
-    "OPENAI_API_KEY=" + SK + "proj-" + "x" * 40: "a placeholder: only x's",
-    "SLACK_BOT_TOKEN=xo" + "xb-1234-your-token": "a placeholder: a part of only lower-case letters",
-    LEARN: "a name: words and groups of digits",
-    "rename " + SK + "Learn-Model-Assignment-V2-2024-Final-Release": "a name: words",
-    "a " + SK + "Learn" + "-v2-api03-" + "Final-Release" + "-2024-12-03 tag": "a name: words and groups of digits",
+    "OPENAI_API_KEY=" + SK + "proj-" + "x" * 40: ("secret-scan", "a placeholder: only x's"),
+    LEARN: ("secret_like", "a name: words and groups of digits"),
+    "rename " + SK + "Learn-Model-Assignment-V2-2024-Final-Release": ("secret_like", "a name: words"),
+    "a " + SK + "Learn" + "-v2-api03-" + "Final-Release" + "-2024-12-03 tag": ("secret_like",
+                                                                             "a name: words and groups of digits"),
 }
+INTENDED_COUNT = 4   # a fifth intended pass must change this number too
+# Not one of them, and out of this comparison: an sk- name glued before a kind only secret-scan reads (OWN, the
+# `aws_secret_access_key=` row): main's secret_like refused such a text for the name, never for the secret.
 
 
 def main_readers(ctx, texts):
@@ -396,23 +435,30 @@ def main_readers(ctx, texts):
 
 def nothing_main_refused_passes(ctx):
     rows = [r[1] for r in SHARED] + [r[1] for r in GUARD_DIFFERS] + [r[1] for r in OWN] + list(INTENDED_PASSES)
-    texts = list(dict.fromkeys(rows + [before + key + after for key in KEYS for before, after in PLACES]))
+    glue = [t for i, key in enumerate(KEYS) for t in glued(i, key)] + IN_THE_RUN
+    texts = list(dict.fromkeys(rows + glue + [before + key + after for key in KEYS for before, after in PLACES]))
     old = main_readers(ctx, texts)
     found = scan_lines(ctx, texts, "main-compare")
-    claims_too = set(rows + [before + key + after for key in KEYS for before, after in PLACES_CLAIMS])
+    claims_too = set(rows + glue + [before + key + after for key in KEYS for before, after in PLACES_CLAIMS])
+    claims_too -= set(t for owner, t in OWN if owner != "secret_like")   # a kind secret_like never read (see OWN)
     asked = [i for i, (_, claims) in enumerate(old) if claims and texts[i] in claims_too]   # only where main refused
     now = dict(zip(asked, secret_like_many(ctx, [texts[i] for i in asked])))
-    lost = []
+    lost = {}
     for i, (scan, claims) in enumerate(old):
         for reader, before, after in (("secret-scan", scan, i in found), ("secret_like", i in now, now.get(i))):
-            if before and not after and texts[i] not in INTENDED_PASSES:
-                lost.append("%s let through %r" % (reader, shown(texts[i])))
-    used = [t for t in INTENDED_PASSES if not any(old[texts.index(t)])]
-    expect(not used, "an intended pass that main did not refuse (move it to the table): %r" % used)
+            if before and not after:
+                lost[texts[i]] = lost.get(texts[i], ()) + (reader,)
+    want = {t: (r,) for t, (r, _) in INTENDED_PASSES.items()}
+    expect(len(INTENDED_PASSES) == INTENDED_COUNT, "%d intended passes, %d expected" % (len(INTENDED_PASSES), INTENDED_COUNT))
+    bad = ["%s let through %r" % ("+".join(lost[t]), shown(t)) for t in lost if lost[t] != want.get(t)]
+    bad += ["intended pass %r is not let through by %s alone (main: %r)" % (shown(t), want[t][0], old[texts.index(t)])
+            for t in want if lost.get(t) != want[t]]
     expect(sum(1 for o in old if o[0]) >= 300 and len(asked) >= 100, "too few texts main refused: the fixture is stale")
-    expect(not lost, "; ".join(lost))
-    return "%d texts: %d refused by main's secret-scan, %d by main's secret_like (%d read); none passes now but %d intended" % (
-        len(texts), sum(1 for o in old if o[0]), sum(1 for o in old if o[1]), len(asked), len(INTENDED_PASSES))
+    expect(sum(1 for t in glue if old[texts.index(t)][1]) >= 200, "too few glued texts main's secret_like refused")
+    expect(not bad, "; ".join(bad))
+    return ("%d texts (%d glued): %d refused by main's secret-scan, %d by main's secret_like (%d read); exactly %d pass "
+            "now, the intended ones" % (len(texts), len(glue), sum(1 for o in old if o[0]), sum(1 for o in old if o[1]),
+                                        len(asked), len(lost)))
 
 
 def a_long_line_is_read_in_time(ctx):
@@ -495,7 +541,7 @@ def table(ctx):
     for i, t in enumerate(texts):
         if old[i] != (i in found, claims[i]):
             print("%-8s %-6s %-6s %-6s %-6s %s %s" % ("compare", word(old[i][0]), word(i in found), word(old[i][1]),
-                                                     word(claims[i]), shown(t), INTENDED_PASSES.get(t, "")))
+                                                     word(claims[i]), shown(t), INTENDED_PASSES.get(t, ("", ""))[1]))
     for names, label in ((EXAMPLES, "examples"), (REAL_ENV, "real")):
         found = env_files_scan(ctx, names, "table-" + label)
         for n in names:
