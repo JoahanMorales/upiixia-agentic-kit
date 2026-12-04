@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796399315
+Updated: 1796399449
 AVAILABLE: (27; last 12) ... UAK-298 UAK-299 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 
 CLAIMED: UAK-248 UAK-249 UAK-255 UAK-259 UAK-261 UAK-268 UAK-280 UAK-296 
 BLOCKED: -
@@ -28,11 +28,11 @@ UAK-296 | CLAIMED | kit-a22 | until 1796372166 (EXPIRED: release --expired --rea
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796372306 | deadline lease/UAK-265/1796372213 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796372306 | deadline lease/UAK-280/1796372188 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796378961 | UAK-283 | union of main and secret_like/secret-scan shapes; lookups limited to main's four; decoded second pass for hook \n | Why: no row main held back may pass (di
 - 1796395550 | deadline lease/UAK-283/1796393361 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796395550 | deadline lease/UAK-291/1796386622 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796399449 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-311 UAK-312 UAK-313 UAK-314 UAK-315 UAK-316 UAK-317 UAK-318 UAK-319 UAK-320 | Why: backlog without PR (Plan-Cha
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

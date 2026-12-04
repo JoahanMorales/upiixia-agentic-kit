@@ -307,3 +307,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796378961 | UAK-283 | union of main and secret_like/secret-scan shapes; lookups limited to main's four; decoded second pass for hook \n | Why: no row main held back may pass (differential 10k: 0 losses)
 - 1796395550 | deadline lease/UAK-283/1796393361 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796395550 | deadline lease/UAK-291/1796386622 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796399449 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-311 UAK-312 UAK-313 UAK-314 UAK-315 UAK-316 UAK-317 UAK-318 UAK-319 UAK-320 | Why: backlog without PR (Plan-Channel: claims)
