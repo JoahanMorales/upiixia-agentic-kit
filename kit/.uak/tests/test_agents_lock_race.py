@@ -271,11 +271,11 @@ OLD = 3600  # an hour: the reviewer's abandoned lock, far above the bound
 YOUNG = 15  # seconds: above the function's own wait (80 looks), below the bound
 
 
-def held(s, name, sign=None, die=False, env=None):
+def held(s, name, sign=None, die=False, env=None, pre=None):
     """A holder running the guard's own function; with `sign`, the seam holds it between making the lock and writing
     its name until that signal exists (and at each look at a lock someone else holds)."""
     extra = dict({"UAK_TEST_LOCK_PAUSE": (s.d / sign).as_posix()} if sign else {}, **(env or {}))
-    p = subprocess.Popen([s.r.bash, s.script.as_posix(), s.gd.as_posix(), s.d.as_posix(), name] + (["die"] if die else []),
+    p = subprocess.Popen((pre or [s.r.bash]) + [s.script.as_posix(), s.gd.as_posix(), s.d.as_posix(), name] + (["die"] if die else []),
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_of(s.r, extra))
     s.procs.append(p)
     return p
@@ -575,7 +575,9 @@ fi
 
 
 def shim(r, where):
-    """The PATH that puts the non-exclusive mkdir first; checked: it answers 0 to a path that became a directory."""
+    """The command that runs bash with the non-exclusive mkdir first on PATH; checked: bash runs it, and it refuses a
+    path that exists. PATH is set inside bash: Git for Windows' bash.exe puts its own /usr/bin first in PATH, so a PATH
+    given to it from outside never wins (CI, windows (1), run 47250694364: the probe found /usr/bin/mkdir)."""
     d = where / "mkdir-shim"
     d.mkdir()
     real = subprocess.run([r.bash, "-c", "command -v mkdir"], env=env_of(r), capture_output=True, text=True, timeout=60).stdout.strip()
@@ -583,13 +585,13 @@ def shim(r, where):
     p = d / "mkdir"
     p.write_text(SHIM.replace("@REAL@", real), encoding="utf-8", newline="\n")
     p.chmod(p.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    env = {"PATH": d.as_posix() + (";" if os.name == "nt" else ":") + r.env.get("PATH", "")}
+    pre = [r.bash, "-c", 'PATH="$(cygpath -u "$1" 2>/dev/null || printf "%s" "$1"):$PATH"; shift; exec "$BASH" "$@"', "shim", d.as_posix()]
     probe = where / "probe"
-    out = subprocess.run([r.bash, "-c", 'command -v mkdir; mkdir "$1" && echo made; mkdir "$1" || echo refused; mkdir -p "$1/a/b" && echo deep',
-                          "probe", probe.as_posix()], env=env_of(r, env), capture_output=True, text=True, timeout=60).stdout.splitlines()
+    out = subprocess.run(pre + ["-c", 'command -v mkdir; mkdir "$1" && echo made; mkdir "$1" || echo refused; mkdir -p "$1/a/b" && echo deep',
+                                "probe", probe.as_posix()], env=env_of(r), capture_output=True, text=True, timeout=60).stdout.splitlines()
     expect(out[:1] == [d.as_posix() + "/mkdir"] or (out[:1] and out[0].endswith("mkdir-shim/mkdir")), "bash runs the shim: %r" % out)
     expect(out[1:] == ["made", "refused", "deep"] and (probe / "a/b").is_dir(), "the shim makes, refuses and passes -p on: %r" % out)
-    return env
+    return pre
 
 
 def two_makers_leave_one_holder(r):
@@ -598,11 +600,11 @@ def two_makers_leave_one_holder(r):
     again; the other takes its name out and waits; it gets in after the first leaves; no lock is left."""
     s = Scene(r, "twomakers")
     try:
-        env = dict(shim(r, s.d), UAK_TEST_MKDIR_GATE=(s.d / "gate").as_posix())
+        pre, env = shim(r, s.d), {"UAK_TEST_MKDIR_GATE": (s.d / "gate").as_posix()}
         for n in ("A", "B"):
             s.let_go("sign." + n)
             s.let_go("sign.%s.in.hold" % n)
-        ps = {n: held(s, n, sign="sign." + n, env=env) for n in ("A", "B")}
+        ps = {n: held(s, n, sign="sign." + n, env=env, pre=pre) for n in ("A", "B")}
         expect(s.until(lambda: len(lines(s, "gate.at")) == 2), "both launchers looked for the lock and found none: %r" % lines(s, "gate.at"))
         s.let_go("gate")
         both = lambda: all(len(lines(s, "sign.%s.in" % n)) == 1 for n in ("A", "B"))
@@ -644,8 +646,8 @@ def the_last_name_out_removes_the_lock(r):
     takes its name out: the lock is empty, and only X can remove it, at once; else every launch waits for it."""
     s = Scene(r, "lastout")
     try:
-        env = dict(shim(r, s.d), UAK_TEST_MKDIR_GATE=(s.d / "gate").as_posix())
-        ps = [held(s, n, sign="sign." + n, env=env) for n in ("P", "Q")]
+        pre, env = shim(r, s.d), {"UAK_TEST_MKDIR_GATE": (s.d / "gate").as_posix()}
+        ps = [held(s, n, sign="sign." + n, env=env, pre=pre) for n in ("P", "Q")]
         expect(s.until(lambda: len(lines(s, "gate.at")) == 2), "both launchers looked for the lock and found none")
         s.let_go("gate")
         expect(s.until(lambda: all(lines(s, "sign.%s.mk" % n) for n in ("P", "Q"))), "both made the lock and stopped before "
@@ -681,10 +683,10 @@ def twelve_launches_without_an_exclusive_mkdir(r):
     t, gd = repo(r, "stress-shim")
     sig = r.scratch / "stress-shim-signals"
     sig.mkdir()
-    env = shim(r, sig)
+    pre = shim(r, sig)
     (sig / "go").write_text("", encoding="utf-8")
     g = str(r.package / ".uak/bin/guard")
-    rounds, bad, most_looks, waited, blocked, two = 10 if os.name == "nt" else 20, [], 0, 0.0, 0, 0  # a Windows round: ~10 s
+    rounds, bad, most_looks, waited, blocked, two = 5 if os.name == "nt" else 20, [], 0, 0.0, 0, 0  # a Windows round: ~15 s
 
     def launch(k, i, start):
         pause = sig / ("go.%d.%d" % (k, i))
@@ -692,8 +694,8 @@ def twelve_launches_without_an_exclusive_mkdir(r):
         payload = json.dumps({"tool_name": "Agent", "session_id": "r%d-%d" % (k, i), "tool_input": {"subagent_type": "uak-scout"}})
         start.wait(30)
         t0 = time.monotonic()
-        p = subprocess.run([r.bash, g, "agent"], input=payload, capture_output=True, text=True, errors="replace", cwd=str(t),
-                           env=env_of(r, dict(env, UAK_TEST_LOCK_PAUSE=pause.as_posix(), UAK_TEST_MKDIR_DELAY="0.05")), timeout=120)
+        p = subprocess.run(pre + [g, "agent"], input=payload, capture_output=True, text=True, errors="replace", cwd=str(t),
+                           env=env_of(r, {"UAK_TEST_LOCK_PAUSE": pause.as_posix(), "UAK_TEST_MKDIR_DELAY": "0.05"}), timeout=120)
         at, saw = sig / ("go.%d.%d.at" % (k, i)), sig / ("go.%d.%d.saw" % (k, i))
         looks = len(at.read_text(encoding="utf-8").splitlines()) if at.exists() else 0
         return p.returncode, p.stderr, looks, time.monotonic() - t0, saw.exists()
