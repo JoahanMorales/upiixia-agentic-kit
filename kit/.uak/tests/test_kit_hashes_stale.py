@@ -91,7 +91,7 @@ def a_stale_list_says_the_fix_in_one_line(tmp):
     first = run(root, ["--check"]).stderr.splitlines()[0]
     expect("6 missing" in first and "0 extra" in first, "counts: %r" % first)
     expect("and 3 more" in first, "names three files then 'and 3 more': %r" % first)
-    expect(first.count("kit/") == 3, "three names only: %r" % first)
+    expect(first.split("(of ")[1].split(")")[0].count("kit/") == 3, "three names only: %r" % first)
     # no file at all: everything is missing
     (root / LIST).unlink()
     r = run(root, ["--check"])
