@@ -1,0 +1,3 @@
+# measured in run 47240638455 (this test, 12 cases): Linux 14 s, macOS 31 s, Windows 27 s; each x 1.25, rounded up
+ci 39
+windows 34

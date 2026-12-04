@@ -73,7 +73,24 @@ task_file() { printf '%s/tasks/%s.md\n' "$TX" "$ID"; }
 claim_file() { printf '%s/claims/%s.md\n' "$TX" "$ID"; }
 require_owner() {
   RECORD=$(task_file); CLAIM=$(claim_file)
-  [ -f "$CLAIM" ] && [ -f "$RECORD" ] || UAK_CODE=no-claim conflict "$ID has no active claim; do not modify someone else's work."
+  if [ ! -f "$CLAIM" ] || [ ! -f "$RECORD" ]; then
+    # What the record knows: the claim is gone, this identity is the record's owner, and another identity released it
+    # (only possible once the lease ended: release --expired). Anything else says nothing about a lease.
+    local rq_by= rq_t= rq_wl= rq_cmd=
+    if [ -f "$RECORD" ] && [ "$(field "$RECORD" Owner)" = "$AGENT" ] && [ "$(field "$RECORD" State)" = AVAILABLE ]; then
+      rq_by=$(field "$RECORD" Released-By)
+      [ "$rq_by" != "$AGENT" ] || rq_by=
+    fi
+    if [ -n "$rq_by" ]; then
+      rq_wl=$(field "$RECORD" Worklog)
+      valid_worklog "$rq_wl" && [ -f "$TX/$rq_wl" ] &&
+        rq_t=$(grep -F "| release; claim released by $rq_by;" "$TX/$rq_wl" | tail -n 1 | sed -n 's/^- \([0-9][0-9]*\) |.*/\1/p')
+      case "$rq_t" in ''|*[!0-9]*) rq_t=;; *) [ "$NOW" -ge "$rq_t" ] || rq_t=;; esac
+      rq_cmd="UAK_AGENT=$AGENT bash .uak/bin/uak claim $ID --branch $(printf '%q' "$(field "$RECORD" Branch)") --worktree $(printf '%q' "$(field "$RECORD" Worktree)")"
+      UAK_CODE=no-claim conflict "$ID has no active claim; do not modify someone else's work. $rq_by released it${rq_t:+ $(( (NOW - rq_t) / 60 )) min ago}, after your lease ended. To take it again: $rq_cmd"
+    fi
+    UAK_CODE=no-claim conflict "$ID has no active claim; do not modify someone else's work."
+  fi
   [ "$(field "$CLAIM" Owner)" = "$AGENT" ] || UAK_CODE=not-owner conflict "$ID belongs to $(field "$CLAIM" Owner)."
   WL=$(field "$RECORD" Worklog)
   valid_worklog "$WL" || die "Invalid worklog path."

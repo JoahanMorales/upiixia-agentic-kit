@@ -3,6 +3,11 @@
   "model": "sonnet",
   "advisorModel": "opus",
   "effortLevel": "medium",
+  "attribution": {
+    "commit": "",
+    "pr": "",
+    "sessionUrl": false
+  },
   "env": {
     "BASH_MAX_OUTPUT_LENGTH": "12000",
     "CLAUDE_CODE_SUBAGENT_MODEL": "haiku",

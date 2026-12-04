@@ -29,6 +29,9 @@ away	tx	away_mutate	claim.sh	uak_cli	away   this identity closed its session (Se
 retire	tx	retire_mutate	claim.sh	uak_cli	retire NAME...   an identity that no longer runs leaves the reviewer rotation (its human or itself)
 register-reviewer	tx	register_reviewer_mutate	review-merge.sh	uak_cli	register-reviewer NAME...  (UAK_HUMAN, from the main checkout)
 merge	merge_run	-	review-merge.sh	uak_merge	merge ID
+# uak-region:begin cmd-merge-wait
+merge	-	-	-	-	merge ID --wait   with Merge-Engine: ci, waits for the forge's runs of the candidate (Merge-Train-Wait-Seconds at most), then lands or answers as a second merge does
+# uak-region:end cmd-merge-wait
 decision	tx	coord_decision_mutate	uak-coordination	uak_cli	decision ID --option TEXT --why TEXT --reversible yes|no --authorized yes|no --class routine|money|accounts|publish|scope
 secret-exception	tx	secret_exception_action	security.sh	uak_cli	secret-exception ID (--path PATH --rule RULE | --fingerprint FP) --reason TEXT
 init-smoke	local:init_smoke	-	smoke-init.sh	shell	init-smoke --command COMMAND
