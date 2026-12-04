@@ -1407,7 +1407,7 @@ rm_smoke_scope() {
   RM_SMOKE_NOTE="affected $n of $total test files"
 }
 rm_prepare_candidate() {
-  local verify missing sg gl head sep fill=
+  local verify missing sg gl lp head sep fill=
   rm_cand_merge || return 1
   rm_gate_env
   rm_smoke_scope
@@ -1425,7 +1425,7 @@ rm_prepare_candidate() {
       [ -n "$sg" ] || sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1 | tr -d '\r')
       [ -n "$sg" ] || sg='bash .uak/bin/uak init-smoke'
       case "$sg" in *'/ROUTE'*) fill=' (fill in ROUTE and the command that starts the app)';; esac
-      head=${gl% (log: *}; sep='. '
+      lp=' (log: '; head=${gl%"$lp"*}; sep='. '
       case "$head" in *.) sep=' ';; esac
       RM_REASON="Smoke red or product unverified$head$sep$BASE has no .uak/bin/smoke-project, so the gate cannot check the product. Way out: in a checkout of $BASE run \`$sg\`$fill, then a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to $BASE and pushes them; uak merge $ID then runs it${gl#"$head"}"
     fi
