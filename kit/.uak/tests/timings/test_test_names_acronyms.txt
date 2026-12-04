@@ -1,3 +1,5 @@
-ci 15
+# measured 2026-12-04 47397703789
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.1 s (47397703789), macos 25.0 s (47397703789)
+# windows: not measured (in 47397703789 the file failed there, 70 s a run, before the second case and the PATH fix); 90 kept
+ci 32
 windows 90
-# estimate, not measured on CI yet: 7.8 s on the Jetson (arm64, loaded) with ~95 starts of loop; Windows scaled from 40 s for ~41 starts

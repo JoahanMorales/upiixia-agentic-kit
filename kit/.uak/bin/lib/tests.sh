@@ -6,8 +6,9 @@
 
 # Test files. `uak loop` reads this same table (UAK-318: it had a shorter copy of its own). `Tests/` with a capital counts in every language, as `tests/` does (UAK-256: SwiftPM's folder; C#, PHP and Ruby
 # projects that name it so gained it too). A file named *Tests.swift is Xcode's: case matters, Contests.swift is a source file.
-# `APITest.swift`, `UITest.kt`, `DBTest.java`: an acronym before Test is a test (UAK-318); `Latest.swift`, `Contest.kt` are not.
-TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$|[A-Za-z0-9]Tests?\.(swift|java|kt)$|[a-z0-9]Spec\.(swift|kt)$'
+# `APITest.swift`, `UITest.kt`, `IOTest.java`: an acronym (two or more capitals) before Test is a test (UAK-318); one capital is
+# a type prefix, not an acronym: `ITest.java` is the interface Test (UAK-297), as `TTest` in Pascal. `Latest.swift` is a word.
+TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$|([a-z0-9]|[A-Z][A-Z])Tests?\.(swift|java|kt)$|[a-z0-9]Spec\.(swift|kt)$'
 # A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust. Swift has its own set below: these four are read in every
 # protected file that does not end in .swift, and only there.
 TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_'

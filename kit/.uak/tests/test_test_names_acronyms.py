@@ -3,9 +3,13 @@
 Why (review of UAK-297, 2026-12-04): TF_PROTECT read `[a-z0-9]Tests?\\.(swift|java|kt)$`, so an acronym before `Test` (an
 uppercase letter) made the name a non-test: "tests only grow" did not guard it and `uak red` did not look in it. `loop` kept a
 shorter copy of the table with no Swift, Java or Kotlin names at all. Now `loop` reads TF_PROTECT from lib/tests.sh.
+The rule: `Test` or `Tests` ends a .swift/.java/.kt name as the test suffix after a lowercase letter or a digit (main's rule,
+UAK-297) or after two capitals, the end of an acronym (`HTTPTest`, `IOTest`); after one capital alone it is a one-letter type
+prefix and the class Test (`ITest.java` is Java's interface Test, a non-test row of test_singular_test_names.py; `TTest` in Pascal).
 OLD_PROTECT below is main's table (before this task), kept as data: the widening may add names, never lose one."""
 import argparse
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -31,6 +35,16 @@ TABLE = [
     # Other languages are not widened: an uppercase acronym before Test in Go, Python or JS is still a source name.
     ("APITest.go", False), ("APITest.py", False), ("APITest.js", False), ("APITest.swift.txt", False),
     ("APISpec.swift", False), ("a/b/UIs/Main.kt", False),
+]
+# The edge of an acronym: one capital before Test is a prefix, two are an acronym; other languages are not widened at all.
+# `done`'s guard answers every row; `loop` answers through its table (the same grep) and, for the first three, the real command.
+BOUNDARY = [
+    ("src/ITest.java", False), ("src/IOTest.kt", True), ("src/ATest.kt", False),
+    ("src/XTest.java", False), ("src/TTest.java", False), ("Sources/ITest.swift", False), ("Sources/ITests.swift", True),
+    ("src/ABTest.java", True), ("src/HTTPTest.java", True), ("src/HTTPTests.kt", True), ("src/XMLParserTests.java", True),
+    ("src/ITestTest.java", True), ("src/MyITest.java", False), ("src/iTest.java", True), ("src/ITestRunner.java", False),
+    ("src/ITest.cs", False), ("src/ITestRunner.cs", False), ("src/IOTest.cs", False), ("src/ITest.ts", False), ("src/UITest.ts", False),
+    ("src/TTest.pas", False), ("src/HTTPTest.pas", False),
 ]
 EXTRA_OLD = ["tests/a.py", "a/__tests__/b.js", "test_x.py", "x_test.go", "a.test.ts", "a.spec.js", "Tests/Foo.swift", "CartTests.swift", "FooSpec.kt"]
 
@@ -116,6 +130,19 @@ def acronym_test_names_are_test_files(tmp):
     return "%d names" % len(TABLE)
 
 
+def one_capital_is_a_prefix_two_are_an_acronym(tmp):
+    """`ITest.java` (an interface named Test) is not a test file, `IOTest.kt` and `HTTPTest.java` are, `ITestTest.java` is the
+    test of ITest; C#, TypeScript and Pascal names are not widened. Both `done` and `loop` give each row's answer."""
+    names = [n for n, _ in BOUNDARY]
+    seen = done_says(tmp, names)
+    bad = ["done %s: want %s, got %s" % (n, w, n in seen) for n, w in BOUNDARY if (n in seen) != w]
+    looped = table_of(tmp, {"loop": loop_table()}, names)["loop"]
+    bad += ["loop's table %s: want %s, got %s" % (n, w, n in looped) for n, w in BOUNDARY if (n in looped) != w]
+    bad += ["loop %s: want %s" % (n, w) for i, (n, w) in enumerate(BOUNDARY[:3]) if loop_says(tmp, n, i) != w]
+    expect(not bad, "%d answer(s) wrong:\n%s" % (len(bad), "\n".join(bad)))
+    return "%d names" % len(BOUNDARY)
+
+
 def loop_and_done_protect_the_same_files(tmp):
     """`loop` runs the same table as the guard for every table row (the real command), and for a generated list of names."""
     bad = []
@@ -135,7 +162,7 @@ def loop_and_done_protect_the_same_files(tmp):
 
 def the_old_names_keep_their_answers(tmp):
     """No name that was a test file on main (OLD_PROTECT, as data) has stopped being one; no copy of loop's old table
-    loses one either; the widening adds only names with an uppercase letter or digit right before Test(s) in .swift/.java/.kt."""
+    loses one either; the widening adds only names with two capitals right before Test(s) in .swift/.java/.kt."""
     names = generated_names() + EXTRA_OLD
     t = table_of(tmp, {"old": OLD_PROTECT, "new": new_table(), "oldloop": OLD_LOOP, "loop": loop_table()}, names)
     lost = sorted(t["old"] - t["new"])
@@ -143,8 +170,8 @@ def the_old_names_keep_their_answers(tmp):
     lost = sorted(t["oldloop"] - t["loop"])
     expect(not lost, "loop lost %d name(s), e.g. %s" % (len(lost), lost[:5]))
     added = sorted(t["new"] - t["old"])
-    odd = [n for n in added if not n.endswith((".swift", ".java", ".kt")) or "Test" not in n]
-    expect(not odd, "the table grew beyond Swift/Java/Kotlin Test names: %s" % odd[:5])
+    odd = [n for n in added if not re.search(r"[A-Z][A-Z]Tests?\.(swift|java|kt)$", n)]
+    expect(not odd, "the table grew beyond Swift/Java/Kotlin names with two capitals before Test: %s" % odd[:5])
     expect(len(added) > 100, "the generated list holds too few acronym names (%d): the check proves nothing" % len(added))
     # The check runs on every edit: the table must not cost more than main's over the same names (generous: x3 + 50 ms).
     def clock(pat):
@@ -271,9 +298,24 @@ def test_repo(sub):
     return repo
 
 
+class Skip(Exception):
+    """A case that cannot run here: printed as SKIP with the reason and counted in the result line, never as PASS."""
+
+
+def posix_dir(p):
+    """A folder as Git Bash's PATH reads it: cygpath -u where there is one, `/d/x` from `D:/x` otherwise; as is on POSIX."""
+    p = p.as_posix()
+    if not re.match(r"^[A-Za-z]:/", p):
+        return p
+    r = subprocess.run([BASH, "-c", 'cygpath -u "$1"', "x", p], capture_output=True, text=True, encoding="utf-8")
+    return r.stdout.strip() if r.returncode == 0 and r.stdout.strip().startswith("/") else "/" + p[0].lower() + p[2:]
+
+
 def loop_through_a_link_reads_the_real_table(tmp):
     """Started through a link to loop (absolute, relative, a link to a link, a bare name on PATH), the table is read beside
-    the real file, not beside the link: a link worked on main, where the table was a copy inside loop."""
+    the real file, not beside the link: a link worked on main, where the table was a copy inside loop. On Windows the links are
+    the native links Python makes (a copy would hold no lib/tests.sh beside it and fail every way), and PATH gets the folder in
+    the form Git Bash reads: `D:/x` in PATH is split at its colon (`D` and `/x`), so the folder is given as `/d/x`."""
     b = kit_copy(tmp)
     repo = test_repo(tmp)
     links = repo / "links dir"  # inside the repo: started from there, git still lists the repo's tests
@@ -281,7 +323,7 @@ def loop_through_a_link_reads_the_real_table(tmp):
     try:
         os.symlink(str(b / "loop"), str(links / "abs"))
     except (OSError, NotImplementedError) as exc:  # Windows without the right to make links: nothing to start through
-        return "skipped: no symlinks here (%s)" % exc
+        raise Skip("no symlinks here: %s" % exc)
     os.symlink(os.path.relpath(str(b / "loop"), str(links / "sub")), str(links / "sub/rel"))
     os.symlink("../abs", str(links / "sub/chain"))
     os.symlink("sub/chain", str(links / "loop"))
@@ -289,7 +331,7 @@ def loop_through_a_link_reads_the_real_table(tmp):
     # (how loop is started, the folder it is started from): `bash LINK`, and the link run as a command found on PATH.
     ways = (('bash "%s"' % (links / "abs").as_posix(), repo), ('bash "%s"' % (links / "sub/rel").as_posix(), repo),
             ('bash "%s"' % (links / "sub/chain").as_posix(), repo), ("bash ./loop", links), ("bash loop", links),
-            ('PATH="%s:$PATH" loop' % links.as_posix(), repo))
+            ('PATH="%s:$PATH" loop' % posix_dir(links), repo))
     for how, cwd in ways:
         res = []
         for edited in ("src/a.py", "tests/t.py"):
@@ -391,8 +433,8 @@ def only_the_tables_value_is_taken(tmp):
     return "%d tables" % len(cases)
 
 
-TESTS = [acronym_test_names_are_test_files, loop_and_done_protect_the_same_files, the_old_names_keep_their_answers,
-         loop_stops_when_the_table_is_unusable, loop_finds_the_table_from_any_folder, loop_through_a_link_reads_the_real_table,
+TESTS = [acronym_test_names_are_test_files, one_capital_is_a_prefix_two_are_an_acronym, loop_and_done_protect_the_same_files,
+         the_old_names_keep_their_answers, loop_stops_when_the_table_is_unusable, loop_finds_the_table_from_any_folder, loop_through_a_link_reads_the_real_table,
          an_empty_or_bad_protect_is_refused, a_table_that_matches_everything_is_refused, only_the_tables_value_is_taken]
 
 
@@ -402,17 +444,20 @@ def main():
     global PKG, BASH, GIT
     BASH, GIT = resolve_binary("bash"), resolve_binary("git")
     PKG = parser.parse_args().package.resolve()
-    failed = 0
+    failed = skipped = 0
     with tempfile.TemporaryDirectory(prefix="uak acr-") as tmp:
         for i, test in enumerate(TESTS):
             sub = Path(tmp) / str(i)
             sub.mkdir()
             try:
                 print("PASS %s (%s)" % (test.__name__, test(sub)))
+            except Skip as why:
+                skipped += 1
+                print("SKIP %s (%s)" % (test.__name__, why))
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
-    print("TEST_NAMES_ACRONYMS_RESULT %s" % ("PASS" if not failed else "FAIL"))
+    print("TEST_NAMES_ACRONYMS_RESULT %s failed=%d skipped=%d" % ("PASS" if not failed else "FAIL", failed, skipped))
     return 1 if failed else 0
 
 
