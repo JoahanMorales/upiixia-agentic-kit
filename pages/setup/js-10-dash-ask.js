@@ -178,7 +178,7 @@
           if (this.id === "dash-ask-cancel" && ask.phase === "asking" && !ask.id) ask.seq++;   // still starting: nothing to name yet (see askSend)
           else if (this.id !== "dash-ask-again") {
             ask.busy = true;
-            // A Discard that lost to another page's Apply is refused with the truth (it was applied, and how to take it back): show that sentence.
+            // A Discard that lost to an Apply of another page is refused with the truth (it was applied, and how to take it back): show that sentence.
             try { await api("dash/ask/discard", { id: ask.id }); } catch (e) { if (e.gone) return; if (e.body && e.body.stale) return askStale(e.message); }
             finally { ask.busy = false; }
           }
@@ -194,7 +194,7 @@
           if (ask.phase === "refused" || ask.phase === "notool") askShow("open");
         });
         el("dash-ask-apply").onclick = async function () {
-          el("dash-ask-apply").disabled = true; ask.busy = true; askQuiet();
+          el("dash-ask-apply").disabled = true; el("dash-ask-discard").disabled = true; ask.busy = true; askQuiet();   // its own Discard waits for the Apply to end
           try {
             var n = (await api("dash/ask/apply", { id: ask.id })).applied || 0, what = el("dash-ask-applied-what");
             what.textContent = UAKWorkspace.format(n === 1 ? "Applied 1 change to your dashboard." : "Applied {n} changes to your dashboard.", { n: n });
@@ -204,7 +204,7 @@
           } catch (e) {
             if (e.gone) return;
             if (e.body && e.body.stale) await askStale(); else askFail(e.message);   // a replaced or used change: nothing applied, the current one shown
-          } finally { ask.busy = false; el("dash-ask-apply").disabled = false; }
+          } finally { ask.busy = false; el("dash-ask-apply").disabled = false; el("dash-ask-discard").disabled = false; }
         };
         function askPlaceholder() {
           el("dash-ask-sentence").placeholder = UAKWorkspace.format("For example: {example}", { example: UAKWorkspace.t(ASK_EXAMPLE) });

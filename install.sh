@@ -114,19 +114,25 @@ put() { # put SRC DEST: copy if missing; an unedited earlier kit version is upda
 # still gets the kit's version as .uak-new, and gains that one key in place (settings_merge.py keeps every other line of
 # theirs, and a value they set). Why (UAK-246, harvest of 2026-12-03): 10 of 19 repositories had AI trailers in their
 # commits; the key reached no team that had edited its settings, and a Windows clone wrote the file with CRLF.
+# A link (a shared settings file) gets the key in its target and stays a link; a dangling link or a read-only file is left
+# as it is, with the reason (review of UAK-246: the merge replaced the link with a file and said "added").
 putsettings() { # putsettings SRC DEST
   tr -d '\r' < "$1" > "$keep/settings.json"
-  if [ ! -e "$2" ] || cmp -s "$keep/settings.json" "$2" || known "$2"; then put "$keep/settings.json" "$2"; return; fi
-  put "$keep/settings.json" "$2"
   _rel=${2#$target/}; _src=.uak/settings/${1##*/}
+  if [ -L "$2" ] && [ ! -e "$2" ]; then cp "$keep/settings.json" "$2.uak-new"; say "  ~ $_rel exists: merge $_rel.uak-new"
+  elif [ ! -e "$2" ] || cmp -s "$keep/settings.json" "$2" || known "$2"; then put "$keep/settings.json" "$2"; return
+  else put "$keep/settings.json" "$2"
+  fi
   _fix="python3 .uak/bin/lib/settings_merge.py $_src $_rel"
+  _in=; [ ! -L "$2" ] || _in=" (in the file it links to)"
   for _py in python3 python py; do
     "$_py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 || continue
-    _st=0; "$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$2" >/dev/null 2>&1 || _st=$?
+    _st=0; _why=$(cd "$target" && "$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$_rel" 2>&1 >/dev/null) || _st=$?
     case "$_st" in
-      0) say "  + $_rel: attribution added (Claude Code leaves its name out of commits and pull requests); the rest of yours is unchanged";;
+      0) say "  + $_rel: attribution added$_in (Claude Code leaves its name out of commits and pull requests); the rest of yours is unchanged";;
       3) ;;
       2) say "  ! $_rel is not valid JSON, so the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix the file, then run: $_fix";;
+      5) say "  ! $_rel: ${_why#"$_rel: "} and the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix that, then run: $_fix";;
       *) say "  ! the attribution setting could not be added to $_rel: Claude Code will name itself in commits and pull requests. Run: $_fix (it says why)";;
     esac
     return 0

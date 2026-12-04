@@ -15,6 +15,9 @@ Setup and --update: a fresh install writes the key; a file the team edited gains
 .uak-new; a value the team set is kept; a file that does not parse, or a machine with no Python, gets .uak-new and one line
 with the command that adds the key. The settings file is written with LF whatever the kit clone's line endings are, and
 .gitattributes pins it to LF. Every hook of kit/.githooks reaches .uak/githooks (UAK-247 adds commit-msg there).
+A settings file that is a link (a shared one) gains the key in its target and stays a link; a dangling link or a read-only
+file is left as it is (mode kept) with one line saying why (review of UAK-246). Without symlinks (Windows) the link cases
+print SKIP and the result line counts them.
 Real install.sh and real Git, never the network."""
 import argparse
 import difflib
@@ -231,8 +234,85 @@ def every_kit_hook_is_copied(r):
     return "%d hooks: %s" % (len(names), ", ".join(names))
 
 
+class Skip(Exception):
+    """The case cannot run on this machine: printed as SKIP and counted on the result line, never as PASS."""
+
+
+def symlink_or_skip(link, to):
+    try:
+        os.symlink(to, str(link))
+    except (OSError, NotImplementedError) as exc:  # Windows without the right to create symlinks
+        raise Skip("no symlinks here: %s" % exc)
+
+
+def shared_settings_project(r, name, target_exists=True):
+    """A project whose .claude/settings.json is a relative link to a settings file the team shares (review of UAK-246)."""
+    d = repo(r, name)
+    (d / "shared").mkdir()
+    shared = d / "shared/settings.json"
+    if target_exists:
+        shared.write_text('{\n  "model": "x"\n}\n', encoding="utf-8", newline="\n")
+    (d / ".claude").mkdir()
+    symlink_or_skip(d / SETTINGS, os.path.join("..", "shared", "settings.json"))
+    return d, shared
+
+
+def a_symlinked_settings_file_gains_the_key_in_its_target(r):
+    d, shared = shared_settings_project(r, "link")
+    out = install(r, kit_root(r), d, "--mode", "sprint", "--stack", "none", "--no-mcp")
+    expect((d / SETTINGS).is_symlink(), ".claude/settings.json is still a link")
+    expect(os.readlink(str(d / SETTINGS)) == os.path.join("..", "shared", "settings.json"), "to the same place")
+    got = json.loads(shared.read_text(encoding="utf-8"))
+    expect(got == {"attribution": KIT_VALUE, "model": "x"}, "the shared file gains the key and keeps its own: %r" % got)
+    expect((d / (SETTINGS + ".uak-new")).is_file() and not (d / (SETTINGS + ".uak-new")).is_symlink(), "the kit's file comes as .uak-new")
+    said = lines_naming(out, "attribution added")
+    expect(len(said) == 1 and SETTINGS in said[0] and not lines_naming(out, MERGE_CMD), "one line says the key was added: %r" % said)
+    after = shared.read_bytes()
+    again = install(r, kit_root(r), d, "--mode", "sprint", "--stack", "none", "--no-mcp", "--update")
+    expect(shared.read_bytes() == after and (d / SETTINGS).is_symlink(), "a second run changes nothing")
+    expect(not lines_naming(again, MERGE_CMD) and not lines_naming(again, "attribution added"),
+           "and says nothing about the key: %r" % lines_naming(again, "attribution added"))
+    return "link kept, key in its target"
+
+
+def a_dangling_settings_link_is_left_untouched(r):
+    d, shared = shared_settings_project(r, "dangling", target_exists=False)
+    for run, extra in (("first", ()), ("second", ("--update",))):
+        out = run_install(r, kit_root(r), d, "--mode", "sprint", "--stack", "none", "--no-mcp", *extra)
+        expect(out.returncode == 0, "%s run: the install finishes: %s%s" % (run, out.stdout[-600:], out.stderr[-600:]))
+        expect((d / SETTINGS).is_symlink() and not shared.exists(), "%s run: the link is left as it was, nothing is created" % run)
+        expect((d / (SETTINGS + ".uak-new")).is_file() and not (d / (SETTINGS + ".uak-new")).is_symlink(), "%s run: .uak-new" % run)
+        said = lines_naming(out, MERGE_CMD)
+        expect(len(said) == 1 and "link" in said[0] and "does not exist" in said[0] and "not added" in said[0] and said[0].startswith("  ! %s: it is a link" % SETTINGS),
+               "%s run: one line says why and the command: %r" % (run, said))
+    return said[0].strip()
+
+
+def a_read_only_settings_file_is_left_untouched(r):
+    d = repo(r, "read-only")
+    (d / ".claude").mkdir()
+    p = d / SETTINGS
+    p.write_text('{\n  "model": "x"\n}\n', encoding="utf-8", newline="\n")
+    p.chmod(0o444)
+    try:
+        before, mode = p.read_bytes(), stat.S_IMODE(p.stat().st_mode)
+        for run, extra in (("first", ()), ("second", ("--update",))):
+            out = run_install(r, kit_root(r), d, "--mode", "sprint", "--stack", "none", "--no-mcp", *extra)
+            expect(out.returncode == 0, "%s run: the install finishes: %s%s" % (run, out.stdout[-600:], out.stderr[-600:]))
+            expect(p.read_bytes() == before, "%s run: the file is left as it was" % run)
+            expect(stat.S_IMODE(p.stat().st_mode) == mode, "%s run: and keeps its mode %o: %o" % (run, mode, stat.S_IMODE(p.stat().st_mode)))
+            expect((d / (SETTINGS + ".uak-new")).is_file(), "%s run: .uak-new" % run)
+            said = lines_naming(out, MERGE_CMD)
+            expect(len(said) == 1 and "read-only" in said[0] and "not added" in said[0] and said[0].startswith("  ! %s: it is read-only" % SETTINGS), "%s run: one line says why and the command: %r" % (run, said))
+    finally:
+        p.chmod(0o644)  # Windows cannot remove a read-only file with the temporary folder
+    return "mode %o kept; %s" % (mode, said[0].strip())
+
+
 TESTS = [both_templates_turn_attribution_off, an_edited_settings_file_gains_only_the_key, a_team_value_for_the_key_is_kept,
-         an_unparsable_settings_file_gets_uak_new, settings_are_written_with_lf, every_kit_hook_is_copied]
+         an_unparsable_settings_file_gets_uak_new, settings_are_written_with_lf, every_kit_hook_is_copied,
+         a_symlinked_settings_file_gains_the_key_in_its_target, a_dangling_settings_link_is_left_untouched,
+         a_read_only_settings_file_is_left_untouched]
 
 
 def main():
@@ -240,7 +320,7 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
-    fails = 0
+    fails = skips = 0
     with tempfile.TemporaryDirectory(prefix="uak-settings-attribution-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         for test in TESTS:
@@ -250,10 +330,13 @@ def main():
             try:
                 note = test(runner)
                 print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started), flush=True)
+            except Skip as exc:
+                skips += 1
+                print("SKIP %s (%s)" % (test.__name__, exc), flush=True)
             except Exception as exc:  # noqa: BLE001
                 fails += 1
                 print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]), flush=True)
-    print("SETTINGS_ATTRIBUTION_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
+    print("SETTINGS_ATTRIBUTION_RESULT %s failed=%d skipped=%d" % ("PASS" if not fails else "FAIL", fails, skips))
     return 1 if fails else 0
 
 

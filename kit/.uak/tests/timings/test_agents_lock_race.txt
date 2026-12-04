@@ -1,0 +1,3 @@
+ci 90
+windows 300
+# first guess (UAK-282, 2026-12-03): 29 s on a loaded Linux machine; replaced by the CI measurement
