@@ -319,3 +319,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796406538 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-299 | Why: scope or criteria fixed before review
 - 1796409575 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-315 | Why: scope or criteria fixed before review
 - 1796411680 | deadline lease/UAK-249/1796411590 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796413000 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-315 | Why: scope or criteria fixed before review
