@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1796404098
+Updated: 1796404955
 AVAILABLE: (28; last 12) ... UAK-303 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-319 UAK-320 
-CLAIMED: UAK-248 UAK-249 UAK-255 UAK-268 UAK-279 UAK-280 UAK-283 UAK-292 UAK-296 UAK-302 UAK-305 UAK-312 UAK-313 UAK-314 UAK-315 
+CLAIMED: (16; last 12) ... UAK-279 UAK-280 UAK-283 UAK-292 UAK-296 UAK-302 UAK-305 UAK-312 UAK-313 UAK-314 UAK-315 UAK-318 
 BLOCKED: -
-REVIEW: UAK-259 UAK-261 UAK-267 UAK-271 UAK-272 UAK-276 UAK-278 UAK-318 
+REVIEW: UAK-259 UAK-261 UAK-267 UAK-271 UAK-272 UAK-276 UAK-278 
 INTEGRATED: (231; last 12) ... UAK-263 UAK-264 UAK-265 UAK-266 UAK-273 UAK-274 UAK-275 UAK-282 UAK-284 UAK-291 UAK-297 UAK-300 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -32,15 +32,15 @@ UAK-312 | CLAIMED | kit-a33 | until 1796413998
 UAK-313 | CLAIMED | kit-a34 | until 1796415581
 UAK-314 | CLAIMED | kit-a35 | until 1796414012
 UAK-315 | CLAIMED | kit-a37 | until 1796417283
-UAK-318 | REVIEW | kit-a38 | until 1796489918
+UAK-318 | CLAIMED | kit-a38 | until 1796489918
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796399869 | allow | JoahanMorales | test change: UAK-313 | Why: One line of the_cut_keeps_whole_letters in test_lesson_read_cap.py pins the old form of a byte that is not UTF-8 
 - 1796400012 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-283 | Why: scope or criteria fixed before review
 - 1796401181 | UAK-313 | invalid byte = one ?; U+FE0F/ZWJ/ZWNJ = ? on purpose; always source untrusted.sh | Why: one cleaner, one contract
 - 1796403819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-292 Paths: kit/.uak/bin/lib/cache.sh#rc_lock,#rc_reap,#rc_held,#rc_unlock,#rc_get,#rc_put,#cache_put, kit/.
 - 1796403844 | allow | JoahanMorales | test change: UAK-292 | Why: Three cases of test_read_cache.py pin the old cache lock's files (lock/pid, a reaper lock) that UAK-291's lock do
+- 1796404955 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-318 Paths: kit/.uak/bin/lib/tests.sh#TF_PROTECT, kit/.uak/bin/loop#protect, kit/.uak/tests/test_test_names_
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
