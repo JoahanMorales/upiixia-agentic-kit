@@ -11,7 +11,6 @@ v5.1/v5.2 hooks (uak away on SessionEnd, the map lens) never reached the updated
 Variants the installer writes are listed too: CLAUDE.md as .claude/CLAUDE.md (@../AGENTS.md) and the --no-mcp configs.
 """
 import hashlib
-import os
 import re
 import subprocess
 import sys
@@ -57,6 +56,7 @@ def shipped():
 
 
 def main():
+    import os  # here, not at the top: the top of the file is outside this task's regions (UAK-272)
     files = shipped()
     hashes = {sha for _, sha in files}
     owner = {sha: path for path, sha in sorted(files, reverse=True)}  # a hash's file, for the stale message
