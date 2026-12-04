@@ -1051,10 +1051,10 @@ check_prompt() {
   hit=
   local m= at= t dec cln= pass src hits tok rest seg b l r num key x y f p v s w cur abs ms mode ph lk rem arg a ok nosym W e qp long K nk tl pos ci co \
     sep pre n c four i ch re re_shape re_pw re_auth re_user u rl \
-    P_LP='(' P_RP=')' P_RB='}' sym='*[0-9!@#$%^&*_+?~-]*' \
+    P_LP='(' P_RP=')' P_LB='{' P_RB='}' sym='*[0-9!@#$%^&*_+?~-]*' \
     B64=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ A7=' !"#$%&'\''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~' \
     CR=$'\r' TAB=$'\t' Z1=$'\xe2\x80\x8b' Z2=$'\xe2\x80\x8c' Z3=$'\xe2\x80\x8d' Z4=$'\xe2\x81\xa0' Z5=$'\xef\xbb\xbf' Z6=$'\xc2\xad'
-  # ( ) } as variables: bash 3.2 misparses them inside ${…}.
+  # ( ) { } as variables: bash 3.2 misparses them inside ${…}.
   # ONE text is judged: the message as the person typed it. A hook gives it as JSON, where a newline is the two
   # characters \n (a tab \t, a carriage return \r, a slash \/); check-prompt gives it as typed. Both are read as typed,
   # so the two entries answer alike and a value ends where its line ends, however the line ended. Why (review of
@@ -1074,7 +1074,7 @@ check_prompt() {
   # counted without them (they take no column on the screen).
   case "$t" in *"$Z1"*|*"$Z2"*|*"$Z3"*|*"$Z4"*|*"$Z5"*|*"$Z6"*)
     if [ "${#t}" -le "$SHORT" ]; then cln=${t//"$Z1"/}; cln=${cln//"$Z2"/}; cln=${cln//"$Z3"/}; cln=${cln//"$Z4"/}; cln=${cln//"$Z5"/}; cln=${cln//"$Z6"/}
-    else cln=$(awk "{ gsub(/$Z1|$Z2|$Z3|$Z4|$Z5|$Z6/, \"\"); print }" <<< "$t"); fi;;
+    else cln=$(sed "s/$Z1//g; s/$Z2//g; s/$Z3//g; s/$Z4//g; s/$Z5//g; s/$Z6//g" <<< "$t"); fi;;
   esac
   # A placeholder, one judgement for every rule this task adds (an address's password, the value after Bearer, Basic
   # or Token, curl -u's password). $1 the value, $2 the user beside it; 0 when it stands for a value instead of being
@@ -1098,7 +1098,7 @@ check_prompt() {
       '$('*|'$env:'*|'$_ENV'*|'$'[0-9]) return 0;;
       '$'[A-Za-z_]*) x=${v#?}; x=${x#"${x%%[!A-Za-z0-9_]*}"}; [ -z "$x" ]; return;;
       '<'*'>') x=${v#?}; x=${x%?}; case "$x" in [A-Za-z]*) case "$x" in *[!A-Za-z0-9_.-]*) return 1;; *) return 0;; esac;; esac; return 1;;
-      '{'*'}'|'['*']') x=${v#?}; x=${x%?}; x=${x#\{}; x=${x%"$P_RB"}
+      '{'*'}'|'['*']') x=${v#?}; x=${x%?}; x=${x#"$P_LB"}; x=${x%"$P_RB"}
         case "$x" in [A-Za-z_]*) case "$x" in *[!A-Za-z0-9_.-]*) return 1;; *) return 0;; esac;; esac; return 1;;
       '%s'|'%('[A-Za-z_]*')s'|'%'[A-Za-z_]*'%') return 0;;
       *[\"\'\`\(]*|*getenv*|*environ*|*process.env.*|*ENV\[*|*'...'*|*…*) return 0;;
