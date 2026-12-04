@@ -1,2 +1,3 @@
-ci 10
-windows 40
+ci 15
+windows 90
+# estimate, not measured on CI yet: 7.8 s on the Jetson (arm64, loaded) with ~95 starts of loop; Windows scaled from 40 s for ~41 starts

@@ -57,11 +57,11 @@ def new_table():
 
 
 def loop_table():
-    """The table `loop` uses: its own `protect=` line, run on its own (so a copy and a sourced table both read true)."""
+    """The table `loop` uses: the line that sets `protect=` from the table (or a copy), run on its own with loop's folder."""
     src = (PKG / ".uak/bin/loop").read_text(encoding="utf-8").splitlines()
-    line = [x for x in src if x.startswith("protect=")]
-    expect(len(line) == 1, "loop must set protect= on exactly one line, found %d" % len(line))
-    return run('cd "%s/.uak/bin" && set -u && %s; printf "%%s" "$protect"' % (PKG.as_posix(), line[0].split("  # ")[0].replace("$0", "./loop")))
+    line = [x.strip() for x in src if x.strip().startswith("protect=") and "tests.sh" in x or x.startswith("protect='")]
+    expect(len(line) == 1, "loop must set protect= from the table on exactly one line, found %d" % len(line))
+    return run('here="%s/.uak/bin" && set -u && %s; printf "%%s" "$protect"' % (PKG.as_posix(), line[0].split("  # ")[0]))
 
 
 def git(repo, *args):
@@ -245,8 +245,155 @@ def loop_finds_the_table_from_any_folder(tmp):
     return "%d ways to start it" % len(ways)
 
 
+def guards(b, repo, how, cwd=None, extra=""):
+    """Run loop as HOW (a command word: a path or a link) twice, with an agent editing a source file and then a test file:
+    returns [(exit, output)] for (src/a.py, tests/t.py)."""
+    res = []
+    for edited in ("src/a.py", "tests/t.py"):
+        cmd = 'bash %s --verify "exit 1" --agent "echo y >> \\"%s/%s\\"" --max 2 %s' % (how, repo.as_posix(), edited, extra)
+        r = subprocess.run([BASH, "-c", cmd], cwd=cwd or repo, capture_output=True, text=True, encoding="utf-8")
+        res.append((r.returncode, r.stdout + r.stderr))
+    return res
+
+
+def healthy(res):
+    """A healthy loop: the source edit is a plain failure (no stop about the table, not 'verifier edited'), the test edit is."""
+    (rc1, o1), (rc2, o2) = res
+    return (rc1 == 3 and "verifier edited" not in o1 and "the table of test files" not in o1 and "LOOP_STOP stuck: same failure twice" in o1
+            and rc2 == 3 and "verifier edited: the agent changed or deleted an existing test (tests/t.py )" in o2)
+
+
+def test_repo(sub):
+    repo = work_repo(sub)
+    (repo / "tests").mkdir()
+    (repo / "tests/t.py").write_bytes(b"x\n")
+    git(repo, "add", "-A"); git(repo, "commit", "-q", "-m", "t")
+    return repo
+
+
+def loop_through_a_link_reads_the_real_table(tmp):
+    """Started through a link to loop (absolute, relative, a link to a link, a bare name on PATH), the table is read beside
+    the real file, not beside the link: a link worked on main, where the table was a copy inside loop."""
+    b = kit_copy(tmp)
+    repo = test_repo(tmp)
+    links = repo / "links dir"  # inside the repo: started from there, git still lists the repo's tests
+    (links / "sub").mkdir(parents=True)
+    try:
+        os.symlink(str(b / "loop"), str(links / "abs"))
+    except (OSError, NotImplementedError) as exc:  # Windows without the right to make links: nothing to start through
+        return "skipped: no symlinks here (%s)" % exc
+    os.symlink(os.path.relpath(str(b / "loop"), str(links / "sub")), str(links / "sub/rel"))
+    os.symlink("../abs", str(links / "sub/chain"))
+    os.symlink("sub/chain", str(links / "loop"))
+    bad = []
+    # (how loop is started, the folder it is started from): `bash LINK`, and the link run as a command found on PATH.
+    ways = (('bash "%s"' % (links / "abs").as_posix(), repo), ('bash "%s"' % (links / "sub/rel").as_posix(), repo),
+            ('bash "%s"' % (links / "sub/chain").as_posix(), repo), ("bash ./loop", links), ("bash loop", links),
+            ('PATH="%s:$PATH" loop' % links.as_posix(), repo))
+    for how, cwd in ways:
+        res = []
+        for edited in ("src/a.py", "tests/t.py"):
+            c = '%s --verify "exit 1" --agent "echo y >> \\"%s/%s\\"" --max 2' % (how, repo.as_posix(), edited)
+            r = subprocess.run([BASH, "-c", c], cwd=cwd, capture_output=True, text=True, encoding="utf-8")
+            res.append((r.returncode, r.stdout + r.stderr))
+        # From the links folder git lists only the files under it (as on main): the table is read, the source edit is not a test.
+        ok = healthy(res) if cwd == repo else all(rc == 3 and "the table of test files" not in o and "verifier edited" not in o
+                                                  and "LOOP_STOP stuck: same failure twice" in o for rc, o in res)
+        if not ok:
+            bad.append("%s: %s | %s" % (how, res[0][1].strip()[:200], res[1][1].strip()[:200]))
+    expect(not bad, "%d way(s) through a link went wrong:\n%s" % (len(bad), "\n".join(bad)))
+    return "%d ways through a link" % len(ways)
+
+
+def an_empty_or_bad_protect_is_refused(tmp):
+    """`--protect` is judged like the table: empty, missing, not a pattern, or one that matches an ordinary source path
+    (`src/main.c`) is refused naming the option (exit 2, nothing run); never 'the agent changed ... an existing test (src/a.py)'.
+    The check follows the parsed option: a --verify VALUE holding the text ' --protect ' does not switch off the table check."""
+    b = kit_copy(tmp)
+    repo = test_repo(tmp)
+    bad = []
+    for val in ("''", "'((('", "'a|'", "'|tests/'", "'.*'", "'()'", "'x*'", "'c$'", ""):
+        for rc, out in guards(b, repo, '"%s/loop"' % b.as_posix(), extra="--protect " + val):
+            if not (rc == 2 and "loop: --protect" in out and "src/main.c" in out and "verifier edited" not in out
+                    and "LOOP_FAIL" not in out):
+                bad.append("--protect %s: exit %s, %s" % (val or "(no value)", rc, out.strip()[:200]))
+    # A good one keeps working, from the option (also as a parallel sub-loop gets it): only what it names is protected.
+    res = guards(b, repo, '"%s/loop"' % b.as_posix(), extra="--protect '(^|/)tests/'")
+    expect(healthy(res), "a good --protect: %r" % (res,))
+    res = guards(b, repo, '"%s/loop"' % b.as_posix(), extra="--protect '^nothing/'")
+    expect(res[1][0] == 3 and "verifier edited" not in res[1][1] and "LOOP_STOP stuck" in res[1][1], "--protect names what is protected: %r" % (res,))
+    # The table is still checked when ' --protect ' is only text inside another option's value.
+    (b / "lib/tests.sh").write_bytes(b"TF_PROTECT=''\n")
+    r = subprocess.run([BASH, "-c", 'bash "%s/loop" --verify "false # --protect x" --agent "echo y >> src/a.py" --max 2' % b.as_posix()],
+                       cwd=repo, capture_output=True, text=True, encoding="utf-8")
+    out = r.stdout + r.stderr
+    if not (r.returncode == 3 and "LOOP_STOP the table of test files" in out and "verifier edited" not in out):
+        bad.append("a value holding ' --protect ': exit %s, %s" % (r.returncode, out.strip()[:200]))
+    expect(not bad, "%d case(s) wrong:\n%s" % (len(bad), "\n".join(bad)))
+    return "9 bad values refused, a value holding the option's name does not skip the table"
+
+
+def a_table_that_matches_everything_is_refused(tmp):
+    """A valid pattern that matches every path (`a|`, a trailing `|`, `()`, `.*`) passed a probe fed empty input: the table must
+    not match an ordinary source path (`src/main.c`), and the stop sentence says that rule."""
+    bad = []
+    for i, body in enumerate(("TF_PROTECT='a|'", "TF_PROTECT='(^|/)tests/|'", "TF_PROTECT='()'", "TF_PROTECT='.*'",
+                              "TF_PROTECT='(^|/)tests/|c$'", "TF_PROTECT='|'")):
+        sub = tmp / str(i)
+        sub.mkdir()
+        b = kit_copy(sub)
+        (b / "lib/tests.sh").write_bytes((body + "\n").encode("utf-8"))
+        rc, out = loop_out(b, work_repo(sub))
+        if not (rc == 3 and "LOOP_STOP the table of test files" in out and "lib/tests.sh" in out and "src/main.c" in out
+                and "verifier edited" not in out and "LOOP_FAIL" not in out):
+            bad.append("%s: exit %s, %s" % (body, rc, out.strip()[:200]))
+    expect(not bad, "%d table(s) wrong:\n%s" % (len(bad), "\n".join(bad)))
+    return "6 match-all tables refused"
+
+
+def only_the_tables_value_is_taken(tmp):
+    """What lib/tests.sh prints while it is read is not the pattern; a table that lost its real names (it no longer matches
+    tests/test_x.py, test_x.py, x_test.go, a.spec.ts, which every version of the table protects) stops loop; a TF_PROTECT in
+    the environment is not the table."""
+    real = (PKG / ".uak/bin/lib/tests.sh").read_bytes()
+    cases = [("prints hi, no table", b"echo hi\n", "stop", None),
+             ("prints a pattern, no table", b"echo '(^|/)tests/'\n", "stop", None),
+             ("lost its names", b"TF_PROTECT='hi'\n", "stop", None),
+             ("only tests/", b"TF_PROTECT='(^|/)tests/'\n", "stop", None),
+             ("the real table, then prints src", real + b"\necho src\n", "healthy", None),
+             ("prints src, then the real table", b"echo src\nprintf 'src\\n' >&2\n" + real, "healthy", None),
+             ("missing, a table in the environment", None, "stop", "(^|/)tests/|(^|/)test_[^/]*$|_test\\.[a-z]+$|\\.(test|spec)\\.[a-z]+$")]
+    bad = []
+    for i, (name, body, want, env) in enumerate(cases):
+        sub = tmp / str(i)
+        sub.mkdir()
+        b = kit_copy(sub)
+        lib = b / "lib/tests.sh"
+        if body is None:
+            lib.unlink()
+        else:
+            lib.write_bytes(body)
+        repo = test_repo(sub)
+        e = dict(os.environ, TF_PROTECT=env) if env else None
+        res = []
+        for edited in ("src/a.py", "tests/t.py"):
+            r = subprocess.run([BASH, "-c", 'bash "%s/loop" --verify "exit 1" --agent "echo y >> %s" --max 2' % (b.as_posix(), edited)],
+                               cwd=repo, capture_output=True, text=True, encoding="utf-8", env=e)
+            res.append((r.returncode, r.stdout + r.stderr))
+        if want == "healthy":
+            ok = healthy(res)
+        else:
+            ok = all(rc == 3 and "LOOP_STOP the table of test files" in o and "tests/test_x.py" in o and "verifier edited" not in o
+                     and "LOOP_FAIL" not in o for rc, o in res)
+        if not ok:
+            bad.append("%s: %s | %s" % (name, res[0][1].strip()[:200], res[1][1].strip()[:200]))
+    expect(not bad, "%d case(s) wrong:\n%s" % (len(bad), "\n".join(bad)))
+    return "%d tables" % len(cases)
+
+
 TESTS = [acronym_test_names_are_test_files, loop_and_done_protect_the_same_files, the_old_names_keep_their_answers,
-         loop_stops_when_the_table_is_unusable, loop_finds_the_table_from_any_folder]
+         loop_stops_when_the_table_is_unusable, loop_finds_the_table_from_any_folder, loop_through_a_link_reads_the_real_table,
+         an_empty_or_bad_protect_is_refused, a_table_that_matches_everything_is_refused, only_the_tables_value_is_taken]
 
 
 def main():
