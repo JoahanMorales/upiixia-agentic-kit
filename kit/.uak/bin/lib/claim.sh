@@ -490,7 +490,7 @@ handoff_mutate() {
 }
 # Before the transaction: the worktree is a real, separate worktree of this repository, on the branch claimed.
 claim_args_check() {
-  [ -n "$BRANCH" ] && [ -n "$WORKTREE" ] || die "claim needs --branch and --worktree."
+  [ -n "$BRANCH" ] && [ -n "$WORKTREE" ] || die "claim needs --branch and --worktree. A task is started with bash .uak/bin/wt new ${ID:-ID} (it creates both and claims the task)."
   git check-ref-format --branch "$BRANCH" > /dev/null 2>&1 || die "Invalid branch."
   WORKTREE=$(cd "$WORKTREE" 2>/dev/null && pwd -P) || die "Worktree does not exist."
   primary=$(git -C "$ROOT" worktree list --porcelain | sed -n 's/^worktree //p' | head -n 1)
