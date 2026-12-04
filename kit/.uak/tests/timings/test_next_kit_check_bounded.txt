@@ -1,0 +1,3 @@
+# UAK-314: seven tests of real uak on local bare remotes and a stand-in git; two wait out the 20 s bound of the ask. Linux 47 s here (loaded); windows estimated x3
+ci 70
+windows 180
