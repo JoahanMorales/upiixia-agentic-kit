@@ -152,6 +152,10 @@ def split_compound(cmd):
             cur = []
             i += 1
             continue
+        if two == "{}":  # find's placeholder is a word, not a group
+            cur.append(two)
+            i += 2
+            continue
         if c in "(){}" and not "".join(cur).strip().endswith("="):
             raise Unparsed("a group the model does not read: " + c)
         cur.append(c)
