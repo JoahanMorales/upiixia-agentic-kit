@@ -247,6 +247,30 @@ def a_brief_reads_only(r):
     return {"unchanged": sorted(before)}
 
 
+def plant_in_claims(f, swaps):
+    """Rewrite the claims branch of the fixture's remote with `swaps` (stand-in -> text) applied to every file, as a
+    record written before the refusal of secret-looking text would hold it. Not through `uak`: that is the point."""
+    work = f.base / "plant-claims"
+    f.r.g(f.base, "clone", "-q", "--branch", "claims", f.remote, work)
+    f.r.g(work, "config", "user.email", "planter@example.test")
+    f.r.g(work, "config", "user.name", "planter")
+    hits = 0
+    for p in work.rglob("*"):
+        if p.is_file() and ".git" not in p.relative_to(work).parts:
+            t = p.read_text(encoding="utf-8")
+            n = t
+            for a, b in swaps.items():
+                n = n.replace(a, b)
+            if n != t:
+                p.write_text(n, encoding="utf-8")
+                hits += 1
+    expect(hits >= 1, "the stand-ins were found in the claims branch")
+    f.r.g(work, "commit", "-q", "-am", "plant old record")
+    f.r.g(work, "push", "-q", "origin", "HEAD:refs/heads/claims")
+    for c in f.clones:
+        f.r.g(c, "fetch", "-q", "origin", "claims")
+
+
 def a_brief_holds_no_contact_or_secret(r):
     f = rm.fixture(r, "n280-secret", count=2)
     email = "ana.lopez@example.com"
@@ -254,17 +278,25 @@ def a_brief_holds_no_contact_or_secret(r):
     f.r.g(f.worktrees[0], "config", "user.name", "Ana Lopez")
     f.claim(0, "HACK-001", now=1000000)
     rm.publish(f, 0, "HACK-001")
-    # a note shaped like a token: the claims write refuses one with a digit, so this one has none (or splits it)
+    # Values shaped like a token and a key. `uak checkpoint` refuses them now (UAK-252 made the claims write read a key
+    # without a digit as a key), so the record is written as a record from before that refusal would be: the checkpoint
+    # goes in with stand-ins, and the claims branch is then rewritten directly, as an old clone or a hand edit could
+    # leave it. The brief reads what is there whatever way it got there.
     token = "gh" + "p_" + "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
     key = "s" + "k-" + "proj" + "-abcdefghijklmnopqrstuvwxyzABCDEFGH"
     opaque = "Zm9vYmFyYmF6cXV4" * 3 + "9"
-    checkpoint(f, "Reached the service at token=hunter2hunter2 and wrote to " + email, "Use " + token + " or " + key + " then " + opaque)
+    stand_in = {token: "STANDIN-TOKEN", key: "STANDIN-KEY", opaque: "STANDIN-OPAQUE"}
+    checkpoint(f, "Reached the service at token=hunter2hunter2 and wrote to " + email,
+               "Use " + stand_in[token] + " or " + stand_in[key] + " then " + stand_in[opaque])
     f.hack(0, "msg", "human", "--kind", "human", "--task", "HACK-001", "Call me at " + email + " about the allow", now=1000060)
     f.hack(0, "done", "HACK-001", "--pr", "https://example.test/pull/1", "--evidence", "Fixture product acceptance", now=1000070)
     tip = f.r.g(f.worktrees[0], "rev-parse", "HEAD").stdout.strip()
     rm.judge(f)
     rm.actor(f, "judge", "review", "HACK-001", "--sha", tip, "--verdict", "reject", "--cause", "other",
-             "--note", "src/value-1.txt:1 · write to " + email + " with " + token, now=1000080)
+             "--note", "src/value-1.txt:1 · write to " + email + " with " + stand_in[token], now=1000080)
+    plant_in_claims(f, {v: k for k, v in stand_in.items()})
+    for value in (token, key, opaque):   # the record really holds them: what the brief hides is there to hide
+        expect(f.r.g(f.remote, "grep", "-l", "-F", value, "claims", allowed=(0, 1)).stdout.strip(), "planted in claims: " + value[:6])
     st = f.r.run([f.r.bash, ".uak/bin/uak", "status", "--task", "HACK-001", "--summary"], cwd=f.clones[0],
                  env={"UAK_AGENT": SUCCESSOR, "UAK_NOW": "1000100"})
     read_token = re.search(r"Read-token: (\S+)", st.stdout).group(1)
