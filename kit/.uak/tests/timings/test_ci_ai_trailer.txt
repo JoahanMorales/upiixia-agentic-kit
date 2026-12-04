@@ -1,0 +1,3 @@
+# estimate from a local run of 35 s under load 6 (2026-12-04); set from the CI run when it ends
+ci 45
+windows 130
