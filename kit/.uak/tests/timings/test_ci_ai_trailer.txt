@@ -1,3 +1,4 @@
-# estimate from a local run of 35 s under load 6 (2026-12-04); set from the CI run when it ends
-ci 45
-windows 130
+# measured 2026-12-04 47391843305
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.1 s (47391843305), macos 39.6 s (47391843305), windows 128.0 s (47391843305)
+ci 50
+windows 160
