@@ -7,7 +7,10 @@ the clock's own sentence plus what Python's zone data does, three names join the
 and Etc/GMT+N and Etc/GMT-N resolve by arithmetic.
 Linux and macOS reproduce a machine with no zone data as test_clock_zone.py does (TZDIR and PYTHONTZPATH at an empty folder and a `date`
 that reads an IANA name as UTC); Windows has none. A case that cannot run says SKIP with the reason, never PASS. No network except the
-one case that installs tzdata (it says SKIP when pip cannot). A zone is passed to the clock as ONE argument, never through a shell."""
+one case that installs tzdata (it says SKIP when pip cannot). A zone is passed to the clock as ONE argument, never through a shell.
+The property of UAK-250's review is a table (PROPERTY): every input gives the right time or is refused, on every system; the Windows job
+of run 47269588587 showed why `date` is never the judge of whether a zone exists (with no zone data it read America/Buenos_Aires2 as
+UTC-2). `what_date_does_here` prints what each system's `date` does with twelve zones."""
 import argparse
 import contextlib
 import importlib.util
@@ -162,7 +165,7 @@ def the_form_refuses_what_the_clock_refuses(root, tmp):
     before = (repo / ".uak/PROJECT.md").read_bytes()
     with no_zone_data(empty):
         for i, zone in enumerate(shell + bad):
-            assert not module.real_zone(zone), "%r is not a zone" % zone
+            assert not module.real_zone(zone), "%r is not a zone; the clock answered %r" % (zone, clock_check(root, repo, zone, empty)[:2])
             message = refusal_of(handler, zone) if i % 3 == 0 or "touch" in zone else "the form's shape"   # the handler is the slow part
             assert message, "%r: refused" % zone
             if module.TIME_ZONE.fullmatch(zone) and message != "the form's shape":   # shaped like a zone: the clock was asked and its own sentence is shown
@@ -298,8 +301,8 @@ def etc_gmt_resolves_by_arithmetic(root, tmp):
         got = epochs((repo / ".uak/PROJECT.md").read_text(encoding="utf-8"))
         assert got == {"Start": s + shift, "Deadline": d + shift, "Freeze": d + shift - FREEZE_BEFORE}, "%s: epochs %r" % (zone, got)
         assert shift == 0 or "(UTC " in r.stdout, r.stdout
-    one = run_clock(root, repo, [START, END, "Etc/GMT+6"], empty, hide_python=True).stdout.splitlines()[0]
-    assert "Etc/GMT+6" in one and "read as" in one, "one line says how it was read: %r" % one
+    one = (run_clock(root, repo, [START, END, "Etc/GMT+6"], empty, hide_python=True).stdout.splitlines() or [""])[0]
+    assert "Etc/GMT+6" in one and ("read as GMT6 (UTC-6)" in one or "Python" in one), "one line says how it was read: %r" % one
     plus6 = run_clock(root, repo, [START, END, "Etc/GMT+6"], empty, hide_python=True).stdout
     minus6 = run_clock(root, repo, [START, END, "Etc/GMT-6"], empty, hide_python=True).stdout
     assert re.search(r"start +Tue 09:00  \(UTC Tue 15:00\)", plus6), "Etc/GMT+6 is six hours behind UTC: %r" % plus6
@@ -409,9 +412,156 @@ def the_form_shape_is_a_shape(root, tmp):
         assert not module.TIME_ZONE.fullmatch(text), repr(text)
 
 
+# THE PROPERTY (review of UAK-250): whatever is typed, the clock gives the RIGHT time or refuses; never a third outcome. Offsets in minutes
+# east of UTC at noon on 1 January and on 1 July 2026, from the tz database release 2026c (files northamerica, southamerica, europe, asia,
+# australasia, etcetera, backward) or, for a POSIX zone, from its own text. Classes: "posix" and "list" are taken on every computer (libc
+# reads a POSIX zone with no data; the short list and the Etc/GMT arithmetic need none); "data" is taken where this computer has zone data
+# and refused where it has none; "never" is refused everywhere (typos, offsets out of range, malformed rules, a name that reads as another
+# offset than the one it gives); "either" may be taken or refused (what libc does with it differs), but when taken it is right.
+PROPERTY = [
+    ("UTC", 0, 0, "posix"), ("GMT", 0, 0, "posix"), ("Etc/UTC", 0, 0, "posix"), ("GMT0", 0, 0, "posix"),
+    ("CST6", -360, -360, "posix"), ("EST5", -300, -300, "posix"), ("MST7", -420, -420, "posix"), ("IST-5:30", 330, 330, "posix"),
+    ("<+03>-3", 180, 180, "posix"), ("<-0330>3:30", -210, -210, "posix"), ("CST6CDT,M3.2.0,M11.1.0", -360, -300, "posix"),
+    ("EST5EDT,M3.2.0/2,M11.1.0/2", -300, -240, "posix"), ("CET-1CEST,M3.5.0,M10.5.0/3", 60, 120, "posix"),
+    ("AEST-10AEDT,M10.1.0,M4.1.0/3", 660, 600, "posix"), ("GMT0BST,M3.5.0/1,M10.5.0", 0, 60, "posix"), ("Foo7", -420, -420, "posix"),
+    ("cst6", -360, -360, "posix"),
+    ("America/Mexico_City", -360, -360, "list"), ("America/Bahia_Banderas", -360, -360, "list"), ("Mexico/General", -360, -360, "list"),
+    ("America/Buenos_Aires", -180, -180, "list"), ("America/Argentina/Buenos_Aires", -180, -180, "list"), ("America/Bogota", -300, -300, "list"),
+    ("America/Hermosillo", -420, -420, "list"), ("Etc/GMT+6", -360, -360, "list"), ("Etc/GMT-14", 840, 840, "list"),
+    ("Etc/GMT+12", -720, -720, "list"), ("Etc/GMT-5", 300, 300, "list"), ("Etc/GMT+0", 0, 0, "list"),
+    ("America/New_York", -300, -240, "data"), ("America/Tijuana", -480, -420, "data"), ("America/Santiago", -180, -240, "data"),
+    ("Europe/Madrid", 60, 120, "data"), ("Europe/London", 0, 60, "data"), ("Asia/Kolkata", 330, 330, "data"), ("Asia/Tokyo", 540, 540, "data"),
+    ("Australia/Sydney", 660, 600, "data"), ("Asia/Kathmandu", 345, 345, "data"), ("America/Argentina/Cordoba", -180, -180, "data"),
+    ("Japan", 540, 540, "data"),
+    ("America/Buenos_Aires2", None, None, "never"), ("America/New_Yorkk", None, None, "never"), ("Mexico/Genera", None, None, "never"),
+    ("Foo/Bar7", None, None, "never"), ("UTC+25", None, None, "never"), ("GMT+13", None, None, "never"), ("UTC-6", None, None, "never"),
+    ("UTC+3", None, None, "never"), ("<+03>3", None, None, "never"), ("Etc/GMT+13", None, None, "never"), ("Etc/GMT-15", None, None, "never"),
+    ("Etc/GMT+06", None, None, "never"), ("EST5EDT,M13.1.0,M11.1.0", None, None, "never"), ("CST6CDT,M3.2.0", None, None, "never"),
+    ("America/Mexico City", None, None, "never"), ("", None, None, "never"), ("Mars/Base", None, None, "never"), ("CST25", None, None, "never"),
+    ("right/America/New_York", None, None, "never"),
+    ("CST6CDT", -360, -300, "either"), ("CST6CDT5", -360, -300, "either"), ("EST5EDT", -300, -240, "either"),
+    ("america/mexico_city", -360, -360, "either"), ("utc", 0, 0, "either"), ("<-04>4<-03>,M9.1.6/24,M4.1.6/24", -180, -240, "either"),
+]
+REAL_PATH = os.environ.get("PATH", "")
+UTC_STUB = "no data, date reads an unknown name as UTC"
+TZCODE_STUB = """#!/bin/bash
+# A `date` with no zone data that reads a name holding a slash as tzcode does (Git Bash for Windows, macOS): the text up to the first digit
+# or sign is a name, the rest an offset (America/Buenos_Aires2 is UTC-2); with no number it is UTC.
+case "${TZ:-}" in */*) rest=${TZ#"${TZ%%%%[0-9+-]*}"}; if [ -n "$rest" ]; then TZ="XXX$rest"; else TZ=UTC; fi; export TZ;; esac
+exec "%s" "$@"
+"""
+
+
+def tzcode_env(empty):
+    """No zone data, and a `date` that reads America/Buenos_Aires2 as a POSIX zone, as the Windows job's did (run 47269588587)."""
+    env = hidden_env(empty)
+    stub = Path(empty).parent / "stub-tzcode"
+    stub.mkdir(exist_ok=True)
+    (stub / "date").write_text(TZCODE_STUB % shutil.which("date", path=REAL_PATH), encoding="utf-8")
+    (stub / "date").chmod(0o755)
+    env["PATH"] = str(stub) + os.pathsep + REAL_PATH
+    return env
+
+
+def plain_env():
+    return {k: v for k, v in os.environ.items() if not k.startswith(("UAK_", "GIT_", "TZ", "PYTHONTZPATH"))}
+
+
+def kit_probe(root, repo, env):
+    """The kit's own answer to "has this computer zone data": how `clock --check America/New_York` read it. 'date', 'python' or 'none'."""
+    r = subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/clock"), "--check", NEW_YORK], cwd=str(repo), env=env,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode != 0:
+        return "none"
+    return "python" if "Python" in r.stdout else "date" if "zone data" in r.stdout else "unknown: %r" % r.stdout
+
+
+def every_input_is_right_or_refused(root, tmp):
+    """For every input of PROPERTY, on this computer and (where it has zone data) on the same computer with none, with a `date` that reads
+    an unknown name as UTC and one that reads it as a POSIX zone: the epochs written for 1 January and 1 July give the true offsets, or the
+    zone is refused (exit 2, nothing written). Accepted runs print one line that says how the zone was read. `clock --check` agrees."""
+    repo, empty = project(tmp)
+    project_md = repo / ".uak/PROJECT.md"
+    pristine = project_md.read_bytes()
+    jan, jul = "2026-01-01 12:00", "2026-07-01 12:00"
+    envs = [("this computer", plain_env())]
+    here = kit_probe(root, repo, envs[0][1])
+    if here != "none":   # a computer with no data needs no stand-in for one
+        envs += [(UTC_STUB, hidden_env(empty))]
+        if os.name != "nt":   # the stub is a bash script: on Windows the machine's own date is the tzcode one already
+            envs += [("no data, date reads an unknown name as a POSIX zone", tzcode_env(empty))]
+    wrong, counts, runs = [], {}, {}
+    for label, env in envs:
+        probe = kit_probe(root, repo, env)
+        taken = 0
+        for zone, want_jan, want_jul, kind in PROPERTY:
+            project_md.write_bytes(pristine)
+            if zone == "":   # no zone at all on the command line means TZ or UTC; the form never sends one: --check refuses it
+                r = subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/clock"), "--check", zone], cwd=str(repo), env=env,
+                                   capture_output=True, text=True, timeout=60)
+            else:
+                r = subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/clock"), jan, jul, zone, "--write"], cwd=str(repo), env=env,
+                                   capture_output=True, text=True, timeout=60)
+            said = "exit %d, out %r, err %r" % (r.returncode, r.stdout[:100], r.stderr[:100])
+            if label == envs[0][0]:
+                runs[zone] = r.returncode
+            if r.returncode == 0 and zone != "":
+                got = epochs(project_md.read_text(encoding="utf-8"))
+                offs = ((utc(jan) - got.get("Start", 0)) // 60, (utc(jul) - got.get("Deadline", 0)) // 60)
+                first = (r.stdout.splitlines() or [""])[0]
+                if want_jan is None or offs != (want_jan, want_jul):
+                    wrong.append("%s | %r taken as %r, true %r: %s" % (label, zone, offs, (want_jan, want_jul), said))
+                elif kind == "data" and probe == "none":
+                    wrong.append("%s | %r taken where the kit's probe finds no zone data: %s" % (label, zone, said))
+                elif not first.startswith("zone %s read " % zone):
+                    wrong.append("%s | %r: no line says how it was read: %s" % (label, zone, said))
+                taken += 1
+                continue
+            if r.returncode != 2 or project_md.read_bytes() != pristine:
+                wrong.append("%s | %r: neither taken nor refused: %s" % (label, zone, said))
+                continue
+            must = kind in ("posix", "list") or (kind == "data" and (probe == "date" or (probe == "python" and "/" in zone)))
+            if label == UTC_STUB and kind == "posix" and "/" in zone:
+                must = False   # test_clock_zone's stand-in reads any TZ holding a slash as UTC, a rule's /2 too: refusing it there is right
+            if must:
+                wrong.append("%s | %r refused, but it is a zone this computer reads (%s, kit probe: %s): %s" % (label, zone, kind, probe, said))
+        counts[label] = "%d taken, %d refused (kit probe: %s)" % (taken, len(PROPERTY) - taken, probe)
+    # One rule: on this computer `clock --check` answers as the run did (the setup page asks --check, then runs the clock).
+    env = envs[0][1]
+    for zone, _, _, kind in PROPERTY:
+        if zone == "":
+            continue
+        run = runs[zone]
+        check = subprocess.run([resolve_binary("bash"), str(root / ".uak/bin/clock"), "--check", zone], cwd=str(repo), env=env,
+                               capture_output=True, text=True, timeout=60).returncode
+        if run != check:
+            wrong.append("this computer | %r: the run says %d, --check says %d" % (zone, run, check))
+    wrong.sort(key=lambda w: " taken as " not in w)   # a wrong time first: it is what must never happen
+    assert not wrong, "%d wrong:\n%s" % (len(wrong), "\n".join(wrong[:40]))
+    for label, count in counts.items():
+        print("  %s: %d inputs, %s" % (label, len(PROPERTY), count))
+
+
+DATE_PROBES = ["America/New_York", "America/Mexico_City", "America/Buenos_Aires2", "Etc/GMT+6", "Etc/GMT+13", "Etc/GMT-14", "Foo7",
+               "CST6", "CST6CDT", "<-06>6", "UTC-6", "Mexico/Genera"]
+
+
+def what_date_does_here(root, tmp):
+    """Diagnostic, asserts nothing about `date`: what this computer's `date` gives for 12 zones on 1 January and 1 July 2026 (offset and
+    name), whether zone data is where libc keeps it, and the kit's own probe. One CI round shows how each system reads a zone."""
+    repo, _ = project(tmp)
+    script = ('for e in 1767268800 1782907200; do TZ=$1 date -d "@$e" "+%z %Z" 2>/dev/null || TZ=$1 date -r "$e" "+%z %Z" 2>&1; done')
+    for zone in DATE_PROBES:
+        r = subprocess.run([resolve_binary("bash"), "-c", script, "probe", zone], env=plain_env(), capture_output=True, text=True, timeout=30)
+        print("  date %-22s jan/jul: %s" % (zone, " | ".join(r.stdout.split("\n")[:2]).strip() or r.stderr.strip()[:80]))
+    seen = [d for d in ("/usr/share/zoneinfo", "/usr/lib/zoneinfo", "/usr/share/lib/zoneinfo", "/etc/zoneinfo")
+            if subprocess.run([resolve_binary("bash"), "-c", '[ -f "$1/America/New_York" ]', "probe", d], capture_output=True).returncode == 0]
+    print("  zone data files: %s; the kit's probe: %s" % (", ".join(seen) or "none", kit_probe(root, repo, plain_env())))
+
+
 TESTS = [the_form_accepts_the_zone_the_refusal_names, the_form_refuses_what_the_clock_refuses, the_page_names_tzdata, tzdata_makes_the_zone_work,
          the_three_names_resolve_without_data, the_list_matches_python_data, etc_gmt_resolves_by_arithmetic, the_intake_answers_as_before,
-         the_form_shape_is_a_shape, the_page_shows_the_zone_states]
+         the_form_shape_is_a_shape, the_page_shows_the_zone_states, what_date_does_here, every_input_is_right_or_refused]
 
 
 def main():

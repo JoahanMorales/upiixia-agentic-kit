@@ -1,3 +1,5 @@
-# why: UAK-296, subprocess runs of bin/clock and one browser case; measured 132 s on a loaded Linux x 1.25, Windows a first guess until CI measures it
-ci 165
-windows 330
+# measured 2026-12-04 47269588587
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 34 s (47269588587), macos 70 s (estimate: 53 s in 47269588587 plus the property table), windows 145 s (estimate: 55 s in 47269588587 plus the property table)
+# why: UAK-296, subprocess runs of bin/clock (the property table runs 65 zones in up to three environments) and one browser case; a loaded local Linux run took 160 s
+ci 88
+windows 182
