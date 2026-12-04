@@ -1065,11 +1065,20 @@ check_prompt() {
   # The rule, the same bytes on both paths and every system: each backslash followed by n, r, t or / becomes a newline,
   # a carriage return, a tab or a slash, read left to right (so \\n is a backslash and a newline); any other backslash
   # stays. The awk's regexes are literals (no dynamic string, no escape in a replacement); a dot after it keeps the
-  # text's own trailing newlines from $( ), and the newline <<< adds is taken off.
+  # text's own trailing newlines from $( ), and the newline <<< adds is taken off. No CR reaches awk: Git for Windows'
+  # awk reads in text mode and drops a CR before a newline (UAK-313, CI run 47393069322), so tr carries each CR as a
+  # control byte the text does not hold (c, in octal), awk writes a typed \r as that byte too, and tr turns it back.
+  # A text that holds every one of them is decoded by the builtins.
   t=$text
   case "$t" in *\\[nrt/]*)
-    if [ "${#t}" -le "$SHORT" ]; then t=${t//\\n/$NL}; t=${t//\\r/$CR}; t=${t//\\t/$TAB}; t=${t//\\\//\/}
-    else t=$(awk '{ gsub(/\\n/, "\n"); gsub(/\\r/, "\r"); gsub(/\\t/, "\t"); gsub(/\\\//, "/"); print }' <<< "$t"; printf .)
+    c=
+    if [ "${#t}" -gt "$SHORT" ]; then
+      for c in 001 002 003 004 005 006 016 017 020 021 022 023 024 025 026 027 030 031 032 034 035 036 037; do
+        printf -v ch "\\$c"; case "$t" in *"$ch"*) c=;; *) break;; esac
+      done
+    fi
+    if [ -z "$c" ]; then t=${t//\\n/$NL}; t=${t//\\r/$CR}; t=${t//\\t/$TAB}; t=${t//\\\//\/}   # kit-lint: ok (at most SHORT chars, or a text holding 23 control bytes)
+    else t=$(tr '\r' "\\$c" <<< "$t" | awk '{ gsub(/\\n/, "\n"); gsub(/\\r/, "\'"$c"'"); gsub(/\\t/, "\t"); gsub(/\\\//, "/"); print }' | tr "\\$c" '\r'; printf .)
       t=${t%.}; t=${t%"$NL"}; fi;;
   esac
   dec=$t

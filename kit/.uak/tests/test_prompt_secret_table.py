@@ -1184,6 +1184,7 @@ def both_entries_give_one_answer(ctx):
 # The decoder alone: (typed, the bytes check_prompt judges). The rule: each backslash followed by n, r, t or / becomes a
 # newline, a carriage return, a tab or a slash, read left to right; any other backslash stays. Typed by a person
 # (check-prompt) or sent as the hook's JSON (a real newline as \n, a typed backslash as \\), the same bytes.
+CONTROL = "".join(chr(int(o, 8)) for o in "001 002 003 004 005 006 016 017 020 021 022 023 024 025 026 027 030 031 032 034 035 036 037".split())
 DECODED = [
     ("a\\nb", "a\nb"), ("a\\rb", "a\rb"), ("a\\tb", "a\tb"), ("a\\/b", "a/b"),
     ("a\\\\nb", "a\\\nb"),                 # an escaped backslash then n: a backslash and a newline
@@ -1192,6 +1193,10 @@ DECODED = [
     ("a\\/b\\x\\u00f1", "a/b\\x\\u00f1"),   # \x and \u are not decoded
     ("a\\/b\nc", "a/b\nc"),                 # a real newline stays
     ("a\\/b\r\nc", "a/b\r\nc"),             # CRLF stays
+    ("a\\/b\r\n\r\n", "a/b\r\n\r\n"),       # CRLF at the end stays
+    ("a\\r\nb\\r\\nc", "a\r\nb\r\nc"),        # a typed \r before a real newline, and before a typed \n
+    ("a\\/b\x01\r\nc", "a/b\x01\r\nc"),       # a control byte of the text stays what it is
+    (CONTROL + "a\\/b\r\nc", CONTROL + "a/b\r\nc"),   # every byte awk could carry a CR as: the builtins decode it
     ("a\\/b\n\n", "a/b\n\n"),               # trailing newlines stay
     ("\\n\\n", "\n\n"), ("\\r\\n", "\r\n"), ("\\\\", "\\\\"), ("\\", "\\"),
     ("x\\\\/y\\\\\\/z", "x\\/y\\\\/z"),
@@ -1208,30 +1213,40 @@ DECODED_ROWS = [
 ]
 
 
+# Git for Windows' awk (GNU Awk 5.4.1) reads its input in text mode: a carriage return just before a newline is dropped
+# (UAK-313, CI run 47393069322). This awk does the same on every system, for the text on its standard input, so the
+# decoder's long path is shown to carry a CR through awk without Windows.
+CR_DROPPING_AWK = "awk() { command awk '{ sub(/\\r$/, \"\"); print }' | command awk \"$@\"; }\n"
+
+
 def a_typed_escape_is_decoded_alike(ctx):
     """Each row of DECODED through check_prompt's decoding, on both entries (the text as typed, and the hook's JSON
-    read by json_field_var), on its short path (bash builtins) and its long path (awk, SHORT=0, as on bash 3.2): the
-    exact bytes the table says, on every system. Then the rows of DECODED_ROWS through `guard check-prompt` (from a
+    read by json_field_var), on its short path (bash builtins) and its long path (awk, SHORT=0, as on bash 3.2), and on
+    the long path again with an awk that drops a CR before a newline, as Git for Windows' does: the exact bytes the
+    table says, on every system. Then the rows of DECODED_ROWS through `guard check-prompt` (from a
     file) and `guard prompt` on both paths: the answer the table says."""
     src = function_source(ctx)
     probe = src.replace("  dec=$t\n", "  dec=$t; printf '%s\\0' \"$dec\" >> \"$UAK_DEC_OUT\"; return 0\n", 1)
     expect(probe != src, "check_prompt has no `dec=$t` line to read the decoded text at")
     texts = [t for t, _ in DECODED]
     wrong, runs = [], 0
-    for short in ("1024", "0"):
+    for short, how in (("1024", ""), ("0", ""), ("0", CR_DROPPING_AWK)):
         for entry in ("check", "hook"):
             runs += 1
-            out = ctx["tmp"] / ("dec-%s-%s.bin" % (entry, short))
+            out = ctx["tmp"] / ("dec-%d.bin" % runs)
             if out.exists():
                 out.unlink()
-            answers(ctx, texts, entry, probe, {"UAK_TEST_SHORT": short, "UAK_DEC_OUT": out.name})
+            answers(ctx, texts, entry, how + probe, {"UAK_TEST_SHORT": short, "UAK_DEC_OUT": out.name})
+            short_shown = short + (" (an awk that drops a CR before a newline)" if how else "")
             got = out.read_bytes().split(b"\0")[:-1] if out.exists() else []
             if len(got) != len(texts):
-                wrong.append("%s SHORT=%s: %d decoded texts of %d" % (entry, short, len(got), len(texts)))
+                wrong.append("%s SHORT=%s: %d decoded texts of %d" % (entry, short_shown, len(got), len(texts)))
                 continue
             for (typed, want), g in zip(DECODED, got):
+                if entry == "hook":   # JSON sends a control byte as \u00XX, which is not decoded
+                    want = "".join(json.dumps(ch)[1:-1] if ch < " " and ch not in "\n\r\t" else ch for ch in want)
                 if g != want.encode("utf-8"):
-                    wrong.append("%s SHORT=%s %r: got %r, want %r" % (entry, short, typed, g, want.encode("utf-8")))
+                    wrong.append("%s SHORT=%s %r: got %r, want %r" % (entry, short_shown, typed, g, want.encode("utf-8")))
     for short in ("1024", "0"):
         e = env()
         e["UAK_TEST_SHORT"] = short
