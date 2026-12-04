@@ -181,6 +181,11 @@ def a_brief_for_review_names_the_tip_and_commands(r):
     expect("UAK_AGENT=NAME bash .uak/bin/uak review HACK-001 --sha %s --verdict approve" % tip in text, "approve, SHA filled in:\n" + text)
     expect("--sha %s --verdict reject" % tip in text and "--cause" in text, "reject, SHA filled in:\n" + text)
     expect("git diff $(git merge-base origin/main %s) %s --stat" % (tip, tip) in text, "the scope command, filled in:\n" + text)
+    # the line that makes a scratch copy works pasted, and leaves the copy on the tip (a remote URL is never printed)
+    look = [l[l.index("d=$(mktemp -d)"):] for l in lines if l.startswith("Look:")][0]
+    expect("git@" not in look and "://" not in look, "no remote URL in the line: " + look)
+    res = r.run(["bash", "-c", look + ' && git rev-parse HEAD && cd / && rm -rf "$d"'], cwd=f.clones[0], env=dict(r.env), allowed=None)
+    expect(res.returncode == 0 and res.stdout.strip().endswith(tip), "the Look line works: %s\n%s\n%s" % (look, res.stdout, res.stderr))
     # the printed commands work pasted: only NAME is replaced
     cmd = [l[l.index("UAK_AGENT=NAME"):] for l in lines if "UAK_AGENT=NAME" in l and "--verdict approve" in l][0]
     cmd = cmd.replace("UAK_AGENT=NAME", "UAK_AGENT=judge").replace("WHAT YOU RAN AND SAW", "Checked the scope and the Verify")

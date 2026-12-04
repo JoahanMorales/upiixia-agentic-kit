@@ -145,7 +145,7 @@ if [ "$FOR" = review ]; then
     plan_facts
     o "Check: scope (only the Paths and what the task holds$( [ -f "$TOP/.uak/settings/known-files.txt" ] || [ -f "$TOP/kit/.uak/settings/known-files.txt" ] && printf ', plus known-files.txt')), extensions (a path outside its Paths needs a recorded amend), tests only grow (no line of an existing test changed or removed), Verify green."
     if [ -n "$RTIP" ]; then
-      o "Look:    d=\$(mktemp -d) && git clone -q \"$(git -C "${TOP:-.}" remote get-url "$REMOTE" 2>/dev/null)\" \"\$d/k\" && cd \"\$d/k\" && git fetch -q $REMOTE $BRANCH && git checkout -q $RTIP"
+      o "Look:    d=\$(mktemp -d) && git clone -q \"${TOP:-.}\" \"\$d/k\" && cd \"\$d/k\" && git remote set-url origin \"\$(git -C \"${TOP:-.}\" remote get-url $REMOTE)\" && git fetch -q origin $BRANCH && git checkout -q $RTIP"
       o "Scope:   git diff \$(git merge-base $REMOTE/$BASE $RTIP) $RTIP --stat"
     fi
     o "Start:   UAK_AGENT=NAME bash .uak/bin/uak review $ID --start        (cannot review: ... review $ID --decline)"
