@@ -2465,7 +2465,60 @@ rm_train_pick_only() {
   printf '%s' "${out# }"
 }
 # merge is not a claims transaction (it pushes the queue and the base itself): the read cache is forgotten before and after.
-merge_run() { local rc=0; rc_drop; merge_run_gate || rc=$?; rc_drop; return "$rc"; }
+merge_run() { [ "${MERGE_WAIT_FLAG:-no}" != yes ] || { merge_wait_run; return "$?"; }; local rc=0; rc_drop; merge_run_gate || rc=$?; rc_drop; return "$rc"; }
+# `uak merge ID --wait` (UAK-274). With Merge-Engine: ci the first merge pushes the candidate and answers MERGE_WAIT while
+# the forge runs it (about 40 min, hours with a long queue), and a person or an agent had to run merge again by hand
+# (2026-12-01 to 03). This runs today's merge and, while its answer is a wait on the forge (MERGE_WAIT ID | TRAIN: … or
+# MERGE_WAIT ID | Merge-Engine ci: waiting …), sleeps and runs it again; any other answer is printed with its exit code.
+# Each round is a new `uak merge ID` process in the foreground, so every check and record is the gate's own: between
+# rounds no lock, lease or temp folder is held, nor any process but a sleep with no stdio. A signal reaches a round as
+# it reaches a merge today (Ctrl-C: the whole group; a TERM to this process alone lets the round end, then exits).
+# Bounded by Merge-Train-Wait-Seconds (the base's PROJECT.md, read by rm_train_bound) plus one round, and by that many
+# seconds over the interval plus two rounds, whatever the forge says. The interval: 60 s (UAK_MERGE_WAIT_EVERY, for
+# tests). The clock: date +%s, as the lock wait of merge_run_gate.
+merge_wait_run() {
+  local every=${UAK_MERGE_WAIT_EVERY:-60} engine= bound max round=0 rc start now said last= ans stop sp
+  case "$every" in ''|0*|*[!0-9]*|???????*) die "UAK_MERGE_WAIT_EVERY takes whole seconds from 1 to 999999.";; esac
+  # The policy of the base, as the gate reads it: Merge-Engine and Merge-Train-Wait-Seconds of its PROJECT.md. Not read:
+  # the defaults (the rounds read it themselves and say why they cannot).
+  RM_TRAIN_BOUND_SAID=yes; : > "$TXROOT/coord-source"
+  if git init -q "$TXROOT/wait" >/dev/null 2>&1 && git -C "$TXROOT/wait" fetch -q --depth 1 "$REMOTE_URL" "refs/heads/$BASE" >/dev/null 2>&1 &&
+     git -C "$TXROOT/wait" show FETCH_HEAD:.uak/PROJECT.md > "$TXROOT/coord-source" 2>/dev/null; then
+    engine=$(rm_base_config Merge-Engine human)
+  fi
+  rm_train_bound; bound=$RM_TRAIN_BOUND; max=$((bound / every + 2))
+  case "$TXROOT" in "$TMP_BASE"/hack.??????) rm -rf "$TXROOT";; esac; TXROOT=
+  start=$(date +%s); said=$start
+  while :; do
+    round=$((round + 1))
+    TXROOT=$(mktemp -d "$TMP_BASE/hack.XXXXXX") || gitfail "Cannot create temp dir."
+    rc=0; bash "$UAK_BIN/uak" merge "$ID" > "$TXROOT/out" 2> "$TXROOT/err" < /dev/null || rc=$?
+    now=$(date +%s)
+    ans=$(grep -E "^(OK merge|MERGE_[A-Z]+) $ID [|]" "$TXROOT/out" | tail -n 1)
+    stop=answer
+    case "$rc:$ans" in "3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;; esac
+    [ -n "$stop" ] || { [ $((now - start)) -lt "$bound" ] && [ "$round" -lt "$max" ]; } || stop=bound
+    # The first answer, an answer that changed and the last one are printed whole; a wait that did not change, not.
+    if [ -n "$stop" ] || [ "$round" -eq 1 ] || [ "$ans" != "$last" ]; then
+      cat "$TXROOT/out"; cat "$TXROOT/err" >&2; said=$now
+    elif [ $((now - said)) -ge 300 ]; then
+      say "MERGE_WAIT $ID | still waiting for the forge: $(((now - start) / 60)) of $(((bound + 59) / 60)) min"; said=$now
+    fi
+    last=$ans
+    case "$TXROOT" in "$TMP_BASE"/hack.??????) rm -rf "$TXROOT";; esac; TXROOT=
+    case "$stop" in
+      answer) [ "$engine" != human ] || say "NOTE $ID: Merge-Engine is human on $BASE, so --wait has nothing to wait for: this was one merge, as without --wait."
+              return "$rc";;
+      bound) say "MERGE_WAIT $ID | --wait stopped after $round round(s) in $((now - start)) s with no final answer from the forge (bound: Merge-Train-Wait-Seconds, $bound s, plus one round; at most $max rounds). Run uak merge $ID again, with or without --wait."
+             return 3;;
+    esac
+    sleep "$every" < /dev/null > /dev/null 2>&1 &
+    sp=$!
+    trap 'kill "$sp" 2>/dev/null; exit 130' INT TERM
+    wait "$sp" 2>/dev/null
+    trap 'exit 130' INT TERM
+  done
+}
 merge_run_gate() {
   local waited=0 rc wait_started
   # No approval on the current SHA yet is a "wait", not a human-queue entry.
