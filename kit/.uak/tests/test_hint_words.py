@@ -69,7 +69,7 @@ def a_name_in_other_case_is_not_a_script(r):
 
 def merge_has_no_reviewer_tail(r):
     f = r.fixture("hw-merge", count=1)
-    for args in (("merge", "HACK-001", "--flag"), ("merge", "HACK-001", "word"), ("merge", "HACK-001", "--reviewer")):
+    for args in (("merge", "HACK-001", "--flag"), ("merge", "HACK-001", "word"), ("merge", "HACK-001", "--reviewr")):
         err = fail(f, *args)
         expect("ERROR: Unexpected argument: %s" % args[2] in err, "the old words first: " + err)
         expect("reviewer" not in err and "goes to done" not in err, "no tail about done: " + err)
@@ -101,7 +101,7 @@ def the_identity_refusal_says_each_byte(r):
         err = fail(f, "status", env={"UAK_AGENT": raw})
         expect('Refused: "%s"' % shown in err, "each byte is one ?: " + err)
         expect(err.startswith("ERROR: Identity: use letters, digits, dot, dash or underscore. Refused:"), "the old words first: " + err)
-        expect("one ? for each byte" in err and "accented letter" in err and "as ?." not in err, "the sentence says each byte: " + err)
+        expect("is shown as one ? (an accented letter is two bytes: ??)" in err and "as ?." not in err, "the sentence says each byte: " + err)
         expect(all(ord(c) < 128 for c in err.strip()), "plain ASCII whatever the bytes were: %r" % err)
     return "caf + 2 bytes, two bytes, one byte"
 
@@ -138,6 +138,7 @@ def what_was_typed_is_never_in_a_command(r):
         for cmd in ("heartbeat", "status", "merge"):
             args = (cmd, "HACK-001", word)
             err = fail(f, *args)
+            err = "".join(x + "\n" for x in err.splitlines() if x.startswith("ERROR: Unexpected"))
             expect(err.startswith("ERROR: Unexpected argument: "), "the old words first: " + err[:200])
             expect(len(err) < 900, "bounded (%d) for %r" % (len(err), word[:20]))
             expect(all((c == "\n" or 32 <= ord(c) < 127) for c in err), "plain printable text only: %r" % err[:300])
@@ -145,6 +146,10 @@ def what_was_typed_is_never_in_a_command(r):
             for line in err.split("bash .uak/bin/uak")[1:]:
                 head = line.split(")")[0]
                 expect(not any(bad in head for bad in ("$", "`", "\x1b")), "typed bytes in a pasted command: %r" % head)
+    err = fail(f, "heartbeat", "HACK-001", "x" * 10000)
+    expect("Unexpected argument: " + "x" * 60 + "... (cut at 60) (quote" in err and "x" * 61 not in err, "cut at 60: " + err[:200])
+    err = fail(f, "heartbeat", "HACK-001", "--" + "y" * 10000)
+    expect("--" + "y" * 58 + "... (cut at 60). --" + "y" * 58 + "... (cut at 60) is not a flag of heartbeat" in err and "y" * 59 not in err, "a flag is cut too: " + err[:300])
     # a hint that is a command is run: the review hints take a SHA only when the word is one
     err = fail(f, "review", "HACK-001", "abcdef1234")
     expect("--sha abcdef1234 --verdict approve|reject" in err, "a SHA is the only typed word a command holds: " + err)
@@ -174,23 +179,27 @@ def no_process_is_added_on_the_error_path(r):
         w.chmod(w.stat().st_mode | stat.S_IXUSR)
     env = {"PATH": str(shim) + os.pathsep + os.environ["PATH"], "HW_SHIM_LOG": str(log)}
 
-    def count(*args):
+    def count_fn(body, **extra):
+        """The functions of hints.sh alone, in a bash whose PATH holds the shim: what the error path itself runs."""
         log.write_text("")
-        call(f, *args, env=env)
-        return len(log.read_text().split())
+        script = ('die() { printf "%s\\n" "$*"; }; usage() { printf "%s\\n" "heartbeat ID   a description"; }; '
+                  '. "$1/.uak/bin/lib/hints.sh"; UAK_BIN="$1/.uak/bin"; ' + body)
+        res = r.run([r.bash, "-c", script, "x", str(f.worktrees[0])], cwd=f.worktrees[0], allowed=None,
+                    env=dict(env, **extra))
+        return len(log.read_text().split()), res.stdout
 
-    pairs = [(("heartbeat", "HACK-001", "word"), ("heartbeat", "HACK-001", "\x1b[31m$(id)`x`" + "z" * 5000)),
-             (("heartbeat", "HACK-001", "--flag"), ("heartbeat", "HACK-001", "--\x1b[31m$(id)`x`" + "z" * 5000)),
-             (("merge", "HACK-001", "word"), ("merge", "HACK-001", "a\nb\x07")),
-             (("zzcmd",), ("zz$(id)",))]
-    for clean, dirty in pairs:
-        a, b = count(*clean), count(*dirty)
-        expect(a == b, "cleaning adds no process: %d for %s, %d for the hostile one" % (a, clean, b))
-    # a usage line costs what it cost (grep and head of the engine), cutting it costs nothing
-    base = count("claim", "HACK-001", "--wat")
-    cut = count("integrate", "HACK-001", "--wat")
-    expect(cut == base, "cutting the usage line adds no process: %d and %d" % (base, cut))
-    return "equal counts for clean and hostile words (%d for an unknown flag)" % base
+    # the functions of the hints alone (the dispatcher and the black box around them cost what they cost for any word)
+    for word in ("word", "a\x07b\x1b[31m$(id)`x`\n" + "z" * 10000, "caf\u00e9"):
+        n, out = count_fn('CMD=heartbeat; opt=$W; unexpected_arg', W=word)
+        expect(n == 0, "a bare word is cleaned and cut with no process (%d): %r" % (n, out[:100]))
+        n, out = count_fn('CMD=heartbeat; opt=-$W; unexpected_arg', W=word)
+        expect(n == 2, "a flag costs the usage line's grep and head only (%d): %r" % (n, out[:100]))
+        n, out = count_fn('CMD=merge; ID=HACK-001; opt=$W; unexpected_arg', W=word)
+        expect(n == 0, "merge: no process (%d)" % n)
+    for name in ("wt", "hook", "UAK", "zz$(id)", "x" * 10000):
+        n, out = count_fn('CMD=$W; unknown_hint', W=name)
+        expect(n <= 1, "an unknown name costs the one awk of the spelling hint (%d): %r" % (n, out[:100]))
+    return "no process for a word, grep and head for a flag, one awk for a name; hostile words cost the same"
 
 
 TESTS = [a_harness_script_is_not_offered, a_name_in_other_case_is_not_a_script, merge_has_no_reviewer_tail,

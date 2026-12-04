@@ -206,7 +206,7 @@ identity() {
         # so what is printed is plain ASCII whatever the bytes were (an accented letter shows as two ?).
         id_shown=$(printf '%s' "$AGENT" | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
         [ "${#id_shown}" -le 40 ] && id_shown="\"$id_shown\"" || id_shown="\"${id_shown:0:40}...\" (cut at 40)"
-        die "Identity: use letters, digits, dot, dash or underscore. Refused: $id_shown, from $id_src. Any other character, an accented letter too, is shown as ?."; };; esac
+        die "Identity: use letters, digits, dot, dash or underscore. Refused: $id_shown, from $id_src. Every byte that is not a letter, digit, space, dot, dash or underscore is shown as one ? (an accented letter is two bytes: ??)."; };; esac
   # UAK-275: the harness and the model, read (and kept once in a task worktree) by every command that has an identity.
   ! declare -F coord_who > /dev/null || coord_who
 }
