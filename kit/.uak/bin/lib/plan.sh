@@ -1284,9 +1284,12 @@ extend_args() {
     case "$seg" in \[*\]) ;; *'['*|*']'*) conflict "$e is a pattern: extend adds one file or one region of a file, never a pattern of many. $EXTEND_WAY";; esac
     case "$rest" in */*) rest=${rest#*/};; *) rest=;; esac
   done
-  if ! norm=$(normalize_paths "$e" 2>&1); then
+  # An absolute path or one with .. is refused by normalize_paths with no reason of its own (an empty reading): the
+  # sentence then says it. Why (UAK-278 review): ../x printed "ERROR:  An entry is a file..." with nothing before it.
+  if ! norm=$(normalize_paths "$e" 2>&1) || [ -z "$norm" ]; then
     norm=$(printf '%s\n' "$norm" | sed 's/^uak: //' | head -n 2 | tr '\n' ' ')
-    die "${norm:-$e is not a path inside the repository (relative, without ..). }An entry is a file or PATH#NAME inside the repository."
+    case "$norm" in *[![:space:]]*) ;; *) norm="$e is not a path inside the repository (relative, without ..). ";; esac
+    die "${norm}An entry is a file or PATH#NAME inside the repository."
   fi
   [ "$(printf '%s\n' "$norm" | wc -l | tr -d ' ')" = 1 ] || die "--add takes ONE entry, and $e names several: run extend once for each."
   [ "$norm" != . ] || conflict "$e is the whole repository: extend adds one file or one region of a file, never a folder. $EXTEND_WAY"
@@ -1303,8 +1306,61 @@ extend_args() {
 # tree of the base ($2, `ls-tree -r -t` lines) and its Generated: paths ($3, lower case): a symbolic link (the path or a
 # folder above it) and a generated file. $1 is the path as normalize_paths prints it. Prints what it is, status 0; else 1.
 # tests/test_extend.py runs every path the gate sends to a human through extend, so the two lists cannot drift.
+# The principle (UAK-278, after the first review): extend adds only what the merge gate would STILL send to a human, or
+# what configures nothing. A file whose edit changes what agents are allowed to do, or who they are, or who owns what,
+# and that the gate would merge by itself once it is in Paths, is refused. Why (review, reproduced): `extend --add
+# .claude/settings.json` passed, and the gate's scope check then said OK to an edit of the file that holds the guard's
+# hooks and the deny list of an installed project; .uak-env, .env, CODEOWNERS, OWNERS.md and known-files.txt passed too.
+# The list of such files is `deny` below, one row each: KIND PATTERN SAMPLE REASON. KIND root: the path is PATTERN at the
+# root of the repository or under it (.uak/ is the kit's enforcement and state in this project; kit/.uak/ of a repository
+# that holds the kit's SOURCE, as this one does, is not, and its engine goes to a human at the merge). KIND sub: "/PATTERN/"
+# anywhere in "/path/", or a folder that holds it (kit/.uak holds kit/.uak/settings/). KIND seg: one folder or file name
+# of the path, in any folder, matches the glob PATTERN. KIND bin: a program under some .uak/bin/ other than what the gate
+# always sends to a human (bin/uak, bin/uak-coordination, lib/). Paths come folded to lower case, ./ and // removed
+# (normalize_paths), so every spelling of a name is one; a region of a file is its path. SAMPLE is a path the row
+# refuses: tests/test_extend.py reads this table and checks each row with it, in several spellings, and walks a fresh
+# install: every file the installer writes that extend accepts must go to a human at the gate, or be listed there as
+# ordinary with its reason. $4, when given, lists the .py and .html of lib/ that Merge-Engine ci merges without a human
+# (rm_released_lib, the gate's own function): such a file is refused too.
 extend_human_path() {
-  local lp="/$1/" t pre why= fx=no
+  local lp="/$1/" t pre why= fx=no kind pat sample reason seg rest pfx deny='
+    root .uak                 .uak/docs/CLI.md                  a file of the kit in this project (.uak/ at the root: its engine, guard, settings and hooks decide what an agent may do)
+    sub  /.uak/settings/      kit/.uak/settings/settings.sprint.json  part of the harness settings and lists the installer writes (permissions, hooks, known-files.txt, which the gate regenerates)
+    sub  /.uak/githooks/      kit/.uak/githooks/pre-push        a git hook the installer sets up
+    bin  /.uak/bin/           kit/.uak/bin/wt                   a program of the kit (or a folder of them) that the merge gate would merge without a human (only bin/uak, bin/uak-coordination and lib/ go to a human)
+    seg  .claude              .claude/settings.json             part of the configuration of Claude Code (.claude/: hooks, permissions, agents, commands, skills)
+    seg  .claude-plugin       .claude-plugin/plugin.json        part of the manifest of a harness plugin (.claude-plugin/: what a harness installs and runs)
+    seg  .codex               .codex/config.toml                part of the configuration of Codex (.codex/: config, hooks, agents)
+    seg  .gemini              .gemini/settings.json             part of the configuration of Gemini CLI (.gemini/: settings, agents, commands)
+    seg  .cursor              .cursor/hooks.json                part of the configuration of Cursor (.cursor/: hooks, rules, agents, MCP servers)
+    seg  .agents              .agents/skills/uak-ship/SKILL.md  part of the skills the harnesses load (.agents/)
+    seg  .windsurf            .windsurf/rules/uak.md            part of the configuration of Windsurf (.windsurf/)
+    seg  .vscode              .vscode/settings.json             part of the editor settings, which can approve the tools of an agent or run a task when the folder opens (.vscode/)
+    seg  agents.md            AGENTS.md                         a file of instructions every agent reads (AGENTS.md, in any folder)
+    seg  agents.override.md   AGENTS.override.md                a file of instructions Codex reads first (AGENTS.override.md, in any folder)
+    seg  claude.md            CLAUDE.md                         a file of instructions Claude Code reads (CLAUDE.md, in any folder)
+    seg  gemini.md            GEMINI.md                         a file of instructions Gemini CLI reads (GEMINI.md, in any folder)
+    seg  .cursorrules         .cursorrules                      a file of instructions Cursor reads (.cursorrules)
+    seg  .windsurfrules       .windsurfrules                    a file of instructions Windsurf reads (.windsurfrules)
+    seg  .clinerules          .clinerules                       a file of instructions Cline reads (.clinerules)
+    seg  .mcp.json            .mcp.json                         the list of MCP servers a harness starts (.mcp.json)
+    seg  .uak-env*            .uak-env                          the identity file of a worktree (.uak-env: its agent and port)
+    seg  .env*                .env.local                        an environment file (.env*: where secrets live)
+    seg  .npmrc               .npmrc                            where a package manager keeps credentials and its registry (.npmrc)
+    seg  .pypirc              .pypirc                           where a package index keeps credentials (.pypirc)
+    seg  .netrc               .netrc                            where credentials of hosts live (.netrc)
+    seg  *.pem                certs/server.pem                  a key or certificate (*.pem)
+    seg  *.key                certs/server.key                  a private key (*.key)
+    seg  *.p12                certs/client.p12                  a key store (*.p12)
+    seg  *.pfx                certs/client.pfx                  a key store (*.pfx)
+    seg  id_rsa*              deploy/id_rsa                     a private SSH key (id_rsa*)
+    seg  id_dsa*              deploy/id_dsa                     a private SSH key (id_dsa*)
+    seg  id_ecdsa*            deploy/id_ecdsa                   a private SSH key (id_ecdsa*)
+    seg  id_ed25519*          deploy/id_ed25519            a private SSH key (id_ed25519*)
+    seg  codeowners           docs/CODEOWNERS                   a file that says who owns what (CODEOWNERS, in any folder)
+    seg  owners.md            OWNERS.md                         a file that says who owns what (OWNERS.md, in any folder)
+    seg  .gitattributes       .gitattributes                    where Git reads merge drivers and filters (.gitattributes)
+    seg  .gitmodules          .gitmodules                       the list of submodules of the repository (.gitmodules)'
   for t in /fixtures/ /testdata/ /__fixtures__/ /test-fixtures/; do
     case "$lp" in *"$t"*) ;; *) continue;; esac
     pre=${lp%%"$t"*}/
@@ -1330,6 +1386,36 @@ extend_human_path() {
       esac
       break
     done
+  fi
+  # The deny table, whether or not a fixtures folder holds the path (a harness reads a CLAUDE.md or a .claude/ there too).
+  [ -n "$why" ] || while read -r kind pat sample reason; do
+    case "$kind" in
+      root) case "$lp" in "/$pat/"*) why=$reason;; esac;;
+      sub) case "$lp" in
+             *"$pat"*) why=$reason;;
+             # A folder that holds it: "/path/" ends with a leading part of PATTERN (kit/.uak for /.uak/settings/).
+             *) pfx=${pat%/}; while pfx=${pfx%/*}; [ -n "$pfx" ]; do case "$lp" in *"$pfx/") why="a folder that holds $reason"; break;; esac; done;;
+           esac;;
+      bin) case "$lp" in
+             */.uak/bin/uak/|*/.uak/bin/uak-coordination/|*/.uak/bin/lib/*) ;;
+             *"$pat"*) why=$reason;;
+           esac;;
+      seg) rest=$1
+           while [ -n "$rest" ]; do
+             seg=${rest%%/*}
+             case "$seg" in $pat) why=$reason; break;; esac
+             case "$rest" in */*) rest=${rest#*/};; *) rest=;; esac
+           done;;
+    esac
+    [ -z "$why" ] || break
+  done <<< "$deny"
+  # A .py or .html of lib/ that Merge-Engine ci would merge without a human (released: nothing the gate loads names it).
+  if [ -z "$why" ] && [ -n "${4:-}" ] && [ -f "$4" ]; then
+    case "/$1" in
+      */.uak/bin/lib/*/*) ;;
+      */.uak/bin/lib/*) grep -qxF -- "${1##*/}" "$4" &&
+        why="a file of the engine (lib/) that Merge-Engine ci merges without a human: no file the gate loads names it";;
+    esac
   fi
   if [ -z "$why" ] && [ -n "${2:-}" ] && [ -f "$2" ]; then
     UAK_EX_P=$1 awk -F'\t' 'BEGIN { p = ENVIRON["UAK_EX_P"] }
@@ -1384,7 +1470,13 @@ extend_mutate() {
     conflict "Could not read the base $BASE to check $e. Nothing was written; run extend again."
   tr '\n\000' '\001\n' < "$TXROOT/extend-tree-z" > "$TXROOT/extend-tree"
   uak_generated_list < "$TXROOT/coord-source" | cut -f 1 | tr '[:upper:]' '[:lower:]' > "$TXROOT/extend-gen"
-  if line=$(extend_human_path "$path" "$TXROOT/extend-tree" "$TXROOT/extend-gen"); then
+  # What Merge-Engine ci releases of lib/, by the gate's own reading of the base (only for a .py or .html there).
+  : > "$TXROOT/extend-libok"
+  case "/$path" in
+    */.uak/bin/lib/*.py|*/.uak/bin/lib/*.html) rm_released_lib "$TX" refs/uak/config > "$TXROOT/extend-libok" ||
+      conflict "Could not read the base $BASE to check $e. Nothing was written; run extend again.";;
+  esac
+  if line=$(extend_human_path "$path" "$TXROOT/extend-tree" "$TXROOT/extend-gen" "$TXROOT/extend-libok"); then
     UAK_CODE=human-only conflict "$e is $line; extend never adds such an entry, only a human's amend does. $way"
   fi
   kind=$(UAK_EX_P=$path awk -F'\t' 'BEGIN { p = ENVIRON["UAK_EX_P"] } tolower($2) == p { split($1, m, " "); print m[1] " " m[2]; exit }' "$TXROOT/extend-tree")
