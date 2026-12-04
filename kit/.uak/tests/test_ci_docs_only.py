@@ -36,6 +36,9 @@ GUIDE = "docs/" + "zz273" + "-gui" + "de.md"
 TOP = "ZZ273" + "-PROBE" + ".md"
 
 
+REGULAR_MODES = {"A": ("000000", "100644"), "M": ("100644", "100644"), "D": ("100644", "000000")}
+
+
 class Failure(Exception):
     pass
 
@@ -54,6 +57,24 @@ def select_module():
         spec = importlib.util.spec_from_file_location("ci_select_for_docs_only", str(SCRIPT))
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
+        # The older cases hand over plain [(status, path)] lists: they get the modes a regular file has (what a real diff of a
+        # regular file says). The cases about modes pass `modes=` or a diff of their own, and mod._real_* is the function as it is.
+        mod._real_docs_only, mod._real_decide = mod.docs_only, mod.decide
+
+        def regular(changed, modes):
+            if modes is not None or getattr(changed, "modes", None) is not None:
+                return modes
+            try:
+                return {p: REGULAR_MODES[s] for s, p in changed}
+            except (KeyError, TypeError, ValueError):
+                return None
+
+        def docs_only(changed, kit=None, modes=None):
+            return mod._real_docs_only(changed, kit, regular(changed, modes))
+
+        def decide(event, labels, dispatch_tier, changed, ref="", tested="", kit=None, modes=None):
+            return mod._real_decide(event, labels, dispatch_tier, changed, ref=ref, tested=tested, kit=kit, modes=regular(changed, modes))
+        mod.docs_only, mod.decide = docs_only, decide
         _cache["cs"] = mod
     return _cache["cs"]
 
@@ -145,7 +166,7 @@ def a_docs_only_push_runs_the_checks_only(r):
     out = cs.github_output("docs", why, m)
     expect(re.search(r"(?m)^planned=discover,docs$", out) and re.search(r"(?m)^tier=docs$", out), "the gate is told discover and docs were planned: %s" % out[:200])
     text = cs.report("docs", why, [("M", DOC)], cs.select([("M", DOC)]), m, markdown=True)
-    expect(text.startswith("### tier: docs (only documents changed (2 files") and "no suite" in text and "kit_hashes.py --check" in text, "the summary says it in one line: %s" % text[:300])
+    expect(text.startswith("### tier: docs (only documents changed (2 files") and "no suite" in text and "kit_hashes.py --check" in text and "the README's test" in text, "the summary says it in one line: %s" % text[:300])
     with tempfile.TemporaryDirectory(prefix="uak-docs-only-") as tmp:
         repo = make_repo(tmp)
         before = git(repo, "rev-parse", "HEAD")
@@ -170,7 +191,7 @@ def a_docs_only_push_runs_the_checks_only(r):
     d = job_body("docs", ci)
     expect(re.search(r"(?m)^    if: needs\.discover\.outputs\.tier == 'docs'", d) and "runs-on: ubuntu-latest" in d and "strategy" not in d and "windows" not in d,
            "the job docs runs on one Linux runner only for tier docs: %s" % d[:300])
-    for cmd in ("python3 scripts/kit_lint.py", "python3 scripts/kit_hashes.py --check", "python3 scripts/gen_harness.py --check"):
+    for cmd in ("python3 scripts/kit_lint.py", "python3 scripts/kit_hashes.py --check", "python3 scripts/gen_harness.py --check", "python3 scripts/ci_select.py readme"):
         expect(cmd in d, "the job docs runs %s" % cmd)
     expect("fetch-depth: 0" in d, "kit_hashes --check reads the history: a full checkout")
     for job in ("suite", "windows"):
@@ -186,7 +207,7 @@ def a_docs_only_pull_request_runs_the_checks_only(r):
     cs = select_module()
     tier, why = cs.decide("pull_request", [], "", [("M", DOC)])
     expect(tier == "docs" and "1 file" in why, "a pull request that changes one document is tier docs: %s %s" % (tier, why))
-    p = run_selector("--event", "pull_request", "--changed", "M\t" + DOC, "--changed", "A\t" + TOP, "--github-output")
+    p = run_selector("--event", "pull_request", "--changed", "M\t" + DOC + "\t100644\t100644", "--changed", "A\t" + TOP + "\t000000\t100644", "--github-output")
     expect(p.returncode == 0 and tier_of(p.stdout) == "docs" and "planned=discover,docs" in p.stdout and "shards=[]" in p.stdout and "wshards=[]" in p.stdout,
            "the pick of a pull request of two documents plans discover and docs: %s" % (p.stdout[:300] + p.stderr[-200:]))
     ask = {
@@ -230,7 +251,7 @@ def a_document_a_test_reads_keeps_the_tier(r):
         expect(cs.docs_only([("M", path)]) is False, "%s is read by a test: not a document" % path)
         expect(cs.decide("push", [], "", [("M", path)], ref="refs/heads/main")[0] == "full", "a push of main that changes %s runs the whole matrix" % path)
         expect(cs.decide("pull_request", [], "", [("M", path)])[0] == "first", "a pull request that changes %s runs the first tier" % path)
-    expect(cs.docs_only([("M", DOC), ("M", TOP), ("A", DOC2), ("D", DOC)]) is True, "documents no test names are documents (add, edit, delete)")
+    expect(cs.docs_only([("M", DOC), ("M", TOP), ("A", DOC2), ("D", GUIDE)]) is True, "documents no test names are documents (add, edit, delete)")
     return "6 named, real kit: %d files read by a test" % 9
 
 
@@ -256,6 +277,7 @@ def a_kit_file_is_never_a_document(r):
         ("a .md in a folder that is not docs/", [("M", "examples/" + "zz273" + "-note.md")]),
         ("a folder that only starts like docs", [("M", "docs-extra/" + "zz273" + "-note.md")]),
         ("docs/video (a test reads that folder)", [("M", "docs/video/" + "zz273" + "-note.md")]),
+        ("docs/media (the README shows those)", [("M", "docs/media/" + "zz273" + "-note.md")]),
         ("a path that climbs out of docs/", [("M", "docs/../scripts/" + "zz273" + ".py")]),
         ("an absolute path", [("M", "/" + DOC)]),
         ("a type change (a link in place of a document)", [("T", DOC)]),
@@ -451,9 +473,156 @@ def a_docs_run_never_closes_the_red_main_issue(r):
     return "docs closes nothing; full and tested close; a failed docs job opens"
 
 
+def the_files_the_readme_shows_are_not_documents(r):
+    """The reject of UAK-273 (reviewer, 2026-12-03): deleting an image the README shows (the dash one) was a "document" (no test NAMES the file), the docs job
+    was green, and test_readme.py (images_show_todays_product_with_alt_text reads the paths out of README.md) would have failed on main."""
+    cs = select_module()
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    shown = sorted(set(re.findall(r"(docs/media/[^)\s\"']+)", readme)))
+    expect(len(shown) >= 3, "the README shows images of docs/media/: %s" % shown)
+    # The names are put together here: a test that names an image makes it "read by a test", and then the case proves nothing.
+    dash, demo = "docs/media/" + "da" + "sh.png", "docs/media/" + "de" + "mo.svg"
+    expect(dash in shown and demo in shown, "the README shows the two images of the reject: %s" % shown)
+    for path in shown + [dash, demo]:
+        for status in ("D", "M", "A"):
+            expect(cs.docs_only([(status, path)]) is False, "%s %s is not a documents-only change" % (status, path))
+        expect(cs.decide("pull_request", [], "", [("D", path)])[0] == "first", "deleting %s runs the first tier, as before" % path)
+        expect(cs.decide("push", [], "", [("D", path)], ref="refs/heads/main")[0] == "full", "a push of main that deletes %s runs the whole matrix" % path)
+    # through a real repository and the script: the reviewer's exact case
+    with tempfile.TemporaryDirectory(prefix="uak-docs-only-") as tmp:
+        repo = make_repo(tmp)
+        (repo / "docs" / "media").mkdir(parents=True)
+        (repo / dash).write_bytes(b"\x89PNG\r\n")
+        git(repo, "add", "-A")
+        git(repo, "commit", "-q", "-m", "image")
+        before = git(repo, "rev-parse", "HEAD")
+        after = commit(repo, {}, remove=(dash,))
+        tier, out = push_tier(repo, before, after)
+        expect(tier == "full" and "shards=[{" in out, "a push of main that deletes the image of the README runs the whole matrix: %s" % out[:200])
+        git(repo, "checkout", "-q", "-b", "side", before)
+        tip = commit(repo, {}, remove=(dash,))
+        p = run_selector("main", tip, "--repo", str(repo), "--event", "pull_request", "--github-output")
+        expect(p.returncode == 0 and tier_of(p.stdout) == "first", "a pull request that deletes it runs the first tier: %s" % (p.stdout[:200] + p.stderr[-200:]))
+    return "%d images shown by the README, push and pull request, real repository" % len(shown)
+
+
+def only_a_regular_markdown_file_is_a_document(r):
+    cs = select_module()
+    table = [
+        ("a .py under docs/", [("M", "docs/" + "zz273" + "-tool.py")]),
+        ("a .sh under docs/", [("A", "docs/plans/" + "zz273" + "-run.sh")]),
+        ("a .yml under docs/", [("M", "docs/" + "zz273" + "-flow.yml")]),
+        ("a .yaml under docs/", [("M", "docs/" + "zz273" + "-flow.yaml")]),
+        ("a .json under docs/", [("M", "docs/" + "zz273" + "-data.json")]),
+        ("a .html under docs/", [("M", "docs/" + "zz273" + "-page.html")]),
+        ("a .txt under docs/", [("M", "docs/" + "zz273" + "-note.txt")]),
+        ("a .markdown under docs/", [("M", "docs/" + "zz273" + "-note.markdown")]),
+        ("an upper-case .MD under docs/", [("M", "docs/" + "zz273" + "-note.MD")]),
+        ("a .Md under docs/", [("M", "docs/" + "zz273" + "-note.Md")]),
+        ("a .md.txt under docs/", [("M", "docs/" + "zz273" + "-note.md.txt")]),
+        ("a .png under docs/", [("D", "docs/" + "zz273" + "-pic.png")]),
+        ("a .svg under docs/", [("M", "docs/" + "zz273" + "-pic.svg")]),
+        ("a file with no extension under docs/", [("M", "docs/" + "zz273" + "-LICENSE")]),
+        ("a top-level .MD", [("M", "ZZ273" + ".MD")]),
+        ("a top-level .txt", [("M", "ZZ273" + ".txt")]),
+        ("a top-level .py", [("M", "zz273" + ".py")]),
+        ("a top-level .md that is only the extension", [("M", ".md")]),
+        ("a hidden top-level .md", [("M", ".zz273" + ".md")]),
+    ]
+    for what, changed in table:
+        expect(cs.docs_only(changed) is False, "%s is not a document" % what)
+        expect(cs.decide("pull_request", [], "", changed)[0] != "docs", "%s: a pull request does not get tier docs" % what)
+        expect(cs.decide("push", [], "", changed, ref="refs/heads/main")[0] == "full", "%s: a push of main runs the whole matrix" % what)
+    for path in (DOC, DOC2, TOP, "docs/plans/" + "zz273" + ".md"):
+        expect(cs.docs_only([("M", path)]) is True, "the control: %s is a document" % path)
+    # a NEW top-level .md that no test names is a document on purpose: nothing reads a file nobody names, and the docs job
+    # runs the linter and test_readme.py on it (a README that links it is checked there)
+    expect(cs.docs_only([("A", "ZZ273" + "-NEW" + ".md")]) is True, "a new top-level .md no test names stays a document")
+    return "%d names that are not documents, 4 controls" % len(table)
+
+
+def only_a_regular_file_with_the_same_mode_is_a_document(r):
+    cs = select_module()
+    A = [("A", DOC)]
+    M = [("M", DOC)]
+    D = [("D", DOC)]
+    table = [
+        ("a symlink added", A, ("000000", "120000")),
+        ("a symlink deleted", D, ("120000", "000000")),
+        ("a link in place of the file", [("T", DOC)], ("100644", "120000")),
+        ("an executable added", A, ("000000", "100755")),
+        ("an executable edited", M, ("100755", "100755")),
+        ("the executable bit set", M, ("100644", "100755")),
+        ("the executable bit cleared", M, ("100755", "100644")),
+        ("a gitlink (a submodule) added", A, ("000000", "160000")),
+        ("a gitlink changed", M, ("160000", "160000")),
+        ("a mode that does not make sense", M, ("100644", "100664")),
+        ("an added file that says it was there", A, ("100644", "100644")),
+        ("a deleted file that says it stays", D, ("100644", "100644")),
+        ("an edit that says the file is new", M, ("000000", "100644")),
+    ]
+    for what, changed, modes in table:
+        for event, ref in (("push", "refs/heads/main"), ("pull_request", "")):
+            got = cs.decide(event, [], "", changed, ref=ref, modes={changed[0][1]: modes})[0]
+            expect(got != "docs", "%s is not a document (%s gives %s)" % (what, event, got))
+    for what, changed, modes in (("a regular file added", A, ("000000", "100644")), ("a regular file edited", M, ("100644", "100644")), ("a regular file deleted", D, ("100644", "000000"))):
+        expect(cs.decide("pull_request", [], "", changed, modes={DOC: modes})[0] == "docs", "the control: %s is a document" % what)
+    # the modes are not known: the working tree is not asked, the answer is the full tier
+    real = cs._real_docs_only
+    expect(real([("M", DOC)]) is False and real([("M", DOC)], None, None) is False, "no modes at all: not a document")
+    expect(real([("M", DOC)], None, {}) is False, "no mode for the path: not a document")
+    expect(real([("M", DOC)], None, {DOC: ()}) is False and real([("M", DOC)], None, {DOC: None}) is False, "an unreadable mode: not a document")
+    expect(real([("M", DOC), ("M", DOC2)], None, {DOC: ("100644", "100644")}) is False, "one file with no mode among documents: not a document")
+    p = run_selector("--event", "pull_request", "--changed", "M\t" + DOC, "--github-output")
+    expect(p.returncode == 0 and tier_of(p.stdout) == "first", "--changed with no modes runs the first tier: %s" % p.stdout[:200])
+    # the same through a real repository (the modes come from the diff, not from the files on disk)
+    with tempfile.TemporaryDirectory(prefix="uak-docs-only-") as tmp:
+        repo = make_repo(tmp)
+        c1 = git(repo, "rev-parse", "HEAD")
+        control = commit(repo, {DOC2: "n\n"})
+        expect(push_tier(repo, c1, control)[0] == "docs", "the control: a new regular document is docs")
+        expect(select_module().pushed_files(repo, c1, control).modes == {DOC2: ("000000", "100644")}, "the modes come from the diff")
+        # an executable bit on a document that already exists
+        git(repo, "update-index", "--chmod=+x", DOC)
+        git(repo, "commit", "-q", "-m", "x")
+        x = git(repo, "rev-parse", "HEAD")
+        expect(push_tier(repo, control, x)[0] == "full", "a change of the executable bit of a document runs the whole matrix")
+        # an edit of the file on disk (a regular file there) that brings the mode back to 100644: the bit is cleared in the same commit
+        z = commit(repo, {DOC: "again\n"})
+        expect(git(repo, "ls-tree", z, DOC).startswith("100644"), "the fixture: the edit cleared the bit")
+        expect(push_tier(repo, x, z)[0] == "full", "an edit that clears the executable bit runs the whole matrix")
+        # a symlink added under docs/ (git stores it as mode 120000 even where the file system cannot make one)
+        link = "docs/" + "zz273" + "-link.md"
+        sha = subprocess.run(["git", "-C", str(repo), "hash-object", "-w", "--stdin"], input="README.md", stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+        git(repo, "update-index", "--add", "--cacheinfo", "120000,%s,%s" % (sha, link))
+        git(repo, "commit", "-q", "-m", "link")
+        w = git(repo, "rev-parse", "HEAD")
+        expect(push_tier(repo, z, w)[0] == "full", "a symlink added under docs/ runs the whole matrix")
+        # a .py, a .sh and a .yml under docs/
+        v = commit(repo, {"docs/" + "zz273" + "-t.py": "print(1)\n", "docs/" + "zz273" + "-t.sh": "echo 1\n", "docs/" + "zz273" + "-t.yml": "a: 1\n"})
+        expect(push_tier(repo, w, v)[0] == "full", "a .py, a .sh and a .yml under docs/ run the whole matrix")
+    return "%d modes that are not regular, unknown modes, real repository" % len(table)
+
+
+def the_docs_job_runs_the_readme_test(r):
+    d = job_body("docs", workflow())
+    steps = re.findall(r"(?m)^        run: (.*)$", d)
+    expect("python3 scripts/ci_select.py readme" in steps, "the job docs runs the README's test (its images and links to the guides; kit_lint forbids naming a test file in the workflow): %s" % steps)
+    expect((REPO / "kit" / ".uak" / "tests" / "test_readme.py").is_file(), "the test it runs is there")
+    p = subprocess.run([sys.executable, str(REPO / "scripts" / "ci_select.py"), "readme"], cwd=str(REPO), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+    expect(p.returncode == 0 and "README_RESULT PASS" in p.stdout, "run from the repository's root, as the job does, it passes: %s" % p.stdout[-300:])
+    agents = [l for l in (REPO / "AGENTS.md").read_text(encoding="utf-8").splitlines() if l.startswith("8. ")][0]
+    expect("README's test" in agents and "docs/media/" in agents and "regular" in agents, "rule 8 says the rule as it is: %s" % agents[agents.index("changes only documents"):][:300])
+    cs = select_module()
+    why = cs.decide("pull_request", [], "", [("M", DOC)])[1]
+    expect("regular .md" in why and "docs/media/" in why, "the summary line says the rule as it is: %s" % why)
+    return "the docs job runs test_readme.py"
+
+
 TESTS = [a_docs_only_push_runs_the_checks_only, a_docs_only_pull_request_runs_the_checks_only, a_document_a_test_reads_keeps_the_tier,
          a_kit_file_is_never_a_document, a_train_candidate_of_documents_runs_whole, an_unreadable_before_runs_the_whole_matrix,
-         the_docs_tier_turns_ci_green, a_docs_run_never_closes_the_red_main_issue]
+         the_docs_tier_turns_ci_green, a_docs_run_never_closes_the_red_main_issue, the_files_the_readme_shows_are_not_documents,
+         only_a_regular_markdown_file_is_a_document, only_a_regular_file_with_the_same_mode_is_a_document, the_docs_job_runs_the_readme_test]
 
 
 def main():

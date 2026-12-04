@@ -8,9 +8,9 @@ name: test
 # the whole matrix like main; green, the kit moves main to that same commit (its `ci` check is the one branch protection
 # requires) and deletes the branch in the same atomic push. That push of main runs only discover and `ci`: the tier
 # `tested` names the run that passed the commit (ci_select.py tested); without such a run, main runs the whole matrix.
-# UAK-273: a push of main, or a pull request, whose every changed file is a document (a file under docs/ or a top-level .md
-# that no test names, never anything under kit/; scripts/ci_select.py docs_only) runs the tier `docs`: discover and the job
-# `docs` (kit_lint, kit_hashes --check, gen_harness --check), no suite and no Windows job. A push's files are before..after of
+# UAK-273: a push of main, or a pull request, whose every changed file is a document (a regular .md under docs/ but not docs/media/
+# or docs/video/, or a top-level .md, that no test names, never anything under kit/; scripts/ci_select.py docs_only) runs the tier `docs`: discover and the job
+# `docs` (kit_lint, kit_hashes --check, gen_harness --check, the README's test), no suite and no Windows job. A push's files are before..after of
 # the event; a before that is all zeros or not in the history runs the whole matrix. A candidate (uak-train/**) is always whole.
 on:
   pull_request:
@@ -246,6 +246,8 @@ jobs:
         run: python3 scripts/kit_lint.py
       - name: install --update recognizes every kit version ever shipped
         run: python3 scripts/kit_hashes.py --check
+      - name: The README's images and links to the docs exist (a document that no test names can still be one the README shows)
+        run: python3 scripts/ci_select.py readme
   ci:
     # The one check to require, on a pull request and on main (and the only name Merge-Engine-Checks needs). It always
     # runs and passes only when discover and every job the tier planned concluded success: skipped and cancelled fail it.
