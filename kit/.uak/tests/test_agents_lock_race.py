@@ -83,7 +83,7 @@ def lock_function(r):
     lines = (r.package / ".uak/bin/guard").read_text(encoding="utf-8").splitlines()
     start = lines.index("agents_lock() {")
     end = next(i for i in range(start + 1, len(lines)) if lines[i] == "}")
-    return "\n".join(lines[start:end + 1])
+    return (r.package / ".uak/bin/lib/lock.sh").read_text(encoding="utf-8") + "\n" + "\n".join(lines[start:end + 1])
 
 
 class Scene:
