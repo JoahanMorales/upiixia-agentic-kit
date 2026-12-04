@@ -26,6 +26,15 @@ def brief(f, *args, env=None, cwd=None, allowed=(0,)):
     return f.r.run([f.r.bash, ".uak/bin/uak", "brief", *map(str, args)], cwd=cwd or f.clones[0], env=e, allowed=allowed)
 
 
+def norm(p):
+    """One spelling of a path: resolved, forward slashes, lower case (Windows drive letters and folders are not case-sensitive)."""
+    return os.path.realpath(str(p)).replace("\\", "/").lower()
+
+
+def norm_text(text):
+    return text.replace("\\", "/").lower()
+
+
 def lines_of(res):
     return res.stdout.splitlines()
 
@@ -66,9 +75,10 @@ def a_brief_names_what_is_left_and_where(r):
     text, lines = out.stdout, lines_of(out)
     expect(len(lines) <= 60, "at most 60 lines, got %d:\n%s" % (len(lines), text))
     for want, why in (("HACK-001", "the task"), ("CLAIMED", "the state"), ("agent-1", "the owner"), (f.branches[0], "the branch"),
-                      (wt.as_posix(), "the worktree"), (tip, "the full tip"), ("src/value-1.txt", "the Paths"),
+                      (tip, "the full tip"), ("src/value-1.txt", "the Paths"),
                       ("salida comprobable", "the acceptance"), ("test \"$(cat src/value-1.txt)\" = ready-HACK-001", "the Verify")):
         expect(want in text, "the brief names %s (%s):\n%s" % (why, want, text))
+    expect(norm(wt) in norm_text(text), "the brief names the worktree (%s):\n%s" % (norm(wt), text))
     expect(re.search(r"pushed: yes", text), "the pushed tip says so:\n" + text)
     # the checkpoint's done and next, quoted
     for words in ("Wrote the parser and its two cases", "Wire the parser into the command"):
@@ -119,7 +129,7 @@ def a_brief_says_an_unpushed_tip(r):
     text = brief(f, "HACK-001").stdout
     expect(tip in text, "the local tip is named:\n" + text)
     expect(re.search(r"pushed: NO", text) and "no branch %s" % f.branches[0] in text, "a branch the remote lacks:\n" + text)
-    expect("git push -u origin %s" % f.branches[0] in text and wt.as_posix() in text, "the push command is filled in:\n" + text)
+    expect("git push -u origin %s" % f.branches[0] in text and norm(wt) in norm_text(text), "the push command is filled in:\n" + text)
     # pushed once, then one more local commit: the remote is behind by one
     r.g(wt, "push", "origin", f.branches[0])
     (wt / "src/value-1.txt").write_text("ready-HACK-001 more\n", encoding="utf-8")
@@ -184,13 +194,13 @@ def a_brief_for_review_names_the_tip_and_commands(r):
     # the line that makes a scratch copy works pasted, and leaves the copy on the tip (a remote URL is never printed)
     look = [l[l.index("d=$(mktemp -d)"):] for l in lines if l.startswith("Look:")][0]
     expect("git@" not in look and "://" not in look, "no remote URL in the line: " + look)
-    res = r.run(["bash", "-c", look + ' && git rev-parse HEAD && cd / && rm -rf "$d"'], cwd=f.clones[0], env=dict(r.env), allowed=None)
+    res = r.run([r.bash, "-c", look + ' && git rev-parse HEAD && cd / && rm -rf "$d"'], cwd=f.clones[0], env=dict(r.env), allowed=None)
     expect(res.returncode == 0 and res.stdout.strip().endswith(tip), "the Look line works: %s\n%s\n%s" % (look, res.stdout, res.stderr))
     # the printed commands work pasted: only NAME is replaced
     cmd = [l[l.index("UAK_AGENT=NAME"):] for l in lines if "UAK_AGENT=NAME" in l and "--verdict approve" in l][0]
     cmd = cmd.replace("UAK_AGENT=NAME", "UAK_AGENT=judge").replace("WHAT YOU RAN AND SAW", "Checked the scope and the Verify")
     env = dict(r.env, UAK_NOW="1000200", UAK_REVIEW_MODE="claims")
-    res = r.run(["bash", "-c", cmd], cwd=f.clones[0], env=env, allowed=None)
+    res = r.run([r.bash, "-c", cmd], cwd=f.clones[0], env=env, allowed=None)
     expect(res.returncode == 0, "the pasted approve command works: %s\n%s\n%s" % (cmd, res.stdout, res.stderr))
     expect("Reviewer: judge" in f.show("reviews/HACK-001.md"), "the verdict was recorded")
     # the brief for a task nobody handed in says so; a bad --for is refused with the usage

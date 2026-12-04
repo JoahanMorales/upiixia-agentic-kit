@@ -66,7 +66,11 @@ TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=
 
 # The tip: from the worktree when it is on this machine, else from the remote branch.
 HAVE_WT=no; TIP=; RSHA=; RREAD=no; PUSHLINE=; UNCOMMITTED=
-if [ -n "$WT" ] && [ -d "$WT" ] && git -C "$WT" rev-parse --git-dir > /dev/null 2>&1; then HAVE_WT=yes; fi
+if [ -n "$WT" ] && [ -d "$WT" ] && git -C "$WT" rev-parse --git-dir > /dev/null 2>&1; then
+  HAVE_WT=yes
+  # one spelling of the path, the one git prints (D:/x on Windows, never /d/x): it works pasted in any shell
+  top=$(git -C "$WT" rev-parse --show-toplevel 2>/dev/null) && [ -n "$top" ] && WT=$top
+fi
 GITIN=$TOP; [ "$HAVE_WT" = no ] || GITIN=$WT
 if [ -n "$BRANCH" ] && [ -n "$GITIN" ]; then
   if ls=$(GIT_TERMINAL_PROMPT=0 git -C "$GITIN" ls-remote "$REMOTE" "refs/heads/$BRANCH" 2>/dev/null); then
