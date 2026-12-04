@@ -103,7 +103,7 @@ def windows_matrix_is_shards(r):
         return "no kit source repository here"
     ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     n = lint.windows_shard_count()
-    expect(1 <= n <= 15, "the Windows shard count leaves room for 24 jobs a commit: %r" % n)
+    expect(1 <= n <= 16, "the Windows shard count leaves room for 25 jobs a commit (the cap of 2026-12-01): %r" % n)
     out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--ci-windows"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     m = re.fullmatch(r"wshards=(\[.*\])\n", out.stdout)
@@ -173,7 +173,7 @@ def workflow_runs_once_per_commit(r):
     expect(re.search(r"(?s)push:.*tags:", head) is not None, "and on tags: %r" % head)
     expect("on: [push, pull_request]" not in head, "the bare push trigger is gone")
     jobs = 1 + 2 * 4 + lint.windows_shard_count()
-    expect(jobs <= 24, "a commit on main starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 24" % jobs)
+    expect(jobs <= 25, "a commit on main starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 25" % jobs)
     expect("GITHUB_STEP_SUMMARY" in ci, "a failing shard names its test file in the job summary")
     return "%d jobs on main" % jobs
 
