@@ -882,7 +882,7 @@ idioms() { # sets rcmd
 # a line is judged by its first 1 KiB (a trailer is one short line; UAK-247's matcher costs a line's length squared);
 # at most 4 files are looked up, and a file is read only up to 1 MiB, by head -c before any awk sees it: a file over
 # 1 MiB is no commit message (GitHub takes at most 65 536 characters in a body), so its first and its last 512 KiB are
-# judged (a trailer ends a message) and the middle is not.
+# judged (a trailer ends a message) and the middle is not; a command over 2 MiB is not read at all.
 commit_text() { # $1 the command (norm_cmd) → CT
   local c=$1 soh=$'\001' x f lbl out cwd= rc cut prog scan oifs sz cap=1048576 half=524288 mark
   CT=
@@ -1296,6 +1296,10 @@ commit_text() { # $1 the command (norm_cmd) → CT
       }
       if (HAVE) ct_one(PEND0, LN)
     }'
+  # A command over 2 MiB is not read: the rest of the guard already takes longer than the hook's 5 s on such a command
+  # (11 s on main for a 5 MB -m, over a minute for 1 MB of quotes), and this reader holds up to about 160 bytes of
+  # memory per byte of text (1 MiB of backslashes: 1 s and 160 MB on the slow dev machine).
+  [ "${#c}" -le 2097152 ] || return 0
   # The command through the environment (no extra process); past 16 KB through a pipe (one process more), far below
   # the limit of an environment string (128 KB on Linux, 32767 characters on Windows).
   if [ "${#c}" -le 16384 ]; then

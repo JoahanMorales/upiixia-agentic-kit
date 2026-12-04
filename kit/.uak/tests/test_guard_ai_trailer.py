@@ -13,7 +13,7 @@ that exists when the hook runs (relative to the payload's cwd), -F - fed by a he
 checks it): a variable or any other command substitution, a file under any other `cd` or `git -C`, a file that does not
 exist, a pipe. A command that is not a commit or a pull request does not load the list nor start its awk.
 Bounded on any input (review of UAK-248): a file is read through head -c, at most 1 MiB (over that, its first and last
-512 KiB), a line is judged by its first 1 KiB, and the reader is linear; the table of hostile inputs runs each row under
+512 KiB), a line is judged by its first 1 KiB, a command over 2 MiB is not read, and the reader is linear; the table of hostile inputs runs each row under
 a time limit.
 Every command goes through `guard bash claude` with a JSON payload on stdin from a file (Git Bash expands arguments a
 native program passes); what is printed is checked as bytes."""
@@ -391,7 +391,7 @@ def the_reader_is_bounded_on_any_input(r):
         ("1 MB of no-break spaces in one line", '"' + "\u00a0" * half + '"', False),
         ("a trailer of 1 MB of words", '"Co-authored-by: ' + "a " * half + '"', False),
         ("an AI line padded with 1 MB of no-break spaces", None, False),
-        ("a heredoc with a 1 MB delimiter", "-F - <<" + "E" * MB + NL + "x" + NL + "E" * MB, True),
+        ("a heredoc with a 512 KB delimiter", "-F - <<" + "E" * half + NL + "x" + NL + "E" * half, True),
         ("1 MB of control bytes \\001", '"' + "\x01" * MB + '"', False),
     ]
     slowest = (0.0, "")
@@ -422,6 +422,9 @@ def the_reader_is_bounded_on_any_input(r):
         took, out = timed(name, lambda: reader(r, d, cmd))
         expect("nested" in name or AI in out or GENERATED in out, "%s: the line is not found: %r" % (name, out[-300:]))
         slowest = max(slowest, (took, name))
+    # A command over 2 MiB is not read (the rest of the guard takes over 10 s on it already, past the hook's 5 s).
+    took, out = timed("a 5 MB command", lambda: reader(r, d, 'git commit -m "%s" -m "%s"' % (AI, "a" * (5 * MB))))
+    expect(out == "", "a 5 MB command is read: %r" % out[-300:])
     # The whole hook on the cheap ones (main answers these in about 0.1 s).
     for name, cmd in other[2:4]:
         took, (rc, err) = timed(name + " (hook)", lambda: hook(r, d, cmd, timeout=LIMIT + 10))
