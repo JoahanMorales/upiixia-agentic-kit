@@ -283,3 +283,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796354070 | deadline lease/UAK-258/1796352904 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796354769 | deadline lease/UAK-284/1796354408 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796355033 | UAK-247 | BOT list from GitHub API app owners / commit evidence | Why: dependabot sign-offs must pass
+- 1796355686 | deadline lease/UAK-278/1796355684 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
