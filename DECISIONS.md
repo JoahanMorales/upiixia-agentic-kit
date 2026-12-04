@@ -290,3 +290,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796358221 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
 - 1796358368 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
 - 1796358402 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-295 | Why: scope or criteria fixed before review
+- 1796360746 | allow | JoahanMorales | test change: UAK-256 | Why: The flagged lines are data rows of the new file test_swift_tests.py (strings such as a pytest skip mark, it.skip, xit, t.Skip, Disabled, Ignore written into a scratch repo to prove the kit still flags those skips); no test of the kit is skipped, and no existing test line changes. Read by Claude under the standing delegation.

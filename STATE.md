@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796360711
+Updated: 1796360746
 AVAILABLE: (33; last 12) ... UAK-298 UAK-299 UAK-301 UAK-302 UAK-303 UAK-304 UAK-305 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 
 CLAIMED: (16; last 12) ... UAK-265 UAK-266 UAK-267 UAK-268 UAK-271 UAK-272 UAK-274 UAK-275 UAK-278 UAK-280 UAK-296 UAK-300 
 BLOCKED: -
@@ -36,11 +36,11 @@ UAK-300 | CLAIMED | kit-a23 | until 1796372142
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796357501 | deadline lease/UAK-274/1796356169 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796357547 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-287 UAK-288 UAK-289 UAK-290 UAK-291 UAK-292 UAK-293 UAK-294 UAK-295 UAK-296 UAK-297 UAK-298 UAK-299 UAK-300 UAK
 - 1796358221 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
 - 1796358368 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-261 | Why: scope or criteria fixed before review
 - 1796358402 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-295 | Why: scope or criteria fixed before review
+- 1796360746 | allow | JoahanMorales | test change: UAK-256 | Why: The flagged lines are data rows of the new file test_swift_tests.py (strings such as a pytest skip mark, it.skip,
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
