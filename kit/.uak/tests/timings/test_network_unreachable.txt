@@ -1,0 +1,3 @@
+# UAK-271: four scenes of real uak on local fixtures with stand-ins for the failing remote; provisional
+ci 30
+windows 120
