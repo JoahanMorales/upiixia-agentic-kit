@@ -1416,13 +1416,15 @@ def without_paths(text):
     "bash .uak/bin/uak ") keeps that command whole, a command a person pastes (UAK-261: `--path /api/queue` showed as
     `--path queue`); every path outside it, and every path of any other text, keeps its last part as on main. The gate
     turns each backtick of the text it copies (a log line, the base's name) into a quote, so the pair is its own; one
-    backtick or three or ten leave no single pair and keep nothing. The page's noPath (pages/dash/js-03-helpers.js) reads
-    a text the same way."""
+    backtick or three or ten leave no single pair and keep nothing. The kept pair is one plain command: a pair holding
+    ; | & < > $( or a line break (quoted or not; the kit's own way-out commands hold none) reads as any other text, so a
+    pair copied from a log with a harmful tail never shows whole as the gate's way out. The page's noPath
+    (pages/dash/js-03-helpers.js) reads a text the same way."""
     def short(s):
         return ABSOLUTE_PATH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", s)
     text = LOG_NOTE.sub("", str(text or ""))
     seg = text.split("`")
-    if len(seg) == 3 and seg[1].startswith("bash .uak/bin/uak "):
+    if len(seg) == 3 and seg[1].startswith("bash .uak/bin/uak ") and not re.search(r"[;|&<>\n\r]|\$\(", seg[1]):
         return "`".join((short(seg[0]), seg[1], short(seg[2]))).strip()
     return short(text).strip()
 

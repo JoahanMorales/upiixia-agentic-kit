@@ -1357,7 +1357,7 @@ rm_gate_node() {
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir dst line
+  local src="$TXROOT/gate-$1.log" dir dst line c1
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
@@ -1369,7 +1369,16 @@ rm_gate_log() {
     grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
-  printf ': %s (log: %s)' "$(one_line "$line" | tr '|' '/')" "$dst"
+  # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
+  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once:
+  # a control byte (C0, DEL, C1 as UTF-8) becomes a space, as the terminal and the queue file must show no escape; a
+  # backtick a quote, as a pair on the card marks the gate's own command (noPath, without_paths keep it whole); "(log: "
+  # loses its colon, as both readers drop a "(log: …)" note up to its ")" and a copied one would hide what follows, the
+  # way out included. The kit's own note is added after. Why (review of UAK-261, round 3): a generator's line that was
+  # one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command, its path kept whole.
+  c1=$(printf '\302[\200-\237]')
+  line=$(one_line "$line" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C sed "s/$c1/ /g" | tr '|`' "/'" | sed 's/(log: /(log /g')
+  printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
 # file or were changed themselves (UAK_SMOKE_TESTS, honoured by .uak/bin/smoke); lint, the project smoke and Verify still
@@ -1412,27 +1421,29 @@ rm_prepare_candidate() {
   rm_gate_env
   rm_smoke_scope
   # A backtick pair in a reason marks a command the gate wrote, and only that: the dashboard leaves it whole (noPath,
-  # without_paths) and shortens every path outside it. So no text copied into a reason here keeps a backtick: the log line
-  # (rm_gate_log), the base's name, the missing command; each backtick becomes a quote. The "(log: …)" note is the file's
-  # real path and goes in as it is: both readers drop it before they look for the pair. Why (review of UAK-261): a log
-  # line with one backtick (bash's "unexpected token `('") moved the pairs and the card cut the command again; a pair in
-  # it kept an absolute path whole on the card.
+  # without_paths) and shortens every path outside it. So no text copied into a reason keeps a backtick: the log line is
+  # cleaned where every reason copies it (rm_gate_log: backticks, control bytes, a "(log: " of its own), and here the
+  # base's name and the missing command turn each backtick into a quote. The "(log: …)" note is the file's real path and
+  # goes in as it is: both readers drop it before they look for the pair. Why (review of UAK-261): a log line with one
+  # backtick (bash's "unexpected token `('") moved the pairs and the card cut the command again; a pair in it kept an
+  # absolute path whole on the card; a copied "(log: " hid the way out.
   rm_run_smoke || {
-    gl=$(rm_gate_log smoke); head=${gl%"$lp"*}; note=${gl#"$head"}
-    RM_REASON=$(printf '%s' "Smoke red or product unverified$head" | tr "$tick" "'"); RM_REASON=$RM_REASON$note
+    gl=$(rm_gate_log smoke); RM_REASON="Smoke red or product unverified$gl"
     # The base has no product smoke: the init-smoke line uak start prints (smoke-init.sh suggest, read on the candidate,
     # else on this checkout) and who commits it. Any other red keeps the reason above. Why (v6.7.0, 2026-11-21): "merge
     # gate sends every PR to the human because .uak/bin/smoke-project does not exist and setup never asked for it" (UAK-261).
     # The command is between backticks: a page that shortens paths leaves it whole (the dashboard cut `--path /api/queue`
     # to `--path queue`), and the "(log: …)" note goes last, so a page that drops it leaves no "exit 2.. " behind. A
-    # line that is not uak's, or holds a backtick or a "(log: " the readers would take for marks, gives way to the plain
+    # line that is not uak's, or holds a backtick or a "(log: " the readers would take for marks, or a ; | & < > or $(
+    # (the readers keep only one plain command whole: such a line would show with its paths cut), gives way to the plain
     # `uak init-smoke`, which detects the same app itself.
     if grep -Fq 'PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project' "$TXROOT/gate-smoke.log" 2>/dev/null &&
        ! git -C "$RM_BUILD" cat-file -e "$RM_BASE_TIP:.uak/bin/smoke-project" 2>/dev/null; then
+      head=${gl%"$lp"*}; note=${gl#"$head"}
       sg=$( (cd "$RM_BUILD" && bash .uak/bin/lib/smoke-init.sh suggest) 2>/dev/null | head -n 1 | tr -d '\r')
-      case "$sg" in *"$tick"*|*'(log: '*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
       [ -n "$sg" ] || sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1 | tr -d '\r')
-      case "$sg" in *"$tick"*|*'(log: '*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
       [ -n "$sg" ] || sg='bash .uak/bin/uak init-smoke'
       case "$sg" in *'/ROUTE'*) fill=' (fill in ROUTE and the command that starts the app)';; esac
       sep='. '
@@ -1444,14 +1455,13 @@ rm_prepare_candidate() {
     return 1; }
   verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
   [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
-  rm_run_verify "$verify" || {
-    gl=$(rm_gate_log verify); head=${gl%"$lp"*}; note=${gl#"$head"}
-    RM_REASON=$(printf '%s' "Verify / acceptance red$head" | tr "$tick" "'"); RM_REASON=$RM_REASON$note; rm_gate_stop; return 1; }
+  rm_run_verify "$verify" || { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
   rm_gate_stop
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  missing=$(rm_verify_missing | tr "$tick" "'")
+  # The name bash printed is the Verify's text: cleaned as rm_gate_log cleans a line (no pair, no escape, no note).
+  missing=$(rm_verify_missing | LC_ALL=C tr '\000-\037\177' ' ' | tr "$tick" "'" | sed 's/(log: /(log /g')
   [ -z "$missing" ] || {
     RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
   }

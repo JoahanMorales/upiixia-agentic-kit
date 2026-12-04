@@ -1,5 +1,6 @@
-# UAK-261, provisional: run 47269077545 measured the first three cases at linux 29 s, macos 62 s, windows 176 s;
-# a_copied_backtick_marks_nothing (round 3) adds six gate merges, about half again the file's time on this machine (65 of
-# 190 s), so the entries are those maxima times 1.52 under the rule (x 1.25 rounded up) until a run measures the file again
-ci 118
-windows 335
+# measured 2026-12-04 47394493381
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 40.5 s (47394493381), macos 88.8 s (47394493381), windows 252.0 s (47394493381)
+# UAK-261 round 4: a_copied_backtick_marks_nothing keeps six gate merges (three init-smoke lines, a smoke red of another
+# cause, a Verify red, a generated file: one more hand-in) and the_gate_log_copies_no_mark is one bash process
+ci 111
+windows 315

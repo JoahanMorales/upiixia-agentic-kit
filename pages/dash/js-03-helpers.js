@@ -86,7 +86,9 @@
   // path keeps its last part. A path counts after any character but a letter, a digit, "_", ".", ":", "/" or "\" (after
   // "(" or "," too), as setup.py's without_paths reads it: both give the same text. The '"' alternative changes nothing
   // (the class takes a double quote too) and keeps one in the line, as main's had: test_setup_guide pairs the page's
-  // double quotes to find its labels, and one fewer here shifted every pair after it.
+  // double quotes to find its labels, and one fewer here shifted every pair after it. The kept pair is one plain command:
+  // one holding a ; | & < > $( or a line break (quoted or not: the kit's own way-out commands hold none) reads as any
+  // text, so a pair copied from a log with a harmful tail never shows whole as the gate's way out (UAK-261, round 4).
   function noPath(text) {
     var short = function (s) {
       return s.replace(/(^|"|[^\p{L}\p{N}_.:\/\\])(?:[A-Za-z]:[\\\/]|\/)[^\s;,()]+/gu, function (m, pre) {
@@ -94,7 +96,7 @@
       });
     };
     var t = String(text || "").replace(/\s*\(log: [^)]*\)/g, ""), seg = t.split("`");
-    if (seg.length === 3 && seg[1].indexOf("bash .uak/bin/uak ") === 0) return short(seg[0]) + "`" + seg[1] + "`" + short(seg[2]);
+    if (seg.length === 3 && seg[1].indexOf("bash .uak/bin/uak ") === 0 && !/[;|&<>\n\r]|\$\(/.test(seg[1])) return short(seg[0]) + "`" + seg[1] + "`" + short(seg[2]);
     return short(t);
   }
   function frozenNow(d) { return !!d.freeze && d.freeze <= Math.max(d.generated, Math.floor(Date.now() / 1000)); }
