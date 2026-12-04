@@ -5,6 +5,20 @@ unknown_hint() {
     owners) printf ' Owners are in the file .uak/OWNERS.md (uak lint checks them).'; return;;
     agents) printf ' Who holds what: bash .uak/bin/uak status (claims and identities); the team on one page: bash .uak/bin/uak dash.'; return;;
     kit-hashes|kit_hashes) printf ' That is a script of the kit repository: python3 scripts/kit_hashes.py.'; return;;
+    cli) printf ' There is no cli command: bash .uak/bin/uak help lists the commands.'; return;;
+  esac
+  # UAK-263: a script of .uak/bin that is not a uak command (wt, smoke, q, ...) runs on its own. Read from the disk, so a
+  # script added later is found: a file of this folder whose first line is a bash shebang, except the engine and a
+  # library of the registry (a file named in column 4 of a row that is not run by itself).
+  case "$CMD" in
+    ''|uak|*[!A-Za-z0-9_-]*) ;;
+    *) if [ -f "$UAK_BIN/$CMD" ] && ! awk -F'\t' -v c="$CMD" '$1 !~ /^#/ && $4 == c && $2 != "exec" { f = 1 } END { exit !f }' "$UAK_BIN/lib/commands.tsv" 2>/dev/null; then
+         local first=
+         IFS= read -r first < "$UAK_BIN/$CMD" || :
+         case "$first" in "#!/usr/bin/env bash"*|"#!/bin/bash"*|"#!/usr/bin/bash"*)
+           printf ' %s is a script of its own, not a uak command: bash .uak/bin/%s with the words you gave after it.' "$CMD" "$CMD"; return;;
+         esac
+       fi;;
   esac
   awk -F'\t' -v c="$CMD" '
     function lev(a, b,   i, j, la, lb, d, x, y, z) {
@@ -29,6 +43,10 @@ unexpected_arg() { # a word where a flag or nothing goes: the base message, then
         if [ "$CMD" = review ]; then hint=" A SHA needs its flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"
         else hint=" status takes no SHA; a verdict names its SHA with a flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"; fi; fi;; esac;;
     merge:*) hint=" merge takes only the task ID (bash .uak/bin/uak merge ${ID:-ID}); a reviewer name goes to done: --reviewer $opt";;
+  esac
+  case "$opt" in
+    -?*) # a flag the command does not have: its usage line says which it has (a bare word keeps the quoting hint)
+      die "Unexpected argument: $opt. $opt is not a flag of $CMD; usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1) (bash .uak/bin/uak $CMD --help prints it).$hint";;
   esac
   die "Unexpected argument: $opt (quote multi-word values: --flag \"two words\").$hint"
 }
