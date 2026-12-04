@@ -1,0 +1,3 @@
+# UAK-240: three scenes of real uak on local bare remotes (narrow, reject, amends); provisional, 48 s on a 6-core Linux machine
+ci 60
+windows 200

@@ -1,0 +1,3 @@
+ci 60
+windows 180
+# estimate from three real-git cases (UAK-262); measure on the first CI run

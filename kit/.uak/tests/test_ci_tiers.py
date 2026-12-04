@@ -101,7 +101,7 @@ def main_runs_the_whole_matrix(r):
         names = sorted(t for s in shards for t in s["tests"].split())
         expect(names == every_test(), "%s runs the whole suite once" % os_name)
     jobs = cs.job_count(m)
-    expect(jobs <= 25, "the whole matrix is at most 25 jobs (discover, 8 suite shards, Windows shards; the human raised it from 22 on 2026-12-01): %d" % jobs)
+    expect(jobs <= 29, "the whole matrix is at most 29 jobs (discover, 8 suite shards, Windows shards; the human raised it from 25 on 2026-12-03): %d" % jobs)
     ci = workflow()
     head = ci.split("\njobs:")[0]
     expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*,\s*'uak-train/\*\*'\s*\]", head) is not None and re.search(r"(?s)push:.*tags:", head) is not None, "main and tags are triggers")

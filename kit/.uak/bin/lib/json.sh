@@ -2,7 +2,8 @@
 # the contract for agents; this is for programs (dashboards, CI, other tools) that should not parse prose.
 # Why (v5.11, architecture review): the MCP server, the hooks and the dashboard each parsed uak's lines on their own.
 #   {"v":1, "cmd":…, "id":…, "ok":true|false, "exit":N, "result":"OK|CONFLICT|ERROR|GIT_ERROR|RED_OK|APPROVED|…",
-#    "code":"…", "message":…, "state":…, "next":…, "stdout":[…], "stderr":[…], "tasks":[…] (status only)}
+#    "code":"…", "message":…, "state":…, "next":…, "stdout":[…], "stderr":[…], "tasks":[…] (status only),
+#    "ahead":{"task":…, "on":…, "commit":…} (next, an offer ahead only)}
 # code: the short stable code of a refusal (CLI.md, Result codes), else the result in lower case.
 json_run() {
   local d rc
@@ -50,6 +51,10 @@ json_run() {
       }
       if (n || m["data"] == "tasks") printf ",\"tasks\":%s]", t
       if (m["claims_age"] != "") printf ",\"claims_age\":%d", m["claims_age"] + 0
+      # `next` that offers a task ahead (UAK-243): the task, the dependency in review it starts on and the handed-in
+      # commit of that dependency. A plain offer has no such key, so its object is what it was. (No quote mark in these
+      # comments: they are inside the quoted awk program.)
+      if (m["ahead_on"] != "") printf ",\"ahead\":{\"task\":%s,\"on\":%s,\"commit\":%s}", str(m["ahead_task"]), str(m["ahead_on"]), str(m["ahead_commit"])
       printf "}\n"
     }'
   rm -rf "$d"
