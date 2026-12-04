@@ -1,8 +1,9 @@
-# measured 2026-12-03 47224848826: group time on Linux (suite 2) 36.9 s, on macOS (suite 1) 97.0 s, on Windows (shard 1) 231.7 s
+# measured 2026-12-04 47269602537: Linux (suite 2) 56.5 s, macOS (suite 1) 188.6 s, Windows (windows 1) 264.4 s
 # rule: max x 1.25 rounded up, never less than max + 2 s (`ci` over Linux and macOS, `windows` over Windows)
-# UAK-260, second reject: MATRIX (8 boards, 192 integrate runs; Windows 3 boards, 72 runs) in place of 21 fixtures. The tip
-# before measured Linux 52.9 s, macOS 122.3 s, Windows 250.5 s; the work counted in commands is 1.68 times that on Linux
-# and macOS (local CPU 326 s against 205 s, x 1.59) and 0.92 times on Windows: an estimate of Linux 89 s, macOS 205 s,
-# Windows 231 s, to be measured on CI
-ci 257
-windows 289
+# UAK-260, third reject: NAMED and OTHER added. Linux runs all of them: local CPU 471 s against 302 s for the tip
+# measured, x 1.56, an estimate of 88 s. macOS runs one board of each and changed_again_after_it_landed: about x 1.17,
+# an estimate of 221 s, so ci 277. Windows runs nothing new (the same 72 cells and 3 cases; on 2 local cores the
+# Windows path took 83.2 s against 81.8 s for the tip measured), so the measured 264.4 s stands: 331 by the rule, over
+# the 300 s under which a failed file is run again (the entry of 289 before was an estimate under the rule).
+ci 277
+windows 331
