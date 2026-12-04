@@ -323,17 +323,17 @@ integrate_mutate() {
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
     if [ "$approval" != none ] && [ -n "$rsha" ] && [ "$rsha" = "$tip" ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
     # Unreviewed work under review is a human's to record, as before (v5.x); an approval of any earlier SHA, or a task
-    # whose owner records its own claim, or one nobody claimed, needs no human.
-    # The refusal prints the human's whole line (UAK-260): --integrated with the commit that merged the task when it is
-    # found, --reason in marathon. Why (harvest, 2026-11-20 to 2026-12-02): 11 refusals "Missing verifiable approval on
-    # claims" in 3 projects, and a line composed from memory has no merge commit and no reason.
+    # whose owner records its own claim, or one nobody claimed, needs no human here (marathon asks for one below).
+    # The refusal prints the human's whole line (UAK-260): with --reason in marathon, or when a reject stands on this
+    # code (integrate_normal asks the human why in every mode). Never --integrated: naming a commit lets the human's
+    # tree proof record them as the reviewer (Reviewer: human:NAME) of code nobody reviewed, and the commit is found
+    # without it (find_merge_commit). Why (harvest, 2026-11-20 to 2026-12-02): 11 refusals "Missing verifiable approval
+    # on claims" in 3 projects; review of UAK-260: the line with --integrated recorded unreviewed work as reviewed.
     [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } || {
       if [ "${INT_ASKS_HUMAN:-}" = yes ]; then
-        if [ -n "$MERGE_COMMIT" ]; then mrec=$(git -C "$TX" rev-parse -q --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) || mrec=unknown
-        else find_merge_commit "$tip"; mrec=$MERGE_REC; fi
-        [ "$mrec" = unknown ] || INT_WHY="$INT_WHY --integrated $mrec"
         uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
-        case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) INT_WHY="$INT_WHY --reason \"…\"";; esac
+        case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) INT_WHY="$INT_WHY --reason \"…\"";;
+          *) ! rm_standing_reject || INT_WHY="$INT_WHY --reason \"…\"";; esac
       fi
       conflict "${INT_WHY:-No approval on claims}"; }
     # Why (v6.1.0 review of UAK-033): one file whose content equals main by coincidence, with nobody's approval, would
@@ -350,14 +350,10 @@ integrate_mutate() {
     # spaces, CR and bold are trimmed there; the case is folded here.
     uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
     case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn])
-      if ! integrate_human_only || [ -z "$WHY_TEXT" ]; then
-        # The human's whole line, as at the refusal above (UAK-260).
-        if [ -n "$MERGE_COMMIT" ]; then mrec=$(git -C "$TX" rev-parse -q --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) || mrec=unknown
-        else find_merge_commit "$tip"; mrec=$MERGE_REC; fi
-        hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID$([ "$mrec" = unknown ] || printf ' --integrated %s' "$mrec") --reason \"…\""
-        integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
-        conflict "marathon mode: say why $ID is recorded without a review: $hline"
-      fi
+      # The human's whole line, as at the refusal above and never with --integrated (UAK-260).
+      hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
+      integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
+      [ -n "$WHY_TEXT" ] || conflict "marathon mode: say why $ID is recorded without a review: $hline"
       [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
       printf '%s\n' "- $NOW | $ID | recorded INTEGRATED without a review by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md";;
     esac
