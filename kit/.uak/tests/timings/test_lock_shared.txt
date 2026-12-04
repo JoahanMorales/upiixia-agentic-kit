@@ -1,0 +1,4 @@
+ci 20
+windows 100
+# measured 2026-12-04 locally (UAK-291): Linux 15.1 s for the whole file on a loaded machine (x1.25 = 19); Windows not yet
+# measured: an estimate (the race: 50 rounds of two takers, about 1 s a round there, plus the other cases), x1.25
