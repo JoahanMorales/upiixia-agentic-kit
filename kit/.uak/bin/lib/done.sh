@@ -10,7 +10,8 @@ ui_brief() {
   overlaps "$TXROOT/ui-task" "$TXROOT/ui-paths" || return 0
   r=$(awk -v id="$ID" '/^## / { on = ($2 == id) } on && /Recipe:/ { s = $0; sub(/.*Recipe:[* ]*/, "", s); print s; exit }' "$BACKLOG" 2>/dev/null)
   say "UI TASK: before the first line, read web/DESIGN.md (your row of ## Screens${r:+: $r}), open the locked screen with that recipe in web/public/design-lock/screens/ (Read the PNG), and load the skill product-ui. Build only from web/src/lib/ui."
-  say "Before done: capture 1280 and 390 into .uak-shots/$ID/ and run the design-critic subagent; done checks its SHIP verdict."
+  if ui_gate --widths; then say "Before done: capture ${UI_WIDTHS// / and } into .uak-shots/$ID/ and run the design-critic subagent; done checks its SHIP verdict."
+  else say "Before done: capture the screens into .uak-shots/$ID/ and run the design-critic subagent; done checks its SHIP verdict. $UI_WIDTHS_ERR"; fi
 }
 # At claim: the task's tests and the red, before the first line of code. Why (v5.10, harness review): the agent heard
 # of the test-first gate only when done refused it, one round trip late; a rule reaches agents at the moment it applies.
@@ -28,17 +29,42 @@ test_brief() { # [next]: only where the gate is on (next keeps its 15-line budge
 # 390 wide and the design critic's verdict on this commit, in <worktree>/.uak-shots/ID/ (git-ignored). Why
 # (Hacktoberfest): approvals said "UI not walked in browser" and "no 390x844 screenshot", the critic ran on a few PRs,
 # and ten screens shipped as copies of one template.
+# The widths come from UI-Widths in PROJECT.md (UAK-257; default "1280, 390"): an iPhone-only app asks for 390, a desktop tool
+# for 1280. `ui_gate --widths` only reads them: UI_WIDTHS ("1280 390"), UI_WIDTHS_SET (yes when the key is there) and, with
+# status 1, UI_WIDTHS_ERR when the value is not 1 to 6 whole numbers from 200 to 4000.
 ui_gate() {
-  local ui d f missing= short
+  local ui d f missing= short raw raw_ok tok w seen= shotwords
+  if [ "${1:-}" = --widths ]; then
+    UI_WIDTHS="1280 390" UI_WIDTHS_SET= UI_WIDTHS_ERR=; raw=
+    if [ -f "$TXROOT/coord-source" ]; then CFG=@absent@; uak_cfg_scan UI-Widths < "$TXROOT/coord-source"; raw=$CFG; fi
+    [ "$raw" != @absent@ ] || return 0
+    UI_WIDTHS_SET=yes; UI_WIDTHS=
+    tok=${raw// /}; case ",$tok," in *,,*) tok=x;; esac  # an empty entry ("390,,1280") is a typo, not a list
+    case "$tok$raw" in *[!0-9,\ ]*) raw_ok=no;; *) raw_ok=yes;; esac  # nothing a glob or a word split could turn into something else
+    for tok in $([ "$raw_ok" = yes ] && printf '%s\n' "$raw" | tr ',' ' '); do
+      case "$tok" in ""|*[!0-9]*) UI_WIDTHS=; break;; esac
+      w=${tok#"${tok%%[!0]*}"}
+      if [ -z "$w" ] || [ "${#w}" -gt 4 ] || [ "$w" -lt 200 ] || [ "$w" -gt 4000 ]; then UI_WIDTHS=; break; fi
+      case " $seen " in *" $w "*) continue;; esac
+      seen="$seen $w"; UI_WIDTHS="${UI_WIDTHS:+$UI_WIDTHS }$w"
+    done
+    if [ -z "$UI_WIDTHS" ] || [ "$(printf '%s\n' $UI_WIDTHS | wc -l)" -gt 6 ]; then
+      UI_WIDTHS="1280 390"
+      UI_WIDTHS_ERR="UI-Widths in .uak/PROJECT.md is \"$raw\": it must be 1 to 6 widths in px, whole numbers from 200 to 4000, comma-separated (default: 1280, 390; an iPhone-only app: 390)."
+      return 1
+    fi
+    return 0
+  fi
   ui=$(coord_source_field UI-Paths -); [ -n "$ui" ] && [ "$ui" != - ] || return 0
   normalize_paths "$ui" > "$TXROOT/ui-paths" 2>/dev/null || return 0
   normalize_paths "$(rm_task_value Paths)" > "$TXROOT/ui-task" 2>/dev/null || return 0
   overlaps "$TXROOT/ui-task" "$TXROOT/ui-paths" || return 0
   if [ -n "$NO_UI_TEXT" ]; then EVIDENCE="$EVIDENCE · no visible change: $NO_UI_TEXT"; return 0; fi
+  ui_gate --widths || UAK_CODE=invalid-option conflict "$UI_WIDTHS_ERR"
   d="$2/.uak-shots/$ID"; short=$(printf '%s' "$1" | cut -c 1-7)
   # 1280.png / 390.png, or exactly one <screen>-1280.png / <screen>-390.png. Why (DevDay hackathon, 2026-11-08): the critic
   # approved landing-1280.png and voz-1280.png and done refused twice for the exact name; two candidates stay ambiguous.
-  for f in 1280 390; do
+  for f in $UI_WIDTHS; do
     [ ! -s "$d/$f.png" ] || continue
     cand=; ncand=0
     for c in "$d"/*-"$f".png; do [ -s "$c" ] || continue; cand="$cand ${c##*/}"; ncand=$((ncand + 1)); done
@@ -48,8 +74,10 @@ ui_gate() {
     fi
     missing="$missing $f.png"
   done
+  if [ -n "$UI_WIDTHS_SET" ]; then shotwords="at ${UI_WIDTHS// / and } px wide (the widths of UI-Widths in .uak/PROJECT.md)"
+  else shotwords="at 1280x720 and 390x844"; fi
   [ -s "$d/critic.txt" ] || missing="$missing critic.txt"
-  [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed at 1280x720 and 390x844 there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
+  [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed $shotwords there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
   grep -q '^VERDICT: SHIP' "$d/critic.txt" ||
     UAK_CODE=critic-fix conflict "The design critic said FIX for $ID ($(grep -m 1 '^VERDICT' "$d/critic.txt" 2>/dev/null)). Fix its P1s (.uak-shots/$ID/critic.txt), capture again and rerun it."
   grep -q "$short" "$d/critic.txt" || critic_covers_tip "$1" "$2" "$d/critic.txt" ||

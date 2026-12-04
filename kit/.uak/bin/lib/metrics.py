@@ -389,8 +389,51 @@ def expand_braces(p, emit):
 
 
 def reserve(paths):
+    # The names as normalize_paths reads them (UAK-234, UAK-241): kept as written (only the path folds), a region when the
+    # # is followed by a letter (any beyond ASCII), _ or $; a name the engine cannot hold gives no entry. The code points
+    # no name or KEY holds are read from normalize_paths itself (UNSEEN, MARKS in backlog.sh), where they are written once.
+    lists = getattr(reserve, "lists", None)
+    if lists is None:
+        try:
+            src = (Path(__file__).resolve().parent / "backlog.sh").read_text(encoding="utf-8")
+        except OSError:
+            src = ""
+
+        def spans(key):
+            m = re.search(r"\b%s=\"([0-9A-F -]*)\"" % key, src)
+            return [tuple(int(x, 16) for x in (w.split("-") * 2)[:2]) for w in m.group(1).split()] if m else []
+        lists = reserve.lists = (spans("UNSEEN"), spans("MARKS"))
+
+    def unseen(n, dot):
+        """normalize_paths' unseen(): True when a character beyond ASCII cannot be seen (a byte that is not UTF-8 is a
+        surrogate here, or U+FFFD when the text was read with errors="replace", which UNSEEN holds)."""
+        start = True
+        for ch in n:
+            cp = ord(ch)
+            if cp >= 0x80:
+                if 0xD800 <= cp <= 0xDFFF or any(a <= cp <= b for a, b in lists[0]) or (start and any(a <= cp <= b for a, b in lists[1])):
+                    return True
+            start = dot and ch == "."
+        return False
+
+    def bad_name(n, how):
+        """normalize_paths' whyname() is not empty: how is fn (Class.method), new (as written after new:) or block."""
+        if how == "block":
+            return not re.match(r"^[A-Za-z0-9_$.-]+$", n)
+        dot = how == "fn"
+        for part in (n.split(".") if dot else [n]):
+            if part == "":
+                return True
+            for k, ch in enumerate(part):
+                if ch < "\x80" and (not re.match(r"[A-Za-z0-9_$.-]", ch) or (dot and k == 0 and ch in "0123456789-")):
+                    return True
+        return unseen(n, dot)
+
+    def bad_key(key):
+        return not key or re.search(r"[\s\x00-\x1f\x7f]", key) or any(c in ROW_BAD for c in key) or unseen(key, False)
+
     out, prev, depth, buf = set(), "", 0, []
-    for ch in (paths or "").translate(ACCENTS):
+    for ch in paths or "":
         depth += ch == "{"
         depth -= ch == "}" and depth > 0
         buf.append("\x01" if ch == "," and depth > 0 else ch)
@@ -401,30 +444,43 @@ def reserve(paths):
             SHOWN.setdefault(n[1], n[0])
             out.add((n[1], ""))
 
+    kind = r"^[A-Za-z_][A-Za-z0-9_]*:"
     for s in "".join(buf).split(","):
-        s = s.replace("`", "").strip()
-        s = re.sub(r"\s+\([^)]*\)$", "", s).replace("\\#", "\x03")
+        s = s.replace("`", "")
+        # The engine's check reads bytes (LC_ALL=C): a blank beyond ASCII at the end stays in its name, which it refuses.
+        c_read = re.sub(r"[ \t\n\r\f\v]+\([^)]*\)$", "", s.strip(" \t\n\r\f\v"))
+        hidden = c_read != c_read.rstrip()
+        s = re.sub(r"\s+\([^)]*\)$", "", s.strip()).replace("\\#", "\x03")
         h = s.find("#")
         path, spec = (s[:h], s[h + 1:]) if h >= 0 else (s, "")
         if h >= 0 and path == "":
             path = prev
-        if h < 0 or (path != "" and not any(r.match(spec) for r in SPEC_OK)):
+        c = spec[:1]
+        if h < 0 or (path != "" and (c == "" or (c < "\x80" and not re.match(r"[A-Za-z_$]", c))
+                                    or (not re.match(kind, spec) and re.search(r"[/\\\x03]", spec)))):
             prev = s
             expand_braces(s, emit)
             continue
         if path == "":
             continue   # `#NAME` with no file before it: the engine refuses the whole value
+        if hidden:
+            continue
+        if re.match(r"^(new:)?block:", spec):
+            if bad_name(spec[spec.index("block:") + 6:], "block"):
+                continue
+        elif spec.startswith("new:") and not re.match(r"^new:(row|block):", spec):
+            if bad_name(spec[4:], "new"):
+                continue
+        elif not re.match(kind, spec) and bad_name(spec, "fn"):
+            continue
         item = re.match(r"^[A-Za-z_][A-Za-z0-9_]*:(?:new:)?item:(.*)$", spec)
         if item and not re.match(r"^(block|new|row):", spec):  # UAK-223: an entry of a list, its KEY as a row's
-            key = item.group(1)
-            if not key or re.search(r"[\s\x00-\x1f\x7f]", key) or any(c in ROW_BAD for c in key):
+            if bad_key(item.group(1)):
                 continue
-        elif re.match(r"^[A-Za-z_][A-Za-z0-9_]*:", spec) and not re.match(r"^(block|new|row):", spec):
+        elif re.match(kind, spec) and not re.match(r"^(block|new|row):", spec):
             continue
-        if re.match(r"^(new:)?row:", spec):
-            key = spec[spec.index("row:") + 4:]
-            if not key or re.search(r"[\s\x00-\x1f\x7f]", key) or any(c in ROW_BAD for c in key):
-                continue
+        if re.match(r"^(new:)?row:", spec) and bad_key(spec[spec.index("row:") + 4:]):
+            continue
         prev = path
         n = None if "{" in path else norm_path(path)
         if n is None or n[2] or n[1] == ".":
