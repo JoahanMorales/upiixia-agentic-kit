@@ -15,7 +15,8 @@ MATRIX cell by cell (Windows runs 3 of the 8 boards: WINDOWS_BOARDS). Third revi
 nine wrong or odd values of `--integrated`, OTHER for a task BLOCKED or CANCELLED, and the document is checked against
 both (the engine against all of them on Linux, one board of each on macOS, none on Windows).
   - the_refusal_prints_the_humans_whole_command: every refusal of an agent that a human can record prints one human
-    line, the line is pasted as is (NAME and the reason filled) and records; work not on main prints none;
+    line, the line is pasted as is (NAME and the reason filled) and records; work not on main prints none; no refusal
+    built in this file hands a human an `--integrated` line that records them as the reviewer (guard_paste);
   - protocol_matches_the_engine_for_review_without_approval: PROTOCOL.md's table and sentences against MATRIX (and
     mutations of the document are caught), and the engine against MATRIX;
   - verdicts_and_first_words_are_unchanged: the cases outside MATRIX (claimed, never claimed, a poser, one file, twice).
@@ -116,6 +117,26 @@ def unreviewed_record(label, rec, dec, mode, approval, merged, reject=False):
         want.append("recorded INTEGRATED without a review by boss | Why: …")
     expect(len(dec) == len(want) and all(w in line for w, line in zip(want, dec)),
            "%s: DECISIONS.md says %s: %s" % (label, want, dec))
+
+
+# ---- The guard (fourth review of UAK-260): a refusal never hands a person a line that makes them the reviewer ----------
+# Round 4's refusal printed `uak integrate ID --integrated COMMIT` with no valid approval of the tip: a human who pasted
+# it with the squash was recorded as the reviewer (Reviewer: human:NAME) of code nobody reviewed, with no reason. Every
+# refusal the file builds goes through guard_paste: one that names `--integrated` is pasted by a human, COMMIT replaced by
+# the commit that merged it (with --reason when it names one), and the record must not credit that human as the reviewer
+# unless the refusal says so (`--reason` and "reviewer").
+_GUARD = []
+
+
+def guard_paste(r, f, label, text, commit, claims):
+    if "--integrated" not in text:
+        return
+    out = as_human(r, f, "--integrated", commit, *(["--reason", REASON] if "--reason" in text else []))
+    rec = fields(record(f, "HACK-001"))
+    bad = rec.get("Reviewer", "").startswith("human:") and not ("--reason" in text and "reviewer" in text)
+    _GUARD.append("GUARD %s: a human who pastes its `--integrated` line is recorded as the reviewer (%s, rc %d): %s"
+                  % (label, rec.get("Reviewer"), out.returncode, refusal(text)) if bad else None)
+    r.g(f.remote, "update-ref", "refs/heads/claims", claims)
 
 
 # ---- MATRIX: the engine's answers, built on 2026-12-03 from the kit of this task (the verdicts are main's) ----------
@@ -289,6 +310,7 @@ def matrix_board_cells(r, mode, state):
             out = run_line(r, f, who, commit)
             seen[(mode, state, merge, who)] = (observe(r, f, out, who, commit, before, sha7, dec_before), out.stdout + out.stderr)
             r.g(f.remote, "update-ref", "refs/heads/claims", before)
+            guard_paste(r, f, "MATRIX %s %s %s %s" % (mode, state, merge, who), out.stdout + out.stderr, commit, before)
     return seen
 
 
@@ -487,6 +509,7 @@ def named_board_cells(r, mode, state):
             out = named_run(r, f, who, values[value])
             seen[(mode, state, value, who)] = (named_observe(r, f, out, who, commits, before, sha7, dec_before), out.stdout + out.stderr)
             r.g(f.remote, "update-ref", "refs/heads/claims", before)
+            guard_paste(r, f, "NAMED %s %s %s %s" % (mode, state, value, who), out.stdout + out.stderr, squash, before)
     return seen
 
 
@@ -536,6 +559,7 @@ def other_board_cells(r, mode, state):
         seen[(mode, state, who)] = (named_observe(r, f, out, who, commits, before, "-", dec_before, actor, OTHER_REFUSALS),
                                     out.stdout + out.stderr)
         r.g(f.remote, "update-ref", "refs/heads/claims", before)
+        guard_paste(r, f, "OTHER %s %s %s" % (mode, state, who), out.stdout + out.stderr, next(iter(commits)), before)
     return seen
 
 
@@ -550,7 +574,11 @@ SENTENCES = (
     "a reason the table asks for is written to DECISIONS.md, and one it does not ask for is accepted and written nowhere",
     "When the table refuses an agent and lets a human record it, the agent's refusal prints the human's whole line, "
     "`UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID`, plus `--reason \"…\"` in marathon and over a reject",
-    "for work not on the base the agent's refusal prints no such line",
+    # changed_again_after_it_landed backs this one in the four reviews of the tip and both modes.
+    "for work not on the base the refusal prints no such line, and for a task in REVIEW it prints `uak integrate ID "
+    "--integrated COMMIT` (COMMIT replaced by the commit that merged it, for a file the base changed again after it "
+    "landed) only when the tip has a valid approval, and otherwise says that the tip needs a review first or a human's "
+    "decision.",
     "a human who records a merge the base proves (a merge commit of the branch, a squash nothing has followed yet, or a "
     "commit named with `--integrated` that holds the work) is recorded as its reviewer, `Reviewer: human:NAME`, even when "
     "nobody reviewed the code, in both modes: no reason is asked except over a reject, and none is kept",
@@ -841,25 +869,66 @@ def the_refusal_prints_the_humans_whole_command(r):
                "marathon, a CLAIMED task: the human's line records it unreviewed, with the reason: %s %s %s" % (done.stdout + done.stderr, rec, decisions(f)))
 
     def changed_again_after_it_landed():
-        """Main changed the work's file after the squash: no content proof. The refusal said "merge it with uak merge or
-        record it as a human", and a human was refused like anyone (third review of UAK-260); it now names the way that
-        records it, the squash named with --integrated, and that line works. A CLAIMED task gets no such way."""
-        f = fx(r, "iot-line-changed")
-        task_in_review(r, f)
-        squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)", also=("src/one.txt", "changed again\n"))
-        squash = r.g(f.seed, "rev-parse", "HEAD~1").stdout.strip()
-        want = ("Not on main either: src/one.txt is not on main as the task branch has it: the work did not land, or main "
-                "changed it again after it landed. Changed again: name the commit that merged it, uak integrate HACK-001 "
-                "--integrated COMMIT (a human, or any identity with a valid approval of the tip; over a reject with "
-                "--reason). Not landed: uak merge lands it once approved")
-        for who, out in (("an agent", integrate(f)), ("a human", as_human(r, f))):
-            line = refusal(out.stdout + out.stderr)
-            expect(out.returncode == 3 and want in line and "record it as a human" not in line,
-                   "changed again, %s: the way on, never 'record it as a human': %s" % (who, line))
-        done = paste(r, f, BARE + " --integrated " + squash)
-        rec = fields(record(f, "HACK-001"))
-        expect(done.returncode == 0 and rec.get("Reviewer") == "human:boss" and rec.get("Merge-Commit") == squash,
-               "changed again: the human names the squash and it records: %s %s" % (done.stdout + done.stderr, rec))
+        """Main changed the work's file after the squash: no content proof, only the squash named with --integrated
+        records it. Round 4 printed that line in every review of the tip, and a human who pasted it with no valid
+        approval was recorded as the reviewer of code nobody reviewed (fourth review of UAK-260). Now: with a valid
+        approval the line, which an author and a human paste with the commit the printed git log lists, crediting the
+        reviewer; with none, an approval of an older SHA or a reject, no `--integrated` at all. Both modes. A CLAIMED task
+        gets no such way."""
+        head = ("Not on main either: src/one.txt is not on main as the task branch has it: the work did not land, or main "
+                "changed it again after it landed. Changed again: ")
+        tail = ". Not landed: uak merge lands it once approved"
+        approved = ("uak integrate HACK-001 --integrated COMMIT, with COMMIT replaced by the commit of main that merged it "
+                    "(git log --oneline origin/main -- src/one.txt lists it after a git fetch); any identity runs it and the "
+                    "record credits the reviewer of the tip")
+        unapproved = ("the tip has no valid approval, so it needs a review first (uak review HACK-001 by a reviewer other "
+                      "than its author) or a human's decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a "
+                      "human's record means)")
+
+        def board(mode_state):
+            mode, state = mode_state
+            label = "changed again, %s, %s" % (mode, state)
+            f = fx(r, "iot-line-changed-%s-%s" % (mode, state))
+            if mode == "marathon":
+                marathon(r, f)
+            tip = task_in_review(r, f)
+            if state != "none":
+                review_as(r, f, tip, "reject" if state == "reject" else "approve")
+            if state == "older":
+                commit_file(r, f.worktrees[0], "src/one.txt", "changed after the approval\n", "HACK-001: more")
+                r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
+            squash_into_main(r, f, f.branches[0], msg="HACK-001: the work (#1)", also=("src/one.txt", "changed again\n"))
+            squash = r.g(f.seed, "rev-parse", "HEAD~1").stdout.strip()
+            claims = r.g(f.remote, "rev-parse", "claims").stdout.strip()
+            dec = len(decisions(f))
+            want = head + (approved if state == "approve" else unapproved) + tail
+            for who, out in (("an agent", integrate(f)), ("a human", as_human(r, f, "--reason", REASON))):
+                text = out.stdout + out.stderr
+                guard_paste(r, f, "%s, %s" % (label, who), text, squash, claims)  # first: it judges any text
+                expect(out.returncode == 3 and refusal(text).endswith(want) and "record it as a human" not in text
+                       and (state == "approve" or "--integrated" not in text),
+                       "%s, %s: the ending %s, and `--integrated` only with a valid approval: %s" % (label, who, want, refusal(text)))
+            if state != "approve":
+                return
+            # The line as printed, COMMIT replaced by the commit the printed git log lists for the squash (its short SHA).
+            r.g(f.clones[0], "fetch", "-q", "origin")
+            log = r.g(f.clones[0], "log", "--oneline", "origin/main", "--", "src/one.txt").stdout.splitlines()
+            short = next((line.split()[0] for line in log if line.endswith(" HACK-001: the work (#1)")), "")
+            expect(short and squash.startswith(short), "%s: the printed git log lists the squash: %s" % (label, log))
+            words = approved.split(",")[0].replace("COMMIT", short).split()[1:]
+            for who, run in (("its author", lambda: f.hack(0, *words, now=1000100, allowed=None)),
+                             ("a human", lambda: as_human(r, f, *words[2:]))):
+                out = run()
+                rec = fields(record(f, "HACK-001"))
+                expect(out.returncode == 0 and rec.get("State") == "INTEGRATED" and rec.get("Reviewer") == "agent-2"
+                       and rec.get("Merge-Commit") == squash and not {"Unreviewed", "Integrated-Outside", "Approval", "Recorded-By"} & set(rec)
+                       and len(decisions(f)) == dec,
+                       "%s, the line pasted by %s: the record credits agent-2, all of it: %s %s %s"
+                       % (label, who, out.stdout + out.stderr, rec, decisions(f)))
+                r.g(f.remote, "update-ref", "refs/heads/claims", claims)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+            list(pool.map(board, [(mode, state) for mode in MODES for state in STATES]))
         g = landed(r, "iot-line-changed-claimed")
         seed_pull(r, g)
         commit_file(r, g.seed, "src/one.txt", "changed again\n", "unrelated")
@@ -883,8 +952,13 @@ def the_refusal_prints_the_humans_whole_command(r):
         cases.append(changed_again_after_it_landed)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(cases) + 1) as pool:
         bad = [e for e in pool.map(one, [matrix_refusals] + cases) if e]
+    # The guard over every refusal built (MATRIX, NAMED, OTHER and changed_again_after_it_landed): the cells are done here.
+    engine_matrix(r)
+    bad += [g for g in _GUARD if g]
+    expect(os.name == "nt" or len(_GUARD) >= 4, "the guard pasted the `--integrated` lines: %d" % len(_GUARD))
     expect(not bad, "\n".join(bad))
-    return "%d refusals of MATRIX print the line and it records; %d more cases pasted" % (len(printed), len(cases))
+    return "%d refusals of MATRIX print the line and it records; %d more cases pasted; %d `--integrated` lines pasted by the guard" % (
+        len(printed), len(cases), len(_GUARD))
 
 
 # ---- Verdicts outside MATRIX: recorded (True) or refused, and the first words of the refusal, as before ------------------

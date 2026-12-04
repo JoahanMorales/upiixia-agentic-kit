@@ -146,8 +146,9 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
 # diff is on main (integrated_outside_check); the normal proof is tried first and `uak merge` is untouched.
 # Why (deus-ex-machina, 2026-11-09): 11 integrate refusals and 6 of 23 integrated while the product had shipped.
 integrate_normal() { # TIP: the approval and the proof of the reviewed content; INT_WHY says what failed
-  INT_WHY= INT_ASKS_HUMAN=
-  if ! approval_check "$1" "$PR_URL"; then
+  INT_WHY= INT_ASKS_HUMAN= INT_APPROVED=
+  # INT_APPROVED: the tip has a valid approval, so a line naming the commit credits its reviewer (UAK-260).
+  if approval_check "$1" "$PR_URL"; then INT_APPROVED=yes; else
     # INT_ASKS_HUMAN: INT_WHY ends with the human's line, which integrate_mutate completes when it refuses (UAK-260).
     [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || {
       INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID"; INT_ASKS_HUMAN=yes; return 1; }
@@ -342,9 +343,14 @@ integrate_mutate() {
       # Its reason ended "(or BASE changed it again; merge it with uak merge or record it as a human)", false here: a
       # human is refused like anyone. Only a task under review whose file the base changed after it landed is recorded,
       # by naming the commit that merged it (integrated_check). Third review of UAK-260; the verdict is unchanged.
+      # The line naming the commit only with a valid approval of the tip: without one, a human who pastes it is recorded
+      # as the reviewer (Reviewer: human:NAME) of code nobody reviewed, with no reason. Fourth review of UAK-260.
+      [ -z "${INT_WHY:-}" ] || [ "${INT_APPROVED:-}" = yes ] || INT_WHY=${INT_WHY%" (squash merge: pass --integrated COMMIT)"}
       hline=" (or $BASE changed it again; merge it with uak merge or record it as a human)"
       case "$RM_REASON" in *"$hline") RM_REASON="${RM_REASON%"$hline"}, or $BASE changed it again after it landed$(
-        [ "$st" != REVIEW ] || printf '. Changed again: name the commit that merged it, uak integrate %s --integrated COMMIT (a human, or any identity with a valid approval of the tip; over a reject with --reason). Not landed: uak merge lands it once approved' "$ID")";; esac
+        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
+          else printf '. Changed again: the tip has no valid approval, so it needs a review first (uak review %s by a reviewer other than its author) or a human'"'"'s decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a human'"'"'s record means)' "$ID"; fi
+          printf '. Not landed: uak merge lands it once approved'; })";; esac
       conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }
     outside=yes
     if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then

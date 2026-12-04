@@ -1,9 +1,6 @@
-# measured 2026-12-04 47269602537: Linux (suite 2) 56.5 s, macOS (suite 1) 188.6 s, Windows (windows 1) 264.4 s
-# rule: max x 1.25 rounded up, never less than max + 2 s (`ci` over Linux and macOS, `windows` over Windows)
-# UAK-260, third reject: NAMED and OTHER added. Linux runs all of them: local CPU 471 s against 302 s for the tip
-# measured, x 1.56, an estimate of 88 s. macOS runs one board of each and changed_again_after_it_landed: about x 1.17,
-# an estimate of 221 s, so ci 277. Windows runs nothing new (the same 72 cells and 3 cases; on 2 local cores the
-# Windows path took 83.2 s against 81.8 s for the tip measured), so the measured 264.4 s stands: 331 by the rule, over
-# the 300 s under which a failed file is run again (the entry of 289 before was an estimate under the rule).
-ci 277
-windows 331
+# measured 2026-12-04 47295474278
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 125.6 s (47295474278), macos 142.8 s (47295474278), windows 207.0 s (47295474278)
+# UAK-260, fourth reject: changed_again_after_it_landed builds the four reviews of the tip in both modes (not on Windows,
+# as before) and the guard pastes each `--integrated` line it meets (none on Windows's boards): Windows runs what it ran.
+ci 179
+windows 259
