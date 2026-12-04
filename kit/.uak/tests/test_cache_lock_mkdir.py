@@ -238,10 +238,17 @@ class Cache:
         return c[0] if c else None
 
     def close(self):
+        (self.d / "stop-sleepers").write_text("", encoding="utf-8")
         for p in self.procs:
             if p.poll() is None:
                 p.kill()
             p.communicate()
+
+
+def writable(func, path, _exc):
+    """rmtree's onerror: Git's object files are read-only, and Windows refuses to delete them until they are writable."""
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 
 def standin(r, where):
@@ -327,8 +334,12 @@ def twelve_cache_writers_and_four_readers(r):
 def sleeper(r, c, name):
     """A live process of the shell's own pid namespace (Git Bash: MSYS pids): its pid."""
     pid = c.base / (name + ".pid")
-    p = subprocess.Popen([r.bash, "-c", 'printf "%s\\n" "$$" > "$1.tmp" && mv "$1.tmp" "$1"; exec sleep 120', "x", pid.as_posix()],
-                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env_of(r))
+    # No exec and no pipes: Git Bash runs an exec'd program as a child that outlives a kill of bash and held the pipes
+    # open, so the cleanup waited 120 s (windows (1), run 47386637707). It ends itself when the case folder's stop is there.
+    p = subprocess.Popen([r.bash, "-c", 'printf "%s\\n" "$$" > "$1.tmp" && mv "$1.tmp" "$1"; i=0; '
+                                        'while [ ! -e "$2" ] && [ "$i" -lt 600 ]; do sleep 0.2; i=$((i + 1)); done',
+                          "x", pid.as_posix(), (c.d / "stop-sleepers").as_posix()],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env_of(r))
     c.procs.append(p)
     expect(until(lambda: lines(pid)), "the sleeper never started")
     return lines(pid)[0]
@@ -357,6 +368,7 @@ def a_live_cache_lock_is_never_reaped(r):
         expect(a and a[0].split()[0] == "1", "the waiter's put gave up (no cache, the command goes on): %r %s" % (a, err[-300:]))
         expect(c.names() == held, "H's lock is as H made it: %r, was %r" % (c.names(), held))
         expect((c.gen(), c.current()) == (gen, cur), "the waiter published nothing: gen %d current %r (was %d %r)" % (c.gen(), c.current(), gen, cur))
+        expect(not list(c.rc.glob(".tmp-*")), "the waiter left no temp folder: %r" % sorted(os.listdir(c.rc)))
         (c.d / "go.H").write_text("", encoding="utf-8")
         expect(until(lambda: lines(c.d / "end.H")), "H never ended")
         expect(lines(c.d / "end.H") == ["held"], "H still held its hour-old lock when it ended: %r" % lines(c.d / "end.H"))
@@ -522,6 +534,7 @@ def a_read_answers_when_the_cache_lock_cannot_be_taken(r):
                "from a fetch: %d %s %s" % (code, out[-300:], err[-300:]))
         expect(sorted(os.listdir(lock)) == ["o.%s.5" % live], "the live holder's lock is untouched: %r" % sorted(os.listdir(lock)))
         expect(not (rc / "current").exists(), "nothing was kept while the lock was held: %r" % sorted(os.listdir(rc)))
+        expect(not list(rc.glob(".tmp-*")), "and no temp folder of the put was left: %r" % sorted(os.listdir(rc)))
         (lock / ("o.%s.5" % live)).unlink()
         lock.rmdir()
         code, out, err = status(T0 + 3)
@@ -533,7 +546,7 @@ def a_read_answers_when_the_cache_lock_cannot_be_taken(r):
         import shutil
         shutil.copytree(f.worktrees[0] / ".uak/bin", kit)
         (kit / "lib/lock.sh").unlink()
-        shutil.rmtree(rc)
+        shutil.rmtree(rc, onerror=writable)
         for now in (T0 + 5, T0 + 6):
             code, out, err = status(now, kit)
             expect(code == 0 and "AVAILABLE=2" in out and "claims as of" not in out and "lock.sh" not in out + err,
