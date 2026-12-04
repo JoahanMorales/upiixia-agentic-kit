@@ -138,6 +138,9 @@ NO_UI_TEXT= NO_RED_TEXT= ALLOW_TESTS=no RETIRE_NAMES= DONE_TO= FOLLOWUP_TITLE= R
 REVIEW_SHA= REVIEW_VERDICT= REGISTER_REVIEWER= SMOKE_COMMAND= SECRET_PATH= SECRET_RULE= SECRET_FP= SECRET_REASON=
 DECISION_OPTION= DECISION_REVERSIBLE=no DECISION_AUTHORIZED=no DECISION_CLASS=routine
 DONE_TEXT= DECISION_TEXT= WHY_TEXT= FAILS_TEXT= COMMANDS_TEXT=
+# uak-region:begin extend-args (UAK-278: lib/plan.sh extend_args reads and checks --add and --why before any Git; the ID goes on)
+EXTEND_ID= EXTEND_ADD= EXTEND_WHY=; [ "$CMD" != extend ] || { extend_args "$@"; set -- ${EXTEND_ID:+"$EXTEND_ID"}; }
+# uak-region:end extend-args
 case "$CMD" in
   # `uak status HACK-005` was the 2nd most common uak error at Reap (8 times): accept the ID positionally.
   status) if [ "$#" -gt 0 ] && valid_id "$(norm_id "$1")"; then ID=$(norm_id "$1"); shift; fi;;

@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# Dogfooding (UAK-305): the kit's own commit-msg on the commits made in this repository, so a line that names an AI tool
+# as a co-author or as the commit's source (UAK-247) is refused here too. It hands on git's argument, the message file.
+# Fails open, as the kit's hook does when a piece is missing: no top level or no kit/.githooks/commit-msg in this
+# checkout (an old commit, a sparse tree) lets the commit through, and pre-push reads the commits again before they leave.
+set -u
+root=$(git rev-parse --show-toplevel 2>/dev/null) || exit 0
+[ -f "$root/kit/.githooks/commit-msg" ] || exit 0
+exec bash "$root/kit/.githooks/commit-msg" "$@"
