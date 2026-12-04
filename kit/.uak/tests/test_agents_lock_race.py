@@ -535,6 +535,45 @@ TESTS += [an_empty_lock_is_taken_again, a_lock_being_signed_is_never_removed, a_
           the_name_must_be_removed_first]
 
 
+def zz_diag_stress(r):  # TEMPORARY (UAK-284, CI only): the stress with every launch's outcome kept
+    t, gd = repo(r, "diag")
+    sig = r.scratch / "diag-signals"
+    sig.mkdir()
+    g = str(r.package / ".uak/bin/guard")
+    info = ["pid_max %s" % Path("/proc/sys/kernel/pid_max").read_text().strip() if Path("/proc/sys/kernel/pid_max").exists() else "no pid_max"]
+
+    def launch(k, i, start):
+        pause = (sig / ("go.%d.%d" % (k, i)))
+        pause.write_text("", encoding="utf-8")
+        payload = json.dumps({"tool_name": "Agent", "session_id": "r%d-%d" % (k, i), "tool_input": {"subagent_type": "uak-scout"}})
+        start.wait(30)
+        t0 = time.time()
+        p = subprocess.run([r.bash, g, "agent"], input=payload, capture_output=True, text=True, errors="replace", cwd=str(t),
+                           env=env_of(r, {"UAK_TEST_LOCK_PAUSE": pause.as_posix()}), timeout=120)
+        at = sig / ("go.%d.%d.at" % (k, i))
+        looks = at.read_text(encoding="utf-8").split() if at.exists() else []
+        mk = sig / ("go.%d.%d.mk" % (k, i))
+        return p.returncode, p.stderr.strip()[-120:], len(looks), looks[-3:], len(mk.read_text().splitlines()) if mk.exists() else 0, round(t0, 2), round(time.time() - t0, 2)
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
+        for k in range(20):
+            for f in ("uak-agents.active", "uak-agents.log"):
+                (gd / f).unlink() if (gd / f).exists() else None
+            start = threading.Barrier(12)
+            got = list(pool.map(lambda i: launch(k, i, start), range(12)))
+            lk = gd / "uak-agents.lock"
+            left = sorted(os.listdir(lk)) if lk.exists() else None
+            ok = sum(1 for g_ in got if g_[0] == 0)
+            if left is not None or ok == 0 or any(g_[0] not in (0, 2) for g_ in got):
+                info.append("round %d: lock left %r mtime %s date %.2f mono %.2f; %r" % (k, left, lk.stat().st_mtime if lk.exists() else "-",
+                                                                                  time.time(), time.monotonic(), got))
+    expect(len(info) == 1, " || ".join(info)[:6000])
+    return info[0]
+
+
+TESTS += [zz_diag_stress]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
