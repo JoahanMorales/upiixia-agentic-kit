@@ -844,35 +844,19 @@ idioms() { # sets rcmd
 # was (cleaned by the list's allow-list, at most 20 then "and N more"), or nothing. Why (2026-12-03): the guard dropped
 # the text of `git commit -m`, so the line was seen only after the commit existed, and a pull request body never.
 # Read, one awk for the whole command: -m (several, glued, in a cluster such as -am), --message[=] and its abbreviations,
-# --trailer, -F/--file of a regular file, -F - fed by a heredoc or a here-string, the body of "$(cat <<'EOF' … EOF)",
-# '…', "…", $'…' (\n \xHH \uHHHH …), chains, ( … ), `bash -c '…'`; gh: --body, -b, --title, -t, --body-file, -F.
-# A payload's \n and \uXXXX are read as the characters (the JSON of a harness that escapes non-ASCII text).
+# --trailer, -F/--file of a regular file (a second awk), -F - fed by a heredoc or a here-string, the body of
+# "$(cat <<'EOF' … EOF)", '…', "…", $'…' (\n \xHH \uHHHH …), chains, ( … ), if/for/{ }, `bash -c '…'`; gh: --body, -b,
+# --title, -t, --body-file, -F. A payload's \n and \uXXXX are read as the characters (the JSON of a harness that escapes
+# non-ASCII text).
 # Not read (for a commit the commit-msg hook of UAK-247 still checks the real message; a pull request's text has no
 # other check): a variable or any other substitution (kept as written, so "$MSG" names nothing), a pipe into -F -, a git
 # alias, `eval`, a file that does not exist or is not a regular file (a FIFO, /dev/…), a relative file after a `cd` or
-# under `git -C`/--git-dir/--work-tree, a file named in a command over 8 KB, gh --fill (the commits' own messages), gh pr
-# comment and review, git merge -m and git tag -m (the task names git commit and gh pr create/edit). A relative file is
-# found from the payload's cwd (the shell's), else from here. A literal "\n" typed inside a message reads as a line break.
+# under `git -C`/--git-dir/--work-tree, gh --fill (the commits' own messages), gh pr comment and review, git merge -m and
+# git tag -m (the task names git commit and gh pr create/edit). A relative file is found from the payload's cwd (the
+# shell's), else from here. A literal "\n" typed inside a message reads as a line break.
 commit_text() { # $1 the command (norm_cmd) → CT
-  # Patterns in variables: bash 3.2 misparses ( ) < > & inside ${…}.
-  local c=$1 w v f prev= files= cwd= rc prog bs='\' pq="[\"']" pend='["'"'"';&|)<>]*'
+  local c=$1 soh=$'\001' x f files= cwd= rc prog pass=1 oifs
   CT=
-  # A file is read only when it is a regular file ([ -f ], a builtin): the awk opens what this list names, no other.
-  # Words are looked at only in a command of at most 8 KB (the loop took 0.4 s more on a 135 KB heredoc, 2026-12-04);
-  # a longer command's -F FILE is left to the hook (a file the same command writes does not exist yet anyway).
-  [ "${#c}" -le 8192 ] && case "$c" in *-F*|*-[A-Za-z]*F[\ =]*|*--fi*|*--body-file*)
-    [ -z "${input:-}" ] || { json_field_var cwd "$input"; cwd=$JF; }
-    set -f; set -- $c; set +f
-    for w; do
-      v=
-      case "$prev" in -F|--file|--fil|--body-file|-[A-Za-z]*F) v=$w;; esac
-      case "$w" in --fil=*|--file=*|--body-file=*) v=${w#*=};; -F?*) v=${w#-F}; v=${v#=};; esac
-      prev=${w##*"$bs"n}
-      v=${v%%"$bs"n*}; v=${v#$pq}; v=${v%%$pend}
-      case "$v" in ''|-) continue;; /*|[A-Za-z]:[\\/]*) f=$v;; *) f=${cwd:+$cwd/}$v;; esac
-      [ ! -f "$f" ] || files=$files$f$NL
-    done;;
-  esac
   prog='
     function ct_hex(h,   v, k, x) {
       v = 0
@@ -1093,7 +1077,7 @@ commit_text() { # $1 the command (norm_cmd) → CT
       rel = (v !~ /^\// && v !~ /^[A-Za-z]:[\/\\]/)
       if (rel && (gc || CDC[c])) return
       p = (rel && CWD != "") ? CWD "/" v : v
-      if (!(p in OKF)) return
+      if (!(p in OKF)) { if (!(v in ASKED)) { ASKED[v] = 1; NEED[++NNEED] = v } return }
       t = ""; k = 0
       while (k < 5000 && (getline l < p) > 0) { t = t l "\n"; k++ }
       close(p)
@@ -1207,15 +1191,31 @@ commit_text() { # $1 the command (norm_cmd) → CT
       K0 = split(ENVIRON["CT_FILES"], L0S, "\n"); for (C0 = 1; C0 <= K0; C0++) if (L0S[C0] != "") OKF[L0S[C0]] = 1
       NC = 0; ct_parse(ct_unesc(SRC), 0, 0)
       for (C0 = 1; C0 <= NC; C0++) ct_cmd(C0)
+      if (!hits && ENVIRON["CT_PASS"] == "1") for (C0 = 1; C0 <= NNEED; C0++) printf "%c%s\n", 1, NEED[C0]
     }'
   # Through the environment (no extra process); past 16 KB through a pipe (one process more), far below the limit of an
-  # environment string (128 KB on Linux, 32767 characters on Windows).
-  if [ "${#c}" -le 16384 ]; then
-    CT=$(CT_VIA=env CT_CMD=$c CT_CWD=$cwd CT_FILES=$files awk -v mode=guard -v tag= "$TRAILERS_AWK$prog" </dev/null)
-  else
-    CT=$(printf '%s' "$c" | CT_VIA=pipe CT_CWD=$cwd CT_FILES=$files awk -v mode=guard -v tag= "$TRAILERS_AWK$prog")
-  fi
-  rc=$?
+  # environment string (128 KB on Linux, 32767 characters on Windows). A file is read only when it is a regular file
+  # ([ -f ], a builtin): with no line found, the first awk names (after \001) the files the text comes from, and a second
+  # awk reads those of them that are regular files. So a FIFO or /dev/zero is never opened, and a path is the awk's own
+  # reading of the word (quotes, spaces, any letters).
+  while :; do
+    if [ "${#c}" -le 16384 ]; then
+      CT=$(CT_PASS=$pass CT_VIA=env CT_CMD=$c CT_CWD=$cwd CT_FILES=$files awk -v mode=guard -v tag= "$TRAILERS_AWK$prog" </dev/null 2>/dev/null)
+    else
+      CT=$(printf '%s' "$c" | CT_PASS=$pass CT_VIA=pipe CT_CWD=$cwd CT_FILES=$files awk -v mode=guard -v tag= "$TRAILERS_AWK$prog" 2>/dev/null)
+    fi
+    rc=$?
+    case "$CT" in "$soh"*) [ "$pass" = 1 ] || { CT=; break; };; *) break;; esac
+    [ -z "${input:-}" ] || { json_field_var cwd "$input"; cwd=$JF; }
+    oifs=$IFS; IFS=$NL; set -f; set -- $CT; set +f; IFS=$oifs
+    for x; do
+      x=${x#"$soh"}
+      case "$x" in /*|[A-Za-z]:[\\/]*) f=$x;; *) f=${cwd:+$cwd/}$x;; esac
+      [ ! -f "$f" ] || files=$files$f$NL
+    done
+    [ -n "$files" ] || { CT=; break; }
+    pass=2
+  done
   # 1 with lines: found. 0: none. Anything else (an awk that cannot run this program): not decided here, the
   # commit-msg hook still reads the message.
   [ "$rc" = 1 ] && [ -n "$CT" ] || CT=
@@ -1236,7 +1236,7 @@ check_bash() {
   case "$cmd" in *commit*|*gh*pr*)
     case "$cmd" in *git*commit*-*|*gh*pr*-*)
       CT=
-      { . "$here/lib/trailers.sh" && commit_text "$cmd"; } 2>/dev/null
+      [ ! -f "$here/lib/trailers.sh" ] || { . "$here/lib/trailers.sh" && commit_text "$cmd"; }
       [ -z "$CT" ] || block "this command would write a line that names an AI tool as a co-author or as the source of the work into a commit message or a pull request; the kit keeps those lines out of commits and pull requests ('?' stands for a hidden or control character):$NL$CT${NL}Remove the line (from the message, the body, the title or the file named above) and run the command again. Nothing was committed or sent. Only a line that starts with such a trailer (Co-authored-by, Co-developed-by or Signed-off-by naming a tool, or Claude-Session), or that holds only \"Generated with\" a tool or a session link, is refused: a human co-author passes, and so does a sentence that mentions a tool. To stop a tool writing it, turn its attribution off in its settings (Claude Code: \"attribution\" in .claude/settings.json). A human who wants such a line on purpose writes it in their own terminal, where this guard does not run (a commit there also needs UAK_KEEP_AI_LINE=1, and it is logged).";;
     esac;;
   esac

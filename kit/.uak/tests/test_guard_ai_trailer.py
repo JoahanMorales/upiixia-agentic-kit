@@ -147,6 +147,16 @@ def a_commit_message_with_an_ai_line_is_refused(r):
                       ("git commit --file crlf.txt", AI), ('git commit -F "%s"' % (d / "msg.txt").as_posix(), CURSOR)):
         refused_naming(r, d, cmd, line, cwd=str(d))
         refused_naming(r, d, cmd, line)
+    # A path with a space and accented letters, relative and absolute (CI's temp folder is such a path on purpose).
+    odd = d / "Jos\u00e9 P\u00e9rez notes"
+    odd.mkdir()
+    (odd / "m s g.txt").write_bytes(("fix" + NL + NL + AI + NL).encode("utf-8"))
+    for cmd in ('git commit -F "Jos\u00e9 P\u00e9rez notes/m s g.txt"', "git commit --file='%s'" % (odd / "m s g.txt").as_posix(),
+                'gh pr create --title x --body-file "Jos\u00e9 P\u00e9rez notes/m s g.txt"'):
+        refused_naming(r, d, cmd, AI, cwd=str(d))
+        refused_naming(r, d, cmd, AI, ascii_only=True)
+    # Only a regular file is opened: a device is not read (and does not hang the hook).
+    expect_all(r, d, [("git commit -F /dev/zero", ALLOW), ("git commit -F sub", ALLOW)])
     # The payload's cwd is the shell's: the file read is the one there, not the one where the hook process stands.
     (d / "sub" / "msg.txt").write_bytes(("fix" + NL + NL + SESSION + NL).encode("utf-8"))
     refused_naming(r, d, "git commit -F msg.txt", SESSION, cwd=str(d / "sub"))
