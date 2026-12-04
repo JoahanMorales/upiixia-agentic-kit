@@ -143,8 +143,9 @@ def the_environment_overrides_the_recorded_values(r):
     uak(f, wt, "log", "HACK-001", "back to kept")
     expect("Harness: harness-a | Model: model-a" in event(f, "HACK-001", "back to kept"), "the next bare command: the kept ones")
     # the session hook, started by a harness there, still writes its files (its own rule, unchanged)
-    payload = '{"session_id":"s1","model":"model-hook"}'
-    r.run([r.bash, "-c", 'printf "%s" "$1" | bash .uak/bin/hook session-start >/dev/null 2>&1; true', "x", payload],
+    payload = f.base / "payload.json"  # on stdin from a file: Windows strips the quotes of a JSON argument
+    payload.write_text('{"session_id":"s1","model":"model-hook"}', encoding="utf-8")
+    r.run([r.bash, "-c", 'bash .uak/bin/hook session-start < "$1" >/dev/null 2>&1; true', "x", payload.as_posix()],
           cwd=wt, env={**BARE, "UAK_HARNESS": "harness-hook"})
     expect(kept(f, wt) == ("harness-hook\n", "model-hook\n"), "the hook writes as before: %s" % (kept(f, wt),))
     # UAK_AGENT: .uak-env wins over an inherited export (said), and UAK_ENV_OVERRIDE=1 keeps the export
@@ -239,7 +240,7 @@ def a_planted_value_is_refused_and_shown_cleaned(r):
     gd = gitdir(f, wt)
     # a control character in a kept model: not used, said with the value cleaned and where it came from
     (gd / "uak-harness").write_text("harness-a\n", encoding="utf-8")
-    (gd / "uak-model").write_text("mo\x1b[2Jdel\n", encoding="utf-8")
+    (gd / "uak-model").write_bytes(b"mo\x1b[2Jdel\r\n")  # CRLF, as Windows writes it: the CR is no character of the value
     for told_file in gd.glob("uak-told-*"):  # the claim of wt new (nothing given) already said it once
         told_file.unlink()
     res = uak(f, wt, "log", "HACK-001", "planted escape")

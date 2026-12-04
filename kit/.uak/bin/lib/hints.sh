@@ -210,7 +210,7 @@ who_hint() {
       # UAK-275: a value read from a file (planted, or written by hand) is said with the file and shown cleaned, as an
       # identity is: every byte outside the list as ?, cut at 40. One that looks like a key is never shown.
       *" $w:file "*) v=; { IFS= read -r v < "$coord_gd/uak-$w"; } 2> /dev/null || :
-        v=$(printf '%s' "${v%$'\r'}" | LC_ALL=C tr -c 'A-Za-z0-9 ._:/-' '?')
+        v=${v%$'\r'}; v=$(printf '%s' "$v" | LC_ALL=C tr -c 'A-Za-z0-9 ._:/-' '?')  # CRLF: a file written on Windows
         [ "${#v}" -le 40 ] && v="\"$v\"" || v="\"${v:0:40}...\" (cut at 40)"
         w="$w (read from $coord_gd/uak-$w, not accepted: $v; only letters, digits and . _ : / - are allowed, any other character is shown as ?; delete that file)";;
       *" $w:secret "*) w="$w (read from $coord_gd/uak-$w, not accepted: it looks like a secret, so it is not shown; delete that file)";;
