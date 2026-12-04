@@ -1412,17 +1412,19 @@ LOG_NOTE = re.compile(r"\s*\(log: [^)]*\)")
 
 def without_paths(text):
     """UI-023 (B-07): a reason shown on the page names files, never where they are on someone's disk.
-    Text between a pair of backticks is a command a person pastes and stays whole (UAK-261: `--path /api/queue` showed as
-    `--path queue`); outside the pairs, and after an unclosed backtick, the log note goes and a path keeps its last part,
-    except a path right after a backtick. The page's noPath (pages/dash/js-03-helpers.js) does the same."""
-    seg = str(text or "").split("`")
-
-    def short(i, s):
-        if i % 2 and i < len(seg) - 1:
-            return s
-        return ABSOLUTE_PATH.sub(lambda m: m.group(0) if i and not m.start() else
-                                 re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", LOG_NOTE.sub("", s))
-    return "`".join(short(i, s) for i, s in enumerate(seg)).strip()
+    The "(log: …)" note goes, then: a reason with exactly one pair of backticks around a uak command (text that starts
+    "bash .uak/bin/uak ") keeps that command whole, a command a person pastes (UAK-261: `--path /api/queue` showed as
+    `--path queue`); every path outside it, and every path of any other text, keeps its last part as on main. The gate
+    turns each backtick of the text it copies (a log line, the base's name) into a quote, so the pair is its own; one
+    backtick or three or ten leave no single pair and keep nothing. The page's noPath (pages/dash/js-03-helpers.js) reads
+    a text the same way."""
+    def short(s):
+        return ABSOLUTE_PATH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", s)
+    text = LOG_NOTE.sub("", str(text or ""))
+    seg = text.split("`")
+    if len(seg) == 3 and seg[1].startswith("bash .uak/bin/uak "):
+        return "`".join((short(seg[0]), seg[1], short(seg[2]))).strip()
+    return short(text).strip()
 
 
 # Why the merge gate handed a task to a person, as one plain sentence each (Spanish pairs in workspace.js).

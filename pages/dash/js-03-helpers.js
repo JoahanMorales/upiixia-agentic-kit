@@ -81,18 +81,19 @@
   }
   // Only the human queue is a person's job (a merge waiting for the queue is not), and reasons carry no disk path.
   function humanQueue(d) { return openHumanQueue(d.queue, d.tasks); }
-  // Text between a pair of backticks is a command a person pastes: it stays whole (UAK-261: `--path /api/queue` showed as
-  // `--path queue`). Outside the pairs (and after an unclosed backtick) the "(log: …)" note goes and a path keeps its last
-  // part; a path right after a backtick is kept. setup.py's without_paths does the same.
+  // The "(log: …)" note goes; a text with exactly one pair of backticks around a uak command ("bash .uak/bin/uak …") keeps
+  // that command whole, a command a person pastes (UAK-261: `--path /api/queue` showed as `--path queue`); every other
+  // path keeps its last part. A path counts after any character but a letter, a digit, "_", ".", ":", "/" or "\" (after
+  // "(" or "," too), as setup.py's without_paths reads it: both give the same text.
   function noPath(text) {
-    var seg = String(text || "").split("`");
-    return seg.map(function (s, i) {
-      if (i % 2 && i < seg.length - 1) return s;
-      return s.replace(/\s*\(log: [^)]*\)/g, "").replace(/(^|[\s"'=])(?:[A-Za-z]:[\\/]|\/)[^\s;,()]+/g, function (m, pre, at) {
-        if (i && !at && !pre) return m;
+    var short = function (s) {
+      return s.replace(/(^|[^\p{L}\p{N}_.:\/\\])(?:[A-Za-z]:[\\\/]|\/)[^\s;,()]+/gu, function (m, pre) {
         var parts = m.slice(pre.length).replace(/[\\/]+$/, "").split(/[\\/]/); return pre + (parts[parts.length - 1] || "…");
       });
-    }).join("`");
+    };
+    var t = String(text || "").replace(/\s*\(log: [^)]*\)/g, ""), seg = t.split("`");
+    if (seg.length === 3 && seg[1].indexOf("bash .uak/bin/uak ") === 0) return short(seg[0]) + "`" + seg[1] + "`" + short(seg[2]);
+    return short(t);
   }
   function frozenNow(d) { return !!d.freeze && d.freeze <= Math.max(d.generated, Math.floor(Date.now() / 1000)); }
   function viewHeading(v, text) { v.appendChild(h("h2", { "class": "sr-only", id: "view-h", text: text })); }

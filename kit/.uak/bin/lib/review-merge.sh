@@ -1407,37 +1407,51 @@ rm_smoke_scope() {
   RM_SMOKE_NOTE="affected $n of $total test files"
 }
 rm_prepare_candidate() {
-  local verify missing sg gl lp head sep fill=
+  local verify missing sg gl lp=' (log: ' head note pre post sep fill= tick='`'
   rm_cand_merge || return 1
   rm_gate_env
   rm_smoke_scope
+  # A backtick pair in a reason marks a command the gate wrote, and only that: the dashboard leaves it whole (noPath,
+  # without_paths) and shortens every path outside it. So no text copied into a reason here keeps a backtick: the log line
+  # (rm_gate_log), the base's name, the missing command; each backtick becomes a quote. The "(log: …)" note is the file's
+  # real path and goes in as it is: both readers drop it before they look for the pair. Why (review of UAK-261): a log
+  # line with one backtick (bash's "unexpected token `('") moved the pairs and the card cut the command again; a pair in
+  # it kept an absolute path whole on the card.
   rm_run_smoke || {
-    gl=$(rm_gate_log smoke)
-    RM_REASON="Smoke red or product unverified$gl"
+    gl=$(rm_gate_log smoke); head=${gl%"$lp"*}; note=${gl#"$head"}
+    RM_REASON=$(printf '%s' "Smoke red or product unverified$head" | tr "$tick" "'"); RM_REASON=$RM_REASON$note
     # The base has no product smoke: the init-smoke line uak start prints (smoke-init.sh suggest, read on the candidate,
     # else on this checkout) and who commits it. Any other red keeps the reason above. Why (v6.7.0, 2026-11-21): "merge
     # gate sends every PR to the human because .uak/bin/smoke-project does not exist and setup never asked for it" (UAK-261).
     # The command is between backticks: a page that shortens paths leaves it whole (the dashboard cut `--path /api/queue`
-    # to `--path queue`), and the "(log: …)" note goes last, so a page that drops it leaves no "exit 2.. " behind.
+    # to `--path queue`), and the "(log: …)" note goes last, so a page that drops it leaves no "exit 2.. " behind. A
+    # line that is not uak's, or holds a backtick or a "(log: " the readers would take for marks, gives way to the plain
+    # `uak init-smoke`, which detects the same app itself.
     if grep -Fq 'PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project' "$TXROOT/gate-smoke.log" 2>/dev/null &&
        ! git -C "$RM_BUILD" cat-file -e "$RM_BASE_TIP:.uak/bin/smoke-project" 2>/dev/null; then
       sg=$( (cd "$RM_BUILD" && bash .uak/bin/lib/smoke-init.sh suggest) 2>/dev/null | head -n 1 | tr -d '\r')
+      case "$sg" in *"$tick"*|*'(log: '*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
       [ -n "$sg" ] || sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1 | tr -d '\r')
+      case "$sg" in *"$tick"*|*'(log: '*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
       [ -n "$sg" ] || sg='bash .uak/bin/uak init-smoke'
       case "$sg" in *'/ROUTE'*) fill=' (fill in ROUTE and the command that starts the app)';; esac
-      lp=' (log: '; head=${gl%"$lp"*}; sep='. '
+      sep='. '
       case "$head" in *.) sep=' ';; esac
-      RM_REASON="Smoke red or product unverified$head$sep$BASE has no .uak/bin/smoke-project, so the gate cannot check the product. Way out: in a checkout of $BASE run \`$sg\`$fill, then a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to $BASE and pushes them; uak merge $ID then runs it${gl#"$head"}"
+      pre=$(printf '%s' "Smoke red or product unverified$head$sep$BASE has no .uak/bin/smoke-project, so the gate cannot check the product. Way out: in a checkout of $BASE run " | tr "$tick" "'")
+      post=$(printf '%s' "$fill, then a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to $BASE and pushes them; uak merge $ID then runs it" | tr "$tick" "'")
+      RM_REASON="$pre$tick$sg$tick$post$note"
     fi
     return 1; }
   verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
   [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
-  rm_run_verify "$verify" || { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
+  rm_run_verify "$verify" || {
+    gl=$(rm_gate_log verify); head=${gl%"$lp"*}; note=${gl#"$head"}
+    RM_REASON=$(printf '%s' "Verify / acceptance red$head" | tr "$tick" "'"); RM_REASON=$RM_REASON$note; rm_gate_stop; return 1; }
   rm_gate_stop
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  missing=$(rm_verify_missing)
+  missing=$(rm_verify_missing | tr "$tick" "'")
   [ -z "$missing" ] || {
     RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
   }
@@ -1489,7 +1503,10 @@ rm_cand_merge() {
          esac
          RM_REASON="Task-Base not available: the base recorded for $ID, $task_base, is in neither the history of $BASE nor the branch (the usual cause: $BASE rewritten or force-pushed, and the branch moved onto it); merging $BASE into the branch and handing in again keep that base, so this answer would come again";;
     esac
-    RM_REASON="$RM_REASON. The gate does not choose another base. Way out: a human merges the pull request on the forge, then \`bash .uak/bin/uak integrate $ID\` records it"
+    # The only backticks are the gate's pair around its command: the base's name is a branch name, which may hold one,
+    # and turns it into a quote (rm_prepare_candidate says why). $ID is a task id (valid_id): no backtick.
+    RM_REASON=$(printf '%s' "$RM_REASON. The gate does not choose another base. Way out: a human merges the pull request on the forge, then " | tr '`' "'")
+    RM_REASON="$RM_REASON\`bash .uak/bin/uak integrate $ID\` records it"
     return 1; }
   git -C "$TX" merge-base --is-ancestor "$task_base" "$RM_REVIEWED_TIP" || { RM_REASON='Task-Base is not in the current history'; return 1; }
   git -C "$TX" diff --quiet "$task_base" "$RM_REVIEWED_TIP" && { RM_REASON='The task has no implementation'; return 1; }

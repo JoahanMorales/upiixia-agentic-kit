@@ -6,7 +6,9 @@ not exist and setup never asked for it" (a project on v6.7.0, 2026-11-21): both 
 The lost Task-Base shows only when neither the base nor the branch holds it (the base rewritten, the branch moved onto
 it): merging the base and handing in again keep the recorded base, so the reason says so, and names the way out that
 works there, a human merge on the forge (a merge commit or a squash) and `uak integrate ID`. Each test pastes the
-command the reason prints and checks that the work then goes on.
+command the reason prints and checks that the work then goes on. The dashboard card keeps the command whole: a backtick
+pair marks it, and only it (a line the gate copies from the project's smoke log has its backticks as quotes, the review of
+round 2 broke the card with one and with a pair).
 Real Git, a local bare remote, the real gate; the smoke case uses the kit's real smoke and a stdlib Python server."""
 import argparse
 import importlib.util
@@ -176,12 +178,13 @@ def a_lost_task_base_names_the_way_out(r):
     return "named %s, the same after a base merge and a new hand-in; merge commit and squash integrate" % old[:7]
 
 
-def smoke_fixture(r):
-    """A sprint project with a stdlib web app and the kit's own smoke, and no .uak/bin/smoke-project on main."""
-    f = rm.fixture(r, "no-smoke", count=1)
+def smoke_fixture(r, name="no-smoke", smoke=None):
+    """A sprint project with a stdlib web app and the kit's own smoke (or SMOKE, its text), and no
+    .uak/bin/smoke-project on main."""
+    f = rm.fixture(r, name, count=1)
     seed = f.seed
     (seed / ".uak/bin/smoke-project").unlink()
-    (seed / ".uak/bin/smoke").write_bytes((r.package / ".uak/bin/smoke").read_bytes())
+    (seed / ".uak/bin/smoke").write_bytes(smoke.encode("utf-8") if smoke else (r.package / ".uak/bin/smoke").read_bytes())
     tso.stdlib_app(seed, broken=False)
     r.g(seed, "add", "-A")
     r.g(seed, "commit", "-q", "-m", "fixture: a web app, the kit's smoke, no product smoke")
@@ -248,9 +251,88 @@ def a_missing_smoke_project_names_init_smoke(r):
     return "init-smoke line printed, pasted, merged; another cause keeps today's reason"
 
 
+# ---------------------------------------------------------------- text the gate copies marks nothing
+# The line rm_gate_log picks from the project's smoke log goes into the reason, and it is the project's text: its backticks
+# must not mark anything. Review of UAK-261 (round 2): one backtick (bash's own "unexpected token `('") moved the pairs and
+# the card cut `--path /api/...` again; a pair around an absolute path kept it whole on the card, where main shortens it.
+COPIED_LINES = (
+    ("one backtick", "/home/joe/proj/run.sh: line 3: syntax error near unexpected token `(' in /home/joe/proj/run.sh"),
+    ("a pair around a path", "error: cannot find `/home/joe/proj/x.js` here"),
+    ("an unclosed backtick before a path", "error: cannot find `/home/joe/proj/x.js here"),
+    ("a path after a closing backtick", "error: cannot find `x`/home/joe/proj/x.js here"),
+    ("ten backticks", "error: ``a`` `/home/joe/b.js` ```/home/joe/c.js`"),
+)
+ECHO_SMOKE = """#!/usr/bin/env bash
+printf '%%s\\n' 'PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project; exit 2.'
+cat '%s'
+exit 2
+"""
+
+
+def a_copied_backtick_marks_nothing(r):
+    """A smoke that prints, as the line the gate picks, each line of COPIED_LINES and then the gate's own command between
+    backticks: in the terminal, the queue file, the message to the human, the card as uak dash serves it and the card
+    through without_paths, the gate's command is whole and the only one marked, and every path of the log line is
+    shortened exactly as main's two functions shorten that line (its backticks read as quotes)."""
+    line_file = r.scratch / "uak-261-copied-line.txt"
+    line_file.write_text("x\n", encoding="utf-8")
+    f = smoke_fixture(r, "copied-ticks", ECHO_SMOKE % line_file.as_posix())
+    env = {"PATH": tso.py_shim(r) + os.pathsep + r.env.get("PATH", "")}
+    suggest = r.run([r.bash, ".uak/bin/lib/smoke-init.sh", "suggest"], cwd=f.clones[0], env=env).stdout.strip()
+    expect("init-smoke --command" in suggest and "--path /" in suggest, "uak start's line has a path to keep: " + suggest)
+    f.claim(0, "HACK-001")
+    tip = rm.publish(f, 0, "HACK-001")
+    hand_in(f, 1000010)
+    rm.judge(f)
+    rm.approve(f, "HACK-001", tip)
+    root = r.package
+    setup = load_setup(root)
+    lines = COPIED_LINES + (("the gate's command itself", "error: `%s`" % suggest),)
+    fails = []
+
+    def check(ok, msg):
+        if not ok:
+            fails.append(msg)
+    with tempfile.TemporaryDirectory(prefix="uak-261-copied-") as t:
+        tmp = Path(t)
+        for n, (label, line) in enumerate(lines):
+            expect(len(line) <= 140 and "|" not in line, "%s: a line the gate copies whole" % label)
+            line_file.write_text(line + "\n", encoding="utf-8")
+            out = merge(f, 1000030 + n, env)
+            reason = human_line(out)
+            copied = line.replace("`", "'")
+            # The cards: the command whole; the log line shortened as main shortens it (both of main's functions agree on it).
+            want = main_without_paths(copied)
+            page_main = node_program(tmp, root, "console.log(JSON.stringify(mainNoPath(cfg.t)));", {"t": copied})
+            expect(page_main == want, "%s: main's page and server read the line alike: %r vs %r" % (label, page_main, want))
+            for form, text in (("dash", reason), ("setup", setup.without_paths(reason))):
+                (tmp / str(n) / form).mkdir(parents=True)
+                shown = card_under_node(root, tmp / str(n) / form, text)
+                check(shown.count(suggest) == 1, "%s (%s card): the gate's command whole, once:\n%r\nin %r" % (
+                    label, form, suggest, shown))
+                check(want in shown and "/home/joe" not in shown,
+                      "%s (%s card): the log line shortened as on main:\n%r\nin %r" % (label, form, want, shown))
+                if label == "a pair around a path":
+                    got = card_in_browser(root, tmp / str(n) / form, text, "copied-pair-%s" % form)
+                    check(got is None or (suggest in got and "/home/joe" not in got), "%s (%s) in Chromium: %r" % (label, form, got))
+            # The terminal, the message to the human, the queue file: one pair, the gate's command, byte for byte.
+            msg = [x for x in f.show("inbox/log.md").splitlines() if "Merge of HACK-001 in human queue: " in x]
+            expect(msg, "%s: a message to the human" % label)
+            for where, text in (("the terminal", reason), ("the message to the human", msg[-1])):
+                check(text.count("`") == 2 and commands_of(text) == [suggest],
+                      "%s (%s): the one pair marks the gate's command %r: %r" % (label, where, suggest, commands_of(text)))
+            q = f.show("queue/HACK-001.md")
+            check(("Reason: " + reason) in q and q.count("`") == 2, "%s (the queue file): %r" % (label, q[-400:]))
+            start = "Smoke red or product unverified: " + copied
+            check(reason.startswith(start), "%s: the gate copied the line, its backticks as quotes:\n%r\n%r" % (label, start, reason))
+    expect(not fails, "%d checks failed:\n%s" % (len(fails), "\n".join(fails)))
+    return "%d lines: the gate's command whole and alone marked, the log shortened as on main" % len(lines)
+
+
 # ---------------------------------------------------------------- the card of the dashboard
-# main's two functions, verbatim (pages/dash/js-03-helpers.js#noPath, kit/.uak/bin/lib/setup.py#without_paths): a text with
-# no backtick reads exactly as before.
+# main's two functions, verbatim (pages/dash/js-03-helpers.js#noPath, kit/.uak/bin/lib/setup.py#without_paths): the oracle.
+# A text that is not one pair around a uak command reads as main's without_paths reads it, on the page too (main's page
+# kept a path after "(", ",", ";", "-" or a backtick whole; the server shortened it: now both shorten).
 MAIN_NOPATH_JS = r"""  function noPath(text) {
     return String(text || "").replace(/\s*\(log: [^)]*\)/g, "").replace(/(^|[\s"'=])(?:[A-Za-z]:[\\/]|\/)[^\s;,()]+/g, function (m, pre) {
       var parts = m.slice(pre.length).replace(/[\\/]+$/, "").split(/[\\/]/); return pre + (parts[parts.length - 1] || "…");
@@ -265,23 +347,34 @@ def main_without_paths(text):
     return MAIN_ABSOLUTE_PATH.sub(lambda m: re.split(r"[\\/]", m.group(0).rstrip("/\\"))[-1] or "…", text).strip()
 
 
-# Rows both functions must give exactly: pairs kept whole, the text outside shortened as before.
+U = "bash .uak/bin/uak "
+# Rows both functions must give exactly: the one pair around a uak command kept whole, everything else as main's server.
 EDGE_ROWS = (
-    ("run `bash x --path /a/b` now /c/d", "run `bash x --path /a/b` now d"),
-    ("run `bash x --path /a/b and /c/d", "run `bash x --path b and d"),          # unclosed: shortened as before
-    ("a /x/y `cmd\n--path /p/q` b /m/n", "a y `cmd\n--path /p/q` b n"),           # a pair across a newline
-    ("run `a --path /x/y` then `b -C /z/w` (log: /l/m) end /k/j", "run `a --path /x/y` then `b -C /z/w` end j"),
-    ("x `` /a/b", "x `` b"),                                                      # an empty pair
-    ("`cmd`/a/b c", "`cmd`/a/b c"),                                               # a path right after a backtick
-    ("`x (log: /a)` y /b/c", "`x (log: /a)` y c"),
-    ("`C:\\x\\y` C:\\p\\q", "`C:\\x\\y` q"),
+    ("run `%sx --path /a/b` now /c/d" % U, "run `%sx --path /a/b` now d" % U),
+    ("run `%sx --path /a/b and /c/d" % U, "run `%sx --path b and d" % U),             # one backtick: nothing kept
+    ("a /x/y `%sc\n--path /p/q` b /m/n" % U, "a y `%sc\n--path /p/q` b n" % U),      # a pair across a newline
+    ("run `%sa --path /x/y` then `%sb -C /z/w` end /k/j" % (U, U),                    # two pairs: nothing kept
+     "run `%sa --path y` then `%sb -C w` end j" % (U, U)),
+    ("run `bash x --path /a/b` now /c/d", "run `bash x --path b` now d"),             # not a uak command: nothing kept
+    ("x `` /a/b", "x `` b"),                                                          # an empty pair
+    ("`%sc`/a/b c" % U, "`%sc`b c" % U),                                              # a path right after the pair
+    ("`%sx (log: /a)` y /b/c" % U, "`%sx` y c" % U),                                  # the note goes first
+    ("Smoke red: x `%sinit-smoke --path /api/q`, then (log: /p/a`b/gate.log)" % U,    # a backtick in the note's path
+     "Smoke red: x `%sinit-smoke --path /api/q`, then" % U),
+    ("`C:\\x\\y` C:\\p\\q", "`y` q"),
     ("``", "``"),
     ("`", "`"),
-    ("a ` /b/c ` d /e/f ` /g/h", "a ` /b/c ` d f ` h"),                          # two pairs and an unclosed third
+    ("a ` /b/c ` d /e/f ` /g/h", "a ` c ` d f ` h"),                                  # three backticks
+    ("error: cannot find `/home/joe/proj/x.js` here", "error: cannot find `x.js` here"),
+    ("error: ``a`` `/home/joe/b.js` ```/home/joe/c.js`", "error: ``a`` `b.js` ```c.js`"),  # ten backticks
+    ("fail (/a/b), x,/c/d; y;/e/f -/g/h", "fail (b), x,d; y;f -h"),                   # after ( , ; - as the server reads
 )
 AGREE = [a for a, _ in EDGE_ROWS] + [
     'x="/a/b" y', "C:\\Users\\me\\f.txt", "see /a/b/ now", "a\t/x/y", "/root/only", "plain words",
-    "Smoke red: x; exit 2. (log: /p/q.log)", "path '/a/b'", "`bash .uak/bin/uak integrate X-1` records it"]
+    "Smoke red: x; exit 2. (log: /p/q.log)", "path '/a/b'", "`bash .uak/bin/uak integrate X-1` records it"] + [
+    # Each character before a path (ASCII, a tab, letters and digits of other scripts, a combining mark).
+    t for c in [chr(n) for n in range(32, 127)] + ["\t", "é", "中", "٣", "²", "\u0301", "ß"]
+    for t in ("a" + c + "/x/y z", c + "/x/y", "a " + c + "C:\\x\\y z")]
 
 
 def own_texts():
@@ -395,10 +488,12 @@ def the_card_shows_the_command_whole(r):
         for key, form, got in browser:
             for c in commands_of(REASONS[key]):
                 expect(c in got, "%s (%s) in Chromium: %r not in %r" % (key, form, c, got))
-        # The two functions: the rows, the same answer on a table, and main's answer wherever a text has no backtick.
-        texts = sorted(set(own_texts() + kit_texts(root)))
+        # The two functions: the rows, the same answer on a table, and main's server's answer wherever a text is not one
+        # pair around a uak command.
+        texts = sorted(set(own_texts() + kit_texts(root) + AGREE + [line for _, line in COPIED_LINES]))
         expect(len(own_texts()) == 50 and len(kit_texts(root)) >= 20, "texts: %d of the kit" % len(kit_texts(root)))
-        plain = [x for x in texts if "`" not in x]
+        plain = [x for x in texts if not (MAIN_LOG_NOTE.sub("", x).count("`") == 2 and
+                                          re.search(r"`%s" % re.escape(U), MAIN_LOG_NOTE.sub("", x)))]
         out = node_program(tmp, root, "console.log(JSON.stringify({ rows: cfg.rows.map(noPath), agree: cfg.agree.map(noPath),"
                            " tip: cfg.plain.map(noPath), main: cfg.plain.map(mainNoPath) }));",
                            {"rows": [a for a, _ in EDGE_ROWS], "agree": AGREE, "plain": plain})
@@ -406,16 +501,20 @@ def the_card_shows_the_command_whole(r):
             expect(js == want_row and setup.without_paths(text) == want_row.strip(),
                    "row %r: page %r, server %r, want %r" % (text, js, setup.without_paths(text), want_row))
         for text, js in zip(AGREE, out["agree"]):
-            expect(js == setup.without_paths(text), "the page and the server agree on %r: %r vs %r" % (text, js, setup.without_paths(text)))
+            expect(js.strip() == setup.without_paths(text), "the page and the server agree on %r: %r vs %r" % (text, js, setup.without_paths(text)))
+        moved = 0
         for text, tip, before in zip(plain, out["tip"], out["main"]):
-            expect(tip == before, "the page reads %r as on main: %r vs %r" % (text, tip, before))
+            expect(tip.strip() == main_without_paths(text), "the page reads %r as main's server: %r vs %r" % (
+                text, tip, main_without_paths(text)))
             expect(setup.without_paths(text) == main_without_paths(text), "the server reads %r as on main" % text)
-    return "%s; %d rows, %d agree, %d texts as on main; %s" % (
-        ", ".join("%s/%s" % (k, f) for k, f, _ in served), len(EDGE_ROWS), len(AGREE), len(plain),
+            moved += before.strip() != tip.strip()
+    return "%s; %d rows, %d agree, %d texts as main's server (%d read otherwise by main's page); %s" % (
+        ", ".join("%s/%s" % (k, f) for k, f, _ in served), len(EDGE_ROWS), len(AGREE), len(plain), moved,
         ("browser, %d cards" % len(browser)) if browser else "no browser: node only")
 
 
-TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke, the_card_shows_the_command_whole)
+TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke, a_copied_backtick_marks_nothing,
+         the_card_shows_the_command_whole)
 
 
 def main():
