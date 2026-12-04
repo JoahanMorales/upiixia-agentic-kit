@@ -1,0 +1,3 @@
+ci 127
+windows 250
+# measured here 2026-12-03: 102 s under load 24 (6 cores), x1.25
