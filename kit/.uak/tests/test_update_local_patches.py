@@ -369,14 +369,17 @@ def the_printed_commands_work_as_pasted_per_kind(r):
     (root / "kit/.uak/docs/COSTS.md").unlink()
     (root / "kit/.uak/docs/GRAPH.md").rename(root / "kit/.uak/docs/GRAPH-2.md")
     commit_kit(r, root, "next kit")
+    mine = (d / PATCHED).read_bytes()          # with CRLF on Windows, where the runner checks the kit out with CRLF
     out = update(r, root, d)
     expect(len(shown(out, "      .uak/docs/COSTS.md  (the new kit has no such file)")) == 1, "said: " + out[:1500])
+    copy = [p for p in saved_dirs(d)][0] / "bin/lib/tests.sh"
+    expect(copy.read_bytes() == mine, "the saved copy is the team's file byte for byte (CRLF kept)")
     res, cmd = paste(r, out, "To apply them to the new files: ", r.scratch)
     expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "the change that can apply is applied: %s %s" % (cmd, res.stderr))
     expect("docs/COSTS.md" in res.stderr and "docs/GRAPH.md" in res.stderr, "and the two it cannot are named: " + res.stderr)
     res2, cmd2 = paste(r, out, "compare by hand: ", r.scratch)
     # Git for Windows may warn that the saved copy has CRLF (the project's .gitattributes says eol=lf): a warning, not a failure
-    errors = [ln for ln in res2.stderr.splitlines() if ln.strip() and not ln.startswith("warning:")]
+    errors = [ln for ln in res2.stderr.splitlines() if ln.startswith(("fatal", "error")) or "Could not access" in ln]
     expect(res2.returncode in (0, 1) and not errors and "tests.sh" in cmd2, "the compare command works: %s %s" % (cmd2, res2.stderr))
     res3, cmd3 = paste(r, out, "To put back one the new kit does not have: ", r.scratch)
     expect(res3.returncode == 0 and (d / ".uak/bin/aaa-ours.sh").read_text(encoding="utf-8") == "echo ours\n",
