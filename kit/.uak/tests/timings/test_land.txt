@@ -1,6 +1,7 @@
-# measured 2026-12-04 47315246455
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 72 s (47315246455: 62 s + 10 s), macos 205 s (47315246455: 190 s + 15 s), windows 172 s (47315246455: 167 s + 5 s)
-# UAK-276: measured with 15 cases (six on Windows); round 4 adds two cases off Windows (about 10 s on a Linux machine) and
-# one uak run and more rows to the cleaner case Windows runs: their seconds are added as estimated, scaled to each system.
-ci 257
-windows 215
+# measured 2026-12-04 47378306125
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 131 s (47378306125: 89 s + 42 s), macos 212 s (47378306125: 142 s + 70 s), windows 173 s (47378306125: 166 s + 7 s)
+# UAK-276 round 5: measured with 17 cases (six on Windows); round 5 adds four cases off Windows (106 s on a loaded
+# 6-core ARM machine that ran the other 17 cases in 223 s, 2.5x the Linux runner and 1.6x the macOS one; the
+# generated table is awk work, so macOS's awk gets a margin) and 12 rows to the cleaner case Windows runs: estimated, scaled.
+ci 265
+windows 217

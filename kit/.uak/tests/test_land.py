@@ -37,6 +37,16 @@ writes itself, naming the head it checked (`gh pr merge --match-head-commit`), t
                                                  title: refused before the merge (the scan reads the raw, the cleaned
                                                  and the stripped text)
   a_failing_cleaner_stops_land_in_a_sentence     an awk that fails: land says so, nothing merged, no forge call
+  a_key_split_by_anything_but_ascii_is_refused   round 5, the generated table: every kind secret_like names, split at
+                                                 its start, middle and end by every separator of a generated sample of
+                                                 code points, C0, C1, DEL and bytes that are not UTF-8, and by two
+                                                 separators: the joined text is the unsplit key (land_clean, in blocks);
+                                                 a sample through land_run --args one by one: refused
+  ordinary_reasons_are_not_refused               150 ordinary reasons (Spanish, CJK, emoji, key-like prose, SHAs, base64
+                                                 test names, typographic spaces, other scripts) land; the decided price
+  a_cleaner_failure_after_the_merge_says_so      the cleaner fails after the forge merged: its own sentence, one merge;
+                                                 the next land only records
+  a_key_split_by_anything_but_ascii_never_reaches_the_forge   the table's sample end to end, reason and title
   land_bounds_every_forge_read_in_gh_review_mode Review-Mode gh: approval_check's reads bounded too; then it lands
   land_without_gh_prints_the_manual_steps        no gh on PATH, or a remote not on GitHub: the two steps, nothing changed
   land_refuses_a_dirty_main_checkout             a tracked change in the main checkout: refused before the forge is asked
@@ -45,16 +55,19 @@ Real Git, real `uak` (claims review mode, as this repository) on local bare remo
 test_merge_train.py for the checks, wrapped by one that answers the pull request read (GH_Q_PR) and `gh pr merge` the
 way GitHub does (a merge commit pushed to the bare remote; refused when the head is not --match-head-commit).
 Windows runs six cases (WINDOWS_SET; the result line counts the others as skipped); Linux and macOS run them all.
+The cleaner's case, which Windows runs, holds a row of each class of round 5 (the generated table does not run there).
 Standard library only. Run: python3 kit/.uak/tests/test_land.py [--case NAME] [--package KIT]."""
 import argparse
 import importlib.machinery
 import importlib.util
 import os
+import random
 import re
 import shutil
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -505,7 +518,7 @@ CLEAN_HARNESS = r"""UAK_BIN=$1; LC_ALL=C; export LC_ALL UAK_BIN
 . "$UAK_BIN/lib/core.sh" && . "$UAK_BIN/lib/review-merge.sh" || exit 9
 land_run --args HACK-001 --reason define || exit 8
 while IFS= read -r line; do
-  x=$(printf "${line}x"); x=${x%x}
+  printf -v x "${line}x"; x=${x%x}
   if [ "$2" = reason ]; then
     out=$( (land_run --args HACK-001 --reason "$x" && printf 'REASON %s' "$LAND_REASON") 2>&1 ); rc=$?
     printf '%s\t%s\n' "$rc" "$(one_line "$out")"
@@ -538,6 +551,11 @@ def control_bytes(label, data):
     return text
 
 
+def ascii_only(data):
+    """The bytes of DATA that are printable ASCII (0x20 to 0x7E): what LAND_STRIP keeps."""
+    return bytes(b for b in data if 0x20 <= b <= 0x7E)
+
+
 def the_cleaner_is_byte_exact_and_counts_characters(r):
     """land_clean, byte for byte: tab, CR and LF a space; every other C0, DEL, each C1 (C2 80 to C2 9F), a lone
     continuation, a lead cut short or at the end, an overlong lead (C0 80, E0 80 80), a surrogate (ED A0 80), F4 90 and
@@ -545,8 +563,8 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
     and bidi characters `?` too; printable ASCII and 2-, 3- and 4-byte letters kept. The count is of characters and a cut
     falls between two. Through land_run --args (the shell and tools of this platform): 200 and 300 x "é" accepted,
     301 refused saying 301; a key glued after a word (the old secret_like let both through) refused, value unprinted.
-    A key split by a character that becomes `?` or a space, or by a variation selector, refused (the scan reads the raw,
-    the cleaned and the stripped text); one split by a plain space is the person's own text and passes. Through uak land:
+    A key split by any byte that is not printable ASCII, refused (the scan reads the raw, the cleaned and the joined
+    text); one split by a plain space is the person's own text and passes. Through uak land:
     a key-shaped reason, and one split by a zero-width space, refused before the forge is asked anything."""
     table = []
     for b in range(1, 32):
@@ -565,9 +583,10 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
         table.append((ok.encode("utf-8"), ok.encode("utf-8")))
     # LAND_STRIP: what became `?` or a space is deleted; a variation selector is kept in LAND_CLEAN and deleted there.
     rows = [b"<" + i + b">" for i, _ in table] + [b"a\xc3", b"a\xc3\xa9", b"", "\u2764\ufe0f".encode("utf-8"), b"a\n"]
-    want = [(b"%d" % (len(w.decode("utf-8")) + 2), b"<" + w + b">", b"<>" if w.strip(b"? ") == b"" else b"<" + w + b">") for _, w in table]
-    want += [(b"2", b"a?", b"a"), (b"2", b"a\xc3\xa9", b"a\xc3\xa9"), (b"0", b"", b""),
-             (b"2", "\u2764\ufe0f".encode("utf-8"), "\u2764".encode("utf-8")), (b"2", b"a ", b"a")]
+    # LAND_STRIP keeps exactly the printable ASCII bytes (round 5: built from what a key can hold, not from a list).
+    want = [(b"%d" % (len(w.decode("utf-8")) + 2), b"<" + w + b">", ascii_only(b"<" + i + b">")) for i, w in table]
+    want += [(b"2", b"a?", b"a"), (b"2", b"a\xc3\xa9", b"a"), (b"0", b"", b""),
+             (b"2", "\u2764\ufe0f".encode("utf-8"), b""), (b"2", b"a ", b"a")]
     got = clean_rows(r, "clean", rows)
     wrong = [(rows[i], tuple(got[i]), want[i]) for i in range(len(rows)) if tuple(got[i]) != want[i]]
     expect(not wrong, "byte for byte (input, got, want): %r" % wrong[:8])
@@ -593,6 +612,9 @@ def the_cleaner_is_byte_exact_and_counts_characters(r):
     # scan also reads the raw text and the text with those characters deleted (round 3: AKIAZ7 U+200B Q2X9... landed).
     # A key split by a plain space is the person's own text: it is not joined, and lands.
     splits = ["\u200b", "\u200d", "\ufeff", "\u00ad", "\u2066", "\ufe0f", "\u009b", "\u0085", "\x01", "\x7f", "\t", "\r", "\n"]
+    # Round 4's reviewer: these passed the list of hidden characters (and NBSP, thin and wide spaces, a combining mark).
+    splits += ["\u2065", "\ufff0", "\ufff8", "\U000e0080", "\U000e01f0", "\U0001bca1", "\u00a0", "\u2009", "\u202f",
+               "\u3000", "\u2003", "\u0301"]
     rows = [("key " + aws[:6] + c + aws[6:] + " ok").encode("utf-8") for c in splits]
     rows += [b"key " + aws[:6].encode() + b"\xff" + aws[6:].encode() + b" ok", ("used " + api[:12] + "\u200b" + api[12:]).encode("utf-8"),
              ("key " + aws[:6] + " " + aws[6:] + " ok").encode("utf-8")]
@@ -689,6 +711,293 @@ def a_failing_cleaner_stops_land_in_a_sentence(r):
     return "refused in a sentence naming awk's failure"
 
 
+# ---------------------------------------------------------------------------------- round 5: the joined text by bytes
+def key_kinds():
+    """One key of every kind secret_like (core.sh) names, built from pieces (never one literal): (kind it prints, key)."""
+    a = "a1B2c3D4e5F6g7H8i9J0"
+    return [("a private key", "-----BEGIN " + "RSA PRIVATE" + " KEY-----"),
+            ("an API key", "sk-" + "proj-" + a + "kLmN"), ("an API key", "sk-" + "svcacct-" + a),
+            ("an API key", "sk-" + "ant-" + "api03-" + a), ("an API key", "sk-" + a + "Zz"),
+            ("an API key", "sk-" + "live-" + a), ("an API key", "sk-" + "or-v1-" + a), ("an API key", "sk-" + "lf-" + a),
+            ("an API key", "sk-" + "4f6c2a1e-9b3d-4c7a-8e2f-1a2b3c4d5e6f"), ("an API key", "sk" + "_live_" + a),
+            ("an API key", "rk" + "_test_" + a), ("an API key", "sk-" + "a1b2c3d4-e5f6a7b8-c9d0e1"),
+            ("a GitHub token", "gh" + "p_" + a + "abcdefghijklmnop"), ("a GitHub token", "github" + "_pat_" + a + "_xyz"),
+            ("an AWS key", "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"), ("an AWS key", "AS" + "IA" + "Q2X9K4M1P8R3T6Z7"),
+            ("a Google key", "AI" + "za" + "Sy" + a + "abcdefghijklm"), ("a Slack token", "xo" + "xb-" + "1234567890-" + "abcdefghijkl"),
+            ("a token", "np" + "m_" + a + "abcdefghijklmnop"), ("a token", "h" + "f_" + a + "abcdefghijklmn"),
+            ("a JWT", "ey" + "JhbGciOiJIUzI1" + "." + "ey" + "JzdWIiOiIxMjM0" + "." + "SflKxwRJSMeKKF2QT4fw"),
+            ("a database URL with a password", "postgres" + "://admin:" + "s3cr3tPa55" + "@db.example.com/app"),
+            ("a database URL with a password", "mongodb+srv" + "://app:" + "Zx9" + "Qw8" + "@cluster0.example.net/x")]
+
+
+# What a separator is made of: anything with no printable ASCII byte. Representatives of each class, for the rows that
+# run through land_run --args one by one (the generated sample below runs through land_clean in blocks).
+SEP_CLASSES = ["​", " ", "́", "⁥", "￰", "\U000e0080", "\U000e01f0", "\U0001bca1", " ", " ",
+               "　", " ", "中", "\U0001f600", "\t", "\x01", "\x7f", b"\x9b", b"\xff", b"\xc0\x80", b"\xed\xa0\x80"]
+
+
+def as_bytes(x):
+    return x if isinstance(x, bytes) else x.encode("utf-8")
+
+
+def generated_separators():
+    """Every code point of U+0080-U+00FF, U+0300-U+036F, U+2000-U+206F, U+FE00-U+FE0F, U+FFF0-U+FFFF, U+1BCA0-U+1BCA3;
+    U+2800, U+3000, U+FEFF; U+E0000-U+E0FFF every 16; the first, the last and one random code point of each Unicode
+    general category this Python knows (surrogates are not UTF-8: see the invalid bytes); 500 random code points of the 17
+    planes (seed 276); every C0 byte but NUL (argv and a shell variable cannot hold it), DEL, every C1 byte alone; invalid
+    and overlong UTF-8. Each as bytes."""
+    rnd = random.Random(276)
+    cps = set(range(0x80, 0x100)) | set(range(0x300, 0x370)) | set(range(0x2000, 0x2070)) | set(range(0xFE00, 0xFE10))
+    cps |= set(range(0xFFF0, 0x10000)) | set(range(0x1BCA0, 0x1BCA4)) | {0x2800, 0x3000, 0xFEFF} | set(range(0xE0000, 0xE1000, 16))
+    by_cat = {}
+    for cp in range(0x80, 0x110000):
+        if not 0xD800 <= cp <= 0xDFFF:
+            by_cat.setdefault(unicodedata.category(chr(cp)), []).append(cp)
+    for cat in sorted(by_cat):
+        cps |= {by_cat[cat][0], by_cat[cat][-1], rnd.choice(by_cat[cat])}
+    chosen = set()
+    while len(chosen) < 500:
+        cp = rnd.randrange(17) * 0x10000 + rnd.randrange(0x10000)
+        if cp >= 0x80 and not 0xD800 <= cp <= 0xDFFF:
+            chosen.add(cp)
+    seps = [chr(cp).encode("utf-8") for cp in sorted(cps | chosen)]
+    seps += [bytes([b]) for b in range(1, 0x20)] + [b"\x7f"] + [bytes([b]) for b in range(0x80, 0xA0)]
+    seps += [b"\xc0\x80", b"\xc1\xbf", b"\xe0\x80\x80", b"\xe0\x9f\xbf", b"\xf0\x80\x80\x80", b"\xf0\x8f\xbf\xbf", b"\xed\xa0\x80",
+             b"\xed\xbf\xbf", b"\xf4\x90\x80\x80", b"\xf5", b"\xf8\x88\x80\x80\x80", b"\xfc\x84\x80\x80\x80\x80", b"\xfe", b"\xff",
+             b"\xc3", b"\xe2\x82", b"\xf0\x9f\x98"]
+    return seps, sorted(by_cat)
+
+
+def split_key(key, cuts):
+    """KEY (bytes) with each separator of CUTS ((position, separator), ...) put before that byte."""
+    out, last = b"", 0
+    for pos, sep in sorted(cuts, key=lambda c: c[0]):
+        out += key[last:pos] + sep
+        last = pos
+    return out + key[last:]
+
+
+def positions(key):
+    return (1, len(key) // 2, len(key) - 1)
+
+
+def a_key_split_by_anything_but_ascii_is_refused(r):
+    """Round 4: the scan joined a split key by deleting a LIST of hidden characters, and a key split by one the list
+    lacked (U+2065, U+FFF0, U+E0080, U+1BCA1) landed. The joined text keeps what a key can hold (printable ASCII bytes).
+    The generated table: every kind secret_like names x a split at its start, middle and end x every separator of
+    generated_separators(), and two different separators in one key. (1) Through land_clean, the cleaner land_scan
+    calls (in blocks of 60 rows, each joined to the next by "~", a byte no key here holds): the joined text of every row is the unsplit text, byte for byte. (2)
+    Through land_run --args (the reason's own scan entry, one row a run): every kind whole and split by a representative
+    of each class (also with a character that is not ASCII glued before it, which the joins' lines give a boundary),
+    two separators, 60 rows drawn from the whole sample, and the rows that only the raw or only the cleaned text holds:
+    each refused with its kind, nothing printed of the value, before anything is read from the forge."""
+    kinds = key_kinds()
+    seps, cats = generated_separators()
+    rnd = random.Random(2760)
+    rows, whole = [], []
+    for kind, key in kinds:
+        k = key.encode("ascii")
+        for pos in positions(k):
+            for sep in seps:
+                rows.append(split_key(k, [(pos, sep)]))
+                whole.append(k)
+        for _ in range(40):
+            rows.append(split_key(k, [(len(k) // 3, rnd.choice(seps)), (2 * len(k) // 3, rnd.choice(seps))]))
+            whole.append(k)
+    t0 = time.monotonic()
+    blocks = [(rows[i:i + 60], whole[i:i + 60]) for i in range(0, len(rows), 60)]
+    got = clean_rows(r, "clean", [b"~".join(b[0]) for b in blocks])
+    wrong = []
+    for (rs, ws), g in zip(blocks, got):
+        if g[2] != b"~".join(ws):
+            parts = g[2].split(b"~")
+            wrong += [(rs[i], parts[i] if i < len(parts) else None) for i in range(len(rs)) if i >= len(parts) or parts[i] != ws[i]]
+    expect(not wrong, "%d of %d rows do not join into the unsplit key (row, joined): %r" % (len(wrong), len(rows), wrong[:6]))
+    joined_s = time.monotonic() - t0
+    # (2) One by one, through the reason's scan.
+    direct, label = [], []
+    for ki, (kind, key) in enumerate(kinds):
+        k = key.encode("ascii")
+        for ci, (pre, post) in enumerate(((b"key ", b" ok"), ("año→".encode("utf-8"), "…".encode("utf-8")))):
+            direct.append((kind, key, pre + k + post))
+            for pi, pos in enumerate(positions(k)):
+                sep = as_bytes(SEP_CLASSES[(ki * 6 + pi * 2 + ci) % len(SEP_CLASSES)])
+                direct.append((kind, key, pre + split_key(k, [(pos, sep)]) + post))
+        direct.append((kind, key, b"key " + split_key(k, [(len(k) // 3, as_bytes(SEP_CLASSES[ki % len(SEP_CLASSES)])),
+                                                          (2 * len(k) // 3, as_bytes(SEP_CLASSES[(ki + 7) % len(SEP_CLASSES)]))]) + b" ok"))
+    aws = kinds[14][1].encode("ascii")
+    for sep in SEP_CLASSES:
+        direct.append(("an AWS key", kinds[14][1], b"key " + split_key(aws, [(6, as_bytes(sep))]) + b" ok"))
+    for _ in range(60):
+        kind, key = rnd.choice(kinds)
+        k = key.encode("ascii")
+        direct.append((kind, key, b"key " + split_key(k, [(rnd.choice(positions(k)), rnd.choice(seps))]) + b" ok"))
+    # Only the raw text holds this one whole (a password of Cyrillic letters around a tab: the cleaned text has a space
+    # there, the joined text no password); only the cleaned text this one (the space of a private key header is a tab).
+    raw_only = ("postgres" + "://admin:" + "пароль\tсекрет" + "@db.example.com/app").encode("utf-8")
+    clean_only = ("-----BEGIN" + "\tRSA PRIVATE" + " KEY-----").encode("ascii")
+    direct += [("a database URL with a password", "пароль", raw_only), ("a private key", "PRIVATE KEY-----", clean_only)]
+    t1 = time.monotonic()
+    got = clean_rows(r, "reason", [d[2] for d in direct])
+    bad = [(direct[i][2], g) for i, g in enumerate(got)
+           if not (g[0] == b"3" and direct[i][0].encode() in g[1] and b"secret" in g[1] and b"Nothing was merged" in g[1]
+                   and direct[i][1][len(direct[i][1]) // 2:].encode("utf-8") not in g[1])]
+    expect(not bad, "%d of %d reasons with a split key were not refused, naming the kind and not the value (row, got): %r"
+           % (len(bad), len(direct), bad[:6]))
+    return ("%d rows (%d kinds x 3 places x %d separators, %d general categories sampled, + %d with two separators) join "
+            "into the unsplit key (%.0f s); %d refused one by one through land_run --args (%.0f s)"
+            % (len(rows), len(kinds), len(seps), len(cats), 40 * len(kinds), joined_s, len(direct), time.monotonic() - t1))
+
+
+def ordinary_texts():
+    """150 reasons a person writes, in the classes where deleting what is not ASCII glues ASCII pieces together:
+    Spanish, CJK, emoji (ZWJ sequences, flags, skin tones, keycaps), key-like prefixes in prose, SHAs next to emoji and
+    CJK, base64-looking test names, typographic spaces and punctuation, other scripts."""
+    sha = "8df9a121d3e29ed5ca0b9d56ec4ff84e453adbf4"
+    return [
+        # Spanish
+        "revisé el diff y la aprobación es del árbitro", "lo integré porque la revisión ya está aprobada",
+        "el gate me lo mandó; leí el código y está bien", "aprobación del revisor; los checks están en verde ✔",
+        "corrección de la sección de diseño (página 3)", "pasó la revisión: añadí la migración de la base",
+        "ñandú, pingüino y cigüeña: nombres de prueba con acentos", "la versión 7.0 sale mañana; está listo",
+        "Revisión hecha por Ángela y Óscar; ningún cambio pendiente", "acción: fusionar; razón: la demo es a las 18:00",
+        "el autor está ausente y el árbitro aprobó el último commit", "se corrigió el título del PR según la revisión",
+        "integración pedida por el equipo de diseño (sección Ñ)", "¿listo? sí: aprobado, verde y sin conflictos",
+        "¡urgente! la demo del hackatón empieza en una hora", "MÉXICO2026: equipo de la UPIIXIA, revisión técnica",
+        "ACCIÓN INMEDIATA: CORRECCIÓN DEL MÓDULO DE PAGOS", "el módulo de autenticación pasó las pruebas en macOS",
+        "la configuración del árbol de dependencias está bien", "versión 6.9.0 → 7.0.0: cambios revisados",
+        "añadí el índice y la página de ayuda", "cambios de traducción: español, catalán y euskera",
+        "la sesión del día 4 cerró con todo en verde", "el número de tareas pendientes bajó a cero",
+        "revisión de seguridad: ninguna clave en el código", "contraseñas fuera del repo; .env ignorado",
+        "Corrección: el campo «título» ya no admite controles", "nota: el botón «Guardar» quedó a la izquierda",
+        "el diseño usa la tipografía de la guía (sección 2.1)", "la integración de Pásala quedó en main",
+        # CJK and Korean, mixed with ASCII words
+        "レビュー済み、CIは緑です", "マージしてください。approve済み", "東京チームのデモ用にlandします",
+        "ASIA地域のデモ、AWSのリージョンは東京", "テストはすべてパス、macOSとWindowsも確認済み",
+        "第2026回ハッカソン、チームA", "審查通过，CI全部通过", "合并请求已批准，作者不在线",
+        "修复了API的错误，版本7.0", "中文标题测试：功能完成", "已在macOS和Windows上测试",
+        "数据库迁移已完成，没有冲突", "리뷰 완료, 병합합니다", "테스트 통과: Linux와 macOS",
+        "한국어 제목 테스트 v2", "AKIA로 시작하는 키는 없습니다", "ASIA太平洋地域チーム、レビュー済み",
+        "ユーザーID: user123、権限: admin", "版本v7.0.0发布，修复bug", "分支feat/uak-276已审查",
+        "東京→大阪→福岡のデモ", "PR#206、承認済み", "スクリーンショットは.uak-shots/に保存",
+        "日本語とEnglishの混在テスト", "第4四半期のKPIは達成",
+        # emoji
+        "👨‍👩‍👧‍👦 family demo approved", "🏳️‍🌈 pride page merged", "👍🏽 approved by the reviewer",
+        "🇲🇽🇺🇸 two flags in the release notes", "1️⃣ first step done, 2️⃣ next", "✅ green, 🚀 ship it",
+        "🔥 hotfix for the login page", "🐛 bug fixed in parser", "🎉 release 7.0 ready",
+        "👩🏻‍💻 dev reviewed it", "😀😀😀 all checks green", "🧪 tests added for the cleaner",
+        "❤️ thanks to the reviewers", "⚠️ only docs changed", "📦 package bumped to 7.0.1",
+        "🙏🏾 merged with the approval of judge", "🤖➡️👤 a human lands it", "🍕 demo at 18:00",
+        "🧑‍🔬 the scientist persona page", "⭐ starred by the team",
+        # key-like prefixes in prose
+        "the AWS key prefix AKIA… never appears in the code", "claves de AWS que empiezan con AKIA: ninguna aquí",
+        "rotamos la clave ASIA… del entorno de pruebas", "usé sk-learn 1.4 en el análisis",
+        "probé sk-learn-model-v2 con más datos", "el token ghp… se rotó ayer", "tokens de GitHub (ghp_…) fuera del repo",
+        "el prefijo xoxb- es de Slack; no hay ninguno", "eyJ… es el inicio de un JWT; no lo pegué",
+        "postgres://… sin contraseña en la documentación", "npm_… y hf_… están en el gestor de secretos",
+        "AIza… era la clave de Maps; está rotada", "la clave sk-… no está en el log", "risk-évaluation del módulo",
+        "task-categorización revisada",
+        # SHAs next to emoji, CJK and arrows
+        "merged at " + sha + " ✅", "✅" + sha, "コミット" + sha + "を確認", "→" + sha + "←",
+        "head " + sha[:7] + "🚀 approved", "合并" + sha[:12] + "完成", sha[:7] + "→" + sha[7:14] + " rebased",
+        "tip 8df9a12…614f6a0 green", "base d166a598e4b5 ✔ head 8df9a121", "🔀" + sha[:10] + "🔀",
+        "review of " + sha[:7] + " — approved", "“" + sha + "” is the tip", "sha256:9f86d081884c7d659a2feaa0c55ad015 ✔",
+        "run 47378306125 → green", "commit «8df9a121» aprobado",
+        # base64-looking test names and identifiers
+        "test_aGVsbG8gd29ybGQ_ñandú passes", "dGVzdA==→ok", "the_cleaner_is_byte_exact ✔ a_landing_carries ✔",
+        "QUJDREVGR0hJSktMTU5PUA·test", "fixture_ZXhhbXBsZQ_café", "case_MTIzNDU2Nzg5MA–renamed",
+        "eyJ0ZXN0IjoxfQ es un fixture", "user_id_9f2c·session_7a1b", "a1B2c3D4e5F6 → b2C3d4E5f6G7",
+        "token_de_prueba_xxxxxxxx (marcador)", "AbCdEfGhIjKlMnOp·QrStUvWx", "SGVsbG8sIFdvcmxkIQ — base64 de un saludo",
+        "test-ñ-01, test-é-02, test-ü-03", "caso_número_42 pasó", "UUID 4f6c2a1e-9b3d-4c7a-8e2f-1a2b3c4d5e6f ✔",
+        # typographic spaces and punctuation
+        "approved by judge", "7 000 rows checked", "see section 3.2", "“quoted” and ‘single’ — dashes – too",
+        "wait… it is fine", "« guillemets » and „low quotes“", "a wide　space", "soft­hyphen in a word",
+        "non‑breaking hyphen", "ellipsis…then text", "bullet • list • items", "x² + y² = z²", "5 × 3 ÷ 2 ≈ 7.5",
+        "price: 100 € or £ 90", "© 2026 UPIIXIA ™",
+        # other scripts
+        "проверено, можно сливать", "Ревью пройдено, CI зелёный", "έλεγχος ολοκληρώθηκε", "مراجعة مكتملة، الدمج الآن",
+        "הבדיקה הושלמה", "समीक्षा पूरी हुई", "ตรวจสอบแล้ว ผ่าน", "kiểm tra xong, hợp nhất", "Überprüfung abgeschlossen, grün",
+        "Ελληνικά and English mixed v2", "İstanbul ekibi onayladı", "Zażółć gęślą jaźń: test", "Ærø og Øresund: OK",
+        "Ђорђе је прегледао", "ქართული ტესტი",
+    ]
+
+
+def ordinary_reasons_are_not_refused(r):
+    """Deleting what is not ASCII glues the ASCII pieces around it. 150 ordinary reasons of every class where that glue
+    could make a key out of prose (above) go through land_run --args: none is refused, each lands as itself. The price of
+    the rule, measured and decided (a refusal asks the person to reword a reason; a miss leaks a key): text with no
+    spaces (Japanese, Chinese) whose ASCII pieces glue into a key shape, "ASIA" then 16 capitals or digits across CJK
+    letters, is refused, naming the kind, and a space or a word between them lands."""
+    texts = ordinary_texts()
+    expect(len(texts) == 150 and len(set(texts)) == 150, "150 different texts: %d (%d different)" % (len(texts), len(set(texts))))
+    glued = "ASIA地域のAWSとGCPとAZUREのSLA99"
+    texts += [glued, glued.replace("の", " ")]
+    got = clean_rows(r, "reason", [t.encode("utf-8") for t in texts])
+    refused = [(texts[i], g) for i, g in enumerate(got[:150]) if g[0] != b"0"]
+    expect(not refused, "%d of 150 ordinary reasons refused: %r" % (len(refused), refused[:8]))
+    expect(got[150][0] == b"3" and b"an AWS key" in got[150][1], "the decided price: CJK glue into a key shape is refused: %r" % got[150])
+    expect(got[151][0] == b"0", "with spaces it lands: %r" % got[151])
+    return "150 ordinary reasons landed; CJK glue into an AWS key shape refused (decided), with spaces landed"
+
+
+# An awk that fails for land_clean's program only once the forge merged (the stand-in's pr-merged exists).
+FAILING_AWK_AFTER_MERGE = r"""#!/usr/bin/env bash
+case "$*" in *"# land_clean (review-merge.sh)"*) [ ! -f "$MOCK_DIR/pr-merged" ] || { echo "awk: stand-in failure" >&2; exit 2; };; esac
+exec "$REAL_AWK" "$@"
+"""
+
+
+def a_cleaner_failure_after_the_merge_says_so(r):
+    """The cleaner fails after the forge was asked to merge (and merged): land says so in its own sentence (the merge
+    was asked; nothing recorded; run it again), exit 3, one merge call; the next land, with a working awk, only records."""
+    f = scene(r, "land-awk-after")
+    before = claims_tip(r, f)
+    bin_dir = r.scratch / "failing-awk-after"
+    bin_dir.mkdir()
+    (bin_dir / "awk").write_text(FAILING_AWK_AFTER_MERGE, encoding="utf-8", newline="\n")
+    os.chmod(str(bin_dir / "awk"), 0o755)
+    env = {"REAL_AWK": shutil.which("awk", path=r.env["PATH"]), "PATH": bin_dir.as_posix() + os.pathsep + r.env["PATH"]}
+    out = land(r, f, env=env)
+    text = both(out)
+    expect(out.returncode == 3 and "land HACK-001: its text cleaner (awk) failed (awk: stand-in failure) after the merge was "
+           "asked of the forge. Nothing was recorded: run land HACK-001 again once awk works" in text
+           and "Nothing was merged" not in text, "the sentence after the merge: rc %d %s" % (out.returncode, text[-1500:]))
+    expect(len(merge_calls(r)) == 1 and (r.mock / "pr-merged").exists(), "one merge asked and done: %s" % merge_calls(r))
+    expect(tmt.state(r, f, "HACK-001") == "REVIEW" and claims_tip(r, f) == before, "nothing recorded")
+    out = land(r, f, now=1003100)
+    steps = [l.split(" | ", 1)[1].split(":", 1)[0] for l in step_lines(out)]
+    expect(out.returncode == 0 and steps == ["merged already", "fetched", "recorded"] and len(merge_calls(r)) == 1,
+           "the next land only records, no second merge: rc %d %s %s" % (out.returncode, both(out)[-1500:], merge_calls(r)))
+    expect(tmt.state(r, f, "HACK-001") == "INTEGRATED", "recorded")
+    return "the sentence after the merge, rc 3, one merge; the next land recorded it"
+
+
+def a_key_split_by_anything_but_ascii_never_reaches_the_forge(r):
+    """The generated table's sample end to end: a key split by U+2065, U+FFF0, U+E0080, U+1BCA1, NBSP, a combining mark
+    or two different separators, in the reason (all seven) and in the title (four): refused, no merge asked, the base
+    and claims unchanged."""
+    f = scene(r, "land-split-any")
+    before = claims_tip(r, f)
+    aws = "AK" + "IA" + "Z7Q2X9K4M1P8R3T6"
+    seps = [("⁥", ""), ("￰", ""), ("\U000e0080", ""), ("\U0001bca1", ""), (" ", ""), ("́", ""),
+            (" ", "\U000e01f0")]
+    for i, (a, b) in enumerate(seps):
+        key = aws[:4] + a + aws[4:12] + b + aws[12:]
+        out = land(r, f, args=["--reason", "key " + key + " ok"])
+        expect(out.returncode == 3 and "an AWS key" in both(out) and "reason" in both(out) and aws[12:] not in both(out),
+               "a key split by %r in the reason is refused: rc %d %s" % (a + b, out.returncode, both(out)[-1200:]))
+        nothing_changed(r, f, "a split key in the reason", claims_before=before)
+        if i in (0, 2, 4, 6):
+            (r.mock / "pr-title").write_text("HACK-001: " + key, encoding="utf-8")
+            out = land(r, f)
+            expect(out.returncode == 3 and "an AWS key" in both(out) and "title" in both(out) and aws[12:] not in both(out),
+                   "a key split by %r in the title is refused: rc %d %s" % (a + b, out.returncode, both(out)[-1200:]))
+            nothing_changed(r, f, "a split key in the title", claims_before=before)
+            (r.mock / "pr-title").write_text(TITLE, encoding="utf-8")
+    expect(not merge_calls(r), "no merge asked: %s" % merge_calls(r))
+    return "7 reasons and 4 titles refused before the merge"
+
+
 def land_bounds_every_forge_read_in_gh_review_mode(r):
     """Review-Mode gh (the marathon template): approval_check reads the pull request and its reviews from the forge.
     Each of those reads is bounded by UAK_FORGE_READ_SECONDS as land's own; a forge that hangs is forge-unread in about
@@ -781,7 +1090,9 @@ CASES = [land_merges_and_records_an_approved_green_pr, land_is_refused_to_an_age
          a_second_land_finishes_after_the_forge_merged, a_squash_on_the_forge_is_recorded_as_the_reviewers,
          land_refuses_a_secret_and_cleans_control_characters, the_cleaner_is_byte_exact_and_counts_characters,
          a_landing_carries_no_control_character, a_split_key_is_refused_in_the_title_and_the_reason,
-         a_failing_cleaner_stops_land_in_a_sentence, land_bounds_every_forge_read_in_gh_review_mode,
+         a_failing_cleaner_stops_land_in_a_sentence, a_key_split_by_anything_but_ascii_is_refused,
+         ordinary_reasons_are_not_refused, a_cleaner_failure_after_the_merge_says_so,
+         a_key_split_by_anything_but_ascii_never_reaches_the_forge, land_bounds_every_forge_read_in_gh_review_mode,
          land_without_gh_prints_the_manual_steps, land_refuses_a_dirty_main_checkout]
 # Windows spawns git and bash about six times slower than Linux (about 37 s a case on run 47258574028): the landing, the
 # refusal of an agent, the refusals of an unapproved head and of a red check (land never merges unapproved or red work
