@@ -1,5 +1,4 @@
-# measured 2026-12-04 47297364735
-# That run had the first 8 cases: macOS 70 s, Linux 37 s, Windows 202 s. The 5 cases added after the review (on a loaded machine
-# here: 85 s against 131 s for those 8) scale it to about macOS 115 s and Windows 380 s; each times 1.25. Measure again on the next run.
-ci 144
-windows 475
+# measured 2026-12-04 47387403032
+# That run (13 cases): Linux 73 s, macOS 189 s, Windows 514 s (one case failed on a CRLF warning, fixed since); each times 1.25.
+ci 237
+windows 643

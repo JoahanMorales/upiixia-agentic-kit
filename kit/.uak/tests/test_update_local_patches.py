@@ -375,7 +375,9 @@ def the_printed_commands_work_as_pasted_per_kind(r):
     expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "the change that can apply is applied: %s %s" % (cmd, res.stderr))
     expect("docs/COSTS.md" in res.stderr and "docs/GRAPH.md" in res.stderr, "and the two it cannot are named: " + res.stderr)
     res2, cmd2 = paste(r, out, "compare by hand: ", r.scratch)
-    expect(res2.returncode in (0, 1) and not res2.stderr.strip() and "tests.sh" in cmd2, "the compare command works: %s %s" % (cmd2, res2.stderr))
+    # Git for Windows may warn that the saved copy has CRLF (the project's .gitattributes says eol=lf): a warning, not a failure
+    errors = [ln for ln in res2.stderr.splitlines() if ln.strip() and not ln.startswith("warning:")]
+    expect(res2.returncode in (0, 1) and not errors and "tests.sh" in cmd2, "the compare command works: %s %s" % (cmd2, res2.stderr))
     res3, cmd3 = paste(r, out, "To put back one the new kit does not have: ", r.scratch)
     expect(res3.returncode == 0 and (d / ".uak/bin/aaa-ours.sh").read_text(encoding="utf-8") == "echo ours\n",
            "the put-back command works for the added file: %s %s" % (cmd3, res3.stderr))
