@@ -8,6 +8,7 @@
     python3 scripts/ci_select.py issue --sha SHA --run-id ID --repo OWNER/REPO [--apply]
     python3 scripts/ci_select.py tested --sha SHA --repo OWNER/REPO --run-id ID [--github-env FILE]   # the merge train's run of SHA
     python3 scripts/ci_select.py browser-install --dir DIR --playwright X.Y.Z [--node-playwright X.Y.Z] [--github-env FILE]
+    python3 scripts/ci_select.py readme              # the job docs: the test that reads README.md (images, links to the guides)
     python3 scripts/ci_select.py browser-check       # Chromium launches from Python's Playwright (and Node's, with UAK_TEST_NODE_PLAYWRIGHT)
 
 Why: every push of every pull request paid the whole matrix (19 jobs, macOS 15 to 19 minutes, Windows 17 to 26, plus the
@@ -15,7 +16,7 @@ wait for a runner). Two tiers: a pull request runs the whole suite on Linux and,
 adds or edits, the tests that name a command or a library it touches (the selector of `smoke --affected`, kit/.uak/bin/lib/
 tests.sh, WITHOUT its escalation to the whole suite: a shared file is listed as "runs on main") and a fixed portability set
 (kit_lint.PORTABILITY_SET). Main, tags and merge-train candidates (uak-train/**) run the whole matrix; main runs no test job
-again for a commit whose candidate passed (tier `tested`). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
+again for a commit whose candidate passed (tier `tested`). A push of main or a pull request that changes only documents (a regular .md under docs/ but not docs/media/ or docs/video/, or a top-level .md, that no test names; never anything under kit/) runs tier `docs`: the checks, not the matrix (UAK-273). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
 import argparse
 import json
 import os
@@ -41,6 +42,7 @@ TIMINGS_PREFIX = "kit/.uak/tests/timings/"
 FORCE_PREFIXES = (".github/workflows/",)
 FORCE_FILES = ("scripts/ci_select.py", "kit/.uak/bin/lib/tests.sh")
 RED_TITLE = "main is red at "
+MATRIX_TIERS = ("full", "tested")   # the tiers whose run proves the code of main: the whole matrix ran on it (here or on its candidate)
 NOT_COUNTED = ("ci", "red-main")   # jobs that are not the matrix: the gate and the issue job
 # UAK-169: a failed file runs once more only when the second run fits.
 RETRY_MAX_S = 300             # a file whose timing entry is over this fails the job on its first failure
@@ -55,17 +57,44 @@ def tests_on_disk(kit=None):
 
 
 # ---- the diff -------------------------------------------------------------------------------------------------------
+class Changed(list):
+    """[(status, path)] and, from the same git diff, `.modes`: {path: (old mode, new mode)} (000000 = absent). A list built by hand has none."""
+    modes = None
+
+
+def _parse_raw(raw):
+    """`git diff --raw -z --no-renames` output -> Changed. Raises ValueError for an entry it cannot read."""
+    parts = raw.decode("utf-8", "replace").split("\0")
+    out = Changed()
+    out.modes = {}
+    i = 0
+    while i < len(parts) - 1:
+        head = parts[i]
+        if not head:
+            i += 1
+            continue
+        fields = head.lstrip(":").split()
+        if not head.startswith(":") or len(fields) != 5 or i + 1 >= len(parts):
+            raise ValueError("unreadable diff entry %r" % head[:80])
+        out.append((fields[4][:1], parts[i + 1]))
+        out.modes[parts[i + 1]] = (fields[0], fields[1])
+        i += 2
+    return out
+
+
 def changed_files(repo, base, head):
-    """[(status, path)] of what HEAD brings against the merge base with BASE (renames are a delete and an add)."""
+    """Changed: what HEAD brings against the merge base with BASE (renames are a delete and an add), with the file modes."""
     def git(*a):
         return subprocess.run(["git", "-C", str(repo)] + list(a), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     mb = git("merge-base", base, head)
     start = mb.stdout.decode().strip() if mb.returncode == 0 and mb.stdout.strip() else base
-    out = git("-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", "-z", start, head)
+    out = git("-c", "core.quotePath=false", "diff", "--raw", "--no-renames", "-z", start, head)
     if out.returncode != 0:
         raise SystemExit("ci_select: git diff %s %s failed: %s" % (start, head, out.stderr.decode(errors="replace").strip()))
-    parts = out.stdout.decode("utf-8", "replace").split("\0")
-    return [(parts[i][:1], parts[i + 1]) for i in range(0, len(parts) - 1, 2) if parts[i]]
+    try:
+        return _parse_raw(out.stdout)
+    except ValueError as exc:
+        raise SystemExit("ci_select: git diff %s %s: %s" % (start, head, exc))
 
 
 def forced_by(changed):
@@ -75,11 +104,85 @@ def forced_by(changed):
     return ""
 
 
-def decide(event, labels, dispatch_tier, changed, ref="", tested=""):
-    """('full'|'first'|'tested', why). Push and tags: the second tier. A pull request: the first, unless the label or the files say
-    otherwise. A push of main to a commit a merge train's candidate already passed (`tested`, that run's URL): nothing runs again."""
+# UAK-273: a change of documents only runs the checks, not the matrix. The rule is a short allow-list; anything outside it keeps the
+# tier it had, and a doubt is the full tier. A document is a REGULAR file (git mode 100644 on both sides of the change: no symlink,
+# no executable, no gitlink, no change of mode) whose name ends in `.md` as written (`.MD`, `.markdown`, `.txt`, images, JSON, HTML
+# and scripts are not), under docs/ but not under docs/media/ (the README shows those images: test_readme.py reads their paths out
+# of README.md, no test names the files) or docs/video/ (test_tutorial_video.py reads the folder), or a top-level `.md`; and no test
+# names it (the selector of smoke --affected answers `-`). Nothing under kit/ is one. A NEW top-level .md that no test names is a
+# document on purpose: nothing reads a file nobody names, and the docs job runs the linter and test_readme.py on it.
+DOC_PATHS = ("docs/",)
+DOC_NOT_PATHS = ("docs/media/", "docs/video/")
+DOC_STATUSES = ("A", "M", "D")     # a type change (a link in place of a file), or anything else, is not a document edit
+REGULAR = "100644"
+ABSENT = "000000"
+_MODES_OF = {"A": (ABSENT, REGULAR), "M": (REGULAR, REGULAR), "D": (REGULAR, ABSENT)}
+
+
+def _document_path(path):
+    if not path or any(c in path for c in "\\\t\r\n\0") or path.startswith("/") or ".." in path.split("/"):
+        return False
+    if not path.endswith(".md") or path.endswith("/"):
+        return False
+    if "/" not in path:
+        return len(path) > 3 and not path.startswith(".")
+    return path.startswith(DOC_PATHS) and not path.startswith(DOC_NOT_PATHS)
+
+
+def docs_only(changed, kit=None, modes=None):
+    """True only when `changed` ([(status, path)]) is not empty, every file is a document (see above; `modes` is {path: (old, new)}
+    from the same git diff, and a missing or unreadable mode is not a document) and no test file names it. A deleted document counts as
+    a changed one. Any doubt, or a selector that fails, is False."""
+    if not changed or not isinstance(modes, dict):
+        return False
+    paths = []
+    for item in changed:
+        try:
+            status, path = item
+        except (TypeError, ValueError):
+            return False
+        if status not in DOC_STATUSES or not _document_path(path) or tuple(modes.get(path) or ()) != _MODES_OF[status]:
+            return False
+        paths.append(path)
+    kit = kit or KIT
+    try:
+        if not tests_on_disk(kit):
+            return False   # nothing to ask: not a kit that can say a file is read by no test
+        answers = _affected(sorted(set(paths)), kit)
+    except (SystemExit, Exception):  # noqa: BLE001
+        return False
+    if set(answers) != set(paths):
+        return False
+    return all(rows and all(t == "-" for t, _ in rows) for rows in answers.values())
+
+
+def pushed_files(repo, before, after):
+    """[(status, path)] of a push, `before..after` of the event. Raises ValueError for a before the run cannot trust: empty, all
+    zeros, not in the fetched history, or not an ancestor of the new tip (a force push), and for any failure of the diff."""
+    before, after = (before or "").strip(), (after or "").strip()
+    if not before or set(before) == {"0"} or not after:
+        raise ValueError("no usable before (%r)" % before)
+
+    def git(*a):
+        return subprocess.run(["git", "-C", str(repo)] + list(a), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if git("cat-file", "-e", before + "^{commit}").returncode != 0:
+        raise ValueError("before %s is not in the fetched history" % before)
+    if git("merge-base", "--is-ancestor", before, after).returncode != 0:
+        raise ValueError("before %s is not an ancestor of %s (a force push)" % (before, after))
+    out = git("-c", "core.quotePath=false", "diff", "--raw", "--no-renames", "-z", before, after)
+    if out.returncode != 0:
+        raise ValueError("git diff failed: %s" % out.stderr.decode(errors="replace").strip()[-200:])
+    return _parse_raw(out.stdout)
+
+
+def decide(event, labels, dispatch_tier, changed, ref="", tested="", kit=None, modes=None):
+    """('full'|'first'|'tested'|'docs', why). Push and tags: the second tier. A pull request: the first, unless the label or the files
+    say otherwise. A push of main to a commit a merge train's candidate already passed (`tested`, that run's URL): nothing runs again.
+    A push of main, or a pull request, that changes only documents (docs_only): the tier `docs`, the checks and no matrix."""
     if event == "push" and ref == "refs/heads/main" and tested:
         return "tested", "this commit was tested by %s: the whole matrix passed there (a merge train's candidate, uak merge)" % tested
+    if event == "push" and ref == "refs/heads/main" and not forced_by(changed) and docs_only(changed, kit, modes if modes is not None else getattr(changed, "modes", None)):
+        return "docs", _docs_why(changed)
     if event == "push":
         return "full", "a push to %s runs the whole matrix" % (ref or "main or a tag")
     if event == "workflow_dispatch":
@@ -91,7 +194,14 @@ def decide(event, labels, dispatch_tier, changed, ref="", tested=""):
     path = forced_by(changed)
     if path:
         return "full", "the change touches %s (the workflow or the selector itself)" % path
+    if docs_only(changed, kit, modes if modes is not None else getattr(changed, "modes", None)):
+        return "docs", _docs_why(changed)
     return "first", "a pull request runs the first tier"
+
+
+def _docs_why(changed):
+    return ("only documents changed (%d file%s: regular .md under docs/ but not docs/media/ or docs/video/, or a top-level .md, that no test names): the checks run, not the matrix"
+            % (len(changed), "" if len(changed) == 1 else "s"))
 
 
 # ---- the selection --------------------------------------------------------------------------------------------------
@@ -245,7 +355,7 @@ def predict(sel):
 
 def matrices(tier, sel, full_shards=None, full_windows=None):
     """The job matrices the workflow runs: {"shards": [{os, n, tests, checks}], "wshards": [{n, tests}]}."""
-    if tier == "tested":   # the commit's whole matrix already passed on its candidate branch: no job runs it again
+    if tier in ("tested", "docs"):   # tested: the whole matrix passed on its candidate branch. docs: the checks job runs, no suite and no Windows job
         return {"shards": [], "wshards": []}
     linux = full_shards or lint.ci_shards(4)
     shards = [dict(s, os="ubuntu-latest", checks=s["n"] == 1) for s in linux]
@@ -271,6 +381,9 @@ def report(tier, why, changed, sel, m, markdown=False):
     lines = ["%stier: %s (%s)" % (h, tier, why), "changed files: %d" % len(changed)]
     if tier == "full":
         lines.append("the whole matrix runs (%d jobs): nothing is left for main" % job_count(m))
+        return "\n".join(lines) + "\n"
+    if tier == "docs":
+        lines.append("only documents changed: the job `docs` runs scripts/kit_lint.py, scripts/kit_hashes.py --check, scripts/gen_harness.py --check and the README's test; no suite, no macOS, no Windows job")
         return "\n".join(lines) + "\n"
     if tier == "tested":
         lines.append("no test job runs: the same commit already passed the whole matrix on its candidate branch")
@@ -300,7 +413,7 @@ def report(tier, why, changed, sel, m, markdown=False):
 
 
 def github_output(tier, why, m):
-    planned = ["discover"] + (["suite"] if m["shards"] else []) + (["windows"] if m["wshards"] else [])
+    planned = ["discover"] + (["docs"] if tier == "docs" else []) + (["suite"] if m["shards"] else []) + (["windows"] if m["wshards"] else [])
     return "tier=%s\nreason=%s\nplanned=%s\nshards=%s\nwshards=%s\n" % (tier, why.replace("\n", " "), ",".join(planned),
                                                                        json.dumps(m["shards"], separators=(",", ":")), json.dumps(m["wshards"], separators=(",", ":")))
 
@@ -1090,16 +1203,16 @@ def job_outcome(job):
     return "time limit" if limit and ran >= limit - 90 else "cancelled"
 
 
-def plan_issue(sha, failed_jobs, failed_both, pr, open_issues, run_url, ci_result="success", causes=None, attempt=1):
+def plan_issue(sha, failed_jobs, failed_both, pr, open_issues, run_url, ci_result="success", causes=None, attempt=1, tier="full"):
     """What to do about the issue of a red main, as data: create one, add to the open one, close it, or nothing. The issue is
     closed only by a run whose `ci` job succeeded (a run cancelled by hand, or one that failed without a named job, closes
-    nothing). `causes` = {job: failed|time limit|slow runner|set-up}; a file that failed both times needs no re-run, any other
+    nothing). A run of tier `docs` ran no matrix on the code, so it closes nothing: only `full` and `tested` do (UAK-273). `causes` = {job: failed|time limit|slow runner|set-up}; a file that failed both times needs no re-run, any other
     failure is not confirmed until the failed jobs ran again (attempt 2 of the run)."""
     short = sha[:7]
     causes = causes or {}
     existing = next((i for i in open_issues if i.get("title", "").startswith(RED_TITLE)), None)
     if not failed_jobs:
-        if existing and ci_result == "success":
+        if existing and ci_result == "success" and tier in MATRIX_TIERS:
             return {"action": "close", "number": existing["number"], "body": "main is green again at %s (%s). Closing." % (short, run_url)}
         return {"action": "none"}
     lines = ["The whole matrix failed at %s (%s)." % (short, run_url), "", "Failed jobs:"]
@@ -1201,6 +1314,7 @@ def cmd_issue(argv):
     ap.add_argument("--results", help="the folder of the jobs' result JSON files (artifacts)")
     ap.add_argument("--ci-result", default="success", help="the result of the run's `ci` job (needs.ci.result): only success closes the issue")
     ap.add_argument("--attempt", type=int, default=1, help="the run's attempt (github.run_attempt): 2 or more is a re-run of the failed jobs")
+    ap.add_argument("--tier", default="full", help="the tier discover chose (needs.discover.outputs.tier): a run of tier docs ran no matrix and never closes the issue")
     ap.add_argument("--apply", action="store_true", help="open, comment or close the issue; without it the plan is only printed")
     a = ap.parse_args(argv)
     rows = _gh("api", "repos/%s/actions/runs/%s/jobs" % (a.repo, a.run_id), "--paginate", "--jq", ".jobs[] | {name, conclusion, started_at, completed_at}")
@@ -1230,7 +1344,7 @@ def cmd_issue(argv):
             pr = None
     listing = _gh("issue", "list", "--repo", a.repo, "--state", "open", "--search", RED_TITLE + " in:title", "--json", "number,title")
     plan = plan_issue(a.sha, failed, both, pr, json.loads(listing or "[]"), "https://github.com/%s/actions/runs/%s" % (a.repo, a.run_id),
-                      ci_result=a.ci_result, causes=causes, attempt=a.attempt)
+                      ci_result=a.ci_result, causes=causes, attempt=a.attempt, tier=a.tier)
     print(json.dumps(plan, indent=2))
     if not a.apply or plan["action"] == "none":
         return 0
@@ -1241,6 +1355,14 @@ def cmd_issue(argv):
     else:
         _gh("issue", "close", str(plan["number"]), "--repo", a.repo, "--comment", plan["body"])
     return 0
+
+
+# ---- the README's test, for the job `docs` (UAK-273) ------------------------------------------------------------------
+def cmd_readme(argv):
+    """Run the test that reads README.md (its images and its links to the guides) from the repository's root. It is a subcommand
+    because kit_lint forbids a workflow that names a test file (the discovery lists them)."""
+    test = ROOT / "kit" / ".uak" / "tests" / ("test_" + "readme.py")
+    return subprocess.run([sys.executable, str(test)], cwd=str(ROOT)).returncode
 
 
 # ---- the browser of the kit's CI (UAK-195) ---------------------------------------------------------------------------
@@ -1356,28 +1478,37 @@ def cmd_browser_install(argv):
 # ---- the command line ------------------------------------------------------------------------------------------------
 def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
-    commands = {"run": cmd_run, "gate": cmd_gate, "issue": cmd_issue, "tested": cmd_tested, "browser-check": cmd_browser_check, "browser-install": cmd_browser_install}
+    commands = {"run": cmd_run, "gate": cmd_gate, "issue": cmd_issue, "tested": cmd_tested, "browser-check": cmd_browser_check, "readme": cmd_readme, "browser-install": cmd_browser_install}
     if argv and argv[0] in commands:
         return commands[argv[0]](argv[1:])
     ap = argparse.ArgumentParser(description="the files a pull request runs on macOS and Windows, and the predicted seconds")
     ap.add_argument("base", nargs="?")
     ap.add_argument("head", nargs="?")
     ap.add_argument("--repo", default=str(ROOT), help="the Git repository to diff (default: this one)")
-    ap.add_argument("--changed", action="append", default=[], metavar="'S<TAB>PATH'", help="a changed file instead of a diff, for tests")
+    ap.add_argument("--changed", action="append", default=[], metavar="'S<TAB>PATH[<TAB>OLDMODE<TAB>NEWMODE]'", help="a changed file instead of a diff, for tests (without modes it is never a document)")
     ap.add_argument("--event", default="pull_request")
     ap.add_argument("--ref", default="")
     ap.add_argument("--labels", default="", help="the pull request's labels, comma separated")
     ap.add_argument("--dispatch-tier", default="", help="workflow_dispatch input: full or first")
     ap.add_argument("--tested-run", default="", help="the URL of the merge train's run that already tested this commit (ci_select.py tested)")
+    ap.add_argument("--before", help="a push: the `before` of the event; the changed files are before..after (empty, all zeros or unreadable: the whole matrix)")
+    ap.add_argument("--after", default="HEAD", help="a push: the new tip (default HEAD)")
     ap.add_argument("--full-shards", help="JSON of the suite's shards (kit_lint.py --ci-shards), used on the second tier")
     ap.add_argument("--full-windows", help="JSON of the Windows shards (kit_lint.py --ci-windows), used on the second tier")
     ap.add_argument("--github-output", action="store_true", help="print tier, reason, shards and wshards for $GITHUB_OUTPUT")
     ap.add_argument("--summary", action="store_true", help="print the markdown for the job summary")
     a = ap.parse_args(argv)
     if a.changed:
-        changed = [tuple(c.split("\t", 1)) for c in a.changed]
+        rows = [c.split("\t") for c in a.changed]
+        changed = Changed((r[0], r[1]) for r in rows if len(r) >= 2)
+        changed.modes = {r[1]: (r[2], r[3]) for r in rows if len(r) == 4}
     elif a.base and a.head:
         changed = changed_files(a.repo, a.base, a.head)
+    elif a.event == "push" and a.before is not None:
+        try:
+            changed = pushed_files(a.repo, a.before, a.after)
+        except ValueError:   # any doubt about the diff of a push: the whole matrix, as before UAK-273
+            changed = []
     elif a.event in ("push", "workflow_dispatch") and not (a.base or a.head):
         changed = []
     else:
