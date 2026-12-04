@@ -1,0 +1,3 @@
+# UAK-254: two real installs (sprint, marathon) and about 100 runs of the installed guard; provisional, 3 s on a 6-core ARM board
+ci 30
+windows 180
