@@ -1,3 +1,2 @@
-# measured locally 2026-12-04, to be set from CI
 ci 120
 windows 300

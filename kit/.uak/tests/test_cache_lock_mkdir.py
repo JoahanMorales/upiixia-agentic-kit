@@ -114,12 +114,13 @@ if [ "$what" = put ]; then rc_put "$tx" write; c=$?; else rc_lock; c=$?; [ "$c" 
 printf '%s %s\n' "$c" $(($(date +%s) - s)) > "$d/answer.$n"
 '''
 
-# A waiter stopped at its first look at DEAD's pid (kill -0), until $d/go.NAME exists; then rc_lock and a hold.
-PAUSED = HEAD + r'''n=$1 dead=$2
-kill() { if [ "${2:-}" = "$dead" ] && [ ! -e "$d/at.$n" ]; then : > "$d/at.$n"; w "$d/go.$n"; fi; builtin kill "$@"; }
-rc_lock; printf '%s\n' "$?" > "$d/took.$n"
-w "$d/out.$n"
-if rc_held; then echo held > "$d/end.$n"; else echo lost > "$d/end.$n"; fi
+# A waiter stopped at its first look at DEAD's pid (kill -0), until $d/go.NAME exists; then rc_lock and a hold. Its name
+# is pn, not n or me: the override runs inside uak_lock_take and would read that function's locals.
+PAUSED = HEAD + r'''pn=$1 dead=$2
+kill() { if [ "${2:-}" = "$dead" ] && [ ! -e "$d/at.$pn" ]; then : > "$d/at.$pn"; w "$d/go.$pn"; fi; builtin kill "$@"; }
+rc_lock; printf '%s\n' "$?" > "$d/took.$pn"
+w "$d/out.$pn"
+if rc_held; then echo held > "$d/end.$pn"; else echo lost > "$d/end.$pn"; fi
 rc_unlock
 '''
 
