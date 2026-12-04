@@ -364,7 +364,7 @@ def _split(tests, n, seconds=None):
 WINDOWS_SETUP_S = 15
 WINDOWS_BOUND_S = 30 * 60
 WINDOWS_MARGIN = 0.80
-WINDOWS_MAX_SHARDS = 16   # 25 jobs a commit on main, the cap the human set on 2026-12-01 (13 and 22 since 2026-11-24: the 13 were full
+WINDOWS_MAX_SHARDS = 20   # 29 jobs a commit on main, the cap the human set on 2026-12-03 (16 and 25 since 2026-12-01; 13 and 22 since 2026-11-24: the 13 were full
                           # at 1444 to 1445 s each): discover (1) + 4 shards x 2 OS (8) + these. Only the count the margin needs is used.
 
 
