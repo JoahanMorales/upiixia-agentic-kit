@@ -786,15 +786,18 @@ def timed_driver(ctx, text):
 
 
 def a_match_costs_the_same_in_a_longer_message(ctx):
-    """The same 500 matches, alone and followed by 300 KB of plain text: a scan that reads the rest of the message at
-    each match (`${text#*"$p"}`, or a copy of the rest) pays 500 times the 300 KB (2.4 times slower with 100 KB, a
-    mutant measured on 2026-12-04); this one reads a window of 12 KB per match (1.2 times). A ratio of times on the
-    same machine, so a slow or loaded machine does not change it."""
+    """The same 500 matches alone, after 300 KB of plain text and before it: a scan that reads the text before each
+    match again (`${text#*"$p"}` on main: 234 s for these 500 alone, measured 2026-12-04) or the rest after it (a copy of
+    the rest per match: 2.4 times slower with 100 KB after, a mutant) pays it at every match; this one reads a window of
+    12 KB per match (1.2 to 1.5 times; the mutant 6 times with 300 KB). Ratios of times on the same machine, so a slow or loaded machine does not
+    change them."""
     matches = "\n".join("password: process.env.DB_PASSWORD_%d ok" % i for i in range(500))
     plain = ("the build passed and the parser keeps the last line of the file " * 4700)[:300000]
-    alone, padded = timed_driver(ctx, matches), timed_driver(ctx, matches + "\n" + plain)
-    said = "500 matches: %.2f s alone, %.2f s with 300 KB after them" % (alone, padded)
-    expect(padded < 1.6 * alone + 0.2, said)
+    alone = timed_driver(ctx, matches)
+    after = timed_driver(ctx, matches + "\n" + plain)
+    before = timed_driver(ctx, plain + "\n" + matches)
+    said = "500 matches: %.2f s alone, %.2f s with 300 KB after them, %.2f s after 300 KB" % (alone, after, before)
+    expect(after < 2 * alone + 0.3 and before < 2 * alone + 0.3, said)   # the mutant: 6 times
     return said
 
 

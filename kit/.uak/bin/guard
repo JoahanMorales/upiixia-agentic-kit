@@ -1032,71 +1032,292 @@ strip_prose() {
 check_prompt() {
   text=$1
   hit=
-  local m= tok rest seg p v s r after sym='*[0-9!@#$%^&*_+?~-]*' sep pre n c
-  # A key starts at a word boundary. sk-: a documented prefix (OpenAI proj/svcacct/admin/None, Anthropic ant,
-  # OpenRouter or-v1, Langfuse lf; sk_live_/rk_test_: Stripe), `sk-` and 32 or more letters and digits, or a UUID.
-  # Otherwise a body that mixes in digits counts only when a run of 16 or more letters and digits holds one: a random
-  # key does, a name does not. Why: "task-assignment-notification-service" (audit, Oct 2026) and
-  # "use sk-learn-<digits>-<letters> model" (2026-12-03) were blocked as keys.
-  # Each grep runs only when its literal prefix is in the text (case is a builtin; most messages have none).
-  case "$text" in *sk-*|*sk_*|*rk_*)
-    m=$(grep -Eo '(^|[^A-Za-z0-9])((sk-(proj|ant|live|test|svcacct|admin|None|lf|or-v1)[-_]|[sr]k_(live|test)_)[A-Za-z0-9_-]{16,}|sk-([A-Za-z0-9]{32,}|([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}))' <<< "$text")
-    case "$text" in *sk-*) [ -n "$m" ] ||
-      while IFS= read -r tok; do
-        rest=${tok#*sk-}
-        while [ -n "$rest" ]; do
-          seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
-          case "$seg" in *[0-9]*) [ "${#seg}" -lt 16 ] || { m=$tok; break 2; };; esac
-        done
-      done <<< "$(grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}' <<< "$text")";;
+  local m= at= t dec= pass src hits tok rest seg b l r num key x y f p v s w q cur abs ms mode ph lk rem arg a ok nosym W e qp long K nk tl pos ci co \
+    sep pre n c four i ch re re_shape re_pw re_var re_auth re_user \
+    P_LP='(' P_RP=')' P_GT='>' sym='*[0-9!@#$%^&*_+?~-]*'   # ( ) > as variables: bash 3.2 misparses them inside ${…}
+  # A hook gives the message as JSON, where a newline is the two characters \n: the first word of every line but the
+  # first then follows the letter n, and no word boundary saw it (2026-12-04: `line one\n` and a key, or `\npassword:
+  # hunter2!`, reached the agent). A text with a backslash is read twice, as it came and with \n, \r, \t and \/ read as
+  # JSON reads them; a finding in either holds it back. Builtins up to SHORT (see the top), one awk past it.
+  case "$text" in *\\*)
+    if [ "${#text}" -le "$SHORT" ]; then dec=${text//\\n/$NL}; dec=${dec//\\r/ }; dec=${dec//\\t/ }; dec=${dec//\\\//\/}
+    else dec=$(awk '{ gsub(/\\n/, "\n"); gsub(/\\[rt]/, " "); gsub(/\\\//, "/"); print }' <<< "$text"); fi
+    [ "$dec" != "$text" ] || dec=;;
+  esac
+  # Shapes that are a secret by themselves: an address with a password (postgres://, mysql://, mongodb+srv://, redis://,
+  # https://user:pass@host), a JWT, npm, Hugging Face and SendGrid tokens, and secret-scan's cloud secret on its line.
+  re_shape='[A-Za-z][A-Za-z0-9+.-]*://[^ :/@]*:[^ @/]+@|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|npm_[A-Za-z0-9]{36}|hf_[A-Za-z0-9]{30,}|SG\.[A-Za-z0-9_-]{16,}\.[A-Za-z0-9_-]{16,}'
+  re_shape=$re_shape'|([Aa][Ww][Ss]_[Ss][Ee][Cc][Rr][Ee][Tt]_[Aa][Cc][Cc][Ee][Ss][Ss]_[Kk][Ee][Yy]|[Aa][Ww][Ss]_[Ss][Ee][Ss][Ss][Ii][Oo][Nn]_[Tt][Oo][Kk][Ee][Nn]|[Aa][Cc][Cc][Oo][Uu][Nn][Tt][Kk][Ee][Yy])[[:space:]"'"'"'=:]+[A-Za-z0-9+/=]{40,}'
+  # The key word and what joins it to its value (the value is read after the match, from its line).
+  re_pw='(contrase(n|ñ|Ñ|\\u00f1|\\u00d1)a|password|passwd|clave)["'"'"'`]?([[:space:]]+(de|of|for|del|para)[[:space:]]+[^[:space:]]+)?[[:space:]]*(:|=|[[:space:]](es|is|was|era|sera|será|serÁ|ser\\u00e1|ser\\u00c1|sudo|root|admin)[[:space:]:=]+)[[:space:]]*'
+  re_var='(export[[:space:]]+)?([A-Z][A-Z0-9_]*_(KEY|TOKEN|SECRET)|[Ss][Ee][Cc][Rr][Ee][Tt]_[Kk][Ee][Yy]|[Aa][Ww][Ss]_[Ss][Ee][Cc][Rr][Ee][Tt]_[Aa][Cc][Cc][Ee][Ss][Ss]_[Kk][Ee][Yy]|[Aa][Ww][Ss]_[Ss][Ee][Ss][Ss][Ii][Oo][Nn]_[Tt][Oo][Kk][Ee][Nn])["'"'"']?[[:space:]]*='
+  re_auth='[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]["'"'"']?[[:space:]]*[:=][[:space:]]*[fF]?["'"'"'`]?([Bb][Ee][Aa][Rr][Ee][Rr]|[Bb][Aa][Ss][Ii][Cc]|[Tt][Oo][Kk][Ee][Nn])?[[:space:]]*'
+  re_user='[[:space:]](-u|--user)[[:space:]=]*["'"'"']?'
+  for pass in 1 2; do
+    if [ "$pass" = 1 ]; then t=$text; else [ -n "$dec" ] || break; t=$dec; fi
+    m= at= qp=-1 nk= tl=${#t}
+    # Keys. A key starts at a word boundary, except sk-proj-, sk-svcacct-, sk-ant- and sk- with 20 letters and digits,
+    # which may follow anything (`Bearer%20`): the shapes secret_like (lib/core.sh) and secret-scan read
+    # (test_secret_lists_agree.py), and what this scan read before, never their placeholder of x's (blocked here
+    # before). An sk- run no prefix matched is a key unless it is a name, as secret_like reads it: a run of 16 letters
+    # and digits with a digit is a key, "sk-learn-<digits>-<letters>" a name. Why: "task-assignment-notification-
+    # service" (audit, Oct 2026) and "use sk-learn-<digits>-<letters> model" (2026-12-03) were blocked as keys.
+    # Each grep runs only when its literal prefix is in the text (case is a builtin; most messages have none).
+    case "$t" in *sk-*|*sk_*|*rk_*)
+      m=$(grep -Eo 'sk-(proj|svcacct|ant)[-_][A-Za-z0-9_-]{16,}|sk-[A-Za-z0-9]{20,}|(^|[^A-Za-z0-9])(sk-(live|test|admin|None|lf|or-v1)[-_][A-Za-z0-9_-]{16,}|sk-([A-Za-z0-9]+-)?[0-9A-Fa-f]{8}(-[0-9A-Fa-f]{4}){3}-[0-9A-Fa-f]{12}|[sr]k_(live|test)_[A-Za-z0-9_-]{16,})' <<< "$t")
+      m=${m%%"$NL"*}
+      case "$m" in [sr]k[-_]*) ;; ?*) m=${m#?};; esac
+      case "$m" in '') ;; [sr]k_*) hit='Stripe key';; *) hit='API key';; esac
+      [ -n "$hit" ] || case "$t" in *sk-*)
+        while IFS= read -r tok; do
+          b=${tok#*sk-} key=
+          if [ "${#b}" -gt 256 ]; then key=y
+          else case "$b" in *[0-9]*)
+            case "$b" in [A-Za-z][A-Za-z][A-Za-z]*) ;; *) key=y;; esac
+            rest=$b num=
+            while [ -z "$key" ] && [ -n "$rest" ]; do
+              seg=${rest%%[-_]*}; rest=${rest#"$seg"}; rest=${rest#[-_]}
+              l=${seg%%[0-9]*}; r=${seg#"$l"}   # the letters it starts with, and the rest
+              if [ -z "$r" ]; then   # a word: lower case, Capitalized or CAPITALS
+                case "$l" in *[!a-z]*) case "$l" in *[!A-Z]*) case "$l" in
+                  [A-Z]*) case "${l#?}" in *[!a-z]*) key=y;; esac;;
+                  *) key=y;; esac;; esac;; esac
+              else
+                case "$r" in *[!0-9]*) key=y;; esac
+                if [ -n "$key" ]; then :
+                elif [ -z "$l" ]; then   # a number under 16 digits, one of 5 or more at most
+                  [ "${#r}" -lt 16 ] || key=y
+                  [ "${#r}" -lt 5 ] || [ -z "$num" ] || key=y
+                  [ "${#r}" -lt 5 ] || num=y
+                else [ "${#l}" -le 3 ] && [ "${#r}" -le 4 ] || key=y; fi   # V2, api03
+              fi
+            done;;
+          esac; fi
+          [ -z "$key" ] || { m=${tok#"${tok%%sk-*}"}; hit='API key'; break; }
+        done <<< "$(grep -Eo '(^|[^A-Za-z0-9])sk-[A-Za-z0-9_-]{20,}' <<< "$t")";;
+      esac;;
     esac
-    m=${m%%"$NL"*}
-    case "$m" in [sr]k[-_]*) ;; ?*) m=${m#?};; esac
-    case "$m" in '') ;; [sr]k_*) hit='Stripe key';; *) hit='API key';; esac;;
-  esac
-  [ -n "$hit" ] || case "$text" in *gh[pousr]_*|*github_pat_*)
-    m=$(grep -Eo 'gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,}' <<< "$text") && hit='GitHub token';;
-  esac
-  [ -n "$hit" ] || case "$text" in *AKIA*|*ASIA*) m=$(grep -Eo 'AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}' <<< "$text") && hit='AWS key';; esac
-  [ -n "$hit" ] || case "$text" in *AIza*) m=$(grep -Eo 'AIza[0-9A-Za-z_-]{35}' <<< "$text") && hit='Google API key';; esac
-  [ -n "$hit" ] || case "$text" in *xox*) m=$(grep -Eo 'xox[abprs]-[A-Za-z0-9-]{10,}' <<< "$text") && hit='Slack token';; esac
-  [ -n "$hit" ] || case "$text" in *'PRIVATE KEY-----'*) m=$(grep -Eo -- '-----BEGIN [A-Z ]*PRIVATE KEY-----' <<< "$text") && hit='private key';; esac
-  # A password is a whole word, then `:`, `=`, or the word is/es/of sudo…, then a value with a digit or a symbol:
-  # "the password reset email is broken" is a bug report (audit: blocked, and so was "La contraseña es obligatoria").
-  # The prefilter folds ASCII case as grep -i does in the C locale.
-  # A value that is code or a placeholder is not a password (2026-12-03, a friend of the maintainer, again and again:
-  # `password = os.getenv("DB_PASSWORD")`, `password: ********`): a lookup (getenv(, process.env., ENV[, os.environ),
-  # ${NAME}, $NAME, <words>, a run of * or x, an identifier with no digit, a length rule (min-8-caracteres). It still
-  # counts when it holds a comma or its line goes on with a quote: a default such as `|| "hunter2!"` is a password.
-  [ -n "$hit" ] || case "$text" in *[Pp][Aa][Ss][Ss][Ww]*|*[Cc][Ll][Aa][Vv][Ee]*|*[Cc][Oo][Nn][Tt][Rr][Aa][Ss][Ee]*)
-    while IFS= read -r p; do
-      v=${p##*[[:space:]:=]}   # the value, as `sed 's/.*[[:space:]:=]//'` read it before
-      case "$v" in $sym) ;; *) continue;; esac
-      s=${v#[\"\'\`]}; s=${s%[;,]}; s=${s%[\"\'\`]}
-      after=${text#*"$p"}; after=${after%%"$NL"*}; after=${after%%'\n'*}
-      case "$v" in *,*) m=$p; hit='password'; break;; esac
-      case "$after" in *[\"\'\`]*) m=$p; hit='password'; break;; esac
-      case "$s" in *getenv\(*|*process.env.*|*ENV\[*|*os.environ*) continue;; esac
-      r=$s
-      case "$r" in '${'*'}') r=${r#??}; r=${r%?};; '$'*) r=${r#?};; '<'*'>') r=${r#?}; r=${r%?}; r=${r//-/_};; esac
-      case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) continue;; esac
-      case "$s" in *[!*]*) ;; *) continue;; esac
-      case "$s" in *[!xX]*) ;; *) continue;; esac
-      grep -Eiq '^(min|max)(imo|imum|ima)?[-_]?[0-9]{1,3}[-_]?(caracteres|caracter|characters|character|chars|char|digitos|digits|letras|letters)$' <<< "$s" && continue
-      m=$p; hit='password'; break
-    done <<< "$(grep -Eio '(^|[^A-Za-z])(contrase(n|ñ|\\u00f1)a|password|passwd|clave)([[:space:]]+(de|of|for|del|para)[[:space:]]+[^[:space:]]+)?[[:space:]]*(:|=|[[:space:]](es|is|sudo|root|admin)[[:space:]:=]+)[[:space:]]*[^[:space:]]{6,}' <<< "$text")"
-    case "$m" in [A-Za-z]*) ;; ?*) m=${m#?};; esac;;
-  esac
+    [ -n "$hit" ] || case "$t" in *gh[pousr]_*|*github_pat_*)
+      m=$(grep -Eo 'gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}' <<< "$t") && hit='GitHub token';;
+    esac
+    [ -n "$hit" ] || case "$t" in *AKIA*|*ASIA*) m=$(grep -Eo 'AKIA[0-9A-Z]{16}|ASIA[0-9A-Z]{16}' <<< "$t") && hit='AWS key';; esac
+    [ -n "$hit" ] || case "$t" in *AIza*) m=$(grep -Eo 'AIza[0-9A-Za-z_-]{35}' <<< "$t") && hit='Google API key';; esac
+    [ -n "$hit" ] || case "$t" in *xox*|*xapp-*)
+      m=$(grep -Eo 'xox[abprs]-[A-Za-z0-9-]{10,}|xapp-[A-Za-z0-9-]{10,}' <<< "$t") && hit='Slack token';;
+    esac
+    # A private key's header anywhere before PRIVATE KEY (secret_like's rule; a PGP block ends in "KEY BLOCK-----").
+    [ -n "$hit" ] || case "$t" in *'-----BEGIN '*'PRIVATE KEY'*)
+      f=${t%%-----BEGIN *}; x=${t:${#f}}; x=${x%%PRIVATE KEY*}; x=${x%-----BEGIN *}
+      m='-----BEGIN ' at=$((${#f} + ${#x})) hit='private key';;
+    esac
+    [ -n "$hit" ] || case "$t" in *://*|*eyJ*|*npm_*|*hf_*|*SG.*|*[Aa][Ww][Ss]_*|*[Aa][Cc][Cc][Oo][Uu][Nn][Tt][Kk][Ee][Yy]*)
+      m=$(grep -Eo "$re_shape" <<< "$t") && { m=${m%%"$NL"*}; case "$m" in
+        *://*) hit='address with a password';; eyJ*) hit='JWT';; npm_*) hit='npm token';; hf_*) hit='Hugging Face token';;
+        SG.*) hit='SendGrid key';; [Aa][Cc][Cc]*) hit='cloud secret key';; *) hit='AWS secret key';; esac; };;
+    esac
+    # A value after a key word (pw), and after a variable, an Authorization header or curl -u (val). grep finds where
+    # each is joined to its value, in the order of the text; the value is read after that place. The text is kept in
+    # pieces of 4 KB (K) and a place is read in at most three of them: bash copies a variable each time it reads it, so
+    # a read of the whole text per match grew with matches times length (`${text#*"$p"}`: 16 to 23 s for 100 KB,
+    # review of UAK-251).
+    for src in pw val; do
+      [ -z "$hit" ] || break
+      hits=
+      if [ "$src" = pw ]; then
+        case "$t" in *[Pp][Aa][Ss][Ss][Ww]*|*[Cc][Ll][Aa][Vv][Ee]*|*[Cc][Oo][Nn][Tt][Rr][Aa][Ss][Ee]*) hits=$(grep -Eio "$re_pw" <<< "$t");; esac
+      else
+        # Never looked for before: read in the text as JSON reads it, so a hook's \n is never part of a value.
+        [ "$pass" = 2 ] || [ -z "$dec" ] || continue
+        re=
+        case "$t" in *_KEY*|*_TOKEN*|*_SECRET*|*[Ss][Ee][Cc][Rr][Ee][Tt]_[Kk][Ee][Yy]*|*[Aa][Ww][Ss]_[Ss]*) re=$re_var;; esac
+        case "$t" in *[Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]*) re=${re:+$re|}$re_auth;; esac
+        case "$t" in *curl*) re=${re:+$re|}$re_user;; esac
+        [ -z "$re" ] || hits=$(grep -Eo "$re" <<< "$t")
+      fi
+      [ -n "$hits" ] || continue
+      if [ -z "$nk" ]; then   # and three empty pieces after the last
+        K=(); nk=0 i=0; while [ "$i" -lt "$tl" ]; do K[nk]=${t:i:4096}; nk=$((nk + 1)); i=$((i + 4096)); done
+        K[nk]= K[nk+1]= K[nk+2]=
+      fi
+      pos=0
+      while IFS= read -r p; do
+        [ -n "$p" ] || continue
+        # No match has an anchor: the next one is the first place of it from the end of the last one.
+        if [ "${#p}" -gt 4096 ]; then cur=${t:pos}; pre=${cur%%"$p"*}
+        else
+          while :; do
+            ci=$((pos / 4096)) co=$((pos % 4096)); cur=${K[ci]:co}${K[ci+1]-}${K[ci+2]-}; pre=${cur%%"$p"*}
+            [ "${#pre}" -ge "${#cur}" ] && [ "$((ci + 3))" -lt "$nk" ] || break
+            pos=$((pos + ${#cur} - ${#p} + 1))   # not in these pieces: on from where it could still start
+          done
+        fi
+        [ "${#pre}" -lt "${#cur}" ] || { m=$p hit=secret; break; }
+        ms=$((pos + ${#pre})) pos=$((pos + ${#pre} + ${#p}))
+        ci=$((pos / 4096)) co=$((pos % 4096)); cur=${K[ci]:co}${K[ci+1]-}${K[ci+2]-}; abs=$pos
+        # A value is read in the next 4 KB of the text (W): one that runs past them is held back.
+        if [ "$src" = pw ]; then
+          # `is`, `es`, `was`, `era`, `será` (and sudo, root, admin) make a sentence: the value is held back whatever
+          # its shape, unless it is a placeholder. After `:` or `=` code and field names pass (UAK-251).
+          x=$p; while :; do case "$x" in *[[:space:]:=]) x=${x%?};; *) break;; esac; done
+          case "$x" in *[[:space:]][Ee][Ss]|*[[:space:]][Ii][Ss]|*[[:space:]][Ww][Aa][Ss]|*[[:space:]][Ee][Rr][Aa]|*[[:space:]][Ss][Ee][Rr][Aa]|*[[:space:]][Ss][Ee][Rr]á|*[[:space:]][Ss][Ee][Rr]Á|*[[:space:]][Ss][Ee][Rr]\\[Uu]00[EeCc]1|*[[:space:]][Ss][Uu][Dd][Oo]|*[[:space:]][Rr][Oo][Oo][Tt]|*[[:space:]][Aa][Dd][Mm][Ii][Nn]) mode=sentence;;
+            *) mode=code;; esac
+          w=${cur:0:4097}
+        else
+          case "$p" in
+            [[:space:]]*) mode=user
+              # curl's -u: only on a line that runs curl before it.
+              i=$((ms + 1 > 4096 ? ms + 1 - 4096 : 0)); ci=$((i / 4096)) co=$((i % 4096))
+              x=${K[ci]:co}${K[ci+1]-}; x=${x:0:ms+1-i}; y=${x%"$NL"*}; [ "${#y}" -lt "${#x}" ] && x=${x:${#y}}
+              case "$x" in *curl[[:space:]]*) ;; *) continue;; esac;;
+            [Aa][Uu][Tt][Hh][Oo][Rr][Ii][Zz][Aa][Tt][Ii][Oo][Nn]*) mode=auth;;
+            *) mode=var;;
+          esac
+          w=${cur:0:4097}
+          if [ "$mode" = var ]; then
+            case "$w" in =*) continue;; esac   # `==` compares
+            w=${w#"$P_GT"}; w=${w#"${w%%[![:space:]]*}"}
+          fi
+        fi
+        # The value: up to a space (in a header or after -u, up to a quote too: `"Bearer " + token`), and when it
+        # opens with a quote, also what the quotes hold up to the closing one on its line (c).
+        q= c= lk= nosym= ok= W=${#cur}; [ "$W" -le 4097 ] || W=4097
+        case "$mode" in
+          auth|user) w=${w#[\"\'\`]}; v=${w%%[[:space:]\"\'\`]*};;
+          *) v=${w%%[[:space:]]*}
+            case "$w" in [\"\'\`]*)
+              q=${w:0:1}; x=${w#?}; c=${x%%"$q"*}
+              if [ "${#c}" -lt "${#x}" ]; then case "$c" in *"$NL"*|*'\n'*) q= c=;; esac; else q= c=; fi;;
+            esac;;
+        esac
+        long=; [ "$W" -le 4096 ] || [ "${#v}" -lt "${#w}" ] || long=y
+        case "$mode" in
+          code|sentence)
+            case "$v" in $sym) ;; *) nosym=y;; esac
+            s=${v#[\"\'\`]}; s=${s%[;,]}; s=${s%[\"\'\`]};;   # as before
+          var) if [ -n "$q" ]; then s=$c; else s=${v%[;,]}; fi;;
+          user) case "$v" in *:*) s=${v#*:};; *) continue;; esac;;
+          *) s=$v;;
+        esac
+        # A lookup passes only when the value IS the lookup: getenv(…), process.env.NAME, ENV[…], os.environ[…] or
+        # os.environ.get(…), the four that passed as code before, each of one name; it ends where the call or the name
+        # ends, and what follows is judged as a value (`getenv(x)hunter2` passed as code, review of UAK-251).
+        [ "$mode" = sentence ] || while :; do
+          case "$s" in
+            os.environ\[*) x=${s#os.environ?}; arg=${x%%\]*};;
+            os.environ.get\(*) x=${s#os.environ.get?}; arg=${x%%"$P_RP"*};;
+            process.env.*) x=${s#process.env.}; arg=${x%%[!A-Za-z0-9_]*}; x=$arg.${x#"$arg"};;
+            *ENV\[*) a=${s%%ENV\[*}; case "$a" in ''|'$_') ;; *) break;; esac; x=${s#"$a"ENV?}; arg=${x%%\]*};;
+            *getenv\(*) a=${s%%getenv"$P_LP"*}
+              case "$a" in ''|\\) ;; *[!A-Za-z0-9_.:]*) break;; *.|*::) ;; *) break;; esac
+              x=${s#"$a"getenv?}; arg=${x%%"$P_RP"*};;
+            *) break;;
+          esac
+          [ "${#arg}" -lt "${#x}" ] || break   # no closing ] or ) (a name has a stand-in one)
+          rem=${x:${#arg}+1}
+          case "$arg" in \"*\"|\'*\') arg=${arg#?}; arg=${arg%?};; esac
+          case "$arg" in ''|[!A-Za-z_]*|*[!A-Za-z0-9_]*) break;; esac
+          s=$rem lk=y
+        done
+        # Placeholders of what the quotes hold (y) and of the value (ph): ${NAME}, <words>, a run of * (sentence);
+        # $NAME (dollar); a run of x, a length rule such as min-8-caracteres (code); {NAME} in a header (auth). A NAME
+        # has letters, _ and . only, no digit.
+        y= ph=
+        for i in c s; do
+          if [ "$i" = c ]; then r=$c; else r=$s; fi
+          a=
+          case "$r" in
+            '${'*'}') r=${r#??}; r=${r%?}; case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) a=sentence;; esac;;
+            '<'*'>') r=${r#?}; r=${r%?}; case "$r" in ''|[!A-Za-z_-]*|*[!A-Za-z_.-]*) ;; *) a=sentence;; esac;;
+            '{'*'}') r=${r#?}; r=${r%?}; case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) a=auth;; esac;;
+            '$'*) r=${r#?}; case "$r" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) a=dollar;; esac;;
+            *[!*]*|'') ;;
+            *) a=sentence;;
+          esac
+          [ -n "$a" ] || case "$r" in *[!xX]*|'') ;; *) a=code;; esac
+          # min|max(imo|imum|ima), 1 to 3 digits, then characters, chars, digits or letters (in either language)
+          [ -n "$a" ] || case "$r" in [Mm][Ii][Nn]*|[Mm][Aa][Xx]*) x=${r:3}
+            case "$x" in [Ii][Mm][Uu][Mm]*) x=${x:4};; [Ii][Mm][OoAa]*) x=${x:3};; esac
+            x=${x#[-_]}; f=${x%%[!0-9]*}; x=${x#"$f"}; x=${x#[-_]}
+            case "${#f}" in 1|2|3) case "$x" in [Cc][Aa][Rr][Aa][Cc][Tt][Ee][Rr]|[Cc][Aa][Rr][Aa][Cc][Tt][Ee][Rr][Ee][Ss]|[Cc][Hh][Aa][Rr][Aa][Cc][Tt][Ee][Rr]|[Cc][Hh][Aa][Rr][Aa][Cc][Tt][Ee][Rr][Ss]|[Cc][Hh][Aa][Rr]|[Cc][Hh][Aa][Rr][Ss]|[Dd][Ii][Gg][Ii][Tt][Oo][Ss]|[Dd][Ii][Gg][Ii][Tt][Ss]|[Ll][Ee][Tt][Rr][Aa][Ss]|[Ll][Ee][Tt][Tt][Ee][Rr][Ss]) a=code;; esac;; esac;;
+          esac
+          if [ "$i" = c ]; then y=$a; else ph=$a; fi
+        done
+        # What passes, by where the value stands.
+        [ -z "$long" ] || mode=long$mode
+        case "$mode" in
+          code|sentence)
+            # Words in quotes are a password, unless a placeholder; then the value is read as before.
+            if [ -n "$c" ]; then
+              case "$mode$y" in sentencesentence|codesentence|codedollar|codecode) ;; *) at=$ms m=$p hit=password; break;; esac
+            fi
+            [ "${#v}" -ge 6 ] || continue   # as before: shorter than 6, or no digit and no symbol, is not a password,
+            [ -z "$nosym" ] || [ "$mode$lk" = codey ] || continue   # but a lookup is read on: getenv("A") || "x"
+            [ -n "$nosym" ] || case "$v" in *,*) at=$ms m=$p hit=password; break;; esac   # a comma: a default
+            if [ "$mode" = sentence ]; then [ "$ph" != sentence ] || ok=y
+            else case "$s" in *[\"\'\`]*) ;; *)   # a quote in what is left: a literal, held back
+              case "$ph" in sentence|dollar|code) ok=y;; esac
+              case "$s" in ''|[!A-Za-z_]*|*[!A-Za-z_.]*) ;; *) ok=y;; esac   # a name with no digit (UAK-251)
+              [ -z "$lk" ] || [ "${#s}" -ge 6 ] || ok=y   # what follows a lookup, judged as a value
+              [ -z "$lk" ] || case "$s" in $sym) ;; *) ok=y;; esac;;
+            esac; fi;;
+          long*) ;;
+          *) if [ -z "$s" ]; then ok=y   # no value, or exactly a lookup
+            elif [ -z "$lk" ]; then case "$mode$ph" in *sentence|*dollar|authauth) ok=y;; esac; fi;;
+        esac
+        # A value that passes still counts when its line goes on with a quote: a default such as `|| "hunter2!"`.
+        # qp: the first quote, backslash (a hook's \n) or newline from a place on, kept for the next value.
+        if [ -n "$ok" ]; then
+          case "$mode" in auth|user) ;; *)
+            if [ "$mode" = var ] && [ -n "$q" ]; then e=$((abs + W - ${#w} + ${#c} + 2)); else e=$((abs + W - ${#w} + ${#v})); fi
+            while :; do
+              if [ "$e" -gt "$qp" ]; then
+                qp=$e
+                while :; do   # piece by piece
+                  ci=$((qp / 4096)) co=$((qp % 4096)); x=${K[ci]:co}${K[ci+1]-}; y=${x%%[\"\'\`\\$NL]*}
+                  if [ "${#y}" -lt "${#x}" ]; then qp=$((qp + ${#y})); break; fi
+                  [ -n "${K[ci+2]-}" ] || { qp=$tl; break; }
+                  qp=$((qp + ${#x}))
+                done
+              fi
+              [ "$qp" -lt "$tl" ] || break
+              ci=$((qp / 4096)) co=$((qp % 4096)); x=${K[ci]:co}${K[ci+1]-}
+              case "${x:0:1}" in
+                "$NL") break;;
+                \\) [ "${x:1:1}" != n ] || break; e=$((qp + 1));;
+                *) ok=; break;;
+              esac
+            done;;
+          esac
+        fi
+        [ -n "$ok" ] && continue
+        at=$ms m=$p mode=${mode#long}
+        case "$mode" in
+          code|sentence) hit=password;;
+          user) at=$((ms + 1)) m=${p#?} hit='password in curl -u';;
+          auth) hit='Authorization header';;
+          *) case "$p" in *[Aa][Ww][Ss]_*) hit='AWS secret key';; *_TOKEN*) hit=token;; *) hit='secret key';; esac;;
+        esac
+        break
+      done <<< "$hits"
+    done
+    [ -z "$hit" ] || break
+  done
   [ -z "$hit" ] && return 0
   m=${m%%"$NL"*}
   # Where it is: line and column of the match (a hook payload keeps its newlines as \n), and its first 4 characters.
   # A column counts characters: the UTF-8 continuation bytes are dropped first.
-  case "$text" in *"$NL"*) sep=$NL;; *) sep='\n';; esac
-  pre=${text%%"$m"*}; c=${pre##*"$sep"}
+  case "$t" in *"$NL"*) sep=$NL;; *) sep='\n';; esac
+  if [ -n "$at" ]; then pre=${t:0:at}; else pre=${t%%"$m"*}; fi
+  c=${pre%"$sep"*}
+  if [ "${#c}" -lt "${#pre}" ]; then c=${pre:${#c}+${#sep}}; else c=$pre; fi
   if [ "$sep" = "$NL" ]; then n=$(printf '%s' "$pre" | wc -l); else n=$(printf '%s' "$pre" | grep -o '\\n' | wc -l); fi
   c=$(printf '%s' "$c" | tr -d '\200-\277')
+  # Each match starts with its kind's fixed prefix or key word, so at most one character of a value of 20 or more is
+  # shown, and none of a password. Only printable ASCII reaches the terminal.
+  four=
+  for i in 0 1 2 3; do ch=${m:i:1}; case "$ch" in ''|[[:print:]]) ;; *) ch='?';; esac; four=$four$ch; done
   printf 'UAK_GUARD: your message looks like it contains a secret (%s, line %d, column %d, starts with "%s"); it was NOT sent to the agent.\n' \
-    "$hit" "$((n + 1))" "$((${#c} + 1))" "${m:0:4}" >&2
+    "$hit" "$((n + 1))" "$((${#c} + 1))" "$four" >&2
   printf '%s\n' '- Put it in .env (git-ignored) from your editor; the agent only needs the variable name.' \
     '- If you already pasted it elsewhere, rotate it.' \
     '- Run sudo commands yourself; the agent never needs your password.' >&2
