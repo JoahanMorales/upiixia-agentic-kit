@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796355999
+Updated: 1796356011
 AVAILABLE: (20; last 12) ... UAK-269 UAK-270 UAK-271 UAK-272 UAK-275 UAK-277 UAK-279 UAK-280 UAK-281 UAK-283 UAK-285 UAK-286 
 CLAIMED: UAK-241 UAK-247 UAK-254 UAK-256 UAK-257 UAK-258 UAK-259 UAK-274 UAK-276 UAK-278 UAK-284 
 BLOCKED: -
@@ -27,11 +27,11 @@ UAK-284 | CLAIMED | kit-a6 | until 1796354408 (EXPIRED: release --expired --read
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796354070 | deadline lease/UAK-257/1796353905 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796354070 | deadline lease/UAK-258/1796352904 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796354769 | deadline lease/UAK-284/1796354408 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796355033 | UAK-247 | BOT list from GitHub API app owners / commit evidence | Why: dependabot sign-offs must pass
 - 1796355686 | deadline lease/UAK-278/1796355684 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796356011 | deadline lease/UAK-276/1796355736 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
