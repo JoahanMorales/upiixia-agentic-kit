@@ -83,3 +83,5 @@ svg.idc .px { fill: hsl(var(--h) var(--idc-px-s) var(--idc-px-l)); }
 .pres.online { background: var(--good); } .pres.recent { background: var(--warning); }
 .pres.away { box-shadow: inset 0 0 0 2px var(--violet); } .pres.offline { box-shadow: inset 0 0 0 2px var(--available); }
 .pres.retired { border: 1.5px dashed var(--available); }
+.cmd.way { display: flex; margin-top: 8px; }
+.cmd.way code { flex: 1; min-width: 0; white-space: normal; overflow-wrap: anywhere; text-overflow: clip; overflow: visible; }

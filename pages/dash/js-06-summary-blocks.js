@@ -25,18 +25,29 @@
         ok = who === v.name;
       }
       if (ok) { mine.push(n); return; }
-      others.push({ k: "info", i: n.i, id: n.id, other: true, t: [n.t[0], T(" waits for ") + who], text: n.text, at: n.at });
+      others.push({ k: "info", i: n.i, id: n.id, other: true, t: [n.t[0], T(" waits for ") + who], text: n.text, cmd: n.cmd, at: n.at });
     });
     return mine.concat(others);
   }
   function mineCount(d) { return needs(d).filter(function (n) { return !n.other; }).length; }
   // What needs the person, most urgent first: the title count, the rail's badge and the first block all read this one list.
   function needs(d) { return ofViewer(d, needsOfProject(d)); }
+  // The command a reason marks with one pair of backticks ("bash .uak/bin/uak …", UAK-261): taken whole from the reason, as the gate wrote
+  // it (never shortened like a path in the words), and only when it is the one such span and holds no shell syntax (as noPath reads
+  // it). The words keep every other span and lose that one; a reason with no such command, or with two, is all words.
+  function wayOut(reason) {
+    var seg = String(reason || "").replace(/\s*\(log: [^)]*\)/g, "").split("`"), at = -1, n = 0;
+    if (seg.length % 2 === 1) seg.forEach(function (s, i) { if (i % 2 === 1 && s.indexOf("bash .uak/bin/uak ") === 0 && !/[;|&<>\n\r]|\$\(/.test(s)) { at = i; n++; } });
+    if (n !== 1) return { text: noPath(reason), cmd: "" };
+    var cmd = seg[at]; seg.splice(at, 1); seg[at - 1] = seg[at - 1].replace(/\s+$/, "") + (/^[\s.,;:)]/.test(seg[at]) ? "" : " ") + seg[at].replace(/^\s+(?=[.,;:)])/, "");
+    seg.splice(at, 1);
+    return { text: noPath(seg.join("`").replace(/\s+/g, " ").trim()), cmd: cmd };
+  }
   function needsOfProject(d) {
     var out = [], g = d.generated;
     if (d.stale) out.push({ k: "warn", i: I.pause, t: [T("The remote did not answer: this is the last state this computer read.")], at: d.claims_at || 0 });
     if (frozenNow(d)) out.push({ k: "crit", i: I.hand, t: [T("Project changes are frozen. A human must authorize any new work.")] });
-    humanQueue(d).forEach(function (q) { out.push({ k: "warn", i: I.hand, id: q.task, t: [tid(q.task), T(" needs a human")], text: noPath(q.reason), at: q.at }); });
+    humanQueue(d).forEach(function (q) { var w = wayOut(q.reason); out.push({ k: "warn", i: I.hand, id: q.task, t: [tid(q.task), T(" needs a human")], text: w.text, cmd: w.cmd, at: q.at }); });
     d.offers.map(function (o) { return { task: o.task, to: o.to, owner: o.owner, since: reviewSince(o, d.tasks) }; }).sort(function (a, b) { return a.since - b.since; }).forEach(function (o) {
       var to = (o.to || []).map(function (x) { x = x.replace(/^(agent|task):/, ""); return x === "all" ? T("all") : x; }).join(", "), late = g - o.since > 3600;
       out.push({ k: late ? "crit" : "info", i: I.eye, id: o.task, t: [tid(o.task), T(" waits for review")], text: T("owner ") + o.owner + T(" · offered to ") + (to || T("all")), at: o.since });
@@ -46,11 +57,11 @@
     });
     return out;
   }
-  function copyBox(text) {
+  function copyBox(text, cls) {
     var b = h("button", { type: "button", "aria-label": T("Copy") + " " + text, title: T("Copy"), on: function () {
       try { navigator.clipboard.writeText(text).then(function () { b.title = T("Copied"); }); } catch (e) { var r = document.createRange(); r.selectNodeContents(code); var s = getSelection(); s.removeAllRanges(); s.addRange(r); }
     } }, [icon(I.copy)]), code = h("code", { text: text, "data-no-i18n": "" });
-    return h("div", { "class": "cmd" }, [code, b]);
+    return h("div", { "class": cls ? "cmd " + cls : "cmd" }, [code, b]);
   }
   // A block of the summary is one entry of BLOCKS: a name, a title, a column, a maximum of rows and one render over the data.
   function frame(b, n, extra, body) {
@@ -66,8 +77,8 @@
     var ul = h("ul", { "class": "list need" });
     list.slice(0, max).forEach(function (n) {
       ul.appendChild(h("li", { "class": n.k === "crit" ? "hot" : "" }, [h("span", { "class": "ico" }, [icon(n.i)]),
-        h("div", {}, [h("b", {}, n.t), n.text ? h("p", { text: n.text }) : null]),
-        n.id ? h("div", { "class": "act" }, [copyBox("uak status --task " + n.id), n.at > 0 ? h("div", { "class": "when num", text: ago(n.at, g) }) : null]) : n.at > 0 ? h("span", { "class": "when num", text: ago(n.at, g) }) : null]));
+        h("div", {}, [h("b", {}, n.t), n.text ? h("p", { text: n.text }) : null, n.cmd ? copyBox(n.cmd, "way") : null]),
+        n.id ? h("div", { "class": "act" }, [n.cmd ? null : copyBox("uak status --task " + n.id), n.at > 0 ? h("div", { "class": "when num", text: ago(n.at, g) }) : null]) : n.at > 0 ? h("span", { "class": "when num", text: ago(n.at, g) }) : null]));
     });
     if (list.length > max) ul.appendChild(h("li", { "class": "mre muted", style: "padding:8px 12px", text: "+" + (list.length - max) + " " + L('more') }));
     if (!list.length) ul.appendChild(h("li", { "class": "allclear" }, [h("span", { "class": "ico" }, [icon(I.check)]), h("div", {}, [finished ? [h("b", { text: L('Everything is integrated') }), h("p", { text: p.total + T(" tasks") + ". " + L('To add work, write a plan file and run') })] : h("p", { text: T("Nothing needs you right now: no review waiting, nothing stalled, nothing for a human.") })].reduce(function (a, x) { return a.concat(x); }, [])), finished ? copyBox("bash .uak/bin/uak plan FILE") : null]));
