@@ -1,0 +1,5 @@
+# UAK-278: seven scenes: real uak on local bare remotes (claims, extends, two hand-ins, a reject, a release, a race), the gate harness, the deny table and two fresh installs
+# measured 2026-12-04 47268651984
+# runs 47259990124 and 47268651984: at most 22 s on Linux, 50 s on macOS, 217 s on Windows (x1.25: ci 63, windows 271)
+ci 63
+windows 271

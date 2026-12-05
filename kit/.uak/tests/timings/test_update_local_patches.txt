@@ -1,0 +1,4 @@
+# measured 2026-12-04 47387403032
+# That run (13 cases): Linux 73 s, macOS 189 s, Windows 514 s (one case failed on a CRLF warning, fixed since); each times 1.25.
+ci 237
+windows 643
