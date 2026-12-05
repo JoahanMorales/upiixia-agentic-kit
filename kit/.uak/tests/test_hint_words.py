@@ -101,14 +101,29 @@ def a_usage_line_ends_before_the_description(r):
 
 def the_identity_refusal_says_each_byte(r):
     f = r.fixture("hw-identity", count=1)
-    # bytes that are not UTF-8 text (surrogateescape gives them to the environment as they are)
-    for raw, shown in (("caf\udcc3\udca9", "caf??"), ("a\udcff\udcfeb", "a??b"), ("\udce9", "?")):
-        err = fail(f, "status", env={"UAK_AGENT": raw})
-        expect('Refused: "%s"' % shown in err, "each byte is one ?: " + err)
+    # The bytes are made by bash itself (printf with octal escapes), never through the environment of the test's own process:
+    # Windows hands that over as UTF-16 and MSYS re-encodes it, so an accent arrived as more than two bytes. And what bash
+    # holds is counted by bash (tr and wc under LC_ALL=C), so the expected number of ? is what the kit was really given.
+    script = ('export UAK_AGENT="$(printf "$HW_ESC")"; '
+              'printf "HW_BAD=%s\\n" "$(printf %s "$UAK_AGENT" | LC_ALL=C tr -d "A-Za-z0-9 ._-" | LC_ALL=C wc -c)" >&2; '
+              'exec "$BASH" .uak/bin/uak status')
+    for esc, shown in (("caf\\303\\251", "caf??"), ("a\\377\\376b", "a??b"), ("\\351", "?")):
+        out = r.run([r.bash, "-c", script], cwd=f.worktrees[0], allowed=None,
+                    env={"HW_ESC": esc, "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": ""})
+        expect(out.returncode == 2, "exit code 2, got %s: %s" % (out.returncode, out.stdout + out.stderr))
+        lines = out.stderr.splitlines()
+        marks = [x for x in lines if x.startswith("HW_BAD=")]
+        expect(len(marks) == 1, "bash counted the bytes: " + out.stderr)
+        bad = int(marks[0][len("HW_BAD="):].strip())
+        err = "".join(x + "\n" for x in lines if not x.startswith("HW_BAD="))
         expect(err.startswith("ERROR: Identity: use letters, digits, dot, dash or underscore. Refused:"), "the old words first: " + err)
+        quoted = err.split('Refused: "', 1)[1].split('"', 1)[0]
+        expect(quoted.count("?") == bad and bad >= 1, "each byte is one ? (bash held %d bad bytes): %s" % (bad, err))
+        if os.name != "nt":  # the exact bytes are known only where nothing re-encodes them
+            expect('Refused: "%s"' % shown in err, "each byte is one ?: " + err)
         expect("is shown as one ? (an accented letter is two bytes: ??)" in err and "as ?." not in err, "the sentence says each byte: " + err)
         expect(all(ord(c) < 128 for c in err.strip()), "plain ASCII whatever the bytes were: %r" % err)
-    return "caf + 2 bytes, two bytes, one byte"
+    return "caf + 2 bytes, two bytes, one byte (counted by bash)"
 
 
 def ask_applied_words_match_the_page(r):
@@ -166,28 +181,38 @@ def what_was_typed_is_never_in_a_command(r):
     return "ESC, BEL, newline, 10000 chars, $(), backticks, leading -, tab, accent, CR"
 
 
+class Skip(Exception):
+    pass
+
+
 def no_process_is_added_on_the_error_path(r):
     f = r.fixture("hw-procs", count=1)
     shim = Path(tempfile.mkdtemp(prefix="uak-hw-shim-"))
     log = shim / "calls.log"
-    log.write_text("")
-    real = {}
-    for tool in ("awk", "grep", "head", "tr", "sed", "cat", "git", "cut", "sort", "wc", "date", "mktemp", "rm", "find", "uname", "ls", "basename", "dirname"):
-        for d in os.environ["PATH"].split(os.pathsep):
-            p = Path(d) / tool
-            if p.is_file() and os.access(str(p), os.X_OK):
-                real[tool] = str(p)
-                break
-    for tool, path in real.items():  # builtins only inside a shim: printf and exec
+    log.write_bytes(b"")
+    tools = ("awk", "grep", "head", "tr", "sed", "cat", "git", "cut", "sort", "wc", "date", "mktemp", "rm", "find", "uname", "ls", "basename", "dirname")
+    # where each tool is, as bash sees it (a POSIX path on every system; Python's PATH walk finds no grep.exe)
+    found = r.run([r.bash, "-c", 'for t in "$@"; do p=$(command -v "$t") && case $p in /*) printf "%s %s\\n" "$t" "$p";; esac; done',
+                   "x", *tools], allowed=None).stdout
+    real = dict(line.split(" ", 1) for line in found.splitlines() if " " in line)
+    expect("grep" in real and "head" in real, "grep and head are on the PATH: %r" % found[:200])
+    for tool, path in real.items():  # builtins only inside a shim: printf and exec; LF endings on every system
         w = shim / tool
-        w.write_text('#!%s\nprintf "%s\\n" >> "$HW_SHIM_LOG"\nexec %s "$@"\n' % (r.bash, tool, path), encoding="utf-8")
+        w.write_bytes(('#!/bin/sh\nprintf "%s\\n" >> "$HW_SHIM_LOG"\nexec "%s" "$@"\n' % (tool, path.strip())).encode("utf-8"))
         w.chmod(w.stat().st_mode | stat.S_IXUSR)
-    env = {"PATH": str(shim) + os.pathsep + os.environ["PATH"], "HW_SHIM_LOG": str(log)}
+    env = {"HW_SHIM": shim.as_posix(), "HW_SHIM_LOG": log.as_posix()}
+    # the shim directory leads PATH in the POSIX form (a D:/x entry is split at the colon by Git Bash)
+    lead = 'PATH="$(cygpath -u "$HW_SHIM" 2>/dev/null || printf "%s" "$HW_SHIM"):$PATH"; '
+    probe = r.run([r.bash, "-c", lead + 'command -v grep'], allowed=None, env=env).stdout.strip()
+    if not probe.endswith("/grep") or "uak-hw-shim-" not in probe:
+        if os.name == "nt":
+            raise Skip("the stand-in tools are not found first on this PATH (grep is %r): processes cannot be counted here" % probe)
+        raise AssertionError("the stand-in tools are not found first (grep is %r): a count of 0 would mean nothing" % probe)
 
     def count_fn(body, **extra):
         """The functions of hints.sh alone, in a bash whose PATH holds the shim: what the error path itself runs."""
-        log.write_text("")
-        script = ('die() { printf "%s\\n" "$*"; }; usage() { printf "%s\\n" "heartbeat ID   a description"; }; '
+        log.write_bytes(b"")
+        script = (lead + 'die() { printf "%s\\n" "$*"; }; usage() { printf "%s\\n" "heartbeat ID   a description"; }; '
                   '. "$1/.uak/bin/lib/hints.sh"; UAK_BIN="$1/.uak/bin"; ' + body)
         res = r.run([r.bash, "-c", script, "x", str(f.worktrees[0])], cwd=f.worktrees[0], allowed=None,
                     env=dict(env, **extra))
@@ -222,16 +247,19 @@ def main():
     ROOT = args.package.resolve()
     for key in [k for k in os.environ if k.startswith("UAK_")]:
         del os.environ[key]
-    failed = 0
+    failed = skipped = 0
     with tempfile.TemporaryDirectory(prefix="uak hint-words-") as tmp:
         runner = Runner(ROOT, Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
             try:
                 print("PASS %s (%s)" % (test.__name__, test(runner)), flush=True)
+            except Skip as exc:
+                skipped += 1
+                print("SKIP %s (%s)" % (test.__name__, exc), flush=True)
             except Exception as exc:  # noqa: BLE001
                 failed += 1
                 print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]), flush=True)
-    print("HINT_WORDS_RESULT %s" % ("PASS" if not failed else "FAIL"))
+    print("HINT_WORDS_RESULT %s failed=%d skipped=%d" % ("PASS" if not failed else "FAIL", failed, skipped))
     return 1 if failed else 0
 
 
