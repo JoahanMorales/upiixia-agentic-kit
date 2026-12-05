@@ -1,0 +1,9 @@
+# measured 2026-12-04 47410532544
+# that run: windows 137 s (green); linux 33 s and macos 41 s where the file failed (linux on its last case, so about
+# whole; macos killed a row at 15 s and skipped the rest of that case: not a measure). This tip adds 9 rows to the
+# bounded table (19 reader calls on 1 MB), a case of 20 costed reader calls (128 and 256 KB) and 13 cd rows: 52 s on
+# the loaded dev machine for the whole file (32 s before), so an estimate of linux 55, macos 70 and windows 236 s
+# (137 + 19 calls at 3 s + 20 at 1.5 s + 13 at 1 s) until a run measures them.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima (measured plus that estimate) macos 70 s, windows 236 s
+ci 88
+windows 295

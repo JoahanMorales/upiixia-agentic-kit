@@ -7,6 +7,7 @@
 #                                              name in DIR (a lock is not taken twice)
 #   uak_lock_held DIR   0 while this process's name is still in DIR (taken and not cleared as a dead holder's since)
 #   uak_lock_drop DIR   takes this process's name out, then removes DIR if it is empty; 1 when the name was gone
+#   uak_dir_new DIR     makes DIR, a new folder no other process also "made" (UAK-292; below)
 #   uak_lock_exit       drops every lock this process has a name in: call it from the caller's own EXIT trap (the
 #                       library sets no trap: a `trap … EXIT` here would replace the caller's)
 # DIR is the lock's path (the same text for take, held and drop); LOOKS bounds the wait (a look every 0.1 s); SECONDS is
@@ -36,17 +37,21 @@
 # A holder's file also carries when its process started, where it reads one way and stays the same: Linux, field 22 of
 # /proc/PID/stat; macOS, `ps -o lstart=` in C and UTC (whole seconds). A holder whose number now belongs to a process
 # started at another time is dead. Elsewhere (Git Bash, Cygwin, BSD) the file has no start and kill -0 alone judges it.
-# A file "pid" in the lock is the lock of a guard before UAK-282 (its content the pid, with an "at" file beside it).
+# A file "pid" in the lock is the lock of a guard before UAK-282 (its content the pid, with an "at" file beside it), or
+# of the read cache before UAK-292 (PID.TOKEN, maybe CRLF): the PID before the first dot is the one judged, so an older
+# kit's live holder (a worktree on an older branch shares the cache) is waited for, never broken.
 #
 # Tests only (PAUSE=FILE): a line in FILE.at per look at a lock someone else holds (the pid read), then a stop, the
 # holder not judged yet, until FILE exists (30 s at most); a line in FILE.mk per lock made, and the same stop before the
 # name; a line in FILE.in per name written, then a stop while FILE.in.hold exists; a line in FILE.saw per reading of
 # other names beside one's own ("stay" or "off"), then a stop while FILE.saw.hold exists.
+# The bound is kept in `looks`, not a one-letter name: a caller's function that the take calls (a test's kill or
+# wait helper setting a global n) shrank it by bash's dynamic scope (UAK-292, test_read_cache's paused cleaner).
 # Cost: the uncontended take starts one process (mkdir; and ps on macOS, for the start), the drop two (rm, rmdir).
 uak_lock_take() {
-  local l="${1:-}" n="${2:-}" b="${3:-30}" p="${4:-}" i=0 e=0 w=0 o f k pid j m me tok st s how= at seen= in= rp=")" \
+  local l="${1:-}" looks="${2:-}" b="${3:-30}" p="${4:-}" i=0 e=0 w=0 o f k pid j m me tok st s how= at seen= in= rp=")" \
     IFS=$' \t\n' nl=$'\n'
-  case "$n" in ''|*[!0-9]*) printf 'uak_lock_take: LOOKS must be a whole number: %s\n' "$n" >&2; return 2;; esac
+  case "$looks" in ''|*[!0-9]*) printf 'uak_lock_take: LOOKS must be a whole number: %s\n' "$looks" >&2; return 2;; esac
   case "$b" in ''|*[!0-9]*) printf 'uak_lock_take: SECONDS must be a whole number: %s\n' "$b" >&2; return 2;; esac
   [ -n "$l" ] || { printf 'uak_lock_take: no lock path\n' >&2; return 2; }
   case "$nl${UAK_LOCK_MINE:-}" in *"$nl$l/o."*) return 3;; esac
@@ -77,7 +82,7 @@ uak_lock_take() {
       for o in "$l"/o.* "$l/pid"; do [ -f "$o" ] && break; done
       [ -f "$o" ] || o=
     fi
-    case "$o" in '') ;; */pid) pid=; { read -r pid < "$o"; } 2>/dev/null;;
+    case "$o" in '') ;; */pid) pid=; { read -r pid < "$o"; } 2>/dev/null; pid=${pid%$'\r'}; pid=${pid%%.*};;
       *) pid=${o##*/o.}; st=${pid#*.}; pid=${pid%%.*}; case "$st" in *.*) st=${st#*.};; *) st=;; esac;; esac
     if [ -n "$p" ] && [ "$at" != off ]; then printf '%s\n' "$pid" >> "$p.$at"; j=0
       while [ ! -e "$p" ] && [ "$j" -lt 600 ]; do j=$((j + 1)); sleep 0.05 2>/dev/null || sleep 1; done; fi
@@ -106,7 +111,7 @@ uak_lock_take() {
       fi
     fi
     i=$((i + 1))
-    if [ "$i" -ge "$n" ]; then
+    if [ "$i" -ge "$looks" ]; then
       # Given up: a name left in the lock would be waited for by every other taker until this process exits.
       [ -z "$in" ] || { rm "$l/$me" 2>/dev/null && rmdir "$l" 2>/dev/null; uak_lock_forget_ "$l/$me"; }
       return 1
@@ -152,6 +157,28 @@ uak_lock_exit() {
   while [ -n "$rest" ]; do
     x=${rest%%"$nl"*}; rest=${rest#*"$nl"}
     rm "$x" 2>/dev/null && rmdir "${x%/o.*}" 2>/dev/null
+  done
+  return 0
+}
+# uak_dir_new DIR: makes DIR, a folder that is new and this process's alone (UAK-292), or fails (1) and leaves whatever
+# is there. mkdir is not enough (the header: uutils' exits 0 when the folder is there by the time it ends, so two
+# processes can both "make" it). The step that decides is the name file DIR/.uak-new, created under bash's noclobber
+# (`set -C`: bash's redir.c, noclobber_open, opens a file that is not there with O_EXCL, so the open fails when another
+# process created it first; the same code in bash 3.2 and Git Bash). Of the processes that "made" DIR exactly one
+# creates it; then DIR must hold nothing else: a folder another process made and filled before is never written in,
+# and keeps no name of this process. The file stays in a folder made here (its owner removes the folder whole).
+# Builtins besides the one mkdir (an rm only when it refuses a filled folder); the caller's noclobber is left as it was.
+uak_dir_new() {
+  local d="${1:-}" c= e f
+  [ -n "$d" ] && mkdir "$d" 2>/dev/null || return 1
+  case $- in *C*) c=1;; esac
+  set -C
+  { : > "$d/.uak-new"; } 2>/dev/null; e=$?
+  [ -n "$c" ] || set +C
+  [ "$e" -eq 0 ] || return 1
+  for f in "$d"/* "$d"/.[!.]* "$d"/..?*; do
+    [ "$f" != "$d/.uak-new" ] || continue
+    if [ -e "$f" ] || [ -L "$f" ]; then rm -f "$d/.uak-new" 2>/dev/null; return 1; fi
   done
   return 0
 }
