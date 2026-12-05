@@ -122,7 +122,7 @@ def metrics_trend_prints_the_cleaned_task(r):
     expect("lesson #1 (from %s)" % shown(recs[b"1"][3]) in out, out[-1800:])
     expect("lesson #2 (from %s)" % shown(recs[b"2"][3]) in out and "t" * 1001 not in out and "(cut: 4000 characters)" in out, out[-1800:])
     expect("(cause %s, from UAK-001)" % shown(CAUSE) in out, out[-1800:])
-    expect("reject causes (1 reject): %s 1" % shown(CAUSE) in out, out[-3000:])
+    expect("reject causes (2 rejects): %s 1" % shown(CAUSE) in out, out[-3000:])
     expect("c?[31m???" in out, "the cause shows ? in place of ESC, BEL and the bidi override")
     # Plain lessons print as they did: id, task, no decoration.
     expect("lesson #4 (from UAK-002): its task has no recorded reject cause: cannot be judged (0 tasks saw it)" in out, out[-1800:])
@@ -137,7 +137,8 @@ def metrics_json_carries_cleaned_lessons(r):
     by = {e["lesson"]: e for e in data["lessons"]}
     expect(by[1]["task"] == shown(recs[b"1"][3]) and by[2]["task"] == shown(recs[b"2"][3]), json.dumps(by)[:1500])
     expect(by[3]["cause"] == shown(CAUSE) and by[4]["task"] == "UAK-002", json.dumps(by[3]))
-    expect(all(w["reject_causes"] == {} or list(w["reject_causes"]) == [shown(CAUSE)] for w in data["weeks"] + [data["last_7_days"], data["before_that"]]), "reject causes cleaned")
+    causes = {k for w in data["weeks"] + [data["last_7_days"], data["before_that"]] for k in w["reject_causes"]}
+    expect(shown(CAUSE) in causes and causes <= {shown(CAUSE), "no cause recorded"}, "reject causes cleaned: %r" % causes)
     run_metrics(r, c)                     # the default report and its JSON read the same records
     run_metrics(r, c, "--json")
     run_metrics(r, c, "--task", "UAK-001")
@@ -233,11 +234,15 @@ def garden_prints_the_cleaned_lesson(r):
     want = []
     for fl, _ in records():
         n, paths, text = shown(fl[0], 0), shown(fl[4], 0), shown(fl[5], 0)
-        want.append(("#%s (%s): %s → uak learn --forget %s" % (n, paths, text, n))[:160])
+        want.append("  " + ("#%s (%s): %s → uak learn --forget %s" % (n, paths, text, n))[:160])
     for w in want:
         expect(w in lines, "garden shows %r in\n%s" % (w, "\n".join(lines[-14:])))
     expect(any("(cut" not in x and x.startswith("  #2 (legacy/ppp") and len(x) == 162 for x in lines), "the long lesson is cut at 160 characters, silently, as before")
     expect("  #4 (legacy/old.txt): an ordinary lesson about caches, kept as it is → uak learn --forget 4" in lines, "a plain CRLF lesson: no CR, nothing added")
+    # An ordinary lesson whose line is cut inside the tail prints byte for byte as it did (the old cut was 160 bytes; the arrow is 3).
+    plant(run, f, [b"- 7 | 1800000700 | agent-1 | UAK-002 | gone/two | " + b"x" * 130 + b"\n"])
+    rc, whole = garden_run(run, f)
+    expect(b"\n  #7 (gone/two): " + b"x" * 130 + b" \xe2\x86\x92 uak learn \n" in whole, "the cut of an ordinary line is where it was: %r" % whole[-700:])
     # The cleaner refuses (an awk that reads characters, here a stand-in that says what the real one says): no lesson is printed raw.
     shim = Path(r["tmp"]) / "refusing-awk"
     shim.mkdir()
@@ -254,7 +259,7 @@ def garden_prints_the_cleaned_lesson(r):
     counts = []
     for rnd in range(2):
         if rnd:
-            plant(run, f, [b"- %d | 1800000700 | who | HACK-001 | legacy/g%d.txt | " % (n, n) + EVIL + b"\n" for n in range(7, 27)])
+            plant(run, f, [b"- %d | 1800000700 | who | HACK-001 | legacy/g%d.txt | " % (n, n) + EVIL + b"\n" for n in range(8, 28)])
         log = Path(r["tmp"]) / ("awk-log-%d" % rnd)
         log.write_bytes(b"")
         counter = Path(r["tmp"]) / ("counting-awk-%d" % rnd)
@@ -262,10 +267,10 @@ def garden_prints_the_cleaned_lesson(r):
         (counter / "awk").write_bytes(('#!/bin/sh\nprintf x >> "%s"\nexec "$REAL_AWK" "$@"\n' % log.as_posix()).encode())
         (counter / "awk").chmod(0o755)
         rc, whole = garden_run(run, f, path_shim=counter)
-        expect(rc == 0 and not raw_left(whole), "garden with %d lessons: rc %d" % (6 + 20 * rnd, rc))
+        expect(rc == 0 and not raw_left(whole), "garden with %d lessons: rc %d" % (7 + 20 * rnd, rc))
         counts.append(len(log.read_bytes()))
-    expect(counts[0] > 0 and counts[1] == counts[0], "awk started %d times with 6 lessons, %d with 26" % tuple(counts))
-    return "garden: whole output read, no raw byte; refused cleaner shows no lesson; awk starts %d times with 6 lessons and with 26" % counts[0]
+    expect(counts[0] > 0 and counts[1] == counts[0], "awk started %d times with 7 lessons, %d with 27" % tuple(counts))
+    return "garden: whole output read, no raw byte; refused cleaner shows no lesson; awk starts %d times with 7 lessons and with 27" % counts[0]
 
 
 TESTS = [metrics_trend_prints_the_cleaned_task, metrics_json_carries_cleaned_lessons, garden_prints_the_cleaned_lesson,

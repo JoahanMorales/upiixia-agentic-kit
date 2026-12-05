@@ -101,6 +101,16 @@ def verdict_of(ev):
 def load(claims):
     """Everything the report needs, as plain structures. Nothing here touches the network."""
     c = Path(claims)
+    # UAK-320: text that reaches the report from a person or an agent (a lesson's fields, a reject cause) is read as bytes (a bad
+    # byte stays one, never U+FFFD) and passes the one cleaner once, here (lib/untrusted.py: control, hidden and bad bytes are `?`).
+    untrusted = dash.ask_module("untrusted", "untrusted.py")
+
+    def raw(path):
+        try:
+            return Path(path).read_bytes().decode("utf-8", "surrogateescape")
+        except OSError:
+            return ""
+
     tasks = {}
     for f in sorted((c / "tasks").glob("*.md")):
         fl = dash.fields(dash.read(f).replace("\r", ""))
@@ -111,12 +121,17 @@ def load(claims):
     wl_dir = c / "worklog"
     if wl_dir.is_dir():
         for f in sorted(wl_dir.glob("*.md")):
-            text = dash.read(f)
-            first = text.replace("\r", "").split("\n", 1)[0]
+            text = raw(f).replace("\r", "")
+            first = text.split("\n", 1)[0]
             m = re.search(r"[·]\s*([A-Z][A-Z0-9]*-\d+)\s*$", first)
             tid = m.group(1) if m else None
             if tid in tasks:
-                tasks[tid]["hist"] += history(text)
+                evs = history(text)
+                for e in evs:   # every word of an event (a verdict's cause is printed): plain printable text is left as it is
+                    for k in ("state", "actor", "text", "harness", "model"):
+                        if not re.fullmatch(r"[ -~]*", e[k]):
+                            e[k] = untrusted.clean(e[k])
+                tasks[tid]["hist"] += evs
     for t in tasks.values():
         t["hist"].sort(key=lambda e: e["epoch"])
     # The ledger: rows, and the "#sum" rows that stand for lines older than the per-file cap (counted, undated, no ms).
@@ -175,15 +190,18 @@ def load(claims):
         if TASK_RE.match(fl.get("Task", "")) and fl.get("On") and fl.get("Refused", "").isdigit():
             refusals.append({"task": fl["Task"], "held_by": fl.get("Held-By", ""), "on": fl["On"], "epoch": int(fl["Refused"])})
     lessons = {}   # memory/LESSONS.md: "- N | epoch | agent | task | paths | text"; "forget #N" lines remove one
-    for line in lines_of(c / "memory" / "LESSONS.md"):
-        p = line[2:].split(" | ") if re.match(r"^- \d", line) else []
+    number = re.compile(r"[0-9]{1,18}")   # a number is validated, not cleaned; longer or other digits: not a lesson
+    for line in raw(c / "memory" / "LESSONS.md").split("\n"):
+        line = line[:-1] if line.endswith("\r") else line   # a CRLF record: the CR is the line's end, not the text's
+        p = line[2:].split(" | ") if re.match(r"^- [0-9]", line) else []
         if len(p) < 6:
             continue
-        fm = re.match(r"^forget #(\d+)$", p[5].strip())
+        fm = re.match(r"^forget #([0-9]+)$", p[5].strip())
         if fm:
             lessons.pop(int(fm.group(1)), None)
-        elif p[0].strip().isdigit() and p[1].strip().isdigit():
-            lessons[int(p[0])] = {"id": int(p[0]), "epoch": int(p[1]), "task": p[3].strip(), "paths": p[4].strip(), "text": p[5]}
+        elif number.fullmatch(p[0].strip()) and number.fullmatch(p[1].strip()):
+            clean = lambda v: untrusted.clean(v, 1000)   # every other field: the task, the paths and the text (the agent is not kept)
+            lessons[int(p[0])] = {"id": int(p[0]), "epoch": int(p[1]), "task": clean(p[3]).strip(), "paths": clean(p[4]).strip(), "text": clean(p[5])}
     return {"planned": planned, "refusals": refusals, "lessons": lessons, "tasks": tasks, "ledger": ledger, "sums": sums, "queue": queue, "allows": allows, "followups": followups,
             "manual": manual, "humans": humans, "bb_versions": bb_versions}
 
