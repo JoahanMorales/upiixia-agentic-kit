@@ -1,3 +1,5 @@
+# measured 2026-12-05 47523279587
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 0.8 s (47521626407), windows 0.8 s (47521626407); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (30)
 # estimated 2026-12-05: three bash runs that source the engine, no git and no forge (about 3 s on Linux); measure on CI
 ci 30
-windows 60
+windows 3
