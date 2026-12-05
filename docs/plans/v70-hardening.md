@@ -1,8 +1,7 @@
 # v7.0 hardening: three things the reviews of 2026-12-04 left open
 
 Three tasks, short on purpose. Each closes something a review or the CI of this round showed and no open task holds.
-Paths are by region; every function named starts at column 0 on origin/main, except `commit_text`, which UAK-248 adds
-(approved, waiting for its merge).
+Paths are by region; every function named starts at column 0 on origin/main.
 
 ## UAK-321 · The Windows tests that time out stop failing other people's pull requests
 
@@ -14,7 +13,7 @@ Paths are by region; every function named starts at column 0 on origin/main, exc
 - **Reads:** kit/.uak/tests/test_hack.py, scripts/ci_timings.py
 - **Test-First:** no
 - **Acceptance:**
-  - what was seen (CI of 2026-12-04, Windows only): `live_url_link_is_shown_when_set` (test_dashboard_profiles), `schedule_form_writes_freeze_epoch` (test_setup_prepare) and a case of test_dashboard_ask end in `TimeoutError: timed out`, twice in a row, in at least six runs of branches that do not touch them; `first_naming_commit_wins_in_a_long_history` and `forge_subject_found_in_long_history` (test_merge_commit_field) pass 240 s on `uak integrate` in two runs of main
+  - what was seen (CI of 2026-12-04, Windows only): `live_url_link_is_shown_when_set` (test_dashboard_profiles), `schedule_form_writes_freeze_epoch` (test_setup_prepare) and a case of test_dashboard_ask end in `TimeoutError: timed out`, twice in a row, in at least six runs of branches that do not touch them; `first_naming_commit_wins_in_a_long_history` and `forge_subject_found_in_long_history` (test_merge_commit_field) pass their 240 s bound on the record step in two runs of main
   - after: the cause of each is named from the job logs (a server that is asked before it listens, a fixed wait, a history larger than the case needs) and removed in the test: a wait asks until the server answers within a stated bound, and the long history is as long as the case needs and no longer. No case is deleted, skipped or given a longer bound without a measurement that says why
   - what must not change: every assertion of the four files; on Linux and macOS each file takes no longer than today
   - proof: each of the four files passes on Windows in three CI runs of the task's branch in a row; the timing files carry the measured values
@@ -28,8 +27,8 @@ Paths are by region; every function named starts at column 0 on origin/main, exc
 - **Priority:** P0
 - **Estimate:** 2 h
 - **Depends on:** UAK-248, UAK-295
-- **Paths:** kit/.uak/bin/guard#check_bash,#commit_text, kit/.uak/tests/test_guard_ai_trailer_words.py, kit/.uak/tests/timings/test_guard_ai_trailer_words.txt
-- **Reads:** kit/.uak/tests/test_guard_ai_trailer.py
+- **Paths:** kit/.uak/bin/guard#check_bash, kit/.uak/tests/test_guard_ai_trailer_words.py, kit/.uak/tests/timings/test_guard_ai_trailer_words.txt
+- **Reads:** kit/.uak/bin/guard, kit/.uak/tests/test_guard_ai_trailer.py
 - **Test-First:** yes
 - **Acceptance:**
   - what was seen (review of UAK-248): the check for an AI line looks for `git commit` and `gh pr create` in the raw command, so a command word written with empty quotes or a backslash inside it (the words git, commit, gh, pr, create, edit) is not read and the AI line passes; the rest of the guard already reads those words as the shell does. A pull request body has no second check. A command over 2 MiB is allowed with no line
@@ -37,7 +36,7 @@ Paths are by region; every function named starts at column 0 on origin/main, exc
   - what must not change: every case of test_guard_ai_trailer.py; an honest command that only mentions the words is allowed; the time bounds of UAK-248
 - **Tests:** a_quoted_or_escaped_command_word_is_still_read, a_command_too_long_to_read_is_refused_with_a_line, honest_commands_still_pass
 - **Verify:** `python3 kit/.uak/tests/test_guard_ai_trailer_words.py && python3 kit/.uak/tests/test_guard_ai_trailer.py`
-- **Next step:** where `check_bash` decides that the command is a commit or a pull request, before it calls `commit_text`
+- **Next step:** where `check_bash` decides that the command is a commit or a pull request, before it reads the message (the reader UAK-248 adds is only read, not changed)
 
 ## UAK-323 · No gate reason carries text from outside as it came
 
