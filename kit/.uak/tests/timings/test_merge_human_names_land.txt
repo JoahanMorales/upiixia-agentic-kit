@@ -1,3 +1,5 @@
-# estimated 2026-12-04 from local runs, not yet measured on CI
-ci 240
-windows 300
+# measured 2026-12-05 47458815074 (the tip before the case of a project with no required checks)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 47.4 s (47458815074), windows 245.8 s (47458815074); macOS not measured in the runs read
+# UAK-277 round 2 adds one case (one task, one gate run, one refused land: about a fifth of the file, 50 s of 104 s locally under load): estimated, scaled up from the measurement: windows 245.8 + 50 s = 296 x 1.25 = 370; ci 240 + 20 % = 288
+ci 288
+windows 370
