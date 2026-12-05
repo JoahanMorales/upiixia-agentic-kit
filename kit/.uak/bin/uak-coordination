@@ -613,8 +613,8 @@ coord_candidate() {
 # "ID PR" of the review this agent should do, into coord_rc: one offered to it by name first, then any REVIEW task of
 # another owner with no verdict on its tip and nobody reviewing that SHA right now.
 coord_review_candidate() {
-  local f rid rv tip lk lu mine= any= st ow
-  coord_rc=
+  local f rid rv tip lk lu mine= any= st ow ams best bup
+  coord_rc= coord_ram=
   [ -n "$AGENT" ] || return 0
   for f in "$TX"/claims/*.md; do
     [ -f "$f" ] || continue
@@ -636,6 +636,41 @@ coord_review_candidate() {
     fi
   done
   coord_rc=${mine:-$any}
+  # coord_ram, "ID SHA7" of a review after the merge (UAK-289): an INTEGRATED task recorded `Unreviewed: yes` with no
+  # Reviewed-After-Merge (UAK-288), not this agent's own (Owner), whose Task-Tip is a commit, and that nobody else is
+  # reviewing now. The one last offered to this agent by name first (as above), else the oldest by its Updated (integrate
+  # writes it). Read from state_load's variables (sv): no process per task, and one awk over the message log only when
+  # there is such a task. The callers offer it only when no review in REVIEW waits (coord_rc). `uak wait --for message`
+  # calls this with no state_load before it (a fresh TX each round): load it as sv would, or set -u ends the wait on
+  # UAK_S_tasks (CI run 47512239518, test_reviewer_next).
+  ams= best= bup=
+  [ "${UAK_S_TX:-}" = "$TX" ] || state_load
+  for rid in $UAK_S_tasks; do
+    sv tasks "$rid" State; [ "$SV" = INTEGRATED ] || continue
+    sv tasks "$rid" Unreviewed; [ "$SV" = yes ] || continue
+    sv tasks "$rid" Reviewed-After-Merge; [ -z "$SV" ] || continue
+    sv tasks "$rid" Owner; [ "$SV" != "$AGENT" ] || continue
+    sv tasks "$rid" Task-Tip; tip=$SV
+    case "$tip" in ????????????????????????????????????????*) case "$tip" in *[!0-9a-f]*) continue;; esac;; *) continue;; esac
+    sv reviewing "$rid" Reviewer
+    if [ -n "$SV" ] && [ "$SV" != "$AGENT" ]; then
+      sv reviewing "$rid" Until; lu=${SV//[!0-9]/}   # kit-lint: ok (one field: an epoch)
+      [ "$NOW" -ge "${lu:-0}" ] || { sv reviewing "$rid" SHA; [ "$SV" != "$tip" ]; } || continue
+    fi
+    sv tasks "$rid" Updated; lu=${SV//[!0-9]/}; lu=${lu:-0}   # kit-lint: ok (one field: an epoch)
+    ams="$ams$rid ${tip%"${tip#???????}"} $lu,"
+    [ -n "$best" ] && [ "$lu" -ge "$bup" ] || { best="$rid ${tip%"${tip#???????}"}"; bup=$lu; }
+  done
+  [ -n "$best" ] || return 0
+  coord_ram=$best
+  # By name: the tasks whose last review message names this agent; of them the oldest. One pass over the log.
+  [ -f "$TX/$MSG_LOG" ] && awk -F' [|] ' -v me="agent:$AGENT" -v ams="$ams" '
+    /^- [0-9]/ && $5 == "review" { to[$6] = $4 }
+    END { n = split(ams, a, ","); for (i = 1; i < n; i++) { split(a[i], c, " ")
+            if ((c[1] in to) && index("," to[c[1]] ",", "," me ",") && (b == "" || c[3] + 0 < bu)) { b = c[1] " " c[2]; bu = c[3] + 0 } }
+          if (b != "") print b }' "$TX/$MSG_LOG" > "$TXROOT/coord-ram" 2>/dev/null &&
+    IFS= read -r rid < "$TXROOT/coord-ram" && [ -n "$rid" ] && coord_ram=$rid
+  return 0
 }
 # Why each open task is not offered: the gate's own refusal, or the dependency it waits on.
 # Why (a solo marathon project, Oct 2026): two hours of "No eligible candidate" with no reason; the reasons were an
@@ -704,7 +739,9 @@ coord_next() {
     # REVIEW got only their own task from next, while 22 messages asked around for a reviewer.
     if [ "$coord_rst" = REVIEW ]; then
       coord_review_candidate
-      [ -z "$coord_rc" ] || say "Meanwhile (yours waits on its review): review ${coord_rc#* } of ${coord_rc%% *}: /uak-review ${coord_rc%% *}"
+      if [ -n "$coord_rc" ]; then say "Meanwhile (yours waits on its review): review ${coord_rc#* } of ${coord_rc%% *}: /uak-review ${coord_rc%% *}"
+      # With none in REVIEW, a review after the merge of work recorded unreviewed (UAK-289).
+      elif [ -n "$coord_ram" ]; then say "Review after the merge: ${coord_ram%% *} (merged without a review at ${coord_ram#* }): /uak-review ${coord_ram%% *}"; fi
     fi
     msg_orphans
     machine_notes kit; coord_status_budget
@@ -719,6 +756,13 @@ coord_next() {
     if [ -n "$coord_rc" ]; then
       msg_orphans
       say "Review first (registered reviewer): ${coord_rc#* } of ${coord_rc%% *}: /uak-review ${coord_rc%% *}"
+      say "Coding work comes after: uak next again once no review waits for you."
+      machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
+    fi
+    # No review in REVIEW waits: the oldest work recorded unreviewed (one asked of this agent by name first), UAK-289.
+    if [ -n "$coord_ram" ]; then
+      msg_orphans
+      say "Review after the merge: ${coord_ram%% *} (merged without a review at ${coord_ram#* }): /uak-review ${coord_ram%% *}"
       say "Coding work comes after: uak next again once no review waits for you."
       machine_notes kit; coord_status_budget; [ -z "${CLOCK_NOTE:-}" ] || say "$CLOCK_NOTE"; return 0
     fi
