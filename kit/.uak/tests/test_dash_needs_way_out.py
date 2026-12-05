@@ -69,7 +69,7 @@ def the_way_out_command_is_its_own_line(root, tmp):
             assert para.strip(), "%s: the reason stays in words" % tid
         else:
             assert box[0][0] == "uak status --task " + tid and "person" in para, (tid, box, para)
-    assert "`git fetch`" in " ".join(text_of(p) for p in find(got["T-3"], lambda t: t["t"] == "p")), "a second backtick span is words"
+    assert " ".join(text_of(p) for p in find(got["T-3"], lambda t: t["t"] == "p")) == "Run then git fetch again", "a second backtick span stays in the words"
     for tid, reason, cmd in ENTRIES:   # the box sits under the paragraph, in the same column, not in the right-hand cell
         text_cell = [k for k in got[tid]["k"] if find(k, lambda t: t["t"] == "p")][0]
         assert (find(text_cell, lambda t: "cmd" in classes(t)) != []) == bool(cmd), tid
@@ -109,7 +109,7 @@ def a_long_command_wraps_at_320(root, tmp):
             pg.set_viewport_size({"width": width, "height": 900})
             m = pg.evaluate("""() => { const li = [...document.querySelectorAll('ul.need > li')].find(x => x.textContent.includes('T-5 ')), c = li.querySelector('.cmd'), k = c.querySelector('code');
               return { page: document.documentElement.scrollWidth, win: innerWidth, box: c.getBoundingClientRect().right, li: li.getBoundingClientRect().right,
-                       code: k.scrollWidth - k.clientWidth, lines: Math.round(k.getBoundingClientRect().height / parseFloat(getComputedStyle(k).lineHeight || 16)), text: k.textContent }; }""")
+                       code: k.scrollWidth - k.clientWidth, lines: Math.round(k.getBoundingClientRect().height / parseFloat(getComputedStyle(k).fontSize)), text: k.textContent }; }""")
             assert m["page"] <= m["win"] and m["box"] <= m["li"] + 1 and m["code"] <= 0, "nothing runs past the card at %d px: %r" % (width, m)
             assert m["text"] == LONG, "wrapped, not cut: the whole command is in the box"
             if width == 320:
@@ -118,6 +118,10 @@ def a_long_command_wraps_at_320(root, tmp):
 
 
 def the_copied_command_runs(root, tmp):
+    try:
+        import playwright.sync_api  # noqa: F401  (no browser: skip before the fixture is built)
+    except ImportError:
+        raise NoBrowser()
     fx = lay.FixProject(root, tmp)
     data = fx.dash()
     cmd = "bash .uak/bin/uak status --task HACK-001"
