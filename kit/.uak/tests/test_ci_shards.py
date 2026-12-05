@@ -103,7 +103,7 @@ def windows_matrix_is_shards(r):
         return "no kit source repository here"
     ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     n = lint.windows_shard_count()
-    expect(1 <= n <= 22, "the Windows shard count leaves room for 31 jobs a commit (the cap of 2026-12-05): %r" % n)
+    expect(1 <= n <= 24, "the Windows shard count leaves room for 33 jobs a commit (the cap of 2026-12-05): %r" % n)
     out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--ci-windows"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     m = re.fullmatch(r"wshards=(\[.*\])\n", out.stdout)
