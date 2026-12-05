@@ -8,11 +8,15 @@ unknown_hint() {
     cli) printf ' There is no cli command: bash .uak/bin/uak help lists the commands.'; return;;
   esac
   # UAK-263: a script of .uak/bin that is not a uak command (wt, smoke, q, ...) runs on its own. Read from the disk, so a
-  # script added later is found: a file of this folder whose first line is a bash shebang, except the engine and a
-  # library of the registry (a file named in column 4 of a row that is not run by itself).
+  # script added later is found: a file of this folder whose first line is a bash shebang, except the engine (in any case: a
+  # disk that ignores case answers `-f .uak/bin/UAK`), the three the harness calls and nobody types (hook, cap, statusline),
+  # and a library of the registry (a file named in column 4 of a row that is not run by itself). UAK-299: the name is
+  # compared with its case against the folder's own listing (a glob, no process), never by asking the disk whether it exists.
   case "$CMD" in
-    ''|uak|*[!A-Za-z0-9_-]*) ;;
-    *) if [ -f "$UAK_BIN/$CMD" ] && ! awk -F'\t' -v c="$CMD" '$1 !~ /^#/ && $4 == c && $2 != "exec" { f = 1 } END { exit !f }' "$UAK_BIN/lib/commands.tsv" 2>/dev/null; then
+    ''|[Uu][Aa][Kk]|hook|cap|statusline|uak-mcp|*[!A-Za-z0-9_-]*) ;;
+    *) local f= listed=
+       for f in "$UAK_BIN"/*; do [ "${f##*/}" != "$CMD" ] || { listed=1; break; }; done
+       if [ -n "$listed" ] && [ -f "$UAK_BIN/$CMD" ] && ! awk -F'\t' -v c="$CMD" '$1 !~ /^#/ && $4 == c && $2 != "exec" { f = 1 } END { exit !f }' "$UAK_BIN/lib/commands.tsv" 2>/dev/null; then
          local first=
          IFS= read -r first < "$UAK_BIN/$CMD" || :
          case "$first" in "#!/usr/bin/env bash"*|"#!/bin/bash"*|"#!/usr/bin/bash"*)
@@ -35,20 +39,27 @@ unknown_hint() {
     END { if (name != "" && best <= 2) printf " Did you mean: %s", name }' "$UAK_BIN/lib/commands.tsv" 2>/dev/null
 }
 unexpected_arg() { # a word where a flag or nothing goes: the base message, then the spelling that works
-  local hint= v=
+  local hint= v= shown= u= ok='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._:/=#,@+~-'
+  # UAK-299: what the person typed is untrusted. It is shown cleaned (a character outside the list is one ?) and cut at 60,
+  # with no process (bash only), and it is never put in a command the person is told to paste (but a SHA, which is hex).
+  shown=${opt:0:200}; shown=${shown//[!$ok]/?}   # kit-lint: ok (cut at 200 characters on the line before)
+  [ "${#opt}" -le 60 ] || shown="${shown:0:60}... (cut at 60)"
   case "$CMD:$opt" in
     review:--approve|review:--reject) v=${opt#--}; [ "$v" != reject ] || v="reject --cause CAUSE"; hint=" The verdict is a flag value: bash .uak/bin/uak review ${ID:-ID} --sha SHA --verdict $v";;
     review:*|status:*)
       case "$opt" in *[!0-9a-f]*|'') ;; *) if [ "${#opt}" -ge 7 ] && [ "${#opt}" -le 40 ]; then
         if [ "$CMD" = review ]; then hint=" A SHA needs its flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"
         else hint=" status takes no SHA; a verdict names its SHA with a flag: bash .uak/bin/uak review ${ID:-ID} --sha $opt --verdict approve|reject"; fi; fi;; esac;;
-    merge:*) hint=" merge takes only the task ID (bash .uak/bin/uak merge ${ID:-ID}); a reviewer name goes to done: --reviewer $opt";;
+    merge:*) hint=" merge takes only the task ID (bash .uak/bin/uak merge ${ID:-ID})."
+      # a bare word that could be an identity (the case test_cli_spelling_hints pins) keeps its pointer; a flag or anything else gets none
+      case "$opt" in -*|*[!A-Za-z0-9_.-]*) ;; *) [ "${#opt}" -gt 40 ] || hint="${hint%.}; a reviewer name goes to done: --reviewer $opt";; esac;;
   esac
   case "$opt" in
     -?*) # a flag the command does not have: its usage line says which it has (a bare word keeps the quoting hint)
-      die "Unexpected argument: $opt. $opt is not a flag of $CMD; usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1) (bash .uak/bin/uak $CMD --help prints it).$hint";;
+      u=$(usage | grep -E "^$CMD( |\$)" | head -n 1); u=${u%%   *}  # the usage line ends where the registry's description starts
+      die "Unexpected argument: $shown. $shown is not a flag of $CMD; usage: $u (bash .uak/bin/uak $CMD --help prints it).$hint";;
   esac
-  die "Unexpected argument: $opt (quote multi-word values: --flag \"two words\").$hint"
+  die "Unexpected argument: $shown (quote multi-word values: --flag \"two words\").$hint"
 }
 # UAK-203: a generated file among the conflicts of a task the gate sent to the human anyway: the three commands that
 # resolve it on the branch (merge the base, run the base's COMMAND, commit). $1: lines "PATH<TAB>COMMAND".

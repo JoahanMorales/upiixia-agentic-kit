@@ -140,19 +140,26 @@ Restore them and fix the code. If a test is wrong, do not change it: uak msg hum
   case "$ttype" in bug*|Bug*|fix*) f="$f A bug starts with the test that reproduces it.";; esac
   case "$policy" in yes|required) UAK_CODE=red-missing conflict "$f";; *) say "WARN: $f" >&2;; esac
 }
-# integrate: any identity records a merged PR of a task in REVIEW (the proof is verifiable). A no-op (MUTATE_NOOP) when
-# the task is already INTEGRATED. Work that reached main outside the gate (squash, a PR merged after more commits, base
-# merges in the branch, equivalent content, a task never claimed) is recorded with Integrated-Outside: yes when its own
-# diff is on main (integrated_outside_check); the normal proof is tried first and `uak merge` is untouched.
-# Why (deus-ex-machina, 2026-11-09): 11 integrate refusals and 6 of 23 integrated while the product had shipped.
+# integrate: an agent records a merged PR of a task in REVIEW whose merged tip has a valid approval (the proof is
+# verifiable), and the record credits that reviewer (Reviewer). With no valid approval of the merged tip nobody is
+# recorded as its reviewer (UAK-287): the record says Approval: none (or REVIEWER@SHA of an older approval),
+# Integrated-Outside: yes, Unreviewed: yes and Recorded-By, and where a human's word replaces the review or the owner it
+# is a human's (integrate_human_only) with --reason in every mode. A no-op (MUTATE_NOOP) when the task is already
+# INTEGRATED. Work that reached main outside the gate (squash, a PR merged after more commits, base merges in the
+# branch, equivalent content, a task never claimed) is recorded with Integrated-Outside: yes when its own diff is on main
+# (integrated_outside_check); the normal proof is tried first and `uak merge` is untouched.
+# Why (deus-ex-machina, 2026-11-09): 11 integrate refusals and 6 of 23 integrated while the product had shipped. Why
+# UAK-287 (review of UAK-260, 2026-12-03): a human's record of a merge nobody approved said `Reviewer: human:NAME`, and a
+# later reader could not tell "someone reviewed this" from "someone let it through".
 integrate_normal() { # TIP: the approval and the proof of the reviewed content; INT_WHY says what failed
-  INT_WHY= INT_ASKS_HUMAN= INT_APPROVED=
+  INT_WHY= INT_ASKS_HUMAN= INT_APPROVED= INT_PROVED=
   # INT_APPROVED: the tip has a valid approval, so a line naming the commit credits its reviewer (UAK-260).
   if approval_check "$1" "$PR_URL"; then INT_APPROVED=yes; else
     # INT_ASKS_HUMAN: INT_WHY ends with the human's line, which integrate_mutate completes when it refuses (UAK-260).
-    [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || {
-      INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID"; INT_ASKS_HUMAN=yes; return 1; }
-    APPROVED_BY="human:$HUMAN"
+    INT_WHY="$RM_REASON. Approve the merged SHA first: uak review $ID --sha ${1:-SHA} --verdict approve. A human merged it? That human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""; INT_ASKS_HUMAN=yes
+    # A human's word is no review (UAK-287): the proof below is still read for the human, and a proved merge is recorded
+    # unreviewed (INT_PROVED, integrate_mutate), never as the human's review. An agent stops here, as before.
+    integrate_human_only || return 1
     # A human merge over a reject that still covers this code is a decision: it says why, it is logged, and the
     # rejecter hears it. Why (Hacktoberfest): a task rejected for files outside its Paths was merged on GitHub a
     # minute later and recorded as human-approved; the reject stayed on record and nobody was told.
@@ -161,6 +168,7 @@ integrate_normal() { # TIP: the approval and the proof of the reviewed content; 
       [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
       printf '%s\n' "- $NOW | $ID | merged by $HUMAN over the reject of $RM_REJECTER | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md"
       msg_append "agent:$RM_REJECTER,task:$ID" info "$ID" "$ID was merged by $HUMAN over your reject at ${1%"${1#???????}"}: $(one_line "$WHY_TEXT")"
+      INT_DEC=reject
     fi
   fi
   if [ -n "$MERGE_COMMIT" ]; then
@@ -168,6 +176,7 @@ integrate_normal() { # TIP: the approval and the proof of the reviewed content; 
   elif [ "$RM_REVIEW_MODE" = gh ] && [ -n "$RM_GH_MERGE" ]; then merged=$RM_GH_MERGE
   else merged=$(git -C "$TX" rev-parse refs/uak/base); fi
   integrated_check "$1" "$merged" || { INT_WHY="$RM_REASON (squash merge: pass --integrated COMMIT)"; return 1; }
+  [ "$INT_APPROVED" = yes ] || { INT_PROVED=$merged; return 1; }
 }
 # The commit on the base that brought this task's tip in, for the Merge-Commit field. Sets MERGE_REC (a full SHA, or
 # "unknown") and MERGE_WHY. Ancestry: the earliest first-parent commit of the base that contains the tip (found by
@@ -296,10 +305,37 @@ integrate_human_only() {
   [ ! -f "$TX/meta/agents/$HUMAN.md" ] || [ "$(coord_read "$TX/meta/agents/$HUMAN.md" Role)" = human ] || return 1
   [ -z "${UAK_AGENT:-}" ]
 }
+# Work recorded with no valid approval of its merged tip (UAK-287): $1 is yes when a human's word replaces a review or an
+# owner (a task in REVIEW with no approval or under a reject, a CLAIMED or BLOCKED task of another owner, a CANCELLED
+# task, one matching file): only integrate_human_only passes, and the human says why in every mode. In
+# marathon any unreviewed record is a human's with a reason, as before. The reason is written to DECISIONS.md once: the
+# reject's or the cancel's line when one was written (as before), else `recorded INTEGRATED without a review by NAME`;
+# marathon writes that line too, as before.
+integrate_unreviewed_record() {
+  local hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\"" marathon=
+  # The mode is read with the one config reader from PROJECT.md on the remote base (a branch cannot switch it):
+  # spaces, CR and bold are trimmed there; the case is folded here.
+  uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
+  case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) marathon=yes;; esac
+  if [ -n "$marathon" ]; then
+    integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
+    [ -n "$WHY_TEXT" ] || conflict "marathon mode: say why $ID is recorded without a review: $hline"
+  elif [ "$1" = yes ]; then
+    integrate_human_only || conflict "the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
+    [ -n "$WHY_TEXT" ] || conflict "say why $ID is recorded without a review: $hline"
+  fi
+  if [ -n "$marathon" ] || { [ "$1" = yes ] && [ -z "${INT_DEC:-}" ]; }; then
+    [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
+    printf '%s\n' "- $NOW | $ID | recorded INTEGRATED without a review by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md"
+  fi
+  say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
+}
 integrate_mutate() {
-  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was' hline
+  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was' hline word=no INT_DEC=
+  hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
-  # blocked its dependents for hours. The proof is verifiable, so any identity may record it.
+  # blocked its dependents for hours. The proof is verifiable: an agent records it when the merged tip has a valid
+  # approval, or its own claim; otherwise a human records it, unreviewed, with a reason (UAK-287).
   [ ! -f "$RECORD" ] || st=$(field "$RECORD" State)
   if [ "$st" = INTEGRATED ]; then
     say "OK integrate $ID | already INTEGRATED ($(field "$RECORD" Merge-Commit | cut -c 1-7)); nothing to do"; MUTATE_NOOP=yes; return 0
@@ -308,18 +344,21 @@ integrate_mutate() {
     REVIEW) ;;
     CLAIMED|BLOCKED)
       owner=$(field "$RECORD" Owner)
-      [ "$owner" = "$AGENT" ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } ||
-        conflict "$ID is $st, held by $owner: only its owner or a human records work that reached $BASE outside the gate.";;
+      # Another owner's task: a human's word replaces the owner (word: integrate_human_only and a reason, in every mode,
+      # asked below, where an agent that set UAK_HUMAN to its own name meets the words it met in marathon before).
+      [ "$owner" = "$AGENT" ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] && word=yes; } ||
+        conflict "$ID is $st, held by $owner: only its owner or a human records work that reached $BASE outside the gate: $hline";;
     ''|AVAILABLE)
       awk -v id="$ID" '/^## / && $2==id {f=1} END {exit !f}' "$BACKLOG" || conflict "$ID is not a task (uak status lists them)."
       integrate_new_record;;
     # A task cancelled before its PR was merged on the forge: its merge is on main, its dependents wait for a state that
     # never comes. A human records it, with the reason (UAK-092); an agent never does.
     CANCELLED)
-      [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] || conflict "$ID is CANCELLED, not REVIEW; a human records its merge on $BASE: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason TEXT"
-      [ -n "$WHY_TEXT" ] || conflict "$ID is CANCELLED: say why it is recorded anyway: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason TEXT"
+      integrate_human_only || conflict "$ID is CANCELLED, not REVIEW; a human records its merge on $BASE: $hline"
+      [ -n "$WHY_TEXT" ] || conflict "$ID is CANCELLED: say why it is recorded anyway: $hline"
       [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
-      printf '%s\n' "- $NOW | $ID | cancelled task recorded INTEGRATED by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md";;
+      printf '%s\n' "- $NOW | $ID | cancelled task recorded INTEGRATED by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md"
+      word=yes INT_DEC=cancelled;;
     *) conflict "$ID is $st, not REVIEW; integrate records the merged work of a task under review, claimed or not yet claimed.";;
   esac
   WL=$(field "$RECORD" Worklog); valid_worklog "$WL" || die "Invalid worklog path."
@@ -329,10 +368,19 @@ integrate_mutate() {
   git -C "$TX" fetch -q origin "refs/heads/$BASE:refs/uak/base" || gitfail "Could not verify remote base branch $BASE."
   resolve_task_tip || conflict "$RM_REASON"
   tip=$RM_TIP
-  # A human who merged it on the forge is the approval: from the shell, under UAK_HUMAN, it is recorded as theirs.
-  # Why (Chilangatón): PB-027 was merged on GitHub with no approval on claims; integrate refused, and the task stayed
-  # in REVIEW after the event.
+  # A human who merged it on the forge is no approval (UAK-287): with a valid approval of the merged tip the record
+  # credits that reviewer; a human records a proved merge with none (INT_PROVED) as unreviewed, with a reason, never
+  # as its reviewer. Why (Chilangatón): PB-027 was merged on GitHub with no approval on claims; integrate refused, and
+  # the task stayed in REVIEW after the event. Why UAK-287: that human was then recorded `Reviewer: human:NAME`.
   if [ "$st" = REVIEW ] && integrate_normal "$tip"; then :
+  elif [ "$st" = REVIEW ] && [ -n "${INT_PROVED:-}" ]; then
+    # The proof of integrate_normal (ancestry or tree) and the commit it proved; integrate_human_only was asked there.
+    merged=$INT_PROVED outside=yes unreviewed=yes
+    if [ -f "$TX/reviews/$ID.md" ] && [ "$(field "$TX/reviews/$ID.md" Verdict)" = approve ]; then
+      approval="$(field "$TX/reviews/$ID.md" Reviewer)@$(field "$TX/reviews/$ID.md" SHA | cut -c 1-7)"
+      integrate_name_unreviewed "$(field "$TX/reviews/$ID.md" SHA)" "$tip"
+    else word=yes; fi
+    APPROVED_BY=
   elif [ "$st" = REVIEW ] && ! integrated_outside_check "$tip" && integrate_approved_ancestor "$tip"; then
     tip=$INT_SHA; merged=$(git -C "$TX" rev-parse refs/uak/base)
     # Later commits of the branch that are already ON the base are code in main nobody reviewed (UAK-092 names them).
@@ -364,43 +412,26 @@ integrate_mutate() {
     unreviewed=yes
     rsha=$(field "$TX/reviews/$ID.md" SHA 2>/dev/null)
     if [ "$approval" != none ] && [ -n "$rsha" ] && [ "$rsha" = "$tip" ] && approval_check "$rsha" "$PR_URL" && [ "$RM_REVIEW_MODE" = claims ]; then unreviewed=no; fi
-    # Unreviewed work under review is a human's to record, as before (v5.x); an approval of any earlier SHA, or a task
-    # whose owner records its own claim, or one nobody claimed, needs no human here (marathon asks for one below).
-    # The refusal prints the human's whole line (UAK-260): with --reason in marathon, or when a reject stands on this
-    # code (integrate_normal asks the human why in every mode). Never --integrated: naming a commit lets the human's
-    # tree proof record them as the reviewer (Reviewer: human:NAME) of code nobody reviewed, and the commit is found
-    # without it (find_merge_commit). Why (harvest, 2026-11-20 to 2026-12-02): 11 refusals "Missing verifiable approval
-    # on claims" in 3 projects; review of UAK-260: the line with --integrated recorded unreviewed work as reviewed.
-    [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } || {
-      if [ "${INT_ASKS_HUMAN:-}" = yes ]; then
-        uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
-        case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) INT_WHY="$INT_WHY --reason \"…\"";;
-          *) ! rm_standing_reject || INT_WHY="$INT_WHY --reason \"…\"";; esac
-      fi
-      conflict "${INT_WHY:-No approval on claims}"; }
+    # Unreviewed work under review is a human's to record (integrate_human_only, in every mode: UAK-287), with a reason
+    # (integrate_unreviewed_record); an approval of any earlier SHA, or a task whose owner records its own claim, or one
+    # nobody claimed, needs no human here (marathon asks for one there). The refusal prints the human's whole line with
+    # --reason (UAK-260, UAK-287). Never --integrated: the commit is found without it (find_merge_commit). Why (harvest,
+    # 2026-11-20 to 2026-12-02): 11 refusals "Missing verifiable approval on claims" in 3 projects; review of UAK-260: a
+    # human's line with --integrated recorded unreviewed work as reviewed; author of UAK-260 (2026-12-04): in sprint an
+    # agent that set UAK_HUMAN to its own name recorded it.
+    [ "$st" != REVIEW ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] && word=yes; } || conflict "${INT_WHY:-No approval on claims}"
     # Why (v6.1.0 review of UAK-033): one file whose content equals main by coincidence, with nobody's approval, would
     # be credited as integrated. Two or more matching files, or any approval, are proof enough for an agent.
-    [ "$RM_PROOF" != outside:content:1 ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ]; } ||
-      conflict "only one file matched $BASE and nobody approved it: a human records it (UAK_HUMAN=NAME uak integrate $ID)"
+    [ "$RM_PROOF" != outside:content:1 ] || [ "$approval" != none ] || { [ -n "$HUMAN" ] && [ "$AGENT" = "$HUMAN" ] && word=yes; } ||
+      conflict "only one file matched $BASE and nobody approved it: a human records it, UAK_HUMAN=NAME uak integrate $ID with a reason, from the main checkout: $hline"
     if [ -n "$MERGE_COMMIT" ]; then
       merged=$(git -C "$TX" rev-parse --verify "$MERGE_COMMIT^{commit}" 2>/dev/null) || conflict "COMMIT not in the remote history of $BASE."
     else merged=$(git -C "$TX" rev-parse refs/uak/base); fi
     APPROVED_BY=
   fi
-  if [ "$unreviewed" = yes ]; then
-    # The mode is read with the one config reader from PROJECT.md on the remote base (a branch cannot switch it):
-    # spaces, CR and bold are trimmed there; the case is folded here.
-    uak_cfg_var - Mode sprint < <(git -C "$TX" show "refs/uak/base:.uak/PROJECT.md" 2>/dev/null)
-    case "$CFG" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn])
-      # The human's whole line, as at the refusal above and never with --integrated (UAK-260).
-      hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
-      integrate_human_only || conflict "marathon mode: the work of $ID is on $BASE with no valid review of its tip; a human records it: $hline"
-      [ -n "$WHY_TEXT" ] || conflict "marathon mode: say why $ID is recorded without a review: $hline"
-      [ -f "$TX/DECISIONS.md" ] || printf "# DECISIONS\n" > "$TX/DECISIONS.md"
-      printf '%s\n' "- $NOW | $ID | recorded INTEGRATED without a review by $HUMAN | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md";;
-    esac
-    say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
-  fi
+  [ "$unreviewed" != yes ] || integrate_unreviewed_record "$word"
+  # A human's word with a valid approval of the tip (another owner's claim): still only a human (UAK-287).
+  [ "$word" != yes ] || integrate_human_only || conflict "only a human records the work of $ID for its owner: $hline"
   STATE=INTEGRATED
   # The code is in the base, so it is recorded; a dependency that is not INTEGRATED (this task's code reached the base
   # by hand, outside the gate that waits for it) is named in the output, the record (Open-Dependencies) and the event (UAK-233):
@@ -578,8 +609,30 @@ done_region_check() { # $1 worktree, $2 tip
     held_norm "$c" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/done-region-specs"
   done
   fork=$(git -C "$1" merge-base "origin/$BASE" "$2" 2>/dev/null) || UAK_CODE=region-scope conflict "$ID: no merge base between origin/$BASE and $2, so its regions cannot be checked: git fetch origin, then done again."
-  out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") ||
-    UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
+  out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") || {
+    # The way out an author can take alone (UAK-279): the first region the sentences name that `uak extend` would take now,
+    # by extend's own checks (extend_args, extend_mutate) run on the state this refusal leaves, up to the first write: a
+    # copy of nothing, so the one rule judges the added path as the planned ones. Never offered when it does not pass.
+    local way="a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)." line cand n=0 rest
+    if [ "${DONE_EXTEND_OFFER:-yes}" = yes ]; then
+      printf '%s\n' "$out" > "$TXROOT/done-region-out"
+      while IFS= read -r line; do
+        case "$line" in *": the change at "*" falls in region "*", not a region of "*) ;; *) continue;; esac
+        n=$((n + 1)); [ "$n" -le 3 ] || break
+        cand=${line%%": the change at "*}; rest=${line#*" falls in region "}; rest=${rest%%", not a region of "*}; cand=$cand#$rest
+        [ "${#cand}" -le 200 ] || continue
+        if ( EXTEND_ID= EXTEND_ADD= EXTEND_WHY= EXTEND_WAY=
+             die() { exit 2; }; conflict() { exit 3; }; require_owner() { :; }; put() { exit 0; }
+             field() { if [ "$2" = State ] && { [ "$1" = "$RECORD" ] || [ "$1" = "$CLAIM" ]; }; then printf '%s\n' "$DONE_PREV_STATE"
+                       else fv "$1" "$2"; [ -z "$FV" ] || printf '%s\n' "$FV"; fi; }
+             extend_args "$ID" --add "$cand" --why "dry run" && extend_mutate ) > /dev/null 2>&1; then
+          way="run uak extend $ID --add $cand --why \"...\" (it passes extend's checks now), or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
+          break
+        fi
+      done < "$TXROOT/done-region-out"
+    fi
+    UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or $way"
+  }
 }
 # What a live task holds (UAK-226). At the hand-in (done, the move to REVIEW) its reserve shrinks to what its branch
 # changed: the files, and inside a file with regions the regions (lib/regions.py written). That is a field of its own on
@@ -910,6 +963,7 @@ done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
 }
 done_mutate() {
   require_owner; STATE=REVIEW
+  fv "$RECORD" State; DONE_PREV_STATE=$FV # what a refusal below leaves (the region check judges extend on it)
   rm_auto_note_for "$PR_URL"
   task_branch=$(field "$RECORD" Branch)
   DONE_REF=$PR_URL
@@ -1019,6 +1073,9 @@ done_mutate() {
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."
   fi
   [ "$STATE" != REVIEW ] || done_narrow "$task_worktree" "$tip"
+  # What the author added to its own Paths (UAK-279): the line status prints, folded into the note the review message
+  # carries (REVIEW_NOTE is read only there, in this command), so the review judges the extensions too.
+  status_extended "$RECORD"; [ -z "$EXT_LINE" ] || REVIEW_NOTE="$REVIEW_NOTE${REVIEW_NOTE:+ · }$EXT_LINE"
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
     local cfiles ctasks
     cfiles=$(git -C "$task_worktree" diff --name-only "$(field "$RECORD" Task-Base)" "$tip" 2>/dev/null | head -n 30)
