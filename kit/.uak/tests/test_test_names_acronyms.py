@@ -375,7 +375,10 @@ def loop_through_a_link_reads_the_real_table(tmp):
     the form Git Bash reads: `D:/x` in PATH is split at its colon (`D` and `/x`), so the folder is given as `/d/x`. The PATH way
     runs `loop` by name on POSIX; on Windows Git Bash cannot exec a native link ("/usr/bin/env: bad interpreter", CI run
     47436667056), so there it is `bash "$(command -v loop)"`: PATH lookup must still find the link (an empty answer fails the
-    way) and the link must still read the real table; that the link is directly executable is proved on POSIX only."""
+    way) and the link must still read the real table; that the link is directly executable is proved on POSIX only. The
+    Windows form exports PATH first: in `PATH=x bash "$(command -v loop)"` the substitution is expanded BEFORE the prefix
+    assignment applies, so it searched the old PATH and gave an empty string (CI run 47470765362: `bash: : No such file`);
+    the other five ways ran and passed there, so links work on that runner and no way is skipped."""
     b = kit_copy(tmp)
     repo = test_repo(tmp)
     links = repo / "links dir"  # inside the repo: started from there, git still lists the repo's tests
@@ -391,7 +394,8 @@ def loop_through_a_link_reads_the_real_table(tmp):
     # (how loop is started, the folder it is started from): `bash LINK`, and the link run as a command found on PATH.
     ways = (('bash "%s"' % (links / "abs").as_posix(), repo), ('bash "%s"' % (links / "sub/rel").as_posix(), repo),
             ('bash "%s"' % (links / "sub/chain").as_posix(), repo), ("bash ./loop", links), ("bash loop", links),
-            ('PATH="%s:$PATH" %s' % (posix_dir(links), 'bash "$(command -v loop)"' if os.name == "nt" else "loop"), repo))
+            ('export PATH="%s:$PATH"; bash "$(command -v loop)"' % posix_dir(links) if os.name == "nt"
+             else 'PATH="%s:$PATH" loop' % posix_dir(links), repo))
     for how, cwd in ways:
         res = []
         for edited in ("src/a.py", "tests/t.py"):
@@ -404,7 +408,8 @@ def loop_through_a_link_reads_the_real_table(tmp):
         if not ok:
             bad.append("%s: %s | %s" % (how, res[0][1].strip()[:200], res[1][1].strip()[:200]))
     expect(not bad, "%d way(s) through a link went wrong:\n%s" % (len(bad), "\n".join(bad)))
-    return "%d ways through a link" % len(ways)
+    return "%d ways through a link, none skipped (%s): %s" % (len(ways), "native links" if os.name == "nt" else "symlinks",
+                                                             "; ".join(h for h, _ in ways).replace(links.as_posix(), "LINKS"))
 
 
 def an_empty_or_bad_protect_is_refused(tmp):
