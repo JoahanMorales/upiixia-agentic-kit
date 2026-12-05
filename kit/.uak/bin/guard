@@ -1403,7 +1403,9 @@ check_bash() {
             if [ "${#1}" -le "$SHORT" ]; then
               ctb='\'; ctalt=${1//"$ctb$ctb"n/ }; ctalt=${ctalt//"$ctb"$'\n'/ }; ctalt=${ctalt//$'\t'/ }; ctalt=${ctalt//"$ctb"r/"${ctb}u005cr"}   # kit-lint: ok (at most SHORT chars)
             else
-              ctalt=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\t/, " "); gsub(/\\r/, "\\\\u005cr"); print }')
+              # UAK-324: one backslash in the replacement. BSD awk (macOS, where SHORT is 0) kept "\\\\" as two
+              # (c\\u005create, not create), where gawk and mawk write one; a lone \ before a letter is literal in all.
+              ctalt=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\t/, " "); gsub(/\\r/, "\\u005cr"); print }')
             fi
             if [ "${#ctalt}" -gt 2097152 ]; then ctl=1; else commit_text "$ctalt"; fi
           fi;;

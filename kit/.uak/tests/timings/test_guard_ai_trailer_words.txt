@@ -1,6 +1,6 @@
-# measured 2026-12-05 47523279587
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 5.5 s (47523279587), windows 27.3 s (47523279587); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (16)
+# measured 2026-12-05 47561481433
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 8.3 s (47561481433), windows 58.1 s (47561481433); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (16)
 # estimate until a CI run measures it: 12 s for the whole file on the loaded dev machine (34 guard calls, 4 of them on
 # 2 MiB commands); windows from the ratio of test_guard_human_words and test_guard_ai_trailer (3.4 to 5 times linux)
 ci 16
-windows 35
+windows 73
