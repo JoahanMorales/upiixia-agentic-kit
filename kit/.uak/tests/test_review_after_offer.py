@@ -138,7 +138,9 @@ def an_unreviewed_record_offers_one_reviewer(r, ctx):
     expect(one == [], "HACK-001: no offer to its owner agent-1 nor to agent-3 who records it: %r" % one)
     held = claims_tip(r, f)
     again = [as_human(r, f, "--reason", REASON), f.hack(2, "integrate", "HACK-002", now=1000095, allowed=None)]
-    if not WINDOWS:
+    if WINDOWS:  # a bash start costs about five times Linux's there
+        print("NOTE an_unreviewed_record_offers_one_reviewer: the repeated integrate by agent-2 is not run on Windows (one slow call; two other repeats run)")
+    else:
         again.append(f.hack(1, "integrate", "HACK-001", now=1000096, allowed=None))
     for out in again:
         expect(out.returncode == 0 and "already INTEGRATED" in out.stdout, "a repeated integrate: " + out.stdout + out.stderr)
@@ -160,7 +162,9 @@ def an_ask_to_the_author_is_refused(r, ctx):
     held, n = claims_tip(r, f), len(messages(f))
     rows = [("the author of HACK-001", "agent-2", "agent-1", "HACK-001"), ("the sender itself", "agent-2", "agent-2", "HACK-001"),
             ("the author asks itself", "agent-3", "agent-3", "HACK-002")]
-    if not WINDOWS:  # each row is a bash start, about five times Linux's there: the two kinds of refusal are enough
+    if WINDOWS:  # each row is a bash start, about five times Linux's there: the two kinds of refusal are enough
+        print("NOTE an_ask_to_the_author_is_refused: the rows 'the author in a list' and 'agent:NAME' are not run on Windows (two slow calls; the author and the sender rows run)")
+    else:
         rows += [("the author in a list", "agent-2", "agent-3,agent-1", "HACK-001"), ("agent:NAME", "agent-2", "agent:agent-3", "HACK-002")]
     for label, sender, to, task in rows:
         out = uak(r, f, sender, 1000150, "msg", to, "--kind", "review", "--task", task, "please review it after the merge")

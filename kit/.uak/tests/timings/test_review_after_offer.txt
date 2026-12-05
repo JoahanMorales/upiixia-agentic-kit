@@ -1,3 +1,7 @@
-# UAK-289: placeholder until measured
-ci 60
-windows 150
+# UAK-289: estimates, not measured on CI yet (a pull request runs no macOS job). Linux: the whole file took 31 s to 49 s on
+# this 6-core machine at load 8 to 12 (other agents' tests running); 49 x 1.25 rounded up: ci 62. Windows: the file skips
+# four rows there (a repeated integrate, a refused ask in a list and by agent:NAME, the Meanwhile row with a task in REVIEW:
+# six calls); about 22 uak calls and two traced `next` remain, about 25 s of Linux time at the Windows/Linux ratio of
+# test_integrate_truthful (4.4) gives about 110 s, x1.25: windows 140.
+ci 62
+windows 140
