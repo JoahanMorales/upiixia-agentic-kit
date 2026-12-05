@@ -8,9 +8,11 @@ import concurrent.futures
 import os
 import re
 import stat
+import subprocess
 import sys
 import tempfile
 import time
+import unicodedata
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
@@ -311,127 +313,216 @@ def a_brief_holds_no_contact_or_secret(r):
     return {"filtered": "email, token, key, opaque, read token"}
 
 
-def plant_bytes(f, swaps, name="plant-bytes"):
-    """Like plant_in_claims, but in bytes: a carriage return, an ESC or a bidi override in the text stays as written (a text
-    read would turn a CR into a newline). `swaps` maps a stand-in word to the text that replaces it. Every swap must land."""
+def plant_bytes(f, swaps, name, optional=()):
+    """Rewrite the claims branch of the fixture's remote in bytes: each stand-in (str or bytes) becomes its bytes in every
+    file, as an old record, a hand edit or another tool could leave it (a text read would turn a CR into a newline, a
+    bad byte into U+FFFD). Every swap must land, but those named in `optional`."""
     work = f.base / name
     f.r.g(f.base, "clone", "-q", "--branch", "claims", f.remote, work)
     f.r.g(work, "config", "user.email", "planter@example.test")
     f.r.g(work, "config", "user.name", "planter")
     for a, b in swaps.items():
+        key = a.encode("utf-8") if isinstance(a, str) else a
         hit = 0
         for p in work.rglob("*"):
             if p.is_file() and ".git" not in p.relative_to(work).parts:
                 t = p.read_bytes()
-                n = t.replace(a.encode("utf-8"), b.encode("utf-8"))
+                n = t.replace(key, b)
                 if n != t:
                     p.write_bytes(n)
                     hit += 1
-        expect(hit >= 1, "the stand-in %s was found in the claims branch" % a)
+        expect(hit >= 1 or a in optional, "the stand-in %r was found in the claims branch" % key[:40])
     f.r.g(work, "commit", "-q", "-am", "plant hostile record")
     f.r.g(work, "push", "-q", "origin", "HEAD:refs/heads/claims")
     for c in f.clones:
         f.r.g(c, "fetch", "-q", "origin", "claims")
 
 
-ZW = "​"
-BIDI = "‮"
+def cp(n):
+    return chr(n).encode("utf-8")
+
+
+# Everything a terminal or a reader must not get raw, in bytes (no secret, no e-mail in it: a value holding one is
+# withheld whole, and this one must reach the cleaner): a colour escape, an OSC 8 link, BEL, CR, C1 CSI raw (0x9B) and as
+# UTF-8, DEL, a right-to-left override, a zero-width space, a line separator, a tag character, a variation selector of
+# the supplement and an emoji's, bytes that start no UTF-8 character; and 100 KB after it.
+PAYLOAD = (b"\x1b[31m" + b"\x1b]8;;https://x.example/\x07osc\x1b]8;;\x07" + b"\x07" + b"\r" + b"\x9b" + cp(0x9B) + b"\x7f"
+           + cp(0x202E) + cp(0x200B) + cp(0x2028) + cp(0xE0041) + cp(0xE0100) + cp(0xFE0F) + b"\xff\xfe\xc3")
+
+
+def hostile(word, long=True):
+    return word.encode("ascii") + b" " + PAYLOAD + b" tail" + (b" " + b"x" * 100000 if long else b"")
+
+
 TOKEN_BODY = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
 BODY2 = "ZYXWVUTSRQPONMLKJIHGFEDCBA12345678"
-BRAILLE = "\u2800"   # a blank that no list of invisible characters has to know: the ASCII reading of the line catches the key
+GH = "gh" + "p_"
 
 
-def hostile(tag, long=False):
-    """A value another person controls, with everything a terminal or a reader must not get: a colour escape, a BEL, a
-    token shape split by a zero-width space, an e-mail, a bidi override, a bare CR and, for `long`, 100 KB of letters.
-    Built from pieces: no real-looking token is written in this file."""
-    token = "g" + ZW + "h" + "p_" + TOKEN_BODY
-    s = "WORD%s " % tag + "\x1b[31m" + "\x07" + token + " mail ana.lopez" + "@" + "example.com " + BIDI + "\rTAIL%s" % tag
-    return s + ("x" * 100000 if long else "")
+def brief_bytes(f, *args, env=None, pre=""):
+    """`uak brief …` with its output as bytes, as a terminal gets them (Runner decodes with "replace": a raw byte would
+    hide). `pre`: shell text run before it in the same bash (a function to export)."""
+    e = dict(f.r.env, UAK_AGENT=SUCCESSOR, UAK_HUMAN="", UAK_NOW="1000100", UAK_REVIEW_MODE="claims")
+    e.update(env or {})
+    script = pre + ' exec "$0" .uak/bin/uak brief "$@"'
+    return subprocess.run([f.r.bash, "-c", script, f.r.bash, *args], cwd=str(f.clones[0]), env=e, capture_output=True, timeout=300)
 
 
-def check_clean_output(text, what):
-    """No byte that acts on a terminal, no invisible or bidi character, a bounded line, no token, no e-mail."""
-    raw = text.encode("utf-8")
-    bad = [b for b in raw if (b < 0x20 and b != 0x0A) or b == 0x7F]
-    expect(not bad, "%s: a control byte got through (%r):\n%s" % (what, bad[:5], text[:2000]))
-    import unicodedata
-    odd = [hex(ord(c)) for c in text if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c != "\n"]
-    expect(not odd, "%s: an invisible, bidi or control code point got through: %s" % (what, odd[:5]))
-    longest = max(len(l) for l in text.splitlines())
-    expect(longest <= 1000, "%s: a line of %d characters (cap 1000)" % (what, longest))
-    for gone, why in ((TOKEN_BODY, "the token"), (BODY2, "the key split by a character the cleaner does not list"), ("ana.lopez" + "@" + "example.com", "the e-mail"), ("x" * 1000, "the 100 KB run")):
-        expect(gone not in text, "%s: %s must not be printed:\n%s" % (what, why, text[:2000]))
+def terminal_safe(out, what, max_lines=60, cap=1000):
+    """The whole stdout and stderr: valid UTF-8; no byte below 0x20 but a newline, no DEL; no code point of Cc, Cf, Zl,
+    Zp, Co or Cs, none in U+E0000-E01EF or U+FE00-FE0F; every line at most `cap` characters; stdout at most `max_lines`
+    lines; the 100 KB never whole. Returns stdout + stderr as text."""
+    for name, raw in (("stdout", out.stdout), ("stderr", out.stderr)):
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            expect(False, "%s: %s is not UTF-8 (%s): %r" % (what, name, exc, raw[max(0, exc.start - 80):exc.start + 40]))
+        bad = sorted({b for b in raw if (b < 0x20 and b != 0x0A) or b == 0x7F})
+        expect(not bad, "%s: %s holds control bytes %r:\n%s" % (what, name, bad[:6], text[:3000]))
+        odd = sorted({"U+%04X" % ord(c) for c in text if c != "\n" and (
+            unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp", "Co", "Cs") or 0xE0000 <= ord(c) <= 0xE01EF or 0xFE00 <= ord(c) <= 0xFE0F)})
+        expect(not odd, "%s: %s holds hidden or control code points %s:\n%s" % (what, name, odd[:6], text[:3000]))
+        longest = max([len(l) for l in text.splitlines()] or [0])
+        expect(longest <= cap, "%s: %s has a line of %d characters (cap %d)" % (what, name, longest, cap))
+        expect("x" * 1000 not in text, "%s: %s holds the 100 KB" % (what, name))
+    lines = out.stdout.decode("utf-8").splitlines()
+    expect(len(lines) <= max_lines, "%s: %d lines (at most %d)" % (what, len(lines), max_lines))
+    return out.stdout.decode("utf-8") + out.stderr.decode("utf-8")
+
+
+def gh_stub(r, name, script):
+    """A `gh` on PATH: `script` is its bash body (the bytes it prints come from files, never from its text)."""
+    d = Path(r.scratch) / name
+    d.mkdir(exist_ok=True)
+    p = d / "gh"
+    p.write_text("#!/usr/bin/env bash\n" + script + "\n", encoding="utf-8")
+    p.chmod(p.stat().st_mode | stat.S_IEXEC)
+    return str(d) + os.pathsep + os.environ.get("PATH", "")
 
 
 def a_brief_cleans_every_value_it_prints(r):
+    """The class, not samples: a payload in EVERY outside field the brief reads, and its whole output checked."""
     f = rm.fixture(r, "n280-hostile", count=2)
     f.claim(0, "HACK-001", now=1000000)
-    rm.publish(f, 0, "HACK-001")
+    tip = rm.publish(f, 0, "HACK-001")
     wt = f.worktrees[0]
-    # The title comes from the plan text on the base ref (main): a hostile title is committed THERE.
-    tasks = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8")
-    expect("## HACK-001 — Fixture verificable" in tasks, "the fixture's plan line is as expected")
-    title = hostile("TITLE", long=True)
-    (f.seed / ".uak/TASKS.md").write_bytes(tasks.replace("## HACK-001 — Fixture verificable", "## HACK-001 — " + title).encode("utf-8"))
-    r.g(f.seed, "commit", "-q", "-am", "a hostile title")
-    r.g(f.seed, "push", "-q", "origin", "main")
-    for c in f.clones:
-        r.g(c, "fetch", "-q", "origin", "main")
-    checkpoint(f, "STANDIN-DONE", "STANDIN-NEXT")
+    f.hack(0, "checkpoint", "HACK-001", "--done", "STANDIN-DONE", "--decision", "Own branch", "--why", "Parallel work",
+           "--fails", "STANDIN-FAIL", "--commands", "python3 t.py", "--next", "STANDIN-NEXT", now=1000050)
     f.hack(0, "msg", "human", "--kind", "human", "--task", "HACK-001", "Needs STANDIN-MSG", now=1000060)
-    split = ("g" + ZW + "h" + "p_" + TOKEN_BODY)
-
-    def planted(what_ref, what, needles=(split, "\x1b[31m", BIDI)):
-        # the record really holds the hostile bytes first: what the brief must clean is there to clean
-        for needle in needles:
-            hit = r.g(f.remote, "grep", "-l", "-F", "--", needle, what_ref, allowed=(0, 1)).stdout.strip()
-            expect(hit, "%s holds %r before the brief reads it" % (what, needle))
-
-    def read(extra, who):
-        what = " ".join(extra) or "takeover"
-        out = brief(f, "HACK-001", *extra, env={"UAK_AGENT": who})
-        text = out.stdout + out.stderr
-        check_clean_output(text, what)
-        expect("WORDTITLE" in text, "%s: the title is shown (cleaned), not dropped:\n%s" % (what, text[:1500]))
-        expect(re.search(r"\[withheld[^\]]*\]|<email>", text), "%s: the filter says where it cut:\n%s" % (what, text[:1500]))
-        return text
-
-    planted("main", "the title on the base ref")
-    # round 1, a task being worked: the checkpoint and a message to a human
-    plant_bytes(f, {"STANDIN-DONE": hostile("DONE", long=True), "STANDIN-NEXT": hostile("NEXT") + " s" + "k-" + BRAILLE + "proj-" + BODY2, "STANDIN-MSG": hostile("MSG")}, "plant-1")
-    planted("claims", "the claims branch")
-    take = read([], SUCCESSOR)
-    expect("a line that holds a split secret" in take, "a key split by an unlisted character withholds its line:\n" + take[:2500])
-    for word in ("WORDDONE", "WORDMSG"):
-        hit = [l for l in take.splitlines() if word in l]
-        expect(hit and all(quoted(l) for l in hit), "%s is shown, cleaned, on a quoted line:\n%s" % (word, take[:2500]))
-    # round 2, a task in review: the pull request, the owner and a review note
-    f.hack(0, "done", "HACK-001", "--pr", "https://example.test/pull/STANDIN-PR", "--evidence", "Fixture product acceptance", now=1000070)
-    tip = r.g(wt, "rev-parse", "HEAD").stdout.strip()
+    f.hack(0, "learn", "STANDIN-LESSON on the value file", "--path", "src/value-1.txt", now=1000061)
+    gd = Path(r.g(wt, "rev-parse", "--absolute-git-dir").stdout.strip())
+    (gd / "uak-red").mkdir(exist_ok=True)
+    red = gd / "uak-red" / "HACK-001.txt"
+    red.write_bytes(b"SHA: " + tip.encode() + b"\nCommand: " + hostile("WREDCMD") + b"\nExit: 1\n---\n")
+    f.hack(0, "done", "HACK-001", "--pr", "https://example.test/pull/1", "--evidence", "Fixture product acceptance", now=1000070)
     rm.judge(f)
     rm.actor(f, "judge", "review", "HACK-001", "--sha", tip, "--verdict", "reject", "--cause", "other",
              "--note", "src/value-1.txt:1 · STANDIN-NOTE", now=1000080)
-    plant_bytes(f, {"STANDIN-NOTE": hostile("NOTE", long=True), "Owner: agent-1": "Owner: agent-1" + hostile("OWNER"),
-                    "STANDIN-PR": hostile("PR").replace(" ", "")}, "plant-2")
-    for extra, who in (([], SUCCESSOR), (["--for", "review"], "judge")):
-        text = read(extra, who)
-        for word in ("WORDPR", "WOROWNER".replace("WOR", "WORD")):
-            expect(word in text, "%s (%s) is shown, cleaned:\n%s" % (word, " ".join(extra) or "takeover", text[:2500]))
-    take = read([], SUCCESSOR)
-    hit = [l for l in take.splitlines() if "WORDNOTE" in l]
-    expect(hit and all(quoted(l) for l in hit), "the review note is shown, cleaned, quoted:\n" + take[:2500])
-    return {"cleaned": "title, owner, pr, checkpoint, message, review note"}
+    # The plan on the base ref (main), after the hand-in (done reads the plan too): the title, the acceptance, a Tests line.
+    tasks = (f.seed / ".uak/TASKS.md").read_bytes()
+    head = "## HACK-001 — Fixture verificable".encode("utf-8")
+    expect(head in tasks, "the fixture's plan line is as expected")
+    first, rest = tasks.split(head, 1)
+    sec, tail = rest.split(b"## HACK-002", 1)
+    acc = b"- **Acceptance:** salida comprobable"
+    expect(acc in sec, "the fixture's acceptance is as expected")
+    sec = sec.replace(acc, b"- **Acceptance:** " + hostile("WACCEPT") + b"\n- **Tests:** " + hostile("WTESTS"))
+    for key, word in ((b"- **Verify:** ", "WVERIFY"), (b"- **Paths:** src/value-1.txt", "WPATHS")):
+        expect(key in sec, "the fixture's plan has %r" % key)
+        sec = sec.replace(key, key + b" " + hostile(word, long=False) + b" ")
+    (f.seed / ".uak/TASKS.md").write_bytes(first + b"## HACK-001 \xe2\x80\x94 " + hostile("WTITLE") + sec + b"## HACK-002" + tail)
+    r.g(f.seed, "commit", "-q", "-am", "a hostile plan")
+    r.g(f.seed, "push", "-q", "origin", "main")
+    for c in f.clones:
+        r.g(c, "fetch", "-q", "origin", "main")
+    # Round 1: the checkpoint, the message, the lesson, the review note, what the record held (Holds); the PR
+    # becomes a GitHub one, so the forge is read (a stub: a failed check's name, then an error, carry the payload).
+    # (done rewrote the summary's Done and Next: those two are planted over what done wrote)
+    values = {k: hostile("W" + k.split("-")[1]) for k in ("STANDIN-DONE", "STANDIN-FAIL", "STANDIN-NEXT", "STANDIN-MSG", "STANDIN-LESSON", "STANDIN-NOTE")}
+    swaps = {k: v for k, v in values.items() if k not in ("STANDIN-DONE", "STANDIN-NEXT")}
+    swaps["- Done: Fixture product acceptance"] = b"- Done: " + values["STANDIN-DONE"]
+    swaps["- Next: Another agent reviews"] = b"- Next: " + values["STANDIN-NEXT"] + b" Another agent reviews"
+    plant_bytes(f, dict(swaps, **{
+        "Held: src/value-1.txt": b"Held: src/value-1.txt WHOLDS " + PAYLOAD + b" " + b"x" * 100000,
+        "PR: https://example.test/pull/1": b"PR: https://github.com/acme/fixture/pull/7"}), "plant-1")
+    rows = Path(r.scratch) / "n280-rows"
+    rows.write_bytes(b"ci / linux|completed|success\nci / WCHECK " + PAYLOAD + b" " + b"x" * 100000 + b"|completed|failure\nuak-end 2 2\n")
+    forge = gh_stub(r, "n280-gh-rows", 'cat "%s"' % rows.as_posix())
+    words = ["WTITLE", "WACCEPT", "WTESTS", "WVERIFY", "WPATHS", "WHOLDS", "WDONE", "WFAIL", "WNEXT", "WMSG", "WLESSON",
+             "WNOTE", "WREDCMD", "WCHECK"]
+    for extra in ([], ["--for", "review"]):
+        what = " ".join(extra) or "takeover"
+        out = brief_bytes(f, "HACK-001", *extra, env={"PATH": forge})
+        expect(out.returncode == 0, "%s: rc %d: %r" % (what, out.returncode, out.stderr[-600:]))
+        text = terminal_safe(out, "round 1, " + what)
+        want = words if not extra else ["WTITLE", "WACCEPT", "WTESTS", "WVERIFY", "WPATHS", "WHOLDS", "WNOTE"]
+        missing = [w for w in want if w not in text]
+        expect(not missing, "%s: shown cleaned, not dropped: %s missing:\n%s" % (what, missing, text[:4000]))
+        expect("?[31m" in text, "%s: an escape shows as ?:\n%s" % (what, text[:2000]))
+    err = Path(r.scratch) / "n280-gh-err"
+    err.write_bytes(b"WUNREAD " + PAYLOAD)
+    dead = gh_stub(r, "n280-gh-dead", 'cat "%s" >&2; exit 1' % err.as_posix())
+    text = terminal_safe(brief_bytes(f, "HACK-001", env={"PATH": dead}), "round 1, a forge that fails")
+    expect("checks: not read (" in text and "WUNREAD" in text, "the forge's error is shown cleaned:\n" + text[:3000])
+    # Round 2: secrets split by what a cleaner turns into `?` or keeps (a zero-width space, U+2800, a tag character, a
+    # combining mark, a bad byte, BEL), and a token at the cut of its field: each withheld, judged on the raw value
+    # BEFORE the cleaning and the cut. Plain Spanish is shown as written.
+    spanish = "José Pérez revisó «éxito» ¿listo? ñandú, año"
+    split = {
+        values["STANDIN-DONE"]: ("g" + ZW + "hp_" + TOKEN_BODY).encode(),
+        values["STANDIN-FAIL"]: ("s" + "k-" + "\u2800" + "proj-" + BODY2).encode(),
+        values["STANDIN-NEXT"]: ("a" * 395 + " " + GH + TOKEN_BODY).encode(),
+        values["STANDIN-MSG"]: (GH + TOKEN_BODY[:5]).encode() + cp(0xE0041) + TOKEN_BODY[5:].encode(),
+        values["STANDIN-NOTE"]: (GH + TOKEN_BODY[:10] + "\u0301" + TOKEN_BODY[10:]).encode(),
+        values["STANDIN-LESSON"]: spanish.encode("utf-8"),
+    }
+    plant_bytes(f, split, "plant-2")
+    red.write_bytes(b"SHA: " + tip.encode() + b"\nCommand: " + (GH + TOKEN_BODY[:10]).encode() + b"\x07" + TOKEN_BODY[10:].encode() + b"\nExit: 1\n---\n")
+    rows.write_bytes(b"ci / linux|completed|success\nci / " + (GH + TOKEN_BODY[:10]).encode() + b"\xff" + TOKEN_BODY[10:].encode()
+                     + b" ana" + ZW.encode() + b".lopez@example.com|completed|failure\nuak-end 2 2\n")
+    text = terminal_safe(brief_bytes(f, "HACK-001", env={"PATH": forge}), "round 2")   # the takeover brief prints every one
+    for gone, why in ((TOKEN_BODY[10:], "a token's body"), (BODY2, "a key's body"), (GH, "a token's head"), ("s" + "k-", "a key's head"),
+                      ("lopez@", "an e-mail split by a zero-width space")):
+        expect(gone not in text, "round 2: %s is shown:\n%s" % (why, text[:4000]))
+    expect(text.count("withheld") >= 6, "round 2: the brief says it withheld each:\n" + text[:3000])
+    expect(spanish in text, "plain Spanish is shown as written:\n" + text[:3000])
+    # Round 3: the record's own fields: the owner, the branch, the worktree, the state, the PR, the handed-in tip. The
+    # 100 KB goes in the State only: status itself reads each 100 KB record field in 1 to 2.5 s here (not the brief's
+    # cost), and the other fields carry the whole payload without it.
+    plant_bytes(f, {"Owner: agent-1": b"Owner: agent-1 WOWNER " + PAYLOAD,
+                    "Branch: " + f.branches[0]: b"Branch: " + f.branches[0].encode() + b"WBRANCH" + PAYLOAD,
+                    "Worktree: ": b"Worktree: /nowhere/WWT " + PAYLOAD + b" /was",
+                    "State: REVIEW": b"State: REVIEW WSTATE " + PAYLOAD + b" " + b"x" * 100000,
+                    "PR: https://github.com/acme/fixture/pull/7": b"PR: WPR " + PAYLOAD,
+                    "Task-Tip: ": b"Task-Tip: " + PAYLOAD + b" "}, "plant-3", optional=("Task-Tip: ",))
+    for extra, want in (([], ["WSTATE", "WOWNER", "WBRANCH", "WWT", "WPR"]), (["--for", "review"], ["WSTATE", "WOWNER"])):
+        what = " ".join(extra) or "takeover"
+        out = brief_bytes(f, "HACK-001", *extra, env={"PATH": forge})
+        text = terminal_safe(out, "round 3, " + what)
+        missing = [w for w in want if w not in text]
+        expect(out.returncode == 0 and not missing, "%s: rc %d, shown cleaned: %s missing:\n%s" % (what, out.returncode, missing, text[:4000]))
+    # An awk that reads characters makes the shared cleaner refuse (exit 3): nothing is shown, never a raw value.
+    refuse = ('awk() { case "$*" in *UAK_BAD*) printf "uak: this awk does not read bytes under LC_ALL=C: text from an '
+              'untrusted source is not shown\\n" >&2; return 3;; esac; command awk "$@"; }; export -f awk;')
+    out = brief_bytes(f, "HACK-001", env={"PATH": forge}, pre=refuse)
+    text = terminal_safe(out, "a cleaner that refuses")
+    expect(out.returncode == 3 and not out.stdout and "nothing is shown" in text, "the refusal is said, nothing printed: rc %d\n%s" % (out.returncode, text[:2000]))
+    return {"fields": len(words) + 7, "rounds": 3}
 
 
-TESTS = [a_brief_names_what_is_left_and_where, a_brief_says_an_unpushed_tip, a_brief_for_review_names_the_tip_and_commands,
-         a_brief_reads_only, a_brief_holds_no_contact_or_secret, a_brief_cleans_every_value_it_prints]
+ZW = "\u200b"
+
+
+# The longest case first: with three at a time it runs beside the other five (Windows: 106 s of 370 s for six cases, two
+# at a time, run 47473703727, before it grew to three rounds).
+TESTS = [a_brief_cleans_every_value_it_prints, a_brief_names_what_is_left_and_where, a_brief_says_an_unpushed_tip, a_brief_for_review_names_the_tip_and_commands,
+         a_brief_reads_only, a_brief_holds_no_contact_or_secret]
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     tests = [t for t in TESTS if not args.case or t.__name__ in args.case]
