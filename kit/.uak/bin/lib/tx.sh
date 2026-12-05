@@ -51,13 +51,17 @@ fresh_state() {
   local refs="+refs/heads/claims:refs/uak/claims"
   case "$CMD" in done|integrate|merge) ;; *) refs="$refs +refs/heads/$BASE:refs/uak/config";; esac
   net_try=0 HAS_REMOTE=yes
-  until git -C "$TX" fetch -q --depth 2 origin $refs 2> "$TXROOT/git-error"; do
+  until LC_ALL=C git -C "$TX" fetch -q --depth 2 origin $refs 2> "$TXROOT/git-error"; do
     if grep -qi "couldn't find remote ref refs/heads/claims" "$TXROOT/git-error"; then
       HAS_REMOTE=no
       case "$CMD" in done|integrate|merge) break;; esac
-      git -C "$TX" fetch -q --depth 2 origin "+refs/heads/$BASE:refs/uak/config" 2> "$TXROOT/git-error" && break
+      LC_ALL=C git -C "$TX" fetch -q --depth 2 origin "+refs/heads/$BASE:refs/uak/config" 2> "$TXROOT/git-error" && break
     fi
-    net_try=$((net_try + 1)); [ "$net_try" -lt 3 ] || UAK_CODE=remote-unreachable gitfail "Remote unreachable (3 tries). $(head -n 1 "$TXROOT/git-error")"
+    net_try=$((net_try + 1)); [ "$net_try" -lt 3 ] || {
+      # What git said decides the extra lines (lib/net.sh); words it does not know leave the message as it was.
+      net_hint=; ! type net_unreachable_hint >/dev/null 2>&1 || net_hint=$(net_unreachable_hint "$TXROOT/git-error" "$REMOTE_URL")
+      UAK_CODE=remote-unreachable gitfail "Remote unreachable (3 tries). $(head -n 1 "$TXROOT/git-error")${net_hint:+$'\n'$net_hint}"
+    }
     sleep $((net_try * 2))
   done
   if [ "$HAS_REMOTE" = yes ]; then

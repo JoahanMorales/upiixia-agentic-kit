@@ -129,6 +129,6 @@ From the [retro](RETRO-hacknation-2026.md), the incidents that shaped the first 
 ## Tests
 
 The kit's tests run against real Git processes and local bare remotes. On 2026-12-01 there were 180 test files in
-`kit/.uak/tests/`. Pull requests run all of them on Linux and a selected part on macOS and Windows; `main` runs all
+`kit/.uak/tests/`. Pull requests run all of them on Linux and a selected part on Windows, none on macOS; `main` runs all
 of them on the three systems (the rules are in the repository's [AGENTS.md](../AGENTS.md), rule 8). To count again:
 `ls kit/.uak/tests/test_*.py | wc -l`.
