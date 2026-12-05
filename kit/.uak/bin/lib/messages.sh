@@ -412,8 +412,9 @@ msg_mutate() {
 }
 # The one offer of a review after the merge (UAK-289), from integrate_mutate when it records `Unreviewed: yes`: one `review`
 # message about $ID to one reviewer, chosen as done chooses one (msg_pick_reviewer: online first, never the record's Owner,
-# a human, a retired or an ineligible identity), naming the commit that landed ($1, the record's Task-Tip) and the command
-# that starts the review after the merge (UAK-288). Nothing when nobody can be picked (`uak next` offers the task to the
+# a human, a retired or an ineligible identity; nor here the identity that records it, which an agent recording work with
+# an older approval would be), naming the commit that landed ($1, the record's Task-Tip) and the command that starts the
+# review after the merge (UAK-288). Nothing when nobody can be picked (`uak next` offers the task to the
 # registered reviewers and to agents waiting on their own review), and nothing when the log already holds this offer for
 # $ID (one per task). Every value of the text is checked (an ID, a hex SHA, an identity, a branch name checked by
 # integrate): no free text of a record reaches it. Why (decision of 2026-12-03): after UAK-288 a reviewer could review
@@ -423,7 +424,7 @@ msg_offer_after_merge() { # TIP
   case "$tip" in ????????????????????????????????????????*) case "$tip" in *[!0-9a-f]*) return 0;; esac;; *) return 0;; esac
   if [ -f "$TX/$MSG_LOG" ] && awk -F' [|] ' -v p="The work of $ID was merged without a review at " \
        '/^- [0-9]/ && $5 == "review" && index($7, p) == 1 { f = 1 } END { exit !f }' "$TX/$MSG_LOG"; then return 0; fi
-  who=$(msg_pick_reviewer "$(field "$RECORD" Owner)" "$ID")
+  who=$(MSG_PICK_EXCLUDE=$AGENT msg_pick_reviewer "$(field "$RECORD" Owner)" "$ID")
   [ -n "$who" ] || return 0
   tip=${tip%"${tip#???????}"}
   msg_append "agent:$who" review "$ID" "The work of $ID was merged without a review at $tip (recorded by $AGENT on $BASE). Review it after the merge: bash .uak/bin/uak review $ID --start prints the diff, then --sha $tip --verdict approve or reject (nothing moves back). /uak-review $ID"

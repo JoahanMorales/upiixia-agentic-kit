@@ -4,8 +4,8 @@ can review an INTEGRATED task whose record says `Unreviewed: yes`, but nobody wa
 read only claims in REVIEW, `integrate` sent no offer, and `uak msg NAME --kind review` asked the author as readily as anyone.
 After:
   - an_unreviewed_record_offers_one_reviewer: `integrate` that records `Unreviewed: yes` sends ONE `review` message to one
-    reviewer `msg_pick_reviewer` chooses (never the record's Owner), naming the SHA and the command that starts the review
-    after the merge; a repeated integrate sends none;
+    reviewer `msg_pick_reviewer` chooses (never the record's Owner, nor the agent that records it), naming the SHA and the
+    command that starts the review after the merge; none when only those two could take it; a repeated integrate sends none;
   - next_offers_a_review_after_the_merge: a registered reviewer with nothing in REVIEW to review is offered the OLDEST such
     task (by the record's Updated, not by ID): `Review after the merge: ID (merged without a review at SHA): /uak-review ID`;
   - an_ask_to_the_author_is_refused: `uak msg NAME --kind review --task ID` about such a task is refused when NAME is the
@@ -80,18 +80,24 @@ def hand_in(r, f, index, task, rel, now):
 
 
 def build(r):
-    """HACK-001 by agent-1 handed in, merged on main as a merge commit with no review and recorded by the human boss with a
-    reason at 1000100; HACK-002, never claimed, built on feat/hack-002, merged before and recorded by agent-3 at 1000090
-    (so it is the OLDER one, with the larger ID). agent-1, agent-2 and agent-3 are registered reviewers; agent-3 holds
-    HACK-003; agent-2 has done nothing yet (never seen, so no offer goes to it)."""
+    """HACK-001 by agent-1 handed in, approved by agent-3 at that commit, then given one more commit (the tip) that nobody
+    reviewed; merged on main as a merge commit and recorded by agent-3 at 1000100 (sprint: an older approval, so no human;
+    `Unreviewed: yes`, `Recorded-By: agent-3`). HACK-002, never claimed, built on feat/hack-002, merged before and recorded
+    by agent-3 at 1000090 (so it is the OLDER one, with the larger ID). agent-1, agent-2 and agent-3 are registered
+    reviewers; agent-3 holds HACK-003; agent-2 has done nothing yet (never seen, so the pick never chooses it)."""
     f = r.fixture("rao", count=3)
     ctx = {"f": f}
     f.claim(0, "HACK-001")
-    ctx["tip1"] = hand_in(r, f, 0, "HACK-001", "src/one.txt", 1000010)
+    older = hand_in(r, f, 0, "HACK-001", "src/one.txt", 1000010)
     out = r.run([r.bash, ".uak/bin/uak", "register-reviewer", "agent-1", "agent-2", "agent-3"], cwd=f.clones[0],
                 env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_NOW": "1000011", "UAK_REMOTE": "origin"}, allowed=None)
     expect(out.returncode == 0, "register-reviewer: " + out.stdout + out.stderr)
     f.claim(2, "HACK-003", now=1000012)
+    out = uak(r, f, "agent-3", 1000020, "review", "HACK-001", "--sha", older, "--verdict", "approve")
+    expect(out.returncode == 0, "agent-3 approves the handed-in commit: " + out.stdout + out.stderr)
+    commit_file(r, f.worktrees[0], "src/one.txt", "the work, and more\n", "HACK-001: after the approval")
+    r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
+    ctx["tip1"], ctx["older1"] = r.g(f.worktrees[0], "rev-parse", "HEAD").stdout.strip(), older
     seed_pull(r, f)
     seed(r, f, "checkout", "-q", "-b", "feat/hack-002")
     commit_file(r, f.seed, "src/two.txt", "built outside the claim\n", "HACK-002: built outside the claim")
@@ -105,13 +111,14 @@ def build(r):
     out = f.hack(2, "integrate", "HACK-002", now=1000090, allowed=None)
     expect(out.returncode == 0, "integrate of HACK-002 (never claimed) by agent-3: " + out.stdout + out.stderr)
     ctx["out2"], ctx["log2"] = out, len(messages(f))
-    out = as_human(r, f, "--reason", REASON)
-    expect(out.returncode == 0, "the human records HACK-001: " + out.stdout + out.stderr)
-    ctx["out1"] = out
+    out = f.hack(2, "integrate", "HACK-001", now=1000100, allowed=None)
+    expect(out.returncode == 0, "agent-3 records HACK-001 over its approval of an older commit: " + out.stdout + out.stderr)
     for task, owner in (("HACK-001", "agent-1"), ("HACK-002", "agent-3")):
         rec = fields(record(f, task))
         expect(rec.get("State") == "INTEGRATED" and rec.get("Unreviewed") == "yes" and rec.get("Owner") == owner and
-               "Reviewer" not in rec, "%s is recorded merged without a review: %r" % (task, rec))
+               rec.get("Recorded-By") == "agent-3" and "Reviewer" not in rec, "%s is recorded merged without a review: %r" % (task, rec))
+    expect(fields(record(f, "HACK-001")).get("Approval") == "agent-3@" + older[:7] and
+           fields(record(f, "HACK-001")).get("Task-Tip") == ctx["tip1"], "HACK-001: the older approval: %r" % record(f, "HACK-001"))
     return ctx
 
 
@@ -119,15 +126,16 @@ def an_unreviewed_record_offers_one_reviewer(r, ctx):
     f = ctx["f"]
     log = messages(f)
     two, one = log[ctx["log0"]:ctx["log2"]], log[ctx["log2"]:]
-    # HACK-002: its Owner (agent-3, who recorded it) is never chosen; agent-1 and agent-2... agent-2 was never seen: agent-1.
+    # HACK-002: its Owner (agent-3, who recorded it) is never chosen; agent-2 was never seen: agent-1.
     expect(len(two) == 1 and two[0][:3] == ("agent:agent-1", "review", "HACK-002"), "HACK-002: one review offer to one reviewer, not its owner agent-3: %r" % two)
-    # HACK-001: its Owner agent-1 is online and idle, the pick's first choice if it were not the author; agent-3 is.
-    expect(len(one) == 1 and one[0][:3] == ("agent:agent-3", "review", "HACK-001"), "HACK-001: one review offer, never its owner agent-1: %r" % one)
-    for (_, _, task, text), tip, who in ((two[0], ctx["tip2"], "agent-3"), (one[0], ctx["tip1"], "boss")):
-        expect("The work of %s was merged without a review at %s" % (task, tip[:7]) in text and "recorded by %s" % who in text,
-               "%s: the offer says what was merged without a review, at which SHA, by whom: %s" % (task, text))
-        expect("bash .uak/bin/uak review %s --start" % task in text and "/uak-review %s" % task in text,
-               "%s: the offer names the command that starts the review after the merge: %s" % (task, text))
+    task, text = two[0][2], two[0][3]
+    expect("The work of HACK-002 was merged without a review at %s" % ctx["tip2"][:7] in text and "recorded by agent-3" in text,
+           "the offer says what was merged without a review, at which SHA, by whom: " + text)
+    expect("bash .uak/bin/uak review HACK-002 --start" in text and "/uak-review HACK-002" in text,
+           "the offer names the command that starts the review after the merge: " + text)
+    # HACK-001: its Owner agent-1 is online and idle, the pick's first choice if it were not the author; agent-3 recorded
+    # it (and approved an older commit), so it does not offer it to itself; agent-2 was never seen: nobody, so no offer.
+    expect(one == [], "HACK-001: no offer to its owner agent-1 nor to agent-3 who records it: %r" % one)
     held = claims_tip(r, f)
     again = [as_human(r, f, "--reason", REASON), f.hack(2, "integrate", "HACK-002", now=1000095, allowed=None)]
     if not WINDOWS:
@@ -135,7 +143,7 @@ def an_unreviewed_record_offers_one_reviewer(r, ctx):
     for out in again:
         expect(out.returncode == 0 and "already INTEGRATED" in out.stdout, "a repeated integrate: " + out.stdout + out.stderr)
     expect(claims_tip(r, f) == held and len(messages(f)) == len(log), "a repeated integrate sends no second offer")
-    return "one offer each (agent-1 for HACK-002, agent-3 for HACK-001); %d repeated integrates sent none" % len(again)
+    return "one offer for HACK-002 (agent-1); none for HACK-001 (only its owner and its recorder could take it); %d repeated integrates sent none" % len(again)
 
 
 def next_offers_a_review_after_the_merge(r, ctx):
