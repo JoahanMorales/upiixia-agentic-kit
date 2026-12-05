@@ -1,3 +1,5 @@
-ci 145
-windows 250
-# measured in CI run 47269626052 on 2026-12-04: macOS 116 s, Linux 47 s (x1.25 of the slowest, macOS); Windows 128 s with three cases failing early, so the earlier 250 stays until a green Windows run
+# measured 2026-12-05 47460321585
+# estimate: the run read had 5 cases; the second round of UAK-280 added a_brief_cleans_every_value_it_prints (about one fifth more work), so the maxima below are the run's x 1.2: linux 31.1 -> 37.4 s, windows 217.2 -> 260.6 s
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 37.4 s (47460321585, estimated), windows 260.6 s (47460321585, estimated); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (145), raised to 180 for the added case (macOS took 116 s for 5 cases on 47269626052)
+ci 180
+windows 326
