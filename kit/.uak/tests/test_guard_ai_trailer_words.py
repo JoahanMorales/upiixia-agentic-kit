@@ -10,6 +10,7 @@ carries and as the letter the shell reads. A command too long to read that may b
 with one line that says so and what to do. Every command goes through `guard bash claude` (the harness of
 test_guard_ai_trailer.py), with a JSON payload on stdin from a file."""
 import argparse
+import re
 import tempfile
 from pathlib import Path
 
@@ -145,6 +146,62 @@ def honest_commands_still_pass(r):
 
 TESTS = [a_quoted_or_escaped_command_word_is_still_read, a_command_too_long_to_read_is_refused_with_a_line,
          honest_commands_still_pass]
+
+
+def the_portable_reading_refuses_the_same_forms(r):
+    """UAK-324: on macOS (bash 3.2) SHORT is 0, so every command is read by the guard's portable path (tr and awk, not
+    builtins): the forms above, and honest commands with a \\r or a \\t, are read there as on Linux. UAK_TEST_SHORT=0
+    makes Linux and Windows read them the same way (the builtins' path is the case above). Why (main red on macOS, run
+    47535148285): `g''h pr c\\reate` with an AI line in the body passed there."""
+    d = repo(r, "t324-portable")
+    (d / "sub").mkdir()
+    (d / "msg.txt").write_bytes(("fix" + NL + NL + CURSOR + NL).encode("utf-8"))
+    (d / "body.md").write_bytes((BODY + NL).encode("utf-8"))
+    (d / "notes.txt").write_bytes(b"x\n")
+    env = {"UAK_TEST_SHORT": "0"}
+    for template, styles in COMMITS + PULLS:
+        cmd = form(template, styles)
+        line = CURSOR if "msg.txt" in template else "Generated with Claude Code" if "--title \"Gen" in template else \
+            GENERATED if "{gh}" in template else AI
+        rc, err = hook(r, d, cmd, cwd=str(d), env=env)
+        text = err.decode("utf-8", "strict")
+        expect(rc == BLOCK and "names an AI tool" in text and line in text,
+               "%r: expected a refusal naming %r, got rc %d (%s)" % (cmd, line, rc, text[-400:]))
+    honest = [
+        "gi\\t com\\mit -m \"fix: the parser\" -m \"%s\"" % HUMANS[0],
+        "g''h pr c\\reate --title x --body \"%s\"" % PROSE[0],
+        "git commit -m \"docs: c\\\\reate and gi\\\\t are read as create and git\"",
+        "git commit -F - <<'EOF'" + NL + "fix: the parser" + NL + NL + "\tindented\r" + NL + HUMANS[1] + NL + "EOF",
+        'gh pr create --title "x\ty" --body "a\\rb"',
+    ]
+    for cmd in honest:
+        rc, err = hook(r, d, cmd, cwd=str(d), env=env)
+        text = err.decode("utf-8", "replace")
+        expect(rc == ALLOW and not text.strip(), "%r: expected it to pass, got rc %d (%s)" % (cmd, rc, text[-400:]))
+    return "%d forms, %d honest commands" % (len(COMMITS + PULLS), len(honest))
+
+
+def awk_replacement(literal):
+    """The text an awk string literal holds (\\\\ is one backslash; \\n, \\t, \\001 hold no backslash)."""
+    return re.sub(r'\\(.)', lambda m: m.group(1) if m.group(1) in '\\"/' else "\0", literal)
+
+
+def no_replacement_of_the_second_reading_holds_two_backslashes(r):
+    """BSD awk (macOS) keeps \\\\x as two backslashes in a sub/gsub replacement where gawk and mawk write one (POSIX
+    leaves it to the implementation): the portable reading wrote c\\\\u005create, which the reader does not read as
+    create. A replacement of check_bash may hold a single backslash before another character (literal everywhere), never
+    two in a row."""
+    src = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    m = re.search(r"(?ms)^check_bash\(\) \{\n.*?^\}\n", src)
+    expect(m is not None, "check_bash not found in the guard")
+    calls = re.findall(r'\bg?sub\(\s*/(?:[^/\\\n]|\\.)*/\s*,\s*"((?:[^"\\\n]|\\.)*)"', m.group(0))
+    expect(any("u005cr" in c for c in calls), "the replacement of \\r in check_bash's awk was not found: %r" % calls)
+    bad = [c for c in calls if "\\\\" in awk_replacement(c)]
+    expect(not bad, "a sub/gsub replacement in check_bash holds two backslashes in a row (BSD awk keeps both): %r" % bad)
+    return "%d replacements" % len(calls)
+
+
+TESTS += [the_portable_reading_refuses_the_same_forms, no_replacement_of_the_second_reading_holds_two_backslashes]
 
 
 def main():
