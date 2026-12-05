@@ -203,9 +203,16 @@ def a_review_in_review_comes_first(r, ctx):
     return done + "; then HACK-004 in REVIEW first"
 
 
+def many_tip(i):
+    return "%040x" % (0xabc0000 + i)
+
+
 def many(r, f, base, reviewed):
-    """Claims = BASE plus 200 INTEGRATED records (HACK-101..300, owner agent-9), each with a Reviewer or merged without a
-    review, put on the remote's claims branch directly (a scratch clone, then update-ref, as test_review_after_merge does)."""
+    """Claims = BASE plus 200 INTEGRATED records (HACK-101..300, owner agent-9, all older than HACK-002), put on the remote's
+    claims branch directly (a scratch clone, then update-ref, as test_review_after_merge does). REVIEWED: half with a
+    Reviewer, half merged without a review and reviewed after it (UAK-288); else all merged without a review. The log
+    gains a review ask of HACK-001 to agent-3, so nothing is asked of agent-2 by name any more: it is offered the oldest;
+    agent-7 holds a live review lock on HACK-101."""
     work = f.base / ("many-%s" % reviewed)
     if not work.exists():
         r.g(f.base, "clone", "-q", f.remote, work)
@@ -216,12 +223,23 @@ def many(r, f, base, reviewed):
     tasks = work / "tasks"
     for i in range(101, 301):
         task = "HACK-%03d" % i
-        tip = ("%040x" % (0xabc0000 + i))
+        tip = many_tip(i)
         body = ["# " + task, "ID: " + task, "State: INTEGRATED", "Owner: agent-9", "Branch: feat/" + task.lower(),
                 "Worklog: -", "Updated: %d" % (999000 + i), "Merge-Commit: " + tip, "Task-Tip: " + tip]
-        body += ["Reviewer: agent-8"] if reviewed else ["Integrated-Outside: yes", "Approval: none", "Recorded-By: boss", "Unreviewed: yes"]
+        if reviewed and i % 2:
+            body += ["Reviewer: agent-8"]
+        else:
+            body += ["Integrated-Outside: yes", "Approval: none", "Recorded-By: boss", "Unreviewed: yes"]
+            body += ["Reviewed-After-Merge: approve by agent-8 at %s (999999)" % tip[:7]] if reviewed else []
         (tasks / (task + ".md")).write_text("\n".join(body) + "\n", encoding="utf-8")
-    r.g(work, "add", "tasks")
+    # Another reviewer's live lock on the oldest (UAK-288's --start): it is not offered while that review runs.
+    (work / "reviews").mkdir(exist_ok=True)
+    (work / "reviews" / "HACK-101.reviewing").write_text("Reviewer: agent-7\nSHA: %s\nStarted: 1000300\nUntil: 2000000\n" % many_tip(101), encoding="utf-8")
+    log = work / "inbox" / "log.md"
+    text = log.read_bytes().decode("utf-8")
+    n = len(re.findall(r"(?m)^- [0-9]+ \| ", text)) + 1
+    log.write_bytes((text + "- %d | 1000390 | agent-1 | agent:agent-3 | review | HACK-001 | please review it after the merge\n" % n).encode("utf-8"))
+    r.g(work, "add", "tasks", "inbox", "reviews")
     r.g(work, "commit", "-q", "-m", "200 INTEGRATED records")
     sha = r.g(work, "rev-parse", "HEAD").stdout.strip()
     r.g(work, "push", "-q", "origin", "%s:refs/heads/many-%s" % (sha, reviewed))
@@ -238,9 +256,10 @@ def next_reads_no_record_twice(r, ctx):
         n, out = processes(r, f.clones[1], [".uak/bin/uak", "next"], "", env("agent-2", 1000400))
         expect(out.returncode == 0, "next with 200 INTEGRATED tasks: " + out.stdout + out.stderr)
         counts[reviewed], texts[reviewed] = n, out.stdout
-    expect(offers(texts[False]) == [offer_line("HACK-001", ctx["tip1"])], "with 200 more merged without a review, by name still first: " + texts[False])
-    expect(not any("HACK-1" in line or "HACK-2" in line or "HACK-3" in line for line in offers(texts[True])),
-           "the 200 reviewed records are never offered: " + texts[True])
+    expect(offers(texts[True]) == [offer_line("HACK-002", ctx["tip2"])],
+           "200 older records with a Reviewer or reviewed after the merge are never offered: HACK-002 is the oldest: " + texts[True])
+    expect(offers(texts[False]) == [offer_line("HACK-102", many_tip(102))],
+           "of 200 more merged without a review, the oldest nobody else is reviewing (agent-7 holds HACK-101): " + texts[False])
     expect(counts[False] - counts[True] <= 2, "200 tasks merged without a review: %d processes, 200 reviewed: %d: more than two more" % (counts[False], counts[True]))
     return "%d processes with 200 reviewed, %d with 200 merged without a review" % (counts[True], counts[False])
 
