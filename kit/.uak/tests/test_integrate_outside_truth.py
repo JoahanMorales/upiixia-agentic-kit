@@ -575,7 +575,7 @@ def other_board_cells(r, mode, state):
 # approval, a reject) or the owner (BLOCKED by another) it asks `--reason` in sprint too (`say-why-sprint`), written to
 # DECISIONS.md (`+marathon` names that line's words, `recorded INTEGRATED without a review by NAME`, in both modes), once
 # when a reject's line already holds it in sprint. An approval of an older SHA needs no human in sprint, as for an agent.
-# PROTOCOL.md's table and sentences are checked against MATRIX, NAMED and OTHER; the engine against these.
+# PROTOCOL.md's table and sentences are checked against these (UAK-310), and the engine against them.
 MATRIX_ENGINE_TEXT = """
 # mode   review  merged as    | agent | agent --integrated | human | human --reason | human --integrated | human --integrated --reason
 sprint   none    merge        | missing | missing | say-why-sprint | out-none+marathon | say-why-sprint | out-none+marathon
@@ -631,15 +631,17 @@ HEADER = ["Review of the branch tip", "What the base shows", "An agent", "A huma
 SENTENCES = (
     "a reason the table asks for is written to DECISIONS.md, and one it does not ask for is accepted and written nowhere",
     "When the table refuses an agent and lets a human record it, the agent's refusal prints the human's whole line, "
-    "`UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID`, plus `--reason \"…\"` in marathon and over a reject",
+    "`UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID --reason \"…\"` (write why in place of …)",
     # changed_again_after_it_landed backs this one in the four reviews of the tip and both modes.
     "for work not on the base the refusal prints no such line, and for a task in REVIEW it prints `uak integrate ID "
     "--integrated COMMIT` (COMMIT replaced by the commit that merged it, for a file the base changed again after it "
     "landed) only when the tip has a valid approval, and otherwise says that the tip needs a review first or a human's "
     "decision.",
-    "a human who records a merge the base proves (a merge commit of the branch, a squash nothing has followed yet, or a "
-    "commit named with `--integrated` that holds the work) is recorded as its reviewer, `Reviewer: human:NAME`, even when "
-    "nobody reviewed the code, in both modes: no reason is asked except over a reject, and none is kept",
+    # UAK-310: the engine's answers of UAK-287 (MATRIX_ENGINE): no reviewer is named where the tip has no valid approval.
+    "work with no valid approval of the merged tip names no reviewer. Whether the base proves it (a merge commit of the "
+    "branch, a squash nothing has followed yet, or a commit named with `--integrated` that holds the work) or only the "
+    "tip's own diff does, the record says `Integrated-Outside: yes`, `Approval: none` (or `REVIEWER@SHA` of an older "
+    "approval), `Unreviewed: yes` and `Recorded-By: NAME`, and never a `Reviewer` field",
     "A record with `Integrated-Outside: yes` also says who ran it: `Recorded-By: NAME`",
     # NAMED backs these (NAMED_CLASS names each value's class as they do).
     "A commit named with `--integrated` holds the work when it is in the base's history and either the branch tip is in "
@@ -658,9 +660,10 @@ SENTENCES = (
     "A file the base changed again after the work landed no longer reads so: that work counts as not on the base, and a "
     "task in REVIEW is then recorded only by naming the commit that merged it with `--integrated`.",
     # OTHER (and verdicts_and_first_words_are_unchanged for CLAIMED and never claimed) backs this one.
-    "a CLAIMED or BLOCKED task is recorded by its owner or a human, and a task not yet claimed by any identity; a "
-    "CANCELLED task only by a human, with `--reason` (written to DECISIONS.md), in both modes; with no valid approval "
-    "of its tip, in marathon only a human records it, with `--reason`",
+    "a CLAIMED or BLOCKED task is recorded by its owner in sprint, or by a human with `--reason` (written to "
+    "DECISIONS.md, in both modes; in marathon its owner is refused), and a task not yet claimed by any identity (in "
+    "marathon only a human, with `--reason`); a CANCELLED task only by a human, with `--reason` (written to "
+    "DECISIONS.md), in both modes",
 )
 PROVED_CELL = ("the tip in the base's history (a merge commit of the branch), the base's newest commit made of the tip's "
                "changes on its parent (a squash nothing has followed yet), or a commit named with `--integrated` that "
@@ -681,20 +684,21 @@ def doc_table(section):
     return (rows[0], rows[1:]) if rows else ([], [])
 
 
-def doc_cell(cell, mode, reject, reason):
-    """What a cell of the table says for this mode, a reject or not, and a reason given or not: 'refused', or (the
-    record's fields with their placeholders, whether the reason is asked and so kept); or a problem (a str)."""
+def doc_cell(cell, mode, reason):
+    """What a cell of the table says for this mode and a reason given or not: 'refused', or (the record's fields with their
+    placeholders, whether the reason is asked and so kept); or a problem (a str). A reason is asked `in marathon` or `in
+    every mode` (UAK-287: a human says why in sprint too, where no valid approval of the tip replaces the review)."""
     m = re.fullmatch(r"sprint: (.+); marathon: (.+)", cell)
     part = (m.group(1) if mode == "sprint" else m.group(2)) if m else cell
     if part == "refused":
         return "refused"
     record_part, _, cond = part.partition("; with `--reason` ")
-    if cond not in ("", "in marathon", "over a reject", "in marathon and over a reject"):
+    if cond not in ("", "in marathon", "in every mode"):
         return "cannot read the condition `%s`" % cond
     fields_ = dict(re.findall(r"`([A-Za-z-]+): ([^`]+)`", record_part))
     if re.sub(r"`[A-Za-z-]+: [^`]+`(, )?", "", record_part):
         return "cannot read the record `%s`" % record_part
-    asked = ("in marathon" in cond and mode == "marathon") or ("over a reject" in cond and reject)
+    asked = cond == "in every mode" or (cond == "in marathon" and mode == "marathon")
     if asked and not reason:
         return "refused"
     return (tuple(sorted(fields_.items())), asked)
@@ -714,7 +718,7 @@ def doc_check(text):
     header, rows = doc_table(section)
     if header != HEADER:
         return problems + ["the table's header is %s, not %s" % (header, HEADER)]
-    for mode, state, merge, who in MATRIX:
+    for mode, state, merge, who in MATRIX_ENGINE:
         integ = "--integrated" in who
         base = "absent" if merge == "unmerged" else "proved" if merge in ("merge", "squash-tip") or integ else "content"
         found = [row for row in rows if len(row) == 4 and state in next((v for k, v in STATE_ROWS.items() if row[0] == k), ())
@@ -722,11 +726,11 @@ def doc_check(text):
         if len(found) != 1:
             problems.append("%s: %d rows of the table cover it" % ((mode, state, merge, who), len(found)))
             continue
-        says = doc_cell(found[0][2 if who.startswith("agent") else 3], mode, state == "reject", "--reason" in who)
-        want = matrix_says(MATRIX[(mode, state, merge, who)])
+        says = doc_cell(found[0][2 if who.startswith("agent") else 3], mode, "--reason" in who)
+        want = matrix_says(MATRIX_ENGINE[(mode, state, merge, who)])
         if says != want:
             problems.append("%s %s %s %s: the table says %s, the engine %s (%s)"
-                            % (mode, state, merge, who, says, want, MATRIX[(mode, state, merge, who)]))
+                            % (mode, state, merge, who, says, want, MATRIX_ENGINE[(mode, state, merge, who)]))
     return problems + named_check(rows) + other_check()
 
 
@@ -738,7 +742,7 @@ def named_check(rows):
     for row in rows:
         if len(row) == 4 and row[1].startswith("the tip in the base's history") and row[1] != PROVED_CELL:
             problems.append("the proved row %s says `%s`, not `%s`" % (row[0], row[1], PROVED_CELL))
-    for (mode, state, value, who), code in NAMED.items():
+    for (mode, state, value, who), code in NAMED_ENGINE.items():
         cls, (base, dec) = NAMED_CLASS[value], code_parts(code)
         rec, _, at = base.partition("@")
         label = "NAMED %s %s %s %s (%s)" % (mode, state, value, who, code)
@@ -752,7 +756,7 @@ def named_check(rows):
         if len(found) != 1:
             problems.append("%s: %d rows of the table cover it" % (label, len(found)))
             continue
-        says = doc_cell(found[0][2 if who == "agent" else 3], mode, False, "--reason" in who)
+        says = doc_cell(found[0][2 if who == "agent" else 3], mode, "--reason" in who)
         want = (tuple(sorted(CODE_FIELDS[rec].items())), bool(dec)) if rec in CODE_FIELDS else "refused"
         if says != want:
             problems.append("%s: the table says %s" % (label, says))
@@ -762,17 +766,17 @@ def named_check(rows):
 
 
 def other_check():
-    """OTHER against the last bullet: BLOCKED as CLAIMED (its owner or a human; with no valid approval, in marathon only
-    a human with --reason, written to DECISIONS.md); CANCELLED only a human with --reason, written to DECISIONS.md, in
-    both modes."""
+    """OTHER_ENGINE against the last bullet: a CLAIMED or BLOCKED task is recorded by its owner in sprint and by a human with
+    --reason in both modes (written to DECISIONS.md), another agent never; CANCELLED only a human with --reason, written
+    to DECISIONS.md, in both modes."""
     problems = []
-    for (mode, state, who), code in OTHER.items():
+    for (mode, state, who), code in OTHER_ENGINE.items():
         human, reason = who.startswith("human"), "--reason" in who
         if state == "CANCELLED":
             records, lines = human and reason, ["cancelled"] + (["marathon"] if mode == "marathon" else [])
         else:
-            records = (who == "owner" or human) and (mode == "sprint" or (human and reason))
-            lines = ["marathon"] if mode == "marathon" else []
+            records = (who == "owner" and mode == "sprint") or (human and reason)
+            lines = ["marathon"] if human else []
         base, dec = code_parts(code)
         if (base.partition("@")[0] in CODE_FIELDS) != records or (records and dec != lines):
             problems.append("OTHER %s %s %s (%s): the document says %s" % (mode, state, who, code,
@@ -793,24 +797,36 @@ def table_row(text, first, second, old, new):
 
 
 def mutations(text):
-    """The document's errors of before and their kin, each one a false claim the check must catch."""
+    """The document's errors of before and their kin, each one a false claim the check must catch (UAK-310: the document of
+    after UAK-287; the human's cells say `Unreviewed: yes` and a reason in every mode, and no human is a reviewer)."""
     proved, content = "the tip in the base's history", "the tip's own diff only"
-    human_e = "| `Reviewer: human:NAME`; with `--reason` over a reject |"
+    human_e = "`Integrated-Outside: yes`, `Approval: none`, `Unreviewed: yes`; with `--reason` in every mode |"
     agent_d = ("sprint: `Integrated-Outside: yes`, `Approval: REVIEWER@SHA`, `Unreviewed: yes`; marathon: refused |"
                " `Integrated-Outside: yes`, `Approval: REVIEWER@SHA`, `Unreviewed: yes`; with `--reason` in marathon |")
     return [
-        ("a human's unreviewed squash main moved past: no reason asked in marathon",
-         table_row(text, "none, or a reject", content, "with `--reason` in marathon and over a reject", "with `--reason` over a reject")),
-        ("a human's merge commit: a reason asked in marathon",
-         table_row(text, "none, or a reject", proved, human_e, "| `Reviewer: human:NAME`; with `--reason` in marathon and over a reject |")),
+        ("a human's unreviewed squash main moved past: a reason asked in marathon only",
+         table_row(text, "none, or a reject", content, "with `--reason` in every mode", "with `--reason` in marathon")),
+        ("a human's merge commit: a reason asked in marathon only",
+         table_row(text, "none, or a reject", proved, "with `--reason` in every mode", "with `--reason` in marathon")),
+        ("a human's merge commit: no reason asked",
+         table_row(text, "none, or a reject", proved, "; with `--reason` in every mode", "")),
+        ("an approval of an older SHA: a reason asked in every mode",
+         table_row(text, "an approval of an older SHA", content, "with `--reason` in marathon |", "with `--reason` in every mode |")),
         ("an approval of an older SHA: any identity in marathon",
          table_row(text, "an approval of an older SHA", content, agent_d, agent_d.replace("sprint: ", "", 1).replace("; marathon: refused", "", 1))),
-        ("a human's merge commit: Integrated-Outside: yes",
-         table_row(text, "none, or a reject", proved, human_e, "| `Reviewer: human:NAME`, `Integrated-Outside: yes`; with `--reason` over a reject |")),
+        ("a human's merge commit: the human is the reviewer",
+         table_row(text, "none, or a reject", proved, human_e, "`Reviewer: human:NAME`; with `--reason` over a reject |")),
+        ("a human's merge commit: Integrated-Outside: yes missing",
+         table_row(text, "none, or a reject", proved, "`Integrated-Outside: yes`, `Approval: none`", "`Approval: none`")),
         ("a human's unreviewed squash: no Unreviewed",
          table_row(text, "none, or a reject", content, "`Approval: none`, `Unreviewed: yes`", "`Approval: none`")),
-        ("a human's merge commit with no review: in sprint only", text.replace("reviewed the code, in both modes:", "reviewed the code, in sprint:", 1)),
-        ("the printed line: --reason in marathon only", text.replace("in marathon and over a reject (write why", "in marathon (write why", 1)),
+        ("a human's squash: the old reason words",
+         table_row(text, "none, or a reject", content, "with `--reason` in every mode", "with `--reason` in marathon and over a reject")),
+        ("a human's merge commit with no review: the reviewer again",
+         text.replace("and never a `Reviewer` field", "and a `Reviewer: human:NAME` for a merge commit", 1)),
+        ("the printed line: --reason in marathon only",
+         text.replace("`UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID --reason \"…\"` (write why in place of …)",
+                      "`UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID`, plus `--reason \"…\"` in marathon (write why in place of …)", 1)),
         # Third review: the two sentences it found false, and their kin.
         ("any commit the human names", text.replace("or a commit named with `--integrated` that holds the work)",
                                                     "or any commit the human names with `--integrated`)", 1)),
@@ -824,6 +840,11 @@ def mutations(text):
         ("a CANCELLED task by its owner", text.replace("a CANCELLED task only by a human, with `--reason`",
                                                        "a CANCELLED task by its owner or a human, with `--reason`", 1)),
         ("a BLOCKED task by nobody", text.replace("a CLAIMED or BLOCKED task", "a CLAIMED task", 1)),
+        ("a BLOCKED task of another owner by a human with no reason", text.replace(
+            "or by a human with `--reason` (written to DECISIONS.md, in both modes; in marathon its owner is refused)",
+            "or by a human (in marathon its owner is refused)", 1)),
+        ("a BLOCKED task by its owner in marathon", text.replace("recorded by its owner in sprint, or by a human",
+                                                                 "recorded by its owner, or by a human", 1)),
     ]
 
 
@@ -833,7 +854,7 @@ def protocol_matches_the_engine_for_review_without_approval(r):
     expect(not problems, "PROTOCOL.md, ## Merged outside uak, against MATRIX:\n" + "\n".join(problems[:40]))
     for label, mutated in mutations(text):
         expect(mutated != text and doc_check(mutated), "a document that says %s is caught" % label)
-    for old in ("a task in REVIEW or not yet claimed by any identity", "no reason asked in marathon", "any commit the human names",
+    for old in ("a task in REVIEW or not yet claimed by any identity", "no reason asked in marathon", "any commit the human names", "recorded as its reviewer, `Reviewer: human:NAME`",
                 "a CLAIMED task is recorded by its owner or a human, a task not yet claimed"):
         expect(old not in text, "PROTOCOL.md no longer says: " + old)
     seen = engine_matrix(r)
