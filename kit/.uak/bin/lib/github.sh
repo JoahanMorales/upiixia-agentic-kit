@@ -110,6 +110,10 @@ GH_Q_STATUS='"\(.state)|\(.total_count)", "uak-end 1 -"'
 GH_Q_RUNS='(.workflow_runs[] | "\(.status)|\(.conclusion // "")"), "uak-end \(.workflow_runs | length) \(.total_count)"'
 GH_Q_FAILED='(.workflow_runs[] | "\(.url | split("/") | last)|\(.status)|\(.conclusion // "")"), "uak-end \(.workflow_runs | length) \(.total_count)"'
 GH_Q_REQUIRED='(.contexts // [])[], ((.checks // [])[] | .context // ""), "uak-end \(.contexts | length)+\(.checks | length) -"'
+# UAK-276 (land): one pull request, one row: head SHA|base|head branch|state|merged|mergeable|mergeable_state|merge commit|
+# number|title, the title last (it may hold `|`); a JSON null prints `null` (mergeable while the forge computes it). Its
+# answers by the real gh are recorded in test_land.py, not with the train's five (test_merge_train.py pins those five).
+GH_Q_PR='"\(.head.sha)|\(.base.ref)|\(.head.ref)|\(.state)|\(.merged)|\(.mergeable)|\(.mergeable_state)|\(.merge_commit_sha // "")|\(.number)|\(.title)", "uak-end 1 -"'  # land's read, not one of the train's five
 gh_unread() { GH_UNREAD=$(printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c 1-160); [ -n "$GH_UNREAD" ] || GH_UNREAD='no answer'; return 1; }
 # gh_read OUT ARGS...: `gh ARGS`, its answer in OUT and what it said on stderr in OUT.err, stopped after
 # UAK_FORGE_READ_SECONDS (the bounded wait of rm_forge_checks: the call in the background, `kill -0` until the bound).
