@@ -340,7 +340,8 @@ def standins(r, f):
     d = f.base / "standins"
     d.mkdir(parents=True, exist_ok=True)
     real_mkdir = r.run([r.bash, "-c", "command -v mkdir"]).stdout.strip()
-    real_git = r.run([r.bash, "-c", 'cygpath -u "$1" 2>/dev/null || printf "%s" "$1"', "x", r.git]).stdout.strip()
+    # The git the shell itself finds (as test_hook_session_start_locks does), not a Windows path converted: always runnable.
+    real_git = r.run([r.bash, "-c", "type -P git"]).stdout.strip()
     expect(real_mkdir.startswith("/") and real_git.startswith("/"), "the real tools: %r %r" % (real_mkdir, real_git))
     for name, body, real in (("mkdir", MKDIR_STANDIN, real_mkdir), ("git", GIT_STANDIN, real_git)):
         p = d / name
@@ -351,11 +352,13 @@ def standins(r, f):
     shutil.copyfile(str(d / "mkdir"), str(d / "mkdir-only" / "mkdir"))
     (d / "mkdir-only" / "mkdir").chmod((d / "mkdir").stat().st_mode)
     probe = f.base / "standin-probe"
-    out = r.run([r.bash, "-c", 'PATH="$(cygpath -u "$SHIM" 2>/dev/null || printf "%s" "$SHIM"):$PATH"; command -v mkdir; '
+    probe_run = r.run([r.bash, "-c", 'PATH="$(cygpath -u "$SHIM" 2>/dev/null || printf "%s" "$SHIM"):$PATH"; command -v mkdir; '
                  'command -v git; mkdir "$1" && echo made; mkdir "$1" || echo refused; rmdir "$1"; git --version',
-                 "x", probe.as_posix()], env={"SHIM": d.as_posix()}, allowed=None).stdout.splitlines()
+                 "x", probe.as_posix()], env={"SHIM": d.as_posix()}, allowed=None)
+    out = [x.rstrip("\r") for x in probe_run.stdout.splitlines()]
     expect(len(out) == 5 and out[0].endswith("standins/mkdir") and out[1].endswith("standins/git")
-           and out[2:4] == ["made", "refused"] and out[4].startswith("git version"), "the stand-ins run first on PATH: %r" % out)
+           and out[2:4] == ["made", "refused"] and out[4].startswith("git version"),
+           "the stand-ins run first on PATH: %r (real git %r, stderr %r, exit %d)" % (out, real_git, probe_run.stderr[-400:], probe_run.returncode))
     f.standins = d
     return d
 
@@ -492,8 +495,9 @@ def one_lock_holds_look_decide_make_and_mark(r):
         again = wt(r, f, "review", TASK)
         expect(again.returncode == 0 and "reusing" in text(again), "%s: then reused: %s" % (at, text(again)))
         cleanup(r, f)
-    # 3. Six at once, ten rounds.
-    for n in range(10):
+    # 3. Six at once, ten rounds (three on Windows, where every round costs several times as much: the file's time bound).
+    rounds = 3 if os.name == "nt" else 10
+    for n in range(rounds):
         with Runs(r, f) as runs:
             res = [runs.finish(p) for p in [runs.start("review", TASK, shim=standins(r, f) / "mkdir-only") for _ in range(6)]]
         shown = ["rc %d %s" % (rc, (o + e)[-300:]) for rc, o, e in res]
@@ -506,7 +510,7 @@ def one_lock_holds_look_decide_make_and_mark(r):
     lock = Path(r.g(f.clones[1], "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "uak-review-hack-001.lock"
     expect(not lock.exists(), "no lock left: %s" % (list(lock.iterdir()) if lock.exists() else ""))
     shutil.rmtree(work, ignore_errors=True)
-    return "both made the lock, one reached git worktree add; busy before, during and after the add; 6 x 10 rounds"
+    return "both made the lock, one reached git worktree add; busy before, during and after the add; 6 x %d rounds" % rounds
 
 
 def records(r, f, clone=1):
