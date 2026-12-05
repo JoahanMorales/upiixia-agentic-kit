@@ -319,19 +319,25 @@ report() {
 # `Token-Budget: N` of .uak/PROJECT.md (per task; 500k, 1.5M or a plain number). One line when the task's tokens crossed
 # it, nothing when there is no budget or the task is under it. The published totals of every machine when claims has
 # them, this machine's transcripts otherwise. `uak next` and `uak status --task` call this to warn.
-refresh_spawn() { # ID LOCK NOW: starts the scan unless one lives; the child removes the lock when it ends
-  local a=
+refresh_spawn() { # ID LOCK NOW: starts the scan unless one lives; the scan holds the lock and removes it when it ends
   mkdir -p "$common/uak-budget" 2>/dev/null || return 0
-  if ! mkdir "$2" 2>/dev/null; then
-    { IFS= read -r a; } < "$2/at" 2>/dev/null || :
-    a=${a%"$(printf '\r')"}   # CRLF when the file came from Windows
-    case "$a" in ''|*[!0-9]*) a=0;; esac
-    [ $(($3 - a)) -ge 120 ] || return 0
-    rm -rf "$2"; mkdir "$2" 2>/dev/null || return 0
-  fi
-  printf '%s\n' "$3" > "$2/at" 2>/dev/null || :
+  # One background process takes the lock (uak_lock_take of lib/lock.sh) and execs the scan, so the holder is the scan
+  # itself (exec keeps the PID and its start time): alive, it is waited for however long it scans; killed, the next
+  # call breaks its lock at once; its EXIT trap (budget_check) removes the lock. 20 looks, 2 s, resolve two takers that
+  # both "made" the lock (the earlier name stays) and then give up on a live scan, in the background: the caller never
+  # waits. Why (UAK-293): a `mkdir LOCK` let two callers both start a scan under a mkdir that is not exclusive (uutils,
+  # lib/lock.sh), and a lock older than 120 s was broken, a live scan's too.
+  # A lock of a kit before UAK-293 holds `at`, its scan's start, and no name: waited for while under 120 s old, as that
+  # kit did, then removed by the one caller whose rm took `at` (the folder stays in place until then: no taker gets in).
   # A subshell with its own & detaches on bash 3.2 and Git Bash alike (no setsid, no disown); every fd is closed so nothing waits for it.
-  ( UAK_LG_OWED= bash "$0" --budget-check "$1" --local --refresh < /dev/null > /dev/null 2>&1 & )
+  ( UAK_LG_OWED= bash -c 'l=$2 a=
+    if [ -f "$l/at" ]; then
+      { IFS= read -r a; } < "$l/at" 2>/dev/null; a=${a%%[!0-9]*}
+      [ $(($3 - ${a:-0})) -ge 120 ] && rm "$l/at" 2>/dev/null || exit 0
+      rm -rf "$l"
+    fi
+    . "$1" && uak_lock_take "$l" 20 && exec bash "$4" --budget-check "$5" --local --refresh' uak-budget-scan \
+      "$here/lib/lock.sh" "$2" "$3" "$0" "$1" < /dev/null > /dev/null 2>&1 & )
 }
 budget_check() { # ID
   local id limit used src=published bc now at lim_at stale= lock bud
