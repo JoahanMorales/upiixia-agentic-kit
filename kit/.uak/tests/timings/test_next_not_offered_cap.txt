@@ -1,3 +1,5 @@
+# measured 2026-12-05 47540978814
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 5.2 s (47540596081), windows 25.3 s (47540596081); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (15)
 # UAK-304: one scene (one claim, one hand-in, two `next` runs) on a local bare remote; 7 s locally on 6 cores at a load of 5, windows estimated at 5x, to be measured on CI
 ci 15
-windows 40
+windows 32
