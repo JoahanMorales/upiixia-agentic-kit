@@ -1,0 +1,5 @@
+# measured 2026-12-04 47413023053
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 18.8 s (47413023053), macos 61.3 s (47413023053)
+# UAK-279: four scenes of real uak on local bare remotes (extensions, hand-ins, a forged record, a refusal, a copy of the kit without the additions); the windows value is an ESTIMATE: the test failed on windows in run 47413023053 (folder form, fixed since), so no windows number was measured
+ci 77
+windows 300

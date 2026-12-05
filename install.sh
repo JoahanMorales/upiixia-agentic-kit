@@ -102,8 +102,19 @@ say() { printf '%s\n' "$*"; }
 # settings.json among them, so the new hooks never reached the project.
 known() { [ -f "$1" ] && grep -qx "$(git hash-object -- "$1" 2>/dev/null)" "$kit/.uak/settings/known-files.txt" 2>/dev/null; }
 put() { # put SRC DEST: copy if missing; an unedited earlier kit version is updated; edited by you: DEST.uak-new
-  mkdir -p "$(dirname "$2")"
-  if [ ! -e "$2" ]; then cp "$1" "$2"; say "  + ${2#$target/}"
+  _pd=$(dirname "$2"); _pr=${2#"$target"/}
+  mkdir -p "$_pd" 2>/dev/null || [ -d "$_pd" ] || { say "  ! the folder $(shq "$(clean "${_pd#"$target"/}")") cannot be made by this user: nothing was written to it. Make it, or give this user the right to write there, and run the installer again." >&2; exit 1; }
+  # What is at DEST is told by its kind before anything reads it: cmp on a pipe waits for a writer that never comes (UAK-298).
+  # Nothing is written to a folder this user cannot write: the install stops there and says which, instead of cp's own error.
+  if [ ! -w "$_pd" ] && { [ ! -e "$2" ] || { [ -f "$2" ] && ! cmp -s "$1" "$2"; }; }; then
+    say "  ! the folder $(shq "$(clean "${_pd#"$target"/}")") cannot be written by this user, so $(shq "$(clean "$_pr")") was not touched and the install stops here. Give this user the right to write there and run the installer again." >&2; exit 1
+  fi
+  if [ -e "$2" ] && [ ! -f "$2" ]; then
+    _pk="something that is not a regular file"; [ ! -p "$2" ] || _pk="a pipe (FIFO)"; [ ! -d "$2" ] || _pk="a folder"; [ ! -S "$2" ] || _pk="a socket"
+    [ ! -c "$2" ] || _pk="a character device"; [ ! -b "$2" ] || _pk="a block device"
+    say "  ! $(shq "$(clean "$_pr")") is not a regular file (it is $_pk): it was not read or changed, and the kit's version of it was not written"
+  elif [ ! -e "$2" ] && [ -L "$2" ]; then cp "$1" "$2.uak-new"; say "  ~ ${2#$target/} exists: merge ${2#$target/}.uak-new"
+  elif [ ! -e "$2" ]; then cp "$1" "$2"; say "  + ${2#$target/}"
   elif cmp -s "$1" "$2"; then :
   elif known "$2"; then cp "$1" "$2"; rm -f "$2.uak-new"; say "  ^ ${2#$target/} updated (an earlier kit version, unedited)"
   else cp "$1" "$2.uak-new"; say "  ~ ${2#$target/} exists: merge ${2#$target/}.uak-new"
@@ -119,17 +130,18 @@ put() { # put SRC DEST: copy if missing; an unedited earlier kit version is upda
 putsettings() { # putsettings SRC DEST
   tr -d '\r' < "$1" > "$keep/settings.json"
   _rel=${2#$target/}; _src=.uak/settings/${1##*/}
-  if [ -L "$2" ] && [ ! -e "$2" ]; then cp "$keep/settings.json" "$2.uak-new"; say "  ~ $_rel exists: merge $_rel.uak-new"
+  if [ -e "$2" ] && [ ! -f "$2" ]; then :   # a pipe or a device: never opened here, settings_merge.py says what it is
+  elif [ -L "$2" ] && [ ! -e "$2" ]; then put "$keep/settings.json" "$2"   # a link to nothing, or one that loops
   elif [ ! -e "$2" ] || cmp -s "$keep/settings.json" "$2" || known "$2"; then put "$keep/settings.json" "$2"; return
   else put "$keep/settings.json" "$2"
   fi
   _fix="python3 .uak/bin/lib/settings_merge.py $_src $_rel"
-  _in=; [ ! -L "$2" ] || _in=" (in the file it links to)"
   for _py in python3 python py; do
     "$_py" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 || continue
-    _st=0; _why=$(cd "$target" && "$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$_rel" 2>&1 >/dev/null) || _st=$?
+    _st=0; _said=$(cd "$target" && "$_py" "$kit/.uak/bin/lib/settings_merge.py" "$keep/settings.json" "$_rel" 2>"$keep/merge.err") || _st=$?
+    _why=$(cat "$keep/merge.err")
     case "$_st" in
-      0) say "  + $_rel: attribution added$_in (Claude Code leaves its name out of commits and pull requests); the rest of yours is unchanged";;
+      0) say "  + ${_said:-$_rel: attribution added} (Claude Code leaves its name out of commits and pull requests); the rest of yours is unchanged";;
       3) ;;
       2) say "  ! $_rel is not valid JSON, so the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix the file, then run: $_fix";;
       5) say "  ! $_rel: ${_why#"$_rel: "} and the attribution setting was not added: Claude Code will name itself in commits and pull requests. Fix that, then run: $_fix";;
@@ -137,6 +149,10 @@ putsettings() { # putsettings SRC DEST
     esac
     return 0
   done
+  if [ -e "$2" ] && [ ! -f "$2" ]; then
+    say "  ! $_rel is not a regular file: it was not read or changed, and with no Python 3.8+ here the attribution setting was not added: Claude Code will name itself in commits and pull requests"
+    return 0
+  fi
   grep -qs '"attribution"' "$2" ||
     say "  ! $_rel has no attribution setting and there is no Python 3.8+ here to add it: Claude Code will name itself in commits and pull requests. With Python, run: $_fix (or copy the attribution block from $_rel.uak-new)"
 }

@@ -44,41 +44,19 @@ learn_mutate() {
 # never at a byte (an awk substr counts bytes under LC_ALL=C: it cut "é" in half); control characters are shown as `?`.
 mem_select() {
   [ -f "$TX/$MEM_LOG" ] || return 0
-  LC_ALL=C awk -F' [|] ' -v want="$1" -v max="${2:-5}" -v now="$NOW" -v perpath="${3:-}" '
-    # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn). clean() walks the
-    # UTF-8 characters (every awk reads BYTES under LC_ALL=C): a control character (tab a space, the others and the C1 controls
-    # `?`) never reaches the terminal, a byte that starts no UTF-8 letter is written \xNN (as UAK-241 does), and at most `max`
-    # characters are kept, never half a letter. NCH: the characters of s, KEPT: the ones returned; show() says what was left out.
-    function u8(s, i,   k, b, c, need, lo, hi) {
-      CP = index(BYTES, substr(s, i, 1)); if (CP < 128) return 1
-      lo = 128; hi = 191
-      if (CP >= 194 && CP <= 223) { need = 1; c = CP - 192 }
-      else if (CP >= 224 && CP <= 239) { need = 2; c = CP - 224; if (CP == 224) lo = 160; if (CP == 237) hi = 159 }
-      else if (CP >= 240 && CP <= 244) { need = 3; c = CP - 240; if (CP == 240) lo = 144; if (CP == 244) hi = 143 }
-      else return 0
-      for (k = 1; k <= need; k++) { b = (i + k <= length(s)) ? index(BYTES, substr(s, i + k, 1)) : 0
-        if (b < lo || b > hi) return 0
-        c = c * 64 + b - 128; lo = 128; hi = 191 }
-      CP = c; return need + 1 }
-    function clean(s, max,   n, i, w, o, t, u, wd, full) {
-      NCH = KEPT = 0; o = ""; wd = 0; full = 0
-      if (s ~ /^[ -~]*$/) { NCH = length(s); KEPT = (NCH > max) ? max : NCH; return substr(s, 1, KEPT) }
-      n = length(s)
-      for (i = 1; i <= n; i += w) { w = u8(s, i); NCH++
-        if (w) { t = substr(s, i, w); u = 1
-          if (w == 1 && (CP < 32 || CP == 127)) t = (CP == 9) ? " " : "?"
-          else if (w == 2 && CP >= 128 && CP <= 159) t = "?" }
-        else { t = sprintf("\\x%02X", CP); w = 1; u = 4 }
-        if (!full && wd + u <= max) { o = o t; wd += u; KEPT = NCH } else full = 1 }
-      return o }
-    function show(s, max,   r) { r = clean(s, max); return (NCH > KEPT) ? r "\342\200\246 (cut: " (NCH - KEPT) " characters)" : r }
-    BEGIN { BYTES = ""; for (i = 1; i < 256; i++) BYTES = BYTES sprintf("%c", i) }
+  # UAK-313: the cleaner is untrusted.sh's (sourced here, never by the dispatcher: a builtin, no process; always, so a
+  # UAK_CLEAN_AWK from the environment is never run); it runs inside this one awk.
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  LC_ALL=C awk -F' [|] ' -v want="$1" -v max="${2:-5}" -v now="$NOW" -v perpath="${3:-}" "$UAK_CLEAN_AWK"'
+    # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn): each
+    # field is shown through uak_show (lib/untrusted.sh): controls, invisible and bidi characters and bad bytes are `?`, a
+    # tab a space, at most `max` characters, never half a letter, and the cut says how many were left out.
     function ov(a, b,   x, y) { x = a; y = b; sub(/\*.*$/, "", x); sub(/\*.*$/, "", y)
       if (x == "" || y == "") return 1
       return index(x, y) == 1 || index(y, x) == 1 }
     /^- [0-9]/ { n = substr($1, 3) + 0; if ($6 ~ /^forget #[0-9]+$/) { f = $6; sub(/^forget #/, "", f); gone[f + 0] = 1; next }
       line[n] = $0; P[n] = $5; T[n] = $6; W[n] = $3; K[n] = $4; E[n] = $2; if (n > top) top = n }
-    END { nw = split(want, w, ","); shown = 0
+    END { if (UAK_BAD) exit UAK_BAD; nw = split(want, w, ","); shown = 0
       if (perpath != "") { for (b = 1; b <= nw; b++) { c = 0
           for (i = top; i >= 1 && c < max; i--) { if (!(i in line) || (i in gone)) continue
             np = split(P[i], p, ","); for (a = 1; a <= np; a++) if (ov(p[a], w[b])) { pick[i] = 1; c++; break } } } }
@@ -88,7 +66,7 @@ mem_select() {
           for (a = 1; a <= np && !hit; a++) for (b = 1; b <= nw && !hit; b++) if (ov(p[a], w[b])) hit = 1
           if (!hit) continue }
         age = now - E[i]; ag = (age >= 86400) ? int(age / 86400) "d" : (age >= 3600 ? int(age / 3600) "h" : int(age / 60) "m")
-        printf "  #%d · %s ago · %s%s: %s\n", i, ag, show(W[i], 80), (K[i] != "-" ? " · " show(K[i], 80) : ""), show(T[i], 1000); shown++ } }' "$TX/$MEM_LOG"
+        printf "  #%d · %s ago · %s%s: %s\n", i, ag, uak_show(W[i], 80), (K[i] != "-" ? " · " uak_show(K[i], 80) : ""), uak_show(T[i], 1000); shown++ } }' "$TX/$MEM_LOG"
 }
 # The words of a task for retrieval: its title, acceptance and Paths in the backlog.
 mem_task_text() {
@@ -131,42 +109,21 @@ mem_similar() {
   fi
   for f in "$TX/$MEM_LOG" "$TX/inbox/log.md" "$TX/DECISIONS.md" "$TXROOT/done-summaries"; do [ -s "$f" ] && set -- "$@" "$f"; done
   [ "$#" -gt 0 ] && [ -n "$q" ] || return 0
-  LC_ALL=C awk -F' [|] ' -v q="$q" -v max="$max" -v now="$NOW" -v skip="$skip" '
-    # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn). clean() walks the
-    # UTF-8 characters (every awk reads BYTES under LC_ALL=C): a control character (tab a space, the others and the C1 controls
-    # `?`) never reaches the terminal, a byte that starts no UTF-8 letter is written \xNN (as UAK-241 does), and at most `max`
-    # characters are kept, never half a letter. NCH: the characters of s, KEPT: the ones returned; show() says what was left out.
-    function u8(s, i,   k, b, c, need, lo, hi) {
-      CP = index(BYTES, substr(s, i, 1)); if (CP < 128) return 1
-      lo = 128; hi = 191
-      if (CP >= 194 && CP <= 223) { need = 1; c = CP - 192 }
-      else if (CP >= 224 && CP <= 239) { need = 2; c = CP - 224; if (CP == 224) lo = 160; if (CP == 237) hi = 159 }
-      else if (CP >= 240 && CP <= 244) { need = 3; c = CP - 240; if (CP == 240) lo = 144; if (CP == 244) hi = 143 }
-      else return 0
-      for (k = 1; k <= need; k++) { b = (i + k <= length(s)) ? index(BYTES, substr(s, i + k, 1)) : 0
-        if (b < lo || b > hi) return 0
-        c = c * 64 + b - 128; lo = 128; hi = 191 }
-      CP = c; return need + 1 }
-    function clean(s, max,   n, i, w, o, t, u, wd, full) {
-      NCH = KEPT = 0; o = ""; wd = 0; full = 0
-      if (s ~ /^[ -~]*$/) { NCH = length(s); KEPT = (NCH > max) ? max : NCH; return substr(s, 1, KEPT) }
-      n = length(s)
-      for (i = 1; i <= n; i += w) { w = u8(s, i); NCH++
-        if (w) { t = substr(s, i, w); u = 1
-          if (w == 1 && (CP < 32 || CP == 127)) t = (CP == 9) ? " " : "?"
-          else if (w == 2 && CP >= 128 && CP <= 159) t = "?" }
-        else { t = sprintf("\\x%02X", CP); w = 1; u = 4 }
-        if (!full && wd + u <= max) { o = o t; wd += u; KEPT = NCH } else full = 1 }
-      return o }
-    function show(s, max,   r) { r = clean(s, max); return (NCH > KEPT) ? r "\342\200\246 (cut: " (NCH - KEPT) " characters)" : r }
+  # UAK-313: the cleaner is untrusted.sh's (sourced here, never by the dispatcher: a builtin, no process; always, so a
+  # UAK_CLEAN_AWK from the environment is never run); it runs inside this one awk.
+  . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" || return 1
+  LC_ALL=C awk -F' [|] ' -v q="$q" -v max="$max" -v now="$NOW" -v skip="$skip" "$UAK_CLEAN_AWK"'
+    # UAK-300: what is READ is data written by other agents (a line planted by hand is not held to the 300 of learn): what
+    # is printed goes through uak_clean and uak_show (lib/untrusted.sh): controls, invisible and bidi characters and bad
+    # bytes are `?`, a tab a space, cut at a character with the count of what was left out. Words are matched on the raw
+    # bytes (toks), under LC_ALL=C in every awk: a byte from 128 up is part of a word.
     function toks(s, arr,   n, i, t, a, c) { s = tolower(s); gsub(/[^a-z0-9_\200-\377]+/, " ", s); n = split(s, a, " "); c = 0
       for (i = 1; i <= n; i++) { t = a[i]; if (length(t) < 3 || (t in stop) || (length(t) >= 7 && t ~ /^[0-9a-f]+$/) || t ~ /^[0-9]+$/) continue; arr[++c] = t }
       return c }
     function add(kind, t, who, task, text,   n, i, a, w, sw2) { D++; K[D] = kind; TM[D] = t + 0; WHO[D] = who; TK[D] = task; TXT[D] = text
       n = toks(text, a); L[D] = n; tot += n; split("", sw2)
       for (i = 1; i <= n; i++) { w = a[i]; tf[D, w]++; if (!(w in sw2)) { sw2[w] = 1; df[w]++ } } }
-    BEGIN { BYTES = ""; for (i = 1; i < 256; i++) BYTES = BYTES sprintf("%c", i)
-      n = split("the and for with that this from into are was were not but you your have has had its our out all any can will one two per via use used uses using when what where which who how why than then them they also each more most such only over under after before able los las del que con por para una uno sus como mas sin sobre entre este esta estos estas cada pero tambien ser son fue debe hay todo todos task tasks file files done next fix test tests add new must should hack sha approved rejected review reviewed agent paths path verify acceptance priority depends type estimate area rubric ninguna none", sw, " ")
+    BEGIN { n = split("the and for with that this from into are was were not but you your have has had its our out all any can will one two per via use used uses using when what where which who how why than then them they also each more most such only over under after before able los las del que con por para una uno sus como mas sin sobre entre este esta estos estas cada pero tambien ser son fue debe hay todo todos task tasks file files done next fix test tests add new must should hack sha approved rejected review reviewed agent paths path verify acceptance priority depends type estimate area rubric ninguna none", sw, " ")
       for (i = 1; i <= n; i++) stop[sw[i]] = 1
       nq = toks(q, Q); for (i = 1; i <= nq; i++) qs[Q[i]] = 1 }
     FILENAME ~ /LESSONS/ { if ($0 !~ /^- [0-9]/) next
@@ -177,7 +134,7 @@ mem_similar() {
     FILENAME ~ /done-summaries$/ { split($0, a, "\t"); add("integrated", a[2], a[3], a[1], a[4]); next }
     FILENAME ~ /DECISIONS/ { if ($0 !~ /^- [0-9]/ || $2 ~ /^deadline/ || $0 ~ /REQUIRES_RECOVERY|tasks added|follow-up of/) next
       t = $1; sub(/^- /, "", t); add("decision", t, $3, "-", $4 (NF > 4 ? " · " $5 : "")) }
-    END { if (!D || !nq) exit; avg = tot / D
+    END { if (UAK_BAD) exit UAK_BAD; if (!D || !nq) exit; avg = tot / D
       for (d = 1; d <= D; d++) { k = K[d]; sub(/^lesson /, "", k); if ((k in gone) || index(skip, " " k " ")) continue
         sc = 0; m = ""; hits = 0
         for (w in qs) if ((d, w) in tf) { idf = log(1 + (D - df[w] + 0.5) / (df[w] + 0.5)); f = tf[d, w]
@@ -187,8 +144,8 @@ mem_similar() {
         for (d in S) if (!(d in used) && (best == 0 || S[d] > S[best])) best = d
         if (!best) break; used[best] = 1
         age = now - TM[best]; ag = (age >= 86400) ? int(age / 86400) "d" : (age >= 3600 ? int(age / 3600) "h" : int(age / 60) "m")
-        txt = clean(TXT[best], 170); if (NCH > 170) { txt = clean(TXT[best], 167); txt = txt (NCH > 1000 ? "\342\200\246 (cut: " (NCH - KEPT) " characters)" : "...") }
-        printf "  %s%s · %s ago%s: %s  [%s]\n", K[best], (TK[best] != "-" && TK[best] != "" ? " on " show(TK[best], 80) : ""), ag, (WHO[best] != "" ? " · " show(WHO[best], 80) : ""), txt, show(M[best], 200) } }' "$@"
+        txt = uak_clean(TXT[best], 170); if (UAK_NCH > 170) { txt = uak_clean(TXT[best], 167); txt = txt (UAK_NCH > 1000 ? "\342\200\246 (cut: " (UAK_NCH - UAK_KEPT) " characters)" : "...") }
+        printf "  %s%s · %s ago%s: %s  [%s]\n", K[best], (TK[best] != "-" && TK[best] != "" ? " on " uak_show(TK[best], 80) : ""), ag, (WHO[best] != "" ? " · " uak_show(WHO[best], 80) : ""), txt, uak_show(M[best], 200) } }' "$@"
 }
 # For `next` and `claim`: the lessons of a task's paths, then what the team learned on similar work; silent when none.
 mem_for_task() {

@@ -2956,7 +2956,7 @@ def ask_apply(root, acts, spec, who):
                 e["added"], added = added, None
             entries.append(e)
             eid += 1
-        return dict(st, layout=plan["layout"], titles=plan["titles"], log=st["log"] + entries), "ASK_APPLIED %d action%s · take each back with: bash .uak/bin/uak dash ui --undo" % (len(entries), "" if len(entries) == 1 else "s")
+        return dict(st, layout=plan["layout"], titles=plan["titles"], log=st["log"] + entries), "ASK_APPLIED %d action%s · bash .uak/bin/uak dash ui --undo takes back the last action; run it again for the one before" % (len(entries), "" if len(entries) == 1 else "s")
 
     msg, why = ui_change(root, spec_names, change)
     if why:
