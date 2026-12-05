@@ -1,6 +1,8 @@
-# UAK-301: an estimate from a local run on a loaded 6-core Linux machine (load 6 to 9): a_failed_publish_says_the_pause 114 s
-# (about 20 real tokens runs, one push refused four times: 10 s of its back-off), the two black box cases 13 s (4 bb calls,
-# about 25 one-bash drivers, lines of 100 KB and 1 MB). Windows from its process cost (git and bash spawns about 2.5 times
-# slower): about 290 s, the rule (x 1.25) gives 360. To be measured on the first CI run.
-ci 160
-windows 360
+# UAK-301, estimate: CI run 47497331033 (windows (1)) ran the file for 66 s but its first case stopped at its first run
+# (an awk warning), so only the other two cases were whole there (the black box cases about 55 s, the second 13.3 s alone;
+# Linux 15 s). Local, Linux, unloaded, the whole file: 57 s, of which 41 s are the back-off of the 4 failing runs of the
+# address loop plus the refused push (1+2+3+4 s each). The black box is off in every other run, so the 10 s of bb's own
+# retry are no longer paid ten times. Windows: those 41 s as they are, about 35 real tokens runs at about 2 s, and the
+# measured 55 s: about 165 s, the rule (x 1.25) gives 210. To be measured on the first complete CI run.
+ci 100
+windows 210

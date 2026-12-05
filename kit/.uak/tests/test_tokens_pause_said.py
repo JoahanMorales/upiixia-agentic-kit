@@ -66,6 +66,15 @@ def stamp_value(stamp):
     return int(stamp.read_text(encoding="utf-8").strip())
 
 
+def tidy(out, what, prefix="TOKENS:"):
+    """Every line on stderr is the kit's own (`prefix`): a tool's own warning (CI's gawk says `awk: cmd. line:12:
+    warning: regexp escape sequence ...` for `\\;` in a regular expression, which mawk reads in silence) would show
+    to a person above the message. The same on every path this test runs."""
+    stray = [l for l in out.stderr.splitlines() if not l.startswith(prefix)]
+    expect(stray == [], "%s: a line on stderr that is not the kit's own: %r" % (what, stray))
+    return out
+
+
 def jose(r):
     d = r.scratch / "José Pérez"
     d.mkdir(parents=True, exist_ok=True)
@@ -80,7 +89,10 @@ def a_failed_publish_says_the_pause(r):
     tmpdir = jose(r)
 
     def run(*args, **extra):
-        return tokens(r, f, cfg, *args, TMPDIR=tmpdir, **extra)
+        # The black box is off but where it is read below: a failure to reach makes bb try its own push to the same
+        # absent remote (1+2+3+4 s of back-off, 10 s a run), and nothing but the address loop looks at the box.
+        extra.setdefault("UAK_BLACKBOX", "off")
+        return tidy(tokens(r, f, cfg, *args, TMPDIR=tmpdir, **extra), "tokens " + " ".join(args))
 
     # A person's publish that cannot reach the remote: the reason, then ONE line with the end of the pause.
     point_origin(r, f, f.base / "does-not-exist.git")
@@ -116,14 +128,14 @@ def a_failed_publish_says_the_pause(r):
     command = m.group(3)
     expect(command == "bash .uak/bin/tokens --publish", "the command a person types: %r" % command)
     stamp.write_text("%d\n" % (int(time.time()) - 600), encoding="utf-8")   # a failure 10 min ago
-    tried = r.run([r.bash, "-c", command], cwd=f.clones[0], env=dict(UAK_REMOTE="origin", CLAUDE_CONFIG_DIR=str(cfg),
-                  CODEX_HOME=str(Path(cfg) / "nocodex"), UAK_BLACKBOX="", TMPDIR=tmpdir), allowed=None)
+    tried = tidy(r.run([r.bash, "-c", command], cwd=f.clones[0], env=dict(UAK_REMOTE="origin", CLAUDE_CONFIG_DIR=str(cfg),
+                  CODEX_HOME=str(Path(cfg) / "nocodex"), UAK_BLACKBOX="off", TMPDIR=tmpdir), allowed=None), "the printed command, remote away")
     expect("could not reach the remote" in tried.stderr and len(pause_lines(tried.stderr)) == 1,
            "inside the pause the printed command tries at once: %r" % (tried.stdout + tried.stderr))
     expect(abs(stamp_value(stamp) - time.time()) < 120, "and the pause starts again from this failure")
     point_origin(r, f, f.remote)
-    done = r.run([r.bash, "-c", command], cwd=f.clones[0], env=dict(UAK_REMOTE="origin", CLAUDE_CONFIG_DIR=str(cfg),
-                 CODEX_HOME=str(Path(cfg) / "nocodex"), UAK_BLACKBOX="", TMPDIR=tmpdir), allowed=None)
+    done = tidy(r.run([r.bash, "-c", command], cwd=f.clones[0], env=dict(UAK_REMOTE="origin", CLAUDE_CONFIG_DIR=str(cfg),
+                 CODEX_HOME=str(Path(cfg) / "nocodex"), UAK_BLACKBOX="off", TMPDIR=tmpdir), allowed=None), "the printed command, remote back")
     expect(done.returncode == 0 and "TOKENS: published to claims:tokens/" in done.stdout, "the printed command publishes: %r" % (done.stdout + done.stderr))
     expect(not stamp.exists(), "a success ends the wait, as the line says")
     expect(pause_lines(done.stdout + done.stderr) == [], "a publish that worked names no pause")
@@ -168,7 +180,7 @@ def a_failed_publish_says_the_pause(r):
         point_origin(r, f, "uakt::" + address)
         before = len(pending_text(common))
         path = str(helpers) + os.pathsep + os.environ.get("PATH", "")
-        said = run("--publish", PATH=path)
+        said = run("--publish", PATH=path, UAK_BLACKBOX="")
         text = said.stdout + said.stderr
         expect("cannot read https://<credentials>@" in text, "the helper's text is shown, its address without the password: %r" % text)
         expect(PW[:6] not in text and PW[6:] not in text, "no piece of the password on screen: %r" % text)
@@ -210,6 +222,7 @@ def judge(r, rows, before=False, bb=None, label="t", match_only=False):
     bb = bb or (r.package / ".uak" / "bin" / "bb")
     extra = {"BEFORE_RE": before_re() if before else "", "HOME": "/nonexistent-home", "MATCH_ONLY": "1" if match_only else ""}
     out = r.run([r.bash, driver.as_posix(), Path(bb).as_posix(), data.as_posix()], env=extra, timeout=600)
+    expect(out.stderr == "", "the judge's grep and awk say nothing on stderr: %r" % out.stderr)
     got = out.stdout.encode("utf-8", "surrogateescape").split(b"\0") if isinstance(out.stdout, str) else out.stdout.split(b"\0")
     got = [g.decode("utf-8", "replace") for g in got[:-1]]
     expect(len(got) == len(rows), "one verdict per row: %d rows, %d verdicts" % (len(rows), len(got)))
@@ -274,8 +287,10 @@ def address_rows():
 
 
 def run_bb(r, repo, *args, tmpdir):
-    return r.run([r.bash, (r.package / ".uak" / "bin" / "bb").as_posix(), *args], cwd=repo,
-                 env={"UAK_BLACKBOX": "", "TMPDIR": tmpdir, "UAK_REMOTE": "origin"}, allowed=None)
+    out = r.run([r.bash, (r.package / ".uak" / "bin" / "bb").as_posix(), *args], cwd=repo,
+                env={"UAK_BLACKBOX": "", "TMPDIR": tmpdir, "UAK_REMOTE": "origin"}, allowed=None)
+    expect(not re.search(r"(?m)^(g?awk|mawk|grep|sed):|warning", out.stderr), "bb %s: a tool's own message on stderr: %r" % (args[0], out.stderr))
+    return out
 
 
 def long_rows(n):
