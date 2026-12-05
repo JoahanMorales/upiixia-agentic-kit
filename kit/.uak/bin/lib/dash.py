@@ -988,14 +988,30 @@ def build(c, backlog_text, repo, root=None):
 
     decisions = [{"t": num(p[0]), "kind": p[1] if len(p) > 1 else "", "who": p[2] if len(p) > 2 else "", "text": " | ".join(p[3:])}
                  for p in rows(read(c / "DECISIONS.md")) if p and p[0].isdigit()]
+    # UAK-320: a lesson is text from a person or an agent: read as bytes (a bad byte stays one, never U+FFFD), a record is one "\n"
+    # line (not what str.splitlines() calls one: U+2028 and 0x1C..0x1E would cut it), and every field passes the one cleaner once,
+    # here (lib/untrusted.py). The epoch is a number (num: 0 when it is not one), so it needs no clean.
+    untrusted = ask_module("untrusted", "untrusted.py")
     lessons, gone = [], set()
-    for p in rows(read(c / "memory/LESSONS.md"), 6):
+    try:
+        lesson_text = (c / "memory/LESSONS.md").read_bytes().decode("utf-8", "surrogateescape")
+    except OSError:
+        lesson_text = ""
+    for line in lesson_text.split("\n"):
+        line = line[:-1] if line.endswith("\r") else line   # a CRLF record: the CR is the line's end, not the text's
+        if not line.startswith("- "):
+            continue
+        p = line[2:].split(" | ")
+        p = p[:5] + [" | ".join(p[5:])] if len(p) > 6 else p
         if len(p) >= 6:
-            if p[5].startswith("forget #"):
-                gone.add(p[5][8:])
+            if p[5].strip().startswith("forget #"):
+                gone.add(p[5].strip()[8:])
             else:
                 lessons.append({"n": p[0], "t": num(p[1]), "agent": p[2], "task": p[3], "paths": p[4], "text": p[5]})
-    lessons = [x for x in lessons if x["n"] not in gone]
+    lessons = [x for x in lessons if x["n"].strip() not in gone]
+    for x in lessons:
+        for k in ("n", "agent", "task", "paths", "text"):
+            x[k] = untrusted.clean(x[k], 1000).strip()
 
     tokens = {"total": 0, "by_task": {}, "by_harness": {}, "by_scope": {}, "by_model": {}, "by_kind": {"input": 0, "cache_write": 0, "cache_read": 0, "output": 0}}
     for f in (c / "tokens").glob("*.md"):
