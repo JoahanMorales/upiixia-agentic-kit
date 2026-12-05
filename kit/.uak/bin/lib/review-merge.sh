@@ -2049,9 +2049,9 @@ rm_human_hint() {
   fi
   if [ -n "$land" ]; then
     say "HUMAN: review the reason; if the PR is fine, one command merges it on the forge and records it: UAK_HUMAN=NAME bash .uak/bin/uak land $ID --reason \"…\""
-    say "HUMAN: by hand instead, merge $pr on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
+    say "HUMAN: by hand instead, merge $pr on the forge, then record it: an agent runs bash .uak/bin/uak integrate $ID when the merged commit has an approval; otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   else
-    say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
+    say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then record it: an agent runs bash .uak/bin/uak integrate $ID when the merged commit has an approval; otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   fi
   [ -z "${RM_GEN_HINT:-}" ] || generated_conflict_hint "$RM_GEN_HINT"
   [ -z "${RM_ROW_HINT:-}" ] || row_conflict_hint "$RM_ROW_HINT"
