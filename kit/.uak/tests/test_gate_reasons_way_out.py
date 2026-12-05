@@ -11,6 +11,7 @@ pair marks it, and only it (a line the gate copies from the project's smoke log 
 round 2 broke the card with one and with a pair).
 Real Git, a local bare remote, the real gate; the smoke case uses the kit's real smoke and a stdlib Python server."""
 import argparse
+import concurrent.futures
 import importlib.util
 import json
 import os
@@ -482,8 +483,13 @@ eval "sg_block() { local sg tick='\`' cr=\$'\\r'
 $sgl
   printf '%s' \"\$sg\"; }"
 ROOT=$2 TXROOT=$(mktemp -d) ID=HACK-001 base_path=$PATH
-for fake in "$5"/*; do
+# A PATH entry in POSIX form: on Windows Python passes D:/..., whose colon splits it in two and leaves the machine's awk
+# first (CI run 47505373391, windows (1): every "refuse" and "leak" answer was the real awk's).
+fakes=$(cygpath -u "$5" 2>/dev/null || printf '%s' "$5")
+for fake in "$fakes"/*; do
   k=$(basename "$fake"); PATH="$fake:$base_path"; n=0
+  if [ "$k" = real ]; then got=$(command -v awk); case $got in "$fakes"/*) printf 'awk is a stand-in under real: %s\n' "$got" >&2; exit 6;; esac
+  else [ "$(command -v awk)" = "$fake/awk" ] || { printf 'no stand-in awk for %s: %s\n' "$k" "$(command -v awk)" >&2; exit 6; }; fi
   for f in "$3"/*.log; do
     n=$((n + 1)); NOW=$((4000000 + n)); cp "$f" "$TXROOT/gate-unit.log" || exit 8
     rm_gate_log unit > "$4/$k-gl-$(basename "$f" .log)"
@@ -908,25 +914,56 @@ TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_
          the_card_shows_the_command_whole)
 
 
+# The two longest cases (real gate merges on fixtures of their own) run beside the others, each with a Runner of its own
+# (its scratch, HOME and kit home): one after the other, the file took 396 s on Windows (CI run 47505373391, windows (1)),
+# over the 300 s a second run needs there. Nothing they share but REASONS, a key each; the card case reads those, so it
+# waits for both. Chromium is driven only from the main thread (the card cases), and only the main thread prints.
+BESIDE = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke)
+
+
+def run_case(test, runner):
+    """(the case's PASS or FAIL line, whether it failed)."""
+    started = time.monotonic()
+    try:
+        note = test(runner)
+        return "PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started), False
+    except Exception as exc:  # noqa: BLE001
+        return "FAIL %s (%s)" % (test.__name__, str(exc)[:12000]), True
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     tso.clean_env()
-    fails = 0
+    failed = []
+
+    def report(result):
+        print(result[0], flush=True)
+        failed.append(result[1])
     with tempfile.TemporaryDirectory(prefix="uak-gate-way-out-") as tmp:
-        runner = Runner(args.package.resolve(), Path(tmp).resolve(), resolve_binary("bash"), resolve_binary("git"))
-        for test in TESTS:
-            if args.case and test.__name__ not in args.case:
-                continue
-            started = time.monotonic()
-            try:
-                note = test(runner)
-                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started), flush=True)
-            except Exception as exc:  # noqa: BLE001
-                fails += 1
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:12000]), flush=True)
+        package, bash, git = args.package.resolve(), resolve_binary("bash"), resolve_binary("git")
+        runner = Runner(package, Path(tmp).resolve(), bash, git)
+        chosen = [t for t in TESTS if not args.case or t.__name__ in args.case]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=len(BESIDE)) as pool:
+            beside = []
+            for test in chosen:
+                if test in BESIDE:
+                    own = Path(tmp) / ("beside-" + test.__name__)
+                    own.mkdir()
+                    beside.append(pool.submit(run_case, test, Runner(package, own.resolve(), bash, git)))
+            for test in chosen:
+                if test in BESIDE:
+                    continue
+                if test is the_card_shows_the_command_whole:
+                    for future in beside:
+                        report(future.result())
+                    beside = []
+                report(run_case(test, runner))
+            for future in beside:
+                report(future.result())
+    fails = sum(failed)
     print("GATE_REASONS_WAY_OUT_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
     return 1 if fails else 0
 
