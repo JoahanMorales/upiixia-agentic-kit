@@ -1,4 +1,4 @@
-# measured 2026-12-05 (local, before CI)
-# rule: max x 1.25 rounded up, never less than max + 2 s; placeholder until the pull request's runs give the maxima
+# measured 2026-12-05 47543572403
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 6.2 s (47543572403), windows 3.3 s (47543572403); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (15)
 ci 15
-windows 4
+windows 6
