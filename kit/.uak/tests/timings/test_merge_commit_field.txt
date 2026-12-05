@@ -1,2 +1,5 @@
-ci 91
-windows 455
+# measured 2026-12-05 47461561746
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 79.8 s (47197370589), macos 176.0 s (47172327971), windows 569.7 s (47052185586)
+# why: windows is the old code's maximum (569.7 s, run 47052185586); UAK-321 runs one case fewer at once on a 2-core runner and has not been measured on Windows: set it from the branch's own runs
+ci 220
+windows 713
