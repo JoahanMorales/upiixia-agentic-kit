@@ -1,2 +1,4 @@
+# measured 2026-12-05 47523279587
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 3.0 s (47523279587), windows 27.8 s (47521492333); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (10)
 ci 10
-windows 40
+windows 35

@@ -23,7 +23,7 @@ check_dependencies() {
     [ "$dep_state" != CANCELLED ] || UAK_CODE=dependency-cancelled conflict "$ID depends on $dep, which is CANCELLED: it never integrates. A human drops it from Depends on: UAK_HUMAN=NAME bash .uak/bin/uak plan --amend FILE (or cancels $ID too)."
     if [ "$dep_state" = REVIEW ] && [ -z "${UAK_PROBE:-}" ] && [ -z "$AHEAD_ON" ]; then AHEAD_ON=$dep; continue; fi
     [ "$dep_state" != REVIEW ] || [ -z "$AHEAD_ON" ] || UAK_CODE=dependency-in-review conflict "$ID depends on $AHEAD_ON and $dep, both handed in (REVIEW) and not merged: a task starts on one handed-in task at a time. Take other work, or wait once: uak wait $dep --for integrated"
-    [ "$dep_state" != REVIEW ] || UAK_CODE=dependency-in-review conflict "$ID depends on $dep (REVIEW). If its PR is already merged, any agent can run: uak integrate $dep. Otherwise do not retry the claim: take other work, or wait once: uak wait $dep --for integrated"
+    [ "$dep_state" != REVIEW ] || UAK_CODE=dependency-in-review conflict "$ID depends on $dep (REVIEW). If its PR is already merged, an agent can run: uak integrate $dep when the merged commit has an approval; otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $dep --reason \"…\". If it is not merged, do not retry the claim: take other work, or wait once: uak wait $dep --for integrated"
     UAK_CODE=dependency-pending conflict "$ID depends on $dep; claim it after INTEGRATED (do not retry: uak wait $dep --for integrated, once)."
   done
   [ -z "$AHEAD_ON" ] || claim_ahead_check
@@ -84,7 +84,7 @@ claim_ahead_check() {
     fv "$rec" Ahead-Commit; prior=$FV
     case "$prior" in ''|*[!0-9a-f]*) ;; *) git -C "$WORKTREE" merge-base --is-ancestor "$prior" HEAD 2> /dev/null && { AHEAD_PRIOR=$prior; return 0; };; esac
   fi
-  UAK_CODE=ahead-base conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit). If $AHEAD_ON's PR is already merged, any agent can run: uak integrate $AHEAD_ON."
+  UAK_CODE=ahead-base conflict "$ID depends on $AHEAD_ON (REVIEW, not merged): it can start now, on $AHEAD_ON's handed-in commit $(short7 "$AT_TIP"), but $BRANCH does not contain it (made from $BASE, or from an earlier hand-in of $AHEAD_ON). Start it with: bash .uak/bin/wt new $ID (it makes the branch from that commit). If $AHEAD_ON's PR is already merged, an agent can run: uak integrate $AHEAD_ON when the merged commit has an approval; otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $AHEAD_ON --reason \"…\"."
 }
 # One line in the worklog of another task (a dependency's transaction writes it): $1 its record, $2 its state, $3 the text.
 ahead_log() {
