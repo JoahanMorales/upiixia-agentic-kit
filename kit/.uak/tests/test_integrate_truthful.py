@@ -266,13 +266,26 @@ def an_agent_under_its_own_name_is_refused_in_sprint(r):
 
 
 def legacy(r, f, text):
-    """Rewrite tasks/HACK-001.md on claims as main's kit wrote it (a raw commit of the record, as a migration would)."""
+    """Rewrite tasks/HACK-001.md on claims as main's kit wrote it (a raw commit of the record, as a migration would).
+    Written as bytes, LF as the kit writes it: write_text on Windows wrote CRLF (CI run 47460783591), a record no kit
+    wrote, and the comparison of the text after `integrate` failed with the record untouched."""
     w = f.base / "legacy"
     r.g(f.clones[0], "fetch", "-q", "origin", "claims")
     r.g(f.clones[0], "worktree", "add", "-q", "--detach", str(w), "FETCH_HEAD")
-    (w / "tasks/HACK-001.md").write_text(text, encoding="utf-8")
+    (w / "tasks/HACK-001.md").write_bytes(text.encode("utf-8"))
     r.g(w, "commit", "-q", "-am", "a record of before")
     r.g(w, "push", "-q", "origin", "HEAD:claims")
+
+
+def blob(r, f, path):
+    """The blob id of PATH on claims: the same id is the same bytes, whatever a reader's newlines."""
+    return r.g(f.remote, "rev-parse", "claims:" + path).stdout.strip()
+
+
+def first_difference(a, b):
+    """Where two texts part, as repr of up to 80 characters of each from there ("" when they are the same)."""
+    i = next((n for n, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+    return "" if a == b else "at %d: %r != %r" % (i, a[i:i + 80], b[i:i + 80])
 
 
 def the_pasted_human_line_leaves_the_whole_record(r):
@@ -302,12 +315,16 @@ def the_pasted_human_line_leaves_the_whole_record(r):
         old = old.replace(k + "\n", "")
     old = old.replace("State: INTEGRATED\n", "State: INTEGRATED\nReviewer: human:boss\n")
     legacy(r, f, old)
+    planted = blob(r, f, "tasks/HACK-001.md")
+    expect(fields(record(f, "HACK-001")) == fields(old) and fields(old).get("Reviewer") == "human:boss" and "Unreviewed" not in fields(old),
+           "an old record is planted: %s" % first_difference(record(f, "HACK-001"), old))
     for args in (("status", "--task", "HACK-001"), ("timeline", "HACK-001"), ("metrics",)):
         o = uak(r, f, *args)
         expect(o.returncode == 0, "an old record: %s reads it: %s" % (args[0], o.stdout + o.stderr))
     again = as_human(r, f, *with_reason())
-    expect(again.returncode == 0 and "already INTEGRATED" in again.stdout and record(f, "HACK-001") == old,
-           "an old record: integrate leaves it as it is: " + again.stdout + again.stderr)
+    expect(again.returncode == 0 and "already INTEGRATED" in again.stdout and blob(r, f, "tasks/HACK-001.md") == planted,
+           "an old record: integrate leaves it as it is (blob %s, then %s; %s): %s" % (
+               planted, blob(r, f, "tasks/HACK-001.md"), first_difference(old, record(f, "HACK-001")), again.stdout + again.stderr))
     return "the pasted line: the whole record, one DECISIONS line, twice at once one record; an old record read as it is"
 
 
