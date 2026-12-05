@@ -335,8 +335,8 @@ def the_conflict_note_only_after_a_conflict(r):
     expect(one(ch, "STEP") == "OK" and one(ch, "REGENERATED") == GEN and one(ch, "CONFLICT") == "",
            "changed: Regenerated, no conflict: %s" % ch)
     expect(one(ch, "INDEX") == blob_of(r, ch["repo"], k_list("x")), "changed: the command's output staged")
-    expect(ch.get("GENLIST") == ["%s\t%s" % (GEN, CMD)] and one(ch, "TREE") == "other" and one(ch, "DIRTY") == "no",
-           "changed: queued for the check on the merge commit, the tree is the new one: %s" % ch)
+    expect(ch.get("GENLIST") == ["%s\t%s" % (GEN, CMD)] and one(ch, "TREE") == "same" and one(ch, "DIRTY") == "no",
+           "changed: queued for the check on the merge commit, the candidate tree (RM_TREE) is the new index: %s" % ch)
     expect(one(ch, "COMMIT").endswith(" %s %s" % (ch["base"], ch["tip"])) and len(ch["marks"]) == 2,
            "changed: the commit passes the check: %s %s" % (one(ch, "COMMIT"), ch["marks"]))
     said.append("changed without a conflict")
