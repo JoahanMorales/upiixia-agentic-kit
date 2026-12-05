@@ -1,6 +1,6 @@
-# estimated 2026-12-04 from local runs (no CI run yet): 7.0 s on a loaded 6-core arm64 machine, where
-# test_prompt_secret_table takes 125 s against 58.9 s on Linux CI, 121.7 s on macOS CI and about 266 s on Windows CI.
-# This file makes 87 guard processes and two one-bash drivers over 139 texts; Windows pays per process, so its entry is
-# sized from the process count (about 0.5 s a guard call there), not from the ratio. Measure on the first green run.
+# estimated 2026-12-05 from local runs (no CI run yet): 7 to 8 s on a loaded 6-core arm64 machine, where
+# test_guard_human_words takes 4 s against 4.0 s on Linux CI and 25.8 s on Windows CI (52 guard calls, measured).
+# This file makes 87 guard processes and two one-bash drivers over 139 texts: about twice that file, so about 52 s on
+# Windows; the rule (max x 1.25 rounded up) gives 65, entered as 70. Measure on the first green run and correct.
 ci 20
-windows 100
+windows 70
