@@ -1757,3 +1757,15 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** a_branch_without_the_file_lands_it_regenerated, a_hand_edited_list_lands_as_the_command_writes_it, the_train_regenerates_each_tip, smoke_reads_the_regenerated_list, no_generated_line_starts_nothing, the_conflict_note_only_after_a_conflict, one_history_read_gives_the_same_list, the_pasted_checkout_drops_the_file_from_the_branch
 - **Verify:** `python3 kit/.uak/tests/test_generated_every_merge.py && python3 kit/.uak/tests/test_generated_conflict.py`
 - **Next step:** the line `rm_gate_env; rm_regenerate || return 1` in `rm_cand_merge` (read it, do not edit: UAK-261 holds it) and where `rm_prepare_candidate` calls `rm_gate_env`; `shipped` in scripts/kit_hashes.py
+## UAK-303 · A held-back prompt shows the four characters only where the harness keeps them out of the transcript
+
+- **Type:** bug
+- **Priority:** P2
+- **Estimate:** 2 h
+- **Depends on:** UAK-283
+- **Paths:** kit/.uak/bin/guard#check_prompt, kit/.uak/tests/test_prompt_block_words.py, kit/.uak/tests/timings/test_prompt_block_words.txt, kit/.uak/tests/test_prompt_secret_table.py
+- **Test-First:** yes
+- **Acceptance:** UAK-251 names the kind, the place and the first 4 characters of what the prompt scan holds back; whether the harness writes a hook's words into its transcript was not checked (review of UAK-251). After: the hand-in cites the hooks page of Claude Code's documentation (code.claude.com/docs/en/hooks) on what a `UserPromptSubmit` block shows to the person and what reaches the model's context or the transcript. If the page says the words reach either, or does not say, the block shows the kind and the place only; if it says they reach neither, the four characters stay, the black box line keeps the kind only, as today; what is held back and what passes is UAK-283's table, unchanged, (amend 2026-12-05) the hooks page does not say the words stay out of the transcript, so the block shows the kind and the place only. Four lines of test_prompt_secret_table.py assert the four characters or parse ", starts with": they change to the new words and to nothing else; what the file holds back and passes stays as it is, and its other cases pass unchanged
+- **Tests:** the_block_words_follow_the_documented_rule
+- **Verify:** `python3 kit/.uak/tests/test_prompt_block_words.py && python3 kit/.uak/tests/test_prompt_secret_table.py`
+- **Next step:** the message of `check_prompt` in kit/.uak/bin/guard (after UAK-283)
