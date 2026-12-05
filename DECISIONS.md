@@ -331,3 +331,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796430942 | deadline lease/UAK-298/1796428814 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796439006 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-321 UAK-322 UAK-323 | Why: backlog without PR (Plan-Channel: claims)
 - 1796440062 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-277 | Why: scope or criteria fixed before review
+- 1796443606 | allow | JoahanMorales | test change: UAK-287 | Why: UAK-287 plan: test_v54 (Reviewer: human:boss -> unreviewed fields, --reason), integrate_human of test_integrate_outside (gains --reason), test_integrate_outside_truth (engine lines checked against MATRIX_ENGINE/NAMED_ENGINE/OTHER_ENGINE, the line with --reason in every mode, unreviewed_record's DECISIONS line in sprint)
