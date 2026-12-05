@@ -49,7 +49,8 @@ GEN_MAKE = "set -eu\ngrep '^| `' docs/cli.md | LC_ALL=C sort > gen/known.txt\n"
 PR = "https://github.com/org/repo/pull/1"
 REFUSAL = "Conflict with current base; a human must resolve and request a new review"
 PLAIN_OUT = ["MERGE_HUMAN HACK-001 | " + REFUSAL,
-             "HUMAN: review the reason; if the PR is fine, merge %s on the forge, then any agent runs: bash .uak/bin/uak integrate HACK-001" % PR]
+             "HUMAN: review the reason; if the PR is fine, merge %s on the forge, then record it: an agent runs bash .uak/bin/uak integrate HACK-001 when the merged commit has an approval; "
+             'otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001 --reason "…"' % PR]
 NOTE = ("NOTE HACK-001: the gate joined the rows of %s after a conflict with main, so the forge may still show the pull "
         "request as conflicting although the merge is in main." % CLI)
 HINT = ("HUMAN: %s conflicts with main only in rows: git fetch origin && git merge --no-edit origin/main; keep both sides' "
