@@ -347,8 +347,8 @@ def the_conflict_note_only_after_a_conflict(r):
               "Generated file %s: its command (bash gen/make.sh; printf x >> README.md) changed other files too: README.md" % GEN),
              ("untracked", "bash gen/make.sh; printf x > stray.txt", "",
               "Generated file %s: its command (bash gen/make.sh; printf x > stray.txt) left untracked files: stray.txt" % GEN),
-             ("commits", "bash gen/make.sh; git add -A; git -c user.name=x -c user.email=x@example.test commit -qm x", "",
-              "Generated file %s: its command (bash gen/make.sh; git add -A; git -c user.name=x -c user.email=x@example.test commit -qm x) moved HEAD or staged changes" % GEN),
+             ("commits", "bash gen/make.sh; printf x >> README.md; git add -A; git -c user.name=x -c user.email=x@example.test commit -qm x", "",
+              "Generated file %s: its command (bash gen/make.sh; printf x >> README.md; git add -A; git -c user.name=x -c user.email=x@example.test commit -qm x) moved HEAD or staged changes" % GEN),
              ("deleted", "rm gen/known.txt", "", "Generated file %s is not in the merge result (a deletion is the human's)" % GEN)]
 
     def refused(item):
@@ -486,7 +486,7 @@ def the_pasted_checkout_drops_the_file_from_the_branch(r):
     for doc in ("AGENTS.md", "CONTRIBUTING.md"):
         text = (REPO / doc).read_text(encoding="utf-8")
         expect("`%s`" % PASTE in text, "%s gives the command %r" % (doc, PASTE))
-        expect(re.search(r"never commit[^.]*known-files\.txt", text, re.I | re.S), "%s says never to commit known-files.txt" % doc)
+        expect(re.search(r"never commit `[^`]*known-files\.txt`", text, re.I), "%s says never to commit known-files.txt" % doc)
     root = r.scratch / "paste"
     remote, work = root / "remote.git", root / "work"
     root.mkdir()
@@ -519,6 +519,11 @@ NEEDS = {"a_branch_without_the_file_lands_it_regenerated": ("single",), "a_hand_
          "the_train_regenerates_each_tip": ("train",), "smoke_reads_the_regenerated_list": ("single", "train"),
          "the_conflict_note_only_after_a_conflict": ("single",)}
 SCENES = {"single": single_scene, "train": train_scene}
+# Windows (slow at spawning git and bash, its longest shard near its bound): the cases with no real merge only; the gate's
+# step is the same bash there, and test_generated_conflict runs a real merge with a Generated: line on Windows.
+WINDOWS = os.name == "nt"
+WINDOWS_SET = ("no_generated_line_starts_nothing", "one_history_read_gives_the_same_list",
+               "the_pasted_checkout_drops_the_file_from_the_branch")
 
 
 def main():
@@ -528,6 +533,10 @@ def main():
     args = parser.parse_args()
     mt.PACKAGE = args.package.resolve()
     tests = [t for t in TESTS if not args.case or t.__name__ == args.case]
+    skipped = []
+    if WINDOWS and not args.case:
+        skipped = [t.__name__ for t in tests if t.__name__ not in WINDOWS_SET]
+        tests = [t for t in tests if t.__name__ in WINDOWS_SET]
     scenes = sorted({s for t in tests for s in NEEDS.get(t.__name__, ())})
     with tempfile.TemporaryDirectory(prefix="uak-every-merge-") as tmp:
         tmp = Path(tmp)
@@ -557,8 +566,11 @@ def main():
         results = [one_test(t) for t in tests]
     for name, ok, info in results:
         print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
+    for name in skipped:
+        print("SKIP %s (a real merge: over this file's Windows budget; it runs on Linux and macOS)" % name)
     passed = sum(1 for _, ok, _ in results if ok)
-    print("GENERATED_EVERY_MERGE_RESULT %s passed=%d failed=%d" % ("PASS" if passed == len(results) else "FAIL", passed, len(results) - passed))
+    print("GENERATED_EVERY_MERGE_RESULT %s passed=%d failed=%d skipped=%d" % ("PASS" if passed == len(results) else "FAIL", passed,
+                                                                            len(results) - passed, len(skipped)))
     return 0 if passed == len(results) else 1
 
 
