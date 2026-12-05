@@ -222,6 +222,12 @@ def a_change_the_kit_cannot_place_runs_the_whole_local_smoke(r):
     is_whole(scope(r, base, repo), "a file the selector cannot place")
     stage(r, repo, ["kit/.uak/docs/GUIDE.md"], added={"web/.uak/tests/test_web.py": "# GUIDE.md\n"})
     is_whole(scope(r, base, repo), "test files in two folders")
+    # The second folder already on the base, the change only a guide its tests name: still the whole smoke.
+    base3, repo3 = candidate(r, "twofolders", dict(KIT_FILES, **{"web/.uak/tests/test_web.py": "# GUIDE.md\n"}))
+    stage(r, repo3, ["kit/.uak/docs/GUIDE.md"])
+    got = scope(r, base3, repo3)
+    is_whole(got, "test files in two folders on the base")
+    expect(got["NOTE"] == "full (test files in more than one folder)", got["raw"])
     base2, repo2 = candidate(r, "notests", {"kit/.uak/docs/GUIDE.md": "# guide\n", "src/app.c": "int x;\n"})
     stage(r, repo2, ["kit/.uak/docs/GUIDE.md"])
     is_whole(scope(r, base2, repo2), "no test file")
