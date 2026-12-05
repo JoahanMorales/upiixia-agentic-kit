@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796489488
+Updated: 1796489516
 AVAILABLE: UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-323 
 CLAIMED: UAK-281 UAK-303 UAK-311 UAK-317 
 BLOCKED: -
@@ -19,11 +19,11 @@ UAK-318 | REVIEW | kit-a38 | until 1796492652
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796486436 | UAK-289 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r1) at 61adb3315218ca26940a2552b8838fcd56c8adde, and 
-- 1796486562 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-303 Paths: kit/.uak/bin/guard#check_prompt, kit/.uak/tests/test_prompt_block_words.py, kit/.uak/tests/timin
 - 1796486567 | allow | JoahanMorales | test change: UAK-303 | Why: UAK-303 amend: four lines of test_prompt_secret_table.py assert the old block message; they change to the new wor
 - 1796488505 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-317 Paths: pages/dash/js-06-summary-blocks.js, pages/dash/css-summary.css, kit/.uak/bin/lib/dash.html, kit/
 - 1796488510 | allow | JoahanMorales | test change: UAK-317 | Why: UAK-317 amend: the two card readers of test_gate_reasons_way_out.py (card_under_node, card_in_browser) read the w
+- 1796489516 | deadline lease/UAK-311/1796488352 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796489516 | deadline lease/UAK-317/1796488337 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
