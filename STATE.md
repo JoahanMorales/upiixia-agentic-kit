@@ -1,18 +1,18 @@
 # STATE
 
 Phase: execution
-Updated: 1796440012
+Updated: 1796440062
 AVAILABLE: (23; last 12) ... UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-320 UAK-322 UAK-323 
-CLAIMED: UAK-261 UAK-269 UAK-279 UAK-287 UAK-313 UAK-321 
+CLAIMED: UAK-261 UAK-269 UAK-277 UAK-279 UAK-287 UAK-313 UAK-321 
 BLOCKED: -
-REVIEW: UAK-277 UAK-280 UAK-283 UAK-298 UAK-299 UAK-318 UAK-319 
+REVIEW: UAK-280 UAK-283 UAK-298 UAK-299 UAK-318 UAK-319 
 INTEGRATED: (249; last 12) ... UAK-284 UAK-285 UAK-291 UAK-292 UAK-296 UAK-297 UAK-300 UAK-302 UAK-305 UAK-312 UAK-314 UAK-315 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
 Claims (first 24; status --task ID shows detail):
 UAK-261 | CLAIMED | kit-a13 | until 1796505648
 UAK-269 | CLAIMED | kit-a48 | until 1796445501
-UAK-277 | REVIEW | kit-a47 | until 1796524370
+UAK-277 | CLAIMED | kit-a47 | until 1796524370
 UAK-279 | CLAIMED | kit-a39 | until 1796417262 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-280 | REVIEW | kit-a21 | until 1796524362
 UAK-283 | REVIEW | kit-a26 | until 1796520025
@@ -26,11 +26,11 @@ UAK-321 | CLAIMED | kit-a49 | until 1796453609
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796420241 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate, pages/dash/js-03-helper
 - 1796420334 | deadline lease/UAK-299/1796419929 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796420499 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate,#rm_gate_log, kit/.uak/t
 - 1796430942 | deadline lease/UAK-298/1796428814 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796439006 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-321 UAK-322 UAK-323 | Why: backlog without PR (Plan-Channel: claims)
+- 1796440062 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-277 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
