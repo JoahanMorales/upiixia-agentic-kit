@@ -1414,7 +1414,7 @@ check_bash() {
       block "the setup wizard performs a human's acts (register a reviewer, approve the plan, publish the kit), so only a human starts it, in their own terminal (bash install.sh --wizard), and an agent never drives it. This command $WZ."
   fi
   if [ "${#rcmd}" -le "$SHORT" ]; then rcmd=${rcmd//[\"\']/}; else rcmd=$(printf '%s' "$rcmd" | tr -d "\"'"); fi
-  human_cmd= dyn=
+  human_cmd= keep_cmd= direct_cmd= dyn=
   base=${UAK_BASE:-main}
   case "$rcmd" in *'$('*|*'`'*) idioms;; esac
   # Only segments with a risky word go through the rules: a 300-line heredoc took 7.5 s, past the hook's 5 s
@@ -1437,6 +1437,11 @@ check_bash() {
         block "worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID (your task), bash .uak/bin/wt review ID --rm (a checkout made by wt review ID) or bash .uak/bin/wt rm --review PATH (a detached review checkout); here: bash .uak/bin/wt rm --review $wp"
       fi;;
     esac
+    # UAK-295: the two variables that make the kit's hooks wave a commit or a push through are the human's too, read on
+    # the words as the shell reads them (`env UAK_DIRECT_M\AIN=1 …` sets it). Why (2026-12-04): `UAK_DIRECT_MAIN=1 git
+    # push` passed the guard and pre-push let it reach the base.
+    case "$ws" in *UAK_KEEP_AI_LINE*) assigns UAK_KEEP_AI_LINE "$ws" && keep_cmd=yes;; esac
+    case "$ws" in *UAK_DIRECT_MAIN*) assigns UAK_DIRECT_MAIN "$ws" && direct_cmd=yes;; esac
     case "$s" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*) ;; *) continue;; esac
     # The clock is the engine's: a lease, a freeze or an offer window read at another time is a lie to everyone.
     case "$s" in *UAK_NOW*|*UAK_TEST_CLOCK*)
@@ -1563,8 +1568,13 @@ UAK_SEGMENTS
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
-  [ -z "$dyn" ] || ask_human "$dyn"
-  [ -z "$human_cmd" ] || ask_human "UAK_HUMAN is human authority (plan, allow, retire, register-reviewer, handover of another agent's task, a human integrate). Run it only if the human asked for exactly this."
+  # One question names every reason (fixed words only: nothing of the command is echoed).
+  hw=
+  [ -z "$human_cmd" ] || hw="UAK_HUMAN is human authority (plan, allow, retire, register-reviewer, land, handover of another agent's task, a human integrate)."
+  [ -z "$keep_cmd" ] || hw="${hw:+$hw }UAK_KEEP_AI_LINE=1 makes the kit's hooks let through a commit or a push with a line that names an AI tool as a co-author or as the source of the work."
+  [ -z "$direct_cmd" ] || hw="${hw:+$hw }UAK_DIRECT_MAIN=1 lets a commit on the base branch and a push to the base or the claims branch past the kit's hooks."
+  [ -z "$dyn" ] || ask_human "${hw:+$hw Also: }$dyn"
+  [ -z "$hw" ] || ask_human "$hw Run it only if the human asked for exactly this."
   return 0
 }
 strip_prose() {

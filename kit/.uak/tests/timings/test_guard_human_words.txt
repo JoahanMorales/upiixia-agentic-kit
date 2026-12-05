@@ -1,0 +1,3 @@
+# estimate until a CI run measures it: about 52 guard calls, as test_guard_substitution (60 calls: windows 27 s)
+ci 8
+windows 40
