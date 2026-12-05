@@ -1,6 +1,8 @@
+# measured 2026-12-05 47540978814
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.7 s (47540978814), windows 66.1 s (47540978814); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (20)
 # estimated 2026-12-05 from local runs (no CI run yet): 7 to 8 s on a loaded 6-core arm64 machine, where
 # test_guard_human_words takes 4 s against 4.0 s on Linux CI and 25.8 s on Windows CI (52 guard calls, measured).
 # This file makes 87 guard processes and two one-bash drivers over 139 texts: about twice that file, so about 52 s on
 # Windows; the rule (max x 1.25 rounded up) gives 65, entered as 70. Measure on the first green run and correct.
 ci 20
-windows 70
+windows 83
