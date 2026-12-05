@@ -327,6 +327,108 @@ def the_gate_log_copies_no_mark(r):
     return "%d lines: no backtick, no control byte, one (log: note, the kit's" % len(RAW_LINES)
 
 
+# ---------------------------------------------------------------- ordinary text keeps main's bytes
+# The cleaning above is added to messages that exist on main (every reason that quotes a log, and "Verify passed while NAME
+# was missing"), and tests of main pin their sentences. Round 4 turned the missing name's newline into a space and
+# test_v59 broke on CI ("uak-no-such-tool  was missing"). So for text with no backtick, no control byte (CR and LF are
+# turned into spaces by one_line on main too), no "(log: " and no "|", the kit's functions must give main's bytes: main's
+# rm_gate_log is kept here as it was, and main read the name as `missing=$(rm_verify_missing)`; the kit's reading is the
+# one line of rm_prepare_candidate that calls rm_verify_missing, run as it is (rm_train_job reads it too, unchanged).
+MAIN_GATE_LOG = r'''main_rm_gate_log() {
+  local src="$TXROOT/gate-$1.log" dir dst line
+  dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
+  dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
+  [ ! -s "$TXROOT/gate-node.log" ] || { printf '\n--- node_modules for the candidate\n'; cat "$TXROOT/gate-node.log"; } >> "$dst" 2>/dev/null
+  line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'command not found|: not found|no such file|cannot find|is not recognized' | tail -n 1 | cut -c 1-140)
+  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ev '^[[:space:]]*[A-Z][A-Z0-9_]*(_FAIL|_PASS|_RESULT|_SKIP)([: ]|$)' |
+    grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
+  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
+  [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
+  printf ': %s (log: %s)' "$(one_line "$line" | tr '|' '/')" "$dst"
+}
+'''
+ORDINARY_LOGS = (
+    "error: cannot find module 'x' in /home/joe/proj/src/a.js\n",
+    "  FAIL  src/app.test.ts > renders the title (expected 'a' to be 'b')   \n",
+    "bash: line 1: uak-no-such-tool: command not found\n",
+    "npm ERR! code ELIFECYCLE; exit status 1 && echo $HOME \\n %s %d 100% $(x) \"q\"\n",
+    "Error: caf\u00e9 \u2026 na\u00efve \u2014 \u65e5\u672c\u8a9e \u2713 \U0001f680 failed\n",
+    "error " + "abcdefghij" * 30 + "\n",
+    "error (log /home/joe/a.log) log: here (log:x (log)\n",
+    "error: a Windows line\r\nnext line exit 1\r\n",
+    "start\nPRODUCT_FAIL: adapter exit=127\nsh: 1: vite: not found\ndone\n",
+    "Traceback (most recent call last):\nModuleNotFoundError: No module named 'flask'\n",
+    "   \n\n",
+    "-n error starts with a dash\n",
+    "back\\slash error \\e[31m written out, not an escape\n",
+    "no keyword on this line, the last one\n",
+)
+ORDINARY_NAMES = ("uak-no-such-tool", "rg", "bun", "uv", "node20", "my_tool.sh", "./scripts/check.sh", "/usr/local/bin/x-y",
+                  "tool+plus", "caf\u00e9", "a b", "100%", "$HOME", "x(y)", "-n")
+# And a name that is not ordinary is still cleaned: what the reason shows of it ("(log: " never gets through: the name is
+# what follows the last ": " of bash's line).
+DIRTY_NAMES = (("a`b", "a'b"), ("x\x1b[31my", "x [31my"), ("p(log: q", "q"), ("t\x07", "t"), ("\x1bu", "u"))
+DIFF_HARNESS = r'''# $1 the engine's .uak/bin, $2 a Git repo (ROOT), $3 a dir of logs (*.log, *.verify), $4 a dir for the answers.
+UAK_BIN=$1
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh; do . "$UAK_BIN/$l" || exit 9; done
+. "$3/main.sh" || exit 9
+read_name=$(sed -n '/^rm_prepare_candidate() {/,/^}/p' "$UAK_BIN/lib/review-merge.sh" | grep -F '  missing=$(rm_verify_missing')
+[ -n "$read_name" ] && [ "$(printf '%s\n' "$read_name" | wc -l | tr -d ' ')" = 1 ] ||
+  { printf 'rm_prepare_candidate reads the missing name in not exactly one line: %s\n' "$read_name" >&2; exit 7; }
+ROOT=$2 TXROOT=$(mktemp -d) ID=HACK-001 n=0 tick='`'
+for f in "$3"/*.log; do
+  n=$((n + 1)); NOW=$((3000000 + n)); b=$(basename "$f" .log); cp "$f" "$TXROOT/gate-unit.log" || exit 8
+  main_rm_gate_log unit > "$4/$b.main"; rm_gate_log unit > "$4/$b.kit"
+done
+for f in "$3"/*.verify; do
+  b=$(basename "$f" .verify); cp "$f" "$TXROOT/gate-verify.log" || exit 8
+  missing=$(rm_verify_missing); printf '%s' "$missing" > "$4/$b.main"
+  missing=; eval "$read_name"; printf '%s' "$missing" > "$4/$b.kit"
+done
+'''
+
+
+def ordinary_text_keeps_mains_bytes(r):
+    """A differential: ordinary log lines through main's rm_gate_log and the kit's, ordinary missing names read as main
+    read them and as rm_prepare_candidate reads them now (its own line, run as it is): byte for byte the same."""
+    base = Path(tempfile.mkdtemp(prefix="gate-diff-", dir=str(r.scratch)))
+    repo, logs, outs = base / "repo", base / "logs", base / "outs"
+    for d in (repo, logs, outs):
+        d.mkdir()
+    r.g(repo, "init", "-q")
+    (logs / "main.sh").write_text(MAIN_GATE_LOG, encoding="utf-8", newline="\n")
+    for n, text in enumerate(ORDINARY_LOGS):
+        (logs / ("l%02d.log" % n)).write_bytes(text.encode("utf-8"))
+    forms = ("bash: line 1: %s: command not found\n", "/bin/bash: %s: command not found\n",
+             "running the checks\nbash: line 3: %s: command not found\nexit 0\n")
+    for n, name in enumerate(ORDINARY_NAMES):
+        for k, form in enumerate(forms):
+            (logs / ("n%02d-%d.verify" % (n, k))).write_bytes((form % name).encode("utf-8"))
+    for n, (name, _) in enumerate(DIRTY_NAMES):
+        (logs / ("d%02d.verify" % n)).write_bytes((forms[0] % name).encode("utf-8"))
+    h = base / "harness.sh"
+    h.write_text(DIFF_HARNESS, encoding="utf-8", newline="\n")
+    out = r.run([r.bash, h.as_posix(), (r.package / ".uak/bin").as_posix(), repo.as_posix(), logs.as_posix(),
+                 outs.as_posix()], cwd=base, allowed=None)
+    expect(out.returncode == 0, "the harness ran: rc %d %s" % (out.returncode, out.stderr[-800:]))
+    fails, n = [], 0
+    for m in sorted(outs.glob("*.main")):
+        if m.stem.startswith("d"):
+            continue
+        n += 1
+        a, b = m.read_bytes(), m.with_suffix(".kit").read_bytes()
+        if a != b or not a:
+            fails.append("%s:\n  main %r\n  kit  %r" % (m.stem, a, b))
+    names = [p.read_bytes().decode("utf-8") for p in sorted(outs.glob("n*-0.kit"))]
+    expect(names == list(ORDINARY_NAMES), "the names are read whole: %r" % names)
+    dirty = [p.read_bytes().decode("utf-8") for p in sorted(outs.glob("d*.kit"))]
+    expect(dirty == [want for _, want in DIRTY_NAMES], "a name with a mark is cleaned: %r" % dirty)
+    expect(n == len(ORDINARY_LOGS) + 3 * len(ORDINARY_NAMES) and not fails,
+           "%d answers; these differ from main's:\n%s" % (n, "\n".join(fails)))
+    return "%d log lines and %d names (3 forms each): main's bytes; %d names with a mark cleaned" % (
+        len(ORDINARY_LOGS), len(ORDINARY_NAMES), len(DIRTY_NAMES))
+
+
 MODE_SMOKE = """#!/usr/bin/env bash
 case "$(cat '%(mode)s')" in
   pass|verify) exit 0;;
@@ -659,7 +761,7 @@ def the_card_shows_the_command_whole(r):
 
 
 TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke, the_gate_log_copies_no_mark,
-         a_copied_backtick_marks_nothing, the_card_shows_the_command_whole)
+         ordinary_text_keeps_mains_bytes, a_copied_backtick_marks_nothing, the_card_shows_the_command_whole)
 
 
 def main():

@@ -1377,7 +1377,9 @@ rm_gate_log() {
   # way out included. The kit's own note is added after. Why (review of UAK-261, round 3): a generator's line that was
   # one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command, its path kept whole.
   c1=$(printf '\302[\200-\237]')
-  line=$(one_line "$line" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C sed "s/$c1/ /g" | tr '|`' "/'" | sed 's/(log: /(log /g')
+  # A line with none of these comes out byte for byte as before (a differential against the old printf pins it), and
+  # every step works on bytes (LC_ALL=C): a line cut at 140 inside a UTF-8 character must not stop sed on macOS.
+  line=$(one_line "$line" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C sed "s/$c1/ /g" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g')
   printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
@@ -1460,8 +1462,10 @@ rm_prepare_candidate() {
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  # The name bash printed is the Verify's text: cleaned as rm_gate_log cleans a line (no pair, no escape, no note).
-  missing=$(rm_verify_missing | LC_ALL=C tr '\000-\037\177' ' ' | tr "$tick" "'" | sed 's/(log: /(log /g')
+  # The name bash printed is the Verify's text: cleaned as rm_gate_log cleans a line (no pair, no escape, no note), after
+  # it is read as before (its newline dropped) and with white space trimmed at its ends, so an ordinary name keeps its
+  # bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  missing=$(rm_verify_missing); [ -z "$missing" ] || missing=$(printf '%s\n' "$missing" | LC_ALL=C tr '\000-\011\013-\037\177' ' ' | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/(log: /(log /g;s/^ *//;s/ *$//')
   [ -z "$missing" ] || {
     RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
   }
