@@ -67,6 +67,13 @@ BASE=${UAK_BASE:-main}
 AGENT=${UAK_AGENT:-}
 HUMAN=${UAK_HUMAN:-}
 ROOT= TX= TXROOT= NOW= HANDOVER_ENV_WT=
+# uak-region:begin json-after-command
+# UAK-302: `uak next --json` is `uak --json next`. Only next, status, digest (strict flags, no free text) and only a lone last --json:
+# not after `--`, not the value of --task, not with another --json or --json=… before it. Anything else is what it was (the child of json_run too).
+if [ "$#" -ge 2 ] && [ "${!#}" = --json ] && [ -z "${UAK_JSON_META:-}" ]; then
+  case "$1" in next|status|digest) case " ${*:2:$#-2} |${*:$#-1:1}|" in *" --json"*|*" -- "*|*"|--task|"*) ;; *) set -- --json "${@:1:$#-1}";; esac;; esac
+fi
+# uak-region:end json-after-command
 # `uak --json CMD …` (or UAK_JSON=1): the same command, its result as one JSON object (lib/json.sh). A flag before the
 # command, so it never collides with a command's own --json (pace, tokens).
 if [ "${1:-}" = --json ] || [ "${UAK_JSON:-}" = 1 ]; then
