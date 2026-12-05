@@ -81,7 +81,7 @@ def integrate(f, task="HACK-001", agent=1, **kw):
 
 def integrate_human(r, f, task="HACK-001"):
     """The human who merged it records it: UAK_HUMAN with no agent name, as the refusal says."""
-    return r.run([r.bash, ".uak/bin/uak", "integrate", task], cwd=f.clones[0], env={
+    return r.run([r.bash, ".uak/bin/uak", "integrate", task, "--reason", "the human merged it"], cwd=f.clones[0], env={
         "UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_NOW": "1000100", "UAK_REMOTE": "origin"}, allowed=None)
 
 
