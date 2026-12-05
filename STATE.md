@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796472473
+Updated: 1796472605
 AVAILABLE: UAK-281 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-317 UAK-322 UAK-323 
 CLAIMED: UAK-261 UAK-286 UAK-289 UAK-294 UAK-295 UAK-303 
 BLOCKED: -
@@ -21,11 +21,11 @@ UAK-318 | REVIEW | kit-a38 | until 1796492652
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796462710 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-290 Paths: kit/.uak/bin/lib/status.sh#print_digest, kit/.uak/bin/lib/metrics.py#build,#render, kit/.uak/bin
 - 1796462719 | allow | JoahanMorales | test change: UAK-290 | Why: UAK-290 amend: one comparison of an_approve_after_the_merge_is_recorded changes to leave out the two new fields a
 - 1796465404 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-294 Paths: kit/.uak/bin/lib/claim.sh#check_dependencies, kit/.uak/bin/lib/review-merge.sh#rm_human_hint, ki
 - 1796465411 | allow | JoahanMorales | test change: UAK-294 | Why: UAK-294 amend: the constants BY_HAND, OLD and PLAIN_OUT of three older tests pin the old hint sentence byte for b
 - 1796472245 | UAK-321 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r1) at 86299592067f5a34af4e38030186291fd491c720, and 
+- 1796472605 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-286 Paths: kit/.uak/tests/test_dashboard_ask_pages.py#new:seen_and_enabled, kit/.uak/tests/timings/test_das
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
