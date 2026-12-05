@@ -18,6 +18,9 @@ Where the seconds come from: the runner (scripts/ci_select.py run) opens a log g
 the group `test_x (second run)`. A file's seconds are the time from its group line to its endgroup line (the log's own
 timestamps); both runs of a file count. Jobs that were cancelled or skipped are not read; in a job that failed, the files
 the runner names as failed are not measurements; a group that never closes (a job killed inside the file) is not one either. A file measured on one system only keeps the entry of the other.
+macOS not measured: a pull request's run has no macOS job (the first tier), so a `ci` entry read from it would stand for
+Linux alone. When the runs read measured a file on Linux and not on macOS, --write never lowers its `ci` entry (it writes
+the larger of the Linux rule and the entry it had), and both the output and the file's rule line say "macOS not measured".
 Needs `gh` (authenticated); nothing else touches the network. The parsing is pure and tested offline
 (kit/.uak/tests/test_ci_timings.py, ci_timings_reads_runs_and_writes_entries)."""
 import argparse
@@ -164,6 +167,14 @@ def rule_entries(row):
     return (entry_for(max(ci)) if ci else None, entry_for(row["windows"][0]) if "windows" in row else None)
 
 
+MACOS_MISSING = "macOS not measured in the runs read"
+
+
+def macos_missing(row):
+    """True when the row's `ci` entry would come from Linux alone (a pull request's run has no macOS job)."""
+    return "linux" in row and "macos" not in row
+
+
 def read_entry(path):
     """(ci, windows) of a timing file, None where it has no line (or no file)."""
     got = {}
@@ -203,6 +214,8 @@ def write_entry(path, row, date, run):
         raise Failure("%s is not a timing file (kit/.uak/tests/timings/NAME.txt)" % path)
     old_ci, old_win = read_entry(p)
     rule_ci, rule_win = rule_entries(row)
+    if rule_ci is not None and macos_missing(row) and old_ci is not None:
+        rule_ci = max(rule_ci, old_ci)   # Linux alone: never below the entry that macOS's measurement gave
     ci = rule_ci if rule_ci is not None else old_ci
     win = rule_win if rule_win is not None else old_win
     if ci is None or win is None:
@@ -218,6 +231,8 @@ def write_entry(path, row, date, run):
                 continue
             keep.append(line)
     seen = ", ".join("%s %.1f s (%s)" % (s, row[s][0], row[s][1]) for s in ("linux", "macos", "windows") if s in row)
+    if macos_missing(row):
+        seen += "; %s: ci is the larger of the Linux rule and the entry before (%s)" % (MACOS_MISSING, old_ci if old_ci is not None else "none")
     text = "# measured %s %s\n# rule: %s; maxima %s\n" % (date, run, RULE, seen)
     text += "".join(l + "\n" for l in keep) + "ci %d\nwindows %d\n" % (ci, win)
     p.write_text(text, encoding="utf-8")
@@ -304,6 +319,10 @@ def main(argv=None, gh=run_gh, out=sys.stdout):
             raise Failure("no file timings in the runs read (%s): nothing to say" % (", ".join(str(r) for r, _ in dates) or "none"))
         print("Read %d run(s): %s. Rule: %s." % (len(dates), ", ".join(str(r) for r, _ in dates), RULE), file=out)
         print(render(table), file=out)
+        linux_only = sorted(n for n, row in table.items() if macos_missing(row))
+        if linux_only:
+            print("note: %s for %d file(s) (%s): their ci column is Linux alone, and --write does not lower their ci entry"
+                  % (MACOS_MISSING, len(linux_only), " ".join(linux_only[:8]) + (" …" if len(linux_only) > 8 else "")), file=out)
         for n in notes:
             print("note: " + n, file=out)
         for arg in a.write or []:
@@ -313,7 +332,7 @@ def main(argv=None, gh=run_gh, out=sys.stdout):
                 raise Failure("%s: no measurement of %s in the runs read: not written" % (p.name, name))
             newest = max(dates, key=lambda d: (d[1], d[0]))
             ci, win = write_entry(p, table[name], newest[1], newest[0])
-            print("wrote %s: ci %d, windows %d" % (p.name, ci, win), file=out)
+            print("wrote %s: ci %d, windows %d%s" % (p.name, ci, win, (" (%s: ci is not lowered below its entry)" % MACOS_MISSING) if macos_missing(table[name]) else ""), file=out)
     except Failure as exc:
         print("ci_timings: %s" % exc, file=sys.stderr)
         return 2
