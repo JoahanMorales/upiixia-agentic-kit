@@ -10,7 +10,7 @@ hint is the one main printed, because a sentence shown to a person must be true 
   merge_human_names_land              a task left out of a candidate (a file outside its Paths) and the members of a
                                       dropped candidate (no run of the required check): the hint names land with the
                                       task filled in; then land is run as the hint says, and it merges and records;
-                                      a conflict with the base: main's hint, never land, and land refuses it
+                                      a conflict with the base, or no checks to require: main's hint, never land, and land refuses it
   every_merge_human_hint_is_the_same  the two lines are the same for the left-out task and the dropped members (the
                                       task filled in), and every place of review-merge.sh that says MERGE_HUMAN prints
                                       the hint right after it (the single merge's, the train's)
@@ -135,7 +135,24 @@ def merge_human_names_land(r):
     out = land_as_hinted(r, c, "HACK-002", 1, 1000600)
     expect(out.returncode != 0 and "conflicts with" in both(out) and not tl.merge_calls(r) and tmt.main_of(r, c) == main1
            and tmt.state(r, c, "HACK-002") == "REVIEW", "land refuses the conflict, nothing changed: " + both(out))
-    return "left out and dropped: land named and run (merged, recorded); conflict: main's hint, land refuses"
+
+    # No checks to require (Merge-Engine human, no Merge-Engine-Checks, no branch protection): land refuses with "needs the
+    # checks to require" whatever the reason, so the hint is main's single line, with no land in it (the first review: the
+    # land line was printed for "New file outside Paths" and land, run as printed, refused).
+    n = tmt.board(r, "human-nochecks", 1, project=tmt.TRAIN_PROJECT, forge=True)
+    n.pr = PR
+    for name in ("pr-mergeable", "pr-mstate"):  # the conflict above is over: this pull request merges clean
+        (r.mock / name).unlink()
+    tmt.ship(r, n, 0, "HACK-001", 1000100, files={tmt.FILES["HACK-001"]: "x\n", "src/outside.txt": "o\n"}, approve_now=1000200)
+    tip_green(r, n, 0)
+    out = tmt.merge(r, n, 0, "HACK-001", now=1000300)
+    expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | New file outside Paths" in out.stdout, "left out for a new file: " + both(out))
+    expect(hint_of(out, "HACK-001") == [OLD % (PR, "HACK-001")] and "land" not in " ".join(hint_of(out, "HACK-001")),
+           "no required checks: main's single line, no land: %s" % hint_of(out, "HACK-001"))
+    out = land_as_hinted(r, n, "HACK-001", 0, 1000400)
+    expect(out.returncode != 0 and "needs the checks to require" in both(out) and not tl.merge_calls(r)
+           and tmt.state(r, n, "HACK-001") == "REVIEW", "land refuses without required checks, as the single line says: " + both(out))
+    return "left out and dropped: land named and run (merged, recorded); conflict and no required checks: main's hint, land refuses"
 
 
 def every_merge_human_hint_is_the_same(r):
