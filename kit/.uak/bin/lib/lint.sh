@@ -4,7 +4,7 @@
 # DESIGN.md filled from its template, and every UI task names its recipe and hero. Why (Hacktoberfest): the lock had a
 # 15 px body and no screen table, and ten screens copied the one locked screen.
 lint_design() {
-  local d ui id tp
+  local d ui id tp rc
   for d in "$ROOT/web/DESIGN.md" "$ROOT/DESIGN.md"; do
     [ -f "$d" ] || continue
     if grep -q '`<[^`]*>`' "$d"; then
@@ -18,14 +18,25 @@ lint_design() {
   else ui=$(uak_cfg "$ROOT/.uak/PROJECT.md" UI-Paths); fi
   [ -n "$ui" ] && [ "$ui" != - ] || return 0
   normalize_paths "$ui" > "$TXROOT/lint-ui" 2>/dev/null || return 0
-  for id in $(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG"); do
-    tp=$(ID=$id task_field Paths)
+  # One pass (UAK-319; task_field and an awk for the recipe ran once per task), read as task_field reads: three lines per task
+  # in the order of the headings: the ID, its Paths, 1 when its section (any section of that ID) says "Recipe:", else 0.
+  awk '
+    /^## / { cur = $2; seen = 1 }
+    /^## [A-Z][A-Z0-9]*-[0-9]/ { order[++n] = $2 }
+    seen {
+      s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s); sub(/^[[:space:]]*/, "", s)
+      if (!(cur in done) && index(s, "Paths:") == 1) { sub(/^[^:]*:[[:space:]]*/, "", s); v[cur] = s; done[cur] = 1 }
+      if ($0 ~ /Recipe:/) rec[cur] = 1
+    }
+    END { for (i = 1; i <= n; i++) print order[i] "\n" v[order[i]] "\n" ((order[i] in rec) ? 1 : 0) }
+  ' "$BACKLOG" > "$TXROOT/lint-design"
+  while IFS= read -r id <&3 && IFS= read -r tp <&3 && IFS= read -r rc <&3; do
     case "$tp" in *DESIGN.md*|*design-lock*) continue;; esac
     normalize_paths "$tp" > "$TXROOT/lint-tp" 2>/dev/null || continue
     overlaps "$TXROOT/lint-tp" "$TXROOT/lint-ui" || continue
-    awk -v id="$id" '/^## / { on = ($2 == id) } on && /Recipe:/ { f = 1 } END { exit !f }' "$BACKLOG" ||
+    [ "$rc" = 1 ] ||
       say "LINT WARNING: $id writes UI but names no recipe: add to its Acceptance \"Recipe: <map + panel | dashboard | detail | flow | list> · Hero: <element>\" (web/DESIGN.md, ## Screens)." >&2
-  done
+  done 3< "$TXROOT/lint-design"
 }
 # A Verify bash cannot parse is red at the gate whatever the code does; prints bash's error. Why (HackADA): an
 # unbalanced quote in a published Verify sent an approved PR to the human queue as "unexpected end of file".
