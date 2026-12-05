@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796503676
+Updated: 1796509932
 AVAILABLE: UAK-306 UAK-308 UAK-309 UAK-310 UAK-323 
 CLAIMED: UAK-311 
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-318 | REVIEW | kit-a38 | until 1796492652
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796488510 | allow | JoahanMorales | test change: UAK-317 | Why: UAK-317 amend: the two card readers of test_gate_reasons_way_out.py (card_under_node, card_in_browser) read the w
 - 1796489516 | deadline lease/UAK-311/1796488352 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796489516 | deadline lease/UAK-317/1796488337 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796495088 | UAK-324 | follow-up of UAK-322 by joahanmorales-11: On macOS the guard lets pass a pull request command word written with empty quotes and a backslash (g''h pr c\rea
 - 1796499217 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-311 Paths: kit/.uak/bin/lib/review-merge.sh#rm_prepare_candidate,#rm_train_build,#rm_regenerate,#merge_run_
+- 1796509932 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-311 Paths: kit/.uak/bin/lib/review-merge.sh#rm_prepare_candidate,#rm_train_build,#rm_regenerate,#merge_run_
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
