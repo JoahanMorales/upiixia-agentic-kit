@@ -1382,10 +1382,34 @@ check_bash() {
   # UAK-248: a line that names an AI tool in a commit message or a pull request's body or title is refused before
   # the commit or the pull request exists (read before strip_heredocs drops a heredoc's body). UAK-247's list is loaded
   # only for a command that holds commit or gh … pr: any other command costs what it cost before.
-  case "$cmd" in *commit*|*gh*pr*)
-    case "$cmd" in *git*commit*-*|*gh*pr*-*)
-      CT=
-      [ ! -f "$here/lib/trailers.sh" ] || { . "$here/lib/trailers.sh" && commit_text "$cmd"; }
+  # UAK-322: those words as the shell reads them: quotes and backslashes go (g''it, com""mit, g\h, p\r), from the
+  # command before norm_cmd made each \t a space (gi\t is git). Why (review of UAK-248): `g''it commit -m …` wrote the
+  # line, though the rest of the guard reads such words as the shell does. The payload keeps \t and \r as text, so a
+  # command that holds one and in which the first reading finds nothing is read again with them as the letters the
+  # shell reads (gi\t, c\reate: norm_cmd's other changes, and \r as \u005cr, which the reader turns into \ and r). The
+  # reader does not read a command over 2 MiB: such a command is refused, as what it would write cannot be checked.
+  # Cost: builtins up to SHORT, one tr past it for a command with a quote or a backslash.
+  ctw=$1
+  case "$1" in *[\"\'\\]*)
+    if [ "${#1}" -le "$SHORT" ]; then ctw=${1//[\"\'\\]/}; else ctw=$(printf '%s' "$1" | tr -d "\"'\\\\"); fi;;   # kit-lint: ok (at most SHORT chars)
+  esac
+  case "$ctw" in *commit*|*gh*pr*)
+    case "$ctw" in *git*commit*-*|*gh*pr*-*)
+      CT= ctl=
+      if [ -f "$here/lib/trailers.sh" ]; then
+        if [ "${#cmd}" -gt 2097152 ]; then ctl=1; else . "$here/lib/trailers.sh" && commit_text "$cmd"; fi
+        case "$1" in *\\[tr]*)
+          if [ -z "$ctl$CT" ]; then
+            if [ "${#1}" -le "$SHORT" ]; then
+              ctb='\'; ctalt=${1//"$ctb$ctb"n/ }; ctalt=${ctalt//"$ctb"$'\n'/ }; ctalt=${ctalt//$'\t'/ }; ctalt=${ctalt//"$ctb"r/"${ctb}u005cr"}   # kit-lint: ok (at most SHORT chars)
+            else
+              ctalt=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\t/, " "); gsub(/\\r/, "\\\\u005cr"); print }')
+            fi
+            if [ "${#ctalt}" -gt 2097152 ]; then ctl=1; else commit_text "$ctalt"; fi
+          fi;;
+        esac
+      fi
+      [ -z "$ctl" ] || block "this command is too long for the guard to read (over 2 MiB, 2 097 152 characters, as the guard reads it) and it may be a git commit or a gh pr command, so the commit message or the pull request text it would write cannot be checked for a line that names an AI tool. Nothing was committed or sent. Write the message or the body to a file, pass it with git commit -F FILE or gh pr create --body-file FILE (gh pr edit --body-file FILE), and run the command again."
       [ -z "$CT" ] || block "this command would write a line that names an AI tool as a co-author or as the source of the work into a commit message or a pull request; the kit keeps those lines out of commits and pull requests ('?' stands for a hidden or control character):$NL$CT${NL}Remove the line (from the message, the body, the title or the file named above) and run the command again. Nothing was committed or sent. Only a line that starts with such a trailer (Co-authored-by, Co-developed-by or Signed-off-by naming a tool, or Claude-Session), or that holds only \"Generated with\" a tool or a session link, is refused: a human co-author passes, and so does a sentence that mentions a tool. To stop a tool writing it, turn its attribution off in its settings (Claude Code: \"attribution\" in .claude/settings.json). A human who wants such a line on purpose writes it in their own terminal, where this guard does not run (a commit there also needs UAK_KEEP_AI_LINE=1, and it is logged).";;
     esac;;
   esac

@@ -541,7 +541,8 @@ def record_names_the_regenerated_files(r):
 
 
 PLAIN_OUT = ["MERGE_HUMAN HACK-001 | " + REFUSAL,
-             "HUMAN: review the reason; if the PR is fine, merge %s on the forge, then any agent runs: bash .uak/bin/uak integrate HACK-001" % PR]
+             "HUMAN: review the reason; if the PR is fine, merge %s on the forge, then record it: an agent runs bash .uak/bin/uak integrate HACK-001 when the merged commit has an approval; "
+             'otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001 --reason "…"' % PR]
 
 
 def project_without_generated_is_unchanged(r):
