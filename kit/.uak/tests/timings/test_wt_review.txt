@@ -1,3 +1,5 @@
-# UAK-270: one shared fixture (a bare remote, two clones, a hand-in) and about 60 runs of wt and git; provisional, 21-25 s on a loaded 6-core Linux machine; Windows estimated from test_wt_refused_identity (44 s here, 86 s there) with room for worktree adds
+# measured 2026-12-05 47478637361
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 15.0 s (47478637361); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (40)
+# UAK-270: one shared fixture (a bare remote, two clones, a hand-in) and about 70 runs of wt and git; 21-25 s on a loaded 6-core Linux machine. Windows estimated, not measured: run 47478637361 (windows (1)) failed in leftovers_and_concurrent_runs after 76 s on both tries; the rest of that case and the Windows part of a_deleted_folder_is_cleared_whatever_form_git_prints add about 30 s: 106 s x 1.25 = 133
 ci 40
-windows 150
+windows 135

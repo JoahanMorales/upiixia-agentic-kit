@@ -118,13 +118,11 @@ wt_link_env() { # $1 main root, $2 worktree
 # or a worktree added later at the same path never carries it. Nothing is ever removed on a name or a path prefix.
 RV_LOCK= RV_ADMIN= RV_STATE= RV_TIP= RV_WHY=
 wt_phys() { (cd "$1" 2>/dev/null && pwd -P); }
-# Git prints C:/x on Windows, the shell /c/x: one form to compare.
-wt_unix() { if wt_windows && command -v cygpath >/dev/null 2>&1; then cygpath -u "$1"; else printf '%s' "$1"; fi; }
-wt_listed() { # $1 root, $2 physical path: 0 when a linked worktree of root's repository (one whose folder is gone too)
+wt_listed() { # $1 root, $2 physical path of a folder that exists: 0 when it is a linked worktree of root's repository
   local d p
   while IFS= read -r d; do
     [ -n "$d" ] || continue
-    p=$(wt_phys "$d") || p=$(wt_unix "$d")
+    p=$(wt_phys "$d") || continue
     [ "$p" != "$2" ] || return 0
   done <<EOF_RV
 $(git -C "$1" worktree list --porcelain 2>/dev/null | sed -n '2,$s/^worktree //p')
@@ -132,6 +130,24 @@ EOF_RV
   return 1
 }
 wt_marker_field() { sed -n "s/^$2: //p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'; }
+# Git's record of the review checkout at $3 ($1 root, $2 physical git directory): a folder there that git lists, or, its
+# folder gone, git's metadata folder that holds this command's marker for that path (wt_rv_proof sets RV_ADMIN). A path
+# git prints is never compared with the shell's: on Windows git prints D:/ci-tmp/x where the shell says /tmp/x, and the
+# record of a folder deleted by hand was missed (CI, Dec 2026: "missing but already registered worktree").
+wt_rv_known() { if [ -e "$3" ]; then wt_listed "$1" "$3"; else wt_rv_proof "$2" "$3" ""; fi; }
+# Clears git's record of a review checkout whose folder is gone ($RV_ADMIN, proven by wt_rv_proof): by the path git wrote
+# in that record (its gitdir file: <path>/.git), so nothing is converted, then git worktree prune if that left it (prune
+# clears only records whose folder is gone). Refused while the .git that record names exists. $1 root.
+wt_rv_forget() {
+  local g
+  [ -n "$RV_ADMIN" ] && [ -d "$RV_ADMIN" ] || return 0
+  g=$(sed -n 1p "$RV_ADMIN/gitdir" 2>/dev/null | tr -d '\r')
+  case "$g" in ''|/*|[A-Za-z]:[/\\]*) ;; *) g="$RV_ADMIN/$g";; esac
+  [ -z "$g" ] || [ ! -e "$g" ] || return 1
+  [ -z "$g" ] || git -C "$1" worktree remove --force "${g%[/\\].git}" >/dev/null 2>&1 || :
+  [ ! -d "$RV_ADMIN" ] || git -C "$1" worktree prune >/dev/null 2>&1 || :
+  [ ! -d "$RV_ADMIN" ]
+}
 # The proof for $2 (a physical path, its folder present or gone) and task $3 (empty: any task) in the project whose
 # physical git directory is $1. Sets RV_ADMIN, RV_STATE, RV_TIP; on failure RV_WHY.
 wt_rv_proof() {
@@ -189,8 +205,7 @@ wt_rv_lock() { # $1 lock dir
 wt_rv_remove() {
   local root=$1 path=$2 id=$3 drop=$4 here untracked s wgd
   if [ ! -e "$path" ]; then
-    git -C "$root" worktree remove --force "$path" 2>/dev/null || git -C "$root" worktree prune 2>/dev/null
-    ! wt_listed "$root" "$path" || die "Did not clear git's record of $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
+    wt_rv_forget "$root" || die "Did not clear git's record of $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
     say "WT_REMOVED: $(wt_q "$path") (its folder was already gone; git's record of it is cleared)"; return 0
   fi
   here=$(pwd -P)
@@ -374,7 +389,8 @@ EOF_WT
     [ ! -L "$path" ] || die "$(wt_q "$path") is a symbolic link, not a review checkout this command made: nothing was touched, neither the link nor what it points to. Move the link away (rm $(wt_q "$path")), then run the same command again."
     # A run killed halfway: its lock named this path and commit; a worktree of this project there with no ready marker and
     # that commit checked out (or none yet) is the half-made one, removed before anything else.
-    if [ -n "$RV_STALE_PATH" ] && [ "$RV_STALE_PATH" = "$path" ] && wt_listed "$root" "$path"; then
+    # (Its folder gone: the record is cleared below, as any record of a deleted folder that carries the marker.)
+    if [ -n "$RV_STALE_PATH" ] && [ "$RV_STALE_PATH" = "$path" ] && [ -e "$path" ] && wt_listed "$root" "$path"; then
       half=no
       if wt_rv_proof "$common" "$path" "$id"; then [ "$RV_STATE" = ready ] || half=yes
       elif [ -e "$path/.git" ] && [ "$(wt_phys "$(git -C "$path" rev-parse --git-common-dir 2>/dev/null)")" = "$common" ] &&
@@ -385,7 +401,7 @@ EOF_WT
       fi
     fi
     if [ "$rv_rm" = yes ]; then
-      if [ ! -e "$path" ] && ! wt_listed "$root" "$path"; then say "WT_REVIEW_NONE: no review checkout of $id at $(wt_q "$path"): nothing to remove."; exit 0; fi
+      if [ ! -e "$path" ] && ! wt_rv_known "$root" "$common" "$path"; then say "WT_REVIEW_NONE: no review checkout of $id at $(wt_q "$path"): nothing to remove."; exit 0; fi
       wt_rv_proof "$common" "$path" "$id" ||
         die "$(wt_q "$path") is not a review checkout this command made for this project ($RV_WHY): nothing was removed. If it is yours, look at it and remove it yourself; if not, leave it."
       wt_rv_remove "$root" "$path" "$id" "$rv_drop"; exit 0
@@ -412,13 +428,17 @@ EOF_WT
         moved="$REMOTE/$shown_branch no longer holds the handed-in commit (rewritten; now at $(printf '%.7s' "$head")): this checkout is the commit that was handed in."
       fi
     fi
-    if [ -e "$path" ] || wt_listed "$root" "$path"; then
+    if [ -e "$path" ] || wt_rv_known "$root" "$common" "$path"; then
       wt_rv_proof "$common" "$path" "$id" ||
         die "$(wt_q "$path") exists and is not a review checkout this command made for this project ($RV_WHY): nothing was touched. If it is yours, move it away; then run the same command again."
-      if [ ! -e "$path" ] || [ "$RV_STATE" != ready ]; then
-        # Its folder deleted by hand (git still lists it) or left half-made by a killed run: it is this command's, cleared.
+      if [ ! -e "$path" ]; then
+        # Its folder deleted by hand (git still lists it, prunable): it is this command's, git's record is cleared.
+        wt_rv_forget "$root" || die "Could not clear git's record of the old review checkout $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
+        say "wt: cleared an earlier review checkout of $id at $(wt_q "$path") (its folder was deleted by hand)." >&2
+      elif [ "$RV_STATE" != ready ]; then
+        # Left half-made by a killed run: it is this command's, cleared.
         git -C "$root" worktree remove --force "$path" >/dev/null 2>&1 || die "Could not clear the old review checkout $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
-        say "wt: cleared an earlier review checkout of $id at $(wt_q "$path") ($([ -e "$path" ] && echo 'left half-made by a killed run' || echo 'its folder was deleted by hand'))." >&2
+        say "wt: cleared an earlier review checkout of $id at $(wt_q "$path") (left half-made by a killed run)." >&2
       elif [ "$RV_TIP" = "$tip" ] && { git -C "$path" symbolic-ref -q HEAD >/dev/null 2>&1 || [ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" != "$tip" ]; }; then
         die "$(wt_q "$path") is no longer at the handed-in commit $(printf '%.7s' "$tip") (something else was checked out in it). Look at it (git -C $(wt_q "$path") status), then: bash .uak/bin/wt review $id --rm && bash .uak/bin/wt review $id"
       elif [ "$RV_TIP" = "$tip" ]; then
@@ -432,7 +452,7 @@ EOF_WT
     fi
     printf 'Path: %s\nTip: %s\n' "$path" "$tip" > "$RV_LOCK/what"
     # No files yet, the marker first, then the files: a run killed at any point leaves a checkout the next run proves its own.
-    git -C "$root" worktree add -q --detach --no-checkout "$path" "$tip" || die "Could not create the review checkout $(wt_q "$path")."
+    git -C "$root" worktree add -q --detach --no-checkout "$path" "$tip" || die "Could not create the review checkout $(wt_q "$path"). If git says it is already registered, git keeps a record there that wt review did not make: look at git -C $(wt_q "$root") worktree list (git worktree prune clears records whose folder is gone)."
     admin=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null) && admin=$(wt_phys "$admin") &&
       [ "$(dirname "$admin")" = "$common/worktrees" ] || die "Git put the metadata of $(wt_q "$path") outside $(wt_q "$common/worktrees"); nothing is recorded."
     wt_rv_mark "$admin" "$id" "$common" "$path" "$tip" making || die "Could not write the marker in $(wt_q "$admin")."

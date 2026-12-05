@@ -264,6 +264,7 @@ def leftovers_and_concurrent_runs(r):
     shutil.rmtree(path)
     again = wt(r, f, "review", TASK)
     expect(again.returncode == 0 and path.is_dir() and head_of(r, path) == f.tip, "made again: " + text(again))
+    expect(len(records(r, f)) == 1, "one record after it was made again: %s" % records(r, f))
     shutil.rmtree(path)
     rm = wt(r, f, "review", TASK, "--rm")
     expect(rm.returncode == 0 and not listed(r, f, path), "the record cleared: " + text(rm))
@@ -291,6 +292,58 @@ def leftovers_and_concurrent_runs(r):
     lock.rmdir()
     cleanup(r, f)
     return "one of two made it, deleted folder remade, killed run healed, busy lock respected"
+
+
+def records(r, f, clone=1):
+    """git's own records of the review checkout (git worktree list --porcelain), by name: no path form is compared."""
+    out = r.g(f.clones[clone], "worktree", "list", "--porcelain").stdout
+    return [l for l in out.splitlines() if l.startswith("worktree ") and l.rstrip("/\\").endswith("review-hack-001")]
+
+
+def a_deleted_folder_is_cleared_whatever_form_git_prints(r):
+    """The folder deleted by hand: git's record is cleared (checked in git worktree list) and the checkout made again,
+    also when git's record holds another spelling of the same folder than the shell's. On Windows git prints
+    D:/ci-tmp/x where the shell says /tmp/x (CI, Dec 2026: "missing but already registered worktree"); here a link
+    to the same folder stands in for that other spelling (links: not on Windows, where the first part runs as is)."""
+    f = shared(r)
+    cleanup(r, f)
+    path = review_path(f)
+    made = wt(r, f, "review", TASK)
+    expect(made.returncode == 0 and len(records(r, f)) == 1, "made: " + text(made))
+    # 1. --rm with the folder gone: the record is gone from git's list before the checkout is made again.
+    shutil.rmtree(path)
+    expect(len(records(r, f)) == 1, "git still lists the deleted folder: %s" % records(r, f))
+    rm = wt(r, f, "review", TASK, "--rm")
+    expect(rm.returncode == 0 and "already gone" in text(rm) and not records(r, f),
+           "the record cleared: %s %s" % (text(rm), records(r, f)))
+    again = wt(r, f, "review", TASK)
+    expect(again.returncode == 0 and head_of(r, path) == f.tip and len(records(r, f)) == 1, "made again: " + text(again))
+    if os.name == "nt":
+        cleanup(r, f)
+        return "record cleared by --rm and made again (other spellings: the real one on Windows)"
+    # 2. Git's record spells the folder through a link to its parent, the shell physically.
+    alias = f.base / "alias-of-the-wt-folder"
+    os.symlink(str(path.parent), str(alias))
+    spelled = str(alias / path.name)
+
+    def respell():
+        admin = Path(r.g(path, "rev-parse", "--absolute-git-dir").stdout.strip())
+        (admin / "gitdir").write_bytes((spelled + "/.git\n").encode("utf-8"))
+        expect(records(r, f) == ["worktree " + spelled], "git prints the other spelling: %s" % records(r, f))
+        shutil.rmtree(path)
+
+    respell()
+    remade = wt(r, f, "review", TASK)
+    rt = text(remade)
+    expect(remade.returncode == 0 and "deleted by hand" in rt and head_of(r, path) == f.tip, "remade: " + rt)
+    expect(len(records(r, f)) == 1 and records(r, f) != ["worktree " + spelled], "the old record went: %s" % records(r, f))
+    respell()
+    rm = wt(r, f, "review", TASK, "--rm")
+    expect(rm.returncode == 0 and "already gone" in text(rm) and not records(r, f),
+           "the other spelling cleared by --rm: %s %s" % (text(rm), records(r, f)))
+    alias.unlink()
+    cleanup(r, f)
+    return "record cleared by --rm and made again; git's other spelling of the folder cleared and remade"
 
 
 def bad_ids_are_refused(r):
@@ -378,7 +431,8 @@ def the_four_reviewer_agents_say_wt_review(r):
 
 
 TESTS = [wt_review_makes_a_checkout_of_the_handed_in_sha, wt_review_rm_removes_it, only_its_own_checkout_is_ever_removed,
-         leftovers_and_concurrent_runs, bad_ids_are_refused, the_force_refusal_names_the_path,
+         leftovers_and_concurrent_runs, a_deleted_folder_is_cleared_whatever_form_git_prints, bad_ids_are_refused,
+         the_force_refusal_names_the_path,
          wt_shows_a_refused_agent_value, the_four_reviewer_agents_say_wt_review]
 
 
