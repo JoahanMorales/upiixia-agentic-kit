@@ -1,0 +1,5 @@
+# measured 2026-12-05 47502997637
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 23.1 s (47502997637), windows 226.7 s (47502997637); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (189)
+# estimate: run 47473703727 read six cases two at a time: the file took linux 44 s and windows 370 s, its hostile case linux 11.9 s and windows 105.7 s (Windows/Linux 8.9). The third round of UAK-280 made that case three planting rounds and nine brief runs (here 47 s against 19 s for the old case, same machine, alone), and the file now runs three cases at a time, that case first: linux about 47 / 1.25 (this machine over Linux CI, the other five cases) = 38 s for the case, 40 s for the file; windows about 38 x 8.9 = 340 s for the case, 390 s for the file with 15 % for three at a time
+ci 189
+windows 284

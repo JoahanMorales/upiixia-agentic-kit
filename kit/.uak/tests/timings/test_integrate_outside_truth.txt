@@ -1,6 +1,6 @@
-# measured 2026-12-04 47295474278
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 125.6 s (47295474278), macos 142.8 s (47295474278), windows 207.0 s (47295474278)
-# UAK-260, fourth reject: changed_again_after_it_landed builds the four reviews of the tip in both modes (not on Windows,
-# as before) and the guard pastes each `--integrated` line it meets (none on Windows's boards): Windows runs what it ran.
-ci 179
-windows 259
+# measured 2026-12-05 47497175982
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 90.3 s (47497175982), windows 137.0 s (47497175982); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (292)
+# estimated 2026-12-05 (UAK-316, to be measured on CI): the file lost verdicts_and_first_words_are_unchanged and the boards of NAMED and OTHER to test_integrate_outside_rows
+# scaled by the CPU seconds each file takes here (Linux 368 of 590; Windows boards emulated 109 of 160; macOS boards 368 of 462): linux 73 s, macos 233 s, windows 218 s
+ci 292
+windows 172
