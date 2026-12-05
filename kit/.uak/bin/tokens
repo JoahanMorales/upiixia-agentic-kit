@@ -104,7 +104,7 @@ scan_local() {
         '"$TS2E"'
         # A worktree name is a task (hack-016-app → HACK-016); a folder that is not a task name stays as it is.
         function task_of(t) {
-          sub(/[\/"'"'"' \;)].*/, "", t)
+          sub("[/\"'"'"' ;)].*", "", t)
           if (match(t, /^[A-Za-z][A-Za-z0-9]*-[0-9]+/)) t = substr(t, 1, RLENGTH)
           return toupper(t) }
         # The place of a path: "main" (the main checkout), a task ID (its worktree) or "". anchored: the path starts
