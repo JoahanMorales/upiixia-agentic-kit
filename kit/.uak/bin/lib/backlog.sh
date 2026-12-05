@@ -401,23 +401,97 @@ owner_waits_on_me() {
 # Tasks whose Paths fall under an OWNERS row of a task that neither is them nor waits on them: claim refuses those
 # for good. Prints "ID|pattern|owner". `plan` warns with it, `lint` fails on it.
 owner_conflicts() { # [ID...] (default: every task of the backlog)
-  local id ids=$*
+  local id ids=$* tab fn rule pat owner ti oi nid=0 nrow=0 ida pata owna
   [ -n "$ids" ] || ids=$(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG" 2>/dev/null)
   owner_rows > "$TXROOT/oc-owners"
   [ -s "$TXROOT/oc-owners" ] || return 0
-  for id in $ids; do
+  tab=$(printf '\t')
+  # UAK-319: the pairs of (task, OWNERS row) were each read again by normalize_paths and overlaps, a program or two per pair
+  # (4,873 for 40 tasks and 40 rows; on Git Bash a program costs tens of milliseconds). Now every task's Paths and every row's
+  # pattern is read by ONE call of a copy of normalize_paths made from its own text (each output line tagged with the line it
+  # came from, and a line each for the lines it refused), and ONE awk decides every pair with the rule of overlaps(), read from
+  # backlog.sh as plan_waits_readback does. Not found as expected there (someone changed those functions): the pairs are found
+  # one at a time, as before, slower and the same answer. The tests compare it with the old code on hostile backlogs.
+  ida=(); pata=(); owna=()
+  for id in $ids; do nid=$((nid + 1)); ida[$nid]=$id; printf '%s\n' "$id"; done > "$TXROOT/oc-ids"
+  [ "$nid" -gt 0 ] || return 0
+  while IFS='|' read -r pat owner; do nrow=$((nrow + 1)); pata[$nrow]=$pat; owna[$nrow]=$owner; done < "$TXROOT/oc-owners"
+  : > "$TXROOT/oc-pairs"
+  fn= rule=
+  printf '%s\n' 'normalize_paths() {' 'oc_norm() {' \
+    'if(out!="" && !chk) print out }' 'if(out!="" && !chk) print ENVIRON["OCD"] NR "\t" out }' \
+    'if(!chk) print out "\t" spec' 'if(!chk) print ENVIRON["OCD"] NR "\t" out "\t" spec' \
+    'line=$0; out=""; depth=0; prev=""' 'if(!chk) { if(NR>1) fin(NR-1); bad=0 }  line=$0; out=""; depth=0; prev=""' \
+    'END { if(chk) { print skip; exit 0 } exit bad }' \
+    'function fin(n) { if(skip!="" && index(skip " ", " " n ":")) bad=1; print ENVIRON["OCS"] n "\t" bad }  END { if(chk) { print skip; exit 0 } fin(NR); exit 0 }' \
+    '| sort -u' '' > "$TXROOT/oc-spec"
+  fn=$(awk 'NR == FNR { if (NR % 2) pat[++n] = $0; else rep[n] = $0; next }
+      /^normalize_paths\(\) \{/ { on = 1 }
+      on { l = $0
+        for (i = 1; i <= n; i++) { o = ""
+          while ((k = index(l, pat[i])) > 0) { o = o substr(l, 1, k - 1) rep[i]; l = substr(l, k + length(pat[i])); hit[i]++ }
+          l = o l }
+        print l }
+      on && /^}/ { exit }
+      END { for (i = 1; i <= n; i++) if (hit[i] != 1 && !(i == n && hit[i] > 0)) exit 1 }' \
+    "$TXROOT/oc-spec" "$UAK_BIN/lib/backlog.sh" 2>/dev/null) || fn=
+  case "$fn" in 'oc_norm() {'*) ;; *) fn=;; esac
+  rule=$(awk '/^overlaps\(\)/ { f = 1 } f && /^}/ { exit } f && /function ent\(/ { p = 1 } p && /^    }'\''/ { printf "%s    }\n", b; exit } p { b = b $0 "\n" }' "$UAK_BIN/lib/backlog.sh" 2>/dev/null)
+  case "$rule" in *'function region_overlap('*) ;; *) rule=;; esac
+  if [ -n "$fn" ] && [ -n "$rule" ] && eval "$fn" 2>/dev/null; then
+    # oc-data: I<ID> and W<owner> for every task and row, then what the copy printed for the Paths (T<n><TAB>path, S<n><TAB>1
+    # when its line was refused) and for the patterns (U, V). A line with no S or V line (empty ones at the end are cut) is refused.
+    { for id in $ids; do printf 'I%s\n' "$id"; done
+      oi=0; while [ "$oi" -lt "$nrow" ]; do oi=$((oi + 1)); printf 'W%s\n' "${owna[$oi]}"; done; } > "$TXROOT/oc-data"
+    awk 'FNR == NR { want[++n] = $0; next }
+      /^## / { cur = $2; seen = 1 }
+      seen { s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s); sub(/^[[:space:]]*/, "", s)
+        if (!(cur in done) && index(s, "Paths:") == 1) { sub(/^[^:]*:[[:space:]]*/, "", s); v[cur] = s; done[cur] = 1 } }
+      END { for (i = 1; i <= n; i++) print v[want[i]] }' "$TXROOT/oc-ids" "$BACKLOG" > "$TXROOT/oc-tpaths" 2>/dev/null
+    export OCD=T OCS=S; oc_norm "$(<"$TXROOT/oc-tpaths")" >> "$TXROOT/oc-data" 2>/dev/null || :
+    oi=0; while [ "$oi" -lt "$nrow" ]; do oi=$((oi + 1)); printf '%s\n' "${pata[$oi]}"; done > "$TXROOT/oc-pats"
+    export OCD=U OCS=V; oc_norm "$(<"$TXROOT/oc-pats")" >> "$TXROOT/oc-data" 2>/dev/null || :
+    unset OCD OCS; unset -f oc_norm
+    awk "$rule"'
+      { c = substr($0, 1, 1)
+        if (c == "I") { ni++; idv[ni] = substr($0, 2); next }
+        if (c == "W") { nw++; own[nw] = substr($0, 2); next }
+        t = index($0, "\t"); if (t == 0) next
+        n = substr($0, 2, t - 2) + 0; v = substr($0, t + 1)
+        if (c == "T") { tc[n]++; tl[n, tc[n]] = v } else if (c == "U") { uc[n]++; ul[n, uc[n]] = v }
+        else if (c == "S") tb[n] = v; else if (c == "V") ub[n] = v }
+      END { for (i = 1; i <= ni; i++) {
+          if (!(i in tb) || (tb[i] + 0) != 0) continue
+          for (j = 1; j <= nw; j++) {
+            if (!(j in ub) || (ub[j] + 0) != 0 || (own[j] "") == (idv[i] "")) continue
+            hit = 0
+            for (a = 1; a <= tc[i] && !hit; a++) for (b = 1; b <= uc[j]; b++) if (region_overlap(tl[i, a], ul[j, b])) { hit = 1; break }
+            if (hit) print i "\t" j } } }' "$TXROOT/oc-data" > "$TXROOT/oc-pairs" 2>/dev/null || fn=
+  else fn=; fi
+  if [ -z "$fn" ]; then
+    : > "$TXROOT/oc-pairs"; ti=0
+    for id in $ids; do
+      ti=$((ti + 1))
+      ( ID=$id
+        normalize_paths "$(task_field Paths)" > "$TXROOT/oc-paths" 2>/dev/null || exit 0
+        oi=0
+        while IFS='|' read -r pat owner; do
+          oi=$((oi + 1))
+          [ -n "$pat" ] && [ "$owner" != "$id" ] || continue
+          normalize_paths "$pat" > "$TXROOT/oc-owner" 2>/dev/null || continue
+          overlaps "$TXROOT/oc-paths" "$TXROOT/oc-owner" || continue
+          printf '%s\t%s\n' "$ti" "$oi"
+        done < "$TXROOT/oc-owners" ) >> "$TXROOT/oc-pairs"
+    done
+  fi
+  while IFS="$tab" read -r ti oi <&3; do
+    id=${ida[$ti]}; pat=${pata[$oi]}; owner=${owna[$oi]}
     ( ID=$id
-      normalize_paths "$(task_field Paths)" > "$TXROOT/oc-paths" 2>/dev/null || exit 0
-      while IFS='|' read -r pat owner; do
-        [ -n "$pat" ] && [ "$owner" != "$id" ] || continue
-        normalize_paths "$pat" > "$TXROOT/oc-owner" 2>/dev/null || continue
-        overlaps "$TXROOT/oc-paths" "$TXROOT/oc-owner" || continue
-        owner_is_self "$owner" || owner_waits_on_me "$owner" && continue
-        # An owner already INTEGRATED: its row is advice and claim allows the path (check_owners), so no warning.
-        # Why (UAK-019): plan said "can never be claimed" for UAK-018, which claimed fine.
-        [ "$(field "$TX/tasks/$owner.md" State)" = INTEGRATED ] || printf '%s|%s|%s\n' "$id" "$pat" "$owner"
-      done < "$TXROOT/oc-owners" )
-  done
+      { owner_is_self "$owner" || owner_waits_on_me "$owner"; } && exit 0
+      # An owner already INTEGRATED: its row is advice and claim allows the path (check_owners), so no warning.
+      # Why (UAK-019): plan said "can never be claimed" for UAK-018, which claimed fine.
+      [ "$(field "$TX/tasks/$owner.md" State)" = INTEGRATED ] || printf '%s|%s|%s\n' "$id" "$pat" "$owner" )
+  done 3< "$TXROOT/oc-pairs"
 }
 check_owners() {
   owner_rows > "$TXROOT/owners"
