@@ -101,7 +101,7 @@ def an_agent_setting_keep_ai_line_is_asked(r):
     for cmd, _got, text in expect_all(r, d, [(c, ASK) for c in asked]):
         keep_reason(cmd, text)
         expect("UAK_HUMAN" not in text, "%r: the question names UAK_HUMAN, which the command does not set: %s" % (cmd, text))
-    # The line itself, in the command, is refused before any question (UAK-248), with the variable or without it.
+    # The line itself, in the command, is refused before any question (UAK-248), even with the variable set.
     expect_all(r, d, [("UAK_KEEP_AI_LINE=1 git commit -m '%s'" % AI, BLOCK)])
     # Both variables: one question, both reasons.
     got, text = hook(r, d, "UAK_HUMAN=ana UAK_KEEP_AI_LINE=1 git commit -m fix")
