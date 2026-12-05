@@ -339,3 +339,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796457886 | deadline lease/UAK-270/1796457133 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796460883 | deadline lease/UAK-320/1796459452 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796461946 | deadline lease/UAK-303/1796461854 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796462041 | allow | JoahanMorales | test change: UAK-316 | Why: the truth table's cases move to test_integrate_outside_rows.py: lines of an existing test are removed, none changed
