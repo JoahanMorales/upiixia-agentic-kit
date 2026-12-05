@@ -640,8 +640,11 @@ coord_review_candidate() {
   # Reviewed-After-Merge (UAK-288), not this agent's own (Owner), whose Task-Tip is a commit, and that nobody else is
   # reviewing now. The one last offered to this agent by name first (as above), else the oldest by its Updated (integrate
   # writes it). Read from state_load's variables (sv): no process per task, and one awk over the message log only when
-  # there is such a task. The callers offer it only when no review in REVIEW waits (coord_rc).
+  # there is such a task. The callers offer it only when no review in REVIEW waits (coord_rc). `uak wait --for message`
+  # calls this with no state_load before it (a fresh TX each round): load it as sv would, or set -u ends the wait on
+  # UAK_S_tasks (CI run 47512239518, test_reviewer_next).
   ams= best= bup=
+  [ "${UAK_S_TX:-}" = "$TX" ] || state_load
   for rid in $UAK_S_tasks; do
     sv tasks "$rid" State; [ "$SV" = INTEGRATED ] || continue
     sv tasks "$rid" Unreviewed; [ "$SV" = yes ] || continue

@@ -8,6 +8,8 @@ After:
     command that starts the review after the merge; none when only those two could take it; a repeated integrate sends none;
   - next_offers_a_review_after_the_merge: a registered reviewer with nothing in REVIEW to review is offered the OLDEST such
     task (by the record's Updated, not by ID): `Review after the merge: ID (merged without a review at SHA): /uak-review ID`;
+  - a_reviewers_wait_still_waits: `uak wait --for message` of a registered reviewer (the candidate's caller with no
+    state_load before it) still waits and times out: a review after the merge does not wake it, and it does not fail;
   - an_ask_to_the_author_is_refused: `uak msg NAME --kind review --task ID` about such a task is refused when NAME is the
     record's Owner or the sender itself, saying the reviewer must be another identity than the author; other asks, other
     kinds and a review ask about a task in REVIEW are sent as today;
@@ -157,6 +159,21 @@ def next_offers_a_review_after_the_merge(r, ctx):
     return "agent-2 offered HACK-002, the oldest"
 
 
+def a_reviewers_wait_still_waits(r, ctx):
+    """`uak wait --for message` of a registered reviewer calls the candidate outside `next`, before any state_load (CI run
+    47512239518: "UAK_S_tasks: unbound variable", the wait ended at once). With the reviews after the merge waiting and
+    nothing in REVIEW, it waits as before and times out: only a task entering REVIEW or a new message wakes it."""
+    f = ctx["f"]
+    e = env("agent-2", 1000125)
+    e["UAK_WAIT_EVERY"] = "1"
+    started = time.monotonic()
+    out = r.run([r.bash, ".uak/bin/uak", "wait", "--for", "message", "--timeout", "3"], cwd=f.clones[1], env=e, allowed=None)
+    took = time.monotonic() - started
+    expect(out.returncode == 4 and "WAIT_TIMEOUT" in out.stdout and "unbound" not in out.stderr and took >= 2,
+           "the wait of registered reviewer agent-2 waits its 3 s (a deadline in whole seconds: 2 s at least) and times out (rc %d after %.1fs): %s" % (out.returncode, took, (out.stdout + out.stderr)[-600:]))
+    return "waited %.1fs, WAIT_TIMEOUT" % took
+
+
 def an_ask_to_the_author_is_refused(r, ctx):
     f = ctx["f"]
     held, n = claims_tip(r, f), len(messages(f))
@@ -276,7 +293,7 @@ def next_reads_no_record_twice(r, ctx):
     return "%d processes with 200 reviewed, %d with 200 merged without a review" % (counts[True], counts[False])
 
 
-TESTS = [an_unreviewed_record_offers_one_reviewer, next_offers_a_review_after_the_merge, an_ask_to_the_author_is_refused,
+TESTS = [an_unreviewed_record_offers_one_reviewer, next_offers_a_review_after_the_merge, a_reviewers_wait_still_waits, an_ask_to_the_author_is_refused,
          an_ask_by_name_is_offered_first, a_review_in_review_comes_first, next_reads_no_record_twice]
 
 

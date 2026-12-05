@@ -3,5 +3,6 @@
 # four rows there (a repeated integrate, a refused ask in a list and by agent:NAME, the Meanwhile row with a task in REVIEW:
 # six calls); about 22 uak calls and two traced `next` remain, about 25 s of Linux time at the Windows/Linux ratio of
 # test_integrate_truthful (4.4) gives about 110 s, x1.25: windows 140.
-ci 62
-windows 140
+# a_reviewers_wait_still_waits adds one `uak wait` of 3 s (2026-12-05): ci +5, windows +10.
+ci 67
+windows 150
