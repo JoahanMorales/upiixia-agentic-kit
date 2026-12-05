@@ -844,8 +844,11 @@ def card_under_node(root, tmp, reason):
     cards = [t for t in layout.walk(res[0]["tree"]) if t["t"] == "li" and
              [k for k in layout.walk(t) if k["t"] == "p" and (k.get("x") or "").startswith(head)]]
     expect(len(cards) == 1, "one card starts %r: %d" % (head, len(cards)))
-    expect("uak status --task T-6" in json.dumps(cards[0]), "the card is T-6's")
-    return [k for k in layout.walk(cards[0]) if k["t"] == "p"][0]["x"]
+    expect(any(k["t"] == "b" and layout.text_of(k).startswith("T-6") for k in layout.walk(cards[0])), "the card is T-6's")
+    # What a person reads: the paragraph, then the text of the command box under it (when the page draws one).
+    para = [k for k in layout.walk(cards[0]) if k["t"] == "p"][0]["x"]
+    boxes = [layout.text_of(k) for k in layout.walk(cards[0]) if "way" in layout.classes(k) and "cmd" in layout.classes(k)]
+    return " ".join([para] + boxes)
 
 
 def the_card_shows_the_command_whole(r):

@@ -1,0 +1,4 @@
+# measured 2026-12-05 (local, before CI)
+# rule: max x 1.25 rounded up, never less than max + 2 s; placeholder until the pull request's runs give the maxima
+ci 15
+windows 4
