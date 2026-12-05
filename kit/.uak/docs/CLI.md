@@ -82,7 +82,7 @@ Every command, its usage, where its code lives and the MCP tool that runs it.
 | `autopsy` | `autopsy [--since DATE] [--until DATE] [--out FILE] [--claims DIR] [--anonymous]   the report of an event from claims alone: facts, metrics, ten most repeated errors, agent notes (untrusted), slowest and most reviewed tasks, Findings to complete` | `autopsy` | `uak_cli` |
 | `up` | `up N [--tool CMD] [--tmux]   claim the N best tasks into worktrees and launch agents` | `up` | shell only (it runs a command you pass) |
 | `demo` | `demo [--keep]   30-second real 3-agent run in a temp repo` | `demo` | `uak_cli` |
-| `integrate` | `integrate ID   any agent records a task whose approved SHA is already in main (owner offline)` | `lib/done.sh` | `uak_cli` |
+| `integrate` | `integrate ID   records a task merged outside the gate (owner offline): an agent records it when the merged commit has an approval, otherwise a human, with --reason` | `lib/done.sh` | `uak_cli` |
 | `land` | `land ID --reason TEXT   a human merges an approved PR with green required checks on the forge (a merge commit, at the head it checked) and records it (UAK_HUMAN, from the main checkout)` | `lib/review-merge.sh` | shell only (it runs a command you pass) |
 | `allow` | `allow ID... --reason TEXT \| allow --in-flight --reason TEXT   human freeze exception (UAK_HUMAN), audited · allow ID --tests --reason TEXT   human approval to change or remove existing tests on that task (UAK_HUMAN)` | `uak-coordination` | `uak_cli` |
 | `clock` | `clock "START" "DEADLINE" [ZONE] [--write]   sprint schedule scaled to the event length (freeze, rehearsal)` | `clock` | `uak_cli` |
