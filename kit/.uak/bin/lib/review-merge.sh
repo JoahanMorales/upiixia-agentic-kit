@@ -230,6 +230,7 @@ review_mutate() {
     UAK_CODE=own-review conflict "The owner cannot approve their own task."
   fi
   review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role."
+  [ "$(field "$RECORD" State)" != INTEGRATED ] || { review_after_merge; return; }
   resolve_task_tip || conflict "$RM_REASON"
   # --start: "I am reviewing this SHA" for a short lease, so a second agent does not review it in parallel.
   # Why (Reap buildathon): 2-3 agents reviewed the same SHA at the same time; each review is a full diff,
@@ -330,6 +331,97 @@ review_mutate() {
       REVIEW_HINT="If this mistake can happen in other tasks too, keep it for them: bash .uak/bin/uak learn \"what bites · where · what to do\"${lp:+ --path $lp} --task $ID"
     fi
   fi
+}
+# The commits of a review after the merge, read from the record only (UAK-288): RAM_TIP (Task-Tip, the branch's last commit),
+# RAM_MC (Merge-Commit, empty when it is not a commit, as `unknown`) and RAM_DIFF, the one command that shows the merged
+# work: git diff Task-Base Task-Tip, else the merge commit's first parent and the merge commit. With --sha, RAM_SHA is the
+# commit it names, which must be 7 or more characters of Task-Tip or of Merge-Commit: any other value (another commit of
+# the branch, a commit of the base or of another branch, a name such as main or HEAD) is refused with both.
+review_after_target() {
+  local tb s=$REVIEW_SHA
+  RAM_TIP=$(field "$RECORD" Task-Tip) RAM_MC=$(field "$RECORD" Merge-Commit) RAM_SHA= RAM_DIFF=
+  case "$RAM_TIP" in ????????????????????????????????????????*) case "$RAM_TIP" in *[!0-9a-f]*) RAM_TIP=;; esac;; *) RAM_TIP=;; esac
+  case "$RAM_MC" in ????????????????????????????????????????*) case "$RAM_MC" in *[!0-9a-f]*) RAM_MC=;; esac;; *) RAM_MC=;; esac
+  [ -n "$RAM_TIP" ] || conflict "$ID is INTEGRATED but its record names no Task-Tip: nothing says which commit landed, so it cannot be reviewed after the merge. uak status --task $ID"
+  tb=$(field "$RECORD" Task-Base)
+  case "$tb" in ''|-|*[!0-9a-f]*) tb=;; esac
+  if [ -n "$tb" ]; then RAM_DIFF="git diff ${tb%"${tb#???????}"} ${RAM_TIP%"${RAM_TIP#???????}"}"
+  elif [ -n "$RAM_MC" ]; then RAM_DIFF="git diff ${RAM_MC%"${RAM_MC#???????}"}^1 ${RAM_MC%"${RAM_MC#???????}"}"
+  else RAM_DIFF="git show ${RAM_TIP%"${RAM_TIP#???????}"} (the record has no Task-Base and no Merge-Commit: read the branch's commits up to it)"; fi
+  [ -n "$s" ] || return 0
+  case "$s" in ???????*) case "$s" in *[!0-9a-f]*) ;; *)
+    case "$RAM_TIP" in "$s"*) RAM_SHA=$RAM_TIP;; esac
+    [ -n "$RAM_SHA" ] || [ -z "$RAM_MC" ] || case "$RAM_MC" in "$s"*) RAM_SHA=$RAM_MC;; esac;; esac;; esac
+  [ -n "$RAM_SHA" ] || conflict "--sha $(one_line "$s") is not the commit of $ID that landed on $BASE: review its Task-Tip ${RAM_TIP%"${RAM_TIP#???????}"} (the branch's last commit) or its Merge-Commit $([ -n "$RAM_MC" ] && printf '%s' "${RAM_MC%"${RAM_MC#???????}"}" || printf 'unknown'), 7 or more characters of either. The merged work: $RAM_DIFF"
+}
+# A review after the merge (UAK-288). review_mutate sends every INTEGRATED task here after the rule of a normal review (not
+# the record's Owner, which for a task never claimed is who recorded it; an identity review_identity_eligible accepts). Only
+# a record that says `Unreviewed: yes` (UAK-287: the code reached the base with no valid review) is reviewed, once: the
+# verdict is ADDED as `Reviewed-After-Merge: VERDICT by NAME at SHA (TIME)`, with one event and one message to the task and
+# to human. Unreviewed, Approval and Recorded-By stay (they say how the code reached the base), reviews/ID.md (the review
+# before the merge, a reject a human merged over included) is never written, nothing moves back and nothing is blocked. A
+# reject (with --cause as a normal one, and the --note it is titled with) opens a follow-up (followup_mutate, as uak
+# followup ID --title NOTE), or, where Plan-Channel is not claims, tells the human a plan adds it. Why (review of UAK-260,
+# decision of 2026-12-03): after UAK-287 nothing let anyone review that code, and `uak review` of an INTEGRATED task wrote
+# an ordinary review over reviews/ID.md (a reject there replaced the approval its record names).
+review_after_merge() {
+  local ram v sha7 lock who until fu= note= line
+  ram=$(field "$RECORD" Reviewed-After-Merge)
+  [ -z "$ram" ] || conflict "$ID was already reviewed after the merge: $ram. A second verdict is not recorded. More to say: uak msg $ID --kind reply \"…\"; more work: uak followup $ID --title TEXT"
+  if [ "$(field "$RECORD" Unreviewed)" != yes ]; then
+    line=$(field "$RECORD" Reviewer); [ -n "$line" ] && line="Reviewer: $line" || line="Approval: $(field "$RECORD" Approval | grep . || printf -- -)"
+    conflict "$ID is INTEGRATED and its record does not say Unreviewed: yes ($line): a review after the merge is only for work recorded unreviewed. More work on it: uak followup $ID --title TEXT"
+  fi
+  review_after_target
+  lock="$TX/reviews/$ID.reviewing"
+  who=$(field "$lock" Reviewer); until=$(field "$lock" Until)
+  case "$until" in ''|*[!0-9]*) until=0;; esac
+  # Another reviewer's lock on this commit is respected with the words of a normal review (--start, then a verdict).
+  if [ "$REVIEW_START" = yes ]; then
+    if [ -f "$lock" ] && [ "$who" != "$AGENT" ] && [ "$(field "$lock" SHA)" = "$RAM_TIP" ] && [ "$NOW" -lt "$until" ]; then
+      UAK_CODE=review-locked conflict "$who is already reviewing $ID at this SHA ($(((until - NOW + 59) / 60)) min left). Pick another task or review."
+    fi
+    mkdir -p "$TX/reviews"
+    printf '%s\n' "Reviewer: $AGENT" "SHA: $RAM_TIP" "Started: $NOW" "Until: $((NOW + ${UAK_REVIEW_LOCK_SECONDS:-1200}))" > "$lock"
+    REVIEW_STARTED=yes
+    REVIEW_HINT="Review after the merge: $ID reached $BASE without a review (its record says Unreviewed: yes). The commit that landed: Task-Tip ${RAM_TIP%"${RAM_TIP#???????}"}, merged by Merge-Commit $([ -n "$RAM_MC" ] && printf '%s' "${RAM_MC%"${RAM_MC#???????}"}" || printf 'unknown'). The merged work: $RAM_DIFF. Then: bash .uak/bin/uak review $ID --sha ${RAM_TIP%"${RAM_TIP#???????}"} --verdict approve|reject (a reject needs --cause and the --note its follow-up is titled with; nothing moves back)."
+    return 0
+  fi
+  [ -n "$REVIEW_SHA" ] || die "review needs --sha SHA: after the merge, the commit that landed (Task-Tip ${RAM_TIP%"${RAM_TIP#???????}"} or Merge-Commit $([ -n "$RAM_MC" ] && printf '%s' "${RAM_MC%"${RAM_MC#???????}"}" || printf 'unknown'); uak review $ID --start prints the diff)."
+  case "$REVIEW_VERDICT" in approve|reject) ;; *) die "--verdict must be approve or reject.";; esac
+  if [ "$REVIEW_VERDICT" = reject ]; then
+    case "$REVIEW_NOTE" in *[![:space:]]*) ;; *) die "A reject after the merge opens a follow-up titled with your note: --note \"file:line · what fails · how to reproduce\" (nothing recorded).";; esac
+  fi
+  if [ -f "$lock" ] && [ "$who" != "$AGENT" ] && [ "$(field "$lock" SHA)" = "$RAM_TIP" ] && [ "$NOW" -lt "$until" ]; then
+    conflict "$who is reviewing $ID at this SHA ($(((until - NOW + 59) / 60)) min left); their verdict decides. Nothing recorded."
+  fi
+  rm -f "$lock"
+  v=$REVIEW_VERDICT sha7=${RAM_SHA%"${RAM_SHA#???????}"}
+  [ -z "$REVIEW_NOTE" ] || note=" · $REVIEW_NOTE"
+  line="$v by $AGENT at $sha7 ($NOW)"
+  if [ "$v" = reject ]; then
+    line="$line${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}"
+    # followup_mutate's own condition, read first: its refusal would end the transaction and lose the reject.
+    if [ "$(coord_source_field Plan-Channel main)" = claims ]; then
+      FOLLOWUP_TITLE=$REVIEW_NOTE; followup_mutate; fu=$NEW_ID; line="$line; follow-up $fu"
+    else line="$line; no follow-up (Plan-Channel is not claims)"; fi
+  fi
+  put "$RECORD" Reviewed-After-Merge "$line"
+  WL=$(field "$RECORD" Worklog); STATE=$(field "$RECORD" State)
+  # The event's reviewer role is not added to Participants: that list's `reviewer NAME VERDICT` is a review before the merge.
+  REVIEW_VERDICT= event "review after the merge; $v; SHA $RAM_SHA; reviewer $AGENT${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}${fu:+; follow-up $fu}; the record keeps Unreviewed: yes"
+  if [ "$v" = approve ]; then
+    msg_append "task:$ID,human" info "$ID" "Reviewed after the merge: $ID at $sha7 approved by $AGENT$note. It reached $BASE without a review; its record keeps Unreviewed: yes and now says Reviewed-After-Merge. Nothing to do."
+  elif [ -n "$fu" ]; then
+    msg_append "task:$ID,human" info "$ID" "Reviewed after the merge: $ID at $sha7 rejected by $AGENT${REVIEW_CAUSE:+ (cause $REVIEW_CAUSE)}$note. The code stays on $BASE (nothing moves back); follow-up $fu fixes it: bash .uak/bin/wt new $fu"
+  else
+    msg_append "task:$ID,human" info "$ID" "Reviewed after the merge: $ID at $sha7 rejected by $AGENT${REVIEW_CAUSE:+ (cause $REVIEW_CAUSE)}$note. The code stays on $BASE (nothing moves back). No follow-up was opened (Plan-Channel is not claims in .uak/PROJECT.md): a plan adds the task with this note (UAK_HUMAN=NAME bash .uak/bin/uak plan FILE, or a PR to .uak/TASKS.md)."
+  fi
+  # --learn as after a normal reject.
+  if [ "$v" != reject ]; then :
+  elif [ "$REVIEW_LEARN_GIVEN" = yes ]; then MEM_TEXT=$REVIEW_LEARN_TEXT; MEM_PATHS=; learn_mutate
+  elif [ "$REVIEW_LEARN" = yes ] && [ -n "$REVIEW_NOTE" ]; then MEM_TEXT=$REVIEW_NOTE; MEM_PATHS=; learn_mutate; fi
+  REVIEW_HINT="Recorded: Reviewed-After-Merge: $line. $ID stays INTEGRATED and its record keeps Unreviewed: yes.${fu:+ Follow-up: bash .uak/bin/wt new $fu}"
 }
 # Review-Mode: auto with no gh in PATH reviews on claims; the command says so once per run, on stderr (UAK-189: it never
 # said, and a project that expected GitHub approvals waited for reviews that could not come).
