@@ -1,0 +1,3 @@
+# UAK-293: ten real tokens callers x 5 rounds and ten flush jobs x 5 rounds under a stand-in mkdir, a killed scan, the lint on planted copies; an estimate from a local run (22 s on a loaded 6-core Linux machine), to be measured on CI
+ci 90
+windows 240
