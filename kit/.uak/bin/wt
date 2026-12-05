@@ -18,6 +18,7 @@ wt new ID [--agent NAME] [--human NAME] [--next TEXT]   create branch/worktree, 
 wt session                                                          rotate UAK_SESSION of this worktree (new session)
 wt rm ID                                                      remove your worktree (no --force; keeps the branch)
 wt rm --review PATH                                           remove a detached review checkout and its build output
+wt review ID [--rm [--drop-untracked]]         a detached checkout of ID's handed-in commit for its reviewer; --rm removes it
 wt stop [ID]                                                  stop the servers listening on this worktree's ports (exact PIDs)
 wt pr                                                         print the GitHub "open PR" URL when gh pr create is not allowed
 wt ls                                                               list worktrees
@@ -38,7 +39,22 @@ port_pids() { # PIDs listening on a TCP port; empty if no tool is available
 }
 # A Windows PID from netstat is not a Git Bash PID: taskkill stops it and its children (npm -> node).
 kill_pid() { if wt_windows; then MSYS_NO_PATHCONV=1 taskkill /F /T /PID "$1" >/dev/null 2>&1; else kill "$1" 2>/dev/null; fi; }
-clean_id() { printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_.-]+$'; }
+# A case, not grep: grep reads lines, so "ana<newline>UAK_HUMAN=boss" passed and wrote a second line into .uak-env (UAK-270).
+clean_id() { case "$1" in ''|*[!A-Za-z0-9_.-]*) return 1;; esac; }
+# A task ID as the kit writes it (UAK-012), and nothing else: no path, no leading dash, no line break.
+wt_task_id() { case "$1" in ''|*[!A-Z0-9-]*) return 1;; esac; printf '%s' "$1" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9]{3,}$'; }
+# A value typed or read, as it is printed (UAK-264's way): every byte that is not a letter, digit, space, dot, dash or
+# underscore is one ?, then it is cut at 40, so a message never echoes raw what was typed.
+wt_shown() {
+  local v; v=$(printf '%s' "$1" | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
+  if [ "${#v}" -le 40 ]; then printf '"%s"' "$v"; else printf '"%s..." (cut at 40)' "${v:0:40}"; fi
+}
+# A path as one word to paste into a shell, a control character shown as ?: as it is with only letters, digits and
+# / . _ : + , @ % = ~ -, else in single quotes (each ' written '\'').
+wt_q() {
+  local v; v=$(printf '%s' "$1" | LC_ALL=C tr '\001-\037\177' '?')
+  case "$v" in *[!A-Za-z0-9/._:+,@%=~-]*) printf "'%s'" "$(printf '%s' "$v" | sed "s/'/'\\\\''/g")";; *) printf '%s' "$v";; esac
+}
 main_root() { git worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p'; }
 # This machine's identities (from its worktrees' .uak-env). wt new without --agent reuses a free one (no claim on
 # the claims branch, not retired), so its inbox and reviews stay under one name, or takes the next number of this
@@ -81,6 +97,134 @@ wt_pick_agent() { # $1 main root, $2 human; sets WT_PICKED, WT_PICK_NOTE, WT_PIC
   WT_PICK_NOTE="new identity $WT_PICKED (prefix: git config uak.name NAME)"
 }
 wt_path() { printf '%s/%s-wt/%s' "$(dirname "$1")" "$(basename "$1")" "$(printf '%s' "$2" | tr 'A-Z' 'a-z')"; }
+# The git-ignored .env files of the main checkout reach a worktree (a link; a copy on Windows), so the app finds its
+# keys there too. Why (HackADA): the map said "needs a key" in every worktree; the keys lived in the main checkout only.
+wt_link_env() { # $1 main root, $2 worktree
+  local f
+  for f in .env web/.env app/.env; do
+    [ -f "$1/$f" ] && [ ! -e "$2/$f" ] && [ -d "$(dirname "$2/$f")" ] || continue
+    git -C "$2" check-ignore -q "$f" 2>/dev/null || continue
+    if wt_windows; then cp "$1/$f" "$2/$f" 2>/dev/null; else ln -s "$1/$f" "$2/$f" 2>/dev/null; fi
+  done
+}
+
+# UAK-270: `wt review ID` makes the reviewer's throw-away checkout. Why (harvest of 2026-12-03): `git worktree add` by hand
+# in 10 notes of 7 repositories and `worktree remove --force` blocked 12 times in 5; the kit's reviewer agent itself said
+# `git worktree add -q ../review-ID origin/<branch>`.
+# Belonging: a checkout is this command's for this project only when git's own metadata of that worktree (its folder in
+# the project's git directory, <common>/worktrees/NAME) holds the marker uak-review that this command wrote, naming the
+# task, the physical git directory and the physical path. Git makes that folder new for every worktree and deletes it
+# with the worktree, so a folder a person made, another clone's checkout (its metadata is in that clone's git directory)
+# or a worktree added later at the same path never carries it. Nothing is ever removed on a name or a path prefix.
+RV_LOCK= RV_ADMIN= RV_STATE= RV_TIP= RV_WHY=
+wt_phys() { (cd "$1" 2>/dev/null && pwd -P); }
+wt_listed() { # $1 root, $2 physical path of a folder that exists: 0 when it is a linked worktree of root's repository
+  local d p
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    p=$(wt_phys "$d") || continue
+    [ "$p" != "$2" ] || return 0
+  done <<EOF_RV
+$(git -C "$1" worktree list --porcelain 2>/dev/null | sed -n '2,$s/^worktree //p')
+EOF_RV
+  return 1
+}
+wt_marker_field() { sed -n "s/^$2: //p" "$1" 2>/dev/null | head -n 1 | tr -d '\r'; }
+# Git's record of the review checkout at $3 ($1 root, $2 physical git directory): a folder there that git lists, or, its
+# folder gone, git's metadata folder that holds this command's marker for that path (wt_rv_proof sets RV_ADMIN). A path
+# git prints is never compared with the shell's: on Windows git prints D:/ci-tmp/x where the shell says /tmp/x, and the
+# record of a folder deleted by hand was missed (CI, Dec 2026: "missing but already registered worktree").
+wt_rv_known() { if [ -e "$3" ]; then wt_listed "$1" "$3"; else wt_rv_proof "$2" "$3" ""; fi; }
+# Clears git's record of a review checkout whose folder is gone ($RV_ADMIN, proven by wt_rv_proof): by the path git wrote
+# in that record (its gitdir file: <path>/.git), so nothing is converted, then git worktree prune if that left it (prune
+# clears only records whose folder is gone). Refused while the .git that record names exists. $1 root.
+wt_rv_forget() {
+  local g
+  [ -n "$RV_ADMIN" ] && [ -d "$RV_ADMIN" ] || return 0
+  g=$(sed -n 1p "$RV_ADMIN/gitdir" 2>/dev/null | tr -d '\r')
+  case "$g" in ''|/*|[A-Za-z]:[/\\]*) ;; *) g="$RV_ADMIN/$g";; esac
+  [ -z "$g" ] || [ ! -e "$g" ] || return 1
+  [ -z "$g" ] || git -C "$1" worktree remove --force "${g%[/\\].git}" >/dev/null 2>&1 || :
+  [ ! -d "$RV_ADMIN" ] || git -C "$1" worktree prune >/dev/null 2>&1 || :
+  [ ! -d "$RV_ADMIN" ]
+}
+# The proof for $2 (a physical path, its folder present or gone) and task $3 (empty: any task) in the project whose
+# physical git directory is $1. Sets RV_ADMIN, RV_STATE, RV_TIP; on failure RV_WHY.
+wt_rv_proof() {
+  local common=$1 path=$2 id=$3 m a got
+  RV_ADMIN= RV_STATE= RV_TIP= RV_WHY="no marker of wt review for this path in this project's git directory ($(wt_q "$common"))"
+  for m in "$common"/worktrees/*/uak-review; do
+    [ -f "$m" ] || continue
+    [ "$(wt_marker_field "$m" Path)" = "$path" ] && [ "$(wt_marker_field "$m" Common)" = "$common" ] || continue
+    a=$(dirname "$m")
+    if [ -n "$id" ] && [ "$(wt_marker_field "$m" UAK-Review)" != "$id" ]; then
+      RV_WHY="its marker names another task ($(wt_shown "$(wt_marker_field "$m" UAK-Review)"))"; return 1
+    fi
+    if [ -e "$path" ]; then
+      got=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null) && got=$(wt_phys "$got") || got=
+      [ "$got" = "$(wt_phys "$a")" ] || { RV_WHY="the folder there is not the worktree the marker was written for"; return 1; }
+    fi
+    RV_ADMIN=$a RV_STATE=$(wt_marker_field "$m" State) RV_TIP=$(wt_marker_field "$m" Tip)
+    return 0
+  done
+  return 1
+}
+wt_rv_mark() { # $1 admin dir, $2 id, $3 common, $4 path, $5 tip, $6 state
+  printf 'UAK-Review: %s\nCommon: %s\nPath: %s\nTip: %s\nState: %s\n' "$2" "$3" "$4" "$5" "$6" > "$1/uak-review.tmp.$$" &&
+    mv -f "$1/uak-review.tmp.$$" "$1/uak-review"
+}
+# One run per task's review checkout at a time, from before the first look at the path to the final marker: the kit's
+# shared lock (lib/lock.sh), in the project's git directory. Why: this lock was a private mkdir with a pid file, and
+# mkdir is not exclusive under the Rust coreutils of Ubuntu 26.04 (lock.sh's header): in CI two runs both "made" it, both
+# found no checkout, and the second one's git worktree add failed with "fatal: ... already exists" (run 47487370264).
+# The library also judges a holder dead only by its own name file (pid and start time) and waits for an empty lock
+# (a taker before its name) for 30 s, where the private lock moved a lock aside and could take a live run's.
+# What a run is making is written beside the lock (RV_MAKING: Path, Tip) from just before git worktree add until the
+# marker is in git's metadata. Only a holder reads or writes it, so a holder that finds it knows that the run that wrote
+# it ended before its marker (killed, or stopped by an error): what that run was making ($RV_STALE_PATH at
+# $RV_STALE_TIP) may be a half-made checkout. A live run's checkout is never looked at by another run: it holds the lock.
+RV_STALE_PATH= RV_STALE_TIP= RV_HOLDER= RV_MAKING=
+wt_rv_lock() { # $1 lock dir; 0 held, 1 another run holds it (RV_HOLDER), 2 the lock cannot be used
+  local lk=$1 f rc=0
+  # Twenty looks, 0.1 s apart: two runs that "made" the lock at once leave one holder by the second look (lock.sh).
+  uak_lock_take "$lk" 20 || rc=$?
+  [ "$rc" -eq 0 ] && { RV_LOCK=$lk; return 0; }
+  RV_HOLDER=starting
+  for f in "$lk"/o.*; do [ -f "$f" ] || continue; f=${f##*/o.}; RV_HOLDER=${f%%.*}; break; done
+  [ "$rc" -eq 1 ] && return 1
+  return 2
+}
+# The removal of a review checkout proven this command's ($RV_ADMIN set by wt_rv_proof): the checks of wt rm --review,
+# and the reviewer's own files (untracked, not ignored) are kept unless --drop-untracked. $1 root, $2 path, $3 id, $4 drop
+wt_rv_remove() {
+  local root=$1 path=$2 id=$3 drop=$4 here untracked s wgd
+  if [ ! -e "$path" ]; then
+    wt_rv_forget "$root" || die "Did not clear git's record of $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
+    say "WT_REMOVED: $(wt_q "$path") (its folder was already gone; git's record of it is cleared)"; return 0
+  fi
+  here=$(pwd -P)
+  case "$here/" in "$path"/*) die "The current directory is inside $(wt_q "$path"): cd out of it (cd $(wt_q "$root")), then run the same command again.";; esac
+  [ ! -f "$path/.uak-env" ] || die "$(wt_q "$path") is a task worktree (.uak-env): use wt rm ID, which keeps uncommitted work."
+  if [ "$RV_STATE" = ready ]; then
+    wgd=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null)
+    for s in rebase-merge rebase-apply BISECT_LOG MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+      [ -z "$wgd" ] || [ ! -e "$wgd/$s" ] || die "$(wt_q "$path") is in the middle of a ${s%%[-_]*} (git -C $(wt_q "$path") status): finish or abort it first."
+    done
+    ! git -C "$path" symbolic-ref -q HEAD >/dev/null 2>&1 || die "$(wt_q "$path") is on a branch now: it may hold work. Look at it (git -C $(wt_q "$path") status) first."
+    [ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" = "$RV_TIP" ] ||
+      [ -n "$(git -C "$path" for-each-ref --count=1 --contains HEAD refs/heads refs/remotes 2>/dev/null)" ] ||
+      die "$(wt_q "$path") has commits on no branch; push or branch them first (git -C $(wt_q "$path") log -1)."
+    [ -z "$(git -C "$path" status --porcelain --untracked-files=no 2>/dev/null)" ] ||
+      die "$(wt_q "$path") has edits to tracked files; a review changes nothing. Look at them (git -C $(wt_q "$path") status) first."
+    untracked=$(git -C "$path" ls-files --others --exclude-standard 2>/dev/null)
+    [ -z "$untracked" ] || [ "$drop" = yes ] ||
+      die "$(wt_q "$path") holds $(printf '%s\n' "$untracked" | wc -l | tr -d ' ') file(s) you added, which git does not ignore: $(printf '%s\n' "$untracked" | head -n 10 | while IFS= read -r s; do printf '%s ' "$(wt_q "$s")"; done)(your notes?). Move what you keep out of it; then: bash .uak/bin/wt review $id --rm --drop-untracked"
+  fi
+  git -C "$root" worktree remove --force "$path" || die "Did not remove $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
+  if [ -n "$untracked" ]; then
+    say "WT_REMOVED: $(wt_q "$path") (review checkout of $id); dropped the file(s) you added: $(printf '%s\n' "$untracked" | head -n 10 | while IFS= read -r s; do printf '%s ' "$(wt_q "$s")"; done)"
+  else say "WT_REMOVED: $(wt_q "$path") (review checkout of $id; ignored build output dropped)"; fi
+}
 # Claude Code's .claude/settings.local.json: the UAK_* env entries change, every other key stays. Claude Code saves
 # "don't ask again" permissions in this file; wt session rewrote it whole and they were gone (audit, Oct 2026).
 # An old UAK_HUMAN entry (before v5.1) becomes UAK_AGENT_HUMAN: in a worktree it granted human authority.
@@ -171,7 +315,17 @@ case "$cmd" in
     if [ "${1:-}" = --review ]; then
       [ -n "${2:-}" ] || die "Usage: wt rm --review PATH"
       root=$(main_root); [ -n "$root" ] || die "Not a Git repository."
-      path=$(cd "$2" 2>/dev/null && pwd -P) || die "No such folder: $2"
+      # UAK-270: a link is never followed: what it points to was removed in its place.
+      [ ! -L "${2%/}" ] || die "$(wt_q "$2") is a symbolic link, not a review checkout: nothing was removed, neither the link nor what it points to. Name the checkout itself (or remove the link: rm $(wt_q "${2%/}"))."
+      path=$(cd "$2" 2>/dev/null && pwd -P) || die "No such folder: $(wt_q "$2")"
+      # A checkout wt review made goes through wt review ID --rm (the reviewer's own files are kept there).
+      common=$(cd "$root" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P)
+      for m in "$common"/worktrees/*/uak-review; do
+        [ -f "$m" ] && [ "$(wt_marker_field "$m" Path)" = "$path" ] || continue
+        mid=$(wt_marker_field "$m" UAK-Review)
+        wt_task_id "$mid" || break
+        exec bash "$WT_SELF" review "$mid" --rm
+      done
       listed=no
       while IFS= read -r d; do
         [ "$(cd "$d" 2>/dev/null && pwd -P)" != "$path" ] || listed=yes
@@ -179,6 +333,7 @@ case "$cmd" in
 $(git -C "$root" worktree list --porcelain | sed -n 's/^worktree //p')
 EOF_WT
       [ "$listed" = yes ] && [ "$path" != "$(cd "$root" && pwd -P)" ] || die "$path is not a worktree of this repository."
+      case "$(pwd -P)/" in "$path"/*) die "The current directory is inside $(wt_q "$path"): cd out of it, then run the same command again.";; esac
       # A task worktree (it has .uak-env) is never a review checkout, even with a detached HEAD: `git rebase` leaves
       # one, and --review removed a task's new files with it (audit, Oct 2026).
       [ ! -f "$path/.uak-env" ] || die "$path is a task worktree (.uak-env): use wt rm ID, which keeps uncommitted work."
@@ -198,12 +353,119 @@ EOF_WT
       else say "WT_REMOVED: $path (review checkout; untracked build output dropped)"; fi
       exit 0
     fi
-    id=${1:-}; printf '%s' "$id" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9]{3,}$' || die "Usage: wt rm ID"
+    id=${1:-}; wt_task_id "$id" || die "Usage: wt rm ID"
     root=$(main_root); [ -n "$root" ] || die "Not a Git repository."
     path=$(wt_path "$root" "$id")
     [ ! -f "$path/.uak-env" ] || (cd "$path" && bash "$WT_SELF" stop >/dev/null 2>&1) || true
     git -C "$root" worktree remove "$path" || die "Did not remove $path (uncommitted changes). Check it; never --force someone else's work."
     say "WT_REMOVED: $path (branch kept)"; exit 0;;
+  review)
+    id=${1:-}; [ "$#" -eq 0 ] || shift
+    wt_task_id "$id" || die "Usage: wt review ID [--rm [--drop-untracked]]. Refused: $(wt_shown "$id") is not a task ID (capital letters or digits, a dash, 3 or more digits: UAK-012). Every byte that is not a letter, digit, space, dot, dash or underscore is shown as one ?."
+    rv_rm=no rv_drop=no
+    while [ "$#" -gt 0 ]; do
+      case "$1" in --rm) rv_rm=yes;; --drop-untracked) rv_drop=yes;; *) die "Unknown option $(wt_shown "$1"). Usage: wt review ID [--rm [--drop-untracked]]";; esac
+      shift
+    done
+    [ "$rv_drop" = no ] || [ "$rv_rm" = yes ] || die "--drop-untracked goes with --rm: bash .uak/bin/wt review $id --rm --drop-untracked"
+    root=$(main_root); [ -n "$root" ] || die "Not a Git repository."
+    root=$(wt_phys "$root") || die "Cannot enter the main checkout $(wt_q "$root")."
+    common=$(cd "$root" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || die "Cannot find the git directory of $(wt_q "$root")."
+    case "$root$common" in *"
+"*) die "The project's path holds a line break; wt review cannot record it. Move the project to a folder without one.";; esac
+    # Next to the task worktrees: <parent>/<project>-wt/review-<id>. A task's worktree is <id> there, never review-<id>.
+    path=$(wt_path "$root" "review-$id")
+    if [ ! -L "$path" ] && [ ! -e "$path" ] && [ "$rv_rm" = no ]; then mkdir -p "$(dirname "$path")" || die "Cannot create $(wt_q "$(dirname "$path")")."; fi
+    pp=$(wt_phys "$(dirname "$path")") && path="$pp/$(basename "$path")"
+    lower=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
+    . "$(dirname "$WT_SELF")/lib/lock.sh" 2>/dev/null && declare -F uak_lock_take >/dev/null ||
+      die "The kit's lock library is missing ($(wt_q "$(dirname "$WT_SELF")/lib/lock.sh")): reinstall the kit with install.sh --update."
+    trap 'uak_lock_exit' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+    rv_rc=0; wt_rv_lock "$common/uak-review-$lower.lock" || rv_rc=$?
+    [ "$rv_rc" -ne 1 ] || {
+      say "WT_REVIEW_BUSY: another wt review $id is running (pid $RV_HOLDER) on $(wt_q "$path"). Wait for it to end, then run the same command again; it reuses that checkout." >&2; exit 3; }
+    [ "$rv_rc" -eq 0 ] || die "Could not take the lock $(wt_q "$common/uak-review-$lower.lock") (no space or no permission there?): nothing was touched."
+    RV_MAKING="$common/uak-review-$lower.making"
+    if [ -f "$RV_MAKING" ]; then RV_STALE_PATH=$(wt_marker_field "$RV_MAKING" Path); RV_STALE_TIP=$(wt_marker_field "$RV_MAKING" Tip); fi
+    [ ! -L "$path" ] || die "$(wt_q "$path") is a symbolic link, not a review checkout this command made: nothing was touched, neither the link nor what it points to. Move the link away (rm $(wt_q "$path")), then run the same command again."
+    # A run killed halfway: what it was making (RV_MAKING) named this path and commit; a worktree of this project there
+    # with no ready marker and that commit checked out (or none yet) is the half-made one, removed before anything else.
+    # (Its folder gone: the record is cleared below, as any record of a deleted folder that carries the marker.)
+    if [ -n "$RV_STALE_PATH" ] && [ "$RV_STALE_PATH" = "$path" ] && [ -e "$path" ] && wt_listed "$root" "$path"; then
+      half=no
+      if wt_rv_proof "$common" "$path" "$id"; then [ "$RV_STATE" = ready ] || half=yes
+      elif [ -e "$path/.git" ] && [ "$(wt_phys "$(git -C "$path" rev-parse --git-common-dir 2>/dev/null)")" = "$common" ] &&
+           [ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" = "$RV_STALE_TIP" ] && [ -z "$(git -C "$path" ls-files 2>/dev/null | head -n 1)" ]; then half=yes; fi
+      if [ "$half" = yes ]; then
+        git -C "$root" worktree remove --force "$path" >/dev/null 2>&1 || die "A killed run left $(wt_q "$path") half-made and it could not be removed: git -C $(wt_q "$root") worktree list shows why."
+        say "wt: removed the half-made review checkout a killed run left at $(wt_q "$path")." >&2
+      fi
+    fi
+    rm -f "$RV_MAKING"
+    if [ "$rv_rm" = yes ]; then
+      if [ ! -e "$path" ] && ! wt_rv_known "$root" "$common" "$path"; then say "WT_REVIEW_NONE: no review checkout of $id at $(wt_q "$path"): nothing to remove."; exit 0; fi
+      wt_rv_proof "$common" "$path" "$id" ||
+        die "$(wt_q "$path") is not a review checkout this command made for this project ($RV_WHY): nothing was removed. If it is yours, look at it and remove it yourself; if not, leave it."
+      wt_rv_remove "$root" "$path" "$id" "$rv_drop"; exit 0
+    fi
+    # The handed-in commit: the Task-Tip that uak status --task ID names (only lines of the exact form are read).
+    st=$( (cd "$root" && UAK_CACHE=off UAK_DEDUPE=off bash .uak/bin/uak status --task "$id") 2>&1) ||
+      die "Could not read the record of $id: bash .uak/bin/uak status --task $id says $(printf '%s' "$st" | head -n 1 | cut -c 1-200 | LC_ALL=C tr -c 'A-Za-z0-9 ._:/,()-' '?')"
+    tip=$(printf '%s\n' "$st" | sed -n 's/^Task-Tip: \([0-9a-f]\{40,64\}\)$/\1/p' | head -n 1)
+    state=$(printf '%s\n' "$st" | sed -n "1s/^$id | \\([A-Z][A-Z]*\\) | .*/\\1/p")
+    branch=$(printf '%s\n' "$st" | sed -n 's/^Branch: //p' | head -n 1 | tr -d '\r')
+    git check-ref-format "refs/heads/$branch" >/dev/null 2>&1 || branch=
+    [ -n "$tip" ] || die "$id has no handed-in commit (no Task-Tip in its record; state ${state:-unknown}): it is reviewed after its owner runs uak done. Check: bash .uak/bin/uak status --task $id"
+    shown_branch=$(printf '%s' "$branch" | LC_ALL=C tr -c 'A-Za-z0-9/._-' '?')
+    [ -z "$branch" ] || git -C "$root" fetch -q "$REMOTE" "+refs/heads/$branch:refs/remotes/$REMOTE/$branch" 2>/dev/null || :
+    git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null || git -C "$root" fetch -q "$REMOTE" "$tip" 2>/dev/null || :
+    git -C "$root" cat-file -e "$tip^{commit}" 2>/dev/null ||
+      die "The handed-in commit $tip of $id is neither on $REMOTE (branch ${shown_branch:-unknown}) nor here: nothing was made. Ask its owner to push it: bash .uak/bin/uak msg $id --kind request \"push $tip: wt review cannot fetch it\""
+    moved=
+    head=$( [ -n "$branch" ] && git -C "$root" rev-parse -q --verify "refs/remotes/$REMOTE/$branch^{commit}" 2>/dev/null)
+    if [ -n "$head" ] && [ "$head" != "$tip" ]; then
+      if git -C "$root" merge-base --is-ancestor "$tip" "$head" 2>/dev/null; then
+        moved="$REMOTE/$shown_branch is $(git -C "$root" rev-list --count "$tip..$head" 2>/dev/null || echo '?') commit(s) past the handed-in commit (at $(printf '%.7s' "$head")): they are not in this checkout. You review what was handed in; its owner hands the rest in with uak done (uak review then says HEAD moved)."
+      else
+        moved="$REMOTE/$shown_branch no longer holds the handed-in commit (rewritten; now at $(printf '%.7s' "$head")): this checkout is the commit that was handed in."
+      fi
+    fi
+    if [ -e "$path" ] || wt_rv_known "$root" "$common" "$path"; then
+      wt_rv_proof "$common" "$path" "$id" ||
+        die "$(wt_q "$path") exists and is not a review checkout this command made for this project ($RV_WHY): nothing was touched. If it is yours, move it away; then run the same command again."
+      if [ ! -e "$path" ]; then
+        # Its folder deleted by hand (git still lists it, prunable): it is this command's, git's record is cleared.
+        wt_rv_forget "$root" || die "Could not clear git's record of the old review checkout $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
+        say "wt: cleared an earlier review checkout of $id at $(wt_q "$path") (its folder was deleted by hand)." >&2
+      elif [ "$RV_STATE" != ready ]; then
+        # Left half-made by a killed run: it is this command's, cleared.
+        git -C "$root" worktree remove --force "$path" >/dev/null 2>&1 || die "Could not clear the old review checkout $(wt_q "$path"): git -C $(wt_q "$root") worktree list shows why."
+        say "wt: cleared an earlier review checkout of $id at $(wt_q "$path") (left half-made by a killed run)." >&2
+      elif [ "$RV_TIP" = "$tip" ] && { git -C "$path" symbolic-ref -q HEAD >/dev/null 2>&1 || [ "$(git -C "$path" rev-parse HEAD 2>/dev/null)" != "$tip" ]; }; then
+        die "$(wt_q "$path") is no longer at the handed-in commit $(printf '%.7s' "$tip") (something else was checked out in it). Look at it (git -C $(wt_q "$path") status), then: bash .uak/bin/wt review $id --rm && bash .uak/bin/wt review $id"
+      elif [ "$RV_TIP" = "$tip" ]; then
+        say "wt: reusing the review checkout this command made for $id at $(printf '%.7s' "$tip")." >&2
+        [ -z "$moved" ] || say "wt: $moved" >&2
+        say "WT_REVIEW: $id · commit $tip · checkout $(wt_q "$path")"
+        say "Remove it when done (from outside it): bash .uak/bin/wt review $id --rm"; exit 0
+      else
+        die "$(wt_q "$path") holds an earlier hand-in of $id ($(printf '%.7s' "$RV_TIP")); the handed-in commit is now $(printf '%.7s' "$tip"). Remove it, then make it again: bash .uak/bin/wt review $id --rm && bash .uak/bin/wt review $id"
+      fi
+    fi
+    printf 'Path: %s\nTip: %s\n' "$path" "$tip" > "$RV_MAKING" || die "Could not write $(wt_q "$RV_MAKING"): nothing was made."
+    # No files yet, the marker first, then the files: a run killed at any point leaves a checkout the next run proves its own.
+    git -C "$root" worktree add -q --detach --no-checkout "$path" "$tip" || { rm -f "$RV_MAKING"; die "Could not create the review checkout $(wt_q "$path"). If git says it is already registered, git keeps a record there that wt review did not make: look at git -C $(wt_q "$root") worktree list (git worktree prune clears records whose folder is gone)."; }
+    admin=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null) && admin=$(wt_phys "$admin") &&
+      [ "$(dirname "$admin")" = "$common/worktrees" ] || die "Git put the metadata of $(wt_q "$path") outside $(wt_q "$common/worktrees"); nothing is recorded."
+    wt_rv_mark "$admin" "$id" "$common" "$path" "$tip" making || die "Could not write the marker in $(wt_q "$admin")."
+    rm -f "$RV_MAKING"   # the marker proves it from here on
+    git -C "$path" reset -q --hard "$tip" || die "Could not check out $tip in $(wt_q "$path"); the next wt review $id clears it."
+    wt_link_env "$root" "$path"
+    wt_rv_mark "$admin" "$id" "$common" "$path" "$tip" ready || die "Could not write the marker in $(wt_q "$admin")."
+    say "wt: made a detached checkout of the handed-in commit of $id ($(printf '%.7s' "$tip"), state ${state:-unknown}, branch ${shown_branch:-unknown})." >&2
+    [ -z "$moved" ] || say "wt: $moved" >&2
+    say "WT_REVIEW: $id · commit $tip · checkout $(wt_q "$path")"
+    say "Remove it when done (from outside it): bash .uak/bin/wt review $id --rm"; exit 0;;
   stop)
     top=$(git rev-parse --show-toplevel 2>/dev/null) || die "Run inside a worktree."
     if [ -n "${1:-}" ]; then top=$(wt_path "$(main_root)" "$1"); fi
@@ -237,12 +499,12 @@ EOF_WT
 esac
 
 id=${1:-}; [ "$#" -eq 0 ] || shift
-printf '%s' "$id" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9]{3,}$' || die "Usage: wt new ID [--agent NAME] [--human NAME] [--next TEXT]"
-agent=${UAK_AGENT:-} human=${UAK_HUMAN:-} next_text= agent_flag=no
+wt_task_id "$id" || die "Usage: wt new ID [--agent NAME] [--human NAME] [--next TEXT]"
+agent=${UAK_AGENT:-} human=${UAK_HUMAN:-} next_text= agent_flag=no human_flag=no
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --agent) [ "$#" -gt 1 ] || die "--agent needs a value"; agent=$2; agent_flag=yes; shift $(($# > 1 ? 2 : 1));;
-    --human) [ "$#" -gt 1 ] || die "--human needs a value"; human=$2; shift $(($# > 1 ? 2 : 1));;
+    --human) [ "$#" -gt 1 ] || die "--human needs a value"; human=$2; human_flag=yes; shift $(($# > 1 ? 2 : 1));;
     --next) [ "$#" -gt 1 ] || die "--next needs a value"; next_text=$2; shift $(($# > 1 ? 2 : 1));;
     *) die "Unknown option: $1";;
   esac
@@ -259,8 +521,10 @@ fi
 [ "$agent_flag" = yes ] || [ -z "${UAK_AGENT:-}" ] || say "wt: no --agent given; using UAK_AGENT=$UAK_AGENT from your shell. A subagent needs its own: --agent NAME." >&2
 # Why (v6.0 review): a fresh laptop got "--human: letters, digits..." about a flag it never passed.
 [ -n "$human" ] || die "git has no identity: git config --global user.name \"Your Name\" && git config --global user.email you@example.com"
-clean_id "$agent" || die "--agent: letters, digits, dot, dash or underscore only."
-clean_id "$human" || die "--human: letters, digits, dot, dash or underscore only."
+# UAK-270: the value refused is shown, cleaned as UAK-264 shows the identity of uak.
+wt_byte_note="Every byte that is not a letter, digit, space, dot, dash or underscore is shown as one ? (an accented letter is two bytes: ??)."
+clean_id "$agent" || die "--agent: letters, digits, dot, dash or underscore only. Refused: $(wt_shown "$agent")$([ "$agent_flag" = yes ] || printf ', from UAK_AGENT'). $wt_byte_note"
+clean_id "$human" || die "--human: letters, digits, dot, dash or underscore only. Refused: $(wt_shown "$human")$([ "$human_flag" = yes ] || printf ', from UAK_HUMAN'). $wt_byte_note"
 
 root=$(main_root); [ -n "$root" ] || die "Not a Git repository."
 lower=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
@@ -351,13 +615,7 @@ done
 [ "$added" = yes ] || { cat "$wt_err" >&2; die "Could not create the worktree."; }
 rm -f "$wt_err"
 write_env "$path" "$agent" "$human" "$id"
-# The git-ignored .env files of the main checkout reach the worktree (a link; a copy on Windows), so the app finds its
-# keys there too. Why (HackADA): the map said "needs a key" in every worktree; the keys lived in the main checkout only.
-for f in .env web/.env app/.env; do
-  [ -f "$root/$f" ] && [ ! -e "$path/$f" ] && [ -d "$(dirname "$path/$f")" ] || continue
-  git -C "$path" check-ignore -q "$f" 2>/dev/null || continue
-  if wt_windows; then cp "$root/$f" "$path/$f" 2>/dev/null; else ln -s "$root/$f" "$path/$f" 2>/dev/null; fi
-done
+wt_link_env "$root" "$path"
 
 # A claim that already belongs to this identity (handover, another machine) is resumed, not refused.
 resumed=no
