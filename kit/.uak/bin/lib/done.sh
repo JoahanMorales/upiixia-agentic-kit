@@ -460,6 +460,8 @@ integrate_mutate() {
   rm -f "$CLAIM"
   event "integrate; recorded by $AGENT; PR $PR_URL; merged $mrec; proof $RM_PROOF$([ -z "$MERGE_WHY" ] || printf '; Merge-Commit unknown: %s' "$MERGE_WHY")$([ "$outside" != yes ] || printf '; outside the gate, approval %s' "$approval")$([ "$unreviewed" != yes ] || printf '; unreviewed')$([ -z "${INT_UNREVIEWED:-}" ] || printf '; %s' "$INT_UNREVIEWED")$([ -z "$open" ] || printf '; open dependencies: %s' "$open")"
   msg_notify_related "$ID" integrated "$ID integrated in $BASE ($mrec), recorded by $AGENT. If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
+  # Work recorded unreviewed is offered to one reviewer for a review after the merge (UAK-289; UAK-288 records the verdict).
+  [ "$unreviewed" != yes ] || msg_offer_after_merge "$tip"
 }
 # done --pr BRANCH (harvest 2026-11 x2): a branch name is not a URL; the PR's URL comes from wt pr. Same first words as
 # done_args_check. `--pr none` and the branch this worktree is on (the task's own) go on to done_args_check and

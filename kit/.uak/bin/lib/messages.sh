@@ -372,7 +372,7 @@ msg_resolve_targets() {
   esac
 }
 msg_mutate() {
-  local targets words
+  local targets words name rest
   # An acknowledgment is `uak inbox --ack`, not a message every reader must load (Reap: 11 "Recibido" replies).
   words=$(printf '%s\n' "$MSG_TEXT" | wc -w | tr -d ' ')
   # Refused: a reply that starts like an ack, is short, and carries no SHA, number or path.
@@ -381,6 +381,23 @@ msg_mutate() {
     die "An acknowledgment is not a message: run uak inbox --ack. Reply only with new information (SHA, file, decision)."
   fi
   [ "${#MSG_TEXT}" -le 1200 ] || die "Message over 1200 characters: keep 3 lines; put detail in the PR or a file and send its path."
+  # A review asked of NAME about work merged without a review (INTEGRATED, `Unreviewed: yes`): never of its author (the
+  # record's Owner) nor of the sender itself, whose ask would end in a verdict review_after_merge refuses (UAK-289).
+  # Asking is not reviewing: the verdict keeps UAK-288's own check. Any other kind or task is sent as before.
+  if [ "$MSG_KIND" = review ] && [ -n "$MSG_TASK" ]; then
+    fv "$TX/tasks/$MSG_TASK.md" State
+    if [ "$FV" = INTEGRATED ] && { fv "$TX/tasks/$MSG_TASK.md" Unreviewed; [ "$FV" = yes ]; }; then
+      fv "$TX/tasks/$MSG_TASK.md" Owner
+      rest="$MSG_TO,"
+      while [ -n "$rest" ]; do
+        name=${rest%%,*} rest=${rest#*,}; name=${name#agent:}
+        if [ "$name" = "$AGENT" ]; then
+          UAK_CODE=own-review conflict "$AGENT asks itself to review $MSG_TASK, merged without a review: the reviewer must be another identity than the author and than the one who asks. Ask another reviewer: uak msg NAME --kind review --task $MSG_TASK \"…\""
+        fi
+        [ "$name" != "$FV" ] || UAK_CODE=own-review conflict "$name is the author of $MSG_TASK (its Owner), merged without a review: the reviewer must be another identity than the author. Ask another reviewer: uak msg NAME --kind review --task $MSG_TASK \"…\""
+      done
+    fi
+  fi
   rm -f "$TXROOT/msg-note"
   targets=$(msg_resolve_targets) || exit $?
   # impact:ID with no importers is an answer, not an error: nobody to tell. Why (MLB hackathon): 3 exit-2 errors
@@ -392,6 +409,25 @@ msg_mutate() {
   targets=$(printf '%s\n' "$targets" | awk '!seen[$0]++')
   MSG_SENT=
   msg_append "$(printf '%s\n' "$targets" | tr '\n' ',' | sed 's/,$//')" "$MSG_KIND" "$MSG_TASK" "$MSG_TEXT"
+}
+# The one offer of a review after the merge (UAK-289), from integrate_mutate when it records `Unreviewed: yes`: one `review`
+# message about $ID to one reviewer, chosen as done chooses one (msg_pick_reviewer: online first, never the record's Owner,
+# a human, a retired or an ineligible identity; nor here the identity that records it, which an agent recording work with
+# an older approval would be), naming the commit that landed ($1, the record's Task-Tip) and the command that starts the
+# review after the merge (UAK-288). Nothing when nobody can be picked (`uak next` offers the task to the
+# registered reviewers and to agents waiting on their own review), and nothing when the log already holds this offer for
+# $ID (one per task). Every value of the text is checked (an ID, a hex SHA, an identity, a branch name checked by
+# integrate): no free text of a record reaches it. Why (decision of 2026-12-03): after UAK-288 a reviewer could review
+# work merged without a review, and nobody was told it waits.
+msg_offer_after_merge() { # TIP
+  local tip=$1 who
+  case "$tip" in ????????????????????????????????????????*) case "$tip" in *[!0-9a-f]*) return 0;; esac;; *) return 0;; esac
+  if [ -f "$TX/$MSG_LOG" ] && awk -F' [|] ' -v p="The work of $ID was merged without a review at " \
+       '/^- [0-9]/ && $5 == "review" && index($7, p) == 1 { f = 1 } END { exit !f }' "$TX/$MSG_LOG"; then return 0; fi
+  who=$(MSG_PICK_EXCLUDE=$AGENT msg_pick_reviewer "$(field "$RECORD" Owner)" "$ID")
+  [ -n "$who" ] || return 0
+  tip=${tip%"${tip#???????}"}
+  msg_append "agent:$who" review "$ID" "The work of $ID was merged without a review at $tip (recorded by $AGENT on $BASE). Review it after the merge: bash .uak/bin/uak review $ID --start prints the diff, then --sha $tip --verdict approve or reject (nothing moves back). /uak-review $ID"
 }
 msg_ack_mutate() {
   local current c tr
