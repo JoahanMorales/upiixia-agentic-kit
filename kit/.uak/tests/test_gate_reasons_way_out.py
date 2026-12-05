@@ -281,13 +281,23 @@ RAW_LINES = COPIED_LINES + (
     ("escape and bell", "\x1b[31merror\x1b[0m: \x1b]0;owned\x07 `/home/joe/x`"),
     ("a C1 control as UTF-8 and a delete", "error \u009b31m and \x7f here /home/joe/y"),
     ("a pipe", "error: a | b `c`"),
+    # Hidden characters (lib/untrusted.sh's UAK_HIDDEN): a bidi override, a zero width space, a BOM, a C1 as UTF-8.
+    ("a bidi override and zero width characters", "error: \u202e`/home/joe/x`\u202c a\u200bb \ufeffc \u0085d"),
 )
 
 
+# What the kit's one cleaner of untrusted text (lib/untrusted.sh, UAK-313) makes of the characters of these lines, as its
+# header says: a tab is a space; every other C0 control, DEL, a C1 control and a hidden character is ONE "?". CR and LF
+# never reach it from rm_gate_log: one_line (main's) makes them spaces first.
+HIDDEN_HERE = ("\u202e", "\u202c", "\u200b", "\ufeff")
+
+
 def copied(line):
-    """What rm_gate_log makes of a line it copies: each control character (C0, DEL, C1) a space, "|" a "/", each
-    backtick a quote, and "(log: " without its colon (the readers drop a "(log: …)" note up to its ")")."""
-    t = "".join(" " if ord(c) < 32 or 127 <= ord(c) < 160 else c for c in line)
+    """What rm_gate_log makes of a line it copies: the cleaner's "?" for each control or hidden character (a tab, CR and
+    LF a space), then "|" a "/", each backtick a quote, and "(log: " without its colon (the readers drop a "(log: …)"
+    note up to its ")")."""
+    t = "".join(" " if c in "\t\r\n" else "?" if ord(c) < 32 or 127 <= ord(c) < 160 or c in HIDDEN_HERE else c
+                for c in line)
     return t.replace("|", "/").replace("`", "'").replace("(log: ", "(log ")
 
 
@@ -321,7 +331,7 @@ def the_gate_log_copies_no_mark(r):
     for n, ((label, line), text) in enumerate(zip(RAW_LINES, got)):
         want = ": %s (log: " % copied(line)
         if not (text.startswith(want) and text.count("(log: ") == 1 and "`" not in text and
-                not any(ord(c) < 32 or 127 <= ord(c) < 160 for c in text) and text.endswith("-unit-%d.log)" % (2000001 + n))):
+                not any(ord(c) < 32 or 127 <= ord(c) < 160 or c in HIDDEN_HERE for c in text) and text.endswith("-unit-%d.log)" % (2000001 + n))):
             fails.append("%s:\n  got  %r\n  want %r…" % (label, text, want))
     expect(not fails, "rm_gate_log:\n" + "\n".join(fails))
     return "%d lines: no backtick, no control byte, one (log: note, the kit's" % len(RAW_LINES)
@@ -365,9 +375,11 @@ ORDINARY_LOGS = (
 )
 ORDINARY_NAMES = ("uak-no-such-tool", "rg", "bun", "uv", "node20", "my_tool.sh", "./scripts/check.sh", "/usr/local/bin/x-y",
                   "tool+plus", "caf\u00e9", "a b", "100%", "$HOME", "x(y)", "-n")
-# And a name that is not ordinary is still cleaned: what the reason shows of it ("(log: " never gets through: the name is
-# what follows the last ": " of bash's line).
-DIRTY_NAMES = (("a`b", "a'b"), ("x\x1b[31my", "x [31my"), ("p(log: q", "q"), ("t\x07", "t"), ("\x1bu", "u"))
+# And a name that is not ordinary is still cleaned: what the reason shows of it, through the kit's cleaner (one "?" per
+# control or hidden character, a tab a space, spaces trimmed at the ends; "(log: " never gets through: the name is what
+# follows the last ": " of bash's line). The verdict reads the raw name: a name of one control byte still refuses.
+DIRTY_NAMES = (("a`b", "a'b"), ("x\x1b[31my", "x?[31my"), ("p(log: q", "q"), ("t\x07", "t?"), ("\x1bu", "?u"),
+               ("t\tu", "t u"), ("\x07", "?"), ("a\u202eb", "a?b"), ("\tv", "v"))
 DIFF_HARNESS = r'''# $1 the engine's .uak/bin, $2 a Git repo (ROOT), $3 a dir of logs (*.log, *.verify), $4 a dir for the answers.
 UAK_BIN=$1
 for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh; do . "$UAK_BIN/$l" || exit 9; done
@@ -383,7 +395,7 @@ done
 for f in "$3"/*.verify; do
   b=$(basename "$f" .verify); cp "$f" "$TXROOT/gate-verify.log" || exit 8
   missing=$(rm_verify_missing); printf '%s' "$missing" > "$4/$b.main"
-  missing=; eval "$read_name"; printf '%s' "$missing" > "$4/$b.kit"
+  missing= shown=; eval "$read_name"; printf '%s' "$shown" > "$4/$b.kit"; printf '%s' "$missing" > "$4/$b.raw"
 done
 '''
 
@@ -423,10 +435,141 @@ def ordinary_text_keeps_mains_bytes(r):
     expect(names == list(ORDINARY_NAMES), "the names are read whole: %r" % names)
     dirty = [p.read_bytes().decode("utf-8") for p in sorted(outs.glob("d*.kit"))]
     expect(dirty == [want for _, want in DIRTY_NAMES], "a name with a mark is cleaned: %r" % dirty)
+    raw = [m.read_bytes() == m.with_suffix(".raw").read_bytes() != b"" for m in sorted(outs.glob("*.main")) if
+           m.with_suffix(".raw").exists()]
+    expect(len(raw) == 3 * len(ORDINARY_NAMES) + len(DIRTY_NAMES) and all(raw),
+           "the verdict reads the raw name, as main read it: %r" % raw)
     expect(n == len(ORDINARY_LOGS) + 3 * len(ORDINARY_NAMES) and not fails,
            "%d answers; these differ from main's:\n%s" % (n, "\n".join(fails)))
     return "%d log lines and %d names (3 forms each): main's bytes; %d names with a mark cleaned" % (
         len(ORDINARY_LOGS), len(ORDINARY_NAMES), len(DIRTY_NAMES))
+
+
+# ---------------------------------------------------------------- the cleaner fails: no raw text, the verdict holds
+# The three places of the task that show text from the project (rm_gate_log's copied line, the missing command's name,
+# the candidate's init-smoke line) clean it with the kit's one cleaner (lib/untrusted.sh). It refuses with exit 3 under
+# an awk that reads characters, and any awk can fail. Then: rm_gate_log shows a fixed sentence in place of the line (its
+# callers are red verdicts already); the missing command still refuses, with a fixed text in place of its name; the
+# init-smoke line gives way to the engine's, then to the fixed `bash .uak/bin/uak init-smoke`. A fake awk first on PATH
+# plays each failure: "refuse" says what the cleaner says and exits 3; "leak" prints its input raw and exits 2 (what it
+# printed must not be shown). "real" is the machine's own awk, the control.
+FAKE_AWKS = {"refuse": "#!/bin/sh\ncat > /dev/null\n"
+                       "printf '%s\\n' 'uak: this awk does not read bytes under LC_ALL=C: text from an untrusted source is not shown' >&2\n"
+                       "exit 3\n",
+             "leak": "#!/bin/sh\ncat\nexit 2\n"}
+ENGINE_SUGGEST = 'bash .uak/bin/uak init-smoke --command "python3 -m app" --path /api/queue'
+CAND_LINES = (("plain", b"bash .uak/bin/uak init-smoke --path /x\n", "bash .uak/bin/uak init-smoke --path /x"),
+              ("crlf", b"bash .uak/bin/uak init-smoke --path /x\r\n", "bash .uak/bin/uak init-smoke --path /x"),
+              ("esc", b"bash .uak/bin/uak init-smoke --path /x\x1b]0;owned\x07\n", ENGINE_SUGGEST),
+              ("cr-inside", b"bash .uak/bin/uak init-smoke\r--path /x\n", ENGINE_SUGGEST),
+              ("bidi", "bash .uak/bin/uak init-smoke --path /x\u202e\n".encode("utf-8"), ENGINE_SUGGEST),
+              ("bad-byte", b"bash .uak/bin/uak init-smoke --path /x\xff\n", ENGINE_SUGGEST))
+MISSING_LOGS = (("dirty", "bash: line 1: x\x1b]0;owned\x07y: command not found\n"),
+                ("plain", "bash: line 1: rg: command not found\n"),
+                ("none", "all checks passed\n"))
+FAIL_HARNESS = r"""# $1 the engine's .uak/bin, $2 a Git repo (ROOT), $3 logs (*.log, *.verify), $4 answers, $5 fake awks (a dir each),
+# $6 candidates (a dir each, .uak/bin/lib/smoke-init.sh), $7 a fake engine bin (lib/untrusted.sh, lib/smoke-init.sh).
+UAK_BIN=$1
+for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh; do . "$UAK_BIN/$l" || exit 9; done
+body=$(sed -n '/^rm_prepare_candidate() {/,/^}/p' "$UAK_BIN/lib/review-merge.sh")
+miss=$(printf '%s\n' "$body" | sed -n '/^  missing=\$(rm_verify_missing/,/^  }$/p')
+sgl=$(printf '%s\n' "$body" | sed -n '/^      sg=\$( (cd "\$RM_BUILD"/,/^      \[ -n "\$sg" \] || sg=/p')
+[ -n "$miss" ] && [ -n "$sgl" ] || { printf 'rm_prepare_candidate: the missing block or the sg lines not found\n' >&2; exit 7; }
+eval "miss_block() { local shown tick='\`'
+$miss
+  return 0; }"
+eval "sg_block() { local sg tick='\`' cr=\$'\\r'
+$sgl
+  printf '%s' \"\$sg\"; }"
+ROOT=$2 TXROOT=$(mktemp -d) ID=HACK-001 base_path=$PATH
+for fake in "$5"/*; do
+  k=$(basename "$fake"); PATH="$fake:$base_path"; n=0
+  for f in "$3"/*.log; do
+    n=$((n + 1)); NOW=$((4000000 + n)); cp "$f" "$TXROOT/gate-unit.log" || exit 8
+    rm_gate_log unit > "$4/$k-gl-$(basename "$f" .log)"
+  done
+  for f in "$3"/*.verify; do
+    cp "$f" "$TXROOT/gate-verify.log" || exit 8; RM_REASON=
+    miss_block; printf '%s\n%s' "$?" "$RM_REASON" > "$4/$k-miss-$(basename "$f" .verify)"
+  done
+  for c in "$6"/*; do
+    RM_BUILD=$c UAK_BIN=$7 sg_block > "$4/$k-sg-$(basename "$c")"
+  done
+done
+PATH=$base_path
+"""
+
+
+def a_failed_cleaner_shows_no_raw_text(r):
+    """Each of the three cleanings under the machine's awk, an awk the cleaner refuses (exit 3) and an awk that prints
+    its input raw and fails: no raw byte of the project's text is shown, the gate's verdict does not change, and the
+    fixed text says why."""
+    base = Path(tempfile.mkdtemp(prefix="gate-fail-", dir=str(r.scratch)))
+    repo, logs, outs, fakes, cands, eng = (base / x for x in ("repo", "logs", "outs", "fakes", "cands", "engine"))
+    for d in (repo, logs, outs, fakes, cands, eng / "lib"):
+        d.mkdir(parents=True)
+    r.g(repo, "init", "-q")
+    lines = [line for _, line in RAW_LINES]
+    for n, line in enumerate(lines):
+        (logs / ("%02d.log" % n)).write_bytes((line + "\n").encode("utf-8"))
+    for name, text in MISSING_LOGS:
+        (logs / ("%s.verify" % name)).write_bytes(text.encode("utf-8"))
+    (fakes / "real").mkdir()
+    for name, body in FAKE_AWKS.items():
+        (fakes / name).mkdir()
+        (fakes / name / "awk").write_text(body, encoding="utf-8", newline="\n")
+        os.chmod(str(fakes / name / "awk"), 0o755)
+    for name, raw, _ in CAND_LINES:
+        lib = cands / name / ".uak/bin/lib"
+        lib.mkdir(parents=True)
+        (lib / "line.txt").write_bytes(raw)
+        (lib / "smoke-init.sh").write_text('cat "$(dirname "$0")/line.txt"\n', encoding="utf-8", newline="\n")
+    shutil.copy(str(r.package / ".uak/bin/lib/untrusted.sh"), str(eng / "lib/untrusted.sh"))
+    (eng / "lib/smoke-init.sh").write_text("printf '%%s\\n' '%s'\n" % ENGINE_SUGGEST, encoding="utf-8", newline="\n")
+    h = base / "harness.sh"
+    h.write_text(FAIL_HARNESS, encoding="utf-8", newline="\n")
+    out = r.run([r.bash, h.as_posix()] + [p.as_posix() for p in (r.package / ".uak/bin", repo, logs, outs, fakes, cands, eng)],
+                cwd=base, allowed=None)
+    expect(out.returncode == 0, "the harness ran: rc %d %s" % (out.returncode, out.stderr[-800:]))
+    fails = []
+
+    def check(ok, msg):
+        if not ok:
+            fails.append(msg)
+    fixed = {"refuse": "the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it",
+             "leak": "the last error line is not shown: the kit's cleaner of untrusted text failed (exit 2)"}
+    raw_bits = ("\x1b", "\x07", "owned", "/home/joe", "\u202e", "\u200b", "\u0085", "\ufeff", "`")
+    for k in ("real", "refuse", "leak"):
+        for n, line in enumerate(lines):
+            got = (outs / ("%s-gl-%02d" % (k, n))).read_bytes().decode("utf-8", errors="replace")
+            want = ": %s (log: " % (copied(line) if k == "real" else fixed[k])
+            check(got.startswith(want) and got.endswith("-unit-%d.log)" % (4000001 + n)) and got.count("(log: ") == 1,
+                  "rm_gate_log (%s awk) on %r:\n  got  %r\n  want %r…" % (k, line, got, want))
+            if k != "real":
+                check(not any(b in got for b in raw_bits) and "\ufffd" not in got,
+                      "rm_gate_log (%s awk): no raw text of the line: %r" % (k, got))
+        for name, _ in MISSING_LOGS:
+            rc, _, reason = (outs / ("%s-miss-%s" % (k, name))).read_bytes().decode("utf-8", errors="replace").partition("\n")
+            if name == "none":
+                check(rc == "0" and reason == "", "no missing command (%s awk): the gate goes on: %r %r" % (k, rc, reason))
+                continue
+            check(rc == "1" and reason.startswith("Verify passed while "),
+                  "a missing command (%s awk, %s name) still refuses: %r %r" % (k, name, rc, reason))
+            check("\x1b" not in reason and "\x07" not in reason and (k == "real" or "owned" not in reason),
+                  "a missing command (%s awk, %s name): no raw byte of the name: %r" % (k, name, reason))
+            if k == "real":
+                check(reason.startswith("Verify passed while %s was missing" % ("rg" if name == "plain" else "x?]0;owned?y")),
+                      "a missing command (real awk): the name, cleaned: %r" % reason)
+            else:
+                check(reason.startswith("Verify passed while a command was missing on this machine (its name is not shown"),
+                      "a missing command (%s awk): the fixed text: %r" % (k, reason))
+        for name, _, want in CAND_LINES:
+            got = (outs / ("%s-sg-%s" % (k, name))).read_bytes().decode("utf-8", errors="replace")
+            want_k = want if k == "real" else "bash .uak/bin/uak init-smoke"
+            check(got == want_k, "the init-smoke line (%s awk, candidate %s): %r, want %r" % (k, name, got, want_k))
+    expect(not fails, "%d checks failed:\n%s" % (len(fails), "\n".join(fails)))
+    return "%d log lines, %d Verify logs, %d candidate lines under the machine's awk, a refusing awk (exit 3) and a leaking one (exit 2)" % (
+        len(lines), len(MISSING_LOGS), len(CAND_LINES))
 
 
 MODE_SMOKE = """#!/usr/bin/env bash
@@ -761,7 +904,8 @@ def the_card_shows_the_command_whole(r):
 
 
 TESTS = (a_lost_task_base_names_the_way_out, a_missing_smoke_project_names_init_smoke, the_gate_log_copies_no_mark,
-         ordinary_text_keeps_mains_bytes, a_copied_backtick_marks_nothing, the_card_shows_the_command_whole)
+         ordinary_text_keeps_mains_bytes, a_failed_cleaner_shows_no_raw_text, a_copied_backtick_marks_nothing,
+         the_card_shows_the_command_whole)
 
 
 def main():

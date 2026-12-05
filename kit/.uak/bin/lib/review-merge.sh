@@ -1449,7 +1449,7 @@ rm_gate_node() {
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir dst line c1
+  local src="$TXROOT/gate-$1.log" dir dst line rc
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
@@ -1462,16 +1462,26 @@ rm_gate_log() {
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
   # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
-  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once:
-  # a control byte (C0, DEL, C1 as UTF-8) becomes a space, as the terminal and the queue file must show no escape; a
-  # backtick a quote, as a pair on the card marks the gate's own command (noPath, without_paths keep it whole); "(log: "
-  # loses its colon, as both readers drop a "(log: …)" note up to its ")" and a copied one would hide what follows, the
-  # way out included. The kit's own note is added after. Why (review of UAK-261, round 3): a generator's line that was
-  # one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command, its path kept whole.
-  c1=$(printf '\302[\200-\237]')
-  # A line with none of these comes out byte for byte as before (a differential against the old printf pins it), and
-  # every step works on bytes (LC_ALL=C): a line cut at 140 inside a UTF-8 character must not stop sed on macOS.
-  line=$(one_line "$line" | LC_ALL=C tr '\000-\037\177' ' ' | LC_ALL=C sed "s/$c1/ /g" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g')
+  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
+  # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
+  # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
+  # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
+  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, as both readers
+  # drop a "(log: …)" note up to its ")" and a copied one would hide what follows, the way out included; "|" a "/" (the
+  # queue's separator, as on main). The kit's own note is added after. Why (review of UAK-261, round 3): a generator's
+  # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
+  # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
+  # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
+  # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
+  if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
+    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g')
+  else
+    rc=$?
+    case "$rc" in
+      3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
+      *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
+    esac
+  fi
   printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
@@ -1510,7 +1520,7 @@ rm_smoke_scope() {
   RM_SMOKE_NOTE="affected $n of $total test files"
 }
 rm_prepare_candidate() {
-  local verify missing sg gl lp=' (log: ' head note pre post sep fill= tick='`'
+  local verify missing shown sg gl lp=' (log: ' head note pre post sep fill= tick='`' cr=$'\r'
   rm_cand_merge || return 1
   rm_gate_env
   rm_smoke_scope
@@ -1534,10 +1544,15 @@ rm_prepare_candidate() {
     if grep -Fq 'PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project' "$TXROOT/gate-smoke.log" 2>/dev/null &&
        ! git -C "$RM_BUILD" cat-file -e "$RM_BASE_TIP:.uak/bin/smoke-project" 2>/dev/null; then
       head=${gl%"$lp"*}; note=${gl#"$head"}
-      sg=$( (cd "$RM_BUILD" && bash .uak/bin/lib/smoke-init.sh suggest) 2>/dev/null | head -n 1 | tr -d '\r')
+      # The line is the candidate's script's output (the branch's code): only a line the kit's cleaner (lib/untrusted.sh)
+      # leaves as it is (no control byte, bad byte or hidden character; a CR ending it, as on Windows, goes first) is
+      # used; any other, or a failure of the cleaner, gives way to the next line, then to the fixed command.
+      sg=$( (cd "$RM_BUILD" && bash .uak/bin/lib/smoke-init.sh suggest) 2>/dev/null | head -n 1); sg=${sg%"$cr"}
       case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
-      [ -n "$sg" ] || sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1 | tr -d '\r')
+      [ -z "$sg" ] || [ "$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$sg" | uak_clean 0; } 2>/dev/null)" = "$sg" ] || sg=
+      [ -n "$sg" ] || { sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1); sg=${sg%"$cr"}; }
       case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      [ -z "$sg" ] || [ "$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$sg" | uak_clean 0; } 2>/dev/null)" = "$sg" ] || sg=
       [ -n "$sg" ] || sg='bash .uak/bin/uak init-smoke'
       case "$sg" in *'/ROUTE'*) fill=' (fill in ROUTE and the command that starts the app)';; esac
       sep='. '
@@ -1554,12 +1569,16 @@ rm_prepare_candidate() {
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  # The name bash printed is the Verify's text: cleaned as rm_gate_log cleans a line (no pair, no escape, no note), after
-  # it is read as before (its newline dropped) and with white space trimmed at its ends, so an ordinary name keeps its
-  # bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
-  missing=$(rm_verify_missing); [ -z "$missing" ] || missing=$(printf '%s\n' "$missing" | LC_ALL=C tr '\000-\011\013-\037\177' ' ' | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/(log: /(log /g;s/^ *//;s/ *$//')
+  # The name bash printed is the Verify's text: it is read as on main (its newline dropped), and what the reason shows is
+  # cleaned as rm_gate_log cleans a line (the kit's cleaner, lib/untrusted.sh: a control byte, bad byte or hidden
+  # character is one "?", a tab a space; then no pair, no note) and trimmed of spaces at its ends, so an ordinary name
+  # keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  # The verdict reads the raw name: a name the cleaning would empty, or a cleaner that fails (exit 3 under an awk that
+  # reads characters), still refuses, with a fixed text in place of the name.
+  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/(log: /(log /g;s/^ *//;s/ *$//') || shown=; }
   [ -z "$missing" ] || {
-    RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
+    [ -n "$shown" ] || { RM_REASON="Verify passed while a command was missing on this machine (its name is not shown: the kit could not clean it): a negated check passes for any code. Install it, or change Verify to grep -E (uak plan FILE --amend)"; return 1; }
+    RM_REASON="Verify passed while $shown was missing on this machine: a negated check (! $shown …) passes for any code. Install $shown, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
   }
   git -C "$RM_BUILD" diff --quiet && [ "$(git -C "$RM_BUILD" write-tree)" = "$RM_TREE" ] || {
     RM_REASON='Smoke/Verify modified tracked files of the candidate; needs a new review'; return 1;
