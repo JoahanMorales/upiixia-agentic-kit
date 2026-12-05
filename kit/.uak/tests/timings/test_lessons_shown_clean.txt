@@ -1,3 +1,3 @@
-# estimated 2026-12-04 (new): to be set from local runs
-ci 60
-windows 240
+# estimated 2026-12-04 (new): 12 s on a loaded 6-core Linux machine (mawk; 8 s measured), x1.8 for macOS; windows estimated (a Git fixture, five garden runs, one metrics call per route)
+ci 25
+windows 120
