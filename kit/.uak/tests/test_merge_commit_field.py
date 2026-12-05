@@ -164,12 +164,23 @@ def counting_env(r):
     return out.stdout.strip(), log
 
 
+# One `uak integrate` of a squash (the stale-tip cases) runs about 3000 git processes in this fixture: 2992 on Linux at 10,
+# 150, 300 and 600 commits of history alike, so the length of the history is not what costs (measured 2026-12-04; 733 task
+# paths x 2 `git ls-tree` of integrated_outside_check are 2932 of them). On Windows CI one such integrate took about 200 s
+# (job logs of runs 47397184039 and 47399773602: lookup_cost_does_not_grow_with_history, two of them, 499 s whole; the
+# one-integrate case merge_commit_naming_the_task_is_found 208 s) with three cases at once on a 2-core runner, and the
+# 240 s of Runner.run was passed by forge_subject_found_in_long_history and first_naming_commit_wins_in_a_long_history
+# in both runs. The bound is 480 s, 2.4 times the 200 s measured; the cases run as many at once as the machine has cores
+# (at most three), so a slow runner is not made slower by the file's own parallelism.
+INTEGRATE_S = 480
+
+
 def integrate_counting(r, f, task="HACK-001"):
     shim, log = counting_env(r)
     log.write_text("")
     env = {"UAK_AGENT": "agent-2", "UAK_HUMAN": "", "UAK_NOW": "1000100", "UAK_REMOTE": "origin",
            "PATH": shim + ":" + os.environ["PATH"]}
-    out = r.run([r.bash, ".uak/bin/uak", "integrate", task], cwd=f.worktrees[1], env=env, allowed=None)
+    out = r.run([r.bash, ".uak/bin/uak", "integrate", task], cwd=f.worktrees[1], env=env, allowed=None, timeout=INTEGRATE_S)
     expect(out.returncode == 0, "integrate: rc %d %s" % (out.returncode, (out.stdout + out.stderr)[-500:]))
     return len(log.read_text().split()), field_of(record(f, task), "Merge-Commit")
 
@@ -270,7 +281,7 @@ TESTS = [integrate_records_its_own_merge, two_tasks_merged_together_get_their_ow
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
-    parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--jobs", type=int, default=max(1, min(3, os.cpu_count() or 1)))
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="uak merge-commit-") as tmp:
