@@ -158,6 +158,8 @@ MKDIR_ALLOWED = [
      "fresh_state's fallback: TX inside fb_root, a mktemp -d made on the line above by this process"),
     ("kit/.uak/bin/lib/tx.sh", 'sleep "$init_try"; rm -rf "$TX"; mkdir "$TX" || gitfail "Cannot create transaction."',
      "fresh_state's retry: the same TX inside this command's own TXROOT, removed and made again by this process only"),
+    ("kit/.uak/bin/skill", 'if ! { mkdir -p "$base" && mkdir "$atmp" && cp -R "$src/." "$atmp/" && mv "$atmp" "$base/$name"; } 2>/dev/null; then',
+     "skill add: atmp is .uak-adding-NAME.PID, made under the record's lock (take_lock, lib/lock.sh) and renamed into place; a claim is the lock's, not this folder's"),
     ("kit/.uak/bin/lib/net.sh", '{ [ -d "$d" ] || mkdir -m 700 "$d"; } 2>/dev/null && [ -w "$d" ] || return 0',
      "ssh_mux: ~/.ssh made when missing, with mode 700 (-p would not set it); a place shared on purpose, never owned"),
 ]
