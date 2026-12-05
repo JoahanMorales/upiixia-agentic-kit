@@ -1,12 +1,12 @@
 # STATE
 
 Phase: execution
-Updated: 1796447655
+Updated: 1796449803
 AVAILABLE: (19; last 12) ... UAK-301 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-322 UAK-323 
 CLAIMED: UAK-261 UAK-270 UAK-293 UAK-303 UAK-320 UAK-321 
 BLOCKED: -
-REVIEW: UAK-269 UAK-280 UAK-287 UAK-318 
-INTEGRATED: (256; last 12) ... UAK-296 UAK-297 UAK-298 UAK-299 UAK-300 UAK-302 UAK-305 UAK-312 UAK-313 UAK-314 UAK-315 UAK-319 
+REVIEW: UAK-269 UAK-280 UAK-318 
+INTEGRATED: (257; last 12) ... UAK-296 UAK-297 UAK-298 UAK-299 UAK-300 UAK-302 UAK-305 UAK-312 UAK-313 UAK-314 UAK-315 UAK-319 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
 Claims (first 24; status --task ID shows detail):
@@ -14,7 +14,6 @@ UAK-261 | CLAIMED | kit-a13 | until 1796505648
 UAK-269 | REVIEW | kit-a48 | until 1796530029
 UAK-270 | CLAIMED | kit-a50 | until 1796457133
 UAK-280 | REVIEW | kit-a21 | until 1796532585
-UAK-287 | REVIEW | kit-a46 | until 1796530012
 UAK-293 | CLAIMED | kit-a51 | until 1796457074
 UAK-303 | CLAIMED | kit-a53 | until 1796461854
 UAK-318 | REVIEW | kit-a38 | until 1796492652
@@ -23,11 +22,11 @@ UAK-321 | CLAIMED | kit-a49 | until 1796453609
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796430942 | deadline lease/UAK-298/1796428814 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796439006 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-321 UAK-322 UAK-323 | Why: backlog without PR (Plan-Channel: claims)
 - 1796440062 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-277 | Why: scope or criteria fixed before review
 - 1796443606 | allow | JoahanMorales | test change: UAK-287 | Why: UAK-287 plan: test_v54 (Reviewer: human:boss -> unreviewed fields, --reason), integrate_human of test_integrate_o
 - 1796447454 | UAK-303 | no harness shows the 4 characters: the hooks page says stderr reaches context in one case and is silent on the transcript | Why: plan rule: either, or sile
+- 1796449803 | UAK-287 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r1) at 1e0738bb5e0756e3f04acf43be6feb9ef080a9ed, and 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
