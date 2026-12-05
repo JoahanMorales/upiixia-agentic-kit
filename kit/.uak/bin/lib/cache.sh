@@ -154,9 +154,10 @@ EOF
   [ -d "$CACHE_DIR" ] || mkdir -p "$CACHE_DIR" 2>/dev/null || { CACHE_WHY=mkdir; return 1; }
   entry=$CACHE_DIR/$tip-$base
   tmp=$CACHE_DIR/.tmp-$$-${RANDOM:-0}
-  mkdir "$tmp" 2>/dev/null || { CACHE_WHY=mkdir; return 1; }
+  # A temp folder that is new and this process's alone (lib/lock.sh): one that was there is never written in.
+  { declare -F uak_dir_new >/dev/null || . "${UAK_BIN:-}/lib/lock.sh" 2>/dev/null; } && uak_dir_new "$tmp" || { CACHE_WHY=mkdir; return 1; }
   if [ "$#" -gt 0 ]; then
-    mkdir "$tmp/files" && cp -- "$@" "$tmp/files/" 2>/dev/null || { rm -rf "$tmp"; CACHE_WHY=copy; return 1; }
+    mkdir -p "$tmp/files" && cp -- "$@" "$tmp/files/" 2>/dev/null || { rm -rf "$tmp"; CACHE_WHY=copy; return 1; }
   fi
   cache_header "$tip" "$base"
   if ! {
@@ -202,7 +203,7 @@ cache_drop() {
 # it puts its own state; a reader's put compares `gen` with the value it saw before its fetch, under the same lock as
 # the rename of the entry, so check and replace are one step against a concurrent put (kit-r2, review of d68b644).
 # Where: <git common dir>/uak-read-cache/: entries e-<NOW>-<pid>-<n>/ {stamp, tx/}, `current` (names the live entry),
-# `gen`, and `lock/` (mkdir lock; one older than a minute is stale). An entry is built under a temp name, moved into
+# `gen`, and `lock/` (lib/lock.sh's lock: rc_lock). An entry is built under a temp name, moved into
 # place and `current` replaced by one rename: a reader sees a whole entry or none. The entry before the live one is
 # kept for readers still copying it; older ones go. The stamp names the remote URL, the base and the base tip this
 # checkout last saw. NOW is the engine's clock (UAK_NOW); a simulated clock turns the cache off unless UAK_READ_CACHE=on.
@@ -219,52 +220,33 @@ rc_gen() {
   rc_line "$RC_DIR/gen" || return 0
   case "$RC_L1" in ''|*[!0-9]*) ;; *) RC_GEN=$RC_L1;; esac
 }
-# The lock is a directory whose `pid` file holds "PID.TOKEN" (UAK-142): the token is unique to one acquisition (RC_TOKEN).
-# A holder that is not alive (kill -0) is cleared at once; a lock older than a minute goes too (another host, a recycled
-# pid, a holder alive but slow). A lock whose pid file is not written yet is a live one. Clearing is done by one waiter at
-# a time: whoever makes `lock.reap` (mkdir, atomic, held for a few file operations; one older than a minute is stuck and
-# removed) judges the lock AGAIN under it and removes it only if it still holds what the waiter judged stale. Before
-# publishing and before unlocking a holder checks its token is still in the lock: one that was cleared as slow neither
-# publishes nor removes the lock of whoever took it after. The window left is the few instructions between that check
-# and the removal; it cannot be closed with directories alone.
-rc_pidline() { RC_PL=; [ ! -f "$RC_DIR/lock/pid" ] || IFS= read -r RC_PL 2>/dev/null < "$RC_DIR/lock/pid" || :; RC_PL=${RC_PL%$'\r'}; }
-# rc_reap LINE MODE: LINE is the pid file judged stale; MODE dead (its pid is not alive) or age (the lock is a minute old).
+# The lock and the temp folders (UAK-292): mkdir is not exclusive under the Rust coreutils (uutils up to 0.10, Ubuntu
+# 26.04: it exits 0 when the folder is there by the time it ends), so two writers both "made" the lock of UAK-142 (a
+# `pid` file holding PID.TOKEN, a reaper behind `lock.reap`) and a reaper could remove a live holder's lock. The lock is
+# now lib/lock.sh's, and every temp folder is made by its uak_dir_new. Before publishing and before unlocking a holder
+# checks that its name is still in the lock: one that was cleared as a dead holder's (a recycled pid where the process
+# start is not read, Git Bash) neither publishes nor removes the lock of whoever took it after.
+# rc_reap: a `lock.reap` a kit before UAK-292 left, the lock of its reaper (this one takes none: lib/lock.sh breaks a dead
+# holder itself, one rm of the holder's own name). One older than a minute is a dead reaper's and is removed; a younger
+# one may be an older kit at work: left, it changes nothing here. A builtin test when there is none.
 rc_reap() {
-  local line=$1 mode=$2 pid
-  if ! mkdir "$RC_DIR/lock.reap" 2>/dev/null; then
-    [ -z "$(find "$RC_DIR/lock.reap" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$RC_DIR/lock.reap" 2>/dev/null || :
-    return 1
-  fi
-  rc_pidline
-  if [ "$RC_PL" = "$line" ]; then
-    pid=${line%%.*}
-    case "$mode" in
-      dead) case "$pid" in ''|*[!0-9]*) ;; *) kill -0 "$pid" 2>/dev/null || rm -rf "$RC_DIR/lock" 2>/dev/null;; esac;;
-      *) [ -z "$(find "$RC_DIR/lock" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rm -rf "$RC_DIR/lock" 2>/dev/null;;
-    esac
-  fi
-  rmdir "$RC_DIR/lock.reap" 2>/dev/null || rm -rf "$RC_DIR/lock.reap" 2>/dev/null || :
+  [ -d "$RC_DIR/lock.reap" ] || return 0
+  [ -z "$(find "$RC_DIR/lock.reap" -maxdepth 0 -mmin +1 2>/dev/null)" ] || rmdir "$RC_DIR/lock.reap" 2>/dev/null || :
 }
+# rc_lock: the lock of lib/lock.sh (UAK-292), which does not trust mkdir to be exclusive (why: its header): held once
+# this process's own name is the only one in `lock/`. A holder whose process is gone is broken at once; an empty lock
+# (a taker killed before its name or after taking it out) once it is 30 s old; a live holder never, however long it
+# holds. UAK_RC_SPINS looks of 0.1 s (default 50: 5 s), then 1: the caller does without the cache. A lock of an older
+# kit (`pid` holding PID.TOKEN) is judged by that PID. Fails, never stops the command, when lock.sh cannot be read.
 rc_lock() {
-  local i=0 pid
-  RC_TOKEN=
-  while ! mkdir "$RC_DIR/lock" 2>/dev/null; do
-    rc_pidline
-    pid=${RC_PL%%.*}
-    case "$pid" in
-      ''|*[!0-9]*) ;;
-      *) if ! kill -0 "$pid" 2>/dev/null; then if rc_reap "$RC_PL" dead; then i=0; continue; fi; fi;;
-    esac
-    i=$((i + 1))
-    if [ "$i" -ge "${UAK_RC_SPINS:-100}" ]; then rc_reap "$RC_PL" age || :; return 1; fi
-    sleep 0.05 2>/dev/null || sleep 1
-  done
-  RC_TOKEN=$$.$RANDOM$RANDOM
-  printf '%s\n' "$RC_TOKEN" > "$RC_DIR/lock/pid" 2>/dev/null || :
+  declare -F uak_lock_take >/dev/null || . "${UAK_BIN:-}/lib/lock.sh" 2>/dev/null || return 1
+  rc_reap
+  uak_lock_take "$RC_DIR/lock" "${UAK_RC_SPINS:-50}" 30 2>/dev/null
 }
-# rc_held: the lock still holds this process's token (it was not cleared and retaken).
-rc_held() { [ -n "${RC_TOKEN:-}" ] || return 1; rc_pidline; [ "$RC_PL" = "$RC_TOKEN" ]; }
-rc_unlock() { if rc_held; then rm -rf "$RC_DIR/lock" 2>/dev/null || :; fi; RC_TOKEN=; }
+# rc_held: this process's name is still in the lock (it was not cleared as a dead holder's and the lock retaken).
+rc_held() { declare -F uak_lock_held >/dev/null && uak_lock_held "$RC_DIR/lock"; }
+# rc_unlock: takes this process's name out, and the lock with it if it is empty; a name already cleared removes nothing.
+rc_unlock() { ! declare -F uak_lock_drop >/dev/null || uak_lock_drop "$RC_DIR/lock" || :; }
 # rc_bump: one more write of this clone (under the lock).
 rc_bump() { rc_gen; printf '%s\n' $((RC_GEN + 1)) > "$RC_DIR/.gen-$$" 2>/dev/null && mv "$RC_DIR/.gen-$$" "$RC_DIR/gen" 2>/dev/null || :; }
 # rc_basetip: RC_BASETIP, the base's tip as this checkout last saw it (a push or fetch of the base moves it). The base
@@ -297,7 +279,11 @@ rc_get() {
   [ "$RC_URL" = "${REMOTE_URL:-}" ] && [ "$RC_BASE" = "${BASE:-}" ] || return 1
   rc_basetip; [ "$RC_BT" = "$RC_BASETIP" ] || return 1
   [ "$RC_TTL" -gt 0 ] && [ "$NOW" -ge "$RC_AT" ] && [ $((NOW - RC_AT)) -lt "$RC_TTL" ] || return 1
-  [ -d "$cur/tx/.git" ] && mkdir "$TX" 2>/dev/null && cp -R "$cur/tx/." "$TX/" 2>/dev/null || { rm -rf "$TX"; return 1; }
+  [ -d "$cur/tx/.git" ] || return 1
+  # TX made by uak_dir_new (lib/lock.sh): a folder that was there, or that another process also "made", is not ours.
+  declare -F uak_dir_new >/dev/null || . "${UAK_BIN:-}/lib/lock.sh" 2>/dev/null || return 1
+  uak_dir_new "$TX" || return 1
+  cp -R "$cur/tx/." "$TX/" 2>/dev/null || { rm -rf "$TX"; return 1; }
   # A whole, clean clone at a commit, or a miss: an entry that is empty, cut short or pruned meanwhile is never used.
   if [ ! -d "$TX/.git" ] || ! git -C "$TX" rev-parse -q --verify HEAD >/dev/null 2>&1 ||
      [ -n "$(git -C "$TX" status --porcelain --untracked-files=no 2>/dev/null)" ]; then rm -rf "$TX"; return 1; fi
@@ -323,7 +309,10 @@ rc_put() {
   tmp=$RC_DIR/.tmp-$$-${RANDOM:-0}
   rc_basetip
   tip=$(git -C "$tx" rev-parse -q --verify HEAD 2>/dev/null) && cache_sha "$tip" || return 1
-  mkdir "$tmp" 2>/dev/null && mkdir "$tmp/tx" && cp -R "$tx/." "$tmp/tx/" 2>/dev/null || { rm -rf "$tmp"; return 1; }
+  # The temp folder is new and this process's alone (uak_dir_new); its tx is made by the copy (one process).
+  declare -F uak_dir_new >/dev/null || . "${UAK_BIN:-}/lib/lock.sh" 2>/dev/null || return 1
+  uak_dir_new "$tmp" || return 1
+  cp -R "$tx" "$tmp/tx" 2>/dev/null || { rm -rf "$tmp"; return 1; }
   printf 'uak-read-cache %s at %s ttl %s\nremote %s\nbase %s\nbasetip %s\ntip %s\n' "$RC_FORMAT" "$NOW" "$ttl" "${REMOTE_URL:-}" "${BASE:-}" "$RC_BASETIP" "$tip" > "$tmp/stamp" || { rm -rf "$tmp"; return 1; }
   rc_lock || { rm -rf "$tmp"; return 1; }
   rc_gen
