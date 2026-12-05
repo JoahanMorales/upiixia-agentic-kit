@@ -173,32 +173,25 @@ wt_rv_mark() { # $1 admin dir, $2 id, $3 common, $4 path, $5 tip, $6 state
   printf 'UAK-Review: %s\nCommon: %s\nPath: %s\nTip: %s\nState: %s\n' "$2" "$3" "$4" "$5" "$6" > "$1/uak-review.tmp.$$" &&
     mv -f "$1/uak-review.tmp.$$" "$1/uak-review"
 }
-wt_rv_unlock() { [ -z "$RV_LOCK" ] || { rm -f "$RV_LOCK/pid" "$RV_LOCK/what"; rmdir "$RV_LOCK" 2>/dev/null; RV_LOCK=; }; }
-# One run per task's review checkout at a time: a lock folder (mkdir is atomic) in the project's git directory, with the
-# run's pid. A lock whose process is gone is a killed run's: what it was making ($RV_STALE_PATH at $RV_STALE_TIP) is read,
-# then the lock is taken over. A lock with no pid yet is a run that just started, for a minute.
-RV_STALE_PATH= RV_STALE_TIP= RV_HOLDER=
-wt_rv_lock() { # $1 lock dir
-  local lk=$1 pid try
-  for try in 1 2 3; do
-    if mkdir "$lk" 2>/dev/null; then
-      RV_LOCK=$lk; trap 'wt_rv_unlock' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
-      printf '%s\n' "$$" > "$lk/pid"; return 0
-    fi
-    pid=$(sed -n 1p "$lk/pid" 2>/dev/null | tr -cd '0-9')
-    RV_HOLDER=${pid:-starting}
-    if [ -n "$pid" ]; then kill -0 "$pid" 2>/dev/null && return 1
-    else [ -n "$(find "$lk" -maxdepth 0 -mmin +1 2>/dev/null)" ] || return 1; fi
-    # A killed run's lock: moved aside (a rename, so two runs do not both take it over), then read and removed.
-    mv "$lk" "$lk.stale.$$" 2>/dev/null || continue
-    # Another run may have taken the lock over and made it again in between: then it is that run's, put back.
-    if [ "$(sed -n 1p "$lk.stale.$$/pid" 2>/dev/null | tr -cd '0-9')" != "$pid" ]; then
-      [ -e "$lk" ] || mv "$lk.stale.$$" "$lk" 2>/dev/null; RV_HOLDER=starting; return 1
-    fi
-    RV_STALE_PATH=$(wt_marker_field "$lk.stale.$$/what" Path); RV_STALE_TIP=$(wt_marker_field "$lk.stale.$$/what" Tip)
-    rm -f "$lk.stale.$$/pid" "$lk.stale.$$/what"; rmdir "$lk.stale.$$" 2>/dev/null
-  done
-  return 1
+# One run per task's review checkout at a time, from before the first look at the path to the final marker: the kit's
+# shared lock (lib/lock.sh), in the project's git directory. Why: this lock was a private mkdir with a pid file, and
+# mkdir is not exclusive under the Rust coreutils of Ubuntu 26.04 (lock.sh's header): in CI two runs both "made" it, both
+# found no checkout, and the second one's git worktree add failed with "fatal: ... already exists" (run 47487370264).
+# The library also judges a holder dead only by its own name file (pid and start time) and waits for an empty lock
+# (a taker before its name) for 30 s, where the private lock moved a lock aside and could take a live run's.
+# What a run is making is written beside the lock (RV_MAKING: Path, Tip) from just before git worktree add until the
+# marker is in git's metadata; only a holder reads or writes it, so a holder that finds it knows the run that wrote it
+# ended before its marker (killed, or stopped by an error): what it was making ($RV_STALE_PATH at $RV_STALE_TIP) may be a half-made checkout.
+RV_STALE_PATH= RV_STALE_TIP= RV_HOLDER= RV_MAKING=
+wt_rv_lock() { # $1 lock dir; 0 held, 1 another run holds it (RV_HOLDER), 2 the lock cannot be used
+  local lk=$1 f rc=0
+  # Twenty looks, 0.1 s apart: two runs that "made" the lock at once leave one holder by the second look (lock.sh).
+  uak_lock_take "$lk" 20 || rc=$?
+  [ "$rc" -eq 0 ] && { RV_LOCK=$lk; return 0; }
+  RV_HOLDER=starting
+  for f in "$lk"/o.*; do [ -f "$f" ] || continue; f=${f##*/o.}; RV_HOLDER=${f%%.*}; break; done
+  [ "$rc" -eq 1 ] && return 1
+  return 2
 }
 # The removal of a review checkout proven this command's ($RV_ADMIN set by wt_rv_proof): the checks of wt rm --review,
 # and the reviewer's own files (untracked, not ignored) are kept unless --drop-untracked. $1 root, $2 path, $3 id, $4 drop
@@ -384,8 +377,15 @@ EOF_WT
     if [ ! -L "$path" ] && [ ! -e "$path" ] && [ "$rv_rm" = no ]; then mkdir -p "$(dirname "$path")" || die "Cannot create $(wt_q "$(dirname "$path")")."; fi
     pp=$(wt_phys "$(dirname "$path")") && path="$pp/$(basename "$path")"
     lower=$(printf '%s' "$id" | tr 'A-Z' 'a-z')
-    wt_rv_lock "$common/uak-review-$lower.lock" || {
+    . "$(dirname "$WT_SELF")/lib/lock.sh" 2>/dev/null && declare -F uak_lock_take >/dev/null ||
+      die "The kit's lock library is missing ($(wt_q "$(dirname "$WT_SELF")/lib/lock.sh")): reinstall the kit with install.sh --update."
+    trap 'uak_lock_exit' EXIT; trap 'exit 130' INT; trap 'exit 143' TERM
+    rv_rc=0; wt_rv_lock "$common/uak-review-$lower.lock" || rv_rc=$?
+    [ "$rv_rc" -ne 1 ] || {
       say "WT_REVIEW_BUSY: another wt review $id is running (pid $RV_HOLDER) on $(wt_q "$path"). Wait for it to end, then run the same command again; it reuses that checkout." >&2; exit 3; }
+    [ "$rv_rc" -eq 0 ] || die "Could not take the lock $(wt_q "$common/uak-review-$lower.lock") (no space or no permission there?): nothing was touched."
+    RV_MAKING="$common/uak-review-$lower.making"
+    if [ -f "$RV_MAKING" ]; then RV_STALE_PATH=$(wt_marker_field "$RV_MAKING" Path); RV_STALE_TIP=$(wt_marker_field "$RV_MAKING" Tip); fi
     [ ! -L "$path" ] || die "$(wt_q "$path") is a symbolic link, not a review checkout this command made: nothing was touched, neither the link nor what it points to. Move the link away (rm $(wt_q "$path")), then run the same command again."
     # A run killed halfway: its lock named this path and commit; a worktree of this project there with no ready marker and
     # that commit checked out (or none yet) is the half-made one, removed before anything else.
@@ -400,6 +400,7 @@ EOF_WT
         say "wt: removed the half-made review checkout a killed run left at $(wt_q "$path")." >&2
       fi
     fi
+    rm -f "$RV_MAKING"
     if [ "$rv_rm" = yes ]; then
       if [ ! -e "$path" ] && ! wt_rv_known "$root" "$common" "$path"; then say "WT_REVIEW_NONE: no review checkout of $id at $(wt_q "$path"): nothing to remove."; exit 0; fi
       wt_rv_proof "$common" "$path" "$id" ||
@@ -450,12 +451,13 @@ EOF_WT
         die "$(wt_q "$path") holds an earlier hand-in of $id ($(printf '%.7s' "$RV_TIP")); the handed-in commit is now $(printf '%.7s' "$tip"). Remove it, then make it again: bash .uak/bin/wt review $id --rm && bash .uak/bin/wt review $id"
       fi
     fi
-    printf 'Path: %s\nTip: %s\n' "$path" "$tip" > "$RV_LOCK/what"
+    printf 'Path: %s\nTip: %s\n' "$path" "$tip" > "$RV_MAKING" || die "Could not write $(wt_q "$RV_MAKING"): nothing was made."
     # No files yet, the marker first, then the files: a run killed at any point leaves a checkout the next run proves its own.
-    git -C "$root" worktree add -q --detach --no-checkout "$path" "$tip" || die "Could not create the review checkout $(wt_q "$path"). If git says it is already registered, git keeps a record there that wt review did not make: look at git -C $(wt_q "$root") worktree list (git worktree prune clears records whose folder is gone)."
+    git -C "$root" worktree add -q --detach --no-checkout "$path" "$tip" || { rm -f "$RV_MAKING"; die "Could not create the review checkout $(wt_q "$path"). If git says it is already registered, git keeps a record there that wt review did not make: look at git -C $(wt_q "$root") worktree list (git worktree prune clears records whose folder is gone)."; }
     admin=$(git -C "$path" rev-parse --absolute-git-dir 2>/dev/null) && admin=$(wt_phys "$admin") &&
       [ "$(dirname "$admin")" = "$common/worktrees" ] || die "Git put the metadata of $(wt_q "$path") outside $(wt_q "$common/worktrees"); nothing is recorded."
     wt_rv_mark "$admin" "$id" "$common" "$path" "$tip" making || die "Could not write the marker in $(wt_q "$admin")."
+    rm -f "$RV_MAKING"   # the marker proves it from here on
     git -C "$path" reset -q --hard "$tip" || die "Could not check out $tip in $(wt_q "$path"); the next wt review $id clears it."
     wt_link_env "$root" "$path"
     wt_rv_mark "$admin" "$id" "$common" "$path" "$tip" ready || die "Could not write the marker in $(wt_q "$admin")."

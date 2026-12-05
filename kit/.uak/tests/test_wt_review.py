@@ -15,11 +15,12 @@ import concurrent.futures
 import os
 import re
 import shutil
+import subprocess
 import tempfile
 import time
 from pathlib import Path
 
-from test_hack import Runner, expect, resolve_binary
+from test_hack import Failure, Runner, expect, resolve_binary
 
 SHARED = {}
 TASK = "HACK-001"
@@ -268,22 +269,23 @@ def leftovers_and_concurrent_runs(r):
     shutil.rmtree(path)
     rm = wt(r, f, "review", TASK, "--rm")
     expect(rm.returncode == 0 and not listed(r, f, path), "the record cleared: " + text(rm))
-    # A run killed halfway: its lock (a dead process) and a checkout with no files yet. The next run finds both.
+    # A run killed halfway: its lock (lib/lock.sh's name of a dead process), what it was making (written beside the lock
+    # until its marker) and a checkout with no files yet. The next run finds all three.
     common = Path(r.g(f.clones[1], "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip())
     dead = r.run([r.bash, "-c", "( : ) & p=$!; wait $p; echo $p"]).stdout.strip()
     lock = common / "uak-review-hack-001.lock"
     lock.mkdir()
-    (lock / "pid").write_bytes(dead.encode() + b"\n")
+    (lock / ("o.%s.1" % dead)).write_bytes(b"")
     phys = r.run([r.bash, "-c", 'mkdir -p "$1" && cd "$1" && pwd -P', "x", str(path.parent)]).stdout.strip() + "/" + path.name
-    (lock / "what").write_bytes(("Path: %s\nTip: %s\n" % (phys, f.tip)).encode("utf-8"))
+    making = common / "uak-review-hack-001.making"
+    making.write_bytes(("Path: %s\nTip: %s\n" % (phys, f.tip)).encode("utf-8"))
     r.g(f.clones[1], "worktree", "add", "-q", "--detach", "--no-checkout", path, f.tip)
     healed = wt(r, f, "review", TASK)
     ht = text(healed)
     expect(healed.returncode == 0 and "killed" in ht and (path / "src/one.txt").is_file(), "the half-made one is remade: " + ht)
-    expect(not lock.exists(), "the lock is released")
-    # A lock just taken by another run (its pid not written yet): refused with the next step, nothing touched.
+    expect(not lock.exists() and not making.exists(), "the lock is released, and what it was making is gone")
+    # A lock just made by another run (its name not written yet: an empty lock): refused with the next step, nothing touched.
     lock.mkdir()
-    (lock / "pid").write_bytes(b"")
     busy = wt(r, f, "review", TASK, "--rm")
     bt = text(busy)
     expect(busy.returncode == 3 and "WT_REVIEW_BUSY" in bt and "again" in bt and path.is_dir(), "busy: " + bt)
@@ -292,6 +294,215 @@ def leftovers_and_concurrent_runs(r):
     lock.rmdir()
     cleanup(r, f)
     return "one of two made it, deleted folder remade, killed run healed, busy lock respected"
+
+
+# Stand-ins first on PATH for one_lock_holds_look_decide_make_and_mark. mkdir: the Rust coreutils' (uutils up to 0.10,
+# Ubuntu 26.04, the CI runners: lib/lock.sh's header): it checks that the path is absent, then exits 0 when the folder is
+# there by the time it ends, so two callers can both "make" it. With UAK_TEST_MKDIR_BARRIER set, a folder whose last part
+# matches UAK_TEST_MKDIR_RACE waits after the check until a second caller passed it too (forced, not by luck).
+MKDIR_STANDIN = """#!/bin/sh
+case "$#:$1" in 1:-*|1:) exec "@REAL@" "$@";; 1:*) ;; *) exec "@REAL@" "$@";; esac
+if [ -e "$1" ]; then printf "mkdir: cannot create directory '%s': File exists\\n" "$1" >&2; exit 1; fi
+b=${1##*/}
+if [ -n "${UAK_TEST_MKDIR_BARRIER:-}" ] && case "$b" in ${UAK_TEST_MKDIR_RACE:-*}) true;; *) false;; esac; then
+  printf '%s\\n' "$$" >> "$UAK_TEST_MKDIR_BARRIER"; j=0
+  while :; do
+    n=0; while IFS= read -r x; do n=$((n + 1)); done < "$UAK_TEST_MKDIR_BARRIER"
+    [ "$n" -lt 2 ] && [ "$j" -lt 400 ] || break
+    j=$((j + 1)); sleep 0.05 2>/dev/null || sleep 1
+  done
+fi
+"@REAL@" "$1" 2>/dev/null || [ -d "$1" ]
+"""
+# git: the real one (an absolute path: no recursion). A run with UAK_TEST_GIT_HOLD (a folder) stops at UAK_TEST_GIT_AT,
+# writes its pid in HOLD/entered, and goes on when HOLD/release exists (60 s at most): before-add, before git worktree add;
+# after-add, after it (the folder there, no marker yet); before-ready, after the files are checked out (marker "making").
+GIT_STANDIN = """#!/bin/sh
+h=${UAK_TEST_GIT_HOLD:-}
+hold() { printf '%s\\n' "$$" >> "$h/entered"; j=0
+  while [ ! -e "$h/release" ] && [ "$j" -lt 1200 ]; do j=$((j + 1)); sleep 0.05 2>/dev/null || sleep 1; done; }
+if [ -n "$h" ]; then
+  case "${UAK_TEST_GIT_AT:-}: $* " in
+    "before-add:"*" worktree add "*) hold; exec "@REAL@" "$@";;
+    "after-add:"*" worktree add "*) "@REAL@" "$@"; rc=$?; hold; exit $rc;;
+    "before-ready:"*" reset -q --hard "*) "@REAL@" "$@"; rc=$?; hold; exit $rc;;
+  esac
+fi
+exec "@REAL@" "$@"
+"""
+# Each run of wt with the stand-ins first on PATH (cygpath -u: a Windows path in PATH is not read by Git Bash).
+LAUNCH = 'PATH="$(cygpath -u "$SHIM" 2>/dev/null || printf "%s" "$SHIM"):$PATH"; exec bash .uak/bin/wt "$@"'
+
+
+def standins(r, f):
+    if getattr(f, "standins", None):
+        return f.standins
+    d = f.base / "standins"
+    d.mkdir(parents=True, exist_ok=True)
+    real_mkdir = r.run([r.bash, "-c", "command -v mkdir"]).stdout.strip()
+    real_git = r.run([r.bash, "-c", 'cygpath -u "$1" 2>/dev/null || printf "%s" "$1"', "x", r.git]).stdout.strip()
+    expect(real_mkdir.startswith("/") and real_git.startswith("/"), "the real tools: %r %r" % (real_mkdir, real_git))
+    for name, body, real in (("mkdir", MKDIR_STANDIN, real_mkdir), ("git", GIT_STANDIN, real_git)):
+        p = d / name
+        p.write_text(body.replace("@REAL@", real), encoding="utf-8", newline="\n")
+        p.chmod(p.stat().st_mode | 0o111)
+    probe = f.base / "standin-probe"
+    out = r.run([r.bash, "-c", 'PATH="$(cygpath -u "$SHIM" 2>/dev/null || printf "%s" "$SHIM"):$PATH"; command -v mkdir; '
+                 'command -v git; mkdir "$1" && echo made; mkdir "$1" || echo refused; rmdir "$1"; git --version',
+                 "x", probe.as_posix()], env={"SHIM": d.as_posix()}, allowed=None).stdout.splitlines()
+    expect(len(out) == 5 and out[0].endswith("standins/mkdir") and out[1].endswith("standins/git")
+           and out[2:4] == ["made", "refused"] and out[4].startswith("git version"), "the stand-ins run first on PATH: %r" % out)
+    f.standins = d
+    return d
+
+
+class Runs:
+    """wt runs started at once (Popen), the stand-ins first on PATH; every one ended (its process group killed) on exit."""
+
+    def __init__(self, r, f):
+        self.r, self.f, self.procs = r, f, []
+
+    def start(self, *args, **extra):
+        env = self.r.env.copy()
+        env.update({"UAK_AGENT": "agent-2", "UAK_REMOTE": "origin", "UAK_HUMAN": "", "UAK_NOW": "1000020",
+                    "SHIM": standins(self.r, self.f).as_posix()})
+        env.update(extra)
+        out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
+        p = subprocess.Popen([self.r.bash, "-c", LAUNCH, "x", *map(str, args)], cwd=self.f.clones[1], env=env,
+                             stdout=out, stderr=err, **kw)
+        p.files = (out, err)
+        self.procs.append(p)
+        return p
+
+    def finish(self, p, seconds=120):
+        try:
+            rc = p.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            self.kill(p)
+            raise Failure("a wt review run did not end in %d s" % seconds)
+        out, err = p.files
+        out.seek(0)
+        err.seek(0)
+        p.result = (rc, out.read().decode("utf-8", "replace"), err.read().decode("utf-8", "replace"))
+        return p.result
+
+    def kill(self, p):
+        if p.poll() is None:
+            if os.name == "nt":
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(p.pid)], capture_output=True)
+            else:
+                try:
+                    os.killpg(p.pid, 9)
+                except OSError:
+                    p.kill()
+            p.wait()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        for p in self.procs:
+            self.kill(p)
+            for fh in p.files:
+                fh.close()
+
+
+def until(cond, seconds=60):
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if cond():
+            return True
+        time.sleep(0.05)
+    return cond()
+
+
+def lines_of(path):
+    return path.read_text(encoding="utf-8").split() if path.exists() else []
+
+
+def whole(r, f, path):
+    """One record in git worktree list --porcelain, the handed-in commit checked out with its files, the marker ready."""
+    expect(len(records(r, f)) == 1, "exactly one record: %s" % records(r, f))
+    expect(head_of(r, path) == f.tip and (path / "src/one.txt").is_file(), "the checkout is whole: %s" % path)
+    expect(not r.g(path, "status", "--porcelain", "--untracked-files=no").stdout.strip(), "no tracked file differs")
+    marker = Path(r.g(path, "rev-parse", "--absolute-git-dir").stdout.strip()) / "uak-review"
+    expect("State: ready" in marker.read_text(encoding="utf-8"), "its marker is final: %s" % marker)
+
+
+def one_lock_holds_look_decide_make_and_mark(r):
+    """Two wt review of one task at once (CI run 47487370264, Ubuntu 26.04: the second run's git worktree add failed with
+    "fatal: ... already exists"): mkdir is not exclusive there, so the private lock was "made" by both. Forced on every
+    system: the stand-in mkdir lets both runs pass the lock's check, and the first run to reach git worktree add stops
+    there; only one may ever reach it. Then a second run started while the first is stopped before the add, after the
+    add (folder, no marker) and after the checkout (marker "making"): told WT_REVIEW_BUSY (exit 3), the half-made
+    checkout untouched. Then 6 runs at once, 10 rounds: one checkout, every exit 0 or 3, never a git fatal."""
+    f = shared(r)
+    cleanup(r, f)
+    path = review_path(f)
+    standins(r, f)
+    work = f.base / "lock-race"
+    shutil.rmtree(work, ignore_errors=True)
+    work.mkdir()
+    # 1. Both runs "make" the lock at once; the first to reach git worktree add waits there until the other has ended
+    # or reached it too.
+    hold, barrier = work / "both", work / "both.barrier"
+    hold.mkdir()
+    with Runs(r, f) as runs:
+        env = {"UAK_TEST_MKDIR_BARRIER": barrier.as_posix(), "UAK_TEST_MKDIR_RACE": "uak-review-*.lock",
+               "UAK_TEST_GIT_HOLD": hold.as_posix(), "UAK_TEST_GIT_AT": "before-add"}
+        pair = [runs.start("review", TASK, **env), runs.start("review", TASK, **env)]
+        reached = until(lambda: lines_of(hold / "entered") and
+                        (any(p.poll() is not None for p in pair) or len(lines_of(hold / "entered")) >= 2))
+        (hold / "release").write_bytes(b"")
+        both = [runs.finish(p) for p in pair]
+    shown = ["rc %d %s %s" % (rc, o[-300:], e[-500:]) for rc, o, e in both]
+    expect(reached, "a run reached git worktree add: %s" % shown)
+    expect(len(lines_of(barrier)) == 2, "both runs passed the lock's mkdir check together: %s" % lines_of(barrier))
+    expect(not any("fatal:" in o + e for _, o, e in both), "never a git fatal: %s" % shown)
+    expect(len(lines_of(hold / "entered")) == 1, "only one run reached git worktree add: %s" % shown)
+    made = [b for b in both if b[0] == 0 and "made a detached checkout" in b[2]]
+    other = [b for b in both if b not in made]
+    expect(len(made) == 1 and ((other[0][0] == 3 and "WT_REVIEW_BUSY" in other[0][2]) or
+                               (other[0][0] == 0 and "reusing" in other[0][2])), "one made it, the other told: %s" % shown)
+    whole(r, f, path)
+    cleanup(r, f)
+    # 2. A second run while the first is stopped in its critical section.
+    for at in ("before-add", "after-add", "before-ready"):
+        hold = work / at
+        hold.mkdir()
+        with Runs(r, f) as runs:
+            first = runs.start("review", TASK, UAK_TEST_GIT_HOLD=hold.as_posix(), UAK_TEST_GIT_AT=at)
+            expect(until(lambda: lines_of(hold / "entered") or first.poll() is not None) and first.poll() is None,
+                   "%s: the first run stops there: %s" % (at, first.poll() is not None and runs.finish(first)))
+            folder = path.exists()
+            rc, o, e = runs.finish(runs.start("review", TASK))
+            expect(rc == 3 and "WT_REVIEW_BUSY" in e and "fatal:" not in o + e, "%s: the second run is told: rc %d %s %s" % (at, rc, o, e))
+            expect(path.exists() == folder and first.poll() is None, "%s: the first run's checkout untouched" % at)
+            if at != "before-add":
+                expect(len(records(r, f)) == 1, "%s: git's record of it kept: %s" % (at, records(r, f)))
+            (hold / "release").write_bytes(b"")
+            rc1, o1, e1 = runs.finish(first)
+        expect(rc1 == 0 and "made a detached checkout" in e1 and "fatal:" not in o1 + e1, "%s: the first made it: %s %s" % (at, o1, e1))
+        whole(r, f, path)
+        again = wt(r, f, "review", TASK)
+        expect(again.returncode == 0 and "reusing" in text(again), "%s: then reused: %s" % (at, text(again)))
+        cleanup(r, f)
+    # 3. Six at once, ten rounds.
+    for n in range(10):
+        with Runs(r, f) as runs:
+            res = [runs.finish(p) for p in [runs.start("review", TASK) for _ in range(6)]]
+        shown = ["rc %d %s" % (rc, (o + e)[-300:]) for rc, o, e in res]
+        expect(all(rc in (0, 3) for rc, _, _ in res) and not any("fatal:" in o + e for _, o, e in res),
+               "round %d: every exit 0 or 3, no git fatal: %s" % (n + 1, shown))
+        expect(sum(1 for rc, _, e in res if rc == 0 and "made a detached checkout" in e) == 1, "round %d: one made it: %s" % (n + 1, shown))
+        expect(all("reusing" in e or "made a detached" in e for rc, _, e in res if rc == 0), "round %d: the others reused: %s" % (n + 1, shown))
+        whole(r, f, path)
+        cleanup(r, f)
+    lock = Path(r.g(f.clones[1], "rev-parse", "--path-format=absolute", "--git-common-dir").stdout.strip()) / "uak-review-hack-001.lock"
+    expect(not lock.exists(), "no lock left: %s" % (list(lock.iterdir()) if lock.exists() else ""))
+    shutil.rmtree(work, ignore_errors=True)
+    return "both made the lock, one reached git worktree add; busy before, during and after the add; 6 x 10 rounds"
 
 
 def records(r, f, clone=1):
@@ -431,7 +642,7 @@ def the_four_reviewer_agents_say_wt_review(r):
 
 
 TESTS = [wt_review_makes_a_checkout_of_the_handed_in_sha, wt_review_rm_removes_it, only_its_own_checkout_is_ever_removed,
-         leftovers_and_concurrent_runs, a_deleted_folder_is_cleared_whatever_form_git_prints, bad_ids_are_refused,
+         leftovers_and_concurrent_runs, one_lock_holds_look_decide_make_and_mark, a_deleted_folder_is_cleared_whatever_form_git_prints, bad_ids_are_refused,
          the_force_refusal_names_the_path,
          wt_shows_a_refused_agent_value, the_four_reviewer_agents_say_wt_review]
 
