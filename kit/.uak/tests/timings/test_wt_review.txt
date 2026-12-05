@@ -1,0 +1,3 @@
+# UAK-270: one shared fixture (a bare remote, two clones, a hand-in) and about 60 runs of wt and git; provisional, 21-25 s on a loaded 6-core Linux machine; Windows estimated from test_wt_refused_identity (44 s here, 86 s there) with room for worktree adds
+ci 40
+windows 150
