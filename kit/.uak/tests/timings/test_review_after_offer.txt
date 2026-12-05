@@ -1,0 +1,3 @@
+# UAK-289: placeholder until measured
+ci 60
+windows 150
