@@ -244,6 +244,32 @@ next_ahead() {
     fi
   done
 }
+# What an author added to its own task (UAK-279): one line from the record's `Extended: ENTRY | NAME | EPOCH | WHY` lines
+# (uak extend, UAK-278), EXT_LINE, empty when there are none. What an author typed is shown, never trusted: every control
+# byte (ESC, a CR, DEL, the C1 ones) is a ?, an entry is cut at 120 characters, a name at 60, a why at 160, and five entries
+# are shown, the rest counted. Only the shell reads it (no process), as print_task is the hot path of status; done puts the
+# same line in its message to the reviewer.
+status_extended() { # $1 the task record
+  local line rest e nm w n=0 shown=
+  EXT_LINE=
+  [ -f "$1" ] || return 0
+  while IFS= read -r line || [ -n "$line" ]; do
+    case "$line" in 'Extended: '*) ;; *) continue;; esac
+    n=$((n + 1)); [ "$n" -le 5 ] || continue
+    rest=${line#Extended: }
+    e=${rest%% | *}; rest=${rest#"$e"}; rest=${rest# | }
+    nm=${rest%% | *}; rest=${rest#"$nm"}; rest=${rest# | }
+    rest=${rest#*" | "}; w=$rest
+    [ "${#e}" -le 120 ] || e="${e:0:120}..."; [ "${#nm}" -le 60 ] || nm="${nm:0:60}..."; [ "${#w}" -le 160 ] || w="${w:0:160}..."
+    # kit-lint: ok (every string was cut to 163 characters at most just above)
+    e=${e//[[:cntrl:]]/?}; nm=${nm//[[:cntrl:]]/?}; w=${w//[[:cntrl:]]/?}
+    e=${e//$'\xc2'[$'\x80'-$'\x9f']/?}; nm=${nm//$'\xc2'[$'\x80'-$'\x9f']/?}; w=${w//$'\xc2'[$'\x80'-$'\x9f']/?}
+    shown="$shown${shown:+; }$e (${nm:-?}: ${w:-?})"
+  done < "$1"
+  [ "$n" -gt 0 ] || return 0
+  [ "$n" -le 5 ] || shown="$shown; and $((n - 5)) more"
+  EXT_LINE="Paths extended by the author: $shown"
+}
 print_task() {
   # Direct reads (fv), no state cache: handoff prints this inside its own transaction, after writing.
   local away updated
@@ -258,7 +284,9 @@ print_task() {
     fv "$RECORD" PR; [ -z "$FV" ] || say "PR: $FV"
     fv "$RECORD" Task-Tip; [ -z "$FV" ] || say "Task-Tip: $FV"
     if [ -f "$BACKLOG" ] && awk -v id="$ID" '/^## / && $2==id {f=1} END {exit !f}' "$BACKLOG"; then
-      say "Paths: $(task_field Paths)"; say "Verify: $(task_field Verify)"
+      say "Paths: $(task_field Paths)"
+      status_extended "$RECORD"; [ -z "$EXT_LINE" ] || say "$EXT_LINE"
+      say "Verify: $(task_field Verify)"
       status_reads "$st"
       task_criteria
     fi

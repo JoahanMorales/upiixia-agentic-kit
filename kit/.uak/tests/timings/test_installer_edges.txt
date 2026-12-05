@@ -1,0 +1,5 @@
+# measured 2026-12-04 47416304901
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 21.3 s (47416304901), macos 52.4 s (47416304901)
+# windows 150 is an estimate: run 47416304901 failed there (the loop case), so no Windows time was measured; the fix adds a 0.1 s case
+ci 66
+windows 150
