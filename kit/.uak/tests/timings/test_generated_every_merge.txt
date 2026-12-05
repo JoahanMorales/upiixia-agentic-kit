@@ -1,0 +1,4 @@
+# first estimate (UAK-311), to be measured on the pull request run: Linux runs eight cases with two real merges in
+# parallel (about 50 s on a Jetson); Windows the three cases with no real merge only (WINDOWS_SET)
+ci 90
+windows 30
