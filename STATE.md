@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796462589
+Updated: 1796462710
 AVAILABLE: UAK-281 UAK-286 UAK-294 UAK-295 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-317 UAK-322 UAK-323 
 CLAIMED: UAK-261 UAK-270 UAK-289 UAK-290 UAK-301 UAK-303 UAK-321 
 BLOCKED: -
@@ -23,11 +23,11 @@ UAK-321 | CLAIMED | kit-a49 | until 1796453609 (EXPIRED: release --expired --rea
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796457886 | deadline lease/UAK-270/1796457133 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796460883 | deadline lease/UAK-320/1796459452 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796461946 | deadline lease/UAK-303/1796461854 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796462041 | allow | JoahanMorales | test change: UAK-316 | Why: the truth table's cases move to test_integrate_outside_rows.py: lines of an existing test are removed, none chang
 - 1796462337 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-290 Paths: kit/.uak/bin/lib/status.sh#print_digest, kit/.uak/bin/lib/metrics.py#build,#render, kit/.uak/bin
+- 1796462710 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-290 Paths: kit/.uak/bin/lib/status.sh#print_digest, kit/.uak/bin/lib/metrics.py#build,#render, kit/.uak/bin
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
