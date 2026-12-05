@@ -27,7 +27,7 @@ msg_related() {
 }
 msg_append() {
   # $1 to, $2 kind, $3 task, $4 text
-  local n
+  local n=
   mkdir -p "$TX/inbox"
   [ -f "$TX/$MSG_LOG" ] || printf '%s\n' '# Agent messages' '' \
     'Append-only; use bash .uak/bin/uak msg / inbox. Format: - N | epoch | from | to | kind | task | text' '' > "$TX/$MSG_LOG"
@@ -42,7 +42,7 @@ msg_notify_related() {
   # $1 source task, $2 kind, $3 text.
   # integrated: one message per owner of currently claimed related tasks; free tasks start from main.
   # Why: at Hack-Nation 2026, 194 of 717 messages were duplicate per-task integrated notices.
-  local r owner owners='' tasks
+  local r= owner= owners='' tasks=
   if [ "$2" != integrated ]; then
     tasks=$(msg_related "$1" | sed 's/^/task:/' | tr '\n' ',' | sed 's/,$//')
     [ -z "$tasks" ] || msg_append "$tasks" "$2" "$1" "$3"
@@ -67,9 +67,9 @@ msg_notify_related() {
 # "H NAME" for names that are humans (a meta/agents Human field, or a bare name like "ana" next to "ana-1").
 # Why (MLB hackathon, v5 week): 67 review requests went to one named reviewer; that reviewer gave the verdict for
 # 14. "Active" meant any message in 3 h, so closed sessions and even a human's own name got picked.
-msg_presence() { local v; v=$(coord_config Presence-Seconds 1800 2>/dev/null); case "$v" in ''|*[!0-9]*) v=1800;; esac; printf '%s' "$v"; }
+msg_presence() { local v=; v=$(coord_config Presence-Seconds 1800 2>/dev/null); case "$v" in ''|*[!0-9]*) v=1800;; esac; printf '%s' "$v"; }
 msg_seen_all() {
-  local f
+  local f=
   # Cached for one re-offer pass (msg_reoffer_reviews): it was computed up to 5 times per REVIEW task.
   if [ -n "${MSG_SEEN_CACHE:-}" ] && [ -f "$MSG_SEEN_CACHE" ]; then cat "$MSG_SEEN_CACHE"; return 0; fi
   set --   # file arguments, safe with spaces in the temp path (Windows profiles)
@@ -111,22 +111,22 @@ msg_away() { msg_seen_all | awk -v n="$1" '$1 == "A" && $2 == n { f = 1 } END { 
 MSG_PICK_REJECTER= MSG_PICK_EXCLUDE=
 # Who rejected the current review of task $2 (not owner $1, not retired); empty otherwise.
 msg_last_rejecter() {
-  local rv="$TX/reviews/$2.md" who
+  local rv="$TX/reviews/$2.md" who=
   [ -f "$rv" ] && [ "$(field "$rv" Verdict)" = reject ] || return 0
   who=$(field "$rv" Reviewer)
   [ -n "$who" ] && [ "$who" != "$1" ] && [ ! -f "$TX/meta/retired/$who.md" ] && printf '%s' "$who"
   return 0
 }
-msg_retired() { local f; for f in "$TX"/meta/retired/*.md; do [ -f "$f" ] && basename "$f" .md; done | tr '\n' ' '; }
+msg_retired() { local f=; for f in "$TX"/meta/retired/*.md; do [ -f "$f" ] && basename "$f" .md; done | tr '\n' ' '; }
 msg_pick_reviewer() {
-  local c busy=' ' retired
+  local c= busy=' ' retired=
   MSG_PICK_REJECTER=
   [ -f "$TX/$MSG_LOG" ] || return 0
   retired=" $(msg_retired) "
   # Only identities the gate lets review (review_identity_eligible): a live claim, the reviewer role, or a task
   # integrated within a day. Why (audit, Oct 2026): offers went to identities with no claim, whose --start was
   # refused, and each one cost a 15-min re-offer window.
-  local elig=' ' st until r win
+  local elig=' ' st= until= r= win=
   win=${REVIEW_LEASE:-86400}; case "$win" in ''|*[!0-9]*) win=86400;; esac; [ "$win" -ge 86400 ] || win=86400
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] || continue
@@ -176,7 +176,7 @@ msg_pick_reviewer() {
 # Why (MLB hackathon, v5 week): median 55 min and p90 11 h from the review request to the verdict; 22 messages
 # were humans or agents asking around "who can review X?".
 msg_reoffer_reviews() {
-  local c id tip owner last offer lt lto who n offered pr lk lu age note seen_t reviewer
+  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer=
   offer=$(coord_config Review-Offer-Seconds 900 2>/dev/null); case "$offer" in ''|*[!0-9]*) offer=900;; esac
   [ "$offer" -gt 0 ] && [ -f "$TX/$MSG_LOG" ] || return 0
   # One pass over the log for every task's review offers, and presence computed once. Why (audit, Oct 2026): 30 REVIEW
@@ -249,14 +249,14 @@ msg_orphans() {
     }' "$TX/$MSG_LOG"
 }
 msg_owned() {
-  local c
+  local c=
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] || continue
     [ "$(field "$c" Owner)" != "$AGENT" ] || field "$c" ID
   done | tr '\n' ' '
 }
 msg_last_read() {
-  local v
+  local v=
   v=$(field "$TX/inbox/read/$AGENT.md" Last)
   case "$v" in ''|*[!0-9]*) v=0;; esac
   printf '%s' "$v"
@@ -275,7 +275,7 @@ msg_select() {
   # The thread of a task an identity just took (claim, handover): its messages since the claim's Thread-Read, even
   # older than the inbox pointer, for one day. Why (audit, Oct 2026): a request "sent to its task, so whoever takes
   # it over reads it" never reached the next owner, whose pointer was already past it.
-  local tread=' ' c tr
+  local tread=' ' c= tr=
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
     tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
@@ -316,12 +316,12 @@ msg_resolve_targets() {
   # 27 tasks imported HACK-001's files and a contract change reached them by hand-picked messages.
   case "$MSG_TO" in
     *,*)
-      local one all=$MSG_TO
+      local one= all=$MSG_TO
       for one in $(printf '%s' "$all" | tr ',' ' '); do MSG_TO=$one; msg_resolve_targets; done
       MSG_TO=$all; return 0;;
     impact:*)
       valid_id "${MSG_TO#impact:}" || die "Invalid target: $MSG_TO"
-      local imp
+      local imp=
       imp=$(bash "$UAK_BIN/map" impact --tasks --backlog "$BACKLOG" "${MSG_TO#impact:}" 2>&1) ||
         die "impact:${MSG_TO#impact:}: $(printf '%s' "$imp" | sed 's/^map: //' | head -n 1)"
       printf '%s\n' "$imp" | grep -E '^[A-Z][A-Z0-9]*-[0-9]+$' | grep -vx "${MSG_TO#impact:}" | sed 's/^/task:/'
@@ -334,7 +334,7 @@ msg_resolve_targets() {
     # A task ID only if it is one; "Ana-1" is an agent (Reap: 4 messages to Ana-N refused as "Invalid ID").
     *) if valid_id "$MSG_TO"; then printf 'task:%s\n' "$MSG_TO"; return 0; fi
       # hack-002 is HACK-002 when that task exists. Why (audit, Oct 2026): it went to a never-seen agent "hack-002".
-      local up; up=$(printf '%s' "$MSG_TO" | tr '[:lower:]' '[:upper:]')
+      local up=; up=$(printf '%s' "$MSG_TO" | tr '[:lower:]' '[:upper:]')
       if valid_id "$up" && { [ -f "$TX/tasks/$up.md" ] || { [ -f "${BACKLOG:-}" ] && grep -Eq "^## $up([[:space:]]|\$)" "$BACKLOG"; }; }; then
         printf 'task:%s\n' "$up"; return 0
       fi
@@ -352,7 +352,7 @@ msg_resolve_targets() {
       printf 'agent:%s\n' "$name"
       # Offline recipient: the message also goes to its live tasks (whoever takes them over reads it), and the sender
       # is told. Why (MLB hackathon): 26 requests and review offers went to identities that never came back.
-      local seen c held=
+      local seen= c= held=
       seen=$(msg_seen "$name")
       if [ $((NOW - seen)) -gt "$(msg_presence)" ] || msg_away "$name"; then
         for c in "$TX"/claims/*.md; do
@@ -362,7 +362,7 @@ msg_resolve_targets() {
         if [ "$seen" -eq 0 ]; then
           # The names that exist, same human first, so a typo or a gone identity (joahan-5) is fixed at once.
           # Never a retired name: messaging it is refused (audit, Oct 2026).
-          local known; known=$(msg_seen_all | awk -v n="$name" -v now="$NOW" -v ret=" $(msg_retired) " 'function h(x) { sub(/-[A-Za-z0-9]+$/, "", x); return x }
+          local known=; known=$(msg_seen_all | awk -v n="$name" -v now="$NOW" -v ret=" $(msg_retired) " 'function h(x) { sub(/-[A-Za-z0-9]+$/, "", x); return x }
             $1 == "H" { hu[$2] = 1 } $1 == "S" { s[$2] = $3 }
             END { for (x in s) if (!(x in hu) && x != "scheduler" && x != "github" && !index(ret, " " x " ")) print (h(x) == h(n) ? 0 : 1), now - s[x], x }' | sort -k1,1n -k2,2n | head -n 6 | awk '{printf "%s%s", (NR > 1 ? ", " : ""), $3}')
           printf '%s\n' "$name has never been seen on claims (a typo?).${known:+ Known: $known.} It waits in its inbox until $name runs." >> "$TXROOT/msg-note"
@@ -372,7 +372,7 @@ msg_resolve_targets() {
   esac
 }
 msg_mutate() {
-  local targets words name rest
+  local targets= words= name= rest=
   # An acknowledgment is `uak inbox --ack`, not a message every reader must load (Reap: 11 "Recibido" replies).
   words=$(printf '%s\n' "$MSG_TEXT" | wc -w | tr -d ' ')
   # Refused: a reply that starts like an ack, is short, and carries no SHA, number or path.
@@ -420,7 +420,7 @@ msg_mutate() {
 # integrate): no free text of a record reaches it. Why (decision of 2026-12-03): after UAK-288 a reviewer could review
 # work merged without a review, and nobody was told it waits.
 msg_offer_after_merge() { # TIP
-  local tip=$1 who
+  local tip=$1 who=
   case "$tip" in ????????????????????????????????????????*) case "$tip" in *[!0-9a-f]*) return 0;; esac;; *) return 0;; esac
   if [ -f "$TX/$MSG_LOG" ] && awk -F' [|] ' -v p="The work of $ID was merged without a review at " \
        '/^- [0-9]/ && $5 == "review" && index($7, p) == 1 { f = 1 } END { exit !f }' "$TX/$MSG_LOG"; then return 0; fi
@@ -430,7 +430,7 @@ msg_offer_after_merge() { # TIP
   msg_append "agent:$who" review "$ID" "The work of $ID was merged without a review at $tip (recorded by $AGENT on $BASE). Review it after the merge: bash .uak/bin/uak review $ID --start prints the diff, then --sha $tip --verdict approve or reject (nothing moves back). /uak-review $ID"
 }
 msg_ack_mutate() {
-  local current c tr
+  local current= c= tr=
   current=$(msg_last_read)
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
@@ -442,7 +442,7 @@ msg_ack_mutate() {
   printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$MSG_ACK_UPTO" "$NOW" > "$TX/inbox/read/$AGENT.md"
 }
 msg_inbox_run() {
-  local out count
+  local out= count=
   ATTEMPT=read; fresh_state   # "read" does not clash with the --ack transaction try-N
   case "$MSG_MODE" in
     task:*) out=$(msg_select "$MSG_MODE"); say "INBOX ${MSG_MODE#task:} (full thread)"; say "${out:-  no messages}"; return 0;;
@@ -457,7 +457,7 @@ msg_inbox_run() {
   if [ "$count" -eq 0 ]; then say "INBOX $AGENT: no new messages"; return 0; fi
   # Unread but already shown to this session: one line, not the same messages again (Reap: 295 inbox calls).
   if [ "$MSG_MODE" = unread ] && [ "$MSG_ACK" = no ] && [ "${FULL:-no}" != yes ] && [ "${UAK_DEDUPE:-on}" != off ]; then
-    local gp gd ids
+    local gp= gd= ids=
     gp=$(session_key); gd=$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null) || gd=
     ids=$(printf '%s\n' "$out" | sed -n 's/^#\([0-9][0-9]*\) .*/\1/p' | tr '\n' ' ')
     case "$gp" in ''|*[!0-9]*) gp=;; esac
@@ -494,7 +494,7 @@ msg_inbox_run() {
 # the consumer searched main, found nothing and built against its own guess.
 MSG_WHERE_NOTE=
 msg_contract_where() {
-  local w full br p path add= bref=refs/remotes/$REMOTE/$BASE
+  local w= full= br= p= path= add= bref=refs/remotes/$REMOTE/$BASE
   git -C "$ROOT" rev-parse -q --verify "$bref" >/dev/null 2>&1 || bref=refs/heads/$BASE
   for w in $(printf '%s\n' "$MSG_TEXT" | tr -c 'A-Za-z0-9\n' ' ' | tr ' ' '\n' | grep -E '^[0-9a-f]{7,40}$' | grep '[0-9]' | awk '!seen[$0]++' | head -n 3); do
     full=$(git -C "$ROOT" rev-parse -q --verify "$w^{commit}" 2>/dev/null) || continue

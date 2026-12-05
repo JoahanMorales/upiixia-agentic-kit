@@ -7,7 +7,7 @@
 # time of the tip is what ties a failure to this tip: a failure told before the tip was pushed again does not count.
 # A later green run leaves no trace (pr-sync does not record passes), so a failure stays until the next `done`.
 review_ci_failed() {
-  local l r t from to kind task text seg name names= n=0
+  local l= r= t= from= to= kind= task= text= seg= name= names= n=0
   RS_CI= RS_CI_AT=0 RS_CI_N=0
   [ -f "$TX/$MSG_LOG" ] || return 0
   while IFS= read -r l || [ -n "$l" ]; do
@@ -35,7 +35,7 @@ review_ci_failed() {
 # Why (the human, 2026-11-21): "a veces esta en In review por horas y visualmente no sabes si hubo un rejected, esta en
 # CI o lo que sea"; v6.6: UAK-111 and UAK-114 went through a reject and several rounds under one REVIEW label.
 review_substate() {
-  local id=$1 tip rsha verdict rtime wl line t rest last_done=0 lock_who lock_sha lock_until lock_start qs reason qtime lease
+  local id=$1 tip= rsha= verdict= rtime= wl= line= t= rest= last_done=0 lock_who= lock_sha= lock_until= lock_start= qs= reason= qtime= lease=
   RS_TEXT= RS_SINCE=0 RS_ROUNDS=0 RS_REJECTS=0 RS_LATE=no
   fv "$TX/tasks/$id.md" Task-Tip; tip=$FV
   fv "$TX/tasks/$id.md" Worklog; wl=$FV
@@ -110,7 +110,7 @@ review_lease_of() {
 # the lease from the project config file $3 (the copy of PROJECT.md the board resolved from its fetch). Sourced by bin/board with
 # lib/core.sh and lib/config.sh; no clone, no fetch. Free text loses its tabs and newlines (UAK-145): the first tab ends the ID.
 board_substates() {
-  local f id
+  local f= id=
   TX=$1; NOW=$2; MSG_LOG=inbox/log.md
   review_lease_of "$3"
   for f in "$TX"/tasks/*.md; do
@@ -123,7 +123,7 @@ board_substates() {
 }
 # Who ran the task, on which harness and model, from the task-session records (UAK-118): "agent-1 codex/model-a; ...".
 review_harnesses() {
-  local d f who h m seen=
+  local d= f= who= h= m= seen=
   RS_HARNESS=
   for d in "$TX/meta/task-sessions/$1"/agent-*; do
     [ -d "$d" ] || continue
@@ -137,7 +137,7 @@ review_harnesses() {
 # now: the same READ-CHANGED / READ-UNKNOWN lines `done` prints, from this machine's checkout (its worktree when it is
 # here) after one fetch. A landed task shows what its merge recorded. Nothing at all for a task with no Reads.
 status_reads() { # $1 the state
-  local rd repo lines
+  local rd= repo= lines=
   rd=$(task_field Reads); [ -n "$rd" ] || return 0
   say "Reads: $rd"
   case "$1" in
@@ -157,7 +157,7 @@ status_reads() { # $1 the state
 # the parts another task took since (done refuses a change there), or why it keeps all of its Paths. Nothing for a task
 # that was never handed in.
 status_holds() { # $1 the state
-  local c="$TX/claims/$ID.md" nar line owner
+  local c="$TX/claims/$ID.md" nar= line= owner=
   [ -f "$c" ] || return 0
   nar=$(field "$c" Narrowed)
   if [ -z "$nar" ]; then
@@ -181,7 +181,7 @@ status_holds() { # $1 the state
 # start ahead now (`wt new` reads that line to make the branch from SHA). Claimed: what it stands on, what to take in, why
 # it is BLOCKED. In REVIEW or later: what it stood on, and that those commits are not under its review.
 status_ahead() { # $1 the state
-  local on ac st m take lost res d one= bad= tip
+  local on= ac= st= m= take= lost= res= d= one= bad= tip=
   case "$1" in
     AVAILABLE)
       for d in $(dep_ids "$(task_field "Depends on")"); do
@@ -214,7 +214,7 @@ status_ahead() { # $1 the state
 # of the dependency to take in, the base to merge once the dependency is integrated, why it is BLOCKED. A worktree of this
 # machine that already holds the commit says nothing more.
 next_ahead() {
-  local c id on st take m wt lost
+  local c= id= on= st= take= m= wt= lost=
   [ -n "$AGENT" ] || return 0
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] || continue
@@ -250,7 +250,7 @@ next_ahead() {
 # are shown, the rest counted. Only the shell reads it (no process), as print_task is the hot path of status; done puts the
 # same line in its message to the reviewer.
 status_extended() { # $1 the task record
-  local line rest e nm w n=0 shown=
+  local line= rest= e= nm= w= n=0 shown=
   EXT_LINE=
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -272,7 +272,7 @@ status_extended() { # $1 the task record
 }
 print_task() {
   # Direct reads (fv), no state cache: handoff prints this inside its own transaction, after writing.
-  local away updated
+  local away= updated=
   RECORD="$TX/tasks/$ID.md"
   if [ -f "$RECORD" ]; then
     fv "$RECORD" Worklog; WL=$FV
@@ -325,7 +325,7 @@ print_task() {
 print_status() {
   [ -z "$ID" ] || { print_task; coord_status_budget; say "$CLOCK_NOTE"; return; }
   # One awk pass loads every record (lib/state.awk); the loops below read variables, no process per field.
-  local state count id n=0 version= until expiry scope= line
+  local state= count= id= n=0 version= until= expiry= scope= line=
   state_load
   [ -z "${UAK_JSON_DATA:-}" ] || status_data
   # A CRLF checkout (Git for Windows) keeps the \r on a builtin read (UAK-014: "uak v5.11.0\r").
@@ -384,7 +384,7 @@ print_digest() {
     say "$(field "$f" ID) | STALLED | $(field "$f" Owner) | no work moved in $m min · $(field "$f" Progress | awk -F' · ' '{print $1 " · " $2}')"
   done
   # Work merged without a review and not yet reviewed after (UAK-290; stats, metrics and doctor count it the same way).
-  local rd_files rd_ids rd_n rd_list
+  local rd_files=() rd_ids= rd_n= rd_list=
   rd_files=("$TX"/tasks/*.md)
   if [ -f "${rd_files[0]}" ]; then
     rd_ids=$(LC_ALL=C awk '
@@ -413,13 +413,13 @@ print_digest() {
   [ -z "$human_msgs" ] || { say "Agent messages for humans (last 5):"; say "$human_msgs"; }
   # Capacity: tasks waiting vs agents online and idle. The commands for it are human ones (`up`, `graph --assign`),
   # so the human's digest is where they come up. Why (MLB hackathon): `up` 0 calls, `graph --assign` 3.
-  local avail idle online
+  local avail= idle= online=
   avail=$(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG" 2>/dev/null | while read -r t; do
     st=$(field "$TX/tasks/$t.md" State); [ -z "$st" ] || [ "$st" = AVAILABLE ] && echo "$t"; done | wc -l | tr -d ' ')
   msg_seen_all > "$TXROOT/seen"
   online=$(awk -v now="$NOW" -v p="$(msg_presence)" '$1 == "A" {a[$2] = 1} $1 == "H" {h[$2] = 1} $1 == "S" && now - $3 <= p {s[$2] = 1}
     END {for (n in s) if (!(n in a) && !(n in h) && n != "scheduler" && n != "github") print n}' "$TXROOT/seen")
-  local busy=' ' c n wait_word; idle=0
+  local busy=' ' c= n= wait_word=; idle=0
   for c in "$TX"/claims/*.md; do [ -f "$c" ] || continue; case "$(field "$c" State)" in CLAIMED|BLOCKED) busy="$busy$(field "$c" Owner) ";; esac; done
   for n in $online; do case "$busy" in *" $n "*) ;; *) idle=$((idle + 1));; esac; done
   if [ "${avail:-0}" -ge 3 ] && [ "$idle" -eq 0 ]; then
@@ -432,7 +432,7 @@ print_digest() {
   # every 30 min), with how many machines that is and what share nobody's task owns.
   # Why (deus-ex-machina, DevDay): tokens from 1 of 3 Macs, 100 % and 78 % in "main"; the line gave no hint of either.
   if ls "$TX"/tokens/*.md >/dev/null 2>&1; then
-    local th=' ' npub=0 nall h f
+    local th=' ' npub=0 nall= h= f=
     for f in "$TX"/tokens/*.md; do [ -f "$f" ] || continue; h=${f##*/}; th="$th${h%.md} "; npub=$((npub + 1)); done
     nall=$npub
     for f in "$TX"/blackbox/*.md; do
@@ -457,7 +457,7 @@ status_regions() {
   normalize_paths "$1" 2>/dev/null | awk -F'\t' 'NF == 2 { printf "%s%s#%s", (n++ ? ", " : ""), $1, $2 }'
 }
 status_data() {
-  local id rid st lu exp rt
+  local id= rid= st= lu= exp= rt=
   printf 'data\ttasks\n' >> "$UAK_JSON_META"
   { for id in $UAK_S_tasks; do
       sv tasks "$id" ID; rid=$SV; sv tasks "$id" State; st=$SV
@@ -516,7 +516,7 @@ session_key_var() {
 }
 # The output with what changes on every call taken out (epoch, clock lines), into SEEN_TEXT: builtins only.
 seen_normal() {
-  local line pre rest
+  local line= pre= rest=
   SEEN_TEXT=
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in Clock*|'Remote clock'*|CLOCK_SKEW*) continue;; esac
@@ -545,7 +545,7 @@ EOF_SEEN
 # builtins, no cksum). Why the identity (QA round C, 2026-11-14): beto-r ran next after ana-r in one session and was
 # told "Nothing new" about a review it had never been shown.
 seen_print() {
-  local key=$1 out=$2 gp prev line t=0
+  local key=$1 out=$2 gp= prev= line= t=0
   git_dir_var "$ROOT"
   if [ "$FULL" = yes ] || [ "${UAK_DEDUPE:-on}" = off ] || [ -z "$GD" ]; then
     printf '%s\n' "$out"; [ -z "$GD" ] || [ ! -e "$GD/uak-seen.$key" ] || rm -f "$GD/uak-seen.$key" 2>/dev/null; return 0
@@ -589,7 +589,7 @@ preflight_note() {
 # 30 min before the freeze, every next/digest says it once. Why (Reap buildathon): 6 PRs were still open at
 # the extended deadline; nobody had been told that unfinished work would not get in.
 freeze_warning() {
-  local f; coord_cfg Freeze-Epoch 0 2>/dev/null; f=$coord_v; case "$f" in ''|*[!0-9]*) return 0;; esac
+  local f=; coord_cfg Freeze-Epoch 0 2>/dev/null; f=$coord_v; case "$f" in ''|*[!0-9]*) return 0;; esac
   [ "$f" -gt 0 ] && [ "$NOW" -lt "$f" ] && [ $((f - NOW)) -le 1800 ] || return 0
   say "FREEZE in $(((f - NOW + 59) / 60)) min: finish the criterion and run uak done, or release; after the freeze a task needs a human uak allow."
 }
@@ -614,7 +614,7 @@ freeze_warning() {
 # (kit_latest_ask, stopped after 20 s) and waits for it under 2 s (about 1 s); the cache is untrusted input, read only
 # when it is exactly what the kit writes, and no value of it reaches arithmetic before its digits are checked.
 machine_notes() {
-  local mode=$1 id= v= part= parts= i c= q= n w= d= found= seen= pure= out=
+  local mode=$1 id= v= part= parts= i= c= q= n= w= d= found= seen= pure= out=
   local mine= newest= tag= at= home= cdir= line= kurl= tdir= tfrom= pull= kmode= qh= x= a= b= e= na=0 ntag=0 nmine=0 kc= kl=
   case "$mode" in
   lacking|tools)
@@ -862,7 +862,7 @@ EOF2
 # temp file renamed over KC with the time AT and the kit's folder HOME. A failed or stopped ask writes nothing: the time
 # its caller wrote first stays, so it is not repeated within the day. Then the claim goes (when it is still this ask's).
 kit_latest_ask() {
-  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out tmp g ok= l= p= v best= bn=-1 k=0 s=$SECONDS tb=$'\t'
+  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t'
   out=$kc.$at.$$.out tmp=$kc.$at.$$.tmp
   cd / 2> /dev/null || :
   ! type uak_caller_ssh > /dev/null 2>&1 || uak_caller_ssh
@@ -910,7 +910,7 @@ kit_latest_ask() {
 # is not a reviewer runs coord_next untouched. Why (test round 2026-11-13, r3 P3-6): `UAK_AGENT=luis-r uak next`
 # offered HACK-001 to claim to the registered reviewer identity. Tasks it holds and reviews waiting stay offered.
 next_for_role() {
-  local saved_backlog=$BACKLOG line out= rc=0 text
+  local saved_backlog=$BACKLOG line= out= rc=0 text=
   if [ -z "$AGENT" ] || [ ! -f "$TX/roles/reviewers/$AGENT.md" ] || [ -f "$TX/meta/retired/$AGENT.md" ]; then
     coord_next || rc=$?
     next_ahead; return "$rc"
@@ -934,7 +934,7 @@ EOF2
 # The reconcile is housekeeping: if it fails, status/next still answer from a plain read. Why (MLB hackathon): a failed
 # tick made `uak status` and `uak next` exit with GIT_ERROR on Cursor/Windows.
 status_run() {
-  local saved_cmd=$CMD saved_id=$ID out rc=0 line rc_gen0
+  local saved_cmd=$CMD saved_id=$ID out= rc=0 line= rc_gen0=
   RC_AGE=
   # A read younger than Read-Cache seconds is served from the clone the last read or write kept (lib/cache.sh,
   # rc_get): no fetch and no tick (the deadline reconcile ran with that fetch; leases and "min ago" are computed from
@@ -972,7 +972,7 @@ status_run() {
 # total 5 min and refreshes it in the background: a call prints the last finished scan and never waits for one. Nothing without a budget (no process started) or without --json's text.
 # Why (v6.7.0, left open): the warning existed only as a command nobody calls.
 budget_note() {
-  local id=${ID:-} owner state who=${AGENT:-} line
+  local id=${ID:-} owner= state= who=${AGENT:-} line=
   [ -z "${UAK_JSON_META:-}" ] || return 0
   uak_cfg_var "$ROOT/.uak/PROJECT.md" Token-Budget; [ -n "$CFG" ] || return 0
   case "$CFG" in -*|*[!0-9.,_kKmMbB' ']*) return 0;; esac   # not a positive number: nothing to warn (UAK-143)
@@ -999,4 +999,4 @@ rc_age_line() {
   if [ -n "${UAK_JSON_META:-}" ]; then printf 'claims_age\t%s\n' "$RC_AGE" >> "$UAK_JSON_META" 2>/dev/null || :
   else say "claims as of $RC_AGE s ago"; fi
 }
-digest_run() { local out rc=0; ATTEMPT=1; fresh_state; out=$(print_digest) || rc=$?; seen_print digest "$out"; return "$rc"; }
+digest_run() { local out= rc=0; ATTEMPT=1; fresh_state; out=$(print_digest) || rc=$?; seen_print digest "$out"; return "$rc"; }
