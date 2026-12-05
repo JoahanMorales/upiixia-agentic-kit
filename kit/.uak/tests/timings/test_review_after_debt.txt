@@ -1,3 +1,3 @@
 # UAK-290: estimate, not measured on CI yet. One shared fixture: one claim and 4 push/clone rounds, about 25 uak calls.
-ci 60
-windows 120
+ci 45
+windows 90
