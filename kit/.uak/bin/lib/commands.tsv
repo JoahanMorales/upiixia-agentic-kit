@@ -17,6 +17,9 @@ release	tx	release_mutate	claim.sh	uak_cli	release ID [--expired --read-summary 
 log	tx	log_mutate	claim.sh	uak_cli	log ID [--state CLAIMED|BLOCKED] TEXT
 checkpoint	tx	checkpoint_mutate	claim.sh	uak_checkpoint	checkpoint ID|--session --done TEXT --decision TEXT --why TEXT --fails TEXT --commands TEXT --next TEXT
 handoff	tx	handoff_mutate	claim.sh	uak_cli	handoff ID
+# uak-region:begin cmd-brief
+brief	exec	-	brief	uak_cli	brief ID [--for review]   what a fresh agent needs to take the task over, or to review it: facts only, notes quoted
+# uak-region:end cmd-brief
 done	tx	done_mutate	done.sh	uak_ship	done ID --pr URL --evidence TEXT [--to REVIEWER] [--no-ui "why it changes nothing visible"] [--no-red "why no test could fail first"] [--note "what changed since the last review"] [--integrated COMMIT --reviewer NAME]
 digest	digest_run	-	status.sh	uak_cli	digest
 tick	tick_run	coord_tick_mutate	uak-coordination	uak_cli	tick
