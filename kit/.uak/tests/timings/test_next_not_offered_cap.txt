@@ -1,0 +1,3 @@
+# UAK-304: one scene (one claim, one hand-in, two `next` runs) on a local bare remote; a local run, to be measured on CI
+ci 30
+windows 90
