@@ -1825,8 +1825,31 @@ rm_commit_and_check() {
 }
 # Why (Reap): 9 merges went to the human queue; the fast path (merge on the forge + integrate) was not said.
 rm_human_hint() {
-  local pr; pr=$(field "$(task_file)" PR)
-  say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
+  local pr land=; pr=$(field "$(task_file)" PR)
+  # UAK-277: `land` is named only where it works: a pull request on the forge, no conflict with the base (land refuses
+  # one), and a reason about the gate's own work, not about checks, approvals or the forge (land refuses those too).
+  # An unlisted reason keeps the hint main printed.
+  # Also what land checks before it asks the forge for anything (land_run): gh on PATH, a GitHub remote, a pull request of
+  # that repository, and (land_ready, rm_ci_commit, rm_ci_required) the checks to require KNOWN: the gate's own read of
+  # them in this run (RM_CI_REQ) or Merge-Engine-Checks of the base tip with a name in it. The forge's branch protection
+  # is not read here (a call on the hint path): where only it names the checks, the hint is main's line.
+  if [ -n "$pr" ] && [ -z "${RM_GEN_HINT:-}${RM_ROW_HINT:-}${RM_CONFLICT_WITH:-}" ] && command -v gh >/dev/null 2>&1 &&
+     case "${REMOTE_URL:-}" in *github.com[:/]*) true;; *) false;; esac &&
+     printf '%s\n' "$pr" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' &&
+     { [ -n "${RM_CI_REQ:-}" ] || [ -n "$(printf '%s' "${RM_ENGINE_CHECKS:-}" | tr -d ' \t,*')" ]; }; then
+    case "${RM_QUEUE_REASON:-}" in
+      *'could not be read'*|*'cannot land: Merge-Engine ci needs'*) ;;
+      'Verify / acceptance red'*|'Smoke red'*|'Verify passed while'*|'Scope check failed'*|'New file outside Paths'*|\
+      'Region claim on'*|'Shared resource/CI needs a human'*|'Candidate validation failed'*|'Atomic publish failed'*|\
+      'Queue wait exhausted'*|'Process interrupted'*|"Merge-Engine ci: the train's candidate"*) land=yes;;
+    esac
+  fi
+  if [ -n "$land" ]; then
+    say "HUMAN: review the reason; if the PR is fine, one command merges it on the forge and records it: UAK_HUMAN=NAME bash .uak/bin/uak land $ID --reason \"…\""
+    say "HUMAN: by hand instead, merge $pr on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
+  else
+    say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
+  fi
   [ -z "${RM_GEN_HINT:-}" ] || generated_conflict_hint "$RM_GEN_HINT"
   [ -z "${RM_ROW_HINT:-}" ] || row_conflict_hint "$RM_ROW_HINT"
   [ -z "${RM_CONFLICT_WITH:-}" ] || say "$RM_CONFLICT_WITH"

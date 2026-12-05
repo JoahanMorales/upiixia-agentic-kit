@@ -160,8 +160,10 @@ bb_flush_job() {
   bb_leftover take
   bb_sweep
   # The clone bb makes lives in a directory of this job, so a kill leaves one place to clean, never /tmp.
+  # uak_dir_new (lib/lock.sh), not mkdir: a folder that was there or that another job also "made" (mkdir is not
+  # exclusive under uutils) is not this job's, and it flushes in TMPDIR, as when the folder cannot be made (UAK-293).
   t="$COMMON/uak-bb-tmp.$NOW.$$"
-  mkdir "$t" 2>/dev/null || t=
+  { declare -F uak_dir_new >/dev/null || . .uak/bin/lib/lock.sh 2>/dev/null; } && uak_dir_new "$t" || t=
   # The owner is this job's shell: $BASHPID where bash has it; Bash 3.2 has none (a subshell keeps $$), so a child
   # sh asks for its parent, once, here in the background (Git Bash gives the same PID kill -0 and ps -p read).
   if [ -n "$t" ]; then
