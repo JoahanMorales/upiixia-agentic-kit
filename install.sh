@@ -500,6 +500,14 @@ for s in $skills; do putdir "$kit/.uak/skills/$s" "$target/.claude/skills/$s"; d
 ext_fetch() { # ext_fetch NAME URL COMMIT SUB TREE: prints the reason on failure
   g=${UAK_EXTERNAL_SKILLS_GIT:-git}
   command -v "$g" >/dev/null 2>&1 || { printf 'git is not installed'; return 1; }
+  # .uak/skills-removed (uak skill remove, UAK-269): a name of it is kept out; a record that cannot be read fetches nothing.
+  rec=$target/.uak/skills-removed
+  if [ -e "$rec" ] || [ -L "$rec" ]; then
+    [ -f "$rec" ] && [ -r "$rec" ] || { printf 'the team'"'"'s list of removed skills (.uak/skills-removed) cannot be read as a file: fix or delete it, nothing is fetched'; return 1; }
+    rnames=$(tr -d '\r' < "$rec" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d')
+    [ -z "$(printf '%s\n' "$rnames" | sed '/^$/d; /^[A-Za-z0-9_][A-Za-z0-9._-]*$/d')" ] || { printf 'a line of .uak/skills-removed is not a skill name: fix or delete the file, nothing is fetched'; return 1; }
+    ! printf '%s\n' "$rnames" | grep -qx -- "$1" || { printf 'your team removed it (listed in .uak/skills-removed; uak skill add %s brings it back)' "$1"; return 1; }
+  fi
   [ -d "$ext_tmp" ] || { printf 'no temp dir'; return 1; }
   ( cd "$ext_tmp" && "$g" init -q fetch ) >/dev/null 2>&1 || { printf 'git init failed'; return 1; }
   ( cd "$ext_tmp/fetch" && GIT_TERMINAL_PROMPT=0 "$g" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 fetch -q --depth 1 "$2" "$3" ) >/dev/null 2>&1 \

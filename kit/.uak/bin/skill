@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# uak skill remove [--force] NAME (UAK-269): takes an installed skill out of the project and keeps it out (see below).
 # uak skill add NAME: copy one more skill of the kit into this project (.claude/skills, and .agents/skills for Codex,
 # Cursor and Gemini). A light install (UAK-127) places only the skills its mode, stack and --skills ask for; the rest of
 # the library stays in the kit. Source 1: the kit's checkout (UAK_KIT_HOME, default ~/.uak-kit). Source 2, with no
@@ -8,19 +9,110 @@
 set -eu
 [ -z "${UAK_LG_OWED:-}" ] || { . "${0%/*}/lib/ledger.sh"; ledger_owed; }  # closes the ledger line (UAK-136)
 die() { printf 'skill: %s\n' "$*" >&2; exit 1; }
-usage() { printf '%s\n' 'Usage: uak skill add NAME' >&2; exit 2; }
-[ "${1:-}" = add ] && [ "$#" -eq 2 ] || usage
-name=$2
-case "$name" in ''|.*|*[!A-Za-z0-9._-]*) die "'$name' is not a skill name (letters, digits, . _ -)";; esac
+usage() { printf '%s\n' 'Usage: uak skill add NAME' '       uak skill remove [--force] NAME' >&2; exit 2; }
+force=
+case "${1:-}" in
+  add) [ "$#" -eq 2 ] || usage; cmd=add; name=$2;;
+  remove) cmd=remove; shift; if [ "${1:-}" = --force ]; then force=yes; shift; fi; [ "$#" -eq 1 ] || usage; name=$1;;
+  *) usage;;
+esac
+# NAME is outside text: a plain name only (no path, glob, space, newline, leading dot or dash).
+case "$name" in ''|.*|-*|*[!A-Za-z0-9._-]*) die "'$name' is not a skill name (letters, digits, . _ -; no leading dot or dash)";; esac
 root=$(git rev-parse --show-toplevel 2>/dev/null) || root=$(pwd)
 cd "$root"
 [ -d .uak/bin ] || die "no .uak/ here: run this at the root of a project that has the kit"
+# .uak/skills-removed (UAK-269): the skills this team took out on purpose, one name per line, committed with the project.
+# install.sh --update (ext_fetch) does not fetch an external skill named there; `skill add` takes the name out again.
+rec=.uak/skills-removed
+# record_names: the names of the record, one per line, blanks and CRs dropped; dies (nothing changed) when the file
+# cannot be read as a file or has a line that is not a skill name: a record that cannot be trusted is never guessed at.
+record_names() {
+  [ -e "$rec" ] || [ -L "$rec" ] || return 0
+  [ -f "$rec" ] && [ -r "$rec" ] || die "$rec cannot be read (it must be a plain file): fix or delete it; nothing was changed"
+  _all=$(tr -d '\r' < "$rec" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//; /^$/d') || die "$rec cannot be read; nothing was changed"
+  _bad=$(printf '%s\n' "$_all" | sed '/^$/d; /^[A-Za-z0-9_][A-Za-z0-9._-]*$/d' | head -n 1)
+  [ -z "$_bad" ] || die "$rec has a line that is not a skill name ($_bad): fix or delete it; nothing was changed"
+  [ -z "$_all" ] || printf '%s\n' "$_all"
+}
+# write_record: stdin becomes the record (temp file in the same folder, then rename)
+write_record() {
+  [ ! -L "$rec" ] || die "$rec is a link: not rewritten; nothing was changed"
+  _t=$rec.tmp.$$; cat > "$_t" && mv -f "$_t" "$rec" || { rm -f "$_t"; die "could not write $rec"; }
+}
+ext_row() { [ -f .uak/settings/external-skills.tsv ] && tr -d '\r' < .uak/settings/external-skills.tsv | awk -F '\t' -v n="$name" '$1 == n { print $5; exit }'; }
+if [ "$cmd" = remove ]; then
+  skill_remove() {
+    names=$(record_names)
+    pinned=$(ext_row) || pinned=
+    present=; refusals=; edited=
+    for base in .claude/skills .agents/skills; do
+      [ ! -L "$base" ] || die "$base is a link: nothing removed through it"
+      p=$base/$name
+      [ -e "$p" ] || [ -L "$p" ] || continue
+      present="$present $base"
+      if [ -L "$p" ]; then
+        # only the link goes, never what it points to; the target is read, to tell whose it is
+        if [ -d "$p/" ]; then dir=$p/; else [ -n "$pinned" ] || refusals="$refusals$base/$name is a link to something that is not a skill of the kit; "; continue; fi
+      elif [ -d "$p" ]; then dir=$p
+      else refusals="$refusals$p is a file, not a skill folder; "; continue; fi
+      if [ -n "$pinned" ]; then
+        command -v git >/dev/null 2>&1 || die "git is needed to compare $p with the pinned version; nothing was changed"
+        gd=$(mktemp -d "${TMPDIR:-/tmp}/uak-skill.XXXXXX") || die "no temp dir"
+        have=$(git init -q --bare "$gd/g" >/dev/null 2>&1 && git --git-dir="$gd/g" -c core.autocrlf=false -c core.safecrlf=false --work-tree="$dir" add -A -f >/dev/null 2>&1 && git --git-dir="$gd/g" write-tree 2>/dev/null) || have=
+        rm -rf "$gd"
+        [ "$have" = "$pinned" ] || { edited="$edited$base/$name differs from the pinned version (edited, or not the kit's copy); "; }
+      else
+        known=.uak/settings/known-files.txt
+        [ -f "$known" ] || die "no $known to tell the kit's files from yours; nothing was changed"
+        nk=0; unk=
+        while IFS= read -r f; do
+          # A CRLF checkout of a kit file is still the kit's file (the same rule as install.sh).
+          if [ -f "$f" ] && [ ! -L "$f" ] && { grep -qx "$(git hash-object -- "$f")" "$known" || grep -qx "$(tr -d '\r' < "$f" | git hash-object --stdin)" "$known"; }; then nk=$((nk + 1))
+          else unk="$unk${f#$dir} "; fi
+        done <<EOF2
+$(find "$dir" ! -type d)
+EOF2
+        if [ "$nk" -eq 0 ]; then refusals="$refusals$base/$name is not a skill of the kit (a skill of your own: remove it by hand); "
+        elif [ -n "$unk" ]; then edited="$edited$base/$name has files that are not the kit's ($unk); "; fi
+      fi
+    done
+    if [ -z "$present" ]; then
+      if printf '%s\n' "$names" | grep -qx -- "$name"; then printf 'skill: %s is already removed (listed in %s)\n' "$name" "$rec"; exit 0; fi
+      die "$name is not installed in this project (.claude/skills, .agents/skills)"
+    fi
+    [ -z "$refusals" ] || die "$name not removed: $refusals"
+    if [ -n "$edited" ] && [ -z "$force" ]; then die "$name not removed: ${edited}nothing was changed. To remove it anyway: uak skill remove --force $name"; fi
+    # the record first: if it cannot be written nothing has been deleted
+    { printf '%s\n' "$names" | grep -vx -- "$name" | sed '/^$/d'; printf '%s\n' "$name"; } | write_record
+    for base in $present; do
+      if [ -L "$base/$name" ]; then rm -f "$base/$name"; else rm -rf "$base/$name"; fi
+      [ ! -e "$base/$name" ] && [ ! -L "$base/$name" ] || die "could not remove $base/$name; $name is recorded in $rec"
+    done
+    printf 'skill: %s removed from%s%s. Commit the removal and %s.\n' "$name" "$(printf '%s' "$present" | sed 's/ /, /g; s/^,//')" "${edited:+ (edited files included: --force)}" "$rec"
+    if [ -n "$pinned" ]; then printf 'skill: %s is in %s: install.sh --update will not fetch it again; uak skill add %s brings it back.\n' "$name" "$rec" "$name"
+    else printf 'skill: kept out of the external skills only: an update still places the skills your mode and stack install by themselves; one you added with uak skill add stays out.\n'; fi
+  }
+  skill_remove
+  exit 0
+fi
+# add: take the name out of the record (an unreadable record stops here, before anything is copied)
+record_names >/dev/null
+unrecord() {
+  _n=$(record_names); [ -n "$_n" ] || return 0
+  printf '%s\n' "$_n" | grep -qx -- "$name" || return 0
+  printf '%s\n' "$_n" | grep -vx -- "$name" | sed '/^$/d' | write_record
+}
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-skill.XXXXXX") || die "no temp dir"
 trap 'rm -rf "$tmp"' EXIT
 src=
 kit_home=${UAK_KIT_HOME:-${HOME:-/nonexistent}/.uak-kit}
 if [ -f "$kit_home/kit/.uak/skills/$name/SKILL.md" ]; then
   src=$kit_home/kit/.uak/skills/$name; from="the kit checkout $kit_home"
+elif [ -n "$(ext_row)" ]; then
+  # an external skill is fetched by the installer (pinned commit, tree checked), not copied from the kit
+  unrecord
+  printf 'skill: %s is an external skill: it is no longer in %s. Run uak start --update to fetch it.\n' "$name" "$rec"
+  exit 0
 else
   ver=$(tr -d '\r\n ' < .uak/VERSION 2>/dev/null) || ver=
   [ -n "$ver" ] || die "no .uak/VERSION: cannot tell which release to fetch $name from"
@@ -53,5 +145,6 @@ for base in $bases; do
   mkdir -p "$base/$name"; cp -R "$src/." "$base/$name/" || die "could not copy into $base"
   added="$added${added:+,}$base"
 done
+unrecord
 [ -n "$added" ] || exit 0
 printf 'skill: %s added to %s (from %s). Commit it.\n' "$name" "$added" "$from"
