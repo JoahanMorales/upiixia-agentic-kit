@@ -49,18 +49,18 @@ def shards_cover_every_test_once(r):
         names = [t for s in shards for t in s["tests"].split()]
         expect(sorted(names) == tests, "with %d shards every test file must run exactly once: missing %s, twice %s"
                % (n, sorted(set(tests) - set(names)), sorted({t for t in names if names.count(t) > 1})))
-    shards = lint.ci_shards(4)
+    shards = lint.ci_shards(6)
     w = lint.ci_seconds
     loads = [sum(w(t) for t in s["tests"].split()) for s in shards]
     total, biggest = sum(w(t) for t in tests), max(w(t) for t in tests)
-    expect(max(loads) <= total / 4 + biggest, "balanced by measured seconds: loads %s, total %d" % (loads, total))
+    expect(max(loads) <= total / 6 + biggest, "balanced by measured seconds: loads %s, total %d" % (loads, total))
     expect(w("test_not_measured_yet") == 60, "a test with no measured time counts 60 s: %r" % w("test_not_measured_yet"))
-    out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--ci-shards", "4"],
+    out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--ci-shards", "6"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     m = re.fullmatch(r"shards=(\[.*\])\n", out.stdout)
     expect(out.returncode == 0 and m is not None, "--ci-shards prints one shards=JSON line: %r" % out.stdout[:300])
-    expect(json.loads(m.group(1)) == shards, "the printed shards are ci_shards(4)")
-    return "4 shards, loads %s s" % loads
+    expect(json.loads(m.group(1)) == shards, "the printed shards are ci_shards(6)")
+    return "6 shards, loads %s s" % loads
 
 
 def smoke(r, tests):
@@ -103,7 +103,7 @@ def windows_matrix_is_shards(r):
         return "no kit source repository here"
     ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     n = lint.windows_shard_count()
-    expect(1 <= n <= 24, "the Windows shard count leaves room for 33 jobs a commit (the cap of 2026-12-05): %r" % n)
+    expect(1 <= n <= 24, "the Windows shard count leaves room for 37 jobs a commit (the cap of 2026-12-05, with 6 suite shards a system): %r" % n)
     out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--ci-windows"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
     m = re.fullmatch(r"wshards=(\[.*\])\n", out.stdout)
@@ -172,8 +172,8 @@ def workflow_runs_once_per_commit(r):
     expect(re.search(r"(?s)push:.*branches:\s*\[\s*main\s*,\s*'uak-train/\*\*'\s*\]", head) is not None, "pushes run on main and on the merge train's candidates (uak-train/**, UAK-228), nothing else: %r" % head)
     expect(re.search(r"(?s)push:.*tags:", head) is not None, "and on tags: %r" % head)
     expect("on: [push, pull_request]" not in head, "the bare push trigger is gone")
-    jobs = 1 + 2 * 4 + lint.windows_shard_count()
-    expect(jobs <= 33, "a commit on main starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 33" % jobs)
+    jobs = 1 + 2 * 6 + lint.windows_shard_count()
+    expect(jobs <= 37, "a commit on main starts %d jobs (discover, 6 shards x 2 OS, Windows shards), over 37" % jobs)
     expect("GITHUB_STEP_SUMMARY" in ci, "a failing shard names its test file in the job summary")
     return "%d jobs on main" % jobs
 
@@ -249,8 +249,8 @@ def flaky_guard_cases_are_all_kept(r):
         return "no kit source repository here"
     for t in ("test_flaky_guard", "test_flaky_guard_race"):
         expect(t in lint.CI_SECONDS and t in lint.CI_WINDOWS_SECONDS, "%s has a macOS and a Windows entry" % t)
-    jobs = 1 + 2 * 4 + lint.windows_shard_count()
-    expect(jobs <= 33, "a commit starts %d jobs (discover, 4 shards x 2 OS, Windows shards), over 33" % jobs)
+    jobs = 1 + 2 * 6 + lint.windows_shard_count()
+    expect(jobs <= 37, "a commit starts %d jobs (discover, 6 shards x 2 OS, Windows shards), over 37" % jobs)
     return "5 cases in 2 files, %d jobs per commit" % jobs
 
 
@@ -457,7 +457,7 @@ def first_tier_keeps_its_bounds(r):
                 worst = max(worst, s["seconds"])
                 expect(s["seconds"] < 600, "%s: a %s job is predicted %d s, not under 10 minutes" % (changed, system, s["seconds"]))
     whole = cs.matrices("full", cs.select([]))
-    expect(cs.job_count(whole) <= 33, "the second tier is at most 33 jobs (the human raised it from 29 to 31 and then to 33 on 2026-12-05): %d" % cs.job_count(whole))
+    expect(cs.job_count(whole) <= 37, "the second tier is at most 37 jobs (the human raised it from 29 to 31 and then to 33 on 2026-12-05, and to 37 with 6 suite shards a system the same day): %d" % cs.job_count(whole))
     return "at most 9 jobs, longest first-tier job %d s" % worst
 
 
@@ -520,7 +520,7 @@ def twelfth_shard_when_the_longest_passes_80(r):
            "%d shards is the smallest count under 80 %%: %d s, and %d s with one fewer" % (n, longest, windows_load(lint, n - 1)))
     cs = ci_select()
     jobs = cs.job_count(cs.matrices("full", cs.select([])))
-    expect(jobs == 1 + 8 + n and jobs <= 33, "the whole matrix is %d jobs (at most 33)" % jobs)
+    expect(jobs == 1 + 12 + n and jobs <= 37, "the whole matrix is %d jobs (at most 37)" % jobs)
     report = lint.windows_shard_report()
     k = max(range(n), key=lambda i: (lint.windows_seconds(lint.ci_windows_shards(n)[i]), -i)) + 1
     share = "%.1f %%" % (100.0 * longest / lint.WINDOWS_BOUND_S)
@@ -563,6 +563,41 @@ def no_file_takes_more_than_300_s_on_windows(r):
 
 
 TESTS = TESTS + [twelfth_shard_when_the_longest_passes_80, no_file_takes_more_than_300_s_on_windows]
+
+
+# Amend v70-amend-311-six-suite-shards (2026-12-05): 4 suite shards were predicted at 3568 s each and the runner stops a
+# suite job at 3300 s of tests (--bound), so macOS jobs of runs 47535148285 and 47535325620 were cut and no commit could
+# be green there. The suite went to 6 shards a system; the longest must stay at or under 80 % of the bound, so the next
+# growth shows here (and in the lint) and not as a cut job.
+SUITE_MARGIN = 0.80
+
+
+def longest_suite_shard_keeps_a_margin(r):
+    lint = kit_lint()
+    if lint is None:
+        return "no kit source repository here"
+    ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
+    count = re.findall(r"python3 scripts/kit_lint\.py --ci-shards (\d+)", ci)
+    expect(len(count) == 1, "the discover job asks the lint for the suite's shards once: %r" % count)
+    n = int(count[0])
+    job = re.search(r"(?s)\n  suite:\n(.*?)(?=\n  [a-z][a-z-]*:\n|\Z)", ci).group(1)
+    bound = re.findall(r"--kind smoke .*--bound (\d+)", job)
+    expect(len(bound) == 1, "the suite job runs its files with one --bound: %r" % bound)
+    bound = int(bound[0])
+    loads = [sum(lint.ci_seconds(t) for t in s["tests"].split()) for s in lint.ci_shards(n)]
+    expect(max(loads) <= bound * SUITE_MARGIN,
+           "%d suite shards: the longest is predicted at %d s, over %d %% of the job's bound for tests (%d of %d s): "
+           "the jobs would be cut near the bound; a human decides the new count" % (n, max(loads), round(SUITE_MARGIN * 100), bound * SUITE_MARGIN, bound))
+    cs = ci_select()
+    whole = cs.matrices("full", cs.select([]))
+    per_os = {}
+    for s in whole["shards"]:
+        per_os[s["os"]] = per_os.get(s["os"], 0) + 1
+    expect(per_os == {"ubuntu-latest": n, "macos-latest": n}, "the second tier runs the workflow's %d shards on each system: %r" % (n, per_os))
+    return "%d shards, longest %d of %d s (%.1f %%)" % (n, max(loads), bound, 100.0 * max(loads) / bound)
+
+
+TESTS = TESTS + [longest_suite_shard_keeps_a_margin]
 
 
 def main():
