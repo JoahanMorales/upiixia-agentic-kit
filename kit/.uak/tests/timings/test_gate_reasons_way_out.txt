@@ -1,5 +1,5 @@
-# measured 2026-12-05 47505373391
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 59.0 s (47505373391), macos 88.8 s (47394493381), windows 396.2 s (47505373391)
+# measured 2026-12-05 47512534626
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 39.5 s (47512097615), windows 180.0 s (47512097615); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (111)
 # UAK-261 round 4: a_copied_backtick_marks_nothing keeps six gate merges (three init-smoke lines, a smoke red of another
 # cause, a Verify red, a generated file: one more hand-in) and the_gate_log_copies_no_mark is one bash process
 # Round 6: windows 396.2 s is windows (1) of 47505373391 (job 145629295639), read with ci_timings.parse_job_log by hand:
@@ -7,4 +7,4 @@
 # tool does not count it; 358.6 s in 47497012457 without that case. The two longest cases now run beside the others:
 # measure again from the next green run (the entry stays the serial one until then).
 ci 111
-windows 496
+windows 225
