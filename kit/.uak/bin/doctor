@@ -225,8 +225,36 @@ if url=$(git config --get "remote.$remote.url"); then
   else bad "remote $remote unreachable: no claims possible (credentials or network)"; fi
   if git push --dry-run -q "$remote" "HEAD:refs/heads/uak-doctor-probe" >/dev/null 2>&1; then ok "push allowed (dry-run)"
   else bad "push rejected in dry-run: no push means no claims or branches"; fi
-  git ls-remote --exit-code --heads "$remote" claims >/dev/null 2>&1 && ok "claims branch exists" ||
-    warn "claims branch not created yet (first claim creates it)"
+  if git ls-remote --exit-code --heads "$remote" claims >/dev/null 2>&1; then ok "claims branch exists"
+    # Work merged without a review and not yet reviewed after (UAK-290; the digest, stats and metrics count it the same way).
+    # Read from a private copy of claims: nothing is written to this repository.
+    rd_dir=$(mktemp -d "${TMPDIR:-/tmp}/uak-doctor-claims.XXXXXX" 2>/dev/null) || rd_dir=
+    if [ -n "$rd_dir" ]; then
+      if git -C "$rd_dir" init -q 2>/dev/null && git -C "$rd_dir" fetch -q --depth 1 "$url" refs/heads/claims 2>/dev/null &&
+         git -C "$rd_dir" archive FETCH_HEAD tasks 2>/dev/null | tar -x -C "$rd_dir" 2>/dev/null && [ -d "$rd_dir/tasks" ]; then
+        set -- "$rd_dir"/tasks/*.md
+        rd_n=0; [ ! -f "$1" ] || rd_n=$(awk '
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function fin(   i) {
+  if (cur == "") return
+  i = (id != "") ? id : stem
+  if (i ~ /^[A-Z][A-Z0-9]*-[0-9]+$/) d[i] = (st == "INTEGRATED" && un == "yes" && ram == "")
+}
+FNR == 1 { fin(); cur = FILENAME; stem = FILENAME; sub(/^.*\//, "", stem); sub(/\.md$/, "", stem); id = st = un = ram = ""; hi = hs = hu = hr = 0 }
+{ gsub(/\r/, "")
+  if (!hi && index($0, "ID: ") == 1) { hi = 1; id = trim(substr($0, 5)) }
+  else if (!hs && index($0, "State: ") == 1) { hs = 1; st = trim(substr($0, 8)) }
+  else if (!hu && index($0, "Unreviewed: ") == 1) { hu = 1; un = trim(substr($0, 13)) }
+  else if (!hr && index($0, "Reviewed-After-Merge: ") == 1) { hr = 1; ram = trim(substr($0, 23)) } }
+END { fin(); for (i in d) if (d[i]) print i }' "$@" | grep -c .)
+        if [ "${rd_n:-0}" -gt 0 ]; then
+          [ "$rd_n" -eq 1 ] && rd_w="1 task merged without a review has" || rd_w="$rd_n tasks merged without a review have"
+          warn "$rd_w not been reviewed after the merge: bash .uak/bin/uak metrics lists them; a reviewer takes one with: bash .uak/bin/uak review ID --start"
+        fi
+      fi
+      rm -rf "$rd_dir"
+    fi
+  else warn "claims branch not created yet (first claim creates it)"; fi
   case "$url" in *github.com*)
     if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
       repo=$(printf '%s' "$url" | sed -E 's#(git@github.com:|https://github.com/)##; s#\.git$##')

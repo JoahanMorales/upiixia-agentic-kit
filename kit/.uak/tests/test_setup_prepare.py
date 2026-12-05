@@ -16,6 +16,7 @@ import threading
 import time
 from pathlib import Path
 
+import test_dashboard_profiles as profiles
 import test_setup_planning as tp
 import test_setup_wizard as wizard
 from test_hack import resolve_binary
@@ -761,6 +762,7 @@ def main():
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     root = args.package.resolve()
+    profiles.patient_requests()  # the bound of a request to a setup server and the wait for its first answer (see there)
     spec = importlib.util.spec_from_file_location("prepare_setup", root / ".uak/bin/lib/setup.py")
     wizard.MODULE = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(wizard.MODULE)
