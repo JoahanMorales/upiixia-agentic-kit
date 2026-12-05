@@ -46,3 +46,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-316 | 1796462041 | JoahanMorales | the truth table's cases move to test_integrate_outside_rows.py: lines of an existing test are removed, none changed
 - UAK-290 | 1796462719 | JoahanMorales | UAK-290 amend: one comparison of an_approve_after_the_merge_is_recorded changes to leave out the two new fields and to assert them
 - UAK-294 | 1796465411 | JoahanMorales | UAK-294 amend: the constants BY_HAND, OLD and PLAIN_OUT of three older tests pin the old hint sentence byte for byte; they take the new sentence, nothing else changes
+- UAK-311 | 1796475745 | JoahanMorales | UAK-311 amend: in test_generated_scope.py the real-merge lines of the scene stale (a_page_that_differs_from_its_parts_is_refused, the_record_names_the_generated_files) change from refused to lands regenerated, as the task's acceptance says; nothing else. Done by Claude under the standing delegation.

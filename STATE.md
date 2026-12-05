@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796475737
+Updated: 1796475745
 AVAILABLE: UAK-281 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-323 
 CLAIMED: UAK-289 UAK-294 UAK-303 UAK-311 UAK-317 UAK-322 
 BLOCKED: -
@@ -20,11 +20,11 @@ UAK-322 | CLAIMED | kit-a64 | until 1796488347
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796465411 | allow | JoahanMorales | test change: UAK-294 | Why: UAK-294 amend: the constants BY_HAND, OLD and PLAIN_OUT of three older tests pin the old hint sentence byte for b
 - 1796472245 | UAK-321 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r1) at 86299592067f5a34af4e38030186291fd491c720, and 
 - 1796472605 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-286 Paths: kit/.uak/tests/test_dashboard_ask_pages.py#new:seen_and_enabled, kit/.uak/tests/timings/test_das
 - 1796474462 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-311 Paths: kit/.uak/bin/lib/review-merge.sh#rm_prepare_candidate,#rm_train_build,#rm_regenerate,#merge_run_
 - 1796475737 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-311 Paths: kit/.uak/bin/lib/review-merge.sh#rm_prepare_candidate,#rm_train_build,#rm_regenerate,#merge_run_
+- 1796475745 | allow | JoahanMorales | test change: UAK-311 | Why: UAK-311 amend: in test_generated_scope.py the real-merge lines of the scene stale (a_page_that_differs_from_its_p
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
