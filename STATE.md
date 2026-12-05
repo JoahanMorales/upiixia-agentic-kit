@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796430927
+Updated: 1796430942
 AVAILABLE: (24; last 12) ... UAK-301 UAK-303 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-320 
 CLAIMED: UAK-261 UAK-279 UAK-280 UAK-298 UAK-299 UAK-313 
 BLOCKED: -
@@ -26,11 +26,11 @@ UAK-319 | REVIEW | kit-a44 | until 1796517327
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796419346 | deadline lease/UAK-292/1796418089 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796419346 | deadline lease/UAK-302/1796417271 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796420241 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate, pages/dash/js-03-helper
 - 1796420334 | deadline lease/UAK-299/1796419929 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796420499 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate,#rm_gate_log, kit/.uak/t
+- 1796430942 | deadline lease/UAK-298/1796428814 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
