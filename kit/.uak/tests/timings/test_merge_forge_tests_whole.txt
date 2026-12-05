@@ -1,0 +1,2 @@
+ci 120
+windows 60
