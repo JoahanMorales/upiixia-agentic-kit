@@ -1927,6 +1927,11 @@ rm_regen_drop() {
   fi
   rm -rf "$TXROOT/regen"; git -C "$RM_BUILD" worktree prune 2>/dev/null || :
 }
+# UAK-311 (stub): the regeneration of every generated file on every merge.
+rm_regen_declared() {
+  RM_REGEN_CONFLICT=${RM_REGENERATED:-}
+  return 0
+}
 # The merge commit, then the generated-file check ON it (UAK-148: a generator reads the history of the result), then the
 # commit the gate lands. One function so the test drives the gate's own sequence, not a copy of it.
 rm_commit_and_check() {
