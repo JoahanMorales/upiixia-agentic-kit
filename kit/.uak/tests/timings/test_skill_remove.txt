@@ -1,0 +1,6 @@
+# UAK-269: estimated, to be measured on CI. Run 47470663060 read the six first cases at linux 13 s and windows 151 s (ci_timings.py).
+# Round 2 adds seven cases (ten removes at once x5, a remove and an add at once x6, a held lock, a stopped run; the chmod cases skip
+# on Windows): 34.0 s locally on Linux (a loaded 6-core arm64, 18.5 s of it the six first), so about 24 s on CI Linux, more on macOS,
+# and about 280 s on Windows by run 47470663060's ratio. Each number here is that estimate with room, until a run measures it.
+ci 100
+windows 300
