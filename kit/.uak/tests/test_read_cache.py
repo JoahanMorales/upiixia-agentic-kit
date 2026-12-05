@@ -312,7 +312,7 @@ def a_cleaner_that_judged_stale_never_removes_a_retaken_lock(r):
         (g / "go1").write_text("", encoding="utf-8")
         gone = []
         for _ in range(12):  # A runs on: the lock must exist all along, and A must not have renamed anything
-            gone.append(not (d / "lock" / "pid").exists() or (g / "at-mv").exists())
+            gone.append(not any((d / "lock").glob("o.*")) or (g / "at-mv").exists())
             time.sleep(0.05)
         expect(not any(gone), "C's lock was moved away by the cleaner that judged the OLD holder stale (%d of 12 looks)" % sum(gone))
         (g / "go2").write_text("", encoding="utf-8")
@@ -332,7 +332,7 @@ def a_cleaner_that_judged_stale_never_removes_a_retaken_lock(r):
 
 
 def a_holder_cleared_as_slow_neither_unlocks_nor_publishes(r):
-    """A holds the lock, is cleared as stale (another host, a minute gone) and B takes it. A's unlock must not remove
+    """A holds the lock, is cleared as a dead holder's (lib/lock.sh) and B takes it. A's unlock must not remove
     B's lock, and rc_held says A lost it (rc_put publishes nothing then)."""
     g, d, _ = lock_fixture(r, "lock-slow")
     procs = []
@@ -340,14 +340,14 @@ def a_holder_cleared_as_slow_neither_unlocks_nor_publishes(r):
         a = lock_proc(r, HOLDER, g, d, "a"); procs.append(a)
         expect(wait_for(g / "a-held"), "A took the lock")
         import shutil
-        shutil.rmtree(d / "lock")  # what a cleaner does to a lock older than a minute
+        shutil.rmtree(d / "lock")  # what clearing it as a dead holder's does (lib/lock.sh: a recycled pid, Git Bash)
         b = lock_proc(r, HOLDER, g, d, "b"); procs.append(b)
         expect(wait_for(g / "b-held"), "B took the lock A lost")
         (g / "a-go").write_text("", encoding="utf-8")
         expect(wait_for(g / "a-end"), "A finished")
         a.communicate(timeout=30)
         expect((g / "a-end").read_text(encoding="utf-8").strip() == "lost", "A knows it lost the lock: %r" % (g / "a-end").read_text(encoding="utf-8"))
-        expect((d / "lock" / "pid").exists(), "A's unlock removed B's lock")
+        expect(any((d / "lock").glob("o.*")), "A's unlock removed B's lock")
         (g / "b-go").write_text("", encoding="utf-8")
         expect(wait_for(g / "b-end") and (g / "b-end").read_text(encoding="utf-8").strip() == "held", "B still held the lock")
         b.communicate(timeout=30)
@@ -360,12 +360,11 @@ def a_holder_cleared_as_slow_neither_unlocks_nor_publishes(r):
 
 
 def a_fresh_lock_reap_next_to_a_dead_holder_waits_and_gives_up(r):
-    """A cleaner died holding a young lock.reap: waiters sleep between looks and give up (rc_lock returns 1, the caller
-    fetches) instead of spinning until the lock.reap is a minute old. UAK_RC_SPINS shortens the 100 looks of 50 ms."""
+    """A young empty lock (a taker killed between its mkdir and its name) beside an older kit's young lock.reap: waiters
+    sleep between looks and give up (rc_lock returns 1, the caller fetches). UAK_RC_SPINS shortens the 50 looks of 0.1 s."""
     import subprocess
     g, d, dead = lock_fixture(r, "lock-fresh-reap")
     (d / "lock").mkdir()
-    (d / "lock" / "pid").write_text(dead + ".5\n", encoding="utf-8", newline="\n")
     (d / "lock.reap").mkdir()
     script = LOCK_HEAD + 'rc_lock; echo "lock=$?"\n'
     env = dict(r.env, UAK_RC_SPINS="6")

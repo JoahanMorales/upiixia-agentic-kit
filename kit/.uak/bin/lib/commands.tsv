@@ -55,6 +55,9 @@ autopsy	exec	-	autopsy	uak_cli	autopsy [--since DATE] [--until DATE] [--out FILE
 up	exec	-	up	shell	up N [--tool CMD] [--tmux]   claim the N best tasks into worktrees and launch agents
 demo	exec	-	demo	uak_cli	demo [--keep]   30-second real 3-agent run in a temp repo
 integrate	tx	integrate_mutate	done.sh	uak_cli	integrate ID   any agent records a task whose approved SHA is already in main (owner offline)
+# uak-region:begin cmd-land
+land	land_run	-	review-merge.sh	shell	land ID --reason TEXT   a human merges an approved PR with green required checks on the forge (a merge commit, at the head it checked) and records it (UAK_HUMAN, from the main checkout)
+# uak-region:end cmd-land
 allow	tx	coord_allow_mutate	uak-coordination	uak_cli	allow ID... --reason TEXT | allow --in-flight --reason TEXT   human freeze exception (UAK_HUMAN), audited
 allow	-	-	-	-	allow ID --tests --reason TEXT   human approval to change or remove existing tests on that task (UAK_HUMAN)
 clock	exec	-	clock	uak_cli	clock "START" "DEADLINE" [ZONE] [--write]   sprint schedule scaled to the event length (freeze, rehearsal)
@@ -63,6 +66,9 @@ tokens	exec	-	tokens	uak_tokens	tokens [--team] [--by task|harness|model|scope|a
 map	exec	-	map	uak_map	map [show|find|callers|calls|deps|users|path|related|impact|notes]   code graph: symbols, imports, calls (+ optional semantic notes)
 bb	exec	-	bb	uak_cli	bb add bug|friction|idea|need|praise TEXT [--fix IDEA] · bb flush · bb show · bb export   black box for kit fixes
 plan	tx	plan_mutate	plan.sh	uak_cli	plan FILE [--amend]   publish new tasks to claims without a PR, or amend published ones before review (Plan-Channel: claims; UAK_HUMAN)
+# uak-region:begin cmd-extend
+extend	tx	extend_mutate	plan.sh	uak_cli	extend ID --add ENTRY --why TEXT   the owner of a CLAIMED task adds one region, row or file to its Paths when it is free (Extend-Max per task; the human is told)
+# uak-region:end cmd-extend
 msg	msg_run	msg_mutate	messages.sh	uak_message	msg TO TEXT [--kind KIND] [--task HACK-NNN]   TO: NAME|HACK-NNN|related:HACK-NNN|all|human
 inbox	msg_inbox_run	msg_ack_mutate	messages.sh	uak_inbox	inbox [--ack] [--all] [--peek] [--task HACK-NNN] [--human]
 wait	wait_run	-	wait.sh	uak_wait	wait [ID] --for approve|integrated|message|free [PATH#NAME] [--timeout S]   one call that returns when it happens (instead of polling)

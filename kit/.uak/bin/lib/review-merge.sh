@@ -2642,3 +2642,239 @@ merge_run_gate() {
   [ -z "${RM_REGENERATED:-}" ] || say "NOTE $ID: the gate regenerated $RM_REGENERATED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   [ -z "${RM_ROWS_JOINED:-}" ] || say "NOTE $ID: the gate joined the rows of $RM_ROWS_JOINED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
 }
+# land ID --reason TEXT (UAK-276): the human's merge in one command. Why (2026-12-01 to 03): after MERGE_HUMAN the person
+# checked that the pull request was mergeable and green, merged it on the forge, updated the main checkout and ran
+# `UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate ID --reason TEXT` from memory, ten times in three days.
+# land_ready REPO N: reads pull request N (GH_Q_PR, bounded and whole: gh_whole; mergeable null is read again twice, 2 s
+# apart, while the forge computes it). 2: merged (LAND_MERGE, its merge commit). 0: open and ready to merge at LAND_HEAD:
+# the base and branch are the task's, the gate's approval_check passes for that head, the forge says it merges with no
+# conflict, and rm_ci_commit finds every required check of that head green. 1: not (LAND_CODE land-not-ready, or
+# forge-unread for a read that failed or was not whole: never a guess; LAND_WHY says what failed and what to do).
+land_ready() {
+  local repo=$1 n=$2 f="$TXROOT/land-pr" try=0 bad v
+  LAND_CODE=land-not-ready LAND_WHY= LAND_MERGE=
+  while :; do
+    try=$((try + 1))
+    if ! gh_whole "$f" api "repos/$repo/pulls/$n" --jq "$GH_Q_PR"; then
+      LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for pull request #$n ($GH_UNREAD)"; return 1
+    fi
+    IFS='|' read -r LAND_HEAD LAND_PR_BASE LAND_PR_REF LAND_PR_STATE LAND_PR_MERGED LAND_PR_MERGEABLE LAND_PR_MSTATE LAND_MC LAND_PR_N LAND_TITLE < "$f.rows"
+    bad=
+    [ "$(wc -l < "$f.rows" | tr -d ' ')" = 1 ] || bad="$(wc -l < "$f.rows" | tr -d ' ') rows for one pull request"
+    for v in "$LAND_HEAD" "${LAND_MC:-0000000000000000000000000000000000000000}"; do
+      [ -n "$bad" ] || { [ "${#v}" -eq 40 ] && case "$v" in *[!0-9a-f]*) false;; esac; } || bad="a commit that is not a SHA: $v"
+    done
+    [ -n "$bad" ] || case "$LAND_PR_STATE:$LAND_PR_MERGED" in open:false|closed:false|closed:true) ;; *) bad="an unknown state: $LAND_PR_STATE, merged $LAND_PR_MERGED";; esac
+    [ -n "$bad" ] || case "$LAND_PR_MERGEABLE" in true|false|null) ;; *) bad="an unknown mergeable: $LAND_PR_MERGEABLE";; esac
+    [ -n "$bad" ] || case "$LAND_PR_MSTATE" in clean|dirty|unstable|blocked|behind|unknown|has_hooks|draft) ;; *) bad="an unknown mergeable_state: $LAND_PR_MSTATE";; esac
+    [ -n "$bad" ] || [ "$LAND_PR_N" = "$n" ] || bad="pull request number $LAND_PR_N, not $n"
+    [ -n "$bad" ] || { [ -n "$LAND_PR_BASE" ] && [ -n "$LAND_PR_REF" ]; } || bad='no base or head branch'
+    [ -z "$bad" ] || { LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for pull request #$n ($(one_line "$bad" | cut -c 1-160))"; return 1; }
+    if [ "$LAND_PR_MERGED" = true ]; then
+      [ -n "$LAND_MC" ] || { LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for pull request #$n (merged, with no merge commit)"; return 1; }
+      LAND_MERGE=$LAND_MC; return 2
+    fi
+    [ "$LAND_PR_STATE" = open ] || { LAND_WHY="pull request #$n was closed without a merge: reopen it on the forge, or hand in another (bash .uak/bin/uak done $ID --pr URL)"; return 1; }
+    [ "$LAND_PR_MERGEABLE" = null ] && [ "$try" -lt 3 ] || break
+    sleep 2
+  done
+  [ "$LAND_PR_REF" = "$(field "$RECORD" Branch)" ] && [ "$LAND_PR_BASE" = "$BASE" ] || {
+    LAND_WHY="pull request #$n merges $LAND_PR_REF into $LAND_PR_BASE, not $ID's branch $(field "$RECORD" Branch) into $BASE"; return 1; }
+  # approval_check reads the forge itself in Review-Mode gh (the pull request, then its reviews) with a bare `gh`: while it
+  # runs, `gh` is this function, which sends each call through gh_read (UAK_FORGE_READ_SECONDS); gh_read's own background
+  # call, marked by LAND_GH_BOUND, execs the real gh, so a call stopped at the bound is the gh process itself.
+  gh() {
+    [ -z "${LAND_GH_BOUND:-}" ] || exec gh "$@"
+    local LAND_GH_BOUND=1 rc=0
+    gh_read "$TXROOT/land-gh" "$@" || rc=$?
+    cat "$TXROOT/land-gh"; [ "$rc" = 0 ] || { cat "$TXROOT/land-gh.err" >&2; cat "$TXROOT/land-gh.err" >> "$TXROOT/land-gh.why"; }
+    return "$rc"
+  }
+  rm -f "$TXROOT/land-gh.why"
+  v=0; approval_check "$LAND_HEAD" "$PR_URL" || v=$?
+  unset -f gh
+  if [ "$v" != 0 ]; then
+    case "$RM_REASON" in 'GitHub API could not verify'*) LAND_CODE=forge-unread LAND_WHY="GitHub could not be read for the approval of head ${LAND_HEAD:0:7} ($RM_REASON$([ ! -s "$TXROOT/land-gh.why" ] || printf ': %s' "$(one_line "$(head -n 1 "$TXROOT/land-gh.why")" | cut -c 1-120)"))"; return 1;; esac
+    LAND_WHY="no approval of the head ${LAND_HEAD:0:7} by a reviewer who is not the author ($RM_REASON). Another identity reviews that commit: bash .uak/bin/uak review $ID --sha $LAND_HEAD --verdict approve"; return 1
+  fi
+  case "$LAND_PR_MERGEABLE:$LAND_PR_MSTATE" in
+    *:draft) LAND_WHY="pull request #$n is a draft: mark it ready for review on the forge"; return 1;;
+    false:*|*:dirty) LAND_WHY="pull request #$n conflicts with $BASE (mergeable $LAND_PR_MERGEABLE, $LAND_PR_MSTATE): its owner merges $BASE into the branch, and the new head needs its review"; return 1;;
+    null:*) LAND_WHY="GitHub says its mergeability is not computed yet for pull request #$n (read 3 times): run land again in a minute"; return 1;;
+  esac
+  uak_cfg_var "$TXROOT/coord-source" Merge-Engine-Checks ''; RM_ENGINE_CHECKS=$CFG
+  rm_ci_commit "$repo" "$LAND_HEAD" || { [ "$RM_CI_UNREAD" != yes ] || LAND_CODE=forge-unread; LAND_WHY=${RM_REASON#Merge-Engine ci: }; return 1; }
+  return 0
+}
+# land_run: who (a human, by integrate_human_only, from the main checkout with no tracked change), the task (REVIEW, a pull
+# request of this GitHub remote), land_ready, then `gh pr merge --merge --match-head-commit HEAD` with its own message,
+# a fetch of the base (and a fast-forward of the main checkout when it is on the base), and the record by
+# `integrate ID --integrated MERGE --reason TEXT` run as that human. One line a step. Run again after the forge merged, it
+# skips the checks and the merge and only records. Without gh, or off GitHub, it prints the two steps by hand.
+# `land_run --args ARGS` (bin/uak, block land-args, before its generic parser): reads ID and --reason into LAND_ID and
+# LAND_REASON, so the dispatcher stays small.
+land_run() {
+  local gd common main st repo n rc=0 out m line why ch q who ow raw LAND_ASKED= LAND_SECRET=
+  # land_clean MAX TEXT [joins]: the one cleaner of what land takes from a person or the forge and prints or sends (the
+  # reason, the title, the approver, check names, the forge's answers). An allow-list walked by bytes (an awk reads bytes
+  # under LC_ALL=C; u8 as mem_select's in memory.sh): printable ASCII and whole UTF-8 characters (accents, CJK, emoji) are
+  # kept; tab, CR and LF become a space; any other C0 control, DEL, a C1 control (U+0080-U+009F: U+009B is a CSI on VTE
+  # and xterm), each byte that starts no valid UTF-8 character (a lone continuation, a lead cut short, an overlong C0/C1
+  # lead, a surrogate, F5-FF), and the invisible characters (zero-width, bidi, fillers, soft hyphen, tags: hide() below)
+  # become `?`, one each, so a cut is never a join. LAND_NCH: its characters, not bytes (200 x "é" is 200); LAND_CLEAN:
+  # its first MAX characters (0: all), so a cut falls between two characters and is valid UTF-8. hide() only decides what
+  # is shown; it is not what the secret scan joins by.
+  # LAND_STRIP: the text a key split by anything a key cannot hold reads as once it is joined, built from what a key CAN
+  # hold: the whole text with every byte that is not printable ASCII (0x20 to 0x7E) deleted. One byte rule, no Unicode
+  # table: every character that is not ASCII (an invisible one, a Unicode space, a combining mark, a code point assigned
+  # after this was written), every control byte and every byte that is not UTF-8 goes. With `joins`, also, one a line,
+  # the same text from after each run of deleted bytes (the first 160 runs, 512 bytes each: a reason of 300 characters or
+  # a GitHub title of 256 never reaches either), so a key whose prefix needs a boundary before it (`rk_live_`, `npm_`,
+  # `eyJ`) still has one where a character that is not ASCII stood before it: "año→rk_li" U+200B "ve_…" joins as
+  # "aork_live_…" on the first line and as "rk_live_…" on the line after "→". Why (UAK-276 rounds 3 and 4): the scan of
+  # the cleaned text let `AKIAZ7` U+200B `Q2X9…` land as `AKIAZ7?Q2X9…`; then a list of hidden characters to delete
+  # missed U+2065, U+FFF0, the tags past U+E007F and U+1BCA1. A list of what hides fails at the next character it lacks,
+  # so the joined text keeps only what a key is made of. A plain space stays: a key split by one is the person's own
+  # visible text. An awk that fails or answers in another shape stops land in a sentence (round 3: it said "land ID: .
+  # Nothing changed." and "integer expression expected"). A slow awk has no time bound (a follow-up).
+  land_clean() {
+    local out sep=$'\001'
+    out=$(printf '%s.' "$2" | LC_ALL=C awk -v max="$1" -v joins="${3:+1}" '
+      # land_clean (review-merge.sh): the sentinel "." ends the text, so a final newline is a character too.
+      function u8(s, i,   k, b, c, need, lo, hi) {
+        CP = index(BYTES, substr(s, i, 1)); if (CP < 128) return 1
+        lo = 128; hi = 191
+        if (CP >= 194 && CP <= 223) { need = 1; c = CP - 192 }
+        else if (CP >= 224 && CP <= 239) { need = 2; c = CP - 224; if (CP == 224) lo = 160; if (CP == 237) hi = 159 }
+        else if (CP >= 240 && CP <= 244) { need = 3; c = CP - 240; if (CP == 240) lo = 144; if (CP == 244) hi = 143 }
+        else return 0
+        for (k = 1; k <= need; k++) { b = (i + k <= length(s)) ? index(BYTES, substr(s, i + k, 1)) : 0
+          if (b < lo || b > hi) return 0
+          c = c * 64 + b - 128; lo = 128; hi = 191 }
+        CP = c; return need + 1 }
+      function hide(c) { return c < 32 || c == 127 || (c >= 128 && c <= 159) || c == 173 || c == 847 || c == 1564 ||
+        c == 4447 || c == 4448 || c == 6068 || c == 6069 || (c >= 6155 && c <= 6159) || (c >= 8203 && c <= 8207) ||
+        (c >= 8232 && c <= 8238) || (c >= 8288 && c <= 8292) || (c >= 8294 && c <= 8303) || c == 12644 || c == 65279 ||
+        c == 65440 || (c >= 65529 && c <= 65531) || (c >= 119155 && c <= 119162) || (c >= 917504 && c <= 917631) }
+      BEGIN { BYTES = ""; for (i = 1; i < 256; i++) BYTES = BYTES sprintf("%c", i) }
+      { s = (NR > 1) ? s "\n" $0 : $0 }
+      END { n = length(s) - 1; o = ""; d = ""; nch = 0; np = 0; gap = 0
+        for (i = 1; i <= n; i += w) { w = u8(s, i); nch++; k = ""
+          if (!w) { t = "?"; w = 1 }
+          else if (CP == 9 || CP == 10 || CP == 13) t = " "
+          else if (hide(CP)) t = "?"
+          else { t = substr(s, i, w); if (CP >= 32 && CP <= 126) k = t }
+          if (max == 0 || nch <= max) o = o t
+          if (k == "") gap = 1
+          else { if (gap && joins && d != "" && np < 160) P[++np] = length(d); gap = 0; d = d k } }
+        j = d; for (p = 1; p <= np; p++) j = j "\n" substr(d, P[p] + 1, 512)
+        printf "%d\001%s\001%s", nch, o, j }' 2>&1) && case $out in [0-9]*"$sep"*"$sep"*) ;; *) false;; esac || {
+      out=$(printf '%s' "$out" | head -n 3 | LC_ALL=C tr -c ' -~' ' ' | cut -c 1-160)
+      if [ "${LAND_ASKED:-}" = yes ]; then
+        UAK_CODE=land-not-ready conflict "land $LAND_ID: its text cleaner (awk) failed${out:+ ($out)} after the merge was asked of the forge. Nothing was recorded: run land $LAND_ID again once awk works (if the forge merged it, land only records it)."
+      fi
+      UAK_CODE=land-not-ready conflict "land $LAND_ID: its text cleaner (awk) failed${out:+ ($out)}, so nothing it would send to the forge could be judged. Nothing was merged or recorded."
+    }
+    LAND_NCH=${out%%"$sep"*}; out=${out#*"$sep"}; LAND_CLEAN=${out%%"$sep"*}; LAND_STRIP=${out#*"$sep"}
+  }
+  # land_scan TEXT: true when TEXT looks like a secret (its kind in LAND_SECRET), for the reason and the title alike. It
+  # reads three texts, each holding a key the other two miss: the raw one (a database URL whose password is letters that
+  # are not ASCII around a tab: the cleaned text has a space there, the joined one no password), LAND_CLEAN (a private key
+  # header whose space is a tab: the raw text has no space there, the joined one nothing) and LAND_STRIP with its joins (a
+  # key split by anything that is not printable ASCII).
+  land_scan() {
+    land_clean 0 "$1" joins
+    LAND_SECRET=$(printf '%s\n%s\n%s\n' "$1" "$LAND_CLEAN" "$LAND_STRIP" | secret_like)
+  }
+  if [ "${1:-}" = --args ]; then
+    shift; LAND_ID= LAND_REASON=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --reason) [ "$#" -gt 1 ] || die "Missing value for --reason."; LAND_REASON=$2; shift;;
+        -*) opt=$1; bad_opt;;
+        *) [ -z "$LAND_ID" ] || { opt=$1; unexpected_arg; }; LAND_ID=$1;;
+      esac
+      shift
+    done
+    [ -n "$LAND_ID" ] && [ -n "$LAND_REASON" ] || die "Usage: $(usage | grep -E '^land( |$)' | head -n 1)"
+    # The reason goes into the merge commit on the base (public, pushed): cleaned (land_clean), 300 characters at most
+    # (counted as characters), and never a secret (secret_like, the claims scan), all checked here, before anything is
+    # read or written.
+    raw=$LAND_REASON; land_clean 301 "$raw"; LAND_REASON=$LAND_CLEAN
+    [ "$LAND_NCH" -le 300 ] || die "land $LAND_ID: the reason has $LAND_NCH characters; say it in 300 at most (it is the body of the merge commit). Nothing changed."
+    land_scan "$raw" &&
+      UAK_CODE=secret-refused conflict "land $LAND_ID: the reason holds something that looks like a secret ($LAND_SECRET); it would be pushed in the merge commit, which every clone can read. Say it without the value (rotate it if it was real). Nothing was merged or recorded."
+    return 0
+  fi
+  gd=$(cd "$(git -C "$ROOT" rev-parse --absolute-git-dir)" 2>/dev/null && pwd -P) || gd=
+  common=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || common=
+  main=${common%/.git}
+  [ "$gd" = "$common" ] || UAK_CODE=human-only conflict "land runs from the main checkout, never a task worktree${UAK_AGENT:+ (here UAK_AGENT is $UAK_AGENT)}: cd \"$main\" && UAK_HUMAN=${HUMAN:-NAME} UAK_AGENT= bash .uak/bin/uak land $ID --reason \"…\""
+  why=
+  [ -n "$HUMAN" ] || why="no UAK_HUMAN in the shell"
+  [ -n "$why" ] || [ -z "${UAK_AGENT:-}" ] || why="UAK_AGENT is $UAK_AGENT"
+  [ -n "$why" ] || integrate_human_only || why="$AGENT is not $HUMAN"
+  ATTEMPT=land; fresh_state; coord_init; RECORD=$(task_file)
+  [ -n "$why" ] || integrate_human_only || why="$HUMAN works on claims as an agent"
+  [ -z "$why" ] || UAK_CODE=human-only conflict "land is a human's command ($why): the person runs UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak land $ID --reason \"…\" in their own shell, from the main checkout. An agent asks: bash .uak/bin/uak msg human \"$ID: please land it\""
+  st=$(field "$RECORD" State 2>/dev/null)
+  if [ "$st" = INTEGRATED ]; then say "OK land $ID | already INTEGRATED ($(field "$RECORD" Merge-Commit | cut -c 1-7)); nothing to do"; return 0; fi
+  [ "$st" = REVIEW ] || UAK_CODE=land-not-ready conflict "land $ID: it is ${st:-AVAILABLE}, not REVIEW: land merges a task handed in for review (bash .uak/bin/uak done $ID --pr URL)"
+  PR_URL=$(field "$RECORD" PR)
+  repo=$(printf '%s\n' "$REMOTE_URL" | sed 's@^git\@github.com:@@;s@^ssh://git\@github.com/@@;s@^https://github.com/@@;s@\.git$@@')
+  why=
+  case "$REMOTE_URL" in *github.com[:/]*) ;; *) why="the remote is not on GitHub";; esac
+  [ -n "$why" ] || command -v gh >/dev/null 2>&1 || why="gh is not on PATH"
+  if [ -n "$why" ]; then
+    q=$(printf '%s' "$(one_line "$LAND_REASON")" | sed 's/[\\"$`]/\\&/g')
+    say "LAND $ID | $why: nothing changed. The two steps by hand:"
+    say "  1. merge ${PR_URL:-the pull request} on the forge with a merge commit (not squash or rebase), once it is approved at its head and its required checks are green"
+    say "  2. UAK_HUMAN=$HUMAN UAK_AGENT= bash .uak/bin/uak integrate $ID --integrated SHA --reason \"$q\"   (SHA: that merge commit)"
+    UAK_CODE=land-not-ready conflict "land $ID: $why, so it merges nothing; the two steps above do it by hand."
+  fi
+  printf '%s\n' "$PR_URL" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' &&
+    [ "$(printf '%s' "${PR_URL#https://github.com/}" | sed 's@/pull/.*@@' | tr '[:upper:]' '[:lower:]')" = "$(printf '%s' "$repo" | tr '[:upper:]' '[:lower:]')" ] ||
+    UAK_CODE=land-not-ready conflict "land $ID: its PR (${PR_URL:-none}) is not a pull request of $repo on GitHub: hand it in with that URL (bash .uak/bin/uak done $ID --pr URL)"
+  n=${PR_URL##*/}
+  ch=$(git -C "$ROOT" status --porcelain --untracked-files=no 2>/dev/null | head -n 3 | cut -c 4- | tr '\n' ' ')
+  [ -z "$ch" ] || UAK_CODE=land-not-ready conflict "land $ID: the main checkout has changes to tracked files (${ch% }): land fast-forwards it after the merge; commit or stash them first. Nothing changed."
+  land_ready "$repo" "$n" || rc=$?
+  case $rc in
+    0) # The title is the author's text, read from the forge: cleaned, no secret in the whole of it, cut at 256 characters
+       # (GitHub's own cap). The approver and the check names are the forge's text too.
+       land_scan "$LAND_TITLE" &&
+         UAK_CODE=secret-refused conflict "land $ID: the title of pull request #$n holds something that looks like a secret ($LAND_SECRET); it would be the subject of the merge commit. Its author renames it on the forge (rotate it if it was real). Nothing was merged or recorded."
+       land_clean 256 "$LAND_TITLE"; q=$LAND_CLEAN
+       land_clean 0 "$APPROVED_BY"; who=$LAND_CLEAN; land_clean 0 "$(field "$RECORD" Owner)"; ow=$LAND_CLEAN; land_clean 0 "$RM_CI_CHECKS"
+       say "LAND $ID | checked: head ${LAND_HEAD:0:7} approved by $who (author $ow), mergeable ($LAND_PR_MSTATE), required checks green: $LAND_CLEAN"
+       LAND_ASKED=yes
+       if ! gh_read "$TXROOT/land-merge" pr merge "$n" -R "$repo" --merge --match-head-commit "$LAND_HEAD" \
+            --subject "Merge pull request #$n: $q" --body "Landed $ID by $HUMAN: $LAND_REASON"; then
+         land_clean 240 "$(cat "$TXROOT/land-merge.err" "$TXROOT/land-merge" 2>/dev/null | tr '\r\n' '  ' | sed 's/  */ /g;s/ $//')"
+         UAK_CODE=land-not-ready conflict "land $ID: gh pr merge at head ${LAND_HEAD:0:7} did not succeed ($LAND_CLEAN). Nothing was recorded. Run it again: bash .uak/bin/uak land $ID --reason \"…\"; if the forge merged it, land only records it; if the head moved, the new head needs its review first."
+       fi
+       rc=0; land_ready "$repo" "$n" || rc=$?
+       land_clean 0 "$LAND_WHY"; LAND_WHY=$LAND_CLEAN
+       [ "$rc" = 2 ] || UAK_CODE=${LAND_CODE:-land-not-ready} conflict "land $ID: the forge took the merge, but pull request #$n does not read as merged${LAND_WHY:+ ($LAND_WHY)} (a merge queue or auto-merge?). Nothing was recorded: run land $ID again once it is merged."
+       m=$LAND_MERGE
+       say "LAND $ID | merged: #$n at head ${LAND_HEAD:0:7}, merge commit ${m:0:7} (Merge pull request #$n: $q)";;
+    2) m=$LAND_MERGE
+       say "LAND $ID | merged already: #$n at merge commit ${m:0:7} (merged on the forge before this run); the checks and the merge are skipped";;
+    *) land_clean 0 "$LAND_WHY"; UAK_CODE=$LAND_CODE conflict "land $ID: $LAND_CLEAN. Nothing changed.";;
+  esac
+  git -C "$ROOT" fetch -q "$REMOTE" "+refs/heads/$BASE:refs/remotes/$REMOTE/$BASE" 2> "$TXROOT/land-fetch" ||
+    gitfail "land $ID: the fetch of $BASE failed ($(head -n 1 "$TXROOT/land-fetch")). Pull request #$n is merged on the forge (${m:0:7}): run land $ID again to record it."
+  git -C "$ROOT" merge-base --is-ancestor "$m" "refs/remotes/$REMOTE/$BASE" 2>/dev/null ||
+    UAK_CODE=land-not-ready conflict "land $ID: the merge commit ${m:0:7} is not on $REMOTE/$BASE yet: run land $ID again in a minute (it only records)."
+  line="the main checkout is on $(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null || printf 'a detached HEAD'); left as it was"
+  if [ "$(git -C "$ROOT" symbolic-ref -q --short HEAD 2>/dev/null)" = "$BASE" ]; then
+    if git -C "$ROOT" merge -q --ff-only "refs/remotes/$REMOTE/$BASE" > "$TXROOT/land-ff" 2>&1; then line="the main checkout is at $(git -C "$ROOT" rev-parse --short HEAD)"
+    else line="the main checkout did not fast-forward ($(one_line "$(head -n 2 "$TXROOT/land-ff")" | cut -c 1-160)); left as it was"; fi
+  fi
+  say "LAND $ID | fetched: $REMOTE/$BASE at $(git -C "$ROOT" rev-parse --short "refs/remotes/$REMOTE/$BASE"); $line"
+  rc=0
+  out=$(cd "$ROOT" && unset UAK_JSON UAK_JSON_META && UAK_HUMAN=$HUMAN UAK_AGENT= bash "$UAK_BIN/uak" integrate "$ID" --integrated "$m" --reason "$LAND_REASON" 2>&1) || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  [ "$rc" = 0 ] || UAK_CODE=land-not-ready conflict "land $ID: integrate did not record it (above). Pull request #$n is merged on the forge (${m:0:7}): fix what integrate says, then run land $ID again (it only records)."
+  say "LAND $ID | recorded: INTEGRATED with merge commit ${m:0:7} (integrate, as $HUMAN)"
+}

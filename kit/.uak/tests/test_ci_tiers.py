@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """UAK-168: CI in two tiers. A pull request waited about forty minutes because every push paid the whole matrix (19 jobs:
 macOS 15 to 19 minutes, Windows 17 to 26, plus the wait for a runner; human, 2026-11-23, run 45116515431). Now a pull
-request runs the first tier (the whole suite on Linux; on macOS and Windows only what the change can affect plus a fixed
-portability set) and main and tags run the second tier (the whole matrix). `scripts/ci_select.py BASE HEAD` is the one
+request runs the first tier (the whole suite on Linux; on Windows only what the change can affect plus a fixed portability
+set; no macOS job since 2026-12-04) and main and tags run the second tier (the whole matrix, macOS included). `scripts/ci_select.py BASE HEAD` is the one
 script that decides; the workflow always runs (no path filter) and ends in one job, `ci`, that is the only required check.
 These cases call the script, the lint and the workflow text; the issue logic is a plan the test reads, never a real issue."""
 import argparse
@@ -75,10 +75,10 @@ def pull_request_runs_the_first_tier(r):
     names = sorted(t for s in linux for t in s["tests"].split())
     expect(names == every_test(), "the Linux shards hold the whole suite exactly once: missing %s" % sorted(set(every_test()) - set(names)))
     mac = [s for s in m["shards"] if s["os"] == "macos-latest"]
-    expect(1 <= len(mac) <= 2, "macOS has one job, two when the selection is predicted over 10 minutes: %d" % len(mac))
+    expect(mac == [], "a pull request plans no macOS job (2026-12-04; main runs macOS): %s" % mac)
     expect(1 <= len(m["wshards"]) <= 2, "Windows has one job, two at most: %d" % len(m["wshards"]))
-    mac_tests = [t for s in mac for t in s["tests"].split()]
-    expect(0 < len(mac_tests) < len(every_test()) // 2, "macOS runs only what the change can affect: %d of %d" % (len(mac_tests), len(every_test())))
+    win_tests = [t for s in m["wshards"] for t in s["tests"].split()]
+    expect(0 < len(win_tests) < len(every_test()) // 2, "Windows runs only what the change can affect: %d of %d" % (len(win_tests), len(every_test())))
     ci = workflow()
     expect("pull_request" in ci.split("\njobs:")[0], "the workflow runs on pull_request")
     expect("needs.discover.outputs.tier" in ci or "steps.pick.outputs.tier" in ci, "the discover job prints the tier it chose")
@@ -191,7 +191,7 @@ def new_test_file_runs_on_three_systems(r):
     m = cs.matrices("first", sel)
     linux = sorted(t for s in m["shards"] if s["os"] == "ubuntu-latest" for t in s["tests"].split())
     expect(linux == every_test(), "Linux runs the whole suite, the new file with it")
-    expect(any("test_brand_new_one" in s["tests"].split() for s in m["shards"] if s["os"] == "macos-latest"), "the macOS job holds it")
+    expect(not any(s["os"] == "macos-latest" for s in m["shards"]), "no macOS job on a pull request: macOS measures it on main")
     expect(any("test_brand_new_one" in s["tests"].split() for s in m["wshards"]), "the Windows job holds it")
     with tempfile.TemporaryDirectory(prefix="uak-ci-tiers-") as tmp:
         def git(*a):
@@ -254,7 +254,7 @@ def first_tier_is_at_most_nine_jobs(r):
         sel = cs.select(changed)
         m = cs.matrices("first", sel)
         jobs = cs.job_count(m)
-        expect(jobs <= 9, "%s: %d jobs on a pull request, over 9 (discover, 4 Linux, at most 2 macOS and 2 Windows)" % (changed, jobs))
+        expect(jobs <= 7, "%s: %d jobs on a pull request, over 7 (discover, 4 Linux, at most 2 Windows; no macOS job)" % (changed, jobs))
         pred = cs.predict(sel)
         for system in ("macos", "windows"):
             for s in pred[system]["shards"]:
@@ -266,8 +266,8 @@ def first_tier_is_at_most_nine_jobs(r):
     for s in pred["windows"]["shards"]:
         expect(s["seconds"] < FIRST_TIER_BOUND_S, "and each of the two is under 10 minutes: %s" % pred["windows"]["shards"])
     everything = cs.matrices("first", cs.select([("M", "kit/.uak/tests/%s.py" % t) for t in every_test()]))
-    expect(cs.job_count(everything) <= 9, "even a change that edits every test file stays at 9 jobs: %d" % cs.job_count(everything))
-    return "at most 9 jobs, %d predicted seconds on Windows for the big sample" % pred["windows"]["seconds"]
+    expect(cs.job_count(everything) <= 7, "even a change that edits every test file stays at 7 jobs: %d" % cs.job_count(everything))
+    return "at most 7 jobs, %d predicted seconds on Windows for the big sample" % pred["windows"]["seconds"]
 
 
 def one_final_job_gates_the_run(r):
@@ -741,8 +741,8 @@ def runs_on_main_counts_both_systems(r):
     win_left = len([t for t in suite if t not in sel["windows"]])
     expect(win_left == mac_left + len(drop), "the case set up a difference of %d" % len(drop))
     line = next((l for l in text.splitlines() if l.startswith("runs on main")), "")
-    expect("macOS %d of %d" % (mac_left, len(suite)) in line and "Windows %d of %d" % (win_left, len(suite)) in line,
-           "the line counts both systems (macOS %d, Windows %d of %d): %r" % (mac_left, win_left, len(suite), line))
+    expect("macOS all %d test files" % len(suite) in line and "Windows %d of %d" % (win_left, len(suite)) in line,
+           "the line counts both systems (macOS all %d: no macOS job on a pull request; Windows %d of %d): %r" % (len(suite), win_left, len(suite), line))
     return line
 
 
@@ -1168,6 +1168,130 @@ def a_train_candidate_runs_the_matrix_and_main_does_not_run_it_again(r):
 
 
 TESTS = TESTS + [a_train_candidate_runs_the_matrix_and_main_does_not_run_it_again]
+
+
+# ---- 2026-12-04: a pull request runs no macOS job; the whole matrix (main, tags, train candidates, ci-full) still does ------
+# The repository's owner: "que los PRs se salten macOS y lo corra main". Measured that day: a macOS job waited 61 min on
+# average for a runner (max 104) against 7 for Linux and 9 for Windows; GitHub runs 5 macOS jobs at once below Enterprise.
+FIRST_TIER_SAMPLES = (("an ordinary change", [("M", "scripts/kit_lint.py")]),
+                      ("a change to a test file", [("M", "kit/.uak/tests/test_policy.py")]),
+                      ("a new test file", [("A", "kit/.uak/tests/test_brand_new_one.py")]),
+                      ("a Bash 3.2 sensitive engine file", [("M", "kit/.uak/bin/lib/core.sh")]))
+
+
+def first_tier_plans_no_macos_job(r):
+    cs = select_module()
+    for what, changed in FIRST_TIER_SAMPLES:
+        tier, why = cs.decide("pull_request", [], "", changed)
+        expect(tier == "first", "%s on a pull request is the first tier: %s %s" % (what, tier, why))
+        sel = cs.select(changed)
+        expect(sel["macos"], "%s: the selection still names what a macOS job would hold (the report lists it)" % what)
+        m = cs.matrices(tier, sel)
+        systems = sorted(set(s["os"] for s in m["shards"]))
+        expect(systems == ["ubuntu-latest"], "%s: the first tier plans suite jobs on Linux only, no macOS: %s" % (what, systems))
+        linux = sorted(t for s in m["shards"] for t in s["tests"].split())
+        expect(linux == every_test(), "%s: Linux still runs the whole suite" % what)
+        want_w = [{"n": s["n"], "tests": s["tests"]} for s in cs.predict(sel)["windows"]["shards"]]
+        expect(m["wshards"] == want_w and m["wshards"], "%s: Windows runs its selection as before: %s" % (what, m["wshards"]))
+    tier, _ = cs.decide("workflow_dispatch", [], "first", FIRST_TIER_SAMPLES[0][1])
+    m = cs.matrices(tier, cs.select(FIRST_TIER_SAMPLES[0][1]))
+    expect(tier == "first" and not any(s["os"] == "macos-latest" for s in m["shards"]), "a manual run of the first tier plans no macOS job either")
+    with tempfile.TemporaryDirectory(prefix="uak-ci-pick-") as tmp:
+        p, got = run_pick_step(cs, Path(tmp), {})
+        expect(p.returncode == 0 and re.search(r"(?m)^tier=first$", got), "the pick step of a pull request runs: %s" % (p.stdout[-300:] + got[:200]))
+        shards = json.loads(re.search(r"(?m)^shards=(.*)$", got).group(1))
+        expect(shards and all(s["os"] == "ubuntu-latest" for s in shards), "the pick step hands the suite no macOS shard: %s" % sorted(set(s["os"] for s in shards)))
+        summary = (Path(tmp) / "summary").read_text(encoding="utf-8")
+        for needle in ("macOS did not run on this pull request", "on main after the merge", "label ci-full"):
+            expect(needle in summary, "the step summary says %r: %s" % (needle, summary[-600:]))
+    return "%d kinds of change, 0 macOS jobs" % len(FIRST_TIER_SAMPLES)
+
+
+def whole_matrix_still_runs_macos(r):
+    cs = select_module()
+    lint = lint_module()
+    linux = lint.ci_shards(4)
+    want = ([dict(s, os="ubuntu-latest", checks=s["n"] == 1) for s in linux] + [dict(s, os="macos-latest", checks=s["n"] == 1) for s in linux])
+    ordinary = [("M", "scripts/kit_lint.py")]
+    for what, args, kw in (("the label ci-full", ("pull_request", ["ci-full"], "", ordinary), {}),
+                           ("a change to the workflow", ("pull_request", [], "", [("M", ".github/workflows/test.yml")]), {}),
+                           ("a change to the selector", ("pull_request", [], "", [("M", "scripts/ci_select.py")]), {}),
+                           ("a push to main", ("push", [], "", ordinary), {"ref": "refs/heads/main"}),
+                           ("a tag", ("push", [], "", []), {"ref": "refs/tags/v7.0.0"}),
+                           ("a train candidate", ("push", [], "", ordinary), {"ref": "refs/heads/uak-train/main-aaaaaaaaaaaa"}),
+                           ("a manual run (full)", ("workflow_dispatch", [], "full", ordinary), {})):
+        tier, why = cs.decide(*args, **kw)
+        expect(tier == "full", "%s runs the whole matrix: %s %s" % (what, tier, why))
+        m = cs.matrices(tier, cs.select(args[3]))
+        expect(m["shards"] == want, "%s: 4 Linux and 4 macOS shards, the same files, checks on shard 1: %s" % (what, [(s["os"], s["n"]) for s in m["shards"]]))
+        expect(len(m["wshards"]) == lint.windows_shard_count(), "%s: every Windows shard" % what)
+        text = cs.report(tier, why, args[3], cs.select(args[3]), m, markdown=True)
+        expect("did not run" not in text, "%s: the summary of the whole matrix says nothing ran short: %s" % (what, text))
+    return "7 triggers, 4 macOS shards each"
+
+
+def ci_judges_a_run_with_no_macos_shard(r):
+    cs = select_module()
+    sel = cs.select([("M", "scripts/kit_lint.py")])
+    m = cs.matrices("first", sel)
+    out = cs.github_output("first", "a pull request runs the first tier", m)
+    planned = re.search(r"(?m)^planned=(.*)$", out).group(1)
+    expect(planned == "discover,suite,windows", "the first tier plans discover, suite (Linux only) and windows: %r" % planned)
+    expect("macos" not in re.search(r"(?m)^shards=(.*)$", out).group(1), "and no macOS shard in the suite's matrix")
+    ok = {"discover": {"result": "success"}, "docs": {"result": "skipped"}, "suite": {"result": "success"}, "windows": {"result": "success"}}
+    for needs, rc, what in ((ok, 0, "Linux and Windows green, no macOS shard"),
+                            (dict(ok, suite={"result": "failure"}), 1, "a Linux shard failed"),
+                            (dict(ok, suite={"result": "cancelled"}), 1, "a Linux shard cancelled"),
+                            (dict(ok, windows={"result": "failure"}), 1, "a Windows shard failed"),
+                            (dict(ok, windows={"result": "cancelled"}), 1, "a Windows shard cancelled"),
+                            (dict(ok, suite={"result": "skipped"}), 1, "the suite skipped")):
+        p = subprocess.run([sys.executable, str(SCRIPT), "gate"], env=dict(os.environ, NEEDS=json.dumps(needs), PLANNED=planned, GITHUB_STEP_SUMMARY=""),
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+        expect(p.returncode == rc, "%s: the gate exits %d, got %d: %s" % (what, rc, p.returncode, p.stdout[-300:]))
+    return "planned=%s; green passes, a red or cancelled Linux or Windows job fails" % planned
+
+
+def red_main_names_a_macos_failure(r):
+    """A macOS-only failure now shows first on main: the issue job names the macOS job and the file that failed both times."""
+    cs = select_module()
+    sha = "0123456789abcdef0123456789abcdef01234567"
+    jobs = [{"name": n, "conclusion": c, "started_at": "2026-12-04T10:00:00Z", "completed_at": "2026-12-04T10:09:00Z"}
+            for n, c in (("discover", "success"), ("suite (ubuntu-latest, 1)", "success"), ("suite (macos-latest, 2)", "failure"),
+                         ("windows (1)", "success"), ("ci", "failure"))]
+    said = []
+
+    def gh(*a):
+        said.append(a)
+        if "jobs" in a[1]:
+            return "\n".join(json.dumps(j) for j in jobs)
+        if "/pulls" in a[1]:
+            return json.dumps({"number": 300, "title": "a change"})
+        if a[0] == "issue" and a[1] == "list":
+            return "[]"
+        raise Failure("expected: no other forge call, got %s" % (a,))
+    keep = cs._gh
+    try:
+        with tempfile.TemporaryDirectory(prefix="uak-ci-red-") as tmp:
+            res = Path(tmp) / "result-macos-latest-2"
+            res.mkdir()
+            (res / "result.json").write_text(json.dumps({"job": "suite (macos-latest, 2)", "failed": ["test_mac_only"], "stopped": "",
+                                                         "counts": {"test_mac_only": {"runs": 2, "failures": 2}}}), encoding="utf-8")
+            cs._gh = gh
+            import contextlib
+            import io
+            buf = io.StringIO()
+            with contextlib.redirect_stdout(buf):
+                rc = cs.cmd_issue(["--sha", sha, "--run-id", "9", "--repo", "o/r", "--results", tmp, "--ci-result", "failure"])
+    finally:
+        cs._gh = keep
+    plan = json.loads(buf.getvalue())
+    expect(rc == 0 and plan["action"] == "create" and plan["title"] == "main is red at 0123456", "a red main from macOS alone opens the issue: %s" % plan)
+    for needle in ("suite (macos-latest, 2)", "test_mac_only", "#300", "no re-run needed"):
+        expect(needle in plan["body"], "the issue names %r: %s" % (needle, plan["body"]))
+    return "issue opened, macOS job and file named"
+
+
+TESTS = TESTS + [first_tier_plans_no_macos_job, whole_matrix_still_runs_macos, ci_judges_a_run_with_no_macos_shard, red_main_names_a_macos_failure]
 
 
 def main():
