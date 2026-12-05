@@ -3550,3 +3550,15 @@ Append-only; added to .uak/TASKS.md from main. Why: adding tasks never waits for
 
 - `uak skill remove` for the skills the installer places itself (UAK-269 keeps only external skills out): the line that places them is outside every region of `install.sh`, a file the gate sends to the human.
 - `rm_regenerate`'s file names: UAK-311 holds that function and rewrites it.
+
+## UAK-324 · On macOS the guard lets pass a pull request command word written with empty quotes and a backslash (g''h pr c\reate) that carries an AI line: test_guard_ai_trailer_words fails there (follow-up of UAK-322)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-322
+- **Follow-up of:** UAK-322
+- **Paths:** kit/.uak/bin/guard#check_bash, kit/.uak/tests/test_guard_ai_trailer_words.py, kit/.uak/tests/timings/test_guard_ai_trailer_words.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - On macOS the guard lets pass a pull request command word written with empty quotes and a backslash (g''h pr c\reate) that carries an AI line: test_guard_ai_trailer_words fails there
+- **Verify:** `python3 kit/.uak/tests/test_guard_ai_trailer_words.py && python3 kit/.uak/tests/test_guard_ai_trailer.py`

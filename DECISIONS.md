@@ -358,3 +358,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796488510 | allow | JoahanMorales | test change: UAK-317 | Why: UAK-317 amend: the two card readers of test_gate_reasons_way_out.py (card_under_node, card_in_browser) read the whole card, since the command moved to its own box; the cases' assertions stay. Done by Claude under the standing delegation.
 - 1796489516 | deadline lease/UAK-311/1796488352 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796489516 | deadline lease/UAK-317/1796488337 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796495088 | UAK-324 | follow-up of UAK-322 by joahanmorales-11: On macOS the guard lets pass a pull request command word written with empty quotes and a backslash (g''h pr c\reate) that carries an AI line: test_guard_ai_trailer_words fails there | Why: same Paths, no scope change
