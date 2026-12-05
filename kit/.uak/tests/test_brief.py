@@ -311,8 +311,121 @@ def a_brief_holds_no_contact_or_secret(r):
     return {"filtered": "email, token, key, opaque, read token"}
 
 
+def plant_bytes(f, swaps, name="plant-bytes"):
+    """Like plant_in_claims, but in bytes: a carriage return, an ESC or a bidi override in the text stays as written (a text
+    read would turn a CR into a newline). `swaps` maps a stand-in word to the text that replaces it. Every swap must land."""
+    work = f.base / name
+    f.r.g(f.base, "clone", "-q", "--branch", "claims", f.remote, work)
+    f.r.g(work, "config", "user.email", "planter@example.test")
+    f.r.g(work, "config", "user.name", "planter")
+    for a, b in swaps.items():
+        hit = 0
+        for p in work.rglob("*"):
+            if p.is_file() and ".git" not in p.relative_to(work).parts:
+                t = p.read_bytes()
+                n = t.replace(a.encode("utf-8"), b.encode("utf-8"))
+                if n != t:
+                    p.write_bytes(n)
+                    hit += 1
+        expect(hit >= 1, "the stand-in %s was found in the claims branch" % a)
+    f.r.g(work, "commit", "-q", "-am", "plant hostile record")
+    f.r.g(work, "push", "-q", "origin", "HEAD:refs/heads/claims")
+    for c in f.clones:
+        f.r.g(c, "fetch", "-q", "origin", "claims")
+
+
+ZW = "​"
+BIDI = "‮"
+TOKEN_BODY = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJ"
+BODY2 = "ZYXWVUTSRQPONMLKJIHGFEDCBA12345678"
+BRAILLE = "\u2800"   # a blank that no list of invisible characters has to know: the ASCII reading of the line catches the key
+
+
+def hostile(tag, long=False):
+    """A value another person controls, with everything a terminal or a reader must not get: a colour escape, a BEL, a
+    token shape split by a zero-width space, an e-mail, a bidi override, a bare CR and, for `long`, 100 KB of letters.
+    Built from pieces: no real-looking token is written in this file."""
+    token = "g" + ZW + "h" + "p_" + TOKEN_BODY
+    s = "WORD%s " % tag + "\x1b[31m" + "\x07" + token + " mail ana.lopez" + "@" + "example.com " + BIDI + "\rTAIL%s" % tag
+    return s + ("x" * 100000 if long else "")
+
+
+def check_clean_output(text, what):
+    """No byte that acts on a terminal, no invisible or bidi character, a bounded line, no token, no e-mail."""
+    raw = text.encode("utf-8")
+    bad = [b for b in raw if (b < 0x20 and b != 0x0A) or b == 0x7F]
+    expect(not bad, "%s: a control byte got through (%r):\n%s" % (what, bad[:5], text[:2000]))
+    import unicodedata
+    odd = [hex(ord(c)) for c in text if unicodedata.category(c) in ("Cc", "Cf", "Cs", "Zl", "Zp") and c != "\n"]
+    expect(not odd, "%s: an invisible, bidi or control code point got through: %s" % (what, odd[:5]))
+    longest = max(len(l) for l in text.splitlines())
+    expect(longest <= 1000, "%s: a line of %d characters (cap 1000)" % (what, longest))
+    for gone, why in ((TOKEN_BODY, "the token"), (BODY2, "the key split by a character the cleaner does not list"), ("ana.lopez" + "@" + "example.com", "the e-mail"), ("x" * 1000, "the 100 KB run")):
+        expect(gone not in text, "%s: %s must not be printed:\n%s" % (what, why, text[:2000]))
+
+
+def a_brief_cleans_every_value_it_prints(r):
+    f = rm.fixture(r, "n280-hostile", count=2)
+    f.claim(0, "HACK-001", now=1000000)
+    rm.publish(f, 0, "HACK-001")
+    wt = f.worktrees[0]
+    # The title comes from the plan text on the base ref (main): a hostile title is committed THERE.
+    tasks = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8")
+    expect("## HACK-001 — Fixture verificable" in tasks, "the fixture's plan line is as expected")
+    title = hostile("TITLE", long=True)
+    (f.seed / ".uak/TASKS.md").write_bytes(tasks.replace("## HACK-001 — Fixture verificable", "## HACK-001 — " + title).encode("utf-8"))
+    r.g(f.seed, "commit", "-q", "-am", "a hostile title")
+    r.g(f.seed, "push", "-q", "origin", "main")
+    for c in f.clones:
+        r.g(c, "fetch", "-q", "origin", "main")
+    checkpoint(f, "STANDIN-DONE", "STANDIN-NEXT")
+    f.hack(0, "msg", "human", "--kind", "human", "--task", "HACK-001", "Needs STANDIN-MSG", now=1000060)
+    split = ("g" + ZW + "h" + "p_" + TOKEN_BODY)
+
+    def planted(what_ref, what, needles=(split, "\x1b[31m", BIDI)):
+        # the record really holds the hostile bytes first: what the brief must clean is there to clean
+        for needle in needles:
+            hit = r.g(f.remote, "grep", "-l", "-F", "--", needle, what_ref, allowed=(0, 1)).stdout.strip()
+            expect(hit, "%s holds %r before the brief reads it" % (what, needle))
+
+    def read(extra, who):
+        what = " ".join(extra) or "takeover"
+        out = brief(f, "HACK-001", *extra, env={"UAK_AGENT": who})
+        text = out.stdout + out.stderr
+        check_clean_output(text, what)
+        expect("WORDTITLE" in text, "%s: the title is shown (cleaned), not dropped:\n%s" % (what, text[:1500]))
+        expect(re.search(r"\[withheld[^\]]*\]|<email>", text), "%s: the filter says where it cut:\n%s" % (what, text[:1500]))
+        return text
+
+    planted("main", "the title on the base ref")
+    # round 1, a task being worked: the checkpoint and a message to a human
+    plant_bytes(f, {"STANDIN-DONE": hostile("DONE", long=True), "STANDIN-NEXT": hostile("NEXT") + " s" + "k-" + BRAILLE + "proj-" + BODY2, "STANDIN-MSG": hostile("MSG")}, "plant-1")
+    planted("claims", "the claims branch")
+    take = read([], SUCCESSOR)
+    expect("a line that holds a split secret" in take, "a key split by an unlisted character withholds its line:\n" + take[:2500])
+    for word in ("WORDDONE", "WORDMSG"):
+        hit = [l for l in take.splitlines() if word in l]
+        expect(hit and all(quoted(l) for l in hit), "%s is shown, cleaned, on a quoted line:\n%s" % (word, take[:2500]))
+    # round 2, a task in review: the pull request, the owner and a review note
+    f.hack(0, "done", "HACK-001", "--pr", "https://example.test/pull/STANDIN-PR", "--evidence", "Fixture product acceptance", now=1000070)
+    tip = r.g(wt, "rev-parse", "HEAD").stdout.strip()
+    rm.judge(f)
+    rm.actor(f, "judge", "review", "HACK-001", "--sha", tip, "--verdict", "reject", "--cause", "other",
+             "--note", "src/value-1.txt:1 · STANDIN-NOTE", now=1000080)
+    plant_bytes(f, {"STANDIN-NOTE": hostile("NOTE", long=True), "Owner: agent-1": "Owner: agent-1" + hostile("OWNER"),
+                    "STANDIN-PR": hostile("PR").replace(" ", "")}, "plant-2")
+    for extra, who in (([], SUCCESSOR), (["--for", "review"], "judge")):
+        text = read(extra, who)
+        for word in ("WORDPR", "WOROWNER".replace("WOR", "WORD")):
+            expect(word in text, "%s (%s) is shown, cleaned:\n%s" % (word, " ".join(extra) or "takeover", text[:2500]))
+    take = read([], SUCCESSOR)
+    hit = [l for l in take.splitlines() if "WORDNOTE" in l]
+    expect(hit and all(quoted(l) for l in hit), "the review note is shown, cleaned, quoted:\n" + take[:2500])
+    return {"cleaned": "title, owner, pr, checkpoint, message, review note"}
+
+
 TESTS = [a_brief_names_what_is_left_and_where, a_brief_says_an_unpushed_tip, a_brief_for_review_names_the_tip_and_commands,
-         a_brief_reads_only, a_brief_holds_no_contact_or_secret]
+         a_brief_reads_only, a_brief_holds_no_contact_or_secret, a_brief_cleans_every_value_it_prints]
 
 
 def main():

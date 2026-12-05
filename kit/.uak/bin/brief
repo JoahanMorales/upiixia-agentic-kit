@@ -31,17 +31,58 @@ trap 'rm -rf "$tmp"' EXIT
 OUT=$tmp/out; : > "$OUT"
 U() { bash "$here/uak" "$@"; }
 o() { printf '%s\n' "$*" >> "$OUT"; }
-# One line of text from a person or an agent: no control character, one line, at most $2 characters shown.
-oneline() { printf '%s' "$1" | tr '\r\n\t' '   ' | tr -d '\000-\010\013\014\016-\037\177' | sed 's/  */ /g;s/^ //;s/ $//' | cut -c 1-"${2:-300}"; }
+# THE cleaner (UAK-280, second round): every value that is not this script's own words goes through `oneline` before it
+# is printed, whatever line it is on (the title, the owner, the branch, the pull request, a quoted note...). It makes one
+# line of it, with no byte that can act on a terminal: C0, DEL, the C1 controls (U+0080-U+009F), the bidi overrides and
+# isolates (U+202A-202E, U+2066-2069), the zero-width and invisible characters (U+200B-200F, U+2028-2029, U+2060-206F,
+# U+FEFF, U+00AD, U+061C, U+034F, U+180E, U+115F/1160, U+3164, U+FFA0, variation selectors, tag characters), and at most
+# $2 BYTES shown (a cut never leaves half a character). The secret and contact withholding (`clean`, below) runs on the
+# text this leaves, so a token split by an invisible character is joined first and then withheld; and `clean` is run a
+# second time on a copy with EVERY non-ASCII byte deleted (what a secret can contain is ASCII), so a token split by a
+# character this list does not know is withheld too. Bytes, not characters: bash 3.2 and BSD sed have no portable UTF-8.
+# (The kit's shared cleaner, lib/untrusted.sh, is not on main yet: it is on feat/uak-313 only. When it lands, `oneline`
+# should call it and keep only the cap; named as a follow-up.)
+_bytes() { local p=$1 b out=; shift; for b in "$@"; do out=$out$(printf "\\$b"); done; printf '%s' "$p$out"; }
+_inv() {   # the sed program that removes the invisible characters, built from bytes so no UTF-8 is needed in this file
+  local e280 e281 c2 ef
+  e280=$(printf '\342\200'); e281=$(printf '\342\201'); c2=$(printf '\302'); ef=$(printf '\357')
+  printf 's/%s[%s]//g;' "$e280" "$(_bytes '' 213 214 215 216 217 250 251 252 253 254 255 256)"
+  printf 's/%s[%s]//g;' "$e281" "$(_bytes '' 240 241 242 243 244 245 246 247 250 251 252 253 254 255 256 257 260 261 262 263 264 265 266 267 270 271 272 273 274 275 276 277)"
+  printf 's/%s[%s]//g;' "$c2" "$(_bytes '' 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237 255)"
+  printf 's/%s%s%s//g;' "$ef" "$(printf '\273')" "$(printf '\277')"
+  printf 's/%s%s[%s]//g;' "$ef" "$(printf '\270')" "$(_bytes '' 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217)"
+  printf 's/%s%s%s//g;' "$ef" "$(printf '\276')" "$(printf '\240')"
+  printf 's/%s%s//g;' "$(printf '\330')" "$(printf '\234')"
+  printf 's/%s%s//g;' "$(printf '\315')" "$(printf '\217')"
+  printf 's/%s%s%s//g;' "$(printf '\341')" "$(printf '\240')" "$(printf '\216')"
+  printf 's/%s%s[%s]//g;' "$(printf '\341')" "$(printf '\205')" "$(_bytes '' 237 240)"
+  printf 's/%s%s%s//g;' "$(printf '\343')" "$(printf '\205')" "$(printf '\244')"
+  printf 's/%s%s%s[%s]//g;' "$(printf '\363')" "$(printf '\240')" "$(_bytes '' 200 201)" "$(_bytes '' 200 201 202 203 204 205 206 207 210 211 212 213 214 215 216 217 220 221 222 223 224 225 226 227 230 231 232 233 234 235 236 237 240 241 242 243 244 245 246 247 250 251 252 253 254 255 256 257 260 261 262 263 264 265 266 267 270 271 272 273 274 275 276 277)"
+}
+INVSED=$(_inv)
+oneline() {
+  local max=${2:-300} s
+  s=$(printf '%s' "$1" | LC_ALL=C tr '\r\n\t' '   ' | LC_ALL=C tr -d '\000-\010\013\014\016-\037\177' | LC_ALL=C sed "$INVSED" | LC_ALL=C sed 's/  */ /g;s/^ //;s/ $//')
+  if [ "$(printf '%s' "$s" | LC_ALL=C wc -c | tr -d ' ')" -gt "$max" ]; then   # cut by bytes, never inside a character
+    s=$(printf '%s' "$s" | LC_ALL=C head -c "$max" | LC_ALL=C sed "$(printf 's/[\300-\377][\200-\277]*$//')")
+  fi
+  printf '%s' "$s"
+}
 qt() { o "  > $1$(oneline "$2" "${3:-300}")"; }   # a quoted line: LABEL, TEXT, MAX
 S=$(U status --task "$ID" --summary --full 2> "$tmp/err"); rc=$?
 if [ "$rc" -ne 0 ]; then printf '%s\n' "$S"; cat "$tmp/err" >&2; exit "$rc"; fi
 cat "$tmp/err" >&2
-fld() { printf '%s\n' "$S" | sed -n "s/^$1: //p" | head -n 1 | tr -d '\r'; }
-ID=$(printf '%s\n' "$S" | head -n 1 | sed 's/ .*//')
-STATE=$(printf '%s\n' "$S" | head -n 1 | awk -F' [|] ' '{print $2}')
-OWNER=$(printf '%s\n' "$S" | head -n 1 | awk -F' [|] ' '{print $3}')
-BRANCH=$(fld Branch); WT=$(fld Worktree); PR=$(fld PR); TASKTIP=$(fld Task-Tip)
+fldraw() { printf '%s\n' "$S" | sed -n "s/^$1: //p" | head -n 1 | tr -d '\r'; }
+fld() { oneline "$(fldraw "$1")" 700; }   # a field of the status text, cleaned (the Worktree is also read raw: it is a directory to open)
+ID0=$ID
+ID=$(oneline "$(printf '%s\n' "$S" | head -n 1 | sed 's/ .*//')" 40)
+case "$ID" in ""|*[!A-Za-z0-9_.-]*) ID=$ID0;; esac   # a task ID is letters, digits and - ; else the one the person typed
+STATE=$(oneline "$(printf '%s\n' "$S" | head -n 1 | awk -F' [|] ' '{print $2}')" 30)
+OWNER=$(oneline "$(printf '%s\n' "$S" | head -n 1 | awk -F' [|] ' '{print $3}')" 80)
+BRANCH=$(fld Branch); WT=$(fldraw Worktree); PR=$(oneline "$(fld PR)" 300); TASKTIP=$(fld Task-Tip)
+case "$TASKTIP" in ""|*[!0-9a-f]*) TASKTIP=;; esac   # a commit is hex: anything else is not a tip
+# A name that goes inside a command the brief prints for pasting must hold nothing a shell reads; else the command says so.
+BRANCH_CMD=$BRANCH; case "$BRANCH" in ""|*[!A-Za-z0-9._/+@-]*) BRANCH_CMD='<branch: the name has characters not safe in a pasted command>';; esac
 TL=$(U timeline "$ID" --json 2>/dev/null) || TL=
 PYCODE='
 import json, re, sys, time
@@ -61,7 +102,7 @@ if [ -n "$TL" ]; then
     "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { TLOUT=$(printf '%s' "$TL" | "$p" -c "$PYCODE" 2>/dev/null); break; }
   done
 fi
-TITLE=$(printf '%s\n' "$TLOUT" | sed -n 's/^T	//p' | head -n 1)
+TITLE=$(oneline "$(printf '%s\n' "$TLOUT" | sed -n 's/^T	//p' | head -n 1)" 200)
 TOP=$(git rev-parse --show-toplevel 2>/dev/null) || TOP=
 
 # The tip: from the worktree when it is on this machine, else from the remote branch.
@@ -74,7 +115,7 @@ fi
 GITIN=$TOP; [ "$HAVE_WT" = no ] || GITIN=$WT
 if [ -n "$BRANCH" ] && [ -n "$GITIN" ]; then
   if ls=$(GIT_TERMINAL_PROMPT=0 git -C "$GITIN" ls-remote "$REMOTE" "refs/heads/$BRANCH" 2>/dev/null); then
-    RREAD=yes; RSHA=$(printf '%s\n' "$ls" | awk 'NR==1{print $1}')
+    RREAD=yes; RSHA=$(printf '%s\n' "$ls" | awk 'NR==1{print $1}'); case "$RSHA" in *[!0-9a-f]*) RSHA=;; esac
   fi
 fi
 if [ "$HAVE_WT" = yes ]; then
@@ -95,7 +136,8 @@ SHA_FOR_FORGE=${RSHA:-$TASKTIP}; [ -n "$SHA_FOR_FORGE" ] || SHA_FOR_FORGE=$TIP
 # The pull request's checks: a bounded forge read (gh_whole), or said as unread.
 checks_line() {
   local repo n pass fail run names bad
-  case "$PR" in https://github.com/*/*/pull/*) repo=${PR#https://github.com/}; repo=${repo%%/pull/*};; *) printf 'checks: not read (not a GitHub pull request)'; return;; esac
+  case "$PR" in https://github.com/*/*/pull/*) repo=${PR#https://github.com/}; repo=${repo%%/pull/*}
+    case "$repo" in */*/*|""|*[!A-Za-z0-9._/-]*) printf 'checks: not read (the pull request address is not a GitHub one)'; return;; esac;; *) printf 'checks: not read (not a GitHub pull request)'; return;; esac
   [ -n "$SHA_FOR_FORGE" ] || { printf 'checks: not read (no tip to ask for)'; return; }
   command -v gh > /dev/null 2>&1 || { printf 'checks: not read (gh is not installed)'; return; }
   if ! gh_whole "$tmp/ci" api "repos/$repo/commits/$SHA_FOR_FORGE/check-runs" --paginate --jq "$GH_Q_CHECKS"; then printf 'checks: not read (%s)' "$GH_UNREAD"; return; fi
@@ -111,7 +153,7 @@ checks_line() {
 reviews() {
   local verdict agent sha when note
   printf '%s\n' "$TLOUT" | grep '^R	' | while IFS='	' read -r _ verdict agent sha when note; do
-    o "  - $verdict by $agent on $(printf '%s' "$sha" | cut -c1-7) · $when"
+    o "  - $(oneline "$verdict" 10) by $(oneline "$agent" 60) on $(oneline "$sha" 40 | cut -c1-7) · $(oneline "$when" 40)"
     [ -z "$note" ] || qt "" "$note" 400
   done
 }
@@ -130,13 +172,13 @@ plan_facts() {
 
 if [ "$FOR" = review ]; then
   header "$ID · for review"
-  o "State: $STATE · owner ${OWNER:-?}$([ -z "$(fld Review)" ] || printf ' · %s' "$(fld Review)")"
+  o "State: $STATE · owner ${OWNER:-?}$([ -z "$(fld Review)" ] || printf ' · %s' "$(oneline "$(fld Review)" 200)")"
   if [ "$STATE" != REVIEW ]; then
     o "Nothing to review: $ID is $STATE, not in review. A review starts when its owner runs done (uak next lists what waits)."
     plan_facts
   else
     RTIP=${TASKTIP:-$RSHA}
-    o "Branch: $BRANCH · PR: ${PR:-none}"
+    o "Branch: ${BRANCH:--} · PR: ${PR:-none}"
     if [ -z "$RTIP" ]; then
       o "Tip to review: unknown (done recorded none and the remote branch could not be read): no verdict can be recorded for an unknown tip."
     else
@@ -144,12 +186,12 @@ if [ "$FOR" = review ]; then
       mb=
       [ -z "$TOP" ] || mb=$(git -C "$TOP" merge-base "$REMOTE/$BASE" "$RTIP" 2>/dev/null)
       if [ -n "$mb" ]; then o "Base it stands on: $mb (merge base with $REMOTE/$BASE as this checkout last fetched it)"
-      else o "Base it stands on: unknown here (the tip or $REMOTE/$BASE is not in this checkout): git fetch $REMOTE $BRANCH, then ask again"; fi
+      else o "Base it stands on: unknown here (the tip or $REMOTE/$BASE is not in this checkout): git fetch $REMOTE $BRANCH_CMD, then ask again"; fi
     fi
     plan_facts
     o "Check: scope (only the Paths and what the task holds$( [ -f "$TOP/.uak/settings/known-files.txt" ] || [ -f "$TOP/kit/.uak/settings/known-files.txt" ] && printf ', plus known-files.txt')), extensions (a path outside its Paths needs a recorded amend), tests only grow (no line of an existing test changed or removed), Verify green."
     if [ -n "$RTIP" ]; then
-      o "Look:    d=\$(mktemp -d) && git clone -q \"${TOP:-.}\" \"\$d/k\" && cd \"\$d/k\" && git remote set-url origin \"\$(git -C \"${TOP:-.}\" remote get-url $REMOTE)\" && git fetch -q origin $BRANCH && git checkout -q $RTIP"
+      o "Look:    d=\$(mktemp -d) && git clone -q \"${TOP:-.}\" \"\$d/k\" && cd \"\$d/k\" && git remote set-url origin \"\$(git -C \"${TOP:-.}\" remote get-url $REMOTE)\" && git fetch -q origin $BRANCH_CMD && git checkout -q $RTIP"
       o "Scope:   git diff \$(git merge-base $REMOTE/$BASE $RTIP) $RTIP --stat"
     fi
     o "Start:   UAK_AGENT=NAME bash .uak/bin/uak review $ID --start        (cannot review: ... review $ID --decline)"
@@ -169,11 +211,13 @@ else
   o "State: $STATE · owner ${OWNER:-?} · lease: $LEASE"
   o "Branch: ${BRANCH:--}"
   if [ "$HAVE_WT" = yes ]; then
-    o "Worktree: $WT (on this machine)"
+    o "Worktree: $(oneline "$WT" 300) (on this machine)"
     o "Tip: $TIP · $UNCOMMITTED · $PUSHLINE"
-    case "$PUSHLINE" in "pushed: NO"*) o "Push:    cd \"$WT\" && git push -u $REMOTE $BRANCH";; esac
+    case "$PUSHLINE" in "pushed: NO"*)
+      case "$WT" in *[\"\`\$\\\!]*|*"'"*) o "Push:    the worktree path holds a character that is not safe in a pasted command: push by hand";;
+        *) o "Push:    cd \"$(oneline "$WT" 300)\" && git push -u $REMOTE $BRANCH_CMD";; esac;; esac
   else
-    o "Worktree: ${WT:--} (not on this machine; the facts below are the remote branch's)"
+    o "Worktree: $(oneline "${WT:--}" 300) (not on this machine; the facts below are the remote branch's)"
     if [ "$RREAD" = no ]; then o "Tip: unknown (the remote branch could not be read)"
     elif [ -z "$RSHA" ]; then o "Tip: none: the remote has no branch ${BRANCH:--}"
     else o "Tip: $RSHA (the remote branch) · pushed: yes"; fi
@@ -183,7 +227,7 @@ else
   if [ "$HAVE_WT" = yes ]; then
     gd=$(git -C "$WT" rev-parse --absolute-git-dir 2>/dev/null); rf=$gd/uak-red/$ID.txt
     if [ -f "$rf" ]; then
-      rsha=$(sed -n 's/^SHA: //p' "$rf" | head -n 1 | cut -c1-40)
+      rsha=$(oneline "$(sed -n 's/^SHA: //p' "$rf" | head -n 1)" 40)
       o "Red: recorded on this machine at $(printf '%s' "$rsha" | cut -c1-7)"
       qt "command: " "$(sed -n 's/^Command: //p' "$rf" | head -n 1)" 200
     else o "Red: none recorded on this machine (uak red $ID)"; fi
@@ -209,7 +253,7 @@ else
     CLAIMED|BLOCKED)
       o "Take over, the owner or a human passes it: UAK_AGENT=NAME bash .uak/bin/uak handover $ID --to NAME"
       o "Take over, once its lease has ended: UAK_AGENT=NAME bash .uak/bin/uak status --task $ID --summary (prints a Read-token), then UAK_AGENT=NAME bash .uak/bin/uak handover $ID --to NAME --read-summary TOKEN"
-      [ "$HAVE_WT" = yes ] && o "Then work in $WT" || o "Then make the worktree here: the handover message says how (git fetch $REMOTE $BRANCH)";;
+      [ "$HAVE_WT" = yes ] && o "Then work in $(oneline "$WT" 300)" || o "Then make the worktree here: the handover message says how (git fetch $REMOTE $BRANCH_CMD)";;
     REVIEW) o "In review: no takeover. To review it: uak brief $ID --for review";;
     AVAILABLE) o "Nobody holds it: bash .uak/bin/wt new $ID --agent NAME";;
     *) o "$STATE: nothing to take over.";;
@@ -232,10 +276,19 @@ clean() {
     print out s }'
 }
 clean < "$OUT" > "$tmp/clean"
-# What the kit's own detector (secret_like) still sees goes line by line.
-if secret_like < "$tmp/clean" > /dev/null; then
+# A secret holds ASCII only: a copy of the output with EVERY non-ASCII byte deleted joins a token split by any character
+# the cleaner does not know; the same filter runs on it, and a line whose two readings differ (the filter found more once
+# the non-ASCII was gone) is withheld whole. Lines stay in step: the cleaner never adds or removes a newline.
+LC_ALL=C tr -d '\200-\377' < "$OUT" > "$tmp/ascii"
+clean < "$tmp/ascii" > "$tmp/ascii-clean"
+LC_ALL=C tr -d '\200-\377' < "$tmp/clean" > "$tmp/clean-ascii"
+awk 'FNR == 1 { f++ } f == 1 { a[FNR] = $0; next } f == 2 { b[FNR] = $0; next } { print (a[FNR] == b[FNR]) ? $0 : "[withheld: a line that holds a split secret]" }' \
+  "$tmp/clean-ascii" "$tmp/ascii-clean" "$tmp/clean" > "$tmp/clean2" && mv "$tmp/clean2" "$tmp/clean"
+# What the kit's own detector (secret_like) still sees goes line by line, on the line and on its ASCII-only reading.
+LC_ALL=C tr -d '\200-\377' < "$tmp/clean" > "$tmp/clean-ascii"
+if secret_like < "$tmp/clean" > /dev/null || secret_like < "$tmp/clean-ascii" > /dev/null; then
   while IFS= read -r l || [ -n "$l" ]; do
-    if printf '%s\n' "$l" | secret_like > /dev/null; then printf '%s\n' '[withheld: a line that looks like a secret]'; else printf '%s\n' "$l"; fi
+    if printf '%s\n' "$l" | secret_like > /dev/null || printf '%s\n' "$l" | LC_ALL=C tr -d '\200-\377' | secret_like > /dev/null; then printf '%s\n' '[withheld: a line that looks like a secret]'; else printf '%s\n' "$l"; fi
   done < "$tmp/clean" > "$tmp/clean2"; mv "$tmp/clean2" "$tmp/clean"
 fi
 lines=$(wc -l < "$tmp/clean" | tr -d ' ')
