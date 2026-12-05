@@ -180,7 +180,7 @@ def a_teams_own_skill_is_not_removed(r):
     for extra in ((), ("--force",)):
         out = uak(r, d, "skill", "remove", *extra, "ours")
         expect(out.returncode != 0 and "ours" in say(out) and "not a skill of the kit" in say(out), "refused with the reason %s: %s" % (extra, say(out)))
-        expect(snapshot(d) == before, "nothing changed %s" % (extra,))
+        expect(snapshot(d) == before, "nothing changed %s %s" % (extra, sorted(set(snapshot(d).items()) ^ set(before.items()))[:6]))
     # an edited kit skill: refused, the edited file named; --force removes it and says it did
     f = d / ".claude/skills/mcp-builder/SKILL.md"
     f.write_text(f.read_text(encoding="utf-8") + "\nteam's edit\n", encoding="utf-8")
@@ -253,8 +253,354 @@ def a_symlinked_folder_loses_only_the_link(r):
     return "link only"
 
 
+# --- the second round (review of a853fee): two runs at once, a removal that fails half way, a run stopped between its steps
+LOCK = ".uak/skills-removed.lock"
+WINDOWS = os.name == "nt"
+
+
+def kit_skill_names(r):
+    """The ten kit skills with the fewest files (each run hashes every file of its skill)."""
+    root = r.package / ".uak/skills"
+    sized = sorted((sum(1 for f in p.rglob("*") if f.is_file()), p.name) for p in root.iterdir() if (p / "SKILL.md").is_file())
+    return [n for _, n in sized[:10]]
+
+
+def ten(r):
+    """A committed project holding ten kit skills in both harness folders, copied per case."""
+    if "ten" not in STATE:
+        d = project(r, "ten-base")
+        names = kit_skill_names(r)
+        expect(len(names) == 10, "ten kit skills: %s" % names)
+        for n in names:
+            if not (d / ".claude/skills" / n).is_dir() or not (d / ".agents/skills" / n).is_dir():
+                out = uak(r, d, "skill", "add", n, env={"UAK_KIT_HOME": str(r.package.parent)})
+                expect(out.returncode == 0, "add %s: %s" % (n, say(out)))
+            expect((d / ".claude/skills" / n / "SKILL.md").is_file() and (d / ".agents/skills" / n / "SKILL.md").is_file(), n + " in both")
+        r.g(d, "add", "-A")
+        r.g(d, "commit", "-q", "-m", "ten")
+        STATE["ten"] = (d, names)
+    return STATE["ten"]
+
+
+def at_once(r, d, argss, env=None):
+    """Every command started before any is waited for; none is left running whatever happens."""
+    e = r.env.copy()
+    e.update(env or {})
+    procs = []
+    try:
+        for a in argss:
+            procs.append(subprocess.Popen([r.bash, ".uak/bin/uak", *a], cwd=str(d), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                          stdin=subprocess.DEVNULL, env=e))
+        outs = []
+        for p in procs:
+            o, er = p.communicate(timeout=300)
+            outs.append((p.returncode, o.decode("utf-8", "replace") + er.decode("utf-8", "replace")))
+        return outs
+    finally:
+        for p in procs:
+            if p.poll() is None:
+                p.kill()
+                p.wait()
+
+
+def record(d):
+    f = d / REC
+    return f.read_text(encoding="utf-8").splitlines() if f.is_file() else []
+
+
+def leftovers(d):
+    """What a run must never leave: temp files of the record, a lock, hidden half copies."""
+    out = [p.name for p in (d / ".uak").iterdir() if p.name.startswith("skills-removed.tmp") or p.name == "skills-removed.lock"]
+    for b in (".claude/skills", ".agents/skills"):
+        if (d / b).is_dir():
+            out += [b + "/" + p.name for p in (d / b).iterdir() if p.name.startswith(".uak-adding-")]
+    return out
+
+
+def ten_removes_at_once_keep_ten_lines(r):
+    tpl, names = ten(r)
+    for rep in range(5):
+        d = r.scratch / ("rm-ten-%d" % rep)
+        shutil.copytree(tpl, d, symlinks=True)
+        outs = at_once(r, d, [("skill", "remove", n) for n in names])
+        for n, (code, text) in zip(names, outs):
+            expect(code == 0, "repeat %d, %s: %s" % (rep, n, text[-400:]))
+            expect(not (d / ".claude/skills" / n).exists() and not (d / ".agents/skills" / n).exists(), "repeat %d: %s still there" % (rep, n))
+        got = record(d)
+        expect(sorted(got) == sorted(names) and len(got) == 10, "repeat %d: the record holds every name once: %s" % (rep, got))
+        expect(not leftovers(d), "repeat %d left %s" % (rep, leftovers(d)))
+    return "5 x 10"
+
+
+def a_remove_and_an_add_at_once_agree(r):
+    """Both orders end in one of the two consistent states: (both folders, not recorded) or (no folder, recorded)."""
+    tpl, names = ten(r)
+    n = names[0]
+    kit = {"UAK_KIT_HOME": str(r.package.parent)}
+    seen = set()
+    for rep in range(6):
+        d = r.scratch / ("rm-race-%d" % rep)
+        shutil.copytree(tpl, d, symlinks=True)
+        if rep % 2:  # from the removed state too: the add copies while the remove looks
+            expect(uak(r, d, "skill", "remove", n).returncode == 0, "removed first")
+        outs = at_once(r, d, [("skill", "remove", n), ("skill", "add", n)], env=kit)
+        here = [(d / b / n).exists() for b in (".claude/skills", ".agents/skills")]
+        listed = n in record(d)
+        expect(here in ([True, True], [False, False]), "repeat %d: the two harness copies disagree %s: %s" % (rep, here, outs))
+        expect(listed != here[0], "repeat %d: record (%s) and folders (%s) disagree: %s" % (rep, listed, here, outs))
+        expect(record(d).count(n) <= 1 and not leftovers(d), "repeat %d: %s %s" % (rep, record(d), leftovers(d)))
+        for code, text in outs:
+            expect(code == 0, "repeat %d: %s" % (rep, text[-400:]))
+        seen.add("removed" if listed else "present")
+    return "consistent: " + ",".join(sorted(seen))
+
+
+def no_tool_line(text):
+    return [l for l in text.splitlines() if l.startswith(("rm:", "mv:", "cp:", "mkdir:", "bash:", "/"))]
+
+
+def said(text, word):
+    """The paths a sentence 'Word: a, b.' of the command's own line names."""
+    for l in text.splitlines():
+        if l.startswith("skill: ") and (" %s:" % word) in l:
+            part = l.split(" Removed:", 1)[1].split(". Left:", 1)[0] if word == "Removed" else l.split(" Left:", 1)[1].split(" (whole", 1)[0]
+            return [p.strip() for p in part.split(",") if p.strip() and p.strip() != "none"]
+    return None
+
+
+def chmod_tree(p, writable):
+    for root, dirs, files in os.walk(str(p)):
+        for x in [root] + [os.path.join(root, f) for f in files]:
+            m = os.stat(x).st_mode
+            os.chmod(x, (m | 0o200) if writable else (m & ~0o222))
+
+
+def posix_only(case):
+    if WINDOWS:
+        return "skipped on Windows (%s): chmod does not make a folder read-only there" % case
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        return "skipped as root (%s): root writes in a read-only folder" % case
+    return None
+
+
+def a_folder_that_cannot_be_removed_is_named(r):
+    skip = posix_only("a_folder_that_cannot_be_removed_is_named")
+    if skip:
+        return skip
+    tpl, names = ten(r)
+    n = "test-first" if "test-first" in names else names[0]
+    out_notes = []
+    half = "webapp-testing"
+    expect(half in names and (r.package / ".uak/skills" / half / "scripts").is_dir(), "a kit skill with a sub-folder: %s" % names)
+    for label, n, ro in (("the whole folder read-only", n, ""), ("a sub-folder read-only (half deleted)", half, "/scripts")):
+        d = r.scratch / ("rm-ro-%d" % len(out_notes))
+        shutil.copytree(tpl, d, symlinks=True)
+        # the whole folder: nothing in it can go; its sub-folder only: the files beside it go, the sub-folder stays (in part)
+        ro_path = d / ".claude/skills" / (n + ro)
+        chmod_tree(ro_path, False)
+        try:
+            out = uak(r, d, "skill", "remove", n)
+            text = say(out)
+            expect(out.returncode != 0, label + ": a failure: " + text)
+            expect(not no_tool_line(text), label + ": a bare tool error leaked: %s" % no_tool_line(text))
+            gone, left = said(text, "Removed"), said(text, "Left")
+            expect(gone is not None and left is not None, label + ": the command's own line names what went and what is left: " + text)
+            expect(left == [".claude/skills/" + n] and gone == [".agents/skills/" + n], label + ": %s / %s: %s" % (gone, left, text))
+            for p in left:
+                expect((d / p).exists(), label + ": said left but gone: " + p)
+            for p in gone:
+                expect(not (d / p).exists(), label + ": said removed but there: " + p)
+            expect("is recorded in " + REC in text and record(d) == [n], label + ": the record holds it as said: %s" % record(d))
+            expect("chmod -R u+w .claude/skills/%s && bash .uak/bin/uak skill remove %s" % (n, n) in text, label + ": the next step: " + text)
+            expect("removed from" not in text and not leftovers(d), label + ": %s %s" % (text, leftovers(d)))
+        finally:
+            chmod_tree(ro_path, True)
+        if ro:
+            expect(not (d / ".claude/skills" / n / "SKILL.md").exists() and (d / ".claude/skills" / n / "scripts/with_server.py").is_file(),
+                   label + ": the folder is left in part (the files beside the sub-folder went)")
+        again = uak(r, d, "skill", "remove", n)
+        expect(again.returncode == 0 and not (d / ".claude/skills" / n).exists() and record(d) == [n], label + ": the re-run finishes: " + say(again))
+        out_notes.append(label)
+    # what a stopped run can leave: folders with no file in them, of a recorded name, go; of a name not recorded, refused
+    (d / ".claude/skills" / n / "scripts").mkdir(parents=True)
+    empty = uak(r, d, "skill", "remove", n)
+    expect(empty.returncode == 0 and not (d / ".claude/skills" / n).exists() and record(d) == [n], "an empty leftover of a recorded name: " + say(empty))
+    (d / ".claude/skills/never-listed/sub").mkdir(parents=True)
+    own = uak(r, d, "skill", "remove", "never-listed")
+    expect(own.returncode != 0 and (d / ".claude/skills/never-listed/sub").is_dir() and "never-listed" not in record(d), "an empty folder not recorded: " + say(own))
+    return "named, re-run done (%d)" % len(out_notes)
+
+
+def a_record_that_cannot_be_written_changes_nothing(r):
+    skip = posix_only("a_record_that_cannot_be_written_changes_nothing")
+    if skip:
+        return skip
+    tpl, names = ten(r)
+    n = names[1]
+    d = r.scratch / "rm-rec-ro"
+    shutil.copytree(tpl, d, symlinks=True)
+    # .uak not writable (the disk full of the record's folder): no temp, no lock, nothing deleted
+    before = snapshot(d)
+    os.chmod(d / ".uak", 0o555)
+    try:
+        out = uak(r, d, "skill", "remove", n)
+        add = uak(r, d, "skill", "add", "mcp-builder", env={"UAK_KIT_HOME": str(r.package.parent)})
+    finally:
+        os.chmod(d / ".uak", 0o755)
+    for label, o in (("remove", out), ("add", add)):
+        expect(o.returncode != 0 and ".uak" in say(o) and "nothing was changed" in say(o) and not no_tool_line(say(o)), label + ": " + say(o))
+    expect(snapshot(d) == before and not leftovers(d), "nothing changed")
+    # a read-only record: refused, the record and the folders as they were
+    expect(uak(r, d, "skill", "remove", names[2]).returncode == 0, "a first name")
+    os.chmod(d / REC, 0o444)
+    before = snapshot(d)
+    try:
+        ro = uak(r, d, "skill", "remove", n)
+    finally:
+        os.chmod(d / REC, 0o644)
+    expect(ro.returncode != 0 and "read-only" in say(ro) and "nothing was changed" in say(ro), "read-only record: " + say(ro))
+    expect(snapshot(d) == before and not leftovers(d), "read-only record: nothing changed")
+    # an add that cannot copy: no half skill at its name, the record unchanged, then the re-run adds it
+    k = "mcp-builder"
+    expect(uak(r, d, "skill", "remove", k).returncode == 0, "remove " + k)
+    os.chmod(d / ".agents/skills", 0o555)
+    try:
+        half = uak(r, d, "skill", "add", k, env={"UAK_KIT_HOME": str(r.package.parent)})
+    finally:
+        os.chmod(d / ".agents/skills", 0o755)
+    text = say(half)
+    expect(half.returncode != 0 and "could not copy" in text and ".agents/skills" in text and "added to .claude/skills" in text, "add: " + text)
+    expect(not (d / ".agents/skills" / k).exists() and k in record(d) and not leftovers(d) and not no_tool_line(text), "add: no half skill: " + text)
+    whole = uak(r, d, "skill", "add", k, env={"UAK_KIT_HOME": str(r.package.parent)})
+    expect(whole.returncode == 0 and (d / ".agents/skills" / k / "SKILL.md").is_file() and k not in record(d), "add again: " + say(whole))
+    return "refused, nothing changed"
+
+
+def standin(r, label, name, body):
+    """A folder with a stand-in rm (bytes) that does BODY for the folders of skill NAME and is the real rm for anything else."""
+    real = shutil.which("rm") or "/bin/rm"
+    if WINDOWS:
+        real = subprocess.run([r.bash, "-c", 'cygpath -u "$1"', "x", real], capture_output=True, text=True).stdout.strip() or real
+    sd = r.scratch / ("standin-" + label)
+    sd.mkdir(exist_ok=True)
+    script = ('#!/bin/sh\nfor a in "$@"; do case "$a" in */skills/%s) %s;; esac; done\nexec "%s" "$@"\n' % (name, body, real))
+    (sd / "rm").write_bytes(script.encode("utf-8"))
+    os.chmod(sd / "rm", 0o755)
+    return sd
+
+
+def with_standin(r, d, sd, *args):
+    e = r.env.copy()
+    e["SHIM"] = str(sd)
+    script = 'PATH="$(cygpath -u "$SHIM" 2>/dev/null || printf "%s" "$SHIM"):$PATH"; exec bash .uak/bin/uak "$@"'
+    return subprocess.run([r.bash, "-c", script, "bash", *args], cwd=str(d), capture_output=True, text=True, errors="replace",
+                          env=e, timeout=120, stdin=subprocess.DEVNULL)
+
+
+def a_run_stopped_between_the_steps_converges(r):
+    tpl, names = ten(r)
+    n = names[3]
+    notes = []
+    # an rm that fails (and says so the way rm does): the command's own line, both copies left, recorded; the re-run ends it
+    d = r.scratch / "rm-stop-fail"
+    shutil.copytree(tpl, d, symlinks=True)
+    sd = standin(r, "fail", n, "printf 'rm: cannot remove %s: Device or resource busy\\n' \"$a\" >&2; exit 1")
+    out = with_standin(r, d, sd, "skill", "remove", n)
+    text = say(out)
+    expect(out.returncode != 0 and not no_tool_line(text), "failing rm: " + text)
+    expect(said(text, "Removed") == [] and said(text, "Left") == [".claude/skills/" + n, ".agents/skills/" + n], "both left: " + text)
+    expect(record(d) == [n] and (d / ".claude/skills" / n).is_dir() and not leftovers(d), "recorded, folders there: " + text)
+    again = uak(r, d, "skill", "remove", n)
+    expect(again.returncode == 0 and not (d / ".claude/skills" / n).exists() and not (d / ".agents/skills" / n).exists() and record(d) == [n],
+           "re-run converges: " + say(again))
+    notes.append("failing rm")
+    if WINDOWS:
+        notes.append("signals skipped on Windows (a_run_stopped_between_the_steps_converges: a stand-in's kill of a Git Bash parent is not reliable)")
+        return ", ".join(notes)
+    # killed (SIGKILL) between the record and the folders: the lock keeps the dead holder's name; the next run breaks it
+    d = r.scratch / "rm-stop-kill"
+    shutil.copytree(tpl, d, symlinks=True)
+    sd = standin(r, "kill", n, "kill -9 $PPID; exit 1")
+    out = with_standin(r, d, sd, "skill", "remove", n)
+    expect(out.returncode != 0 and record(d) == [n] and (d / ".claude/skills" / n).is_dir(), "killed after the record: %s %s" % (out.returncode, say(out)))
+    expect((d / LOCK).is_dir(), "the killed holder's lock is left (what the next run must break)")
+    other = uak(r, d, "skill", "remove", names[4])
+    expect(other.returncode == 0 and record(d) == [n, names[4]], "a killed holder does not block another name: " + say(other))
+    again = uak(r, d, "skill", "remove", n)
+    expect(again.returncode == 0 and not (d / ".claude/skills" / n).exists() and not (d / ".agents/skills" / n).exists(), "re-run: " + say(again))
+    expect(record(d) == [n, names[4]] and not leftovers(d), "converged: %s %s" % (record(d), leftovers(d)))
+    notes.append("SIGKILL")
+    # stopped by SIGTERM: the command says what is left, drops its lock, leaves no temp
+    d = r.scratch / "rm-stop-term"
+    shutil.copytree(tpl, d, symlinks=True)
+    sd = standin(r, "term", n, "kill -TERM $PPID; exit 1")
+    out = with_standin(r, d, sd, "skill", "remove", n)
+    text = say(out)
+    expect(out.returncode != 0 and "stopped" in text and said(text, "Left") and not leftovers(d) and record(d) == [n], "TERM: %s %s" % (text, leftovers(d)))
+    again = uak(r, d, "skill", "remove", n)
+    expect(again.returncode == 0 and not (d / ".claude/skills" / n).exists() and record(d) == [n], "after TERM: " + say(again))
+    notes.append("SIGTERM")
+    return ", ".join(notes)
+
+
+HOLD = r'''. .uak/bin/lib/lock.sh
+uak_lock_take .uak/skills-removed.lock 50 10 || { echo nolock > "$READY"; exit 1; }
+echo held > "$READY"
+i=0; while [ ! -e "$GO" ] && [ "$i" -lt 2400 ]; do i=$((i + 1)); sleep 0.05; done
+uak_lock_drop .uak/skills-removed.lock
+'''
+
+
+def a_held_lock_refuses_and_changes_nothing(r):
+    tpl, names = ten(r)
+    d = r.scratch / "rm-held"
+    shutil.copytree(tpl, d, symlinks=True)
+    ready, go = r.scratch / "held-ready", r.scratch / "held-go"
+    e = r.env.copy()
+    e.update(READY=ready.as_posix(), GO=go.as_posix())
+    holder = subprocess.Popen([r.bash, "-c", HOLD], cwd=str(d), env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        t0 = time.monotonic()
+        while not ready.exists() and holder.poll() is None and time.monotonic() - t0 < 120:
+            time.sleep(0.05)
+        expect(ready.exists() and ready.read_text().strip() == "held", "the holder took the lock")
+        before = snapshot(d)
+        quick = {"UAK_SKILL_LOCK_LOOKS": "5", "UAK_KIT_HOME": str(r.package.parent)}
+        for args in (("skill", "remove", names[5]), ("skill", "add", "mcp-builder")):
+            out = uak(r, d, *args, env=quick)
+            text = say(out)
+            expect(out.returncode != 0 and "another uak skill command" in text and "nothing was changed" in text and "run the same command again" in text.lower(),
+                   "%s refused: %s" % (args[1], text))
+            expect(snapshot(d) == before, args[1] + ": nothing changed")
+    finally:
+        go.write_bytes(b"go\n")
+        try:
+            holder.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            holder.kill()
+            holder.wait()
+    after = uak(r, d, "skill", "remove", names[5])
+    expect(after.returncode == 0 and record(d) == [names[5]] and not leftovers(d), "once released it runs: " + say(after))
+    return "refused in its bound"
+
+
+def a_refused_name_is_shown_cleaned(r):
+    d = project(r, "clean-name")
+    for nm, shown in (("bad\x1b[31mred", "'bad??31mred'"), ("two\nlines", "'two?lines'"), ("accént/x", "'acc??nt?x'")):
+        out = uak_name(r, d, nm)
+        text = say(out)
+        expect(out.returncode != 0 and "not a skill name" in text and shown in text, "%r shown as %s: %r" % (nm, shown, text))
+        expect("\x1b" not in text and len([l for l in text.splitlines() if l]) == 1, "%r: one plain line: %r" % (nm, text))
+    long = uak_name(r, d, "y" * 299 + "/")
+    expect("y" * 60 + "... (cut at 60)" in say(long) and "y" * 61 not in say(long), "cut at 60: " + say(long)[:200])
+    return "cleaned"
+
+
 TESTS = [skill_remove_records_the_opt_out, an_update_does_not_fetch_a_removed_skill, skill_add_takes_it_back,
-         a_teams_own_skill_is_not_removed, hostile_names_are_refused, a_symlinked_folder_loses_only_the_link]
+         a_teams_own_skill_is_not_removed, hostile_names_are_refused, a_symlinked_folder_loses_only_the_link,
+         ten_removes_at_once_keep_ten_lines, a_remove_and_an_add_at_once_agree, a_folder_that_cannot_be_removed_is_named,
+         a_record_that_cannot_be_written_changes_nothing, a_run_stopped_between_the_steps_converges,
+         a_held_lock_refuses_and_changes_nothing, a_refused_name_is_shown_cleaned]
 
 
 def main():
