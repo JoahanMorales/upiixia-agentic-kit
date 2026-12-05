@@ -138,6 +138,76 @@ def check_portability(findings):
             findings.append("%s · syntax · bash -n: %s" % (rel, r.stderr.strip()[:200]))
 
 
+# UAK-293: `mkdir` is not exclusive everywhere (uutils, Ubuntu 26.04: it exits 0 when the folder is there by the time it
+# ends), so a `mkdir` that decides who owns a folder (a lock, a claim, a temp folder of one process) lets two processes
+# both win. Every `mkdir` without -p in a shell file of kit/.uak/bin fails, except in lib/lock.sh (uak_lock_take and
+# uak_dir_new, which do not trust it) and the lines listed here, each with why it decides nothing. The line is matched
+# whole (trimmed) in its own file; an entry that matches no line fails too. `kit-lint: ok` does not excuse one.
+MKDIR_ALLOWED = [
+    ("kit/.uak/bin/hook", 'mkdir "$hooks" || { start_revoke "$dir"; return 0; }',
+     "start_bg: hooks is made inside $dir, a mktemp -d of this very call; no other process knows the path yet"),
+    ("kit/.uak/bin/secret-scan", 'mkdir "$temp/blobs" || exit 2',
+     "made inside $temp, the scan's own mktemp -d, right after it: no other process writes there"),
+    ("kit/.uak/bin/secret-scan", 'mkdir "$temp/state" || return 0',
+     "made inside $temp, the scan's own mktemp -d (load_decisions runs once per scan): no other process writes there"),
+    ("kit/.uak/bin/secret-scan", 'mkdir "$temp/gl"',
+     "made inside $temp, the scan's own mktemp -d: no other process writes there"),
+    ("kit/.uak/bin/lib/tx.sh", 'mkdir "$TX" || gitfail "Cannot create transaction."',
+     "fresh_state: TX is try-ATTEMPT inside TXROOT, a mktemp -d of this command; only this process makes it"),
+    ("kit/.uak/bin/lib/tx.sh", 'mkdir "$TX" || gitfail "Cannot create transaction."; init_try=0; continue',
+     "fresh_state's fallback: TX inside fb_root, a mktemp -d made on the line above by this process"),
+    ("kit/.uak/bin/lib/tx.sh", 'sleep "$init_try"; rm -rf "$TX"; mkdir "$TX" || gitfail "Cannot create transaction."',
+     "fresh_state's retry: the same TX inside this command's own TXROOT, removed and made again by this process only"),
+    ("kit/.uak/bin/lib/net.sh", '{ [ -d "$d" ] || mkdir -m 700 "$d"; } 2>/dev/null && [ -w "$d" ] || return 0',
+     "ssh_mux: ~/.ssh made when missing, with mode 700 (-p would not set it); a place shared on purpose, never owned"),
+]
+def check_mkdir_lock(findings, bin_dir=None):
+    """UAK-293: no new mkdir claim in the kit's shell files (MKDIR_ALLOWED above). A mkdir counts when it is a command:
+    after the start of the line, ; & | ( { ! ` $( or a keyword that runs one (then, do, if, while, until, command, ...),
+    past any VAR=value prefixes, with no -p (nor --parents) before the end of that command. Quoted texts and a trailing
+    comment are blanked first. Shell files only: bash scripts of kit/.uak/bin and its lib/*.sh; lib/lock.sh is exempt."""
+    cmd = re.compile(r"(?:^|[;&|({!`]|\$\(|\b(?:then|do|else|elif|if|while|until|time|command|exec)\b)\s*"
+                     r"(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*mkdir(?=\s|$)")
+
+    def claims(line):
+        code = re.sub(r"'[^']*'", "''", line)
+        code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)
+        code = re.sub(r"(^|\s)#.*", "", code)
+        for m in cmd.finditer(code):
+            args = re.split(r"[;&|)}`]", code[m.end():], 1)[0].split()
+            if not any(re.match(r"-[A-Za-z]*p", a) or a == "--parents" for a in args):
+                return True
+        return False
+
+    bin_dir = Path(bin_dir) if bin_dir else ROOT / "kit/.uak/bin"
+    files = [p for p in sorted(bin_dir.iterdir()) if p.is_file() and re.match(rb"#![^\n]*\b(ba)?sh\b", p.read_bytes()[:80])]
+    files += sorted(bin_dir.glob("lib/**/*.sh"))
+    allowed = {}
+    for path, text, _ in MKDIR_ALLOWED:
+        allowed.setdefault(path, {})[text] = 0
+    for p in files:
+        rel = "kit/.uak/bin/" + p.relative_to(bin_dir).as_posix()
+        if rel == "kit/.uak/bin/lib/lock.sh":
+            continue
+        mine = allowed.get(rel, {})
+        for n, line in enumerate(p.read_bytes().decode("utf-8", "replace").split("\n"), 1):
+            line = line.rstrip("\r")
+            if line.lstrip().startswith("#") or not claims(line):
+                continue
+            if line.strip() in mine:
+                mine[line.strip()] += 1
+                continue
+            findings.append("%s:%d · mkdir-claim · a mkdir without -p decides nothing where mkdir is not exclusive (uutils, "
+                            "UAK-291): take a lock with uak_lock_take or make a folder with uak_dir_new (lib/lock.sh); a "
+                            "folder inside one this process just made goes in MKDIR_ALLOWED of scripts/kit_lint.py with why"
+                            % (rel, n))
+    for path, texts in sorted(allowed.items()):
+        for text, seen in texts.items():
+            if not seen:
+                findings.append("%s · mkdir-claim · an entry of MKDIR_ALLOWED matches no line: %s (remove it or fix it)"
+                                % (path, text))
+
+
 def ci_tests():
     """The Windows matrix: one job per kit/.uak/tests/test_*.py (C order), plus the MCP tools of tests/."""
     return sorted(t.stem for t in (ROOT / "kit/.uak/tests").glob("test_*.py")) + ["mcp_tools"]
@@ -622,10 +692,12 @@ def main():
         for rid, _, msg in PORTABILITY:
             print("%-22s %s" % (rid, msg))
         print("%-22s %s" % ("awk-interval", "mawk ignores {n} intervals in awk regexes"))
+        print("%-22s %s" % ("mkdir-claim", "a mkdir without -p in kit/.uak/bin is not exclusive under uutils: lib/lock.sh, or MKDIR_ALLOWED with why"))
         print("%-22s %s" % ("structure", "commands documented, smoke and CI discover the tests, skills vendored and recorded, scripts executable, AGENTS.md budget"))
         return 0
     findings = []
     check_portability(findings)
+    check_mkdir_lock(findings)
     check_structure(findings)
     check_garden(findings)
     check_banner(findings)
