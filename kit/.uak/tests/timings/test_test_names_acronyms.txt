@@ -1,5 +1,5 @@
-# measured 2026-12-04 47397703789
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.1 s (47397703789), macos 25.0 s (47397703789)
-# windows: not measured (in 47397703789 the file failed there, 70 s a run, before the second case and the PATH fix); 90 kept
+# measured 2026-12-04 47436667056
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.6 s (47436667056); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (32)
+# windows: not measured (in 47436667056 the file failed there, before the link case and the fixture fix); 90 kept, an estimate
 ci 32
 windows 90
