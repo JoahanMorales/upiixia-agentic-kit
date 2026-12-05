@@ -1,2 +1,5 @@
+# UAK-269: windows 200 estimated, to be measured on CI: run 47457188641 failed there (the hostile-name case), so no Windows maximum was read; the case now runs 24 names x2 through bash
+# measured 2026-12-05 47457188641
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 9.2 s (47457188641); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (60)
 ci 60
 windows 200
