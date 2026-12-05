@@ -74,27 +74,56 @@ if [ "$drift" -eq 0 ]; then note "none"; else sed 's/^/  /' "$tmp/drift" | head 
 
 # 3. Lessons (uak learn) whose paths no longer exist: they still print to every agent who claims there.
 printf '\nLESSONS (uak learn) whose paths are gone\n'
-lessons=
+# UAK-320: a lesson is text from a person or an agent, whatever bytes it holds: every field read here (its number, paths and
+# text) passes the one cleaner (lib/untrusted.sh) in ONE awk for all the lessons, and nothing is printed that did not. A NUL
+# is 0x01 (no bash variable holds one), a CR that ends a line is the line's end (a CRLF record), any other CR is a `?`.
+[ -n "${UAK_CLEAN_AWK:-}" ] || . "$here/lib/untrusted.sh"
+have=
 for ref in refs/remotes/${UAK_REMOTE:-origin}/claims refs/heads/claims; do
-  lessons=$(git show "$ref:memory/LESSONS.md" 2>/dev/null) && break
+  git show "$ref:memory/LESSONS.md" > "$tmp/lessons" 2>/dev/null && { have=1; break; }
 done
-if [ -z "$lessons" ]; then note "no lessons on claims (or no claims fetched)"
+if [ -z "$have" ] || ! grep -q '[^[:space:]]' "$tmp/lessons"; then note "no lessons on claims (or no claims fetched)"
 else
   git ls-files > "$tmp/files"
-  forgotten=$(printf '%s\n' "$lessons" | sed -n 's/^- [0-9]* | [0-9]* | [^|]* | - | - | forget #\([0-9]*\)$/\1/p')
-  printf '%s\n' "$lessons" | awk -F' [|] ' '/^- [0-9]/ { n = $1; sub(/^- /, "", n); print n "\t" $5 "\t" $6 }' |
-    while IFS="$(printf '\t')" read -r n paths text; do
-      case " $(printf '%s' "$forgotten" | tr '\n' ' ') " in *" $n "*) continue;; esac
-      case "$paths" in ''|-|'*') continue;; esac
-      alive=no
-      for p in $(printf '%s' "$paths" | tr ',' ' '); do
-        p=${p%\*}; p=${p%/}
-        grep -q -- "^$p" "$tmp/files" && { alive=yes; break; }
-      done
-      [ "$alive" = yes ] || printf '#%s (%s): %s → uak learn --forget %s\n' "$n" "$paths" "$text" "$n"
-    done | cut_ > "$tmp/stale"
-  s=$(awk 'END {print NR+0}' "$tmp/stale")
-  if [ "$s" -eq 0 ]; then note "none"; else sed 's/^/  /' "$tmp/stale" | head -n 15; prune=$((prune + s)); fi
+  forgotten=$(tr -d '\015' < "$tmp/lessons" | sed -n 's/^- [0-9]* | [0-9]* | [^|]* | - | - | forget #\([0-9]*\)$/\1/p')
+  # One awk for all the lessons (the cleaner's functions and the check together): the tracked files first, then the lessons.
+  # A lesson is stale when it is not forgotten and none of its paths is a prefix of a tracked file (a path is a name, never a
+  # pattern: a cleaned `?` or `[` is itself); its line is cut at 160 characters, whole ones, as the old cut did at 160 bytes.
+  tr '\000' '\001' < "$tmp/lessons" | FORGOTTEN=" $(printf '%s' "$forgotten" | tr '\n' ' ') " LC_ALL=C awk -F' [|] ' "$UAK_CLEAN_AWK"'
+      FILENAME == ARGV[1] { files[++nf] = $0; next }
+      { sub(/\015$/, "") }
+      /^- [0-9]/ { n = $1; sub(/^- /, "", n); N[++nl] = uak_clean(n, 0); WN[nl] = W[nl] = UAK_NCH; P[nl] = uak_clean($5, 0); W[nl] += UAK_NCH; T[nl] = uak_clean($6, 0); W[nl] += UAK_NCH }
+      END {
+        if (UAK_BAD) exit UAK_BAD
+        for (i = 1; i <= nl; i++) {
+          if (index(ENVIRON["FORGOTTEN"], " " N[i] " ")) continue
+          if (P[i] == "" || P[i] == "-" || P[i] == "*") continue
+          alive = 0; q = P[i]; gsub(/,/, " ", q); k = split(q, w, " ")
+          for (j = 1; j <= k && !alive; j++) {
+            p = w[j]; sub(/\*$/, "", p); sub(/\/$/, "", p)
+            if (p == "") { alive = 1; break }
+            for (f = 1; f <= nf; f++) if (index(files[f], p) == 1) { alive = 1; break }
+          }
+          if (alive) continue
+          # The line is cut at 160 as it was (160 bytes, the arrow 3 of them), now between characters: the head by characters,
+          # the arrow counted as 3, and half an arrow is never printed.
+          head = "#" N[i] " (" P[i] "): " T[i]; rem = 160 - (6 + W[i])   # the characters of the three fields, kept by the clean, and "#", " (", "): "
+          if (rem <= 0) { print uak_clean(head, 160); continue }   # (a cut reads the text again, already clean)
+          tail = " uak learn --forget " N[i]
+          if (rem >= 4 + 20 + WN[i]) print head " \342\206\222" tail
+          else if (rem >= 4) print head " \342\206\222" uak_clean(tail, rem - 4)
+          else print head " "
+        }
+      }' "$tmp/files" - > "$tmp/stale"
+  rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # The cleaner refused (an awk that reads characters, not bytes: its message is above) or failed: no lesson is shown raw.
+    hint=; [ "$rc" -ne 3 ] || hint='; this awk reads characters, not bytes: use one that reads bytes (mawk, gawk, the awk of macOS)'
+    note "lessons are not shown: the cleaner failed (exit $rc), so their text cannot be shown safely$hint"
+  else
+    s=$(awk 'END {print NR+0}' "$tmp/stale")
+    if [ "$s" -eq 0 ]; then note "none"; else sed 's/^/  /' "$tmp/stale" | head -n 15; prune=$((prune + s)); fi
+  fi
 fi
 
 # 4. Commands nobody ran: every uak command in the docs is context; one never used may not earn it.
