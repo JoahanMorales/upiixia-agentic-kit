@@ -695,7 +695,7 @@ coord_why() {
 }
 coord_next() {
   [ -z "$AGENT" ] || identity
-  local coord_lack=' ' coord_pass coord_vf coord_vv coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow coord_np=
+  local coord_lack=' ' coord_pass coord_vf coord_vv coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow coord_np= coord_npn=0 coord_npm=0
   # Each worktree runs the kit copy of its own branch: a branch from before an upgrade keeps the old engine.
   # Why (MLB hackathon): 37 black box events came from v4.2.1 days after main moved to v5.0.0.
   if git -C "$TX" show refs/uak/config:.uak/VERSION > "$TXROOT/base-version" 2>/dev/null; then
@@ -833,8 +833,11 @@ coord_next() {
         coord_pri=${coord_pri//$'\r'/}
         case "$coord_pri" in
           P0|P1|P2) [ "$coord_pri" = "$coord_p" ] || continue;;
-          *) [ "$coord_p" != P0 ] ||
-               coord_np="${coord_np:+$coord_np, }$coord_id (Priority ${coord_pri:-missing}) waits on $coord_l (REVIEW)"
+          *) [ "$coord_p" != P0 ] || {
+               # At most five are named, the rest counted (UAK-304): the line stays one line on a board of many.
+               if [ "$coord_npn" -lt 5 ]; then coord_npn=$((coord_npn + 1))
+                 coord_np="${coord_np:+$coord_np, }$coord_id (Priority ${coord_pri:-missing}) waits on $coord_l (REVIEW)"
+               else coord_npm=$((coord_npm + 1)); fi; }
              continue;;
         esac
         ID=$coord_id
@@ -871,6 +874,7 @@ coord_next() {
   else
     say 'No eligible candidate (priority, dependencies, claims or authorization).'
     coord_why
+    [ "$coord_npm" -eq 0 ] || coord_np="$coord_np and $coord_npm more"
     [ -z "$coord_np" ] ||
       say "Not offered ahead: $coord_np; only a task of Priority P0, P1 or P2 is offered or claimed: set its Priority in the backlog."
   fi
