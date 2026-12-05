@@ -1419,10 +1419,24 @@ check_bash() {
   case "$rcmd" in *'$('*|*'`'*) idioms;; esac
   # Only segments with a risky word go through the rules: a 300-line heredoc took 7.5 s, past the hook's 5 s
   # timeout (and a timed-out hook lets the command run). A command with none of them has no such segment.
-  case "$rcmd" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*) bt_marks "$rcmd"; rule_segments "$rs";; *) SEGS=;; esac
+  # A backslash too: the shell reads g\it as git (UAK-270), so such a command is cut into segments for the worktree rule.
+  case "$rcmd" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*) bt_marks "$rcmd"; rule_segments "$rs";; *) SEGS=;; esac
   # No segment, no here-document: Git Bash forks a child to feed one (Windows CI: 4 processes for `ls`).
   [ -z "$SEGS" ] || while IFS= read -r seg; do
     s=" $seg "
+    # UAK-270: the worktree rule decides on the words as the shell reads them. Quotes are gone already (g''it is git);
+    # an unquoted backslash only keeps the next character, so g\it and rem\ove are git and remove. The refusal names
+    # the path of the refused command in wt rm --review. Why (review, Dec 2026): `g\it worktree remove --force` passed.
+    ws=$s; case "$ws" in *\\*) ws=${ws//\\/};; esac
+    case "$ws" in *git*worktree*remove*)
+      if grep -Eq '(^|[[:space:]/])git[[:space:]].*worktree[[:space:]]+remove.*(--fo(r(c(e)?)?)?|[[:space:]]-[A-Za-z]*f[A-Za-z]*)([[:space:]]|$)' <<< "$ws"; then
+        wp=$(printf '%s\n' "$ws" | LC_ALL=C awk '{ gsub(/[\001-\037\177]/, "?"); o = ""; f = 0; w = 0
+          for (i = 1; i <= NF; i++) { if (f && $i !~ /^-/) o = o (o == "" ? "" : " ") $i; if ($i == "remove" && w) f = 1; if ($i == "worktree") w = 1 }
+          print o }')
+        case "$wp" in ''|*'$'*|*'('*|*')'*) wp=PATH;; *[!A-Za-z0-9/._:+,@%=~-]*) wp="'$wp'";; esac
+        block "worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID (your task), bash .uak/bin/wt review ID --rm (a checkout made by wt review ID) or bash .uak/bin/wt rm --review PATH (a detached review checkout); here: bash .uak/bin/wt rm --review $wp"
+      fi;;
+    esac
     case "$s" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*) ;; *) continue;; esac
     # The clock is the engine's: a lease, a freeze or an offer window read at another time is a lie to everyone.
     case "$s" in *UAK_NOW*|*UAK_TEST_CLOCK*)
@@ -1476,10 +1490,6 @@ check_bash() {
     case "$s" in *git*clean*-*)
       grep -Eq '(^|[[:space:]/])git[[:space:]].*clean[[:space:]](.*[[:space:]])?(-[A-Za-z]*f[A-Za-z]*|--fo(r(c(e)?)?)?)([[:space:]]|$)' <<< "$s" &&
         block "git clean -f deletes untracked files (including .env). Delete your files one by one.";;
-    esac
-    case "$s" in *git*worktree*remove*)
-      grep -Eq '(^|[[:space:]/])git[[:space:]].*worktree[[:space:]]+remove.*(--fo(r(c(e)?)?)?|[[:space:]]-[A-Za-z]*f[A-Za-z]*)([[:space:]]|$)' <<< "$s" &&
-        block "worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID (your task) or bash .uak/bin/wt rm --review PATH (a detached review checkout).";;
     esac
     # `branch` must be the git subcommand and -D a flag of its own: "git clone --branch X …/app-DATA.git" is not a
     # branch delete (MLB hackathon: a clone of the team repo was blocked). -d with -f/--force is -D.

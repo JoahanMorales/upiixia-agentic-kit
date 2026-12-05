@@ -1448,7 +1448,7 @@ REFUSAL_KINDS = (("twice", "is given a value more than once"), ("also a function
 # fall below, nor a kind of refusal rise above, the value measured on 2026-12-05 by more than 10 % (and 5 names): a span
 # that is wrong everywhere moves a count by far more (every Python constant one line too long: the names that cross rise
 # from 0 to hundreds, the constants fall by half).
-MEASURED = {"constants": 2222, "twice": 506, "also a function": 1, "not the first name": 187, "end not certain": 0, "crosses a region": 0}
+MEASURED = {"constants": 2283, "twice": 546, "also a function": 1, "not the first name": 216, "end not certain": 0, "crosses a region": 0}
 JS_PARSE = r"""
 const acorn = require('internal/deps/acorn/acorn/dist/acorn');
 const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
