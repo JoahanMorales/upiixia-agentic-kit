@@ -1,0 +1,5 @@
+# measured 2026-12-05 47512534626
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 6.5 s (47511882607), windows 36.3 s (47511882607); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (45)
+# UAK-290: estimate, not measured on CI yet. One shared fixture: one claim and 4 push/clone rounds, about 25 uak calls.
+ci 45
+windows 46
