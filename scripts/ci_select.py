@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ci_select: which tests a pull request runs on macOS and Windows, and the small decisions around it (UAK-168).
+"""ci_select: which tests a pull request runs on Windows, and the small decisions around it (UAK-168).
 
     python3 scripts/ci_select.py BASE HEAD            # the files per system and the predicted seconds, for a person
     python3 scripts/ci_select.py BASE HEAD --github-output --event pull_request --labels ci-full >> "$GITHUB_OUTPUT"
@@ -12,10 +12,15 @@
     python3 scripts/ci_select.py browser-check       # Chromium launches from Python's Playwright (and Node's, with UAK_TEST_NODE_PLAYWRIGHT)
 
 Why: every push of every pull request paid the whole matrix (19 jobs, macOS 15 to 19 minutes, Windows 17 to 26, plus the
-wait for a runner). Two tiers: a pull request runs the whole suite on Linux and, on macOS and Windows, the test files it
-adds or edits, the tests that name a command or a library it touches (the selector of `smoke --affected`, kit/.uak/bin/lib/
-tests.sh, WITHOUT its escalation to the whole suite: a shared file is listed as "runs on main") and a fixed portability set
-(kit_lint.PORTABILITY_SET). Main, tags and merge-train candidates (uak-train/**) run the whole matrix; main runs no test job
+wait for a runner). Two tiers: a pull request runs the whole suite on Linux and, on Windows, the test files it adds or
+edits, the tests that name a command or a library it touches (the selector of `smoke --affected`, kit/.uak/bin/lib/tests.sh,
+WITHOUT its escalation to the whole suite: a shared file is listed as "runs on main") and a fixed portability set
+(kit_lint.PORTABILITY_SET). A pull request runs no macOS job (2026-12-04: a macOS runner waited 61 min on average, max 104,
+against 7 for Linux and 9 for Windows; GitHub runs 5 macOS jobs at once below Enterprise): its summary says so and names the
+files a macOS job would have held. macOS runs in the whole matrix. Main, tags and merge-train candidates (uak-train/**) run
+the whole matrix, and so do a manual run (tier full), a pull request with the label ci-full and one that changes the workflow
+or the selector. The label ci-full is the one way to ask for macOS on a pull request (no label asks for macOS alone: the
+wait is for a macOS runner, whatever the number of macOS jobs, and the whole matrix is what main will run anyway); main runs no test job
 again for a commit whose candidate passed (tier `tested`). A push of main or a pull request that changes only documents (a regular .md under docs/ but not docs/media/ or docs/video/, or a top-level .md, that no test names; never anything under kit/) runs tier `docs`: the checks, not the matrix (UAK-273). The workflow always runs and decides here, so the one required check, `ci`, is never "Pending" behind a skipped workflow. Standard library only; Linux runs it before any setup."""
 import argparse
 import json
@@ -33,11 +38,15 @@ KIT = ROOT / "kit"
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import kit_lint as lint  # noqa: E402
 
-FIRST_TIER_BOUND_S = 600      # a macOS or Windows job of the first tier is predicted under this; over it, two jobs
+FIRST_TIER_BOUND_S = 600      # a Windows job of the first tier is predicted under this; over it, two jobs (the macOS selection the report names keeps the same budget)
 MAX_JOBS_PER_SYSTEM = 2
 MACOS_SETUP_S = 60            # checkout, Git identity and the runner start, before the first file
 FULL_LABEL = "ci-full"
 TIMINGS_PREFIX = "kit/.uak/tests/timings/"
+# What the summary of a first-tier run says about macOS (it plans no macOS job: matrices()).
+MACOS_SKIPPED = ("macOS did not run on this pull request: the first tier has no macOS job. The whole suite runs on macOS on main after the merge "
+                 "(with `uak merge`, on the merge train's candidate before main moves); a macOS failure on main opens the issue \"main is red at SHA\". "
+                 "To run macOS on this pull request, add the label %s (the whole matrix)." % FULL_LABEL)
 # A change to these runs the whole matrix on a pull request: the workflow decides what runs, and this is the selector.
 FORCE_PREFIXES = (".github/workflows/",)
 FORCE_FILES = ("scripts/ci_select.py", "kit/.uak/bin/lib/tests.sh")
@@ -269,7 +278,8 @@ def _affected(paths, kit):
 
 def select(changed, kit=None):
     """{"macos": {test: [reasons]}, "windows": {test: [reasons]}, "withheld": [(file, why)], "new": [tests], "forced": path}.
-    Never the whole suite: the files smoke --affected would answer ALL for are listed in "withheld" and run on main."""
+    Never the whole suite: the files smoke --affected would answer ALL for are listed in "withheld" and run on main. "windows"
+    is what the first tier runs on Windows; "macos" is only what the report names (the first tier plans no macOS job)."""
     kit = kit or KIT
     on_disk = set(tests_on_disk(kit))
     sel = {"macos": {}, "windows": {}, "withheld": [], "new": [], "forced": forced_by(changed)}
@@ -363,8 +373,11 @@ def matrices(tier, sel, full_shards=None, full_windows=None):
         shards += [dict(s, os="macos-latest", checks=s["n"] == 1) for s in linux]
         wshards = full_windows or lint.ci_windows_shards(lint.windows_shard_count())
         return {"shards": shards, "wshards": [{"n": s["n"], "tests": s["tests"]} for s in wshards]}
+    # The first tier plans no macOS job: a macOS runner waited 61 min on average (max 104) against 7 for Linux and 9 for
+    # Windows, GitHub runs 5 macOS jobs at once below Enterprise, and every pull request waited about an hour for shards of a
+    # few minutes. macOS runs the whole suite in the whole matrix: a merge train's candidate, main after the merge, a tag, the
+    # label ci-full, a manual run, a change to the workflow or the selector. sel["macos"] is only what the report names.
     pred = predict(sel)
-    shards += [{"os": "macos-latest", "n": s["n"], "tests": s["tests"], "checks": False} for s in pred["macos"]["shards"]]
     return {"shards": shards, "wshards": [{"n": s["n"], "tests": s["tests"]} for s in pred["windows"]["shards"]]}
 
 
@@ -388,22 +401,23 @@ def report(tier, why, changed, sel, m, markdown=False):
     if tier == "tested":
         lines.append("no test job runs: the same commit already passed the whole matrix on its candidate branch")
         return "\n".join(lines) + "\n"
-    for system, label in (("macos", "macOS"), ("windows", "Windows")):
-        p = pred[system]
-        names = sorted(sel[system], key=lambda t: -(lint.ci_seconds(t) if system == "macos" else lint.ci_windows_seconds(t)))
-        lines.append("")
-        lines.append("%s%s: %d test files, predicted %d s (%s)" % (h, label, len(names), p["seconds"],
-                     ", ".join("job %d: %d s" % (s["n"], s["seconds"]) for s in p["shards"])))
-        for t in names:
-            secs = lint.ci_seconds(t) if system == "macos" else lint.ci_windows_seconds(t)
-            lines.append("  %s%s  %d s  (%s)" % ("- " if markdown else "", t, secs, "; ".join(sel[system][t])))
-    left = [t for t in suite if t not in sel["macos"] or t not in sel["windows"]]
+    p = pred["windows"]
+    names = sorted(sel["windows"], key=lambda t: -lint.ci_windows_seconds(t))
     lines.append("")
-    lines.append("%sruns on main: macOS %d of %d, Windows %d of %d test files are not in this run" % (
-        h, len([t for t in suite if t not in sel["macos"]]), len(suite), len([t for t in suite if t not in sel["windows"]]), len(suite)))
-    for system, label in (("macos", "macOS"), ("windows", "Windows")):
-        if sel["budget"].get(system):
-            lines.append("over the first tier's budget on %s, they run on main: %s" % (label, " ".join(sel["budget"][system])))
+    lines.append("%sWindows: %d test files, predicted %d s (%s)" % (h, len(names), p["seconds"],
+                 ", ".join("job %d: %d s" % (s["n"], s["seconds"]) for s in p["shards"])))
+    for t in names:
+        lines.append("  %s%s  %d s  (%s)" % ("- " if markdown else "", t, lint.ci_windows_seconds(t), "; ".join(sel["windows"][t])))
+    lines.append("")
+    lines.append("%smacOS: not run on this pull request" % h)
+    lines.append(MACOS_SKIPPED)
+    mac = sorted(sel["macos"])
+    lines.append("a macOS job of this tier would have held these %d test files; they run on macOS on main with the rest: %s" % (len(mac), " ".join(mac)))
+    lines.append("")
+    lines.append("%sruns on main: macOS all %d test files, Windows %d of %d test files are not in this run" % (
+        h, len(suite), len([t for t in suite if t not in sel["windows"]]), len(suite)))
+    if sel["budget"].get("windows"):
+        lines.append("over the first tier's budget on Windows, they run on main: %s" % " ".join(sel["budget"]["windows"]))
     if sel["withheld"]:
         lines.append("the selector would run the whole suite for these; here it does not, they run on main:")
         for f, why in sel["withheld"]:
@@ -1481,7 +1495,7 @@ def main(argv=None):
     commands = {"run": cmd_run, "gate": cmd_gate, "issue": cmd_issue, "tested": cmd_tested, "browser-check": cmd_browser_check, "readme": cmd_readme, "browser-install": cmd_browser_install}
     if argv and argv[0] in commands:
         return commands[argv[0]](argv[1:])
-    ap = argparse.ArgumentParser(description="the files a pull request runs on macOS and Windows, and the predicted seconds")
+    ap = argparse.ArgumentParser(description="the files a pull request runs on Windows (and none on macOS), and the predicted seconds")
     ap.add_argument("base", nargs="?")
     ap.add_argument("head", nargs="?")
     ap.add_argument("--repo", default=str(ROOT), help="the Git repository to diff (default: this one)")
