@@ -50,7 +50,21 @@ PORTABILITY = [
     ("config-reader-copy", r"sed\s+-n\s+[\"']s/\^\[-\* \]\*|\$\{line%%\[!-\* \]\*\}", "a copy of the PROJECT.md key reader: use uak_cfg FILE KEY [DEFAULT] from lib/config.sh"),
     # bash 3.2 makes ${s//pattern/…} cost matches × length (437 s at 18 KB): a class pattern on an unbounded string.
     ("bash32-class-subst", r"\$\{[A-Za-z_][A-Za-z0-9_]*//(\[|\$P_)", "a class pattern in ${s//…} is quadratic on bash 3.2 (47 s on a heredoc, v5.10): bound the length (guard's SHORT) or use tr; mark kit-lint: ok when the string is short by construction"),
+    # One cleaner of untrusted text (UAK-313): six tasks were rejected in one week for the same defect, each fixed with its own
+    # copy of a byte-level cleaner, and the copies disagreed (the lessons' one let bidi controls and U+2028 through). A line
+    # that decodes UTF-8 by hand (index(BYTES, …)) or tests the C1 range (>= 128 and <= 159 on one line, or octal \200-\237).
+    ("clean-copy", r"index\(\s*BYTES\s*,|\\200-\\237|^(?=.*(?:>=\s*128|>\s*127)\b)(?=.*(?:<=\s*159|<\s*160)\b)",
+     "a hand-written copy of the untrusted-text cleaner: call uak_clean MAX, or put $UAK_CLEAN_AWK before your awk program (lib/untrusted.sh); a copy kept for now is named in CLEAN_COPIES with its reason"),
 ]
+# The copies of the cleaner left for a later move, by file and function (the shell function, or the awk function or the
+# variable that starts at column 0 before the line, as the region reader sees it), each with its reason. A copy not
+# named here fails clean-copy; lib/untrusted.sh is the cleaner itself.
+CLEAN_COPIES = {
+    ("kit/.uak/bin/lib/review-merge.sh", "land_run"): "UAK-276 (on its branch): land_clean, the cleaner of what land prints and sends; it moves to uak_clean when UAK-276 is integrated",
+    ("kit/.uak/bin/lib/trailers.sh", "clean"): "UAK-247: clean() of the trailer scan, which folds look-alike letters too; it moves to UAK_CLEAN_AWK in a later task",
+    ("kit/.uak/bin/lib/core.sh", "identity"): "the identity's own allow-list (tr -c of ASCII), held by UAK-275 and UAK-299; it moves to uak_clean after them",
+    ("kit/.uak/bin/lib/backlog.sh", "normalize_paths"): "UAK-241: the region-name check decodes UTF-8 to NAME the code point it refuses, a check and not a display; it may use uak_u8 of UAK_CLEAN_AWK later",
+}
 AWK_INTERVAL = re.compile(r"awk[^|]*'[^']*/[^/']*\{[0-9]+(,[0-9]*)?\}[^/']*/")
 
 
@@ -95,6 +109,24 @@ def check_portability(findings):
                 if rid == "bash32-class-subst" and "SHORT" in line:
                     continue
                 if rid == "config-reader-copy" and p.name == "config.sh":
+                    continue
+                if rid == "clean-copy":
+                    if p.name == "untrusted.sh":
+                        continue
+                    # The region of line n: the nearest line at or before it that starts at column 0 (blank and comment
+                    # lines skipped): `name() {`, an awk `function name(` or `NAME=`; any other line there ends a region.
+                    lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+                    region = None
+                    for k in range(n - 1, -1, -1):
+                        head = lines[k]
+                        if not head.strip() or head[0] in " \t#":
+                            continue
+                        m = re.match(r"(?:function\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\(\)|\(|=)", head)
+                        region = m.group(1) if m else None
+                        break
+                    if (rel.as_posix(), region) in CLEAN_COPIES:
+                        continue
+                    findings.append("%s:%d · %s · %s (in %s)" % (rel.as_posix(), n, rid, msg, region or "no function"))  # / on Windows too
                     continue
                 findings.append("%s:%d · %s · %s" % (rel, n, rid, msg))
             if AWK_INTERVAL.search(line):

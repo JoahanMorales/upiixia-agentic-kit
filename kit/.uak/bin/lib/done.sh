@@ -609,8 +609,30 @@ done_region_check() { # $1 worktree, $2 tip
     held_norm "$c" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/done-region-specs"
   done
   fork=$(git -C "$1" merge-base "origin/$BASE" "$2" 2>/dev/null) || UAK_CODE=region-scope conflict "$ID: no merge base between origin/$BASE and $2, so its regions cannot be checked: git fetch origin, then done again."
-  out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") ||
-    UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
+  out=$(regions_py check --repo "$1" --old "$fork" --new "$2" --files "$TXROOT/done-region-files" --specs "$TXROOT/done-region-specs" --task "$ID") || {
+    # The way out an author can take alone (UAK-279): the first region the sentences name that `uak extend` would take now,
+    # by extend's own checks (extend_args, extend_mutate) run on the state this refusal leaves, up to the first write: a
+    # copy of nothing, so the one rule judges the added path as the planned ones. Never offered when it does not pass.
+    local way="a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)." line cand n=0 rest
+    if [ "${DONE_EXTEND_OFFER:-yes}" = yes ]; then
+      printf '%s\n' "$out" > "$TXROOT/done-region-out"
+      while IFS= read -r line; do
+        case "$line" in *": the change at "*" falls in region "*", not a region of "*) ;; *) continue;; esac
+        n=$((n + 1)); [ "$n" -le 3 ] || break
+        cand=${line%%": the change at "*}; rest=${line#*" falls in region "}; rest=${rest%%", not a region of "*}; cand=$cand#$rest
+        [ "${#cand}" -le 200 ] || continue
+        if ( EXTEND_ID= EXTEND_ADD= EXTEND_WHY= EXTEND_WAY=
+             die() { exit 2; }; conflict() { exit 3; }; require_owner() { :; }; put() { exit 0; }
+             field() { if [ "$2" = State ] && { [ "$1" = "$RECORD" ] || [ "$1" = "$CLAIM" ]; }; then printf '%s\n' "$DONE_PREV_STATE"
+                       else fv "$1" "$2"; [ -z "$FV" ] || printf '%s\n' "$FV"; fi; }
+             extend_args "$ID" --add "$cand" --why "dry run" && extend_mutate ) > /dev/null 2>&1; then
+          way="run uak extend $ID --add $cand --why \"...\" (it passes extend's checks now), or a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)."
+          break
+        fi
+      done < "$TXROOT/done-region-out"
+    fi
+    UAK_CODE=region-scope conflict "$ID changes lines outside its regions: $(printf '%s\n' "$out" | head -n 8 | tr '\n' ' ')Move the change into a region of $ID, or $way"
+  }
 }
 # What a live task holds (UAK-226). At the hand-in (done, the move to REVIEW) its reserve shrinks to what its branch
 # changed: the files, and inside a file with regions the regions (lib/regions.py written). That is a field of its own on
@@ -941,6 +963,7 @@ done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
 }
 done_mutate() {
   require_owner; STATE=REVIEW
+  fv "$RECORD" State; DONE_PREV_STATE=$FV # what a refusal below leaves (the region check judges extend on it)
   rm_auto_note_for "$PR_URL"
   task_branch=$(field "$RECORD" Branch)
   DONE_REF=$PR_URL
@@ -1050,6 +1073,9 @@ done_mutate() {
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."
   fi
   [ "$STATE" != REVIEW ] || done_narrow "$task_worktree" "$tip"
+  # What the author added to its own Paths (UAK-279): the line status prints, folded into the note the review message
+  # carries (REVIEW_NOTE is read only there, in this command), so the review judges the extensions too.
+  status_extended "$RECORD"; [ -z "$EXT_LINE" ] || REVIEW_NOTE="$REVIEW_NOTE${REVIEW_NOTE:+ · }$EXT_LINE"
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
     local cfiles ctasks
     cfiles=$(git -C "$task_worktree" diff --name-only "$(field "$RECORD" Task-Base)" "$tip" 2>/dev/null | head -n 30)
