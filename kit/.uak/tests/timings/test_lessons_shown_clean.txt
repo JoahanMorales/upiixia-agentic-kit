@@ -1,0 +1,3 @@
+# estimated 2026-12-04 (new): to be set from local runs
+ci 60
+windows 240
