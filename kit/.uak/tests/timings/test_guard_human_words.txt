@@ -1,0 +1,5 @@
+# measured 2026-12-05 47523279587
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 4.0 s (47523279587), windows 25.8 s (47512534626); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (8)
+# estimate until a CI run measures it: about 52 guard calls, as test_guard_substitution (60 calls: windows 27 s)
+ci 8
+windows 33

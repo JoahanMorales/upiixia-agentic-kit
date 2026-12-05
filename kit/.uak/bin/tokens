@@ -104,7 +104,7 @@ scan_local() {
         '"$TS2E"'
         # A worktree name is a task (hack-016-app → HACK-016); a folder that is not a task name stays as it is.
         function task_of(t) {
-          sub(/[\/"'"'"' \;)].*/, "", t)
+          sub("[/\"'"'"' ;)].*", "", t)
           if (match(t, /^[A-Za-z][A-Za-z0-9]*-[0-9]+/)) t = substr(t, 1, RLENGTH)
           return toupper(t) }
         # The place of a path: "main" (the main checkout), a task ID (its worktree) or "". anchored: the path starts
@@ -199,6 +199,19 @@ scan_local() {
 fold() { awk -F'|' '{k = $1 "|" $2 "|" $3 "|" $4 "|" $10; s[k] += $5; i[k] += $6; w[k] += $7; r[k] += $8; o[k] += $9}
   END {for (k in s) { split(k, a, "|"); printf "%s|%s|%s|%s|%d|%d|%d|%d|%d|%s\n", a[1], a[2], a[3], a[4], s[k], i[k], w[k], r[k], o[k], a[5] }}' | sort; }
 machine() { (hostname 2>/dev/null || uname -n) | cksum | awk '{print $1 % 100000}'; }
+# The reason of a failed publish as shown: the remote's text cleaned by the shared cleaner (a control byte, a bad byte or
+# a hidden character is `?`), then an address's user and password, up to its last @, become <credentials>. Cleaned
+# first: a CR or a zero-width character inside the address would otherwise stop the match and leave the password.
+# Why (UAK-301): git prints the remote's URL, and the URL can carry a password.
+shown_why() {
+  . "$here/lib/untrusted.sh" || return 1
+  printf '%s' "$1" | uak_clean 0 | LC_ALL=C sed -E 's#([A-Za-z][A-Za-z0-9+.-]*://)[^[:space:]:/@]*:[^[:space:]]*@#\1<credentials>@#g'
+}
+# Epoch seconds as "YYYY-MM-DD HH:MM:SS UTC", in awk (days to a civil date): one way on GNU, BSD and Git Bash dates.
+utc_time() { awk -v t="$1" 'BEGIN { s = t % 86400; z = (t - s) / 86400 + 719468; era = int(z / 146097); doe = z - era * 146097
+  yoe = int((doe - int(doe / 1460) + int(doe / 36524) - int(doe / 146096)) / 365); doy = doe - (365 * yoe + int(yoe / 4) - int(yoe / 100))
+  mp = int((5 * doy + 2) / 153); d = doy - int((153 * mp + 2) / 5) + 1; m = (mp < 10) ? mp + 3 : mp - 9; y = yoe + era * 400 + (m <= 2)
+  printf "%04d-%02d-%02d %02d:%02d:%02d UTC", y, m, d, int(s / 3600), int((s % 3600) / 60), s % 60 }'; }
 publish_rows() {
   local url ok=1 rel attempt
   PUB_WHY= PUB_UNREACHED=no
@@ -319,19 +332,25 @@ report() {
 # `Token-Budget: N` of .uak/PROJECT.md (per task; 500k, 1.5M or a plain number). One line when the task's tokens crossed
 # it, nothing when there is no budget or the task is under it. The published totals of every machine when claims has
 # them, this machine's transcripts otherwise. `uak next` and `uak status --task` call this to warn.
-refresh_spawn() { # ID LOCK NOW: starts the scan unless one lives; the child removes the lock when it ends
-  local a=
+refresh_spawn() { # ID LOCK NOW: starts the scan unless one lives; the scan holds the lock and removes it when it ends
   mkdir -p "$common/uak-budget" 2>/dev/null || return 0
-  if ! mkdir "$2" 2>/dev/null; then
-    { IFS= read -r a; } < "$2/at" 2>/dev/null || :
-    a=${a%"$(printf '\r')"}   # CRLF when the file came from Windows
-    case "$a" in ''|*[!0-9]*) a=0;; esac
-    [ $(($3 - a)) -ge 120 ] || return 0
-    rm -rf "$2"; mkdir "$2" 2>/dev/null || return 0
-  fi
-  printf '%s\n' "$3" > "$2/at" 2>/dev/null || :
+  # One background process takes the lock (uak_lock_take of lib/lock.sh) and execs the scan, so the holder is the scan
+  # itself (exec keeps the PID and its start time): alive, it is waited for however long it scans; killed, the next
+  # call breaks its lock at once; its EXIT trap (budget_check) removes the lock. 20 looks, 2 s, resolve two takers that
+  # both "made" the lock (the earlier name stays) and then give up on a live scan, in the background: the caller never
+  # waits. Why (UAK-293): a `mkdir LOCK` let two callers both start a scan under a mkdir that is not exclusive (uutils,
+  # lib/lock.sh), and a lock older than 120 s was broken, a live scan's too.
+  # A lock of a kit before UAK-293 holds `at`, its scan's start, and no name: waited for while under 120 s old, as that
+  # kit did, then removed by the one caller whose rm took `at` (the folder stays in place until then: no taker gets in).
   # A subshell with its own & detaches on bash 3.2 and Git Bash alike (no setsid, no disown); every fd is closed so nothing waits for it.
-  ( UAK_LG_OWED= bash "$0" --budget-check "$1" --local --refresh < /dev/null > /dev/null 2>&1 & )
+  ( UAK_LG_OWED= bash -c 'l=$2 a=
+    if [ -f "$l/at" ]; then
+      { IFS= read -r a; } < "$l/at" 2>/dev/null; a=${a%%[!0-9]*}
+      [ $(($3 - ${a:-0})) -ge 120 ] && rm "$l/at" 2>/dev/null || exit 0
+      rm -rf "$l"
+    fi
+    . "$1" && uak_lock_take "$l" 20 && exec bash "$4" --budget-check "$5" --local --refresh' uak-budget-scan \
+      "$here/lib/lock.sh" "$2" "$3" "$0" "$1" < /dev/null > /dev/null 2>&1 & )
 }
 budget_check() { # ID
   local id limit used src=published bc now at lim_at stale= lock bud
@@ -376,20 +395,29 @@ else
   if [ "$publish" = yes ]; then
     # After a failure to reach the remote the hooks' quiet publish waits 24 h (stamp = epoch seconds, in the git directory,
     # shared by the worktrees); a person's publish always tries. Why: the same line was written at every Stop hook.
-    unreached="$common/uak-tokens.unreachable"
+    # $pause is the one value of that wait: the check below and the line that tells a person both read it (UAK-301).
+    unreached="$common/uak-tokens.unreachable" pause=86400
     if [ "$quiet" = yes ] && [ -f "$unreached" ]; then
       since_fail=$(head -n 1 "$unreached" 2>/dev/null | tr -cd '0-9')
       now_s=$(date +%s)
-      if [ -n "$since_fail" ] && [ "$since_fail" -le "$now_s" ] && [ $((now_s - since_fail)) -lt 86400 ]; then exit 0; fi
+      if [ -n "$since_fail" ] && [ "$since_fail" -le "$now_s" ] && [ $((now_s - since_fail)) -lt "$pause" ]; then exit 0; fi
     fi
     if publish_rows "$tmp/view"; then
       rm -f "$unreached" 2>/dev/null || :
       [ "$quiet" = yes ] || say "TOKENS: published to claims:tokens/$(machine).md"
     else
-      [ "$PUB_UNREACHED" != yes ] || date +%s > "$unreached" 2>/dev/null || :
-      [ "$quiet" = yes ] || say "TOKENS: could not publish: ${PUB_WHY:-unknown reason}" >&2
+      # The pause is said only when its stamp was written (an unwritable git directory sets none), with the time it
+      # ends, to a person only: the hooks have nobody to tell. Why (review of UAK-262): a person was not told.
+      paused=
+      if [ "$PUB_UNREACHED" = yes ]; then
+        fail_s=$(date +%s)
+        { printf '%s\n' "$fail_s" > "$unreached"; } 2>/dev/null && paused=$((fail_s + pause))
+      fi
+      why=$(shown_why "${PUB_WHY:-unknown reason}") || why="unknown reason (the error text could not be shown)"
+      [ "$quiet" = yes ] || say "TOKENS: could not publish: $why" >&2
+      [ "$quiet" = yes ] || [ -z "$paused" ] || say "TOKENS: the hooks' automatic publish waits until $(utc_time "$paused") ($((pause / 3600)) h after this failure); to try at once: bash .uak/bin/tokens --publish (a success ends the wait)" >&2
       # A silent background failure left a whole machine out of the bill. Why (deus-ex-machina): 1 of 3 Macs published.
-      bash "$here/bb" add friction "tokens publish failed: ${PUB_WHY:-unknown reason}" --fix "tokens --publish must reach claims from every machine; check the remote and the claims branch permissions" --cmd "uak tokens --publish" > /dev/null 2>&1 || true
+      bash "$here/bb" add friction "tokens publish failed: $why" --fix "tokens --publish must reach claims from every machine; check the remote and the claims branch permissions" --cmd "uak tokens --publish" > /dev/null 2>&1 || true
     fi
     [ "$quiet" = no ] || exit 0
   fi

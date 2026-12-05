@@ -27,6 +27,26 @@ outside=$(for f in "$dir"/tasks/*.md; do [ -f "$f" ] && grep -l '^Integrated-Out
 [ "${outside:-0}" -eq 0 ] || printf 'integrated outside the gate: %s (the rest went through uak merge)\n' "$outside"
 unrev=$(for f in "$dir"/tasks/*.md; do [ -f "$f" ] && grep -l '^Unreviewed: yes' "$f"; done 2>/dev/null | wc -l | tr -d ' ')
 [ "${outside:-0}" -eq 0 ] || printf '  unreviewed: %s of them (code on %s with no valid approval)\n' "${unrev:-0}" "${UAK_BASE:-main}"
+# Merged without a review and not yet reviewed after (UAK-290): the digest, metrics and doctor count it the same way.
+set -- "$dir"/tasks/*.md
+if [ -f "$1" ]; then
+  rd_ids=$(awk '
+function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+function fin(   i) {
+  if (cur == "") return
+  i = (id != "") ? id : stem
+  if (i ~ /^[A-Z][A-Z0-9]*-[0-9]+$/) d[i] = (st == "INTEGRATED" && un == "yes" && ram == "")
+}
+FNR == 1 { fin(); cur = FILENAME; stem = FILENAME; sub(/^.*\//, "", stem); sub(/\.md$/, "", stem); id = st = un = ram = ""; hi = hs = hu = hr = 0 }
+{ gsub(/\r/, "")
+  if (!hi && index($0, "ID: ") == 1) { hi = 1; id = trim(substr($0, 5)) }
+  else if (!hs && index($0, "State: ") == 1) { hs = 1; st = trim(substr($0, 8)) }
+  else if (!hu && index($0, "Unreviewed: ") == 1) { hu = 1; un = trim(substr($0, 13)) }
+  else if (!hr && index($0, "Reviewed-After-Merge: ") == 1) { hr = 1; ram = trim(substr($0, 23)) } }
+END { fin(); for (i in d) if (d[i]) print i }' "$@" | LC_ALL=C sort -t- -k1,1 -k2,2n -k2)
+  N=$(printf '%s' "$rd_ids" | grep -c .)
+  [ "${N:-0}" -eq 0 ] || printf '  not yet reviewed after the merge: %s (%s)\n' "$N" "$(printf '%s\n' "$rd_ids" | awk -v n="$N" 'NR <= 5 { s = s (NR > 1 ? ", " : "") $0 } END { if (n > 5) s = s ", and " (n - 5) " more"; print s }' )"
+fi
 if [ -f "$log" ]; then
   awk -F' [|] ' '/^- [0-9]/ {
       n++; kind[$5]++; from[$3]++; if (first == "" || $2 < first) first = $2; if ($2 > last) last = $2

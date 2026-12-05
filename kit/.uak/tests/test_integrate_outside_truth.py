@@ -21,6 +21,10 @@ both (the engine against all of them on Linux, one board of each on macOS, none 
     mutations of the document are caught), and the engine against MATRIX;
   - verdicts_and_first_words_are_unchanged: the cases outside MATRIX (claimed, never claimed, a poser, one file, twice).
     With --package on the kit of before, this test and the engine half of the one above pass: the verdicts are as before.
+UAK-316: the file took 314 s on Windows and 293 s on macOS (run 47314924359) against the 300 s a file may take to be run again.
+  - verdicts_and_first_words_are_unchanged moved, as it was, to test_integrate_outside_rows.py (TABLE stays here: test_integrate_truthful
+    reads it); so did the boards of NAMED and OTHER and the lines that checked them against NAMED_ENGINE and OTHER_ENGINE
+    (the_named_and_other_boards_agree_with_the_engine there). That file imports every table from this one.
 Real Git, a local bare remote; the fixtures of test_integrate_outside."""
 import argparse
 import concurrent.futures
@@ -113,7 +117,7 @@ def unreviewed_record(label, rec, dec, mode, approval, merged, reject=False):
     want = []
     if reject:
         want.append("merged by boss over the reject of agent-2 | Why: …")
-    if mode == "marathon":
+    if mode == "marathon" or not reject:  # UAK-287: in sprint too, once
         want.append("recorded INTEGRATED without a review by boss | Why: …")
     expect(len(dec) == len(want) and all(w in line for w, line in zip(want, dec)),
            "%s: DECISIONS.md says %s: %s" % (label, want, dec))
@@ -151,6 +155,7 @@ REFUSALS = {
     "marathon-human": "CONFLICT: marathon mode: the work of HACK-001 is on main with no valid review of its tip; a human records it: ",
     "say-why": "CONFLICT: marathon mode: say why HACK-001 is recorded without a review: ",
     "reject-why": "CONFLICT: agent-2 rejected this code of HACK-001. A human who merged it anyway records why: ",
+    "say-why-sprint": "CONFLICT: say why HACK-001 is recorded without a review: ",  # UAK-287: a human says why in sprint too
 }
 CODE_FIELDS = {
     "rev-agent2": {"Reviewer": "REVIEWER"},
@@ -315,7 +320,7 @@ def matrix_board_cells(r, mode, state):
 
 
 _MATRIX_LOCK = threading.Lock()
-_MATRIX_SEEN, _NAMED_SEEN, _OTHER_SEEN = {}, {}, {}
+_MATRIX_SEEN = {}
 # Windows runs these boards only (a bash start there costs about five times Linux's, and the whole MATRIX would take
 # over 600 s, past the 300 s a file may take to be run again): an agent refused and the human's line printed, bare and
 # with --reason, in both modes, and the work not on main; Linux and macOS run all eight. NAMED and OTHER (third review):
@@ -337,15 +342,17 @@ def named_other_boards():
     return NAMED_BOARDS, OTHER_BOARDS
 
 
+def matrix_boards():
+    """The boards of MATRIX this system runs (UAK-316: those of NAMED and OTHER are built by test_integrate_outside_rows.py)."""
+    return WINDOWS_BOARDS if os.name == "nt" else [(mode, state) for mode in MODES for state in STATES]
+
+
 def engine_matrix(r):
-    """The engine's answer in every cell of MATRIX (on Windows, of WINDOWS_BOARDS), and of NAMED and OTHER (not on
-    Windows), built once per run in one pool (the tests read them): {cell: (code, output)}."""
+    """The engine's answer in every cell of MATRIX (on Windows, of WINDOWS_BOARDS), built once per run in one pool (the
+    tests read them): {cell: (code, output)}."""
     with _MATRIX_LOCK:
         if not _MATRIX_SEEN:
-            named, other = named_other_boards()
-            matrix = WINDOWS_BOARDS if os.name == "nt" else [(mode, state) for mode in MODES for state in STATES]
-            boards = ([(_NAMED_SEEN, named_board_cells, b) for b in named] + [(_MATRIX_SEEN, matrix_board_cells, b) for b in matrix]
-                      + [(_OTHER_SEEN, other_board_cells, b) for b in other])
+            boards = [(_MATRIX_SEEN, matrix_board_cells, b) for b in matrix_boards()]
             with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
                 for (into, _, _), seen in zip(boards, pool.map(lambda b: b[1](r, *b[2]), boards)):
                     into.update(seen)
@@ -561,6 +568,57 @@ def other_board_cells(r, mode, state):
         r.g(f.remote, "update-ref", "refs/heads/claims", before)
         guard_paste(r, f, "OTHER %s %s %s" % (mode, state, who), out.stdout + out.stderr, next(iter(commits)), before)
     return seen
+
+# ---- UAK-287: the engine's answers now, next to MATRIX, NAMED and OTHER (what PROTOCOL.md says until UAK-310) -------------
+# A human's record of a merge with no valid approval of the merged tip names no reviewer: `Approval: none` (or the older
+# approval), `Integrated-Outside: yes`, `Unreviewed: yes`, `Recorded-By`; where the human's word replaces the review (no
+# approval, a reject) or the owner (BLOCKED by another) it asks `--reason` in sprint too (`say-why-sprint`), written to
+# DECISIONS.md (`+marathon` names that line's words, `recorded INTEGRATED without a review by NAME`, in both modes), once
+# when a reject's line already holds it in sprint. An approval of an older SHA needs no human in sprint, as for an agent.
+# PROTOCOL.md's table and sentences are checked against MATRIX, NAMED and OTHER; the engine against these.
+MATRIX_ENGINE_TEXT = """
+# mode   review  merged as    | agent | agent --integrated | human | human --reason | human --integrated | human --integrated --reason
+sprint   none    merge        | missing | missing | say-why-sprint | out-none+marathon | say-why-sprint | out-none+marathon
+sprint   none    squash-tip   | missing | missing | say-why-sprint | out-none+marathon | say-why-sprint | out-none+marathon
+sprint   none    squash-moved | missing | missing | say-why-sprint | out-none+marathon | say-why-sprint | out-none+marathon
+sprint   none    unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+sprint   reject  merge        | rejected | rejected | reject-why | out-none+reject | reject-why | out-none+reject
+sprint   reject  squash-tip   | rejected | rejected | reject-why | out-none+reject | reject-why | out-none+reject
+sprint   reject  squash-moved | rejected | rejected | reject-why | out-none+reject | reject-why | out-none+reject
+sprint   reject  unmerged     | not-on-main | not-on-main | reject-why | not-on-main | reject-why | not-on-main
+sprint   older   merge        | out-older | out-older | out-older | out-older | out-older | out-older
+sprint   older   squash-tip   | out-older | out-older | out-older | out-older | out-older | out-older
+sprint   older   squash-moved | out-older | out-older | out-older | out-older | out-older | out-older
+sprint   older   unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+sprint   approve merge        | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+sprint   approve squash-tip   | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+sprint   approve squash-moved | out-tip | rev-agent2 | out-tip | out-tip | rev-agent2 | rev-agent2
+sprint   approve unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+marathon none    merge        | missing | missing | say-why | out-none+marathon | say-why | out-none+marathon
+marathon none    squash-tip   | missing | missing | say-why | out-none+marathon | say-why | out-none+marathon
+marathon none    squash-moved | missing | missing | say-why | out-none+marathon | say-why | out-none+marathon
+marathon none    unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+marathon reject  merge        | rejected | rejected | reject-why | out-none+reject+marathon | reject-why | out-none+reject+marathon
+marathon reject  squash-tip   | rejected | rejected | reject-why | out-none+reject+marathon | reject-why | out-none+reject+marathon
+marathon reject  squash-moved | rejected | rejected | reject-why | out-none+reject+marathon | reject-why | out-none+reject+marathon
+marathon reject  unmerged     | not-on-main | not-on-main | reject-why | not-on-main | reject-why | not-on-main
+marathon older   merge        | marathon-human | marathon-human | say-why | out-older+marathon | say-why | out-older+marathon
+marathon older   squash-tip   | marathon-human | marathon-human | say-why | out-older+marathon | say-why | out-older+marathon
+marathon older   squash-moved | marathon-human | marathon-human | say-why | out-older+marathon | say-why | out-older+marathon
+marathon older   unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+marathon approve merge        | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+marathon approve squash-tip   | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+marathon approve squash-moved | out-tip | rev-agent2 | out-tip | out-tip | rev-agent2 | rev-agent2
+marathon approve unmerged     | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main | not-on-main
+"""
+MATRIX_ENGINE = parse_cells(MATRIX_ENGINE_TEXT, 3, LINES)
+expect(set(MATRIX_ENGINE) == set(MATRIX), "MATRIX_ENGINE has every cell of MATRIX: %d" % len(MATRIX_ENGINE))
+NAMED_ENGINE = {**NAMED, **{
+    (mode, "none", value, who): (("say-why-sprint" if mode == "sprint" else "say-why") if who == "human" else
+                                 "out-none@%s+marathon" % ("work" if value in ("short", "tag", "empty") else value))
+    for mode in MODES for value in ("later", "before", "tip", "short", "tag", "empty") for who in ("human", "human --reason")}}
+OTHER_ENGINE = {**OTHER, ("sprint", "BLOCKED", "human"): "say-why-sprint",
+                ("sprint", "BLOCKED", "human --reason"): "out-none@landed+marathon"}
 
 
 # ---- PROTOCOL.md against MATRIX -------------------------------------------------------------------------------------
@@ -780,17 +838,11 @@ def protocol_matches_the_engine_for_review_without_approval(r):
         expect(old not in text, "PROTOCOL.md no longer says: " + old)
     seen = engine_matrix(r)
     expect(len(seen) == (len(WINDOWS_BOARDS) * len(MERGES) * len(LINES) if os.name == "nt" else len(MATRIX)), "cells built: %d" % len(seen))
-    bad = ["%s %s %s %s: MATRIX %s, the engine %s\n    %s" % (*cell, MATRIX[cell], seen[cell][0], seen[cell][1][-300:].replace("\n", " | "))
-           for cell in MATRIX if cell in seen and seen[cell][0] != MATRIX[cell]]
+    bad = ["%s %s %s %s: MATRIX_ENGINE %s, the engine %s\n    %s" % (*cell, MATRIX_ENGINE[cell], seen[cell][0], seen[cell][1][-300:].replace("\n", " | "))
+           for cell in MATRIX_ENGINE if cell in seen and seen[cell][0] != MATRIX_ENGINE[cell]]
     expect(not bad, "%d of %d cells differ from MATRIX:\n%s" % (len(bad), len(seen), "\n".join(bad[:30])))
-    for name, table, got, boards in zip(("NAMED", "OTHER"), (NAMED, OTHER), (_NAMED_SEEN, _OTHER_SEEN), named_other_boards()):
-        want = {cell for cell in table if cell[:2] in boards}
-        expect(set(got) == want, "%s: cells built %d of %d" % (name, len(got), len(want)))
-        bad = ["%s: %s, the engine %s\n    %s" % (" ".join(cell), table[cell], got[cell][0], got[cell][1][-300:].replace("\n", " | "))
-               for cell in sorted(want) if got[cell][0] != table[cell]]
-        expect(not bad, "%d of %d cells differ from %s:\n%s" % (len(bad), len(table), name, "\n".join(bad[:30])))
-    return "the table agrees with %d + %d + %d cells, %d mutations caught, the engine agrees with the %d + %d + %d cells run" % (
-        len(MATRIX), len(NAMED), len(OTHER), len(mutations(text)), len(seen), len(_NAMED_SEEN), len(_OTHER_SEEN))
+    return "the table agrees with %d + %d + %d cells, %d mutations caught, the engine agrees with the %d cells of MATRIX run" % (
+        len(MATRIX), len(NAMED), len(OTHER), len(mutations(text)), len(seen))
 
 
 # ---- The printed line ---------------------------------------------------------------------------------------------
@@ -801,7 +853,7 @@ def the_refusal_prints_the_humans_whole_command(r):
         """Every refusal of an agent in MATRIX that a human can record prints that human's line, and it records."""
         seen = engine_matrix(r)
         bad = []
-        for (mode, state, merge, who), code in MATRIX.items():
+        for (mode, state, merge, who), code in MATRIX_ENGINE.items():
             if not who.startswith("agent") or code_parts(code)[0] in CODE_FIELDS or (mode, state, merge, who) not in seen:
                 continue
             text = seen[(mode, state, merge, who)][1]
@@ -812,11 +864,10 @@ def the_refusal_prints_the_humans_whole_command(r):
                 if lines or "Not on main either: " not in refusal(text):
                     bad.append("%s: not on main, no human line: %s" % (label, refusal(text)))
                 continue
-            want = WITH_REASON if mode == "marathon" or state == "reject" else BARE
-            human = "human --reason" if want == WITH_REASON else "human"
+            want, human = WITH_REASON, "human --reason"  # UAK-287: a human says why in every mode
             if lines != [want]:
                 bad.append("%s: the line %s, not [%s]: %s" % (label, lines, want, refusal(text)))
-            elif code_parts(MATRIX[(mode, state, merge, human)])[0] not in CODE_FIELDS or seen[(mode, state, merge, human)][0] != MATRIX[(mode, state, merge, human)]:
+            elif code_parts(MATRIX_ENGINE[(mode, state, merge, human)])[0] not in CODE_FIELDS or seen[(mode, state, merge, human)][0] != MATRIX_ENGINE[(mode, state, merge, human)]:
                 bad.append("%s: the line pasted (%s) does not record: %s" % (label, human, seen[(mode, state, merge, human)][0]))
             printed.append(label)
         expect(not bad, "\n".join(bad))
@@ -837,7 +888,7 @@ def the_refusal_prints_the_humans_whole_command(r):
         seed(r, f, "push", "-q", "origin", "main")
         out = integrate(f)
         lines = HUMAN_LINE.findall(out.stdout + out.stderr)
-        expect(out.returncode != 0 and lines == [BARE], "no merge commit found: the bare line: " + out.stdout + out.stderr)
+        expect(out.returncode != 0 and lines == [WITH_REASON], "no merge commit found: the line with --reason: " + out.stdout + out.stderr)
         done = paste(r, f, lines[0])
         rec = record(f, "HACK-001")
         expect(done.returncode == 0 and "State: INTEGRATED" in rec, "it works: " + done.stdout + done.stderr)
@@ -952,7 +1003,7 @@ def the_refusal_prints_the_humans_whole_command(r):
         cases.append(changed_again_after_it_landed)
     with concurrent.futures.ThreadPoolExecutor(max_workers=len(cases) + 1) as pool:
         bad = [e for e in pool.map(one, [matrix_refusals] + cases) if e]
-    # The guard over every refusal built (MATRIX, NAMED, OTHER and changed_again_after_it_landed): the cells are done here.
+    # The guard over every refusal built here (MATRIX and changed_again_after_it_landed; those of NAMED and OTHER: the rows file).
     engine_matrix(r)
     bad += [g for g in _GUARD if g]
     expect(os.name == "nt" or len(_GUARD) >= 4, "the guard pasted the `--integrated` lines: %d" % len(_GUARD))
@@ -1034,27 +1085,7 @@ TABLE = [
 ]
 
 
-def verdicts_and_first_words_are_unchanged(r):
-    def one(row):
-        label, run, recorded, first = row
-        f, out = run(r)
-        text = out.stdout + out.stderr
-        # A task never claimed whose integrate was refused has no record (nor, with no claim at all, a claims branch).
-        rec = record(f, "HACK-001") if "claims" in r.g(f.remote, "branch", "--list", "claims").stdout else ""
-        if recorded:
-            ok = out.returncode == 0 and "State: INTEGRATED" in rec
-        else:
-            ok = out.returncode == 3 and "State: INTEGRATED" not in rec and refusal(text).startswith(first)
-        return label, ok, "rc %d %s" % (out.returncode, text[-500:])
-    with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
-        results = list(pool.map(one, TABLE))
-    bad = ["%s: %s" % (label, info) for label, ok, info in results if not ok]
-    expect(not bad, "a verdict or first words changed:\n" + "\n".join(bad))
-    return "%d cases as before" % len(TABLE)
-
-
-TESTS = [the_refusal_prints_the_humans_whole_command, verdicts_and_first_words_are_unchanged,
-         protocol_matches_the_engine_for_review_without_approval]
+TESTS = [the_refusal_prints_the_humans_whole_command, protocol_matches_the_engine_for_review_without_approval]
 
 
 def main():

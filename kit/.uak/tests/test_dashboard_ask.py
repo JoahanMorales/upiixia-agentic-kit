@@ -22,6 +22,7 @@ import time
 from pathlib import Path
 
 import test_dashboard_agent_ui as agui
+import test_dashboard_profiles as profiles
 from test_dashboard_agent_ui import Fx, expect, tree_hash
 from test_dashboard_layout import NoBrowser
 from test_dashboard_widget_spec import GOOD
@@ -692,6 +693,7 @@ def main():
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     root = args.package.resolve()
+    profiles.patient_requests()  # the bound of a request to a setup server and the wait for its first answer (see there)
     for key in [k for k in os.environ if k.startswith("UAK_")]:
         del os.environ[key]
     failed = ran = skipped = 0

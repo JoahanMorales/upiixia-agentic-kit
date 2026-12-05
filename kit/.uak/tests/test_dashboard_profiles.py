@@ -2,18 +2,89 @@
 """Dashboard profiles, the guided Beginner step and the "Your app" link: real HTTP and Git, disposable directories,
 no network services. Tests named "contract" check the page's markup and code; the browser journey is their evidence."""
 import argparse
+import http.client
 import importlib.util
 import json
 import re
 import subprocess
 import sys
 import tempfile
+import time
 from html.parser import HTMLParser
 from pathlib import Path
 
 import test_setup_wizard as wizard
 
 DASH = None
+
+# The three setup-server test files (this one, test_setup_prepare, test_dashboard_ask) ask the server through
+# test_setup_wizard.request, whose socket bound is 10 s. On Windows CI (2026-12-04, runs 47408640665, 47413023053,
+# 47399773602, 47397184039) a request of a case ended in `TimeoutError: timed out` 10.4 to 10.6 s after the case began, on
+# both tries of the file, and then the case's temporary folder could not be removed because the server thread still held
+# it (WinError 32). The listener was not the problem: the server binds in its constructor, so a request made before
+# serve_forever() waits in the backlog. What the logs show is one answer that took over 10 s; they do not say which request.
+# On a healthy Windows run the whole of these three files costs 32 s, 304 s and 35 s (ci_timings.py over the last 10 green
+# runs of main) and the slowest whole case seen was 12.4 s (an_answer_outside_the_schema_changes_nothing), so one request
+# is bounded at 30 s: more than twice the slowest whole case, and a hung server still fails the file in 30 s, not never.
+SERVER_ANSWERS_S = 30      # how long a new server may take to answer its first (cheap) request
+ONE_REQUEST_S = 30         # the bound of every later request
+
+
+def request_within_bound(server, method, path, data=None, token=True, origin=True, extra=None, bound=None):
+    """test_setup_wizard.request with its socket bound stated (ONE_REQUEST_S) and a failure that names the request."""
+    host = "127.0.0.1:%d" % server.server_port
+    headers = {"Content-Type": "application/json"}
+    if token:
+        headers["X-UAK-Token"] = server.token
+    if origin:
+        headers["Origin"] = "http://" + host
+    headers.update(extra or {})
+    body = json.dumps(data).encode() if data is not None else None
+    bound = bound or ONE_REQUEST_S
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=bound)
+    started = time.monotonic()
+    try:
+        conn.request(method, path, body, headers)
+        res = conn.getresponse()
+        return res.status, res.read(), dict(res.getheaders())
+    except TimeoutError as exc:
+        raise TimeoutError("%s %s: no answer in %.0f s (bound %d s)" % (method, path, time.monotonic() - started, bound)) from exc
+    finally:
+        conn.close()
+
+
+def wait_until_it_answers(server, thread):
+    """Ask GET / (no token, no side effect) every 0.2 s until the server answers, up to SERVER_ANSWERS_S: a server that is
+    slow to start fails here, saying so, and not in the middle of the case with an unrelated request."""
+    end = time.monotonic() + SERVER_ANSWERS_S
+    started = time.monotonic()
+    last = "nothing tried"
+    while time.monotonic() < end:
+        try:
+            request_within_bound(server, "GET", "/", token=False, origin=False, bound=2)
+            return
+        except (OSError, http.client.HTTPException) as exc:
+            last = "%s: %s" % (type(exc).__name__, exc)
+        time.sleep(0.2)
+    raise AssertionError("the setup server did not answer GET / in %.0f s (serving thread alive: %s; last error %s)"
+                         % (time.monotonic() - started, thread.is_alive(), last))
+
+
+def patient_requests():
+    """Make test_setup_wizard.LiveServer wait for its first answer and every wizard.request carry ONE_REQUEST_S. Called
+    once by main() of a file that talks to a setup server; the files that call it are the ones whose logs showed the bound."""
+    plain_enter = wizard.LiveServer.__enter__
+
+    def enter(self):
+        server = plain_enter(self)
+        try:
+            wait_until_it_answers(server, self.thread)
+        except BaseException:
+            self.__exit__(None, None, None)  # the case's folder must be free again, whatever the wait found
+            raise
+        return server
+    wizard.LiveServer.__enter__ = enter
+    wizard.request = request_within_bound
 
 
 def project(tmp, config="", tasks="# Plan\n\n## APP-001 · First\n- **Priority:** P0\n"):
@@ -249,6 +320,7 @@ def main():
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
     root = args.package.resolve()
+    patient_requests()
     spec = importlib.util.spec_from_file_location("profiles_setup", root / ".uak/bin/lib/setup.py")
     wizard.MODULE = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(wizard.MODULE)

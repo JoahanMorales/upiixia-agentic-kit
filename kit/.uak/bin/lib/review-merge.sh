@@ -230,6 +230,7 @@ review_mutate() {
     UAK_CODE=own-review conflict "The owner cannot approve their own task."
   fi
   review_identity_eligible "$AGENT" || conflict "The reviewer needs an active own claim or a registered role."
+  [ "$(field "$RECORD" State)" != INTEGRATED ] || { review_after_merge; return; }
   resolve_task_tip || conflict "$RM_REASON"
   # --start: "I am reviewing this SHA" for a short lease, so a second agent does not review it in parallel.
   # Why (Reap buildathon): 2-3 agents reviewed the same SHA at the same time; each review is a full diff,
@@ -330,6 +331,97 @@ review_mutate() {
       REVIEW_HINT="If this mistake can happen in other tasks too, keep it for them: bash .uak/bin/uak learn \"what bites · where · what to do\"${lp:+ --path $lp} --task $ID"
     fi
   fi
+}
+# The commits of a review after the merge, read from the record only (UAK-288): RAM_TIP (Task-Tip, the branch's last commit),
+# RAM_MC (Merge-Commit, empty when it is not a commit, as `unknown`) and RAM_DIFF, the one command that shows the merged
+# work: git diff Task-Base Task-Tip, else the merge commit's first parent and the merge commit. With --sha, RAM_SHA is the
+# commit it names, which must be 7 or more characters of Task-Tip or of Merge-Commit: any other value (another commit of
+# the branch, a commit of the base or of another branch, a name such as main or HEAD) is refused with both.
+review_after_target() {
+  local tb s=$REVIEW_SHA
+  RAM_TIP=$(field "$RECORD" Task-Tip) RAM_MC=$(field "$RECORD" Merge-Commit) RAM_SHA= RAM_DIFF=
+  case "$RAM_TIP" in ????????????????????????????????????????*) case "$RAM_TIP" in *[!0-9a-f]*) RAM_TIP=;; esac;; *) RAM_TIP=;; esac
+  case "$RAM_MC" in ????????????????????????????????????????*) case "$RAM_MC" in *[!0-9a-f]*) RAM_MC=;; esac;; *) RAM_MC=;; esac
+  [ -n "$RAM_TIP" ] || conflict "$ID is INTEGRATED but its record names no Task-Tip: nothing says which commit landed, so it cannot be reviewed after the merge. uak status --task $ID"
+  tb=$(field "$RECORD" Task-Base)
+  case "$tb" in ''|-|*[!0-9a-f]*) tb=;; esac
+  if [ -n "$tb" ]; then RAM_DIFF="git diff ${tb%"${tb#???????}"} ${RAM_TIP%"${RAM_TIP#???????}"}"
+  elif [ -n "$RAM_MC" ]; then RAM_DIFF="git diff ${RAM_MC%"${RAM_MC#???????}"}^1 ${RAM_MC%"${RAM_MC#???????}"}"
+  else RAM_DIFF="git show ${RAM_TIP%"${RAM_TIP#???????}"} (the record has no Task-Base and no Merge-Commit: read the branch's commits up to it)"; fi
+  [ -n "$s" ] || return 0
+  case "$s" in ???????*) case "$s" in *[!0-9a-f]*) ;; *)
+    case "$RAM_TIP" in "$s"*) RAM_SHA=$RAM_TIP;; esac
+    [ -n "$RAM_SHA" ] || [ -z "$RAM_MC" ] || case "$RAM_MC" in "$s"*) RAM_SHA=$RAM_MC;; esac;; esac;; esac
+  [ -n "$RAM_SHA" ] || conflict "--sha $(one_line "$s") is not the commit of $ID that landed on $BASE: review its Task-Tip ${RAM_TIP%"${RAM_TIP#???????}"} (the branch's last commit) or its Merge-Commit $([ -n "$RAM_MC" ] && printf '%s' "${RAM_MC%"${RAM_MC#???????}"}" || printf 'unknown'), 7 or more characters of either. The merged work: $RAM_DIFF"
+}
+# A review after the merge (UAK-288). review_mutate sends every INTEGRATED task here after the rule of a normal review (not
+# the record's Owner, which for a task never claimed is who recorded it; an identity review_identity_eligible accepts). Only
+# a record that says `Unreviewed: yes` (UAK-287: the code reached the base with no valid review) is reviewed, once: the
+# verdict is ADDED as `Reviewed-After-Merge: VERDICT by NAME at SHA (TIME)`, with one event and one message to the task and
+# to human. Unreviewed, Approval and Recorded-By stay (they say how the code reached the base), reviews/ID.md (the review
+# before the merge, a reject a human merged over included) is never written, nothing moves back and nothing is blocked. A
+# reject (with --cause as a normal one, and the --note it is titled with) opens a follow-up (followup_mutate, as uak
+# followup ID --title NOTE), or, where Plan-Channel is not claims, tells the human a plan adds it. Why (review of UAK-260,
+# decision of 2026-12-03): after UAK-287 nothing let anyone review that code, and `uak review` of an INTEGRATED task wrote
+# an ordinary review over reviews/ID.md (a reject there replaced the approval its record names).
+review_after_merge() {
+  local ram v sha7 lock who until fu= note= line
+  ram=$(field "$RECORD" Reviewed-After-Merge)
+  [ -z "$ram" ] || conflict "$ID was already reviewed after the merge: $ram. A second verdict is not recorded. More to say: uak msg $ID --kind reply \"…\"; more work: uak followup $ID --title TEXT"
+  if [ "$(field "$RECORD" Unreviewed)" != yes ]; then
+    line=$(field "$RECORD" Reviewer); [ -n "$line" ] && line="Reviewer: $line" || line="Approval: $(field "$RECORD" Approval | grep . || printf -- -)"
+    conflict "$ID is INTEGRATED and its record does not say Unreviewed: yes ($line): a review after the merge is only for work recorded unreviewed. More work on it: uak followup $ID --title TEXT"
+  fi
+  review_after_target
+  lock="$TX/reviews/$ID.reviewing"
+  who=$(field "$lock" Reviewer); until=$(field "$lock" Until)
+  case "$until" in ''|*[!0-9]*) until=0;; esac
+  # Another reviewer's lock on this commit is respected with the words of a normal review (--start, then a verdict).
+  if [ "$REVIEW_START" = yes ]; then
+    if [ -f "$lock" ] && [ "$who" != "$AGENT" ] && [ "$(field "$lock" SHA)" = "$RAM_TIP" ] && [ "$NOW" -lt "$until" ]; then
+      UAK_CODE=review-locked conflict "$who is already reviewing $ID at this SHA ($(((until - NOW + 59) / 60)) min left). Pick another task or review."
+    fi
+    mkdir -p "$TX/reviews"
+    printf '%s\n' "Reviewer: $AGENT" "SHA: $RAM_TIP" "Started: $NOW" "Until: $((NOW + ${UAK_REVIEW_LOCK_SECONDS:-1200}))" > "$lock"
+    REVIEW_STARTED=yes
+    REVIEW_HINT="Review after the merge: $ID reached $BASE without a review (its record says Unreviewed: yes). The commit that landed: Task-Tip ${RAM_TIP%"${RAM_TIP#???????}"}, merged by Merge-Commit $([ -n "$RAM_MC" ] && printf '%s' "${RAM_MC%"${RAM_MC#???????}"}" || printf 'unknown'). The merged work: $RAM_DIFF. Then: bash .uak/bin/uak review $ID --sha ${RAM_TIP%"${RAM_TIP#???????}"} --verdict approve|reject (a reject needs --cause and the --note its follow-up is titled with; nothing moves back)."
+    return 0
+  fi
+  [ -n "$REVIEW_SHA" ] || die "review needs --sha SHA: after the merge, the commit that landed (Task-Tip ${RAM_TIP%"${RAM_TIP#???????}"} or Merge-Commit $([ -n "$RAM_MC" ] && printf '%s' "${RAM_MC%"${RAM_MC#???????}"}" || printf 'unknown'); uak review $ID --start prints the diff)."
+  case "$REVIEW_VERDICT" in approve|reject) ;; *) die "--verdict must be approve or reject.";; esac
+  if [ "$REVIEW_VERDICT" = reject ]; then
+    case "$REVIEW_NOTE" in *[![:space:]]*) ;; *) die "A reject after the merge opens a follow-up titled with your note: --note \"file:line · what fails · how to reproduce\" (nothing recorded).";; esac
+  fi
+  if [ -f "$lock" ] && [ "$who" != "$AGENT" ] && [ "$(field "$lock" SHA)" = "$RAM_TIP" ] && [ "$NOW" -lt "$until" ]; then
+    conflict "$who is reviewing $ID at this SHA ($(((until - NOW + 59) / 60)) min left); their verdict decides. Nothing recorded."
+  fi
+  rm -f "$lock"
+  v=$REVIEW_VERDICT sha7=${RAM_SHA%"${RAM_SHA#???????}"}
+  [ -z "$REVIEW_NOTE" ] || note=" · $REVIEW_NOTE"
+  line="$v by $AGENT at $sha7 ($NOW)"
+  if [ "$v" = reject ]; then
+    line="$line${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}"
+    # followup_mutate's own condition, read first: its refusal would end the transaction and lose the reject.
+    if [ "$(coord_source_field Plan-Channel main)" = claims ]; then
+      FOLLOWUP_TITLE=$REVIEW_NOTE; followup_mutate; fu=$NEW_ID; line="$line; follow-up $fu"
+    else line="$line; no follow-up (Plan-Channel is not claims)"; fi
+  fi
+  put "$RECORD" Reviewed-After-Merge "$line"
+  WL=$(field "$RECORD" Worklog); STATE=$(field "$RECORD" State)
+  # The event's reviewer role is not added to Participants: that list's `reviewer NAME VERDICT` is a review before the merge.
+  REVIEW_VERDICT= event "review after the merge; $v; SHA $RAM_SHA; reviewer $AGENT${REVIEW_CAUSE:+; cause $REVIEW_CAUSE}${fu:+; follow-up $fu}; the record keeps Unreviewed: yes"
+  if [ "$v" = approve ]; then
+    msg_append "task:$ID,human" info "$ID" "Reviewed after the merge: $ID at $sha7 approved by $AGENT$note. It reached $BASE without a review; its record keeps Unreviewed: yes and now says Reviewed-After-Merge. Nothing to do."
+  elif [ -n "$fu" ]; then
+    msg_append "task:$ID,human" info "$ID" "Reviewed after the merge: $ID at $sha7 rejected by $AGENT${REVIEW_CAUSE:+ (cause $REVIEW_CAUSE)}$note. The code stays on $BASE (nothing moves back); follow-up $fu fixes it: bash .uak/bin/wt new $fu"
+  else
+    msg_append "task:$ID,human" info "$ID" "Reviewed after the merge: $ID at $sha7 rejected by $AGENT${REVIEW_CAUSE:+ (cause $REVIEW_CAUSE)}$note. The code stays on $BASE (nothing moves back). No follow-up was opened (Plan-Channel is not claims in .uak/PROJECT.md): a plan adds the task with this note (UAK_HUMAN=NAME bash .uak/bin/uak plan FILE, or a PR to .uak/TASKS.md)."
+  fi
+  # --learn as after a normal reject.
+  if [ "$v" != reject ]; then :
+  elif [ "$REVIEW_LEARN_GIVEN" = yes ]; then MEM_TEXT=$REVIEW_LEARN_TEXT; MEM_PATHS=; learn_mutate
+  elif [ "$REVIEW_LEARN" = yes ] && [ -n "$REVIEW_NOTE" ]; then MEM_TEXT=$REVIEW_NOTE; MEM_PATHS=; learn_mutate; fi
+  REVIEW_HINT="Recorded: Reviewed-After-Merge: $line. $ID stays INTEGRATED and its record keeps Unreviewed: yes.${fu:+ Follow-up: bash .uak/bin/wt new $fu}"
 }
 # Review-Mode: auto with no gh in PATH reviews on claims; the command says so once per run, on stderr (UAK-189: it never
 # said, and a project that expected GitHub approvals waited for reviews that could not come).
@@ -1357,7 +1449,7 @@ rm_gate_node() {
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir dst line
+  local src="$TXROOT/gate-$1.log" dir dst line rc
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
@@ -1369,7 +1461,28 @@ rm_gate_log() {
     grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
-  printf ': %s (log: %s)' "$(one_line "$line" | tr '|' '/')" "$dst"
+  # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
+  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
+  # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
+  # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
+  # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
+  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, as both readers
+  # drop a "(log: …)" note up to its ")" and a copied one would hide what follows, the way out included; "|" a "/" (the
+  # queue's separator, as on main). The kit's own note is added after. Why (review of UAK-261, round 3): a generator's
+  # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
+  # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
+  # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
+  # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
+  if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
+    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g')
+  else
+    rc=$?
+    case "$rc" in
+      3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
+      *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
+    esac
+  fi
+  printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
 # file or were changed themselves (UAK_SMOKE_TESTS, honoured by .uak/bin/smoke); lint, the project smoke and Verify still
@@ -1407,11 +1520,48 @@ rm_smoke_scope() {
   RM_SMOKE_NOTE="affected $n of $total test files"
 }
 rm_prepare_candidate() {
-  local verify missing
+  local verify missing shown sg gl lp=' (log: ' head note pre post sep fill= tick='`' cr=$'\r'
   rm_cand_merge || return 1
   rm_gate_env
   rm_smoke_scope
-  rm_run_smoke || { RM_REASON="Smoke red or product unverified$(rm_gate_log smoke)"; return 1; }
+  # A backtick pair in a reason marks a command the gate wrote, and only that: the dashboard leaves it whole (noPath,
+  # without_paths) and shortens every path outside it. So no text copied into a reason keeps a backtick: the log line is
+  # cleaned where every reason copies it (rm_gate_log: backticks, control bytes, a "(log: " of its own), and here the
+  # base's name and the missing command turn each backtick into a quote. The "(log: …)" note is the file's real path and
+  # goes in as it is: both readers drop it before they look for the pair. Why (review of UAK-261): a log line with one
+  # backtick (bash's "unexpected token `('") moved the pairs and the card cut the command again; a pair in it kept an
+  # absolute path whole on the card; a copied "(log: " hid the way out.
+  rm_run_smoke || {
+    gl=$(rm_gate_log smoke); RM_REASON="Smoke red or product unverified$gl"
+    # The base has no product smoke: the init-smoke line uak start prints (smoke-init.sh suggest, read on the candidate,
+    # else on this checkout) and who commits it. Any other red keeps the reason above. Why (v6.7.0, 2026-11-21): "merge
+    # gate sends every PR to the human because .uak/bin/smoke-project does not exist and setup never asked for it" (UAK-261).
+    # The command is between backticks: a page that shortens paths leaves it whole (the dashboard cut `--path /api/queue`
+    # to `--path queue`), and the "(log: …)" note goes last, so a page that drops it leaves no "exit 2.. " behind. A
+    # line that is not uak's, or holds a backtick or a "(log: " the readers would take for marks, or a ; | & < > or $(
+    # (the readers keep only one plain command whole: such a line would show with its paths cut), gives way to the plain
+    # `uak init-smoke`, which detects the same app itself.
+    if grep -Fq 'PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project' "$TXROOT/gate-smoke.log" 2>/dev/null &&
+       ! git -C "$RM_BUILD" cat-file -e "$RM_BASE_TIP:.uak/bin/smoke-project" 2>/dev/null; then
+      head=${gl%"$lp"*}; note=${gl#"$head"}
+      # The line is the candidate's script's output (the branch's code): only a line the kit's cleaner (lib/untrusted.sh)
+      # leaves as it is (no control byte, bad byte or hidden character; a CR ending it, as on Windows, goes first) is
+      # used; any other, or a failure of the cleaner, gives way to the next line, then to the fixed command.
+      sg=$( (cd "$RM_BUILD" && bash .uak/bin/lib/smoke-init.sh suggest) 2>/dev/null | head -n 1); sg=${sg%"$cr"}
+      case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      [ -z "$sg" ] || [ "$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$sg" | uak_clean 0; } 2>/dev/null)" = "$sg" ] || sg=
+      [ -n "$sg" ] || { sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1); sg=${sg%"$cr"}; }
+      case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      [ -z "$sg" ] || [ "$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$sg" | uak_clean 0; } 2>/dev/null)" = "$sg" ] || sg=
+      [ -n "$sg" ] || sg='bash .uak/bin/uak init-smoke'
+      case "$sg" in *'/ROUTE'*) fill=' (fill in ROUTE and the command that starts the app)';; esac
+      sep='. '
+      case "$head" in *.) sep=' ';; esac
+      pre=$(printf '%s' "Smoke red or product unverified$head$sep$BASE has no .uak/bin/smoke-project, so the gate cannot check the product. Way out: in a checkout of $BASE run " | tr "$tick" "'")
+      post=$(printf '%s' "$fill, then a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to $BASE and pushes them; uak merge $ID then runs it" | tr "$tick" "'")
+      RM_REASON="$pre$tick$sg$tick$post$note"
+    fi
+    return 1; }
   verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
   [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
   rm_run_verify "$verify" || { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
@@ -1419,9 +1569,16 @@ rm_prepare_candidate() {
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  missing=$(rm_verify_missing)
+  # The name bash printed is the Verify's text: it is read as on main (its newline dropped), and what the reason shows is
+  # cleaned as rm_gate_log cleans a line (the kit's cleaner, lib/untrusted.sh: a control byte, bad byte or hidden
+  # character is one "?", a tab a space; then no pair, no note) and trimmed of spaces at its ends, so an ordinary name
+  # keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  # The verdict reads the raw name: a name the cleaning would empty, or a cleaner that fails (exit 3 under an awk that
+  # reads characters), still refuses, with a fixed text in place of the name.
+  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/(log: /(log /g;s/^ *//;s/ *$//') || shown=; }
   [ -z "$missing" ] || {
-    RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
+    [ -n "$shown" ] || { RM_REASON="Verify passed while a command was missing on this machine (its name is not shown: the kit could not clean it): a negated check passes for any code. Install it, or change Verify to grep -E (uak plan FILE --amend)"; return 1; }
+    RM_REASON="Verify passed while $shown was missing on this machine: a negated check (! $shown …) passes for any code. Install $shown, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
   }
   git -C "$RM_BUILD" diff --quiet && [ "$(git -C "$RM_BUILD" write-tree)" = "$RM_TREE" ] || {
     RM_REASON='Smoke/Verify modified tracked files of the candidate; needs a new review'; return 1;
@@ -1453,7 +1610,29 @@ rm_cand_merge() {
   resolve_task_tip || return 1; RM_REVIEWED_TIP=$RM_TIP
   approval_check "$RM_REVIEWED_TIP" "$(field "$RECORD" PR)" || return 1
   task_base=$(field "$RECORD" Task-Base); branch=$(field "$RECORD" Branch)
-  git -C "$TX" cat-file -e "$task_base^{commit}" 2>/dev/null || { RM_REASON='Task-Base not available'; return 1; }
+  # The fetch above brought the base and the branch, so a Task-Base missing here is in neither: the base was rewritten
+  # and the branch moved onto it. Nothing rewrites Task-Base on a hand-in, so the reason says the way that works: a human
+  # merge on the forge, recorded by integrate (a merge commit or a squash). Never the old base put back: it can carry what
+  # the rewrite removed. Why (v6.9.0, 2026-12-01): "falls to MERGE_HUMAN with 'Task-Base not available' after
+  # rewriting the base branch's history", and the reason named nothing else (UAK-261).
+  # The value shown is a commit id or said not to be one: a claims field is text anyone can push, and an escape sequence in
+  # it must not reach the terminal or the queue file. The command is between backticks so a page that shortens paths
+  # leaves it whole.
+  git -C "$TX" cat-file -e "$task_base^{commit}" 2>/dev/null || {
+    case "$task_base" in
+      ''|-) RM_REASON="Task-Base not available: no Task-Base is recorded for $ID, so the gate cannot tell what the task changed; merging $BASE into the branch and handing in again do not record one";;
+      *) case "$task_base" in
+           *[!0123456789abcdef]*) task_base='a value that is not a commit id';;
+           ???????*) task_base=$(printf '%s' "$task_base" | cut -c 1-7);;
+           *) task_base='a value that is not a commit id';;
+         esac
+         RM_REASON="Task-Base not available: the base recorded for $ID, $task_base, is in neither the history of $BASE nor the branch (the usual cause: $BASE rewritten or force-pushed, and the branch moved onto it); merging $BASE into the branch and handing in again keep that base, so this answer would come again";;
+    esac
+    # The only backticks are the gate's pair around its command: the base's name is a branch name, which may hold one,
+    # and turns it into a quote (rm_prepare_candidate says why). $ID is a task id (valid_id): no backtick.
+    RM_REASON=$(printf '%s' "$RM_REASON. The gate does not choose another base. Way out: a human merges the pull request on the forge, then " | tr '`' "'")
+    RM_REASON="$RM_REASON\`bash .uak/bin/uak integrate $ID\` records it"
+    return 1; }
   git -C "$TX" merge-base --is-ancestor "$task_base" "$RM_REVIEWED_TIP" || { RM_REASON='Task-Base is not in the current history'; return 1; }
   git -C "$TX" diff --quiet "$task_base" "$RM_REVIEWED_TIP" && { RM_REASON='The task has no implementation'; return 1; }
   if [ -z "${RM_TRAIN_AT:-}" ]; then
@@ -1757,8 +1936,31 @@ rm_commit_and_check() {
 }
 # Why (Reap): 9 merges went to the human queue; the fast path (merge on the forge + integrate) was not said.
 rm_human_hint() {
-  local pr; pr=$(field "$(task_file)" PR)
-  say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then any agent runs: bash .uak/bin/uak integrate $ID"
+  local pr land=; pr=$(field "$(task_file)" PR)
+  # UAK-277: `land` is named only where it works: a pull request on the forge, no conflict with the base (land refuses
+  # one), and a reason about the gate's own work, not about checks, approvals or the forge (land refuses those too).
+  # An unlisted reason keeps the hint main printed.
+  # Also what land checks before it asks the forge for anything (land_run): gh on PATH, a GitHub remote, a pull request of
+  # that repository, and (land_ready, rm_ci_commit, rm_ci_required) the checks to require KNOWN: the gate's own read of
+  # them in this run (RM_CI_REQ) or Merge-Engine-Checks of the base tip with a name in it. The forge's branch protection
+  # is not read here (a call on the hint path): where only it names the checks, the hint is main's line.
+  if [ -n "$pr" ] && [ -z "${RM_GEN_HINT:-}${RM_ROW_HINT:-}${RM_CONFLICT_WITH:-}" ] && command -v gh >/dev/null 2>&1 &&
+     case "${REMOTE_URL:-}" in *github.com[:/]*) true;; *) false;; esac &&
+     printf '%s\n' "$pr" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' &&
+     { [ -n "${RM_CI_REQ:-}" ] || [ -n "$(printf '%s' "${RM_ENGINE_CHECKS:-}" | tr -d ' \t,*')" ]; }; then
+    case "${RM_QUEUE_REASON:-}" in
+      *'could not be read'*|*'cannot land: Merge-Engine ci needs'*) ;;
+      'Verify / acceptance red'*|'Smoke red'*|'Verify passed while'*|'Scope check failed'*|'New file outside Paths'*|\
+      'Region claim on'*|'Shared resource/CI needs a human'*|'Candidate validation failed'*|'Atomic publish failed'*|\
+      'Queue wait exhausted'*|'Process interrupted'*|"Merge-Engine ci: the train's candidate"*) land=yes;;
+    esac
+  fi
+  if [ -n "$land" ]; then
+    say "HUMAN: review the reason; if the PR is fine, one command merges it on the forge and records it: UAK_HUMAN=NAME bash .uak/bin/uak land $ID --reason \"…\""
+    say "HUMAN: by hand instead, merge $pr on the forge, then record it: an agent runs bash .uak/bin/uak integrate $ID when the merged commit has an approval; otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
+  else
+    say "HUMAN: review the reason; if the PR is fine, merge ${pr:-it} on the forge, then record it: an agent runs bash .uak/bin/uak integrate $ID when the merged commit has an approval; otherwise a human records it: UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
+  fi
   [ -z "${RM_GEN_HINT:-}" ] || generated_conflict_hint "$RM_GEN_HINT"
   [ -z "${RM_ROW_HINT:-}" ] || row_conflict_hint "$RM_ROW_HINT"
   [ -z "${RM_CONFLICT_WITH:-}" ] || say "$RM_CONFLICT_WITH"

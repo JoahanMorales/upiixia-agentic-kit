@@ -1382,10 +1382,34 @@ check_bash() {
   # UAK-248: a line that names an AI tool in a commit message or a pull request's body or title is refused before
   # the commit or the pull request exists (read before strip_heredocs drops a heredoc's body). UAK-247's list is loaded
   # only for a command that holds commit or gh … pr: any other command costs what it cost before.
-  case "$cmd" in *commit*|*gh*pr*)
-    case "$cmd" in *git*commit*-*|*gh*pr*-*)
-      CT=
-      [ ! -f "$here/lib/trailers.sh" ] || { . "$here/lib/trailers.sh" && commit_text "$cmd"; }
+  # UAK-322: those words as the shell reads them: quotes and backslashes go (g''it, com""mit, g\h, p\r), from the
+  # command before norm_cmd made each \t a space (gi\t is git). Why (review of UAK-248): `g''it commit -m …` wrote the
+  # line, though the rest of the guard reads such words as the shell does. The payload keeps \t and \r as text, so a
+  # command that holds one and in which the first reading finds nothing is read again with them as the letters the
+  # shell reads (gi\t, c\reate: norm_cmd's other changes, and \r as \u005cr, which the reader turns into \ and r). The
+  # reader does not read a command over 2 MiB: such a command is refused, as what it would write cannot be checked.
+  # Cost: builtins up to SHORT, one tr past it for a command with a quote or a backslash.
+  ctw=$1
+  case "$1" in *[\"\'\\]*)
+    if [ "${#1}" -le "$SHORT" ]; then ctw=${1//[\"\'\\]/}; else ctw=$(printf '%s' "$1" | tr -d "\"'\\\\"); fi;;   # kit-lint: ok (at most SHORT chars)
+  esac
+  case "$ctw" in *commit*|*gh*pr*)
+    case "$ctw" in *git*commit*-*|*gh*pr*-*)
+      CT= ctl=
+      if [ -f "$here/lib/trailers.sh" ]; then
+        if [ "${#cmd}" -gt 2097152 ]; then ctl=1; else . "$here/lib/trailers.sh" && commit_text "$cmd"; fi
+        case "$1" in *\\[tr]*)
+          if [ -z "$ctl$CT" ]; then
+            if [ "${#1}" -le "$SHORT" ]; then
+              ctb='\'; ctalt=${1//"$ctb$ctb"n/ }; ctalt=${ctalt//"$ctb"$'\n'/ }; ctalt=${ctalt//$'\t'/ }; ctalt=${ctalt//"$ctb"r/"${ctb}u005cr"}   # kit-lint: ok (at most SHORT chars)
+            else
+              ctalt=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\t/, " "); gsub(/\\r/, "\\\\u005cr"); print }')
+            fi
+            if [ "${#ctalt}" -gt 2097152 ]; then ctl=1; else commit_text "$ctalt"; fi
+          fi;;
+        esac
+      fi
+      [ -z "$ctl" ] || block "this command is too long for the guard to read (over 2 MiB, 2 097 152 characters, as the guard reads it) and it may be a git commit or a gh pr command, so the commit message or the pull request text it would write cannot be checked for a line that names an AI tool. Nothing was committed or sent. Write the message or the body to a file, pass it with git commit -F FILE or gh pr create --body-file FILE (gh pr edit --body-file FILE), and run the command again."
       [ -z "$CT" ] || block "this command would write a line that names an AI tool as a co-author or as the source of the work into a commit message or a pull request; the kit keeps those lines out of commits and pull requests ('?' stands for a hidden or control character):$NL$CT${NL}Remove the line (from the message, the body, the title or the file named above) and run the command again. Nothing was committed or sent. Only a line that starts with such a trailer (Co-authored-by, Co-developed-by or Signed-off-by naming a tool, or Claude-Session), or that holds only \"Generated with\" a tool or a session link, is refused: a human co-author passes, and so does a sentence that mentions a tool. To stop a tool writing it, turn its attribution off in its settings (Claude Code: \"attribution\" in .claude/settings.json). A human who wants such a line on purpose writes it in their own terminal, where this guard does not run (a commit there also needs UAK_KEEP_AI_LINE=1, and it is logged).";;
     esac;;
   esac
@@ -1414,15 +1438,34 @@ check_bash() {
       block "the setup wizard performs a human's acts (register a reviewer, approve the plan, publish the kit), so only a human starts it, in their own terminal (bash install.sh --wizard), and an agent never drives it. This command $WZ."
   fi
   if [ "${#rcmd}" -le "$SHORT" ]; then rcmd=${rcmd//[\"\']/}; else rcmd=$(printf '%s' "$rcmd" | tr -d "\"'"); fi
-  human_cmd= dyn=
+  human_cmd= keep_cmd= direct_cmd= dyn=
   base=${UAK_BASE:-main}
   case "$rcmd" in *'$('*|*'`'*) idioms;; esac
   # Only segments with a risky word go through the rules: a 300-line heredoc took 7.5 s, past the hook's 5 s
   # timeout (and a timed-out hook lets the command run). A command with none of them has no such segment.
-  case "$rcmd" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*) bt_marks "$rcmd"; rule_segments "$rs";; *) SEGS=;; esac
+  # A backslash too: the shell reads g\it as git (UAK-270), so such a command is cut into segments for the worktree rule.
+  case "$rcmd" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*) bt_marks "$rcmd"; rule_segments "$rs";; *) SEGS=;; esac
   # No segment, no here-document: Git Bash forks a child to feed one (Windows CI: 4 processes for `ls`).
   [ -z "$SEGS" ] || while IFS= read -r seg; do
     s=" $seg "
+    # UAK-270: the worktree rule decides on the words as the shell reads them. Quotes are gone already (g''it is git);
+    # an unquoted backslash only keeps the next character, so g\it and rem\ove are git and remove. The refusal names
+    # the path of the refused command in wt rm --review. Why (review, Dec 2026): `g\it worktree remove --force` passed.
+    ws=$s; case "$ws" in *\\*) ws=${ws//\\/};; esac
+    case "$ws" in *git*worktree*remove*)
+      if grep -Eq '(^|[[:space:]/])git[[:space:]].*worktree[[:space:]]+remove.*(--fo(r(c(e)?)?)?|[[:space:]]-[A-Za-z]*f[A-Za-z]*)([[:space:]]|$)' <<< "$ws"; then
+        wp=$(printf '%s\n' "$ws" | LC_ALL=C awk '{ gsub(/[\001-\037\177]/, "?"); o = ""; f = 0; w = 0
+          for (i = 1; i <= NF; i++) { if (f && $i !~ /^-/) o = o (o == "" ? "" : " ") $i; if ($i == "remove" && w) f = 1; if ($i == "worktree") w = 1 }
+          print o }')
+        case "$wp" in ''|*'$'*|*'('*|*')'*) wp=PATH;; *[!A-Za-z0-9/._:+,@%=~-]*) wp="'$wp'";; esac
+        block "worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID (your task), bash .uak/bin/wt review ID --rm (a checkout made by wt review ID) or bash .uak/bin/wt rm --review PATH (a detached review checkout); here: bash .uak/bin/wt rm --review $wp"
+      fi;;
+    esac
+    # UAK-295: the two variables that make the kit's hooks wave a commit or a push through are the human's too, read on
+    # the words as the shell reads them (`env UAK_DIRECT_M\AIN=1 …` sets it). Why (2026-12-04): `UAK_DIRECT_MAIN=1 git
+    # push` passed the guard and pre-push let it reach the base.
+    case "$ws" in *UAK_KEEP_AI_LINE*) assigns UAK_KEEP_AI_LINE "$ws" && keep_cmd=yes;; esac
+    case "$ws" in *UAK_DIRECT_MAIN*) assigns UAK_DIRECT_MAIN "$ws" && direct_cmd=yes;; esac
     case "$s" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*) ;; *) continue;; esac
     # The clock is the engine's: a lease, a freeze or an offer window read at another time is a lie to everyone.
     case "$s" in *UAK_NOW*|*UAK_TEST_CLOCK*)
@@ -1476,10 +1519,6 @@ check_bash() {
     case "$s" in *git*clean*-*)
       grep -Eq '(^|[[:space:]/])git[[:space:]].*clean[[:space:]](.*[[:space:]])?(-[A-Za-z]*f[A-Za-z]*|--fo(r(c(e)?)?)?)([[:space:]]|$)' <<< "$s" &&
         block "git clean -f deletes untracked files (including .env). Delete your files one by one.";;
-    esac
-    case "$s" in *git*worktree*remove*)
-      grep -Eq '(^|[[:space:]/])git[[:space:]].*worktree[[:space:]]+remove.*(--fo(r(c(e)?)?)?|[[:space:]]-[A-Za-z]*f[A-Za-z]*)([[:space:]]|$)' <<< "$s" &&
-        block "worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID (your task) or bash .uak/bin/wt rm --review PATH (a detached review checkout).";;
     esac
     # `branch` must be the git subcommand and -D a flag of its own: "git clone --branch X …/app-DATA.git" is not a
     # branch delete (MLB hackathon: a clone of the team repo was blocked). -d with -f/--force is -D.
@@ -1553,8 +1592,13 @@ UAK_SEGMENTS
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
-  [ -z "$dyn" ] || ask_human "$dyn"
-  [ -z "$human_cmd" ] || ask_human "UAK_HUMAN is human authority (plan, allow, retire, register-reviewer, handover of another agent's task, a human integrate). Run it only if the human asked for exactly this."
+  # One question names every reason (fixed words only: nothing of the command is echoed).
+  hw=
+  [ -z "$human_cmd" ] || hw="UAK_HUMAN is human authority (plan, allow, retire, register-reviewer, land, handover of another agent's task, a human integrate)."
+  [ -z "$keep_cmd" ] || hw="${hw:+$hw }UAK_KEEP_AI_LINE=1 makes the kit's hooks let through a commit or a push with a line that names an AI tool as a co-author or as the source of the work."
+  [ -z "$direct_cmd" ] || hw="${hw:+$hw }UAK_DIRECT_MAIN=1 lets a commit on the base branch and a push to the base or the claims branch past the kit's hooks."
+  [ -z "$dyn" ] || ask_human "${hw:+$hw Also: }$dyn"
+  [ -z "$hw" ] || ask_human "$hw Run it only if the human asked for exactly this."
   return 0
 }
 strip_prose() {
