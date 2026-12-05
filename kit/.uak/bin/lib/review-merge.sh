@@ -1487,29 +1487,6 @@ rm_gate_log() {
   fi
   printf ': %s (log: %s)' "$line" "$dst"
 }
-# rm_reason_text TEXT: TEXT from outside the kit (a file name, a generated file's command, a check's name or what the forge
-# answered, what regions.py printed) as a gate reason may show it, cleaned the way rm_gate_log cleans a line: CR and LF
-# spaces (one_line), then the kit's one cleaner (lib/untrusted.sh, uak_clean, no cut: a control byte, a bad byte or a
-# hidden character is one "?", a tab a space), then a backtick a quote (a pair on the card marks the gate's own command)
-# and "(log: " without its colon (both readers drop a "(log: …)" note up to its ")"). A text with none of those comes out
-# byte for byte as it came, so every reason with an ordinary name is main's. When the cleaner cannot run (exit 3: an awk
-# that reads characters) or fails, a fixed text stands in its place, never the raw text; status 0 either way. The caller
-# decides on the raw text and passes only what it shows. Why (UAK-261, round 4): six reasons still showed a name an agent
-# chose as it came, and a file named like one plain kit command between two backticks reached the card as the gate's.
-rm_reason_text() {
-  local t rc
-  if t=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$1" | uak_clean 0; } 2>/dev/null); then
-    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g'
-    return 0
-  else
-    rc=$?
-  fi
-  case "$rc" in
-    3) printf '%s' "(not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it)";;
-    *) printf '(not shown: the kit'"'"'s cleaner of untrusted text failed, exit %s)' "$rc";;
-  esac
-  return 0
-}
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
 # file or were changed themselves (UAK_SMOKE_TESTS, honoured by .uak/bin/smoke); lint, the project smoke and Verify still
 # run. A change under .uak/bin (the engine) or to the test harness runs everything. Default: full.
@@ -2220,6 +2197,29 @@ rm_train_max() {
 }
 rm_nth() { local n=$1; shift; printf '%s\n' "$@" | sed -n "${n}p"; }
 rm_count() { printf '%s\n' "$@" | grep -c . | tr -d ' '; }
+# rm_reason_text TEXT: TEXT from outside the kit (a file name, a generated file's command, a check's name or what the forge
+# answered, what regions.py printed) as a gate reason may show it, cleaned the way rm_gate_log cleans a line: CR and LF
+# spaces (one_line), then the kit's one cleaner (lib/untrusted.sh, uak_clean, no cut: a control byte, a bad byte or a
+# hidden character is one "?", a tab a space), then a backtick a quote (a pair on the card marks the gate's own command)
+# and "(log: " without its colon (both readers drop a "(log: …)" note up to its ")"). A text with none of those comes out
+# byte for byte as it came, so every reason with an ordinary name is main's. When the cleaner cannot run (exit 3: an awk
+# that reads characters) or fails, a fixed text stands in its place, never the raw text; status 0 either way. The caller
+# decides on the raw text and passes only what it shows. Why (UAK-261, round 4): six reasons still showed a name an agent
+# chose as it came, and a file named like one plain kit command between two backticks reached the card as the gate's.
+rm_reason_text() {
+  local t rc
+  if t=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$1" | uak_clean 0; } 2>/dev/null); then
+    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g'
+    return 0
+  else
+    rc=$?
+  fi
+  case "$rc" in
+    3) printf '%s' "(not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it)";;
+    *) printf '(not shown: the kit'"'"'s cleaner of untrusted text failed, exit %s)' "$rc";;
+  esac
+  return 0
+}
 # The tasks of the next candidate, in order, the head ($ID) always one of them. A task joins when it is in REVIEW, its
 # current tip has its approval, its dependencies are INTEGRATED (one that depends on another task of the train waits for
 # the next candidate) and the merge would be allowed today: as the identity that queued it when it waits in the queue, or
