@@ -1,5 +1,6 @@
+# measured 2026-12-05 47497175982
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 31.3 s (47497175982), windows 84.6 s (47497175982); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (75)
 # estimated 2026-12-05 (UAK-316, to be measured on CI): the nine rows of TABLE (every system) and the boards of NAMED and OTHER (Linux all, macOS one of each, Windows none)
-# rule: max x 1.25 rounded up, never less than max + 2 s; the highest seconds of the file before the split (run 47314924359: macos 293 s, windows 314 s; run 47409743270: linux 118 s, windows 320 s)
 # scaled by the CPU seconds each file takes here (Linux 222 of 590; Windows boards emulated 51 of 160; macOS boards about 94 of 462): linux 54 s, macos 60 s, windows 102 s
 ci 75
-windows 128
+windows 106
