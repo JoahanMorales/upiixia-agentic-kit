@@ -357,10 +357,11 @@ def done_checks_the_design_and_humans_record_forge_merges(r):
     agent = f.hack(0, "integrate", "HACK-001", now=1000040, allowed=None)
     expect(agent.returncode == 3 and "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate HACK-001" in agent.stderr,
            "no approval: an agent cannot, and the error says who can: " + agent.stderr)
-    human = r.run([r.bash, ".uak/bin/uak", "integrate", "HACK-001"], cwd=f.clones[0],
+    human = r.run([r.bash, ".uak/bin/uak", "integrate", "HACK-001", "--reason", "merged on the forge"], cwd=f.clones[0],
                   env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_NOW": "1000041"}, allowed=None)
     record = f.show("tasks/HACK-001.md")
-    expect(human.returncode == 0 and "State: INTEGRATED" in record and "Reviewer: human:boss" in record,
+    expect(human.returncode == 0 and "State: INTEGRATED" in record and "Reviewer:" not in record and "Unreviewed: yes" in record
+           and "Recorded-By: boss" in record and "Approval: none" in record,
            "the human who merged it records it: " + human.stdout + human.stderr + record)
     return {"design_at_done": True, "human_integrate": True}
 

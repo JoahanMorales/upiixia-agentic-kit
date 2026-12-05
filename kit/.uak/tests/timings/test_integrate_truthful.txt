@@ -1,0 +1,6 @@
+# UAK-287: estimated, not yet measured on CI. 123 s on a loaded 6-core ARM machine (load 14), which ran test_land in
+# 2.5x the Linux runner and 1.6x the macOS one: about 50 s on Linux and 77 s on macOS, x1.25. Windows runs a subset (no
+# UAK-260 TABLE rows, four of the seven records): about 40 fixtures' worth at the Windows/Linux ratio of
+# test_integrate_outside (about 6.7x), scaled.
+ci 100
+windows 290
