@@ -1,2 +1,5 @@
-ci 10
+# measured 2026-12-04 47421524819
+# why: UAK-299; run 47421524819 failed this file on Windows (the two cases fixed in the next commit), so windows 60 is an estimate kept from the earlier entry until a CI run measures it.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 26.9 s (47421524819), macos 44.8 s (47421524819)
+ci 56
 windows 60
