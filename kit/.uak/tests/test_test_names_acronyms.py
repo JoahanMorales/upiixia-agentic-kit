@@ -82,9 +82,46 @@ def git(repo, *args):
     subprocess.run([GIT, "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *args], check=True, capture_output=True)
 
 
+def case_collisions(names):
+    """The names that share a path with another name when upper and lower case are not told apart (macOS and Windows file
+    systems): `src/ITest.java` and `src/iTest.java` are one file there."""
+    seen = {}
+    for n in names:
+        seen.setdefault(n.lower(), []).append(n)
+    return sorted(x for v in seen.values() if len(set(v)) > 1 for x in v)
+
+
+def check_fixture(names):
+    """Fails loudly when two rows of one fixture are the same file once case is ignored."""
+    clash = case_collisions(names)
+    expect(not clash, "fixture rows collide when case is ignored (one file on macOS and Windows): %s" % clash[:6])
+
+
+def fixture_groups(names):
+    """NAMES split so that no group holds two names differing only in case."""
+    groups = []
+    for n in names:
+        for g in groups:
+            if n.lower() not in {m.lower() for m in g}:
+                g.append(n)
+                break
+        else:
+            groups.append([n])
+    return groups
+
+
 def done_says(tmp, names):
+    """What `uak done` says for NAMES, one repo per group of fixture_groups (case-only twins never share a folder)."""
+    seen = set()
+    for i, g in enumerate(fixture_groups(names)):
+        check_fixture(g)
+        seen |= done_says_one(tmp, g, "done%d" % i)
+    return seen
+
+
+def done_says_one(tmp, names, folder):
     """What `uak done`'s guard says: delete each name on a branch; tf_findings names the test files it sees deleted."""
-    repo = tmp / "done"
+    repo = tmp / folder
     repo.mkdir()
     git(repo, "init", "-q", "-b", "main")
     for n in names:
@@ -97,6 +134,26 @@ def done_says(tmp, names):
     git(repo, "commit", "-q", "-m", "work")
     out = run('. "%s/.uak/bin/lib/tests.sh"; d=$(mktemp -d); tf_findings "%s" main...feat "$d"; rm -rf "$d"' % (PKG.as_posix(), repo.as_posix()))
     return {l.split(": an existing test file was deleted")[0].split(" ", 1)[-1] for l in out.splitlines() if "an existing test file was deleted" in l}
+
+
+def case_pairs_never_share_a_fixture(tmp):
+    """The guard of the fixtures: a table with `src/ITest.java` and `src/iTest.java` in one folder is refused with the guard's
+    message; the row tables split into folders that pass it, and no row table of this file holds a pair that the file
+    system could merge (the generated names are only asked to grep, never created as files)."""
+    pair = ["src/ITest.java", "src/iTest.java", "src/Other.java"]
+    try:
+        check_fixture(pair)
+    except Exception as exc:  # noqa: BLE001
+        expect("collide when case is ignored" in str(exc) and "src/ITest.java" in str(exc), "the guard's message is wrong: %s" % exc)
+    else:
+        expect(False, "the guard let a case-only pair through")
+    rows = {"TABLE": [n for n, _ in TABLE], "BOUNDARY": [n for n, _ in BOUNDARY]}
+    for key, names in rows.items():
+        for g in fixture_groups(names):
+            check_fixture(g)
+        expect(sorted(sum(fixture_groups(names), [])) == sorted(names), "%s lost rows when split" % key)
+    expect(len(fixture_groups(rows["BOUNDARY"])) == 2, "BOUNDARY should split in two fixtures (ITest/iTest)")
+    return "pair refused; BOUNDARY in 2 fixtures, TABLE in %d" % len(fixture_groups(rows["TABLE"]))
 
 
 def loop_says(tmp, name, i):
@@ -315,7 +372,10 @@ def loop_through_a_link_reads_the_real_table(tmp):
     """Started through a link to loop (absolute, relative, a link to a link, a bare name on PATH), the table is read beside
     the real file, not beside the link: a link worked on main, where the table was a copy inside loop. On Windows the links are
     the native links Python makes (a copy would hold no lib/tests.sh beside it and fail every way), and PATH gets the folder in
-    the form Git Bash reads: `D:/x` in PATH is split at its colon (`D` and `/x`), so the folder is given as `/d/x`."""
+    the form Git Bash reads: `D:/x` in PATH is split at its colon (`D` and `/x`), so the folder is given as `/d/x`. The PATH way
+    runs `loop` by name on POSIX; on Windows Git Bash cannot exec a native link ("/usr/bin/env: bad interpreter", CI run
+    47436667056), so there it is `bash "$(command -v loop)"`: PATH lookup must still find the link (an empty answer fails the
+    way) and the link must still read the real table; that the link is directly executable is proved on POSIX only."""
     b = kit_copy(tmp)
     repo = test_repo(tmp)
     links = repo / "links dir"  # inside the repo: started from there, git still lists the repo's tests
@@ -331,7 +391,7 @@ def loop_through_a_link_reads_the_real_table(tmp):
     # (how loop is started, the folder it is started from): `bash LINK`, and the link run as a command found on PATH.
     ways = (('bash "%s"' % (links / "abs").as_posix(), repo), ('bash "%s"' % (links / "sub/rel").as_posix(), repo),
             ('bash "%s"' % (links / "sub/chain").as_posix(), repo), ("bash ./loop", links), ("bash loop", links),
-            ('PATH="%s:$PATH" loop' % posix_dir(links), repo))
+            ('PATH="%s:$PATH" %s' % (posix_dir(links), 'bash "$(command -v loop)"' if os.name == "nt" else "loop"), repo))
     for how, cwd in ways:
         res = []
         for edited in ("src/a.py", "tests/t.py"):
@@ -433,7 +493,7 @@ def only_the_tables_value_is_taken(tmp):
     return "%d tables" % len(cases)
 
 
-TESTS = [acronym_test_names_are_test_files, one_capital_is_a_prefix_two_are_an_acronym, loop_and_done_protect_the_same_files,
+TESTS = [case_pairs_never_share_a_fixture, acronym_test_names_are_test_files, one_capital_is_a_prefix_two_are_an_acronym, loop_and_done_protect_the_same_files,
          the_old_names_keep_their_answers, loop_stops_when_the_table_is_unusable, loop_finds_the_table_from_any_folder, loop_through_a_link_reads_the_real_table,
          an_empty_or_bad_protect_is_refused, a_table_that_matches_everything_is_refused, only_the_tables_value_is_taken]
 
