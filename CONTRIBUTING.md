@@ -11,13 +11,16 @@ tasks, a reviewer who is not the author); a pull request from a fork is read by 
    A change with no issue is welcome too: say in the pull request what you saw and how to see it.
 2. **Fork, branch from `main`, keep the change small**: the files the issue names, and nothing else.
 3. **Add a test that fails without your change** (rule 2 below). Add cases; do not change or delete the lines of a test that exists.
-4. **Before you push, run these three** from the root of the repository:
+4. **Before you push, run these** from the root of the repository:
    ```bash
    python3 scripts/gen_pages.py     # only if you edited a part under pages/: it rebuilds the page under kit/.uak/bin/lib/
-   python3 scripts/kit_hashes.py    # rewrites kit/.uak/settings/known-files.txt; commit what it changes
    python3 scripts/kit_lint.py      # must end with KIT_LINT_PASS
    ```
-   CI fails when `known-files.txt` is stale. It is the step people skip most.
+   **Never commit `kit/.uak/settings/known-files.txt` in a pull request**: the merge gate writes it into every merge, and CI
+   writes it for your pull request's merge result before the tests (UAK-311: every merge changed that one sorted list, so
+   every other open pull request conflicted and its CI did not run). You may run `python3 scripts/kit_hashes.py` locally so
+   the tests read a current list; leave the change out of your commits. A branch that already has it changed puts back
+   main's copy with `git checkout origin/main -- kit/.uak/settings/known-files.txt` (after `git fetch origin`), then commits.
 5. **Run the test file you touched**, for example `python3 kit/.uak/tests/test_dashboard_truth.py`. The whole suite takes tens of
    minutes on a laptop; CI runs it for you.
 6. **Open the pull request.** No attribution lines of tools in commits or in the description (`Co-Authored-By` of an assistant,
