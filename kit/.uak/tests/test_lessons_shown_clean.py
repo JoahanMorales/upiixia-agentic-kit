@@ -94,6 +94,19 @@ def plant(r, f, lines):
     r.g(hand, "push", "-q", "origin", "HEAD:claims")
 
 
+def where_raw(whole):
+    """The lines that hold a raw byte, each with its number, its column and its repr (the first five, 300 characters round it)."""
+    out = []
+    for n, line in enumerate(whole.split(b"\n"), 1):
+        why = raw_left(line)
+        if why:
+            col = next((i for i, ch in enumerate(line) if ch < 32 or ch == 127), 0)
+            out.append("line %d, byte %d (%s): %r" % (n, col, why, line[max(0, col - 150):col + 150]))
+        if len(out) == 5:
+            break
+    return "\n".join(out) or "no single line holds it: %r" % whole[-500:]
+
+
 def run_metrics(r, c, *args):
     env = dict(os.environ, UAK_METRICS_NOW=str(T0 + 3 * 86400))
     for k in ("UAK_REMOTE", "UAK_BASE"):
@@ -102,9 +115,12 @@ def run_metrics(r, c, *args):
                        capture_output=True, timeout=240)
     whole = p.stdout + b"\n" + p.stderr
     expect(p.returncode == 0, "metrics %s: rc %d: %r" % (" ".join(args), p.returncode, whole[-1500:]))
+    # Python on Windows ends every printed line with CRLF: a CR directly before a newline is the platform's line end (CI, windows,
+    # 2026-12-05). A CR anywhere else stays a raw byte and fails below.
+    whole = whole.replace(b"\r\n", b"\n")
     left = raw_left(whole)
-    expect(not left, "metrics %s printed raw: %s\n%r" % (" ".join(args), left, whole[-2000:]))
-    return p.stdout.decode("utf-8")
+    expect(not left, "metrics %s printed raw: %s\n%s" % (" ".join(args), left, where_raw(whole)))
+    return p.stdout.replace(b"\r\n", b"\n").decode("utf-8")
 
 
 def load_module(path, name):
@@ -124,6 +140,7 @@ def metrics_trend_prints_the_cleaned_task(r):
     expect("(cause %s, from UAK-001)" % shown(CAUSE) in out, out[-1800:])
     expect("reject causes (2 rejects): %s 1" % shown(CAUSE) in out, out[-3000:])
     expect("c?[31m???" in out, "the cause shows ? in place of ESC, BEL and the bidi override")
+    expect("(?end" in out and "\r" not in out, "the planted CR in the middle of a field shows as ?, and no CR is left (a CR before a newline is read as a line end)")
     # Plain lessons print as they did: id, task, no decoration.
     expect("lesson #4 (from UAK-002): its task has no recorded reject cause: cannot be judged (0 tasks saw it)" in out, out[-1800:])
     expect("lesson #6 (from UAK-005): its task has no recorded reject cause: cannot be judged (0 tasks saw it)" in out, out[-1800:])
