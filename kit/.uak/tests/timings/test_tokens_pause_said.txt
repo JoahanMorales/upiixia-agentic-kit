@@ -1,8 +1,9 @@
+# measured 2026-12-05 47502096445
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 47.9 s (47502096445), windows 131.5 s (47502096445); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (100)
 # UAK-301, estimate: CI run 47497331033 (windows (1)) ran the file for 66 s but its first case stopped at its first run
 # (an awk warning), so only the other two cases were whole there (the black box cases about 55 s, the second 13.3 s alone;
 # Linux 15 s). Local, Linux, unloaded, the whole file: 57 s, of which 41 s are the back-off of the 4 failing runs of the
 # address loop plus the refused push (1+2+3+4 s each). The black box is off in every other run, so the 10 s of bb's own
 # retry are no longer paid ten times. Windows: those 41 s as they are, about 35 real tokens runs at about 2 s, and the
-# measured 55 s: about 165 s, the rule (x 1.25) gives 210. To be measured on the first complete CI run.
 ci 100
-windows 210
+windows 165
