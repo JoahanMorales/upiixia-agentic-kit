@@ -383,6 +383,30 @@ print_digest() {
     m=$(task_stalled "$f"); [ -n "$m" ] || continue
     say "$(field "$f" ID) | STALLED | $(field "$f" Owner) | no work moved in $m min · $(field "$f" Progress | awk -F' · ' '{print $1 " · " $2}')"
   done
+  # Work merged without a review and not yet reviewed after (UAK-290; stats, metrics and doctor count it the same way).
+  local rd_files rd_ids rd_n rd_list
+  rd_files=("$TX"/tasks/*.md)
+  if [ -f "${rd_files[0]}" ]; then
+    rd_ids=$(LC_ALL=C awk '
+      function trim(s) { sub(/^[ \t]+/, "", s); sub(/[ \t]+$/, "", s); return s }
+      function fin(   i) {
+        if (cur == "") return
+        i = (id != "") ? id : stem
+        if (i ~ /^[A-Z][A-Z0-9]*-[0-9]+$/) d[i] = (st == "INTEGRATED" && un == "yes" && ram == "")
+      }
+      FNR == 1 { fin(); cur = FILENAME; stem = FILENAME; sub(/^.*\//, "", stem); sub(/\.md$/, "", stem); id = st = un = ram = ""; hi = hs = hu = hr = 0 }
+      { gsub(/\r/, "")
+        if (!hi && index($0, "ID: ") == 1) { hi = 1; id = trim(substr($0, 5)) }
+        else if (!hs && index($0, "State: ") == 1) { hs = 1; st = trim(substr($0, 8)) }
+        else if (!hu && index($0, "Unreviewed: ") == 1) { hu = 1; un = trim(substr($0, 13)) }
+        else if (!hr && index($0, "Reviewed-After-Merge: ") == 1) { hr = 1; ram = trim(substr($0, 23)) } }
+      END { fin(); for (i in d) if (d[i]) print i }' "${rd_files[@]}" | LC_ALL=C sort -t- -k1,1 -k2,2n -k2)
+    rd_n=$(printf '%s' "$rd_ids" | grep -c .)
+    if [ "${rd_n:-0}" -gt 0 ]; then
+      rd_list=$(printf '%s\n' "$rd_ids" | awk -v n="$rd_n" 'NR <= 5 { s = s (NR > 1 ? ", " : "") $0 } END { if (n > 5) s = s ", and " (n - 5) " more"; print s }' )
+      say "Merged without a review, not yet reviewed after: $rd_n ($rd_list)"
+    fi
+  fi
   [ ! -f "$TX/DECISIONS.md" ] || grep '^-' "$TX/DECISIONS.md" | tail -n 5
   freeze_warning
   human_msgs=$(msg_select human | tail -n 10)

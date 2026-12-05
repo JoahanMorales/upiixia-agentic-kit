@@ -415,8 +415,80 @@ def the_undo_sentence_says_what_one_run_does(root, tmp):
     return "server, the sentences and one real --undo"
 
 
+SEEN_AND_ENABLED = """(id) => {
+  const e = document.getElementById(id);
+  if (!e) return "it is not in the page";
+  for (let n = e; n; n = n.parentElement) {
+    const st = getComputedStyle(n);
+    if (n.hidden || st.display === "none") return "it is hidden (" + (n === e ? "itself" : (n.id || n.tagName)) + ")";
+    if (st.visibility === "hidden" || st.visibility === "collapse") return "its visibility is hidden";
+    if (Number(st.opacity) === 0) return "it is transparent";
+  }
+  const r = e.getBoundingClientRect();
+  if (r.width < 1 || r.height < 1) return "it has no size";
+  if (e.disabled || e.getAttribute("aria-disabled") === "true" || e.closest("fieldset[disabled]")) return "it is disabled";
+  e.scrollIntoView({block: "center", inline: "center"});
+  const q = e.getBoundingClientRect(), top = document.elementFromPoint(q.left + q.width / 2, q.top + q.height / 2);
+  if (!top || !(top === e || e.contains(top))) return "it is covered by " + (top ? (top.id || top.tagName) : "nothing");
+  return "";
+}"""
+
+
+def seen_and_enabled(pg, element_id):
+    """UAK-286: "" when a person could press the element (in the page, shown, with a size, not disabled, not covered), else why not."""
+    return pg.evaluate(SEEN_AND_ENABLED, element_id)
+
+
+def a_person_can_press_what_the_test_presses(root, tmp):
+    """UAK-286: the walk of a_discard_that_lost_says_it_was_applied, but at the moment of the press Discard is in the page, shown and enabled.
+    Where the page's own look already hid it (it saw the Apply), the case waits for what a person would then see and says which state it met."""
+    import test_setup_guide as guide
+    found = guide.chromium()
+    if not found:
+        raise NoBrowser()
+    sync_playwright, kwargs = found
+    tp, wizard, target, tool = setup(root, tmp)
+    saved = os.environ.get("PATH", "")
+    os.environ["PATH"] = tool.path()
+    dash = wizard.MODULE.dashboard_module()
+    try:
+        with wizard.LiveServer(str(target)) as srv, Held(dash) as held, sync_playwright() as p:
+            expect(tp.post(srv, "/api/inspect", {"target": str(target)})[0] == 200, "inspect")
+            b_view = preview(tp, srv, tool, [["place", "merges", "M"]], "B")
+            b = p.chromium.launch(args=["--no-sandbox"], **kwargs)
+            try:
+                ctx = b.new_context(viewport={"width": 1280, "height": 1100}, reduced_motion="reduce", locale="en-US")
+                pg = ctx.new_page()
+                pg.goto("http://127.0.0.1:%d/?step=dashboard#code=%s" % (srv.server_port, srv.new_code()))
+                pg.wait_for_selector("#dash-ask-preview li", state="visible", timeout=20000)
+                shown = tp.get(srv, "/api/dash/ask")[1]
+                pg.route("**/api/dash/ask", lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(shown))
+                         if route.request.method == "GET" else route.continue_())
+                t = threading.Thread(target=lambda: post_again(tp, srv, "/api/dash/ask/apply", {"id": b_view["id"]}))
+                t.start()
+                expect(held.inside.wait(10), "the other page's Apply is running")
+                pg.unroute("**/api/dash/ask")
+                why = seen_and_enabled(pg, "dash-ask-discard")
+                if why:   # not pressable now: wait for what a person would see instead, and say which state this was
+                    pg.wait_for_selector("#dash-ask-changed", state="visible", timeout=10000)
+                    met = "the page's note %r (Discard was not pressable: %s)" % (pg.evaluate("document.getElementById('dash-ask-changed').textContent"), why)
+                    expect(False, "a person could not press Discard at the moment of the press: %s" % met)
+                pg.evaluate("document.getElementById('dash-ask-discard').click()")
+                pg.wait_for_selector("#dash-ask-changed", state="visible", timeout=10000)
+                expect("is being applied right now" in pg.evaluate("document.getElementById('dash-ask-changed').textContent"), "the press was answered with the truth")
+                held.release.set()
+                t.join(20)
+                ctx.close()
+            finally:
+                b.close()
+    finally:
+        os.environ["PATH"] = saved
+        tool.close()
+    return "browser, Discard shown and enabled at the press"
+
+
 TESTS = [a_discard_that_lost_says_it_was_applied, a_cancel_before_the_answer_is_not_called_stale, eight_applies_at_once_apply_once,
-         an_apply_racing_a_discard_ends_whole, a_discard_cannot_be_pressed_during_its_own_apply, the_undo_sentence_says_what_one_run_does]
+         an_apply_racing_a_discard_ends_whole, a_discard_cannot_be_pressed_during_its_own_apply, the_undo_sentence_says_what_one_run_does, a_person_can_press_what_the_test_presses]
 
 
 def main():

@@ -1449,7 +1449,7 @@ rm_gate_node() {
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".
 # Why (MLB, Codex): "merge smoke failed without exposing the diagnostic log".
 rm_gate_log() {
-  local src="$TXROOT/gate-$1.log" dir dst line
+  local src="$TXROOT/gate-$1.log" dir dst line rc
   dir="$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-out"; mkdir -p "$dir" 2>/dev/null || return 0
   dst="$dir/gate-$ID-$1-$NOW.log"; cp "$src" "$dst" 2>/dev/null || return 0
   # What the gate did with node_modules explains most "command not found" in a candidate.
@@ -1461,7 +1461,28 @@ rm_gate_log() {
     grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | grep -Ei 'error|fail|not found|no module|exit' | tail -n 1 | cut -c 1-140)
   [ -n "$line" ] || line=$(grep -Ev '^[[:space:]]*$' "$dst" | tail -n 1 | cut -c 1-140)
-  printf ': %s (log: %s)' "$(one_line "$line" | tr '|' '/')" "$dst"
+  # The line is the project's text (its smoke, a Verify, a generator: what an agent or a test prints), and every gate
+  # reason that quotes a log takes it from here (smoke, Verify, generated files, the train), so it is cleaned here once,
+  # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
+  # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
+  # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
+  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, as both readers
+  # drop a "(log: …)" note up to its ")" and a copied one would hide what follows, the way out included; "|" a "/" (the
+  # queue's separator, as on main). The kit's own note is added after. Why (review of UAK-261, round 3): a generator's
+  # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
+  # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
+  # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
+  # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
+  if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
+    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g')
+  else
+    rc=$?
+    case "$rc" in
+      3) line="the last error line is not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it";;
+      *) line="the last error line is not shown: the kit's cleaner of untrusted text failed (exit $rc)";;
+    esac
+  fi
+  printf ': %s (log: %s)' "$line" "$dst"
 }
 # Merge-Smoke: affected (PROJECT.md on the base): the gate hands the project's smoke only the test files that name a changed
 # file or were changed themselves (UAK_SMOKE_TESTS, honoured by .uak/bin/smoke); lint, the project smoke and Verify still
@@ -1499,11 +1520,48 @@ rm_smoke_scope() {
   RM_SMOKE_NOTE="affected $n of $total test files"
 }
 rm_prepare_candidate() {
-  local verify missing
+  local verify missing shown sg gl lp=' (log: ' head note pre post sep fill= tick='`' cr=$'\r'
   rm_cand_merge || return 1
   rm_gate_env
   rm_smoke_scope
-  rm_run_smoke || { RM_REASON="Smoke red or product unverified$(rm_gate_log smoke)"; return 1; }
+  # A backtick pair in a reason marks a command the gate wrote, and only that: the dashboard leaves it whole (noPath,
+  # without_paths) and shortens every path outside it. So no text copied into a reason keeps a backtick: the log line is
+  # cleaned where every reason copies it (rm_gate_log: backticks, control bytes, a "(log: " of its own), and here the
+  # base's name and the missing command turn each backtick into a quote. The "(log: …)" note is the file's real path and
+  # goes in as it is: both readers drop it before they look for the pair. Why (review of UAK-261): a log line with one
+  # backtick (bash's "unexpected token `('") moved the pairs and the card cut the command again; a pair in it kept an
+  # absolute path whole on the card; a copied "(log: " hid the way out.
+  rm_run_smoke || {
+    gl=$(rm_gate_log smoke); RM_REASON="Smoke red or product unverified$gl"
+    # The base has no product smoke: the init-smoke line uak start prints (smoke-init.sh suggest, read on the candidate,
+    # else on this checkout) and who commits it. Any other red keeps the reason above. Why (v6.7.0, 2026-11-21): "merge
+    # gate sends every PR to the human because .uak/bin/smoke-project does not exist and setup never asked for it" (UAK-261).
+    # The command is between backticks: a page that shortens paths leaves it whole (the dashboard cut `--path /api/queue`
+    # to `--path queue`), and the "(log: …)" note goes last, so a page that drops it leaves no "exit 2.. " behind. A
+    # line that is not uak's, or holds a backtick or a "(log: " the readers would take for marks, or a ; | & < > or $(
+    # (the readers keep only one plain command whole: such a line would show with its paths cut), gives way to the plain
+    # `uak init-smoke`, which detects the same app itself.
+    if grep -Fq 'PRODUCT_UNVERIFIED: missing .uak/bin/smoke-project' "$TXROOT/gate-smoke.log" 2>/dev/null &&
+       ! git -C "$RM_BUILD" cat-file -e "$RM_BASE_TIP:.uak/bin/smoke-project" 2>/dev/null; then
+      head=${gl%"$lp"*}; note=${gl#"$head"}
+      # The line is the candidate's script's output (the branch's code): only a line the kit's cleaner (lib/untrusted.sh)
+      # leaves as it is (no control byte, bad byte or hidden character; a CR ending it, as on Windows, goes first) is
+      # used; any other, or a failure of the cleaner, gives way to the next line, then to the fixed command.
+      sg=$( (cd "$RM_BUILD" && bash .uak/bin/lib/smoke-init.sh suggest) 2>/dev/null | head -n 1); sg=${sg%"$cr"}
+      case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      [ -z "$sg" ] || [ "$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$sg" | uak_clean 0; } 2>/dev/null)" = "$sg" ] || sg=
+      [ -n "$sg" ] || { sg=$(bash "$UAK_BIN/lib/smoke-init.sh" suggest 2>/dev/null | head -n 1); sg=${sg%"$cr"}; }
+      case "$sg" in *"$tick"*|*'(log: '*|*[\;\|\&\<\>]*|*'$('*) sg=;; 'bash .uak/bin/uak '*) ;; *) sg=;; esac
+      [ -z "$sg" ] || [ "$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$sg" | uak_clean 0; } 2>/dev/null)" = "$sg" ] || sg=
+      [ -n "$sg" ] || sg='bash .uak/bin/uak init-smoke'
+      case "$sg" in *'/ROUTE'*) fill=' (fill in ROUTE and the command that starts the app)';; esac
+      sep='. '
+      case "$head" in *.) sep=' ';; esac
+      pre=$(printf '%s' "Smoke red or product unverified$head$sep$BASE has no .uak/bin/smoke-project, so the gate cannot check the product. Way out: in a checkout of $BASE run " | tr "$tick" "'")
+      post=$(printf '%s' "$fill, then a human commits .uak/bin/smoke-project and .uak/bin/.smoke-project.provenance to $BASE and pushes them; uak merge $ID then runs it" | tr "$tick" "'")
+      RM_REASON="$pre$tick$sg$tick$post$note"
+    fi
+    return 1; }
   verify=$(rm_task_value Verify); verify=$(printf '%s\n' "$verify" | sed 's/^`//;s/`$//')
   [ -n "$verify" ] || { RM_REASON='Missing runnable Verify'; return 1; }
   rm_run_verify "$verify" || { RM_REASON="Verify / acceptance red$(rm_gate_log verify)"; rm_gate_stop; return 1; }
@@ -1511,9 +1569,16 @@ rm_prepare_candidate() {
   # Green while a command was missing: a negated check (`! rg …`) passes for any code. Why (HackADA): rg was not on
   # every machine, and a Verify meant to fail on the old brand name passed wherever it was missing.
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
-  missing=$(rm_verify_missing)
+  # The name bash printed is the Verify's text: it is read as on main (its newline dropped), and what the reason shows is
+  # cleaned as rm_gate_log cleans a line (the kit's cleaner, lib/untrusted.sh: a control byte, bad byte or hidden
+  # character is one "?", a tab a space; then no pair, no note) and trimmed of spaces at its ends, so an ordinary name
+  # keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  # The verdict reads the raw name: a name the cleaning would empty, or a cleaner that fails (exit 3 under an awk that
+  # reads characters), still refuses, with a fixed text in place of the name.
+  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/(log: /(log /g;s/^ *//;s/ *$//') || shown=; }
   [ -z "$missing" ] || {
-    RM_REASON="Verify passed while $missing was missing on this machine: a negated check (! $missing …) passes for any code. Install $missing, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
+    [ -n "$shown" ] || { RM_REASON="Verify passed while a command was missing on this machine (its name is not shown: the kit could not clean it): a negated check passes for any code. Install it, or change Verify to grep -E (uak plan FILE --amend)"; return 1; }
+    RM_REASON="Verify passed while $shown was missing on this machine: a negated check (! $shown …) passes for any code. Install $shown, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
   }
   git -C "$RM_BUILD" diff --quiet && [ "$(git -C "$RM_BUILD" write-tree)" = "$RM_TREE" ] || {
     RM_REASON='Smoke/Verify modified tracked files of the candidate; needs a new review'; return 1;
@@ -1545,7 +1610,29 @@ rm_cand_merge() {
   resolve_task_tip || return 1; RM_REVIEWED_TIP=$RM_TIP
   approval_check "$RM_REVIEWED_TIP" "$(field "$RECORD" PR)" || return 1
   task_base=$(field "$RECORD" Task-Base); branch=$(field "$RECORD" Branch)
-  git -C "$TX" cat-file -e "$task_base^{commit}" 2>/dev/null || { RM_REASON='Task-Base not available'; return 1; }
+  # The fetch above brought the base and the branch, so a Task-Base missing here is in neither: the base was rewritten
+  # and the branch moved onto it. Nothing rewrites Task-Base on a hand-in, so the reason says the way that works: a human
+  # merge on the forge, recorded by integrate (a merge commit or a squash). Never the old base put back: it can carry what
+  # the rewrite removed. Why (v6.9.0, 2026-12-01): "falls to MERGE_HUMAN with 'Task-Base not available' after
+  # rewriting the base branch's history", and the reason named nothing else (UAK-261).
+  # The value shown is a commit id or said not to be one: a claims field is text anyone can push, and an escape sequence in
+  # it must not reach the terminal or the queue file. The command is between backticks so a page that shortens paths
+  # leaves it whole.
+  git -C "$TX" cat-file -e "$task_base^{commit}" 2>/dev/null || {
+    case "$task_base" in
+      ''|-) RM_REASON="Task-Base not available: no Task-Base is recorded for $ID, so the gate cannot tell what the task changed; merging $BASE into the branch and handing in again do not record one";;
+      *) case "$task_base" in
+           *[!0123456789abcdef]*) task_base='a value that is not a commit id';;
+           ???????*) task_base=$(printf '%s' "$task_base" | cut -c 1-7);;
+           *) task_base='a value that is not a commit id';;
+         esac
+         RM_REASON="Task-Base not available: the base recorded for $ID, $task_base, is in neither the history of $BASE nor the branch (the usual cause: $BASE rewritten or force-pushed, and the branch moved onto it); merging $BASE into the branch and handing in again keep that base, so this answer would come again";;
+    esac
+    # The only backticks are the gate's pair around its command: the base's name is a branch name, which may hold one,
+    # and turns it into a quote (rm_prepare_candidate says why). $ID is a task id (valid_id): no backtick.
+    RM_REASON=$(printf '%s' "$RM_REASON. The gate does not choose another base. Way out: a human merges the pull request on the forge, then " | tr '`' "'")
+    RM_REASON="$RM_REASON\`bash .uak/bin/uak integrate $ID\` records it"
+    return 1; }
   git -C "$TX" merge-base --is-ancestor "$task_base" "$RM_REVIEWED_TIP" || { RM_REASON='Task-Base is not in the current history'; return 1; }
   git -C "$TX" diff --quiet "$task_base" "$RM_REVIEWED_TIP" && { RM_REASON='The task has no implementation'; return 1; }
   if [ -z "${RM_TRAIN_AT:-}" ]; then
