@@ -1,3 +1,3 @@
-# estimated 2026-12-03 from a local run of 41 s (two cases added by UAK-242); remeasure from CI
-ci 70
-windows 75
+# estimated 2026-12-05 from a local run of 49 s (UAK-286 adds one browser case of about 7 s to the 41 s of UAK-242); remeasure from CI
+ci 83
+windows 89
