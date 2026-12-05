@@ -1,0 +1,9 @@
+# measured 2026-12-05 47460783591
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 63.7 s (47460783591); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (100)
+# UAK-287: Linux measured in run 47460783591 (63.7 s, above). macOS: not measured (a pull request runs no macOS job); ci
+# keeps the earlier estimate of 100 (77 s on macOS from a local run at load 14, x1.25). Windows: an estimate, not measured:
+# in run 47460783591 one case failed there (a test defect, fixed after), and its two runs took 275.6 s and 280.6 s
+# (job 145488021659, from group start to the next file's start). The entry stays the estimate 290 until a green Windows
+# run measures it (the rule on 280.6 s would give 351, over ci_select's RETRY_MAX_S of 300, which ends the second run).
+ci 100
+windows 290
