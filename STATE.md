@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796447226
+Updated: 1796447454
 AVAILABLE: (19; last 12) ... UAK-301 UAK-304 UAK-306 UAK-307 UAK-308 UAK-309 UAK-310 UAK-311 UAK-316 UAK-317 UAK-322 UAK-323 
 CLAIMED: UAK-261 UAK-270 UAK-293 UAK-303 UAK-320 UAK-321 
 BLOCKED: -
@@ -17,18 +17,18 @@ UAK-277 | REVIEW | kit-a47 | until 1796532567
 UAK-280 | REVIEW | kit-a21 | until 1796532585
 UAK-287 | REVIEW | kit-a46 | until 1796530012
 UAK-293 | CLAIMED | kit-a51 | until 1796457074
-UAK-303 | CLAIMED | kit-a53 | until 1796460986
+UAK-303 | CLAIMED | kit-a53 | until 1796461854
 UAK-318 | REVIEW | kit-a38 | until 1796492652
 UAK-320 | CLAIMED | kit-a52 | until 1796459452
 UAK-321 | CLAIMED | kit-a49 | until 1796453609
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796420499 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-261 Paths: kit/.uak/bin/lib/review-merge.sh#rm_cand_merge,#rm_prepare_candidate,#rm_gate_log, kit/.uak/t
 - 1796430942 | deadline lease/UAK-298/1796428814 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796439006 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-321 UAK-322 UAK-323 | Why: backlog without PR (Plan-Channel: claims)
 - 1796440062 | plan --amend | JoahanMorales/joahanmorales-11 | amended: UAK-277 | Why: scope or criteria fixed before review
 - 1796443606 | allow | JoahanMorales | test change: UAK-287 | Why: UAK-287 plan: test_v54 (Reviewer: human:boss -> unreviewed fields, --reason), integrate_human of test_integrate_o
+- 1796447454 | UAK-303 | no harness shows the 4 characters: the hooks page says stderr reaches context in one case and is silent on the transcript | Why: plan rule: either, or sile
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

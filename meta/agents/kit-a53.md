@@ -1,11 +1,11 @@
 # kit-a53
 Agent: kit-a53
 Started: 1796446586
-Events: 1
-Events-Since-Checkpoint: 1
-Checkpoints: 0
+Events: 2
+Events-Since-Checkpoint: 0
+Checkpoints: 1
 Sessions: 1
-Last-Checkpoint: 0
+Last-Checkpoint: 1796447454
 Human: JoahanMorales
 Last-Session: kit-a53-1796446584
-Updated: 1796446586
+Updated: 1796447454
