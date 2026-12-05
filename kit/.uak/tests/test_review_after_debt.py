@@ -65,7 +65,8 @@ STATE = {}
 
 def push_records(r, f, put, drop=()):
     """Records written (or removed) straight on the claims branch, one commit."""
-    work = r.scratch / ("claims-%d" % len(STATE))
+    STATE["n"] = STATE.get("n", 0) + 1
+    work = r.scratch / ("claims-%d" % STATE["n"])
     r.g(r.scratch, "clone", "-q", "--branch", "claims", f.remote, work)
     r.g(work, "config", "user.name", "Fixture")
     r.g(work, "config", "user.email", "fixture@example.invalid")
@@ -76,7 +77,6 @@ def push_records(r, f, put, drop=()):
     r.g(work, "add", "-A")
     r.g(work, "commit", "-q", "-m", "records")
     r.g(work, "push", "-q", "origin", "claims")
-    STATE["n"] = STATE.get("n", 0) + 1
 
 
 def fixture(r):
