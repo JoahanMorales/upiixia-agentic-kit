@@ -1,0 +1,3 @@
+# estimated 2026-12-04 from local runs, not yet measured on CI
+ci 240
+windows 300
