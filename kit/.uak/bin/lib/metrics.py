@@ -1201,6 +1201,26 @@ def build(data, since_days, now, git_root, claims_given):
         paths[{"engine": "gate_built_human_landed", "forge": "forge"}.get(kind, "recorded_unclassified")] += 1
     rec_human = sum(1 for t in rec if integrated_event(t)["actor"] in data["humans"])
     rec_unrev = sum(1 for t in rec if t["f"].get("Unreviewed") == "yes")
+    # Work merged without a review (UAK-287), by whether anyone looked at the code since (UAK-288): INTEGRATED, `Unreviewed:
+    # yes`, and no `Reviewed-After-Merge` is the debt; the first line of each field counts (status.sh, stats and doctor read it
+    # the same way). Not windowed: a debt stays open.
+    open_ids, after = [], {"approve": 0, "reject": 0, "rejects": []}
+    for tid, t in tasks.items():
+        fl = t["f"]
+        if fl.get("State") != "INTEGRATED" or fl.get("Unreviewed") != "yes":
+            continue
+        verdict = fl.get("Reviewed-After-Merge", "")
+        if not verdict:
+            open_ids.append(tid)
+        elif verdict.startswith("approve by "):
+            after["approve"] += 1
+        elif verdict.startswith("reject by "):
+            after["reject"] += 1
+            fu = re.search(r"; follow-up ([A-Z][A-Z0-9]*-\d+)$", verdict)
+            after["rejects"].append({"id": tid, "follow_up": fu.group(1) if fu else None})
+    order = lambda i: (i.split("-")[0], int(i.split("-")[1]), i)
+    open_ids.sort(key=order)
+    after["rejects"].sort(key=lambda x: order(x["id"]))
     # 5. Work outside the kit.
     outside = sum(1 for t in done.values() if t["f"].get("Integrated-Outside") == "yes")
     direct = direct_commits(git_root, base_ref(git_root, claims_given), cutoff)
@@ -1238,7 +1258,8 @@ def build(data, since_days, now, git_root, claims_given):
                         "recorded_with_agent_identity": count(len(rec) - rec_human, len(rec)),
                         "recorded_by_human": count(rec_human, len(rec)),
                         "recorded_unreviewed": count(rec_unrev, len(rec))},
-        "outside": {"direct_to_main": count(*direct) if direct else None,
+        "outside": {"unreviewed_open": {"n": len(open_ids), "ids": open_ids}, "reviewed_after": after,
+                    "direct_to_main": count(*direct) if direct else None,
                     "integrated_outside_field": count(outside, len(done)),
                     "manual_notes": {"recorded": bool(manual) or records_manual, "count": len(manual)}},
     }
@@ -1579,10 +1600,18 @@ def render(m):
     o.append("  commits on the base with no task: %s first-parent commits" % ratio(dm["n"], dm["of"]) if dm
              else "  commits on the base with no task: n/a (no base branch visible here)")
     ig = ou["integrated_outside_field"]
-    o.append("  recorded as Integrated-Outside (work that reached the base with no task of its own): %s integrated tasks"
+    o.append("  recorded as Integrated-Outside (work that reached the base outside the gate: no task of its own, or a forge merge with no approval): %s integrated tasks"
              % ratio(ig["n"], ig["of"]))
     mn = ou["manual_notes"]
     o.append("  manual notes: %d" % mn["count"] if mn["recorded"] else "  manual notes: not recorded yet")
+    import untrusted  # the shared cleaner: ids are checked when read, and cleaned again where shown
+    clean = untrusted.clean
+    uo, ra = ou["unreviewed_open"], ou["reviewed_after"]
+    if uo["n"] or ra["approve"] or ra["reject"]:
+        o.append("merged without a review (Unreviewed: yes), and whether anyone looked at the code since:")
+        o.append("  not yet reviewed after the merge: %d%s" % (uo["n"], " (%s)" % ", ".join(clean(i) for i in uo["ids"]) if uo["n"] else ""))
+        rj = "; ".join("%s, %s" % (clean(x["id"]), "follow-up " + clean(x["follow_up"]) if x["follow_up"] else "no follow-up") for x in ra["rejects"])
+        o.append("  reviewed after the merge: approve %d · reject %d%s" % (ra["approve"], ra["reject"], " (%s)" % rj if rj else ""))
     return "\n".join(o)
 
 

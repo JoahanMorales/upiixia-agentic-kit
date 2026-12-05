@@ -264,7 +264,13 @@ def an_approve_after_the_merge_is_recorded(r):
     # metrics' integrated_event skips its event; the autopsy's story gains the move as a note, and nothing else changes.
     task_m, all_m, autopsy = integration_view(r, f)
     expect('"by": "boss"' in view[0] and task_m == view[0], "uak metrics --task: the integration is boss's, as before: " + task_m[-1500:])
-    expect(all_m == view[1], "uak metrics: the counts are the same before and after")
+    # UAK-290: the project's JSON carries the debt, which a review after the merge moves (1 open to 0, no approve to 1).
+    import json
+    old, new = json.loads(view[1]), json.loads(all_m)
+    moved = (old["outside"].pop("unreviewed_open")["n"], old["outside"].pop("reviewed_after")["approve"],
+             new["outside"].pop("unreviewed_open")["n"], new["outside"].pop("reviewed_after")["approve"])
+    expect(old == new, "uak metrics: the counts are the same before and after, but the two fields of the review debt")
+    expect(moved == (1, 0, 0, 1), "the debt goes 1 to 0 and the approve count 0 to 1: %r" % (moved,))
     story = re.sub(r" → note \(agent-3 \+[0-9a-z]+\)", "", autopsy)
     expect(story != autopsy and story == view[2], "autopsy: only the story's note is new")
     return "one added line, one event, one message, metrics and autopsy unchanged"
