@@ -344,7 +344,10 @@ def timing_rule_has_room_for_a_slow_runner(r):
         ci = [maxima[s] for s in ("linux", "macos") if s in maxima]
         nums = dict((k, int(v)) for k, v in re.findall(r"(?m)^(ci|windows)[ \t]+([0-9]+)\s*$", text))
         expect(MEASURED.search(text), "%s has a rule line and a `# measured` line" % p.name)
-        if ci:
+        if ci and "macos" not in maxima and "macOS not measured" in m.group(1):
+            # written from runs with no macOS job (a pull request's): ci is never lowered below the entry it had
+            expect(nums.get("ci", 0) >= ct.entry_for(max(ci)), "%s: ci %r, under the rule's %d for Linux" % (p.name, nums.get("ci"), ct.entry_for(max(ci))))
+        elif ci:
             expect(nums.get("ci") == ct.entry_for(max(ci)), "%s: ci %r, the rule gives %d for %s" % (p.name, nums.get("ci"), ct.entry_for(max(ci)), max(ci)))
         if "windows" in maxima:
             expect(nums.get("windows") == ct.entry_for(maxima["windows"]), "%s: windows %r, the rule gives %d" % (p.name, nums.get("windows"), ct.entry_for(maxima["windows"])))
@@ -498,6 +501,45 @@ def ci_timings_reads_runs_and_writes_entries(r):
 
 
 TESTS += [timing_rule_has_room_for_a_slow_runner, ci_timings_reads_runs_and_writes_entries]
+
+
+def pull_request_run_without_macos_says_so(r):
+    """2026-12-04: a pull request runs no macOS job, so its run measures `ci` on Linux alone. --write must not lower a `ci`
+    entry (it stands for Linux and macOS) from such a run, and the output and the file say "macOS not measured"."""
+    import contextlib
+    import io
+    ct = timings_module()
+    linux = log_lines("suite (ubuntu-latest, 1)", [(0, SHARD)] + runner_group(10, "test_alpha", 12) + runner_group(30, "test_beta", 40))
+    windows = log_lines("windows (1)", [(0, SHARD)] + runner_group(5, "test_alpha", 20))
+    runs = [{"databaseId": 601, "conclusion": "success", "createdAt": "2026-12-04T10:00:00Z"}]
+    jobs = {601: [{"databaseId": 61, "name": "suite (ubuntu-latest, 1)", "conclusion": "success"},
+                  {"databaseId": 62, "name": "windows (1)", "conclusion": "success"},
+                  {"databaseId": 63, "name": "ci", "conclusion": "success"}]}
+    logs = {"61": linux, "62": windows}
+    with tempfile.TemporaryDirectory(prefix="uak-ci-timings-") as tmp:
+        folder = Path(tmp) / "timings"
+        folder.mkdir()
+        write(folder, "test_alpha.txt", "# measured 2026-11-01 1\nci 120\nwindows 30\n")   # 120 from a macOS run of 96 s
+        write(folder, "test_beta.txt", "ci 5\nwindows 9\n")
+        out = io.StringIO()
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            rc = ct.main(["--run", "601", "--write", str(folder / "test_alpha.txt"), str(folder / "test_beta.txt")], gh=fake_gh(runs, jobs, logs, []), out=out)
+        text = out.getvalue()
+        expect(rc == 0, "reads and writes: rc %d %s %s" % (rc, text[-500:], err.getvalue()))
+        expect(re.search(r"(?m)^note: macOS not measured in the runs read for 2 file", text), "the output says macOS was not measured: %s" % text)
+        alpha = (folder / "test_alpha.txt").read_text(encoding="utf-8")
+        expect(re.search(r"(?m)^ci 120$", alpha) and re.search(r"(?m)^windows 25$", alpha),
+               "Linux alone (12 s, rule 15) does not lower ci 120; windows is measured (20 s, rule 25): %s" % alpha)
+        expect("macOS not measured" in alpha, "the file's rule line says macOS was not measured: %s" % alpha)
+        expect(re.search(r"(?m)^wrote test_alpha.txt: ci 120, windows 25 \(macOS not measured", text), "the wrote line says it too: %s" % text)
+        beta = (folder / "test_beta.txt").read_text(encoding="utf-8")
+        expect(re.search(r"(?m)^ci 50$", beta), "an entry below the Linux rule (5 < 50 for 40 s) is raised to it: %s" % beta)
+        _, _, problems = lint_module().read_timings(folder)
+        expect(problems == [], "what it writes is a timing file the lint reads: %s" % problems)
+    return "ci kept at 120 from a Linux-only run, the output and the file say macOS not measured"
+
+
+TESTS += [pull_request_run_without_macos_says_so]
 
 
 def main():

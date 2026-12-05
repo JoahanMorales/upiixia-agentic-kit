@@ -199,7 +199,8 @@ HALF_BOUND_EXCEPTIONS = {
 }
 
 
-# The fixed portability set of the first tier (UAK-168): a pull request runs these on macOS and Windows whatever it changes,
+# The fixed portability set of the first tier (UAK-168): a pull request runs these on Windows whatever it changes (it runs no
+# macOS job since 2026-12-04: macOS runs them with the whole suite on main, a train's candidate and the label ci-full),
 # because the failures that only those systems show come from a few things and these files are the cheapest that cover each.
 # At most PORTABILITY_MAX files, each under PORTABILITY_WINDOWS_MAX_S on Windows, each with its reason; the lint refuses a
 # file that is missing, too slow or without a reason (portability_problems).
@@ -215,7 +216,7 @@ PORTABILITY_SET = {
 }
 
 
-# Files with a known intermittent case. The portability set runs on every pull request on macOS and Windows, so a member that
+# Files with a known intermittent case. The portability set runs on every pull request on Windows, so a member that
 # fails by itself blocks merges for nothing: the lint refuses a member named here (UAK-169). The list itself is one place,
 # KNOWN_INTERMITTENT of kit/.uak/tests/test_ci_flaky.py (UAK-197): each case with the system and run that showed it and the
 # task or issue that owns it. Add a case there the day it is seen; a task that fixes one removes it.

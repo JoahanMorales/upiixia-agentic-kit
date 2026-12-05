@@ -1,9 +1,13 @@
 name: test
-# Two tiers (UAK-168). A pull request runs the first tier: the whole suite on Linux, and on macOS and Windows only what the
-# change can affect plus a fixed portability set (scripts/ci_select.py). A push to main and a tag run the second tier, the
-# whole matrix. The whole matrix on a pull request: the label ci-full, a manual run, or a change to this workflow or to the
-# selector. No trigger is filtered by path: a required check of a workflow that did not run stays Pending and blocks the
-# merge, so the workflow always runs and the discover job decides what to select. The one job to require is `ci`.
+# Two tiers (UAK-168). A pull request runs the first tier: the whole suite on Linux, and on Windows only what the change can
+# affect plus a fixed portability set (scripts/ci_select.py). The first tier has no macOS job (2026-12-04: a macOS runner
+# waited 61 min on average, max 104, against 7 for Linux and 9 for Windows; 5 macOS jobs at once below Enterprise): its
+# summary says macOS did not run and names the files a macOS job would have held. A push to main, a tag and a train
+# candidate run the second tier, the whole matrix, macOS included: a macOS failure first shows there (red-main below). The
+# whole matrix on a pull request, and the one way to run macOS on it: the label ci-full; also a manual run (tier full) or
+# a change to this workflow or to the selector. No trigger is filtered by path: a required check of a workflow that did
+# not run stays Pending and blocks the merge, so the workflow always runs and the discover job decides what to select. The
+# one job to require is `ci`.
 # UAK-228, the merge train: `uak merge` (Merge-Engine: ci) pushes the candidate to a branch uak-train/BASE-SHA12, which runs
 # the whole matrix like main; green, the kit moves main to that same commit (its `ci` check is the one branch protection
 # requires) and deletes the branch in the same atomic push. That push of main runs only discover and `ci`: the tier
@@ -97,9 +101,8 @@ jobs:
           python3 scripts/ci_select.py ${pos[@]+"${pos[@]}"} "${args[@]}" --summary >> "$GITHUB_STEP_SUMMARY"
   suite:
     # 4 shards per OS, balanced by each file's measured seconds (UAK-018: one sequential macOS job took 15.6 min). Linux
-    # always runs all 4. macOS runs 4 on the second tier and, on the first, one or two jobs of the selection (shard.os and
-    # shard.checks come from the discover job). The checks that are not test files run once per OS in the whole matrix, and
-    # on Linux in every tier.
+    # always runs all 4. macOS runs 4 on the second tier and none on the first (shard.os and shard.checks come from the
+    # discover job). The checks that are not test files run once per OS in the whole matrix, and on Linux in every tier.
     needs: discover
     if: needs.discover.outputs.tier != 'tested' && needs.discover.outputs.tier != 'docs'   # tested: the commit passed the whole matrix on its train branch; docs: only documents changed
     name: suite (${{ matrix.shard.os }}, ${{ matrix.shard.n }})

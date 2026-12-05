@@ -55,6 +55,9 @@ autopsy	exec	-	autopsy	uak_cli	autopsy [--since DATE] [--until DATE] [--out FILE
 up	exec	-	up	shell	up N [--tool CMD] [--tmux]   claim the N best tasks into worktrees and launch agents
 demo	exec	-	demo	uak_cli	demo [--keep]   30-second real 3-agent run in a temp repo
 integrate	tx	integrate_mutate	done.sh	uak_cli	integrate ID   any agent records a task whose approved SHA is already in main (owner offline)
+# uak-region:begin cmd-land
+land	land_run	-	review-merge.sh	shell	land ID --reason TEXT   a human merges an approved PR with green required checks on the forge (a merge commit, at the head it checked) and records it (UAK_HUMAN, from the main checkout)
+# uak-region:end cmd-land
 allow	tx	coord_allow_mutate	uak-coordination	uak_cli	allow ID... --reason TEXT | allow --in-flight --reason TEXT   human freeze exception (UAK_HUMAN), audited
 allow	-	-	-	-	allow ID --tests --reason TEXT   human approval to change or remove existing tests on that task (UAK_HUMAN)
 clock	exec	-	clock	uak_cli	clock "START" "DEADLINE" [ZONE] [--write]   sprint schedule scaled to the event length (freeze, rehearsal)
