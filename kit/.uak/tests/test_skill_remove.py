@@ -61,6 +61,18 @@ def uak(r, d, *args, env=None):
                           env=e, timeout=120, stdin=subprocess.DEVNULL)
 
 
+def uak_name(r, d, name, *flags, extra=()):
+    """`skill remove` with NAME built inside bash from a file, so the bytes arrive exact. Windows rebuilds a command line from
+    Python's arguments: a newline, a CR or a double quote does not arrive whole and an empty one may not arrive at all."""
+    f = r.scratch / "rm-name.bin"
+    f.write_bytes(name.encode("utf-8"))
+    e = r.env.copy()
+    e["UAK_TEST_NAME_FILE"] = f.as_posix()
+    script = 'n=$(cat "$UAK_TEST_NAME_FILE"; printf x); n=${n%x}; exec bash .uak/bin/uak skill remove "$@" "$n"'
+    return subprocess.run([r.bash, "-c", script, "bash", *flags, *extra], cwd=str(d), capture_output=True, text=True, errors="replace",
+                          env=e, timeout=120, stdin=subprocess.DEVNULL)
+
+
 def say(p):
     return p.stdout + p.stderr
 
@@ -195,19 +207,25 @@ def hostile_names_are_refused(r):
     (d / ".claude/skills" / "has space").mkdir()
     (d / ".claude/skills" / "has space/SKILL.md").write_text("x\n", encoding="utf-8")
     names = ["..", ".", "../outside-sentinel", "../../outside-sentinel", "a/b", "/" + str(outside).lstrip("/"), str(outside),
-             "-rf", ".hidden", "", "has space", "line\nbreak", "*", "te*", "?", "$(touch pwned)", "a;b", "a\\b", "x" * 0 + "\t"]
+             "-rf", ".hidden", "", "has space", "line\nbreak", "*", "te*", "?", "$(touch pwned)", "a;b", "a\\b", "x" * 0 + "\t",
+             "carriage\rreturn", 'say"quote', "it's", "two\nlines\n", "\n"]
     before = snapshot(d)
     for nm in names:
         for extra in ((), ("--force",)):
-            out = uak(r, d, "skill", "remove", *extra, nm)
+            out = uak_name(r, d, nm, *extra)
             expect(out.returncode != 0 and "not a skill name" in say(out), "refused %r %s as a name: %s" % (nm, extra, say(out)[-300:]))
             expect(snapshot(d) == before, "nothing changed by %r %s" % (nm, extra))
             expect(not (d / REC).exists(), "no record for %r" % nm)
     expect((outside / "keep.txt").is_file() and not (d / "pwned").exists(), "outside intact")
-    # no argument, too many arguments
-    for args in ((), ("a", "b"), ("--force",)):
+    # no argument, too many arguments, an empty name that does not arrive (what Windows does to one): the usage line, a failure,
+    # and nothing removed or recorded
+    for args in ((), ("a", "b"), ("--force",), ("--force", "a", "b"), ("a", "b", "c")):
         out = uak(r, d, "skill", "remove", *args)
         expect(out.returncode != 0 and "Usage" in say(out), "usage for %s: %s" % (args, say(out)))
+        expect(snapshot(d) == before and not (d / REC).exists(), "usage changed something for %s" % (args,))
+    # a name split in two by a shell (newline cut) is two arguments: usage, and still nothing removed
+    split = uak_name(r, d, "line", extra=("break",))
+    expect(split.returncode != 0 and "Usage" in say(split) and snapshot(d) == before, "split name: " + say(split))
     # `add` refuses a leading dash too (one check for both)
     expect(uak(r, d, "skill", "add", "-x").returncode != 0, "add refuses a leading dash")
     return "refused %d" % len(names)
