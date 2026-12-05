@@ -64,7 +64,7 @@ jobs:
         run: |
           set -o pipefail   # a failing kit_lint must fail this step, not hide behind the sed after it
           python3 scripts/kit_lint.py --ci-windows | sed 's/^wshards=/full_w=/' >> "$GITHUB_OUTPUT"
-          python3 scripts/kit_lint.py --ci-shards 4 | sed 's/^shards=/full_s=/' >> "$GITHUB_OUTPUT"
+          python3 scripts/kit_lint.py --ci-shards 6 | sed 's/^shards=/full_s=/' >> "$GITHUB_OUTPUT"
       - id: tested
         # A push of main to a commit a train's candidate already passed: TESTED_RUN (in GITHUB_ENV) for the pick step. A
         # forge that cannot be read leaves it unset and the whole matrix runs.
@@ -100,8 +100,9 @@ jobs:
           cat "$RUNNER_TEMP/pick.txt" >> "$GITHUB_OUTPUT"
           python3 scripts/ci_select.py ${pos[@]+"${pos[@]}"} "${args[@]}" --summary >> "$GITHUB_STEP_SUMMARY"
   suite:
-    # 4 shards per OS, balanced by each file's measured seconds (UAK-018: one sequential macOS job took 15.6 min). Linux
-    # always runs all 4. macOS runs 4 on the second tier and none on the first (shard.os and shard.checks come from the
+    # 6 shards per OS, balanced by each file's measured seconds (UAK-018: one sequential macOS job took 15.6 min; 4 shards were
+    # predicted at 3568 s each against the 3300 s bound, so macOS jobs were cut, amend v70-amend-311-six-suite-shards). Linux
+    # always runs all 6. macOS runs 6 on the second tier and none on the first (shard.os and shard.checks come from the
     # discover job). The checks that are not test files run once per OS in the whole matrix, and on Linux in every tier.
     needs: discover
     if: needs.discover.outputs.tier != 'tested' && needs.discover.outputs.tier != 'docs'   # tested: the commit passed the whole matrix on its train branch; docs: only documents changed

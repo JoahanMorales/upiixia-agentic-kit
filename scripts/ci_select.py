@@ -367,7 +367,7 @@ def matrices(tier, sel, full_shards=None, full_windows=None):
     """The job matrices the workflow runs: {"shards": [{os, n, tests, checks}], "wshards": [{n, tests}]}."""
     if tier in ("tested", "docs"):   # tested: the whole matrix passed on its candidate branch. docs: the checks job runs, no suite and no Windows job
         return {"shards": [], "wshards": []}
-    linux = full_shards or lint.ci_shards(4)
+    linux = full_shards or lint.ci_shards(6)
     shards = [dict(s, os="ubuntu-latest", checks=s["n"] == 1) for s in linux]
     if tier == "full":
         shards += [dict(s, os="macos-latest", checks=s["n"] == 1) for s in linux]

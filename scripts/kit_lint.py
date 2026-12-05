@@ -469,8 +469,8 @@ def _split(tests, n, seconds=None):
 WINDOWS_SETUP_S = 15
 WINDOWS_BOUND_S = 30 * 60
 WINDOWS_MARGIN = 0.80
-WINDOWS_MAX_SHARDS = 24   # 33 jobs a commit on main, the cap the human set on 2026-12-05 (22 and 31 earlier the same day: the 22 reached 80.4 %; 20 and 29 since 2026-12-03: the 20 reached 81.3 %; 16 and 25 since 2026-12-01; 13 and 22 since 2026-11-24: the 13 were full
-                          # at 1444 to 1445 s each): discover (1) + 4 shards x 2 OS (8) + these. Only the count the margin needs is used.
+WINDOWS_MAX_SHARDS = 24   # 37 jobs a commit on main since the suite went to 6 shards a system on 2026-12-05 (33 with 4 shards, the cap the human set on 2026-12-05; 22 and 31 earlier the same day: the 22 reached 80.4 %; 20 and 29 since 2026-12-03: the 20 reached 81.3 %; 16 and 25 since 2026-12-01; 13 and 22 since 2026-11-24: the 13 were full
+                          # at 1444 to 1445 s each): discover (1) + 6 shards x 2 OS (12) + these. Only the count the margin needs is used.
 
 
 
@@ -541,8 +541,8 @@ def windows_shard_report(seconds=None, tests=None):
     n = windows_shard_count(seconds, tests)
     loads = [(windows_seconds(s, seconds), s["n"]) for s in _split(tests, n, seconds)]
     longest, k = max(loads, key=lambda x: (x[0], -x[1]))
-    return "%d Windows shards (%d jobs with discover and 8 suite shards); the longest is windows (%d): %d of %d s, %.1f %% (at most %d %%)" % (
-        n, 1 + 8 + n, k, longest, WINDOWS_BOUND_S, 100.0 * longest / WINDOWS_BOUND_S, round(WINDOWS_MARGIN * 100))
+    return "%d Windows shards (%d jobs with discover and 12 suite shards); the longest is windows (%d): %d of %d s, %.1f %% (at most %d %%)" % (
+        n, 1 + 12 + n, k, longest, WINDOWS_BOUND_S, 100.0 * longest / WINDOWS_BOUND_S, round(WINDOWS_MARGIN * 100))
 
 
 def check_test_discovery(findings):
