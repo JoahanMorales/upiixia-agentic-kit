@@ -1,5 +1,5 @@
-# measured 2026-12-05 47478637361
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 15.0 s (47478637361); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (40)
-# UAK-270: one shared fixture (a bare remote, two clones, a hand-in) and about 70 runs of wt and git; 21-25 s on a loaded 6-core Linux machine. Windows estimated, not measured: run 47478637361 (windows (1)) failed in leftovers_and_concurrent_runs after 76 s on both tries; the rest of that case and the Windows part of a_deleted_folder_is_cleared_whatever_form_git_prints add about 30 s: 106 s x 1.25 = 133
-ci 40
-windows 135
+# measured 2026-12-05 47487370264
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 45 s (15.0 measured in run 47478637361 plus 30 estimated for the new case), windows 275 s (125 measured in run 47487370264, job windows (1), plus 150 estimated for the new case); macOS not measured in the runs read
+# UAK-270: one shared fixture (a bare remote, two clones, a hand-in) and about 70 runs of wt and git, plus one_lock_holds_look_decide_make_and_mark, not measured in CI yet (40-46 s here, the rest of the file 25-27 s, on a loaded 6-core Linux machine; run 47487370264's Linux job failed the file): 2 runs that both make the lock, 3 rows of a run stopped in its critical section, 10 rounds of 6 runs at once. Windows: the new case at about 3.5 times this machine (mostly one make per round and the losers' 2 s waits)
+ci 57
+windows 344

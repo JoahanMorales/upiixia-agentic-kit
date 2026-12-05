@@ -180,8 +180,9 @@ wt_rv_mark() { # $1 admin dir, $2 id, $3 common, $4 path, $5 tip, $6 state
 # The library also judges a holder dead only by its own name file (pid and start time) and waits for an empty lock
 # (a taker before its name) for 30 s, where the private lock moved a lock aside and could take a live run's.
 # What a run is making is written beside the lock (RV_MAKING: Path, Tip) from just before git worktree add until the
-# marker is in git's metadata; only a holder reads or writes it, so a holder that finds it knows the run that wrote it
-# ended before its marker (killed, or stopped by an error): what it was making ($RV_STALE_PATH at $RV_STALE_TIP) may be a half-made checkout.
+# marker is in git's metadata. Only a holder reads or writes it, so a holder that finds it knows that the run that wrote
+# it ended before its marker (killed, or stopped by an error): what that run was making ($RV_STALE_PATH at
+# $RV_STALE_TIP) may be a half-made checkout. A live run's checkout is never looked at by another run: it holds the lock.
 RV_STALE_PATH= RV_STALE_TIP= RV_HOLDER= RV_MAKING=
 wt_rv_lock() { # $1 lock dir; 0 held, 1 another run holds it (RV_HOLDER), 2 the lock cannot be used
   local lk=$1 f rc=0
@@ -387,8 +388,8 @@ EOF_WT
     RV_MAKING="$common/uak-review-$lower.making"
     if [ -f "$RV_MAKING" ]; then RV_STALE_PATH=$(wt_marker_field "$RV_MAKING" Path); RV_STALE_TIP=$(wt_marker_field "$RV_MAKING" Tip); fi
     [ ! -L "$path" ] || die "$(wt_q "$path") is a symbolic link, not a review checkout this command made: nothing was touched, neither the link nor what it points to. Move the link away (rm $(wt_q "$path")), then run the same command again."
-    # A run killed halfway: its lock named this path and commit; a worktree of this project there with no ready marker and
-    # that commit checked out (or none yet) is the half-made one, removed before anything else.
+    # A run killed halfway: what it was making (RV_MAKING) named this path and commit; a worktree of this project there
+    # with no ready marker and that commit checked out (or none yet) is the half-made one, removed before anything else.
     # (Its folder gone: the record is cleared below, as any record of a deleted folder that carries the marker.)
     if [ -n "$RV_STALE_PATH" ] && [ "$RV_STALE_PATH" = "$path" ] && [ -e "$path" ] && wt_listed "$root" "$path"; then
       half=no

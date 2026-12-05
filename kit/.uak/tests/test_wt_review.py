@@ -346,6 +346,10 @@ def standins(r, f):
         p = d / name
         p.write_text(body.replace("@REAL@", real), encoding="utf-8", newline="\n")
         p.chmod(p.stat().st_mode | 0o111)
+    # The stress rounds take the mkdir alone: the git wrapper doubles every git process (Windows: about 30 ms each).
+    (d / "mkdir-only").mkdir(exist_ok=True)
+    shutil.copyfile(str(d / "mkdir"), str(d / "mkdir-only" / "mkdir"))
+    (d / "mkdir-only" / "mkdir").chmod((d / "mkdir").stat().st_mode)
     probe = f.base / "standin-probe"
     out = r.run([r.bash, "-c", 'PATH="$(cygpath -u "$SHIM" 2>/dev/null || printf "%s" "$SHIM"):$PATH"; command -v mkdir; '
                  'command -v git; mkdir "$1" && echo made; mkdir "$1" || echo refused; rmdir "$1"; git --version',
@@ -362,10 +366,10 @@ class Runs:
     def __init__(self, r, f):
         self.r, self.f, self.procs = r, f, []
 
-    def start(self, *args, **extra):
+    def start(self, *args, shim=None, **extra):
         env = self.r.env.copy()
         env.update({"UAK_AGENT": "agent-2", "UAK_REMOTE": "origin", "UAK_HUMAN": "", "UAK_NOW": "1000020",
-                    "SHIM": standins(self.r, self.f).as_posix()})
+                    "SHIM": (shim or standins(self.r, self.f)).as_posix()})
         env.update(extra)
         out, err = tempfile.TemporaryFile(), tempfile.TemporaryFile()
         kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt" else {"start_new_session": True}
@@ -491,7 +495,7 @@ def one_lock_holds_look_decide_make_and_mark(r):
     # 3. Six at once, ten rounds.
     for n in range(10):
         with Runs(r, f) as runs:
-            res = [runs.finish(p) for p in [runs.start("review", TASK) for _ in range(6)]]
+            res = [runs.finish(p) for p in [runs.start("review", TASK, shim=standins(r, f) / "mkdir-only") for _ in range(6)]]
         shown = ["rc %d %s" % (rc, (o + e)[-300:]) for rc, o, e in res]
         expect(all(rc in (0, 3) for rc, _, _ in res) and not any("fatal:" in o + e for _, o, e in res),
                "round %d: every exit 0 or 3, no git fatal: %s" % (n + 1, shown))
