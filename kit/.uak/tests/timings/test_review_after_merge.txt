@@ -1,0 +1,6 @@
+# UAK-288: estimates, not measured on CI yet (a pull request runs no macOS job). Linux: 85 s for the whole file on this
+# 6-core machine at load 11 (other agents' tests running), x1.25 rounded up: ci 107. Windows: the file runs 4 of the 11 SHA
+# rows and 2 of the 10 rounds of two reviewers at once there; about 60 uak calls in 3 threads at about 4 s each (the
+# Windows/Linux ratio of test_integrate_truthful, 4.4) gives about 120 s, x1.25: windows 150.
+ci 107
+windows 150

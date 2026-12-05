@@ -189,7 +189,8 @@ def load(claims):
 
 
 def integrated_event(t):
-    ev = [e for e in t["hist"] if e["state"] == "INTEGRATED"]
+    # A review after the merge (UAK-288) writes its event in the INTEGRATED state too: it is not the integration.
+    ev = [e for e in t["hist"] if e["state"] == "INTEGRATED" and not e["text"].startswith("review after the merge;")]
     return ev[-1] if ev else None
 
 
