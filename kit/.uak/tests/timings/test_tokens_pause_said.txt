@@ -1,0 +1,6 @@
+# UAK-301: an estimate from a local run on a loaded 6-core Linux machine (load 6 to 9): a_failed_publish_says_the_pause 114 s
+# (about 20 real tokens runs, one push refused four times: 10 s of its back-off), the two black box cases 13 s (4 bb calls,
+# about 25 one-bash drivers, lines of 100 KB and 1 MB). Windows from its process cost (git and bash spawns about 2.5 times
+# slower): about 290 s, the rule (x 1.25) gives 360. To be measured on the first CI run.
+ci 160
+windows 360

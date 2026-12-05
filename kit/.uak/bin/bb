@@ -47,7 +47,11 @@ harness() {
   else printf other; fi
 }
 # One line, no pipes, no identities or paths; empty output = drop the line.
-SECRET_RE='sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-|PRIVATE KEY|postgres(ql)?://[^ ]*:[^ ]*@|mongodb(\+srv)?://[^ ]*:[^ ]*@|[Pp]assword[=:] *[^ ]{6,}|\$argon2|\$2[aby]\$'
+# Any address with a password (scheme://user:password@host, the guard's shape of UAK-283: a user with no colon, slash or
+# @, a colon, a password with no @ or slash, then @) is held back, a placeholder password too: an address with no
+# password, a plain URL and a path with @ pass. Read by grep -E only (clean); [[:space:]] for BSD and GNU alike. Why
+# (review of UAK-262, 2026-12-03): only postgres and mongodb were held, and a remote's error text carries its URL.
+SECRET_RE='sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-|PRIVATE KEY|postgres(ql)?://[^ ]*:[^ ]*@|mongodb(\+srv)?://[^ ]*:[^ ]*@|[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]:/@]*:[^[:space:]@/]+@|[Pp]assword[=:] *[^ ]{6,}|\$argon2|\$2[aby]\$'
 clean() {
   # The secret check runs on the raw text, before redaction can hide the pattern.
   if printf '%s' "$1" | grep -Eq -- "$SECRET_RE"; then return 0; fi
