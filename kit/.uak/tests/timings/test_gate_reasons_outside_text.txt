@@ -1,0 +1,5 @@
+# estimated 2026-12-05 (new, UAK-323): 15 s on the loaded 6-core dev machine (four harness runs side by side, about 220
+# calls of six gate functions on local Git); ci 30 leaves room for macOS (x1.8); windows about 15 x 9 (the Windows/Linux
+# ratio test_brief measured) = 135 s, with 10 % more; to be measured on CI
+ci 30
+windows 150
