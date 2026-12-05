@@ -1574,7 +1574,7 @@ check_prompt() {
   text=$1
   hit=
   local m= at= t dec cln= pass src hits tok rest seg b l r num key x y f p v s w cur abs ms mode ph lk rem arg a ok nosym W e qp long K nk tl pos ci co \
-    sep pre n c four i ch re re_shape re_pw re_auth re_user u rl \
+    sep pre n c i ch re re_shape re_pw re_auth re_user u rl \
     P_LP='(' P_RP=')' P_LB='{' P_RB='}' sym='*[0-9!@#$%^&*_+?~-]*' \
     B64=ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/ A7=' !"#$%&'\''()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\]^_`abcdefghijklmnopqrstuvwxyz{|}~' \
     CR=$'\r' TAB=$'\t' Z1=$'\xe2\x80\x8b' Z2=$'\xe2\x80\x8c' Z3=$'\xe2\x80\x8d' Z4=$'\xe2\x81\xa0' Z5=$'\xef\xbb\xbf' Z6=$'\xc2\xad'
@@ -1935,7 +1935,7 @@ check_prompt() {
   done
   [ -z "$hit" ] && return 0
   m=${m%%"$NL"*}
-  # Where it is: line and column of the match (a hook payload keeps its newlines as \n), and its first 4 characters.
+  # Where it is: line and column of the match (a hook payload keeps its newlines as \n).
   # A column counts characters: the UTF-8 continuation bytes are dropped first.
   case "$t" in *"$NL"*) sep=$NL;; *) sep='\n';; esac
   if [ -n "$at" ]; then pre=${t:0:at}; else pre=${t%%"$m"*}; fi
@@ -1943,12 +1943,14 @@ check_prompt() {
   if [ "${#c}" -lt "${#pre}" ]; then c=${pre:${#c}+${#sep}}; else c=$pre; fi
   if [ "$sep" = "$NL" ]; then n=$(printf '%s' "$pre" | wc -l); else n=$(printf '%s' "$pre" | grep -o '\\n' | wc -l); fi
   c=$(printf '%s' "$c" | tr -d '\200-\277')
-  # Each match starts with its kind's fixed prefix or key word, so at most one character of a value of 20 or more is
-  # shown, and none of a password. Only printable ASCII reaches the terminal.
-  four=
-  for i in 0 1 2 3; do ch=${m:i:1}; case "$ch" in ''|[[:print:]]) ;; *) ch='?';; esac; four=$four$ch; done
-  printf 'UAK_GUARD: your message looks like it contains a secret (%s, line %d, column %d, starts with "%s"); it was NOT sent to the agent.\n' \
-    "$hit" "$((n + 1))" "$((${#c} + 1))" "$four" >&2
+  # The kind and the place only, no character of what was matched, in every harness and from both entries. Why (UAK-303):
+  # UAK-251 also showed its first 4 characters without checking where a harness keeps a hook's words. Claude Code's hooks
+  # page (code.claude.com/docs/en/hooks, read 2026-12-04) says a UserPromptSubmit block's stderr is treated as its
+  # `reason`: "Shown to the user", "Not added to context, except when the hook blocks Code Mode output before v2.1.328";
+  # it does not say whether the words are written to the transcript. Nothing in this repository says it for Codex or
+  # Cursor. The plan's rule: the characters stay only where the documentation says the words reach neither.
+  printf 'UAK_GUARD: your message looks like it contains a secret (%s, line %d, column %d); it was NOT sent to the agent.\n' \
+    "$hit" "$((n + 1))" "$((${#c} + 1))" >&2
   printf '%s\n' '- Put it in .env (git-ignored) from your editor; the agent only needs the variable name.' \
     '- If you already pasted it elsewhere, rotate it.' \
     '- Run sudo commands yourself; the agent never needs your password.' >&2
