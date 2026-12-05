@@ -1490,10 +1490,93 @@ rm_gate_log() {
 # Sets RM_SMOKE_NOTE (the merge record's Smoke line) and RM_SMOKE_TESTS (set only when a list is handed over).
 # Why (v6.1.0 session): each `uak merge` ran the whole suite on the maintainer's machine, over 10 minutes per task; CI
 # runs every test on every push anyway.
+# Merge-Engine: ci and no Merge-Smoke line (UAK-281): the base moves only to the candidate commit whose required checks
+# are green on the forge (rm_train_ci, the same RM_ENGINE decides it), so the local smoke is a filter, never the proof: it
+# gets the test files smoke's own affected choice picks (tf_affected_select of the gate's lib/tests.sh over the files the
+# candidate changes on its base, in the one folder that holds .uak/tests), and says so in one line. A selector's "all"
+# for a file the whole suite depends on (shared by every command, a test helper or data, shared plumbing) runs only the
+# test files the candidate adds or edits, once each other changed file is placed alone. Anything the gate cannot tell
+# runs the whole smoke, as before: a diff it cannot read, no changed file, no test file or two folders of them, a file no
+# test file names, an "all" for another reason (a file it cannot place), a selector that fails, cannot be loaded,
+# answers a line it cannot read or a test file that is not here, or runs over UAK_SMOKE_SELECT_SECONDS (default 120).
+# Why (2026-12-01 to 03): with the forge running the whole suite on the candidate (38 min), the gate ran it first (40 min).
 rm_smoke_scope() {
   local changed="$TXROOT/smoke-changed" tests="$TXROOT/smoke-tests" pats="$TXROOT/smoke-pats" hit="$TXROOT/smoke-hit" total n
+  local ms root rel="$TXROOT/smoke-rel" one="$TXROOT/smoke-one" sel="$TXROOT/smoke-sel" lim end pid i lines all= why v tab
   RM_SMOKE_NOTE=full; unset RM_SMOKE_TESTS RM_SMOKE_NONE
-  [ "$(coord_source_field Merge-Smoke full)" = affected ] || return 0
+  ms=$(coord_source_field Merge-Smoke '')
+  if [ -z "$ms" ] && [ "${RM_ENGINE:-human}" = ci ]; then
+    tab=$(printf '\t')
+    if [ -n "${RM_SMOKE_FROM:-}" ]; then
+      git -C "$RM_BUILD" -c core.quotePath=false diff --no-renames --name-only "$RM_SMOKE_FROM" HEAD > "$changed" 2>/dev/null
+    else
+      git -C "$RM_BUILD" -c core.quotePath=false diff --no-renames --cached --name-only HEAD > "$changed" 2>/dev/null
+    fi || { RM_SMOKE_NOTE='full (changed files not readable)'; return 0; }
+    [ -s "$changed" ] || { RM_SMOKE_NOTE='full (no changed file read)'; return 0; }
+    # The folder whose .uak/tests the smoke runs: the only one that holds test files (kit/ in the kit's repository).
+    git -C "$RM_BUILD" -c core.quotePath=false ls-files 2>/dev/null | grep -E '(^|/)\.uak/tests/test_[A-Za-z0-9_]+\.py$' |
+      sed 's@\.uak/tests/[^/]*$@@' | LC_ALL=C sort -u > "$TXROOT/smoke-roots"
+    case "$(grep -c '' "$TXROOT/smoke-roots")" in
+      0) RM_SMOKE_NOTE='full (no test files)'; return 0;;
+      1) root=$(cat "$TXROOT/smoke-roots");;
+      *) RM_SMOKE_NOTE='full (test files in more than one folder)'; return 0;;
+    esac
+    (LC_ALL=C ls -1 "$RM_BUILD/${root}.uak/tests" 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$') > "$tests" || :
+    total=$(grep -c . "$tests")
+    [ "${total:-0}" -gt 0 ] || { RM_SMOKE_NOTE='full (no test files)'; return 0; }
+    # Paths as the selector reads them: from that folder, ../ for what lies outside it.
+    UAK_SS_ROOT=$root awk '
+      BEGIN { p = ENVIRON["UAK_SS_ROOT"]; u = p; gsub(/[^\/]+\//, "../", u) }
+      p != "" && substr($0, 1, length(p)) == p { print substr($0, length(p) + 1); next }
+      { print u $0 }' "$changed" > "$rel" || { RM_SMOKE_NOTE='full (changed files not readable)'; return 0; }
+    lim=${UAK_SMOKE_SELECT_SECONDS:-120}; case "$lim" in ''|*[!0-9]*|0) lim=120;; esac
+    end=$((SECONDS + lim)); lines=$(grep -c '' "$rel"); i=0
+    # Round 0 asks for the whole change; after an "all" for a file the whole suite depends on, each file alone.
+    while [ "$i" -le "$lines" ]; do
+      if [ "$i" -eq 0 ]; then cp "$rel" "$one"; else sed -n "${i}p" "$rel" > "$one"; fi
+      i=$((i + 1))
+      ( . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/tests.sh" && tf_affected_select "$RM_BUILD${root:+/${root%/}}" "$one" "$tests" ) > "$sel" 2>/dev/null < /dev/null &
+      pid=$!
+      while kill -0 "$pid" 2>/dev/null; do
+        [ "$SECONDS" -lt "$end" ] || { kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; RM_SMOKE_NOTE="full (the choice of affected tests ran over $lim s)"; return 0; }
+        sleep 0.1 2>/dev/null || sleep 1
+      done
+      wait "$pid" || { RM_SMOKE_NOTE='full (the choice of affected tests failed)'; return 0; }
+      if grep -q "^ALL$tab" "$sel"; then
+        why=$(sed -n "s/^ALL$tab//p" "$sel" | head -n 1)
+        case "$why" in
+          *' is shared by every command'|*' is a test helper (another test imports it)'|*' is under .uak/tests and is not a test file (a helper or data)'|*' is shared plumbing: no command of commands.tsv is implemented in it') all=yes; continue;;
+        esac
+        RM_SMOKE_NOTE='full (a changed file the kit cannot place)'; return 0
+      fi
+      # Each line: a test file found here, a tab, why; "-" is a changed file no test file names.
+      v=$(awk -F'\t' 'NR == FNR { ok[$0] = 1; next }
+        $1 == "-" { print "none"; exit }
+        NF < 2 || $2 == "" || !($1 in ok) { print "bad"; exit }' "$tests" "$sel")
+      case "$v" in
+        none) RM_SMOKE_NOTE='full (a changed file no test file names)'; return 0;;
+        '') ;;
+        *) RM_SMOKE_NOTE='full (the choice of affected tests is not readable)'; return 0;;
+      esac
+      [ "$i" -gt 1 ] || [ -n "$all" ] || break
+    done
+    if [ -n "$all" ]; then
+      grep -E '^\.uak/tests/test_[A-Za-z0-9_]+\.py$' "$rel" | sed 's@.*/@@' | grep -Fx -f "$tests" > "$hit" || :
+    else
+      cut -f 1 "$sel" > "$hit"
+    fi
+    RM_SMOKE_TESTS=$(sed 's@\.py$@@' "$hit" | LC_ALL=C sort -u | tr '\n' ' ' | sed 's@ $@@')
+    n=0; [ -z "$RM_SMOKE_TESTS" ] || n=$(printf '%s\n' $RM_SMOKE_TESTS | wc -l | tr -d ' ')
+    [ -n "$RM_SMOKE_TESTS" ] || { unset RM_SMOKE_TESTS; printf 'affected-none\n' > "$TXROOT/smoke-none-token" && RM_SMOKE_NONE=$TXROOT/smoke-none-token; }
+    if [ -n "$all" ]; then
+      RM_SMOKE_NOTE="affected $n of $total test files (the ones the candidate adds or edits: it changes a file the whole suite depends on); the forge runs the rest and tests the candidate whole"
+    else
+      RM_SMOKE_NOTE="affected $n of $total test files; the forge tests the candidate whole"
+    fi
+    say "Smoke: $RM_SMOKE_NOTE"
+    return 0
+  fi
+  [ "$ms" = affected ] || return 0
   # A train's candidate: what every task of it changes on the base (UAK-228); a single merge: the staged merge.
   if [ -n "${RM_SMOKE_FROM:-}" ]; then
     git -C "$RM_BUILD" diff --name-only "$RM_SMOKE_FROM" HEAD > "$changed" 2>/dev/null || { RM_SMOKE_NOTE='full (changed files not readable)'; return 0; }

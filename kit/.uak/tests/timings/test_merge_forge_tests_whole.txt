@@ -1,0 +1,4 @@
+# UAK-281: provisional, 48 s on a loaded 6-core Linux machine (two real merges, about 15 s each); macOS taken as twice that.
+# Windows skips the two real merges (the parts that take over a minute there); the engine cases took 5 s here, six times that there.
+ci 130
+windows 45

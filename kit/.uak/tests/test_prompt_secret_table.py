@@ -186,7 +186,7 @@ def the_block_names_kind_place_and_four_characters(ctx):
     for how in (check, hook):
         for text, kind, line, col, four, secret in cases:
             out = how(ctx, text)
-            want = "(%s, line %d, column %d, starts with \"%s\")" % (kind, line, col, four)
+            want = "(%s, line %d, column %d); it was NOT sent" % (kind, line, col)
             expect(out.returncode == 2 and want in out.stderr, "%s %r: want %s in %r" % (how.__name__, text, want, out.stderr))
             leak = [secret[i:i + 5] for i in range(len(secret) - 4) if secret[i:i + 5] in out.stderr]
             expect(not leak, "%s printed part of the secret: %r" % (how.__name__, leak))
@@ -523,7 +523,7 @@ def check_file(ctx, text):
 
 
 def kind_of(line):
-    m = re.search(r"secret \((.+), line [0-9]+, column [0-9]+, starts with", line)
+    m = re.search(r"secret \((.+), line [0-9]+, column [0-9]+[,)]", line)
     return m.group(1) if m else None
 
 
@@ -769,7 +769,7 @@ def a_line_of_a_hook_message_is_read(ctx):
     for text, kind, line, col in cases:
         for how in (hook, check_file):
             out = how(ctx, text)
-            want = "(%s, line %d, column %d," % (kind, line, col)
+            want = "(%s, line %d, column %d)" % (kind, line, col)
             if out.returncode != 2 or want not in out.stderr:
                 wrong.append("%s %r: want %s, got %d %s" % (how.__name__, text, want, out.returncode, out.stderr[:160]))
     for text in ("first line\nsecond line", "line one\nthe password reset email is broken", "a\\nb\nc"):
@@ -792,7 +792,7 @@ def what_is_shown_is_clean(ctx):
     wrong = []
     for text, four in cases:
         out = check_file(ctx, text)
-        if out.returncode != 2 or 'starts with "%s")' % four not in out.stderr:
+        if out.returncode != 2 or "starts with" in out.stderr or '"%s"' % four in out.stderr:
             wrong.append("%r: want %r in %r" % (text, four, out.stderr[:200]))
     junk = "".join(chr(c) for c in list(range(1, 9)) + list(range(11, 32)) + [127])
     for text in (junk + "\npassword: hunter2!" + junk, "\x1b]0;x\x07" + "AK" + "IA" + upper(16, 352) + "\x1b[2J",
