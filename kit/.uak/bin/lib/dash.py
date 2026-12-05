@@ -71,10 +71,13 @@ def git(*args, cwd=None, check=True):
 
 def fields(text):
     out = {}
-    for line in text.splitlines():
+    # A line ends at a newline only, as in the shell readers (core.sh `field`): splitlines() also ends it at a form feed,
+    # a vertical tab, 0x1c-0x1e, 0x85, U+2028 and U+2029, and a record could then show one count here and another there
+    # (UAK-290). Every caller reads through `read`, which already removes the carriage returns.
+    for line in text.split("\n"):
         m = re.match(r"^([A-Za-z][A-Za-z0-9-]*): (.*)$", line)
         if m and m.group(1) not in out:
-            out[m.group(1)] = m.group(2).strip()
+            out[m.group(1)] = m.group(2).strip(" \t")
     return out
 
 
