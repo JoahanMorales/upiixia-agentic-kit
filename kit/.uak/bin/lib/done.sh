@@ -1042,6 +1042,9 @@ done_mutate() {
     [ -z "$outside" ] || DONE_HINT="SCOPE? Files outside the Paths of $ID:$(printf '%s\n' $outside | head -n 8 | tr '\n' ' ')· the merge gate sends them to the human: revert them (git checkout origin/$BASE -- FILE), or a human amends the Paths (uak plan FILE --amend)."
   fi
   [ "$STATE" != REVIEW ] || done_narrow "$task_worktree" "$tip"
+  # What the author added to its own Paths (UAK-279): the line status prints, folded into the note the review message
+  # carries (REVIEW_NOTE is read only there, in this command), so the review judges the extensions too.
+  status_extended "$RECORD"; [ -z "$EXT_LINE" ] || REVIEW_NOTE="$REVIEW_NOTE${REVIEW_NOTE:+ · }$EXT_LINE"
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
     local cfiles ctasks
     cfiles=$(git -C "$task_worktree" diff --name-only "$(field "$RECORD" Task-Base)" "$tip" 2>/dev/null | head -n 30)
@@ -1075,8 +1078,6 @@ done_mutate() {
     # One review message: --to picks the reviewer, --note says what changed. Why (MLB hackathon): a re-review
     # was 3 messages (rotation + "re-review X" to the task + "ready" to the rejecter) 9 times.
     local why_r="your turn by rotation" note_r=; [ -z "$REVIEW_NOTE" ] || note_r=" · $REVIEW_NOTE"
-    # What the author added to its own Paths (UAK-279): the line status prints, so the review judges the extensions too.
-    status_extended "$RECORD"; [ -z "$EXT_LINE" ] || note_r="$note_r · $EXT_LINE"
     # UAK-227: the tasks standing on this one hear of its new commit; this one's reviewer hears what it stood on.
     done_ahead_notify "$tip" "$task_worktree"
     note_r="$note_r$DONE_AHEAD_REV"
