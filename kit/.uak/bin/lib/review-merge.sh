@@ -1523,6 +1523,7 @@ rm_prepare_candidate() {
   local verify missing shown sg gl lp=' (log: ' head note pre post sep fill= tick='`' cr=$'\r'
   rm_cand_merge || return 1
   rm_gate_env
+  rm_regen_declared || return 1
   rm_smoke_scope
   # A backtick pair in a reason marks a command the gate wrote, and only that: the dashboard leaves it whole (noPath,
   # without_paths) and shortens every path outside it. So no text copied into a reason keeps a backtick: the log line is
@@ -1927,6 +1928,97 @@ rm_regen_drop() {
   fi
   rm -rf "$TXROOT/regen"; git -C "$RM_BUILD" worktree prune 2>/dev/null || :
 }
+# Every generated file on every merge (UAK-311). Pull requests no longer carry known-files.txt: each merge to the base
+# changed the same sorted list, so every other open pull request conflicted on the forge, which then ran none of its CI
+# (18 of 18 open pull requests on 2026-12-04). So, after rm_cand_merge and before smoke and Verify (single merge and each
+# task of a train), for each file the BASE's PROJECT.md declares `Generated: PATH = COMMAND` (merge-generated-list, read
+# from the base by rm_merge_engine; a PATH listed twice, one not tracked as a plain file in the merge, or one just
+# regenerated after a conflict by rm_regenerate is left as it is), the gate commits the staged merge in its clone (HEAD
+# then has both parents, so a generator that reads history sees the task's commits), runs COMMAND there (no stdin, the
+# gate's PATH, port and SSH, within Generated-Seconds) and stages its output; then it puts the clone back to the staged
+# merge it was (HEAD at the base tip, MERGE_HEAD the reviewed tip, the index the new tree), so the rest of the gate is
+# unchanged. Refused, as the check of a generated file refuses and by its sentences, when COMMAND fails, runs over, moves
+# HEAD or stages, leaves an untracked file, changes a file it does not generate, deletes the file or changes its mode.
+# A file whose output differs joins RM_REGENERATED (the record's Regenerated:) and merge-generated (the check on the merge
+# commit runs it again); a file that did not change leaves merge-generated: it was just checked on that same merge, so
+# the command runs once, as before. RM_REGEN_CONFLICT keeps the files regenerated after a conflict: only they get the
+# NOTE that the forge may still show one. No Generated: line: nothing runs, no process starts.
+rm_regen_declared() {
+  local todo="$TXROOT/regen-todo" gp cmd line limit c0 tree entry changed= fresh other n0 m0 b0
+  RM_REGEN_CONFLICT=${RM_REGENERATED:-}
+  [ -s "$TXROOT/merge-generated-list" ] || return 0
+  # Each path once; one regenerated after a conflict is done already.
+  [ "${RM_REGEN:-}" = yes ] || : > "$TXROOT/merge-regen"
+  UAK_RD_SKIP="$TXROOT/merge-regen" awk -F'\t' '
+    BEGIN { f = ENVIRON["UAK_RD_SKIP"]; while ((getline l < f) > 0) { t = index(l, "\t"); if (t) skip[substr(l, 1, t - 1)] = 1 }; close(f) }
+    { n[$1]++; line[NR] = $0; p[NR] = $1 }
+    END { for (i = 1; i <= NR; i++) if (n[p[i]] == 1 && !(p[i] in skip)) print line[i] }' "$TXROOT/merge-generated-list" > "$todo.all" || return 1
+  : > "$todo"; : > "$TXROOT/regen-modes"
+  while IFS= read -r line || [ -n "$line" ]; do
+    gp=${line%%$'\t'*}
+    entry=$(git -C "$RM_BUILD" --literal-pathspecs ls-files -s -- "$gp" 2>/dev/null)
+    case "$entry" in
+      '100644 '*' 0'$'\t'"$gp"|'100755 '*' 0'$'\t'"$gp") printf '%s\n' "$line" >> "$todo"; printf '%s\t%s\n' "${entry%%$'\t'*}" "$line" >> "$TXROOT/regen-modes";;
+    esac
+  done < "$todo.all"
+  [ -s "$todo" ] || return 0
+  cut -f 1 "$todo" > "$TXROOT/regen-paths"
+  uak_cfg_var "$TXROOT/merge-engine-project" Generated-Seconds 600; limit=$CFG
+  case "$limit" in ''|*[!0-9]*|0) limit=600;; esac
+  git -C "$RM_BUILD" ls-files --others --exclude-standard > "$TXROOT/regen-clone-before" 2>/dev/null
+  git -C "$RM_BUILD" commit -q -m "Merge $ID (regeneration of generated files)" > "$TXROOT/gate-regenerate.log" 2>&1 &&
+    c0=$(git -C "$RM_BUILD" rev-parse HEAD) ||
+    { RM_REASON="Could not prepare the regeneration of a generated file$(rm_gate_log regenerate)"; return 1; }
+  while IFS= read -r line || [ -n "$line" ]; do
+    gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
+    if ! rm_regen_run "$RM_BUILD" "$cmd" "$limit"; then
+      if [ "$RM_REGEN_LATE" = yes ]; then RM_REASON="Generated file $gp: its command ran over $limit s ($cmd)"
+      else RM_REASON="Generated file $gp: its command failed or is missing ($cmd)$(rm_gate_log regenerate)"; fi
+      return 1
+    fi
+    [ "$(git -C "$RM_BUILD" rev-parse HEAD 2>/dev/null)" = "$c0" ] && git -C "$RM_BUILD" diff --cached --quiet ||
+      { RM_REASON="Generated file $gp: its command ($cmd) moved HEAD or staged changes"; return 1; }
+    fresh=$(git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-clone-before" | head -n 5 | tr '\n' ' ')
+    [ -z "$fresh" ] || { RM_REASON="Generated file $gp: its command ($cmd) left untracked files: ${fresh% }"; return 1; }
+    other=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
+    [ -z "$other" ] || { RM_REASON="Generated file $gp: its command ($cmd) changed other files too: ${other% }"; return 1; }
+  done < "$todo"
+  while IFS="$(printf '\t')" read -r m0 gp cmd; do
+    [ -e "$RM_BUILD/$gp" ] && git -C "$RM_BUILD" add -- "$gp" 2>/dev/null ||
+      { RM_REASON="Generated file $gp is not in the merge result (a deletion is the human's)"; return 1; }
+    entry=$(git -C "$RM_BUILD" --literal-pathspecs ls-files -s -- "$gp" 2>/dev/null)
+    n0=${m0%% *}; b0=${m0#* }; b0=${b0%% *}
+    case "$entry" in
+      '') RM_REASON="Generated file $gp is not in the merge result (a deletion is the human's)"; return 1;;
+      "$n0 "*) ;;
+      *) RM_REASON="Generated file $gp: its command ($cmd) changed its mode (${entry%% *})"; return 1;;
+    esac
+    entry=${entry#* }; entry=${entry%% *}
+    [ "$entry" = "$b0" ] || changed="$changed${changed:+ }$gp"
+  done < "$TXROOT/regen-modes"
+  # Back to the staged merge: HEAD the base tip, MERGE_HEAD the reviewed tip (--no-ff, as rm_cand_merge), the new tree.
+  tree=$(git -C "$RM_BUILD" write-tree) &&
+    git -C "$RM_BUILD" checkout -q -f --detach "$RM_BASE_TIP" >> "$TXROOT/gate-regenerate.log" 2>&1 &&
+    git -C "$RM_BUILD" merge -q --no-ff --no-commit -s ours "$RM_REVIEWED_TIP" >> "$TXROOT/gate-regenerate.log" 2>&1 &&
+    git -C "$RM_BUILD" read-tree -u --reset "$tree" >> "$TXROOT/gate-regenerate.log" 2>&1 &&
+    [ "$(git -C "$RM_BUILD" write-tree)" = "$tree" ] && [ "$(git -C "$RM_BUILD" rev-parse -q --verify MERGE_HEAD)" = "$RM_REVIEWED_TIP" ] ||
+    { RM_REASON="Could not write the regenerated files into the candidate$(rm_gate_log regenerate)"; return 1; }
+  RM_TREE=$tree
+  # Unchanged: checked on this merge already. Changed: recorded, and checked again on the merge commit that lands.
+  while IFS= read -r line || [ -n "$line" ]; do
+    gp=${line%%$'\t'*}
+    case " $changed " in
+      *" $gp "*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
+                 grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
+      *) grep -vxF -- "$line" "$TXROOT/merge-generated" > "$TXROOT/merge-generated.new" 2>/dev/null || :
+         cat "$TXROOT/merge-generated.new" > "$TXROOT/merge-generated";;
+    esac
+  done < "$todo"
+  [ -n "$changed" ] || return 0
+  (cd "$RM_BUILD" && bash .uak/bin/secret-scan --tracked --decisions "$TX/DECISIONS.md") > "$TXROOT/gate-secrets.log" 2>&1 || {
+    RM_REASON='Secret gate red'; return 1;
+  }
+}
 # The merge commit, then the generated-file check ON it (UAK-148: a generator reads the history of the result), then the
 # commit the gate lands. One function so the test drives the gate's own sequence, not a copy of it.
 rm_commit_and_check() {
@@ -2128,7 +2220,7 @@ rm_approval_why() {
 rm_train_save_vals() {
   mkdir -p "$TXROOT/train"
   printf '%s\n' "ID: $ID" "Tip: $RM_REVIEWED_TIP" "Approved-By: $APPROVED_BY" "Commit: $RM_CANDIDATE" \
-    "Regenerated: ${RM_REGENERATED:-}" "Rows-Joined: ${RM_ROWS_JOINED:-}" "Generated-Accepted: ${RM_GEN_ACCEPTED:-}" \
+    "Regenerated: ${RM_REGENERATED:-}" "Regenerated-Conflict: ${RM_REGEN_CONFLICT:-}" "Rows-Joined: ${RM_ROWS_JOINED:-}" "Generated-Accepted: ${RM_GEN_ACCEPTED:-}" \
     "Reads-List: ${RM_READS_LIST:-}" "Reads-Lines: $(printf '%s' "${RM_READS_LINES:-}" | tr '\n' '\036')" \
     "CI-Released: $RM_CI_RELEASED" "CI-Count: $RM_CI_COUNT" "CI-Checks: $(one_line "$RM_CI_CHECKS")" > "$TXROOT/train/$ID.md"
 }
@@ -2158,7 +2250,7 @@ rm_train_build() {
   RM_TRAIN_BASE=$(git -C "$RM_BUILD" rev-parse refs/uak/base); prev=$RM_TRAIN_BASE
   for m in "$@"; do
     ID=$m; RM_TRAIN_AT=$prev; RM_CI_RELEASED=no RM_CI_COUNT=0 RM_CI_CHECKS= RM_GEN_ACCEPTED=
-    if rm_cand_merge && rm_gate_env && rm_commit_and_check; then
+    if rm_cand_merge && rm_gate_env && rm_regen_declared && rm_commit_and_check; then
       rm_reads_check; rm_train_save_vals
       prev=$RM_CANDIDATE; RM_TRAIN_IDS="$RM_TRAIN_IDS $m"; RM_TRAIN_COMMITS="$RM_TRAIN_COMMITS $prev"
       continue
@@ -2354,7 +2446,7 @@ rm_train_land() {
   done
   # The notes of a single merge, each for its own task only.
   for m in $RM_TRAIN_LAND; do
-    line=$(field "$TXROOT/train/$m.md" Regenerated)
+    line=$(field "$TXROOT/train/$m.md" Regenerated-Conflict)
     [ -z "$line" ] || say "NOTE $m: the gate regenerated $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
     line=$(field "$TXROOT/train/$m.md" Rows-Joined)
     [ -z "$line" ] || say "NOTE $m: the gate joined the rows of $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
@@ -2841,7 +2933,7 @@ merge_run_gate() {
   fi
   RM_FINISHED=yes; RM_HELD=no
   say "OK merge $ID | INTEGRATED | $RM_CANDIDATE | review $APPROVED_BY | atomic claims+$BASE"
-  [ -z "${RM_REGENERATED:-}" ] || say "NOTE $ID: the gate regenerated $RM_REGENERATED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
+  [ -z "${RM_REGEN_CONFLICT:-}" ] || say "NOTE $ID: the gate regenerated $RM_REGEN_CONFLICT after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   [ -z "${RM_ROWS_JOINED:-}" ] || say "NOTE $ID: the gate joined the rows of $RM_ROWS_JOINED after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
 }
 # land ID --reason TEXT (UAK-276): the human's merge in one command. Why (2026-12-01 to 03): after MERGE_HUMAN the person

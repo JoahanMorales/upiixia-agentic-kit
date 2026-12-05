@@ -148,8 +148,14 @@ jobs:
       - name: The kit's own rules as checks (portability, structure)
         if: matrix.shard.checks
         run: python3 scripts/kit_lint.py
-      - name: install --update recognizes every kit version ever shipped
-        if: matrix.shard.checks
+      # UAK-311: a pull request never carries known-files.txt (the merge gate writes it into every merge), so on a pull
+      # request and a manual run every job writes it for the commit it tests (a pull request's merge result) before the
+      # tests read it; a push of main or of a train candidate checks the list the gate wrote.
+      - name: known-files.txt written for this merge result before the tests (pull request or manual run; never committed in a pull request)
+        if: github.event_name != 'push'
+        run: python3 scripts/kit_hashes.py
+      - name: install --update recognizes every kit version ever shipped (push of main or a candidate, --check)
+        if: matrix.shard.checks && github.event_name == 'push'
         run: python3 scripts/kit_hashes.py --check
       - name: Protocol suite (real Git, local bare remotes), this shard's files
         env:
@@ -203,8 +209,13 @@ jobs:
       PYTHONUTF8: "1"
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ github.event_name == 'push' && 1 || 0 }}   # UAK-311: the list is written from the history on a pull request
       - name: Git identity for fixtures
         run: git config --global user.name ci && git config --global user.email ci@example.invalid
+      - name: known-files.txt written for this merge result before the tests (pull request or manual run; never committed in a pull request)
+        if: github.event_name != 'push'
+        run: python scripts/kit_hashes.py
       - name: Temp directory on the D drive
         if: inputs.windows_temp != 'c'
         run: |
@@ -247,7 +258,11 @@ jobs:
         run: python3 scripts/gen_harness.py --check
       - name: The kit's own rules as checks (portability, structure, pages)
         run: python3 scripts/kit_lint.py
-      - name: install --update recognizes every kit version ever shipped
+      - name: known-files.txt written for this merge result (pull request or manual run; never committed in a pull request)
+        if: github.event_name != 'push'
+        run: python3 scripts/kit_hashes.py
+      - name: install --update recognizes every kit version ever shipped (push of main, --check)
+        if: github.event_name == 'push'
         run: python3 scripts/kit_hashes.py --check
       - name: The README's images and links to the docs exist (a document that no test names can still be one the README shows)
         run: python3 scripts/ci_select.py readme
