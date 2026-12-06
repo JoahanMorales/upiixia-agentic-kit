@@ -143,7 +143,8 @@ def check(value, schema, root, where="$"):
 
 def schema_fixture(package):
     path = package / ".uak/tests/fixtures/codex-config.schema.json"
-    raw = path.read_bytes()
+    # A Windows checkout may give the file CRLF line ends (core.autocrlf): compare the LF bytes, as downloaded.
+    raw = path.read_bytes().replace(b"\r\n", b"\n")
     root = json.loads(raw.decode("utf-8"))
     comment = root.get("$comment", "")
     expect(SCHEMA_SOURCE in comment and SCHEMA_TAKEN in comment, "the fixture names its source and date: " + comment[:200])
@@ -508,7 +509,7 @@ def the_config_step_runs_against_a_stand_in(r):
     codex_home = home / ".codex"
     codex_home.mkdir(parents=True)
     user_cfg = 'model = "gpt-6.1-sol"\n\n[mcp_servers.personal-notes]\ncommand = "notes-server"\n'
-    (codex_home / "config.toml").write_text(user_cfg, encoding="utf-8")
+    (codex_home / "config.toml").write_bytes(user_cfg.encode("utf-8"))  # bytes: the same on every system
     auth_value = piece("eyJhbGciOi", "Jfa2VfdG9r", "ZW5fZm9yX2NvbmZpZw")
     (codex_home / "auth.json").write_text(json.dumps({"tokens": {"access_token": auth_value}}), encoding="utf-8")
     tmp = r.scratch / "proof-tmp"
@@ -561,7 +562,7 @@ def the_config_step_runs_against_a_stand_in(r):
         expect(secret not in text and secret not in res.stdout, "the result and the block hold no %r" % secret)
     # The owner's Codex configuration: Codex wrote the trust (--trust saves it) and the runner put the bytes back.
     expect((state / "trust-written").is_file(), "the stand-in saw --trust and saved the project's trust")
-    expect((codex_home / "config.toml").read_text(encoding="utf-8") == user_cfg, "the user's config.toml is as before")
+    expect((codex_home / "config.toml").read_bytes() == user_cfg.encode("utf-8"), "the user's config.toml is as before, byte for byte")
     expect(sorted(p.name for p in codex_home.iterdir()) == ["auth.json", "config.toml"], "nothing else under CODEX_HOME")
     expect(not any(tmp.iterdir()), "the throwaway folder is gone: %s" % list(tmp.iterdir()))
     # The block to paste: the same facts, between the two marker lines.
