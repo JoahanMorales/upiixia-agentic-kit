@@ -1,0 +1,4 @@
+# estimate until measured: Linux 112 s on 2026-12-06 (a loaded 6-core machine); macOS and Windows are guesses (2x Linux for ci, the lighter Windows part for windows)
+# rule: max x 1.25 rounded up, never less than max + 2 s
+ci 225
+windows 120
