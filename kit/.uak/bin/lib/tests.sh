@@ -4,10 +4,11 @@
 # called" passes whatever the code does. A rule in prose is a suggestion, so each of these is a check here.
 # The patterns reach awk through ENVIRON: -v would turn their backslashes into escape sequences.
 
-# Test files. `uak loop` protects the same set less the two Swift-era additions (`Tests/`, `*Tests.swift`), which it does not
-# know yet. `Tests/` with a capital counts in every language, as `tests/` does (UAK-256: SwiftPM's folder; C#, PHP and Ruby
+# Test files. `uak loop` reads this same table (UAK-318: it had a shorter copy of its own). `Tests/` with a capital counts in every language, as `tests/` does (UAK-256: SwiftPM's folder; C#, PHP and Ruby
 # projects that name it so gained it too). A file named *Tests.swift is Xcode's: case matters, Contests.swift is a source file.
-TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$|[a-z0-9]Tests?\.(swift|java|kt)$|[a-z0-9]Spec\.(swift|kt)$'
+# `APITest.swift`, `UITest.kt`, `IOTest.java`: an acronym (two or more capitals) before Test is a test (UAK-318); one capital is
+# a type prefix, not an acronym: `ITest.java` is the interface Test (UAK-297), as `TTest` in Pascal. `Latest.swift` is a word.
+TF_PROTECT='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$|(^|/)Tests/|Tests\.swift$|([a-z0-9]|[A-Z][A-Z])Tests?\.(swift|java|kt)$|[a-z0-9]Spec\.(swift|kt)$'
 # A test definition: pytest, jest/vitest/mocha, go, JUnit, Rust. Swift has its own set below: these four are read in every
 # protected file that does not end in .swift, and only there.
 TF_DEF='^[[:space:]]*(async[[:space:]]+)?def[[:space:]]+test|^[[:space:]]*(it|test|describe|context)(\.each[^(]*)?[[:space:]]*\(|^[[:space:]]*func[[:space:]]+Test|@(Test|ParameterizedTest)([^A-Za-z]|$)|#\[(tokio::)?test\]|^[[:space:]]*fn[[:space:]]+test_'

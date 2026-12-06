@@ -16,7 +16,22 @@ set -u
 [ -z "${UAK_LG_OWED:-}" ] || { . "${0%/*}/lib/ledger.sh"; ledger_owed; }  # closes the ledger line (UAK-136)
 LC_ALL=C; export LC_ALL
 verify= agent=${UAK_LOOP_AGENT:-} prompt_file= max=5 minutes=0 tail_n=40 task= parallel=0 each=
-protect='(^|/)(tests?|__tests__|spec|specs|e2e)/|(^|/)test_[^/]*$|_test\.[a-z]+$|\.(test|spec)\.[a-z]+$'
+protect= protect_set=
+# loop's own folder, through a link to loop (macOS has no `readlink -f`): the table and `uak` sit beside the real file (UAK-318).
+me=$0
+case "$me" in */*) :;; *) [ -e "$me" ] || me=$(command -v -- "$me" 2>/dev/null || printf '%s' "$me");; esac  # `bash loop` found on PATH
+while [ -L "$me" ]; do l=$(readlink "$me"); case "$l" in /*) me=$l;; *) case "$me" in */*) me=${me%/*}/$l;; *) me=$l;; esac;; esac; done
+case "$me" in */*) here=${me%/*}; here=$(cd "${here:-/}" && pwd);; *) here=$PWD;; esac
+# A pattern of protected files is usable when grep -E takes it and it does not match an ordinary source path (`a|`, `()` or
+# `.*` match every file, and an edit to any file would read as "the agent edited a test"). The table ($2 set) must also
+# match the test names every version of it protects: one that lost its real patterns protects nothing, silently.
+protect_ok() {
+  local want=$'tests/test_x.py\ntest_x.py\npkg/x_test.go\nweb/a.spec.ts' m
+  [ -n "$1" ] || return 1
+  m=$(printf '%s\nsrc/main.c\n' "$want" | grep -E -e "$1" 2>/dev/null) || [ "$?" -eq 1 ] || return 1
+  case $'\n'"$m" in *$'\n'src/main.c) return 1;; esac
+  [ -z "${2:-}" ] || [ "$m" = "$want" ]
+}
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --verify) verify=${2:-}; shift $(($# > 1 ? 2 : 1));;
@@ -28,7 +43,7 @@ while [ "$#" -gt 0 ]; do
     --task) task=${2:-}; shift $(($# > 1 ? 2 : 1));;
     --parallel) parallel=${2:-}; shift $(($# > 1 ? 2 : 1));;
     --each) each=${2:-}; shift $(($# > 1 ? 2 : 1));;
-    --protect) protect=${2:-}; shift $(($# > 1 ? 2 : 1));;
+    --protect) protect=${2:-} protect_set=1; shift $(($# > 1 ? 2 : 1));;
     -h|--help) sed -n '2,13p' "$0"; exit 0;;
     *) printf 'loop: unknown option %s\n' "$1" >&2; exit 2;;
   esac
@@ -37,9 +52,16 @@ done
 for n in "$max" "$minutes" "$tail_n" "$parallel"; do case "$n" in ''|*[!0-9]*) printf 'loop: numeric options need integers\n' >&2; exit 2;; esac; done
 [ -z "$prompt_file" ] || [ -f "$prompt_file" ] || { printf 'loop: --prompt %s not found\n' "$prompt_file" >&2; exit 2; }
 [ "$parallel" -eq 0 ] || { [ -n "$each" ] && [ -n "$agent" ]; } || { printf 'loop: --parallel needs --each "CMD {}" and --agent\n' >&2; exit 2; }
+if [ -n "$protect_set" ]; then
+  protect_ok "$protect" || { printf 'loop: --protect needs a regular expression that grep -E accepts and that does not match an ordinary source path such as src/main.c (got: %s); nothing was run\n' "${protect:-nothing}" >&2; exit 2; }
+else
+  # The one table of test files (UAK-318). Only the value is taken: what the file prints goes nowhere, and a TF_PROTECT
+  # from the environment is not the table.
+  protect=$(exec 3>&1 >/dev/null 2>&1 </dev/null; unset TF_PROTECT; . "$here/lib/tests.sh"; printf '%s' "${TF_PROTECT:-}" >&3)
+  protect_ok "$protect" tests || { printf 'LOOP_STOP the table of test files is empty or unusable: %s/lib/tests.sh must define TF_PROTECT as a regular expression that grep -E accepts, that matches test files (tests/test_x.py, test_x.py, pkg/x_test.go, web/a.spec.ts) and not an ordinary source path such as src/main.c (missing, unreadable or edited?). Restore that file from the kit, or pass --protect REGEX; nothing was run.\n' "$here"; exit 3; }
+fi
 gd=$(git rev-parse --absolute-git-dir 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")
 mkdir -p "$gd/uak-out" 2>/dev/null || true
-here=$(cd "$(dirname "$0")" && pwd)
 run_id="loop-$(date +%s)-$$"
 log="$gd/uak-out/$run_id.log" out="$gd/uak-out/$run_id.verify" pf="$gd/uak-out/$run_id.prompt"
 start=$(date +%s) last_sig= same=0 i=0
@@ -48,7 +70,7 @@ uak() { [ -z "$task" ] || bash "$here/uak" "$@" >/dev/null 2>&1 || true; }
 last_line() { grep -v '^[[:space:]]*$' "$1" | tail -n 1 | cut -c 1-"${2:-120}"; }
 # Hash of the tracked test files: the verifier. New tests are fine; editing or deleting existing ones is not.
 tests_sig() {
-  git ls-files 2>/dev/null | grep -E "$protect" | while IFS= read -r f; do
+  git ls-files 2>/dev/null | grep -E -e "$protect" | while IFS= read -r f; do
     if [ -f "$f" ]; then printf '%s %s\n' "$f" "$(git hash-object -- "$f")"; else printf '%s deleted\n' "$f"; fi
   done | cksum | awk '{print $1}'
 }
@@ -146,7 +168,7 @@ while :; do
   UAK_PROMPT_FILE="$pf" bash -c "$agent" < "$pf" >> "$log" 2>&1 || printf 'agent exit %s\n' "$?" >> "$log"
   if [ "$(tests_sig)" != "$tests0" ]; then
     printf 'LOOP_STOP verifier edited: the agent changed or deleted an existing test (%s). Review it: git diff -- %s · log %s\n' \
-      "$(git diff --name-only HEAD 2>/dev/null | grep -E "$protect" | head -n 3 | tr '\n' ' ')" "$(git diff --name-only HEAD 2>/dev/null | grep -E "$protect" | head -n 1)" "$log"
+      "$(git diff --name-only HEAD 2>/dev/null | grep -E -e "$protect" | head -n 3 | tr '\n' ' ')" "$(git diff --name-only HEAD 2>/dev/null | grep -E -e "$protect" | head -n 1)" "$log"
     uak log "$task" --state BLOCKED "loop stopped: the agent edited an existing test; a human or reviewer decides"
     exit 3
   fi
