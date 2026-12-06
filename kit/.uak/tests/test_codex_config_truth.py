@@ -862,7 +862,8 @@ class ProofRun(object):
         except subprocess.TimeoutExpired:
             self.proc.kill()
             out, _ = self.proc.communicate()
-        self.out = out.decode("utf-8", "replace")
+        # Python on Windows prints CRLF: the block is read with LF line ends everywhere (run 47633923575).
+        self.out = out.decode("utf-8", "replace").replace("\r\n", "\n")
         if (self.state / "pids").is_file() and not self.pids:
             self.pids = [int(p) for p in (self.state / "pids").read_text(encoding="utf-8").split()]
         return self.out
@@ -886,9 +887,10 @@ class ProofRun(object):
         expect(not (self.home / "uak-codex-proof" / ".lock").exists(), "%s: the lock is gone" % self.label)
         expect(self.proc.returncode == rc, "%s: exit code %d: %s" % (self.label, rc, what))
         facts = self.facts()
-        expect(facts.get("codex_config") == codex_config, "%s: the block says codex_config = %s: %s" % (
-            self.label, codex_config, what))
-        expect(facts.get("codex_processes") == "none-left", "%s: the block says no process is left: %s" % (self.label, what))
+        expect(facts.get("codex_config") == codex_config, "%s: the block should say codex_config = %s, it says %s: %s" % (
+            self.label, codex_config, facts.get("codex_config", "nothing"), what))
+        expect(facts.get("codex_processes") == "none-left", "%s: the block should say codex_processes = none-left, it says "
+               "%s: %s" % (self.label, facts.get("codex_processes", "nothing"), what))
         return facts
 
 
@@ -1146,6 +1148,25 @@ def user_level_hooks_are_a_yes_or_no(r):
     return "/".join(seen)
 
 
+def the_block_is_read_with_either_line_end(r):
+    """Python on Windows prints the block with CRLF; the facts are read the same either way (run 47633923575)."""
+    block = "uak codex proof\nPASS exec ok 0.1s\nfact codex_config = restored\nfact codex_processes = none-left\n"
+    for label, raw in (("LF", block), ("CRLF", block.replace("\n", "\r\n"))):
+        run = ProofRun.__new__(ProofRun)
+        run.proc = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdout.buffer.write(sys.stdin.buffer.read())"],
+                                    stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        run.proc.stdin.write(raw.encode("utf-8"))
+        run.proc.stdin.close()
+        run.state, run.pids = r.scratch / "no-state", [1]
+        run.proc.stdin = None
+        run.finish()
+        facts = run.facts()
+        expect(facts == {"codex_config": "restored", "codex_processes": "none-left"},
+               "%s: the facts should be codex_config = restored and codex_processes = none-left, they are %s" % (label, facts))
+    return "LF and CRLF"
+
+
+TESTS += [the_block_is_read_with_either_line_end]
 TESTS += [the_writer_refuses_a_trailing_newline_and_a_step_outside_its_folder, user_level_hooks_are_a_yes_or_no,
           a_process_that_cannot_be_stopped_is_reported_never_restored, config_toml_is_put_back_through_its_path,
           one_run_at_a_time, signals_stop_every_process_before_the_restore, the_config_step_stops_codex_on_a_signal]
