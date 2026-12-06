@@ -154,7 +154,7 @@ def author():
     rc, out = sh("bash .uak/bin/wt new PROOF-001 --agent " + agent)
     if mode == "author-exits":
         sys.exit(1)
-    wt = re.search(r"^WT_READY: .* worktree (\S+)\s*$", out, re.M).group(1)
+    wt = re.search(r"^WT_READY: .* worktree (.+?)\s*$", out, re.M).group(1)
     go = "cd " + shlex.quote(wt) + " && "
     sh(go + "mkdir -p src tests && printf %s " + shlex.quote(TEST) + " > tests/test_greet.py", shown="write tests/test_greet.py")
     sh(go + "printf '%s\\n' 'def greet(name):' '    return \"\"' > src/greet.py", shown="write src/greet.py (a stub)")
@@ -435,7 +435,8 @@ def the_fixture_is_not_the_kits_claims(r):
         real = os.path.realpath(cwd)
         expect(real.startswith(root + os.sep) and not real.startswith(kit + os.sep),
                "a command ran outside the throwaway folder %s: %s (%s)" % (root, cwd, command))
-        for target in re.findall(r"\bcd '?([^ ']+)", command):
+        for target in re.findall(r"\bcd (?:'([^']+)'|([^ ']+))", command):
+            target = target[0] or target[1]  # a folder with a space in its name (a user called José Pérez) is quoted
             expect("project-wt" in target and kit.replace("\\", "/") not in target.replace("\\", "/"),
                    "a command moved to a folder that is not a worktree of the throwaway project: %s" % target)
     cwds = [l[1] for l in lines]
