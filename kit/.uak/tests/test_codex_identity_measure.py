@@ -121,19 +121,29 @@ def hooks_of(top, event, tool=""):
     return out
 
 
+def payload_file(r, text):
+    """The payload's bytes in a file of the scratch folder, piped to the hook from there: as an argument it would not
+    reach bash whole on Windows (Python joins the arguments into one command line; Git Bash's runtime splits it again
+    and drops the quotes of an argument with no space in it: a payload with no space lost its "model" key in CI)."""
+    fd, name = tempfile.mkstemp(prefix="payload-", suffix=".json", dir=str(r.scratch))
+    with os.fdopen(fd, "wb") as f:
+        f.write(text.encode("utf-8"))
+    return Path(name).as_posix()
+
+
 def run_event(r, top, event, text, env=None):
     """Every command .codex/hooks.json runs for EVENT, as Codex runs it (the session cwd, the payload on stdin)."""
     tool = json.loads(text).get("tool_name", "") if text.startswith("{") else ""
     results = []
     for command in hooks_of(top, event, tool):
-        res = r.run([r.bash, "-c", 'printf "%s" "$1" | ' + command, "_", text], cwd=top, env=quiet_env(**(env or {})),
-                    allowed=None, timeout=120)
+        res = r.run([r.bash, "-c", 'cat -- "$1" | ' + command, "_", payload_file(r, text)], cwd=top,
+                    env=quiet_env(**(env or {})), allowed=None, timeout=120)
         results.append((command, res))
     return results
 
 
 def start(r, top, text, **env):
-    return r.run([r.bash, "-c", 'printf "%s" "$1" | bash .uak/bin/hook session-start', "_", text], cwd=top,
+    return r.run([r.bash, "-c", 'cat -- "$1" | bash .uak/bin/hook session-start', "_", payload_file(r, text)], cwd=top,
                  env=quiet_env(**env), allowed=None, timeout=120)
 
 
@@ -160,7 +170,7 @@ def codex_is_told_by_its_session_variables(r):
     run_event(r, top, "PostToolUse", payload("PostToolUse", top, model=SCOUT))
     expect(state(top, "uak-model") == LEAD + "\n", "a subagent's tool call: expected %r, found %r" % (LEAD + "\n", state(top, "uak-model")))
     # An earlier Claude Code session in this worktree left its harness: a Codex payload names this session.
-    (top / ".git/uak-harness").write_text("claude-code\n", encoding="utf-8")
+    (top / ".git/uak-harness").write_bytes(b"claude-code\n")
     start(r, top, payload("SessionStart", top))
     expect(state(top, "uak-harness") == "codex\n", "an older session's file does not win over a Codex payload: expected "
            "codex, found %r" % state(top, "uak-harness"))
@@ -176,7 +186,7 @@ def codex_is_told_by_its_session_variables(r):
                "an escaped newline": '"gpt-6\\n- 2026 | forged | line"', "markdown": '"gpt-**6** [x](http://e.invalid)"',
                "5 kB": '"gpt-' + "a" * 5000 + '"', "a pipe": '"gpt-6.2-sol|forged"', "a NUL escape": '"gpt-6\\u0000x"'}
     for what, value in hostile.items():
-        (top / ".git/uak-model").write_text(LEAD + "\n", encoding="utf-8")
+        (top / ".git/uak-model").write_bytes((LEAD + "\n").encode("utf-8"))   # as the hook writes it: LF, on Windows too
         text = '{"session_id":"s-2","cwd":"%s","hook_event_name":"SessionStart","model":%s,"source":"startup"}' % (
             top.as_posix(), value)
         res = start(r, top, text)
@@ -380,7 +390,16 @@ def tokens_count_a_codex_session_on_its_task(r):
     expect(t.get("HACK-005", {}).get("input") == 5000 and t["HACK-005"]["output"] == 510,
            "a huge rollout: expected input 5000, output 510 on HACK-005, found %s" % t.get("HACK-005"))
     expect(took < 60, "a 30 MB rollout read in under 60 s: found %.1f s" % took)
-    return "once, twice, CRLF, cut, hostile, huge %.1f s" % took
+    # A project under a folder with a space and letters outside ASCII (a home named "José Pérez"; GitHub's runner temp
+    # folder is one): codex-rs writes the cwd as raw UTF-8 (serde_json), and the session counts on its task.
+    accent = mini(r, "José Pérez tok")
+    ahome, asessions = codex_home(r, "accent")
+    lines = rollout(wt_of(accent, "hack-001"), "019b0000-0000-7000-8000-000000000007", [(900, 400, 70)])
+    (asessions / "rollout-accent.jsonl").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+    t = rows_by(tokens(r, accent, ahome, "--json", "--by", "task"))
+    expect(t.get("HACK-001", {}).get("input") == 500 and t["HACK-001"]["output"] == 70,
+           "a project path with a space and accents: expected input 500, output 70 on HACK-001, found %s" % t)
+    return "once, twice, CRLF, cut, hostile, huge %.1f s, accents" % took
 
 
 # ---------------------------------------------------------------- pace
@@ -531,7 +550,7 @@ def claude_code_payloads_are_unchanged(r):
     expect((state(top, "uak-harness"), state(top, "uak-model")) == ("claude-code\n", "claude-opus-5-5\n"),
            "Claude Code: expected claude-code and claude-opus-5-5, found %r %r" % (state(top, "uak-harness"), state(top, "uak-model")))
     # Without CLAUDECODE an older file still wins (as before), and with none the payload's claude model decides.
-    (top / ".git/uak-harness").write_text("cursor\n", encoding="utf-8")
+    (top / ".git/uak-harness").write_bytes(b"cursor\n")
     start(r, top, cc)
     expect(state(top, "uak-harness") == "cursor\n", "a Claude payload keeps the older file: expected cursor, found %r" % state(top, "uak-harness"))
     (top / ".git/uak-harness").unlink()
@@ -593,6 +612,11 @@ def ts():
     return time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
 
 
+def dumps(value):
+    """JSON as codex-rs writes it (serde_json): a letter outside ASCII stays raw UTF-8, never a \\u escape; LF lines."""
+    return json.dumps(value, ensure_ascii=False)
+
+
 def bare_env():
     """The environment without any CODEX_ variable (CODEX_HOME too: here it is $HOME/.codex, as on the owner's Mac)."""
     return {k: v for k, v in os.environ.items() if not k.startswith("CODEX_")}
@@ -605,7 +629,7 @@ def hooks(event, payload, tool=""):
         if group.get("matcher") and not re.fullmatch(group["matcher"], tool):
             continue
         for hook in group["hooks"]:
-            subprocess.run([os.environ["STANDIN_BASH"], "-c", hook["command"]], input=json.dumps(payload), text=True,
+            subprocess.run([os.environ["STANDIN_BASH"], "-c", hook["command"]], input=dumps(payload).encode("utf-8"),
                            timeout=120, env=env, cwd=here, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
@@ -633,7 +657,7 @@ def session(prompt):
         "total_token_usage": USAGE, "last_token_usage": USAGE, "model_context_window": 400000},
         "rate_limits": {"limit_id": "codex", "primary": week, "secondary": None}}})
     hooks("Stop", dict(common, hook_event_name="Stop", turn_id="t1", stop_hook_active=False, last_assistant_message="done"))
-    out.write_text("".join(json.dumps(l) + "\n" for l in lines), encoding="utf-8")
+    out.write_bytes("".join(dumps(l) + "\n" for l in lines).encode("utf-8"))
 
 
 if argv == ["--version"]:
