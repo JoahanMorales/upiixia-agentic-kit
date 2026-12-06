@@ -1,7 +1,6 @@
-# estimated 2026-12-06 (new, UAK-328): 26 s wall on the loaded 6-core dev machine (load 8 to 12; about 230 calls of
-# rm_train_ci, rm_ci_required, rm_regenerate, rm_regen_declared, rm_genlib_claims and rm_prepare_candidate on local Git
-# and a stand-in gh, in parts side by side; the regenerations mostly sleep: rm_regen_run waits in steps of one second);
-# 60 s of CPU. ci 40 leaves room for macOS (x1.5); windows: test_gate_reasons_outside_text (UAK-323, the same harness)
-# measured 19.2 s linux, 65.2 s windows (x3.4), so about 26 x 3.4 = 90 s, with 20 % more; to be measured on CI
+# measured 2026-12-06 47625425769
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.4 s (47625425769, suite job 146005906439),
+# windows 103.4 s (47625425769, windows (2), job 146005906342, two runs: 103.4 and 101.7); macOS not measured in the
+# runs read: ci is the larger of the Linux rule (22) and the entry before (40, room for macOS)
 ci 40
-windows 110
+windows 130

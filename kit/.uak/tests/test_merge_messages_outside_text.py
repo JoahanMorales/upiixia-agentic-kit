@@ -594,14 +594,33 @@ def check_group(r, group, tag, awk, value, only=None):
     return n, fails
 
 
-def dirty_and_failed(r, group, minimum, only=None):
+def built(r, groups, tag):
+    """How many (case, awk) runs this system built for GROUPS with TAG: the names NTFS refuses and the mode cases are
+    left out on Windows, so the count depends on the system."""
+    every, _ = results(r)
+    return sum(len(c["awks"]) for g in groups for c in every[g].values() if c["tag"] == tag)
+
+
+def settle(total, want, floor, fails):
+    """Every case built was checked, at least FLOOR of them (a run that builds nothing never passes: the floors are below
+    what Windows builds), and none failed; a failure always says why."""
+    why = list(fails)
+    if total != want:
+        why.insert(0, "%d messages checked of the %d this system built" % (total, want))
+    if total < floor:
+        why.insert(0, "only %d messages were built and checked on this system; the floor is %d (the harness built too few)"
+                   % (total, floor))
+    expect(not why, "%d cases; %d failed:\n%s" % (total, len(why), "\n".join(why)))
+
+
+def dirty_and_failed(r, group, floor, only=None):
     total, fails = 0, []
     n, f = check_group(r, group, "d", "real", lambda raw: shown(r, raw), only)
     total, fails = total + n, fails + f
     for k in ("refuse", "leak"):
         n, f = check_group(r, group, "d", k, lambda raw, k=k: FIXED[k], only)
         total, fails = total + n, fails + f
-    expect(total >= minimum and not fails, "%d cases; %d failed:\n%s" % (total, len(fails), "\n".join(fails)))
+    settle(total, built(r, [group], "d"), floor, fails)
     return total
 
 
@@ -610,7 +629,7 @@ def train_messages_show_check_names_cleaned(r):
     a red that stands, a split, the green after a re-run (RM_TRAIN_TESTED), the forge unread, a wait for a running
     check), with a check named with a backtick pair, control bytes, a trailing "(log:", a bidi control, one backtick:
     each shown cleaned in main's sentence; under a refusing and a leaking cleaner, a fixed text and the same status."""
-    n = dirty_and_failed(r, "train-dirty", 40)
+    n = dirty_and_failed(r, "train-dirty", 36)
     return "%d train messages: the check's name cleaned, main's sentence around it" % n
 
 
@@ -618,7 +637,7 @@ def forge_answers_are_shown_cleaned(r):
     """What the forge answered: the listing of the failed runs unread (at the bound, to the human; before it, a wait),
     a refused re-run, the failed lines of the job sent back with the task, rm_ci_required's GH_UNREAD (an answer cut
     short) and gh's stderr (HTTP 502): each shown cleaned."""
-    n = dirty_and_failed(r, "forge-dirty", 30)
+    n = dirty_and_failed(r, "forge-dirty", 28)
     return "%d messages with the forge's answer cleaned" % n
 
 
@@ -626,7 +645,7 @@ def generated_file_names_and_commands_are_cleaned(r):
     """Every refusal of rm_regenerate (ran over, failed, moved HEAD, left files, changed other files, wrote in the
     clone, deleted the file, changed its mode) and rm_regen_declared (the same but the clone), and both of
     rm_genlib_claims (the path does not parse, another live claim holds it): name, command and files cleaned."""
-    n = dirty_and_failed(r, "files-dirty", 50)
+    n = dirty_and_failed(r, "files-dirty", 40)
     return "%d refusals: the generated file's name, its command and the files it left cleaned" % n
 
 
@@ -655,7 +674,7 @@ def a_name_ending_in_the_log_marker_hides_nothing(r):
         kept = read == msg if not c["prefix"] else read == msg[:msg.rindex(" (log: ")]
         if res["rc"] != "1" or not ok or not kept or MARK + " " in msg[:len(want) - (7 if c["prefix"] else 0)]:
             fails.append("%s (%s):\n  got  %s %r\n  want 1 %r\n  read %r" % (label, c["kind"], res["rc"], msg, want, read))
-    expect(n >= 8 and not fails, "%d cases; %d failed:\n%s" % (n, len(fails), "\n".join(fails)))
+    settle(n, built(r, ["special"], "m"), 7, fails)
     return "%d sentences with a name ending in the marker: the readers drop nothing of them" % n
 
 
@@ -701,7 +720,7 @@ def ordinary_names_give_mains_messages(r):
     for group in ("train-ordinary", "forge-ordinary", "files-ordinary"):
         n, f = check_group(r, group, "o", "real", lambda raw: raw)
         total, fails = total + n, fails + f
-    expect(total >= 80 and not fails, "%d cases; %d failed:\n%s" % (total, len(fails), "\n".join(fails)))
+    settle(total, built(r, ["train-ordinary", "forge-ordinary", "files-ordinary"], "o"), 70, fails)
     return "%d messages: main's bytes" % total
 
 
