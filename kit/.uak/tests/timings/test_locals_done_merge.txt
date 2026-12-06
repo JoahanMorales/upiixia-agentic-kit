@@ -1,3 +1,4 @@
-# measured 2026-12-05 (new): two cases on the real files, 0.3 s on a 6-core Linux machine (an estimate for CI and Windows, not measured there)
-ci 20
-windows 60
+# measured 2026-12-06 47605247754
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 1.0 s (47605247754), macos 2.9 s (47605247754), windows 1.5 s (47605247754)
+ci 5
+windows 4
