@@ -1,0 +1,4 @@
+# measured 2026-12-05 locally (Linux, 3 cases 1.9 s together), not yet on a CI run
+# rule: max x 1.25 rounded up, never less than max + 2 s; the first CI run sets the three systems
+ci 4
+windows 10
