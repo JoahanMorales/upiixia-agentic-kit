@@ -1,6 +1,7 @@
-# estimate 2026-12-06 (UAK-309, NOT measured in CI yet): the file took 12.6 s on Linux here (6 cores, alone; two cases, 399
-# functions called twice each). macOS is guessed at 2.5 x Linux (31 s, the ratio of test_locals_other_libs) and Windows at 9 x
-# Linux (113 s; the ratio of test_brief, the other bash-process-heavy file). Entries are the rule on those guesses: max x 1.25
-# rounded up, at least max + 2 s. Replace them with the maxima of the first full matrix run, as a `# rule:` line plus `# measured`.
+# measured 2026-12-06 47642529288
+# that run (UAK-309, its first matrix): Linux 9.2 s (two cases, 399 functions called twice) in run 47642534312; Windows about 119 s
+# (run 47642529288, windows (1): the first case ended on a failure after the whole pass, 110 s, plus 9 s for the second case);
+# macOS was cancelled before this file ran, so ci keeps the estimate of 2.5 x Linux x 1.25 (40) until a run measures macOS.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 9.2 s, windows 119 s, macOS not measured
 ci 40
-windows 142
+windows 149

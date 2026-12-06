@@ -62,6 +62,7 @@ SKIPPED = {
     "smoke_boot": "starts the product's server and curls it (a process and the network)",
     "smoke_stop": "stops the processes smoke_boot started (kill)", "init_smoke": "runs smoke_boot on a scratch product (processes, network)",
     "rm_train_build": "git clone of the repository into the candidate folder", "rm_train_run": "runs rm_train_build (git clone, the merge train)",
+    "kit_latest_ask": "git ls-remote --tags of the kit's own remote, in the background, stopped after 20 s (found on Windows CI, run 47642529288: a fixture cannot keep it offline on every system)",
     "fresh_state": "git fetch of the claims branch into a transaction folder, retried with sleep",
     "status_run": "fresh_state: fetches the claims branch", "land_run": "fresh_state: fetches the claims branch",
     "merge_run": "fresh_state: fetches the claims branch", "rm_coord_update": "fresh_state: fetches the claims branch",
