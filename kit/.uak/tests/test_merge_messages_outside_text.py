@@ -8,8 +8,9 @@ rm_regenerate and rm_regen_declared print a generated file's name and its comman
 files its command left; rm_genlib_claims prints the page's name. And "(log:" was neutralised only with its space, so a
 name ENDING in "(log:" that a sentence puts before a space completed the kit's log marker, and both readers (setup.py
 LOG_NOTE, dash.html) dropped what followed up to the next ")". Each value is now shown through rm_reason_text (CR and LF
-spaces, the kit's one cleaner lib/untrusted.sh, a backtick a quote, "(log:" without its colon whatever follows it); the
-verdicts are taken on the raw values, as before.
+spaces, the kit's one cleaner lib/untrusted.sh, a backtick a quote, "(log: " without its colon, and a "(log:" or "(log::"
+that ends the text without its colons: the only places it can meet a space); the verdicts are taken on the raw values,
+as before. A "(log:" followed by anything else is no note and stays, as on main (test_gate_reasons_way_out pins it).
 
   train_messages_show_check_names_cleaned    each message of rm_train_ci that names a check (RM_CI_RED, RM_TRAIN_FAILED,
                                              a running check) shows it cleaned, in main's sentence; under a cleaner that
@@ -182,12 +183,19 @@ MARK = "(log" + ":"
 # (name, posix only: a name NTFS refuses, needed as a file name by some case)
 DIRTY = ((PAIR, False), ("x" + ESC + "]0;owned" + BEL + "y", True), ("p" + MARK, True), ("a" + RLO + "b", False),
          ("one" + TICK + "tick", False))
-ORDINARY = (("plain-name", False), ("café menú", False), ("$HOME", False), ("a|b", True), ("x(y)[z]", False))
+ORDINARY = (("plain-name", False), ("café menú", False), ("$HOME", False), ("a|b", True), ("x(y)[z]", False),
+            ("k" + MARK + "v", True))
 VNAME = PAIR + " " + ESC + "[31m" + MARK
 RAW_BITS = (TICK, ESC, BEL, RLO, MARK + " ")
 # The readers' "(log: ...)" note: setup.py's LOG_NOTE and dash.html's two replace() calls (checked against both below).
 LOG_NOTE = re.compile(r"\s*\(log: [^)]*\)")
-COLONS = re.compile(r"\(log:+")
+END_MARK = re.compile(r"\(log:+$")
+
+
+def marker(t):
+    """"(log: " without its colon; a "(log:" or "(log::" that ends the text (the sentence may put a space after it)
+    without its colons. A "(log:" followed by anything else is no note and stays, as on main."""
+    return END_MARK.sub("(log", t.replace(MARK + " ", "(log "))
 
 _untrusted = {}
 
@@ -203,15 +211,15 @@ def untrusted(r):
 
 def shown(r, text):
     """What rm_reason_text shows of TEXT: CR and LF spaces, the kit's cleaner (untrusted.py gives untrusted.sh's bytes),
-    then a backtick a quote and "(log" without the colons after it, whatever follows them."""
+    then a backtick a quote, "(log: " without its colon and a "(log:" (or "(log::") at the end without its colons."""
     t = untrusted(r).clean(text.replace("\r", " ").replace("\n", " "))
-    return COLONS.sub("(log", t.replace(TICK, "'"))
+    return marker(t.replace(TICK, "'"))
 
 
 def shown_missing(r, text):
-    """What rm_prepare_candidate shows of the missing command: the cleaner, a backtick a quote, "(log" without the
-    colons after it, spaces at both ends trimmed."""
-    return COLONS.sub("(log", untrusted(r).clean(text).replace(TICK, "'")).strip(" ")
+    """What rm_prepare_candidate shows of the missing command: the cleaner, a backtick a quote, spaces at both ends
+    trimmed, then the marker as rm_reason_text neutralises it."""
+    return marker(untrusted(r).clean(text).replace(TICK, "'").strip(" "))
 
 
 # ---------------------------------------------------------------- main's sentences, the outside text as {UNIT}
@@ -397,7 +405,11 @@ def marker_cases():
            case("regdecl", D_FAILS + "boom(log (log: ", {"cmd": "echo 'boom%s:'; exit 3" % MARK, "gp": "gen/out.txt"},
                 {"gp": "gen/out.txt", "cmd": "echo 'boom%s:'; exit 3" % MARK}, prefix=True),
            case("glscope", GL_EXEMPT, {"p": "e2e/q" + MARK + ":"}, {"exempt": "e2e/q" + MARK + ":"}),
-           case("prep", P_MISSING, {"m": "q" + MARK + ":"}, {"missing": "q" + MARK + ":"})]
+           case("prep", P_MISSING, {"m": "q" + MARK + ":"}, {"missing": "q" + MARK + ":"}),
+           # And a "(log: " inside the text, as on main.
+           case("regdecl", D_FAILS + "boom(log q) (log: ", {"cmd": "echo 'boom%s q)'; exit 3" % MARK, "gp": "gen/out.txt"},
+                {"gp": "gen/out.txt", "cmd": "echo 'boom%s q)'; exit 3" % MARK}, prefix=True),
+           case("prep", P_MISSING, {"m": "r" + MARK + " s"}, {"missing": "r" + MARK + " s"})]
     out[1]["units"]["gp"] = "gen/out.txt"
     if os.name != "nt":
         out.append(case("regdecl", D_GONE, {"gp": "gen/%s" % n}, {"gp": "gen/%s" % n, "cmd": "rm -f -- 'gen/%s'" % n}))
@@ -640,10 +652,10 @@ def a_name_ending_in_the_log_marker_hides_nothing(r):
         ok = msg.startswith(want) if c["prefix"] else msg == want
         read = LOG_NOTE.sub("", msg)
         # What the reader leaves: the whole sentence; after rm_gate_log's line only the kit's own note is gone.
-        kept = read == msg if not c["prefix"] else (read == msg[:msg.rindex(" (log: ")] and read.endswith("boom(log"))
+        kept = read == msg if not c["prefix"] else read == msg[:msg.rindex(" (log: ")]
         if res["rc"] != "1" or not ok or not kept or MARK + " " in msg[:len(want) - (7 if c["prefix"] else 0)]:
             fails.append("%s (%s):\n  got  %s %r\n  want 1 %r\n  read %r" % (label, c["kind"], res["rc"], msg, want, read))
-    expect(n >= 6 and not fails, "%d cases; %d failed:\n%s" % (n, len(fails), "\n".join(fails)))
+    expect(n >= 8 and not fails, "%d cases; %d failed:\n%s" % (n, len(fails), "\n".join(fails)))
     return "%d sentences with a name ending in the marker: the readers drop nothing of them" % n
 
 
