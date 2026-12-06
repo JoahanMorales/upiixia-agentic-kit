@@ -4,7 +4,7 @@
 # At claim: a task in UI-Paths is told what to open before the first line of UI. Why (frontend audit, Oct 2026):
 # product-ui reached agents only when its description happened to match, and DESIGN.md was read by a few.
 ui_brief() {
-  local ui r
+  local ui= r=
   ui=$(coord_source_field UI-Paths -); [ -n "$ui" ] && [ "$ui" != - ] || return 0
   normalize_paths "$ui" > "$TXROOT/ui-paths" 2>/dev/null && normalize_paths "$PATHS" > "$TXROOT/ui-task" 2>/dev/null || return 0
   overlaps "$TXROOT/ui-task" "$TXROOT/ui-paths" || return 0
@@ -16,7 +16,7 @@ ui_brief() {
 # At claim: the task's tests and the red, before the first line of code. Why (v5.10, harness review): the agent heard
 # of the test-first gate only when done refused it, one round trip late; a rule reaches agents at the moment it applies.
 test_brief() { # [next]: only where the gate is on (next keeps its 15-line budget)
-  local policy names t
+  local policy= names= t=
   case "$(rm_task_value Test-First)" in no*|No*|off*) return 0;; esac
   policy=$(coord_source_field Test-First warn); t=$(rm_task_value Type)
   case "$t" in bug*|Bug*|fix*) [ "$policy" = no ] || policy=yes;; esac
@@ -33,7 +33,7 @@ test_brief() { # [next]: only where the gate is on (next keeps its 15-line budge
 # for 1280. `ui_gate --widths` only reads them: UI_WIDTHS ("1280 390"), UI_WIDTHS_SET (yes when the key is there) and, with
 # status 1, UI_WIDTHS_ERR when the value is not 1 to 6 whole numbers from 200 to 4000.
 ui_gate() {
-  local ui d f missing= short raw raw_ok tok w seen= shotwords
+  local ui= d= f= missing= short= raw= raw_ok= tok= w= seen= shotwords=
   if [ "${1:-}" = --widths ]; then
     UI_WIDTHS="1280 390" UI_WIDTHS_SET= UI_WIDTHS_ERR=; raw=
     if [ -f "$TXROOT/coord-source" ]; then CFG=@absent@; uak_cfg_scan UI-Widths < "$TXROOT/coord-source"; raw=$CFG; fi
@@ -87,7 +87,7 @@ ui_gate() {
 # Why (private sprint, v6.4.0): "critic.txt is about another commit" x3 in one night after docs and test commits.
 # $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths from ui_gate.
 critic_covers_tip() {
-  local tok full files
+  local tok= full= files=
   for tok in $(sed -n 's/^VERDICT: [A-Z]* *\([0-9a-f][0-9a-f]*\).*/\1/p' "$3" | head -n 1); do
     [ "${#tok}" -ge 7 ] || continue
     full=$(git -C "$2" rev-parse -q --verify "$tok^{commit}" 2>/dev/null) || continue
@@ -103,7 +103,7 @@ critic_covers_tip() {
 # optimize toward green; stuck on red they edit the assertion, add a skip or delete the test, and a test written after
 # the code passes by construction. Each rule is a check here, not a line of prose (lib/tests.sh).
 test_gate() { # $1 tip, $2 worktree
-  local range findings policy f names missing red sha reason ttype
+  local range= findings= policy= f= names= missing= red= sha= reason= ttype=
   [ -d "$2" ] || return 0
   range="origin/$BASE...$1"
   tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2>/dev/null
@@ -200,7 +200,7 @@ merge_names_task() { # ID PR_NUMBER
     END { exit !f }'
 }
 find_merge_commit() { # TIP
-  local tip=$1 base=refs/uak/base chain lo hi mid n c p pr ttree sub
+  local tip=$1 base=refs/uak/base chain= lo= hi= mid= n= c= p= pr= ttree= sub=
   MERGE_REC=unknown MERGE_WHY=
   pr=$(printf '%s' "$PR_URL" | sed -n 's#.*/pull/\([0-9][0-9]*\).*#\1#p')
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { MERGE_WHY="the task tip is not in the repository"; return 0; }
@@ -230,7 +230,7 @@ find_merge_commit() { # TIP
   # compares the trees and the subjects in that one pass (a process per commit made 2000 commits cost 1995 calls, 45 s).
   # The first single-parent commit with the tip's own tree, else the first non-root commit (a merge too) that names the task.
   # No cap: the walk is bounded by BASE --not TIP, and a window of the newest commits would pick the wrong "first" one.
-  local res bytree byname seen
+  local res= bytree= byname= seen=
   ttree=$(git -C "$TX" rev-parse "$tip^{tree}" 2>/dev/null)
   res=$(git -C "$TX" log --first-parent --reverse --format='%H %T %P%x09%s' "$base" --not "$tip" 2>/dev/null | awk -v tt="$ttree" -v id="$ID" -v pr="$pr" "$MERGE_NAMES_AWK"'
     { n = split(substr($0, 1, index($0, "\t") - 1), a, " "); if (n < 3) next
@@ -248,7 +248,7 @@ EOF_MERGE
 # A task nobody claimed (or whose claim never reached REVIEW) gets its record here, from the backlog and the branch
 # feat/<id> by the kit's own naming; the claim, if any, is released below with the rest.
 integrate_new_record() {
-  local pri paths
+  local pri= paths=
   load_task; pri=$PRIORITY; paths=$PATHS
   WL="worklog/WL-$NOW-$AGENT-$ID-$(basename "$TXROOT").md"
   BRANCH=feat/$(printf '%s' "$ID" | tr '[:upper:]' '[:lower:]')
@@ -265,7 +265,7 @@ integrate_new_record() {
 # Commits after the approved SHA that are ALREADY on the base: unreviewed code in main. Named (say + the event), never refused:
 # it is there already. Sets INT_UNREVIEWED.
 integrate_name_unreviewed() { # APPROVED_SHA TIP
-  local sha=$1 tip=$2 n=0 line sub
+  local sha=$1 tip=$2 n=0 line= sub=
   INT_UNREVIEWED=
   git -C "$TX" merge-base --is-ancestor "$sha" "$tip" 2>/dev/null || return 0
   while IFS=' ' read -r line sub; do
@@ -282,7 +282,7 @@ integrate_name_unreviewed() { # APPROVED_SHA TIP
 # SHA counts (the full approval_check, claims mode), the SHA must be on the task branch and be task work. UAK-092.
 # Why (UpiixSol, Nov 2026): "UPS-031 is in main (PR #50) but stays AVAILABLE: integrate blocked by an unmerged review commit".
 integrate_approved_ancestor() { # TIP; sets INT_SHA, RM_PROOF, APPROVED_BY; fails (and records nothing) otherwise
-  local tip=$1 sha tb n=0 line
+  local tip=$1 sha= tb= n=0 line=
   sha=$(field "$TX/reviews/$ID.md" SHA); INT_SHA=
   case "$sha" in ''|*[!0-9a-f]*) return 1;; esac
   [ "$sha" != "$tip" ] && git -C "$TX" cat-file -e "$sha^{commit}" 2>/dev/null || return 1
@@ -331,7 +331,7 @@ integrate_unreviewed_record() {
   say "NOTE integrate $ID: the code reached $BASE without a review (recorded Unreviewed: yes)"
 }
 integrate_mutate() {
-  local st= outside=no approval=none owner unreviewed=no rsha mrec deps d open= seen= one= were='it was' hline word=no INT_DEC=
+  local st= outside=no approval=none owner= unreviewed=no rsha= mrec= deps= d= open= seen= one= were='it was' hline= word=no INT_DEC=
   hline="UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate $ID --reason \"…\""
   # Why (UpiixSol): a human merged on GitHub while the owner agent was offline; the task sat in REVIEW and
   # blocked its dependents for hours. The proof is verifiable: an agent records it when the merged tip has a valid
@@ -476,7 +476,7 @@ done_pr_shape_check() {
 # --integrated, INTEGRATED after a human merge with a verified approval.
 # --pr none or the task's branch: only where no GitHub PR is reviewed (a non-GitHub remote, or Review-Mode: claims).
 done_no_pr_check() {
-  local mode remote
+  local mode= remote=
   [ "$PR_URL" = none ] || [ "$PR_URL" = "$task_branch" ] ||
     die "--pr $PR_URL is neither a PR URL nor this task's branch ($task_branch). With no GitHub PR: --pr none"
   remote=$(git -C "$ROOT" config --get "remote.$REMOTE.url" 2>/dev/null || true)
@@ -490,7 +490,7 @@ done_no_pr_check() {
 # gate, so its drift line says that instead of "you both edit it"; "Fix now" stays only while another UPSTREAM line does.
 # $1: the lines of map drift; prints them back. Every other line is unchanged.
 done_drift_generated() {
-  local line p g n cmd out= left=no gl
+  local line= p= g= n= cmd= out= left=no gl=
   case "$1" in *': you both edit it'*) ;; *) printf '%s\n' "$1"; return 0;; esac
   gl=$(git -C "$task_worktree" show "origin/$BASE:.uak/PROJECT.md" 2>/dev/null | uak_generated_list 2>/dev/null)
   [ -n "$gl" ] || { printf '%s\n' "$1"; return 0; }
@@ -520,7 +520,7 @@ EOF
 # worktree). "Fix now" stays only while another UPSTREAM line does. A task whose Paths name no row runs none of it.
 # $1: the lines of map drift (after done_drift_generated); prints them back.
 done_drift_rows() {
-  local line p out= left=no paths mb
+  local line= p= out= left=no paths= mb=
   case "$1" in *': you both edit it'*) ;; *) printf '%s\n' "$1"; return 0;; esac
   paths=$(rm_task_value Paths)
   case "$paths" in *'#'*row:*) ;; *) printf '%s\n' "$1"; return 0;; esac
@@ -557,7 +557,7 @@ EOF
 # caller's PATH), changes nothing: no tracked file, no new untracked file, HEAD where it was. The gate checks the merge
 # commit again; this only decides the warning. Prints " FILE" for each file that keeps it.
 done_genlib() { # $1 worktree, $2 tip
-  local wt=$1 tip=$2 f b cmd line head0 ok=yes bad= proof="$TXROOT/done-proof" tab
+  local wt=$1 tip=$2 f= b= cmd= line= head0= ok=yes bad= proof="$TXROOT/done-proof" tab=
   tab=$(printf '\t')
   git -C "$wt" show "origin/$BASE:.uak/PROJECT.md" > "$TXROOT/done-project" 2>/dev/null || : > "$TXROOT/done-project"
   uak_cfg_var "$TXROOT/done-project" Merge-Engine human; [ "$CFG" = ci ] || ok=no
@@ -602,7 +602,7 @@ done_genlib() { # $1 worktree, $2 tip
   printf '%s' "$bad"
 }
 done_region_check() { # $1 worktree, $2 tip
-  local c fork out
+  local c= fork= out=
   # The others: what each live task holds now (held_norm), not its whole Paths. It differs when a narrowed task freed a
   # region and the task that took it deletes or renames it (test_claim_narrow_readers, the_hand_in_reader_can_fail).
   awk -F'\t' '{ print "self\t" $1 "\t" $2 }' "$TXROOT/done-regions" > "$TXROOT/done-region-specs"
@@ -615,7 +615,7 @@ done_region_check() { # $1 worktree, $2 tip
     # The way out an author can take alone (UAK-279): the first region the sentences name that `uak extend` would take now,
     # by extend's own checks (extend_args, extend_mutate) run on the state this refusal leaves, up to the first write: a
     # copy of nothing, so the one rule judges the added path as the planned ones. Never offered when it does not pass.
-    local way="a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)." line cand n=0 rest
+    local way="a human amends its Paths (a new function or block is PATH#new:NAME; the whole file is PATH)." line= cand= n=0 rest=
     if [ "${DONE_EXTEND_OFFER:-yes}" = yes ]; then
       printf '%s\n' "$out" > "$TXROOT/done-region-out"
       while IFS= read -r line; do
@@ -666,7 +666,7 @@ held_value() { # normalized lines on stdin -> one Paths value ("path", "path#spe
     printf "%s%s%s", (n++ ? ", " : ""), p s, (NF > 1 ? "#" $2 : "") } END { if (n) printf "\n" }'
 }
 held_paths_var() { # $1 claim file: HP = what that live task holds now (a Paths value); HP_BACK=yes after a reject (HR_AT: its time)
-  local hp_f=$1 hp_nar hp_at hp_me hp_c hp_oid hp_line
+  local hp_f=$1 hp_nar= hp_at= hp_me= hp_c= hp_oid= hp_line=
   HP_BACK=no; held_static "$hp_f"; HP=$HS
   fv "$hp_f" Narrowed; hp_nar=$FV
   [ -n "$hp_nar" ] || return 0
@@ -698,7 +698,7 @@ held_norm() { held_paths_var "$1"; normalize_paths "$HP"; } # the same, one norm
 # Parts of the task's Paths (claim file $1) another live claim holds now, as "ENTRY<TAB>ID<TAB>OWNER" lines: after a
 # narrowing, what another task took since. Empty for a task that holds all of its Paths.
 held_lost() {
-  local hl_c hl_line hl_who
+  local hl_c= hl_line= hl_who=
   held_paths_var "$1"; normalize_paths "$HP" > "$TXROOT/lost-held" 2>/dev/null || return 0
   fv "$1" Paths; normalize_paths "$FV" > "$TXROOT/lost-mine" 2>/dev/null || return 0
   while IFS= read -r hl_line; do
@@ -717,7 +717,7 @@ held_lost() {
 # that was narrowed before (a second hand-in) is refused for a change in a part another live claim holds now. The
 # transaction's retries reuse the first reading of the branch (DONE_NARROW_KEY).
 done_narrow() { # $1 worktree, $2 tip
-  local wt=$1 tip=$2 why remote fork before holds c line
+  local wt=$1 tip=$2 why= remote= fork= before= holds= c= line=
   held_paths_var "$CLAIM"; before=$HP
   if [ "${DONE_NARROW_KEY:-}" != "$tip" ]; then
     DONE_NARROW_KEY=$tip; DONE_NARROW_OUT=; why=
@@ -765,7 +765,7 @@ done_narrow() { # $1 worktree, $2 tip
 # ready for an amend. $1 the holder's claim; $TXROOT/paths-request and $TXROOT/other-paths as check_collisions wrote them.
 # One fetch of the base and one of the holder's branch, in this checkout; never under UAK_PROBE (the caller checks).
 claim_way_out() {
-  local c=$1 hid hst hb tip fork out changed="nothing yet" e ref way name
+  local c=$1 hid= hst= hb= tip= fork= out= changed="nothing yet" e= ref= way= name=
   hid=$(field "$c" ID); hst=$(field "$c" State); hb=$(field "$c" Branch)
   ref="$REMOTE/$BASE"
   git -C "$ROOT" fetch -q "$REMOTE" "$BASE" > /dev/null 2>&1 || :
@@ -818,7 +818,7 @@ claim_way_out() {
 # changed inside its own regions call outside its Paths and Reads. Never refuses and never fails the hand-in; the
 # transaction's retries reuse the first answer. A task with no Reads and no regions runs none of it.
 done_reads() { # $1 worktree, $2 tip
-  local reads key lines sug fork
+  local reads= key= lines= sug= fork=
   DONE_READS_NOTE=
   reads=$(rm_task_value Reads)
   if [ -n "$reads" ]; then
@@ -857,7 +857,7 @@ READS?: your diff calls these and neither Paths nor Reads of $ID names them: a s
 # Depends on as the backlog has it now and of the commit it stands on (Ahead-On of $1, its claim or record), into DO_DEP and
 # DO_ST; fails when there is none. A Depends on added after the claim counts too: nothing is merged before what it needs.
 deps_open() { # $1 the claim or record of $ID
-  local on d deps
+  local on= d= deps=
   DO_DEP= DO_ST=
   fv "$1" Ahead-On; on=$FV
   deps=$(rm_task_value "Depends on"); [ -n "$deps" ] || deps=$(field "$RECORD" Depends)
@@ -871,7 +871,7 @@ deps_open() { # $1 the claim or record of $ID
 # reviewed as the dependency and not under this review, and the diff that is. $1 a repository with the task's history, $2
 # its tip; RECORD is the task's record.
 ahead_commits_note() {
-  local on ac db st m list n what dt kept rc
+  local on= ac= db= st= m= list= n= what= dt= kept= rc=
   AHEAD_NOTE= AHEAD_KEPT=
   fv "$RECORD" Ahead-On; on=$FV; [ -n "$on" ] || return 0
   fv "$RECORD" Ahead-Commit; ac=$FV
@@ -906,7 +906,7 @@ ahead_commits_note() {
 # rewrite): its base becomes that commit (Task-Base), the outcome is recorded (Ahead-Result: paid, with the redos), and
 # the hand-in names the dependency's commits as not under review (DONE_AHEAD).
 done_ahead_gate() { # $1 tip, $2 worktree
-  local on ac m n since way f take first= w="Wait once"
+  local on= ac= m= n= since= way= f= take= first= w="Wait once"
   DONE_AHEAD= DONE_AHEAD_REV=
   fv "$CLAIM" Ahead-On; on=$FV; fv "$CLAIM" Ahead-Commit; ac=$FV
   # A new hand-in of $on that $ID has not taken in (UAK-233): while $on is not merged, done asks for it first, before
@@ -946,7 +946,7 @@ done_ahead_gate() { # $1 tip, $2 worktree
 # take in (Ahead-Take; uak next repeats it until it is merged in, the heartbeat records it). A second hand-in of the same
 # commit tells nobody.
 done_ahead_notify() { # $1 the handed-in commit, $2 the worktree of $ID
-  local c cid cur ow rec st br after= gone=
+  local c= cid= cur= ow= rec= st= br= after= gone=
   DONE_AHEAD_TOLD=
   br=$(field "$RECORD" Branch)
   [ "$(field "$TX/reviews/$ID.md" Verdict)" != reject ] || after=" after a reject"
@@ -1026,7 +1026,7 @@ done_mutate() {
     # files outside their Paths each cost a review round and two red gate runs.
     # What the branch changes against the base it last merged (three dots), as the gate sees it, with the gate's
     # exemptions for new files (Additive-Paths, empty files).
-    local outside= f fe add=- tab
+    local outside= f= fe= add=- tab=
     normalize_paths "$(rm_task_value Paths)" > "$TXROOT/done-paths" 2>/dev/null || : > "$TXROOT/done-paths"
     # Regions (UAK-204): a file the task holds only by regions is checked line by line below, not as a whole path.
     tab=$(printf '\t'); grep "$tab" "$TXROOT/done-paths" > "$TXROOT/done-regions" || :
@@ -1036,7 +1036,7 @@ done_mutate() {
     [ "$add" = - ] || normalize_paths "$add" > "$TXROOT/done-additive" 2>/dev/null || : > "$TXROOT/done-additive"
     # Generated: files (UAK-148) of the BASE's PROJECT.md (never the branch's): not out of scope unless a shared resource of
     # the human. The gate checks their content against the command, so there is nothing to revert. One normalized path a line.
-    local gp1 gx glib lp1 gm0 gm1
+    local gp1= gx= glib= lp1= gm0= gm1=
     : > "$TXROOT/done-genlib"; : > "$TXROOT/done-exempt"
     git -C "$task_worktree" show "origin/$BASE:.uak/PROJECT.md" 2>/dev/null | uak_generated_list > "$TXROOT/done-gen" 2>/dev/null || : > "$TXROOT/done-gen"
     cut -f1 "$TXROOT/done-gen" | sort | uniq -u > "$TXROOT/done-genpaths"
@@ -1079,7 +1079,7 @@ done_mutate() {
   # carries (REVIEW_NOTE is read only there, in this command), so the review judges the extensions too.
   status_extended "$RECORD"; [ -z "$EXT_LINE" ] || REVIEW_NOTE="$REVIEW_NOTE${REVIEW_NOTE:+ · }$EXT_LINE"
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
-    local cfiles ctasks
+    local cfiles= ctasks=
     cfiles=$(git -C "$task_worktree" diff --name-only "$(field "$RECORD" Task-Base)" "$tip" 2>/dev/null | head -n 30)
     ctasks=$( [ -z "$cfiles" ] || (cd "$task_worktree" && bash "$UAK_BIN/map" impact --tasks --backlog "$BACKLOG" $cfiles 2>/dev/null) | grep -v "^$ID\$" |
       while IFS= read -r t; do [ -f "$TX/claims/$t.md" ] && printf '%s ' "$t"; done)
@@ -1091,7 +1091,7 @@ done_mutate() {
   # Upstream drift at the moment of shipping: the base changed what this branch edits or imports since it last
   # synced (the merge gate would find it later, after a review). Why: STORM, arXiv 2605.20563.
   if [ "$STATE" = REVIEW ] && [ -d "$task_worktree" ] && [ -f "$UAK_BIN/map" ]; then
-    local drift
+    local drift=
     drift=$(cd "$task_worktree" && git fetch -q origin "$BASE" 2>/dev/null && bash "$UAK_BIN/map" drift --ref "origin/$BASE" 2>/dev/null | head -n 4)
     [ -z "$drift" ] || drift=$(done_drift_generated "$drift")
     [ -z "$drift" ] || drift=$(done_drift_rows "$drift")
