@@ -1,7 +1,8 @@
 # Subagent orchestration: fast swarms, a balanced lead, a strong advisor
 
 Goal: the best result per token, in every harness. The strongest model wakes up only where judgment changes the
-outcome. Verified 2026-11-10 against the Claude Code, Codex, Cursor and Gemini CLI docs. Prices and plans: `COSTS.md`.
+outcome. Verified 2026-11-10 against the Claude Code, Codex, Cursor and Gemini CLI docs; Codex re-read 2026-12-06.
+Prices and plans: `COSTS.md`.
 
 ## Tiers (harness-neutral)
 | Tier | Claude Code | Codex | Cursor | Gemini CLI | Does |
@@ -10,8 +11,9 @@ outcome. Verified 2026-11-10 against the Claude Code, Codex, Cursor and Gemini C
 | **balanced** (lead) | Sonnet 5.5 | GPT-6.1 Sol (`gpt-6.1-sol`) | your model (`inherit`) | your model (`inherit`) | owns the task: plans, edits, runs Verify, decides; reviewers |
 | **strong** (advisor) | Opus 5.5 | GPT-6 Astra (`gpt-6-astra`) | `claude-opus-5[effort=high]` | `gemini-3.1-pro-preview` | 3 checkpoints and security reviews; never swarms |
 
-GPT-5.6 family (still rolling out, older accounts): Sol is strong, Terra is balanced, Luna is fast. Replace the IDs in
-`.codex/config.toml` and `.codex/agents/*.toml`. The guard already maps both families to the right tier.
+Codex's models page (learn.chatgpt.com/docs/models, 2026-12-06) also lists GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1
+Terra; the 5.x models are retired. To use one, replace the IDs in `.codex/config.toml` and `.codex/agents/*.toml`
+(prices in `COSTS.md`): the guard maps every Astra to strong, every Sol and Terra to balanced and Luna to fast.
 
 The same 6 subagents exist in every harness. `scripts/gen_harness.py` generates them from `.claude/agents/*.md`:
 | Agent | Tier | Read-only | Use |
@@ -22,6 +24,11 @@ The same 6 subagents exist in every harness. `scripts/gen_harness.py` generates 
 | `design-critic` | balanced | yes | UI screenshots vs DESIGN.md |
 | `security-reviewer` (marathon) | strong | yes | auth, data, payments, uploads |
 | `uak-architect` | strong | yes | the 3 checkpoints from a compact packet |
+
+Read-only is enforced by Claude Code (`disallowedTools`), Cursor (`readonly`) and Gemini CLI (no write tools), but
+Codex does not enforce it: Codex reads no `sandbox_mode`, `approval_policy`, `model_provider` or `mcp_servers` in a
+custom agent file (its subagents page), so a Codex subagent runs with the parent session's sandbox. The kit writes no
+`sandbox_mode` there; each of these agents' instructions says it must not edit and that Codex does not enforce it.
 
 ## The 3 checkpoints (the only times the strong tier is consulted)
 1. **Plan lock**, before a plan that touches more than 2 files or any contract. Check for missing auth or data
@@ -93,8 +100,10 @@ Re-run on 2026-10-09 with v4.1 and pacing set to `critical` (`uak pace set 95 --
 `claude-sonnet-5-5`, the scout on `claude-haiku-5-5`, the guard allowed exactly one fast subagent and logged
 `fast uak-scout`, and the total was 0.12 USD.
 
-The Codex, Cursor and Gemini files follow their official schemas (validated as TOML/JSON in CI). Their guard
-payloads are covered by `test_v41.py`. They have not yet had a paid live run: report results with `uak bb add`.
+The Codex files are checked in CI against Codex's own configuration schema (`test_codex_config_truth.py`, a copy
+taken 2026-12-06); the Cursor and Gemini files follow their official schemas (validated as TOML/JSON in CI). Their
+guard payloads are covered by `test_v41.py`. A live Codex run is one command on a computer with Codex signed in, from
+the kit's repository: `python3 scripts/codex_proof.py config`. Report other results with `uak bb add`.
 
 ## Context hygiene (the cheapest tokens are the ones never re-sent)
 Every tool output stays in the context and is re-sent on every later turn. At Reap (Oct 2026) agents ran `inbox`

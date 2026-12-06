@@ -25,6 +25,9 @@ KIT = Path(__file__).resolve().parents[1] / "kit"
 CLAUDE_TIER = {"haiku": "fast", "sonnet": "balanced", "opus": "strong"}
 TIERS = {
     # tier:    (codex model, codex effort, cursor model, gemini model)
+    # Codex re-read 2026-12-06 (UAK-329) on learn.chatgpt.com/docs/models: gpt-6.2-astra, gpt-6.2-sol, gpt-6-astra,
+    # gpt-6.1-sol, gpt-6.1-terra and gpt-6-luna are listed, the GPT-5.x family is retired; the three below are listed.
+    # Moving balanced or strong to the 6.2 models is the owner's price decision (learn.chatgpt.com/docs/pricing).
     "fast": ("gpt-6-luna", "low", "composer-2.5[]", "gemini-3-flash-preview"),
     "balanced": ("gpt-6.1-sol", "medium", "inherit", "inherit"),
     "strong": ("gpt-6-astra", "high", "claude-opus-5[effort=high]", "gemini-3.1-pro-preview"),
@@ -63,18 +66,24 @@ def toml_str(s):
     return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
+# Codex reads no sandbox_mode, approval_policy, model_provider or mcp_servers in a custom agent file: the subagent runs
+# with the parent session's sandbox (learn.chatgpt.com/docs/agent-configuration/subagents, read 2026-12-06, UAK-329).
+# So no sandbox_mode is written, and an agent that must not edit is told so, and that nothing enforces it under Codex.
 def codex(meta, body, tier):
     model, effort, _, _ = TIERS[tier]
     effort = {"low": "low", "medium": "medium", "high": "high"}.get(meta.get("effort", ""), effort)
-    sandbox = "read-only" if no_exec(meta) else "workspace-write"
     body = body.rstrip()
+    if readonly(meta):
+        rule = (", and you run only commands that read" if no_exec(meta) else
+                " yourself; the commands your instructions name may write their own output")
+        body = ("You must not edit, create or delete any file" + rule + ". Codex does not enforce this for a subagent (it runs "
+                "with the parent session's sandbox): it is your rule.\n" + body)
     return "\n".join([
         "# " + HEADER.format(name=meta["name"]),
         f"name = {toml_str(meta['name'])}",
         f"description = {toml_str(meta['description'])}",
         f"model = {toml_str(model)}",
         f"model_reasoning_effort = {toml_str(effort)}",
-        f"sandbox_mode = {toml_str(sandbox)}",
         'developer_instructions = """',
         body.replace('"""', "'''"),
         '"""',

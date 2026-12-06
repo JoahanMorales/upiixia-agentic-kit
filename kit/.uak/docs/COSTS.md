@@ -1,7 +1,8 @@
 # Costs, plans and pacing
 
-Verified 2026-10-09 against the official pages linked at the end. Prices change: run `uak pace` for your real
-remaining budget instead of trusting this table.
+Verified 2026-10-09 against the official pages linked at the end; the Codex rows re-read 2026-12-06 (the 5.6 models
+left Codex's picker on 2026-12-02). Prices change: run `uak pace` for your real remaining budget instead of trusting this
+table.
 
 ## API prices (USD per 1M tokens)
 | Harness | Tier | Model | Input | Cache read | Output | vs fast |
@@ -13,13 +14,14 @@ remaining budget instead of trusting this table.
 | Codex | fast | GPT-6 Luna | 2.5 cr | 0.25 cr | 12.5 cr | 1× |
 | Codex | balanced | GPT-6.1 Sol | 50 cr | 2.5 cr | 250 cr | 20× |
 | Codex | strong | GPT-6 Astra | 250 cr | 25 cr | 1,250 cr | 100× |
-| Codex/Cursor | fast | GPT-5.6 Luna | 0.20 | 0.02 | 1.20 | 1× |
-| Codex/Cursor | balanced | GPT-5.6 Terra | 2 | 0.20 | 12 | 10× |
-| Codex/Cursor | strong | GPT-5.6 Sol (promo to Nov 21) | 4 | 0.40 | 20 | 17–20× |
+| Codex | other | GPT-6.1 Terra (not a kit tier) | 25 cr | 1.25 cr | 125 cr | 10× |
+| Codex | other | GPT-6.2 Sol (not a kit tier) | 50 cr | 2.5 cr | 250 cr | 20× |
+| Codex | other | GPT-6.2 Astra (not a kit tier) | 200 cr | 10 cr | 1,000 cr | 80× |
 | Cursor | fast | Composer 2.5 (Cursor pool) | 0.50 | 0.20 | 2.50 | — |
 
-`cr` = Codex credits (the unit OpenAI publishes for GPT-6 models in Codex). Fast mode costs 2× (GPT-5.6 in Cursor) or
-more (`claude-opus-5-5-fast`: 8/40).
+`cr` = Codex credits (the unit OpenAI publishes for GPT-6 models in Codex). The models page recommends GPT-6.2 Astra
+and GPT-6.2 Sol; the kit's Codex tiers are the fast, balanced and strong Codex rows (`TIERS` of scripts/gen_harness.py
+in the kit's repository), and moving a tier to another model is a price decision for the team. Fast mode costs more (`claude-opus-5-5-fast`: 8/40).
 
 **Rule of thumb.** One strong subagent costs as much as 40 to 100 fast ones. Haiku 5.5 is cheap only under 100k
 prompt tokens: a scout that reads 30 files crosses it and costs 5×. That is why scouts return 15 lines or fewer.

@@ -1,0 +1,3 @@
+# UAK-329: estimate until measured: one real install.sh and one stand-in run of step config (2.6 s on a loaded 6-core Linux machine; install.sh costs about 7 s on Windows)
+ci 10
+windows 45
