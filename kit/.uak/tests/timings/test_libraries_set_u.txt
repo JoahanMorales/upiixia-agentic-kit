@@ -1,0 +1,6 @@
+# estimate 2026-12-06 (UAK-309, NOT measured in CI yet): the file took 12.6 s on Linux here (6 cores, alone; two cases, 399
+# functions called twice each). macOS is guessed at 2.5 x Linux (31 s, the ratio of test_locals_other_libs) and Windows at 9 x
+# Linux (113 s; the ratio of test_brief, the other bash-process-heavy file). Entries are the rule on those guesses: max x 1.25
+# rounded up, at least max + 2 s. Replace them with the maxima of the first full matrix run, as a `# rule:` line plus `# measured`.
+ci 40
+windows 142
