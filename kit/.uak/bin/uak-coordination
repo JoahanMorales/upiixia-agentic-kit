@@ -3,7 +3,7 @@
 # Why: the remote publishes decisions and deadlines with CAS evidence.
 
 coord_read() {
-  local coord_line coord_prefix="$2: "
+  local coord_line= coord_prefix="$2: "
   [ -f "$1" ] || return 0
   while IFS= read -r coord_line; do
     coord_line=${coord_line%$'\r'}
@@ -11,7 +11,7 @@ coord_read() {
   done < "$1"
 }
 coord_put() {
-  local coord_line coord_seen=no coord_prefix="$2: "
+  local coord_line= coord_seen=no coord_prefix="$2: "
   {
     while IFS= read -r coord_line; do
       case "$coord_line" in "$coord_prefix"*) printf '%s\n' "$2: $3"; coord_seen=yes;; *) printf '%s\n' "$coord_line";; esac
@@ -33,7 +33,7 @@ coord_cfg() {
 }
 # coord_rv FILE KEY: coord_read into coord_r, no subshell.
 coord_rv() {
-  local coord_line coord_prefix="$2: "
+  local coord_line= coord_prefix="$2: "
   coord_r=
   [ -f "$1" ] || return 0
   while IFS= read -r coord_line; do
@@ -137,7 +137,7 @@ coord_init() {
   # Timing keys read with coord_config (presence, stalls, review offers, merge adoption): PROJECT.md wins, then what
   # claims already had. Why: they were read from meta/config.md but never written there, so setting them in
   # PROJECT.md (as CLI.md says) did nothing.
-  local coord_k coord_timing=
+  local coord_k= coord_timing=
   for coord_k in Presence-Seconds:1800 Stall-Seconds:5400 Review-Offer-Seconds:900 Merge-Adopt-Seconds:1200; do
     coord_cfg "${coord_k%%:*}" "${coord_k#*:}"; uak_cfg_var "$TXROOT/coord-source" "${coord_k%%:*}" "$coord_v"; coord_v=$CFG
     coord_uint "${coord_k%%:*}" "$coord_v"; coord_timing="$coord_timing${coord_k%%:*}: $coord_v
@@ -178,7 +178,7 @@ coord_receipt() {
 }
 coord_apply_decision() {
   # CLI globals stay intact when tick processes another task.
-  local ID RECORD CLAIM WL STATE coord_dfile=$1 coord_doption=$2 coord_dwhy=$3 coord_duntil coord_dnext coord_dstats
+  local ID= RECORD= CLAIM= WL= STATE= coord_dfile=$1 coord_doption=$2 coord_dwhy=$3 coord_duntil= coord_dnext= coord_dstats=
   ID=$(coord_read "$coord_dfile" Task); RECORD=$(task_file); CLAIM=$(claim_file)
   [ -f "$RECORD" ] && [ -f "$CLAIM" ] || return 0
   [ "$(coord_read "$RECORD" Owner)" = "$(coord_read "$coord_dfile" Owner)" ] || return 0
@@ -314,7 +314,7 @@ coord_freeze_allowed() {
   [ -f "$TX/backlog/ALLOW.md" ] && grep -q "^- $ID |" "$TX/backlog/ALLOW.md"
 }
 coord_allow_mutate() {
-  local coord_ids= coord_a coord_c
+  local coord_ids= coord_a= coord_c=
   [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "allow is a human decision: UAK_HUMAN=NAME bash .uak/bin/uak allow ID --reason TEXT."
   [ -n "$WHY_TEXT" ] || die "allow needs --reason TEXT (recorded in DECISIONS.md)."
   if [ "$ALLOW_INFLIGHT" = yes ]; then
@@ -362,7 +362,7 @@ coord_session() {
 coord_who() {
   [ -z "${coord_who_done:-}" ] || return 0
   coord_who_done=yes coord_harness=${UAK_HARNESS:-} coord_model=${UAK_MODEL:-}
-  local l= w v f n; coord_gd= coord_rej= coord_keep=
+  local l= w= v= f= n=; coord_gd= coord_rej= coord_keep=
   # This worktree's git dir with builtins only (a linked worktree's .git is a file "gitdir: PATH"): no process on the hot path.
   if [ -d "$ROOT/.git" ]; then coord_gd=$ROOT/.git
   elif [ -f "$ROOT/.git" ]; then
@@ -399,12 +399,12 @@ coord_who() {
 }
 # A field of a record read with builtins (coord_read forks awk; this runs on every event).
 coord_bi_read() {
-  coord_bi_v=; local l
+  coord_bi_v=; local l=
   while IFS= read -r l || [ -n "$l" ]; do case "$l" in "$2: "*) coord_bi_v=${l#"$2: "}; return 0;; esac; done < "$1"
 }
 # The task record lists participants by role, once each: author, reviewer (with the verdict), merged-by, integrated-by, human.
 coord_participant() {
-  local role entry
+  local role= entry=
   case "$CMD" in
     review) [ -n "${REVIEW_VERDICT:-}" ] || return 0; role=reviewer;;
     merge) role=merged-by;; integrate) role=integrated-by;;
@@ -561,7 +561,7 @@ coord_clock() {
   elif command -v gh >/dev/null 2>&1 && printf '%s\n' "$REMOTE_URL" | grep -Eq '(^|[/:@])github\.com[:/]'; then
     # The drift of this machine's clock changes slowly: one GitHub call per hour, not one per status/next
     # (each call was ~1 s of a 12 s `uak next`).
-    local cache skew_at=0 skew=
+    local cache= skew_at=0 skew=
     cache="$(git -C "$ROOT" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)/uak-clock"
     [ ! -f "$cache" ] || read -r skew_at skew < "$cache" || skew_at=0
     case "$skew_at$skew" in *[!0-9-]*|'') skew_at=0;; esac
@@ -600,7 +600,7 @@ coord_candidate() {
   fi
   coord_gate check_owners || return 1
   coord_gate check_dependencies || return 1
-  local coord_oid coord_oow
+  local coord_oid= coord_oow=
   for coord_other in "$TX"/claims/*.md; do
     [ -f "$coord_other" ] || continue
     held_norm "$coord_other" > "$TXROOT/coord-paths" || return 1
@@ -613,7 +613,7 @@ coord_candidate() {
 # "ID PR" of the review this agent should do, into coord_rc: one offered to it by name first, then any REVIEW task of
 # another owner with no verdict on its tip and nobody reviewing that SHA right now.
 coord_review_candidate() {
-  local f rid rv tip lk lu mine= any= st ow ams best bup
+  local f= rid= rv= tip= lk= lu= mine= any= st= ow= ams= best= bup=
   coord_rc= coord_ram=
   [ -n "$AGENT" ] || return 0
   for f in "$TX"/claims/*.md; do
@@ -676,7 +676,7 @@ coord_review_candidate() {
 # Why (a solo marathon project, Oct 2026): two hours of "No eligible candidate" with no reason; the reasons were an
 # unapproved backlog and an OWNERS row, both one line to fix.
 coord_why() {
-  local id w l ids= n=0 first=
+  local id= w= l= ids= n=0 first=
   if [ ! -f "$BACKLOG" ] || ! grep -q '^## [A-Z][A-Z0-9]*-[0-9]' "$BACKLOG"; then
     say "Why: the backlog has no tasks (.uak/TASKS.md on $BASE, or uak plan on claims). The human plans first: /uak-plan."
     return 0
@@ -695,7 +695,7 @@ coord_why() {
 }
 coord_next() {
   [ -z "$AGENT" ] || identity
-  local coord_lack=' ' coord_pass coord_vf coord_vv coord_kv= coord_lv= coord_ids= coord_l coord_pri coord_rst coord_wt coord_until coord_ow coord_np= coord_npn=0 coord_npm=0
+  local coord_lack=' ' coord_pass= coord_vf= coord_vv= coord_kv= coord_lv= coord_ids= coord_l= coord_pri= coord_rst= coord_wt= coord_until= coord_ow= coord_np= coord_npn=0 coord_npm=0
   # Each worktree runs the kit copy of its own branch: a branch from before an upgrade keeps the old engine.
   # Why (MLB hackathon): 37 black box events came from v4.2.1 days after main moved to v5.0.0.
   if git -C "$TX" show refs/uak/config:.uak/VERSION > "$TXROOT/base-version" 2>/dev/null; then
