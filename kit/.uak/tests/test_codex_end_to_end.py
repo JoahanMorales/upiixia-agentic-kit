@@ -119,6 +119,7 @@ def sh(command, cwd=None, shown=None):
     done = subprocess.run([bash, "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.STDOUT, timeout=300)
     out = done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    note("outputs.log", "%s $ %s -> %s\n%s" % (role, command[-200:], done.returncode, out[-1500:]))
     emit({"type": "item.completed", "item": {"id": "item_%d" % len(command), "type": "command_execution",
                                              "command": "bash -lc " + shlex.quote(shown or command),
                                              "aggregated_output": out[-1500:], "exit_code": done.returncode,
@@ -224,7 +225,12 @@ elif argv[:1] == ["exec"]:
             time.sleep(0.1)
     wait = float(dict(p.split(":") for p in os.environ.get("STANDIN_SLEEP", "").split(",") if p).get(role, 0))
     time.sleep(wait)
-    {"author": author, "reviewer": reviewer}[role]()
+    try:
+        {"author": author, "reviewer": reviewer}[role]()
+    except Exception:  # a crash of the stand-in itself is kept for the test's failure message (Codex's stderr is not read)
+        import traceback
+        note("crash.txt", role + ": " + traceback.format_exc())
+        raise
 else:
     print("stand-in codex: unknown command %s" % argv, file=sys.stderr)
     sys.exit(2)
@@ -324,6 +330,14 @@ class Run(object):
         self.proc, self.out = None, ""
         self.kit_before = self.kit_status()
 
+    def why(self):
+        """What the stand-in saw when a run fails: its crash and the last outputs of the commands it ran."""
+        texts = []
+        for name, tail in (("crash.txt", 2000), ("outputs.log", 3000)):
+            f = self.state / name
+            texts.append("%s:\n%s" % (name, f.read_text(encoding="utf-8", errors="replace")[-tail:] if f.exists() else "(none)"))
+        return "\n".join(texts)
+
     def kit_status(self):
         done = subprocess.run([self.r.git, "-C", str(self.r.package.parent), "status", "--porcelain", "--untracked-files=all"],
                               capture_output=True, text=True)
@@ -402,6 +416,8 @@ def happy(r):
         leak = " ".join([piece("sk-", "proj-", "Q7mZ2xR9", "kT4vW8nB", "3yH6pL1c"), piece(str(r.scratch / "e2e-home-x"), "/notes"),
                          piece("dev", "@", "example", ".com"), "the", "greeting", "works"])
         _RUNS["happy"] = Run(r, "e2e-happy", leak=leak, sleeps="author:1.5,reviewer:0.4").go()
+        if _RUNS["happy"].proc.returncode:
+            print("the happy run failed, the stand-in saw:\n" + _RUNS["happy"].why(), flush=True)
     return _RUNS["happy"]
 
 
@@ -442,7 +458,7 @@ def the_fixture_is_not_the_kits_claims(r):
 
 def a_stand_in_author_and_reviewer_reach_the_merge(r):
     run = happy(r)
-    what = "rc %s\n%s" % (run.proc.returncode, run.out[-3000:])
+    what = "rc %s\n%s\n%s" % (run.proc.returncode, run.out[-3000:], run.why() if run.proc.returncode else "")
     expect(run.proc.returncode == 0, "the step passes against the stand-in: " + what)
     data = run.data()
     names = [s["name"] for s in data["steps"]]
