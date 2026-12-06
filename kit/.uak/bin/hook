@@ -172,6 +172,10 @@ bb_flush_job() {
   TMPDIR=${t:-${TMPDIR:-/tmp}} bash .uak/bin/bb flush --quiet
   [ -z "$t" ] || rm -rf "$t"
 }
+# UAK-332: in a worktree whose session start recorded Codex, the hook's own uak calls (heartbeat, inbox) carry harness
+# codex on their ledger lines, as they would under Claude Code by CLAUDECODE: Codex gives a hook no variable. A person's
+# UAK_HARNESS stays.
+codex_env() { [ -n "${UAK_HARNESS:-}" ] || { UAK_HARNESS=codex; export UAK_HARNESS; }; }
 tokens_unstamp() { rm -f "$COMMON/uak-tokens.published"; }
 tokens_publish() {
   local c=
@@ -940,11 +944,15 @@ case "${1:-}" in
     # Remember the harness of this worktree for black box lines written by background jobs.
     # bb harness's detection, by builtins (a whole bb process for one word; UAK-177).
     h=${UAK_HARNESS:-}
+    # UAK-332: Codex sends every hook its session's model (gpt-…; step config of scripts/codex_proof.py, 2026-12-06), and
+    # its hooks page lists no variable it gives a hook: such a payload names this session before an older session's file.
+    case "$input" in *'"model":"gpt'*|*'"model": "gpt'*) cx=yes;; *) cx=;; esac
     if [ -z "$h" ]; then
       if [ -n "${CLAUDECODE:-}" ]; then h=claude-code
-      elif [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then h=codex
+      elif [ -n "${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then h=codex
       elif [ -n "${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}" ]; then h=cursor
       elif [ -n "${GEMINI_CLI:-}" ]; then h=gemini-cli
+      elif [ -n "$cx" ]; then h=codex
       elif [ -s "$gd/uak-harness" ]; then { IFS= read -r h < "$gd/uak-harness"; } 2>/dev/null; h=${h:0:256}; h=${h//[!a-z-]/}  # kit-lint: ok (at most 256 characters, one line of a state file)
       else h=other; fi
     fi
@@ -952,9 +960,14 @@ case "${1:-}" in
       case "$input" in *'"model":"gpt'*|*'"model": "gpt'*) h=codex;; *'"model":"claude'*|*'"model": "claude'*) h=claude-code;; *) h=;; esac
     fi
     [ -z "$h" ] || printf '%s\n' "$h" > "$gd/uak-harness" 2>/dev/null
+    # The hook's own uak calls (digest, next, inbox) carry the harness on their ledger lines: Codex gives a hook no variable.
+    [ "$h" != codex ] || codex_env
     # The model this session runs (UAK-118), cut from the payload with builtins only; uak records it on every event.
+    # A Codex model outside the allow-list or over 64 characters (payload text: a control byte, a newline, markdown, a
+    # forged line) empties the file rather than leaving an earlier session's model (UAK-332).
     case "$input" in *'"model"'*) m=${input#*'"model"'}; m=${m#*:}; m=${m#*\"}; m=${m%%\"*}; m=${m%%\[*}
-      case "$m" in ''|*[!A-Za-z0-9._:/-]*) ;; *) printf '%s\n' "$m" > "$gd/uak-model" 2>/dev/null;; esac;; esac
+      case "$m" in ''|*[!A-Za-z0-9._:/-]*) [ -z "$cx" ] || : > "$gd/uak-model" 2>/dev/null;;
+        *) if [ -n "$cx" ] && [ "${#m}" -gt 64 ]; then : > "$gd/uak-model" 2>/dev/null; else printf '%s\n' "$m" > "$gd/uak-model" 2>/dev/null; fi;; esac;; esac
     # Lines left pending by a crashed or offline session are published now, in background.
     common_dir; common=$COMMON
     tokens_publish
@@ -1031,7 +1044,7 @@ case "${1:-}" in
     if [ -f "$gd/uak-harness" ]; then
       { IFS= read -r h < "$gd/uak-harness"; } 2>/dev/null
       h=${h%$'\r'}   # a file written on Windows ends in CRLF (UAK-043: the Codex tick did not publish there)
-      [ "$h" != codex ] || tokens_publish
+      [ "$h" != codex ] || { tokens_publish; codex_env; }
     fi
     # Called, not run in $(…): a subshell is a fork. Their stderr is silenced as it was.
     manual_move 2>/dev/null
@@ -1188,6 +1201,7 @@ $act"
     tokens_publish
     [ -n "$agent" ] || exit 0
     case "$input" in *'"stop_hook_active":true'*|*'"stop_hook_active": true'*) exit 0;; esac
+    [ -n "${UAK_HARNESS:-}" ] || ! rd "$gd/uak-harness" || [ "${RD%$CR}" != codex ] || codex_env
     inbox_kept
     [ -s "$gd/uak-inbox.txt" ] || exit 0
     # The batch is its message numbers, not the text: "#3 · 5m ago" changes every minute and blocked again each time

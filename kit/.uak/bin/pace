@@ -56,16 +56,27 @@ $(find "$d" -type f -name '*.jsonl' -mmin -360 2>/dev/null)
 EOF_PACE
   [ -n "$latest" ] || return 0
   obs=$(stat -c %Y "$latest" 2>/dev/null || stat -f %m "$latest" 2>/dev/null || date -r "$latest" +%s 2>/dev/null || echo "$NOW")
-  # Rollout files can reach hundreds of MB: read only the tail.
-  tail -c 400000 "$latest" | grep '"rate_limits"' | tail -n 1 | awk -v now="$NOW" -v obs="$obs" '
+  # Rollout files can reach hundreds of MB: read only the tail. The last line whose rate_limits holds a whole window is the
+  # reading (UAK-332): a window is the object after "primary" or "secondary" up to its closing brace on that line, so a
+  # null window, a line cut mid-way (Codex still writing it) or a later event with no rate limits is never read as data.
+  # A plan with one window only, longer than 10 h (Pro: weekly, no five-hour window; COSTS.md), is named so: codex-7d-only.
+  # Windows are named by their length (300 min 5h, 10080 min 7d); RateLimitWindow of codex-rs/protocol at 4a7cc49a holds
+  # used_percent, window_minutes and resets_at (epoch seconds); resets_in_seconds is an older version's.
+  tail -c 400000 "$latest" | tr -d '\r' | grep '"rate_limits"' | awk -v now="$NOW" -v obs="$obs" '
     function num(s, key,   i, r) { i = index(s, "\"" key "\""); if (!i) return ""; r = substr(s, i + length(key) + 2)
       sub(/^[[:space:]]*:[[:space:]]*/, "", r); if (match(r, /^-?[0-9.]+/)) return substr(r, 1, RLENGTH); return "" }
-    function win(name,   i, s, used, mins, at, left) { i = index($0, "\"" name "\""); if (!i) return
-      s = substr($0, i, 400); used = num(s, "used_percent"); mins = num(s, "window_minutes")
+    function name(mins) { if (mins % 1440 == 0) return (mins / 1440) "d"; if (mins % 60 == 0) return (mins / 60) "h"; return mins "m" }
+    function win(key,   i, s, e, used, mins, at, left) { i = index(r, "\"" key "\""); if (!i) return
+      s = substr(r, i + length(key) + 2); sub(/^[[:space:]]*:[[:space:]]*/, "", s)
+      if (substr(s, 1, 1) != "{") return
+      e = index(s, "}"); if (!e) return
+      s = substr(s, 1, e); used = num(s, "used_percent"); mins = num(s, "window_minutes")
       at = num(s, "resets_at"); if (at == "") { left = num(s, "resets_in_seconds"); if (left != "") at = obs + left }
-      if (used == "" || mins == "" || at == "" || at + 0 <= now) return
-      printf "codex-%s %s %d %d %d\n", (mins + 0 <= 600 ? "5h" : "7d"), used, at, mins * 60, obs }
-    { win("primary"); win("secondary") }'
+      if (used == "" || mins == "" || mins + 0 <= 0 || at == "" || at + 0 <= now) return
+      w[++n] = used " " int(at) " " int(mins * 60); m[n] = int(mins) }
+    { r = substr($0, index($0, "\"rate_limits\"")); n = 0; win("primary"); win("secondary")
+      if (n) { k = n; for (j = 1; j <= n; j++) { W[j] = w[j]; M[j] = m[j] } } }
+    END { for (j = 1; j <= k; j++) printf "codex-%s%s %s %d\n", name(M[j]), (k == 1 && M[j] > 600 ? "-only" : ""), W[j], obs }'
 }
 
 collect() { { from_claude; from_codex; from_manual; } | awk '!seen[$1]++'; }

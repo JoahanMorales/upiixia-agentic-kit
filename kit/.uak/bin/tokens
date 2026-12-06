@@ -164,35 +164,68 @@ scan_local() {
     done >> "$tmp/rows"
   fi
   if [ -d "$codex" ]; then
+    # UAK-332: one line per session, keyed by its session_meta id (a session found in two files, a copy or a restored
+    # backup, counts once: the larger count); "#missing" for a session of this project whose rollout holds no whole
+    # token_count, "#unread" for a non-empty file with no session record and cwd (a format this reader does not know).
+    # Read as codex-rs writes it (protocol.rs and history/src/rollout_payload.rs at 4a7cc49a, 2026-12-06): a line is
+    # {"timestamp", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {…}}, …}}. A line
+    # cut mid-way (Codex still writing it) is never read as a smaller number: the usage object must close on that line.
+    # The model name is shown on the board: letters, digits and . _ : / - only, at most 64, else "?".
+    local n=0 miss=0 unread=0 note=
     find "$codex" -name 'rollout-*.jsonl' -mtime "-$since" 2>/dev/null | while IFS= read -r f; do
-      awk -v cutoff="$cutoff" -v main="$main" -v wmain="$(cygpath -m "$main" 2>/dev/null)" '
+      n=$((n + 1))
+      awk -v cutoff="$cutoff" -v main="$main" -v wmain="$(cygpath -m "$main" 2>/dev/null)" -v fileno="$n" '
         function norm(s) { gsub(/\\\\/, "/", s); return s }
         '"$TS2E"'
         function sval(s, key,   v) { if (!match(s, "\"" key "\": ?\"[^\"]+\"")) return ""; v = substr(s, RSTART, RLENGTH); sub(/^"[^"]*": ?"/, "", v); sub(/"$/, "", v); return v }
-        function val(s, key,   v) { if (!match(s, "\"" key "\": ?[0-9]+")) return 0; v = substr(s, RSTART, RLENGTH); sub(/^"[^"]*": ?/, "", v); return v + 0 }
+        function val(s, key,   v) { if (!match(s, "\"" key "\": ?[0-9]+")) return -1; v = substr(s, RSTART, RLENGTH); sub(/^"[^"]*": ?/, "", v); return v + 0 }
         # The task of a working directory: main, a task ID (its worktree) or "".
         function where(d,   i, r, t) {
           for (i = 1; i <= 2; i++) { r = (i == 1) ? main : wmain; if (r == "") continue
             if (d == r) return "main"
             if (index(d, r "-wt/") == 1) { t = substr(d, length(r) + 5); sub(/\/.*/, "", t); return toupper(t) } }
           return "" }
+        { sub(/\r$/, ""); if ($0 != "") lines++ }
+        sid == "" && /"type": ?"session_meta"/ { v = sval($0, "id"); if (v ~ /^[A-Za-z0-9-]+$/ && length(v) <= 64) sid = v }
         cwd == "" && /"cwd"/ { cwd = norm(sval($0, "cwd")) }
         # A session started elsewhere: its first tool call (workdir) that ran in the repository decides.
         wloc == "" && /workdir/ && match($0, /workdir\\?": ?\\?"[^"\\]+/) {
           v = substr($0, RSTART, RLENGTH); sub(/^workdir\\?": ?\\?"/, "", v); wloc = where(norm(v)) }
-        /"model"/ { v = sval($0, "model"); if (v != "") model = v }
-        /"total_token_usage"/ {
-          s = substr($0, index($0, "\"total_token_usage\""))
-          I = val(s, "input_tokens"); C = val(s, "cached_input_tokens"); O = val(s, "output_tokens")
+        /"model"/ { v = sval($0, "model"); if (v ~ /^[A-Za-z0-9._:\/-]+$/ && length(v) <= 64) model = v; else if (v != "") model = "?" }
+        /"total_token_usage"/ && /"type": ?"token_count"/ {
+          s = substr($0, index($0, "\"total_token_usage\"")); e = index(s, "}")
+          if (!e) next
+          s = substr(s, 1, e); i = val(s, "input_tokens"); c = val(s, "cached_input_tokens"); o = val(s, "output_tokens")
+          if (i < 0 || o < 0) next
+          if (c < 0) c = 0
+          I = i; C = c; O = o; seen = 1
           # The total is cumulative: what the session had spent when the window began is taken off at the end.
           v = sval($0, "timestamp"); if (ts_ok(v) && ts2e(v) < cutoff) { BI = I; BC = C; BO = O } }
         END {
-          I -= BI; C -= BC; O -= BO
-          if (cwd == "" || I + O == 0) exit
+          if (cwd == "") { if (lines) print "#unread"; exit }
           task = where(cwd); if (task == "") task = wloc
           if (task == "") exit
-          printf "%s|codex|%s|lead|1|%d|0|%d|%d|%s\n", task, (model == "" ? "?" : model), I - C, C, O, (task == "main" ? "lead" : "author") }' "$f"
-    done >> "$tmp/rows"
+          if (!seen) { print "#missing"; exit }
+          I -= BI; C -= BC; O -= BO
+          if (I + O == 0) exit
+          printf "%s|%s|codex|%s|lead|1|%d|0|%d|%d|%s\n", (sid == "" ? "file-" fileno : sid), task, (model == "" ? "?" : model), I - C, C, O, (task == "main" ? "lead" : "author") }' "$f"
+    done > "$tmp/codex-rows"
+    awk -F'|' -v notes="$tmp/codex-notes" '
+      $1 == "#missing" { miss++; next }
+      $1 == "#unread" { unread++; next }
+      NF == 11 { t = $7 + $9 + $10; if (!($1 in best) || t > bt[$1]) { best[$1] = $0; bt[$1] = t } }
+      END { for (k in best) { r = best[k]; sub(/^[^|]*\|/, "", r); print r }
+            printf "%d %d\n", miss, unread > notes }' "$tmp/codex-rows" >> "$tmp/rows"
+    # Said once, to a person (never in the hooks quiet publish or the budget check): a session whose spend could not be
+    # read is not a zero spend. Under --json the line goes to stderr, so the JSON stays whole.
+    if [ "$quiet" = no ] && [ -z "$budget_id" ] && [ -s "$tmp/codex-notes" ]; then
+      read -r miss unread < "$tmp/codex-notes" || :
+      case "$miss$unread" in *[!0-9]*|'') miss=0 unread=0;; esac
+      note=
+      [ "$miss" -eq 0 ] || note=" Codex data was not found for $miss Codex session(s) of this project (no token_count in its rollout file): their spend is not counted, it is not zero."
+      [ "$unread" -eq 0 ] || note="$note $unread Codex session file(s) were not recognised (no session record with a cwd) and were not read."
+      if [ -n "$note" ]; then if [ "$json" = yes ]; then say "TOKENS:$note" >&2; else say "TOKENS:$note"; fi; fi
+    fi
   fi
 }
 # Sums rows by key columns 1-4 and the step (sessions added too).
