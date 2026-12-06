@@ -390,16 +390,26 @@ def tokens_count_a_codex_session_on_its_task(r):
     expect(t.get("HACK-005", {}).get("input") == 5000 and t["HACK-005"]["output"] == 510,
            "a huge rollout: expected input 5000, output 510 on HACK-005, found %s" % t.get("HACK-005"))
     expect(took < 60, "a 30 MB rollout read in under 60 s: found %.1f s" % took)
-    # A project under a folder with a space and letters outside ASCII (a home named "José Pérez"; GitHub's runner temp
-    # folder is one): codex-rs writes the cwd as raw UTF-8 (serde_json), and the session counts on its task.
-    accent = mini(r, "José Pérez tok")
-    ahome, asessions = codex_home(r, "accent")
-    lines = rollout(wt_of(accent, "hack-001"), "019b0000-0000-7000-8000-000000000007", [(900, 400, 70)])
-    (asessions / "rollout-accent.jsonl").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
-    t = rows_by(tokens(r, accent, ahome, "--json", "--by", "task"))
-    expect(t.get("HACK-001", {}).get("input") == 500 and t["HACK-001"]["output"] == 70,
-           "a project path with a space and accents: expected input 500, output 70 on HACK-001, found %s" % t)
-    return "once, twice, CRLF, cut, hostile, huge %.1f s, accents" % took
+    # A project under a folder with a space, and one with letters outside ASCII (a home named "José Pérez"; GitHub's
+    # Linux runner temp folder is one): codex-rs writes the cwd as raw UTF-8 (serde_json); the session counts on its task.
+    missed = []
+    for n, folder in enumerate(("tok spaced", "José-tok")):
+        top_n = mini(r, folder)
+        home_n, sessions_n = codex_home(r, "named-%d" % n)
+        lines = rollout(wt_of(top_n, "hack-001"), "019b0000-0000-7000-8000-00000000070%d" % n, [(900, 400, 70)])
+        (sessions_n / "rollout-named.jsonl").write_bytes(("\n".join(lines) + "\n").encode("utf-8"))
+        res = tokens(r, top_n, home_n, "--json", "--by", "task")
+        t = rows_by(res)
+        if t.get("HACK-001", {}).get("input") == 500 and t["HACK-001"]["output"] == 70:
+            continue
+        # What tokens compares, as it computes it (top, the common dir, main, its Windows form), and the rollout's cwd.
+        seen = r.run([r.bash, "-c", 'top=$(git rev-parse --show-toplevel); c=$(git -C "$top" rev-parse --path-format=absolute '
+                      '--git-common-dir); m=$(cd "$c/.." && pwd -P); printf "%s|" "$top" "$c" "$m" "$(cygpath -m "$m" 2>/dev/null)" '
+                      '"${LANG-}" "${LC_ALL-}" "$(locale charmap 2>/dev/null)"; ' "grep -o '\"cwd\": \"[^\"]*\"' \"$1\" | head -n 1",
+                      "_", (sessions_n / "rollout-named.jsonl").as_posix()], cwd=top_n, env=quiet_env(), allowed=None)
+        missed.append("%r: found %s, stderr %r, tokens sees %s" % (folder, t, res.stderr[-300:], ascii(seen.stdout + seen.stderr)))
+    expect(not missed, "a project path with a space or accents: expected input 500, output 70 on HACK-001; %s" % "; ".join(missed))
+    return "once, twice, CRLF, cut, hostile, huge %.1f s, a space, accents" % took
 
 
 # ---------------------------------------------------------------- pace
