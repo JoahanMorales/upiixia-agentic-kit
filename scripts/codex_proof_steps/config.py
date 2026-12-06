@@ -9,9 +9,10 @@ In a throwaway Git folder with the kit installed (install.sh --harness codex), w
 3. `codex mcp list --json` in the folder before it is trusted: only whether the kit's `uak` server is listed;
 4. one `codex exec --trust --json --sandbox workspace-write` in the folder (and --dangerously-bypass-hook-trust when the
    installed version has it: a project hook runs only after the person trusts its hash in /hooks, which a run with no
-   one at the keyboard cannot do; the flag lasts for this one run), with a recorder hook added beside the kit's own
-   hooks for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart and Stop; the prompt asks for one
-   `git status` and one question to the uak-scout subagent; seconds and tokens come from the turn.completed events;
+   one at the keyboard cannot do; the flag lasts for this one run, and it also runs, untrusted, any hook the person
+   has at user level in ~/.codex: fact user_hooks says yes or no, never what they are), with a recorder hook added
+   beside the kit's own hooks for SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, SubagentStart and Stop; the
+   prompt asks for one `git status` and one question to the uak-scout subagent; seconds and tokens come from the turn.completed events;
 5. `codex mcp list --json` again, now that --trust saved the folder's trust: the `uak` server must be listed;
 6. per hook event: whether the recorder ran, the key names and JSON types of the payload (no value), for the tool events
    the tool's name, tool_input's keys and whether tool_input.command is a string or a list. UAK-330 and UAK-332 read this.
@@ -103,6 +104,12 @@ def run(proof, args):
         flags.append("--dangerously-bypass-hook-trust")
     proof.fact("exec.ran", ":".join(["exec"] + flags))
     proof.fact("hook_trust", "bypassed-for-this-run" if bypass else "not-bypassed")
+    # --dangerously-bypass-hook-trust skips the trust check of EVERY enabled hook for this one run: the project's (the
+    # kit's and the recorder) and also the hooks the person has at user level (~/.codex/hooks.json or [hooks] in
+    # ~/.codex/config.toml), which then run too. Whether there are such hooks is recorded as yes/no, never their content,
+    # so a reader of the block knows whether anything of the person's own ran.
+    proof.fact("hook_trust_bypass_covers", "project-and-user-hooks" if bypass else "none")
+    proof.fact("user_hooks", proof.user_hooks())
     session = proof.codex_exec(project, flags, PROMPT)
     ok = session.returncode == 0 and session.turns > 0 and not session.timed_out
     why = "timeout" if session.timed_out else "exit-%d" % session.returncode if session.returncode else "no-turn-completed"

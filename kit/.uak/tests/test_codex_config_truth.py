@@ -616,6 +616,541 @@ TESTS = [codex_toml_matches_the_schema, agents_set_no_per_agent_sandbox, models_
          the_config_step_runs_against_a_stand_in, generated_files_are_current]
 
 
+# ---------------------------------------------------------------- every way out (review of 45e8697, kit-r1): signals,
+# a restore through the path as the owner has it, one run at a time, and two holes of the writer.
+
+HANGING = r'''
+"""A stand-in Codex whose `exec` saves the project's trust in config.toml (as --trust does) and then, by STANDIN_MODE:
+quick (prints a finished turn and ends), sleeps, ignores-term (SIGTERM, SIGINT and SIGHUP ignored), late (writes to
+config.toml when it gets SIGTERM, then ends), grandchild (starts a child that keeps the output pipe open), escapes (that
+child leaves the process group with setsid). It writes the process ids of the run to STANDIN_STATE/pids. Any other
+command goes to the plain stand-in (STANDIN_PLAIN)."""
+import json, os, signal, subprocess, sys, time
+from pathlib import Path
+
+argv = sys.argv[1:]
+mode = os.environ.get("STANDIN_MODE", "quick")
+state = Path(os.environ["STANDIN_STATE"])
+home = Path(os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex"))
+cfg = home / "config.toml"
+if argv == ["--version"]:
+    print("codex-cli 0.174.0")
+    sys.exit(0)
+if argv[:1] != ["exec"] or "--help" in argv:
+    sys.exit(subprocess.call([sys.executable, os.environ["STANDIN_PLAIN"]] + argv))
+
+
+def write_trust():
+    entry = ("\n[projects.'%s']\ntrust_level = \"trusted\"\n" % os.getcwd()).encode("utf-8")
+    old = cfg.read_bytes() if os.path.exists(str(cfg)) else b""
+    if os.environ.get("STANDIN_WRITE") == "replace":  # a new file renamed over the path, as an atomic saver does
+        part = cfg.with_name("config.toml.standin-part")
+        part.write_bytes(old + entry)
+        os.replace(str(part), str(cfg))
+    else:
+        with open(str(cfg), "ab") as f:
+            f.write(entry)
+
+
+pids = [os.getpid()]
+if mode == "ignores-term":
+    for name in ("SIGTERM", "SIGINT", "SIGHUP"):
+        signal.signal(getattr(signal, name), signal.SIG_IGN)
+if mode == "late":
+    def late(_signum, _frame):
+        time.sleep(0.3)
+        with open(str(cfg), "ab") as f:
+            f.write(b"\n# written late by the stand-in, after its SIGTERM\n")
+        os._exit(0)
+    signal.signal(signal.SIGTERM, late)
+if mode in ("grandchild", "escapes"):
+    code = ("import os, sys, time\n" + ("os.setsid()\n" if mode == "escapes" else "") + "time.sleep(120)\n")
+    pids.append(subprocess.Popen([sys.executable, "-c", code, str(state)]).pid)  # keeps stdout: the runner's pipe
+write_trust()
+(state / "pids.part").write_text(" ".join(str(p) for p in pids), encoding="utf-8")
+os.replace(str(state / "pids.part"), str(state / "pids"))
+if mode == "quick":
+    usage = {"input_tokens": 1, "cached_input_tokens": 0, "output_tokens": 1, "reasoning_output_tokens": 0}
+    print(json.dumps({"type": "turn.completed", "usage": usage}))
+    sys.exit(0)
+for _ in range(1200):
+    time.sleep(0.1)
+'''
+
+HANG_STEP = '''"""A test step: one codex exec in a throwaway folder (STEP_ACTION=raise: then the step fails with an exception)."""
+import os
+
+
+def run(proof, args):
+    folder = proof.throwaway("project")
+    session = proof.codex_exec(folder, ["--trust", "--json"], "wait")
+    proof.check("exec", session.returncode == 0 and session.turns > 0, "ok", "exit-%d" % session.returncode, session.seconds)
+    if os.environ.get("STEP_ACTION") == "raise":
+        raise RuntimeError("the step failed")
+'''
+
+CONFIG_BEFORE = b'model = "gpt-6-luna"\n\n[mcp_servers.personal-notes]\ncommand = "notes-server"\n'
+
+
+def runner_copy(r):
+    """A copy of the runner, its steps, a test step `hang` and the secret scan: the runner is the same bytes, and the
+    test step reaches codex exec without installing the kit (the matrix stays fast). Made once per test run."""
+    root = r.scratch / "runner-copy"
+    if not root.is_dir():
+        src = r.package.parent
+        (root / "scripts").mkdir(parents=True)
+        shutil.copy(str(src / "scripts/codex_proof.py"), str(root / "scripts/codex_proof.py"))
+        shutil.copytree(str(src / "scripts/codex_proof_steps"), str(root / "scripts/codex_proof_steps"),
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (root / "scripts/codex_proof_steps/hang.py").write_text(HANG_STEP, encoding="utf-8")
+        (root / "kit/.uak/bin").mkdir(parents=True)
+        shutil.copy(str(r.package / ".uak/bin/secret-scan"), str(root / "kit/.uak/bin/secret-scan"))
+    return root / "scripts/codex_proof.py"
+
+
+def hanging_stand_in(r):
+    folder = r.scratch / "hang-bin"
+    if not folder.is_dir():
+        stand_in(folder, resolve_binary("bash"))
+        (folder / "codex_plain.py").write_text(STAND_IN, encoding="utf-8")
+        (folder / "codex_stand_in.py").write_text(HANGING, encoding="utf-8")  # the wrapper runs this one
+    return folder
+
+
+def file_state(path):
+    """(kind, link target, bytes, permission bits) of PATH, read independently of the runner's own code."""
+    try:
+        st = os.lstat(str(path))
+    except OSError:
+        return ("absent", None, None, None)
+    if stat.S_ISLNK(st.st_mode):
+        kind, link = "symlink", os.readlink(str(path))
+    else:
+        kind, link = "file", None
+    try:
+        return (kind, link, Path(path).read_bytes(), stat.S_IMODE(os.stat(str(path)).st_mode))
+    except OSError:
+        return (kind, link, None, None)
+
+
+def brief(state):
+    kind, link, data, mode = state
+    return "%s%s, %s bytes, mode %s" % (kind, " to " + link if link else "", "no" if data is None else len(data),
+                                        "none" if mode is None else oct(mode))
+
+
+def make_config(home, shape):
+    """The owner's ~/.codex/config.toml as SHAPE: file (mode 0600), symlink (a dotfiles link, target 0640), absent.
+    Returns what the test compares against afterwards: the config path's state and, for a link, its target's."""
+    codex_home = home / ".codex"
+    codex_home.mkdir(parents=True)
+    cfg = codex_home / "config.toml"
+    target = None
+    if shape == "file":
+        cfg.write_bytes(CONFIG_BEFORE)
+        os.chmod(str(cfg), 0o600)
+    elif shape == "symlink":
+        target = home / "dotfiles" / "codex-config.toml"
+        target.parent.mkdir()
+        target.write_bytes(CONFIG_BEFORE)
+        os.chmod(str(target), 0o640)
+        os.symlink(os.path.join("..", "dotfiles", "codex-config.toml"), str(cfg))
+    return cfg, target, file_state(cfg), (file_state(target) if target else None)
+
+
+def can_symlink(folder):
+    probe = folder / "symlink-probe"
+    try:
+        os.symlink("nowhere", str(probe))
+    except (OSError, NotImplementedError, AttributeError):
+        return False
+    probe.unlink()
+    return True
+
+
+def proc_alive(pid):
+    """Whether PID still runs (a zombie, dead and waiting to be reaped, counts as gone)."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    status = Path("/proc/%d/stat" % pid)
+    if status.exists():
+        try:
+            return status.read_text().rsplit(")", 1)[1].split()[0] != "Z"
+        except (OSError, IndexError):
+            return False
+    out = subprocess.run(["ps", "-o", "stat=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    return bool(out) and not out.startswith("Z")
+
+
+def gone_within(pids, seconds):
+    deadline = time.monotonic() + seconds
+    while True:
+        left = [p for p in pids if proc_alive(p)]
+        if not left or time.monotonic() >= deadline:
+            return left
+        time.sleep(0.05)
+
+
+def ours(pid, r):
+    """Only a process whose command line names this test's scratch folder is ever signalled by the clean-up."""
+    out = subprocess.run(["ps", "-o", "command=", "-p", str(pid)], capture_output=True, text=True).stdout
+    return str(r.scratch) in out
+
+
+def clean_up(r, pids, procs):
+    """Whatever a red run left behind (only this test's own processes), so the shared machine keeps nothing."""
+    for proc in procs:
+        if proc.poll() is None:
+            proc.kill()
+            proc.wait()
+    if os.name != "nt":
+        for pid in pids:
+            if proc_alive(pid) and ours(pid, r):
+                os.kill(pid, 9)
+
+
+class ProofRun(object):
+    """One run of the runner copy in a fake HOME of its own (never the real one)."""
+
+    def __init__(self, r, label, shape="file", mode="quick", write="append", step="hang", extra=None):
+        self.r, self.label, self.shape = r, label, shape
+        self.base = r.scratch / label
+        self.home = self.base / "home"
+        self.cfg, self.target, self.before, self.target_before = make_config(self.home, shape)
+        self.tmp = self.base / "tmp"
+        self.tmp.mkdir()
+        self.state = self.base / "state"
+        self.state.mkdir()
+        fake = hanging_stand_in(r)
+        runner = runner_copy(r) if step == "hang" else r.package.parent / "scripts/codex_proof.py"
+        self.env = dict(r.env, HOME=str(self.home), USERPROFILE=str(self.home), CODEX_HOME=str(self.home / ".codex"),
+                        TMPDIR=str(self.tmp), TEMP=str(self.tmp), TMP=str(self.tmp), STANDIN_STATE=str(self.state),
+                        STANDIN_MODE=mode, STANDIN_WRITE=write, STANDIN_PLAIN=str(fake / "codex_plain.py"),
+                        STANDIN_BASH=resolve_binary("bash"), PATH=str(fake) + os.pathsep + r.env.get("PATH", ""))
+        self.env.update(extra or {})
+        self.argv = [sys.executable, str(runner), step]
+        self.proc, self.out, self.pids = None, "", []
+
+    def start(self):
+        extra = {"start_new_session": True} if os.name != "nt" else {}
+        self.proc = subprocess.Popen(self.argv, env=self.env, cwd=str(self.base), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **extra)
+        return self
+
+    def wait_for_codex(self, count, seconds=60):
+        """Until the stand-in has written COUNT process ids (it is inside codex exec, its children started)."""
+        deadline = time.monotonic() + seconds
+        path = self.state / "pids"
+        while time.monotonic() < deadline:
+            if path.is_file():
+                self.pids = [int(p) for p in path.read_text(encoding="utf-8").split()]
+                if len(self.pids) >= count:
+                    return self.pids
+            if self.proc.poll() is not None:
+                raise AssertionError("%s: the runner ended before codex exec: %s" % (self.label, self.finish()[-2000:]))
+            time.sleep(0.05)
+        self.proc.kill()
+        raise AssertionError("%s: codex exec never started: %s" % (self.label, self.finish()[-2000:]))
+
+    def finish(self, timeout=60):
+        try:
+            out, _ = self.proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            out, _ = self.proc.communicate()
+        self.out = out.decode("utf-8", "replace")
+        if (self.state / "pids").is_file() and not self.pids:
+            self.pids = [int(p) for p in (self.state / "pids").read_text(encoding="utf-8").split()]
+        return self.out
+
+    def facts(self):
+        return dict(re.findall(r"^fact (\S+) = (\S+)$", self.out, re.M))
+
+    def check_left_as_before(self, rc, codex_config):
+        """The exit code, the block's codex_config, the owner's config.toml (kind, link, bytes, mode), the throwaway
+        folder, the lock: every one honest and as before."""
+        what = "%s (rc %s)\n%s" % (self.label, self.proc.returncode, self.out[-2500:])
+        now = file_state(self.cfg)
+        expect(now == self.before, "%s: config.toml is as before (kind, link, bytes, mode): %s, not %s" % (
+            self.label, brief(now), brief(self.before)))
+        if self.target is not None:
+            expect(file_state(self.target) == self.target_before, "%s: the symlink's target has its bytes and mode back"
+                   % self.label)
+        expect(sorted(p.name for p in (self.home / ".codex").iterdir()) == ([] if self.shape == "absent" else ["config.toml"]),
+               "%s: nothing else under CODEX_HOME: %s" % (self.label, list((self.home / ".codex").iterdir())))
+        expect(not any(self.tmp.iterdir()), "%s: the throwaway folder is gone: %s" % (self.label, list(self.tmp.iterdir())))
+        expect(not (self.home / "uak-codex-proof" / ".lock").exists(), "%s: the lock is gone" % self.label)
+        expect(self.proc.returncode == rc, "%s: exit code %d: %s" % (self.label, rc, what))
+        facts = self.facts()
+        expect(facts.get("codex_config") == codex_config, "%s: the block says codex_config = %s: %s" % (
+            self.label, codex_config, what))
+        expect(facts.get("codex_processes") == "none-left", "%s: the block says no process is left: %s" % (self.label, what))
+        return facts
+
+
+def posix_signals():
+    if os.name == "nt":
+        raise Skip("POSIX signals: Windows has no SIGTERM or SIGHUP to send to a background process, and Ctrl+C reaches "
+                   "only a console's foreground group; the clean-up order is the same code, proved here on Linux and "
+                   "macOS")
+
+
+def signals_stop_every_process_before_the_restore(r):
+    posix_signals()
+    import signal as sig
+    shapes = ["file", "symlink", "absent"]
+    signals = [("SIGINT", sig.SIGINT), ("SIGTERM", sig.SIGTERM), ("SIGHUP", sig.SIGHUP)]
+    modes = [("sleeps", 1), ("ignores-term", 1), ("late", 1), ("grandchild", 2), ("escapes", 2)]
+    runs, n = [], 0
+    try:
+        for mode, count in modes:
+            for name, number in signals:
+                shape = shapes[n % 3]
+                n += 1
+                # An atomic save (a new file renamed over the path) turns a link into a file and resets the mode.
+                run = ProofRun(r, "sig-%s-%s" % (mode, name), shape=shape, mode=mode,
+                               write="replace" if n % 2 else "append")
+                runs.append(run)
+                run.start()
+                run.wait_for_codex(count)
+                run.proc.send_signal(number)
+                run.finish()
+                left = gone_within(run.pids, 3)
+                expect(not left, "%s: every process of the run is gone, %s still runs:\n%s" % (run.label, left, run.out[-2000:]))
+                run.check_left_as_before(1, "restored")
+                expect("FAIL runner signal-%d" % number in run.out, "%s: the block says which signal stopped it:\n%s"
+                       % (run.label, run.out[-2000:]))
+                facts = run.facts()
+                expect(int(facts.get("commands_stopped_by_runner", "0")) >= 1, "%s: the stop is counted" % run.label)
+                written = sorted((run.home / "uak-codex-proof").glob("hang-*.json"))
+                expect(len(written) == 1 and '"value": "restored"' in written[0].read_text(encoding="utf-8"),
+                       "%s: the result file is written and says restored: %s" % (run.label, written))
+    finally:
+        clean_up(r, [p for run in runs for p in run.pids], [run.proc for run in runs if run.proc])
+    return "%d runs: %d modes x %d signals, config as file, symlink and absent" % (len(runs), len(modes), len(signals))
+
+
+def the_config_step_stops_codex_on_a_signal(r):
+    """The real step `config` (install.sh and all), signalled inside codex exec, with a stand-in that writes late."""
+    posix_signals()
+    import signal as sig
+    run = ProofRun(r, "config-signal", shape="symlink", mode="late", write="replace", step="config")
+    (run.home / ".codex" / "hooks.json").write_text(json.dumps({"hooks": {"Stop": [{"hooks": [
+        {"type": "command", "command": "true"}]}]}}), encoding="utf-8")
+    run.before = file_state(run.cfg)
+    try:
+        run.start()
+        run.wait_for_codex(1, seconds=300)
+        run.proc.send_signal(sig.SIGTERM)
+        run.finish()
+        expect(not gone_within(run.pids, 3), "config: the stand-in is gone")
+        (run.home / ".codex" / "hooks.json").unlink()
+        facts = run.check_left_as_before(1, "restored")
+        expect("FAIL runner signal-%d" % sig.SIGTERM in run.out, "config: the block names the signal:\n" + run.out[-2000:])
+        expect(facts.get("user_hooks") == "yes" and facts.get("hook_trust_bypass_covers") == "project-and-user-hooks",
+               "config: the block says the bypass covers the owner's user-level hooks and that there are some: %s" % facts)
+    finally:
+        clean_up(r, run.pids, [run.proc] if run.proc else [])
+    return "late writer, symlinked config"
+
+
+def config_toml_is_put_back_through_its_path(r):
+    """Without any signal (every system): Codex replaces config.toml by an atomic save; the runner writes the bytes and
+    the mode back through the path, re-makes a replaced symlink, removes a file that was absent; a failing step too."""
+    shapes = ["file", "absent"] + (["symlink"] if can_symlink(r.scratch) else [])
+    done = []
+    for shape in shapes:
+        for action in ("pass", "raise"):
+            run = ProofRun(r, "restore-%s-%s" % (shape, action), shape=shape, write="replace",
+                           extra={"STEP_ACTION": action})
+            try:
+                run.start()
+                run.finish()
+            finally:
+                clean_up(r, run.pids, [run.proc])
+            expect(run.pids, "%s: the stand-in ran codex exec" % run.label)
+            run.check_left_as_before(0 if action == "pass" else 1, "restored")
+            if action == "raise":
+                expect("FAIL runner error-RuntimeError" in run.out, "%s: the failing step is in the block" % run.label)
+            done.append(shape)
+    return "restored as %s" % "/".join(sorted(set(done))) + ("" if "symlink" in done else " (no symlink: not allowed here)")
+
+
+def a_process_that_cannot_be_stopped_is_reported_never_restored(r):
+    """SIGKILL cannot be refused, so a process that outlives it (a setuid child, an uninterruptible wait) cannot be made
+    in a test: here SIGKILL is replaced by signal 0 for one call, a real child that ignores SIGTERM survives, and what
+    stop_tree and the restore then say is checked."""
+    proof_mod, _ = load_scripts(r.package)
+    if os.name == "nt":
+        raise Skip("SIGKILL and process groups are POSIX; on Windows taskkill /T /F ends the tree")
+    import signal as sig
+    code = "import signal, time\nsignal.signal(signal.SIGTERM, signal.SIG_IGN)\nprint('ready', flush=True)\ntime.sleep(60)\n"
+    child = subprocess.Popen([sys.executable, "-c", code, str(r.scratch)], stdout=subprocess.PIPE, start_new_session=True)
+    real = proof_mod.signal
+    try:
+        child.stdout.readline()
+
+        class NoKill(object):
+            SIGTERM, SIGKILL = sig.SIGTERM, 0
+        proof_mod.signal = NoKill
+        had, survivors = proof_mod.stop_tree(child, grace=0.3, kill_wait=0.3)
+    finally:
+        proof_mod.signal = real
+        child.kill()
+        child.wait()
+        child.stdout.close()
+    expect(had and survivors == [child.pid], "stop_tree names the survivor: %s %s" % (had, survivors))
+    home = r.scratch / "survivor-home" / ".codex"
+    home.mkdir(parents=True)
+    cfg = home / "config.toml"
+    cfg.write_bytes(CONFIG_BEFORE)
+    proof = proof_mod.Proof.__new__(proof_mod.Proof)
+    proof.steps, proof.facts, proof.hints, proof.stopped = [], [], [], 1
+    proof.user_config = cfg
+    proof.user_config_before = proof_mod.FileState(cfg)
+    proof.survivors = [(child.pid, survivors)]
+    with open(str(cfg), "ab") as f:
+        f.write(b"\n[projects.'/tmp/uak-codex-proof-x/project']\ntrust_level = \"trusted\"\n")
+    proof_mod.restore_user_config(proof)
+    facts = {f["name"]: f["value"] for f in proof.facts}
+    expect(facts.get("codex_config") == "codex-still-running" and facts.get("codex_processes") == "still-running",
+           "a survivor: codex_config never says restored: %s" % facts)
+    steps = {s["name"]: s for s in proof.steps}
+    expect(steps["codex_config_unchanged"]["result"] == "fail" and steps["codex_processes"]["result"] == "fail",
+           "a survivor fails the run (exit 1): %s" % proof.steps)
+    expect(any("kill -9 -%d" % child.pid in h for h in proof.hints), "the hint says how to stop it: %s" % proof.hints)
+    expect(cfg.read_bytes() == CONFIG_BEFORE, "the restore is still tried")
+    return "survivor reported, hint given"
+
+
+def one_run_at_a_time(r):
+    """The lock in the result folder: a live run's lock stops a second run (exit 4, one sentence, nothing touched); a
+    stale one (its process gone, or older than the rule) is taken over; every run releases it."""
+    proof_mod, _ = load_scripts(r.package)
+    # A lock held by a live process (this test) stops the run before anything runs; nothing is written or restored.
+    held = ProofRun(r, "lock-held", write="replace")
+    lock = held.home / "uak-codex-proof" / ".lock"
+    lock.mkdir(parents=True)
+    (lock / "owner").write_text("%d %d\n" % (os.getpid(), int(time.time())), encoding="ascii")
+    held.start()
+    held.finish()
+    expect(held.proc.returncode == 4 and "Another run of this command is going on" in held.out and ".lock" in held.out,
+           "a held lock: exit 4 and one sentence: rc %d %s" % (held.proc.returncode, held.out))
+    expect(not held.pids and file_state(held.cfg) == held.before, "a held lock: codex never ran, config untouched")
+    expect(sorted(p.name for p in lock.parent.iterdir()) == [".lock"] and (lock / "owner").is_file(),
+           "a held lock: the other run's lock is left alone, no result written")
+    # Stale: a process that is gone, or a lock older than the rule.
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    for label, owner in (("lock-dead", "%d %d\n" % (dead.pid, int(time.time()))),
+                         ("lock-old", "%d %d\n" % (os.getpid(), int(time.time()) - proof_mod.LOCK_STALE - 60))):
+        stale = ProofRun(r, label, write="replace")
+        lock = stale.home / "uak-codex-proof" / ".lock"
+        lock.mkdir(parents=True)
+        (lock / "owner").write_text(owner, encoding="ascii")
+        stale.start()
+        stale.finish()
+        stale.check_left_as_before(0, "restored")
+    if os.name == "nt":
+        return "held and stale locks (the live second run needs a signal to end the first: POSIX only)"
+    # Two real runs: B starts while A is inside codex exec.
+    import signal as sig
+    a = ProofRun(r, "lock-a", mode="sleeps")
+    b = None
+    try:
+        a.start()
+        a.wait_for_codex(1)
+        b = ProofRun(r, "lock-b", write="replace")
+        b.env.update(HOME=a.env["HOME"], USERPROFILE=a.env["HOME"], CODEX_HOME=a.env["CODEX_HOME"])
+        mid = file_state(a.cfg)
+        b.start()
+        b.finish()
+        expect(b.proc.returncode == 4 and "Another run of this command is going on (process %d" % a.proc.pid in b.out,
+               "a second run while one is alive: exit 4 naming the first: rc %d %s" % (b.proc.returncode, b.out))
+        expect(file_state(a.cfg) == mid and not b.pids, "the second run touched nothing (no restore of a stale before)")
+        a.proc.send_signal(sig.SIGTERM)
+        a.finish()
+        expect(not gone_within(a.pids, 3), "the first run's codex is gone")
+        a.check_left_as_before(1, "restored")
+    finally:
+        clean_up(r, a.pids, [p.proc for p in (a, b) if p and p.proc])
+    return "held, dead, old, and a live second run"
+
+
+def the_writer_refuses_a_trailing_newline_and_a_step_outside_its_folder(r):
+    proof, _ = load_scripts(r.package)
+    home = r.scratch / "writer2-home"
+    (home / ".codex").mkdir(parents=True)
+    out = home / "uak-codex-proof"
+    env = {"HOME": str(home), "USERPROFILE": str(home), "CODEX_HOME": str(home / ".codex")}
+    cases = [("a trailing newline", lambda d: d.update(os="Darwin\n"), "charset"),
+             ("a newline in a fact", lambda d: d["facts"].append({"name": "x", "value": "pass\n"}), "charset"),
+             ("a step above the folder", lambda d: d.update(step="../x"), "step"),
+             ("a step with a folder", lambda d: d.update(step="a/b"), "step"),
+             ("a step in capitals", lambda d: d.update(step="Config"), "step"),
+             ("a step with a newline", lambda d: d.update(step="config\n"), "step")]
+    for label, change, kinds in cases:
+        data = valid_result()
+        change(data)
+        try:
+            proof.write_result(data, out, env=env, bash=resolve_binary("bash"))
+        except proof.Refused as exc:
+            expect(exc.kind == kinds or (kinds == "step" and exc.kind == "charset" and "\n" in data["step"]),
+                   "%s is refused as %s, not %s" % (label, kinds, exc.kind))
+        else:
+            raise AssertionError("%s was written" % label)
+        expect(sorted(p.name for p in home.iterdir()) == [".codex"] and not out.exists(),
+               "%s: nothing is written, in the folder or above it: %s" % (label, list(home.iterdir())))
+    try:
+        proof.result_name(dict(valid_result(), step="../x"))
+    except proof.Refused as exc:
+        expect(exc.kind == "step", "result_name itself refuses a step that is not a name")
+    else:
+        raise AssertionError("result_name made a file name of ../x")
+    return "%d refusals" % (len(cases) + 1)
+
+
+def user_level_hooks_are_a_yes_or_no(r):
+    proof_mod, _ = load_scripts(r.package)
+    home = r.scratch / "hooks-home" / ".codex"
+    home.mkdir(parents=True)
+    saved = os.environ.get("CODEX_HOME")
+    os.environ["CODEX_HOME"] = str(home)
+    seen = []
+    try:
+        for label, files, want in (
+                ("nothing", {}, "no"),
+                ("hooks turned off in [features]", {"config.toml": "[features]\nhooks = false\n"}, "no"),
+                ("a [hooks] table", {"config.toml": 'model = "x"\n[[hooks.PreToolUse]]\nmatcher = "Bash"\n'}, "yes"),
+                ("hooks.json", {"hooks.json": json.dumps({"hooks": {"Stop": [{"hooks": []}]}})}, "yes"),
+                ("an empty hooks.json", {"hooks.json": json.dumps({"hooks": {}})}, "no")):
+            for name in ("config.toml", "hooks.json"):
+                if (home / name).exists():
+                    (home / name).unlink()
+            for name, text in files.items():
+                (home / name).write_text(text, encoding="utf-8")
+            proof = proof_mod.Proof("config")
+            proof.user_config_before = proof_mod.FileState(home / "config.toml")
+            got = proof.user_hooks()
+            expect(got == want, "%s: user_hooks is %s, not %s" % (label, want, got))
+            seen.append(got)
+    finally:
+        if saved is None:
+            os.environ.pop("CODEX_HOME", None)
+        else:
+            os.environ["CODEX_HOME"] = saved
+    return "/".join(seen)
+
+
+TESTS += [the_writer_refuses_a_trailing_newline_and_a_step_outside_its_folder, user_level_hooks_are_a_yes_or_no,
+          a_process_that_cannot_be_stopped_is_reported_never_restored, config_toml_is_put_back_through_its_path,
+          one_run_at_a_time, signals_stop_every_process_before_the_restore, the_config_step_stops_codex_on_a_signal]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])

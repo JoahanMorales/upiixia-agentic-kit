@@ -19,8 +19,31 @@ reason code, `fact` short values, `hint` one sentence that says what to do next,
 the kit installed, `codex_run` and `codex_exec` to run Codex, `add_recording_hooks` and `hook_records` for the shapes of
 Codex's hook payloads. Optional: `NEEDS_CODEX = False` for a step that runs without Codex.
 
+Every way out ends the same way, in this order (normal end, a failing step, an exception, a timeout, Ctrl+C, SIGTERM,
+SIGHUP): every process the runner started is stopped (its whole process group and every descendant seen by `ps`, first
+SIGTERM, after GRACE seconds SIGKILL, then checked gone within KILL_WAIT seconds; on Windows `taskkill /T /F`, the whole
+tree), only then config.toml is put back (the last write to it: no process of the run is left to write after it), then
+the throwaway folder is removed, then the lock is released. A signal never interrupts that clean-up: the handler only
+notes it, and the running command is stopped at its next check (a quarter of a second). If a process cannot be stopped
+the result says so (fact codex_processes = still-running, codex_config = codex-still-running, exit 1) and the block
+tells the person how to stop it; it never says "restored" then.
+
+config.toml is put back THROUGH its path as the person has it: the bytes and the mode read before Codex started (after
+the lock is taken), a symlink stays a symlink (re-made if Codex replaced it) and its target gets the bytes back, a file
+that did not exist is removed again. A restore that does not end with the same kind of file, bytes and mode says
+restore-failed, never restored or unchanged.
+
+One run at a time: the lock is the folder ~/uak-codex-proof/.lock (made with mkdir, which only one process can win),
+holding the runner's process id and start time. It is stale, and taken over, when that process no longer exists on this
+computer, when it is older than LOCK_STALE seconds (no run lasts that long), or when it has had no owner file for 60
+seconds. A second run while one is alive stops at once with exit 4 and one sentence, and writes nothing.
+
+Known limits of the writer, on purpose: a secret split across two fields is not seen as one (each value is checked on
+its own); a JWT-shaped value (three base64url parts) passes the kit's secret scan, so only the auth-file check and the
+character set stand between such a value and the result.
+
 Exit codes: 0 every check passed, 1 a check failed (the result is written), 2 usage, 3 the writer refused the result,
-4 something the runner needs is missing (Codex, Git, Bash, Python 3.8).
+4 something the runner needs is missing (Codex, Git, Bash, Python 3.8) or another run holds the lock.
 Test: kit/.uak/tests/test_codex_config_truth.py runs step config against a stand-in codex."""
 import hashlib
 import importlib.util
@@ -31,6 +54,7 @@ import re
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
@@ -47,11 +71,17 @@ INSTALL_CODEX = ("Codex CLI was not found on PATH: install it as the README of g
                  "then run this command again.")
 RECORDER = "uak proof recorder"
 SCHEMA = 1
+GRACE = 3.0       # seconds a stopped process gets after SIGTERM before SIGKILL
+KILL_WAIT = 5.0   # seconds to see it gone after SIGKILL
+POLL = 0.25       # how often a running command looks for a signal
+LOCK_NAME = ".lock"
+LOCK_STALE = 12 * 3600
+STEP_NAME = re.compile(r"[a-z][a-z0-9_]*")
 
 # ---------------------------------------------------------------- the result and its writer
 
 OUTCOMES = ("pass", "fail", "skip")
-TEXT = re.compile(r"^[A-Za-z0-9._:/-]*$")
+TEXT = re.compile(r"[A-Za-z0-9._:/-]*")  # always with fullmatch: a trailing newline is a character outside the set
 MAX_TEXT = 240
 # Each top-level key and its kind; every key is required. "text" is letters, digits and . _ : / - only.
 TOP = {"schema": "int", "step": "text", "result": "outcome", "kit_commit": "text", "kit_worktree": "text",
@@ -80,7 +110,8 @@ KIND_WORDS = {"email": "an e-mail address", "path": "an absolute path or a home 
               "scan holds back", "auth": "text of Codex's auth file", "key": "a key outside the result's schema",
               "charset": "a character outside letters, digits and . _ : / -", "type": "a value of the wrong kind",
               "result": "a result that is not pass, fail or skip", "length": "a text over %d characters" % MAX_TEXT,
-              "scan": "a value the secret scan could not check (it did not run)"}
+              "scan": "a value the secret scan could not check (it did not run)",
+              "step": "a step name that is not a lowercase letter followed by lowercase letters, digits or _"}
 
 
 def lookup_env(env):
@@ -139,7 +170,7 @@ def check_text(field, value, auth, homes):
         blob = "\n".join(auth)
         if any(value[i:i + AUTH_WINDOW] in blob for i in range(len(value) - AUTH_WINDOW + 1)):
             raise Refused(field, "auth")
-    if not TEXT.match(value):
+    if not TEXT.fullmatch(value):
         raise Refused(field, "charset")
     if len(value) > MAX_TEXT:
         raise Refused(field, "length")
@@ -187,10 +218,14 @@ def validate(result, env=None):
     auth, homes = auth_runs(env), home_markers(env)
     for key in result:
         if key not in TOP:
-            raise Refused(key if TEXT.match(str(key)) and len(str(key)) < 40 else "a key", "key")
-    for key, kind in TOP.items():
+            raise Refused(key if TEXT.fullmatch(str(key)) and len(str(key)) < 40 else "a key", "key")
+    for key in TOP:
         if key not in result:
             raise Refused(key, "key")
+    # The step names the result file: the writer itself refuses anything but a step name (no ../, no folder).
+    if not (isinstance(result["step"], str) and STEP_NAME.fullmatch(result["step"])):
+        raise Refused("step", "step")
+    for key, kind in TOP.items():
         if kind == "steps":
             check_entries(key, result[key], STEP_KEYS, STEP_REQUIRED, auth, homes)
         elif kind == "facts":
@@ -220,8 +255,10 @@ def secret_scan(text, bash):
 
 
 def result_name(result):
-    sha = result.get("kit_commit", "")
-    return "%s-%s.json" % (result["step"], sha[:12] if re.match(r"^[0-9a-f]{12,40}$", sha) else "nogit")
+    step, sha = result.get("step"), result.get("kit_commit", "")
+    if not (isinstance(step, str) and STEP_NAME.fullmatch(step)):
+        raise Refused("step", "step")
+    return "%s-%s.json" % (step, sha[:12] if re.fullmatch(r"[0-9a-f]{12,40}", sha) else "nogit")
 
 
 def write_result(result, folder, env=None, bash=None):
@@ -364,6 +401,15 @@ class StepStop(Exception):
     """End the step here; the reason is already recorded."""
 
 
+class Interrupted(BaseException):
+    """A signal reached the runner. Raised by Proof.run once what it ran is stopped (never by the signal handler, so
+    nothing is cut half-way); a BaseException, so a step's `except Exception` cannot swallow it."""
+
+    def __init__(self, signum):
+        BaseException.__init__(self, signum)
+        self.signum = signum
+
+
 class Proof(object):
     """What a step file gets: see the module's docstring."""
 
@@ -378,8 +424,12 @@ class Proof(object):
         for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_PREFIX"):
             self.env.pop(k, None)
         self.user_config = codex_home() / "config.toml"
-        self.user_config_before = read_bytes(self.user_config)
+        self.user_config_before = None  # a FileState, read once the lock is held and before Codex runs (main)
         self.codex_help_text = None
+        self.signal = None       # the first signal the runner got (the handler only notes it)
+        self.phase = "setup"     # setup, step (a signal ends the step), cleanup (nothing ends it)
+        self.survivors = []      # (process group, [process ids]) that SIGKILL did not end
+        self.stopped = 0         # commands the runner had to stop (timeout, signal, error, or left a process behind)
 
     # recording
     def record(self, name, result, reason, seconds=0.0, tokens=None):
@@ -425,7 +475,11 @@ class Proof(object):
 
     # running
     def run(self, argv, cwd=None, timeout=120, env=None):
-        """Run ARGV with no input (stdin closed), in its own process group, killed whole at TIMEOUT seconds."""
+        """Run ARGV with no input (stdin closed), in its own process group (Windows: its own tree). Whatever it started
+        is stopped whole (stop_tree) when it times out, when the runner gets a signal, on any exception, and when it
+        ends but leaves a process behind; during the step a signal then ends the step with Interrupted."""
+        if self.signal and self.phase == "step":
+            raise Interrupted(self.signal)
         started = time.monotonic()
         extra = {"start_new_session": True} if os.name != "nt" else {}
         try:
@@ -433,15 +487,51 @@ class Proof(object):
                                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **extra)
         except OSError as exc:
             return Ran(127, "", str(exc), time.monotonic() - started)
+        out = err = None
+        timed_out = ended_at = None
         try:
-            out, err = proc.communicate(timeout=timeout)
-            timed_out = False
-        except subprocess.TimeoutExpired:
-            kill_tree(proc)
-            out, err = proc.communicate()
-            timed_out = True
-        return Ran(proc.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"),
-                   time.monotonic() - started, timed_out)
+            while True:
+                try:
+                    out, err = proc.communicate(timeout=POLL)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                now = time.monotonic()
+                if self.signal and self.phase == "step":
+                    break
+                if now - started >= timeout:
+                    timed_out = True
+                    break
+                if proc.poll() is not None:  # it ended, but something it started still holds its output open
+                    ended_at = ended_at or now
+                    if now - ended_at > GRACE:
+                        break
+        except BaseException:
+            self.stop_tree(proc)
+            raise
+        if self.stop_tree(proc) or out is None:
+            self.stopped += 1
+        if out is None:
+            try:
+                out, err = proc.communicate(timeout=2)
+            except (subprocess.TimeoutExpired, OSError, ValueError) as exc:
+                out, err = getattr(exc, "output", None), getattr(exc, "stderr", None)
+                for pipe in (proc.stdout, proc.stderr):
+                    try:
+                        pipe.close()
+                    except (OSError, ValueError):
+                        pass
+        if self.signal and self.phase == "step":
+            raise Interrupted(self.signal)
+        return Ran(proc.returncode if proc.returncode is not None else -9, (out or b"").decode("utf-8", "replace"),
+                   (err or b"").decode("utf-8", "replace"), time.monotonic() - started, bool(timed_out))
+
+    def stop_tree(self, proc):
+        """stop_tree(PROC); a survivor is kept for the result. True when anything had to be stopped."""
+        had, survivors = stop_tree(proc)
+        if survivors:
+            self.survivors.append((proc.pid, survivors))
+        return had
 
     def git_run(self, folder, *args):
         return self.run([self.git, "-C", folder, "-c", "commit.gpgsign=false"] + list(args))
@@ -529,7 +619,29 @@ class Proof(object):
         return records
 
     def user_config_changed(self):
-        return read_bytes(self.user_config) != self.user_config_before
+        return self.user_config_before is not None and not FileState(self.user_config).same(self.user_config_before)
+
+    def user_hooks(self):
+        """yes, no or unknown: does the person have hooks at user level (CODEX_HOME/hooks.json, or a [hooks] table in
+        config.toml)? Only the answer is kept, never what the hooks are."""
+        found = "no"
+        path = codex_home() / "hooks.json"
+        if os.path.lexists(str(path)):
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                hooks = data.get("hooks") if isinstance(data, dict) else None
+                found = "yes" if hooks else found
+            except (OSError, ValueError):
+                found = "unknown"
+        before = self.user_config_before
+        text = (before.data or b"").decode("utf-8", "replace") if before is not None else ""
+        top = True
+        for line in text.splitlines():
+            if re.match(r"\s*\[\[?\s*hooks\s*[.\]]", line) or (top and re.match(r"\s*hooks\s*=", line)):
+                return "yes"
+            if line.strip().startswith("["):
+                top = False
+        return found
 
 
 def read_bytes(path):
@@ -539,14 +651,146 @@ def read_bytes(path):
         return None
 
 
-def kill_tree(proc):
-    try:
-        if os.name != "nt":
-            os.killpg(proc.pid, signal.SIGKILL)
+class FileState(object):
+    """What a path is: its kind seen without following a symlink (absent, file, symlink, other), the symlink's target,
+    and through the path the bytes and the permission bits."""
+
+    def __init__(self, path):
+        self.kind, self.link, self.data, self.mode = "absent", None, None, None
+        try:
+            st = os.lstat(str(path))
+        except OSError:
+            return
+        if stat.S_ISLNK(st.st_mode):
+            self.kind, self.link = "symlink", os.readlink(str(path))
+        elif stat.S_ISREG(st.st_mode):
+            self.kind = "file"
         else:
-            proc.kill()
-    except OSError:
-        pass
+            self.kind = "other"
+            return
+        try:
+            self.mode = stat.S_IMODE(os.stat(str(path)).st_mode)
+            with open(str(path), "rb") as f:
+                self.data = f.read()
+        except OSError:  # a symlink to nothing, or a file the runner cannot read
+            pass
+
+    def same(self, other):
+        return (self.kind, self.link, self.data, self.mode) == (other.kind, other.link, other.data, other.mode)
+
+
+def put_back(path, before):
+    """Make PATH what BEFORE was, through the path as the person has it: a symlink is re-made if it was replaced and its
+    target gets the bytes back; a file is written in place (same file, same mode); a path that was absent is removed.
+    OSError when it cannot; the caller compares the result either way."""
+    path = Path(path)
+    now = FileState(path)
+    if before.kind == "absent":
+        if now.kind != "absent":
+            os.remove(str(path))
+        return
+    if before.kind == "symlink" and (now.kind != "symlink" or now.link != before.link):
+        part = path.with_name(path.name + ".uak-proof-link")
+        if os.path.lexists(str(part)):
+            os.remove(str(part))
+        os.symlink(before.link, str(part))
+        os.replace(str(part), str(path))  # replaces the name only: the link comes back, its target is not touched
+    elif before.kind == "file" and now.kind == "symlink":
+        os.remove(str(path))
+    elif before.kind not in ("file", "symlink"):
+        return  # not a regular file: nothing the runner may write
+    if before.data is None:
+        return  # a symlink to nothing, or unreadable before: nothing to write back
+    if FileState(path).data != before.data:
+        with open(str(path), "wb") as f:  # through the symlink, into the same file: its mode stays
+            f.write(before.data)
+    if FileState(path).mode != before.mode:
+        os.chmod(str(path), before.mode)
+
+
+def ps_table():
+    """{pid: (ppid, pgid, zombie)} of every process (POSIX `ps`), or None when ps cannot be run."""
+    try:
+        done = subprocess.run(["ps", "-A", "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "stat="],
+                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if done.returncode != 0:
+        return None
+    table = {}
+    for line in done.stdout.decode("ascii", "replace").splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and parts[0].isdigit() and parts[1].isdigit() and parts[2].isdigit():
+            table[int(parts[0])] = (int(parts[1]), int(parts[2]), parts[3].startswith("Z"))
+    return table
+
+
+def family_of(table, leader, known=()):
+    """The live processes of LEADER's group, of the processes in KNOWN, and every descendant of those (zombies left
+    out: they are dead and only wait to be reaped)."""
+    found = {pid for pid, (_ppid, pgid, _z) in table.items() if pgid == leader}
+    found |= {pid for pid in known if pid in table}
+    found.add(leader)
+    grew = True
+    while grew:
+        more = {pid for pid, (ppid, _pgid, _z) in table.items() if ppid in found and pid not in found}
+        found |= more
+        grew = bool(more)
+    found.discard(os.getpid())
+    return {pid for pid in found if pid in table and not table[pid][2]}
+
+
+def stop_tree(proc, grace=GRACE, kill_wait=KILL_WAIT):
+    """Stop PROC and everything it started. Returns (had, survivors): had is True when anything was still running,
+    survivors the process ids still alive after SIGKILL and KILL_WAIT seconds (empty: all gone, checked)."""
+    if os.name == "nt":
+        if proc.poll() is not None:
+            return False, []  # what an ended process left behind cannot be found by its tree on Windows
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
+        except (OSError, subprocess.SubprocessError):
+            pass
+        try:
+            proc.wait(timeout=kill_wait)
+            return True, []
+        except subprocess.TimeoutExpired:
+            return True, [proc.pid]
+    leader = proc.pid  # start_new_session: it leads its own process group
+
+    def alive(known):
+        proc.poll()  # reap the leader once it is dead
+        table = ps_table()
+        if table is None:  # no ps: the group alone, by signal 0
+            try:
+                os.killpg(leader, 0)
+            except OSError:
+                return set()
+            return {leader}
+        return family_of(table, leader, known)
+
+    family = alive(set())
+    if not family:
+        return False, []
+    for sig, wait in ((signal.SIGTERM, grace), (signal.SIGKILL, kill_wait)):
+        try:
+            os.killpg(leader, sig)
+        except OSError:
+            pass
+        for pid in family - {leader}:  # a descendant that left the group (setsid) is still the run's
+            try:
+                os.kill(pid, sig)
+            except OSError:
+                pass
+        deadline = time.monotonic() + wait
+        while True:
+            family = alive(family)
+            if not family:
+                return True, []
+            if time.monotonic() >= deadline:
+                break
+            time.sleep(0.1)
+    return True, sorted(family)
 
 
 def remove_tree(path):
@@ -674,21 +918,50 @@ def main(argv):
         print(INSTALL_CODEX)
         return 4
 
-    def stop_on_signal(signum, _frame):
-        raise SystemExit(128 + signum)
-    for sig in ("SIGTERM", "SIGHUP"):
+    def on_signal(signum, _frame):
+        # Only noted: the running command is stopped at its next check and the clean-up runs to its end, uncut.
+        if proof.signal is None:
+            proof.signal = signum
+            try:
+                os.write(2, b"Stopping: ending what this run started, then putting your Codex config.toml back.\n")
+            except OSError:
+                pass
+    for sig in ("SIGINT", "SIGTERM", "SIGHUP", "SIGBREAK"):
         if hasattr(signal, sig):
-            signal.signal(getattr(signal, sig), stop_on_signal)
+            signal.signal(getattr(signal, sig), on_signal)
+    folder = Path(os.path.expanduser("~")) / RESULT_FOLDER
+    lock, holder = take_lock(folder)
+    if lock is None:
+        if holder is None:
+            print("The folder ~/%s could not be made: check that your home folder is writable, then run this command "
+                  "again." % RESULT_FOLDER)
+        else:
+            who = ("process %d, started %s" % (holder[0], time.strftime("%H:%M:%S", time.localtime(holder[1])))
+                   if holder[0] > 0 else "it is starting")
+            print("Another run of this command is going on (%s): let it finish, then run this command again; if no "
+                  "other run is going on, delete the folder ~/%s/%s first." % (who, RESULT_FOLDER, LOCK_NAME))
+        return 4
+    try:
+        return run_locked(proof, module, name, args, folder)
+    finally:
+        release_lock(lock)
+
+
+def run_locked(proof, module, name, args, folder):
+    """The run itself, with the lock held: see the module's docstring for the order of the clean-up."""
+    # "Before" is read now: after the lock (no other run's trust entry can be in it) and before anything runs Codex.
+    proof.user_config_before = FileState(proof.user_config)
     started, clock = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), time.monotonic()
     head = proof.run([proof.git, "-C", REPO, "rev-parse", "HEAD"])
     commit = head.stdout.strip() if head.returncode == 0 and re.match(r"^[0-9a-f]{40}$", head.stdout.strip()) else "unknown"
     dirty = proof.run([proof.git, "-C", REPO, "status", "--porcelain", "--untracked-files=no"])
     worktree = "unknown" if dirty.returncode else ("changed" if dirty.stdout.strip() else "clean")
-    config_text = (proof.user_config_before or b"").decode("utf-8", "replace")
+    config_text = (proof.user_config_before.data or b"").decode("utf-8", "replace")
     proof.fact("kit_checkout_trusted", project_trust(config_text, REPO))
     codex_version = "none"
     proof.scratch = tempfile.mkdtemp(prefix="uak-codex-proof-")
     try:
+        proof.phase = "step"
         if proof.codex:
             ran = proof.codex_run(["--version"], timeout=60)
             codex_version = version_in(ran.stdout, r"\d+\.\d+\.\d+(-[A-Za-z0-9.]+)?") if ran.returncode == 0 else "unknown"
@@ -702,24 +975,28 @@ def main(argv):
         module.run(proof, args)
     except StepStop:
         pass
-    except KeyboardInterrupt:
-        proof.record("runner", "fail", "interrupted")
-        proof.hint("The run was interrupted: run the same command again and let it finish.")
-    except SystemExit as exc:
-        proof.record("runner", "fail", "signal-%s" % exc.code)
-        proof.hint("The run was stopped by a signal: run the same command again and let it finish.")
+    except Interrupted:
+        pass  # recorded below, with a signal that came at any other moment
+    except KeyboardInterrupt:  # only if a signal came before the handler was set
+        proof.signal = proof.signal or getattr(signal, "SIGINT", 2)
     except Exception as exc:  # noqa: BLE001 - recorded, never shown with its text (it could hold a path)
         proof.record("runner", "fail", "error-" + type(exc).__name__)
         proof.hint("The runner itself failed: paste this block on the pull request as it is.")
     finally:
+        # Nothing the step ran is still running (Proof.run stops all of it on every way out), so this is the last write
+        # to config.toml; then the throwaway folder goes.
+        proof.phase = "cleanup"
         restore_user_config(proof)
         remove_tree(proof.scratch)
+    if proof.signal:
+        proof.record("runner", "fail", "signal-%d" % proof.signal)
+        proof.hint("The run was stopped by a signal before it finished: run the same command again and let it finish.")
     result = {"schema": SCHEMA, "step": name, "result": "fail" if any(s["result"] == "fail" for s in proof.steps) else "pass",
               "kit_commit": commit, "kit_worktree": worktree, "codex_version": codex_version}
     result.update(system_facts(proof))
     result.update(started=started, seconds=round(time.monotonic() - clock, 1), steps=proof.steps, facts=proof.facts)
     try:
-        write_result(result, Path(os.path.expanduser("~")) / RESULT_FOLDER, bash=proof.bash)
+        write_result(result, folder, bash=proof.bash)
     except Refused as exc:
         print("%s. Nothing was written: run the step again; if this comes back, paste only this message on the pull "
               "request." % str(exc).capitalize())
@@ -729,27 +1006,120 @@ def main(argv):
 
 
 def restore_user_config(proof):
-    """Put the person's Codex config.toml back byte for byte (Codex saves --trust and hook trust there)."""
-    now = read_bytes(proof.user_config)
-    if now == proof.user_config_before:
-        proof.fact("codex_config", "unchanged")
-        proof.record("codex_config_unchanged", "pass", "unchanged")
-        return
+    """Put the person's Codex config.toml back as it was before the run (Codex saves --trust and hook trust there):
+    through the path, same bytes, same mode, a symlink stays one (put_back). Honest in every state: unchanged, restored,
+    restore-failed, or codex-still-running when a process of the run could not be stopped (it could write after)."""
+    before = proof.user_config_before
+    proof.fact("codex_processes", "still-running" if proof.survivors else "none-left")
+    proof.fact("commands_stopped_by_runner", proof.stopped)
+    changed = not FileState(proof.user_config).same(before)
+    if changed:
+        try:
+            put_back(proof.user_config, before)
+        except OSError:
+            pass
+    ok = FileState(proof.user_config).same(before)
+    state = ("codex-still-running" if proof.survivors else "restore-failed" if not ok else
+             "restored" if changed else "unchanged")
+    proof.fact("codex_config", state)
+    proof.record("codex_config_unchanged", "pass" if state in ("restored", "unchanged") else "fail", state)
+    if proof.survivors:
+        groups = " ".join(str(group) for group, _pids in proof.survivors)
+        proof.record("codex_processes", "fail", "still-running")
+        proof.hint("A process this run started could not be stopped (process group %s): stop it in Terminal with "
+                   "kill -9 -%s (or quit codex in Activity Monitor), then open ~/.codex/config.toml and delete any "
+                   "[projects] entry whose folder name starts with uak-codex-proof." % (groups, groups.split()[0]))
+    elif not ok:
+        proof.hint("Codex changed your config.toml during the run and it could not be put back exactly: open it and "
+                   "delete the [projects] entry whose folder name starts with uak-codex-proof (and check that it is "
+                   "still the file or link it was).")
+
+
+# ---------------------------------------------------------------- one run at a time
+
+def pid_alive(pid):
+    """Whether process PID exists on this computer (never sends it a signal that does anything)."""
+    if pid <= 0:
+        return False
+    if os.name == "nt":  # os.kill(pid, 0) would END the process on Windows
+        import ctypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.restype = ctypes.c_void_p  # a HANDLE is pointer-sized
+        kernel.OpenProcess.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong)
+        kernel.GetExitCodeProcess.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong))
+        kernel.CloseHandle.argtypes = (ctypes.c_void_p,)
+        handle = kernel.OpenProcess(0x1000, False, pid)  # PROCESS_QUERY_LIMITED_INFORMATION
+        if not handle:
+            return ctypes.get_last_error() == 5  # access denied: it exists
+        code = ctypes.c_ulong()
+        try:
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code))) and code.value == 259  # STILL_ACTIVE
+        finally:
+            kernel.CloseHandle(handle)
     try:
-        if proof.user_config_before is None:
-            os.remove(str(proof.user_config))
-        else:
-            part = proof.user_config.with_name(proof.user_config.name + ".uak-proof-restore")
-            part.write_bytes(proof.user_config_before)
-            os.replace(str(part), str(proof.user_config))
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
     except OSError:
-        pass
-    ok = read_bytes(proof.user_config) == proof.user_config_before
-    proof.fact("codex_config", "restored" if ok else "restore-failed")
-    proof.record("codex_config_unchanged", "pass" if ok else "fail", "restored" if ok else "restore-failed")
-    if not ok:
-        proof.hint("Codex changed your config.toml during the run and it could not be put back: open it and delete the "
-                   "[projects] entry whose folder name starts with uak-codex-proof.")
+        return False
+    return True
+
+
+def lock_holder(lock):
+    """(pid, started) of the live run that holds LOCK, or None when the lock is stale (module docstring)."""
+    try:
+        words = (lock / "owner").read_text(encoding="ascii").split()
+        pid, started = int(words[0]), int(words[1])
+    except (OSError, ValueError, IndexError):
+        try:
+            made = lock.stat().st_mtime
+        except OSError:
+            return None
+        return (0, int(made)) if time.time() - made < 60 else None  # being made right now, or left half-made
+    if time.time() - started > LOCK_STALE or not pid_alive(pid):
+        return None
+    return pid, started
+
+
+def take_lock(folder):
+    """(lock, None) when this run holds the lock now; (None, (pid, started)) when a live run holds it; (None, None) when
+    the folder cannot be made."""
+    lock = Path(folder) / LOCK_NAME
+    try:
+        Path(folder).mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None, None
+    for attempt in range(3):
+        try:
+            os.mkdir(str(lock))  # atomic: of two runs only one makes it
+        except FileExistsError:
+            holder = lock_holder(lock)
+            if holder is not None:
+                return None, holder
+            aside = Path(folder) / (".lock-stale-%d-%d" % (os.getpid(), attempt))
+            try:
+                os.rename(str(lock), str(aside))  # of two runs only one moves the stale lock away
+            except OSError:
+                continue
+            remove_tree(aside)
+            continue
+        except OSError:
+            return None, None
+        (lock / "owner").write_text("%d %d\n" % (os.getpid(), int(time.time())), encoding="ascii")
+        return lock, None
+    return None, lock_holder(lock) or (0, int(time.time()))
+
+
+def release_lock(lock):
+    """Remove LOCK if it is still this run's (a run that lasted past LOCK_STALE may have lost it)."""
+    try:
+        words = (lock / "owner").read_text(encoding="ascii").split()
+    except OSError:
+        return
+    if words[:1] == [str(os.getpid())]:
+        remove_tree(lock)
 
 
 if __name__ == "__main__":

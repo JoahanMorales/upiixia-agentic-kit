@@ -1,3 +1,4 @@
-# UAK-329: estimate until measured: one real install.sh and one stand-in run of step config (2.6 s on a loaded 6-core Linux machine; install.sh costs about 7 s on Windows)
-ci 10
-windows 45
+# UAK-329: estimate until measured. Linux: 33.5 s, the larger of two whole runs on a 6-core aarch64 machine at load 1.4 (Python 3.10 with one SKIP, Python 3.14), 2026-12-06; the signal matrix is 21 s of it (15 runner runs, three of them wait the 3 s SIGTERM grace). Rule max x 1.25 rounded up = 42 (max + 2 s = 36).
+# Windows: the signal and survivor cases SKIP there (no POSIX signals); the entry before (45 s: install.sh about 7 s) plus nine more runner runs of about 6 s each (Git Bash secret scan, system facts) = about 100 s, x 1.25 = 125.
+ci 42
+windows 125
