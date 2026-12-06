@@ -1,5 +1,7 @@
 # rule: max x 1.25 rounded up, never less than max + 2 s
-# estimate until a CI run measures it: 175 guard calls (every row on two paths); 28 s on the dev machine at load 13;
-# windows from the ratio of test_guard_human_words (52 calls: 25.8 s, so about 0.5 s a call): 88 s, x 1.25
-ci 36
-windows 110
+# measured 2026-12-06 47622877246 (the file before the review rows, 175 guard calls on every system): Linux about
+# 13.6 s, macOS about 11 s, Windows 123 s. Since the review of round 1 the file makes 261 calls on Linux and macOS
+# (x 1.49: about 20.3 s, x 1.25 = 26) and about 154 on Windows, where each row runs on the builtin path only
+# (ROW_PATHS): fewer calls than the measured run, so its 123 s x 1.25 bounds it.
+ci 26
+windows 154
