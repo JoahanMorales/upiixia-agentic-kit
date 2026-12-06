@@ -1,6 +1,6 @@
 # measured 2026-12-06 47625425769
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.4 s (47625425769, suite job 146005906439),
 # windows 103.4 s (47625425769, windows (2), job 146005906342, two runs: 103.4 and 101.7); macOS not measured in the
-# runs read: ci is the larger of the Linux rule (22) and the entry before (40, room for macOS)
-ci 40
+# runs read: raised from its measurement if slower
+ci 22
 windows 130
