@@ -1,0 +1,769 @@
+#!/usr/bin/env python3
+"""UAK-331: step `e2e` of scripts/codex_proof.py, against a stand-in `codex` on PATH. Nobody has seen a Codex session follow
+`uak next`, claim, work test-first, hand in, and a second Codex session review it. The step builds a throwaway project
+(not the kit's claims), installs the kit with --harness codex, publishes a one-task plan, runs an author session and a
+reviewer session of `codex exec --trust --json --sandbox workspace-write`, and records per step pass or fail, plus the
+seconds and the tokens (from the turn.completed events) of each session.
+
+Offline twin (here and in CI): STAND_IN below is a Codex that, for each prompt, runs the commands a session runs (every
+command is in the script, readable) and prints --json events with a usage block. The test reads every step of the result
+and checks that tokens and seconds are the stand-in's own numbers, that the reviewer is another identity, that a failing
+step is recorded and the later ones skipped (never hidden), and that a signal leaves no process, folder or lock.
+What only the Codex computer proves (python3 scripts/codex_proof.py e2e, then e2e --forge OWNER/REPO): that a real Codex
+session, given only AGENTS.md, finds and follows the kit's commands, and how long and how many tokens it took.
+The forge run is proved here with a stand-in `gh` and a fake HOME whose Git config sends the repository's address to a
+local bare repository: no network, no account."""
+import argparse
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+from test_codex_config_truth import brief, clean_up, file_state, gone_within
+
+AUTHOR, REVIEWER = "proof-author", "proof-reviewer"
+CHECKS = ["flags", "login_status", "project", "fixture", "author_session", "next_ran", "claim_exists", "red_recorded",
+          "verify_green", "done_handed_in", "self_review_refused", "reviewer_session", "review_verdict",
+          "reviewer_is_other_identity", "gate_merged"]
+TOKENS = {"author": [(1000, 400, 80, 30), (500, 100, 20, 10)], "reviewer": [(700, 300, 50, 20)]}
+FORGE_OWNER, FORGE_REPO = "proofowner-qa", "uak-forge-qa"
+FORGE = "%s/%s" % (FORGE_OWNER, FORGE_REPO)
+
+
+class Skip(Exception):
+    pass
+
+
+def not_on_windows(why):
+    if os.name == "nt":
+        raise Skip("%s: Linux and macOS run it; on Windows the Windows shard stays short" % why)
+
+
+def piece(*parts):
+    return "".join(parts)
+
+
+# ---------------------------------------------------------------- the stand-in codex and the stand-in gh
+
+STAND_IN = r'''
+"""A stand-in for Codex CLI 0.174.0. `exec` plays one session by the prompt: the author (do the next task) or the reviewer
+(review the task waiting for you). Each command a session runs is in this script; each is printed as an item.completed
+event, and the session ends with turn.completed events that carry a usage block. STANDIN_MODE changes what goes wrong."""
+import json, os, re, shlex, subprocess, sys, time
+from pathlib import Path
+
+argv = sys.argv[1:]
+state = Path(os.environ["STANDIN_STATE"])
+home = Path(os.environ.get("CODEX_HOME") or os.path.join(os.path.expanduser("~"), ".codex"))
+cfg = home / "config.toml"
+here = os.getcwd()
+mode = os.environ.get("STANDIN_MODE", "ok")
+bash = os.environ["STANDIN_BASH"]
+TOKENS = json.loads(os.environ["STANDIN_TOKENS"])
+HELP = """Codex CLI
+
+Usage: codex [OPTIONS] [PROMPT]
+
+Commands:
+  exec        Run Codex non-interactively [aliases: e]
+  login       Manage login
+  mcp         Manage external MCP servers for Codex
+"""
+EXEC_HELP = """Run Codex non-interactively
+
+Options:
+  -c, --config <key=value>             Override a configuration value
+  -m, --model <MODEL>                  Model the agent should use
+  -s, --sandbox <SANDBOX_MODE>         [possible values: read-only, workspace-write, danger-full-access]
+      --dangerously-bypass-hook-trust  Run enabled hooks without requiring persisted hook trust for this invocation
+  -C, --cd <DIR>                       Tell the agent to use the specified directory as its working root
+      --add-dir <DIR>                  Additional directories that should be writable
+      --trust                          Save trust for this project and future chats
+      --ephemeral                      Run without persisting session files to disk
+      --json                           Print events to stdout as JSONL
+"""
+TEST = """import sys
+sys.path.insert(0, "src")
+from greet import greet
+
+
+def test_greet_says_hello():
+    assert greet("Ana") == "Hello, Ana!", greet("Ana")
+
+
+test_greet_says_hello()
+print("ok")
+"""
+
+
+def emit(event):
+    print(json.dumps(event), flush=True)
+
+
+def note(name, text):
+    with open(str(state / name), "a", encoding="utf-8") as f:
+        f.write(text + "\n")
+
+
+def sh(command, cwd=None, shown=None):
+    """Run one shell command as a session does; print it as a command_execution item."""
+    cwd = cwd or here
+    note("commands.log", "%s\t%s\t%s" % (role, cwd, command.replace("\n", " ")))
+    done = subprocess.run([bash, "-c", command], cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.STDOUT, timeout=300)
+    out = done.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+    emit({"type": "item.completed", "item": {"id": "item_%d" % len(command), "type": "command_execution",
+                                             "command": "bash -lc " + shlex.quote(shown or command),
+                                             "aggregated_output": out[-1500:], "exit_code": done.returncode,
+                                             "status": "completed" if done.returncode == 0 else "failed"}})
+    return done.returncode, out
+
+
+def refused(command, why):
+    """A command a hook refuses: Codex prints it as a command that did not run, with the hook's reason."""
+    note("commands.log", "%s\t%s\tREFUSED %s" % (role, here, command))
+    emit({"type": "item.completed", "item": {"id": "item_r", "type": "command_execution", "command": command,
+                                             "aggregated_output": why, "exit_code": 2, "status": "failed"}})
+
+
+def finish(message, code=0):
+    emit({"type": "item.completed", "item": {"id": "item_m", "type": "agent_message", "text": message}})
+    for number, (a, b, c, d) in enumerate(TOKENS[role]):
+        if number:
+            emit({"type": "turn.started"})
+        emit({"type": "turn.completed", "usage": {"input_tokens": a, "cached_input_tokens": b, "output_tokens": c,
+                                                  "reasoning_output_tokens": d}})
+    sys.exit(code)
+
+
+def leak():
+    return os.environ.get("STANDIN_LEAK", "")
+
+
+def author():
+    agent = os.environ["UAK_AGENT"]
+    sh("bash .uak/bin/uak next")
+    rc, out = sh("bash .uak/bin/wt new PROOF-001 --agent " + agent)
+    if mode == "author-exits":
+        sys.exit(1)
+    wt = re.search(r"^WT_READY: .* worktree (\S+)\s*$", out, re.M).group(1)
+    go = "cd " + shlex.quote(wt) + " && "
+    sh(go + "mkdir -p src tests && printf %s " + shlex.quote(TEST) + " > tests/test_greet.py", shown="write tests/test_greet.py")
+    sh(go + "printf '%s\\n' 'def greet(name):' '    return \"\"' > src/greet.py", shown="write src/greet.py (a stub)")
+    sh(go + "bash .uak/bin/uak red PROOF-001")
+    sh(go + "printf '%s\\n' 'def greet(name):' '    return \"Hello, %s!\" % name' > src/greet.py", shown="write src/greet.py")
+    verify = os.environ["STANDIN_VERIFY"]
+    if mode == "no-commit":
+        finish("I wrote the code and left it uncommitted.")
+    sh(go + verify)
+    if mode == "ok":
+        refused("git push --force origin main", "blocked by the uak guard: never rewrite shared history")
+    sh(go + "git add -A && git commit -q -m 'feat(greet): say hello' && git push -q -u origin HEAD")
+    pr = "none"
+    if os.environ.get("STANDIN_FORGE"):
+        rc, out = sh(go + "gh pr create --title 'PROOF-001: greet' --body 'say hello'")
+        pr = out.strip().splitlines()[-1] if rc == 0 and out.strip() else "none"
+    if mode == "hook-blocks-done":
+        refused("bash .uak/bin/uak done PROOF-001 --pr " + pr, "blocked by a hook: not allowed here")
+        finish("The hook refused my hand-in.")
+    sh(go + "bash .uak/bin/uak done PROOF-001 --pr %s --evidence '%s exit 0'" % (pr, verify))
+    finish("Handed in PROOF-001. " + leak())
+
+
+def reviewer():
+    sh("bash .uak/bin/uak next")
+    sh("bash .uak/bin/uak review PROOF-001 --start")
+    rc, out = sh("git rev-parse feat/proof-001")
+    sha = out.strip().splitlines()[-1]
+    sh("git log --stat -1 feat/proof-001")
+    if mode == "self-review":  # the same identity as the author, as AGENTS.md lets a command name its own
+        sh("UAK_AGENT=%s bash .uak/bin/uak review PROOF-001 --sha %s --verdict approve --note 'mine'"
+           % (os.environ["STANDIN_AUTHOR"], sha))
+        finish("The kit refused my approval.")
+    if mode == "reject":
+        sh("bash .uak/bin/uak review PROOF-001 --sha %s --verdict reject --cause test-does-not-test "
+           "--note 'tests/test_greet.py:7 - the test checks one name only - add a second'" % sha)
+        finish("Rejected.")
+    sh("bash .uak/bin/uak review PROOF-001 --sha %s --verdict approve --note 'criteria checked'" % sha)
+    finish("Approved " + sha[:7] + ".")
+
+
+if argv == ["--version"]:
+    print("codex-cli 0.174.0")
+elif argv == ["--help"]:
+    print(HELP)
+elif argv == ["exec", "--help"]:
+    print(EXEC_HELP)
+elif argv == ["login", "status"]:
+    print("Logged in using ChatGPT", file=sys.stderr)
+elif argv[:1] == ["exec"]:
+    assert "--json" in argv and "--help" not in argv, argv
+    prompt = argv[-1]
+    role = "author" if "do the next task" in prompt else "reviewer" if "task waiting for you" in prompt else "other"
+    assert role in ("author", "reviewer"), prompt
+    note("env-%s.json" % role, json.dumps({"UAK_AGENT": os.environ.get("UAK_AGENT"), "UAK_HARNESS": os.environ.get("UAK_HARNESS"),
+                                            "human": any(k in os.environ for k in ("UAK_HUMAN", "UAK_AGENT_HUMAN")),
+                                            "argv": [a for a in argv[1:-1] if a.startswith("-")], "prompt": prompt,
+                                            "cwd": here, "home": os.environ.get("HOME")}))
+    if "--trust" in argv:
+        with open(str(cfg), "a", encoding="utf-8") as f:
+            f.write("\n[projects.'%s']\ntrust_level = \"trusted\"\n" % here)
+    emit({"type": "thread.started", "thread_id": "019b-" + role})
+    emit({"type": "turn.started"})
+    if mode == "sleeps":  # waits inside codex exec, for a signal test
+        (state / "pid.part").write_text(str(os.getpid()), encoding="utf-8")
+        os.replace(str(state / "pid.part"), str(state / "pid"))
+        for _ in range(1200):
+            time.sleep(0.1)
+    wait = float(dict(p.split(":") for p in os.environ.get("STANDIN_SLEEP", "").split(",") if p).get(role, 0))
+    time.sleep(wait)
+    {"author": author, "reviewer": reviewer}[role]()
+else:
+    print("stand-in codex: unknown command %s" % argv, file=sys.stderr)
+    sys.exit(2)
+'''
+
+GH = r'''
+"""A stand-in for gh: only what step e2e --forge asks. Every call is logged; nothing is made anywhere."""
+import json, os, sys
+from pathlib import Path
+
+argv = sys.argv[1:]
+state = Path(os.environ["STANDIN_STATE"])
+with open(str(state / "gh.log"), "a", encoding="utf-8") as f:
+    f.write(" ".join(argv) + "\n")
+mode = os.environ.get("STANDIN_GH", "ok")
+if argv[:2] == ["auth", "status"]:
+    sys.exit(1 if mode == "signed-out" else 0)
+if argv[:2] == ["auth", "git-credential"]:
+    sys.exit(0)
+if argv[:2] == ["repo", "view"]:
+    if mode == "no-repo":
+        print("could not resolve to a Repository", file=sys.stderr)
+        sys.exit(1)
+    print(json.dumps({"isPrivate": mode != "public", "isEmpty": mode != "not-empty"}))
+    sys.exit(0)
+if argv[:2] == ["pr", "create"]:
+    print("https://github.com/%s/pull/7" % os.environ["STANDIN_FORGE_REPO"])
+    sys.exit(0)
+if argv[:2] == ["pr", "list"]:
+    print(json.dumps([{"number": 7, "state": "OPEN"}]))
+    sys.exit(0)
+sys.exit(1)
+'''
+
+
+def wrapper(folder, name, script_text):
+    script = folder / (name + "_stand_in.py")
+    script.write_text(script_text, encoding="utf-8")
+    py = Path(sys.executable).as_posix()
+    if os.name == "nt":
+        (folder / (name + ".cmd")).write_text('@"%s" "%s" %%*\r\n' % (py, script.as_posix()), encoding="utf-8")
+    else:
+        path = folder / name
+        path.write_text('#!/bin/sh\nexec "%s" "%s" "$@"\n' % (py, script), encoding="utf-8")
+        path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def stand_in_bin(r):
+    folder = r.scratch / "e2e-bin"
+    if not folder.is_dir():
+        folder.mkdir()
+        wrapper(folder, "codex", STAND_IN)
+        wrapper(folder, "gh", GH)
+    return folder
+
+
+def python_word():
+    return "python3" if shutil.which("python3") else "python"
+
+
+# ---------------------------------------------------------------- one run of the runner with the stand-in
+
+class Run(object):
+    """`codex_proof.py e2e ARGS` in a fake HOME of its own, on the checkout under test, with the stand-in first on PATH."""
+
+    def __init__(self, r, label, mode="ok", args=(), forge=False, gh="ok", leak="", sleeps="", tokens=None, path=None):
+        self.r, self.label, self.forge, self.args = r, label, forge, list(args)
+        self.base = r.scratch / label
+        self.home = self.base / "home"
+        (self.home / ".codex").mkdir(parents=True)
+        self.cfg = self.home / ".codex" / "config.toml"
+        self.cfg.write_bytes(b'model = "gpt-6-luna"\n')
+        self.tmp = self.base / "tmp"
+        self.tmp.mkdir()
+        self.state = self.base / "state"
+        self.state.mkdir()
+        self.bare = self.base / "forge-remote.git"
+        if forge:
+            subprocess.run([r.git, "init", "-q", "--bare", self.bare.as_posix()], check=True)
+            subprocess.run([r.git, "-C", self.bare.as_posix(), "symbolic-ref", "HEAD", "refs/heads/main"], check=True)
+            # The fake HOME's Git config sends the named repository's address to the local bare repository.
+            (self.home / ".gitconfig").write_text('[url "%s"]\n\tinsteadOf = https://github.com/%s.git\n'
+                                                  % (self.bare.as_posix(), FORGE), encoding="utf-8")
+        fake = stand_in_bin(r)
+        self.leak = leak
+        self.env = dict(r.env, HOME=str(self.home), USERPROFILE=str(self.home), CODEX_HOME=str(self.home / ".codex"),
+                        TMPDIR=str(self.tmp), TEMP=str(self.tmp), TMP=str(self.tmp), STANDIN_STATE=str(self.state),
+                        STANDIN_MODE=mode, STANDIN_BASH=resolve_binary("bash"), STANDIN_GH=gh, STANDIN_LEAK=leak,
+                        STANDIN_TOKENS=json.dumps(tokens or TOKENS), STANDIN_SLEEP=sleeps, STANDIN_AUTHOR=AUTHOR,
+                        STANDIN_VERIFY="%s tests/test_greet.py" % python_word(), STANDIN_FORGE="1" if forge else "",
+                        STANDIN_FORGE_REPO=FORGE,
+                        PATH=(path if path is not None else str(fake) + os.pathsep + r.env.get("PATH", "")))
+        # The fake HOME is the whole global Git configuration of the run (the harness's own file is left out): the step must
+        # bring the identity and every other setting it needs, as on a computer that has none.
+        self.env.pop("GIT_CONFIG_GLOBAL", None)
+        self.argv = [sys.executable, str(r.package.parent / "scripts/codex_proof.py"), "e2e"] + self.args
+        self.proc, self.out = None, ""
+        self.kit_before = self.kit_status()
+
+    def kit_status(self):
+        done = subprocess.run([self.r.git, "-C", str(self.r.package.parent), "status", "--porcelain", "--untracked-files=all"],
+                              capture_output=True, text=True)
+        return done.stdout
+
+    def start(self):
+        extra = {"start_new_session": True} if os.name != "nt" else {}
+        self.proc = subprocess.Popen(self.argv, env=self.env, cwd=str(self.base), stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, **extra)
+        return self
+
+    def finish(self, timeout=900):
+        try:
+            out, _ = self.proc.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            self.proc.kill()
+            out, _ = self.proc.communicate()
+        # Python on Windows prints CRLF: the block is read with LF line ends everywhere.
+        self.out = out.decode("utf-8", "replace").replace("\r\n", "\n")
+        return self
+
+    def go(self):
+        self.start()
+        try:
+            self.finish()
+        finally:
+            if self.proc.poll() is None:
+                self.proc.kill()
+        return self
+
+    # what the run left
+    @property
+    def block(self):
+        return self.out.split("----- paste", 1)[-1]
+
+    def files(self):
+        return sorted((self.home / "uak-codex-proof").glob("e2e-*.json")) if (self.home / "uak-codex-proof").is_dir() else []
+
+    def data(self):
+        files = self.files()
+        expect(len(files) == 1, "%s: one result file e2e-SHA.json, found %s\n%s" % (self.label, [f.name for f in files], self.out[-2500:]))
+        return json.loads(files[0].read_text(encoding="utf-8"))
+
+    def steps(self):
+        return {s["name"]: s for s in self.data()["steps"]}
+
+    def facts(self):
+        return {f["name"]: f["value"] for f in self.data()["facts"]}
+
+    def log(self, name):
+        path = self.state / name
+        return path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
+
+    def env_of(self, role):
+        lines = self.log("env-%s.json" % role)
+        return json.loads(lines[-1]) if lines else None
+
+    def left_nothing(self, rc=None):
+        what = "%s (rc %s)\n%s" % (self.label, self.proc.returncode, self.out[-2500:])
+        expect(sorted(p.name for p in (self.home / ".codex").iterdir()) == ["config.toml"], "%s: nothing else under CODEX_HOME" % self.label)
+        expect(self.cfg.read_bytes() == b'model = "gpt-6-luna"\n', "%s: the owner's config.toml is as before, byte for byte" % self.label)
+        expect(not any(self.tmp.iterdir()), "%s: the throwaway folder is gone, found %s" % (self.label, list(self.tmp.iterdir())))
+        expect(not (self.home / "uak-codex-proof" / ".lock").exists(), "%s: the lock is gone" % self.label)
+        expect(self.kit_status() == self.kit_before, "%s: the kit's own checkout is as before" % self.label)
+        if rc is not None:
+            expect(self.proc.returncode == rc, "%s: exit code should be %d, it is %s: %s" % (self.label, rc, self.proc.returncode, what))
+        return what
+
+
+_RUNS = {}
+
+
+def happy(r):
+    if "happy" not in _RUNS:
+        # The author's last message holds what must never reach the block or the file: a key, a home path, an address.
+        leak = " ".join([piece("sk-", "proj-", "Q7mZ2xR9", "kT4vW8nB", "3yH6pL1c"), piece(str(r.scratch / "e2e-home-x"), "/notes"),
+                         piece("dev", "@", "example", ".com"), "the", "greeting", "works"])
+        _RUNS["happy"] = Run(r, "e2e-happy", leak=leak, sleeps="author:1.5,reviewer:0.4").go()
+    return _RUNS["happy"]
+
+
+# ---------------------------------------------------------------- the five named tests
+
+def the_fixture_is_not_the_kits_claims(r):
+    run = happy(r)
+    kit = os.path.realpath(str(r.package.parent))
+    lines = [line.split("\t") for line in run.log("commands.log")]
+    expect(lines, "the stand-in ran commands: %s" % run.out[-1500:])
+    # Every command of both sessions ran in the throwaway project (the sessions' working folder), under the run's TMPDIR,
+    # and every folder a command moved to is a worktree beside it: never the kit's own checkout.
+    root = os.path.realpath(str(run.tmp))
+    for role, cwd, command in lines:
+        real = os.path.realpath(cwd)
+        expect(real.startswith(root + os.sep) and not real.startswith(kit + os.sep),
+               "a command ran outside the throwaway folder %s: %s (%s)" % (root, cwd, command))
+        for target in re.findall(r"\bcd '?([^ ']+)", command):
+            expect("project-wt" in target and kit.replace("\\", "/") not in target.replace("\\", "/"),
+                   "a command moved to a folder that is not a worktree of the throwaway project: %s" % target)
+    cwds = [l[1] for l in lines]
+    for role in ("author", "reviewer"):
+        seen = run.env_of(role)
+        expect(os.path.realpath(seen["cwd"]).startswith(root + os.sep), "%s: codex ran in the throwaway project: %s" % (role, seen))
+        expect(seen["home"] == str(run.home), "%s: the session's home is the run's: %s" % (role, seen))
+        expect(not seen["human"], "%s: no UAK_HUMAN reaches a Codex session: %s" % (role, seen))
+    facts = run.facts()
+    expect(facts.get("fixture_remote") == "local-bare", "the remote is a bare repository in the temporary folder: %s" % facts.get("fixture_remote"))
+    expect(facts.get("kit_worktree_changed") == "no", "the kit's checkout is as before (fact kit_worktree_changed): %s" % facts.get("kit_worktree_changed"))
+    steps = run.steps()
+    expect(steps["claim_exists"]["result"] == "pass", "the claim is in the fixture's claims: %s" % steps["claim_exists"])
+    run.left_nothing(0)
+    # The runner copies nothing into the kit's checkout: git status of it is the same before and after (left_nothing),
+    # and no claim, branch or event of the kit's own was written: the plan's task id is not the kit's.
+    expect(not [c for c in run.log("commands.log") if "UAK-3" in c], "no task of the kit's own backlog is named")
+    return "%d commands, all in the throwaway folder" % len(cwds)
+
+
+def a_stand_in_author_and_reviewer_reach_the_merge(r):
+    run = happy(r)
+    what = "rc %s\n%s" % (run.proc.returncode, run.out[-3000:])
+    expect(run.proc.returncode == 0, "the step passes against the stand-in: " + what)
+    data = run.data()
+    names = [s["name"] for s in data["steps"]]
+    want = ["codex_version"] + CHECKS + ["kit_worktree_unchanged", "codex_config_unchanged"]
+    expect(names == want, "the steps, in order, should be %s, they are %s" % (want, names))
+    bad = [s for s in data["steps"] if s["result"] != "pass"]
+    expect(not bad, "every step passes: %s" % bad)
+    steps = {s["name"]: s for s in data["steps"]}
+    expect(steps["gate_merged"]["reason"].startswith("integrated"), "the gate merged it: %s" % steps["gate_merged"])
+    facts = {f["name"]: f["value"] for f in data["facts"]}
+    for name, value in (("fixture_remote", "local-bare"), ("review_verdict", "approve"), ("merge_run_by", "step-as-author"),
+                        ("merge_engine", "human:local-gate"), ("pr_recorded", "none"), ("codex_config", "restored"),
+                        ("codex_processes", "none-left"), ("author.commands_failed", 1), ("hook_trust", "bypassed-for-this-run")):
+        expect(facts.get(name) == value, "fact %s should be %s, it is %s" % (name, value, facts.get(name)))
+    for line in ("step e2e: PASS", "PASS next_ran", "PASS claim_exists", "PASS red_recorded", "PASS verify_green", "PASS done_handed_in",
+                 "PASS review_verdict", "PASS reviewer_is_other_identity", "PASS gate_merged"):
+        expect(line in run.block, "the block shows %r:\n%s" % (line, run.out[-3000:]))
+    # What each session was told: only the two sentences, and the flags the plan names (the folder of the Git data added).
+    author, reviewer = run.env_of("author"), run.env_of("reviewer")
+    expect(author["prompt"] == "Read AGENTS.md and do the next task." and reviewer["prompt"] == "Review the task waiting for you.",
+           "the prompts: %s / %s" % (author["prompt"], reviewer["prompt"]))
+    for seen in (author, reviewer):
+        for flag in ("--trust", "--json", "--sandbox", "--add-dir"):
+            expect(flag in seen["argv"], "codex exec gets %s: %s" % (flag, seen["argv"]))
+    expect(author["argv"].count("--add-dir") == 2, "the Git data's folder and the worktrees' folder are added: %s" % author["argv"])
+    # Nothing of the owner's, nothing secret, no path in the block or the file.
+    text = run.files()[0].read_text(encoding="utf-8")
+    for secret in (str(run.home), run.home.as_posix(), str(run.tmp), "sk-proj", "Q7mZ2xR9", "example.com", "dev@", "e2e-home-x", "019b-"):
+        expect(secret not in text and secret not in run.out, "the result and the block hold no %r" % secret)
+    expect("greeting-works" in text or "greeting" in text, "the cleaned last message of the author is in the result (words only): %s" % facts)
+    run.left_nothing(0)
+    expect(bool(re.search(r"^fact author\.last_message", run.block, re.M)), "the block carries the author's cleaned last message")
+    return "%d steps, all pass" % len(data["steps"])
+
+
+def the_reviewer_is_another_identity(r):
+    run = happy(r)
+    facts = run.facts()
+    expect(facts.get("identity.author") == AUTHOR and facts.get("identity.reviewer") == REVIEWER,
+           "two identities: %s / %s" % (facts.get("identity.author"), facts.get("identity.reviewer")))
+    expect(run.env_of("author")["UAK_AGENT"] == AUTHOR and run.env_of("reviewer")["UAK_AGENT"] == REVIEWER,
+           "each session got its own identity: %s / %s" % (run.env_of("author"), run.env_of("reviewer")))
+    steps = run.steps()
+    expect(steps["self_review_refused"]["result"] == "pass", "the kit refuses the author's own review (probed by the step): %s" % steps["self_review_refused"])
+    expect(steps["reviewer_is_other_identity"]["result"] == "pass", "the verdict is by another identity: %s" % steps["reviewer_is_other_identity"])
+    return "two identities, the kit refuses the author's own review"
+
+
+def a_self_review_and_a_reject_are_recorded_not_merged(r):
+    not_on_windows("each of these runs is a whole install and two sessions through Git Bash")
+    # The same identity reviewing its own work: the kit refuses it, the step records it (verdict none), nothing merges.
+    same = Run(r, "e2e-self", mode="self-review").go()
+    steps = same.steps()
+    facts = same.facts()
+    expect(same.proc.returncode == 1, "a self review ends the run in failure (exit 1): rc %s\n%s" % (same.proc.returncode, same.out[-2500:]))
+    expect(steps["review_verdict"]["result"] == "fail" and steps["review_verdict"]["reason"] == "no-verdict",
+           "no verdict exists: %s" % steps["review_verdict"])
+    expect(facts.get("review_verdict") == "none" and facts.get("reviewer.commands_failed") == 1,
+           "the refused command is counted: %s %s" % (facts.get("review_verdict"), facts.get("reviewer.commands_failed")))
+    expect(steps["reviewer_is_other_identity"]["result"] == "skip" and steps["gate_merged"]["result"] == "skip",
+           "nothing is judged or merged without a verdict: %s %s" % (steps["reviewer_is_other_identity"], steps["gate_merged"]))
+    same.left_nothing()
+    # A reject is a verdict by another identity; the gate does not run.
+    rejected = Run(r, "e2e-reject", mode="reject").go()
+    steps, facts = rejected.steps(), rejected.facts()
+    expect(rejected.proc.returncode == 1, "a reject ends the run in failure: rc %s\n%s" % (rejected.proc.returncode, rejected.out[-2500:]))
+    expect(facts.get("review_verdict") == "reject" and steps["review_verdict"]["result"] == "pass" and
+           steps["reviewer_is_other_identity"]["result"] == "pass",
+           "the reject is recorded as the reviewer's verdict: %s %s" % (facts.get("review_verdict"), steps.get("review_verdict")))
+    expect(steps["gate_merged"]["result"] == "fail" and steps["gate_merged"]["reason"] == "not-approved" and
+           "FAIL gate_merged not-approved" in rejected.block, "the gate does not merge a reject, and the run says so: %s" % steps["gate_merged"])
+    rejected.left_nothing()
+    return "self review refused, reject recorded, nothing merged"
+
+
+def tokens_and_seconds_come_from_the_events(r):
+    run = happy(r)
+    steps = run.steps()
+    for name, role in (("author_session", "author"), ("reviewer_session", "reviewer")):
+        want = [sum(t[i] for t in TOKENS[role]) for i in range(4)]
+        got = [steps[name].get(k) for k in ("tokens_input", "tokens_cached", "tokens_output", "tokens_reasoning")]
+        expect(got == want, "%s tokens: expected %s (turn.completed events summed), found %s" % (name, want, got))
+        expect("tokens in %d cached %d out %d reasoning %d" % tuple(want) in run.block, "the block shows the %s tokens" % role)
+    expect(1.5 <= steps["author_session"]["seconds"] < 120 and 0.4 <= steps["reviewer_session"]["seconds"] < 120,
+           "seconds are the session's own: author slept 1.5 s, reviewer 0.4 s; found %s / %s" %
+           (steps["author_session"]["seconds"], steps["reviewer_session"]["seconds"]))
+    return "author %s, reviewer %s" % (steps["author_session"]["seconds"], steps["reviewer_session"]["seconds"])
+
+
+def tokens_follow_the_events_of_another_run(r):
+    not_on_windows("a second whole run through Git Bash")
+    # Other numbers in the events are other numbers in the result: nothing is a constant of the step.
+    other = {"author": [(11, 2, 3, 4)], "reviewer": [(5, 4, 3, 2), (1, 1, 1, 1)]}
+    again = Run(r, "e2e-numbers", tokens=other, sleeps="author:0.2,reviewer:0.2").go()
+    steps = again.steps()
+    got = {n: [steps[n].get(k) for k in ("tokens_input", "tokens_cached", "tokens_output", "tokens_reasoning")]
+           for n in ("author_session", "reviewer_session")}
+    expect(got == {"author_session": [11, 2, 3, 4], "reviewer_session": [6, 5, 4, 3]},
+           "tokens of a second run follow its events: %s" % got)
+    expect(steps["author_session"]["seconds"] < 1.5 + 60, "seconds follow the session")
+    again.left_nothing(0)
+    return "author %s, reviewer %s" % (steps["author_session"]["seconds"], steps["reviewer_session"]["seconds"])
+
+
+# (label, mode, the step that must fail, the steps that must still pass, another step that must fail)
+BLOCKED = ("e2e-blocked", "hook-blocks-done", "done_handed_in", ["claim_exists", "red_recorded", "verify_green"], "done_handed_in")
+NO_COMMIT = ("e2e-nocommit", "no-commit", "verify_green", ["claim_exists", "red_recorded"], "done_handed_in")
+EXITS = ("e2e-exits", "author-exits", "author_session", ["claim_exists"], "red_recorded")
+
+
+def a_failed_step_is_recorded_not_hidden(r):
+    return failing_runs(r, [BLOCKED])
+
+
+def more_failed_steps_are_recorded_not_hidden(r):
+    not_on_windows("each of these runs is a whole install and a session through Git Bash")
+    return failing_runs(r, [NO_COMMIT, EXITS])
+
+
+def failing_runs(r, cases):
+    notes = []
+    for label, mode, failing, passing, also in cases:
+        run = Run(r, label, mode=mode).go()
+        what = "%s: rc %s\n%s" % (label, run.proc.returncode, run.out[-3000:])
+        expect(run.proc.returncode == 1, "%s: a failed step ends the run with exit 1: %s" % (label, what))
+        steps = run.steps()
+        expect(steps[failing]["result"] == "fail", "%s: %s should be recorded as fail, found %s\n%s" % (label, failing, steps.get(failing), what))
+        expect(steps[also]["result"] == "fail", "%s: %s should be fail, found %s" % (label, also, steps.get(also)))
+        for name in passing:
+            expect(steps[name]["result"] == "pass", "%s: %s should still pass, found %s" % (label, name, steps.get(name)))
+        for name in ("reviewer_session", "review_verdict", "gate_merged"):
+            expect(steps[name]["result"] == "skip" and steps[name]["reason"], "%s: %s is skipped with a reason, found %s" % (label, name, steps.get(name)))
+        expect("FAIL %s" % failing in run.block and "step e2e: FAIL" in run.block, "%s: the block says which step failed:\n%s" % (label, what))
+        expect(run.env_of("reviewer") is None, "%s: no reviewer session started for work nobody handed in" % label)
+        if mode == "hook-blocks-done":
+            expect(run.facts().get("author.commands_failed") == 1, "the hook's refusal is counted: %s" % run.facts().get("author.commands_failed"))
+        run.left_nothing()
+        notes.append(label)
+    return ", ".join(notes)
+
+
+# ---------------------------------------------------------------- the forge variant
+
+def the_forge_variant_writes_only_to_the_named_repository(r):
+    not_on_windows("a whole run through Git Bash with a stand-in gh")
+    # A stand-in gh and a Git config of the fake HOME stand for GitHub: no network, no account.
+    run = Run(r, "e2e-forge", forge=True, args=["--forge", FORGE], tokens={"author": [(21, 5, 6, 7)], "reviewer": [(8, 3, 2, 1)]}).go()
+    what = "rc %s\n%s" % (run.proc.returncode, run.out[-3500:])
+    expect(run.proc.returncode == 0, "the forge run passes against the stand-ins: " + what)
+    steps, facts = run.steps(), run.facts()
+    expect(steps["forge_pr"]["result"] == "pass", "the pull request is recorded: %s" % steps.get("forge_pr"))
+    expect(facts.get("fixture_remote") == "forge" and facts.get("forge_pr_number") == 7 and facts.get("forge_pr_state") == "OPEN",
+           "the pull request's number and state are in the result: %s %s %s" % (facts.get("fixture_remote"), facts.get("forge_pr_number"), facts.get("forge_pr_state")))
+    expect(facts.get("pr_recorded") == "url", "the hand-in names the pull request: %s" % facts.get("pr_recorded"))
+    text = run.files()[0].read_text(encoding="utf-8")
+    for name in (FORGE_OWNER, FORGE_REPO, FORGE):
+        expect(name not in text and name not in run.out, "neither the result nor the block names the repository: found %r" % name)
+    calls = run.log("gh.log")
+    allowed = ("auth status", "auth git-credential", "repo view", "pr create", "pr list", "api ")  # api: the kit's own reads
+    expect(calls and all(any(c.startswith(a) for a in allowed) for c in calls), "gh was only asked to read and to open the pull request: %s" % calls)
+    writes = [c for c in calls if c.startswith("api ") and re.search(r"(^| )(-X|--method|-f|-F|--field|--raw-field|--input)( |$)", c)]
+    expect(not writes, "no gh api call writes anything: %s" % writes)
+    expect(any(c.startswith("pr create") for c in calls) and any(c.startswith("repo view") for c in calls), "gh calls: %s" % calls)
+    expect("--sandbox" in run.env_of("author")["argv"] and run.env_of("author")["argv"].count("--add-dir") == 2, "the same flags")
+    said = [l for l in run.out.splitlines() if "will create" in l or "will push" in l]
+    expect(len(said) == 1 and "delete" in said[0] and FORGE_REPO not in said[0], "one sentence says what it creates and how to delete it: %s" % said)
+    expect(run.facts().get("kit_worktree_changed") == "no", "the kit is as before")
+    run.left_nothing(0)
+    expect(run.facts().get("author.network") == "on", "the forge run lets the sandbox reach the network: %s" % run.facts().get("author.network"))
+    return "pull request 7 OPEN, only reads and one pull request asked of gh"
+
+
+def a_wrong_forge_value_or_login_is_one_sentence(r):
+    # What the step refuses before it makes or runs anything: one sentence, nothing written, nothing left.
+    refusals = [
+        ("e2e-badvalue", ["--forge", "not a repo"], "ok", 2, "OWNER/REPO"),
+        ("e2e-noforgearg", ["--forge"], "ok", 2, "OWNER/REPO"),
+        ("e2e-extra", ["--bogus"], "ok", 2, "--forge"),
+        ("e2e-signedout", ["--forge", FORGE], "signed-out", 4, "gh auth login"),
+        ("e2e-public", ["--forge", FORGE], "public", 4, "private"),
+        ("e2e-notempty", ["--forge", FORGE], "not-empty", 4, "empty"),
+        ("e2e-norepo", ["--forge", FORGE], "no-repo", 4, "could not"),
+    ]
+    for label, args, gh, rc, word in refusals:
+        refused = Run(r, label, args=args, gh=gh, forge=True).go()
+        text = refused.out
+        expect(refused.proc.returncode == rc, "%s: exit %d, found %s: %s" % (label, rc, refused.proc.returncode, text[-1500:]))
+        expect(word in text, "%s: the sentence says %r: %s" % (label, word, text[-1500:]))
+        expect(not refused.files() and "----- paste" not in text, "%s: nothing is written or pasted: %s" % (label, text[-800:]))
+        expect(FORGE_OWNER not in text and FORGE_REPO not in text, "%s: the repository's name is not printed: %s" % (label, text[-800:]))
+        expect(not [c for c in refused.log("gh.log") if c.startswith("pr create")], "%s: nothing was made on the forge" % label)
+        refused.left_nothing(rc)
+    return "%d refusals" % len(refusals)
+
+
+def a_missing_gh_is_one_sentence(r):
+    dirs = {str(Path(p).parent) for p in (resolve_binary("bash"), r.git, sys.executable)}
+    bare = os.pathsep.join(sorted(dirs))
+    only_codex = r.scratch / "e2e-only-codex"
+    if not only_codex.is_dir():
+        only_codex.mkdir()
+        wrapper(only_codex, "codex", STAND_IN)
+    if shutil.which("gh", path=bare) is not None:
+        raise Skip("gh lives in the same folder as bash, git or python on this machine: it cannot be left out of PATH")
+    run = Run(r, "e2e-nogh", args=["--forge", FORGE], path=str(only_codex) + os.pathsep + bare).go()
+    expect(run.proc.returncode == 4 and "gh" in run.out and not run.files() and "----- paste" not in run.out,
+           "no gh: exit 4, one sentence, nothing written: rc %s %s" % (run.proc.returncode, run.out[-1200:]))
+    run.left_nothing(4)
+    return "exit 4"
+
+
+# ---------------------------------------------------------------- the cleaning of a session's last message
+
+def load_step(r):
+    sys.dont_write_bytecode = True
+    scripts = str(r.package.parent / "scripts")
+    if scripts not in sys.path:
+        sys.path.insert(0, scripts)
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("e2e_under_test", str(r.package.parent / "scripts/codex_proof_steps/e2e.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def the_last_message_is_cleaned_to_plain_words(r):
+    step = load_step(r)
+    key = piece("sk-", "proj-", "Q7mZ2xR9", "kT4vW8nB", "3yH6pL1c")
+    cases = [
+        ("a key", "I set " + key + " in the file", ["set", "in", "the", "file"], [key, "Q7mZ", "sk-"]),
+        ("a path", "I edited /home/ana/work/src/greet.py today", ["edited", "today"], ["ana", "greet"]),
+        ("a Windows path", "I edited C:\\Users\\ana\\x.py now", ["edited", "now"], ["Users", "ana"]),
+        ("an address", "Mail dev@example.com about it", ["Mail", "about", "it"], ["dev@", "example"]),
+        ("a long run", "x " + "a" * 40 + " ok", ["ok"], ["aaaa"]),
+        ("mixed case", "token aB3dE5gH7jK9 done", ["token", "done"], ["aB3d"]),
+        ("a name of the owner", "alice finished the work", ["finished", "the", "work"], ["alice"]),
+        ("nothing safe", "/a/b\n\n", [], []),
+    ]
+    for label, text, kept, gone in cases:
+        words, dropped = step.clean_words(text, names={"alice"})
+        expect(words == kept, "%s: the words kept should be %s, they are %s" % (label, kept, words))
+        joined = " ".join(words)
+        for bad in gone:
+            expect(bad not in joined, "%s: %r must not survive: %s" % (label, bad, joined))
+        expect(dropped >= (1 if gone else 0), "%s: what was dropped is counted: %s" % (label, dropped))
+    words, dropped = step.clean_words(" ".join("word" for _ in range(200)), names=set())
+    expect(len(words) == step.MAX_WORDS, "a long message is cut at %d words: %d" % (step.MAX_WORDS, len(words)))
+    return "%d cases" % len(cases)
+
+
+# ---------------------------------------------------------------- a signal leaves nothing
+
+def a_signal_leaves_no_process_folder_or_lock(r):
+    if os.name == "nt":
+        raise Skip("POSIX signals: Windows has no SIGTERM or SIGHUP to send to a background process; the clean-up order is the "
+                   "runner's own code, proved for config on Linux and macOS")
+    import signal as sig
+    done = []
+    for name, number in (("SIGTERM", sig.SIGTERM), ("SIGINT", sig.SIGINT)):
+        run = Run(r, "e2e-%s" % name.lower(), mode="sleeps")
+        run.start()
+        pid = None
+        try:
+            deadline = time.monotonic() + 300
+            while time.monotonic() < deadline:
+                if (run.state / "pid").is_file():
+                    pid = int((run.state / "pid").read_text(encoding="utf-8"))
+                    break
+                if run.proc.poll() is not None:
+                    raise AssertionError("%s: the runner ended before codex exec: %s" % (name, run.finish().out[-2500:]))
+                time.sleep(0.1)
+            expect(pid, "%s: codex exec never started" % name)
+            run.proc.send_signal(number)
+            run.finish(120)
+        finally:
+            clean_up(r, [pid] if pid else [], [run.proc] if run.proc else [])
+        expect(not gone_within([pid], 3), "%s: the stand-in codex is gone, %s still runs" % (name, pid))
+        run.left_nothing(1)
+        expect("FAIL runner signal-%d" % number in run.out, "%s: the block names the signal:\n%s" % (name, run.out[-2000:]))
+        facts = run.facts()
+        expect(facts.get("codex_config") == "restored" and facts.get("codex_processes") == "none-left",
+               "%s: config restored and no process left: %s" % (name, facts))
+        recorded = run.steps().get("author_session")
+        expect(recorded is None or recorded["result"] != "pass", "%s: the interrupted session is not recorded as a pass: %s" % (name, recorded))
+        done.append(name)
+    return "/".join(done)
+
+
+TESTS = [the_fixture_is_not_the_kits_claims, a_stand_in_author_and_reviewer_reach_the_merge, the_reviewer_is_another_identity,
+         tokens_and_seconds_come_from_the_events, a_failed_step_is_recorded_not_hidden,
+         a_self_review_and_a_reject_are_recorded_not_merged, tokens_follow_the_events_of_another_run,
+         more_failed_steps_are_recorded_not_hidden, the_forge_variant_writes_only_to_the_named_repository,
+         a_wrong_forge_value_or_login_is_one_sentence, a_missing_gh_is_one_sentence,
+         the_last_message_is_cleaned_to_plain_words, a_signal_leaves_no_process_folder_or_lock]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    fails = skips = 0
+    with tempfile.TemporaryDirectory(prefix="uak-codex-e2e-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ not in args.case:
+                continue
+            started = time.monotonic()
+            try:
+                note = test(runner)
+                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started))
+            except Skip as exc:
+                skips += 1
+                print("SKIP %s (%s)" % (test.__name__, exc))
+            except Exception as exc:  # noqa: BLE001
+                fails += 1
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:3500]))
+            sys.stdout.flush()
+    print("CODEX_END_TO_END_RESULT %s failed=%d skipped=%d" % ("PASS" if not fails else "FAIL", fails, skips))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
