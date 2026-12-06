@@ -1,5 +1,7 @@
+# measured 2026-12-06 47585948213
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 19.2 s (47585948213), windows 65.2 s (47585948213); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (35)
 # estimated 2026-12-05 (new, UAK-323): 19 s on the loaded 6-core dev machine (four harness runs side by side, about 240
 # calls of six gate functions on local Git and a stand-in gh); ci 35 leaves room for macOS (x1.8); windows about 19 x 9
 # (the Windows/Linux ratio test_brief measured) = 171 s, with 10 % more; to be measured on CI
 ci 35
-windows 190
+windows 82
