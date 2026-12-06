@@ -24,6 +24,8 @@ never takes, and a function reached only through a skipped one. Those stay the j
   the_test_sees_a_planted_unset_local on a copy of the kit: mem_for_task with `out` bare (UAK-253's case, `local out` instead of
                                       `out=`) and, in another library, a bare `local x` read as "$x`: both are failures that
                                       name file, function and message, and nothing else fails
+On bash 3.2 (macOS /bin/bash) a bare `local x` is the empty string, so `-u` cannot raise on it: there the plant leaves the name
+undeclared instead, and the case says so in its result. Bare locals stay the job of check_bare_local on every system.
 Run: python3 kit/.uak/tests/test_libraries_set_u.py [--case NAME] [--package KIT] [--verbose]"""
 import argparse
 import os
@@ -335,18 +337,28 @@ def every_library_survives_set_u(package, bash, verbose=False):
             "(empty input and the task ID), %d skipped with why" % (len(sourced), len(LAUNCHERS), len(called), len(skipped)))
 
 
-def plant(bin_dir):
+def plant(bin_dir, bare=True):
     """Two faults in a copy of bin/: UAK-253's own (mem_for_task reads an unset `out`) and a bare local in another library."""
     memory = Path(bin_dir) / "lib" / "memory.sh"
     text = memory.read_text(encoding="utf-8")
     real = "  local paths= out= shown= sim= line=\n"
     expect(text.count(real) == 1, "mem_for_task still declares `local paths= out= shown= sim= line=` (the plant needs that line)")
-    write_unix(memory, text.replace(real, "  local paths= out shown= sim= line=\n"))
+    write_unix(memory, text.replace(real, "  local paths= out shown= sim= line=\n" if bare
+                                    else "  local paths= shown= sim= line=\n"))
     claim = Path(bin_dir) / "lib" / "claim.sh"
     text = claim.read_text(encoding="utf-8")
     real = "short7() { printf '%.7s' \"$1\"; }\n"
     expect(text.count(real) == 1, "claim.sh still has the one-line short7 (the plant needs that line)")
-    write_unix(claim, text.replace(real, "short7() { local planted_x; printf '%.7s' \"$1$planted_x\"; }\n"))
+    write_unix(claim, text.replace(real, ("short7() { local planted_x; printf '%.7s' \"$1$planted_x\"; }\n" if bare
+                                    else "short7() { printf '%.7s' \"$1$planted_x\"; }\n")))
+
+
+def bare_local_is_unset(bash):
+    """True when this bash raises under -u on a read of a `local x` that has no value. Bash 3.2 (macOS /bin/bash) does not: there a
+    bare local is set to the empty string (macOS CI, run 47678745229: `local x; echo "[${x-d}]"` printed `[]`)."""
+    r = subprocess.run([bash, "-u", "-c", 'f() { local x; echo "[$x]"; }; f'], capture_output=True, text=True,
+                       stdin=subprocess.DEVNULL, timeout=60)
+    return r.returncode != 0 and "unbound variable" in r.stderr
 
 
 def probe_unset_local(bash):
@@ -369,7 +381,8 @@ def the_test_sees_a_planted_unset_local(package, bash, verbose=False):
         copy = Path(scratch) / "kit"
         shutil.copytree(str(package / ".uak"), str(copy / ".uak"),
                         ignore=shutil.ignore_patterns("__pycache__", "tests", "fonts", "*.pyc", "*.html"))
-        plant(copy / ".uak" / "bin")
+        bare = bare_local_is_unset(bash)
+        plant(copy / ".uak" / "bin", bare)
         events, out, err, rc, fix, bin_path = run_libraries(copy, bash, Path(scratch) / "run", only=["mem_for_task", "short7", "say"])
         failures = first_failures(events, err, rc, fix, bin_path)
         mem = [f for f in failures if f.startswith("lib/memory.sh: mem_for_task") and "out: unbound variable" in f]
@@ -385,7 +398,11 @@ def the_test_sees_a_planted_unset_local(package, bash, verbose=False):
                         ignore=shutil.ignore_patterns("__pycache__", "tests", "fonts", "*.pyc", "*.html"))
         events, out, err, rc, fix, bin_path = run_libraries(clean, bash, Path(scratch) / "run2", only=["mem_for_task", "short7", "say"])
         expect(not first_failures(events, err, rc, fix, bin_path), "the unplanted copy is clean")
-    return "UAK-253's mem_for_task and a bare local in claim.sh are each one failure (file, function, bash's message); the unplanted copy is clean"
+    if bare:
+        return "UAK-253's mem_for_task and a bare local in claim.sh are each one failure (file, function, bash's message); the unplanted copy is clean"
+    return ("SKIP of the bare-local shape on this bash (%s): a bare `local x` is the empty string here, so -u cannot see it (the lint "
+            "check_bare_local still does). Run instead with the declaration left out (the name never declared): mem_for_task and "
+            "claim.sh short7 are each one failure naming file, function and message; the unplanted copy is clean" % probe_unset_local(bash)[:120])
 
 
 TESTS = [every_library_survives_set_u, the_test_sees_a_planted_unset_local]
