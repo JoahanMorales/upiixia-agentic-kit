@@ -349,6 +349,20 @@ def plant(bin_dir):
     write_unix(claim, text.replace(real, "short7() { local planted_x; printf '%.7s' \"$1$planted_x\"; }\n"))
 
 
+def probe_unset_local(bash):
+    """What this bash does with a bare `local x` read under -u, as text (for a failure message: the CI log of another system)."""
+    shapes = (("bare local, read", 'f() { local x; echo "[$x]"; }; f'),
+              ("bare local, read in subshell", 'f() { local x; echo "[$x]"; }; ( f )'),
+              ("bare local, ${x-d}", 'f() { local x; echo "[${x-d}]"; }; f'),
+              ("never declared, read", 'echo "[$nope]"'))
+    out = []
+    for label, code in shapes:
+        r = subprocess.run([bash, "-u", "-c", code], capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=60)
+        out.append("%s: rc=%d out=%r err=%r" % (label, r.returncode, r.stdout.strip(), r.stderr.strip()))
+    v = subprocess.run([bash, "--version"], capture_output=True, text=True, timeout=60).stdout.splitlines()[:1]
+    return "bash %s (%s); " % (bash, v[0] if v else "?") + "; ".join(out)
+
+
 def the_test_sees_a_planted_unset_local(package, bash, verbose=False):
     package = Path(package)
     with tempfile.TemporaryDirectory(prefix="uak-libs-set-u-plant-") as scratch:
@@ -360,8 +374,10 @@ def the_test_sees_a_planted_unset_local(package, bash, verbose=False):
         failures = first_failures(events, err, rc, fix, bin_path)
         mem = [f for f in failures if f.startswith("lib/memory.sh: mem_for_task") and "out: unbound variable" in f]
         other = [f for f in failures if f.startswith("lib/claim.sh: short7") and "planted_x: unbound variable" in f]
-        expect(mem, "UAK-253's case (mem_for_task reads an unset `out`) is a failure naming file, function and message: %r" % failures)
-        expect(other, "a bare `local planted_x` read in claim.sh is a failure naming file, function and message: %r" % failures)
+        seen = "; the run saw: rc=%s events=%r stderr=%r; probe: %s" % (
+            rc, [e for e in events if e[0] in ("UNSET", "CALLED", "DONE")][:12], err.strip()[-400:], probe_unset_local(bash))
+        expect(mem, "UAK-253's case (mem_for_task reads an unset `out`) is a failure naming file, function and message: %r%s" % (failures, seen))
+        expect(other, "a bare `local planted_x` read in claim.sh is a failure naming file, function and message: %r%s" % (failures, seen))
         expect(len(mem) + len(other) == len(failures), "nothing else fails: %r" % failures)
         # The same copy without the faults is clean for the same three functions: the failure is the plant's.
         clean = Path(scratch) / "clean"
