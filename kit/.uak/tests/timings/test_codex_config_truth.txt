@@ -1,5 +1,4 @@
-# measured 2026-12-06 47633923575
-# UAK-329. Linux: 24.6 s for the whole file in run 47633923575 (suite ubuntu-latest 5, 15 passed, signal matrix 16.9 s); rule max x 1.25 rounded up = 31 (max + 2 s = 27). macOS not measured (no macOS job on a pull request).
-# Windows: estimate. The same run took 18.0 s with two cases stopping at the end of their first runner run (a test bug, CRLF, fixed after it); the six runner runs they did not reach take about 1 s each there: about 25 s, x 1.25 = 32. The signal and survivor cases SKIP on Windows.
-ci 31
-windows 32
+# measured 2026-12-06 47636823654
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 25.0 s (47636823654), macos 42.4 s (47636823654), windows 21.2 s (47636823654)
+ci 53
+windows 27
