@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796558097
+Updated: 1796560333
 AVAILABLE: UAK-326 UAK-327 UAK-330 UAK-331 UAK-332 UAK-333 
 CLAIMED: UAK-309 
 BLOCKED: -
@@ -13,7 +13,7 @@ Claims (first 24; status --task ID shows detail):
 UAK-309 | CLAIMED | kit-a76 | until 1796568585
 UAK-325 | REVIEW | kit-a73 | until 1796639512
 UAK-328 | REVIEW | kit-a74 | until 1796642759
-UAK-329 | REVIEW | kit-a75 | until 1796633709
+UAK-329 | REVIEW | kit-a75 | until 1796646733
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
