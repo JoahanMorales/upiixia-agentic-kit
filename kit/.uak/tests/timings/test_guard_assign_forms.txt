@@ -1,4 +1,5 @@
-# estimate 2026-12-06 (UAK-326): 1980 guard calls on Linux and macOS (both paths, 4 at a time), 45 s on the
-# author's machine; Windows runs the builtin path and two of the five names (ROW_PATHS, ROW_NAMES), about 470 calls
+# measured 2026-12-06 47685886380
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 50.0 s (47685886380), windows 122.5 s (47685886380); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (100)
+# estimate 2026-12-06 (UAK-326): 1980 guard calls on Linux and macOS (both paths, 4 at a time); Windows runs the builtin path and two of the five names (ROW_PATHS, ROW_NAMES), 462 calls
 ci 100
-windows 90
+windows 154

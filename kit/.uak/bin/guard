@@ -829,7 +829,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
                     env|eval|bash|sh|zsh|dash|ksh|nice|nohup|timeout|xargs|command|exec|export|declare) ev=$((ev + 1));;
                   esac;;
               esac;;
-            '{'|'!'|if|then|elif|else|do|while|until|coproc|--) ;;   # kit-lint: ok (words read, not run)
+            '{'|'!'|'if'|'then'|'elif'|'else'|'do'|'while'|'until'|'coproc'|--) ;;   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
             time|env|nice|nohup|timeout|stdbuf|xargs|command|exec|builtin|setsid|watch|ssh|function|*/env)
               cm=$y st=o o= pos=0
               case $y in timeout|ssh|function) pos=1;; esac;;
