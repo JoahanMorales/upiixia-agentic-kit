@@ -1,0 +1,4 @@
+# estimate 2026-12-06 (UAK-326): 1980 guard calls on Linux and macOS (both paths, 4 at a time), 45 s on the
+# author's machine; Windows runs the builtin path and two of the five names (ROW_PATHS, ROW_NAMES), about 470 calls
+ci 100
+windows 90

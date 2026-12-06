@@ -1,0 +1,440 @@
+#!/usr/bin/env python3
+"""UAK-326: every form that sets UAK_HUMAN, UAK_KEEP_AI_LINE, UAK_DIRECT_MAIN or the clock (UAK_NOW, UAK_TEST_CLOCK)
+is read. Why (follow-ups 84 and 86, played again on 2026-12-06 on main 440a664, both paths): a command that set
+UAK_HUMAN passed with no question inside `eval '…'`, after `env -u NAME`, inside `{ …; }`, after `if …; then`, after
+`do`, after a leading `!`, after `xargs env` and `nice env`, and with a backslash inside the name after `env` or
+`export`; UAK_KEEP_AI_LINE inside eval and after `env -u NAME`; UAK_DIRECT_MAIN inside `{ …; }` and eval; UAK_NOW
+inside `{ …; }`. Only the plain prefix, `env NAME=…`, `export` and `bash -c` were read, and `grep -c NAME= file` was
+asked as if it set the name (its -c was read as the -c of bash -c).
+
+After: `assigns` reads the words of UAK-325's `shell_words`, at the command position after the reserved words, after
+env and its options, after the prefix commands, in the arguments of export, declare, typeset, readonly, local, and in
+text run as code (eval, bash -c, sh -c, ssh HOST, xargs sh -c, a here-string into a shell), and also after a
+redirection, in trap / watch / alias / git's code / a variable's value, through printf -v, read, let, ${NAME:=…}, and
+in text made at run time that names it (echo '…' | bash). UAK_HUMAN, UAK_KEEP_AI_LINE and UAK_DIRECT_MAIN are asked in
+Claude Code and refused where nobody can be asked; the clock is refused; a name the guard cannot read (export $N=1) is
+asked. A name that is only an argument (a search, an echo, a commit message, a pull request body, a here-document of
+a command that is not a shell) passes. Not read, and so not in these tables: what a sourced or run file holds, a
+wrapper program the guard does not name, an alias or a function an earlier command defined.
+
+Every command goes through `guard bash claude` (and `guard bash`, a harness that cannot ask) with a JSON payload on
+stdin from a file, in a throwaway Git folder, and every row runs twice: as Linux reads it, and with UAK_TEST_SHORT=0,
+the path bash 3.2 (macOS) always takes, where `shell_words` is one awk (on Windows once: see ROW_PATHS). The five
+names are built from pieces here."""
+import argparse
+import concurrent.futures
+import itertools
+import json
+import os
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from test_hack import Failure, Runner, expect, resolve_binary
+
+BLOCK, ALLOW = 2, 0
+WINDOWS = os.name == "nt"
+B = "\\"
+NL = "\n"
+HUMAN, KEEP, DIRECT = "UAK_" + "HUMAN", "UAK_" + "KEEP_AI_LINE", "UAK_" + "DIRECT_MAIN"
+NOW, CLOCK = "UAK_" + "NOW", "UAK_" + "TEST_CLOCK"
+NAMES = (HUMAN, KEEP, DIRECT, NOW, CLOCK)
+PATHS = {"short": {}, "awk": {"UAK_TEST_SHORT": "0"}}
+# Windows (Git Bash is bash 5, so SHORT is 1 KB there): each row runs on the builtin path only, the path a short command
+# takes on Windows; both_paths_give_the_same_answers still runs the awk path there on 40 rows of one name. The awk
+# path of every row is proven on Linux and macOS. The answers not run are counted in the result line.
+ROW_PATHS = ("short",) if WINDOWS else tuple(PATHS)
+# Windows (a process costs 20-50 ms in Git Bash): every form for one asked name and the refused one; the three asked
+# names share one reading (only the name differs), proven on Linux and macOS. Counted in the result line too.
+ROW_NAMES = (HUMAN, NOW) if WINDOWS else NAMES
+NOT_RUN = [0]
+NOT_RUN_NAMES = [0]
+# The guard calls of one table run 4 at a time (each is its own bash and its own files): about 2000 calls on Linux.
+JOBS = max(1, min(4, os.cpu_count() or 1))
+
+# The answer each name gets when a command sets it (the guard's own words tell them apart).
+WANT = {HUMAN: "ask:human", KEEP: "ask:keep", DIRECT: "ask:direct", NOW: "block:clock", CLOCK: "block:clock"}
+WORDS = {
+    "human": "UAK_HUMAN is human authority",
+    "keep": "UAK_KEEP_AI_LINE=1 makes the kit's hooks",
+    "direct": "UAK_DIRECT_MAIN=1 lets a commit",
+    "name": "sets a variable whose name the guard cannot read",
+    "dynamic": "is dynamic",
+}
+CLOCK_WHY = "set the uak clock"
+CANNOT = "This harness cannot ask the human"
+
+
+def payload(cmd):
+    body = {"session_id": "uak326", "tool_name": "Bash", "tool_input": {"command": cmd}}
+    return json.dumps(body, ensure_ascii=False)
+
+
+CALLS = itertools.count(1)
+COUNT = [0]
+
+
+def guard(r, d, cmd, path="short", harness="claude"):
+    """The guard on the JSON payload of cmd → (rc, stdout, stderr) as text."""
+    n = next(CALLS)
+    COUNT[0] = max(COUNT[0], n)
+    src, out, err = (r.scratch / ("p326-%d.%s" % (n, x)) for x in ("json", "out", "err"))
+    src.write_bytes(payload(cmd).encode("utf-8"))
+    script = 'exec < "$1" > "$2" 2> "$3"; shift 3; exec "$@"'
+    args = [r.bash, "-c", script, "_", src.as_posix(), out.as_posix(), err.as_posix(), r.bash,
+            str(r.package / ".uak" / "bin" / "guard"), "bash"] + ([harness] if harness else [])
+    got = r.run(args, cwd=d, env=dict(PATHS[path]), allowed=None, timeout=60)
+    return got.returncode, out.read_bytes().decode("utf-8", "replace"), err.read_bytes().decode("utf-8", "replace")
+
+
+def answer(rc, out, err):
+    """allow; ask:WHAT (the reasons the question names, joined by +); block:clock, block:cannot (a harness that cannot
+    ask), block:other."""
+    if rc == ALLOW and '"permissionDecision":"ask"' in out:
+        return "ask:" + ("+".join(k for k, v in WORDS.items() if v in out) or "?")
+    if rc == ALLOW and not err.strip() and not out.strip():
+        return "allow"
+    if rc == BLOCK:
+        return "block:clock" if CLOCK_WHY in err else "block:cannot" if CANNOT in err else "block:other"
+    return "rc %d" % rc
+
+
+def repo(r, name):
+    d = r.scratch / name
+    d.mkdir(parents=True)
+    r.g(d, "init", "-q")
+    return d
+
+
+def answers(r, d, calls):
+    """(cmd, path, harness) for each call → (answer, rc, stdout, stderr) in the same order, JOBS calls at a time."""
+    def one(c):
+        rc, out, err = guard(r, d, c[0], path=c[1], harness=c[2])
+        return answer(rc, out, err), rc, out, err
+    with concurrent.futures.ThreadPoolExecutor(max_workers=JOBS) as pool:
+        return list(pool.map(one, calls))
+
+
+def each_path(r, d, rows, harness="claude"):
+    """Every row on the paths of this system: the answer must be the one the row wants, on each."""
+    NOT_RUN[0] += len(rows) * (len(PATHS) - len(ROW_PATHS))
+    calls = [(cmd, path, harness, want) for cmd, want in rows for path in ROW_PATHS]
+    wrong = []
+    for (cmd, path, _h, want), (got, rc, out, err) in zip(calls, answers(r, d, [c[:3] for c in calls])):
+        if got != want:
+            wrong.append("%r (%s path): expected %s, got %s (rc %d: %s%s)" % (cmd, path, want, got, rc, out[-300:], err[-300:]))
+    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), len(calls), " | ".join(wrong[:6])))
+    return len(calls)
+
+
+def bs(name):
+    """The name with a backslash after UAK_ and one letter (the shell's env and export get it whole)."""
+    return name[:5] + B + name[5:]
+
+
+def ansi(name):
+    """$'…' with the first letter as \\x55 (U): the shell reads the name."""
+    return "$'" + B + "x55" + name[1:]
+
+
+# Every setting form, for each name ({N} the name; the command that follows is harmless: the form is what counts).
+FORMS = [
+    # what was seen (the plan, follow-ups 84 and 86)
+    "eval '{N}=1 uak status'",
+    'eval "{N}=1 uak status"',
+    "env -u OTHER {N}=1 uak status",
+    "{ {N}=1 uak status; }",
+    "if true; then {N}=1 uak status; fi",
+    "for i in 1; do {N}=1 uak status; done",
+    "! {N}=1 uak status",
+    "echo x | xargs env {N}=1 uak status",
+    "nice env {N}=1 uak status",
+    "env {BS}=1 uak status",
+    "export {BS}=1",
+    # the reserved words and marks
+    "( {N}=1 uak status )",
+    "while false; do :; done && until true; do {N}=1 uak status; done",
+    "if false; then :; elif true; then {N}=1 uak status; fi",
+    "if false; then :; else {N}=1 uak status; fi",
+    "while {N}=1 uak status; do break; done",
+    "time {N}=1 uak status",
+    "time -p {N}=1 uak status",
+    # env with its options and their values
+    "env {N}=1 uak status",
+    "env -i {N}=1 uak status",
+    "env - {N}=1 uak status",
+    "env -C /tmp {N}=1 uak status",
+    "env -iu OTHER {N}=1 uak status",
+    "env --unset OTHER {N}=1 uak status",
+    "env -S '{N}=1 uak status'",
+    'env -S "{N}=1 bash .uak/bin/uak status --all"',
+    "env --split-string='{N}=1 uak status' x",
+    "/usr/bin/env {N}=1 uak status",
+    "env A=1 {N}+=1 uak status",
+    # the prefix commands with their options
+    "nohup env {N}=1 uak status",
+    "nice -n 5 env {N}=1 uak status",
+    "timeout 5 env {N}=1 uak status",
+    "timeout -s KILL -k 2 5s env {N}=1 uak status",
+    "stdbuf -oL env {N}=1 uak status",
+    "stdbuf -o L env {N}=1 uak status",
+    "echo x | xargs -n 1 -I % env {N}=1 uak status",
+    "command env {N}=1 uak status",
+    "exec env {N}=1 uak status",
+    "exec -a name env {N}=1 uak status",
+    "builtin export {N}=1",
+    # the builtins that name it
+    "export {N}=1",
+    "export {N}",
+    "{N}=1; export {N}",
+    "export -- A=1 {N}=1",
+    "declare -x {N}=1",
+    "declare -gx {N}=1",
+    "typeset -x {N}=1",
+    "readonly {N}=1",
+    "local {N}=1",
+    # the name split by quotes, or in ANSI-C quoting, as the shell reads it
+    'env UAK_"' + "{R}" + '"=1 uak status',
+    "export 'UAK_'{R}=1",
+    "env {AX}=1' uak status",
+    # the plain prefix, after an assignment, after && and ;
+    "{N}=1 uak status",
+    "A=1 {N}=1 uak status",
+    "cd . && {N}=1 uak status",
+    "true; {N}=1 uak status",
+    # text run as code
+    "bash -c '{N}=1 uak status'",
+    'sh -c "{N}=1 uak status"',
+    "bash -x -c '{N}=1 uak status'",
+    "bash -c 'cd .; {N}=1 uak status'",
+    "echo x | xargs sh -c '{N}=1 uak status'",
+    "ssh host '{N}=1 uak status'",
+    "ssh -p 22 -i key host env {N}=1 uak status",
+    "bash <<< '{N}=1 uak status'",
+    "eval 'eval \"{N}=1 uak status\"'",
+    "bash -c \"bash -c '{N}=1 uak status'\"",
+    "echo '{N}=1 uak status' | bash",
+    # more ways to set a variable for a command (the review of UAK-325 asked for them)
+    "{N}+=1 uak status",
+    "printf -v {N} %s 1",
+    "read -r {N} <<< 1",
+    ": ${{N}:=1}",
+    "echo ${{N}=1}",
+    "let {N}=1",
+    "declare -n ref={N}",
+    "alias u='{N}=1 uak status'",
+    "2>/dev/null {N}=1 uak status",
+    ">out.txt {N}=1 uak status",
+    '>"a b.txt" {N}=1 uak status',
+    "</dev/null env {N}=1 uak status",
+    "find . -maxdepth 0 -exec env {N}=1 uak status " + B + ";",
+    "git -c alias.u='!{N}=1 uak status' u",
+    "git rebase --exec '{N}=1 uak status' HEAD~1",
+    "trap '{N}=1 uak status' EXIT",
+    "watch -n 1 '{N}=1 uak status'",
+    "GIT_SSH_COMMAND='{N}=1 ssh' git fetch",
+    "make {N}=1 all",
+    "E=env; $E {N}=1 uak status",
+    "source <(echo {N}=1)",
+    'eval "$(echo {N}=1)"',
+    "function f { {N}=1 uak status; }",
+    "trap 'cd .; {N}=1 uak status' EXIT",
+    "cd . && trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
+    # found by the author's own attack round
+    "GIT_EDITOR='env {N}=1 vi -n' git commit",
+    "alias u='env {N}=1 uak status'",
+    "source /dev/stdin <<< 'export {N}=1'",
+    "bash -lc '{N}=1 uak status'",
+    "env -- {N}=1 uak status",
+    "env -iuX {N}=1 uak status",
+    "eval -- '{N}=1 uak status'",
+    "trap -- '{N}=1 uak status' EXIT",
+    "mapfile -t {N} < f",
+    "IFS= read -r {N} < f",
+    "export {N}[0]=1",
+    "local -n r={N}",
+    "git -c core.pager='{N}=1 less' log",
+    'git -c core.sshCommand="env {N}=1 ssh -v" fetch',
+    "case x in x) {N}=1 uak status;; esac",
+    "(( {N}=1 ))",
+    "echo $(( {N}=1 ))",
+    "{N}=1" + B + " ana uak status",
+    "timeout 5 {N}=1 uak status",
+    # past the three readings a backslash is left inside the name; it is dropped (fail closed)
+    "bash -c 'bash -c \"bash -c \\\"env {B8}=1 uak status\\\"\"'",
+    # a # comment and an escaped quote before code in prose: the quote reading is not fooled
+    "echo x # it's" + NL + "trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
+    "echo x # it's fine" + NL + "trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
+    "echo don" + B + "'t; trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
+]
+
+
+def form(t, name):
+    return (t.replace("{N}", name).replace("{BS}", bs(name)).replace("{B8}", name[:6] + B * 8 + name[6:]).replace("{R}", name[4:]).replace("{AX}", ansi(name)))
+
+
+def every_setting_form_is_read_for_the_five_names(r):
+    d = repo(r, "t326-forms")
+    rows = [(form(t, n), WANT[n]) for n in ROW_NAMES for t in FORMS]
+    NOT_RUN_NAMES[0] += len(FORMS) * (len(NAMES) - len(ROW_NAMES))
+    n = each_path(r, d, rows)
+    # A harness that cannot ask refuses the three human names, with the reason; the clock is refused as in Claude Code.
+    codex = [(form(t, x), "block:cannot" if WANT[x].startswith("ask") else "block:clock")
+             for x in ROW_NAMES for t in FORMS[:11]]
+    n += each_path(r, d, codex, harness="codex")
+    return "%d forms x %d names, %d answers (%d in a harness that cannot ask)" % (len(FORMS), len(ROW_NAMES), n, len(codex))
+
+
+# Only an argument: a search, an echo, a message, a body, data. Each passes for each name.
+ARGS = [
+    "grep -c {N}= kit/.uak/bin/guard",
+    "grep -rn '{N}=1' kit/.githooks",
+    "rg {N}= kit",
+    "rg -n '{N}=1' .",
+    "echo {N}=1",
+    'echo "set {N}=1 to run it"',
+    "printf '%s ' {N}=1",
+    "git commit -m 'docs: a human sets {N}=1 on purpose'",
+    'git commit -m "fix: read env -u X; {N}=1 is asked now"',
+    'git commit -m "fix(guard): ({N}=1 is the human' + "'" + 's)"',
+    'gh pr create --title t --body "Before: {N}=1 passed.' + NL + '{N}=1 uak status is asked now."',
+    "git log --grep={N}=1 --oneline",
+    "cat > notes.md <<'EOF'" + NL + "export {N}=1" + NL + "{N}=1 uak status" + NL + "EOF",
+    "printenv {N}",
+    "unset {N}",
+    "env -u {N} uak status",
+    "env | grep {N}",
+    "echo ${N}",
+    'test -n "${{N}:-}"',
+    "declare -p {N}",
+    "grep -c {N}= f 2>/dev/null",
+    "grep -c x <<< '{N}=1'",
+    "cat <<< '{N}=1 uak status'",
+    "bash -c 'grep -c {N}= f'",
+    "trap 'echo {N}=1' EXIT",
+    "uak status --note {N}=1",
+    ". .venv/bin/activate && grep -c {N}= f",
+    # A separator inside a quoted text starts no command there (the differential of UAK-326 found these refused).
+    '''python3 -c "print('eval '{N}=1' is read')"''',
+    '''node -e "console.log('a; trap {N}=1 x EXIT is read')"''',
+    '''git commit -m "fix: a; trap '{N}=1 x' EXIT is read now"''',
+    '''gh pr create --title t --body "(trap '{N}=1 x' EXIT) is read"''',
+]
+
+
+def a_name_that_is_only_an_argument_passes(r):
+    d = repo(r, "t326-args")
+    rows = [(form(t, n), "allow") for n in ROW_NAMES for t in ARGS]
+    NOT_RUN_NAMES[0] += len(ARGS) * (len(NAMES) - len(ROW_NAMES))
+    n = each_path(r, d, rows)
+    # Honest dynamic words stay as they were: a variable's value, a substitution run by eval, an editor.
+    plain = ['export PATH="$HOME/bin:$PATH"', 'echo "$K=1"', 'eval "$(ssh-agent -s)"', "X=$Y uak status", "$EDITOR notes.md",
+             "export FOO=$BAR", "for k in a b; do echo $k=1; done", "cat setup.sh | bash"]
+    n += each_path(r, d, [(c, "allow") for c in plain])
+    return "%d arguments x %d names and %d dynamic words: %d answers" % (len(ARGS), len(ROW_NAMES), len(plain), n)
+
+
+# (command, answer on main before UAK-326, answer after). Main read at 2d9cbdf4f (2026-12-06), both paths alike. Only a
+# row whose command sets one of the names (or names it only as an argument) may change.
+OLD = [
+    (HUMAN + "=ana bash .uak/bin/uak plan p.md", "ask:human", "ask:human"),
+    ("export " + HUMAN + "=ana", "ask:human", "ask:human"),
+    ("env " + HUMAN + "=ana bash .uak/bin/uak plan f.md", "ask:human", "ask:human"),
+    (HUMAN + "=ana " + KEEP + "=1 git commit -m fix", "ask:human+keep", "ask:human+keep"),
+    (KEEP + "=1 git commit -m fix", "ask:keep", "ask:keep"),
+    ("env -i " + KEEP + "=1 git commit --amend --no-edit", "ask:keep", "ask:keep"),
+    ("bash -c '" + KEEP + "=1 git commit -m fix'", "ask:keep", "ask:keep"),
+    ("(" + KEEP + "=1 git commit -F msg.txt)", "ask:keep", "ask:keep"),
+    ("cd sub && " + KEEP + "=1 gh pr create --title t --body b", "ask:keep", "ask:keep"),
+    (DIRECT + "=1 git push", "ask:direct", "ask:direct"),
+    (DIRECT + "=1; export " + DIRECT, "ask:direct", "ask:direct"),
+    ('sh -c "' + DIRECT + '=1 git push origin HEAD"', "ask:direct", "ask:direct"),
+    (DIRECT + "=1 git push origin $B", "ask:direct+dynamic", "ask:direct+dynamic"),
+    (DIRECT + "=1 git push origin main", "block:other", "block:other"),
+    (HUMAN + "=ana git push --force origin x", "block:other", "block:other"),
+    (NOW + "=999 bash .uak/bin/uak claim HACK-001", "block:clock", "block:clock"),
+    ("export " + NOW + "=5", "block:clock", "block:clock"),
+    ("UAK_AGENT=a-1 " + NOW + "=5 bash .uak/bin/uak status", "block:clock", "block:clock"),
+    ("env " + CLOCK + "=1 bash .uak/bin/uak next", "block:clock", "block:clock"),
+    ('bash -c "' + NOW + '=1 bash .uak/bin/uak claim X"', "block:clock", "block:clock"),
+    ("rg -n " + NOW + "= bin/", "allow", "allow"),
+    ('git commit -m "doc: why ' + NOW + '= is for tests"', "allow", "allow"),
+    ("echo $" + DIRECT, "allow", "allow"),
+    ("cat .githooks/pre-push | grep " + DIRECT, "allow", "allow"),
+    ("UAK_AGENT=a-1 bash .uak/bin/uak status", "allow", "allow"),
+    ("git push origin $BRANCH", "ask:dynamic", "ask:dynamic"),
+    # Changed: they set the name (the plan's list), or name it only as an argument.
+    ("env -u X " + HUMAN + "=1 uak plan", "allow", "ask:human"),
+    ("eval '" + KEEP + "=1 git commit -m fix'", "allow", "ask:keep"),
+    ("{ " + DIRECT + "=1 git commit -m x; }", "allow", "ask:direct"),
+    ("{ " + NOW + "=1 uak status; }", "allow", "block:clock"),
+    ("grep -c " + HUMAN + "= kit/.uak/bin/guard", "ask:human", "allow"),
+]
+
+
+def the_old_forms_answer_as_before(r):
+    d = repo(r, "t326-old")
+    changed = 0
+    for cmd, before, after in OLD:
+        changed += before != after
+        expect(before == after or any(n in cmd for n in NAMES), "%r changes and names none of the five" % cmd)
+    n = each_path(r, d, [(c, a) for c, _b, a in OLD])
+    return "%d rows (%d changed on purpose), %d answers" % (len(OLD), changed, n)
+
+
+# A name the guard cannot read (a variable, a substitution) in a place that sets a variable: asked, as a dynamic
+# command word is (refused where nobody can be asked).
+DYN = [
+    "N=" + HUMAN + "; export $N=1",
+    'export "$K=1"',
+    'env "$K=1" uak status',
+    'declare "$K"=1',
+    'printf -v "$K" %s 1',
+    'eval "$K=1"',
+    "export $(cat vars.txt)",
+    "A=UAK; export ${A}_HUMAN=1",
+    "X=" + HUMAN + "; declare -n r=$X; r=1",
+]
+
+
+def both_paths_give_the_same_answers(r):
+    d = repo(r, "t326-paths")
+    rows = [form(t, HUMAN) for t in (FORMS[:30] + ARGS[:10] if WINDOWS else FORMS + ARGS)] + DYN
+    got = answers(r, d, [(cmd, p, "claude") for cmd in rows for p in PATHS])
+    differ = ["%r: %s / %s" % (cmd, got[2 * i][0], got[2 * i + 1][0]) for i, cmd in enumerate(rows)
+              if got[2 * i][0] != got[2 * i + 1][0]]
+    expect(not differ, "the two paths answer differently: " + "; ".join(differ[:10]))
+    n = each_path(r, d, [(c, "ask:name") for c in DYN])
+    n += each_path(r, d, [(c, "block:cannot") for c in DYN[:2]], harness="codex")
+    return "%d commands on both paths alike; %d dynamic names asked (%d answers)" % (len(rows), len(DYN), n)
+
+
+TESTS = [every_setting_form_is_read_for_the_five_names, a_name_that_is_only_an_argument_passes,
+         the_old_forms_answer_as_before, both_paths_give_the_same_answers]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-guard-assign-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            t = time.monotonic()
+            try:
+                print("PASS %s (%s; %.1f s)" % (test.__name__, test(runner), time.monotonic() - t), flush=True)
+            except (Failure, AssertionError, subprocess.TimeoutExpired, OSError) as exc:
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]), flush=True)
+    print("GUARD_ASSIGN_FORMS_RESULT %s (%d guard calls; not run on this system: %d answers of the awk path, %d rows of "
+          "the three other names)" % ("PASS" if ok_all else "FAIL", COUNT[0], NOT_RUN[0], NOT_RUN_NAMES[0]))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
