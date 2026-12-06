@@ -2060,7 +2060,9 @@ model_of_agent() { # $1 agent type → model declared by its definition in any h
   f="$top/.codex/agents/$1.toml"
   [ -f "$f" ] && sed -n 's/^model[[:space:]]*=[[:space:]]*//p' "$f" | head -n 1 | tr -d '\r"'"'"
 }
-# Tiers are harness-neutral. Order matters: gpt-5.6-sol is the strong model of its family, gpt-6.1-sol the balanced one.
+# Tiers are harness-neutral. Codex models on learn.chatgpt.com/docs/models, re-read 2026-12-06 (UAK-329): gpt-6.2-astra
+# and gpt-6-astra strong, gpt-6.2-sol, gpt-6.1-sol and gpt-6.1-terra balanced, gpt-6-luna fast. Order matters: the
+# retired gpt-5.6-sol (still in older projects' files) was the strong model of its family, so it is matched first.
 tier_class() {
   case "$(printf '%s' "$1" | tr 'A-Z' 'a-z')" in
     ''|inherit) printf inherit;;
