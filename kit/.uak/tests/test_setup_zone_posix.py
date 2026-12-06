@@ -381,8 +381,12 @@ def the_page_shows_the_zone_states(root, tmp):
                 page.goto("http://127.0.0.1:%d/?step=schedule#code=%s" % (srv.server_port, srv.new_code()))
                 page.wait_for_selector("#content:not([data-loading])")
                 page.wait_for_selector("#schedule-zone", state="visible", timeout=20000)
-                page.fill("#schedule-start", "2026-12-05T09:00")
-                page.fill("#schedule-end", "2026-12-06T17:00")
+                # Dates counted from today, never written out: with fixed dates the freeze ended up in the past,
+                # the page then asks "Save it anyway?" and the case waited for a save that never came.
+                import datetime as _dt
+                _day = _dt.date.today()
+                page.fill("#schedule-start", (_day + _dt.timedelta(days=2)).isoformat() + "T09:00")
+                page.fill("#schedule-end", (_day + _dt.timedelta(days=3)).isoformat() + "T17:00")
                 for zone, state in ((NEW_YORK, "refused"), ("CST6CDT,M3.2.0,M11.1.0", "accepted")):
                     page.fill("#schedule-zone", zone)
                     page.click("#schedule-save")
