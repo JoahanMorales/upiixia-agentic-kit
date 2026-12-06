@@ -27,8 +27,10 @@ ledger_end() { # EXIT_CODE ["TASK" when the command has not set ID]
   case "$t" in [A-Z]*-[0-9][0-9]*[0-9]) case "$t" in *[!A-Za-z0-9-]*) t=-;; esac;; *) t=-;; esac
   case "$ag" in ''|*[!A-Za-z0-9_.-]*) ag=-;; esac
   if [ -z "$hn" ]; then
+    # One rule in four places (bin/bb harness, bin/hook session start, ledger_end, ledger_py._harness; UAK-332): Codex sets
+    # CODEX_SESSION_ID and CODEX_VERSION for every command (codex-rs/core exec_env.rs), then the names older versions set.
     if [ -n "${CLAUDECODE:-}" ]; then hn=claude-code
-    elif [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then hn=codex
+    elif [ -n "${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then hn=codex
     elif [ -n "${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}" ]; then hn=cursor
     elif [ -n "${GEMINI_CLI:-}" ]; then hn=gemini-cli
     else hn=other; fi

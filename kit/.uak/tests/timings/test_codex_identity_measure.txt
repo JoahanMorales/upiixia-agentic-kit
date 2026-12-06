@@ -1,0 +1,4 @@
+# estimate 2026-12-06 (not measured in CI yet): eight cases, two of them run the hooks through Git and a stand-in codex
+# rule: max x 1.25 rounded up, never less than max + 2 s
+ci 150
+windows 240
