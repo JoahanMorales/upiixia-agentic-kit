@@ -8,12 +8,13 @@ Prices and plans: `COSTS.md`.
 | Tier | Claude Code | Codex | Cursor | Gemini CLI | Does |
 |---|---|---|---|---|---|
 | **fast** (swarm) | Haiku 5.5 | GPT-6 Luna (`gpt-6-luna`) | Composer 2.5 | `gemini-3-flash-preview` | scouts and runners: find, read, run noisy commands, return ≤15 lines |
-| **balanced** (lead) | Sonnet 5.5 | GPT-6.1 Sol (`gpt-6.1-sol`) | your model (`inherit`) | your model (`inherit`) | owns the task: plans, edits, runs Verify, decides; reviewers |
-| **strong** (advisor) | Opus 5.5 | GPT-6 Astra (`gpt-6-astra`) | `claude-opus-5[effort=high]` | `gemini-3.1-pro-preview` | 3 checkpoints and security reviews; never swarms |
+| **balanced** (lead) | Sonnet 5.5 | GPT-6.2 Sol (`gpt-6.2-sol`) | your model (`inherit`) | your model (`inherit`) | owns the task: plans, edits, runs Verify, decides; reviewers |
+| **strong** (advisor) | Opus 5.5 | GPT-6.2 Astra (`gpt-6.2-astra`) | `claude-opus-5[effort=high]` | `gemini-3.1-pro-preview` | 3 checkpoints and security reviews; never swarms |
 
-Codex's models page (learn.chatgpt.com/docs/models, 2026-12-06) also lists GPT-6.2 Astra, GPT-6.2 Sol and GPT-6.1
-Terra; the 5.x models are retired. To use one, replace the IDs in `.codex/config.toml` and `.codex/agents/*.toml`
-(prices in `COSTS.md`): the guard maps every Astra to strong, every Sol and Terra to balanced and Luna to fast.
+Codex's models page (learn.chatgpt.com/docs/models, 2026-12-06) also lists GPT-6.1 Sol, GPT-6 Astra (the kit's
+balanced and strong models until 2026-12-06) and GPT-6.1 Terra; the 5.x models are retired. To use one, replace the IDs
+in `.codex/config.toml` and `.codex/agents/*.toml` (prices in `COSTS.md`): the guard maps every Astra to strong, every
+Sol and Terra to balanced and Luna to fast.
 
 The same 6 subagents exist in every harness. `scripts/gen_harness.py` generates them from `.claude/agents/*.md`:
 | Agent | Tier | Read-only | Use |
@@ -82,7 +83,7 @@ Codex loads project `.codex/` files only when you trust the project. Review hook
 | Where | Setting |
 |---|---|
 | `.claude/settings.json` | `model: sonnet`, `advisorModel: opus`, `effortLevel` medium (sprint) or high (marathon), `statusLine`, env `CLAUDE_CODE_SUBAGENT_MODEL=haiku`, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS=4`/`3`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH=1` |
-| `.codex/config.toml` | `model = "gpt-6.1-sol"`, effort medium/high, `[agents] max_concurrent_threads_per_session = 4`/`3`, `default_subagent_model = "gpt-6-luna"` |
+| `.codex/config.toml` | `model = "gpt-6.2-sol"`, effort medium/high, `[agents] max_concurrent_threads_per_session = 4`/`3`, `default_subagent_model = "gpt-6-luna"` |
 | `.codex/hooks.json` · `.cursor/hooks.json` | guard, spawn caps, inbox and black box hooks |
 | `.uak/PROJECT.md` | `Max-Parallel-Subagents`, `Opus-Subagents-Per-Session`, `Pace`, `Blackbox`, `Additive-Paths` |
 

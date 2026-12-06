@@ -50,6 +50,9 @@ MODELS_PAGE = "https://learn.chatgpt.com/docs/models"
 DOCUMENTED_MODELS = {"gpt-6.2-astra", "gpt-6.2-sol", "gpt-6-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-luna"}
 # The subagents page: "Other session settings, including sandbox_mode, approval_policy, model_provider, and mcp_servers,
 # don't override the parent configuration when placed in a custom agent file."
+# The owner's price decision of 2026-12-06 (pricing page: GPT-6.2 Sol costs what GPT-6.1 Sol did, GPT-6.2 Astra less than
+# GPT-6 Astra): a tier changes only by a new decision, never silently.
+DECIDED_TIERS = {"fast": "gpt-6-luna", "balanced": "gpt-6.2-sol", "strong": "gpt-6.2-astra"}
 PER_AGENT_IGNORED = ("sandbox_mode", "approval_policy", "mcp_servers", "model_provider")
 AGENT_REQUIRED = ("name", "description", "developer_instructions")
 NOT_ENFORCED = "Codex does not enforce"
@@ -272,6 +275,15 @@ def models_are_on_the_documented_list(r):
     bash = resolve_binary("bash")
     guard = str(r.package / ".uak/bin/guard")
     tier_of = lambda m: subprocess.run([bash, guard, "tier", m], capture_output=True, text=True, cwd=str(r.scratch)).stdout.strip()
+    expect({tier: row[0] for tier, row in gen.TIERS.items()} == DECIDED_TIERS, "TIERS follows the owner's decision: %s" % gen.TIERS)
+    for path in settings:  # the lead is the balanced tier, the default subagent the fast one
+        text = path.read_text(encoding="utf-8")
+        lead = re.search(r'^model = "([^"]+)"', text, re.M)
+        swarm = re.search(r'^default_subagent_model = "([^"]+)"', text, re.M)
+        expect(lead and lead.group(1) == DECIDED_TIERS["balanced"] and swarm and swarm.group(1) == DECIDED_TIERS["fast"],
+               "%s: lead %s and subagents %s" % (path.name, lead and lead.group(1), swarm and swarm.group(1)))
+    for model, tier in (("gpt-6.2-astra", "strong"), ("gpt-6.2-sol", "balanced"), ("gpt-6-luna", "fast")):
+        expect(tier_of(model) == tier, "the guard's tier_class puts %s in %s, not %s" % (model, tier_of(model), tier))
     for tier, row in gen.TIERS.items():
         model = row[0]
         expect(model in DOCUMENTED_MODELS, "TIERS %s: %s is not on %s" % (tier, model, MODELS_PAGE))
@@ -366,11 +378,12 @@ def the_writer_refuses_secrets_paths_and_accounts(r):
 
 def a_hook_payload_is_kept_as_key_names_and_types(r):
     proof, _ = load_scripts(r.package)
-    payload = {"session_id": "abc", "cwd": "/Users/ana/p", "hook_event_name": "PreToolUse", "model": "gpt-6.1-sol",
+    payload = {"session_id": "abc", "cwd": "/Users/ana/p", "hook_event_name": "PreToolUse", "model": "gpt-6.2-sol",
                "tool_name": "Bash", "tool_input": {"command": ["bash", "-lc", "git status"], "workdir": "/Users/ana/p"},
                "turn_id": "t", "weird key": 1}
     rec = proof.hook_shape(payload)
-    expect(rec["event"] == "PreToolUse" and rec["tool_name"] == "Bash" and rec["git_status"] is True, "who and what: %s" % rec)
+    expect(rec["event"] == "PreToolUse" and rec["tool_name"] == "Bash" and rec["git_status"] is True and
+           rec["model"] == "gpt-6.2-sol", "who and what: %s" % rec)
     expect(rec["keys"] == {"session_id": "string", "cwd": "string", "hook_event_name": "string", "model": "string",
                            "tool_name": "string", "tool_input": "object", "turn_id": "string"}, "key names and types: %s" % rec)
     expect(rec["tool_input"] == {"command": "list", "workdir": "string"} and rec["command_shape"] == "list", "a list command: %s" % rec)
@@ -438,7 +451,9 @@ def servers(path):
 def replay(prompt):
     """Run the hooks of .codex/hooks.json the way Codex calls them; only the proof's recorder, not the kit's own."""
     hooks = json.loads(Path(here, ".codex/hooks.json").read_text(encoding="utf-8"))["hooks"]
-    common = {"session_id": "019b0000-aaaa-7bbb-8ccc-000000000001", "cwd": here, "model": "gpt-6.1-sol",
+    # The session's model is the project's own config.toml model, as Codex reads it in a trusted project.
+    found = re.search(r'^model = "([^"]+)"', Path(here, ".codex/config.toml").read_text(encoding="utf-8"), re.M)
+    common = {"session_id": "019b0000-aaaa-7bbb-8ccc-000000000001", "cwd": here, "model": found.group(1),
               "transcript_path": str(home / "sessions/2026/12/06/rollout-2026-12-06T10-00-00-019b.jsonl"),
               "permission_mode": "default"}
     tool = {"turn_id": "019b-t1", "tool_name": "Bash", "tool_use_id": "call_1", "tool_input": {"command": "git status"}}
@@ -508,7 +523,7 @@ def the_config_step_runs_against_a_stand_in(r):
     home = r.scratch / "proof-home"
     codex_home = home / ".codex"
     codex_home.mkdir(parents=True)
-    user_cfg = 'model = "gpt-6.1-sol"\n\n[mcp_servers.personal-notes]\ncommand = "notes-server"\n'
+    user_cfg = 'model = "gpt-6-luna"\n\n[mcp_servers.personal-notes]\ncommand = "notes-server"\n'
     (codex_home / "config.toml").write_bytes(user_cfg.encode("utf-8"))  # bytes: the same on every system
     auth_value = piece("eyJhbGciOi", "Jfa2VfdG9r", "ZW5fZm9yX2NvbmZpZw")
     (codex_home / "auth.json").write_text(json.dumps({"tokens": {"access_token": auth_value}}), encoding="utf-8")
@@ -551,7 +566,8 @@ def the_config_step_runs_against_a_stand_in(r):
     for name, value in (("exec_flag:--trust", "pass"), ("exec_flag:--json", "pass"), ("exec_flag:--sandbox", "pass"),
                         ("exec_flag:--dangerously-bypass-hook-trust", "pass"), ("mcp.uak_before_trust", "no"),
                         ("hook.PreToolUse.command_shape", "string"), ("hook.PreToolUse.tool_name", "Bash"),
-                        ("hook.SessionStart.model", "gpt-6.1-sol"), ("codex_config", "restored"), ("kit_checkout_trusted", "no")):
+                        ("hook.SessionStart.model", DECIDED_TIERS["balanced"]), ("codex_config", "restored"),
+                        ("kit_checkout_trusted", "no")):
         expect(facts.get(name) == value, "fact %s is %s: %s" % (name, value, facts.get(name)))
     expect("session_id:string" in facts.get("hook.SessionStart.keys", "") and "cwd:string" in facts["hook.SessionStart.keys"],
            "the SessionStart payload's key names and types: %s" % facts.get("hook.SessionStart.keys"))

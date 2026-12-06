@@ -1,7 +1,7 @@
 # UPIIXIA Agentic Kit · Codex (marathon mode). Installed as .codex/config.toml (project layer; trust the project).
 # Sol leads, Luna swarms, Astra advises at the 3 checkpoints: .uak/docs/ORCHESTRATION.md
 # Models on learn.chatgpt.com/docs/models (re-read 2026-12-06); the kit's tiers and their prices: .uak/docs/COSTS.md
-model = "gpt-6.1-sol"
+model = "gpt-6.2-sol"
 model_reasoning_effort = "high"
 
 [agents]
