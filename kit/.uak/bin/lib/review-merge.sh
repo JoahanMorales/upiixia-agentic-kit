@@ -1469,16 +1469,17 @@ rm_gate_log() {
   # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
   # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
   # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
-  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, and so does a
-  # "(log:" (or "(log::") that ends the line, which the kit's note gives its space (UAK-328), as both readers drop a
-  # "(log: …)" note up to its ")" and a copied one would hide what follows, the way out included; "|" a "/" (the queue's
-  # separator, as on main). The kit's own note is added after. Why (review of UAK-261, round 3): a generator's
+  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, and a "(log" that
+  # only colons follow to the end of the line gets a ")" after it, as the kit's note gives it a space (UAK-328: after the
+  # cut and the cleaner, which add, drop and cut characters), as both readers drop a "(log: …)" note up to its ")" and a
+  # copied one would hide what follows, the way out included; "|" a "/" (the queue's separator, as on main). The kit's
+  # own note is added after. Why (review of UAK-261, round 3): a generator's
   # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
   # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
   # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
   # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
   if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
-    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log:*$/(log/')
+    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log\(:*\)$/(log)\1/')
   else
     rc=$?
     case "$rc" in
@@ -1659,11 +1660,11 @@ rm_prepare_candidate() {
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
   # The name bash printed is the Verify's text: it is read as on main (its newline dropped), and what the reason shows is
   # cleaned as rm_gate_log cleans a line (the kit's cleaner, lib/untrusted.sh: a control byte, bad byte or hidden
-  # character is one "?", a tab a space; then no pair, no "(log: " and no "(log:" at its end: UAK-328) and trimmed of spaces at
-  # its ends, so an ordinary name keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  # character is one "?", a tab a space; then no pair, no "(log: ", a ")" after a "(log" that only colons follow to its end:
+  # UAK-328) and trimmed of spaces at its ends, so an ordinary name keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
   # The verdict reads the raw name: a name the cleaning would empty, or a cleaner that fails (exit 3 under an awk that
   # reads characters), still refuses, with a fixed text in place of the name.
-  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/^ *//;s/ *$//;s/(log: /(log /g;s/(log:*$/(log/') || shown=; }
+  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/^ *//;s/ *$//;s/(log: /(log /g;s/(log\(:*\)$/(log)\1/') || shown=; }
   [ -z "$missing" ] || {
     [ -n "$shown" ] || { RM_REASON="Verify passed while a command was missing on this machine (its name is not shown: the kit could not clean it): a negated check passes for any code. Install it, or change Verify to grep -E (uak plan FILE --amend)"; return 1; }
     RM_REASON="Verify passed while $shown was missing on this machine: a negated check (! $shown …) passes for any code. Install $shown, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
@@ -2202,18 +2203,21 @@ rm_count() { printf '%s\n' "$@" | grep -c . | tr -d ' '; }
 # answered, what regions.py printed) as a gate reason may show it, cleaned the way rm_gate_log cleans a line: CR and LF
 # spaces (one_line), then the kit's one cleaner (lib/untrusted.sh, uak_clean, no cut: a control byte, a bad byte or a
 # hidden character is one "?", a tab a space), then a backtick a quote (a pair on the card marks the gate's own command)
-# and "(log: " without its colon (both readers drop a "(log: …)" note up to its ")"), and so a "(log:" at the end (with
-# every colon after "(log" there: one taken from "(log::" leaves one), as the sentence may put a space after the text:
-# UAK-328; a "(log:" followed by anything else is no note and stays, as on main (test_gate_reasons_way_out). A text
-# with none of those comes out byte for byte as it came, so every message with an ordinary name is main's. When the
-# cleaner cannot run (exit 3: an awk that reads characters) or fails, a fixed text stands in its place, never the raw
-# text; status 0 either way. The caller decides on the raw text and passes only what it shows. Why (UAK-261, round 4):
+# and the readers' log marker, the six bytes "(log: " (both drop a "(log: …)" note up to its ")"), made impossible to
+# complete, whatever the kit writes before or after the text (UAK-328): "(log: " inside it loses its colon, as on main;
+# a "(log" that only colons follow to the end ("(log", "(log:", "(log::") gets a ")" after it, so neither the kit's ": "
+# nor its " " after the text can finish it; and a text that starts "log: " loses that colon, as the kit writes "(" before
+# some texts. The rule runs last, after every step that adds, drops or cuts characters (a caller cuts before it). A
+# "(log:" followed by anything else is no note and stays, as on main (test_gate_reasons_way_out pins "(log:x" and a
+# final "(log)"). A text with none of those comes out byte for byte as it came, so every message with an ordinary name
+# is main's. When the cleaner cannot run (exit 3: an awk that reads characters) or fails, a fixed text stands in its
+# place, never the raw text; status 0 either way. The caller decides on the raw text and passes only what it shows. Why (UAK-261, round 4):
 # six reasons still showed a name an agent chose as it came, and a file named like one plain kit command between two
 # backticks reached the card as the gate's.
 rm_reason_text() {
   local t= rc=
   if t=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$1" | uak_clean 0; } 2>/dev/null); then
-    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g;s/(log:*$/(log/'
+    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g;s/^log: /log /;s/(log\(:*\)$/(log)\1/'
     return 0
   else
     rc=$?

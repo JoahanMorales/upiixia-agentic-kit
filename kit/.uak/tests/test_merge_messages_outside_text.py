@@ -8,9 +8,12 @@ rm_regenerate and rm_regen_declared print a generated file's name and its comman
 files its command left; rm_genlib_claims prints the page's name. And "(log:" was neutralised only with its space, so a
 name ENDING in "(log:" that a sentence puts before a space completed the kit's log marker, and both readers (setup.py
 LOG_NOTE, dash.html) dropped what followed up to the next ")". Each value is now shown through rm_reason_text (CR and LF
-spaces, the kit's one cleaner lib/untrusted.sh, a backtick a quote, "(log: " without its colon, and a "(log:" or "(log::"
-that ends the text without its colons: the only places it can meet a space); the verdicts are taken on the raw values,
-as before. A "(log:" followed by anything else is no note and stays, as on main (test_gate_reasons_way_out pins it).
+spaces, the kit's one cleaner lib/untrusted.sh, a backtick a quote, then the marker rule: "(log: " without its colon, a
+"(log" that only colons follow to the end of the text with a ")" after it, a text that starts "log: " without that
+colon), so no value can complete the six bytes "(log: " whatever the kit writes before or after it; the verdicts are
+taken on the raw values, as before. A "(log:" followed by anything else is no note and stays, as on main
+(test_gate_reasons_way_out pins it). Why the end rule closes the "(log" (review of UAK-328, round 1): it first took the
+colons away, and the kit writes ": " after a generated file's name, so a file named gen/z(log: completed the marker.
 
   train_messages_show_check_names_cleaned    each message of rm_train_ci that names a check (RM_CI_RED, RM_TRAIN_FAILED,
                                              a running check) shows it cleaned, in main's sentence; under a cleaner that
@@ -33,6 +36,14 @@ as before. A "(log:" followed by anything else is no note and stays, as on main 
   ordinary_names_give_mains_messages         names with none of those characters: every message byte for byte main's
                                              sentence (main's sentences, copied here; run with --package on main's kit,
                                              this case passes too: the differential)
+  no_value_completes_the_log_marker          the property, on the real engine, at every place the eight regions show
+                                             outside text (and the places of other functions that share them), for each
+                                             way a value can end or start next to the marker: the message holds "(log: "
+                                             only where the kit wrote its own note, and what the readers (setup.py's
+                                             LOG_NOTE, imported, and dash.html's expressions, read from the page) show
+                                             is the message without that note, the kit's words and the way out kept; and
+                                             in the engine's source, what the kit writes right before and after each
+                                             cleaned value is a character the rule covers
 
 Each function is called by a harness that sources the engine's libraries, on real Git repositories; the forge is a
 stand-in gh, the coordination calls of the train are written down (as test_merge_train.py's CI_HARNESS does). A
@@ -124,6 +135,8 @@ regdecl_run() { regen_prep merge-generated-list || return 9; RM_TREE=$(git -C "$
 glclaims_run() { TX=$W/txc rm_genlib_claims "$(cat "$CASE/gp")"; }
 # A path normalize_paths refuses: the sentence, whatever made it refuse.
 glparse_run() { ( normalize_paths() { return 1; }; rm_genlib_claims "$(cat "$CASE/gp")"; rc=$?; printf '%s' "$RM_REASON" > "$EXTRA.reason"; exit $rc ); rc=$?; RM_REASON=$(cat "$EXTRA.reason"); return $rc; }
+# Two values side by side, each through the cleaner (no place of the engine puts two so: the case shows it would hold).
+adj_run() { RM_REASON="$(rm_reason_text "$(cat "$CASE/a")")$(rm_reason_text "$(cat "$CASE/b")")"; return 1; }
 glscope_run() { printf '%s\n' "$(cat "$CASE/exempt")" > "$TXROOT/merge-exempt"; printf '.uak/bin/lib/page.html\tbash scripts/gen.sh\n' > "$TXROOT/merge-genlib"; rm_genlib_scope; }
 # rm_prepare_candidate after a green Verify, the command bash said was missing being the case's.
 prep_run() {
@@ -184,18 +197,23 @@ MARK = "(log" + ":"
 DIRTY = ((PAIR, False), ("x" + ESC + "]0;owned" + BEL + "y", True), ("p" + MARK, True), ("a" + RLO + "b", False),
          ("one" + TICK + "tick", False))
 ORDINARY = (("plain-name", False), ("café menú", False), ("$HOME", False), ("a|b", True), ("x(y)[z]", False),
-            ("k" + MARK + "v", True))
+            ("k" + MARK + "v", True), ("notes (log)", False), ("catalog: build log: ok", True))
 VNAME = PAIR + " " + ESC + "[31m" + MARK
 RAW_BITS = (TICK, ESC, BEL, RLO, MARK + " ")
 # The readers' "(log: ...)" note: setup.py's LOG_NOTE and dash.html's two replace() calls (checked against both below).
 LOG_NOTE = re.compile(r"\s*\(log: [^)]*\)")
-END_MARK = re.compile(r"\(log:+$")
+END_MARK = re.compile(r"\(log(:*)$")
 
 
-def marker(t):
-    """"(log: " without its colon; a "(log:" or "(log::" that ends the text (the sentence may put a space after it)
-    without its colons. A "(log:" followed by anything else is no note and stays, as on main."""
-    return END_MARK.sub("(log", t.replace(MARK + " ", "(log "))
+def marker(t, start=True):
+    """"(log: " without its colon; a "(log" that only colons follow to the end of the text gets a ")" after it (the
+    sentence may put ": " or " " after the text); START (rm_reason_text, not rm_gate_log's line or rm_prepare_candidate's
+    command, which the kit puts after no "("): a text that starts "log: " loses that colon. A "(log:" followed by
+    anything else is no note and stays, as on main."""
+    t = t.replace(MARK + " ", "(log ")
+    if start and t.startswith("log: "):
+        t = "log " + t[5:]
+    return END_MARK.sub(lambda m: "(log)" + m.group(1), t)
 
 _untrusted = {}
 
@@ -211,15 +229,15 @@ def untrusted(r):
 
 def shown(r, text):
     """What rm_reason_text shows of TEXT: CR and LF spaces, the kit's cleaner (untrusted.py gives untrusted.sh's bytes),
-    then a backtick a quote, "(log: " without its colon and a "(log:" (or "(log::") at the end without its colons."""
+    then a backtick a quote and the marker rule."""
     t = untrusted(r).clean(text.replace("\r", " ").replace("\n", " "))
     return marker(t.replace(TICK, "'"))
 
 
 def shown_missing(r, text):
     """What rm_prepare_candidate shows of the missing command: the cleaner, a backtick a quote, spaces at both ends
-    trimmed, then the marker as rm_reason_text neutralises it."""
-    return marker(untrusted(r).clean(text).replace(TICK, "'").strip(" "))
+    trimmed, then the marker rule (no "(" before it: no start rule)."""
+    return marker(untrusted(r).clean(text).replace(TICK, "'").strip(" "), start=False)
 
 
 # ---------------------------------------------------------------- main's sentences, the outside text as {UNIT}
@@ -398,11 +416,11 @@ def marker_cases():
     command of rm_prepare_candidate."""
     n = "p" + MARK
     out = [case("glscope", GL_EXEMPT, {"p": "e2e/%s" % n}, {"exempt": "e2e/%s" % n}),
-           case("regdecl", D_FAILS + "boom(log (log: ", {"cmd": "echo 'boom%s'; exit 3" % MARK},
+           case("regdecl", D_FAILS + "boom(log): (log: ", {"cmd": "echo 'boom%s'; exit 3" % MARK},
                 {"gp": "gen/out.txt", "cmd": "echo 'boom%s'; exit 3" % MARK}, prefix=True),
            case("prep", P_MISSING, {"m": n}, {"missing": n}),
-           # Two colons: one taken would leave "(log:" before the space.
-           case("regdecl", D_FAILS + "boom(log (log: ", {"cmd": "echo 'boom%s:'; exit 3" % MARK, "gp": "gen/out.txt"},
+           # Two colons: closed, they stay.
+           case("regdecl", D_FAILS + "boom(log):: (log: ", {"cmd": "echo 'boom%s:'; exit 3" % MARK, "gp": "gen/out.txt"},
                 {"gp": "gen/out.txt", "cmd": "echo 'boom%s:'; exit 3" % MARK}, prefix=True),
            case("glscope", GL_EXEMPT, {"p": "e2e/q" + MARK + ":"}, {"exempt": "e2e/q" + MARK + ":"}),
            case("prep", P_MISSING, {"m": "q" + MARK + ":"}, {"missing": "q" + MARK + ":"}),
@@ -430,6 +448,66 @@ def verdict_cases():
                            failedname=VNAME, where="extra"),
             "regen": case("regen", "REGENERATED={gp}", {}, {"gp": gp, "cmd": "printf new > '%s'" % gp}, where="extra"),
             "regdecl": case("regdecl", "REGENERATED={gp}", {}, {"gp": gp, "cmd": "printf new > '%s'" % gp}, where="extra")}
+
+
+# ---------------------------------------------------------------- the property: no value completes the marker
+# How a value can end next to the marker (the kit may write ": ", ":", " ", ")", "," or nothing after it): a "(log" with
+# no colon, one, two, the marker itself, and "(log:" before a character the cleaner turns into a space or a "?" (a tab,
+# a CR, a no-break space, a control byte). And how it can start after a "(" the kit wrote: "log: ", "log:", "log".
+END_TAILS = (("bare", "(log"), ("colon", MARK), ("colons", MARK + ":"), ("space", MARK + " "), ("tab", MARK + "\t"),
+             ("cr", MARK + "\r"), ("nbsp", MARK + chr(0xA0)), ("ctl", MARK + chr(1)))
+HEADS = (("head", "log: c"), ("headcolon", "log:"), ("headbare", "log"))
+# The kit's own note: rm_gate_log's " (log: PATH)", PATH the kept log of the gate (no parenthesis in it).
+KIT_NOTE = re.compile(r"\s*\(log: [^()]*/uak-out/gate-HACK-001-[a-z]+-1003100\.log\)")
+
+
+def file_safe(tail):
+    """A tail a file name can end in here (Git lists it as it is; NTFS takes no ":" and no final space)."""
+    return tail == "(log" or (os.name != "nt" and tail in (MARK, MARK + ":", MARK + " "))
+
+
+def property_cases():
+    """Every place of the eight regions that shows outside text, each value ending (or starting) next to the marker:
+    rm_train_ci's messages and rm_ci_required's reasons (the train's builders above, a check name ending or starting
+    so), rm_regenerate's and rm_regen_declared's refusals (the file's name before ": " and before " is", the command
+    between "(" and ")", the files left at the end, the gate's log line before the kit's note), rm_genlib_claims (the
+    name before ": " and " is"), rm_prepare_candidate's missing command; and the cuts: gh's stderr cut at 160 and the
+    gate's log line cut at 140, each right after a "(log:"."""
+    train, files = [], []
+    names = [(k, "c" + t) for k, t in END_TAILS[:5]] + list(HEADS)
+    for k, n in names:
+        red = train_red_cases(n)
+        train += [(k, c) for c in [red[1], red[4], red[5], red[6], red[7]] + forge_cases(n)]
+    for k, t in END_TAILS + HEADS:
+        head = k.startswith("head")
+        gp = "gen/z%s" % t if not head and file_safe(t) else "gen/out.txt"
+        cmd = t + "; exit 3" if head else "echo 'boom%s'; exit 3 # c%s" % (t, t)
+        units = {"gp": gp, "cmd": cmd}
+        files += [(k, case("regdecl", D_FAILS, units, dict(units), prefix=True)),
+                  (k, case("regen", R_FAILS, units, dict(units), prefix=True)),
+                  (k, case("prep", P_MISSING, {"m": t if head else "c" + t}, {"missing": t if head else "c" + t}))]
+        if not head:
+            pg = ".uak/bin/lib/c%s" % t
+            train.append((k, case("glparse", C_PARSE, {"gp": pg}, {"gp": pg})))
+            if k in ("bare", "colon", "colons"):
+                train.append((k, case("glclaims", C_HELD, {"gp": pg}, {"gp": pg})))
+        if not head and file_safe(t):
+            left = "printf x > 'w%s'" % t
+            others = "printf y > 'o-c%s'" % t
+            files += [(k, case("regdecl", D_LEFT, {"gp": gp, "cmd": left, "u": "w" + t}, {"gp": gp, "cmd": left})),
+                      (k, case("regen", R_OTHERS, {"gp": gp, "cmd": others, "u": "o-c" + t}, {"gp": gp, "cmd": others})),
+                      (k, case("regdecl", D_GONE, {"gp": gp}, {"gp": gp, "cmd": "rm -f -- '%s'" % gp}))]
+    # A cut right after a "(log:" that a space or another character followed: only the rule run after the cut sees
+    # the "(log:" the cut leaves at the end ("(log:x" is no note before the cut and stays, as on main).
+    for k, after in (("x", "x"), ("sp", " ")):
+        cut = "HTTP 502: " + "b" * 145 + MARK + after + "the cut drops this"
+        train.append(("cut160" + k, case("cireq", Q_REQ, {"u": cut[:160]}, {"proterr": cut + "\n"})))
+        cmd = "echo '%s'; exit 3" % ("b" * 135 + MARK + after + "the cut drops this")
+        files.append(("cut140" + k, case("regdecl", D_FAILS, {"gp": "gen/out.txt", "cmd": cmd},
+                                         {"gp": "gen/out.txt", "cmd": cmd}, prefix=True)))
+    for k, (a, b) in enumerate((("c(log", ": d"), ("c" + MARK, " d"), ("c(log", ":"), ("(", "log: d"))):
+        train.append(("adj%d" % k, case("adj", "{a}{b}", {"a": a, "b": b}, {"a": a, "b": b})))
+    return train, files
 
 
 # ---------------------------------------------------------------- running them
@@ -521,6 +599,10 @@ def build():
         groups.setdefault("special", {})["v-" + label] = dict(c, name=VNAME, tag="v", awks=["real"])
     for j, c in enumerate(marker_cases()):
         groups.setdefault("special", {})["m-%02d" % j] = dict(c, name="p" + MARK, tag="m", awks=["real"])
+    train, files = property_cases()
+    for group, cs in (("prop-train", train), ("files-prop", files)):
+        for j, (k, c) in enumerate(cs):
+            groups.setdefault(group, {})["%s-%s-%03d" % (c["kind"], k, j)] = dict(c, name=k, tag="p", awks=["real"])
     return groups
 
 
@@ -724,9 +806,117 @@ def ordinary_names_give_mains_messages(r):
     return "%d messages: main's bytes" % total
 
 
+def log_readers(r):
+    """The kit's readers of the "(log: …)" note, as they are: setup.py's LOG_NOTE (the module imported) and every
+    expression dash.html's replace() calls drop it with (JavaScript's syntax here is Python's)."""
+    spec = importlib.util.spec_from_file_location("uak_msg_setup", str(r.package / ".uak/bin/lib/setup.py"))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    dash = (r.package / ".uak/bin/lib/dash.html").read_text(encoding="utf-8")
+    js = [x for x in re.findall(r'\.replace\(/((?:\\/|[^/\n])*)/g, ""\)', dash) if "(log: " in x]
+    expect(len(js) >= 2, "dash.html's readers of the note were found: %r" % js)
+    return [("setup.py LOG_NOTE", mod.LOG_NOTE)] + [("dash.html /%s/g" % x, re.compile(x)) for x in js]
+
+
+def next_written(rest):
+    """What the kit writes first after a value, REST the line after it: past the "}" that closes ${x:+…}, and
+    rm_path_owner's text (" (Paths of ID)" or nothing) as a space."""
+    if rest.startswith("}"):
+        rest = rest[1:]
+    return " " if rest.startswith("$(rm_path_owner ") else rest[:1]
+
+
+def cleaned_places(text):
+    """Each place the engine's source shows a cleaned value: (line, what is written right before, right after). A
+    $(rm_reason_text …) call, and each use of a variable a function sets from one (red=$(rm_reason_text …)) in that
+    function; rm_prepare_candidate's $shown and rm_gate_log's line are checked by their own lines."""
+    out, lines = [], text.split("\n")
+    func, assigned = None, {}
+    for no, line in enumerate(lines, 1):
+        m = re.match(r"^([A-Za-z_][A-Za-z0-9_]*)\(\) *\{", line)
+        if m:
+            func, assigned = m.group(1), {}
+        if line.lstrip().startswith("#"):
+            continue
+        k = 0
+        while True:
+            a = line.find("$(rm_reason_text ", k)
+            if a < 0:
+                break
+            depth, j = 0, a + 1
+            while j < len(line):
+                depth += {"(": 1, ")": -1}.get(line[j], 0)
+                if depth == 0:
+                    break
+                j += 1
+            before, after = line[a - 1:a], next_written(line[j + 1:])
+            v = re.search(r"([A-Za-z_][A-Za-z0-9_]*)=$", line[:a])
+            if v and func:
+                assigned[v.group(1)] = True
+            else:
+                out.append((no, before, after))
+            k = j
+        for var in list(assigned) + (["shown"] if func == "rm_prepare_candidate" else []):
+            for m in re.finditer(r"\$\{?%s\b\}?" % var, line):
+                out.append((no, line[m.start() - 1:m.start()], next_written(line[m.end():])))
+    return out
+
+
+def no_value_completes_the_log_marker(r):
+    """The marker the readers drop up to its ")" is the six bytes "(log: ". At every place of the eight regions (and the
+    places of other functions they share) a value ends or starts next to it (END_TAILS, HEADS, two values side by side,
+    a cut right after "(log:"): run on the real engine, the message holds "(log: " only where the kit wrote its own
+    note (rm_gate_log's, one in a failed command's reason, none elsewhere); each reader (setup.py's LOG_NOTE imported,
+    dash.html's expressions) shows the message without that note and nothing less; the kit's words of the sentence,
+    the way out included, are in what it shows, in order. And in the source: right before each cleaned value the kit
+    writes a space, a "(", a quote, ": " or nothing; right after it a space, ":", ")", ",", ".", ";", a quote or nothing;
+    after a "(" only ")" or ",": so the end rule (a "(log" that only colons follow gets a ")") and the start rule (a
+    value that starts "log: " loses that colon) leave no way to finish the marker."""
+    readers = log_readers(r)
+    src = (r.package / ".uak/bin/lib/review-merge.sh").read_text(encoding="utf-8")
+    fails = []
+    places = cleaned_places(src)
+    for no, before, after in places:
+        if before not in (" ", "(", '"', "") or after not in (" ", ":", ")", ",", ".", ";", '"', "") or \
+                (before == "(" and after not in (")", ",")):
+            fails.append("review-merge.sh:%d: a cleaned value between %r and %r" % (no, before, after))
+    if "printf ': %s (log: %s)' \"$line\" \"$dst\"" not in src:
+        fails.append("rm_gate_log no longer writes its line as ': LINE (log: PATH)'")
+    groups, got = results(r)
+    n = 0
+    for group in ("prop-train", "files-prop"):
+        for label, c in sorted(groups[group].items()):
+            n += 1
+            res = got[group][label]["real"]
+            msg = seen(c, res)
+            marks = [m.start() for m in re.finditer(re.escape(MARK + " "), msg)]
+            kit = [m.start() + m.group(0).index("(") for m in KIT_NOTE.finditer(msg)]
+            bare = KIT_NOTE.sub("", msg)
+            why = []
+            if res["rc"] != want_rc(c):
+                why.append("status %s, want %s" % (res["rc"], want_rc(c)))
+            if marks != kit or len(kit) != (1 if c["prefix"] else 0):
+                why.append("\"(log: \" at %r, the kit's note at %r" % (marks, kit))
+            for name, rx in readers:
+                if rx.sub("", msg) != bare:
+                    why.append("%s shows %r" % (name, rx.sub("", msg)))
+            pos = 0
+            for part in re.split(r"\{[a-z]+\}", c["template"].replace("{SHA}", SHA)):
+                i = bare.find(part, pos) if part else pos
+                if i < 0:
+                    why.append("the kit's words %r are not shown" % part)
+                    break
+                pos = i + len(part)
+            if why:
+                fails.append("%s (%s): %r\n  %s" % (label, c["kind"], msg, "; ".join(why)))
+    settle(n, built(r, ["prop-train", "files-prop"], "p"), 110, fails)
+    return "%d messages: \"(log: \" only in the kit's own note, every reader drops only it; %d places in the source" % (
+        n, len(places))
+
+
 TESTS = [train_messages_show_check_names_cleaned, forge_answers_are_shown_cleaned,
          generated_file_names_and_commands_are_cleaned, a_name_ending_in_the_log_marker_hides_nothing,
-         the_verdicts_are_taken_on_the_raw_values, ordinary_names_give_mains_messages]
+         the_verdicts_are_taken_on_the_raw_values, ordinary_names_give_mains_messages, no_value_completes_the_log_marker]
 
 
 def main():
