@@ -37,8 +37,10 @@ version() { cat "$here/../VERSION" 2>/dev/null | head -n 1 | tr -d '\r\n ' || tr
 mode() { uak_cfg "$top/.uak/PROJECT.md" Mode sprint; }
 harness() {
   [ -z "${UAK_HARNESS:-}" ] || { printf '%s' "$UAK_HARNESS"; return; }
+  # One rule in four places (bin/bb harness, bin/hook session start, ledger_end, ledger_py._harness; UAK-332): Codex sets
+  # CODEX_SESSION_ID and CODEX_VERSION for every command (codex-rs/core exec_env.rs), then the names older versions set.
   if [ -n "${CLAUDECODE:-}" ]; then printf claude-code
-  elif [ -n "${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then printf codex
+  elif [ -n "${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}" ]; then printf codex
   elif [ -n "${CURSOR_TRACE_ID:-}${CURSOR_AGENT:-}${CURSOR_VERSION:-}" ]; then printf cursor
   elif [ -n "${GEMINI_CLI:-}" ]; then printf gemini-cli
   # The session-start hook records the harness of this worktree; background flushes and plain shells reuse it.
