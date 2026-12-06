@@ -202,6 +202,8 @@ CI_MISSING = ("Merge-Engine ci: no check run of the tip matches the required {u}
               "(required by Merge-Engine-Checks in PROJECT.md on main)")
 CI_CHECKS_UNREAD = "Merge-Engine ci: GitHub could not be read for the checks of the tip ({u})"
 CI_STATUS_UNREAD = "Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (an unknown state: {u})"
+CI_COUNT_UNREAD = "Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (a count that is not a number: {u})"
+CI_NO_CHECK = "Merge-Engine ci: waiting, no check found on the tip yet (required: {u})"
 CI_RUNS_UNREAD = "Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ({u})"
 GREEN = "build (linux)|completed|success\nlint|completed|success\n"
 REQUIRED = "build (*, lint"
@@ -273,6 +275,8 @@ def ci_cases(n):
             case("ci", CI_CHECKS_UNREAD, {"u": "an unknown status of check %s: weird" % n}, dict(base, checks="%s|weird|\n" % n)),
             case("ci", CI_CHECKS_UNREAD, {"u": "gh exited 1: boom %s" % n}, dict(base, checks=GREEN, gherr="boom %s\n" % n)),
             case("ci", CI_STATUS_UNREAD, {"u": n}, dict(base, checks=GREEN, status="%s|0\n" % n)),
+            case("ci", CI_COUNT_UNREAD, {"u": n}, dict(base, checks=GREEN, status="success|%s\n" % n)),
+            case("ci", CI_NO_CHECK, {"u": n}, dict(base, checks="", required=n)),
             case("ci", CI_RUNS_UNREAD, {"u": "a workflow run that is not status|conclusion: %s|x|y" % n},
                  dict(base, checks=GREEN, runs="%s|x|y\n" % n))]
 
@@ -411,8 +415,9 @@ def a_file_name_with_a_backtick_pair_marks_nothing(r):
 
 
 def a_check_name_with_a_backtick_pair_marks_nothing(r):
-    """The same for rm_ci_commit: a red check, a running one, a required one missing, an unknown status, gh's error, an
-    unknown commit status, a workflow run the kit cannot read, each naming a check (or a row) with those characters."""
+    """The same for rm_ci_commit: a red check, a running one, a required one missing (with other checks, and with none
+    yet), an unknown status, gh's error, an unknown commit status or count, a workflow run the kit cannot read, each
+    naming a check (or a row) with those characters."""
     n, fails = check_group(r, "checks-dirty", "d", "real", lambda raw: shown(r, raw))
     expect(n >= 14 and not fails, "%d cases; %d failed:\n%s" % (n, len(fails), "\n".join(fails)))
     return "%d reasons of rm_ci_commit: the forge's text cleaned" % n
