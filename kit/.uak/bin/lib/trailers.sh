@@ -231,7 +231,7 @@ trailers_zeros() { case "$1" in *[!0]*) return 1;; *) return 0;; esac; }
 # UAK_KEEP_AI_LINE=1: kept on purpose, one log line per named line (WHAT is commit or push), as shown: cleaned and cut.
 trailers_keep() {
   [ "${UAK_KEEP_AI_LINE:-}" = 1 ] || return 1
-  local gd now who l
+  local gd= now= who= l=
   gd=$(git rev-parse --git-common-dir 2>/dev/null) || gd=
   now=$(date +%s 2>/dev/null); who=$(printf '%s' "${UAK_HUMAN:-${UAK_AGENT:-human}}" | LC_ALL=C tr -cd 'A-Za-z0-9._@+-')
   if [ -n "$gd" ]; then
@@ -244,7 +244,7 @@ EOF
 }
 
 trailers_msg() {
-  local f=${1:-} hits
+  local f=${1:-} hits=
   [ -f "$f" ] || { printf '%s\n' "trailers.sh msg: no file ${f:-given}" >&2; return 2; }
   hits=$(trailers_scan_text msg < "$f") && return 0
   trailers_keep commit "$hits" && return 0
@@ -258,7 +258,7 @@ trailers_msg() {
 }
 
 trailers_range() {
-  local base=${1:-} tip=${2:-} hits
+  local base=${1:-} tip=${2:-} hits=
   git rev-parse -q --verify "$tip^{commit}" >/dev/null 2>&1 || { printf '%s\n' "trailers.sh range: $(printf '%s' "$tip" | trailers_clean) is not a commit" >&2; return 2; }
   if [ -z "$base" ] || trailers_zeros "$base"; then set -- "$tip" --not --remotes
   else
@@ -275,7 +275,7 @@ trailers_range() {
 # already has (old commits from before the kit) never blocks a push, and a thousand new commits are one git log. A
 # deletion sends nothing; a tag is read through the commit it names; a force push sends its rewritten commits, read so.
 trailers_pre_push() {
-  local refs lref lsha rref rsha revs= nots= hits base bounds out= rname where how
+  local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
   refs=$(cat)
   while read -r lref lsha rref rsha; do
     [ -n "${rref:-}" ] && ! trailers_zeros "${lsha:-0}" || continue

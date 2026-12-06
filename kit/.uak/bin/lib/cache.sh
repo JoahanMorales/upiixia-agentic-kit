@@ -70,8 +70,8 @@ cache_list_ok() {
   case "$2" in *[*?[\\]*|*$'\t'*|*$'\r'*) return 1;; esac
 }
 cache_get() {
-  local claims=${1:-} base=${2:-} dest=${3:-} entry line n=0 nv=0 count= i name f files= vars=
-  local -a names values
+  local claims=${1:-} base=${2:-} dest=${3:-} entry= line= n=0 nv=0 count= i= name= f= files= vars=
+  local -a names=() values=()
   CACHE_WHY=
   [ "${UAK_CACHE:-on}" != off ] || { CACHE_WHY=off; return 1; }
   [ "${REG_MUTATE:-}" = - ] || { CACHE_WHY=mutation; return 1; }
@@ -124,7 +124,7 @@ cache_get() {
   return 0
 }
 cache_put() {
-  local tip= base= dirty= line name val f n=0 tmp entry out e
+  local tip= base= dirty= line= name= val= f= n=0 tmp= entry= out= e=
   CACHE_WHY=
   [ "${UAK_CACHE:-on}" != off ] || { CACHE_WHY=off; return 1; }
   [ -n "${TX:-}" ] && [ "${UAK_S_TX:-}" = "$TX" ] || { CACHE_WHY=not-loaded; return 1; }
@@ -254,7 +254,7 @@ rc_bump() { rc_gen; printf '%s\n' $((RC_GEN + 1)) > "$RC_DIR/.gen-$$" 2>/dev/nul
 rc_basetip() { RC_BASETIP=$(git -C "$ROOT" rev-parse -q --verify "refs/remotes/${REMOTE:-origin}/${BASE:-main}" 2>/dev/null) || RC_BASETIP=none; }
 # rc_stamp ENTRY: RC_AT RC_TTL RC_URL RC_BASE RC_BT RC_TIP, or fails.
 rc_stamp() {
-  local l1 l2 l3 l4 l5
+  local l1= l2= l3= l4= l5=
   RC_AT= RC_TTL= RC_TIP=
   [ -f "$1/stamp" ] || return 1
   { IFS= read -r l1 && IFS= read -r l2 && IFS= read -r l3 && IFS= read -r l4 && IFS= read -r l5; } 2>/dev/null < "$1/stamp" || return 1
@@ -265,7 +265,7 @@ rc_stamp() {
   [ "$l2" != "$RC_URL" ] && [ "$l3" != "$RC_BASE" ] && [ "$l4" != "$RC_BT" ] && [ "$l5" != "$RC_TIP" ]
 }
 rc_get() {
-  local cur name
+  local cur= name=
   RC_AGE=
   [ "${UAK_CACHE:-on}" != off ] && [ "${READ_FRESH:-no}" != yes ] && [ "${REG_MUTATE:-}" = - ] || return 1
   rc_clock_ok || return 1
@@ -292,7 +292,7 @@ rc_get() {
 }
 # rc_put TX MODE [GEN0]: see the header.
 rc_put() {
-  local tx=$1 mode=${2:-read} gen0=${3:-} ttl entry tmp prev= e tip cmp
+  local tx=$1 mode=${2:-read} gen0=${3:-} ttl= entry= tmp= prev= e= tip= cmp=
   [ "${UAK_CACHE:-on}" != off ] || return 1
   rc_clock_ok || return 1
   [ -d "$tx/.git" ] && [ -f "$TXROOT/coord-source" ] || return 1

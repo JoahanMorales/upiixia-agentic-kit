@@ -13,7 +13,7 @@ bb_auto() {
 # The same error 3 times in 10 min on this machine = a retry loop that burns tokens. Say so once per repeat.
 loop_hint() {
   [ -n "${bb_common:-}" ] && [ -d "$bb_common" ] || return 0
-  local f="$bb_common/uak-errors.recent" t key n
+  local f="$bb_common/uak-errors.recent" t= key= n=
   t=$(date +%s); key=$(printf '%s %s' "$CMD" "$1" | cksum | awk '{print $1}')
   printf '%s %s\n' "$t" "$key" >> "$f" 2>/dev/null || return 0
   n=$(awk -v now="$t" -v k="$key" '$1 >= now - 600 && $2 == k {n++} END {print n+0}' "$f")
@@ -42,7 +42,7 @@ bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(
 # 2026-12-03 passes). Why (2026-12-03): the kit refused to publish its own plan, which quoted
 # `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
 secret_like() {
-  local inp t tok b r seg rest l mode num
+  local inp= t= tok= b= r= seg= rest= l= mode= num=
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
   # sk-, sk_live_, rk_test_: a key glued to what stands before it (`Bearer%20`, `\n`, `line12`) is still a key, so
@@ -111,7 +111,7 @@ secret_like() {
 }
 one_line() { local text=$1; text=${text//$'\r'/ }; text=${text//$'\n'/ }; printf '%s' "$text"; }
 field() {
-  local line prefix="$2: "
+  local line= prefix="$2: "
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line%$'\r'}
@@ -124,7 +124,7 @@ field() {
 #   sv KIND ID KEY    a field of that load into SV, no process (state_load first when TX changed)
 #   git_dir_var DIR   the absolute git dir of a checkout into GD: .git read directly, git only when that fails
 fv() {
-  local line prefix="$2: "
+  local line= prefix="$2: "
   FV=
   [ -f "$1" ] || return 0
   while IFS= read -r line || [ -n "$line" ]; do
@@ -133,7 +133,7 @@ fv() {
   done < "$1"
 }
 state_load() {
-  local k f
+  local k= f=
   [ -z "${UAK_S_VARS:-}" ] || unset $UAK_S_VARS
   set --
   for k in tasks claims reviews queue; do
@@ -175,7 +175,7 @@ clock_now() {
   case "$LEASE" in ''|*[!0-9]*|0) die "UAK_LEASE_SECONDS must be positive.";; esac
 }
 identity() {
-  local id_src=UAK_AGENT id_shown id_l id_where
+  local id_src=UAK_AGENT id_shown= id_l= id_where=
   [ -n "$AGENT" ] || { id_src="uak.agent of the git config"; AGENT=$(git config --get uak.agent 2>/dev/null || true); }
   [ -n "$AGENT" ] || { id_src=UAK_HUMAN; AGENT=$HUMAN; }
   # Why (MLB hackathon): 16 "No identity" errors, mostly reviews and inbox from the main checkout, where several
@@ -237,7 +237,7 @@ cleanup() {
 # The command registry (lib/commands.tsv), read with builtins: every uak call reads it. Tab is IFS whitespace, so no
 # field is ever empty (- stands for none); a CR from a CRLF checkout is dropped from the last field.
 reg_find() { # NAME → REG_RUN REG_MUTATE REG_FILE REG_MCP (its first row); fails for an unknown command
-  local n r m f p u
+  local n= r= m= f= p= u=
   REG_RUN= REG_MUTATE= REG_FILE= REG_MCP=
   while IFS=$'\t' read -r n r m f p u; do
     [ "$n" = "$1" ] || continue
@@ -247,7 +247,7 @@ reg_find() { # NAME → REG_RUN REG_MUTATE REG_FILE REG_MCP (its first row); fai
   return 1
 }
 reg_usage() {
-  local n r m f p u
+  local n= r= m= f= p= u=
   while IFS=$'\t' read -r n r m f p u; do
     case "$n" in ''|'#'*) continue;; esac
     printf '%s\n' "${u%$'\r'}"

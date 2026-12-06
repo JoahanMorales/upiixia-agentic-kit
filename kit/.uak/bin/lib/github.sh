@@ -7,7 +7,7 @@
 # review comments back to the session that opened the PR.
 PR_EVENTS=
 pr_sync_targets() { # "ID<TAB>branch" for the task given, or every CLAIMED/REVIEW task with a branch
-  local c id
+  local c= id=
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] || continue
     id=$(field "$c" ID); [ -z "$ID" ] || [ "$id" = "$ID" ] || continue
@@ -16,7 +16,7 @@ pr_sync_targets() { # "ID<TAB>branch" for the task given, or every CLAIMED/REVIE
   done
 }
 pr_sync_run() {
-  local gh=${UAK_GH:-gh} id branch
+  local gh=${UAK_GH:-gh} id= branch=
   command -v "$gh" >/dev/null 2>&1 || { say "PR_SYNC: gh is not installed; nothing to read."; return 0; }
   ATTEMPT=read; fresh_state; coord_init
   PR_EVENTS="$TXROOT/pr-events"; : > "$PR_EVENTS"
@@ -46,7 +46,7 @@ pr_sync_run() {
   say "PR_SYNC: ${PR_SENT:-nothing new} (each failed check and comment is told once)"
 }
 pr_sync_mutate() {
-  local id kind key text seen msgs n act
+  local id= kind= key= text= seen= msgs= n= act=
   PR_SENT=
   mkdir -p "$TX/meta/pr"
   for id in $(cut -f1 "$TXROOT/pr-events.keep" | sort -u); do
@@ -58,7 +58,7 @@ pr_sync_mutate() {
       ! grep -qxF -- "$kind $key" "$seen" || continue
       printf '%s\n' "$kind $key" >> "$seen"
       case "$kind" in
-        check) local run; run=$(printf '%s' "$key" | sed -n 's@.*/actions/runs/\([0-9]*\).*@\1@p')
+        check) local run=; run=$(printf '%s' "$key" | sed -n 's@.*/actions/runs/\([0-9]*\).*@\1@p')
                if [ -n "$run" ]; then text="$text · read it: gh run view $run --log-failed"; else text="$text · read it: gh pr checks"; fi;;
         merged) text="$text: record it with bash .uak/bin/uak integrate $id (no approval on claims? the human who merged it records it)";;
         # A comment is someone's words, not an order: quoted as data. Why (audit, Oct 2026): any GitHub user's
@@ -120,7 +120,7 @@ gh_unread() { GH_UNREAD=$(printf '%s' "$1" | tr '\r\n\t' '   ' | sed 's/  */ /g;
 # Returns gh's status, or 124 when it was stopped (said in OUT.err). Why (third review of UAK-228): a forge call that
 # hung held `uak merge`, and the merge lock, for as long as it hung.
 gh_read() {
-  local out=$1 pid end secs
+  local out=$1 pid= end= secs=
   shift
   secs=${UAK_FORGE_READ_SECONDS:-60}; case "$secs" in ''|0|*[!0-9]*) secs=60;; esac
   gh "$@" > "$out" 2> "$out.err" < /dev/null &
@@ -137,7 +137,7 @@ gh_read() {
 }
 # gh_complete FILE: 0 when FILE is a whole answer (see above), its rows (end lines removed) in FILE.rows; else 1 and why.
 gh_complete() {
-  local f=$1 why
+  local f=$1 why=
   [ -s "$f" ] || { gh_unread 'an empty answer, with no end line'; return 1; }
   [ -z "$(tail -c 1 "$f")" ] || { gh_unread "an answer cut short, with no final newline: $(tail -n 1 "$f" | cut -c 1-60)"; return 1; }
   if ! why=$(awk '
@@ -173,7 +173,7 @@ gh_whole() {
 # empty only while the run goes: an id printed as a float (`4.6728318316e+10`) or a `<no value>` is a query that went
 # wrong, and unread (UAK-228, fourth review).
 gh_failed_runs() {
-  local tmp
+  local tmp=
   GH_UNREAD=
   tmp=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { gh_unread 'no temporary file to read the answer into'; return 1; }
   if ! gh_whole "$tmp" api "repos/$1/actions/runs?head_sha=$2&per_page=100" --paginate --jq "$GH_Q_FAILED"; then
@@ -195,7 +195,7 @@ gh_failed_runs() {
 # wrong`, return 1, and nothing is asked. Why (UAK-228 review): the answer was ignored, and a re-run GitHub refused (the
 # run was still in progress) was recorded as done; the job that failed by chance was then blamed on a task.
 gh_rerun_failed() {
-  local id ids
+  local id= ids=
   ids=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || { printf '%s\n' 'unread: no temporary file to read the answer into'; return 1; }
   if ! gh_failed_runs "$1" "$2" > "$ids"; then rm -f "$ids"; printf 'unread: %s\n' "${GH_UNREAD:-no answer}"; return 1; fi
   for id in $(cat "$ids"); do
@@ -208,7 +208,7 @@ gh_rerun_failed() {
 # that is sent back. A listing or a log that could not be read is said in a line of its own (it never makes a verdict:
 # the verdict was read before, from the checks).
 gh_failed_lines() {
-  local id ids
+  local id= ids=
   ids=$(mktemp "${TMPDIR:-/tmp}/uak-gh.XXXXXX") || return 0
   if ! gh_failed_runs "$1" "$2" > "$ids"; then rm -f "$ids"; printf '%s\n' '(the failed lines could not be read from the forge)'; return 0; fi
   for id in $(cat "$ids"); do

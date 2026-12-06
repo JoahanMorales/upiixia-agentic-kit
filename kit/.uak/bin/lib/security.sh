@@ -4,7 +4,7 @@ secrets_lint() {
   bash "$UAK_BIN/secret-scan" "$mode" --decisions "$TX/DECISIONS.md"
 }
 secret_exception_action() {
-  local claim until owner wt branch actual hash line fp_path
+  local claim= until= owner= wt= branch= actual= hash= line= fp_path=
   if [ -n "$SECRET_FP" ]; then
     # A gitleaks finding: its own fingerprint ([commit:]path:rule:line), not the kit's --path --rule. Why (deus-ex-machina):
     # smoke flagged fixture history through gitleaks and suggested this command, which refused rules that are not the kit's.

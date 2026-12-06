@@ -4,7 +4,7 @@
 # DESIGN.md filled from its template, and every UI task names its recipe and hero. Why (Hacktoberfest): the lock had a
 # 15 px body and no screen table, and ten screens copied the one locked screen.
 lint_design() {
-  local d ui id tp rc
+  local d= ui= id= tp= rc=
   for d in "$ROOT/web/DESIGN.md" "$ROOT/DESIGN.md"; do
     [ -f "$d" ] || continue
     if grep -q '`<[^`]*>`' "$d"; then
@@ -41,7 +41,7 @@ lint_design() {
 # A Verify bash cannot parse is red at the gate whatever the code does; prints bash's error. Why (HackADA): an
 # unbalanced quote in a published Verify sent an approved PR to the human queue as "unexpected end of file".
 verify_parse_error() {
-  local v err
+  local v= err=
   v=$(printf '%s\n' "$1" | sed 's/^`//;s/`$//')
   err=$(bash -n -c "$v" 2>&1) && return 1
   # No `| head -n 1`: under pipefail the printf of a two-line error took SIGPIPE when head exited first, the function
@@ -55,7 +55,7 @@ verify_parse_error() {
 verify_negates_rg() { printf '%s\n' "$1" | grep -Eq '(^|[;&|(`'"'"'"[:space:]])![[:space:]]+rg([[:space:]]|$)'; }
 lint_verify_syntax() {
   [ -s "$BACKLOG" ] || return 0
-  local id v e
+  local id= v= e=
   # One pass over the backlog (UAK-268): task_field once per task read it whole each time, and on Git Bash a process costs
   # about six times what it costs on Linux. Same reading as task_field (first "Verify:" of a section; a repeated ID is
   # listed, and read, as many times as it appears). Two lines per task: the ID, its Verify; a task without one is skipped.
@@ -82,7 +82,7 @@ lint_verify_syntax() {
 # says what goes in, what comes out and what must not happen is not.
 lint_tests_named() {
   [ -s "$BACKLOG" ] || return 0
-  local id t tf tests policy
+  local id= t= tf= tests= policy=
   policy=$(uak_cfg "$ROOT/.uak/PROJECT.md" Test-First)
   [ "$policy" = yes ] || return 0
   # One pass (UAK-268), read as task_field reads: four lines per task: ID, Type (backticks out), Test-First, Tests.
@@ -115,7 +115,7 @@ lint_tests_named() {
 # (an underscore or an inner capital): "claim" and "handler" in plain prose are not mentions. Why (v6.1.0 session): 4
 # of 16 tasks needed a Paths amend because the function they changed lived in another file.
 lint_paths_hint() {
-  local bl=${1:-$BACKLOG} mapdir
+  local bl=${1:-$BACKLOG} mapdir=
   [ -s "$bl" ] || return 0
   mapdir=$(git -C "$ROOT" rev-parse --absolute-git-dir 2>/dev/null)/uak-map
   [ -s "$mapdir/symbols.tsv" ] && [ -s "$mapdir/files.tsv" ] || return 0
@@ -175,7 +175,7 @@ lint_paths_hint() {
 # new: region (a read names what exists). Only a Reads that `plan` would refuse is an error; no Reads, nothing to check.
 lint_reads() {
   [ -s "$BACKLOG" ] || return 0
-  local id rd
+  local id= rd=
   # One pass (UAK-268), read as task_field reads: two lines per task that has a Reads: the ID, its Reads.
   awk '
     /^## / { cur = $2; seen = 1 }
@@ -196,7 +196,7 @@ lint_reads() {
 }
 lint_verify_scaffold() {
   [ -s "$BACKLOG" ] || return 0
-  local id v dir need f t dep creators rest
+  local id= v= dir= need= f= t= dep= creators= rest=
   # One pass (UAK-268; the task-by-task loop started a process per PAIR of tasks: 25 minutes on Git Bash with 134 tasks),
   # read as task_field reads. $TXROOT/lint-scaffold: three lines per task that has a Verify: the ID, its Verify (backticks
   # out), its Depends on (commas and parentheses to spaces). $TXROOT/lint-creators: "path<TAB>ID", the first two tasks, in

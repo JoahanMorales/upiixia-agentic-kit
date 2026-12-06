@@ -54,7 +54,7 @@ TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expe
 # Findings of a branch against its base, one per line: "FAIL text" or "WARN text".
 #   tf_findings WORKTREE RANGE TMPDIR      (RANGE: origin/main...TIP)
 tf_findings() {
-  local wt=$1 range=$2 tmp=$3 st f def as sk under ctx
+  local wt=$1 range=$2 tmp=$3 st= f= def= as= sk= under= ctx=
   git -C "$wt" -c core.quotePath=false diff --no-renames --name-status "$range" 2>/dev/null > "$tmp/tf-ns" || return 0
   while IFS="$(printf '\t')" read -r st f; do
     [ -n "$f" ] || continue
@@ -108,7 +108,7 @@ tf_findings() {
 # "places order when stock is enough" matches places_order_when_stock_is_enough and placesOrderWhenStockIsEnough.
 #   tf_missing_names WORKTREE RANGE "name, name; name"
 tf_missing_names() {
-  local wt=$1 range=$2 names=$3 files
+  local wt=$1 range=$2 names=$3 files=
   files=$(git -C "$wt" -c core.quotePath=false diff --no-renames --diff-filter=AM --name-only "$range" 2>/dev/null | grep -E "$TF_PROTECT")
   [ -n "$files" ] || { printf '%s\n' "$names" | tr ',;' '\n\n' | sed 's/^[[:space:]`]*//; s/[[:space:]`]*$//' | grep -v '^$'; return 0; }
   printf '%s\n' "$files" | while IFS= read -r f; do git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null; done |
@@ -122,7 +122,7 @@ tf_missing_names() {
 
 # Why a red output is or is not a red: prints "right LINE", "wrong LINE" or "unknown".
 tf_red_kind() {
-  local log=$1 line
+  local log=$1 line=
   # pytest prints "FAILED t.py::test_x - NameError: …": a FAILED line that names a missing name is still wrong.
   # The error line first (AssertionError: …); the `assert x == y` source line Python 3.11+ echoes only after it.
   line=$(grep -E -- "$TF_RIGHT_RED" "$log" 2>/dev/null | grep -Ev -- "$TF_WRONG_RED" | grep -Ev -m 1 '^[[:space:]]*assert ')
@@ -146,7 +146,7 @@ tf_red_kind() {
 # test imports, anything else under .uak/tests), install.sh, a file it cannot classify, or an engine file no test names and
 # the small map below does not know: everything.
 tf_affected_select() {
-  local root=$1 changed=$2 tests=$3 tab f t base mod hits sel='' mapped cmds
+  local root=$1 changed=$2 tests=$3 tab= f= t= base= mod= hits= sel='' mapped= cmds=
   tab=$(printf '\t')
   while IFS= read -r f; do
     [ -n "$f" ] || continue
@@ -210,7 +210,7 @@ tf_affected_select() {
 # modules of lib/ that mention it (design_color.py is reached through design_round.py). One command name per line.
 #   tf_lib_commands ROOT FILE
 tf_lib_commands() {
-  local root=$1 file=$2 seen=" $2 " add m g round names stem
+  local root=$1 file=$2 seen=" $2 " add= m= g= round= names= stem=
   for round in 1 2; do
     add=''
     for m in $seen; do
@@ -238,7 +238,7 @@ tf_lib_commands() {
 # A short or common name matches many tests: wider is the safe side.
 #   tf_command_tests ROOT TESTS NAME...      prints test file names, one per line
 tf_command_tests() {
-  local root=$1 tests=$2 n; shift 2
+  local root=$1 tests=$2 n=; shift 2
   for n in "$@"; do
     (cd "$root/.uak/tests" && grep -lF -e "\"$n\"" -e "'$n'" -e "uak $n" -e "bin/$n" $(cat "$tests") 2>/dev/null)
   done | LC_ALL=C sort -u

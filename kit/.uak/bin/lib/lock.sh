@@ -49,7 +49,7 @@
 # wait helper setting a global n) shrank it by bash's dynamic scope (UAK-292, test_read_cache's paused cleaner).
 # Cost: the uncontended take starts one process (mkdir; and ps on macOS, for the start), the drop two (rm, rmdir).
 uak_lock_take() {
-  local l="${1:-}" looks="${2:-}" b="${3:-30}" p="${4:-}" i=0 e=0 w=0 o f k pid j m me tok st s how= at seen= in= rp=")" \
+  local l="${1:-}" looks="${2:-}" b="${3:-30}" p="${4:-}" i=0 e=0 w=0 o= f= k= pid= j= m= me= tok= st= s= how= at= seen= in= rp=")" \
     IFS=$' \t\n' nl=$'\n'
   case "$looks" in ''|*[!0-9]*) printf 'uak_lock_take: LOOKS must be a whole number: %s\n' "$looks" >&2; return 2;; esac
   case "$b" in ''|*[!0-9]*) printf 'uak_lock_take: SECONDS must be a whole number: %s\n' "$b" >&2; return 2;; esac
@@ -121,7 +121,7 @@ uak_lock_take() {
 }
 # uak_lock_mine_ DIR: UAK_LOCK_NAME, the path of this process's name in DIR, or empty.
 uak_lock_mine_() {
-  local x rest="${UAK_LOCK_MINE:-}" nl='
+  local x= rest="${UAK_LOCK_MINE:-}" nl='
 '
   UAK_LOCK_NAME=
   while [ -n "$rest" ]; do
@@ -132,7 +132,7 @@ uak_lock_mine_() {
 }
 # uak_lock_forget_ PATH: PATH is no longer one of this process's names.
 uak_lock_forget_() {
-  local x rest="${UAK_LOCK_MINE:-}" out= nl='
+  local x= rest="${UAK_LOCK_MINE:-}" out= nl='
 '
   while [ -n "$rest" ]; do
     x=${rest%%"$nl"*}; rest=${rest#*"$nl"}
@@ -151,7 +151,7 @@ uak_lock_drop() {
   return 0
 }
 uak_lock_exit() {
-  local x rest="${UAK_LOCK_MINE:-}" nl='
+  local x= rest="${UAK_LOCK_MINE:-}" nl='
 '
   UAK_LOCK_MINE=
   while [ -n "$rest" ]; do
@@ -169,7 +169,7 @@ uak_lock_exit() {
 # and keeps no name of this process. The file stays in a folder made here (its owner removes the folder whole).
 # Builtins besides the one mkdir (an rm only when it refuses a filled folder); the caller's noclobber is left as it was.
 uak_dir_new() {
-  local d="${1:-}" c= e f
+  local d="${1:-}" c= e= f=
   [ -n "$d" ] && mkdir "$d" 2>/dev/null || return 1
   case $- in *C*) c=1;; esac
   set -C
