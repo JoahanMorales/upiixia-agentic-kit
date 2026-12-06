@@ -17,6 +17,22 @@ asked. A name that is only an argument (a search, an echo, a commit message, a p
 a command that is not a shell) passes. Not read, and so not in these tables: what a sourced or run file holds, a
 wrapper program the guard does not name, an alias or a function an earlier command defined.
 
+Round 3 (review of round 2, security): main's own test is the floor. For the five names, check_bash also runs origin/main's
+test (6cc35b8c3) word for word on the segments main cut, and answers the stricter of it and the reading above: so no
+command main asked or refused is let through, except one whose whole text is a MENTION shape that cannot run the text
+(a single simple command: git commit, gh pr|issue create|edit|comment|review|close|reopen, uak learn|msg|note, grep or
+rg (no --pre), echo, printf (no -v), cat, tee, wc, head, sed with no e; no $, backtick, ; & ( ) or comment; its input
+a file, a here-string or one here-document; its output the screen, a file or a pipe of sort, uniq, wc, head, tail, cut,
+tr, grep). Each shape is pinned with its twin (the same text run: | bash, $( ), a ; after it, sed …e, printf -v, rg
+--pre), which keeps main's answer. MAIN_RULE below is main's test as a reference oracle, so the property (no row main
+asked is allowed, outside the mention shapes) is checked here without main's checkout, on a generated corpus of
+launchers and wrappers (npx, npm exec, pnpm, yarn, cargo run, go run, uak red, gh extension exec, ssh, docker, …).
+Still not read (HONEST LIMIT, allowed on main too): what a sourced or run file holds, a wrapper the guard does not name
+that takes its command as plain words and has no -c (strace, chroot DIR CMD, …), an alias or a function an earlier
+command defined, another language's code that runs a shell (python3 -c 'os.system(…)'). Asked though harmless (known):
+a command that pipes a here-document into a shell counts a name anywhere in it as set (cat <<'EOF' | bash … then git
+commit -m '… NAME=1'), as text made at run time.
+
 Every command goes through `guard bash claude` (and `guard bash`, a harness that cannot ask) with a JSON payload on
 stdin from a file, in a throwaway Git folder, and every row runs twice: as Linux reads it, and with UAK_TEST_SHORT=0,
 the path bash 3.2 (macOS) always takes, where `shell_words` is one awk (on Windows once: see ROW_PATHS). The five
@@ -26,6 +42,7 @@ import concurrent.futures
 import itertools
 import json
 import os
+import re
 import subprocess
 import tempfile
 import time
@@ -298,6 +315,35 @@ FORMS = [
     # doas runs the words after its options as a command
     "doas env {N}=1 uak status",
     "doas -u root env {N}=1 uak status",
+    # Round 3 (review of round 2): allowed on main too, and on round 2 (or on one of its two paths); and the two survivors
+    # of round 2's mutation round (a pipe into doas bash, the -cTEXT form)
+    "su -c 'cd /tmp && {N}=1 uak status'",
+    "su -c 'cd /tmp || {N}=1 uak status'",
+    "su -c '{ {N}=1 uak status; }'",
+    "su -c '! {N}=1 uak status'",
+    "su -c 'a && env {N}=1 b'",
+    "su -c 'a && export {N}=1'",
+    "flock /tmp/l -c 'cd /tmp && {N}=1 true'",
+    "script -qc 'cd /tmp && {N}=1 true' /dev/null",
+    "sg grp -c 'cd /tmp && {N}=1 true'",
+    "su -c 'cd a && cd b && {N}=1 true'",
+    "su -c '(a && {N}=1 true)'",
+    "su -c 'if true; then {N}=1 true; fi'",
+    "env {N}" + B + NL + "=1 uak status",
+    "{N}" + B + NL + "=1 uak status",
+    "bash -c '{N}" + B + NL + "=1 uak status'",
+    "su -c'cd /tmp; {N}=1 x'",
+    "su -cenv {N}=1 true",
+    "script -qc{N}=1 /dev/null",
+    "echo '{N}=1 true' | doas bash",
+    "cat <<'EOF' | doas bash" + NL + "{N}=1 uak status" + NL + "EOF",
+    "su -c{N}=1 uak status",
+    # the kit's own runners run their words
+    "uak red -- {N}=1 cmd",
+    "uak red -- env {N}=1 cmd",
+    "uak red UAK-1 -- {N}=1 cmd",
+    "uak q '{N}=1 uak status'",
+    "bash .uak/bin/q '{N}=1 uak status'",
 ]
 
 # A brace expansion that can give one of the names in a place that sets a name: the guard does not expand braces, so
@@ -308,13 +354,16 @@ BRACES = [
     "export {BX}",
     "declare -x {BR}=1",
     "env -i A=1 {BX}=1 uak status",
+    "env {NB1}=1 uak status",
+    "env {NB2}=1 uak status",
 ]
 
 
 def form(t, name):
     return (t.replace("{N}", name).replace("{BS}", bs(name)).replace("{B8}", name[:6] + B * 8 + name[6:]).replace("{R}", name[4:]).replace("{AX}", ansi(name))
             .replace("{C}", name[:6] + B + NL + name[6:]).replace("{BR}", name[:-1] + "{" + name[-1] + ",}")
-            .replace("{BX}", "UAK_{" + name[4:] + ",X}"))
+            .replace("{BX}", "UAK_{" + name[4:] + ",X}").replace("{NB1}", "UAK_{{" + name[4:] + ",A},B}")
+            .replace("{NB2}", "UAK_{A,{" + name[4:] + ",B}}"))
 
 
 def every_setting_form_is_read_for_the_five_names(r):
@@ -356,26 +405,17 @@ ARGS = [
     "grep -c {N}= f 2>/dev/null",
     "grep -c x <<< '{N}=1'",
     "cat <<< '{N}=1 uak status'",
-    "bash -c 'grep -c {N}= f'",
     "trap 'echo {N}=1' EXIT",
     "uak status --note {N}=1",
-    ". .venv/bin/activate && grep -c {N}= f",
     # A separator inside a quoted text starts no command there (the differential of UAK-326 found these refused).
     '''python3 -c "print('eval '{N}=1' is read')"''',
     '''node -e "console.log('a; trap {N}=1 x EXIT is read')"''',
     '''git commit -m "fix: a; trap '{N}=1 x' EXIT is read now"''',
     '''gh pr create --title t --body "(trap '{N}=1 x' EXIT) is read"''',
-    # Round 2: the -c of a reader of text is not code (gcc -c, python3 -c, wc -c, …), and a -c or a here-string that
-    # only a message, a body, a prompt or a search names is text.
-    "gcc -c {N}=1.c",
-    "python3 -c '{N}=1; print({N})'",
+    # Round 2: a -c or a here-string that only a message, a body, a prompt or a search names is text. Round 3: these
+    # are mention shapes (one simple command that cannot run its words), so main's question for them is not asked.
     "wc -c {N}=1.txt",
     "head -c {N}=4 f",
-    "git -c {N}=1 status",
-    "tar -c {N}=1.txt",
-    "sort -c {N}=1.txt",
-    "cut -c {N}=1 f",
-    "ssh-keygen -c {N}=1",
     "grep -lc {N}= -r kit",
     "tee out <<< '{N}=1 uak status'",
     '''git commit -m "fix: su -c '{N}=1 true' is asked now"''',
@@ -391,6 +431,40 @@ ARGS = [
     "grep -rn '{BR}=' kit",
     'git commit -m "docs: export {BX}=1 is asked"',
     "echo {C}=1",
+    # a brace range cannot give the name (round 3)
+    "env {N}{1..3}=1 uak status",
+]
+
+
+# Round 3: each mention shape (main asked it: its -c NAME=, export NAME or line that starts with NAME= is only text
+# there) with its twin, the same text where one structural mark makes it something that can run it or choose what runs
+# (a $( ), a pipe into a program that is not a filter, a ; or & after it, a sed that runs its input, a PATH that picks
+# another echo, …): the twin keeps main's answer. Each twin is asked by the floor alone (the reading of assigns does not
+# see it), so a mention check that is dropped lets its twin through and this table fails.
+PAIRS = [
+    ("grep -c {N}= f", "grep -c {N}= f | xargs echo"),
+    ("grep -c {N}= f | sort", "grep -c {N}= f | sort --compress-program=gzip"),
+    ("grep -c {N}= f 2>/dev/null", "grep -c {N}= f 2>/dev/null; ls"),
+    ("grep -lc {N}= -r kit", "grep -lc {N}= -r kit & ls"),
+    ("grep -c {N}= f | wc -l", "(grep -c {N}= f | wc -l)"),
+    ("rg -c {N}= docs", "rg --pre cat -c {N}= docs"),
+    ("echo x -c {N}=1", 'echo "x -c {N}=1 $(id)"'),
+    ("echo export {N}", "echo export {N} `id`"),
+    ("echo x -c {N}=1 > notes.txt", "echo x -c {N}=1 # note"),
+    ("echo x -c {N}=1", "echo x -c {N}=1" + NL + "ls"),
+    ("printf '%s ' x -c {N}=1", "printf -v x '%s ' export {N}"),
+    ("UAK_AGENT=a-1 echo export {N}", "PATH=/tmp echo export {N}"),
+    ("uak learn x -c {N}=1", "bash ./uak learn x -c {N}=1"),
+    ("bash .uak/bin/uak msg UAK-1 x -c {N}=1", "bash .uak/bin/uak red UAK-1 -- x -c {N}=1"),
+    ("git commit -m x -c {N}=1", "git commit -m x -c {N}=1 && ls"),
+    ("gh pr comment 3 --body x -c {N}=1", "gh extension exec x -c {N}=1"),
+    ("sed s/a/b/ <<< 'x -c {N}=1'", "sed 's/x/y/e' <<< 'x -c {N}=1'"),
+    ("sed -n p <<< 'x -c {N}=1'", "sed -f s.txt <<< 'x -c {N}=1'"),
+    ("grep x <<< 'x -c {N}=1'", "grep x <<< 'x -c {N}=1' | xargs"),
+    ("cat > n.md <<EOF" + NL + "export {N}" + NL + "EOF", "cat > n.md <<EOF" + NL + "export {N}" + NL + "EOF" + NL + "ls"),
+    ("tee n.md <<EOF" + NL + "export {N}" + NL + "EOF", "tee n.md <<EOF" + NL + "export {N}"),
+    ("git commit -F - <<EOF" + NL + "x -c {N}=1" + NL + "EOF", "git commit -F - <<EOF" + NL + "x -c {N}=1" + NL + "EOF" + NL + "ls"),
+    ("head -c 5 <<< 'x -c {N}=1'", "head -c 5 <<< 'x -c {N}=1' | tee >(cat)"),
 ]
 
 
@@ -399,11 +473,16 @@ def a_name_that_is_only_an_argument_passes(r):
     rows = [(form(t, n), "allow") for n in ROW_NAMES for t in ARGS]
     NOT_RUN_NAMES[0] += len(ARGS) * (len(NAMES) - len(ROW_NAMES))
     n = each_path(r, d, rows)
+    # Round 3: the mention shapes pass, and each twin keeps main's answer.
+    n += each_path(r, d, [(form(m, x), "allow") for x in ROW_NAMES for m, _t in PAIRS])
+    n += each_path(r, d, [(form(t, x), WANT[x]) for x in ROW_NAMES for _m, t in PAIRS])
+    NOT_RUN_NAMES[0] += 2 * len(PAIRS) * (len(NAMES) - len(ROW_NAMES))
     # Honest dynamic words stay as they were: a variable's value, a substitution run by eval, an editor.
     plain = ['export PATH="$HOME/bin:$PATH"', 'echo "$K=1"', 'eval "$(ssh-agent -s)"', "X=$Y uak status", "$EDITOR notes.md",
-             "export FOO=$BAR", "for k in a b; do echo $k=1; done", "cat setup.sh | bash"]
+             "export FOO=$BAR", "for k in a b; do echo $k=1; done", "cat setup.sh | bash", "env UAK_{A..Z}=1 true"]
     n += each_path(r, d, [(c, "allow") for c in plain])
-    return "%d arguments x %d names and %d dynamic words: %d answers" % (len(ARGS), len(ROW_NAMES), len(plain), n)
+    return "%d arguments x %d names, %d mention shapes with their twins, %d dynamic words: %d answers" % (
+        len(ARGS), len(ROW_NAMES), len(PAIRS), len(plain), n)
 
 
 # (command, answer on main before UAK-326, answer after). Main read at 2d9cbdf4f (2026-12-06), both paths alike. Only a
@@ -444,6 +523,66 @@ OLD = [
 ]
 
 
+# Round 3: main's own test for the five names (origin/main 6cc35b8c3: guard#assigns and its four callers in check_bash),
+# kept here as a reference oracle. Main cut a command into segments at ; & | ( ) ` < > and newlines, read each segment
+# with its quotes gone (UAK_KEEP_AI_LINE and UAK_DIRECT_MAIN on its words as shell_words reads them, the others on its
+# text: the same for a command with no backslash), and found NAME set when this pattern matched. The oracle is exact for commands with no backslash, no $, no here-document and no
+# quoted text of three words or more (main dropped such text as prose): the corpus below has none.
+MAIN_RULE = (r"(^[ \t]*|[ \t]-[A-Za-z]*c[ \t]+)((export|env|declare|typeset|readonly|local|command|exec|nohup|time)([ \t]+-[A-Za-z-]+)*"
+             r"[ \t]+)*([A-Za-z_][A-Za-z0-9_]*=[^ \t]*[ \t]+)*{N}=|(^|[ \t])(export|declare[ \t]+-[A-Za-z]*x[A-Za-z]*|typeset"
+             r"[ \t]+-[A-Za-z]*x[A-Za-z]*)([ \t]+[A-Za-z_][A-Za-z0-9_]*(=[^ \t]*)?)*[ \t]+{N}([ \t]|$)")
+
+
+def main_rule(cmd):
+    """The names main's test found set in cmd (a command of the corpus: see MAIN_RULE)."""
+    found = set()
+    for seg in re.split(r"[;&|()`<>\n]", cmd):
+        text = " %s " % seg.replace("'", "").replace('"', "")
+        for name in NAMES:
+            if name in text and re.search(MAIN_RULE.replace("{N}", name), text):
+                found.add(name)
+    return found
+
+
+# The launchers and wrappers that run the words after them (round 2 let their -c and sh -c through), each before the
+# ways a command carries code: the floor must ask for every row main's test asks for.
+LAUNCHERS = ["npx", "npx -y", "npm exec --", "npm run x --", "npm x", "pnpm exec", "pnpm dlx", "pnpm", "yarn exec", "yarn run",
+             "bunx", "cargo run --", "go run x.go", "uv run", "poetry run", "gh extension exec x", "curl x", "uak red --",
+             "uak q", "bash .uak/bin/q", "docker run img", "docker exec c", "kubectl exec p --", "ssh host", "tmux new -d",
+             "parallel", "xargs", "nix develop -c", "op run --", "su -c ls", "time", "strace -f"]
+CARRIERS = ["sh -c '{N}=1 true'", "-c '{N}=1 true'", "bash -c 'export {N}=1'", "-lc 'env {N}=1'"]
+# The rows the review of round 2 found asked on main and allowed on round 2 (all on both paths).
+REGRESSIONS = [
+    "npx sh -c '{N}=1 true'", "npx -y sh -c '{N}=1 true'", "npm exec -- sh -c '{N}=1 true'", "npm run x -- sh -c '{N}=1 true'",
+    "npm exec -c '{N}=1 true'", "npm x -c '{N}=1 true'", "npx -c '{N}=1 true'", "pnpm exec sh -c '{N}=1 true'",
+    "pnpm exec bash -c '{N}=1 true'", "pnpm -c '{N}=1 true'", "pnpm dlx -c '{N}=1 true'", "yarn exec sh -c '{N}=1 true'",
+    "yarn run sh -c '{N}=1 true'", "yarn exec -c '{N}=1 true'", "cargo run -- sh -c '{N}=1 true'",
+    "go run x.go sh -c '{N}=1 true'", "uak red -- sh -c '{N}=1 true'", "gh extension exec x sh -c '{N}=1 true'",
+    "curl x sh -c '{N}=1 true'",
+    "ssh host <<EOF" + NL + "{N}=1 true" + NL + "EOF", "ssh host bash <<EOF" + NL + "{N}=1 true" + NL + "EOF",
+    "ssh host sh -s <<EOF" + NL + "{N}=1 true" + NL + "EOF", "ssh -T host <<'EOF'" + NL + "{N}=1 true" + NL + "EOF",
+    "ssh host 'bash -s' <<EOF" + NL + "{N}=1 true" + NL + "EOF", "ssh host cmd <<EOF" + NL + "{N}=1 true" + NL + "EOF",
+    "`echo su` -c '{N}=1 true'", "$X <<< '{N}=1 true'",
+    "su -c ls -c '{N}=1 true'", "su -c 'ls' -c '{N}=1 true'", "su -c ls -lc '{N}=1 true'",
+]
+# Main asked these, and they are no mention shape: main's answer stands (round 2 had let them pass as readers' -c).
+MAIN_STANDS = ["bash -c 'grep -c {N}= f'", ". .venv/bin/activate && grep -c {N}= f", "gcc -c {N}=1.c",
+               "python3 -c '{N}=1; print({N})'", "git -c {N}=1 status", "tar -c {N}=1.txt", "sort -c {N}=1.txt",
+               "cut -c {N}=1 f", "ssh-keygen -c {N}=1", "python3 <<< 'export {N}=1'", "jq . <<< 'export {N}=1'"]
+# Ordinary commands that name none of the five: the answer main gave (read on 6cc35b8c3, both paths).
+ORDINARY = [
+    ("git commit -m 'fix: push -d flag parsing'", "allow"), ("uak learn 'what · where · what to do'", "allow"),
+    ("gh pr create --title t --body 'b c d'", "allow"), ("grep -rn x .", "allow"), ("rg -n push docs", "allow"),
+    ("sed -n 1,5p f", "allow"), ("awk '{print $1}' f", "allow"), ("python3 -c 'print(1)'", "allow"),
+    ("psql -c 'select 1'", "allow"), ("docker run --rm img sh -c 'ls'", "allow"), ("kubectl exec p -- sh -c 'ls'", "allow"),
+    ("ssh host 'ls'", "allow"), ("make -C sub", "allow"), ("gcc -c main.c", "allow"), ("tar -czf a.tgz d", "allow"),
+    ("rsync -c a b", "allow"), ("curl -c jar https://x", "allow"), ("pip install -c c.txt x", "allow"),
+    ("npx prettier -c .", "allow"), ("find . -name '*.py' -exec sh -c 'echo $1' _ {} " + B + ";", "allow"),
+    ("echo hi | bash", "allow"), ("cat <<'EOF' | bash" + NL + "ls" + NL + "EOF", "allow"), ("su -c 'whoami'", "allow"),
+    ("uak red -- pytest -q", "allow"), ("bash .uak/bin/q pytest -q", "allow"), ("npx sh -c 'ls'", "allow"),
+]
+
+
 def the_old_forms_answer_as_before(r):
     d = repo(r, "t326-old")
     changed = 0
@@ -451,7 +590,31 @@ def the_old_forms_answer_as_before(r):
         changed += before != after
         expect(before == after or any(n in cmd for n in NAMES), "%r changes and names none of the five" % cmd)
     n = each_path(r, d, [(c, a) for c, _b, a in OLD])
-    return "%d rows (%d changed on purpose), %d answers" % (len(OLD), changed, n)
+    # Round 3, the floor: the review's rows and the rows main's answer stands for are asked as main asked them.
+    floor = [(form(t, x), WANT[x]) for x in ROW_NAMES for t in REGRESSIONS + MAIN_STANDS]
+    n += each_path(r, d, floor)
+    n += each_path(r, d, ORDINARY)
+    # The differential: every row main's test (the oracle) asks for is asked or refused (a clock name refused); a mention
+    # shape of PAIRS, which the oracle asks for, passes (the one way out of the floor).
+    rows = [form(l + " " + c, x) for x in ROW_NAMES for l in LAUNCHERS for c in CARRIERS]
+    calls = [(c, p, "claude") for c in rows for p in ROW_PATHS]
+    NOT_RUN[0] += len(rows) * (len(PATHS) - len(ROW_PATHS))
+    NOT_RUN_NAMES[0] += (len(REGRESSIONS) + len(MAIN_STANDS) + len(LAUNCHERS) * len(CARRIERS)) * (len(NAMES) - len(ROW_NAMES))
+    asked = wrong = 0
+    bad = []
+    for (cmd, path, _h), (got, rc, out, err) in zip(calls, answers(r, d, calls)):
+        found = main_rule(cmd)
+        asked += bool(found)
+        if (found and got == "allow") or ((NOW in found or CLOCK in found) and got != "block:clock"):
+            wrong += 1
+            bad.append("%r (%s path): main asked (%s), got %s" % (cmd, path, "+".join(sorted(found)), got))
+    expect(asked == len(calls), "the oracle asks for %d of the %d rows of the launchers: the corpus is meant to be all asked" % (asked, len(calls)))
+    expect(not bad, "%d rows main asked are let through: %s" % (wrong, " | ".join(bad[:6])))
+    mentions = [form(m, x) for x in ROW_NAMES for m, _t in PAIRS]
+    expect(all(main_rule(m) for m in mentions), "a mention shape of PAIRS main's test did not ask for (it would prove "
+           "nothing): %r" % [m for m in mentions if not main_rule(m)][:3])
+    return "%d rows (%d changed on purpose), %d floor rows, %d ordinary, %d rows main's test asks for, all asked: %d answers" % (
+        len(OLD), changed, len(floor), len(ORDINARY), len(rows), n + len(calls))
 
 
 # A name the guard cannot read (a variable, a substitution) in a place that sets a variable: asked, as a dynamic

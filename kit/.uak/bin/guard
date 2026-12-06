@@ -798,15 +798,26 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
 # UAK_HUMA{N,}=1, export UAK_{HUMAN,X}=1) is a name the guard cannot read (ASDYN). The caller also reads a pipe into a
 # shell after a prefix or at a line's end (cat <<'EOF' | bash keeps the body) and a line continuation inside a word
 # (UAK_HU\<newline>MAN=1, read joined).
+# Round 3 (review of round 2): the launchers (npm, npx, pnpm, yarn, cargo, go, bun, deno, curl, wget) are no readers; a
+# -c with its text attached to a cluster of letters (-c'…', -qcTEXT, -cenv …) is read; the kit's runners run their
+# words (uak red [ID] -- CMD, uak q CMD, .uak/bin/q CMD); a brace group in a name is read by its depth (a comma group is
+# any text, a range of letters one letter, a range of numbers digits); and main's own test is the floor (below).
 # Not read (HONEST LIMIT): what a file holds (source FILE, bash FILE), a wrapper this list does not name that takes its
 # command as plain words (strace, chroot DIR CMD, nsenter, unshare, …; their -c forms are read), an alias or a function
 # an earlier command defined, a name built from pieces inside text made at run time, code of another language that runs
 # a shell (python3 -c 'os.system(…)', as on main).
 # One scan per distinct segment (the result is kept for the next call with the same words). Builtins only.
-assigns() { # $1 NAME, $2 words → 0 when they set NAME
+assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMENT: the floor (round 3, below)
+  # Round 3 (review of round 2, security): the floor. origin/main's own test (6cc35b8c3), kept as it was there, word for
+  # word: check_bash runs it on the same segments as main did and answers the stricter of it and the reading below, so
+  # nothing main asked or refused is let through, except the mention shapes check_bash names (the floor's only way out).
+  if [ "$1" = -m ]; then
+    printf '%s' "$3" | grep -Eq "(^[[:space:]]*|[[:space:]]-[A-Za-z]*c[[:space:]]+)((export|env|declare|typeset|readonly|local|command|exec|nohup|time)([[:space:]]+-[A-Za-z-]+)*[[:space:]]+)*([A-Za-z_][A-Za-z0-9_]*=[^[:space:]]*[[:space:]]+)*$2=|(^|[[:space:]])(export|declare[[:space:]]+-[A-Za-z]*x[A-Za-z]*|typeset[[:space:]]+-[A-Za-z]*x[A-Za-z]*)([[:space:]]+[A-Za-z_][A-Za-z0-9_]*(=[^[:space:]]*)?)*[[:space:]]+$2([[:space:]]|$)"
+    return
+  fi
   local want=" $1 "
   if [ "$2" != "${ASW-}" ]; then
-    local t=$2 x y n v st=c cm= ev=0 ea= sk=0 pos=0 o= shc= gb= ac= lb='{' rb='}' five=' UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_NOW UAK_TEST_CLOCK '
+    local t=$2 x y n v bd bo st=c cm= ev=0 ea= sk=0 pos=0 o= shc= gb= ac= lb='{' rb='}' five=' UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_NOW UAK_TEST_CLOCK '
     ASW=$2 ASN=' ' ASNE=' '
     case "$t" in *\\*)
       if [ "${#t}" -le "$SHORT" ]; then t=${t//\\/}; else t=$(printf '%s' "$t" | tr -d '\\'); fi;;   # kit-lint: ok (at most SHORT chars)
@@ -824,7 +835,15 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
       case "$st$x" in [cxprfmd]*"$lb"*[,.]*"$rb"*)
         v=${x%%=*}
         case "$v" in *'$'*|*[!A-Za-z0-9_,.$lb$rb]*) ;; *)
-          while case "$v" in *"$lb"*"$rb"*) true;; *) false;; esac; do y=${v#*"$lb"}; v=${v%%"$lb"*}'*'${y#*"$rb"}; done
+          while case "$v" in *"$lb"*"$rb"*) true;; *) false;; esac; do
+            y=${v#*"$lb"} bd=1 bo=
+            while [ -n "$y" ] && [ "$bd" -gt 0 ]; do
+              case "$y" in "$lb"*) bd=$((bd + 1));; "$rb"*) bd=$((bd - 1));; esac
+              [ "$bd" = 0 ] || bo=$bo${y%"${y#?}"}; y=${y#?}
+            done
+            case "$bo" in *,*) bo='*';; [A-Za-z]..[A-Za-z]) bo='?';; *[0-9]..*[0-9]) bo=0;; *) bo='*';; esac
+            v=${v%%"$lb"*}$bo$y
+          done
           for n in $five; do case "$n" in $v) ASDYN=1;; esac; done;;
         esac;;
       esac
@@ -945,16 +964,24 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
         fd) case "$x" in -exec|-execdir|-ok|-okdir) st=c;; esac;;
         so) case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-|@UAK-HS@) ASGEN=1;; esac; st=a ac=source;;
         a)   # the arguments of the command ac: the text after a -c style option or a here-string is code (see above)
+          # Round 3: the kit's own runners run their words: uak red [ID] -- CMD, uak q CMD, .uak/bin/q CMD.
+          case "$ac:$x" in
+            uak:red) ac=uak-red; continue;;
+            uak-red:--|uak:q) st=c ev=$((ev + 1)); continue;;
+            q:*) st=c ev=$((ev + 1)); set -- "$x" "$@"; continue;;
+          esac
           case "$x" in
             @UAK-HS@|--command) v=;;
             --command=*) v=${x#--command=};;
-            -c?*=*) v=${x#-c};;
-            -*c) case "${x#-}" in *[!A-Za-z]*) continue;; esac; v=;;
+            --*) continue;;
+            -*c*)   # a cluster of letters up to its first c, then the text attached to it (-c'…', -qcTEXT, -cenv …)
+              v=${x%%c*}; case "${v#-}" in *[!A-Za-z]*) continue;; esac
+              v=${x#"$v"c};;
             *) continue;;
           esac
           [ "$ev" != 0 ] || [ -n "${ASCG-1}" ] || continue
           case "$ac" in
-            grep|egrep|fgrep|zgrep|rg|ag|ack|ugrep|wc|head|tail|cut|sort|uniq|tr|fold|fmt|paste|join|comm|nl|od|xxd|hexdump|strings|base64|base32|md5sum|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|b2sum|cksum|shasum|diff|diff3|cmp|patch|cat|tac|tee|less|more|jq|yq|sed|awk|gawk|mawk|nawk|gcc|cc|clang|g++|c++|clang++|tcc|cpp|ld|as|tar|zip|unzip|gzip|gunzip|zcat|bzip2|xz|zstd|lz4|cpio|python|python[0-9]*|py|pypy*|node|nodejs|deno|bun|ruby|perl|php|lua|luajit|Rscript|julia|echo|printf|'for'|gh|uak|ssh-keygen|curl|wget|ls|stat|date|du|df|file|cp|mv|ln|mkdir|chmod|chown|touch|rm|test|pytest|npm|npx|pnpm|yarn|cargo|go)   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
+            grep|egrep|fgrep|zgrep|rg|ag|ack|ugrep|wc|head|tail|cut|sort|uniq|tr|fold|fmt|paste|join|comm|nl|od|xxd|hexdump|strings|base64|base32|md5sum|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|b2sum|cksum|shasum|diff|diff3|cmp|patch|cat|tac|tee|less|more|jq|yq|sed|awk|gawk|mawk|nawk|gcc|cc|clang|g++|c++|clang++|tcc|cpp|ld|as|tar|zip|unzip|gzip|gunzip|zcat|bzip2|xz|zstd|lz4|cpio|python|python[0-9]*|py|pypy*|node|nodejs|ruby|perl|php|lua|luajit|Rscript|julia|echo|printf|'for'|gh|uak|ssh-keygen|ls|stat|date|du|df|file|cp|mv|ln|mkdir|chmod|chown|touch|rm|test|pytest)   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
               continue;;
           esac
           st=c ev=$((ev + 1)); [ -z "$v" ] || set -- "$v" "$@";;
@@ -1747,11 +1774,14 @@ check_bash() {
   swt= swT=$'\t' swb='\'
   swfail="the guard could not read the words of this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
   # UAK-326 (round 2): a line continuation inside a word (a backslash, then the payload's \n, between two letters,
-  # digits or _) is gone for the shell, which reads the word whole (UAK_HU\<newline>MAN=1 is UAK_HUMAN=1); norm_cmd
-  # makes it a blank. When the joined text names one of the five names, the command is read joined (one sed).
-  case "$1" in *[A-Za-z0-9_]"$swb$swb"n[A-Za-z0-9_]*)
-    asc=$(printf '%s' "$1" | sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_]\)/\1\2/' -e 'ta')
-    case "$asc" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) set -- "$asc";; esac;;
+  # digits or _, or before the = or += of an assignment) is gone for the shell, which reads the word whole
+  # (UAK_HU\<newline>MAN=1 is UAK_HUMAN=1); norm_cmd makes it a blank. When the joined text names one of the five names, the reading of the five names reads it joined
+  # (one sed); round 3: every other rule, and the floor, read the command as main did.
+  asjt= aspc= aspt=
+  aspre='\|[[:space:]]*((sudo|doas|env|exec|command|nice|nohup|time)[[:space:]]+(-[^[:space:]\\]*[[:space:]]+)*)*([^[:space:]|;&\\]*/)?((ba|z|da|k|mk|a)?sh|\$\{?(SHELL|BASH)\}?)([[:space:]\\]|$)'
+  case "$1" in *[A-Za-z0-9_]"$swb$swb"n[A-Za-z0-9_=+]*)
+    asc=$(printf '%s' "$1" | sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_=+]\)/\1\2/' -e 'ta')
+    case "$asc" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) asjt=$asc;; esac;;
   esac
   case "$1" in
     *\\t*)
@@ -1813,14 +1843,15 @@ check_bash() {
   esac
   [ -z "$swt" ] || { cmd=$swm; rcmd=$swm; }
   if [ "$code" = no ]; then
-    asc=
-    case "$cmd" in *'<<'*[\"\'\\]*) asc=$cmd; strip_heredocs "$cmd"; rcmd=$cmd;; esac
+    aspt=$cmd
+    case "$cmd" in *'<<'*[\"\'\\]*) strip_heredocs "$cmd"; rcmd=$cmd;; esac
     # UAK-326 (round 2): a pipe into a shell after a prefix (| env bash) or before the end of a line (the line of a
-    # here-document: cat <<'EOF' | bash) is code too: runs_code reads neither. Then a here-document's body is kept.
+    # here-document: cat <<'EOF' | bash) is code too: runs_code reads neither. Round 3: only the reading of the five
+    # names reads it so (aspc: the text with its here-document body and its prose kept, three levels deep); the other
+    # rules and the floor read the command as main did.
     case "$cmd" in *'|'*[Ss][Hh]*)
-      if grep -Eq '\|[[:space:]]*((sudo|doas|env|exec|command|nice|nohup|time)[[:space:]]+(-[^[:space:]\\]*[[:space:]]+)*)*([^[:space:]|;&\\]*/)?((ba|z|da|k|mk|a)?sh|\$\{?(SHELL|BASH)\}?)([[:space:]\\]|$)' <<< "$cmd"; then
-        code=yes swl=3
-        [ -z "$asc" ] || { cmd=$asc; rcmd=$asc; }
+      if grep -Eq "$aspre" <<< "$cmd"; then
+        aspc=1
       fi;;
     esac
   fi
@@ -1908,7 +1939,7 @@ check_bash() {
     [ -z "$WZ" ] ||
       block "the setup wizard performs a human's acts (register a reviewer, approve the plan, publish the kit), so only a human starts it, in their own terminal (bash install.sh --wizard), and an agent never drives it. This command $WZ."
   fi
-  human_cmd= keep_cmd= direct_cmd= dyn= ASW= ASDYN= ASGEN= ASCG=1 asb= asx= asd= asn=
+  human_cmd= keep_cmd= direct_cmd= dyn= ASW= ASDYN= ASGEN= ASCG=1 asb= asx= asd= asn= asfk= asfd= asfc= asfh=
   base=${UAK_BASE:-main}
   case "$rcmd" in *'$('*|*'`'*) idioms;; esac
   # Quotes kept: shell_words reads them (UAK-325); the choice below is made on the text without them, as before.
@@ -2016,7 +2047,16 @@ check_bash() {
         block "worktree remove --force loses uncommitted changes. Use bash .uak/bin/wt rm ID (your task), bash .uak/bin/wt review ID --rm (a checkout made by wt review ID) or bash .uak/bin/wt rm --review PATH (a detached review checkout); here: bash .uak/bin/wt rm --review $wp"
       fi;;
     esac
+    # UAK-295: the two variables that make the kit's hooks wave a commit or a push through are the human's too, read on
+    # the words as the shell reads them (`env UAK_DIRECT_M\AIN=1 …` sets it). Why (2026-12-04): `UAK_DIRECT_MAIN=1 git
+    # push` passed the guard and pre-push let it reach the base. UAK-326 round 3: these four lines are main's, on main's
+    # segments, and they are the floor (asf*): decided after this loop, with the reading of assigns (see there).
+    case "$w" in *UAK_KEEP_AI_LINE*) assigns -m UAK_KEEP_AI_LINE "$w" && asfk=1;; esac
+    case "$w" in *UAK_DIRECT_MAIN*) assigns -m UAK_DIRECT_MAIN "$w" && asfd=1;; esac
     case "$s$w" in *git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*) ;; *) continue;; esac
+    # The clock is the engine's: a lease, a freeze or an offer window read at another time is a lie to everyone.
+    case "$s" in *UAK_NOW*|*UAK_TEST_CLOCK*) { assigns -m UAK_NOW "$seg" || assigns -m UAK_TEST_CLOCK "$seg"; } && asfc=1;; esac
+    case "$s" in *UAK_HUMAN*) assigns -m UAK_HUMAN "$seg" && asfh=1;; esac
     # Merges reach main only through the gate (uak merge) or a human on the forge. Why (Hacktoberfest second
     # autopsy): 5 of 33 sprint merges were an agent's gh pr merge, and the only out-of-Paths merges were among them.
     case "$s" in *gh*merge*)
@@ -2132,18 +2172,39 @@ UAK_SEGMENTS
   # a command's only when a shell reads it: so a command with < or > is read again with each redirection and its target
   # dropped and `<<<` written as the word @UAK-HS@ (one sed, only for a command whose words hold a name).
   # The question of a dynamic name, and of text made at run time that holds a name, is asked as a dynamic word is.
+  # Round 3: the text this reading reads. As the rules read it (rcmd and the words of the loop), except: a line
+  # continuation inside a name (asjt: read joined, through norm_cmd and, outside code, the here-document and prose
+  # readers), and a pipe into a shell runs_code does not see (aspc: the text with its here-document body and its prose).
+  asr1=$rcmd asl1=$swl asp2=$cmd
+  if [ -n "$asjt" ]; then
+    asq=$cmd; norm_cmd "$asjt"; asr1=$cmd asl1=1 asx=1
+    if runs_code "$asr1" || grep -Eq "$aspre" <<< "$asr1"; then asl1=3 asp2=
+    else
+      case "$asr1" in *'<<'*[\"\'\\]*) strip_heredocs "$asr1"; asr1=$cmd;; esac
+      asp2=$asr1; asr1=$(strip_prose "$asr1")
+    fi
+    cmd=$asq
+  elif [ -n "$aspc" ]; then
+    asr1=$aspt asl1=3 asp2=
+    case "$aspt" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) asx=1;; esac
+  fi
   if [ -n "$asx" ]; then
-    case "$rcmd" in *[\<\>]*)
-      asl=$(printf '%s\n' "$rcmd" | sed -E -e 's/<<<[[:space:]]*/ @UAK-HS@ /g' \
-        -e "s/(&>[>]?|[0-9]*(>>|>&|>[|]|<>|<<-?|<&|>|<))[[:space:]]*(\"[^\"]*\"|'[^']*'|[^[:space:];&|()<>\"'])+/ /g")
+    asl=
+    case "$asr1" in
+      *[\<\>]*)
+        asl=$(printf '%s\n' "$asr1" | sed -E -e 's/<<<[[:space:]]*/ @UAK-HS@ /g' \
+          -e "s/(&>[>]?|[0-9]*(>>|>&|>[|]|<>|<<-?|<&|>|<))[[:space:]]*(\"[^\"]*\"|'[^']*'|[^[:space:];&|()<>\"'])+/ /g");;
+      *) [ "$asr1" = "$rcmd" ] || asl=$asr1;;
+    esac
+    if [ -n "$asl" ]; then
       bt_marks "$asl"; rule_segments "$rs"
-      shell_words "$SEGS" "$swl" || block "$swfail"
+      shell_words "$SEGS" "$asl1" || block "$swfail"
       asb=
       while IFS= read -r asw; do
         [ "$SWN" = 1 ] || IFS= read -r asw || asw=
         asb=$asb$asw$NL
-      done <<< "$SW";;
-    esac
+      done <<< "$SW"
+    fi
     while IFS= read -r asw; do
       [ -n "$asw" ] || continue
       assigns - "$asw"
@@ -2166,22 +2227,26 @@ UAK_SEGMENTS
   # what a message or a body only mentions does not. A segment that starts inside a quoted text (the one before it,
   # read from a bare start with its backslashes, $'…' and a # comment, ends inside quotes) is joined to the one before
   # with the word ";", which starts a command only inside code: `python3 -c "print('a; eval …')"` names no command.
-  if [ "$code" = no ]; then
-    case "$ctw" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*)
-      case "$cmd" in *[\"\']*)
+  # Round 3: a joined segment goes on in the quotes the one before ended in (su -c 'cd a && cd b && NAME=1 true', su -c
+  # '(a && NAME=1 true)'); so an empty one (the second cut of && or || on the builtin path, which the awk path cuts once)
+  # keeps the join, and both paths read su -c 'cd /tmp && NAME=1 true' alike.
+  if [ "$code" = no ] && [ -n "$asp2" ]; then
+    case "$ctw$asjt" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*)
+      case "$asp2" in *[\"\']*)
         # A -c style option outside code counts here only when the reading without prose saw one (round 2): a -c inside a
         # message or a prompt is text.
         ASCG=; set -f
-        for asy in $swq; do case "$asy" in -c|-[A-Za-z]*c|--command|--command=*|-c?*=*) ASCG=1; break;; esac; done
+        for asy in $swq; do case "$asy" in -c*|-[A-Za-z]*c*|--command|--command=*) ASCG=1; break;; esac; done
         set +f
-        bt_marks "$cmd"; rule_segments "$rs"
+        bt_marks "$asp2"; rule_segments "$rs"
         shell_words "$SEGS" 1 || block "$swfail"
         asb= asj=
         while IFS= read -r asw; do
           [ "$SWN" = 1 ] || IFS= read -r asw || asw=
           IFS= read -r asr <&3 || asr=
           if [ -n "$asj" ]; then asb="${asb%"$NL"} ; $asw$NL"; else asb=$asb$asw$NL; fi
-          asj= ast=0 aq=' ' ax=$asr
+          [ -n "$asj" ] || ast=0
+          asj= aq=' ' ax=$asr
           [ "${#ax}" -le 4096 ] || ax=
           while [ -n "$ax" ]; do
             case $ast in 0) ac=${ax%%[\\\'\"\$#]*};; 1) ac=${ax%%\'*};; 2) ac=${ax%%[\\\"]*};; *) ac=${ax%%[\\\']*};; esac
@@ -2208,6 +2273,114 @@ UAK_SEGMENTS
         done <<< "$asb";;
       esac;;
     esac
+  fi
+  # Round 3, the floor: what main's own test found in the loop (asf*) counts too, and neither it nor the reading above
+  # counts when the whole command is one of these MENTION shapes, which cannot run the text that names the five, nor
+  # set a variable (one awk, only when a name was found set):
+  #   one simple command, with no $, backtick, ( ) ; & (but >&N, &>), # comment or backslash outside quotes (but the
+  #   payload's \n), whose prefix assignments are only UAK_AGENT, UAK_HARNESS, UAK_MODEL with plain values, and whose
+  #   command is: git commit …; gh pr|issue create|edit|comment|review|close|reopen …; uak learn|msg|note … (uak,
+  #   .uak/bin/uak, kit/.uak/bin/uak, or bash/sh of that file); grep, egrep, fgrep, rg (no --pre); echo; printf (no
+  #   -v); cat, tee, wc, head; sed with no e in its words and no f in an option (s///e and e run text, -f a file).
+  #   Its redirections go to files (<, >, >>, >|, N>&M, &>), a here-string's word or one here-document (its body
+  #   ends at the first line that is its delimiter, and only blank lines follow) is its input, and its output goes
+  #   to the screen, a file, or a pipe of sort, uniq, wc, head, tail, cut, tr, grep with no -- option.
+  # Each shape's twin (the same text, run: | bash, a $( ), a ; after, sed …e, printf -v, rg --pre, xargs …) keeps
+  # main's answer. An awk that fails gives no shape: the floor stands.
+  if [ -n "$asfk$asfd$asfh$asfc$keep_cmd$direct_cmd$human_cmd$asn" ]; then
+    asmn=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); D = sprintf("%c", 34); b = sprintf("%c", 92) }
+      function bad() { print 0; exit }
+      function endw() {
+        if (!inw) return
+        if (red == "t" || red == "hs") red = ""
+        else if (red == "hd") { hd = w; red = "" }
+        else W[k, ++C[k]] = w
+        w = ""; inw = 0
+      }
+      { s = s $0 }
+      END {
+        if (NR != 1 || index(s, "$") || index(s, "`")) bad()
+        n = length(s); st = 0; w = ""; inw = 0; k = 1; C[1] = 0; red = ""; hd = ""; hdash = 0; nh = 0; i = 1; nl = 0
+        while (i <= n) {
+          c = substr(s, i, 1)
+          if (st == 1) { if (c == q) st = 0; else w = w c; i++; continue }
+          if (st == 2) { if (c == b) { w = w substr(s, i, 2); i += 2; continue } if (c == D) st = 0; else w = w c; i++; continue }
+          if (c == b) {
+            x = substr(s, i + 1, 1)
+            if (red == "hd" && x != "" && x != "n") { w = w x; inw = 1; i += 2; continue }
+            if (x != "n") bad()
+            c = "\n"; i++
+          }
+          if (c == q) { st = 1; inw = 1; i++; continue }
+          if (c == D) { st = 2; inw = 1; i++; continue }
+          if (c == " " || c == "\t") { endw(); i++; continue }
+          if (c == "\n") { endw(); if (red != "") bad(); nl = 1; i++; break }
+          if (c == "|") {
+            endw(); x = substr(s, i + 1, 1)
+            if (red != "" || C[k] == 0 || x == "|" || x == "&") bad()
+            k++; C[k] = 0; i++; continue
+          }
+          if (c == "<" || c == ">" || c == "&") {
+            if (inw && w ~ /^[0-9]+$/) { w = ""; inw = 0 } else endw()
+            if (red != "") bad()
+            if (c == "&") { if (substr(s, i + 1, 1) != ">") bad(); i++; c = ">" }
+            if (c == "<") {
+              if (substr(s, i, 3) == "<<<") { red = "hs"; i += 3; continue }
+              if (substr(s, i, 2) == "<<") { if (nh++) bad(); i += 2; if (substr(s, i, 1) == "-") { hdash = 1; i++ } red = "hd"; continue }
+              x = substr(s, i + 1, 1); if (x == ">" || x == "&") bad()
+              red = "t"; i++; continue
+            }
+            i++; x = substr(s, i, 1)
+            if (x == "&") { i++; while (i <= n && substr(s, i, 1) ~ /[0-9-]/) i++; continue }
+            if (x == ">" || x == "|") i++
+            red = "t"; continue
+          }
+          if (c == ";" || c == "(" || c == ")" || (c == "#" && !inw)) bad()
+          w = w c; inw = 1; i++
+        }
+        if (st != 0) bad()
+        endw(); if (red != "" || C[k] == 0) bad()
+        if (nl) {
+          r = substr(s, i); gsub(/\\n/, "\n", r); m = split(r, L, "\n"); j = 1
+          if (hd != "") {
+            for (j = 1; j <= m; j++) {
+              t = L[j]
+              while (hdash && (substr(t, 1, 1) == "\t" || substr(t, 1, 2) == b "t")) t = substr(t, substr(t, 1, 1) == "\t" ? 2 : 3)
+              if (t == hd) break
+            }
+            if (j > m) bad()
+            j++
+          }
+          for (; j <= m; j++) if (L[j] !~ /^[ \t]*$/) bad()
+        } else if (hd != "") bad()
+        j = 1
+        while (j <= C[1] && W[1, j] ~ /^(UAK_AGENT|UAK_HARNESS|UAK_MODEL)=[A-Za-z0-9._:\/@+-]*$/) j++
+        if (j > C[1]) bad()
+        c0 = W[1, j]; c1 = W[1, j + 1]; c2 = W[1, j + 2]; ok = 0; u = "^(uak|(\\./)?(kit/)?\\.uak/bin/uak)$"
+        if (c0 == "git") ok = (c1 == "commit")
+        else if (c0 == "gh") ok = ((c1 == "pr" || c1 == "issue") && c2 ~ /^(create|edit|comment|review|close|reopen)$/)
+        else if (c0 ~ u) ok = (c1 ~ /^(learn|msg|note)$/)
+        else if (c0 == "bash" || c0 == "sh") ok = (c1 ~ u && c1 != "uak" && c2 ~ /^(learn|msg|note)$/)
+        else if (c0 ~ /^(grep|egrep|fgrep|echo|cat|tee|wc|head)$/) ok = 1
+        else if (c0 == "printf") ok = (c1 !~ /^-v/)
+        else if (c0 == "rg" || c0 == "sed") {
+          ok = 1
+          for (x = j + 1; x <= C[1]; x++) {
+            v = W[1, x]
+            if (c0 == "rg" && v ~ /^--pre/) ok = 0
+            if (c0 == "sed" && (index(v, "e") || (v ~ /^-/ && index(v, "f")))) ok = 0
+          }
+        }
+        if (!ok) bad()
+        for (x = 2; x <= k; x++) {
+          if (W[x, 1] !~ /^(sort|uniq|wc|head|tail|cut|tr|grep)$/) bad()
+          for (y = 2; y <= C[x]; y++) if (W[x, y] ~ /^--/) bad()
+        }
+        print 1
+      }')
+    if [ "$asmn" = 1 ]; then keep_cmd= direct_cmd= human_cmd= asn=
+    else [ -z "$asfk" ] || keep_cmd=yes; [ -z "$asfd" ] || direct_cmd=yes; [ -z "$asfh" ] || human_cmd=yes; [ -z "$asfc" ] || asn=1
+    fi
   fi
   [ -z "$swdl" ] || ! grep -Eq "$swpairs" <<< "$swdl" ||
     dyn="a command whose command word is dynamic (a variable, a substitution, a backtick) holds a refused pair (push with a force flag, reset --hard, branch -D, worktree remove --force, clean -f): the guard cannot read which program runs. Run it only if the human asked for exactly this."
