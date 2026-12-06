@@ -1,4 +1,4 @@
-# estimate 2026-12-06 (not measured in CI yet): eight cases, two of them run the hooks through Git and a stand-in codex
-# rule: max x 1.25 rounded up, never less than max + 2 s
-ci 150
-windows 240
+# measured 2026-12-06 47680165320
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 11.8 s (47680165320), macos 27.7 s (47680165320), windows 55.5 s (47680165320)
+ci 35
+windows 70
