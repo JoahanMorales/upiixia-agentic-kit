@@ -1264,7 +1264,7 @@ MUTANTS = {
         (".uak/bin/lib/backlog.sh", '      if(px!=py) return 0\n      if(sx=="" || sy=="") return 1\n',
          '      if(px!=py) return 0\n      if(sx!="" || sy!="") return 0\n      if(sx=="" || sy=="") return 1\n', 2)]),
     "region": ("the merge gate's region check off", [
-        (".uak/bin/lib/review-merge.sh", "rm_region_check() {\n  local c out\n", "rm_region_check() {\n  return 0\n  local c out\n", 1)]),
+        (".uak/bin/lib/review-merge.sh", "rm_region_check() {\n  local c= out=\n", "rm_region_check() {\n  return 0\n  local c= out=\n", 1)]),
     "lock": ("the merge lock off (a second merge is never told the queue is busy)", [
         (".uak/bin/lib/review-merge.sh", 'if [ -f "$lock" ] && ! rm_lock_owned && ! {', 'if false && ! rm_lock_owned && ! {', 1)]),
     "join": ("the row join broken (the branch's file taken whole)", [
