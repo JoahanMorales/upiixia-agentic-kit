@@ -267,18 +267,63 @@ FORMS = [
     "echo x # it's" + NL + "trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
     "echo x # it's fine" + NL + "trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
     "echo don" + B + "'t; trap '{N}=1 bash .uak/bin/uak status --all' EXIT",
+    # Round 2 (review of kit-r1): main asked these through its -c pattern and round 1 let them pass. The text after a
+    # -c style option (-c, -qc, --command) or a here-string of a command that is not a known reader of text is code.
+    "su -c '{N}=1 uak status'",
+    "script -qc '{N}=1 uak status' /dev/null",
+    "busybox sh -c '{N}=1 uak status'",
+    "sg x -c '{N}=1 uak status'",
+    "at now <<< '{N}=1 uak status'",
+    "su - root -c '{N}=1 bash .uak/bin/uak status --all'",
+    "su --command='{N}=1 uak status'",
+    "su --command '{N}=1 bash .uak/bin/uak status --all'",
+    "flock /tmp/l -c '{N}=1 uak status'",
+    "chroot / sh -c '{N}=1 uak status'",
+    "su -c 'cd /tmp; {N}=1 env uak status'",
+    "trap \"su -c '{N}=1 bash .uak/bin/uak status --all'\" EXIT",
+    "batch <<< 'export {N}=1'",
+    # a here-document piped into a shell is code (bash <<'EOF' was read already)
+    "cat <<'EOF' | bash" + NL + "{N}=1 uak status" + NL + "EOF",
+    "cat <<'EOF' | sh" + NL + "{N}=1 uak status" + NL + "EOF",
+    "cat <<'EOF' |bash" + NL + "{N}=1 uak status" + NL + "EOF",
+    "cat <<'EOF' | env bash" + NL + "{N}=1 uak status" + NL + "EOF",
+    "cat <<'EOF' | bash -s -- x" + NL + "{N}=1 uak status" + NL + "EOF",
+    "cat <<-'EOF' | bash" + NL + "{N}=1 uak status" + NL + "EOF",
+    "cat <<'EOF' | bash" + NL + "export {N}=1" + NL + "EOF",
+    "echo '{N}=1 bash .uak/bin/uak status --all' | env bash",
+    # a line continuation inside the name (the shell joins the two halves)
+    "{C}=1 uak status",
+    "export {C}=1",
+    "env {C}=1 uak status",
+    # doas runs the words after its options as a command
+    "doas env {N}=1 uak status",
+    "doas -u root env {N}=1 uak status",
+]
+
+# A brace expansion that can give one of the names in a place that sets a name: the guard does not expand braces, so
+# it asks as for a name it cannot read (refused where nobody can be asked).
+BRACES = [
+    "env {BR}=1 uak status",
+    "export {BX}=1",
+    "export {BX}",
+    "declare -x {BR}=1",
+    "env -i A=1 {BX}=1 uak status",
 ]
 
 
 def form(t, name):
-    return (t.replace("{N}", name).replace("{BS}", bs(name)).replace("{B8}", name[:6] + B * 8 + name[6:]).replace("{R}", name[4:]).replace("{AX}", ansi(name)))
+    return (t.replace("{N}", name).replace("{BS}", bs(name)).replace("{B8}", name[:6] + B * 8 + name[6:]).replace("{R}", name[4:]).replace("{AX}", ansi(name))
+            .replace("{C}", name[:6] + B + NL + name[6:]).replace("{BR}", name[:-1] + "{" + name[-1] + ",}")
+            .replace("{BX}", "UAK_{" + name[4:] + ",X}"))
 
 
 def every_setting_form_is_read_for_the_five_names(r):
     d = repo(r, "t326-forms")
     rows = [(form(t, n), WANT[n]) for n in ROW_NAMES for t in FORMS]
-    NOT_RUN_NAMES[0] += len(FORMS) * (len(NAMES) - len(ROW_NAMES))
+    rows += [(form(t, n), "ask:name") for n in ROW_NAMES for t in BRACES]
+    NOT_RUN_NAMES[0] += (len(FORMS) + len(BRACES)) * (len(NAMES) - len(ROW_NAMES))
     n = each_path(r, d, rows)
+    n += each_path(r, d, [(form(t, HUMAN), "block:cannot") for t in BRACES[:2]], harness="codex")
     # A harness that cannot ask refuses the three human names, with the reason; the clock is refused as in Claude Code.
     codex = [(form(t, x), "block:cannot" if WANT[x].startswith("ask") else "block:clock")
              for x in ROW_NAMES for t in FORMS[:11]]
@@ -320,6 +365,32 @@ ARGS = [
     '''node -e "console.log('a; trap {N}=1 x EXIT is read')"''',
     '''git commit -m "fix: a; trap '{N}=1 x' EXIT is read now"''',
     '''gh pr create --title t --body "(trap '{N}=1 x' EXIT) is read"''',
+    # Round 2: the -c of a reader of text is not code (gcc -c, python3 -c, wc -c, …), and a -c or a here-string that
+    # only a message, a body, a prompt or a search names is text.
+    "gcc -c {N}=1.c",
+    "python3 -c '{N}=1; print({N})'",
+    "wc -c {N}=1.txt",
+    "head -c {N}=4 f",
+    "git -c {N}=1 status",
+    "tar -c {N}=1.txt",
+    "sort -c {N}=1.txt",
+    "cut -c {N}=1 f",
+    "ssh-keygen -c {N}=1",
+    "grep -lc {N}= -r kit",
+    "tee out <<< '{N}=1 uak status'",
+    '''git commit -m "fix: su -c '{N}=1 true' is asked now"''',
+    '''gh pr create --title t --body "su -c '{N}=1 true' and at now <<< '{N}=1 true' are asked"''',
+    '''uak learn "script -qc '{N}=1 x' /dev/null is read as code"''',
+    '''echo "busybox sh -c '{N}=1 true' is read"''',
+    '''codex exec "explain why su -c '{N}=1 true' is asked by the guard"''',
+    "cat > n.md <<'EOF'" + NL + "su -c '{N}=1 true'" + NL + "cat <<'X' | bash" + NL + "{N}=1 uak status" + NL + "EOF",
+    '''rg "su -c '{N}=1" docs''',
+    '''sed -n "/-c {N}=/p" f''',
+    "cat <<'EOF' | grep -c x" + NL + "{N}=1 uak status" + NL + "EOF",
+    "echo {BX}=1",
+    "grep -rn '{BR}=' kit",
+    'git commit -m "docs: export {BX}=1 is asked"',
+    "echo {C}=1",
 ]
 
 

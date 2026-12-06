@@ -786,13 +786,27 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
 # or source that reads its standard input or a /dev/fd file: echo … | bash, source <(…)); ASNE: the names set inside
 # text run as code (eval, -c, trap, watch, env -S, alias, git's code, a value), which the caller reads on the words of
 # a command whose quoted text was dropped as prose.
-# Not read (HONEST LIMIT): what a file holds (source FILE, bash FILE), a wrapper this list does not name (strace,
-# flock, …), an alias or a function an earlier command defined, a name built from pieces inside text made at run time.
+# Round 2 (review of kit-r1: su -c, script -qc, busybox sh -c, sg x -c and at <<< passed, which main asked through its
+# -c pattern). The rule: in the arguments of any command, the text after a -c style option (-c, letters ending in c as
+# -qc and -lc, --command, --command=TEXT, -cTEXT=…) or after a here-string (<<<) is code, read one level deeper, unless
+# the command is a known reader of text that runs no shell code: searches and filters (grep, rg, sed, awk, wc, head,
+# cut, sort, tr, cat, tee, jq…), compilers and archivers (gcc, cc, clang, tar, zip…), other languages, whose -c is their
+# own language (python, node, ruby, perl, php…; not psql, mysql or sqlite3, whose \! or .shell runs a shell), and the
+# commands of messages (echo, printf, gh, uak; git has its own -c above). Outside code, a -c counts only when the
+# reading without prose saw one (the caller's ASCG): a -c inside a message, a body or a prompt (codex exec "… su -c
+# '…' …") is text. doas is a prefix command. A brace expansion in a name position that can give one of the five (env
+# UAK_HUMA{N,}=1, export UAK_{HUMAN,X}=1) is a name the guard cannot read (ASDYN). The caller also reads a pipe into a
+# shell after a prefix or at a line's end (cat <<'EOF' | bash keeps the body) and a line continuation inside a word
+# (UAK_HU\<newline>MAN=1, read joined).
+# Not read (HONEST LIMIT): what a file holds (source FILE, bash FILE), a wrapper this list does not name that takes its
+# command as plain words (strace, chroot DIR CMD, nsenter, unshare, …; their -c forms are read), an alias or a function
+# an earlier command defined, a name built from pieces inside text made at run time, code of another language that runs
+# a shell (python3 -c 'os.system(…)', as on main).
 # One scan per distinct segment (the result is kept for the next call with the same words). Builtins only.
 assigns() { # $1 NAME, $2 words → 0 when they set NAME
   local want=" $1 "
   if [ "$2" != "${ASW-}" ]; then
-    local t=$2 x y n v st=c cm= ev=0 ea= sk=0 pos=0 o= shc= gb= five=' UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_NOW UAK_TEST_CLOCK '
+    local t=$2 x y n v st=c cm= ev=0 ea= sk=0 pos=0 o= shc= gb= ac= lb='{' rb='}' five=' UAK_HUMAN UAK_KEEP_AI_LINE UAK_DIRECT_MAIN UAK_NOW UAK_TEST_CLOCK '
     ASW=$2 ASN=' ' ASNE=' '
     case "$t" in *\\*)
       if [ "${#t}" -le "$SHORT" ]; then t=${t//\\/}; else t=$(printf '%s' "$t" | tr -d '\\'); fi;;   # kit-lint: ok (at most SHORT chars)
@@ -804,6 +818,15 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
       # ${NAME:=v} and ${NAME=v} assign wherever they stand.
       case "$x" in *'${'*)
         for n in $five; do case "$x" in *"\${$n="*|*"\${$n:="*) ASN="$ASN$n "; [ "$ev" = 0 ] || ASNE="$ASNE$n ";; esac; done;;
+      esac
+      # A brace expansion in a place that names a variable (env UAK_HUMA{N,}=1, export UAK_{HUMAN,X}=1): each group
+      # stands for any text, and a name of the five that fits is a name the guard cannot read (ASDYN).
+      case "$st$x" in [cxprfmd]*"$lb"*[,.]*"$rb"*)
+        v=${x%%=*}
+        case "$v" in *'$'*|*[!A-Za-z0-9_,.$lb$rb]*) ;; *)
+          while case "$v" in *"$lb"*"$rb"*) true;; *) false;; esac; do y=${v#*"$lb"}; v=${v%%"$lb"*}'*'${y#*"$rb"}; done
+          for n in $five; do case "$n" in $v) ASDYN=1;; esac; done;;
+        esac;;
       esac
       # A separator inside quoted text (the word ";" that joins a segment to the one before, or one inside a word):
       # inside code it starts a command; outside code it is text.
@@ -819,8 +842,8 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
             *=*)
               n=${x%%=*}; n=${n%+}; n=${n%%\[*}
               case "$n" in
-                *'$'*) if [ "$ev" = 0 ] && [ -z "$ea" ]; then st=a; else ASDYN=1; fi;;
-                ''|[0-9]*|*[!A-Za-z0-9_]*) st=a;;
+                *'$'*) if [ "$ev" = 0 ] && [ -z "$ea" ]; then st=a ac=$y; else ASDYN=1; fi;;
+                ''|[0-9]*|*[!A-Za-z0-9_]*) st=a ac=$y;;
                 *)
                   case "$five" in *" $n "*) ASN="$ASN$n "; [ "$ev" = 0 ] || ASNE="$ASNE$n ";; esac
                   v=${x#*=}; v=${v#!}; n=${v%%=*}
@@ -830,7 +853,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
                   esac;;
               esac;;
             '{'|'!'|'if'|'then'|'elif'|'else'|'do'|'while'|'until'|'coproc'|--) ;;   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
-            time|env|nice|nohup|timeout|stdbuf|xargs|command|exec|builtin|setsid|watch|ssh|function|*/env)
+            time|env|nice|nohup|timeout|stdbuf|xargs|command|exec|builtin|setsid|watch|ssh|function|doas|*/env)
               cm=$y st=o o= pos=0
               case $y in timeout|ssh|function) pos=1;; esac;;
             eval|trap) ev=$((ev + 1));;
@@ -845,17 +868,17 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
             find|*/find) st=fd;;
             @UAK-HS@) ;;
             *'$'*) [ "$ev" = 0 ] || ASGEN=1; st=dy;;
-            *) st=a;;
+            *) st=a ac=$y;;
           esac;;
         o)   # the options of the prefix command cm, then its positional words (pos), then a command
           case "$cm$x" in
-            env--unset|env--chdir|nice-n|nice--adjustment|timeout-[sk]|timeout--signal|timeout--kill-after|stdbuf-[ioe]|xargs-[InLPsdEa]|xargs--max-args|xargs--max-lines|xargs--max-procs|xargs--max-chars|xargs--delimiter|xargs--arg-file|xargs--eof|exec-a|ssh-[bcDEeFIiJLlmOopQRSWwB]|watch-n|watch--interval|sh-[oO]|sh+[oO]|sh--rcfile|sh--init-file)
+            env--unset|env--chdir|nice-n|nice--adjustment|timeout-[sk]|timeout--signal|timeout--kill-after|stdbuf-[ioe]|xargs-[InLPsdEa]|xargs--max-args|xargs--max-lines|xargs--max-procs|xargs--max-chars|xargs--delimiter|xargs--arg-file|xargs--eof|exec-a|ssh-[bcDEeFIiJLlmOopQRSWwB]|watch-n|watch--interval|doas-[uC]|sh-[oO]|sh+[oO]|sh--rcfile|sh--init-file)
               sk=1; continue;;
             env--split-string=*) set -- "${x#*=}" "$@"; ev=$((ev + 1)); continue;;
             sh@UAK-HS@) ASGEN=1 st=c ev=$((ev + 1)); continue;;
           esac
           case "$x" in
-            --) if [ "$cm" = sh ] && [ -z "$shc" ]; then st=a; else o=1; fi; continue;;
+            --) if [ "$cm" = sh ] && [ -z "$shc" ]; then st=a ac=sh; else o=1; fi; continue;;
             -*|+*)
               if [ -z "$o" ]; then
                 case "$cm" in
@@ -872,7 +895,7 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
           case "$cm" in
             sh)
               if [ -n "$shc" ]; then ev=$((ev + 1))
-              else case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-) ASGEN=1;; esac; st=a; continue; fi;;
+              else case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-) ASGEN=1;; esac; st=a ac=${x##*/}; continue; fi;;
             ssh|watch) ev=$((ev + 1));;
             env) ea=1;;
           esac
@@ -893,15 +916,15 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
               case "$five" in *" ${n:--} "*) ASN="$ASN$n "; ASNE="$ASNE$n ";; esac;;
             *) case "$o" in *[pfFn]*) ;; *) case "$five" in *" $x "*) ASN="$ASN$x "; [ "$ev" = 0 ] || ASNE="$ASNE$x ";; esac;; esac;;
           esac;;
-        p) case "$x" in -v) st=pv;; -v*) st=pv; set -- "${x#-v}" "$@";; --) ;; *) st=a;; esac;;
-        pv) case "$x" in *'$'*) ASDYN=1;; esac; case "$five" in *" $x "*) ASN="$ASN$x "; [ "$ev" = 0 ] || ASNE="$ASNE$x ";; esac; st=a;;
-        r|f) case "$five" in *" $x "*) ASN="$ASN$x "; [ "$ev" = 0 ] || ASNE="$ASNE$x ";; esac; [ "$st" = r ] || st=a;;
+        p) case "$x" in -v) st=pv;; -v*) st=pv; set -- "${x#-v}" "$@";; --) ;; *) st=a ac=printf;; esac;;
+        pv) case "$x" in *'$'*) ASDYN=1;; esac; case "$five" in *" $x "*) ASN="$ASN$x "; [ "$ev" = 0 ] || ASNE="$ASNE$x ";; esac; st=a ac=printf;;
+        r|f) case "$five" in *" $x "*) ASN="$ASN$x "; [ "$ev" = 0 ] || ASNE="$ASNE$x ";; esac; [ "$st" = r ] || st=a ac=for;;
         m|dy)
           n=${x%%=*}; n=${n%+}
           case "$x" in
             *=*) case "$five" in *" $n "*) ASN="$ASN$n "; [ "$ev" = 0 ] || ASNE="$ASNE$n ";; esac;;
             -*) ;;
-            *) [ "$st" = m ] || st=a;;
+            *) [ "$st" = m ] || st=a ac='$';;
           esac;;
         g)   # git: the places where it runs a command
           case "$x" in
@@ -920,7 +943,21 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME
               st=c ev=$((ev + 1)); set -- "$v" "$@";;
           esac;;
         fd) case "$x" in -exec|-execdir|-ok|-okdir) st=c;; esac;;
-        so) case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-|@UAK-HS@) ASGEN=1;; esac; st=a;;
+        so) case "$x" in /dev/stdin|/dev/fd/*|/proc/self/fd/*|-|@UAK-HS@) ASGEN=1;; esac; st=a ac=source;;
+        a)   # the arguments of the command ac: the text after a -c style option or a here-string is code (see above)
+          case "$x" in
+            @UAK-HS@|--command) v=;;
+            --command=*) v=${x#--command=};;
+            -c?*=*) v=${x#-c};;
+            -*c) case "${x#-}" in *[!A-Za-z]*) continue;; esac; v=;;
+            *) continue;;
+          esac
+          [ "$ev" != 0 ] || [ -n "${ASCG-1}" ] || continue
+          case "$ac" in
+            grep|egrep|fgrep|zgrep|rg|ag|ack|ugrep|wc|head|tail|cut|sort|uniq|tr|fold|fmt|paste|join|comm|nl|od|xxd|hexdump|strings|base64|base32|md5sum|sha1sum|sha224sum|sha256sum|sha384sum|sha512sum|b2sum|cksum|shasum|diff|diff3|cmp|patch|cat|tac|tee|less|more|jq|yq|sed|awk|gawk|mawk|nawk|gcc|cc|clang|g++|c++|clang++|tcc|cpp|ld|as|tar|zip|unzip|gzip|gunzip|zcat|bzip2|xz|zstd|lz4|cpio|python|python[0-9]*|py|pypy*|node|nodejs|deno|bun|ruby|perl|php|lua|luajit|Rscript|julia|echo|printf|'for'|gh|uak|ssh-keygen|curl|wget|ls|stat|date|du|df|file|cp|mv|ln|mkdir|chmod|chown|touch|rm|test|pytest|npm|npx|pnpm|yarn|cargo|go)   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
+              continue;;
+          esac
+          st=c ev=$((ev + 1)); [ -z "$v" ] || set -- "$v" "$@";;
       esac
     done
     case $st in so) ASGEN=1;; o) [ "$cm" != sh ] || [ -n "$shc" ] || ASGEN=1;; esac
@@ -1709,6 +1746,13 @@ check_bash() {
   # as the other checks read it, has a space there, as norm_cmd writes it. \002 holds its place through norm_cmd.
   swt= swT=$'\t' swb='\'
   swfail="the guard could not read the words of this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
+  # UAK-326 (round 2): a line continuation inside a word (a backslash, then the payload's \n, between two letters,
+  # digits or _) is gone for the shell, which reads the word whole (UAK_HU\<newline>MAN=1 is UAK_HUMAN=1); norm_cmd
+  # makes it a blank. When the joined text names one of the five names, the command is read joined (one sed).
+  case "$1" in *[A-Za-z0-9_]"$swb$swb"n[A-Za-z0-9_]*)
+    asc=$(printf '%s' "$1" | sed -e ':a' -e 's/\([A-Za-z0-9_]\)\\\\n\([A-Za-z0-9_]\)/\1\2/' -e 'ta')
+    case "$asc" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) set -- "$asc";; esac;;
+  esac
   case "$1" in
     *\\t*)
       swt=$'\002'
@@ -1769,7 +1813,18 @@ check_bash() {
   esac
   [ -z "$swt" ] || { cmd=$swm; rcmd=$swm; }
   if [ "$code" = no ]; then
-    case "$cmd" in *'<<'*[\"\'\\]*) strip_heredocs "$cmd"; rcmd=$cmd;; esac
+    asc=
+    case "$cmd" in *'<<'*[\"\'\\]*) asc=$cmd; strip_heredocs "$cmd"; rcmd=$cmd;; esac
+    # UAK-326 (round 2): a pipe into a shell after a prefix (| env bash) or before the end of a line (the line of a
+    # here-document: cat <<'EOF' | bash) is code too: runs_code reads neither. Then a here-document's body is kept.
+    case "$cmd" in *'|'*[Ss][Hh]*)
+      if grep -Eq '\|[[:space:]]*((sudo|doas|env|exec|command|nice|nohup|time)[[:space:]]+(-[^[:space:]\\]*[[:space:]]+)*)*([^[:space:]|;&\\]*/)?((ba|z|da|k|mk|a)?sh|\$\{?(SHELL|BASH)\}?)([[:space:]\\]|$)' <<< "$cmd"; then
+        code=yes swl=3
+        [ -z "$asc" ] || { cmd=$asc; rcmd=$asc; }
+      fi;;
+    esac
+  fi
+  if [ "$code" = no ]; then
     case "$cmd" in *'"'*'`'*|*'"'*'$('*) SUBQ=yes;; esac
     # Review of UAK-325: an escaped quote (\" outside single quotes, \' outside quotes or inside $'…') ends no quoted
     # text and an escaped $ or backtick starts no substitution, as the shell reads them, but strip_prose reads every
@@ -1853,7 +1908,7 @@ check_bash() {
     [ -z "$WZ" ] ||
       block "the setup wizard performs a human's acts (register a reviewer, approve the plan, publish the kit), so only a human starts it, in their own terminal (bash install.sh --wizard), and an agent never drives it. This command $WZ."
   fi
-  human_cmd= keep_cmd= direct_cmd= dyn= ASW= ASDYN= ASGEN= asb= asx= asd= asn=
+  human_cmd= keep_cmd= direct_cmd= dyn= ASW= ASDYN= ASGEN= ASCG=1 asb= asx= asd= asn=
   base=${UAK_BASE:-main}
   case "$rcmd" in *'$('*|*'`'*) idioms;; esac
   # Quotes kept: shell_words reads them (UAK-325); the choice below is made on the text without them, as before.
@@ -1887,6 +1942,7 @@ check_bash() {
   # (the payload's \t: gi\t is git) and the words of the refused pairs (after a dynamic command word) are cut too.
   # UAK-326: a name the guard cannot read, assigned by one of these words (export $N=1), is read too.
   case "$swq" in *'$'*) case "$swq" in *export*|*declare*|*typeset*|*readonly*|*local*|*env*|*printf*|*eval*|*alias*) asd=1;; esac;; esac
+  case "$swq" in *_*"{"*[,.]*"}"*|*"{"*_*[,.]*"}"*|*"{"*[,.]*_*"}"*|*"{"*[,.]*"}"*_*) asd=1;; esac   # a brace expansion may give a name
   case "$asd$swq" in 1*|*git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*|*"$swT"*|*push*|*reset*|*branch*|*worktree*|*clean*)
     bt_marks "$rcmd${swg:+$NL$swg}"; rule_segments "$rs"
     shell_words "$SEGS" "$swl" || block "$swfail"
@@ -1917,7 +1973,7 @@ check_bash() {
       *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) asx=1;;
       *"$swb"*) case "$w" in *U*A*K*_*) asx=1;; esac;;   # a backslash left inside a name (text nested past three readings)
     esac
-    [ -z "$asd" ] || case "$w" in *'$'*) asx=1;; esac
+    [ -z "$asd" ] || case "$w" in *'$'*|*"{"*[,.]*"}"*) asx=1;; esac
     # UAK-325: a command word the guard cannot read (a variable, ${…}, a substitution, a backtick) before one of the
     # refused pairs is asked, as a dynamic push ref is. The word after VAR=… assignments and the prefixes env, command,
     # exec, nice, nohup, time, sudo, builtin and their options; a substitution there cuts the segment at its "$", so
@@ -2113,6 +2169,11 @@ UAK_SEGMENTS
   if [ "$code" = no ]; then
     case "$ctw" in *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*)
       case "$cmd" in *[\"\']*)
+        # A -c style option outside code counts here only when the reading without prose saw one (round 2): a -c inside a
+        # message or a prompt is text.
+        ASCG=; set -f
+        for asy in $swq; do case "$asy" in -c|-[A-Za-z]*c|--command|--command=*|-c?*=*) ASCG=1; break;; esac; done
+        set +f
         bt_marks "$cmd"; rule_segments "$rs"
         shell_words "$SEGS" 1 || block "$swfail"
         asb= asj=
@@ -2156,7 +2217,7 @@ UAK_SEGMENTS
       dyn="this command runs code nested deeper than the guard reads (three levels: bash -c, sh -c, eval, ssh or xargs inside each other), and read once more it holds git with a refused pair (push with a force flag, reset --hard, branch -D, worktree remove --force, clean -f). Run it only if the human asked for exactly this."
   fi
   [ -z "$asn" ] || block "UAK_NOW/UAK_TEST_CLOCK set the uak clock; only the test suite sets them. Run the command without it."
-  [ -z "$ASDYN" ] || dyn="${dyn:+$dyn Also: }a command that sets a variable whose name the guard cannot read (a variable or a substitution as the name, after export, declare, env, printf -v or eval) may set UAK_HUMAN, UAK_KEEP_AI_LINE, UAK_DIRECT_MAIN or the uak clock. Run it only if the human asked for exactly this."
+  [ -z "$ASDYN" ] || dyn="${dyn:+$dyn Also: }a command that sets a variable whose name the guard cannot read (a variable, a substitution or a brace expansion as the name, after export, declare, env, printf -v or eval) may set UAK_HUMAN, UAK_KEEP_AI_LINE, UAK_DIRECT_MAIN or the uak clock. Run it only if the human asked for exactly this."
   # .env reads, checked on the command with prose removed: a quoted text of 3+ words is a prompt or a message,
   # not a file operation, unless the command runs it as code (sh -c, eval, ssh).
   # Why (Reap buildathon): `codex exec "... never cat .env ..."` was blocked as a .env read.

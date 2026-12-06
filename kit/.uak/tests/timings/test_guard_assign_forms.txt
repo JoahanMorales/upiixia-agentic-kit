@@ -1,5 +1,5 @@
 # measured 2026-12-06 47685886380
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 50.0 s (47685886380), windows 122.5 s (47685886380); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (100)
-# estimate 2026-12-06 (UAK-326): 1980 guard calls on Linux and macOS (both paths, 4 at a time); Windows runs the builtin path and two of the five names (ROW_PATHS, ROW_NAMES), 462 calls
+# round 1 on CI (run 47685886380): Linux 50.0 s, Windows 122.5 s, 1980 and 462 guard calls. Round 2 (the review of kit-r1) adds rows: 2634 calls on Linux and macOS (x1.33) and 574 on Windows (x1.24), so each maximum below is round 1's scaled by its calls, an estimate until a CI run measures it.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 66.5 s, windows 152.2 s; macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (100)
 ci 100
-windows 154
+windows 191
