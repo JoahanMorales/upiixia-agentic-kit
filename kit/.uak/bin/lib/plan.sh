@@ -6,7 +6,7 @@
 # sentence per problem, with the names the file does have. A Paths with no # starts nothing (no fetch, no Python).
 plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (default Paths)
   case "$2" in *'#'*) ;; *) return 0;; esac
-  local out what="$1 names" field=${3:-Paths}
+  local out= what="$1 names" field=${3:-Paths}
   [ "$field" = Paths ] || what="$1's $field names"
   # The reason normalize_paths gives (a name it cannot hold, UAK-234) is part of the sentence, so `plan --check` lists it.
   normalize_paths "$2" > "$TXROOT/plan-regions-all" 2> "$TXROOT/plan-regions-err" ||
@@ -16,7 +16,7 @@ plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (
   # decide; a plan that holds both in one file is told in one line, a note. Only names beyond ASCII ask, and only where
   # Python is found (its unicodedata knows the forms); this is the one place that sees every task of the plan.
   if [ "$field" = Paths ] && LC_ALL=C grep -q "$(printf '[\200-\377]')" "$TXROOT/plan-regions"; then
-    local names="$TXROOT/plan-names.${TX##*/}" p
+    local names="$TXROOT/plan-names.${TX##*/}" p=
     awk -v id="$1" '{ print id "\t" $0 }' "$TXROOT/plan-regions" >> "$names"
     [ -n "${UAK_REGIONS_PY:-}" ] || for p in python3 python py; do
       "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && { UAK_REGIONS_PY=$p; break; }
@@ -47,7 +47,7 @@ plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (
 # what exists: PATH#new:NAME is refused there (what a task creates goes in its Paths). Reads never take part in a claim.
 plan_reads_check() { # $1 ID, $2 its Reads
   [ -n "$2" ] || return 0
-  local err
+  local err=
   err=$(normalize_paths "$2" 2>&1 >/dev/null) || { die "Invalid Reads for $1: $(printf '%s' "$err" | head -n 2 | tr '\n' ' ')A read is a file, a directory or PATH#NAME inside the repository."; return 0; }
   err=$(normalize_paths "$2" 2>/dev/null | awk -F'\t' '$2 ~ /^new:/ { printf "%s%s#%s", (n++ ? ", " : ""), $1, $2 }')
   if [ -n "$err" ]; then
@@ -64,7 +64,7 @@ plan_amend_mutate() {
   # A plan written on Windows is CRLF: "## PB-030\r" was an invalid ID and a list-form Verify kept a \r that broke
   # the gate's bash -c (portability audit, Oct 2026). Read an LF copy.
   [ "$PLAN_FILE" = "$TXROOT/plan-lf.md" ] || { tr -d '\r' < "$PLAN_FILE" > "$TXROOT/plan-lf.md" && coord_fold_backlog "$TXROOT/plan-lf.md" && PLAN_FILE="$TXROOT/plan-lf.md"; }
-  local id st c e old_p new_p old_v new_v changes= back
+  local id= st= c= e= old_p= new_p= old_v= new_v= changes= back=
   for id in $plan_ids; do
     valid_id "$id" || die "Invalid ID in plan: $id"
     [ "$(awk -v id="$id" '/^## / && $2==id {n++} END {print n+0}' "$BACKLOG")" -eq 1 ] || conflict "$id is not in the backlog: publish it with uak plan FILE (no --amend)."
@@ -181,7 +181,7 @@ plan_amend_mutate() {
 # message instead of exiting, and nothing written: the writes after them return early while PLAN_CHECKING is yes.
 # Why (2026-11-20 and 21): a plan failed at publish twice for one error each, and publishing is the human's step.
 plan_check_run() {
-  local n problems="$TXROOT/plan-problems"
+  local n= problems="$TXROOT/plan-problems"
   : > "$problems"; rm -f "$TXROOT/plan-waits.out"
   die() { printf 'ERROR: %s\n' "$*" >> "$problems"; }
   conflict() { printf 'CONFLICT: %s\n' "$*" >> "$problems"; }
@@ -225,7 +225,7 @@ plan_check_run() {
 # overlap: that rule is read from backlog.sh and run by one awk for every pair; when it cannot be read there, by one
 # call of overlaps per pair (slower, the same answer).
 plan_waits_readback() {
-  local d=$1 b i rule line id x y tab
+  local d=$1 b= i= rule= line= id= x= y= tab=
   tab=$(printf '\t')
   for b in 1 2; do
     [ -s "$d/rt.e$b" ] || continue
@@ -254,7 +254,7 @@ plan_waits_readback() {
   done < "$d/rt.ov"
 }
 plan_waits_notice() {
-  local d="$TXROOT/plan-waits" id c st live=0 want=0 py rt=0 rc=0
+  local d="$TXROOT/plan-waits" id= c= st= live=0 want=0 py= rt=0 rc=0
   case "${UAK_JSON_META:-}${UAK_PLAN_JSON:-}" in '') ;; *) want=1;; esac
   rm -rf "$d"; mkdir -p "$d"; : > "$d/live.tsv"
   for id in $plan_ids; do
@@ -1197,7 +1197,7 @@ plan_mutate() {
   # UAK-206: what the tasks' own words name that their Paths do not hold, and the tasks that are too wide. Advisory.
   if type plan_scope_hints >/dev/null 2>&1; then plan_scope_hints "$PLAN_FILE" || true; fi
   if [ "$PLAN_AMEND" = yes ]; then plan_amend_mutate; return; fi
-  local e
+  local e=
   for ID in $plan_ids; do
     valid_id "$ID" || die "Invalid ID in plan: $ID"
     [ "$(awk -v id="$ID" '/^## / && $2==id {n++} END {print n+0}' "$BACKLOG" "$PLAN_FILE")" -eq 1 ] ||
@@ -1240,7 +1240,7 @@ plan_mutate() {
 # human changes is refused (exit 3) before any fetch.
 extend_args() {
   local usage="Usage: extend ID --add ENTRY --why TEXT (one region PATH#NAME, PATH#new:NAME, a row PATH#row:KEY, or one file of the base)."
-  local a=no w=no e id norm seg rest why
+  local a=no w=no e= id= norm= seg= rest= why=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --add|--why)
@@ -1323,7 +1323,7 @@ extend_args() {
 # ordinary with its reason. $4, when given, lists the .py and .html of lib/ that Merge-Engine ci merges without a human
 # (rm_released_lib, the gate's own function): such a file is refused too.
 extend_human_path() {
-  local lp="/$1/" t pre why= fx=no kind pat sample reason seg rest pfx deny='
+  local lp="/$1/" t= pre= why= fx=no kind= pat= sample= reason= seg= rest= pfx= deny='
     root .uak                 .uak/docs/CLI.md                  a file of the kit in this project (.uak/ at the root: its engine, guard, settings and hooks decide what an agent may do)
     sub  /.uak/settings/      kit/.uak/settings/settings.sprint.json  part of the harness settings and lists the installer writes (permissions, hooks, known-files.txt, which the gate regenerates)
     sub  /.uak/githooks/      kit/.uak/githooks/pre-push        a git hook the installer sets up
@@ -1431,7 +1431,7 @@ extend_human_path() {
 # The transaction (claims, like a claim: two agents extending into one free region at the same moment, one push wins and
 # the other is judged again on the new state). Every refusal comes before the first write and names the way out.
 extend_mutate() {
-  local e=$EXTEND_ADD way=$EXTEND_WAY who st max n norm path spec c on line kind out code old_p new_p tab=$'\t'
+  local e=$EXTEND_ADD way=$EXTEND_WAY who= st= max= n= norm= path= spec= c= on= line= kind= out= code= old_p= new_p= tab=$'\t'
   DONE_HINT=
   [ -f "$CLAIM" ] && [ -f "$RECORD" ] || UAK_CODE=no-claim conflict "$ID has no live claim: extend widens the Paths of a task you hold (CLAIMED). $way"
   who=$(field "$CLAIM" Owner)

@@ -14,7 +14,7 @@
 # Live claims of other identities that overlap $TXROOT/wait-free: none = free (return 0). Each holder gets one message
 # that this identity waits for that region, never a second one for the same wait (the log is read first).
 wait_free_holders() {
-  local c owner hid free=0
+  local c= owner= hid= free=0
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] || continue
     owner=$(field "$c" Owner); [ "$owner" != "$AGENT" ] || continue
@@ -31,7 +31,7 @@ wait_free_holders() {
   return "$free"
 }
 wait_run() {
-  local deadline last= tip n=0 rv st c left
+  local deadline= last= tip= n=0 rv= st= c= left=
   deadline=$(( $(date +%s) + WAIT_TIMEOUT ))
   # A word after the ID is what --for free waits for (the parser keeps it); with any other --for it is the old error.
   [ -z "$WAIT_REGION" ] || [ "$WAIT_FOR" = free ] || { opt=$WAIT_REGION; unexpected_arg; }
@@ -48,7 +48,7 @@ wait_run() {
     normalize_paths "$WAIT_REGION" > "$TXROOT/wait-free" && [ -s "$TXROOT/wait-free" ] || die "wait --for free: $WAIT_REGION is not a path or a region (PATH#NAME)."
   fi
   say "WAITING ${ID:+$ID }for $WAIT_FOR${WAIT_REGION:+ $WAIT_REGION} (up to $WAIT_TIMEOUT s; checks every $WAIT_EVERY s)"
-  local wait_base= wait_rc0= wait_new
+  local wait_base= wait_rc0= wait_new=
   # Unread messages from before the wait are answered now, not by waiting.
   if [ "$WAIT_FOR" = message ]; then
     ATTEMPT=wait-0; fresh_state

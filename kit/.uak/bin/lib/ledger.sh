@@ -16,7 +16,7 @@ ledger_start() { # DIR: the git common dir (the same place as the calls file); c
 ledger_end() { # EXIT_CODE ["TASK" when the command has not set ID]
   [ "$LG_ON" = 1 ] || return 0
   LG_ON=0
-  local rc=$1 t=${2:-${ID:-}} ms=- ep=- ag=${AGENT:-${UAK_AGENT:-}} hn=${UAK_HARNESS:-} t1
+  local rc=$1 t=${2:-${ID:-}} ms=- ep=- ag=${AGENT:-${UAK_AGENT:-}} hn=${UAK_HARNESS:-} t1=
   case "$rc" in ''|*[!0-9]*) rc=-;; esac
   lg_clock; ep=${LG_EP:--}
   # Bash 3.2 has no epoch builtin: the engine's own clock (NOW, read by the claims transaction) is the only free source.

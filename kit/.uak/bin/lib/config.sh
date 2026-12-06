@@ -6,7 +6,7 @@
 #   uak_cfg_var FILE KEY [DEFAULT]   the first value of KEY into CFG (DEFAULT when absent or empty); FILE - is stdin
 #   uak_cfg FILE KEY [DEFAULT]       the same, printed
 uak_cfg_scan() { # KEY: reads stdin
-  local line v
+  local line= v=
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line#"${line%%[!-* ]*}"}
     case "$line" in "$1:"*) ;; *) continue;; esac
@@ -33,7 +33,7 @@ UAK_SHARED_RES='/contracts/ /types/ /shared-types/ /migrations/ /db/migration/ /
 # Wrapping backticks are removed from each side. Callers read the BASE tip's PROJECT.md, never the branch under review.
 # Why (v6.8, 21 tasks): every task's PR changed known-files.txt and was sent to the human for it.
 uak_generated_list() {
-  local line v p c
+  local line= v= p= c=
   while IFS= read -r line || [ -n "$line" ]; do
     line=${line#"${line%%[!-* ]*}"}
     case "$line" in 'Generated:'*) ;; *) continue;; esac

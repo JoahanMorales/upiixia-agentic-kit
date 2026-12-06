@@ -141,7 +141,7 @@ update_summary_field() {
 # claims found: claim t1, lease expires, claim t2, heartbeat t1).
 check_renewable() {
   [ "${UAK_MULTI_CLAIM:-}" != 1 ] || return 0
-  local until c cu
+  local until= c= cu=
   until=$(field "$CLAIM" Lease-Until)
   case "$until" in ''|*[!0-9]*) return 0;; esac
   [ "$NOW" -ge "$until" ] || return 0
@@ -168,8 +168,8 @@ snapshot() {
   [ -f "$TX/DECISIONS.md" ] || {
     printf '# DECISIONS\n\nCoordination decisions on the claims branch.\nWhy: a reversible option after 15 min keeps work moving.\n' > "$TX/DECISIONS.md"
   }
-  local coord_v phase freeze state ids n_ids snap_f snap_l snap_k snap_nt=0 snap_nc=0 snap_hb=0 snap_x lu
-  local -a snap_files snap_st snap_bl snap_c
+  local coord_v= phase= freeze= state= ids= n_ids= snap_f= snap_l= snap_k= snap_nt=0 snap_nc=0 snap_hb=0 snap_x= lu=
+  local -a snap_files=() snap_st=() snap_bl=() snap_c=()
   snap_files=(); snap_st=(); snap_bl=(); snap_c=()
   for snap_f in "$TX"/tasks/*.md; do [ -f "$snap_f" ] || continue; snap_files[${#snap_files[@]}]=$snap_f; snap_nt=$((snap_nt + 1)); done
   for snap_f in "$TX"/claims/*.md; do [ -f "$snap_f" ] || continue; snap_files[${#snap_files[@]}]=$snap_f; snap_nc=$((snap_nc + 1)); done
@@ -236,7 +236,7 @@ snapshot() {
 # Identities that differ only in case collide on macOS and Windows disks (meta/agents/Ana-1.md opens ana-1.md), and
 # git add then commits one over the other. The name already on claims wins. Why (portability audit, Oct 2026).
 identity_case_check() {
-  local other
+  local other=
   # A human's name is matched case-blind already (v5.5: the Mac folded Victor.md into victor.md).
   [ -n "$AGENT" ] && [ "$AGENT" != "$HUMAN" ] || return 0
   other=$(git -C "$TX" ls-tree --name-only HEAD meta/agents/ 2>/dev/null | sed 's#^meta/agents/##; s#\.md$##' |

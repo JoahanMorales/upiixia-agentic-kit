@@ -7,7 +7,7 @@
 #    "missing_tools":[…] and "kit_update":{"here":…, "newest":…, "command":…} (next, only when there is something to say)}
 # code: the short stable code of a refusal (CLI.md, Result codes), else the result in lower case.
 json_run() {
-  local d rc
+  local d= rc=
   d=$(mktemp -d "${TMPDIR:-/tmp}/uak-json.XXXXXX") || { printf '{"v":1,"ok":false,"exit":1,"result":"GIT_ERROR","code":"temp-dir"}\n'; return 1; }
   : > "$d/meta"; : > "$d/data"
   UAK_JSON= UAK_JSON_META="$d/meta" UAK_JSON_DATA="$d/data" bash "$UAK_BIN/uak" "$@" > "$d/out" 2> "$d/err" < /dev/null

@@ -35,7 +35,7 @@ ssh_mux() {
   net_guard
   [ -z "${GIT_SSH_COMMAND:-}" ] && [ -z "${GIT_SSH:-}" ] || return 0
   git config --get core.sshCommand >/dev/null 2>&1 && return 0
-  local url d
+  local url= d=
   url=$(git config --get "remote.${UAK_REMOTE:-origin}.url" 2>/dev/null) || return 0
   case "$url" in ssh://*) ;; *://*) return 0;; *@*:*) ;; *) return 0;; esac
   GIT_SSH_COMMAND="ssh $UAK_SSH_SAFE"; export GIT_SSH_COMMAND
@@ -57,7 +57,7 @@ ssh_mux() {
 # the raw string (it may hold a token, a newline or an escape sequence), and a printed command is one line of allow-listed
 # characters.
 net_unreachable_hint() {
-  local err=$1 url=${2:-} shown= class= p22= NET_HOST= NET_OWNER= NET_REPO= rest auth path hostpart owner repo
+  local err=$1 url=${2:-} shown= class= p22= NET_HOST= NET_OWNER= NET_REPO= rest= auth= path= hostpart= owner= repo=
   local az=abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
   [ -r "$err" ] || return 0
   if grep -Eqi 'connection refused|timed out|could not resolve host|network is unreachable|no route to host|name or service not known|temporary failure in name resolution|unable to access .*(failed to connect|could(n.t| not) connect|could(n.t| not) resolve|timeout|connection reset|network is unreachable)' "$err"; then class=net

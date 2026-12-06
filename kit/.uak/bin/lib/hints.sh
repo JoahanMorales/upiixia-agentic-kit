@@ -64,7 +64,7 @@ unexpected_arg() { # a word where a flag or nothing goes: the base message, then
 # UAK-203: a generated file among the conflicts of a task the gate sent to the human anyway: the three commands that
 # resolve it on the branch (merge the base, run the base's COMMAND, commit). $1: lines "PATH<TAB>COMMAND".
 generated_conflict_hint() {
-  local line
+  local line=
   while IFS= read -r line; do
     [ -n "$line" ] || continue
     say "HUMAN: ${line%%$'\t'*} is generated and conflicts with $BASE: git fetch origin && git merge --no-edit origin/$BASE; ${line#*$'\t'}; git add ${line%%$'\t'*} && git commit --no-edit"
@@ -75,7 +75,7 @@ EOF2
 # UAK-210: a Markdown file whose conflict lies only in rows the task holds, in a task the gate sent to the human for
 # another reason: the commands that resolve it on the branch. $1: the paths, one a line.
 row_conflict_hint() {
-  local p
+  local p=
   while IFS= read -r p; do
     [ -n "$p" ] || continue
     say "HUMAN: $p conflicts with $BASE only in rows: git fetch origin && git merge --no-edit origin/$BASE; keep both sides' rows in $p; git add $p && git commit --no-edit"

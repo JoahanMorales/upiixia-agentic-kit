@@ -12,7 +12,7 @@ smoke_refuse() {
 # A name with a newline: deploy lists files one per line, so it would split into two names and the detection would end
 # with exit 1 and no word (UAK-186). The Python files and cmd folders it looks at are checked first, and refused by name.
 smoke_newline_name() {
-  local nl found kind=
+  local nl= found= kind=
   nl=$(printf '\nx'); nl=${nl%x}
   found=$(cd "$ROOT" && find . -maxdepth 3 \( -name .git -o -name node_modules -o -name venv \) -prune -o -path "*${nl}*.py" -exec sh -c 'printf "%s" "$1" | tr "\n" "~"; echo' _ {} \; 2>/dev/null | head -n 1)
   [ -z "$found" ] || kind='file name'
@@ -24,7 +24,7 @@ smoke_newline_name() {
 }
 # The boot check for the web app `uak deploy` detects (read-only: deploy without --write writes nothing), or nothing.
 smoke_detect() {
-  local out stack run path entry
+  local out= stack= run= path= entry=
   ! smoke_newline_name || return 1
   out=$(cd "$ROOT" && bash .uak/bin/deploy 2>/dev/null | tr -d '\r') || return 1
   stack=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY \([a-z][a-z-]*\) · target .*/\1/p' | head -n 1)
@@ -62,7 +62,7 @@ smoke_detect() {
 }
 # The init-smoke line `uak start` shows: the exact one for a detected web app, else a template to fill in.
 smoke_suggest() {
-  local cmd
+  local cmd=
   if cmd=$(smoke_detect) && [ -n "$cmd" ]; then
     printf 'bash .uak/bin/uak init-smoke --command "%s"\n' "$(printf '%s' "$cmd" | sed 's/\$/\\$/g')"
   else
@@ -70,7 +70,7 @@ smoke_suggest() {
   fi
 }
 init_smoke() {
-  local adapter provenance hash command_hash result
+  local adapter= provenance= hash= command_hash= result=
   if [ -z "${SMOKE_COMMAND:-}" ]; then
     SMOKE_COMMAND=$(smoke_detect) || SMOKE_COMMAND=
     [ -n "$SMOKE_COMMAND" ] || die "init-smoke found no web app to boot (uak deploy names the stacks it knows); pass the real product check: $(smoke_suggest)"
@@ -98,7 +98,7 @@ init_smoke() {
   printf '%s\n' 'SMOKE_ADAPTER_CREATED: supplied command exited 0; the gate will run it again.'
 }
 product_gate() {
-  local adapter provenance expected actual result
+  local adapter= provenance= expected= actual= result=
   adapter="$ROOT/.uak/bin/smoke-project"
   provenance="$ROOT/.uak/bin/.smoke-project.provenance"
   if [ ! -f "$adapter" ]; then
@@ -124,7 +124,7 @@ product_gate() {
 # app that could not bind it (review of UAK-181).
 smoke_windows() { case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) return 0;; esac; return 1; }
 smoke_probe() { # print the HTTP status of URL, 000 when nothing answers; 127.0.0.1, then [::1] (an app on localhost)
-  local code
+  local code=
   code=$(smoke_probe_one "$1")
   case "$code:$1" in 000:*://127.0.0.1:*) code=$(smoke_probe_one "$(printf '%s' "$1" | sed 's#://127\.0\.0\.1:#://[::1]:#')");; esac
   printf '%s' "${code:-000}"
@@ -140,7 +140,7 @@ except Exception: print("000")' "$1" 2>/dev/null || printf '000'
   fi
 }
 smoke_stop() { # the process tree of $1: taskkill /T on Git Bash, the process group (set -m) elsewhere
-  local pid=$1 win
+  local pid=$1 win=
   kill -0 "$pid" 2>/dev/null || return 0
   if smoke_windows; then
     win=$(cat "/proc/$pid/winpid" 2>/dev/null)
@@ -153,7 +153,7 @@ smoke_stop() { # the process tree of $1: taskkill /T on Git Bash, the process gr
   { wait "$pid"; } 2>/dev/null || :
 }
 smoke_boot() {
-  local path=/ timeout=${UAK_SMOKE_BOOT_TIMEOUT:-60} port code pid log i end rc=1 cmd
+  local path=/ timeout=${UAK_SMOKE_BOOT_TIMEOUT:-60} port= code= pid= log= i= end= rc=1 cmd=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --path) path=${2:-/}; shift 2 2>/dev/null || shift;;

@@ -70,7 +70,7 @@ load_task() {
 # that is not one of the keys above. Why (Hacktoberfest): reviewers of 11 tasks published with uak plan judged
 # "from the summary", since main's TASKS.md did not have them and nothing printed them.
 task_criteria() {
-  local c
+  local c=
   c=$(awk -v id="$ID" '/^## / { on = ($2 == id); next } /^# / { on = 0 } on && NF {
       s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*[-*][[:space:]]*/, "", s)
       if (s ~ /^(Priority|Paths|Reads|Depends on|Verify|Next step|Estimate|Uses contract|Related|Contracts|Freeze-Allowed|Follow-up of)[[:space:]]*:/) next
@@ -100,7 +100,7 @@ normalize_paths() {
   # gate's fold of a changed file's name: they must agree). Only a value with a # and a byte beyond ASCII is read once
   # more, first, under LC_ALL=C (chk=1: every awk reads bytes there), which prints only the entries it refuses for a
   # character that cannot be seen (skip, their numbers) and why; the reading then leaves those entries out.
-  local rv= skip= prog
+  local rv= skip= prog=
   prog='
     BEGIN {bad=0; KEYBAD=",#|\\$\"()[]{};&<>*?!~^%" sprintf("%c%c", 39, 96)
       for(i=1;i<128;i++) ASCII=ASCII sprintf("%c", i)
@@ -324,7 +324,7 @@ overlap_on() {
 }
 # Python 3.8+ for lib/regions.py, found once; only a plan, done or merge with a region starts it (bare paths never do).
 regions_py() {
-  local p
+  local p=
   if [ -z "${UAK_REGIONS_PY:-}" ]; then
     for p in python3 python py; do
       "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' >/dev/null 2>&1 && { UAK_REGIONS_PY=$p; break; }
@@ -345,7 +345,7 @@ reads_merges() { # $1 the output file
 # READ-CHANGED / READ-UNKNOWN lines for the reads in the file $4 (normalize_paths lines) between $2 and $3 in the repository
 # $1. Never fails and never prints nothing for something it could not check: a missing Python or a crash is READ-UNKNOWN.
 reads_compare() { # $1 repo, $2 old base, $3 new base, $4 the reads (path<TAB>spec or path)
-  local out rc=0
+  local out= rc=0
   [ -s "$4" ] || return 0
   if [ -n "$2" ] && [ "$2" = "$3" ]; then return 0; fi
   reads_merges "$TXROOT/reads-merges"
@@ -384,7 +384,7 @@ owner_is_self() {
 # Why (a team's black box, Oct 2026): the root task created a mock file in a mocks package OWNERS.md gave to a second
 # task, which depends on the root: the root could never be claimed and `uak next` offered nothing at all.
 owner_waits_on_me() {
-  local queue=$1 seen=' ' cur d i=0
+  local queue=$1 seen=' ' cur= d= i=0
   while [ -n "$queue" ] && [ "$i" -lt 60 ]; do
     cur=${queue%% *}; queue=${queue#"$cur"}; queue=${queue# }; i=$((i + 1))
     case "$seen" in *" $cur "*) continue;; esac
@@ -401,7 +401,7 @@ owner_waits_on_me() {
 # Tasks whose Paths fall under an OWNERS row of a task that neither is them nor waits on them: claim refuses those
 # for good. Prints "ID|pattern|owner". `plan` warns with it, `lint` fails on it.
 owner_conflicts() { # [ID...] (default: every task of the backlog)
-  local id ids=$* tab fn rule pat owner ti oi nid=0 nrow=0 ida pata owna
+  local id= ids=$* tab= fn= rule= pat= owner= ti= oi= nid=0 nrow=0 ida=() pata=() owna=()
   [ -n "$ids" ] || ids=$(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG" 2>/dev/null)
   owner_rows > "$TXROOT/oc-owners"
   [ -s "$TXROOT/oc-owners" ] || return 0

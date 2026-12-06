@@ -19,16 +19,16 @@ learn_mutate() {
   mkdir -p "$TX/memory"
   [ -f "$TX/$MEM_LOG" ] || printf '%s\n' '# Lessons (uak learn)' '' \
     'Append-only. Format: - N | epoch | agent | task | paths | text. `uak recall` and `uak next` show the ones for your paths.' '' > "$TX/$MEM_LOG"
-  local n; n=$(grep -c '^- [0-9]' "$TX/$MEM_LOG" || true); n=$((n + 1))
+  local n=; n=$(grep -c '^- [0-9]' "$TX/$MEM_LOG" || true); n=$((n + 1))
   if [ -n "$MEM_FORGET" ]; then
     grep -q "^- $MEM_FORGET | " "$TX/$MEM_LOG" || die "No lesson #$MEM_FORGET."
     printf -- '- %s | %s | %s | - | - | forget #%s\n' "$n" "$NOW" "$AGENT" "$MEM_FORGET" >> "$TX/$MEM_LOG"
     MEM_DONE="forgot #$MEM_FORGET"; return 0
   fi
-  local text; text=$(one_line "$MEM_TEXT" | tr '|' '/')
+  local text=; text=$(one_line "$MEM_TEXT" | tr '|' '/')
   # Characters, not bytes: the kit runs under LC_ALL=C, where ${#text} counts bytes (200 x "é" is 400). A UTF-8 character is
   # one byte that is not a continuation byte (octal 200-277); `tr` ranges in octal are POSIX, the same on GNU, BSD and Git Bash.
-  local len; len=$(printf '%s' "$text" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
+  local len=; len=$(printf '%s' "$text" | LC_ALL=C tr -d '\200-\277' | wc -c | tr -d ' ')
   [ "$len" -le 300 ] || die "A lesson is one fact of 300 characters or fewer: what bites, where, and what to do instead. Yours has $len characters (after the kit joins its lines); cut $((len - 300))."
   [ "$len" -ge 12 ] || die "A lesson needs the fact itself (what bites and what to do)."
   if awk -F' [|] ' -v t="$text" '$6 == t {found = 1} END {exit !found}' "$TX/$MEM_LOG"; then MEM_DONE="already known"; return 0; fi
@@ -79,10 +79,10 @@ mem_task_text() {
 # rejects, a label that shifts with altitude in 3); lessons matched by path alone missed them, and 10 recalls for
 # 130 claims show agents do not search the past themselves.
 mem_similar() {
-  local f
+  local f=
   set -- "$1" "${2:-3}" "${3:-}"
   # One line: BSD awk (macOS) rejects a -v value with a newline ("newline in string") and prints nothing.
-  local q max=$2 skip=" $3 "
+  local q= max=$2 skip=" $3 "
   q=$(printf '%s' "$1" | tr '\n\r\t' '   ')
   shift 3
   # Finished work too: the live summary of each INTEGRATED task (how something like this was solved). Three awk
@@ -166,7 +166,7 @@ EOF
 # MEM_CACHE_ID names the task they are for; mem_for_task reuses them (no second select, no extra process on a claim).
 MEM_CACHE_ID= MEM_CACHE_OUT= MEM_CACHE_IDS=
 mem_shown_ids() {
-  local p line n; MEM_CACHE_ID=$1 MEM_CACHE_OUT= MEM_CACHE_IDS=
+  local p= line= n=; MEM_CACHE_ID=$1 MEM_CACHE_OUT= MEM_CACHE_IDS=
   p=$(mem_paths_of "$1"); [ -n "$p" ] || return 0
   MEM_CACHE_OUT=$(mem_select "$p" 3 path)
   while IFS= read -r line; do
@@ -181,7 +181,7 @@ recall_run() {
   if [ -n "$MEM_SEARCH" ] || [ "$MEM_SIMILAR" = yes ]; then
     local q=$MEM_SEARCH; [ -n "$q" ] || q=$(mem_task_text "$ID")
     [ -n "$q" ] || die "recall --similar needs a task (ID or UAK_TASK) or --search \"words\"."
-    local hits; hits=$(mem_similar "$q" "${MEM_MAX:-8}")
+    local hits=; hits=$(mem_similar "$q" "${MEM_MAX:-8}")
     if [ -z "$hits" ]; then say "RECALL: nothing the team learned shares 2+ words with: $(printf '%s' "$q" | head -n 1 | cut -c 1-80)"; return 0; fi
     say "RECALL by words (lessons, rejects, contracts, decisions; best first):"; say "$hits"; return 0
   fi
@@ -189,7 +189,7 @@ recall_run() {
   if [ -z "$want" ] && [ -n "$ID" ]; then want=$(mem_paths_of "$ID"); [ -n "$want" ] || die "$ID has no Paths in TASKS.md."; fi
   if [ -z "$want" ] && [ -n "${UAK_TASK:-}" ]; then ID=$UAK_TASK; want=$(mem_paths_of "$ID"); fi
   want=${want:-*}
-  local out; out=$(mem_select "$want" "${MEM_MAX:-20}")
+  local out=; out=$(mem_select "$want" "${MEM_MAX:-20}")
   if [ -z "$out" ]; then say "RECALL ${ID:-$want}: no lessons yet. Record one: uak learn \"what bites · where · what to do\""; return 0; fi
   say "RECALL ${ID:-$want} (newest first):"; say "$out"
 }

@@ -670,6 +670,368 @@ def check_dogfood(findings):
             findings.append(".uak/TASKS.md · dogfood · " + line)
 
 
+# UAK-308: every name a `local` declares in the kit's shell libraries has a first value (`local a= b=`, an array `=()`).
+# Why (2026-12-03, UAK-253): `local paths out shown= sim line` left `out` unset; the kit runs under `set -u`, so a path that
+# read `out` stopped with "out: unbound variable" (macOS bash 3.2 and the 5.1 of Linux alike). A name whose unset state is
+# read on purpose (`${x+..}`, `${x-..}`, `[ -v x ]`, `declare -p x`) goes here as (path, name, why it needs to be unset);
+# an entry that matches no bare local fails, so the list cannot keep a stale excuse. Empty today: the kit reads `${x:-..}`.
+BARE_LOCAL_ALLOWED = []
+
+
+def check_bare_local(findings, bin_dir=None):
+    """UAK-308: a `local` that names a variable with no `=` fails, naming file and line, in every kit/.uak/bin/lib/*.sh and in
+    kit/.uak/bin/uak-coordination, unless (file, name) is in BARE_LOCAL_ALLOWED. The reader walks each file as the shell does:
+    quotes, `$( )`, `${ }`, backticks, here-documents, comments, `\\`-newline joins and case patterns, and takes a `local` at
+    the start of a command (line start, after ; & | ( ) { then do else elif if while until ! or a VAR=value prefix). It does NOT
+    skip what it cannot read: an option other than -a -i -r -x, a word that is not NAME or NAME=VALUE (`local $x`,
+    `local a[0]=1`), `declare`/`typeset`/`readonly` (except `-f`/`-F`, the tests that a function exists), an unbalanced quote or
+    here-document, a line that starts with `local` which it did not read as a statement: each is a finding "cannot read".
+    Returns (statements, names, files) read."""
+    import bisect
+
+    class Unreadable(Exception):
+        pass
+
+    name_re = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+    plain = re.compile(r"[^\\'\"$`()<>;&|\s]+")
+    dq_plain = re.compile(r"[^\\\"$`]+")
+    keep_cmd = ("then", "do", "else", "elif", "if", "while", "until", "!", "{", "time")
+
+    def read_file(s):
+        """(bare, statements, names): bare is a list of (line, name)."""
+        n = len(s)
+        newlines = [m.start() for m in re.finditer("\n", s)]
+        bare, taken, text_lines = [], set(), set()
+        count = [0, 0]
+        pending = []
+
+        def line_of(i):
+            return bisect.bisect_left(newlines, i) + 1
+
+        def fail(i, why):
+            raise Unreadable("%d\t%s" % (line_of(min(i, max(n - 1, 0))), why))
+
+        def quote_to(i, q):
+            j = s.find(q, i)
+            if j < 0:
+                fail(i, "an unbalanced %s" % q)
+            return j + 1
+
+        def dollar(j, in_dq=False):
+            c = s[j + 1:j + 2]
+            if c == "(":
+                if s.startswith("((", j + 1):
+                    return arith(j + 3)
+                return scan(j + 2, ")")
+            if c == "{":
+                return param(j + 2, in_dq)
+            if c == "'" and not in_dq:
+                k = j + 2
+                while k < n and s[k] != "'":
+                    k += 2 if s[k] == "\\" else 1
+                if k >= n:
+                    fail(j, "an unbalanced $'")
+                return k + 1
+            return j + 1
+
+        def arith(j):
+            """After `$((` or `((`: to just past the `))` that closes it (parentheses inside are counted)."""
+            depth = 0
+            while j < n:
+                c = s[j]
+                if c == "\\":
+                    j += 2
+                elif c in "'\"":
+                    j = quote_to(j + 1, c) if c == "'" else dq(j + 1)
+                elif c == "$":
+                    j = dollar(j)
+                elif c == "(":
+                    depth += 1
+                    j += 1
+                elif c == ")":
+                    if depth == 0 and s.startswith("))", j):
+                        return j + 2
+                    if depth == 0:
+                        fail(j, "an arithmetic expression that does not close")
+                    depth -= 1
+                    j += 1
+                else:
+                    j += 1
+            fail(n, "an arithmetic expression that does not close")
+
+        def param(j, in_dq):
+            while j < n:
+                c = s[j]
+                if c == "\\":
+                    j += 2
+                elif c == "}":
+                    return j + 1
+                elif c == "'" and not in_dq:
+                    j = quote_to(j + 1, "'")
+                elif c == '"':
+                    j = dq(j + 1)
+                elif c == "$":
+                    j = dollar(j, in_dq)
+                elif c == "`":
+                    j = scan(j + 1, "`")
+                else:
+                    j += 1
+            fail(j, "an unbalanced ${")
+
+        def dq(j):
+            while j < n:
+                m = dq_plain.match(s, j)
+                if m:
+                    j = m.end()
+                    continue
+                c = s[j]
+                if c == "\\":
+                    j += 2
+                elif c == '"':
+                    return j + 1
+                elif c == "$":
+                    j = dollar(j, True)
+                else:
+                    j = scan(j + 1, "`")
+            fail(j, "an unbalanced double quote")
+
+        def balanced(j):
+            """After the `(` of an array value `a=(`: to just past its `)`."""
+            depth = 1
+            while j < n:
+                c = s[j]
+                if c == "\\":
+                    j += 2
+                elif c == "'":
+                    j = quote_to(j + 1, "'")
+                elif c == '"':
+                    j = dq(j + 1)
+                elif c == "$":
+                    j = dollar(j)
+                elif c == "`":
+                    j = scan(j + 1, "`")
+                elif c == "(":
+                    depth += 1
+                    j += 1
+                elif c == ")":
+                    depth -= 1
+                    j += 1
+                    if depth == 0:
+                        return j
+                else:
+                    j += 1
+            fail(j, "an unbalanced array value")
+
+        def word(i, term=None):
+            j = i
+            while j < n:
+                m = plain.match(s, j)
+                if m:
+                    j = m.end()
+                    continue
+                c = s[j]
+                if c == "\\":
+                    j += 2
+                elif c == "'":
+                    j = quote_to(j + 1, "'")
+                elif c == '"':
+                    j = dq(j + 1)
+                elif c == "$":
+                    j = dollar(j)
+                elif c == "`":
+                    if term == "`":
+                        break   # the backtick that closes the substitution this word is in
+                    j = scan(j + 1, "`")
+                elif c == "(" and j > i and s[j - 1] == "=":
+                    j = balanced(j + 1)
+                else:
+                    break   # whitespace, ; & | < > ( )
+            return j
+
+        def heredocs(i):
+            """At a newline's end: skip the bodies of the here-documents opened on the line."""
+            while pending:
+                delim, dash = pending.pop(0)
+                while True:
+                    if i >= n:
+                        fail(n, "a here-document %s that never ends" % delim)
+                    k = s.find("\n", i)
+                    k = n if k < 0 else k
+                    text = s[i:k].rstrip("\r")
+                    text_lines.add(line_of(i))
+                    i = k + 1
+                    if (text.lstrip("\t") if dash else text) == delim:
+                        break
+            return i
+
+        def local_statement(i, line, term):
+            """After the word `local`: the names up to the end of the command."""
+            count[0] += 1
+            taken.add(line)
+            first = True
+            while True:
+                while i < n and (s[i] in " \t\r" or s.startswith("\\\n", i) or s.startswith("\\\r\n", i)):
+                    i += 2 if s[i] == "\\" else 1
+                if i >= n or s[i] in "\n;&|)<>#`":
+                    return i
+                k = word(i, term)
+                if k == i:
+                    fail(i, "a `local` word the reader cannot parse")
+                text = s[i:k].replace("\\\n", "").replace("\\\r\n", "")
+                if text.isdigit() and s[k:k + 1] in ("<", ">"):
+                    i = k   # a file descriptor of a redirection: `local x 2>/dev/null`
+                    continue
+                if first and text.startswith("-"):
+                    if not re.match(r"-[aixr]+\Z", text):
+                        fail(i, "the option `local %s`" % text)
+                    i = k
+                    continue
+                first = False
+                eq = text.find("=")
+                nm = text if eq < 0 else text[:eq]
+                if not name_re.match(nm):
+                    fail(i, "`local %s` is not NAME or NAME=VALUE" % text[:40])
+                count[1] += 1
+                if eq < 0:
+                    bare.append((line_of(i), nm))
+                i = k
+
+        def scan(i, term):
+            """Commands from i to `term` (")" or "`"; None: the end of the text). Returns the index past the terminator."""
+            cmd, depth, cases = True, 0, 0
+            while i < n:
+                c = s[i]
+                if c in " \t\r":
+                    i += 1
+                elif c == "\n":
+                    i = heredocs(i + 1)
+                    cmd = True
+                elif c == "\\" and s[i + 1:i + 2] in ("\n", "\r"):
+                    i += 2
+                elif c == "#":
+                    k = s.find("\n", i)
+                    i = n if k < 0 else k
+                elif c in ";|" or (c == "&" and s[i + 1:i + 2] != ">"):
+                    i += 1
+                    cmd = True
+                elif c == "(":
+                    if cmd and s.startswith("((", i):
+                        i = arith(i + 2)
+                        cmd = False
+                    else:
+                        depth += 1
+                        i += 1
+                        cmd = True
+                elif c == ")":
+                    if depth:
+                        depth -= 1
+                    elif term == ")" and not cases:
+                        return i + 1
+                    i += 1
+                    cmd = True
+                elif c == "`":
+                    if term == "`":
+                        return i + 1
+                    i = scan(i + 1, "`")
+                    cmd = False
+                elif c in "<>&":
+                    if s.startswith("<<<", i):
+                        i += 3
+                    elif s.startswith("<<", i):
+                        i += 2
+                        dash = s[i:i + 1] == "-"
+                        i += 1 if dash else 0
+                        while s[i:i + 1] in (" ", "\t"):
+                            i += 1
+                        k = word(i, term)
+                        delim = re.sub(r"[\\'\"]", "", s[i:k])
+                        if not re.match(r"[A-Za-z0-9_.-]+\Z", delim):
+                            fail(i, "a here-document word the reader cannot parse")
+                        pending.append((delim, dash))
+                        i = k
+                        continue
+                    else:
+                        i += 1
+                        while s[i:i + 1] in ("<", ">", "&", "|"):
+                            i += 1
+                    while s[i:i + 1] in (" ", "\t"):
+                        i += 1
+                    if s[i:i + 1] == "(":
+                        i = scan(i + 1, ")")
+                    else:
+                        i = word(i, term)
+                else:
+                    j = word(i, term)
+                    if j == i:
+                        j = i + 1
+                    w = s[i:j]
+                    if not cmd:
+                        if w == "local" and s[j:j + 1] in (" ", "\t"):
+                            fail(i, "a `local` where the reader does not expect a command")
+                        i = j
+                        continue
+                    if w == "local":
+                        i = local_statement(j, line_of(i), term)
+                        cmd = False
+                        continue
+                    if w in ("declare", "typeset", "readonly"):
+                        k = j
+                        while k < n and s[k] in " \t":
+                            k += 1
+                        e = word(k, term)
+                        if not (w != "readonly" and s[k:e] in ("-f", "-F")):
+                            fail(i, "`%s` is not understood (a variable it declares has no checked value)" % w)
+                    if w == "case":
+                        cases += 1
+                    elif w == "esac":
+                        cases = max(cases - 1, 0)
+                    if not (w in keep_cmd or re.match(r"[A-Za-z_][A-Za-z0-9_]*=", w)):
+                        cmd = False
+                    i = j
+            if term is not None:
+                fail(n, "an unbalanced %s" % ("$(" if term == ")" else "backtick"))
+            return n
+
+        scan(0, None)
+        for m in re.finditer(r"^[ \t]*local[ \t]+\S", s, re.M):
+            if line_of(m.start()) not in taken and line_of(m.start()) not in text_lines:
+                fail(m.start(), "a line that starts with `local` that the reader did not take as a statement")
+        return bare, count[0], count[1]
+
+    bin_dir = Path(bin_dir) if bin_dir else ROOT / "kit/.uak/bin"
+    files = sorted(bin_dir.glob("lib/*.sh"))
+    if (bin_dir / "uak-coordination").is_file():
+        files.append(bin_dir / "uak-coordination")
+    allowed = {}
+    for path, name, _ in BARE_LOCAL_ALLOWED:
+        allowed[(path, name)] = 0
+    statements = names = 0
+    for p in files:
+        rel = "kit/.uak/bin/" + p.relative_to(bin_dir).as_posix()
+        text = p.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
+        try:
+            bare, st, nm = read_file(text)
+        except Unreadable as exc:
+            line, _, why = str(exc).partition("\t")
+            findings.append("%s:%s · bare-local · cannot read: %s (the check refuses what it cannot read instead of skipping it)"
+                            % (rel, line, why))
+            continue
+        statements += st
+        names += nm
+        for line, name in bare:
+            if (rel, name) in allowed:
+                allowed[(rel, name)] += 1
+                continue
+            findings.append("%s:%d · bare-local · `local %s` has no value: under set -u a read of it stops the command; write "
+                            "`local %s=` (an array `=()`); a name read as unset on purpose goes in BARE_LOCAL_ALLOWED of "
+                            "scripts/kit_lint.py with why" % (rel, line, name, name))
+    for (path, name), seen in sorted(allowed.items()):
+        if not seen:
+            findings.append("%s · bare-local · an entry of BARE_LOCAL_ALLOWED matches no bare local: %s (remove it or fix it)"
+                            % (path, name))
+    return statements, names, len(files)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--list", action="store_true")
@@ -695,11 +1057,13 @@ def main():
             print("%-22s %s" % (rid, msg))
         print("%-22s %s" % ("awk-interval", "mawk ignores {n} intervals in awk regexes"))
         print("%-22s %s" % ("mkdir-claim", "a mkdir without -p in kit/.uak/bin is not exclusive under uutils: lib/lock.sh, or MKDIR_ALLOWED with why"))
+        print("%-22s %s" % ("bare-local", "a `local` that names a variable with no = in kit/.uak/bin/lib/*.sh or uak-coordination: BARE_LOCAL_ALLOWED with why"))
         print("%-22s %s" % ("structure", "commands documented, smoke and CI discover the tests, skills vendored and recorded, scripts executable, AGENTS.md budget"))
         return 0
     findings = []
     check_portability(findings)
     check_mkdir_lock(findings)
+    check_bare_local(findings)
     check_structure(findings)
     check_garden(findings)
     check_banner(findings)
