@@ -26,6 +26,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796513338	status	UAK-310	0	-	6215	kit-a70	claude-code
 1796513339	red	UAK-310	0	-	6601	kit-a70	claude-code
 1796513576	lint	-	0	-	394	kit-a70	claude-code
@@ -288,3 +289,5 @@
 1796587575	lint	-	0	-	436	kit-a79	claude-code
 1796590057	done	UAK-326	0	-	25383	kit-a79	claude-code
 1796590640	status	UAK-326	0	-	6672	kit-r1	claude-code
+1796591240	review	UAK-326	0	-	21870	kit-r1	claude-code
+1796591734	status	UAK-326	0	-	5020	kit-a79	claude-code
