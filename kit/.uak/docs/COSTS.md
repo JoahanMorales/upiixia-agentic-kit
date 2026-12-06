@@ -1,7 +1,8 @@
 # Costs, plans and pacing
 
-Verified 2026-10-09 against the official pages linked at the end. Prices change: run `uak pace` for your real
-remaining budget instead of trusting this table.
+Verified 2026-10-09 against the official pages linked at the end; the Codex rows re-read 2026-12-06 (the 5.6 models
+left Codex's picker on 2026-12-02). Prices change: run `uak pace` for your real remaining budget instead of trusting this
+table.
 
 ## API prices (USD per 1M tokens)
 | Harness | Tier | Model | Input | Cache read | Output | vs fast |
@@ -11,15 +12,17 @@ remaining budget instead of trusting this table.
 | Claude | balanced | Sonnet 5.5 | 2 | 0.10 | 10 | 20× |
 | Claude | strong | Opus 5.5 | 4 | 0.20 | 20 | 40× |
 | Codex | fast | GPT-6 Luna | 2.5 cr | 0.25 cr | 12.5 cr | 1× |
-| Codex | balanced | GPT-6.1 Sol | 50 cr | 2.5 cr | 250 cr | 20× |
-| Codex | strong | GPT-6 Astra | 250 cr | 25 cr | 1,250 cr | 100× |
-| Codex/Cursor | fast | GPT-5.6 Luna | 0.20 | 0.02 | 1.20 | 1× |
-| Codex/Cursor | balanced | GPT-5.6 Terra | 2 | 0.20 | 12 | 10× |
-| Codex/Cursor | strong | GPT-5.6 Sol (promo to Nov 21) | 4 | 0.40 | 20 | 17–20× |
+| Codex | balanced | GPT-6.2 Sol | 50 cr | 2.5 cr | 250 cr | 20× |
+| Codex | strong | GPT-6.2 Astra | 200 cr | 10 cr | 1,000 cr | 80× |
+| Codex | other | GPT-6.1 Terra (not used by the kit) | 25 cr | 1.25 cr | 125 cr | 10× |
+| Codex | other | GPT-6.1 Sol (not used by the kit) | 50 cr | 2.5 cr | 250 cr | 20× |
+| Codex | other | GPT-6 Astra (not used by the kit) | 250 cr | 25 cr | 1,250 cr | 100× |
 | Cursor | fast | Composer 2.5 (Cursor pool) | 0.50 | 0.20 | 2.50 | — |
 
-`cr` = Codex credits (the unit OpenAI publishes for GPT-6 models in Codex). Fast mode costs 2× (GPT-5.6 in Cursor) or
-more (`claude-opus-5-5-fast`: 8/40).
+`cr` = Codex credits (the unit OpenAI publishes for GPT-6 models in Codex). The kit's Codex tiers are the fast,
+balanced and strong Codex rows (`TIERS` of scripts/gen_harness.py in the kit's repository): GPT-6.2 Sol and GPT-6.2
+Astra, the two the models page recommends, since 2026-12-06 (before: GPT-6.1 Sol and GPT-6 Astra). Moving a tier to
+another model is a price decision for the team. Fast mode costs more (`claude-opus-5-5-fast`: 8/40).
 
 **Rule of thumb.** One strong subagent costs as much as 40 to 100 fast ones. Haiku 5.5 is cheap only under 100k
 prompt tokens: a scout that reads 30 files crosses it and costs 5×. That is why scouts return 15 lines or fewer.
@@ -48,7 +51,7 @@ How to read it:
 | Claude | Pro | $20 ($17 annual) | 5 h rolling + weekly | baseline (1×); Claude and Claude Code share it |
 | Claude | Max 5x | from $100 | 5 h rolling + weekly | 5× Pro; separate weekly limit for Fable |
 | Claude | Max 20x | see claude.com/pricing | 5 h rolling + weekly | 20× Pro |
-| Codex | Plus | $20 | 5 h + weekly | local messages per 5 h: Astra 5–45 · 6.1 Sol 15–160 · Luna 350–3,000 |
+| Codex | Plus | $20 | 5 h + weekly | local messages per 5 h: 6.2 Astra 6–50 · 6.2 Sol 17–180 · Luna 350–3,000 |
 | Codex | Pro | $100 / $200 / $500 | weekly only | "no five-hour limit" today; weekly allowance |
 | Codex | Business | $20–25/user | 5 h + weekly | same 5 h estimates as Plus |
 | Cursor | Pro / Pro+ / Ultra | $20 / $60 / $200 | monthly pools | Pro+ 3×, Ultra 20× agent usage; Cursor pool (Composer, Grok) + API pool |
@@ -94,8 +97,8 @@ To turn it off, set `Pace: off` in PROJECT.md or `UAK_PACE=off`.
 | Claude Pro | Sonnet medium | Haiku | 2 | 1 | 1 |
 | Claude Max 5x | Sonnet medium | Haiku | 4 | 2 | 2 |
 | Claude Max 20x | Sonnet high | Haiku | 6 | 4 | 3–4 |
-| Codex Plus | 6.1 Sol medium | Luna | 3 | 1 (Astra: 5–45 msgs/5 h) | 1–2 |
-| Codex Pro | 6.1 Sol high | Luna | 6 | 3 | 3–4 |
+| Codex Plus | 6.2 Sol medium | Luna | 3 | 1 (6.2 Astra: 6–50 msgs/5 h) | 1–2 |
+| Codex Pro | 6.2 Sol high | Luna | 6 | 3 | 3–4 |
 | Cursor Pro | your pick (`inherit`) | Composer 2.5 | 3 | 1 | 1–2 |
 | Cursor Ultra | your pick | Composer 2.5 | 6 | 3 | 3–4 |
 
