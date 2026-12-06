@@ -1,0 +1,5 @@
+# rule: max x 1.25 rounded up, never less than max + 2 s
+# estimate until a CI run measures it: 175 guard calls (every row on two paths); 28 s on the dev machine at load 13;
+# windows from the ratio of test_guard_human_words (52 calls: 25.8 s, so about 0.5 s a call): 88 s, x 1.25
+ci 36
+windows 110
