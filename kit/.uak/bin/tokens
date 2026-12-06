@@ -171,17 +171,23 @@ scan_local() {
     # {"timestamp", "type": "event_msg", "payload": {"type": "token_count", "info": {"total_token_usage": {…}}, …}}. A line
     # cut mid-way (Codex still writing it) is never read as a smaller number: the usage object must close on that line.
     # The model name is shown on the board: letters, digits and . _ : / - only, at most 64, else "?".
-    local n=0 miss=0 unread=0 note=
+    local n=0 miss=0 unread=0 note= gmain=
+    # The main checkout as Git prints it too (Git for Windows: UTF-8, D:/…). Under LC_ALL=C, Git Bash's pwd and cygpath
+    # gave a folder named with letters outside ASCII (C:\Users\José) in other bytes than the rollout's UTF-8 cwd, and no
+    # session of it was counted (Windows CI, 2026-12-06). awk reads it from a file: no conversion on the way.
+    gmain=$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null) && gmain=${gmain%$'\r'} && gmain=${gmain%/*} || gmain=
+    printf '%s\n' "$gmain" > "$tmp/gmain"
     find "$codex" -name 'rollout-*.jsonl' -mtime "-$since" 2>/dev/null | while IFS= read -r f; do
       n=$((n + 1))
-      awk -v cutoff="$cutoff" -v main="$main" -v wmain="$(cygpath -m "$main" 2>/dev/null)" -v fileno="$n" '
+      awk -v cutoff="$cutoff" -v main="$main" -v wmain="$(cygpath -m "$main" 2>/dev/null)" -v gfile="$tmp/gmain" -v fileno="$n" '
+        BEGIN { if ((getline gmain < gfile) <= 0) gmain = ""; close(gfile) }
         function norm(s) { gsub(/\\\\/, "/", s); return s }
         '"$TS2E"'
         function sval(s, key,   v) { if (!match(s, "\"" key "\": ?\"[^\"]+\"")) return ""; v = substr(s, RSTART, RLENGTH); sub(/^"[^"]*": ?"/, "", v); sub(/"$/, "", v); return v }
         function val(s, key,   v) { if (!match(s, "\"" key "\": ?[0-9]+")) return -1; v = substr(s, RSTART, RLENGTH); sub(/^"[^"]*": ?/, "", v); return v + 0 }
         # The task of a working directory: main, a task ID (its worktree) or "".
         function where(d,   i, r, t) {
-          for (i = 1; i <= 2; i++) { r = (i == 1) ? main : wmain; if (r == "") continue
+          for (i = 1; i <= 3; i++) { r = (i == 1) ? main : (i == 2) ? wmain : gmain; if (r == "") continue
             if (d == r) return "main"
             if (index(d, r "-wt/") == 1) { t = substr(d, length(r) + 5); sub(/\/.*/, "", t); return toupper(t) } }
           return "" }
