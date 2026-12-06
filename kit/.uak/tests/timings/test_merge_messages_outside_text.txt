@@ -1,0 +1,5 @@
+# measured 2026-12-06 47634220998
+# rule: max x 1.25 rounded up, never less than max + 2 s; ci the max of Linux and macOS: linux 19.5 s (suite (ubuntu-latest, 5),
+# job 146036576718), macOS 43.2 s (suite (macos-latest, 5), job 146036576722); windows 100.0 s (windows (12), job 146036576910)
+ci 55
+windows 125

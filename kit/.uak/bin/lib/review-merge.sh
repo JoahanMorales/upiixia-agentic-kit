@@ -869,14 +869,14 @@ rm_ci_required() {
       # a JSON error with exit 0 was taken for the list of names, and a green candidate went to the human).
       if ! gh_complete "$f" || ! out=$(rm_ci_names "$f.rows"); then
         [ -n "${out:-}" ] && gh_unread "$out"
-        RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($GH_UNREAD)"; return 1
+        RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($(rm_reason_text "$GH_UNREAD"))"; return 1
       fi
       [ -z "$out" ] || { RM_CI_REQ=$out; RM_CI_REQ_SRC="the required status checks of $BASE on GitHub"; return 0; }
     # Not protected, or not readable with this token (404, 403): the list of PROJECT.md. The forge down, rate-limited or
     # silent past the bound is not an answer: no list replaces the one it could not give (UAK-228).
     elif [ "$rc" -eq 124 ] || grep -Eqi 'HTTP (5[0-9][0-9]|429)|rate limit|error connecting|timed? ?out|connection (refused|reset)|could not resolve' "$f.err" 2>/dev/null; then
       RM_CI_UNREAD=yes
-      RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($(one_line "$(cat "$f.err")" | cut -c 1-160))"
+      RM_REASON="Merge-Engine ci: GitHub could not be read for the required status checks of $BASE ($(rm_reason_text "$(one_line "$(cat "$f.err")" | cut -c 1-160)"))"
       return 1
     fi
   fi
@@ -1182,13 +1182,13 @@ rm_genlib_claims() {
   local gp=$1 c=
   command -v held_norm > /dev/null 2>&1 || . "$UAK_BIN/lib/done.sh"
   printf '%s' "$gp" | sed 's/#/\\#/g' > "$TXROOT/genlib-path"
-  normalize_paths "$(cat "$TXROOT/genlib-path")" > "$TXROOT/genlib-one" 2>/dev/null || { RM_REASON="Generated file $gp: its path does not parse"; return 1; }
+  normalize_paths "$(cat "$TXROOT/genlib-path")" > "$TXROOT/genlib-one" 2>/dev/null || { RM_REASON="Generated file $(rm_reason_text "$gp"): its path does not parse"; return 1; }
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" ID)" != "$ID" ] || continue
     if ! held_norm "$c" > "$TXROOT/genlib-norm" 2>/dev/null ||
        ! awk '{ print } index($0, "\t") == 0 && (k = index($0, "#")) > 1 { h = substr($0, 1, k - 1); sub(/\/+$/, "", h); if (h != "") print h }' "$TXROOT/genlib-norm" > "$TXROOT/genlib-held" ||
        overlaps "$TXROOT/genlib-one" "$TXROOT/genlib-held"; then
-      RM_REASON="Generated file $gp is under .uak/bin/lib/ and $(field "$c" ID), a live claim, holds it in its Paths: the human merges the PR"
+      RM_REASON="Generated file $(rm_reason_text "$gp") is under .uak/bin/lib/ and $(field "$c" ID), a live claim, holds it in its Paths: the human merges the PR"
       return 1
     fi
   done
@@ -1469,15 +1469,17 @@ rm_gate_log() {
   # by the kit's one cleaner of untrusted text (lib/untrusted.sh, uak_clean; no cut: the line is cut at 140 above, as on
   # main): a control byte, a bad byte or a hidden character is one "?", a tab a space (CR and LF are spaces already:
   # one_line), as the terminal and the queue file must show no escape. Then a backtick becomes a quote, as a pair on the
-  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, as both readers
-  # drop a "(log: …)" note up to its ")" and a copied one would hide what follows, the way out included; "|" a "/" (the
-  # queue's separator, as on main). The kit's own note is added after. Why (review of UAK-261, round 3): a generator's
+  # card marks the gate's own command (noPath, without_paths keep it whole); "(log: " loses its colon, and a "(log" that
+  # only colons follow to the end of the line gets a ")" after it, as the kit's note gives it a space (UAK-328: after the
+  # cut and the cleaner, which add, drop and cut characters), as both readers drop a "(log: …)" note up to its ")" and a
+  # copied one would hide what follows, the way out included; "|" a "/" (the queue's separator, as on main). The kit's
+  # own note is added after. Why (review of UAK-261, round 3): a generator's
   # line that was one pair starting "bash .uak/bin/uak " reached the "needs a human" card as the gate's command.
   # A line with none of these comes out byte for byte as on main (a differential against main's printf pins it). The
   # cleaner refuses (exit 3) under an awk that reads characters, and any failure of it (or of its file) shows a fixed
   # text instead of the line, never the raw line; every caller is a red verdict already, which stays red.
   if line=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$line" | uak_clean 0; } 2>/dev/null); then
-    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g')
+    line=$(printf '%s' "$line" | LC_ALL=C tr '|`' "/'" | LC_ALL=C sed 's/(log: /(log /g;s/(log\(:*\)$/(log)\1/')
   else
     rc=$?
     case "$rc" in
@@ -1658,11 +1660,11 @@ rm_prepare_candidate() {
   # bash names itself first ("bash: line 1: rg: …", "/bin/bash: rg: …" on 3.2), so only the end of the line is fixed.
   # The name bash printed is the Verify's text: it is read as on main (its newline dropped), and what the reason shows is
   # cleaned as rm_gate_log cleans a line (the kit's cleaner, lib/untrusted.sh: a control byte, bad byte or hidden
-  # character is one "?", a tab a space; then no pair, no note) and trimmed of spaces at its ends, so an ordinary name
-  # keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
+  # character is one "?", a tab a space; then no pair, no "(log: ", a ")" after a "(log" that only colons follow to its end:
+  # UAK-328) and trimmed of spaces at its ends, so an ordinary name keeps its bytes. Why (CI of UAK-261, round 4): the newline turned into a space and test_v59's sentence broke.
   # The verdict reads the raw name: a name the cleaning would empty, or a cleaner that fails (exit 3 under an awk that
   # reads characters), still refuses, with a fixed text in place of the name.
-  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/(log: /(log /g;s/^ *//;s/ *$//') || shown=; }
+  missing=$(rm_verify_missing); shown=; [ -z "$missing" ] || { shown=$( { . "$UAK_BIN/lib/untrusted.sh" && printf '%s' "$missing" | uak_clean 0; } 2>/dev/null) && shown=$(printf '%s\n' "$shown" | LC_ALL=C tr "$tick" "'" | LC_ALL=C sed 's/^ *//;s/ *$//;s/(log: /(log /g;s/(log\(:*\)$/(log)\1/') || shown=; }
   [ -z "$missing" ] || {
     [ -n "$shown" ] || { RM_REASON="Verify passed while a command was missing on this machine (its name is not shown: the kit could not clean it): a negated check passes for any code. Install it, or change Verify to grep -E (uak plan FILE --amend)"; return 1; }
     RM_REASON="Verify passed while $shown was missing on this machine: a negated check (! $shown …) passes for any code. Install $shown, or change Verify to grep -E (uak plan FILE --amend)"; return 1;
@@ -1953,35 +1955,35 @@ rm_regenerate() {
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
     if ! rm_regen_run "$wt" "$cmd" "$limit"; then
-      if [ "$RM_REGEN_LATE" = yes ]; then RM_REASON="Generated file $gp: conflict with $BASE, and its command ran over $limit s ($cmd)"
-      else RM_REASON="Generated file $gp: conflict with $BASE, and its command failed or is missing ($cmd)$(rm_gate_log regenerate)"; fi
+      if [ "$RM_REGEN_LATE" = yes ]; then RM_REASON="Generated file $(rm_reason_text "$gp"): conflict with $BASE, and its command ran over $limit s ($(rm_reason_text "$cmd"))"
+      else RM_REASON="Generated file $(rm_reason_text "$gp"): conflict with $BASE, and its command failed or is missing ($(rm_reason_text "$cmd"))$(rm_gate_log regenerate)"; fi
       rm_regen_drop; return 1
     fi
-    RM_REASON="Generated file $gp: conflict with $BASE, and its command ($cmd)"
+    RM_REASON="Generated file $(rm_reason_text "$gp"): conflict with $BASE, and its command ($(rm_reason_text "$cmd"))"
     [ "$(git -C "$wt" rev-parse HEAD 2>/dev/null)" = "$m0" ] && git -C "$wt" diff --cached --quiet ||
       { RM_REASON="$RM_REASON moved HEAD or staged changes"; rm_regen_drop; return 1; }
     fresh=$(git -C "$wt" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-wt-before" | head -n 5 | tr '\n' ' ')
-    [ -z "$fresh" ] || { RM_REASON="$RM_REASON left untracked files: ${fresh% }"; rm_regen_drop; return 1; }
+    [ -z "$fresh" ] || { RM_REASON="$RM_REASON left untracked files: $(rm_reason_text "${fresh% }")"; rm_regen_drop; return 1; }
     changed=$(git -C "$wt" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | grep -vxF -f "$TXROOT/regen-paths" 2>/dev/null | head -n 5 | tr '\n' ' ')
-    [ -z "$changed" ] || { RM_REASON="$RM_REASON changed other files too: ${changed% }"; rm_regen_drop; return 1; }
+    [ -z "$changed" ] || { RM_REASON="$RM_REASON changed other files too: $(rm_reason_text "${changed% }")"; rm_regen_drop; return 1; }
     fresh=$(git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-clone-before" | head -n 5 | tr '\n' ' ')
     changed=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only 2>/dev/null | head -n 5 | tr '\n' ' ')
-    [ -z "$fresh$changed" ] || { RM_REASON="$RM_REASON wrote in the gate's clone: ${changed}${fresh% }"; RM_REASON=${RM_REASON% }; rm_regen_drop; return 1; }
+    [ -z "$fresh$changed" ] || { RM_REASON="$RM_REASON wrote in the gate's clone: $(rm_reason_text "${changed}${fresh% }")"; RM_REASON=${RM_REASON% }; rm_regen_drop; return 1; }
   done < "$TXROOT/merge-regen"
   : > "$TXROOT/regen-blobs"
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
     git -C "$wt" add -- "$gp" 2>/dev/null; entry=$(git -C "$wt" ls-files -s -- "$gp" 2>/dev/null)
     case "$entry" in
-      '') RM_REASON="Generated file $gp: conflict with $BASE, and after its command ($cmd) the file is not in the result (a deletion is the human's)"; rm_regen_drop; return 1;;
+      '') RM_REASON="Generated file $(rm_reason_text "$gp"): conflict with $BASE, and after its command ($(rm_reason_text "$cmd")) the file is not in the result (a deletion is the human's)"; rm_regen_drop; return 1;;
       '100644 '*) printf '%s\t%s\n' "$(printf '%s' "$entry" | cut -d ' ' -f 2)" "$gp" >> "$TXROOT/regen-blobs";;
-      *) RM_REASON="Generated file $gp: conflict with $BASE, and its command ($cmd) changed its mode (${entry%% *})"; rm_regen_drop; return 1;;
+      *) RM_REASON="Generated file $(rm_reason_text "$gp"): conflict with $BASE, and its command ($(rm_reason_text "$cmd")) changed its mode (${entry%% *})"; rm_regen_drop; return 1;;
     esac
   done < "$TXROOT/merge-regen"
   rm_regen_drop
   while IFS="$(printf '\t')" read -r entry gp; do
     git -C "$RM_BUILD" update-index --cacheinfo "100644,$entry,$gp" && git -C "$RM_BUILD" checkout-index -f -- "$gp" ||
-      { RM_REASON="Generated file $gp: could not write the regenerated file into the candidate"; return 1; }
+      { RM_REASON="Generated file $(rm_reason_text "$gp"): could not write the regenerated file into the candidate"; return 1; }
     RM_REGENERATED="$RM_REGENERATED${RM_REGENERATED:+ }$gp"
   done < "$TXROOT/regen-blobs"
   grep -vxF -f "$TXROOT/merge-generated" "$TXROOT/merge-regen" > "$TXROOT/regen-more" 2>/dev/null || :
@@ -2058,26 +2060,26 @@ rm_regen_declared() {
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
     if ! rm_regen_run "$RM_BUILD" "$cmd" "$limit"; then
-      if [ "$RM_REGEN_LATE" = yes ]; then RM_REASON="Generated file $gp: its command ran over $limit s ($cmd)"
-      else RM_REASON="Generated file $gp: its command failed or is missing ($cmd)$(rm_gate_log regenerate)"; fi
+      if [ "$RM_REGEN_LATE" = yes ]; then RM_REASON="Generated file $(rm_reason_text "$gp"): its command ran over $limit s ($(rm_reason_text "$cmd"))"
+      else RM_REASON="Generated file $(rm_reason_text "$gp"): its command failed or is missing ($(rm_reason_text "$cmd"))$(rm_gate_log regenerate)"; fi
       return 1
     fi
     [ "$(git -C "$RM_BUILD" rev-parse HEAD 2>/dev/null)" = "$c0" ] && git -C "$RM_BUILD" diff --cached --quiet ||
-      { RM_REASON="Generated file $gp: its command ($cmd) moved HEAD or staged changes"; return 1; }
+      { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) moved HEAD or staged changes"; return 1; }
     fresh=$(git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-clone-before" | head -n 5 | tr '\n' ' ')
-    [ -z "$fresh" ] || { RM_REASON="Generated file $gp: its command ($cmd) left untracked files: ${fresh% }"; return 1; }
+    [ -z "$fresh" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) left untracked files: $(rm_reason_text "${fresh% }")"; return 1; }
     other=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
-    [ -z "$other" ] || { RM_REASON="Generated file $gp: its command ($cmd) changed other files too: ${other% }"; return 1; }
+    [ -z "$other" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed other files too: $(rm_reason_text "${other% }")"; return 1; }
   done < "$todo"
   while IFS="$(printf '\t')" read -r m0 gp cmd; do
     [ -e "$RM_BUILD/$gp" ] && git -C "$RM_BUILD" add -- "$gp" 2>/dev/null ||
-      { RM_REASON="Generated file $gp is not in the merge result (a deletion is the human's)"; return 1; }
+      { RM_REASON="Generated file $(rm_reason_text "$gp") is not in the merge result (a deletion is the human's)"; return 1; }
     entry=$(git -C "$RM_BUILD" --literal-pathspecs ls-files -s -- "$gp" 2>/dev/null)
     n0=${m0%% *}; b0=${m0#* }; b0=${b0%% *}
     case "$entry" in
-      '') RM_REASON="Generated file $gp is not in the merge result (a deletion is the human's)"; return 1;;
+      '') RM_REASON="Generated file $(rm_reason_text "$gp") is not in the merge result (a deletion is the human's)"; return 1;;
       "$n0 "*) ;;
-      *) RM_REASON="Generated file $gp: its command ($cmd) changed its mode (${entry%% *})"; return 1;;
+      *) RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed its mode (${entry%% *})"; return 1;;
     esac
     entry=${entry#* }; entry=${entry%% *}
     [ "$entry" = "$b0" ] || changed="$changed${changed:+ }$gp"
@@ -2201,15 +2203,21 @@ rm_count() { printf '%s\n' "$@" | grep -c . | tr -d ' '; }
 # answered, what regions.py printed) as a gate reason may show it, cleaned the way rm_gate_log cleans a line: CR and LF
 # spaces (one_line), then the kit's one cleaner (lib/untrusted.sh, uak_clean, no cut: a control byte, a bad byte or a
 # hidden character is one "?", a tab a space), then a backtick a quote (a pair on the card marks the gate's own command)
-# and "(log: " without its colon (both readers drop a "(log: …)" note up to its ")"). A text with none of those comes out
-# byte for byte as it came, so every reason with an ordinary name is main's. When the cleaner cannot run (exit 3: an awk
-# that reads characters) or fails, a fixed text stands in its place, never the raw text; status 0 either way. The caller
-# decides on the raw text and passes only what it shows. Why (UAK-261, round 4): six reasons still showed a name an agent
-# chose as it came, and a file named like one plain kit command between two backticks reached the card as the gate's.
+# and the readers' log marker, the six bytes "(log: " (both drop a "(log: …)" note up to its ")"), made impossible to
+# complete, whatever the kit writes before or after the text (UAK-328): "(log: " inside it loses its colon, as on main;
+# a "(log" that only colons follow to the end ("(log", "(log:", "(log::") gets a ")" after it, so neither the kit's ": "
+# nor its " " after the text can finish it; and a text that starts "log: " loses that colon, as the kit writes "(" before
+# some texts. The rule runs last, after every step that adds, drops or cuts characters (a caller cuts before it). A
+# "(log:" followed by anything else is no note and stays, as on main (test_gate_reasons_way_out pins "(log:x" and a
+# final "(log)"). A text with none of those comes out byte for byte as it came, so every message with an ordinary name
+# is main's. When the cleaner cannot run (exit 3: an awk that reads characters) or fails, a fixed text stands in its
+# place, never the raw text; status 0 either way. The caller decides on the raw text and passes only what it shows. Why (UAK-261, round 4):
+# six reasons still showed a name an agent chose as it came, and a file named like one plain kit command between two
+# backticks reached the card as the gate's.
 rm_reason_text() {
   local t= rc=
   if t=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$1" | uak_clean 0; } 2>/dev/null); then
-    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g'
+    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g;s/^log: /log /;s/(log\(:*\)$/(log)\1/'
     return 0
   else
     rc=$?
@@ -2581,7 +2589,7 @@ rm_train_repo() {
 # listing that failed with HTTP 502, then one cut short with exit 0, was read as "no failed run" and the task sent back).
 # Returns 0 when it landed, 3 when it waits or went to the human, 4 when nothing landed and the caller goes on.
 rm_train_ci() {
-  local repo= n= verdict= started= refused= bound= last= rr= unread=
+  local repo= n= verdict= started= refused= bound= last= rr= unread= red= lines=
   repo=$(rm_train_repo) || { say "MERGE_WAIT $ID | Merge-Engine ci: the remote is not on github.com, so the runs of the candidate cannot be read; nothing reaches $BASE untested. Nothing was queued for a human."; return 3; }
   RM_TRAIN_CAND=$RM_TRAIN_LAND_COMMIT
   if [ -z "${RM_TRAIN_RESUMED:-}" ]; then
@@ -2595,9 +2603,14 @@ rm_train_ci() {
   rm_ci_commit "$repo" "$RM_TRAIN_CAND"; verdict=$?
   if [ "$verdict" -eq 0 ]; then
     RM_TRAIN_TESTED="its runs on the forge: $RM_CI_COUNT required check(s) green"
-    [ "$RM_TRAIN_RERUN" != yes ] || RM_TRAIN_TESTED="its runs on the forge, $(printf '%s' "$RM_TRAIN_FAILED" | sed 's/|/, /g') run a second time after failing once: $RM_CI_COUNT required check(s) green"
+    [ "$RM_TRAIN_RERUN" != yes ] || RM_TRAIN_TESTED="its runs on the forge, $(rm_reason_text "$(printf '%s' "$RM_TRAIN_FAILED" | sed 's/|/, /g')") run a second time after failing once: $RM_CI_COUNT required check(s) green"
     return 0
   fi
+  # The red checks' names are the forge's text: every message shows them cleaned (rm_reason_text); RM_CI_RED stays raw,
+  # as RM_TRAIN_FAILED and every decision below read it. The same for what the forge answered (GH_UNREAD, a refused
+  # re-run, a job's failed lines). Why (UAK-328): a check named like one plain kit command between two backticks, or
+  # with control bytes, reached the terminal, the queue and the task's record as it came.
+  [ -z "$RM_CI_RED" ] || red=$(rm_reason_text "$RM_CI_RED")
   # A final answer: nothing the forge runs later can make this commit green. Dropped at once.
   if [ -z "$RM_CI_RED" ] && [ "$RM_CI_WAIT" != yes ] && rm_train_final; then rm_train_human "$RM_REASON"; return 3; fi
   # No final answer for too long: the forge never started a run, a check never ends, a re-run it keeps refusing, a forge
@@ -2608,7 +2621,7 @@ rm_train_ci() {
     last=${RM_REASON#Merge-Engine ci: }
     # Red and complete, its failed jobs never asked to run again: the listing of the runs is what the last merges waited for.
     if [ -n "$RM_CI_RED" ] && [ "$RM_CI_RUNNING" != yes ] && [ "$RM_TRAIN_RERUN" != yes ] && ! gh_failed_runs "$repo" "$RM_TRAIN_CAND" > /dev/null; then
-      last="$RM_CI_RED is red and the forge could not be read for the failed workflow runs of the candidate ($GH_UNREAD); nobody was blamed and no re-run was asked"
+      last="$red is red and the forge could not be read for the failed workflow runs of the candidate ($(rm_reason_text "$GH_UNREAD")); nobody was blamed and no re-run was asked"
     fi
     rm_train_human "the forge gave no final answer for candidate $RM_TRAIN_CAND in $((NOW - RM_TRAIN_STARTED)) s (Merge-Train-Wait-Seconds: $bound); the last: $last"
     return 3
@@ -2623,7 +2636,7 @@ rm_train_ci() {
   fi
   # The forge runs no failed job again while its run is in progress, and a verdict waits for the whole run.
   if [ "$RM_CI_RUNNING" = yes ]; then
-    say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) while its run is still in progress; $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'its failed jobs already ran again once' || printf 'when the run is complete, its failed jobs are asked to run a second time, with no change')$(printf '. ')Run uak merge $ID again when the runs have finished."
+    say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($red) while its run is still in progress; $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'its failed jobs already ran again once' || printf 'when the run is complete, its failed jobs are asked to run a second time, with no change')$(printf '. ')Run uak merge $ID again when the runs have finished."
     return 3
   fi
   if [ "$RM_TRAIN_RERUN" != yes ] && [ "$RM_TRAIN_RERUN" != none ]; then
@@ -2632,7 +2645,7 @@ rm_train_ci() {
     unread=$(sed -n 's/^unread: //p' "$TXROOT/train-rerun" | head -n 1)
     # The listing of the runs could not be read: no answer, not "no failed run". Nothing asked, recorded or blamed.
     if [ "$rr" -ne 0 ] || [ -n "$unread" ]; then
-      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge could not be read for its failed workflow runs (${unread:-no answer}): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($red) and the forge could not be read for its failed workflow runs ($(rm_reason_text "${unread:-no answer}")): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
       return 3
     fi
     started=$(sed -n 's/^started //p' "$TXROOT/train-rerun" | tr '\n' ' ' | sed 's/ $//')
@@ -2640,18 +2653,18 @@ rm_train_ci() {
     if [ -n "$started" ]; then
       RM_TRAIN_RERUN=yes; RM_TRAIN_STARTED=$NOW
       rm_train_resave || { say "MERGE_WAIT $ID | ${RM_REASON:-the train could not be recorded}. Nothing reached $BASE: run uak merge $ID again."; return 3; }
-      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED); its failed jobs run again once (run $started started), with no change, to tell an unstable job from a real failure. Run uak merge $ID again when they have finished."
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($red); its failed jobs run again once (run $started started), with no change, to tell an unstable job from a real failure. Run uak merge $ID again when they have finished."
       return 3
     fi
     if [ -n "$refused" ]; then
-      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge did not run its failed jobs again (refused $refused); nothing was blamed or recorded: run uak merge $ID again to ask once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($red) and the forge did not run its failed jobs again (refused $(rm_reason_text "$refused")); nothing was blamed or recorded: run uak merge $ID again to ask once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
       return 3
     fi
     # The whole listing holds no failed workflow run. That is "the red check is not of a workflow (another app's check):
     # nothing to run again, the red stands" only when the read of the workflow runs of the same commit (rm_ci_commit, a
     # moment before) agrees that none of them failed; disagreeing, or not read, it is no answer (UAK-228, third review).
     if [ "${RM_CI_WF_READ:-no}" != yes ] || [ "${RM_CI_WF_FAILED:-x}" != 0 ]; then
-      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($RM_CI_RED) and the forge could not be read for its failed workflow runs (the listing holds no failed run, and the read of the workflow runs of the same commit $( [ "${RM_CI_WF_READ:-no}" = yes ] && printf 'counts %s failed: they disagree' "$RM_CI_WF_FAILED" || printf 'is missing')): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
+      say "MERGE_WAIT $ID | TRAIN: candidate $RM_TRAIN_CAND is red ($red) and the forge could not be read for its failed workflow runs (the listing holds no failed run, and the read of the workflow runs of the same commit $( [ "${RM_CI_WF_READ:-no}" = yes ] && printf 'counts %s failed: they disagree' "$RM_CI_WF_FAILED" || printf 'is missing')): nobody was blamed, no re-run was asked and nothing was recorded. Run uak merge $ID again to read them once more (without a final answer for $bound s, Merge-Train-Wait-Seconds, the candidate goes to the human queue)."
       return 3
     fi
     RM_TRAIN_RERUN=none
@@ -2659,7 +2672,8 @@ rm_train_ci() {
   n=$(rm_count $RM_TRAIN_LAND)
   if [ "$n" -le 1 ]; then
     RM_TRAIN_CULPRIT=$RM_TRAIN_LAND
-    RM_TRAIN_WHY="$RM_CI_RED failed on the forge for candidate $RM_TRAIN_CAND $( [ "$RM_TRAIN_RERUN" = yes ] && printf '(and again when run once more)' || printf '(the forge lists no failed workflow run of it to run again: the red check is not of a workflow, so the red stands)')$(gh_failed_lines "$repo" "$RM_TRAIN_CAND" | tr '\n' ' ' | sed 's/^./: &/')"
+    lines=$(gh_failed_lines "$repo" "$RM_TRAIN_CAND" | tr '\n' ' ')
+    RM_TRAIN_WHY="$red failed on the forge for candidate $RM_TRAIN_CAND $( [ "$RM_TRAIN_RERUN" = yes ] && printf '(and again when run once more)' || printf '(the forge lists no failed workflow run of it to run again: the red check is not of a workflow, so the red stands)')${lines:+: $(rm_reason_text "$lines")}"
     RM_TRAIN_DROP=yes; RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
     rm_coord_update train_return || return $?
     rm_coord_update train_drop || :
@@ -2668,7 +2682,7 @@ rm_train_ci() {
   fi
   RM_TRAIN_SPLIT=$(rm_nth_list "$(( (n + 1) / 2 ))" $RM_TRAIN_LAND); RM_TRAIN_DELREFS=":refs/heads/$RM_TRAIN_BRANCH"
   rm_coord_update train_drop || return $?
-  say "TRAIN: candidate $RM_TRAIN_CAND is red on the forge ($RM_CI_RED) $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'and again when run once more' || printf 'and the forge lists no failed workflow run of it to run again (the red check is not of a workflow, so the red stands)'); nothing lands. The first half alone ($RM_TRAIN_SPLIT) is the next candidate, then the rest."
+  say "TRAIN: candidate $RM_TRAIN_CAND is red on the forge ($red) $( [ "$RM_TRAIN_RERUN" = yes ] && printf 'and again when run once more' || printf 'and the forge lists no failed workflow run of it to run again (the red check is not of a workflow, so the red stands)'); nothing lands. The first half alone ($RM_TRAIN_SPLIT) is the next candidate, then the rest."
   RM_TRAIN_SPLIT=; return 4
 }
 # Merge-Train-Wait-Seconds (PROJECT.md on the base): 1 to 999999999 s. Empty: the default, 10800 s. 0, a word or a number
