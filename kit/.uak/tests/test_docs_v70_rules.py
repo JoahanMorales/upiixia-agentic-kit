@@ -7,7 +7,9 @@ condition, and WHY.md said "anyone may record it". Every sentence below is read 
 engine's libraries, the stats and doctor commands), never pasted a second time as the expected value.
 
   - protocol_says_what_integrate_records: the table of "Merged outside uak" against the engine's own tables (UAK-260's
-    doc_check, which test_integrate_outside_truth runs the engine against), and each sentence on what integrate records
+    doc_check, which test_integrate_outside_truth runs the engine against); the sentence on what integrate writes to
+    DECISIONS.md run as a rule on every row the engine was run on (those tables and EXTRA_ENGINE), with the two wordings
+    rejected in review and mutations of it caught by their words and by the rows they contradict; each sentence on what integrate records
     (UAK-287), who reviews it after the merge (UAK-288), how it is offered and asked (UAK-289) and where it is counted
     (UAK-290) against the code that does it: every field, function, command and printed line the document names is in the
     code, and a document with one of them changed is caught (mutations);
@@ -26,7 +28,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from test_hack import expect  # noqa: E402
-from test_integrate_outside_truth import doc_check, doc_section  # noqa: E402
+from test_integrate_outside_truth import (CODE_FIELDS, MATRIX_ENGINE, NAMED_ENGINE, OTHER_ENGINE, code_parts, doc_check,  # noqa: E402
+                                          doc_section)
 
 DATE = re.compile(r"20\d\d-\d\d-\d\d")
 
@@ -76,9 +79,19 @@ def condition(pkg):
     return m.group(1)
 
 
+_DEFINED = {}
+
+
 def defined(code, name):
-    """NAME is a function of the engine (a shell function or a Python def)."""
-    return any(re.search(r"^\s*(%s\(\)|def %s\()" % (re.escape(name), re.escape(name)), text, re.M) for text in code.values())
+    """NAME is a function of the engine (a shell function or a Python def); the names are read once per reading of the code."""
+    if id(code) not in _DEFINED:
+        names = set()
+        for text in code.values():
+            for shell, py in re.findall(r"^\s*(?:([A-Za-z_][A-Za-z0-9_]*)\(\)|def ([A-Za-z_][A-Za-z0-9_]*)\()", text, re.M):
+                names.add(shell or py)
+        _DEFINED.clear()
+        _DEFINED[id(code)] = (code, names)
+    return name in _DEFINED[id(code)][1]
 
 
 def printed(code, fragment):
@@ -92,18 +105,21 @@ FIELDS_RECORDED = ("Unreviewed", "Integrated-Outside", "Recorded-By", "Approval"
 # The fragments of the code are the engine's own printed words or names; the document is the other half of each pair.
 PROTOCOL_FACTS = (
     # UAK-287 (done.sh): what every path records, who may, the reason.
-    ("`Integrated-Outside: yes`, `Approval: none` (or `REVIEWER@SHA` of an older approval), `Unreviewed: yes` and `Recorded-By: NAME`",
+    ("`Integrated-Outside: yes`, `Approval: none` (or `REVIEWER@SHA` of an approval on record that is not valid for the merged tip, "
+     "such as one of an older SHA), `Unreviewed: yes` and `Recorded-By: NAME`",
      'put "$RECORD" Integrated-Outside yes; put "$RECORD" Approval "$approval"; put "$RECORD" Recorded-By "$AGENT"'),
     ("and never a `Reviewer` field", 'put "$RECORD" Reviewer "$APPROVED_BY"'),
     ("`integrate_human_only`", "integrate_human_only() {"),
     ("gives `--reason` in every mode", "say why $ID is recorded without a review"),
+    # DECISIONS_DOC (below) is the sentence on DECISIONS.md, held to the engine's rows; these pin its words to the code.
     ("`recorded INTEGRATED without a review by NAME`", "recorded INTEGRATED without a review by $HUMAN"),
     ("`merged by NAME over the reject of R`", "merged by $HUMAN over the reject of $RM_REJECTER"),
-    # The lines of DECISIONS.md by mode (integrate_unreviewed_record): marathon writes its line in every case, sprint only
-    # when no reject's line was written (INT_DEC empty), so over a reject sprint has one line and marathon two.
-    ("in sprint one line", '[ "$1" = yes ] && [ -z "${INT_DEC:-}" ]'),
-    ("in marathon the first line is written in every case, so over a reject both are", 'if [ -n "$marathon" ] || { [ "$1" = yes ] && [ -z "${INT_DEC:-}" ]; }; then'),
+    ("`cancelled task recorded INTEGRATED by NAME`", "cancelled task recorded INTEGRATED by $HUMAN"),
+    ("`Why: The task's own diff is on BASE` whatever reason was given (`integrate_new_record`)", "WHY_TEXT=\"The task's own diff is on $BASE\""),
+    ("save where none is asked: a task held by another owner (CLAIMED or BLOCKED) whose tip has a valid approval, and a task not claimed now (`AVAILABLE`)",
+     "[ \"$unreviewed\" != yes ] || integrate_unreviewed_record \"$word\""),
     ("`integrate_approved_ancestor`", "integrate_approved_ancestor() {"),
+    ("so it carries both", "[ -z \"${INT_UNREVIEWED:-}\" ] || unreviewed=yes"),
     ("when N is not 0; `uak metrics`", '[ "${N:-0}" -eq 0 ] ||'),
     # UAK-288 (review-merge.sh): the review after the merge.
     ("`review_after_merge`", "review_after_merge() {"),
@@ -114,6 +130,9 @@ PROTOCOL_FACTS = (
     ("`uak followup ID --title TEXT`", "uak followup $ID --title TEXT"),
     # UAK-289 (messages.sh, uak-coordination): offered and asked.
     ("`msg_pick_reviewer`", "msg_pick_reviewer"),
+    ("naming the commit that landed (the record's `Task-Tip`)", '[ "$unreviewed" != yes ] || msg_offer_after_merge "$tip"'),
+    ("of those whose last `review` message names that agent the oldest, else the oldest of all", '$5 == "review" { to[$6] = $4 }'),
+    ("a registered reviewer that holds no claim", '[ -f "$TX/roles/reviewers/$AGENT.md" ]'),
     ("`Review after the merge: ID (merged without a review at SHA): /uak-review ID`",
      "Review after the merge: ${coord_ram%% *} (merged without a review at ${coord_ram#* }): /uak-review ${coord_ram%% *}"),
     ("`uak msg NAME --kind review --task ID \"…\"`", "uak msg NAME --kind review --task $MSG_TASK"),
@@ -124,6 +143,249 @@ PROTOCOL_FACTS = (
     ("`unreviewed_open`", '"unreviewed_open"'),
     ("`reviewed_after`", '"reviewed_after"'),
     ("tasks merged without a review have not been reviewed after the merge", "tasks merged without a review have"),
+)
+
+
+# ---- What integrate writes to DECISIONS.md, held to the engine's behaviour (third author of UAK-310) ---------------------
+# Two rejects of UAK-310 were one sentence on DECISIONS.md, each true in the branch of the code its author read and false in
+# a state nobody ran: "written once" (marathon over a reject writes two lines), then "in sprint one line ... in marathon the
+# first line in every case" (a CANCELLED task writes its own line). The sentence is now the rule of the code, and the test
+# runs that rule (doc_decisions) on every row the engine was run on: MATRIX_ENGINE, NAMED_ENGINE and OTHER_ENGINE (which
+# test_integrate_outside_truth and test_integrate_outside_rows build on the engine) and EXTRA_ENGINE (the states those
+# tables lack). A wording put back in its place fails twice: its words are not the document's, and the rule it states
+# (DECISIONS_MUTATIONS) disagrees with a row of the engine.
+DECISIONS_DOC = (
+    "What reaches DECISIONS.md (`integrate_normal`, `integrate_mutate`, `integrate_unreviewed_record`): only a human's record "
+    "writes there, at most one line of each kind, in this order: `merged by NAME over the reject of R` when a reject of the "
+    "tip stands (a task in REVIEW; R is told), `cancelled task recorded INTEGRATED by NAME` for a CANCELLED task, then "
+    "`recorded INTEGRATED without a review by NAME` when the record says `Unreviewed: yes`, in marathon always, in sprint "
+    "only where a human's word replaces a review or an owner and neither line before it was written.")
+DECISIONS_WHY = ("Each line ends with `Why: ` and the reason given, save for a task not claimed now, whose line says `Why: The "
+                 "task's own diff is on BASE` whatever reason was given (`integrate_new_record`).")
+# The three lines, as the rows of the engine name them (+reject, +cancelled, +marathon), and the code that writes each one
+# and decides when: every append to DECISIONS.md between integrate_normal and the end of integrate_mutate is one of these.
+LINES_CODE = {
+    "reject": ("merged by $HUMAN over the reject of $RM_REJECTER", ("if rm_standing_reject; then", "INT_DEC=reject")),
+    "cancelled": ("cancelled task recorded INTEGRATED by $HUMAN", ("CANCELLED)", "word=yes INT_DEC=cancelled")),
+    "marathon": ("recorded INTEGRATED without a review by $HUMAN",
+                 ('if [ -n "$marathon" ] || { [ "$1" = yes ] && [ -z "${INT_DEC:-}" ]; }; then',
+                  '[ "$unreviewed" != yes ] || integrate_unreviewed_record "$word"')),
+}
+# EXTRA_ENGINE: the engine's answers in the states MATRIX, NAMED and OTHER lack, run on 2026-12-05 on the kit of this task
+# with the fixtures of test_integrate_outside and test_integrate_unreviewed (each case built, then its owner agent-1,
+# another agent agent-2, a human bare and a human with --reason, claims put back after each). Not run here (text checks
+# only). Codes as MATRIX's (CODE_FIELDS; rev-unrev: `Reviewer` and `Unreviewed: yes`); a refusal by its kind; `!own`: the
+# line's Why is the engine's own text, not the reason given.
+EXTRA_CASES = {  # case: (state, review of the tip, one matching file)
+    "reject-of-an-older-sha": ("REVIEW", "reject-old", False), "ancestor": ("REVIEW", "ancestor", False),
+    "ancestor-mixed": ("REVIEW", "ancestor", False), "claimed": ("CLAIMED", "none", False),
+    "claimed-one-file": ("CLAIMED", "none", True), "claimed-older": ("CLAIMED", "older", False),
+    "claimed-approved": ("CLAIMED", "approve", False), "blocked-approved": ("BLOCKED", "approve", False),
+    "cancelled-approved": ("CANCELLED", "approve", False), "available-merged": ("AVAILABLE", "none", False),
+    "available-content": ("AVAILABLE", "none", False), "available-one-file": ("AVAILABLE", "none", True),
+    "available-released-approved": ("AVAILABLE", "approve", False),
+}
+EXTRA_TEXT = """
+# mode   case                        | owner | agent | human | human --reason
+sprint   reject-of-an-older-sha      | rejected | rejected | say-why | out-none+marathon
+marathon reject-of-an-older-sha      | rejected | rejected | say-why | out-none+marathon
+sprint   ancestor                    | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+marathon ancestor                    | rev-agent2 | rev-agent2 | rev-agent2 | rev-agent2
+sprint   ancestor-mixed              | rev-unrev | rev-unrev | rev-unrev | rev-unrev
+marathon ancestor-mixed              | marathon-human | marathon-human | say-why | rev-unrev+marathon
+sprint   claimed                     | out-none | held | say-why | out-none+marathon
+marathon claimed                     | marathon-human | held | say-why | out-none+marathon
+sprint   claimed-one-file            | one-file | held | say-why | out-none+marathon
+marathon claimed-one-file            | one-file | held | say-why | out-none+marathon
+sprint   claimed-older               | out-older | held | say-why | out-older+marathon
+marathon claimed-older               | marathon-human | held | say-why | out-older+marathon
+sprint   claimed-approved            | out-tip | held | out-tip | out-tip
+marathon claimed-approved            | out-tip | held | out-tip | out-tip
+sprint   blocked-approved            | out-tip | held | out-tip | out-tip
+marathon blocked-approved            | out-tip | held | out-tip | out-tip
+sprint   cancelled-approved          | cancelled-human | cancelled-human | say-why | out-tip+cancelled
+marathon cancelled-approved          | cancelled-human | cancelled-human | say-why | out-tip+cancelled
+sprint   available-merged            | out-none | out-none | out-none | out-none
+marathon available-merged            | marathon-human | marathon-human | out-none+marathon!own | out-none+marathon!own
+sprint   available-content           | out-none | out-none | out-none | out-none
+marathon available-content           | marathon-human | marathon-human | out-none+marathon!own | out-none+marathon!own
+sprint   available-one-file          | one-file | one-file | out-none+marathon!own | out-none+marathon!own
+marathon available-one-file          | one-file | one-file | out-none+marathon!own | out-none+marathon!own
+sprint   available-released-approved | out-tip | out-older | out-older | out-older
+marathon available-released-approved | out-tip | marathon-human | out-older+marathon!own | out-older+marathon!own
+"""
+EXTRA_LINES = ("owner", "agent", "human", "human --reason")
+RECORDS = dict(CODE_FIELDS, **{"rev-unrev": {"Reviewer": "REVIEWER", "Unreviewed": "yes"}})
+ASKS_WHY = ("say-why", "say-why-sprint", "reject-why", "cancelled-why")  # a human bare refused for want of a reason
+
+
+def extra_engine():
+    cells = {}
+    for row in EXTRA_TEXT.strip().splitlines():
+        if row.startswith("#"):
+            continue
+        head, *codes = [part.strip() for part in row.split("|")]
+        mode, case = head.split()
+        expect(case in EXTRA_CASES and len(codes) == len(EXTRA_LINES), "EXTRA row %s" % head)
+        cells.update({(mode, case, who): code for who, code in zip(EXTRA_LINES, codes)})
+    expect(len(cells) == 2 * len(EXTRA_CASES) * len(EXTRA_LINES), "EXTRA_ENGINE has every cell: %d" % len(cells))
+    return cells
+
+
+_ROWS = []
+
+
+def engine_rows():
+    """Every row the engine was run on: (label, mode, state, review of the tip, one file, who, code). Built once."""
+    if _ROWS:
+        return _ROWS
+    rows = _ROWS
+    for (mode, review, merge, who), code in MATRIX_ENGINE.items():
+        rows.append(("MATRIX %s %s %s" % (mode, review, merge), mode, "REVIEW", review, False, who, code))
+    for (mode, review, value, who), code in NAMED_ENGINE.items():
+        rows.append(("NAMED %s %s %s" % (mode, review, value), mode, "REVIEW", review, False, who, code))
+    for (mode, state, who), code in OTHER_ENGINE.items():
+        rows.append(("OTHER %s %s" % (mode, state), mode, state, "none", False, who, code))
+    for (mode, case, who), code in extra_engine().items():
+        state, review, one = EXTRA_CASES[case]
+        rows.append(("EXTRA %s %s" % (mode, case), mode, state, review, one, who, code))
+    return rows
+
+
+def record_of(code):
+    """(the record's fields or None when refused, the lines DECISIONS.md gained, whether their Why is the engine's own)."""
+    base, dec = code_parts(code)
+    fields = RECORDS.get(base.partition("@")[0])
+    return fields, [d.split("!")[0] for d in dec], any("!own" in d for d in dec)
+
+
+def human_word(state, review, one, human):
+    """Where a human's word replaces a review or an owner, as the document lists it: no approval, a reject, a task of
+    another owner, a CANCELLED task, one matching file."""
+    return human and ((state == "REVIEW" and review in ("none", "reject", "reject-old")) or state in ("CLAIMED", "BLOCKED", "CANCELLED")
+                      or (one and review == "none"))
+
+
+def doc_decisions(mode, state, review, one, human, unreviewed):
+    """DECISIONS_DOC as a rule: the lines a recorded row gains, in order."""
+    if not human:
+        return []
+    lines = (["reject"] if state == "REVIEW" and review == "reject" else []) + (["cancelled"] if state == "CANCELLED" else [])
+    if unreviewed and (mode == "marathon" or (human_word(state, review, one, human) and not lines)):
+        lines.append("marathon")
+    return lines
+
+
+def doc_asks_reason(mode, state, review, one, unreviewed):
+    """Whether a human is asked `--reason`, as the bullets say: where a human's word replaces a review or an owner, save a
+    task held by another owner whose tip has a valid approval and a task not claimed now; a CANCELLED task always; in
+    marathon any record that says `Unreviewed: yes`, save a task not claimed now."""
+    if state == "AVAILABLE":
+        return False
+    word = human_word(state, review, one, True) and not (state in ("CLAIMED", "BLOCKED") and review == "approve")
+    return state == "CANCELLED" or word or (mode == "marathon" and unreviewed)
+
+
+def decisions_problems(rule):
+    """Every row of the engine where RULE (mode, state, review, one, human, unreviewed) -> lines disagrees with it."""
+    problems = []
+    for label, mode, state, review, one, who, code in engine_rows():
+        fields, lines, own = record_of(code)
+        if fields is None:
+            if lines:
+                problems.append("%s %s (%s): refused, yet DECISIONS.md gained %s" % (label, who, code, lines))
+            continue
+        want = rule(mode, state, review, one, who.startswith("human"), fields.get("Unreviewed") == "yes")
+        if lines != want:
+            problems.append("%s %s (%s): the engine wrote %s, the document says %s" % (label, who, code, lines, want))
+        elif lines and own != (state == "AVAILABLE"):
+            problems.append("%s %s (%s): the Why of its line is %s" % (label, who, code, "the engine's" if own else "the reason"))
+    return problems
+
+
+def records_problems():
+    """The other claims of the bullets on the engine's rows: who is asked a reason, no `Reviewer` without a valid approval
+    but on the path of integrate_approved_ancestor (which may carry both), the record of a valid approval of a task not
+    in REVIEW, and a record that says `Unreviewed: yes` only a human's in marathon."""
+    problems, rows = [], engine_rows()
+    by = {(label, who): code for label, _, _, _, _, who, code in rows}
+    for label, mode, state, review, one, who, code in rows:
+        fields, _, _ = record_of(code)
+        if who in ("human", "human --integrated"):
+            done = record_of(by.get((label, who + " --reason"), "-"))[0]
+            if done is not None:
+                asked = record_of(code)[0] is None and code in ASKS_WHY
+                if asked != doc_asks_reason(mode, state, review, one, done.get("Unreviewed") == "yes"):
+                    problems.append("%s %s (%s): a reason is %s" % (label, who, code, "asked" if asked else "not asked"))
+        if fields is None:
+            continue
+        if "Reviewer" in fields and review not in ("approve", "ancestor"):
+            problems.append("%s %s (%s): a Reviewer with no valid approval" % (label, who, code))
+        if fields.get("Unreviewed") == "yes" and "Reviewer" in fields and review != "ancestor":
+            problems.append("%s %s (%s): Reviewer and Unreviewed off the path of integrate_approved_ancestor" % (label, who, code))
+        if state in ("CLAIMED", "BLOCKED", "CANCELLED") and review == "approve" and code_parts(code)[0] != "out-tip":
+            problems.append("%s %s (%s): a valid approval of a task not in REVIEW" % (label, who, code))
+        if mode == "marathon" and fields.get("Unreviewed") == "yes" and not who.startswith("human"):
+            problems.append("%s %s (%s): an agent's record says Unreviewed: yes in marathon" % (label, who, code))
+    return problems
+
+
+def lines_code_problems(code):
+    """Each line of DECISIONS.md and its condition are the code's, and integrate appends nothing else there."""
+    done = code["lib/done.sh"]
+    start, mutate = done.find("integrate_normal() {"), done.find("integrate_mutate() {")
+    region = done[start:done.find("\n}\n", mutate)] if start >= 0 and mutate > start else ""
+    appends = [line for line in region.splitlines() if '>> "$TX/DECISIONS.md"' in line]
+    problems = [] if len(appends) == len(LINES_CODE) else ["integrate appends %d lines to DECISIONS.md, not %d" % (len(appends), len(LINES_CODE))]
+    for kind, (words, conds) in LINES_CODE.items():
+        if not any(words in line for line in appends):
+            problems.append("integrate no longer writes `%s`" % words)
+        problems += ["the code no longer decides `%s` by: %s" % (kind, c) for c in conds if c not in region]
+    return problems
+
+
+_ENGINE_PROBLEMS = {}
+
+
+def engine_problems(pkg, code):
+    """The rule of DECISIONS_DOC and the other claims against the engine's rows, and the lines against the code: none of it
+    reads the document, so it is worked out once per package."""
+    if pkg.package not in _ENGINE_PROBLEMS:
+        _ENGINE_PROBLEMS[pkg.package] = decisions_problems(doc_decisions) + records_problems() + lines_code_problems(code)
+    return list(_ENGINE_PROBLEMS[pkg.package])
+
+
+# Wordings a hurried edit writes in place of DECISIONS_DOC, each with the rule it states: the two rejected ones put back,
+# and mutations of the cancelled line and of the order.
+def _rejected_once(mode, state, review, one, human, unreviewed):
+    asked = human and (human_word(state, review, one, human) or (mode == "marathon" and unreviewed))
+    return (["reject"] if state == "REVIEW" and review == "reject" else ["marathon"]) if asked and unreviewed else []
+
+
+def _rejected_by_mode(mode, state, review, one, human, unreviewed):
+    if not (human and unreviewed and (human_word(state, review, one, human) or mode == "marathon")):
+        return []
+    reject = ["reject"] if state == "REVIEW" and review == "reject" else []
+    return reject + ["marathon"] if mode == "marathon" else reject or ["marathon"]
+
+
+DECISIONS_MUTATIONS = (
+    ("reject 1 put back: written once",
+     "The reason is written to DECISIONS.md once: `recorded INTEGRATED without a review by NAME` or, over a standing reject, "
+     "`merged by NAME over the reject of R` (R is told).", _rejected_once),
+    ("reject 2 put back: one line in sprint, the first in every case in marathon",
+     "The reason is written to DECISIONS.md: in sprint one line, `recorded INTEGRATED without a review by NAME`, or over a "
+     "standing reject `merged by NAME over the reject of R` instead (R is told); in marathon the first line is written in "
+     "every case, so over a reject both are.", _rejected_by_mode),
+    ("no cancelled line", DECISIONS_DOC.replace("`cancelled task recorded INTEGRATED by NAME` for a CANCELLED task, then ", "then "),
+     lambda m, s, r, o, h, u: [x for x in doc_decisions(m, s, r, o, h, u) if x != "cancelled"]),
+    ("the cancelled line instead of the other in marathon too", DECISIONS_DOC.replace("in marathon always, in sprint only where",
+                                                                                      "in either mode only where"),
+     lambda m, s, r, o, h, u: doc_decisions("sprint", s, r, o, h, u)),
+    ("the cancelled line whenever a human records",
+     DECISIONS_DOC.replace("for a CANCELLED task", "whenever a human records"),
+     lambda m, s, r, o, h, u: ((["reject"] if s == "REVIEW" and r == "reject" else []) + ["cancelled"] +
+                               (["marathon"] if u and m == "marathon" else [])) if h else []),
 )
 
 
@@ -151,6 +413,11 @@ def protocol_problems(pkg, text):
             expect(rel in code, "%s is a file of the engine" % rel)
             if "Reviewed-After-Merge" not in code[rel]:
                 problems.append("%s does not read Reviewed-After-Merge: the document says it counts the debt" % rel)
+    # What reaches DECISIONS.md: the sentence, its rule against the engine's rows, its lines and conditions in the code.
+    for sentence in (DECISIONS_DOC, DECISIONS_WHY):
+        if sentence.replace("`", "") not in section.replace("`", ""):
+            problems.append("the document does not say: " + sentence)
+    problems += engine_problems(pkg, code)
     # The words of the condition (UAK-294) are the registry's.
     if condition(pkg) not in section:
         problems.append("the document does not say the condition in the registry's words")
@@ -169,15 +436,15 @@ def mutations(text, cond):
         return text.replace(old, new, 1)
     return [
         ("a human is recorded as the reviewer", swap("and never a `Reviewer` field", "and the human is its `Reviewer: human:NAME`")),
-        ("no Unreviewed", swap("`Approval: none` (or `REVIEWER@SHA` of an older approval), `Unreviewed: yes`", "`Approval: none` (or `REVIEWER@SHA` of an older approval)")),
+        ("no Unreviewed", swap("such as one of an older SHA), `Unreviewed: yes`", "such as one of an older SHA)")),
         ("a reason in marathon only", swap("gives `--reason` in every mode", "gives `--reason` in marathon")),
         ("the reviewer may be the author", swap("the reviewer must be another identity than the author", "the author may review it")),
         ("a second verdict is recorded", swap("A second verdict is refused", "A second verdict replaces the first")),
         ("a reject moves the task back", swap("; cause C; follow-up ID`", "; cause C; the task goes back to REVIEW`")),
         ("a function the engine lacks", swap("`review_after_merge`", "`review_after_the_merge`")),
         ("the debt counted nowhere", swap("`uak doctor`", "`uak garden`")),
-        ("the reason written once in every mode", swap("in marathon the first line is written in every case, so over a reject both are", "in marathon too one line is written")),
-        ("a reject over which sprint writes two lines", swap("in sprint one line,", "in sprint two lines,")),
+        ("a reason asked of a task not claimed now", swap("save for a task not claimed now, where none is asked", "in both modes")),
+        ("a mixed ancestor without Unreviewed", swap("so it carries both", "and never Unreviewed")),
         ("a field the engine does not write", swap("`unreviewed_open`", "`unreviewed_now`")),
         ("another condition", swap(cond, cond.replace("a human, with --reason", "any agent"))),
     ]
@@ -191,7 +458,17 @@ def protocol_says_what_integrate_records(pkg):
     cases = mutations(text, cond)
     for label, mutated in cases:
         expect(mutated != text and protocol_problems(pkg, mutated), "a document that says %s is caught" % label)
-    return "%d sentences held to the code, the table to the engine's tables, %d mutations caught" % (len(PROTOCOL_FACTS), len(cases))
+    # Each wording of DECISIONS.md a hurried edit writes: its words are caught, and the rule it states is false on the engine.
+    for label, wording, rule_ in DECISIONS_MUTATIONS:
+        expect(wording != DECISIONS_DOC and DECISIONS_DOC.replace("`", "") in one_line(text).replace("`", ""), "the mutation applies: " + label)
+        flat = one_line(text).replace(one_line(DECISIONS_DOC), one_line(wording), 1)
+        expect(flat != one_line(text) and protocol_problems(pkg, flat), "a document that says %s is caught" % label)
+        wrong = decisions_problems(rule_)
+        expect(wrong, "%s: the rule it states agrees with every row of the engine, so it is no mutation" % label)
+    rows = engine_rows()
+    return ("%d sentences held to the code, DECISIONS.md held to %d rows of the engine (%d written by a human), the table to the "
+            "engine's tables, %d mutations and %d wordings of DECISIONS.md caught" % (
+                len(PROTOCOL_FACTS), len(rows), sum(1 for row in rows if record_of(row[6])[1]), len(cases), len(DECISIONS_MUTATIONS)))
 
 
 # ---- AGENTS.md ----------------------------------------------------------------------------------------------------------

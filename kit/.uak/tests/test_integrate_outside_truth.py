@@ -638,10 +638,12 @@ SENTENCES = (
     "landed) only when the tip has a valid approval, and otherwise says that the tip needs a review first or a human's "
     "decision.",
     # UAK-310: the engine's answers of UAK-287 (MATRIX_ENGINE): no reviewer is named where the tip has no valid approval.
-    "work with no valid approval of the merged tip names no reviewer. Whether the base proves it (a merge commit of the "
-    "branch, a squash nothing has followed yet, or a commit named with `--integrated` that holds the work) or only the "
-    "tip's own diff does, the record says `Integrated-Outside: yes`, `Approval: none` (or `REVIEWER@SHA` of an older "
-    "approval), `Unreviewed: yes` and `Recorded-By: NAME`, and never a `Reviewer` field",
+    # The one path apart (integrate_approved_ancestor) is told after it and held by test_docs_v70_rules (EXTRA_ENGINE).
+    "work with no valid approval of the merged tip names no reviewer, save on the one path of `integrate_approved_ancestor` "
+    "told below. Whether the base proves it (a merge commit of the branch, a squash nothing has followed yet, or a commit "
+    "named with `--integrated` that holds the work) or only the tip's own diff does, the record says `Integrated-Outside: "
+    "yes`, `Approval: none` (or `REVIEWER@SHA` of an approval on record that is not valid for the merged tip, such as one "
+    "of an older SHA), `Unreviewed: yes` and `Recorded-By: NAME`, and never a `Reviewer` field",
     "A record with `Integrated-Outside: yes` also says who ran it: `Recorded-By: NAME`",
     # NAMED backs these (NAMED_CLASS names each value's class as they do).
     "A commit named with `--integrated` holds the work when it is in the base's history and either the branch tip is in "
@@ -660,10 +662,12 @@ SENTENCES = (
     "A file the base changed again after the work landed no longer reads so: that work counts as not on the base, and a "
     "task in REVIEW is then recorded only by naming the commit that merged it with `--integrated`.",
     # OTHER (and verdicts_and_first_words_are_unchanged for CLAIMED and never claimed) backs this one.
-    "a CLAIMED or BLOCKED task is recorded by its owner in sprint, or by a human with `--reason` (written to "
-    "DECISIONS.md, in both modes; in marathon its owner is refused), and a task not yet claimed by any identity (in "
-    "marathon only a human, with `--reason`); a CANCELLED task only by a human, with `--reason` (written to "
-    "DECISIONS.md), in both modes",
+    # test_docs_v70_rules (EXTRA_ENGINE) backs the tasks whose tip has a valid approval and the tasks not claimed now.
+    "a CLAIMED or BLOCKED task is recorded by its owner or by a human, a task not claimed now (`AVAILABLE`: never "
+    "claimed, or released) by anyone, and a CANCELLED task only by a human, with `--reason` (written to DECISIONS.md), "
+    "in both modes. A record that says `Unreviewed: yes` (no valid approval of the tip) is only a human's in marathon; "
+    "there, and in sprint for a human who records a CLAIMED or BLOCKED task, the human gives `--reason` (written to "
+    "DECISIONS.md), save for a task not claimed now, where none is asked.",
 )
 PROVED_CELL = ("the tip in the base's history (a merge commit of the branch), the base's newest commit made of the tip's "
                "changes on its parent (a squash nothing has followed yet), or a commit named with `--integrated` that "
@@ -840,11 +844,10 @@ def mutations(text):
         ("a CANCELLED task by its owner", text.replace("a CANCELLED task only by a human, with `--reason`",
                                                        "a CANCELLED task by its owner or a human, with `--reason`", 1)),
         ("a BLOCKED task by nobody", text.replace("a CLAIMED or BLOCKED task", "a CLAIMED task", 1)),
-        ("a BLOCKED task of another owner by a human with no reason", text.replace(
-            "or by a human with `--reason` (written to DECISIONS.md, in both modes; in marathon its owner is refused)",
-            "or by a human (in marathon its owner is refused)", 1)),
-        ("a BLOCKED task by its owner in marathon", text.replace("recorded by its owner in sprint, or by a human",
-                                                                 "recorded by its owner, or by a human", 1)),
+        ("a BLOCKED task of another owner by a human with no reason in sprint", text.replace(
+            "there, and in sprint for a human who records a CLAIMED or BLOCKED task, the human gives", "there the human gives", 1)),
+        ("a BLOCKED task by its owner in marathon", text.replace("is only a human's in marathon;",
+                                                                 "is a human's or its owner's in marathon;", 1)),
     ]
 
 
