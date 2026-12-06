@@ -926,7 +926,7 @@ rm_ci_commit() {
   # Each read whole (gh_whole: the end line its query prints) and each field in the forge's closed set, or unread:
   # a verdict (green, red, a final answer) rests on nothing else (UAK-228, third review).
   gh_whole "$TXROOT/ci-read" api "repos/$repo/commits/$tip/check-runs" --paginate --jq "$GH_Q_CHECKS" || {
-    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($GH_UNREAD)"; return 1; }
+    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($(rm_reason_text "$GH_UNREAD"))"; return 1; }
   # A row is NAME|status|conclusion (GH_Q_CHECKS), the status and the conclusion read from the END: a check's name may
   # hold `|` and is the rest of the line, whatever it holds. A name `<no value>` is what a Go template prints for a JSON
   # null: a query gone wrong, unread (UAK-228, fourth review).
@@ -937,22 +937,22 @@ rm_ci_commit() {
     s !~ st { print "an unknown status of check " n ": " s; exit }
     c == "" && s != "completed" { next }
     c !~ cc { print "an unknown conclusion of check " n ": " (c == "" ? "none, while completed" : c); exit }' "$TXROOT/ci-read.rows")
-  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($(one_line "$bad" | cut -c 1-160))"; return 1; }
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the checks of the tip ($(rm_reason_text "$(one_line "$bad" | cut -c 1-160)"))"; return 1; }
   cp "$TXROOT/ci-read.rows" "$TXROOT/ci-checks"
   gh_whole "$TXROOT/ci-st" api "repos/$repo/commits/$tip/status" --jq "$GH_Q_STATUS" || {
-    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip ($GH_UNREAD)"; return 1; }
+    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip ($(rm_reason_text "$GH_UNREAD"))"; return 1; }
   st=$(cat "$TXROOT/ci-st.rows")
   total=${st#*|}; st=${st%%|*}
-  case "$total" in ''|*[!0-9]*) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (a count that is not a number: $(one_line "$total" | cut -c 1-60))"; return 1;; esac
-  case "$st" in success|pending|failure|error) ;; *) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (an unknown state: $(one_line "$st" | cut -c 1-60))"; return 1;; esac
+  case "$total" in ''|*[!0-9]*) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (a count that is not a number: $(rm_reason_text "$(one_line "$total" | cut -c 1-60)"))"; return 1;; esac
+  case "$st" in success|pending|failure|error) ;; *) RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the commit statuses of the tip (an unknown state: $(rm_reason_text "$(one_line "$st" | cut -c 1-60)"))"; return 1;; esac
   gh_whole "$TXROOT/ci-wf" api "repos/$repo/actions/runs?head_sha=$tip&per_page=100" --paginate --jq "$GH_Q_RUNS" || {
-    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($GH_UNREAD)"; return 1; }
+    RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($(rm_reason_text "$GH_UNREAD"))"; return 1; }
   bad=$(awk -F'|' -v st="^($GH_RUN_STATUS)\$" -v cc="^($GH_CONCLUSION)\$" '
     NF != 2 { print "a workflow run that is not status|conclusion: " $0; exit }
     $1 !~ st { print "an unknown status of a workflow run: " $1; exit }
     $2 == "" && $1 != "completed" { next }
     $2 !~ cc { print "an unknown conclusion of a workflow run: " ($2 == "" ? "none, while completed" : $2); exit }' "$TXROOT/ci-wf.rows")
-  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($(one_line "$bad" | cut -c 1-160))"; return 1; }
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: GitHub could not be read for the workflow runs of the tip ($(rm_reason_text "$(one_line "$bad" | cut -c 1-160)"))"; return 1; }
   wf=$(cut -d'|' -f1 "$TXROOT/ci-wf.rows")
   # The workflow runs of this commit that failed, by this read: what the listing of the failed runs must agree with
   # before a red is taken for "no workflow run to run again" (rm_train_ci).
@@ -983,20 +983,20 @@ rm_ci_commit() {
     }' "$TXROOT/ci-checks" > "$TXROOT/ci-verdict"
   bad=$(sed -n 's/^bad=//p' "$TXROOT/ci-verdict"); red=$(sed -n 's/^red=//p' "$TXROOT/ci-verdict")
   pend=$(sed -n 's/^pend=//p' "$TXROOT/ci-verdict"); missing=$(sed -n 's/^missing=//p' "$TXROOT/ci-verdict")
-  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: a check of the tip could not be read ($bad)"; return 1; }
+  [ -z "$bad" ] || { RM_CI_UNREAD=yes; RM_REASON="Merge-Engine ci: a check of the tip could not be read ($(rm_reason_text "$bad"))"; return 1; }
   # Still running (a check or a workflow run not complete), said even when a check is already red: the forge runs no
   # failed job again while its run is in progress (UAK-228 review: a re-run asked then was refused and nobody saw it).
   RM_CI_RUNNING=no
   if [ -n "$pend" ] || printf '%s\n' "$wf" | grep -Eqv '^(completed)?$'; then RM_CI_RUNNING=yes; fi
-  [ -z "$red" ] || { RM_CI_RED=$red; RM_REASON="Merge-Engine ci: a check of the tip is red or not a success: $red"; return 1; }
+  [ -z "$red" ] || { RM_CI_RED=$red; RM_REASON="Merge-Engine ci: a check of the tip is red or not a success: $(rm_reason_text "$red")"; return 1; }
   case "$st" in failure|error) RM_REASON="Merge-Engine ci: a commit status of the tip is $st"; return 1;; esac
-  if [ -n "$pend" ]; then RM_CI_WAIT=yes; RM_REASON="Merge-Engine ci: waiting for $pend to finish on the tip"; return 1; fi
+  if [ -n "$pend" ]; then RM_CI_WAIT=yes; RM_REASON="Merge-Engine ci: waiting for $(rm_reason_text "$pend") to finish on the tip"; return 1; fi
   if [ "$st" = pending ] && [ "$total" -gt 0 ]; then RM_CI_WAIT=yes; RM_REASON='Merge-Engine ci: waiting for a commit status of the tip to finish'; return 1; fi
   if printf '%s\n' "$wf" | grep -Eqv '^(completed)?$'; then
     RM_CI_WAIT=yes; RM_REASON='Merge-Engine ci: waiting for a workflow run of the tip to finish (its checks may not exist yet)'; return 1; fi
   if [ -n "$missing" ]; then
-    if [ ! -s "$TXROOT/ci-checks" ]; then RM_CI_WAIT=yes; RM_REASON="Merge-Engine ci: waiting, no check found on the tip yet (required: $missing)"; return 1; fi
-    RM_REASON="Merge-Engine ci: no check run of the tip matches the required $missing, and everything else is complete (required by $RM_CI_REQ_SRC)"; return 1
+    if [ ! -s "$TXROOT/ci-checks" ]; then RM_CI_WAIT=yes; RM_REASON="Merge-Engine ci: waiting, no check found on the tip yet (required: $(rm_reason_text "$missing"))"; return 1; fi
+    RM_REASON="Merge-Engine ci: no check run of the tip matches the required $(rm_reason_text "$missing"), and everything else is complete (required by $RM_CI_REQ_SRC)"; return 1
   fi
   RM_CI_COUNT=$(wc -l < "$TXROOT/ci-names" | tr -d ' ')
   [ "$RM_CI_COUNT" -gt 0 ] || { RM_REASON='Merge-Engine ci: no required check run succeeded on the tip'; return 1; }
@@ -1029,7 +1029,7 @@ rm_region_check() {
     held_norm "$c" 2>/dev/null | awk -F'\t' -v l="$(field "$c" ID) ($(field "$c" Owner))" 'NF == 2 { print l "\t" $1 "\t" $2 }' >> "$TXROOT/merge-region-specs"
   done
   out=$(regions_py check --repo "$RM_BUILD" --old "$RM_BASE_TIP" --new :0 --files "$TXROOT/merge-region-files" --specs "$TXROOT/merge-region-specs" --task "$ID") && return 0
-  RM_REASON="Change outside the regions of $ID: $(printf '%s\n' "$out" | head -n 4 | tr '\n' ' ' | sed 's/ $//')"
+  RM_REASON="Change outside the regions of $ID: $(rm_reason_text "$(printf '%s\n' "$out" | head -n 4 | tr '\n' ' ' | sed 's/ $//')")"
   return 1
 }
 # The read footprint at the merge (UAK-207): the task's Reads compared between the base the reviewed code was built on (the
@@ -1062,6 +1062,7 @@ rm_genlib_scope() {
   p=$(head -n 1 "$TXROOT/merge-exempt")
   [ -z "$p" ] || {
     gp=$(head -n 1 "$TXROOT/merge-genlib" | cut -f 1)
+    gp=$(rm_reason_text "$gp"); p=$(rm_reason_text "$p")
     RM_REASON="Generated file $gp is under .uak/bin/lib/: it lands without a human only when every other file the task changes is inside its Paths, and $p is not (Additive-Paths or an empty new file). Add $p to the Paths, or the human merges the PR"
     return 1
   }
@@ -1143,7 +1144,7 @@ rm_genlib_guard() {
   done
   [ -n "$why" ] || [ -n "$gen" ] || why='it has no generator'
   [ -z "$why" ] || {
-    RM_REASON="Generated file $gp is under .uak/bin/lib/ and its command ($cmd) names no file of $BASE the gate can hold: $why. The gate reads only [bash|sh|python|python3|node] FILE [ARG...], FILE a file of $BASE and each ARG a flag or a file or directory of $BASE, with no shell syntax, no symbolic link on the way and no file named like a flag or like the interpreter: the human merges the PR"
+    RM_REASON="Generated file $(rm_reason_text "$gp") is under .uak/bin/lib/ and its command ($(rm_reason_text "$cmd")) names no file of $BASE the gate can hold: $(rm_reason_text "$why"). The gate reads only [bash|sh|python|python3|node] FILE [ARG...], FILE a file of $BASE and each ARG a flag or a file or directory of $BASE, with no shell syntax, no symbolic link on the way and no file named like a flag or like the interpreter: the human merges the PR"
     return 1
   }
   # A line ending in / is a directory the command names: every path under it. A file: its directory (none: every path).
@@ -1155,7 +1156,7 @@ rm_genlib_guard() {
            { l = tolower($0); hit = all || (l in gen); for (d in dir) if (index(l, d) == 1) hit = 1; if (hit) { print; exit } }' \
          "$gens" "$changed")
   [ -z "$p" ] || {
-    RM_REASON="Generated file $gp is under .uak/bin/lib/ and the task changes $p, its generator or a file beside it ($(head -n 1 "$gens"), run by: $cmd): the human merges the PR"
+    RM_REASON="Generated file $(rm_reason_text "$gp") is under .uak/bin/lib/ and the task changes $(rm_reason_text "$p"), its generator or a file beside it ($(rm_reason_text "$(head -n 1 "$gens")"), run by: $(rm_reason_text "$cmd")): the human merges the PR"
     return 1
   }
   return 0
@@ -1194,7 +1195,7 @@ rm_genlib_claims() {
   return 0
 }
 rm_gate_scope() {
-  local code path additive owner_t added
+  local code path additive owner_t added shown
   normalize_paths "$(rm_task_value Paths)" > "$TXROOT/merge-allowed" || { RM_REASON='Invalid claim Paths'; return 1; }
   # Regions (UAK-204): a file held only by regions is not a whole path; its lines are checked by rm_region_check.
   local tab; tab=$(printf '\t'); : > "$TXROOT/merge-region-files"
@@ -1338,24 +1339,26 @@ rm_gate_scope() {
         # The generated files let in by their command, for the record of the merge (Generated-Accepted:).
         RM_GEN_ACCEPTED=$(cut -f 1 "$TXROOT/merge-generated" | tr '\n' ' ' | sed 's/ $//')
         return 0;;
-    regionfile) RM_REASON="Region claim on $path: regions allow editing lines of the file, not adding, deleting, renaming it or changing its mode (claim it whole)"; return 1;;
+    regionfile) RM_REASON="Region claim on $(rm_reason_text "$path"): regions allow editing lines of the file, not adding, deleting, renaming it or changing its mode (claim it whole)"; return 1;;
     newline) RM_REASON='Path with newline not supported'; return 1;;
-    shared) RM_REASON="Shared resource/CI needs a human: $path"; return 1;;
+    shared) RM_REASON="Shared resource/CI needs a human: $(rm_reason_text "$path")"; return 1;;
   esac
   added=no; [ "$code" != added ] || added=yes
+  # The verdict reads the raw name; only what the reason shows of it is cleaned (UAK-323).
+  shown=$(rm_reason_text "$path")
   if printf '%s' "$path" | grep -Eq '(^|/)(__pycache__|node_modules|\.pytest_cache|\.next|dist|build|target|\.gradle)/|\.pyc$|\.class$|(^|/)\.DS_Store$'; then
-    RM_REASON="Generated file committed: $path. Remove it from the branch (git rm -r --cached $path), add the pattern to .gitignore, push, and ask for review again"
+    RM_REASON="Generated file committed: $shown. Remove it from the branch (git rm -r --cached $shown), add the pattern to .gitignore, push, and ask for review again"
   elif [ "$added" = yes ] && owner_t=$(rm_path_owner "$path") && [ -n "$owner_t" ] &&
        case "$(field "$TX/tasks/$(printf '%s' "$owner_t" | sed "s/^ (Paths of //;s/)\$//").md" State)" in INTEGRATED|CANCELLED) false;; *) true;; esac; then
     # Only while that task is still to merge: "merge it first" for an integrated task loops (audit, Oct 2026).
     # A stacked branch carries a dependency's new file. Why (Hacktoberfest): HACK-010 and HACK-021 merged their
     # dependency's branch, and its fixture went to the human queue as this task's file.
     owner_t=${owner_t#' (Paths of '}; owner_t=${owner_t%')'}
-    RM_REASON="New file outside Paths: $path belongs to $owner_t (its Paths), carried by a branch merge. Merge $owner_t first, then git merge --no-edit origin/$BASE here and uak merge $ID again"
+    RM_REASON="New file outside Paths: $shown belongs to $owner_t (its Paths), carried by a branch merge. Merge $owner_t first, then git merge --no-edit origin/$BASE here and uak merge $ID again"
   elif [ "$added" = yes ]; then
-    RM_REASON="New file outside Paths: $path. Move it into the task's Paths, or a human adds its dir to Additive-Paths in PROJECT.md (new files there need no reservation)"
+    RM_REASON="New file outside Paths: $shown. Move it into the task's Paths, or a human adds its dir to Additive-Paths in PROJECT.md (new files there need no reservation)"
   else
-    RM_REASON="Edits a file outside Paths: $path$(rm_path_owner "$path"). Revert that file on the branch (git checkout origin/$BASE -- $path), or the human merges the PR"
+    RM_REASON="Edits a file outside Paths: $shown$(rm_path_owner "$path"). Revert that file on the branch (git checkout origin/$BASE -- $shown), or the human merges the PR"
   fi
   return 1
 }
@@ -1771,22 +1774,22 @@ rm_generated_check() {
     gp=${line%%$'\t'*}; cmd=${line#*$'\t'}
     git -C "$RM_BUILD" ls-files --others --exclude-standard > "$TXROOT/gen-before" 2>/dev/null
     (cd "$RM_BUILD" && { uak_caller_ssh 2>/dev/null || :; } && PATH="${RM_GATE_PATH:-$PATH}" UAK_MAIN_CHECKOUT="${RM_MAIN:-}" UAK_PORT="${RM_GATE_PORT:-}" bash -c "$cmd" < /dev/null) > "$TXROOT/gate-generated.log" 2>&1 ||
-      { RM_REASON="Generated file $gp: its command failed or is missing ($cmd)$(rm_gate_log generated)"; return 1; }
+      { RM_REASON="Generated file $(rm_reason_text "$gp"): its command failed or is missing ($(rm_reason_text "$cmd"))$(rm_gate_log generated)"; return 1; }
     [ "$(git -C "$RM_BUILD" rev-parse HEAD 2>/dev/null)" = "$head0" ] && git -C "$RM_BUILD" diff --cached --quiet ||
-      { RM_REASON="Generated file $gp: its command ($cmd) moved HEAD or staged changes"; return 1; }
+      { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) moved HEAD or staged changes"; return 1; }
     git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/gen-before" > "$TXROOT/gen-after" || :
     fresh=$(head -n 5 "$TXROOT/gen-after" | tr '\n' ' ')
-    [ -z "$fresh" ] || { RM_REASON="Generated file $gp: its command ($cmd) left untracked files: ${fresh% }"; return 1; }
+    [ -z "$fresh" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) left untracked files: $(rm_reason_text "${fresh% }")"; return 1; }
     changed=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | head -n 5 | tr '\n' ' ')
     [ -z "$changed" ] || {
       case "$changed" in
-        "$gp ") RM_REASON="Generated file $gp differs from what its command produces ($cmd): run it and commit the result";;
-        *) RM_REASON="Generated file $gp: its command ($cmd) changed other files too: ${changed% }";;
+        "$gp ") RM_REASON="Generated file $(rm_reason_text "$gp") differs from what its command produces ($(rm_reason_text "$cmd")): run it and commit the result";;
+        *) RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed other files too: $(rm_reason_text "${changed% }")";;
       esac
       return 1
     }
     git -C "$RM_BUILD" ls-files --error-unmatch -- "$gp" > /dev/null 2>&1 ||
-      { RM_REASON="Generated file $gp is not in the merge result (a deletion is the human's)"; return 1; }
+      { RM_REASON="Generated file $(rm_reason_text "$gp") is not in the merge result (a deletion is the human's)"; return 1; }
   done < "$TXROOT/merge-generated"
   return 0
 }
@@ -2194,6 +2197,29 @@ rm_train_max() {
 }
 rm_nth() { local n=$1; shift; printf '%s\n' "$@" | sed -n "${n}p"; }
 rm_count() { printf '%s\n' "$@" | grep -c . | tr -d ' '; }
+# rm_reason_text TEXT: TEXT from outside the kit (a file name, a generated file's command, a check's name or what the forge
+# answered, what regions.py printed) as a gate reason may show it, cleaned the way rm_gate_log cleans a line: CR and LF
+# spaces (one_line), then the kit's one cleaner (lib/untrusted.sh, uak_clean, no cut: a control byte, a bad byte or a
+# hidden character is one "?", a tab a space), then a backtick a quote (a pair on the card marks the gate's own command)
+# and "(log: " without its colon (both readers drop a "(log: …)" note up to its ")"). A text with none of those comes out
+# byte for byte as it came, so every reason with an ordinary name is main's. When the cleaner cannot run (exit 3: an awk
+# that reads characters) or fails, a fixed text stands in its place, never the raw text; status 0 either way. The caller
+# decides on the raw text and passes only what it shows. Why (UAK-261, round 4): six reasons still showed a name an agent
+# chose as it came, and a file named like one plain kit command between two backticks reached the card as the gate's.
+rm_reason_text() {
+  local t rc
+  if t=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && one_line "$1" | uak_clean 0; } 2>/dev/null); then
+    printf '%s' "$t" | LC_ALL=C tr '`' "'" | LC_ALL=C sed 's/(log: /(log /g'
+    return 0
+  else
+    rc=$?
+  fi
+  case "$rc" in
+    3) printf '%s' "(not shown: this machine's awk reads characters, not bytes, so the kit cannot clean it)";;
+    *) printf '(not shown: the kit'"'"'s cleaner of untrusted text failed, exit %s)' "$rc";;
+  esac
+  return 0
+}
 # The tasks of the next candidate, in order, the head ($ID) always one of them. A task joins when it is in REVIEW, its
 # current tip has its approval, its dependencies are INTEGRATED (one that depends on another task of the train waits for
 # the next candidate) and the merge would be allowed today: as the identity that queued it when it waits in the queue, or
