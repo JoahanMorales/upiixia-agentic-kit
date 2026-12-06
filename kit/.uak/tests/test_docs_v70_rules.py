@@ -99,6 +99,12 @@ PROTOCOL_FACTS = (
     ("gives `--reason` in every mode", "say why $ID is recorded without a review"),
     ("`recorded INTEGRATED without a review by NAME`", "recorded INTEGRATED without a review by $HUMAN"),
     ("`merged by NAME over the reject of R`", "merged by $HUMAN over the reject of $RM_REJECTER"),
+    # The lines of DECISIONS.md by mode (integrate_unreviewed_record): marathon writes its line in every case, sprint only
+    # when no reject's line was written (INT_DEC empty), so over a reject sprint has one line and marathon two.
+    ("in sprint one line", '[ "$1" = yes ] && [ -z "${INT_DEC:-}" ]'),
+    ("in marathon the first line is written in every case, so over a reject both are", 'if [ -n "$marathon" ] || { [ "$1" = yes ] && [ -z "${INT_DEC:-}" ]; }; then'),
+    ("`integrate_approved_ancestor`", "integrate_approved_ancestor() {"),
+    ("when N is not 0; `uak metrics`", '[ "${N:-0}" -eq 0 ] ||'),
     # UAK-288 (review-merge.sh): the review after the merge.
     ("`review_after_merge`", "review_after_merge() {"),
     ("`Reviewed-After-Merge: approve by NAME at SHA (TIME)`", 'line="$v by $AGENT at $sha7 ($NOW)"'),
@@ -170,6 +176,8 @@ def mutations(text, cond):
         ("a reject moves the task back", swap("; cause C; follow-up ID`", "; cause C; the task goes back to REVIEW`")),
         ("a function the engine lacks", swap("`review_after_merge`", "`review_after_the_merge`")),
         ("the debt counted nowhere", swap("`uak doctor`", "`uak garden`")),
+        ("the reason written once in every mode", swap("in marathon the first line is written in every case, so over a reject both are", "in marathon too one line is written")),
+        ("a reject over which sprint writes two lines", swap("in sprint one line,", "in sprint two lines,")),
         ("a field the engine does not write", swap("`unreviewed_open`", "`unreviewed_now`")),
         ("another condition", swap(cond, cond.replace("a human, with --reason", "any agent"))),
     ]
