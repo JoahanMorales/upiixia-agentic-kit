@@ -1,0 +1,10 @@
+# codex-mac
+Agent: codex-mac
+Started: 1796543962
+Events: 1
+Events-Since-Checkpoint: 0
+Checkpoints: 1
+Sessions: 1
+Last-Checkpoint: 1796543962
+Last-Session: stable
+Updated: 1796543962
