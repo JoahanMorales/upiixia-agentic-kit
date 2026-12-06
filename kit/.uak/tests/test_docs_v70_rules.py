@@ -37,17 +37,22 @@ class Pkg:
         self.bin = self.package / ".uak/bin"
 
     def read(self, rel):
-        return (self.package / rel).read_text(encoding="utf-8")
+        """A file of the package as text: bytes decoded as UTF-8, line ends made LF (a Windows checkout may hold CRLF)."""
+        data = (self.package / rel).read_bytes().decode("utf-8")
+        return data.replace("\r\n", "\n")
 
     def lib(self):
-        """Every shell and Python file of the engine, by name: the code the documents are held to."""
+        """Every shell and Python file of the engine, by its name with `/` on every system (Windows paths use `\\`): the
+        code the documents are held to."""
         out = {}
         for path in sorted(self.bin.rglob("*")):
             if path.is_file() and "__pycache__" not in path.parts and path.suffix in ("", ".sh", ".py", ".tsv"):
                 try:
-                    out[str(path.relative_to(self.bin))] = path.read_text(encoding="utf-8")
+                    out[path.relative_to(self.bin).as_posix()] = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
                 except UnicodeDecodeError:
                     pass
+        expect("lib/done.sh" in out and "guard" in out and "lib/commands.tsv" in out,
+               "the engine's files are read: %s" % sorted(out)[:5])
         return out
 
 
@@ -137,7 +142,8 @@ def protocol_problems(pkg, text):
         if "`uak %s`" % place not in section:
             problems.append("the document does not name `uak %s` as a place the debt is counted" % place)
         for rel in files:
-            if "Reviewed-After-Merge" not in code.get(rel, ""):
+            expect(rel in code, "%s is a file of the engine" % rel)
+            if "Reviewed-After-Merge" not in code[rel]:
                 problems.append("%s does not read Reviewed-After-Merge: the document says it counts the debt" % rel)
     # The words of the condition (UAK-294) are the registry's.
     if condition(pkg) not in section:
@@ -279,9 +285,10 @@ def why_problems(pkg, why, root):
         for where, fragment in facts:
             if where.startswith("repo:"):
                 path = root / where[5:]
-                held = path.is_file() and fragment in path.read_text(encoding="utf-8", errors="replace")
+                held = path.is_file() and fragment in path.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
             else:
-                held = fragment in code.get(where, "")
+                expect(where in code, "%s is a file of the engine" % where)
+                held = fragment in code[where]
             if not held:
                 problems.append("%s: %s no longer holds %r, so the row is about nothing" % (key, where, fragment))
     return problems
