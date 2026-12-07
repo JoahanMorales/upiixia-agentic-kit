@@ -1,6 +1,5 @@
-# measured 2026-12-06 47685886380
-# round 1 on CI (run 47685886380): Linux 50.0 s, Windows 122.5 s, 1980 and 462 guard calls. Round 2 on CI: Windows 100 s for 574 calls (0.174 s a call).
-# round 3 (the floor, the mention shapes and their twins, the launcher differential): 5074 calls on Linux and macOS, 1071 on Windows; each maximum is the measured cost per call times the calls, an estimate until a CI run measures it: Linux 128 s (0.0253 s a call), Windows 186 s.
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 128 s, windows 186 s; macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (100)
+# measured 2026-12-06 47720152118
+# round 3 on CI (run 47720152118): Linux 99 s for 5074 guard calls, Windows 291 s for 1071 calls.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 99 s (entry kept at 160, the earlier estimate, macOS not measured yet), windows 291 s
 ci 160
-windows 233
+windows 364
