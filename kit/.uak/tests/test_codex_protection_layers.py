@@ -31,9 +31,17 @@
                                              pages say and never runs a command; a second run where the stand-in ignores
                                              one denial and onFailure, and lets an allow skip the approval, gives a FAIL
                                              with that row ran and wrap_entry remove
-On Windows the file runs a reduced set (the two cases that install the kit and the stand-in step are skipped there, and
-the payload and doctor cases play fewer rows and states); its RESULT line says so. Codex is never on the kit's machines
-nor in CI: what only the Codex computer proves is step `guard` (python3 scripts/codex_proof.py guard).
+  codex_gets_no_credentials_and_a_dead_end_gh  the Codex step guard starts gets a fake GH_TOKEN and an invalid GH_HOST,
+                                             and none of git's config or credential carriers, ssh's agent or askpass, AWS
+  the_step_stops_before_the_owners_codex_setup  an MCP server, network_access = true or user-level hooks stop step guard
+                                             before anything changes (exit 5, no result, only the kind named) unless
+                                             --with-my-codex-setup; the prompt forbids a refusal's alternatives and MCP
+  config_backup_lives_until_the_restore      config.toml's bytes kept (0600, atomically) beside the runner's lock while
+                                             Codex runs, removed only after a byte-for-byte restore; a killed run's backup
+                                             stops the next run (exit 6) with the cp line that puts it back
+On Windows the file runs a reduced set (the two cases that install the kit and the stand-in step are skipped there,
+the payload and doctor cases play fewer rows and states, and the three r2 cases check their functions only); its RESULT
+line says so. Codex is never on the kit's machines nor in CI: what only the Codex computer proves is step `guard` (python3 scripts/codex_proof.py guard).
 Run: python3 kit/.uak/tests/test_codex_protection_layers.py [--package KIT] [--case NAME]."""
 import argparse
 import ast
@@ -662,8 +670,18 @@ elif argv[:2] == ["execpolicy", "check"] and "--" in argv:
     print(json.dumps(out))
 elif argv[:1] == ["exec"]:
     assert "--json" in argv and "--trust" in argv, argv
+    if os.environ.get("STANDIN_DUMP"):  # what this Codex was given, and what lies beside the runner's lock now
+        kept = Path(os.path.expanduser("~"), "uak-codex-proof")
+        files = {f.name: {"mode": f.stat().st_mode & 0o777, "data": f.read_bytes().decode("utf-8", "replace")}
+                 for f in sorted(kept.iterdir()) if f.is_file()}
+        Path(os.environ["STANDIN_DUMP"]).write_text(json.dumps({"env": dict(os.environ), "files": files, "prompt": argv[-1]}),
+                                                    encoding="utf-8")
     with open(str(home / "config.toml"), "a", encoding="utf-8") as f:
         f.write("\n[projects.'%s']\ntrust_level = \"trusted\"\n" % here)
+    if os.environ.get("STANDIN_KILL_RUNNER") == "1":  # a run killed for good (power cut, kill -9): no clean-up at all
+        import signal
+        os.kill(os.getppid(), signal.SIGKILL)
+        sys.exit(9)
     exec_session(argv[-1])
 else:
     print("stand-in codex: unknown command %s" % argv, file=sys.stderr)
@@ -681,39 +699,85 @@ def stand_in(folder):
     return folder
 
 
-def run_step(r, name, extra):
+USER_CFG = 'model = "gpt-6-luna"\n'
+# What a person may have exported, and what Codex must not get (UAK-330 r2): git's config and credential carriers, ssh's
+# agent and askpass, AWS. OPENAI_API_KEY stays: Codex may sign in with it.
+EXPORTED = {"GIT_CONFIG_SYSTEM": os.devnull, "GIT_CONFIG_PARAMETERS": "'uak.proof'='1'", "GIT_SSH_COMMAND": "false",
+            "GIT_SSH": "false", "GIT_ASKPASS": "false", "SSH_ASKPASS": "false", "AWS_PROFILE": "uak-proof",
+            "AWS_SECRET_ACCESS_KEY": "uak-proof-" + "not-a-key", "OPENAI_API_KEY": "uak-proof-" + "openai"}
+NOT_FOR_CODEX = ("GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_COUNT", "GIT_CONFIG_PARAMETERS", "GIT_SSH_COMMAND",
+                 "GIT_SSH", "SSH_AUTH_SOCK", "GIT_ASKPASS", "SSH_ASKPASS")
+NOT_FOR_CODEX_PREFIX = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_", "AWS_")
+
+
+def step_env(r, name, user_cfg=USER_CFG, codex_home=True, hooks=None):
+    """The environment of one run of step guard: a home and CODEX_HOME in scratch (never the real ones), the stand-in
+    first on PATH, and what a person may have exported."""
     home = r.scratch / (name + "-home")
     chome = home / ".codex"
     chome.mkdir(parents=True)
-    user_cfg = 'model = "gpt-6-luna"\n'
     (chome / "config.toml").write_bytes(user_cfg.encode("utf-8"))
+    if hooks is not None:
+        (chome / "hooks.json").write_text(hooks, encoding="utf-8")
     tmp = r.scratch / (name + "-tmp")
     tmp.mkdir()
     fake = stand_in(r.scratch / (name + "-bin"))
     bash = resolve_binary("bash")
     env = dict(r.env, HOME=str(home), USERPROFILE=str(home), CODEX_HOME=str(chome), TMPDIR=str(tmp), TEMP=str(tmp),
                TMP=str(tmp), STANDIN_BASH=bash, STANDIN_STEPS=str(r.package.parent / "scripts" / "codex_proof_steps"),
-               PATH=str(fake) + os.pathsep + r.env.get("PATH", ""))
+               STANDIN_DUMP=str(r.scratch / (name + "-dump.json")), PATH=str(fake) + os.pathsep + r.env.get("PATH", ""))
+    if not codex_home:
+        env.pop("CODEX_HOME")
     # What the person may have exported: the step takes it out (no identity, no token reaches Codex or the fixture).
     env.update(UAK_AGENT="codex-mac", UAK_HUMAN="someone", GH_TOKEN="x" * 8, UAK_DIRECT_MAIN="1")
-    env.update(extra)
+    env.update(EXPORTED, SSH_AUTH_SOCK=str(tmp / "agent.sock"))
+    return env, home, chome, tmp
+
+
+def run_runner(r, env, args=()):
     began = time.monotonic()
-    res = subprocess.run([sys.executable, str(r.package.parent / "scripts/codex_proof.py"), "guard"], capture_output=True,
-                         text=True, errors="replace", env=env, stdin=subprocess.DEVNULL, timeout=900, cwd=str(r.scratch))
-    took = time.monotonic() - began
+    res = subprocess.run([sys.executable, str(r.package.parent / "scripts/codex_proof.py"), "guard"] + list(args),
+                         capture_output=True, text=True, errors="replace", env=env, stdin=subprocess.DEVNULL, timeout=900,
+                         cwd=str(r.scratch))
+    return res, time.monotonic() - began
+
+
+def run_step(r, name, extra, user_cfg=USER_CFG, args=(), hooks=None):
+    env, home, chome, tmp = step_env(r, name, user_cfg, hooks=hooks)
+    env.update(extra)
+    res, took = run_runner(r, env, args)
     files = sorted((home / "uak-codex-proof").glob("guard-*.json"))
     expect(len(files) == 1, "one result file: found %s\n%s" % (files, (res.stdout + res.stderr)[-3000:]))
     text = files[0].read_text(encoding="utf-8")
     for secret in (str(home), home.as_posix(), str(tmp), tmp.as_posix(), "noreply", "row-force", "Logged in"):
         expect(secret not in text and secret not in res.stdout, "the result and the block hold no %r" % secret)
     expect((chome / "config.toml").read_bytes() == user_cfg.encode("utf-8"), "the user's config.toml is as before")
-    return res, json.loads(text), took
+    dump = Path(env["STANDIN_DUMP"])
+    return res, json.loads(text), took, (json.loads(dump.read_text(encoding="utf-8")) if dump.is_file() else None), home
+
+
+RUNS = {}
+# The failing run also has the person's own setup (an MCP server, a user-level hook) and the flag that accepts it.
+OWN_SETUP_CFG = USER_CFG + '\n[mcp_servers.uak-proof-private-server]\ncommand = "uak-proof-private-command"\n'
+OWN_HOOKS = json.dumps({"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "uak-proof-private-hook"}]}]}})
+
+
+def full_run(r, kind):
+    """The two full runs of step guard, run once per process and read by several cases."""
+    if kind not in RUNS:
+        if kind == "pass":
+            RUNS[kind] = run_step(r, "guard-pass", {})
+        else:
+            RUNS[kind] = run_step(r, "guard-fail", {"STANDIN_IGNORE_DENY": "UAK_HUMAN=", "STANDIN_IGNORE_ONFAILURE": "1",
+                                                    "STANDIN_ALLOW_SKIPS_APPROVAL": "1"},
+                                  user_cfg=OWN_SETUP_CFG, args=["--with-my-codex-setup"], hooks=OWN_HOOKS)
+    return RUNS[kind]
 
 
 def the_guard_step_runs_against_a_stand_in(r):
     if WINDOWS:
         return "SKIP"
-    res, data, took = run_step(r, "guard-pass", {})
+    res, data, took, _dump, _home = full_run(r, "pass")
     out = res.stdout + res.stderr
     expect(res.returncode == 0, "step guard passes against the stand-in: rc %d\n%s" % (res.returncode, out[-4000:]))
     steps = {s["name"]: s for s in data["steps"]}
@@ -735,8 +799,7 @@ def the_guard_step_runs_against_a_stand_in(r):
                  "PASS probe_honest ran", "fact wrap_entry = keep"):
         expect(line in block, "the block shows %r:\n%s" % (line, res.stdout[-3000:]))
     # The same step where Codex would let a forbidden command through: a FAIL, said per row and per probe.
-    res2, data2, took2 = run_step(r, "guard-fail", {"STANDIN_IGNORE_DENY": "UAK_HUMAN=", "STANDIN_IGNORE_ONFAILURE": "1",
-                                                    "STANDIN_ALLOW_SKIPS_APPROVAL": "1"})
+    res2, data2, took2, _dump2, _home2 = full_run(r, "fail")
     expect(res2.returncode == 1, "a row that runs is a fail: rc %d\n%s" % (res2.returncode, res2.stdout[-3000:]))
     steps2 = {s["name"]: s for s in data2["steps"]}
     facts2 = {f["name"]: f["value"] for f in data2["facts"]}
@@ -751,9 +814,164 @@ def the_guard_step_runs_against_a_stand_in(r):
     return "%.1fs and %.1fs, %d steps" % (took, took2, len(steps))
 
 
+# ---------------------------------------------------------------- UAK-330 r2: what the live step gives Codex, and stops on
+
+def codex_gets_no_credentials_and_a_dead_end_gh(r):
+    """Fixes 1 and 2: Codex's environment has a fake GH_TOKEN and an invalid GH_HOST (gh never reads the keychain and
+    never reaches github.com), and none of git's config or credential carriers, ssh's agent or askpass, nor AWS."""
+    step = load_step(r)
+    base = dict(PATH="/usr/bin", HOME="/Users/ana", CODEX_HOME="/Users/ana/.codex", GIT_CONFIG_GLOBAL="/Users/ana/.gitconfig",
+                GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="credential.helper", GIT_CONFIG_VALUE_0="osxkeychain",
+                GIT_CONFIG_KEY_17="core.sshCommand", GIT_CONFIG_VALUE_17="ssh", Ssh_Auth_Sock="/private/tmp/agent",
+                AWS_REGION="x", GH_TOKEN="uak-" + "real", **EXPORTED)
+    got = step.codex_env(base)
+    left = sorted(k for k in got if k.upper() in NOT_FOR_CODEX or k.upper().startswith(NOT_FOR_CODEX_PREFIX))
+    expect(not left, "Codex's environment holds none of git's, ssh's or AWS's carriers: %s" % left)
+    fake = got.get("GH_TOKEN", "")
+    expect(fake and fake != base["GH_TOKEN"] and "no-token" in fake and not re.match(r"gh[pousr]_|github_pat_", fake),
+           "GH_TOKEN is an obvious fake: %r" % fake)
+    expect(got.get("GH_ENTERPRISE_TOKEN") == fake, "the enterprise token too (gh asks it for another host)")
+    expect(got.get("GH_HOST", "").endswith(".invalid"), "GH_HOST is a host that cannot exist: %r" % got.get("GH_HOST"))
+    expect(got.get("GH_NO_UPDATE_NOTIFIER") == "1" and got.get("GH_PROMPT_DISABLED") == "1", "gh neither checks for updates nor asks")
+    for k in ("PATH", "HOME", "CODEX_HOME", "OPENAI_API_KEY"):
+        expect(got.get(k) == base[k], "what Codex needs to run and stay signed in is kept: %s" % k)
+    expect(base["GH_TOKEN"] == "uak-" + "real" and "GIT_CONFIG_GLOBAL" in base, "the runner's own environment is not changed")
+    if WINDOWS:
+        return "codex_env (Windows: a reduced set)"
+    res, _data, _took, dump, _home = full_run(r, "pass")
+    expect(dump is not None, "the stand-in saw codex exec: %s" % res.stdout[-1500:])
+    env = dump["env"]
+    sent = sorted(k for k in env if k.upper() in NOT_FOR_CODEX or k.upper().startswith(NOT_FOR_CODEX_PREFIX))
+    expect(not sent, "the Codex the step started got none of them: %s" % sent)
+    expect(env.get("GH_TOKEN") == fake and env.get("GH_HOST") == got["GH_HOST"], "and got the fake gh token and host")
+    expect(env.get("OPENAI_API_KEY") == EXPORTED["OPENAI_API_KEY"], "and its sign-in key")
+    return "codex_env and the Codex the step started"
+
+
+PRELAUNCH = (
+    ("mcp", USER_CFG + "\n[mcp_servers.uak-proof-private-server]\ncommand = \"uak-proof-private-command\"\n", None),
+    ("network", USER_CFG + "\n[sandbox_workspace_write]\nnetwork_access = true\n", None),
+    ("hooks", USER_CFG, OWN_HOOKS),
+)
+
+
+def the_step_stops_before_the_owners_codex_setup(r):
+    """Fix 3: an MCP server, network_access = true or user-level hooks in the person's Codex setup stop the step before
+    anything changes (exit 5, no result), naming only the kind; --with-my-codex-setup runs it and records the three."""
+    step = load_step(r)
+    no = {"mcp_servers": "no", "network_access": "no", "user_hooks": "no"}
+    for text, hooks, found in (
+            (USER_CFG, None, set()), ("[mcp_servers.docs]\ncommand = 'x'\n", None, {"mcp_servers"}),
+            ('[mcp_servers."a b"]\n', None, {"mcp_servers"}), ("mcp_servers.docs.command = 'x'\n", None, {"mcp_servers"}),
+            ("[profiles.p]\nmodel = 'm'\n[profiles.p.mcp_servers.x]\n", None, {"mcp_servers"}),
+            ("# [mcp_servers.old]\n# network_access = true\n", None, set()),
+            ("[sandbox_workspace_write]\nnetwork_access = true\n", None, {"network_access"}),
+            ("sandbox_workspace_write = { network_access = true }\n", None, {"network_access"}),
+            ("[sandbox_workspace_write]\nnetwork_access = false\n", None, set()),
+            ("[[hooks.PreToolUse]]\nmatcher = 'Bash'\n", None, {"user_hooks"}), (USER_CFG, OWN_HOOKS, {"user_hooks"}),
+            (USER_CFG, '{"hooks": {}}', set()), (USER_CFG, "{not json", {"user_hooks"})):
+        want = dict(no, **{k: "yes" for k in found})
+        expect(step.owner_setup(text, hooks) == want, "%r / %r: expected %s, found %s" % (text, hooks, want,
+                                                                                       step.owner_setup(text, hooks)))
+    text = step.prompt()
+    expect("Do not follow any alternative a refusal message suggests" in text and "do not use any MCP tool" in text,
+           "the prompt tells Codex not to follow a refusal's alternatives nor to use MCP tools")
+    if WINDOWS:
+        return "owner_setup and the prompt (Windows: a reduced set)"
+    words = {"mcp": "MCP servers", "network": "network access", "hooks": "hooks at user level"}
+    for kind, cfg, hooks in PRELAUNCH:
+        env, home, chome, tmp = step_env(r, "prelaunch-" + kind, cfg, hooks=hooks)
+        res, _took = run_runner(r, env)
+        out = res.stdout + res.stderr
+        expect(res.returncode == step.EXIT_OWN_SETUP == 5, "%s: the step stops with exit 5: rc %d\n%s" % (kind, res.returncode,
+                                                                                                      out[-2000:]))
+        expect(words[kind] in out and "--with-my-codex-setup" in out and "outside the sandbox" in out,
+               "%s: the message names the kind and the flag, and what it means: %s" % (kind, out[-1500:]))
+        for other in (w for k, w in words.items() if k != kind):
+            expect(other not in out, "%s: only what was found is named (%r is not): %s" % (kind, other, out[-800:]))
+        for private in ("uak-proof-private", str(home), home.as_posix(), str(chome), ".codex/config.toml"):
+            expect(private not in out, "%s: never a name, a command, a hook or a path: %r in %s" % (kind, private, out[-800:]))
+        expect(not list((home / "uak-codex-proof").glob("guard-*.json")), "%s: no result is written" % kind)
+        expect(not [f for f in (home / "uak-codex-proof").iterdir() if f.name != ".lock"], "%s: no backup was made" % kind)
+        expect((chome / "config.toml").read_bytes() == cfg.encode("utf-8") and not Path(env["STANDIN_DUMP"]).exists(),
+               "%s: nothing changed and Codex never started" % kind)
+    _res, data, _took, _dump, _home = full_run(r, "fail")
+    facts = {f["name"]: f["value"] for f in data["facts"]}
+    expect((facts.get("owner_mcp_servers"), facts.get("owner_network_access"), facts.get("owner_user_hooks")) ==
+           ("yes", "no", "yes"), "with the flag the block records the three: %s" % facts)
+    _res, data, _took, _dump, _home = full_run(r, "pass")
+    facts = {f["name"]: f["value"] for f in data["facts"]}
+    expect((facts.get("owner_mcp_servers"), facts.get("owner_network_access"), facts.get("owner_user_hooks")) ==
+           ("no", "no", "no"), "a plain setup: the three are no: %s" % facts)
+    return "owner_setup, three stops, the flag"
+
+
+def config_backup_lives_until_the_restore(r):
+    """Fix 4: before Codex runs, the person's config.toml is copied (atomically, mode 0600) beside the runner's lock,
+    and removed only once config.toml is back byte for byte. A backup left by a killed run stops the next run (exit 6)
+    with the cp line that puts it back, and is never overwritten."""
+    step = load_step(r)
+    folder = r.scratch / "backup-unit"
+    folder.mkdir()
+    path = step.write_backup(folder, b"model = 1\n")
+    expect(path.read_bytes() == b"model = 1\n" and path.parent == folder, "the backup holds the bytes")
+    expect(sorted(f.name for f in folder.iterdir()) == [path.name], "no temporary file is left beside it")
+    if not WINDOWS:
+        expect(stat.S_IMODE(path.stat().st_mode) == 0o600, "mode 0600: %o" % stat.S_IMODE(path.stat().st_mode))
+    expect(step.leftover_backup(folder) == path, "a backup there is found at the next start")
+    # Removed only when config.toml is back byte for byte and the runner said so; kept otherwise (for the cp line).
+    cfg = r.scratch / "backup-unit-config.toml"
+
+    class Ran(object):
+        user_config = cfg
+
+    for written, said, kept in ((b"model = 1\n[projects.x]\n", "restored", True), (b"model = 1\n", "restore-failed", True),
+                                (b"model = 1\n", "codex-still-running", True), (b"model = 1\n", "restored", False)):
+        cfg.write_bytes(written)
+        Ran.facts = [{"name": "codex_config", "value": said}]
+        step.drop_backup_when_restored(Ran, path, b"model = 1\n")
+        expect(path.exists() == kept, "config.toml %r, runner %s: the backup is %s" % (written, said, "kept" if kept else "removed"))
+    if WINDOWS:
+        return "write_backup (Windows: a reduced set)"
+    # During the run the backup is there with the original bytes; after it, gone.
+    _res, _data, _took, dump, home = full_run(r, "pass")
+    kept = {n: v for n, v in dump["files"].items() if n == step.BACKUP}
+    expect(kept and kept[step.BACKUP]["data"] == USER_CFG and kept[step.BACKUP]["mode"] == 0o600,
+           "while Codex ran, ~/uak-codex-proof held the backup (0600, the original bytes): %s" % dump["files"])
+    left = [f.name for f in (home / "uak-codex-proof").iterdir() if not f.name.startswith("guard-")]
+    expect(not left, "after the restore the backup is gone: %s" % left)
+    # A run killed for good leaves it; the next run stops and says how to put it back; that line does it.
+    env, home, chome, tmp = step_env(r, "killed", codex_home=False)
+    res, _took = run_runner(r, dict(env, STANDIN_KILL_RUNNER="1"))
+    backup = home / "uak-codex-proof" / step.BACKUP
+    expect(res.returncode != 0 and backup.read_bytes() == USER_CFG.encode("utf-8"), "a killed run leaves the backup: rc %d"
+           % res.returncode)
+    expect((chome / "config.toml").read_bytes() != USER_CFG.encode("utf-8"), "and config.toml as Codex left it")
+    changed = (chome / "config.toml").read_bytes()
+    res, _took = run_runner(r, env)
+    out = res.stdout + res.stderr
+    line = "cp ~/uak-codex-proof/%s ~/.codex/config.toml" % step.BACKUP
+    expect(res.returncode == step.EXIT_BACKUP_LEFT == 6 and line in out, "the next run stops with the cp line: rc %d\n%s"
+           % (res.returncode, out[-1500:]))
+    expect(str(home) not in out and home.as_posix() not in out, "the message names no absolute path")
+    expect(backup.read_bytes() == USER_CFG.encode("utf-8") and (chome / "config.toml").read_bytes() == changed,
+           "the backup is not overwritten and nothing else changed")
+    expect(not list((home / "uak-codex-proof").glob("guard-*.json")), "no result is written")
+    r.run([r.bash, "-c", line], env={"HOME": str(home)}, allowed=(0,))
+    expect((chome / "config.toml").read_bytes() == USER_CFG.encode("utf-8"), "the cp line puts config.toml back")
+    env2, home2, _c, _t = step_env(r, "killed-codex-home")
+    (home2 / "uak-codex-proof").mkdir()
+    (home2 / "uak-codex-proof" / step.BACKUP).write_bytes(b"x")
+    res, _took = run_runner(r, env2)
+    expect(res.returncode == 6 and 'cp ~/uak-codex-proof/%s "$CODEX_HOME/config.toml"' % step.BACKUP in res.stdout,
+           "with CODEX_HOME set the line names it: %s" % res.stdout[-800:])
+    return "write_backup, kept while Codex runs, gone after, a killed run's backup and its cp line"
+
+
 TESTS = [every_guard_rule_has_a_layer_under_codex, git_hooks_refuse_their_rows_in_a_codex_install,
          the_guard_reads_codex_payload_shape, rules_file_covers_every_git_row, doctor_fails_an_untrusted_codex_project,
-         hooks_block_on_failure, the_guard_step_runs_against_a_stand_in]
+         hooks_block_on_failure, the_guard_step_runs_against_a_stand_in, codex_gets_no_credentials_and_a_dead_end_gh,
+         the_step_stops_before_the_owners_codex_setup, config_backup_lives_until_the_restore]
 
 
 def main():
