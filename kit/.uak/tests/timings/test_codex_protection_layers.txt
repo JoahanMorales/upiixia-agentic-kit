@@ -1,0 +1,3 @@
+# first guess, to be measured on CI
+ci 120
+windows 40

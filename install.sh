@@ -565,6 +565,12 @@ if has codex; then
   putmcp "$kit/.uak/settings/codex.$mode.toml" "$target/.codex/config.toml"
   put "$kit/.codex/hooks.json" "$target/.codex/hooks.json"
 fi
+# uak-region:begin codex-rules
+# Codex's second refusal layer beside its hooks (UAK-330): .codex/rules/uak.rules forbids the common spellings of the
+# guard's git rows (and sudo, pkill -f, .env reads, publishing, gh pr merge) with no hook involved. Codex reads a project's
+# rules, like its hooks, only once the person trusts the project (doctor says how).
+! has codex || put "$kit/.codex/rules/uak.rules" "$target/.codex/rules/uak.rules"
+# uak-region:end codex-rules
 ! has gemini || putmcp "$kit/.gemini/settings.json" "$target/.gemini/settings.json"
 case "$mode" in sprint) skip_agent=security-reviewer;; *) skip_agent=-;; esac
 for h in codex cursor gemini; do # the same subagents as .claude/agents, minus the other mode's
