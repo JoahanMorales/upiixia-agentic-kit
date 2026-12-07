@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796601389
+Updated: 1796605226
 AVAILABLE: UAK-327 UAK-330 UAK-333 
 CLAIMED: UAK-331 
 BLOCKED: -
@@ -10,7 +10,7 @@ INTEGRATED: (290; last 12) ... UAK-317 UAK-318 UAK-319 UAK-320 UAK-321 UAK-322 U
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
 Claims (first 24; status --task ID shows detail):
-UAK-326 | REVIEW | kit-a79 | until 1796682423
+UAK-326 | REVIEW | kit-a79 | until 1796691626
 UAK-331 | CLAIMED | kit-a77 | until 1796576195 (EXPIRED: release --expired --read-summary TOKEN)
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
