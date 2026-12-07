@@ -371,3 +371,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1796575824 | deadline lease/UAK-309/1796568585 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796576455 | deadline lease/UAK-331/1796576195 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796576455 | deadline lease/UAK-332/1796576212 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1796651546 | extend UAK-330 | kit-a81 | +kit/.uak/bin/lib/workspace.js | Why: doctor's two new Codex trust FAIL lines need their Spanish in NOTES (test_setup_guide spanish_journey_has_no_english, red in CI run 47819692566)
