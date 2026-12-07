@@ -1,3 +1,4 @@
-# estimated 2026-12-07 from the local call count: 368 guard calls one at a time on Linux (33 s on the arm64 machine of the author), 100 on Windows (each row once, every third refused row; about 0.5 s a call there as in test_guard_command_words)
-ci 60
-windows 65
+# measured 2026-12-07 47799177644
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 20.2 s (47799177644), macos 34.0 s (47799177644), windows 42.2 s (47799173260; 35.5 s in 47799177644)
+ci 43
+windows 53
