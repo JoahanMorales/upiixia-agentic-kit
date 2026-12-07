@@ -1767,12 +1767,195 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
   SW=${SW%"$NL"}
 }
 
+# UAK-327: the kit's git hooks (pre-commit's secret scan, commit-msg's check of AI lines, pre-push's refusal of the base
+# and claims branches) run only through core.hooksPath. Why (follow-up 86, played again on 2026-12-06): --no-verify was
+# refused, but `git -c core.hooksPath=/dev/null push`, `git config core.hooksPath /dev/null`, `git
+# --config-env=core.hooksPath=VAR …` and `GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath … git commit` turned them
+# off and passed. Read on the words of shell_words (UAK-325), one segment a line, the key in any letter case (git reads
+# keys so). A word that ends in git (git, /usr/bin/git, GIT, g\it, the !git of an alias, git.exe) or holds a $ starts
+# git's words. Returns 0 (the hooks go off) for:
+#   git's own -c of the key, with any value or none (-cKEY too, after -C, --git-dir and other options; the value of a
+#   -c alias.X=… is read as git's words again), --config-env of it (= or a blank), git clone -c / --config of it;
+#   git config that sets it to anything but the kit's own folder alone, written plainly or in one pair of quotes
+#   (.githooks or .uak/githooks, as doctor --fix and wt set it), unsets it, adds to it or replaces it (any scope,
+#   --file, the set and unset subcommands, a value the shell reads as empty), renames or removes the section core (to
+#   or from), or edits the file (-e, edit); long options as git abbreviates them;
+#   a key the guard cannot read where it may be this one: a -c or git config key with a $, a brace or a glob (xargs
+#   -I{} too), a dynamic word among git's own options, or xargs feeding git, in a command that names the key;
+#   GIT_CONFIG_KEY_N or GIT_CONFIG_PARAMETERS (any letter case: Windows reads names so) set in a command that names
+#   the key or holds text made at run time ($, a brace, a glob, xargs), or appended to (+=); a bare name counts too
+#   (printf -v, read, export), except after unset or env -u, and, outside code (level 1), in a segment of grep, rg,
+#   echo or printenv, which only mention it.
+# Not covered (HONEST LIMIT; the gate and CI are the second look): GIT_CONFIG_GLOBAL or GIT_CONFIG_SYSTEM (or HOME,
+# XDG_CONFIG_HOME) pointing at another file, include.path and includeIf, a config file written by other means (a
+# redirection, an editor, sed -i), a script file that runs git (bash f.sh, make, an alias or a function defined
+# earlier), a variable whose name is made at run time (UAK-326 asks where it reads one), and a program that runs its
+# stdin or its words without a -c (a here-document into su, parallel).
+# Cost: a case on the words; past it builtins only (one here-string), and only for a command whose words name the key,
+# config, GIT_CONFIG_ or a -c with a $, a brace or a glob.
+hooks_path_off() { # $1 the words of a command's segments (shell_words), one segment a line; $2 the text read; $3 the levels
+  case "$1" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_*|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*-c*[\$\{\}\*\?\[]*) ;; *) return 1;; esac
+  local t=$1 raw=${2-} lv=${3:-1} l x y r st an mv anc= hp= gn= gx= td= xa= eq= sub wr rd ed sec pc np p1 hit val aft dd fw pw
+  local end=$'\001' P_HP='[Cc][Oo][Rr][Ee].[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]' P_G='[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_'
+  case "$t" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*) hp=1;; esac
+  case " $t " in *[[:space:]/]xargs[[:space:]]*) xa=1;; esac
+  case "$raw" in *"''"*|*'""'*) eq=1;; esac
+  while IFS= read -r l; do
+    case "$l" in *[Gg][Ii][Tt]*|*'$'*) ;; *) continue;; esac
+    set -f; set -- $l "$end"; set +f
+    st=0 fw=$1 pw= mv=
+    while [ "$#" -gt 0 ]; do
+      x=$1; shift
+      # The environment forms, in any state: NAME=…, NAME+=…, or the bare name, where no $, { or letter comes before it.
+      case "$x" in *$P_G[KkPp]*)
+        y=${x%%$P_G[KkPp]*}
+        case "$y" in ''|*[!A-Za-z0-9_\$\{])
+          y=${x#"$y"}
+          case "${y%%[+=]*}" in $P_G[Kk][Ee][Yy]_*|$P_G[Pp][Aa][Rr][Aa][Mm][Ee][Tt][Ee][Rr][Ss])
+            if [ "$lv" = 1 ] && [ -z "$xa" ] && case "$fw" in grep|egrep|fgrep|rg|ag|ack|echo|printenv) true;; *) false;; esac; then :
+            else
+              case "$y" in
+                *+=*) gx=1;;
+                *=*) gn=1;;
+                *) case "$fw:$pw" in unset:*|*:-u|*:--unset) ;; *) gn=1;; esac;;
+              esac
+            fi;;
+          esac;;
+        esac;;
+      esac
+      case $st in
+        k|ke|kc)   # the key of -c, --config-env, clone's -c; a word that starts with - is read as an option again (git
+          # --work-tree -c -c KEY=V takes the first -c as its folder). An alias the command defines is git's words the
+          # guard does not follow to their end (td): -c alias.X=!CMD runs CMD, -c alias.X=WORDS runs git WORDS.
+          [ "$x" != "$end" ] || return 0
+          y=${x%%=*}
+          case "$y" in ''|*[\$\{\}\*\?\[]*|$P_HP) return 0;; esac
+          case "$x" in
+            -?*) if [ "$st" = kc ]; then st=c; else st=t; fi;;
+            *)
+              if [ "$st" = kc ]; then st=c pw=$x; continue; fi
+              case "$y" in [Aa][Ll][Ii][Aa][Ss].*)
+                td=1
+                case "$st:$x" in k:*=!*) st=0 pw=; set -- "${x#*=!}" "$@"; continue;; k:*=*) st=t pw=; set -- "${x#*=}" "$@"; continue;; esac;;
+              esac
+              st=t pw=$x; continue;;
+          esac;;
+        s)   # the value of -C, --git-dir, …: a word that starts with - is read as git's option
+          st=t
+          case "$x" in -*) ;; *) pw=$x; continue;; esac;;
+        fv) st=cf; if [ "$x" != "$end" ]; then pw=$x; continue; fi;;
+      esac
+      an=
+      case "$st:$x" in
+        *:"$end") an=1;;
+        c:*) ;;   # clone's words: a URL that ends in .git is no command
+        cf:*'$'*) case "$x" in *[Gg][Ii][Tt]) an=1;; esac;;
+        *:*[Gg][Ii][Tt]|*:*[Gg][Ii][Tt].[Ee][Xx][Ee]|*:*'$'*) an=1;;
+      esac
+      if [ "$st" = cf ]; then
+        # git config: its options and words (a word that ends in git counts as one of them before git's words start again)
+        if [ "$x" != "$end" ]; then
+          if [ -n "$dd" ]; then y=p
+          else
+            y=
+            case "$x" in
+              --) dd=1;;
+              -e|--ed*|-[!-ft]*e*) ed=1;;
+              --un*) wr=u;;
+              --rep*|--ad*) wr=${wr:-s};;
+              --ren*|--rem*) sec=1;;
+              --ge*|--li*|-l) rd=1;;
+              -f|--fil|--file|-t|--ty|--typ|--type|--bl*|--de*|--com*|--va*|--ur*) case "$x" in *=*) ;; *) st=fv;; esac;;
+              -*) ;;
+              *) y=p;;
+            esac
+          fi
+          if [ "$y" = p ]; then
+            if [ "$np" = 0 ] && [ -z "$sub$dd" ] && case "$x" in set|unset|get|list|edit|rename-section|remove-section|get-*) true;; *) false;; esac; then
+              sub=$x
+              case $x in set) wr=${wr:-s};; unset) wr=u;; edit) ed=1;; *-section) sec=1;; *) rd=1;; esac
+            else
+              np=$((np + 1)); [ "$np" != 1 ] || p1=$x
+              case "$x" in [Cc][Oo][Rr][Ee]|*[\$\{\}\*\?\[]*) pc=1;; esac
+              if [ -n "$val" ]; then aft=1
+              elif [ -n "$hit" ]; then val=$x
+              else case "$x" in $P_HP) hit=1;; esac
+              fi
+            fi
+          fi
+        fi
+        if [ -n "$an" ]; then
+          [ -z "$ed" ] || return 0
+          [ -z "$sec" ] || [ -z "$pc" ] || return 0
+          case "$p1" in *[\$\{\}\*\?\[]*) y=1;; *) y=;; esac
+          if [ -n "$hit$y" ]; then
+            [ "$wr" != u ] || return 0
+            if [ -n "$wr" ] || { [ -z "$sub$rd" ] && { [ "$np" -ge 2 ] || [ -n "$eq" ]; }; }; then
+              [ -z "$y$aft" ] || return 0
+              case "$val" in .githooks|.githooks/|.uak/githooks|.uak/githooks/|./.githooks|./.githooks/|./.uak/githooks|./.uak/githooks/) ;; *) return 0;; esac
+              # The folder alone: once in the text, a blank before it and a blank or a separator after it, or one pair
+              # of quotes around it (shell_words drops quotes, so '.githooks ' would read as the folder).
+              y=" $raw "; r=${y#*"$val"}
+              case "$y" in *"$val"*) ;; *) return 0;; esac
+              case "$r" in *"$val"*) return 0;; esac
+              y=${y%%"$val"*}
+              case "$y" in
+                *[[:space:]]\') case "$r" in \'[[:space:]\;\&\|\)\<\>]*) ;; *) return 0;; esac;;
+                *[[:space:]]\") case "$r" in \"[[:space:]\;\&\|\)\<\>]*) ;; *) return 0;; esac;;
+                *[[:space:]]) case "$r" in [[:space:]\;\&\|\)\<\>]*) ;; *) return 0;; esac;;
+                *) return 0;;
+              esac
+            fi
+          fi
+        fi
+      elif [ -z "$an" ]; then
+        case $st in
+          t)   # git's own options, before its subcommand
+            case "$x" in *[\{\}\*\?\[]*) td=1;; esac
+            case "$x" in
+              -c) st=k;;
+              -c?*) st=k; set -- "${x#-c}" "$@";;
+              --config-env) st=ke;;
+              --config-env=*) st=ke; set -- "${x#--config-env=}" "$@";;
+              -C|--git-dir|--work-tree|--namespace|--super-prefix|--attr-source) st=s;;
+              -p|-P|-h|-v|--paginate|--version|--help|--bare|--exec-path|--html-path|--man-path|--info-path|--*-pathspecs|--no-*|--*=*) ;;
+              -*) mv=1;;
+              [Cc][Oo][Nn][Ff][Ii][Gg]) st=cf sub= wr= rd= ed= sec= pc= np=0 p1= hit= val= aft= dd=;;
+              [Cc][Ll][Oo][Nn][Ee]) st=c;;
+              *) if [ -n "$mv" ]; then mv=; else st=o; fi;;
+            esac;;
+          c)   # git clone: its -c and --config (abbreviated too) set the new clone's config
+            case "$x" in
+              -c|--co|--con|--conf|--confi|--config) st=kc;;
+              --co*=*) st=kc; set -- "${x#*=}" "$@";;
+              -c?*) st=kc; set -- "${x#-c}" "$@";;
+            esac;;
+        esac
+      fi
+      [ "$x" != "$end" ] || break
+      if [ -n "$an" ]; then
+        [ "$st" != t ] || td=1
+        anc=1 st=t mv=
+      fi
+      pw=$x
+    done
+  done <<< "$t"
+  [ -z "$gx" ] || return 0
+  if [ -n "$gn" ]; then
+    [ -z "$hp$td$xa" ] || return 0
+    case "$t" in *[\$\{\}\*\?\[]*) return 0;; esac
+  fi
+  [ -z "$td" ] || [ -z "$hp" ] || return 0
+  [ -z "$xa" ] || [ -z "$hp" ] || [ -z "$anc" ] || return 0
+  return 1
+}
 check_bash() {
   # UAK-325: the payload's \t is a tab or the letters \ and t (JSON writes both alike). The rules' text keeps it as a
   # TAB, which every reader takes as a blank, as before, and shell_words also reads as the letters (gi\t is git); cmd,
   # as the other checks read it, has a space there, as norm_cmd writes it. \002 holds its place through norm_cmd.
   swt= swT=$'\t' swb='\'
   swfail="the guard could not read the words of this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
+  hpmsg="core.hooksPath set by this command (git -c, --config-env, git config, or GIT_CONFIG_KEY_N / GIT_CONFIG_PARAMETERS) turns the kit's git hooks off: like --no-verify, it skips the pre-commit secret scanner, and with it the commit-msg check of AI lines and pre-push's refusal of the base and claims branches. Run the command without it. If the hooks are broken or missing, bash .uak/bin/doctor --fix puts the kit's hooks back."
   # UAK-326 (round 2): a line continuation inside a word (a backslash, then the payload's \n, between two letters,
   # digits or _, or before the = or += of an assignment) is gone for the shell, which reads the word whole
   # (UAK_HU\<newline>MAN=1 is UAK_HUMAN=1); norm_cmd makes it a blank. When the joined text names one of the five names, the reading of the five names reads it joined
@@ -1799,7 +1982,7 @@ check_bash() {
   # remote branch delete, and `git push "--force"` passed.
   # Speed (Windows, a process costs 20-50 ms in Git Bash): each rule runs grep only when its words are in the
   # segment (case is a builtin), and a command with no quotes has no prose to strip.
-  rcmd=$cmd code=no SUBQ=
+  rcmd=$cmd code=no SUBQ= hpq=
   # Read once, here: the words of a command that runs text as code are read 3 levels deep (UAK-325), and its quoted
   # text is not prose (below).
   swl=1; if runs_code "$cmd"; then code=yes swl=3; fi
@@ -1856,6 +2039,7 @@ check_bash() {
     esac
   fi
   if [ "$code" = no ]; then
+    hpq=$rcmd   # UAK-327: the text before its prose is dropped (read again below when a word may run that prose)
     case "$cmd" in *'"'*'`'*|*'"'*'$('*) SUBQ=yes;; esac
     # Review of UAK-325: an escaped quote (\" outside single quotes, \' outside quotes or inside $'…') ends no quoted
     # text and an escaped $ or backtick starts no substitution, as the shell reads them, but strip_prose reads every
@@ -1974,7 +2158,7 @@ check_bash() {
   # UAK-326: a name the guard cannot read, assigned by one of these words (export $N=1), is read too.
   case "$swq" in *'$'*) case "$swq" in *export*|*declare*|*typeset*|*readonly*|*local*|*env*|*printf*|*eval*|*alias*) asd=1;; esac;; esac
   case "$swq" in *_*"{"*[,.]*"}"*|*"{"*_*[,.]*"}"*|*"{"*[,.]*_*"}"*|*"{"*[,.]*"}"*_*) asd=1;; esac   # a brace expansion may give a name
-  case "$asd$swq" in 1*|*git*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*|*"$swT"*|*push*|*reset*|*branch*|*worktree*|*clean*)
+  case "$asd$swq" in 1*|*git*|*[Gg][Ii][Tt]*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*-c*[\$\{\}\*\?\[]*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*|*"$swT"*|*push*|*reset*|*branch*|*worktree*|*clean*)
     bt_marks "$rcmd${swg:+$NL$swg}"; rule_segments "$rs"
     shell_words "$SEGS" "$swl" || block "$swfail"
     SEGS=$SW;;
@@ -2164,6 +2348,52 @@ check_bash() {
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
+  # UAK-327: a setting that turns the kit's git hooks off is refused like --no-verify (the reason names it, and doctor
+  # --fix), read by hooks_path_off on the words of every segment. Three more readings, each only for a command whose
+  # text names what it reads: the prose the rules drop, when a word of the command may run it (su -c '…', watch '…',
+  # env -S '…', git submodule foreach '…', a git alias); the text with every line continuation joined (core.hoo\<newline>
+  # ksPath is one word to the shell, a blank to norm_cmd); and a pipe into a shell that runs_code does not see (| env
+  # bash, UAK-326's aspc), with its here-document. Not on main's path: no rule above reads these texts.
+  [ -z "$asb" ] || ! hooks_path_off "$asb" "$cmd" "$swl" || block "$hpmsg"
+  hpk=
+  if [ -n "$hpq" ] && [ "$hpq" != "$rcmd" ]; then
+    set -f
+    for hpy in $swq; do
+      case "$hpy" in -c*|-[A-Za-z]*c*|--command*|--exec*|-x|-S*|--split-string*|eval|watch|trap|su|*/su|ssh|foreach|run|script|parallel|[Aa][Ll][Ii][Aa][Ss].*|*.[Aa][Ll][Ii][Aa][Ss].*) hpk=1; break;; esac
+    done
+    set +f
+  fi
+  hpc=$cmd hpn=
+  case "$1" in *"$swb$swb"n*) hpn=j;; esac
+  [ -z "$hpk$aspc$hpn" ] || for hpn in p j c; do
+    hpt= hpl=1
+    case $hpn in
+      p) [ -z "$hpk" ] || hpt=$hpq;;
+      j) case "$1" in *"$swb$swb"n*)
+           if [ "${#1}" -le "$SHORT" ]; then hpt=${1//"$swb$swb"n/}   # kit-lint: ok (at most SHORT chars)
+           else hpt=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, ""); print }'); fi;;
+         esac;;
+      c) [ -z "$aspc" ] || hpt=$aspt hpl=3;;
+    esac
+    case "$hpt" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_*|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*-c*[\$\{\}\*\?\[]*) ;; *) continue;; esac
+    if [ "$hpn" = j ]; then
+      norm_cmd "$hpt"; hpt=$cmd
+      if runs_code "$hpt" || grep -Eq "$aspre" <<< "$hpt"; then hpl=3
+      else
+        case "$hpt" in *'<<'*[\"\'\\]*) strip_heredocs "$hpt"; hpt=$cmd;; esac
+        [ -n "$hpk" ] || hpt=$(strip_prose "$hpt")
+      fi
+      cmd=$hpc
+    fi
+    bt_marks "$hpt"; rule_segments "$rs"
+    shell_words "$SEGS" "$hpl" || block "$swfail"
+    hpw=
+    while IFS= read -r hpx; do
+      [ "$SWN" = 1 ] || IFS= read -r hpx || hpx=
+      hpw=$hpw$hpx$NL
+    done <<< "$SW"
+    ! hooks_path_off "$hpw" "$hpt" "$hpl" || block "$hpmsg"
+  done
   # The five names (UAK-326), read by assigns on the words of each segment. UAK_HUMAN, and the two variables that make
   # the kit's hooks wave a commit or a push through (UAK-295: `UAK_DIRECT_MAIN=1 git push` passed the guard and pre-push
   # let it reach the base, 2026-12-04), are the human's: asked. The clock is the engine's: a lease, a freeze or an offer
