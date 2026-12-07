@@ -1,0 +1,5 @@
+# measured 2026-12-06 47720152118
+# round 3 on CI (run 47720152118): Linux 99 s for 5074 guard calls, Windows 291 s for 1071 calls.
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 99 s (entry kept at 160, the earlier estimate, macOS not measured yet), windows 291 s
+ci 160
+windows 364
