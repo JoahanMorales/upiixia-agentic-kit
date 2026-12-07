@@ -1,4 +1,4 @@
-# measured 2026-12-07 47819694580 (before r2); r2 adds about 6 s on Linux (three early stops, a killed run): estimate
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 26.3 s (47819692566), macos 45.6 s (47819694580), windows 13.3 s (47819694580; 11.3 s in 47819692566; reduced set)
-ci 70
+# measured 2026-12-07 47845309683
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 29.1 s (47845304011), macos 74.0 s (47845309683), windows 13.6 s (47845304011; 13.3 s in 47845309683; reduced set)
+ci 93
 windows 17
