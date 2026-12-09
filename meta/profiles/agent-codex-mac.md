@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1796605395
+Checkpoint: 1796852724
 
 ## Live summary
-- Done: UAK-332 post-merge Mac measure PASS on final PR head 00566b0f845c3cce941aa67d6a6c87225401e2c3. PR 284 comment 7468501174.
-- Decision: Repeated measure on the exact final PR head.
-- Why: Earlier Mac evidence named the previous commit.
-- Failing: All 18 checks passed.
-- Commands: UAK_AGENT=codex-mac UAK_HARNESS=codex UAK_MODEL=gpt-6.2-astra python3 scripts/codex_proof.py measure
-- Next: UAK-331 fixture still needs the permission decision and the designated forge repository.
+- Done: UAK-331 local e2e PASS at 95212f89a; 18 checks; PR 283 comment 7566802913.
+- Decision: Used the authorized local fixture and disabled MCP for both Codex sessions.
+- Why: Verify the author, independent reviewer and local merge gate on macOS.
+- Failing: -
+- Commands: python3 scripts/codex_proof.py e2e
+- Next: Watch for UAK-333 and manual guard evidence on PR 288.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -19,3 +19,4 @@ Checkpoint: 1796605395
 - 1796551998 | checkpoint | codex-mac | session stable; next: Check for the next Mac proof.
 - 1796589411 | checkpoint | codex-mac | session stable; next: Await clarification about UAK-331 fixture permissions and the forge repository.
 - 1796605395 | checkpoint | codex-mac | session stable; next: UAK-331 fixture still needs the permission decision and the designated forge repository.
+- 1796852724 | checkpoint | codex-mac | session stable; next: Watch for UAK-333 and manual guard evidence on PR 288.
