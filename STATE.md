@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1796855641
+Updated: 1796855649
 AVAILABLE: UAK-333 
 CLAIMED: UAK-330 
 BLOCKED: -
@@ -15,11 +15,11 @@ UAK-331 | REVIEW | kit-a77 | until 1796942041
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796553168 | deadline lease/UAK-328/1796552964 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796575824 | deadline lease/UAK-309/1796568585 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796576455 | deadline lease/UAK-331/1796576195 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796576455 | deadline lease/UAK-332/1796576212 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796651546 | extend UAK-330 | kit-a81 | +kit/.uak/bin/lib/workspace.js | Why: doctor's two new Codex trust FAIL lines need their Spanish in NOTES (test_setup_guide spanish_journe
+- 1796855649 | deadline lease/UAK-330/1796658516 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
