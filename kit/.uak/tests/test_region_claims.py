@@ -1445,10 +1445,10 @@ REFUSAL_KINDS = (("twice", "is given a value more than once"), ("also a function
                  ("not the first name", "is given its value in the statement at"), ("end not certain", "cannot be told for certain"),
                  ("crosses a region", "share lines: it is no region"))
 # Bounds on the counts of the kit's own files (they change every day, so a window, not an exact number): constants may not
-# fall below, nor a kind of refusal rise above, the value measured on 2026-12-05 by more than 10 % (and 5 names): a span
+# fall below, nor a kind of refusal rise above, the value measured on 2026-12-10 by more than 10 % (and 5 names): a span
 # that is wrong everywhere moves a count by far more (every Python constant one line too long: the names that cross rise
 # from 0 to hundreds, the constants fall by half).
-MEASURED = {"constants": 2283, "twice": 546, "also a function": 1, "not the first name": 216, "end not certain": 0, "crosses a region": 0}
+MEASURED = {"constants": 2701, "twice": 554, "also a function": 1, "not the first name": 245, "end not certain": 0, "crosses a region": 0}
 JS_PARSE = r"""
 const acorn = require('internal/deps/acorn/acorn/dist/acorn');
 const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
@@ -1691,10 +1691,10 @@ def the_regions_of_the_kits_own_files_never_cross(r):
             expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, k, n))
             changes += 1
     consts_min = int(MEASURED["constants"] * 0.9)
-    expect(seen > 50 and consts_n >= consts_min, "the kit's constants fell: %d, bound %d (measured %d on 2026-12-05)" % (consts_n, consts_min, MEASURED["constants"]))
+    expect(seen > 50 and consts_n >= consts_min, "the kit's constants fell: %d, bound %d (measured %d on 2026-12-10)" % (consts_n, consts_min, MEASURED["constants"]))
     for k, _ in REFUSAL_KINDS:
         top_k = int(MEASURED[k] * 1.1) + 5
-        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, bound %d (measured %d on 2026-12-05)" % (k, kinds[k], top_k, MEASURED[k]))
+        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, bound %d (measured %d on 2026-12-10)" % (k, kinds[k], top_k, MEASURED[k]))
     return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
             "(%s); %d names refused: %s; %d changes (one constant and one definition a file, in, and next to by the other reading); "
             "%d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh, multi_sh,
