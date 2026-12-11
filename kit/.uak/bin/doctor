@@ -552,7 +552,80 @@ here_d=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 top_d=$(git rev-parse --show-toplevel 2>/dev/null || pwd)
 hs=; for h in .claude/settings.json .codex/config.toml .cursor/hooks.json .gemini/agents; do [ -e "$top_d/$h" ] && hs="$hs${hs:+ · }${h%%/*}"; done
 [ -n "$hs" ] && ok "harness configs: $hs" || warn "no harness config found (run install.sh)"
-[ ! -e "$top_d/.codex/config.toml" ] || ok "Codex: trust this project once so .codex/config.toml and hooks load (/hooks to review)"
+# Codex (UAK-330). Its project hooks (the guard), rules and MCP server load only in a project the person marked trusted in
+# their own config.toml ($CODEX_HOME, else ~/.codex), and each hook only once approved in /hooks (its trust follows its
+# hash); a hook that fails or times out lets the command run unless it says onFailure = "block", which Codex reads since
+# 0.173.0 (changelog of learn.chatgpt.com/docs, read 2026-12-07). Why: an untrusted project ran with no guard, and doctor
+# only said "ok: trust this project once". In a task worktree both its folder and the main checkout's must be trusted:
+# which of the two Codex looks up is not documented, so doctor never says trusted on one of them alone.
+if [ -d "$top_d/.codex" ]; then
+  NL_D=$(printf '\nx'); NL_D=${NL_D%x}; TAB_D=$(printf '\t')
+  if ! command -v codex >/dev/null 2>&1; then
+    ok "Codex is not installed on this computer: the Codex trust and version checks did not run"
+  else
+    cx_v=$(codex --version 2>/dev/null | grep -Eo '[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?' | head -n 1)
+    cx_n=${cx_v%%-*} cx_old=
+    case "$cx_n" in
+      *[!0-9.]*|'') cx_old=unknown;;
+      *) cx_maj=${cx_n%%.*} cx_r=${cx_n#*.}; cx_min=${cx_r%%.*} cx_pat=${cx_r#*.}
+         cx_k=$(( 10#$cx_maj * 1000000 + 10#$cx_min * 1000 + 10#$cx_pat ))
+         # A pre-release of 0.173.0 (0.173.0-alpha.N) may not have the setting yet: it counts as older.
+         if [ "$cx_k" -lt 173000 ] || { [ "$cx_k" -eq 173000 ] && [ "$cx_v" != "$cx_n" ]; }; then cx_old=yes; fi;;
+    esac
+    case "$cx_old" in
+      unknown) warn "Codex: codex --version printed no version, so whether it blocks a command when the guard's hook fails or times out (onFailure = \"block\", Codex 0.173.0 or newer) is unknown. Update: npm install -g @openai/codex@latest (or brew upgrade --cask codex)";;
+      yes) warn "Codex $cx_v is older than 0.173.0: when the guard's hook fails or times out, the command runs (onFailure = \"block\" needs 0.173.0). Update: npm install -g @openai/codex@latest (or brew upgrade --cask codex)";;
+    esac
+    cx_cfg=${CODEX_HOME:-${HOME:-}/.codex}/config.toml
+    cx_roots=$top_d; cx_p=$(cd "$top_d" 2>/dev/null && pwd -P) && [ "$cx_p" = "$top_d" ] || cx_roots="$cx_roots$NL_D$cx_p"
+    cx_main=; case "$common" in */.git) cx_main=${common%/.git};; esac
+    [ "$cx_main" != "$cx_p" ] && [ "$cx_main" != "$top_d" ] || cx_main=
+    [ -z "$cx_main" ] || cx_roots="$cx_roots$NL_D$cx_main"
+    # One line per folder Codex may look up: trusted, untrusted or absent, a tab, the folder. The folder's spellings (as git
+    # prints it, physical) count as one; a key in config.toml is compared with \ read as / (Windows) and without case there.
+    cx_states=$( { [ -f "$cx_cfg" ] && cat "$cx_cfg" 2>/dev/null; } | UAK_CX_ROOTS=$cx_roots UAK_CX_TOP=$top_d UAK_CX_MAIN=$cx_main awk -v win="$on_windows" '
+      function nz(s) { gsub(/\\/, "/", s); gsub(/\/\/+/, "/", s); sub(/\/$/, "", s); if (win != "") s = tolower(s); return s }
+      BEGIN { n = split(ENVIRON["UAK_CX_ROOTS"], r, "\n"); for (i = 1; i <= n; i++) if (r[i] != "") alias[nz(r[i])] = (ENVIRON["UAK_CX_MAIN"] != "" && r[i] == ENVIRON["UAK_CX_MAIN"]) ? "main" : "top"; cur = "" }
+      /^[ \t]*\[/ {
+        cur = ""; rest = $0
+        if (!match(rest, /^[ \t]*\[[ \t]*projects[ \t]*\.[ \t]*/)) next
+        rest = substr(rest, RLENGTH + 1); q = substr(rest, 1, 1)
+        if (q != "\"" && q != "\047") next
+        key = ""; i = 2; m = length(rest)
+        while (i <= m) { c = substr(rest, i, 1)
+          if (q == "\"" && c == "\\") { key = key c substr(rest, i + 1, 1); i += 2; continue }
+          if (c == q) break
+          key = key c; i++ }
+        if (substr(rest, i + 1) !~ /^[ \t]*\][ \t]*(#.*)?$/) next
+        k = nz(key); if (k in alias) cur = alias[k]
+        next }
+      cur != "" && /^[ \t]*trust_level[ \t]*=/ { v = $0; sub(/^[^=]*=[ \t]*/, "", v); q = substr(v, 1, 1)
+        state[cur] = ((q == "\"" || q == "\047") && substr(v, 2, 7) == "trusted" && substr(v, 9, 1) == q) ? "trusted" : "untrusted" }
+      END { print (("top" in state) ? state["top"] : "absent") "\t" ENVIRON["UAK_CX_TOP"]
+            if (ENVIRON["UAK_CX_MAIN"] != "") print (("main" in state) ? state["main"] : "absent") "\t" ENVIRON["UAK_CX_MAIN"] }')
+    cx_add= cx_bad= cx_good=
+    while IFS="$TAB_D" read -r cx_s cx_dir; do
+      [ -n "$cx_dir" ] || continue
+      case "$cx_s" in
+        trusted) cx_good="$cx_good${cx_good:+ and }$cx_dir";;
+        untrusted) cx_bad="$cx_bad${cx_bad:+ and }[projects.\"$cx_dir\"]";;
+        *) cx_t=$(printf '%s' "$cx_dir" | sed 's/\\/\\\\/g; s/"/\\"/g' | sed "s/'/'\\\\''/g")
+           cx_add="$cx_add '' '[projects.\"$cx_t\"]' 'trust_level = \"trusted\"'";;
+      esac
+    done <<EOF
+$cx_states
+EOF
+    cx_q=$(printf '%s' "$cx_cfg" | sed "s/'/'\\\\''/g")
+    cx_hq=$(printf '%s' "${cx_cfg%/*}" | sed "s/'/'\\\\''/g")
+    if [ -n "$cx_bad" ]; then
+      bad "Codex marks this project untrusted in $cx_cfg: under $cx_bad change trust_level to \"trusted\", then open codex here and approve the kit's hooks in /hooks. Until then its hooks (the guard), rules and MCP server do not load, and nothing refuses reset --hard, branch -D, worktree remove --force or clean -f"
+    elif [ -n "$cx_add" ]; then
+      bad "Codex does not trust this project, so its hooks (the guard), rules and MCP server do not load, and nothing refuses reset --hard, branch -D, worktree remove --force or clean -f. Trust it with this one line, then open codex here and approve the kit's hooks in /hooks: mkdir -p '$cx_hq' && printf '%s\\n'$cx_add >> '$cx_q'"
+    else
+      ok "Codex trusts this project ($cx_good); its hooks run once approved: open codex here and approve them in /hooks (again after a kit update: a changed hook is skipped until approved)"
+    fi
+  fi
+fi
 ok "$(bash "$here_d/pace" 2>/dev/null | cut -c 1-160)"
 ok "$(bash "$here_d/bb" status 2>/dev/null)"
 

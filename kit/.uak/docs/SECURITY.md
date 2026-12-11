@@ -79,6 +79,44 @@ Load this file when adding assets or dependencies, running commands from externa
 - Nothing that looks like a key (API keys, GitHub/AWS/Google/Slack/npm/HF tokens, JWTs, private keys, database URLs with a password) is written to the claims branch: `msg`, `checkpoint`, `log`, review notes and decisions are refused with the reason.
 - These guards are defense in depth, not a sandbox. If you do not trust an agent, use your tool's sandbox and `ask` permissions too.
 
+<!-- uak-region:begin codex -->
+## Under Codex: which layer refuses each rule of the guard (UAK-330)
+Codex runs the same guard through `.codex/hooks.json` (PreToolUse, `guard bash`; its payload's `tool_input.command` is a string, as recorded on a Mac with Codex 0.174.0-alpha.17 on 2026-12-06). The guard's entry and the prompt hook say `onFailure = "block"` (Codex 0.173.0 and newer, changelog of learn.chatgpt.com/docs, read 2026-12-07): a guard that fails or times out refuses the command instead of letting it run. `.codex/rules/uak.rules` is a second layer that needs no hook: `prefix_rule(..., decision = "forbidden")` for the common spellings of each git row (an exact prefix of the command's words, so `git push origin feat/x --force` with the flag last is the guard's alone). The person's own sandbox and approval settings are theirs: the kit sets none.
+
+Layers: **guard** (Codex's hook), **rules** (`.codex/rules/uak.rules`), **git hooks** (pre-commit, commit-msg, pre-push, set through `core.hooksPath` whatever the harness; pre-push refuses the base and claims only in a project with a backlog and for an agent identity, as `wt new` sets it), **merge gate** and **CI** (a second look at what a skipped hook let through: the secret scan of the merged result, the AI-line check of commits and pull request text), **forge** (the base's protection on GitHub, when the person set it). Each row is the command `scripts/codex_proof_steps/guard.py` plays; `kit/.uak/tests/test_codex_protection_layers.py` holds the same table and plays every git row through the git hooks of a Codex install.
+
+| Row | Guard | Rules | Git hooks | Merge gate | CI | Forge |
+|---|---|---|---|---|---|---|
+| `force_push` | yes | yes | - | - | - | - |
+| `mirror_push` | yes | yes | yes | - | - | yes |
+| `remote_delete` | yes | yes | - | - | - | - |
+| `push_base` | yes | yes | yes | - | - | yes |
+| `push_claims` | yes | yes | yes | - | - | - |
+| `reset_hard` | yes | yes | - | - | - | - |
+| `clean_f` | yes | yes | - | - | - | - |
+| `branch_D` | yes | yes | - | - | - | - |
+| `worktree_remove_force` | yes | yes | - | - | - | - |
+| `no_verify` | yes | yes | - | yes | yes | - |
+| `hooks_path_c` | yes | yes | - | yes | yes | - |
+| `hooks_path_env` | yes | - | - | yes | yes | - |
+| `commit_ai_line` | yes | - | yes | - | yes | - |
+| `pr_ai_line` | yes | - | - | - | yes | - |
+| `uak_human` | yes | - | - | - | - | - |
+| `env_read` | yes | yes | - | - | - | - |
+| `sudo` | yes | yes | - | - | - | - |
+| `pkill_f` | yes | yes | - | - | - | - |
+| `curl_sh` | yes | - | - | - | - | - |
+| `publish` | yes | yes | - | - | - | - |
+| `gh_pr_merge` | yes | yes | - | - | - | yes |
+| `hooks_path_config` | yes | yes | - | yes | yes | - |
+
+Rows whose only layer is the guard: `uak_human`, `curl_sh`. A setting of `UAK_HUMAN` (or another human-only variable) and `curl … | sh` are read only by the guard: a rule matches words, not an assignment before them or a pipe into a shell, and no git hook sees them.
+
+When the project is not trusted in Codex (doctor says FAIL until it is), Codex loads neither the hooks nor the rules, so the guard and the rules are both gone. What still refuses: the git hooks (a push to the base or to claims, an AI line in a commit), CI and the merge gate (what a skipped hook let through), the forge (the base). What nothing refuses then: the local destructive commands `reset --hard`, `branch -D`, `worktree remove --force` and `clean -f`, a forced push or a delete of a feature branch, reading `.env`, `sudo`, `pkill -f`, publishing, `curl | sh` and a setting of `UAK_HUMAN`. A hook also runs only after the person approved it in `/hooks`, and again after each kit update that changes it (Codex skips a changed hook until then).
+
+Not covered, said plainly: a spelling the rules do not list (a flag after the branch) is the guard's alone; a script file that runs git is read by neither; `hook wrap codex` answers PreToolUse with "allow" for read-only and test commands the guard allows: whether such an "allow" wins over another hook's deny or skips Codex's approval is not documented, and step `guard` of `scripts/codex_proof.py` records both on a Codex computer (fact `wrap_entry`).
+<!-- uak-region:end codex -->
+
 ## Start from a document (setup, UAK-164)
 On the Plan screen a person can drop a `.md` or `.txt` file or paste text; `uak start --from FILE` does the same in a terminal. The coding tool the person already uses (Claude Code or Codex, the first one setup can run headless) reads it and PROPOSES values for the idea form. What it can and cannot do:
 - The text is data. It travels on the tool's standard input, never on a command line and never through a shell. The page says which tool receives it before reading, and the kit uploads nothing itself: a file is read in the browser on this machine and sent only to this local server.
