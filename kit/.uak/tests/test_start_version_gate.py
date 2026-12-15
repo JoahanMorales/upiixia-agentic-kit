@@ -227,12 +227,19 @@ def versions_compare_as_numbers(r):
         r.run([r.git, "push", "-q", "origin", "main"], cwd=t, env=env)
     # The kit under test is the newest release the clone holds (its VERSION: 6.13.0 at v6.13.0), and an older tag
     # (6.10.0) is behind it. 6.9.99 is older than both as numbers, and a text comparison ("6.13.0" < "6.9.99") would miss it.
+    # From 7.0.0 the kit is of a newer major than 6.9.99, which blocks instead of noting.
     kit_version = (r.package / ".uak/VERSION").read_text(encoding="utf-8").strip()
     set_version("6.9.99")
     release(r, kit_src, kit_bare, "6.10.0")
     out = start()
-    expect(out.returncode == 0 and "START READY" in out.stdout and [l for l in out.stdout.splitlines() if l.startswith("NOTE") and kit_version in l],
-           "%s is newer than 6.9.99: %s" % (kit_version, out.stdout))
+    if kit_version.split(".")[0] == "6":
+        expect(out.returncode == 0 and "START READY" in out.stdout and [l for l in out.stdout.splitlines() if l.startswith("NOTE") and kit_version in l],
+               "%s is newer than 6.9.99: %s" % (kit_version, out.stdout))
+    else:
+        # A kit of a newer major than 6 blocks a project at 6.9.99 until it is updated (newer_major_blocks_a_published_project),
+        # and names the kit's version, not the older tag 6.10.0.
+        expect(out.returncode != 0 and [l for l in out.stdout.splitlines() if l.startswith("TODO") and kit_version in l] and "6.10.0" not in out.stdout,
+               "%s is a newer major than 6.9.99 and blocks it: %s" % (kit_version, out.stdout))
     set_version(kit_version)
     out = start()
     expect("6.10.0" not in out.stdout and "TODO" not in out.stdout, "%s is not older than 6.10.0: %s" % (kit_version, out.stdout))

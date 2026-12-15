@@ -39,7 +39,7 @@ Then open your agent in the repo:
 | Pick the colors first (no tokens) | `bash .uak/bin/uak design palettes`, then `uak design pick P<k>` |
 | How much did a round cost | `bash .uak/bin/uak design report R<k>` (tokens, minutes, per picked variant) |
 | Variants all look the same | `bash .uak/bin/uak design round --from R<k> --creativity 4` (clone warnings and a 0-100 score in `design shoot`) |
-| A task was merged on GitHub and stays in REVIEW | `bash .uak/bin/uak integrate ID` (records the approved SHA that is on main; names commits nobody reviewed) |
+| A task was merged on GitHub and stays in REVIEW | `bash .uak/bin/uak integrate ID` (an agent records it when the merged commit was approved; a person with `--reason` when it was not, and then a reviewer reads it after the merge) |
 | Why is a card stuck in review | `bash .uak/bin/uak timeline ID` (every move, who, which model, each reject with its reason), or click the card in `uak dash` |
 | Set up from a browser instead of the terminal | `bash ~/.uak-kit/install.sh --wizard .` (a local page: install, rules, people, plan, one button per agent; it acts only when a person runs it and ends by itself) |
 | Follow the work on one page | `bash .uak/bin/uak dash` (Edit arranges the summary, Share saves a card, a wide monitor scales the page up) |
@@ -58,8 +58,8 @@ Then open your agent in the repo:
 | Pass a task to another agent | `bash .uak/bin/uak handover ID --to ana-2` |
 | Add tasks (no PR) | `UAK_HUMAN=ana bash .uak/bin/uak plan wave2.md` |
 | Allow a task after the freeze (audited) | `UAK_HUMAN=ana bash .uak/bin/uak allow HACK-010 --reason "demo breaks"` · everything in flight: `allow --in-flight --reason "..."` |
-| A merge went to the human queue | read the reason; if the PR is fine, merge it on GitHub, then any agent: `bash .uak/bin/uak integrate ID` |
-| An approved task nobody merged (20 min) | any agent: `bash .uak/bin/uak merge ID` (`next` says so) |
+| A merge went to the human queue | read the reason; if the PR is fine, the person runs from the main checkout `UAK_HUMAN=ana UAK_AGENT= bash .uak/bin/uak land ID --reason "why"` (merges it on the forge and records it); if it was merged on GitHub by hand, any agent can `integrate ID` when the merged commit has an approval, and a person with `--reason` when it has none |
+| An approved task nobody merged (20 min) | any agent: `bash .uak/bin/uak merge ID` (`next` says so; with `Merge-Engine: ci`, `merge ID --wait` waits for the forge's runs of the candidate) |
 | More work on an integrated task | `bash .uak/bin/uak followup ID --title "what"` |
 | An agent you closed for good | `UAK_HUMAN=ana bash .uak/bin/uak retire ana-3` |
 | Stop a worktree's servers | `bash .uak/bin/wt stop` (never `pkill -f`) |

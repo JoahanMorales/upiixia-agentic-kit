@@ -68,7 +68,7 @@ thin launcher with no dependencies and no `postinstall` that carries the install
 by version (`@7.0.0`), published from CI on the tag with provenance; on Windows it finds Git Bash or says how to get
 it. The name is free on npm (`uak` is taken). Needs the human's npm account and a token as a repository secret.
 
-**v7.0 · Many agents on the same files, without waiting for nothing (in progress: six of eight tasks are on main and in v6.13; UAK-223 and UAK-228 are not built).** The parallel engine, built on what a processor
+**v7.0 · Many agents on the same files, without waiting for nothing (shipped 2026-12-15).** The parallel engine, built on what a processor
 does. Finer reserves: a constant, a table or one entry of a list is held like a function, and the merge keeps the entries
 of two tasks. A task that is handed in holds only what it wrote. A task starts on the work it depends on while that work
 waits for its review, and what stands on unmerged work is kept apart until it is safe. Approved tasks are merged
@@ -77,6 +77,10 @@ how long the plan takes at best and what to write instead, so that the agent tha
 the work was, how much of the waiting was for nothing) and proved by one test: many agents, every order, a merge killed
 half way, and the result is what one agent after another would have made. Plan: `docs/plans/v70-parallel.md`. Order
 decided by the human on 2026-11-30: the engine, then an existing project, then the kit that improves itself.
+It ships with the plans that followed it (`docs/plans/v70-*`): the security hardening of the guard, the locks that do not
+trust `mkdir`, what real projects hit, and the first verification under Codex (UAK-329, 331, 332). Not in v7.0: UAK-330
+(a layer that refuses each rule of the guard under Codex; pull request #288, green in CI, never proved on a real Codex)
+and UAK-333 (a short Codex quick start) move to v7.0.1; until then the guard hook fails open under Codex.
 
 **v7.1 · Marathon in a codebase that already exists.** `install --adopt`: reads the stack, the test command and the CI
 that are there, writes a short PROJECT.md and a map for a human to trim, takes over no file; tasks imported from the
