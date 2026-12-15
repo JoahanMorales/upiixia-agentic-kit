@@ -1,5 +1,69 @@
 # Changelog
 
+## v7.0.0 · 2026-12-15 · The parallel engine
+
+Many agents can now work on the same files without waiting for nothing, and the guard that watches them reads a command the way the shell does. The first six tasks of the engine (UAK-222, 224, 225, 226, 227, 229) were in v6.13.0; this release adds the rest of it (UAK-223, 228) and everything built after, 104 tasks in all (counted from the pull request titles merged since `v6.13.0`; `uak status` on 2026-12-15 reports 293 tasks integrated in the project's history).
+
+**What is not in this release.** UAK-330 and UAK-333, the last two tasks of `docs/plans/v70-final.md`, move to v7.0.1. UAK-330 (pull request #288) is written and green in CI but was never proved on a real Codex, so it is not merged. The consequence for Codex is stated here once: under Codex the guard hook still fails open (if the hook errors or times out, the command runs), no `.codex/rules` file is shipped, and the project must be trusted with each hook approved before any hook runs. Codex does not get the same protection as Claude Code in this release. What is verified under Codex and is on main: that the files the kit installs load (UAK-329), one task done end to end by Codex as author and as reviewer, step `e2e` passed on a Mac (UAK-331), and how a Codex session is recorded and measured (UAK-332).
+
+### Two tasks in one file, and approved tasks merged together
+
+- **Entries of a list are held by their key (UAK-223).** `PATH#NAME:item:KEY` holds one entry of a list, tuple, set, array or mapping that a constant is, and `PATH#NAME:new:item:KEY` one entry a task adds. Two tasks that hold different entries do not overlap, and at the merge the entries of both are placed in the list as the base has it, each once; the gate proves the result before it writes it. A join of entries refuses a list whose kind changed on the base (UAK-231).
+- **The merge train (UAK-228).** With `Merge-Engine: ci`, `uak merge` takes every approved task that is waiting, builds one candidate, and the forge tests it once; the base moves only to a commit that was tested. When the candidate is red, the gate finds the task that breaks it, lands the others and sends that one back with the lines that failed. A task the gate cannot merge alone still goes to the human queue with its reason. `uak merge ID --wait` waits for the forge's runs and then lands or answers (UAK-274). The first tasks that rode the train are two tests (UAK-238, 239).
+- **A free agent is offered work that can start now (UAK-233).** `uak next` offers a task that can start on a dependency that is in review, with the command and the cost in one line (it is redone if the dependency changes).
+- **Regions read more of what a person writes.** A region name with an accent is read as a region (UAK-234), one that holds a character nobody can see is refused (UAK-241), an amend does not give back a region another task took (UAK-240), and every reader of a live reserve has a test that can fail (UAK-236). The amend's check is held by a case whose other task was itself narrowed (UAK-285).
+- **Cheaper to run.** A push that changes only documents runs the checks and not the matrix (UAK-273); when the forge tests the candidate whole, the gate's local smoke runs only what the change touches (UAK-281); the owners check of a plan reads each path once (UAK-319); `uak lint` stays linear on a large backlog (UAK-268).
+
+### The person at the gate, and the work around it
+
+- **`uak land ID --reason TEXT` (UAK-276).** A person merges an approved pull request whose required checks are green and records it, in one command, from the main checkout. It is refused to an agent. The human queue names `land` where it would work (UAK-277).
+- **`uak extend ID --add ENTRY --why TEXT` (UAK-278).** The owner of a claimed task adds one region, row or file to its `Paths` when it is free, instead of stopping for an amend; the person is told, and `Extend-Max` bounds it.
+- **`uak brief ID [--for review]` (UAK-280).** What an agent that takes a task over, or reviews it, needs, from what the kit already records.
+- **Work merged without a review is recorded as that (UAK-287, 288, 289, 290, 260, 294).** A person who records work nobody approved is recorded as that, not as its reviewer; a reviewer agent reviews it after the merge, is offered it by `uak next` and may be asked for it by name; the count is shown where a person looks; `integrate` and `PROTOCOL.md` say the same about work merged outside the gate.
+- **Smaller changes to the flow.** `wt review ID` makes and removes the review checkout (UAK-270); a task worktree keeps its agent's harness and model, and "No identity" says the fix (UAK-275); an event with no harness or model is said once (UAK-232); `uak up` closes the windows of finished tasks and says how many are alive (UAK-312); the reviewer and `done` see what the author added (UAK-279); two reasons of the gate say the way out (UAK-261); the refused first push of the install says who pushes it (UAK-265).
+
+### The guard reads what the shell reads
+
+- **No AI named in commits and pull requests (UAK-246, 247, 248, 249, 295, 324).** Claude Code is told not to name itself; git refuses a commit or a push that names an AI as co-author; the guard refuses a commit message or a pull request body that does, including the forms the shell would join (`g''h pr c\reate` on macOS); CI checks the commits and the pull request text; an agent cannot keep an AI line.
+- **One reading of the command words (UAK-322, 325, 326, 327).** The guard reads the commit and the pull request command as the shell does, and one reading serves every refusal. Every form that sets `UAK_HUMAN`, `UAK_KEEP_AI_LINE`, `UAK_DIRECT_MAIN` or the clock is read, and an agent cannot turn the kit's git hooks off for one command or for the clone.
+- **Secrets (UAK-251, 252, 283, 303).** The prompt scan stops calling code and placeholders a password; the three secret readers agree and an example env file is not a secret; a password said in a sentence is held back, together with the secrets that have a fixed shape and were never looked for. The rules that guess (`NAME_KEY=`, JSON passwords, quoted words) were left out on purpose. A held-back prompt shows the four characters only where the harness keeps them out of the transcript (UAK-303).
+- **Text from outside goes through one cleaner (UAK-313, 320, 323, 328).** One shell cleaner and one Python cleaner serve every text the kit shows from an untrusted source, and the lint asks for it; lessons, metrics, the dashboard's data, gate reasons and the merge engine's other messages use it.
+- **Smaller.** Hints offer what a person runs (UAK-299); a person's failed publish says the hooks wait a day, and the black box holds back an address with a password (UAK-301); the kit's own commits pass through the commit-msg hook (UAK-305).
+
+### Locks, first values and refusals that name the way on
+
+- **Locks that do not trust `mkdir`.** On Ubuntu 26.04 the Rust coreutils `mkdir` can succeed for two processes at once. There is one lock for the kit that does not rest on it, and the subagent lock uses it (UAK-291); the read cache's locks and temporary folders hold (UAK-292); the last two `mkdir` claims go and the lint keeps new ones out (UAK-293); two launchers never hold the subagent lock at once (UAK-282), and a lock left by a launcher that died is taken again (UAK-284).
+- **Every `local` has a first value (UAK-306, 307, 308, 309),** one test sources every library under `set -u`, and the lint keeps it so.
+- **Refusals say what they refused (UAK-263, 264, 262).** A wrong command or flag points at what exists; three refusals name what they refused and the way on; `tokens --publish` tells no claims branch from could not reach.
+- **Speed of the first commands (UAK-253, 302, 304, 314).** `uak next` and `status` do not stop on macOS; `uak next --json` works with the flag after the command; the "Not offered ahead" line has a bound; the first `uak next` of the day never waits on a silent server and a bad cache cannot break it.
+
+### What real projects hit
+
+From the black boxes of 19 public repositories and two projects of the maintainer's, read on 2026-12-03 (`docs/plans/v70-stability.md`).
+
+- **Tests and stacks.** Swift tests count as tests and a failed build is not a red (UAK-256); `FooTest.swift`, `FooSpec.swift` and `FooTest.java` are test files (UAK-297), and so are `APITest.swift`, `UITest.kt` and `DBTest.java`, with `uak loop` protecting what `done` protects (UAK-318); `smoke` leaves out a kit test whose helper is not installed (UAK-267); the design steps run on Python 3.8 and 3.9 (UAK-266); the widths of the screenshots come from `PROJECT.md` (UAK-257).
+- **Setup and update.** `uak clock` refuses a time zone it cannot resolve and the setup page accepts the zone the clock asks for (UAK-250, 296); the installer names the file a link points to and never hangs on a pipe (UAK-298); an update names the kit files a project changed before it replaces them (UAK-259); `uak skill remove` takes a skill out and keeps it out (UAK-269); `doctor` names what a project lacks (UAK-255); `uak next` says what the machine lacks (UAK-258); a venue's network is said to be the network (UAK-271).
+- **Less asking, less noise.** Research and reading do not ask at every step (UAK-254); a lesson planted by hand cannot flood every `uak next` (UAK-300); a long lesson says its length (UAK-253).
+
+### The dashboard
+
+- A pull request is a forge URL or a number, and two pages and one request tell the truth (UAK-235, 237); the sentences of the dashboard card are true in the same tab (UAK-242); the offer ahead appears in `uak --json next` and `integrate`'s note is in the singular (UAK-243); the "needs a human" card shows the way-out command on its own line and copies that (UAK-317); the page test presses only what a person can see (UAK-286); the open task is kept when the drawer is closed and reopened at once (carries pull request #170).
+
+### Codex, as far as it is verified
+
+- The Codex files the kit installs are valid for today's Codex, and `python3 scripts/codex_proof.py STEP` on a Codex computer proves they load (UAK-329).
+- Codex works as an author and as a reviewer of a real task, through claims, review and the gate, and it is measured (UAK-331).
+- A Codex session is recorded as Codex with its model, and its spend reaches tokens, pace and the dashboard without the agent doing anything (UAK-332).
+- Not in this release, see the top of this section: the rules layer, the block on a failing hook, and the short Codex quick start (UAK-330, UAK-333).
+
+### The gate, CI and the tests
+
+- **Generated `known-files.txt` (UAK-311, 272).** A pull request never carries it: the gate writes it into every merge, and CI says in one line when it is stale and how to fix it.
+- **Tests that failed by chance or by load.** The layout case (UAK-230), a test of the lessons (UAK-244), two tests tidied after their reviews (UAK-245), the Windows tests that timed out and failed other people's pull requests (UAK-321), two slow files back under the bound of a re-run (UAK-315), and the truth table of UAK-260 under the re-run bound on macOS and Windows (UAK-316).
+- **CI.** A pull request no longer waits for macOS and `main` runs it; the Windows shard cap goes from 20 to 22.
+- **Documents.** `PROTOCOL.md`, `AGENTS.md` and `WHY.md` say what v7.0 does (UAK-310).
+- **Release files.** `docs/media/banner.png`, `docs/media/demo.svg` and `docs/EVIDENCE.md` (the count of test files) are made again for this version.
+
 ## v6.13.0 · 2026-12-01 · The agentic dashboard, and the start of the parallel engine
 
 Versions 6.10 to 6.12 were names of plans and were never released: everything built since v6.9.0 is in this release.
