@@ -530,15 +530,15 @@ def process_filters_never_run(tmp):
 
 
 def fsmonitor_never_runs(tmp):
-    """core.fsmonitor as a program with arguments and as the path of a hook script: plain `git status` runs both."""
+    """core.fsmonitor as a program with arguments and as the path of a hook script (relative to the work tree, like
+    .git/hooks/fsmonitor-watchman; Git hands the path to a shell, so a temp dir with a space would break an absolute
+    one): plain `git status` runs both."""
     marks = Marks(tmp)
-    hook = Path(tmp) / "fsmonitor-hook"
-    marks.script_file(hook, "fsmonitor-path")
-    for label, value in (("program", marks.command("fsmonitor-program")), ("path", hook.as_posix())):
-        # the shape in which Git 2.56 (CI) was seen running it: a file under a clean filter (here plain `cat`),
-        # stale stat data; with no filter at all, 2.56's plain status did not start it (2.34 does)
+    for label in ("program", "path"):
         folder = project(tmp, "fsmonitor-" + label, {"a.py": "x\n", ".gitattributes": "a.py filter=plain\n"})
-        git(folder, "config", "filter.plain.clean", "cat")
+        marks.script_file(folder / ".git/fsmonitor-hook", "fsmonitor-path")
+        value = marks.command("fsmonitor-program") if label == "program" else ".git/fsmonitor-hook"
+        git(folder, "config", "filter.plain.clean", "cat")  # a file Git reads through a filter, as in the other cases
         git(folder, "config", "core.fsmonitor", value)
         stale(folder)
         twin = twin_of(folder)
