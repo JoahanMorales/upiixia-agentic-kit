@@ -235,7 +235,7 @@ coord_tick_mutate() {
   # REVIEW, its last verdict is a reject on its tip and its owner wrote `away` or was not seen for Stall-Seconds. The tick
   # releases and deletes nothing; `next` offers the task (TAKE OVER). Why (the autopsy of December 2026): two P0 tasks sat
   # 10 h and 14 h with nobody told, because a REVIEW claim is skipped above and an expired CLAIMED one got only a receipt.
-  coord_ab_lim=$(coord_config Stall-Seconds 5400 2>/dev/null); case "$coord_ab_lim" in ''|*[!0-9]*) coord_ab_lim=5400;; esac
+  coord_cfg Stall-Seconds 5400; coord_ab_lim=$coord_v; case "$coord_ab_lim" in ''|*[!0-9]*) coord_ab_lim=5400;; esac
   for coord_claim in "$TX"/claims/*.md; do
     [ -f "$coord_claim" ] || continue
     coord_rv "$coord_claim" ID; coord_id=$coord_r; [ -n "$coord_id" ] || continue
@@ -794,7 +794,7 @@ coord_next() {
   # Abandoned tasks come before new work (UAK-452), at most three lines: a lease that expired, or a rejected REVIEW task whose
   # owner wrote `away` or was not seen for Stall-Seconds. Nothing is changed here; the tick tells the humans.
   if [ -n "$AGENT" ]; then
-    coord_ab_lim=$(coord_config Stall-Seconds 5400 2>/dev/null); case "$coord_ab_lim" in ''|*[!0-9]*) coord_ab_lim=5400;; esac
+    coord_cfg Stall-Seconds 5400; coord_ab_lim=$coord_v; case "$coord_ab_lim" in ''|*[!0-9]*) coord_ab_lim=5400;; esac
     : > "$TXROOT/abandoned"
     for coord_id in $UAK_S_claims; do
       sv claims "$coord_id" Owner; coord_ab_ow=$SV; [ "$coord_ab_ow" != "$AGENT" ] || continue
