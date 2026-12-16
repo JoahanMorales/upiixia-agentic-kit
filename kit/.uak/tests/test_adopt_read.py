@@ -535,13 +535,17 @@ def fsmonitor_never_runs(tmp):
     hook = Path(tmp) / "fsmonitor-hook"
     marks.script_file(hook, "fsmonitor-path")
     for label, value in (("program", marks.command("fsmonitor-program")), ("path", hook.as_posix())):
-        folder = project(tmp, "fsmonitor-" + label, {"a.py": "x\n"})
+        # the shape in which Git 2.56 (CI) was seen running it: a file under a clean filter (here plain `cat`),
+        # stale stat data; with no filter at all, 2.56's plain status did not start it (2.34 does)
+        folder = project(tmp, "fsmonitor-" + label, {"a.py": "x\n", ".gitattributes": "a.py filter=plain\n"})
+        git(folder, "config", "filter.plain.clean", "cat")
         git(folder, "config", "core.fsmonitor", value)
-        stale(folder)  # Git 2.56 asks the fsmonitor only when the index's stat data looks changed
+        stale(folder)
         twin = twin_of(folder)
         marks.clear()
-        plain_git(twin, "status", "--porcelain")
-        assert marks.fired() == ["fsmonitor-" + label], "plain git status runs the fsmonitor: %r" % marks.fired()
+        seen = plain_git(twin, "status", "--porcelain")
+        assert marks.fired() == ["fsmonitor-" + label], "plain git status runs the fsmonitor: %r (git said %r)" % (
+            marks.fired(), seen.stderr.decode(errors="replace")[:300])
         found = reader_starts_nothing(folder, marks)
         assert found["commits"] == 3 and found["dirty"] is False, found
 
