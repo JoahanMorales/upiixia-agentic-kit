@@ -211,7 +211,6 @@ coord_apply_decision() {
 coord_abandoned_scan() {
   local coord_f= coord_i= coord_p= coord_o= coord_s= coord_u= coord_c= coord_e= coord_w= coord_x= coord_k= coord_up= coord_lim=
   coord_cfg Stall-Seconds 5400; coord_lim=$coord_v; case "$coord_lim" in ''|*[!0-9]*) coord_lim=5400;; esac
-  : > "$TXROOT/abandoned"
   for coord_f in "$TX"/claims/*.md; do
     [ -f "$coord_f" ] || continue
     coord_rv "$coord_f" ID; coord_i=$coord_r; [ -n "$coord_i" ] || continue
@@ -242,8 +241,9 @@ coord_abandoned_scan() {
       coord_rv "$TX/reviews/$coord_i.md" Verdict; [ "$coord_r" != reject ] || coord_x=yes
     fi
     printf '%s|%s|%s|%s|%s|%s|%s\n' "$coord_p" "$coord_i" "$coord_c" "$coord_e" "$coord_o" "$coord_w" "$coord_x"
-  done | sort > "$TXROOT/abandoned-sorted"
-  mv "$TXROOT/abandoned-sorted" "$TXROOT/abandoned"
+  done > "$TXROOT/abandoned"
+  # No process when nothing is abandoned (heartbeat runs this on every call: test_snapshot counts its processes).
+  [ ! -s "$TXROOT/abandoned" ] || { sort "$TXROOT/abandoned" > "$TXROOT/abandoned-sorted" && mv "$TXROOT/abandoned-sorted" "$TXROOT/abandoned"; }
 }
 coord_tick_mutate() {
   coord_init
