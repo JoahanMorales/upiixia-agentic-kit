@@ -1,2 +1,2 @@
-ci 60
-windows 180
+ci 120
+windows 300

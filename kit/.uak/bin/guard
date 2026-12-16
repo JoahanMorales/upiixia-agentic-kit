@@ -3211,13 +3211,22 @@ shell_tool() { # tool names of the shell in each harness' PreToolUse/BeforeTool 
   return 1
 }
 # uak-region:begin hooks-beat
-# UAK-440: every bash, agent and prompt call leaves the time in uak-hooks-beat of the repository's common git dir (every
-# worktree shares it: a session started in the main checkout works in task worktrees), so a uak command can tell a Claude
-# Code session that never loaded the project's hooks (uak-coordination coord_hooks_check). The repository is the hooks'
-# own project (CLAUDE_PROJECT_DIR, which Claude Code sets for its hooks), else the working directory. Builtins only (bash
-# 3.2 has no builtin clock: one date there); a write that fails is silent and changes no verdict.
+# UAK-440 (amended: by session, no clock): every bash, agent and prompt hook call records that its session loaded the
+# project's hooks, as a file named by the payload's session_id (letters, digits and -, at most 64 characters;
+# any other id records nothing) in uak-hooks-seen/ of the repository's common git dir (every worktree shares it: a
+# session started in the main checkout works in task worktrees). uak-coordination coord_hooks_check looks for the file
+# of its own session (CLAUDE_CODE_SESSION_ID: Claude Code gives it to the Bash tool, the same id as the hooks'
+# session_id, and to a subagent's Bash its parent's). The repository is the hooks' own project (CLAUDE_PROJECT_DIR,
+# which Claude Code sets for its hooks), else the working directory.
+# The EXIT trap writes it, after the handler below has read the payload and answered: stdin can be read once, and read
+# here it would be gone for the handler, so the verdict, the output and the exit code stay the handler's. Builtins only,
+# except one mkdir the first time a repository is seen and, when a new session finds more than 256 files there, one find
+# that removes the files untouched for 30 days (each call of a session writes one byte to its own file again: truncating
+# an empty file may leave its time on some systems). A link, the folder or the file, is never written through and
+# records nothing; a named pipe is never opened; a write that fails is silent. A subagent launch that reaches the
+# subagent lock records nothing (agents_lock sets its own EXIT trap): that session's prompt and bash calls record it.
 case "${1:-}" in bash|agent|prompt)
-  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0 hb_t=
+  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0
   while [ "$hb_n" -lt 64 ]; do
     if [ -d "$hb_d/.git" ]; then hb_g=$hb_d/.git; break; fi
     if [ -f "$hb_d/.git" ]; then
@@ -3234,10 +3243,29 @@ case "${1:-}" in bash|agent|prompt)
     case "$hb_d" in */*|*\\*) hb_d=${hb_d%[/\\]*};; *) break;; esac
     hb_n=$((hb_n + 1))
   done
-  if [ -n "$hb_g" ] && [ -d "$hb_g" ]; then
-    case "${UAK_NOW:-}" in ''|*[!0-9]*) printf -v hb_t '%(%s)T' -1 2> /dev/null || hb_t=$(date +%s 2> /dev/null);; *) hb_t=$UAK_NOW;; esac
-    case "$hb_t" in ''|*[!0-9]*) ;; *) { printf '%s\n' "$hb_t" > "$hb_g/uak-hooks-beat"; } 2> /dev/null || :;; esac
-  fi;;
+  # The id: the first "session_id" key of the payload's first 4 KB (where Claude Code puts it), its string value whole.
+  [ -z "$hb_g" ] || trap '
+    hb_s=${input:-}; hb_s=${hb_s:0:4096}
+    case "$hb_s" in *"\"session_id\""*) hb_s=${hb_s#*"\"session_id\""};; *) hb_s=;; esac
+    hb_s=${hb_s#"${hb_s%%[![:space:]]*}"}
+    case "$hb_s" in :*) hb_s=${hb_s#:}; hb_s=${hb_s#"${hb_s%%[![:space:]]*}"};; *) hb_s=;; esac
+    case "$hb_s" in \"*\"*) hb_s=${hb_s#\"}; hb_s=${hb_s%%\"*};; *) hb_s=;; esac
+    case "$hb_s" in ""|*[!A-Za-z0-9-]*) hb_s=;; esac
+    if [ -n "$hb_s" ] && [ "${#hb_s}" -le 64 ]; then
+      hb_d=$hb_g/uak-hooks-seen hb_n=
+      [ -e "$hb_d" ] || [ ! -d "$hb_g" ] || mkdir -p "$hb_d" 2> /dev/null
+      if [ ! -L "$hb_d" ]; then
+        hb_f=$hb_d/$hb_s
+        if [ -L "$hb_f" ]; then :
+        elif [ -f "$hb_f" ]; then { printf 1 > "$hb_f"; } 2> /dev/null
+        elif [ ! -e "$hb_f" ]; then set -C; { printf 1 > "$hb_f"; } 2> /dev/null && hb_n=new; set +C
+        fi
+        if [ -n "$hb_n" ]; then
+          hb_l=("$hb_d"/*)
+          [ "${#hb_l[@]}" -le 256 ] || find "$hb_d/." ! -name . -prune -type f -mtime +30 -exec rm -f {} + > /dev/null 2>&1
+        fi
+      fi
+    fi' EXIT;;
 esac
 # uak-region:end hooks-beat
 case "${1:-}" in
