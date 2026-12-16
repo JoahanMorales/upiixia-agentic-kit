@@ -22,7 +22,6 @@ from pathlib import Path
 
 NAMES = ("PROJECT.md", "MAP.md", "OWNERS.md", "ADOPTION.md")
 PATCH = "git apply .uak/adopt/proposed.patch"
-SHOWN_PROPOSALS = 12
 SHOWN_SECRETS = 6
 KEPT = {
     "AGENTS.md": "kept as it is; the kit's rules are in .uak/AGENTS.kit.md and the one line that points to them is a proposal",
@@ -36,12 +35,35 @@ class Refused(Exception):
     pass
 
 
+# Every character that ends a line or moves the cursor: C0, DEL, C1 (U+0085 is a line end), U+2028, U+2029.
+CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
 def clean(v, limit=160):
-    """One printable line: no control character, no pipe (a table cell), cut at LIMIT."""
+    """A NAME taken from the project (a folder, a job, a file) as data, on one line: control and line-end characters
+    become a space, backticks and angle brackets (a code span, a fence, raw HTML) are dropped, cut at LIMIT. Never used for
+    a command: see exact()."""
     s = "" if v is None else str(v)
-    s = re.sub(r"[\x00-\x1f\x7f]+", " ", s).replace("|", "/")
-    s = s.strip()
+    s = CTRL.sub(" ", s).replace("`", "").replace("<", "").replace(">", "").strip()
     return s if len(s) <= limit else s[:limit - 3] + "..."
+
+
+def cell(v, limit=160):
+    """clean() for a cell of a table: a pipe is escaped (after the cut, so the cut never leaves a lone backslash)."""
+    return clean(v, limit).replace("|", "\\|")
+
+
+def exact(v, what):
+    """A COMMAND, byte for byte: a control or line-end character makes the writer refuse; it is never changed or cut."""
+    if not isinstance(v, str) or CTRL.search(v):
+        raise Refused("%s is not one line of printable text: a command is written exactly or not at all" % what)
+    return v
+
+
+def code(s):
+    """An inline code span that holds S whatever backticks it has."""
+    n = max([len(m) for m in re.findall("`+", s)] + [0])
+    return "`%s`" % s if not n else "%s %s %s" % ("`" * (n + 1), s, "`" * (n + 1))
 
 
 def items(v):
@@ -79,12 +101,12 @@ def project_md(template, reader, facts):
     pilot = facts.get("pilot")
     if pilot in (None, "", "-"):
         pilot = "-"
-    elif not isinstance(pilot, str) or re.search(r"[\x00-\x1f\x7f<>`]", pilot) or pilot != pilot.strip():
+    elif not isinstance(pilot, str) or CTRL.search(pilot) or re.search(r"[<>`]", pilot) or pilot != pilot.strip():
         raise Refused("pilot is not a path list (no line break, angle bracket or backtick)")
     names = job_names(reader)
     checks = ", ".join(names) if names else "(the reader found no CI job: name the required checks here)"
     out = template.replace("@PILOT@", pilot).replace("@CHECKS@", checks)
-    if len(out.splitlines()) > 40 or re.search(r"<[^<>\n]*>|@[A-Z]+@", out):
+    if out.count("\n") > 40 or re.search(r"<[^<>\n]*>|@[A-Z]+@", out):
         raise Refused("PROJECT.md would not be short and complete")
     return out
 
@@ -94,9 +116,9 @@ def module_rows(reader):
     for m in items(reader.get("modules")):
         if not isinstance(m, dict):
             continue
-        langs = ", ".join(clean(x, 30) for x in items(m.get("languages"))) or "-"
-        files = m.get("files") if isinstance(m.get("files"), int) else 0
-        rows.append((clean(m.get("path"), 80), files, langs, clean(m.get("stack"), 30) or "-", clean(m.get("test"), 100) or None))
+        langs = ", ".join(cell(x, 30) for x in items(m.get("languages"))) or "-"
+        files = m.get("files") if isinstance(m.get("files"), int) and not isinstance(m.get("files"), bool) else 0
+        rows.append((cell(m.get("path"), 80), files, langs, cell(m.get("stack"), 30) or "-", cell(m.get("test"), 100) or None))
     return rows
 
 
@@ -113,12 +135,12 @@ def map_md(reader, facts):
     L += ["", "## Shared files", "",
           "Each needs one writer. Add its row to .uak/OWNERS.md once a task owns it (replace TASK-ID with that task).", "",
           "| Pattern | Owner task |", "|---|---|"]
-    shared = [clean(text_of(s), 120) for s in items(reader.get("shared"))]
+    shared = [cell(text_of(s), 120) for s in items(reader.get("shared"))]
     L += ["| %s | TASK-ID |" % s for s in shared if s] or ["| none found | - |"]
     L += ["", "## Folders left alone", ""]
-    L += ["- `%s`" % clean(text_of(s), 80) for s in items(reader.get("left_alone"))] or ["- none"]
+    L += ["- `%s`" % cell(text_of(s), 80) for s in items(reader.get("left_alone"))] or ["- none"]
     L += ["", "## Agent files", ""]
-    found = [clean(text_of(a), 80) for a in items(reader.get("agent_files"))]
+    found = [cell(text_of(a), 80) for a in items(reader.get("agent_files"))]
     L += ["- `%s`: %s" % (a, KEPT.get(a, "kept as it is; the kit does not read it")) for a in found if a] or ["- none found"]
     L += ["", "## Proposed pilot", ""]
     p = pilot_proposal(rows)
@@ -141,12 +163,13 @@ def owners_md(template):
 def check_lines(check):
     if not isinstance(check, dict) or not check.get("result"):
         return ["- The project's own check: not run."]
-    cmd, res = clean(check.get("command"), 100), clean(check.get("result"), 30)
+    c = check.get("command")
+    cmd, res = (exact(c, "the check command") if c not in (None, "") else ""), clean(check.get("result"), 30)
     say = {"pass": "it passes on HEAD, and it is now the gate's product check",
            "red": "it is red on HEAD (exit %s): the adapter is written, nothing calls it green" % clean(check.get("exit", "?"), 10),
            "missing-tool": "its tool is not on this machine: nothing was run and no adapter was written",
            "none": "the project has no test command: the gate checks secrets and syntax only until a person runs init-smoke"}
-    return ["- The project's own check%s: %s." % (" `%s`" % cmd if cmd else "", say.get(res, "result %s" % res))]
+    return ["- The project's own check%s: %s." % (" " + code(cmd) if cmd else "", say.get(res, "result %s" % res))]
 
 
 def adoption_md(reader, facts):
@@ -162,11 +185,10 @@ def adoption_md(reader, facts):
              commits, len(rows), len(items(reader.get("ci"))), len(items(reader.get("shared"))))]
     L += check_lines(check)
     L += ["", "## Proposals (nothing is applied)", ""]
-    for p in props[:SHOWN_PROPOSALS]:
-        L += ["- `%s`: %s" % (clean(p.get("file"), 80), clean(p.get("what"), 120)),
-              "  apply: `%s`" % (clean(p.get("command"), 160) or PATCH)]
-    if len(props) > SHOWN_PROPOSALS:
-        L.append("- and %d more: all of them are in .uak/adopt/proposed.patch (`%s`)" % (len(props) - SHOWN_PROPOSALS, PATCH))
+    for p in props:
+        c = p.get("command")
+        c = PATCH if c in (None, "") else exact(c, "the command of the proposal for %s" % clean(p.get("file"), 40))
+        L += ["- %s: %s" % (code(clean(p.get("file"), 80)), clean(p.get("what"), 200)), "  apply: " + code(c)]
     if not props:
         L.append("- none")
     if secrets:
@@ -174,11 +196,14 @@ def adoption_md(reader, facts):
         for s in secrets[:SHOWN_SECRETS]:
             L.append("- %s:%s %s" % (clean(s.get("path"), 100), clean(s.get("line"), 10), clean(s.get("rule"), 40)))
         if len(secrets) > SHOWN_SECRETS:
-            L.append("- and %d more findings" % (len(secrets) - SHOWN_SECRETS))
+            L.append("- and %d more findings: `bash .uak/bin/secret-scan --tracked` lists all" % (len(secrets) - SHOWN_SECRETS))
         s = secrets[0]
-        ex = clean(ci.get("exception"), 200) or "bash .uak/bin/uak secret-exception TASK-ID --path %s --rule %s --reason TEXT" % (
-            shlex.quote(clean(s.get("path"), 100)), shlex.quote(clean(s.get("rule"), 40)))
-        L += ["A real secret is rotated, never excepted. A false positive: `%s`" % ex]
+        if ci.get("exception") not in (None, ""):
+            ex = exact(ci.get("exception"), "the secret-exception command")
+        else:
+            ex = "bash .uak/bin/uak secret-exception TASK-ID --path %s --rule %s --reason TEXT" % (
+                shlex.quote(exact(s.get("path"), "a finding's path")), shlex.quote(exact(s.get("rule"), "a finding's rule")))
+        L += ["A real secret is rotated, never excepted. A false positive: " + code(ex)]
     L += ["", "## Only you decide", "",
           "- the pilot (`Pilot-Paths` in .uak/PROJECT.md; `-` is the whole repository): now `%s`" % (clean(facts.get("pilot"), 80) or "-"),
           "- each proposal above: apply it or leave it",
@@ -210,23 +235,38 @@ def main(argv):
                 raise Refused(".uak/%s exists: adoption never writes over a file" % n)
         bodies = {"PROJECT.md": project_md(project, reader, facts), "MAP.md": map_md(reader, facts),
                   "OWNERS.md": owners_md(owners), "ADOPTION.md": adoption_md(reader, facts)}
-        if len(bodies["ADOPTION.md"].splitlines()) > 60:
-            raise Refused("ADOPTION.md would pass 60 lines")
-        (root / ".uak").mkdir(exist_ok=True)
-        done = []
+        n = bodies["ADOPTION.md"].count("\n")
+        if n > 60:
+            raise Refused("ADOPTION.md would have %d lines, at most 60: nothing is cut, so nothing is written (fewer proposals)" % n)
         try:
-            for n in NAMES:
-                with open(targets[n], "x", encoding="utf-8", newline="\n") as f:
-                    done.append(targets[n])
-                    f.write(bodies[n])
-                print("wrote .uak/" + n)
+            data = {k: v.encode("utf-8") for k, v in bodies.items()}
+        except UnicodeEncodeError:
+            raise Refused("an input holds a character that cannot be written as UTF-8 (a lone surrogate)")
+        uak, made, done = root / ".uak", False, []
+        if os.path.lexists(uak) and not uak.is_dir():
+            raise Refused(".uak exists and is not a folder")
+        try:
+            if not uak.is_dir():
+                uak.mkdir()
+                made = True
+            for name in NAMES:
+                with open(targets[name], "xb") as f:
+                    done.append(targets[name])
+                    f.write(data[name])
         except OSError as e:
-            for p in done:
+            for q in done:
                 try:
-                    p.unlink()
+                    q.unlink()
                 except OSError:
                     pass
-            raise Refused("could not write: %s" % clean(e, 80))
+            if made:
+                try:
+                    uak.rmdir()
+                except OSError:
+                    pass
+            raise Refused("could not write in %s: %s" % (clean(argv[1], 80), clean(getattr(e, "strerror", None) or e, 80)))
+        for name in NAMES:
+            print("wrote .uak/" + name)
     except Refused as e:
         print("adopt_write: %s" % e, file=sys.stderr)
         return 2

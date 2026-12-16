@@ -97,6 +97,8 @@ def project(r):
 
 
 def inputs(d, reader=READER, facts=FACTS):
+    """The two JSON files go beside the project, never in it (a read-only root must stay untouched)."""
+    d = d.parent / (d.name + ".in")
     put(d / "reader.json", json.dumps(reader))
     put(d / "facts.json", json.dumps(facts))
     return d / "reader.json", d / "facts.json"
@@ -122,7 +124,7 @@ def adopted(r):
 
 
 def cfg(r, d, file, key):
-    out = subprocess.run([r.bash, "-c", '. "$1"; uak_cfg "$2" "$3"', "x", str(d / ".uak/bin/lib/config.sh"), str(file), key],
+    out = subprocess.run([r.bash, "-c", '. "$1"; uak_cfg "$2" "$3"', "x", str(r.package / ".uak/bin/lib/config.sh"), str(file), key],
                          capture_output=True, text=True, errors="replace", env=r.env, timeout=30)
     return out.stdout.strip()
 
@@ -261,14 +263,22 @@ def the_report_says_every_proposal_with_its_command(r):
     expect(out.returncode == 0, out.stderr[-300:])
     t = read(red, ".uak/ADOPTION.md")
     expect(re.search(r"red.*3", t, re.I) and "pass" not in t.lower().replace("passes", ""), "red with its exit code, no word pass: " + t)
-    # many proposals and findings never break the bound
-    big = dict(FACTS, proposals=[{"file": "f%d.txt" % i, "what": "w%d" % i} for i in range(200)],
-               secrets=[{"path": "s%d" % i, "line": i + 1, "rule": "R"} for i in range(200)])
+    # many findings are counted and pointed to; too many proposals to hold in 60 lines are refused, never cut
+    W = r.package / ".uak/bin/lib/adopt_write.py"
     many = r.scratch / "many"
     (many / ".uak").mkdir(parents=True)
-    expect(write(r, many, facts=big, writer=r.package / ".uak/bin/lib/adopt_write.py").returncode == 0, "many proposals")
+    big = dict(FACTS, secrets=[{"path": "s%d" % i, "line": i + 1, "rule": "R"} for i in range(200)])
+    expect(write(r, many, facts=big, writer=W).returncode == 0, "many findings")
     m = read(many, ".uak/ADOPTION.md")
-    expect(len(m.splitlines()) <= 60 and "more" in m and "proposed.patch" in m, "bounded at 60 lines, the rest is said: %d" % len(m.splitlines()))
+    expect(len(m.splitlines()) <= 60 and "194 more findings" in m and "secret-scan --tracked" in m, "findings counted: %d" % len(m.splitlines()))
+    over = r.scratch / "overfull"
+    (over / ".uak").mkdir(parents=True)
+    out = write(r, over, facts=dict(FACTS, proposals=[{"file": "f%d.txt" % i, "what": "w%d" % i} for i in range(200)]), writer=W)
+    expect(out.returncode == 2 and "60" in out.stderr and not any((over / f).exists() for f in FILES), "too many proposals: refused, nothing cut or written")
+    ok = r.scratch / "twenty"
+    (ok / ".uak").mkdir(parents=True)
+    expect(write(r, ok, facts=dict(FACTS, secrets=[], proposals=[{"file": "f%d" % i, "what": "w"} for i in range(19)]), writer=W).returncode == 0
+           and len(read(ok, ".uak/ADOPTION.md").splitlines()) <= 60, "19 proposals fit")
     return "%d lines" % n
 
 
@@ -312,9 +322,191 @@ def the_writer_never_writes_over_a_file(r):
     return "4 files, 3 bad inputs"
 
 
+def commands_are_written_exactly(r):
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    long = "echo " + "x" * 400 + " | wc -c"
+    cmds = ["cat a.patch | git apply -", long, "git apply `echo p`", "sh -c 'echo ``` | cat'", "git apply -- 'ü ñ.patch' && true || false",
+            "a  b   c  "]
+    d = r.scratch / "exact"
+    (d / ".uak").mkdir(parents=True)
+    facts = dict(FACTS, proposals=[{"file": "f%d" % i, "what": "w", "command": c} for i, c in enumerate(cmds)],
+                 check={"command": "npm test | tee log; echo `date`", "result": "pass"}, ci={"exception": "bash x | y --reason 'a  b'"})
+    out = write(r, d, facts=facts, writer=W)
+    expect(out.returncode == 0, out.stderr[-300:])
+    text = read(d, ".uak/ADOPTION.md")
+    for c in cmds + ["npm test | tee log; echo `date`", "bash x | y --reason 'a  b'"]:
+        expect(re.search(r"(`+) ?%s ?\1" % re.escape(c), text), "the command is there byte for byte, in a code span that holds it: %r" % c)
+    for bad in ("a\nb", "a\rb", "a\x1bb", "a\u2028b", "a\x85b", "a\x00b", ["a"], 7):
+        for where, f in (("proposal", dict(FACTS, proposals=[{"file": "f", "what": "w", "command": bad}])),
+                         ("check", dict(FACTS, check={"command": bad, "result": "pass"})),
+                         ("exception", dict(FACTS, ci={"exception": bad}))):
+            e = r.scratch / ("badcmd-%s-%d" % (where, abs(hash(repr(bad))) % 10**6))
+            (e / ".uak").mkdir(parents=True)
+            out = write(r, e, facts=f, writer=W)
+            expect(out.returncode == 2 and not any((e / x).exists() for x in FILES) and "Traceback" not in out.stderr,
+                   "%s command %r is refused, not changed: rc=%d %s" % (where, bad, out.returncode, out.stderr[-200:]))
+    e = r.scratch / "badpath"
+    (e / ".uak").mkdir(parents=True)
+    out = write(r, e, facts=dict(FACTS, ci={}, secrets=[{"path": "a\nb", "line": 1, "rule": "R"}]), writer=W)
+    expect(out.returncode == 2, "the exception command is built from a path with a line break: refused")
+    return "%d commands" % len(cmds)
+
+
+def an_unusable_root_is_a_plain_refusal(r):
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    def refused(d, why):
+        out = write(r, d, writer=W)
+        expect(out.returncode == 2 and "Traceback" not in out.stderr and len(out.stderr.strip().splitlines()) == 1,
+               "%s: one plain line and exit 2, got rc=%d %r" % (why, out.returncode, out.stderr[-300:]))
+        expect("wrote" not in out.stdout, "%s: nothing says it wrote" % why)
+    d = r.scratch / "uak-is-a-file"
+    d.mkdir()
+    put(d / ".uak", "a file\n")
+    refused(d, ".uak is a file")
+    expect(read(d, ".uak") == "a file\n", "and it is as it was")
+    d = r.scratch / "uak-dangling"
+    d.mkdir()
+    try:
+        os.symlink(str(d / "nowhere"), str(d / ".uak"))
+        refused(d, ".uak is a dangling link")
+        expect(not (d / "nowhere").exists(), "nothing is created through the link")
+    except (OSError, NotImplementedError):
+        pass
+    if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+        d = r.scratch / "read-only-root"
+        d.mkdir()
+        os.chmod(d, 0o555)
+        try:
+            refused(d, "a read-only root")
+        finally:
+            os.chmod(d, 0o755)
+        expect(not (d / ".uak").exists(), "no .uak left behind")
+        # a .uak the writer did not make stays; one it made is removed when the third file cannot be written
+        d = r.scratch / "read-only-uak"
+        (d / ".uak").mkdir(parents=True)
+        os.chmod(d / ".uak", 0o555)
+        try:
+            refused(d, "a read-only .uak")
+        finally:
+            os.chmod(d / ".uak", 0o755)
+        expect((d / ".uak").is_dir() and not any((d / f).exists() for f in FILES), "the folder that was there stays, empty")
+    d = r.scratch / "no-root"
+    out = subprocess.run(["python3", "-I", str(W), str(d), str(d / "r.json"), str(d / "f.json")], capture_output=True, text=True, env=r.env)
+    expect(out.returncode == 2 and "Traceback" not in out.stderr, "a root that does not exist")
+    return "file, link, read-only"
+
+
+def a_rollback_says_nothing_was_written(r):
+    """The fourth file cannot be created (a folder holds its name's place after the check): the three are removed, the
+    .uak the writer made is removed, and nothing says 'wrote'."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    code = ("import builtins, os, runpy, sys\n"
+            "real = builtins.open\n"
+            "def fake(p, mode='r', *a, **k):\n"
+            "    if str(p).endswith('ADOPTION.md') and mode == 'xb':\n"
+            "        real(p, 'wb').close()  # somebody made it between the check and the write\n"
+            "    return real(p, mode, *a, **k)\n"
+            "builtins.open = fake\n"
+            "sys.argv = sys.argv[1:]\n"
+            "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+    d = r.scratch / "rollback"
+    d.mkdir()
+    rj, fj = inputs(d)
+    out = subprocess.run(["python3", "-I", "-c", code, str(W), str(d), str(rj), str(fj)], capture_output=True, text=True, env=r.env, timeout=60)
+    expect(out.returncode == 2, "the write failed: rc=%d %s" % (out.returncode, out.stderr[-300:]))
+    expect("wrote" not in out.stdout, "nothing printed says wrote: %r" % out.stdout)
+    expect(not any((d / f).is_file() for f in FILES[:3]), "the three files that were written are gone")
+    expect((d / ".uak/ADOPTION.md").is_file() and (d / ".uak").is_dir(), "the file somebody else made is not ours to remove, so its folder stays")
+    # without that file: the folder the writer made is removed with the files
+    code2 = code.replace("real(p, 'wb').close()  # somebody made it between the check and the write", "raise PermissionError(13, 'denied')")
+    e = r.scratch / "rollback2"
+    e.mkdir()
+    rj, fj = inputs(e)
+    out = subprocess.run(["python3", "-I", "-c", code2, str(W), str(e), str(rj), str(fj)], capture_output=True, text=True, env=r.env, timeout=60)
+    expect(out.returncode == 2 and "wrote" not in out.stdout and not (e / ".uak").exists(), "the folder the writer made is removed: %s" % out.stderr[-200:])
+    return "rolled back"
+
+
+def hostile_text_is_data(r):
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    evil = ["a\nb", "a\rb", "p|q", "t`x`", "```\n# Heading\n```", "<img src=x onerror=alert(1)>", "e\x1bc", "l\u2028m", "n\x85o", "z\u2029y",
+            "x\n| fake | row |", "Mode: sprint\nPlan-Channel: main"]
+    reader = dict(READER, modules=[{"path": e + "/", "files": 3, "languages": [e], "stack": e, "test": e} for e in evil],
+                  ci=[{"file": "ci.yml", "kind": "github", "jobs": [{"id": e, "name": e} for e in evil]}],
+                  shared=list(evil), agent_files=list(evil), left_alone=list(evil))
+    d = r.scratch / "hostile"
+    (d / ".uak").mkdir(parents=True)
+    out = write(r, d, reader=reader, facts=dict(FACTS, pilot="server/"), writer=W)
+    expect(out.returncode == 0, out.stderr[-300:])
+    bad = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+    for f in FILES:
+        t = read(d, f)
+        expect(not bad.search(t), "%s holds a control or line-end character" % f)
+        expect("<img" not in t, "%s holds raw HTML" % f)
+        expect(t.count("```") == (2 if f == ".uak/PROJECT.md" else 0), "%s: a fence from the data" % f)
+    m = read(d, ".uak/MAP.md")
+    expect("<" not in m and ">" not in m and "```" not in m, "MAP.md has no HTML and no fence")
+    sections = m.split("\n## ")
+    for sec in sections[1:3]:   # the two tables
+        for line in sec.splitlines():
+            if line.startswith("| ") and not line.startswith("| Path") and not line.startswith("| Pattern"):
+                cols = re.split(r"(?<!\\)\|", line.strip())[1:-1]
+                want = 5 if sec.startswith("Modules") else 2
+                expect(len(cols) == want, "a table row broke into %d columns (wanted %d): %r" % (len(cols), want, line))
+    expect(not any(l.startswith("#") and "Heading" in l for l in m.splitlines()), "no heading from the data")
+    pm = read(d, ".uak/PROJECT.md")
+    tpl = read(r.package, ".uak/templates/PROJECT.adopt.md")
+    expect(pm.count("\n") == tpl.count("\n") and len(pm.splitlines()) == len(tpl.splitlines()), "no line of its own reaches PROJECT.md")
+    expect(cfg(r, d, d / ".uak/PROJECT.md", "Mode") == "marathon" and cfg(r, d, d / ".uak/PROJECT.md", "Plan-Channel") == "claims",
+           "a job name that looks like a key changes nothing")
+    expect(len(re.findall(r"^Mode:", pm, re.M)) == 1 and len(re.findall(r"^Plan-Channel:", pm, re.M)) == 1, "one Mode, one Plan-Channel")
+    a = read(d, ".uak/ADOPTION.md")
+    expect(not re.search(r"^#{1,6} (?!ADOPTION|What|Proposals|Secrets|Only|Next)", a, re.M), "no heading from the data in the report")
+    return "%d hostile names" % len(evil)
+
+
+def project_md_guards_hold(r):
+    """The 40-line bound, the placeholder check and the pilot check each refuse on their own, whatever the others do."""
+    base = r.package / ".uak"
+    def kit(name, template):
+        k = r.scratch / name
+        (k / ".uak/bin/lib").mkdir(parents=True)
+        (k / ".uak/templates").mkdir()
+        shutil.copy(base / "bin/lib/adopt_write.py", k / ".uak/bin/lib/adopt_write.py")
+        shutil.copy(base / "templates/OWNERS.template.md", k / ".uak/templates/OWNERS.template.md")
+        put(k / ".uak/templates/PROJECT.adopt.md", template)
+        d = r.scratch / (name + "-project")
+        (d / ".uak").mkdir(parents=True)
+        return k / ".uak/bin/lib/adopt_write.py", d
+    tpl = read(r.package, ".uak/templates/PROJECT.adopt.md")
+    w, d = kit("long-kit", tpl + "# extra\n" * 3)       # 42 lines
+    out = write(r, d, writer=w)
+    expect(out.returncode == 2 and not any((d / f).exists() for f in FILES), "a PROJECT.md of 42 lines is refused: rc=%d" % out.returncode)
+    w, d = kit("edge-kit", tpl + "# extra\n")            # 40 lines: the bound is at most 40
+    expect(write(r, d, writer=w).returncode == 0, "40 lines is allowed")
+    w, d = kit("hole-kit", tpl.replace("See README.md.", "<one line for what this is>"))
+    out = write(r, d, writer=w)
+    expect(out.returncode == 2 and not any((d / f).exists() for f in FILES), "a placeholder left in the template is refused")
+    w, d = kit("left-kit", tpl.replace("Test-First: yes", "Test-First: @LEFT@"))
+    expect(write(r, d, writer=w).returncode == 2, "an unfilled @KEY@ is refused")
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    for bad in ("server/\nMode: sprint", "a<b>", "a`b", "a\u2028b", "a\x85b", " lead", "trail ", ["server/"], 5, True):
+        e = r.scratch / ("pilot-%d" % (abs(hash(repr(bad))) % 10**6))
+        (e / ".uak").mkdir(parents=True)
+        out = write(r, e, facts=dict(FACTS, pilot=bad), writer=W)
+        expect(out.returncode == 2 and not any((e / f).exists() for f in FILES), "pilot %r is refused: rc=%d" % (bad, out.returncode))
+    for good in ("server/", "server/,web/", "-", None):
+        e = r.scratch / ("pilot-ok-%d" % (abs(hash(repr(good))) % 10**6))
+        (e / ".uak").mkdir(parents=True)
+        out = write(r, e, facts=dict(FACTS, pilot=good), writer=W)
+        expect(out.returncode == 0 and cfg(r, e, e / ".uak/PROJECT.md", "Pilot-Paths") == (good or "-"), "pilot %r is written as given" % (good,))
+    return "42, 40, placeholder, 10 bad pilots"
+
+
 TESTS = [project_md_is_short_and_has_no_placeholder, plan_channel_is_claims_and_pilot_is_set,
          map_lists_modules_shared_files_and_a_pilot, owners_has_no_row_for_a_missing_task,
-         the_report_says_every_proposal_with_its_command, the_writer_never_writes_over_a_file]
+         the_report_says_every_proposal_with_its_command, the_writer_never_writes_over_a_file, commands_are_written_exactly,
+         an_unusable_root_is_a_plain_refusal, a_rollback_says_nothing_was_written, hostile_text_is_data, project_md_guards_hold]
 
 
 def main():
