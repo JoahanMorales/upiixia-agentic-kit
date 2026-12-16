@@ -396,6 +396,39 @@ coord_who() {
     esac
     eval "coord_$w=\${v:0:$n}"
   done
+  coord_hooks_check
+}
+# UAK-440: a Claude Code session that never loaded the project's hooks (started in another folder and moved in with cd,
+# or hooks turned off) runs with no guard, no subagent caps and no secret refusal, and nothing said so (autopsy of
+# 2026-12-16: 169 subagents against a cap of 80). The guard leaves the time in uak-hooks-beat of the common git dir on
+# every bash, agent and prompt hook call (block hooks-beat); a command under Claude Code (CLAUDECODE, UAK_HARNESS unset or
+# claude-code) that finds no beat of the last 120 s says so once on stderr, again in the same worktree after 30 min, adds
+# one black-box line and refuses nothing. Not said where it would be false: under one of the session's own hooks
+# (CLAUDE_PROJECT_DIR holds the guard; SessionStart runs uak before any tool call) or in a project with no Claude Code
+# hooks to load (its .claude/settings.json does not name the guard). Builtins only while the beat is fresh (bash 3.2 has
+# no builtin clock: one date there).
+coord_hooks_check() {
+  [ -n "${CLAUDECODE:-}" ] || return 0
+  case "${UAK_HARNESS:-}" in ''|claude-code) ;; *) return 0;; esac
+  [ -z "${CLAUDE_PROJECT_DIR:-}" ] || [ ! -f "$CLAUDE_PROJECT_DIR/.uak/bin/guard" ] || return 0
+  [ -n "${coord_gd:-}" ] || return 0
+  local c=$coord_gd l= t= b=
+  # A linked worktree's git dir names the shared one in its commondir file (relative to itself).
+  if [ -f "$coord_gd/commondir" ]; then
+    { IFS= read -r l < "$coord_gd/commondir"; } 2> /dev/null || :; l=${l%$'\r'}
+    case "$l" in '') ;; /*|[A-Za-z]:[\\/]*) c=$l;; *) c=$coord_gd/$l;; esac
+  fi
+  case "${UAK_NOW:-}" in ''|*[!0-9]*) printf -v t '%(%s)T' -1 2> /dev/null || t=$(date +%s);; *) t=$UAK_NOW;; esac
+  case "$t" in ''|*[!0-9]*) return 0;; esac
+  { IFS= read -r b < "$c/uak-hooks-beat"; } 2> /dev/null || :; b=${b%$'\r'}
+  case "$b" in ''|*[!0-9]*) ;; *) [ $((10#$t - 10#$b)) -gt 120 ] || return 0;; esac
+  grep -qF '.uak/bin/guard' "$ROOT/.claude/settings.json" 2> /dev/null || return 0
+  b=; { IFS= read -r b < "$coord_gd/uak-hooks-told"; } 2> /dev/null || :; b=${b%$'\r'}
+  case "$b" in ''|*[!0-9]*) ;; *) [ $((10#$t - 10#$b)) -ge 1800 ] || return 0;; esac
+  { printf '%s\n' "$t" > "$coord_gd/uak-hooks-told"; } 2> /dev/null || :
+  printf '%s\n' "This Claude Code session did not load the project's hooks (it was started outside the project folder, or hooks are off): the guard, the subagent caps and the secret refusals are not running. Close it and start Claude Code in $ROOT." >&2
+  bash "$UAK_BIN/bb" add friction "A Claude Code session ran uak without the project's hooks (started outside the project folder, or hooks off): no guard, no subagent caps, no secret refusals" \
+    --fix "start Claude Code in the project folder; its first uak command says so" > /dev/null 2>&1 || :
 }
 # A field of a record read with builtins (coord_read forks awk; this runs on every event).
 coord_bi_read() {
