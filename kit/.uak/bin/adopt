@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+# uak adopt: bring a project that already exists into the kit's plan, one reader at a time. Bash 3.2+, Python 3.8+.
+#   adopt issues [--label LABEL] [--limit N] [--prefix P]
+# `issues` reads the open issues of the GitHub repository the remote origin names (`gh issue list`, read only) and writes
+# .uak/adopt/issues-plan.md: a DRAFT, one section per issue headed `## DRAFT P-NNN · title`. A DRAFT heading is not a task
+# heading, so `uak plan` publishes nothing from it until a person removes DRAFT from a section and fills Paths, Tests and
+# Verify. This command never runs `uak plan`. What the tracker says is data: lib/adopt_issues.py cleans every title, quotes
+# at most 300 characters of a body under a line that says so, and never puts either where the kit reads a field.
+# Why (v7.1, UAK-341): a team that adopts the kit already has its work in its issues; typing them again was the first hour.
+set -u
+[ -z "${UAK_LG_OWED:-}" ] || { . "${0%/*}/lib/ledger.sh"; ledger_owed; }  # closes the ledger line (UAK-136)
+here=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+USAGE='Usage: uak adopt issues [--label LABEL] [--limit N] [--prefix P]'
+say() { printf '%s\n' "$*"; }
+[ "${1:-}" = issues ] || { case "${1:-}" in -h|--help) say "$USAGE"; exit 0;; esac; say "$USAGE" >&2; exit 2; }
+shift
+label= limit=30 prefix=P
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --label) [ "$#" -ge 2 ] || { say "ERROR: --label needs a value. $USAGE" >&2; exit 2; }; label=$2; shift 2;;
+    --limit) [ "$#" -ge 2 ] || { say "ERROR: --limit needs a number. $USAGE" >&2; exit 2; }; limit=$2; shift 2;;
+    --prefix) [ "$#" -ge 2 ] || { say "ERROR: --prefix needs a value. $USAGE" >&2; exit 2; }; prefix=$2; shift 2;;
+    -h|--help) say "$USAGE"; exit 0;;
+    *) say "ERROR: unknown argument. $USAGE" >&2; exit 2;;
+  esac
+done
+case "$limit" in ''|*[!0-9]*|0?*) say "ERROR: --limit takes a whole number from 1 to 1000. $USAGE" >&2; exit 2;; esac
+[ "$limit" -ge 1 ] && [ "$limit" -le 1000 ] || { say "ERROR: --limit takes a whole number from 1 to 1000. $USAGE" >&2; exit 2; }
+case "$prefix" in [A-Z]*) ;; *) say "ERROR: --prefix is capital letters and digits, starting with a letter (P, PB, APP2). $USAGE" >&2; exit 2;; esac
+case "$prefix" in *[!A-Z0-9]*) say "ERROR: --prefix is capital letters and digits, starting with a letter (P, PB, APP2). $USAGE" >&2; exit 2;; esac
+[ "${#prefix}" -le 10 ] || { say "ERROR: --prefix is at most 10 characters. $USAGE" >&2; exit 2; }
+case "$label" in -*) say "ERROR: --label may not start with a dash." >&2; exit 2;; esac
+case "$label" in *[!A-Za-z0-9\ ._:/-]*) say "ERROR: --label takes letters, digits, space and . _ : / - only." >&2; exit 2;; esac
+py=
+for p in python3 python py; do
+  "$p" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null && { py=$p; break; }
+done
+[ -n "$py" ] || { say 'uak adopt needs Python 3.8+ (python3, python or py). The rest of uak works without it.' >&2; exit 2; }
+root=$(git rev-parse --show-toplevel 2>/dev/null) || { say 'ADOPT: run it inside the project repository; nothing was written.' >&2; exit 2; }
+cd "$root" || exit 2
+tool="$here/lib/adopt_issues.py"
+repo=$("$py" -I "$tool" repo "$root") || exit $?   # OWNER/REPO of the remote, or the sentence that says why not (exit 1)
+gh=${UAK_GH:-gh}
+command -v "$gh" >/dev/null 2>&1 || { say 'ADOPT: gh (the GitHub command line) is not installed: nothing was read and nothing was written. Install it from https://cli.github.com, run gh auth login, then run this again.' >&2; exit 1; }
+"$gh" auth status >/dev/null 2>&1 || { say 'ADOPT: gh is not logged in: nothing was read and nothing was written. Run gh auth login, then run this again.' >&2; exit 1; }
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-adopt.XXXXXX") || exit 2
+trap 'rm -rf "$tmp"' EXIT
+set -- issue list --state open --json number,title,body,labels,url --limit "$limit" --repo "$repo"
+[ -z "$label" ] || set -- "$@" --label "$label"
+"$gh" "$@" > "$tmp/issues.json" 2> "$tmp/gh.err" < /dev/null || { say 'ADOPT: gh could not list the issues (its own answer is not shown here): nothing was written. Run gh issue list --repo '"$repo"' yourself to see why.' >&2; exit 1; }
+"$py" -I "$tool" draft "$root" --repo "$repo" --json "$tmp/issues.json" --prefix "$prefix"
+exit $?
