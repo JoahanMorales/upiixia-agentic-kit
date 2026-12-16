@@ -198,8 +198,57 @@ def a_broken_own_test_fails_the_kit_smoke(r):
     return "fail then pass"
 
 
+def the_tool_is_read_by_the_readers_rule(r):
+    """The reader lists the word after a leading `cd X &&` and `VAR=val ` prefixes; every segment of a joined command counts."""
+    for name, cmd, missing, tool in (
+            ("cd", "cd server && pytest -q", ["pytest"], "pytest"),
+            ("env", "FOO=1 pytest", ["pytest"], "pytest"),
+            ("npm", "npm --prefix web test", ["npm"], "npm"),
+            ("second", "node --test && uak-no-such-tool --check", ["uak-no-such-tool"], "uak-no-such-tool"),
+            ("pipe", "node --test | uak-no-such-tool", ["uak-no-such-tool"], "uak-no-such-tool"),
+            ("semi", "node --test; FOO=1 uak-no-such-tool", ["uak-no-such-tool"], "uak-no-such-tool")):
+        d = project(r, "tool-" + name)
+        answer, _ = run(r, d, reader(d, [{"command": cmd, "where": "", "source": "ci"}], missing=missing))
+        expect(answer == {"command": cmd, "result": "missing-tool", "tool": tool}, "%s: %r" % (cmd, answer))
+        expect(not (d / ".uak/bin/smoke-project").exists() and provenance(d) is None, cmd + ": not run, no adapter")
+    # A tool the reader did not list is never guessed: `cd` and the rest run.
+    d = project(r, "tool-none")
+    answer, _ = run(r, d, reader(d, [{"command": "cd . && FOO=1 node --test", "where": "", "source": "ci"}]))
+    expect(answer["result"] == "pass", "nothing listed, it runs: %r" % (answer,))
+    return "6 shapes"
+
+
+def an_unusable_listed_command_is_not_called_no_command(r):
+    """The reader reads a `run: |` block line by line, so it gives one command per line, never a multi-line one (read in
+    adopt_read.py of UAK-334, `_block`); a hand-made or future answer with a line break must still not be called "no test"."""
+    d = project(r, "unusable")
+    bad = {"command": "node --test\nnode --test", "where": "", "source": "ci"}
+    answer, out = run(r, d, reader(d, [bad]))
+    expect(answer["result"] == "none" and "cannot be used as it is written" in answer.get("note", "") and "ci in the root" in answer["note"],
+           "says where it came from: %r" % (answer,))
+    expect("has no test command" not in answer["note"] + out.stderr, "never says there is no test command: " + out.stderr)
+    expect(not (d / ".uak/bin/smoke-project").exists(), "no adapter")
+    tab = {"command": "node\t--test", "where": "", "source": "script"}
+    answer, _ = run(r, d, reader(d, [bad, tab, NPM]))   # another usable candidate is taken
+    expect(answer == {"command": "npm test", "result": "pass"}, "the usable one is taken: %r" % (answer,))
+    return "said"
+
+
+def the_project_test_is_announced_before_it_runs(r):
+    d = project(r, "announce")
+    answer, out = run(r, d, reader(d, [NPM]))
+    expect("running the project's own test command" in out.stderr and "npm test" in out.stderr and "no time bound" in out.stderr,
+           "one line says what runs: " + out.stderr[:400])
+    d2 = project(r, "announce-none")
+    _, out = run(r, d2, reader(d2, []))
+    expect("running the project's own test" not in out.stderr, "and nothing is announced when nothing runs")
+    return "announced"
+
+
 TESTS = [the_projects_test_command_becomes_the_smoke, a_red_check_on_head_is_never_called_pass, a_missing_tool_writes_no_adapter,
-         the_pilot_module_runs_its_own_test, no_tests_is_said_not_hidden, a_broken_own_test_fails_the_kit_smoke]
+         the_pilot_module_runs_its_own_test, no_tests_is_said_not_hidden, a_broken_own_test_fails_the_kit_smoke,
+         the_tool_is_read_by_the_readers_rule, an_unusable_listed_command_is_not_called_no_command,
+         the_project_test_is_announced_before_it_runs]
 
 
 def main():

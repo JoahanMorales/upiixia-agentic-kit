@@ -34,7 +34,7 @@ ac_root=$1 ac_reader=$2 ac_pilot=${3:-}
 ac_root=$(CDPATH= cd -- "$ac_root" && pwd) || return 2
 
 # pick: prints the command, then the missing tool (or nothing), one per line; "-" when there is no command.
-ac_pick='import json, sys
+ac_pick='import json, re, sys
 reader, pilot = sys.argv[1], sys.argv[2].strip()
 try:
     with open(reader, encoding="utf-8") as f:
@@ -46,30 +46,53 @@ def norm(p):
     return str(p or "").strip().strip("/")
 def ok(c):
     return isinstance(c, str) and c.strip() != "" and not any(ord(ch) < 32 or ord(ch) == 127 for ch in c)
+dropped = []
+def usable(c, origin):
+    # A listed command with a line break or control character is never put into a shell string: said, not hidden.
+    if ok(c):
+        return True
+    if isinstance(c, str) and c.strip() != "":
+        dropped.append(origin)
+    return False
+def first_word(seg):
+    # The reader'"'"'s own rule (adopt_read.py _first_word): a leading `cd X &&` and `VAR=val ` prefixes do not count.
+    bare = seg.strip()
+    while True:
+        moved = re.sub(r"^cd\s+\S+\s*&&\s*", "", bare)
+        moved = re.sub(r"^(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)+", "", moved)
+        if moved == bare:
+            break
+        bare = moved
+    words = bare.split()
+    return words[0] if words else ""
 cmd = ""
 if pilot not in ("", "-"):
     for m in data.get("modules") or []:
-        if isinstance(m, dict) and norm(m.get("path")) == norm(pilot) and ok(m.get("test")):
+        if isinstance(m, dict) and norm(m.get("path")) == norm(pilot) and usable(m.get("test"), "the module %s" % m.get("path")):
             cmd = m["test"]
             break
     if not cmd:
         for t in data.get("tests") or []:
-            if isinstance(t, dict) and norm(t.get("where")) == norm(pilot) and ok(t.get("command")):
+            if isinstance(t, dict) and norm(t.get("where")) == norm(pilot) and usable(t.get("command"), "%s in %s" % (t.get("source"), t.get("where") or "the root")):
                 cmd = t["command"]
                 break
 else:
     rank = {"ci": 0, "script": 1, "config": 2}
-    tests = [t for t in data.get("tests") or [] if isinstance(t, dict) and ok(t.get("command"))]
+    tests = [t for t in data.get("tests") or [] if isinstance(t, dict) and usable(t.get("command"), "%s in %s" % (t.get("source"), t.get("where") or "the root"))]
     tests.sort(key=lambda t: rank.get(t.get("source"), 3))   # stable: the reader'"'"'s order inside a source
     if tests:
         cmd = tests[0]["command"]
 tool = ""
 if cmd:
-    first = cmd.split()[0]
-    if first in [x for x in data.get("tools_missing") or [] if isinstance(x, str)]:
-        tool = first
+    gone = [x for x in data.get("tools_missing") or [] if isinstance(x, str)]
+    for seg in re.split(r"&&|\|\||;|\|", cmd):   # every segment'"'"'s command word, not only the first
+        w = first_word(seg)
+        if w and w in gone:
+            tool = w
+            break
 print(cmd or "-")
-print(tool)'
+print(tool)
+print(dropped[0] if dropped and not cmd else "")'
 # emit RESULT COMMAND EXIT_OR_TOOL_OR_NOTE: the one JSON line (escaped by json, never by hand).
 ac_emit='import json, sys
 result, cmd, extra = sys.argv[1], sys.argv[2], sys.argv[3]
@@ -85,10 +108,13 @@ print(json.dumps(o, ensure_ascii=False))'
 ac_out=$("$ac_py" -c "$ac_pick" "$ac_reader" "$ac_pilot") || { printf 'adopt_checks: %s is not a reader answer (a JSON object).\n' "$ac_reader" >&2; return 2; }
 ac_cmd=$(printf '%s\n' "$ac_out" | sed -n '1p' | tr -d '\r')
 ac_tool=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
+ac_drop=$(printf '%s\n' "$ac_out" | sed -n '3p' | tr -d '\r')
 [ "$ac_cmd" != - ] || ac_cmd=
 
 if [ -z "$ac_cmd" ]; then
-  if [ -n "$ac_pilot" ] && [ "$ac_pilot" != - ]; then
+  if [ -n "$ac_drop" ]; then
+    ac_note="the reader listed a test command ($ac_drop) that cannot be used as it is written (a line break or a control character in it), so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
+  elif [ -n "$ac_pilot" ] && [ "$ac_pilot" != - ]; then
     ac_note="the reader found no test command for the pilot $ac_pilot, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
   else
     ac_note="the project has no test command, so no product check was made: the gate checks secrets and syntax only until a person runs init-smoke with a real check"
@@ -109,6 +135,7 @@ if [ -e "$ac_adapter" ] && ! grep -Fqx '# UAK_PRODUCT_ADAPTER: generated-v2.1' "
   "$ac_py" -c "$ac_emit" kept '' "$ac_note"
   return 0
 fi
+printf "adopt_checks: running the project's own test command, it ends when it ends (no time bound here): %s\n" "$ac_cmd" >&2
 # The kit's own init-smoke, from the root, as a person would run it: it writes the adapter and the provenance, runs the
 # command once, and leaves `Product-Result: UNVERIFIED` when the command fails.
 (cd "$ac_root" && bash .uak/bin/uak init-smoke --command "$ac_cmd") >&2 < /dev/null
