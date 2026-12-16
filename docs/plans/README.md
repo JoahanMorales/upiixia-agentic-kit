@@ -168,3 +168,4 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71.md`](v71.md) | v7.1 (UAK-334..438): the kit in a project that already exists, the follow-ups of the v7.0 reviews, and what the black boxes of 24 projects said | written 2026-12-15; published 2026-12-15 |
 | [`v71-autopsy.md`](v71-autopsy.md) | v7.1, second part (UAK-440..469): what the autopsy of 24 projects found that v7.0.0 and v71.md leave open; see [`../blackbox/harvest-2026-12.md`](../blackbox/harvest-2026-12.md) | written and published 2026-12-16 |
 | [`v71-amend-448-plan-check.md`](v71-amend-448-plan-check.md) | Amend: UAK-448 holds `plan_mutate` for the one line that makes `plan --check` say it | written 2026-12-16 |
+| [`v71-amend-452-claims-diff.md`](v71-amend-452-claims-diff.md) | Amend: UAK-452 holds `normalize` and `compare` of claims_diff.py and the new `coord_abandoned_scan` | written 2026-12-16 |
