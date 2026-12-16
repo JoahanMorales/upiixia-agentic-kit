@@ -154,11 +154,13 @@ claim_refusal_record() { # $1 holder task ID
   return 0
 }
 # UAK-340: the claim (and extend) refuse a Paths outside `Pilot-Paths` of PROJECT.md, so a task published before the pilot was
-# set cannot start outside it. $1 the Paths as written (default the task's), the request file is $TXROOT/paths-request.
+# set cannot start outside it; plan_pilot_check (lib/plan.sh) decides, in this shell. $1 the Paths as the kit reads them
+# (default the task's), $2 the file with the task's section as written (default the backlog; empty: $1 is as written). The
+# code is outside-pilot only when an entry is outside; a pilot that cannot be used is a plain conflict with its own sentence.
 check_pilot() {
-  local out=
-  out=$(plan_pilot_check "$ID" "${1:-${PATHS:-}}") && return 0
-  UAK_CODE=outside-pilot conflict "$(printf '%s' "$out" | head -n 1)"
+  plan_pilot_check "$ID" "${1:-${PATHS:-}}" "${2-${BACKLOG:-}}" && return 0
+  [ -z "$PILOT_OUTSIDE" ] || UAK_CODE=outside-pilot conflict "$PILOT_OUT"
+  conflict "$PILOT_OUT"
 }
 check_collisions() {
   [ ! -f "$(claim_file)" ] || UAK_CODE=already-claimed conflict "$ID already has claims/$ID.md; read its summary. Owner: $(field "$(claim_file)" Owner)."
