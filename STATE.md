@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797450423
+Updated: 1797450455
 AVAILABLE: (86; last 12) ... UAK-426 UAK-427 UAK-428 UAK-429 UAK-430 UAK-431 UAK-432 UAK-433 UAK-434 UAK-435 UAK-436 UAK-437 
 CLAIMED: UAK-330 UAK-337 UAK-375 UAK-380 UAK-438 
 BLOCKED: -
@@ -20,11 +20,11 @@ UAK-438 | CLAIMED | kit-a88 | until 1797461802
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796576455 | deadline lease/UAK-331/1796576195 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796576455 | deadline lease/UAK-332/1796576212 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796651546 | extend UAK-330 | kit-a81 | +kit/.uak/bin/lib/workspace.js | Why: doctor's two new Codex trust FAIL lines need their Spanish in NOTES (test_setup_guide spanish_journe
 - 1796855649 | deadline lease/UAK-330/1796658516 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1797373637 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-334 UAK-335 UAK-336 UAK-337 UAK-338 UAK-339 UAK-340 UAK-341 UAK-342 UAK-343 UAK-344 UAK-345 UAK-346 UAK-347 UAK
+- 1797450455 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-440 UAK-441 UAK-442 UAK-443 UAK-444 UAK-445 UAK-446 UAK-447 UAK-448 UAK-449 UAK-450 UAK-451 UAK-452 UAK-453 UAK
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
