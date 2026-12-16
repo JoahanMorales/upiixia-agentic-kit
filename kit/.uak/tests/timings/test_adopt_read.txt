@@ -1,3 +1,4 @@
-# measured locally 2026-12-16 (about 5 s); rule: max x 1.25 rounded up, never less than max + 2 s
-ci 12
-windows 30
+# estimated 2026-12-16: the 11 first cases took 3 s on Linux and 19 s on Windows (run 49889608865) and 6 s here;
+# the 19 cases take 18 s here (three times as long); rule: max x 1.25 rounded up, never less than max + 2 s
+ci 25
+windows 90

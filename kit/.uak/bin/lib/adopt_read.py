@@ -4,24 +4,46 @@ screen and for every step of putting the kit in a project that is already there 
 
     python3 .uak/bin/lib/adopt_read.py ROOT      prints ONE JSON object on stdout and writes nothing
 
-It never writes to ROOT (not a file, not `.git`: Git is asked with optional locks off, so even the index stays as it
-is), never runs a project's own code (no hook, no test, no package script), never follows a
-symbolic link, never uses the network, and reads no file larger than 256 KB. The CI files are read line by line, with no
-YAML library. Git can start a program the project's own configuration names, so every Git call passes
-`-c` options that empty them: core.fsmonitor and core.useBuiltinFSMonitor (run by `status`), every filter.NAME.clean,
-smudge and process (the names are read first with `git config --get-regexp`, which only reads; Git runs a clean filter
-on a file that looks changed, even for `status`), core.pager, diff.external and the submodule summary;
-`status` also gets --ignore-submodules=all (a submodule would be entered with its own configuration). The commands are
-only `rev-parse`, `rev-list --count`, `status --porcelain --untracked-files=no`, `remote` and `config --get`: none
-runs an alias, a credential helper, an ssh command or a hook. Every path in the answer is relative to ROOT and written with "/"; no absolute path, user name or e-mail
+It never writes to ROOT (not a file, not `.git`), never runs a project's own code (no hook, no test, no package script,
+no program the project's Git configuration names), never reads through a symbolic link (no part of a path it reads
+may be one), never uses the network, and reads no file larger than 256 KB as text (`dirty` hashes a tracked file of up
+to 16 MB as bytes). The CI files are read line by line, with no YAML library.
+
+WHY GIT CANNOT RUN THE PROJECT'S CODE HERE (safe by construction, not by a list of names). Git starts programs the
+repository's configuration names in a few places: a clean, smudge or process filter when it reads a work-tree file's
+content (`status`, `diff`, `add`, `checkout`), an fsmonitor when it reads the index, a hook, an external diff, a pager,
+and a fetch (upload-pack, ssh, credential helper) when an object of a partial clone is missing. Emptying each by its
+name cannot be made safe: a filter's name can hold "=", which `-c` splits on, and the next Git release may add a
+program. So the reader only runs Git commands that never read a work-tree file's content: `rev-parse`, `remote`,
+`config --get`/`--list`, `rev-list --count --missing=allow-any` (commits only; --missing turns lazy fetching off),
+`ls-files --stage --debug` (what the index records: object, mode, size, modification time) and `ls-tree -r HEAD`
+(trees only, and never in a partial clone, where a missing tree would be fetched). None of them runs a filter, a hook,
+a pager, an alias or an external diff, whatever the project's configuration says; the one program left, the fsmonitor
+of the index, has a fixed key (`-c core.fsmonitor=`, empty = off on every Git version) that no name can mis-split.
+`dirty` is then decided in Python by comparing what the index recorded with lstat (see the contract). Git itself is
+the first git on PATH that is not inside ROOT (a bare "git" may be looked up in the current folder, which may be
+the project), and runs with no GIT_* variable of the caller's environment (GIT_DIR, GIT_INDEX_FILE,
+GIT_CONFIG_* would point it at another repository or add configuration). A repository Git refuses (ownership,
+safe.directory) or cannot read is "not a repository": its messages go nowhere.
+
+Every path in the answer is relative to ROOT and written with "/"; no absolute path, user name or e-mail
 address is printed (a remote is reduced to `forge` and `slug`; a hooks folder outside ROOT is named "(outside the
 project)"). Exit 2 and a message on stderr when ROOT is not a folder.
 
 THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is "", null or []):
 
   version      1
-  commits      number of commits on HEAD (0: not a repository, or no commit yet)
-  dirty        true when a tracked file has uncommitted changes (staged or not; untracked files do not count)
+  commits      number of commits on HEAD (0: not a repository Git opens here, no commit yet, or Git cannot count them)
+  dirty        true when a tracked file has uncommitted changes, decided with no Git command that reads a work-tree
+               file: the index differs from HEAD's tree (a staged change, a conflict, a file added to or removed from
+               the index; not compared in a partial clone, nor when HEAD's tree cannot be read), or a tracked file is
+               gone, is no longer a file (a folder, a link to a folder on its way), changed its executable bit (where
+               Git tracks it), or has a size or modification time other than the index recorded (or one Git would
+               not trust: "racy") and its bytes, hashed as Git hashes a blob with NO filter or line-ending conversion,
+               are not the index's object (a file over 16 MB is not hashed and counts as changed). Untracked files,
+               submodules and files marked skip-worktree or assume-unchanged do not count. False when ROOT is not a
+               repository or Git cannot list its index. A file a filter or autocrlf rewrites, touched since the index
+               was written, can read true where `git status` says clean.
   modules      one per top-level folder, and per workspace folder (package.json "workspaces", pnpm-workspace.yaml), that
                holds code; sorted by path. A folder that holds no code (docs/) is not a module. The root itself is the
                module "./" only when code files sit directly in it. Each:
@@ -65,10 +87,12 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
   remote       {"forge": github|gitlab|azure|bitbucket|other, "slug": "owner/repo"} of `origin` (else the first
                remote), or null (no remote, or one that is a path on this machine)
 """
+import hashlib
 import json
 import os
 import re
 import shutil
+import stat
 import subprocess
 import sys
 from pathlib import Path
@@ -102,71 +126,213 @@ GITLAB_RESERVED = ("stages", "variables", "default", "include", "workflow", "ima
 SOURCE_RANK = {"ci": 0, "script": 1, "config": 2}
 
 
+def _plain(root, rel, kind):
+    """True when ROOT/rel is a `kind` ("file" or "dir") reached with no symbolic link on the way: not the last part,
+    and not a folder before it (a linked folder would let a file outside ROOT be read). lstat says "link" for a link,
+    which is neither a folder to go through nor a file or folder to answer with."""
+    parts = rel.split("/") if rel else []
+    path, info = root, None
+    for part in parts:
+        if part in ("", ".", ".."):
+            return False
+        if info is not None and not stat.S_ISDIR(info.st_mode):
+            return False
+        path = os.path.join(path, part)
+        try:
+            info = os.lstat(path)
+        except (OSError, ValueError):
+            return False
+    if info is None:
+        return kind == "dir" and os.path.isdir(root)
+    return stat.S_ISREG(info.st_mode) if kind == "file" else stat.S_ISDIR(info.st_mode)
+
+
 def _read(root, rel):
-    """The text of a regular file inside ROOT (never a link), or ""."""
-    path = os.path.join(root, *rel.split("/"))
+    """The text of a regular file inside ROOT reached with no link, or ""."""
     try:
-        if os.path.islink(path) or not os.path.isfile(path):
+        if not _plain(root, rel, "file"):
             return ""
-        with open(path, "rb") as handle:
+        with open(os.path.join(root, *rel.split("/")), "rb") as handle:
             return handle.read(MAX_FILE).decode("utf-8", "replace")
-    except OSError:
+    except (OSError, ValueError):
         return ""
 
 
 def _is_dir(root, rel):
-    path = os.path.join(root, *rel.split("/")) if rel else root
-    return os.path.isdir(path) and not os.path.islink(path)
+    return _plain(root, rel, "dir")
 
 
 def _is_file(root, rel):
-    path = os.path.join(root, *rel.split("/"))
-    return os.path.isfile(path) and not os.path.islink(path)
+    return _plain(root, rel, "file")
 
 
-_NEUTRAL = {}
+_PROGRAM = {}
 
 
-def _run_git(root, args):
-    env = {k: v for k, v in os.environ.items()
-           if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
-                        "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF", "GIT_PAGER",
-                        "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND", "GIT_EDITOR")}
-    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_PAGER": "cat"})
-    try:
-        done = subprocess.run(["git", "-C", root] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                              stderr=subprocess.DEVNULL, env=env, timeout=15)
-        return done.returncode, done.stdout.decode("utf-8", "replace")
-    except (OSError, subprocess.SubprocessError, ValueError):
-        return 1, ""
-
-
-def _neutral(root):
-    """The `-c` options that stop the project's own configuration from starting a program. Git runs the program a
-    `filter.NAME.clean|smudge|process` names on a file whose stat data looks changed (even for `git status`), the
-    program of `core.fsmonitor`, and more; the names are read with `git config --get-regexp` (it only reads) and
-    each filter is emptied. Submodules are never entered and nothing is paged."""
-    if root not in _NEUTRAL:
-        options = ["-c", "core.fsmonitor=false", "-c", "core.useBuiltinFSMonitor=false", "-c", "core.quotepath=false",
-                   "-c", "core.pager=cat", "-c", "diff.external=", "-c", "status.submoduleSummary=false"]
-        code, out = _run_git(root, ["-c", "core.fsmonitor=false", "config", "--get-regexp", r"^filter\."])
-        names = set()
-        for line in out.splitlines() if code == 0 else []:
-            found = re.match(r"filter\.(.+)\.(clean|smudge|process|required)(?: |$)", line)
-            if found:
-                names.add(found.group(1))
-        for name in sorted(names):
-            for field, value in (("clean", ""), ("process", ""), ("smudge", ""), ("required", "false")):
-                options += ["-c", "filter.%s.%s=%s" % (name, field, value)]
-        _NEUTRAL[root] = options
-    return _NEUTRAL[root]
+def _git_program(root):
+    """The absolute path of the first git on PATH that is not inside ROOT (links resolved). A bare "git" would be
+    looked up in the current folder too (first, on Windows; through a PATH entry "" or "." elsewhere), and the current
+    folder may be the project, which could hold a program named git; a PATH folder may also lie inside the project."""
+    if root not in _PROGRAM:
+        _PROGRAM[root] = None
+        name = "git.exe" if os.name == "nt" else "git"
+        for folder in os.environ.get("PATH", "").split(os.pathsep):
+            path = os.path.abspath(os.path.join(folder.strip().strip('"'), name))
+            if os.path.isfile(path) and os.access(path, os.X_OK) and _inside(root, path) is None:
+                _PROGRAM[root] = path
+                break
+    return _PROGRAM[root]
 
 
 def _git(root, *args):
-    """(returncode, stdout) of one read-only Git command in ROOT; (1, "") when Git cannot be run. Every call goes
-    through the neutralising options above; the commands used are `rev-parse`, `rev-list --count`, `status
-    --porcelain --untracked-files=no --ignore-submodules=all`, `remote` and `config --get`."""
-    return _run_git(root, _neutral(root) + list(args))
+    """(returncode, stdout bytes) of one Git command in ROOT; (1, b"") when Git cannot be run. Only the commands the
+    module docstring names are used. The caller's GIT_* variables are dropped; `-c core.fsmonitor=` keeps the index's
+    fsmonitor program from starting (the only program those commands could start)."""
+    program = _git_program(root)
+    if not program:
+        return 1, b""
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    try:
+        done = subprocess.run([program, "-C", root, "-c", "core.fsmonitor="] + list(args), stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30)
+        return done.returncode, done.stdout
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return 1, b""
+
+
+def _git_text(root, *args):
+    code, out = _git(root, *args)
+    return code, out.decode("utf-8", "replace")
+
+
+def _promisor(root):
+    """True when Git could fetch a missing object here (a partial clone: extensions.partialClone or a
+    remote.NAME.promisor key, whatever its value), or when the configuration cannot be listed."""
+    code, out = _git(root, "config", "-z", "--list")
+    if code:
+        return True
+    for item in out.split(b"\0"):
+        key = item.split(b"\n", 1)[0].lower()
+        if key == b"extensions.partialclone" or (key.startswith(b"remote.") and key.endswith(b".promisor")):
+            return True
+    return False
+
+
+MAX_HASH = 16 * 1024 * 1024
+
+
+def _index(listed):
+    """The entries of `git ls-files -z --stage -v --debug`: [(tag, mode, oid, stage, path, mtime, size)] with path as
+    bytes and mtime as (seconds, nanoseconds); None when the output is not in that shape."""
+    out, at = [], 0
+    while at < len(listed):
+        end = listed.find(b"\0", at)
+        if end < 0:
+            return None
+        head, at = listed[at:end], end + 1
+        lines = []
+        while listed.startswith(b"  ", at):  # the debug lines; the next entry starts with its tag, never a space
+            stop = listed.find(b"\n", at)
+            if stop < 0:
+                return None
+            lines.append(listed[at:stop].decode("ascii", "replace"))
+            at = stop + 1
+        found = re.match(rb"(\S+) ([0-7]+) ([0-9a-f]+) ([0-3])\t(.+)$", head, re.S)
+        mtime = next((m for m in (re.match(r"\s*mtime: (\d+):(\d+)$", l) for l in lines) if m), None)
+        size = next((m for m in (re.match(r"\s*size: (\d+)(\s|$)", l) for l in lines) if m), None)
+        if not (found and mtime and size):
+            return None
+        out.append((found.group(1).decode("ascii", "replace"), int(found.group(2), 8), found.group(3).decode("ascii"),
+                    int(found.group(4)), found.group(5), (int(mtime.group(1)), int(mtime.group(2))), int(size.group(1))))
+    return out
+
+
+def _blob_id(data, length):
+    digest = hashlib.sha256() if length == 64 else hashlib.sha1()
+    digest.update(b"blob %d\0" % len(data))
+    digest.update(data)
+    return digest.hexdigest()
+
+
+def _same_bytes(path, info, oid):
+    """True when the file (or link) at `path` hashes, as a Git blob with no filter, to `oid`."""
+    try:
+        if stat.S_ISLNK(info.st_mode):
+            data = os.readlink(path)
+        else:
+            with open(path, "rb") as handle:
+                data = handle.read(MAX_HASH + 1)
+            if len(data) > MAX_HASH:
+                return False  # not hashed: it counts as changed
+    except (OSError, ValueError):
+        return False
+    return _blob_id(data, len(oid)) == oid
+
+
+def _dirty(root, commits):
+    """The contract's `dirty`, from the index as Git lists it and lstat; Git never reads a work-tree file here."""
+    code, listed = _git(root, "ls-files", "-z", "--stage", "-v", "--debug")
+    entries = _index(listed) if code == 0 else None
+    if entries is None:
+        return False
+    if not _promisor(root):
+        code, tree = _git(root, "ls-tree", "-r", "-z", "--full-tree", "HEAD") if commits else (1, b"")
+        if code and not commits and _git(root, "rev-parse", "-q", "--verify", "HEAD")[0]:
+            code, tree = 0, b""  # no commit yet: HEAD's tree is empty
+        if code == 0:
+            head = {}
+            for item in tree.split(b"\0"):
+                meta, _, path = item.partition(b"\t")
+                fields = meta.split(b" ")
+                if path and len(fields) == 3 and fields[0] != b"160000":
+                    head[path] = (int(fields[0], 8), fields[2].decode("ascii", "replace"))
+            index = dict((path, (mode, oid)) for _, mode, oid, _, path, _, _ in entries if mode != 0o160000)
+            if index != head:
+                return True
+    trust_x = os.name != "nt" and _git_text(root, "config", "--bool", "--get", "core.filemode")[1].strip() != "false"
+    code, where = _git_text(root, "rev-parse", "--git-path", "index")
+    try:
+        written = os.stat(os.path.join(root, where.strip())).st_mtime_ns if code == 0 and where.strip() else None
+    except (OSError, ValueError):
+        written = None
+    base, folders, unsure = os.path.normpath(os.fsencode(root)), {}, []
+    for tag, mode, oid, _, rel, (sec, nsec), size in entries:
+        if mode == 0o160000 or tag[:1] == "S" or tag[:1].islower():
+            continue  # a submodule, skip-worktree, assume-unchanged
+        parts = rel.split(b"/")
+        path = os.path.join(base, *parts)
+        try:  # an index path that leads out of ROOT ("..", or a backslash or drive on Windows) counts as a change
+            inside = os.path.commonpath([base, os.path.normpath(path)]) == base
+        except ValueError:
+            inside = False
+        if not inside:
+            return True
+        for depth in range(1, len(parts)):
+            folder = b"/".join(parts[:depth])
+            if folder not in folders:
+                try:
+                    folders[folder] = stat.S_ISDIR(os.lstat(os.path.join(base, *parts[:depth])).st_mode)
+                except (OSError, ValueError):
+                    folders[folder] = False
+            if not folders[folder]:
+                return True  # gone, or a link on the way: Git does not follow it either
+        try:
+            info = os.lstat(path)
+        except (OSError, ValueError):
+            return True
+        if mode == 0o120000:
+            if not (stat.S_ISLNK(info.st_mode) or stat.S_ISREG(info.st_mode)):
+                return True
+        elif not stat.S_ISREG(info.st_mode) or (trust_x and bool(info.st_mode & stat.S_IXUSR) != bool(mode & 0o100)):
+            return True
+        now_sec, now_nsec = divmod(info.st_mtime_ns, 1000000000)
+        same = (info.st_size & 0xFFFFFFFF) == size and (now_sec & 0xFFFFFFFF) == sec and (nsec == 0 or now_nsec == nsec)
+        if same and written is not None:  # "racy": changed in the same tick the index was written (Git's rule)
+            index_sec, index_nsec = divmod(written, 1000000000)
+            same = (index_sec, index_nsec) > (sec, nsec) if nsec else index_sec > sec
+        if not same:
+            unsure.append((path, info, oid))
+    return any(not _same_bytes(path, info, oid) for path, info, oid in unsure)
 
 
 def _indent(line):
@@ -509,7 +675,7 @@ def _workspaces(root):
         if pattern.endswith("/*") and "*" not in pattern[:-2]:
             base = pattern[:-2]
             try:
-                names = sorted(os.listdir(os.path.join(root, *base.split("/"))))
+                names = sorted(os.listdir(os.path.join(root, *base.split("/")))) if _is_dir(root, base) else []
             except OSError:
                 continue
             out += [base + "/" + n for n in names if _is_dir(root, base + "/" + n)]
@@ -542,7 +708,7 @@ def _manifest(root, rel, package_manager):
     folder = (rel + "/") if rel else ""
     tests_dir = os.path.join(root, *(folder + "tests").split("/")) if folder else os.path.join(root, "tests")
     py_tests = False
-    if os.path.isdir(tests_dir) and not os.path.islink(tests_dir):
+    if _is_dir(root, folder + "tests"):
         try:
             py_tests = any(n.startswith("test_") and n.endswith(".py") for n in os.listdir(tests_dir))
         except OSError:
@@ -639,11 +805,11 @@ def _modules(root, files):
 
 
 def _remote(root):
-    code, names = _git(root, "remote")
+    code, names = _git_text(root, "remote")
     names = names.split()
     if code or not names:
         return None
-    code, url = _git(root, "config", "--get", "remote.%s.url" % ("origin" if "origin" in names else names[0]))
+    code, url = _git_text(root, "config", "--get", "remote.%s.url" % ("origin" if "origin" in names else names[0]))
     url = url.strip()
     found = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?/(.+?)/?$", url) or \
         re.match(r"^(?:[^@/\\:]+@)?([A-Za-z0-9.-]+):(?!//)([^\\].*?)/?$", url)
@@ -683,7 +849,7 @@ def _hooks(root, in_repo, manager):
     if not in_repo:
         return out
     folder = None
-    code, value = _git(root, "config", "--get", "core.hooksPath")
+    code, value = _git_text(root, "config", "--get", "core.hooksPath")
     value = value.strip()
     if not code and value:
         path = os.path.expanduser(value)
@@ -691,7 +857,7 @@ def _hooks(root, in_repo, manager):
         inside = _inside(root, folder)
         out["hooks_path"] = inside if inside is not None else "(outside the project)"
     else:
-        code, value = _git(root, "rev-parse", "--git-path", "hooks")
+        code, value = _git_text(root, "rev-parse", "--git-path", "hooks")
         if not code and value.strip():
             folder = value.strip() if os.path.isabs(value.strip()) else os.path.join(root, value.strip())
     shim = isinstance(out["hooks_path"], str) and out["hooks_path"].startswith(".husky")
@@ -724,14 +890,13 @@ def _pr_template(root):
 def read(root):
     """The whole answer for the project at `root`, a dict in the order of the contract."""
     root = str(root)
-    code, shown = _git(root, "rev-parse", "--show-prefix")
-    in_repo = code == 0 and not shown.strip()
+    code, shown = _git_text(root, "rev-parse", "--is-inside-work-tree", "--show-prefix")
+    in_repo = code == 0 and not shown.split("\n", 1)[-1].strip()
     commits, dirty = 0, False
     if in_repo:
-        code, counted = _git(root, "rev-list", "--count", "HEAD")
+        code, counted = _git_text(root, "rev-list", "--count", "--missing=allow-any", "HEAD")
         commits = int(counted.strip()) if code == 0 and counted.strip().isdigit() else 0
-        code, changed = _git(root, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
-        dirty = code == 0 and bool(changed.strip())
+        dirty = shown.startswith("true\n") and _dirty(root, commits)  # a bare repository has no work tree
     files, left = _walk(root, _gitignored(root))
     left.update(n + "/" for n in _gitignored(root))
     left.update(n + "/" for n in ALWAYS_LEFT if _is_dir(root, n))

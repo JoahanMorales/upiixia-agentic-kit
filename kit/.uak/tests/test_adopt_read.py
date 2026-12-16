@@ -9,6 +9,7 @@ import importlib.util
 import json
 import os
 import shutil
+import struct
 import subprocess
 import sys
 import tempfile
@@ -66,12 +67,13 @@ def project(tmp, name, files, remote=None, hook=None, extra=None):
     return folder
 
 
-def run(folder, package=None, path=None):
+def run(folder, package=None, path=None, extra_env=None, cwd=None):
     env = dict(os.environ)
     if path is not None:
         env["PATH"] = path
+    env.update(extra_env or {})
     done = subprocess.run([sys.executable, str(reader(package)), str(folder)], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                          env=env, timeout=60)
+                          env=env, timeout=60, cwd=cwd)
     assert done.returncode == 0, done.stderr.decode(errors="replace")
     return done.stdout.decode(), json.loads(done.stdout.decode())
 
@@ -395,66 +397,409 @@ def setup_page_answers_as_before(tmp):
     assert got["repo"] == "new" and got["commits"] == 0, "a folder that does not exist is a new project: %r" % got
 
 
-def a_project_s_own_programs_never_run(tmp):
-    """A clean filter, a process filter and an fsmonitor of the project each would create a marker file."""
-    marker = Path(tmp) / "markers"
-    marker.mkdir()
-    script = Path(tmp) / "touch_marker.py"
-    script.write_text("import sys\nopen(sys.argv[1], 'w').close()\n" + "sys.stdin.read()\n" * 0)
-    py = Path(sys.executable).as_posix()
+# ---- the project's own programs never run (each case first shows, on a twin copy, that plain Git DOES run them) -----
 
-    def command(name):
-        return '"%s" "%s" "%s"' % (py, script.as_posix(), (marker / name).as_posix())
+MARK_SCRIPT = ("import sys\nopen(sys.argv[1], 'a').close()\n"
+               "if sys.argv[2:3] == ['cat']:\n    sys.stdout.buffer.write(sys.stdin.buffer.read())\n")
 
-    folder = project(tmp, "hostile", {"a.py": "x\n"})
-    put(folder, {".gitattributes": "a.py filter=evilprocess\nREADME.md filter=evilclean\n"})
-    git(folder, "add", "-A")
-    git(folder, "commit", "-q", "-m", "attributes")
-    for key, value in (("filter.evilclean.clean", command("clean")), ("filter.evilprocess.process", command("process")),
-                       ("core.fsmonitor", command("fsmonitor"))):
-        git(folder, "config", key, value)
 
-    def stale(path):
-        for name in ("README.md", "a.py"):
-            os.utime(str(Path(path) / name), (1000000000, 1000000000))  # the stat data no longer matches the index
-        for item in marker.iterdir():
+class Marks:
+    """A folder of marker files inside the test's own temp dir, and the command that creates one."""
+
+    def __init__(self, tmp):
+        self.folder = Path(tmp) / "marks"
+        self.folder.mkdir(exist_ok=True)
+        self.script = Path(tmp) / "mark.py"
+        self.script.write_text(MARK_SCRIPT)
+
+    def command(self, name, cat=False):
+        return '"%s" "%s" "%s"%s' % (Path(sys.executable).as_posix(), self.script.as_posix(),
+                                      (self.folder / name).as_posix(), " cat" if cat else "")
+
+    def script_file(self, path, name):
+        """An executable script at `path` that creates the marker `name` (a hook, or an fsmonitor given as a path)."""
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        Path(path).write_text("#!/bin/sh\n%s\n" % self.command(name))
+        os.chmod(str(path), 0o755)
+
+    def fired(self):
+        return sorted(p.name for p in self.folder.iterdir())
+
+    def clear(self):
+        for item in self.folder.iterdir():
             item.unlink()
 
-    twin = Path(tmp) / "hostile-twin"
-    shutil.copytree(str(folder), str(twin))
-    stale(twin)
-    subprocess.run(["git", "-C", str(twin), "status", "--porcelain", "--untracked-files=no"], stdout=subprocess.PIPE,
-                   stderr=subprocess.PIPE, timeout=60)
-    assert sorted(p.name for p in marker.iterdir()) == ["clean", "fsmonitor", "process"], "the fixture is hostile: plain Git runs %r" % [p.name for p in marker.iterdir()]
-    stale(folder)
+
+def plain_git(folder, *args, env=None):
+    """Git as a person would run it in the folder (no -c of the test's own)."""
+    return subprocess.run(["git", "-C", str(folder)] + list(args), stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                          timeout=60, env=env)
+
+
+def config_string(text):
+    return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def append_config(folder, text):
+    with open(str(Path(folder) / ".git/config"), "a", encoding="utf-8") as handle:
+        handle.write(text)
+
+
+def stale(folder):
+    """Every work-tree file gets an old modification time: Git no longer trusts what the index recorded and reads them."""
+    for here, dirs, names in os.walk(str(folder)):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in names:
+            os.utime(os.path.join(here, name), (1000000000, 1000000000))
+
+
+def twin_of(folder):
+    twin = Path(str(folder) + "-twin")
+    shutil.copytree(str(folder), str(twin), symlinks=True)
+    return twin
+
+
+def reader_starts_nothing(folder, marks):
+    marks.clear()
     _, found = run(folder)
-    assert not list(marker.iterdir()), "the reader started the project's own program: %r" % [p.name for p in marker.iterdir()]
-    assert found["commits"] == 4 and found["dirty"] is False, found
+    assert marks.fired() == [], "the reader started the project's own program: %r" % marks.fired()
+    return found
+
+
+# Filter names Git accepts as a config subsection and a .gitattributes value can select: "=" (round 2: `-c` splits a
+# key at its first "="), dots and ".clean" inside, quotes, a backslash, a leading "-", shell characters, non-ASCII.
+SELECTABLE = ["evil", "x=y", "f=", "=x", "f=x", "a.b", "x.clean", "x.clean=", "x.y=z.clean", 'q"uote', "back\\slash",
+              "-lead", "--lead=x", "semi;colon", "hash#", "br]ack[et", "dollar$HOME", "\u00fc\u00f1"]
+# A name with a space or a tab is a valid subsection, but .gitattributes ends a value at whitespace: nothing selects it.
+UNSELECTABLE = ["a b", "tab\tname"]
+
+
+def a_project_s_own_programs_never_run(tmp):
+    """Clean and smudge filters (required) under every hostile name, written by hand into .git/config, and a
+    post-index-change hook: plain `git status` runs every clean filter and the hook, `git checkout` every smudge. The
+    names with "=" also stand alone (round 2's repository): together with the others, a reader that passes the names
+    to `-c` may fail at once on another name and hide that one."""
+    marks = Marks(tmp)
+    for label, selectable, unselectable in (("equals", ["x=y", "f=", "x.clean="], []), ("all", SELECTABLE, UNSELECTABLE)):
+        files = dict(("f%d.txt" % i, "line %d\n" % i) for i in range(len(selectable)))
+        folder = project(tmp, "filters-" + label, files, hook=())
+        put(folder, {".gitattributes": "".join("f%d.txt filter=%s\n" % (i, n) for i, n in enumerate(selectable))})
+        git(folder, "add", "-A")
+        git(folder, "commit", "-q", "-m", "attributes")
+        block = ""
+        for i, name in enumerate(selectable + unselectable):
+            block += "[filter %s]\n\tclean = %s\n\tsmudge = %s\n\trequired = true\n" % (
+                config_string(name), config_string(marks.command("clean-%d" % i, cat=True)),
+                config_string(marks.command("smudge-%d" % i, cat=True)))
+        append_config(folder, block)
+        listed = git(folder, "config", "--name-only", "--get-regexp", r"^filter\..*\.clean$").splitlines()
+        assert sorted(listed) == sorted("filter.%s.clean" % n for n in selectable + unselectable), listed
+        marks.script_file(folder / ".git/hooks/post-index-change", "hook")
+        stale(folder)
+        twin = twin_of(folder)
+        marks.clear()
+        plain_git(twin, "status", "--porcelain")
+        want = sorted(["hook"] + ["clean-%d" % i for i in range(len(selectable))])
+        assert marks.fired() == want, "the fixture is hostile: plain git status runs %r" % marks.fired()
+        marks.clear()
+        for name in files:
+            (twin / name).unlink()
+        plain_git(twin, "checkout", "--", ".")
+        want = sorted(["hook"] + ["smudge-%d" % i for i in range(len(selectable))])
+        assert marks.fired() == want, "plain checkout smudges: %r" % marks.fired()
+        found = reader_starts_nothing(folder, marks)
+        assert found["commits"] == 4 and found["dirty"] is False, (label, found["commits"], found["dirty"])
+
+
+def process_filters_never_run(tmp):
+    """A long-running process filter with required = true, one repository per name (plain Git stops at the first)."""
+    marks = Marks(tmp)
+    for i, name in enumerate(("p=x", "-p", "p.process", "evil")):
+        folder = project(tmp, "process-%d" % i, {"a.txt": "a\n"}, hook=())
+        put(folder, {".gitattributes": "a.txt filter=%s\n" % name})
+        git(folder, "add", "-A")
+        git(folder, "commit", "-q", "-m", "attributes")
+        append_config(folder, "[filter %s]\n\tprocess = %s\n\trequired = true\n" % (
+            config_string(name), config_string(marks.command("process-%d" % i))))
+        stale(folder)
+        twin = twin_of(folder)
+        marks.clear()
+        plain_git(twin, "status", "--porcelain")
+        assert marks.fired() == ["process-%d" % i], "plain git status starts the process filter: %r" % marks.fired()
+        reader_starts_nothing(folder, marks)
+
+
+def fsmonitor_never_runs(tmp):
+    """core.fsmonitor as a program with arguments and as the path of a hook script: plain `git status` runs both."""
+    marks = Marks(tmp)
+    hook = Path(tmp) / "fsmonitor-hook"
+    marks.script_file(hook, "fsmonitor-path")
+    for label, value in (("program", marks.command("fsmonitor-program")), ("path", hook.as_posix())):
+        folder = project(tmp, "fsmonitor-" + label, {"a.py": "x\n"})
+        git(folder, "config", "core.fsmonitor", value)
+        twin = twin_of(folder)
+        marks.clear()
+        plain_git(twin, "status", "--porcelain")
+        assert marks.fired() == ["fsmonitor-" + label], "plain git status runs the fsmonitor: %r" % marks.fired()
+        found = reader_starts_nothing(folder, marks)
+        assert found["commits"] == 3 and found["dirty"] is False, found
+
+
+def an_included_config_and_a_submodule_start_nothing(tmp):
+    """A filter and an fsmonitor from a file .git/config includes, and a submodule whose own configuration has both."""
+    marks = Marks(tmp)
+    folder = project(tmp, "included", {"a.txt": "a\n"})
+    put(folder, {".gitattributes": "*.txt filter=inc\n"})
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "attributes")
+    extra = Path(tmp) / "extra.config"
+    extra.write_text("[filter \"inc\"]\n\tclean = %s\n[core]\n\tfsmonitor = %s\n" % (
+        config_string(marks.command("include-clean", cat=True)), config_string(marks.command("include-fsmonitor"))))
+    append_config(folder, "[include]\n\tpath = %s\n" % config_string(extra.as_posix()))
+    sub = project(tmp, "included/sub", {"s.txt": "s\n", ".gitattributes": "*.txt filter=subf\n"}, hook=())
+    append_config(sub, "[filter \"subf\"]\n\tclean = %s\n" % config_string(marks.command("sub-clean", cat=True)))
+    git(folder, "add", "sub")
+    put(folder, {".gitmodules": "[submodule \"sub\"]\n\tpath = sub\n\turl = ./sub\n"})
+    git(folder, "add", ".gitmodules")
+    git(folder, "commit", "-q", "-m", "submodule")
+    stale(folder)
+    twin = twin_of(folder)
+    marks.clear()
+    plain_git(twin, "status", "--porcelain")
+    assert marks.fired() == ["include-clean", "include-fsmonitor", "sub-clean"], "plain git status runs %r" % marks.fired()
+    found = reader_starts_nothing(folder, marks)
+    assert found["commits"] == 5 and found["dirty"] is False, (found["commits"], found["dirty"])
+
+
+def raw_commit(folder, tree, parent):
+    """A commit object written as is (its tree or parent may be missing here); HEAD's branch moves to it."""
+    body = "tree %s\nparent %s\nauthor T <t@example.invalid> 1 +0000\ncommitter T <t@example.invalid> 1 +0000\n\nraw\n" % (
+        tree, parent)
+    done = subprocess.run(["git", "-C", str(folder), "hash-object", "-t", "commit", "-w", "--stdin", "--literally"],
+                          input=body.encode(), stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+    assert done.returncode == 0, done.stderr
+    git(folder, "update-ref", "refs/heads/main", done.stdout.decode().strip())
+
+
+def a_partial_clone_fetches_nothing(tmp):
+    """A promisor remote whose upload-pack is the project's program: Git fetches a missing tree (git status) or a
+    missing parent commit (git rev-list) by running it; the reader reads neither."""
+    marks = Marks(tmp)
+    upstream = project(tmp, "upstream", {"z.txt": "z\n"}, hook=())
+    tree, parent = git(upstream, "rev-parse", "HEAD^{tree}").strip(), git(upstream, "rev-parse", "HEAD").strip()
+    for label in ("tree", "parent"):
+        folder = project(tmp, "partial-" + label, {"a.txt": "a\n"})
+        git(folder, "remote", "add", "origin", upstream.as_posix())
+        git(folder, "config", "remote.origin.promisor", "true")
+        git(folder, "config", "remote.origin.uploadpack", marks.command("upload-pack"))
+        if label == "tree":
+            raw_commit(folder, tree, git(folder, "rev-parse", "HEAD").strip())
+            proof = ("status", "--porcelain")
+        else:
+            raw_commit(folder, git(folder, "rev-parse", "HEAD^{tree}").strip(), parent)
+            proof = ("rev-list", "--count", "HEAD")
+        twin = twin_of(folder)
+        marks.clear()
+        plain_git(twin, *proof)
+        assert marks.fired() == ["upload-pack"], "plain git %s fetches through the project's program: %r" % (proof[0], marks.fired())
+        found = reader_starts_nothing(folder, marks)
+        assert found["remote"] is None, "a remote that is a folder here says nothing: %r" % found["remote"]
+        if label == "tree":
+            assert found["commits"] == 4, found["commits"]
+
+
+def git_in_the_project_folder_is_not_run(tmp):
+    """A program named git in the project, and the reader started from there with "." in PATH."""
+    if os.name == "nt":
+        return  # the twin would need an .exe; the same code path runs on Linux and macOS
+    marks = Marks(tmp)
+    folder = project(tmp, "own-git", {"a.py": "x\n"})
+    marks.script_file(folder / "git", "own-git")
+    path = "." + os.pathsep + os.environ.get("PATH", "")
+    subprocess.run(["git", "--version"], cwd=str(folder), env=dict(os.environ, PATH=path), stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, timeout=60)
+    assert marks.fired() == ["own-git"], "a bare git started from the project runs its program: %r" % marks.fired()
+    for path in (path, str(folder) + os.pathsep + os.environ.get("PATH", "")):  # ".", then the project's own folder
+        marks.clear()
+        _, found = run(folder, path=path, cwd=str(folder))
+        assert marks.fired() == [], "the reader ran the project's git (PATH %s...)" % path[:20]
+        assert found["commits"] == 3, "the real git answered: %r" % found["commits"]
+
+
+def the_callers_git_environment_is_not_used(tmp):
+    """GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE and GIT_CONFIG_* of the caller would point Git at another repository."""
+    other = project(tmp, "other", {"o.txt": "o\n", "p.txt": "p\n"})
+    git(other, "commit", "-q", "--allow-empty", "-m", "four")
+    folder = project(tmp, "mine", {"a.py": "x\n"})
+    env = {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "GIT_INDEX_FILE": str(other / ".git/index"),
+           "GIT_CONFIG_PARAMETERS": "'core.hookspath'='elsewhere'", "GIT_CONFIG_COUNT": "1",
+           "GIT_CONFIG_KEY_0": "core.hooksPath", "GIT_CONFIG_VALUE_0": "elsewhere"}
+    seen = plain_git(folder, "rev-list", "--count", "HEAD", env=dict(os.environ, **env))
+    assert seen.stdout.decode().strip() == "4", "the environment moves plain Git: %r" % seen.stdout
+    _, alone = run(folder)
+    _, moved = run(folder, extra_env=env)
+    assert moved == alone and moved["commits"] == 3 and moved["hooks"]["hooks_path"] is None, moved
+
+
+def a_repository_git_refuses_is_read_without_crash(tmp):
+    """Git refuses a repository another user owns (safe.directory); its message must not reach the answer."""
+    if os.name == "nt":
+        return  # the stand-in below is a shell script
+    folder = project(tmp, "not-mine", {"a.py": "x\n"}, remote="https://github.com/acme/x.git")
+    refused = plain_git(folder, "rev-parse", "--show-prefix", env=dict(os.environ, GIT_TEST_ASSUME_DIFFERENT_OWNER="1"))
+    if refused.returncode == 0:
+        return  # a Git older than its ownership check (2.35.2)
+    assert b"safe.directory" in refused.stderr, refused.stderr
+    stand_in = Path(tmp) / "bin"
+    stand_in.mkdir()
+    (stand_in / "git").write_text('#!/bin/sh\nGIT_TEST_ASSUME_DIFFERENT_OWNER=1 exec "%s" "$@"\n' % shutil.which("git"))
+    os.chmod(str(stand_in / "git"), 0o755)
+    text, found = run(folder, path=str(stand_in) + os.pathsep + os.environ.get("PATH", ""))
+    assert (found["commits"], found["dirty"], found["remote"], found["hooks"]["own"]) == (0, False, None, []), found
+    assert "safe.directory" not in text and "dubious" not in text, text
 
 
 def a_link_out_of_the_project_is_not_followed(tmp):
     outside = Path(tmp) / "outside.json"
     outside.write_text('{"scripts": {"test": "jest"}, "dependencies": {"next": "14"}}')
-    folder = project(tmp, "linked", {"src/a.js": "x\n"})
+    away = Path(tmp) / "away"
+    put(away, {"workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - run: npm test\n",
+               "pkgs/a/package.json": '{"scripts": {"test": "jest"}}', "pkgs/a/index.js": "x\n"})
+    folder = project(tmp, "linked", {"src/a.js": "x\n", "package.json": '{"workspaces": ["pkgs/*"]}'})
     try:
-        os.symlink(str(outside), str(folder / "package.json"))
+        os.symlink(str(outside), str(folder / "src/package.json"))
         os.symlink(str(outside), str(folder / ".gitignore"))
+        os.symlink(str(away), str(folder / ".github"), target_is_directory=True)  # .github/workflows/ci.yml through a link
+        os.symlink(str(away / "pkgs"), str(folder / "pkgs"), target_is_directory=True)
     except (OSError, NotImplementedError):
         return  # no symbolic links here (Windows without the privilege)
     _, found = run(folder)
-    assert found["tests"] == [] and all(m["stack"] == "" for m in found["modules"]), "a link was read: %r" % found["tests"]
+    assert found["tests"] == [] and found["ci"] == [], "a link was read: %r %r" % (found["tests"], found["ci"])
+    assert [m["path"] for m in found["modules"]] == ["src/"] and found["modules"][0]["stack"] == "", found["modules"]
+
+
+def git_says_dirty(folder):
+    """What `git status` says, asked without letting it write the index."""
+    seen = plain_git(folder, "status", "--porcelain", "--untracked-files=no", env=dict(os.environ, GIT_OPTIONAL_LOCKS="0"))
+    return bool(seen.stdout.strip())
 
 
 def dirty_means_tracked_files_only(tmp):
-    folder = project(tmp, "d", {"a.py": "x\n"})
+    folder = project(tmp, "d", {"a.py": "x\n", "lib/x.py": "lx\n", "b.py": "b\n", "c.py": "c\n"})
+
+    def check(want, why):
+        got = run(folder)[1]["dirty"]
+        assert got is want, "%s: the reader says %r" % (why, got)
+        assert git_says_dirty(folder) is want, "%s: git status disagrees with the fixture" % why
+
     put(folder, {"untracked.txt": "u\n"})
-    assert run(folder)[1]["dirty"] is False, "an untracked file is not a change to a tracked file"
+    check(False, "an untracked file is not a change to a tracked file")
+    os.utime(str(folder / "a.py"), (1000000000, 1000000000))
+    check(False, "a file touched, its bytes the same")
     put(folder, {"a.py": "changed\n"})
-    assert run(folder)[1]["dirty"] is True, "a tracked file changed"
+    check(True, "a tracked file changed")
     git(folder, "add", "a.py")
-    assert run(folder)[1]["dirty"] is True, "a staged change"
+    check(True, "a staged change")
     git(folder, "commit", "-q", "-m", "x")
-    assert run(folder)[1]["dirty"] is False
+    check(False, "committed")
+    (folder / "b.py").unlink()
+    check(True, "a tracked file is gone")
+    git(folder, "checkout", "--", "b.py")
+    check(False, "back")
+    # racy: same size, same time as the index recorded, but the index was written in that same tick
+    past = 1000000000 * 1000000000 + 123456789
+    os.utime(str(folder / "c.py"), ns=(past, past))
+    git(folder, "update-index", "--refresh")
+    (folder / "c.py").write_text("C\n")
+    os.utime(str(folder / "c.py"), ns=(past, past))
+    check(False, "a change Git cannot see either: size and time as recorded, the index written later")
+    os.utime(str(folder / ".git/index"), ns=(past, past))
+    check(True, "the index written in the same tick as the file: the bytes decide")
+    git(folder, "checkout", "--", "c.py")
+    git(folder, "update-index", "--refresh")
+    check(False, "back")
+    # the index written in the tick the file changed: Git smudged its size (0); the bytes still decide
+    future = (int(time.time()) + 3600) * 1000000000
+    os.utime(str(folder / "a.py"), ns=(future, future))
+    git(folder, "update-index", "--refresh")
+    check(False, "a racily clean entry, smudged by Git, whose bytes are the index's")
+    git(folder, "update-index", "--skip-worktree", "b.py")
+    git(folder, "update-index", "--assume-unchanged", "a.py")
+    (folder / "b.py").unlink()
+    put(folder, {"a.py": "edited under assume-unchanged\n"})
+    check(False, "skip-worktree and assume-unchanged files are not looked at")
+    git(folder, "update-index", "--no-skip-worktree", "b.py")
+    git(folder, "update-index", "--no-assume-unchanged", "a.py")
+    git(folder, "checkout", "--", "a.py", "b.py")
+    check(False, "back")
+    put(folder, {"new.py": "n\n"})
+    git(folder, "add", "-N", "new.py")
+    check(True, "a file added with intent to add")
+    git(folder, "rm", "-q", "--cached", "new.py")
+    check(False, "back")
+    if os.name != "nt":
+        os.chmod(str(folder / "a.py"), 0o755)
+        check(True, "the executable bit changed")
+        os.chmod(str(folder / "a.py"), 0o644)
+        check(False, "back")
+        git(folder, "config", "core.fileMode", "false")
+        os.chmod(str(folder / "a.py"), 0o755)
+        check(False, "the executable bit where Git does not track it (core.fileMode false)")
+        os.chmod(str(folder / "a.py"), 0o644)
+        git(folder, "config", "core.fileMode", "true")
+        copy = Path(tmp) / "lib-copy"
+        shutil.copytree(str(folder / "lib"), str(copy))
+        shutil.rmtree(str(folder / "lib"))
+        os.symlink(str(copy), str(folder / "lib"))
+        check(True, "a tracked folder replaced by a link (to a copy with the same size and time)")
+    big = project(tmp, "big", {"a.py": "x\n"})
+    (big / "big.bin").write_bytes(b"\0" * (16 * 1024 * 1024 + 1))
+    git(big, "add", "big.bin")
+    git(big, "commit", "-q", "-m", "big")
+    assert run(big)[1]["dirty"] is False, "a big file as the index recorded it"
+    os.utime(str(big / "big.bin"), (1000000000, 1000000000))
+    assert run(big)[1]["dirty"] is True, "a file over 16 MB is not hashed: touched, it counts as changed"
+    fresh = Path(tmp) / "fresh"
+    fresh.mkdir()
+    git(fresh, "init", "-q", "-b", "main")
+    assert run(fresh)[1]["dirty"] is False, "an empty repository"
+    put(fresh, {"a.py": "x\n"})
+    git(fresh, "add", "a.py")
+    assert run(fresh)[1]["dirty"] is True, "a file staged before the first commit"
+    bare = Path(tmp) / "bare.git"
+    git(Path(tmp), "clone", "-q", "--bare", str(folder), str(bare))
+    _, found = run(bare)
+    assert (found["commits"], found["dirty"]) == (4, False), "a bare repository has no work tree: %r" % found
+
+
+def write_index(folder, entries):
+    """A version 2 index written byte by byte: [(path bytes, stat of the file it stands for, blob id)]. Git refuses
+    to add a path like "../x" itself; a hostile repository can ship such an index anyway."""
+    body = b"DIRC" + struct.pack(">II", 2, len(entries))
+    for path, info, oid in sorted(entries):
+        sec, nsec = divmod(info.st_mtime_ns, 1000000000)
+        body += struct.pack(">10I", sec, nsec, sec, nsec, 0, 0, 0o100644, 0, 0, info.st_size & 0xFFFFFFFF)
+        body += bytes.fromhex(oid) + struct.pack(">H", min(len(path), 0xFFF)) + path
+        body += b"\0" * (8 - (62 + len(path)) % 8)
+    (Path(folder) / ".git/index").write_bytes(body + hashlib.sha1(body).digest())
+
+
+def an_index_path_out_of_the_project_counts_as_a_change(tmp):
+    """An index entry "../outside.txt" (or, on Windows, one with a backslash) whose size, time and bytes match a file
+    outside ROOT: the reader never looks there. The repository is a partial clone, so HEAD's tree is not compared."""
+    outside = Path(tmp) / "outside.txt"
+    outside.write_text("o\n")
+    oid = hashlib.sha1(b"blob 2\0o\n").hexdigest()
+    names = [b"../outside.txt"] + ([b"sub\\..\\..\\outside.txt"] if os.name == "nt" else [])
+    for i, name in enumerate(names):
+        folder = project(tmp, "crafted-%d" % i, {"a.txt": "a\n"})
+        git(folder, "config", "remote.origin.promisor", "true")
+        if name.startswith(b"sub"):
+            (folder / "sub").mkdir()
+        write_index(folder, [(name, outside.stat(), oid)])
+        listed = plain_git(folder, "ls-files", "-z").stdout
+        assert listed == name + b"\0", "Git lists the crafted entry: %r" % listed
+        assert run(folder)[1]["dirty"] is True, "the entry %r is a change, never a file outside the project" % name
 
 
 def a_quoted_command_is_text(tmp):
@@ -467,8 +812,11 @@ def a_quoted_command_is_text(tmp):
 
 TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, the_ci_command_comes_first,
          own_hooks_and_managers_are_found, shared_files_follow_the_kits_list, no_absolute_path_is_printed,
-         setup_page_answers_as_before, a_project_s_own_programs_never_run,
-         a_link_out_of_the_project_is_not_followed, dirty_means_tracked_files_only, a_quoted_command_is_text]
+         setup_page_answers_as_before, a_project_s_own_programs_never_run, process_filters_never_run,
+         fsmonitor_never_runs, an_included_config_and_a_submodule_start_nothing, a_partial_clone_fetches_nothing,
+         git_in_the_project_folder_is_not_run, the_callers_git_environment_is_not_used,
+         a_repository_git_refuses_is_read_without_crash, a_link_out_of_the_project_is_not_followed,
+         dirty_means_tracked_files_only, an_index_path_out_of_the_project_counts_as_a_change, a_quoted_command_is_text]
 
 
 def main():
