@@ -90,6 +90,11 @@ def provenance(d):
     return p.read_text(encoding="utf-8") if p.is_file() else None
 
 
+def unquote(path):
+    """The adapter text with the shell's backslashes (printf %q) taken out, so the command reads as the team wrote it."""
+    return path.read_text(encoding="utf-8").replace("\\", "")
+
+
 def smoke(r, d):
     return sh(r, d, r.bash, ".uak/bin/smoke")
 
@@ -105,7 +110,7 @@ def the_projects_test_command_becomes_the_smoke(r):
     expect(answer == {"command": "npm test", "result": "pass"}, "the answer: %r" % (answer,))
     expect(provenance(d) and "Product-Result: PASS" in provenance(d), "provenance says PASS: %r" % provenance(d))
     expect("UNVERIFIED" not in (provenance(d) or ""), "and nothing says unverified")
-    expect((d / ".uak/bin/smoke-project").is_file() and "npm test" in (d / ".uak/bin/smoke-project").read_text(encoding="utf-8"),
+    expect((d / ".uak/bin/smoke-project").is_file() and "npm test" in unquote(d / ".uak/bin/smoke-project"),
            "the adapter holds the team's command")
     sm = smoke(r, d)
     expect(sm.returncode == 0 and "PRODUCT_PASS" in sm.stdout + sm.stderr, "smoke passes: %s %s" % (sm.stdout[-300:], sm.stderr[-300:]))
@@ -152,7 +157,7 @@ def the_pilot_module_runs_its_own_test(r):
     tests = [{"command": "npm test", "where": "", "source": "ci"}]
     answer, _ = run(r, d, reader(d, tests, mods), "server/")
     expect(answer == {"command": "npm --prefix server test", "result": "pass"}, "the server's test only: %r" % (answer,))
-    adapter = (d / ".uak/bin/smoke-project").read_text(encoding="utf-8")
+    adapter = unquote(d / ".uak/bin/smoke-project")
     expect("--prefix server" in adapter and "--prefix web" not in adapter, "the adapter runs the server only: " + adapter)
     # web's test fails on HEAD: a pilot of web/ is red, so the module chosen decides.
     d2 = project(r, "mono2", monorepo=True)
