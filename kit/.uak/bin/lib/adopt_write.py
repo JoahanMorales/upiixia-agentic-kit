@@ -18,11 +18,17 @@ input is not usable.
 
 The rule for every value that comes from the input: it is written EXACTLY or the writer refuses. A path, a module, a
 pattern, a file name, a command, a job name, a language or a rule is written in a Markdown code span that holds its own
-backticks (code()), with `|` escaped only inside a table cell (GFM splits the row before the code span is read, and turns
-`\\|` back into `|`); a description is written as text with every Markdown character backslash-escaped (text()). A
-control or line-end character (C0, DEL, C1, U+2028, U+2029) or a lone surrogate in any of them: refuse. Nothing is cut,
-dropped or replaced. Where a value cannot be what it would be used as (a Pilot-Paths value, a name in the comma list of
-Merge-Engine-Checks, an OWNERS.md pattern), it is not offered as one and the file says so, showing the value exactly."""
+backticks (code()). In a table cell (MAP.md's Modules) `|` is written `\\|`: GFM splits the row before the code span is
+read and gives the pipe back. That holds only when no backslash is in the value: GFM readers disagree on `\\\\|` (marked
+counts the backslashes' parity, markdown-it looks only at the one before the pipe), so no escape reads back the
+same everywhere. A value that holds a backslash and a pipe is never put in a cell: the cell says `see below (N)` and the
+value is listed under the table as item N, in a plain code span. A description is written as text with every Markdown
+character backslash-escaped, and `:`, `@` and the `.` of `www.` too, so that no GFM autolink is made of it (text()). A
+control or line-end character (C0, DEL, C1, U+2028, U+2029), a direction control (U+202A..U+202E, U+2066..U+2069: it
+reorders what a person sees) or a lone surrogate in any of them: refuse. Zero-width characters are written as they are.
+Nothing is cut, dropped or replaced. Where a value cannot be what it would be used as (a Pilot-Paths value, a name in the
+comma list of Merge-Engine-Checks, an OWNERS.md pattern), it is not offered as one and the file says so, showing the value
+exactly."""
 import json
 import os
 import re
@@ -50,11 +56,16 @@ class Refused(Exception):
     pass
 
 
-# Every character that ends a line or moves the cursor: C0, DEL, C1 (U+0085 is a line end), U+2028, U+2029; and a lone
-# surrogate (JSON can carry one; it cannot be written as UTF-8).
-CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]")
-# What CommonMark/GFM can read as markup in running text: each is written with a backslash before it (text()).
-MARKUP = re.compile(r"([\\`*_\[\]<>&|~!#])")
+# Every character that ends a line or moves the cursor: C0, DEL, C1 (U+0085 is a line end), U+2028, U+2029; the
+# direction controls (embeddings, overrides, isolates: a name holding one shows the rest of its line reordered); and a
+# lone surrogate (JSON can carry one; it cannot be written as UTF-8).
+CTRL = re.compile("[\x00-\x1f\x7f-\x9f\u2028\u2029\u202a-\u202e\u2066-\u2069\ud800-\udfff]")
+# What CommonMark/GFM can read as markup in running text, each written with a backslash before it (text()): `:` and `@`
+# end the schemes and addresses of GFM's autolinks, and the `.` of `www.` starts one.
+MARKUP = re.compile(r"[\\`*_\[\]<>&|~!#:@]|(?<=[wW]{3})\.")
+NO_CHECKS = ("# The reader found no CI job name that the line below can hold; name the required checks there when "
+             "Merge-Engine is ci.")
+CELL_CANNOT = "A table cell cannot hold these exactly (a backslash and a pipe in one value): each is here, numbered as in the table."
 
 
 def shown(v):
@@ -67,14 +78,15 @@ def one_line(v, what):
     if not isinstance(v, str) or v == "":
         raise Refused("%s is not a non-empty string: %s" % (what, shown(v)))
     if CTRL.search(v):
-        raise Refused("%s holds a control or line-end character, so it cannot be written exactly: %s" % (what, shown(v)))
+        raise Refused("%s holds a control, line-end or direction character, so it cannot be written exactly: %s" % (what, shown(v)))
     return v
 
 
 def code(v, what, in_cell=False):
     """V exactly, in an inline code span: a fence one backtick longer than its longest run of backticks, and one space on
     each side when V starts or ends with a backtick or both starts and ends with a space (CommonMark strips exactly one
-    space from each side of such a span, so V reads back whole). In a table cell, `|` becomes `\\|` and nothing else."""
+    space from each side of such a span, so V reads back whole). In a table cell, `|` becomes `\\|` and nothing else:
+    the caller never puts a value with a backslash and a pipe in a cell (map_md())."""
     s = one_line(v, what)
     fence = "`" * (max([len(m) for m in re.findall("`+", s)] + [0]) + 1)
     pad = s[0] == "`" or s[-1] == "`" or (s[0] == " " and s[-1] == " " and s.strip(" ") != "")
@@ -87,7 +99,7 @@ def code(v, what, in_cell=False):
 def text(v, what):
     """A description, as running text that renders to V exactly: every Markdown character is backslash-escaped; a
     space at the end (a line end would drop it) is a character reference."""
-    s = MARKUP.sub(r"\\\1", one_line(v, what))
+    s = MARKUP.sub(lambda m: "\\" + m.group(0), one_line(v, what))
     t = s.rstrip(" ")
     return t + "&#32;" * (len(s) - len(t))
 
@@ -175,8 +187,9 @@ def project_md(template, reader, facts):
     if re.search(r"<[^<>\n]*>", template):
         raise Refused("templates/PROJECT.adopt.md holds a <...> placeholder")
     kept, _ = job_names(reader)
-    values = {"PILOT": the_pilot(facts),
-              "CHECKS": ", ".join(kept) if kept else "(the reader found no CI job name this list can hold: name the required checks here)"}
+    if not kept:   # a valid, empty example; the explanation is a comment line of its own
+        template = re.sub(r"(?m)^# Merge-Engine-Checks: @CHECKS@$", NO_CHECKS + "\n# Merge-Engine-Checks:", template)
+    values = {"PILOT": the_pilot(facts), "CHECKS": ", ".join(kept)}
 
     def fill(m):
         if m.group(1) not in values:
@@ -225,13 +238,23 @@ def proposals(facts):
 def map_md(reader, facts, rows, every_proposal):
     L = ["# MAP", "", "What adoption found, for a human to trim. Nothing here is a rule until a task owns it.", "",
          "## Modules", "", "| Path | Files | Languages | Stack | Test command |", "|---|---|---|---|---|"]
+    below = []
+
+    def cell(v, column):
+        if "\\" in v and "|" in v:
+            below.append("- (%d) %s: %s" % (len(below) + 1, column, code(v, "a value of the column " + column)))
+            return "see below (%d)" % len(below)
+        return code(v, "a value of the column " + column, True)
     for m in rows:
-        langs = ", ".join(code(x, "a language", True) for x in m["languages"]) or "none"
-        L.append("| %s | %d | %s | %s | %s |" % (code(m["path"], "a module path", True), m["files"], langs,
-                                                 code(m["stack"], "a stack", True) if m["stack"] else "none",
-                                                 code(m["test"], "a test command", True) if m["test"] else "none"))
+        path = cell(m["path"], "Path")    # numbered in the order the row is read
+        langs = ", ".join(cell(x, "Languages") for x in m["languages"]) or "none"
+        L.append("| %s | %d | %s | %s | %s |" % (path, m["files"], langs,
+                                                 cell(m["stack"], "Stack") if m["stack"] else "none",
+                                                 cell(m["test"], "Test command") if m["test"] else "none"))
     if not rows:
         L.append("| none found | 0 | none | none | none |")
+    if below:
+        L += ["", CELL_CANNOT, ""] + below
     L += ["", "## Shared files", "", "Each needs one writer. Once a task owns one, add its row to .uak/OWNERS.md (TASK-ID is that task).", ""]
     shared = strings(reader, "shared", "READER")
     for s in shared:

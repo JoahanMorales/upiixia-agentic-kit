@@ -57,24 +57,56 @@ FACTS = {
 # Reading the Markdown back, as CommonMark and GFM do, for the constructs the writer uses: a code span (a run of N backticks
 # up to the next run of exactly N; one space stripped from each side when both sides are spaces and it is not all spaces),
 # a backslash before ASCII punctuation, the character reference &#32;, spaces at the end of a line dropped, and a table row
-# split on every `|` not preceded by a backslash, `\|` becoming `|` before the cell is read (GFM, "Tables": "include a
-# pipe in a cell's content by escaping it, including inside other inline spans"). Cross-checked against markdown-it-py.
+# split on its pipes (cells()). Outside a code span, an unescaped character that can open markup is read as markup, never
+# as text: `<` before a letter, `/`, `!` or `?` (raw HTML, an autolink), an entity such as `&amp;`, `[` (a link, an
+# image), `*`, `_` or `~` before a character that is not a space (emphasis, strikethrough), and GFM's extended autolinks
+# (`http://`, `https://`, `ftp://`, `www.`, `mailto:`, `xmpp:`, an address with `@`). That is stricter than GFM (a lone
+# `*x` renders as text there); the writer escapes every one, so a case passes only when no reader can see markup.
+# Cross-checked against markdown-it-py and marked (GFM).
 PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+AUTOLINK = re.compile(r"(?i)(https?://|ftp://|www\.|mailto:|xmpp:)|[A-Za-z0-9._+-]@[A-Za-z0-9]")
+
+
+def opens_markup(s, i):
+    c, nxt = s[i], s[i + 1:i + 2]
+    if c == "<":
+        return bool(re.match(r"[A-Za-z/!?]", nxt))
+    if c == "&":
+        return bool(re.match(r"&(#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);", s[i:]))
+    if c == "[":
+        return True
+    if c in "*_~":
+        return nxt not in ("", " ")
+    return False
 
 
 def inline(s):
-    """[(kind, text)]: kind is "code" or "text"."""
-    out, buf, i = [], [], 0
+    """[(kind, text)]: kind is "code", "text" or "markup" (what a reader would not show as the characters written)."""
+    out, buf, raw, i = [], [], [], 0
     s = s.rstrip(" ")
+
+    def unescaped_run():
+        # an autolink is found in a run of text with no escape in it (an escape breaks the run in every reader)
+        if AUTOLINK.search("".join(raw)):
+            out.append(("markup", "".join(raw)))
+        del raw[:]
     while i < len(s):
         c = s[i]
         if c == "\\" and i + 1 < len(s) and s[i + 1] in PUNCT:
+            unescaped_run()
             buf.append(s[i + 1])
             i += 2
         elif s.startswith("&#32;", i):
+            unescaped_run()
             buf.append(" ")
             i += 5
+        elif c != "`" and opens_markup(s, i):
+            out.append(("markup", c))
+            buf.append(c)
+            raw.append(c)
+            i += 1
         elif c == "`":
+            unescaped_run()
             j = i
             while j < len(s) and s[j] == "`":
                 j += 1
@@ -104,38 +136,53 @@ def inline(s):
             i = close + n
         else:
             buf.append(c)
+            raw.append(c)
             i += 1
+    unescaped_run()
     if buf:
         out.append(("text", "".join(buf)))
     return out
 
 
+def plain(nodes):
+    expect(not [t for k, t in nodes if k == "markup"], "a reader sees markup, not the characters written: %r" % (nodes,))
+    return nodes
+
+
 def codes(nodes):
-    return [t for k, t in nodes if k == "code"]
+    return [t for k, t in plain(nodes) if k == "code"]
 
 
 def flat(nodes):
-    return "".join(t for _, t in nodes)
+    return "".join(t for _, t in plain(nodes))
+
+
+def split_row(s, parity):
+    """GFM readers split a row on its pipes in two ways. marked: a pipe after an ODD number of backslashes is escaped (it
+    counts their parity). markdown-it and cmark-gfm: a pipe right after a backslash is escaped, whatever came before it.
+    An escaped pipe loses the one backslash before it and is part of the cell."""
+    parts, cur = [], []
+    for i, c in enumerate(s):
+        if c != "|":
+            cur.append(c)
+            continue
+        n = len(s[:i]) - len(s[:i].rstrip("\\"))
+        if (n % 2 == 1) if parity else n >= 1:
+            cur[-1] = "|"
+        else:
+            parts.append("".join(cur))
+            cur = []
+    parts.append("".join(cur))
+    return parts
 
 
 def cells(row):
-    """The cells of one GFM table row, each read as inline content."""
+    """The cells of one GFM table row, each read as inline content; both ways of splitting must give the same cells."""
     s = row.strip()
     expect(s.startswith("|") and s.endswith("|") and not s.endswith("\\|"), "not a table row: %r" % row)
-    s, parts, cur, i = s[1:-1], [], [], 0
-    while i < len(s):
-        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] == "|":
-            cur.append("|")
-            i += 2
-        elif s[i] == "|":
-            parts.append("".join(cur))
-            cur = []
-            i += 1
-        else:
-            cur.append(s[i])
-            i += 1
-    parts.append("".join(cur))
-    return [inline(p.strip(" ")) for p in parts]
+    by_parity, by_neighbour = split_row(s[1:-1], True), split_row(s[1:-1], False)
+    expect(by_parity == by_neighbour, "GFM readers split this row differently: %r" % row)
+    return [inline(p.strip(" ")) for p in by_parity]
 
 
 def section(text, title):
@@ -279,6 +326,23 @@ def plan_channel_is_claims_and_pilot_is_set(r):
     expect(out.returncode == 0, "no CI: " + out.stderr[-300:])
     expect("Merge-Engine-Checks" in read(other, ".uak/PROJECT.md") and not re.search(r"<[^<>\n]*>", read(other, ".uak/PROJECT.md")),
            "no CI job found: the line says so and leaves no placeholder")
+    # no job name the list can hold (none at all, or only names it cannot hold): the commented line is a valid, empty
+    # example, and the explanation is a comment line of its own just above it
+    unfit = dict(READER, ci=[{"file": "c.yml", "kind": "github", "jobs": [{"id": "t", "name": "test (ubuntu, 3.12)"}]}])
+    for k, rd in enumerate((dict(READER, ci=[]), unfit)):
+        e = r.scratch / ("no-checks-%d" % k)
+        (e / ".uak").mkdir(parents=True)
+        out = write(r, e, reader=rd, writer=r.package / ".uak/bin/lib/adopt_write.py")
+        expect(out.returncode == 0, out.stderr[-300:])
+        lines = read(e, ".uak/PROJECT.md").splitlines()
+        at = [i for i, l in enumerate(lines) if l.startswith("# Merge-Engine-Checks")]
+        expect(len(at) == 1 and lines[at[0]] == "# Merge-Engine-Checks:", "the commented line holds no name and no prose: %r" % lines[at[0]:at[0] + 1])
+        expect(lines[at[0] - 1].startswith("# ") and "CI job" in lines[at[0] - 1] and ":" not in lines[at[0] - 1].split(" ")[1],
+               "the explanation is its own comment line, not a key: %r" % lines[at[0] - 1])
+        on = r.scratch / ("no-checks-on-%d.md" % k)
+        put(on, "\n".join(l[2:] if l.startswith("# Merge-Engine-Checks") else l for l in lines) + "\n")
+        expect(cfg(r, e, on, "Merge-Engine-Checks") == "", "uncommented, the line reads back empty")
+        expect(cfg(r, e, on, "Mode") == "marathon" and len(lines) <= 40, "nothing else changes and it stays at most 40 lines: %d" % len(lines))
     # a pilot with a line break or an angle bracket is refused and nothing is written
     evil = r.scratch / "evil"
     (evil / ".uak").mkdir(parents=True)
@@ -575,12 +639,10 @@ def a_rollback_says_nothing_was_written(r):
 CONTROL = ["a\nb", "a\rb", "a\tb", "a\x00b", "e\x1bc", "a\x7fb", "n\x85o", "a\x9bb", "l\u2028m", "z\u2029y", "a\ud800b", "a\udfffb"]
 
 
-def control_characters_are_refused_everywhere(r):
-    """A control or line-end character (C0, DEL, C1, U+2028, U+2029, a lone surrogate) in any value the writer would show:
-    exit 2, one plain line, nothing written. Never a space in its place."""
-    W = r.package / ".uak/bin/lib/adopt_write.py"
+def every_place():
+    """Each place a value from the input is shown: a function from the value to (READER, FACTS)."""
     mod = dict(READER["modules"][0])
-    places = {
+    return {
         "module path": lambda v: (dict(READER, modules=[dict(mod, path=v)]), FACTS),
         "language": lambda v: (dict(READER, modules=[dict(mod, languages=["Go", v])]), FACTS),
         "stack": lambda v: (dict(READER, modules=[dict(mod, stack=v)]), FACTS),
@@ -598,17 +660,30 @@ def control_characters_are_refused_everywhere(r):
                                                   [{"path": v, "line": 1, "rule": "R"}])),
         "pilot": lambda v: (READER, dict(FACTS, pilot=v)),
     }
+
+
+def refused_everywhere(r, places, bads, tag):
+    W = r.package / ".uak/bin/lib/adopt_write.py"
     n = 0
     for where, make in places.items():
-        for c, bad in enumerate(CONTROL):
+        for c, bad in enumerate(bads):
             reader, facts = make(bad)
-            e = r.scratch / ("ctl-%s-%d" % (where.replace(" ", "-"), c))
+            e = r.scratch / ("%s-%s-%d" % (tag, where.replace(" ", "-"), c))
             (e / ".uak").mkdir(parents=True)
             out = write(r, e, reader=reader, facts=facts, writer=W)
             expect(out.returncode == 2 and not any((e / x).exists() for x in FILES) and "Traceback" not in out.stderr
                    and len(out.stderr.strip().splitlines()) == 1 and "wrote" not in out.stdout,
                    "%s %r: refused in one line, nothing written: rc=%d %r" % (where, bad, out.returncode, out.stderr[-300:]))
             n += 1
+    return n
+
+
+def control_characters_are_refused_everywhere(r):
+    """A control or line-end character (C0, DEL, C1, U+2028, U+2029, a lone surrogate) in any value the writer would show:
+    exit 2, one plain line, nothing written. Never a space in its place."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    places = every_place()
+    n = refused_everywhere(r, places, CONTROL, "ctl")
     # the same places with a plain value are written (the refusal is the character's, not the place's)
     for where, make in places.items():
         reader, facts = make("plain-value")
@@ -619,10 +694,90 @@ def control_characters_are_refused_everywhere(r):
     return "%d refusals" % n
 
 
+def direction_controls_are_refused_zero_width_is_kept(r):
+    """U+202A..U+202E and U+2066..U+2069 (embeddings, overrides, isolates) reorder what follows them on screen: a name that
+    holds one misleads a person even when written exactly, so it is refused like a control character, in every place.
+    Zero-width characters and the neighbours of those ranges are written as they are (names_read_back_exactly reads them
+    back from every place; here a description and a module path)."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    ends = ["a\u202ab", "\u202e" + "gpj.exe", "a\u2066b", "a\u2069b"]
+    n = refused_everywhere(r, every_place(), ends, "bidi")
+    n += refused_everywhere(r, {"module path": every_place()["module path"]}, ["a\u202bb", "a\u202cb", "a\u202db", "a\u2067b", "a\u2068b"], "bidi-mid")
+    kept = ["zero\u200bwidth\u200c\u200d\u2060\ufeff", "l\u200er\u200fm\u061c", "nbsp\u202f", "fmt\u206a\u206f"]
+    d = r.scratch / "zero-width"
+    (d / ".uak").mkdir(parents=True)
+    mods = [dict(READER["modules"][0], path=k) for k in kept]
+    out = write(r, d, reader=dict(READER, modules=mods), facts=dict(FACTS, proposals=[{"file": "f", "what": k} for k in kept]), writer=W)
+    expect(out.returncode == 0, "zero-width characters are written: %s" % out.stderr[-300:])
+    got = [nodes for nodes in items_of(read(d, ".uak/ADOPTION.md"), "Proposals (nothing is applied)")]
+    expect([n_[1] for n_ in got] == [("text", ": " + k) for k in kept], "each description reads back with them: %r" % got)
+    expect([codes(row[0]) for row in table_rows(read(d, ".uak/MAP.md"), "Modules")] == [[k] for k in kept], "each path too")
+    return "%d refusals, %d kept" % (n, len(kept))
+
+
+# Descriptions are a stranger's text: each reads back as these characters, and no reader sees a tag, an entity, a link,
+# an image, emphasis, strikethrough or an autolink in them.
+DESCRIPTIONS = ["<img src=x onerror=alert(1)>", "a <b>bold</b> word </p> <!-- c --> <?php ?>", "&amp; &lt;b&gt; &#60; &#x3C; &copy;",
+                "[click](http://e) and ![i](x) and [r][1] [x]", "*not em* and **not strong**", "_not em_ and __not strong__",
+                "~~not struck~~ and ~one~", "see http://evil.example/x and https://e.example/?a=1",
+                "visit www.evil.example or WWW.EVIL.EXAMPLE", "write to me@evil.example", "mailto:me@x.example xmpp:me@x.example",
+                "ftp://x.example/f", "a\\*b \\` \\\\ \\", "`code` | pipe | # h ! > q", "snake_case and 2*3*4 and a~b"]
+
+
+def descriptions_are_text_never_markup(r):
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    d = r.scratch / "descriptions"
+    (d / ".uak").mkdir(parents=True)
+    props = [{"file": "f%d" % i, "what": w} for i, w in enumerate(DESCRIPTIONS)]
+    out = write(r, d, facts=dict(FACTS, proposals=props, secrets=[]), writer=W)
+    expect(out.returncode == 0, out.stderr[-300:])
+    got = items_of(read(d, ".uak/ADOPTION.md"), "Proposals (nothing is applied)")
+    expect(len(got) == len(DESCRIPTIONS), "one item per proposal: %d" % len(got))
+    for w, nodes in zip(DESCRIPTIONS, got):
+        expect(nodes == [("code", nodes[0][1]), ("text", ": " + w)], "the description %r reads back as text: %r" % (w, nodes))
+    return "%d descriptions" % len(DESCRIPTIONS)
+
+
 # Names a stranger's repository can hold, none with a control character: each must read back as it is.
 HOSTILE = ["p|q", "t`x`", "```", "<img src=x onerror=alert(1)>", "x | fake | row |", "a\\|b", "a\\", "\\|", " lead", "trail ",
            " both ", "  ", "`", "``a``", "&amp;", "*em* _u_", "[l](http://e)", "# h", "~~s~~", "a`b", "ab", "é ü/ñ",
-           "Mode: sprint", "@PILOT@", "x" * 300 + "/"]
+           "Mode: sprint", "@PILOT@", "x" * 300 + "/",
+           # a backslash and a pipe in one value, in any order and number: no table escape reads back the same in every
+           # GFM reader, so the value is listed under the table
+           "\\\\|", "\\\\\\|", "|\\", "a|b\\c", "\\`|`", " \\| ",
+           # zero-width characters are written as they are (U+202F and U+206A sit beside the refused direction controls)
+           "a\u200bb", "\u200d", "\ufeffx", "a\u2060b", "l\u200er", "a\u202fb", "a\u206ab"]
+BELOW = re.compile(r"see below \((\d+)\)")
+
+
+def modules_below(text):
+    """The values listed under the Modules table, by number: `- (N) COLUMN: VALUE`."""
+    out = {}
+    for nodes in items_of(text, "Modules"):
+        m = re.match(r"\((\d+)\) (Path|Languages|Stack|Test command): $", nodes[0][1]) if nodes[0][0] == "text" else None
+        expect(m and len(nodes) == 2 and nodes[1][0] == "code", "an item under the table: %r" % (nodes,))
+        expect(int(m.group(1)) == len(out) + 1, "the items under the table are numbered 1, 2, ...: %r" % (nodes,))
+        out[int(m.group(1))] = (m.group(2), nodes[1][1])
+    return out
+
+
+def cell_values(nodes, below, column, seen):
+    """The values a cell shows: its code spans, and for each `see below (N)` marker the value listed as N (in order)."""
+    vals = []
+    for k, t in plain(nodes):
+        if k == "code":
+            expect(not ("\\" in t and "|" in t), "a value with a backslash and a pipe is in a table cell: %r" % t)
+            vals.append(t)
+            continue
+        for piece in t.split(","):
+            if piece.strip(" "):
+                m = BELOW.fullmatch(piece.strip(" "))
+                expect(m, "a cell holds text that is neither a separator nor a marker: %r" % t)
+                n = int(m.group(1))
+                expect(n == len(seen) + 1 and below.get(n, ("", ""))[0] == column, "marker %d in the %s column, in order" % (n, column))
+                seen.append(n)
+                vals.append(below[n][1])
+    return vals
 
 
 def a_broken_contract_is_refused(r):
@@ -679,10 +834,17 @@ def names_read_back_exactly(r):
     m = read(d, ".uak/MAP.md")
     rows = table_rows(m, "Modules")
     expect(len(rows) == len(HOSTILE), "one row per module, none split or merged: %d rows" % len(rows))
+    below, seen = modules_below(m), []
     for h, row in zip(HOSTILE, rows):
         expect(len(row) == 5, "the row of %r has %d cells" % (h, len(row)))
-        got = (codes(row[0]), flat(row[1]), codes(row[2]), codes(row[3]), codes(row[4]))
+        got = (cell_values(row[0], below, "Path", seen), flat(row[1]), cell_values(row[2], below, "Languages", seen),
+               cell_values(row[3], below, "Stack", seen), cell_values(row[4], below, "Test command", seen))
         expect(got == ([h], "3", [h, "Go"], [h], [h]), "the row of %r reads back as %r" % (h, got))
+    both = [h for h in HOSTILE if "\\" in h and "|" in h]
+    expect(seen == list(below) and [v for _, v in below.values()] == [h for h in both for _ in range(4)],
+           "only a value with a backslash and a pipe is listed under the table, each once per place: %r" % below)
+    cell_rows = [l for l in section(m, "Modules") if l.startswith("|")]
+    expect(not any("\\\\|" in l for l in cell_rows), "no table row holds a backslash right before an escaped pipe")
     shared = [codes(i) for i in items_of(m, "Shared files")]
     for h, got in zip(HOSTILE, shared):
         want = [h] if re.search(r"[|` ]", h) else [h, "| %s | TASK-ID |" % h]
@@ -819,7 +981,8 @@ TESTS = [project_md_is_short_and_has_no_placeholder, plan_channel_is_claims_and_
          the_report_says_every_proposal_with_its_command, the_writer_never_writes_over_a_file, commands_are_written_exactly,
          an_unusable_root_is_a_plain_refusal, a_rollback_says_nothing_was_written, control_characters_are_refused_everywhere,
          a_broken_contract_is_refused, names_read_back_exactly, job_names_are_kept_exactly_or_left_out_and_said, the_pilot_proposal_is_exact,
-         proposals_past_the_cap_are_counted_and_listed_in_the_map, project_md_guards_hold]
+         proposals_past_the_cap_are_counted_and_listed_in_the_map, project_md_guards_hold,
+         direction_controls_are_refused_zero_width_is_kept, descriptions_are_text_never_markup]
 
 
 def main():
