@@ -99,6 +99,7 @@ def the_adopted_workflow_runs_no_product_checks(pkg, tmp):
     out = Path(tmp) / "adopted-uak.yml"
     r = run_script(pkg, root, out)
     expect(r.returncode == 0, "rc %d: %s" % (r.returncode, r.stderr))
+    expect(out.exists(), "no workflow was written")
     text = out.read_text(encoding="utf-8")
     expect("setup-" not in text, "a setup- action is left")
     expect("smoke-project" not in text and "Product smoke" not in text, "the product smoke is left")
@@ -135,6 +136,7 @@ def existing_findings_are_listed_without_values(pkg, tmp):
     lines = r.stdout.strip().splitlines()
     expect(len(lines) == 1, "one JSON line, got %d" % len(lines))
     data = json.loads(lines[0])
+    expect("workflow" in data and "secrets" in data, "the JSON line lacks its keys: " + lines[0])
     expect(data["workflow"].replace("\\", "/").endswith(out.name) and Path(data["workflow"]).name == out.name,
            "the output path is shown whole: %r" % data["workflow"])
     expect(data["version"] == 1 and data["scan"] == "findings", lines[0])
@@ -160,11 +162,11 @@ def a_clean_history_lists_nothing(pkg, tmp):
     r = run_script(pkg, root, out)
     expect(r.returncode == 0, "rc %d: %s" % (r.returncode, r.stderr))
     data = json.loads(r.stdout.strip())
-    expect(data["scan"] == "clean" and data["secrets"] == [] and data["odd_names"] == 0, r.stdout)
+    expect(data.get("scan") == "clean" and data["secrets"] == [] and data["odd_names"] == 0, r.stdout)
     notgit = Path(tmp) / "plain"
     notgit.mkdir()
     r2 = run_script(pkg, notgit, Path(tmp) / "plain-uak.yml")
-    expect(r2.returncode == 3 and json.loads(r2.stdout.strip())["scan"] == "unverified", "a folder that is not a repository is unverified, not clean: " + r2.stdout)
+    expect(r2.returncode == 3 and json.loads(r2.stdout.strip() or "{}").get("scan") == "unverified", "a folder that is not a repository is unverified, not clean: " + r2.stdout)
     return "empty list; no repository is unverified"
 
 
