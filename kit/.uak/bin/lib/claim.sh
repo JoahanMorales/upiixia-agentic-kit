@@ -157,7 +157,7 @@ claim_refusal_record() { # $1 holder task ID
 # set cannot start outside it. $1 the Paths as written (default the task's), the request file is $TXROOT/paths-request.
 check_pilot() {
   local out=
-  out=$(plan_pilot_check "$ID" "${1:-${PATHS:-}}" "$TXROOT/paths-request") && return 0
+  out=$(plan_pilot_check "$ID" "${1:-${PATHS:-}}") && return 0
   UAK_CODE=outside-pilot conflict "$(printf '%s' "$out" | head -n 1)"
 }
 check_collisions() {

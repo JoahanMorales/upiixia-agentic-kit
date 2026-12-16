@@ -2,43 +2,80 @@
 # Sourced by .uak/bin/uak (docs/ARCHITECTURE.md: where to change what). Bash 3.2+, POSIX tools.
 
 # The pilot (UAK-340): `Pilot-Paths:` in PROJECT.md (the base tip's, as every key) lists where a plan's tasks may write, in the
-# syntax of Paths; `-` or no key is the whole repository. $1 ID, $2 the Paths as written (to show the path as written),
-# $3 the file normalize_paths made of them. Prints one sentence per entry outside the pilot (or one for a pilot that cannot be
-# read: that is never taken for the whole repository) and returns 1; nothing and 0 when all is inside. A region of a file
-# inside counts as inside. Used by the plan check, the amend, the claim and extend (check_pilot).
+# syntax of Paths; no key or exactly `-` is the whole repository, and nothing else is guessed: a value that is not cleanly a
+# list of folders and files (empty, `-` among entries, a comment, entries split by a space, a trailing comma, a region, braces,
+# a path Paths reads as nothing) is said and refused, never taken for part of it or for all of it. Names are compared as
+# Paths compare them (folded), and a link inside the pilot that points outside is not followed.
+# $1 ID, $2 the Paths as written, $3 `plan` to check too that each pilot entry exists in the base. Prints one sentence per
+# problem and returns 1; nothing and 0 when all is inside. An entry is shown as written, with what it is read as when that differs.
 plan_pilot_check() {
-  local pilot= path= shown= reason= bad=
-  uak_cfg_var "${TXROOT:-/nonexistent}/coord-source" Pilot-Paths -; pilot=$CFG
-  case "$pilot" in -|'') return 0;; esac
-  normalize_paths "$pilot" > "$TXROOT/pilot-paths" 2> "$TXROOT/pilot-paths-err" || {
-    reason=$(head -n 1 "$TXROOT/pilot-paths-err" | sed 's/^uak: //')
-    printf '%s\n' "$1 cannot be checked against Pilot-Paths in .uak/PROJECT.md: its value \"$pilot\" is not a list of Paths${reason:+ ($reason)}. A human fixes it, or sets it to - for the whole repository."
+  local pilot= piece= path= shown= bad= n= t= tab=$'\t' why= pl= pn=
+  CFG=@absent@; [ ! -f "${TXROOT:-/nonexistent}/coord-source" ] || uak_cfg_scan Pilot-Paths < "$TXROOT/coord-source"
+  case "$CFG" in @absent@|-) return 0;; esac
+  pilot=$CFG; : > "$TXROOT/pilot-paths"
+  case "$pilot" in
+    '') why="it is empty (write the folders, or - for the whole repository)";;
+  esac
+  if [ -z "$why" ]; then
+    while IFS= read -r piece; do
+      pl=${piece#"${piece%%[![:space:]]*}"}; pl=${pl%"${pl##*[![:space:]]}"}
+      case "$pl" in
+        '') why="it has an empty entry"; break;;
+        -) why="\"-\" is the whole repository and cannot be mixed with entries"; break;;
+        *[[:space:]]*) why="\"$pl\" holds a space (entries are separated by commas; a comment is not allowed)"; break;;
+        *'#'*|*'{'*|*'}'*) why="\"$pl\" is not one folder or file (no region, no braces)"; break;;
+      esac
+      normalize_paths "$pl" > "$TXROOT/pilot-one" 2>/dev/null; n=$(grep -c . "$TXROOT/pilot-one")
+      [ "$n" = 1 ] || { why="\"$pl\" is not read by Paths as one folder or file"; break; }
+      cat "$TXROOT/pilot-one" >> "$TXROOT/pilot-paths"
+    done < <(printf '%s\n' "$pilot" | tr ',' '\n')
+  fi
+  if [ -n "$why" ]; then
+    printf '%s\n' "$1 cannot be checked against Pilot-Paths in .uak/PROJECT.md: its value \"$pilot\" is not a clean list of Paths ($why). A human fixes it, or sets it to - for the whole repository."
     return 1
-  }
-  while IFS= read -r path; do
-    [ -n "$path" ] || continue
-    # The path as the task wrote it when it can be found there (the check compares folded names), else as read.
-    shown=$(LC_ALL=C UAK_PL_RAW=$2 UAK_PL_P=$path awk 'BEGIN { r = ENVIRON["UAK_PL_RAW"]; p = ENVIRON["UAK_PL_P"]; l = tolower(r); o = 0
-      while ((i = index(substr(l, o + 1), p)) > 0) { i += o; c = i > 1 ? substr(l, i - 1, 1) : " "
-        if (c == " " || c == "," || c == "`" || c == "\t") { print substr(r, i, length(p)); exit }
-        o = i }
-      print p }')
-    printf '%s\n' "$1 writes $shown, outside Pilot-Paths ($pilot): keep it inside, or a human widens Pilot-Paths in .uak/PROJECT.md"
-    bad=1
-  done < <(awk -F'\t' 'NR == FNR { p[++n] = $1; next }
-    { ok = 0; for (i = 1; i <= n; i++) if (p[i] == "." || $1 == p[i] || index($1, p[i] "/") == 1) ok = 1
-      if (!ok && !($1 in said)) { said[$1] = 1; print $1 } }' "$TXROOT/pilot-paths" "$3")
+  fi
+  if [ "${3:-}" = plan ] && git -C "$TX" ls-tree -r -t --name-only -z refs/uak/config 2>/dev/null | tr '\000' '\n' | tr '[:upper:]' '[:lower:]' > "$TXROOT/pilot-tree" && [ -s "$TXROOT/pilot-tree" ]; then
+    while IFS= read -r path; do
+      [ "$path" != . ] || continue
+      LC_ALL=C grep -q "$(printf '[\200-\377]')" <<< "$path" && continue # a name beyond ASCII is not compared here
+      grep -qxF -- "$path" "$TXROOT/pilot-tree" ||
+        { printf '%s\n' "$1 cannot be checked: Pilot-Paths in .uak/PROJECT.md names $path, which does not exist in the base ($BASE). Fix the name there, or a human sets it to - for the whole repository."; return 1; }
+    done < "$TXROOT/pilot-paths"
+  fi
+  while IFS= read -r piece; do
+    pl=${piece#"${piece%%[![:space:]]*}"}; pl=${pl%"${pl##*[![:space:]]}"}
+    case "$pl" in ''|'#'*) continue;; esac
+    # A Paths that Paths cannot read, or reads as nothing (`..`, a root path), is refused: it is no path inside the pilot.
+    normalize_paths "$pl" > "$TXROOT/pilot-req" 2>/dev/null || : > "$TXROOT/pilot-req"
+    if [ ! -s "$TXROOT/pilot-req" ]; then
+      printf '%s\n' "$1 writes $pl, which cannot be read as a path inside Pilot-Paths ($pilot): write a folder or file of the repository, or a human widens Pilot-Paths in .uak/PROJECT.md"
+      bad=1; continue
+    fi
+    while IFS= read -r path; do
+      path=${path%%"$tab"*}
+      t=$(awk -v q="$path" '{ if ($1 == "." || q == $1 || index(q, $1 "/") == 1) { print "in"; exit } }' "$TXROOT/pilot-paths")
+      [ "$t" != in ] || continue
+      shown=$pl; pn=${pl#\`}; pn=${pn%%\`*}; pn=${pn%/}
+      [ "$pn" = "$path" ] || shown="$pl (read as $path)"
+      printf '%s\n' "$1 writes $shown, outside Pilot-Paths ($pilot): keep it inside, or a human widens Pilot-Paths in .uak/PROJECT.md"
+      bad=1
+    done < "$TXROOT/pilot-req"
+  done < <(printf '%s' "$2" | LC_ALL=C awk 'BEGIN { d = 0; s = "" }
+    { for (i = 1; i <= length($0); i++) { c = substr($0, i, 1)
+        if (c == "{") d++; else if (c == "}" && d > 0) d--
+        if (c == "," && d == 0) { print s; s = "" } else s = s c }
+      }
+    END { print s }')
   [ -z "$bad" ]
 }
 # The regions a plan names (UAK-204) exist in the base branch as the remote has it: every PATH#NAME is a function, class,
 # method or marked block of that file there; PATH#new:NAME is not; a file with no parser takes only marked blocks. One
 # sentence per problem, with the names the file does have. A Paths with no # starts nothing (no fetch, no Python).
 plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (default Paths)
-  # UAK-340: before the early return below, a Paths with no # is checked against the pilot too. An invalid Paths is said by the
-  # code below (a region) or at the claim; here it only means there is nothing to compare.
-  if [ "${3:-Paths}" = Paths ] && normalize_paths "$2" > "$TXROOT/pilot-request" 2>/dev/null; then
+  # UAK-340: before the early return below, a Paths with no # is checked against the pilot too.
+  if [ "${3:-Paths}" = Paths ]; then
     local pilot_line=
-    while IFS= read -r pilot_line; do die "$pilot_line"; done < <(plan_pilot_check "$1" "$2" "$TXROOT/pilot-request")
+    while IFS= read -r pilot_line; do die "$pilot_line"; done < <(plan_pilot_check "$1" "$2" plan)
   fi
   case "$2" in *'#'*) ;; *) return 0;; esac
   local out= what="$1 names" field=${3:-Paths}

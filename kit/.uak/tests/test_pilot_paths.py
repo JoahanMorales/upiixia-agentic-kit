@@ -13,7 +13,7 @@ a human widens it. A comma-separated list in the syntax of Paths (folders end in
                                            outside-pilot, the sentence); one inside the pilot is claimed
   extend_refuses_outside_the_pilot         `extend` to web/b.js is refused (code outside-pilot) and writes nothing; one to a
                                            file inside the pilot is added
-  no_pilot_is_the_whole_repository         `Pilot-Paths: -`, `.`, `**` and no key: plan --check, claim and extend let web/ through
+  no_pilot_is_the_whole_repository         `Pilot-Paths: -`, `.` and no key: plan --check, claim and extend let web/ through
   a_pilot_that_cannot_be_read_stops_the_plan  a Pilot-Paths no Paths reader accepts is said, never read as the whole repository
 
 Real Git, real `uak` on local bare remotes (the way test_region_claims and test_extend make them). Standard library only.
@@ -94,7 +94,8 @@ def a_task_outside_the_pilot_fails_the_plan_check(r):
     bad = plan(r, f, body, "--check")
     text = both(bad)
     expect(bad.returncode != 0 and "OK plan --check" not in bad.stdout, "outside tasks fail the check: rc %d %s" % (bad.returncode, text[-800:]))
-    for task, path in (("HACK-020", "web/b.js"), ("HACK-021", "serverx/c.js"), ("HACK-022", "."), ("HACK-023", "web/b.js"), ("HACK-025", "Web/B.js")):
+    for task, path in (("HACK-020", "web/b.js"), ("HACK-021", "serverx/c.js"), ("HACK-022", "."), ("HACK-023", "web/b.js"),
+                       ("HACK-025", "Web/B.js (read as web/b.js)")):
         expect(sentence(task, path) in text, "the sentence for %s: %s" % (task, text[-1800:]))
     expect("HACK-024 writes" not in text, "a task inside is not named: " + text[-1800:])
     expect(sentence("HACK-023", "server/a.js") not in text, "only the entry outside is named: " + text[-1800:])
@@ -149,7 +150,7 @@ def extend_refuses_outside_the_pilot(r):
 
 def no_pilot_is_the_whole_repository(r):
     done = []
-    for name, pilot in (("dash", "-"), ("absent", None), ("dot", "."), ("stars", "**")):
+    for name, pilot in (("dash", "-"), ("absent", None), ("dot", ".")):
         f = make(r, "no-" + name, pilot, paths={"HACK-001": "web/b.js", "HACK-002": "server/a.js"})
         out = plan(r, f, plan_task("HACK-050", "web/b.js") + plan_task("HACK-051", "serverx/c.js") + plan_task("HACK-052", "."), "--check")
         expect(out.returncode == 0 and "OK plan --check" in out.stdout and "Pilot-Paths" not in both(out), "%s: plan --check passes: %s" % (name, both(out)[-800:]))
@@ -161,19 +162,80 @@ def no_pilot_is_the_whole_repository(r):
     return "both " + " and ".join(done)
 
 
+BAD_PILOTS = ["server/, ../x", "server/ # comment", "server/ web/", "", "-, server/", "server/,", ",server/", "server/,,web/", "server/#alpha",
+              "{server,web}/", "server/ ,", "web/../server/"]
+GOOD_PILOTS = ["server/", "server/,web/", "server/, web/", "`server/`", "server/**", "SERVER/", "server/a.js, serverx/"]
+
+
 def a_pilot_that_cannot_be_read_stops_the_plan(r):
-    f = make(r, "bad", "server/, ../x")
-    out = plan(r, f, plan_task("HACK-060", "server/a.js"), "--check")
+    f = make(r, "bad", "server/")
+    for pilot in BAD_PILOTS:
+        set_pilot(r, f, pilot)
+        out = plan(r, f, plan_task("HACK-060", "server/a.js"), "--check")
+        text = both(out)
+        expect(out.returncode != 0 and "OK plan --check" not in out.stdout, "pilot %r fails the check: rc %d %s" % (pilot, out.returncode, text[-800:]))
+        expect("not a clean list of Paths" in text and 'its value "%s"' % pilot in text and "A human fixes it" in text,
+               "pilot %r: it says the value as written and who fixes it: %s" % (pilot, text[-800:]))
+        expect(pilot != "" or "it is empty" in text, "an empty value says it is empty: " + text[-500:])
+        expect("writes server/a.js" not in text, "pilot %r: a task inside is never told it is outside: %s" % (pilot, text[-800:]))
+        pub = plan(r, f, plan_task("HACK-060", "server/a.js"))
+        expect(pub.returncode != 0 and "not a clean list of Paths" in both(pub), "pilot %r: the publish refuses too: %s" % (pilot, both(pub)[-500:]))
+        obj, text = claim_json(r, f, 0, "HACK-001")
+        expect(obj.get("exit") == 3 and obj.get("code") == "outside-pilot" and "not a clean list of Paths" in text and "writes server/a.js" not in text,
+               "pilot %r: the claim stops, naming the value: %s %s" % (pilot, obj.get("code"), text[-600:]))
+    for pilot in GOOD_PILOTS:
+        set_pilot(r, f, pilot)
+        out = plan(r, f, plan_task("HACK-061", "server/a.js"), "--check")
+        expect(out.returncode == 0 and "OK plan --check" in out.stdout, "pilot %r reads cleanly: rc %d %s" % (pilot, out.returncode, both(out)[-600:]))
+    return "%d unreadable values refused in plan, publish and claim; %d clean ones read" % (len(BAD_PILOTS), len(GOOD_PILOTS))
+
+
+def an_entry_read_as_nothing_is_refused(r):
+    f = make(r, "empty", PILOT)
+    entries = ["server/../web/a.js", "server//../web", "/etc/a.js"]
+    for entry in entries:
+        out = plan(r, f, plan_task("HACK-070", entry), "--check")
+        text = both(out)
+        expect(out.returncode != 0 and "OK plan --check" not in out.stdout, "%s fails the check: rc %d %s" % (entry, out.returncode, text[-600:]))
+        expect("HACK-070 writes %s, which cannot be read as a path inside Pilot-Paths (server/)" % entry in text, "%s is named as written: %s" % (entry, text[-600:]))
+    before = refs(r, f)
+    pub = plan(r, f, plan_task("HACK-071", "server/../web/a.js") + plan_task("HACK-072", "server/a.js"))
+    expect(pub.returncode != 0 and "HACK-071 writes server/../web/a.js, which cannot be read" in both(pub) and refs(r, f) == before, "the publish refuses and writes nothing: %s" % both(pub)[-500:])
+    # one entry that is read, one that is read as nothing: the second is named
+    mixed = plan(r, f, plan_task("HACK-073", "server/a.js, /etc/a.js"), "--check")
+    expect(mixed.returncode != 0 and "HACK-073 writes /etc/a.js, which cannot be read" in both(mixed) and "writes server/a.js" not in both(mixed), "only the unreadable entry is named: " + both(mixed)[-500:])
+    published = plan(r, f, plan_task("HACK-074", "server/a.js"))
+    expect(published.returncode == 0, "a task inside is published: " + both(published)[-400:])
+    amend = plan(r, f, plan_task("HACK-074", "server/a.js, /etc/a.js"), "--amend")
+    expect(amend.returncode != 0 and "HACK-074 writes /etc/a.js, which cannot be read" in both(amend), "amend refuses it too: " + both(amend)[-500:])
+    return "3 shapes read as nothing refused in check, publish and amend"
+
+
+def a_refusal_shows_the_path_as_written(r):
+    f = make(r, "shown", PILOT)
+    out = plan(r, f, plan_task("HACK-080", "./web/a.js") + plan_task("HACK-081", "*") + plan_task("HACK-082", "web/"), "--check")
     text = both(out)
-    expect(out.returncode != 0 and "OK plan --check" not in out.stdout, "a bad pilot fails the check: rc %d %s" % (out.returncode, text[-800:]))
-    expect("Pilot-Paths" in text and "server/, ../x" in text, "it names the key and the value as written: " + text[-800:])
-    obj, text = claim_json(r, f, 0, "HACK-001")
-    expect(obj.get("exit") == 3 and obj.get("code") == "outside-pilot" and "server/, ../x" in text, "the claim stops too, naming the value: %s %s" % (obj.get("code"), text[-800:]))
-    return "plan and claim stop on a pilot nobody can read"
+    for words in ("HACK-080 writes ./web/a.js (read as web/a.js), outside Pilot-Paths (server/)", "HACK-081 writes * (read as .), outside Pilot-Paths (server/)",
+                  "HACK-082 writes web/, outside Pilot-Paths (server/)"):
+        expect(words in text, "%r is said: %s" % (words, text[-1000:]))
+    return "the written form, and its reading when it differs"
+
+
+def a_pilot_folder_the_base_lacks_is_said(r):
+    f = make(r, "missing", "nowhere/")
+    out = plan(r, f, plan_task("HACK-090", "server/a.js"), "--check")
+    text = both(out)
+    expect(out.returncode != 0 and "Pilot-Paths in .uak/PROJECT.md names nowhere, which does not exist in the base (main)" in text, "the folder is named: " + text[-800:])
+    expect("outside Pilot-Paths" not in text, "no 'outside' sentence for it: " + text[-800:])
+    set_pilot(r, f, "SERVER/")
+    ok = plan(r, f, plan_task("HACK-090", "Server/a.js"), "--check")
+    expect(ok.returncode == 0, "names are compared folded: " + both(ok)[-600:])
+    return "the missing folder is said at the plan check; case is folded"
 
 
 TESTS = [a_task_outside_the_pilot_fails_the_plan_check, amend_cannot_leave_the_pilot, claim_refuses_outside_the_pilot,
-         extend_refuses_outside_the_pilot, no_pilot_is_the_whole_repository, a_pilot_that_cannot_be_read_stops_the_plan]
+         extend_refuses_outside_the_pilot, no_pilot_is_the_whole_repository, a_pilot_that_cannot_be_read_stops_the_plan,
+         an_entry_read_as_nothing_is_refused, a_refusal_shows_the_path_as_written, a_pilot_folder_the_base_lacks_is_said]
 
 
 def main():
