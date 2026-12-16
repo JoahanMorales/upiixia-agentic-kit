@@ -170,3 +170,4 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-448-plan-check.md`](v71-amend-448-plan-check.md) | Amend: UAK-448 holds `plan_mutate` for the one line that makes `plan --check` say it | written 2026-12-16 |
 | [`v71-amend-452-claims-diff.md`](v71-amend-452-claims-diff.md) | Amend: UAK-452 holds `normalize` and `compare` of claims_diff.py and the new `coord_abandoned_scan` | written 2026-12-16 |
 | [`v71-amend-440-by-session.md`](v71-amend-440-by-session.md) | Amend: UAK-440 marks the session that loaded the hooks, with no time bound | written 2026-12-16 |
+| [`v71-amend-441-given-args.md`](v71-amend-441-given-args.md) | Amend: UAK-441 holds the new block `given-args` of `uak` | written 2026-12-16 |
