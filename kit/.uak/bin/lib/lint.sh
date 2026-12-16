@@ -91,7 +91,7 @@ lint_tests_named() {
   # name with no dot: it may hold one, so it is never said to be unable). A region (#NAME) is cut off: the file is the entry.
   TF_PROTECT_IN=${TF_PROTECT:-} LTN_ADD=$add awk '
     function entry_holds(e,   last) {
-      gsub(/`/, "", e); sub(/#.*$/, "", e); gsub(/^[ \t]+|[ \t]+$/, "", e); sub(/^\.\//, "", e)
+      gsub(/[`\r]/, "", e); sub(/#.*$/, "", e); gsub(/^[ \t]+|[ \t]+$/, "", e); sub(/^\.\//, "", e)
       if (e == "" || e == "-") return 0
       if (e ~ /\/$/) return 1
       last = e; sub(/^.*\//, "", last); sub(/^\.+/, "", last)
@@ -104,7 +104,6 @@ lint_tests_named() {
       for (i = 1; i <= n; i++) if (entry_holds(a[i])) return 1
       return 0
     }
-    /\r$/ { sub(/\r$/, "") }
     /^## / { cur = $2; seen = 1 }
     /^## [A-Z][A-Z0-9]*-[0-9]/ { order[++n] = $2 }
     seen {
@@ -123,7 +122,8 @@ lint_tests_named() {
   ' "$bl" > "$TXROOT/lint-tests"
   while IFS= read -r id <&3 && IFS= read -r t <&3 && IFS= read -r tf <&3 && IFS= read -r tests <&3 && IFS= read -r holds <&3; do
     case "$tf" in no*|No*|off*) continue;; esac
-    case "$tests" in ''|-|none|None) ;; *)
+    # A CRLF section keeps its \r in the printed fields, as before (the old warning below reads them as they are).
+    case "${tests%$'\r'}" in ''|-|none|None) ;; *)
       [ "$holds" = 1 ] ||
         say "LINT WARNING: $id names tests but no entry of its Paths can hold a test file: add the test file (or its folder) to Paths" >&2;;
     esac
