@@ -16,6 +16,8 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from test_hack import resolve_binary
+
 OUTSIDE_SHA = "2c70082f83e75aabfb844818f24c0c39a9f99b6f46c4f9943eb9a912cfebea4c"   # the file before the region
 INSIDE_SHA = "e1ae745af452270c2eb60700799f87e290d36cd576a62b3586c3ba18b43f89bb"    # the region's lines, markers not counted
 BEGIN = b"      # uak-region:begin product-checks\n"
@@ -38,7 +40,7 @@ def slack_value():
 def git(root, *args):
     env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid")
-    return subprocess.run(["git", "-C", str(root), *args], env=env, capture_output=True, text=True, check=True)
+    return subprocess.run([resolve_binary("git"), "-C", str(root), *args], env=env, capture_output=True, text=True, check=True)
 
 
 def project(base, name, fixtures):
@@ -73,13 +75,13 @@ def tree_state(root):
 
 
 def run_script(pkg, root, out):
-    r = subprocess.run(["bash", str(pkg / ".uak/bin/lib/adopt_ci.sh"), str(root), str(out)],
+    r = subprocess.run([resolve_binary("bash"), str(pkg / ".uak/bin/lib/adopt_ci.sh"), str(root), str(out)],
                        capture_output=True, text=True, stdin=subprocess.DEVNULL, timeout=120)
     return r
 
 
 def the_kits_workflow_is_unchanged_outside_the_region(pkg, tmp):
-    data = (pkg / ".github/workflows/uak.yml").read_bytes()
+    data = (pkg / ".github/workflows/uak.yml").read_bytes().replace(b"\r\n", b"\n")   # a Windows checkout may hold CRLF
     expect(data.count(BEGIN) == 1 and data.count(END) == 1, "each marker must sit once, on its own line")
     b, e = data.index(BEGIN), data.index(END)
     expect(b < e and data.endswith(END), "begin comes first and the end marker closes the file")
@@ -118,14 +120,14 @@ def existing_findings_are_listed_without_values(pkg, tmp):
                                      "odd name.txt": "k=%s\n" % key})
     marker = Path(tmp) / "marker-ran"
     probe = Path(tmp) / "probe.sh"
-    probe.write_text("#!/bin/sh\ntouch '%s'\n" % marker, encoding="utf-8")
+    probe.write_text("#!/bin/sh\ntouch '%s'\n" % marker.as_posix(), encoding="utf-8")
     probe.chmod(0o755)
     (root / ".gitattributes").write_text("*.txt filter=probe diff=probe\n", encoding="utf-8")
     git(root, "add", ".gitattributes")
     git(root, "commit", "-q", "-m", "attrs")
-    git(root, "config", "core.fsmonitor", str(probe))
-    git(root, "config", "filter.probe.clean", str(probe))
-    git(root, "config", "diff.probe.textconv", str(probe))
+    git(root, "config", "core.fsmonitor", probe.as_posix())
+    git(root, "config", "filter.probe.clean", probe.as_posix())
+    git(root, "config", "diff.probe.textconv", probe.as_posix())
     before = tree_state(root)
     out = Path(tmp) / "findings-uak.yml"
     r = run_script(pkg, root, out)
@@ -133,6 +135,8 @@ def existing_findings_are_listed_without_values(pkg, tmp):
     lines = r.stdout.strip().splitlines()
     expect(len(lines) == 1, "one JSON line, got %d" % len(lines))
     data = json.loads(lines[0])
+    expect(data["workflow"].replace("\\", "/").endswith(out.name) and Path(data["workflow"]).name == out.name,
+           "the output path is shown whole: %r" % data["workflow"])
     expect(data["version"] == 1 and data["scan"] == "findings", lines[0])
     by = {s["path"]: s for s in data["secrets"]}
     aws = by.get("test/fixtures/aws.txt")

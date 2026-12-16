@@ -45,7 +45,9 @@ adopt_ci_main() {   # adopt_ci_main ROOT OUTFILE
   fi
   [ -d "$root" ] || { printf 'adopt_ci: %s is not a folder\n' "$root" >&2; return 2; }
   [ ! -e "$out" ] || { printf 'adopt_ci: %s exists: it is never written over\n' "$out" >&2; return 2; }
-  case "$out" in *'"'*|*'\'*|*$'\n'*|*$'\r'*) printf 'adopt_ci: the output path has a quote, backslash or line break\n' >&2; return 2;; esac
+  case "$out" in *'"'*|*$'\n'*|*$'\r'*) printf 'adopt_ci: the output path has a quote or a line break\n' >&2; return 2;; esac
+  shown=$out   # JSON: a Windows path has backslashes, each written twice
+  case "$shown" in *'\'*) shown=$(printf '%s' "$shown" | sed 's/\\/\\\\/g');; esac
   here=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd) || return 2
   src=$here/../../../.github/workflows/uak.yml
   bin=$here/..
@@ -84,14 +86,14 @@ adopt_ci_main() {   # adopt_ci_main ROOT OUTFILE
     # A scan that failed with no finding of the kit's own (an external tool, an unreadable file) is not "findings".
     if [ "$first" = yes ] && [ "$odd" = 0 ]; then scan=unverified; fi
   fi
-  printf '{"version":1,"workflow":"%s","scan":"%s","secrets":[' "$out" "$scan"
+  printf '{"version":1,"workflow":"%s","scan":"%s","secrets":[' "$shown" "$scan"
   cat "$tmp/items"
   printf '],"odd_names":%s,"advice":"%s"}\n' "$odd" "$advice"
   [ "$scan" != unverified ] ||
     printf 'adopt_ci: secret-scan did not give a list (exit %s), so nothing was checked: run bash .uak/bin/secret-scan --tracked yourself\n' "$rc" >&2
-  if [ "$scan" = unverified ]; then shown=3; else shown=0; fi
   rm -rf "$tmp"
-  return "$shown"
+  if [ "$scan" = unverified ]; then return 3; fi
+  return 0
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
