@@ -231,6 +231,46 @@ coord_tick_mutate() {
       coord_receipt lease "$coord_id" "$coord_until" REQUIRES_RECOVERY "Claim kept; read the summary and use release --expired --read-summary. No work is deleted." || true
     fi
   done
+  # An abandoned P0 or P1 task is told to the humans once per task and cause (UAK-452): (a) its lease expired, or (b) it is
+  # REVIEW, its last verdict is a reject on its tip and its owner wrote `away` or was not seen for Stall-Seconds. The tick
+  # releases and deletes nothing; `next` offers the task (TAKE OVER). Why (the autopsy of December 2026): two P0 tasks sat
+  # 10 h and 14 h with nobody told, because a REVIEW claim is skipped above and an expired CLAIMED one got only a receipt.
+  coord_ab_lim=$(coord_config Stall-Seconds 5400 2>/dev/null); case "$coord_ab_lim" in ''|*[!0-9]*) coord_ab_lim=5400;; esac
+  for coord_claim in "$TX"/claims/*.md; do
+    [ -f "$coord_claim" ] || continue
+    coord_rv "$coord_claim" ID; coord_id=$coord_r; [ -n "$coord_id" ] || continue
+    coord_rv "$TX/tasks/$coord_id.md" Priority; coord_ab_pri=$coord_r
+    case "$coord_ab_pri" in P0|P1) ;; *) continue;; esac
+    coord_rv "$coord_claim" Owner; coord_ab_ow=$coord_r
+    coord_rv "$coord_claim" State; coord_ab_st=$coord_r
+    coord_ab_cause=; coord_ab_ep=0; coord_ab_why=; coord_ab_cmd=
+    if [ "$coord_ab_st" = REVIEW ]; then
+      coord_rv "$TX/reviews/$coord_id.md" Verdict; [ "$coord_r" = reject ] || continue
+      coord_rv "$TX/reviews/$coord_id.md" SHA; coord_ab_sha=$coord_r
+      coord_rv "$TX/tasks/$coord_id.md" Task-Tip; [ -n "$coord_ab_sha" ] && [ "$coord_ab_sha" = "$coord_r" ] || continue
+      coord_rv "$TX/reviews/$coord_id.md" Reviewed; coord_ab_ep=${coord_r//[!0-9]/}   # kit-lint: ok (one field: an epoch)
+      coord_ab_ep=${coord_ab_ep:-0}
+      if msg_away "$coord_ab_ow"; then coord_ab_why="owner $coord_ab_ow wrote away"
+      else
+        coord_ab_seen=$(msg_seen "$coord_ab_ow"); case "$coord_ab_seen" in ''|*[!0-9]*) coord_ab_seen=0;; esac
+        coord_rv "$TX/tasks/$coord_id.md" Updated; coord_ab_up=${coord_r//[!0-9]/}   # kit-lint: ok (one field: an epoch)
+        [ "${coord_ab_up:-0}" -le "$coord_ab_seen" ] || coord_ab_seen=$coord_ab_up
+        [ $((NOW - coord_ab_seen)) -ge "$coord_ab_lim" ] && coord_ab_why="owner $coord_ab_ow not seen for $(((NOW - coord_ab_seen) / 60)) min"
+      fi
+      [ -n "$coord_ab_why" ] || continue
+      coord_ab_cause=rejected
+      coord_ab_cmd="a human takes it over: UAK_HUMAN=NAME bash .uak/bin/uak handover $coord_id --to AGENT"
+    else
+      coord_rv "$coord_claim" Lease-Until; coord_until=$coord_r
+      case "$coord_until" in ''|*[!0-9]*) coord_until=1;; esac
+      [ "$coord_until" -gt 0 ] && [ "$NOW" -ge "$coord_until" ] || continue
+      coord_ab_cause=lease; coord_ab_ep=$coord_until
+      coord_ab_why="lease expired $(((NOW - coord_until) / 60)) min ago"
+      coord_ab_cmd="an agent takes it over: read bash .uak/bin/uak status --task $coord_id --summary, then release $coord_id --expired --read-summary TOKEN"
+    fi
+    coord_receipt abandoned "$coord_id.$coord_ab_cause" "$coord_ab_ep" ABANDONED "$coord_id abandoned: $coord_ab_why; Claim kept, nothing released." || continue
+    msg_append_as scheduler human info "$coord_id" "$coord_id ($coord_ab_pri) is abandoned: $coord_ab_why; owner $coord_ab_ow; $coord_ab_cmd"
+  done
   for coord_decision in "$TX"/meta/decisions/*.md; do
     [ -f "$coord_decision" ] || continue
     coord_rv "$coord_decision" Status; [ "$coord_r" = PENDING ] || continue
@@ -751,6 +791,53 @@ coord_next() {
   # A registered reviewer with nothing claimed reviews what waits before it starts coding: a REVIEW task nobody has a
   # verdict on or is reviewing. Plain file tests and the loop coord_review_candidate already is: no process added.
   # Why (DevDay): a review-only Codex agent was offered coding work while a REVIEW task waited, and missed it.
+  # Abandoned tasks come before new work (UAK-452), at most three lines: a lease that expired, or a rejected REVIEW task whose
+  # owner wrote `away` or was not seen for Stall-Seconds. Nothing is changed here; the tick tells the humans.
+  if [ -n "$AGENT" ]; then
+    coord_ab_lim=$(coord_config Stall-Seconds 5400 2>/dev/null); case "$coord_ab_lim" in ''|*[!0-9]*) coord_ab_lim=5400;; esac
+    : > "$TXROOT/abandoned"
+    for coord_id in $UAK_S_claims; do
+      sv claims "$coord_id" Owner; coord_ab_ow=$SV; [ "$coord_ab_ow" != "$AGENT" ] || continue
+      sv claims "$coord_id" State; coord_ab_st=$SV
+      sv tasks "$coord_id" Priority; coord_ab_pri=$SV; coord_ab_why=; coord_ab_rej=no
+      sv reviews "$coord_id" Verdict; [ "$SV" != reject ] || coord_ab_rej=yes
+      if [ "$coord_ab_st" = REVIEW ]; then
+        [ "$coord_ab_rej" = yes ] || continue
+        sv reviews "$coord_id" SHA; coord_ab_sha=$SV; sv tasks "$coord_id" Task-Tip
+        [ -n "$coord_ab_sha" ] && [ "$coord_ab_sha" = "$SV" ] || continue
+        if msg_away "$coord_ab_ow"; then coord_ab_why="owner $coord_ab_ow wrote away"
+        else
+          coord_ab_seen=$(msg_seen "$coord_ab_ow"); case "$coord_ab_seen" in ''|*[!0-9]*) coord_ab_seen=0;; esac
+          sv tasks "$coord_id" Updated; coord_ab_up=${SV//[!0-9]/}   # kit-lint: ok (one field: an epoch)
+          [ "${coord_ab_up:-0}" -le "$coord_ab_seen" ] || coord_ab_seen=$coord_ab_up
+          [ $((NOW - coord_ab_seen)) -ge "$coord_ab_lim" ] && coord_ab_why="owner $coord_ab_ow not seen for $(((NOW - coord_ab_seen) / 60)) min"
+        fi
+        [ -n "$coord_ab_why" ] || continue
+        coord_ab_cmd="a human runs: UAK_HUMAN=NAME bash .uak/bin/uak handover $coord_id --to $AGENT"
+      else
+        sv claims "$coord_id" Lease-Until; coord_until=$SV
+        case "$coord_until" in ''|*[!0-9]*) coord_until=1;; esac
+        [ "$coord_until" -gt 0 ] && [ "$NOW" -ge "$coord_until" ] || continue
+        coord_ab_why="lease expired $(((NOW - coord_until) / 60)) min ago"
+        coord_ab_cmd="read status --task $coord_id --summary, then release $coord_id --expired --read-summary TOKEN"
+      fi
+      printf '%s|%s|%s|%s|%s\n' "${coord_ab_pri:-?}" "$coord_id" "$coord_ab_why" "$coord_ab_rej" "$coord_ab_cmd" >> "$TXROOT/abandoned"
+    done
+    if [ -s "$TXROOT/abandoned" ]; then
+      coord_ab_n=0; coord_ab_all=$(grep -c . "$TXROOT/abandoned" || :)
+      sort "$TXROOT/abandoned" > "$TXROOT/abandoned-sorted"
+      while IFS='|' read -r coord_ab_pri coord_id coord_ab_why coord_ab_rej coord_ab_cmd && [ "$coord_ab_n" -lt 3 ]; do
+        coord_ab_n=$((coord_ab_n + 1)); coord_ab_t=
+        if [ "$coord_ab_rej" = yes ]; then
+          coord_ab_t=$(awk -F' [|] ' -v id="$coord_id" '$5 == "reject" && $6 == id { t = $7 } END { print t }' "$TX/$MSG_LOG" 2> /dev/null)
+          case "$coord_ab_t" in *" · "*) coord_ab_t=${coord_ab_t#* · };; esac
+          [ -z "$coord_ab_t" ] || coord_ab_t=", rejected: ${coord_ab_t:0:100}"
+        fi
+        coord_ab_more=; [ "$coord_ab_n" -lt 3 ] || [ "$coord_ab_all" -le 3 ] || coord_ab_more=" · and $((coord_ab_all - 3)) more abandoned"
+        say "TAKE OVER $coord_id ($coord_ab_pri, $coord_ab_why$coord_ab_t) · $coord_ab_cmd$coord_ab_more"
+      done < "$TXROOT/abandoned-sorted"
+    fi
+  fi
   if [ -n "$AGENT" ] && [ -f "$TX/roles/reviewers/$AGENT.md" ] && [ ! -f "$TX/meta/retired/$AGENT.md" ]; then
     coord_review_candidate
     if [ -n "$coord_rc" ]; then
