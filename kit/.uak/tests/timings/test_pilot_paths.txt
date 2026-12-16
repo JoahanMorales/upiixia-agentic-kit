@@ -1,0 +1,4 @@
+# UAK-340: six cases: real uak on local bare remotes (plan --check, amend, claim, extend)
+# measured 2026-12-16 pending
+ci 90
+windows 400

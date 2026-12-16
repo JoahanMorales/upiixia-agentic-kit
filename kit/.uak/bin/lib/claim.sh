@@ -153,13 +153,20 @@ claim_refusal_record() { # $1 holder task ID
     git -C "$TX" push -q origin HEAD:refs/heads/claims; } >/dev/null 2>&1 || :
   return 0
 }
+# UAK-340: the claim (and extend) refuse a Paths outside `Pilot-Paths` of PROJECT.md, so a task published before the pilot was
+# set cannot start outside it. $1 the Paths as written (default the task's), the request file is $TXROOT/paths-request.
+check_pilot() {
+  local out=
+  out=$(plan_pilot_check "$ID" "${1:-${PATHS:-}}" "$TXROOT/paths-request") && return 0
+  UAK_CODE=outside-pilot conflict "$(printf '%s' "$out" | head -n 1)"
+}
 check_collisions() {
   [ ! -f "$(claim_file)" ] || UAK_CODE=already-claimed conflict "$ID already has claims/$ID.md; read its summary. Owner: $(field "$(claim_file)" Owner)."
   if [ -f "$(task_file)" ]; then
     old_state=$(field "$(task_file)" State)
     case "$old_state" in INTEGRATED|CANCELLED) UAK_CODE=task-closed conflict "$ID is already $old_state.";; esac
   fi
-  check_owners; check_dependencies
+  check_pilot; check_owners; check_dependencies
   for other in "$TX"/claims/*.md; do
     [ -f "$other" ] || continue
     # One identity = one live task. Why (Reap buildathon): two sessions shared agent-2 on two tasks and

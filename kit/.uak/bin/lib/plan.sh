@@ -1,10 +1,45 @@
 # plan: publish tasks on claims without a PR, or amend published ones before their review.
 # Sourced by .uak/bin/uak (docs/ARCHITECTURE.md: where to change what). Bash 3.2+, POSIX tools.
 
+# The pilot (UAK-340): `Pilot-Paths:` in PROJECT.md (the base tip's, as every key) lists where a plan's tasks may write, in the
+# syntax of Paths; `-` or no key is the whole repository. $1 ID, $2 the Paths as written (to show the path as written),
+# $3 the file normalize_paths made of them. Prints one sentence per entry outside the pilot (or one for a pilot that cannot be
+# read: that is never taken for the whole repository) and returns 1; nothing and 0 when all is inside. A region of a file
+# inside counts as inside. Used by the plan check, the amend, the claim and extend (check_pilot).
+plan_pilot_check() {
+  local pilot= path= shown= reason= bad=
+  uak_cfg_var "${TXROOT:-/nonexistent}/coord-source" Pilot-Paths -; pilot=$CFG
+  case "$pilot" in -|'') return 0;; esac
+  normalize_paths "$pilot" > "$TXROOT/pilot-paths" 2> "$TXROOT/pilot-paths-err" || {
+    reason=$(head -n 1 "$TXROOT/pilot-paths-err" | sed 's/^uak: //')
+    printf '%s\n' "$1 cannot be checked against Pilot-Paths in .uak/PROJECT.md: its value \"$pilot\" is not a list of Paths${reason:+ ($reason)}. A human fixes it, or sets it to - for the whole repository."
+    return 1
+  }
+  while IFS= read -r path; do
+    [ -n "$path" ] || continue
+    # The path as the task wrote it when it can be found there (the check compares folded names), else as read.
+    shown=$(LC_ALL=C UAK_PL_RAW=$2 UAK_PL_P=$path awk 'BEGIN { r = ENVIRON["UAK_PL_RAW"]; p = ENVIRON["UAK_PL_P"]; l = tolower(r); o = 0
+      while ((i = index(substr(l, o + 1), p)) > 0) { i += o; c = i > 1 ? substr(l, i - 1, 1) : " "
+        if (c == " " || c == "," || c == "`" || c == "\t") { print substr(r, i, length(p)); exit }
+        o = i }
+      print p }')
+    printf '%s\n' "$1 writes $shown, outside Pilot-Paths ($pilot): keep it inside, or a human widens Pilot-Paths in .uak/PROJECT.md"
+    bad=1
+  done < <(awk -F'\t' 'NR == FNR { p[++n] = $1; next }
+    { ok = 0; for (i = 1; i <= n; i++) if (p[i] == "." || $1 == p[i] || index($1, p[i] "/") == 1) ok = 1
+      if (!ok && !($1 in said)) { said[$1] = 1; print $1 } }' "$TXROOT/pilot-paths" "$3")
+  [ -z "$bad" ]
+}
 # The regions a plan names (UAK-204) exist in the base branch as the remote has it: every PATH#NAME is a function, class,
 # method or marked block of that file there; PATH#new:NAME is not; a file with no parser takes only marked blocks. One
 # sentence per problem, with the names the file does have. A Paths with no # starts nothing (no fetch, no Python).
 plan_regions_check() { # $1 ID, $2 its Paths (or its Reads), $3 the field name (default Paths)
+  # UAK-340: before the early return below, a Paths with no # is checked against the pilot too. An invalid Paths is said by the
+  # code below (a region) or at the claim; here it only means there is nothing to compare.
+  if [ "${3:-Paths}" = Paths ] && normalize_paths "$2" > "$TXROOT/pilot-request" 2>/dev/null; then
+    local pilot_line=
+    while IFS= read -r pilot_line; do die "$pilot_line"; done < <(plan_pilot_check "$1" "$2" "$TXROOT/pilot-request")
+  fi
   case "$2" in *'#'*) ;; *) return 0;; esac
   local out= what="$1 names" field=${3:-Paths}
   [ "$field" = Paths ] || what="$1's $field names"
@@ -1465,6 +1500,8 @@ extend_mutate() {
     say "Paths: $old_p"
     return 0
   fi
+  # UAK-340: an entry outside Pilot-Paths is refused before the base is read (what the task already holds is no entry here).
+  check_pilot "$e"
   # The base as the remote has it: a file (not a folder, a link or a generated file), and the region there.
   git -C "$TX" ls-tree -r -t -z --full-tree refs/uak/config > "$TXROOT/extend-tree-z" 2>/dev/null ||
     conflict "Could not read the base $BASE to check $e. Nothing was written; run extend again."
