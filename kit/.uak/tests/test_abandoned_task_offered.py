@@ -10,6 +10,8 @@ owner wrote `away` or was not seen for Stall-Seconds:
   - a_rejected_task_whose_owner_left_counts: a REVIEW task with a reject whose owner wrote `away` (or was not seen for
     Stall-Seconds) gives the message and a TAKE OVER line naming the human's `handover`; one whose owner is still seen gives neither;
   - an_approved_task_is_not_abandoned: a REVIEW task with an approval whose owner is away and unseen gives neither;
+  - a_stale_reject_is_not_abandoned: a reject of an older commit (the owner handed in again) is neither a message nor a line;
+  - claims_diff_leaves_out_only_what_the_task_writes: the old/new engine comparison skips those records and nothing else;
   - nothing_is_released_by_the_tick: every claim is still there with its owner, and `next` lists at most three lines.
 One fixture, one timeline (real Git, a local bare remote); each case reads what the timeline recorded."""
 import argparse
@@ -21,7 +23,7 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 from test_review_after_offer import hand_in, messages, uak
 
-PATHS = {"HACK-00%d" % n: "src/n%d.txt" % n for n in range(1, 7)}
+PATHS = {"HACK-00%d" % n: "src/n%d.txt" % n for n in range(1, 8)}
 
 
 def human_info(f):
@@ -34,8 +36,8 @@ def take_over(text):
 
 def build(r):
     """agent-1 HACK-001 (lease ends 1001800, never renewed), agent-4 HACK-004 (P2, the same), agent-2 HACK-002 and agent-3
-    HACK-003 handed in and rejected by agent-6, agent-5 HACK-005 handed in and approved by agent-6; HACK-006 is free; agent-7 asks and ticks (agent-6 is a registered reviewer: it is never offered coding work)."""
-    f = r.fixture("abandoned", paths=PATHS, count=7)
+    HACK-003 handed in and rejected by agent-6, agent-5 HACK-005 handed in and approved by agent-6, agent-8 HACK-007 handed in, rejected, then handed in again; HACK-006 is free; agent-7 asks and ticks (agent-6 is a registered reviewer: it is never offered coding work)."""
+    f = r.fixture("abandoned", paths=PATHS, count=8)
     text = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8")
     head, tail = text.split("## HACK-004", 1)
     (f.seed / ".uak/TASKS.md").write_text(head + "## HACK-004" + tail.replace("**Priority:** P0", "**Priority:** P2", 1), encoding="utf-8")
@@ -45,15 +47,20 @@ def build(r):
     ctx = {"f": f}
     for index in range(5):
         f.claim(index, "HACK-00%d" % (index + 1), now=1000000)
+    f.claim(7, "HACK-007", now=1000000)
     tips = {}
     for index, number in ((1, 2), (2, 3), (4, 5)):
         tips[number] = hand_in(r, f, index, "HACK-00%d" % number, "src/n%d.txt" % number, 1000010 + number)
     out = r.run([r.bash, ".uak/bin/uak", "register-reviewer", "agent-6"], cwd=f.clones[0],
                 env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_NOW": "1000015", "UAK_REMOTE": "origin"}, allowed=None)
     expect(out.returncode == 0, "register-reviewer: " + out.stdout + out.stderr)
-    for number, verdict in ((2, "reject"), (3, "reject"), (5, "approve")):
+    tips[7] = hand_in(r, f, 7, "HACK-007", "src/n7.txt", 1000018)
+    for number, verdict in ((2, "reject"), (3, "reject"), (5, "approve"), (7, "reject")):
         out = uak(r, f, "agent-6", 1000020 + number, "review", "HACK-00%d" % number, "--sha", tips[number], "--verdict", verdict)
         expect(out.returncode == 0, "agent-6 %s HACK-00%d: %s" % (verdict, number, out.stdout + out.stderr))
+    # agent-8 pushes a fix and hands in again: the reject covers an older commit, the task waits for a new review.
+    again = hand_in(r, f, 7, "HACK-007", "src/n7b.txt", 1000040)
+    expect(again != tips[7], "the second hand-in is a new commit")
     ctx["lease"] = int(re.search(r"^Lease-Until: (\d+)", f.show("claims/HACK-001.md"), re.M).group(1))
     # 1: nobody left, nobody expired: nothing. 2: agent-3 closes its session; the tick tells the humans of HACK-003 only.
     f.hack(6, "tick", now=1000100)
@@ -77,6 +84,7 @@ def build(r):
     f.hack(6, "tick", now=stale)
     ctx["stale"] = human_info(f)
     ctx["stale_next"] = f.hack(6, "next", now=stale, allowed=None).stdout
+    ctx["stale_reject_next"] = ctx["stale_next"]
     ctx["claims"] = sorted(f.files("claims/"))
     ctx["owners"] = {n: re.search(r"^Owner: (.+)$", f.show("claims/HACK-00%d.md" % n), re.M).group(1) for n in range(1, 6)}
     return ctx
@@ -126,15 +134,50 @@ def an_approved_task_is_not_abandoned(r, ctx):
 
 
 def nothing_is_released_by_the_tick(r, ctx):
-    expect(len(ctx["claims"]) == 5, "five claims still there: %r" % ctx["claims"])
+    expect(len(ctx["claims"]) == 6, "six claims still there: %r" % ctx["claims"])
     expect(ctx["owners"] == {n: "agent-%d" % n for n in range(1, 6)}, "owners unchanged: %r" % ctx["owners"])
     lines = take_over(ctx["stale_next"])
     expect(len(lines) == 3 and lines[2].endswith("and 1 more abandoned"), "at most three lines, the rest counted: %r" % lines)
     return "5 claims kept"
 
 
+def a_stale_reject_is_not_abandoned(r, ctx):
+    expect(not any(task == "HACK-007" for task, _ in ctx["stale"]), "its reject covers an older commit: no message")
+    expect("HACK-007" not in "".join(take_over(ctx["stale_next"])), "no line")
+    return "no message, no line"
+
+
+def claims_diff_leaves_out_only_what_the_task_writes(r, ctx):
+    """scripts/claims_diff.py compares the old and the new engine; UAK-452 narrowed it to exactly what the tick records."""
+    import importlib.util
+    script = Path(__file__).resolve().parents[3] / "scripts" / "claims_diff.py"
+    if not script.is_file():
+        return "no kit source repository here"
+    spec = importlib.util.spec_from_file_location("claims_diff", str(script))
+    diff = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(diff)
+    base = Path("/nonexistent-base")
+    dec = "- 5 | deadline abandoned/HACK-001.lease/1001800 | ABANDONED | HACK-001 abandoned: lease expired 40 min ago; Claim kept, nothing released.\n"
+    msg = "- 3 | 1004200 | scheduler | human | info | HACK-001 | HACK-001 (P0) is abandoned: lease expired 40 min ago; owner agent-1; x\n"
+    keep = "- 4 | 1004200 | scheduler | human | info | HACK-001 | HACK-001 (P2) is abandoned: lease expired 40 min ago\n"
+    other = "- 5 | deadline lease/HACK-001/1001800 | REQUIRES_RECOVERY | x\n"
+    expect(diff.normalize("a\n" + dec + msg + "b\n", base) == "a\nb\n", "both lines the task writes are left out")
+    expect(diff.normalize(keep, base) == keep and diff.normalize(other, base) == other, "a P2 message and another deadline line stay")
+    expect(diff.normalize(msg.replace("scheduler", "agent-2"), base) != "", "a message from an agent stays")
+    def steps(tree):
+        return [("step", 0, "", tree)]
+    clean = {"DECISIONS.md": "x\n"}
+    receipt = "deadlines/abandoned-HACK-001.lease-1001800.md"
+    expect(diff.compare(steps(clean), steps(dict(clean, **{receipt: "y"}))) == [], "the receipt of an abandoned task is left out")
+    for extra in ("deadlines/abandoned-HACK-001.other-1.md", "deadlines/lease-HACK-001-1001800.md", "deadlines/abandoned-HACK-001.lease-1001800.md.bak", "notes.md"):
+        expect(diff.compare(steps(clean), steps(dict(clean, **{extra: "y"}))), "another extra file still differs: " + extra)
+    expect(diff.compare(steps(clean), steps({"DECISIONS.md": "x\n" + diff.normalize(keep, base)})), "another extra line still differs")
+    return "2 shapes left out, 4 files and 1 line still differ"
+
+
 TESTS = [an_expired_lease_is_offered_first, the_human_hears_once, a_rejected_task_whose_owner_left_counts,
-         an_approved_task_is_not_abandoned, nothing_is_released_by_the_tick]
+         an_approved_task_is_not_abandoned, nothing_is_released_by_the_tick, a_stale_reject_is_not_abandoned,
+         claims_diff_leaves_out_only_what_the_task_writes]
 
 
 def main():
