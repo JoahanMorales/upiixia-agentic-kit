@@ -1849,3 +1849,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Verify:** `python3 kit/.uak/tests/test_codex_protection_layers.py && python3 kit/.uak/tests/test_v41.py`
 - **Next step:** the PreToolUse entries of kit/.codex/hooks.json; the `[ ! -e "$top_d/.codex/config.toml" ] || ok "Codex: trust …"` line of kit/.uak/bin/doctor
 
+
+## UAK-340 · `Pilot-Paths` keeps the plan and the claims inside one module until a human widens it
+
+- **Type:** feature
+- **Priority:** P0
+- **Estimate:** 4 h
+- **Depends on:** -
+- **Paths:** kit/.uak/bin/lib/plan.sh#plan_regions_check,#extend_mutate,#new:plan_pilot_check, kit/.uak/bin/lib/claim.sh#check_collisions,#new:check_pilot, kit/.uak/docs/CLI.md#new:block:pilot-paths, kit/.uak/tests/test_pilot_paths.py, kit/.uak/tests/timings/test_pilot_paths.txt, kit/.uak/docs/CLI.md#new:row:outside-pilot
+- **Reads:** kit/.uak/bin/lib/backlog.sh#normalize_paths,#overlaps,#check_owners, kit/.uak/bin/lib/config.sh, kit/.uak/tests/test_plan_check.py
+- **Test-First:** yes
+- **Acceptance:** what was seen (2026-12-15, main 0349420e1): `grep -rli pilot kit/.uak/bin kit/.uak/docs install.sh` finds the word only in comments and in a bot-name list; nothing limits where a plan's tasks may write, so the first plan of an existing repository may give agents its whole tree at once, after: `Pilot-Paths:` in `.uak/PROJECT.md` (read from the base tip, as every key) is a comma-separated list in the syntax of Paths (folders end in `/`); `-` or no key means the whole repository, today's behaviour, `uak plan FILE --check` and the publish: a task with a Paths entry outside the pilot is a problem of the check (`plan_regions_check`, also for `--amend`), with the sentence "UAK-N writes PATH, outside Pilot-Paths (server/): keep it inside, or a human widens Pilot-Paths in .uak/PROJECT.md"; a region of a file inside counts as inside, claim: `check_collisions` refuses the same way (code `outside-pilot`), so a task published before the pilot was set cannot start outside it; `uak extend` refuses an entry outside the pilot, CLI.md says the key in one block (what it does, `-`, who changes it), the test, in a throwaway project with a bare remote and a published backlog (the same way the plan tests make one), with `Pilot-Paths: server/`: a plan task on `server/a.js` passes `--check`; one on `web/b.js` is refused with the sentence; `--amend` adding `web/b.js` is refused; a task published earlier on `web/` is refused at claim; `extend` to `web/` is refused; with `Pilot-Paths: -` all pass
+- **Tests:** a_task_outside_the_pilot_fails_the_plan_check, amend_cannot_leave_the_pilot, claim_refuses_outside_the_pilot, extend_refuses_outside_the_pilot, no_pilot_is_the_whole_repository
+- **Verify:** `python3 kit/.uak/tests/test_pilot_paths.py && python3 kit/.uak/tests/test_plan_check.py`
+- **Next step:** the first line of `plan_regions_check` in kit/.uak/bin/lib/plan.sh (it returns early when no Paths entry has a `#`: the pilot check goes before it)
+

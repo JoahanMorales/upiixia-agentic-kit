@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797450682
+Updated: 1797451165
 AVAILABLE: (108; last 12) ... UAK-458 UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 
 CLAIMED: UAK-330 UAK-337 UAK-338 UAK-340 UAK-341 UAK-375 UAK-380 UAK-438 UAK-440 UAK-441 UAK-447 UAK-448 UAK-452 
 BLOCKED: -
@@ -28,11 +28,11 @@ UAK-452 | CLAIMED | kit-a92 | until 1797465021
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1796576455 | deadline lease/UAK-332/1796576212 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1796651546 | extend UAK-330 | kit-a81 | +kit/.uak/bin/lib/workspace.js | Why: doctor's two new Codex trust FAIL lines need their Spanish in NOTES (test_setup_guide spanish_journe
 - 1796855649 | deadline lease/UAK-330/1796658516 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1797373637 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-334 UAK-335 UAK-336 UAK-337 UAK-338 UAK-339 UAK-340 UAK-341 UAK-342 UAK-343 UAK-344 UAK-345 UAK-346 UAK-347 UAK
 - 1797450455 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-440 UAK-441 UAK-442 UAK-443 UAK-444 UAK-445 UAK-446 UAK-447 UAK-448 UAK-449 UAK-450 UAK-451 UAK-452 UAK-453 UAK
+- 1797451165 | extend UAK-340 | kit-a95 | +kit/.uak/docs/CLI.md#new:row:outside-pilot | Why: lint requires every result code in the Result codes table; outside-pilot is new
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
