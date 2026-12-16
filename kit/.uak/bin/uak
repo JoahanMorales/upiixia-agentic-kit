@@ -151,6 +151,9 @@ DONE_TEXT= DECISION_TEXT= WHY_TEXT= FAILS_TEXT= COMMANDS_TEXT=
 # uak-region:begin extend-args (UAK-278: lib/plan.sh extend_args reads and checks --add and --why before any Git; the ID goes on)
 EXTEND_ID= EXTEND_ADD= EXTEND_WHY=; [ "$CMD" != extend ] || { extend_args "$@"; set -- ${EXTEND_ID:+"$EXTEND_ID"}; }
 # uak-region:end extend-args
+# uak-region:begin allow-until-args (UAK-447: allow --until TIME [ZONE]|none --reason TEXT moves the freeze of every task; uak-coordination coord_allow_mutate)
+ALLOW_UNTIL= ALLOW_ZONE= ALLOW_EPOCH=; [ "$CMD" != allow ] || { coord_allow_mutate --args "$@"; [ -z "$ALLOW_UNTIL" ] || set -- --in-flight; }
+# uak-region:end allow-until-args
 case "$CMD" in
   # `uak status HACK-005` was the 2nd most common uak error at Reap (8 times): accept the ID positionally.
   status) if [ "$#" -gt 0 ] && valid_id "$(norm_id "$1")"; then ID=$(norm_id "$1"); shift; fi;;

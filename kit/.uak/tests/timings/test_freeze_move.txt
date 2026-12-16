@@ -1,0 +1,4 @@
+# UAK-447: estimated 2026-12-16 from 67 s on a loaded 6-core ARM machine (2.5x the Linux runner, 1.6x macOS); Windows
+# scaled as test_v42 (its fixtures and claims are the same kind), with the 1.25 margin. Set from the first CI run.
+ci 90
+windows 240
