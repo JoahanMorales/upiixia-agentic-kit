@@ -46,12 +46,12 @@ secret_like() {
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
   # The same header with its words joined by other spaces: a tab, two or more spaces, the Unicode spaces trailers.sh's nz
-  # maps (U+00A0, U+2000 to U+200A, U+202F, U+205F, U+3000) and U+200B to U+200D or U+2060, by their UTF-8 bytes, in
-  # one grep only when the three words are there (secret-scan's RULES, the guard's check_prompt and bb's SECRET_RE read
-  # the same characters; test_secret_key_header_spaces.py). Why (2026-12-15, review r5 of UAK-276): U+00A0 in each
-  # space passed the four scans.
+  # maps (U+00A0, U+2000 to U+200A, U+202F, U+205F, U+3000) and U+200B to U+200D or U+2060, by their UTF-8 bytes (each
+  # character one whole branch: secret-scan says why), in one grep only when the three words are there (secret-scan's
+  # RULES, the guard's check_prompt and bb's SECRET_RE read the same characters; test_secret_key_header_spaces.py).
+  # Why (2026-12-15, review r5 of UAK-276): U+00A0 in each space passed the four scans.
   case "$inp" in *-----BEGIN*PRIVATE*KEY*)
-    ks=$'( |\t|\xc2\xa0|\xe2\x80(\x80|\x81|\x82|\x83|\x84|\x85|\x86|\x87|\x88|\x89|\x8a|\x8b|\x8c|\x8d|\xaf)|\xe2\x81(\x9f|\xa0)|\xe3\x80\x80)'
+    ks=$'( |\t|\xc2\xa0|\xe2\x80\x80|\xe2\x80\x81|\xe2\x80\x82|\xe2\x80\x83|\xe2\x80\x84|\xe2\x80\x85|\xe2\x80\x86|\xe2\x80\x87|\xe2\x80\x88|\xe2\x80\x89|\xe2\x80\x8a|\xe2\x80\x8b|\xe2\x80\x8c|\xe2\x80\x8d|\xe2\x80\xaf|\xe2\x81\x9f|\xe2\x81\xa0|\xe3\x80\x80)'
     if LC_ALL=C grep -Eq -e "-----BEGIN$ks.*PRIVATE$ks+KEY" <<< "$inp"; then printf 'a private key'; return 0; fi;;
   esac
   # sk-, sk_live_, rk_test_: a key glued to what stands before it (`Bearer%20`, `\n`, `line12`) is still a key, so

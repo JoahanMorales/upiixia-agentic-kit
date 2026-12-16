@@ -183,7 +183,9 @@ def scan_findings(ctx, texts, name):
             i, j = owner[int(m.group(1)) - 1]
             found[i].append((m.group(2), j))
         got.append([sorted(f) for f in found])
-    expect(got[0] == got[1], "secret-scan from the index and from the directory differ")
+    differ = ["%r: index %r, directory %r" % (shown(texts[i]), a, b) for i, (a, b) in enumerate(zip(*got)) if a != b]
+    expect(not differ, "secret-scan from the index and from the directory differ on %d rows: %s" % (
+        len(differ), "; ".join(differ[:8])))
     return got[0]
 
 
