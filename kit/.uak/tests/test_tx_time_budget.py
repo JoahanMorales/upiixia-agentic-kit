@@ -172,7 +172,10 @@ def the_command_to_run_again_is_printed(r):
                                                "here: an argument holds a character a terminal hides).") and "bash .uak" not in line[0],
            "the command is not printed when the cleaner would change an argument: %r" % line)
     (f.remote / "standin").unlink()
-    rerun = r.run([r.bash, "-c", again], cwd=f.worktrees[0],
+    # Run from a file, byte for byte: on Windows a command-line argument to bash.exe lost a backslash (CI run 49896943930).
+    script = f.base / "again.sh"
+    script.write_bytes((again + "\n").encode("utf-8"))
+    rerun = r.run([r.bash, script.as_posix()], cwd=f.worktrees[0],
                   env={"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": "",
                        "TMPDIR": str(f.tmp)}, allowed=None)
     expect(rerun.returncode == 0 and "OK claim HACK-001" in rerun.stdout,
