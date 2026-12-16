@@ -54,6 +54,111 @@ FACTS = {
 }
 
 
+# Reading the Markdown back, as CommonMark and GFM do, for the constructs the writer uses: a code span (a run of N backticks
+# up to the next run of exactly N; one space stripped from each side when both sides are spaces and it is not all spaces),
+# a backslash before ASCII punctuation, the character reference &#32;, spaces at the end of a line dropped, and a table row
+# split on every `|` not preceded by a backslash, `\|` becoming `|` before the cell is read (GFM, "Tables": "include a
+# pipe in a cell's content by escaping it, including inside other inline spans"). Cross-checked against markdown-it-py.
+PUNCT = set("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+
+
+def inline(s):
+    """[(kind, text)]: kind is "code" or "text"."""
+    out, buf, i = [], [], 0
+    s = s.rstrip(" ")
+    while i < len(s):
+        c = s[i]
+        if c == "\\" and i + 1 < len(s) and s[i + 1] in PUNCT:
+            buf.append(s[i + 1])
+            i += 2
+        elif s.startswith("&#32;", i):
+            buf.append(" ")
+            i += 5
+        elif c == "`":
+            j = i
+            while j < len(s) and s[j] == "`":
+                j += 1
+            n, k, close = j - i, j, -1
+            while k < len(s):
+                if s[k] != "`":
+                    k += 1
+                    continue
+                m = k
+                while m < len(s) and s[m] == "`":
+                    m += 1
+                if m - k == n:
+                    close = k
+                    break
+                k = m
+            if close < 0:
+                buf.append(s[i:j])
+                i = j
+                continue
+            body = s[j:close]
+            if len(body) >= 2 and body[0] == " " and body[-1] == " " and body.strip(" "):
+                body = body[1:-1]
+            if buf:
+                out.append(("text", "".join(buf)))
+                buf = []
+            out.append(("code", body))
+            i = close + n
+        else:
+            buf.append(c)
+            i += 1
+    if buf:
+        out.append(("text", "".join(buf)))
+    return out
+
+
+def codes(nodes):
+    return [t for k, t in nodes if k == "code"]
+
+
+def flat(nodes):
+    return "".join(t for _, t in nodes)
+
+
+def cells(row):
+    """The cells of one GFM table row, each read as inline content."""
+    s = row.strip()
+    expect(s.startswith("|") and s.endswith("|") and not s.endswith("\\|"), "not a table row: %r" % row)
+    s, parts, cur, i = s[1:-1], [], [], 0
+    while i < len(s):
+        if s[i] == "\\" and i + 1 < len(s) and s[i + 1] == "|":
+            cur.append("|")
+            i += 2
+        elif s[i] == "|":
+            parts.append("".join(cur))
+            cur = []
+            i += 1
+        else:
+            cur.append(s[i])
+            i += 1
+    parts.append("".join(cur))
+    return [inline(p.strip(" ")) for p in parts]
+
+
+def section(text, title):
+    """The lines of the section `## TITLE` (up to the next `## `)."""
+    lines = text.splitlines()
+    i = [n for n, l in enumerate(lines) if l == "## " + title]
+    expect(len(i) == 1, "one section %r: %s" % (title, text[:600]))
+    out = []
+    for l in lines[i[0] + 1:]:
+        if l.startswith("## "):
+            break
+        out.append(l)
+    return out
+
+
+def table_rows(text, title):
+    return [cells(l) for l in section(text, title) if l.startswith("|") and not l.startswith("|---")][1:]
+
+
+def items_of(text, title):
+    return [inline(l[2:]) for l in section(text, title) if l.startswith("- ")]
+
+
 def put(path, text):
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text, encoding="utf-8", newline="")
@@ -185,10 +290,13 @@ def plan_channel_is_claims_and_pilot_is_set(r):
 def map_lists_modules_shared_files_and_a_pilot(r):
     d = adopted(r)
     text = read(d, ".uak/MAP.md")
-    expect(re.search(r"\|\s*`?server/`?\s*\|\s*14\s*\|\s*JavaScript\s*\|\s*express\s*\|\s*`?npm --prefix server test`?\s*\|", text),
-           "a row for server/ with files, language, stack and test command: " + text[:1500])
-    expect(re.search(r"\|\s*`?web/`?\s*\|\s*30\s*\|\s*JavaScript, CSS\s*\|\s*vite\s*\|\s*none\s*\|", text), "web/ has no test command: none")
-    expect("| package-lock.json | " in text.replace("`", ""), "a shared file comes with the OWNERS row to add once a task owns it")
+    rows = [[flat(c) for c in row] for row in table_rows(text, "Modules")]
+    expect(["server/", "14", "JavaScript", "express", "npm --prefix server test"] in rows,
+           "a row for server/ with files, language, stack and test command: %s" % rows)
+    expect(["web/", "30", "JavaScript, CSS", "vite", "none"] in rows, "web/ has no test command: none: %s" % rows)
+    shared = [codes(n) for n in items_of(text, "Shared files")]
+    expect(["package-lock.json", "| package-lock.json | TASK-ID |"] in shared,
+           "a shared file comes with the OWNERS row to add once a task owns it: %s" % shared)
     expect("node_modules/" in text and "dist/" in text, "the folders left alone")
     expect(re.search(r"AGENTS\.md.*(kept|untouched|not changed)", text, re.I), "AGENTS.md: what adoption did with it")
     expect(re.search(r"\.claude/settings\.json.*(kept|untouched|not changed)", text, re.I), ".claude/settings.json too")
@@ -246,7 +354,9 @@ def the_report_says_every_proposal_with_its_command(r):
     expect(text.count("git apply .uak/adopt/proposed.patch") >= 2, "the patch command appears for the proposals that ride on it")
     expect("echo 'Kit rules: .uak/AGENTS.kit.md' >> AGENTS.md" in text, "a proposal's own one-line command is shown as given")
     expect(".gitignore" in text and "git apply .uak/adopt/proposed.patch" in text, "a proposal with no command of its own gets the patch")
-    expect("test/fixtures/aws.txt:1" in text and "SEC_CLOUD_ACCESS" in text, "a secret finding: path, line, rule")
+    found = [n for n in items_of(text, "Secrets already in the history")]
+    expect(codes(found[0]) == ["test/fixtures/aws.txt", "SEC_CLOUD_ACCESS"] and "line 1" in flat(found[0]),
+           "a secret finding: path, line, rule: %s" % found)
     expect(re.search(r"rotate", text, re.I), "a real secret is rotated")
     expect("secret-exception" in text, "and a false positive has its command")
     only = text[text.lower().index("only you decide"):]
@@ -263,7 +373,7 @@ def the_report_says_every_proposal_with_its_command(r):
     expect(out.returncode == 0, out.stderr[-300:])
     t = read(red, ".uak/ADOPTION.md")
     expect(re.search(r"red.*3", t, re.I) and "pass" not in t.lower().replace("passes", ""), "red with its exit code, no word pass: " + t)
-    # many findings are counted and pointed to; too many proposals to hold in 60 lines are refused, never cut
+    # many findings are counted and pointed to
     W = r.package / ".uak/bin/lib/adopt_write.py"
     many = r.scratch / "many"
     (many / ".uak").mkdir(parents=True)
@@ -271,15 +381,41 @@ def the_report_says_every_proposal_with_its_command(r):
     expect(write(r, many, facts=big, writer=W).returncode == 0, "many findings")
     m = read(many, ".uak/ADOPTION.md")
     expect(len(m.splitlines()) <= 60 and "194 more findings" in m and "secret-scan --tracked" in m, "findings counted: %d" % len(m.splitlines()))
-    over = r.scratch / "overfull"
-    (over / ".uak").mkdir(parents=True)
-    out = write(r, over, facts=dict(FACTS, proposals=[{"file": "f%d.txt" % i, "what": "w%d" % i} for i in range(200)]), writer=W)
-    expect(out.returncode == 2 and "60" in out.stderr and not any((over / f).exists() for f in FILES), "too many proposals: refused, nothing cut or written")
-    ok = r.scratch / "twenty"
+    ok = r.scratch / "nineteen"
     (ok / ".uak").mkdir(parents=True)
     expect(write(r, ok, facts=dict(FACTS, secrets=[], proposals=[{"file": "f%d" % i, "what": "w"} for i in range(19)]), writer=W).returncode == 0
-           and len(read(ok, ".uak/ADOPTION.md").splitlines()) <= 60, "19 proposals fit")
+           and len(read(ok, ".uak/ADOPTION.md").splitlines()) <= 60 and "more proposals" not in read(ok, ".uak/ADOPTION.md")
+           and "## Proposals" not in read(ok, ".uak/MAP.md"), "19 proposals fit, all shown, none moved to the map")
     return "%d lines" % n
+
+
+def proposals_past_the_cap_are_counted_and_listed_in_the_map(r):
+    """60 lines hold what they can, each proposal whole with its command; the rest are counted and the map lists all of
+    them, so nothing is refused for a number the person cannot change."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    long = "printf '%s\\n' " + "y" * 3000 + " | git apply -"
+    props = [{"file": "f%d.txt" % i, "what": "w%d" % i, "command": ("echo %d >> f%d.txt" % (i, i)) if i % 3 else long} for i in range(200)]
+    jobs = [{"id": "t", "name": "test (ubuntu, 3.12)"}, {"id": "u", "name": "Lint"}]
+    d = r.scratch / "overfull"
+    (d / ".uak").mkdir(parents=True)
+    out = write(r, d, reader=dict(READER, ci=[{"file": "ci.yml", "kind": "github", "jobs": jobs}]), facts=dict(FACTS, proposals=props), writer=W)
+    expect(out.returncode == 0, "too many proposals is not a refusal: %s" % out.stderr[-300:])
+    a = read(d, ".uak/ADOPTION.md")
+    n = len(a.splitlines())
+    expect(n <= 60, "ADOPTION.md has %d lines" % n)
+    shown = [l for l in section(a, "Proposals (nothing is applied)") if l.startswith("  apply: ")]
+    expect(shown and [codes(inline(l[len("  apply: "):]))[0] for l in shown] == [p["command"] for p in props[:len(shown)]],
+           "each shown proposal has its whole command")
+    rest = 200 - len(shown)
+    expect(re.search(r"^- and %d more proposals, not shown here: \.uak/MAP\.md, section Proposals, lists all 200 with their commands$" % rest, a, re.M),
+           "the rest are counted and the place of the whole list is named: " + a)
+    m = read(d, ".uak/MAP.md")
+    listed = [l for l in section(m, "Proposals (nothing is applied)") if l.startswith("  apply: ")]
+    expect([codes(inline(l[len("  apply: "):]))[0] for l in listed] == [p["command"] for p in props], "the map lists all 200, whole")
+    files = [codes(i)[0] for i in items_of(m, "Proposals (nothing is applied)")]
+    expect(files == [p["file"] for p in props], "with their files")
+    expect("above and in .uak/MAP.md" in a, "what only the human decides points at both")
+    return "%d shown, %d in the map" % (len(shown), rest)
 
 
 def the_writer_never_writes_over_a_file(r):
@@ -326,21 +462,28 @@ def commands_are_written_exactly(r):
     W = r.package / ".uak/bin/lib/adopt_write.py"
     long = "echo " + "x" * 400 + " | wc -c"
     cmds = ["cat a.patch | git apply -", long, "git apply `echo p`", "sh -c 'echo ``` | cat'", "git apply -- 'ü ñ.patch' && true || false",
-            "a  b   c  "]
-    d = r.scratch / "exact"
-    (d / ".uak").mkdir(parents=True)
-    facts = dict(FACTS, proposals=[{"file": "f%d" % i, "what": "w", "command": c} for i, c in enumerate(cmds)],
-                 check={"command": "npm test | tee log; echo `date`", "result": "pass"}, ci={"exception": "bash x | y --reason 'a  b'"})
-    out = write(r, d, facts=facts, writer=W)
-    expect(out.returncode == 0, out.stderr[-300:])
-    text = read(d, ".uak/ADOPTION.md")
-    for c in cmds + ["npm test | tee log; echo `date`", "bash x | y --reason 'a  b'"]:
-        expect(re.search(r"(`+) ?%s ?\1" % re.escape(c), text), "the command is there byte for byte, in a code span that holds it: %r" % c)
-    for bad in ("a\nb", "a\rb", "a\x1bb", "a\u2028b", "a\x85b", "a\x00b", ["a"], 7):
+            "a  b   c  ", " a ", " lead", "trail ", "`x`", "``", "a\\|b", "x\\", "<b>&amp;</b> *e* _u_ [l](u)"]
+    for check in ("npm test | tee log; echo `date`", " npm test "):
+        d = r.scratch / ("exact-%d" % len(check))
+        (d / ".uak").mkdir(parents=True)
+        facts = dict(FACTS, proposals=[{"file": "f%d" % i, "what": "w", "command": c} for i, c in enumerate(cmds)],
+                     check={"command": check, "result": "pass"}, ci={"exception": " bash x | y --reason 'a  b' "})
+        out = write(r, d, facts=facts, writer=W)
+        expect(out.returncode == 0, out.stderr[-300:])
+        text = read(d, ".uak/ADOPTION.md")
+        got = [codes(inline(l[len("  apply: "):])) for l in text.splitlines() if l.startswith("  apply: ")]
+        expect(got == [[c] for c in cmds], "each command reads back byte for byte: %r" % [g for g, c in zip(got, cmds) if g != [c]])
+        own = [l for l in text.splitlines() if l.startswith("- The project's own check")]
+        expect(len(own) == 1 and codes(inline(own[0][2:])) == [check], "the check command reads back whole: %r" % own)
+        ex = [l for l in text.splitlines() if l.startswith("A real secret")]
+        expect(len(ex) == 1 and codes(inline(ex[0])) == [" bash x | y --reason 'a  b' "], "the exception command reads back whole: %r" % ex)
+    for b, bad in enumerate(("a\nb", "a\rb", "a\x1bb", "a\u2028b", "a\x85b", "a\x00b", "a\ud800b", ["a"], 7, "", "   ")):
         for where, f in (("proposal", dict(FACTS, proposals=[{"file": "f", "what": "w", "command": bad}])),
                          ("check", dict(FACTS, check={"command": bad, "result": "pass"})),
                          ("exception", dict(FACTS, ci={"exception": bad}))):
-            e = r.scratch / ("badcmd-%s-%d" % (where, abs(hash(repr(bad))) % 10**6))
+            if where == "check" and bad == "":
+                continue    # no check command: the line names none
+            e = r.scratch / ("badcmd-%s-%d" % (where, b))
             (e / ".uak").mkdir(parents=True)
             out = write(r, e, facts=f, writer=W)
             expect(out.returncode == 2 and not any((e / x).exists() for x in FILES) and "Traceback" not in out.stderr,
@@ -359,10 +502,12 @@ def an_unusable_root_is_a_plain_refusal(r):
         expect(out.returncode == 2 and "Traceback" not in out.stderr and len(out.stderr.strip().splitlines()) == 1,
                "%s: one plain line and exit 2, got rc=%d %r" % (why, out.returncode, out.stderr[-300:]))
         expect("wrote" not in out.stdout, "%s: nothing says it wrote" % why)
+        return out
     d = r.scratch / "uak-is-a-file"
     d.mkdir()
     put(d / ".uak", "a file\n")
-    refused(d, ".uak is a file")
+    out = refused(d, ".uak is a file")
+    expect(".uak exists and is not a folder" in out.stderr, "the refusal says what is wrong: %r" % out.stderr)
     expect(read(d, ".uak") == "a file\n", "and it is as it was")
     d = r.scratch / "uak-dangling"
     d.mkdir()
@@ -427,42 +572,208 @@ def a_rollback_says_nothing_was_written(r):
     return "rolled back"
 
 
-def hostile_text_is_data(r):
+CONTROL = ["a\nb", "a\rb", "a\tb", "a\x00b", "e\x1bc", "a\x7fb", "n\x85o", "a\x9bb", "l\u2028m", "z\u2029y", "a\ud800b", "a\udfffb"]
+
+
+def control_characters_are_refused_everywhere(r):
+    """A control or line-end character (C0, DEL, C1, U+2028, U+2029, a lone surrogate) in any value the writer would show:
+    exit 2, one plain line, nothing written. Never a space in its place."""
     W = r.package / ".uak/bin/lib/adopt_write.py"
-    evil = ["a\nb", "a\rb", "p|q", "t`x`", "```\n# Heading\n```", "<img src=x onerror=alert(1)>", "e\x1bc", "l\u2028m", "n\x85o", "z\u2029y",
-            "x\n| fake | row |", "Mode: sprint\nPlan-Channel: main"]
-    reader = dict(READER, modules=[{"path": e + "/", "files": 3, "languages": [e], "stack": e, "test": e} for e in evil],
-                  ci=[{"file": "ci.yml", "kind": "github", "jobs": [{"id": e, "name": e} for e in evil]}],
-                  shared=list(evil), agent_files=list(evil), left_alone=list(evil))
+    mod = dict(READER["modules"][0])
+    places = {
+        "module path": lambda v: (dict(READER, modules=[dict(mod, path=v)]), FACTS),
+        "language": lambda v: (dict(READER, modules=[dict(mod, languages=["Go", v])]), FACTS),
+        "stack": lambda v: (dict(READER, modules=[dict(mod, stack=v)]), FACTS),
+        "module test": lambda v: (dict(READER, modules=[dict(mod, test=v)]), FACTS),
+        "shared": lambda v: (dict(READER, shared=["a.lock", v]), FACTS),
+        "left alone": lambda v: (dict(READER, left_alone=[v]), FACTS),
+        "agent file": lambda v: (dict(READER, agent_files=[v]), FACTS),
+        "job name": lambda v: (dict(READER, ci=[{"file": "c.yml", "kind": "github", "jobs": [{"id": "t", "name": v}]}]), FACTS),
+        "job id": lambda v: (dict(READER, ci=[{"file": "c.yml", "kind": "github", "jobs": [{"id": v, "name": None}]}]), FACTS),
+        "proposal file": lambda v: (READER, dict(FACTS, proposals=[{"file": v, "what": "w"}])),
+        "proposal what": lambda v: (READER, dict(FACTS, proposals=[{"file": "f", "what": v}])),
+        "secret path": lambda v: (READER, dict(FACTS, secrets=[{"path": v, "line": 1, "rule": "R"}])),
+        "secret rule": lambda v: (READER, dict(FACTS, secrets=[{"path": "p", "line": 1, "rule": v}])),
+        "hidden secret": lambda v: (READER, dict(FACTS, secrets=[{"path": "p%d" % i, "line": 1, "rule": "R"} for i in range(8)] +
+                                                  [{"path": v, "line": 1, "rule": "R"}])),
+        "pilot": lambda v: (READER, dict(FACTS, pilot=v)),
+    }
+    n = 0
+    for where, make in places.items():
+        for c, bad in enumerate(CONTROL):
+            reader, facts = make(bad)
+            e = r.scratch / ("ctl-%s-%d" % (where.replace(" ", "-"), c))
+            (e / ".uak").mkdir(parents=True)
+            out = write(r, e, reader=reader, facts=facts, writer=W)
+            expect(out.returncode == 2 and not any((e / x).exists() for x in FILES) and "Traceback" not in out.stderr
+                   and len(out.stderr.strip().splitlines()) == 1 and "wrote" not in out.stdout,
+                   "%s %r: refused in one line, nothing written: rc=%d %r" % (where, bad, out.returncode, out.stderr[-300:]))
+            n += 1
+    # the same places with a plain value are written (the refusal is the character's, not the place's)
+    for where, make in places.items():
+        reader, facts = make("plain-value")
+        e = r.scratch / ("ctl-ok-%s" % where.replace(" ", "-"))
+        (e / ".uak").mkdir(parents=True)
+        out = write(r, e, reader=reader, facts=facts, writer=W)
+        expect(out.returncode == 0, "%s with a plain value: %s" % (where, out.stderr[-300:]))
+    return "%d refusals" % n
+
+
+# Names a stranger's repository can hold, none with a control character: each must read back as it is.
+HOSTILE = ["p|q", "t`x`", "```", "<img src=x onerror=alert(1)>", "x | fake | row |", "a\\|b", "a\\", "\\|", " lead", "trail ",
+           " both ", "  ", "`", "``a``", "&amp;", "*em* _u_", "[l](http://e)", "# h", "~~s~~", "a`b", "ab", "é ü/ñ",
+           "Mode: sprint", "@PILOT@", "x" * 300 + "/"]
+
+
+def a_broken_contract_is_refused(r):
+    """A field of the reader or the facts that is not what the contract says is refused, never skipped or replaced by a
+    default: a list that is not one, an entry that is not a string, a count that is not a whole number, an unknown result."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    mod = dict(READER["modules"][0])
+    cases = [("shared a string", dict(READER, shared="package-lock.json"), FACTS),
+             ("shared entry a number", dict(READER, shared=["a.lock", 3]), FACTS),
+             ("shared entry an object", dict(READER, shared=[{"path": "a.lock"}]), FACTS),
+             ("left_alone entry empty", dict(READER, left_alone=[""]), FACTS),
+             ("agent_files a string", dict(READER, agent_files="AGENTS.md"), FACTS),
+             ("modules an object", dict(READER, modules={"path": "a/"}), FACTS),
+             ("modules entry a string", dict(READER, modules=["a/"]), FACTS),
+             ("files a string", dict(READER, modules=[dict(mod, files="14")]), FACTS),
+             ("files a bool", dict(READER, modules=[dict(mod, files=True)]), FACTS),
+             ("files negative", dict(READER, modules=[dict(mod, files=-1)]), FACTS),
+             ("test a list", dict(READER, modules=[dict(mod, test=["npm", "test"])]), FACTS),
+             ("languages a string", dict(READER, modules=[dict(mod, languages="Go")]), FACTS),
+             ("path missing", dict(READER, modules=[{k: v for k, v in mod.items() if k != "path"}]), FACTS),
+             ("commits missing", {k: v for k, v in READER.items() if k != "commits"}, FACTS),
+             ("ci an object", dict(READER, ci={"file": "x"}), FACTS),
+             ("jobs a string", dict(READER, ci=[{"file": "x", "jobs": "test"}]), FACTS),
+             ("job with no name and no id", dict(READER, ci=[{"file": "x", "jobs": [{"run": ["make"]}]}]), FACTS),
+             ("proposals an object", READER, dict(FACTS, proposals={"file": "f"})),
+             ("proposal with no what", READER, dict(FACTS, proposals=[{"file": "f"}])),
+             ("check result unknown", READER, dict(FACTS, check={"command": "npm test", "result": "green"})),
+             ("check exit a string", READER, dict(FACTS, check={"command": "npm test", "result": "red", "exit": "3"})),
+             ("secret line a string", READER, dict(FACTS, secrets=[{"path": "p", "line": "1", "rule": "R"}])),
+             ("secret with no rule", READER, dict(FACTS, secrets=[{"path": "p", "line": 1}]))]
+    for i, (why, reader, facts) in enumerate(cases):
+        e = r.scratch / ("contract-%d" % i)
+        (e / ".uak").mkdir(parents=True)
+        out = write(r, e, reader=reader, facts=facts, writer=W)
+        expect(out.returncode == 2 and not any((e / x).exists() for x in FILES) and "Traceback" not in out.stderr
+               and len(out.stderr.strip().splitlines()) == 1, "%s: refused in one line, rc=%d %r" % (why, out.returncode, out.stderr[-300:]))
+    return "%d refusals" % len(cases)
+
+
+def names_read_back_exactly(r):
+    """Every module, language, stack, test command, shared file, folder and agent file is written so that reading the
+    Markdown back (GFM, a table cell included) gives the same characters: nothing cut, dropped or replaced, and two
+    different names never show the same."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    mods = [{"path": h, "files": 3, "languages": [h, "Go"], "stack": h, "test": h} for h in HOSTILE]
+    reader = dict(READER, modules=mods, shared=list(HOSTILE), left_alone=list(HOSTILE), agent_files=list(HOSTILE) + ["AGENTS.md"])
+    whats = ["a*b* <b>x</b> `c` [x](y) | t | &amp; ~~s~~ \\ _u_ # h !", "trail  ", "  lead", "\\"]
+    facts = dict(FACTS, proposals=[{"file": h, "what": whats[i % len(whats)], "command": h} for i, h in enumerate(HOSTILE[:8])],
+                 secrets=[{"path": h, "line": 7, "rule": h} for h in HOSTILE[:5]])
     d = r.scratch / "hostile"
     (d / ".uak").mkdir(parents=True)
-    out = write(r, d, reader=reader, facts=dict(FACTS, pilot="server/"), writer=W)
+    out = write(r, d, reader=reader, facts=facts, writer=W)
     expect(out.returncode == 0, out.stderr[-300:])
-    bad = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f\u2028\u2029]")
+    m = read(d, ".uak/MAP.md")
+    rows = table_rows(m, "Modules")
+    expect(len(rows) == len(HOSTILE), "one row per module, none split or merged: %d rows" % len(rows))
+    for h, row in zip(HOSTILE, rows):
+        expect(len(row) == 5, "the row of %r has %d cells" % (h, len(row)))
+        got = (codes(row[0]), flat(row[1]), codes(row[2]), codes(row[3]), codes(row[4]))
+        expect(got == ([h], "3", [h, "Go"], [h], [h]), "the row of %r reads back as %r" % (h, got))
+    shared = [codes(i) for i in items_of(m, "Shared files")]
+    for h, got in zip(HOSTILE, shared):
+        want = [h] if re.search(r"[|` ]", h) else [h, "| %s | TASK-ID |" % h]
+        expect(got == want, "shared %r reads back as %r" % (h, got))
+    expect(len(shared) == len(HOSTILE), "one line per shared file")
+    no_row = [i for i in items_of(m, "Shared files") if len(codes(i)) == 1]
+    expect(all("no OWNERS.md row can hold it" in flat(i) for i in no_row), "a pattern an OWNERS row cannot hold is said so")
+    expect([codes(i) for i in items_of(m, "Folders left alone")] == [[h] for h in HOSTILE], "the folders left alone, exactly")
+    expect([codes(i)[0] for i in items_of(m, "Agent files")] == HOSTILE + ["AGENTS.md"], "the agent files, exactly")
+    expect([n for n in items_of(m, "Agent files") if codes(n) == ["AGENTS.md"]][0][1][1].startswith(": kept as it is; the kit's rules"),
+           "a known agent file still gets its own sentence")
+    a = read(d, ".uak/ADOPTION.md")
+    props = items_of(a, "Proposals (nothing is applied)")
+    for i, (p, nodes) in enumerate(zip(facts["proposals"], props)):
+        expect(nodes[0] == ("code", p["file"]) and nodes[1] == ("text", ": " + p["what"]),
+               "the proposal for %r reads back with its description: %r" % (p["file"], nodes))
+    secrets = items_of(a, "Secrets already in the history")
+    expect([codes(s) for s in secrets] == [[h, h] for h in HOSTILE[:5]], "secret findings: path and rule exactly: %r" % secrets)
     for f in FILES:
         t = read(d, f)
-        expect(not bad.search(t), "%s holds a control or line-end character" % f)
-        expect("<img" not in t, "%s holds raw HTML" % f)
-        expect(t.count("```") == (2 if f == ".uak/PROJECT.md" else 0), "%s: a fence from the data" % f)
-    m = read(d, ".uak/MAP.md")
-    expect("<" not in m and ">" not in m and "```" not in m, "MAP.md has no HTML and no fence")
-    sections = m.split("\n## ")
-    for sec in sections[1:3]:   # the two tables
-        for line in sec.splitlines():
-            if line.startswith("| ") and not line.startswith("| Path") and not line.startswith("| Pattern"):
-                cols = re.split(r"(?<!\\)\|", line.strip())[1:-1]
-                want = 5 if sec.startswith("Modules") else 2
-                expect(len(cols) == want, "a table row broke into %d columns (wanted %d): %r" % (len(cols), want, line))
-    expect(not any(l.startswith("#") and "Heading" in l for l in m.splitlines()), "no heading from the data")
+        expect(not re.search("[\x00-\x09\x0b-\x1f\x7f-\x9f\u2028\u2029]", t), "%s holds a control or line-end character" % f)
+    expect(not any(l.startswith("#") and not l.startswith("## ") and l != "# MAP" for l in m.splitlines()), "no heading from the data")
+    return "%d names" % len(HOSTILE)
+
+
+def job_names_are_kept_exactly_or_left_out_and_said(r):
+    """The commented Merge-Engine-Checks line holds each job name exactly, as the comma list doctor and the gate read once
+    a person removes the `# `; a name that list cannot hold (a comma, a backtick, a space or `*` at an end) is left out
+    of it and ADOPTION.md shows it exactly. No name makes a line of its own and none changes a key."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    fit = ["p|q", "<img src=x onerror=alert(1)>", "Mode: sprint", "Plan-Channel: main", "@PILOT@", "a\\b", "x" * 300, "build #1 (linux)"]
+    unfit = ["test (ubuntu, 3.12)", "a`b", " lead", "trail ", "*star", "star*", "*"]
+    jobs = [{"id": "id-%d" % i, "name": n} for i, n in enumerate(fit + unfit)] + [{"id": "only-id", "name": None}, {"id": "dup", "name": "p|q"}]
+    d = r.scratch / "jobs"
+    (d / ".uak").mkdir(parents=True)
+    out = write(r, d, reader=dict(READER, ci=[{"file": "ci.yml", "kind": "github", "jobs": jobs}]), writer=W)
+    expect(out.returncode == 0, out.stderr[-300:])
     pm = read(d, ".uak/PROJECT.md")
     tpl = read(r.package, ".uak/templates/PROJECT.adopt.md")
-    expect(pm.count("\n") == tpl.count("\n") and len(pm.splitlines()) == len(tpl.splitlines()), "no line of its own reaches PROJECT.md")
+    expect(len(pm.splitlines()) == len(tpl.splitlines()), "no line of its own reaches PROJECT.md")
+    line = [l for l in pm.splitlines() if l.startswith("# Merge-Engine-Checks: ")]
+    expect(len(line) == 1, "one commented line")
+    on = r.scratch / "jobs-on.md"
+    put(on, line[0][2:] + "\n")
+    v = cfg(r, d, on, "Merge-Engine-Checks")
+    expect([x.strip(" \t") for x in v.split(",")] == fit + ["only-id"],
+           "uncommented, the line reads back as the names, in order, once each: %r" % v)
     expect(cfg(r, d, d / ".uak/PROJECT.md", "Mode") == "marathon" and cfg(r, d, d / ".uak/PROJECT.md", "Plan-Channel") == "claims",
            "a job name that looks like a key changes nothing")
-    expect(len(re.findall(r"^Mode:", pm, re.M)) == 1 and len(re.findall(r"^Plan-Channel:", pm, re.M)) == 1, "one Mode, one Plan-Channel")
+    expect(cfg(r, d, d / ".uak/PROJECT.md", "Pilot-Paths") == "server/", "a job named @PILOT@ fills nothing")
     a = read(d, ".uak/ADOPTION.md")
-    expect(not re.search(r"^#{1,6} (?!ADOPTION|What|Proposals|Secrets|Only|Next)", a, re.M), "no heading from the data in the report")
-    return "%d hostile names" % len(evil)
+    left = [i for i in items_of(a, "What was found") if "left out of" in flat(i)]
+    expect(len(left) == 1 and codes(left[0])[1:] == unfit, "the names left out are shown exactly: %r" % left)
+    expect(codes(left[0])[0] == "# Merge-Engine-Checks:", "and where they were left out of")
+    # every name fits: no such line
+    e = r.scratch / "jobs-fit"
+    (e / ".uak").mkdir(parents=True)
+    expect(write(r, e, writer=W).returncode == 0 and "left out of" not in read(e, ".uak/ADOPTION.md"), "nothing left out, nothing said")
+    return "%d kept, %d left out" % (len(fit) + 1, len(unfit))
+
+
+def the_pilot_proposal_is_exact(r):
+    """A long module path with a pipe is proposed whole, and `Pilot-Paths: PATH` is the line to type, with no table
+    escape in it; a module whose path Pilot-Paths cannot hold is passed over and the map says how many were."""
+    W = r.package / ".uak/bin/lib/adopt_write.py"
+    long = "packages/" + "very-long-name-" * 8 + "x|y/"
+    mods = [{"path": long, "files": 2, "languages": ["Go"], "stack": "go", "test": "go test ./... | tee out"},
+            {"path": "a,b/", "files": 1, "languages": ["Go"], "stack": "go", "test": "go test"},
+            {"path": " sp/", "files": 1, "languages": ["Go"], "stack": "go", "test": "go test"},
+            {"path": "big/", "files": 50, "languages": ["Go"], "stack": "go", "test": "go test"}]
+    d = r.scratch / "pilot-long"
+    (d / ".uak").mkdir(parents=True)
+    out = write(r, d, reader=dict(READER, modules=mods), writer=W)
+    expect(out.returncode == 0, out.stderr[-300:])
+    m = read(d, ".uak/MAP.md")
+    sec = [l for l in section(m, "Proposed pilot") if l]
+    expect(codes(inline(sec[0])) == [long, "go test ./... | tee out"], "the pilot and its test, whole: %r" % sec[0])
+    expect(codes(inline(sec[1])) == ["Pilot-Paths: " + long], "the line to set, whole: %r" % sec[1])
+    expect("\\|" not in "\n".join(sec), "no table escape outside a table")
+    expect(len(sec) == 3 and sec[2].startswith("2 module(s) with a test command were passed over"), "the passed over are counted: %r" % sec)
+    on = r.scratch / "pilot-on.md"
+    put(on, codes(inline(sec[1]))[0] + "\n")
+    expect(cfg(r, d, on, "Pilot-Paths") == long, "set as proposed, it reads back as the module's path")
+    e = r.scratch / "pilot-set"
+    (e / ".uak").mkdir(parents=True)
+    out = write(r, e, reader=dict(READER, modules=mods), facts=dict(FACTS, pilot=long), writer=W)
+    expect(out.returncode == 0 and cfg(r, e, e / ".uak/PROJECT.md", "Pilot-Paths") == long, "and given as --pilot, it is written as it is")
+    a = read(e, ".uak/ADOPTION.md")
+    now = [i for i in items_of(a, "Only you decide") if flat(i).startswith("the pilot")]
+    expect(len(now) == 1 and codes(now[0])[-1] == long, "the report shows the pilot whole: %r" % now)
+    return "%d characters" % len(long)
 
 
 def project_md_guards_hold(r):
@@ -490,13 +801,13 @@ def project_md_guards_hold(r):
     w, d = kit("left-kit", tpl.replace("Test-First: yes", "Test-First: @LEFT@"))
     expect(write(r, d, writer=w).returncode == 2, "an unfilled @KEY@ is refused")
     W = r.package / ".uak/bin/lib/adopt_write.py"
-    for bad in ("server/\nMode: sprint", "a<b>", "a`b", "a\u2028b", "a\x85b", " lead", "trail ", ["server/"], 5, True):
-        e = r.scratch / ("pilot-%d" % (abs(hash(repr(bad))) % 10**6))
+    for b, bad in enumerate(("server/\nMode: sprint", "a`b", "a\u2028b", "a\x85b", " lead", "trail ", "*star", ["server/"], 5, True)):
+        e = r.scratch / ("pilot-%d" % b)
         (e / ".uak").mkdir(parents=True)
         out = write(r, e, facts=dict(FACTS, pilot=bad), writer=W)
         expect(out.returncode == 2 and not any((e / f).exists() for f in FILES), "pilot %r is refused: rc=%d" % (bad, out.returncode))
-    for good in ("server/", "server/,web/", "-", None):
-        e = r.scratch / ("pilot-ok-%d" % (abs(hash(repr(good))) % 10**6))
+    for g, good in enumerate(("server/", "server/,web/", "-", None, "a<b>", "x|y/", "@CHECKS@", "star*")):
+        e = r.scratch / ("pilot-ok-%d" % g)
         (e / ".uak").mkdir(parents=True)
         out = write(r, e, facts=dict(FACTS, pilot=good), writer=W)
         expect(out.returncode == 0 and cfg(r, e, e / ".uak/PROJECT.md", "Pilot-Paths") == (good or "-"), "pilot %r is written as given" % (good,))
@@ -506,7 +817,9 @@ def project_md_guards_hold(r):
 TESTS = [project_md_is_short_and_has_no_placeholder, plan_channel_is_claims_and_pilot_is_set,
          map_lists_modules_shared_files_and_a_pilot, owners_has_no_row_for_a_missing_task,
          the_report_says_every_proposal_with_its_command, the_writer_never_writes_over_a_file, commands_are_written_exactly,
-         an_unusable_root_is_a_plain_refusal, a_rollback_says_nothing_was_written, hostile_text_is_data, project_md_guards_hold]
+         an_unusable_root_is_a_plain_refusal, a_rollback_says_nothing_was_written, control_characters_are_refused_everywhere,
+         a_broken_contract_is_refused, names_read_back_exactly, job_names_are_kept_exactly_or_left_out_and_said, the_pilot_proposal_is_exact,
+         proposals_past_the_cap_are_counted_and_listed_in_the_map, project_md_guards_hold]
 
 
 def main():
