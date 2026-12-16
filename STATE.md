@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797464712
+Updated: 1797465304
 AVAILABLE: (108; last 12) ... UAK-458 UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 
 CLAIMED: UAK-330 UAK-338 UAK-438 UAK-452 
 BLOCKED: -
@@ -14,7 +14,7 @@ UAK-330 | CLAIMED | kit-a81 | until 1796658516 (EXPIRED: release --expired --rea
 UAK-334 | REVIEW | kit-a85 | until 1797540193
 UAK-336 | REVIEW | kit-a86 | until 1797551050
 UAK-337 | REVIEW | kit-a87 | until 1797543769
-UAK-338 | CLAIMED | kit-a94 | until 1797465046
+UAK-338 | CLAIMED | kit-a94 | until 1797465046 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-340 | REVIEW | kit-a95 | until 1797547502
 UAK-341 | REVIEW | kit-a96 | until 1797547120
 UAK-375 | REVIEW | kit-a83 | until 1797538311
@@ -24,15 +24,15 @@ UAK-440 | REVIEW | kit-a89 | until 1797551112
 UAK-441 | REVIEW | kit-a90 | until 1797547360
 UAK-447 | REVIEW | kit-a91 | until 1797548105
 UAK-448 | REVIEW | kit-a93 | until 1797542568
-UAK-452 | CLAIMED | kit-a92 | until 1797465021
+UAK-452 | CLAIMED | kit-a92 | until 1797465021 (EXPIRED: release --expired --read-summary TOKEN)
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797451301 | allow | JoahanMorales | test change: UAK-448 | Why: test_lint_large_backlog.py::lint_output_is_unchanged compares lint's output with a golden text; its fixture names
-- 1797455189 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-452 Paths: kit/.uak/bin/uak-coordination#coord_tick_mutate,#coord_next, kit/.uak/docs/WHY.md#new:row:UAK-45
 - 1797456774 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-440 | Why: scope or criteria fixed before review
 - 1797460947 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-441 Paths: kit/.uak/bin/lib/tx.sh#transaction, kit/.uak/docs/CLI.md#new:row:UAK_TX_SECONDS, kit/.uak/docs/W
 - 1797462048 | deadline lease/UAK-438/1797461802 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797465304 | deadline lease/UAK-338/1797465046 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797465304 | deadline lease/UAK-452/1797465021 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
