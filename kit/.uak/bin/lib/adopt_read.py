@@ -5,9 +5,15 @@ screen and for every step of putting the kit in a project that is already there 
     python3 .uak/bin/lib/adopt_read.py ROOT      prints ONE JSON object on stdout and writes nothing
 
 It never writes to ROOT (not a file, not `.git`: Git is asked with optional locks off, so even the index stays as it
-is), never runs a project's own code (no hook, no test, no package script, Git's fsmonitor is off), never follows a
+is), never runs a project's own code (no hook, no test, no package script), never follows a
 symbolic link, never uses the network, and reads no file larger than 256 KB. The CI files are read line by line, with no
-YAML library. Every path in the answer is relative to ROOT and written with "/"; no absolute path, user name or e-mail
+YAML library. Git can start a program the project's own configuration names, so every Git call passes
+`-c` options that empty them: core.fsmonitor and core.useBuiltinFSMonitor (run by `status`), every filter.NAME.clean,
+smudge and process (the names are read first with `git config --get-regexp`, which only reads; Git runs a clean filter
+on a file that looks changed, even for `status`), core.pager, diff.external and the submodule summary;
+`status` also gets --ignore-submodules=all (a submodule would be entered with its own configuration). The commands are
+only `rev-parse`, `rev-list --count`, `status --porcelain --untracked-files=no`, `remote` and `config --get`: none
+runs an alias, a credential helper, an ssh command or a hook. Every path in the answer is relative to ROOT and written with "/"; no absolute path, user name or e-mail
 address is printed (a remote is reduced to `forge` and `slug`; a hooks folder outside ROOT is named "(outside the
 project)"). Exit 2 and a message on stderr when ROOT is not a folder.
 
@@ -118,19 +124,49 @@ def _is_file(root, rel):
     return os.path.isfile(path) and not os.path.islink(path)
 
 
-def _git(root, *args):
-    """(returncode, stdout) of one read-only Git command in ROOT; (1, "") when Git cannot be run."""
+_NEUTRAL = {}
+
+
+def _run_git(root, args):
     env = {k: v for k, v in os.environ.items()
            if k not in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR",
-                        "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES")}
-    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C"})
+                        "GIT_NAMESPACE", "GIT_PREFIX", "GIT_CEILING_DIRECTORIES", "GIT_EXTERNAL_DIFF", "GIT_PAGER",
+                        "GIT_ASKPASS", "GIT_SSH", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND", "GIT_EDITOR")}
+    env.update({"GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0", "LC_ALL": "C", "GIT_PAGER": "cat"})
     try:
-        done = subprocess.run(["git", "-C", root, "-c", "core.fsmonitor=false", "-c", "core.quotepath=false"] + list(args),
-                              stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-                              timeout=15)
+        done = subprocess.run(["git", "-C", root] + args, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL, env=env, timeout=15)
         return done.returncode, done.stdout.decode("utf-8", "replace")
     except (OSError, subprocess.SubprocessError, ValueError):
         return 1, ""
+
+
+def _neutral(root):
+    """The `-c` options that stop the project's own configuration from starting a program. Git runs the program a
+    `filter.NAME.clean|smudge|process` names on a file whose stat data looks changed (even for `git status`), the
+    program of `core.fsmonitor`, and more; the names are read with `git config --get-regexp` (it only reads) and
+    each filter is emptied. Submodules are never entered and nothing is paged."""
+    if root not in _NEUTRAL:
+        options = ["-c", "core.fsmonitor=false", "-c", "core.useBuiltinFSMonitor=false", "-c", "core.quotepath=false",
+                   "-c", "core.pager=cat", "-c", "diff.external=", "-c", "status.submoduleSummary=false"]
+        code, out = _run_git(root, ["-c", "core.fsmonitor=false", "config", "--get-regexp", r"^filter\."])
+        names = set()
+        for line in out.splitlines() if code == 0 else []:
+            found = re.match(r"filter\.(.+)\.(clean|smudge|process|required)(?: |$)", line)
+            if found:
+                names.add(found.group(1))
+        for name in sorted(names):
+            for field, value in (("clean", ""), ("process", ""), ("smudge", ""), ("required", "false")):
+                options += ["-c", "filter.%s.%s=%s" % (name, field, value)]
+        _NEUTRAL[root] = options
+    return _NEUTRAL[root]
+
+
+def _git(root, *args):
+    """(returncode, stdout) of one read-only Git command in ROOT; (1, "") when Git cannot be run. Every call goes
+    through the neutralising options above; the commands used are `rev-parse`, `rev-list --count`, `status
+    --porcelain --untracked-files=no --ignore-submodules=all`, `remote` and `config --get`."""
+    return _run_git(root, _neutral(root) + list(args))
 
 
 def _indent(line):
@@ -167,12 +203,35 @@ def _is_header(value):
     return re.match(r"[|>][+-]?\d?\s*(#.*)?$", value) is not None
 
 
+def _split(line):
+    """The parts of a shell line between `&&`, `||`, `;` and `|` that are outside quotes: a command inside a quoted
+    string (`echo "cd server && npm test"`) is text, not a command."""
+    parts, now, quote, i = [], "", "", 0
+    while i < len(line):
+        ch = line[i]
+        if quote:
+            now += ch
+            quote = "" if ch == quote else quote
+        elif ch in "'\"":
+            quote = ch
+            now += ch
+        elif ch in ";|" or line.startswith("&&", i):
+            parts.append(now)
+            now = ""
+            i += 1 if line.startswith(("&&", "||"), i) else 0
+        else:
+            now += ch
+        i += 1
+    parts.append(now)
+    return parts
+
+
 def _tests_in(line, cur):
     """(commands, folder): the test commands of one shell line, and the folder a `cd` left us in. `cur` is "" or a
     relative folder; a command found after `cd server &&` is written `cd server && npm test`."""
     found = []
-    for part in re.split(r"\s*(?:&&|\|\||;|\|)\s*", line):
-        part = part.strip().strip("'\"").strip()
+    for part in _split(line):
+        part = part.strip()
         if not part:
             continue
         move = re.match(r"cd\s+(\S+)$", part)
@@ -671,7 +730,7 @@ def read(root):
     if in_repo:
         code, counted = _git(root, "rev-list", "--count", "HEAD")
         commits = int(counted.strip()) if code == 0 and counted.strip().isdigit() else 0
-        code, changed = _git(root, "status", "--porcelain", "--untracked-files=no")
+        code, changed = _git(root, "status", "--porcelain", "--untracked-files=no", "--ignore-submodules=all")
         dirty = code == 0 and bool(changed.strip())
     files, left = _walk(root, _gitignored(root))
     left.update(n + "/" for n in _gitignored(root))

@@ -395,9 +395,80 @@ def setup_page_answers_as_before(tmp):
     assert got["repo"] == "new" and got["commits"] == 0, "a folder that does not exist is a new project: %r" % got
 
 
+def a_project_s_own_programs_never_run(tmp):
+    """A clean filter, a process filter and an fsmonitor of the project each would create a marker file."""
+    marker = Path(tmp) / "markers"
+    marker.mkdir()
+    script = Path(tmp) / "touch_marker.py"
+    script.write_text("import sys\nopen(sys.argv[1], 'w').close()\n" + "sys.stdin.read()\n" * 0)
+    py = Path(sys.executable).as_posix()
+
+    def command(name):
+        return '"%s" "%s" "%s"' % (py, script.as_posix(), (marker / name).as_posix())
+
+    folder = project(tmp, "hostile", {"a.py": "x\n"})
+    put(folder, {".gitattributes": "a.py filter=evilprocess\nREADME.md filter=evilclean\n"})
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "attributes")
+    for key, value in (("filter.evilclean.clean", command("clean")), ("filter.evilprocess.process", command("process")),
+                       ("core.fsmonitor", command("fsmonitor"))):
+        git(folder, "config", key, value)
+
+    def stale(path):
+        for name in ("README.md", "a.py"):
+            os.utime(str(Path(path) / name), (1000000000, 1000000000))  # the stat data no longer matches the index
+        for item in marker.iterdir():
+            item.unlink()
+
+    twin = Path(tmp) / "hostile-twin"
+    shutil.copytree(str(folder), str(twin))
+    stale(twin)
+    subprocess.run(["git", "-C", str(twin), "status", "--porcelain", "--untracked-files=no"], stdout=subprocess.PIPE,
+                   stderr=subprocess.PIPE, timeout=60)
+    assert sorted(p.name for p in marker.iterdir()) == ["clean", "fsmonitor", "process"], "the fixture is hostile: plain Git runs %r" % [p.name for p in marker.iterdir()]
+    stale(folder)
+    _, found = run(folder)
+    assert not list(marker.iterdir()), "the reader started the project's own program: %r" % [p.name for p in marker.iterdir()]
+    assert found["commits"] == 4 and found["dirty"] is False, found
+
+
+def a_link_out_of_the_project_is_not_followed(tmp):
+    outside = Path(tmp) / "outside.json"
+    outside.write_text('{"scripts": {"test": "jest"}, "dependencies": {"next": "14"}}')
+    folder = project(tmp, "linked", {"src/a.js": "x\n"})
+    try:
+        os.symlink(str(outside), str(folder / "package.json"))
+        os.symlink(str(outside), str(folder / ".gitignore"))
+    except (OSError, NotImplementedError):
+        return  # no symbolic links here (Windows without the privilege)
+    _, found = run(folder)
+    assert found["tests"] == [] and all(m["stack"] == "" for m in found["modules"]), "a link was read: %r" % found["tests"]
+
+
+def dirty_means_tracked_files_only(tmp):
+    folder = project(tmp, "d", {"a.py": "x\n"})
+    put(folder, {"untracked.txt": "u\n"})
+    assert run(folder)[1]["dirty"] is False, "an untracked file is not a change to a tracked file"
+    put(folder, {"a.py": "changed\n"})
+    assert run(folder)[1]["dirty"] is True, "a tracked file changed"
+    git(folder, "add", "a.py")
+    assert run(folder)[1]["dirty"] is True, "a staged change"
+    git(folder, "commit", "-q", "-m", "x")
+    assert run(folder)[1]["dirty"] is False
+
+
+def a_quoted_command_is_text(tmp):
+    folder = project(tmp, "quoted", {"a.js": "x\n", ".github/workflows/t.yml":
+                                     "jobs:\n  t:\n    steps:\n      - run: echo \"cd server && npm test now\"\n"
+                                     "      - run: echo 'pytest' ; echo done\n"})
+    _, found = run(folder)
+    assert found["tests"] == [], "text inside quotes is no command: %r" % found["tests"]
+
+
 TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, the_ci_command_comes_first,
          own_hooks_and_managers_are_found, shared_files_follow_the_kits_list, no_absolute_path_is_printed,
-         setup_page_answers_as_before]
+         setup_page_answers_as_before, a_project_s_own_programs_never_run,
+         a_link_out_of_the_project_is_not_followed, dirty_means_tracked_files_only, a_quoted_command_is_text]
 
 
 def main():
