@@ -222,8 +222,9 @@ def a_second_import_adds_nothing(r):
     expect((d / ".uak/adopt/issues-plan.md").read_bytes() == first, "the draft is the same bytes")
     # the backlog counts too: main's TASKS.md names issue 2 and P-007, claims names issue 1 and P-020
     (d / ".uak/adopt/issues-plan.md").unlink()
-    (d / ".uak/TASKS.md").write_text("# Tasks\n\n## P-007 · old\n\n- **Priority:** P2\n- **Source:** acme/widgets#2\n"
-                                     "- **Paths:** a.js\n- **Depends on:** None\n- **Verify:** `true`\n", encoding="utf-8")
+    # CRLF: a team on Windows commits its files that way
+    (d / ".uak/TASKS.md").write_bytes(("# Tasks\n\n## P-007 · old\n\n- **Priority:** P2\n- **Source:** acme/widgets#2\n"
+                                       "- **Paths:** a.js\n- **Depends on:** None\n- **Verify:** `true`\n").replace("\n", "\r\n").encode("utf-8"))
     r.g(d, "add", "-A")
     r.g(d, "commit", "-q", "-m", "a task")
     r.g(d, "push", "-q", "origin", "main")
@@ -235,8 +236,8 @@ def a_second_import_adds_nothing(r):
     r.g(c, "checkout", "-q", "--orphan", "claims")
     r.g(c, "rm", "-rf", "-q", ".")
     (c / "backlog").mkdir()
-    (c / "backlog/TASKS.md").write_text("# Backlog\n\n## P-020 · planned\n\n- **Priority:** P2\n- **Source:** acme/widgets#1\n"
-                                        "- **Paths:** b.js\n- **Depends on:** None\n- **Verify:** `true`\n", encoding="utf-8")
+    (c / "backlog/TASKS.md").write_bytes(("# Backlog\n\n## P-020 · planned\n\n- **Priority:** P2\n- **Source:** acme/widgets#1\n"
+                                        "- **Paths:** b.js\n- **Depends on:** None\n- **Verify:** `true`\n").replace("\n", "\r\n").encode("utf-8"))
     r.g(c, "add", "-A")
     r.g(c, "commit", "-q", "-m", "claims")
     r.g(c, "push", "-q", "origin", "claims")

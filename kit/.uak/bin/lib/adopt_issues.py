@@ -101,7 +101,7 @@ def backlog_text(root):
     parts = [blob(root, "refs/remotes/%s/%s" % (r, b), ".uak/TASKS.md"),
              blob(root, "refs/remotes/%s/claims" % r, "backlog/TASKS.md"),
              blob(root, "refs/remotes/%s/claims" % r, "backlog/AMEND.md")]
-    return "\n".join(parts)
+    return "\n".join(parts).replace("\r\n", "\n")   # a team on Windows commits CRLF files
 
 
 def title_of(raw):
@@ -185,9 +185,10 @@ def cmd_draft(root, repo, json_path, prefix):
     if os.path.isfile(path):
         with open(path, "rb") as f:
             existing = f.read().decode("utf-8", "replace")
-    known = set(SOURCE_RE.findall(backlog_text(root) + "\n" + existing))
+    seen_text = existing.replace("\r\n", "\n")   # a draft saved by an editor on Windows is CRLF
+    known = set(SOURCE_RE.findall(backlog_text(root) + "\n" + seen_text))
     top = 0
-    for p, n in HEAD_RE.findall(backlog_text(root) + "\n" + existing):
+    for p, n in HEAD_RE.findall(backlog_text(root) + "\n" + seen_text):
         if p == prefix:
             top = max(top, int(n))
     verify = "bash .uak/bin/smoke-project" if os.path.isfile(os.path.join(root, ".uak", "bin", "smoke-project")) else ""
