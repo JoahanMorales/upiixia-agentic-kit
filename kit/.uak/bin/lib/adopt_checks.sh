@@ -21,15 +21,17 @@
 #   {"command":null,"result":"kept","note":"…"}                a manual .uak/bin/smoke-project exists: left as it is, not run
 # Exit 0 when the line is printed; 2 for a wrong call or a file that cannot be read. Nothing is written but the adapter and
 # its provenance file, and only through `uak init-smoke`.
+# A library when sourced (test_libraries_set_u loads every lib/*.sh): the work runs only when the file is executed.
+adopt_checks_main() {
 set -u
 ac_py=python3
 "$ac_py" -c 'import sys' >/dev/null 2>&1 || ac_py=python
-ac_usage() { printf '%s\n' 'Usage: adopt_checks.sh ROOT READER.json [PILOT]' >&2; exit 2; }
-[ "$#" -ge 2 ] && [ "$#" -le 3 ] || ac_usage
+ac_usage() { printf '%s\n' 'Usage: adopt_checks.sh ROOT READER.json [PILOT]' >&2; return 2; }
+[ "$#" -ge 2 ] && [ "$#" -le 3 ] || { ac_usage; return 2; }
 ac_root=$1 ac_reader=$2 ac_pilot=${3:-}
-[ -d "$ac_root" ] || { printf 'adopt_checks: %s is not a folder.\n' "$ac_root" >&2; exit 2; }
-[ -f "$ac_reader" ] || { printf 'adopt_checks: %s is not a file.\n' "$ac_reader" >&2; exit 2; }
-ac_root=$(CDPATH= cd -- "$ac_root" && pwd) || exit 2
+[ -d "$ac_root" ] || { printf 'adopt_checks: %s is not a folder.\n' "$ac_root" >&2; return 2; }
+[ -f "$ac_reader" ] || { printf 'adopt_checks: %s is not a file.\n' "$ac_reader" >&2; return 2; }
+ac_root=$(CDPATH= cd -- "$ac_root" && pwd) || return 2
 
 # pick: prints the command, then the missing tool (or nothing), one per line; "-" when there is no command.
 ac_pick='import json, sys
@@ -80,7 +82,7 @@ elif extra:
     o["note"] = extra
 print(json.dumps(o, ensure_ascii=False))'
 
-ac_out=$("$ac_py" -c "$ac_pick" "$ac_reader" "$ac_pilot") || { printf 'adopt_checks: %s is not a reader answer (a JSON object).\n' "$ac_reader" >&2; exit 2; }
+ac_out=$("$ac_py" -c "$ac_pick" "$ac_reader" "$ac_pilot") || { printf 'adopt_checks: %s is not a reader answer (a JSON object).\n' "$ac_reader" >&2; return 2; }
 ac_cmd=$(printf '%s\n' "$ac_out" | sed -n '1p' | tr -d '\r')
 ac_tool=$(printf '%s\n' "$ac_out" | sed -n '2p' | tr -d '\r')
 [ "$ac_cmd" != - ] || ac_cmd=
@@ -93,19 +95,19 @@ if [ -z "$ac_cmd" ]; then
   fi
   printf '%s\n' "$ac_note" >&2
   "$ac_py" -c "$ac_emit" none '' "$ac_note"
-  exit 0
+  return 0
 fi
 if [ -n "$ac_tool" ]; then
   printf 'adopt_checks: %s is not on PATH, so %s was not run and no adapter was written.\n' "$ac_tool" "$ac_cmd" >&2
   "$ac_py" -c "$ac_emit" missing-tool "$ac_cmd" "$ac_tool"
-  exit 0
+  return 0
 fi
 ac_adapter="$ac_root/.uak/bin/smoke-project"
 if [ -e "$ac_adapter" ] && ! grep -Fqx '# UAK_PRODUCT_ADAPTER: generated-v2.1' "$ac_adapter" 2>/dev/null; then
   ac_note="a manual .uak/bin/smoke-project already exists: it is left as it is and not run; review it and remove it to regenerate"
   printf '%s\n' "$ac_note" >&2
   "$ac_py" -c "$ac_emit" kept '' "$ac_note"
-  exit 0
+  return 0
 fi
 # The kit's own init-smoke, from the root, as a person would run it: it writes the adapter and the provenance, runs the
 # command once, and leaves `Product-Result: UNVERIFIED` when the command fails.
@@ -117,6 +119,8 @@ elif [ -f "$ac_adapter" ] && [ "$ac_rc" -ne 0 ]; then
   "$ac_py" -c "$ac_emit" red "$ac_cmd" "$ac_rc"
 else
   printf 'adopt_checks: init-smoke ended with exit %s and no adapter.\n' "$ac_rc" >&2
-  exit 2
+  return 2
 fi
-exit 0
+return 0
+}
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then adopt_checks_main "$@"; exit "$?"; fi
