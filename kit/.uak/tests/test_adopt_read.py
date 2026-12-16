@@ -537,6 +537,7 @@ def fsmonitor_never_runs(tmp):
     for label, value in (("program", marks.command("fsmonitor-program")), ("path", hook.as_posix())):
         folder = project(tmp, "fsmonitor-" + label, {"a.py": "x\n"})
         git(folder, "config", "core.fsmonitor", value)
+        stale(folder)  # Git 2.56 asks the fsmonitor only when the index's stat data looks changed
         twin = twin_of(folder)
         marks.clear()
         plain_git(twin, "status", "--porcelain")
@@ -601,6 +602,10 @@ def a_partial_clone_fetches_nothing(tmp):
         twin = twin_of(folder)
         marks.clear()
         plain_git(twin, *proof)
+        if label == "parent" and not marks.fired():
+            # Git 2.56 no longer fetches a missing parent for rev-list (2.34 does: --missing=allow-any holds it there);
+            # the fixture is still armed: looking the parent up fetches it through the project's program
+            plain_git(twin, "cat-file", "-e", parent)
         assert marks.fired() == ["upload-pack"], "plain git %s fetches through the project's program: %r" % (proof[0], marks.fired())
         found = reader_starts_nothing(folder, marks)
         assert found["remote"] is None, "a remote that is a folder here says nothing: %r" % found["remote"]
