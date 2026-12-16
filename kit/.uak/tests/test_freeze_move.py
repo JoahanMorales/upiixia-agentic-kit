@@ -92,6 +92,7 @@ def until_lets_every_task_through(r):
     rm.judge(f)
     rm.approve(f, "HACK-001", tip)
     frozen(f, 1, "HACK-002", AT - 60)
+    main_before = r.g(f.remote, "rev-parse", "main").stdout.strip()
     out = move(f, utc(U), AT, "UTC")
     text = both(out)
     expect(out.returncode == 0 and "OK allow --until" in out.stdout, "the human moves it: rc %d %s" % (out.returncode, text[-2000:]))
@@ -101,7 +102,9 @@ def until_lets_every_task_through(r):
     decisions = f.r.g(f.remote, "show", "claims:DECISIONS.md").stdout
     moved = [l for l in decisions.splitlines() if "| allow | %s |" % HUMAN in l]
     expect(len(moved) == 1 and str(U) in moved[0] and "the organisers extended the event" in moved[0], "DECISIONS gets one line: %r" % moved)
-    expect(f.r.g(f.remote, "show", "main:.uak/PROJECT.md").stdout == cfg.read_text(encoding="utf-8"), "PROJECT.md is not touched")
+    # Byte for byte: the base did not move, so PROJECT.md (its Freeze-Epoch) is what the human wrote. (Comparing text read
+    # back failed on Windows, where write_text writes CRLF and git show was read without newline translation.)
+    expect(r.g(f.remote, "rev-parse", "main").stdout.strip() == main_before, "PROJECT.md is not touched: the base did not move")
     claimed(f, 1, "HACK-002", AT + 60)
     merged = f.hack(0, "merge", "HACK-001", now=AT + 120, allowed=None)
     expect(merged.returncode == 0 and "INTEGRATED" in merged.stdout, "the merge gate lets it through: rc %d %s" % (
