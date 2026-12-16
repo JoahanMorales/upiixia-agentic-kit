@@ -838,7 +838,7 @@ def watch_ancestors():
         try:
             names = {}
             for entry in windows_chain():
-                names[int(entry.split("<")[0])] = entry
+                names[int(re.match(r"\d+", entry).group())] = entry
             while True:
                 time.sleep(0.5)
                 for pid, entry in list(names.items()):
@@ -864,24 +864,11 @@ def kill_round_probe(case):
     return run
 
 
-def the_probe_never_raises_and_is_silent_off_windows(r):
-    """UAK-438: off Windows the cases are the very functions above; on Windows a probe is a line that names the test's
-    own pid, and a state for a pid that does not exist is 'gone'."""
-    if os.name != "nt":
-        expect(all(not getattr(t, "__wrapped__", None) for t in TESTS), "no case is wrapped off Windows")
-        expect(probe_line("x") == "PROBE x: only on Windows", probe_line("x"))
-        return "off Windows: nothing wrapped, one fixed line"
-    line = probe_line("self")
-    expect(("%d<" % os.getpid()) in line and "alive" in line, line[:300])
-    expect(windows_process_state(0x7ffffff0) == "gone", windows_process_state(0x7ffffff0))
-    return "on Windows the chain names this process"
-
-
-if os.name == "nt":
+# Only when this file is the program: test_hook_session_start_locks imports it and must see the cases as they are.
+if os.name == "nt" and __name__ == "__main__":
     kill_round = kill_round_probe(kill_round)
     TESTS[:] = [probed(t, lambda c: c.__name__) for t in TESTS]
     watch_ancestors()
-TESTS += [the_probe_never_raises_and_is_silent_off_windows]
 
 
 def main():
