@@ -42,9 +42,18 @@ bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(
 # 2026-12-03 passes). Why (2026-12-03): the kit refused to publish its own plan, which quoted
 # `sk-learn-<ten digits>-<ten letters>`: this function called it an API key, the other two did not.
 secret_like() {
-  local inp= t= tok= b= r= seg= rest= l= mode= num=
+  local inp= t= tok= b= r= seg= rest= l= mode= num= ks=
   inp=$(cat)
   case "$inp" in *'-----BEGIN '*'PRIVATE KEY'*) printf 'a private key'; return 0;; esac
+  # The same header with its words joined by other spaces: a tab, two or more spaces, the Unicode spaces trailers.sh's nz
+  # maps (U+00A0, U+2000 to U+200A, U+202F, U+205F, U+3000) and U+200B to U+200D or U+2060, by their UTF-8 bytes, in
+  # one grep only when the three words are there (secret-scan's RULES, the guard's check_prompt and bb's SECRET_RE read
+  # the same characters; test_secret_key_header_spaces.py). Why (2026-12-15, review r5 of UAK-276): U+00A0 in each
+  # space passed the four scans.
+  case "$inp" in *-----BEGIN*PRIVATE*KEY*)
+    ks=$'( |\t|\xc2\xa0|\xe2\x80(\x80|\x81|\x82|\x83|\x84|\x85|\x86|\x87|\x88|\x89|\x8a|\x8b|\x8c|\x8d|\xaf)|\xe2\x81(\x9f|\xa0)|\xe3\x80\x80)'
+    if LC_ALL=C grep -Eq -e "-----BEGIN$ks.*PRIVATE$ks+KEY" <<< "$inp"; then printf 'a private key'; return 0; fi;;
+  esac
   # sk-, sk_live_, rk_test_: a key glued to what stands before it (`Bearer%20`, `\n`, `line12`) is still a key, so
   # sk-proj-, sk-svcacct-, sk-ant- and sk- + 20 letters and digits need no word boundary (secret-scan never had one);
   # the other prefixes, a UUID and Stripe do ("desk-admin-panel", "task-<uuid>"). Each match runs to the end of its
