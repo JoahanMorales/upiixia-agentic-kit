@@ -1,3 +1,4 @@
-# estimate until a CI run measures it: 28 s here (slow ARM Linux, about 700 guard calls on two paths); Windows runs one path, about 350 guard calls
-ci 60
-windows 150
+# measured 2026-12-17 49976269510
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.4 s (49976269510), windows 32.5 s (49976269510)
+ci 22
+windows 41

@@ -245,7 +245,9 @@ def a_secret_named_variable_is_refused(r):
     (shim / "awk").chmod(0o755)
     src = r.scratch / "t377-noawk.json"
     src.write_bytes(payload("echo $GITHUB_TOKEN").encode("utf-8"))
-    got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec bash "$2" bash claude < "$3"', "_", shim.as_posix(),
+    # On Windows C:/… in PATH splits at its colon (the shim was not used there): cygpath -u as test_agents_lock_race.
+    got = r.run([r.bash, "-c", 'PATH="$(cygpath -u "$1" 2>/dev/null || printf "%s" "$1"):$PATH"; export PATH; '
+                 'exec bash "$2" bash claude < "$3"', "_", shim.as_posix(),
                  g.as_posix(), src.as_posix()], cwd=d, allowed=None)
     expect(got.returncode == BLOCK and "could not read" in got.stderr,
            "an awk that fails: rc %d %r" % (got.returncode, got.stderr[-300:]))
