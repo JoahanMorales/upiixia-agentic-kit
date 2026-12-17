@@ -1,10 +1,9 @@
-# measured 2026-12-17 50115650678
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 95 s (an estimate, not measured: round 3 of the review), windows 260 s (an estimate, not measured: round 3 of the review); macOS not measured in the runs read: ci is the larger of the Linux rule (119) and a margin for macOS (120)
-# measured in run 50115650678 (round 2, 9 cases): linux 66.7 s, windows 421.2 s. Round 3 has 12 cases: 98.5 s on the
-# author's machine (6 shared ARM cores; round 2 took about 75 s there), so about 90 s on ubuntu-latest. Windows: each
-# adoption copies its files in one Python process instead of five programs per file (the cost there), the interrupted
-# case stops at one step, the second update, the update of the journal case, --no-check, the TERM, INT and removed
-# journal cases do not run there: about 10 adoptions of 15 to 20 s, 16 refusals, a 20 s bound: 200 to 260 s. To be set
-# from the run of this round with scripts/ci_timings.py.
+# measured 2026-12-17 50148906308
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 80 s (an estimate: round 4 of the review), windows 255 s (an estimate: round 4 of the review); macOS not measured in the runs read: ci is the larger of the Linux rule (100) and a margin for macOS (120)
+# measured in run 50148906308 (round 3, 12 cases): linux 71 s, windows 264 s (the bound case 82 s, cut at 20 s in 44 s;
+# the journal case 56 s; the interrupted case 41 s). Round 4: the Windows bound is 8 s (about 12 s less); the forged
+# records add no run there (one row rides the update case's own update); on Linux the journal case's update gets the
+# forged rows and the removed-journal case one more update (about 5 s): linux about 80 s, windows about 255 s. To be
+# set from the run of this round with scripts/ci_timings.py.
 ci 120
-windows 325
+windows 319

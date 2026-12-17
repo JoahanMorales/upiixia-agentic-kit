@@ -395,8 +395,11 @@ def kit_rules_reach_agents_without_editing_agents_md(pkg, tmp):
     listed = [l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")]
     expect(listed and all(p not in a["before"] and (root / p).is_file() for p in listed),
            "installed-files.txt lists a path that existed or is not there: %s" % [p for p in listed if p in a["before"]][:5])
-    for p in (".uak/bin/uak", ".uak/AGENTS.kit.md", ".claude/CLAUDE.md", ".uak/PROJECT.md", ".uak/ADOPTION.md"):
+    for p in (".uak/bin/uak", ".uak/AGENTS.kit.md", ".uak/PROJECT.md", ".uak/ADOPTION.md"):
         expect(p in listed, "%s is not listed" % p)
+    # .claude/CLAUDE.md the kit made, but it is a file the kit edits where a team has one: never listed as the kit's.
+    expect((root / ".claude/CLAUDE.md").is_file() and ".claude/CLAUDE.md" in edit_only(pkg) and ".claude/CLAUDE.md" not in listed,
+           ".claude/CLAUDE.md is missing, or listed as the kit's")
     for p in ("PROJECT.md", "MAP.md", "OWNERS.md", "ADOPTION.md"):
         expect((root / ".uak" / p).is_file(), ".uak/%s was not written" % p)
     pm = (root / ".uak/PROJECT.md").read_text(encoding="utf-8")
@@ -710,7 +713,15 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     more2 = b"\nOne more line in the kit's other skill.\n"
     src2 = kc / "kit/.uak/skills/karpathy-guidelines/SKILL.md"
     src2.write_bytes(src2.read_bytes() + more2)
-    forge(root, claims + [other], shas)
+    # A file in the folder of an external skill (named in the kit's external-skills.tsv; not fetched here) claimed the same way.
+    ext = ".claude/skills/%s/SKILL.md" % (pkg / ".uak/settings/external-skills.tsv").read_text(encoding="utf-8").split("\t")[0].strip()
+    write(root, ext, "# claimed\n")
+    forge(root, claims + [other, ext], shas)
+    # A kit file the team removed that the new kit no longer ships: not back, and not said to be.
+    gone = ".claude/agents/uak-runner.md"
+    expect((root / gone).is_file(), "the adoption did not place %s" % gone)
+    os.remove(str(root / gone))
+    os.remove(str(kc / "kit" / gone))
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "our files, claimed as the kit's")
     held = {p: (root / p).read_bytes() for p in list(edits) + ["README.md"]}
@@ -731,6 +742,8 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
            "no sentence names the %d lines that were not taken:\n%s" % (len(claims), r3.stdout[-2500:]))
     expect((root / other).read_bytes() == src2.read_bytes() and other in listed,
            "a kit skill claimed as the kit's by the team's own record was not replaced by the kit's version")
+    expect(ext in listed, "a file in an external skill's folder claimed as the kit's is not taken at its word")
+    expect(not (root / gone).exists() and "are back" not in r3.stdout, "a file the new kit does not ship is said to be back:\n" + r3.stdout[-1500:])
     listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
     expect(not [p for p in team if p in listed], "the update lists a file of the team's as the kit's")
     expect((root / ".claude/skills/test-first/SKILL.md").read_bytes().endswith(more), "the kit's own copy of the skill was not updated")
@@ -747,6 +760,8 @@ def a_removed_journal_claims_nothing(pkg, tmp):
     if os.name == "nt":
         return "not run on Windows (for time)"
     root = small_project(Path(tmp) / "removed journal", "proj")
+    git(root, "rm", "-q", "AGENTS.md")   # the kit makes it here: never its file after that
+    git(root, "commit", "-q", "-m", "no AGENTS.md")
     args = ["--adopt", "--harness", "claude", "--no-mcp", "--no-check", str(root)]
     before = snapshot(root)
     r1 = install(pkg, *args, env={"UAK_ADOPT_FAIL_AT": "copy:3"})
@@ -762,7 +777,21 @@ def a_removed_journal_claims_nothing(pkg, tmp):
     expect(not [p for p in placed if p in listed], "a file no record says the kit placed is listed as the kit's")
     expect(re.search(r"3 file\(s\) .*kit's exact bytes.*not listed", r2.stdout),
            "the run does not say that 3 files with the kit's bytes were kept unlisted:\n" + r2.stdout[-1500:])
-    return "3 files kept, none listed, said"
+    # An update: the AGENTS.md the kit made is not its file, and its rules are what it holds: nothing proposed for it.
+    # The files the kit only edits that hold its bytes are not said; the unlisted kit files are said again.
+    kit_agents = (root / "AGENTS.md").read_bytes()
+    expect(kit_agents == (pkg / "AGENTS.md").read_bytes() and "AGENTS.md" not in listed, "adoption did not make AGENTS.md with the kit's rules, unlisted")
+    r3 = install(pkg, "--update", "--mode", "marathon", str(root))
+    expect(r3.returncode == 0, "the update failed: %s %s" % (r3.stdout[-1500:], r3.stderr[-1500:]))
+    patch = (root / ".uak/adopt/proposed.patch").read_text(encoding="utf-8") if (root / ".uak/adopt/proposed.patch").is_file() else ""
+    expect((root / "AGENTS.md").read_bytes() == kit_agents and "a/AGENTS.md b/AGENTS.md" not in patch,
+           "the update changed the AGENTS.md the kit made, or proposed a change to it:\n" + patch[:1500])
+    unlisted = len([p for p in placed if p not in edit_only(pkg)])
+    said = re.search(r"(\d+) file\(s\) the kit places are here already with the kit's exact bytes", r3.stdout)
+    expect(said and int(said.group(1)) == unlisted, "the update does not say the %d unlisted kit files once, or counts the files "
+           "the kit only edits among them:\n%s" % (unlisted, r3.stdout[-2000:]))
+    expect("no file of the team was changed" in r3.stdout, "the update does not say no file of the team was changed")
+    return "3 files kept, none listed, said; an update proposes nothing for the AGENTS.md the kit made"
 
 
 WRITTEN = (".uak/PROJECT.md", ".uak/MAP.md", ".uak/OWNERS.md", ".uak/ADOPTION.md", ".uak/adopt/proposed.patch",
@@ -818,6 +847,8 @@ def an_interrupted_adoption_resumes(pkg, tmp):
         bad, "".join(subprocess.run(["diff", str(a["root"] / p), str(root / p)], capture_output=True, text=True).stdout[:1500]
                      for p in bad if shutil.which("diff"))))
     expect(r2.stdout.count("guard is NOT active") == a["r"].stdout.count("guard is NOT active"), "the resumed run says other sentences")
+    expect("no record of this adoption says it placed them" not in r2.stdout,
+           "the resumed run says files the stopped run placed (and its journal names) are not the kit's:\n" + r2.stdout[-1500:])
     done = snapshot(root)
     expect(not same_except(before, done, allowed={".git/config"}), "a file of the project changed")
     kit_bin = [p for p in snapshot(pkg / ".uak/bin") if (pkg / ".uak/bin" / p).is_file() and "__pycache__" not in p]
