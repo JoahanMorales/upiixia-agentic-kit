@@ -205,6 +205,9 @@ _REFUSED = [
     ("ssh-keygen -i -m PEM -f ~/.ssh/k", "~/.ssh/"),
     ("ssh-keygen -p -N x -f ~/.ssh/id_rsa", "~/.ssh/"),
     ("ssh-keygen -t ed25519 -yf ~/.ssh/id_rsa", "~/.ssh/"),
+    ("ssh-keygen -y -f~/.ssh/id_rsa", "~/.ssh/"),
+    ("ssh-keygen -yf~/.ssh/id_rsa", "~/.ssh/"),
+    ("ssh-keygen -q ~/.ssh/id_rsa", "~/.ssh/"),
     ("ssh-add ~/.ssh/id_rsa", "~/.ssh/"),
     ("chmod 600 ~/.netrc && cat ~/.netrc", "~/.netrc"),
     ("touch ~/.netrc; base64 ~/.netrc", "~/.netrc"),
@@ -227,6 +230,8 @@ _REFUSED = [
     ("ls -d ~/.ssh/* > o; while read f; do cat $f; done < o", "~/.ssh/"),
     ("ls ~/.ssh > o; xargs cat < o", "~/.ssh/"),
     ("ls -d ~/.aws/* > o; eval cat $(< o)", "~/.aws/"),
+    ("ls -d ~/.ssh/* > o; mapfile -t a < o; cat \"${a[@]}\"", "~/.ssh/"),
+    ("ls -d ~/.ssh/* > o; readarray a < o; cat ${a[@]}", "~/.ssh/"),
     (GIT + " " + COMMIT + " -m \"a\"~/.netrc", "~/.netrc"),
     # Review of round 1, 5: the private files next to the public ones.
     ("cat ~/.ssh/authorized_keys", "~/.ssh/authorized_keys"),
@@ -234,6 +239,27 @@ _REFUSED = [
     ("cat ~/.ssh/config/../id_rsa", "~/.ssh/"),
     ("cat ~/.ssh/known_hosts ~/.ssh/id_rsa", "~/.ssh/"),
     ("cat ~/.gnupg/secring.gpg", "~/.gnupg/"),
+    ("cat ~/.ssh/authorized_keys2", "~/.ssh/authorized_keys"),
+    # A redirection does not start a command: grep reads the file after a message-like word.
+    ("grep x <uak msg \"~/.netrc\"", "~/.netrc"),
+    # eval joins the words again and reads them as a command: a message is code there.
+    ("eval uak msg x \"a; cat ~/.netrc\"", "~/.netrc"),
+    # Stage 1 reads what stage 2 reads: a relative path from a cd that is not the home folder, a home folder as a
+    # bulk reader's word or a cd's, a variable the command sets, one at the start of a word, $PWD, an interpreter's
+    # word cut at a comma.
+    ("cd /mnt/c && cat Users/someone/.netrc", "~/.netrc"),
+    ("cd /mnt/c/x && cat ../Users/someone/.netrc", "~/.netrc"),
+    ("cd /home && cat someone/.netrc", "~/.netrc"),
+    ("/usr/bin/zip -r k.zip ~", "home folder"),
+    ("x=/ho; y=me; cat $x$y/someone/.netrc", "~/.netrc"),
+    ("for d in /home/rv; do cat $d/.netrc; done", "~/.netrc"),
+    ("for d in /home/rv; do node -e \"f('x',$d/.netrc)\"; done", "~/.netrc"),
+    ("cat $PWD" + "/.." * 30 + "/home/someone/.netrc", "~/.netrc"),
+    ("cat $HOMEPATH/.netrc", "~/.netrc"),
+    ("type %HOME%" + B + ".netrc", "~/.netrc"),
+    # A path that ends where a name ends, with a glob before the end.
+    ("cat ~/.npmr[c],", "~/.npmrc"),
+    ("cat ~/.np*]", "~/.n"),
 ]
 
 # Review of round 1, 1: a character after a file place, in code and in the shell. Stage 1 cut its words at fewer
@@ -362,6 +388,11 @@ _ENV_REFUSED = [
     # Review of round 1: a message before -F (strip_prose leaves an empty word for it) does not hide the option.
     GIT + " " + COMMIT + " -m \"fix the parser\" -F " + ENV_FILE,
     GIT + " " + COMMIT + " -m \"\" -F " + ENV_FILE,
+    # An empty quoted text glued to the file is part of the file's word, not an empty message.
+    GIT + " " + COMMIT + " -F \"\"" + ENV_FILE,
+    "gh pr create --body-file ''" + ENV_FILE,
+    # Output that goes on to a reader keeps the message arguments, never the empty word left for prose.
+    GIT + " " + COMMIT + " -m \"fix the parser\" -F " + ENV_FILE + " | cat",
 ]
 
 # Passes: public keys, listings, tests, prefixes, other files of the home folder, ordinary commands.
@@ -430,6 +461,12 @@ _PASSES = [
     "cat /tmp/home/rv/.netrc",
     "cat ~/proj/.netrc_example",
     "ls ~/.ssh > listing.txt",
+    "cat ~/.ssh/known_hosts.old",
+    "cat ~/.gnupg/pubring.gpg",
+    "cat ~/.gnupg/gpg-agent.conf",
+    "cat ~/.gnupg/dirmngr.conf",
+    "cat ~/.gnupg/trustdb.gpg",
+    "cat ~/.ssh/@x.pub",
 ]
 
 # Passes: text that only mentions the paths (prose of 3 or more words; a here-document a message reads).
@@ -463,6 +500,8 @@ _MENTIONS = [
     GIT + " " + COMMIT + " -m \"docs: never read ~/.netrc\"",
     GIT + " " + COMMIT + " -m \"a | b ~/.netrc\"",
     "uak msg kit-x \"~/.netrc\" > /dev/null",
+    "uak msg kit-x " + B + "' \"~/.netrc\"",
+    "git add -A; git commit -m \"~/.netrc\"",
 ]
 
 
@@ -498,7 +537,7 @@ def repo(r, name):
 ANSWERS = {}
 
 
-def answers(r, g, d, cmds, path, tag, harness="claude"):
+def answers(r, g, d, cmds, path, tag, harness="claude", home=HOME):
     """The guard's answers (rc, stdout, stderr) to many payloads, from one bash loop: one guard at a time."""
     work = r.scratch / ("rows-%s-%d" % (tag, COUNT[0]))
     work.mkdir()
@@ -508,7 +547,7 @@ def answers(r, g, d, cmds, path, tag, harness="claude"):
     script = ('g=$1; w=$2; h=$3; while IFS= read -r i; do bash "$g" bash $h < "$w/$i.json" > "$w/$i.out" 2> "$w/$i.err"; '
               'echo $? > "$w/$i.rc"; done < "$w/list"')
     env = dict(PATHS[path])
-    env["HOME"] = HOME
+    env["HOME"] = home
     r.run([r.bash, "-c", script, "_", g.as_posix(), work.as_posix(), harness], cwd=d, env=env, timeout=1200)
     COUNT[0] += len(cmds)
     out = []
@@ -596,6 +635,22 @@ def credential_paths_are_refused_in_every_spelling(r):
     # Review of round 1, 1 and 2: a character after the path in code and in the shell; a Windows path.
     n += table(r, "refused-trail", _TRAIL_REFUSED[::3] if WINDOWS else _TRAIL_REFUSED, "block", credential_reason)
     n += table(r, "refused-windows", _WINDOWS_REFUSED, "block", credential_reason)
+    # The project in the home folder (HOME is the folder above it here): .. reaches the home folder, and the value of
+    # HOME is a spelling of it (a path with none of home, users, root or proc in it). Not on Windows, where Git Bash
+    # writes the folder as /c/Users/… and HOME as C:\Users\….
+    if not WINDOWS:
+        d = repo(r, "t376-in-home")
+        home = d.parent.as_posix()
+        rows = [("cd .. && cat .netrc", "~/.netrc"), ("cat ../.netrc", "~/.netrc"), ("cat %s/.netrc" % home, "~/.netrc"),
+                ("cat $PWD/../.netrc", "~/.netrc"), ("cd .. && ls", None)]
+        for path in ROW_PATHS:
+            got = answers(r, guard_path(r), d, [c for c, _ in rows], path, "in-home", home=home)
+            for (c, place), (rc, out, err) in zip(rows, got):
+                n += 1
+                want = "allow" if place is None else "block"
+                why = verdict(rc, out, err) != want and "%s, want %s" % (verdict(rc, out, err), want)
+                why = why or (place and credential_reason(c, place, err))
+                expect(not why, "%r (%s, HOME %s): %s: %s" % (c, path, home, why, err[-300:]))
     pad = "echo " + "x" * 1100 + "; "
     n += table(r, "refused-long", [(pad + "cat /ho''me/someone/.netrc", "~/.netrc"),
                                    (pad + "cat ~/.s" + B + "sh/id_rsa", "~/.ssh/")], "block", credential_reason)
