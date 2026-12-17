@@ -2677,9 +2677,10 @@ UAK_SEGMENTS
 # Refused: a word that names a place or a path in it; a folder that holds one (the home folder, ~/.config) only for a
 # program that can read every file under it (tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack, find -exec). Passes: a
 # segment of test, [ or [[; of ls when nothing in the command can take its output (a pipe, $( ), backticks, <( ),
-# >( ), xargs, read, mapfile, eval);
-# of mkdir, chmod and touch, which print nothing of a file; of ssh-keygen making a new key (only -t -b -C -f -N -q -a
-# -Z -m -O -v: no option that reads a key); a public key; a name that only shares a prefix (~/.sshd_notes). ssh
+# >( ), xargs, read, mapfile); of mkdir, chmod and touch, which print nothing of a file; of ssh-keygen making a new
+# key (only -t -b -C -f -N -q -a -Z -m -O -v: no option that reads a key); a public key, ~/.ssh/known_hosts and
+# config, gpg's public keyring, trust database and configuration (not authorized_keys: a key written into it logs
+# in); a name that only shares a prefix (~/.sshd_notes). ssh
 # given a private key (ssh -i, scp -i, GIT_SSH_COMMAND, core.sshCommand, rsync -e "ssh -i …") is refused alike: it
 # logs in as the human with the human's key (WHY.md, UAK-376). A command that runs an interpreter (python, node, perl,
 # ruby, php, awk, sed, …) or names an ssh command in a variable or a git setting is read again with its quoted text,
@@ -2709,21 +2710,20 @@ guard_rule_credential_paths() {
   local v=${ctw-$GR_RAW} r t x w c c0 c1 b cands cand np s n k j pi pc e kind ep ec ok dotok last nm val it= starts
   local W gr_l gr_q= gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
   local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
-  local gr_stage gr_v1 gr_v2= gr_s1= gr_s1c= gr_cd0= gr_bx=0 gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
+  local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bx=0 gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
   local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
   gr_hv=${gr_hv//\\//}
   # 0. Nothing that can name a home folder, /proc, a glob after a slash, a variable set in the command, a cd with no
-  # folder or .env with a sender: done. Letter case ignored; the backslash forms (~\, C:\) read on GR_CMD, which keeps
-  # them.
+  # folder or .env with a sender: done. Letter case ignored (C:\Users, %USERPROFILE%); check_bash's reading holds the
+  # text as written too, so ~\ is read here.
   shopt -q nocasematch && gr_nc=1
   [ -n "$gr_nc" ] || shopt -s nocasematch
   case "$v" in
     *'~'|*'~'[!0-9^~.]*|*home*|*users*|*root*|*proc*|*userprofile*|*../*|*..|*..[\ \;\&\|\)]*) it=1;;
   esac
-  [ -n "$it" ] || case "$GR_CMD" in *'~\'*|*[a-z]:\\*) it=1;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
   if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
   if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[!]A-Za-z0-9._~*?\$/-]/*) it=1;; esac;; esac; fi
@@ -2741,18 +2741,16 @@ guard_rule_credential_paths() {
   gr_first=' '
   for e in $gr_list; do ep=${e#*:}; gr_first="$gr_first${ep%%/*} "; done
   # Stage 1 asks, with builtins only, whether the text can name a place at all: every word of check_bash's reading (all
-  # of the text, prose too), cut at each operator ((, ), ;, |, &, <, >, `), and again also at quotes and commas (the
-  # cut of stage 2's code reading), the words of the text as written that hold a backslash, any variable as any name,
+  # of the text, prose too), cut at each operator ((, ), ;, |, &, <, >, `), the text as written cut also at quotes and
+  # commas (the cut of stage 2's code reading), GR_CMD's words that hold a backslash, any variable as any name,
   # a relative word also from / and from the home folder when the command has a cd, pushd or -C, a home folder itself
   # when it has a program that reads whole folders or a cd. Only then stage 2 reads the segments (gr_words, prose and
   # message arguments dropped) and decides.
   if [ "${#v}" -le 1024 ]; then
     gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
     gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
-    case "$v" in *[\"\',]*) gr_v2=${v//$gr_pc/ };; esac
   else
     gr_v1=$(printf '%s' "$v" | tr "$gr_tr0" "        ")
-    case "$v" in *[\"\',]*) gr_v2=$(printf '%s' "$v" | tr "$gr_tr1" "$gr_tr2");; esac
   fi
   # The text as written, cut as stage 2's code reading cuts it: check_bash's reading drops a quote inside the other kind
   # and glues what is around it (open("/home/u/.netrc'x") is /home/u/.netrcx there); and GR_CMD's words with a backslash.
@@ -2775,11 +2773,11 @@ guard_rule_credential_paths() {
     gr_q= gr_why= gr_base=
     if [ "$gr_stage" = 1 ]; then
       [ -z "$gr_cd0" ] || gr_s1c=1
-      for w in $gr_v1 $gr_v2; do
+      for w in $gr_v1; do
         case $w in *[~/\\\$]*|*'{'*) gr_q=$gr_q$NL"1$T$w";; esac
         case $w in /*|'~'*|'$'*|-*) ;; *) [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/$w"$NL"1$T/$w";; esac
         case /$w/ in
-          */../*) gr_q=$gr_q$NL"1$T$PWD/$w"; [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/${w##*../}"$NL"1$T/${w##*../}";;
+          */../*) gr_q=$gr_q$NL"1$T$PWD/$w";;
         esac
         # .env as a value (after =, @, -F or -t, or alone), with a program that may send it.
         case $w in *.*)
@@ -2797,20 +2795,19 @@ guard_rule_credential_paths() {
         [ -z "$gr_why" ] || break
       done
       [ -z "$gr_why" ] || continue
-      for w in $gr_bs; do case $w in *\\*) gr_q=$gr_q$NL"1$T$w";; esac; done
       for w in $gr_rw; do case $w in *[~/\\\$%]*|*'{'*) gr_q=$gr_q$NL"1$T$w";; esac; done
     else
       # 2. The words, one segment a line. First the quoted argument of a message option becomes the word uak_msg (and so
       # does a quoted empty word, which strip_prose leaves for 3+ words of prose: an option before it keeps its value),
-      # unless it is double-quoted and holds $( or a backtick (it runs) or a $ glues it to a quote ($'…', $"…": then
-      # nothing is changed). Only a whole word: a quoted text glued to more text is left as it is.
+      # unless it is double-quoted and holds $( or a backtick (it runs). Only a whole word: a quoted text glued to more
+      # text ($'…' and $"…" too, after their $) is left as it is.
       gr_mc=$GR_CMD gr_me=$GR_CMD
-      case "$GR_CMD" in *'$"'*|*"\$'"*) ;;
+      case "$GR_CMD" in
         *msg*|*learn*|*note*|*commit*|*gh*|*'""'*|*"''"*)
           gr_mc= gr_me= r=$GR_CMD gr_seg=
           while [ -n "$r" ]; do
             x=${r%%[\"\'\\]*}; gr_mc=$gr_mc$x gr_me=$gr_me$x; r=${r#"$x"}
-            case $x in *[\;\&\|\(\)\`\<\>$NL]*) gr_seg=${x##*[\;\&\|\(\)\`\<\>$NL]};; *) gr_seg=$gr_seg$x;; esac
+            case $x in *[\;\&\|\(\)\`$NL]*) gr_seg=${x##*[\;\&\|\(\)\`$NL]};; *) gr_seg=$gr_seg$x;; esac
             [ -n "$r" ] || break
             case $r in
               \\*) gr_mc=$gr_mc${r:0:2} gr_me=$gr_me${r:0:2}; gr_seg=$gr_seg${r:0:2}; r=${r:2}; continue;;
@@ -2825,9 +2822,10 @@ guard_rule_credential_paths() {
                  r=$x;;
             esac
             # gr_y: the quoted text; gr_seg: its segment up to it. A whole word (a blank or = before it, a blank, an
-            # operator or the end after it) that is empty or the argument of a message option becomes uak_msg.
+            # operator or the end after it: -F "".env keeps its .env) or the rest of a -m word, that is empty or the
+            # argument of a message option, becomes uak_msg.
             ok=
-            case $gr_seg in ''|*[[:space:]=]) case $r in ''|[[:space:]\;\&\|\)\<\>]*) ok=1;; esac;; *[[:space:]]-m|*[[:space:]]-[A-Za-z]*m) case $r in ''|[[:space:]\;\&\|\)\<\>]*) ok=1;; esac;; esac
+            case $gr_seg in ''|*[[:space:]=]) case $r in ''|[[:space:]\;\&\|\)\<\>]*) ok=1;; esac;; *[[:space:]]-m|*[[:space:]]-[A-Za-z]*m) ok=1;; esac
             if [ -n "$ok" ]; then
               case $gr_y in '""'|"''") ;;
                 \"*'$('*|\"*'`'*) ok=;;
@@ -2837,7 +2835,7 @@ guard_rule_credential_paths() {
                     case $w in [A-Za-z_]*=*) [ -n "$c0" ] || continue;; esac
                     if [ -z "$c0" ]; then
                       c0=${w##*/}
-                      case $c0 in bash|sh) c0=;; uak) c0=uak;; esac
+                      case $c0 in bash|sh) c0=;; esac
                       continue
                     fi
                     if [ -z "$c1" ]; then
@@ -2862,11 +2860,11 @@ guard_rule_credential_paths() {
           done;;
       esac
       # A command where output can go on to a reader (a pipe, $( ), backticks, <( ), >( ), xargs, read, mapfile,
-      # readarray, eval: git commit and uak msg print their message, ls a listing) keeps its message arguments, and its
-      # ls is read too.
+      # readarray: git commit and uak msg print their message, ls a listing) keeps its message arguments, and its ls is
+      # read too. eval takes output only through one of these.
       x=" ${gr_mc//||/} "
       case "$x" in
-        *'|'*|*'$('*|*'`'*|*'<('*|*'>('*|*xargs*|*[[:space:]\;\&\(]read[[:space:]\;\&\|\)]*|*[[:space:]\;\&\(]mapfile[[:space:]]*|*[[:space:]\;\&\(]readarray[[:space:]]*|*[[:space:]\;\&\(]eval[[:space:]]*)   # kit-lint: ok (words looked for in the command, not run)
+        *'|'*|*'$('*|*'`'*|*'<('*|*'>('*|*xargs*|*[[:space:]\;\&\(]read[[:space:]\;\&\|\)]*|*[[:space:]\;\&\(]mapfile[[:space:]]*|*[[:space:]\;\&\(]readarray[[:space:]]*)   # kit-lint: ok (words looked for in the command, not run)
           gr_ls= gr_mc=$gr_me;;
       esac
       # The words of gr_mc, through gr_words (its cache is put back for the rules after this one).
@@ -3039,7 +3037,7 @@ guard_rule_credential_paths() {
       [ -n "$gr_code" ] || case "$GR_RAW" in *[!\ n\\]\\[tr]*) gr_code=0;; esac
       if [ -z "$gr_why" ] && [ -n "$gr_code" ]; then
         b=2; [ "$gr_code" = 1 ] || b=0
-        for w in ${gr_v2:-$gr_v1} $gr_rw; do gr_q=$gr_q$NL$b$T$w; done
+        for w in $gr_v1 $gr_rw; do gr_q=$gr_q$NL$b$T$w; done
       fi
       # The words that hold a backslash, as written (gr_mc, the message arguments dropped): the shell drops the
       # backslashes of "C:\Users\…", Windows reads them as separators.
@@ -3059,10 +3057,9 @@ guard_rule_credential_paths() {
       case $x in *[~/\\\$%]*) ;; *) continue;; esac
       b=${x%%"$T"*}; w=${x#*"$T"}
       dotok=$gr_dg; case $b in *d) b=${b%d} dotok=1;; esac
-      # cmd's and PowerShell's home folder: %USERPROFILE%, %HOMEDRIVE%%HOMEPATH%, %HOMEPATH%, %HOME% are ~.
+      # cmd's home folder: %USERPROFILE%, %HOMEPATH% (%HOMEDRIVE%%HOMEPATH% is then X:~), %HOME% are ~.
       case $w in *%*%*)
         w=${w//%[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]%/$gr_tl}
-        w=${w//%[Hh][Oo][Mm][Ee][Dd][Rr][Ii][Vv][Ee]%%[Hh][Oo][Mm][Ee][Pp][Aa][Tt][Hh]%/$gr_tl}
         w=${w//%[Hh][Oo][Mm][Ee][Pp][Aa][Tt][Hh]%/$gr_tl}; w=${w//%[Hh][Oo][Mm][Ee]%/$gr_tl};;
       esac
       w=${w//\\//}
@@ -3208,13 +3205,13 @@ guard_rule_credential_paths() {
             IFS=$gr_ifs
             [ -n "$ok" ] || continue
             if [ "$n" -ge "$k" ]; then
-              # A file of ~/.ssh or ~/.gnupg that holds no secret, named as itself (no glob): a public key, ssh's
-              # known hosts and configuration, gpg's public keyring and configuration. authorized_keys is named apart.
+              # A file of ~/.ssh or ~/.gnupg that holds no secret, named as itself (a glob is none of these names, and
+              # *.pub only names public keys): a public key, ssh's known hosts and configuration, gpg's public keyring
+              # and configuration. authorized_keys is named apart.
               if [ "$n" -eq 2 ]; then
                 last=${!#}
                 case $ep:$last in
                   .ssh:*.pub) continue;;
-                  *:*[*?[]*) ;;
                   .ssh:known_hosts|.ssh:known_hosts.old|.ssh:config) continue;;
                   .gnupg:pubring.kbx|.gnupg:pubring.gpg|.gnupg:gpg.conf|.gnupg:gpg-agent.conf|.gnupg:dirmngr.conf|.gnupg:trustdb.gpg) continue;;
                   .ssh:authorized_keys|.ssh:authorized_keys2) gr_ak=1;;
@@ -3250,7 +3247,7 @@ guard_rule_credential_paths() {
           gr_why="this command gives ssh a key of ~/.ssh/ (SSH keys) in a home folder (ssh -i, scp -i, GIT_SSH_COMMAND, core.sshCommand or rsync -e), so it would log in to another machine as the human, with the human's key: a credential the kit's settings keep from Claude's file tools, and the guard from every command. Nothing ran. If the task needs that login, ask the human to run it, or to load the key into ssh-agent (ssh-add), after which ssh finds it with no path in the command."
         elif [ -n "$gr_place" ]; then
           x=" in a home folder"; [ "$gr_place" != '/proc/*/environ' ] || x=
-          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). The guard reads the command's text, not what a program does with the file, so it refuses every command that names the place but those below. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; ssh-keygen making a new key; a public key (*.pub), ~/.ssh/known_hosts and ~/.ssh/config; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), xargs, read or eval), as does a path in a quoted commit message, pull request title or body, or uak msg."
+          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). The guard reads the command's text, not what a program does with the file, so it refuses every command that names the place but those below. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; ssh-keygen making a new key; a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), >( ), xargs, read or mapfile), as does a path in a quoted commit message, pull request title or body, or uak msg."
         elif [ -n "$gr_anc" ] && [ "$b" = 1 ] && [ "$gr_stage" = 1 ]; then
           case $gr_anc in home|proc) [ -z "$gr_s1$gr_s1c" ] || gr_why=1;; *) gr_why=1;; esac
         elif [ -n "$gr_anc" ] && [ "$b" = 1 ]; then
