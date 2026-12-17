@@ -1,10 +1,7 @@
-# measured 2026-12-17 50090094279
-# rule: max x 1.25 rounded up; maxima linux 16.8 s (suite (ubuntu-latest, 4)), windows 191.3 s (windows (1)) for the 7 cases
-# of that run; macOS not measured in a pull request's runs.
-# the reject's round adds 2 cases and 7 adoption runs (the interrupted case stops at each step, then a fresh adoption of a fixed
-# project and a bounded and a skipped check). Here (Jetson, load 1) the file went from about 29 s to 93 s.
-# linux: 16.8 x 93 / 29 = 54 s, so 68 by the rule; ci 90 covers macOS, slower than Linux and not measured
-# windows: the interrupted case stops at 3 steps there (5 runs, was 3) and the TERM case does not run: about +2 runs of the
-# team project (2 x 15 s) and 2 runs of a small one with npm (2 x 20 s): 191 + 70 = 261, x 1.25 = 327
+# measured 2026-12-17 50115650678
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 66.7 s (50115650678), windows 421.2 s (50115650678); macOS not measured in the runs read: ci is the larger of the Linux rule (84) and a margin for macOS (90)
+# linux: suite (ubuntu-latest, 4), 17:36:12.9 to 17:37:19.5, the 9 cases of the reject's round (the run before, 50090094279,
+# took 16.8 s for 7 cases); windows: windows (1), 17:36:08.3 to 17:43:09.4 (the interrupted case stops at 3 steps there, the
+# TERM case does not run)
 ci 90
-windows 330
+windows 527
