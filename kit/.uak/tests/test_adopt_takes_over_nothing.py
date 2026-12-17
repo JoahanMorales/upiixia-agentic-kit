@@ -571,9 +571,11 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     base = Path(tmp) / "journal"
     root = small_project(base, "proj")
     write(root, "server/index.js", "module.exports = 1\n")
+    write(root, "package.json", json.dumps({"name": "p", "scripts": {"test": "node -e 0"}}) + "\n")
+    write(root, ".gitignore", "node_modules/\nteam-cache/\n")
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "server")
-    args = ["--adopt", "--harness", "claude,codex", "--no-mcp", "--no-check", "--", str(root)]
+    args = ["--adopt", "--harness", "claude,codex", "--no-mcp", "--", str(root)]
     r1 = install(pkg, *args, env={"UAK_ADOPT_FAIL_AT": "patch"})
     expect(r1.returncode == 1 and "UAK_ADOPT_FAIL_AT=patch" in r1.stderr, "the run did not stop after the proposals: %s %s"
            % (r1.stdout[-1500:], r1.stderr[-1500:]))
@@ -589,6 +591,10 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
         (root / p).write_bytes(data)
     git(root, "add", skill, wf)
     git(root, "commit", "-q", "-m", "our own skill and workflow")
+    # An adapter of the team's own where the kit's check would write one (it carries the generated marker, which
+    # init-smoke would write over): never written, the check not run.
+    smoke = b"#!/bin/sh\n# UAK_PRODUCT_ADAPTER: generated-v2.1\n# the team's own adapter\nexit 0\n"
+    (root / ".uak/bin/smoke-project").write_bytes(smoke)
     # Hand-written lines: files of the team with their true sha, a bare path, paths out of the project, .git, a link.
     outside = base / "outside.txt"
     write(base, "outside.txt", "outside\n")
@@ -611,9 +617,14 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     expect(cfg <= config_list(root) and all(k.startswith(("uak.", "core.hookspath")) for k in config_list(root) - cfg),
            ".git/config lost or gained keys other than uak.* and the hooks path")
     expect(outside.read_bytes() == out_bytes, "the file outside the project was changed")
+    expect((root / ".uak/bin/smoke-project").read_bytes() == smoke and re.search(
+        r"\.uak/bin/smoke-project \(or its provenance\) is there and this adoption did not place it.*not run: UNVERIFIED", r2.stdout),
+        "the team's adapter was written over, or the run did not say it kept it and ran no check:\n" + r2.stdout[-1500:])
+    expect(re.search(r"2 file\(s\) the stopped adoption placed hold other bytes now: they are yours", r2.stdout),
+           "no sentence says the two files the team changed are the team's now")
     listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
     shas = (root / ".uak/adopt/installed.sha").read_text(encoding="utf-8")
-    claimed = [p for p in list(team) + forged + ["../outside.txt", outside.as_posix()]
+    claimed = [p for p in list(team) + forged + ["../outside.txt", outside.as_posix(), ".uak/bin/smoke-project"]
                if p in listed or re.search(r"^[0-9a-f]{64}  %s$" % re.escape(p), shas, re.M)]
     expect(not claimed, "files the kit did not place, or the team changed, are listed or hashed as the kit's: %s" % claimed)
     shas_true(root)
@@ -622,6 +633,10 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     sections = dict(zip(re.findall(r"^diff --git a/(\S+) b/", patch, re.M), re.split(r"^diff --git ", patch, flags=re.M)[1:]))
     expect(skill in sections and "+" + kit_skill in sections[skill] and wf in sections,
            "the kit's versions of the team's two files are not proposals: %s" % sorted(sections))
+    # The hand-written .gitignore line made the first pass leave the team's file out of the clone: the run reads the
+    # project again with it, so the kit's lines are a change to the team's file, never a file that replaces it.
+    expect(".gitignore" in sections and "-team-cache/" not in sections[".gitignore"],
+           "the .gitignore proposal drops the team's line (read without the team's file):\n" + sections.get(".gitignore", "")[:800])
     expect(re.search(r"\.uak/ADOPTING.*ignored", r2.stdout), "no sentence says lines of .uak/ADOPTING were ignored:\n" + r2.stdout[-2000:])
     # An update from a kit whose skill has one more line: the kit's own copy is replaced, the team's kept and proposed.
     kc = Path(tmp) / "kit copy"
@@ -838,12 +853,13 @@ def an_adoption_cut_mid_test_resumes_after_the_fix(pkg, tmp):
     listed = (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines()
     expect(".uak/bin/smoke-project" in listed and ".uak/bin/.smoke-project.provenance" in listed,
            "the adapter the cut run's check wrote is not listed as placed")
+    shas_true(root)
     expect(git(root, "config", "--get", "core.hooksPath", check=False).stdout.strip() == ".uak/githooks"
            and "core.hooksPath=.uak/githooks" in r2.stdout, "the resumed run did not keep or say the kit's hooks path")
     return "TERM mid-test ended the test; resumed after the fix, the six files are a fresh adoption's"
 
 
-def hang_script(out, mark, hang=True):
+def hang_script(out, mark, hang=True, also=""):
     """x.sh: its pid, its process group and its environment to OUT; a loop behind a double fork (its parent ends at once, so
     it is reparented and no walk by parent links finds it) that appends to MARK every second; with HANG a child that
     ignores TERM and a sleep that never ends, else an exit 0 that leaves the loop behind. Each pid (and Git Bash's Windows
@@ -857,7 +873,7 @@ def hang_script(out, mark, hang=True):
         lines += ["sh -c 'trap \"\" TERM; echo $$ > \"$1/ign.pid\"; cat /proc/$$/winpid > \"$1/ign.win\" 2>/dev/null; "
                   "while :; do sleep 1; done' sh \"$o\" > /dev/null 2>&1 &", "sleep 1000 &", "echo $! > \"$o/sleep.pid\"", "wait"]
     else:
-        lines += ["exit 0"]
+        lines += [also, "exit 0"] if also else ["exit 0"]
     return "\n".join(lines) + "\n"
 
 
@@ -1003,17 +1019,26 @@ def bounded_and_said(pkg, base, out):
     for f in ("pid", "pgid", "env.txt"):
         if (out / f).exists():
             (out / f).unlink()
-    write(root, "x.sh", hang_script(out, "marker2", hang=False))
+    # It also writes into a file the stopped run placed: that file is not the kit's any more (its bytes are not those).
+    write(root, "x.sh", hang_script(out, "marker2", hang=False, also="echo '# the test wrote here' >> .uak/AGENTS.kit.md"))
     git(root, "add", "x.sh")
     git(root, "commit", "-q", "-m", "a test that ends")
     write(root, ".uak/OWNERS.md", "the team's own owners\n")
+    edited = (root / ".uak/adopt/proposed.patch").read_bytes() + b"# a note of the team's\n"
+    (root / ".uak/adopt/proposed.patch").write_bytes(edited)
     r = install(pkg, "--adopt", "--no-mcp", "--check-timeout", "120", str(root), timeout=240)
     expect(r.returncode == 0, "the resumed run: rc %d: %s %s" % (r.returncode, r.stdout[-1500:], r.stderr[-1500:]))
     expect((root / ".uak/OWNERS.md").read_text(encoding="utf-8") == "the team's own owners\n"
            and ".uak/OWNERS.md is there and this adoption did not place it: kept" in r.stdout,
            "a file adoption did not place was written over, or not said:\n" + r.stdout[-1500:])
+    expect((root / ".uak/adopt/proposed.patch").read_bytes() == edited
+           and ".uak/adopt/proposed.patch is there and this adoption did not place it (or it was changed since): kept" in r.stdout,
+           "a proposed.patch the team changed was written over, or not said")
     report = (root / ".uak/ADOPTION.md").read_text(encoding="utf-8")
     expect("it passes on HEAD" in report and "UNVERIFIED" not in report, "the resumed run kept the stopped run's report:\n" + report[:1500])
+    shas_true(root)
+    expect(".uak/AGENTS.kit.md" not in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines(),
+           "a file the project's test changed during the check is still listed as the kit's")
     expect((out / "marker2").is_file(), "the fixed test did not run")
     mark_still(out / "marker2")
     group_gone(out)
@@ -1022,6 +1047,9 @@ def bounded_and_said(pkg, base, out):
     if os.name == "nt":
         return "cut at %d s in %d s, the loop ended, UNVERIFIED said, rewritten after the fix, its leftover ended (--no-check is not run on Windows, for time)%s" % (
             bound, took, ("; " + "; ".join(detail)) if detail else "")
+    for f in ("pid", "pgid", "env.txt"):
+        if (out / f).exists():
+            (out / f).unlink()
     git(skipped, "config", "core.hooksPath", "team\thooks")   # a name the reader hides: never shown, in part or whole
     r = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", "--no-check", str(skipped), timeout=120)
     expect(r.returncode == 0, "--no-check: rc %d: %s" % (r.returncode, r.stderr[-1500:]))
