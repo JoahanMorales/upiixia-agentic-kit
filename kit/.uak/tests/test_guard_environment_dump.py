@@ -171,6 +171,8 @@ DUMPS = [
     # A command read as code (a pipe into a shell at the end of a line) keeps \n as the payload wrote it.
     ("ls | bash " + NL + "cat <<-EOF" + NL + "\tenv" + NL + "\tEOF" + NL + "set", SHELL),
     ("ls | bash " + NL + "cat <<EOF | bash" + NL + "env" + NL + "EOF", ENV),
+    ("cat <<EOF" + NL + "x" + NL + "EOF" + NL + "bash <<A" + NL + "env" + NL + "A", ENV),
+    ("ls | bash " + NL + "cat <<'EOF'" + NL + "x" + NL + "EOF" + NL + "env", ENV),
 ]
 # Review of round 1: a redirection glued to its descriptor (2>&1, 2>/dev/null, 1>x) was read as the command env would
 # run or the name given. Each dump × each form of redirection (after it, the target glued or the next word) × nothing
