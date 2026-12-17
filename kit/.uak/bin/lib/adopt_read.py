@@ -561,7 +561,7 @@ def _git(root, *args):
     above ROOT is a ceiling (GIT_CEILING_DIRECTORIES), so Git looks for a repository in ROOT only, never above it,
     and still refuses one another user owns. `-c core.fsmonitor=` keeps the index's fsmonitor program from starting
     (the only program those commands could start)."""
-    program, ceiling, env = _git_program(root), _GITDIR.get(root), _git_env()
+    program, ceiling, env = _git_program(root), _GITDIR.get(root) or "", _git_env()
     if not program or not ceiling:
         return 1, b""  # no git dir checked here yet: Git is not asked
     env["GIT_CEILING_DIRECTORIES"] = ceiling

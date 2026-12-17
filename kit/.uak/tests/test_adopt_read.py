@@ -1429,6 +1429,7 @@ def canary_fixtures(s, u):
         ("an environment value with a password in a URL", workflow("DATABASE_URL=postgres://user:%s@db/x npm test" % u), None,
          ['"DATABASE_URL=UAK_HIDDEN npm test"']),
         ("an environment value", workflow("API_KEY=%s pytest -q" % u), None, ['"API_KEY=UAK_HIDDEN pytest -q"']),
+        ("an environment value with a plain name", workflow("CONN=%s go test ./..." % u), None, ['"CONN=UAK_HIDDEN go test ./..."']),
         ("env before a command", workflow("env TOKEN=%s go test ./..." % u), None, ['"env TOKEN=UAK_HIDDEN go test ./..."']),
         ("a bearer header", workflow('curl -sf -H "Authorization: Bearer %s" https://api.example.com/deploy' % u), None,
          ["curl -sf -H UAK_HIDDEN https://api.example.com/deploy"]),
@@ -1479,8 +1480,9 @@ def canary_fixtures(s, u):
                        "pom.xml": "<project>%s</project>" % s, "build.gradle": "// %s\n" % s, "main.go": "package main\n"}, None,
          ['"go test ./..."']),
         ("file and folder names", {"migrations/%s.sql" % s: "x\n", "%s/app.py" % s: "x\n", ".gitignore": "%s-build/\n" % s,
-                                   "%s-build/x.txt" % s: "x\n", "pnpm-workspace.yaml": "packages:\n  - '%s'\n" % s}, None,
-         ["migrations/UAK_HIDDEN.sql", '"UAK_HIDDEN/"']),
+                                   "%s-build/x.txt" % s: "x\n", "pnpm-workspace.yaml": "packages:\n  - '%s'\n" % s,
+                                   "%s/pytest.ini" % s: "[pytest]\n"}, None,
+         ["migrations/UAK_HIDDEN.sql", '"UAK_HIDDEN/"', '"pytest UAK_HIDDEN"']),
         ("agent files and a template", {"AGENTS.md": s, "CLAUDE.md": u, ".github/pull_request_template.md": s + u, "a.py": "x\n"},
          None, ['"AGENTS.md"']),
         ("a remote with credentials", {"a.py": "x\n"}, remote("https://%s@github.com/acme/shop.git" % u), ['"slug": "acme/shop"']),
@@ -1505,7 +1507,9 @@ def a_secret_never_reaches_the_answer(tmp):
         else:
             folder = project(tmp, "canary-%d" % i, files, hook=())
             steps(folder)
-        text, _ = run_clean(folder, label)
+        text, found = run_clean(folder, label)
+        for test in found["tests"]:
+            assert test["hidden"] is ("UAK_HIDDEN" in test["command"]), "%s: `hidden` says what was hidden: %r" % (label, test)
         for needle in (s, u, s[4:16], u[3:]):
             assert needle not in text, "%s: a canary is printed:\n%s" % (label, text[:3000])
         for want in wanted:
