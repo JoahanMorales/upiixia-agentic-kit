@@ -2703,9 +2703,9 @@ UAK_SEGMENTS
 # command has a cd, pushd or -C). A command that stage 1 clears starts no process more than before; only past it come
 # gr_words (UAK-375) and stage 2, which decides. The test turns both early clearances off in a copy of the guard and
 # checks that every answer stays the same (stage_one_never_clears_what_stage_two_refuses). Measured on a slow ARM Linux
-# machine (2026-12-17, 200 calls each, medians; round 1 of this rule, then this one): git status 27.4, then 29.5 ms;
-# cd ~/proj && npm test | tail -3 39.2, then 37.1 ms (a part that starts no place is skipped at once); cat ~/.ssh/id_rsa
-# 67.8, then 70.3 ms. About 1.4 ms of it is bash parsing the longer function on every call (main: 23.0 ms).
+# machine (2026-12-17, 200 calls each, medians; round 1 of this rule, then this one): git status 27.8, then 29.3 ms;
+# cd ~/proj && npm test | tail -3 39.3, then 37.0 ms (a part that starts no place is skipped at once); cat ~/.ssh/id_rsa
+# 68.4, then 70.8 ms. About 1.4 ms of it is bash parsing the longer function on every call (main: 23.0 ms).
 guard_rule_credential_paths() {
   local v=${ctw-$GR_RAW} r t x w c c0 c1 b cands cand np s n k j pi pc e kind ep ec ok dotok last nm val it= starts
   local W gr_l gr_q= gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
@@ -3247,7 +3247,7 @@ guard_rule_credential_paths() {
           gr_why="this command gives ssh a key of ~/.ssh/ (SSH keys) in a home folder (ssh -i, scp -i, GIT_SSH_COMMAND, core.sshCommand or rsync -e), so it would log in to another machine as the human, with the human's key: a credential the kit's settings keep from Claude's file tools, and the guard from every command. Nothing ran. If the task needs that login, ask the human to run it, or to load the key into ssh-agent (ssh-add), after which ssh finds it with no path in the command."
         elif [ -n "$gr_place" ]; then
           x=" in a home folder"; [ "$gr_place" != '/proc/*/environ' ] || x=
-          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). The guard reads the command's text, not what a program does with the file, so it refuses every command that names the place but those below. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; ssh-keygen making a new key; a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), >( ), xargs, read or mapfile), as does a path in a quoted commit message, pull request title or body, or uak msg."
+          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). The guard reads the command's text, not what a program does with the file, so it refuses every command that names the place but those below. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; ssh-keygen making a new key; a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), >( ), xargs, read or mapfile), as does a path in a quoted commit message, pull request title or body, or uak msg."   # kit-lint: ok (words of the sentence, not run)
         elif [ -n "$gr_anc" ] && [ "$b" = 1 ] && [ "$gr_stage" = 1 ]; then
           case $gr_anc in home|proc) [ -z "$gr_s1$gr_s1c" ] || gr_why=1;; *) gr_why=1;; esac
         elif [ -n "$gr_anc" ] && [ "$b" = 1 ]; then
