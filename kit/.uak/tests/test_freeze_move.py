@@ -13,7 +13,7 @@ extended the event to 07:00. That took a background `sleep 1900` firing `allow -
 fixture (`boss-fixture`), set only in the environment of the command that runs as the human."""
 import argparse
 import tempfile
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
@@ -32,8 +32,9 @@ def utc(epoch):
 
 
 def said(epoch):
-    """The UTC time as next says it: HH:MM, and :SS when the epoch (written by hand) has seconds."""
-    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M" + (":%S" if epoch % 60 else ""))
+    """The UTC time as next says it: HH:MM, and :SS when the epoch (written by hand) has seconds. Not fromtimestamp: on
+    Windows it refuses an epoch past the year 3000 (OSError 22, CI run 49964460457)."""
+    return (datetime(1970, 1, 1, tzinfo=timezone.utc) + timedelta(seconds=epoch)).strftime("%Y-%m-%d %H:%M" + (":%S" if epoch % 60 else ""))
 
 
 def both(out):
