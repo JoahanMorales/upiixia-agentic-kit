@@ -1,0 +1,4 @@
+# UAK-340: seven boards (real uak on local bare remotes: plan --check, publish, amend, claim, extend) and three
+# harness cases sourcing the engine in one bash; Linux local 36 s at --jobs 2 (2026-12-16), Windows estimated
+ci 60
+windows 260
