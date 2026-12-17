@@ -1,3 +1,4 @@
-# measured 2026-12-16 run 49893159229 (the first tip): Linux 12 s, Windows 92 s; macOS did not run on that pull request: its 20 is a guess
+# measured 2026-12-16 49902441214
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 15.9 s (49902441214), windows 111.5 s (49902441214); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (20)
 ci 20
-windows 93
+windows 140

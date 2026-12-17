@@ -1,3 +1,4 @@
-# measured 2026-12-16 49902557401: 34 s on Windows for 16 cases; the 18 cases now take 27 s locally (65 more refusals, about 4 s)
+# measured 2026-12-16 49923873491
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 12.0 s (49923873491), windows 25.7 s (49923873491); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (35)
 ci 35
-windows 60
+windows 33
