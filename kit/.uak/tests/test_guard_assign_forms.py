@@ -398,7 +398,7 @@ ARGS = [
     "printenv {N}",
     "unset {N}",
     "env -u {N} uak status",
-    "env | grep {N}",
+    "printf '%s' \"${N}\"",
     "echo ${N}",
     'test -n "${{N}:-}"',
     "declare -p {N}",
