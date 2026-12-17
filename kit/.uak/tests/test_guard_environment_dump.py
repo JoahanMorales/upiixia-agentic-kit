@@ -206,12 +206,13 @@ SECRETS = [
 ]
 # Review of round 2: a word that ends in KEY or TOKEN after one of these is a secret's name (APIKEY, AUTHTOKEN): each
 # prefix x KEY, TOKEN x upper, lower and camel case x echo, printf, printenv and declare -p. Read by one awk on both
-# paths alike (the short and the awk reading differ only for redirections), so these rows run on the short path.
-PREFIXES = ["API", "AUTH", "ACCESS", "SECRET", "PRIVATE", "SESSION", "REFRESH", "BEARER", "ID", "CLIENT", "MASTER",
+# paths alike (the short and the awk reading differ only for redirections), so these rows run on the short path. Named
+# with _: test_guard_rule_functions (which asks every module-level table of these files) leaves them out.
+_PREFIXES = ["API", "AUTH", "ACCESS", "SECRET", "PRIVATE", "SESSION", "REFRESH", "BEARER", "ID", "CLIENT", "MASTER",
             "SIGNING", "ENCRYPTION", "DEPLOY", "APP", "BOT", "WEBHOOK", "SSH", "GPG", "PGP", "JWT", "OAUTH", "CSRF", "XSRF",
             "LICENSE"]
-PREFIXED = [n for p in PREFIXES for k in ("KEY", "TOKEN") for n in (p + k, (p + k).lower(), p.lower() + k.capitalize())]
-PREFIXED_ROWS = [c.format(n) for n in PREFIXED for c in ("echo ${}", "printf '%s' \"${}\"", "printenv {}", "declare -p {}")]
+_PREFIXED = [n for p in _PREFIXES for k in ("KEY", "TOKEN") for n in (p + k, (p + k).lower(), p.lower() + k.capitalize())]
+_PREFIXED_ROWS = [c.format(n) for n in _PREFIXED for c in ("echo ${}", "printf '%s' \"${}\"", "printenv {}", "declare -p {}")]
 RUNS = [
     "env FOO=1 python3 app.py", "env -i PATH=/usr/bin make", "env -i bash --noprofile --norc", "env -u HOME ls",
     "env -C /tmp ls", "env --chdir=/tmp ls", "env -i", "env -i FOO=1", "printenv HOME", "printenv PATH HOME",
@@ -428,7 +429,7 @@ def a_secret_named_variable_is_refused(r):
     its output not sent to a program or a file: refused, saying why and a way out that works for that name (ask the
     human; never printenv NAME). When the awk that reads it fails, the command is refused, not let through."""
     n = refused(r, "secrets", [(c, SECRET) for c in SECRETS], also=(SECRET_WAY,), never=("printenv HOME", "read by its name"))
-    n += refused(r, "prefixed", [(c, SECRET) for c in PREFIXED_ROWS], also=(SECRET_WAY,), never=("printenv HOME",),
+    n += refused(r, "prefixed", [(c, SECRET) for c in _PREFIXED_ROWS], also=(SECRET_WAY,), never=("printenv HOME",),
                  paths=("short",))
     g = guard_copy(r, "t377-noawk")
     d = repo(r, "t377-noawk-repo")

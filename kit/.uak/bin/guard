@@ -2763,7 +2763,8 @@ strip_prose() {
 # hold none of the words below; gr_words (builtins up to SHORT) when one names a dump (env, set or ps as a word,
 # printenv, environ, export, declare, typeset, readonly, compgen), read again on the command without its redirections
 # when it holds < or > (builtins up to SHORT, one awk past it or with a here-document); one awk when they hold a
-# secret's word (KEY, TOKEN, SECRET, PASSW) with echo, print or declare, or env or ENV with a language's name.
+# secret's word (KEY, TOKEN, SECRET, PASSW) with echo, print or declare, or env (not in venv or .venv) or ENV with a
+# language's name.
 guard_rule_environment_dump() {
   local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct IFS=$' \t\n' gw
   local wb='[!A-Za-z0-9_.-]' we='[!A-Za-z0-9_-]'
@@ -2778,7 +2779,7 @@ guard_rule_environment_dump() {
       case "$t" in *printenv*|*declare*|*typeset*|*'$'*echo*|*'$'*print*|*echo*'$'*|*print*'$'*) x=1;; esac;;
   esac
   case "$t" in
-    *env*|*ENV*)
+    *environ*|*ENV*|*process.env*|*Bun.env*|*Deno.env*|*getenv*|*printenv*|*[!A-Za-z.]env*)   # not .venv, venv
       case "$t" in *py*|*node*|*deno*|*bun*|*ruby*|*irb*|*perl*|*php*|*awk*) x=1;; esac;;
   esac
   [ -n "$f$x" ] || return 0
