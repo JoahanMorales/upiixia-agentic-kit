@@ -3,5 +3,8 @@
 # windows from the same run's log, which the tool skips because the file failed there (one case, a CRLF checkout of
 # secret-scan, fixed after it): its first run of the 35 cases took 66 s (06:52:03 to 06:53:08 in windows (2)), so by
 # the rule 66 x 1.25 = 82.5, rounded up to 83 (it was 120, then 66 from run 49968515253 for the 26 cases of round 3)
-ci 40
-windows 83
+# round 6 (7 cases more, not measured on CI yet): 53 s here for the whole file against about 41 s for the 35 cases
+# before (x 1.3); estimate Linux 20.6 x 1.3 = 27 s, rule 34, kept at 45 for macOS (unmeasured); Windows 66 s plus
+# about 25 subprocess runs and 3 small repositories (about 0.8 s each there) = 86 s, rule 86 x 1.25 = 108
+ci 45
+windows 108
