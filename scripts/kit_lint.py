@@ -296,11 +296,9 @@ def ci_windows_seconds(test):
 # A test file over half of WINDOWS_BOUND_S cannot share a shard with anything else and one slow measurement turns it red:
 # the lint says to split it (UAK-150). These files are over and are not split yet: each entry says why and what follows.
 # Not a way to raise the limit: a new file over half is refused, and an entry whose file is not over half any more is
-# reported (so the list shrinks as files are split).
-HALF_BOUND_EXCEPTIONS = {
-    "test_merge_engine_policy": "905 s on Windows, 5 s over the limit: not split yet (a task of its own, outside UAK-150's paths); until then it takes a shard with little else",
-    "test_flaky_guard_race": "870 to 1363 s on Windows: twenty_runs_under_load, 60 runs under CPU hogs in one case. UAK-151 tried one case per kind with background jobs of the other kinds: lease alone took 862, 1175 and 1336 s, and the two files together 1700 to 1900 s against 1090 to 1580 s before, so no two-file split gets under 900 s; it needs a third file or fewer lease runs, a decision for a human",
-}
+# reported (so the list shrinks as files are split). Empty since 2026-12-17: with the bound at 45 minutes (half 1350 s) the
+# two entries were stale (test_flaky_guard_race 1278 s, test_merge_engine_policy 905 s) and the lint asked to remove them.
+HALF_BOUND_EXCEPTIONS = {}
 
 
 # The fixed portability set of the first tier (UAK-168): a pull request runs these on Windows whatever it changes (it runs no
@@ -465,12 +463,16 @@ def _split(tests, n, seconds=None):
 # and no split can put it under 25 (UAK-150 split it in two files). The longest shard must stay at or under WINDOWS_MARGIN of
 # the bound, so noise does not turn the job red: past it the matrix takes one more shard. 80 %, not 85 % (UAK-197): with the
 # table of 2026-11-25, 11 shards put the longest at 1445 of 1800 s (80.3 %) and 12 at about 1326 s; the whole matrix is then
-# 21 jobs. The lint prints the longest shard and its share (windows_shard_report).
+# 21 jobs. The lint prints the longest shard and its share (windows_shard_report). 45 minutes since 2026-12-17: the table
+# was full at 24 shards, the longest at 1438 of 1440 s (80 % of 1800), and the human raised the bound of a job by half
+# instead of the job cap (the suite's jobs too: 90 minutes, --bound 5100 in test.yml).
 WINDOWS_SETUP_S = 15
-WINDOWS_BOUND_S = 30 * 60
+WINDOWS_BOUND_S = 45 * 60
 WINDOWS_MARGIN = 0.80
 WINDOWS_MAX_SHARDS = 24   # 37 jobs a commit on main since the suite went to 6 shards a system on 2026-12-05 (33 with 4 shards, the cap the human set on 2026-12-05; 22 and 31 earlier the same day: the 22 reached 80.4 %; 20 and 29 since 2026-12-03: the 20 reached 81.3 %; 16 and 25 since 2026-12-01; 13 and 22 since 2026-11-24: the 13 were full
                           # at 1444 to 1445 s each): discover (1) + 6 shards x 2 OS (12) + these. Only the count the margin needs is used.
+                          # 2026-12-17: the 24 were full (1438 of 1440 s); the human raised WINDOWS_BOUND_S to 45 minutes, not this cap,
+                          # and the same table then needs 16 shards (29 jobs), the longest 2148 of 2700 s (79.6 %).
 
 
 

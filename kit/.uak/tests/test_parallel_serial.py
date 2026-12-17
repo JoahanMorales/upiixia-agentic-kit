@@ -1533,7 +1533,7 @@ def main():
         label, ",".join(map(str, seeds)), len(tasks), AGENTS, len(REVIEWERS), Path(__file__).name), flush=True)
     failed = None
     # UAK-438: a macOS job once printed its last seed line and then nothing for 24 minutes. Normal runs take 564 s at most (the timing
-    # file: ci 564, windows 311) and the step's own bound is 3300 s (--bound in test.yml): a hang is told by a traceback of every thread
+    # file: ci 564, windows 311) and the step's own bound is 5100 s (--bound in test.yml): a hang is told by a traceback of every thread
     # on stderr at 1500 s, then the run goes on (exit=False). A normal end cancels it.
     faulthandler.dump_traceback_later(1500, exit=False, file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="uak-parallel-serial-") as tmp:
