@@ -293,7 +293,96 @@ CHECKS = [
     "echo $MAX_TOKENS", "echo $MAX_OUTPUT_TOKENS", "echo $NUM_KEYS", "echo $TOKENS_PER_MINUTE", "echo $TOKEN_LIMIT",
     "echo $TOKEN_COUNT", "printenv MAX_TOKENS", "declare -p TOKEN_COUNT", "echo $SECRETARY_NAME", "echo $UNDERSECRETARY",
     "echo $SECRETION_RATE", "echo $maxTokens", "echo $SECRETIVE_MODE", "echo $SECRETLY", "echo $SECRETED",
-    "echo $SECRETING", "echo $MIN_TOKENS", "echo $N_KEYS", "echo $TOTAL_TOKENS",
+    "echo $SECRETING", "echo $MIN_TOKENS", "echo $TOTAL_TOKENS",
+]
+# Review of round 3. The rows of round 4 run on the short path (the awk readers they reach are the same on both
+# paths) and only where the shell is not Git Bash: Windows' share of the file stays as it was. Named with _, as above.
+_R4 = () if WINDOWS else ("short",)
+# KEY, KEYS, TOKEN or TOKENS is a number only right before or right after MAX, MIN, NUM, COUNT, TOTAL, LIMIT or PER,
+# or (KEYS, TOKENS) in a name that starts with MAX, MIN, NUM or TOTAL; never when another word of the name says
+# secret (a listed prefix such as API, AUTH or BOT, a word that ends in KEY or TOKEN after one, SECRET, PASSWORD).
+# N counts nothing (N8N). GITHUB_TOKEN_MAX passes: GITHUB is no listed prefix (the guard's comment says so).
+_R4_COUNTED = ["MAX_TOKENS", "MAX_OUTPUT_TOKENS", "MAX_NEW_TOKENS", "MAX_COMPLETION_TOKENS", "NUM_KEYS", "TOKEN_LIMIT",
+               "TOKEN_COUNT", "TOKENS_PER_MINUTE", "MAX_TOKEN", "MIN_OUTPUT_TOKENS", "NUM_PREDICT_TOKENS",
+               "TOTAL_PROMPT_TOKENS", "KEY_COUNT", "PER_TOKEN", "maxOutputTokens", "GITHUB_TOKEN_MAX"]
+_R4_SECRET_NAMES = ["N8N_ENCRYPTION_KEY", "N8N_API_KEY", "N8N_API_TOKEN", "RATE_LIMIT_BYPASS_TOKEN", "RATE_LIMIT_API_KEY",
+                    "MAX_RETRY_API_KEY", "PER_PAGE_TOKEN", "TOTAL_API_KEY", "N_STRIPE_API_KEY", "COUNT_API_KEY",
+                    "NUM_AUTH_TOKEN", "API_KEY_MAX", "SLACK_BOT_TOKEN_MAX", "SECRET_COUNT", "MAX_SECRET", "SECRET_N",
+                    "TOTAL_SECRETS", "MAX_PASSWORD", "PASSWORD_N", "N_KEYS", "N_TOKENS", "KEYS_N", "MAX_API_TOKENS",
+                    "API_MAX_TOKENS", "COUNT_OUTPUT_TOKENS", "LIMIT_OUTPUT_TOKENS", "PER_OUTPUT_TOKENS",
+                    "MAX_OUTPUT_TOKEN", "MAX_FOO_TOKEN", "TOKEN_FOO_LIMIT", "AUTH_TOKEN_COUNT", "MAX_APIKEY",
+                    "TOKEN_LIMIT_PASSWORD", "MAX_TOKENS_SECRET", "CLIENT_TOKEN_LIMIT", "maxApiTokens", "MAXX_TOKEN"]
+_R4_COUNTED_ROWS = [c.format(n) for n in _R4_COUNTED for c in ("echo ${}", "printenv {}")]
+_R4_SECRET_ROWS = [c.format(n) for n in _R4_SECRET_NAMES for c in ("echo ${}", "printenv {}")]
+# A here-document's body, read alike for every form of its delimiter: an interpreter's body is its code, a shell's
+# body is shell, any other command's body is not read (review of round 3: <<'EOF' read python's body as shell).
+_DELIMS = ["<<EOF", "<<'EOF'", '<<"EOF"', "<<-EOF", "<< EOF", "<<" + B + "EOF", "<<- 'EOF'"]
+
+
+def _heredoc(head, op, *lines):
+    tab = "\t" if "-" in op else ""
+    return NL.join([head + " " + op] + [tab + x for x in lines] + [tab + "EOF"])
+
+
+_R4_HD_PASS = [_heredoc(h, op, *body) for op in _DELIMS for h, body in (
+    ("python3 -", ('env = dict(A="1")', "print(env)")), ("cat", ("env",)), ("cat > f.txt", ("printenv", "set")),
+    ("node -", ("const env = {A: 1}", "console.log(env)")), ("ruby", ("env = 1", "puts env")),
+    ("perl", ("my $env = 1;", "print $env;")), ("php", ("<?php $env = 1; echo $env;",)),
+    ("python3", ("import os", "env = os.environ.get('HOME')", "print(env)")))]
+_R4_HD_CODE = [_heredoc(h, op, *body) for op in _DELIMS for h, body in (
+    ("python3 -", ("import os", "print(os.environ)")), ("node -", ("console.log(process.env)",)),
+    ("ruby", ("puts ENV.to_h",)), ("perl", ("print %ENV;",)), ("php", ("<?php print_r(getenv());",)))]
+_R4_HD_SHELL = [_heredoc(h, op, "env") for op in _DELIMS for h in ("bash", "sh -s")]
+# A shell word that is only an argument on the line of a here-document does not make its body shell (review of
+# round 3: a commit or pull request body with a line "env" was refused); the command that receives the here-document,
+# or a program its output is piped into, does (sudo bash <<EOF and cat <<EOF | sudo sh -s are refused before this
+# rule reads them, as every sudo: doas stands for them here).
+_R4_ARG_SHELL = [
+    'git commit -m "bash fix" -m "$(cat <<' + "'EOF'" + NL + "use env" + NL + "env" + NL + "EOF" + NL + ')"',
+    "gh pr create --title 'bash env' --body \"$(cat <<'EOF'" + NL + "Summary" + NL + "env" + NL + "EOF" + NL + ')"',
+    "cat bash <<EOF" + NL + "env" + NL + "EOF", "echo sh <<EOF" + NL + "env" + NL + "EOF",
+    "grep -r bash . <<EOF" + NL + "env" + NL + "EOF", "git commit -F - <<'EOF'" + NL + "sh: env is refused" + NL + "env" + NL + "EOF",
+    "cat <<EOF > run.sh" + NL + "#!/bin/bash" + NL + "env" + NL + "EOF" + NL + "chmod +x run.sh",
+    "tee notes.txt <<'EOF' | grep -c bash" + NL + "env" + NL + "EOF",
+    "cat <<'EOF' > run.sh" + NL + "#!/bin/bash" + NL + "env" + NL + "EOF" + NL + "chmod +x run.sh",
+]
+# << inside quotes is no here-document: the lines after it are read.
+_R4_QUOTED_OPERATOR = ["echo 'cat <<EOF'" + NL + "env", 'git commit -m "a <<EOF b"' + NL + "env",
+                       'echo "x <<EOF"; env', "x=$(bash <<'EOF'" + NL + "env" + NL + "EOF" + NL + ")"]
+_R4_RECEIVER_SHELL = [h + NL + "env" + NL + "EOF" for h in (
+    "bash <<EOF", "doas bash <<EOF", "env bash <<EOF", "cat <<EOF | bash", "cat <<EOF | doas sh -s", "bash -x <<'EOF'",
+    "/bin/sh <<EOF", "ssh host bash <<EOF", "ssh -p 22 host 'bash -s' <<EOF", "doas -u root bash <<EOF",
+    "nice -n 5 bash <<EOF", "FOO=1 bash <<EOF", "'bash' <<EOF", "cat <<EOF | xargs -I{} sh -c '{}'",
+    "cat <<EOF | tee log.txt | bash", "command bash <<'EOF'", "exec bash <<EOF", "time bash <<EOF", "timeout 5 bash <<EOF",
+    "cat <<EOF | env FOO=1 zsh", "busybox sh <<EOF", "ls && bash <<EOF", "bash <<EOF 2>&1 | tail")]
+# A string that only names the environment is no output of it (review of round 3); what a string interpolates is.
+_R4_STRINGS_PASS = [
+    "python3 -c \"raise KeyError('X not in os.environ')\"", "node -e \"throw new Error('set NODE_ENV in process.env')\"",
+    "python3 - <<'EOF'" + NL + "raise KeyError('X not in os.environ')" + NL + "EOF",
+    "node - <<'EOF'" + NL + "throw new Error('set NODE_ENV in process.env')" + NL + "EOF",
+    "python3 - <<EOF" + NL + "raise KeyError('X not in os.environ')" + NL + "EOF",
+    "python3 -c 'import os; assert \"A\" in os.environ, \"A missing from os.environ\"'",
+    "python3 -c 'raise RuntimeError(f\"set A first (os.environ)\")'", "python3 -c 'print(\"os.environ\")'",
+    "python3 -c \"print('it" + B + "'s os.environ')\"", "python3 -c 'print(\"\"\"os.environ\"\"\")'",
+    "node -e 'throw new Error(`no process.env here`)'", "ruby -e 'raise \"set X in ENV\"'",
+    "perl -e \"die 'set X in %ENV'\"", "php -r 'throw new Exception(\"set X in getenv()\");'",
+    "python3 -c 'print(f\"{{os.environ}}\")'", "python3 -c 'print(\"a" + B + "\"b\", \"os.environ\")'",
+    "python3 -c 'import os; print(os.environ[\"HOME\"], \"os.environ\")'",
+]
+_R4_STRINGS_CODE = [
+    "python3 -c 'import os; print(f\"{os.environ}\")'", "python3 -c \"import os; print(f'env: {dict(os.environ)}')\"",
+    "python3 -c 'import os; raise RuntimeError(f\"bad: {os.environ!r}\")'",
+    "python3 -c 'import os; print(f\"\"\"{os.environ}\"\"\")'", "python3 -c 'import os; print(rf\"{os.environ}\")'",
+    "python3 -c 'import os; print(f\"{ {**os.environ} }\")'",
+    "node -e 'console.log(`${JSON.stringify(process.env)}`)'",
+    "node -e 'throw new Error(`env: ${JSON.stringify(process.env)}`)'", "ruby -e 'puts \"#{ENV.to_h}\"'",
+    "ruby -e 'raise \"env: #{ENV.to_h}\"'", "perl -e 'print \"@{[ %ENV ]}\"'", "php -r 'echo \"env: {$_ENV}\";'",
+    "python3 -c \"import os; print('a', os.environ)\"", "python3 -c \"import os; print('it" + B + "'s'); print(os.environ)\"",
+    "python3 - <<'EOF'" + NL + "import os" + NL + "print(f\"{os.environ}\")" + NL + "EOF",
+    "node -e 'console.log(process[\"env\"], \"x\")'", "python3 -c 'import os; print(\"a\", os.environ, \"b\")'",
+    "python3 -c 'import os; print(\"it" + B + "\"s\", os.environ)'",
+    "python3 -c 'import os; x = \"unclosed; print(os.environ)'",
+    "node -e \"const s = 'process.env'; console.log(process.env)\"",
 ]
 
 
@@ -373,21 +462,21 @@ def refused(r, tag, rows, also=(), never=(), paths=ROW_PATHS):
     return len(rows) * len(paths)
 
 
-def passed(r, tag, rows):
+def passed(r, tag, rows, paths=ROW_PATHS):
     """Each command allowed with no question on every path, and answered as by the guard without the rule."""
     g = guard_copy(r, "t377-" + tag)
     w = guard_copy(r, "t377-%s-without" % tag, without=True)
     d = repo(r, "t377-%s-repo" % tag)
     bad = []
-    for path in ROW_PATHS:
+    for path in paths:
         got = answers(r, g, d, rows, path, tag + "-" + path)
         want = answers(r, w, d, rows, path, tag + "-without-" + path)
         for cmd, a, b in zip(rows, got, want):
             if kind(*a) != "allow" or a != b:
                 bad.append("%r (%s): %s %r, without the rule %s" % (cmd, path, kind(*a), a[2][-300:], kind(*b)))
     expect(not bad, "%d of %d not allowed as without the rule, the first: %s" % (
-        len(bad), len(rows) * len(ROW_PATHS), bad[:3]))
-    return len(rows) * len(ROW_PATHS)
+        len(bad), len(rows) * len(paths), bad[:3]))
+    return len(rows) * len(paths)
 
 
 def environment_dumps_are_refused(r):
@@ -398,6 +487,11 @@ def environment_dumps_are_refused(r):
     never read as the command env would run or the name given."""
     n = refused(r, "dumps", DUMPS, also=(WAY_NAME,))
     n += refused(r, "redirected", REDIRECTED, also=(WAY_NAME,))
+    # Round 4: a here-document's body by the command that receives it, for every form of its delimiter; << inside
+    # quotes; a string that interpolates the environment.
+    n += refused(r, "r4-code", [(c, CODE) for c in _R4_HD_CODE + _R4_STRINGS_CODE], also=(WAY_NAME,), paths=_R4)
+    n += refused(r, "r4-shell", [(c, ENV) for c in _R4_HD_SHELL + _R4_RECEIVER_SHELL + _R4_QUOTED_OPERATOR],
+                 also=(WAY_NAME,), paths=_R4)
     # Where the harness cannot ask, and through `guard check`: refused alike.
     g = guard_copy(r, "t377-check")
     d = repo(r, "t377-check-repo")
@@ -431,6 +525,8 @@ def a_secret_named_variable_is_refused(r):
     n = refused(r, "secrets", [(c, SECRET) for c in SECRETS], also=(SECRET_WAY,), never=("printenv HOME", "read by its name"))
     n += refused(r, "prefixed", [(c, SECRET) for c in _PREFIXED_ROWS], also=(SECRET_WAY,), never=("printenv HOME",),
                  paths=("short",))
+    n += refused(r, "r4-secrets", [(c, SECRET) for c in _R4_SECRET_ROWS], also=(SECRET_WAY,), never=("printenv HOME",),
+                 paths=_R4)
     g = guard_copy(r, "t377-noawk")
     d = repo(r, "t377-noawk-repo")
     shim = r.scratch / "t377-noawk-shim"
@@ -454,6 +550,7 @@ def env_that_runs_a_command_passes(r):
     it or measures it, a message that mentions these words, and each of these with a redirection: allowed, as without
     the rule."""
     n = passed(r, "runs", RUNS) + passed(r, "runs-redirected", PASS_REDIRECTED)
+    n += passed(r, "r4-pass", _R4_HD_PASS + _R4_ARG_SHELL + _R4_STRINGS_PASS, paths=_R4)
     # The command without its redirections is this rule's own reading: a rule before it (that read the words first)
     # and a rule after it (that reads the command and its words as given) are not changed by it.
     g = guard_copy(r, "t377-order")
@@ -477,7 +574,7 @@ def env_that_runs_a_command_passes(r):
 def checking_that_a_variable_is_set_passes(r):
     """The way out the refusals name, its other spellings, and a secret passed to a program (a pipe, a file, a header):
     allowed, as without the rule; and a command the rule does not read starts no more processes than without it."""
-    n = passed(r, "checks", CHECKS)
+    n = passed(r, "checks", CHECKS) + passed(r, "r4-counted", _R4_COUNTED_ROWS, paths=_R4)
     sys.path.insert(0, str(HERE))
     from test_v592 import bash_payload, bash_major, processes
     counted = []
