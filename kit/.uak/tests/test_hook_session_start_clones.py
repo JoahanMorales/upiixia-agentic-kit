@@ -729,6 +729,10 @@ TESTS += [a_child_the_listing_missed_dies_with_the_tree]
 # runner: pid, parent pid, name, alive or the exit code it ended with) and what runs under the test, at each case boundary,
 # right after each kill round, and whenever an ancestor ends (a thread looks every 0.5 s). A "PROBE ... ancestor ended"
 # line with an exit code of signal x 256 names the process and the second it was cut; the cases themselves are untouched.
+# Ruled out (reading start_kill_tree in kit/.uak/bin/hook, and three full-matrix runs of the branch, all green): the hook's kill
+# walk signals only pids listed under the job it started; no process group, no negative pid, no taskkill. So nothing in the
+# kit reaches the step's own shell. Next time: if "ancestor ended" names the step's shell or the runner with the exit code, the
+# runner or the OS ended it; if it names the test's own python, look at what ran under it in the "at that second" table.
 def windows_process_table():
     """pid -> (parent pid, exe name) from a Toolhelp snapshot of the Windows processes; {} on error."""
     import ctypes
