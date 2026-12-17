@@ -2816,7 +2816,7 @@ guard_rule_environment_dump() {
                     while (i <= n) {
                       s = i; while (i <= n && !br(i)) i++
                       tl = substr($0, s, i - s); i += br(i)
-                      if (HT[h]) sub(/^([ \t]|\\t)+/, "", tl)
+                      if (HT[h]) sub(/^[ \t]+/, "", tl)   # tabs of the payload are read as blanks
                       if (tl == HQ[h]) break
                     }
                   hn = 0; ln = m + 1; continue
