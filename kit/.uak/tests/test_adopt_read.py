@@ -1443,6 +1443,9 @@ def canary_fixtures(s, u):
         ("URLs with credentials", workflow("git clone https://%s:%s@github.com/a/b.git && git clone https://%s@github.com/a/c.git"
                                            % (u, u, s)), None, ["https://UAK_HIDDEN@github.com/a/b.git"]),
         ("a bearer word", workflow("echo Bearer %s" % u), None, ["echo Bearer UAK_HIDDEN"]),
+        ("a basic word", workflow("echo Basic %s" % u), None, ["echo Basic UAK_HIDDEN"]),
+        ("a named value in a quoted argument", workflow("curl -d 'api_key=%s' https://x.example.com" % u), None,
+         ["curl -d 'api_key=UAK_HIDDEN' https://x.example.com"]),
         ("a working directory", {".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - working-directory: %s\n"
                                                              "        run: npm test\n" % s,
                                  s + "/package.json": '{"scripts": {"test": "jest"}}', s + "/i.js": "x\n"}, None,
@@ -1638,6 +1641,7 @@ def history_and_configuration_from_outside_are_not_read(tmp):
                         ("home", "[include]\n\tpath = ~/x.config\n"),
                         ("conditional", "[includeIf \"onbranch:main\"]\n\tpath = %s\n" % config_string((away / "x.config").as_posix())),
                         ("relative", "[include]\n\tpath = ../../away/x.config\n"),
+                        ("prefix", "[include]\n\tpath = %(prefix)/etc/x.config\n"),
                         ("nested", "[include]\n\tpath = inside.config\n")):
         folder = small_repo(tmp, "inc-" + label)
         append_config(folder, text)
@@ -1648,6 +1652,13 @@ def history_and_configuration_from_outside_are_not_read(tmp):
         found, text_, bad = audited(tmp, folder, [away, home], {"HOME": str(home), "USERPROFILE": str(home)})
         assert found.get("git") == {"layout": "includes"} and found["remote"] is None and found["commits"] == 0, (label, found)
         assert found["incomplete"] == unread and s not in text_ and bad == [], (label, found["incomplete"], bad[:5])
+    if hasattr(os, "mkfifo"):  # listing the configuration opens no include, even started from inside the project
+        os.mkfifo(str(away / "fifo"))
+        folder = small_repo(tmp, "inc-fifo")
+        append_config(folder, "[include]\n\tpath = %s\n" % config_string((away / "fifo").as_posix()))
+        started = time.monotonic()
+        _, found = run(folder, cwd=str(folder))
+        assert found.get("git") == {"layout": "includes"} and time.monotonic() - started < 20, (found.get("git"), found["incomplete"])
     # an include inside ROOT is allowed, and still not read for the answer (includes are off)
     folder = small_repo(tmp, "inc-inside")
     (folder / ".git/inside.config").write_text('[remote "origin"]\n\turl = https://github.com/acme/%s.git\n' % s)
@@ -1693,8 +1704,9 @@ def history_and_configuration_from_outside_are_not_read(tmp):
 
 
 def git_names_the_git_dir_that_was_checked(tmp):
-    """Git's own answer (rev-parse --absolute-git-dir and --git-common-dir) must be the git dir checked inside ROOT; a
-    reading that disagrees (made here by changing what the reader resolved) reads nothing more."""
+    """Git's own reading (rev-parse --path-format=relative --git-dir --git-common-dir) must name the git dir and the
+    common dir checked inside ROOT; a reading that disagrees (made here by changing the common dir the reader
+    resolved) reads nothing more."""
     folder = small_repo(tmp, "agree", {"z.py": "z\n"})
     decoy = small_repo(tmp, "agree/decoy")
     script = Path(tmp) / "disagree.py"
@@ -1706,7 +1718,7 @@ def git_names_the_git_dir_that_was_checked(tmp):
         "real = m._git_layout\n"
         "def moved(root):\n"
         "    layout, gitdir, common, config = real(root)\n"
-        "    return (layout, 'decoy/.git', 'decoy/.git', config) if gitdir else (layout, gitdir, common, config)\n"
+        "    return (layout, gitdir, 'decoy/.git', config) if gitdir else (layout, gitdir, common, config)\n"
         "m._git_layout = moved\n"
         "sys.stdout.write(json.dumps(m.read(os.path.abspath(sys.argv[2]))))\n")
     done = subprocess.run([sys.executable, "-I", str(script), str(reader()), str(folder)], stdout=subprocess.PIPE,
@@ -1716,6 +1728,18 @@ def git_names_the_git_dir_that_was_checked(tmp):
     assert found.get("git") == {"layout": "mismatch"} and found["commits"] == 0, (found["git"], found["commits"], decoy.name)
     _, found = run(folder)
     assert found.get("git") == {"layout": "folder"} and found["commits"] == 1, found
+    # Git is never asked before the git dir is checked
+    module = load_reader(name="unchecked_reader")
+    assert module._git(str(folder), "rev-parse", "--git-dir") == (1, b""), "Git was run in ROOT before the check"
+    # a `.git` folder Git cannot open, inside another repository: Git never looks above ROOT for one
+    parent = small_repo(tmp, "parent", {"p.py": "p\n"})
+    git(parent, "remote", "add", "origin", "https://github.com/acme/parent.git")
+    inner = parent / "inner"
+    put(inner, {"a.py": "x\n"})
+    (inner / ".git").mkdir()
+    assert plain_git(inner, "rev-parse", "--git-dir").returncode == 0, "the fixture: plain Git finds the repository above"
+    _, found = run(inner)
+    assert (found.get("git"), found["commits"], found["remote"], found["incomplete"]) == ({"layout": "folder"}, 0, None, []), found
 
 
 SCANDIR_AUDIT = r'''

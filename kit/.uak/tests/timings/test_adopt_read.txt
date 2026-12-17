@@ -1,5 +1,10 @@
+# measured 2026-12-17 49968515253
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 11.9 s (49968515253), windows 52.4 s (49968515253); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (40)
+# estimated 2026-12-17: round 4 adds 9 cases (about 8 s here, mostly process starts); the 35 cases take 42 s here
+# against 31 s for the 26 measured above, so Linux about 16 s and Windows about 71 s at the same ratios; by the rule
+# windows 71 x 1.25 = 89, rounded to 90; ci stays at its entry (Linux 16 x 1.25 = 20 is below it; macOS not measured)
 # estimated 2026-12-16: the 19 cases took 8.5 s on Linux and 45 s on Windows (run 49936908869) and 18 s here;
 # the 26 cases take 31 s here (Linux about 16 s, Windows about 90 s at the same ratios, the new cases being mostly
 # process starts); macOS shares `ci`; rule: max x 1.25 rounded up, never less than max + 2 s
 ci 40
-windows 120
+windows 90
