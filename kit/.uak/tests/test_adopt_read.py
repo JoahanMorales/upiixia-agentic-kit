@@ -309,6 +309,11 @@ def own_hooks_and_managers_are_found(tmp):
     folder = project(tmp, "no-hooks", {"a.py": "x\n"}, hook=())
     _, found = run(folder)
     assert found["hooks"] == {"manager": "", "hooks_path": None, "own": [], "folder": "inside"}, "a sample hook is no hook: %r" % found["hooks"]
+    folder = project(tmp, "husky-shim", {".husky/pre-commit": "npm test\n", ".husky/_/pre-commit": "#!/bin/sh\n"}, hook=())
+    git(folder, "config", "core.hooksPath", ".husky/_")
+    _, found = run(folder)
+    assert found["hooks"] == {"manager": "husky", "hooks_path": ".husky/_", "own": [], "folder": "inside"}, \
+        "husky's generated shims are not hooks of the project's own: %r" % found["hooks"]
 
 
 def shared_files_follow_the_kits_list(tmp):
@@ -717,13 +722,13 @@ def dirty_means_tracked_files_only(tmp):
     check(True, "a tracked file is gone")
     git(folder, "checkout", "--", "b.py")
     check(False, "back")
-    # racy: same size, same time as the index recorded, but the index was written in that same tick
+    # racy: size and times (the change time too) exactly as the index records them, but the index was written in that
+    # same tick. Only an index written by hand holds the stat data of bytes it does not name.
     past = 1000000000 * 1000000000 + 123456789
-    os.utime(str(folder / "c.py"), ns=(past, past))
-    git(folder, "update-index", "--refresh")
     (folder / "c.py").write_text("C\n")
     os.utime(str(folder / "c.py"), ns=(past, past))
-    check(False, "a change Git cannot see either: size and time as recorded, the index written later")
+    write_index_as_is(folder, {"c.py": b"c\n"})
+    check(False, "a change Git cannot see either: size and times as recorded, the index written later")
     os.utime(str(folder / ".git/index"), ns=(past, past))
     check(True, "the index written in the same tick as the file: the bytes decide")
     git(folder, "checkout", "--", "c.py")
@@ -795,6 +800,31 @@ def write_index(folder, entries):
     (Path(folder) / ".git/index").write_bytes(body + hashlib.sha1(body).digest())
 
 
+def write_index_as_is(folder, older, index=None):
+    """A version 2 index of every tracked file with the stat data it has now (as Git records it: no device, inode or
+    owner on Windows), naming for each path in `older` the blob of those bytes instead of the file's own."""
+    entries = []
+    for line in git(folder, "ls-files", "-s", "-z").split("\0"):
+        if not line:
+            continue
+        meta, path = line.split("\t", 1)
+        mode, oid, _ = meta.split()
+        if path in older:
+            oid = hashlib.sha1(b"blob %d\0" % len(older[path]) + older[path]).hexdigest()
+        info = os.lstat(str(Path(folder) / path))
+        csec, cnsec = divmod(info.st_ctime_ns, 1000000000)
+        msec, mnsec = divmod(info.st_mtime_ns, 1000000000)
+        owner = (0, 0, 0, 0) if os.name == "nt" else (info.st_dev, info.st_ino, info.st_uid, info.st_gid)
+        dev, ino, uid, gid = (v & 0xFFFFFFFF for v in owner)
+        entries.append((path.encode(), struct.pack(">10I", csec & 0xFFFFFFFF, cnsec, msec & 0xFFFFFFFF, mnsec, dev, ino,
+                                                   int(mode, 8), uid, gid, info.st_size & 0xFFFFFFFF), oid))
+    body = b"DIRC" + struct.pack(">II", 2, len(entries))
+    for path, stat_data, oid in sorted(entries):
+        body += stat_data + bytes.fromhex(oid) + struct.pack(">H", min(len(path), 0xFFF)) + path
+        body += b"\0" * (8 - (62 + len(path)) % 8)
+    Path(index or Path(folder) / ".git/index").write_bytes(body + hashlib.sha1(body).digest())
+
+
 def an_index_path_out_of_the_project_counts_as_a_change(tmp):
     """An index entry "../outside.txt" (or, on Windows, one with a backslash) whose size, time and bytes match a file
     outside ROOT: the reader never looks there. The repository is a partial clone, so HEAD's tree is not compared."""
@@ -858,12 +888,12 @@ HOSTILE_JSON = [
     ("250 KB of digits as a version", '{"version": 1%s, "scripts": {"test": "jest"}}' % ("0" * 250000)),
     ("a huge exponent", '{"n": 1e999999999, "m": -1e-999999999, "scripts": {"test": "jest"}}'),
     ("duplicate keys", '{"scripts": {"test": "jest"}, "scripts": "x", "workspaces": 1, "workspaces": ["a"]}'),
-    ("NaN and Infinity", '{"n": NaN, "m": -Infinity, "o": Infinity}'),
+    ("NaN and Infinity", '{"n": NaN, "m": -Infinity, "o": Infinity, "scripts": {"test": "jest"}}'),
     ("UTF-16", '{"scripts": {"test": "jest"}}'.encode("utf-16")),
     ("UTF-16 without a BOM", '{"scripts": {"test": "jest"}}'.encode("utf-16-le")),
     ("invalid UTF-8", b'{"name": "\xff\xfe\xc3", "scripts": {"test": "\xed\xa0\x80"}}'),
     ("lone surrogates", '{"name": "\\ud800", "workspaces": ["\\ud800", "a\\udfff/*", "\\udc80x"],'
-                        ' "dependencies": {"\\ud800": "1"}}'),
+                        ' "dependencies": {"\\ud800": "1"}, "scripts": {"test": "jest"}}'),
     ("a NUL in a workspace", '{"workspaces": ["a\\u0000b", "pkgs/\\u0000*"]}'),
     ("a string", '"hello"'), ("a number", "42"), ("null", "null"), ("a list", '[{"scripts": {"test": "jest"}}]'),
     ("true", "true"), ("empty", ""), ("only a BOM", b"\xef\xbb\xbf"), ("truncated", '{"scripts": {"test": "je'),
@@ -881,6 +911,12 @@ HOSTILE_JSON = [
 ]
 
 
+# A workspace folder's package.json goes through the same parse as the root's; these kinds are tried there too.
+IN_A_WORKSPACE_TOO = ["nested arrays", "nested objects", "nested under dependencies", "250 KB of digits as a version",
+                      "UTF-16", "lone surrogates", "a string", "scripts as a string", "dependencies of the wrong types"]
+STILL_READ = ["250 KB of digits as a version", "a huge exponent", "NaN and Infinity", "lone surrogates", "name as a list"]
+
+
 def write_bytes(path, data):
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -888,10 +924,10 @@ def write_bytes(path, data):
 
 
 def hostile_package_json_never_stops_the_reader(tmp):
-    """Each package.json at the root and in a workspace folder (the two places it is parsed): exit 0, JSON, no
+    """Each package.json at the root (and some in a workspace folder, the other place one is parsed): exit 0, JSON, no
     traceback, nothing on stderr, and no part left unread (the parse itself gives its default)."""
     for i, (label, data) in enumerate(HOSTILE_JSON):
-        for place in ("root", "workspace"):
+        for place in ("root", "workspace") if label in IN_A_WORKSPACE_TOO else ("root",):
             folder = Path(tmp) / ("pj-%d-%s" % (i, place))
             put(folder, {"server/index.js": "x\n", "index.js": "x\n"})
             if place == "root":
@@ -901,6 +937,9 @@ def hostile_package_json_never_stops_the_reader(tmp):
                 write_bytes(folder / "server/package.json", data)
             _, found = run_clean(folder, "%s (%s)" % (label, place))
             assert found["incomplete"] == [], "%s (%s): a part was left unread: %r" % (label, place, found["incomplete"])
+            if label in STILL_READ:  # the rest of the file is read: its test script is found
+                want = "npm test" if place == "root" else "npm --prefix server test"
+                assert want in [t["command"] for t in found["tests"]], "%s (%s): %r" % (label, place, found["tests"])
     bom = Path(tmp) / "pj-bom"
     write_bytes(bom / "package.json", b"\xef\xbb\xbf" + b'{"scripts": {"test": "jest"}, "dependencies": {"express": "4"}}')
     put(bom, {"index.js": "x\n"})
@@ -968,6 +1007,7 @@ def hostile_files_of_every_kind_never_stop_the_reader(tmp):
         fifo = Path(tmp) / "fifos"
         put(fifo, {"index.py": "x\n", ".github/workflows/.keep": ""})
         for rel in TEXT_FILES + ["package.json"]:
+            (fifo / rel).parent.mkdir(parents=True, exist_ok=True)
             os.mkfifo(str(fifo / rel))
         _, found = run_clean(fifo, "each file a FIFO (opening one would wait for ever)", timeout=30)
         assert found["incomplete"] == [], found["incomplete"]
@@ -1032,6 +1072,11 @@ def the_reading_says_what_it_could_not_read(tmp):
     assert "SECRET" not in text
     got = load_setup(package).detect_project(srv, folder)
     assert got["repo"] == "" and got.get("incomplete") == ["reader"], got
+    spec = importlib.util.spec_from_file_location("broken_reader_all", str(package / ".uak/bin/lib/adopt_read.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    answer = module.read(folder)  # the function a caller imports never raises either
+    assert list(answer) == keys and answer["incomplete"] == ["reader"], answer
     package = broken_package(tmp, "dumps", "_read_all", how="dumps")
     text, found = run_clean(folder, "an answer JSON cannot write", package=package)
     assert found["incomplete"] == ["reader"] and list(found) == keys, found
@@ -1180,15 +1225,23 @@ def nothing_outside_the_project_is_listed_or_opened(tmp):
     found, text, bad = audited(tmp, folder, [away])
     assert found["commits"] == 1 and found["hooks"]["own"] == [] and found["hooks"]["folder"] == "outside", found
     assert bad == [] and not any(n in text for n in SECRET_NAMES), "the git dir outside ROOT was read: %r" % bad[:5]
+    # that index's own time is never looked at, so no recorded stat data is trusted: bytes the index does not name,
+    # with the size and times it records, still count (Git, trusting the index written later, says clean here)
+    (folder / "b.py").write_text("z\n")
+    write_index_as_is(folder, {"b.py": b"y\n"}, index=other / ".git/index")
+    assert run_clean(folder, "an index outside ROOT")[1]["dirty"] is True, "stat data from an index outside ROOT is not trusted"
     absolute = (away / "pkgs").as_posix()
     patterns = ["../*", "../away/pkgs/*", "../away/pkgs/zz-private-name", absolute + "/*", absolute + "/zz-private-name",
                 "pkgs/../../away/pkgs/*", "./../away/pkgs/*", "~/*", "\\\\server\\share\\*", "C:/*", "C:\\\\*", "..\\\\away\\\\*"]
     ws = Path(tmp) / "ws"
-    put(ws, {"package.json": json.dumps({"workspaces": patterns}), "pkgs/x/index.js": "x\n",
+    mirror = "/" + absolute.lstrip("/").split(":", 1)[-1].lstrip("/")  # the absolute path, inside ws once its "/" goes
+    put(ws, {"package.json": json.dumps({"workspaces": patterns + [mirror + "/*"]}), "pkgs/x/index.js": "x\n",
              "pnpm-workspace.yaml": "packages:\n" + "".join("  - '%s'\n" % p for p in patterns),
-             ".gitignore": "../away\n%s\n../away/pkgs/zz-private-name\n" % absolute})
+             ".gitignore": "../away\n../away/pkgs/zz-private-name\nC:\n",  # "/x" is anchored at ROOT: inside
+             mirror.lstrip("/") + "/zz-mirror/index.js": "x\n"})
     found, text, bad = audited(tmp, ws, [away])
-    assert [m["path"] for m in found["modules"]] == ["pkgs/"] and found["left_alone"] == [], found
+    assert not any("zz-mirror" in m["path"] for m in found["modules"]), "an absolute pattern is not a folder of ROOT: %r" % found["modules"]
+    assert "pkgs/" in [m["path"] for m in found["modules"]] and found["left_alone"] == [], found
     assert bad == [] and "zz-private-name" not in text, "a workspace pattern left the project: %r" % bad[:5]
     if not links_work(tmp):
         return
@@ -1249,6 +1302,79 @@ def dirty_sees_a_change_with_size_and_time_restored(tmp):
     assert (found["dirty"], found["dirty_unseen"]) == (False, ["index"]), found
 
 
+FAULTS = r"""
+import importlib.util, json, os, re, subprocess, sys
+spec = importlib.util.spec_from_file_location("faulty_reader", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+fault = sys.argv[3]
+def boom(*args, **named):
+    raise RecursionError("SECRET-fault")
+def proxy(real, **swap):
+    class Proxy:
+        def __getattr__(self, name):
+            return swap[name] if name in swap else getattr(real, name)
+    return Proxy()
+def lstat_failing(last):
+    return lambda path, *a, **k: boom() if os.path.basename(os.fsdecode(path)) == last else os.lstat(path, *a, **k)
+if fault in ("_github", "_gitlab", "_loose", "_value"):
+    setattr(module, fault, boom)
+elif fault == "gitignore":
+    real_read = module._read
+    module._read = lambda root, rel: boom() if rel == ".gitignore" else real_read(root, rel)
+elif fault == "open":
+    module.open = boom
+elif fault == "int":
+    module.int = boom
+elif fault == "listdir":
+    module.os = proxy(os, listdir=boom)
+elif fault == "lstat":
+    module.os = proxy(os, lstat=boom)
+elif fault.endswith("-lstat"):
+    module.os = proxy(os, lstat=lstat_failing(fault[:-6]))
+elif fault == "makefile":
+    module.re = proxy(re, search=lambda p, *a, **k: boom() if p == "(?m)^test:" else re.search(p, *a, **k))
+elif fault == "git":
+    module.subprocess = proxy(subprocess, run=boom)
+else:
+    raise SystemExit("unknown fault")
+sys.stdout.write(json.dumps(module.read(os.path.abspath(sys.argv[2]))))
+"""
+
+
+def a_parse_that_fails_anyway_gives_its_default(tmp):
+    """The guards no file content can reach today (a callee that raises: a parser, open, lstat, listdir, int, Git
+    itself) are reached by making that callee raise: the part is still read, with the default of what failed."""
+    folder = project(tmp, "faulty", {"package.json": '{"scripts": {"test": "jest"}}', "a.py": "x\n", "lib/x.py": "x\n",
+                                     "pnpm-workspace.yaml": "packages:\n  - 'lib'\n", ".gitignore": "coverage/\n",
+                                     "coverage/c.txt": "c\n", "Makefile": "test:\n\ttrue\n", ".gitlab-ci.yml": CI_PY,
+                                     ".github/workflows/ci.yml": CI_NODE, "Jenkinsfile": "sh 'make test'\n"})
+    os.utime(str(folder / "a.py"), (1000000000, 1000000000))  # stale: its bytes are hashed
+    script = Path(tmp) / "faults.py"
+    script.write_text(FAULTS)
+    checks = {
+        "_github": lambda f: [c["jobs"] for c in f["ci"] if c["kind"] == "github"] == [[]],
+        "_gitlab": lambda f: [c["jobs"] for c in f["ci"] if c["kind"] == "gitlab"] == [[]],
+        "_loose": lambda f: "jenkins" in [c["kind"] for c in f["ci"]] and "make test" not in [t["command"] for t in f["tests"]],
+        "_value": lambda f: True, "makefile": lambda f: True, "lstat": lambda f: True, "index-lstat": lambda f: True,
+        "gitignore": lambda f: "coverage/" not in f["left_alone"],
+        "open": lambda f: f["dirty"] is True and f["ci"][0]["jobs"] == [] and "npm test" not in [t["command"] for t in f["tests"]],
+        "int": lambda f: (f["commits"], f["dirty"], f["dirty_unseen"]) == (0, False, ["index"]),
+        "listdir": lambda f: "github" not in [c["kind"] for c in f["ci"]],
+        "pre-commit-lstat": lambda f: f["hooks"]["own"] == [],
+        "a.py-lstat": lambda f: f["dirty"] is True, "lib-lstat": lambda f: f["dirty"] is True,
+        "git": lambda f: (f["commits"], f["remote"], f["hooks"]["folder"]) == (0, None, None),
+    }
+    for fault, check in checks.items():
+        done = subprocess.run([sys.executable, "-I", str(script), str(reader()), str(folder), fault], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, timeout=60)
+        assert done.returncode == 0, "%s: the reading raised: %s" % (fault, done.stderr.decode(errors="replace")[-600:])
+        found = json.loads(done.stdout.decode())
+        assert found["incomplete"] == [], "%s: the part was left unread instead of taking the default: %r" % (fault, found["incomplete"])
+        assert check(found), "%s: %s" % (fault, json.dumps(found)[:1500])
+        assert b"SECRET" not in done.stdout
+
+
 TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, the_ci_command_comes_first,
          own_hooks_and_managers_are_found, shared_files_follow_the_kits_list, no_absolute_path_is_printed,
          setup_page_answers_as_before, a_project_s_own_programs_never_run, process_filters_never_run,
@@ -1258,7 +1384,8 @@ TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, 
          dirty_means_tracked_files_only, an_index_path_out_of_the_project_counts_as_a_change, a_quoted_command_is_text,
          hostile_package_json_never_stops_the_reader, hostile_files_of_every_kind_never_stop_the_reader,
          the_reading_says_what_it_could_not_read, hooks_outside_the_project_are_not_listed,
-         nothing_outside_the_project_is_listed_or_opened, dirty_sees_a_change_with_size_and_time_restored]
+         nothing_outside_the_project_is_listed_or_opened, dirty_sees_a_change_with_size_and_time_restored,
+         a_parse_that_fails_anyway_gives_its_default]
 
 
 def main():

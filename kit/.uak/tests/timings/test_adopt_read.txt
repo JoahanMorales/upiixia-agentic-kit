@@ -1,4 +1,5 @@
-# estimated 2026-12-16: the 11 first cases took 3 s on Linux and 19 s on Windows (run 49889608865) and 6 s here;
-# the 19 cases take 18 s here (three times as long); rule: max x 1.25 rounded up, never less than max + 2 s
-ci 25
-windows 90
+# estimated 2026-12-16: the 19 cases took 8.5 s on Linux and 45 s on Windows (run 49936908869) and 18 s here;
+# the 26 cases take 31 s here (Linux about 16 s, Windows about 90 s at the same ratios, the new cases being mostly
+# process starts); macOS shares `ci`; rule: max x 1.25 rounded up, never less than max + 2 s
+ci 40
+windows 120
