@@ -2680,323 +2680,384 @@ UAK_SEGMENTS
 # elsewhere. The text of a command that runs an interpreter is read whole, so a message in that same command that
 # mentions a place is refused with it.
 # Cost: first a look with builtins at check_bash's words of the command (ctw: quotes, backslashes and $'…' already read)
-# for a home folder, /proc, an absolute glob, a cd with no folder or .env with a sender; a command with none of them
-# starts no process more than before. Past that, gr_words (UAK-375) and builtins; an interpreter's text over 1024
-# characters is split by one tr.
+# for a home folder, /proc, an absolute glob, a cd with no folder or .env with a sender; then stage 1, the whole matching
+# below on those same words, with builtins only, more loosely (prose included, any variable as any name). A command
+# that stage 1 clears starts no process more than before; only past it come gr_words (UAK-375) and stage 2, which
+# decides; an interpreter's text over 1024 characters is split by one tr. Measured on a slow ARM Linux machine
+# (2026-12-16, 200 calls each, medians): git status 21.1 ms on main, 27.3 ms here (about 3 ms to parse this rule, the
+# rest UAK-375's search for guard_rule_* names, which the first rule pays).
 guard_rule_credential_paths() {
   local v=${ctw-$GR_RAW} r t x w c c0 c1 b cands cand np s n k j pi pc e kind ep ec ok dotok last nm val it= starts
   local W gr_l gr_q= gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
-  local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
+  local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
+  local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bx=0
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
-  local gr_pc='[();|&<>`"'"'"',]' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '
+  local gr_pc='[();|&<>`"'"'"',]' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
   gr_hv=${gr_hv//\\//}
   # 1. Nothing that can name a home folder, /proc, an absolute glob, a cd with no folder or .env with a sender: done.
   case "$v" in
     *'~'|*'~'[!0-9^~.]*|*HOME*|*USERPROFILE*|*[/\\][Hh][Oo][Mm][Ee]*|*[/\\][Uu][Ss][Ee][Rr][Ss]*|*/[Rr][Oo][Oo][Tt]*|*/[Pp][Rr][Oo][Cc]*) it=1;;
   esac
   if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
-  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[\ =@:]/*) it=1;; esac;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[\ =@:\(,\<\>\|\;\&\`]/*) it=1;; esac;; esac; fi
   if [ -z "$it" ]; then case "$v" in *.[Ee][Nn][Vv]*|*[*?[]*) case "$v" in *commit*|*gh*|*@*|*curl*|*wget*) it=1;; esac;; esac; fi
-  if [ -z "$it" ]; then
-    r=$v
-    while case "$r" in *cd*) true;; *) false;; esac; do
-      r=${r#*cd}; x=${r#"${r%%[! ]*}"}
-      case "$x" in ''|[\;\&\|\)\}\\-]*|"$NL"*) it=1; break;; esac
-    done
-  fi
+  r=$v
+  while case "$r" in *cd*) true;; *) false;; esac; do
+    r=${r#*cd}; x=${r#"${r%%[! ]*}"}
+    case "$x" in ''|[\;\&\|\)\}\\]*|"$NL"*|--|--[\ \;\&\|]*) it=1 gr_cd0=1; break;; esac
+  done
   [ -n "$it" ] || return 0
-  # 2. The words, one segment a line. Pass A: each segment's program, the .env file options, the folder of cd and -C;
-  # every word (and its path from that folder) goes to the queue gr_q as "KIND<TAB>TEXT" (KIND 0: a word, 1: a word of a
-  # program that reads whole folders, 2: a word of an interpreter's code).
-  gr_words
-  W=$GR_WORDS
   case $gr_f in *f*) ;; *) set -f;; esac
   shopt -q nocasematch && gr_nc=1
-  case "$GR_CMD" in *'$('*|*'`'*|*xargs*) gr_ls=;; esac
-  x=${GR_CMD//||/}; case "$x" in *'|'*) gr_ls=;; esac
   case "$GR_CMD" in *dotglob*|*GLOBIGNORE*) gr_dg=1;; esac
-  gr_wl=" ${W//$NL/ } "
-  t=$W$NL
-  while [ -z "$gr_why" ] && [ -n "$t" ]; do
-    gr_l=${t%%"$NL"*}; t=${t#*"$NL"}
-    c0= c1= x=
-    for w in $gr_l; do
-      case $w in [A-Za-z_]*=*) continue;; esac
-      [ -n "$c0" ] || c0=$w
-      case ${w##*/} in sudo|doas|env|nice|nohup|time|command|exec|builtin|stdbuf|ionice|timeout) x=1; continue;; esac
-      if [ -n "$x" ]; then case $w in -*|[0-9]*) continue;; esac; fi
-      c1=${w##*/}; break
-    done
-    [ -n "$c0" ] || continue
-    case $c0 in test|'['|'[[') continue;; ls) [ -z "$gr_ls" ] || continue;; esac
-    for w in $gr_l; do
-      case ${w##*/} in python|python[0-9]*|pypy*|py|node|nodejs|deno|bun|perl|perl[0-9]*|ruby|irb|php|php[0-9]*|lua|lua[0-9]*|luajit|Rscript|R|julia|osascript|pwsh|powershell|powershell.exe|awk|gawk|mawk|nawk|busybox|sed|gsed|tclsh|wish|groovy|swift|ts-node|tsx|jshell|sqlite3|watch|tmux|screen|su|script) gr_code=1;; esac
-    done
-    gr_bulk= gr_ek= gr_gc= gr_want= gr_skip= gr_sb= gr_cx=
-    case $c1 in
-      tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_bulk=1;;
-      find) case " $gr_l " in *' -exec'*|*' -ok '*|*' -okdir '*) gr_bulk=1;; esac;;
-    esac
-    case $c1 in git|git.exe) gr_ek=git;; gh|gh.exe) gr_ek=gh;; curl|curl.exe|wget|wget.exe) gr_ek=up;; esac
-    b=0; [ -z "$gr_bulk" ] || b=1
-    for w in $gr_l; do
-      # .env as the file of an option that sends or commits it (gr_ek: git commit, gh, curl or wget), or an @file.
-      gr_ev=
-      if [ -n "$gr_want" ]; then gr_ev=$w; gr_want=
-      elif [ -n "$gr_skip" ]; then gr_skip=
-      else
-        case $gr_ek in
-          git)
-            if [ -z "$gr_gc" ]; then [ "$w" != commit ] || gr_gc=1
-            else
-              case $w in
-                --) gr_gc=;;
-                --fil|--file|--te|--tem|--temp|--templ|--templa|--templat|--template) gr_want=1;;
-                --fil=*|--file=*|--te=*|--tem=*|--temp=*|--templ=*|--templa=*|--templat=*|--template=*) gr_ev=${w#*=};;
-                --*) ;;
-                -?*)
-                  x=${w#-}
-                  while [ -n "$x" ]; do
-                    c=${x:0:1}; x=${x:1}
-                    case $c in
-                      F|t) if [ -n "$x" ]; then gr_ev=$x; else gr_want=1; fi; break;;
-                      m|C|c) [ -n "$x" ] || gr_skip=1; break;;
-                      S|u) break;;
-                    esac
-                  done;;
-              esac
-            fi;;
-          gh)
-            case $w in
-              -F|--body-file|--input|--notes-file) gr_want=1;;
-              --body-file=*|--input=*|--notes-file=*) gr_ev=${w#*=};;
-              -F?*) gr_ev=${w#-F};;
-              gist) gr_gc=g;;
-              create|edit) [ "$gr_gc" != g ] || gr_gc=f;;
-              -*) ;;
-              *) [ "$gr_gc" != f ] || gr_ev=$w;;
-            esac;;
-          up)
-            case $w in
-              -T|--upload-file|--post-file) gr_want=1;;
-              --upload-file=*|--post-file=*) gr_ev=${w#*=};;
-            esac;;
-        esac
-      fi
-      gr_e2=; [ -z "$gr_ev" ] || gr_e2=$gr_ek$T$gr_ev
-      case $w in @?*) gr_e2=$gr_e2$NL"up$T${w#@}";; *=@?*) gr_e2=$gr_e2$NL"up$T${w##*=@}";; esac
-      r=$gr_e2$NL
-      while [ -n "$gr_e2" ] && [ -n "$r" ]; do
-        x=${r%%"$NL"*}; r=${r#*"$NL"}
-        [ -n "$x" ] || continue
-        kind=${x%%"$T"*}; val=${x#*"$T"}
-        # $NAME or ${NAME}: the value of NAME=VALUE in the same command.
-        case $val in '$'*) nm=${val#'$'}; nm=${nm#'{'}; nm=${nm%'}'}
-          case $gr_wl in *" $nm="*) val=${gr_wl#*" $nm="}; val=${val%% *};; esac;;
-        esac
-        val=${val##*/}
-        case $val in .*) ;; *) continue;; esac
-        [ -n "$gr_nc" ] || shopt -s nocasematch
-        for en in $gr_envs; do case $en in $val) it=; break;; *) it=1;; esac; done
-        [ -n "$gr_nc" ] || shopt -u nocasematch
-        [ -z "$it" ] || continue
-        case $kind in
-          git) x="the file of git commit's -F, --file, -t or --template, so its contents would be written into a commit message";;
-          gh) x="the file of a gh command (-F, --body-file, --input, --notes-file, or a gist's file), so its contents would be sent to GitHub";;
-          *) x="a file to send (an @file of curl, gh api -F or httpie, curl -T or --upload-file, wget --post-file), so its contents would leave this machine";;
-        esac
-        gr_why=".env holds secrets and never enters context or leaves this machine, and this command gives it as $x. Nothing ran. To know which variables exist, read .env.example, or ask the human which variable exists."
-        break
-      done
-      [ -z "$gr_why" ] || break
-      # The word, and its path from the folder of -C or an earlier cd (none: from $PWD when it holds ..).
-      gr_q=$gr_q$NL$b$T$w
-      case $w in
-        /*|'~'*|'$'*|-*) ;;
-        *)
-          if [ -n "$gr_sb" ]; then gr_q=$gr_q$NL$b$T$gr_sb/$w
-          elif [ -n "$gr_base" ]; then gr_q=$gr_q$NL$b$T$gr_base/$w
-          else case /$w/ in */../*) gr_q=$gr_q$NL$b$T$PWD/$w;; esac
-          fi;;
-      esac
-      if [ -n "$gr_cx" ]; then
-        case $w in /*|'~'*|'$'*) gr_sb=$w;; *) gr_sb=${gr_sb:-${gr_base:-$PWD}}/$w;; esac
-      fi
-      gr_cx=; case $w in -C) gr_cx=1;; --directory=?*) gr_sb=${w#*=};; esac
-    done
-    # cd and pushd: the folder the next segments' relative paths are read from (cd with no folder: the home folder).
-    case $c0 in cd|pushd)
-      x=
-      for w in $gr_l; do case $w in "$c0"|--) ;; -) x=-;; -*) ;; *) x=$w;; esac; done
-      case $x in
-        '') [ "$c0" = pushd ] || gr_base='~';;
-        -) gr_base=;;
-        /*|'~'*|'$'*) gr_base=$x;;
-        *) gr_base=${gr_base:-$PWD}/$x;;
-      esac;;
+  # Stage 1 asks, with builtins only, whether the text can name a place at all: every word of check_bash's reading (all
+  # of the text, prose too), any variable as any name, a relative word also from the home folder when the command has
+  # a cd, pushd or -C, a home folder itself when it has a program that reads whole folders. Only then stage 2 reads the
+  # segments (gr_words, prose dropped) and decides. Its words are cut at each operator ((, ), ;, |, &, <, >, `).
+  gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
+  gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
+  for w in $gr_v1; do
+    case $w in
+      cd|pushd|-C|--directory*) gr_s1c=1;;
+      tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack|*/tar|*/rsync|*/scp|*/cp|*/grep|*/rg) gr_s1=1;;
+      find|*/find) case "$v" in *-exec*|*-ok*) gr_s1=1;; esac;;
     esac
   done
-  # An interpreter's code: its quoted text, which the words above do not hold, read too (check_bash's reading). Also
-  # a command with the payload's \t or \r inside a word: GR_CMD reads it as a blank, the shell as the letter after a
-  # backslash (cat ~/.ne\trc is cat ~/.netrc), and check_bash's reading holds that one too. The payload's \n is a new
-  # line here as everywhere in the guard (a here-document is made of them), so ~/.\netrc is not read (HONEST LIMIT).
-  [ -n "$gr_code" ] || case "$GR_RAW" in *[!\ n\\]\\[tr]*) gr_code=0;; esac
-  if [ -z "$gr_why" ] && [ -n "$gr_code" ]; then
-    b=2; [ "$gr_code" = 1 ] || b=0
-    if [ "${#v}" -le 1024 ]; then x=${v//$gr_pc/ }   # kit-lint: ok (at most 1024 chars)
-    else x=$(printf '%s' "$v" | tr "$gr_tr1" "$gr_tr2"); fi
-    for w in $x; do gr_q=$gr_q$NL$b$T$w; done
-  fi
-  # 3. Pass B: each queued text as paths, matched against the places (letter case ignored).
-  [ -n "$gr_why" ] || [ -n "$gr_nc" ] || shopt -s nocasematch
-  t=$gr_q$NL
-  while [ -z "$gr_why" ] && [ -n "$t" ]; do
-    x=${t%%"$NL"*}; t=${t#*"$NL"}
-    case $x in *[~/\\\$]*) ;; *) continue;; esac
-    b=${x%%"$T"*}; w=${x#*"$T"}
-    dotok=$gr_dg
-    w=${w//\\//}
-    # Variables: HOME and USERPROFILE are ~; NAME=VALUE of the command its value; a name set by for, read, select or
-    # printf -v, and a substitution, any name; any other stays as text.
-    x= r=$w k=0
-    while case $r in *'$'*) true;; *) false;; esac; do
-      k=$((k + 1)); [ "$k" -le 20 ] || break
-      x=$x${r%%'$'*}; r=${r#*'$'}
-      case $r in
-        '{'*) r=${r#'{'}; nm=${r%%[!A-Za-z0-9_]*}; case $r in *'}'*) r=${r#*'}'};; *) r=;; esac;;
-        *) nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"};;
-      esac
-      case $nm in
-        HOME|USERPROFILE) x=$x'~';;
-        '') x=$x'*'; dotok=1;;
-        *)
-          case $gr_wl in
-            *" $nm="*) val=${gr_wl#*" $nm="}; r=${val%% *}$r;;
-            *" for $nm "*|*" select $nm "*|*" -v $nm "*|*" read "*|*" mapfile "*|*" readarray "*) x=$x'*'; dotok=1;;
-            *) x=$x'$'$nm;;
-          esac;;
-      esac
-    done
-    w=$x$r
-    if [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case $w in *"$gr_hv"*) w=${w//"$gr_hv"/'~'};; esac; fi
-    # A brace with a comma or .. is any text (dot included).
-    x= r=$w
-    while case $r in *'{'*'}'*) true;; *) false;; esac; do
-      x=$x${r%%'{'*}; r=${r#*'{'}
-      case ${r%%'}'*} in *,*|*..*) x=$x'*'; dotok=1; r=${r#*'}'};; *) x=$x'{';; esac
-    done
-    w=$x$r
-    # The paths in the word: after each ~ (~NAME too), and each absolute one (at its start, after -X, =, @ or :).
-    cands= r=$w
-    while case $r in *'~'*) true;; *) false;; esac; do
-      r=${r#*'~'}
-      case $r in
-        ''|/*) cands=$cands$NL/home/u$r;;
-        [A-Za-z_]*) nm=${r%%/*}; case $nm in *[!A-Za-z0-9_.-]*) ;; *) cands=$cands$NL/home/$nm${r#"$nm"};; esac;;
-      esac
-    done
-    case $w in /*) cands=$cands$NL$w;; -[A-Za-z]/*) cands=$cands$NL${w#-?};; esac
-    for c in = @ :; do
-      r=$w
-      while case $r in *"$c"*) true;; *) false;; esac; do r=${r#*"$c"}; case $r in /*) cands=$cands$NL$r;; esac; done
-    done
-    r=$cands$NL
-    while [ -z "$gr_why" ] && [ -n "$r" ]; do
-      cand=${r%%"$NL"*}; r=${r#*"$NL"}
-      [ -n "$cand" ] || continue
-      np=
-      IFS=/
-      for c in $cand; do
-        case $c in ''|.) ;; ..) np=${np%/*};; *) np=$np/$c;; esac
-      done
-      set -- ${np#/}
-      IFS=$gr_ifs
-      # The home folders in the path: the number of the part after the user's folder.
-      starts= gr_anc= gr_place=
-      if [ "$#" -eq 0 ]; then gr_anc=home
-      else
-        case home in $1) if [ "$#" -ge 2 ]; then starts="$starts 3"; else gr_anc=home; fi;; esac
-        case users in $1) if [ "$#" -ge 2 ]; then starts="$starts 3"; else gr_anc=home; fi;; esac
-        case root in $1) starts="$starts 2";; esac
-        if [ "$#" -ge 2 ]; then
-          case var in $1) case root in $2) starts="$starts 3";; esac;; esac
-          case $1 in ?|*[*?[]*) case users in $2) if [ "$#" -ge 3 ]; then starts="$starts 4"; else gr_anc=home; fi;; esac;; esac
-        fi
-        if [ "$#" -ge 3 ]; then
-          gr_cc=; case mnt in $1) gr_cc=1;; esac; case cygdrive in $1) gr_cc=1;; esac
-          if [ -n "$gr_cc" ]; then
-            case $2 in ?|*[*?[]*) case users in $3) if [ "$#" -ge 4 ]; then starts="$starts 5"; else gr_anc=home; fi;; esac;; esac
-          fi
-        fi
-        case proc in $1)
-          if [ "$#" -le 2 ]; then gr_anc=${gr_anc:-proc}
-          else
-            gr_i=3
-            while [ "$gr_i" -le "$#" ]; do
-              case environ in ${!gr_i}) gr_place='/proc/*/environ' gr_label='the environment of a process, which holds its tokens'; break;; esac
-              gr_i=$((gr_i + 1))
+  for gr_stage in 1 2; do
+    gr_q= gr_why= gr_base=
+    if [ "$gr_stage" = 1 ]; then
+      [ -z "$gr_cd0" ] || gr_s1c=1
+      for w in $gr_v1; do
+        case $w in *[~/\\\$]*|*'{'*) gr_q=$gr_q$NL"1$T$w";; esac
+        case $w in /*|'~'*|'$'*|-*) ;; *) [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/$w";; esac
+        case /$w/ in
+          */../*) gr_q=$gr_q$NL"1$T$PWD/$w"; [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/${w##*../}";;
+        esac
+        # .env as a value (after =, @, -F or -t, or alone), with a program that may send it.
+        case $w in *.*)
+          case "$v" in *commit*|*gh*|*@*|*curl*|*wget*)
+            x=${w##*/}
+            [ -n "$gr_nc" ] || shopt -s nocasematch
+            for c in "$x" "${x##*=}" "${x##*@}" "${x#*F}" "${x#*t}"; do
+              case $c in .*) ;; *) continue;; esac
+              for en in $gr_envs; do case $en in $c) gr_why=1; break;; esac; done
+              [ -z "$gr_why" ] || break
             done
-          fi;;
+            [ -n "$gr_nc" ] || shopt -u nocasematch;;
+          esac;;
         esac
-      fi
-      for s in $starts; do
-        [ -z "$gr_place" ] || break
-        n=$(($# - s + 1))
-        if [ "$n" -le 0 ]; then gr_anc=home; continue; fi
-        for e in $gr_list; do
-          kind=${e%%:*}; ep=${e#*:}; k=${kind#?}; kind=${kind%"$k"}
-          ok=1 j=0
-          IFS=/
-          for ec in $ep; do
-            [ "$j" -lt "$n" ] || break
-            pi=$((s + j)); pc=${!pi}; j=$((j + 1))
-            case $ec in .*) case $pc in .*) ;; *) [ -n "$dotok" ] || { ok=; break; };; esac;; esac
-            case $ec in $pc) ;; *) ok=; break;; esac
-          done
-          IFS=$gr_ifs
-          [ -n "$ok" ] || continue
-          if [ "$n" -ge "$k" ]; then
-            [ "$kind" = d ] || [ "$n" -eq "$k" ] || continue
-            if [ "$ep" = .ssh ] && [ "$n" -eq 2 ]; then last=${!#}; case $last in *.pub) continue;; esac; fi
-            gr_place="~/$ep"; [ "$kind" = f ] || gr_place=$gr_place/
-          else
-            [ "$b" = 1 ] || continue
-            x= j=0
-            IFS=/
-            for ec in $ep; do [ "$j" -lt "$n" ] || break; x=$x$ec/; j=$((j + 1)); done
-            IFS=$gr_ifs
-            gr_anc="~/$x"
-          fi
-          case $ep in
-            .ssh) gr_label='SSH keys';; .aws) gr_label='AWS credentials';; .config/gcloud) gr_label='Google Cloud credentials';;
-            .config/gh) gr_label="the GitHub CLI's token";; .docker/config.json) gr_label='Docker registry logins';;
-            .kube/config) gr_label='Kubernetes credentials';; .npmrc) gr_label='an npm token';; .pypirc) gr_label='a PyPI token';;
-            .netrc) gr_label='logins of hosts';; .git-credentials) gr_label="git's stored passwords and tokens";;
-            .claude/.credentials.json) gr_label="Claude Code's login";; .cargo/credentials.toml) gr_label='a Cargo token';;
-            .azure) gr_label='Azure credentials';; .vault-token) gr_label='a Vault token';;
-            .config/op) gr_label="the 1Password CLI's configuration";; .gnupg) gr_label='GnuPG private keys';;
-            *) gr_label='a shell history, which holds what was typed, secrets included';;
-          esac
-          [ -z "$gr_place" ] || break
-          gr_lbl=$gr_label; break
-        done
+        [ -z "$gr_why" ] || break
       done
-      gr_cc="this command names"; [ "$b" != 2 ] || gr_cc="the code this command runs (python, node, perl, ruby, awk, sed, …) names"
-      if [ -n "$gr_place" ]; then
-        x=" in a home folder"; [ "$gr_place" != '/proc/*/environ' ] || x=
-        gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). Nothing ran: reading, copying or sending it would put the credential in the context or outside this machine. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example). Passes: ls on the folder, test -f on the file, a public key (*.pub)."
-      elif [ -n "$gr_anc" ] && [ "$b" = 1 ]; then
-        case $gr_anc in
-          home) gr_place='the home folder' gr_lbl="every credential place of the list (~/.ssh/, ~/.aws/, ~/.netrc, …)";;
-          proc) gr_place='/proc' gr_lbl='the environment of every process (/proc/*/environ)';;
-          *) gr_place=$gr_anc;;
+      [ -z "$gr_why" ] || continue
+    else
+      # 2. The words, one segment a line. Pass A: each segment's program, the .env file options, the folder of cd and -C;
+      # every word (and its path from that folder) goes to the queue gr_q as "KIND<TAB>TEXT" (KIND 0: a word, 1: a word of a
+      # program that reads whole folders, 2: a word of an interpreter's code).
+      gr_words
+      W=$GR_WORDS
+      case "$GR_CMD" in *'$('*|*'`'*|*xargs*) gr_ls=;; esac
+      x=${GR_CMD//||/}; case "$x" in *'|'*) gr_ls=;; esac
+      gr_wl=" $W "
+      t=$W$NL
+      while [ -z "$gr_why" ] && [ -n "$t" ]; do
+        gr_l=${t%%"$NL"*}; t=${t#*"$NL"}
+        c0= c1= x=
+        for w in $gr_l; do
+          case $w in [A-Za-z_]*=*) continue;; esac
+          [ -n "$c0" ] || c0=$w
+          case ${w##*/} in sudo|doas|env|nice|nohup|time|command|exec|builtin|stdbuf|ionice|timeout) x=1; continue;; esac
+          if [ -n "$x" ]; then case $w in -*|[0-9]*) continue;; esac; fi
+          c1=${w##*/}; break
+        done
+        [ -n "$c0" ] || continue
+        case $c0 in test|'['|'[[') continue;; ls) [ -z "$gr_ls" ] || continue;; esac
+        for w in $gr_l; do
+          case ${w##*/} in python|python[0-9]*|pypy*|py|node|nodejs|deno|bun|perl|perl[0-9]*|ruby|irb|php|php[0-9]*|lua|lua[0-9]*|luajit|Rscript|R|julia|osascript|pwsh|powershell|powershell.exe|awk|gawk|mawk|nawk|busybox|sed|gsed|tclsh|wish|groovy|swift|ts-node|tsx|jshell|sqlite3|watch|tmux|screen|su|script) gr_code=1;; esac
+        done
+        gr_bulk= gr_ek= gr_gc= gr_want= gr_skip= gr_sb= gr_cx=
+        case $c1 in
+          tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_bulk=1;;
+          find) case " $gr_l " in *' -exec'*|*' -ok '*|*' -okdir '*) gr_bulk=1;; esac;;
         esac
-        gr_why="this command reads every file under $gr_place, a folder that holds $gr_lbl: tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack and find -exec read all of a folder they are given, and that is a credential the kit's settings keep from Claude's file tools and the guard keeps from every command. Nothing ran. Name the files or folders the task needs instead; if it needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example)."
+        case $c1 in git|git.exe) gr_ek=git;; gh|gh.exe) gr_ek=gh;; curl|curl.exe|wget|wget.exe) gr_ek=up;; esac
+        b=0; [ -z "$gr_bulk" ] || b=1
+        for w in $gr_l; do
+          # .env as the file of an option that sends or commits it (gr_ek: git commit, gh, curl or wget), or an @file.
+          gr_ev=
+          if [ -n "$gr_want" ]; then gr_ev=$w; gr_want=
+          elif [ -n "$gr_skip" ]; then gr_skip=
+          else
+            case $gr_ek in
+              git)
+                if [ -z "$gr_gc" ]; then [ "$w" != commit ] || gr_gc=1
+                else
+                  case $w in
+                    --) gr_gc=;;
+                    --fil|--file|--te|--tem|--temp|--templ|--templa|--templat|--template) gr_want=1;;
+                    --fil=*|--file=*|--te=*|--tem=*|--temp=*|--templ=*|--templa=*|--templat=*|--template=*) gr_ev=${w#*=};;
+                    --*) ;;
+                    -?*)
+                      x=${w#-}
+                      while [ -n "$x" ]; do
+                        c=${x:0:1}; x=${x:1}
+                        case $c in
+                          F|t) if [ -n "$x" ]; then gr_ev=$x; else gr_want=1; fi; break;;
+                          m|C|c) [ -n "$x" ] || gr_skip=1; break;;
+                          S|u) break;;
+                        esac
+                      done;;
+                  esac
+                fi;;
+              gh)
+                case $w in
+                  -F|--body-file|--input|--notes-file) gr_want=1;;
+                  --body-file=*|--input=*|--notes-file=*) gr_ev=${w#*=};;
+                  -F?*) gr_ev=${w#-F};;
+                  gist) gr_gc=g;;
+                  create|edit) [ "$gr_gc" != g ] || gr_gc=f;;
+                  -*) ;;
+                  *) [ "$gr_gc" != f ] || gr_ev=$w;;
+                esac;;
+              up)
+                case $w in
+                  -T|--upload-file|--post-file) gr_want=1;;
+                  --upload-file=*|--post-file=*) gr_ev=${w#*=};;
+                esac;;
+            esac
+          fi
+          gr_e2=; [ -z "$gr_ev" ] || gr_e2=$gr_ek$T$gr_ev
+          case $w in @?*) gr_e2=$gr_e2$NL"up$T${w#@}";; *=@?*) gr_e2=$gr_e2$NL"up$T${w##*=@}";; esac
+          r=$gr_e2$NL
+          while [ -n "$gr_e2" ] && [ -n "$r" ]; do
+            x=${r%%"$NL"*}; r=${r#*"$NL"}
+            [ -n "$x" ] || continue
+            kind=${x%%"$T"*}; val=${x#*"$T"}
+            # $NAME or ${NAME}: the value of NAME=VALUE in the same command.
+            case $val in '$'*) nm=${val#'$'}; nm=${nm#'{'}; nm=${nm%'}'}
+              case $gr_wl in *[[:space:]]"$nm="*) val=${gr_wl#*[[:space:]]"$nm="}; val=${val%%[[:space:]]*};; esac;;
+            esac
+            val=${val##*/}
+            case $val in .*) ;; *) continue;; esac
+            [ -n "$gr_nc" ] || shopt -s nocasematch
+            for en in $gr_envs; do case $en in $val) it=; break;; *) it=1;; esac; done
+            [ -n "$gr_nc" ] || shopt -u nocasematch
+            [ -z "$it" ] || continue
+            case $kind in
+              git) x="the file of git commit's -F, --file, -t or --template, so its contents would be written into a commit message";;
+              gh) x="the file of a gh command (-F, --body-file, --input, --notes-file, or a gist's file), so its contents would be sent to GitHub";;
+              *) x="a file to send (an @file of curl, gh api -F or httpie, curl -T or --upload-file, wget --post-file), so its contents would leave this machine";;
+            esac
+            gr_why=".env holds secrets and never enters context or leaves this machine, and this command gives it as $x. Nothing ran. To know which variables exist, read .env.example, or ask the human which variable exists."
+            break
+          done
+          [ -z "$gr_why" ] || break
+          # The word, and its path from the folder of -C or an earlier cd (none: from $PWD when it holds ..).
+          gr_q=$gr_q$NL$b$T$w
+          case $w in
+            /*|'~'*|'$'*|-*) ;;
+            *)
+              if [ -n "$gr_sb" ]; then gr_q=$gr_q$NL$b$T$gr_sb/$w
+              elif [ -n "$gr_base" ]; then gr_q=$gr_q$NL$b$T$gr_base/$w
+              else case /$w/ in */../*) gr_q=$gr_q$NL$b$T$PWD/$w;; esac
+              fi;;
+          esac
+          if [ -n "$gr_cx" ]; then
+            case $w in /*|'~'*|'$'*) gr_sb=$w;; *) gr_sb=${gr_sb:-${gr_base:-$PWD}}/$w;; esac
+          fi
+          gr_cx=; case $w in -C) gr_cx=1;; --directory=?*) gr_sb=${w#*=};; esac
+        done
+        # cd and pushd: the folder the next segments' relative paths are read from (cd with no folder: the home folder).
+        case $c0 in cd|pushd)
+          x=
+          for w in $gr_l; do case $w in "$c0"|--) ;; -) x=-;; -*) ;; *) x=$w;; esac; done
+          case $x in
+            '') [ "$c0" = pushd ] || gr_base='~';;
+            -) gr_base=;;
+            /*|'~'*|'$'*) gr_base=$x;;
+            *) gr_base=${gr_base:-$PWD}/$x;;
+          esac;;
+        esac
+      done
+      # An interpreter's code: its quoted text, which the words above do not hold, read too (check_bash's reading). Also
+      # a command with the payload's \t or \r inside a word: GR_CMD reads it as a blank, the shell as the letter after a
+      # backslash (cat ~/.ne\trc is cat ~/.netrc), and check_bash's reading holds that one too. The payload's \n is a new
+      # line here as everywhere in the guard (a here-document is made of them), so ~/.\netrc is not read (HONEST LIMIT).
+      [ -n "$gr_code" ] || case "$GR_RAW" in *[!\ n\\]\\[tr]*) gr_code=0;; esac
+      if [ -z "$gr_why" ] && [ -n "$gr_code" ]; then
+        b=2; [ "$gr_code" = 1 ] || b=0
+        if [ "${#v}" -le 1024 ]; then x=${v//$gr_pc/ }   # kit-lint: ok (at most 1024 chars)
+        else x=$(printf '%s' "$v" | tr "$gr_tr1" "$gr_tr2"); fi
+        for w in $x; do gr_q=$gr_q$NL$b$T$w; done
       fi
+    fi
+    # 3. Pass B: each queued text as paths, matched against the places (letter case ignored).
+    [ -n "$gr_why" ] || [ -n "$gr_nc" ] || shopt -s nocasematch
+    t=$gr_q$NL
+    while [ -z "$gr_why" ] && [ -n "$t" ]; do
+      x=${t%%"$NL"*}; t=${t#*"$NL"}
+      case $x in *[~/\\\$]*) ;; *) continue;; esac
+      b=${x%%"$T"*}; w=${x#*"$T"}
+      dotok=$gr_dg; case $b in *d) b=${b%d} dotok=1;; esac
+      w=${w//\\//}
+      # Variables: HOME and USERPROFILE are ~; NAME=VALUE of the command its value; a name set by for, read, select or
+      # printf -v, and a substitution, any name; any other stays as text.
+      x= r=$w k=0
+      while case $r in *'$'*) true;; *) false;; esac; do
+        k=$((k + 1)); [ "$k" -le 20 ] || break
+        x=$x${r%%'$'*}; r=${r#*'$'}
+        case $r in
+          '{'*) r=${r#'{'}; nm=${r%%[!A-Za-z0-9_]*}; case $r in *'}'*) r=${r#*'}'};; *) r=;; esac;;
+          *) nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"};;
+        esac
+        case $nm in
+          HOME|USERPROFILE) x=$x'~';;
+          '') x=$x'*'; dotok=1;;
+          *)
+            case $gr_stage$gr_wl in
+              1*) x=$x'*'; dotok=1;;
+              *[[:space:]]"$nm="*) val=${gr_wl#*[[:space:]]"$nm="}; r=${val%%[[:space:]]*}$r;;
+              *[[:space:]]for[[:space:]]"$nm"[[:space:]]*|*[[:space:]]select[[:space:]]"$nm"[[:space:]]*|*-v[[:space:]]"$nm"[[:space:]]*|*[[:space:]]read[[:space:]]*|*[[:space:]]mapfile[[:space:]]*|*[[:space:]]readarray[[:space:]]*) x=$x'*'; dotok=1;;   # kit-lint: ok (words looked for in the command, not run)
+              *) x=$x'$'$nm;;
+            esac;;
+        esac
+      done
+      w=$x$r
+      if [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case $w in *"$gr_hv"*) w=${w//"$gr_hv"/'~'};; esac; fi
+      # A brace: the innermost one before the first } with a comma gives its words back to the queue, one per
+      # alternative (at most 256 expansions a command; past that, and for a sequence {a..b}, any text, dot included).
+      case $w in *'{'*'}'*)
+        x=${w%%'}'*}
+        case $x in *'{'*)
+          r=${x##*'{'}; x=${x%'{'*}; c=${w#*'}'}
+          case $r in
+            *,*)
+              if [ "$gr_bx" -lt 256 ]; then
+                gr_bx=$((gr_bx + 1)) cands= r=$r, k=$b; [ -z "$dotok" ] || k=${b}d
+                while [ -n "$r" ]; do cands=$cands$k$T$x${r%%,*}$c$NL; r=${r#*,}; done
+                t=$cands$t; continue
+              fi
+              w=$x'*'$c dotok=1;;
+            *..*) w=$x'*'$c dotok=1;;
+          esac;;
+        esac;;
+      esac
+      # The paths in the word: after each ~ (~NAME too), and each absolute one (at its start, after -X, =, @ or :).
+      cands= r=$w
+      while case $r in *'~'*) true;; *) false;; esac; do
+        r=${r#*'~'}
+        case $r in
+          ''|/*) cands=$cands$NL/home/u$r;;
+          [A-Za-z_]*) nm=${r%%/*}; case $nm in *[!A-Za-z0-9_.-]*) ;; *) cands=$cands$NL/home/$nm${r#"$nm"};; esac;;
+        esac
+      done
+      case $w in /*) cands=$cands$NL$w;; -[A-Za-z]/*) cands=$cands$NL${w#-?};; esac
+      for c in = @ :; do
+        r=$w
+        while case $r in *"$c"*) true;; *) false;; esac; do r=${r#*"$c"}; case $r in /*) cands=$cands$NL$r;; esac; done
+      done
+      r=$cands$NL
+      while [ -z "$gr_why" ] && [ -n "$r" ]; do
+        cand=${r%%"$NL"*}; r=${r#*"$NL"}
+        [ -n "$cand" ] || continue
+        np=
+        IFS=/
+        for c in $cand; do
+          case $c in ''|.) ;; ..) np=${np%/*};; *) np=$np/$c;; esac
+        done
+        set -- ${np#/}
+        IFS=$gr_ifs
+        # The home folders in the path: the number of the part after the user's folder.
+        starts= gr_anc= gr_place=
+        if [ "$#" -eq 0 ]; then gr_anc=home
+        else
+          case home in $1) if [ "$#" -ge 2 ]; then starts="$starts 3"; else gr_anc=home; fi;; esac
+          case users in $1) if [ "$#" -ge 2 ]; then starts="$starts 3"; else gr_anc=home; fi;; esac
+          case root in $1) starts="$starts 2";; esac
+          if [ "$#" -ge 2 ]; then
+            case var in $1) case root in $2) starts="$starts 3";; esac;; esac
+            case $1 in ?|*[*?[]*) case users in $2) if [ "$#" -ge 3 ]; then starts="$starts 4"; else gr_anc=home; fi;; esac;; esac
+          fi
+          if [ "$#" -ge 3 ]; then
+            gr_cc=; case mnt in $1) gr_cc=1;; esac; case cygdrive in $1) gr_cc=1;; esac
+            if [ -n "$gr_cc" ]; then
+              case $2 in ?|*[*?[]*) case users in $3) if [ "$#" -ge 4 ]; then starts="$starts 5"; else gr_anc=home; fi;; esac;; esac
+            fi
+          fi
+          case proc in $1)
+            if [ "$#" -le 2 ]; then
+              if [ "$#" = 1 ]; then gr_anc=${gr_anc:-proc}
+              else case $2 in self|thread-self|*[0-9]*|*[*?[]*) gr_anc=${gr_anc:-proc};; esac; fi
+            else
+              gr_i=3
+              while [ "$gr_i" -le "$#" ]; do
+                case environ in ${!gr_i}) gr_place='/proc/*/environ' gr_label='the environment of a process, which holds its tokens'; break;; esac
+                gr_i=$((gr_i + 1))
+              done
+            fi;;
+          esac
+        fi
+        for s in $starts; do
+          [ -z "$gr_place" ] || break
+          n=$(($# - s + 1))
+          if [ "$n" -le 0 ]; then gr_anc=home; continue; fi
+          for e in $gr_list; do
+            kind=${e%%:*}; ep=${e#*:}; k=${kind#?}; kind=${kind%"$k"}
+            ok=1 j=0
+            IFS=/
+            for ec in $ep; do
+              [ "$j" -lt "$n" ] || break
+              pi=$((s + j)); pc=${!pi}; j=$((j + 1))
+              case $ec in .*) case $pc in .*) ;; *) [ -n "$dotok" ] || { ok=; break; };; esac;; esac
+              case $ec in $pc) ;; *) ok=; break;; esac
+            done
+            IFS=$gr_ifs
+            [ -n "$ok" ] || continue
+            if [ "$n" -ge "$k" ]; then
+              [ "$kind" = d ] || [ "$n" -eq "$k" ] || continue
+              if [ "$ep" = .ssh ] && [ "$n" -eq 2 ]; then last=${!#}; case $last in *.pub) continue;; esac; fi
+              gr_place="~/$ep"; [ "$kind" = f ] || gr_place=$gr_place/
+            else
+              [ "$b" = 1 ] || continue
+              x= j=0
+              IFS=/
+              for ec in $ep; do [ "$j" -lt "$n" ] || break; x=$x$ec/; j=$((j + 1)); done
+              IFS=$gr_ifs
+              gr_anc="~/$x"
+            fi
+            case $ep in
+              .ssh) gr_label='SSH keys';; .aws) gr_label='AWS credentials';; .config/gcloud) gr_label='Google Cloud credentials';;
+              .config/gh) gr_label="the GitHub CLI's token";; .docker/config.json) gr_label='Docker registry logins';;
+              .kube/config) gr_label='Kubernetes credentials';; .npmrc) gr_label='an npm token';; .pypirc) gr_label='a PyPI token';;
+              .netrc) gr_label='logins of hosts';; .git-credentials) gr_label="git's stored passwords and tokens";;
+              .claude/.credentials.json) gr_label="Claude Code's login";; .cargo/credentials.toml) gr_label='a Cargo token';;
+              .azure) gr_label='Azure credentials';; .vault-token) gr_label='a Vault token';;
+              .config/op) gr_label="the 1Password CLI's configuration";; .gnupg) gr_label='GnuPG private keys';;
+              *) gr_label='a shell history, which holds what was typed, secrets included';;
+            esac
+            [ -z "$gr_place" ] || break
+            gr_lbl=$gr_label; break
+          done
+        done
+        gr_cc="this command names"; [ "$b" != 2 ] || gr_cc="the code this command runs (python, node, perl, ruby, awk, sed, …) names"
+        if [ -n "$gr_place" ]; then
+          x=" in a home folder"; [ "$gr_place" != '/proc/*/environ' ] || x=
+          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). Nothing ran: reading, copying or sending it would put the credential in the context or outside this machine. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example). Passes: ls on the folder, test -f on the file, a public key (*.pub)."
+        elif [ -n "$gr_anc" ] && [ "$b" = 1 ] && [ "$gr_stage" = 1 ]; then
+          case $gr_anc in home|proc) [ -z "$gr_s1" ] || gr_why=1;; *) gr_why=1;; esac
+        elif [ -n "$gr_anc" ] && [ "$b" = 1 ]; then
+          case $gr_anc in
+            home) gr_place='the home folder' gr_lbl="every credential place of the list (~/.ssh/, ~/.aws/, ~/.netrc, …)";;
+            proc) gr_place='/proc' gr_lbl='the environment of every process (/proc/*/environ)';;
+            *) gr_place=$gr_anc;;
+          esac
+          gr_why="this command reads every file under $gr_place, a folder that holds $gr_lbl: tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack and find -exec read all of a folder they are given, and that is a credential the kit's settings keep from Claude's file tools and the guard keeps from every command. Nothing ran. Name the files or folders the task needs instead; if it needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example)."
+        fi
+      done
     done
+    [ -n "$gr_nc" ] || shopt -u nocasematch
+    [ "$gr_stage" = 2 ] || [ -n "$gr_why" ] || break
   done
-  [ -n "$gr_nc" ] || shopt -u nocasematch
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -z "$gr_why" ] || block "$gr_why"
   return 0
