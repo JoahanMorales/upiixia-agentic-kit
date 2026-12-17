@@ -117,7 +117,9 @@ DUMPS = [
     ("python3 -c 'import os; print(str(1), os.environ)'", CODE), ("python3 -c 'import os; print(1); print(os.environ)'", CODE),
     ("python3 - <<'EOF'" + NL + "import os" + NL + "if True:" + NL + "\tprint(os.environ)" + NL + "EOF", CODE),
     ("php -r 'echo json_encode($_ENV);'", CODE), ("python3 -c 'import os; e = os.environ; f = e; print(f)'", CODE),
-    ("python3 -c 'import os; myenv = os.environ; print(myenv)'", CODE),
+    ("python3 -c 'import os; myenv = os.environ; print(myenv)'", CODE), ("node -e 'console.log(process.env??{})'", CODE),
+    ("python3 -c 'import os, subprocess; print(subprocess.run(env=os.environ), os.environ)'", CODE),
+    ("env 2>&1|grep A", ENV), ("printenv>/dev/null;env", ENV), ("cat x>/dev/null;env", ENV),
 ]
 # Review of round 1: a redirection glued to its descriptor (2>&1, 2>/dev/null, 1>x) was read as the command env would
 # run or the name given. Each dump × each form of redirection (after it, the target glued or the next word) × nothing
@@ -144,6 +146,7 @@ SECRETS = [
     "echo $PASSWORD_STORE_DIR", "echo $TOKEN_URL", "echo $API_KEY_NAME", "printenv PASSWORD_STORE_DIR",
     "echo $npm_config__authToken", "echo $apiKey", "echo $APIKey", "echo $API_KEYS", "echo ${GITHUB_TOKENS}",
     "echo $DB_PASSWORDS", "echo $API_KEY2", "echo $myPassword", "declare -p TOKEN_URL", "echo $S3KEY",
+    "echo $oauth2token",
 ]
 RUNS = [
     "env FOO=1 python3 app.py", "env -i PATH=/usr/bin make", "env -i bash --noprofile --norc", "env -u HOME ls",
@@ -189,6 +192,7 @@ RUNS = [
     "python3 -c 'import os, subprocess; r = subprocess.run([\"ls\"], env=os.environ); print(r)'",
     "python3 -c 'import os, subprocess; print(subprocess.run([\"ls\"], env={**os.environ, \"A\": \"1\"}).returncode)'",
     "awk 'BEGIN { for (k in ENVIRON) n++; exit n > 0 }'",
+    "python3 -c 'import os; print(\"ok\"); os.execvpe(\"ls\", [\"ls\"], os.environ)'", "printenv HOME 2>&1|cat",
 ]
 # Each command that names what it prints, after each form of redirection (and before one).
 PASS_WORDS = ["env FOO=1 make", "printenv HOME", "set -e", "export FOO=1", "declare -p HOME", "compgen -v GIT",
