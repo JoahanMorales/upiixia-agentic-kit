@@ -40,7 +40,9 @@
                                              every one of them byte for byte, lists and hashes none as the kit's, proposes the
                                              kit's versions, says it ignored the lines; an --update from a kit whose skill has one
                                              more line replaces the kit's own copy, keeps the team's, proposes the new version and
-                                             its "no file of the team was changed" is true; installed.sha holds what is there
+                                             its "no file of the team was changed" is true (not on Windows, for time: the update
+                                             case holds the same rule there); installed.sha holds what is there; an adapter of
+                                             the team's where the check would write one is kept and no check is run
   a_removed_journal_claims_nothing           (not on Windows, for time) a run stopped after 3 files, .uak/ADOPTING deleted: the
                                              next run keeps the 3 files, lists none of them and says so
   an_adoption_cut_mid_test_resumes_after_the_fix  (not on Windows: no TERM there) a project with no CI whose test hangs, TERM while
@@ -638,6 +640,9 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     expect(".gitignore" in sections and "-team-cache/" not in sections[".gitignore"],
            "the .gitignore proposal drops the team's line (read without the team's file):\n" + sections.get(".gitignore", "")[:800])
     expect(re.search(r"\.uak/ADOPTING.*ignored", r2.stdout), "no sentence says lines of .uak/ADOPTING were ignored:\n" + r2.stdout[-2000:])
+    if os.name == "nt":   # the update's rule for a file the team changed is also held by the update case
+        return "the team's two files and %d hand-written lines claimed nothing (the update is not run on Windows, for time)" % (
+            len(forged) + len(extra))
     # An update from a kit whose skill has one more line: the kit's own copy is replaced, the team's kept and proposed.
     kc = Path(tmp) / "kit copy"
     shutil.copytree(str(pkg), str(kc / "kit"), symlinks=True, ignore=shutil.ignore_patterns("__pycache__"))

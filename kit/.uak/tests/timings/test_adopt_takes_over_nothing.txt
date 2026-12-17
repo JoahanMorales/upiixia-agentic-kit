@@ -1,7 +1,10 @@
 # measured 2026-12-17 50115650678
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 66.7 s (50115650678), windows 421.2 s (50115650678); macOS not measured in the runs read: ci is the larger of the Linux rule (84) and a margin for macOS (90)
-# linux: suite (ubuntu-latest, 4), 17:36:12.9 to 17:37:19.5, the 9 cases of the reject's round (the run before, 50090094279,
-# took 16.8 s for 7 cases); windows: windows (1), 17:36:08.3 to 17:43:09.4 (the interrupted case stops at 3 steps there, the
-# TERM case does not run)
-ci 90
-windows 527
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 95 s (an estimate, not measured: round 3 of the review), windows 260 s (an estimate, not measured: round 3 of the review); macOS not measured in the runs read: ci is the larger of the Linux rule (119) and a margin for macOS (120)
+# measured in run 50115650678 (round 2, 9 cases): linux 66.7 s, windows 421.2 s. Round 3 has 12 cases: 98.5 s on the
+# author's machine (6 shared ARM cores; round 2 took about 75 s there), so about 90 s on ubuntu-latest. Windows: each
+# adoption copies its files in one Python process instead of five programs per file (the cost there), the interrupted
+# case stops at one step, the second update, the update of the journal case, --no-check, the TERM, INT and removed
+# journal cases do not run there: about 10 adoptions of 15 to 20 s, 16 refusals, a 20 s bound: 200 to 260 s. To be set
+# from the run of this round with scripts/ci_timings.py.
+ci 120
+windows 325
