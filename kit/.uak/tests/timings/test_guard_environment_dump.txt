@@ -1,7 +1,8 @@
 # measured 2026-12-17 49976269510
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.4 s (49976269510), windows 32.5 s (49976269510)
 # UAK-377 round 2: the review's rows (each form of redirection after and before each dump, code that passes the
-# environment on, the words of a secret's name) take the guard calls from 348 to 879 on Windows and from 696 to 1758
-# on Linux (x2.53): estimated, scaled, linux 44.0 s and windows 82.2 s (on this 6-core ARM machine 65 s for the 1758, 28 s for the 696).
-ci 55
-windows 103
+# environment on, the words of a secret's name, the rows of the mutations) take the guard calls from 348 to 919 on
+# Windows and from 696 to 1832 on Linux (x2.64): estimated, scaled, linux 45.8 s and windows 85.8 s (on this
+# 6-core ARM machine 71 s for the 1832 calls, 28 s for the 696).
+ci 58
+windows 108
