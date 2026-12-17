@@ -2716,6 +2716,281 @@ strip_prose() {
     }
     print out s }' <<< "$1"
 }
+# UAK-377: a command that prints the whole environment, or the value of a variable whose name says it is a secret,
+# is refused, with the way out. Why (follow-up 15, review of UAK-254, seen 2026-12-15 on main 0349420e1): env,
+# printenv, set, export -p and cat /proc/self/environ were allowed, so a key exported in the agent's shell reached the
+# transcript in one line; kit/AGENTS.md §1.5 says secrets are never printed.
+# Refused, read through gr_words (so e''nv, \env, $'\x65nv', /usr/bin/env, a pipe, a redirection, $( ), a here-document
+# fed to a shell and bash -c '…' count): env with no command to run (after its options and NAME=VALUE; env -i prints
+# nothing else) and printenv with no variable named, behind command, sudo, nice, timeout, xargs, busybox, a shell's
+# -c and the like; export, declare, typeset and readonly with no variable named (unless they list functions: -f, -F),
+# and set alone; compgen -v, -e, -A variable or -A export with no prefix; a word that names /proc/…/environ (a glob
+# too) or the word environ in a command that names /proc; ps with the BSD option e (or -E). Read by one awk on the
+# payload's command, quotes kept (so a message is no command): code of python, node, deno, bun, ruby, perl, php or
+# awk that reads the whole environment (os.environ, process.env, ENV, %ENV, ENVIRON, Deno.env.toObject(), getenv()
+# with no name; a here-document's body counts as its code); echo, printf, printenv or declare -p of a variable whose
+# name holds KEY, TOKEN, SECRET, PASSWORD or PASSWD (any case), with its output neither piped into a program nor
+# redirected to a file (echo "$TOKEN" | gh auth login --with-token passes; ${#NAME} and ${NAME:+…} print no value).
+# Not read: a script or a program that prints its environment (python3 app.py), ENV in upper case on a file system
+# that ignores case, a variable read by a name held in another (${!x}), a secret printed by cat <<< or a
+# here-document, the environment of a container (docker inspect, docker exec), cd /proc/self in one command and a
+# read of environ in the next.
+# Cost: nothing but a case for a command whose words (ctw: check_bash's reading, quotes, backslashes and $'…' read)
+# hold none of the words below; gr_words (builtins up to SHORT) when one names a dump (env, set or ps as a word,
+# printenv, environ, export, declare, typeset, readonly, compgen); one awk when they hold a secret's word (KEY, TOKEN,
+# SECRET, PASSW) with echo, print or declare, or a way to read the environment in code with a language's name.
+guard_rule_environment_dump() {
+  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way IFS=$' \t\n' gw
+  local wb='[!A-Za-z0-9_.-]' we='[!A-Za-z0-9_-]'
+  case "$t" in
+    *printenv*|*environ*|*export*|*declare*|*typeset*|*readonly*|*compgen*) f=1;;
+    env|env$we*|*$wb'env'|*$wb'env'$we*|*\\[nt]'env'|*\\[nt]'env'$we*) f=1;;
+    set|set$we*|*$wb'set'|*$wb'set'$we*|*\\[nt]'set'|*\\[nt]'set'$we*) f=1;;
+    ps|ps$we*|*$wb'ps'|*$wb'ps'$we*|*\\[nt]'ps'|*\\[nt]'ps'$we*) f=1;;
+  esac
+  case "$t" in
+    *[Kk][Ee][Yy]*|*[Tt][Oo][Kk][Ee][Nn]*|*[Ss][Ee][Cc][Rr][Ee][Tt]*|*[Pp][Aa][Ss][Ss][Ww]*)
+      case "$t" in *printenv*|*declare*|*typeset*|*'$'*echo*|*'$'*print*|*echo*'$'*|*print*'$'*) x=1;; esac;;
+  esac
+  case "$t" in
+    *environ*|*ENV*|*process.env*|*Bun.env*|*Deno.env*|*getenv*)
+      case "$t" in *py*|*node*|*deno*|*bun*|*ruby*|*irb*|*perl*|*php*|*awk*) x=1;; esac;;
+  esac
+  [ -n "$f$x" ] || return 0
+  way='Secrets are never printed (AGENTS.md §1.5). To know whether a variable is set without printing its value: [ -n "${NAME:-}" ] && echo set; a variable that holds no secret can be read by its name: printenv HOME.'
+  if [ -n "$f" ]; then
+    gr_words
+    while IFS= read -r seg; do
+      read -r -a gw <<< "$seg"   # the words, as they are: no glob is expanded
+      set -- ${gw[@]+"${gw[@]}"}
+      for w do
+        case "$w" in
+          */proc/*|/*[*?[]*/*)
+            case environ in ${w##*/}) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
+          environ)
+            case "$GR_CMD" in */proc*) block "this command reads /proc/PID/environ, the environment a process was started with: every variable with its value. $way";; esac;;
+        esac
+      done
+      # The prefix: NAME=VALUE, and the programs and words that run the command after them.
+      while [ $# -gt 0 ]; do
+        w=${1##*/}
+        case "$1" in [A-Za-z_]*=*) case "${1%%=*}" in *[!A-Za-z0-9_]*) break;; esac; shift; continue;; esac
+        case "$w" in
+          env)
+            shift; ign=
+            while [ $# -gt 0 ]; do
+              case "$1" in
+                # -S runs the command its text holds (a message of 3 words or more is dropped from the words).
+                -|--ignore-environment|--split-string*) ign=1;;
+                --help|--version) set --; ign=1; break;;
+                --unset|--chdir) [ $# -lt 2 ] || shift;;
+                --*) ;;
+                -?*)
+                  o=${1#-}
+                  while [ -n "$o" ]; do
+                    case "$o" in i*) ign=1;; S*) ign=1; break;; [uCP]*) [ -n "${o#?}" ] || [ $# -lt 2 ] || shift; break;; esac
+                    o=${o#?}
+                  done;;
+                [A-Za-z_]*=*) ;;
+                *) break;;
+              esac
+              shift
+            done
+            [ $# -gt 0 ] || [ -n "$ign" ] || block "env with no command to run, or printenv with no variable named, prints every exported variable with its value, so a key or token exported in this shell would be printed (or written where the output goes). $way"
+            continue;;
+          command|builtin)
+            shift
+            [ "${1-}" != -p ] || shift;;   # command -v NAME runs nothing: -v is then read as the command
+          exec|nohup|time|nice|sudo|doas|timeout|stdbuf|xargs|busybox|eval|then|do|else|if|elif|while|until|'{'|'!'|sh|bash|zsh|dash|ksh|mksh)
+            case "$w" in
+              nice) ao=' -n ';; sudo) ao=' -u -g -C -D -h -p -U -r -t -R ';; doas) ao=' -u -C ';; timeout) ao=' -s -k ';;
+              xargs) ao=' -I -L -P -d -E -a -n -s ';; stdbuf) ao=' -i -o -e ';; exec) ao=' -a ';; time) ao=' -f -o ';;
+              sh|bash|zsh|dash|ksh|mksh) ao=' -o -O ';; *) ao=;;
+            esac
+            shift
+            while [ $# -gt 0 ]; do
+              case "$1" in -?*) ;; *) break;; esac
+              case "$ao" in *" $1 "*) [ $# -lt 2 ] || shift;; esac
+              shift
+            done
+            [ "$w" != timeout ] || [ $# -eq 0 ] || shift;;
+          *) break;;
+        esac
+      done
+      [ $# -gt 0 ] || continue
+      c=${1##*/}; shift
+      case "$c" in
+        printenv)
+          o=
+          for w do case "$w" in -?*) case "$w" in --help|--version) o=1;; esac;; *) o=1;; esac; done
+          [ -n "$o" ] || block "env with no command to run, or printenv with no variable named, prints every exported variable with its value, so a key or token exported in this shell would be printed (or written where the output goes). $way";;
+        export|declare|typeset|readonly|set)
+          o=
+          for w do case "$w" in -*[fF]*|[!+-]*) o=1;; esac; done
+          [ "$c" != set ] || [ $# -eq 0 ] || o=1
+          [ -n "$o" ] || block "set with no argument, and export, declare, typeset or readonly with no variable named (export -p, declare -p, declare -x, typeset -x), print the shell's variables with their values, the exported ones too, so a key or token in this shell would be printed. $way";;
+        compgen)
+          o= ao=
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -A) [ $# -lt 2 ] || { shift; case "$1" in variable|export) ao=1;; esac; };;
+              -[WGFCXPSo]) [ $# -lt 2 ] || shift;;
+              -*[ve]*) ao=1;;
+              -*) ;;
+              *) o=1;;
+            esac
+            shift
+          done
+          [ -z "$ao" ] || [ -n "$o" ] || block "compgen -v, -e, -A variable or -A export with no prefix lists the name of every variable of this shell, which tells which keys and tokens it holds. $way";;
+        ps)
+          while [ $# -gt 0 ]; do
+            case "$1" in
+              -[oOpuUgGtCqk]|--format|--sort|--pid|--ppid|--user|--group) [ $# -lt 2 ] || shift;;
+              -*E*) block "ps with the option e (or -E) shows the environment of each process: every variable with its value. $way";;
+              -*|*[!A-Za-z]*) ;;
+              *e*) block "ps with the option e (or -E) shows the environment of each process: every variable with its value. $way";;
+            esac
+            shift
+          done;;
+      esac
+    done <<< "$GR_WORDS"
+  fi
+  [ -n "$x" ] || return 0
+  # One awk on the payload's command: its segments (split outside quotes; a pipe marks the one before it), their
+  # words (quotes and backslashes read, the first 256 characters), whether a word expands a secret-named variable
+  # outside single quotes, the redirection of the output, and the here-documents' bodies (read as their command's code).
+  rest=$(printf '%s' "$GR_RAW" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39); b = sprintf("%c", 92); D = sprintf("%c", 34)
+      NLc = sprintf("%c", 10); TB = sprintf("%c", 9) }
+    function secret(nm) { return toupper(nm) ~ /KEY|TOKEN|SECRET|PASSW(OR)?D/ }
+    function add(c) { if (wl < 256) { w = w c; wl++ } inw = 1 }
+    function endword() {
+      if (inw) {
+        if (rt == 1) { if (w !~ /^\/dev\/(stdout|stderr|tty|fd\/[12])$/) redir = 1 }
+        else if (rt == 3) hd = w
+        else if (!rt) { W[++k] = w; S[k] = ws }
+        rt = 0
+      }
+      w = ""; wl = 0; ws = 0; inw = 0
+    }
+    function brk(j) { return C[j] == NLc ? 1 : (C[j] == b && C[j + 1] == "n") ? 2 : 0 }
+    function judge(piped, e,   j, c, p, r) {
+      j = 1
+      while (j <= k) {
+        c = W[j]; sub(/.*\//, "", c)
+        if (W[j] ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { j++; continue }
+        if (c !~ /^(command|builtin|exec|nohup|time|nice|sudo|doas|env|timeout|stdbuf|xargs|busybox|eval|then|do|else|if|elif|while|until|\{|!)$/) break
+        j++
+        while (j <= k && (W[j] ~ /^-/ || W[j] ~ /^[0-9.]+[smhd]?$/)) j++
+      }
+      if (j > k) return
+      c = W[j]; sub(/.*\//, "", c)
+      # Each language by its own words: an awk program that matches /ENV/ reads no environment.
+      p = substr($0, s0, e - s0); r = 0
+      if (c ~ /^(python[0-9.]*|py)$/)
+        r = p ~ /os\.environ([^[A-Za-z0-9_.,]|\.(items|keys|values)\(|$)/ || (index(p, "import environ") && p ~ /[^A-Za-z0-9_.]environ([^[A-Za-z0-9_.,]|\.(items|keys|values)\(|$)/)
+      else if (c ~ /^(node|nodejs|deno|bun)$/) r = p ~ /(process|Bun)\.env([^[A-Za-z0-9_.,]|$)/ || index(p, "Deno.env.toObject")
+      else if (c ~ /^(ruby|irb)$/)
+        r = p ~ /(^|[^A-Za-z0-9_$.:])ENV([^[A-Za-z0-9_.]|\.(to_h|to_hash|to_a|each|each_pair|inspect|keys|values|map|select|filter|reject|sort|sort_by)|$)/
+      else if (c == "perl") r = index(p, "%ENV") > 0
+      else if (c == "php") r = p ~ /getenv\([[:space:]]*\)/ || p ~ /\$_ENV([^[]|$)/
+      else if (c ~ /^(awk|gawk|mawk|nawk)$/) r = p ~ /[[:space:]]in[[:space:]]+ENVIRON/
+      if (r) { out = "code"; return }
+      if (piped || redir) return
+      if (c ~ /^(echo|printf|print)$/) { for (j++; j <= k; j++) if (S[j]) { out = "secret"; return } }
+      if (c == "printenv") { for (j++; j <= k; j++) if (W[j] !~ /^-/ && secret(W[j])) { out = "secret"; return } }
+      if (c ~ /^(declare|typeset)$/) {
+        p = 0
+        for (j++; j <= k; j++) {
+          if (W[j] ~ /^-[A-Za-z]*p/) p = 1
+          else if (p && W[j] !~ /^[-+]/ && secret(W[j])) { out = "secret"; return }
+        }
+      }
+    }
+    function endseg(piped, e) { endword(); if (k) judge(piped, e); k = 0; redir = 0; rt = 0 }
+    function body(j,   t, s) {
+      while (j <= n) {
+        s = j
+        while (j <= n && !brk(j)) j++
+        t = substr($0, s, j - s)
+        if (hdt) while (substr(t, 1, 1) == TB || substr(t, 1, 2) == b "t") t = substr(t, (substr(t, 1, 1) == TB) ? 2 : 3)
+        j += brk(j)
+        if (t == hd) break
+      }
+      hd = ""; return j
+    }
+    function dollar(j,   nm) {
+      inw = 1; j++
+      if (C[j] == "{") {
+        j++; add("$"); add("{")
+        nm = ""; while (j <= n && C[j] ~ /[A-Za-z0-9_]/) { nm = nm C[j]; add(C[j]); j++ }
+        if (secret(nm) && !(C[j] == "+" || (C[j] == ":" && C[j + 1] == "+"))) ws = 1
+        return j
+      }
+      add("$"); nm = ""
+      while (j <= n && C[j] ~ /[A-Za-z0-9_]/) { nm = nm C[j]; add(C[j]); j++ }
+      if (secret(nm)) ws = 1
+      return j
+    }
+    { n = split($0, C, ""); st = 0; k = 0; w = ""; wl = 0; inw = 0; ws = 0; rt = 0; redir = 0; hd = ""; out = ""; s0 = 1; i = 1
+      while (i <= n && out == "") {
+        c = C[i]
+        if (st == 1) { if (c == q) st = 0; else add(c); i++; continue }
+        if (st == 3) { if (c == b && i < n) { add(C[i + 1]); i += 2; continue } if (c == q) st = 0; else add(c); i++; continue }
+        if (st == 2) {
+          if (c == D) { st = 0; i++; continue }
+          if (c == b && i < n) { x = C[i + 1]; if (x != "$" && x != "`" && x != D && x != b) add(b); add(x); i += 2; continue }
+          if (c == "$") { i = dollar(i); continue }
+          add(c); i++; continue
+        }
+        if ((l = brk(i))) {
+          endword(); i += l
+          if (hd != "") i = body(i)
+          endseg(0, i); s0 = i; continue
+        }
+        if (c == " " || c == TB || (c == b && C[i + 1] == "t")) { endword(); i += (c == b) ? 2 : 1; continue }
+        if (c == b) { if (i < n) add(C[i + 1]); i += 2; continue }
+        if (c == q) { st = 1; inw = 1; i++; continue }
+        if (c == D) { st = 2; inw = 1; i++; continue }
+        if (c == "$" && (C[i + 1] == q || C[i + 1] == D)) { st = (C[i + 1] == q) ? 3 : 2; inw = 1; i += 2; continue }
+        if (c == "$") { i = dollar(i); continue }
+        if (c == "#" && !inw) { while (i <= n && !brk(i)) i++; continue }
+        if (c == ";" || c == "(" || c == ")" || c == "`") { endseg(0, i); i++; s0 = i; continue }
+        if (c == "|") { endseg(C[i + 1] != "|", i); i += (C[i + 1] == "|" || C[i + 1] == "&") ? 2 : 1; s0 = i; continue }
+        if (c == "&" && C[i + 1] != ">") { endseg(0, i); i += (C[i + 1] == "&") ? 2 : 1; s0 = i; continue }
+        if (c == ">" || c == "&") {
+          fd = 1
+          if (c == ">" && inw && w ~ /^[0-9]+$/) { fd = w + 0; w = ""; wl = 0; inw = 0 } else endword()
+          i += (c == "&") ? 2 : 1
+          if (C[i] == ">" || C[i] == "|") i++
+          if (c == ">" && C[i] == "&" && C[i + 1] ~ /[0-9-]/) {
+            i++; tg = ""
+            while (i <= n && C[i] ~ /[0-9-]/) { tg = tg C[i]; i++ }
+            if (fd == 1 && tg != "1" && tg != "2") redir = 1
+            continue
+          }
+          if (c == ">" && C[i] == "&") i++
+          rt = (fd == 1) ? 1 : 2; continue
+        }
+        if (c == "<") {
+          endword()
+          if (C[i + 1] == "<") { i += 2; hdt = 0; if (C[i] == "-") { hdt = 1; i++ } rt = 3; continue }
+          i++; if (C[i] == "&" || C[i] == ">") i++
+          rt = 2; continue
+        }
+        add(c); i++
+      }
+      if (out == "") endseg(0, i)
+      print out "." }' 2>/dev/null) || rest=
+  case "$rest" in
+    *.) ;;
+    *) block "the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again.";;
+  esac
+  case "$rest" in
+    code.) block "this command runs code that reads the whole environment (os.environ, process.env, ENV, %ENV, ENVIRON, Deno.env.toObject() or getenv() with no variable named), every variable with its value. Read one variable by its name instead (os.environ[\"HOME\"], process.env.HOME, ENV[\"HOME\"]). $way";;
+    secret.) block "this command would print the value of a variable whose name holds KEY, TOKEN, SECRET, PASSWORD or PASSWD (with echo, printf, printenv or declare -p). To pass it to a program, pipe it (echo \"\$GITHUB_TOKEN\" | gh auth login --with-token) or write it to a file. $way";;
+  esac
+  return 0
+}
 
 check_prompt() {
   text=$1
