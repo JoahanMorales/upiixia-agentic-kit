@@ -455,7 +455,7 @@ def main():
         for test in TESTS:
             if args.case and test.__name__ != args.case:
                 continue
-            sub = tempfile.mkdtemp(dir=tmp)
+            sub = os.path.realpath(tempfile.mkdtemp(dir=tmp))  # macOS: /var is a link to /private/var, and adopt_ci refuses an OUTFILE whose folder goes through a link
             try:
                 print("PASS %s (%s)" % (test.__name__, test(args.package.resolve(), sub)))
             except Exception as exc:  # noqa: BLE001
