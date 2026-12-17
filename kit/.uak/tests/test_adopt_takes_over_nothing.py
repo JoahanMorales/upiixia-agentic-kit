@@ -351,7 +351,10 @@ def own_hooks_still_run(pkg, tmp):
     git(work, "commit", "-q", "-m", "after adoption")
     expect((work / ".git/own-hook-mark").exists(), "the team's own pre-commit did not run")
     bare = small_project(tmp, "no hooks at all")
+    git(bare, "checkout", "-q", "--detach")   # a detached HEAD: adopted as it is, still detached after
+    head = (bare / ".git/HEAD").read_bytes()
     r = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(bare))
+    expect((bare / ".git/HEAD").read_bytes() == head, "HEAD moved")
     expect(r.returncode == 0, "rc %d: %s %s" % (r.returncode, r.stdout[-1500:], r.stderr[-1500:]))
     expect(git(bare, "config", "--get", "core.hooksPath", check=False).stdout.strip() == ".uak/githooks",
            "a project with no hooks did not get the kit's hooks path")
@@ -415,6 +418,11 @@ def adoption_refuses_what_it_cannot_do_safely(pkg, tmp):
         now = snapshot(target.parent)
         expect(set(now) == set(wholes[target]) and not same_except(wholes[target], now), "%s: something was written" % name)
     expect(set(snapshot(out)) == set(outside), "a file was written through the .uak link")
+    inner = small_project(base, "inner")
+    whole = snapshot(inner)
+    r = install(pkg, "--adopt", str(inner), env={"UAK_ADOPT_INNER": "1"})
+    expect(r.returncode == 2 and "inside an adoption" in r.stderr and snapshot(inner) == whole,
+           "an adoption started from inside another one (the plain installer of a clone) was not refused: %r" % r.stderr[-300:])
     if ro.exists():
         ro.chmod(0o755)
     return "%d refusals%s" % (len(cases), ("; " + "; ".join(detail)) if detail else "")
@@ -437,6 +445,7 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
            "the proposals were not written again, or do not apply")
     st = git(work, "status", "--porcelain").stdout
     expect(all(l.startswith("?? ") for l in st.splitlines()), "a tracked file changed:\n" + st)
+    after = snapshot(work)   # the test's own `git status` above may rewrite .git/index: the reference is taken now
     r2 = install(pkg, "--adopt", "--update", str(work))
     expect(r2.returncode == 0, "the second update failed: %s" % r2.stdout[-1500:])
     again = snapshot(work)

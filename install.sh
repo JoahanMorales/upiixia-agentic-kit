@@ -38,6 +38,26 @@ run_wizard() { # TARGET [--no-open]: replaces this process on success
   done
   return 2
 }
+# uak-region:begin adopt
+# Adoption (UAK-335): `--adopt` installs marathon into a project that already exists and changes no file that was there;
+# lib/adopt.sh does it in a clone of HEAD and copies back only new files. `--update` of a project with .uak/ADOPTED goes the
+# same way, so an update never edits the team's files either. The target is the argument that is no option nor an option's value.
+adopt_go= adopt_up= adopt_tg= adopt_skip=
+for a in "$@"; do
+  if [ -n "$adopt_skip" ]; then adopt_skip=; continue; fi
+  case "$a" in
+    --adopt) adopt_go=yes;;
+    --update) adopt_up=yes;;
+    --mode|--stack|--skills|--harness|--pilot) adopt_skip=yes;;
+    -*) ;;
+    *) adopt_tg=$a;;
+  esac
+done
+if [ -z "$adopt_go" ] && [ -n "$adopt_up" ] && [ -z "${UAK_ADOPT_INNER:-}" ] && [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && [ ! -L "$adopt_tg/.uak/ADOPTED" ]; then
+  adopt_go=yes; set -- --adopt "$@"
+fi
+[ -z "$adopt_go" ] || exec bash "$kit/.uak/bin/lib/adopt.sh" "$@"
+# uak-region:end adopt
 # `--wizard` first and no --mode: the wizard before installing (opt-in; CI, --update and existing commands never launch
 # a server). With --mode it only answers the question at the end of the install.
 wizard_first=yes
