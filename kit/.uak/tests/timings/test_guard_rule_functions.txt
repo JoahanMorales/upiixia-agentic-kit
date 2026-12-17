@@ -1,0 +1,5 @@
+# measured 2026-12-16 49893817047
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 63.2 s (49893817047), macos 138.0 s (49893817047), windows 32.7 s (49883671601)
+# estimate until a CI run measures it: 132 s for the whole file on a slow ARM Linux machine (about 3700 guard calls); on Windows about 460 guard calls
+ci 173
+windows 41
