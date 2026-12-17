@@ -22,7 +22,7 @@ subagent's Bash and hooks its parent's).
   marks_do_not_pile_up                  a new session finding more than 256 records removes those untouched for 30 days
                                         and keeps the others and every other file of the git dir; 256 or fewer, or a
                                         session already recorded: nothing removed
-  the_guard_answers_as_before           121 payloads asked of the guard and of the same guard without the block (main's),
+  the_guard_answers_as_before           127 payloads asked of the guard and of the same guard without the block (main's),
                                         in a fresh repository (first and later calls of a session): the same exit code,
                                         stdout and stderr, and (POSIX) the same programs started
   other_harnesses_hear_nothing          no CLAUDECODE, another UAK_HARNESS, no session id or one the guard could not have
