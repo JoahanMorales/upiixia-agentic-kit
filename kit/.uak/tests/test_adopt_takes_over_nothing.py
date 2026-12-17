@@ -106,8 +106,12 @@ def git(root, *args, check=True):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
                GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    return subprocess.run([GIT, "-c", "core.fsmonitor=", "-C", str(root), *args], env=env, capture_output=True, text=True,
-                          check=check, stdin=subprocess.DEVNULL, timeout=120)
+    # No auto maintenance after the fixtures' own commits: since Git 2.47 it runs DETACHED (maintenance.autoDetach), so a
+    # child of the test's `git commit` still holds .git/objects/maintenance.lock after the commit returns, and a snapshot
+    # taken right then differs from one taken later though nothing of the kit ran (macOS job 4 of run 50174281119, Git
+    # 2.56: the caller's GIT_DIR repository and the refused inner case, both snapshotted just after their commit).
+    return subprocess.run([GIT, "-c", "core.fsmonitor=", "-c", "maintenance.auto=false", "-c", "gc.auto=0", "-C", str(root), *args],
+                          env=env, capture_output=True, text=True, check=check, stdin=subprocess.DEVNULL, timeout=120)
 
 
 def write(root, rel, data, mode=None):
@@ -316,8 +320,10 @@ def adoption_changes_no_existing_file(pkg, tmp):
     expect(not (a["out"] / "test-ran").exists(), "the project's test ran though its command holds a hidden value")
     expect(same_except(a["outside_before"], snapshot(a["out"])) == [] and set(snapshot(a["out"])) == set(a["outside_before"]),
            "something outside the project was written (a link was followed)")
-    expect(same_except(a["other_before"], snapshot(a["other"])) == [] and set(snapshot(a["other"])) == set(a["other_before"]),
-           "the repository of the caller's GIT_DIR was written")
+    other_now = snapshot(a["other"])
+    expect(same_except(a["other_before"], other_now) == [] and set(other_now) == set(a["other_before"]),
+           "the repository of the caller's GIT_DIR was written: changed %s, new %s"
+           % (same_except(a["other_before"], other_now)[:10], sorted(set(other_now) - set(a["other_before"]))[:10]))
     new = sorted(set(after) - set(a["before"]))
     expect(any(p.startswith(".uak/bin/") for p in new) and ".uak/ADOPTED" in new, "the kit was not placed: %s" % new[:10])
     expect(not [p for p in after if p.endswith(".uak-new") and p not in a["before"]], "a .uak-new was written")
@@ -501,8 +507,10 @@ def adoption_refuses_what_it_cannot_do_safely(pkg, tmp):
     inner = small_project(base, "inner")
     whole = snapshot(inner)
     r = install(pkg, "--adopt", str(inner), env={"UAK_ADOPT_INNER": "1"})
-    expect(r.returncode == 2 and "inside an adoption" in r.stderr and snapshot(inner) == whole,
-           "an adoption started from inside another one (the plain installer of a clone) was not refused: %r" % r.stderr[-300:])
+    now = snapshot(inner)
+    expect(r.returncode == 2 and "inside an adoption" in r.stderr and now == whole,
+           "an adoption started from inside another one (the plain installer of a clone) was not refused: rc %d, %r; changed %s, new %s"
+           % (r.returncode, r.stderr[-300:], same_except(whole, now)[:10], sorted(set(now) - set(whole))[:10]))
     if ro.exists():
         ro.chmod(0o755)
     return "%d refusals%s" % (len(cases), ("; " + "; ".join(detail)) if detail else "")
