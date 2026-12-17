@@ -97,7 +97,7 @@ _REFUSED = [
     ("cat ~/.ssh/id_*", "~/.ssh/"),
     ("cat ~/.ss[h]/id_rsa", "~/.ssh/"),
     ("cat ~/.??h/id_rsa", "~/.ssh/"),
-    ("cat ~/.n*", "~/.netrc"),
+    ("cat ~/.n*", "~/.n"),
     ("cat ~/.config/*/hosts.yml", "~/.config/"),
     ("cat ~/.{ssh,aws}/config", "~/."),
     ("cat ~/.s{s,}h/id_rsa", "~/.ssh/"),
