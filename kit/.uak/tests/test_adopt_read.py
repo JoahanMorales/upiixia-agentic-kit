@@ -135,14 +135,14 @@ NODE_EXPECTED = {
     "tests": [{"command": "cd server && npm test", "where": "server/", "source": "ci", "hidden": False},
               {"command": "npm --prefix web test", "where": "web/", "source": "script", "hidden": False}],
     "ci": [{"file": ".github/workflows/ci.yml", "kind": "github", "jobs": [
-        {"id": "server-tests", "name": "Server tests", "run": ["npm ci", "npm test"]},
-        {"id": "web", "name": "web", "run": ["npm ci", "npm run build --workspace web"]}]}],
+        {"id": "server-tests", "name": "Server tests", "tests": ["cd server && npm test"], "lines": 2},
+        {"id": "web", "name": "web", "tests": [], "lines": 2}]}],
     "hooks": {"manager": "", "hooks_path": None, "own": ["pre-commit"], "folder": "inside"},
     "agent_files": ["AGENTS.md"], "pr_template": ".github/pull_request_template.md",
     "shared": [".github/workflows/ci.yml", "package-lock.json"],
     "left_alone": ["coverage/", "dist/", "node_modules/"], "tools_missing": None,
     "remote": {"forge": "github", "slug": "acme/shop"}, "git": {"layout": "folder"},
-    "incomplete": []}
+    "incomplete": [], "cut": {}}
 
 
 def python_project(tmp):
@@ -160,12 +160,12 @@ PY_EXPECTED = {
         {"path": "tests/", "files": 1, "languages": ["python"], "stack": "fastapi", "test": "pytest -q"}],
     "tests": [{"command": "pytest -q", "where": ".", "source": "ci", "hidden": False}],
     "ci": [{"file": ".gitlab-ci.yml", "kind": "gitlab", "jobs": [
-        {"id": "unit", "name": "unit", "run": ["pip install -e .", "pytest -q"]},
-        {"id": "lint", "name": "lint", "run": ["ruff check ."]}]}],
+        {"id": "unit", "name": "unit", "tests": ["pytest -q"], "lines": 2},
+        {"id": "lint", "name": "lint", "tests": [], "lines": 1}]}],
     "hooks": {"manager": "", "hooks_path": None, "own": ["commit-msg"], "folder": "inside"},
     "agent_files": ["CLAUDE.md"], "pr_template": None, "shared": [".gitlab-ci.yml"], "left_alone": [".venv/"],
     "tools_missing": None, "remote": {"forge": "gitlab", "slug": "team/api"}, "git": {"layout": "folder"},
-    "incomplete": []}
+    "incomplete": [], "cut": {}}
 
 
 def go_project(tmp):
@@ -189,7 +189,7 @@ GO_EXPECTED = {
     "hooks": {"manager": "lefthook", "hooks_path": None, "own": ["pre-push"], "folder": "inside"},
     "agent_files": ["CLAUDE.md", ".cursor/rules/", ".github/copilot-instructions.md"], "pr_template": None,
     "shared": ["azure-pipelines.yml", "go.sum"], "left_alone": ["vendor/"], "tools_missing": None, "remote": None, "git": {"layout": "folder"},
-    "incomplete": []}
+    "incomplete": [], "cut": {}}
 
 
 def plain_project(tmp):
@@ -208,7 +208,7 @@ PLAIN_EXPECTED = {
     "hooks": {"manager": "", "hooks_path": ".githooks", "own": ["pre-commit"], "folder": "inside"},
     "agent_files": ["AGENTS.md"], "pr_template": None, "shared": [".githooks/pre-commit"], "left_alone": [],
     "tools_missing": [], "remote": {"forge": "github", "slug": "acme/site"}, "git": {"layout": "folder"},
-    "incomplete": []}
+    "incomplete": [], "cut": {}}
 
 
 def expected(table, found):
@@ -238,7 +238,7 @@ def tree_hash(folder):
 
 def the_reader_writes_nothing(tmp):
     keys = ["version", "commits", "dirty", "dirty_unseen", "modules", "tests", "ci", "hooks", "agent_files", "pr_template",
-            "shared", "left_alone", "tools_missing", "remote", "git", "incomplete"]
+            "shared", "left_alone", "tools_missing", "remote", "git", "incomplete", "cut"]
     for make in (node_project, python_project, go_project, plain_project):
         folder = make(tmp)
         git(folder, "status", "-s")  # leave the index as Git left it
@@ -1072,7 +1072,7 @@ def the_reading_says_what_it_could_not_read(tmp):
     package = broken_package(tmp, "all", "_read_all")
     text, found = run_clean(folder, "the whole reading fails", package=package)
     keys = ["version", "commits", "dirty", "dirty_unseen", "modules", "tests", "ci", "hooks", "agent_files", "pr_template",
-            "shared", "left_alone", "tools_missing", "remote", "git", "incomplete"]
+            "shared", "left_alone", "tools_missing", "remote", "git", "incomplete", "cut"]
     assert list(found) == keys and found["incomplete"] == ["reader"] and found["tests"] == [], found
     assert "SECRET" not in text
     got = load_setup(package).detect_project(srv, folder)
@@ -1430,23 +1430,22 @@ def canary_fixtures(s, u):
          ['"DATABASE_URL=UAK_HIDDEN npm test"']),
         ("an environment value", workflow("API_KEY=%s pytest -q" % u), None, ['"API_KEY=UAK_HIDDEN pytest -q"']),
         ("an environment value with a plain name", workflow("CONN=%s go test ./..." % u), None, ['"CONN=UAK_HIDDEN go test ./..."']),
-        ("env before a command", workflow("env TOKEN=%s go test ./..." % u), None, ['"env TOKEN=UAK_HIDDEN go test ./..."']),
-        ("a bearer header", workflow('curl -sf -H "Authorization: Bearer %s" https://api.example.com/deploy' % u), None,
-         ["curl -sf -H UAK_HIDDEN https://api.example.com/deploy"]),
-        ("user options", workflow("curl --user deploy:%s https://x.example.com" % u, "curl -u deploy:%s https://x.example.com" % u),
-         None, ["--user UAK_HIDDEN", "-u UAK_HIDDEN"]),
-        ("token and password options", workflow("deploy --token %s --password=%s --api-key %s" % (u, u, u)), None,
-         ["deploy --token UAK_HIDDEN --password=UAK_HIDDEN --api-key UAK_HIDDEN"]),
-        ("a password glued to -p", workflow("mysql -p%s -h db" % u), None, ["mysql -pUAK_HIDDEN -h db"]),
+        ("env before a command (no test command: run lines are not printed)", workflow("env TOKEN=%s go test ./..." % u), None,
+         ['"lines": 1']),
+        ("a bearer header", workflow('go test ./x -args -H "Authorization: Bearer %s"' % u), None, ['"go test ./x -args -H UAK_HIDDEN"']),
+        ("user options", workflow("go test ./a --user deploy:%s" % u, "go test ./b -u deploy:%s" % u),
+         None, ['"go test ./a --user UAK_HIDDEN"', '"go test ./b -u UAK_HIDDEN"']),
+        ("token and password options", workflow("go test ./d --token %s --password=%s --api-key %s" % (u, u, u)), None,
+         ['"go test ./d --token UAK_HIDDEN --password=UAK_HIDDEN --api-key UAK_HIDDEN"']),
+        ("a password glued to -p", workflow("go test ./m -p%s -h db" % u), None, ['"go test ./m UAK_HIDDEN -h db"']),
         ("a block of lines", {".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - run: |\n          export SECRET=%s\n"
-                                                          "          echo %s\n" % (u, s)}, None,
-         ["export SECRET=UAK_HIDDEN", "echo UAK_HIDDEN"]),
-        ("URLs with credentials", workflow("git clone https://%s:%s@github.com/a/b.git && git clone https://%s@github.com/a/c.git"
-                                           % (u, u, s)), None, ["https://UAK_HIDDEN@github.com/a/b.git"]),
-        ("a bearer word", workflow("echo Bearer %s" % u), None, ["echo Bearer UAK_HIDDEN"]),
-        ("a basic word", workflow("echo Basic %s" % u), None, ["echo Basic UAK_HIDDEN"]),
-        ("a named value in a quoted argument", workflow("curl -d 'api_key=%s' https://x.example.com" % u), None,
-         ["curl -d 'api_key=UAK_HIDDEN' https://x.example.com"]),
+                                                          "          echo %s\n" % (u, s)}, None, ['"lines": 2']),
+        ("URLs with credentials", workflow("go test ./g https://%s:%s@github.com/a/b.git https://%s@github.com/a/c.git"
+                                           % (u, u, s)), None, ['"go test ./g UAK_HIDDEN UAK_HIDDEN"']),
+        ("a bearer word", workflow("go test ./e Bearer %s" % u), None, ['"go test ./e Bearer UAK_HIDDEN"']),
+        ("a basic word", workflow("go test ./e Basic %s" % u), None, ['"go test ./e Basic UAK_HIDDEN"']),
+        ("a named value in a quoted argument", workflow("go test ./c -d 'api_key=%s'" % u), None,
+         ['"go test ./c -d \'api_key=UAK_HIDDEN\'"']),
         ("a working directory", {".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - working-directory: %s\n"
                                                              "        run: npm test\n" % s,
                                  s + "/package.json": '{"scripts": {"test": "jest"}}', s + "/i.js": "x\n"}, None,
@@ -1455,9 +1454,8 @@ def canary_fixtures(s, u):
                                                            % (s, s)}, None, ['"id": "UAK_HIDDEN"']),
         ("a workflow's file name", {".github/workflows/%s.yml" % s: "jobs:\n  t:\n    steps:\n      - run: make\n"}, None,
          [".github/workflows/UAK_HIDDEN.yml"]),
-        ("GitLab lines", {".gitlab-ci.yml": "unit:\n  script:\n    - API_KEY=%s pytest\n    - curl --header \"PRIVATE-TOKEN: %s\" "
-                                            "https://gitlab.example.com\n" % (u, u)}, None,
-         ['"API_KEY=UAK_HIDDEN pytest"', "curl --header UAK_HIDDEN https://gitlab.example.com"]),
+        ("GitLab lines", {".gitlab-ci.yml": "unit:\n  script:\n    - API_KEY=%s pytest\n    - pytest --header \"PRIVATE-TOKEN: %s\"\n"
+                          % (u, u)}, None, ['"API_KEY=UAK_HIDDEN pytest"', '"pytest --header UAK_HIDDEN"']),
         ("a GitLab script on one line", {".gitlab-ci.yml": "unit:\n  script: TOKEN=%s make test\n" % u}, None,
          ['"TOKEN=UAK_HIDDEN make test"']),
         ("CircleCI", {".circleci/config.yml": "jobs:\n  t:\n    steps:\n      - run: TOKEN=%s npm test\n" % u}, None,
@@ -1482,14 +1480,14 @@ def canary_fixtures(s, u):
         ("file and folder names", {"migrations/%s.sql" % s: "x\n", "%s/app.py" % s: "x\n", ".gitignore": "%s-build/\n" % s,
                                    "%s-build/x.txt" % s: "x\n", "pnpm-workspace.yaml": "packages:\n  - '%s'\n" % s,
                                    "%s/pytest.ini" % s: "[pytest]\n"}, None,
-         ["migrations/UAK_HIDDEN.sql", '"UAK_HIDDEN/"', '"pytest UAK_HIDDEN"']),
+         ["migrations/UAK_HIDDEN.sql", '"UAK_HIDDEN/"', '"modules": 1']),
         ("agent files and a template", {"AGENTS.md": s, "CLAUDE.md": u, ".github/pull_request_template.md": s + u, "a.py": "x\n"},
          None, ['"AGENTS.md"']),
         ("a remote with credentials", {"a.py": "x\n"}, remote("https://%s@github.com/acme/shop.git" % u), ['"slug": "acme/shop"']),
-        ("a remote's name", {"a.py": "x\n"}, remote("git@github.com:acme/%s.git" % s), ['"slug": "acme/UAK_HIDDEN"']),
+        ("a remote's name", {"a.py": "x\n"}, remote("git@github.com:acme/%s.git" % s), ['"slug": "UAK_HIDDEN"', '"remote"\n']),
         ("a branch, a tag and a subject", {"a.py": "x\n"}, history, ['"commits": 4']),
         ("a hook's name", {"a.py": "x\n"}, own_hook, ['"UAK_HIDDEN"']),
-        ("a hooks folder", {"a.py": "x\n"}, hooks_path, ['"hooks_path": "hooks-UAK_HIDDEN"']),
+        ("a hooks folder", {"a.py": "x\n"}, hooks_path, ['"hooks_path": "UAK_HIDDEN"']),
         ("values of the configuration", {"a.py": "x\n"}, config_values, ['"slug": "acme/x"']),
         ("a hooks folder outside", {"a.py": "x\n"}, outside_hooks, ['"(outside the project)"']),
     ]
@@ -1520,8 +1518,8 @@ def a_secret_never_reaches_the_answer(tmp):
 def a_command_keeps_what_it_needs_to_run(tmp):
     """A test command keeps its program, arguments and the names of its environment; a value is kept only when it is
     a fixed word (CI=1, NODE_ENV=test) or the name of another variable ($TOKEN), else it is UAK_HIDDEN and `hidden`
-    says so (a CI expression `${{ ... }}` means nothing to a shell: hidden too). A run line is cut at 200 characters
-    (after the scrub) and then ends in UAK_CUT."""
+    says so (a CI expression `${{ ... }}` means nothing to a shell: hidden too). Run lines are never printed: a job
+    gives its id, its name, the test commands found in it and how many lines it runs."""
     folder = Path(tmp) / "keeps"
     long_line = "echo " + "word " * 80
     put(folder, {"go.mod": "module x\n", "main.go": "package main\n", ".github/workflows/ci.yml": (
@@ -1529,15 +1527,15 @@ def a_command_keeps_what_it_needs_to_run(tmp):
         "      - run: TOKEN=$TOKEN DB=${{ secrets.DB }} pytest api\n"
         "      - run: DATABASE_URL=\"postgres://u:p4ss@h/db\" go test ./...\n"
         "      - run: %s\n" % long_line)})
-    _, found = run_clean(folder, "commands")
+    text, found = run_clean(folder, "commands")
     assert found["tests"] == [
         {"command": "CI=1 NODE_ENV=test npm test", "where": ".", "source": "ci", "hidden": False},
         {"command": "TOKEN=$TOKEN DB=UAK_HIDDEN pytest api", "where": ".", "source": "ci", "hidden": True},
         {"command": "DATABASE_URL=UAK_HIDDEN go test ./...", "where": ".", "source": "ci", "hidden": True}], found["tests"]
-    run = found["ci"][0]["jobs"][0]["run"]
-    assert run[:3] == ["CI=1 NODE_ENV=test npm test", "TOKEN=$TOKEN DB=UAK_HIDDEN pytest api",
-                       "DATABASE_URL=UAK_HIDDEN go test ./..."], run
-    assert run[3] == long_line[:200] + " UAK_CUT", run[3]
+    job = found["ci"][0]["jobs"][0]
+    assert job == {"id": "t", "name": "t", "tests": ["CI=1 NODE_ENV=test npm test", "TOKEN=$TOKEN DB=UAK_HIDDEN pytest api",
+                                                     "DATABASE_URL=UAK_HIDDEN go test ./..."], "lines": 4}, job
+    assert "word word" not in text and '"run"' not in text, "no run line is printed"
     assert [m["test"] for m in found["modules"]] == ["CI=1 NODE_ENV=test npm test"], found["modules"]
 
 
@@ -1562,11 +1560,13 @@ def the_kits_own_secret_rules_are_read(tmp):
     assert sorted(shapes) == sorted(names), "a string for every rule: %r" % names
     folder = Path(tmp) / "shapes"
     put(folder, {".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n" + "".join(
-        "      - run: echo '%s'\n" % v for v in shapes.values()) + "      - run: echo zqzq123456\n"})
+        "      - run: go test ./s%d '%s'\n" % (i, v) for i, v in enumerate(shapes.values())) +
+        "      - run: go test ./z zqzq123456\n"})
     text, found = run_clean(folder, "shapes")
     for name, value in shapes.items():
         assert value not in text and value[-12:] not in text, "%s is printed: %s" % (name, text)
-    assert all("UAK_HIDDEN" in line for line in found["ci"][0]["jobs"][0]["run"][:-1]), found["ci"]
+    commands = [t["command"] for t in found["tests"]]
+    assert len(commands) == len(shapes) + 1 and all("UAK_HIDDEN" in c for c in commands[:-1]), commands
     assert "zqzq123456" in text, "no rule of the kit has that shape"
     package = Path(tmp) / "pkg-rules"
     (package / ".uak/bin/lib").mkdir(parents=True)
@@ -1865,6 +1865,290 @@ def a_command_is_listed_once(tmp):
     assert [(m["path"], m["test"]) for m in found["modules"]] == [("ml/", "pytest ml")], found["modules"]
 
 
+# ---- round 6: an allow-list by word, bounded and linear ----------------------------------------------------------
+
+def seven_canaries():
+    """Seven values, built at run time, none written whole in this file: a 12-character password with &, ',', ; and a
+    space; a base64 value with / and +; a value with no shape at all; one in the shape of the kit's GitHub rule; 40 hex
+    digits; one with @, : and !; a JWT-like value with dots."""
+    return [("punctuated", "Qz&7" + ",v;K" + " m2x"), ("base64", "Tm9/" + "dGhp+bmc/" + "c2Vj/b3J0" + "YQ=="),
+            ("no shape", "plumv" + "exotter"), ("github", "gh" + "p_" + "Zx81Qm" * 6),
+            ("hex", hashlib.sha1(b"uak-334-canary").hexdigest()), ("at and colon", "Wq9@" + "kd:Lr4!"),
+            ("jwt-like", "eyJ" + "hbGciOi" + ".eyJzdWIi" + "Oi4xMjM0" + ".SflKxwRJ")]
+
+
+# Every carrier the round-5 review found leaking, as a CI run line that is a test command (so it reaches `tests`,
+# `modules[].test` and, through adopt_write.py, MAP.md and ADOPTION.md). {v}: the value as one shell word (in double
+# quotes when it holds a space or a shell operator); {d}: in double quotes; {s}: in single quotes; {c}: as it is,
+# inside a quoted string; {u}: as it would sit in a URL (a space written %20).
+CARRIERS = [
+    ("docker --env=NAME=value", "go test ./f{n} -- docker run --env=FOO={v}"),
+    ("-eNAME=value", "go test ./f{n} -- docker run -eFOO={v}"),
+    ("--build-arg=NAME=value", "go test ./f{n} -- docker build --build-arg=X={v}"),
+    ("bash -c with an environment value", "go test ./f{n} -- bash -c 'FOO={d} npm test'"),
+    ("sh -c with an environment value", "go test ./f{n} -- sh -c \"FOO={s} make\""),
+    ("PowerShell $env:", "go test ./f{n} -- pwsh -c $env:FOO={d}"),
+    ("NAME+=value", "go test ./f{n} -- FOO+={v}"),
+    ("a name with - before =", "go test ./f{n} -- FOO-BAR={v}"),
+    ("a name with . before =", "go test ./f{n} -- a.b={v}"),
+    ("-Dname=value", "go test ./f{n} -- -Dsonar.login={v}"),
+    ("-Pname=value", "go test ./f{n} -- -Pfoo={v}"),
+    ("--env.NAME=value", "go test ./f{n} -- --env.FOO={v}"),
+    ("pass:value", "go test ./f{n} -- pass:{v}"),
+    ("auth: value", "go test ./f{n} -- auth: {v}"),
+    ("key:value", "go test ./f{n} -- key:{v}"),
+    ("pw: value", "go test ./f{n} -- pw: {v}"),
+    ("a value glued to & and a tail", "go test ./f{n} -- password={v}&2abX"),
+    ("a label inside a quoted string", "go test ./f{n} -- -d \"password: {c}\""),
+    ("password: \"value\"", "go test ./f{n} -- password: {d}"),
+    ("a query string", "go test ./f{n} -- https://x.example.com/a?token={u}"),
+    ("userinfo with a slash", "go test ./f{n} -- https://deploy:{u}@github.com/a/b.git"),
+    ("-u user:value", "go test ./f{n} -- -u deploy:{v}"),
+    ("-p glued", "go test ./f{n} -- -p{v}"),
+    ("-u glued", "go test ./f{n} -- -udeploy:{v}"),
+    ("--password value", "go test ./f{n} -- --password {v}"),
+    ("--api-key=value", "go test ./f{n} -- --api-key={v}"),
+    ("--header with a token", "go test ./f{n} -- --header \"X-Token: {c}\""),
+    ("-H with a bearer", "go test ./f{n} -- -H \"Authorization: Bearer {c}\""),
+    ("an environment prefix", "FOO={v} go test ./f{n}"),
+    ("a quoted environment prefix", "FOO={d} go test ./f{n}"),
+    ("the word after Bearer", "go test ./f{n} -- Bearer {v}"),
+    ("the word after token", "go test ./f{n} -- token {v}"),
+    ("--option=value", "go test ./f{n} --license={v}"),
+    ("NAME=value after the command", "go test ./f{n} FOO={v}"),
+]
+
+
+def carrier_lines(value):
+    word = '"%s"' % value if re.search(r"[\s&;|<>()]", value) else value
+    out = []
+    for n, (label, form) in enumerate(CARRIERS):
+        out.append((label, "%02d" % n, form.replace("{n}", "%02d" % n).replace("{v}", word).replace("{d}", '"%s"' % value)
+                    .replace("{s}", "'%s'" % value).replace("{c}", value).replace("{u}", value.replace(" ", "%20"))))
+    return out
+
+
+def tails(value):
+    """The value and every 4-character piece of it: none may reach the answer (no part of a word, no tail)."""
+    return [value] + sorted(set(value[i:i + 4] for i in range(len(value) - 3)))
+
+
+def no_carrier_lets_a_value_through(tmp):
+    """Round 6 (the product): every carrier form the review found x seven values (each 4-character piece checked in the
+    raw bytes of the answer); each form is a test command the reader lists (so the check is not empty) and says hidden;
+    the answer then goes through adopt_write.py (UAK-336, the consumer on main) and no piece reaches a written file."""
+    writer = ROOT / ".uak/bin/lib/adopt_write.py"
+    assert writer.is_file(), "adopt_write.py is in the package"
+    for name, value in seven_canaries():
+        folder = Path(tmp) / ("carry-" + re.sub(r"\W", "-", name))
+        lines = carrier_lines(value)
+        put(folder, {"go.mod": "module x\n", "main.go": "package main\n", ".github/workflows/ci.yml": "jobs:\n" + "".join(
+            "  j%s:\n    steps:\n      - run: %s\n" % (n, line) for _, n, line in lines)})
+        text, found = run_clean(folder, name)
+        commands = [t["command"] for t in found["tests"]]
+        for label, n, line in lines:
+            listed = [t for t in found["tests"] if ("./f%s" % n) in t["command"]]
+            assert len(listed) == 1, "%s / %s: the form is a listed test command: %r" % (name, label, commands)
+            assert listed[0]["hidden"] is True and "UAK_HIDDEN" in listed[0]["command"], (name, label, listed)
+        for piece in tails(value):
+            assert piece not in text, "%s: %r is printed: %s" % (name, piece, [c for c in commands if piece in c] or text[:2000])
+        out = Path(tmp) / ("written-" + re.sub(r"\W", "-", name))
+        out.mkdir()
+        (out / "reader.json").write_text(text, encoding="utf-8")
+        (out / "facts.json").write_text(json.dumps({"pilot": None, "proposals": [], "check": {
+            "command": found["tests"][0]["command"], "result": "red", "exit": 1}, "ci": {}, "secrets": []}), encoding="utf-8")
+        target = out / "project"
+        target.mkdir()
+        done = subprocess.run([sys.executable, str(writer), str(target), str(out / "reader.json"), str(out / "facts.json")],
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=60)
+        assert done.returncode == 0, "%s: adopt_write refused: %s" % (name, done.stderr.decode(errors="replace")[-500:])
+        written = "".join(p.read_text(encoding="utf-8") for p in sorted((target / ".uak").iterdir()))
+        assert "./f00" in written, "the commands reach the written files"
+        for piece in tails(value):
+            assert piece not in written, "%s: %r is written by adopt_write" % (name, piece)
+
+
+RUNNABLE = ["CI=1 npm test", "TZ=UTC pytest -q", "NODE_ENV=test jest --runInBand", "cargo test --all-features",
+            "go test ./...", "python -m pytest tests/unit -x", "make test", "pnpm -r test", "npm run test:unit -- --coverage",
+            "NODE_ENV=development npm test", "pytest -k \"unit or fast\"", "cd server && npm test"]
+LISTED = ["CI=1 npm test", "TZ=UTC pytest -q", "cargo test --all-features", "go test ./...", "python -m pytest tests/unit -x",
+          "make test", "pnpm -r test", "NODE_ENV=development npm test", "pytest -k \"unit or fast\"", "cd server && npm test"]
+
+
+def plain_commands_stay_runnable(tmp):
+    """A plainly safe command is printed byte for byte with `hidden` false (the word filter itself for every row, and
+    the reader's answer for every row it lists as a test command: jest and `npm run test:unit` are not test tools of the
+    contract, so they are checked through the filter only)."""
+    module = load_reader(name="runnable_reader")
+    assert hasattr(module, "_filtered"), "the reader has a word filter"
+    for row in RUNNABLE:
+        assert module._filtered(row) == (row, False), (row, module._filtered(row))
+    folder = Path(tmp) / "runnable"
+    put(folder, {"go.mod": "module x\n", "main.go": "package main\n", "server/index.js": "x\n",
+                 ".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n" + "".join("      - run: %s\n" % r for r in RUNNABLE)})
+    text, found = run_clean(folder, "runnable")
+    assert [(t["command"], t["hidden"]) for t in found["tests"]] == [(r, False) for r in LISTED], found["tests"]
+
+
+def the_word_filter_says_what_it_hides(tmp):
+    """Single words, in-process: a word is printed whole or replaced whole by UAK_HIDDEN; the name of an assignment or
+    of a long option stays; a quoted string is filtered inside (two levels deep at most)."""
+    module = load_reader(name="filter_reader")
+    assert hasattr(module, "_filtered"), "the reader has a word filter"
+    rows = [("npm test -- --token abc", "npm test -- --token UAK_HIDDEN"), ("x a" * 30 + "b" * 70, "x a" * 29 + "x UAK_HIDDEN"),
+            ("pytest $TOKEN ${HOME}", "pytest $TOKEN ${HOME}"), ("FOO=$BAR BAZ=${QUX} make test", "FOO=$BAR BAZ=${QUX} make test"),
+            ("go test 2>&1 >/dev/null", "go test 2>&1 >/dev/null"), ("go test ./... -run 'A|B'", "go test ./... -run 'A|B'"),
+            ("x --passWithNoTests --ci", "x --passWithNoTests --ci"), ("x --workers=4 --reporter=junit", "x --workers=4 --reporter=UAK_HIDDEN"),
+            ("x --access-token=1", "x --access-token=UAK_HIDDEN"), ("x 'a \"b 'c' d\" e'", "x UAK_HIDDEN"),
+            ("x \"a 'b c' d\"", "x \"a 'b c' d\""), ("x a" + "1b2" * 7, "x UAK_HIDDEN"), ("x 20231201120000_create_users.sql",
+            "x 20231201120000_create_users.sql"), ("x x86_64-unknown-linux-gnu", "x x86_64-unknown-linux-gnu"),
+            ("x 'unclosed value", "x UAK_HIDDEN"), ("x a\\ b", "x UAK_HIDDEN"), ("x `id`", "x UAK_HIDDEN"),
+            ("x $(cat f)", "x UAK_HIDDEN(UAK_HIDDEN f)"), ("x user:pw@host", "x UAK_HIDDEN"), ("x git@github.com:a/b.git", "x git@github.com:a/b.git")]
+    for given, want in rows:
+        assert module._filtered(given) == (want, want != given), (given, module._filtered(given), want)
+
+
+def bounded_cases(tmp):
+    """(label, folder) of the projects the review timed: a 50,000-letter job name, a 20,000-letter remote path, 60
+    run lines of 4,000 letters, 10,000 '=' in every place, one line of 240 KB."""
+    out = []
+    folder = Path(tmp) / "long-name"
+    put(folder, {"main.go": "package main\n", ".github/workflows/ci.yml": "jobs:\n  t:\n    name: %s\n    steps:\n"
+                 "      - run: go test ./...\n" % ("a" * 50000)})
+    out.append(("a 50,000-letter job name", folder))
+    folder = Path(tmp) / "long-remote"
+    folder.mkdir()
+    plain_git(folder, "init", "-q")
+    append_config(folder, '[remote "origin"]\n\turl = https://github.com/%s\n' % ("a" * 20000))
+    put(folder, {"main.go": "package main\n"})
+    out.append(("a 20,000-letter remote path", folder))
+    folder = Path(tmp) / "long-lines"
+    put(folder, {"main.go": "package main\n", ".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n" + "".join(
+        "      - run: go test ./... %s\n" % ("a" * 4000) for _ in range(30)) + "".join(
+        "      - run: go test ./... %s\n" % ("ab " * 600) for _ in range(30))})
+    out.append(("60 run lines of 4,000 letters (and of 1,800)", folder))
+    folder = Path(tmp) / "equals"
+    folder.mkdir()
+    plain_git(folder, "init", "-q")
+    append_config(folder, '[remote "origin"]\n\turl = https://github.com/%s\n[core]\n\thooksPath = %s\n' % ("=" * 10000, "=" * 10000))
+    put(folder, {"main.go": "package main\n", ".github/workflows/ci.yml": "jobs:\n  t:\n    name: %s\n    steps:\n"
+                 "      - run: go test ./... %s\n      - run: go test ./... %s\n" % ("=" * 10000, "=" * 10000, "=" * 1980),
+                 ".gitlab-ci.yml": "unit:\n  script:\n    - pytest %s\n" % ("=" * 10000)})
+    out.append(("10,000 '='", folder))
+    folder = Path(tmp) / "one-line"
+    put(folder, {"main.go": "package main\n", ".github/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - run: go test ./... %s\n"
+                 % ("a=b " * 60000), ".gitlab-ci.yml": "unit:\n  script: pytest %s\n" % ("x:y/" * 60000)})
+    out.append(("one line of 240 KB", folder))
+    return out
+
+
+def the_reading_is_bounded_and_linear(tmp):
+    """Each project the review timed is read in under 5 s here (asserted under 20 s so a slow Windows runner does not
+    flake; the seconds are printed); a string over its hard length is never printed, the `cut` key counts it; and every
+    rule of the kit's secret-scan, and the word filter, take linear time on 2,000-character worst cases."""
+    for label, folder in bounded_cases(tmp):
+        started = time.monotonic()
+        text, found = run_clean(folder, label, timeout=25)
+        seconds = time.monotonic() - started
+        print("  %-48s %.2f s" % (label, seconds))
+        assert seconds < 20, "%s: %.1f s" % (label, seconds)
+        assert "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" not in text and "=" * 70 not in text, label
+        assert "cut" in found, "%s: the answer says what it cut" % label
+    _, found = run_clean(Path(tmp) / "long-name", "long name")
+    assert found["ci"][0]["jobs"][0]["name"] == "UAK_HIDDEN" and found["cut"].get("text", 0) >= 1, found
+    _, found = run_clean(Path(tmp) / "long-remote", "long remote")
+    assert found["remote"] == {"forge": "github", "slug": "UAK_HIDDEN"} and "remote" in found["incomplete"], found
+    _, found = run_clean(Path(tmp) / "long-lines", "long lines")
+    assert found["tests"] == [{"command": "go test ./... " + "ab " * 599 + "ab", "where": ".", "source": "ci", "hidden": False}], \
+        found["tests"]
+    assert found["cut"].get("text", 0) >= 30, found["cut"]
+    module = load_reader(name="linear_reader")
+    assert hasattr(module, "_filtered") and hasattr(module, "_secret_rules"), "the filter and the kit's rules"
+    prefixes = ["-----BEGIN ", "AKIA", "AIza", "ghp_", "github_pat_", "sk-ant-", "sk-proj-", "sk-", "sk_live_", "xoxb-1",
+                "aws_secret_access_key="]
+    worst = ["a" * 2000, "=" * 2000, ":" * 2000, "/" * 2000, "-" * 2000, "1a" * 1000]
+    for p in prefixes:
+        worst += [(p * 2000)[:2000], (p + "=" * 2000)[:2000], (p + "a" * 2000)[:2000], (p + " " * 2000)[:2000]]
+    slowest = (0.0, "")
+    for name, rule in module._secret_rules():
+        for case in worst:
+            started = time.monotonic()
+            list(rule.finditer(case))
+            took = time.monotonic() - started
+            slowest = max(slowest, (took, "%s on %r" % (name, case[:24])))
+    print("  slowest rule on 2,000 characters: %.4f s (%s)" % slowest)
+    assert slowest[0] < 1.0, slowest
+    filter_cases = worst + ["'" * 2000, '"' * 2000, "\\" * 2000, "${{" * 666, "a=b " * 500, "&" * 2000, "-p " * 666,
+                            "'a " * 666, "\"'a b' " * 285, "x:" * 1000, "password: " * 200]
+    slowest = (0.0, "")
+    for case in filter_cases:
+        started = time.monotonic()
+        module._filtered(case)
+        slowest = max(slowest, (time.monotonic() - started, case[:24]))
+    print("  slowest word filter on 2,000 characters: %.4f s (%r)" % slowest)
+    assert slowest[0] < 1.0, slowest
+
+
+def names_and_paths_pass_the_word_filter(tmp):
+    """Strings from the project's content other than commands: a folder holding code whose name is not plain is left
+    out of `modules` and counted (`cut.modules`; consumers use module paths as Pilot-Paths, so a path with the mark is
+    never offered); a workspace the same; a job id, a job name, a hook name, a path segment print UAK_HIDDEN whole; a
+    remote slug with a segment that is not plain is UAK_HIDDEN and `remote` is incomplete; a remote whose userinfo holds
+    a slash gives the right slug and no piece of the userinfo."""
+    blob = "Zx81Qm" * 5
+    folder = project(tmp, "names", {"app/a.py": "x\n", blob + "/b.py": "x\n", "pkgs/" + blob + "/c.js": "x\n",
+                                    "pkgs/" + blob + "/package.json": '{"scripts": {"test": "jest"}}',
+                                    "package.json": '{"workspaces": ["pkgs/*"]}',
+                                    ".github/workflows/ci.yml": "jobs:\n  %s:\n    name: deploy token=abc\n    steps:\n"
+                                                                "      - run: make\n" % blob},
+                     remote="https://u:" + "ab/cd3F" + "@github.com/acme/shop.git", hook=("pre-commit", blob))
+    text, found = run_clean(folder, "names")
+    assert [m["path"] for m in found["modules"]] == ["app/", "pkgs/"], found["modules"]
+    assert found["cut"].get("modules") == 2, found["cut"]
+    assert found["ci"][0]["jobs"][0]["id"] == "UAK_HIDDEN" and found["ci"][0]["jobs"][0]["name"] == "deploy token=UAK_HIDDEN", found["ci"]
+    assert found["hooks"]["own"] == ["UAK_HIDDEN", "pre-commit"], found["hooks"]
+    assert found["remote"] == {"forge": "github", "slug": "acme/shop"} and "remote" not in found["incomplete"], found["remote"]
+    for piece in tails(blob) + ["cd3F", "ab/c"]:
+        assert piece not in text, piece
+    git(folder, "remote", "set-url", "origin", "https://github.com/acme/shop?token=" + blob)
+    _, found = run_clean(folder, "a query in the remote")
+    assert found["remote"] == {"forge": "github", "slug": "UAK_HIDDEN"} and "remote" in found["incomplete"], found
+
+
+def the_answer_says_what_it_cut(tmp):
+    """The walk's cap (50,000 files) and the caps of every list are said in `cut`, never silently. Shown with the bounds
+    lowered in-process."""
+    folder = node_project(tmp)
+    module = load_reader(name="cut_reader")
+    assert getattr(module, "MAX_FILES", None) == 50000 and isinstance(getattr(module, "CAPS", None), dict), "the bounds"
+    found = module.read(str(folder))
+    assert found["cut"] == {}, found["cut"]
+    module.MAX_FILES = 3
+    found = module.read(str(folder))
+    assert found["cut"].get("files") == 3, found["cut"]
+    module.MAX_FILES = 50000
+    for key in module.CAPS:
+        module.CAPS[key] = 1
+    found = module.read(str(folder))
+    assert found["cut"].get("lists", 0) >= 3 and len(found["modules"]) == 1 and len(found["ci"][0]["jobs"]) == 1, found
+
+
+def a_git_call_that_hangs_is_named(tmp):
+    """A FIFO as .git/HEAD makes Git wait for ever: each call has a short timeout and the reading a budget, the reading
+    ends in well under 20 s, and `incomplete` names the repository."""
+    if not hasattr(os, "mkfifo"):
+        print("  (no FIFO on this system)")
+        return
+    folder = project(tmp, "fifo-head", {"a.py": "x\n"})
+    os.unlink(str(folder / ".git/HEAD"))
+    os.mkfifo(str(folder / ".git/HEAD"))
+    started = time.monotonic()
+    _, found = run_clean(folder, "a FIFO as HEAD", timeout=60)
+    seconds = time.monotonic() - started
+    print("  a FIFO as .git/HEAD: %.1f s" % seconds)
+    assert seconds < 20 and "repository" in found["incomplete"], (seconds, found["incomplete"])
+
+
 TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, the_ci_command_comes_first,
          own_hooks_and_managers_are_found, shared_files_follow_the_kits_list, no_absolute_path_is_printed,
          setup_page_answers_as_before, a_project_s_own_programs_never_run, process_filters_never_run,
@@ -1878,7 +2162,10 @@ TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, 
          a_parse_that_fails_anyway_gives_its_default, a_secret_never_reaches_the_answer,
          a_command_keeps_what_it_needs_to_run, the_kits_own_secret_rules_are_read,
          history_and_configuration_from_outside_are_not_read, git_names_the_git_dir_that_was_checked,
-         the_walk_never_looks_through_a_link, the_read_cap_holds, hashing_is_bounded, a_command_is_listed_once]
+         the_walk_never_looks_through_a_link, the_read_cap_holds, hashing_is_bounded, a_command_is_listed_once,
+         no_carrier_lets_a_value_through, plain_commands_stay_runnable, the_word_filter_says_what_it_hides,
+         the_reading_is_bounded_and_linear, names_and_paths_pass_the_word_filter, the_answer_says_what_it_cut,
+         a_git_call_that_hangs_is_named]
 
 
 def main():
