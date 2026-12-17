@@ -53,30 +53,50 @@ link), a workspace pattern ("../*", an absolute path, a Windows drive or backsla
 only said to be outside (`hooks.folder`, `git.layout`), never named or listed. The walk of the folder lists with
 scandir and never follows a link, not even to tell a folder from a file.
 
-A SECRET NEVER REACHES THE ANSWER, as far as a scrub can tell one. A command the CI runs is read for what it runs:
-  - every word `NAME=value` (an environment prefix, `export`, `env`, a make variable, `-e`) keeps NAME and its value
-    becomes UAK_HIDDEN, unless the value is a fixed word (empty, 0, 1, true, false, yes, no, on, off, test, ci, in any
-    case) or names another variable ($NAME, ${NAME}): `CI=1 npm test` still runs as the CI runs it, `DATABASE_URL=...`
-    gives `DATABASE_URL=UAK_HIDDEN`; a CI expression `${{ ... }}` is hidden (it means nothing to a shell);
-  - the value of a long option whose name speaks of a secret (--header, --user, --proxy-user, --cookie, --key, --pass,
-    --oauth2-bearer, and any --...token..., --...passw..., --...secret..., --...api-key..., --...auth...,
-    --...credential...), whether given as `--x=value` or as the next word; in a run line also the short -H, -u and -p
-    (`-pVALUE` too: a `mkdir -p dir` then shows `-p UAK_HIDDEN`, which nothing reads as a command);
-  - then the shape scrub below.
-The shape scrub replaces, in any text: the userinfo of a URL (`scheme://user:pass@` gives `scheme://UAK_HIDDEN@`); the
-word after Bearer, and after Basic when it looks like base64 (8 characters or more with a digit, +, / or =); the value
-after a name that speaks of a secret followed by = or : (`password: x`, `api_key=x`; a value that starts with $ is a
-variable's name and stays); and every match of the RULES of the kit's own secret-scan (read from ../secret-scan next to
-this file, its shell quoting undone and its POSIX classes written for Python, never a copy kept here; when that file
-cannot be read, any run of 20 or more letters, digits, _ and - is hidden instead). The shape scrub runs once more over
-EVERY string of the answer before it is printed: a path, a folder, a job, a hook or a remote named with a secret's
-shape shows UAK_HIDDEN in its place. A test command whose text was changed says so (`hidden`). A run line is scrubbed
-within its first 4096 characters (cut at a space) and then cut at 200 characters, ending in " UAK_CUT".
-What the scrub CANNOT promise: a secret with no recognisable shape passed as a bare positional argument (`deploy
-s3cr3t`), as the value of a short option other than -H, -u, -p or of an option not named above (`-k s3cr3t`), inside
-a quoted string with no name before it, split over two lines or encoded, or a file, folder, job or branch name with
-no secret's shape: those are printed as they are. Package scripts, Makefile recipes, tool sections, commit subjects,
+ONLY WHAT IS PLAINLY SAFE IS PRINTED (an allow-list by word, not a list of a secret's shapes). Every string of the
+answer that comes from the project's content (a test command, a job's id and name, a path, a file, folder, hook or
+workspace name, a remote's slug) is split into shell words by a small tokenizer of this file (white space outside
+'...' and "..." ends a word; ; & | < > ( ) outside quotes split it into pieces), and each word is printed WHOLE or
+replaced WHOLE by UAK_HIDDEN, never a part of it. A word is plainly safe when all of these hold:
+  - at most 64 characters, all of A-Za-z0-9 and _ . / : @ % + , - (or exactly $NAME or ${NAME}, a variable's name);
+  - no "=", except NAME=value and --option=value: NAME (an environment name) or --option (letters, digits, -) is
+    kept and the WHOLE value is UAK_HIDDEN unless it is a fixed word (empty, 0, 1, true, false, yes, no, on, off,
+    test, ci, development, production, utc, in any case), a number of at most 6 digits or $NAME/${NAME}: `CI=1 npm
+    test` and `TZ=UTC pytest -q` run as the CI runs them, `--reporter=junit` gives `--reporter=UAK_HIDDEN`; a name
+    with any other character (-eFOO=, FOO+=, FOO-BAR=, a.b=, -Dx.y=, --env.FOO=, $env:FOO=) hides the whole word;
+  - not a blob: no run of 20 or more of A-Za-z0-9+_- in which a letter and a digit stand side by side twice or more
+    (one pass; x86_64-unknown-linux-gnu and 20231201120000_create_users pass, a key's body does not);
+  - no userinfo (scheme://...@, user:password@host, scheme://user:password with its @ cut off: only host:port is
+    plain) and no query (? and # are not allowed characters);
+  - no value after a secret's label in the word itself (pass:x, auth:x, key:x, pw:x, token:x...);
+  - not the word after -u, -p, -H, --user, --password, --token, --header, --api-key, --proxy-user, --cookie, any
+    --option whose name holds pass, pwd, auth, secret, token, key, credential, cookie, bearer or login
+    (--passWithNoTests excepted), a label that ends in ":" and names one (password:, Authorization:), Bearer, Basic,
+    Digest or token; and not a value glued to -p, -u or -H (-pVALUE, -uUSER:VALUE).
+A word with operators inside (2>&1, >/dev/null) is printed only when each piece is plainly safe and each operator
+one of the shell's, else it is UAK_HIDDEN whole (password=x&tail gives UAK_HIDDEN: no tail). A quoted word is filtered inside and rebuilt with its quotes (`bash -c 'FOO=v npm test'` gives `bash -c
+'FOO=UAK_HIDDEN npm test'`), two levels of quotes deep at most (a third is hidden whole); inside a quoted string,
+everything after a secret's label is hidden ("password: a b c" gives "password: UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN").
+A path is filtered segment by segment ("migrations/UAK_HIDDEN"). Last, the RULES of the kit's own secret-scan (read
+from ../secret-scan next to this file, its shell quoting undone and its POSIX classes written for Python, never a copy
+kept here; when that file cannot be read, any run of 20 or more letters, digits, _ and - instead) run over every final
+string, each at most 2,000 characters by then: a word a match touches is UAK_HIDDEN whole. A test command with a
+hidden word says so (`hidden`: it then needs that value from its environment to run as the CI runs it).
+What this CANNOT promise: a secret with no recognisable shape that is itself a plainly safe word, as a bare positional
+argument (`node t.js hunter2`) or the value of an option not named above (`-k hunter2`), is printed as it is; a value
+written unquoted with a space in it is two shell words, as the shell reads it, and its second word is judged alone.
+Every word that is not plain is hidden. Run lines, package scripts, Makefile recipes, tool sections, commit subjects,
 branch names and configuration values other than the remote's URL and core.hooksPath are never printed.
+
+BOUNDED AND LINEAR. Before it is processed, each string taken from the project is held to a hard length: a name (a
+job's id or name, a file or folder name) 200 characters, a test command 2,000, a remote URL 500, a path 500.
+A longer one is never cut and printed: a test command is not listed, a name or a path is UAK_HIDDEN, a remote's
+slug is UAK_HIDDEN (and `remote` is incomplete), a core.hooksPath is not looked at; `cut.text` counts each. Every
+list is capped (CAPS below; `cut.lists` counts what was left out), the walk stops at 50,000 files (`cut.files`). No
+regular expression on the project's text has a quantifier before an alternation or a quantifier inside a quantified
+group; the tokenizer and the filter read each character a fixed number of times. Every Git call has 5 seconds, and
+all of them together 15 (a FIFO as .git/HEAD makes Git wait for ever): a call that runs out of time names
+`repository` in `incomplete`.
 
 ANY CONTENT IS READ WITHOUT FAILING. Every parse of a project's bytes (JSON, the line readers, a number, a decode)
 goes through one helper that returns a default on any Exception (RecursionError and MemoryError included); every
@@ -112,8 +132,10 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
                  large-files  a file over 16 MB was counted as changed without its bytes being compared
                  budget       64 MB had been hashed: a file was counted as changed without its bytes being compared
   modules      one per top-level folder, and per workspace folder (package.json "workspaces", pnpm-workspace.yaml), that
-               holds code; sorted by path. A folder that holds no code (docs/) is not a module. The root itself is the
-               module "./" only when code files sit directly in it. Each:
+               holds code; sorted by path. A folder that holds no code (docs/) is not a module, nor is one whose path
+               is not plainly safe (see ONLY WHAT IS PLAINLY SAFE: a consumer offers a module's path as Pilot-Paths;
+               `cut.modules` counts them). The root itself is the module "./" only when code files sit directly in
+               it. Each:
                  path       "server/" (ends in "/"; "./" is the root)
                  files      how many code files it holds (a known code extension; at most 50000 files are read in all)
                  languages  the languages of those files, most files first, then by name:
@@ -131,8 +153,8 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
                             `pnpm --dir web test`, `pytest api`, `go -C svc test ./...`, `make -C x test`
                  where      the folder it works in ("." for the root, "server/" otherwise)
                  source     "ci", "script" or "config"
-                 hidden     true when a value in the command was replaced by UAK_HIDDEN (see A SECRET above): the
-                            command then needs that value from its environment to run as the CI runs it
+                 hidden     true when a word of the command was replaced by UAK_HIDDEN (see ONLY WHAT IS PLAINLY
+                            SAFE): the command then needs that value from its environment to run as the CI runs it
                A CI command is listed when one of its `&&`, `;` or `|` parts is npm/pnpm test, pytest, go test, cargo
                test, mvn test, gradle test or make test. A script or config of the same tool in the same folder as a CI
                command, or one written exactly as a command already listed, is not listed twice: the CI's wins (a
@@ -140,10 +162,10 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
   ci           the CI files, GitHub workflows first, then gitlab, circleci, jenkins, azure. Each:
                  file   path of the file
                  kind   github, gitlab, circleci, azure or jenkins
-                 jobs   for github and gitlab: [{"id", "name" (the id when the file gives none), "run": [the `run:` or
-                        `script:` lines, in order, a block's lines one by one, scrubbed and cut (see A SECRET):
-                        what the CI runs, not a copy of the file]}]; [] for the others (their lines are still searched
-                        for test commands)
+                 jobs   for github and gitlab: [{"id", "name" (the id when the file gives none), "tests": [the test
+                        commands found in its `run:` or `script:` lines, as in `tests`], "lines": how many such lines
+                        it has}]; [] for the others (their lines are still searched for test commands). The lines
+                        themselves are never printed (no consumer reads them)
   hooks        manager    husky, lefthook, pre-commit or ""
                hooks_path the set core.hooksPath (relative to ROOT; "(outside the project)" when it is outside, or
                           a ".." in it follows a link or a missing folder, which can lead anywhere), or null
@@ -161,7 +183,8 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
   tools_missing  the first word of every test command that is not on PATH, sorted
   remote       {"forge": github|gitlab|azure|bitbucket|other, "slug": "owner/repo"} of `origin` (else the first
                remote), or null (no remote, or one that is a path on this machine); from the repository's own
-               configuration with includes off
+               configuration with includes off. A slug with a segment that is not plainly safe (a query, a token)
+               is "UAK_HIDDEN" and `incomplete` names remote
   git          {"layout": what holds the repository}, one of:
                  none             no `.git` here and ROOT is not a bare repository: Git is not asked anything
                  folder           `.git` is a folder of ROOT
@@ -183,16 +206,24 @@ THE CONTRACT (keys in this order; a key never goes missing, an unknown thing is 
                  mismatch         Git named another git dir than the one checked
   incomplete   the parts that could not be read, from this closed list, in this order ([] when nothing failed); each
                one's keys hold their defaults, so a caller must never take them for an empty project:
-                 repository   commits, dirty, dirty_unseen (also for a git dir that is not read: see `git`)
+                 repository   commits, dirty, dirty_unseen (also for a git dir that is not read: see `git`, and when
+                              a Git call ran out of time)
                  files        modules, shared, left_alone (the walk of the folder)
                  ci           ci (and the CI's test commands)
                  modules      modules, tests, tools_missing
                  hooks        hooks (also for a git dir that is not read)
                  agent_files  agent_files
                  pr_template  pr_template
-                 remote       remote (also for a git dir that is not read)
+                 remote       remote (also for a git dir that is not read, and for a slug that is hidden)
                  reader       everything: the whole answer holds its defaults
+  cut          what was left out or not read because of a bound, {} when nothing was; only these keys, in this
+               order, each present only when not 0:
+                 files    50000: the walk stopped at that many files; files past them are not counted or listed
+                 text     how many strings were longer than their hard length (see BOUNDED)
+                 lists    how many items the caps left out of the answer's lists
+                 modules  how many folders holding code were no module because their path is not plainly safe
 """
+import bisect
 import hashlib
 import json
 import os
@@ -201,6 +232,8 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
+import time
 import warnings
 from pathlib import Path
 
@@ -220,16 +253,6 @@ LANGUAGES = {".js": "javascript", ".mjs": "javascript", ".cjs": "javascript", ".
              ".hpp": "cpp", ".vue": "vue", ".svelte": "svelte"}
 AGENT_FILES = ("AGENTS.md", "CLAUDE.md", ".claude/settings.json", ".claude/CLAUDE.md", "GEMINI.md", ".cursor/rules/",
                ".github/copilot-instructions.md")
-# Each option of npm/pnpm matches in ONE way only (an option's value never starts with "-"): with overlapping
-# alternatives a CI line of 40 "--dir -a" took 2^40 steps to fail.
-TEST_COMMAND = re.compile(
-    r"(?:(?:npm|pnpm)\s+(?:(?:(?:--prefix|--dir|--filter|-C)\s+[^\s-]\S*|-\S+)\s+)*(?:run\s+)?test"
-    r"|(?:python3?\s+-m\s+)?pytest"
-    r"|go\s+test"
-    r"|cargo\s+test"
-    r"|(?:\./)?mvnw?\s+(?:\S+\s+)*?test"
-    r"|(?:\./)?gradlew?\s+(?:\S+\s+)*?test"
-    r"|make\s+(?:\S+\s+)*?test)(?=\s|$)")
 GITLAB_RESERVED = ("stages", "variables", "default", "include", "workflow", "image", "services", "cache", "before_script",
                    "after_script")
 SOURCE_RANK = {"ci": 0, "script": 1, "config": 2}
@@ -240,25 +263,39 @@ UNSEEN = ("index", "head", "submodules", "flagged", "large-files", "budget")
 NOT_READ = ("worktree", "submodule", "gitfile-outside", "common-outside", "core-worktree", "includes", "alternates", "link",
             "mismatch")
 MARK = "UAK_HIDDEN"
-CUT = " UAK_CUT"
-MAX_RUN = 200
-MAX_SCRUB = 4096
-SAFE_VALUES = ("", "0", "1", "true", "false", "yes", "no", "on", "off", "test", "ci")
-VARIABLE = re.compile(r"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})$")
-ASSIGNMENT = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
-SECRET_OPTION = re.compile(r"--(?:header|user|proxy-user|cookie|oauth2-bearer|key|pass|"
-                           r"[A-Za-z0-9-]*(?:token|passw|secret|api-?key|auth|credential)[A-Za-z0-9-]*)$", re.I)
-SHORT_OPTIONS = ("-H", "-u", "-p")
-USERINFO = re.compile(r"([A-Za-z][A-Za-z0-9+.-]*://)[^/\s@'\"]+@")
-BEARER = re.compile(r"(?i)\b(bearer\s+)[^\s'\"]+")
-BASIC = re.compile(r"(?i)\b(basic\s+)(?=[A-Za-z0-9+/=]*[0-9+/=])[A-Za-z0-9+/=]{8,}")
-SECRET_NAMED = re.compile(r"(?i)([A-Za-z0-9_.-]*(?:token|secret|passw(?:or)?d|pwd|api[_-]?key|apikey|credential|"
-                          r"private[_-]?key)[A-Za-z0-9_.-]*[ \t]*[=:][ \t]*[\"']?)(?![$\"'\s])[^\s\"'&;,]+")
+OUTSIDE = "(outside the project)"
+# THE HARD LENGTHS (see BOUNDED in the docstring): a string of the project longer than its length is never processed
+# further nor printed (UAK_HIDDEN in its place, or not listed), and `cut.text` counts it.
+MAX_WORD = 64
+MAX_NAME = 200
+MAX_COMMAND = 2000
+MAX_URL = 500
+MAX_PATH = 500
+# How many items each list of the answer holds at most; what is left out is counted in `cut.lists`.
+CAPS = {"ci": 50, "jobs": 100, "job_tests": 20, "tests": 100, "modules": 200, "workspaces": 200, "own": 100, "shared": 500,
+        "left_alone": 200}
+CUT_KEYS = ("files", "text", "lists", "modules")
+GIT_TIMEOUT = 5    # seconds for one Git call
+GIT_BUDGET = 15    # seconds for every Git call of one reading together
+LETTERS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
+DIGITS = frozenset("0123456789")
+WORD_CHARS = LETTERS | DIGITS | frozenset("_./:@%+,-")
+BLOB_CHARS = LETTERS | DIGITS | frozenset("+_-")
+SPACES = frozenset(" \t\r\n\f\v")
+OPERATORS = frozenset(";&|<>()")
+SHELL_OPS = ("&&", "||", "|", ";", "&", ">", ">>", "<", "<<", ">&", "<&", "&>", "&>>", "(", ")", ";;", "|&")
+FIXED = frozenset(("", "0", "1", "true", "false", "yes", "no", "on", "off", "test", "ci", "development", "production", "utc"))
+SECRET_PARTS = ("pass", "pwd", "auth", "secret", "token", "key", "credential", "cookie", "bearer", "login")
+LABEL_PARTS = SECRET_PARTS + ("pw",)
+SECRET_LONG = ("--user", "--password", "--token", "--header", "--api-key", "--proxy-user", "--cookie", "--oauth2-bearer")
+NOT_SECRET = ("--passwithnotests", "--pass-with-no-tests")
+SECRET_WORDS = ("bearer", "basic", "token", "digest")
 # Only when ../secret-scan cannot be read: any run that could be a key's body.
 FALLBACK_RULE = ("FALLBACK", re.compile(r"[A-Za-z0-9_-]{20,}"))
 POSIX_CLASSES = (("[:space:]", " \\t\\n\\r\\f\\v"), ("[:alnum:]", "A-Za-z0-9"), ("[:alpha:]", "A-Za-z"), ("[:digit:]", "0-9"),
                  ("[:upper:]", "A-Z"), ("[:lower:]", "a-z"), ("[:xdigit:]", "0-9A-Fa-f"))
 _RULES = []
+_STATE = threading.local()  # the reading under way: cut, Git's deadline, what was hidden
 
 
 def _shell_word(source, at):
@@ -332,95 +369,295 @@ def _secret_rules():
     return _RULES[0]
 
 
-def _scrub_shapes(text):
-    """`text` with every value that has the shape of a secret replaced by MARK (see A SECRET in the docstring)."""
-    text = USERINFO.sub(lambda m: m.group(1) + MARK + "@", text)
-    text = BEARER.sub(lambda m: m.group(1) + MARK, text)
-    text = BASIC.sub(lambda m: m.group(1) + MARK, text)
-    text = SECRET_NAMED.sub(lambda m: m.group(1) + MARK, text)
-    for _, rule in _secret_rules():
-        bounded = rule.pattern.startswith("(^|[^")  # the match starts with the character before the key: kept
-        text = rule.sub(lambda m: (m.group(0)[:1] if bounded and m.group(0)[:1] and not m.group(0)[:1].isalnum() else "")
-                        + MARK, text)
-    return text
+def _count(key, n=1):
+    """Adds n to `cut[key]` of the reading under way (nothing when no reading is under way: a direct call)."""
+    cut = getattr(_STATE, "cut", None)
+    if cut is not None:
+        cut[key] = cut.get(key, 0) + n
 
 
-def _words(line):
-    """The (start, end) of each shell word of `line`: words end at a space or at ; & | < > ( ) outside quotes; a quoted
-    part ('...', "..." with its backslashes) and a CI expression ${{ ... }} belong to the word they sit in."""
-    spans, i, n = [], 0, len(line)
-    stops = ";&|<>()"
+def _skip_quoted(text, i):
+    """The index after the quoted part ('...' or "..." with its backslashes), the escaped character or the CI
+    expression ${{ ... }} that starts at text[i]; len(text) + 1 when it is not closed; None when none starts there."""
+    n, c = len(text), text[i]
+    if c == "\\":
+        return i + 2
+    if c == "'":
+        end = text.find("'", i + 1)
+        return n + 1 if end < 0 else end + 1
+    if c == '"':
+        i += 1
+        while i < n and text[i] != '"':
+            i += 2 if text[i] == "\\" else 1
+        return n + 1 if i >= n else i + 1
+    if text.startswith("${{", i):
+        end = text.find("}}", i + 3)
+        return n + 1 if end < 0 else end + 2
+    return None
+
+
+def _chunks(text):
+    """[(start, end)] of the words of `text`: split at white space outside quotes. Every index is passed once."""
+    spans, i, n = [], 0, len(text)
     while i < n:
-        while i < n and (line[i].isspace() or line[i] in stops):
+        if text[i] in SPACES:
             i += 1
+            continue
         start = i
-        while i < n and not (line[i].isspace() or line[i] in stops):
-            if line[i] == "\\":
-                i += 2
-            elif line[i] in "'\"":
-                quote, i = line[i], i + 1
-                while i < n and line[i] != quote:
-                    i += 2 if (quote == '"' and line[i] == "\\") else 1
-                i += 1
-            elif line.startswith("${{", i):
-                end = line.find("}}", i + 3)
-                i = n if end < 0 else end + 2
-            else:
-                i += 1
-        if i > start:
-            spans.append((start, min(i, n)))
+        while i < n and text[i] not in SPACES:
+            i = _skip_quoted(text, i) or i + 1
+        spans.append((start, min(i, n)))
     return spans
 
 
-def _harmless(value):
-    """True for a value that cannot carry a secret: a fixed word, or the name of another variable."""
-    plain = re.sub(r"[\"']", "", value)
-    return plain.lower() in SAFE_VALUES or VARIABLE.match(plain) is not None
+def _pieces(chunk):
+    """[(is an operator, text)] of one word split at the shell's operator characters ; & | < > ( ) outside quotes."""
+    out, i, start, n = [], 0, 0, len(chunk)
+    while i < n:
+        if chunk[i] in OPERATORS:
+            if i > start:
+                out.append((False, chunk[start:i]))
+            j = i
+            while j < n and chunk[j] in OPERATORS:
+                j += 1
+            out.append((True, chunk[i:j]))
+            i = start = j
+        else:
+            i = _skip_quoted(chunk, i) or i + 1
+    if start < n:
+        out.append((False, chunk[start:]))
+    return out
 
 
-def _scrub_command(line, short=False):
-    """(line with the values of its assignments and of its secret options replaced by MARK, then the shape scrub;
-    whether anything changed). `short`: the short options -H, -u and -p too (run lines, which nothing runs)."""
-    out, last, hide_next = [], 0, False
-    for start, end in _words(line):
-        word = new = line[start:end]
-        assign = ASSIGNMENT.match(word)
-        if hide_next:
-            new, hide_next = MARK, False
-        elif assign:
-            new = word if _harmless(assign.group(2)) else assign.group(1) + "=" + MARK
-        elif word.startswith("--"):
-            name, eq, _ = word.partition("=")
-            if SECRET_OPTION.match(name):
-                new, hide_next = (name + "=" + MARK, False) if eq else (word, True)
-        elif short and word[:2] in SHORT_OPTIONS:
-            new, hide_next = (word[:2] + MARK, False) if len(word) > 2 else (word, True)
-        out.append(line[last:start] + new)
-        last = end
-    out.append(line[last:])
-    text = _scrub_shapes("".join(out))
-    return text, text != line
+def _quoted(word):
+    """The inside of a word that is exactly one closed '...' or "..." part, else None."""
+    if len(word) >= 2 and word[0] in "'\"" and word[-1] == word[0] and _skip_quoted(word, 0) == len(word):
+        return word[1:-1]
+    return None
 
 
-def _run_line(text):
-    """A CI run line as the answer gives it: scrubbed within its first MAX_SCRUB characters (cut at a space, so no
-    secret is cut in two), then cut at MAX_RUN characters, ending in CUT when anything was cut."""
-    window = text
-    if len(text) > MAX_SCRUB:
-        window = text[:MAX_SCRUB]
-        window = window[:max(window.rfind(" "), 0)]
-    clean, _ = _scrub_command(window, short=True)
-    if len(clean) > MAX_RUN or len(window) < len(text):
-        return clean[:MAX_RUN] + CUT
-    return clean
+def _identifier(name):
+    return 0 < len(name) <= MAX_WORD and name[0] in LETTERS | {"_"} and all(c in LETTERS or c in DIGITS or c == "_" for c in name)
+
+
+def _plain_name(name):
+    """An environment name (FOO_BAR) or a long option (--foo-bar): what may stand before = and be printed."""
+    if name.startswith("--"):
+        rest = name[2:]
+        return 0 < len(name) <= MAX_WORD and rest[:1] not in ("", "-") and all(c in LETTERS or c in DIGITS or c == "-" for c in rest)
+    return _identifier(name)
+
+
+def _variable(word):
+    """$NAME or ${NAME}: the name of another variable, never a value."""
+    if word.startswith("${") and word.endswith("}"):
+        return _identifier(word[2:-1])
+    return word.startswith("$") and _identifier(word[1:])
+
+
+def _fixed(value):
+    """A value that cannot carry a secret: a fixed word (any case), a number of at most 6 digits, or a variable."""
+    return value.lower() in FIXED or (0 < len(value) <= 6 and all(c in DIGITS for c in value)) or _variable(value)
+
+
+def _secret_option(name):
+    low = name.lower()
+    return low in SECRET_LONG or (low not in NOT_SECRET and any(p in low[2:] for p in SECRET_PARTS))
+
+
+def _blob(word):
+    """True when the word holds a run of 20 or more letters, digits, +, _ and - in which a letter and a digit stand
+    side by side at least twice (aB3dE5...: the body of a key, a hash): a name such as x86_64-unknown-linux-gnu or
+    20231201120000_create_users has fewer. One pass."""
+    run = changes = 0
+    last = ""
+    for c in word:
+        if c in BLOB_CHARS:
+            run += 1
+            kind = "d" if c in DIGITS else ("a" if c in LETTERS else "")
+            if kind and last and kind != last:
+                changes += 1
+            last = kind
+            if run >= 20 and changes >= 2:
+                return True
+        else:
+            run = changes = 0
+            last = ""
+    return False
+
+
+def _plain_word(word):
+    """The test of a plainly safe word (see ONLY WHAT IS PLAINLY SAFE in the docstring): short, of the allowed characters only, not a
+    blob, no userinfo, no value after a secret's label (pass:x)."""
+    if not 0 < len(word) <= MAX_WORD or any(c not in WORD_CHARS for c in word) or _blob(word):
+        return False
+    if "@" in word and ("://" in word or ":" in word.split("@", 1)[0]):
+        return False  # scheme://user@host, user:password@host
+    scheme = word.find("://")
+    if scheme >= 0:
+        authority = word[scheme + 3:].split("/", 1)[0]
+        if ":" in authority and any(c not in DIGITS for c in authority.split(":", 1)[1]):
+            return False  # scheme://user:password (its @ cut off by an operator): only host:port is plain
+    colon = word.find(":")
+    if 0 <= colon < len(word) - 1 and any(p in word[:colon].lower() for p in LABEL_PARTS):
+        return False  # pass:x, auth:x, key:x, pw:x
+    return True
+
+
+def _trigger(word):
+    """True when the word says the next one is a secret: -u, -p, -H, a long option that names one (--token,
+    --api-key, --my-auth...), a secret's label (password:, Authorization:), Bearer, Basic, token."""
+    low = word.lower()
+    if word in ("-u", "-p", "-H") or low in SECRET_WORDS:
+        return True
+    if low.startswith("--") and "=" not in low and _secret_option(low):
+        return True
+    return low.endswith(":") and any(p in low[:-1] for p in LABEL_PARTS)
+
+
+def _word(word, depth):
+    """(the word as printed, whether it was hidden): whole, or MARK whole; NAME=value and --option=value keep NAME
+    and hide the whole value unless it is fixed; a quoted word is filtered inside (two levels deep at most)."""
+    inner = _quoted(word)
+    if inner is not None:
+        if depth >= 2:
+            return MARK, True
+        shown, hidden = _filtered(inner, depth + 1)
+        return word[0] + shown + word[-1], hidden
+    name, eq, value = word.partition("=")
+    if eq:
+        if not _plain_name(name):
+            return MARK, True
+        bare = _quoted(value)
+        bare = value if bare is None else bare
+        if _fixed(bare) and not (name.startswith("--") and _secret_option(name)):
+            return word, False
+        return name + "=" + MARK, True
+    if _variable(word):
+        return word, False
+    if not _plain_word(word) or (len(word) > 2 and word[0] == "-" and word[1] in "upH"):
+        return MARK, True  # -pVALUE, -uUSER:VALUE, -HHEADER: a value glued to its option
+    return word, False
+
+
+def _chunk(chunk, depth):
+    """One word between white space, split at operators (2>&1, >/dev/null): printed whole when every piece is plainly
+    safe and every operator one of the shell's, else MARK whole, so no tail of a value cut at & ; | < > is printed."""
+    pieces = _pieces(chunk)
+    if len(pieces) == 1 and not pieces[0][0]:
+        return _word(chunk, depth)
+    for is_op, piece in pieces:
+        if (piece not in SHELL_OPS) if is_op else _word(piece, depth)[1]:
+            return MARK, True
+    return chunk, False
+
+
+def _filtered(text, depth=0):
+    """(text with every word that is not plainly safe replaced WHOLE by MARK, whether one was): the allow-list by word
+    of ONLY WHAT IS PLAINLY SAFE in the docstring. Linear in the length of the text (each level of quotes reads it once more, two at most)."""
+    out, last, hidden, hide = [], 0, False, 0
+    for start, end in _chunks(text):
+        chunk = text[start:end]
+        shown, was = (MARK, True) if hide else _chunk(chunk, depth)
+        if hide != 2:  # inside a quoted string, everything after a secret's label is the secret
+            hide = (2 if depth else 1) if _trigger(chunk) else 0
+        out.append(text[last:start])
+        out.append(shown)
+        last, hidden = end, hidden or was
+    out.append(text[last:])
+    return "".join(out), hidden
+
+
+def _assignment(word):
+    name, eq, _ = word.partition("=")
+    return bool(eq) and _identifier(name)
 
 
 def _bare(part):
     """A shell part without the NAME=value words before its command."""
-    for start, end in _words(part):
-        if not ASSIGNMENT.match(part[start:end]):
+    for start, end in _chunks(part):
+        if not _assignment(part[start:end]):
             return part[start:]
     return ""
+
+
+def _is_test(part):
+    """True when the part runs a test tool of the contract: npm or pnpm test (options before it), pytest, python -m
+    pytest, go test, cargo test, mvn, gradle or make with a word test. Word by word, no regular expression."""
+    bare = _bare(part)
+    words = [bare[s:e] for s, e in _chunks(bare)]
+    if not words:
+        return False
+    head, rest = words[0], words[1:]
+    if head in ("npm", "pnpm"):
+        k = 0
+        while k < len(rest) and rest[k].startswith("-"):
+            takes = rest[k] in ("--prefix", "--dir", "--filter", "-C") and k + 1 < len(rest) and not rest[k + 1].startswith("-")
+            k += 2 if takes else 1
+        if k < len(rest) and rest[k] == "run":
+            k += 1
+        return k < len(rest) and rest[k] == "test"
+    if head in ("python", "python3"):
+        return rest[:2] == ["-m", "pytest"]
+    if head in ("go", "cargo"):
+        return rest[:1] == ["test"]
+    if head in ("mvn", "./mvn", "mvnw", "./mvnw", "gradle", "./gradle", "gradlew", "./gradlew", "make"):
+        return "test" in rest
+    return head == "pytest"
+
+
+def _segment(text):
+    """A name (a file, a folder, a job id, a hook): itself when it is a plainly safe word, else MARK."""
+    if len(text) > MAX_NAME:
+        _count("text")
+        return MARK
+    return text if _plain_word(text) else MARK
+
+
+def _path(text):
+    """A relative path: each segment itself when it is a plainly safe word, else MARK; MARK when it is too long."""
+    if len(text) > MAX_PATH:
+        _count("text")
+        return MARK
+    return "/".join(part if not part or _plain_word(part) else MARK for part in text.split("/"))
+
+
+def _plain_path(text):
+    """A path printed as it is: each segment plainly safe, and no rule of the kit's secret-scan matches it."""
+    return all(_plain_word(part) for part in text.split("/")) and not _backstop(text)[1]
+
+
+def _name(text):
+    """A name written by the project (a job's): filtered word by word; MARK when it is too long."""
+    if len(text) > MAX_NAME:
+        _count("text")
+        return MARK
+    return _filtered(text)[0]
+
+
+def _backstop(text):
+    """(text, hidden): the LAST line, the kit's secret rules over a final string of at most MAX_COMMAND characters
+    (each rule's cost on 2,000 characters is pinned by the test); every word a match touches becomes MARK whole."""
+    if len(text) > MAX_COMMAND:
+        return MARK, True
+    covered = [0] * (len(text) + 1)
+    for _, rule in _secret_rules():
+        for match in rule.finditer(text):
+            covered[match.start()] += 1
+            covered[match.end()] -= 1
+    inside, depth = [], 0
+    for value in covered[:-1]:
+        depth += value
+        inside.append(depth > 0)
+    if not any(inside):
+        return text, False
+    out, last = [], 0
+    for start, end in _chunks(text):
+        if any(inside[start:end]):
+            out.append(text[last:start] + MARK)
+            last = end
+    out.append(text[last:])
+    return "".join(out), True
 
 
 def _safe(default, func, *args, **named):
@@ -565,10 +802,22 @@ def _git(root, *args):
     if not program or not ceiling:
         return 1, b""  # no git dir checked here yet: Git is not asked
     env["GIT_CEILING_DIRECTORIES"] = ceiling
+    return _run_git([program, "-C", root, "-c", "core.fsmonitor="] + list(args), env)
+
+
+def _run_git(argv, env):
+    """(returncode, stdout) of one Git call, within GIT_TIMEOUT and what is left of the reading's GIT_BUDGET (a FIFO
+    as .git/HEAD makes Git wait for ever; with no time left the call times out at once); a call that runs out of time
+    marks the reading (`incomplete` then names the repository)."""
+    deadline = getattr(_STATE, "deadline", None)
+    wait = GIT_TIMEOUT if deadline is None else min(GIT_TIMEOUT, deadline - time.monotonic())
     try:
-        done = subprocess.run([program, "-C", root, "-c", "core.fsmonitor="] + list(args), stdin=subprocess.DEVNULL,
-                              stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env, timeout=30)
+        done = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
+                              timeout=wait)
         return done.returncode, done.stdout
+    except subprocess.TimeoutExpired:
+        _STATE.git_late = True
+        return 1, b""
     except Exception:  # noqa: BLE001 - Git could not be run, or its output not held: no answer from Git
         return 1, b""
 
@@ -586,16 +835,12 @@ def _config_file(root, rel):
     if not program:
         return None
     env = dict(_git_env(), GIT_DIR=os.devnull)
-    try:
-        done = subprocess.run([program, "config", "--file", os.path.join(root, *rel.split("/")), "--no-includes", "-z",
-                               "--list"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                              env=env, timeout=30)
-    except Exception:  # noqa: BLE001
-        return None
-    if done.returncode:
+    code, listed = _run_git([program, "config", "--file", os.path.join(root, *rel.split("/")), "--no-includes", "-z",
+                             "--list"], env)
+    if code:
         return None
     items = []
-    for entry in done.stdout.split(b"\0"):
+    for entry in listed.split(b"\0"):
         if entry:
             key, _, value = entry.partition(b"\n")
             items.append((key.decode("utf-8", "replace"), value.decode("utf-8", "replace")))
@@ -756,7 +1001,7 @@ def _index(listed):
         found = re.match(rb"(\S+) ([0-7]+) ([0-9a-f]+) ([0-3])\t(.+)$", head, re.S)
         mtime = next((m for m in (re.match(r"\s*mtime: (\d+):(\d+)$", l) for l in lines) if m), None)
         ctime = next((m for m in (re.match(r"\s*ctime: (\d+):(\d+)$", l) for l in lines) if m), None)
-        size = next((m for m in (re.match(r"\s*size: (\d+)(\s|$)", l) for l in lines) if m), None)
+        size = next((m for m in (re.match(r"\s*size: (\d+)(?!\S)", l) for l in lines) if m), None)
         if not (found and mtime and ctime and size):
             return None
         out.append((found.group(1).decode("ascii", "replace"), int(found.group(2), 8), found.group(3).decode("ascii"),
@@ -907,37 +1152,63 @@ def _block(lines, start, parent):
     return out, k
 
 
+def _rest_is_empty(text):
+    """True when `text` is only white space, then perhaps a comment (# ...)."""
+    rest = text.lstrip()
+    return not rest or rest[0] == "#"
+
+
+def _is_key(text, key):
+    """True for the line `key:` with nothing after it but a comment (jobs:, steps:, packages:)."""
+    return text.startswith(key + ":") and _rest_is_empty(text[len(key) + 1:])
+
+
+def _key_name(text, quotes):
+    """The NAME of a line `NAME:` (letters, digits, _ . -; in quotes when `quotes`) with nothing after it but a
+    comment, else None. No regular expression: a name of 50,000 letters is read once."""
+    quote = text[0] if quotes and text[:1] in ("'", '"') else ""
+    i = j = len(quote)
+    while j < len(text) and (text[j].isalnum() or text[j] in "_.-"):
+        j += 1
+    if j == i or not text.startswith(quote, j):
+        return None
+    rest = text[j + len(quote):].lstrip() if quotes else text[j:]
+    return text[i:j] if rest[:1] == ":" and _rest_is_empty(rest[1:]) else None
+
+
 def _is_header(value):
-    return re.match(r"[|>][+-]?\d?\s*(#.*)?$", value) is not None
+    """A YAML block scalar's header: | or >, then perhaps + or -, perhaps one digit, then perhaps a comment."""
+    if value[:1] not in ("|", ">"):
+        return False
+    i = 1 + (value[1:2] in ("+", "-") and value[1:2] != "")
+    i += value[i:i + 1].isdigit()
+    return _rest_is_empty(value[i:])
 
 
 def _split(line):
     """The parts of a shell line between `&&`, `||`, `;` and `|` that are outside quotes: a command inside a quoted
     string (`echo "cd server && npm test"`) is text, not a command."""
-    parts, now, quote, i = [], "", "", 0
-    while i < len(line):
+    parts, start, i, n = [], 0, 0, len(line)
+    while i < n:
         ch = line[i]
-        if quote:
-            now += ch
-            quote = "" if ch == quote else quote
-        elif ch in "'\"":
-            quote = ch
-            now += ch
+        if ch in "'\"":
+            end = line.find(ch, i + 1)
+            i = n if end < 0 else end + 1
         elif ch in ";|" or line.startswith("&&", i):
-            parts.append(now)
-            now = ""
-            i += 1 if line.startswith(("&&", "||"), i) else 0
+            parts.append(line[start:i])
+            i += 2 if line.startswith(("&&", "||"), i) else 1
+            start = i
         else:
-            now += ch
-        i += 1
-    parts.append(now)
+            i += 1
+    parts.append(line[start:])
     return parts
 
 
 def _tests_in(line, cur):
     """(commands, folder): the test commands of one shell line as (command, folder, hidden), and the folder a `cd`
     left us in. `cur` is "" or a relative folder; a command found after `cd server &&` is written `cd server && npm
-    test`. A command keeps its words, with the values of its assignments and secret options hidden (_scrub_command)."""
+    test`. A command is printed through the word filter (_filtered); one longer than MAX_COMMAND is not listed
+    (`cut.text` counts it), so no command is ever cut."""
     found = []
     for part in _split(line):
         part = part.strip()
@@ -951,16 +1222,20 @@ def _tests_in(line, cur):
             folder = folder.rstrip("/")
             cur = "" if folder in ("", ".") or folder.startswith(("/", "~", "$")) or ".." in folder.split("/") else folder
             continue
-        if TEST_COMMAND.match(_bare(part)):
-            command, hidden = _scrub_command(("cd %s && " % cur if cur else "") + part)
-            found.append((command, cur, hidden))
+        if _is_test(part):
+            command = ("cd %s && " % cur if cur else "") + part
+            if len(command) > MAX_COMMAND:
+                _count("text")
+                continue
+            shown, hidden = _filtered(command)
+            found.append((shown, cur, hidden))
     return found, cur
 
 
 def _github(text):
-    """[(id, name, [run lines], [(command, folder)])] of one workflow file."""
+    """[(id, name, number of run lines, [(command, folder, hidden)])] of one workflow file."""
     lines = text.splitlines()
-    start = next((i for i, raw in enumerate(lines) if re.match(r"jobs:\s*(#.*)?$", raw)), None)
+    start = next((i for i, raw in enumerate(lines) if _is_key(raw, "jobs")), None)
     if start is None:
         return []
     bodies, job_indent = [], None
@@ -972,21 +1247,21 @@ def _github(text):
         if ind == 0:
             break
         job_indent = ind if job_indent is None else job_indent
-        head = re.match(r"([\"']?)([\w.\-]+)\1\s*:\s*(#.*)?$", text_) if ind == job_indent else None
+        head = _key_name(text_, True) if ind == job_indent else None
         if head:
-            bodies.append((head.group(2), []))
+            bodies.append((head, []))
         elif bodies:
             bodies[-1][1].append(raw)
     jobs = []
     for job_id, body in bodies:
         field = min([_indent(r) for r in body if r.strip() and not r.strip().startswith("#")] or [0])
-        name, run, tests, k = "", [], [], 0
+        name, run, tests, k = "", [0], [], 0
         while k < len(body):
             raw = body[k]
             ind, text_ = _indent(raw), raw.strip()
             if ind == field and text_.startswith("name:"):
                 name = _value(text_[5:])
-            if ind == field and re.match(r"steps:\s*(#.*)?$", text_):
+            if ind == field and _is_key(text_, "steps"):
                 steps = []
                 k += 1
                 step_indent = None
@@ -1009,12 +1284,13 @@ def _github(text):
                     _step(step, run, tests)
                 continue
             k += 1
-        jobs.append((job_id, name or job_id, run, tests))
+        jobs.append((job_id, name or job_id, run[0], tests))
     return jobs
 
 
 def _step(step, run, tests):
-    """One step of a workflow job: its `run:` lines are added to `run`, the test commands in them to `tests`."""
+    """One step of a workflow job: its `run:` lines are counted in run[0], the test commands in them added to `tests`
+    (the lines themselves are never printed)."""
     first = re.sub(r"^(\s*)-\s+", lambda m: m.group(1) + "  ", step[0], count=1)
     lines = [first] + step[1:]
     keys = min(_indent(r) for r in lines if r.strip())
@@ -1038,7 +1314,7 @@ def _step(step, run, tests):
             else:
                 got, k = ([_value(value)] if _value(value) else []), k + 1
             for text_ in got:
-                run.append(_run_line(text_))
+                run[0] += 1
                 found, cur = _tests_in(text_, cur)
                 tests.extend(found)
             continue
@@ -1049,7 +1325,7 @@ def _gitlab(text):
     lines = text.splitlines()
     jobs, k = [], 0
     while k < len(lines):
-        head = re.match(r"([\w.\-]+):\s*(#.*)?$", lines[k])
+        head = _key_name(lines[k], False)
         k += 1
         if not head:
             continue
@@ -1057,11 +1333,11 @@ def _gitlab(text):
         while k < len(lines) and (not lines[k].strip() or lines[k].strip().startswith("#") or _indent(lines[k]) > 0):
             body.append(lines[k])
             k += 1
-        job_id = head.group(1)
+        job_id = head
         if job_id in GITLAB_RESERVED or job_id.startswith("."):
             continue
         field = min([_indent(r) for r in body if r.strip() and not r.strip().startswith("#")] or [0])
-        run, tests, j = [], [], 0
+        run, tests, j = 0, [], 0
         while j < len(body):
             raw = body[j]
             match = re.match(r"script:\s*(.*)$", raw.strip())
@@ -1092,7 +1368,7 @@ def _gitlab(text):
                 j += 1
             for text_ in got:
                 if text_:
-                    run.append(_run_line(text_))
+                    run += 1
                     found, cur = _tests_in(text_, cur)
                     tests.extend(found)
             break
@@ -1118,16 +1394,25 @@ def _ci(root):
 
     def add(rel, kind, parsed, loose=None):
         jobs = []
-        for job_id, name, run, found in parsed:
-            jobs.append({"id": job_id, "name": name, "run": run})
+        for job_id, name, count, found in parsed:
             tests.extend(found)
+            if len(jobs) >= CAPS["jobs"]:
+                _count("lists")
+                continue
+            mine = [command for command, _, _ in found]
+            if len(mine) > CAPS["job_tests"]:
+                _count("lists", len(mine) - CAPS["job_tests"])
+            jobs.append({"id": job_id, "name": name, "tests": mine[:CAPS["job_tests"]], "lines": count})
         for found in loose or []:
             tests.append(found)
         entries.append({"file": rel, "kind": kind, "jobs": jobs})
 
-    for name in _listdir(root, ".github/workflows"):
-        if name.endswith((".yml", ".yaml")) and _is_file(root, ".github/workflows/" + name):
-            add(".github/workflows/" + name, "github", _safe([], _github, _read(root, ".github/workflows/" + name)))
+    flows = [n for n in _listdir(root, ".github/workflows") if n.endswith((".yml", ".yaml"))
+             and _is_file(root, ".github/workflows/" + n)]
+    if len(flows) > CAPS["ci"]:
+        _count("lists", len(flows) - CAPS["ci"])  # not even read
+    for name in flows[:CAPS["ci"]]:
+        add(".github/workflows/" + name, "github", _safe([], _github, _read(root, ".github/workflows/" + name)))
     for rel, kind, parser in ((".gitlab-ci.yml", "gitlab", _gitlab), (".circleci/config.yml", "circleci", None),
                               ("Jenkinsfile", "jenkins", None), ("azure-pipelines.yml", "azure", None)):
         if _is_file(root, rel):
@@ -1163,6 +1448,8 @@ def _walk(root, ignored):
             elif _safe(False, entry.is_file, follow_symlinks=False):
                 files.append(path)
         stack.extend(reversed(folders))
+    if len(files) > MAX_FILES or (stack and len(files) >= MAX_FILES):
+        _count("files", MAX_FILES - (getattr(_STATE, "cut", None) or {}).get("files", 0))  # said: cut.files = the cap
     return files[:MAX_FILES], left
 
 
@@ -1202,7 +1489,7 @@ def _workspaces(root):
     def pnpm():
         found, inside = [], False
         for raw in _read(root, "pnpm-workspace.yaml").splitlines():
-            if re.match(r"packages:\s*(#.*)?$", raw):
+            if _is_key(raw, "packages"):
                 inside = True
             elif inside and raw.strip().startswith("- "):
                 found.append(_value(raw.strip()[2:]))
@@ -1221,7 +1508,9 @@ def _workspaces(root):
             out += [base + "/" + n for n in _listdir(root, base) if _is_dir(root, base + "/" + n)]
         elif "*" not in pattern and _is_dir(root, pattern):
             out.append(pattern)
-    return out
+    if len(out) > CAPS["workspaces"]:
+        _count("lists", len(out) - CAPS["workspaces"])
+    return out[:CAPS["workspaces"]]
 
 
 def _manifest(root, rel, package_manager):
@@ -1335,7 +1624,9 @@ def _modules(root, files):
 
 def _remote(config):
     """The contract's `remote`, from the repository's own configuration listed with includes off (`git remote` would
-    read the includes): `origin`'s URL, else the first remote's (the last URL a remote is given wins, as in Git)."""
+    read the includes): `origin`'s URL, else the first remote's (the last URL a remote is given wins, as in Git). Read
+    with plain string operations: the host is what follows the LAST @ (a password may hold a /), the slug is printed
+    only when each of its segments is a plainly safe word, else it is UAK_HIDDEN (and `remote` is incomplete)."""
     urls = {}
     for key, value in config:
         if key.startswith("remote.") and key.endswith(".url") and len(key) > 11:
@@ -1343,11 +1634,28 @@ def _remote(config):
     if not urls:
         return None
     url = (urls["origin"] if "origin" in urls else next(iter(urls.values()))).strip()
-    found = re.match(r"^[A-Za-z][A-Za-z0-9+.-]*://(?:[^@/]*@)?([^/:]+)(?::\d+)?/(.+?)/?$", url) or \
-        re.match(r"^(?:[^@/\\:]+@)?([A-Za-z0-9.-]+):(?!//)([^\\].*?)/?$", url)
-    if not found or "." not in found.group(1):
+    long_url = len(url) > MAX_URL
+    if long_url:
+        _count("text")
+        url = url[:MAX_URL]
+    scheme = url.find("://")
+    if scheme > 0:
+        rest = url[scheme + 3:]
+        rest = rest[rest.rfind("@") + 1:]
+        host, _, path = rest.partition("/")
+        host = host[:host.find(":")] if ":" in host else host
+    else:
+        rest = url[url.rfind("@") + 1:]
+        colon = rest.find(":")
+        if colon <= 0:
+            return None
+        host, path = rest[:colon], rest[colon + 1:]
+        if path.startswith("\\") or any(not (c in LETTERS or c in DIGITS or c in ".-") for c in host):
+            return None
+    host = host.lower()
+    if "." not in host:
         return None
-    host, path = found.group(1).lower(), found.group(2)
+    path = path[:-1] if path.endswith("/") else path
     path = path[:-4] if path.endswith(".git") else path
     if not path or path.startswith("/"):
         return None
@@ -1361,6 +1669,9 @@ def _remote(config):
         forge = "bitbucket"
     else:
         forge = "other"
+    if long_url or not _plain_path(path):
+        _STATE.remote_hidden = True
+        return {"forge": forge, "slug": MARK}
     return {"forge": forge, "slug": path}
 
 
@@ -1387,9 +1698,13 @@ def _hooks(root, in_repo, manager, layout, config, common):
     if not in_repo:
         return out
     value = (_config_get(config, "core.hookspath") or "").strip()
+    if len(value) > MAX_PATH:  # never looked at: Git cannot use such a path either
+        _count("text")
+        out["hooks_path"], out["folder"] = MARK, "outside"
+        return out
     if value:
         rel, place = _local(root, _safe(value, os.path.expanduser, value))
-        out["hooks_path"] = (rel or ".") if place != "outside" else "(outside the project)"
+        out["hooks_path"] = (rel or ".") if place != "outside" else OUTSIDE
     else:
         rel, place = _local(root, _join(common, "hooks"))
     out["folder"] = place
@@ -1399,7 +1714,10 @@ def _hooks(root, in_repo, manager, layout, config, common):
     def hook(name):
         info = _safe(None, os.lstat, os.path.join(root, *(rel.split("/") if rel else []), name))
         return info is not None and (stat.S_ISREG(info.st_mode) or stat.S_ISLNK(info.st_mode))
-    out["own"] = sorted(n for n in _listdir(root, rel) if not n.endswith(".sample") and not n.startswith(".") and hook(n))
+    own = sorted(n for n in _listdir(root, rel) if not n.endswith(".sample") and not n.startswith(".") and hook(n))
+    if len(own) > CAPS["own"]:
+        _count("lists", len(own) - CAPS["own"])
+    out["own"] = own[:CAPS["own"]]
     return out
 
 
@@ -1449,16 +1767,40 @@ def _files(root):
     left.update(n + "/" for n in ALWAYS_LEFT if _is_dir(root, n))
     patterns = _shared_patterns()
     shared = sorted(f for f in files if any(p in "/" + f.lower() + "/" for p in patterns))
-    return files, sorted(left), shared
+    left = sorted(left)
+    for name, items in (("shared", shared), ("left_alone", left)):
+        if len(items) > CAPS[name]:
+            _count("lists", len(items) - CAPS[name])
+    return files, left[:CAPS["left_alone"]], shared[:CAPS["shared"]]
 
 
 def _layout(root, files, ci_found):
-    """(modules, tests, tools_missing)."""
+    """(modules, tests, tools_missing). A folder that holds code and whose path is not plainly safe (see ONLY WHAT IS PLAINLY SAFE) is
+    no module and gets no test command of its own: it is counted in `cut.modules` (its path would be offered as a
+    Pilot-Paths value). The files below a folder are counted with one sort and a binary search per folder."""
     package_manager = "pnpm" if _is_file(root, "pnpm-lock.yaml") else "npm"
     held = _modules(root, files)
-    folders = set(p for p in held if p)
-    spaces = [w for w in _workspaces(root) if any(f.startswith(w + "/") for f in files if os.path.splitext(f)[1].lower() in LANGUAGES)]
-    paths = sorted(folders | set(spaces))
+    order = sorted(f for f in files if os.path.splitext(f)[1].lower() in LANGUAGES)
+    names = sorted(set(LANGUAGES.values()))
+    sums = dict((lang, [0]) for lang in names)
+    for f in order:
+        lang = LANGUAGES[os.path.splitext(f)[1].lower()]
+        for name in names:
+            sums[name].append(sums[name][-1] + (name == lang))
+
+    def below(path):
+        """{language: number of code files} below the folder `path`."""
+        lo, hi = bisect.bisect_left(order, path + "/"), bisect.bisect_left(order, path + "0")  # "0" follows "/"
+        return dict((n, sums[n][hi] - sums[n][lo]) for n in names if sums[n][hi] > sums[n][lo])
+    tops = [p for p in held if p]
+    spaces = [w for w in _workspaces(root) if below(w)]
+    bad = set(p for p in tops + spaces if not _plain_path(p))
+    if bad:
+        _count("modules", len(bad))
+    paths = sorted((set(tops) | set(spaces)) - bad)
+    if len(paths) > CAPS["modules"]:
+        _count("lists", len(paths) - CAPS["modules"])
+        paths = paths[:CAPS["modules"]]
     commands, seen = [], set()
     for command, where, hidden in ci_found:
         key = (command, where)
@@ -1481,19 +1823,20 @@ def _layout(root, files, ci_found):
                 covered.add(key)
                 commands.append({"command": command, "where": where, "source": source, "hidden": False})
     commands.sort(key=lambda c: SOURCE_RANK[c["source"]])
+    if len(commands) > CAPS["tests"]:
+        _count("lists", len(commands) - CAPS["tests"])
+        commands = commands[:CAPS["tests"]]
     modules = []
-    for path in sorted(set(held) | set(spaces), key=lambda p: (p != "", p)):
+    for path in ([""] if held.get("") else []) + paths:
         if path:
-            prefix = path + "/"
-            code_files = [f for f in files if f.startswith(prefix) and os.path.splitext(f)[1].lower() in LANGUAGES]
+            counts = below(path)
         else:
-            code_files = held.get("", [])
-        if not code_files:
+            counts = {}
+            for f in held[""]:
+                lang = LANGUAGES[os.path.splitext(f)[1].lower()]
+                counts[lang] = counts.get(lang, 0) + 1
+        if not counts:
             continue
-        counts = {}
-        for f in code_files:
-            lang = LANGUAGES[os.path.splitext(f)[1].lower()]
-            counts[lang] = counts.get(lang, 0) + 1
         own, stack, test = infos.get(path, (False, "", []))
         where = path + "/" if path else "."
         if not own and path:
@@ -1501,10 +1844,11 @@ def _layout(root, files, ci_found):
         pool = [c for c in commands if c["where"] == where] if (own or not path) else [c for c in commands if c["where"] == "."]
         listed = [c["command"] for c in commands]
         mine = own_command.get(path) if (own or not path) and own_command.get(path) in listed else None
-        modules.append({"path": path + "/" if path else "./", "files": len(code_files),
+        modules.append({"path": path + "/" if path else "./", "files": sum(counts.values()),
                         "languages": sorted(counts, key=lambda l: (-counts[l], l)),
                         "stack": stack, "test": pool[0]["command"] if pool else mine})
-    missing = sorted({w for w in (_first_word(c["command"]) for c in commands) if w and "/" not in w and shutil.which(w) is None})
+    missing = sorted({w for w in (_first_word(c["command"]) for c in commands)
+                      if w and "/" not in w and MARK not in w and shutil.which(w) is None})
     return modules, commands, missing
 
 
@@ -1517,13 +1861,15 @@ def _manager(root):
 
 
 def _answer(incomplete, commits=0, dirty=False, unseen=(), modules=(), tests=(), ci=(), hooks=None, agents=(),
-            pr_template=None, shared=(), left=(), missing=(), remote=None, layout="unreadable"):
+            pr_template=None, shared=(), left=(), missing=(), remote=None, layout="unreadable", cut=None):
     """The answer in the order of the contract; every value has its default."""
     hooks = hooks or {"manager": "", "hooks_path": None, "own": [], "folder": None}
+    cut = cut or {}
     return {"version": VERSION, "commits": commits, "dirty": dirty, "dirty_unseen": list(unseen), "modules": list(modules),
             "tests": list(tests), "ci": list(ci), "hooks": hooks, "agent_files": list(agents), "pr_template": pr_template,
             "shared": list(shared), "left_alone": list(left), "tools_missing": list(missing), "remote": remote,
-            "git": {"layout": layout}, "incomplete": [p for p in PARTS if p in incomplete]}
+            "git": {"layout": layout}, "incomplete": [p for p in PARTS if p in incomplete],
+            "cut": dict((k, cut[k]) for k in CUT_KEYS if cut.get(k))}
 
 
 def _read_all(root):
@@ -1547,36 +1893,55 @@ def _read_all(root):
                                                                           else _is_file(root, a))])
     pr_template = part("pr_template", None, _pr_template, root)
     remote = part("remote", None, lambda: _remote(config) if in_repo else None)
+    if getattr(_STATE, "git_late", False):  # a Git call ran out of time: what Git answered is not the whole answer
+        failed.add("repository")
+    if getattr(_STATE, "remote_hidden", False):
+        failed.add("remote")
     return _answer(failed, commits, dirty, unseen, modules, tests, ci, hooks, agents, pr_template, shared, left, missing,
-                   remote, layout)
+                   remote, layout, getattr(_STATE, "cut", None))
 
 
-def _clean(value):
-    """Every string of `value` (a JSON value) through the shape scrub; the keys are the reader's own."""
-    if isinstance(value, str):
-        return _scrub_shapes(value)
-    if isinstance(value, list):
-        return [_clean(v) for v in value]
-    if isinstance(value, dict):
-        return dict((k, _clean(v)) for k, v in value.items())
-    return value
+def _final(answer):
+    """The answer with every string of the project's content that was not filtered where it was read through the
+    filter of its place (paths segment by segment, names word by word), and every string through _backstop; a test
+    command _backstop changes is marked hidden. Module paths, the remote's slug, test commands and the tools' names
+    were filtered where they were made; agent files and the pull request template are the reader's own names."""
+    out = json.loads(json.dumps(answer))
 
-
-def _scrubbed(answer):
-    """The last line of defence: the answer with every string scrubbed, and a test command it changed marked hidden."""
-    out = _clean(answer)
-    for before, after in zip(answer["tests"], out["tests"]):
-        after["hidden"] = bool(after["hidden"] or after["command"] != before["command"])
+    def path(text):
+        return _backstop(_path(text))[0]
+    for test in out["tests"]:
+        test["command"], caught = _backstop(test["command"])
+        test["where"] = path(test["where"])
+        test["hidden"] = bool(test["hidden"] or caught)
+    for module in out["modules"]:
+        module["test"] = None if module["test"] is None else _backstop(module["test"])[0]
+    for entry in out["ci"]:
+        entry["file"] = path(entry["file"])
+        for job in entry["jobs"]:
+            job["id"], job["name"] = _backstop(_segment(job["id"]))[0], _backstop(_name(job["name"]))[0]
+            job["tests"] = [_backstop(t)[0] for t in job["tests"]]
+    hooks = out["hooks"]
+    if hooks["hooks_path"] not in (None, MARK, OUTSIDE):
+        hooks["hooks_path"] = path(hooks["hooks_path"])
+    hooks["own"] = [_backstop(_segment(n))[0] for n in hooks["own"]]
+    for key in ("shared", "left_alone"):
+        out[key] = [path(p) for p in out[key]]
+    cut = getattr(_STATE, "cut", None) or {}
+    out["cut"] = dict((k, cut[k]) for k in CUT_KEYS if cut.get(k))
     return out
 
 
 def read(root):
     """The whole answer for the project at `root`, a dict in the order of the contract. It never raises an
     Exception: what fails is named in `incomplete` ("reader" when the whole reading failed)."""
+    _STATE.cut, _STATE.deadline, _STATE.git_late, _STATE.remote_hidden = {}, time.monotonic() + GIT_BUDGET, False, False
     try:
-        return _scrubbed(_read_all(str(root)))
+        return _final(_read_all(str(root)))
     except Exception:  # noqa: BLE001
         return _answer({"reader"})
+    finally:
+        _STATE.cut, _STATE.deadline = None, None
 
 
 def main(argv):
