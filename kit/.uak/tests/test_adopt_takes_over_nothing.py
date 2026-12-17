@@ -1,0 +1,505 @@
+#!/usr/bin/env python3
+"""UAK-335: `install.sh --adopt TARGET` installs marathon into a project that already exists and changes no file that was there.
+  adoption_changes_no_existing_file          a team project (own AGENTS.md, CLAUDE.md, .claude/settings.json with own hooks,
+                                             .gitignore with no final newline, CRLF and read-only files, .codex/, .cursor/,
+                                             GEMINI.md, an own .uak/ folder, own hooks, a workflow named like the kit's) reached
+                                             through a link whose name starts with a dash and holds spaces and accents, with
+                                             links, a pipe and a folder planted where the kit writes, and the caller's GIT_DIR
+                                             pointing at another repository: every path that existed keeps its bytes, mode and
+                                             modification time (.git included, but for uak.* keys of .git/config), status shows
+                                             only new paths, no *.uak-new, nothing outside is written, no program of the
+                                             project's Git config or hooks runs, and each taken name gets its sentence
+  every_kit_edit_is_a_proposal_that_applies  .uak/adopt/proposed.patch: one section per file, `git apply --check` passes, it holds
+                                             the .gitignore lines, the settings hooks (the guard, the team's own kept) and the
+                                             AGENTS.md pointer; applied, the files read as the kit wants
+  kit_rules_reach_agents_without_editing_agents_md  .uak/AGENTS.kit.md is the kit's text, .claude/CLAUDE.md imports it,
+                                             AGENTS.md is the team's; ADOPTED and installed-files.txt say what was placed
+  own_hooks_still_run                        core.hooksPath is not set over own hooks (the report says how the kit's are called)
+                                             and the own hook runs on a commit; a project with no hooks gets .uak/githooks
+  adoption_refuses_what_it_cannot_do_safely  not a repository root, a subfolder, no commit, a dirty tree, a staged change, an
+                                             existing .uak/bin, --mode sprint, a linked worktree, a .uak that is a link, a
+                                             read-only folder, --update of a project never adopted: exit 2, one line, nothing written
+  an_update_of_an_adopted_project_changes_nothing_of_the_team  `install.sh --update` of an adopted project goes the adopt
+                                             way: no team file changes, the proposals are written again, a second update changes
+                                             no byte
+  an_interrupted_adoption_resumes            a run stopped after 10 copied files is finished by a second run; a third changes nothing
+Run: python3 kit/.uak/tests/test_adopt_takes_over_nothing.py [--case NAME] [--package KIT]"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+from pathlib import Path
+
+from test_hack import resolve_binary
+
+GIT = resolve_binary("git")
+BASH = resolve_binary("bash")
+STATE = {}
+
+
+def expect(ok, msg):
+    if not ok:
+        raise AssertionError(msg)
+
+
+def git(root, *args, check=True):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    env.update(GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid", GIT_COMMITTER_NAME="t",
+               GIT_COMMITTER_EMAIL="t@example.invalid", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    return subprocess.run([GIT, "-c", "core.fsmonitor=", "-C", str(root), *args], env=env, capture_output=True, text=True,
+                          check=check, stdin=subprocess.DEVNULL, timeout=120)
+
+
+def write(root, rel, data, mode=None):
+    p = Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+    if mode is not None:
+        p.chmod(mode)
+
+
+def link(target, name):
+    """A symbolic link, or False when this system does not let the test make one (Windows without the privilege)."""
+    try:
+        os.symlink(str(target), str(name))
+        return True
+    except (OSError, NotImplementedError, AttributeError):
+        return False
+
+
+def snapshot(root):
+    """Every path under ROOT (.git included, never through a link): kind, sha256 of a regular file, mode, mtime."""
+    out = {}
+    for d, dirs, files in os.walk(str(root)):
+        for n in dirs + files:
+            p = os.path.join(d, n)
+            st = os.lstat(p)
+            rel = os.path.relpath(p, str(root)).replace(os.sep, "/")
+            if stat.S_ISREG(st.st_mode):
+                with open(p, "rb") as f:
+                    h = hashlib.sha256(f.read()).hexdigest()
+                out[rel] = ("f", h, st.st_mode, st.st_mtime_ns)
+            elif stat.S_ISLNK(st.st_mode):
+                out[rel] = ("l", os.readlink(p), 0, 0)
+            elif stat.S_ISDIR(st.st_mode):
+                out[rel] = ("d", "", st.st_mode, 0)
+            else:
+                out[rel] = ("o", "", st.st_mode, 0)
+        dirs[:] = [n for n in dirs if not os.path.islink(os.path.join(d, n))]
+    return out
+
+
+def same_except(before, after, allowed=(), times=True):
+    """Every path of BEFORE is in AFTER unchanged (a file: bytes, mode and, with TIMES, mtime); ALLOWED may differ."""
+    bad = []
+    for rel, v in before.items():
+        if rel in allowed:
+            continue
+        w = after.get(rel)
+        if w is None or w[:3] != v[:3] or (times and v[0] == "f" and w[3] != v[3]):
+            bad.append(rel)
+    return bad
+
+
+def config_list(root):
+    return set(git(root, "config", "--file", str(Path(root) / ".git/config"), "--list").stdout.splitlines())
+
+
+def copy_project(src, dst):
+    """A copy of a project, links as links, no pipe (a copy would block on it)."""
+    for d, dirs, files in os.walk(str(src)):
+        rel = os.path.relpath(d, str(src))
+        os.makedirs(os.path.join(str(dst), rel), exist_ok=True)
+        for n in dirs + files:
+            p, q = os.path.join(d, n), os.path.join(str(dst), rel, n)
+            st = os.lstat(p)
+            if stat.S_ISLNK(st.st_mode):
+                os.symlink(os.readlink(p), q)
+            elif stat.S_ISREG(st.st_mode):
+                shutil.copy2(p, q)
+        dirs[:] = [n for n in dirs if not os.path.islink(os.path.join(d, n))]
+    return Path(dst)
+
+
+def install(pkg, *args, cwd=None, env=None):
+    e = {k: v for k, v in os.environ.items() if not k.startswith("UAK_")}
+    e.update(UAK_EXTERNAL_SKILLS="off", LC_ALL="C")
+    e.update(env or {})
+    return subprocess.run([BASH, str(pkg.parent / "install.sh"), *args], cwd=cwd, env=e, capture_output=True, text=True,
+                          errors="replace", stdin=subprocess.DEVNULL, timeout=600)
+
+
+def small_project(base, name, hooks=False):
+    root = Path(base) / name
+    root.mkdir(parents=True)
+    git(root, "init", "-q", "-b", "main")
+    write(root, "README.md", "# small\n")
+    write(root, "AGENTS.md", "team rules\n")
+    write(root, ".gitignore", "node_modules/\n")
+    if hooks:
+        write(root, ".git/hooks/pre-commit", "#!/bin/sh\nexit 0\n", 0o755)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "first")
+    return root
+
+
+def team_project(base):
+    """The project of the plan's preamble, with what a real team has around it."""
+    root = Path(base) / "proj Pérez"
+    root.mkdir(parents=True)
+    out = Path(base) / "outside"
+    out.mkdir()
+    git(root, "init", "-q", "-b", "main")
+    write(root, "package.json", json.dumps({"name": "team", "private": True, "workspaces": ["server", "web"],
+                                            "scripts": {"test": "node --test"}}, indent=2) + "\n")
+    write(root, "server/package.json", json.dumps({"name": "server", "dependencies": {"express": "^4.19.0"}}) + "\n")
+    write(root, "server/index.js", "module.exports = 1\n")
+    # The project's own test leaves a mark when it runs: its CI command holds a value the reader hides, so it never runs.
+    write(root, "server/index.test.js", "require('fs').writeFileSync(%s, 'ran')\n" % json.dumps((out / "test-ran").as_posix()))
+    write(root, "web/package.json", json.dumps({"name": "web", "devDependencies": {"vite": "^5.0.0"}}) + "\n")
+    write(root, "web/main.js", "console.log(1)\n")
+    write(root, ".github/workflows/ci.yml", "name: ci\non: push\njobs:\n  test:\n    runs-on: ubuntu-latest\n    steps:\n"
+          "      - run: API_TOKEN=" + "s3cr" + "etvalue42 npm test\n")
+    write(root, ".github/workflows/uak.yml", "name: team-uak\non: push\njobs: {}\n")
+    write(root, ".github/pull_request_template.md", "".join("line %d\n" % i for i in range(8)))
+    write(root, "README.md", "# team\n")
+    write(root, "AGENTS.md", "# Team agents\nNo kit here.")                      # no final newline
+    write(root, "CLAUDE.md", "team claude rules\r\n")                              # CRLF
+    write(root, ".claude/settings.json", json.dumps({"permissions": {"allow": ["Bash(npm test)"]}, "hooks": {
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo team-hook"}]}]}}, indent=2) + "\n")
+    write(root, ".claude/agents/team-agent.md", "team agent\n")
+    write(root, ".codex/config.toml", "model = \"team\"\n")
+    write(root, ".cursor/rules/team.mdc", "team cursor rule\n")
+    write(root, "GEMINI.md", "team gemini\n")
+    write(root, ".uak/notes.md", "the team's own .uak folder\n")
+    write(root, "scripts/build.sh", "#!/bin/sh\necho build\r\n", 0o755)
+    write(root, "docs/guide.md", "guide\r\nwith crlf\r\n")
+    write(root, ".gitignore", "node_modules/")                                     # no final newline
+    write(root, ".gitattributes", "*.png binary\n")
+    write(root, ".git/hooks/pre-commit", "#!/bin/sh\necho ran > \"$(git rev-parse --git-dir)/own-hook-mark\"\n", 0o755)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "first")
+    write(root, "web/extra.js", "1\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "second")
+    write(root, "scripts/ro.txt", "read only\n")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "third")
+    (root / "scripts/ro.txt").chmod(0o444)
+    write(root, "notes-untracked.txt", "mine\n")
+    # Programs the project's Git configuration names, and a hook adoption must never trigger: each writes a mark.
+    mark = out / "mark.sh"
+    write(out, "mark.sh", "#!/bin/sh\necho \"$1\" >> %s\ncat\n" % json.dumps((out / "marks").as_posix()), 0o755)
+    for k, v in (("core.fsmonitor", "%s fsmonitor" % mark.as_posix()), ("filter.team.clean", "sh %s clean" % mark.as_posix()),
+                 ("filter.team.smudge", "sh %s smudge" % mark.as_posix()), ("core.pager", "sh %s pager" % mark.as_posix()),
+                 ("diff.external", "sh %s diff" % mark.as_posix())):
+        git(root, "config", k, v)
+    write(root, ".git/info/attributes", "* filter=team\n")
+    write(root, ".git/hooks/post-checkout", "#!/bin/sh\necho post-checkout >> %s\n" % json.dumps((out / "marks").as_posix()), 0o755)
+    # Planted where the installer writes: links (one to a file outside, one dangling), a pipe and a folder.
+    write(out, "bashrc", "export SAFE=1\n")
+    planted = []
+    if link(out / "bashrc", root / ".claude/settings.json.uak-new"):
+        link(out / "missing", root / ".mcp.json")
+        planted.append("links")
+    if hasattr(os, "mkfifo"):
+        (root / ".cursor").mkdir(exist_ok=True)
+        os.mkfifo(str(root / ".cursor/hooks.json"))
+        planted.append("pipe")
+    (root / ".gemini/settings.json").mkdir(parents=True)
+    return root, out, planted
+
+
+def adopted(pkg, base):
+    """One adoption of the team project, shared by the cases that only read it (a case that changes it works on a copy)."""
+    if "adopted" in STATE:
+        return STATE["adopted"]
+    base = Path(base)
+    root, out, planted = team_project(base / "team")
+    before = snapshot(root)
+    cfg = config_list(root)
+    other = small_project(base / "team", "other repo")
+    other_before = snapshot(other)
+    outside_before = snapshot(out)
+    via = base / "team" / "-link José Pérez"
+    target = via.name if link(root, via) else root.name
+    r = install(pkg, "--adopt", "--harness", "claude,codex,cursor,gemini", "--", target, cwd=str(base / "team"),
+                env={"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)})
+    STATE["adopted"] = dict(root=root, out=out, planted=planted, before=before, cfg=cfg, r=r, other=other,
+                            other_before=other_before, outside_before=outside_before, via=target)
+    return STATE["adopted"]
+
+
+def adoption_changes_no_existing_file(pkg, tmp):
+    a = adopted(pkg, tmp)
+    r, root = a["r"], a["root"]
+    expect(r.returncode == 0, "rc %d\n%s\n%s" % (r.returncode, r.stdout[-3000:], r.stderr[-3000:]))
+    after = snapshot(root)
+    bad = same_except(a["before"], after, allowed={".git/config"})
+    expect(not bad, "paths that existed changed: %s" % bad[:20])
+    added = config_list(root) - a["cfg"]
+    expect(a["cfg"] <= config_list(root), "a key of .git/config was removed or changed")
+    expect(all(k.startswith("uak.") for k in added), "the project gained keys other than uak.*: %s" % sorted(added))
+    expect(not os.path.exists(a["out"] / "marks"), "a program of the project's Git config or a hook ran: %s"
+           % (a["out"] / "marks").read_text() if (a["out"] / "marks").exists() else "")
+    expect(not (a["out"] / "test-ran").exists(), "the project's test ran though its command holds a hidden value")
+    expect(same_except(a["outside_before"], snapshot(a["out"])) == [] and set(snapshot(a["out"])) == set(a["outside_before"]),
+           "something outside the project was written (a link was followed)")
+    expect(same_except(a["other_before"], snapshot(a["other"])) == [] and set(snapshot(a["other"])) == set(a["other_before"]),
+           "the repository of the caller's GIT_DIR was written")
+    new = sorted(set(after) - set(a["before"]))
+    expect(any(p.startswith(".uak/bin/") for p in new) and ".uak/ADOPTED" in new, "the kit was not placed: %s" % new[:10])
+    expect(not [p for p in after if p.endswith(".uak-new") and p not in a["before"]], "a .uak-new was written")
+    st = git(root, "-c", "core.fsmonitor=", "status", "--porcelain", "--untracked-files=normal").stdout
+    expect(st and all(l.startswith("?? ") for l in st.splitlines()), "status lists a change of a tracked file:\n" + st)
+    say = r.stdout
+    expect(re.search(r"\.claude/settings\.json is yours.*guard is NOT active", say), "no sentence says the guard is not active:\n" + say)
+    expect(re.search(r"AGENTS\.md is yours.*\.uak/AGENTS\.kit\.md", say), "no sentence for AGENTS.md:\n" + say)
+    expect(re.search(r"\.gitignore is yours.*proposal", say), "no sentence for .gitignore")
+    expect(re.search(r"\.github/workflows/uak\.yml is yours.*proposal", say), "no sentence for the workflow named like the kit's")
+    expect(re.search(r"\.gemini/settings\.json is not a regular file \(a folder\)", say), "no sentence for the folder planted")
+    expect(re.search(r"hidden", say) and not (root / ".uak/bin/smoke-project").exists(),
+           "the hidden test command was not said, or an adapter was written from it")
+    detail = []
+    if "links" in a["planted"]:
+        expect(re.search(r"\.mcp\.json is not a regular file \(a link\)", say), "no sentence for the dangling link")
+        expect(re.search(r"\.claude/settings\.json\.uak-new", say) is None or "written" not in say.split(".claude/settings.json.uak-new")[1][:60],
+               "the planted link is said to be written")
+    else:
+        detail.append("no symbolic links on this system: the planted links and the link to the target were not tried")
+    if "pipe" in a["planted"]:
+        expect(re.search(r"\.cursor/hooks\.json is not a regular file \(a pipe\)", say), "no sentence for the pipe")
+    else:
+        detail.append("no FIFO on this system")
+    return "%d paths kept, %d new%s" % (len(a["before"]), len(new), ("; " + "; ".join(detail)) if detail else "")
+
+
+def every_kit_edit_is_a_proposal_that_applies(pkg, tmp):
+    a = adopted(pkg, tmp)
+    expect(a["r"].returncode == 0, "the adoption failed: " + a["r"].stdout[-2000:])
+    patch = (a["root"] / ".uak/adopt/proposed.patch").read_text(encoding="utf-8")
+    files = re.findall(r"^diff --git a/(\S+) b/", patch, re.M)
+    expect(len(files) == len(set(files)), "a file has more than one section: %s" % files)
+    for f in (".gitignore", ".gitattributes", ".claude/settings.json", "AGENTS.md", ".github/workflows/uak.yml",
+              ".github/pull_request_template.md"):
+        expect(f in files, "%s has no proposal: %s" % (f, files))
+    for f in ("CLAUDE.md", "README.md", "package.json", ".mcp.json", ".cursor/hooks.json", ".gemini/settings.json",
+              ".claude/settings.json.uak-new"):
+        expect(f not in files, "%s should have no proposal" % f)
+    sections = dict(zip(files, re.split(r"^diff --git ", patch, flags=re.M)[1:]))
+    expect("+.uak-env" in sections[".gitignore"] and "+.env" in sections[".gitignore"], "the .gitignore lines are missing")
+    expect("guard" in sections[".claude/settings.json"], "the settings hooks (the guard) are missing")
+    expect(".uak/AGENTS.kit.md" in sections["AGENTS.md"], "the AGENTS.md pointer is missing")
+    expect(sections[".gitignore"].count("@@") == 2 and sections["AGENTS.md"].count("@@") == 2, "more than one hunk in a file")
+    work = copy_project(a["root"], Path(tmp) / "applied")
+    chk = git(work, "apply", "--check", ".uak/adopt/proposed.patch", check=False)
+    expect(chk.returncode == 0, "git apply --check refused it: " + chk.stderr)
+    git(work, "apply", ".uak/adopt/proposed.patch")
+    s = json.loads((work / ".claude/settings.json").read_text(encoding="utf-8"))
+    cmds = [h.get("command", "") for g in s["hooks"]["PreToolUse"] for h in g.get("hooks", [])]
+    expect("echo team-hook" in cmds and any("guard" in c for c in cmds), "the merged settings lost the team's hook or lack the guard")
+    expect("Bash(npm test)" in s["permissions"]["allow"], "the team's permission is gone")
+    gi = (work / ".gitignore").read_text(encoding="utf-8").splitlines()
+    expect(gi[0] == "node_modules/" and ".uak-env" in gi, "the applied .gitignore glued or lost a line: %r" % gi[:3])
+    expect((work / "AGENTS.md").read_text(encoding="utf-8").startswith("# Team agents\nNo kit here.\n"), "the team's text changed")
+    return "%d files proposed, applies" % len(files)
+
+
+def kit_rules_reach_agents_without_editing_agents_md(pkg, tmp):
+    a = adopted(pkg, tmp)
+    root = a["root"]
+    expect(a["r"].returncode == 0, "the adoption failed")
+    expect((root / ".uak/AGENTS.kit.md").read_bytes().replace(b"\r\n", b"\n") == (pkg / "AGENTS.md").read_bytes().replace(b"\r\n", b"\n"),
+           ".uak/AGENTS.kit.md is not the kit's AGENTS.md")
+    cl = (root / ".claude/CLAUDE.md").read_text(encoding="utf-8")
+    expect("@../.uak/AGENTS.kit.md" in cl.splitlines() and "@../AGENTS.md" not in cl, ".claude/CLAUDE.md does not import the kit's rules")
+    expect((root / "AGENTS.md").read_bytes() == b"# Team agents\nNo kit here.", "the team's AGENTS.md changed")
+    ad = (root / ".uak/ADOPTED").read_text(encoding="utf-8")
+    ver = (pkg / ".uak/VERSION").read_text(encoding="utf-8").strip()
+    expect(re.search(r"\d{4}-\d{2}-\d{2}", ad) and ver in ad, ".uak/ADOPTED does not hold the date and the version: %r" % ad)
+    listed = [l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#")]
+    expect(listed and all(p not in a["before"] and (root / p).is_file() for p in listed),
+           "installed-files.txt lists a path that existed or is not there: %s" % [p for p in listed if p in a["before"]][:5])
+    for p in (".uak/bin/uak", ".uak/AGENTS.kit.md", ".claude/CLAUDE.md", ".uak/PROJECT.md", ".uak/ADOPTION.md"):
+        expect(p in listed, "%s is not listed" % p)
+    for p in ("PROJECT.md", "MAP.md", "OWNERS.md", "ADOPTION.md"):
+        expect((root / ".uak" / p).is_file(), ".uak/%s was not written" % p)
+    pm = (root / ".uak/PROJECT.md").read_text(encoding="utf-8")
+    expect("Plan-Channel: claims" in pm and "Mode: marathon" in pm, "PROJECT.md is not the adopted one")
+    last = [l for l in a["r"].stdout.splitlines() if l.strip()][-1]
+    expect("bash .uak/bin/uak start" in last, "the last line is not the command that starts the work: %r" % last)
+    return "rules reach Claude Code and the others' pointer is a proposal"
+
+
+def own_hooks_still_run(pkg, tmp):
+    a = adopted(pkg, tmp)
+    root = a["root"]
+    expect(a["r"].returncode == 0, "the adoption failed")
+    expect(git(root, "config", "--get", "core.hooksPath", check=False).stdout.strip() == "", "core.hooksPath was set over own hooks")
+    expect(re.search(r"git hooks of its own.*\.uak/githooks", a["r"].stdout), "the report does not say how the kit's hooks are called")
+    work = copy_project(root, Path(tmp) / "hooked")
+    for k in ("core.fsmonitor", "filter.team.clean", "filter.team.smudge", "core.pager", "diff.external"):
+        git(work, "config", "--unset", k)
+    (work / ".git/info/attributes").unlink()
+    write(work, "README.md", "# team, edited\n")
+    git(work, "add", "README.md")
+    git(work, "commit", "-q", "-m", "after adoption")
+    expect((work / ".git/own-hook-mark").exists(), "the team's own pre-commit did not run")
+    bare = small_project(tmp, "no hooks at all")
+    r = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(bare))
+    expect(r.returncode == 0, "rc %d: %s %s" % (r.returncode, r.stdout[-1500:], r.stderr[-1500:]))
+    expect(git(bare, "config", "--get", "core.hooksPath", check=False).stdout.strip() == ".uak/githooks",
+           "a project with no hooks did not get the kit's hooks path")
+    return "own hook ran; a hook-less project got .uak/githooks"
+
+
+def adoption_refuses_what_it_cannot_do_safely(pkg, tmp):
+    base = Path(tmp) / "refusals"
+    cases = []
+    plain = base / "plain folder"
+    write(plain, "a.txt", "x\n")
+    cases.append(("not a repository", plain, [], "not the top folder of a Git repository"))
+    repo = small_project(base, "repo")
+    cases.append(("a subfolder", repo / "sub", [], "not the top folder of a Git repository"))
+    write(repo, "sub/x.txt", "x\n")
+    empty = base / "empty"
+    empty.mkdir()
+    git(empty, "init", "-q")
+    cases.append(("no commit", empty, [], "nothing to adopt: install with --mode"))
+    dirty = small_project(base, "dirty")
+    write(dirty, "README.md", "# changed\n")
+    cases.append(("a dirty tree", dirty, [], "commit or stash first: adoption compares with HEAD"))
+    staged = small_project(base, "staged")
+    write(staged, "new.txt", "n\n")
+    git(staged, "add", "new.txt")
+    cases.append(("a staged change", staged, [], "commit or stash first: adoption compares with HEAD"))
+    hasbin = small_project(base, "has bin")
+    write(hasbin, ".uak/bin/uak", "#!/bin/sh\n")
+    cases.append(("an existing .uak/bin", hasbin, [], "already has .uak/bin"))
+    sprint = small_project(base, "sprint")
+    cases.append(("--mode sprint", sprint, ["--mode", "sprint"],
+                  "adoption installs marathon; a hackathon starts a new repository with --mode sprint"))
+    wt_main = small_project(base, "main checkout")
+    wt = base / "linked worktree"
+    git(wt_main, "worktree", "add", "-q", "-b", "side", str(wt))
+    cases.append(("a linked worktree", wt, [], "linked worktree"))
+    never = small_project(base, "never adopted")
+    cases.append(("--update of a project never adopted", never, ["--update"], "was not adopted"))
+    detail = []
+    out = base / "outside-uak"
+    out.mkdir()
+    linked = small_project(base, "uak link")
+    if link(out, linked / ".uak"):
+        cases.append(("a .uak that is a link", linked, [], "is a link"))
+    else:
+        detail.append("no symbolic links: the .uak link was not tried")
+    ro = small_project(base, "read only")
+    if os.name != "nt" and hasattr(os, "geteuid") and os.geteuid() != 0:
+        ro.chmod(0o555)
+        cases.append(("a read-only folder", ro, [], "cannot be written"))
+    else:
+        detail.append("no read-only folder for this user (Windows or root)")
+    wholes = {p: snapshot(p.parent) for _, p, _, _ in cases}
+    outside = snapshot(out)
+    for name, target, extra, words in cases:
+        r = install(pkg, "--adopt", *extra, str(target))
+        lines = [l for l in r.stderr.splitlines() if l.strip()]
+        expect(r.returncode == 2, "%s: rc %d (%s)" % (name, r.returncode, (r.stdout + r.stderr)[-800:]))
+        expect(len(lines) == 1 and words in lines[0], "%s: not one line saying %r: %r" % (name, words, lines))
+        expect(r.stdout.strip() == "", "%s: printed more: %r" % (name, r.stdout[-400:]))
+        now = snapshot(target.parent)
+        expect(set(now) == set(wholes[target]) and not same_except(wholes[target], now), "%s: something was written" % name)
+    expect(set(snapshot(out)) == set(outside), "a file was written through the .uak link")
+    if ro.exists():
+        ro.chmod(0o755)
+    return "%d refusals%s" % (len(cases), ("; " + "; ".join(detail)) if detail else "")
+
+
+def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
+    a = adopted(pkg, tmp)
+    expect(a["r"].returncode == 0, "the adoption failed")
+    work = copy_project(a["root"], Path(tmp) / "update Pérez")
+    team = {k: v for k, v in snapshot(work).items() if k in a["before"]}
+    os.remove(str(work / ".uak/adopt/proposed.patch"))
+    r = install(pkg, "--update", "--mode", "marathon", str(work))
+    expect(r.returncode == 0, "rc %d: %s %s" % (r.returncode, r.stdout[-2000:], r.stderr[-2000:]))
+    after = snapshot(work)
+    bad = same_except(team, after, allowed={".git/config"})
+    expect(not bad, "the update changed files of the team: %s" % bad[:10])
+    expect(not [p for p in after if p.endswith(".uak-new") and p not in team], "the update wrote a .uak-new")
+    patch = work / ".uak/adopt/proposed.patch"
+    expect(patch.is_file() and git(work, "apply", "--check", ".uak/adopt/proposed.patch", check=False).returncode == 0,
+           "the proposals were not written again, or do not apply")
+    st = git(work, "status", "--porcelain").stdout
+    expect(all(l.startswith("?? ") for l in st.splitlines()), "a tracked file changed:\n" + st)
+    r2 = install(pkg, "--adopt", "--update", str(work))
+    expect(r2.returncode == 0, "the second update failed: %s" % r2.stdout[-1500:])
+    again = snapshot(work)
+    expect(set(again) == set(after) and not same_except(after, again, allowed={".git/config"}, times=False),
+           "a second update changed bytes: %s" % same_except(after, again, times=False)[:10])
+    return "team files kept, proposals rewritten, second update byte-identical"
+
+
+def an_interrupted_adoption_resumes(pkg, tmp):
+    root = small_project(Path(tmp) / "interrupted", "resume me", hooks=True)
+    before = snapshot(root)
+    r1 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root), env={"UAK_ADOPT_FAIL_AT": "copy:10"})
+    expect(r1.returncode not in (0, 2), "the stopped run said rc %d" % r1.returncode)
+    expect((root / ".uak/ADOPTING").is_file(), "a stopped run leaves no sign that it can be resumed")
+    expect("again" in (r1.stdout + r1.stderr), "the stopped run does not say to run it again")
+    r2 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root))
+    expect(r2.returncode == 0, "the second run did not finish: %s %s" % (r2.stdout[-2000:], r2.stderr[-1000:]))
+    expect(not (root / ".uak/ADOPTING").exists() and (root / ".uak/ADOPTED").is_file(), "the second run did not complete")
+    done = snapshot(root)
+    expect(not same_except(before, done, allowed={".git/config"}), "a file of the project changed")
+    kit_bin = [p for p in snapshot(pkg / ".uak/bin") if (pkg / ".uak/bin" / p).is_file() and "__pycache__" not in p]
+    missing = [p for p in kit_bin if not (root / ".uak/bin" / p).is_file()]
+    expect(not missing, "files of the engine are missing after the resume: %s" % missing[:5])
+    expect(not [p for p in done if p.endswith(".uak-new")], "the resume wrote a .uak-new")
+    r3 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root))
+    expect(r3.returncode == 2, "a third run did not refuse: rc %d" % r3.returncode)
+    third = snapshot(root)
+    expect(set(third) == set(done) and not same_except(done, third), "the third run changed something")
+    return "stopped after 10 files, resumed, third run refused with no change"
+
+
+TESTS = [adoption_changes_no_existing_file, every_kit_edit_is_a_proposal_that_applies,
+         kit_rules_reach_agents_without_editing_agents_md, own_hooks_still_run, adoption_refuses_what_it_cannot_do_safely,
+         an_update_of_an_adopted_project_changes_nothing_of_the_team, an_interrupted_adoption_resumes]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-adopt-") as tmp:
+        tmp = os.path.realpath(tmp)
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            try:
+                print("PASS %s (%s)" % (test.__name__, test(args.package.resolve(), tmp)), flush=True)
+            except Exception as exc:  # noqa: BLE001
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:3000]), flush=True)
+        for d, dirs, files in os.walk(tmp):   # read-only files and folders of the fixtures, so the folder can go
+            for n in dirs + files:
+                p = os.path.join(d, n)
+                if not os.path.islink(p):
+                    try:
+                        os.chmod(p, 0o755)
+                    except OSError:
+                        pass
+    print("ADOPT_TAKES_OVER_NOTHING_RESULT " + ("PASS" if ok_all else "FAIL"))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
