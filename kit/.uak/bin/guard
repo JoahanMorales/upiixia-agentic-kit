@@ -2801,7 +2801,7 @@ guard_rule_environment_dump() {
           command|builtin)
             shift
             [ "${1-}" != -p ] || shift;;   # command -v NAME runs nothing: -v is then read as the command
-          exec|nohup|time|nice|sudo|doas|timeout|stdbuf|xargs|busybox|eval|then|do|else|if|elif|while|until|'{'|'!'|sh|bash|zsh|dash|ksh|mksh)
+          exec|nohup|time|nice|sudo|doas|timeout|stdbuf|xargs|busybox|eval|'then'|'do'|'else'|'if'|'elif'|'while'|'until'|'{'|'!'|sh|bash|zsh|dash|ksh|mksh)   # kit-lint: ok (words read, not run; quoted so the region reader opens no block)
             case "$w" in
               nice) ao=' -n ';; sudo) ao=' -u -g -C -D -h -p -U -r -t -R ';; doas) ao=' -u -C ';; timeout) ao=' -s -k ';;
               xargs) ao=' -I -L -P -d -E -a -n -s ';; stdbuf) ao=' -i -o -e ';; exec) ao=' -a ';; time) ao=' -f -o ';;
