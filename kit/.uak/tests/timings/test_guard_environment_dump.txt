@@ -1,4 +1,6 @@
-# measured 2026-12-17 50010206333
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 32.0 s (50010206333), windows 82.7 s (50010206333); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (22)
-ci 40
-windows 104
+# measured 2026-12-17 50130684670
+# UAK-377 round 3, estimated: run 50130684670 measured linux 28 s and windows 65 s for 1832 and 916 guard calls; the
+# round-3 rows take them to 2718 and 1659 (x1.48, x1.81): linux 41.5 s, windows 117.7 s, entries by the rule (x 1.25
+# rounded up, at least max + 2): ci 52, windows 148. To be rewritten by scripts/ci_timings.py from the run of this tip.
+ci 52
+windows 148
