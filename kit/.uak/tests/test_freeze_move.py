@@ -31,6 +31,11 @@ def utc(epoch):
     return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M")
 
 
+def said(epoch):
+    """The UTC time as next says it: HH:MM, and :SS when the epoch (written by hand) has seconds."""
+    return datetime.fromtimestamp(epoch, timezone.utc).strftime("%Y-%m-%d %H:%M" + (":%S" if epoch % 60 else ""))
+
+
 def both(out):
     return out.stdout + out.stderr
 
@@ -339,10 +344,11 @@ def next_tells_the_truth_while_the_freeze_is_moved(r):
     u2 = U + DAYS
     for label, data, until, name in [
             ("CRLF", b"- %d | %s | crlf\r\n" % (u2, HUMAN.encode()), u2, HUMAN),
+            ("CRLF and no reason", b"- %d | %s\r\n" % (u2, HUMAN.encode()), u2, HUMAN),
             ("12 digits", b"- 100000000000 | boss\x1bfixture | secret reason words\n", 100000000000, "boss?fixture")]:
         write_freeze(f, data)
         claimed(f, 1, "HACK-002", U + 100)
-        says_moved(f, U + 101, "FREEZE moved by %s until %s UTC (epoch %d" % (name, utc(until), until), label,
+        says_moved(f, U + 101, "FREEZE moved by %s until %s UTC (epoch %d" % (name, said(until), until), label,
                    absent=("secret reason words",))
         rel = f.hack(1, "release", "HACK-002", now=U + 102, allowed=None)
         expect(rel.returncode == 0, "released: " + both(rel)[-1500:])
@@ -354,6 +360,15 @@ def next_tells_the_truth_while_the_freeze_is_moved(r):
     lifted = receipts(f, "lifted")
     expect(len(lifted) == 1 and "Effect: FREEZE_LIFTED" in f.show(lifted[0]) and HUMAN in f.show(lifted[0]),
            "the tick's receipt when lifted: %r" % f.files("deadlines/"))
+    # A per-task allow is not a move: with a FREEZE.md the gate does not read as one, the claim of an allowed task passes
+    # and its tick writes no receipt of a move.
+    before = f.files("deadlines/")
+    write_freeze(f, b"- 1%012d | someone | far away\n" % 0)
+    rel = f.hack(1, "release", "HACK-002", now=U + 203, allowed=None)
+    ok = uak(f, "allow", "HACK-002", "--reason", "the login fix", now=U + 204)
+    expect(rel.returncode == 0 and ok.returncode == 0, "released and allowed: " + both(rel)[-800:] + both(ok)[-800:])
+    claimed(f, 2, "HACK-002", U + 205)
+    expect(f.files("deadlines/") == before, "no receipt of a move for a per-task allow: %r" % f.files("deadlines/"))
     return "moved, lifted, after the hour and %d hand-broken files: next and the tick say what the gate does" % len(broken)
 
 
