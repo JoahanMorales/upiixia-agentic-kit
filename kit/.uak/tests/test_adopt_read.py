@@ -727,7 +727,7 @@ def dirty_means_tracked_files_only(tmp):
     past = 1000000000 * 1000000000 + 123456789
     (folder / "c.py").write_text("C\n")
     os.utime(str(folder / "c.py"), ns=(past, past))
-    write_index_as_is(folder, {"c.py": b"c\n"})
+    write_index_as_is(folder, {"c.py": git(folder, "rev-parse", "HEAD:c.py").strip()})
     check(False, "a change Git cannot see either: size and times as recorded, the index written later")
     os.utime(str(folder / ".git/index"), ns=(past, past))
     check(True, "the index written in the same tick as the file: the bytes decide")
@@ -802,15 +802,15 @@ def write_index(folder, entries):
 
 def write_index_as_is(folder, older, index=None):
     """A version 2 index of every tracked file with the stat data it has now (as Git records it: no device, inode or
-    owner on Windows), naming for each path in `older` the blob of those bytes instead of the file's own."""
+    owner on Windows), naming for each path in `older` that blob id (HEAD's, as committed: on Windows the bytes
+    written as text end in CRLF) instead of the file's own."""
     entries = []
     for line in git(folder, "ls-files", "-s", "-z").split("\0"):
         if not line:
             continue
         meta, path = line.split("\t", 1)
         mode, oid, _ = meta.split()
-        if path in older:
-            oid = hashlib.sha1(b"blob %d\0" % len(older[path]) + older[path]).hexdigest()
+        oid = older.get(path, oid)
         info = os.lstat(str(Path(folder) / path))
         csec, cnsec = divmod(info.st_ctime_ns, 1000000000)
         msec, mnsec = divmod(info.st_mtime_ns, 1000000000)
@@ -1228,7 +1228,7 @@ def nothing_outside_the_project_is_listed_or_opened(tmp):
     # that index's own time is never looked at, so no recorded stat data is trusted: bytes the index does not name,
     # with the size and times it records, still count (Git, trusting the index written later, says clean here)
     (folder / "b.py").write_text("z\n")
-    write_index_as_is(folder, {"b.py": b"y\n"}, index=other / ".git/index")
+    write_index_as_is(folder, {"b.py": git(other, "rev-parse", "HEAD:b.py").strip()}, index=other / ".git/index")
     assert run_clean(folder, "an index outside ROOT")[1]["dirty"] is True, "stat data from an index outside ROOT is not trusted"
     absolute = (away / "pkgs").as_posix()
     patterns = ["../*", "../away/pkgs/*", "../away/pkgs/zz-private-name", absolute + "/*", absolute + "/zz-private-name",
