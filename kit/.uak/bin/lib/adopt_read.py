@@ -59,22 +59,39 @@ workspace name, a remote's slug) is split into shell words by a small tokenizer 
 '...' and "..." ends a word; ; & | < > ( ) outside quotes split it into pieces), and each word is printed WHOLE or
 replaced WHOLE by UAK_HIDDEN, never a part of it. A word is plainly safe when all of these hold:
   - at most 64 characters, all of A-Za-z0-9 and _ . / : @ % + , - (or exactly $NAME or ${NAME}, a variable's name);
-  - no "=", except NAME=value and --option=value: NAME (an environment name) or --option (letters, digits, -) is
-    kept and the WHOLE value is UAK_HIDDEN unless it is a fixed word (empty, 0, 1, true, false, yes, no, on, off,
-    test, ci, development, production, utc, in any case), a number of at most 6 digits or $NAME/${NAME}: `CI=1 npm
-    test` and `TZ=UTC pytest -q` run as the CI runs them, `--reporter=junit` gives `--reporter=UAK_HIDDEN`; a name
-    with any other character (-eFOO=, FOO+=, FOO-BAR=, a.b=, -Dx.y=, --env.FOO=, $env:FOO=) hides the whole word;
   - not a blob: no run of 20 or more of A-Za-z0-9+_- in which a letter and a digit stand side by side twice or more
-    (one pass; x86_64-unknown-linux-gnu and 20231201120000_create_users pass, a key's body does not);
+    (one pass; the other allowed characters . / : @ % , end a run; x86_64-unknown-linux-gnu and
+    20231201120000_create_users pass, a key's body does not). So the true width of the test: any word of at most 19
+    characters, and any word of letters only up to 64, prints as a bare word whatever it is;
+  - no "=", except:
+      NAME=value (an environment name, [A-Za-z_][A-Za-z0-9_]*): NAME is kept and the WHOLE value is UAK_HIDDEN
+        unless it is a fixed word (empty, 0, 1, true, false, yes, no, on, off, test, ci, development, production, utc,
+        in any case), a number of at most 6 digits or $NAME/${NAME}: `CI=1 npm test` and `TZ=UTC pytest -q` run as
+        the CI runs them;
+      --option=value and -option=value (--[a-z][A-Za-z0-9.-]*, or one dash and lower case only, -[a-z][a-z0-9.-]*):
+        the option is kept and the value printed when it is fixed or itself a plainly safe word (`--cov=src`,
+        `-count=1`: hiding it would protect nothing that `--cov src` does not print), except for a key and its value
+        (a dot in the option, --env.FOO=, or one dash then e, -efoo=: fixed words only);
+      a NAME or an option whose name says it holds a secret (pass, pwd, auth, secret, token, key, credential, cookie,
+        bearer, login, or a part pin, jwt, dsn, otp, sig...: PASSWORD=123456, DB_PIN=1234, --pin=1234, TOKEN=true)
+        hides any value but $NAME/${NAME};
+      the NAME, the option and the $NAME pass the same test as a word (characters, 64, no blob) and look like a name,
+        or the WHOLE word is hidden (-eFOO=, FOO+=, FOO-BAR=, -Dx.y=, $env:FOO=, a key's body before = or ==);
   - no userinfo (scheme://...@, user:password@host, scheme://user:password with its @ cut off: only host:port is
     plain) and no query (? and # are not allowed characters);
   - no value after a secret's label in the word itself (pass:x, auth:x, key:x, pw:x, token:x...);
-  - not the word after -u, -p, -H, --user, --password, --token, --header, --api-key, --proxy-user, --cookie, any
-    --option whose name holds pass, pwd, auth, secret, token, key, credential, cookie, bearer or login
-    (--passWithNoTests excepted), a label that ends in ":" and names one (password:, Authorization:), Bearer, Basic,
-    Digest or token; and not a value glued to -p, -u or -H (-pVALUE, -uUSER:VALUE).
+  - not the word after: -H; -p or -u, unless the program of that command takes something else there (HARMLESS:
+    cargo, npm, npx, pnpm, pytest, go, mkdir, make, uv, tox for -p; python for -u); -a of redis-cli and -U of
+    smbclient; an option, quoted or not, one dash or two, whose name says it holds a secret (--password, -token,
+    "--api-key", --my-auth, --jwt, --pin...; --passWithNoTests excepted), --user, --header, --proxy-user; a label
+    that ends in ":" and names one (password:, Authorization:); Bearer, Basic, Digest, token; the "=" of `name =
+    value` after a secret's name; and nothing after htpasswd -b in that command. The program of a command is its
+    first word that is no NAME=value, after the start, a separator (&& || | ; &) or "--";
+  - not a value glued to -p, -u or -H (-pVALUE, -uUSER:VALUE, -p=VALUE), whatever the program.
 A word with operators inside (2>&1, >/dev/null) is printed only when each piece is plainly safe and each operator
-one of the shell's, else it is UAK_HIDDEN whole (password=x&tail gives UAK_HIDDEN: no tail). A quoted word is filtered inside and rebuilt with its quotes (`bash -c 'FOO=v npm test'` gives `bash -c
+one of the shell's, else it is UAK_HIDDEN whole (password=x&tail gives UAK_HIDDEN: no tail). A piece that is exactly one closed CI
+expression ${{ ... }} is hidden alone (`(node ${{ matrix.node }})` gives `(node UAK_HIDDEN)`). A file is read line
+by line at a line feed only (a U+2028 inside a run line ends no line). A quoted word is filtered inside and rebuilt with its quotes (`bash -c 'FOO=v npm test'` gives `bash -c
 'FOO=UAK_HIDDEN npm test'`), two levels of quotes deep at most (a third is hidden whole); inside a quoted string,
 everything after a secret's label is hidden ("password: a b c" gives "password: UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN").
 A path is filtered segment by segment ("migrations/UAK_HIDDEN"). Last, the RULES of the kit's own secret-scan (read
@@ -83,7 +100,8 @@ kept here; when that file cannot be read, any run of 20 or more letters, digits,
 string, each at most 2,000 characters by then: a word a match touches is UAK_HIDDEN whole. A test command with a
 hidden word says so (`hidden`: it then needs that value from its environment to run as the CI runs it).
 What this CANNOT promise: a secret with no recognisable shape that is itself a plainly safe word, as a bare positional
-argument (`node t.js hunter2`) or the value of an option not named above (`-k hunter2`), is printed as it is; a value
+argument (`node t.js hunter2`), the value of an option not named above (`-k hunter2`, `--db=hunter2`) or a
+NAME of at most 19 characters, is printed as it is; a value
 written unquoted with a space in it is two shell words, as the shell reads it, and its second word is judged alone.
 Every word that is not plain is hidden. Run lines, package scripts, Makefile recipes, tool sections, commit subjects,
 branch names and configuration values other than the remote's URL and core.hooksPath are never printed.
@@ -287,9 +305,21 @@ SHELL_OPS = ("&&", "||", "|", ";", "&", ">", ">>", "<", "<<", ">&", "<&", "&>", 
 FIXED = frozenset(("", "0", "1", "true", "false", "yes", "no", "on", "off", "test", "ci", "development", "production", "utc"))
 SECRET_PARTS = ("pass", "pwd", "auth", "secret", "token", "key", "credential", "cookie", "bearer", "login")
 LABEL_PARTS = SECRET_PARTS + ("pw",)
-SECRET_LONG = ("--user", "--password", "--token", "--header", "--api-key", "--proxy-user", "--cookie", "--oauth2-bearer")
-NOT_SECRET = ("--passwithnotests", "--pass-with-no-tests")
+SECRET_SHORT = ("pin", "jwt", "dsn", "otp")  # whole parts of a name (DB_PIN, --jwt, SENTRY_DSN); a part starting sig too
+SECRET_LONG = ("--user", "--header", "--proxy-user")  # options whose value is a secret though their name says none
+NOT_SECRET = ("passwithnotests", "pass-with-no-tests")
 SECRET_WORDS = ("bearer", "basic", "token", "digest")
+LOWER = frozenset("abcdefghijklmnopqrstuvwxyz")
+SEPARATORS = ("&&", "||", "|", ";", "&", "|&", ";;", "(", ")")  # a new command starts after one (redirections do not)
+# -p and -u: the word after them (or glued to them) is hidden, as mysql, curl, sshpass, docker login, mongosh and most
+# programs read a password or a user:password there; for these programs they mean something else and print (-p: cargo
+# a package, npm and npx a package, pytest a plugin, go a count, mkdir parents, make its database, uv a Python, tox
+# parallel; -u: python unbuffered). -H is hidden everywhere.
+HARMLESS = {"p": frozenset(("cargo", "npm", "npx", "pnpm", "pytest", "py.test", "go", "mkdir", "make", "uv", "tox")),
+            "u": frozenset(("python", "python3"))}
+# the word after these options of these programs is a secret: a password (redis-cli -a), user%password (smbclient -U)
+PROGRAM_SECRETS = {"redis-cli": ("-a",), "smbclient": ("-U",)}
+REST_SECRET = {"htpasswd": "b"}  # htpasswd -b FILE USER PASSWORD: the rest of that command is hidden
 # Only when ../secret-scan cannot be read: any run that could be a key's body.
 FALLBACK_RULE = ("FALLBACK", re.compile(r"[A-Za-z0-9_-]{20,}"))
 POSIX_CLASSES = (("[:space:]", " \\t\\n\\r\\f\\v"), ("[:alnum:]", "A-Za-z0-9"), ("[:alpha:]", "A-Za-z"), ("[:digit:]", "0-9"),
@@ -437,19 +467,25 @@ def _quoted(word):
 
 
 def _identifier(name):
-    return 0 < len(name) <= MAX_WORD and name[0] in LETTERS | {"_"} and all(c in LETTERS or c in DIGITS or c == "_" for c in name)
+    """An environment name: [A-Za-z_][A-Za-z0-9_]*, at most 64 characters, not a blob (a key's body is no name)."""
+    return (0 < len(name) <= MAX_WORD and name[0] in LETTERS | {"_"} and all(c in LETTERS or c in DIGITS or c == "_" for c in name)
+            and not _blob(name))
 
 
-def _plain_name(name):
-    """An environment name (FOO_BAR) or a long option (--foo-bar): what may stand before = and be printed."""
+def _option(name):
+    """A long option's name: --[a-z][A-Za-z0-9.-]* or, Go and Java style, -[a-z][a-z0-9.-]* (one dash, lower case:
+    -eFOO is docker's -e FOO, no option); at most 64 characters, not a blob."""
     if name.startswith("--"):
-        rest = name[2:]
-        return 0 < len(name) <= MAX_WORD and rest[:1] not in ("", "-") and all(c in LETTERS or c in DIGITS or c == "-" for c in rest)
-    return _identifier(name)
+        body, allowed = name[2:], LETTERS | DIGITS | frozenset(".-")
+    elif name.startswith("-"):
+        body, allowed = name[1:], LOWER | DIGITS | frozenset(".-")
+    else:
+        return False
+    return 0 < len(name) <= MAX_WORD and body[:1] in LOWER and all(c in allowed for c in body) and not _blob(name)
 
 
 def _variable(word):
-    """$NAME or ${NAME}: the name of another variable, never a value."""
+    """$NAME or ${NAME}: the name of another variable, never a value (the name passes _identifier)."""
     if word.startswith("${") and word.endswith("}"):
         return _identifier(word[2:-1])
     return word.startswith("$") and _identifier(word[1:])
@@ -460,9 +496,36 @@ def _fixed(value):
     return value.lower() in FIXED or (0 < len(value) <= 6 and all(c in DIGITS for c in value)) or _variable(value)
 
 
+def _secret_name(name):
+    """True when a variable's or an option's name says it holds a secret: it holds pass, pwd, auth, secret, token, key,
+    credential, cookie, bearer or login, or a part (between _ - .) is pin, jwt, dsn or otp or starts with sig;
+    --passWithNoTests excepted."""
+    low = name.lower().lstrip("-")
+    if low in NOT_SECRET:
+        return False
+    if any(p in low for p in SECRET_PARTS):
+        return True
+    return any(p in SECRET_SHORT or p.startswith("sig") for p in low.replace("-", "_").replace(".", "_").split("_"))
+
+
 def _secret_option(name):
-    low = name.lower()
-    return low in SECRET_LONG or (low not in NOT_SECRET and any(p in low[2:] for p in SECRET_PARTS))
+    """An option (-x or --x, no =) whose next word is a secret."""
+    return _option(name) and (name.lower() in SECRET_LONG or _secret_name(name))
+
+
+def _unquoted(word):
+    inner = _quoted(word)
+    return word if inner is None else inner
+
+
+def _program(word):
+    """The program a command word names: its unquoted last path segment, in lower case."""
+    return _unquoted(word).rsplit("/", 1)[-1].lower()
+
+
+def _expression(piece):
+    """True when the piece is exactly one closed CI expression ${{ ... }}: hidden alone, never a tail of anything."""
+    return piece.startswith("${{") and _skip_quoted(piece, 0) == len(piece)
 
 
 def _blob(word):
@@ -504,63 +567,116 @@ def _plain_word(word):
     return True
 
 
-def _trigger(word):
-    """True when the word says the next one is a secret: -u, -p, -H, a long option that names one (--token,
-    --api-key, --my-auth...), a secret's label (password:, Authorization:), Bearer, Basic, token."""
+def _trigger(word, program, prev):
+    """True when the word says the next one is a secret: -H; -u or -p unless the program takes something else there
+    (HARMLESS); an option of the program that takes one (PROGRAM_SECRETS); an option, quoted or not, one dash or
+    two, that names one (--token, -api-key, "--password", --my-auth, --pin...); a secret's label (password:,
+    Authorization:); Bearer, Basic, Digest, token; "=" after a secret's name (token = VALUE)."""
+    word = _unquoted(word)
     low = word.lower()
-    if word in ("-u", "-p", "-H") or low in SECRET_WORDS:
+    if word == "-H" or low in SECRET_WORDS or (word in ("-u", "-p") and program not in HARMLESS[word[1]]):
         return True
-    if low.startswith("--") and "=" not in low and _secret_option(low):
+    if word in PROGRAM_SECRETS.get(program, ()) or _secret_option(word):
+        return True
+    if word == "=" and _secret_name(_unquoted(prev)):
         return True
     return low.endswith(":") and any(p in low[:-1] for p in LABEL_PARTS)
 
 
-def _word(word, depth):
-    """(the word as printed, whether it was hidden): whole, or MARK whole; NAME=value and --option=value keep NAME
-    and hide the whole value unless it is fixed; a quoted word is filtered inside (two levels deep at most)."""
+def _glued(word):
+    """-pVALUE, -uUSER:VALUE, -p=VALUE, -HHEADER: a value glued to -p, -u or -H, for every program (-ptoken123 is
+    mysql's password "token123", not an option named ptoken123)."""
+    return len(word) > 2 and word[0] == "-" and word[1] in "upH"
+
+
+def _word(word, depth, program=None):
+    """(the word as printed, whether it was hidden): whole, or MARK whole. NAME=value keeps NAME and hides the value
+    unless it is a fixed word; --option=value (and -option=value) keeps the option and prints the value when it is a
+    plainly safe word; a secret's name, or a key and its value (--env.X=, -eX=), hide any value but the name of another
+    variable (TOKEN=$TOKEN); a NAME or an option
+    that is not plainly a name hides the whole word. A quoted word is filtered inside (two levels deep at most)."""
     inner = _quoted(word)
     if inner is not None:
         if depth >= 2:
             return MARK, True
         shown, hidden = _filtered(inner, depth + 1)
         return word[0] + shown + word[-1], hidden
+    if _glued(word):
+        return MARK, True
+    if word == "=":  # `name = value`: the = alone says nothing (after a secret's name the next word is hidden)
+        return word, False
     name, eq, value = word.partition("=")
     if eq:
-        if not _plain_name(name):
-            return MARK, True
-        bare = _quoted(value)
-        bare = value if bare is None else bare
-        if _fixed(bare) and not (name.startswith("--") and _secret_option(name)):
+        bare = _unquoted(value)
+        if (_option(name) or _identifier(name)) and _variable(bare):
             return word, False
-        return name + "=" + MARK, True
+        if _option(name):
+            keyed = "." in name or (name[1] != "-" and name.startswith("-e"))  # --env.FOO=v, -efoo=v: a key, its value
+            if not _secret_name(name) and (_fixed(bare) or (not keyed and _plain_word(bare))):
+                return word, False
+            return name + "=" + MARK, True
+        if _identifier(name):
+            if not _secret_name(name) and _fixed(bare):
+                return word, False
+            return name + "=" + MARK, True
+        return MARK, True
     if _variable(word):
         return word, False
-    if not _plain_word(word) or (len(word) > 2 and word[0] == "-" and word[1] in "upH"):
-        return MARK, True  # -pVALUE, -uUSER:VALUE, -HHEADER: a value glued to its option
+    if not _plain_word(word):
+        return MARK, True
     return word, False
 
 
-def _chunk(chunk, depth):
+def _chunk(chunk, depth, program=None):
     """One word between white space, split at operators (2>&1, >/dev/null): printed whole when every piece is plainly
-    safe and every operator one of the shell's, else MARK whole, so no tail of a value cut at & ; | < > is printed."""
+    safe and every operator one of the shell's, else MARK whole, so no tail of a value cut at & ; | < > is printed. A
+    piece that is exactly one CI expression ${{ ... }} is closed, so it alone is hidden ("(node ${{ x }})")."""
     pieces = _pieces(chunk)
     if len(pieces) == 1 and not pieces[0][0]:
-        return _word(chunk, depth)
+        return _word(chunk, depth, program)
+    out, hidden = [], False
     for is_op, piece in pieces:
-        if (piece not in SHELL_OPS) if is_op else _word(piece, depth)[1]:
+        if is_op:
+            if piece not in SHELL_OPS:
+                return MARK, True
+            out.append(piece)
+        elif _expression(piece):
+            out.append(MARK)
+            hidden = True
+        elif _word(piece, depth, program)[1]:
             return MARK, True
-    return chunk, False
+        else:
+            out.append(piece)
+    return "".join(out), hidden
+
+
+def _next_program(program, chunk):
+    """The program of the command after this word: none after a separator (&& ; | ...) or after "--" (the words that
+    follow belong to another program); the first word that is no NAME=value names it."""
+    if chunk == "--":
+        return None
+    for is_op, piece in _pieces(chunk):
+        if is_op:
+            program = None if piece in SEPARATORS else program
+        elif program is None and not _assignment(piece):
+            program = _program(piece)
+    return program
 
 
 def _filtered(text, depth=0):
     """(text with every word that is not plainly safe replaced WHOLE by MARK, whether one was): the allow-list by word
-    of ONLY WHAT IS PLAINLY SAFE in the docstring. Linear in the length of the text (each level of quotes reads it once more, two at most)."""
-    out, last, hidden, hide = [], 0, False, 0
+    of ONLY WHAT IS PLAINLY SAFE in the docstring. Linear in the length of the text (each level of quotes reads it once
+    more, two at most). hide: 1 the next word, 2 the rest of a quoted string, 3 the rest of this command."""
+    out, last, hidden, hide, program, prev = [], 0, False, 0, None, ""
     for start, end in _chunks(text):
         chunk = text[start:end]
-        shown, was = (MARK, True) if hide else _chunk(chunk, depth)
-        if hide != 2:  # inside a quoted string, everything after a secret's label is the secret
-            hide = (2 if depth else 1) if _trigger(chunk) else 0
+        if hide == 3 and chunk in SEPARATORS:
+            hide = 0
+        shown, was = (MARK, True) if hide else _chunk(chunk, depth, program)
+        if hide in (0, 1):  # inside a quoted string, everything after a secret's label is the secret
+            rest = program in REST_SECRET and chunk[:1] == "-" and REST_SECRET[program] in chunk
+            hide = 3 if rest else ((2 if depth else 1) if _trigger(chunk, program, prev) else 0)
+        program, prev = _next_program(program, chunk), chunk
         out.append(text[last:start])
         out.append(shown)
         last, hidden = end, hidden or was
@@ -1232,9 +1348,15 @@ def _tests_in(line, cur):
     return found, cur
 
 
+def _lines(text):
+    """The lines of a file, split at a line feed only: a U+2028 or a form feed inside a run line is no line end, as YAML
+    reads it (a carriage return before it is white space to every reader of the line)."""
+    return text.split("\n")
+
+
 def _github(text):
     """[(id, name, number of run lines, [(command, folder, hidden)])] of one workflow file."""
-    lines = text.splitlines()
+    lines = _lines(text)
     start = next((i for i, raw in enumerate(lines) if _is_key(raw, "jobs")), None)
     if start is None:
         return []
@@ -1322,7 +1444,7 @@ def _step(step, run, tests):
 
 
 def _gitlab(text):
-    lines = text.splitlines()
+    lines = _lines(text)
     jobs, k = [], 0
     while k < len(lines):
         head = _key_name(lines[k], False)
@@ -1380,7 +1502,7 @@ def _gitlab(text):
 def _loose(text):
     """The test commands of a CI file read line by line, with no structure (circleci, azure, jenkins)."""
     out = []
-    for raw in text.splitlines():
+    for raw in _lines(text):
         line = re.sub(r"^\s*-?\s*", "", raw)
         line = re.sub(r"^(?:run|command|script|bash|sh|bat)\s*:?\s+", "", line)
         found, _ = _tests_in(line.strip("'\" "), "")
@@ -1458,7 +1580,7 @@ def _gitignored(root):
     leaves ROOT: ".." or, on Windows, a drive)."""
     def lines():
         out = set()
-        for raw in _read(root, ".gitignore").splitlines():
+        for raw in _lines(_read(root, ".gitignore")):
             line = raw.strip()
             if not line or line.startswith(("#", "!")) or re.search(r"[*?\[\\]", line):
                 continue
@@ -1488,7 +1610,7 @@ def _workspaces(root):
 
     def pnpm():
         found, inside = [], False
-        for raw in _read(root, "pnpm-workspace.yaml").splitlines():
+        for raw in _lines(_read(root, "pnpm-workspace.yaml")):
             if _is_key(raw, "packages"):
                 inside = True
             elif inside and raw.strip().startswith("- "):
