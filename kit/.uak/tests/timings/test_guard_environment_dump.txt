@@ -1,8 +1,4 @@
-# measured 2026-12-17 49976269510
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.4 s (49976269510), windows 32.5 s (49976269510)
-# UAK-377 round 2: the review's rows (each form of redirection after and before each dump, code that passes the
-# environment on, the words of a secret's name, the rows of the mutations) take the guard calls from 348 to 919 on
-# Windows and from 696 to 1832 on Linux (x2.64): estimated, scaled, linux 45.8 s and windows 85.8 s (on this
-# 6-core ARM machine 71 s for the 1832 calls, 28 s for the 696).
-ci 58
-windows 108
+# measured 2026-12-17 50010206333
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 32.0 s (50010206333), windows 82.7 s (50010206333); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (22)
+ci 40
+windows 104
