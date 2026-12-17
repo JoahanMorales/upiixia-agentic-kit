@@ -24,7 +24,9 @@
                                              way: no team file changes, the proposals are written again; a file of the kit's
                                              engine folders the team edited is saved in .uak/local-patches (said, never listed as
                                              the kit's), a kit file outside them the team edited is kept, unlisted, its new
-                                             version a proposal; a second update changes no byte (not on Windows, for time)
+                                             version a proposal; lines written by hand into both records for the team's .gitignore
+                                             and AGENTS.md take nothing and are named; a kit file the team removed is back, and
+                                             said; a second update changes no byte (not on Windows, for time)
   an_interrupted_adoption_resumes            the team project, stopped after each step in turn (10 copied files, the proposals, the
                                              Git configuration, the own check, the four files, .uak/ADOPTED; on Windows the first
                                              only, for time) and finished: PROJECT.md, MAP.md, OWNERS.md,
@@ -41,8 +43,14 @@
                                              kit's versions, says it ignored the lines; an --update from a kit whose skill has one
                                              more line replaces the kit's own copy, keeps the team's, proposes the new version and
                                              its "no file of the team was changed" is true (not on Windows, for time: the update
-                                             case holds the same rule there); installed.sha holds what is there; an adapter of
-                                             the team's where the check would write one is kept and no check is run
+                                             case holds the same rule there); before it, both records (installed-files.txt and
+                                             installed.sha) get lines by hand for every file the kit only edits (.gitignore,
+                                             AGENTS.md, .gitattributes, .mcp.json, .claude/settings.json), README.md, ../outside,
+                                             an absolute path, .git/config and a kit path the team made a link: every one kept
+                                             byte for byte, none listed, all named in one sentence; a kit skill the team replaced
+                                             and claimed with its own sha is replaced by the kit's (the record is taken at its
+                                             word); no file the kit only edits is ever listed; installed.sha holds what is there;
+                                             an adapter of the team's where the check would write one is kept and no check is run
   a_removed_journal_claims_nothing           (not on Windows, for time) a run stopped after 3 files, .uak/ADOPTING deleted: the
                                              next run keeps the 3 files, lists none of them and says so
   an_adoption_cut_mid_test_resumes_after_the_fix  (not on Windows: no TERM there) a project with no CI whose test hangs, TERM while
@@ -510,6 +518,12 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
     edited = {p: (work / p).read_bytes() + b"\n# edited by the team\n" for p in (engine, skill)}
     for p, data in edited.items():
         (work / p).write_bytes(data)
+    # The team's .gitignore and AGENTS.md claimed as the kit's by hand, in both records, with their true sha256 (review
+    # round 3: the update replaced both). And a kit file the team removed: put back, and said.
+    forge(work, [".gitignore", "AGENTS.md"])
+    removed = ".claude/agents/uak-scout.md"
+    expect((work / removed).is_file(), "the adoption did not place %s" % removed)
+    os.remove(str(work / removed))
     r = install(pkg, "--update", "--mode", "marathon", str(work))
     expect(r.returncode == 0, "rc %d: %s %s" % (r.returncode, r.stdout[-2000:], r.stderr[-2000:]))
     after = snapshot(work)
@@ -529,6 +543,12 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
            "the update does not say that .uak/bin/q was saved in .uak/local-patches:\n" + r.stdout[-2000:])
     expect("no file of the team was changed;" not in r.stdout, "the update says no file of the team was changed, though it "
            "replaced one the team edited (saved):\n" + r.stdout[-1500:])
+    expect(not {".gitignore", "AGENTS.md"} & listed and re.search(
+        r"2 line\(s\) of \.uak/installed-files\.txt were not taken as the kit's files.*: \.gitignore, AGENTS\.md", r.stdout),
+        "the hand-written lines for .gitignore and AGENTS.md were taken, or not said:\n" + r.stdout[-2000:])
+    expect((work / removed).read_bytes() == (pkg / removed).read_bytes() and removed in listed and re.search(
+        r"1 file\(s\) of the kit that were removed here are back.*: %s" % re.escape(removed), r.stdout),
+        "the kit file the team removed is not back, or its return is not said:\n" + r.stdout[-2000:])
     shas_true(work)
     expect(not [p for p in after if p.endswith(".uak-new") and p not in team], "the update wrote a .uak-new")
     patch = work / ".uak/adopt/proposed.patch"
@@ -558,6 +578,24 @@ def shas_true(root):
         if rel not in listed or not p.is_file() or hashlib.sha256(p.read_bytes()).hexdigest() != h:
             bad.append(rel)
     expect(not bad, "installed.sha holds lines that are not a listed file with those bytes: %s" % bad[:5])
+
+
+def forge(root, paths, sha_of_path=None):
+    """Lines written by hand into both records of an adopted project: each path with the sha256 of the file there now
+    (or the one given), as if the kit had placed it."""
+    with open(str(Path(root) / ".uak/adopt/installed.sha"), "a", encoding="utf-8", newline="\n") as f:
+        for p in paths:
+            f.write("%s  %s\n" % ((sha_of_path or {}).get(p) or sha_of(Path(root) / p), p))
+    with open(str(Path(root) / ".uak/installed-files.txt"), "a", encoding="utf-8", newline="\n") as f:
+        f.write("".join(p + "\n" for p in paths))
+
+
+def edit_only(pkg):
+    """adopt.sh's ad_edits: the files the kit only edits or proposes, never its own whoever wrote them."""
+    src = (Path(pkg) / ".uak/bin/lib/adopt.sh").read_text(encoding="utf-8")
+    m = re.search(r'^ad_edits="([^"]*)"', src, re.M)
+    expect(m, "adopt.sh has no ad_edits list")
+    return set(m.group(1).split())
 
 
 def journal_lines(root):
@@ -650,10 +688,49 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     more = b"\nOne more line of the kit's.\n"
     src = kc / "kit/.uak/skills/test-first/SKILL.md"
     src.write_bytes(src.read_bytes() + more)
+    # Both records forged (review round 3): every file the kit only edits or proposes, a file it never makes, paths out
+    # of the project and in .git, a kit file the team made a link to a file of its own: each with its true sha256.
+    edits = {".gitignore": None, "AGENTS.md": b"# our agents\n", ".gitattributes": b"*.png binary\n", ".mcp.json": b'{"mcpServers": {}}\n',
+             ".claude/settings.json": b'{"permissions": {"allow": []}}\n'}
+    for p, data in edits.items():
+        if data is not None:
+            (root / p).write_bytes(data)
+    expect(not set(edits) - edit_only(pkg), "a file the kit only edits is missing from ad_edits: %s" % sorted(set(edits) - edit_only(pkg)))
+    claims = list(edits) + ["README.md", "../outside.txt", outside.as_posix(), ".git/config"]
+    shas = {"../outside.txt": sha_of(outside), outside.as_posix(): sha_of(outside)}
+    agent = ".claude/agents/uak-scout.md"
+    theirs = base / "their-agent.md"
+    write(base, "their-agent.md", "# their own agent\n")
+    if os.path.isfile(str(root / agent)) and (os.remove(str(root / agent)) or True) and link(theirs, root / agent):
+        claims.append(agent)
+        shas[agent] = sha_of(theirs)
+    # A skill of the kit's the team replaced with its own and claimed as the kit's (its path, its sha): taken at its word.
+    other = ".claude/skills/karpathy-guidelines/SKILL.md"
+    (root / other).write_bytes(b"# the team's own guidelines\n")
+    more2 = b"\nOne more line in the kit's other skill.\n"
+    src2 = kc / "kit/.uak/skills/karpathy-guidelines/SKILL.md"
+    src2.write_bytes(src2.read_bytes() + more2)
+    forge(root, claims + [other], shas)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "our files, claimed as the kit's")
+    held = {p: (root / p).read_bytes() for p in list(edits) + ["README.md"]}
+    cfg = config_list(root)
     r3 = install(kc / "kit", "--update", "--mode", "marathon", str(root))
     expect(r3.returncode == 0, "the update failed: %s %s" % (r3.stdout[-2000:], r3.stderr[-1500:]))
-    for p, data in team.items():
+    for p, data in list(team.items()) + list(held.items()):
         expect((root / p).read_bytes() == data, "the update changed the team's %s" % p)
+    expect(outside.read_bytes() == out_bytes and theirs.read_bytes() == b"# their own agent\n", "a file outside the project was changed")
+    expect(cfg <= config_list(root), ".git/config lost keys")
+    expect(agent not in claims or os.path.islink(str(root / agent)), "the team's link at %s was replaced" % agent)
+    listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
+    taken = sorted(p for p in claims if p in listed)
+    expect(not taken, "lines written by hand made these the kit's: %s" % taken)
+    expect(not listed & edit_only(pkg), "files the kit only edits are listed as the kit's: %s" % sorted(listed & edit_only(pkg)))
+    said = re.search(r"(\d+) line\(s\) of \.uak/installed-files\.txt were not taken as the kit's files.*?: (.*)", r3.stdout)
+    expect(said and int(said.group(1)) == len(claims) and all(p in said.group(2) for p in (".gitignore", "AGENTS.md", ".git/config")),
+           "no sentence names the %d lines that were not taken:\n%s" % (len(claims), r3.stdout[-2500:]))
+    expect((root / other).read_bytes() == src2.read_bytes() and other in listed,
+           "a kit skill claimed as the kit's by the team's own record was not replaced by the kit's version")
     listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
     expect(not [p for p in team if p in listed], "the update lists a file of the team's as the kit's")
     expect((root / ".claude/skills/test-first/SKILL.md").read_bytes().endswith(more), "the kit's own copy of the skill was not updated")
@@ -662,7 +739,8 @@ def the_journal_is_evidence_never_truth(pkg, tmp):
     expect(skill in sections and "+One more line of the kit's." in sections[skill], "the new version of the skill is not proposed")
     expect("no file of the team was changed" in r3.stdout, "the update does not say that no file of the team was changed")
     shas_true(root)
-    return "the team's two files and %d hand-written lines claimed nothing; the update kept and proposed" % (len(forged) + len(extra))
+    return ("the team's two files and %d hand-written journal lines claimed nothing; %d lines written by hand into both records "
+            "claimed nothing (a kit skill claimed with the team's own sha is replaced, as its record says)" % (len(forged) + len(extra), len(claims)))
 
 
 def a_removed_journal_claims_nothing(pkg, tmp):
@@ -748,7 +826,8 @@ def an_interrupted_adoption_resumes(pkg, tmp):
     expect(not [p for p in done if p.endswith(".uak-new") and p not in before], "the resume wrote a .uak-new")
     listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
     new = set(p for p, v in done.items() if v[0] == "f" and p not in before and not p.startswith(".git/"))
-    expect(new <= listed, "installed-files.txt misses files the stopped run placed: %s" % sorted(new - listed)[:5])
+    expect(new - edit_only(pkg) <= listed, "installed-files.txt misses files the stopped run placed: %s" % sorted(new - listed)[:5])
+    expect(not listed & edit_only(pkg), "files the kit only edits are listed as the kit's: %s" % sorted(listed & edit_only(pkg)))
     r3 = install(pkg, *args, env=a["env"])
     expect(r3.returncode == 2, "a third run did not refuse: rc %d" % r3.returncode)
     third = snapshot(root)
@@ -989,7 +1068,8 @@ def bounded_and_said(pkg, base, out):
     linked = link(outside, root / ".claude")
     if not linked:
         detail.append("no symbolic links: the .claude link was not tried")
-    bound = 20 if os.name == "nt" else 4   # npm starts slowly on Windows: the bound must cut the test, not npm
+    # npm starts slowly on Windows: the bound must cut the test, not npm (20 s ran the loop; 8 s, review round 3, for time)
+    bound = 8 if os.name == "nt" else 4
     began = time.time()
     r = install(pkg, "--adopt", "--no-mcp", "--check-timeout", str(bound), str(root),
                 env={"ADOPT_CANARY": "must-not-reach-the-test", "LC_CANARY": "must-not-reach-the-test",
@@ -1005,6 +1085,7 @@ def bounded_and_said(pkg, base, out):
            "ADOPTION.md does not say UNVERIFIED:\n" + report[:1500])
     expect((out / "marker").is_file(), "the project's test did not start within %d s: %s" % (bound, (r.stderr + say)[-1500:]))
     mark_still(out / "marker")
+    detail.append("the loop ran %d s before the cut" % len((out / "marker").read_text(encoding="utf-8").splitlines()))
     detail.append(group_gone(out))
     expect(not end_planted(out), "a process of the project's test was still alive after the bound")
     reduced_env(out, say)
