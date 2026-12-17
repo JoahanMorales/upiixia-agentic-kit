@@ -53,7 +53,9 @@ harness() {
 # @, a colon, a password with no @ or slash, then @) is held back, a placeholder password too: an address with no
 # password, a plain URL and a path with @ pass. Read by grep -E only (clean); [[:space:]] for BSD and GNU alike. Why
 # (review of UAK-262, 2026-12-03): only postgres and mongodb were held, and a remote's error text carries its URL.
-SECRET_RE='sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-|PRIVATE KEY|postgres(ql)?://[^ ]*:[^ ]*@|mongodb(\+srv)?://[^ ]*:[^ ]*@|[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]:/@]*:[^[:space:]@/]+@|[Pp]assword[=:] *[^ ]{6,}|\$argon2|\$2[aby]\$'
+# PRIVATE and KEY joined by any of secret_like's spaces (a tab, U+00A0, U+2000 to U+200A, U+202F, U+205F, U+3000, U+200B
+# to U+200D, U+2060; by their UTF-8 bytes), one or more. Why (2026-12-15, review r5 of UAK-276): U+00A0 passed.
+SECRET_RE='sk-[A-Za-z0-9_-]{16,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_|AKIA[0-9A-Z]{16}|AIza[0-9A-Za-z_-]{30,}|xox[abprs]-|PRIVATE'$'( |\t|\xc2\xa0|\xe2\x80\x80|\xe2\x80\x81|\xe2\x80\x82|\xe2\x80\x83|\xe2\x80\x84|\xe2\x80\x85|\xe2\x80\x86|\xe2\x80\x87|\xe2\x80\x88|\xe2\x80\x89|\xe2\x80\x8a|\xe2\x80\x8b|\xe2\x80\x8c|\xe2\x80\x8d|\xe2\x80\xaf|\xe2\x81\x9f|\xe2\x81\xa0|\xe3\x80\x80)''+KEY|postgres(ql)?://[^ ]*:[^ ]*@|mongodb(\+srv)?://[^ ]*:[^ ]*@|[A-Za-z][A-Za-z0-9+.-]*://[^[:space:]:/@]*:[^[:space:]@/]+@|[Pp]assword[=:] *[^ ]{6,}|\$argon2|\$2[aby]\$'
 clean() {
   # The secret check runs on the raw text, before redaction can hide the pattern.
   if printf '%s' "$1" | grep -Eq -- "$SECRET_RE"; then return 0; fi

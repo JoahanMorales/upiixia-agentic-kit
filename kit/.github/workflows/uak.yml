@@ -155,6 +155,7 @@ jobs:
           "$py" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' .uak/bin/uak-mcp
       - name: Backlog graph (no cycles, no unknown deps)
         run: if [ -f .uak/TASKS.md ]; then bash .uak/bin/graph --file .uak/TASKS.md; fi
+      # uak-region:begin product-checks
       # The product smoke needs the stack's tools; a runner has none of uv, a current Node, Java 21 or Go.
       # Why (Chilangatón): 59 of 60 runs failed with "uv: command not found", so every PR was red and pr-sync told
       # each task "CI failed" for a tool the runner lacked.
@@ -192,3 +193,4 @@ jobs:
         run: |
           if [ -f .uak/bin/smoke-project ]; then bash .uak/bin/smoke-project
           else echo "PRODUCT_UNVERIFIED: run uak init-smoke --command '<your real check>'"; fi
+      # uak-region:end product-checks
