@@ -37,13 +37,17 @@ RULE = "guard_rule_environment_dump"
 # The way out, in every refusal of the rule.
 WAY = '[ -n "${NAME:-}" ] && echo set'
 # What each kind of refusal says it refuses (a part of its sentence).
-ENV = "env with no command to run, or printenv with no variable named"
-SHELL = "print the shell's variables with their values"
+ENV = "env with no command to run, or printenv with no variable named, writes every exported variable with its value"
+SHELL = "write the shell's variables with their values"
 NAMES = "lists the name of every"
 PROC = "/proc/PID/environ"
 PS = "shows the environment of each process"
-CODE = "runs code that reads the whole environment"
-SECRET = "whose name holds KEY, TOKEN, SECRET, PASSWORD or PASSWD"
+CODE = "runs code that sends the whole environment to an output"
+SECRET = "whose name holds the word KEY, TOKEN, SECRET, PASSWORD or PASSWD"
+# The way out of a secret-named variable works for one that holds no secret too (TOKEN_URL): never printenv NAME.
+SECRET_WAY = "ask the human to read it"
+# What a refusal of env in a pipe says (true for env | wc -l: it counts, and the guard does not read the counter).
+PIPE = "the next program of a pipe"
 
 HEREDOC_BASH = "bash <<EOF" + NL + "env" + NL + "EOF"
 HEREDOC_PY = "python3 - <<'EOF'" + NL + "import os" + NL + "print(os.environ)" + NL + "EOF"
@@ -82,7 +86,38 @@ DUMPS = [
     ("doas -u root env", ENV), ("timeout -s KILL 5 env", ENV), ("echo | xargs -n 1 env", ENV), ("stdbuf -o L env", ENV),
     ("exec -a name env", ENV), ("time -f %e env", ENV), ("compgen -v -b", NAMES), ("ls" + NL + "set", SHELL),
     ("ls" + NL + "ps eww", PS),
+    # Review of round 1: the environment given to an output in code (more printers, a variable, a loop, -p).
+    ("python3 -c 'import os; print(os.environ.copy())'", CODE),
+    ("python3 -c 'import os; from pprint import pprint; pprint(dict(os.environ))'", CODE),
+    ("python3 -c 'import os, sys; sys.stdout.write(str(os.environ))'", CODE),
+    ("node -e 'console.log({...process.env})'", CODE), ("node -e 'console.table(process.env)'", CODE),
+    ("node -e 'process.stdout.write(JSON.stringify(process.env))'", CODE), ("node -p process.env", CODE),
+    ("node -pe 'process.env'", CODE), ("python3 -c 'import os; e = os.environ; print(e)'", CODE),
+    ("node -e 'const e = process.env; console.log(e)'", CODE),
+    ("node -e 'Object.keys(process.env).forEach(k => console.log(k))'", CODE),
+    ("node -e 'for (const [k, v] of Object.entries(process.env)) console.log(k, v)'", CODE),
+    ("ruby -e 'ENV.each { |k, v| puts k }'", CODE),
+    ("python3 -c 'import os, json, sys; json.dump(dict(os.environ), sys.stdout)'", CODE),
+    ("python3 -c 'import os; print(*os.environ.items())'", CODE),
+    ("python3 -c 'import os; print(\")\", os.environ)'", CODE),
+    ("python3 -c 'import os; print(\"A\" in os.environ, os.environ)'", CODE),
+    ("python3 -c 'import os; print(len(os.environ), os.environ)'", CODE),
+    ("node - <<'EOF'" + NL + "console.log(" + NL + "  process.env" + NL + ")" + NL + "EOF", CODE),
+    ("perl -e 'while (my ($k, $v) = each %ENV) { print \"$k\" }'", CODE),
+    ("php -r 'foreach (getenv() as $k => $v) { echo $k; }'", CODE), ("php -r '$e = getenv(); print_r($e);'", CODE),
+    ("irb <<'EOF'" + NL + "ENV" + NL + "EOF", CODE), ("python3 -c 'import os; print(os.environ)' 2>&1 | head", CODE),
+    ("env | wc -l", ENV + " to its output (the screen, a file or " + PIPE),
 ]
+# Review of round 1: a redirection glued to its descriptor (2>&1, 2>/dev/null, 1>x) was read as the command env would
+# run or the name given. Each dump × each form of redirection (after it, the target glued or the next word) × nothing
+# or a pipe after; and a redirection before the command word.
+DUMP_WORDS = [("env", ENV), ("printenv", ENV), ("set", SHELL), ("export -p", SHELL), ("declare -p", SHELL),
+              ("typeset -x", SHELL), ("compgen -v", NAMES)]
+REDIRS = ["2>&1", "2>/dev/null", "2> /dev/null", "1>&2", "1>out.txt", "2>>log.txt", "2>&-", "2>& 1", "0<in.txt",
+          "0<&-", "&>out.txt", "&>>out.txt", "1>|out.txt", ">| out.txt", "3<>f", "{fd}>out.txt", "0<<<x", "<<< x"]
+BEFORE = ["2>&1 {}", ">/dev/null 2>&1 {}", "2>/dev/null {} | sort", "{{fd}}>x {}", "<<<x {} | head", "0<in.txt {}"]
+REDIRECTED = ([("%s %s%s" % (c, f, t), k) for c, k in DUMP_WORDS for f in REDIRS for t in ("", " | head")] +
+              [(b.format(c), k) for c, k in DUMP_WORDS + [("ps eww", PS)] for b in BEFORE])
 SECRETS = [
     "echo $GITHUB_TOKEN", 'echo "$OPENAI_API_KEY"', 'echo "my key is $OPENAI_API_KEY here"', "echo ${DB_PASSWORD}",
     "echo ${API_KEY:0:4}", "printf '%s" + B + "n' \"$AWS_SECRET_ACCESS_KEY\"", "printenv GITHUB_TOKEN",
@@ -93,6 +128,11 @@ SECRETS = [
     "ls" + NL + "echo $TOKEN", "echo\t$TOKEN", "cat <<EOF" + NL + "x" + NL + "EOF" + NL + "echo $TOKEN",
     "python3 - <<-EOF" + NL + "\tprint(1)" + NL + "\tEOF" + NL + "echo $TOKEN",
     "FOO=1 echo $TOKEN", "echo hi > f.txt; echo $TOKEN", "echo $TOKEN & wait", "echo $TOKEN && true",
+    # A word of the name (split at _, where the case changes and between letters and digits), plurals too; a name
+    # that holds such a word and no secret is refused all the same (its way out is to ask the human).
+    "echo $PASSWORD_STORE_DIR", "echo $TOKEN_URL", "echo $API_KEY_NAME", "printenv PASSWORD_STORE_DIR",
+    "echo $npm_config__authToken", "echo $apiKey", "echo $APIKey", "echo $API_KEYS", "echo ${GITHUB_TOKENS}",
+    "echo $DB_PASSWORDS", "echo $API_KEY2", "echo $myPassword", "declare -p TOKEN_URL", "echo $S3KEY",
 ]
 RUNS = [
     "env FOO=1 python3 app.py", "env -i PATH=/usr/bin make", "env -i bash --noprofile --norc", "env -u HOME ls",
@@ -113,7 +153,31 @@ RUNS = [
     "cat > Dockerfile <<EOF" + NL + "FROM node:22" + NL + "ENV PORT=3000" + NL + "EOF", "env -S 'FOO=1 ls'",
     "declare -x GITHUB_TOKEN", "env -", "env --ignore-environment", "env -uHOME ls", "ps --format user",
     "ps -A k start_time", "env -S 'FOO=1 bash .uak/bin/uak status --all'", "env --split-string='FOO=1 ls -la src'",
+    # Review of round 1: the environment passed on, tested or measured is not printed.
+    "python3 -c 'import os, subprocess; subprocess.run([\"ls\"], env=os.environ)'",
+    "node -e 'require(\"child_process\").spawn(\"ls\", [], {env: process.env})'",
+    "python3 -c 'import os; \"A\" in os.environ'", "python3 -c 'import os; len(os.environ)'",
+    "node -e 'const e=process.env; e.HOME'",
+    "python3 - <<'EOF'" + NL + "import os, subprocess" + NL + "subprocess.run(['ls'], env=os.environ)" + NL + "EOF",
+    "python3 -c 'import os, subprocess; subprocess.run([\"ls\"], env={**os.environ, \"A\": \"1\"})'",
+    "python3 -c 'import os, subprocess; subprocess.run([\"ls\"], env=dict(os.environ, A=\"1\"))'",
+    "python3 -c 'import os, subprocess; subprocess.run([\"ls\"], env=os.environ.copy())'",
+    "python3 -c 'import os; print(\"A\" in os.environ)'", "python3 -c 'import os; print(len(os.environ))'",
+    "python3 -c \"import os; os.environ\"", "node -p 'Object.keys(process.env).length'",
+    "node -p '\"HOME\" in process.env'",
+    "python3 -c 'import os, subprocess; e = os.environ.copy(); e[\"A\"] = \"1\"; r = subprocess.run([\"ls\"], env=e); "
+    "print(r.returncode)'",
+    "node -e 'const e = process.env; console.log(e.HOME)'", "node -e 'console.log(process.env.HOME, process.env[\"PATH\"])'",
+    "ruby -e 'p ENV.key?(\"HOME\")'", "ruby -e 'puts ENV.size'", "node -e 'console.log(process.env?.HOME)'",
+    # A redirection after a command that names what it prints, or before a command that runs one.
+    "env FOO=1 make 2>&1", "printenv HOME 2>/dev/null", "set -e 2>&1", "export FOO=1 2>/dev/null",
+    "2>&1 env FOO=1 make", "2>/dev/null printenv HOME | sort", "ps aux 2>&1 | grep node", "ps -ef > e",
 ]
+# Each command that names what it prints, after each form of redirection (and before one).
+PASS_WORDS = ["env FOO=1 make", "printenv HOME", "set -e", "export FOO=1", "declare -p HOME", "compgen -v GIT",
+              "typeset -x NAME=1", "ps aux"]
+PASS_REDIRECTED = ([w + " " + f for w in PASS_WORDS for f in ("2>&1", "2>/dev/null | head", "{fd}>out.txt", "&>>o")] +
+                   [b.format(w) for w in PASS_WORDS for b in ("2>&1 {}", ">/dev/null 2>&1 {} | sort")])
 CHECKS = [
     '[ -n "${GITHUB_TOKEN:-}" ] && echo set', 'test -n "$API_KEY" && echo set || echo unset',
     '[ -z "${OPENAI_API_KEY+x}" ] || echo set', "echo ${#API_KEY}", 'echo "${API_KEY:+set}"', "echo ${TOKEN+set}",
@@ -124,6 +188,10 @@ CHECKS = [
     "echo $TOKEN &> out.txt", "echo hi # not $API_KEY", 'echo "' + B + '$TOKEN"', "echo " + B + "$TOKEN",
     'echo hi 2> "$TOKEN_LOG"', 'echo hi < "$KEY_FILE"', "echo $TOKEN >& out.txt", "echo $TOKEN >&3",
     'echo hi <<< "$TOKEN"',
+    # Review of round 1: KEY, TOKEN, SECRET, PASSWORD and PASSWD are words of the name, not any part of it.
+    "echo $KEYBOARD_LAYOUT", "echo $MONKEY", "echo $TOKENIZERS_PARALLELISM", "echo $KEYMAP", "echo ${KEYMAP}",
+    "printenv KEYBOARD_LAYOUT", "printenv MONKEY TOKENIZERS_PARALLELISM", "echo $SECRETARY", "echo $PASSWORDLESS",
+    "declare -p KEYMAP", "echo $TOKENIZER",
 ]
 
 
@@ -187,14 +255,16 @@ def repo(r, name):
     return d
 
 
-def refused(r, tag, rows):
-    """Each (command, words) row refused on every path, its reason holding the words and the way out."""
+def refused(r, tag, rows, also=(), never=()):
+    """Each (command, words) row refused on every path, its reason holding the words and the way out (and each of
+    also, and none of never)."""
     g = guard_copy(r, "t377-" + tag)
     d = repo(r, "t377-%s-repo" % tag)
     bad = []
     for path in ROW_PATHS:
         for (cmd, words), (rc, out, err) in zip(rows, answers(r, g, d, [c for c, _ in rows], path, tag + "-" + path)):
-            if rc != BLOCK or words not in err or WAY not in err or "UAK_GUARD: blocked" not in err:
+            if (rc != BLOCK or words not in err or WAY not in err or "UAK_GUARD: blocked" not in err or
+                    any(a not in err for a in also) or any(n in err for n in never)):
                 bad.append("%r (%s): %s %r" % (cmd, path, kind(rc, out, err), err[-300:]))
     expect(not bad, "%d of %d not refused with the reason and the way out, the first: %s" % (
         len(bad), len(rows) * len(ROW_PATHS), bad[:3]))
@@ -221,8 +291,11 @@ def passed(r, tag, rows):
 def environment_dumps_are_refused(r):
     """env and printenv with no operand (alone, in a pipe, redirected, behind a wrapper, in a substitution or a
     script), export -p, declare -p and -x, typeset -x, set and compgen -v with no name, a reader of /proc/*/environ,
-    ps e, and code that reads the whole environment: refused, saying which and the way out."""
+    ps e, and code that sends the whole environment to an output: refused, saying which and the way out. A redirection
+    in any form (2>&1, 2>/dev/null, 1>x, &>, >|, <>, {fd}>, a here-string), after the command or before it, is
+    never read as the command env would run or the name given."""
     n = refused(r, "dumps", DUMPS)
+    n += refused(r, "redirected", REDIRECTED)
     # Where the harness cannot ask, and through `guard check`: refused alike.
     g = guard_copy(r, "t377-check")
     d = repo(r, "t377-check-repo")
@@ -233,10 +306,11 @@ def environment_dumps_are_refused(r):
 
 
 def a_secret_named_variable_is_refused(r):
-    """echo, printf, printenv and declare -p of a variable whose name holds KEY, TOKEN, SECRET, PASSWORD or PASSWD (any
-    case), with its output not sent to a program or a file: refused, saying why and the way out. When the awk that reads
-    it fails, the command is refused, not let through."""
-    n = refused(r, "secrets", [(c, SECRET) for c in SECRETS])
+    """echo, printf, printenv and declare -p of a variable whose name holds the word KEY, TOKEN, SECRET, PASSWORD or
+    PASSWD or its plural (any case; the name split at _, where the case changes and between letters and digits), with
+    its output not sent to a program or a file: refused, saying why and a way out that works for that name (ask the
+    human; never printenv NAME). When the awk that reads it fails, the command is refused, not let through."""
+    n = refused(r, "secrets", [(c, SECRET) for c in SECRETS], also=(SECRET_WAY,), never=("printenv",))
     g = guard_copy(r, "t377-noawk")
     d = repo(r, "t377-noawk-repo")
     shim = r.scratch / "t377-noawk-shim"
@@ -256,9 +330,10 @@ def a_secret_named_variable_is_refused(r):
 
 def env_that_runs_a_command_passes(r):
     """env that runs a command (env NAME=1 cmd, env -i cmd, env -u NAME cmd), printenv HOME, export NAME=1, set -e,
-    set -o pipefail, declare -x NAME=1, code that reads one variable, and a message that mentions these words: allowed,
-    as without the rule."""
-    return "%d answers" % passed(r, "runs", RUNS)
+    set -o pipefail, declare -x NAME=1, code that reads one variable or passes the whole environment on, tests a name in
+    it or measures it, a message that mentions these words, and each of these with a redirection: allowed, as without
+    the rule."""
+    return "%d answers" % (passed(r, "runs", RUNS) + passed(r, "runs-redirected", PASS_REDIRECTED))
 
 
 def checking_that_a_variable_is_set_passes(r):
