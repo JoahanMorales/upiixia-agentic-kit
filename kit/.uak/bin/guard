@@ -2655,21 +2655,35 @@ UAK_SEGMENTS
 # -F .env` passed with no question: the settings' Read(~/…) deny entries bind Claude's file tools, not a shell command,
 # and the .env rule above knows cat, grep, cp and the like, not the file options of git and gh.
 # The places (the Read(~/…) deny entries of settings.sprint.json and settings.marathon.json; the test holds the two lists
-# together): ~/.ssh/ (but a public key, *.pub), ~/.aws/, ~/.config/gcloud/, ~/.config/gh/, ~/.docker/config.json,
-# ~/.kube/config, ~/.npmrc, ~/.pypirc, ~/.netrc, ~/.git-credentials, ~/.claude/.credentials.json, the shell histories,
-# ~/.cargo/credentials.toml, ~/.azure/, ~/.vault-token, ~/.config/op/, ~/.gnupg/, and /proc/*/environ. A home folder
-# is ~ (and ~NAME), $HOME, ${HOME…}, $USERPROFILE, the value of HOME, /home/NAME, /Users/NAME, C:/Users/NAME (C:\… too),
-# /c/Users/NAME, /mnt/c/… and /cygdrive/c/…, /root and /var/root; letter case is ignored (macOS and Windows ignore it).
+# together): ~/.ssh/ (but a public key, *.pub, and the public known_hosts and config), ~/.aws/, ~/.config/gcloud/,
+# ~/.config/gh/, ~/.docker/config.json, ~/.kube/config, ~/.npmrc, ~/.pypirc, ~/.netrc, ~/.git-credentials,
+# ~/.claude/.credentials.json, the shell histories, ~/.cargo/credentials.toml, ~/.azure/, ~/.vault-token,
+# ~/.config/op/, ~/.gnupg/ (but its public keyring and configuration files), and /proc/*/environ. A home folder is ~
+# (and ~NAME), $HOME, ${HOME…}, $USERPROFILE, $HOMEPATH, %USERPROFILE%, %HOMEPATH%, $env:USERPROFILE, the value of HOME,
+# /home/NAME, /Users/NAME, C:/Users/NAME, C:\Users\NAME (any quoting, any mix of separators), /c/Users/NAME, /mnt/c/…
+# and /cygdrive/c/…, /root and /var/root; letter case is ignored (macOS and Windows ignore it).
 # Read on the words of gr_words (quotes, backslashes and $'…' as the shell reads them; quoted prose of 3+ words is not
-# there): //, /./ and .. are resolved; a glob or a brace in a part of the path matches what the shell would expand it
-# to (a leading dot only by a dot, as without dotglob); a variable set in the same command is read through its value
-# (NAME=VALUE) or as any name (for, read, select, printf -v, a substitution); a relative path is read from the folder
-# of an earlier cd or pushd of the command (no folder: the home folder), from -C DIR (tar, git), or, with .., from $PWD.
+# there, nor the quoted argument of a message option, whatever its length: git commit -m/--message, gh's --body,
+# --title, -b, -t, and uak msg, learn and note; a double-quoted one with $( or a backtick is read, and all of them
+# when output can go on to a reader, as for ls below: git commit and uak msg print the message), and on the text as
+# written for a word with a backslash (the shell drops it in "C:\Users\…", Windows keeps it): //, /./ and .. are
+# resolved; a path starts at a ~ and at a / that follows no letter of a name (so in [/home/…] and x,/home/…); it ends
+# where a letter of a name ends (.netrc,r and .netrc] are .netrc), and a file place names its file however much
+# follows; a glob or a brace in a part of the path matches what the shell would expand it to (a leading dot only by a
+# dot, as without dotglob); a variable set in the same command is read through its value (NAME=VALUE) or as any name
+# (for, read, select, printf -v, a substitution), and one at the start of a word as the home folder too; $PWD is the
+# guard's folder; a relative path is read from the folder of an earlier cd or pushd of the command (no folder: the
+# home folder), from -C DIR (tar, git), or, with .., from $PWD.
 # Refused: a word that names a place or a path in it; a folder that holds one (the home folder, ~/.config) only for a
-# program that reads every file under it (tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack, find -exec). Passes: a
-# segment of test, [ or [[, and of ls when nothing in the command can feed ls's output to a reader (a pipe, $( ),
-# backticks, xargs); a public key; a name that only shares a prefix (~/.sshd_notes). A command that runs an
-# interpreter (python, node, perl, ruby, php, awk, sed, …) is read again with its quoted text, which is its code there.
+# program that can read every file under it (tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack, find -exec). Passes: a
+# segment of test, [ or [[; of ls when nothing in the command can take its output (a pipe, $( ), backticks, <( ),
+# >( ), xargs, read, mapfile, eval);
+# of mkdir, chmod and touch, which print nothing of a file; of ssh-keygen making a new key (only -t -b -C -f -N -q -a
+# -Z -m -O -v: no option that reads a key); a public key; a name that only shares a prefix (~/.sshd_notes). ssh
+# given a private key (ssh -i, scp -i, GIT_SSH_COMMAND, core.sshCommand, rsync -e "ssh -i …") is refused alike: it
+# logs in as the human with the human's key (WHY.md, UAK-376). A command that runs an interpreter (python, node, perl,
+# ruby, php, awk, sed, …) or names an ssh command in a variable or a git setting is read again with its quoted text,
+# which is its code there.
 # .env (the names the .env rule knows, in any spelling or glob) is refused as the file of git commit -F/--file/-t/
 # --template, of gh's -F/--body-file/--input/--notes-file or a gist's file, of an @file (curl, gh api -F, httpie), of
 # curl -T/--upload-file or wget --post-file.
@@ -2677,30 +2691,43 @@ UAK_SEGMENTS
 # earlier command or outside it, the output of $( ), base64, printf escapes into a variable, eval of built text), a
 # script file that reads it, code that builds it from parts (os.path.join(os.environ['HOME'], '.netrc'),
 # Path.home()), a relative path after a cd this text cannot follow (cd -, cd "$(…)"), a symlink, a home folder
-# elsewhere. The text of a command that runs an interpreter is read whole, so a message in that same command that
-# mentions a place is refused with it.
+# elsewhere, a variable glued to a quoted text ($d'me/…': the reading drops the quote, so the name is read longer). The
+# text of a command that runs an interpreter is read whole, so a message in that same command that mentions a place is
+# refused with it; so is a path given to echo or printf (their output can feed a reader: echo ~/.netrc | xargs cat).
 # Cost: first a look with builtins at check_bash's words of the command (ctw: quotes, backslashes and $'…' already read)
-# for a home folder, /proc, an absolute glob, a cd with no folder or .env with a sender; then stage 1, the whole matching
-# below on those same words, with builtins only, more loosely (prose included, any variable as any name). A command
-# that stage 1 clears starts no process more than before; only past it come gr_words (UAK-375) and stage 2, which
-# decides; an interpreter's text over 1024 characters is split by one tr. Measured on a slow ARM Linux machine
-# (2026-12-16, 200 calls each, medians): git status 21.1 ms on main, 27.3 ms here (about 3 ms to parse this rule, the
-# rest UAK-375's search for guard_rule_* names, which the first rule pays).
+# for a home folder, /proc, a glob after a slash, a variable and an assignment, a cd with no folder, .env with a sender;
+# then stage 1, the whole matching below on the words of all the text (prose included, cut at each operator, and again
+# also at quotes and commas, the cut of stage 2's code reading), with builtins only up to 1024 characters (past that,
+# one tr a reading), more loosely (any variable as any name, a relative word from / and from the home folder when the
+# command has a cd, pushd or -C). A command that stage 1 clears starts no process more than before; only past it come
+# gr_words (UAK-375) and stage 2, which decides. The test turns both early clearances off in a copy of the guard and
+# checks that every answer stays the same (stage_one_never_clears_what_stage_two_refuses). Measured on a slow ARM Linux
+# machine (2026-12-17, 200 calls each, medians; round 1 of this rule, then this one): git status 27.4, then 29.5 ms;
+# cd ~/proj && npm test | tail -3 39.2, then 37.1 ms (a part that starts no place is skipped at once); cat ~/.ssh/id_rsa
+# 67.8, then 70.3 ms. About 1.4 ms of it is bash parsing the longer function on every call (main: 23.0 ms).
 guard_rule_credential_paths() {
   local v=${ctw-$GR_RAW} r t x w c c0 c1 b cands cand np s n k j pi pc e kind ep ec ok dotok last nm val it= starts
   local W gr_l gr_q= gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
   local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
-  local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bx=0
+  local gr_stage gr_v1 gr_v2= gr_s1= gr_s1c= gr_cd0= gr_bx=0 gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
+  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
-  local gr_pc='[();|&<>`"'"'"',]' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
+  local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
   gr_hv=${gr_hv//\\//}
-  # 1. Nothing that can name a home folder, /proc, an absolute glob, a cd with no folder or .env with a sender: done.
+  # 0. Nothing that can name a home folder, /proc, a glob after a slash, a variable set in the command, a cd with no
+  # folder or .env with a sender: done. Letter case ignored; the backslash forms (~\, C:\) read on GR_CMD, which keeps
+  # them.
+  shopt -q nocasematch && gr_nc=1
+  [ -n "$gr_nc" ] || shopt -s nocasematch
   case "$v" in
-    *'~'|*'~'[!0-9^~.]*|*HOME*|*USERPROFILE*|*[/\\][Hh][Oo][Mm][Ee]*|*[/\\][Uu][Ss][Ee][Rr][Ss]*|*/[Rr][Oo][Oo][Tt]*|*/[Pp][Rr][Oo][Cc]*) it=1;;
+    *'~'|*'~'[!0-9^~.]*|*home*|*users*|*root*|*proc*|*userprofile*|*../*|*..|*..[\ \;\&\|\)]*) it=1;;
   esac
+  [ -n "$it" ] || case "$GR_CMD" in *'~\'*|*[a-z]:\\*) it=1;; esac
+  [ -n "$gr_nc" ] || shopt -u nocasematch
   if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
-  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[\ =@:\(,\<\>\|\;\&\`]/*) it=1;; esac;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[!]A-Za-z0-9._~*?\$/-]/*) it=1;; esac;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *'$'[A-Za-z_{]*) case "$v" in *[A-Za-z0-9_]=*) it=1;; esac;; esac; fi
   if [ -z "$it" ]; then case "$v" in *.[Ee][Nn][Vv]*|*[*?[]*) case "$v" in *commit*|*gh*|*@*|*curl*|*wget*) it=1;; esac;; esac; fi
   r=$v
   while case "$r" in *cd*) true;; *) false;; esac; do
@@ -2709,30 +2736,50 @@ guard_rule_credential_paths() {
   done
   [ -n "$it" ] || return 0
   case $gr_f in *f*) ;; *) set -f;; esac
-  shopt -q nocasematch && gr_nc=1
   case "$GR_CMD" in *dotglob*|*GLOBIGNORE*) gr_dg=1;; esac
+  # The first part of each place (.ssh, .config, …): a literal part that is none of them names no place.
+  gr_first=' '
+  for e in $gr_list; do ep=${e#*:}; gr_first="$gr_first${ep%%/*} "; done
   # Stage 1 asks, with builtins only, whether the text can name a place at all: every word of check_bash's reading (all
-  # of the text, prose too), any variable as any name, a relative word also from the home folder when the command has
-  # a cd, pushd or -C, a home folder itself when it has a program that reads whole folders. Only then stage 2 reads the
-  # segments (gr_words, prose dropped) and decides. Its words are cut at each operator ((, ), ;, |, &, <, >, `).
-  gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
-  gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
+  # of the text, prose too), cut at each operator ((, ), ;, |, &, <, >, `), and again also at quotes and commas (the
+  # cut of stage 2's code reading), the words of the text as written that hold a backslash, any variable as any name,
+  # a relative word also from / and from the home folder when the command has a cd, pushd or -C, a home folder itself
+  # when it has a program that reads whole folders or a cd. Only then stage 2 reads the segments (gr_words, prose and
+  # message arguments dropped) and decides.
+  if [ "${#v}" -le 1024 ]; then
+    gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
+    gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
+    case "$v" in *[\"\',]*) gr_v2=${v//$gr_pc/ };; esac
+  else
+    gr_v1=$(printf '%s' "$v" | tr "$gr_tr0" "        ")
+    case "$v" in *[\"\',]*) gr_v2=$(printf '%s' "$v" | tr "$gr_tr1" "$gr_tr2");; esac
+  fi
+  # The text as written, cut as stage 2's code reading cuts it: check_bash's reading drops a quote inside the other kind
+  # and glues what is around it (open("/home/u/.netrc'x") is /home/u/.netrcx there); and GR_CMD's words with a backslash.
+  if [ "$GR_RAW" != "$v" ]; then
+    if [ "${#GR_RAW}" -le 1024 ]; then gr_rw=${GR_RAW//$gr_pc/ }; else gr_rw=$(printf '%s' "$GR_RAW" | tr "$gr_tr1" "$gr_tr2"); fi
+  fi
+  case "$GR_CMD" in *\\*)
+    if [ "${#GR_CMD}" -le 1024 ]; then gr_bs=${GR_CMD//$gr_pc/ }; else gr_bs=$(printf '%s' "$GR_CMD" | tr "$gr_tr1" "$gr_tr2"); fi;;
+  esac
   for w in $gr_v1; do
     case $w in
       cd|pushd|-C|--directory*) gr_s1c=1;;
-      tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack|*/tar|*/rsync|*/scp|*/cp|*/grep|*/rg) gr_s1=1;;
-      find|*/find) case "$v" in *-exec*|*-ok*) gr_s1=1;; esac;;
+    esac
+    case ${w##*/} in
+      tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_s1=1;;
+      find) case "$v" in *-exec*|*-ok*) gr_s1=1;; esac;;
     esac
   done
   for gr_stage in 1 2; do
     gr_q= gr_why= gr_base=
     if [ "$gr_stage" = 1 ]; then
       [ -z "$gr_cd0" ] || gr_s1c=1
-      for w in $gr_v1; do
+      for w in $gr_v1 $gr_v2; do
         case $w in *[~/\\\$]*|*'{'*) gr_q=$gr_q$NL"1$T$w";; esac
-        case $w in /*|'~'*|'$'*|-*) ;; *) [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/$w";; esac
+        case $w in /*|'~'*|'$'*|-*) ;; *) [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/$w"$NL"1$T/$w";; esac
         case /$w/ in
-          */../*) gr_q=$gr_q$NL"1$T$PWD/$w"; [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/${w##*../}";;
+          */../*) gr_q=$gr_q$NL"1$T$PWD/$w"; [ -z "$gr_s1c" ] || gr_q=$gr_q$NL"1$T~/${w##*../}"$NL"1$T/${w##*../}";;
         esac
         # .env as a value (after =, @, -F or -t, or alone), with a program that may send it.
         case $w in *.*)
@@ -2750,14 +2797,85 @@ guard_rule_credential_paths() {
         [ -z "$gr_why" ] || break
       done
       [ -z "$gr_why" ] || continue
+      for w in $gr_bs; do case $w in *\\*) gr_q=$gr_q$NL"1$T$w";; esac; done
+      for w in $gr_rw; do case $w in *[~/\\\$%]*|*'{'*) gr_q=$gr_q$NL"1$T$w";; esac; done
     else
-      # 2. The words, one segment a line. Pass A: each segment's program, the .env file options, the folder of cd and -C;
-      # every word (and its path from that folder) goes to the queue gr_q as "KIND<TAB>TEXT" (KIND 0: a word, 1: a word of a
-      # program that reads whole folders, 2: a word of an interpreter's code).
-      gr_words
-      W=$GR_WORDS
-      case "$GR_CMD" in *'$('*|*'`'*|*xargs*) gr_ls=;; esac
-      x=${GR_CMD//||/}; case "$x" in *'|'*) gr_ls=;; esac
+      # 2. The words, one segment a line. First the quoted argument of a message option becomes the word uak_msg (and so
+      # does a quoted empty word, which strip_prose leaves for 3+ words of prose: an option before it keeps its value),
+      # unless it is double-quoted and holds $( or a backtick (it runs) or a $ glues it to a quote ($'…', $"…": then
+      # nothing is changed). Only a whole word: a quoted text glued to more text is left as it is.
+      gr_mc=$GR_CMD gr_me=$GR_CMD
+      case "$GR_CMD" in *'$"'*|*"\$'"*) ;;
+        *msg*|*learn*|*note*|*commit*|*gh*|*'""'*|*"''"*)
+          gr_mc= gr_me= r=$GR_CMD gr_seg=
+          while [ -n "$r" ]; do
+            x=${r%%[\"\'\\]*}; gr_mc=$gr_mc$x gr_me=$gr_me$x; r=${r#"$x"}
+            case $x in *[\;\&\|\(\)\`\<\>$NL]*) gr_seg=${x##*[\;\&\|\(\)\`\<\>$NL]};; *) gr_seg=$gr_seg$x;; esac
+            [ -n "$r" ] || break
+            case $r in
+              \\*) gr_mc=$gr_mc${r:0:2} gr_me=$gr_me${r:0:2}; gr_seg=$gr_seg${r:0:2}; r=${r:2}; continue;;
+              \'*) x=${r#\'}; case $x in *\'*) ;; *) gr_mc=$gr_mc$r gr_me=$gr_me$r; break;; esac
+                   gr_y=\'${x%%\'*}\'; r=${x#*\'};;
+              *) x=${r#\"} gr_y=\"
+                 while :; do
+                   gr_z=${x%%[\"\\]*}; gr_y=$gr_y$gr_z; x=${x#"$gr_z"}
+                   case $x in \\?*) gr_y=$gr_y${x:0:2}; x=${x:2};; \"*) gr_y=$gr_y\"; x=${x#\"}; break;; *) gr_y=; break;; esac
+                 done
+                 if [ -z "$gr_y" ]; then gr_mc=$gr_mc$r gr_me=$gr_me$r; break; fi
+                 r=$x;;
+            esac
+            # gr_y: the quoted text; gr_seg: its segment up to it. A whole word (a blank or = before it, a blank, an
+            # operator or the end after it) that is empty or the argument of a message option becomes uak_msg.
+            ok=
+            case $gr_seg in ''|*[[:space:]=]) case $r in ''|[[:space:]\;\&\|\)\<\>]*) ok=1;; esac;; *[[:space:]]-m|*[[:space:]]-[A-Za-z]*m) case $r in ''|[[:space:]\;\&\|\)\<\>]*) ok=1;; esac;; esac
+            if [ -n "$ok" ]; then
+              case $gr_y in '""'|"''") ;;
+                \"*'$('*|\"*'`'*) ok=;;
+                *)
+                  ok= t=${gr_seg%"${gr_seg##*[![:space:]]}"} c0= c1= j=
+                  for w in $gr_seg; do
+                    case $w in [A-Za-z_]*=*) [ -n "$c0" ] || continue;; esac
+                    if [ -z "$c0" ]; then
+                      c0=${w##*/}
+                      case $c0 in bash|sh) c0=;; uak) c0=uak;; esac
+                      continue
+                    fi
+                    if [ -z "$c1" ]; then
+                      case $c0:$w in git:-[Cc]) j=1; continue;; git:-*) continue;; esac
+                      if [ -n "$j" ]; then j=; continue; fi
+                      c1=$w
+                    fi
+                  done
+                  case $c0:$c1 in
+                    git:commit) case $t in *[[:space:]]-m|*[[:space:]]-[A-Za-z]*m|*[[:space:]]--message|*[[:space:]]--message=) ok=1;; esac;;
+                    gh:pr|gh:issue) case $t in *[[:space:]]--body|*[[:space:]]--body=|*[[:space:]]--title|*[[:space:]]--title=|*[[:space:]]-b|*[[:space:]]-t) ok=1;; esac;;
+                    uak:msg|uak:learn|uak:note) ok=1;;
+                  esac;;
+              esac
+            fi
+            if [ -z "$ok" ]; then gr_mc=$gr_mc$gr_y gr_me=$gr_me$gr_y
+            else
+              gr_mc=${gr_mc}uak_msg
+              case $gr_y in '""'|"''") gr_me=${gr_me}uak_msg;; *) gr_me=$gr_me$gr_y;; esac
+            fi
+            gr_seg=${gr_seg}uak_msg
+          done;;
+      esac
+      # A command where output can go on to a reader (a pipe, $( ), backticks, <( ), >( ), xargs, read, mapfile,
+      # readarray, eval: git commit and uak msg print their message, ls a listing) keeps its message arguments, and its
+      # ls is read too.
+      x=" ${gr_mc//||/} "
+      case "$x" in
+        *'|'*|*'$('*|*'`'*|*'<('*|*'>('*|*xargs*|*[[:space:]\;\&\(]read[[:space:]\;\&\|\)]*|*[[:space:]\;\&\(]mapfile[[:space:]]*|*[[:space:]\;\&\(]readarray[[:space:]]*|*[[:space:]\;\&\(]eval[[:space:]]*)   # kit-lint: ok (words looked for in the command, not run)
+          gr_ls= gr_mc=$gr_me;;
+      esac
+      # The words of gr_mc, through gr_words (its cache is put back for the rules after this one).
+      if [ "$gr_mc" = "$GR_CMD" ]; then gr_words; W=$GR_WORDS
+      else x=$GR_CMD; GR_CMD=$gr_mc GR_WREAD=; gr_words; W=$GR_WORDS; GR_CMD=$x GR_WREAD= GR_WORDS=
+      fi
+      # Pass A: each segment's program, the .env file options, the folder of cd and -C; every word (and its path from
+      # that folder) goes to the queue gr_q as "KIND<TAB>TEXT" (KIND 0: a word, 1: a word of a program that reads whole
+      # folders, 2: a word of an interpreter's code).
       gr_wl=" $W "
       t=$W$NL
       while [ -z "$gr_why" ] && [ -n "$t" ]; do
@@ -2770,8 +2888,34 @@ guard_rule_credential_paths() {
           if [ -n "$x" ]; then case $w in -*|[0-9]*) continue;; esac; fi
           c1=${w##*/}; break
         done
-        [ -n "$c0" ] || continue
+        # A segment of assignments only (x=~/.netrc): its words, as written.
+        if [ -z "$c0" ]; then for w in $gr_l; do gr_q=$gr_q$NL"0$T$w"; done; continue; fi
         case $c0 in test|'['|'[[') continue;; ls) [ -z "$gr_ls" ] || continue;; esac
+        # mkdir, chmod and touch print nothing of a file; ssh-keygen with only the options that make a new key neither.
+        case $c1 in
+          mkdir|chmod|touch) continue;;
+          ssh-keygen)
+            ok=1 j= x=
+            for w in $gr_l; do
+              if [ -z "$x" ]; then [ "${w##*/}" != ssh-keygen ] || x=1; continue; fi
+              if [ -n "$j" ]; then j=; continue; fi
+              case $w in
+                -?*)
+                  r=${w#-}
+                  while [ -n "$r" ]; do
+                    c=${r:0:1}; r=${r:1}
+                    case $c in
+                      [bCfNtaZmO]) [ -n "$r" ] || j=1; break;;
+                      [qv]) ;;
+                      *) ok=; break;;
+                    esac
+                  done;;
+                *) ok=;;
+              esac
+              [ -n "$ok" ] || break
+            done
+            [ -z "$ok" ] || [ -n "$j" ] || continue;;
+        esac
         for w in $gr_l; do
           case ${w##*/} in python|python[0-9]*|pypy*|py|node|nodejs|deno|bun|perl|perl[0-9]*|ruby|irb|php|php[0-9]*|lua|lua[0-9]*|luajit|Rscript|R|julia|osascript|pwsh|powershell|powershell.exe|awk|gawk|mawk|nawk|busybox|sed|gsed|tclsh|wish|groovy|swift|ts-node|tsx|jshell|sqlite3|watch|tmux|screen|su|script) gr_code=1;; esac
         done
@@ -2780,8 +2924,9 @@ guard_rule_credential_paths() {
           tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_bulk=1;;
           find) case " $gr_l " in *' -exec'*|*' -ok '*|*' -okdir '*) gr_bulk=1;; esac;;
         esac
+        case $c1 in ssh|scp|sftp|autossh|sshfs|mosh) case " $gr_l " in *' -i'*) gr_sshi=1;; esac;; esac
         case $c1 in git|git.exe) gr_ek=git;; gh|gh.exe) gr_ek=gh;; curl|curl.exe|wget|wget.exe) gr_ek=up;; esac
-        b=0; [ -z "$gr_bulk" ] || b=1
+        b=0; [ -z "$gr_bulk" ] || b=1 gr_bk=1
         for w in $gr_l; do
           # .env as the file of an option that sends or commits it (gr_ek: git commit, gh, curl or wget), or an @file.
           gr_ev=
@@ -2879,16 +3024,31 @@ guard_rule_credential_paths() {
           esac;;
         esac
       done
-      # An interpreter's code: its quoted text, which the words above do not hold, read too (check_bash's reading). Also
-      # a command with the payload's \t or \r inside a word: GR_CMD reads it as a blank, the shell as the letter after a
-      # backslash (cat ~/.ne\trc is cat ~/.netrc), and check_bash's reading holds that one too. The payload's \n is a new
-      # line here as everywhere in the guard (a here-document is made of them), so ~/.\netrc is not read (HONEST LIMIT).
+      # An ssh command in a variable or a git setting (GIT_SSH_COMMAND, core.sshCommand, RSYNC_RSH, rsync -e "ssh …"):
+      # its text is a command, which strip_prose dropped as prose.
+      case "$GR_RAW" in
+        *GIT_SSH*|*[Ss][Ss][Hh][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*|*RSYNC_RSH*|*rsync*-e*ssh*|*rsync*--rsh*)
+          gr_code=${gr_code:-0}
+          case "$GR_RAW" in *GIT_SSH*|*[Ss][Ss][Hh][Cc][Oo][Mm][Mm][Aa][Nn][Dd]*|*RSYNC_RSH*|*-e[[:space:]][\"\']ssh*-i*|*--rsh=*-i*) gr_sshi=1;; esac;;
+      esac
+      # An interpreter's code: its quoted text, which the words above do not hold, read too (check_bash's reading, cut as
+      # stage 1 cut it). Also a command with the payload's \t or \r inside a word: GR_CMD reads it as a blank, the shell
+      # as the letter after a backslash (cat ~/.ne\trc is cat ~/.netrc), and check_bash's reading holds that one too.
+      # The payload's \n is a new line here as everywhere in the guard (a here-document is made of them), so ~/.\netrc
+      # is not read (HONEST LIMIT).
       [ -n "$gr_code" ] || case "$GR_RAW" in *[!\ n\\]\\[tr]*) gr_code=0;; esac
       if [ -z "$gr_why" ] && [ -n "$gr_code" ]; then
         b=2; [ "$gr_code" = 1 ] || b=0
-        if [ "${#v}" -le 1024 ]; then x=${v//$gr_pc/ }   # kit-lint: ok (at most 1024 chars)
-        else x=$(printf '%s' "$v" | tr "$gr_tr1" "$gr_tr2"); fi
-        for w in $x; do gr_q=$gr_q$NL$b$T$w; done
+        for w in ${gr_v2:-$gr_v1} $gr_rw; do gr_q=$gr_q$NL$b$T$w; done
+      fi
+      # The words that hold a backslash, as written (gr_mc, the message arguments dropped): the shell drops the
+      # backslashes of "C:\Users\…", Windows reads them as separators.
+      if [ -z "$gr_why" ]; then
+        gr_bs=
+        case "$gr_mc" in *\\*)
+          if [ "${#gr_mc}" -le 1024 ]; then gr_bs=${gr_mc//$gr_pc/ }; else gr_bs=$(printf '%s' "$gr_mc" | tr "$gr_tr1" "$gr_tr2"); fi;;
+        esac
+        for w in $gr_bs; do case $w in *\\*) gr_q=$gr_q$NL$gr_bk$T$w;; esac; done
       fi
     fi
     # 3. Pass B: each queued text as paths, matched against the places (letter case ignored).
@@ -2896,29 +3056,45 @@ guard_rule_credential_paths() {
     t=$gr_q$NL
     while [ -z "$gr_why" ] && [ -n "$t" ]; do
       x=${t%%"$NL"*}; t=${t#*"$NL"}
-      case $x in *[~/\\\$]*) ;; *) continue;; esac
+      case $x in *[~/\\\$%]*) ;; *) continue;; esac
       b=${x%%"$T"*}; w=${x#*"$T"}
       dotok=$gr_dg; case $b in *d) b=${b%d} dotok=1;; esac
+      # cmd's and PowerShell's home folder: %USERPROFILE%, %HOMEDRIVE%%HOMEPATH%, %HOMEPATH%, %HOME% are ~.
+      case $w in *%*%*)
+        w=${w//%[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]%/$gr_tl}
+        w=${w//%[Hh][Oo][Mm][Ee][Dd][Rr][Ii][Vv][Ee]%%[Hh][Oo][Mm][Ee][Pp][Aa][Tt][Hh]%/$gr_tl}
+        w=${w//%[Hh][Oo][Mm][Ee][Pp][Aa][Tt][Hh]%/$gr_tl}; w=${w//%[Hh][Oo][Mm][Ee]%/$gr_tl};;
+      esac
       w=${w//\\//}
-      # Variables: HOME and USERPROFILE are ~; NAME=VALUE of the command its value; a name set by for, read, select or
-      # printf -v, and a substitution, any name; any other stays as text.
-      x= r=$w k=0
+      # Variables: HOME, USERPROFILE and HOMEPATH (also $env:NAME and ${env:NAME}) are ~, PWD the guard's folder; in
+      # stage 2 NAME=VALUE of the command its value, a name set by for, read, select or printf -v, and a substitution,
+      # any name (at the start of a word, the home folder too), any other stays as text; in stage 1 any name is any
+      # text, and a name the command sets sends it to stage 2.
+      x= r=$w k=0 gr_lv=
       while case $r in *'$'*) true;; *) false;; esac; do
         k=$((k + 1)); [ "$k" -le 20 ] || break
         x=$x${r%%'$'*}; r=${r#*'$'}
         case $r in
-          '{'*) r=${r#'{'}; nm=${r%%[!A-Za-z0-9_]*}; case $r in *'}'*) r=${r#*'}'};; *) r=;; esac;;
-          *) nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"};;
+          '{'*)
+            r=${r#'{'}
+            case $r in env:*) r=${r#????};; esac
+            nm=${r%%[!A-Za-z0-9_]*}; case $r in *'}'*) r=${r#*'}'};; *) r=;; esac;;
+          *)
+            nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"}
+            case $nm$r in env:[A-Za-z_]*) r=${r#:}; nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"};; esac;;
         esac
         case $nm in
-          HOME|USERPROFILE) x=$x'~';;
+          HOME|USERPROFILE|HOMEPATH) x=$x'~';;
           '') x=$x'*'; dotok=1;;
           *)
+            if [ "$gr_stage" = 1 ]; then
+              case " $v" in *[!A-Za-z0-9_]"$nm="*|*[!A-Za-z0-9_]"$nm+="*) gr_why=1;; esac
+            fi
             case $gr_stage$gr_wl in
-              1*) x=$x'*'; dotok=1;;
+              1*) case $nm in PWD) x=$x$PWD;; *) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;; esac;;
               *[[:space:]]"$nm="*) val=${gr_wl#*[[:space:]]"$nm="}; r=${val%%[[:space:]]*}$r;;
-              *[[:space:]]for[[:space:]]"$nm"[[:space:]]*|*[[:space:]]select[[:space:]]"$nm"[[:space:]]*|*-v[[:space:]]"$nm"[[:space:]]*|*[[:space:]]read[[:space:]]*|*[[:space:]]mapfile[[:space:]]*|*[[:space:]]readarray[[:space:]]*) x=$x'*'; dotok=1;;   # kit-lint: ok (words looked for in the command, not run)
-              *) x=$x'$'$nm;;
+              *[[:space:]]for[[:space:]]"$nm"[[:space:]]*|*[[:space:]]select[[:space:]]"$nm"[[:space:]]*|*-v[[:space:]]"$nm"[[:space:]]*|*[[:space:]]read[[:space:]]*|*[[:space:]]mapfile[[:space:]]*|*[[:space:]]readarray[[:space:]]*) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;;   # kit-lint: ok (words looked for in the command, not run)
+              *) case $nm in PWD) x=$x$PWD;; *) x=$x'$'$nm;; esac;;
             esac;;
         esac
       done
@@ -2942,7 +3118,10 @@ guard_rule_credential_paths() {
           esac;;
         esac;;
       esac
-      # The paths in the word: after each ~ (~NAME too), and each absolute one (at its start, after -X, =, @ or :).
+      # The paths in the word: after each ~ (~NAME too); at each / that follows no letter of a name (the start of the
+      # word, an =, @, :, a bracket, a comma, a quote…), and after -X; a variable of any value at its start as the home
+      # folder. Each is also read cut where a letter of a name ends (.netrc,r is .netrc), with and without the glob
+      # letters.
       cands= r=$w
       while case $r in *'~'*) true;; *) false;; esac; do
         r=${r#*'~'}
@@ -2951,12 +3130,25 @@ guard_rule_credential_paths() {
           [A-Za-z_]*) nm=${r%%/*}; case $nm in *[!A-Za-z0-9_.-]*) ;; *) cands=$cands$NL/home/$nm${r#"$nm"};; esac;;
         esac
       done
-      case $w in /*) cands=$cands$NL$w;; -[A-Za-z]/*) cands=$cands$NL${w#-?};; esac
-      for c in = @ :; do
-        r=$w
-        while case $r in *"$c"*) true;; *) false;; esac; do r=${r#*"$c"}; case $r in /*) cands=$cands$NL$r;; esac; done
+      case $w in -[A-Za-z]/*) cands=$cands$NL${w#-?};; esac
+      [ -z "$gr_lv" ] || case $w in '*'/?*) cands=$cands$NL/home/u${w#'*'};; esac
+      x= r=$w
+      while case $r in */*) true;; *) false;; esac; do
+        x=$x${r%%/*}; r=${r#*/}
+        case $x in ''|*[!]A-Za-z0-9._~*?\$/-]) cands=$cands$NL/$r;; esac
+        x=$x/
       done
-      r=$cands$NL
+      r= gr_z=$cands$NL
+      while [ -n "$gr_z" ]; do
+        cand=${gr_z%%"$NL"*}; gr_z=${gr_z#*"$NL"}
+        [ -n "$cand" ] || continue
+        r=$r$NL$cand
+        # A cut right after a / would name the folder, not a part of the name: not read.
+        x=${cand%%[!A-Za-z0-9._/-]*}; case $x in */) x=$cand;; esac; [ "$x" = "$cand" ] || r=$r$NL$x
+        c=${cand%%[!]A-Za-z0-9._/*?[-]*}; case $c in */) c=$cand;; esac; [ "$c" = "$cand" ] || [ "$c" = "$x" ] || r=$r$NL$c
+        c=${cand%%[!A-Za-z0-9._/*?-]*}; case $c in */) c=$cand;; esac; [ "$c" = "$cand" ] || [ "$c" = "$x" ] || r=$r$NL$c
+      done
+      r=$r$NL
       while [ -z "$gr_why" ] && [ -n "$r" ]; do
         cand=${r%%"$NL"*}; r=${r#*"$NL"}
         [ -n "$cand" ] || continue
@@ -2968,7 +3160,7 @@ guard_rule_credential_paths() {
         set -- ${np#/}
         IFS=$gr_ifs
         # The home folders in the path: the number of the part after the user's folder.
-        starts= gr_anc= gr_place=
+        starts= gr_anc= gr_place= gr_ak=
         if [ "$#" -eq 0 ]; then gr_anc=home
         else
           case home in $1) if [ "$#" -ge 2 ]; then starts="$starts 3"; else gr_anc=home; fi;; esac
@@ -3001,6 +3193,8 @@ guard_rule_credential_paths() {
           [ -z "$gr_place" ] || break
           n=$(($# - s + 1))
           if [ "$n" -le 0 ]; then gr_anc=home; continue; fi
+          pc=${!s}
+          case $pc in *[*?[]*) ;; *) case $gr_first in *" $pc "*) ;; *) continue;; esac;; esac
           for e in $gr_list; do
             kind=${e%%:*}; ep=${e#*:}; k=${kind#?}; kind=${kind%"$k"}
             ok=1 j=0
@@ -3014,8 +3208,18 @@ guard_rule_credential_paths() {
             IFS=$gr_ifs
             [ -n "$ok" ] || continue
             if [ "$n" -ge "$k" ]; then
-              [ "$kind" = d ] || [ "$n" -eq "$k" ] || continue
-              if [ "$ep" = .ssh ] && [ "$n" -eq 2 ]; then last=${!#}; case $last in *.pub) continue;; esac; fi
+              # A file of ~/.ssh or ~/.gnupg that holds no secret, named as itself (no glob): a public key, ssh's
+              # known hosts and configuration, gpg's public keyring and configuration. authorized_keys is named apart.
+              if [ "$n" -eq 2 ]; then
+                last=${!#}
+                case $ep:$last in
+                  .ssh:*.pub) continue;;
+                  *:*[*?[]*) ;;
+                  .ssh:known_hosts|.ssh:known_hosts.old|.ssh:config) continue;;
+                  .gnupg:pubring.kbx|.gnupg:pubring.gpg|.gnupg:gpg.conf|.gnupg:gpg-agent.conf|.gnupg:dirmngr.conf|.gnupg:trustdb.gpg) continue;;
+                  .ssh:authorized_keys|.ssh:authorized_keys2) gr_ak=1;;
+                esac
+              fi
               gr_place="~/$ep"; [ "$kind" = f ] || gr_place=$gr_place/
             else
               [ "$b" = 1 ] || continue
@@ -3040,18 +3244,22 @@ guard_rule_credential_paths() {
           done
         done
         gr_cc="this command names"; [ "$b" != 2 ] || gr_cc="the code this command runs (python, node, perl, ruby, awk, sed, …) names"
-        if [ -n "$gr_place" ]; then
+        if [ -n "$gr_ak" ]; then
+          gr_why="$gr_cc ~/.ssh/authorized_keys in a home folder, or a path that can be it: it holds public keys, but a key written into it can log in to this machine as the human, and the guard reads the command's text, not whether it reads or writes the file, so it keeps it as a credential from every command, as the kit's settings keep ~/.ssh/ from Claude's file tools. Nothing ran. If the task needs it shown or changed, ask the human to run it."
+        elif [ -n "$gr_place" ] && [ -n "$gr_sshi" ] && [ "$gr_place" = '~/.ssh/' ]; then
+          gr_why="this command gives ssh a key of ~/.ssh/ (SSH keys) in a home folder (ssh -i, scp -i, GIT_SSH_COMMAND, core.sshCommand or rsync -e), so it would log in to another machine as the human, with the human's key: a credential the kit's settings keep from Claude's file tools, and the guard from every command. Nothing ran. If the task needs that login, ask the human to run it, or to load the key into ssh-agent (ssh-add), after which ssh finds it with no path in the command."
+        elif [ -n "$gr_place" ]; then
           x=" in a home folder"; [ "$gr_place" != '/proc/*/environ' ] || x=
-          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). Nothing ran: reading, copying or sending it would put the credential in the context or outside this machine. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example). Passes: ls on the folder, test -f on the file, a public key (*.pub)."
+          gr_why="$gr_cc $gr_place ($gr_label)$x, or a path that can be it: a credential the kit's settings keep from Claude's file tools, and the guard from every command however the path is written (~, \$HOME, the home folder's full path, quotes, a glob, a brace, a variable set in the command, a cd). The guard reads the command's text, not what a program does with the file, so it refuses every command that names the place but those below. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; ssh-keygen making a new key; a public key (*.pub), ~/.ssh/known_hosts and ~/.ssh/config; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), xargs, read or eval), as does a path in a quoted commit message, pull request title or body, or uak msg."
         elif [ -n "$gr_anc" ] && [ "$b" = 1 ] && [ "$gr_stage" = 1 ]; then
-          case $gr_anc in home|proc) [ -z "$gr_s1" ] || gr_why=1;; *) gr_why=1;; esac
+          case $gr_anc in home|proc) [ -z "$gr_s1$gr_s1c" ] || gr_why=1;; *) gr_why=1;; esac
         elif [ -n "$gr_anc" ] && [ "$b" = 1 ]; then
           case $gr_anc in
             home) gr_place='the home folder' gr_lbl="every credential place of the list (~/.ssh/, ~/.aws/, ~/.netrc, …)";;
             proc) gr_place='/proc' gr_lbl='the environment of every process (/proc/*/environ)';;
             *) gr_place=$gr_anc;;
           esac
-          gr_why="this command reads every file under $gr_place, a folder that holds $gr_lbl: tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack and find -exec read all of a folder they are given, and that is a credential the kit's settings keep from Claude's file tools and the guard keeps from every command. Nothing ran. Name the files or folders the task needs instead; if it needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example)."
+          gr_why="this command gives $gr_place, a folder that holds $gr_lbl, to a program that can read every file under a folder it is given (tar, zip, 7z, rsync, scp, cp, grep, rg, ag, ack, find -exec), and that is a credential the kit's settings keep from Claude's file tools and the guard keeps from every command. Nothing ran. Name the files or folders the task needs instead; if it needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example)."
         fi
       done
     done
