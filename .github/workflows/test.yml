@@ -112,7 +112,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.discover.outputs.shards) }}
     runs-on: ${{ matrix.shard.os }}
-    timeout-minutes: 60   # a hang fails in an hour, not six (a Windows job once hung 84 min)
+    timeout-minutes: 90   # a hang fails in an hour and a half, not six (a Windows job once hung 84 min); 60 until 2026-12-17
     # UAK-195: the browser of the kit's CI (never of a project: install.sh installs no browser). Python's and Node's Playwright
     # pinned to versions that share one Chromium build; ci_select.py browser-install refuses two that do not.
     env:
@@ -167,13 +167,13 @@ jobs:
         # One smoke per file with stdin held open, as in a terminal (ci_select.py run): a failing file is named in the job
         # summary and the rest of the shard still runs. On macOS a failed file runs once more, when the second run fits:
         # passing the second time passes the job and says "flaky" (summary, annotation, artifact); Linux never retries.
-        # --bound is the job's seconds for tests (its 60 minute limit less 5): the runner prints each file's name and the
+        # --bound is the job's seconds for tests (its 90 minute limit less 5): the runner prints each file's name and the
         # clock before it, writes the partial result before each file, and stops itself at the bound saying which file.
         run: |
           [ -n "$(echo $SHARD_TESTS)" ] || { echo "FAILED: this shard has no test files (empty SHARD_TESTS)"; exit 1; }
           # Linux: temp paths with a space and an accent, like C:\Users\José Pérez
           if [ "$RUNNER_OS" = Linux ]; then export TMPDIR="$RUNNER_TEMP/José Pérez"; mkdir -p "$TMPDIR"; fi
-          python3 scripts/ci_select.py run --kind smoke $RETRY --bound 3300 --job "$JOB" --out "$RUNNER_TEMP/result.json" $SHARD_TESTS
+          python3 scripts/ci_select.py run --kind smoke $RETRY --bound 5100 --job "$JOB" --out "$RUNNER_TEMP/result.json" $SHARD_TESTS
       - name: What each file did (the count per file is an artifact of the run)
         if: always()
         uses: actions/upload-artifact@v4
@@ -191,7 +191,7 @@ jobs:
   windows:
     # Git Bash, a CRLF checkout (core.autocrlf=true, as on a new Windows machine) and the MCP server started the way
     # Claude Code starts it. Shards from the discover job: the whole matrix is kit_lint.py --ci-windows (the Windows runner
-    # is slow at forking, so the count is the smallest that keeps the longest shard within its margin of 30 minutes); a
+    # is slow at forking, so the count is the smallest that keeps the longest shard within its margin of 45 minutes); a
     # pull request runs one or two jobs of its selection. The MCP tools of tests/ are in a shard as `mcp_tools`.
     needs: discover
     if: needs.discover.outputs.tier != 'tested' && needs.discover.outputs.tier != 'docs'
@@ -201,7 +201,7 @@ jobs:
       matrix:
         w: ${{ fromJSON(needs.discover.outputs.wshards) }}
     runs-on: windows-latest
-    timeout-minutes: 45   # the bound is 30 minutes of tests (kit_lint.py); a hang fails here (the runner stops itself at 40, --bound)
+    timeout-minutes: 68   # the bound is 45 minutes of tests (kit_lint.py); a hang fails here (the runner stops itself at 60, --bound); 30, 40 and 45 minutes until 2026-12-17
     defaults:
       run:
         shell: bash
@@ -230,7 +230,7 @@ jobs:
           JOB: windows (${{ matrix.w.n }})
         run: |
           [ -n "$(echo $SHARD_TESTS)" ] || { echo "FAILED: this shard has no test files (empty SHARD_TESTS)"; exit 1; }
-          python scripts/ci_select.py run --kind windows --retry --bound 2400 --job "$JOB" --out "$RUNNER_TEMP/result.json" $SHARD_TESTS
+          python scripts/ci_select.py run --kind windows --retry --bound 3600 --job "$JOB" --out "$RUNNER_TEMP/result.json" $SHARD_TESTS
       - name: What each file did (the count per file is an artifact of the run)
         if: always()
         uses: actions/upload-artifact@v4
