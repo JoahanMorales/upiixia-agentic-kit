@@ -1510,8 +1510,9 @@ def a_secret_never_reaches_the_answer(tmp):
             assert test.get("hidden") is ("UAK_HIDDEN" in test["command"]), "%s: `hidden` says what was hidden: %r" % (label, test)
         for needle in (s, u, s[4:16], u[3:]):
             assert needle not in text, "%s: a canary is printed:\n%s" % (label, text[:3000])
+        lines = text.replace("\r\n", "\n")  # Windows prints its line ends
         for want in wanted:
-            assert want in text, "%s: %r is not in the answer:\n%s" % (label, want, text[:3000])
+            assert want in lines, "%s: %r is not in the answer:\n%s" % (label, want, text[:3000])
     assert i + 1 >= 30, "30 fixtures at least: %d" % (i + 1)
 
 
