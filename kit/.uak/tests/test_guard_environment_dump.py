@@ -7,8 +7,8 @@ in the agent's shell reached the transcript in one line, and kit/AGENTS.md §1.5
 The rule is `guard_rule_environment_dump` (a rule function, UAK-375). Every refusal names what the command would print
 and the way out: `[ -n "${NAME:-}" ] && echo set` tells whether a variable is set without its value.
 
-Each case copies the guard (and the libraries it sources) into a scratch folder; "without" is the same guard with the
-rule's function taken out. Every command is only shown to the guard on stdin as a JSON payload, never run. Rows run
+Each case copies the guard (and the libraries it sources) into a scratch folder, with every other rule function taken
+out (the answers are this rule's own); "without" is that guard with this rule's function taken out too. Every command is only shown to the guard on stdin as a JSON payload, never run. Rows run
 twice, as Linux reads them and with UAK_TEST_SHORT=0 (the awk readers bash 3.2 always takes); on Windows once (the
 short path). Processes are counted as test_v592 counts them (bash 4+)."""
 import argparse
@@ -135,6 +135,11 @@ def guard_copy(r, name, without=False):
     for f in (src / "lib").glob("*.sh"):
         shutil.copy(f, d / "lib" / f.name)
     text = (src / "guard").read_text(encoding="utf-8")
+    # The other rule functions out: this rule's answers are its own (UAK-376 also refuses /proc/*/environ, first).
+    keep = "(?!environment_dump\\()"
+    text = re.sub(r"(?m)^guard_rule_%s\w+\(\)[ \t]*\{[^\n]*\}[ \t]*\n" % keep, "", text)
+    text = re.sub(r"(?ms)^guard_rule_%s\w+\(\)[ \t]*\{.*?^\}[ \t]*\n" % keep, "", text)
+    expect(not re.search(r"(?m)^[ \t]*(function[ \t]+)?guard_rule_%s\w*[ \t]*\(" % keep, text), "another rule is left")
     if without:
         expect(re.search(r"(?m)^%s\(\) \{" % RULE, text), "the guard has no function %s" % RULE)
         text, n = re.subn(r"(?ms)^%s\(\) \{.*?^\}[ \t]*\n" % RULE, "", text)
