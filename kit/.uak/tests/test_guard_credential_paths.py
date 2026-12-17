@@ -453,7 +453,9 @@ def a_failing_rule_refuses(r):
             for (cmd, rule), (rc, out, err) in zip(rows, got):
                 n += 1
                 if rc != BLOCK or rule not in err or "failed" not in err or '"permissionDecision"' in out:
-                    bad.append("%r (%s, %s): rc %d %r %r" % (cmd, path, harness, rc, out[-200:], err[-300:]))
+                    # Only the guard's own lines: bash's "not found" line of the probe is not the cause of this red.
+                    said = [x for x in err.splitlines() if x.startswith("UAK_GUARD")]
+                    bad.append("%r (%s, %s): rc %d %r %r" % (cmd, path, harness, rc, out[-200:], said[-1:]))
             rc, out, err = got[-2]
             if rc != BLOCK or "the probe refuses uakf_refuse." not in err or "failed" in err:
                 bad.append("a refusing rule (%s): rc %d %r" % (path, rc, err[-300:]))
