@@ -2195,7 +2195,7 @@ def a_git_call_that_hangs_is_named(tmp):
     """A FIFO as .git/HEAD makes Git wait for ever: each call has a short timeout and the reading a budget, the reading
     ends in well under 20 s, and `incomplete` names the repository."""
     module = load_reader(name="budget_git_reader")
-    assert (module.GIT_TIMEOUT, module.GIT_BUDGET) == (5, 15), "5 s a call, 15 s for all of them"
+    assert (getattr(module, "GIT_TIMEOUT", None), getattr(module, "GIT_BUDGET", None)) == (5, 15), "5 s a call, 15 s in all"
     plain = project(tmp, "no-time-left", {"a.py": "x\n"})
     module.GIT_BUDGET = 0
     found = module.read(str(plain))
