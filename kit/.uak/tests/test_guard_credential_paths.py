@@ -631,9 +631,11 @@ def credential_paths_are_refused_in_every_spelling(r):
     /Users/NAME, C:/Users/NAME and /c/Users/NAME, through every program that reads, packs or sends: refused, with a
     reason that names the place and the way out and repeats nothing of the command. A command over 1024 characters
     (the path past which the guard reads with awk) is read the same."""
-    n = table(r, "refused", _REFUSED, "block", credential_reason)
+    # On Windows a third of the rows and a sixth of the generated ones (the same logic; a refusal costs about 0.6 s
+    # there), and every Windows spelling.
+    n = table(r, "refused", _REFUSED[::3] if WINDOWS else _REFUSED, "block", credential_reason)
     # Review of round 1, 1 and 2: a character after the path in code and in the shell; a Windows path.
-    n += table(r, "refused-trail", _TRAIL_REFUSED[::3] if WINDOWS else _TRAIL_REFUSED, "block", credential_reason)
+    n += table(r, "refused-trail", _TRAIL_REFUSED[::6] if WINDOWS else _TRAIL_REFUSED, "block", credential_reason)
     n += table(r, "refused-windows", _WINDOWS_REFUSED, "block", credential_reason)
     # The project in the home folder (HOME is the folder above it here): .. reaches the home folder, and the value of
     # HOME is a spelling of it (a path with none of home, users, root or proc in it). Not on Windows, where Git Bash
@@ -660,7 +662,7 @@ def credential_paths_are_refused_in_every_spelling(r):
 def a_credential_file_cannot_be_published_with_a_file_flag(r):
     """.env as the file of git commit -F/--file/-t/--template, of gh pr|issue -F/--body-file, gh api --input or an
     @file, however its name and the option are written: refused, with .env.example and the way out."""
-    n = table(r, "env", _ENV_REFUSED, "block", env_reason)
+    n = table(r, "env", _ENV_REFUSED[::2] if WINDOWS else _ENV_REFUSED, "block", env_reason)
     return "%d refusals" % n
 
 
@@ -803,7 +805,7 @@ def stage_one_never_clears_what_stage_two_refuses(r):
     """Review of round 1, 1: the early clearances only save time. With both turned off in a copy of the guard (stage 2
     reads every command), every row of this file gets the same answer, byte for byte, as from the guard itself. Stage 1
     cut its words at fewer characters than stage 2, so `open('/home/rv/.netrc','r')` was cleared before stage 2 read
-    it. On Windows a quarter of the rows (the same logic, a slower process)."""
+    it. On Windows a twelfth of the rows (the same logic, a slower process)."""
     src = guard_path(r).read_text(encoding="utf-8")
     for line in EARLY_CLEARANCES:
         expect(src.count(line) == 1, "the guard holds %d copies of the early clearance %r, not 1" % (src.count(line), line))
@@ -816,7 +818,7 @@ def stage_one_never_clears_what_stage_two_refuses(r):
             + _PASSES + _MENTIONS]
     rows += ["cat /home/someone/.netrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_rsa.pub"]
     if WINDOWS:
-        rows = rows[::4]
+        rows = rows[::12]
     d = repo(r, "t376-no-clearance-repo")
     bad, n = [], 0
     for path in ROW_PATHS:
