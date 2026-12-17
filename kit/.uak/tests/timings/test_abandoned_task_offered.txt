@@ -1,4 +1,6 @@
+# measured 2026-12-16 49935392794
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 26.1 s (49935392794), windows 147.3 s (49935392794); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (60)
 # UAK-452: Linux, the whole file took 35 s to 44 s on this 6-core machine at load 3 to 6 (the fixture is 7 clones, about 31 s); 44 x 1.25 rounded up: ci 55.
 # Windows: not measured; the ratio of test_integrate_truthful (4.4) on 35 s gives about 155 s, x1.25: windows 195.
 ci 60
-windows 215
+windows 185
