@@ -2036,6 +2036,10 @@ def no_blob_passes_as_a_name(tmp):
     put(folder, {"go.mod": "module x\n", "main.go": "package main\n", ".github/workflows/ci.yml":
                  "jobs:\n  t:\n    steps:\n      - run: go test ./a\u2028b\n", ".gitlab-ci.yml": "u:\n  script:\n    - pytest a\u2029b\n",
                  ".github/workflows/crlf.yml": "jobs:\r\n  c:\r\n    name: c\r\n    steps:\r\n      - run: |\r\n          cargo test\r\n"})
+    (Path(tmp) / "jenkins-crlf").mkdir()
+    (Path(tmp) / "jenkins-crlf" / "Jenkinsfile").write_bytes(b"pipeline {\r\nsh 'CI=1 make test'\r\n}\r\n")  # bytes: as is
+    _, found = run_clean(Path(tmp) / "jenkins-crlf", "a Jenkinsfile with CRLF line ends (Windows writes them)")
+    assert [t["command"] for t in found["tests"]] == ["CI=1 make test"], found["tests"]
     _, found = run_clean(folder, "a U+2028 inside a run line")
     assert [t["command"] for t in found["tests"]] == ["go test UAK_HIDDEN", "cargo test", "pytest UAK_HIDDEN"], found["tests"]
     assert found["ci"][1]["jobs"] == [{"id": "c", "name": "c", "tests": ["cargo test"], "lines": 1}], found["ci"]
