@@ -2625,6 +2625,7 @@ UAK_SEGMENTS
   # not a file operation, unless the command runs it as code (sh -c, eval, ssh).
   # Why (Reap buildathon): `codex exec "... never cat .env ..."` was blocked as a .env read.
   # Both checks need the text ".env".
+  GR_RAW=$1 GR_CMD=$envcmd   # UAK-375: what the rule functions read (guard_rules, below)
   case "$envcmd" in *.env*) ;; *) envcmd=;; esac
   # Input redirection from .env, and git show REV:.env.
   [ -z "$envcmd" ] || ! grep -Eq '<[[:space:]]*["'"'"']?\.env(\.[a-z]+)?["'"'"']?([[:space:]]|$)|:\.env(\.[a-z]+)?([[:space:]]|$)' <<< "$envcmd" ||
@@ -2638,6 +2639,7 @@ UAK_SEGMENTS
   done <<UAK_SEGMENTS
 $SEGS
 UAK_SEGMENTS
+  guard_rules   # UAK-375: every guard_rule_* function, after the rules above and before the question below
   # One question names every reason (fixed words only: nothing of the command is echoed).
   hw=
   [ -z "$human_cmd" ] || hw="UAK_HUMAN is human authority (plan, allow, retire, register-reviewer, land, handover of another agent's task, a human integrate)."
@@ -2647,6 +2649,61 @@ UAK_SEGMENTS
   [ -z "$hw" ] || ask_human "$hw Run it only if the human asked for exactly this."
   return 0
 }
+# UAK-375: a rule added after v7.0 is a function of its own, guard_rule_NAME (after check_bash), that check_bash runs
+# through guard_rules after its own rules and before its question. Why (v70-final.md): check_bash held every rule
+# inline, so UAK-325, 326 and 327 waited for each other. A rule reads GR_CMD (the command as the .env rules read it:
+# quoted prose of 3 or more words dropped, quotes kept) and GR_RAW (the payload's command), calls gr_words for the
+# words of every segment, refuses with block REASON, or asks with gr_ask TEXT. The rules run in name order (LC_ALL=C).
+# Cost: with no rule function, one compgen (a builtin) and nothing else. Its list is not read as $(compgen …), which
+# starts a process (a subshell) on every command, 20-50 ms in Git Bash: the names are found by compgen's exit status on
+# each prefix (a group of letters, then a letter), so a rule costs builtins only. A name may hold only 0-9, _ and a-z
+# after guard_rule_: any other letter is refused on every command, so that no rule is skipped unseen.
+guard_rules() {
+  compgen -A function guard_rule_ >/dev/null 2>&1 || return 0
+  ! compgen -A function -X '!guard_rule_*[!0-9_a-z]*' guard_rule_ >/dev/null 2>&1 ||
+    block "a rule of the guard is named with a letter other than 0-9, _ and a-z after guard_rule_, so the guard cannot list its rules in order and refuses every command. Rename that function in .uak/bin/guard (kit authors: guard_rule_ and lowercase letters, digits and _)."
+  local gr_s=guard_rule_ gr_p gr_k gr_b gr_c gr_n=
+  GR_WREAD= GR_WORDS=
+  {
+    while :; do   # a stack of prefixes, depth first, each one's longer names in order after it
+      gr_s=${gr_s#"${gr_s%%[! ]*}"}
+      [ -n "$gr_s" ] || break
+      gr_p=${gr_s%% *}; gr_s=${gr_s#"$gr_p"}
+      ! declare -F "$gr_p" || gr_n="$gr_n $gr_p"
+      gr_k=
+      # A group's letters, one per word (the blank in the bracket matches nothing: a name holds none).
+      for gr_b in '0 1 2 3 4 5 6 7 8 9' _ 'a b c d e f' 'g h i j k l' 'm n o p q r' 's t u v w x y z'; do
+        compgen -A function -X "!$gr_p[$gr_b]*" "$gr_p" || continue
+        for gr_c in $gr_b; do ! compgen -A function "$gr_p$gr_c" || gr_k="$gr_k $gr_p$gr_c"; done
+      done
+      gr_s="$gr_k $gr_s"
+    done
+  } >/dev/null 2>&1
+  for gr_p in $gr_n; do "$gr_p"; done
+}
+# The words of every segment of GR_CMD (split as the rules of check_bash split it) as shell_words reads them, at
+# check_bash's levels (3 for a command that runs code), one segment a line, in GR_WORDS. Read on a rule's first call
+# and kept for the next: shell_words runs at most once per command, and never when no rule calls gr_words.
+gr_words() {
+  [ -z "$GR_WREAD" ] || return 0
+  GR_WREAD=1 GR_WORDS=
+  local SEGS rs SW SWN gr_t
+  bt_marks "$GR_CMD"; rule_segments "$rs"
+  shell_words "$SEGS" "$swl" || block "$swfail"
+  if [ "$SWN" = 1 ]; then GR_WORDS=$SW; return 0; fi
+  # Two lines a segment (its text, then its words): the words.
+  if [ "${#SW}" -gt "$SHORT" ]; then
+    GR_WORDS=$(printf '%s\n' "$SW" | awk 'NR % 2 == 0') || block "$swfail"
+    return 0
+  fi
+  gr_t=$SW$NL
+  while [ -n "$gr_t" ]; do
+    gr_t=${gr_t#*"$NL"}; GR_WORDS=$GR_WORDS${gr_t%%"$NL"*}$NL; gr_t=${gr_t#*"$NL"}
+  done
+  GR_WORDS=${GR_WORDS%"$NL"}
+}
+# A rule's question: joined to check_bash's own (one question names every reason), refused where the harness cannot ask.
+gr_ask() { dyn="${dyn:+$dyn Also: }$*"; }
 strip_prose() {
   awk 'BEGIN { q = sprintf("%c", 39); re = "\"[^\"]*\"|" q "[^" q "]*" q }
   {
