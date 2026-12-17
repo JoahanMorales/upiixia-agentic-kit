@@ -2798,28 +2798,30 @@ guard_rule_environment_dump() {
         if [ -n "$ua" ]; then
           rd=$(printf '%s' "$rr" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
               stop = " \t;&|()<>\n" q D "`" }
-            { n = split($0, C, ""); m = 0; t = 0; i = 1; ln = 1; hn = 0
+            # A line ends at a newline, or at \n as the payload wrote it (a command read as code keeps it so).
+            function br(j) { return C[j] == "\n" ? 1 : (C[j] == "\\" && C[j + 1] == "n") ? 2 : 0 }
+            { n = split($0, C, ""); m = 0; t = 0; i = 1; ln = 1; hn = 0; lit = !index($0, "\n")
               while (i <= n) {
                 c = C[i]
                 # At the end of a line with here-documents: their bodies are shell lines only when a word of the line
                 # is a shell (bash <<EOF, cat <<EOF | bash); otherwise (cat, tee, python3) they are dropped, to the
                 # line that ends each.
-                if (c == "\n" && hn) {
+                if ((l = br(i)) && hn) {
                   sh = 0; ln2 = ""
                   for (k = ln; k <= m; k++) ln2 = ln2 O[k]
                   nw = split(ln2, WW, /[ \t;&|()]+/)
                   for (k = 1; k <= nw; k++) { sub(/.*\//, "", WW[k]); if (WW[k] ~ /^(sh|bash|zsh|dash|ksh|mksh)$/) sh = 1 }
-                  O[++m] = c; i++
+                  for (k = 0; k < l; k++) O[++m] = C[i++]
                   for (h = 1; h <= hn && !sh; h++)
                     while (i <= n) {
-                      s = i; while (i <= n && C[i] != "\n") i++
-                      tl = substr($0, s, i - s); i++
-                      if (HT[h]) sub(/^[ \t]+/, "", tl)
+                      s = i; while (i <= n && !br(i)) i++
+                      tl = substr($0, s, i - s); i += br(i)
+                      if (HT[h]) sub(/^([ \t]|\\t)+/, "", tl)
                       if (tl == HQ[h]) break
                     }
                   hn = 0; ln = m + 1; continue
                 }
-                if (c != "<" && c != ">") { O[++m] = c; i++; if (c == "\n") ln = m + 1; continue }
+                if (c != "<" && c != ">") { O[++m] = c; i++; if (c == "\n" || (c == "n" && i > 2 && C[i - 2] == "\\")) ln = m + 1; continue }
                 if (m && O[m] == "}") {
                   j = m - 1; while (j > 0 && O[j] ~ /[A-Za-z0-9_]/) j--
                   if (j > 0 && j < m - 1 && O[j] == "{") m = j - 1
@@ -2834,11 +2836,14 @@ guard_rule_environment_dump() {
                 if (C[i] == q || C[i] == D) {
                   for (k = i + 1; k <= n && C[k] != C[i]; k++) ;
                   i = (k > n) ? n + 1 : k + 1
-                } else while (i <= n && !index(stop, C[i])) i++
+                } else while (i <= n && !index(stop, C[i]) && !(hd && br(i))) i++
                 O[++m] = " "; T[++t] = ";" (h ? "" : ": ") substr($0, s, i - s)
-                # A quoted delimiter: the command as read here no longer holds that body (check_bash took it out).
+                # A quoted delimiter: a command read with newlines no longer holds that body (check_bash took it out);
+                # one read as code (its \n kept) does.
                 tg2 = substr($0, s, i - s)
-                if (hd && !index(tg2, q) && !index(tg2, D) && !index(tg2, "\\")) { HQ[++hn] = tg2; HT[hn] = ht }
+                if (hd && (lit || (!index(tg2, q) && !index(tg2, D) && !index(tg2, "\\")))) {
+                  gsub(q, "", tg2); gsub(D, "", tg2); gsub(/\\/, "", tg2); HQ[++hn] = tg2; HT[hn] = ht
+                }
               }
               for (k = 1; k <= m; k++) print O[k]
               for (k = 1; k <= t; k++) print T[k] }
