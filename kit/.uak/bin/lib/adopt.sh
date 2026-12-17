@@ -926,10 +926,17 @@ if ad_reg .claude/settings.json && ! cmp -s "$ad_work/gen/settings.json" "$tp/.c
 else ad_want .claude/settings.json "$ad_work/gen/settings.json"; fi
 [ ! -f "$ad_work/wf/uak.yml" ] || ad_want .github/workflows/uak.yml "$ad_work/wf/uak.yml"
 LC_ALL=C sort -t "$(printf '\t')" -k1,1 -u "$ad_work/want" > "$ad_work/want.s"
+# The same list for Python, which reads the sources' paths from the file: on Windows a native python.exe does not know
+# Git Bash's /tmp/... (Git Bash converts the paths it hands a program as arguments, never those in a file).
+if command -v cygpath > /dev/null 2>&1 && [ -s "$ad_work/want.s" ]; then
+  cut -f1 "$ad_work/want.s" > "$ad_work/want.rel"
+  cut -f2- "$ad_work/want.s" | cygpath -m -f - > "$ad_work/want.src" || ad_refuse "the kit's file list could not be read: nothing was written"
+  paste "$ad_work/want.rel" "$ad_work/want.src" > "$ad_work/want.py"
+else cp "$ad_work/want.s" "$ad_work/want.py"; fi
 [ "$ad_resume" = yes ] || break
 # The journal's lines checked against what this pass places: a path it does not place with those bytes is not the kit's.
 # shellcheck disable=SC2086
-ad_pyrun trust "$ad_work/mine" "$ad_work/want.s" $GENERATED > "$ad_work/trust" || ad_refuse "the journal could not be checked: nothing was written"
+ad_pyrun trust "$ad_work/mine" "$ad_work/want.py" $GENERATED > "$ad_work/trust" || ad_refuse "the journal could not be checked: nothing was written"
 sed -n 's/^ok\t//p' "$ad_work/trust" > "$ad_work/mine.next"
 ad_jbad=$((ad_jbad + $(grep -c '^bad' "$ad_work/trust")))
 if cmp -s "$ad_work/mine.next" "$ad_work/mine" || [ "$ad_pass" -ge 3 ]; then mv "$ad_work/mine.next" "$ad_work/mine"; break; fi
@@ -981,7 +988,7 @@ fi
 # recorded) is replaced; any other file there is the team's: its kit version becomes a proposal. Python, one process.
 : > "$ad_work/stop"; ad_tab=$(printf '\t')
 ad_j=-; [ "$ad_update" = yes ] || ad_j=$tp/.uak/ADOPTING
-ad_pyrun place "$tp" "$ad_work/want.s" "$ad_work/mine" "$ad_j" "$ad_work/record" "$ad_work/props" "$ad_work/stop" ||
+ad_pyrun place "$tp" "$ad_work/want.py" "$ad_work/mine" "$ad_j" "$ad_work/record" "$ad_work/props" "$ad_work/stop" ||
   ad_stop "$(if [ -s "$ad_work/stop" ]; then cat "$ad_work/stop"; else printf 'the files could not be placed'; fi)"
 if [ "$ad_settings" = unmergeable ]; then
   ad_say "  ! .claude/settings.json is yours and is not a JSON object the kit can merge into, so nothing was proposed for it and the kit's guard is NOT active in Claude Code: add the hooks of .uak/settings/settings.marathon.json to it by hand"
