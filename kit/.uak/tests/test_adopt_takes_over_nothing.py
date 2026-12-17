@@ -22,7 +22,21 @@
   an_update_of_an_adopted_project_changes_nothing_of_the_team  `install.sh --update` of an adopted project goes the adopt
                                              way: no team file changes, the proposals are written again, a second update changes
                                              no byte
-  an_interrupted_adoption_resumes            a run stopped after 10 copied files is finished by a second run; a third changes nothing
+  an_interrupted_adoption_resumes            the team project, stopped after each step in turn (10 copied files, the proposals, the
+                                             Git configuration, the own check, the four files, .uak/ADOPTED; on Windows the first,
+                                             the third and the last only, for time) and finished: PROJECT.md, MAP.md, OWNERS.md,
+                                             ADOPTION.md, proposed.patch and installed-files.txt are byte for byte those of the
+                                             adoption that was never stopped (no line is normalised: none holds a date or a temp
+                                             path; the date is in .uak/ADOPTED, not compared); a third run changes nothing
+  an_adoption_cut_mid_test_resumes_after_the_fix  (not on Windows: no TERM there) a project with no CI whose test hangs, TERM while
+                                             it runs: the test's process is gone; the fix is committed; the resumed run writes what
+                                             a fresh adoption of the fixed project writes (0 CI files, not the kit's workflow); the
+                                             test saw CI=1 and no variable of the caller's beyond the reduced environment
+  the_own_check_is_bounded_and_said          --check-timeout 2 ends a hung test and every process under it, and the output and
+                                             ADOPTION.md say UNVERIFIED, never passed; --no-check runs nothing and says UNVERIFIED;
+                                             a .codex that is a file and a .claude that is a link get a sentence that says the guard
+                                             is NOT active there; with the team's core.hooksPath, the sentence names that folder
+                                             and says the kit's hooks are not installed there
 Run: python3 kit/.uak/tests/test_adopt_takes_over_nothing.py [--case NAME] [--package KIT]"""
 import argparse
 import hashlib
@@ -30,9 +44,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from test_hack import resolve_binary
@@ -129,6 +145,8 @@ def copy_project(src, dst):
 def install(pkg, *args, cwd=None, env=None):
     e = {k: v for k, v in os.environ.items() if not k.startswith("UAK_")}
     e.update(UAK_EXTERNAL_SKILLS="off", LC_ALL="C")
+    if "home" in STATE:
+        e["HOME"] = STATE["home"]   # the installer never sees the caller's home folder
     e.update(env or {})
     return subprocess.run([BASH, str(pkg.parent / "install.sh"), *args], cwd=cwd, env=e, capture_output=True, text=True,
                           errors="replace", stdin=subprocess.DEVNULL, timeout=600)
@@ -230,12 +248,17 @@ def adopted(pkg, base):
     other = small_project(base / "team", "other repo")
     other_before = snapshot(other)
     outside_before = snapshot(out)
+    # The same project, never adopted, for the interrupted adoption (the pipe is made again: a copy skips it).
+    pristine = copy_project(root, base / "team" / "pristine Pérez")
+    if "pipe" in planted:
+        os.mkfifo(str(pristine / ".cursor/hooks.json"))
     via = base / "team" / "-link José Pérez"
     target = via.name if link(root, via) else root.name
     r = install(pkg, "--adopt", "--pilot", "server/", "--harness", "claude,codex,cursor,gemini", "--", target, cwd=str(base / "team"),
                 env={"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "HOME": str(base / "team/home")})
     STATE["adopted"] = dict(root=root, out=out, planted=planted, before=before, cfg=cfg, r=r, other=other,
-                            other_before=other_before, outside_before=outside_before, via=target)
+                            other_before=other_before, outside_before=outside_before, via=target, pristine=pristine,
+                            env={"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "HOME": str(base / "team/home")})
     return STATE["adopted"]
 
 
@@ -467,35 +490,219 @@ def an_update_of_an_adopted_project_changes_nothing_of_the_team(pkg, tmp):
     return "team files kept, proposals rewritten, second update byte-identical"
 
 
+WRITTEN = (".uak/PROJECT.md", ".uak/MAP.md", ".uak/OWNERS.md", ".uak/ADOPTION.md", ".uak/adopt/proposed.patch",
+           ".uak/installed-files.txt")
+
+
+def differing(ref, root):
+    """The files adoption writes whose bytes differ between two adopted projects (a file missing in either counts)."""
+    bad = []
+    for rel in WRITTEN:
+        a, b = Path(ref) / rel, Path(root) / rel
+        if not (a.is_file() and b.is_file() and a.read_bytes() == b.read_bytes()):
+            bad.append(rel)
+    return bad
+
+
 def an_interrupted_adoption_resumes(pkg, tmp):
-    root = small_project(Path(tmp) / "interrupted", "resume me", hooks=True)
+    a = adopted(pkg, tmp)
+    expect(a["r"].returncode == 0, "the adoption failed")
+    root = a["pristine"]
     before = snapshot(root)
-    r1 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root), env={"UAK_ADOPT_FAIL_AT": "copy:10"})
-    expect(r1.returncode not in (0, 2), "the stopped run said rc %d" % r1.returncode)
-    expect((root / ".uak/ADOPTING").is_file(), "a stopped run leaves no sign that it can be resumed")
-    expect("again" in (r1.stdout + r1.stderr), "the stopped run does not say to run it again")
-    r2 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root))
-    expect(r2.returncode == 0, "the second run did not finish: %s %s" % (r2.stdout[-2000:], r2.stderr[-1000:]))
-    expect(not (root / ".uak/ADOPTING").exists() and (root / ".uak/ADOPTED").is_file(), "the second run did not complete")
+    marks = a["out"] / "marks"
+    marked = marks.read_bytes() if marks.exists() else b""   # the other cases' own git calls in copies may write some
+    args = ["--adopt", "--pilot", "server/", "--harness", "claude,codex,cursor,gemini", "--", str(root)]
+    stops = ["copy:10", "patch", "config", "check", "write", "adopted"]
+    if os.name == "nt":
+        stops = ["copy:10", "config", "adopted"]
+    for stop in stops:
+        r1 = install(pkg, *args, env=dict(a["env"], UAK_ADOPT_FAIL_AT=stop))
+        expect(r1.returncode == 1, "the run stopped at %s said rc %d: %s" % (stop, r1.returncode, (r1.stdout + r1.stderr)[-1500:]))
+        expect((root / ".uak/ADOPTING").is_file(), "a run stopped at %s leaves no sign that it can be resumed" % stop)
+        expect("again" in r1.stderr, "the run stopped at %s does not say to run it again" % stop)
+    r2 = install(pkg, *args, env=a["env"])
+    expect(r2.returncode == 0, "the last run did not finish: %s %s" % (r2.stdout[-2000:], r2.stderr[-1000:]))
+    expect(not (root / ".uak/ADOPTING").exists() and (root / ".uak/ADOPTED").is_file(), "the last run did not complete")
+    bad = differing(a["root"], root)
+    expect(not bad, "after a resume these differ from the adoption that was never stopped: %s\n%s" % (
+        bad, "".join(subprocess.run(["diff", str(a["root"] / p), str(root / p)], capture_output=True, text=True).stdout[:1500]
+                     for p in bad if shutil.which("diff"))))
+    expect(r2.stdout.count("guard is NOT active") == a["r"].stdout.count("guard is NOT active"), "the resumed run says other sentences")
     done = snapshot(root)
     expect(not same_except(before, done, allowed={".git/config"}), "a file of the project changed")
     kit_bin = [p for p in snapshot(pkg / ".uak/bin") if (pkg / ".uak/bin" / p).is_file() and "__pycache__" not in p]
     missing = [p for p in kit_bin if not (root / ".uak/bin" / p).is_file()]
     expect(not missing, "files of the engine are missing after the resume: %s" % missing[:5])
-    expect(not [p for p in done if p.endswith(".uak-new")], "the resume wrote a .uak-new")
+    expect(not [p for p in done if p.endswith(".uak-new") and p not in before], "the resume wrote a .uak-new")
     listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
     new = set(p for p, v in done.items() if v[0] == "f" and p not in before and not p.startswith(".git/"))
     expect(new <= listed, "installed-files.txt misses files the stopped run placed: %s" % sorted(new - listed)[:5])
-    r3 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root))
+    r3 = install(pkg, *args, env=a["env"])
     expect(r3.returncode == 2, "a third run did not refuse: rc %d" % r3.returncode)
     third = snapshot(root)
     expect(set(third) == set(done) and not same_except(done, third), "the third run changed something")
-    return "stopped after 10 files, resumed, third run refused with no change"
+    expect((marks.read_bytes() if marks.exists() else b"") == marked, "a program of the project's Git config or a hook ran")
+    return "stopped at %s, resumed: the six files are those of an adoption never stopped; a third run refused" % ", ".join(stops)
+
+
+def alive(pid):
+    if os.name == "nt":
+        return str(pid) in subprocess.run(["tasklist", "/FI", "PID eq %d" % pid, "/NH"], capture_output=True, text=True).stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def node_project(base, name, out, extra=None):
+    """A project with no CI whose `npm test` writes its environment and its pid to OUT, then never ends."""
+    root = Path(base) / name
+    root.mkdir(parents=True)
+    git(root, "init", "-q", "-b", "main")
+    write(root, "package.json", json.dumps({"name": "p", "scripts": {"test": "node hang.js"}}) + "\n")
+    write(root, "server/index.js", "module.exports = 1\n")
+    write(root, "hang.js", "const fs = require('fs');\nfs.writeFileSync(%s, JSON.stringify(process.env));\n"
+          "fs.writeFileSync(%s, String(process.pid));\nsetInterval(() => {}, 1000);\n"
+          % (json.dumps((Path(out) / "env.json").as_posix()), json.dumps((Path(out) / "pid").as_posix())))
+    write(root, "README.md", "# p\n")
+    write(root, "AGENTS.md", "team rules\n")
+    write(root, ".gitignore", "node_modules/\n")
+    for rel, data in (extra or {}).items():
+        write(root, rel, data)
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "first")
+    return root
+
+
+def fix_test(root):
+    write(root, "hang.js", "process.exit(0)\n")
+    git(root, "add", "hang.js")
+    git(root, "commit", "-q", "-m", "a test that ends")
+
+
+def an_adoption_cut_mid_test_resumes_after_the_fix(pkg, tmp):
+    if os.name == "nt" or not hasattr(signal, "SIGTERM") or not shutil.which("npm"):
+        return "not run here (Windows has no TERM a bash can trap, or no npm)"
+    base = Path(tmp) / "cut mid test"
+    out = base / "out"
+    out.mkdir(parents=True)
+    root = node_project(base, "proj", out)
+    ref = copy_project(root, base / "reference")
+    fix_test(ref)
+    e = {k: v for k, v in os.environ.items() if not k.startswith(("UAK_", "GIT_"))}
+    e.update(UAK_EXTERNAL_SKILLS="off", LC_ALL="C", ADOPT_CANARY="must-not-reach-the-test", HOME=STATE["home"])
+    p = subprocess.Popen([BASH, str(pkg.parent / "install.sh"), "--adopt", "--harness", "claude", "--no-mcp", str(root)], env=e,
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for _ in range(900):
+            if (out / "pid").is_file() and (out / "pid").read_text().strip():
+                break
+            if p.poll() is not None:
+                break
+            time.sleep(0.1)
+        if not (out / "pid").is_file():
+            raise AssertionError("the project's test never started: %r" % (p.communicate(timeout=60)[1][-1500:],))
+        pid = int((out / "pid").read_text().strip())
+        p.send_signal(signal.SIGTERM)
+        _, err = p.communicate(timeout=60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.communicate()
+    expect(p.returncode == 130 and "interrupted" in err.decode("utf-8", "replace"), "rc %s: %r" % (p.returncode, err[-600:]))
+    for _ in range(50):
+        if not alive(pid):
+            break
+        time.sleep(0.1)
+    gone = not alive(pid)
+    if not gone:
+        os.kill(pid, signal.SIGKILL)
+    expect(gone, "the project's test outlived the interrupted adoption")
+    expect((root / ".uak/ADOPTING").is_file(), "the interrupted run left no sign that it can be resumed")
+    seen = json.loads((out / "env.json").read_text(encoding="utf-8"))
+    expect("ADOPT_CANARY" not in seen and seen.get("CI") == "1" and seen.get("PATH"),
+           "the test's environment is not the reduced one: %s" % sorted(seen)[:30])
+    fix_test(root)
+    r2 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root))
+    expect(r2.returncode == 0, "the resumed run failed: %s %s" % (r2.stdout[-1500:], r2.stderr[-1500:]))
+    r1 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(ref))
+    expect(r1.returncode == 0, "the fresh adoption failed: %s %s" % (r1.stdout[-1500:], r1.stderr[-1500:]))
+    report = (root / ".uak/ADOPTION.md").read_text(encoding="utf-8")
+    expect(" 0 CI file(s), 0 shared file(s)" in report and "it passes on HEAD" in report, "the resumed report:\n" + report[:1500])
+    bad = differing(ref, root)
+    expect(not bad, "the resumed run wrote other files than a fresh adoption of the fixed project: %s" % bad)
+    expect(git(root, "config", "--get", "core.hooksPath", check=False).stdout.strip() == ".uak/githooks"
+           and "core.hooksPath=.uak/githooks" in r2.stdout, "the resumed run did not keep or say the kit's hooks path")
+    return "TERM mid-test ended the test; resumed after the fix, the six files are a fresh adoption's"
+
+
+def the_own_check_is_bounded_and_said(pkg, tmp):
+    base = Path(tmp) / "bounded"
+    out = base / "out"
+    out.mkdir(parents=True)
+    if not shutil.which("npm"):
+        return "not run here (no npm)"
+    root = node_project(base, "proj", out, {".codex": "a file where the kit makes a folder\n",
+                                            "team-hooks/pre-commit": "#!/bin/sh\nexit 0\n"})
+    git(root, "config", "core.hooksPath", "team-hooks")
+    skipped = copy_project(root, base / "no check")
+    detail = []
+    outside = base / "outside"
+    outside.mkdir()
+    linked = link(outside, root / ".claude")
+    if not linked:
+        detail.append("no symbolic links: the .claude link was not tried")
+    began = time.time()
+    r = install(pkg, "--adopt", "--no-mcp", "--check-timeout", "2", str(root), env={"ADOPT_CANARY": "must-not-reach-the-test"})
+    took = time.time() - began
+    expect(r.returncode == 0, "rc %d: %s %s" % (r.returncode, r.stdout[-1500:], r.stderr[-1500:]))
+    say = r.stdout
+    expect(re.search(r"did not end within 2 s \(--check-timeout\).*UNVERIFIED, not passed", say), "no UNVERIFIED sentence:\n" + say[-2000:])
+    report = (root / ".uak/ADOPTION.md").read_text(encoding="utf-8")
+    expect("- The project's own check: UNVERIFIED: its test command did not end within 2 s" in report and "passes" not in report,
+           "ADOPTION.md does not say UNVERIFIED:\n" + report[:1500])
+    if (out / "pid").is_file():
+        pid = int((out / "pid").read_text().strip())
+        for _ in range(50):
+            if not alive(pid):
+                break
+            time.sleep(0.1)
+        expect(not alive(pid), "the hung test outlived its bound")
+        seen = json.loads((out / "env.json").read_text(encoding="utf-8"))
+        expect("ADOPT_CANARY" not in seen and seen.get("CI") == "1", "the test's environment is not the reduced one: %s" % sorted(seen)[:30])
+        expect("your project's test ran with a reduced environment" in say, "the reduced environment is not said")
+    else:
+        expect(os.name == "nt", "the project's test did not start within 2 s on a system where it should")
+        detail.append("the test had not started within 2 s: its environment was not looked at")
+    expect(took < 90, "a 2 s bound took %d s" % took)
+    expect(re.search(r"\.codex is a file, not a folder: nothing of the kit's was written under it.*guard of the kit is NOT active in Codex", say),
+           "no sentence for the .codex file:\n" + say[-2000:])
+    if linked:
+        expect(re.search(r"\.claude is a link, not a folder: nothing of the kit's was written under it.*guard of the kit is NOT active in Claude Code", say),
+               "no sentence for the .claude link")
+        expect(not os.listdir(str(outside)), "something was written through the .claude link")
+    hooks = [l for l in say.splitlines() if "git hooks of its own" in l]
+    expect(hooks and "team-hooks" in hooks[0] and "NOT installed in team-hooks" in hooks[0] and "git hooks folder" not in hooks[0],
+           "the hooks sentence does not name the team's hooks folder: %r" % hooks)
+    for f in ("pid", "env.json"):
+        if (out / f).exists():
+            (out / f).unlink()
+    r = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", "--no-check", str(skipped))
+    expect(r.returncode == 0, "--no-check: rc %d: %s" % (r.returncode, r.stderr[-1500:]))
+    expect(re.search(r"not run \(--no-check\): UNVERIFIED, not passed", r.stdout) and not (out / "pid").exists(),
+           "--no-check ran the test or did not say UNVERIFIED:\n" + r.stdout[-1500:])
+    report = (skipped / ".uak/ADOPTION.md").read_text(encoding="utf-8")
+    expect("- The project's own check: UNVERIFIED: not run (`--no-check`)" in report, "ADOPTION.md after --no-check:\n" + report[:1200])
+    return "cut at 2 s in %d s, UNVERIFIED said; --no-check said%s" % (took, ("; " + "; ".join(detail)) if detail else "")
 
 
 TESTS = [adoption_changes_no_existing_file, every_kit_edit_is_a_proposal_that_applies,
          kit_rules_reach_agents_without_editing_agents_md, own_hooks_still_run, adoption_refuses_what_it_cannot_do_safely,
-         an_update_of_an_adopted_project_changes_nothing_of_the_team, an_interrupted_adoption_resumes]
+         an_update_of_an_adopted_project_changes_nothing_of_the_team, an_interrupted_adoption_resumes,
+         an_adoption_cut_mid_test_resumes_after_the_fix, the_own_check_is_bounded_and_said]
 
 
 def main():
@@ -506,6 +713,8 @@ def main():
     ok_all = True
     with tempfile.TemporaryDirectory(prefix="uak-adopt-") as tmp:
         tmp = os.path.realpath(tmp)
+        STATE["home"] = os.path.join(tmp, "home")
+        os.makedirs(STATE["home"])
         for test in TESTS:
             if args.case and test.__name__ != args.case:
                 continue
