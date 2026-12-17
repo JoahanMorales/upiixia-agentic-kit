@@ -543,17 +543,17 @@ def cancelled_main_does_not_close_the_issue(r):
     expect(plan["action"] == "close" and plan["number"] == 7, "a run whose ci job succeeded closes it: %s" % plan)
     expect(cs.plan_issue(sha, [], {}, None, open_issue, url)["action"] == "close", "the default is the old behaviour (ci succeeded)")
     # what counts as a failed job: a failure, and a job cancelled by its own time limit; never a job cancelled by hand
-    limit = {"windows (1)": 45 * 60, "suite (ubuntu-latest, 1)": 60 * 60}
+    limit = {"windows (1)": 68 * 60, "suite (ubuntu-latest, 1)": 90 * 60}
     row = lambda name, concl, secs: {"name": name, "conclusion": concl, "started_at": "2026-11-23T14:49:17Z",
                                      "completed_at": cs_time(secs)}
 
     def cs_time(secs):
         import datetime as dt
         return (dt.datetime(2026, 11, 23, 14, 49, 17) + dt.timedelta(seconds=secs)).strftime("%Y-%m-%dT%H:%M:%SZ")
-    expect(cs.job_outcome(row("windows (1)", "cancelled", 55 * 60)) == "time limit", "cancelled after 55 minutes is the 45 minute limit")
+    expect(cs.job_outcome(row("windows (1)", "cancelled", 78 * 60)) == "time limit", "cancelled after 78 minutes is the 68 minute limit")
     expect(cs.job_outcome(row("windows (1)", "cancelled", 3 * 60)) == "cancelled", "cancelled after 3 minutes is a hand")
-    expect(cs.job_outcome(row("suite (ubuntu-latest, 2)", "cancelled", 61 * 60)) == "time limit", "the suite's limit is 60 minutes")
-    expect(cs.job_outcome(row("suite (ubuntu-latest, 2)", "cancelled", 50 * 60)) == "cancelled", "50 minutes is not past a 60 minute limit")
+    expect(cs.job_outcome(row("suite (ubuntu-latest, 2)", "cancelled", 91 * 60)) == "time limit", "the suite's limit is 90 minutes")
+    expect(cs.job_outcome(row("suite (ubuntu-latest, 2)", "cancelled", 80 * 60)) == "cancelled", "80 minutes is not past a 90 minute limit")
     expect(cs.job_outcome(row("windows (1)", "failure", 60)) == "failed" and cs.job_outcome(row("windows (1)", "success", 60)) == "success", "failure and success")
     p = subprocess.run([sys.executable, str(SCRIPT), "issue", "--help"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
     expect("--ci-result" in p.stdout and "--attempt" in p.stdout, "the issue command takes the ci result and the attempt: %s" % p.stdout[-300:])
