@@ -1930,7 +1930,7 @@ CARRIERS = [
     ("--pin value", "go test ./f{n} -- --pin {v}"),
     ("token = value", "go test ./f{n} -- token = {v}"),
     ("mysql -p glued", "go test ./f{n} -- mysql -p{v}"),
-    ("a password after a separator", "go test ./f{n};mysql -p{v}"),
+    ("a password after a separator", "go test ./f{n} -- bash -c 'cargo test;mysql -p{d}'"),
     ("sudo mysql -p glued", "go test ./f{n} -- sudo mysql -p{v}"),
     ("curl -u", "go test ./f{n} -- curl -u deploy:{v}"),
     ("sshpass -p", "go test ./f{n} -- sshpass -p {v}"),
@@ -1940,7 +1940,7 @@ CARRIERS = [
     ("htpasswd -b", "go test ./f{n} -- htpasswd -b users deploy {v}"),
     ("smbclient -U", "go test ./f{n} -- smbclient -U deploy%{v}"),
     ("wget --password=", "go test ./f{n} -- wget --password={v}"),
-    ("-p glued after the program's --", "go test ./f{n} -p 4 -- -p{v}"),
+    ("-p after the program's --", "go test ./f{n} -p 4 -- -p {v}"),
     ("NAME=value after the command", "go test ./f{n} FOO={v}"),
 ]
 
@@ -2034,9 +2034,11 @@ def no_blob_passes_as_a_name(tmp):
             assert module._filtered("x " + word) == ("x " + shown, True), (label, word, module._filtered("x " + word))
     folder = Path(tmp) / "line-ends"
     put(folder, {"go.mod": "module x\n", "main.go": "package main\n", ".github/workflows/ci.yml":
-                 "jobs:\n  t:\n    steps:\n      - run: go test ./a\u2028b\n", ".gitlab-ci.yml": "u:\n  script:\n    - pytest a\u2029b\n"})
+                 "jobs:\n  t:\n    steps:\n      - run: go test ./a\u2028b\n", ".gitlab-ci.yml": "u:\n  script:\n    - pytest a\u2029b\n",
+                 ".github/workflows/crlf.yml": "jobs:\r\n  c:\r\n    name: c\r\n    steps:\r\n      - run: |\r\n          cargo test\r\n"})
     _, found = run_clean(folder, "a U+2028 inside a run line")
-    assert [t["command"] for t in found["tests"]] == ["go test UAK_HIDDEN", "pytest UAK_HIDDEN"], found["tests"]
+    assert [t["command"] for t in found["tests"]] == ["go test UAK_HIDDEN", "cargo test", "pytest UAK_HIDDEN"], found["tests"]
+    assert found["ci"][1]["jobs"] == [{"id": "c", "name": "c", "tests": ["cargo test"], "lines": 1}], found["ci"]
 
 
 RUNNABLE = ["CI=1 npm test", "TZ=UTC pytest -q", "NODE_ENV=test jest --runInBand", "cargo test --all-features",
@@ -2093,10 +2095,13 @@ def the_word_filter_says_what_it_hides(tmp):
             ("x " + "y" * 64, "x " + "y" * 64), ("x --=1 ---a=1", "x UAK_HIDDEN UAK_HIDDEN"), ("x --a" + "b" * 62 + "=1", "x UAK_HIDDEN"),
             # round 7: a quoted option is an option; single-dash secret options; more secret names; `name = value`
             ("x '-u' a:b c", "x '-u' UAK_HIDDEN c"), ('x "--password" c d', 'x "--password" UAK_HIDDEN d'),
-            ("x -token c -api-key c -key c -password c", "x -token UAK_HIDDEN -api-key UAK_HIDDEN -key UAK_HIDDEN -password UAK_HIDDEN"),
+            ("x -token c -api-key c -key c", "x -token UAK_HIDDEN -api-key UAK_HIDDEN -key UAK_HIDDEN"),
+            ("go run . -secret c -dsn=x", "go run . -secret UAK_HIDDEN -dsn=UAK_HIDDEN"), ("x -password c d", "x UAK_HIDDEN UAK_HIDDEN d"),
+            ("go test -u x -ux", "go test -u UAK_HIDDEN UAK_HIDDEN"), ("python -u x -pab", "python -u x UAK_HIDDEN"),
+            ("x TOKEN=$TOKEN --token=${T} -otp=$P -pin=$P", "x TOKEN=$TOKEN --token=${T} -otp=$P UAK_HIDDEN"),
             ("x --jwt c --dsn c --otp c --sig c --signature c --pin c", "x --jwt UAK_HIDDEN --dsn UAK_HIDDEN --otp UAK_HIDDEN"
-             " --sig UAK_HIDDEN --signature UAK_HIDDEN --pin UAK_HIDDEN"), ("x token = c d", "x token = UAK_HIDDEN d"),
-            ("x 'token' = c", "x 'token' = UAK_HIDDEN"), ("x a = c", "x a = c"),
+             " --sig UAK_HIDDEN --signature UAK_HIDDEN --pin UAK_HIDDEN"), ("x api_key = c d", "x api_key = UAK_HIDDEN d"),
+            ("x 'api_key' = c", "x 'api_key' = UAK_HIDDEN"), ("x token = c d", "x token UAK_HIDDEN UAK_HIDDEN d"), ("x a = c", "x a = c"),
             # a secret's name hides its value, fixed or not
             ("PASSWORD=123456 DB_PIN=1234 make test", "PASSWORD=UAK_HIDDEN DB_PIN=UAK_HIDDEN make test"),
             ("x --pin=1234 PASSWORD=ci TOKEN=true -token=1", "x --pin=UAK_HIDDEN PASSWORD=UAK_HIDDEN TOKEN=UAK_HIDDEN -token=UAK_HIDDEN"),
@@ -2106,18 +2111,21 @@ def the_word_filter_says_what_it_hides(tmp):
             ("x --cov=pass:x --cov='a b' --cov=$HOME", "x --cov=UAK_HIDDEN --cov=UAK_HIDDEN --cov=$HOME"),
             ("x 9A=1 --9a=1 -A=1 --a_b=1 -a_b=1 a-b=1", "x UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN"),
             ("x --a.b-C9=x -a.b=x", "x --a.b-C9=UAK_HIDDEN -a.b=UAK_HIDDEN"),
+            ("x -aB=1 -ab=1", "x UAK_HIDDEN -ab=1"), ("x a1b2c3d4e5f6a7b8c9d0e1=$HOME a+b=$HOME", "x UAK_HIDDEN UAK_HIDDEN"), ("x --user a --header b --proxy-user c --users d",
+             "x --user UAK_HIDDEN --header UAK_HIDDEN --proxy-user UAK_HIDDEN --users d"),
             # -p and -u by program: hidden unless the program takes something else there; -H always
-            ("mysql -psecret db", "mysql UAK_HIDDEN db"), ("mysql -p db", "mysql -p UAK_HIDDEN"), ("cargo test -pcrate", "cargo test -pcrate"),
-            ("cargo test -p=crate", "cargo test -p=crate"), ("mysql -p=x", "mysql UAK_HIDDEN"),
+            ("mysql -pab12 db", "mysql UAK_HIDDEN db"), ("mysql -psecret db", "mysql UAK_HIDDEN UAK_HIDDEN"), ("mysql -p db", "mysql -p UAK_HIDDEN"), ("cargo test -pcrate -p crate", "cargo test UAK_HIDDEN -p crate"),
+            ("cargo test -p=crate", "cargo test UAK_HIDDEN"), ("mysql -p=x", "mysql UAK_HIDDEN"),
             ("redis-cli -a pw1 ping", "redis-cli -a UAK_HIDDEN ping"), ("smbclient -U u%p //h/s", "smbclient -U UAK_HIDDEN //h/s"),
             ("x -a b -U c", "x -a b -U c"), ("htpasswd -b f u p && make test", "htpasswd -b UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN && make test"),
-            ("htpasswd -cb f u p", "htpasswd -cb UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN"), ("go test -- -pabc", "go test -- UAK_HIDDEN"),
+            ("htpasswd -cb f u p", "htpasswd -cb UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN"), ("htpasswd users.db u", "htpasswd users.db u"), ("go test -- -pabc", "go test -- UAK_HIDDEN"),
             ("go test -- mysql -p x", "go test -- mysql -p UAK_HIDDEN"), ("cargo test;mysql -pabc", "cargo test;mysql UAK_HIDDEN"),
-            ("cargo test && mysql -u r", "cargo test && mysql -u UAK_HIDDEN"), ("cargo test | mysql -pab", "cargo test | mysql UAK_HIDDEN"),
-            ("cargo test 2>&1 -pab", "cargo test 2>&1 -pab"), ("sudo mysql -pabc", "sudo mysql UAK_HIDDEN"),
-            ("A=1 cargo test -pab", "A=1 cargo test -pab"), ("./bin/cargo test -pab", "./bin/cargo test -pab"),
-            ("'cargo' test -pab", "'cargo' test -pab"), ("x -H a", "x -H UAK_HIDDEN"), ("cargo test -H a -Hb", "cargo test -H UAK_HIDDEN UAK_HIDDEN"),
-            ("bash -c 'mysql -pab' -pcd", "bash -c 'mysql UAK_HIDDEN' UAK_HIDDEN"), ("bash -c 'cargo test -pab'", "bash -c 'cargo test -pab'")]
+            ("cargo test && mysql -p r", "cargo test && mysql -p UAK_HIDDEN"), ("cargo test | mysql -p ab", "cargo test | mysql -p UAK_HIDDEN"),
+            ("cargo test;mysql -p ab", "cargo test;mysql -p UAK_HIDDEN"), ("go test -- -v cargo -p ab", "go test -- -v cargo -p UAK_HIDDEN"),
+            ("cargo test 2>&1 -p ab", "cargo test 2>&1 -p ab"), ("sudo mysql -pabc", "sudo mysql UAK_HIDDEN"),
+            ("A=1 cargo test -p ab", "A=1 cargo test -p ab"), ("./bin/cargo test -p ab", "./bin/cargo test -p ab"),
+            ("'cargo' test -p ab", "'cargo' test -p ab"), ("x -H a", "x -H UAK_HIDDEN"), ("cargo test -H a -Hb", "cargo test -H UAK_HIDDEN UAK_HIDDEN"),
+            ("bash -c 'mysql -pab' -pcd", "bash -c 'mysql UAK_HIDDEN' UAK_HIDDEN"), ("bash -c 'cargo test -p ab'", "bash -c 'cargo test -p ab'")]
     for given, want in rows:
         assert module._filtered(given) == (want, want != given), (given, module._filtered(given), want)
     assert module._filtered("x 'a b'", 2) == ("x UAK_HIDDEN", True), "a third level of quotes is hidden whole"
@@ -2130,6 +2138,7 @@ def the_word_filter_says_what_it_hides(tmp):
     # a CI expression in a job name: that expression alone is hidden, the paren after it stays
     assert module._name("Lint & Format (node ${{ matrix.node }})") == "Lint & Format (node UAK_HIDDEN)"
     assert module._filtered("x ${{ a }}b ${{ a }};${{ b }}") == ("x UAK_HIDDEN UAK_HIDDEN;UAK_HIDDEN", True)
+    assert module._filtered("x (${{ a }})") == ("x (UAK_HIDDEN)", True) and module._filtered("x ${{ a }}b;c") == ("x UAK_HIDDEN", True)
     # the YAML keys are read with string tests, not a pattern: a key, then only a comment
     assert [module._is_key(t, "jobs") for t in ("jobs:", "jobs:  # c", "jobs: x", "jobs:#c")] == [True, True, False, True]
     assert [module._key_name(t, True) for t in ("build:", "'b-1' : # c", "build: x", "b c:", '"q\':')] == [
