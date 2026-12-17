@@ -107,6 +107,8 @@ DUMPS = [
     ("php -r 'foreach (getenv() as $k => $v) { echo $k; }'", CODE), ("php -r '$e = getenv(); print_r($e);'", CODE),
     ("irb <<'EOF'" + NL + "ENV" + NL + "EOF", CODE), ("python3 -c 'import os; print(os.environ)' 2>&1 | head", CODE),
     ("env | wc -l", ENV + " to its output (the screen, a file or " + PIPE),
+    # A comment is no operand.
+    ("env # all", ENV), ("printenv #x", ENV), ("set # list", SHELL), ("export -p # all", SHELL),
 ]
 # Review of round 1: a redirection glued to its descriptor (2>&1, 2>/dev/null, 1>x) was read as the command env would
 # run or the name given. Each dump × each form of redirection (after it, the target glued or the next word) × nothing
@@ -172,6 +174,8 @@ RUNS = [
     # A redirection after a command that names what it prints, or before a command that runs one.
     "env FOO=1 make 2>&1", "printenv HOME 2>/dev/null", "set -e 2>&1", "export FOO=1 2>/dev/null",
     "2>&1 env FOO=1 make", "2>/dev/null printenv HOME | sort", "ps aux 2>&1 | grep node", "ps -ef > e",
+    "printenv 1>&2 HOME", "env 2>/dev/null FOO=1 make", "cat > env", "echo hi > set", "ls > ps",
+    "env FOO=1 make # build", "printenv HOME # the home",
 ]
 # Each command that names what it prints, after each form of redirection (and before one).
 PASS_WORDS = ["env FOO=1 make", "printenv HOME", "set -e", "export FOO=1", "declare -p HOME", "compgen -v GIT",
@@ -310,7 +314,7 @@ def a_secret_named_variable_is_refused(r):
     PASSWD or its plural (any case; the name split at _, where the case changes and between letters and digits), with
     its output not sent to a program or a file: refused, saying why and a way out that works for that name (ask the
     human; never printenv NAME). When the awk that reads it fails, the command is refused, not let through."""
-    n = refused(r, "secrets", [(c, SECRET) for c in SECRETS], also=(SECRET_WAY,), never=("printenv",))
+    n = refused(r, "secrets", [(c, SECRET) for c in SECRETS], also=(SECRET_WAY,), never=("printenv HOME", "read by its name"))
     g = guard_copy(r, "t377-noawk")
     d = repo(r, "t377-noawk-repo")
     shim = r.scratch / "t377-noawk-shim"
