@@ -247,8 +247,118 @@ def a_past_time_is_refused(r):
     return "past, now, malformed, refused zones, extra words and no reason: nothing written"
 
 
+# The sentences of main (coord_next, coord_tick_mutate) while the freeze holds: they must come back byte for byte.
+OLD_IDLE = ("Idle after freeze: rehearse the demo (/uak-demo), check the submission, then stop. Do not poll uak next; "
+            "a message will reach you.")
+OLD_DETAIL = "Detail: New claims only with Freeze-Allowed: yes; respect authorization."
+
+
+def old_freeze(now):
+    return ("FREEZE since %d min: no new tasks unless a human runs: UAK_HUMAN=NAME bash .uak/bin/uak allow ID --reason TEXT"
+            % ((now - FREEZE) // 60))
+
+
+def write_freeze(f, data):
+    """FREEZE.md on claims written by hand (bytes as given), pushed as a person would."""
+    edit = f.base / "claims-editor"
+    if not edit.exists():
+        f.r.g(f.base, "clone", "-q", "--branch", "claims", f.remote, edit)
+        f.r.g(edit, "config", "user.name", "ClaimsEditor")
+        f.r.g(edit, "config", "user.email", "claims@example.invalid")
+        f.r.g(edit, "config", "core.autocrlf", "false")
+    f.r.g(edit, "pull", "-q", "--ff-only", "origin", "claims")
+    (edit / "backlog").mkdir(exist_ok=True)
+    (edit / "backlog/FREEZE.md").write_bytes(b"# Freeze moves (uak allow --until)\n\n" + data)
+    f.r.g(edit, "add", "backlog/FREEZE.md")
+    f.r.g(edit, "commit", "-q", "-m", "FREEZE.md by hand", allowed=None)
+    f.r.g(edit, "push", "-q", "origin", "claims")
+
+
+def next_text(f, now):
+    out = f.hack(2, "next", now=now, allowed=None)
+    expect(out.returncode == 0, "next at %d: rc %d %s" % (now, out.returncode, both(out)[-1500:]))
+    return out.stdout
+
+
+def says_old(f, now, label):
+    text = next_text(f, now)
+    lines = text.splitlines()
+    expect(old_freeze(now) in lines and OLD_IDLE in lines and "FREEZE moved" not in text and "FREEZE lifted" not in text,
+           "%s: next says the sentences of main, byte for byte: %s" % (label, text[-2000:]))
+
+
+def says_moved(f, now, sentence, label, absent=()):
+    text = next_text(f, now)
+    expect(sentence in text, "%s: next says %r: %s" % (label, sentence, text[-2000:]))
+    for word in ("FREEZE since", "no new tasks", "Idle after freeze", "then stop", "\r", "\x1b") + tuple(absent):
+        expect(word not in text, "%s: next does not say %r: %s" % (label, word, text[-2000:]))
+    return text
+
+
+def receipts(f, kind):
+    return [p for p in f.files("deadlines/") if p.startswith("deadlines/freeze-" + kind)]
+
+
+def next_tells_the_truth_while_the_freeze_is_moved(r):
+    f = r.fixture("fm-next", paths={"HACK-001": "src/one.txt", "HACK-002": "src/two.txt"}, count=3)
+    config(f, Freeze_Epoch=FREEZE)
+    claimed(f, 0, "HACK-001", FREEZE - 5)
+    out = move(f, utc(U), AT, "UTC")
+    expect(out.returncode == 0, "moved: " + both(out)[-1500:])
+    # Moved: a claim passes, and an agent with no candidate is told so, with the hour in UTC, the epoch and who moved it.
+    claimed(f, 1, "HACK-002", AT + 10)
+    says_moved(f, AT + 20, "FREEZE moved by %s until %s UTC (epoch %d" % (HUMAN, utc(U), U), "moved",
+               absent=("the organisers extended the event",))
+    tick = f.hack(2, "tick", now=AT + 30, allowed=None)
+    expect(tick.returncode == 0, "tick while moved: " + both(tick)[-1500:])
+    moved = receipts(f, "moved")
+    expect(receipts(f, "event") == [] and len(moved) == 1, "the tick's receipt while moved: %r" % f.files("deadlines/"))
+    body = f.show(moved[0])
+    expect("Effect: FREEZE_MOVED" in body and "by %s until %s UTC (epoch %d)" % (HUMAN, utc(U), U) in body
+           and "Freeze-Allowed" not in body, "the receipt says the move: " + body)
+    rel = f.hack(1, "release", "HACK-002", now=AT + 40, allowed=None)
+    expect(rel.returncode == 0, "released: " + both(rel)[-1500:])
+    # At the hour plus one second: the sentences, the receipt and the refusal of main.
+    says_old(f, U + 1, "after the hour")
+    tick = f.hack(2, "tick", now=U + 2, allowed=None)
+    event = receipts(f, "event")
+    expect(tick.returncode == 0 and len(event) == 1, "the old receipt after the hour: %r %s" % (f.files("deadlines/"), both(tick)[-800:]))
+    body = f.show(event[0]).splitlines()
+    expect("Effect: FREEZE_DEMO_FIXES_ONLY" in body and OLD_DETAIL in body, "the receipt of main, byte for byte: %r" % body)
+    frozen(f, 2, "HACK-002", U + 3)
+    # A hand-broken FREEZE.md never opens the freeze, and next says what the gate does.
+    broken = [("13 digits", b"- 1%012d | someone | far away\n" % 0), ("no spaces", b"- none|someone|x\n"),
+              ("two spaces", b"-  none | someone | x\n"), ("a word", b"- soon | someone | x\n"),
+              ("another bullet", b"* none | someone | x\n"), ("no bar", b"- none\n"), ("empty", b""),
+              ("a past epoch", b"- %d | someone | x\n" % AT), ("a CR inside", b"- none\r | someone | x\n")]
+    for k, (label, data) in enumerate(broken):
+        write_freeze(f, data)
+        says_old(f, U + 10 + 2 * k, label)
+        frozen(f, 2, "HACK-002", U + 11 + 2 * k)
+    # A valid line ending in CRLF, and a 12-digit epoch written by hand: they open it; a name is printed cleaned, never the reason.
+    u2 = U + DAYS
+    for label, data, until, name in [
+            ("CRLF", b"- %d | %s | crlf\r\n" % (u2, HUMAN.encode()), u2, HUMAN),
+            ("12 digits", b"- 100000000000 | boss\x1bfixture | secret reason words\n", 100000000000, "boss?fixture")]:
+        write_freeze(f, data)
+        claimed(f, 1, "HACK-002", U + 100)
+        says_moved(f, U + 101, "FREEZE moved by %s until %s UTC (epoch %d" % (name, utc(until), until), label,
+                   absent=("secret reason words",))
+        rel = f.hack(1, "release", "HACK-002", now=U + 102, allowed=None)
+        expect(rel.returncode == 0, "released: " + both(rel)[-1500:])
+    # Lifted: said with who lifted it.
+    out = move(f, "none", U + 200, reason="no end")
+    expect(out.returncode == 0, "lifted: " + both(out)[-1500:])
+    claimed(f, 1, "HACK-002", U + 201)
+    says_moved(f, U + 202, "FREEZE lifted by %s" % HUMAN, "lifted")
+    lifted = receipts(f, "lifted")
+    expect(len(lifted) == 1 and "Effect: FREEZE_LIFTED" in f.show(lifted[0]) and HUMAN in f.show(lifted[0]),
+           "the tick's receipt when lifted: %r" % f.files("deadlines/"))
+    return "moved, lifted, after the hour and %d hand-broken files: next and the tick say what the gate does" % len(broken)
+
+
 TESTS = [until_lets_every_task_through, the_freeze_returns_after_until, until_none_lifts_it, only_a_human_moves_it,
-         a_past_time_is_refused]
+         a_past_time_is_refused, next_tells_the_truth_while_the_freeze_is_moved]
 
 
 def main():
