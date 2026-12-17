@@ -127,7 +127,7 @@ def node_project(tmp):
 
 
 NODE_EXPECTED = {
-    "version": 1, "commits": 3, "dirty": False,
+    "version": 1, "commits": 3, "dirty": False, "dirty_unseen": [],
     "modules": [
         {"path": "server/", "files": 3, "languages": ["javascript"], "stack": "express", "test": "cd server && npm test"},
         {"path": "web/", "files": 3, "languages": ["typescript", "javascript"], "stack": "vite", "test": "npm --prefix web test"}],
@@ -136,11 +136,11 @@ NODE_EXPECTED = {
     "ci": [{"file": ".github/workflows/ci.yml", "kind": "github", "jobs": [
         {"id": "server-tests", "name": "Server tests", "run": ["npm ci", "npm test"]},
         {"id": "web", "name": "web", "run": ["npm ci", "npm run build --workspace web"]}]}],
-    "hooks": {"manager": "", "hooks_path": None, "own": ["pre-commit"]},
+    "hooks": {"manager": "", "hooks_path": None, "own": ["pre-commit"], "folder": "inside"},
     "agent_files": ["AGENTS.md"], "pr_template": ".github/pull_request_template.md",
     "shared": [".github/workflows/ci.yml", "package-lock.json"],
     "left_alone": ["coverage/", "dist/", "node_modules/"], "tools_missing": None,
-    "remote": {"forge": "github", "slug": "acme/shop"}}
+    "remote": {"forge": "github", "slug": "acme/shop"}, "incomplete": []}
 
 
 def python_project(tmp):
@@ -152,7 +152,7 @@ def python_project(tmp):
 
 
 PY_EXPECTED = {
-    "version": 1, "commits": 3, "dirty": False,
+    "version": 1, "commits": 3, "dirty": False, "dirty_unseen": [],
     "modules": [
         {"path": "app/", "files": 2, "languages": ["python"], "stack": "fastapi", "test": "pytest -q"},
         {"path": "tests/", "files": 1, "languages": ["python"], "stack": "fastapi", "test": "pytest -q"}],
@@ -160,9 +160,9 @@ PY_EXPECTED = {
     "ci": [{"file": ".gitlab-ci.yml", "kind": "gitlab", "jobs": [
         {"id": "unit", "name": "unit", "run": ["pip install -e .", "pytest -q"]},
         {"id": "lint", "name": "lint", "run": ["ruff check ."]}]}],
-    "hooks": {"manager": "", "hooks_path": None, "own": ["commit-msg"]},
+    "hooks": {"manager": "", "hooks_path": None, "own": ["commit-msg"], "folder": "inside"},
     "agent_files": ["CLAUDE.md"], "pr_template": None, "shared": [".gitlab-ci.yml"], "left_alone": [".venv/"],
-    "tools_missing": None, "remote": {"forge": "gitlab", "slug": "team/api"}}
+    "tools_missing": None, "remote": {"forge": "gitlab", "slug": "team/api"}, "incomplete": []}
 
 
 def go_project(tmp):
@@ -177,15 +177,15 @@ def go_project(tmp):
 
 
 GO_EXPECTED = {
-    "version": 1, "commits": 3, "dirty": True,
+    "version": 1, "commits": 3, "dirty": True, "dirty_unseen": [],
     "modules": [
         {"path": "./", "files": 1, "languages": ["go"], "stack": "go", "test": "go test ./..."},
         {"path": "internal/", "files": 2, "languages": ["go"], "stack": "go", "test": "go test ./..."}],
     "tests": [{"command": "go test ./...", "where": ".", "source": "config"}],
     "ci": [{"file": "azure-pipelines.yml", "kind": "azure", "jobs": []}],
-    "hooks": {"manager": "lefthook", "hooks_path": None, "own": ["pre-push"]},
+    "hooks": {"manager": "lefthook", "hooks_path": None, "own": ["pre-push"], "folder": "inside"},
     "agent_files": ["CLAUDE.md", ".cursor/rules/", ".github/copilot-instructions.md"], "pr_template": None,
-    "shared": ["azure-pipelines.yml", "go.sum"], "left_alone": ["vendor/"], "tools_missing": None, "remote": None}
+    "shared": ["azure-pipelines.yml", "go.sum"], "left_alone": ["vendor/"], "tools_missing": None, "remote": None, "incomplete": []}
 
 
 def plain_project(tmp):
@@ -197,13 +197,13 @@ def plain_project(tmp):
 
 
 PLAIN_EXPECTED = {
-    "version": 1, "commits": 3, "dirty": False,
+    "version": 1, "commits": 3, "dirty": False, "dirty_unseen": [],
     "modules": [{"path": "./", "files": 1, "languages": ["javascript"], "stack": "", "test": None},
                 {"path": "assets/", "files": 1, "languages": ["javascript"], "stack": "", "test": None}],
     "tests": [], "ci": [{"file": "Jenkinsfile", "kind": "jenkins", "jobs": []}],
-    "hooks": {"manager": "", "hooks_path": ".githooks", "own": ["pre-commit"]},
+    "hooks": {"manager": "", "hooks_path": ".githooks", "own": ["pre-commit"], "folder": "inside"},
     "agent_files": ["AGENTS.md"], "pr_template": None, "shared": [".githooks/pre-commit"], "left_alone": [],
-    "tools_missing": [], "remote": {"forge": "github", "slug": "acme/site"}}
+    "tools_missing": [], "remote": {"forge": "github", "slug": "acme/site"}, "incomplete": []}
 
 
 def expected(table, found):
@@ -232,8 +232,8 @@ def tree_hash(folder):
 # ---- the tests -------------------------------------------------------------------------------------------------
 
 def the_reader_writes_nothing(tmp):
-    keys = ["version", "commits", "dirty", "modules", "tests", "ci", "hooks", "agent_files", "pr_template", "shared",
-            "left_alone", "tools_missing", "remote"]
+    keys = ["version", "commits", "dirty", "dirty_unseen", "modules", "tests", "ci", "hooks", "agent_files", "pr_template",
+            "shared", "left_alone", "tools_missing", "remote", "incomplete"]
     for make in (node_project, python_project, go_project, plain_project):
         folder = make(tmp)
         git(folder, "status", "-s")  # leave the index as Git left it
@@ -249,6 +249,7 @@ def the_reader_writes_nothing(tmp):
     _, found = run(bare)
     assert tree_hash(bare) == before and not (bare / ".git").exists(), "a folder without Git is read and left alone"
     assert found["commits"] == 0 and found["dirty"] is False and found["remote"] is None and found["hooks"]["own"] == []
+    assert found["hooks"]["folder"] is None and found["dirty_unseen"] == [] and found["incomplete"] == [], found
     assert found["tests"] == [{"command": "npm test", "where": ".", "source": "script"}], found["tests"]
     missing = subprocess.run([sys.executable, str(reader()), str(Path(tmp) / "nowhere")], stdout=subprocess.PIPE,
                              stderr=subprocess.PIPE)
@@ -297,17 +298,17 @@ def the_ci_command_comes_first(tmp):
 
 def own_hooks_and_managers_are_found(tmp):
     _, found = run(node_project(tmp))
-    assert found["hooks"] == {"manager": "", "hooks_path": None, "own": ["pre-commit"]}, found["hooks"]
+    assert found["hooks"] == {"manager": "", "hooks_path": None, "own": ["pre-commit"], "folder": "inside"}, found["hooks"]
     _, found = run(plain_project(tmp))
-    assert found["hooks"] == {"manager": "", "hooks_path": ".githooks", "own": ["pre-commit"]}, found["hooks"]
+    assert found["hooks"] == {"manager": "", "hooks_path": ".githooks", "own": ["pre-commit"], "folder": "inside"}, found["hooks"]
     for rel, text, manager in ((".husky/pre-commit", "x\n", "husky"), ("lefthook.yaml", "x: 1\n", "lefthook"),
                                (".pre-commit-config.yaml", "repos: []\n", "pre-commit")):
         folder = project(tmp, "m-" + manager, {rel: text}, hook=())
         _, found = run(folder)
-        assert found["hooks"] == {"manager": manager, "hooks_path": None, "own": []}, (manager, found["hooks"])
+        assert found["hooks"] == {"manager": manager, "hooks_path": None, "own": [], "folder": "inside"}, (manager, found["hooks"])
     folder = project(tmp, "no-hooks", {"a.py": "x\n"}, hook=())
     _, found = run(folder)
-    assert found["hooks"] == {"manager": "", "hooks_path": None, "own": []}, "a sample hook is no hook: %r" % found["hooks"]
+    assert found["hooks"] == {"manager": "", "hooks_path": None, "own": [], "folder": "inside"}, "a sample hook is no hook: %r" % found["hooks"]
 
 
 def shared_files_follow_the_kits_list(tmp):
@@ -344,10 +345,11 @@ def no_absolute_path_is_printed(tmp):
     folder = project(tmp, "odd", {"a.py": "x\n"}, remote="https://user:secret@example.com/team/odd.git")
     outside = Path(tmp) / "outside-hooks"
     outside.mkdir()
-    (outside / "pre-push").write_text("#!/bin/sh\n")
+    (outside / "pre-push-outside").write_text("#!/bin/sh\n")
     git(folder, "config", "core.hooksPath", str(outside))
     text, found = run(folder)
-    assert found["hooks"]["hooks_path"] == "(outside the project)" and found["hooks"]["own"] == ["pre-push"], found["hooks"]
+    assert found["hooks"] == {"manager": "", "hooks_path": "(outside the project)", "own": [], "folder": "outside"}, found["hooks"]
+    assert "pre-push-outside" not in text, "a folder outside the project is never listed"
     assert found["remote"] == {"forge": "other", "slug": "team/odd"} and "secret" not in text and str(tmp) not in text, found["remote"]
     git(folder, "config", "core.hooksPath", str(folder / ".git/hooks"))
     _, found = run(folder)
@@ -819,13 +821,444 @@ def a_quoted_command_is_text(tmp):
     assert found["tests"] == [], "text inside quotes is no command: %r" % found["tests"]
 
 
+# ---- round 4: any content is read without failing; nothing outside the project is listed or opened ---------------
+
+def run_clean(folder, why, package=None, extra_env=None, timeout=40):
+    """The reader on a hostile folder: exit 0, nothing on stderr, no traceback, one JSON object, within `timeout`."""
+    env = dict(os.environ, **(extra_env or {}))
+    try:
+        done = subprocess.run([sys.executable, str(reader(package)), str(folder)], stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=env, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("%s: the reader did not answer within %d s" % (why, timeout))
+    out, err = done.stdout.decode("utf-8", "replace"), done.stderr.decode("utf-8", "replace")
+    assert done.returncode == 0, "%s: exit %d: %s" % (why, done.returncode, err[-600:])
+    assert err == "", "%s: stderr: %s" % (why, err[-600:])
+    assert "Traceback" not in out, "%s: a traceback in the answer" % why
+    try:
+        found = json.loads(out)
+    except ValueError:
+        raise AssertionError("%s: the answer is not JSON: %r" % (why, out[:300]))
+    assert isinstance(found, dict) and found.get("version") == 1, "%s: not the reader's object: %r" % (why, out[:300])
+    assert "incomplete" in found and "dirty_unseen" in found, "%s: the answer says what it could not read" % why
+    return out, found
+
+
+DEEP = "[" * 1500 + "]" * 1500
+# Every package.json the review named, and more: nesting, numbers, encodings, a top level of the wrong type, each field of
+# the wrong type. Text is written as UTF-8; bytes as they are.
+HOSTILE_JSON = [
+    ("nested arrays", DEEP),
+    ("nested objects", '{"a":' * 1500 + "1" + "}" * 1500),
+    ("nested under workspaces", '{"workspaces": %s}' % DEEP),
+    ("nested under workspaces.packages", '{"workspaces": {"packages": %s}}' % DEEP),
+    ("nested beside a test script", '{"scripts": {"test": "jest", "x": %s}}' % DEEP),
+    ("nested under dependencies", '{"dependencies": {"express": %s}}' % DEEP),
+    ("250 KB of digits as the name", '{"name": %s}' % ("9" * 250000)),
+    ("250 KB of digits as a version", '{"version": 1%s, "scripts": {"test": "jest"}}' % ("0" * 250000)),
+    ("a huge exponent", '{"n": 1e999999999, "m": -1e-999999999, "scripts": {"test": "jest"}}'),
+    ("duplicate keys", '{"scripts": {"test": "jest"}, "scripts": "x", "workspaces": 1, "workspaces": ["a"]}'),
+    ("NaN and Infinity", '{"n": NaN, "m": -Infinity, "o": Infinity}'),
+    ("UTF-16", '{"scripts": {"test": "jest"}}'.encode("utf-16")),
+    ("UTF-16 without a BOM", '{"scripts": {"test": "jest"}}'.encode("utf-16-le")),
+    ("invalid UTF-8", b'{"name": "\xff\xfe\xc3", "scripts": {"test": "\xed\xa0\x80"}}'),
+    ("lone surrogates", '{"name": "\\ud800", "workspaces": ["\\ud800", "a\\udfff/*", "\\udc80x"],'
+                        ' "dependencies": {"\\ud800": "1"}}'),
+    ("a NUL in a workspace", '{"workspaces": ["a\\u0000b", "pkgs/\\u0000*"]}'),
+    ("a string", '"hello"'), ("a number", "42"), ("null", "null"), ("a list", '[{"scripts": {"test": "jest"}}]'),
+    ("true", "true"), ("empty", ""), ("only a BOM", b"\xef\xbb\xbf"), ("truncated", '{"scripts": {"test": "je'),
+    ("binary", bytes(range(256)) * 4),
+    ("name as a list", '{"name": ["a"], "scripts": {"test": "jest"}}'),
+    ("scripts as a string", '{"scripts": "jest"}'), ("scripts as a list", '{"scripts": ["jest"]}'),
+    ("scripts.test as a number", '{"scripts": {"test": 1}}'), ("scripts.test as an object", '{"scripts": {"test": {"a": 1}}}'),
+    ("workspaces as a number", '{"workspaces": 7}'), ("workspaces as a string", '{"workspaces": "server"}'),
+    ("workspaces as true", '{"workspaces": true}'),
+    ("packages as a number", '{"workspaces": {"packages": 7}}'), ("packages as a string", '{"workspaces": {"packages": "x"}}'),
+    ("packages as an object", '{"workspaces": {"packages": {"a": 1}}}'),
+    ("packages of every type", '{"workspaces": {"packages": [1, null, true, ["x"], {"y": 2}, 1.5]}}'),
+    ("dependencies of the wrong types", '{"dependencies": ["express"], "devDependencies": "vite"}'),
+    ("dependencies as a number", '{"dependencies": 5, "devDependencies": null}'),
+]
+
+
+def write_bytes(path, data):
+    path = Path(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8", "surrogatepass"))
+
+
+def hostile_package_json_never_stops_the_reader(tmp):
+    """Each package.json at the root and in a workspace folder (the two places it is parsed): exit 0, JSON, no
+    traceback, nothing on stderr, and no part left unread (the parse itself gives its default)."""
+    for i, (label, data) in enumerate(HOSTILE_JSON):
+        for place in ("root", "workspace"):
+            folder = Path(tmp) / ("pj-%d-%s" % (i, place))
+            put(folder, {"server/index.js": "x\n", "index.js": "x\n"})
+            if place == "root":
+                write_bytes(folder / "package.json", data)
+            else:
+                put(folder, {"package.json": '{"workspaces": ["server"]}'})
+                write_bytes(folder / "server/package.json", data)
+            _, found = run_clean(folder, "%s (%s)" % (label, place))
+            assert found["incomplete"] == [], "%s (%s): a part was left unread: %r" % (label, place, found["incomplete"])
+    bom = Path(tmp) / "pj-bom"
+    write_bytes(bom / "package.json", b"\xef\xbb\xbf" + b'{"scripts": {"test": "jest"}, "dependencies": {"express": "4"}}')
+    put(bom, {"index.js": "x\n"})
+    _, found = run_clean(bom, "a BOM")
+    assert found["tests"] == [{"command": "npm test", "where": ".", "source": "script"}], "a BOM is read: %r" % found["tests"]
+    assert found["modules"][0]["stack"] == "express", found["modules"]
+    # the setup page imports the reader: the deepest file must not reach it as an exception either
+    srv = types.SimpleNamespace(installer=str(Path(tmp) / "install.sh"))
+    got = MODULE.detect_project(srv, Path(tmp) / "pj-0-root")
+    assert got["repo"] == "new" and "incomplete" not in got, got
+
+
+REDOS = "npm " + "--dir -a " * 40 + "x"  # 2^40 ways to split for a regex whose options overlap
+HOSTILE_TEXT = [
+    ("nesting", DEEP + "\n" + "{" * 3000 + "\n"),
+    ("one 250 KB line of digits", "9" * 250000),
+    ("a 300 KB file cut inside a character", "\u00e9" * 150000),
+    ("NUL bytes", b"jobs:\x00\n  t:\x00\n    steps:\n      - run: npm\x00 test\n" * 50),
+    ("invalid UTF-8", b"jobs:\n  t\xff:\n    steps:\n      - run: \xc3\x28 npm test\n"),
+    ("UTF-16", "jobs:\n  t:\n    steps:\n      - run: npm test\n".encode("utf-16")),
+    ("lone surrogates as text", "packages:\n  - '\\ud800'\njobs:\n  \\udfff:\n    script: \\ud800\n"),
+    ("carriage returns only", "jobs:\r  t:\r    steps:\r      - run: npm test\r"),
+    ("200 KB of spaces", " " * 200000 + "x"),
+    ("indentation 5000 deep", "".join(" " * i + "- run: |\n" for i in range(0, 5000, 7))),
+    ("ends after jobs", "jobs:\n"), ("ends after steps", "jobs:\n  t:\n    steps:\n"),
+    ("ends after a block header", "jobs:\n  t:\n    steps:\n      - run: |\n"),
+    ("ends after script", "unit:\n  script:\n"), ("ends after a list block", "unit:\n  script:\n    - |\n"),
+    ("a step that is only a dash", "jobs:\n  t:\n    steps:\n      -\n      - \n      -run:\n"),
+    ("packages with nothing", "packages:\n  -\n  - \n  - ''\n  - \"\n"),
+    ("tabs", "jobs:\n\tt:\n\t\tsteps:\n\t\t\t- run: npm test\n"),
+    ("a run line that backtracks", "jobs:\n  t:\n    steps:\n      - run: %s\nunit:\n  script:\n    - %s\n- %s\n" % (
+        REDOS, REDOS, REDOS)),
+    ("a long chain of parts", "jobs:\n  t:\n    steps:\n      - run: %s\n" % ("cd a && " * 20000)),
+    ("unbalanced quotes", "jobs:\n  t:\n    steps:\n      - run: \"npm test\n      - run: 'x\n"),
+    ("a test target and junk", "test:\n" + "\x00\xff" * 100),
+]
+# Every file the reader reads as text (built from the code: _ci, _workspaces, _manifest, _gitignored), at the root and in
+# a workspace folder for the ones a folder has.
+TEXT_FILES = [".github/workflows/ci.yml", ".github/workflows/b.yaml", ".gitlab-ci.yml", ".circleci/config.yml",
+              "Jenkinsfile", "azure-pipelines.yml", "pnpm-workspace.yaml", ".gitignore", "pyproject.toml",
+              "requirements.txt", "setup.cfg", "pom.xml", "build.gradle", "build.gradle.kts", "Makefile"]
+FOLDER_FILES = ["pyproject.toml", "requirements.txt", "setup.cfg", "pom.xml", "build.gradle", "build.gradle.kts", "Makefile"]
+
+
+def hostile_files_of_every_kind_never_stop_the_reader(tmp):
+    """The same family for every other file the reader reads: each content in every file at once, and every file the
+    reader only looks for (go.mod, Cargo.toml, manage.py, pytest.ini, tox.ini, tests/) as a folder or a FIFO."""
+    for i, (label, data) in enumerate(HOSTILE_TEXT):
+        folder = Path(tmp) / ("tx-%d" % i)
+        put(folder, {"package.json": '{"workspaces": ["pkgs/*"]}', "pkgs/a/index.js": "x\n", "index.py": "x\n"})
+        for rel in TEXT_FILES + ["pkgs/a/" + f for f in FOLDER_FILES]:
+            write_bytes(folder / rel, data)
+        started = time.monotonic()
+        _, found = run_clean(folder, label)
+        assert found["incomplete"] == [], "%s: a part was left unread: %r" % (label, found["incomplete"])
+        assert time.monotonic() - started < 30, "%s: %.1f s" % (label, time.monotonic() - started)
+    odd = Path(tmp) / "odd-kinds"
+    put(odd, {"index.py": "x\n"})
+    for rel in TEXT_FILES + ["package.json", "go.mod", "Cargo.toml", "manage.py", "pytest.ini", "tox.ini"]:
+        (odd / rel).mkdir(parents=True)
+    (odd / "tests").write_text("not a folder\n")
+    _, found = run_clean(odd, "each file a folder")
+    assert found["incomplete"] == [] and found["ci"] == [] and found["tests"] == [], found
+    if hasattr(os, "mkfifo"):
+        fifo = Path(tmp) / "fifos"
+        put(fifo, {"index.py": "x\n", ".github/workflows/.keep": ""})
+        for rel in TEXT_FILES + ["package.json"]:
+            os.mkfifo(str(fifo / rel))
+        _, found = run_clean(fifo, "each file a FIFO (opening one would wait for ever)", timeout=30)
+        assert found["incomplete"] == [], found["incomplete"]
+    repo = project(tmp, "odd-config", {"a.py": "x\n"})
+    append_config(repo, '[remote "origin"]\n\turl = %s/x\n' % ("a:" * 50000))
+    git(repo, "config", "core.hooksPath", "~nobody-here-%d/\\x:y" % os.getpid())
+    _, found = run_clean(repo, "a long remote and an odd hooks path")
+    assert found["incomplete"] == [] and found["hooks"]["own"] == [], found
+
+
+BREAKS = {"_ci": "def _ci(root):\n", "_repository": "def _repository(root):\n", "_read_all": "def _read_all(root):\n"}
+
+
+def broken_package(tmp, name, function, how="raise"):
+    """A copy of the reader and setup.py whose `function` raises (an exception whose text holds a secret) or, for
+    how="dumps", returns what JSON cannot write."""
+    package = Path(tmp) / ("pkg-" + name)
+    (package / ".uak/bin/lib").mkdir(parents=True)
+    for file in ("adopt_read.py", "setup.py", "config.sh"):
+        shutil.copy(str(ROOT / ".uak/bin/lib" / file), str(package / ".uak/bin/lib" / file))
+    path = package / ".uak/bin/lib/adopt_read.py"
+    source = path.read_text(encoding="utf-8")
+    anchor = BREAKS.get(function, function)
+    assert anchor in source, "the reader has the part %s" % function
+    line = "raise RecursionError('SECRET-%s')\n" % name if how == "raise" else "return {'version': 1, 'x': {1, 2}}\n"
+    line = ("    " + line) if anchor.startswith("def ") else line
+    path.write_text(source.replace(anchor, anchor + line, 1), encoding="utf-8")
+    return package
+
+
+def load_setup(package):
+    spec = importlib.util.spec_from_file_location("adopt_setup_" + package.name.replace("-", "_"),
+                                                  str(package / ".uak/bin/lib/setup.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def the_reading_says_what_it_could_not_read(tmp):
+    """A part that fails anyway leaves its keys at their defaults and names itself in `incomplete` with a fixed word,
+    never the error's text; the setup page then never says "new" for a project it could not read."""
+    folder = project(tmp, "readable", {"package.json": '{"scripts": {"test": "jest"}}', "index.js": "x\n",
+                                       ".github/workflows/ci.yml": CI_NODE})
+    srv = types.SimpleNamespace(installer=str(Path(tmp) / "install.sh"))
+    package = broken_package(tmp, "ci", "_ci")
+    text, found = run_clean(folder, "the CI part fails", package=package)
+    assert found["incomplete"] == ["ci"] and found["ci"] == [], (found["incomplete"], found["ci"])
+    assert found["commits"] == 3 and found["tests"] == [{"command": "npm test", "where": ".", "source": "script"}], found
+    assert "SECRET" not in text, "the error's text is never printed"
+    got = load_setup(package).detect_project(srv, folder)
+    assert (got["repo"], got["commits"], got["ci"], got.get("incomplete")) == ("existing", 3, "", ["ci"]), got
+    package = broken_package(tmp, "repository", "_repository")
+    text, found = run_clean(folder, "the repository part fails", package=package)
+    assert found["incomplete"] == ["repository"] and found["commits"] == 0, found
+    got = load_setup(package).detect_project(srv, folder)
+    assert got["repo"] == "" and got.get("incomplete") == ["repository"], "a reading that failed is never 'new': %r" % got
+    package = broken_package(tmp, "all", "_read_all")
+    text, found = run_clean(folder, "the whole reading fails", package=package)
+    keys = ["version", "commits", "dirty", "dirty_unseen", "modules", "tests", "ci", "hooks", "agent_files", "pr_template",
+            "shared", "left_alone", "tools_missing", "remote", "incomplete"]
+    assert list(found) == keys and found["incomplete"] == ["reader"] and found["tests"] == [], found
+    assert "SECRET" not in text
+    got = load_setup(package).detect_project(srv, folder)
+    assert got["repo"] == "" and got.get("incomplete") == ["reader"], got
+    package = broken_package(tmp, "dumps", "_read_all", how="dumps")
+    text, found = run_clean(folder, "an answer JSON cannot write", package=package)
+    assert found["incomplete"] == ["reader"] and list(found) == keys, found
+    # a reader that cannot even be loaded: the setup page still answers, and says it could not read
+    package = broken_package(tmp, "load", "import hashlib\n")
+    got = load_setup(package).detect_project(srv, folder)
+    assert got["repo"] == "" and got.get("incomplete") == ["reader"] and got["tests"] == "", got
+
+
+AUDIT = r'''
+import importlib.util, json, os, pathlib, sys  # pathlib first: it keeps its own reference to os.stat
+touched = []
+def note(kind, path):
+    if isinstance(path, int) or path is None:
+        return
+    try:
+        touched.append((kind, os.fsdecode(path)))
+    except Exception:
+        pass
+def hook(event, args):
+    if event in ("open", "os.listdir", "os.scandir") and args:
+        note(event, args[0])
+sys.addaudithook(hook)
+def wrapped(name):
+    real = getattr(os, name)
+    def call(path, *rest, **named):
+        note(name, path)
+        return real(path, *rest, **named)
+    return call
+os.stat, os.lstat = wrapped("stat"), wrapped("lstat")
+spec = importlib.util.spec_from_file_location("audited_reader", sys.argv[1])
+module = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(module)
+found = module.read(os.path.abspath(sys.argv[2]))
+sys.stdout.write(json.dumps({"found": found, "touched": touched}))
+'''
+
+
+def audited(tmp, folder, away, extra_env=None):
+    """The reader in-process (as the setup page runs it) with every open, listing and stat recorded: (answer, the
+    calls that reached `away` lexically or through a link). An lstat of a link itself is not "through" it."""
+    script = Path(tmp) / "audit.py"
+    script.write_text(AUDIT)
+    done = subprocess.run([sys.executable, "-I", str(script), str(reader()), str(folder)], stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, timeout=60, env=dict(os.environ, **(extra_env or {})))
+    assert done.returncode == 0, done.stderr.decode(errors="replace")[-800:]
+    seen = json.loads(done.stdout.decode())
+    marks = [os.path.normcase(os.path.abspath(str(a))) for a in away]
+    marks += [os.path.normcase(os.path.realpath(str(a))) for a in away]
+    bad = []
+    for kind, path in seen["touched"]:
+        path = os.path.abspath(path)
+        real = os.path.join(os.path.realpath(os.path.dirname(path)), os.path.basename(path)) if kind == "lstat" \
+            else os.path.realpath(path)
+        for candidate in (os.path.normcase(path), os.path.normcase(real)):
+            if any(candidate == m or candidate.startswith(m + os.sep) for m in marks):
+                bad.append("%s %s" % (kind, path))
+                break
+    return seen["found"], json.dumps(seen["found"]), bad
+
+
+SECRET_NAMES = ["id_ed25519", "known_hosts", "zz-private-name"]
+
+
+def secret_folder(path):
+    path = Path(path)
+    path.mkdir(parents=True, exist_ok=True)
+    for name in SECRET_NAMES:
+        (path / name).write_text("#!/bin/sh\n")
+    return path
+
+
+def small_repo(tmp, name, files=None):
+    folder = Path(tmp) / name
+    folder.mkdir(parents=True)
+    git(folder, "init", "-q", "-b", "main")
+    put(folder, dict({"a.py": "x\n"}, **(files or {})))
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "one")
+    return folder
+
+
+def links_work(tmp):
+    try:
+        os.symlink(str(tmp), str(Path(tmp) / "link-probe"), target_is_directory=True)
+        return True
+    except (OSError, NotImplementedError):
+        return False
+
+
+def hooks_outside_the_project_are_not_listed(tmp):
+    """core.hooksPath outside ROOT (absolute, under ~, "../"), through a link inside ROOT, and a .git/hooks that is a
+    link: no name from there reaches the answer, and nothing there is listed, opened or stat'ed."""
+    away = secret_folder(Path(tmp) / "away" / "ssh")
+    home = Path(tmp) / "home"
+    secret_folder(home / "sshlike")
+    env = {"HOME": str(home), "USERPROFILE": str(home)}
+    cases = [("absolute", str(away)), ("home", "~/sshlike"), ("parent", "../away/ssh"), ("parent after a folder", "a/../../away/ssh")]
+    for label, value in cases:
+        folder = small_repo(tmp, "hk-" + label.replace(" ", "-"), {"a/x.py": "x\n"})
+        git(folder, "config", "core.hooksPath", value)
+        found, text, bad = audited(tmp, folder, [Path(tmp) / "away", home], env)
+        assert found["hooks"] == {"manager": "", "hooks_path": "(outside the project)", "own": [], "folder": "outside"}, (label, found["hooks"])
+        assert not any(n in text for n in SECRET_NAMES), "%s: a name from outside the project is printed" % label
+        assert bad == [], "%s: the reader reached outside the project: %r" % (label, bad[:5])
+    folder = small_repo(tmp, "hk-inside", {".githooks/pre-commit": "#!/bin/sh\n", "sub/x.py": "x\n"})
+    git(folder, "config", "core.hooksPath", "sub/../.githooks")
+    found, _, bad = audited(tmp, folder, [Path(tmp) / "away"])
+    assert found["hooks"] == {"manager": "", "hooks_path": ".githooks", "own": ["pre-commit"], "folder": "inside"}, found["hooks"]
+    if not links_work(tmp):
+        return  # Windows without the privilege for links
+    folder = small_repo(tmp, "hk-link-config")
+    os.symlink(str(away), str(folder / "hooks-here"), target_is_directory=True)
+    git(folder, "config", "core.hooksPath", "hooks-here")
+    found, text, bad = audited(tmp, folder, [Path(tmp) / "away"])
+    assert found["hooks"] == {"manager": "", "hooks_path": "hooks-here", "own": [], "folder": "link"}, found["hooks"]
+    assert bad == [] and not any(n in text for n in SECRET_NAMES), bad
+    os.mkdir(str(folder / "real"))
+    git(folder, "config", "core.hooksPath", "hooks-here/../real")
+    found, text, bad = audited(tmp, folder, [Path(tmp) / "away"])
+    assert found["hooks"]["folder"] == "outside" and found["hooks"]["own"] == [] and bad == [], (found["hooks"], bad)
+    folder = small_repo(tmp, "hk-link-git")
+    shutil.rmtree(str(folder / ".git/hooks"))
+    os.symlink(str(away), str(folder / ".git/hooks"), target_is_directory=True)
+    found, text, bad = audited(tmp, folder, [Path(tmp) / "away"])
+    assert found["hooks"] == {"manager": "", "hooks_path": None, "own": [], "folder": "link"}, found["hooks"]
+    assert bad == [] and not any(n in text for n in SECRET_NAMES), bad
+    folder = small_repo(tmp, "hk-link-hook")
+    os.symlink(str(away / "known_hosts"), str(folder / ".git/hooks/pre-push"))
+    found, _, bad = audited(tmp, folder, [Path(tmp) / "away"])
+    assert found["hooks"]["own"] == ["pre-push"] and bad == [], "a hook that is a link is named, never followed: %r" % bad
+
+
+def nothing_outside_the_project_is_listed_or_opened(tmp):
+    """A `.git` FILE pointing to a repository outside ROOT, workspace patterns that leave ROOT (package.json and
+    pnpm-workspace.yaml), .gitignore lines that do, and a .github or docs folder that is a link."""
+    away = Path(tmp) / "away"
+    other = small_repo(tmp, "away/other", {"b.py": "y\n"})
+    secret_folder(other / ".git/hooks")
+    secret_folder(away / "pkgs/zz-private-name")
+    put(away, {"pkgs/zz-private-name/package.json": '{"scripts": {"test": "jest"}}', "pkgs/zz-private-name/i.js": "x\n"})
+    folder = Path(tmp) / "pointer"
+    folder.mkdir()
+    (folder / ".git").write_text("gitdir: %s\n" % (other / ".git").as_posix())
+    put(folder, {"a.py": "x\n", "b.py": "y\n"})
+    found, text, bad = audited(tmp, folder, [away])
+    assert found["commits"] == 1 and found["hooks"]["own"] == [] and found["hooks"]["folder"] == "outside", found
+    assert bad == [] and not any(n in text for n in SECRET_NAMES), "the git dir outside ROOT was read: %r" % bad[:5]
+    absolute = (away / "pkgs").as_posix()
+    patterns = ["../*", "../away/pkgs/*", "../away/pkgs/zz-private-name", absolute + "/*", absolute + "/zz-private-name",
+                "pkgs/../../away/pkgs/*", "./../away/pkgs/*", "~/*", "\\\\server\\share\\*", "C:/*", "C:\\\\*", "..\\\\away\\\\*"]
+    ws = Path(tmp) / "ws"
+    put(ws, {"package.json": json.dumps({"workspaces": patterns}), "pkgs/x/index.js": "x\n",
+             "pnpm-workspace.yaml": "packages:\n" + "".join("  - '%s'\n" % p for p in patterns),
+             ".gitignore": "../away\n%s\n../away/pkgs/zz-private-name\n" % absolute})
+    found, text, bad = audited(tmp, ws, [away])
+    assert [m["path"] for m in found["modules"]] == ["pkgs/"] and found["left_alone"] == [], found
+    assert bad == [] and "zz-private-name" not in text, "a workspace pattern left the project: %r" % bad[:5]
+    if not links_work(tmp):
+        return
+    linked = Path(tmp) / "linked-folders"
+    put(linked, {"a.py": "x\n"})
+    put(away, {"gh/pull_request_template.md": "t\n", "gh/workflows/ci.yml": "jobs:\n  t:\n    steps:\n      - run: npm test\n",
+               "docs/pull_request_template.md": "t\n"})
+    os.symlink(str(away / "gh"), str(linked / ".github"), target_is_directory=True)
+    os.symlink(str(away / "docs"), str(linked / "docs"), target_is_directory=True)
+    found, text, bad = audited(tmp, linked, [away])
+    assert found["pr_template"] is None and found["ci"] == [] and bad == [], (found["pr_template"], bad[:5])
+
+
+def dirty_sees_a_change_with_size_and_time_restored(tmp):
+    """Round 3: bytes changed, size and modification time put back (touch -r): Git sees the change time (ctime) and
+    reads the file; so does the reader. And `dirty_unseen` says what was not looked at."""
+    folder = project(tmp, "ctime", {"a.py": "one\n", "b.py": "b\n"})
+    past = 1000000000
+    if os.name != "nt":  # Git for Windows keeps the creation time as ctime: a write does not move it
+        os.utime(str(folder / "a.py"), (past, past))
+        git(folder, "update-index", "--refresh")
+        time.sleep(1.2)  # the change time moves to another second (Git built without nanoseconds compares seconds)
+        (folder / "a.py").write_text("two\n")
+        os.utime(str(folder / "a.py"), (past, past))
+        assert git_says_dirty(folder) is True, "the fixture: git status sees the change"
+        _, found = run_clean(folder, "ctime")
+        assert found["dirty"] is True, "size and time restored, the bytes changed: %r" % found["dirty"]
+        assert found["dirty_unseen"] == [], found["dirty_unseen"]
+        git(folder, "checkout", "--", "a.py")
+    _, found = run_clean(folder, "back")
+    assert (found["dirty"], found["dirty_unseen"]) == (False, []), found
+    git(folder, "update-index", "--skip-worktree", "b.py")
+    _, found = run_clean(folder, "flagged")
+    assert found["dirty_unseen"] == ["flagged"], found["dirty_unseen"]
+    git(folder, "update-index", "--no-skip-worktree", "b.py")
+    git(folder, "config", "remote.origin.promisor", "true")
+    _, found = run_clean(folder, "partial clone")
+    assert found["dirty_unseen"] == ["head"], found["dirty_unseen"]
+    git(folder, "config", "--unset", "remote.origin.promisor")
+    big = project(tmp, "big-unseen", {"a.py": "x\n"})
+    (big / "big.bin").write_bytes(b"\0" * (16 * 1024 * 1024 + 1))
+    git(big, "add", "big.bin")
+    git(big, "commit", "-q", "-m", "big")
+    os.utime(str(big / "big.bin"), (past, past))
+    _, found = run_clean(big, "large")
+    assert (found["dirty"], found["dirty_unseen"]) == (True, ["large-files"]), found
+    sub = small_repo(tmp, "with-sub")
+    inner = small_repo(tmp, "with-sub/inner")
+    git(sub, "add", "inner")
+    git(sub, "commit", "-q", "-m", "sub")
+    (inner / "a.py").write_text("changed inside\n")
+    _, found = run_clean(sub, "submodule")
+    assert (found["dirty"], found["dirty_unseen"]) == (False, ["submodules"]), found
+    broken = small_repo(tmp, "bad-index")
+    (broken / ".git/index").write_bytes(b"DIRC" + b"\xff" * 40)
+    assert plain_git(broken, "ls-files").returncode != 0, "the fixture: Git cannot read this index"
+    _, found = run_clean(broken, "an index Git cannot read")
+    assert (found["dirty"], found["dirty_unseen"]) == (False, ["index"]), found
+
+
 TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, the_ci_command_comes_first,
          own_hooks_and_managers_are_found, shared_files_follow_the_kits_list, no_absolute_path_is_printed,
          setup_page_answers_as_before, a_project_s_own_programs_never_run, process_filters_never_run,
          fsmonitor_never_runs, an_included_config_and_a_submodule_start_nothing, a_partial_clone_fetches_nothing,
          git_in_the_project_folder_is_not_run, the_callers_git_environment_is_not_used,
          a_repository_git_refuses_is_read_without_crash, a_link_out_of_the_project_is_not_followed,
-         dirty_means_tracked_files_only, an_index_path_out_of_the_project_counts_as_a_change, a_quoted_command_is_text]
+         dirty_means_tracked_files_only, an_index_path_out_of_the_project_counts_as_a_change, a_quoted_command_is_text,
+         hostile_package_json_never_stops_the_reader, hostile_files_of_every_kind_never_stop_the_reader,
+         the_reading_says_what_it_could_not_read, hooks_outside_the_project_are_not_listed,
+         nothing_outside_the_project_is_listed_or_opened, dirty_sees_a_change_with_size_and_time_restored]
 
 
 def main():
