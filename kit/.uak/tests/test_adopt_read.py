@@ -4,6 +4,7 @@ now takes its facts from it. Four projects are built in throwaway folders (a Nod
 a Go project, one with no tests), each with three commits, a README, an agent file, its own CI file and an own hook; the
 reader's answer for each is a fixed expected JSON. Real Git, no network, nothing of the project is ever run."""
 import argparse
+import base64
 import hashlib
 import importlib.util
 import json
@@ -1915,7 +1916,31 @@ CARRIERS = [
     ("a quoted environment prefix", "FOO={d} go test ./f{n}"),
     ("the word after Bearer", "go test ./f{n} -- Bearer {v}"),
     ("the word after token", "go test ./f{n} -- token {v}"),
-    ("--option=value", "go test ./f{n} --license={v}"),
+    ("--option=value with a secret's name", "go test ./f{n} --license-key={v}"),
+    ("a quoted -u", "go test ./f{n} -- '-u' deploy:{v}"),
+    ("a quoted --password", "go test ./f{n} -- \"--password\" {v}"),
+    ("-token value", "go test ./f{n} -- -token {v}"),
+    ("-api-key value", "go test ./f{n} -- -api-key {v}"),
+    ("-key value", "go test ./f{n} -- -key {v}"),
+    ("-password value", "go test ./f{n} -- -password {v}"),
+    ("--jwt value", "go test ./f{n} -- --jwt {v}"),
+    ("--dsn value", "go test ./f{n} -- --dsn {v}"),
+    ("--otp value", "go test ./f{n} -- --otp {v}"),
+    ("--signature value", "go test ./f{n} -- --signature {v}"),
+    ("--pin value", "go test ./f{n} -- --pin {v}"),
+    ("token = value", "go test ./f{n} -- token = {v}"),
+    ("mysql -p glued", "go test ./f{n} -- mysql -p{v}"),
+    ("a password after a separator", "go test ./f{n};mysql -p{v}"),
+    ("sudo mysql -p glued", "go test ./f{n} -- sudo mysql -p{v}"),
+    ("curl -u", "go test ./f{n} -- curl -u deploy:{v}"),
+    ("sshpass -p", "go test ./f{n} -- sshpass -p {v}"),
+    ("docker login -p", "go test ./f{n} -- docker login -u deploy -p {v}"),
+    ("redis-cli -a", "go test ./f{n} -- redis-cli -a {v}"),
+    ("mongosh -p", "go test ./f{n} -- mongosh -u deploy -p {v}"),
+    ("htpasswd -b", "go test ./f{n} -- htpasswd -b users deploy {v}"),
+    ("smbclient -U", "go test ./f{n} -- smbclient -U deploy%{v}"),
+    ("wget --password=", "go test ./f{n} -- wget --password={v}"),
+    ("-p glued after the program's --", "go test ./f{n} -p 4 -- -p{v}"),
     ("NAME=value after the command", "go test ./f{n} FOO={v}"),
 ]
 
@@ -1969,13 +1994,65 @@ def no_carrier_lets_a_value_through(tmp):
             assert piece not in written, "%s: %r is written by adopt_write" % (name, piece)
 
 
+def blob_shapes():
+    """(label, value) of the shapes the round-6 review printed through a name, built at run time: base64 with one and
+    two pads, hex of 24, 32 and 40 digits, mixed letters and digits of 20, 30 and 43."""
+    raw = hashlib.sha256(b"uak-334-round-7").digest() * 2
+    b64 = base64.b64encode(raw[:32]).decode().replace("+", "x").replace("/", "y")
+    hexa = hashlib.sha1(b"uak-334-hex").hexdigest()
+    mixed = "".join(a + b for a, b in zip("qWeRtYuIoPaSdFgHjKlZxCvBnMqWe", "7392016485739201648573920164"))
+    return [("base64, one pad", b64[:43] + "="), ("base64, two pads", b64[:42] + "=="), ("hex 24", hexa[:24]),
+            ("hex 32", hexa[:32]), ("hex 40", hexa), ("mixed 20", mixed[:20]), ("mixed 30", mixed[:30]), ("mixed 43", mixed[:43])]
+
+
+BLOB_PLACES = [("bare X=", "{x}=", "UAK_HIDDEN"), ("X==", "{x}==", "UAK_HIDDEN"), ("X=1", "{x}=1", "UAK_HIDDEN"),
+               ("--X=1", "--{x}=1", "UAK_HIDDEN"), ("$X", "${x}", "UAK_HIDDEN"), ("${X}", "${{{x}}}", "UAK_HIDDEN"),
+               ("X=v", "{x}=v", "UAK_HIDDEN"), ("a quoted X=1", "'{x}=1'", "'UAK_HIDDEN'"), ("-X=1", "-{x}=1", "UAK_HIDDEN")]
+
+
+def no_blob_passes_as_a_name(tmp):
+    """Round 7: the NAME of NAME=value, the --option of --option=value and the $NAME of a reference pass the same test as
+    any word (characters, 64, no blob) and look like a name, or the WHOLE word is hidden; in a test command and in a
+    job's name, no 4-character piece of the value is printed. Also: a run line is read up to its line end only (a
+    U+2028 inside it is no line end)."""
+    module = load_reader(name="blob_reader")
+    for label, value in blob_shapes():
+        body = value.rstrip("=")
+        assert module._blob(body), "%s: the fixture is a blob" % label
+        jobs = "".join("  j%d:\n    name: t %s\n    steps:\n      - run: go test ./p%d %s\n" % (
+            k, place.replace("{x}", value), k, place.replace("{x}", value)) for k, (_, place, _) in enumerate(BLOB_PLACES))
+        folder = Path(tmp) / ("blob-" + re.sub(r"\W", "-", label))
+        put(folder, {"go.mod": "module x\n", "main.go": "package main\n", ".github/workflows/ci.yml": "jobs:\n" + jobs})
+        text, found = run_clean(folder, label)
+        assert len(found["tests"]) == len(BLOB_PLACES), (label, found["tests"])
+        assert all(t["hidden"] for t in found["tests"]), (label, found["tests"])
+        assert [j["name"] for j in found["ci"][0]["jobs"]] == ["t " + shown for _, _, shown in BLOB_PLACES], (label, found["ci"])
+        for piece in tails(body):
+            assert piece not in text, "%s: %r is printed: %s" % (label, piece, [t["command"] for t in found["tests"]])
+        for _, place, shown in BLOB_PLACES:
+            word = place.replace("{x}", value)
+            assert module._filtered("x " + word) == ("x " + shown, True), (label, word, module._filtered("x " + word))
+    folder = Path(tmp) / "line-ends"
+    put(folder, {"go.mod": "module x\n", "main.go": "package main\n", ".github/workflows/ci.yml":
+                 "jobs:\n  t:\n    steps:\n      - run: go test ./a\u2028b\n", ".gitlab-ci.yml": "u:\n  script:\n    - pytest a\u2029b\n"})
+    _, found = run_clean(folder, "a U+2028 inside a run line")
+    assert [t["command"] for t in found["tests"]] == ["go test UAK_HIDDEN", "pytest UAK_HIDDEN"], found["tests"]
+
+
 RUNNABLE = ["CI=1 npm test", "TZ=UTC pytest -q", "NODE_ENV=test jest --runInBand", "cargo test --all-features",
             "go test ./...", "python -m pytest tests/unit -x", "make test", "pnpm -r test", "npm run test:unit -- --coverage",
             "NODE_ENV=development npm test", "pytest -k \"unit or fast\"", "cd server && npm test", "npm run test",
-            "npm --prefix server test", "pnpm --filter web --silent test"]
+            "npm --prefix server test", "pnpm --filter web --silent test", "npx jest --maxWorkers=50%", "pytest --cov=src",
+            "npx jest --testPathPattern=unit", "npx playwright test --shard=1/3", "cargo test --target=x86_64-unknown-linux-gnu",
+            "go test -count=1 ./...", "cargo test --features=serde", "npx mocha --reporter=dot", "pytest --tb=short",
+            "go test -timeout=30s ./...", "cargo test -p mycrate", "pytest -p no:cacheprovider", "npx -p jest jest",
+            "go test -p 4 ./...", "mkdir -p x", "python -u -m pytest"]
 LISTED = ["CI=1 npm test", "TZ=UTC pytest -q", "cargo test --all-features", "go test ./...", "python -m pytest tests/unit -x",
           "make test", "pnpm -r test", "NODE_ENV=development npm test", "pytest -k \"unit or fast\"", "cd server && npm test",
-          "npm run test", "npm --prefix server test", "pnpm --filter web --silent test"]
+          "npm run test", "npm --prefix server test", "pnpm --filter web --silent test", "pytest --cov=src",
+          "cargo test --target=x86_64-unknown-linux-gnu", "go test -count=1 ./...", "cargo test --features=serde",
+          "pytest --tb=short", "go test -timeout=30s ./...", "cargo test -p mycrate", "pytest -p no:cacheprovider",
+          "go test -p 4 ./..."]
 
 
 def plain_commands_stay_runnable(tmp):
@@ -2001,7 +2078,7 @@ def the_word_filter_says_what_it_hides(tmp):
     rows = [("npm test -- --token abc", "npm test -- --token UAK_HIDDEN"), ("x a" * 30 + "b" * 70, "x a" * 29 + "x UAK_HIDDEN"),
             ("pytest $TOKEN ${HOME}", "pytest $TOKEN ${HOME}"), ("FOO=$BAR BAZ=${QUX} make test", "FOO=$BAR BAZ=${QUX} make test"),
             ("go test 2>&1 >/dev/null", "go test 2>&1 >/dev/null"), ("go test ./... -run 'A|B'", "go test ./... -run 'A|B'"),
-            ("x --passWithNoTests --ci", "x --passWithNoTests --ci"), ("x --workers=4 --reporter=junit", "x --workers=4 --reporter=UAK_HIDDEN"),
+            ("x --passWithNoTests --ci", "x --passWithNoTests --ci"), ("x --workers=4 --reporter=junit", "x --workers=4 --reporter=junit"),
             ("x --access-token=1", "x --access-token=UAK_HIDDEN"), ("x 'a \"b 'c' d\" e'", "x UAK_HIDDEN"),
             ("x \"a 'b c' d\"", "x \"a 'b c' d\""), ("x a" + "1b2" * 7, "x UAK_HIDDEN"), ("x 20231201120000_create_users.sql",
             "x 20231201120000_create_users.sql"), ("x x86_64-unknown-linux-gnu", "x x86_64-unknown-linux-gnu"),
@@ -2013,7 +2090,34 @@ def the_word_filter_says_what_it_hides(tmp):
             ("x NODE_ENV=Production PORT=123456 N=1234567", "x NODE_ENV=Production PORT=123456 N=UAK_HIDDEN"),
             ("x 1-2>>log", "x 1-2>>log"), ("x a;;;;b", "x UAK_HIDDEN"), ("x -Hx -u", "x UAK_HIDDEN -u"),
             ("x FOO=\"yes\" BAR='1'", "x FOO=\"yes\" BAR='1'"), ("x \"$HOME\" '${{ secrets.X }}'", "x \"$HOME\" 'UAK_HIDDEN'"),
-            ("x " + "y" * 64, "x " + "y" * 64), ("x --=1 ---a=1", "x UAK_HIDDEN UAK_HIDDEN"), ("x --a" + "b" * 62 + "=1", "x UAK_HIDDEN")]
+            ("x " + "y" * 64, "x " + "y" * 64), ("x --=1 ---a=1", "x UAK_HIDDEN UAK_HIDDEN"), ("x --a" + "b" * 62 + "=1", "x UAK_HIDDEN"),
+            # round 7: a quoted option is an option; single-dash secret options; more secret names; `name = value`
+            ("x '-u' a:b c", "x '-u' UAK_HIDDEN c"), ('x "--password" c d', 'x "--password" UAK_HIDDEN d'),
+            ("x -token c -api-key c -key c -password c", "x -token UAK_HIDDEN -api-key UAK_HIDDEN -key UAK_HIDDEN -password UAK_HIDDEN"),
+            ("x --jwt c --dsn c --otp c --sig c --signature c --pin c", "x --jwt UAK_HIDDEN --dsn UAK_HIDDEN --otp UAK_HIDDEN"
+             " --sig UAK_HIDDEN --signature UAK_HIDDEN --pin UAK_HIDDEN"), ("x token = c d", "x token = UAK_HIDDEN d"),
+            ("x 'token' = c", "x 'token' = UAK_HIDDEN"), ("x a = c", "x a = c"),
+            # a secret's name hides its value, fixed or not
+            ("PASSWORD=123456 DB_PIN=1234 make test", "PASSWORD=UAK_HIDDEN DB_PIN=UAK_HIDDEN make test"),
+            ("x --pin=1234 PASSWORD=ci TOKEN=true -token=1", "x --pin=UAK_HIDDEN PASSWORD=UAK_HIDDEN TOKEN=UAK_HIDDEN -token=UAK_HIDDEN"),
+            # a plain value of a plain option prints; a key and its value (--env.X=, -eX=) do not; names must look like names
+            ("x --cov=src -count=1 --shard=1/3", "x --cov=src -count=1 --shard=1/3"),
+            ("x --env.foo=bar -efoo=bar -exec=go --env=FOO=v", "x --env.foo=UAK_HIDDEN -efoo=UAK_HIDDEN -exec=UAK_HIDDEN --env=UAK_HIDDEN"),
+            ("x --cov=pass:x --cov='a b' --cov=$HOME", "x --cov=UAK_HIDDEN --cov=UAK_HIDDEN --cov=$HOME"),
+            ("x 9A=1 --9a=1 -A=1 --a_b=1 -a_b=1 a-b=1", "x UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN"),
+            ("x --a.b-C9=x -a.b=x", "x --a.b-C9=UAK_HIDDEN -a.b=UAK_HIDDEN"),
+            # -p and -u by program: hidden unless the program takes something else there; -H always
+            ("mysql -psecret db", "mysql UAK_HIDDEN db"), ("mysql -p db", "mysql -p UAK_HIDDEN"), ("cargo test -pcrate", "cargo test -pcrate"),
+            ("cargo test -p=crate", "cargo test -p=crate"), ("mysql -p=x", "mysql UAK_HIDDEN"),
+            ("redis-cli -a pw1 ping", "redis-cli -a UAK_HIDDEN ping"), ("smbclient -U u%p //h/s", "smbclient -U UAK_HIDDEN //h/s"),
+            ("x -a b -U c", "x -a b -U c"), ("htpasswd -b f u p && make test", "htpasswd -b UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN && make test"),
+            ("htpasswd -cb f u p", "htpasswd -cb UAK_HIDDEN UAK_HIDDEN UAK_HIDDEN"), ("go test -- -pabc", "go test -- UAK_HIDDEN"),
+            ("go test -- mysql -p x", "go test -- mysql -p UAK_HIDDEN"), ("cargo test;mysql -pabc", "cargo test;mysql UAK_HIDDEN"),
+            ("cargo test && mysql -u r", "cargo test && mysql -u UAK_HIDDEN"), ("cargo test | mysql -pab", "cargo test | mysql UAK_HIDDEN"),
+            ("cargo test 2>&1 -pab", "cargo test 2>&1 -pab"), ("sudo mysql -pabc", "sudo mysql UAK_HIDDEN"),
+            ("A=1 cargo test -pab", "A=1 cargo test -pab"), ("./bin/cargo test -pab", "./bin/cargo test -pab"),
+            ("'cargo' test -pab", "'cargo' test -pab"), ("x -H a", "x -H UAK_HIDDEN"), ("cargo test -H a -Hb", "cargo test -H UAK_HIDDEN UAK_HIDDEN"),
+            ("bash -c 'mysql -pab' -pcd", "bash -c 'mysql UAK_HIDDEN' UAK_HIDDEN"), ("bash -c 'cargo test -pab'", "bash -c 'cargo test -pab'")]
     for given, want in rows:
         assert module._filtered(given) == (want, want != given), (given, module._filtered(given), want)
     assert module._filtered("x 'a b'", 2) == ("x UAK_HIDDEN", True), "a third level of quotes is hidden whole"
@@ -2023,6 +2127,9 @@ def the_word_filter_says_what_it_hides(tmp):
     assert [module._skip_quoted(t, 0) for t in ("'ab", "'ab'c", '"a\\"', '"a"', "${{ x", "${{ x }}y", "\\", "a")] == [
         4, 4, 5, 3, 6, 8, 2, None], "where a quoted part ends; one past the end when it is not closed"
     assert module._segment("a" * 201) == "UAK_HIDDEN" and module._name("a " * 101) == "UAK_HIDDEN", "outside a reading too"
+    # a CI expression in a job name: that expression alone is hidden, the paren after it stays
+    assert module._name("Lint & Format (node ${{ matrix.node }})") == "Lint & Format (node UAK_HIDDEN)"
+    assert module._filtered("x ${{ a }}b ${{ a }};${{ b }}") == ("x UAK_HIDDEN UAK_HIDDEN;UAK_HIDDEN", True)
     # the YAML keys are read with string tests, not a pattern: a key, then only a comment
     assert [module._is_key(t, "jobs") for t in ("jobs:", "jobs:  # c", "jobs: x", "jobs:#c")] == [True, True, False, True]
     assert [module._key_name(t, True) for t in ("build:", "'b-1' : # c", "build: x", "b c:", '"q\':')] == [
@@ -2230,7 +2337,7 @@ TESTS = [the_reader_writes_nothing, workspace_folders_get_their_stack_and_test, 
          the_walk_never_looks_through_a_link, the_read_cap_holds, hashing_is_bounded, a_command_is_listed_once,
          no_carrier_lets_a_value_through, plain_commands_stay_runnable, the_word_filter_says_what_it_hides,
          the_reading_is_bounded_and_linear, names_and_paths_pass_the_word_filter, the_answer_says_what_it_cut,
-         a_git_call_that_hangs_is_named]
+         a_git_call_that_hangs_is_named, no_blob_passes_as_a_name]
 
 
 def main():
