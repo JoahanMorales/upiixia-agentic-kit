@@ -14,6 +14,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1797465310	status	UAK-440	0	-	11382	kit-r1	claude-code
 1797465346	review	UAK-336	0	-	13005	kit-r2	claude-code
 1797465389	review	UAK-440	0	-	12449	kit-r1	claude-code
@@ -157,3 +158,34 @@
 1797488340	lint	-	0	-	485	kit-a90	claude-code
 1797488365	done	UAK-377	0	-	23292	kit-a98	claude-code
 1797488665	red	UAK-376	0	-	107096	kit-a97	claude-code
+1797488963	status	UAK-334	0	-	11437	kit-a85	claude-code
+1797488963	red	UAK-334	2	-	11795	kit-a85	claude-code
+1797488995	red	UAK-334	0	-	29359	kit-a85	claude-code
+1797489534	lint	-	0	-	597	kit-a85	claude-code
+1797489633	lint	-	0	-	575	kit-a85	claude-code
+1797489951	lint	-	0	-	533	kit-a97	claude-code
+1797489971	review	UAK-377	0	-	12494	kit-r2	claude-code
+1797489973	lint	-	0	-	494	kit-a97	claude-code
+1797489990	lint	-	0	-	556	kit-a97	claude-code
+1797490045	status	UAK-377	0	-	4642	kit-a98	claude-code
+1797490052	learn	UAK-377	2	error	2838	kit-a98	claude-code
+1797490059	learn	UAK-377	0	-	4551	kit-a98	claude-code
+1797490067	lint	-	0	-	523	kit-a85	claude-code
+1797490102	red	UAK-334	0	-	29452	kit-a85	claude-code
+1797490138	red	UAK-334	0	-	29480	kit-a85	claude-code
+1797490146	status	UAK-334	0	-	4241	kit-a85	claude-code
+1797490180	red	UAK-334	0	-	29710	kit-a85	claude-code
+1797490278	lint	-	0	-	518	kit-a85	claude-code
+1797490455	red	UAK-376	0	-	113229	kit-a97	claude-code
+1797490786	status	UAK-377	0	-	5993	kit-a98	claude-code
+1797490786	red	UAK-377	2	-	6197	kit-a98	claude-code
+1797490823	red	UAK-377	0	-	34777	kit-a98	claude-code
+1797491435	lint	-	0	-	570	kit-a98	claude-code
+1797491455	lint	-	0	-	526	kit-a98	claude-code
+1797491491	lint	-	0	-	544	kit-a98	claude-code
+1797491552	lint	-	0	-	530	kit-a98	claude-code
+1797491605	red	UAK-377	0	-	35995	kit-a98	claude-code
+1797492161	lint	-	0	-	543	kit-a85	claude-code
+1797492179	lint	-	0	-	539	kit-a85	claude-code
+1797492214	red	UAK-334	0	-	29575	kit-a85	claude-code
+1797492613	lint	-	0	-	562	kit-a98	claude-code
