@@ -399,3 +399,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797495313 | deadline abandoned/UAK-376.rejected/1797487539 | ABANDONED | UAK-376 abandoned: owner kit-a97 not seen for 162 min; Claim kept, nothing released.
 - 1797495313 | deadline abandoned/UAK-377.rejected/1797489959 | ABANDONED | UAK-377 abandoned: owner kit-a98 not seen for 116 min; Claim kept, nothing released.
 - 1797543912 | UAK-441 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r2) at 644d93673a1d5ebaad12a1345ab4302b53a8c34c; it touches a file the gate sends to the human; PR #305 merged on the forge with green CI on that tip. Done by Claude under the standing delegation.
+- 1797545804 | deadline abandoned/UAK-377.rejected/1797538356 | ABANDONED | UAK-377 abandoned: owner kit-a98 not seen for 177 min; Claim kept, nothing released.
