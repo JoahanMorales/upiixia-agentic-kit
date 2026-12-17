@@ -454,12 +454,12 @@ coord_who() {
 # UAK-440: a Claude Code session that never loaded the project's hooks (started in another folder and moved in with cd,
 # or hooks turned off) runs with no guard, no subagent caps and no secret refusal, and nothing said so (autopsy of
 # 2026-12-16: 169 subagents against a cap of 80). Amended after the first review: by session, never by time. The guard
-# records each session that calls it (block hooks-beat: uak-hooks-seen/SESSION_ID in the common git dir); a command under
+# records each session that calls it (block hooks-beat: uak-hooks-seen.SESSION_ID in the common git dir); a command under
 # Claude Code (CLAUDECODE, UAK_HARNESS unset or claude-code) whose own session (CLAUDE_CODE_SESSION_ID) is not recorded
 # says so once per session on stderr, adds one black-box line and refuses nothing. Another session's record never
 # silences it, and a record never expires for this check (no clock is read). Not said where it would be a guess or
 # false: no session id in the environment (Claude Code before 2.1.132), an id the guard could not have recorded, a
-# record or folder that is a link (the guard writes through none), under one of the session's own hooks (CLAUDE_PROJECT_DIR
+# record that is a link (the guard writes through none), under one of the session's own hooks (CLAUDE_PROJECT_DIR
 # holds the guard: SessionStart runs uak before any tool call), when this worktree's session-start or tick hook named
 # this session (uak-live), outside Git, or in a project whose .claude/settings.json does not name the guard. Builtins
 # only while the session is recorded.
@@ -477,16 +477,15 @@ coord_hooks_check() {
     { IFS= read -r l < "$coord_gd/commondir"; } 2> /dev/null || :; l=${l%$'\r'}
     case "$l" in '') ;; /*|[A-Za-z]:[\\/]*) c=$l;; *) c=$coord_gd/$l;; esac
   fi
-  d=$c/uak-hooks-seen
-  [ ! -L "$d" ] && [ ! -e "$d/$s" ] && [ ! -L "$d/$s" ] || return 0
+  d=$c/uak-hooks-seen.$s
+  [ ! -e "$d" ] && [ ! -L "$d" ] || return 0
   { IFS=' ' read -r w l < "$coord_gd/uak-live"; } 2> /dev/null || :
   [ "$w" != "$s" ] || return 0
-  [ ! -e "$d/$s.told" ] && [ ! -L "$d/$s.told" ] || return 0
+  [ ! -e "$d.told" ] && [ ! -L "$d.told" ] || return 0
   grep -qF '.uak/bin/guard' "$ROOT/.claude/settings.json" 2> /dev/null || return 0
   # Told once: the file is made only if it is not there (noclobber: of two commands of this session at the same moment
-  # only one adds the black-box line). A folder that cannot be written gets the sentence each time, never the line.
-  [ -e "$d" ] || mkdir -p "$d" 2> /dev/null
-  w=; set -C; { : > "$d/$s.told"; } 2> /dev/null && w=new; set +C
+  # only one adds the black-box line). A git dir that cannot be written gets the sentence each time, never the line.
+  w=; set -C; { : > "$d.told"; } 2> /dev/null && w=new; set +C
   printf '%s\n' "This Claude Code session did not load the project's hooks (it was started outside the project folder, or hooks are off): the guard, the subagent caps and the secret refusals are not running. Close it and start Claude Code in $ROOT." >&2
   [ -z "$w" ] || bash "$UAK_BIN/bb" add friction "A Claude Code session ran uak without the project's hooks (started outside the project folder, or hooks off): no guard, no subagent caps, no secret refusals" \
     --fix "start Claude Code in the project folder; its first uak command says so" > /dev/null 2>&1 || :
