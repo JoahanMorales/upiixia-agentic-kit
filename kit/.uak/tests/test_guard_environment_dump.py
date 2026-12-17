@@ -44,6 +44,8 @@ PROC = "/proc/PID/environ"
 PS = "shows the environment of each process"
 CODE = "runs code that sends the whole environment to an output"
 SECRET = "whose name holds the word KEY, TOKEN, SECRET, PASSWORD or PASSWD"
+# What the way out says of reading a variable by name (true: a name with none of these words is never refused).
+WAY_NAME = "a variable whose name holds none of the words KEY, TOKEN, SECRET, PASSWORD and PASSWD can be read by its name"
 # The way out of a secret-named variable works for one that holds no secret too (TOKEN_URL): never printenv NAME.
 SECRET_WAY = "ask the human to read it"
 # What a refusal of env in a pipe says (true for env | wc -l: it counts, and the guard does not read the counter).
@@ -109,6 +111,13 @@ DUMPS = [
     ("env | wc -l", ENV + " to its output (the screen, a file or " + PIPE),
     # A comment is no operand.
     ("env # all", ENV), ("printenv #x", ENV), ("set # list", SHELL), ("export -p # all", SHELL),
+    # The word of a here-string to a shell is its code; a quoted target is one word, its blank too.
+    ("bash <<< env", ENV), ("sh <<< 'printenv'", ENV), ('env 2> "a b.txt"', ENV), ("printenv >'x y'", ENV),
+    ('>"a b" env', ENV), ("python3 -c 'import os; print(\"" + B + "\")\", os.environ)'", CODE),
+    ("python3 -c 'import os; print(str(1), os.environ)'", CODE), ("python3 -c 'import os; print(1); print(os.environ)'", CODE),
+    ("python3 - <<'EOF'" + NL + "import os" + NL + "if True:" + NL + "\tprint(os.environ)" + NL + "EOF", CODE),
+    ("php -r 'echo json_encode($_ENV);'", CODE), ("python3 -c 'import os; e = os.environ; f = e; print(f)'", CODE),
+    ("python3 -c 'import os; myenv = os.environ; print(myenv)'", CODE),
 ]
 # Review of round 1: a redirection glued to its descriptor (2>&1, 2>/dev/null, 1>x) was read as the command env would
 # run or the name given. Each dump × each form of redirection (after it, the target glued or the next word) × nothing
@@ -175,7 +184,11 @@ RUNS = [
     "env FOO=1 make 2>&1", "printenv HOME 2>/dev/null", "set -e 2>&1", "export FOO=1 2>/dev/null",
     "2>&1 env FOO=1 make", "2>/dev/null printenv HOME | sort", "ps aux 2>&1 | grep node", "ps -ef > e",
     "printenv 1>&2 HOME", "env 2>/dev/null FOO=1 make", "cat > env", "echo hi > set", "ls > ps",
-    "env FOO=1 make # build", "printenv HOME # the home",
+    "env FOO=1 make # build", "printenv HOME # the home", "cat >| env", "echo hi >& set",
+    "ruby -e 'puts 1; x = ENV.to_h; system(\"ls\")'",
+    "python3 -c 'import os, subprocess; r = subprocess.run([\"ls\"], env=os.environ); print(r)'",
+    "python3 -c 'import os, subprocess; print(subprocess.run([\"ls\"], env={**os.environ, \"A\": \"1\"}).returncode)'",
+    "awk 'BEGIN { for (k in ENVIRON) n++; exit n > 0 }'",
 ]
 # Each command that names what it prints, after each form of redirection (and before one).
 PASS_WORDS = ["env FOO=1 make", "printenv HOME", "set -e", "export FOO=1", "declare -p HOME", "compgen -v GIT",
@@ -298,15 +311,30 @@ def environment_dumps_are_refused(r):
     ps e, and code that sends the whole environment to an output: refused, saying which and the way out. A redirection
     in any form (2>&1, 2>/dev/null, 1>x, &>, >|, <>, {fd}>, a here-string), after the command or before it, is
     never read as the command env would run or the name given."""
-    n = refused(r, "dumps", DUMPS)
-    n += refused(r, "redirected", REDIRECTED)
+    n = refused(r, "dumps", DUMPS, also=(WAY_NAME,))
+    n += refused(r, "redirected", REDIRECTED, also=(WAY_NAME,))
     # Where the harness cannot ask, and through `guard check`: refused alike.
     g = guard_copy(r, "t377-check")
     d = repo(r, "t377-check-repo")
     got = r.run([r.bash, g.as_posix(), "check", "printenv"], cwd=d, allowed=None)
     expect(got.returncode == BLOCK and ENV in got.stderr and WAY in got.stderr,
            "guard check printenv: rc %d %r" % (got.returncode, got.stderr[-300:]))
-    return "%d refusals" % (n + 1)
+    # The awk that cuts the redirections (past SHORT) fails: refused, never read as a command with no redirection.
+    shim = r.scratch / "t377-cutawk-shim"
+    shim.mkdir()
+    (shim / "awk").write_text(NL.join([
+        "#!/usr/bin/env bash", "case \"$*\" in *'stop = '*) exit 1;; esac", "me=$(cd \"$(dirname \"$0\")\" && pwd)",
+        "IFS=:; for d in $PATH; do [ \"$d\" != \"$me\" ] && [ -x \"$d/awk\" ] && exec \"$d/awk\" \"$@\"; done", "exit 127",
+        ""]), encoding="utf-8", newline=NL)
+    (shim / "awk").chmod(0o755)
+    src = r.scratch / "t377-cutawk.json"
+    src.write_bytes(payload("printenv HOME 2>/dev/null").encode("utf-8"))
+    got = r.run([r.bash, "-c", 'PATH="$(cygpath -u "$1" 2>/dev/null || printf "%s" "$1"):$PATH"; export PATH; '
+                 'UAK_TEST_SHORT=0 exec bash "$2" bash claude < "$3"', "_", shim.as_posix(), g.as_posix(), src.as_posix()],
+                cwd=d, allowed=None)
+    expect(got.returncode == BLOCK and "could not read" in got.stderr,
+           "an awk that fails on the redirections: rc %d %r" % (got.returncode, got.stderr[-300:]))
+    return "%d refusals" % (n + 2)
 
 
 def a_secret_named_variable_is_refused(r):
@@ -337,7 +365,25 @@ def env_that_runs_a_command_passes(r):
     set -o pipefail, declare -x NAME=1, code that reads one variable or passes the whole environment on, tests a name in
     it or measures it, a message that mentions these words, and each of these with a redirection: allowed, as without
     the rule."""
-    return "%d answers" % (passed(r, "runs", RUNS) + passed(r, "runs-redirected", PASS_REDIRECTED))
+    n = passed(r, "runs", RUNS) + passed(r, "runs-redirected", PASS_REDIRECTED)
+    # The command without its redirections is this rule's own reading: a rule before it (that read the words first)
+    # and a rule after it (that reads the command and its words as given) are not changed by it.
+    g = guard_copy(r, "t377-order")
+    text = g.read_text(encoding="utf-8")
+    at = text.index("\n}\n", text.index(RULE + "() {")) + 3
+    probes = ("guard_rule_a377() { gr_words; }" + NL +
+              "guard_rule_zz377() { gr_words; case \"$GR_CMD|$GR_WORDS\" in *'HOME 2>/dev/null|'*'HOME 2'*) ;; "
+              "*) block \"zz377: the command or its words changed\";; esac; }" + NL)
+    g.write_text(text[:at] + probes + text[at:], encoding="utf-8", newline=NL)
+    d = repo(r, "t377-order-repo")
+    rows = [("env 2>&1", "block"), ("printenv 2>/dev/null | sort", "block"), ("printenv HOME 2>/dev/null", "allow")]
+    bad = []
+    for path in ROW_PATHS:
+        for (cmd, want), got in zip(rows, answers(r, g, d, [c for c, _ in rows], path, "order-" + path)):
+            if kind(*got) != want or (want == "block" and ENV not in got[2]):
+                bad.append("%r (%s): %s %r" % (cmd, path, kind(*got), got[2][-200:]))
+    expect(not bad, "with a rule before and after this one: %s" % bad)
+    return "%d answers; a rule before and after it keep their reading" % (n + len(rows) * len(ROW_PATHS))
 
 
 def checking_that_a_variable_is_set_passes(r):

@@ -2772,10 +2772,10 @@ guard_rule_environment_dump() {
   em="env with no command to run, or printenv with no variable named, writes every exported variable with its value to its output (the screen, a file or the next program of a pipe, which the guard does not read), so a key or token exported in this shell can be shown. $way"
   if [ -n "$f" ]; then
     # A redirection is cut out of the words before they are read (review of round 1: 2>&1, 2>/dev/null and 1>x were
-    # read as the command env runs or the name given): its descriptor (digits, {name} or the & of &>), its operator
-    # and its target (the next word, quotes kept) become a blank, and the target is read at the end as a word of :
-    # (cat > env reads no env; the /proc check still reads it), the word of a here-string as a segment of its own (a
-    # shell may run it). Its own words then (GR_CMD, GR_WREAD and GR_WORDS local: the rules after this one keep theirs).
+    # read as the command env runs or the name given): its descriptor (digits or {name}), its operator and its target
+    # (the next word, quotes kept) become a blank, and the target is read at the end as a word of : (cat > env reads no
+    # env; the /proc check still reads it), the word of a here-string as a segment of its own (a shell may run it).
+    # Its own words then (GR_CMD, GR_WREAD and GR_WORDS local: a rule before or after this one keeps its reading).
     case "$GR_CMD" in
       *[\<\>]*)
         local P_RD='[<>]' P_NB=$'[! \t]' P_RS=$'[ \t;|&()<>\n"\'`]' lb='{' rp rx q1 rc rr=$GR_CMD rd= tg=
@@ -2786,13 +2786,12 @@ guard_rule_environment_dump() {
               while (i <= n) {
                 c = C[i]
                 if (c != "<" && c != ">") { O[++m] = c; i++; continue }
-                if (m && O[m] == "&") m--
-                else if (m && O[m] == "}") {
+                if (m && O[m] == "}") {
                   j = m - 1; while (j > 0 && O[j] ~ /[A-Za-z0-9_]/) j--
                   if (j > 0 && j < m - 1 && O[j] == "{") m = j - 1
                 } else while (m && O[m] ~ /[0-9]/) m--
                 h = (c == "<" && C[i + 1] == "<" && C[i + 2] == "<")
-                if (c == "<" && C[i + 1] == "<" && (C[i + 2] == "<" || C[i + 2] == "-")) i += 3
+                if (h) i += 3
                 else if ((c == "<" && C[i + 1] ~ /[<>&]/) || (c == ">" && C[i + 1] ~ /[>&|]/)) i += 2
                 else i++
                 while (i <= n && (C[i] == " " || C[i] == "\t")) i++
@@ -2815,14 +2814,12 @@ guard_rule_environment_dump() {
             case "$rr" in *[\<\>]*) ;; *) break;; esac
             rp=${rr%%$P_RD*}; rr=${rr#"$rp"}
             case "$rp" in
-              *'&') rp=${rp%?};;
               *'}') rx=${rp##*"$lb"}; case "$rx" in ?*'}') case "${rx%?}" in *[!A-Za-z0-9_]*) ;; *) rp=${rp%"$lb$rx"};; esac;; esac;;
               *[0-9]) rx=${rp##*[!0-9]}; rp=${rp%"$rx"};;
             esac
             rc=': '
             case "$rr" in
               '<<<'*) rr=${rr#???}; rc=;;
-              '<<-'*) rr=${rr#???};;
               '<<'*|'<>'*|'<&'*|'>>'*|'>|'*|'>&'*) rr=${rr#??};;
               *) rr=${rr#?};;
             esac
@@ -2983,7 +2980,7 @@ guard_rule_environment_dump() {
     # 1 when code of language L (py, js, rb, pl, php, awk) sends the whole environment to an output: inside the
     # arguments of a call that prints or writes, looped over in code that prints, or (pr) anywhere in a program whose
     # value the interpreter prints. Passed on (env=os.environ), tested ("A" in os.environ) or measured (len) it is not.
-    function dumps(p, L, pr,   pre, re, n, j, a, nm, lp, PR, PL) {
+    function dumps(p, L, pr,   pre, re, a, n, j, nm, lp, PR, PL) {
       F = "[^[A-Za-z0-9_.]|$"; PL = ""
       if (L == "py") {
         B = "os[.]environ" (index(p, "import environ") ? "|environ" : ""); F = "[^[A-Za-z0-9_.]|[.](items|keys|values|copy)[(]|$"
@@ -3005,26 +3002,25 @@ guard_rule_environment_dump() {
       # Tested or measured: "NAME" in it, len() of it, Object.keys() of it .length: read as 0.
       if (L == "py") gsub("len[(][ \t]*(" B ")[ \t]*[)]", "0", p)
       if (L == "js") gsub("Object[.]keys[(][ \t]*(" B ")[ \t]*[)][.]length", "0", p)
-      if (L == "py" || L == "js") {
-        re = "[" q D "][A-Za-z0-9_]*(" b b ")?[" q D "][ \t]+(not[ \t]+)?in[ \t]+(" B ")"; a = ""
-        while (match(p, re)) {
-          j = substr(p, RSTART + RLENGTH, 1)
-          a = a substr(p, 1, RSTART - 1) ((j ~ /[A-Za-z0-9_.[(?]/) ? substr(p, RSTART, RLENGTH) : "0")
-          p = substr(p, RSTART + RLENGTH)
-        }
-        p = a p
+      if (L == "py" || L == "js") gsub("[" q D "][A-Za-z0-9_]*(" b b ")?[" q D "][ \t]+(not[ \t]+)?in[ \t]+(" B ")", "0", p)
+      # Passed on: env=, env: or environment= (a word of its own) followed by it, dict( of it, {** or {... of it.
+      re = "(^|[^A-Za-z0-9_$])(env|environment)[ \t]*[=:][ \t]*(dict[(][ \t]*|[{][ \t]*([*][*]|[.][.][.])[ \t]*)?(" B ")"
+      a = ""
+      while (match(p, re)) {
+        j = (substr(p, RSTART, 1) ~ /[A-Za-z0-9_$]/) ? RSTART - 1 : RSTART
+        a = a substr(p, 1, j) "env=0"; p = substr(p, RSTART + RLENGTH)
       }
+      p = a p
       PT = p; PN = split(p, P, "")
       if (pr && whole(p)) return 1
-      # A variable given it whole (at the start of a statement: not env= inside a call) holds it too.
-      for (a = 0; a < 2; a++) {
-        n = ends("(^|[;\n{" q D "])[ \t]*((const|let|var|my|our|local)[ \t]+)?[$%@]?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[^=>~]")
-        for (j = 1; j <= n; j++) {
-          nm = substr(PT, 1, M[j] - 2); sub(/[ \t]*$/, "", nm)
-          if (!match(nm, /[$%@]?[A-Za-z_][A-Za-z0-9_]*$/) || !whole(args(M[j], 0))) continue
-          nm = substr(nm, RSTART); gsub(/[$]/, "[$]", nm)
-          if (!index("|" B "|", "|" nm "|")) B = B "|" nm
-        }
+      # A variable given it whole (at the start of a statement: not env= inside a call) holds it too; a chain (f = e
+      # after e = os.environ) is read in the same pass, in order.
+      n = ends("(^|[;\n{" q D "])[ \t]*((const|let|var|my|our|local)[ \t]+)?[$%@]?[A-Za-z_][A-Za-z0-9_]*[ \t]*=[^=>~]")
+      for (j = 1; j <= n; j++) {
+        nm = substr(PT, 1, M[j] - 2); sub(/[ \t]*$/, "", nm)
+        if (!match(nm, /[$%@]?[A-Za-z_][A-Za-z0-9_]*$/) || !whole(args(M[j], 0))) continue
+        nm = substr(nm, RSTART); gsub(/[$]/, "[$]", nm)
+        if (!index("|" B "|", "|" nm "|")) B = B "|" nm
       }
       # Looped over, in code that prints anything.
       if (L == "py") lp = "for[ \t][^:;\n]*[ \t]in[ \t(]+(" B ")(" F ")|map[(][^;\n]*(" B ")(" F ")"
