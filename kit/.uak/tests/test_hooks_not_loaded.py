@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """UAK-440: a Claude Code session that did not load the project's hooks is told so at its first uak command.
 The mark is by SESSION and has no time bound (amend 2026-12-16): the guard, on every bash, agent and prompt hook call,
-records the payload's session_id in uak-hooks-seen/ of the common git dir; uak looks for the record of its own session,
+records the payload's session_id as a file uak-hooks-seen.ID in the common git dir (no folder of its own: making one
+would start a process); uak looks for the record of its own session,
 CLAUDE_CODE_SESSION_ID (Claude Code gives the Bash tool the same id as its hooks' session_id since 2.1.132, and a
 subagent's Bash and hooks its parent's).
   a_session_without_hooks_is_told_once  CLAUDECODE=1 and a session id, no record: one line on stderr naming the folder,
@@ -16,12 +17,14 @@ subagent's Bash and hooks its parent's).
   an_old_mark_still_counts              a record 10 days (and 10 years) old still counts; the clock is not read (UAK_NOW
                                         anywhere changes nothing)
   a_hooked_peer_does_not_silence_it     a hooked session recording in the same repository does not silence an unhooked one
-  a_link_is_never_written_through       a record, a told file or the folder that is a symbolic link: nothing is written
-                                        through it, the guard's verdict is the same, uak says nothing (it cannot know)
-  marks_do_not_pile_up                  a new session finding more than 256 files removes those untouched for 30 days and
-                                        keeps the others; 256 or fewer, or a session already recorded: nothing removed
-  the_guard_answers_as_before           66 payloads asked of the guard and of the same guard without the block (main's):
-                                        the same exit code, stdout and stderr, and (POSIX) the same programs started
+  a_link_is_never_written_through       a record or a told file that is a symbolic link: nothing is written through it,
+                                        the guard's verdict is the same, uak says nothing (it cannot know)
+  marks_do_not_pile_up                  a new session finding more than 256 records removes those untouched for 30 days
+                                        and keeps the others and every other file of the git dir; 256 or fewer, or a
+                                        session already recorded: nothing removed
+  the_guard_answers_as_before           121 payloads asked of the guard and of the same guard without the block (main's),
+                                        in a fresh repository (first and later calls of a session): the same exit code,
+                                        stdout and stderr, and (POSIX) the same programs started
   other_harnesses_hear_nothing          no CLAUDECODE, another UAK_HARNESS, no session id or one the guard could not have
                                         recorded, uak run by one of the session's own hooks, a project with no Claude
                                         Code hooks, outside Git: no line, no black-box line, the same stdout
@@ -48,7 +51,7 @@ TEXT = ("This Claude Code session did not load the project's hooks (it was start
         "are off): the guard, the subagent caps and the secret refusals are not running. Close it and start Claude Code in ")
 CLEAN = {"CLAUDECODE": "", "CLAUDE_CODE_ENTRYPOINT": "", "CLAUDE_PROJECT_DIR": "", "CLAUDE_CODE_SESSION_ID": "",
          "UAK_HARNESS": "", "UAK_BLACKBOX": ""}
-SEEN = "uak-hooks-seen"
+SEEN = "uak-hooks-seen."
 WINDOWS = os.name == "nt"
 GIT, PUSH, FORCE = "gi" + "t", "pu" + "sh", "--for" + "ce"
 RESET, HARD, RM = "re" + "set", "--ha" + "rd", "r" + "m"
@@ -103,6 +106,15 @@ def common(f):
 
 def gitdir(f):
     return Path(f.r.g(f.worktrees[0], "rev-parse", "--absolute-git-dir").stdout.strip())
+
+
+def mark(f, sid):
+    return common(f) / (SEEN + sid)
+
+
+def marks(f):
+    """The names of the records in the common git dir, without the prefix."""
+    return sorted(p.name[len(SEEN):] for p in common(f).glob(SEEN + "*"))
 
 
 def plain(text):
@@ -168,27 +180,25 @@ def a_session_without_hooks_is_told_once(r):
 
 def a_guard_beat_silences_it(r):
     f = project(r, "hk-beat")
-    seen = common(f) / SEEN
     for kind in ("bash", "prompt", "agent"):
         sid = "s-" + kind
         g = guard(f, kind, payload(kind, sid), CLAUDE_PROJECT_DIR=str(f.worktrees[0]))
         expect(g.returncode == 0 and g.stderr == "", "%s allowed, silent: %s %r" % (kind, g.returncode, g.stderr))
-        mark = seen / sid
-        expect(mark.is_file() and not mark.is_symlink(),
-               "%s recorded its session in the common git dir: %s" % (kind, sorted(p.name for p in seen.glob("*"))))
+        m = mark(f, sid)
+        expect(m.is_file() and not m.is_symlink(), "%s recorded its session in the common git dir: %s" % (kind, marks(f)))
         res = uak(f, sid)
         expect(not warned(res), "%s record silences it: %s" % (kind, res.stderr))
     expect(not bb_lines(f), "no black-box line")
     # The session started in the main checkout (its own hooks), uak run in a task worktree: the same repository's record.
     g = guard(f, "bash", payload("bash", "s-main"), cwd=f.clones[0], CLAUDE_PROJECT_DIR=str(f.clones[0]))
-    expect(g.returncode == 0 and (seen / "s-main").is_file(), "the main checkout's guard records it: " + g.stderr)
+    expect(g.returncode == 0 and mark(f, "s-main").is_file(), "the main checkout's guard records it: " + g.stderr)
     res = uak(f, "s-main")
     expect(not warned(res), "a task worktree of the same repository is not accused: " + res.stderr)
     # A subagent: Claude Code's payload carries the parent's session_id (and its own agent_id); its Bash sees the parent's
     # CLAUDE_CODE_SESSION_ID (seen 2026-12-16 on 2.1.350). Its own call records; it is not told.
     g = guard(f, "bash", payload("bash", "s-parent", agent_id="a6204a4bbbb581aed", agent_type="general-purpose"))
-    expect(g.returncode == 0 and (seen / "s-parent").is_file(), "a subagent's call records its session: " + g.stderr)
-    expect(not (seen / "a6204a4bbbb581aed").exists(), "by the session id, not the agent id")
+    expect(g.returncode == 0 and mark(f, "s-parent").is_file(), "a subagent's call records its session: " + g.stderr)
+    expect(not mark(f, "a6204a4bbbb581aed").exists(), "by the session id, not the agent id")
     res = uak(f, "s-parent")
     expect(not warned(res), "a subagent of a hooked session is not told: " + res.stderr)
     # The hook runs in another folder (the shell moved with cd): the record goes to its project, CLAUDE_PROJECT_DIR.
@@ -196,13 +206,13 @@ def a_guard_beat_silences_it(r):
     elsewhere.mkdir(exist_ok=True)
     g = guard(f, "bash", payload("bash", "s-moved"), cwd=elsewhere, script=str(f.worktrees[0] / ".uak/bin/guard"),
               CLAUDE_PROJECT_DIR=str(f.worktrees[0]))
-    expect(g.returncode == 0 and (seen / "s-moved").is_file(), "CLAUDE_PROJECT_DIR names the project: " + g.stderr)
-    expect(not (elsewhere / SEEN).exists(), "nothing written in the folder the shell moved to")
+    expect(g.returncode == 0 and mark(f, "s-moved").is_file(), "CLAUDE_PROJECT_DIR names the project: " + g.stderr)
+    expect(not list(elsewhere.glob(SEEN + "*")), "nothing written in the folder the shell moved to")
     # No CLAUDE_PROJECT_DIR (another harness, or by hand): the repository of the working directory, from a subfolder too.
     sub = f.worktrees[0] / "src" / "deep"
     sub.mkdir(parents=True, exist_ok=True)
     g = guard(f, "bash", payload("bash", "s-sub"), cwd=sub, script=str(f.worktrees[0] / ".uak/bin/guard"))
-    expect(g.returncode == 0 and (seen / "s-sub").is_file(), "found from a subfolder: " + g.stderr)
+    expect(g.returncode == 0 and mark(f, "s-sub").is_file(), "found from a subfolder: " + g.stderr)
     # A .git file naming a git dir that is gone, or a commondir naming one that is gone: no folder is made there.
     stale = r.scratch / "hk-stale"
     (stale / "a").mkdir(parents=True)
@@ -218,9 +228,9 @@ def a_guard_beat_silences_it(r):
         q.name for q in stale.iterdir()))
     # Spaces around the colon, as another writer of JSON puts them.
     g = guard(f, "bash", None, text='{ "session_id" :  "s-spaced", "tool_name": "Bash", "tool_input": {"command": "ls"}}')
-    expect(g.returncode == 0 and (seen / "s-spaced").is_file(), "spaces around the colon: " + g.stderr)
+    expect(g.returncode == 0 and mark(f, "s-spaced").is_file(), "spaces around the colon: " + g.stderr)
     # Ids the guard records nothing for: other characters, over 64, not a string, an escaped quote, a nested key only.
-    before = sorted(p.name for p in seen.iterdir())
+    before = marks(f)
     bad = ["../../x", "a/b", "a.b", "a b", "s" * 65, "a\\\"b", "ab\u00e9", ""]
     for sid in bad:
         g = guard(f, "bash", payload("bash", sid))
@@ -232,11 +242,11 @@ def a_guard_beat_silences_it(r):
                  '{"tool_name": "Bash", "tool_input": {"command": "echo %s"}, "session_id": "s-late"}' % ("x" * 4200)):
         g = guard(f, "bash", None, text=text)
         expect(g.returncode == 0, "allowed: %r %s" % (text, g.stderr))
-    expect(sorted(p.name for p in seen.iterdir()) == before, "nothing recorded: %r" % sorted(p.name for p in seen.iterdir()))
-    expect(not (common(f).parent / "x").exists() and not (seen.parent / "x").exists(), "no path climbs out")
+    expect(marks(f) == before, "nothing recorded: %r" % marks(f))
+    expect(not (common(f).parent / "x").exists() and not (common(f) / "x").exists(), "no path climbs out")
     longest = "s" * 64
     g = guard(f, "bash", payload("bash", longest))
-    expect((seen / longest).is_file(), "64 characters are recorded")
+    expect(mark(f, longest).is_file(), "64 characters are recorded")
     # The session-start hook named this session in this worktree (uak-live) and no tool call has run yet (a person's
     # own ! command first): not told.
     (gitdir(f) / "uak-live").write_text("s-started 1700000000\n", encoding="utf-8")
@@ -246,13 +256,12 @@ def a_guard_beat_silences_it(r):
     expect(len(warned(res)) == 1, "uak-live naming another session silences nothing: " + res.stderr)
     # A named pipe in place of a record is never opened (a writer would wait for a reader for ever).
     if hasattr(os, "mkfifo"):
-        os.mkfifo(str(seen / "s-fifo"))
+        os.mkfifo(str(mark(f, "s-fifo")))
         g = guard(f, "bash", payload("bash", "s-fifo"))
         expect(g.returncode == 0 and g.stderr == "", "a named pipe: allowed, silent, no wait: %r" % g.stderr)
         expect(not warned(uak(f, "s-fifo")), "and uak, which cannot know, says nothing")
-    # A record that cannot be written (a directory in its place, a file in place of the folder): no message, the same
-    # verdicts.
-    (seen / "s-dir").mkdir()
+    # A record that cannot be written (a directory in its place): no message, the same verdicts.
+    mark(f, "s-dir").mkdir()
     push = " ".join([GIT, PUSH, FORCE, "origin", "main"])
     for env in ({}, {"CLAUDE_PROJECT_DIR": str(f.worktrees[0])}):
         ok = guard(f, "bash", payload("bash", "s-dir"), **env)
@@ -262,30 +271,24 @@ def a_guard_beat_silences_it(r):
         expect(blocked.returncode == 2 and "UAK_GUARD: blocked" in blocked.stderr and SEEN not in blocked.stderr,
                "still blocked, no write error: %s %r" % (blocked.returncode, blocked.stderr))
         expect(prompt.returncode == 0 and prompt.stderr == "", "prompt allowed, silent: %r" % prompt.stderr)
-    g2 = project(r, "hk-nofolder")
-    (common(g2) / SEEN).write_text("not a folder\n", encoding="utf-8")
-    blocked = guard(g2, "bash", payload("bash", "s-x", tool_input={"command": push}))
-    ok = guard(g2, "bash", payload("bash", "s-x"))
-    expect(blocked.returncode == 2 and ok.returncode == 0 and ok.stderr == "", "a file in place of the folder: same verdicts")
-    expect((common(g2) / SEEN).read_text(encoding="utf-8") == "not a folder\n", "and it is left as it was")
+    expect(mark(f, "s-dir").is_dir() and not list(mark(f, "s-dir").iterdir()), "and it is left as it was")
     return "bash, prompt and agent records; worktree; subagent; moved shell; subfolder; refused ids; uak-live; failed writes"
 
 
 def an_old_mark_still_counts(r):
     f = project(r, "hk-old")
-    seen = common(f) / SEEN
     guard(f, "bash", payload("bash", "s-old"))
-    mark = seen / "s-old"
-    expect(mark.is_file(), "recorded")
+    m = mark(f, "s-old")
+    expect(m.is_file(), "recorded")
     ten_days = time.time() - 10 * DAY
-    os.utime(str(mark), (ten_days, ten_days))
+    os.utime(str(m), (ten_days, ten_days))
     res = uak(f, "s-old")
     expect(not warned(res), "a record 10 days old still counts: " + res.stderr)
-    os.utime(str(mark), (1000000000, 1000000000))
+    os.utime(str(m), (1000000000, 1000000000))
     res = uak(f, "s-old", UAK_NOW=str(int(time.time()) + 3650 * DAY))
     expect(not warned(res), "10 years old, and any UAK_NOW: " + res.stderr)
     future = time.time() + 400 * DAY
-    os.utime(str(mark), (future, future))
+    os.utime(str(m), (future, future))
     expect(not warned(uak(f, "s-old", UAK_NOW="1")), "a record from the future counts too")
     # The clock does not make an unrecorded session fresh either.
     for now in ("1", str(int(time.time())), str(int(time.time()) + 10 * DAY)):
@@ -301,7 +304,7 @@ def a_hooked_peer_does_not_silence_it(r):
         guard(f, "bash", payload("bash", "s-peer"), CLAUDE_PROJECT_DIR=str(f.worktrees[0]))
         guard(f, "prompt", payload("prompt", "s-peer"), cwd=f.clones[0], CLAUDE_PROJECT_DIR=str(f.clones[0]))
     (gitdir(f) / "uak-live").write_text("s-peer 1700000000\n", encoding="utf-8")
-    expect((common(f) / SEEN / "s-peer").is_file(), "the peer is recorded")
+    expect(mark(f, "s-peer").is_file(), "the peer is recorded")
     res = uak(f, "s-orchestrator")
     expect(len(warned(res)) == 1, "the unhooked session is told while a hooked peer records: " + res.stderr)
     res = uak(f, "s-peer")
@@ -314,16 +317,14 @@ def a_link_is_never_written_through(r):
     if not can_link(r):
         return "skipped: this system makes no symbolic links (Windows without the privilege)"
     f = project(r, "hk-link")
-    seen = common(f) / SEEN
-    seen.mkdir()
     outside = r.scratch / "hk-link-outside"
     outside.mkdir()
     target = outside / "precious.txt"
     target.write_text("keep me\n", encoding="utf-8")
     old = time.time() - 5 * DAY
     os.utime(str(target), (old, old))
-    os.symlink(str(target), str(seen / "s-linked"))
-    os.symlink(str(outside / "made-by-guard"), str(seen / "s-dangling"))
+    os.symlink(str(target), str(mark(f, "s-linked")))
+    os.symlink(str(outside / "made-by-guard"), str(mark(f, "s-dangling")))
     push = " ".join([GIT, PUSH, FORCE, "origin", "main"])
     for sid in ("s-linked", "s-dangling"):
         for kind in ("bash", "prompt"):
@@ -334,74 +335,73 @@ def a_link_is_never_written_through(r):
     expect(target.read_text(encoding="utf-8") == "keep me\n", "the link's target is not written")
     expect(abs(target.stat().st_mtime - old) < 2, "nor touched")
     expect(not (outside / "made-by-guard").exists(), "a dangling link makes no file")
-    expect((seen / "s-linked").is_symlink() and (seen / "s-dangling").is_symlink(), "the links are left as they were")
+    expect(mark(f, "s-linked").is_symlink() and mark(f, "s-dangling").is_symlink(), "the links are left as they were")
     # uak cannot know whose a link is: it says nothing rather than accuse.
     for sid in ("s-linked", "s-dangling"):
         res = uak(f, sid)
         expect(not warned(res), "a link in place of a record: no line: " + res.stderr)
     # The told file a link: uak makes no file through it and tells nothing.
-    os.symlink(str(outside / "told-by-uak"), str(seen / "s-toldlink.told"))
+    os.symlink(str(outside / "told-by-uak"), str(mark(f, "s-toldlink.told")))
     res = uak(f, "s-toldlink")
     expect(not warned(res) and not (outside / "told-by-uak").exists(), "a told link: nothing through it: " + res.stderr)
-    # The folder a link: the guard records nothing there, the verdicts stay, uak says nothing.
-    g = project(r, "hk-linkdir")
-    away = r.scratch / "hk-link-away"
-    away.mkdir()
-    os.symlink(str(away), str(common(g) / SEEN))
-    for kind in ("bash", "prompt", "agent"):
-        ok = guard(g, kind, payload(kind, "s-in-link"))
-        expect(ok.returncode == 0 and ok.stderr == "", "%s through a linked folder: allowed, silent" % kind)
-    no = guard(g, "bash", payload("bash", "s-in-link", tool_input={"command": push}))
-    expect(no.returncode == 2, "still blocked")
-    expect(list(away.iterdir()) == [], "nothing written into the linked folder: %r" % list(away.iterdir()))
-    res = uak(g, "s-in-link")
-    expect(not warned(res) and list(away.iterdir()) == [], "uak says nothing and writes nothing there: " + res.stderr)
-    return "records, a dangling record, a told file and the folder as links"
+    # The agent hook on a linked record: nothing through it either.
+    ok = guard(f, "agent", payload("agent", "s-dangling"))
+    expect(ok.returncode == 0 and ok.stderr == "" and not (outside / "made-by-guard").exists(), "agent: nothing through")
+    return "records, a dangling record and a told file as links"
 
 
 def marks_do_not_pile_up(r):
     f = project(r, "hk-pile")
-    seen = common(f) / SEEN
-    seen.mkdir()
+    gd = common(f)
     old = time.time() - 40 * DAY
     young = time.time() - 20 * DAY
     for i in range(250):
-        p = seen / ("old-%03d" % i)
+        p = mark(f, "old-%03d" % i)
         p.write_text("", encoding="utf-8")
         os.utime(str(p), (old, old))
-    told = seen / "old-told.told"
+    told = mark(f, "old-told.told")
     told.write_text("", encoding="utf-8")
     os.utime(str(told), (old, old))
-    # Not the pile's own: a folder inside (and what it holds) and a link are left alone.
-    (seen / "inner").mkdir()
-    (seen / "inner" / "old-inside").write_text("", encoding="utf-8")
-    os.utime(str(seen / "inner" / "old-inside"), (old, old))
+    # Not the pile's own: a folder named as a record (and what it holds), a link, any other file of the git dir and a
+    # record's name in a folder below it are left alone.
+    inner = mark(f, "inner")
+    inner.mkdir()
+    (inner / (SEEN + "old-inside")).write_text("", encoding="utf-8")
+    os.utime(str(inner / (SEEN + "old-inside")), (old, old))
+    (gd / "uak-other").write_text("", encoding="utf-8")
+    deep = gd / "info" / (SEEN + "deep")
+    deep.parent.mkdir(exist_ok=True)
+    deep.write_text("", encoding="utf-8")
+    for p in (gd / "uak-other", deep, gd / "HEAD", gd / "config"):
+        os.utime(str(p), (old, old))
+    others = sorted(p.name for p in gd.iterdir() if not p.name.startswith(SEEN))
     linked = can_link(r)
     if linked:
-        os.symlink(str(r.scratch / "nowhere"), str(seen / "old-link"))
+        os.symlink(str(r.scratch / "nowhere"), str(mark(f, "old-link")))
         if os.utime in os.supports_follow_symlinks:   # the link itself 40 days old, as find reads it
-            os.utime(str(seen / "old-link"), (old, old), follow_symlinks=False)
-        (seen / "old-000").unlink()
-    (seen / "old-001").unlink()
+            os.utime(str(mark(f, "old-link")), (old, old), follow_symlinks=False)
+        mark(f, "old-000").unlink()
+    mark(f, "old-001").unlink()
     for i in range(6):
-        p = seen / ("young-%d" % i)
+        p = mark(f, "young-%d" % i)
         p.write_text("", encoding="utf-8")
         os.utime(str(p), (young, young))
-    # 257 files and a session already recorded: nothing removed (no process on its way), its own record touched.
+    # 257 records and a session already recorded: nothing removed (no process on its way), its own record touched.
     guard(f, "bash", payload("bash", "young-0"))
-    expect(len(list(seen.iterdir())) == 257, "a recorded session removes nothing: %d" % len(list(seen.iterdir())))
-    expect(seen.joinpath("young-0").stat().st_mtime > young + DAY, "its own record is touched")
-    # 256 files with a new session's record: nothing removed.
+    expect(len(marks(f)) == 257, "a recorded session removes nothing: %d" % len(marks(f)))
+    expect(mark(f, "young-0").stat().st_mtime > young + DAY, "its own record is touched")
+    # 256 records with a new session's record: nothing removed.
     for name in ("old-002", "old-003"):
-        (seen / name).unlink()
+        mark(f, name).unlink()
     guard(f, "bash", payload("bash", "s-new-1"))
-    expect(len(list(seen.iterdir())) == 256, "256 or fewer: nothing removed: %d" % len(list(seen.iterdir())))
-    # 257 with a new session's record: the files untouched for 30 days go (a told file too), the others stay.
+    expect(len(marks(f)) == 256, "256 or fewer: nothing removed: %d" % len(marks(f)))
+    # 257 with a new session's record: the records untouched for 30 days go (a told file too), the others stay.
     guard(f, "prompt", payload("prompt", "s-new-2"))
-    left = sorted(p.name for p in seen.iterdir())
     keep = {"young-%d" % i for i in range(6)} | {"s-new-1", "s-new-2", "inner"} | ({"old-link"} if linked else set())
-    expect(set(left) == keep, "the old ones are removed, the others stay: %r" % left)
-    expect((seen / "inner" / "old-inside").exists(), "nothing inside a folder there is removed")
+    expect(set(marks(f)) == keep, "the old ones are removed, the others stay: %r" % marks(f))
+    expect((inner / (SEEN + "old-inside")).exists() and deep.exists(), "nothing in a folder below is removed")
+    left = sorted(p.name for p in gd.iterdir() if not p.name.startswith(SEEN))
+    expect(set(others) <= set(left), "every other file of the git dir stays: %r" % sorted(set(others) - set(left)))
     expect(not warned(uak(f, "s-new-1")) and not warned(uak(f, "young-3")), "and still count")
     return "pruned past 256, by 30 days"
 
@@ -461,15 +461,17 @@ def the_guard_answers_as_before(r):
     cases = [("bash", payload("bash", "s-same", tool_input={"command": w}), {}) for w in words]
     cases += [("bash", payload("bash", "s-same-%d" % i, tool_input={"command": w}), {"UAK_TEST_SHORT": "0"})
               for i, w in enumerate(words[18:30])]
+    # Each a session's first call: the record is new (no process may be started to make it).
+    cases += [("bash", payload("bash", "s-first-%d" % i, tool_input={"command": w}), {}) for i, w in enumerate(words)]
     cases += [("prompt", payload("prompt", "s-same", prompt=t), {}) for t in
               ("hello", "please run the tests", "my key is " + "sk-" + "ant-" + "api03-" + "x" * 40, "")]
     cases += [("bash", payload("bash", "s-same", tool_name="Read", tool_input={"file_path": ".env"}), {}),
               ("agent", payload("agent", "s-same"), {}),
               ("agent", {"session_id": "s-same", "hook_event_name": "PreToolUse", "tool_name": "Agent",
                          "tool_input": {"subagent_type": "uak-scout", "prompt": "look"}}, {})]
-    expect(len(cases) >= 60, "at least 60 asked: %d" % len(cases))
-    # The folder and this session's record exist first, as after a session's first call.
-    guard(f, "bash", payload("bash", "s-same"))
+    expect(len(cases) >= 100, "at least 100 asked: %d" % len(cases))
+    # A fresh repository: nothing recorded yet, so the first payload of "s-same" is that session's first call.
+    expect(not marks(f), "a fresh repository: %r" % marks(f))
     shim_dir = None if WINDOWS else shims(r)
     differ, codes = [], []
     for kind, data, extra in cases:
@@ -496,7 +498,7 @@ def the_guard_answers_as_before(r):
     expect(not differ, "answers differ:\n" + "\n".join(differ[:5]))
     expect(codes.count(0) >= 20 and codes.count(2) >= 15, "both verdicts asked: %d allowed, %d blocked" % (
         codes.count(0), codes.count(2)))
-    expect(len(list((common(f) / SEEN).iterdir())) >= 13, "and the guard recorded the sessions meanwhile")
+    expect(len(marks(f)) >= 13 + len(words), "and the guard recorded the sessions meanwhile: %d" % len(marks(f)))
     return "%d payloads: the same answers%s" % (len(cases), "" if WINDOWS else " and the same programs")
 
 
@@ -517,7 +519,7 @@ def other_harnesses_hear_nothing(r):
         expect(not warned(res), "%s: no line: %s" % (what, res.stderr))
         expect(plain(res.stdout) == plain(base.stdout) and res.returncode == base.returncode, "%s: the same output" % what)
     expect(not bb_lines(f), "no black-box line")
-    expect(not (common(f) / SEEN).exists(), "nothing remembered")
+    expect(not marks(f), "nothing remembered: %r" % marks(f))
     # UAK_HARNESS=claude-code is Claude Code: it is told; 64 characters is an id.
     res = uak(f, "s-1", UAK_HARNESS="claude-code")
     expect(len(warned(res)) == 1, "UAK_HARNESS=claude-code is told: " + res.stderr)
@@ -559,15 +561,14 @@ def the_warning_is_in_the_black_box(r):
     expect(len(warned(res)) == 1, "the warning still prints with UAK_BLACKBOX=off: " + res.stderr)
     expect(not bb_lines(off), "and no black-box line: %r" % bb_lines(off))
     expect("BB:" not in res.stdout + res.stderr, "nothing of bb shown: " + res.stdout + res.stderr)
-    # A folder uak cannot write: the sentence each time (it cannot remember), never a black-box line.
+    # A git dir uak cannot write: the sentence each time (it cannot remember), never a black-box line.
     if not WINDOWS and hasattr(os, "geteuid") and os.geteuid() != 0:
         ro = project(r, "hk-bb-ro")
-        (common(ro) / SEEN).mkdir()
-        os.chmod(str(common(ro) / SEEN), 0o555)
+        os.chmod(str(common(ro)), 0o555)
         try:
             one, two = uak(ro, "s-ro"), uak(ro, "s-ro")
         finally:
-            os.chmod(str(common(ro) / SEEN), 0o755)
+            os.chmod(str(common(ro)), 0o755)
         expect(len(warned(one)) == 1 and len(warned(two)) == 1, "said each time: %r %r" % (one.stderr, two.stderr))
         expect(not bb_lines(ro), "and no black-box line: %r" % bb_lines(ro))
     return "one friction line; none when off or when it cannot remember"
