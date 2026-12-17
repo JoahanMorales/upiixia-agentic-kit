@@ -179,8 +179,9 @@ def team_project(base):
     write(root, ".uak/notes.md", "the team's own .uak folder\n")
     write(root, "scripts/build.sh", "#!/bin/sh\necho build\r\n", 0o755)
     write(root, "docs/guide.md", "guide\r\nwith crlf\r\n")
-    write(root, ".gitignore", "node_modules/")                                     # no final newline
-    write(root, ".gitattributes", "*.png binary\n")
+    write(root, ".gitattributes", "*.png binary\n*.js filter=team\n")   # a filter only a user's ~/.gitconfig defines
+    if os.name != "nt" and link(out / "agents-target", root / ".agents"):   # a TRACKED link out of the project where the kit writes
+        (out / "agents-target").mkdir()
     write(root, ".git/hooks/pre-commit", "#!/bin/sh\necho ran > \"$(git rev-parse --git-dir)/own-hook-mark\"\n", 0o755)
     git(root, "add", "-A")
     git(root, "commit", "-q", "-m", "first")
@@ -192,6 +193,9 @@ def team_project(base):
     git(root, "commit", "-q", "-m", "third")
     (root / "scripts/ro.txt").chmod(0o444)
     write(root, "notes-untracked.txt", "mine\n")
+    write(root, ".gitignore", "node_modules/")   # untracked, no final newline: the clone never had it
+    write(base, "home/.gitconfig", "[filter \"team\"]\n\tclean = sh %s home-clean\n\tsmudge = sh %s home-smudge\n"
+          % ((out / "mark.sh").as_posix(), (out / "mark.sh").as_posix()))
     # Programs the project's Git configuration names, and a hook adoption must never trigger: each writes a mark.
     mark = out / "mark.sh"
     write(out, "mark.sh", "#!/bin/sh\necho \"$1\" >> %s\ncat\n" % json.dumps((out / "marks").as_posix()), 0o755)
@@ -203,7 +207,7 @@ def team_project(base):
     write(root, ".git/hooks/post-checkout", "#!/bin/sh\necho post-checkout >> %s\n" % json.dumps((out / "marks").as_posix()), 0o755)
     # Planted where the installer writes: links (one to a file outside, one dangling), a pipe and a folder.
     write(out, "bashrc", "export SAFE=1\n")
-    planted = []
+    planted = ["tracked-link"] if os.path.islink(str(root / ".agents")) else []
     if link(out / "bashrc", root / ".claude/settings.json.uak-new"):
         link(out / "missing", root / ".mcp.json")
         planted.append("links")
@@ -228,8 +232,8 @@ def adopted(pkg, base):
     outside_before = snapshot(out)
     via = base / "team" / "-link José Pérez"
     target = via.name if link(root, via) else root.name
-    r = install(pkg, "--adopt", "--harness", "claude,codex,cursor,gemini", "--", target, cwd=str(base / "team"),
-                env={"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other)})
+    r = install(pkg, "--adopt", "--pilot", "server/", "--harness", "claude,codex,cursor,gemini", "--", target, cwd=str(base / "team"),
+                env={"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "HOME": str(base / "team/home")})
     STATE["adopted"] = dict(root=root, out=out, planted=planted, before=before, cfg=cfg, r=r, other=other,
                             other_before=other_before, outside_before=outside_before, via=target)
     return STATE["adopted"]
@@ -276,6 +280,10 @@ def adoption_changes_no_existing_file(pkg, tmp):
         expect(re.search(r"\.cursor/hooks\.json is not a regular file \(a pipe\)", say), "no sentence for the pipe")
     else:
         detail.append("no FIFO on this system")
+    if "tracked-link" in a["planted"]:
+        expect(re.search(r"\.agents is a link, not a folder: nothing of the kit's was written under it", say), "no sentence for the tracked link")
+    else:
+        detail.append("no tracked link on this system")
     return "%d paths kept, %d new%s" % (len(a["before"]), len(new), ("; " + "; ".join(detail)) if detail else "")
 
 
@@ -331,6 +339,7 @@ def kit_rules_reach_agents_without_editing_agents_md(pkg, tmp):
         expect((root / ".uak" / p).is_file(), ".uak/%s was not written" % p)
     pm = (root / ".uak/PROJECT.md").read_text(encoding="utf-8")
     expect("Plan-Channel: claims" in pm and "Mode: marathon" in pm, "PROJECT.md is not the adopted one")
+    expect("Pilot-Paths: server/" in pm.splitlines(), "the --pilot value is not Pilot-Paths in PROJECT.md")
     last = [l for l in a["r"].stdout.splitlines() if l.strip()][-1]
     expect("bash .uak/bin/uak start" in last, "the last line is not the command that starts the work: %r" % last)
     return "rules reach Claude Code and the others' pointer is a proposal"
@@ -390,7 +399,11 @@ def adoption_refuses_what_it_cannot_do_safely(pkg, tmp):
     wt_main = small_project(base, "main checkout")
     wt = base / "linked worktree"
     git(wt_main, "worktree", "add", "-q", "-b", "side", str(wt))
-    cases.append(("a linked worktree", wt, [], "linked worktree"))
+    cases.append(("a linked worktree", wt, [], "is a linked worktree: adopt the repository from its main checkout"))
+    badpilot = small_project(base, "bad pilot")
+    cases.append(("a --pilot outside the project", badpilot, ["--pilot", "../x/"], "--pilot takes paths"))
+    nopilot = small_project(base, "missing pilot")
+    cases.append(("a --pilot not in the project", nopilot, ["--pilot", "server/"], "which is not in the project"))
     never = small_project(base, "never adopted")
     cases.append(("--update of a project never adopted", never, ["--update"], "was not adopted"))
     detail = []
@@ -470,6 +483,9 @@ def an_interrupted_adoption_resumes(pkg, tmp):
     missing = [p for p in kit_bin if not (root / ".uak/bin" / p).is_file()]
     expect(not missing, "files of the engine are missing after the resume: %s" % missing[:5])
     expect(not [p for p in done if p.endswith(".uak-new")], "the resume wrote a .uak-new")
+    listed = set(l for l in (root / ".uak/installed-files.txt").read_text(encoding="utf-8").splitlines() if l and not l.startswith("#"))
+    new = set(p for p, v in done.items() if v[0] == "f" and p not in before and not p.startswith(".git/"))
+    expect(new <= listed, "installed-files.txt misses files the stopped run placed: %s" % sorted(new - listed)[:5])
     r3 = install(pkg, "--adopt", "--harness", "claude", "--no-mcp", str(root))
     expect(r3.returncode == 2, "a third run did not refuse: rc %d" % r3.returncode)
     third = snapshot(root)

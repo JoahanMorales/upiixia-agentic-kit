@@ -360,7 +360,6 @@ if [ "$ad_update" = yes ]; then
   # The project's .uak whole (no link or special file in it: refused above), so the plain update judges its own files.
   { (cd "$tp" && tar -cf "$ad_work/uak.tar" .uak) && (cd "$ad_c" && tar -xf "$ad_work/uak.tar"); } ||
     ad_refuse "the project's .uak could not be copied into the temporary clone: nothing was written"
-  rm -f "$ad_c/.uak/ADOPTED" "$ad_c/.uak/ADOPTING"   # the clone is updated as a plain install, never adopted again
 else : > "$ad_work/ours"; fi
 LC_ALL=C sort -u "$ad_work/copyin" > "$ad_work/copyin.s"
 ad_pyrun listed "$tp" "$ad_work/copyin.s" > "$ad_work/copyin.ok"
