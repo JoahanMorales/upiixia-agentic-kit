@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797475319
+Updated: 1797475366
 AVAILABLE: (108; last 12) ... UAK-458 UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 
 CLAIMED: UAK-330 UAK-438 UAK-447 
 BLOCKED: -
@@ -19,11 +19,11 @@ UAK-447 | CLAIMED | kit-a91 | until 1797548105
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797465304 | deadline lease/UAK-338/1797465046 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1797465304 | deadline lease/UAK-452/1797465021 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1797475155 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-447 Paths: kit/.uak/bin/uak-coordination#coord_freeze_allowed,#coord_allow_mutate, kit/.uak/bin/uak#new:blo
 - 1797475304 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 Paths: kit/.uak/bin/guard#new:guard_rule_credential_paths, kit/.uak/docs/WHY.md#new:row:UAK-376, kit/.u
 - 1797475319 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797475366 | deadline abandoned/UAK-330.lease/1796658516 | ABANDONED | UAK-330 abandoned: lease expired 13614 min ago; Claim kept, nothing released.
+- 1797475366 | deadline abandoned/UAK-334.rejected/1797468257 | ABANDONED | UAK-334 abandoned: owner kit-a85 not seen for 131 min; Claim kept, nothing released.
+- 1797475366 | deadline abandoned/UAK-438.lease/1797461802 | ABANDONED | UAK-438 abandoned: lease expired 226 min ago; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
