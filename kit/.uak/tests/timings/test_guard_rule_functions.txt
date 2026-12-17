@@ -1,0 +1,3 @@
+# estimate until a CI run measures it: 132 s for the whole file on a slow ARM Linux machine (about 3700 guard calls); on Windows about 460 guard calls
+ci 160
+windows 200

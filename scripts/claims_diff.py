@@ -100,7 +100,12 @@ def normalize(text, base, shas=None):
     for sha, label in (shas or {}).items():
         text = re.sub(r"(?<![0-9a-f])%s[0-9a-f]{0,33}(?![0-9A-Za-z])" % sha[:7], "<SHA %s>" % label, text)
     text = TOKEN.sub("<CKSUM>", AGO.sub("(<AGO>)", TEMP.sub("<TMP>", text.replace("\r\n", "\n"))))
-    return CHECKS.sub("", NARROW.sub("", SUBSTATE.sub("", WHO.sub("", VERSION.sub("<VERSION>", text)))))
+    text = CHECKS.sub("", NARROW.sub("", SUBSTATE.sub("", WHO.sub("", VERSION.sub("<VERSION>", text)))))
+    # UAK-452, the one deliberate difference of the tick: the line it records in DECISIONS.md for an abandoned task and the
+    # scheduler's `info` message to `human` about it, written once per task and cause. Exactly those two shapes; any other
+    # line still differs. The receipt file `deadlines/abandoned-*` is left out in compare().
+    text = re.sub(r"(?m)^- [0-9]+ \| deadline abandoned/[A-Z][A-Z0-9]*-[0-9]+\.(?:lease|rejected)/[0-9]+ \| ABANDONED \| [^\n]*\n", "", text)
+    return re.sub(r"(?m)^- [0-9]+ \| [0-9]+ \| scheduler \| human \| info \| ([A-Z][A-Z0-9]*-[0-9]+) \| \1 \(P[01]\) is abandoned: [^\n]*\n", "", text)
 
 
 def fixture_shas(r, f):
@@ -229,6 +234,8 @@ def compare(old, new):
             import difflib
             d = "\n".join(difflib.unified_diff(out_o.splitlines(), out_n.splitlines(), "before", "now", lineterm=""))
             problems.append("%s: stdout differs\n%s" % (label, d[:1500]))
+        # UAK-452: the receipt of an abandoned task (deadlines/abandoned-ID.CAUSE-EPOCH.md) is written by the new tick only.
+        tree_n = {k: v for k, v in tree_n.items() if not re.fullmatch(r"deadlines/abandoned-[A-Z][A-Z0-9]*-[0-9]+\.(?:lease|rejected)-[0-9]+\.md", k)}
         if tree_o != tree_n:
             only = sorted(set(tree_o) ^ set(tree_n))
             changed = sorted(k for k in set(tree_o) & set(tree_n) if tree_o[k] != tree_n[k])
