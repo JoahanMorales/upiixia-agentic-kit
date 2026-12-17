@@ -639,11 +639,11 @@ def credential_paths_are_refused_in_every_spelling(r):
     n += table(r, "refused-windows", _WINDOWS_REFUSED, "block", credential_reason)
     # The project in the home folder (HOME is the folder above it here): .. reaches the home folder, and the value of
     # HOME is a spelling of it (a path with none of home, users, root or proc in it). Not on Windows, where Git Bash
-    # writes the folder as /c/Users/… and HOME as C:\Users\….
+    # writes the folder as /c/Users/… and HOME as C:\Users\…. The path is quoted: CI's has a space in it.
     if not WINDOWS:
         d = repo(r, "t376-in-home")
         home = d.parent.as_posix()
-        rows = [("cd .. && cat .netrc", "~/.netrc"), ("cat ../.netrc", "~/.netrc"), ("cat %s/.netrc" % home, "~/.netrc"),
+        rows = [("cd .. && cat .netrc", "~/.netrc"), ("cat ../.netrc", "~/.netrc"), ("cat \"%s/.netrc\"" % home, "~/.netrc"),
                 ("cat $PWD/../.netrc", "~/.netrc"), ("cd .. && ls", None)]
         for path in ROW_PATHS:
             got = answers(r, guard_path(r), d, [c for c, _ in rows], path, "in-home", home=home)
