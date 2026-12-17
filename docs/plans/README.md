@@ -174,3 +174,4 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-447-next-says-it.md`](v71-amend-447-next-says-it.md) | Amend: UAK-447 also holds the freeze sentences of `next` and of the tick | written 2026-12-16 |
 | [`v71-amend-376-rule-runner.md`](v71-amend-376-rule-runner.md) | Amend: UAK-376 also closes two holes of the guard's rule runner | written 2026-12-16 |
 | [`v71-amend-438-probe.md`](v71-amend-438-probe.md) | Amend: UAK-438 lands a probe and holds test_parallel_serial.py for a traceback on a hang | written 2026-12-16 |
+| [`v71-amend-377-env-pipe.md`](v71-amend-377-env-pipe.md) | Amend: UAK-377 holds two rows of older guard tests | written 2026-12-16 |
