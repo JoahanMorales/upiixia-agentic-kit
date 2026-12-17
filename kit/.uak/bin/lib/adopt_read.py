@@ -1350,8 +1350,9 @@ def _tests_in(line, cur):
 
 def _lines(text):
     """The lines of a file, split at a line feed only: a U+2028 or a form feed inside a run line is no line end, as YAML
-    reads it (a carriage return before it is white space to every reader of the line)."""
-    return text.split("\n")
+    reads it; a carriage return before the line feed is dropped (a Windows checkout: sh 'make test'\\r would keep its
+    closing quote)."""
+    return [line[:-1] if line.endswith("\r") else line for line in text.split("\n")]
 
 
 def _github(text):
