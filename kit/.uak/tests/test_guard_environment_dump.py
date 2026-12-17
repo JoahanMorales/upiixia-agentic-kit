@@ -138,7 +138,7 @@ DUMPS = [
     ("python3 -c 'import os; os.system(\"env\")'", RUNS_ENV), ("python3 -c 'import subprocess; subprocess.run([\"env\"])'", RUNS_ENV),
     ("python3 -c 'import subprocess; subprocess.run(\"printenv\", shell=True)'", RUNS_ENV),
     ("python3 -c 'import subprocess as s; print(s.check_output([\"printenv\"]))'", RUNS_ENV),
-    ("python3 - <<'EOF'" + NL + "import os" + NL + "os.system('env')" + NL + "EOF", RUNS_ENV),
+    ("python3 - <<'EOF'" + NL + "import os" + NL + "os.system('env')" + NL + "EOF", EXPORTED),
     ("node -e 'require(\"child_process\").execSync(\"env\")'", EXPORTED), ("node -e 'child_process.exec(\"env\")'", EXPORTED),
     ("ruby -e 'puts `env`'", EXPORTED), ("perl -e 'print `env`'", EXPORTED), ("ruby -e 'system(\"env\")'", EXPORTED),
     ("ruby -e 'puts %x(printenv)'", EXPORTED), ("perl -e 'print qx(env)'", EXPORTED),
@@ -156,7 +156,7 @@ DUMPS = [
     ("ruby -e 'puts ENV.keys'", CODE_NAMES), ("php -r 'print_r(array_keys(getenv()));'", CODE_NAMES),
     ("python3 -c 'import os; k = sorted(os.environ); print(k)'", CODE_NAMES),
     # A here-document's body is read as shell when a shell runs it, after it ends, and its command's code otherwise.
-    ("cat <<EOF | bash" + NL + "env" + NL + "EOF", ENV), ("sudo bash <<EOF" + NL + "printenv" + NL + "EOF", ENV),
+    ("cat <<EOF | bash" + NL + "env" + NL + "EOF", ENV), ("nice bash <<EOF" + NL + "printenv" + NL + "EOF", ENV),
     ("cat <<EOF" + NL + "x" + NL + "EOF" + NL + "env", ENV), ("cat <<'A'" + NL + "env" + NL + "A" + NL + "env", ENV),
     ("cat <<-EOF > f" + NL + "\tenv" + NL + "\tEOF" + NL + "set", SHELL),
     # Captured: the sentence names the capture.
