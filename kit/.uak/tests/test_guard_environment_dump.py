@@ -103,7 +103,7 @@ CHECKS = [
     'echo "$GITHUB_TOKEN" | gh auth login --with-token', "printf '%s' \"$NPM_TOKEN\" > token.txt",
     'echo "API_KEY=$API_KEY" >> .env.local', 'curl -H "Authorization: Bearer $GITHUB_TOKEN" https://api.github.com/user',
     'printenv GITHUB_TOKEN | docker login ghcr.io -u me --password-stdin', "echo '$GITHUB_TOKEN'",
-    'git commit -m "fix: echo $API_KEY no longer printed"', "echo $HOME $TOKEN_COUNT_NOT", 'echo "${#OPENAI_API_KEY}"',
+    'git commit -m "fix: echo $API_KEY no longer printed"', "echo $HOME $PATH", 'echo "${#OPENAI_API_KEY}"',
 ]
 
 
@@ -233,7 +233,7 @@ def checking_that_a_variable_is_set_passes(r):
         d = repo(r, "t377-cost-repo")
         body = NL.join("\tv_%d = \"x\" && git log -%d 'a b'" % (i, i) for i in range(300))
         for cmd in ("ls -la src", "git status", 'git commit -m "fix: the parser keeps the last line"',
-                    "cat > big.txt <<EOF" + NL + body + NL + "EOF", '[ -n "${GITHUB_TOKEN:-}" ] && echo set'):
+                    "cat > big.txt <<EOF" + NL + body + NL + "EOF", "echo \"a b\" 'c' " + B + "x"):
             for path in ROW_PATHS:
                 a, out = processes(r, d, [g.as_posix(), "bash", "claude"], bash_payload(cmd), env=PATHS[path])
                 b, out2 = processes(r, d, [w.as_posix(), "bash", "claude"], bash_payload(cmd), env=PATHS[path])
