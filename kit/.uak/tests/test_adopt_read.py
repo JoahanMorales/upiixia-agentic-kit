@@ -1509,7 +1509,7 @@ def a_secret_never_reaches_the_answer(tmp):
             steps(folder)
         text, found = run_clean(folder, label)
         for test in found["tests"]:
-            assert test["hidden"] is ("UAK_HIDDEN" in test["command"]), "%s: `hidden` says what was hidden: %r" % (label, test)
+            assert test.get("hidden") is ("UAK_HIDDEN" in test["command"]), "%s: `hidden` says what was hidden: %r" % (label, test)
         for needle in (s, u, s[4:16], u[3:]):
             assert needle not in text, "%s: a canary is printed:\n%s" % (label, text[:3000])
         for want in wanted:
