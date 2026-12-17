@@ -722,6 +722,161 @@ TESTS += [killed_flush_leaves_no_clone_on_windows, leftover_clone_is_removed_by_
 TESTS += [a_child_the_listing_missed_dies_with_the_tree]
 
 
+# UAK-438. DIAGNOSTIC, Windows only, no effect elsewhere. Runs 49635451597 (windows (20)) and 49661867194 (windows (20)) ended
+# with "Process completed with exit code 2304" (9 x 256, as the earlier 3840 is 15 x 256) inside this file, 5 s after the
+# last KILL of the test's own job tree, with no case reported as failed. The logs do not say what ended the process. These
+# lines print, with the Windows process table (not MSYS), the chain of the test (its own python and every ancestor up to the
+# runner: pid, parent pid, name, alive or the exit code it ended with) and what runs under the test, at each case boundary,
+# right after each kill round, and whenever an ancestor ends (a thread looks every 0.5 s). A "PROBE ... ancestor ended"
+# line with an exit code of signal x 256 names the process and the second it was cut; the cases themselves are untouched.
+# Ruled out (reading start_kill_tree in kit/.uak/bin/hook, and three full-matrix runs of the branch, all green): the hook's kill
+# walk signals only pids listed under the job it started; no process group, no negative pid, no taskkill. So nothing in the
+# kit reaches the step's own shell. Next time: if "ancestor ended" names the step's shell or the runner with the exit code, the
+# runner or the OS ended it; if it names the test's own python, look at what ran under it in the "at that second" table.
+def windows_process_table():
+    """pid -> (parent pid, exe name) from a Toolhelp snapshot of the Windows processes; {} on error."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Entry(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD), ("pid", wintypes.DWORD),
+                    ("heap", ctypes.c_size_t), ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
+                    ("ppid", wintypes.DWORD), ("prio", ctypes.c_long), ("flags", wintypes.DWORD),
+                    ("exe", ctypes.c_wchar * 260)]
+    k32 = ctypes.windll.kernel32
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    for fn in (k32.Process32FirstW, k32.Process32NextW):
+        fn.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    snap = k32.CreateToolhelp32Snapshot(2, 0)
+    table = {}
+    if snap in (None, wintypes.HANDLE(-1).value):
+        return table
+    try:
+        e = Entry()
+        e.size = ctypes.sizeof(Entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(e))
+        while ok:
+            table[int(e.pid)] = (int(e.ppid), e.exe)
+            ok = k32.Process32NextW(snap, ctypes.byref(e))
+    finally:
+        k32.CloseHandle(snap)
+    return table
+
+
+def windows_process_state(pid):
+    """'alive', 'exited CODE' or 'gone' (no such process, or it cannot be opened)."""
+    import ctypes
+    from ctypes import wintypes
+    k32 = ctypes.windll.kernel32
+    k32.OpenProcess.restype = wintypes.HANDLE
+    k32.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.c_void_p]
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    h = k32.OpenProcess(0x1000, False, pid)
+    if not h:
+        return "gone"
+    try:
+        code = wintypes.DWORD()
+        if not k32.GetExitCodeProcess(h, ctypes.byref(code)):
+            return "unreadable"
+        return "alive" if code.value == 259 else "exited %d" % code.value
+    finally:
+        k32.CloseHandle(h)
+
+
+def windows_chain(table=None):
+    """The test's own pid and its ancestors, nearest first, as 'pid<ppid name state' (stops at a missing or repeated pid)."""
+    table = windows_process_table() if table is None else table
+    out, seen, pid = [], set(), os.getpid()
+    while pid in table and pid not in seen and len(out) < 14:
+        seen.add(pid)
+        ppid, name = table[pid]
+        out.append("%d<%d %s %s" % (pid, ppid, name, windows_process_state(pid)))
+        pid = ppid
+    if pid and pid not in seen and pid not in table:
+        out.append("%d (parent not in the table) %s" % (pid, windows_process_state(pid)))
+    return out
+
+
+def windows_below(table=None, limit=30):
+    """What runs under the test's python (any depth): 'pid<ppid name', at most LIMIT of them."""
+    table = windows_process_table() if table is None else table
+    below, frontier = [], {os.getpid()}
+    while frontier and len(below) < limit:
+        nxt = {p for p, (pp, _) in table.items() if pp in frontier and p not in frontier}
+        below += ["%d<%d %s" % (p, table[p][0], table[p][1]) for p in sorted(nxt)]
+        frontier = nxt
+    return below[:limit]
+
+
+def probe_line(tag):
+    """One PROBE line; it never raises, whatever the Windows API says."""
+    if os.name != "nt":
+        return "PROBE %s: only on Windows" % tag
+    try:
+        table = windows_process_table()
+        return "PROBE %s: chain [%s]; below [%s]" % (tag, "; ".join(windows_chain(table)), "; ".join(windows_below(table)))
+    except Exception as exc:  # noqa: BLE001
+        return "PROBE %s: failed (%s: %s)" % (tag, type(exc).__name__, str(exc)[:200])
+
+
+def probed(case, tag_of):
+    """The same case, printing the probe before it and after it (also when it fails)."""
+    import functools
+
+    @functools.wraps(case)
+    def run(r):
+        print(probe_line("%s begins" % tag_of(case)), flush=True)
+        try:
+            return case(r)
+        finally:
+            print(probe_line("%s ends" % tag_of(case)), flush=True)
+    return run
+
+
+def watch_ancestors():
+    """A thread, every 0.5 s: when an ancestor of the test that was alive is not any more, print what the table shows."""
+    import threading
+
+    def look():
+        try:
+            names = {}
+            for entry in windows_chain():
+                if "(parent not in the table)" in entry:
+                    continue   # the end of the chain, not a process of it
+                names[int(re.match(r"\d+", entry).group())] = entry
+            while True:
+                time.sleep(0.5)
+                for pid, entry in list(names.items()):
+                    now = windows_process_state(pid)
+                    if now != "alive":
+                        print("PROBE ancestor ended: %s now %s; %s" % (entry, now, probe_line("at that second")), flush=True)
+                        del names[pid]
+        except Exception as exc:  # noqa: BLE001
+            print("PROBE watcher stopped (%s: %s)" % (type(exc).__name__, str(exc)[:200]), flush=True)
+    threading.Thread(target=look, daemon=True).start()
+
+
+def kill_round_probe(case):
+    """kill_round, then the probe right after it (the kill round of killed_flush_leaves_no_clone_on_windows)."""
+    import functools
+
+    @functools.wraps(case)
+    def run(*args):
+        try:
+            return case(*args)
+        finally:
+            print(probe_line("kill round %s ends" % (args[-1] if args else "?")), flush=True)
+    return run
+
+
+# Only when this file is the program: test_hook_session_start_locks imports it and must see the cases as they are.
+if os.name == "nt" and __name__ == "__main__":
+    kill_round = kill_round_probe(kill_round)
+    TESTS[:] = [probed(t, lambda c: c.__name__) for t in TESTS]
+    watch_ancestors()
+
+
 def main():
     return run_cases(TESTS, "SESSION_START_CLONES", "uak-ss-clones-")
 

@@ -67,6 +67,9 @@ BASE=${UAK_BASE:-main}
 AGENT=${UAK_AGENT:-}
 HUMAN=${UAK_HUMAN:-}
 ROOT= TX= TXROOT= NOW= HANDOVER_ENV_WT=
+# uak-region:begin given-args · the command as given, before any shift: lib/tx.sh transaction prints it to run again (UAK-441)
+UAK_GIVEN_ARGS=(${1+"$@"})  # ${1+…}: bash 3.2 under set -u with no argument
+# uak-region:end given-args
 # uak-region:begin json-after-command
 # UAK-302: `uak next --json` is `uak --json next`. Only next, status, digest (strict flags, no free text) and only a lone last --json:
 # not after `--`, not the value of --task, not with another --json or --json=… before it. Anything else is what it was (the child of json_run too).

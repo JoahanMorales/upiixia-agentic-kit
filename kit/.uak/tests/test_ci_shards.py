@@ -151,13 +151,13 @@ def longest_shard_under_the_bound(r):
         return "no kit source repository here"
     n = lint.windows_shard_count()
     longest = windows_load(lint, n)
-    expect(lint.WINDOWS_BOUND_S == 30 * 60, "the bound is 30 minutes (test_flaky_guard alone took 25 min on Windows): %r" % lint.WINDOWS_BOUND_S)
+    expect(lint.WINDOWS_BOUND_S == 45 * 60, "the bound is 45 minutes (30 until 2026-12-17; test_flaky_guard alone took 25 min on Windows): %r" % lint.WINDOWS_BOUND_S)
     expect(longest <= lint.WINDOWS_BOUND_S, "%d Windows shards: the longest takes %d s, over %d" % (n, longest, lint.WINDOWS_BOUND_S))
     expect(n == 1 or windows_load(lint, n - 1) > lint.WINDOWS_BOUND_S * lint.WINDOWS_MARGIN, "%d is not the smallest count that keeps the margin" % n)
     ci = (REPO / ".github" / "workflows" / "test.yml").read_text(encoding="utf-8")
     m = re.search(r"(?s)\n  windows:.*?timeout-minutes: (\d+)", ci)
-    expect(m is not None and int(m.group(1)) >= 45 and int(m.group(1)) * 60 >= lint.WINDOWS_BOUND_S * 1.4,
-           "the Windows job's timeout (not raised: 45) leaves a clear margin over the bound")
+    expect(m is not None and int(m.group(1)) >= 68 and int(m.group(1)) * 60 >= lint.WINDOWS_BOUND_S * 1.4,
+           "the Windows job's timeout (not lowered: 68) leaves a clear margin over the bound")
     return "%d shards, longest %d s" % (n, longest)
 
 
@@ -328,7 +328,7 @@ def no_file_over_half_the_bound(r):
     expect(len(got) == 1 and "test_ci_shards" in got[0] and "split" in got[0] and "over-half" in got[0], "a file over half the bound is refused: %s" % got)
     expect(lint.timing_problems(["test_ci_shards"], windows=dict(lint.CI_WINDOWS_SECONDS, test_ci_shards=half)) == [], "exactly half passes")
     exc = lint.HALF_BOUND_EXCEPTIONS
-    expect(exc and all(isinstance(why, str) and len(why) > 40 for why in exc.values()), "each exception says why and what follows: %r" % exc)
+    expect(all(isinstance(why, str) and len(why) > 40 for why in exc.values()), "each exception says why and what follows: %r" % exc)
     expect(lint.timing_problems(["test_ci_shards"], windows=win, exceptions={"test_ci_shards": "x" * 50}) == [], "a listed exception passes")
     over = sorted(t for t in lint.ci_tests() if lint.ci_windows_seconds(t) > half)
     expect(sorted(over) == sorted(exc), "the files over half the bound are exactly the excepted ones: over %s, excepted %s" % (over, sorted(exc)))
@@ -510,10 +510,10 @@ def twelfth_shard_when_the_longest_passes_80(r):
         return "no kit source repository here"
     expect(lint.WINDOWS_MARGIN == 0.80, "the margin is 80 %% of the bound: %r" % lint.WINDOWS_MARGIN)
     names = ["test_w%02d" % i for i in range(12)]
-    # Twelve files of 720 s: in 11 shards two share one, 15 + 1440 = 1455 s, 80.8 % (under the old 85 %): a twelfth shard.
-    expect(lint.windows_shard_count(lambda t: 720, names) == 12, "1455 s of 1800 in 11 shards passes 80 %%: %r" % lint.windows_shard_count(lambda t: 720, names))
-    # 700 s: two in a shard is 1415 s, 78.6 %: six shards hold them.
-    expect(lint.windows_shard_count(lambda t: 700, names) == 6, "1415 s stays under 80 %%: %r" % lint.windows_shard_count(lambda t: 700, names))
+    # Twelve files of 1080 s: in 11 shards two share one, 15 + 2160 = 2175 s of 2700, 80.6 % (under the old 85 %): a twelfth shard.
+    expect(lint.windows_shard_count(lambda t: 1080, names) == 12, "2175 s of 2700 in 11 shards passes 80 %%: %r" % lint.windows_shard_count(lambda t: 1080, names))
+    # 1050 s: two in a shard is 2115 s, 78.3 %: six shards hold them.
+    expect(lint.windows_shard_count(lambda t: 1050, names) == 6, "2115 s stays under 80 %%: %r" % lint.windows_shard_count(lambda t: 1050, names))
     n = lint.windows_shard_count()
     longest = windows_load(lint, n)
     expect(longest <= lint.WINDOWS_BOUND_S * 0.80 and windows_load(lint, n - 1) > lint.WINDOWS_BOUND_S * 0.80,
@@ -524,7 +524,7 @@ def twelfth_shard_when_the_longest_passes_80(r):
     report = lint.windows_shard_report()
     k = max(range(n), key=lambda i: (lint.windows_seconds(lint.ci_windows_shards(n)[i]), -i)) + 1
     share = "%.1f %%" % (100.0 * longest / lint.WINDOWS_BOUND_S)
-    expect(report.startswith("%d Windows shards (%d jobs" % (n, jobs)) and "windows (%d): %d of 1800 s, %s" % (k, longest, share) in report,
+    expect(report.startswith("%d Windows shards (%d jobs" % (n, jobs)) and "windows (%d): %d of %d s, %s" % (k, longest, lint.WINDOWS_BOUND_S, share) in report,
            "the report names the longest shard and its share: %r" % report)
     out = subprocess.run([sys.executable, str(REPO / "scripts" / "kit_lint.py"), "--windows-report"],
                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)

@@ -4156,75 +4156,40 @@ def detect_project(server, root):
     """What the first screen says it found (UAK-159): the folder's own facts, from local files and Git only, never the
     network and never a write. repo: "new" (no commit yet) or "existing"; hooks: the manager that owns the hooks (the
     kit's checks are called from it, doctor's own list: .husky, lefthook, .pre-commit-config.yaml); ci; tests (the
-    command the project already runs); stack (one of STACKS, "" when unknown)."""
+    command the project already runs); stack (one of STACKS, "" when unknown). A reading that failed (UAK-334) adds
+    `incomplete`, the reader's words for the parts it could not read ("reader" when the reader itself failed), and
+    never says "new" for a repository it could not read: repo is then "" (unknown)."""
     root = Path(root)
-
-    def text(name, limit=65536):
-        try:
-            path = root / name
-            if path.is_file() and not path.is_symlink():
-                return path.read_text(encoding="utf-8", errors="replace")[:limit]
-        except OSError:
-            pass
-        return ""
-
-    found = {"repo": "new", "commits": 0, "hooks": "", "ci": "", "tests": "", "stack": "", "kit_files": kit_file_counts(server)}
+    blank = {"repo": "new", "commits": 0, "hooks": "", "ci": "", "tests": "", "stack": ""}
+    found = dict(blank, kit_files=kit_file_counts(server))
+    unread = []
+    # UAK-334: the facts come from the one read-only reader of an existing project (lib/adopt_read.py).
     try:
-        counted = server.planning.git(server.identity_run, root, "rev-list", "--count", "HEAD", timeout=10)
-        found["commits"] = int((counted.stdout or "0").strip() or 0) if counted.returncode == 0 else 0
-    except (OSError, ValueError, subprocess.SubprocessError):
-        pass
+        spec = importlib.util.spec_from_file_location("uak_adopt_read", Path(__file__).with_name("adopt_read.py"))
+        reader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reader)
+        seen = reader.read(root) if root.is_dir() else None
+        if seen:
+            unread = list(seen.get("incomplete") or [])
+            found["commits"] = seen["commits"]
+            found["hooks"] = seen["hooks"]["manager"] or ("git hooks of its own" if seen["hooks"]["own"] else "")
+            found["ci"] = {"github": "GitHub Actions", "gitlab": "GitLab CI", "circleci": "CircleCI", "jenkins": "Jenkins",
+                           "azure": "Azure Pipelines"}[seen["ci"][0]["kind"]] if seen["ci"] else ""
+            found["tests"] = seen["tests"][0]["command"] if seen["tests"] else ""
+            stack = next((m["stack"] for m in seen["modules"] if m["stack"]), "") or reader._manifest(str(root), "", "npm")[1]
+            found["stack"] = {"fastapi": "fastapi-react"}.get(stack, stack)
+            if found["stack"] not in STACKS:
+                found["stack"] = ""
+    except Exception:  # noqa: BLE001 - a stranger's project never breaks the page; the page is told it was not read
+        found.update(blank)
+        unread = ["reader"]
     found["repo"] = "existing" if found["commits"] else "new"
+    if unread:
+        found["incomplete"] = unread
+        if "repository" in unread or "reader" in unread:
+            found["repo"] = ""
     found["harness"] = [h for h, folder in (("claude", ".claude"), ("codex", ".codex"), ("cursor", ".cursor"), ("gemini", ".gemini"))
                         if (root / folder).is_dir() and not (root / folder).is_symlink()]
-    if (root / ".husky").is_dir():
-        found["hooks"] = "husky"
-    elif (root / "lefthook.yml").is_file() or (root / "lefthook.yaml").is_file():
-        found["hooks"] = "lefthook"
-    elif (root / ".pre-commit-config.yaml").is_file():
-        found["hooks"] = "pre-commit"
-    workflows = root / ".github/workflows"
-    if workflows.is_dir() and any(workflows.glob("*.y*ml")):
-        found["ci"] = "GitHub Actions"
-    else:
-        for name, label in ((".gitlab-ci.yml", "GitLab CI"), (".circleci/config.yml", "CircleCI"), ("Jenkinsfile", "Jenkins"),
-                            ("azure-pipelines.yml", "Azure Pipelines")):
-            if (root / name).is_file():
-                found["ci"] = label
-                break
-    package = text("package.json")
-    python = (text("pyproject.toml") + text("requirements.txt") + text("setup.cfg")).lower()
-    try:
-        scripts = json.loads(package).get("scripts") if package else None
-    except ValueError:
-        scripts = None
-    test = scripts.get("test") if isinstance(scripts, dict) else None
-    if isinstance(test, str) and test.strip() and "no test specified" not in test:
-        found["tests"] = "npm test"
-    elif "pytest" in python or (root / "pytest.ini").is_file() or (root / "tox.ini").is_file() or \
-            ((root / "tests").is_dir() and any((root / "tests").glob("test_*.py"))):
-        found["tests"] = "pytest"
-    elif (root / "go.mod").is_file():
-        found["tests"] = "go test ./..."
-    elif (root / "Cargo.toml").is_file():
-        found["tests"] = "cargo test"
-    elif (root / "pom.xml").is_file():
-        found["tests"] = "mvn test"
-    elif re.search(r"(?m)^test:", text("Makefile")):
-        found["tests"] = "make test"
-    lowered = package.lower()
-    if '"expo"' in lowered:
-        found["stack"] = "expo"
-    elif '"next"' in lowered:
-        found["stack"] = "nextjs"
-    elif (root / "go.mod").is_file():
-        found["stack"] = "go"
-    elif (root / "manage.py").is_file() or "django" in python:
-        found["stack"] = "django"
-    elif "spring" in (text("pom.xml") + text("build.gradle") + text("build.gradle.kts")).lower():
-        found["stack"] = "spring-boot"
-    elif "fastapi" in python:
-        found["stack"] = "fastapi-react"
     return found
 
 
