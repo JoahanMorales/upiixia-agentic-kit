@@ -30,18 +30,21 @@
 # .claude/settings.json only as a proposal, and the sentence says the guard is NOT active until it is applied.
 # Then the CI step (adopt_ci.sh: the workflow without the product checks, the secret scan of tracked files), the own check
 # (adopt_checks.sh: the project's test command, never one whose value the reader hid, UAK_HIDDEN; bounded by
-# --check-timeout, 300 s by default, its process tree ended past it; with a reduced environment, an allow-list below; skipped
-# by --no-check; cut or skipped, the output and ADOPTION.md say UNVERIFIED, never passed), and the writer
-# (adopt_write.py: PROJECT.md, MAP.md, OWNERS.md, ADOPTION.md). Git config: only uak.* keys, and core.hooksPath=.uak/githooks
-# only when the project has no hook of any kind.
-# Interrupted: .uak/ADOPTING (written first, removed last) lists every file placed; a second run takes them as the kit's
-# when their bytes are the kit's (for every decision a listed file is not the project's: it is left out of the clone and
-# its reading), writes the four files again from its own reading, and finishes, so they are byte for byte those of an
-# adoption never stopped of the same commit. A run stopped after .uak/ADOPTED is finished the same way. A third run is
-# refused (already adopted) and changes nothing.
+# --check-timeout, 300 s by default; run in a process group of its own, which is ended past the bound, at the end of the
+# check and on INT or TERM; with a reduced environment, an allow-list below; skipped by --no-check; cut or skipped, the
+# output and ADOPTION.md say UNVERIFIED, never passed), and the writer (adopt_write.py: PROJECT.md, MAP.md, OWNERS.md,
+# ADOPTION.md). Git config: only uak.* keys, and core.hooksPath=.uak/githooks only when the project has no hook of any kind.
+# Interrupted: .uak/ADOPTING (written first, removed last) holds one line per file placed, "SHA256  PATH", the sha of the
+# bytes written, added after the file. It is evidence, never truth: a second run takes a listed file for the kit's only
+# when its bytes are still exactly those, its path plainly relative, inside the project, out of .git and reached with no
+# link, and this run places that path with those very bytes (or writes it from its own reading); every other line is
+# ignored, and said. Such files are left out of the clone and its reading; the run writes the four files again from its
+# own reading and finishes, so they are byte for byte those of an adoption never stopped of the same commit. A run
+# stopped after .uak/ADOPTED is finished the same way. A third run is refused (already adopted) and changes nothing.
 # --update (a project with .uak/ADOPTED): the engine folders are replaced as the plain update does (local patches saved,
-# UAK-259); a file adoption placed is replaced only when its bytes are still the ones it placed (.uak/adopt/installed.sha),
-# else the new version is a proposal; the proposals are written again; no team file is touched.
+# UAK-259, and said); a file adoption placed is replaced only when its bytes are still the sha recorded in
+# .uak/adopt/installed.sha, else it is the team's and the new version is a proposal; the proposals are written again.
+# installed-files.txt and installed.sha list a path only while its file has the bytes the kit wrote there.
 # UAK_ADOPT_FAIL_AT=copy:N stops the run after N copied files, =patch|config|check|write|adopted after that step (the
 # tests' interruption).
 # A library when sourced (test_libraries_set_u loads every lib/*.sh): the work runs only when the file is executed.
@@ -66,53 +69,21 @@ for ad_v in $(env | sed -n 's/^\(GIT_[A-Za-z0-9_]*\)=.*/\1/p'); do unset "$ad_v"
 # commands read but never run from (rev-parse, clone --local, config, diff --no-index and apply outside any repository).
 ad_git() { GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 GIT_OPTIONAL_LOCKS=0 \
   git -c core.fsmonitor= -c core.autocrlf=false "$@"; }
-# The project's own check runs under a bound with no `timeout` program (macOS has none): in the background, polled, and
-# past the bound it and every process under it are ended, as the hook's start_kill_tree ends its jobs (bin/hook: the
-# tree is listed before the first signal, as a killed parent hides its children; on Git Bash each listed process is
-# stopped first and the listing repeated, UAK-221; never a process group nor PID 0).
-ad_children() { # PID: its direct children (Git Bash's ps may put a flag letter before the PID)
-  { ps -A -o pid= -o ppid= 2>/dev/null || ps -e 2>/dev/null; } |
-    awk -v p="$1" '{ a = $1; b = $2; if (a !~ /^[0-9]+$/) { a = $2; b = $3 } } a ~ /^[0-9]+$/ && b == p { print a }'
-}
-ad_tree() { _t=$1; printf '%s\n' "$1"; for _c in $(ad_children "$_t"); do ad_tree "$_c"; done; }
-ad_kill_tree() {
-  _pids=$(ad_tree "$1") _win= _n=0
-  case "${OSTYPE:-}" in msys*|cygwin*) _win=1;; esac
-  if [ -n "$_win" ]; then
-    for _p in $_pids; do kill -STOP "$_p" 2>/dev/null; done
-    while [ "$_n" -lt 10 ]; do
-      _more=
-      for _p in $_pids; do for _c in $(ad_children "$_p"); do
-        case " $(printf '%s ' $_pids)" in *" $_c "*) ;; *) _more="$_more $_c";; esac; done; done
-      [ -n "$_more" ] || break
-      for _p in $_more; do kill -STOP "$_p" 2>/dev/null; done
-      _pids="$_pids $_more" _n=$((_n + 1))
-    done
-    # A Windows program a listed one started (npm's cmd.exe and node.exe) is not in Git Bash's ps: taskkill /T ends the
-    # Windows tree under each listed process, as smoke-init.sh's smoke_stop does.
-    for _p in $_pids; do
-      _w=$(cat "/proc/$_p/winpid" 2>/dev/null) || _w=
-      [ -z "$_w" ] || MSYS_NO_PATHCONV=1 taskkill /F /T /PID "$_w" >/dev/null 2>&1 || :
-    done
-  fi
-  for _p in $_pids; do kill -TERM "$_p" 2>/dev/null; done
-  [ -z "$_win" ] || for _p in $_pids; do kill -CONT "$_p" 2>/dev/null; done
-  sleep 1
-  for _p in $_pids; do ! kill -0 "$_p" 2>/dev/null || kill -KILL "$_p" 2>/dev/null; done
-  return 0
-}
+# The project's own check runs through ad.py's launcher (below): bounded with no `timeout` program (macOS has none), in a
+# process group of its own (Windows: a job), ended whole past the bound, at the end of the check (a server the test left
+# running) and on INT or TERM. A walk by parent links missed a loop behind a double fork (review of UAK-335, round 2).
+# The launcher runs in the background so that this shell's trap runs at once: `wait` returns on a trapped signal.
 ad_job=
-ad_bounded() { # SECONDS OUT ERR CMD...: its exit code, or 124 when the bound ended it. Its output goes to OUT and ERR
-  # (never by a redirection of this function: an interruption's sentence goes to this run's own standard error)
-  _lim=$1 _out=$2 _err=$3 _began=$SECONDS _polls=0; shift 3
-  "$@" > "$_out" 2> "$_err" < /dev/null &
+ad_bounded() { # SECONDS OUT ERR STATUS NAMES CMD...: its exit code, or 124 when the bound ended it
+  "$ad_py" -I "$ad_work/ad.py" launch "$@" < /dev/null &
   ad_job=$!
-  while kill -0 "$ad_job" 2>/dev/null; do
-    if [ $((SECONDS - _began)) -ge "$_lim" ]; then ad_kill_tree "$ad_job"; wait "$ad_job" 2>/dev/null; ad_job=; return 124; fi
-    if [ "$_polls" -lt 10 ]; then sleep 0.2 2>/dev/null || sleep 1; else sleep 1; fi
-    _polls=$((_polls + 1))
-  done
   wait "$ad_job"; _rc=$?; ad_job=; return "$_rc"
+}
+ad_end_job() { # INT or TERM while the check runs: the launcher ends the group and exits (KILL after 15 s, never more)
+  _n=0
+  kill -TERM "$ad_job" 2>/dev/null
+  while kill -0 "$ad_job" 2>/dev/null && [ "$_n" -lt 75 ]; do sleep 0.2 2>/dev/null || sleep 1; _n=$((_n + 1)); done
+  kill -KILL "$ad_job" 2>/dev/null; wait "$ad_job" 2>/dev/null; ad_job=
 }
 
 USAGE='Usage: bash install.sh --adopt [--pilot PATHS] [--harness claude,codex,cursor,gemini] [--no-mcp|--mcp] [--check-timeout SECONDS|--no-check] [--update] TARGET'
@@ -163,13 +134,19 @@ if [ -e "$tp/.uak" ] && [ ! -d "$tp/.uak" ]; then ad_refuse "$(ad_clean "$tp")/.
 ad_work=$(mktemp -d "${TMPDIR:-/tmp}/uak-adopt.XXXXXX") || ad_refuse "no temporary folder could be made: nothing was written"
 ad_work=$(cd -P "$ad_work" && pwd -P) || exit 2
 trap 'rm -rf "$ad_work"' EXIT
-# Interrupted while the project's own check runs: the check and every process it started go too (none is left behind).
-trap '[ -z "$ad_job" ] || ad_kill_tree "$ad_job"; printf "adopt: interrupted; the project is as it was, or the next run of the same command finishes it\n" >&2; exit 130' INT TERM
+# Interrupted while the project's own check runs: its process group goes too (ad_end_job).
+ad_interrupted() {
+  _how=
+  if [ -n "$ad_job" ]; then ad_end_job; ad_smoke_rec; _how="the project's own check was stopped with its process group; "; fi
+  printf 'adopt: interrupted; %sthe project is as it was, or the next run of the same command finishes it\n' "$_how" >&2; exit 130
+}
+trap ad_interrupted INT TERM
 mkdir -p "$ad_work/tpl" "$ad_work/gen" "$ad_work/wf" || exit 2
-: > "$ad_work/props"; : > "$ad_work/said"; : > "$ad_work/placed"; : > "$ad_work/blocked"
+: > "$ad_work/props"
 cat > "$ad_work/ad.py" <<'PYEOF'
 import hashlib, json, os, re, stat, sys
-sys.stdout.reconfigure(newline="\n")   # Windows: the shell reads these lines; a CR would end up in every value
+# Windows: the shell reads these lines; a CR would end up in every value. A name the console cannot show is replaced.
+sys.stdout.reconfigure(newline="\n", errors="replace")
 
 def load(p):
     try:
@@ -182,24 +159,39 @@ def word(s):
     return re.sub(r"[^A-Za-z0-9_.-]", "", str(s))[:40]
 
 def safe_rel(rel):
-    return rel and not rel.startswith("/") and "\\" not in rel and not any(c in ("", ".", "..") for c in rel.split("/")) \
-        and not any(ord(ch) < 32 for ch in rel)
+    """A plainly relative path: not absolute (no /, no drive letter), no empty, . or .. part, no backslash, no control
+    character, not .git nor under it (any case: Windows and macOS folders ignore it)."""
+    return bool(rel) and not rel.startswith("/") and "\\" not in rel and ":" not in rel \
+        and not any(c in ("", ".", "..") for c in rel.split("/")) and not any(ord(ch) < 32 or ord(ch) == 127 for ch in rel) \
+        and rel.split("/")[0].lower() != ".git"
 
-def regular(root, rel):
-    """REL is a regular file of ROOT reached with no link on the way."""
+def kind(root, rel):
+    """reg: REL is a regular file of ROOT reached with no link on the way; missing; link (a link at REL or on the way);
+    other (a folder, a pipe, a file where a folder is on the way)."""
     p = root
     parts = rel.split("/")
     for i, c in enumerate(parts):
         p = os.path.join(p, c)
         try:
             st = os.lstat(p)
+        except FileNotFoundError:
+            return "missing"
         except OSError:
-            return False
+            return "other"
         if stat.S_ISLNK(st.st_mode):
-            return False
+            return "link"
         if i < len(parts) - 1 and not stat.S_ISDIR(st.st_mode):
-            return False
-    return stat.S_ISREG(st.st_mode)
+            return "other"
+    return "reg" if stat.S_ISREG(st.st_mode) else "other"
+
+def regular(root, rel):
+    """REL is a regular file of ROOT reached with no link on the way."""
+    return kind(root, rel) == "reg"
+
+def inside(root, rel):
+    """ROOT/REL, every link resolved, is still under ROOT."""
+    top = os.path.realpath(root)
+    return os.path.realpath(os.path.join(root, rel)).startswith(top.rstrip(os.sep) + os.sep)
 
 def sha(path):
     h = hashlib.sha256()
@@ -207,6 +199,28 @@ def sha(path):
         for b in iter(lambda: f.read(65536), b""):
             h.update(b)
     return h.hexdigest()
+
+def clean(s):
+    return re.sub(r"[\x00-\x1f\x7f]", "?", s)
+
+def records(path):
+    """SHA<TAB>PATH lines, the last one of a path wins."""
+    out = {}
+    try:
+        with open(path, encoding="utf-8", errors="surrogateescape") as f:
+            for line in f:
+                h, _, rel = line.rstrip("\n").partition("\t")
+                if re.fullmatch(r"[0-9a-f]{64}", h) and rel:
+                    out.pop(rel, None)
+                    out[rel] = h
+    except OSError:
+        pass
+    return out
+
+def kit_file(root, rel, h):
+    """The journal's or installed.sha's claim that REL is the kit's, checked: a plainly relative path inside ROOT, a
+    regular file reached with no link, whose bytes now have exactly the sha256 H the kit recorded when it wrote them."""
+    return safe_rel(rel) and kind(root, rel) == "reg" and inside(root, rel) and sha(os.path.join(root, rel)) == h
 
 def listed(path):
     out = []
@@ -336,19 +350,358 @@ elif cmd == "facts":
     with open(out, "w", encoding="utf-8") as f:
         json.dump({"pilot": pilot if pilot not in ("", "-") else None, "proposals": proposals, "check": check, "ci": ci,
                    "secrets": secrets}, f)
-elif cmd == "ours":   # ROOT LIST SHAFILE: the listed files whose bytes are still the ones adoption placed
+elif cmd == "ours":   # ROOT LIST SHAFILE: SHA<TAB>PATH of the listed files whose bytes are still the ones adoption placed
     root = sys.argv[2]
     rec = {}
     try:
-        with open(sys.argv[4], encoding="utf-8") as f:
+        with open(sys.argv[4], encoding="utf-8", errors="surrogateescape") as f:
             for line in f:
-                h, _, rel = line.rstrip("\n").partition("  ")
-                rec[rel] = h
+                h, _, rel = line.rstrip("\r\n").partition("  ")
+                if re.fullmatch(r"[0-9a-f]{64}", h):
+                    rec[rel] = h
     except OSError:
         pass
     for rel in listed(sys.argv[3]):
-        if rel in rec and regular(root, rel) and sha(os.path.join(root, rel)) == rec[rel]:
-            print(rel)
+        if rel in rec and kit_file(root, rel, rec[rel]):
+            print("%s\t%s" % (rec[rel], rel))
+elif cmd == "journal":   # ROOT ADOPTING: each line of the journal, judged (the last line of a path wins)
+    # ok<TAB>SHA<TAB>PATH: the file is there with the bytes the kit recorded; changed<TAB>SHA<TAB>PATH: other bytes now (the
+    # team's); bad<TAB>-<TAB>-: a line this run does not trust (no sha, a path out of the project, in .git, through a link).
+    # A path with no file is not said: the kit never placed it, or it was removed.
+    root, last, bad = sys.argv[2], {}, 0
+    try:
+        with open(sys.argv[3], encoding="utf-8", errors="surrogateescape") as f:
+            for line in f:
+                line = line.rstrip("\r\n")
+                if not line.strip() or line.startswith("#"):
+                    continue
+                m = re.fullmatch(r"([0-9a-f]{64})  (.+)", line)
+                if not m or not safe_rel(m.group(2)):
+                    bad += 1
+                    continue
+                last.pop(m.group(2), None)
+                last[m.group(2)] = m.group(1)
+    except OSError:
+        pass
+    for rel, h in last.items():
+        k = kind(root, rel)
+        if k == "missing":
+            continue
+        if k != "reg" or not inside(root, rel):
+            bad += 1
+        elif sha(os.path.join(root, rel)) == h:
+            print("ok\t%s\t%s" % (h, rel))
+        else:
+            print("changed\t%s\t%s" % (h, rel))
+    for _ in range(bad):
+        print("bad\t-\t-")
+elif cmd == "trust":   # JOURNAL.ok WANT GENERATED...: a journal line stays the kit's only for a path this run places with
+    # those very bytes (WANT: PATH<TAB>SOURCE), or for a file adoption writes from its own reading (GENERATED)
+    want = {}
+    with open(sys.argv[3], encoding="utf-8", errors="surrogateescape") as f:
+        for line in f:
+            rel, _, src = line.rstrip("\n").partition("\t")
+            want[rel] = src
+    gen = set(sys.argv[4:])
+    for rel, h in records(sys.argv[2]).items():
+        ok = rel in gen or (rel in want and os.path.isfile(want[rel]) and sha(want[rel]) == h)
+        print("%s\t%s\t%s" % ("ok" if ok else "bad", h, rel))
+elif cmd == "place":   # ROOT WANT MINE JOURNAL|- RECORD PROPS STOP: every file the project should get, placed or proposed
+    root, wantf, minef, jpath, recf, propf, stopf = sys.argv[2:9]
+    mine = set(records(minef))
+    fail = os.environ.get("UAK_ADOPT_FAIL_AT", "")
+    umask = os.umask(0)
+    os.umask(umask)
+    blocked, same, count = set(), [], 0
+    GUARD = {".claude/settings.json": "Claude Code", ".claude": "Claude Code", ".codex/hooks.json": "Codex", ".codex": "Codex",
+             ".cursor/hooks.json": "Cursor", ".cursor": "Cursor", ".gemini/settings.json": "Gemini CLI", ".gemini": "Gemini CLI"}
+    guard = lambda rel: (", so the guard of the kit is NOT active in " + GUARD[rel]) if rel in GUARD else ""
+
+    def what(p):
+        try:
+            st = os.lstat(p)
+        except OSError:
+            return "a special file"
+        m = st.st_mode
+        return "a link" if stat.S_ISLNK(m) else "a folder" if stat.S_ISDIR(m) else "a pipe" if stat.S_ISFIFO(m) \
+            else "a file" if stat.S_ISREG(m) else "a special file"
+
+    def stop(msg):
+        sys.stdout.flush()
+        with open(stopf, "w", encoding="utf-8") as s:
+            s.write(msg)
+        sys.exit(4)
+
+    def blocker(rel):   # the first folder on the way that is a link or not a folder
+        cur = root
+        parts = rel.split("/")[:-1]
+        for i, c in enumerate(parts):
+            cur = os.path.join(cur, c)
+            try:
+                st = os.lstat(cur)
+            except FileNotFoundError:
+                return None
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISDIR(st.st_mode):
+                return "/".join(parts[:i + 1])
+        return None
+
+    def put(src, path):   # a new file (O_EXCL: never through a link, never over anything), the source's bytes
+        with open(src, "rb") as f:
+            data = f.read()
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+        fd = os.open(path, flags, 0o666)
+        try:
+            view = memoryview(data)
+            while view:
+                view = view[os.write(fd, view):]
+        finally:
+            os.close(fd)
+        if os.access(src, os.X_OK) and os.name != "nt":
+            os.chmod(path, os.stat(path).st_mode | (0o111 & ~umask))
+        return hashlib.sha256(data).hexdigest()
+
+    with open(recf, "a", encoding="utf-8", newline="\n", errors="surrogateescape") as rec, \
+            open(propf, "a", encoding="utf-8", newline="\n", errors="surrogateescape") as props, \
+            open(wantf, encoding="utf-8", errors="surrogateescape") as wf:
+        for line in wf:
+            rel, _, src = line.rstrip("\n").partition("\t")
+            b = blocker(rel)
+            if b is not None:
+                if b not in blocked:
+                    blocked.add(b)
+                    print("  ! %s is %s, not a folder: nothing of the kit's was written under it, and adoption never writes "
+                          "through a link%s" % (clean(b), what(os.path.join(root, b)), guard(b)))
+                continue
+            p = os.path.join(root, rel)
+            try:
+                st = os.lstat(p)
+            except FileNotFoundError:
+                st = None
+            if st is None:
+                try:
+                    os.makedirs(os.path.dirname(p), exist_ok=True)
+                    h = put(src, p)
+                except OSError:
+                    stop("%s could not be written (disk full, or no right to write there?)" % clean(rel))
+                # The file first, then its line: a cut between the two only makes the kit forget a file it placed (the
+                # next run takes it for the team's), never claim one it did not.
+                if jpath != "-":
+                    with open(jpath, "a", encoding="utf-8", newline="\n", errors="surrogateescape") as j:
+                        j.write("%s  %s\n" % (h, rel))
+                rec.write("%s\t%s\n" % (h, rel))
+                rec.flush()
+                count += 1
+                if fail == "copy:%d" % count:
+                    stop("UAK_ADOPT_FAIL_AT=copy:%d" % count)
+            elif stat.S_ISREG(st.st_mode):
+                h = sha(src)
+                if sha(p) == h:
+                    if rel in mine:
+                        rec.write("%s\t%s\n" % (h, rel))
+                    else:
+                        same.append(rel)
+                elif rel in mine:   # the kit's own file, its bytes still the ones it recorded: the new version
+                    tmp = "%s.uak-adopt.%d" % (p, os.getpid())
+                    try:
+                        put(src, tmp)
+                        if kind(root, rel) != "reg":
+                            raise OSError("not a regular file any more")
+                        os.replace(tmp, p)
+                    except OSError:
+                        try:
+                            os.unlink(tmp)
+                        except OSError:
+                            pass
+                        stop("%s could not be replaced" % clean(rel))
+                    rec.write("%s\t%s\n" % (h, rel))
+                else:
+                    props.write("%s\t%s\n" % (rel, src))
+            else:
+                print("  ! %s is not a regular file (%s): it was not read or changed, and the kit's version of it was not "
+                      "written%s" % (clean(rel), what(p), guard(rel)))
+    if same:
+        print("  ~ %d file(s) the kit places are here already with the kit's exact bytes, and no record of this adoption says "
+              "it placed them (a .uak/ADOPTING removed, or copied by hand): kept as yours and not listed in "
+              ".uak/installed-files.txt, so no update of the kit replaces them; this is safe: nothing was changed" % len(same))
+elif cmd == "jadd":   # JOURNAL|- RECORD PATH SOURCE: the line of a file this run just wrote, with the sha of its bytes
+    h = sha(sys.argv[5])
+    if sys.argv[2] != "-":
+        with open(sys.argv[2], "a", encoding="utf-8", newline="\n", errors="surrogateescape") as j:
+            j.write("%s  %s\n" % (h, sys.argv[4]))
+    with open(sys.argv[3], "a", encoding="utf-8", newline="\n", errors="surrogateescape") as r:
+        r.write("%s\t%s\n" % (h, sys.argv[4]))
+elif cmd == "hashdir":   # ROOT PREFIX...: SHA<TAB>PATH of the regular files under ROOT/PREFIX (no link followed)
+    root = sys.argv[2]
+    for pre in sys.argv[3:]:
+        for d, dirs, files in os.walk(os.path.join(root, pre)):
+            dirs[:] = sorted(n for n in dirs if not os.path.islink(os.path.join(d, n)))
+            for n in sorted(files):
+                p = os.path.join(d, n)
+                rel = os.path.relpath(p, root).replace(os.sep, "/")
+                if rel not in (".uak/bin/smoke-project", ".uak/bin/.smoke-project.provenance") and regular(root, rel):
+                    print("%s\t%s" % (sha(p), rel))
+elif cmd == "final":   # ROOT RECORD LIST SHAS: what adoption placed and is still its own (the bytes it recorded)
+    root = sys.argv[2]
+    keep = []
+    for rel, h in records(sys.argv[3]).items():
+        if rel.startswith(".uak/local-patches/") or rel in (".uak/ADOPTING", ".uak/installed-files.txt", ".uak/adopt/installed.sha"):
+            continue
+        if kit_file(root, rel, h):
+            keep.append((rel, h))
+    keep.sort()
+    with open(sys.argv[4], "w", encoding="utf-8", newline="\n", errors="surrogateescape") as f:
+        f.write("# Files the kit adoption placed (none of them existed before it). Generated by lib/adopt.sh.\n")
+        for rel in sorted([r for r, _ in keep] + [".uak/installed-files.txt", ".uak/adopt/installed.sha"]):
+            f.write(rel + "\n")
+    keep.append((".uak/installed-files.txt", sha(sys.argv[4])))
+    keep.sort()
+    with open(sys.argv[5], "w", encoding="utf-8", newline="\n", errors="surrogateescape") as f:
+        for rel, h in keep:
+            f.write("%s  %s\n" % (h, rel))
+elif cmd == "launch":   # LIMIT OUT ERR STATUS NAMES CMD...: the project's check, bounded, in a process group of its own
+    # POSIX: a session of its own (start_new_session); past the bound, at its end and on INT/TERM/HUP the whole group gets
+    # TERM, 2 s, then KILL, and is confirmed empty (killpg 0: ProcessLookupError). A process that calls setsid itself
+    # leaves the group: no one can find it, and nothing claims it was stopped. Windows: a new process group and a job
+    # object every process it starts joins (one started in the instant before the assignment does not); the job is
+    # terminated and its process count read back; with no job, taskkill /T, which cannot find a process whose parent
+    # already ended: then nothing is claimed ("unknown"). STATUS gets how=done|bound|signal and group=none|ended|left|unknown.
+    import signal, subprocess, time
+    limit, outp, errp, statp, names = int(sys.argv[2]), sys.argv[3], sys.argv[4], sys.argv[5], sys.argv[6]
+    env = {n: os.environ[n] for n in names.split(",") if n and n in os.environ}
+    env["CI"] = "1"
+    nt = os.name == "nt"
+
+    class Stop(Exception):
+        pass
+
+    got, armed = [], []
+
+    def on_signal(signum, frame):   # before the child exists, only noted (it is ended as soon as it does)
+        if not got:
+            got.append(signum)
+            if armed:
+                raise Stop()
+
+    for s in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, s):
+            signal.signal(getattr(signal, s), on_signal)
+    extra = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if nt else {"start_new_session": True}
+    with open(outp, "wb") as fo, open(errp, "wb") as fe:
+        proc = subprocess.Popen(sys.argv[7:], stdin=subprocess.DEVNULL, stdout=fo, stderr=fe, env=env, **extra)
+    armed.append(1)
+    job = kernel = None
+    if nt:
+        try:
+            import ctypes
+            from ctypes import wintypes
+
+            class Basic(ctypes.Structure):
+                _fields_ = [("PerProcessUserTimeLimit", ctypes.c_int64), ("PerJobUserTimeLimit", ctypes.c_int64),
+                            ("LimitFlags", wintypes.DWORD), ("MinimumWorkingSetSize", ctypes.c_size_t),
+                            ("MaximumWorkingSetSize", ctypes.c_size_t), ("ActiveProcessLimit", wintypes.DWORD),
+                            ("Affinity", ctypes.c_size_t), ("PriorityClass", wintypes.DWORD), ("SchedulingClass", wintypes.DWORD)]
+
+            class Counters(ctypes.Structure):
+                _fields_ = [(n, ctypes.c_uint64) for n in ("ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                                                         "ReadTransferCount", "WriteTransferCount", "OtherTransferCount")]
+
+            class Extended(ctypes.Structure):
+                _fields_ = [("BasicLimitInformation", Basic), ("IoInfo", Counters), ("ProcessMemoryLimit", ctypes.c_size_t),
+                            ("JobMemoryLimit", ctypes.c_size_t), ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                            ("PeakJobMemoryUsed", ctypes.c_size_t)]
+
+            class Account(ctypes.Structure):
+                _fields_ = [("TotalUserTime", ctypes.c_int64), ("TotalKernelTime", ctypes.c_int64),
+                            ("ThisPeriodTotalUserTime", ctypes.c_int64), ("ThisPeriodTotalKernelTime", ctypes.c_int64),
+                            ("TotalPageFaultCount", wintypes.DWORD), ("TotalProcesses", wintypes.DWORD),
+                            ("ActiveProcesses", wintypes.DWORD), ("TotalTerminatedProcesses", wintypes.DWORD)]
+
+            kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+            kernel.CreateJobObjectW.restype = wintypes.HANDLE
+            kernel.CreateJobObjectW.argtypes = [wintypes.LPVOID, wintypes.LPCWSTR]
+            kernel.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD]
+            kernel.QueryInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID, wintypes.DWORD, wintypes.LPVOID]
+            kernel.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+            kernel.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
+            job = kernel.CreateJobObjectW(None, None)
+            info = Extended()
+            info.BasicLimitInformation.LimitFlags = 0x2000   # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: this launcher's end ends it
+            if not job or not kernel.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)) \
+                    or not kernel.AssignProcessToJobObject(job, int(proc._handle)):
+                job = None
+        except Exception:
+            job = None
+
+    def active():   # processes in the job, or None when it cannot be read
+        try:
+            acc = Account()
+            if kernel.QueryInformationJobObject(job, 1, ctypes.byref(acc), ctypes.sizeof(acc), None):
+                return acc.ActiveProcesses
+        except Exception:
+            pass
+        return None
+
+    def there(pg):
+        try:
+            os.killpg(pg, 0)
+            return True
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+
+    def end_group():
+        if nt:
+            if job is not None:
+                n = active()
+                if n == 0:
+                    return "none"
+                kernel.TerminateJobObject(job, 1)
+                for _ in range(50):
+                    if active() == 0:
+                        return "ended" if n else "unknown"
+                    time.sleep(0.1)
+                return "left" if active() else "unknown"
+            if proc.poll() is None:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True, timeout=60)
+            return "unknown"
+        pg = proc.pid
+        proc.poll()   # a leader that ended and was not reaped still counts as one of the group
+        if not there(pg):
+            return "none"
+        for sig, wait in ((signal.SIGTERM, 2.0), (signal.SIGKILL, 3.0)):
+            try:
+                os.killpg(pg, sig)
+            except ProcessLookupError:
+                return "ended"
+            end = time.time() + wait
+            while time.time() < end:
+                proc.poll()
+                if not there(pg):
+                    return "ended"
+                time.sleep(0.05)
+        return "left"
+
+    how, rc = "done", 0
+    try:
+        try:
+            if got:
+                raise Stop()
+            rc = proc.wait(timeout=limit)
+        except subprocess.TimeoutExpired:
+            how, rc = "bound", 124
+    except Stop:
+        how, rc = "signal", 128 + got[0]
+    for s in ("SIGINT", "SIGTERM", "SIGHUP"):
+        if hasattr(signal, s):
+            signal.signal(getattr(signal, s), signal.SIG_IGN)   # the group is ended whatever comes next
+    group = end_group()
+    if how == "done":
+        proc.wait()
+        rc = proc.returncode if proc.returncode >= 0 else 128 - proc.returncode
+    with open(statp, "w", encoding="utf-8") as f:
+        f.write("how=%s\ngroup=%s\n" % (how, group))
+    sys.exit(rc)
 elif cmd == "swap":   # FILE OLD NEW: the one line OLD of FILE becomes NEW (exit 3 unless OLD is there exactly once)
     with open(sys.argv[2], encoding="utf-8", newline="") as f:
         lines = f.read().split("\n")
@@ -357,19 +710,10 @@ elif cmd == "swap":   # FILE OLD NEW: the one line OLD of FILE becomes NEW (exit
     lines[lines.index(sys.argv[3])] = sys.argv[4]
     with open(sys.argv[2], "w", encoding="utf-8", newline="") as f:
         f.write("\n".join(lines))
-elif cmd == "safe":   # LIST: its paths that are plainly relative (a journal read back)
-    for rel in listed(sys.argv[2]):
-        print(rel)
 elif cmd == "listed":   # ROOT LIST: the listed paths that are regular files now
     for rel in listed(sys.argv[3]):
         if regular(sys.argv[2], rel):
             print(rel)
-elif cmd == "hashes":   # ROOT LIST OUT
-    root = sys.argv[2]
-    with open(sys.argv[4], "w", encoding="utf-8", newline="\n") as f:
-        for rel in listed(sys.argv[3]):
-            if regular(root, rel) and rel != ".uak/adopt/installed.sha":
-                f.write("%s  %s\n" % (sha(os.path.join(root, rel)), rel))
 PYEOF
 ad_pyrun() { "$ad_py" -I "$ad_work/ad.py" "$@"; }
 
@@ -435,9 +779,46 @@ if [ -n "$ad_pilot" ] && [ "$ad_pilot" != - ]; then
   [ "$ad_n" = 1 ] || ad_pilot1=
 fi
 
-# 2. HEAD in a temporary clone, the plain installer there.
+# 2. The journal of a stopped adoption is evidence, never truth (review of UAK-335, round 2: the team's own file at a
+# path the kit wanted, or a line written by hand, became "the kit's" and the next update replaced it). A line counts
+# only when it holds the sha256 of the bytes the kit wrote, the file there now has exactly those bytes, the path is
+# plainly relative, inside the project, in no .git and reached with no link; and (step 4) only when this run places
+# that path with those very bytes, or writes the file from its own reading (GENERATED). Anything else at a listed path
+# is the team's file: never listed, never hashed as the kit's, never replaced; the kit's version of it is a proposal.
+# .uak/adopt/installed.sha (an update's "ours") is read the same way. "mine" below: SHA<TAB>PATH of the kit's own files.
+GENERATED=".uak/PROJECT.md .uak/MAP.md .uak/OWNERS.md .uak/ADOPTION.md .uak/adopt/proposed.patch .uak/ADOPTED .uak/bin/smoke-project .uak/bin/.smoke-project.provenance"
+: > "$ad_work/mine"; : > "$ad_work/record"; ad_jbad=0 ad_jchanged=0
+if [ "$ad_resume" = yes ]; then
+  ad_pyrun journal "$tp" "$tp/.uak/ADOPTING" > "$ad_work/journal.all" || ad_refuse "the journal .uak/ADOPTING could not be read: nothing was written"
+  sed -n 's/^ok\t//p' "$ad_work/journal.all" > "$ad_work/mine"
+  ad_jbad=$(grep -c '^bad' "$ad_work/journal.all"); ad_jchanged=$(grep -c '^changed' "$ad_work/journal.all")
+elif [ "$ad_update" = yes ]; then
+  ad_pyrun ours "$tp" "$tp/.uak/installed-files.txt" "$tp/.uak/adopt/installed.sha" > "$ad_work/mine"
+fi
+ad_mine() { cut -f2- "$ad_work/mine" | grep -qxF -- "$1"; }
+ad_reg() { [ -f "$tp/$1" ] && [ ! -L "$tp/$1" ] && ! ad_mine "$1"; }   # the project's own file
+
+# 3. The CI step: the kit's workflow without the product checks (the team's CI runs those) and the secret scan. Every
+# GIT_* variable is already gone; the output is a physical path of this run's own folder. It reads the project only.
+ad_ci=0
+bash "$ad_lib/adopt_ci.sh" "$tp" "$ad_work/wf/uak.yml" > "$ad_work/ci.json" 2> "$ad_work/ci.err" < /dev/null || ad_ci=$?
+
 ad_sha=$(ad_git -C "$tp" rev-parse --verify -q 'HEAD^{commit}' 2>/dev/null) || ad_refuse "HEAD of $(ad_clean "$tp") cannot be read: nothing was written"
 ad_c=$ad_work/clone
+ad_snap() { # ad_snap DIR: "F crc size path" per file, "L path" per link, .git left out
+  (cd "$1" && { find . -path ./.git -prune -o -type f ! -name "*$ad_nl*" -exec cksum {} + | sed 's/^/F /'
+                find . -path ./.git -prune -o -type l ! -name "*$ad_nl*" -print | sed 's/^/L /'; } | LC_ALL=C sort)
+}
+ad_path() { sed -e 's/^F [0-9]* [0-9]* \.\///' -e 's/^L \.\///'; }
+ad_has() { case ",$ad_harness," in *",$1,"*) return 0;; *) return 1;; esac; }
+ad_want() { printf '%s\t%s\n' "$1" "$2" >> "$ad_work/want"; }
+# A pass: HEAD cloned, the plain installer there, what the project should get. A resumed run whose journal names a file
+# step 4 does not trust makes the pass again with that file left to the project, so the reader and the installer see it.
+ad_pass=0
+while :; do
+ad_pass=$((ad_pass + 1))
+rm -rf "${ad_c:?}" "${ad_work:?}/gen"; mkdir -p "$ad_work/gen" || exit 2
+# HEAD in a temporary clone, the plain installer there.
 if ! ad_git clone -q --local --no-checkout --template="$ad_work/tpl" -- "$tp" "$ad_c" > "$ad_work/git.err" 2>&1 ||
    ! ad_git -C "$ad_c" -c advice.detachedHead=false checkout -q --detach "$ad_sha" >> "$ad_work/git.err" 2>&1; then
   ad_say "adopt: HEAD of $(ad_clean "$tp") could not be cloned into a temporary folder ($(tr '\n' ' ' < "$ad_work/git.err" | cut -c1-200)): nothing was written" >&2
@@ -446,16 +827,15 @@ fi
 # A link the repository tracks is not kept in the clone: the plain installer follows links, and one there (.claude -> a
 # folder of the user's) would take its writes out of the clone. The project's own link at that path is said below.
 (cd "$ad_c" && find . -path ./.git -prune -o -type l -exec rm -f {} +) || exit 1
-# A resumed adoption: what the stopped run placed (.uak/ADOPTING) is not the project's, even once committed.
-: > "$ad_work/journal"
-[ "$ad_resume" = no ] || ad_pyrun safe "$tp/.uak/ADOPTING" > "$ad_work/journal"
-while IFS= read -r ad_n; do rm -f "$ad_c/$ad_n"; done < "$ad_work/journal"   # paths below the clone only (safe)
-LC_ALL=C sort -u "$ad_work/journal" > "$ad_work/journal.s"
+# A resumed adoption: what the stopped run placed, with its bytes still the kit's, is not the project's, even once
+# committed (paths checked plainly relative above: they stay inside the clone).
+cut -f2- "$ad_work/mine" | LC_ALL=C sort -u > "$ad_work/journal.s"
+[ "$ad_resume" = no ] || while IFS= read -r ad_n; do rm -f "${ad_c:?}/${ad_n:?}"; done < "$ad_work/journal.s"
 # A file of the project where the kit makes a folder (.claude, .codex, .github/workflows as files): not in the clone,
 # so the plain installer can make the folder there; the project's own file at that path is said below.
 (cd "$ad_kit" && find . -type d ! -name "*$ad_nl*" -print) | sed 's|^\./||' | while IFS= read -r ad_n; do
   case "$ad_n" in .|.uak|.uak/*) continue;; esac
-  if [ -e "$ad_c/$ad_n" ] && [ ! -d "$ad_c/$ad_n" ]; then rm -f "$ad_c/$ad_n"; fi
+  if [ -e "$ad_c/$ad_n" ] && [ ! -d "$ad_c/$ad_n" ]; then rm -f "${ad_c:?}/${ad_n:?}"; fi
 done
 # The project's own versions of the files the installer edits or checks (an untracked .claude/settings.json, a CRLF
 # checkout): the installer then judges what the project has, not what HEAD has.
@@ -466,11 +846,10 @@ for ad_n in .gitignore .gitattributes AGENTS.md CLAUDE.md .claude/CLAUDE.md .cla
 done > "$ad_work/copyin"
 if [ "$ad_update" = yes ]; then
   ad_pyrun listed "$tp" "$tp/.uak/installed-files.txt" >> "$ad_work/copyin"
-  ad_pyrun ours "$tp" "$tp/.uak/installed-files.txt" "$tp/.uak/adopt/installed.sha" > "$ad_work/ours"
   # The project's .uak whole (no link or special file in it: refused above), so the plain update judges its own files.
   { (cd "$tp" && tar -cf "$ad_work/uak.tar" .uak) && (cd "$ad_c" && tar -xf "$ad_work/uak.tar"); } ||
     ad_refuse "the project's .uak could not be copied into the temporary clone: nothing was written"
-else : > "$ad_work/ours"; fi
+fi
 LC_ALL=C sort -u "$ad_work/copyin" | LC_ALL=C comm -23 - "$ad_work/journal.s" > "$ad_work/copyin.s"
 ad_pyrun listed "$tp" "$ad_work/copyin.s" > "$ad_work/copyin.ok"
 while IFS= read -r ad_n; do
@@ -484,10 +863,6 @@ done < "$ad_work/copyin.ok"
 ad_pyrun merge "$ad_work/reader.tp.json" "$ad_work/reader.clone.json" "$ad_work/reader.json" &&
   ad_pyrun decide "$ad_work/reader.json" "$ad_work/reader.run.json" "$ad_resume" > "$ad_work/facts.txt" ||
   ad_refuse "the reader's answer could not be read: nothing was written"
-ad_snap() { # ad_snap DIR: "F crc size path" per file, "L path" per link, .git left out
-  (cd "$1" && { find . -path ./.git -prune -o -type f ! -name "*$ad_nl*" -exec cksum {} + | sed 's/^/F /'
-                find . -path ./.git -prune -o -type l ! -name "*$ad_nl*" -print | sed 's/^/L /'; } | LC_ALL=C sort)
-}
 ad_snap "$ad_c" > "$ad_work/snap.before"
 ad_mode=; [ "$ad_update" = no ] || ad_mode=--update
 if ! (cd "$ad_work" && UAK_ADOPT_INNER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_TERMINAL_PROMPT=0 \
@@ -497,23 +872,13 @@ if ! (cd "$ad_work" && UAK_ADOPT_INNER=1 GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL
   exit 1
 fi
 ad_snap "$ad_c" > "$ad_work/snap.after"
-ad_path() { sed -e 's/^F [0-9]* [0-9]* \.\///' -e 's/^L \.\///'; }
 LC_ALL=C comm -13 "$ad_work/snap.before" "$ad_work/snap.after" | grep '^F ' | ad_path | LC_ALL=C sort -u > "$ad_work/changed"
 ad_path < "$ad_work/snap.before" | LC_ALL=C sort -u > "$ad_work/names.before"
 ad_path < "$ad_work/snap.after" | LC_ALL=C sort -u > "$ad_work/names.after"
 LC_ALL=C comm -23 "$ad_work/names.before" "$ad_work/names.after" > "$ad_work/deleted"
 
-# 3. The CI step: the kit's workflow without the product checks (the team's CI runs those) and the secret scan. Every
-# GIT_* variable is already gone; the output is a physical path of this run's own folder.
-ad_ci=0
-bash "$ad_lib/adopt_ci.sh" "$tp" "$ad_work/wf/uak.yml" > "$ad_work/ci.json" 2> "$ad_work/ci.err" < /dev/null || ad_ci=$?
-
 # 4. What the project should get: PATH<TAB>SOURCE (the kit's bytes) per line.
-ad_has() { case ",$ad_harness," in *",$1,"*) return 0;; *) return 1;; esac; }
 : > "$ad_work/want"
-ad_want() { printf '%s\t%s\n' "$1" "$2" >> "$ad_work/want"; }
-ad_reg() { [ -f "$tp/$1" ] && [ ! -L "$tp/$1" ] && ! grep -qxF -- "$1" "$ad_work/journal"; }   # the project's own file
-ad_ours() { grep -qxF -- "$1" "$ad_work/ours"; }
 while IFS= read -r ad_p; do
   case "$ad_p" in
     .uak/INSTALLING|.uak/installed-files.txt|.uak/PROJECT.md|.uak/OWNERS.md) continue;;
@@ -529,7 +894,7 @@ while IFS= read -r ad_p; do
   esac
 done < "$ad_work/changed"
 ad_want .uak/AGENTS.kit.md "$ad_kit/AGENTS.md"
-if ad_reg AGENTS.md && ! ad_ours AGENTS.md; then
+if ad_reg AGENTS.md; then
   if ! grep -qF '.uak/AGENTS.kit.md' "$tp/AGENTS.md"; then
     cat "$tp/AGENTS.md" > "$ad_work/gen/AGENTS.md"
     [ ! -s "$ad_work/gen/AGENTS.md" ] || [ -z "$(tail -c 1 "$ad_work/gen/AGENTS.md")" ] || printf '\n' >> "$ad_work/gen/AGENTS.md"
@@ -538,7 +903,10 @@ if ad_reg AGENTS.md && ! ad_ours AGENTS.md; then
   fi
 else ad_want AGENTS.md "$ad_kit/AGENTS.md"; fi
 if ad_has claude; then
-  if ad_reg .claude/CLAUDE.md && ! ad_ours .claude/CLAUDE.md; then
+  tr -d '\r' < "$ad_kit/CLAUDE.md" | sed 's|^@AGENTS.md$|@../.uak/AGENTS.kit.md|' > "$ad_work/gen/CLAUDE.md"
+  # The kit's very bytes there (a stopped adoption's, its journal removed): offered as the kit's file, so step 5 says it
+  # is kept and not listed.
+  if ad_reg .claude/CLAUDE.md && ! cmp -s "$ad_work/gen/CLAUDE.md" "$tp/.claude/CLAUDE.md"; then
     if ! grep -qxF '@../.uak/AGENTS.kit.md' "$tp/.claude/CLAUDE.md"; then
       mkdir -p "$ad_work/gen/claude"; cat "$tp/.claude/CLAUDE.md" > "$ad_work/gen/claude/CLAUDE.md"
       [ ! -s "$ad_work/gen/claude/CLAUDE.md" ] || [ -z "$(tail -c 1 "$ad_work/gen/claude/CLAUDE.md")" ] || printf '\n' >> "$ad_work/gen/claude/CLAUDE.md"
@@ -546,20 +914,31 @@ if ad_has claude; then
       ad_want .claude/CLAUDE.md "$ad_work/gen/claude/CLAUDE.md"
     fi
   else
-    tr -d '\r' < "$ad_kit/CLAUDE.md" | sed 's|^@AGENTS.md$|@../.uak/AGENTS.kit.md|' > "$ad_work/gen/CLAUDE.md"
     ad_want .claude/CLAUDE.md "$ad_work/gen/CLAUDE.md"
   fi
 fi
 tr -d '\r' < "$ad_kit/.uak/settings/settings.marathon.json" > "$ad_work/gen/settings.json"
 ad_settings=
-if ad_reg .claude/settings.json && ! ad_ours .claude/settings.json && ! cmp -s "$ad_work/gen/settings.json" "$tp/.claude/settings.json"; then
+if ad_reg .claude/settings.json && ! cmp -s "$ad_work/gen/settings.json" "$tp/.claude/settings.json"; then
   if ad_pyrun settings "$tp/.claude/settings.json" "$ad_work/gen/settings.json" "$ad_work/gen/settings.merged.json"; then
     cmp -s "$ad_work/gen/settings.merged.json" "$tp/.claude/settings.json" || ad_want .claude/settings.json "$ad_work/gen/settings.merged.json"
   else ad_settings=unmergeable; fi
 else ad_want .claude/settings.json "$ad_work/gen/settings.json"; fi
-if [ -f "$ad_work/wf/uak.yml" ]; then ad_want .github/workflows/uak.yml "$ad_work/wf/uak.yml"
-else ad_say "  ! the kit's workflow was not written: the CI step could not make it ($(head -n 1 "$ad_work/ci.err" | tr '\001-\037\177' '?' | cut -c1-200))"; fi
+[ ! -f "$ad_work/wf/uak.yml" ] || ad_want .github/workflows/uak.yml "$ad_work/wf/uak.yml"
 LC_ALL=C sort -t "$(printf '\t')" -k1,1 -u "$ad_work/want" > "$ad_work/want.s"
+[ "$ad_resume" = yes ] || break
+# The journal's lines checked against what this pass places: a path it does not place with those bytes is not the kit's.
+# shellcheck disable=SC2086
+ad_pyrun trust "$ad_work/mine" "$ad_work/want.s" $GENERATED > "$ad_work/trust" || ad_refuse "the journal could not be checked: nothing was written"
+sed -n 's/^ok\t//p' "$ad_work/trust" > "$ad_work/mine.next"
+ad_jbad=$((ad_jbad + $(grep -c '^bad' "$ad_work/trust")))
+if cmp -s "$ad_work/mine.next" "$ad_work/mine" || [ "$ad_pass" -ge 3 ]; then mv "$ad_work/mine.next" "$ad_work/mine"; break; fi
+mv "$ad_work/mine.next" "$ad_work/mine"
+done
+[ -f "$ad_work/wf/uak.yml" ] ||
+  ad_say "  ! the kit's workflow was not written: the CI step could not make it ($(head -n 1 "$ad_work/ci.err" | tr '\001-\037\177' '?' | cut -c1-200))"
+[ "$ad_jbad" = 0 ] || ad_say "  ! $ad_jbad line(s) of .uak/ADOPTING were ignored: they record no sha256, or name a path that is absolute, has a .. part, is in .git, goes through a link or out of the project, or a file this kit does not place with those bytes (the journal is evidence, never proof): no file they name was taken for the kit's or changed"
+[ "$ad_jchanged" = 0 ] || ad_say "  ~ $ad_jchanged file(s) the stopped adoption placed hold other bytes now: they are yours (kept and not listed as the kit's; where the kit has a version of its own, it is a proposal)"
 
 # 5. The project is written from here on. .uak/ADOPTING first: it says an adoption is under way and lists what it placed.
 ad_stop() { ad_say "adopt: stopped: $1. Nothing of the team's was changed; run the same command again to finish the adoption." >&2; exit 1; }
@@ -569,22 +948,10 @@ if [ "$ad_update" = no ] && [ "$ad_resume" = no ]; then
   (set -C; printf '# adoption under way (UAK-335); run the same install.sh --adopt again to finish. Files placed:\n' > "$tp/.uak/ADOPTING") 2>/dev/null ||
     ad_stop ".uak/ADOPTING could not be written"
 fi
-ad_journal() { [ "$ad_update" = yes ] || printf '%s\n' "$1" >> "$tp/.uak/ADOPTING"; printf '%s\n' "$1" >> "$ad_work/placed"; }
-ad_kind() { if [ -L "$1" ]; then printf 'a link'; elif [ -d "$1" ]; then printf 'a folder'; elif [ -p "$1" ]; then printf 'a pipe'
-  elif [ -f "$1" ]; then printf 'a file'; else printf 'a special file'; fi; }
+# The journal line of a file this run just wrote (after the file: a cut between the two only makes the kit forget it).
+ad_jadd() { _j=-; [ "$ad_update" = yes ] || _j=$tp/.uak/ADOPTING; ad_pyrun jadd "$_j" "$ad_work/record" "$1" "$2"; }
 ad_guard_of() { case "$1" in .claude/settings.json|.claude) printf 'Claude Code';; .codex/hooks.json|.codex) printf 'Codex';;
   .cursor/hooks.json|.cursor) printf 'Cursor';; .gemini/settings.json|.gemini) printf 'Gemini CLI';; esac; }
-# The folders of PATH must be real folders of the project all the way down: prints the first that is not.
-ad_blocker() {
-  _r=$(dirname "$1"); _cur=
-  [ "$_r" != . ] || return 1
-  while [ -n "$_r" ]; do
-    _seg=${_r%%/*}; _cur=${_cur:+$_cur/}$_seg
-    if [ -L "$tp/$_cur" ] || { [ -e "$tp/$_cur" ] && [ ! -d "$tp/$_cur" ]; }; then printf '%s' "$_cur"; return 0; fi
-    case "$_r" in */*) _r=${_r#*/};; *) _r=;; esac
-  done
-  return 1
-}
 ad_new() { # ad_new SRC PATH: a new file, never through a link or over anything (O_EXCL)
   mkdir -p "$tp/$(dirname "$2")" 2>/dev/null || return 1
   (set -C; cat "$1" > "$tp/$2") 2>/dev/null || return 1
@@ -596,45 +963,26 @@ ad_replace() { # ad_replace SRC PATH: a file of the kit's own, its bytes the one
   if [ -x "$1" ]; then chmod +x "$_t" 2>/dev/null || true; fi
   if [ -f "$tp/$2" ] && [ ! -L "$tp/$2" ]; then mv -f "$_t" "$tp/$2" || { rm -f "$_t"; return 1; }; else rm -f "$_t"; return 1; fi
 }
+# What is the kit's so far: the journal's trusted lines (a resumed run) or installed.sha's (an update), each with the sha
+# the kit recorded; every file written below adds its own line, and step 9 keeps only those whose bytes are still those.
+cat "$ad_work/mine" >> "$ad_work/record"
 # --update: the engine folders are the kit's whole (the plain update saved the project's changes under .uak/local-patches).
 if [ "$ad_update" = yes ]; then
   for ad_n in bin docs modes templates settings stacks; do
     [ -d "$ad_c/.uak/$ad_n" ] || continue
     (cd "$ad_c/.uak" && tar -cf "$ad_work/part.tar" "$ad_n") || ad_stop "the kit's .uak/$ad_n could not be read"
-    rm -rf "$tp/.uak/$ad_n"
+    rm -rf "${tp:?}/.uak/${ad_n:?}"
     (cd "$tp/.uak" && tar -xf "$ad_work/part.tar") || ad_stop ".uak/$ad_n could not be written"
   done
+  ad_pyrun hashdir "$ad_c" .uak/bin .uak/docs .uak/modes .uak/templates .uak/settings .uak/stacks >> "$ad_work/record"
 fi
-ad_count=0
-ad_tab=$(printf '\t')
-while IFS="$ad_tab" read -r ad_p ad_s; do
-  if ad_b=$(ad_blocker "$ad_p"); then
-    if ! grep -qxF -- "$ad_b" "$ad_work/blocked"; then
-      printf '%s\n' "$ad_b" >> "$ad_work/blocked"
-      ad_g=$(ad_guard_of "$ad_b")
-      ad_say "  ! $(ad_clean "$ad_b") is $(ad_kind "$tp/$ad_b"), not a folder: nothing of the kit's was written under it, and adoption never writes through a link${ad_g:+, so the guard of the kit is NOT active in $ad_g}"
-    fi
-    continue
-  fi
-  if [ ! -e "$tp/$ad_p" ] && [ ! -L "$tp/$ad_p" ]; then
-    ad_new "$ad_s" "$ad_p" || ad_stop "$(ad_clean "$ad_p") could not be written (disk full, or no right to write there?)"
-    ad_journal "$ad_p"
-    ad_count=$((ad_count + 1))
-    [ "${UAK_ADOPT_FAIL_AT:-}" != "copy:$ad_count" ] || ad_stop "UAK_ADOPT_FAIL_AT=copy:$ad_count"
-  elif [ -f "$tp/$ad_p" ] && [ ! -L "$tp/$ad_p" ]; then
-    if cmp -s "$ad_s" "$tp/$ad_p"; then
-      if grep -qxF -- "$ad_p" "$ad_work/journal" || ad_ours "$ad_p"; then printf '%s\n' "$ad_p" >> "$ad_work/placed"; fi
-    elif ad_ours "$ad_p"; then
-      ad_replace "$ad_s" "$ad_p" || ad_stop "$(ad_clean "$ad_p") could not be replaced"
-      printf '%s\n' "$ad_p" >> "$ad_work/placed"
-    else
-      printf '%s\t%s\n' "$ad_p" "$ad_s" >> "$ad_work/props"
-    fi
-  else
-    ad_g=$(ad_guard_of "$ad_p")
-    ad_say "  ! $(ad_clean "$ad_p") is not a regular file ($(ad_kind "$tp/$ad_p")): it was not read or changed, and the kit's version of it was not written${ad_g:+, so the guard of the kit is NOT active in $ad_g}"
-  fi
-done < "$ad_work/want.s"
+# Every file the project should get: a new one is written (O_EXCL, never through a link or into a folder that is a link or
+# a file: said once), then its journal line with the sha256 of its bytes; one of the kit's own (its bytes still the ones
+# recorded) is replaced; any other file there is the team's: its kit version becomes a proposal. Python, one process.
+: > "$ad_work/stop"; ad_tab=$(printf '\t')
+ad_j=-; [ "$ad_update" = yes ] || ad_j=$tp/.uak/ADOPTING
+ad_pyrun place "$tp" "$ad_work/want.s" "$ad_work/mine" "$ad_j" "$ad_work/record" "$ad_work/props" "$ad_work/stop" ||
+  ad_stop "$(if [ -s "$ad_work/stop" ]; then cat "$ad_work/stop"; else printf 'the files could not be placed'; fi)"
 if [ "$ad_settings" = unmergeable ]; then
   ad_say "  ! .claude/settings.json is yours and is not a JSON object the kit can merge into, so nothing was proposed for it and the kit's guard is NOT active in Claude Code: add the hooks of .uak/settings/settings.marathon.json to it by hand"
 fi
@@ -674,11 +1022,17 @@ if [ -s "$ad_work/patch" ]; then
   fi
   if [ -L "$tp/.uak/adopt" ] || { [ -e "$tp/.uak/adopt" ] && [ ! -d "$tp/.uak/adopt" ]; }; then ad_stop ".uak/adopt is not a folder"; fi
   mkdir -p "$tp/.uak/adopt" || ad_stop ".uak/adopt could not be made"
-  if [ -e "$tp/.uak/adopt/proposed.patch" ] || [ -L "$tp/.uak/adopt/proposed.patch" ]; then
-    cmp -s "$ad_work/patch" "$tp/.uak/adopt/proposed.patch" || ad_replace "$ad_work/patch" .uak/adopt/proposed.patch ||
-      ad_stop ".uak/adopt/proposed.patch could not be written"
-  else ad_new "$ad_work/patch" .uak/adopt/proposed.patch || ad_stop ".uak/adopt/proposed.patch could not be written"; fi
-  ad_journal .uak/adopt/proposed.patch
+  if [ ! -e "$tp/.uak/adopt/proposed.patch" ] && [ ! -L "$tp/.uak/adopt/proposed.patch" ]; then
+    ad_new "$ad_work/patch" .uak/adopt/proposed.patch || ad_stop ".uak/adopt/proposed.patch could not be written"
+    ad_jadd .uak/adopt/proposed.patch "$ad_work/patch"
+  elif ad_mine .uak/adopt/proposed.patch; then
+    if ! cmp -s "$ad_work/patch" "$tp/.uak/adopt/proposed.patch"; then
+      ad_replace "$ad_work/patch" .uak/adopt/proposed.patch || ad_stop ".uak/adopt/proposed.patch could not be written"
+      ad_jadd .uak/adopt/proposed.patch "$ad_work/patch"
+    fi
+  else
+    ad_say "  ! .uak/adopt/proposed.patch is there and this adoption did not place it (or it was changed since): kept, not written; move it aside and run again for the proposals"
+  fi
 fi
 ad_failat patch
 while IFS= read -r ad_p; do
@@ -703,18 +1057,19 @@ if [ "$ad_update" = no ]; then
     # set now, or by the stopped run this one finishes
     [ "$ad_hpnow" != .uak/githooks ] || ad_say "  + core.hooksPath=.uak/githooks (the project had no git hook of its own: the kit's secret scan, AI-line check and push refusal run)"
   else
-    # Where the team's hooks are: the folder its core.hooksPath names (the reader names one outside the project only so).
-    ad_hp=$(ad_f hpname) ad_where="the git hooks folder" ad_not=
+    # Where the team's hooks are: the folder its core.hooksPath names (the reader names one outside the project only so,
+    # and gives no name for a value it hides).
+    ad_hp=$(ad_f hpname) ad_where="the git hooks folder" ad_not= ad_set=
     if [ -n "$(ad_f hookspath)" ]; then
       case "$ad_hp" in
-        "(outside the project)") ad_where="the folder core.hooksPath names (outside the project)";;
-        '') ad_where="the folder core.hooksPath names";;
-        *) ad_where=$ad_hp;;
+        "(outside the project)") ad_set="core.hooksPath is set to a folder outside the project"; ad_where="that folder";;
+        '') ad_set="core.hooksPath is set (its value is one the reader does not show)"; ad_where="the folder it names";;
+        *) ad_set="core.hooksPath is set to $ad_hp"; ad_where=$ad_hp;;
       esac
       ad_not="; the kit's hooks are NOT installed in $ad_where"
     fi
     ad_why=$(ad_f manager); [ -z "$ad_why" ] || ad_why="$ad_why manages them"
-    [ -z "$(ad_f hookspath)" ] || ad_why="${ad_why:+$ad_why; }core.hooksPath is set to $ad_where"
+    [ -z "$ad_set" ] || ad_why="${ad_why:+$ad_why; }$ad_set"
     [ -z "$(ad_f ownhooks)" ] || ad_why="${ad_why:+$ad_why; }$(ad_f ownhooks | sed 's/,/, /g') in $ad_where"
     ad_say "  ~ the project has git hooks of its own (${ad_why:-a hooks folder outside the project}): kept, core.hooksPath unchanged$ad_not, so the kit's hooks in .uak/githooks run only when called: call 'bash .uak/githooks/pre-commit' from your pre-commit, 'bash .uak/githooks/commit-msg \"\$1\"' from your commit-msg and 'bash .uak/githooks/pre-push \"\$@\"' from your pre-push (it reads git's standard input)"
   fi
@@ -728,6 +1083,16 @@ esac
 [ -z "$(ad_f incomplete)" ] || ad_say "  ! the reader could not read: $(ad_f incomplete | sed 's/,/, /g'); what .uak/MAP.md and .uak/ADOPTION.md say of them is a default, not a finding"
 [ -z "$(ad_f cut)" ] || ad_say "  ! the reader left out (bounds: files read, long text, long lists, modules whose path is not plainly safe): $(ad_f cut); .uak/MAP.md does not show them"
 
+# The adapter and its provenance (init-smoke writes them during the check) are recorded once the check's process group is
+# gone, with the sha of the bytes it wrote; at the end of the check or in the trap of an interruption.
+ad_smoke_mine=no
+ad_smoke_rec() {
+  [ "$ad_smoke_mine" = yes ] || return 0
+  for _s in .uak/bin/smoke-project .uak/bin/.smoke-project.provenance; do
+    if [ -f "$tp/$_s" ] && [ ! -L "$tp/$_s" ]; then ad_jadd "$_s" "$tp/$_s"; fi
+  done
+  ad_smoke_mine=no
+}
 if [ "$ad_update" = no ]; then
   # 8. The own check (UAK-337), never with a command whose value the reader hid; then the writer (UAK-336).
   : > "$ad_work/check.json"
@@ -738,45 +1103,69 @@ if [ "$ad_update" = no ]; then
   # The check is bounded (--check-timeout, default 300 s) and gets a reduced environment: a token of the caller's shell
   # never reaches the project's script. Cut or skipped, it is UNVERIFIED, here and in .uak/ADOPTION.md, never "passed".
   ad_unv=
+  ad_smoke_ok=yes
+  for ad_n in .uak/bin/smoke-project .uak/bin/.smoke-project.provenance; do
+    if { [ -e "$tp/$ad_n" ] || [ -L "$tp/$ad_n" ]; } && ! ad_mine "$ad_n"; then ad_smoke_ok=no; fi
+  done
   if [ "$(ad_f runnable)" != 0 ] && [ "$ad_nocheck" = yes ]; then
     ad_unv="UNVERIFIED: not run (\`--no-check\`)"
     ad_say "  ! the project's own check was not run (--no-check): UNVERIFIED, not passed; the gate has no product check until a person runs bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+  elif [ "$(ad_f runnable)" != 0 ] && [ "$ad_smoke_ok" = no ]; then
+    # init-smoke would write over them: a file adoption did not place (or one changed since) is never written.
+    ad_unv="UNVERIFIED: not run (\`.uak/bin/smoke-project\` is there and adoption did not place it)"
+    ad_say "  ! .uak/bin/smoke-project (or its provenance) is there and this adoption did not place it (or it was changed since): kept, and the project's own check was not run: UNVERIFIED, not passed"
   elif [ "$(ad_f runnable)" != 0 ]; then
-    # The adapter and its provenance are init-smoke's to write: journaled first, so a run cut in the check lists them too.
-    if [ ! -e "$tp/.uak/bin/smoke-project" ]; then
-      for ad_n in .uak/bin/smoke-project .uak/bin/.smoke-project.provenance; do ad_journal "$ad_n"; done
-    fi
-    ad_env=() ad_names=
+    ad_smoke_mine=yes
+    # The standard names only: LC_* by prefix let any variable named LC_SOMETHING through (review of UAK-335, round 2).
+    ad_names=
     for ad_n in $(env | sed -n 's/^\([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | LC_ALL=C sort -u); do
       case "$(printf '%s' "$ad_n" | tr '[:lower:]' '[:upper:]')" in
-        PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_*|TERM|TZ|TMPDIR|TMP|TEMP|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|SYSTEMDRIVE|\
+        PATH|HOME|USER|LOGNAME|SHELL|LANG|LANGUAGE|LC_ALL|LC_CTYPE|LC_COLLATE|LC_MESSAGES|LC_NUMERIC|LC_TIME|LC_MONETARY|\
+        TERM|TZ|TMPDIR|TMP|TEMP|SYSTEMROOT|WINDIR|COMSPEC|PATHEXT|SYSTEMDRIVE|\
         USERPROFILE|APPDATA|LOCALAPPDATA|PROGRAMDATA|JAVA_HOME|GOROOT|GOPATH|CARGO_HOME|RUSTUP_HOME|VIRTUAL_ENV)
           [ -n "${!ad_n+x}" ] || continue
-          ad_env+=("$ad_n=${!ad_n}"); ad_names="${ad_names:+$ad_names, }$ad_n";;
+          ad_names="${ad_names:+$ad_names, }$ad_n";;
       esac
     done
     ad_say "  ~ the project's own test command runs now, for at most $ad_bound s (--check-timeout), with a reduced environment: $ad_names and CI=1"
     ad_rc=0
-    ad_bounded "$ad_bound" "$ad_work/check.json" "$ad_work/check.err" \
-      env -i ${ad_env[@]+"${ad_env[@]}"} CI=1 "$BASH" "$ad_lib/adopt_checks.sh" "$tp" "$ad_work/reader.run.json" $ad_pilot1 || ad_rc=$?
+    # The launcher builds the environment itself from these names (env -i with VAR=value words would have Git Bash
+    # rewrite every value that looks like a path list when it starts a Windows program).
+    ad_bounded "$ad_bound" "$ad_work/check.json" "$ad_work/check.err" "$ad_work/check.status" "$(printf '%s' "$ad_names" | sed 's/, /,/g')" \
+      "$BASH" "$ad_lib/adopt_checks.sh" "$tp" "$ad_work/reader.run.json" $ad_pilot1 || ad_rc=$?
+    ad_smoke_rec
     sed "s|^adopt_checks: running the project's own test command, it ends when it ends (no time bound here): |adopt_checks: the project's own test command (at most $ad_bound s): |" "$ad_work/check.err" >&2
-    if [ "$ad_rc" = 124 ]; then
+    ad_how=$(sed -n 's/^how=//p' "$ad_work/check.status" 2>/dev/null | tr -d '\r')
+    ad_group=$(sed -n 's/^group=//p' "$ad_work/check.status" 2>/dev/null | tr -d '\r')
+    case "$ad_group" in
+      left) ad_gs="its process group, but a process of that group was still running after KILL (end it by hand: ps)";;
+      unknown) ad_gs="its process group (on Windows its job, or the tree of processes under it when no job could be made: whether one is left could not be checked)";;
+      *) ad_gs="its process group (a process that left that group on its own, with setsid, is out of reach and is not claimed)";;
+    esac
+    if [ "$ad_rc" = 124 ] && [ "$ad_how" = bound ]; then
       : > "$ad_work/check.json"
       ad_unv="UNVERIFIED: its test command did not end within $ad_bound s (\`--check-timeout $ad_bound\`) and was stopped"
-      ad_say "  ! the project's own check did not end within $ad_bound s (--check-timeout): it was stopped with every process it started; UNVERIFIED, not passed: run the test by hand, then bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
+      ad_say "  ! the project's own check did not end within $ad_bound s (--check-timeout): it was stopped with $ad_gs; UNVERIFIED, not passed: run the test by hand, then bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
     elif [ "$ad_rc" != 0 ]; then
       ad_say "  ! the project's own check could not be set up (see the line above)"
     fi
+    if [ "$ad_how" = done ]; then
+      case "$ad_group" in
+        ended) ad_say "  ~ the project's test left processes running after it ended (a server, a loop): they were ended with its process group";;
+        left) ad_say "  ! the project's test left processes running after it ended: they were ended with $ad_gs";;
+        unknown) ad_say "  ~ anything the project's test left running after it ended was ended with its process group, as far as Windows lets it be found (no job: a process whose parent had ended is out of reach; nothing could be checked)";;
+      esac
+    fi
     case "$ad_rc:$(sed -n 's/.*"result": *"\([a-z-]*\)".*/\1/p' "$ad_work/check.json")" in
       *:kept) ad_say "  ~ .uak/bin/smoke-project was already there: kept, not run";;
-      124:*|*:pass|*:red) ad_say "  ~ your project's test ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it";;
+      124:*|*:pass|*:red) ad_say "  ~ your project's test ran with a reduced environment ($ad_names and CI=1): no other variable of this shell reached it; it still ran as you, in your home, so the files under your home were readable by it";;
     esac
   fi
   ad_failat check
   ad_pyrun facts "$ad_pilot" "$ad_work/props.facts" "$ad_work/check.json" "$ad_work/ci.json" "$ad_work/facts.json" ||
     ad_stop "the facts for the report could not be written"
   # The four files are written in this run's folder, then placed one by one: a new file, or one this adoption placed
-  # (a resumed run writes them again from its own reading); a file of that name that is not adoption's is kept.
+  # with its bytes unchanged since (a resumed run writes them again from its own reading); any other file is kept.
   mkdir -p "$ad_work/w4" || exit 1
   "$ad_py" -I "$ad_lib/adopt_write.py" "$ad_work/w4" "$ad_work/reader.json" "$ad_work/facts.json" > /dev/null 2> "$ad_work/write.err" ||
     ad_stop "the writer refused: $(head -n 1 "$ad_work/write.err" | tr '\001-\037\177' '?' | cut -c1-300)"
@@ -788,38 +1177,32 @@ if [ "$ad_update" = no ]; then
   for ad_n in PROJECT.md MAP.md OWNERS.md ADOPTION.md; do
     if [ ! -e "$tp/.uak/$ad_n" ] && [ ! -L "$tp/.uak/$ad_n" ]; then
       ad_new "$ad_work/w4/.uak/$ad_n" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
-      ad_journal ".uak/$ad_n"
-    elif grep -qxF -- ".uak/$ad_n" "$ad_work/journal" && [ -f "$tp/.uak/$ad_n" ] && [ ! -L "$tp/.uak/$ad_n" ]; then
-      cmp -s "$ad_work/w4/.uak/$ad_n" "$tp/.uak/$ad_n" || ad_replace "$ad_work/w4/.uak/$ad_n" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
-      printf '%s\n' ".uak/$ad_n" >> "$ad_work/placed"
+      ad_jadd ".uak/$ad_n" "$ad_work/w4/.uak/$ad_n"
+    elif ad_mine ".uak/$ad_n"; then
+      if ! cmp -s "$ad_work/w4/.uak/$ad_n" "$tp/.uak/$ad_n"; then
+        ad_replace "$ad_work/w4/.uak/$ad_n" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
+        ad_jadd ".uak/$ad_n" "$ad_work/w4/.uak/$ad_n"
+      fi
     else
       ad_say "  ! .uak/$ad_n is there and this adoption did not place it: kept, not written (move it aside and run again for the full report)"
     fi
   done
   ad_failat write
-  if [ ! -e "$tp/.uak/ADOPTED" ]; then
-    (set -C; printf 'Adopted: %s\nKit-Version: %s\n' "$(date +%Y-%m-%d)" "$(tr -d '\r\n ' < "$ad_kit/.uak/VERSION")" > "$tp/.uak/ADOPTED") 2>/dev/null ||
-      ad_stop ".uak/ADOPTED could not be written"
+  if [ ! -e "$tp/.uak/ADOPTED" ] && [ ! -L "$tp/.uak/ADOPTED" ]; then
+    printf 'Adopted: %s\nKit-Version: %s\n' "$(date +%Y-%m-%d)" "$(tr -d '\r\n ' < "$ad_kit/.uak/VERSION")" > "$ad_work/ADOPTED" &&
+      ad_new "$ad_work/ADOPTED" .uak/ADOPTED || ad_stop ".uak/ADOPTED could not be written"
+    ad_jadd .uak/ADOPTED "$ad_work/ADOPTED"
   fi
-  ad_journal .uak/ADOPTED
   ad_failat adopted
 fi
 
-# 9. What adoption placed (setup publishes only these), with the bytes it placed for the next update.
-{ cat "$ad_work/journal" "$ad_work/placed"
-  [ "$ad_update" = no ] || ad_pyrun listed "$tp" "$tp/.uak/installed-files.txt"
-  printf '%s\n' .uak/installed-files.txt .uak/adopt/installed.sha
-} | LC_ALL=C sort -u > "$ad_work/list"
-{ printf '%s\n' '# Files the kit adoption placed (none of them existed before it). Generated by lib/adopt.sh.'
-  while IFS= read -r ad_p; do
-    case "$ad_p" in .uak/installed-files.txt|.uak/adopt/installed.sha) printf '%s\n' "$ad_p";;
-      *) if [ -f "$tp/$ad_p" ] && [ ! -L "$tp/$ad_p" ]; then printf '%s\n' "$ad_p"; fi;; esac
-  done < "$ad_work/list"
-} > "$ad_work/installed-files.txt"
+# 9. What adoption placed (setup publishes only these), with the sha256 of the bytes it wrote (never a reading of the
+# tree taken for the kit's): a path is listed only while its file there still has exactly those bytes.
+ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" ||
+  ad_stop "the list of the kit's files could not be made"
 mkdir -p "$tp/.uak/adopt" || ad_stop ".uak/adopt could not be made"
 for ad_n in installed-files.txt adopt/installed.sha; do
-  if [ "$ad_n" = adopt/installed.sha ]; then ad_pyrun hashes "$tp" "$ad_work/installed-files.txt" "$ad_work/installed.sha"; ad_src=$ad_work/installed.sha
-  else ad_src=$ad_work/installed-files.txt; fi
+  ad_src=$ad_work/${ad_n#adopt/}
   if [ -e "$tp/.uak/$ad_n" ] || [ -L "$tp/.uak/$ad_n" ]; then
     cmp -s "$ad_src" "$tp/.uak/$ad_n" || ad_replace "$ad_src" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
   else ad_new "$ad_src" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"; fi
@@ -829,7 +1212,23 @@ rm -f "$tp/.uak/ADOPTING"
 ad_np=$(wc -l < "$ad_work/props.facts" | tr -d ' ')
 ad_say ""
 if [ "$ad_update" = yes ]; then
-  ad_say "Updated the kit in $qt: no file of the team was changed; $ad_np proposal(s) in .uak/adopt/proposed.patch."
+  # What the plain update saved under .uak/local-patches (UAK-259) before it put the kit's engine folders back.
+  ad_lp=$(cut -f1 "$ad_work/want.s" | sed -n 's|^\.uak/local-patches/\([^/]*\)/.*|\1|p' | LC_ALL=C sort -u | sed -n 1p)
+  if [ -n "$ad_lp" ]; then
+    ad_lpq=$(ad_clean "$ad_lp")
+    if grep -q 'saved them whole in' "$ad_work/install.out"; then
+      ad_say "  ! the update could not tell which files of the kit's engine folders (.uak/bin, docs, modes, templates, settings, stacks) you changed, so it saved them whole in .uak/local-patches/$ad_lpq/ before it put the kit's in their place"
+    else
+      cut -f1 "$ad_work/want.s" | sed -n "s|^\\.uak/local-patches/$ad_lp/|.uak/|p" > "$ad_work/saved"
+      ad_lpn=$(wc -l < "$ad_work/saved" | tr -d ' ')
+      ad_list=$(sed -n '1,10p' "$ad_work/saved" | tr '\001-\011\013-\037\177' '?' | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+      [ "$ad_lpn" -le 10 ] || ad_list="$ad_list and $((ad_lpn - 10)) more (all in that folder)"
+      ad_say "  ! $ad_lpn file(s) of the kit's engine folders (.uak/bin, docs, modes, templates, settings, stacks) were changed or added here: the update put the kit's version in their place and saved yours first in .uak/local-patches/$ad_lpq/: $ad_list"
+    fi
+    ad_say "Updated the kit in $qt: the files of the kit's engine folders you had changed or added were replaced by the kit's (yours are saved in .uak/local-patches/$ad_lpq/); no other file of the team was changed; $ad_np proposal(s) in .uak/adopt/proposed.patch."
+  else
+    ad_say "Updated the kit in $qt: no file of the team was changed; $ad_np proposal(s) in .uak/adopt/proposed.patch."
+  fi
 else
   ad_say "Adopted $qt: no file that was there was changed ($(sed -n '/^[^#]/p' "$ad_work/installed-files.txt" | wc -l | tr -d ' ') new files, $ad_np proposal(s))."
   [ ! -f "$tp/.uak/ADOPTION.md" ] || sed -n '1,8p' "$tp/.uak/ADOPTION.md" | sed '/^$/d'
