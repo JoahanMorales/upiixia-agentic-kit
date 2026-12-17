@@ -10,6 +10,7 @@ listed (path, line, rule, never a value) before the first pull request.
   a_file_name_that_looks_like_a_key_is_not_shown     a tracked file NAMED like a key is counted, never written (path, exception)
   the_output_is_never_written_through_a_link         a dangling link, a link to a file, a linked parent, a missing parent: refused
   the_scan_never_leaves_the_machine                  a file://, ext::, http and ssh remote of the project: no marker, no connection
+  the_scan_process_has_no_network_of_its_own         whatever secret-scan does, the process adopt_ci starts cannot fetch, ask or ssh
   each_state_of_the_scan_gets_a_true_sentence        could not scan / scanned and a tool listed nothing: never "clean"
   a_subfolder_of_another_repository_is_refused       the PARENT repository is not scanned and shown as ROOT's
 The key-shaped value is built from pieces at run time. Run: python3 kit/.uak/tests/test_adopt_ci.py [--case NAME] [--package KIT]"""
@@ -17,6 +18,7 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -223,7 +225,7 @@ def the_output_is_never_written_through_a_link(pkg, tmp):
         r = run_script(pkg, root, tmp / "dangling.yml")
         expect(r.returncode == 2, "a dangling link is refused (exit 2), got %d: %s" % (r.returncode, r.stdout + r.stderr))
         expect(not target.exists() and not target.is_symlink(), "the link's target was created")
-        expect(one_sentence(r.stderr) and r.stdout == "", "one sentence, no JSON: %r %r" % (r.stderr, r.stdout))
+        expect(one_sentence(r.stderr) and r.stdout == "" and "is a link" in r.stderr, "one sentence that says link, no JSON: %r %r" % (r.stderr, r.stdout))
     # a link to a file that exists
     keep = tmp / "keep.txt"
     keep.write_text("keep\n", encoding="utf-8")
@@ -253,7 +255,7 @@ def the_output_is_never_written_through_a_link(pkg, tmp):
         expect(r.returncode == 0 and (root / "wf" / "uak.yml").exists(), "ROOT through a link, output inside it: %s" % (r.stdout + r.stderr))
     # a missing parent: a sentence, not a bash error line
     r = run_script(pkg, root, tmp / "no-such-folder" / "uak.yml")
-    expect(r.returncode == 2 and one_sentence(r.stderr) and "No such file" not in r.stderr and r.stdout == "",
+    expect(r.returncode == 2 and one_sentence(r.stderr) and "does not exist" in r.stderr and "No such file" not in r.stderr and r.stdout == "",
            "a missing parent is a sentence: rc %d %r" % (r.returncode, r.stderr))
     expect(not (tmp / "no-such-folder").exists(), "the parent was made")
     # the file is created with noclobber: a link put there after the checks is not written through
@@ -301,7 +303,7 @@ def the_scan_never_leaves_the_machine(pkg, tmp):
     tmp = Path(tmp).resolve()
     marker = tmp / "net-marker"
     probe = tmp / "probe.sh"
-    probe.write_text("#!/bin/sh\ntouch '%s'\ncat >/dev/null\n" % marker.as_posix(), encoding="utf-8")
+    probe.write_text("#!/bin/sh\ntouch '%s'\nexit 1\n" % marker.as_posix(), encoding="utf-8")
     probe.chmod(0o755)
     root = project(tmp, "net", {"test/fixtures/aws.txt": "k=%s\n" % key_value()})
     blob = git(root, "rev-parse", "HEAD:test/fixtures/aws.txt").stdout.strip()
@@ -316,13 +318,16 @@ def the_scan_never_leaves_the_machine(pkg, tmp):
     git(seed, "push", "-q", str(bare), "HEAD:refs/heads/claims")
     listener = Listener()
     urls = {"file": "file://" + bare.as_posix(),
-            "ext": "ext::sh -c 'touch %s' x://" % marker.as_posix(),
+            "ext": "ext::touch %s x://" % marker.as_posix(),
             "http": "http://127.0.0.1:%d/x.git" % listener.port,
             "ssh": "ssh://nobody@127.0.0.1:%d/x.git" % listener.port}
     git(root, "config", "protocol.ext.allow", "always")
     git(root, "config", "core.sshCommand", probe.as_posix())
-    env = dict(os.environ, GIT_SSH_COMMAND=probe.as_posix() + " ")
+    # secret-scan fetches inside a fresh repository of its own, so what reaches it is the caller's environment and global config
+    env = dict(os.environ, GIT_SSH_COMMAND=probe.as_posix(), GIT_CONFIG_COUNT="2", GIT_CONFIG_KEY_0="protocol.ext.allow",
+               GIT_CONFIG_VALUE_0="always", GIT_CONFIG_KEY_1="protocol.file.allow", GIT_CONFIG_VALUE_1="always")
     slowest = 0.0
+    bad = []
     try:
         for kind, url in urls.items():
             git(root, "config", "remote.origin.url", url)
@@ -330,16 +335,67 @@ def the_scan_never_leaves_the_machine(pkg, tmp):
             t0 = time.time()
             r = run_script(pkg, root, out, env=env)
             slowest = max(slowest, time.time() - t0)
-            expect(r.returncode == 0, "%s: rc %d: %s" % (kind, r.returncode, r.stderr))
-            data = json.loads(r.stdout.strip())
-            expect([s["path"] for s in data["secrets"]] == ["test/fixtures/aws.txt"] and data["scan"] == "findings",
-                   "%s: the finding is still listed (a fetched decisions file hid it): %s" % (kind, r.stdout))
-            expect(not marker.exists(), "%s: a command of the project ran" % kind)
-            expect(listener.count == 0, "%s: the scan connected to the network (%d times)" % (kind, listener.count))
+            data = json.loads(r.stdout.strip() or "{}")
+            if r.returncode != 0 or [x["path"] for x in data.get("secrets", [])] != ["test/fixtures/aws.txt"] or data.get("scan") != "findings":
+                bad.append("%s: the finding is not listed as without the remote (rc %d): %s" % (kind, r.returncode, r.stdout[:120]))
+            if marker.exists():
+                bad.append("%s: a command of the project ran" % kind)
+                marker.unlink()
+            if listener.count:
+                bad.append("%s: the scan connected to the network (%d times)" % (kind, listener.count))
+                listener.count = 0
     finally:
         listener.close()
+    expect(not bad, "; ".join(bad))
     expect(slowest < 60, "the scan waited %.0f s" % slowest)
     return "four remotes, no marker, no connection, same finding"
+
+
+def the_scan_process_has_no_network_of_its_own(pkg, tmp):
+    """secret-scan itself skips its fetch with --decisions; this holds the OTHER lines: a stand-in secret-scan, in a copy of the
+    package, runs the fetches a scan could run, and the process adopt_ci starts must have no way to do any of them."""
+    tmp = Path(tmp).resolve()
+    copy = tmp / "pkg"
+    (copy / ".github/workflows").mkdir(parents=True)
+    shutil.copytree(pkg / ".uak/bin", copy / ".uak/bin")
+    shutil.copy(pkg / ".github/workflows/uak.yml", copy / ".github/workflows/uak.yml")
+    marker, args, prompt, seen = tmp / "ran", tmp / "args", tmp / "prompt", tmp / "seen"
+    probe = tmp / "probe.sh"
+    probe.write_text("#!/bin/sh\ntouch '%s'\nexit 1\n" % marker.as_posix(), encoding="utf-8")
+    probe.chmod(0o755)
+    askpass = tmp / "ask.sh"
+    askpass.write_text("#!/bin/sh\ntouch '%s'\necho x\n" % prompt.as_posix(), encoding="utf-8")
+    askpass.chmod(0o755)
+    listener = Listener()
+    stand_in = copy / ".uak/bin/secret-scan"
+    stand_in.write_text("#!/usr/bin/env bash\nprintf '%%s\\n' \"$*\" > '%s'\n"
+                        "git fetch -q 'ext::touch %s x://' refs/heads/claims < /dev/null\n"
+                        "git fetch -q 'http://u@127.0.0.1:%d/x.git' refs/heads/claims < /dev/null\n"
+                        "git fetch -q 'ssh://u@127.0.0.1:%d/x.git' refs/heads/claims < /dev/null\n"
+                        "git fetch -q 'file://%s' refs/heads/claims < /dev/null\n"
+                        "printf 'protocol=https\\nhost=example.invalid\\n\\n' | git credential fill > /dev/null 2>&1\n"
+                        "printf '%%s|%%s|%%s|%%s|%%s|%%s|%%s\\n' \"$GIT_TERMINAL_PROMPT\" \"$GIT_ASKPASS\" \"$SSH_ASKPASS\" \"$GIT_SSH_COMMAND\" "
+                        "\"$(git config --get protocol.allow)\" \"$(git config --get protocol.ext.allow)\" \"$(git config --get protocol.file.allow)\" > '%s'\n"
+                        "printf 'SECRET_SCAN_PASS files=0 mode=tracked\\n'\n"
+                        % (args.as_posix(), marker.as_posix(), listener.port, listener.port, (tmp / "pkg").as_posix(), seen.as_posix()), encoding="utf-8")
+    root = project(tmp, "nonet", {})
+    git(root, "config", "protocol.ext.allow", "always")
+    git(root, "config", "protocol.file.allow", "always")
+    git(root, "config", "core.sshCommand", probe.as_posix())
+    env = dict(os.environ, GIT_SSH_COMMAND=probe.as_posix(), GIT_ASKPASS=askpass.as_posix(), SSH_ASKPASS=askpass.as_posix())
+    try:
+        r = run_script(copy, root, tmp / "nonet-uak.yml", env=env)
+    finally:
+        listener.close()
+    expect(r.returncode == 0, "rc %d: %s" % (r.returncode, r.stderr))
+    expect(args.exists() and "--tracked" in args.read_text(encoding="utf-8") and "--decisions" in args.read_text(encoding="utf-8"),
+           "secret-scan is called with --decisions, so it never fetches the claims branch: %r" % (args.read_text(encoding="utf-8") if args.exists() else None))
+    expect(seen.exists() and seen.read_text(encoding="utf-8").strip() == "0|true|true|false|never|never|never",
+           "the environment of the scan process: %r" % (seen.read_text(encoding="utf-8") if seen.exists() else None))
+    expect(not marker.exists(), "an ext:: command or an ssh command ran")
+    expect(not prompt.exists(), "a password was asked for")
+    expect(listener.count == 0, "the process connected to the network (%d times)" % listener.count)
+    return "no transport, no prompt, no ssh from the process"
 
 
 def each_state_of_the_scan_gets_a_true_sentence(pkg, tmp):
@@ -385,7 +441,7 @@ def a_subfolder_of_another_repository_is_refused(pkg, tmp):
 TESTS = [the_kits_workflow_is_unchanged_outside_the_region, the_adopted_workflow_runs_no_product_checks,
          existing_findings_are_listed_without_values, a_clean_history_lists_nothing,
          a_file_name_that_looks_like_a_key_is_not_shown, the_output_is_never_written_through_a_link,
-         the_scan_never_leaves_the_machine, each_state_of_the_scan_gets_a_true_sentence,
+         the_scan_never_leaves_the_machine, the_scan_process_has_no_network_of_its_own, each_state_of_the_scan_gets_a_true_sentence,
          a_subfolder_of_another_repository_is_refused]
 
 
