@@ -1576,6 +1576,12 @@ def the_kits_own_secret_rules_are_read(tmp):
                                                   encoding="utf-8")
     text, _ = run_clean(folder, "a rule added", package=package)
     assert "zqzq123456" not in text and "UAK_HIDDEN" in text, "the package's own rules are the ones read"
+    # Git on Windows may check secret-scan out with CRLF line ends (CI run 49995554522): every rule still holds
+    with open(str(package / ".uak/bin/secret-scan"), "w", encoding="utf-8", newline="\r\n") as handle:
+        handle.write(scan)
+    text, _ = run_clean(folder, "CRLF", package=package)
+    for name, value in shapes.items():
+        assert value not in text and value[-12:] not in text, "%s is printed from a CRLF copy: %s" % (name, text)
 
 
 GIT_CALLS = r"""

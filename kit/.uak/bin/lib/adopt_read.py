@@ -312,7 +312,7 @@ def _load_rules():
     start = re.search(rb"(?m)^RULES=", source)
     rules = []
     for line in _shell_word(source, start.end()).decode("utf-8").split("\n"):
-        name, flags, pattern = line.split("|", 2)
+        name, flags, pattern = line.rstrip("\r").split("|", 2)  # Git on Windows may check the file out with CRLF
         for posix, plain in POSIX_CLASSES:
             pattern = pattern.replace(posix, plain)
         if "[:" in pattern or not flags.startswith("-") or set(flags[1:]) - set("iE"):
