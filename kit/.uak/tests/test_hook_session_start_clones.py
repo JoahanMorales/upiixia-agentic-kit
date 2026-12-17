@@ -838,6 +838,8 @@ def watch_ancestors():
         try:
             names = {}
             for entry in windows_chain():
+                if "(parent not in the table)" in entry:
+                    continue   # the end of the chain, not a process of it
                 names[int(re.match(r"\d+", entry).group())] = entry
             while True:
                 time.sleep(0.5)
