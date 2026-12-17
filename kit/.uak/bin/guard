@@ -3042,23 +3042,23 @@ guard_rule_environment_dump() {
     # call that prints, writes, raises or exits, or (pr) anywhere in a program whose value the interpreter prints; 3
     # one of these with its names only (sorted(os.environ), Object.keys(process.env)). Passed on (env=os.environ),
     # tested ("A" in os.environ) or measured (len) it is none.
-    function dumps(p, L, pr,   a, j, re, r, NR) {
-      F = "[^[A-Za-z0-9_.]|$"; PL = ""; PX = ""; NR = ""; LG = L
+    function dumps(p, L, pr,   a, j, re, r, NM) {
+      F = "[^[A-Za-z0-9_.]|$"; PL = ""; PX = ""; NM = ""; LG = L
       if (L == "py") {
         B = "os[.]environb?" (index(p, "import environ") ? "|environ" : ""); F = "[^[A-Za-z0-9_.]|[.](items|values|copy|__repr__|__str__)[(]|$"
         PR = "print|pprint|pp|write|writelines|write_text|write_bytes|dump|echo|secho|debug|info|warning|warn|error|critical|exception|log"
-        PX = "exit|quit"; PL = "raise|assert"; NR = "(sorted|list|set|tuple|frozenset)[(][ \t]*(" B ")[ \t]*[)]|(" B ")[.]keys[(][ \t]*[)]"
+        PX = "exit|quit"; PL = "raise|assert"; NM = "(sorted|list|set|tuple|frozenset)[(][ \t]*(" B ")[ \t]*[)]|(" B ")[.]keys[(][ \t]*[)]"
       } else if (L == "js") {
         B = "process[.]env|process[[][ \t]*(" b b ")?[" q D "]env(" b b ")?[" q D "][ \t]*[]]|Bun[.]env|Deno[.]env[.]toObject[(][)]"; F = "[^[A-Za-z0-9_$.?]|[?][^.]|$"
         PR = "log|info|warn|error|debug|table|dir|dirxml|trace|write|writeFile|writeFileSync|appendFile|appendFileSync|print|alert"
-        PL = "throw"; NR = "Object[.](keys|getOwnPropertyNames)[(][ \t]*(" B ")[ \t]*[)]"
+        PL = "throw"; NM = "Object[.](keys|getOwnPropertyNames)[(][ \t]*(" B ")[ \t]*[)]"
       } else if (L == "rb") {
         B = "ENV"; PR = "puts|p|pp|print|printf|warn|write|syswrite|display|abort|log|info|debug|error"; PL = "puts|p|pp|print|printf|warn|abort|raise|fail"
-        PX = "raise|fail|exit"; NR = "(" B ")[.]keys"
+        PX = "raise|fail|exit"; NM = "(" B ")[.]keys"
         F = "[^[A-Za-z0-9_.]|[.](to_h|to_a|to_s|inspect|each|values|map|collect|select|filter|reject|sort|min_by|max_by|group_by|partition|reduce|inject|sum|flat_map|find_all|entries|dup|clone)|$"
-      } else if (L == "pl") { B = "%ENV"; F = "[^A-Za-z0-9_]|$"; PR = "print|printf|say|warn|die|croak|confess"; PL = PR; NR = "keys[ \t(]*(" B ")"
+      } else if (L == "pl") { B = "%ENV"; F = "[^A-Za-z0-9_]|$"; PR = "print|printf|say|warn|die|croak|confess"; PL = PR; NM = "keys[ \t(]*(" B ")"
       } else if (L == "php") {
-        B = "getenv[(][ \t]*[)]|[$]_ENV"; F = "[^[A-Za-z0-9_]|$"; PL = "echo|print|die|exit|throw"; NR = "array_keys[(][ \t]*(" B ")[ \t]*[)]"
+        B = "getenv[(][ \t]*[)]|[$]_ENV"; F = "[^[A-Za-z0-9_]|$"; PL = "echo|print|die|exit|throw"; NM = "array_keys[(][ \t]*(" B ")[ \t]*[)]"
         PR = "echo|print|print_r|var_dump|var_export|printf|vprintf|fprintf|fwrite|fputs|file_put_contents|error_log|die|exit"
       } else { B = "ENVIRON"; F = "[^[A-Za-z0-9_]|$"; PR = "print|printf"; PL = PR }
       # The payload keeps \n and \t as written: lines and blanks of the code.
@@ -3072,7 +3072,7 @@ guard_rule_environment_dump() {
       if (L == "js") gsub("Object[.]keys[(][ \t]*(" B ")[ \t]*[)][.]length", "0", p)
       if (L == "py" || L == "js") gsub("[" q D "][A-Za-z0-9_]*(" b b ")?[" q D "][ \t]+(not[ \t]+)?in[ \t]+(" B ")", "0", p)
       # Its names only: read as UAKENVNAMES (and measured, as 0).
-      if (NR != "") { gsub(NR, "UAKENVNAMES", p); gsub("len[(][ \t]*UAKENVNAMES[ \t]*[)]", "0", p) }
+      if (NM != "") { gsub(NM, "UAKENVNAMES", p); gsub("len[(][ \t]*UAKENVNAMES[ \t]*[)]", "0", p) }
       # Passed on: env=, env: or environment= (a word of its own) followed by it, dict( of it, {** or {... of it.
       re = "(^|[^A-Za-z0-9_$])(env|environment)[ \t]*[=:][ \t]*(dict[(][ \t]*|[{][ \t]*([*][*]|[.][.][.])[ \t]*)?(" B ")"
       a = ""
