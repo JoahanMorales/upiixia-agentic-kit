@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797481370
+Updated: 1797483900
 AVAILABLE: (106; last 12) ... UAK-458 UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 
 CLAIMED: UAK-330 UAK-376 UAK-377 UAK-438 UAK-447 
 BLOCKED: -
@@ -21,11 +21,11 @@ UAK-447 | CLAIMED | kit-a91 | until 1797548105
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797475512 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-438 Paths: kit/.uak/tests/test_hook_session_start_clones.py, kit/.uak/tests/timings/test_hook_session_start
 - 1797475538 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-438 | Why: scope or criteria fixed before review
 - 1797481193 | UAK-377 | secret printing read by one awk on the payload, quotes kept; dumps read through gr_words | Why: acceptance; prose of 3+ words is dropped from GR_CMD
 - 1797481363 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-377 Paths: kit/.uak/bin/guard#new:guard_rule_environment_dump, kit/.uak/docs/WHY.md#new:row:UAK-377, kit/.u
 - 1797481370 | allow | JoahanMorales | test change: UAK-377 | Why: Two rows of older guard tests expect env piped to grep to pass; UAK-377 refuses it by design. test_guard_assign_f
+- 1797483900 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-438 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
