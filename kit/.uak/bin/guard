@@ -3275,6 +3275,62 @@ shell_tool() { # tool names of the shell in each harness' PreToolUse/BeforeTool 
     *'"tool_name":"local_shell"'*|*'"tool_name": "local_shell"'*|*'"tool_name":"run_shell_command"'*|*'"tool_name": "run_shell_command"'*) return 0;; esac
   return 1
 }
+# uak-region:begin hooks-beat
+# UAK-440 (amended: by session, no clock): every bash, agent and prompt hook call records that its session loaded the
+# project's hooks, as a file uak-hooks-seen.ID where ID is the payload's session_id (letters, digits and -, at most 64
+# characters; any other id records nothing), in the repository's common git dir (every worktree shares it: a session
+# started in the main checkout works in task worktrees). No folder of its own: bash has no builtin mkdir, and a folder
+# made by anything else would leave a hooked session's first calls unrecorded. uak-coordination coord_hooks_check looks for the file
+# of its own session (CLAUDE_CODE_SESSION_ID: Claude Code gives it to the Bash tool, the same id as the hooks'
+# session_id, and to a subagent's Bash its parent's). The repository is the hooks' own project (CLAUDE_PROJECT_DIR,
+# which Claude Code sets for its hooks), else the working directory.
+# The EXIT trap writes it, after the handler below has read the payload and answered: stdin can be read once, and read
+# here it would be gone for the handler, so the verdict, the output and the exit code stay the handler's. Builtins only,
+# except, when a new session finds more than 256 records, one find that removes the records untouched for 30 days (each
+# call of a session writes one byte to its own file again: truncating an empty file may leave its time on some
+# systems). A record that is a link is never written through and records nothing; a named pipe is never opened; a
+# write that fails is silent. A subagent launch that reaches the
+# subagent lock records nothing (agents_lock sets its own EXIT trap): that session's prompt and bash calls record it.
+case "${1:-}" in bash|agent|prompt)
+  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0
+  while [ "$hb_n" -lt 64 ]; do
+    if [ -d "$hb_d/.git" ]; then hb_g=$hb_d/.git; break; fi
+    if [ -f "$hb_d/.git" ]; then
+      { IFS= read -r hb_l < "$hb_d/.git"; } 2> /dev/null || :; hb_l=${hb_l%$'\r'}
+      case "$hb_l" in "gitdir: "?*) hb_g=${hb_l#gitdir: };; esac
+      case "$hb_g" in ''|/*|[A-Za-z]:[\\/]*) ;; *) hb_g=$hb_d/$hb_g;; esac
+      # A linked worktree: its commondir file names the shared git dir, relative to its own.
+      if [ -n "$hb_g" ] && [ -f "$hb_g/commondir" ]; then
+        hb_l=; { IFS= read -r hb_l < "$hb_g/commondir"; } 2> /dev/null || :; hb_l=${hb_l%$'\r'}
+        case "$hb_l" in '') ;; /*|[A-Za-z]:[\\/]*) hb_g=$hb_l;; *) hb_g=$hb_g/$hb_l;; esac
+      fi
+      break
+    fi
+    case "$hb_d" in */*|*\\*) hb_d=${hb_d%[/\\]*};; *) break;; esac
+    hb_n=$((hb_n + 1))
+  done
+  # The id: the first "session_id" key of the payload's first 4 KB (where Claude Code puts it), its string value whole.
+  [ -z "$hb_g" ] || trap '
+    hb_s=${input:-}; hb_s=${hb_s:0:4096}
+    case "$hb_s" in *"\"session_id\""*) hb_s=${hb_s#*"\"session_id\""};; *) hb_s=;; esac
+    hb_s=${hb_s#"${hb_s%%[![:space:]]*}"}
+    case "$hb_s" in :*) hb_s=${hb_s#:}; hb_s=${hb_s#"${hb_s%%[![:space:]]*}"};; *) hb_s=;; esac
+    case "$hb_s" in \"*\"*) hb_s=${hb_s#\"}; hb_s=${hb_s%%\"*};; *) hb_s=;; esac
+    case "$hb_s" in ""|*[!A-Za-z0-9-]*) hb_s=;; esac
+    if [ -n "$hb_s" ] && [ "${#hb_s}" -le 64 ]; then
+      hb_f=$hb_g/uak-hooks-seen.$hb_s hb_n=
+      if [ -L "$hb_f" ]; then :
+      elif [ -f "$hb_f" ]; then { printf 1 > "$hb_f"; } 2> /dev/null
+      elif [ ! -e "$hb_f" ]; then set -C; { printf 1 > "$hb_f"; } 2> /dev/null && hb_n=new; set +C
+      fi
+      if [ -n "$hb_n" ]; then
+        hb_l=("$hb_g"/uak-hooks-seen.*)
+        [ "${#hb_l[@]}" -le 256 ] ||
+          find "$hb_g/." ! -name . -prune -type f -name "uak-hooks-seen.*" -mtime +30 -exec rm -f {} + > /dev/null 2>&1
+      fi
+    fi' EXIT;;
+esac
+# uak-region:end hooks-beat
 case "${1:-}" in
   agent)
     input=$(cat 2>/dev/null || true)
