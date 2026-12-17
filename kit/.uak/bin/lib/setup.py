@@ -4156,25 +4156,38 @@ def detect_project(server, root):
     """What the first screen says it found (UAK-159): the folder's own facts, from local files and Git only, never the
     network and never a write. repo: "new" (no commit yet) or "existing"; hooks: the manager that owns the hooks (the
     kit's checks are called from it, doctor's own list: .husky, lefthook, .pre-commit-config.yaml); ci; tests (the
-    command the project already runs); stack (one of STACKS, "" when unknown)."""
+    command the project already runs); stack (one of STACKS, "" when unknown). A reading that failed (UAK-334) adds
+    `incomplete`, the reader's words for the parts it could not read ("reader" when the reader itself failed), and
+    never says "new" for a repository it could not read: repo is then "" (unknown)."""
     root = Path(root)
-    found = {"repo": "new", "commits": 0, "hooks": "", "ci": "", "tests": "", "stack": "", "kit_files": kit_file_counts(server)}
+    blank = {"repo": "new", "commits": 0, "hooks": "", "ci": "", "tests": "", "stack": ""}
+    found = dict(blank, kit_files=kit_file_counts(server))
+    unread = []
     # UAK-334: the facts come from the one read-only reader of an existing project (lib/adopt_read.py).
-    spec = importlib.util.spec_from_file_location("uak_adopt_read", Path(__file__).with_name("adopt_read.py"))
-    reader = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(reader)
-    seen = reader.read(root) if root.is_dir() else None
-    if seen:
-        found["commits"] = seen["commits"]
-        found["hooks"] = seen["hooks"]["manager"] or ("git hooks of its own" if seen["hooks"]["own"] else "")
-        found["ci"] = {"github": "GitHub Actions", "gitlab": "GitLab CI", "circleci": "CircleCI", "jenkins": "Jenkins",
-                       "azure": "Azure Pipelines"}[seen["ci"][0]["kind"]] if seen["ci"] else ""
-        found["tests"] = seen["tests"][0]["command"] if seen["tests"] else ""
-        stack = next((m["stack"] for m in seen["modules"] if m["stack"]), "") or reader._manifest(str(root), "", "npm")[1]
-        found["stack"] = {"fastapi": "fastapi-react"}.get(stack, stack)
-        if found["stack"] not in STACKS:
-            found["stack"] = ""
+    try:
+        spec = importlib.util.spec_from_file_location("uak_adopt_read", Path(__file__).with_name("adopt_read.py"))
+        reader = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(reader)
+        seen = reader.read(root) if root.is_dir() else None
+        if seen:
+            unread = list(seen.get("incomplete") or [])
+            found["commits"] = seen["commits"]
+            found["hooks"] = seen["hooks"]["manager"] or ("git hooks of its own" if seen["hooks"]["own"] else "")
+            found["ci"] = {"github": "GitHub Actions", "gitlab": "GitLab CI", "circleci": "CircleCI", "jenkins": "Jenkins",
+                           "azure": "Azure Pipelines"}[seen["ci"][0]["kind"]] if seen["ci"] else ""
+            found["tests"] = seen["tests"][0]["command"] if seen["tests"] else ""
+            stack = next((m["stack"] for m in seen["modules"] if m["stack"]), "") or reader._manifest(str(root), "", "npm")[1]
+            found["stack"] = {"fastapi": "fastapi-react"}.get(stack, stack)
+            if found["stack"] not in STACKS:
+                found["stack"] = ""
+    except Exception:  # noqa: BLE001 - a stranger's project never breaks the page; the page is told it was not read
+        found.update(blank)
+        unread = ["reader"]
     found["repo"] = "existing" if found["commits"] else "new"
+    if unread:
+        found["incomplete"] = unread
+        if "repository" in unread or "reader" in unread:
+            found["repo"] = ""
     found["harness"] = [h for h, folder in (("claude", ".claude"), ("codex", ".codex"), ("cursor", ".cursor"), ("gemini", ".gemini"))
                         if (root / folder).is_dir() and not (root / folder).is_symlink()]
     return found
