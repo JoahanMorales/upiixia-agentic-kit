@@ -1,3 +1,4 @@
-# estimate before the first CI run (local Linux 9 s); set from the pull request run by the rule of test_ci_timings
+# measured 2026-12-18 50270057500
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 6.6 s (50270057500), windows 52.9 s (50270057500); macOS not measured in the run read (a pull request run): ci is the larger of the Linux rule and the entry before (25)
 ci 25
-windows 90
+windows 67
