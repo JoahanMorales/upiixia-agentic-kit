@@ -935,8 +935,36 @@ def a_failing_tr_refuses(r):
                         bad.append("%s, %s, row %d: %s, want %s: %r" % (name, path, i, v, want, got.stderr[-200:]))
                 elif not (got.returncode == BLOCK and len(lines) == 1 and TR_SAYS in lines[0]):
                     bad.append("%s, %s, row %d: rc %d %r" % (name, path, i, got.returncode, got.stderr[-300:]))
+    # Each of the rule's four cuts by tr (the words, the text as written with a quote, GR_CMD with a backslash, and in
+    # stage 2 the command without its messages) fails alone: the K-th call of a tr given the rule's characters.
+    cmd = pad + "cat '~/x' a" + B + "b ~/.netrc"
+    p = src / "each.json"
+    p.write_bytes(payload(cmd).encode("utf-8"))
+    shim = r.scratch / "t376-tr-each"
+    shim.mkdir()
+    (shim / "tr").write_text(NL.join([
+        "#!/usr/bin/env bash", "me=$(cd \"$(dirname \"$0\")\" && pwd); real=",
+        "IFS=:; for d in $PATH; do [ \"$d\" != \"$me\" ] && [ -x \"$d/tr\" ] && { real=$d/tr; break; }; done; unset IFS",
+        "[ -n \"$real\" ] || exit 127", "case \"$1\" in '();|&<>`'*) echo x >> \"$me/calls\";; *) exec \"$real\" \"$@\";; esac",
+        "n=$(wc -l < \"$me/calls\"); [ \"$n\" -ne \"$UAK376_TR_FAIL\" ] || exit 1", "exec \"$real\" \"$@\"", ""]),
+        encoding="utf-8", newline=NL)
+    (shim / "tr").chmod(0o755)
+    for path in ROW_PATHS:
+        for k in range(5):
+            if (shim / "calls").exists():
+                (shim / "calls").unlink()
+            got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec bash "$2" bash claude < "$3"', "_",
+                         shim.as_posix(), guard_path(r).as_posix(), p.as_posix()], cwd=d,
+                        env=dict(PATHS[path], HOME=HOME, UAK376_TR_FAIL=str(k)), allowed=None)
+            calls = len((shim / "calls").read_text(encoding="utf-8").split()) if (shim / "calls").exists() else 0
+            lines = got.stderr.strip().splitlines()
+            if k == 0 and (calls != 4 or verdict(got.returncode, got.stdout, got.stderr) != "block"
+                           or SAYS_CREDENTIAL not in got.stderr):
+                bad.append("each cut (%s): %d calls of the rule's tr, not 4: %r" % (path, calls, got.stderr[-200:]))
+            if k and not (got.returncode == BLOCK and len(lines) == 1 and TR_SAYS in lines[0]):
+                bad.append("cut %d fails (%s): rc %d %r" % (k, path, got.returncode, got.stderr[-300:]))
     expect(not bad, "%d wrong:\n%s" % (len(bad), NL.join(bad)))
-    return "%d stubs" % len(_TR_STUBS)
+    return "%d stubs, each of the 4 cuts failing alone" % len(_TR_STUBS)
 
 
 # Review lesson of UAK-377 (round 5): no quadratic cut of a long text. 100,000 characters of each shape that sends the

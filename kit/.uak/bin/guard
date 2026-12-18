@@ -3318,7 +3318,7 @@ guard_rules() {
   # in hb_trap) runs first in this one, and is set again when the rules end; the ERR trap is gone then.
   GR_FAILWHY="failed, so the guard refuses this command instead of letting it through unchecked. Nothing ran. Run it again; if it is refused again, tell the human: the rule needs a fix in .uak/bin/guard (kit authors: a rule passes with status 0, refuses with block, asks with gr_ask)."
   GR_RUN= GR_MISS=
-  trap 'gr_x=$?; set +E; trap - ERR; eval "${hb_trap:-}"; [ -z "${GR_RUN:-}" ] || [ "$gr_x" = 2 ] || { gr_y=$GR_RUN; GR_RUN=; block "the guard'"'"'s rule $gr_y ended the guard (status $gr_x: a variable it reads is not set, or it exited) and $GR_FAILWHY"; }' EXIT
+  trap 'gr_x=$?; eval "${hb_trap:-}"; [ -z "${GR_RUN:-}" ] || [ "$gr_x" = 2 ] || { gr_y=$GR_RUN; GR_RUN=; set +E; trap - ERR; block "the guard'"'"'s rule $gr_y ended the guard (status $gr_x: a variable it reads is not set, or it exited) and $GR_FAILWHY"; }' EXIT
   trap '[ "$?" != 127 ] || GR_MISS=1' ERR
   set -E
   for gr_p in $gr_n; do
