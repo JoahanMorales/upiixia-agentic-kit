@@ -2711,7 +2711,7 @@ guard_rule_credential_paths() {
   local W gr_l gr_q= gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
   local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
   local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bx=0 gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
-  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me
+  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
@@ -2746,19 +2746,28 @@ guard_rule_credential_paths() {
   # a relative word also from / and from the home folder when the command has a cd, pushd or -C, a home folder itself
   # when it has a program that reads whole folders or a cd. Only then stage 2 reads the segments (gr_words, prose and
   # message arguments dropped) and decides.
+  # A tr is checked (its status, and an answer as long as the text): one that fails refuses, never clears unread.
+  gr_trf="the guard could not read this command (the tr it runs to cut the text failed or answered short), so it refuses it instead of letting it through unread. Nothing ran. Run it again; if it is refused again, tell the human."
   if [ "${#v}" -le 1024 ]; then
     gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
     gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
   else
-    gr_v1=$(printf '%s' "$v" | tr "$gr_tr0" "        ")
+    gr_v1=$(printf '%s' "$v" | tr "$gr_tr0" "        " && printf .) && [ "${#gr_v1}" = $((${#v} + 1)) ] || block "$gr_trf"
+    gr_v1=${gr_v1%.}
   fi
   # The text as written, cut as stage 2's code reading cuts it: check_bash's reading drops a quote inside the other kind
   # and glues what is around it (open("/home/u/.netrc'x") is /home/u/.netrcx there); and GR_CMD's words with a backslash.
   if [ "$GR_RAW" != "$v" ]; then
-    if [ "${#GR_RAW}" -le 1024 ]; then gr_rw=${GR_RAW//$gr_pc/ }; else gr_rw=$(printf '%s' "$GR_RAW" | tr "$gr_tr1" "$gr_tr2"); fi
+    if [ "${#GR_RAW}" -le 1024 ]; then gr_rw=${GR_RAW//$gr_pc/ }; else
+      gr_rw=$(printf '%s' "$GR_RAW" | tr "$gr_tr1" "$gr_tr2" && printf .) && [ "${#gr_rw}" = $((${#GR_RAW} + 1)) ] || block "$gr_trf"
+      gr_rw=${gr_rw%.}
+    fi
   fi
   case "$GR_CMD" in *\\*)
-    if [ "${#GR_CMD}" -le 1024 ]; then gr_bs=${GR_CMD//$gr_pc/ }; else gr_bs=$(printf '%s' "$GR_CMD" | tr "$gr_tr1" "$gr_tr2"); fi;;
+    if [ "${#GR_CMD}" -le 1024 ]; then gr_bs=${GR_CMD//$gr_pc/ }; else
+      gr_bs=$(printf '%s' "$GR_CMD" | tr "$gr_tr1" "$gr_tr2" && printf .) && [ "${#gr_bs}" = $((${#GR_CMD} + 1)) ] || block "$gr_trf"
+      gr_bs=${gr_bs%.}
+    fi;;
   esac
   for w in $gr_v1; do
     case $w in
@@ -3044,7 +3053,10 @@ guard_rule_credential_paths() {
       if [ -z "$gr_why" ]; then
         gr_bs=
         case "$gr_mc" in *\\*)
-          if [ "${#gr_mc}" -le 1024 ]; then gr_bs=${gr_mc//$gr_pc/ }; else gr_bs=$(printf '%s' "$gr_mc" | tr "$gr_tr1" "$gr_tr2"); fi;;
+          if [ "${#gr_mc}" -le 1024 ]; then gr_bs=${gr_mc//$gr_pc/ }; else
+            gr_bs=$(printf '%s' "$gr_mc" | tr "$gr_tr1" "$gr_tr2" && printf .) && [ "${#gr_bs}" = $((${#gr_mc} + 1)) ] || block "$gr_trf"
+            gr_bs=${gr_bs%.}
+          fi;;
         esac
         for w in $gr_bs; do case $w in *\\*) gr_q=$gr_q$NL$gr_bk$T$w;; esac; done
       fi
@@ -3302,10 +3314,11 @@ guard_rules() {
   # program or function it calls that does not exist (status 127, seen by the ERR trap that set -E carries into the
   # rule and its helpers, wherever the call stands but in a condition: `if f`, `f ||`, `! f`); and an end of the guard
   # that is not block's exit 2 (an unbound variable under set -u, an exit), seen by the EXIT trap. Builtins only: no
-  # process. With no rule failing the guard answers as before; both traps are gone when the rules end.
+  # process. With no rule failing the guard answers as before. The EXIT trap of the block hooks-beat (UAK-440, its text
+  # in hb_trap) runs first in this one, and is set again when the rules end; the ERR trap is gone then.
   GR_FAILWHY="failed, so the guard refuses this command instead of letting it through unchecked. Nothing ran. Run it again; if it is refused again, tell the human: the rule needs a fix in .uak/bin/guard (kit authors: a rule passes with status 0, refuses with block, asks with gr_ask)."
   GR_RUN= GR_MISS=
-  trap 'gr_x=$?; [ -z "${GR_RUN:-}" ] || [ "$gr_x" = 2 ] || { gr_y=$GR_RUN; GR_RUN=; set +E; trap - ERR; block "the guard'"'"'s rule $gr_y ended the guard (status $gr_x: a variable it reads is not set, or it exited) and $GR_FAILWHY"; }' EXIT
+  trap 'gr_x=$?; set +E; trap - ERR; eval "${hb_trap:-}"; [ -z "${GR_RUN:-}" ] || [ "$gr_x" = 2 ] || { gr_y=$GR_RUN; GR_RUN=; block "the guard'"'"'s rule $gr_y ended the guard (status $gr_x: a variable it reads is not set, or it exited) and $GR_FAILWHY"; }' EXIT
   trap '[ "$?" != 127 ] || GR_MISS=1' ERR
   set -E
   for gr_p in $gr_n; do
@@ -3313,11 +3326,11 @@ guard_rules() {
     "$gr_p"; gr_c=$?
     GR_RUN=
     [ "$gr_c" = 0 ] && [ -z "$GR_MISS" ] && continue
-    set +E; trap - ERR EXIT
+    set +E; trap - ERR; trap "${hb_trap:--}" EXIT
     [ -z "$GR_MISS" ] || block "the guard's rule $gr_p called a program or function that does not exist (status 127) and $GR_FAILWHY"
     block "the guard's rule $gr_p returned status $gr_c, which is not a verdict, and $GR_FAILWHY"
   done
-  set +E; trap - ERR EXIT
+  set +E; trap - ERR; trap "${hb_trap:--}" EXIT
 }
 # The words of every segment of GR_CMD (split as the rules of check_bash split it) as shell_words reads them, at
 # check_bash's levels (3 for a command that runs code), one segment a line, in GR_WORDS. Read on a rule's first call
@@ -4783,7 +4796,7 @@ shell_tool() { # tool names of the shell in each harness' PreToolUse/BeforeTool 
 # write that fails is silent. A subagent launch that reaches the
 # subagent lock records nothing (agents_lock sets its own EXIT trap): that session's prompt and bash calls record it.
 case "${1:-}" in bash|agent|prompt)
-  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0
+  hb_d=${CLAUDE_PROJECT_DIR:-$PWD} hb_g= hb_l= hb_n=0 hb_trap=
   while [ "$hb_n" -lt 64 ]; do
     if [ -d "$hb_d/.git" ]; then hb_g=$hb_d/.git; break; fi
     if [ -f "$hb_d/.git" ]; then
@@ -4801,7 +4814,9 @@ case "${1:-}" in bash|agent|prompt)
     hb_n=$((hb_n + 1))
   done
   # The id: the first "session_id" key of the payload's first 4 KB (where Claude Code puts it), its string value whole.
-  [ -z "$hb_g" ] || trap '
+  # The trap's text is kept in hb_trap (UAK-376): while the guard's rules run, guard_rules holds an EXIT trap of its own
+  # (a rule that fails refuses), runs this text in it, and sets this trap again when the rules end.
+  [ -z "$hb_g" ] || hb_trap='
     hb_s=${input:-}; hb_s=${hb_s:0:4096}
     case "$hb_s" in *"\"session_id\""*) hb_s=${hb_s#*"\"session_id\""};; *) hb_s=;; esac
     hb_s=${hb_s#"${hb_s%%[![:space:]]*}"}
@@ -4819,7 +4834,8 @@ case "${1:-}" in bash|agent|prompt)
         [ "${#hb_l[@]}" -le 256 ] ||
           find "$hb_g/." ! -name . -prune -type f -name "uak-hooks-seen.*" -mtime +30 -exec rm -f {} + > /dev/null 2>&1
       fi
-    fi' EXIT;;
+    fi'
+  [ -z "$hb_trap" ] || trap "$hb_trap" EXIT;;
 esac
 # uak-region:end hooks-beat
 case "${1:-}" in
