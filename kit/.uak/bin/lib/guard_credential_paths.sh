@@ -63,9 +63,9 @@
 # cd ~/proj && npm test | tail -3 39.3, then 37.0 ms (a part that starts no place is skipped at once); cat ~/.ssh/id_rsa
 # 68.4, then 70.8 ms. About 1.4 ms of it is bash parsing the longer function on every call (main: 23.0 ms).
 gr_credential_paths_full() {
-  # Run only by guard_rule_credential_paths past its stage 0 (it=1; v, gr_hv, gr_f, gr_nc, gr_snd, gr_cd0, r, x and w
-  # are its locals): called any other way it has no command to read, and fails (the guard refuses).
-  [ "${it:-}" = 1 ] || return 1
+  # Run only by guard_rule_credential_paths past its stage 0 (v, it, gr_hv, gr_f, gr_nc, gr_snd, gr_cd0, r, x and w
+  # are its locals, gr_f always set): called any other way it has no command to read, and fails (the guard refuses).
+  [ -n "${gr_f+set}" ] || return 1
   local t= c= c0= c1= b= cands= cand= np= s= n= k= j= pi= pc= e= kind= ep= ec= ok= dotok= last= nm= val= starts=
   local W= gr_l= gr_q= gr_qx= gr_n= gr_why= gr_base= gr_sb= gr_cx= gr_ls=1 gr_bulk= gr_ek= gr_gc= gr_want= gr_skip= gr_ev= gr_e2= en=
   local gr_ifs=$IFS T=$'\t' gr_wl= gr_dg= gr_place= gr_label= gr_anc= gr_code= gr_i= gr_lbl= gr_cc=
