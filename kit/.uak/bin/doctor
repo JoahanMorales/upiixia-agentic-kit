@@ -556,5 +556,60 @@ hs=; for h in .claude/settings.json .codex/config.toml .cursor/hooks.json .gemin
 ok "$(bash "$here_d/pace" 2>/dev/null | cut -c 1-160)"
 ok "$(bash "$here_d/bb" status 2>/dev/null)"
 
+# uak-region:begin kit-rules
+# UAK-343. Why (2026-12-15, adoption of a team's project): the team's own .claude/settings.json was kept without the guard
+# and nothing said so; agents ran with no PreToolUse guard. And the team's AGENTS.md, kept as it was, never named
+# .uak/AGENTS.kit.md, so Codex, Cursor and Gemini read none of the kit's rules. Reads only; no new Python process
+# (test_doctor_stability counts them): a small awk reads the file's JSON as text, string by string.
+# Prints "yes" when a string value of a "command" key inside hooks.PreToolUse runs guard (a word of its own: after / \ a
+# space or a quote, before a space, a quote or the end). A file that is not valid JSON has no such hook for Claude Code.
+kr_has_guard() {
+  [ -f "$1" ] || return 1
+  awk -v sq="'" 'BEGIN { RS = "\001" }
+  { n = length($0); depth = 0; instr = 0; pre = 0; found = 0; rx = "(^|[/\\\\ \t\"" sq "])guard([ \t\"" sq "]|$)"
+    for (i = 1; i <= n; i++) {
+      c = substr($0, i, 1)
+      if (instr) {
+        if (c == "\\") { i++; e = substr($0, i, 1); if (e == "u") { i += 4; e = "?" } else if (e == "n" || e == "t" || e == "r" || e == "b" || e == "f") e = " "; cur = cur e }
+        else if (c == "\"") {
+          instr = 0; j = i + 1
+          while (j <= n && substr($0, j, 1) ~ /[ \t\r\n]/) j++
+          if (substr($0, j, 1) == ":") {
+            key[depth] = cur
+            if (cur == "PreToolUse" && depth == 2 && key[1] == "hooks") pre = 1
+          } else if (pre && key[depth] == "command" && cur ~ rx) found = 1
+        } else cur = cur c
+      } else if (c == "\"") { instr = 1; cur = "" }
+      else if (c == "{" || c == "[") { depth++; key[depth] = "" }
+      else if (c == "}" || c == "]") { depth--; if (pre && depth <= 2) pre = 0 }
+    }
+    if (found) print "yes" }' "$1" 2>/dev/null
+}
+if [ -d .claude ]; then
+  kr_g=$(kr_has_guard .claude/settings.json; kr_has_guard .claude/settings.local.json)
+  if [ -z "$kr_g" ]; then
+    kr_mode=${mode:-}; case "$kr_mode" in sprint|marathon) ;; *) kr_mode=marathon;; esac
+    kr_tpl=.uak/settings/settings.$kr_mode.json
+    if [ -e .claude/settings.json.uak-new ] || [ -L .claude/settings.json.uak-new ]; then
+      kr_way="Apply the hooks block of .claude/settings.json.uak-new"
+    elif [ -f .uak/adopt/proposed.patch ] && grep -qF 'a/.claude/settings.json' .uak/adopt/proposed.patch; then
+      kr_way="Apply the hooks block of the adoption's proposal, .uak/adopt/proposed.patch (git apply --check .uak/adopt/proposed.patch first)"
+    elif [ -f .uak/bin/lib/settings_merge.py ] && [ -f "$kr_tpl" ]; then
+      kr_way="Merge the kit's hooks: ${py38:-python3} .uak/bin/lib/settings_merge.py $kr_tpl .claude/settings.json"
+    else
+      kr_way="Add the PreToolUse hook of the kit's $kr_tpl to .claude/settings.json"
+    fi
+    bad "the guard is not in .claude/settings.json: no PreToolUse hook entry runs guard, so agents' commands are not checked. $kr_way"
+  fi
+fi
+if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ] && [ -f .uak/AGENTS.kit.md ]; then
+  if [ ! -f AGENTS.md ]; then
+    warn "AGENTS.md is missing: Codex, Cursor and Gemini read none of the kit's rules (.uak/AGENTS.kit.md). Create AGENTS.md with this line: The UPIIXIA Agentic Kit is installed here: read and follow .uak/AGENTS.kit.md (its rules for every agent)."
+  elif ! grep -qF '.uak/AGENTS.kit.md' AGENTS.md && [ "$(tr -d '\r' < AGENTS.md | cksum)" != "$(tr -d '\r' < .uak/AGENTS.kit.md | cksum)" ]; then
+    warn "AGENTS.md does not name .uak/AGENTS.kit.md: Codex, Cursor and Gemini read none of the kit's rules. Add this line to AGENTS.md: The UPIIXIA Agentic Kit is installed here: read and follow .uak/AGENTS.kit.md (its rules for every agent)."
+  fi
+fi
+# uak-region:end kit-rules
+
 printf '\nDOCTOR %s · fails=%s warnings=%s\n' "$([ "$fails" -eq 0 ] && printf PASS || printf FAIL)" "$fails" "$warns"
 [ "$fails" -eq 0 ]
