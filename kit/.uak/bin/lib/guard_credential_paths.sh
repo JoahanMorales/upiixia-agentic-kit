@@ -70,10 +70,24 @@ gr_credential_paths_full() {
   local W= gr_l= gr_q= gr_qx= gr_n= gr_why= gr_base= gr_sb= gr_cx= gr_ls=1 gr_bulk= gr_ek= gr_gc= gr_want= gr_skip= gr_ev= gr_e2= en=
   local gr_ifs=$IFS T=$'\t' gr_wl= gr_dg= gr_place= gr_label= gr_anc= gr_code= gr_i= gr_lbl= gr_cc=
   local gr_stage= gr_v1= gr_s1= gr_s1c= gr_bs= gr_mc= gr_sshi= gr_bk=0 gr_lv= gr_first= gr_ak=
-  local gr_seg= gr_y= gr_z= gr_tl='~' gr_rw= gr_me= gr_trf= gr_fx= gr_asg= gr_rd= gr_capwhy= gr_cap=2000 gr_k= gr_dl= gr_late= gr_s1x= gr_hp= gr_hpd= gr_sn=
+  local gr_seg= gr_y= gr_z= gr_tl='~' gr_rw= gr_me= gr_trf= gr_fx= gr_asg= gr_rd= gr_capwhy= gr_cap=2000 gr_k= gr_dl= gr_late= gr_s1x= gr_hp= gr_hpd= gr_sn= gr_ht=
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
+  # A home folder whose value holds a character that cuts the text into words here (a blank, a quote, ; | & ( ) < > `
+  # or a comma): each spelling of that value in this rule's copy of the texts (as written, and with a backslash before
+  # each such character) becomes first one word, gr_ht, which the / loop reads as ~. Why (CI run 50362432992, HOME
+  # /home/runner/work/_temp/José Pérez/…): `cat "<that value>/.netrc"` was cut at the blank and passed.
+  case $gr_hv in *[[:space:]\'\"\;\|\&\(\)\<\>\`,]*)
+    local GR_CMD="$GR_CMD" GR_RAW="$GR_RAW" GR_WREAD= GR_WORDS= gr_he= gr_hc="$gr_hv"
+    gr_ht=$'\037uak-home\037'
+    while [ -n "$gr_hc" ]; do
+      c=${gr_hc:0:1}; gr_hc=${gr_hc:1}
+      case $c in [[:space:]\'\"\;\|\&\(\)\<\>\`,]) gr_he=$gr_he\\$c;; *) gr_he=$gr_he$c;; esac
+    done
+    v=${v//"$gr_hv"/$gr_ht}; GR_RAW=${GR_RAW//"$gr_hv"/$gr_ht}; GR_CMD=${GR_CMD//"$gr_hv"/$gr_ht}
+    GR_RAW=${GR_RAW//"$gr_he"/$gr_ht}; GR_CMD=${GR_CMD//"$gr_he"/$gr_ht};;
+  esac
   case $gr_f in *f*) ;; *) set -f;; esac
   case "$GR_CMD" in *dotglob*|*GLOBIGNORE*) gr_dg=1;; esac
   # The first part of each place (.ssh, .config, …): a literal part that is none of them names no place.
@@ -510,6 +524,7 @@ gr_credential_paths_full() {
         done
         w=$x$r
         if [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case $w in *"$gr_hv"*) w=${w//"$gr_hv"/'~'};; esac; fi
+        [ -z "$gr_ht" ] || case $w in *"$gr_ht"*) w=${w//"$gr_ht"/'~'};; esac
         # A path read from $PWD (a cd .., a relative word): $PWD may be spelled as the file system spells it while HOME
         # goes through a link (macOS: /var is /private/var), so the home folder is also read in that spelling (one
         # subshell, the first time only).
