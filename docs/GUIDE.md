@@ -57,6 +57,26 @@ command that claims the first task.
 In Claude Code, the first time in a folder: run `claude` there once and accept the trust question, or Claude Code
 ignores the repository's settings and an agent started without a window stops at its first command.
 
+## Adopt an existing project
+
+```bash
+bash ~/.uak-kit/install.sh --adopt --pilot server/ .
+git apply .uak/adopt/proposed.patch
+git add -A && git commit -m 'chore: uak setup' && git push -u origin HEAD:main
+bash .uak/bin/uak adopt issues
+UAK_HUMAN=yourname bash .uak/bin/uak plan .uak/adopt/issues-plan.md
+bash .uak/bin/uak start
+```
+
+Run it in the top folder of a repository that has a commit. The installer changes no file the project already has: it
+adds new files, and each change it would make to a file of the team (the `AGENTS.md` line that points to the kit's
+rules, for one) is a proposal in `.uak/adopt/proposed.patch`. `.uak/ADOPTION.md` lists what it found and what only you
+decide: apply the patch (`git apply`) or leave it. `--pilot` names the folders agents may change (`Pilot-Paths` in
+`.uak/PROJECT.md`). The push puts the kit on `main`. `uak adopt issues` reads the open issues with `gh` and writes the
+draft `.uak/adopt/issues-plan.md`; it publishes nothing. A person fills `Paths`, `Tests` and `Verify` of the sections
+to keep, takes `DRAFT ` out of their headings and publishes with `uak plan`. `uak start` then names what is left before
+the first claim, such as approving the plan.
+
 ## When nothing can be claimed yet
 
 The first claim needs the kit pushed to `main` (agents read `main`'s copy, not yours), an approved plan, and a
