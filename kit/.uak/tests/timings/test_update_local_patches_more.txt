@@ -1,0 +1,4 @@
+# measured 2026-12-04 47387403032
+# Provisional (UAK-384): to be set from the pull request run.
+ci 100
+windows 218
