@@ -775,6 +775,16 @@ def long_payloads_are_read_or_refused(r, g, d):
                                 and "could not read" in lines[0]):
                             bad.append("%s, %s %s %r: rc %d %r" % (name, entry, path, cmd[:12], got.returncode,
                                                                    got.stderr[-200:]))
+        # The amend changes the reading of the command only: a prompt read by an awk that fails is answered as before
+        # it (allowed with no text read: a follow-up decides that entry).
+        src = r.scratch / "t377-long-prompt.json"
+        src.write_bytes(json.dumps({"session_id": "uak377", "prompt": "hello" + _LONG}).encode("utf-8"))
+        (shim / "awk").write_text("#!/usr/bin/env bash" + NL + "exit 1" + NL, encoding="utf-8", newline=NL)
+        got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec bash "$2" prompt < "$3"', "_", shim.as_posix(),
+                     g.as_posix(), src.as_posix()], cwd=d, allowed=None)
+        n += 1
+        if got.returncode != ALLOW or got.stderr.strip():
+            bad.append("a prompt read by an awk that fails: rc %d %r" % (got.returncode, got.stderr[-200:]))
     expect(not bad, "a payload over 4096 bytes: %s" % "; ".join(bad))
     return n
 
