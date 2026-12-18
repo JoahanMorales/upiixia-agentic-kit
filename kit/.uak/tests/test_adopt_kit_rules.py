@@ -466,6 +466,13 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
     (t / ".claude/settings.local.json").write_text(json.dumps(kit), encoding="utf-8")   # never counted: see its row
     got = verdicts(defs, t, [(body, None, None) for label, body, want in rows])
     wrong = ["%s: %r, expected %r" % (label, g, want) for (label, body, want), g in zip(rows, got) if g != want]
+    if wrong:   # what the reader printed for those rows, and which awk it is, so a red on another system explains itself
+        bad = [i for i, ((label, body, want), g) in enumerate(zip(rows, got)) if g != want][:4]
+        (t / "why.sh").write_bytes((defs + "\nawk -W version 2>&1 | head -1; awk --version 2>&1 | head -1\n" + "".join(
+            "echo \"== %d\"; awk -v sq=\"'\" -v bom=\"$(printf '\\357\\273\\277')\" \"$kr_awk\" rows/%d/settings.json 2>&1 | od -c | head -n 12\n" % (i, i)
+            for i in bad)).encode("utf-8"))
+        why = subprocess.run([BASH, "why.sh"], cwd=str(t), env=clean_env(), capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+        wrong.append("the reader's output:\n" + why.stdout[-2500:] + why.stderr[-500:])
     expect(not wrong, "doctor's guard check:\n  " + "\n  ".join(wrong))
     # The guard file itself: missing, or a folder, the kit's own settings are not silent, and doctor names no entries to copy.
     g = t / ".uak/bin/guard"
