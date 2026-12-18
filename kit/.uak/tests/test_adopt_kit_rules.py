@@ -334,7 +334,7 @@ def shown_in_spanish(rows, line):
 def doctor_lines_have_spanish(pkg, tmp):
     rows = notes_table(pkg)
     mine = [(rx, es) for rx, es in rows if any(k in rx for k in MINE)]
-    expect(len(mine) >= 6, "workspace.js NOTES holds a row for each of the 4 ways of the FAIL and the 2 WARNs: %d found" % len(mine))
+    expect(len(mine) == 7, "workspace.js NOTES holds a row for each of the 4 ways of the FAIL, one for any other way, and the 2 WARNs: %d found" % len(mine))
     a, b = fixtures(pkg, tmp)
     fail_lines, warn_lines = [], []
 
@@ -376,22 +376,27 @@ def doctor_lines_have_spanish(pkg, tmp):
         rx, es = shown_in_spanish(rows, line)
         expect(rx is not None, "no Spanish for the line doctor prints: %r" % line)
         expect(any(k in rx for k in MINE), "the line is taken by another row, not by its own: %r by %r" % (line, rx))
+        expect(not rx.endswith("checked\\. (.+)"), "a way doctor prints is taken by the catch-all row, not by its own: %r" % line)
         hits.setdefault(rx, set()).add(line)
         expect("$" not in es and es != line, "the Spanish still holds a placeholder or is the English: %r" % es)
-        before_pointer = es.split(POINTER)[0]
         for word in (" the ", " and ", "agents'", " so ", " is not ", " does not ", " Apply ", " Add ", " Merge ", " Create "):
-            expect(word not in " " + before_pointer + " ", "English left in the Spanish line (%r): %r" % (word, es))
-        for kept in (".claude/settings.json", ".uak/adopt/proposed.patch", ".claude/settings.json.uak-new", ".uak/AGENTS.kit.md", POINTER,
+            expect(word not in " " + es + " ", "English left in the Spanish line (%r): %r" % (word, es))
+        for kept in (".claude/settings.json", ".uak/adopt/proposed.patch", ".claude/settings.json.uak-new", ".uak/AGENTS.kit.md",
                      ".uak/bin/lib/settings_merge.py", ".uak/settings/settings.marathon.json", ".uak/settings/settings.sprint.json"):
             if kept in line:
                 expect(kept in es, "%r must stay as it is in the Spanish line: %r" % (kept, es))
         if "settings_merge.py" in line:
             command = line.split("Merge the kit's hooks: ", 1)[1]
             expect(command in es, "the whole command stays byte for byte: %r in %r" % (command, es))
-    expect(len(hits) >= (6 if LINUX else 2), "each row of mine must match a line of its own: %r" % sorted(hits))
+    expect(len(hits) == (6 if LINUX else 3), "each row of mine must match a line of its own: %r" % sorted(hits))
     for rx, got in hits.items():
         others = [l for r2, g2 in hits.items() if r2 != rx for l in g2]
         expect(not [l for l in others if re.fullmatch(rx, l)], "the row %r also matches a line of another row" % rx)
+    # setup's own test feeds the FAIL with its way as the word "sample": the last row of the FAIL takes any way, after the four
+    sample = "\u00b7 the guard is not in .claude/settings.json: no PreToolUse hook entry runs guard, so agents' commands are not checked. sample"
+    rx, es = shown_in_spanish(rows, sample)
+    expect(rx is not None and rx not in hits and es.startswith("\u00b7 el guard no est\u00e1 en .claude/settings.json") and es.endswith(". sample"),
+           "the way as a placeholder is taken by the last row of the FAIL, never by one of the four ways: %r" % (es,))
     # A row of mine matches no line but its own: nothing else doctor says is taken by it.
     for l in ("FAIL  something else", "\u00b7 the guard is not in .claude/settings.json: tampered", "AGENTS.md is missing: elsewhere"):
         expect(shown_in_spanish([r for r in mine], l)[0] is None, "a row of mine takes a line that is not its own: %r" % l)
