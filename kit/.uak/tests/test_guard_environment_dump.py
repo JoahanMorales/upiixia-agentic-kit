@@ -575,6 +575,46 @@ def _sized(n, raise_line):
 _R5_LIMIT = "raise KeyError('X not in os.environ')"
 _R5_OVER = [_sized(16385, _R5_LIMIT)]
 _R5_UNDER = [_sized(16384, _R5_LIMIT)]
+# Review of round 5. A JavaScript wrapper with backticks (node -e "`cat <<'EOF' …`") was let through: the backtick of
+# the substitution stayed in the code and opened a template literal that emptied the dump. The substitution's own
+# text ($( or a backtick, cat <<EOF, the closing ) or backtick) is shell, cut before the code is read, for every
+# interpreter alike; deno is read as JavaScript (Deno.env.toObject() and Deno.env printed whole).
+_R6_JS = [("node -e", "process.env"), ("nodejs -e", "process.env"), ("bun -e", "process.env"),
+          ("deno eval", "Deno.env.toObject()")]
+
+
+def _sub(head, sub, quoted, delim, line):
+    q = '"' if quoted else ""
+    return NL.join([head + " " + q + sub + "cat <<" + delim, line, "EOF", (")" if sub == "$(" else "`") + q])
+
+
+_R6_JS_DUMP = [_sub(h, s, qd, d, line) for h, env in _R6_JS for s in ("`", "$(") for qd in (True, False)
+               for d in ("EOF", "'EOF'", '"EOF"')
+               for line in ("console.log(%s)" % env, "console.log(`${JSON.stringify(%s)}`)" % env)]
+_R6_JS_DUMP += [_sub(h, "`", True, "'EOF'", line) for h, line in (
+    ("python3 -c", "import os;print(os.environ)"), ("ruby -e", "p ENV"), ("perl -e", "print %ENV;"),
+    ("php -r", "print_r(getenv());"))]
+_R6_JS_DUMP += ["deno eval 'console.log(Deno.env)'", "deno eval -p 'Deno.env.toObject()'",
+                NL.join(["deno run - <<'EOF'", "console.log(Deno.env)", "EOF"])]
+_R6_JS_PASS = [_sub(h, "`", qd, d, line) for h, env in _R6_JS for qd in (True, False) for d in ("EOF", "'EOF'", '"EOF"')
+               for line in (("console.log(Deno.env.get('PORT'))", "console.log(`port ${Deno.env.get('PORT')}`)")
+                            if h.startswith("deno") else
+                            ("console.log(process.env.PORT)", "console.log(`port ${process.env.PORT}`)"))]
+# Every body that may give a word the rule reads is read first, the command without its bodies then (each part once:
+# the second read of the whole command was quadratic, review of round 5); a body with none of those words is not read.
+# A body kept for its quotes taken out, its $' (decoded), its glob or its TAB read as a t; /proc named on the line.
+_R6_BODY = [("set -e; bash <<EOF" + NL + "$'" + B + "x65nv'" + NL + "EOF", ENV),
+            ("export A=1; bash <<EOF" + NL + "cat /pr?c/self/e*" + NL + "EOF", PROC),
+            ("bash <<EOF" + NL + 'e"n"v' + NL + "EOF", ENV), ("set -e; bash <<EOF" + NL + "se\t" + NL + "EOF", SHELL),
+            ("cd /proc/self && bash <<EOF" + NL + "cat environ" + NL + "EOF", PROC)]
+# A refusal of the line, with a body that is read and passes: the sentence does not blame the here-document.
+_R6_LINE = ["bash -c env <<EOF" + NL + "set -e" + NL + "EOF", "env; bash <<EOF" + NL + "export A=1" + NL + "EOF"]
+# A long command with a shell's name and a refused body: each part read once (a second read of the whole was
+# quadratic: 100,000 characters took 10.5 s on the review's machine), and a body with no word the rule reads costs
+# nothing. Bounds as the guard without this rule takes for the same command, the best of 3 of each (measured on an
+# 8 GB ARM board: 1.6 and 1.2 times; the quadratic read 16 times, every body read 2.2 times). Linux only.
+_R6_H = "bash <<EOF" + NL + "env" + NL + "EOF" + NL
+_R6_COST = [(_R6_H + "echo " + "x" * 60000, 4.0), (_R6_H + "cat <<X" + NL + ("echo a" + NL) * 15000 + "X", 1.7)]
 
 
 def guard_copy(r, name, without=False):
@@ -712,7 +752,40 @@ def environment_dumps_are_refused(r):
                 cwd=d, allowed=None)
     expect(got.returncode == BLOCK and "could not read" in got.stderr,
            "an awk that fails on the redirections: rc %d %r" % (got.returncode, got.stderr[-300:]))
-    return "%d refusals" % (n + 2)
+    # Round 6 (review of round 5): the wrappers of JavaScript, the bodies read first, a line refused with a body read.
+    n += refused(r, "r6-code", [(c, CODE) for c in _R6_JS_DUMP], also=(WAY_NAME,), paths=_R5)
+    n += refused(r, "r6-body", _R6_BODY, also=(WAY_NAME, HD_WHY, HD_WAY), paths=_R5)
+    n += refused(r, "r6-line", [(c, ENV) for c in _R6_LINE], also=(WAY_NAME,), never=(HD_WHY,), paths=_R5)
+    # That awk ends with no length of the command: refused, never cut at a length it did not write (not on Windows:
+    # its share of the file stays as it was).
+    costs = []
+    if not WINDOWS:
+        (shim / "awk").write_text(NL.join([
+            "#!/usr/bin/env bash", "case \"$*\" in *'stop = '*) printf .; exit 0;; esac", "me=$(cd \"$(dirname \"$0\")\" && pwd)",
+            "IFS=:; for d in $PATH; do [ \"$d\" != \"$me\" ] && [ -x \"$d/awk\" ] && exec \"$d/awk\" \"$@\"; done",
+            "exit 127", ""]), encoding="utf-8", newline=NL)
+        got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; UAK_TEST_SHORT=0 exec bash "$2" bash claude < "$3"', "_",
+                     shim.as_posix(), g.as_posix(), src.as_posix()], cwd=d, allowed=None)
+        expect(got.returncode == BLOCK and "could not read" in got.stderr,
+               "an awk that writes no length: rc %d %r" % (got.returncode, got.stderr[-300:]))
+        n += 1
+    if sys.platform.startswith("linux"):
+        w = guard_copy(r, "t377-cost6-without", without=True)
+        for i, (cmd, bound) in enumerate(_R6_COST):
+            src = r.scratch / ("t377-cost6-%d.json" % i)
+            src.write_bytes(payload(cmd).encode("utf-8"))
+            best = {}
+            for _ in range(3):
+                for k in (g, w):
+                    t = time.monotonic()
+                    got = r.run([r.bash, "-c", 'exec bash "$1" bash claude < "$2"', "_", k.as_posix(), src.as_posix()],
+                                cwd=d, allowed=None, timeout=600)
+                    best[k] = min(best.get(k, 1e9), time.monotonic() - t)
+                    expect(got.returncode == (BLOCK if k == g else ALLOW), "cost row %d: rc %d" % (i, got.returncode))
+            costs.append("%.2f/%.2f s" % (best[g], best[w]))
+            expect(best[g] <= bound * best[w], "a long command (%d characters) took %.2f s, %.2f s without the rule: "
+                   "over %.1f times" % (len(cmd), best[g], best[w], bound))
+    return "%d refusals; long commands with/without the rule: %s" % (n + 2, ", ".join(costs) or "not timed here")
 
 
 def a_secret_named_variable_is_refused(r):
@@ -751,6 +824,7 @@ def env_that_runs_a_command_passes(r):
     n = passed(r, "runs", RUNS) + passed(r, "runs-redirected", PASS_REDIRECTED)
     n += passed(r, "r4-pass", _R4_HD_PASS + _R4_ARG_SHELL + _R4_STRINGS_PASS, paths=_R4)
     n += passed(r, "r5-pass", _R5_PASS + _R5_WRAP_PASS + _R5_UNDER, paths=_R5)
+    n += passed(r, "r6-pass", _R6_JS_PASS, paths=_R5)
     # The command without its redirections is this rule's own reading: a rule before it (that read the words first)
     # and a rule after it (that reads the command and its words as given) are not changed by it.
     g = guard_copy(r, "t377-order")
