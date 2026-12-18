@@ -220,6 +220,8 @@ def a_plain_project_starts_as_before(r, d):
 
 WINDOWS = os.name == "nt"
 PATCH = ".uak/adopt/proposed.patch"
+# The runner forces core.autocrlf=false through GIT_CONFIG_*; these rows are about the project's own setting, so keep only key 0.
+NOFORCE = {"GIT_CONFIG_COUNT": "1"}
 
 
 def named(out):
@@ -228,7 +230,7 @@ def named(out):
 
 def real_rc(r, d):
     """What the command the TODO names says in the project itself."""
-    return git(r, d, "apply", "--check", PATCH, allowed=None).returncode
+    return r.run([r.git, *QUIET, "apply", "--check", PATCH], cwd=d, env=NOFORCE, allowed=None).returncode
 
 
 def touched(d):
@@ -252,7 +254,7 @@ def start_agrees_with_git_apply_in_the_project(r, d):
                 (d / f).write_bytes(raw.replace(b"\n", b"\r\n") if eol == "crlf" else raw)
             rc = real_rc(r, d)
             expect((rc == 0) == (want == 0), "git apply --check in the project, autocrlf=%s tree=%s: rc=%s" % (cfg, eol, rc))
-            out = start(r, d)
+            out = start(r, d, env=NOFORCE)
             expect(named(out) == (rc == 0), "autocrlf=%s tree=%s: git apply --check says rc=%s, start says: %s" % (cfg, eol, rc, out.stdout))
     finally:
         git(r, d, "config", "core.autocrlf", "false")
@@ -270,7 +272,7 @@ def start_checks_a_created_file_like_git_apply(r, d):
             patch.write_text("--- /dev/null\n+++ b/%s\n@@ -0,0 +1 @@\n+hello\n" % target, encoding="utf-8", newline="\n")
             rc = real_rc(r, d)
             expect((rc != 0) == exists, "git apply --check on a created %s: rc=%s" % (target, rc))
-            out = start(r, d)
+            out = start(r, d, env=NOFORCE)
             expect(named(out) == (rc == 0), "created %s: git apply says rc=%s, start says: %s" % (target, rc, out.stdout))
     finally:
         patch.write_bytes(keep)
