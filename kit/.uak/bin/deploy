@@ -333,7 +333,7 @@ if [ "$write" = yes ]; then
   case "$stack" in expo|vite) ;; *)
     put Dockerfile dockerfile
     kept=no; [ ! -e .dockerignore ] || kept=yes
-    put .dockerignore printf '%s\n' .git '**/.env' '**/.env.*' '!**/.env.example' .venv '**/node_modules' '**/__pycache__' .uak-env '*-wt'
+    put .dockerignore printf '%s\n' .git .env '**/.env' '**/.env.*' '!**/.env.example' .venv '**/node_modules' '**/__pycache__' .uak-env '*-wt'
     [ "$kept" != yes ] || ignore_cover;;
   esac
   put render.yaml blueprint
