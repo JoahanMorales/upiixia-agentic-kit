@@ -75,6 +75,11 @@ def monorepo(r, name, start=True, health=HEALTH, web=True, root=None):
     return project(r, name, files)
 
 
+# What `--write` puts in .dockerignore for every stack. Docker matches a pattern from the project root, so `.env` leaves
+# server/.env in the image (UAK-342, review): the .env and node_modules patterns are `**/`.
+IGNORE = [".git", "**/.env", "**/.env.*", "!**/.env.example", ".venv", "**/node_modules", "**/__pycache__", ".uak-env", "*-wt"]
+
+
 def cmd_of(dockerfile):
     m = re.search(r"^CMD (\[.*\])\s*$", dockerfile, re.M)
     expect(m, "the Dockerfile has an exec-form CMD: " + dockerfile)
@@ -102,7 +107,7 @@ def express_in_server_with_vite_in_web_is_found(r):
     expect("runtime: docker" in blueprint and "healthCheckPath: /api/health" in blueprint
            and "key: ADMIN_PIN\n        sync: false" in blueprint and "key: PORT" not in blueprint, "the Blueprint: " + blueprint)
     ignore = (t / ".dockerignore").read_text(encoding="utf-8").split()
-    expect(".git" in ignore and "server/node_modules" in ignore, "a .dockerignore that leaves node_modules out: %s" % ignore)
+    expect(ignore == IGNORE, "a .dockerignore whose patterns reach every depth (Docker matches from the project root): %s" % ignore)
 
     # No scripts.start: node and its main. The root's express counts too (no server/ folder), the root's start is npm start.
     m = monorepo(r, "monorepo-main", start=False, health="")
@@ -215,6 +220,17 @@ TABLE = [
      "DEPLOY vite · target Render static site (or any static host) · port $PORT (default 8000)"),
     ("stdlib", {"server.py": "import http.server\nif __name__ == '__main__':\n    pass\n"},
      "DEPLOY python-stdlib · target Render (Blueprint, one Docker web service) · port $PORT (default 8000)"),
+    # a stack main already knew stays ahead of express: python-stdlib with an Express package.json beside it
+    ("stdlib-root-express", {"server.py": "import http.server\nif __name__ == '__main__':\n    pass\n",
+                             "package.json": pkg(dependencies={"express": "4"})},
+     "DEPLOY python-stdlib · target Render (Blueprint, one Docker web service) · port $PORT (default 8000)"),
+    ("stdlib-server-express", {"server.py": "import http.server\nif __name__ == '__main__':\n    pass\n",
+                               "server/package.json": pkg(dependencies={"express": "4"})},
+     "DEPLOY python-stdlib · target Render (Blueprint, one Docker web service) · port $PORT (default 8000)"),
+    ("stdlib-rootvite-server-express", {"server.py": "import http.server\nif __name__ == '__main__':\n    pass\n",
+                                        "package.json": pkg(devDependencies={"vite": "5"}),
+                                        "server/package.json": pkg(dependencies={"express": "4"})},
+     "DEPLOY vite · target Render static site (or any static host) · port $PORT (default 8000)"),
     ("none", {}, "DEPLOY: no known stack here; add the piece your app is missing, then run uak deploy again:"),
 ]
 
@@ -225,11 +241,204 @@ def known_stacks_answer_as_before(r):
         out = deploy(r, t)
         expect(out.stdout.splitlines()[0] == first and out.returncode == (1 if name == "none" else 0),
                "%s answers as before: rc %d %s %s" % (name, out.returncode, out.stdout, out.stderr))
+    # The .dockerignore every stack writes: the same list, with the patterns that reach every depth.
+    for name in ("fastapi", "go"):
+        t = r.scratch / ("known-" + name)
+        deploy(r, t, "--write")
+        expect((t / ".dockerignore").read_text(encoding="utf-8").split() == IGNORE, name + ": .dockerignore " + (t / ".dockerignore").read_text(encoding="utf-8"))
     return "%d stacks unchanged" % len(TABLE)
 
 
+def clear(t, *names):
+    for n in names:
+        f = t / n
+        if f.exists():
+            f.unlink()
+
+
+def the_dockerignore_covers_every_env(r):
+    t = monorepo(r, "env-rows")
+    envs = ".env", "server/.env", "web/.env"
+    out = deploy(r, t, "--write")
+    expect("DEPLOY wrote .dockerignore" in out.stdout and "warning" not in out.stdout, "a written .dockerignore is whole: " + out.stdout)
+    # An existing .dockerignore is kept; it is said when it leaves a .env of the project out, in one sentence naming the file.
+    rows = [  # (existing .dockerignore, the .env files, the paths the sentence names)
+        ("**/.env\n**/.env.*\n", [".env", "server/.env", "web/.env"], []),
+        (".env\n.env.*\n", [".env"], []),
+        (".env\n.env.*\n", ["server/.env"], ["server/.env"]),
+        (".env\n.env.*\n", ["web/.env"], ["web/.env"]),
+        (".env\n.env.*\n", [".env", "server/.env", "web/.env"], ["server/.env", "web/.env"]),
+        ("# mine\r\n**/.env\r\n!server/.env\r\n", ["server/.env", "web/.env"], ["server/.env"]),
+        ("server/.env\nweb\n", ["server/.env", "web/.env"], []),
+        ("node_modules\n", [], []),
+    ]
+    for existing, present, named in rows:
+        clear(t, *envs, "Dockerfile", "render.yaml", ".dockerignore.uak-new")
+        for e in present:
+            put(t, e, "SECRET=sentinel-secret\n")
+        (t / ".dockerignore").write_bytes(existing.encode("utf-8"))
+        out = deploy(r, t, "--write")
+        text = out.stdout + out.stderr
+        said = [l for l in text.splitlines() if "does not exclude" in l]
+        label = "%r with %s" % (existing, present)
+        expect(out.returncode == 0 and (t / ".dockerignore").read_bytes() == existing.encode("utf-8"), label + ": kept as it is")
+        if not named:
+            expect(not said, label + ": nothing to say: " + text)
+        else:
+            expect(len(said) == 1 and said[0].startswith("DEPLOY warning: your .dockerignore does not exclude ")
+                   and all((e in said[0]) == (e in named) for e in ("server/.env", "web/.env"))
+                   and "**/.env" in said[0] and "COPY . ." in said[0], label + ": one true sentence: " + text)
+            expect("sentinel-secret" not in text and "node_modules" not in said[0], label + ": no contents are printed")
+    # Without --write nothing is said about a file that is not touched.
+    out = deploy(r, t)
+    expect("does not exclude" not in out.stdout, "a plan alone says nothing about .dockerignore")
+    return "written list whole; a kept .dockerignore is named when a .env at any depth is left out"
+
+
+def the_health_route_is_never_stated_as_certain(r):
+    t = project(r, "health-rows", {
+        "package.json": pkg(name="q", workspaces=["server"]),
+        "server/package.json": pkg(name="server", scripts={"start": "node src/index.js"}, dependencies={"express": "4"}),
+        "server/src/index.js": INDEX % "app.use('/api', require('./routes'));\n",
+        "server/src/routes.js": "const router = require('express').Router();\nrouter.get('/health', (q, s) => s.send('ok'));\nmodule.exports = router;\n"})
+    out = deploy(r, t, "--write")
+    guess = "health path /health found in server/src/routes.js; a router mounted under a prefix would change it: check"
+    expect(out.returncode == 0 and guess in out.stdout, "a bare /health under a mounted prefix is a guess, and says so: " + out.stdout)
+    blueprint = (t / "render.yaml").read_text(encoding="utf-8")
+    expect("# " + guess in blueprint and "healthCheckPath: /health" in blueprint, "the same note stands in render.yaml: " + blueprint)
+    # With no mount at all there is nothing to doubt.
+    put(t, "server/src/index.js", INDEX % "")
+    out = deploy(r, t)
+    expect("health path" not in out.stdout and " · health /health" in out.stdout.splitlines()[0], "no mount: the route is stated: " + out.stdout)
+    # A string that already holds the full /api/health wins, wherever it is; the pick does not depend on the file system's order.
+    put(t, "server/src/index.js", INDEX % "app.use('/api', require('./routes'));\napp.get('/api/health', (q, s) => s.send('ok'));\n")
+    out = deploy(r, t, "--write")
+    expect(" · health /api/health" in out.stdout.splitlines()[0] and "health path" not in out.stdout, "the full path wins and is no guess: " + out.stdout)
+    put(t, "server/src/index.js", INDEX % "")
+    put(t, "server/src/a.js", "x('/healthz');\n")
+    put(t, "server/src/z.js", "x('/api/healthy');\n")
+    expect(" · health /api/healthy" in deploy(r, t).stdout.splitlines()[0], "/api/ first, then the sorted file order")
+    clear(t, "server/src/z.js")
+    out = deploy(r, t)
+    expect(" · health /healthz" in out.stdout.splitlines()[0], "bare routes: a.js sorts before routes.js: " + out.stdout)
+    # Tests, the web app and built folders do not name the server's route.
+    clear(t, "server/src/a.js", "server/src/routes.js")
+    for rel in ("server/test/h.js", "server/tests/h.js", "server/__tests__/h.js", "server/src/x.test.js", "server/src/y.spec.ts",
+                "server/node_modules/m/h.js", "server/dist/h.js", "web/src/h.js"):
+        put(t, rel, "fetch('/api/health');\n")
+    put(t, "server/src/index.js", INDEX % "")
+    out = deploy(r, t)
+    expect(out.returncode == 0 and " · health" not in out.stdout.splitlines()[0], "only the server's own files count: " + out.stdout)
+    return "a guessed route says so in both outputs; the pick is sorted, /api first, tests and web left out"
+
+
+def the_dockerfile_matches_what_the_server_needs(r):
+    ts = {"package.json": pkg(name="q", workspaces=["server"]),
+          "server/package.json": pkg(name="server", main="dist/index.js", scripts={"build": "tsc"}, dependencies={"express": "4"}),
+          "server/src/index.ts": INDEX % ""}
+    t = project(r, "ts-build", ts)
+    out = deploy(r, t, "--write")
+    dockerfile = (t / "Dockerfile").read_text(encoding="utf-8")
+    expect("DEPLOY start: node server/dist/index.js (from server/dist/index.js)" in out.stdout
+           and "DEPLOY build: npm --prefix server run build" in out.stdout, "the build is said: " + out.stdout)
+    expect("RUN npm --prefix server run build" in dockerfile and dockerfile.index("RUN npm --prefix server run build") < dockerfile.index("\nCMD "),
+           "the image builds the server before it starts: " + dockerfile)
+    # No build script either: the start file is said to be missing, and nothing is built.
+    nb = project(r, "ts-nobuild", {**ts, "server/package.json": pkg(name="server", main="dist/index.js", dependencies={"express": "4"})})
+    out = deploy(r, nb, "--write")
+    expect("the start file server/dist/index.js was not found" in out.stdout and "DEPLOY build" not in out.stdout
+           and "run build" not in (nb / "Dockerfile").read_text(encoding="utf-8"), "missing start file, no build: " + out.stdout)
+    # A start file that exists needs no build, even when there is a build script.
+    ok = monorepo(r, "ts-ok", start=False)
+    put(ok, "server/package.json", pkg(name="server", main="src/index.js", scripts={"build": "tsc"}, dependencies={"express": "4"}))
+    out = deploy(r, ok, "--write")
+    expect("DEPLOY build" not in out.stdout and "was not found" not in out.stdout and "run build" not in (ok / "Dockerfile").read_text(encoding="utf-8").replace("web run build", ""),
+           "an existing start file: no build: " + out.stdout)
+    # No start, no main, no index.js: the fallback is pinned, with its to-do.
+    fb = project(r, "fallback", {"package.json": pkg(name="q"), "server/package.json": pkg(name="server", dependencies={"express": "4"})})
+    out = deploy(r, fb, "--write")
+    expect("DEPLOY start: npm --prefix server start (from server/package.json)" in out.stdout and 'add "start" to scripts in server/package.json' in out.stdout
+           and cmd_of((fb / "Dockerfile").read_text(encoding="utf-8")) == ["sh", "-c", NPM_SERVER], "the fallback start line: " + out.stdout)
+    # A lock file of another package manager: said, the Dockerfile still uses npm.
+    for rel in ("pnpm-lock.yaml", "yarn.lock", "server/pnpm-lock.yaml", "server/yarn.lock"):
+        lk = monorepo(r, "lock-" + rel.replace("/", "-"))
+        put(lk, rel, "lock\n")
+        out = deploy(r, lk)
+        expect(("%s found: the Dockerfile installs with npm" % rel) in out.stdout, rel + ": " + out.stdout)
+    expect("installs with npm" not in deploy(r, monorepo(r, "lock-none")).stdout, "no lock, no sentence")
+    # Express with Vite: the server must serve web/dist, said twice.
+    mv = monorepo(r, "serve-dist")
+    out = deploy(r, mv, "--write")
+    expect("the server must serve web/dist" in out.stdout and "# the server must serve web/dist" in (mv / "Dockerfile").read_text(encoding="utf-8"),
+           "express-vite: who serves web/dist: " + out.stdout)
+    expect("serve web/dist" not in deploy(r, monorepo(r, "no-dist", web=False)).stdout, "express alone has no web/dist")
+    return "build, missing start file, fallback, other lock files, web/dist"
+
+
+def a_start_script_for_development_is_said(r):
+    for word, script in (("nodemon", "nodemon src/index.js"), ("ts-node-dev", "ts-node-dev src/index.ts"),
+                         ("--env-file", "node --env-file=.env src/index.js"), ("--watch", "node --watch src/index.js")):
+        t = monorepo(r, "dev-" + word.strip("-"))
+        put(t, "server/package.json", pkg(name="server", scripts={"start": script}, dependencies={"express": "4"}))
+        out = deploy(r, t)
+        to_do = out.stdout.split("DEPLOY to do:")[-1]
+        expect(("scripts.start of server/package.json uses " + word) in to_do and script not in out.stdout,
+               "%s is named, the script is not printed: %s" % (word, out.stdout))
+    expect("scripts.start" not in deploy(r, monorepo(r, "dev-none")).stdout, "node src/index.js is no development tool")
+    return "four development words named, never the script"
+
+
+def express_must_be_a_dependency_in_a_file_that_reads(r):
+    t = project(r, "dev-only", {"package.json": pkg(name="q"), "server/package.json": pkg(name="server", devDependencies={"express": "4"})})
+    out = deploy(r, t)
+    expect(out.returncode == 1 and "no known stack" in out.stdout + out.stderr, "express in devDependencies is no server: " + out.stdout)
+    for name, text in (("broken", '{"name": "server", "dependencies": {"express": "4"\n'), ("empty", ""), ("array", '["express"]')):
+        b = project(r, "json-" + name, {"package.json": pkg(name="q"), "server/package.json": text})
+        out = deploy(r, b)
+        said = "DEPLOY: server/package.json could not be read as JSON, so it was not used to look for Express." in out.stdout + out.stderr
+        expect(out.returncode == 1 and "DEPLOY express" not in out.stdout and said == (name == "broken"), name + ": " + out.stdout + out.stderr)
+    # The root's file too.
+    rb = project(r, "json-root", {"package.json": '{"dependencies": {"express": "4",}}\n'})
+    expect("DEPLOY: package.json could not be read as JSON" in deploy(r, rb).stdout, "the root's file is named")
+    return "devDependencies and unreadable files do not make a server, and the unreadable one is named"
+
+
+def a_hostile_start_file_is_refused_in_both_modes(r):
+    esc = "\x1b"
+    names = {"quote": "x';touch PWNED;'.js", "escape": "x" + esc + "[31m.js", "unicode-escape": "x\\u001b.js", "long": "a" * 5000 + ".js",
+             "dollar": "x$(touch PWNED).js"}
+    for label, main in names.items():
+        t = monorepo(r, "hostile-" + label, start=False)
+        put(t, "server/package.json", '{"name": "server", "main": %s, "dependencies": {"express": "4"}}\n' % json.dumps(main))
+        for args in ((), ("--write",)):
+            out = deploy(r, t, *args)
+            text = out.stdout + out.stderr
+            expect(out.returncode == 1 and "DEPLOY refused: the server file " in out.stdout and "DEPLOY start" not in text and "DEPLOY express" not in text,
+                   "%s %s: refused: %s" % (label, args, text[:600]))
+            expect(esc not in text and len(text) < 1500 and not list(t.rglob("PWNED")), "%s %s: nothing raw, bounded: %d" % (label, args, len(text)))
+            expect(not (t / "Dockerfile").exists() and not (t / "render.yaml").exists(), "%s %s: nothing written" % (label, args))
+    # A raw ESC inside the file's JSON string is not valid JSON: the file is said unreadable, and nothing raw is echoed.
+    t = monorepo(r, "hostile-raw")
+    (t / "server/package.json").write_bytes(b'{"name": "s", "main": "x\x1b[31m.js", "dependencies": {"express": "4"}}\n')
+    out = deploy(r, t)
+    expect(esc not in out.stdout + out.stderr, "no raw ESC reaches the terminal")
+    # The smoke side refuses a name too, on its own: a deploy that printed one (stand-in) is not trusted.
+    s = monorepo(r, "hostile-stub")
+    (s / ".uak/bin/deploy").write_text(
+        "#!/usr/bin/env bash\n"
+        "printf '%s\\n' 'DEPLOY express · target Render (Blueprint, one Docker web service) · port $PORT (default 3000)'\n"
+        "printf '%s\\n' \"DEPLOY start: node x';touch PWNED;'.js (from x';touch PWNED;'.js)\"\n", encoding="utf-8")
+    d = detect(r, s)
+    expect(d.returncode != 0 and not d.stdout.strip() and "SMOKE_REFUSED" in d.stderr and not (s / "PWNED").exists(), "detect distrusts a name: %d %s %s" % (d.returncode, d.stdout, d.stderr))
+    h = detect(r, project(r, "hostile-refused", {"package.json": pkg(name="q"), "server/package.json": '{"main": "x\';touch PWNED;\'.js", "dependencies": {"express": "4"}}\n'}))
+    expect(h.returncode != 0 and not h.stdout.strip() and "SMOKE_REFUSED" in h.stderr, "detect says deploy refused: %s" % h.stderr)
+    return "quote, ESC, escape sequence, 5000 characters and $( are refused with and without --write"
+
+
 TESTS = [express_in_server_with_vite_in_web_is_found, express_alone_is_found, the_health_route_becomes_the_smoke_path,
-         write_never_overwrites, known_stacks_answer_as_before]
+         write_never_overwrites, known_stacks_answer_as_before, the_dockerignore_covers_every_env,
+         the_health_route_is_never_stated_as_certain, the_dockerfile_matches_what_the_server_needs, a_start_script_for_development_is_said,
+         express_must_be_a_dependency_in_a_file_that_reads, a_hostile_start_file_is_refused_in_both_modes]
 
 
 def main():
