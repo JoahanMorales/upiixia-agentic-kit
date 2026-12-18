@@ -175,3 +175,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-376-rule-runner.md`](v71-amend-376-rule-runner.md) | Amend: UAK-376 also closes two holes of the guard's rule runner | written 2026-12-16 |
 | [`v71-amend-438-probe.md`](v71-amend-438-probe.md) | Amend: UAK-438 lands a probe and holds test_parallel_serial.py for a traceback on a hang | written 2026-12-16 |
 | [`v71-amend-377-env-pipe.md`](v71-amend-377-env-pipe.md) | Amend: UAK-377 holds two rows of older guard tests | written 2026-12-16 |
+| [`v71-amend-344-start-texts.md`](v71-amend-344-start-texts.md) | Amend: UAK-344 also holds the Spanish texts of its new lines of `start` | written 2026-12-17 |
+| [`v71-amend-377-json-field.md`](v71-amend-377-json-field.md) | Amend: UAK-377 also holds `json_field_var` (a failing awk let a command through) | written 2026-12-18 |
+| [`v71-amend-343-doctor-texts.md`](v71-amend-343-doctor-texts.md) | Amend: UAK-343 also holds the Spanish texts of its new lines of `doctor` | written 2026-12-18 |
