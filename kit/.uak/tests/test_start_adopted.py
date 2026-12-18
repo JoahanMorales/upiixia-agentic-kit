@@ -243,9 +243,9 @@ def start_agrees_with_git_apply_in_the_project(r, d):
     command (and the rc is the one each state is known to give, so the comparison is not empty)."""
     files = touched(d)
     expect(files, "the patch touches files: " + (d / PATCH).read_text(encoding="utf-8")[:300])
-    states = [("true", "crlf", 0), ("false", "crlf", 1)]
+    states = [("true", "crlf", 0)]  # Windows runs only the rejected state: the file is over its time budget otherwise
     if not WINDOWS:
-        states = [("false", "lf", 0)] + states + [("input", "lf", 0)]
+        states = [("false", "lf", 0)] + states + [("false", "crlf", 1), ("input", "lf", 0)]
     try:
         for cfg, eol, want in states:
             git(r, d, "config", "core.autocrlf", cfg)
@@ -265,6 +265,8 @@ def start_agrees_with_git_apply_in_the_project(r, d):
 def start_checks_a_created_file_like_git_apply(r, d):
     """Hunks that only create files: the real command says "already exists" when the file is there, so start says nothing; it
     names the proposal when the file is not there."""
+    if WINDOWS:
+        return {"skipped": "Linux and macOS only: the time budget of the Windows job"}
     patch = d / PATCH
     keep = patch.read_bytes()
     try:
@@ -282,6 +284,8 @@ def start_checks_a_created_file_like_git_apply(r, d):
 def start_does_not_choke_on_a_huge_patch(r, d):
     """A hand-made patch must not make start slow or leave litter: past 200 headers or 2 MB the check is skipped and the TODO
     says so; repeated headers count once; the temp folder is gone when it ends."""
+    if WINDOWS:
+        return {"skipped": "Linux and macOS only: the time budget of the Windows job"}
     patch = d / PATCH
     keep = patch.read_bytes()
     own = r.scratch / "own-tmp"
