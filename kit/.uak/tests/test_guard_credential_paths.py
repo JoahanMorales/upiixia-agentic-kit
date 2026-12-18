@@ -831,8 +831,9 @@ def stage_one_never_clears_what_stage_two_refuses(r):
     """Review of round 1, 1: the early clearances only save time. With both turned off in a copy of the guard (stage 2
     reads every command), every row of this file gets the same answer, byte for byte, as from the guard itself. Stage 1
     cut its words at fewer characters than stage 2, so `open('/home/rv/.netrc','r')` was cleared before stage 2 read
-    it. On Windows a twelfth of the rows (the same logic, a slower process). Amend of 2026-12-18: stage 0 is in the
-    guard, the rest of the rule in lib/guard_credential_paths.sh: the clearances are looked for in both."""
+    it. On Windows a quarter of the rows whose answer could differ there, and the last three. Amend of 2026-12-18:
+    stage 0 is in the guard, the rest of the rule in lib/guard_credential_paths.sh: the clearances are looked for in
+    both."""
     expect(lib_path(r).is_file(), "%s missing" % lib_path(r))
     src = guard_path(r).read_text(encoding="utf-8") + lib_path(r).read_text(encoding="utf-8")
     for line in EARLY_CLEARANCES:
@@ -847,7 +848,7 @@ def stage_one_never_clears_what_stage_two_refuses(r):
             + _PASSES + _MENTIONS]
     rows += ["cat /home/someone/.netrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_rsa.pub"]
     if WINDOWS:
-        rows = rows[::12]
+        rows = windows_only(rows)[::4] + rows[-3:]
     d = repo(r, "t376-no-clearance-repo")
     bad, n = [], 0
     for path in ROW_PATHS:
