@@ -591,6 +591,16 @@ function hex4(t,   i, v, d) {
   for (i = 1; i <= 4; i++) { d = index("0123456789abcdef", tolower(substr(t, i, 1))); if (!d) return -1; v = v * 16 + d - 1 }
   return v
 }
+# Text is gathered in pieces of about 512 bytes, then joined two by two: linear, where adding one character or one
+# line at a time to a growing string copies it each time (a 1 MB string or a file of 1 MB of lines took minutes).
+function put(t) { B = B t; if (length(B) > 512) { PC[++M] = B; B = "" } }
+function take(   i, k) {
+  if (B != "") PC[++M] = B
+  B = ""
+  while (M > 1) { k = 0; for (i = 1; i <= M; i += 2) PC[++k] = (i < M) ? PC[i] PC[i + 1] : PC[i]; M = k }
+  k = M ? PC[1] : ""; M = 0
+  return k
+}
 function byte(b) { return substr(hi, b - 127, 1) }
 function utf8(v) {
   if (v < 32) return "\002"
@@ -600,17 +610,18 @@ function utf8(v) {
   if (v < 65536) return byte(224 + int(v / 4096)) byte(128 + int(v / 64) % 64) byte(128 + v % 64)
   return byte(240 + int(v / 262144)) byte(128 + int(v / 4096) % 64) byte(128 + int(v / 64) % 64) byte(128 + v % 64)
 }
-function str(   c, out, v, w) {
-  p++; out = ""
+function str(   c, b, v, w) {
+  p++; b = p; take()
   while (p <= n) {
     c = substr(s, p, 1)
-    if (c == "\"") { p++; sv = out; return 1 }
+    if (c == "\"") { put(substr(s, b, p - b)); p++; sv = take(); return 1 }
     if (index(CTL, c)) return fail()
     if (c == "\\") {
+      put(substr(s, b, p - b))
       c = substr(s, p + 1, 1); p += 2
-      if (c == "\"" || c == "\\" || c == "/") out = out c
-      else if (c == "t") out = out " "
-      else if (c == "n" || c == "r" || c == "b" || c == "f") out = out "\002"
+      if (c == "\"" || c == "\\" || c == "/") put(c)
+      else if (c == "t") put(" ")
+      else if (c == "n" || c == "r" || c == "b" || c == "f") put("\002")
       else if (c == "u") {
         v = hex4(substr(s, p, 4))
         if (v < 0) return fail()
@@ -619,10 +630,11 @@ function str(   c, out, v, w) {
           w = hex4(substr(s, p + 2, 4))
           if (w >= 56320 && w < 57344) { v = 65536 + (v - 55296) * 1024 + w - 56320; p += 6 }
         }
-        out = out utf8(v)
+        put(utf8(v))
       }
       else return fail()
-    } else { out = out c; p++ }
+      b = p
+    } else p++
   }
   return fail()
 }
@@ -713,8 +725,9 @@ function lex(cmd,   i, m, c, w, j, nw) {
 }
 BEGIN { for (i = 1; i < 32; i++) CTL = CTL sprintf("%c", i); SPECIAL = ";&|<>()`#*?[]{}~!\\\002\n\r"
         PRE = SUBSEP "hooks" SUBSEP "PreToolUse" SUBSEP; LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" }
-{ s = s $0 "\n" }
+{ put($0 "\n") }
 END {
+  s = take()
   if (substr(s, 1, 3) == bom) s = substr(s, 4)
   n = length(s); p = 1; bad = 0; dis = 0
   if (!value("", 0)) bad = 1
@@ -761,6 +774,9 @@ $kr_o
 KREOF
   echo "$kr_d$kr_w"
 }
+kr_damaged() { # no entries to name: the kit's guard itself is missing, or else its template does not run it
+  if [ -f .uak/bin/guard ]; then echo damaged; else echo noguard; fi
+}
 kr_verdict() { # kr_verdict MODE PATCHED SETTINGS: ok, or which line doctor prints
   if [ -e "$3" ] || [ -L "$3" ]; then kr_s=$(kr_state "$3"); else kr_s=missing; fi
   [ "$kr_s" != stop ] || { echo stopped; return 0; }
@@ -768,15 +784,15 @@ kr_verdict() { # kr_verdict MODE PATCHED SETTINGS: ok, or which line doctor prin
   case "$kr_s" in
     wired) echo ok;;
     dis-wired) echo disabled;;
-    missing) if [ -n "$kr_tok" ]; then echo missing; else echo damaged; fi;;
-    bad) if [ -n "$kr_tok" ]; then echo json; else echo damaged; fi;;
-    dis-none) if [ -n "$kr_tok" ]; then echo both; else echo damaged; fi;;
+    missing) if [ -n "$kr_tok" ]; then echo missing; else kr_damaged; fi;;
+    bad) if [ -n "$kr_tok" ]; then echo json; else kr_damaged; fi;;
+    dis-none) if [ -n "$kr_tok" ]; then echo both; else kr_damaged; fi;;
     none)
       case "$(kr_state "$3.uak-new")" in
         wired|dis-wired) echo "nohook new";;
         *) if [ -n "$2" ] && [ "$(kr_state "$2")" = wired ]; then echo "nohook patch"
            elif [ -n "$kr_tok" ]; then echo "nohook add"
-           else echo damaged; fi;;
+           else kr_damaged; fi;;
       esac;;
     *) echo stopped;;
   esac
@@ -797,6 +813,16 @@ if [ -d .claude ]; then
   fi
   kr_v=$(kr_verdict "$kr_mode" "$kr_pt" .claude/settings.json)
   [ -z "$kr_ck" ] || rm -rf "$kr_ck"
+  # The installer's command, runnable as printed: the kit clone that installed this checkout (uak.kitHome, as doctor's
+  # settings check above reads it) when its path needs no quoting but a space's, else <kit folder>; --mode for a plain
+  # install (install.sh exits 2 without it), none for an adopted project (.uak/ADOPTED: its --update reads its own).
+  kr_kh=${UAK_KIT_HOME:-$(git config --get uak.kitHome 2>/dev/null)}; kr_kh=${kr_kh:-$HOME/.uak-kit}; kr_kq='<kit folder>'
+  if [ -f "$kr_kh/install.sh" ]; then
+    case "$kr_kh" in *[!A-Za-z0-9_./:@%+=,\ -]*) ;; *\ *) kr_kq="\"$kr_kh\"";; *) kr_kq=$kr_kh;; esac
+  fi
+  if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ]; then kr_cmd="bash $kr_kq/install.sh --update ."
+  elif [ "$kr_mode" = "${mode:-}" ]; then kr_cmd="bash $kr_kq/install.sh --mode $kr_mode --update ."
+  else kr_cmd="bash $kr_kq/install.sh --mode <sprint or marathon> --update ."; fi
   case "$kr_v" in
     ok) ;;
       "nohook new") bad "the guard is not wired in .claude/settings.json: no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Put the \"hooks\" block of .claude/settings.json.uak-new in .claude/settings.json (your own hooks can stay beside the kit's)";;
@@ -806,7 +832,8 @@ if [ -d .claude ]; then
       json) bad "the guard is not wired in .claude/settings.json: doctor cannot read it as one JSON object, so agents' shell commands may run unchecked. Make it valid JSON (${py38:-python3} -m json.tool .claude/settings.json names the error) holding the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
       disabled) bad "the guard is not wired in .claude/settings.json: it sets \"disableAllHooks\", so Claude Code runs none of its hooks and agents' shell commands are not checked. Remove \"disableAllHooks\" from .claude/settings.json";;
       both) bad "the guard is not wired in .claude/settings.json: it sets \"disableAllHooks\" and no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Remove \"disableAllHooks\" from .claude/settings.json and add the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
-      damaged) bad "the guard is not wired in .claude/settings.json: the kit's .uak/settings/settings.$kr_mode.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either, so agents' shell commands may run unchecked. Restore the kit's files with its installer (bash <kit folder>/install.sh --update . in this folder, <kit folder> being the clone you installed the kit from), then run doctor again";;
+      damaged) bad "the guard is not wired in .claude/settings.json: the kit's .uak/settings/settings.$kr_mode.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either, so agents' shell commands may run unchecked. Restore the kit's files with the installer of the kit clone you installed from, in this folder: $kr_cmd; then run doctor again";;
+      noguard) bad "the guard is not wired in .claude/settings.json: the kit's .uak/bin/guard is missing or is not a file, so agents' shell commands may run unchecked. Restore the kit's files with the installer of the kit clone you installed from, in this folder: $kr_cmd; then run doctor again";;
       *) bad "doctor's check that .claude/settings.json runs the guard stopped before its end, so agents' shell commands may run unchecked. Run doctor again; if this line stays, compare .claude/settings.json with .uak/settings/settings.$kr_mode.json";;
   esac
 fi
