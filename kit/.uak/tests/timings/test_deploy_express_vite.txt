@@ -1,0 +1,4 @@
+# measured on the pull request run 50219856240 (first version, 5 tests): Linux 3.4 s, windows 25.4 s; this version: 11 tests on Linux and macOS (about 12 s on Linux under load), 6 on Windows (about 7 s on Linux); macOS and Windows estimated at 6x and 7.5x of Linux, then the rule
+# rule: max x 1.25 rounded up, never less than max + 2 s
+ci 90
+windows 60
