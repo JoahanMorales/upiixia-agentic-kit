@@ -334,23 +334,19 @@ _R4_HD_CODE = [_heredoc(h, op, *body) for op in _DELIMS for h, body in (
     ("python3 -", ("import os", "print(os.environ)")), ("node -", ("console.log(process.env)",)),
     ("ruby", ("puts ENV.to_h",)), ("perl", ("print %ENV;",)), ("php", ("<?php print_r(getenv());",)))]
 _R4_HD_SHELL = [_heredoc(h, op, "env") for op in _DELIMS for h in ("bash", "sh -s")]
-# A shell word that is only an argument on the line of a here-document does not make its body shell (review of
-# round 3: a commit or pull request body with a line "env" was refused); the command that receives the here-document,
-# or a program its output is piped into, does (sudo bash <<EOF and cat <<EOF | sudo sh -s are refused before this
-# rule reads them, as every sudo: doas stands for them here).
+# A shell's name inside a quoted text of other words (a message) does not make a here-document's body shell (review of
+# round 3: a commit or pull request body with a line "env" was refused); a shell's name as a word of its own anywhere
+# in the command does (round 5, below). sudo bash <<EOF is refused before this rule reads it, as every sudo: doas
+# stands for it here.
 _R4_ARG_SHELL = [
     'git commit -m "bash fix" -m "$(cat <<' + "'EOF'" + NL + "use env" + NL + "env" + NL + "EOF" + NL + ')"',
     "gh pr create --title 'bash env' --body \"$(cat <<'EOF'" + NL + "Summary" + NL + "env" + NL + "EOF" + NL + ')"',
-    "cat bash <<EOF" + NL + "env" + NL + "EOF", "echo sh <<EOF" + NL + "env" + NL + "EOF",
-    "grep -r bash . <<EOF" + NL + "env" + NL + "EOF", "git commit -F - <<'EOF'" + NL + "sh: env is refused" + NL + "env" + NL + "EOF",
+    "git commit -F - <<'EOF'" + NL + "sh: env is refused" + NL + "env" + NL + "EOF",
     "cat <<EOF > run.sh" + NL + "#!/bin/bash" + NL + "env" + NL + "EOF" + NL + "chmod +x run.sh",
-    "tee notes.txt <<'EOF' | grep -c bash" + NL + "env" + NL + "EOF",
     "cat <<'EOF' > run.sh" + NL + "#!/bin/bash" + NL + "env" + NL + "EOF" + NL + "chmod +x run.sh",
     # The reading of the line, quotes, escapes and separators as the shell reads them.
     "cat " + B + "' <<EOF" + NL + "env" + NL + "EOF", "echo $'x' && cat <<EOF" + NL + "env" + NL + "EOF",
-    "'FOO=1' bash <<EOF" + NL + "env" + NL + "EOF", "'2'>/dev/null bash <<EOF" + NL + "env" + NL + "EOF",
-    "cat <<EOF || bash" + NL + "env" + NL + "EOF", "cat <<EOF; bash" + NL + "env" + NL + "EOF",
-    '"bash -x" <<EOF' + NL + "env" + NL + "EOF", "echo $'it" + B + "'s <<EOF' ; cat <<EOF" + NL + "env" + NL + "EOF",
+    "echo $'it" + B + "'s <<EOF' ; cat <<EOF" + NL + "env" + NL + "EOF",
     'echo "a' + B + '" <<EOF" ; cat <<EOF' + NL + "env" + NL + "EOF",
     'git commit -m "$(cat <<' + "'EOF'" + NL + "msg" + NL + "EOF" + NL + ')" && cat <<EOF' + NL + "env" + NL + "EOF",
     # Quoted prose of three words or more is no command, as check_bash reads it (a /proc in a message is none).
@@ -420,6 +416,142 @@ _R4_STRINGS_CODE = [
 ]
 # In awk a single quote opens no string (a loop over ENVIRON).
 _R4_STRINGS_LOOP = ["awk \"/it's/ { for (k in ENVIRON) print k, ENVIRON[k] } /'/ { n++ }\" f.txt"]
+# Review of round 4 (the maintainer's rule): no more guessing who receives a here-document. Its body is read as
+# shell when the command, outside its here-documents' bodies, names a shell (sh, bash, zsh, dash, ksh, mksh, ash, fish,
+# csh, tcsh, bare or as a path's last part, $SHELL), source, eval or . FILE as a word of its own: unquoted, or quoted as
+# a whole word or a shell with options only ('bash -s'); in a quoted text of other words (a message) it never counts,
+# but the inside of $( ), backticks and <( ) is command text even in double quotes. The refusal then says why.
+_R5 = _R4
+HD_WHY = "was read as shell lines: the command names a shell"
+HD_WAY = "give the here-document a command of its own without that word"
+
+
+def _hd(head, tail="", body=("env",)):
+    return NL.join([head] + list(body) + ["EOF"] + ([tail] if tail else []))
+
+
+# What round 4 let through, as the review wrote it.
+_R5_REVIEW = [_hd(h, t) for h, t in (
+    ("for h in a b; do ssh $h bash <<EOF", "done"), ("for h in a b; do bash <<EOF", "done"),
+    ("while true; do sh <<EOF", "done"), ("if x; then bash <<EOF", "fi"), ("if x; then :; else bash <<EOF", "fi"),
+    ("source /dev/stdin <<EOF", ""), (". /dev/stdin <<EOF", ""), ('eval "$(cat <<EOF', ')"'),
+    ("bash < <(cat <<EOF", ")"), ("fish <<EOF", ""), ("setsid bash <<EOF", ""), ("su -c bash <<EOF", ""),
+    ("script -qc bash <<EOF", ""))]
+# Forty more: keywords, groups, operators, NAME=VALUE, wrappers (doas stands for sudo), substitutions, a function.
+_R5_FORMS = [_hd(h, t) for h, t in (
+    ("for i in 1 2; do doas bash <<EOF", "done"), ("until false; do zsh <<EOF", "done"),
+    ("while read l; do ksh <<EOF", "done"), ("if false; then :; elif true; then bash <<EOF", "fi"),
+    ("case x in x) bash <<EOF", ";; esac"), ("{ bash <<EOF", "}"), ("( bash <<EOF", ")"), ("! bash <<EOF", ""),
+    ("true && bash <<EOF", ""), ("false || bash <<EOF", ""), ("true; bash <<EOF", ""), ("cat <<EOF | bash", ""),
+    ("cat <<EOF |& bash", ""), ("FOO=1 BAR=2 bash <<EOF", ""), ("doas -u root sh <<EOF", ""), ("env -i bash <<EOF", ""),
+    ("nice -n 5 dash <<EOF", ""), ("nohup ash <<EOF", ""), ("time mksh <<EOF", ""), ("command -p bash <<EOF", ""),
+    ("exec bash <<EOF", ""), ("timeout -k 1 5 bash <<EOF", ""), ("stdbuf -oL bash <<EOF", ""),
+    ("busybox ash <<EOF", ""), ("setsid -w bash <<EOF", ""), ("su - root -c sh <<EOF", ""),
+    ("script -q -c bash /dev/null <<EOF", ""), ("chroot /srv bash <<EOF", ""), ("unshare -r bash <<EOF", ""),
+    ("flock /tmp/l bash <<EOF", ""), ("watch -n 1 bash <<EOF", ""), ("strace -f bash <<EOF", ""),
+    ("ltrace bash <<EOF", ""), ("cat <<EOF | xargs -0 bash -c", ""), ("cat <<EOF | parallel --pipe bash", ""),
+    ("ssh -t host /bin/bash <<EOF", ""), ('bash -c "$(cat <<EOF', ')"'), ("sh -s <<EOF", ""),
+    ("f() { bash <<EOF", "}; f"), ("csh <<EOF", ""), ("tcsh <<EOF", ""), ("/usr/bin/env bash <<EOF", ""),
+    ("cat <<EOF | tee x | doas bash", ""), ("eval `cat <<EOF", "`"), ('x="$(cat <<EOF', ')"; eval "$x"'),
+    ("source <(cat <<EOF", ")"), (". <(cat <<EOF", ")"), ('"$SHELL" <<EOF', ""), ("'bash' -s <<EOF", ""),
+    ("ssh host 'bash -s' <<'EOF'", ""), ('echo "$(bash <<EOF', ')"'), ("echo \"`sh <<'EOF'", '`"'),
+    ("cat < <(bash <<EOF", ")"), ("ba''sh <<EOF", ""), ("/bin/b" + B + "ash <<EOF", ""))]
+# The accepted cost: a shell's name as a plain word (an argument, another command of the payload) makes every
+# here-document of the command shell, so a body that is only text is refused too (python3 reads a shell's name here).
+_R5_PLAIN_WORD = [_hd(h, t) for h, t in (
+    ("cat bash <<EOF", ""), ("echo sh <<EOF", ""), ("grep -r bash . <<EOF", ""), ("tee notes.txt <<'EOF' | grep -c bash", ""),
+    ("'FOO=1' bash <<EOF", ""), ("'2'>/dev/null bash <<EOF", ""), ("cat <<EOF || bash", ""), ("cat <<EOF; bash", ""),
+    ('"bash -x" <<EOF', ""), ("python3 script.py --shell bash <<EOF", ""), ("cat > run.sh <<'EOF'", "bash run.sh"),
+    ("git commit -F - <<'EOF'", "git log -1 | sh"), ("cat 'bash' <<EOF", ""))]
+# Refused for what the line itself runs, not for a body: the sentence does not blame the here-document.
+_R5_LINE = ["bash -c env <<EOF" + NL + "x" + NL + "EOF", "env <<'EOF'" + NL + "bash" + NL + "EOF"]
+# Must pass, as without the rule: a shell's name only inside quoted prose or in a body; bodies of text with env,
+# printenv, set or export lines.
+_R5_PASS = [
+    _hd("git commit -F - <<EOF", body=("env", "printenv", "set", "export")),
+    _hd("git commit -F - <<'EOF'", body=("Fix", "", "env", "set")),
+    _hd("gh issue create --title t --body \"$(cat <<'EOF'", ')"', body=("env", "set")),
+    _hd("cat > notes.md <<'EOF'", body=("Run bash, then env", "env", "bash")),
+    _hd("cat <<EOF", body=("run bash then env",)), _hd("tee -a log <<EOF"), _hd("psql <<EOF", body=("SET env = 1;",)),
+    _hd("mysql <<EOF", body=("set",)), _hd("python3 - <<'EOF'", body=('env = {"A": 1}', "print(env)")),
+    _hd("git commit -m 'run $(bash) later' -F - <<EOF"), _hd("git commit -m \"bash fix\" -F - <<'EOF'"),
+    _hd("gh pr comment 1 --body \"$(cat <<'EOF'", ')"', body=("printenv",)),
+    _hd("cat > .env.example <<'EOF'", body=("export",)), _hd("git tag -a v1 -F - <<'EOF'"),
+    _hd("cat <<'EOF' > docs/bash.md"), _hd("sqlite3 db <<'EOF'", body=(".tables", "set")),
+    _hd("git commit -m \"$(printf 'bash fix')\" -F - <<EOF"), _hd("gh issue comment 3 --body-file - <<'EOF'", body=("Use bash, then env", "env")),
+    _hd("git notes add -F - <<EOF", body=("set",)), _hd("cat <<'EOF' | git commit -F -"),
+    _hd("cat > Makefile <<'EOF'", body=("all:", "\tenv")), _hd("echo 'bash is fine' <<EOF"),
+    _hd("git commit -m \"see bash and sh\" -m \"$(cat <<'EOF'", ')"', body=("source", "eval", "env")),
+    _hd("git commit -m 'a . b' -F - <<EOF"), _hd("find . -name x <<EOF"),
+]
+# The wrapper gap of round 4: an interpreter's -c, -e, -r, --eval or -p whose argument is (or holds) $(cat <<…) or
+# backticks: the body is that interpreter's code, read as python3 - <<'EOF' reads it (strings emptied, comments
+# skipped), and read as written where a quote is left open.
+_R5_CQ = "'EOF'"
+
+
+def _wrap(head, lines, delim=_R5_CQ, sub="$("):
+    close = ")" if sub == "$(" else "`"
+    return NL.join([head + ' "' + sub + "cat <<" + delim] + list(lines) + ["EOF", close + '"'])
+
+
+_R5_WRAP_CODE = [
+    _wrap("python3 -c", ("import os", '# say "', "print(os.environ)")),
+    _wrap("python3 -c", ("import os", '# say "', "print(os.environ)"), delim="EOF"),
+    _wrap("python3 -c", ("import os", '# say "', "print(os.environ)"), delim='"EOF"'),
+    _wrap("python3 -c", ("import os", "# it's", "print(os.environ)")),
+    _wrap("python3 -c", ("import os", '# """', "print(os.environ)")),
+    _wrap("python3 -c", ("import os", "# '''", "print(os.environ)")),
+    _wrap("python3 -c", ("import os", "# `", "print(os.environ)")),
+    _wrap("python3 -c", ("import os", 'x = "a # b"', "print(os.environ)")),
+    _wrap("python3 -c", ("import os", "x = '#'  # it's", "print(dict(os.environ))")),
+    _wrap("python", ("import os", '# "', "print(os.environ)")),
+    _wrap("python3 -c", ("import os", '# "', "print(os.environ)"), sub="`"),
+    _wrap("python3 -c", ("import os", "print(os.environ)", 'x = "')),
+    _wrap("python3 -c", ("import os", "print(os.environ)  # it's")),
+    _wrap("python3 -c", ("import os, sys", "# it's", "sys.stdout.write(str(os.environ))")),
+    _wrap("python3 -c", ("from os import environ", "# say \"", "print(environ)")),
+    _wrap("node -e", ("// it's", "console.log(process.env)")),
+    _wrap("node -e", ('// say "', "console.log(process.env)"), delim="EOF"),
+    _wrap("node -e", ("/* it's */", "console.log(process.env)")),
+    _wrap("node -p", ("// it's", "process.env")),
+    _wrap("node --eval", ("// it's", "console.log(process.env)")),
+    _wrap("ruby -e", ("# it's", "puts ENV.to_h")),
+    _wrap("ruby -e", ('# say "', "p ENV")),
+    _wrap("perl -e", ("# it's", "print %ENV;")),
+    _wrap("perl -e", ('# say "', "print %ENV;"), delim="EOF"),
+    _wrap("php -r", ("// it's", "print_r(getenv());")),
+    _wrap("php -r", ("# it's", "print_r(getenv());")),
+    _wrap("php -r", ("/* it's */", "var_dump($_ENV);")),
+    _wrap("python3 -c", ("import os", '# say "', "print(os.environ)")) + " && echo done",
+    "python3 -c $(cat <<'EOF'" + NL + "import os;print(os.environ)" + NL + "EOF" + NL + ")",
+    _wrap("python3 -c", ("import os", "s = 'it''s'  # \"", "print(os.environ)")),
+    _wrap("bun -e", ("// it's", "console.log(Bun.env)")),
+]
+_R5_WRAP_PASS = [
+    _wrap("python3 -c", ("import os", "# it's", "print(os.environ['HOME'])")),
+    _wrap("python3 -c", ('# say "', "env = {'A': 1}", "print(env)")),
+    _wrap("python3 -c", ("raise KeyError('X not in os.environ')",)),
+    _wrap("node -e", ("// it's", "console.log(process.env.HOME)")),
+    _wrap("ruby -e", ("# it's", "puts ENV['HOME']")),
+    _wrap("perl -e", ("# it's", "print $ENV{HOME};")),
+    _wrap("php -r", ("// it's", "echo getenv('HOME');")),
+]
+
+
+def _sized(n, raise_line):
+    """python3 - <<'EOF' with a body that only names os.environ in a string, padded so that the guard reads n
+    characters (a line break is two in the payload as the guard reads it)."""
+    head = "python3 - <<'EOF'" + NL + raise_line + NL
+    cmd = head + "#" + NL + "EOF"
+    size = len(cmd) + cmd.count(NL)
+    return head + "#" + "x" * (n - size) + NL + "EOF"
+
+
+# The code read past 16384 characters is read as written (a string that names os.environ then counts).
+_R5_LIMIT = "raise KeyError('X not in os.environ')"
+_R5_OVER = [_sized(16385, _R5_LIMIT)]
+_R5_UNDER = [_sized(16384, _R5_LIMIT)]
 
 
 def guard_copy(r, name, without=False):
@@ -529,6 +661,13 @@ def environment_dumps_are_refused(r):
                   [(c, LOOP) for c in _R4_STRINGS_LOOP], also=(WAY_NAME,), paths=_R4)
     n += refused(r, "r4-shell", [(c, ENV) for c in _R4_HD_SHELL + _R4_RECEIVER_SHELL + _R4_QUOTED_OPERATOR],
                  also=(WAY_NAME,), paths=_R4)
+    # Round 5: a here-document's body is shell when the command names a shell, source, eval or . FILE as a word of
+    # its own; the sentence says so and how to keep a body that is only text. The wrapper's code is read as the
+    # interpreter's own here-document is; past 16384 characters, as written.
+    n += refused(r, "r5-shell", [(c, ENV) for c in _R5_REVIEW + _R5_FORMS + _R5_PLAIN_WORD],
+                 also=(WAY_NAME, HD_WHY, HD_WAY), paths=_R5)
+    n += refused(r, "r5-line", [(c, ENV) for c in _R5_LINE], also=(WAY_NAME,), never=(HD_WHY,), paths=_R5)
+    n += refused(r, "r5-code", [(c, CODE) for c in _R5_WRAP_CODE + _R5_OVER], also=(WAY_NAME,), paths=_R5)
     # Where the harness cannot ask, and through `guard check`: refused alike.
     g = guard_copy(r, "t377-check")
     d = repo(r, "t377-check-repo")
@@ -588,6 +727,7 @@ def env_that_runs_a_command_passes(r):
     the rule."""
     n = passed(r, "runs", RUNS) + passed(r, "runs-redirected", PASS_REDIRECTED)
     n += passed(r, "r4-pass", _R4_HD_PASS + _R4_ARG_SHELL + _R4_STRINGS_PASS, paths=_R4)
+    n += passed(r, "r5-pass", _R5_PASS + _R5_WRAP_PASS + _R5_UNDER, paths=_R5)
     # The command without its redirections is this rule's own reading: a rule before it (that read the words first)
     # and a rule after it (that reads the command and its words as given) are not changed by it.
     g = guard_copy(r, "t377-order")
