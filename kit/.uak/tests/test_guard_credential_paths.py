@@ -1143,14 +1143,16 @@ def slow_shapes_end_within_the_hooks_time(r):
 
 
 LATE_CHECK = '[ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"'
-LATE_LOOPS = 11
-LATE_PROBE = 'cat ~/.netrc; git commit -m "x"'
+LATE_LOOPS = 12
+# The home folder's value holds a blank (and the probe names it), so the net's loop is gone through too.
+LATE_HOME = "t376-late home"
+LATE_PROBE = 'cat ~/.netrc; git commit -m "x"; cat "%s/.netrc"'
 
 
 def the_deadline_is_read_in_every_loop(r):
-    """The rule tests its deadline in 11 loops (the words of the text stage 2 reads and of check_bash's reading, stage
-    1's words, the message loop, stage 2's segments and words, pass B's queue, its texts, the / of a path, its
-    candidates and their rounds). With the deadline past (gr_dl=0) and only one check kept, a command that goes
+    """The rule tests its deadline in 12 loops (the words of the text stage 2 reads and of check_bash's reading, stage
+    1's words, the message loop, stage 2's segments and words, the net's values of the home folder, pass B's queue,
+    its texts, the / of a path, its candidates and their rounds). With the deadline past (gr_dl=0) and only one check kept, a command that goes
     through every loop is refused with the deadline's sentence, alone; with none kept, as a credential."""
     if WINDOWS:
         return "not on Windows (the same text of the guard is read on Linux and macOS)"
@@ -1165,12 +1167,14 @@ def the_deadline_is_read_in_every_loop(r):
     expect(body.count("\n  gr_dl=3\n") == 1, "the deadline gr_dl=3 not found once")
     d = repo(r, "t376-late-repo")
     bad = []
+    h = r.scratch / LATE_HOME
+    h.mkdir()
     parts = body.replace("\n  gr_dl=3\n", "\n  gr_dl=0\n").split(LATE_CHECK)
     for i in range(LATE_LOOPS + 1):
         b = parts[0] + "".join((LATE_CHECK if j == i else ":") + p for j, p in enumerate(parts[1:]))
         g = guard_copy(r, "t376-late-%d" % i, "")
         (g.parent / "lib" / LIB_NAME).write_text(text[:start] + b + text[end:], encoding="utf-8", newline="\n")
-        rc, out, err = one(r, g, d, LATE_PROBE)
+        rc, out, err = answers(r, g, d, [LATE_PROBE % h.as_posix()], "short", "late", home=h.as_posix())[0]
         lines = err.strip().splitlines()
         if i < LATE_LOOPS and not (rc == BLOCK and len(lines) == 1 and LATE_SAYS in lines[0]):
             bad.append("check %d alone: rc %d %r" % (i + 1, rc, err[-300:]))
@@ -1304,6 +1308,11 @@ def a_home_folder_with_a_space_or_an_accent(r):
             # machine whose home folder's value holds a blank, a message that spells a credential file's full path
             # with that value is refused too: prose is not told from a path there.
             refused.append('git commit -m "see %s/.netrc for the login"' % h)
+            # The net keeps what the precise reading passes and refuses: a segment of ls (nothing takes its output),
+            # test or chmod; ls fed to a pipe, a later segment, a folder given to a program that reads all of it.
+            allowed += ['ls "%s/.ssh/id_rsa"' % h, 'test -f "%s/.netrc"' % h, 'chmod 600 "%s/.netrc"' % h]
+            refused += ['ls "%s/.ssh/id_rsa" | cat' % h, 'ls "%s/.ssh/id_rsa"; cat "%s/.netrc"' % (h, h),
+                        'tar czf x.tgz "%s/.config"' % h]
         homes.append((h, h, refused, allowed))
     # HOME through a link to a home whose value holds blanks: the folder the link leads to, spelled out, is read too.
     link = r.scratch / "t376-odd-link"

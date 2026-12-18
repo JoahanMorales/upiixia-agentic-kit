@@ -74,6 +74,20 @@ gr_credential_paths_full() {
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
+  local gr_nu=$GR_RAW gr_nv=
+  # The net's text and values (read in pass B): the text as written (GR_RAW, before check_bash drops prose) with each
+  # backslash escape \X read as X; once it names a place's first part after a /, the home folder's values (HOME's and
+  # the folder it links to) that hold a blank or a character the shell reads.
+  case $gr_nu in *\\*) gr_y=$'\036' gr_z='\'; gr_nu=${gr_nu//"$gr_z$gr_z"/$gr_y}; gr_nu=${gr_nu//"$gr_z"/}; gr_nu=${gr_nu//"$gr_y"/"$gr_z"};; esac
+  [ -n "$gr_nc" ] || shopt -s nocasematch
+  for e in $gr_list; do ep=${e#*:}; case $gr_nu in *"/${ep%%/*}"*) gr_nv=$NL; break;; esac; done
+  [ -n "$gr_nc" ] || shopt -u nocasematch
+  if [ -n "$gr_nv" ]; then
+    gr_nv=
+    case $gr_hv in ''|/) ;; *[[:space:]\'\"\;\|\&\(\)\<\>\`\*\?\$\!\{\}]*|*\[*|*\]*) gr_nv=$gr_hv$NL;; esac
+    [ -n "$gr_hpd" ] || { gr_hpd=1; gr_hp=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) || gr_hp=; }
+    case $gr_hp in ''|/|"$gr_hv") ;; *[[:space:]\'\"\;\|\&\(\)\<\>\`\*\?\$\!\{\}]*|*\[*|*\]*) gr_nv=$gr_nv$gr_hp$NL;; esac
+  fi
   # A home folder whose value holds a character that cuts the text into words here (a blank, a quote, ; | & ( ) < > `
   # or a comma): each spelling of that value in this rule's copy of the texts (as written, and with a backslash before
   # each such character) becomes first one word, gr_ht, which the / loop reads as ~. Why (CI run 50362432992, HOME
@@ -461,6 +475,45 @@ gr_credential_paths_full() {
         esac
         for w in $gr_bs; do case $w in *\\*) gr_q[${#gr_q[@]}]=$gr_bk$T$w;; esac; done
       fi
+    fi
+    # The net (maintainer's decision of 2026-12-18) for a home folder whose value holds a blank or a character the shell
+    # reads (gr_nv): check_bash drops a quoted text of 3+ words as prose before this rule reads GR_CMD, so `cat "<such
+    # a home>/.netrc"` came to stage 2 as `cat ""` (CI: a temp folder named José Pérez), and a backslash before a [ or ]
+    # of the value kept it unread. In gr_nu each value followed by / is queued as ~/ and the rest of its word, read
+    # below as every word (the same places, public keys and prefixes). Stage 2 leaves out a segment whose program passes
+    # a path (test, [, [[, ls when nothing takes its output; mkdir, chmod, touch); stage 1 none. Accepted over-refusal
+    # (safe direction, rare): on such a machine a commit message or a note that spells a credential file's full path
+    # with the home folder's value is refused too, as prose is not told from a path there (so is ssh-keygen making a
+    # new key at such a path).
+    if [ -z "$gr_why" ] && [ -n "$gr_nv" ]; then
+      gr_y=$gr_nv b=0; [ -z "$gr_s1" ] || b=1
+      while [ -n "$gr_y" ]; do
+        e=${gr_y%%"$NL"*}; gr_y=${gr_y:$((${#e} + 1))}; e=${e%/} r=$gr_nu pc= ok=
+        while :; do
+          [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
+          x=${r%%"$e"/*}; [ "$x" != "$r" ] || break
+          r=${r:$((${#x} + ${#e} + 1))}
+          if [ "$gr_stage" = 2 ]; then
+            k=
+            case $x in *[\;\&\|\(\)\`$NL]*) gr_z=${x%[\;\&\|\(\)\`$NL]*}; x=${x:$((${#gr_z} + 1))}; k=1;; esac
+            if [ -n "$k" ] || [ -z "$pc" ]; then
+              pc=1 ok= c0= c1= j=
+              for w in $x; do
+                case $w in [A-Za-z_]*=*) continue;; esac
+                [ -n "$c0" ] || c0=$w
+                case ${w##*/} in sudo|doas|env|nice|nohup|time|command|exec|builtin|stdbuf|ionice|timeout) j=1; continue;; esac
+                if [ -n "$j" ]; then case $w in -*|[0-9]*) continue;; esac; fi
+                c1=${w##*/}; break
+              done
+              case $c0 in test|'['|'[[') ok=1;; ls) [ -z "$gr_ls" ] || ok=1;; esac
+              case $c1 in mkdir|chmod|touch) ok=1;; esac
+            fi
+            [ -z "$ok" ] || continue
+          fi
+          w=${r%%[[:space:]\"\'\;\|\&\(\)\<\>\`,]*}
+          gr_q[${#gr_q[@]}]="$b$T~/$w"
+        done
+      done
     fi
     # 3. Pass B: each queued text as paths, matched against the places (letter case ignored).
     [ -n "$gr_why" ] || [ -n "$gr_nc" ] || shopt -s nocasematch
