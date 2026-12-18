@@ -180,3 +180,4 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-343-doctor-texts.md`](v71-amend-343-doctor-texts.md) | Amend: UAK-343 also holds the Spanish texts of its new lines of `doctor` | written 2026-12-18 |
 | [`v71-adopt-setup-commit.md`](v71-adopt-setup-commit.md) | v7.1, third part: the setup commit of an adopted project takes only what the kit placed (UAK-470) | written 2026-12-18, not published |
 | [`v71-amend-376-hooks-beat.md`](v71-amend-376-hooks-beat.md) | Amend: UAK-376 also holds the block `hooks-beat` (two EXIT traps) | written 2026-12-18 |
+| [`v71-amend-376-lazy-rule.md`](v71-amend-376-lazy-rule.md) | Amend: UAK-376 also holds the new file `lib/guard_credential_paths.sh`, read only when needed | written 2026-12-18 |
