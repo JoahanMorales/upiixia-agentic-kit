@@ -76,11 +76,12 @@ gr_credential_paths_full() {
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
   local gr_nu=$GR_RAW gr_nv=
   # The net's text and values (read in pass B): the text as written (GR_RAW, before check_bash drops prose) with each
-  # backslash escape \X read as X; once it names a place's first part after a /, the home folder's values (HOME's and
-  # the folder it links to) that hold a blank or a character the shell reads.
+  # backslash escape \X read as X; once it names a place's first part after a / that follows no ~ (~/ is read as ever;
+  # a value ends in a letter of a name), the home folder's values (HOME's and the folder it links to, one subshell)
+  # that hold a blank or a character the shell reads.
   case $gr_nu in *\\*) gr_y=$'\036' gr_z='\'; gr_nu=${gr_nu//"$gr_z$gr_z"/$gr_y}; gr_nu=${gr_nu//"$gr_z"/}; gr_nu=${gr_nu//"$gr_y"/"$gr_z"};; esac
   [ -n "$gr_nc" ] || shopt -s nocasematch
-  for e in $gr_list; do ep=${e#*:}; case $gr_nu in *"/${ep%%/*}"*) gr_nv=$NL; break;; esac; done
+  for e in $gr_list; do ep=${e#*:}; case $gr_nu in *[!~]"/${ep%%/*}"*) gr_nv=$NL; break;; esac; done
   [ -n "$gr_nc" ] || shopt -u nocasematch
   if [ -n "$gr_nv" ]; then
     gr_nv=
