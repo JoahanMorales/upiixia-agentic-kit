@@ -17,7 +17,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    git diff --cached --name-only | awk '
      /^(\.uak|\.claude|\.agents|\.codex|\.cursor|\.gemini|\.githooks)\// { next }
      /^\.github\/(workflows\/uak\.yml|pull_request_template\.md)$/ { next }
-     /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|\.mcp\.json|\.gitignore|\.gitattributes)$/ { next }
+     /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|IDEA\.md|\.mcp\.json|\.gitignore|\.gitattributes)$/ { next }
      { found = 1; exit } END { exit !found }'; then
   if [ "${UAK_DIRECT_MAIN:-}" = 1 ]; then
     printf '%s %s %s\n' "$(date +%s 2>/dev/null)" "${UAK_AGENT:-${UAK_HUMAN:-human}}" "${UAK_BASE:-main}" >> "$common/uak-direct-main.log" 2>/dev/null || true
