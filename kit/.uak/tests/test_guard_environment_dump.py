@@ -600,15 +600,17 @@ _R6_JS_PASS = [_sub(h, "`", qd, d, line) for h, env in _R6_JS for qd in (True, F
                for line in (("console.log(Deno.env.get('PORT'))", "console.log(`port ${Deno.env.get('PORT')}`)")
                             if h.startswith("deno") else
                             ("console.log(process.env.PORT)", "console.log(`port ${process.env.PORT}`)"))]
-# Every body that may give a word the rule reads is read first, the command without its bodies then (each part once:
-# the second read of the whole command was quadratic, review of round 5); a body with none of those words is not read.
-# A body kept for its quotes taken out, its $' (decoded), its glob or its TAB read as a t; /proc named on the line.
+# The command without its bodies is read, then every body that may give a word the rule reads (each part once: the
+# whole command read again took seconds, review of round 5); a part with none of those words is not read. A body
+# kept for its quotes taken out, its $' (decoded), its glob or its TAB read as a t; /proc named on the line.
 _R6_BODY = [("set -e; bash <<EOF" + NL + "$'" + B + "x65nv'" + NL + "EOF", ENV),
             ("export A=1; bash <<EOF" + NL + "cat /pr?c/self/e*" + NL + "EOF", PROC),
             ("bash <<EOF" + NL + 'e"n"v' + NL + "EOF", ENV), ("set -e; bash <<EOF" + NL + "se\t" + NL + "EOF", SHELL),
             ("cd /proc/self && bash <<EOF" + NL + "cat environ" + NL + "EOF", PROC)]
-# A refusal of the line, with a body that is read and passes: the sentence does not blame the here-document.
+# A refusal of the line, with a body that is read and passes: the sentence does not blame the here-document; /proc
+# named in a body, environ on the line.
 _R6_LINE = ["bash -c env <<EOF" + NL + "set -e" + NL + "EOF", "env; bash <<EOF" + NL + "export A=1" + NL + "EOF"]
+_R6_LINE_PROC = ["cat environ; bash <<EOF" + NL + "cd /proc/self" + NL + "EOF"]
 # A long command with a shell's name and a refused body: each part read once (a second read of the whole was
 # quadratic: 100,000 characters took 10.5 s on the review's machine), and a body with no word the rule reads costs
 # nothing. Bounds as the guard without this rule takes for the same command, the best of 3 of each (measured on an
@@ -752,10 +754,11 @@ def environment_dumps_are_refused(r):
                 cwd=d, allowed=None)
     expect(got.returncode == BLOCK and "could not read" in got.stderr,
            "an awk that fails on the redirections: rc %d %r" % (got.returncode, got.stderr[-300:]))
-    # Round 6 (review of round 5): the wrappers of JavaScript, the bodies read first, a line refused with a body read.
+    # Round 6 (review of round 5): the wrappers of JavaScript, each part read once, a line refused with a body read.
     n += refused(r, "r6-code", [(c, CODE) for c in _R6_JS_DUMP], also=(WAY_NAME,), paths=_R5)
     n += refused(r, "r6-body", _R6_BODY, also=(WAY_NAME, HD_WHY, HD_WAY), paths=_R5)
-    n += refused(r, "r6-line", [(c, ENV) for c in _R6_LINE], also=(WAY_NAME,), never=(HD_WHY,), paths=_R5)
+    n += refused(r, "r6-line", [(c, ENV) for c in _R6_LINE] + [(c, PROC) for c in _R6_LINE_PROC], also=(WAY_NAME,),
+                 never=(HD_WHY,), paths=_R5)
     # That awk ends with no length of the command: refused, never cut at a length it did not write (not on Windows:
     # its share of the file stays as it was).
     costs = []
