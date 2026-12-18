@@ -1264,12 +1264,51 @@ def the_rule_file_is_read_only_when_needed(r):
     return "%d answers" % n
 
 
+ODD_HOMES = ["José Pérez", "a b", "a[b]c", "ñ", "o'b"]
+
+
+def _bs_escaped(s):
+    """s with a backslash before each character the shell would read (a blank, a quote, a bracket…)."""
+    return "".join(c if c.isalnum() or c in "._/-" or ord(c) > 127 else B + c for c in s)
+
+
+def a_home_folder_with_a_space_or_an_accent(r):
+    """CI's run 50362432992 (HOME /home/runner/work/_temp/José Pérez/…): a path written with the value of HOME was
+    allowed when that value holds a blank (the quoted word was cut at it). For a home folder named José Pérez, a b,
+    a[b]c, ñ and o'b: the value of HOME in double quotes, in single quotes, with backslashes, ~ and "$HOME", and as the
+    file of git commit -F are refused; a file of the home folder that is no credential and ls of ~/.ssh pass."""
+    if WINDOWS:
+        return "not on Windows (the same code; a home folder is C:\\Users\\NAME there, read by its own rows)"
+    d = repo(r, "t376-odd-home-repo")
+    bad, n = [], 0
+    for name in ODD_HOMES:
+        home = r.scratch / "t376-odd-home" / name
+        home.mkdir(parents=True)
+        h = home.as_posix()
+        refused = ['cat "%s/.netrc"' % h, "cat %s/.netrc" % _bs_escaped(h), "cat ~/.netrc", 'cat "$HOME/.netrc"',
+                   'git commit -F "%s/.ssh/id_rsa"' % h]
+        if "'" not in h:
+            refused.append("cat '%s/.netrc'" % h)
+        allowed = ['cat "%s/notes.txt"' % h, 'ls "%s/.ssh"' % h]
+        for path in ROW_PATHS:
+            for cmd, (rc, out, err) in zip(refused + allowed, answers(r, guard_path(r), d, refused + allowed, path,
+                                                                     "odd-home", home=h)):
+                n += 1
+                want = "block" if cmd in refused else "allow"
+                v = verdict(rc, out, err)
+                if v != want or (want == "block" and SAYS_CREDENTIAL not in err):
+                    bad.append("%r (%s, HOME %r): %s, want %s: %r" % (cmd, path, h, v, want, (out + err)[-300:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers" % n
+
+
 TESTS = [credential_paths_are_refused_in_every_spelling, a_credential_file_cannot_be_published_with_a_file_flag,
          public_keys_and_listings_pass, mentions_in_prose_pass, the_list_holds_the_settings_deny_list,
          a_failing_rule_refuses, ask_text_cannot_break_the_answer, stage_one_never_clears_what_stage_two_refuses,
          the_beat_is_written_once_whatever_the_rules_do, a_failing_tr_refuses, a_long_command_is_answered_in_time,
          the_cap_counts_paths_not_prose, slow_shapes_end_within_the_hooks_time, the_deadline_is_read_in_every_loop,
-         a_home_through_a_link_is_read_in_both_spellings, the_rule_file_is_read_only_when_needed]
+         a_home_through_a_link_is_read_in_both_spellings, the_rule_file_is_read_only_when_needed,
+         a_home_folder_with_a_space_or_an_accent]
 
 
 def main():
