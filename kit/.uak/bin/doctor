@@ -591,7 +591,16 @@ function hex4(t,   i, v, d) {
   for (i = 1; i <= 4; i++) { d = index("0123456789abcdef", tolower(substr(t, i, 1))); if (!d) return -1; v = v * 16 + d - 1 }
   return v
 }
-function str(   c, out, v) {
+function byte(b) { return substr(hi, b - 127, 1) }
+function utf8(v) {
+  if (v < 32) return "\002"
+  if (v < 128) return sprintf("%c", v)
+  if (v >= 55296 && v < 57344) return "\003"
+  if (v < 2048) return byte(192 + int(v / 64)) byte(128 + v % 64)
+  if (v < 65536) return byte(224 + int(v / 4096)) byte(128 + int(v / 64) % 64) byte(128 + v % 64)
+  return byte(240 + int(v / 262144)) byte(128 + int(v / 4096) % 64) byte(128 + int(v / 64) % 64) byte(128 + v % 64)
+}
+function str(   c, out, v, w) {
   p++; out = ""
   while (p <= n) {
     c = substr(s, p, 1)
@@ -602,7 +611,16 @@ function str(   c, out, v) {
       if (c == "\"" || c == "\\" || c == "/") out = out c
       else if (c == "t") out = out " "
       else if (c == "n" || c == "r" || c == "b" || c == "f") out = out "\002"
-      else if (c == "u") { v = hex4(substr(s, p, 4)); if (v < 0) return fail(); p += 4; out = out (v < 32 ? "\002" : v < 127 ? sprintf("%c", v) : "\003") }
+      else if (c == "u") {
+        v = hex4(substr(s, p, 4))
+        if (v < 0) return fail()
+        p += 4
+        if (v >= 55296 && v < 56320 && substr(s, p, 2) == "\\u") {
+          w = hex4(substr(s, p + 2, 4))
+          if (w >= 56320 && w < 57344) { v = 65536 + (v - 55296) * 1024 + w - 56320; p += 6 }
+        }
+        out = out utf8(v)
+      }
       else return fail()
     } else { out = out c; p++ }
   }
@@ -718,10 +736,17 @@ END {
     else if ((substr(x, 1, 1) == "/" || (substr(x, 2, 2) == ":/" && index(LETTERS, substr(x, 1, 1)))) && length(x) >= 15 && substr(x, length(x) - 14) == "/.uak/bin/guard") print "A\t" g
   }
 }'
+# A \u escape becomes UTF-8 bytes taken from this table (awk's %c above 127 is not the same byte on every awk), so a
+# path written with \u00e9 names the file whose name holds that letter (the CI runners' temp folder is Jos\u00e9 P\u00e9rez).
+printf -v kr_bom '\357\273\277'
+printf -v kr_hi '\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\217\220\221\222\223\224\225\226\227\230\231\232\233\234\235\236\237'
+printf -v kr_hi '%s\240\241\242\243\244\245\246\247\250\251\252\253\254\255\256\257\260\261\262\263\264\265\266\267\270\271\272\273\274\275\276\277' "$kr_hi"
+printf -v kr_hi '%s\300\301\302\303\304\305\306\307\310\311\312\313\314\315\316\317\320\321\322\323\324\325\326\327\330\331\332\333\334\335\336\337' "$kr_hi"
+printf -v kr_hi '%s\340\341\342\343\344\345\346\347\350\351\352\353\354\355\356\357\360\361\362\363\364\365\366\367\370\371\372\373\374\375\376\377' "$kr_hi"
 kr_state() { # kr_state FILE: bad (no JSON object doctor reads), stop (awk failed), else none or wired, after dis- when disabled
   kr_w=none kr_d=
   if [ ! -f "$1" ] || [ "$(wc -c < "$1")" -gt 1048576 ]; then echo bad; return 0; fi
-  kr_o=$(awk -v sq="'" -v bom="$(printf '\357\273\277')" "$kr_awk" "$1" 2>/dev/null) || { echo stop; return 0; }
+  kr_o=$(awk -v sq="'" -v bom="$kr_bom" -v hi="$kr_hi" "$kr_awk" "$1" 2>/dev/null) || { echo stop; return 0; }
   case "$kr_o" in BAD) echo bad; return 0;; OBJ|OBJ"
 "*) ;; *) echo stop; return 0;; esac
   while IFS= read -r kr_l; do
