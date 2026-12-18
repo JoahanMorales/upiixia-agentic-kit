@@ -1,6 +1,7 @@
-# measured 2026-12-17 50130684670
-# UAK-377 round 3, estimated: run 50130684670 measured linux 28 s and windows 65 s for 1832 and 916 guard calls; the
-# round-3 rows take them to 2718 and 1659 (x1.48, x1.81): linux 41.5 s, windows 117.7 s, entries by the rule (x 1.25
-# rounded up, at least max + 2): ci 52, windows 148. To be rewritten by scripts/ci_timings.py from the run of this tip.
-ci 52
-windows 148
+# measured 2026-12-17 50173356188
+# UAK-377 round 4, estimated: run 50173356188 measured linux 61 s and windows 180 s for 2718 and 1659 guard calls
+# (entries x 1.25 rounded up: ci 77, windows 226); the round-4 rows run on Linux only, on one path, and take Linux to
+# 3112 calls (x 1.145): ci 89; Windows stays at 1659 calls: windows 226. To be rewritten by scripts/ci_timings.py from
+# the run of this tip if test_ci_timings asks.
+ci 89
+windows 226
