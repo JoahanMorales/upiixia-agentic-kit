@@ -313,7 +313,9 @@ def verdicts(defs, t, cases):
         put(d / "settings.json.uak-new", new)
         put(d / "patched.json", patched)
         script.append("printf '%%s\\n' \"$(kr_verdict marathon '%s' rows/%d/settings.json)\"" % ("rows/%d/patched.json" % i if patched is not None else "", i))
-    r = subprocess.run([BASH, "-c", "\n".join(script)], cwd=str(t), env=clean_env(), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    # A file, not `bash -c`: on Windows a long argument with quotes and backslashes is re-parsed on its way to bash.
+    (t / "verdicts.sh").write_bytes(("\n".join(script) + "\n").encode("utf-8"))
+    r = subprocess.run([BASH, "verdicts.sh"], cwd=str(t), env=clean_env(), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
     got = r.stdout.splitlines()
     expect(len(got) == len(cases), "one verdict per case: %r %s" % (got, r.stderr[-600:]))
     return got
