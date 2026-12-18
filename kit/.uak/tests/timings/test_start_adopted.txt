@@ -1,4 +1,4 @@
-# measured 2026-12-17 locally: 36 s on Linux; windows 228 s (CI run 50228583361, job elapsed incl. one real adoption)
+# measured 2026-12-18 CI run 50243933315: 40 s on Linux, 308 s on Windows (file alone, incl. one real adoption)
 # rule: max x 1.25 rounded up
-ci 45
-windows 290
+ci 50
+windows 385
