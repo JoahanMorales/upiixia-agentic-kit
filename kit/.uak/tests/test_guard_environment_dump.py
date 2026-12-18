@@ -665,6 +665,8 @@ def payload(cmd):
 _R7_CUT = [
     ("exit 0 with no output", "exit 0"),
     ("exit 0 with text and no length", "printf 'printenv\\n.'; exit 0"),
+    ("exit 0 with a number alone", "printf '1.'; exit 0"),
+    ("an output cut before its end", "printf 'printenv HOME\\n\\00114'; exit 0"),
     ("exit 1 after its whole output", '"$real" "$@"; exit 1'),
     ("a length larger than the output", "printf 'printenv\\n\\00199.'; exit 0"),
     ("a negative length", "printf 'printenv\\n\\0011\\001-1.'; exit 0"),
