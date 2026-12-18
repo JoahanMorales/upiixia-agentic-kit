@@ -596,10 +596,16 @@ _R6_JS_DUMP += [_sub(h, "`", True, "'EOF'", line) for h, line in (
     ("php -r", "print_r(getenv());"))]
 _R6_JS_DUMP += ["deno eval 'console.log(Deno.env)'", "deno eval -p 'Deno.env.toObject()'",
                 NL.join(["deno run - <<'EOF'", "console.log(Deno.env)", "EOF"])]
+# The code after the closing backtick is read; a backtick of the body (in a comment) pairs with none of the wrapper's.
+_R6_JS_DUMP += [NL.join(["node -e \"`cat <<'EOF'", "const a = 1", "EOF", '`; console.log(process.env)"']),
+                NL.join(["node -e \"`cat <<'EOF'", "const a = 1", "EOF", '`; console.log(process.env) // a ` here"']),
+                _sub("node -e", "`", True, "'EOF'", "console.log(process.env) // a ` here")]
 _R6_JS_PASS = [_sub(h, "`", qd, d, line) for h, env in _R6_JS for qd in (True, False) for d in ("EOF", "'EOF'", '"EOF"')
                for line in (("console.log(Deno.env.get('PORT'))", "console.log(`port ${Deno.env.get('PORT')}`)")
                             if h.startswith("deno") else
                             ("console.log(process.env.PORT)", "console.log(`port ${process.env.PORT}`)"))]
+# A wrapper whose here-document has no body (the command ends on its line): an earlier body is not its code.
+_R6_JS_PASS += ["cat <<'A'" + NL + "console.log(process.env)" + NL + "A" + NL + 'NODE_ENV=test node -e "$(cat <<EOF)"']
 # The command without its bodies is read, then every body that may give a word the rule reads (each part once: the
 # whole command read again took seconds, review of round 5); a part with none of those words is not read. A body
 # kept for its quotes taken out, its $' (decoded), its glob or its TAB read as a t; /proc named on the line.
@@ -607,6 +613,12 @@ _R6_BODY = [("set -e; bash <<EOF" + NL + "$'" + B + "x65nv'" + NL + "EOF", ENV),
             ("export A=1; bash <<EOF" + NL + "cat /pr?c/self/e*" + NL + "EOF", PROC),
             ("bash <<EOF" + NL + 'e"n"v' + NL + "EOF", ENV), ("set -e; bash <<EOF" + NL + "se\t" + NL + "EOF", SHELL),
             ("cd /proc/self && bash <<EOF" + NL + "cat environ" + NL + "EOF", PROC)]
+_R6_BODY += [("bash <<EOF" + NL + w + NL + "EOF", k) for w, k in (
+    ("set", SHELL), ("export -p", SHELL), ("declare -p", SHELL), ("typeset -x", SHELL), ("readonly", SHELL),
+    ("compgen -v", NAMES), ("ps e", PS), ("printenv", ENV))]
+# Each piece of the test of a body: a backslash or a single quote taken out; every body kept, not only the last.
+_R6_BODY += [("set -e; bash <<EOF" + NL + "s" + B + "et" + NL + "EOF", SHELL), ("bash <<EOF" + NL + "e'n'v" + NL + "EOF", ENV),
+             ("bash <<A" + NL + "env" + NL + "A" + NL + "cat <<B" + NL + "set -e" + NL + "B", ENV)]
 # A refusal of the line, with a body that is read and passes: the sentence does not blame the here-document; /proc
 # named in a body, environ on the line.
 _R6_LINE = ["bash -c env <<EOF" + NL + "set -e" + NL + "EOF", "env; bash <<EOF" + NL + "export A=1" + NL + "EOF"]
@@ -614,9 +626,11 @@ _R6_LINE_PROC = ["cat environ; bash <<EOF" + NL + "cd /proc/self" + NL + "EOF"]
 # A long command with a shell's name and a refused body: each part read once (a second read of the whole was
 # quadratic: 100,000 characters took 10.5 s on the review's machine), and a body with no word the rule reads costs
 # nothing. Bounds as the guard without this rule takes for the same command, the best of 3 of each (measured on an
-# 8 GB ARM board: 1.6 and 1.2 times; the quadratic read 16 times, every body read 2.2 times). Linux only.
+# 8 GB ARM board: 1.5, 1.2 and 1.5 times; the quadratic read 16, 2.2 and 7 times; every body read 2.2 times, the line
+# of 3000 commands read 4.7 times). Linux only.
 _R6_H = "bash <<EOF" + NL + "env" + NL + "EOF" + NL
-_R6_COST = [(_R6_H + "echo " + "x" * 60000, 4.0), (_R6_H + "cat <<X" + NL + ("echo a" + NL) * 15000 + "X", 1.7)]
+_R6_COST = [(_R6_H + "echo " + "x" * 60000, 4.0), (_R6_H + "cat <<X" + NL + ("echo a" + NL) * 15000 + "X", 1.7),
+            (_R6_H + "true; " * 3000, 3.0)]
 
 
 def guard_copy(r, name, without=False):
