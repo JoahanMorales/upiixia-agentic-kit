@@ -279,6 +279,9 @@ def table_project(pkg, tmp):
             write(t, rel, (a / rel).read_bytes())
         (t / ".claude").mkdir()
         write(t, "scripts/guard", "#!/bin/sh\nexit 0\n")
+        # A folder with letters beyond ASCII and a space (as the CI runners' temp folder): a copy of the guard, and another file.
+        write(t, "Jos\u00e9 P\u00e9rez/.uak/bin/guard", (a / ".uak/bin/guard").read_bytes())
+        write(t, "Jos\u00e9 P\u00e9rez/other/.uak/bin/guard", b"#!/bin/sh\nexit 0\n")
     return t
 
 
@@ -347,6 +350,8 @@ def settings_rows(pkg, tmp, t):
     installed = (fixtures(pkg, tmp)[1] / ".claude/settings.json").read_bytes()
     sprint = (t / ".uak/settings/settings.sprint.json").read_bytes().replace(b"\r", b"")
     gpath = str(t / ".uak/bin/guard")
+    copy = str(t / "Jos\u00e9 P\u00e9rez/.uak/bin/guard")
+    other = str(t / "Jos\u00e9 P\u00e9rez/other/.uak/bin/guard")
     mine_before = entry("Write", "npx prettier --check .")
     mine_after = entry("Bash", "bash scripts/audit.sh")
     merged = json.loads(kit_text)
@@ -440,7 +445,15 @@ def settings_rows(pkg, tmp, t):
         ("JSON escapes in the command", kit_text.replace("$CLAUDE_PROJECT_DIR/.uak/bin/guard", "\\u0024CLAUDE_PROJECT_DIR\\/.uak\\/bin\\/guard"), "ok"),
     ]
     if LINUX:
-        rows.append(("an absolute path, unquoted", team([entry("Bash", "bash %s bash claude" % gpath)]), "ok"))
+        # Unquoted, bash splits a path at a space: green only when the path has none (the CI temp folder has one).
+        plain = re.fullmatch(r"[A-Za-z0-9_./-]+", gpath) is not None
+        rows.append(("an absolute path, unquoted", team([entry("Bash", "bash %s bash claude" % gpath)]), "ok" if plain else no_ok))
+        rows.append(("an absolute path with a space, unquoted", team([entry("Bash", "bash %s bash claude" % copy)]), no_ok))
+        # Letters beyond ASCII: as JSON escapes (\u00e9) or as UTF-8 bytes, the same file.
+        rows.append(("a byte-identical copy under a non-ASCII folder, escaped", team([entry("Bash", 'bash "%s" bash claude' % copy)]), "ok"))
+        rows.append(("a byte-identical copy under a non-ASCII folder, as UTF-8", json.dumps(team([entry("Bash", 'bash "%s" bash claude' % copy)]), ensure_ascii=False), "ok"))
+        rows.append(("another file named guard under that folder", team([entry("Bash", 'bash "%s" bash claude' % other)]), no_ok))
+        rows.append(("a surrogate pair and a lone surrogate in another key", kit_text.replace('"sonnet"', '"\\ud83d\\ude00 \\ud83d"'), "ok"))
         rows.append(("a pipe (never opened)", lambda p: os.mkfifo(str(p)), "json"))
     else:
         rows.append(("a Windows absolute path, quoted", team([entry("Bash", 'bash "%s" bash claude' % gpath.replace("/", "\\"))]), "ok"))
@@ -469,7 +482,7 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
     if wrong:   # what the reader printed for those rows, and which awk it is, so a red on another system explains itself
         bad = [i for i, ((label, body, want), g) in enumerate(zip(rows, got)) if g != want][:4]
         (t / "why.sh").write_bytes((defs + "\nawk -W version 2>&1 | head -1; awk --version 2>&1 | head -1\n" + "".join(
-            "echo \"== %d\"; awk -v sq=\"'\" -v bom=\"$(printf '\\357\\273\\277')\" \"$kr_awk\" rows/%d/settings.json 2>&1 | od -c | head -n 12\n" % (i, i)
+            "echo \"== %d\"; awk -v sq=\"'\" -v bom=\"$kr_bom\" -v hi=\"$kr_hi\" \"$kr_awk\" rows/%d/settings.json 2>&1 | od -c | head -n 12\n" % (i, i)
             for i in bad)).encode("utf-8"))
         why = subprocess.run([BASH, "why.sh"], cwd=str(t), env=clean_env(), capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
         wrong.append("the reader's output:\n" + why.stdout[-2500:] + why.stderr[-500:])
