@@ -277,7 +277,7 @@ def every_command_of_the_block_runs(r):
     expect(f["after"] is not None and f["adoption"] is not None, "the adoption wrote .uak/ADOPTION.md")
     expect("Pilot-Paths: server/" in (f["project"] or ""), "--pilot server/ is the project's Pilot-Paths: %r" % (f["project"] or "")[:200])
     expect(f["patch"] and "AGENTS.md" in f["patch"] and "+" in f["patch"] and "AGENTS.kit.md" in f["patch"], "the proposals are in .uak/adopt/proposed.patch: %r" % f["patch"])
-    expect(f["apply_rc"] == 0, "git apply of the patch: rc %s %s" % (f["apply_rc"], f["apply_err"]))
+    expect(f["apply_rc"] == 0, "git apply of the patch: rc %s" % f["apply_rc"])
     expect(f["agents_after"] != "# Widgets team notes\n" and f["agents_after"].startswith("# Widgets team notes\n"),
            "applied, the patch adds to the team's AGENTS.md: %r" % f["agents_after"])
     expect(f["push"][0] == 0 and f["main_has_kit"], "the push puts the kit on main: %d %s" % (f["push"][0], f["push"][1][-300:]))
@@ -336,7 +336,7 @@ def the_apply_line_is_true_with_nothing_to_propose(r):
     succeeds (a reader who pastes the fence under `set -e` is not stopped), and where there is one it is applied and staged."""
     f = adopted(r, "bare")
     expect(f["patch"] is None, "the project with no AGENTS.md has nothing to propose, so no patch: %r" % (f["patch"] or "")[:200])
-    expect(f["apply_rc"] == 0, "with no patch the apply line is rc 0 under `set -e`: %s %s" % (f["apply_rc"], f["apply_err"]))
+    expect(f["apply_rc"] == 0, "with no patch the apply line is rc 0 under `set -e`: rc %s" % f["apply_rc"])
     expect(f["staged_by_apply"] == [], "with no patch the apply line stages nothing: %r" % f["staged_by_apply"])
     g = adopted(r, "applied")
     expect(g["apply_rc"] == 0 and g["patch"], "with a patch the apply line runs it: rc %s" % g["apply_rc"])
