@@ -711,6 +711,74 @@ def stubbed_awk(r, g, d, tag, match, stubs, cmd, env):
     return len(stubs)
 
 
+# Amend of 2026-12-18 (run 50253634437, macOS): json_field_var reads the payload with an awk past 4096 bytes (any bash)
+# and always under bash 3.2. When that awk fails, the command came back empty and an empty command was allowed (main
+# 1b84856d2 let `git push --force origin main` and 5,000 characters of comment through). A payload over 4096 bytes
+# through both entries (bash claude: Claude Code's tool_input; shell: Cursor's top-level command) and both readings.
+_LONG = " # " + "x" * 5000
+_JSON_AWK = [
+    ("every awk exits 1", "exit 1"),
+    ("every awk exits 0 with no output", "exit 0"),
+    ("every awk exits 0 with text and no newline", "printf 'echo hello'; exit 0"),
+    ("every awk exits 1 after its whole output", '"$real" "$@"; exit 1'),
+]
+
+
+def long_payload(cmd, entry, key="command"):
+    """A payload over 4096 bytes for the entry (a long description after the command); key None: no command."""
+    body = dict({key: cmd} if key else {}, description=_LONG)
+    if entry == "shell":
+        return json.dumps(dict(body, hook_event_name="beforeShellExecution", cwd="."))
+    return json.dumps({"session_id": "uak377", "tool_name": "Bash", "tool_input": body})
+
+
+def long_payloads_are_read_or_refused(r, g, d):
+    """With a working awk, a long payload is answered as it was (a dump refused with its own sentence, another command
+    allowed, no command or an empty one allowed); with an awk that fails or writes no whole line, refused with one
+    line that says the guard could not read the command (not on Windows: no awk in its place there)."""
+    rows = [("printenv" + _LONG, "command", BLOCK, ENV), ("echo hello" + _LONG, "command", ALLOW, None),
+            ("", "command", ALLOW, None), ("", None, ALLOW, None)]
+    bad, n = [], 0
+    for entry in ("bash", "shell"):
+        argv = '"$2" bash claude' if entry == "bash" else '"$2" shell'
+        for path in ROW_PATHS:
+            for i, (cmd, key, rc, words) in enumerate(rows):
+                src = r.scratch / ("t377-long-%s-%s-%d.json" % (entry, path, i))
+                src.write_bytes(long_payload(cmd, entry, key).encode("utf-8"))
+                expect(len(src.read_bytes()) > 4096, "the payload is over 4096 bytes")
+                got = r.run([r.bash, "-c", 'exec env UAK_TEST_SHORT=%s bash %s < "$3"' % (
+                    "0" if path == "awk" else "1024", argv), "_", "", g.as_posix(), src.as_posix()], cwd=d, allowed=None)
+                n += 1
+                if got.returncode != rc or (words and words not in got.stderr) or (not words and got.stderr.strip()):
+                    bad.append("%s %s %r: rc %d %r" % (entry, path, cmd[:12] or key, got.returncode, got.stderr[-200:]))
+    if not WINDOWS:
+        shim = r.scratch / "t377-long-shim"
+        shim.mkdir()
+        for name, body in _JSON_AWK:
+            (shim / "awk").write_text(NL.join([
+                "#!/usr/bin/env bash", "me=$(cd \"$(dirname \"$0\")\" && pwd); real=",
+                "IFS=:; for d in $PATH; do [ \"$d\" != \"$me\" ] && [ -x \"$d/awk\" ] && { real=$d/awk; break; }; done; "
+                "unset IFS", "[ -n \"$real\" ] || exit 127", body, ""]), encoding="utf-8", newline=NL)
+            (shim / "awk").chmod(0o755)
+            for entry in ("bash", "shell"):
+                argv = '"$2" bash claude' if entry == "bash" else '"$2" shell'
+                for path in ROW_PATHS:
+                    for i, cmd in enumerate(("printenv" + _LONG, "echo hello" + _LONG)):
+                        src = r.scratch / ("t377-long-stub-%s-%s-%d.json" % (entry, path, i))
+                        src.write_bytes(long_payload(cmd, entry).encode("utf-8"))
+                        got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec env UAK_TEST_SHORT=%s bash %s < "$3"'
+                                     % ("0" if path == "awk" else "1024", argv), "_", shim.as_posix(), g.as_posix(),
+                                     src.as_posix()], cwd=d, allowed=None)
+                        n += 1
+                        lines = got.stderr.strip().splitlines()
+                        if not (got.returncode == BLOCK and len(lines) == 1 and lines[0].startswith("UAK_GUARD: blocked")
+                                and "could not read" in lines[0]):
+                            bad.append("%s, %s %s %r: rc %d %r" % (name, entry, path, cmd[:12], got.returncode,
+                                                                   got.stderr[-200:]))
+    expect(not bad, "a payload over 4096 bytes: %s" % "; ".join(bad))
+    return n
+
+
 def answers(r, g, d, cmds, path, tag):
     """The guard's answers (rc, stdout, stderr) to many payloads, from one bash loop (a guard per payload, in turn)."""
     work = r.scratch / ("rows-" + tag)
@@ -888,6 +956,8 @@ def a_secret_named_variable_is_refused(r):
     # Round 7: the awk that reads the code and the secret names, alone, fails or misbehaves in every other way.
     if not WINDOWS:
         n += stubbed_awk(r, g, d, "read", "'PFX = '", _R7_READ, "echo $GITHUB_TOKEN", "UAK_TEST_SHORT=1024")
+    # Amend of 2026-12-18: the awk that reads the hook's payload (over 4096 bytes; bash 3.2 always) fails.
+    n += long_payloads_are_read_or_refused(r, g, d)
     return "%d refusals" % (n + 1)
 
 
