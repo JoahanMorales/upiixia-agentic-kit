@@ -26,7 +26,10 @@ smoke_newline_name() {
 smoke_detect() {
   local out= stack= run= path= entry=
   ! smoke_newline_name || return 1
+  # deploy refuses a start file with a character it will not put in a command (UAK-342): say it, never run it.
   out=$(cd "$ROOT" && bash .uak/bin/deploy 2>/dev/null | tr -d '\r') || return 1
+  case "$out" in *'DEPLOY refused: '*)
+    printf 'SMOKE_REFUSED: %s\n' "$(printf '%s\n' "$out" | sed -n 's/^DEPLOY refused: //p' | head -n 1)" >&2; return 1;; esac
   stack=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY \([a-z][a-z-]*\) · target .*/\1/p' | head -n 1)
   path=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY .* · health \(\/[^ ]*\)$/\1/p' | head -n 1)
   case "$stack" in
@@ -38,6 +41,10 @@ smoke_detect() {
       [ -n "$path" ] || path=$(sed -n 's/^ *healthCheckPath: *\(\/[^ ]*\).*/\1/p' "$ROOT/render.yaml" 2>/dev/null | tr -d '\r' | head -n 1)
       [ -n "$path" ] || [ -z "$entry" ] ||
         path=$(grep -oE "[\"'](/api/[A-Za-z0-9_./-]*)[\"']" "$ROOT/$entry" 2>/dev/null | head -n 1 | tr -d "\"'");;
+    # Express (UAK-342): the start line deploy printed (npm start of server/, or node and its main), on its health route.
+    express|express-vite) entry=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY start: .* (from \(.*\))$/\1/p' | head -n 1)
+      smoke_plain "$entry" || { smoke_refuse "file name" "$entry"; return 1; }
+      run=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY start: \(.*\) (from .*)$/\1/p' | head -n 1);;
     fastapi|fastapi-react) run='uv run uvicorn app.main:app --host 127.0.0.1 --port $PORT';;
     django) run='uv run python manage.py runserver 127.0.0.1:$PORT --noreload';;
     # An explicit IPv4 host wherever the tool takes one: Vite and Next bind `localhost`, which Node 17+ resolves to ::1
