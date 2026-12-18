@@ -304,7 +304,8 @@ _R4 = () if WINDOWS else ("short",)
 # N counts nothing (N8N). GITHUB_TOKEN_MAX passes: GITHUB is no listed prefix (the guard's comment says so).
 _R4_COUNTED = ["MAX_TOKENS", "MAX_OUTPUT_TOKENS", "MAX_NEW_TOKENS", "MAX_COMPLETION_TOKENS", "NUM_KEYS", "TOKEN_LIMIT",
                "TOKEN_COUNT", "TOKENS_PER_MINUTE", "MAX_TOKEN", "MIN_OUTPUT_TOKENS", "NUM_PREDICT_TOKENS",
-               "TOTAL_PROMPT_TOKENS", "KEY_COUNT", "PER_TOKEN", "maxOutputTokens", "GITHUB_TOKEN_MAX"]
+               "TOTAL_PROMPT_TOKENS", "KEY_COUNT", "PER_TOKEN", "maxOutputTokens", "GITHUB_TOKEN_MAX", "MIN_TOKEN",
+               "NUM_TOKEN", "TOTAL_TOKEN", "_MAX_OUTPUT_TOKENS"]
 _R4_SECRET_NAMES = ["N8N_ENCRYPTION_KEY", "N8N_API_KEY", "N8N_API_TOKEN", "RATE_LIMIT_BYPASS_TOKEN", "RATE_LIMIT_API_KEY",
                     "MAX_RETRY_API_KEY", "PER_PAGE_TOKEN", "TOTAL_API_KEY", "N_STRIPE_API_KEY", "COUNT_API_KEY",
                     "NUM_AUTH_TOKEN", "API_KEY_MAX", "SLACK_BOT_TOKEN_MAX", "SECRET_COUNT", "MAX_SECRET", "SECRET_N",
@@ -345,16 +346,35 @@ _R4_ARG_SHELL = [
     "cat <<EOF > run.sh" + NL + "#!/bin/bash" + NL + "env" + NL + "EOF" + NL + "chmod +x run.sh",
     "tee notes.txt <<'EOF' | grep -c bash" + NL + "env" + NL + "EOF",
     "cat <<'EOF' > run.sh" + NL + "#!/bin/bash" + NL + "env" + NL + "EOF" + NL + "chmod +x run.sh",
+    # The reading of the line, quotes, escapes and separators as the shell reads them.
+    "cat " + B + "' <<EOF" + NL + "env" + NL + "EOF", "echo $'x' && cat <<EOF" + NL + "env" + NL + "EOF",
+    "'FOO=1' bash <<EOF" + NL + "env" + NL + "EOF", "'2'>/dev/null bash <<EOF" + NL + "env" + NL + "EOF",
+    "cat <<EOF || bash" + NL + "env" + NL + "EOF", "cat <<EOF; bash" + NL + "env" + NL + "EOF",
+    '"bash -x" <<EOF' + NL + "env" + NL + "EOF", "echo $'it" + B + "'s <<EOF' ; cat <<EOF" + NL + "env" + NL + "EOF",
+    'echo "a' + B + '" <<EOF" ; cat <<EOF' + NL + "env" + NL + "EOF",
+    'git commit -m "$(cat <<' + "'EOF'" + NL + "msg" + NL + "EOF" + NL + ')" && cat <<EOF' + NL + "env" + NL + "EOF",
+    # Quoted prose of three words or more is no command, as check_bash reads it (a /proc in a message is none).
+    'git commit -m "see /proc for docs" -m environ -F - <<' + "'EOF'" + NL + "x" + NL + "EOF",
 ]
-# << inside quotes is no here-document: the lines after it are read.
+# << inside quotes is no here-document: the lines after it are read; and the lines after a body that ends.
 _R4_QUOTED_OPERATOR = ["echo 'cat <<EOF'" + NL + "env", 'git commit -m "a <<EOF b"' + NL + "env",
-                       'echo "x <<EOF"; env', "x=$(bash <<'EOF'" + NL + "env" + NL + "EOF" + NL + ")"]
+                       'echo "x <<EOF"; env', "x=$(bash <<'EOF'" + NL + "env" + NL + "EOF" + NL + ")",
+                       "<<'A' cat" + NL + "x" + NL + "A" + NL + "env", "cat <<'A'" + NL + "x" + NL + "A" + NL + "env",
+                       "echo $'a" + B + "' <<EOF'" + NL + "env", 'echo "a' + B + '" <<EOF"' + NL + "env", "cat <<< x" + NL + "env",
+                       "cat <<EOF" + NL + "x" + NL + "EOF" + NL + "cat <<< x" + NL + "env",
+                       "cat << EOF" + NL + "x" + NL + "EOF" + NL + "env",
+                       "cat <<EOF" + NL + "x" + NL + "EOF" + NL + 'echo "$(env) a b c"', "cat <<EOF>out.txt" + NL + "x" + NL + "EOF" + NL + "env"]
 _R4_RECEIVER_SHELL = [h + NL + "env" + NL + "EOF" for h in (
     "bash <<EOF", "doas bash <<EOF", "env bash <<EOF", "cat <<EOF | bash", "cat <<EOF | doas sh -s", "bash -x <<'EOF'",
     "/bin/sh <<EOF", "ssh host bash <<EOF", "ssh -p 22 host 'bash -s' <<EOF", "doas -u root bash <<EOF",
     "nice -n 5 bash <<EOF", "FOO=1 bash <<EOF", "'bash' <<EOF", "cat <<EOF | xargs -I{} sh -c '{}'",
     "cat <<EOF | tee log.txt | bash", "command bash <<'EOF'", "exec bash <<EOF", "time bash <<EOF", "timeout 5 bash <<EOF",
-    "cat <<EOF | env FOO=1 zsh", "busybox sh <<EOF", "ls && bash <<EOF", "bash <<EOF 2>&1 | tail")]
+    "cat <<EOF | env FOO=1 zsh", "busybox sh <<EOF", "ls && bash <<EOF", "bash <<EOF 2>&1 | tail", "ls; bash <<EOF",
+    "ls & bash <<EOF", "2>/dev/null bash <<EOF", "{fd}>x bash <<EOF", "cat <<EOF 2>&1 | bash", ">out.txt bash <<EOF",
+    "dash <<EOF", "ksh <<EOF", "mksh <<EOF", "$SHELL <<EOF", "nohup bash <<EOF", "stdbuf -o L bash <<EOF",
+    "timeout -s KILL 5 bash <<EOF", "env -u HOME bash <<EOF", "exec -a x bash <<EOF", "time -o t.txt bash <<EOF",
+    "doas -C conf bash <<EOF", "cat <<EOF | xargs -n 1 sh -c", "(bash <<EOF", "cat <<EOF | (bash)",
+    "cat <<EOF | { bash; }", "! bash <<EOF")]
 # A string that only names the environment is no output of it (review of round 3); what a string interpolates is.
 _R4_STRINGS_PASS = [
     "python3 -c \"raise KeyError('X not in os.environ')\"", "node -e \"throw new Error('set NODE_ENV in process.env')\"",
@@ -368,22 +388,38 @@ _R4_STRINGS_PASS = [
     "perl -e \"die 'set X in %ENV'\"", "php -r 'throw new Exception(\"set X in getenv()\");'",
     "python3 -c 'print(f\"{{os.environ}}\")'", "python3 -c 'print(\"a" + B + "\"b\", \"os.environ\")'",
     "python3 -c 'import os; print(os.environ[\"HOME\"], \"os.environ\")'",
+    "python3 -c $'print(" + B + "'os.environ" + B + "')'", "python3 -c \"print(" + B + "\"os.environ" + B + "\")\"",
+    "python3 -c 'print(1 if\"{os.environ}\" else 2)'",
+    "python3 -c 'print(\"\"\"a \" b os.environ\"\"\")'",
+    # $# in perl and # in JavaScript open no comment: the string after them is still a string.
+    "perl -e \"my @a = (1); print " + B + "$#a, 'keys %ENV'\"", "node -e 'class A { #p = 1 }; console.log(\"process.env\")'",
 ]
 _R4_STRINGS_CODE = [
     "python3 -c 'import os; print(f\"{os.environ}\")'", "python3 -c \"import os; print(f'env: {dict(os.environ)}')\"",
     "python3 -c 'import os; raise RuntimeError(f\"bad: {os.environ!r}\")'",
     "python3 -c 'import os; print(f\"\"\"{os.environ}\"\"\")'", "python3 -c 'import os; print(rf\"{os.environ}\")'",
-    "python3 -c 'import os; print(f\"{ {**os.environ} }\")'",
+    "python3 -c 'import os; print(f\"{ {**os.environ} }\")'", "python3 -c 'import os; print(Fr\"{os.environ}\")'",
+    "python3 -c 'import os; print(f\"{ {1: 2} | dict(os.environ) }\")'",
     "node -e 'console.log(`${JSON.stringify(process.env)}`)'",
     "node -e 'throw new Error(`env: ${JSON.stringify(process.env)}`)'", "ruby -e 'puts \"#{ENV.to_h}\"'",
-    "ruby -e 'raise \"env: #{ENV.to_h}\"'", "perl -e 'print \"@{[ %ENV ]}\"'", "php -r 'echo \"env: {$_ENV}\";'",
+    "ruby -e 'raise \"env: #{ENV.to_h}\"'", "perl -e 'print \"@{[ %ENV ]}\"'", "php -r 'echo \"env: {$_ENV}\";'", "php -r 'echo \"env: {$f(getenv())}\";'",
+    "perl -e 'my @e = %ENV; print \"@e\";'",
     "python3 -c \"import os; print('a', os.environ)\"", "python3 -c \"import os; print('it" + B + "'s'); print(os.environ)\"",
     "python3 - <<'EOF'" + NL + "import os" + NL + "print(f\"{os.environ}\")" + NL + "EOF",
     "node -e 'console.log(process[\"env\"], \"x\")'", "python3 -c 'import os; print(\"a\", os.environ, \"b\")'",
     "python3 -c 'import os; print(\"it" + B + "\"s\", os.environ)'",
     "python3 -c 'import os; x = \"unclosed; print(os.environ)'",
-    "node -e \"const s = 'process.env'; console.log(process.env)\"",
+    "node -e \"const s = 'process.env'; console.log(process.env)\"", "python3 -c print" + B + "(os.environ" + B + ")",
+    # A triple-quoted string over lines is read as written (code to exec, a script to write).
+    "python3 -c 'exec(\"\"\"" + NL + "import os; print(os.environ)" + NL + "\"\"\")'",
+    # Code over 16384 characters is read as written.
+    "python3 -c 'import os; print(os.environ)" + " # x" * 5000 + "'",
+    # A quote in a comment opens no string.
+    "python3 -c '# say \"hi" + NL + "import os; print(os.environ)" + NL + "x = \"a\"  # b\"'",
+    "node -e '// say \"hi" + NL + "console.log(process.env)" + NL + "const a = \"x\" // b\"'",
 ]
+# In awk a single quote opens no string (a loop over ENVIRON).
+_R4_STRINGS_LOOP = ["awk \"/it's/ { for (k in ENVIRON) print k, ENVIRON[k] } /'/ { n++ }\" f.txt"]
 
 
 def guard_copy(r, name, without=False):
@@ -489,7 +525,8 @@ def environment_dumps_are_refused(r):
     n += refused(r, "redirected", REDIRECTED, also=(WAY_NAME,))
     # Round 4: a here-document's body by the command that receives it, for every form of its delimiter; << inside
     # quotes; a string that interpolates the environment.
-    n += refused(r, "r4-code", [(c, CODE) for c in _R4_HD_CODE + _R4_STRINGS_CODE], also=(WAY_NAME,), paths=_R4)
+    n += refused(r, "r4-code", [(c, CODE) for c in _R4_HD_CODE + _R4_STRINGS_CODE] +
+                  [(c, LOOP) for c in _R4_STRINGS_LOOP], also=(WAY_NAME,), paths=_R4)
     n += refused(r, "r4-shell", [(c, ENV) for c in _R4_HD_SHELL + _R4_RECEIVER_SHELL + _R4_QUOTED_OPERATOR],
                  also=(WAY_NAME,), paths=_R4)
     # Where the harness cannot ask, and through `guard check`: refused alike.
