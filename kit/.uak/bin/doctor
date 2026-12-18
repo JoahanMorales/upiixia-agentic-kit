@@ -563,9 +563,13 @@ ok "$(bash "$here_d/bb" status 2>/dev/null)"
 # Round 2 (review of 2026-12-18): the word guard anywhere in a PreToolUse command passed: a Write matcher, "echo guard",
 # a half merge (only the Agent|Task entry) and "disableAllHooks": true were all silent, and one way out (settings_merge.py)
 # never adds hooks. Silence now means all of: .claude/settings.json is one JSON object (strict grammar; read only when it
-# is a regular file of 1 MB at most, so never a pipe; a leading BOM is skipped, as the settings check above does and
+# is a regular file of 128 KB at most, so never a pipe; a leading BOM is skipped, as the settings check above does and
 # test_doctor_stability holds), "disableAllHooks" is absent or false, and one PreToolUse entry whose matcher covers Bash
 # runs this project's .uak/bin/guard with the kit's arguments.
+#   Round 4 (macOS job, run 50342984475): the cap was 1 MB, and one string of 1 MB took 24.2 s on macOS's awk (0.26 s on
+#   mawk): its substr or index seems to cost the length of the string. The reader's speed depends on how an awk keeps
+#   strings, which nobody here can measure, so the cap is 131072 bytes (128 KB; a real settings file is a few KB): a
+#   quadratic cost then is 1/64 of that of 1 MB. A larger file gets a line of its own that says so, never a read.
 #   Matchers read: "Bash", a |-list of plain names that holds Bash ("Bash|PowerShell", as the kit ships it), and "*" (the
 #   kit's own PostToolUse tick uses it for every tool). Not read, so the FAIL (its line says what is read): an absent or
 #   empty matcher and any other regex; the kit ships none of them and its docs say nothing of them.
@@ -756,9 +760,10 @@ printf -v kr_hi '\200\201\202\203\204\205\206\207\210\211\212\213\214\215\216\21
 printf -v kr_hi '%s\240\241\242\243\244\245\246\247\250\251\252\253\254\255\256\257\260\261\262\263\264\265\266\267\270\271\272\273\274\275\276\277' "$kr_hi"
 printf -v kr_hi '%s\300\301\302\303\304\305\306\307\310\311\312\313\314\315\316\317\320\321\322\323\324\325\326\327\330\331\332\333\334\335\336\337' "$kr_hi"
 printf -v kr_hi '%s\340\341\342\343\344\345\346\347\350\351\352\353\354\355\356\357\360\361\362\363\364\365\366\367\370\371\372\373\374\375\376\377' "$kr_hi"
-kr_state() { # kr_state FILE: bad (no JSON object doctor reads), stop (awk failed), else none or wired, after dis- when disabled
+kr_state() { # kr_state FILE: bad (no JSON object doctor reads), big (over 131072 bytes, not read), stop (awk failed), else none or wired, after dis- when disabled
   kr_w=none kr_d=
-  if [ ! -f "$1" ] || [ "$(wc -c < "$1")" -gt 1048576 ]; then echo bad; return 0; fi
+  if [ ! -f "$1" ]; then echo bad; return 0; fi
+  if [ "$(wc -c < "$1")" -gt 131072 ]; then echo big; return 0; fi
   kr_o=$(awk -v sq="'" -v bom="$kr_bom" -v hi="$kr_hi" "$kr_awk" "$1" 2>/dev/null) || { echo stop; return 0; }
   case "$kr_o" in BAD) echo bad; return 0;; OBJ|OBJ"
 "*) ;; *) echo stop; return 0;; esac
@@ -786,6 +791,7 @@ kr_verdict() { # kr_verdict MODE PATCHED SETTINGS: ok, or which line doctor prin
     dis-wired) echo disabled;;
     missing) if [ -n "$kr_tok" ]; then echo missing; else kr_damaged; fi;;
     bad) if [ -n "$kr_tok" ]; then echo json; else kr_damaged; fi;;
+    big) if [ -n "$kr_tok" ]; then echo big; else kr_damaged; fi;;
     dis-none) if [ -n "$kr_tok" ]; then echo both; else kr_damaged; fi;;
     none)
       case "$(kr_state "$3.uak-new")" in
@@ -830,6 +836,7 @@ if [ -d .claude ]; then
       "nohook add") bad "the guard is not wired in .claude/settings.json: no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Add the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard) to .claude/settings.json";;
       missing) bad "the guard is not wired in .claude/settings.json: the file does not exist, so agents' shell commands may run unchecked. Restore it: tr -d '\\r' < .uak/settings/settings.$kr_mode.json > .claude/settings.json";;
       json) bad "the guard is not wired in .claude/settings.json: doctor cannot read it as one JSON object, so agents' shell commands may run unchecked. Make it valid JSON (${py38:-python3} -m json.tool .claude/settings.json names the error) holding the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
+      big) bad "the guard is not wired in .claude/settings.json: the file is larger than 128 KB (131072 bytes), more than doctor reads, so agents' shell commands may run unchecked. Make it valid JSON of 131072 bytes at most holding the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
       disabled) bad "the guard is not wired in .claude/settings.json: it sets \"disableAllHooks\", so Claude Code runs none of its hooks and agents' shell commands are not checked. Remove \"disableAllHooks\" from .claude/settings.json";;
       both) bad "the guard is not wired in .claude/settings.json: it sets \"disableAllHooks\" and no PreToolUse hook entry whose matcher doctor reads as covering shell commands (Bash, a list such as Bash|PowerShell, or *) runs .uak/bin/guard as the kit wires it, so agents' shell commands may run unchecked. Remove \"disableAllHooks\" from .claude/settings.json and add the PreToolUse hook entries of .uak/settings/settings.$kr_mode.json (the ones whose command runs .uak/bin/guard)";;
       damaged) bad "the guard is not wired in .claude/settings.json: the kit's .uak/settings/settings.$kr_mode.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either, so agents' shell commands may run unchecked. Restore the kit's files with the installer of the kit clone you installed from, in this folder: $kr_cmd; then run doctor again";;
