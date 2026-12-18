@@ -15,6 +15,9 @@ The amend of 2026-12-16 (review of UAK-375): a rule function that fails (a statu
 variable, a missing helper) makes the guard refuse with a sentence that names the rule, and the text a rule gives to
 `gr_ask` is escaped before it enters the JSON answer.
 
+The amend of 2026-12-18: the guard keeps the rule's stage 0 and reads the rest (lib/guard_credential_paths.sh) only for
+a command stage 0 does not clear; that file missing or broken refuses such a command (the_rule_file_is_read_only_when_needed).
+
 Every command is only shown to the guard (`guard bash claude`, the JSON payload on stdin from a file) in a throwaway Git
 folder, never run. Rows run twice, as Linux reads them and with UAK_TEST_SHORT=0 (the awk readers bash 3.2 always
 takes); on Windows once (the short path), and a third of the generated rows of a character after a path (the same
@@ -513,6 +516,15 @@ def guard_path(r):
     return r.package / ".uak" / "bin" / "guard"
 
 
+# Amend of 2026-12-18: past stage 0 the rule is read from its own file, only when stage 0 does not clear the command.
+LIB_NAME = "guard_credential_paths.sh"
+LIB_FUNCTION = "gr_credential_paths_full"
+
+
+def lib_path(r):
+    return r.package / ".uak" / "bin" / "lib" / LIB_NAME
+
+
 def guard_copy(r, name, add):
     """The guard and the libraries it sources in scratch/name/bin, with `add` before the guard's last top-level case."""
     src = r.package / ".uak" / "bin"
@@ -805,15 +817,18 @@ def stage_one_never_clears_what_stage_two_refuses(r):
     """Review of round 1, 1: the early clearances only save time. With both turned off in a copy of the guard (stage 2
     reads every command), every row of this file gets the same answer, byte for byte, as from the guard itself. Stage 1
     cut its words at fewer characters than stage 2, so `open('/home/rv/.netrc','r')` was cleared before stage 2 read
-    it. On Windows a twelfth of the rows (the same logic, a slower process)."""
-    src = guard_path(r).read_text(encoding="utf-8")
+    it. On Windows a twelfth of the rows (the same logic, a slower process). Amend of 2026-12-18: stage 0 is in the
+    guard, the rest of the rule in lib/guard_credential_paths.sh: the clearances are looked for in both."""
+    expect(lib_path(r).is_file(), "%s missing" % lib_path(r))
+    src = guard_path(r).read_text(encoding="utf-8") + lib_path(r).read_text(encoding="utf-8")
     for line in EARLY_CLEARANCES:
         expect(src.count(line) == 1, "the guard holds %d copies of the early clearance %r, not 1" % (src.count(line), line))
     g = guard_copy(r, "t376-no-clearance", "")
-    text = g.read_text(encoding="utf-8")
-    for line in EARLY_CLEARANCES:
-        text = text.replace(line, ":")
-    g.write_text(text, encoding="utf-8", newline="\n")
+    for f in (g, g.parent / "lib" / LIB_NAME):
+        text = f.read_text(encoding="utf-8")
+        for line in EARLY_CLEARANCES:
+            text = text.replace(line, ":")
+        f.write_text(text, encoding="utf-8", newline="\n")
     rows = [x[0] if isinstance(x, tuple) else x for x in _REFUSED + _TRAIL_REFUSED + _WINDOWS_REFUSED + _ENV_REFUSED
             + _PASSES + _MENTIONS]
     rows += ["cat /home/someone/.netrc", "cat ~/.ssh/id_rsa", "cat ~/.ssh/id_rsa.pub"]
@@ -1124,9 +1139,11 @@ def the_deadline_is_read_in_every_loop(r):
     through every loop is refused with the deadline's sentence, alone; with none kept, as a credential."""
     if WINDOWS:
         return "not on Windows (the same text of the guard is read on Linux and macOS)"
-    text = guard_path(r).read_text(encoding="utf-8")
-    start = text.find("\nguard_rule_credential_paths() {")
-    expect(start > 0, "guard_rule_credential_paths not found")
+    # Amend of 2026-12-18: the loops are in the rule's own file (lib/guard_credential_paths.sh), past stage 0.
+    expect(lib_path(r).is_file(), "%s missing" % lib_path(r))
+    text = lib_path(r).read_text(encoding="utf-8")
+    start = text.find("\n%s() {" % LIB_FUNCTION)
+    expect(start > 0, "%s not found in %s" % (LIB_FUNCTION, LIB_NAME))
     end = text.index("\n}\n", start)
     body = text[start:end]
     expect(body.count(LATE_CHECK) == LATE_LOOPS, "%d deadline checks, not %d" % (body.count(LATE_CHECK), LATE_LOOPS))
@@ -1137,7 +1154,7 @@ def the_deadline_is_read_in_every_loop(r):
     for i in range(LATE_LOOPS + 1):
         b = parts[0] + "".join((LATE_CHECK if j == i else ":") + p for j, p in enumerate(parts[1:]))
         g = guard_copy(r, "t376-late-%d" % i, "")
-        g.write_text(text[:start] + b + text[end:], encoding="utf-8", newline="\n")
+        (g.parent / "lib" / LIB_NAME).write_text(text[:start] + b + text[end:], encoding="utf-8", newline="\n")
         rc, out, err = one(r, g, d, LATE_PROBE)
         lines = err.strip().splitlines()
         if i < LATE_LOOPS and not (rc == BLOCK and len(lines) == 1 and LATE_SAYS in lines[0]):
@@ -1176,12 +1193,68 @@ def a_home_through_a_link_is_read_in_both_spellings(r):
     return "%d answers" % n
 
 
+LIB_SAYS = ".uak/bin/lib/guard_credential_paths.sh"
+LIB_WAY_OUT = "install.sh --update"
+LIB_CLEARED = ["git status", "echo hi"]
+LIB_NEEDED = ["cat ~/.netrc", "cat ../notes.txt"]   # stage 0 clears neither: a home folder, a ..
+LIB_BROKEN = [("missing", None), ("a syntax error", LIB_FUNCTION + "() {\n  if then\n}\n"), ("empty", "")]
+
+
+def the_rule_file_is_read_only_when_needed(r):
+    """Amend of 2026-12-18: bash read the rule's ~660 lines on every guard call (+8 ms a command). Now the guard keeps
+    stage 0 and reads lib/guard_credential_paths.sh only for a command stage 0 does not clear. With that file missing,
+    holding a syntax error, or empty, `git status` and `echo hi` still pass, and a command stage 0 does not clear is
+    refused with a sentence that names the file and the way out, never allowed. With a file that writes a marker when
+    it is read, `git status` leaves no marker and `cat ~/x` leaves one (and is answered as the rule answers it)."""
+    expect(lib_path(r).is_file(), "%s missing" % lib_path(r))
+    real = lib_path(r).read_text(encoding="utf-8")
+    expect(("\n%s() {" % LIB_FUNCTION) in real, "%s does not define %s" % (LIB_NAME, LIB_FUNCTION))
+    d = repo(r, "t376-lazy-repo")
+    bad, n = [], 0
+    for name, text in LIB_BROKEN:
+        g = guard_copy(r, "t376-lazy-" + name.replace(" ", "-"), "")
+        f = g.parent / "lib" / LIB_NAME
+        if text is None:
+            if f.exists():
+                f.unlink()
+        else:
+            f.write_text(text, encoding="utf-8", newline="\n")
+        for path in ROW_PATHS:
+            for cmd, (rc, out, err) in zip(LIB_CLEARED + LIB_NEEDED,
+                                           answers(r, g, d, LIB_CLEARED + LIB_NEEDED, path, "lazy")):
+                n += 1
+                v = verdict(rc, out, err)
+                if cmd in LIB_CLEARED and v != "allow":
+                    bad.append("%s file, %r (%s): %s, want allow: %r" % (name, cmd, path, v, (out + err)[-300:]))
+                if cmd in LIB_NEEDED and (v != "block" or LIB_SAYS not in err or LIB_WAY_OUT not in err):
+                    bad.append("%s file, %r (%s): %s, want a refusal naming %s and %s: %r" % (
+                        name, cmd, path, v, LIB_SAYS, LIB_WAY_OUT, err[-300:]))
+    g = guard_copy(r, "t376-lazy-marker", "")
+    marker = r.scratch / "t376-lazy-marker" / "read"
+    (g.parent / "lib" / LIB_NAME).write_text("printf x >> %s\n" % _sh_quote(marker.as_posix()) + real,
+                                             encoding="utf-8", newline="\n")
+    for path in ROW_PATHS:
+        for cmd, want, read in [("git status", "allow", False), ("echo hi", "allow", False),
+                                ("cat ~/x", "allow", True), ("cat ~/.netrc", "block", True)]:
+            if marker.exists():
+                marker.unlink()
+            rc, out, err = answers(r, g, d, [cmd], path, "lazy-marker")[0]
+            n += 1
+            v = verdict(rc, out, err)
+            if v != want or marker.exists() != read:
+                bad.append("marker file, %r (%s): %s, want %s; the file %s, want %s: %r" % (
+                    cmd, path, v, want, "read" if marker.exists() else "not read", "read" if read else "not read",
+                    (out + err)[-300:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers" % n
+
+
 TESTS = [credential_paths_are_refused_in_every_spelling, a_credential_file_cannot_be_published_with_a_file_flag,
          public_keys_and_listings_pass, mentions_in_prose_pass, the_list_holds_the_settings_deny_list,
          a_failing_rule_refuses, ask_text_cannot_break_the_answer, stage_one_never_clears_what_stage_two_refuses,
          the_beat_is_written_once_whatever_the_rules_do, a_failing_tr_refuses, a_long_command_is_answered_in_time,
          the_cap_counts_paths_not_prose, slow_shapes_end_within_the_hooks_time, the_deadline_is_read_in_every_loop,
-         a_home_through_a_link_is_read_in_both_spellings]
+         a_home_through_a_link_is_read_in_both_spellings, the_rule_file_is_read_only_when_needed]
 
 
 def main():
