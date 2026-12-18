@@ -12,7 +12,7 @@ from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
 from test_install_light import kit_copy, run_install, tree
-from test_update_local_patches import DAY, PARTS, PATCHED, commit_kit, edit, fresh, paste, saved_dirs, shown, update
+from test_update_local_patches import PARTS, PATCHED, commit_kit, edit, fresh, paste, saved_dirs, shown, update
 
 
 def an_unpatched_update_is_quiet(r):
@@ -194,7 +194,67 @@ def links_deletions_and_odd_names_are_named(r):
     return "link, deletions and ESC name named; saved copies unlisted"
 
 
-TESTS = [an_unpatched_update_is_quiet, a_file_added_to_a_kit_folder_is_named_and_saved, an_update_that_cannot_check_saves_the_folders_whole_first,
+def an_update_names_a_patched_kit_file(r):
+    root, d = fresh(r, "names")
+    edit(d)
+    edit(d, ".uak/PROJECT.md", "\n# ours\n")                 # project data: never the kit's
+    crlf = d / ".uak/docs/CLI.md"                              # the kit's own file with Windows line endings
+    crlf.write_bytes(crlf.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    new = root / "kit/.uak/docs/CLI.md"                       # the kit moved on since this project was installed
+    new.write_bytes(new.read_bytes() + b"\nA new line of the next version.\n")
+    out = update(r, root, d)
+    hit = shown(out, "      " + PATCHED)
+    expect(len(hit) == 1, "the patched file is named once: " + out[:1500])
+    expect(len(shown(out, "were changed here")) + len(shown(out, "was changed here")) == 1, "the list is printed once: " + out[:1500])
+    expect(".uak/docs/CLI.md" not in out, "a CRLF copy of an unedited file is not a patch: " + out[:1500])
+    expect("PROJECT.md" not in out.split("+ .uak/")[0], "project data is not a patch: " + out[:1500])
+    expect(hit[0] < shown(out, "+ .uak/ (engine")[0], "named before the folders are replaced")
+    expect("replaces .uak/bin" in out and "saved whole" in out, "says what happens to it: " + out[:1500])
+    expect(b"uak-259 marker" not in (d / PATCHED).read_bytes(), "the kit's version took its place")
+    return "named once, before the replace"
+
+
+def a_removed_part_or_missing_file_is_not_a_patch(r):
+    root, d = fresh(r, "gone")
+    (d / ".uak/bin/lib/tests.sh").unlink()
+    shutil.rmtree(d / ".uak/stacks")
+    out = update(r, root, d)
+    expect("changed here" not in out, "a missing file is not a patch: " + out[:800])
+    return "quiet"
+
+
+def the_printed_commands_work_as_pasted_per_kind(r):
+    """The apply command when the next kit deleted one patched file and renamed another (git apply is all or nothing without
+    --reject), the compare command for a kit file, and the put-back command for a file the team added, listed first."""
+    root = commit_kit(r, kit_copy(r, "kinds"))
+    root, d = fresh(r, "kinds", root)
+    edit(d)
+    edit(d, ".uak/docs/COSTS.md")                          # the next kit deletes it
+    edit(d, ".uak/docs/GRAPH.md")                          # the next kit renames it
+    (d / ".uak/bin/aaa-ours.sh").write_text("echo ours\n", encoding="utf-8")   # the team's own file, first in the list
+    (root / "kit/.uak/docs/COSTS.md").unlink()
+    (root / "kit/.uak/docs/GRAPH.md").rename(root / "kit/.uak/docs/GRAPH-2.md")
+    commit_kit(r, root, "next kit")
+    mine = (d / PATCHED).read_bytes()          # with CRLF on Windows, where the runner checks the kit out with CRLF
+    out = update(r, root, d)
+    expect(len(shown(out, "      .uak/docs/COSTS.md  (the new kit has no such file)")) == 1, "said: " + out[:1500])
+    copy = [p for p in saved_dirs(d)][0] / "bin/lib/tests.sh"
+    expect(copy.read_bytes() == mine, "the saved copy is the team's file byte for byte (CRLF kept)")
+    res, cmd = paste(r, out, "To apply them to the new files: ", r.scratch)
+    expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "the change that can apply is applied: %s %s" % (cmd, res.stderr))
+    expect("docs/COSTS.md" in res.stderr and "docs/GRAPH.md" in res.stderr, "and the two it cannot are named: " + res.stderr)
+    res2, cmd2 = paste(r, out, "compare by hand: ", r.scratch)
+    # Git for Windows may warn that the saved copy has CRLF (the project's .gitattributes says eol=lf): a warning, not a failure
+    errors = [ln for ln in res2.stderr.splitlines() if ln.startswith(("fatal", "error")) or "Could not access" in ln]
+    expect(res2.returncode in (0, 1) and not errors and "tests.sh" in cmd2, "the compare command works: %s %s" % (cmd2, res2.stderr))
+    res3, cmd3 = paste(r, out, "To put back one the new kit does not have: ", r.scratch)
+    expect(res3.returncode == 0 and (d / ".uak/bin/aaa-ours.sh").read_text(encoding="utf-8") == "echo ours\n",
+           "the put-back command works for the added file: %s %s" % (cmd3, res3.stderr))
+    return "apply --reject applies one, names two; compare and put-back run"
+
+
+TESTS = [an_update_names_a_patched_kit_file, a_removed_part_or_missing_file_is_not_a_patch, the_printed_commands_work_as_pasted_per_kind,
+         an_unpatched_update_is_quiet, a_file_added_to_a_kit_folder_is_named_and_saved, an_update_that_cannot_check_saves_the_folders_whole_first,
          a_damaged_manifest_is_checked_only_where_it_covers, a_tag_comparison_says_so_and_skips_the_kits_own_lines, links_deletions_and_odd_names_are_named]
 
 

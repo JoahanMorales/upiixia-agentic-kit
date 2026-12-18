@@ -54,26 +54,6 @@ def paste(r, out, start, cwd):
                           timeout=120, stdin=subprocess.DEVNULL), cmd
 
 
-def an_update_names_a_patched_kit_file(r):
-    root, d = fresh(r, "names")
-    edit(d)
-    edit(d, ".uak/PROJECT.md", "\n# ours\n")                 # project data: never the kit's
-    crlf = d / ".uak/docs/CLI.md"                              # the kit's own file with Windows line endings
-    crlf.write_bytes(crlf.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
-    new = root / "kit/.uak/docs/CLI.md"                       # the kit moved on since this project was installed
-    new.write_bytes(new.read_bytes() + b"\nA new line of the next version.\n")
-    out = update(r, root, d)
-    hit = shown(out, "      " + PATCHED)
-    expect(len(hit) == 1, "the patched file is named once: " + out[:1500])
-    expect(len(shown(out, "were changed here")) + len(shown(out, "was changed here")) == 1, "the list is printed once: " + out[:1500])
-    expect(".uak/docs/CLI.md" not in out, "a CRLF copy of an unedited file is not a patch: " + out[:1500])
-    expect("PROJECT.md" not in out.split("+ .uak/")[0], "project data is not a patch: " + out[:1500])
-    expect(hit[0] < shown(out, "+ .uak/ (engine")[0], "named before the folders are replaced")
-    expect("replaces .uak/bin" in out and "saved whole" in out, "says what happens to it: " + out[:1500])
-    expect(b"uak-259 marker" not in (d / PATCHED).read_bytes(), "the kit's version took its place")
-    return "named once, before the replace"
-
-
 def the_patch_is_saved_before_the_replace(r):
     root = kit_copy(r, "saved")           # a Git clone of the kit: the shipped files can be read from it
     for args in (("init", "-q", "-b", "main"), ("config", "user.name", "Ana"), ("config", "user.email", "ana@example.invalid"),
@@ -156,15 +136,6 @@ def an_install_without_manifest_says_it_cannot_tell(r):
     return "says it cannot tell, and says nothing false"
 
 
-def a_removed_part_or_missing_file_is_not_a_patch(r):
-    root, d = fresh(r, "gone")
-    (d / ".uak/bin/lib/tests.sh").unlink()
-    shutil.rmtree(d / ".uak/stacks")
-    out = update(r, root, d)
-    expect("changed here" not in out, "a missing file is not a patch: " + out[:800])
-    return "quiet"
-
-
 def when_git_cannot_hash_the_files_nothing_false_is_said(r):
     """Windows' git.exe once read the file list as text it could not open (CI of UAK-259): every file looked changed."""
     if os.name == "nt":
@@ -200,6 +171,8 @@ def earlier_versions_are_never_a_patch(r):
         subprocess.run(["tar", "-x", "-C", str(src)], input=tar, check=True)
         # as shipped (LF), then as a Windows clone checks every file out (CRLF)
         for crlf in (False, True):
+            if os.name == "nt" and not crlf:
+                continue    # UAK-384: on Windows only the CRLF round (a Windows checkout). The LF round has no Windows part: Linux and macOS run it, and 130 s of the Windows pull-request run were these installs
             d = repo(r, "old-%s-%s" % (tag, crlf))
             out = run_install(r, src, d, "--mode", "sprint")
             expect(out.returncode == 0, "install of %s failed: %s" % (tag, out.stdout[-400:] + out.stderr[-400:]))
@@ -237,39 +210,8 @@ def saved_dirs(d):
     return sorted(p for p in lp.iterdir() if p.is_dir()) if lp.is_dir() else []
 
 
-def the_printed_commands_work_as_pasted_per_kind(r):
-    """The apply command when the next kit deleted one patched file and renamed another (git apply is all or nothing without
-    --reject), the compare command for a kit file, and the put-back command for a file the team added, listed first."""
-    root = commit_kit(r, kit_copy(r, "kinds"))
-    root, d = fresh(r, "kinds", root)
-    edit(d)
-    edit(d, ".uak/docs/COSTS.md")                          # the next kit deletes it
-    edit(d, ".uak/docs/GRAPH.md")                          # the next kit renames it
-    (d / ".uak/bin/aaa-ours.sh").write_text("echo ours\n", encoding="utf-8")   # the team's own file, first in the list
-    (root / "kit/.uak/docs/COSTS.md").unlink()
-    (root / "kit/.uak/docs/GRAPH.md").rename(root / "kit/.uak/docs/GRAPH-2.md")
-    commit_kit(r, root, "next kit")
-    mine = (d / PATCHED).read_bytes()          # with CRLF on Windows, where the runner checks the kit out with CRLF
-    out = update(r, root, d)
-    expect(len(shown(out, "      .uak/docs/COSTS.md  (the new kit has no such file)")) == 1, "said: " + out[:1500])
-    copy = [p for p in saved_dirs(d)][0] / "bin/lib/tests.sh"
-    expect(copy.read_bytes() == mine, "the saved copy is the team's file byte for byte (CRLF kept)")
-    res, cmd = paste(r, out, "To apply them to the new files: ", r.scratch)
-    expect(b"uak-259 marker" in (d / PATCHED).read_bytes(), "the change that can apply is applied: %s %s" % (cmd, res.stderr))
-    expect("docs/COSTS.md" in res.stderr and "docs/GRAPH.md" in res.stderr, "and the two it cannot are named: " + res.stderr)
-    res2, cmd2 = paste(r, out, "compare by hand: ", r.scratch)
-    # Git for Windows may warn that the saved copy has CRLF (the project's .gitattributes says eol=lf): a warning, not a failure
-    errors = [ln for ln in res2.stderr.splitlines() if ln.startswith(("fatal", "error")) or "Could not access" in ln]
-    expect(res2.returncode in (0, 1) and not errors and "tests.sh" in cmd2, "the compare command works: %s %s" % (cmd2, res2.stderr))
-    res3, cmd3 = paste(r, out, "To put back one the new kit does not have: ", r.scratch)
-    expect(res3.returncode == 0 and (d / ".uak/bin/aaa-ours.sh").read_text(encoding="utf-8") == "echo ours\n",
-           "the put-back command works for the added file: %s %s" % (cmd3, res3.stderr))
-    return "apply --reject applies one, names two; compare and put-back run"
-
-
-TESTS = [an_update_names_a_patched_kit_file, the_patch_is_saved_before_the_replace, an_install_without_manifest_says_it_cannot_tell,
-         a_removed_part_or_missing_file_is_not_a_patch, when_git_cannot_hash_the_files_nothing_false_is_said, earlier_versions_are_never_a_patch,
-         the_printed_commands_work_as_pasted_per_kind]
+TESTS = [the_patch_is_saved_before_the_replace, an_install_without_manifest_says_it_cannot_tell, when_git_cannot_hash_the_files_nothing_false_is_said,
+         earlier_versions_are_never_a_patch]
 
 
 def main():
