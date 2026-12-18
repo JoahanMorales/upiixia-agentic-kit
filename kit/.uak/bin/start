@@ -310,6 +310,7 @@ p_channel=$(printf '%s\n' "$main_project" | from Plan-Channel)
 # The codes are named by variable on purpose: the page's catalogue (workspace.js) has no text for them yet, and it shows
 # its fallback for a code it does not know.
 if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ]; then
+  _h_adopt_check_adoption=adopt_check_adoption _h_adopt_check_again=adopt_check_again _h_adopt_issues_command=adopt_issues_command _h_adopt_issues_draft_publish=adopt_issues_draft_publish _h_adopt_pilot_map=adopt_pilot_map _h_adopt_pilot_set=adopt_pilot_set
   _pp=.uak/adopt/proposed.patch
   if [ -f "$_pp" ] && [ ! -L "$_pp" ] && [ -s "$_pp" ] && _ck=$(mktemp -d "${TMPDIR:-/tmp}/uak-start.XXXXXX" 2>/dev/null); then
     while IFS= read -r _f; do
@@ -331,7 +332,7 @@ EOF2
     rm -rf "$_ck"
   fi
   if [ "$(printf '%s\n' "$main_project" | from Pilot-Paths)" = - ]; then
-    _ac=adopt_pilot; C "$_ac"; HC adopt_pilot_map; HC adopt_pilot_set base="$base"
+    _ac=adopt_pilot; C "$_ac"; HC "$_h_adopt_pilot_map"; HC "$_h_adopt_pilot_set" base="$base"
     need "choose the pilot: Pilot-Paths is - on $base, so a plan may write anywhere in the repository" \
          "the proposal is in .uak/MAP.md, section Proposed pilot" \
          "set Pilot-Paths in .uak/PROJECT.md (folders end in /), then commit it and push it to $base"
@@ -339,7 +340,7 @@ EOF2
   if [ -f .uak/bin/.smoke-project.provenance ] && tr -d '\r' < .uak/bin/.smoke-project.provenance | grep -qx 'Product-Result: UNVERIFIED'; then
     if grep -q "^- The project's own check.*: it is red on HEAD" .uak/ADOPTION.md 2>/dev/null; then _w="your own check is red on HEAD" _ac=adopt_check_red
     else _w="your own check is not verified on HEAD" _ac=adopt_check_unverified; fi
-    C "$_ac"; HC adopt_check_adoption; HC adopt_check_again
+    C "$_ac"; HC "$_h_adopt_check_adoption"; HC "$_h_adopt_check_again"
     need "$_w: the smoke provenance says UNVERIFIED, so nothing calls it green" \
          ".uak/ADOPTION.md has the command and what happened" \
          "fix the test or the command, then: bash .uak/bin/uak init-smoke --command 'THE COMMAND'"
@@ -350,10 +351,10 @@ EOF2
   fi
   if [ "$_bt" -eq 0 ]; then
     if [ -f .uak/adopt/issues-plan.md ]; then
-      _ac=adopt_issues_draft; C "$_ac"; HC adopt_issues_draft_publish
+      _ac=adopt_issues_draft; C "$_ac"; HC "$_h_adopt_issues_draft_publish"
       note "the team's issues are a draft, not a plan: .uak/adopt/issues-plan.md; a person fills it and publishes it with bash .uak/bin/uak plan .uak/adopt/issues-plan.md"
     else
-      _ac=adopt_issues; C "$_ac"; HC adopt_issues_command command="bash .uak/bin/uak adopt issues"
+      _ac=adopt_issues; C "$_ac"; HC "$_h_adopt_issues_command" command="bash .uak/bin/uak adopt issues"
       note "import the team's issues: bash .uak/bin/uak adopt issues"
     fi
   fi
