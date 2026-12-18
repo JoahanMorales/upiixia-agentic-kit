@@ -2657,37 +2657,24 @@ UAK_SEGMENTS
 guard_rule_credential_paths() {
   local v=${ctw-$GR_RAW} r x w it= gr_nc= gr_hv=${HOME:-} gr_f=$- gr_cd0= gr_snd= gr_lib
   gr_hv=${gr_hv//\\//}
-  # 0. Nothing that can name a home folder, /proc, a glob after a slash, a variable set in the command, a cd with no
-  # folder or .env with a sender: done. Letter case ignored (C:\Users, %USERPROFILE%); check_bash's reading holds the
-  # text as written too, so ~\ is read here.
+  # 0. Done when the text holds none of: a ~, home, users, root, proc, userprofile, a .., the value of HOME, a glob
+  # character and a /, a $ and an =, a cd, .env or a glob with a sender. Plain substrings only, never a word followed
+  # or preceded by a list of characters (a list missed a new line, a tab, < and > after ..): this clears less, never
+  # more. Letter case ignored (C:\Users, %USERPROFILE%); check_bash's reading holds the text as written too, so ~\ is
+  # read here. The same at any length: no program runs here (a long text with a cd was read by a grep whose failure
+  # cleared it).
   shopt -q nocasematch && gr_nc=1
   [ -n "$gr_nc" ] || shopt -s nocasematch
-  case "$v" in
-    *'~'|*'~'[!0-9^~.]*|*home*|*users*|*root*|*proc*|*userprofile*|*../*|*..|*..[\ \;\&\|\)]*) it=1;;
-  esac
+  case "$v" in *'~'*|*home*|*users*|*root*|*proc*|*userprofile*|*..*) it=1;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
   if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
-  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[!]A-Za-z0-9._~*?\$/-]/*) it=1;; esac;; esac; fi
-  if [ -z "$it" ]; then case "$v" in *'$'[A-Za-z_{]*) case "$v" in *[A-Za-z0-9_]=*) it=1;; esac;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case "$v" in */*) it=1;; esac;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *'$'*) case "$v" in *=*) it=1;; esac;; esac; fi
   case "$v" in *commit*|*gh*|*@*|*curl*|*wget*) gr_snd=1;; esac
   if [ -z "$it" ] && [ -n "$gr_snd" ]; then case "$v" in *.[Ee][Nn][Vv]*|*[*?[]*) it=1;; esac; fi
-  # A cd with no folder: cd followed by blanks, then an operator, a backslash, a new line, --, or nothing. Up to 1024
-  # characters read on the words of the text with each cd and operator set apart; past that one grep (a replacement in
-  # a long text costs bash 3.2 a pass over the rest of it at each match), whose failure counts as a cd.
-  case "$v" in *cd*)
-    if [ "${#v}" -le 1024 ]; then
-      case $gr_f in *f*) ;; *) set -f;; esac
-      r=${v//cd/ uak_cd }; r=${r//;/ ; }; r=${r//&/ ; }; r=${r//|/ ; }; r=${r//\)/ ; }; r=${r//\}/ ; }; r=${r//\\/ ; }
-      x=
-      for w in ${r//"$NL"/ ; } uak_end; do
-        [ -z "$x" ] || case $w in ';'|--|uak_end) it=1 gr_cd0=1; break;; esac
-        x=; [ "$w" != uak_cd ] || x=1
-      done
-      case $gr_f in *f*) ;; *) set +f;; esac
-    else
-      grep -Eq 'cd[[:blank:]]*($|[;&|)}\\]|--([[:blank:];&|)}\\]|$))' <<< "$v"; case $? in 1) ;; *) it=1 gr_cd0=1;; esac
-    fi;;
-  esac
+  # A cd anywhere (with no folder, or one written with an option or a redirect, it goes to the home folder): the rest
+  # of the rule reads it, stage 1 taking a relative path as one that can be under the home folder (gr_cd0).
+  case "$v" in *cd*) it=1 gr_cd0=1;; esac
   [ -n "$it" ] || return 0
   gr_lib=$here/lib/guard_credential_paths.sh
   [ -r "$gr_lib" ] || gr_lib=$(dirname "$0")/lib/guard_credential_paths.sh
