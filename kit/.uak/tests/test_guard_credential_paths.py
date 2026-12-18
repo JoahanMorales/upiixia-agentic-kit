@@ -1264,7 +1264,11 @@ def the_rule_file_is_read_only_when_needed(r):
     return "%d answers" % n
 
 
-ODD_HOMES = ["José Pérez", "a b", "a[b]c", "ñ", "o'b"]
+ODD_HOMES = ["José Pérez", "a b", "a[b]c", "ñ", "o'b", "a b c", "José Pérez/x y"]
+# The folder the homes are made in: CI's temp folder is named José Pérez (run 50362432992), and this case must not depend
+# on it, so it makes its own: every home below holds a blank, most two or more (check_bash drops a quoted text of 3+
+# words as prose before the rule reads it).
+ODD_BASE = "José Pérez"
 
 
 def _bs_escaped(s):
@@ -1275,24 +1279,41 @@ def _bs_escaped(s):
 def a_home_folder_with_a_space_or_an_accent(r):
     """CI's run 50362432992 (HOME /home/runner/work/_temp/José Pérez/…): a path written with the value of HOME was
     allowed when that value holds a blank (the quoted word was cut at it). For a home folder named José Pérez, a b,
-    a[b]c, ñ and o'b: the value of HOME in double quotes, in single quotes, with backslashes, ~ and "$HOME", and as the
-    file of git commit -F are refused; a file of the home folder that is no credential and ls of ~/.ssh pass."""
+    a[b]c, ñ, o'b, a b c and José Pérez/x y: the value of HOME in double quotes, in single quotes, with backslashes, ~ and "$HOME", and as the
+    file of git commit -F are refused; a file of the home folder that is no credential, a public key, ls of ~/.ssh and
+    plain prose pass. Every home is made in a folder named José Pérez, so each holds a blank and most two or more:
+    check_bash drops a quoted text of 3+ words as prose before the rule reads it, and the rule's net reads the text as
+    written for the value of HOME (or of the folder it links to)."""
     if WINDOWS:
         return "not on Windows (the same code; a home folder is C:\\Users\\NAME there, read by its own rows)"
     d = repo(r, "t376-odd-home-repo")
     bad, n = [], 0
+    homes = []
     for name in ODD_HOMES:
-        home = r.scratch / "t376-odd-home" / name
+        home = r.scratch / ODD_BASE / "t376-odd-home" / name
         home.mkdir(parents=True)
         h = home.as_posix()
         refused = ['cat "%s/.netrc"' % h, "cat %s/.netrc" % _bs_escaped(h), "cat ~/.netrc", 'cat "$HOME/.netrc"',
                    'git commit -F "%s/.ssh/id_rsa"' % h]
         if "'" not in h:
             refused.append("cat '%s/.netrc'" % h)
-        allowed = ['cat "%s/notes.txt"' % h, 'ls "%s/.ssh"' % h]
+        allowed = ['cat "%s/notes.txt"' % h, 'ls "%s/.ssh"' % h, 'cat "%s/.ssh/id_rsa.pub"' % h,
+                   'echo "three plain words here"']
+        if name == "a b c":
+            # The net's one accepted over-refusal (maintainer's decision of 2026-12-18; safe direction, rare): on a
+            # machine whose home folder's value holds a blank, a message that spells a credential file's full path
+            # with that value is refused too: prose is not told from a path there.
+            refused.append('git commit -m "see %s/.netrc for the login"' % h)
+        homes.append((h, h, refused, allowed))
+    # HOME through a link to a home whose value holds blanks: the folder the link leads to, spelled out, is read too.
+    link = r.scratch / "t376-odd-link"
+    link.symlink_to(r.scratch / ODD_BASE / "t376-odd-home" / "a b c", target_is_directory=True)
+    real = (r.scratch / ODD_BASE / "t376-odd-home" / "a b c").resolve().as_posix()
+    homes.append((link.as_posix(), real, ['cat "%s/.netrc"' % real], ['ls "%s/.ssh"' % real]))
+    for home_value, h, refused, allowed in homes:
         for path in ROW_PATHS:
             for cmd, (rc, out, err) in zip(refused + allowed, answers(r, guard_path(r), d, refused + allowed, path,
-                                                                     "odd-home", home=h)):
+                                                                     "odd-home", home=home_value)):
                 n += 1
                 want = "block" if cmd in refused else "allow"
                 v = verdict(rc, out, err)
