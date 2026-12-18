@@ -659,6 +659,56 @@ def payload(cmd):
     return json.dumps({"session_id": "uak377", "tool_name": "Bash", "tool_input": {"command": cmd}}, ensure_ascii=False)
 
 
+# Round 7 (run 50253634437, macOS): what one awk of the rule may give back when it fails or misbehaves. Each stub is
+# run in place of the awk whose program holds the given text (every other awk is the real one); "$real" "$@" runs
+# the real awk. Its answer is used only when the awk ended well and the answer has the shape the awk writes.
+_R7_CUT = [
+    ("exit 0 with no output", "exit 0"),
+    ("exit 0 with text and no length", "printf 'printenv\\n.'; exit 0"),
+    ("exit 1 after its whole output", '"$real" "$@"; exit 1'),
+    ("a length larger than the output", "printf 'printenv\\n\\00199.'; exit 0"),
+    ("a negative length", "printf 'printenv\\n\\0011\\001-1.'; exit 0"),
+    ("a length with a trailing CR", "printf 'printenv\\n\\0019\\r.'; exit 0"),
+    ("a length that is no number", "printf 'printenv\\n\\0019x.'; exit 0"),
+    ("no length after the last separator", "printf '\\0011\\001.'; exit 0"),
+    ("a length with a leading zero", "printf 'printenv x y\\n\\00108.'; exit 0"),
+    ("a length of 20 digits", "printf 'printenv\\n\\00199999999999999999999.'; exit 0"),
+    ("a shell word with no end", "printf '\\001bash printenv\\0010.'; exit 0"),
+]
+_R7_READ = [
+    ("exit 1 with no output", "exit 1"),
+    ("exit 0 with no output", "exit 0"),
+    ("exit 1 after its whole output", '"$real" "$@"; exit 1'),
+    ("exit 0 with another answer", "printf 'garbage.'; exit 0"),
+    ("an answer with a trailing CR", "printf 'secret\\r.'; exit 0"),
+]
+
+
+def stubbed_awk(r, g, d, tag, match, stubs, cmd, env):
+    """The guard's answer to cmd with each stub in place of the awk whose program holds match: refused, its one
+    line saying it could not read the command (never allowed, never an error of the shell). Not on Windows."""
+    shim = r.scratch / ("t377-r7-" + tag)
+    shim.mkdir()
+    src = r.scratch / ("t377-r7-%s.json" % tag)
+    src.write_bytes(payload(cmd).encode("utf-8"))
+    bad = []
+    for name, body in stubs:
+        (shim / "awk").write_text(NL.join([
+            "#!/usr/bin/env bash", "me=$(cd \"$(dirname \"$0\")\" && pwd); real=",
+            "IFS=:; for d in $PATH; do [ \"$d\" != \"$me\" ] && [ -x \"$d/awk\" ] && { real=$d/awk; break; }; done; unset IFS",
+            "[ -n \"$real\" ] || exit 127", "case \"$*\" in *%s*) %s;; esac" % (match, body), "exec \"$real\" \"$@\"", ""]),
+            encoding="utf-8", newline=NL)
+        (shim / "awk").chmod(0o755)
+        got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec env %s bash "$2" bash claude < "$3"' % env, "_",
+                     shim.as_posix(), g.as_posix(), src.as_posix()], cwd=d, allowed=None)
+        lines = got.stderr.strip().splitlines()
+        if not (got.returncode == BLOCK and len(lines) == 1 and lines[0].startswith("UAK_GUARD: blocked")
+                and "could not read" in lines[0]):
+            bad.append("%s: rc %d %r" % (name, got.returncode, got.stderr[-300:]))
+    expect(not bad, "an awk of the rule that fails (%s): %s" % (tag, "; ".join(bad)))
+    return len(stubs)
+
+
 def answers(r, g, d, cmds, path, tag):
     """The guard's answers (rc, stdout, stderr) to many payloads, from one bash loop (a guard per payload, in turn)."""
     work = r.scratch / ("rows-" + tag)
@@ -787,6 +837,8 @@ def environment_dumps_are_refused(r):
         expect(got.returncode == BLOCK and "could not read" in got.stderr,
                "an awk that writes no length: rc %d %r" % (got.returncode, got.stderr[-300:]))
         n += 1
+        # Round 7: every other way that awk can fail or misbehave (run 50253634437 saw a fail-open on macOS).
+        n += stubbed_awk(r, g, d, "cut", "'stop = '", _R7_CUT, "printenv HOME 2>/dev/null", "UAK_TEST_SHORT=0")
     if sys.platform.startswith("linux"):
         w = guard_copy(r, "t377-cost6-without", without=True)
         for i, (cmd, bound) in enumerate(_R6_COST):
@@ -831,6 +883,9 @@ def a_secret_named_variable_is_refused(r):
                  g.as_posix(), src.as_posix()], cwd=d, allowed=None)
     expect(got.returncode == BLOCK and "could not read" in got.stderr,
            "an awk that fails: rc %d %r" % (got.returncode, got.stderr[-300:]))
+    # Round 7: the awk that reads the code and the secret names, alone, fails or misbehaves in every other way.
+    if not WINDOWS:
+        n += stubbed_awk(r, g, d, "read", "'PFX = '", _R7_READ, "echo $GITHUB_TOKEN", "UAK_TEST_SHORT=1024")
     return "%d refusals" % (n + 1)
 
 
