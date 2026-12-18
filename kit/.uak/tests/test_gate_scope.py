@@ -66,18 +66,29 @@ def trace_pids(text):
     prefix `+PID `, then the command) and a command that prints many lines (an awk program) in several, so a process
     that runs at once can leave its `+PID cmd` in the middle of a line, or two prefixes in a row: a count of line
     starts lost it (UAK-383: 18 and 19 in runs where nothing else differed). A prefix at the start of a line counts;
-    so does one inside a line or after another prefix when its id lies among the ids of the run (a `+500` in the text
-    of a script is not one)."""
+    so does one inside a line, after a word character or after another prefix when its id lies within the range of the
+    ids of the run, lowest to highest (a `+500` in the text of a script is not one). The reading is never exact: the
+    case compares the highest of up to three measures (highest_counts)."""
     names = {}
     for m in re.finditer(r"(?m)^((?:\++[0-9]+ )+)(.*)$", text):
         for pid in re.findall(r"\++([0-9]+) ", m.group(1)):
             names.setdefault(pid, m.group(2)[:80])
     if names:
         low, high = min(map(int, names)), max(map(int, names))
-        for m in re.finditer(r"(?<![\w+])\++([0-9]+) ([^\n]*)", text):
+        for m in re.finditer(r"(?<!\+)\++([0-9]+) ((?:(?!(?<!\+)\++[0-9]+ )[^\n])*)", text):
             if low <= int(m.group(1)) <= high:
                 names.setdefault(m.group(1), m.group(2)[:80])
     return names
+
+
+def highest_counts(first200, again200, first20, again20, times=3):
+    """The measures (count, names by id) of the two sizes, as the highest of each: a lost prefix only lowers a count and
+    a real growth shows in every measure. Measures again, up to `times` in all, only while the two highest differ."""
+    a, b = [first200], [first20]
+    while max(x[0] for x in a) != max(x[0] for x in b) and len(a) < times:
+        a.append(again200())
+        b.append(again20())
+    return max(a, key=lambda x: x[0]), max(b, key=lambda x: x[0])
 
 
 def shown(here, other):
@@ -185,11 +196,11 @@ def scope_check_is_one_pass_for_200_files(r):
     ok_files = dict(many(200), **{"pkg/__init__.py": "", "e2e/new.spec.ts": "test\n"})
     d, args = scene(r, "one-pass-200", ok_files)
     n200, verdict = scope(r, d, args, count=True)
-    d200 = d
+    d200, args200 = d, args
     expect(verdict == "SCOPE OK", "200 files in Paths: expected: SCOPE OK, got: " + verdict)
     d, args = scene(r, "one-pass-20", dict(many(20), **{"pkg/__init__.py": "", "e2e/new.spec.ts": "test\n"}))
     n20, verdict = scope(r, d, args, count=True)
-    d20 = d
+    d20, args20 = d, args
     expect(verdict == "SCOPE OK", "20 files in Paths: expected: SCOPE OK, got: " + verdict)
     d, args = scene(r, "one-pass-200-out", dict(many(200), **{"zz/notes.md": "notes\n"}))
     nout, verdict = scope(r, d, args, count=True)
@@ -197,6 +208,12 @@ def scope_check_is_one_pass_for_200_files(r):
     expect(verdict == want, "a new file outside Paths after 200 in Paths: expected: %r, got: %r" % (want, verdict))
     if n200 is None:
         return "results checked; processes not counted on bash %d (no $BASHPID); Linux and Windows count" % bash_major(r)
+    def again(where, how):
+        count, _ = scope(r, where, how, count=True)
+        return count, PROCESS_NAMES[where]
+    (n200, names200), (n20, names20) = highest_counts((n200, PROCESS_NAMES[d200]), lambda: again(d200, args200),
+                                                      (n20, PROCESS_NAMES[d20]), lambda: again(d20, args20))
+    PROCESS_NAMES[d200], PROCESS_NAMES[d20] = names200, names20
     expect(n200 <= LIMIT_ACCEPT, "scope check of 200 files: expected: at most %d processes, got: %d (20 files: %d)" % (LIMIT_ACCEPT, n200, n20))
     expect(n200 == n20, "scope check: expected: the same processes for 200 files as for 20, got: %d and %d; only in the "
            "200: %s; only in the 20: %s" % (n200, n20, shown(d200, d20), shown(d20, d200)))
