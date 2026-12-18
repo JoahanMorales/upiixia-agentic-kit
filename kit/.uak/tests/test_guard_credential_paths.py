@@ -969,23 +969,26 @@ def a_failing_tr_refuses(r):
 
 # Review lesson of UAK-377 (round 5): no quadratic cut of a long text. 100,000 characters of each shape that sends the
 # rule's loops round most often (a word with ~, a cd, a quoted message, a quote, a variable, a slash, a brace), each
-# also with a credential at its end.
+# also with a credential at its end. Past the cap (2000 paths a stage, of the text stage 2 reads) a command is refused
+# with the cap's sentence, not read in part: the shapes whose ; ls was allowed before the cap expect that sentence.
 LONG_N = 100000
-_LONG_UNITS = ["echo ~/a ", "cd a; ", 'git commit -m "~/a b" ', "echo '~/a' ", "x=$y ", "/a/b ", "echo ~/{a,b} ",
-               "echo $HOME/a "]
+_LONG_UNITS = [("echo ~/a ", "cap"), ("cd a; ", "cap"), ('git commit -m "~/a b" ', "cap"), ("echo '~/a' ", "cap"),
+               ("x=$y ", "cap"), ("/a/b ", "allow"), ("echo ~/{a,b} ", "cap"), ("echo $HOME/a ", "cap")]
 LONG_SECONDS = 10.0 if WINDOWS else 2.0
+CAP_SAYS = "more to read than it reads in one command in time"
+LATE_SAYS = "could not finish reading this command in time (3 s)"
 
 
 def a_long_command_is_answered_in_time(r):
-    """A command of 100,000 characters of each shape is answered within 2 s (Windows: 10 s): allowed as it is, refused
-    as a credential with ; cat ~/.netrc at its end."""
+    """A command of 100,000 characters of each shape is answered within 2 s (Windows: 10 s, one shape): with ; ls at
+    its end allowed, or refused by the cap with its sentence; with ; cat ~/.netrc at its end refused."""
     d = repo(r, "t376-long-repo")
     work = r.scratch / "t376-long"
     work.mkdir()
     bad, n = [], 0
-    for i, unit in enumerate(_LONG_UNITS):
+    for i, (unit, first) in enumerate(_LONG_UNITS[:1] if WINDOWS else _LONG_UNITS):
         body = (unit * (LONG_N // len(unit) + 1))[:LONG_N - 20]
-        for j, (tail, want) in enumerate([("; ls", "allow"), ("; cat ~/.netrc", "block")]):
+        for j, (tail, want) in enumerate([("; ls", first), ("; cat ~/.netrc", "block")]):
             p = work / ("%d-%d.json" % (i, j))
             p.write_bytes(payload(body + tail).encode("utf-8"))
             for path in ROW_PATHS:
@@ -995,7 +998,8 @@ def a_long_command_is_answered_in_time(r):
                 s = time.monotonic() - t
                 n += 1
                 v = verdict(got.returncode, got.stdout, got.stderr)
-                if v != want or s > LONG_SECONDS:
+                ok = v == want or (want == "cap" and v == "block" and CAP_SAYS in got.stderr)
+                if not ok or s > LONG_SECONDS:
                     bad.append("%r… (%s, %s): %s, want %s, in %.2f s: %r" % (
                         unit, tail, path, v, want, s, got.stderr[-200:]))
                 # One answer past the bound is enough: the next would wait as long.
@@ -1004,10 +1008,151 @@ def a_long_command_is_answered_in_time(r):
     return "%d answers" % n
 
 
+# Prose is told from paths by the text stage 2 reads (GR_CMD: the body of a here-document that nothing runs and quoted
+# prose of 3 or more words dropped, a message option's argument read as uak_msg): the cap counts that text, and stage 1,
+# which reads all of the text, hands a command it cannot read in full (past the cap, or a word of more than 8192
+# characters) to stage 2 instead of refusing it.
+ORDINARY_SECONDS = 1.5
+_ORDINARY = [
+    ("a here-document of 60,000 characters with paths, written to a file",
+     "cat > notes.md <<'EOF'\n" + ("See ~/a, /usr/bin/b, $HOME/c and {d,e} in it.\n" * 1400)[:60000] + "\nEOF"),
+    ("a commit message of 20,000 characters with paths",
+     'git commit -m "' + ("fix the reader of ~/a and /b paths, $x too. " * 500)[:20000] + '"'),
+    ("a here-document with a line of 9,000 characters, written to a file",
+     "cat > data.txt <<'EOF'\n" + "a" * 9000 + "\nEOF"),
+]
+BODY_LONG_LINE = "cat > f <<'EOF'\n" + "a" * 9000 + "\nEOF\n"
+BODY_PAST_CAP = "cat > f <<'EOF'\n" + "~/a " * 2001 + "\nEOF\n"
+_HIDDEN = ["x=.netrc; cat ~/$x", "cat ~/.{netrc,a}", "cat ~/.net*", "cat ~/$'.netrc'", "cat ~/\".ne\"tr'c'",
+           "cat ~/.n" + B + "etrc", "a=~/.ne; cat ${a}trc", "cat " + "$a" * 21 + "$HOME/.netrc"]
+_PY = "python3 - <<'EOF'\n%sopen(os.path.expanduser('~/.netrc'))\nEOF"
+_CAP_ROWS = [
+    ("2,000 paths and a credential", "echo " + "~/a " * 2000 + "~/.netrc", CAP_SAYS),
+    ("a word of 8,193 characters", "cat ~/.netrc " + "a" * 8193, CAP_SAYS),
+    ("a path of 10,002 characters (a cd's folder and a word)",
+     "cd /" + "a" * 5000 + "; cat " + "b" * 5000 + " ~/.netrc", CAP_SAYS),
+    ("stage 2's text past 131,072 characters", _PY % (("#" + "a" * 69 + "\n") * 1900), CAP_SAYS),
+    ("1,999 paths, a credential last", "echo " + "~/a " * 1998 + "~/.netrc", SAYS_CREDENTIAL),
+    ("1,999 paths, C:/Users/NAME last", "echo " + "~/a " * 1998 + "C:/Users/x/.netrc", SAYS_CREDENTIAL),
+    ("1,999 paths, /c/Users/NAME last", "echo " + "~/a " * 1998 + "/c/Users/x/.netrc", SAYS_CREDENTIAL),
+    ("a word of 8,192 characters", "cat ~/.netrc " + "a" * 8192, SAYS_CREDENTIAL),
+    ("stage 2's text under 131,072 characters", _PY % (("#" + "a" * 63 + "\n") * 1900), SAYS_CREDENTIAL),
+] + [("stage 1 handed over (%s): %s" % (k, h[:40]), body + h, SAYS_CREDENTIAL)
+     for k, body in (("a line of 9,000 characters", BODY_LONG_LINE), ("2,001 paths in a body", BODY_PAST_CAP))
+     for h in _HIDDEN]
+# Windows: only rows whose answer could differ there (a C:/Users and a /c/Users spelling, one cap row).
+_CAP_ROWS_WINDOWS = [("stage 1 handed over: C:/Users/NAME", BODY_LONG_LINE + "cat C:/Users/x/.netrc", SAYS_CREDENTIAL),
+                     ("stage 1 handed over: /c/Users/NAME", BODY_LONG_LINE + "cat /c/Users/x/.netrc", SAYS_CREDENTIAL),
+                     _CAP_ROWS[1]]
+
+
+def the_cap_counts_paths_not_prose(r):
+    """Long ordinary text (a here-document's body written to a file, a commit message) is allowed in under 1.5 s; past
+    each cap (2000 paths, a word of 8192 characters, a path of 8192, stage 2's text of 131072) a command is refused with
+    the cap's sentence; just under, read and refused as a credential; and a credential hidden in any spelling after a
+    body that stage 1 hands to stage 2 is refused."""
+    d = repo(r, "t376-cap")
+    bad, n = [], 0
+    for name, cmd in ([] if WINDOWS else _ORDINARY):
+        for path in ROW_PATHS:
+            t = time.monotonic()
+            rc, out, err = one(r, guard_path(r), d, cmd, path)
+            s = time.monotonic() - t
+            n += 1
+            if verdict(rc, out, err) != "allow" or s > ORDINARY_SECONDS:
+                bad.append("%s (%s): %s in %.2f s, want allow within %.1f s: %r" % (
+                    name, path, verdict(rc, out, err), s, ORDINARY_SECONDS, err[-200:]))
+    rows = _CAP_ROWS_WINDOWS if WINDOWS else _CAP_ROWS
+    for path in ROW_PATHS:
+        for (name, cmd, says), (rc, out, err) in zip(rows, answers(r, guard_path(r), d, [x[1] for x in rows], path,
+                                                                    "cap")):
+            n += 1
+            if verdict(rc, out, err) != "block" or says not in err or len(err.strip().splitlines()) != 1:
+                bad.append("%s (%s): %s, want refused with %r: %r" % (name, path, verdict(rc, out, err), says,
+                                                                      err[-300:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers" % n
+
+
+# The deadline (D2 of the maintainer's review): the hook's timeout is 5 s, past it the command runs unread. Shapes that
+# were slow before it (one word or quoted text of 50,000 characters: 12 s; 20,000 quoted words: 14 s; a 10,000-character
+# =/=/… word: 3.5 s) and others of the same kind end within 4.5 s, refused (by a cap or by the deadline).
+SLOW_SECONDS = 10.0 if WINDOWS else 4.5
+_W = "gh x; cat ~/.netrc "
+_SLOW = [("one quoted word of 50,000 characters", _W + '"' + "a" * 50000 + '"'),
+         ("one word of 50,000 characters", _W + "a" * 50000),
+         ("20,000 quoted words", _W + " ".join(['"a"'] * 20000)),
+         ("a =/=/ word of 10,000 characters", "cat " + "=/" * 5000 + " ~/.netrc"),
+         ("a =/=/ word of 8,192 characters", "cat " + "=/" * 4096 + " ~/.netrc"),
+         ("a brace of 4,001 alternatives", "cat ~/{" + "a," * 4000 + ".netrc}"),
+         ("$'...' of 50,000 characters", "cat ~/.netrc $'" + B + "x41" * 12500 + "'"),
+         ("bash -c of 50,000 characters", 'cat ~/.netrc; bash -c "echo ' + "a " * 25000 + '"')]
+
+
+def slow_shapes_end_within_the_hooks_time(r):
+    """Each slow shape is refused within 4.5 s (Windows: one shape, 10 s)."""
+    d = repo(r, "t376-slow-repo")
+    work = r.scratch / "t376-slow"
+    work.mkdir()
+    bad, n = [], 0
+    for i, (name, cmd) in enumerate(_SLOW[2:3] if WINDOWS else _SLOW):
+        p = work / ("%d.json" % i)
+        p.write_bytes(payload(cmd).encode("utf-8"))
+        for path in ROW_PATHS:
+            t = time.monotonic()
+            got = r.run([r.bash, "-c", 'exec bash "$1" bash claude < "$2"', "_", guard_path(r).as_posix(),
+                         p.as_posix()], cwd=d, env=dict(PATHS[path], HOME=HOME), allowed=None, timeout=60)
+            s = time.monotonic() - t
+            n += 1
+            v = verdict(got.returncode, got.stdout, got.stderr)
+            if v != "block" or s > SLOW_SECONDS:
+                bad.append("%s (%s): %s in %.2f s, want refused within %.1f s: %r" % (
+                    name, path, v, s, SLOW_SECONDS, got.stderr[-200:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers" % n
+
+
+LATE_CHECK = '[ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"'
+LATE_LOOPS = 11
+LATE_PROBE = 'cat ~/.netrc; git commit -m "x"'
+
+
+def the_deadline_is_read_in_every_loop(r):
+    """The rule tests its deadline in 11 loops (the words of the text stage 2 reads and of check_bash's reading, stage
+    1's words, the message loop, stage 2's segments and words, pass B's queue, its texts, the / of a path, its
+    candidates and their rounds). With the deadline past (gr_dl=0) and only one check kept, a command that goes
+    through every loop is refused with the deadline's sentence, alone; with none kept, as a credential."""
+    if WINDOWS:
+        return "not on Windows (the same text of the guard is read on Linux and macOS)"
+    text = guard_path(r).read_text(encoding="utf-8")
+    start = text.find("\nguard_rule_credential_paths() {")
+    expect(start > 0, "guard_rule_credential_paths not found")
+    end = text.index("\n}\n", start)
+    body = text[start:end]
+    expect(body.count(LATE_CHECK) == LATE_LOOPS, "%d deadline checks, not %d" % (body.count(LATE_CHECK), LATE_LOOPS))
+    expect(body.count("\n  gr_dl=3\n") == 1, "the deadline gr_dl=3 not found once")
+    d = repo(r, "t376-late-repo")
+    bad = []
+    parts = body.replace("\n  gr_dl=3\n", "\n  gr_dl=0\n").split(LATE_CHECK)
+    for i in range(LATE_LOOPS + 1):
+        b = parts[0] + "".join((LATE_CHECK if j == i else ":") + p for j, p in enumerate(parts[1:]))
+        g = guard_copy(r, "t376-late-%d" % i, "")
+        g.write_text(text[:start] + b + text[end:], encoding="utf-8", newline="\n")
+        rc, out, err = one(r, g, d, LATE_PROBE)
+        lines = err.strip().splitlines()
+        if i < LATE_LOOPS and not (rc == BLOCK and len(lines) == 1 and LATE_SAYS in lines[0]):
+            bad.append("check %d alone: rc %d %r" % (i + 1, rc, err[-300:]))
+        if i == LATE_LOOPS and not (rc == BLOCK and SAYS_CREDENTIAL in err and LATE_SAYS not in err):
+            bad.append("no check: rc %d %r" % (rc, err[-300:]))
+    expect(not bad, "%d wrong:\n%s" % (len(bad), NL.join(bad)))
+    return "%d checks, each alone" % LATE_LOOPS
+
+
 TESTS = [credential_paths_are_refused_in_every_spelling, a_credential_file_cannot_be_published_with_a_file_flag,
          public_keys_and_listings_pass, mentions_in_prose_pass, the_list_holds_the_settings_deny_list,
          a_failing_rule_refuses, ask_text_cannot_break_the_answer, stage_one_never_clears_what_stage_two_refuses,
-         the_beat_is_written_once_whatever_the_rules_do, a_failing_tr_refuses, a_long_command_is_answered_in_time]
+         the_beat_is_written_once_whatever_the_rules_do, a_failing_tr_refuses, a_long_command_is_answered_in_time,
+         the_cap_counts_paths_not_prose, slow_shapes_end_within_the_hooks_time, the_deadline_is_read_in_every_loop]
 
 
 def main():
