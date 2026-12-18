@@ -227,8 +227,8 @@ LINES = {
     "nohook new": PFX + NOENTRY + MAY + 'Put the "hooks" block of .claude/settings.json.uak-new in .claude/settings.json (your own hooks can stay beside the kit\'s)',
     "nohook patch": PFX + NOENTRY + MAY + "Apply that part of the adoption's proposal: git apply --include=.claude/settings.json .uak/adopt/proposed.patch",
     "nohook add": PFX + NOENTRY + MAY + "Add " + ENTRIES + " to .claude/settings.json",
-    "missing": PFX + "the file is missing" + MAY + "Restore it: tr -d '\\r' < .uak/settings/settings.{m}.json > .claude/settings.json",
-    "json": PFX + "it is not a JSON object doctor can read" + MAY + "Make it valid JSON ({py} -m json.tool .claude/settings.json names the error) holding " + ENTRIES,
+    "missing": PFX + "the file does not exist" + MAY + "Restore it: tr -d '\\r' < .uak/settings/settings.{m}.json > .claude/settings.json",
+    "json": PFX + "doctor cannot read it as one JSON object" + MAY + "Make it valid JSON ({py} -m json.tool .claude/settings.json names the error) holding " + ENTRIES,
     "disabled": PFX + 'it sets "disableAllHooks", so Claude Code runs none of its hooks and agents\' shell commands are not checked. Remove "disableAllHooks" from .claude/settings.json',
     "both": PFX + 'it sets "disableAllHooks" and ' + NOENTRY + MAY + 'Remove "disableAllHooks" from .claude/settings.json and add ' + ENTRIES,
     "damaged": PFX + "the kit's .uak/settings/settings.{m}.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either" + MAY
@@ -236,8 +236,6 @@ LINES = {
     "stopped": "doctor's check that .claude/settings.json runs the guard stopped before its end" + MAY
                + "Run doctor again; if this line stays, compare .claude/settings.json with .uak/settings/settings.{m}.json",
 }
-NOPY = ("doctor cannot check that .claude/settings.json runs the guard for agents' shell commands: no Python 3.8 or newer here to read it. "
-        "Install Python 3.8 or newer, then run doctor again")
 
 
 def line_rx(template):
@@ -249,9 +247,7 @@ def guard_lines(out):
     found = []
     for ln in out.splitlines():
         text = ln[6:]
-        if ln.startswith("WARN") and text == NOPY:
-            found.append(("nopy", ln))
-        elif "the guard" in text and (".claude/settings.json" in text):
+        if "the guard" in text and (".claude/settings.json" in text):
             kind = [k for k, t in LINES.items() if re.fullmatch(line_rx(t), text)]
             found.append((kind[0] if ln.startswith("FAIL") and len(kind) == 1 else "?", ln))
     return found
@@ -266,10 +262,11 @@ def kit_settings(pkg, tmp):
     return data
 
 
-def kr_snippet(pkg):
+def kr_defs(pkg):
+    """The lines of doctor's check (between its kr-check marks), run by bash as doctor runs them."""
     text = (pkg / ".uak/bin/doctor").read_text(encoding="utf-8")
-    m = re.search(r"\nkr_py='([^']*)'\n", text)
-    expect(m is not None, "doctor's kit-rules block keeps its settings check as kr_py='...' (the table runs it as doctor does)")
+    m = re.search(r"\n# kr-check:begin\n(.*?)\n# kr-check:end\n", text, re.S)
+    expect(m is not None, "doctor's kit-rules block keeps its settings check between # kr-check:begin and # kr-check:end")
     return m.group(1)
 
 
@@ -293,22 +290,37 @@ def clear(p):
         p.unlink()
 
 
-def verdict(snip, t, body, local=None, new=None, patched=None):
-    """What doctor's check says of a settings file: body is a JSON value, a str or bytes (written as is), None (no file),
-    or a function that makes the file."""
-    s = t / ".claude/settings.json"
-    for p in (s, t / ".claude/settings.local.json", t / ".claude/settings.json.uak-new", t / "patched.json"):
-        clear(p)
-    for path, val in ((s, body), (t / ".claude/settings.local.json", local), (t / ".claude/settings.json.uak-new", new), (t / "patched.json", patched)):
-        if val is None:
-            continue
-        if callable(val):
-            val(path)
-        else:
-            path.write_bytes(val if isinstance(val, bytes) else (val if isinstance(val, str) else json.dumps(val, indent=2)).encode("utf-8"))
-    r = subprocess.run([sys.executable, "-I", "-c", snip, "marathon", str(t / "patched.json") if patched is not None else ""],
-                       cwd=str(t), capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
-    return r.stdout.strip() + ("" if not r.stderr.strip() else " STDERR " + r.stderr.strip()[-300:])
+def put(path, val):
+    if val is None:
+        return
+    if callable(val):
+        val(path)
+    else:
+        path.write_bytes(val if isinstance(val, bytes) else (val if isinstance(val, str) else json.dumps(val, indent=2)).encode("utf-8"))
+
+
+def verdicts(defs, t, cases):
+    """What doctor's check says of each case (body, .uak-new, proposal's result), in one bash run: body is a JSON value, a
+    str or bytes (written as is), None (no file), or a function that makes the file."""
+    rows = t / "rows"
+    clear(rows)
+    rows.mkdir()
+    script = [defs]
+    for i, (body, new, patched) in enumerate(cases):
+        d = rows / str(i)
+        d.mkdir()
+        put(d / "settings.json", body)
+        put(d / "settings.json.uak-new", new)
+        put(d / "patched.json", patched)
+        script.append("printf '%%s\\n' \"$(kr_verdict marathon '%s' rows/%d/settings.json)\"" % ("rows/%d/patched.json" % i if patched is not None else "", i))
+    r = subprocess.run([BASH, "-c", "\n".join(script)], cwd=str(t), env=clean_env(), capture_output=True, text=True, timeout=120, stdin=subprocess.DEVNULL)
+    got = r.stdout.splitlines()
+    expect(len(got) == len(cases), "one verdict per case: %r %s" % (got, r.stderr[-600:]))
+    return got
+
+
+def verdict(defs, t, body, new=None, patched=None):
+    return verdicts(defs, t, [(body, new, patched)])[0]
 
 
 def entry(matcher, cmd, kind="command"):
@@ -389,18 +401,18 @@ def settings_rows(pkg, tmp, t):
         ("the kit's hooks under _disabled", {"_disabled": kit["hooks"]}, no_ok),
         ("hooks as a string", {"hooks": "PreToolUse " + GUARD_CMD}, no_ok),
         ("PreToolUse as a string", {"hooks": {"PreToolUse": GUARD_CMD}}, no_ok),
-        ("the guard only in settings.local.json", team(), no_ok),
+        ("the guard only in settings.local.json (written next to the rows)", team(), no_ok),
         ("no settings file", None, "missing"),
         ("an empty file", "", "json"),
         ("a file of spaces", "  \n", "json"),
         ("a directory", lambda p: p.mkdir(), "json"),
         ("a JSON list", [kit], "json"),
-        ("a byte-order mark", b"\xef\xbb\xbf" + kit_text.encode("utf-8"), "json"),
+        ("a key twice in one object", kit_text[:-2] + ',\n  "hooks": {}\n}', "json"),
         ("a comment", "// the kit\n" + kit_text, "json"),
         ("a trailing comma", kit_text[:-2] + ",\n}", "json"),
         ("cut short", kit_text[: len(kit_text) // 2], "json"),
         ("a NaN", kit_text.replace('"timeout": 5', '"timeout": NaN', 1), "json"),
-        ("not UTF-8", kit_text.replace('"sonnet"', '"son\u00e9t"').encode("latin-1"), "json"),
+
         ("5 MB with the guard in it", kit_text[:-2] + "," + " " * (5 << 20) + '"x": 1}', "json"),
         # The shapes that run the kit's guard for shell commands: silent.
         ("the kit's marathon settings as the installer wrote them", installed, "ok"),
@@ -420,6 +432,10 @@ def settings_rows(pkg, tmp, t):
         ("the kit's entries in the other order", reversed_, "ok"),
         ("the guard second in its entry", same_entry, "ok"),
         ("CRLF line endings", kit_text.replace("\n", "\r\n"), "ok"),
+        # A BOM is skipped, as doctor's settings check does (test_doctor_stability: "CRLF and a BOM: no finding").
+        ("CRLF and a byte-order mark", b"\xef\xbb\xbf" + kit_text.replace("\n", "\r\n").encode("utf-8"), "ok"),
+        ("bytes that are not UTF-8 in another key", kit_text.replace('"sonnet"', '"son\u00e9t"').encode("latin-1"), "ok"),
+        ("JSON escapes in the command", kit_text.replace("$CLAUDE_PROJECT_DIR/.uak/bin/guard", "\\u0024CLAUDE_PROJECT_DIR\\/.uak\\/bin\\/guard"), "ok"),
     ]
     if LINUX:
         rows.append(("an absolute path, unquoted", team([entry("Bash", "bash %s bash claude" % gpath)]), "ok"))
@@ -431,23 +447,20 @@ def settings_rows(pkg, tmp, t):
 
 def doctor_fails_without_the_guard_hook(pkg, tmp):
     """The table: each settings file and what doctor's check says (run as doctor runs it, no installer per row)."""
-    snip = kr_snippet(pkg)
+    defs = kr_defs(pkg)
     t = table_project(pkg, tmp)
     rows, kit = settings_rows(pkg, tmp, t)
-    wrong = []
-    for label, body, want in rows:
-        local = kit if label == "the guard only in settings.local.json" else None
-        got = verdict(snip, t, body, local=local)
-        if got != want:
-            wrong.append("%s: %r, expected %r" % (label, got, want))
+    (t / ".claude/settings.local.json").write_text(json.dumps(kit), encoding="utf-8")   # never counted: see its row
+    got = verdicts(defs, t, [(body, None, None) for label, body, want in rows])
+    wrong = ["%s: %r, expected %r" % (label, g, want) for (label, body, want), g in zip(rows, got) if g != want]
     expect(not wrong, "doctor's guard check:\n  " + "\n  ".join(wrong))
     # The guard file itself: missing, or a folder, the kit's own settings are not silent, and doctor names no entries to copy.
     g = t / ".uak/bin/guard"
     keep = g.read_bytes()
     g.unlink()
-    got_missing = verdict(snip, t, kit)
+    got_missing = verdict(defs, t, kit)
     g.mkdir()
-    got_dir = verdict(snip, t, kit)
+    got_dir = verdict(defs, t, kit)
     g.rmdir()
     g.write_bytes(keep)
     expect(got_missing == "damaged" and got_dir == "damaged", "no guard file (%r) or a folder (%r): the kit's settings do not run it" % (got_missing, got_dir))
@@ -461,7 +474,7 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
              ("a proposal whose result does not", dict(patched=team_only), "nohook add"),
              ("a .uak-new and a proposal", dict(new=kit, patched=kit), "nohook new"))
     for label, kw, want in pairs:
-        got = verdict(snip, t, team_only, **kw)
+        got = verdict(defs, t, team_only, **kw)
         expect(got == want, "%s: %r, expected %r" % (label, got, want))
     tpl = t / ".uak/settings/settings.marathon.json"
     keep = tpl.read_bytes()
@@ -471,9 +484,9 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
         if data is not None:
             tpl.write_text(json.dumps(data), encoding="utf-8")
         for body, want2 in ((team_only, want), (None, want), ("{", want), (team(disableAllHooks=True), want), (dict(kit, disableAllHooks=True), "disabled")):
-            got = verdict(snip, t, body)
+            got = verdict(defs, t, body)
             expect(got == want2, "%s, settings %r: %r, expected %r" % (label, str(body)[:40], got, want2))
-        got = verdict(snip, t, team_only, new=kit)
+        got = verdict(defs, t, team_only, new=kit)
         expect(got == "nohook new", "%s but a .uak-new that runs the guard: name it (%r)" % (label, got))
     tpl.write_bytes(keep)
     return "%d settings files" % (len(rows) + 15)
@@ -568,19 +581,18 @@ def doctor_ways_out_lead_to_silence(pkg, tmp):
         s.write_text(json.dumps(team()), encoding="utf-8")
         tpl.unlink()
         one_guard_line(doctor(a)[1], "damaged", "no template")
-    # Python stops in the middle of the check; no Python at all.
-    real = shutil.which("python3")
+    # The reader stops (awk fails on the check's program): said, never silent. No Python: the check is the same.
     shims = Path(tmp) / "kr-shims"
-    shims.mkdir(exist_ok=True)
-    for name, body in (("stop", '#!/bin/sh\ncase "$*" in *kr_verdict*) exit 1;; esac\nexec "%s" "$@"\n' % real), ("none", "#!/bin/sh\nexit 1\n")):
+    for name, body in (("awk-stops", '#!/bin/sh\ncase "$*" in *kr_json*) exit 2;; esac\nexec "%s" "$@"\n' % shutil.which("awk")),
+                       ("no-python", "#!/bin/sh\nexit 1\n")):
         d = shims / name
-        d.mkdir(exist_ok=True)
-        for exe in ("python3", "python", "py"):
+        d.mkdir(parents=True, exist_ok=True)
+        for exe in (("awk",) if name == "awk-stops" else ("python3", "python", "py")):
             (d / exe).write_text(body, encoding="utf-8")
             os.chmod(str(d / exe), 0o755)
     with Kept(s):
         s.write_text(json.dumps(team()), encoding="utf-8")
-        for name, want in (("stop", "stopped"), ("none", "nopy")):
+        for name, want in (("awk-stops", "stopped"), ("no-python", "nohook add")):
             env = clean_env({"PATH": str(shims / name) + os.pathsep + os.environ.get("PATH", "")})
             r = subprocess.run([BASH, ".uak/bin/doctor"], cwd=str(a), env=env, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=120)
             g = guard_lines(r.stdout)
@@ -634,8 +646,7 @@ def doctor_warns_until_agents_md_points_to_the_kit(pkg, tmp):
 
 
 ROW = re.compile(r'\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,?\s*\]')
-MINE = ("the guard is not wired in", "doctor's check that \\.claude/settings\\.json", "doctor cannot check that \\.claude/settings\\.json",
-        "AGENTS\\.md is missing", "AGENTS\\.md does not name")   # substrings of the pattern text
+MINE = ("the guard is not wired in", "doctor's check that \\.claude/settings\\.json", "AGENTS\\.md is missing", "AGENTS\\.md does not name")   # substrings of the pattern text
 
 
 def notes_table(pkg):
@@ -685,15 +696,15 @@ def doctor_lines_have_spanish(pkg, tmp):
     rows = notes_table(pkg)
     mine = [(rx, es) for rx, es in rows if any(k in rx for k in MINE)]
     templates = block_templates(pkg)
-    # The test's own copy of the lines is doctor's: each line of LINES (and NOPY) is one template of the block.
-    for kind, t in list(LINES.items()) + [("nopy", NOPY)]:
-        want = ("" if kind == "nopy" else "\u00b7 ") + t.replace("{m}", "sample").replace("{py}", "sample")
+    # The test's own copy of the lines is doctor's: each line of LINES is one template of the block.
+    for kind, t in LINES.items():
+        want = "\u00b7 " + t.replace("{m}", "sample").replace("{py}", "sample")
         expect(want in templates, "doctor does not print the line %r as this test knows it: %r" % (kind, want))
-    expect(len(templates) == len(LINES) + 3, "the block prints the %d guard lines, the Python WARN and the 2 AGENTS.md WARNs: %r" % (len(LINES), templates))
+    expect(len(templates) == len(LINES) + 2, "the block prints the %d guard lines and the 2 AGENTS.md WARNs: %r" % (len(LINES), templates))
     expect(len(mine) == len(templates), "workspace.js NOTES holds one row per line of the block: %d rows for %d lines" % (len(mine), len(templates)))
     printed = sorted(as_shown(l) for l in STATE.get("printed", ()))
     if LINUX:
-        expect(len(printed) == len(LINES) + 1, "every guard line was printed by doctor in the ways-out case: %r" % printed)
+        expect(len(printed) == len(LINES), "every guard line was printed by doctor in the ways-out case: %r" % printed)
     a, b = fixtures(pkg, tmp)
     for p in (a, b):
         printed += [as_shown(ln) for ln in doctor(p)[1].splitlines() if ln.startswith("WARN") and "AGENTS" in ln and "AGENTS.kit.md" in ln]
