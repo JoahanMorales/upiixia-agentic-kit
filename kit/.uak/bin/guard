@@ -2711,7 +2711,7 @@ guard_rule_credential_paths() {
   local W gr_l gr_q gr_qx gr_n gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
   local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
   local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
-  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf gr_snd= gr_fx= gr_asg= gr_rd= gr_capwhy gr_cap=2000 gr_k gr_dl gr_late gr_s1x=
+  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf gr_snd= gr_fx= gr_asg= gr_rd= gr_capwhy gr_cap=2000 gr_k gr_dl gr_late gr_s1x= gr_hp= gr_hpd=
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
@@ -3181,6 +3181,13 @@ guard_rule_credential_paths() {
         done
         w=$x$r
         if [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case $w in *"$gr_hv"*) w=${w//"$gr_hv"/'~'};; esac; fi
+        # A path read from $PWD (a cd .., a relative word): $PWD may be spelled as the file system spells it while HOME
+        # goes through a link (macOS: /var is /private/var), so the home folder is also read in that spelling (one
+        # subshell, the first time only).
+        case $w in "$PWD"*)
+          [ -n "$gr_hpd" ] || { gr_hpd=1; gr_hp=$(cd -P -- "$HOME" 2>/dev/null && pwd -P) || gr_hp=; }
+          case $gr_hp in ''|/|"$gr_hv") ;; *) case $w in *"$gr_hp"*) w=${w//"$gr_hp"/'~'};; esac;; esac;;
+        esac
         # No / and no ~ left (its variables read, \ and %…% too): it names no path.
         case $w in *[/~]*) ;; *) continue;; esac
         # A brace: the innermost one before the first } with a comma gives its words back to the queue, one per
