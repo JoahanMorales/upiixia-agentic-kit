@@ -1,4 +1,4 @@
-# measured 2026-12-18 on the author's machine (round 2: the settings table runs in a few bash processes; Windows measured 55 s in CI before it)
-# rule: max x 1.25 rounded up, never less than max + 2 s; maximum linux 34 s (local, 6 cores shared, three installer runs and about twenty doctor runs); windows kept at 140 (55 s measured in round 1; round 2 runs 18 rows of the table there in 7 bash processes, and one more doctor run); macOS not measured: the Linux rule
-ci 43
-windows 140
+# measured 2026-12-18 (round 3: the installer's line run as printed in two plain installs and an adopted copy, Linux only)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maximum linux 56 s (local, 6 cores shared, five installs, six installer updates and about thirty doctor runs; CI measured 21 s in round 2); windows 92 s (CI, run 50322126510; round 3 adds no Windows row); macOS not measured: the Linux rule
+ci 70
+windows 115
