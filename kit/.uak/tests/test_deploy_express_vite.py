@@ -139,6 +139,13 @@ def express_alone_is_found(r):
     expect(plan.stdout.startswith("DEPLOY express ·") and " · health /health" in plan.stdout.splitlines()[0]
            and "DEPLOY start: npm start (from package.json)" in plan.stdout and cmd_of((s / "Dockerfile").read_text(encoding="utf-8")) == ["sh", "-c", "npm start"],
            "express at the root: " + plan.stdout + plan.stderr)
+    # A health route named only by the web app (a fetch in web/) is not the server's: the root server has none.
+    q = project(r, "root-express-web", {"package.json": pkg(name="app", scripts={"start": "node app.js"}, dependencies={"express": "4"}),
+                                        "app.js": INDEX % "", "web/package.json": pkg(name="web", devDependencies={"vite": "5"}),
+                                        "web/src/main.js": "fetch('/api/health');\n"})
+    plan = deploy(r, q)
+    expect(plan.stdout.startswith("DEPLOY express-vite ·") and " · health" not in plan.stdout.splitlines()[0],
+           "web/ is not searched for the server's health route: " + plan.stdout + plan.stderr)
     # A server that never reads $PORT gets a to-do, as the Python one does.
     n = monorepo(r, "no-port", health="")
     put(n, "server/src/index.js", "require('express')().listen(3000);\n")
