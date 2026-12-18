@@ -163,16 +163,18 @@ def scope_check_is_one_pass_for_200_files(r):
 
 
 def the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line(r):
-    """UAK-383: the two sides of a pipe write `+PID ` and then their command, and can leave `++A ++B cmd` on one line;
-    a count of line starts lost B and read 18 where 19 ran. Each process id of such a line counts, a line of another
-    shape does not, and the process names are kept for the message of the case that compares two counts."""
+    """UAK-383: a process writes its xtrace line in two writes (`+PID `, then the command), so a command that prints
+    many lines (an awk program) and a process that runs at once can leave `+PID cmd` in the middle of a line, or two
+    prefixes in a row; a count of line starts lost that process and read 18 where 19 ran. Each process id of such a
+    line counts when it lies among the ids of the run; a `+500` in a script's own text does not."""
     reader = globals().get("trace_pids")
     expect(reader is not None, "this file reads the processes of a trace with trace_pids")
-    text = "++10 ++11 tr 'a' 'b'\n+12 : shim\n  an awk line with i++ 5 in it\n+13 printf '%s' x\n"
+    text = ("++10 ++11 tr 'a' 'b'\n+12 : shim\n  # cost: +500 files, i++ 5, x+12 y\n  how:+13 printf '%s' x\n"
+            "+14 cut -f 1 a\n")
     names = reader(text)
-    expect(sorted(names) == ["10", "11", "12", "13"], "four processes: expected: 10 11 12 13, got: %s" % sorted(names))
+    expect(sorted(names) == ["10", "11", "12", "13", "14"], "five processes: expected: 10 11 12 13 14, got: %s" % sorted(names))
     expect(names["12"] == ": shim" and names["13"].startswith("printf"), "names: " + repr(names))
-    return "two prefixes on one line: both counted; a script line with ++ is not"
+    return "a prefix after two others or inside a line counts; a number in a script's text does not"
 
 
 # (name, files written and staged, files staged without the working tree, the expected verdict). The texts are the
@@ -417,7 +419,7 @@ def a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans(r):
     return "refused: " + ", ".join(c[0] for c in cases)
 
 
-TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_same_reasons_for_new_and_edited_files_outside_paths,
+TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_same_reasons_for_new_and_edited_files_outside_paths,
          a_file_name_is_not_a_paths_pattern, generated_file_is_not_out_of_scope, gate_refuses_a_generated_file_that_differs,
          generated_never_releases_a_human_file, generated_key_is_read_from_the_base, no_key_no_change,
          generated_file_is_checked_against_the_merge_commit, a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans]
