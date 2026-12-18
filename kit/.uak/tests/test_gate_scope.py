@@ -242,7 +242,7 @@ def three_measures_keep_the_highest_count_of_each_size(r):
         return a[0], b[0], len(calls200) + len(calls20)
     expect(run([19], [19]) == (19, 19, 0), "agreeing first measures: expected: 19, 19 and no more measure, got: %r" % (run([19], [19]),))
     expect(run([18, 19], [19, 19]) == (19, 19, 2), "a loss in one measure of the 200: expected: 19, 19 after one more of each, got: %r" % (run([18, 19], [19, 19]),))
-    expect(run([19, 19], [19, 18]) == (19, 19, 2), "a loss in one measure of the 20: got: %r" % (run([19, 19], [19, 18]),))
+    expect(run([19, 19], [18, 19]) == (19, 19, 2), "a loss in one measure of the 20: got: %r" % (run([19, 19], [18, 19]),))
     expect(run([19, 18, 19], [18, 18, 19]) == (19, 19, 4), "losses in two of three measures: got: %r" % (run([19, 18, 19], [18, 18, 19]),))
     got = run([25, 25, 25], [19, 19, 19])
     expect(got == (25, 19, 4), "a growth in all three measures: expected: 25 and 19 after three measures, got: %r" % (got,))
