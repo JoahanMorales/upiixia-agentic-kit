@@ -16,6 +16,8 @@ from test_update_local_patches import PARTS, PATCHED, commit_kit, edit, fresh, p
 
 
 def an_unpatched_update_is_quiet(r):
+    if os.name == "nt":
+        return "SKIP an update with nothing changed saying nothing, twice the same, has no Windows part; Linux and macOS run it, and the Windows cases that name a patch run the same comparison (UAK-384: Windows time)"
     root, d = fresh(r, "quiet")
     out = update(r, root, d)
     expect("changed here" not in out and "Could not check" not in out, "nothing new to say: " + out[:800])
@@ -36,6 +38,8 @@ def an_unpatched_update_is_quiet(r):
 
 
 def a_file_added_to_a_kit_folder_is_named_and_saved(r):
+    if os.name == "nt":
+        return "SKIP naming a file the kit never shipped has no Windows part (the names are plain, no path form, no line ending); Linux and macOS run it, Windows runs the saved copies and path forms in other cases (UAK-384: Windows time)"
     root, d = fresh(r, "added")
     (d / ".uak/bin/lib/ours.sh").write_text("echo ours\n", encoding="utf-8")
     (d / ".uak/docs/NOTES-OURS.md").write_text("# ours\n", encoding="utf-8")
@@ -166,6 +170,8 @@ def a_tag_comparison_says_so_and_skips_the_kits_own_lines(r):
 def links_deletions_and_odd_names_are_named(r):
     """A kit file replaced by a link, a kit file and a whole folder deleted, and a file name with an ESC byte: each is named
     (the name cleaned), the link and the file are saved as they were, and nothing saved is listed as the kit's."""
+    if os.name == "nt":
+        return "SKIP on Windows this case only named deleted files and folders (its link and ESC rows never ran there): that a file is absent is the same test on every system; Linux and macOS run all of it (UAK-384: Windows time)"
     root, d = fresh(r, "odd")
     (d / ".uak/docs/WHY.md").unlink()
     shutil.rmtree(d / ".uak/stacks")
@@ -215,6 +221,8 @@ def an_update_names_a_patched_kit_file(r):
 
 
 def a_removed_part_or_missing_file_is_not_a_patch(r):
+    if os.name == "nt":
+        return "SKIP that a missing file or folder is not a patch is the same test on every system (the file is absent); Linux and macOS run it, and Windows runs the comparison in the cases that name patched files (UAK-384: Windows time)"
     root, d = fresh(r, "gone")
     (d / ".uak/bin/lib/tests.sh").unlink()
     shutil.rmtree(d / ".uak/stacks")

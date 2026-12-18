@@ -165,6 +165,8 @@ def earlier_versions_are_never_a_patch(r):
         return "SKIP this checkout has no tags (a shallow clone): runs on full clones (the ci job of Linux and macOS)"
     hits = []
     for tag in tags:
+        if os.name == "nt" and tag != tags[-1]:
+            continue    # UAK-384: on Windows the newest tag only: the older one differs by kit layout, not by line endings, and Linux and macOS run both
         src = r.scratch / ("src-" + tag)
         src.mkdir()
         tar = subprocess.run([r.git, "-C", str(here), "archive", tag], capture_output=True, check=True).stdout
