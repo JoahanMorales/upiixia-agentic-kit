@@ -404,3 +404,5 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797565158 | deadline abandoned/UAK-377.rejected/1797563730 | ABANDONED | UAK-377 abandoned: owner kit-a98 not seen for 97 min; Claim kept, nothing released.
 - 1797568409 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-344 Paths: kit/.uak/bin/start#new:block:adopt, kit/.uak/tests/test_start_adopted.py, kit/.uak/tests/timings/test_start_adopted.txt → kit/.uak/bin/start#new:block:adopt, kit/.uak/tests/test_start_adopted.py, kit/.uak/tests/timings/test_start_adopted.txt, kit/.uak/bin/lib/workspace.js, kit/.uak/tests/test_setup_language.py; | Why: scope or criteria fixed before review
 - 1797568429 | allow | JoahanMorales | test change: UAK-344 | Why: amend 2026-12-17: the new codes of start's adopt block are added to start_codes() of test_setup_language.py; no other line changes
+- 1797584895 | deadline lease/UAK-343/1797579632 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797584895 | deadline abandoned/UAK-343.lease/1797579632 | ABANDONED | UAK-343 abandoned: lease expired 87 min ago; Claim kept, nothing released.
