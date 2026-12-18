@@ -696,7 +696,14 @@ def public_keys_and_listings_pass(r):
     """A public key, ls and test on the places, a prefix (~/.sshd_notes), other files of the home folder, cd into a
     project, HEAD~3, .env.example as the file: allowed with no question."""
     n = table(r, "passes", windows_only(_PASSES), "allow")
+    # Review of round 3, 2: the exception is a name ending in .pub, nothing looser (a mutation to *pub* stayed green).
+    n += table(r, "pub-near-miss", windows_only(_PUB_NEAR_MISS), "block", credential_reason)
+    n += table(r, "pub-exact", windows_only(["cat ~/.ssh/id_rsa.pub", "cat ~/.ssh/id_ed25519.pub"]), "allow")
     return "%d answers" % n
+
+
+_PUB_NEAR_MISS = [("cat ~/.ssh/pubkey_private", "~/.ssh/"), ("cat ~/.ssh/id_rsa.pub.bak", "~/.ssh/"),
+                  ("cat ~/.ssh/id_rsa_public_backup", "~/.ssh/"), ("cat ~/.ssh/pub/id_rsa", "~/.ssh/")]
 
 
 def mentions_in_prose_pass(r):
@@ -826,6 +833,71 @@ def ask_text_cannot_break_the_answer(r):
 # and stage 1 (its looser matching found nothing).
 EARLY_CLEARANCES = ('[ -n "$it" ] || return 0', '[ "$gr_stage" = 2 ] || [ -n "$gr_why" ] || break')
 
+# Review of round 3, 1: with the project in the home folder, stage 0 cleared a `cd ..` that a new line, a tab, < or >
+# followed (its patterns for .. listed the characters after it), and a cd with no folder written with an option or a
+# redirect (`cd -P;`, `cd >/dev/null;`). Each row is refused from HOME/proj (the rule takes the cd of a subshell
+# as the shell's: `(cd ..)&& cat .netrc` is refused); the row ending in `cd ..` reads the home folder through ../.
+_FROM_PROJ = [
+    "cd .." + NL + "cat .netrc", "cd .." + "\t" + "&& cat .netrc", "cd ..>/dev/null; cat .netrc",
+    "cd ..</dev/null; cat .netrc", "cd -P .." + NL + "cat .ssh/id_rsa", B + "cd .." + NL + "cat .netrc",
+    "cd ./.." + NL + "  cat .ssh/id_rsa",
+    # cd .. followed by a tab, ;, &&, ||, |, >, <, ), ", ', \ and the end of the text (a new line above).
+    "cd .." + "\t" + ";cat .netrc", "cd ..; cat .netrc", "cd ..&& cat .netrc", "cd ..|| :" + NL + "cat .netrc",
+    "cd ..| :" + NL + "cat .netrc", "cd ..>x; cat .ssh/id_rsa", "cd ..<x; cat .ssh/id_rsa",
+    "(cd ..)&& cat .netrc", "cd \"..\"; cat .netrc", "cd '..'; cat .netrc", "cd .." + B + "/; cat .netrc",
+    "cat ../.netrc; cd ..",
+    "pushd .." + NL + "cat .netrc", "cd ..;cat .netrc", "cat ../.netrc", "cat ..//.netrc", "cat \"../.netrc\"",
+    "cat ../.ssh/id_rsa", GIT + " " + COMMIT + " -F ../.netrc",
+    # A cd with no folder (to the home folder) written with an option or a redirect.
+    "cd -P; cat .netrc", "cd >/dev/null; cat .netrc", "cd -L" + NL + "cat .ssh/id_rsa",
+    # Past 1,024 characters (padding in a comment), stage 0 clears nothing.
+    "# " + "lorem ipsum " * 92 + NL + "cd .." + NL + "cat .netrc",
+]
+# Refused from HOME/a/b: two levels up, and a cd with no folder.
+_FROM_A_B = ["cd ../.. && cat .netrc", "cd ../../" + NL + "cat .ssh/id_rsa", "cd -P; cat .netrc",
+             "cd >/dev/null; cat .netrc", "cd -L" + NL + "cat .ssh/id_rsa"]
+# The rows of the table whose answer can depend on where the project is (a .., a cd, a folder option, $PWD, ~+, ~-).
+_WHERE = re.compile(r"\.\.|cd|pushd|PWD|-C|--directory|~[+-]")
+
+
+def _in_home_pass(r, g, rows, bad):
+    """The project in the home folder (HOME/proj and HOME/a/b): the table's rows that can depend on where the project is
+    and the rows above (on the short path: the whole file is near its time bound here) give the same answer, byte for byte, with the early clearances (the guard) and without them (g);
+    the rows above are refused. The long row also with a grep that fails (exit 1): stage 0 runs none."""
+    home = r.scratch / "t376-in-home-pass"
+    want = {"proj": _FROM_PROJ, "a/b": _FROM_A_B}
+    mine = list(dict.fromkeys(_FROM_PROJ + _FROM_A_B))
+    table_rows = [c for c in rows if _WHERE.search(c) and c not in mine]
+    n = 0
+    for sub in ("proj", "a/b"):
+        d = repo(r, "t376-in-home-pass/" + sub)
+        for path in ("short",):   # the awk path (UAK_TEST_SHORT=0): the long row with a grep that fails, below
+            todo = mine + table_rows
+            normal = answers(r, guard_path(r), d, todo, path, "home-normal", home=home.as_posix())
+            off = answers(r, g, d, todo, path, "home-off", home=home.as_posix())
+            for c, a, b in zip(todo, normal, off):
+                n += 1
+                if a != b:
+                    bad.append("%r (%s, HOME/%s): with the early clearances %s, without them %s: %r" % (
+                        c, path, sub, verdict(*a), verdict(*b), (a[2] or b[2])[-200:]))
+                elif c in want[sub] and verdict(*a) != "block":
+                    bad.append("%r (%s, HOME/%s): %s, want block: %r" % (c, path, sub, verdict(*a), (a[1] + a[2])[-200:]))
+    shim = r.scratch / "t376-grep-fails"
+    shim.mkdir()
+    (shim / "grep").write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8", newline=NL)
+    (shim / "grep").chmod(0o755)
+    (shim / "long.json").write_bytes(payload(_FROM_PROJ[-1]).encode("utf-8"))
+    for path in ROW_PATHS:
+        got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec bash "$2" bash claude < "$3"', "_",
+                     shim.as_posix(), guard_path(r).as_posix(), (shim / "long.json").as_posix()],
+                    cwd=home / "proj", env=dict(PATHS[path], HOME=home.as_posix()), allowed=None)
+        COUNT[0] += 1
+        n += 1
+        if verdict(got.returncode, got.stdout, got.stderr) != "block":
+            bad.append("the long row with a grep that fails (%s, HOME/proj): %s, want block: %r" % (
+                path, verdict(got.returncode, got.stdout, got.stderr), got.stderr[-200:]))
+    return n
+
 
 def stage_one_never_clears_what_stage_two_refuses(r):
     """Review of round 1, 1: the early clearances only save time. With both turned off in a copy of the guard (stage 2
@@ -861,6 +933,8 @@ def stage_one_never_clears_what_stage_two_refuses(r):
             if a != ANSWERS[(path, c)]:
                 bad.append("%r (%s): with the early clearances %s, without them %s: %r" % (
                     c, path, verdict(*ANSWERS[(path, c)]), verdict(*a), (a[2] or ANSWERS[(path, c)][2])[-200:]))
+    if not WINDOWS:
+        n += _in_home_pass(r, g, rows, bad)
     expect(not bad, "%d of %d answers differ:\n%s" % (len(bad), n, NL.join(bad[:25])))
     return "%d answers, the same with and without the early clearances" % n
 
