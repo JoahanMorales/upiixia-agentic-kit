@@ -1,0 +1,3 @@
+# measured estimate 2026-12-18 (round 2: three adoptions in one file; Linux measured 35 s locally)
+ci 60
+windows 190

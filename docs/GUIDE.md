@@ -57,6 +57,29 @@ command that claims the first task.
 In Claude Code, the first time in a folder: run `claude` there once and accept the trust question, or Claude Code
 ignores the repository's settings and an agent started without a window stops at its first command.
 
+<!-- uak-region:begin adopt -->
+## Adopt an existing project
+
+```bash
+bash ~/.uak-kit/install.sh --adopt --pilot server/ .
+[ ! -f .uak/adopt/proposed.patch ] || git apply --index .uak/adopt/proposed.patch   # optional: the proposals
+git add .uak $(git ls-files -o --exclude-standard -- .agents .claude .codex .cursor .gemini .github .githooks AGENTS.md CLAUDE.md GEMINI.md .gitattributes .gitignore .mcp.json) && git commit -m 'chore: uak setup' && git push -u origin HEAD:main
+bash .uak/bin/uak adopt issues
+UAK_HUMAN=yourname bash .uak/bin/uak plan .uak/adopt/issues-plan.md
+bash .uak/bin/uak start
+```
+
+Run it in the top folder of a repository with a commit; read `git status` first. The installer changes no file the
+project already has: it adds new files, and each change it would make to one of the team's is a proposal in
+`.uak/adopt/proposed.patch` (absent when there is none). It also runs the project's test command once, at most 300 s.
+`.uak/ADOPTION.md` lists what it found: apply the patch or leave it. `--pilot` names the folders agents may change
+(`Pilot-Paths` in `.uak/PROJECT.md`). The commit line adds the kit's new files and folders whole (yours inside them too).
+The push puts the kit on `main`; on another branch push there and set `UAK_BASE=branch` on the `uak` lines (only `main`
+is tested). `uak adopt issues` reads open issues with `gh` and writes the draft `.uak/adopt/issues-plan.md`; it publishes
+nothing. A person fills `Paths`, `Tests` and `Verify` of the sections to keep, takes `DRAFT ` out of their headings and
+publishes with `uak plan` (`yourname`: any name, recorded). `uak start` names what is left before the first claim.
+<!-- uak-region:end adopt -->
+
 ## When nothing can be claimed yet
 
 The first claim needs the kit pushed to `main` (agents read `main`'s copy, not yours), an approved plan, and a
