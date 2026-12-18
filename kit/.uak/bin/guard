@@ -3964,7 +3964,7 @@ json_field_var() { # $1 key, $2 JSON → JF
     # 3.2 always and on any bash past 4096 bytes (main let git push --force through with 5,000 characters of comment).
     o=$(printf '%s' "$s" | json_field "$1" && printf .)
     case "$o" in
-      *"$NL".) JF=${o%"$NL".}; while :; do case "$JF" in *"$NL") JF=${JF%"$NL"};; *) break;; esac; done; return 0;;
+      *"$NL".) JF=${o%"$NL".}; return 0;;
       .) case "$s" in *"$k"*) ;; *) return 0;; esac;;
     esac
     block "the guard could not read this command (the awk that reads the hook's payload failed or wrote no whole line), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
