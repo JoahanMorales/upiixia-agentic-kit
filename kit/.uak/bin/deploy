@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # uak deploy: read the project, say how it deploys, and with --write create the files for it. Bash 3.2+.
 #   deploy [--write] [--disk PATH]
-# Detects FastAPI (+ React in web/), Django, Next.js, a static Vite or Expo web build, Go, Spring Boot, Streamlit and a
+# Detects FastAPI (+ React in web/), Django, Next.js, a static Vite or Expo web build, Go, Spring Boot, Streamlit, an
+# Express server (server/package.json, else the root's; with a Vite app in web/ it is express-vite) and a
 # plain Python standard-library server (python-stdlib: server.py or <pkg>/server.py),
 # then proposes ONE service on Render (Blueprint, Docker) or Vercel for Next.js. --write creates Dockerfile,
 # .dockerignore and render.yaml, never over a file that exists (it writes FILE.uak-new beside it). Secrets: only
@@ -42,8 +43,41 @@ elif [ -f go.mod ]; then
   main=$(find cmd -maxdepth 2 -name main.go 2>/dev/null | head -n 1); main=${main%/main.go}; [ -n "$main" ] || main=.
 elif [ -f pom.xml ] || [ -f build.gradle ] || [ -f build.gradle.kts ]; then stack=spring; port=8080
 elif [ -f app.json ] && has '"expo"' app.json; then stack=expo
+elif [ -f server/package.json ] && has '"express"' server/package.json; then stack=express sdir=server
 elif [ -f package.json ] && has '"vite"' package.json; then stack=vite
+elif [ -f package.json ] && has '"express"' package.json; then stack=express sdir=.
 fi
+# Express (UAK-342): the server is in server/ (else the root); a Vite app in web/ makes it express-vite. Its start is
+# scripts.start (run as npm start), else node and its main. A file name that is not plain is shown and never put in the
+# Dockerfile or a shell (runsafe=no). Why: a monorepo with workspaces server and web got "no known stack here".
+runsafe=yes dignore=
+case "$stack" in express)
+  [ -f web/package.json ] && has '"vite"' web/package.json && stack=express-vite
+  port=3000 dignore=server/node_modules
+  pj=$sdir/package.json; [ "$sdir" != . ] || pj=package.json
+  sscript=$(sed -n 's/.*"start"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pj" | head -n 1)
+  if [ -n "$sscript" ]; then
+    if [ "$sdir" = . ]; then run='npm start'; else run="npm --prefix $sdir start"; fi; entry=$pj
+  else
+    main=$(sed -n 's/.*"main"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pj" | head -n 1); main=${main#./}
+    [ -n "$main" ] || main=$(for f in index.js server.js app.js; do [ -f "$sdir/$f" ] && { printf '%s' "$f"; break; }; done)
+    if [ -n "$main" ]; then
+      if [ "$sdir" = . ]; then entry=$main; else entry=$sdir/$main; fi
+      run="node $entry"
+      case "$entry" in ''|-*|*[!A-Za-z0-9_./-]*) runsafe=no;; esac
+    else
+      run="npm --prefix $sdir start"; [ "$sdir" != . ] || run='npm start'; entry=$pj
+      notes="$notes
+- add \"start\" to scripts in $pj (or \"main\"): deploy found no command that starts the server"
+    fi
+  fi
+  hre="[\"'\`](/api)?/health[a-z]*[\"'\`]"
+  health=$(grep -rhoE --include='*.js' --include='*.mjs' --include='*.cjs' --include='*.ts' --exclude-dir=node_modules \
+    --exclude-dir=web --exclude-dir=.git --exclude-dir=.uak "$hre" "$sdir" 2>/dev/null | head -n 1 | tr -d "\"'\`")
+  grep -rqsE --include='*.js' --include='*.mjs' --include='*.cjs' --include='*.ts' --exclude-dir=node_modules \
+    --exclude-dir=web --exclude-dir=.git --exclude-dir=.uak 'process\.env\.PORT' "$sdir" || notes="$notes
+- make the server listen on process.env.PORT (0.0.0.0): the host sends traffic to \$PORT";;
+esac
 # Plain Python (UAK-183): a standard-library server, run as `python3 -m <pkg>.server` or `python3 server.py`. Why (QA
 # round C): deploy said "no known stack" for one, and the agent hand-wrote a Dockerfile that copied a missing web/.
 pyfiles() { find . -maxdepth 3 -name '*.py' -not -path './.*' -not -path '*/node_modules/*' -not -path '*/venv/*' \
@@ -86,7 +120,7 @@ if [ -z "$stack" ]; then
     printf '%s\n' 'DEPLOY: no known stack here; add the piece your app is missing, then run uak deploy again:' \
       '  - Python: pyproject.toml with fastapi or streamlit, manage.py (Django), or server.py (or <pkg>/server.py) that' \
       '    serves http.server on 0.0.0.0:$PORT' \
-      '  - JavaScript: package.json with next or vite; app.json with expo' \
+      '  - JavaScript: package.json with next or vite, or with express (in server/); app.json with expo' \
       '  - Go: go.mod · Java (Spring Boot): pom.xml or build.gradle'
   fi
   exit 1
@@ -101,7 +135,7 @@ case "$stack" in
   *) target="Render (Blueprint, one Docker web service)";;
 esac
 printf 'DEPLOY %s · target %s · port $PORT (default %s)%s\n' "$stack" "$target" "$port" "${health:+ · health $health}"
-[ "$stack" != python-stdlib ] || printf 'DEPLOY start: %s (from %s)\n' "$run" "$entry"
+case "$stack" in python-stdlib|express|express-vite) printf 'DEPLOY start: %s (from %s)\n' "$run" "$entry";; esac
 [ -z "$envs" ] || printf 'DEPLOY env (names from .env.example; values go in the dashboard, never in git): %s\n' "$(printf '%s ' $envs)"
 [ -z "$disk" ] || printf 'DEPLOY disk: %s persists across deploys (Render: a paid plan; free instances lose local files)\n' "$disk"
 [ -z "$notes" ] || printf 'DEPLOY to do:%s\n' "$notes"
@@ -144,6 +178,23 @@ dockerfile() {
       printf '%s\n' '# Built by uak deploy: Spring Boot (Java 21).' 'FROM eclipse-temurin:21-jdk AS build' 'WORKDIR /src' 'COPY . .' "$build" '' \
         'FROM eclipse-temurin:21-jre' "COPY --from=build /src/$jar /app/app.jar" 'ENV PORT=8080' 'EXPOSE 8080' \
         'CMD ["sh", "-c", "java -Dserver.port=${PORT} -jar /app/app.jar"]';;
+    express|express-vite)
+      printf '%s\n' "# Built by uak deploy: Express (${sdir}), one image; the server listens on \$PORT." 'FROM node:22-slim' 'WORKDIR /app' 'COPY . .'
+      if has '"workspaces"' package.json; then installs=.; else
+        installs=; for d in . server web; do
+          [ -f "$d/package.json" ] || continue; [ "$d" != web ] || [ "$stack" = express-vite ] || continue
+          [ "$d" != server ] || [ "$sdir" = server ] || continue
+          installs="$installs $d"
+        done
+      fi
+      for d in $installs; do
+        printf '%s\n' "RUN if [ -f $d/package-lock.json ]; then npm ci --prefix $d --no-audit --no-fund --loglevel=error; else npm install --prefix $d --no-audit --no-fund --loglevel=error; fi"
+      done
+      if [ "$stack" = express-vite ]; then
+        for v in $vite_envs; do printf 'ARG %s\nENV %s=$%s\n' "$v" "$v" "$v"; done
+        printf '%s\n' 'RUN npm --prefix web run build'
+      fi
+      printf '%s\n' "ENV PORT=$port" "EXPOSE $port" "CMD [\"sh\", \"-c\", \"$run\"]";;
     python-stdlib)
       printf '%s\n' "# Built by uak deploy: a plain Python app ($entry). The server listens on 0.0.0.0:\$PORT." \
         "FROM python:${pyver:-3.12}-slim" 'ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1' 'WORKDIR /app'
@@ -176,10 +227,14 @@ put() { # put FILE CONTENT-FUNCTION: never over an existing file
   if [ -e "$f" ]; then "$@" > "$f.uak-new"; printf 'DEPLOY kept your %s; the proposal is %s.uak-new\n' "$f" "$f"
   else "$@" > "$f"; printf 'DEPLOY wrote %s\n' "$f"; fi
 }
+if [ "$write" = yes ] && [ "$runsafe" = no ]; then
+  printf 'DEPLOY refused: the server file %s has a character outside A-Z a-z 0-9 _ . / -, so it is never put into a Dockerfile. Rename it, or add scripts.start to its package.json; nothing was written.\n' "$entry" >&2
+  exit 1
+fi
 if [ "$write" = yes ]; then
   case "$stack" in expo|vite) ;; *)
     put Dockerfile dockerfile
-    put .dockerignore printf '%s\n' .git .env '.env.*' '!.env.example' .venv node_modules web/node_modules '**/__pycache__' .uak-env '*-wt';;
+    put .dockerignore printf '%s\n' .git .env '.env.*' '!.env.example' .venv node_modules web/node_modules '**/__pycache__' .uak-env '*-wt' $dignore;;
   esac
   put render.yaml blueprint
   printf 'DEPLOY next: commit them, push to main, then connect the repo once (%s). Deploy the walking skeleton early: every later merge redeploys itself.\n' "$target"

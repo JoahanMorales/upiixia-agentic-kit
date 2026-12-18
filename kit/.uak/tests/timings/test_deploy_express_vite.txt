@@ -1,4 +1,3 @@
-# measured 2026-12-17 local (Linux, no CI run yet); other systems estimated from test_deploy_python_stdlib
-# rule: max x 1.25 rounded up, never less than max + 2 s
+# one fixture per project, a few short bash processes: 3.2 s on Linux (2026-12-17, local); the other systems estimated at 6x, from test_deploy_python_stdlib (2.6 s linux, 15.4 s macos, 18.0 s windows)
 ci 20
 windows 25
