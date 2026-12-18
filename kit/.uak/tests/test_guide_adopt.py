@@ -49,8 +49,12 @@ def block_lines():
     lines = GUIDE.read_text(encoding="utf-8").split("\n")
     expect(HEADING in lines, "docs/GUIDE.md has the section %r" % HEADING)
     start = lines.index(HEADING)
+    expect(lines[start - 1] == "<!-- uak-region:begin adopt -->", "the block is marked: a begin marker line above its heading")
     end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
     chunk = lines[start:end]
+    # the two marker lines of the region (HTML comments, never shown) are not lines of the block a reader sees
+    chunk = [l for l in chunk if "uak-region:" not in l]
+    expect("<!-- uak-region:end adopt -->" in lines[start:end], "the block is marked: an end marker line below its last line")
     while chunk and not chunk[-1].strip():
         chunk.pop()
     return lines, start, chunk
@@ -164,7 +168,7 @@ def adopted(r):
     cmds = commands_of(chunk)
     expect(len(cmds) == 6, "the block's code fence has six commands, found %d: %r" % (len(cmds), cmds))
     shapes = [r"^bash ~/\.uak-kit/install\.sh --adopt --pilot server/ \.$",
-              r"^git apply \.uak/adopt/proposed\.patch$",
+              r"^git apply \.uak/adopt/proposed\.patch   # optional: the proposals$",
               r"^git add -A && git commit -m 'chore: uak setup' && git push -u origin HEAD:main$",
               r"^bash \.uak/bin/uak adopt issues$",
               r"^UAK_HUMAN=\w+ bash \.uak/bin/uak plan \.uak/adopt/issues-plan\.md$",
@@ -223,7 +227,7 @@ def adopted(r):
 
 def the_adopt_block_is_at_most_twenty_lines(r):
     lines, start, chunk = block_lines()
-    expect(len(chunk) <= MAX_LINES, "the block is %d lines (heading to last line); at most %d" % (len(chunk), MAX_LINES))
+    expect(len(chunk) <= MAX_LINES, "the block is %d lines (heading to last line, the two marker lines not counted); at most %d" % (len(chunk), MAX_LINES))
     before = next((i for i, l in enumerate(lines) if l == BEFORE), -1)
     expect(before >= 0 and before < start, "the block comes after %r" % BEFORE)
     expect(len(commands_of(chunk)) == 6, "the block shows its commands in one code fence: %r" % commands_of(chunk))
