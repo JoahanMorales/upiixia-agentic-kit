@@ -11,11 +11,11 @@ goes away makes it red; so does every sentence of the block its run does not bea
 
   the_adopt_block_is_at_most_twenty_lines  the block (its heading to its last line) is at most 20 lines, after the section
                                            "Install from a terminal and reach the first claim"
-  every_command_of_the_block_runs          the five commands of the block's code fence, in order, each copied from the block
+  every_command_of_the_block_runs          the six commands of the block's code fence, in order, each copied from the block
                                            (the folder of the kit, ~/.uak-kit, is the package under test): the installer
                                            adopts, the proposals apply, the issue import writes the draft and asks `gh` only
                                            to list, the plan line publishes nothing from a draft and publishes a section a
-                                           person filled, `start` names what is left before the first claim
+                                           person filled, `start` names what is left before the first claim (the plan to approve)
   the_block_says_what_is_never_changed     the sentence that says no file of the project changes is in the block, and after
                                            the run no tracked file has other bytes, nothing tracked is missing and git status
                                            shows only new paths; the other sentences (pilot, ADOPTION.md, the patch, the
@@ -157,14 +157,15 @@ def run_block_line(r, d, line, stub, extra=None):
 
 
 def adopted(r):
-    """The block's five commands, run once, in order, in one throwaway project; the facts every case reads."""
+    """The block's six commands, run once, in order, in one throwaway project; the facts every case reads."""
     if "facts" in STATE:
         return STATE["facts"]
     _, _, chunk = block_lines()
     cmds = commands_of(chunk)
-    expect(len(cmds) == 5, "the block's code fence has five commands, found %d: %r" % (len(cmds), cmds))
+    expect(len(cmds) == 6, "the block's code fence has six commands, found %d: %r" % (len(cmds), cmds))
     shapes = [r"^bash ~/\.uak-kit/install\.sh --adopt --pilot server/ \.$",
               r"^git apply \.uak/adopt/proposed\.patch$",
+              r"^git add -A && git commit -m 'chore: uak setup' && git push -u origin HEAD:main$",
               r"^bash \.uak/bin/uak adopt issues$",
               r"^UAK_HUMAN=\w+ bash \.uak/bin/uak plan \.uak/adopt/issues-plan\.md$",
               r"^bash \.uak/bin/uak start$"]
@@ -188,8 +189,11 @@ def adopted(r):
     out = run_block_line(r, d, cmds[1], stub)
     facts["apply_rc"] = out.returncode
     facts["agents_after"] = (d / "AGENTS.md").read_text(encoding="utf-8")
-    refs0 = refs(r, bare)
     out = run_block_line(r, d, cmds[2], stub)
+    facts["push"] = (out.returncode, out.stdout + out.stderr)
+    facts["main_has_kit"] = "PROJECT.md" in r.g(bare, "ls-tree", "-r", "--name-only", "main", ".uak").stdout
+    refs0 = refs(r, bare)
+    out = run_block_line(r, d, cmds[3], stub)
     facts["issues"] = (out.returncode, out.stdout + out.stderr)
     draft = d / ".uak/adopt/issues-plan.md"
     facts["draft"] = draft.read_text(encoding="utf-8") if draft.exists() else None
@@ -197,7 +201,7 @@ def adopted(r):
     facts["refs_after_issues"] = refs(r, bare) == refs0
     # uak plan clones the remote itself: it gets the real path, not the GitHub look (the fixture's only stand-in)
     r.g(d, "config", "remote.origin.url", bare.as_posix())
-    out = run_block_line(r, d, cmds[3], stub)
+    out = run_block_line(r, d, cmds[4], stub)
     facts["plan_draft"] = (out.returncode, out.stdout + out.stderr)
     facts["refs_after_draft_plan"] = refs(r, bare) == refs0
     if facts["draft"]:
@@ -208,10 +212,10 @@ def adopted(r):
         one = one.replace("- **Paths:**\n", "- **Paths:** server/app.test.js\n").replace("- **Tests:**\n", "- **Tests:** ok\n")
         one = one.replace("- **Verify:**\n", "- **Verify:** `node --test server/`\n")
         draft.write_text(head_text + "## P-001" + one, encoding="utf-8")
-    out = run_block_line(r, d, cmds[3], stub)
+    out = run_block_line(r, d, cmds[4], stub)
     facts["plan_filled"] = (out.returncode, out.stdout + out.stderr)
     facts["refs_after_filled_plan"] = refs(r, bare)
-    out = run_block_line(r, d, cmds[4], stub)
+    out = run_block_line(r, d, cmds[5], stub)
     facts["start"] = (out.returncode, out.stdout + out.stderr)
     STATE["facts"] = facts
     return facts
@@ -222,7 +226,7 @@ def the_adopt_block_is_at_most_twenty_lines(r):
     expect(len(chunk) <= MAX_LINES, "the block is %d lines (heading to last line); at most %d" % (len(chunk), MAX_LINES))
     before = next((i for i, l in enumerate(lines) if l == BEFORE), -1)
     expect(before >= 0 and before < start, "the block comes after %r" % BEFORE)
-    expect(len(commands_of(chunk)) == 5, "the block shows its commands in one code fence: %r" % commands_of(chunk))
+    expect(len(commands_of(chunk)) == 6, "the block shows its commands in one code fence: %r" % commands_of(chunk))
     return "%d lines" % len(chunk)
 
 
@@ -230,10 +234,11 @@ def every_command_of_the_block_runs(r):
     f = adopted(r)
     expect(f["after"] is not None and f["adoption"] is not None, "the adoption wrote .uak/ADOPTION.md")
     expect("Pilot-Paths: server/" in (f["project"] or ""), "--pilot server/ is the project's Pilot-Paths: %r" % (f["project"] or "")[:200])
-    expect(f["patch"] and "AGENTS.md" in f["patch"], "the proposals are in .uak/adopt/proposed.patch: %r" % f["patch"])
+    expect(f["patch"] and "AGENTS.md" in f["patch"] and "+" in f["patch"] and "AGENTS.kit.md" in f["patch"], "the proposals are in .uak/adopt/proposed.patch: %r" % f["patch"])
     expect(f["apply_rc"] == 0, "git apply of the patch: rc %s" % f["apply_rc"])
     expect(f["agents_after"] != "# Widgets team notes\n" and f["agents_after"].startswith("# Widgets team notes\n"),
            "applied, the patch adds to the team's AGENTS.md: %r" % f["agents_after"])
+    expect(f["push"][0] == 0 and f["main_has_kit"], "the push puts the kit on main: %d %s" % (f["push"][0], f["push"][1][-300:]))
     rc, text = f["issues"]
     expect(rc == 0 and f["draft"], "the issue import ends and writes .uak/adopt/issues-plan.md: %d %s" % (rc, text[-300:]))
     expect(re.findall(r"(?m)^## DRAFT P-\d{3} · ", f["draft"]).__len__() == 2, "one draft section per open issue: %s" % f["draft"][:400])
@@ -247,9 +252,9 @@ def every_command_of_the_block_runs(r):
     expect(rc == 0 and "OK plan" in text, "the plan line publishes the section a person filled: %d %s" % (rc, text[-400:]))
     expect("claims" in f["refs_after_filled_plan"], "the filled section reached the claims branch")
     rc, text = f["start"]
-    expect("START" in text and re.search(r"(?m)^TODO ", text) and "before the first claim" in text,
-           "start names what is left before the first claim: %d %s" % (rc, text[-600:]))
-    return "5 commands"
+    expect(re.search(r"(?i)plan is not approved|approve the plan", text),
+           "start says the plan is still to be approved: %d %s" % (rc, text[-600:]))
+    return "6 commands"
 
 
 def the_block_says_what_is_never_changed(r):
@@ -264,7 +269,7 @@ def the_block_says_what_is_never_changed(r):
     lines = [l for l in f["status"].split("\n") if l]
     expect(lines and all(l.startswith("?? ") for l in lines), "git status shows only new paths: %r" % lines[:6])
     expect("apply it or leave it" in (f["adoption"] or ""), "ADOPTION.md says each proposal is applied or left")
-    expect("## Only you decide" in (f["adoption"] or "") and "## Proposals" in (f["adoption"] or ""),
+    expect("## What was found" in (f["adoption"] or "") and "## Only you decide" in (f["adoption"] or "") and "## Proposals" in (f["adoption"] or ""),
            "ADOPTION.md lists the proposals and what only you decide: %r" % (f["adoption"] or "")[:300])
     return "no tracked file changed"
 
