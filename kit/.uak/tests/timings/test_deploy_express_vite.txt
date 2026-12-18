@@ -1,0 +1,4 @@
+# measured 2026-12-17 local (Linux, no CI run yet); other systems estimated from test_deploy_python_stdlib
+# rule: max x 1.25 rounded up, never less than max + 2 s
+ci 20
+windows 25
