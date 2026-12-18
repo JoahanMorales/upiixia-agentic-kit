@@ -14,7 +14,7 @@ if [ -n "$gd" ] && git rev-parse -q --verify HEAD >/dev/null 2>&1 &&
    grep -E '^## [A-Z][A-Z0-9]*-[0-9]{3,} ' "$root/.uak/TASKS.md" | grep -qv '<' &&
    # Only product work is refused: a commit of the backlog, the project file or a kit install/update (all of it under
    # the kit's own paths) stays on main. Why (v6.0.1 CI): the solo marathon flow commits its plan on main.
-   git diff --cached --name-only | awk '
+   git diff --cached --name-only --no-renames | awk '
      /^(\.uak|\.claude|\.agents|\.codex|\.cursor|\.gemini|\.githooks)\// { next }
      /^\.github\/(workflows\/uak\.yml|pull_request_template\.md)$/ { next }
      /^(AGENTS\.md|CLAUDE\.md|GEMINI\.md|IDEA\.md|\.mcp\.json|\.gitignore|\.gitattributes)$/ { next }
