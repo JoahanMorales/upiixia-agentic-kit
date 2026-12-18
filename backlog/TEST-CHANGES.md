@@ -55,3 +55,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-377 | 1797481370 | JoahanMorales | Two rows of older guard tests expect env piped to grep to pass; UAK-377 refuses it by design. test_guard_assign_forms.py line 401 becomes printenv {N} (still allowed); test_guard_hooks_path.py line 319 keeps its command and expects the refusal. No other existing test line changes.
 - UAK-344 | 1797568429 | JoahanMorales | amend 2026-12-17: the new codes of start's adopt block are added to start_codes() of test_setup_language.py; no other line changes
 - UAK-383 | 1797613831 | JoahanMorales | the only deleted line is the TESTS list, rewritten to add the new case; every assertion is kept
+- UAK-384 | 1797620097 | JoahanMorales | cases moved whole to a second file; four cases with no Windows-specific subject skip on Windows only; a reviewer checks each
