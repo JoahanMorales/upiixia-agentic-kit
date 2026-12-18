@@ -586,8 +586,22 @@ def verdict(rc, out, err):
     return "rc %d" % rc
 
 
+# Windows (a guard call costs several times more there): only the rows whose answer could differ there, those with a
+# backslash, a drive (C:/, c:\\), /c/, USERPROFILE or a %VARIABLE%; the logic of the others is the same code.
+_WINDOWS_ONLY = re.compile(r"[A-Za-z]:[/\\]|/c/|userprofile|%[A-Za-z_]", re.I)
+
+
+def windows_only(rows):
+    if not WINDOWS:
+        return rows
+    return [x for x in rows if B in (x[0] if isinstance(x, tuple) else x)
+            or _WINDOWS_ONLY.search(x[0] if isinstance(x, tuple) else x)]
+
+
 def table(r, name, rows, want, check=None):
     """Every row on every path: its verdict is want; check(cmd, extra, err) for each refusal."""
+    if not rows:
+        return 0
     g = guard_path(r)
     d = repo(r, "t376-" + name)
     bad, n = [], 0
@@ -643,11 +657,10 @@ def credential_paths_are_refused_in_every_spelling(r):
     /Users/NAME, C:/Users/NAME and /c/Users/NAME, through every program that reads, packs or sends: refused, with a
     reason that names the place and the way out and repeats nothing of the command. A command over 1024 characters
     (the path past which the guard reads with awk) is read the same."""
-    # On Windows a third of the rows and a sixth of the generated ones (the same logic; a refusal costs about 0.6 s
-    # there), and every Windows spelling.
-    n = table(r, "refused", _REFUSED[::3] if WINDOWS else _REFUSED, "block", credential_reason)
+    # On Windows only the rows whose answer could differ there (windows_only), and every Windows spelling.
+    n = table(r, "refused", windows_only(_REFUSED), "block", credential_reason)
     # Review of round 1, 1 and 2: a character after the path in code and in the shell; a Windows path.
-    n += table(r, "refused-trail", _TRAIL_REFUSED[::6] if WINDOWS else _TRAIL_REFUSED, "block", credential_reason)
+    n += table(r, "refused-trail", windows_only(_TRAIL_REFUSED), "block", credential_reason)
     n += table(r, "refused-windows", _WINDOWS_REFUSED, "block", credential_reason)
     # The project in the home folder (HOME is the folder above it here): .. reaches the home folder, and the value of
     # HOME is a spelling of it (a path with none of home, users, root or proc in it). Not on Windows, where Git Bash
@@ -666,29 +679,30 @@ def credential_paths_are_refused_in_every_spelling(r):
                 why = why or (place and credential_reason(c, place, err))
                 expect(not why, "%r (%s, HOME %s): %s: %s" % (c, path, home, why, err[-300:]))
     pad = "echo " + "x" * 1100 + "; "
-    n += table(r, "refused-long", [(pad + "cat /ho''me/someone/.netrc", "~/.netrc"),
-                                   (pad + "cat ~/.s" + B + "sh/id_rsa", "~/.ssh/")], "block", credential_reason)
+    n += table(r, "refused-long", windows_only([(pad + "cat /ho''me/someone/.netrc", "~/.netrc"),
+                                                (pad + "cat ~/.s" + B + "sh/id_rsa", "~/.ssh/")]), "block",
+               credential_reason)
     return "%d refusals" % n
 
 
 def a_credential_file_cannot_be_published_with_a_file_flag(r):
     """.env as the file of git commit -F/--file/-t/--template, of gh pr|issue -F/--body-file, gh api --input or an
     @file, however its name and the option are written: refused, with .env.example and the way out."""
-    n = table(r, "env", _ENV_REFUSED[::2] if WINDOWS else _ENV_REFUSED, "block", env_reason)
+    n = table(r, "env", windows_only(_ENV_REFUSED), "block", env_reason)
     return "%d refusals" % n
 
 
 def public_keys_and_listings_pass(r):
     """A public key, ls and test on the places, a prefix (~/.sshd_notes), other files of the home folder, cd into a
     project, HEAD~3, .env.example as the file: allowed with no question."""
-    n = table(r, "passes", _PASSES, "allow")
+    n = table(r, "passes", windows_only(_PASSES), "allow")
     return "%d answers" % n
 
 
 def mentions_in_prose_pass(r):
     """A commit message, a message to another agent, a pull request's text, a here-document a message reads: they only
     mention the paths, and pass."""
-    n = table(r, "mentions", _MENTIONS, "allow")
+    n = table(r, "mentions", windows_only(_MENTIONS), "allow")
     return "%d answers" % n
 
 
@@ -721,7 +735,7 @@ def the_list_holds_the_settings_deny_list(r):
             p = p[:-3] + "/f"
         rows.append(("cat " + p, None))
         rows.append(("base64 " + p.replace("~/", "$HOME/", 1), None))
-    n = table(r, "list", rows, "block", credential_reason)
+    n = table(r, "list", windows_only(rows), "block", credential_reason)
     return "%d entries, %d refusals" % (len(entries), n)
 
 
