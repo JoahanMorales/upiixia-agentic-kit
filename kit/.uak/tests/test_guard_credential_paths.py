@@ -835,9 +835,151 @@ def stage_one_never_clears_what_stage_two_refuses(r):
     return "%d answers, the same with and without the early clearances" % n
 
 
+# Amend of 2026-12-18: the hooks-beat block (UAK-440) keeps the text of its EXIT trap in hb_trap. The probe counts the
+# runs of that text (one x a run) and, after guard_rules, writes the EXIT trap, the block's trap set again, the ERR trap
+# and the shell's flags. With no hb_trap (a guard that drops the block's trap) nothing is counted.
+BEAT_PROBE = FAILING + r'''
+[ -z "${UAK376_BEATS:-}" ] || [ -z "${hb_trap:-}" ] || { hb_trap=$hb_trap'
+printf x >> "$UAK376_BEATS"'; trap "$hb_trap" EXIT; }
+eval "uak376_rules_$(declare -f guard_rules)"
+guard_rules() {
+  uak376_rules_guard_rules
+  trap -p EXIT > "$UAK376_TRAPS.got"; trap -- "${hb_trap:-}" EXIT; trap -p EXIT > "$UAK376_TRAPS.want"
+  { trap -p ERR; printf 'flags %s\n' "$-"; } > "$UAK376_TRAPS.err"
+}
+'''
+
+
+def the_beat_is_written_once_whatever_the_rules_do(r):
+    """A rule that fails (each way), a rule that refuses and a command that passes: the guard answers as the rules say,
+    the session's beat (UAK-440) is written, and its text runs exactly once; after the rules the block's EXIT trap is
+    back as it was, with no ERR trap and no set -E left."""
+    g = guard_copy(r, "t376-beat", BEAT_PROBE)
+    d = repo(r, "t376-beat-repo")
+    beat = d / ".git" / "uak-hooks-seen.uak376"
+    rows = [("echo uakf_status", "block"), ("echo uakf_unbound", "block"), ("echo uakf_helper", "block"),
+            ("echo uakf_last", "block"), ("echo uakf_exit", "block"), ("echo uakf_refuse", "block"),
+            ("ls -la", "allow"), ("git status", "allow")]
+    bad, n = [], 0
+    for path in ROW_PATHS:
+        for i, (cmd, want) in enumerate(rows):
+            work = r.scratch / ("t376-beat-%s-%d" % (path, i))
+            work.mkdir()
+            (work / "p.json").write_bytes(payload(cmd).encode("utf-8"))
+            if beat.exists():
+                beat.unlink()
+            env = dict(PATHS[path], HOME=HOME, CLAUDE_PROJECT_DIR=str(d), UAK376_BEATS=str(work / "beats"),
+                       UAK376_TRAPS=str(work / "traps"))
+            got = r.run([r.bash, "-c", 'bash "$1" bash claude < "$2"', "_", g.as_posix(), (work / "p.json").as_posix()],
+                        cwd=d, env=env, allowed=None)
+            n += 1
+            runs = (work / "beats").read_text(encoding="utf-8") if (work / "beats").exists() else ""
+            v = verdict(got.returncode, got.stdout, got.stderr)
+            if v != want or not beat.is_file() or runs != "x":
+                bad.append("%r (%s): %s, want %s; beat written %s; its text ran %d times: %r" % (
+                    cmd, path, v, want, beat.is_file(), len(runs), got.stderr[-200:]))
+            if want == "allow":
+                t = {x: (work / ("traps." + x)).read_text(encoding="utf-8") if (work / ("traps." + x)).exists() else None
+                     for x in ("got", "want", "err")}
+                if not t["got"] or t["got"] != t["want"]:
+                    bad.append("%r (%s): after guard_rules the EXIT trap is %r, not the block's" % (
+                        cmd, path, (t["got"] or "")[:120]))
+                errs = (t["err"] or "").splitlines()
+                if len(errs) != 1 or not errs[0].startswith("flags ") or "E" in errs[0]:
+                    bad.append("%r (%s): after guard_rules an ERR trap or set -E is left: %r" % (cmd, path, errs))
+    expect(not bad, "%d wrong:\n%s" % (len(bad), NL.join(bad)))
+    return "%d answers, one beat each" % n
+
+
+# Review lesson of UAK-377 (round 7): a process whose answer the rule uses is checked, its status and the shape of its
+# answer. Past 1024 characters the rule cuts the text with tr; a tr that fails or writes a cut answer refuses the
+# command with one line, never clears it unread. Not on Windows (no tr in its place there).
+_TR_STUBS = [("exit 1 with no output", "exit 1"), ("exit 0 with no output", "exit 0"),
+             ("exit 1 after its whole output", '"$real" "$@"; exit 1'),
+             ("exit 0 with its output cut by one character", 'out=$("$real" "$@"; printf .); printf %s "${out%??}"; exit 0')]
+TR_SAYS = "could not read this command"
+
+
+def a_failing_tr_refuses(r):
+    """With a tr that fails or answers short, a long command (past 1024 characters) with a ~ in it, a home folder's
+    credential at its end or none, is refused with one line saying the guard could not read it; with the real tr the
+    first is allowed and the second refused as a credential."""
+    if WINDOWS:
+        return "skipped on Windows"
+    d = repo(r, "t376-tr-repo")
+    pad = "echo " + "~/notes " * 200 + "; "
+    cmds = [pad + "ls", pad + "cat ~/.netrc"]
+    bad = []
+    src = r.scratch / "t376-tr-src"
+    src.mkdir()
+    for i, c in enumerate(cmds):
+        (src / ("%d.json" % i)).write_bytes(payload(c).encode("utf-8"))
+    for name, body in [("the real tr", None)] + _TR_STUBS:
+        shim = r.scratch / "t376-tr" / name.replace(" ", "-")
+        shim.mkdir(parents=True)
+        (shim / "tr").write_text(NL.join([
+            "#!/usr/bin/env bash", "me=$(cd \"$(dirname \"$0\")\" && pwd); real=",
+            "IFS=:; for d in $PATH; do [ \"$d\" != \"$me\" ] && [ -x \"$d/tr\" ] && { real=$d/tr; break; }; done; unset IFS",
+            "[ -n \"$real\" ] || exit 127", body or 'exec "$real" "$@"', ""]), encoding="utf-8", newline=NL)
+        (shim / "tr").chmod(0o755)
+        for path in ROW_PATHS:
+            for i, c in enumerate(cmds):
+                got = r.run([r.bash, "-c", 'PATH="$1:$PATH"; export PATH; exec bash "$2" bash claude < "$3"', "_",
+                             shim.as_posix(), guard_path(r).as_posix(), (src / ("%d.json" % i)).as_posix()],
+                            cwd=d, env=dict(PATHS[path], HOME=HOME), allowed=None)
+                lines = got.stderr.strip().splitlines()
+                if body is None:
+                    want = "allow" if i == 0 else "block"
+                    v = verdict(got.returncode, got.stdout, got.stderr)
+                    if v != want or (i and SAYS_CREDENTIAL not in got.stderr):
+                        bad.append("%s, %s, row %d: %s, want %s: %r" % (name, path, i, v, want, got.stderr[-200:]))
+                elif not (got.returncode == BLOCK and len(lines) == 1 and TR_SAYS in lines[0]):
+                    bad.append("%s, %s, row %d: rc %d %r" % (name, path, i, got.returncode, got.stderr[-300:]))
+    expect(not bad, "%d wrong:\n%s" % (len(bad), NL.join(bad)))
+    return "%d stubs" % len(_TR_STUBS)
+
+
+# Review lesson of UAK-377 (round 5): no quadratic cut of a long text. 100,000 characters of each shape that sends the
+# rule's loops round most often (a word with ~, a cd, a quoted message, a quote, a variable, a slash, a brace), each
+# also with a credential at its end.
+LONG_N = 100000
+_LONG_UNITS = ["echo ~/a ", "cd a; ", 'git commit -m "~/a b" ', "echo '~/a' ", "x=$y ", "/a/b ", "echo ~/{a,b} ",
+               "echo $HOME/a "]
+LONG_SECONDS = 10.0 if WINDOWS else 2.0
+
+
+def a_long_command_is_answered_in_time(r):
+    """A command of 100,000 characters of each shape is answered within 2 s (Windows: 10 s): allowed as it is, refused
+    as a credential with ; cat ~/.netrc at its end."""
+    d = repo(r, "t376-long-repo")
+    work = r.scratch / "t376-long"
+    work.mkdir()
+    bad, n = [], 0
+    for i, unit in enumerate(_LONG_UNITS):
+        body = (unit * (LONG_N // len(unit) + 1))[:LONG_N - 20]
+        for j, (tail, want) in enumerate([("; ls", "allow"), ("; cat ~/.netrc", "block")]):
+            p = work / ("%d-%d.json" % (i, j))
+            p.write_bytes(payload(body + tail).encode("utf-8"))
+            for path in ROW_PATHS:
+                t = time.monotonic()
+                got = r.run([r.bash, "-c", 'exec bash "$1" bash claude < "$2"', "_", guard_path(r).as_posix(),
+                             p.as_posix()], cwd=d, env=dict(PATHS[path], HOME=HOME), allowed=None, timeout=60)
+                s = time.monotonic() - t
+                n += 1
+                v = verdict(got.returncode, got.stdout, got.stderr)
+                if v != want or s > LONG_SECONDS:
+                    bad.append("%r… (%s, %s): %s, want %s, in %.2f s: %r" % (
+                        unit, tail, path, v, want, s, got.stderr[-200:]))
+                # One answer past the bound is enough: the next would wait as long.
+                expect(s <= LONG_SECONDS, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers" % n
+
+
 TESTS = [credential_paths_are_refused_in_every_spelling, a_credential_file_cannot_be_published_with_a_file_flag,
          public_keys_and_listings_pass, mentions_in_prose_pass, the_list_holds_the_settings_deny_list,
-         a_failing_rule_refuses, ask_text_cannot_break_the_answer, stage_one_never_clears_what_stage_two_refuses]
+         a_failing_rule_refuses, ask_text_cannot_break_the_answer, stage_one_never_clears_what_stage_two_refuses,
+         the_beat_is_written_once_whatever_the_rules_do, a_failing_tr_refuses, a_long_command_is_answered_in_time]
 
 
 def main():
