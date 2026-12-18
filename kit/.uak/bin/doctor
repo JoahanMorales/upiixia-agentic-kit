@@ -694,7 +694,7 @@ function lex(cmd,   i, m, c, w, j, nw) {
   return nw
 }
 BEGIN { for (i = 1; i < 32; i++) CTL = CTL sprintf("%c", i); SPECIAL = ";&|<>()`#*?[]{}~!\\\002\n\r"
-        PRE = SUBSEP "hooks" SUBSEP "PreToolUse" SUBSEP }
+        PRE = SUBSEP "hooks" SUBSEP "PreToolUse" SUBSEP; LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" }
 { s = s $0 "\n" }
 END {
   if (substr(s, 1, 3) == bom) s = substr(s, 4)
@@ -715,7 +715,7 @@ END {
     if (substr(x, 1, 1) == "\004") { if (substr(x, 2) == "/.uak/bin/guard") print "P" }
     else if (index(x, "\004")) continue
     else if (x == ".uak/bin/guard" || x == "./.uak/bin/guard") print "P"
-    else if ((x ~ /^\// || x ~ /^[A-Za-z]:\//) && length(x) >= 15 && substr(x, length(x) - 14) == "/.uak/bin/guard") print "A\t" g
+    else if ((substr(x, 1, 1) == "/" || (substr(x, 2, 2) == ":/" && index(LETTERS, substr(x, 1, 1)))) && length(x) >= 15 && substr(x, length(x) - 14) == "/.uak/bin/guard") print "A\t" g
   }
 }'
 kr_state() { # kr_state FILE: bad (no JSON object doctor reads), stop (awk failed), else none or wired, after dis- when disabled
