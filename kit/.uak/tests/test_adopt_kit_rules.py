@@ -445,11 +445,22 @@ def settings_rows(pkg, tmp, t):
     return rows, kit
 
 
+WINDOWS_ROWS = ("the kit's marathon settings as the installer wrote them", "the kit's sprint settings as the installer writes them",
+                "a matcher Write running the kit's guard", "only the kit's Agent|Task entry (half a merge)", "echo guard",
+                "disableAllHooks true with the kit's hooks", "a guard file that does not exist", "the team's own scripts/guard",
+                "an absolute path, quoted", "a backslash path after $CLAUDE_PROJECT_DIR, quoted", "a relative backslash path, quoted",
+                "an unquoted backslash path (bash drops the backslashes)", "a relative path", "CRLF and a byte-order mark",
+                "a trailing comma", "cut short", "no settings file", "a directory")
+
+
 def doctor_fails_without_the_guard_hook(pkg, tmp):
     """The table: each settings file and what doctor's check says (run as doctor runs it, no installer per row)."""
     defs = kr_defs(pkg)
     t = table_project(pkg, tmp)
     rows, kit = settings_rows(pkg, tmp, t)
+    if not LINUX:   # Windows: each case forks a few processes, slow there; the rows of paths and bytes, and a sample of the rest
+        rows = [row for row in rows if row[0] in WINDOWS_ROWS or "Windows" in row[0]]
+        expect(len(rows) == len(WINDOWS_ROWS) + 1, "the Windows rows exist: %r" % [row[0] for row in rows])
     (t / ".claude/settings.local.json").write_text(json.dumps(kit), encoding="utf-8")   # never counted: see its row
     got = verdicts(defs, t, [(body, None, None) for label, body, want in rows])
     wrong = ["%s: %r, expected %r" % (label, g, want) for (label, body, want), g in zip(rows, got) if g != want]
@@ -466,16 +477,16 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
     expect(got_missing == "damaged" and got_dir == "damaged", "no guard file (%r) or a folder (%r): the kit's settings do not run it" % (got_missing, got_dir))
     # Which way out: a .uak-new that runs the guard, else a proposal whose result does, else the kit's template, else none.
     team_only = team()
-    pairs = (("a .uak-new with the kit's hooks", dict(new=kit), "nohook new"),
-             ("a .uak-new of {}", dict(new={}), "nohook add"),
-             ("a .uak-new that is not JSON", dict(new="{ x"), "nohook add"),
-             ("a .uak-new with a half merge", dict(new={"hooks": {"PreToolUse": [kit["hooks"]["PreToolUse"][1]]}}), "nohook add"),
-             ("a proposal whose result runs the guard", dict(patched=kit), "nohook patch"),
-             ("a proposal whose result does not", dict(patched=team_only), "nohook add"),
-             ("a .uak-new and a proposal", dict(new=kit, patched=kit), "nohook new"))
-    for label, kw, want in pairs:
-        got = verdict(defs, t, team_only, **kw)
-        expect(got == want, "%s: %r, expected %r" % (label, got, want))
+    pairs = (("a .uak-new with the kit's hooks", (team_only, kit, None), "nohook new"),
+             ("a .uak-new of {}", (team_only, {}, None), "nohook add"),
+             ("a .uak-new that is not JSON", (team_only, "{ x", None), "nohook add"),
+             ("a .uak-new with a half merge", (team_only, {"hooks": {"PreToolUse": [kit["hooks"]["PreToolUse"][1]]}}, None), "nohook add"),
+             ("a proposal whose result runs the guard", (team_only, None, kit), "nohook patch"),
+             ("a proposal whose result does not", (team_only, None, team_only), "nohook add"),
+             ("a .uak-new and a proposal", (team_only, kit, kit), "nohook new"))
+    got = verdicts(defs, t, [case for label, case, want in pairs])
+    wrong = ["%s: %r, expected %r" % (label, g2, want) for (label, case, want), g2 in zip(pairs, got) if g2 != want]
+    expect(not wrong, "the way out:\n  " + "\n  ".join(wrong))
     tpl = t / ".uak/settings/settings.marathon.json"
     keep = tpl.read_bytes()
     for label, data, want in (("no template", None, "damaged"), ("a template without the guard", team(), "damaged"),
@@ -483,11 +494,10 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
         clear(tpl)
         if data is not None:
             tpl.write_text(json.dumps(data), encoding="utf-8")
-        for body, want2 in ((team_only, want), (None, want), ("{", want), (team(disableAllHooks=True), want), (dict(kit, disableAllHooks=True), "disabled")):
-            got = verdict(defs, t, body)
-            expect(got == want2, "%s, settings %r: %r, expected %r" % (label, str(body)[:40], got, want2))
-        got = verdict(defs, t, team_only, new=kit)
-        expect(got == "nohook new", "%s but a .uak-new that runs the guard: name it (%r)" % (label, got))
+        cases = ((team_only, want), (None, want), ("{", want), (team(disableAllHooks=True), want), (dict(kit, disableAllHooks=True), "disabled"))
+        got = verdicts(defs, t, [(body, None, None) for body, w in cases] + [(team_only, kit, None)])
+        expect(got == [w for body, w in cases] + ["nohook new"],
+               "%s: %r (the last: a .uak-new that runs the guard is named)" % (label, got))
     tpl.write_bytes(keep)
     return "%d settings files" % (len(rows) + 15)
 
