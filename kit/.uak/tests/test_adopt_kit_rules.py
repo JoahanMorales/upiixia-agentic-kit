@@ -22,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 from test_hack import resolve_binary
@@ -191,6 +192,24 @@ def the_teams_pr_template_is_not_linted(pkg, tmp):
     return "team template passes, kit's still checked"
 
 
+def plain_install(pkg, tmp, mode):
+    """A real plain install (never adopted), committed."""
+    real = Path(tmp) / ("plain-" + mode)
+    real.mkdir()
+    git(real, "init", "-q", "-b", "main")
+    write(real, "README.md", "# real\n")
+    r = subprocess.run([BASH, str(pkg.parent / "install.sh"), "--mode", mode, "--no-mcp", "--harness", "claude", str(real)],
+                       env=clean_env(), capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=300)
+    expect(r.returncode == 0 and not (real / ".uak/ADOPTED").exists(), "the plain %s install failed: %s" % (mode, r.stderr[-500:]))
+    commit(real, "the kit installed")
+    return real
+
+
+def commit(root, msg):
+    git(root, "add", "-A")
+    git(root, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "-m", msg)
+
+
 def a_plain_install_lints_as_before(pkg, tmp):
     a, b = fixtures(pkg, tmp)
     plain = Path(tmp) / "plain"
@@ -222,6 +241,8 @@ NOENTRY = ("no PreToolUse hook entry whose matcher doctor reads as covering shel
            "or *) runs .uak/bin/guard as the kit wires it")
 MAY = ", so agents' shell commands may run unchecked. "
 ENTRIES = "the PreToolUse hook entries of .uak/settings/settings.{m}.json (the ones whose command runs .uak/bin/guard)"
+# {cmd}: the installer's command, runnable as printed (round 3): the kit clone, --mode for a plain install, none adopted.
+RESTORE = "Restore the kit's files with the installer of the kit clone you installed from, in this folder: {cmd}; then run doctor again"
 # Every line doctor can print about the guard, by the verdict of its check ({m}: the mode; {py}: the Python that runs).
 LINES = {
     "nohook new": PFX + NOENTRY + MAY + 'Put the "hooks" block of .claude/settings.json.uak-new in .claude/settings.json (your own hooks can stay beside the kit\'s)',
@@ -231,15 +252,16 @@ LINES = {
     "json": PFX + "doctor cannot read it as one JSON object" + MAY + "Make it valid JSON ({py} -m json.tool .claude/settings.json names the error) holding " + ENTRIES,
     "disabled": PFX + 'it sets "disableAllHooks", so Claude Code runs none of its hooks and agents\' shell commands are not checked. Remove "disableAllHooks" from .claude/settings.json',
     "both": PFX + 'it sets "disableAllHooks" and ' + NOENTRY + MAY + 'Remove "disableAllHooks" from .claude/settings.json and add ' + ENTRIES,
-    "damaged": PFX + "the kit's .uak/settings/settings.{m}.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either" + MAY
-               + "Restore the kit's files with its installer (bash <kit folder>/install.sh --update . in this folder, <kit folder> being the clone you installed the kit from), then run doctor again",
+    "damaged": PFX + "the kit's .uak/settings/settings.{m}.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either" + MAY + RESTORE,
+    "noguard": PFX + "the kit's .uak/bin/guard is missing or is not a file" + MAY + RESTORE,
     "stopped": "doctor's check that .claude/settings.json runs the guard stopped before its end" + MAY
                + "Run doctor again; if this line stays, compare .claude/settings.json with .uak/settings/settings.{m}.json",
 }
 
 
 def line_rx(template):
-    return re.escape(template).replace(re.escape("{m}"), "(?:sprint|marathon)").replace(re.escape("{py}"), ".+")
+    return (re.escape(template).replace(re.escape("{m}"), "(?:sprint|marathon)").replace(re.escape("{py}"), ".+")
+            .replace(re.escape("{cmd}"), "(?P<cmd>.+)"))
 
 
 def guard_lines(out):
@@ -418,6 +440,13 @@ def settings_rows(pkg, tmp, t):
         ("a comment", "// the kit\n" + kit_text, "json"),
         ("a trailing comma", kit_text[:-2] + ",\n}", "json"),
         ("cut short", kit_text[: len(kit_text) // 2], "json"),
+        # After the object (round 3): only whitespace may follow.
+        ("the object, then text", kit_text + "\nx", "json"),
+        ("two objects", kit_text + kit_text, "json"),
+        ("the object, then a comment", kit_text + "\n// the kit\n", "json"),
+        ("the object, then null", kit_text + " null", "json"),
+        ("the object, then a comma", kit_text + ",", "json"),
+        ("the object, then whitespace only", kit_text + " \r\n\t\n\n", "ok"),
         ("a NaN", kit_text.replace('"timeout": 5', '"timeout": NaN', 1), "json"),
 
         ("5 MB with the guard in it", kit_text[:-2] + "," + " " * (5 << 20) + '"x": 1}', "json"),
@@ -496,7 +525,7 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
     got_dir = verdict(defs, t, kit)
     g.rmdir()
     g.write_bytes(keep)
-    expect(got_missing == "damaged" and got_dir == "damaged", "no guard file (%r) or a folder (%r): the kit's settings do not run it" % (got_missing, got_dir))
+    expect(got_missing == "noguard" and got_dir == "noguard", "no guard file (%r) or a folder (%r): the line says the guard is missing" % (got_missing, got_dir))
     # Which way out: a .uak-new that runs the guard, else a proposal whose result does, else the kit's template, else none.
     team_only = team()
     pairs = (("a .uak-new with the kit's hooks", (team_only, kit, None), "nohook new"),
@@ -521,7 +550,19 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
         expect(got == [w for body, w in cases] + ["nohook new"],
                "%s: %r (the last: a .uak-new that runs the guard is named)" % (label, got))
     tpl.write_bytes(keep)
-    return "%d settings files" % (len(rows) + 15)
+    n = len(rows) + 15
+    if LINUX:   # 1 MB in one string, in lines, in escapes, the wiring after it (round 3: one string of 1 MB took 48 s)
+        rest = len(json.dumps(kit)) + 64
+        for label, body in (("one string of 1 MB", json.dumps(dict({"x": "a" * (1048576 - rest)}, **kit))),
+                            ("1 MB of lines", json.dumps(kit) + "\n" * (1048576 - rest)),
+                            ("1 MB of escapes", json.dumps(dict({"x": "\n" * ((1048576 - rest) // 2)}, **kit)))):
+            expect(1000000 < len(body.encode("utf-8")) <= 1048576, "%s: a file of 1 MB that doctor reads (%d bytes)" % (label, len(body)))
+            t0 = time.monotonic()
+            got = verdict(defs, t, body)
+            took = time.monotonic() - t0
+            expect(got == "ok" and took < 3, "%s: %r in %.1f s (expected 'ok' in under 3 s)" % (label, got, took))
+            n += 1
+    return "%d settings files" % n
 
 
 def follow_add(path, tpl_path, drop_disable=False):
@@ -540,7 +581,21 @@ def one_guard_line(out, want, label):
     g = guard_lines(out)
     expect(len(g) == 1 and g[0][0] == want, "%s: doctor must print the line %r once; it printed %r\n%s" % (label, want, g, out[-1500:]))
     STATE.setdefault("printed", set()).add(g[0][1])
+    STATE.setdefault("kinds", set()).add(want)
     return g[0][1]
+
+
+def restore(pkg, root, want, kind, adopted, mode, kh):
+    """The installer's command of the line, checked against the form expected in this kind of project, run as printed."""
+    line = one_guard_line(doctor(root)[1], want, kind)
+    cmd = re.fullmatch(line_rx(LINES[want]), line[6:]).group("cmd")
+    # The kit clone the installer recorded (a kit that is no Git clone records none: <kit folder>, filled in here as a person would).
+    kq = ('"%s"' % kh if " " in kh else kh) if kh else "<kit folder>"
+    form = "bash %s/install.sh --update ." % kq if adopted else "bash %s/install.sh --mode %s --update ." % (kq, mode)
+    expect(cmd == form, "%s: the command %r, expected %r (the kit clone the installer recorded: %r)" % (kind, cmd, form, kh))
+    r = subprocess.run([BASH, "-c", cmd.replace("<kit folder>", '"%s"' % pkg.parent)], cwd=str(root), env=clean_env(), capture_output=True, text=True, errors="replace",
+                       stdin=subprocess.DEVNULL, timeout=300)
+    expect(r.returncode == 0, "%s: the line's command %r failed: %s %s" % (kind, cmd, r.stdout[-600:], r.stderr[-600:]))
 
 
 def silent(root, label):
@@ -630,20 +685,43 @@ def doctor_ways_out_lead_to_silence(pkg, tmp):
             g = guard_lines(r.stdout)
             expect(len(g) == 1 and g[0][0] == want, "%s: %r\n%s" % (name, g, r.stdout[-1200:]))
             STATE.setdefault("printed", set()).add(g[0][1])
-    # The kit's installer restores its files: doctor then names a way that exists (no longer "damaged").
+            STATE.setdefault("kinds", set()).add(want)
+    # The installer's line, run exactly as printed, in an adopted project, a plain sprint and a plain marathon one (round 3:
+    # a plain install exits 2 without --mode): the guard lost, then silent; the template lost, then the way out it leaves.
     c = Path(tmp) / "damaged"
     shutil.copytree(str(a), str(c), symlinks=True)
-    (c / ".claude/settings.json").write_text(json.dumps(team()), encoding="utf-8")
-    (c / ".uak/settings/settings.marathon.json").unlink()
-    one_guard_line(doctor(c)[1], "damaged", "a copy with no template")
-    git(c, "add", "-A")
-    git(c, "commit", "-q", "-m", "the team's work, the template lost")   # an adopted project's --update compares with HEAD
-    r = subprocess.run([BASH, str(pkg.parent / "install.sh"), "--update", "--no-mcp", "--no-check", "."], cwd=str(c), env=clean_env(),
-                       capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL, timeout=300)
-    expect(r.returncode == 0 and tpl.name in os.listdir(str(c / ".uak/settings")), "the installer's --update failed: %s %s" % (r.stdout[-600:], r.stderr[-600:]))
-    g = guard_lines(doctor(c)[1])
-    expect(len(g) == 1 and g[0][0] in ("nohook new", "nohook patch", "nohook add"), "after the installer, a way out that exists: %r" % g)
-    return "9 ways out followed"
+    sp = plain_install(pkg, tmp, "sprint")
+    ma = plain_install(pkg, tmp, "marathon")
+    for root, mode, adopted in ((c, "marathon", True), (sp, "sprint", False), (ma, "marathon", False)):
+        kind = "adopted" if adopted else "plain " + mode
+        kh = subprocess.run([GIT, "-C", str(root), "config", "--get", "uak.kitHome"], env=clean_env(), capture_output=True, text=True,
+                            stdin=subprocess.DEVNULL, timeout=60).stdout.strip()
+        guard = root / ".uak/bin/guard"
+        # The guard lost (the kit's own settings): the installer's command, then doctor says nothing of the guard.
+        (root / ".claude/settings.json").write_bytes((root / (".uak/settings/settings.%s.json" % mode)).read_bytes().replace(b"\r", b""))
+        guard.unlink()
+        commit(root, "the guard lost")   # an adopted project's --update compares with HEAD
+        restore(pkg, root, "noguard", kind, adopted, mode, kh)
+        silent(root, kind + ", the guard restored")
+        # The template lost, the team's settings without the guard: the command, then the way out it leaves, followed.
+        s2 = root / ".claude/settings.json"
+        s2.write_text(json.dumps(team()), encoding="utf-8")
+        (root / (".uak/settings/settings.%s.json" % mode)).unlink()
+        commit(root, "the template lost")
+        restore(pkg, root, "damaged", kind, adopted, mode, kh)
+        expect((root / (".uak/settings/settings.%s.json" % mode)).is_file(), kind + ": the installer put the template back")
+        g = guard_lines(doctor(root)[1])
+        expect(len(g) == 1 and g[0][0] in ("nohook new", "nohook patch", "nohook add"), "%s: after the installer, a way out that exists: %r" % (kind, g))
+        if g[0][0] == "nohook new":
+            data = json.loads(s2.read_text(encoding="utf-8"))
+            data["hooks"] = json.loads((root / ".claude/settings.json.uak-new").read_text(encoding="utf-8"))["hooks"]
+            s2.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        elif g[0][0] == "nohook add":
+            follow_add(s2, root / (".uak/settings/settings.%s.json" % mode))
+        else:
+            git(root, "apply", "--include=.claude/settings.json", ".uak/adopt/proposed.patch")
+        silent(root, kind + ", the template restored and its way out followed")
+    return "9 ways out followed, the installer's in 3 kinds of project"
 
 
 
@@ -730,13 +808,13 @@ def doctor_lines_have_spanish(pkg, tmp):
     templates = block_templates(pkg)
     # The test's own copy of the lines is doctor's: each line of LINES is one template of the block.
     for kind, t in LINES.items():
-        want = "\u00b7 " + t.replace("{m}", "sample").replace("{py}", "sample")
+        want = "\u00b7 " + t.replace("{m}", "sample").replace("{py}", "sample").replace("{cmd}", "sample")
         expect(want in templates, "doctor does not print the line %r as this test knows it: %r" % (kind, want))
     expect(len(templates) == len(LINES) + 2, "the block prints the %d guard lines and the 2 AGENTS.md WARNs: %r" % (len(LINES), templates))
     expect(len(mine) == len(templates), "workspace.js NOTES holds one row per line of the block: %d rows for %d lines" % (len(mine), len(templates)))
     printed = sorted(as_shown(l) for l in STATE.get("printed", ()))
     if LINUX:
-        expect(len(printed) == len(LINES), "every guard line was printed by doctor in the ways-out case: %r" % printed)
+        expect(STATE.get("kinds") == set(LINES), "every guard line was printed by doctor in the ways-out case: %r" % sorted(STATE.get("kinds", ())))
     a, b = fixtures(pkg, tmp)
     for p in (a, b):
         printed += [as_shown(ln) for ln in doctor(p)[1].splitlines() if ln.startswith("WARN") and "AGENTS" in ln and "AGENTS.kit.md" in ln]
@@ -748,6 +826,10 @@ def doctor_lines_have_spanish(pkg, tmp):
         if " -m json.tool" in l:
             for py in ("/opt/my py (3.8)+[x]/python3", "py", "C:\\Program Files\\Python\\python.exe"):
                 lines.add(re.sub(r"valid JSON \(.+? -m json\.tool", lambda m: "valid JSON (" + py + " -m json.tool", l))
+        if "in this folder: " in l:   # the installer's command: a kit path with a space, none known, an adopted project, no mode known
+            for cmd in ('bash "/home/a b/kit (2)"/install.sh --mode sprint --update .', "bash <kit folder>/install.sh --update .",
+                        "bash C:/kit/install.sh --mode marathon --update .", "bash <kit folder>/install.sh --mode <sprint or marathon> --update ."):
+                lines.add(re.sub(r"in this folder: .+; then run doctor again", lambda m: "in this folder: " + cmd + "; then run doctor again", l))
     hits = {}
     for line in sorted(lines):
         rx, es = shown_in_spanish(rows, line)
@@ -761,10 +843,10 @@ def doctor_lines_have_spanish(pkg, tmp):
         for kept in (".claude/settings.json", ".uak/adopt/proposed.patch", ".claude/settings.json.uak-new", ".uak/AGENTS.kit.md",
                      ".uak/bin/guard", ".uak/settings/settings.marathon.json", ".uak/settings/settings.sprint.json", '"disableAllHooks"',
                      '"hooks"', "Bash|PowerShell", "git apply --include=.claude/settings.json .uak/adopt/proposed.patch",
-                     "bash <kit folder>/install.sh --update .", "Python 3.8", "PreToolUse"):
+                     "Python 3.8", "PreToolUse"):
             if kept in line:
                 expect(kept in es, "%r must stay as it is in the Spanish line: %r" % (kept, es))
-        for cmd in re.findall(r"tr -d '\\r' < \S+ > \.claude/settings\.json|\(.+ -m json\.tool \.claude/settings\.json", line):
+        for cmd in re.findall(r"tr -d '\\r' < \S+ > \.claude/settings\.json|\(.+ -m json\.tool \.claude/settings\.json|(?<=in this folder: ).+(?=; then run doctor again)", line):
             expect(cmd in es, "the whole command stays byte for byte: %r in %r" % (cmd, es))
     expect(len(hits) == len(mine), "each row of mine matches a line of its own: %d of %d" % (len(hits), len(mine)))
     for rx, got in hits.items():
