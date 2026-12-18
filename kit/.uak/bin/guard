@@ -3950,12 +3950,25 @@ json_field() {
 # A backslash in an expanded pattern escapes the next character, as in a literal one.
 P_ESC='[\\"]' P_QQ='\\"' P_BB='\\\\' Q='"' B='\' P_SOH=$'\001'
 json_field_var() { # $1 key, $2 JSON → JF
-  local s=$2 k="\"$1\"" t pre
+  local s=$2 k="\"$1\"" t pre o=
   JF=
   # Bash 3.2 (macOS): its pattern operations are slow and a process is cheap there; awk reads it.
-  [ "${BASH_VERSINFO[0]}" -ge 4 ] || { JF=$(printf '%s' "$s" | json_field "$1"); return 0; }
-  if [ "${#s}" -gt 4096 ]; then JF=$(printf '%s' "$s" | json_field "$1"); return 0; fi
-  case "$s" in *$P_SOH*) JF=$(printf '%s' "$s" | json_field "$1"); return 0;; esac
+  [ "${BASH_VERSINFO[0]}" -ge 4 ] || o=1
+  [ "${#s}" -le 4096 ] || o=1
+  case "$s" in *$P_SOH*) o=1;; esac
+  if [ -n "$o" ]; then
+    [ "$1" = command ] || { JF=$(printf '%s' "$s" | json_field "$1"); return 0; }
+    # The command is read only from an awk that ended well and wrote its whole line (json_field prints the value and
+    # a newline; for a payload with no such key nothing, and it exits 0); else refused under every bash. Why (amend
+    # of UAK-377, run 50253634437): an empty command is allowed, so a failing awk let every command through, on bash
+    # 3.2 always and on any bash past 4096 bytes (main let git push --force through with 5,000 characters of comment).
+    o=$(printf '%s' "$s" | json_field "$1" && printf .)
+    case "$o" in
+      *"$NL".) JF=${o%"$NL".}; while :; do case "$JF" in *"$NL") JF=${JF%"$NL"};; *) break;; esac; done; return 0;;
+      .) case "$s" in *"$k"*) ;; *) return 0;; esac;;
+    esac
+    block "the guard could not read this command (the awk that reads the hook's payload failed or wrote no whole line), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
+  fi
   case "$s" in *"$k"*) ;; *) return 0;; esac
   s=${s#*"$k"}
   # As sub(/^[[:space:]]*:[[:space:]]*"/): all of it or nothing.
