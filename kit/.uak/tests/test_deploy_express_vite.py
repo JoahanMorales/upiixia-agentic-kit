@@ -80,7 +80,7 @@ def monorepo(r, name, start=True, health=HEALTH, web=True, root=None, history=Fa
 
 # What `--write` puts in .dockerignore for every stack. Docker matches a pattern from the project root, so `.env` leaves
 # server/.env in the image (UAK-342, review): the .env and node_modules patterns are `**/`.
-IGNORE = [".git", "**/.env", "**/.env.*", "!**/.env.example", ".venv", "**/node_modules", "**/__pycache__", ".uak-env", "*-wt"]
+IGNORE = [".git", ".env", "**/.env", "**/.env.*", "!**/.env.example", ".venv", "**/node_modules", "**/__pycache__", ".uak-env", "*-wt"]
 
 
 def cmd_of(dockerfile):
