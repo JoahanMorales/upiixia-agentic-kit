@@ -63,11 +63,14 @@
 # cd ~/proj && npm test | tail -3 39.3, then 37.0 ms (a part that starts no place is skipped at once); cat ~/.ssh/id_rsa
 # 68.4, then 70.8 ms. About 1.4 ms of it is bash parsing the longer function on every call (main: 23.0 ms).
 gr_credential_paths_full() {
-  local t c c0 c1 b cands cand np s n k j pi pc e kind ep ec ok dotok last nm val starts
-  local W gr_l gr_q gr_qx gr_n gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en
-  local gr_ifs=$IFS T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
-  local gr_stage gr_v1 gr_s1= gr_s1c= gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
-  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf gr_fx= gr_asg= gr_rd= gr_capwhy gr_cap=2000 gr_k gr_dl gr_late gr_s1x= gr_hp= gr_hpd= gr_sn
+  # Run only by guard_rule_credential_paths past its stage 0 (it=1; v, gr_hv, gr_f, gr_nc, gr_snd, gr_cd0, r, x and w
+  # are its locals): called any other way it has no command to read, and fails (the guard refuses).
+  [ "${it:-}" = 1 ] || return 1
+  local t= c= c0= c1= b= cands= cand= np= s= n= k= j= pi= pc= e= kind= ep= ec= ok= dotok= last= nm= val= starts=
+  local W= gr_l= gr_q= gr_qx= gr_n= gr_why= gr_base= gr_sb= gr_cx= gr_ls=1 gr_bulk= gr_ek= gr_gc= gr_want= gr_skip= gr_ev= gr_e2= en=
+  local gr_ifs=$IFS T=$'\t' gr_wl= gr_dg= gr_place= gr_label= gr_anc= gr_code= gr_i= gr_lbl= gr_cc=
+  local gr_stage= gr_v1= gr_s1= gr_s1c= gr_bs= gr_mc= gr_sshi= gr_bk=0 gr_lv= gr_first= gr_ak=
+  local gr_seg= gr_y= gr_z= gr_tl='~' gr_rw= gr_me= gr_trf= gr_fx= gr_asg= gr_rd= gr_capwhy= gr_cap=2000 gr_k= gr_dl= gr_late= gr_s1x= gr_hp= gr_hpd= gr_sn=
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
