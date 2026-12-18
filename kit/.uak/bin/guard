@@ -2711,7 +2711,7 @@ guard_rule_credential_paths() {
   local W gr_l gr_q gr_qx gr_n gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
   local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
   local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
-  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf gr_snd= gr_fx= gr_asg= gr_rd= gr_capwhy gr_cap=2000 gr_k gr_dl gr_late gr_s1x= gr_hp= gr_hpd=
+  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf gr_snd= gr_fx= gr_asg= gr_rd= gr_capwhy gr_cap=2000 gr_k gr_dl gr_late gr_s1x= gr_hp= gr_hpd= gr_sn
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
@@ -3147,7 +3147,7 @@ guard_rule_credential_paths() {
         # stage 2 NAME=VALUE of the command its value, a name set by for, read, select or printf -v, and a substitution,
         # any name (at the start of a word, the home folder too), any other stays as text; in stage 1 any name is any
         # text, and a text that assigns a name sends it to stage 2. Each variable is counted.
-        x= r=$w gr_lv=
+        x= r=$w gr_lv= gr_sn=' '
         while case $r in *'$'*) true;; *) false;; esac; do
           gr_k=$((gr_k + 1)); [ "$gr_k" -le $((gr_cap * 32)) ] || { [ "$gr_stage" = 2 ] || { gr_why=1; break; }; block "$gr_capwhy"; }
           gr_z=${r%%'$'*}; x=$x$gr_z; r=${r:$((${#gr_z} + 1))}
@@ -3170,7 +3170,10 @@ guard_rule_credential_paths() {
               else
                 # A look reads all the command: one part per 64 characters of it.
                 gr_k=$((gr_k + ${#gr_wl} / 64)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
-                case $gr_wl in
+                # A name looked up again in the same word (PATH=$HOME/bin:$PATH) is any text: its value may name itself.
+                case $gr_sn in *" $nm "*) gr_y=1;; *) gr_y= gr_sn="$gr_sn$nm ";; esac
+                case $gr_y:$gr_wl in
+                  1:*) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;;
                   *[[:space:]]"$nm="*) val=${gr_wl%%[[:space:]]"$nm="*}; val=${gr_wl:$((${#val} + ${#nm} + 2))}; r=${val%%[[:space:]]*}$r;;
                   *[[:space:]]for[[:space:]]"$nm"[[:space:]]*|*[[:space:]]select[[:space:]]"$nm"[[:space:]]*|*-v[[:space:]]"$nm"[[:space:]]*) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;;
                   *) if [ -n "$gr_rd" ]; then [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1
