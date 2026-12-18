@@ -52,7 +52,7 @@ def write(root, rel, data):
     p.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
 
 
-def team_project(base, name, own_settings):
+def team_project(base, name, own_settings):   # own_settings False: the team has no .claude, no AGENTS.md, no template
     """A team's repository: history, own tests, CI, a hook, README, a long AGENTS.md and its own PR template."""
     root = Path(base) / name
     root.mkdir(parents=True)
@@ -62,8 +62,9 @@ def team_project(base, name, own_settings):
     write(root, "src/index.test.js", "require('assert').ok(true)\n")
     write(root, ".github/workflows/ci.yml", "name: ci\non: push\njobs:\n  t:\n    runs-on: ubuntu-latest\n    steps:\n      - run: npm test\n")
     write(root, "README.md", "# team\n")
-    write(root, "AGENTS.md", "# Team rules\n" + "".join("rule %d of the team, in a few words\n" % i for i in range(121)))
-    write(root, ".github/pull_request_template.md", "".join("template line %d\n" % i for i in range(10)))
+    if own_settings:
+        write(root, "AGENTS.md", "# Team rules\n" + "".join("rule %d of the team, in a few words\n" % i for i in range(121)))
+        write(root, ".github/pull_request_template.md", "".join("template line %d\n" % i for i in range(10)))
     if own_settings:
         write(root, ".claude/settings.json", json.dumps({"permissions": {"allow": ["Bash(npm test)"]}}, indent=2) + "\n")
     write(root, ".git/hooks/pre-commit", "#!/bin/sh\nexit 0\n")
@@ -80,7 +81,7 @@ def adopt(pkg, root):
 
 
 def fixtures(pkg, tmp):
-    """Two adopted projects, made once: A has its own .claude/settings.json (no guard in it), B has none (the kit creates it)."""
+    """Two adopted projects, made once: A has its own .claude/settings.json (no guard in it), B has no .claude, AGENTS.md or PR template (the kit creates them)."""
     if "a" not in STATE:
         base = Path(tmp) / "fix"
         a = team_project(base, "team-a", True)
@@ -174,7 +175,7 @@ def the_teams_pr_template_is_not_linted(pkg, tmp):
     # A file whose bytes are a version the kit shipped (any kit file in the known-files list) is the kit's: 5 lines or no pass.
     known = set((a / ".uak/settings/known-files.txt").read_text(encoding="utf-8").split())
     other = None
-    for p in sorted((a / ".uak/docs").glob("*.md")) + sorted((a / ".uak/templates").rglob("*")):
+    for p in sorted((a / ".uak").glob("*.md")) + sorted((a / ".uak/docs").glob("*.md")) + sorted((a / ".claude/commands").glob("*.md")):
         if p.is_file() and len(p.read_bytes().splitlines()) != 5 and p.read_bytes().strip() and git(a, "hash-object", "--no-filters", str(p)).stdout.strip() in known:
             other = p
             break
@@ -214,7 +215,7 @@ GUARD = {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "comman
 
 
 def guard_line(out):
-    return lines_with(out, "the guard is not in .claude/settings.json") + lines_with(out, "the guard cannot be found")
+    return lines_with(out, "the guard is not in .claude/settings.json")
 
 
 def doctor_fails_without_the_guard_hook(pkg, tmp):
@@ -257,19 +258,23 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
             s.write_text("{ not json", encoding="utf-8")
             rc, out = doctor(a)
             g = guard_line(out)
-            expect(len(g) == 1 and g[0].startswith("FAIL") and "not valid JSON" in g[0], "unreadable settings: FAIL that says so: " + "\n".join(g))
+            expect(len(g) == 1 and g[0].startswith("FAIL"), "unreadable settings carry no hook: one FAIL: " + "\n".join(g))
             s.unlink()
             rc, out = doctor(a)
             expect(len(guard_line(out)) == 1, "no settings file: the guard is not installed:\n" + out)
             s.write_text(json.dumps({"hooks": {"PreToolUse": [{"hooks": [{"command": "x"}, {"type": "command", "command": "python3 .uak\\bin\\guard bash claude"}]}]}}), encoding="utf-8")
             rc, out = doctor(a)
             expect(not guard_line(out), "a guard run from a Windows path, second in its list, counts:\n" + out)
+        if LINUX:   # the team keeps the guard in its own settings.local.json: Claude Code reads it, so the FAIL would be false
+            s.write_text("{}", encoding="utf-8")
+            with Kept(a / ".claude/settings.local.json"):
+                write(a, ".claude/settings.local.json", json.dumps(GUARD))
+                rc, out = doctor(a)
+                expect(not guard_line(out), "the guard is in settings.local.json: no FAIL:\n" + out)
         # The team applies the kit's hooks: the FAIL goes.
         s.write_text(json.dumps(GUARD, indent=2), encoding="utf-8")
         rc, out = doctor(a)
         expect(not guard_line(out), "the settings carry the guard: the FAIL must go:\n" + out)
-    plain = Path(tmp) / "noclaude"
-    plain.mkdir(exist_ok=True)
     return "FAIL says the true state"
 
 

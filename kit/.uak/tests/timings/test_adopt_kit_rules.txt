@@ -1,0 +1,4 @@
+# measured 2026-12-17 on the author's machine (no CI run yet)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maximum linux 19.7 s (local, 6 cores shared); windows not measured: an estimate of 7x the Linux time (two adoptions and about ten doctor runs, each slower there); macOS not measured: the Linux rule
+ci 25
+windows 140
