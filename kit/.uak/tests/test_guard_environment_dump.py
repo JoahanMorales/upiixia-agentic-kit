@@ -625,12 +625,13 @@ _R6_LINE = ["bash -c env <<EOF" + NL + "set -e" + NL + "EOF", "env; bash <<EOF" 
 _R6_LINE_PROC = ["cat environ; bash <<EOF" + NL + "cd /proc/self" + NL + "EOF"]
 # A long command with a shell's name and a refused body: each part read once (a second read of the whole was
 # quadratic: 100,000 characters took 10.5 s on the review's machine), and a body with no word the rule reads costs
-# nothing. Bounds as the guard without this rule takes for the same command, the best of 3 of each (measured on an
-# 8 GB ARM board: 1.5, 1.2 and 1.5 times; the quadratic read 16, 2.2 and 7 times; every body read 2.2 times, the line
-# of 3000 commands read 4.7 times). Linux only.
+# nothing. Bounds as the guard without this rule takes for the same command, the best of 5 of each (no count of work
+# was found that the rule does not pay for on every call, so time it is, with room for a shared runner). Measured, with
+# the rule / the regression: on an 8 GB ARM board 1.5 / 16 (the quadratic cut), 1.2 / 2.5 (every body read; on CI
+# 1.4 with a body of plain lines), 1.5 / 7 (the quadratic cut; 4.7 the line of 3000 commands read). Linux only.
 _R6_H = "bash <<EOF" + NL + "env" + NL + "EOF" + NL
-_R6_COST = [(_R6_H + "echo " + "x" * 60000, 4.0), (_R6_H + "cat <<X" + NL + ("echo a" + NL) * 15000 + "X", 1.7),
-            (_R6_H + "true; " * 3000, 3.0)]
+_R6_COST = [(_R6_H + "echo " + "x" * 60000, 4.0),
+            (_R6_H + "cat <<X" + NL + ("echo \"a b\" 'c' d" + NL) * 10000 + "X", 2.0), (_R6_H + "true; " * 3000, 3.0)]
 
 
 def guard_copy(r, name, without=False):
@@ -792,7 +793,7 @@ def environment_dumps_are_refused(r):
             src = r.scratch / ("t377-cost6-%d.json" % i)
             src.write_bytes(payload(cmd).encode("utf-8"))
             best = {}
-            for _ in range(3):
+            for _ in range(5):
                 for k in (g, w):
                     t = time.monotonic()
                     got = r.run([r.bash, "-c", 'exec bash "$1" bash claude < "$2"', "_", k.as_posix(), src.as_posix()],
