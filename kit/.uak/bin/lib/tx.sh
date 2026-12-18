@@ -257,8 +257,18 @@ mutate() {
 }
 transaction() {
   ATTEMPT=0
+  # UAK-441: a time budget, read only between attempts (an attempt that started always finishes). Why (autopsy of
+  # 2026-12-16, 31 agents on one claims branch): 25 commands were killed by their harness's time limit in the middle of
+  # a transaction and 11 gave up after 30 attempts and 650 to 2,559 s each. SECONDS: since this command began (bash).
+  # `[ -gt ]` reads the budget as decimal (0300 is 300; `$(( ))` would read it as octal).
+  local tx_budget=${UAK_TX_SECONDS:-} tx_t0=0 tx_last=0 tx_q= tx_again= tx_shown=
+  if [ -z "$tx_budget" ]; then
+    tx_budget=0
+    [ -z "${CLAUDECODE:-}${CODEX_SESSION_ID:-}${CODEX_VERSION:-}${CODEX_SANDBOX:-}${CODEX_THREAD_ID:-}${CODEX_HOME:-}${UAK_HARNESS:-}" ] || tx_budget=100
+  fi
+  case "$tx_budget" in *[!0-9]*|??????????*) die "UAK_TX_SECONDS takes whole seconds, 0 to 999999999 (0: no budget).";; esac
   while :; do
-    ATTEMPT=$((ATTEMPT + 1)); HANDOVER_ENV_WT=
+    ATTEMPT=$((ATTEMPT + 1)); HANDOVER_ENV_WT= tx_t0=$SECONDS
     # A retry runs on a fresh clock too. Why (Hacktoberfest, slow Wi-Fi): a lock committed after 36 min of retries
     # carried the first attempt's time, already expired, and a second reviewer took the same SHA.
     [ "$ATTEMPT" -eq 1 ] || clock_now
@@ -326,7 +336,8 @@ transaction() {
       UAK_CODE=push-failed gitfail "push failed; the claim was not confirmed. $(tail -n 2 "$TXROOT/push")$push_hint"
     fi
     # Why: another valid push means redo from the new remote and revalidate, not give up.
-    [ "${QUIET:-no}" = yes ] || say "RETRY $CMD $ID | remote contention; refetch and revalidate" >&2
+    tx_last=$((SECONDS - tx_t0))
+    [ "${QUIET:-no}" = yes ] || say "RETRY $CMD${ID:+ $ID} | attempt $ATTEMPT, $SECONDS s | remote contention; refetch and revalidate" >&2
     previous_tip=$(git -C "$TX" rev-parse HEAD^ 2>/dev/null || true)
     remote_tip=$(git -C "$TX" ls-remote origin refs/heads/claims 2>/dev/null | awk '{print $1; exit}')
     [ -z "$remote_tip" ] || [ "$remote_tip" != "$previous_tip" ] || gitfail "push rejected without remote progress; check permissions/protection."
@@ -335,6 +346,28 @@ transaction() {
     # needed 14 attempts and a checkpoint 8, because everybody refetched and pushed at the same instant.
     backoff_cap=$((250 * (1 << (ATTEMPT > 4 ? 4 : ATTEMPT - 1)))); backoff=$((RANDOM % backoff_cap + 50))
     sleep "$((backoff / 1000)).$(printf '%03d' $((backoff % 1000)))" 2>/dev/null || sleep 1
+    # The next attempt would end past the budget if it lasts as long as this one: stop before it. Nothing was pushed;
+    # the clones go with the temp dir (cleanup, on exit). The command as given (UAK_GIVEN_ARGS, kept where uak starts):
+    # each argument the one cleaner leaves as it is, then as `printf %q` writes it under LC_ALL=C (printable ASCII,
+    # any other byte as $'\NNN'), so it runs again byte for byte; else the command is not printed at all.
+    if [ "$tx_budget" -gt 0 ] && [ "$((SECONDS + tx_last))" -gt "$tx_budget" ]; then
+      tx_again= tx_shown=no
+      [ -z "${UAK_GIVEN_ARGS[0]+x}" ] || ! . "$UAK_BIN/lib/untrusted.sh" 2>/dev/null || tx_shown=yes
+      for tx_q in ${UAK_GIVEN_ARGS[@]+"${UAK_GIVEN_ARGS[@]}"}; do
+        [ "$tx_shown" = yes ] || break
+        [ "$(printf '%s' "$tx_q" | uak_clean 0 2>/dev/null)" = "$tx_q" ] || { tx_shown=hidden; break; }
+        printf -v tx_q '%q' "$tx_q"; tx_again="$tx_again $tx_q"
+      done
+      case $tx_shown in
+        yes) tx_shown="again: bash .uak/bin/uak$tx_again";;
+        hidden) tx_shown="again, as you typed it (not printed here: an argument holds a character a terminal hides).";;
+        *) tx_shown="again, as you typed it.";;
+      esac
+      tx_q=attempts; [ "$ATTEMPT" -ne 1 ] || tx_q=attempt
+      result_code contention
+      say "RETRY-LATER $CMD${ID:+ $ID} | $ATTEMPT $tx_q in $SECONDS s, the claims branch moved under each one; nothing was written. Run the same command $tx_shown" >&2
+      exit 75
+    fi
     # The next loop starts from a fresh clone of the new remote: IDs, leases and overlaps are revalidated.
   done
 }

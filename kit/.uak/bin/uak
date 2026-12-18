@@ -67,6 +67,9 @@ BASE=${UAK_BASE:-main}
 AGENT=${UAK_AGENT:-}
 HUMAN=${UAK_HUMAN:-}
 ROOT= TX= TXROOT= NOW= HANDOVER_ENV_WT=
+# uak-region:begin given-args · the command as given, before any shift: lib/tx.sh transaction prints it to run again (UAK-441)
+UAK_GIVEN_ARGS=(${1+"$@"})  # ${1+…}: bash 3.2 under set -u with no argument
+# uak-region:end given-args
 # uak-region:begin json-after-command
 # UAK-302: `uak next --json` is `uak --json next`. Only next, status, digest (strict flags, no free text) and only a lone last --json:
 # not after `--`, not the value of --task, not with another --json or --json=… before it. Anything else is what it was (the child of json_run too).
@@ -151,6 +154,9 @@ DONE_TEXT= DECISION_TEXT= WHY_TEXT= FAILS_TEXT= COMMANDS_TEXT=
 # uak-region:begin extend-args (UAK-278: lib/plan.sh extend_args reads and checks --add and --why before any Git; the ID goes on)
 EXTEND_ID= EXTEND_ADD= EXTEND_WHY=; [ "$CMD" != extend ] || { extend_args "$@"; set -- ${EXTEND_ID:+"$EXTEND_ID"}; }
 # uak-region:end extend-args
+# uak-region:begin allow-until-args (UAK-447: allow --until TIME [ZONE]|none --reason TEXT moves the freeze of every task; uak-coordination coord_allow_mutate)
+ALLOW_UNTIL= ALLOW_ZONE= ALLOW_EPOCH=; [ "$CMD" != allow ] || { coord_allow_mutate --args "$@"; [ -z "$ALLOW_UNTIL" ] || set -- --in-flight; }
+# uak-region:end allow-until-args
 case "$CMD" in
   # `uak status HACK-005` was the 2nd most common uak error at Reap (8 times): accept the ID positionally.
   status) if [ "$#" -gt 0 ] && valid_id "$(norm_id "$1")"; then ID=$(norm_id "$1"); shift; fi;;
