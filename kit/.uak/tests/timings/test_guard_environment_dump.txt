@@ -1,7 +1,4 @@
-# measured 2026-12-17 50202235947
-# UAK-377 round 6, estimated: run 50225484731 (tip dc53db601) measured linux about 57 s for 3391 guard calls and
-# windows about 147 s; the round-6 rows run on Linux only, on one path, and take Linux to 3614 calls (x 1.066: 60.8 s)
-# plus 18 timed calls of long commands (about 2.5 s), x 1.25 rounded up: ci 80; Windows runs no new call: windows 226
-# stays. To be rewritten by scripts/ci_timings.py from the run of this tip if test_ci_timings asks.
-ci 80
-windows 226
+# measured 2026-12-18 50241820095
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 90.2 s (50241820095), windows 181.1 s (50241820095); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (80)
+ci 113
+windows 227
