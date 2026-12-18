@@ -359,12 +359,12 @@ def the_gate_patterns_are_exact(r, d):
     text = (r.package / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8")
     samples = {
         "elige el piloto": "choose the pilot: Pilot-Paths is - on main, so a plan may write anywhere in the repository",
-        "aplica o descarta las propuestas": "apply or drop the adoption's proposals: .uak/adopt/proposed.patch still applies to your files, so none was applied",
+        "todavía se aplica": "apply or drop the adoption's proposals: .uak/adopt/proposed.patch still applies to your files, so none was applied",
         "en rojo en HEAD": "your own check is red on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green",
         "no está verificada en HEAD": "your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green",
         "son un borrador": "the team's issues are a draft, not a plan: .uak/adopt/issues-plan.md; a person fills it and publishes it with bash .uak/bin/uak plan .uak/adopt/issues-plan.md",
         "importa los": "import the team's issues: bash .uak/bin/uak adopt issues",
-        "demasiado grande": "apply or drop the adoption's proposals: .uak/adopt/proposed.patch (too large to check), so it is not known whether it was applied",
+        "para comprobarlo": "apply or drop the adoption's proposals: .uak/adopt/proposed.patch (too large to check), so it is not known whether it was applied",
     }
     patterns = {}
     for key, sample in samples.items():
