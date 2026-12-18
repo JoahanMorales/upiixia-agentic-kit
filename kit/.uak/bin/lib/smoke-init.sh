@@ -26,7 +26,10 @@ smoke_newline_name() {
 smoke_detect() {
   local out= stack= run= path= entry=
   ! smoke_newline_name || return 1
+  # deploy refuses a start file with a character it will not put in a command (UAK-342): say it, never run it.
   out=$(cd "$ROOT" && bash .uak/bin/deploy 2>/dev/null | tr -d '\r') || return 1
+  case "$out" in *'DEPLOY refused: '*)
+    printf 'SMOKE_REFUSED: %s\n' "$(printf '%s\n' "$out" | sed -n 's/^DEPLOY refused: //p' | head -n 1)" >&2; return 1;; esac
   stack=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY \([a-z][a-z-]*\) · target .*/\1/p' | head -n 1)
   path=$(printf '%s\n' "$out" | sed -n 's/^DEPLOY .* · health \(\/[^ ]*\)$/\1/p' | head -n 1)
   case "$stack" in

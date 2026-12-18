@@ -25,7 +25,33 @@ name=$(basename "$root" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-\n' '-' | sed 's/--*/-/
 has() { grep -qs "$1" "$2"; }
 py=no; [ -f pyproject.toml ] && py=yes
 uvlock=no; [ -f uv.lock ] && uvlock=yes
-stack= port=8000 health= notes=
+stack= port=8000 health= notes= healthnote= PY=
+pyfiles() { find . -maxdepth 3 -name '*.py' -not -path './.*' -not -path '*/node_modules/*' -not -path '*/venv/*' \
+  -not -path '*/tests/*' -not -path '*/test/*' -not -name 'test_*' -not -name '*_test.py' -not -path './*-wt/*' 2>/dev/null; }
+servers() { # rank PATH per stdlib server file; a case inside $(...) trips Bash 3.2's parser, so it lives here
+  pyfiles | while IFS= read -r f; do
+    grep -qsE '(http\.server|wsgiref|socketserver)' "$f" && grep -qs '__main__' "$f" || continue
+    case "$f" in ./server.py) r=1;; ./*/server.py) r=2;; */server.py) r=3;; */__main__.py) r=4;; *) r=5;; esac
+    printf '%s %s\n' "$r" "${f#./}"
+  done
+}
+stdlib_here() { [ -n "$(servers | head -n 1)" ]; }
+# express_in FILE: 0 when FILE lists express in its dependencies. A file that is not JSON is said, never guessed at
+# (without a Python the word alone decides). devDependencies do not count: an image runs the production ones.
+express_in() {
+  local rc=0 c=
+  [ -f "$1" ] && has '"express"' "$1" || return 1
+  [ -n "${PY-}" ] || for c in python3 python; do "$c" -c 'import sys' >/dev/null 2>&1 && { PY=$c; break; }; done
+  [ -n "$PY" ] || return 0
+  "$PY" -c 'import json, sys
+try:
+    d = json.load(open(sys.argv[1], encoding="utf-8-sig"))
+except Exception:
+    sys.exit(2)
+sys.exit(0 if isinstance(d, dict) and isinstance(d.get("dependencies"), dict) and "express" in d["dependencies"] else 1)' "$1" || rc=$?
+  [ "$rc" != 2 ] || printf 'DEPLOY: %s could not be read as JSON, so it was not used to look for Express.\n' "$1"
+  return "$rc"
+}
 if [ "$py" = yes ] && has fastapi pyproject.toml; then
   stack=fastapi; [ -f web/package.json ] && stack=fastapi-react
   health=$(grep -rhoE '@app\.get\("(/api)?/health[a-z]*"' app 2>/dev/null | head -n 1 | sed 's/.*("//; s/"$//')
@@ -43,21 +69,32 @@ elif [ -f go.mod ]; then
   main=$(find cmd -maxdepth 2 -name main.go 2>/dev/null | head -n 1); main=${main%/main.go}; [ -n "$main" ] || main=.
 elif [ -f pom.xml ] || [ -f build.gradle ] || [ -f build.gradle.kts ]; then stack=spring; port=8080
 elif [ -f app.json ] && has '"expo"' app.json; then stack=expo
-elif [ -f server/package.json ] && has '"express"' server/package.json; then stack=express sdir=server
+elif ! stdlib_here && express_in server/package.json; then stack=express sdir=server
 elif [ -f package.json ] && has '"vite"' package.json; then stack=vite
-elif [ -f package.json ] && has '"express"' package.json; then stack=express sdir=.
+elif ! stdlib_here && express_in package.json; then stack=express sdir=.
 fi
 # Express (UAK-342): the server is in server/ (else the root); a Vite app in web/ makes it express-vite. Its start is
-# scripts.start (run as npm start), else node and its main. A file name that is not plain is shown and never put in the
-# Dockerfile or a shell (runsafe=no). Why: a monorepo with workspaces server and web got "no known stack here".
-runsafe=yes dignore=
+# scripts.start (run as npm start), else node and its main. A stack deploy knew before stays ahead (python-stdlib, root
+# vite). Every sentence below is true or says it is a guess: a route found in a file may be mounted under a prefix.
+# A start file name that is not plain is refused in both modes, shown cleaned and bounded, never put in a shell.
+runsafe=yes needbuild=no buildrun=
+clean() { printf '%s' "$1" | tr -c 'A-Za-z0-9_./-' '?' | cut -c 1-80; }
+hfiles() { find "$sdir" \( -name node_modules -o -name web -o -name .git -o -name .uak -o -name dist -o -name build -o -name test \
+  -o -name tests -o -name __tests__ \) -prune -o -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.cjs' -o -name '*.ts' \) \
+  ! -name '*.test.*' ! -name '*.spec.*' -print 2>/dev/null | LC_ALL=C sort; }
 case "$stack" in express)
   [ -f web/package.json ] && has '"vite"' web/package.json && stack=express-vite
-  port=3000 dignore=server/node_modules
+  port=3000
   pj=$sdir/package.json; [ "$sdir" != . ] || pj=package.json
   sscript=$(sed -n 's/.*"start"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pj" | head -n 1)
+  sbuild=$(sed -n 's/.*"build"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pj" | head -n 1)
+  if [ "$sdir" = . ]; then buildrun='npm run build'; else buildrun="npm --prefix $sdir run build"; fi
   if [ -n "$sscript" ]; then
     if [ "$sdir" = . ]; then run='npm start'; else run="npm --prefix $sdir start"; fi; entry=$pj
+    for w in nodemon ts-node-dev --env-file --watch .env; do
+      case "$sscript" in *"$w"*) notes="$notes
+- scripts.start of $pj uses $w, a development tool or an .env loader: a host runs the built server and takes variables from its dashboard"; break;; esac
+    done
   else
     main=$(sed -n 's/.*"main"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$pj" | head -n 1); main=${main#./}
     [ -n "$main" ] || main=$(for f in index.js server.js app.js; do [ -f "$sdir/$f" ] && { printf '%s' "$f"; break; }; done)
@@ -65,30 +102,49 @@ case "$stack" in express)
       if [ "$sdir" = . ]; then entry=$main; else entry=$sdir/$main; fi
       run="node $entry"
       case "$entry" in ''|-*|*[!A-Za-z0-9_./-]*) runsafe=no;; esac
+      [ "${#entry}" -le 200 ] || runsafe=no
+      if [ "$runsafe" = yes ] && [ ! -f "$entry" ]; then
+        if [ -n "$sbuild" ]; then needbuild=yes
+        else notes="$notes
+- the start file $entry was not found and $pj has no build script: add scripts.start, or a build that makes it"; fi
+      fi
     else
       run="npm --prefix $sdir start"; [ "$sdir" != . ] || run='npm start'; entry=$pj
       notes="$notes
 - add \"start\" to scripts in $pj (or \"main\"): deploy found no command that starts the server"
     fi
   fi
+  [ "$stack" != express-vite ] || notes="$notes
+- the server must serve web/dist (the image builds and ships it; nothing else serves it)"
+  for f in pnpm-lock.yaml yarn.lock "$sdir/pnpm-lock.yaml" "$sdir/yarn.lock"; do
+    [ -f "$f" ] && { notes="$notes
+- $f found: the Dockerfile installs with npm; adapt it to your package manager"; break; }
+  done
   hre="[\"'\`](/api)?/health[a-z]*[\"'\`]"
-  health=$(grep -rhoE --include='*.js' --include='*.mjs' --include='*.cjs' --include='*.ts' --exclude-dir=node_modules \
-    --exclude-dir=web --exclude-dir=.git --exclude-dir=.uak "$hre" "$sdir" 2>/dev/null | head -n 1 | tr -d "\"'\`")
-  grep -rqsE --include='*.js' --include='*.mjs' --include='*.cjs' --include='*.ts' --exclude-dir=node_modules \
-    --exclude-dir=web --exclude-dir=.git --exclude-dir=.uak 'process\.env\.PORT' "$sdir" || notes="$notes
+  hits=$(hfiles | while IFS= read -r f; do
+    grep -oE "$hre" "$f" 2>/dev/null | while IFS= read -r m; do printf '%s:%s\n' "${f#./}" "$(printf '%s' "$m" | tr -d "\"'\`")"; done
+  done)
+  hl=$(printf '%s\n' "$hits" | grep -E ':/api/health[a-z]*$' | head -n 1)
+  [ -n "$hl" ] || hl=$(printf '%s\n' "$hits" | grep -E ':/health[a-z]*$' | head -n 1)
+  if [ -n "$hl" ]; then
+    health=${hl##*:}
+    case "$health" in /api/*) ;; *)
+      mounted=$(hfiles | while IFS= read -r f; do grep -qsE "\.use\([[:space:]]*[\"'\`]/[^\"'\`]" "$f" && { echo y; break; }; done)
+      [ -z "$mounted" ] || healthnote="health path $health found in $(clean "${hl%:*}"); a router mounted under a prefix would change it: check"
+      [ -z "$healthnote" ] || notes="$notes
+- $healthnote";;
+    esac
+  fi
+  [ -n "$(hfiles | while IFS= read -r f; do grep -qs 'process\.env\.PORT' "$f" && { echo y; break; }; done)" ] || notes="$notes
 - make the server listen on process.env.PORT (0.0.0.0): the host sends traffic to \$PORT";;
 esac
+if [ "$runsafe" = no ]; then
+  printf 'DEPLOY refused: the server file %s%s has a character outside A-Z a-z 0-9 _ . / - (or is over 200 characters), so it is never put into a Dockerfile or a shell command. Rename it, or add scripts.start to its package.json.\n' \
+    "$(clean "$entry")" "$([ "${#entry}" -le 80 ] || printf ' (first 80 characters)')"
+  exit 1
+fi
 # Plain Python (UAK-183): a standard-library server, run as `python3 -m <pkg>.server` or `python3 server.py`. Why (QA
 # round C): deploy said "no known stack" for one, and the agent hand-wrote a Dockerfile that copied a missing web/.
-pyfiles() { find . -maxdepth 3 -name '*.py' -not -path './.*' -not -path '*/node_modules/*' -not -path '*/venv/*' \
-  -not -path '*/tests/*' -not -path '*/test/*' -not -name 'test_*' -not -name '*_test.py' -not -path './*-wt/*' 2>/dev/null; }
-servers() { # rank PATH per stdlib server file; a case inside $(...) trips Bash 3.2's parser, so it lives here
-  pyfiles | while IFS= read -r f; do
-    grep -qsE '(http\.server|wsgiref|socketserver)' "$f" && grep -qs '__main__' "$f" || continue
-    case "$f" in ./server.py) r=1;; ./*/server.py) r=2;; */server.py) r=3;; */__main__.py) r=4;; *) r=5;; esac
-    printf '%s %s\n' "$r" "${f#./}"
-  done
-}
 if [ -z "$stack" ]; then
   entry=$(servers | sort | head -n 1 | cut -d ' ' -f 2-)
   if [ -n "$entry" ]; then
@@ -136,6 +192,7 @@ case "$stack" in
 esac
 printf 'DEPLOY %s · target %s · port $PORT (default %s)%s\n' "$stack" "$target" "$port" "${health:+ · health $health}"
 case "$stack" in python-stdlib|express|express-vite) printf 'DEPLOY start: %s (from %s)\n' "$run" "$entry";; esac
+[ "$needbuild" != yes ] || printf 'DEPLOY build: %s (the start file %s is not in the tree; the image makes it)\n' "$buildrun" "$entry"
 [ -z "$envs" ] || printf 'DEPLOY env (names from .env.example; values go in the dashboard, never in git): %s\n' "$(printf '%s ' $envs)"
 [ -z "$disk" ] || printf 'DEPLOY disk: %s persists across deploys (Render: a paid plan; free instances lose local files)\n' "$disk"
 [ -z "$notes" ] || printf 'DEPLOY to do:%s\n' "$notes"
@@ -180,6 +237,7 @@ dockerfile() {
         'CMD ["sh", "-c", "java -Dserver.port=${PORT} -jar /app/app.jar"]';;
     express|express-vite)
       printf '%s\n' "# Built by uak deploy: Express (${sdir}), one image; the server listens on \$PORT." 'FROM node:22-slim' 'WORKDIR /app' 'COPY . .'
+      [ "$stack" != express-vite ] || printf '%s\n' '# the server must serve web/dist (express.static): this image builds it, nothing else serves it'
       if has '"workspaces"' package.json; then installs=.; else
         installs=; for d in . server web; do
           [ -f "$d/package.json" ] || continue; [ "$d" != web ] || [ "$stack" = express-vite ] || continue
@@ -194,6 +252,7 @@ dockerfile() {
         for v in $vite_envs; do printf 'ARG %s\nENV %s=$%s\n' "$v" "$v" "$v"; done
         printf '%s\n' 'RUN npm --prefix web run build'
       fi
+      [ "$needbuild" != yes ] || printf '%s\n' "RUN $buildrun"
       printf '%s\n' "ENV PORT=$port" "EXPOSE $port" "CMD [\"sh\", \"-c\", \"$run\"]";;
     python-stdlib)
       printf '%s\n' "# Built by uak deploy: a plain Python app ($entry). The server listens on 0.0.0.0:\$PORT." \
@@ -214,6 +273,7 @@ blueprint() {
       printf '%s\n' "  - type: web" "    name: $name" "    runtime: docker" \
         "    plan: starter   # a free instance sleeps after 15 min idle: the first request of a live demo then waits ~1 min" \
         "    autoDeploy: true   # every push to main redeploys"
+      [ -z "$healthnote" ] || printf '    # %s\n' "$healthnote"
       [ -z "$health" ] || printf '    healthCheckPath: %s\n' "$health"
       [ -z "$disk" ] || printf '%s\n' "    disk:" "      name: data" "      mountPath: /app/$disk" "      sizeGB: 1";;
   esac
@@ -222,19 +282,59 @@ blueprint() {
     for v in $envs; do printf '      - key: %s\n        sync: false\n' "$v"; done
   fi
 }
+# dm PATTERN PATH: Docker's way of matching a .dockerignore pattern from the project root: each * stays inside one name,
+# ** spans folders. ignore_cover then says which .env files of the project the kept .dockerignore leaves in the image.
+dm() {
+  local p=$1 s=$2 ph pr sh sr
+  [ -n "$p" ] || { [ -z "$s" ]; return; }
+  ph=${p%%/*}; case "$p" in */*) pr=${p#*/};; *) pr=;; esac
+  if [ "$ph" = '**' ]; then
+    [ -n "$pr" ] || return 0
+    dm "$pr" "$s" && return 0
+    case "$s" in */*) dm "$p" "${s#*/}";; *) return 1;; esac
+    return
+  fi
+  [ -n "$s" ] || return 1
+  sh=${s%%/*}; case "$s" in */*) sr=${s#*/};; *) sr=;; esac
+  case "$sh" in $ph) dm "$pr" "$sr";; *) return 1;; esac
+}
+ignore_cover() {
+  local p= line= neg= covered= acc= rem= seg= left= n=0
+  while IFS= read -r p; do
+    [ -n "$p" ] || continue
+    p=${p#./}; covered=no
+    while IFS= read -r line || [ -n "$line" ]; do
+      line=${line%$'\r'}
+      case "$line" in ''|'#'*) continue;; esac
+      neg=no; case "$line" in '!'*) neg=yes; line=${line#!};; esac
+      line=${line#/}; line=${line%/}
+      [ -n "$line" ] || continue
+      acc= rem=$p
+      while :; do
+        seg=${rem%%/*}; acc=${acc:+$acc/}$seg
+        if dm "$line" "$acc"; then if [ "$neg" = yes ]; then covered=no; else covered=yes; fi; break; fi
+        case "$rem" in */*) rem=${rem#*/};; *) break;; esac
+      done
+    done < .dockerignore
+    [ "$covered" = yes ] || { n=$((n + 1)); [ "$n" -gt 5 ] || left="${left:+$left, }$(clean "$p")"; }
+  done <<EOF
+$(find . \( -name node_modules -o -name .git -o -name .uak -o -name '*-wt' \) -prune -o -type f \( -name '.env' -o -name '.env.*' \) \
+  ! -name '.env.example' -print 2>/dev/null | LC_ALL=C sort)
+EOF
+  [ "$n" -eq 0 ] || printf 'DEPLOY warning: your .dockerignore does not exclude %s%s (Docker matches its patterns from the project root: **/.env and **/.env.* reach every folder), so COPY . . would put it in the image; the proposal in .dockerignore.uak-new has them.\n' \
+    "$left" "$([ "$n" -le 5 ] || printf ' and %d more' $((n - 5)))"
+}
 put() { # put FILE CONTENT-FUNCTION: never over an existing file
   local f=$1; shift
   if [ -e "$f" ]; then "$@" > "$f.uak-new"; printf 'DEPLOY kept your %s; the proposal is %s.uak-new\n' "$f" "$f"
   else "$@" > "$f"; printf 'DEPLOY wrote %s\n' "$f"; fi
 }
-if [ "$write" = yes ] && [ "$runsafe" = no ]; then
-  printf 'DEPLOY refused: the server file %s has a character outside A-Z a-z 0-9 _ . / -, so it is never put into a Dockerfile. Rename it, or add scripts.start to its package.json; nothing was written.\n' "$entry" >&2
-  exit 1
-fi
 if [ "$write" = yes ]; then
   case "$stack" in expo|vite) ;; *)
     put Dockerfile dockerfile
-    put .dockerignore printf '%s\n' .git .env '.env.*' '!.env.example' .venv node_modules web/node_modules '**/__pycache__' .uak-env '*-wt' $dignore;;
+    kept=no; [ ! -e .dockerignore ] || kept=yes
+    put .dockerignore printf '%s\n' .git '**/.env' '**/.env.*' '!**/.env.example' .venv '**/node_modules' '**/__pycache__' .uak-env '*-wt'
+    [ "$kept" != yes ] || ignore_cover;;
   esac
   put render.yaml blueprint
   printf 'DEPLOY next: commit them, push to main, then connect the repo once (%s). Deploy the walking skeleton early: every later merge redeploys itself.\n' "$target"
