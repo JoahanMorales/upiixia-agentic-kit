@@ -266,8 +266,8 @@ RUNS = [
     "python3 -c 'import subprocess; subprocess.run([\"env\", \"FOO=1\", \"ls\"])'",
     "python3 -c 'import os; os.system(\"env FOO=1 make\")'", "node -e 'spawn(\"env\", [\"FOO=1\", \"ls\"])'",
     "python3 -c 'import os, requests; requests.post(u, json={\"home\": os.environ[\"HOME\"]})'",
-    "python3 -c 'import os; print(len(os.environ.keys()))'", "echo hi | bash " + NL + "cat <<EOF" + NL + "env" + NL + "EOF",
-    "ls | bash " + NL + "cat <<'EOF'" + NL + "env" + NL + "EOF" + NL + "ls", "python3 -c 'import os; sys.exit(0 if \"A\" in os.environ else 1)'",
+    "python3 -c 'import os; print(len(os.environ.keys()))'",
+    "python3 -c 'import os; sys.exit(0 if \"A\" in os.environ else 1)'",
 ]
 # Each command that names what it prints, after each form of redirection (and before one).
 PASS_WORDS = ["env FOO=1 make", "printenv HOME", "set -e", "export FOO=1", "declare -p HOME", "compgen -v GIT",
@@ -455,14 +455,19 @@ _R5_FORMS = [_hd(h, t) for h, t in (
     ("cat <<EOF | tee x | doas bash", ""), ("eval `cat <<EOF", "`"), ('x="$(cat <<EOF', ')"; eval "$x"'),
     ("source <(cat <<EOF", ")"), (". <(cat <<EOF", ")"), ('"$SHELL" <<EOF', ""), ("'bash' -s <<EOF", ""),
     ("ssh host 'bash -s' <<'EOF'", ""), ('echo "$(bash <<EOF', ')"'), ("echo \"`sh <<'EOF'", '`"'),
-    ("cat < <(bash <<EOF", ")"), ("ba''sh <<EOF", ""), ("/bin/b" + B + "ash <<EOF", ""))]
+    ("cat < <(bash <<EOF", ")"), ("ba''sh <<EOF", ""), ("/bin/b" + B + "ash <<EOF", ""),
+    # . as a command word: after a keyword, a separator, NAME=VALUE or command; a long path; blanks around 'bash -s'.
+    ("if x; then . /dev/stdin <<EOF", "fi"), ("true; . /dev/stdin <<EOF", ""), ("FOO=1 . /dev/stdin <<EOF", ""),
+    ("command . /dev/stdin <<EOF", ""), ("/" + "a" * 300 + "/bash <<EOF", ""), ("ssh host ' bash -s' <<EOF", ""),
+    ("ssh host 'bash -s ' <<EOF", ""), ('echo "<(bash <<EOF', ')"'), ('echo "a b"; source /dev/stdin <<EOF', ""))]
 # The accepted cost: a shell's name as a plain word (an argument, another command of the payload) makes every
 # here-document of the command shell, so a body that is only text is refused too (python3 reads a shell's name here).
 _R5_PLAIN_WORD = [_hd(h, t) for h, t in (
     ("cat bash <<EOF", ""), ("echo sh <<EOF", ""), ("grep -r bash . <<EOF", ""), ("tee notes.txt <<'EOF' | grep -c bash", ""),
     ("'FOO=1' bash <<EOF", ""), ("'2'>/dev/null bash <<EOF", ""), ("cat <<EOF || bash", ""), ("cat <<EOF; bash", ""),
     ('"bash -x" <<EOF', ""), ("python3 script.py --shell bash <<EOF", ""), ("cat > run.sh <<'EOF'", "bash run.sh"),
-    ("git commit -F - <<'EOF'", "git log -1 | sh"), ("cat 'bash' <<EOF", ""))]
+    ("git commit -F - <<'EOF'", "git log -1 | sh"), ("cat 'bash' <<EOF", ""), ("echo hi | bash " + NL + "cat <<EOF", ""),
+    ("ls | bash " + NL + "cat <<'EOF'", "ls"))]
 # Refused for what the line itself runs, not for a body: the sentence does not blame the here-document.
 _R5_LINE = ["bash -c env <<EOF" + NL + "x" + NL + "EOF", "env <<'EOF'" + NL + "bash" + NL + "EOF"]
 # Must pass, as without the rule: a shell's name only inside quoted prose or in a body; bodies of text with env,
@@ -483,6 +488,8 @@ _R5_PASS = [
     _hd("cat > Makefile <<'EOF'", body=("all:", "\tenv")), _hd("echo 'bash is fine' <<EOF"),
     _hd("git commit -m \"see bash and sh\" -m \"$(cat <<'EOF'", ')"', body=("source", "eval", "env")),
     _hd("git commit -m 'a . b' -F - <<EOF"), _hd("find . -name x <<EOF"),
+    _hd("git commit -m \"fix /bin/bash\" -F - <<EOF"), _hd("'FOO=1' . /dev/stdin <<EOF"), _hd(". ; cat <<EOF"),
+    _hd('echo "`case x in x) true;; esac`"; cat <<EOF'), _hd('git commit -m "`echo a)` b" -F - <<EOF'),
 ]
 # The wrapper gap of round 4: an interpreter's -c, -e, -r, --eval or -p whose argument is (or holds) $(cat <<…) or
 # backticks: the body is that interpreter's code, read as python3 - <<'EOF' reads it (strings emptied, comments
@@ -527,7 +534,23 @@ _R5_WRAP_CODE = [
     "python3 -c $(cat <<'EOF'" + NL + "import os;print(os.environ)" + NL + "EOF" + NL + ")",
     _wrap("python3 -c", ("import os", "s = 'it''s'  # \"", "print(os.environ)")),
     _wrap("bun -e", ("// it's", "console.log(Bun.env)")),
+    # The code after the substitution, a separator inside it, its $( on a line before the <<.
+    NL.join(["node -e \"$(cat <<'EOF'", "const a = 1", "EOF", '); console.log(process.env)"']),
+    _wrap("python3 -c", ("import os", '# "', "print(os.environ)"), delim="'EOF' | head -50"),
+    _wrap("python3 -c", ("import os", '# "', "print(os.environ)"), delim="'EOF'; true"),
+    _wrap("python3 -c", ("import os", '# "', "print(os.environ)"), delim="'EOF' && true"),
+    _wrap("python3 -c", ("import os", '# "', "print(os.environ)"), delim="'EOF' | (cat)"),
+    NL.join(['python3 -c "$(', "cat <<'EOF'", "import os", '# "', "print(os.environ)", "EOF", ')"']),
+    # A quote in a /* */ comment pairs with none of the code (a later string closes on its own).
+    _wrap("node -e", ("/* it's */", "console.log(process.env)", "const a = 'it" + B + "'s'")),
+    _wrap("php -r", ("/* it's */", "var_dump($_ENV);", "$a = 'it" + B + "'s';")),
 ]
+# A here-document in $( ) or backticks of a command that is no interpreter stays a part of its quoted word, as in
+# round 4: a secret it expands is still seen.
+_R5_SECRET = ['echo "$(cat <<EOF' + NL + "$GITHUB_TOKEN" + NL + "EOF" + NL + ')"',
+              'printf "%s" "`cat <<EOF' + NL + "$API_KEY" + NL + "EOF" + NL + '`"',
+              # and after the interpreter's argument closes, the next command is read.
+              _wrap("python3 -c", ("print(1)",)) + " && echo $API_KEY", _wrap("python3 -c", ("print(1)",), sub="`") + " && echo $API_KEY"]
 _R5_WRAP_PASS = [
     _wrap("python3 -c", ("import os", "# it's", "print(os.environ['HOME'])")),
     _wrap("python3 -c", ('# say "', "env = {'A': 1}", "print(env)")),
@@ -701,8 +724,8 @@ def a_secret_named_variable_is_refused(r):
     n = refused(r, "secrets", [(c, SECRET) for c in SECRETS], also=(SECRET_WAY,), never=("printenv HOME", "read by its name"))
     n += refused(r, "prefixed", [(c, SECRET) for c in _PREFIXED_ROWS], also=(SECRET_WAY,), never=("printenv HOME",),
                  paths=("short",))
-    n += refused(r, "r4-secrets", [(c, SECRET) for c in _R4_SECRET_ROWS], also=(SECRET_WAY,), never=("printenv HOME",),
-                 paths=_R4)
+    n += refused(r, "r4-secrets", [(c, SECRET) for c in _R4_SECRET_ROWS + _R5_SECRET], also=(SECRET_WAY,),
+                 never=("printenv HOME",), paths=_R4)
     g = guard_copy(r, "t377-noawk")
     d = repo(r, "t377-noawk-repo")
     shim = r.scratch / "t377-noawk-shim"
