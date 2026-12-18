@@ -7,7 +7,7 @@ is not installed or the team's AGENTS.md does not point to the kit's rules. Fixt
   a_plain_install_lints_as_before           without .uak/ADOPTED both rules are today's (the two failures of the report)
   doctor_fails_without_the_guard_hook       a table of settings files and what doctor's check says (run as doctor runs it): silent
                                             only when a PreToolUse entry whose matcher covers Bash runs the project's
-                                            .uak/bin/guard as the kit wires it, hooks are not disabled and the file is valid JSON
+                                            .uak/bin/guard as the kit wires it, hooks are not disabled and the file is valid JSON of 128 KB at most
   doctor_ways_out_lead_to_silence           each way out doctor prints, followed as written, leaves doctor silent about the guard
   doctor_warns_until_agents_md_points_to_the_kit   WARN in an adopted project, with the line to add; gone once added; no WARN
                                             when AGENTS.md is the kit's own text or the project is not adopted
@@ -30,7 +30,8 @@ from test_hack import resolve_binary
 GIT = resolve_binary("git")
 BASH = resolve_binary("bash")
 STATE = {}
-LINUX = os.name != "nt"
+NOT_WINDOWS = os.name != "nt"   # Linux and macOS (round 4: it was named LINUX, yet its rows ran on macOS too)
+CAP = 131072   # the size of .claude/settings.json doctor reads, in bytes (round 4: 128 KB, was 1 MB)
 POINTER = "The UPIIXIA Agentic Kit is installed here: read and follow .uak/AGENTS.kit.md (its rules for every agent)."
 
 
@@ -219,7 +220,7 @@ def a_plain_install_lints_as_before(pkg, tmp):
     expect(rc != 0 and "BUDGET AGENTS.md: 122 lines" in out and "LINT: PR template must have 5 lines" in out and "LINT_FAILED 2" in out,
            "without .uak/ADOPTED the lint must be today's (both failures):\n" + out)
     expect("AGENTS.kit.md" not in out, "a project that is not adopted must not read AGENTS.kit.md:\n" + out)
-    if LINUX:   # a real plain install, never adopted
+    if NOT_WINDOWS:   # a real plain install, never adopted
         real = Path(tmp) / "real"
         real.mkdir()
         git(real, "init", "-q", "-b", "main")
@@ -250,6 +251,7 @@ LINES = {
     "nohook add": PFX + NOENTRY + MAY + "Add " + ENTRIES + " to .claude/settings.json",
     "missing": PFX + "the file does not exist" + MAY + "Restore it: tr -d '\\r' < .uak/settings/settings.{m}.json > .claude/settings.json",
     "json": PFX + "doctor cannot read it as one JSON object" + MAY + "Make it valid JSON ({py} -m json.tool .claude/settings.json names the error) holding " + ENTRIES,
+    "big": PFX + "the file is larger than 128 KB (131072 bytes), more than doctor reads" + MAY + "Make it valid JSON of 131072 bytes at most holding " + ENTRIES,
     "disabled": PFX + 'it sets "disableAllHooks", so Claude Code runs none of its hooks and agents\' shell commands are not checked. Remove "disableAllHooks" from .claude/settings.json',
     "both": PFX + 'it sets "disableAllHooks" and ' + NOENTRY + MAY + 'Remove "disableAllHooks" from .claude/settings.json and add ' + ENTRIES,
     "damaged": PFX + "the kit's .uak/settings/settings.{m}.json, whose entries doctor would name, is missing or does not run .uak/bin/guard either" + MAY + RESTORE,
@@ -449,7 +451,7 @@ def settings_rows(pkg, tmp, t):
         ("the object, then whitespace only", kit_text + " \r\n\t\n\n", "ok"),
         ("a NaN", kit_text.replace('"timeout": 5', '"timeout": NaN', 1), "json"),
 
-        ("5 MB with the guard in it", kit_text[:-2] + "," + " " * (5 << 20) + '"x": 1}', "json"),
+        ("5 MB with the guard in it", kit_text[:-2] + "," + " " * (5 << 20) + '"x": 1}', "big"),
         # The shapes that run the kit's guard for shell commands: silent.
         ("the kit's marathon settings as the installer wrote them", installed, "ok"),
         ("the kit's sprint settings as the installer writes them", sprint, "ok"),
@@ -473,7 +475,7 @@ def settings_rows(pkg, tmp, t):
         ("bytes that are not UTF-8 in another key", kit_text.replace('"sonnet"', '"son\u00e9t"').encode("latin-1"), "ok"),
         ("JSON escapes in the command", kit_text.replace("$CLAUDE_PROJECT_DIR/.uak/bin/guard", "\\u0024CLAUDE_PROJECT_DIR\\/.uak\\/bin\\/guard"), "ok"),
     ]
-    if LINUX:
+    if NOT_WINDOWS:
         # Unquoted, bash splits a path at a space: green only when the path has none (the CI temp folder has one).
         plain = re.fullmatch(r"[A-Za-z0-9_./-]+", gpath) is not None
         rows.append(("an absolute path, unquoted", team([entry("Bash", "bash %s bash claude" % gpath)]), "ok" if plain else no_ok))
@@ -502,7 +504,7 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
     defs = kr_defs(pkg)
     t = table_project(pkg, tmp)
     rows, kit = settings_rows(pkg, tmp, t)
-    if not LINUX:   # Windows: each case forks a few processes, slow there; the rows of paths and bytes, and a sample of the rest
+    if not NOT_WINDOWS:   # Windows: each case forks a few processes, slow there; the rows of paths and bytes, and a sample of the rest
         rows = [row for row in rows if row[0] in WINDOWS_ROWS or "Windows" in row[0]]
         expect(len(rows) == len(WINDOWS_ROWS) + 1, "the Windows rows exist: %r" % [row[0] for row in rows])
     (t / ".claude/settings.local.json").write_text(json.dumps(kit), encoding="utf-8")   # never counted: see its row
@@ -551,18 +553,30 @@ def doctor_fails_without_the_guard_hook(pkg, tmp):
                "%s: %r (the last: a .uak-new that runs the guard is named)" % (label, got))
     tpl.write_bytes(keep)
     n = len(rows) + 15
-    if LINUX:   # 1 MB in one string, in lines, in escapes, the wiring after it (round 3: one string of 1 MB took 48 s)
-        rest = len(json.dumps(kit)) + 64
-        for label, body in (("one string of 1 MB", json.dumps(dict({"x": "a" * (1048576 - rest)}, **kit))),
-                            ("1 MB of lines", json.dumps(kit) + "\n" * (1048576 - rest)),
-                            ("1 MB of escapes", json.dumps(dict({"x": "\n" * ((1048576 - rest) // 2)}, **kit)))):
-            expect(1000000 < len(body.encode("utf-8")) <= 1048576, "%s: a file of 1 MB that doctor reads (%d bytes)" % (label, len(body)))
+    if NOT_WINDOWS:   # Linux and macOS: the size cap and the reader's time (round 3: one string of 1 MB took 48 s here; round
+        # 4: 24.2 s on macOS's awk, run 50342984475, so doctor reads 128 KB at most). Each big part comes BEFORE the wiring.
+        size = 120 * 1024
+        kit_compact = json.dumps(kit)
+        rest = len(kit_compact) + 16
+        timed = [("one string of 120 KB", json.dumps(dict({"x": "a" * (size - rest)}, **kit)), "ok"),
+                 ("120 KB of lines", "{" + "\n" * (size - rest) + kit_compact[1:], "ok"),
+                 ("120 KB of escapes", json.dumps(dict({"x": "\n" * ((size - rest) // 2)}, **kit)), "ok")]
+        for label, body, _ in timed:
+            expect(size - 100 < len(body.encode("utf-8")) <= size, "%s: a file of about 120 KB that doctor reads (%d bytes)" % (label, len(body)))
+        # Exactly the cap: read. One byte over it, and 1 MB: the over-the-cap line, read or not (all three hold the wiring).
+        empty = len(json.dumps(dict({"x": ""}, **kit)))
+        for label, nbytes, want in (("exactly 131072 bytes", CAP, "ok"), ("131073 bytes", CAP + 1, "big"), ("1 MB", 1048576, "big")):
+            body = json.dumps(dict({"x": "a" * (nbytes - empty)}, **kit))
+            expect(len(body.encode("utf-8")) == nbytes, "%s: the file has %d bytes (%d)" % (label, nbytes, len(body)))
+            timed.append((label + ", valid, with the wiring", body, want))
+        for label, body, want in timed:
             t0 = time.monotonic()
             got = verdict(defs, t, body)
             took = time.monotonic() - t0
-            expect(got == "ok" and took < 3, "%s: %r in %.1f s (expected 'ok' in under 3 s)" % (label, got, took))
+            expect(got == want and took < 3, "%s: %r in %.1f s (expected %r in under 3 s)" % (label, got, took, want))
+            STATE.setdefault("timed", []).append("%s %.2f s" % (label, took))
             n += 1
-    return "%d settings files" % n
+    return "%d settings files; %s" % (n, "; ".join(STATE.get("timed", ())))
 
 
 def follow_add(path, tpl_path, drop_disable=False):
@@ -620,7 +634,7 @@ def doctor_ways_out_lead_to_silence(pkg, tmp):
         expect(r.returncode == 0, "the command of the line failed: %r %s" % (cmd, r.stderr))
         expect("Bash(npm test)" in s.read_text(encoding="utf-8"), "the team's own key stays after the proposal is applied")
         silent(a, "after " + cmd)
-    if not LINUX:
+    if not NOT_WINDOWS:
         return "proposal applied"
     with Kept(s), Kept(patch), Kept(a / ".claude/settings.json.uak-new"), Kept(tpl):
         # The team changed its settings since the adoption: the proposal no longer applies, so it is not named.
@@ -655,6 +669,11 @@ def doctor_ways_out_lead_to_silence(pkg, tmp):
         expect(re.search(r"valid JSON \(\S*python3? -m json\.tool", line), "the line names the Python that runs: " + line)
         s.write_text(good, encoding="utf-8")
         silent(a, "the JSON fixed")
+        # Over the cap (round 4): valid and wired, yet larger than doctor reads; made 131072 bytes at most, holding the entries.
+        s.write_text(good[:-2] + "," + " " * CAP + '"x": 1\n}', encoding="utf-8")
+        one_guard_line(doctor(a)[1], "big", "a settings file over 128 KB")
+        s.write_text(good, encoding="utf-8")
+        silent(a, "the file made small again")
         # disableAllHooks: removed.
         s.write_text(json.dumps(dict(json.loads(good), disableAllHooks=True)), encoding="utf-8")
         one_guard_line(doctor(a)[1], "disabled", "disableAllHooks")
@@ -721,7 +740,7 @@ def doctor_ways_out_lead_to_silence(pkg, tmp):
         else:
             git(root, "apply", "--include=.claude/settings.json", ".uak/adopt/proposed.patch")
         silent(root, kind + ", the template restored and its way out followed")
-    return "9 ways out followed, the installer's in 3 kinds of project"
+    return "10 ways out followed, the installer's in 3 kinds of project"
 
 
 
@@ -736,7 +755,7 @@ def doctor_warns_until_agents_md_points_to_the_kit(pkg, tmp):
         agents.write_text(agents.read_text(encoding="utf-8") + "\n" + POINTER + "\n", encoding="utf-8")
         rc, out = doctor(a)
         expect(not [ln for ln in lines_with(out, "AGENTS.kit.md") if ln.startswith("WARN")], "the pointer is there: the WARN must go:\n" + out)
-        if LINUX:
+        if NOT_WINDOWS:
             agents.write_bytes(agents.read_bytes().replace(b"\n", b"\r\n"))
             rc, out = doctor(a)
             expect(not [ln for ln in lines_with(out, "AGENTS.kit.md") if ln.startswith("WARN")], "CRLF must not hide the pointer:\n" + out)
@@ -746,7 +765,7 @@ def doctor_warns_until_agents_md_points_to_the_kit(pkg, tmp):
     # B: the kit wrote AGENTS.md itself (the team had none to keep): those are the kit's rules, nothing to point to.
     rc, out = doctor(b)
     expect(not [ln for ln in lines_with(out, "AGENTS.kit.md") if ln.startswith("WARN")], "AGENTS.md is the kit's own text: no WARN:\n" + out)
-    if LINUX:
+    if NOT_WINDOWS:
         plain = Path(tmp) / "plain-doc"
         shutil.copytree(str(a), str(plain), symlinks=True)
         (plain / ".uak/ADOPTED").unlink()
@@ -813,7 +832,7 @@ def doctor_lines_have_spanish(pkg, tmp):
     expect(len(templates) == len(LINES) + 2, "the block prints the %d guard lines and the 2 AGENTS.md WARNs: %r" % (len(LINES), templates))
     expect(len(mine) == len(templates), "workspace.js NOTES holds one row per line of the block: %d rows for %d lines" % (len(mine), len(templates)))
     printed = sorted(as_shown(l) for l in STATE.get("printed", ()))
-    if LINUX:
+    if NOT_WINDOWS:
         expect(STATE.get("kinds") == set(LINES), "every guard line was printed by doctor in the ways-out case: %r" % sorted(STATE.get("kinds", ())))
     a, b = fixtures(pkg, tmp)
     for p in (a, b):
