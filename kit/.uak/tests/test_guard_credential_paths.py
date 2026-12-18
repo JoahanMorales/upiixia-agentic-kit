@@ -1148,11 +1148,40 @@ def the_deadline_is_read_in_every_loop(r):
     return "%d checks, each alone" % LATE_LOOPS
 
 
+LINKED_REFUSED = ["cd .. && cat .netrc", "cat ../.netrc", "cd ../.ssh && cat id_rsa"]
+LINKED_ALLOWED = ["cd .. && cat README.md", "cat ../notes.txt"]
+
+
+def a_home_through_a_link_is_read_in_both_spellings(r):
+    """HOME spelled through a link (macOS: /var is /private/var) and the command's folder spelled as the file system
+    spells it: a path read from the folder (a cd .., a relative word) that is in the home folder is still read as it."""
+    if WINDOWS:
+        return "not on Windows (no link made without privileges)"
+    real = r.scratch / "t376-linked" / "real"
+    (real / "h" / "repo").mkdir(parents=True)
+    (r.scratch / "t376-linked" / "via").symlink_to(real, target_is_directory=True)
+    d = (real / "h" / "repo").resolve()
+    r.g(d, "init", "-q")
+    home = (r.scratch / "t376-linked" / "via" / "h").as_posix()
+    bad, n = [], 0
+    for path in ROW_PATHS:
+        got = answers(r, guard_path(r), d, LINKED_REFUSED + LINKED_ALLOWED, path, "linked", home=home)
+        for cmd, (rc, out, err) in zip(LINKED_REFUSED + LINKED_ALLOWED, got):
+            n += 1
+            want = "block" if cmd in LINKED_REFUSED else "allow"
+            v = verdict(rc, out, err)
+            if v != want or (want == "block" and SAYS_CREDENTIAL not in err):
+                bad.append("%r (%s): %s, want %s: %r" % (cmd, path, v, want, err[-300:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers" % n
+
+
 TESTS = [credential_paths_are_refused_in_every_spelling, a_credential_file_cannot_be_published_with_a_file_flag,
          public_keys_and_listings_pass, mentions_in_prose_pass, the_list_holds_the_settings_deny_list,
          a_failing_rule_refuses, ask_text_cannot_break_the_answer, stage_one_never_clears_what_stage_two_refuses,
          the_beat_is_written_once_whatever_the_rules_do, a_failing_tr_refuses, a_long_command_is_answered_in_time,
-         the_cap_counts_paths_not_prose, slow_shapes_end_within_the_hooks_time, the_deadline_is_read_in_every_loop]
+         the_cap_counts_paths_not_prose, slow_shapes_end_within_the_hooks_time, the_deadline_is_read_in_every_loop,
+         a_home_through_a_link_is_read_in_both_spellings]
 
 
 def main():
