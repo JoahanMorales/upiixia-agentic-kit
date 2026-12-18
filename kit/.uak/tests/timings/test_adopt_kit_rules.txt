@@ -1,4 +1,4 @@
-# measured 2026-12-17 on the author's machine (no CI run yet)
-# rule: max x 1.25 rounded up, never less than max + 2 s; maximum linux 19.7 s (local, 6 cores shared); windows not measured: an estimate of 7x the Linux time (two adoptions and about ten doctor runs, each slower there); macOS not measured: the Linux rule
-ci 25
+# measured 2026-12-18 on the author's machine (round 2: the settings table runs in one bash process; Windows measured 55 s in CI before it)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maximum linux 34 s (local, 6 cores shared, three installer runs and about twenty doctor runs); windows kept at 140 (55 s measured in round 1; round 2 adds two bash runs of the table and one doctor run there); macOS not measured: the Linux rule
+ci 43
 windows 140
