@@ -57,6 +57,42 @@ def bash_major(r):
     return int(out) if out.isdigit() else 0
 
 
+# The commands of the last counted run in each directory, by process id, for the case's message when two counts differ.
+PROCESS_NAMES = {}
+
+
+def trace_pids(text):
+    """The process ids of a trace, and the first command each ran. A process writes its xtrace line in two writes (the
+    prefix `+PID `, then the command) and a command that prints many lines (an awk program) in several, so a process
+    that runs at once can leave its `+PID cmd` in the middle of a line, or two prefixes in a row: a count of line
+    starts lost it (UAK-383: 18 and 19 in runs where nothing else differed). A prefix at the start of a line counts;
+    so does one inside a line or after another prefix when its id lies among the ids of the run (a `+500` in the text
+    of a script is not one)."""
+    names = {}
+    for m in re.finditer(r"(?m)^((?:\++[0-9]+ )+)(.*)$", text):
+        for pid in re.findall(r"\++([0-9]+) ", m.group(1)):
+            names.setdefault(pid, m.group(2)[:80])
+    if names:
+        low, high = min(map(int, names)), max(map(int, names))
+        for m in re.finditer(r"(?<![\w+])\++([0-9]+) ([^\n]*)", text):
+            if low <= int(m.group(1)) <= high:
+                names.setdefault(m.group(1), m.group(2)[:80])
+    return names
+
+
+def shown(here, other):
+    """The commands of the counted run in `here` that the run in `other` has no match for, as names with their counts."""
+    def tally(d):
+        t = {}
+        for cmd in PROCESS_NAMES.get(d, {}).values():
+            word = (cmd.split() or ["?"])[0]
+            t[word] = t.get(word, 0) + 1
+        return t
+    a, b = tally(here), tally(other)
+    left = ["%s x%d" % (w, a[w] - b.get(w, 0)) for w in sorted(a) if a[w] > b.get(w, 0)]
+    return ", ".join(left) or "nothing"
+
+
 def processes(r, cwd, args):
     """Distinct processes of one call, as test_claims_perf counts them (a traced shim per program, distinct $BASHPID),
     called only when this file's bash_major(r) is 4 or more."""
@@ -66,6 +102,9 @@ def processes(r, cwd, args):
     out = r.run([r.bash, "-c", script, "_", trace.as_posix(), shims(r).as_posix(), stdin.as_posix(), "bash"] + args,
                 cwd=cwd, allowed=None)
     pids = set(re.findall(r"(?m)^\++([0-9]+) ", trace.read_text(encoding="utf-8", errors="replace")))
+    names = trace_pids(trace.read_text(encoding="utf-8", errors="replace"))
+    pids |= set(names)
+    PROCESS_NAMES[cwd] = names
     expect(pids, "the trace counted nothing: " + out.stderr[-300:])
     return len(pids), out
 
@@ -146,9 +185,11 @@ def scope_check_is_one_pass_for_200_files(r):
     ok_files = dict(many(200), **{"pkg/__init__.py": "", "e2e/new.spec.ts": "test\n"})
     d, args = scene(r, "one-pass-200", ok_files)
     n200, verdict = scope(r, d, args, count=True)
+    d200 = d
     expect(verdict == "SCOPE OK", "200 files in Paths: expected: SCOPE OK, got: " + verdict)
     d, args = scene(r, "one-pass-20", dict(many(20), **{"pkg/__init__.py": "", "e2e/new.spec.ts": "test\n"}))
     n20, verdict = scope(r, d, args, count=True)
+    d20 = d
     expect(verdict == "SCOPE OK", "20 files in Paths: expected: SCOPE OK, got: " + verdict)
     d, args = scene(r, "one-pass-200-out", dict(many(200), **{"zz/notes.md": "notes\n"}))
     nout, verdict = scope(r, d, args, count=True)
@@ -157,6 +198,8 @@ def scope_check_is_one_pass_for_200_files(r):
     if n200 is None:
         return "results checked; processes not counted on bash %d (no $BASHPID); Linux and Windows count" % bash_major(r)
     expect(n200 <= LIMIT_ACCEPT, "scope check of 200 files: expected: at most %d processes, got: %d (20 files: %d)" % (LIMIT_ACCEPT, n200, n20))
+    expect(n200 == n20, "scope check: expected: the same processes for 200 files as for 20, got: %d and %d; only in the "
+           "200: %s; only in the 20: %s" % (n200, n20, shown(d200, d20), shown(d20, d200)))
     expect(n200 == n20, "scope check: expected: the same processes for 200 files as for 20, got: %d and %d" % (n200, n20))
     expect(nout <= LIMIT_REFUSE, "refusal after 200 files: expected: at most %d processes, got: %d" % (LIMIT_REFUSE, nout))
     return "accept: %d processes for 200 files, %d for 20; refusal: %d" % (n200, n20, nout)
@@ -419,7 +462,7 @@ def a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans(r):
     return "refused: " + ", ".join(c[0] for c in cases)
 
 
-TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_same_reasons_for_new_and_edited_files_outside_paths,
+TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_same_reasons_for_new_and_edited_files_outside_paths,
          a_file_name_is_not_a_paths_pattern, generated_file_is_not_out_of_scope, gate_refuses_a_generated_file_that_differs,
          generated_never_releases_a_human_file, generated_key_is_read_from_the_base, no_key_no_change,
          generated_file_is_checked_against_the_merge_commit, a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans]
