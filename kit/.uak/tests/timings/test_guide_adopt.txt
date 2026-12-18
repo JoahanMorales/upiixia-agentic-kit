@@ -1,3 +1,3 @@
-# measured pending
-ci 60
-windows 200
+# estimate before the first CI run (local Linux 9 s); set from the pull request run by the rule of test_ci_timings
+ci 25
+windows 90
