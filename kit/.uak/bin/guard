@@ -2708,16 +2708,14 @@ UAK_SEGMENTS
 # 68.4, then 70.8 ms. About 1.4 ms of it is bash parsing the longer function on every call (main: 23.0 ms).
 guard_rule_credential_paths() {
   local v=${ctw-$GR_RAW} r t x w c c0 c1 b cands cand np s n k j pi pc e kind ep ec ok dotok last nm val it= starts
-  local W gr_l gr_q gr_qx gr_vk gr_vm gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
+  local W gr_l gr_q gr_qx gr_n gr_why= gr_base= gr_sb= gr_cx gr_ls=1 gr_bulk gr_ek gr_gc gr_want gr_skip gr_ev gr_e2 en gr_nc=
   local gr_hv=${HOME:-} gr_ifs=$IFS gr_f=$- T=$'\t' gr_wl= gr_dg= gr_place gr_label gr_anc gr_code= gr_i gr_lbl gr_cc
-  local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bx=0 gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
-  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf
+  local gr_stage gr_v1 gr_s1= gr_s1c= gr_cd0= gr_bs= gr_mc gr_sshi= gr_bk=0 gr_lv gr_first gr_ak
+  local gr_seg gr_y gr_z gr_tl='~' gr_rw= gr_me gr_trf gr_snd= gr_fx= gr_asg= gr_rd= gr_capwhy gr_cap=2000 gr_k
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
   local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
   gr_hv=${gr_hv//\\//}
-  # The variables looked for in the whole text: 64, fewer in a text over 16 KB (each look reads all of it).
-  gr_vm=$((1048576 / (${#v} + 1))); [ "$gr_vm" -le 64 ] || gr_vm=64; [ "$gr_vm" -ge 4 ] || gr_vm=4
   # 0. Nothing that can name a home folder, /proc, a glob after a slash, a variable set in the command, a cd with no
   # folder or .env with a sender: done. Letter case ignored (C:\Users, %USERPROFILE%); check_bash's reading holds the
   # text as written too, so ~\ is read here.
@@ -2730,18 +2728,24 @@ guard_rule_credential_paths() {
   if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
   if [ -z "$it" ]; then case "$v" in *[*?[{]*) case " $v" in *[!]A-Za-z0-9._~*?\$/-]/*) it=1;; esac;; esac; fi
   if [ -z "$it" ]; then case "$v" in *'$'[A-Za-z_{]*) case "$v" in *[A-Za-z0-9_]=*) it=1;; esac;; esac; fi
-  if [ -z "$it" ]; then case "$v" in *.[Ee][Nn][Vv]*|*[*?[]*) case "$v" in *commit*|*gh*|*@*|*curl*|*wget*) it=1;; esac;; esac; fi
-  # A cd with no folder: cd followed by an operator, a backslash, --, or nothing. Read on the words of the text with each
-  # cd and operator set apart: one pass (a cut at each cd copied the rest of a long text each time).
+  case "$v" in *commit*|*gh*|*@*|*curl*|*wget*) gr_snd=1;; esac
+  if [ -z "$it" ] && [ -n "$gr_snd" ]; then case "$v" in *.[Ee][Nn][Vv]*|*[*?[]*) it=1;; esac; fi
+  # A cd with no folder: cd followed by blanks, then an operator, a backslash, a new line, --, or nothing. Up to 1024
+  # characters read on the words of the text with each cd and operator set apart; past that one grep (a replacement in
+  # a long text costs bash 3.2 a pass over the rest of it at each match), whose failure counts as a cd.
   case "$v" in *cd*)
-    case $gr_f in *f*) ;; *) set -f;; esac
-    r=${v//cd/ uak_cd }; r=${r//;/ ; }; r=${r//&/ ; }; r=${r//|/ ; }; r=${r//\)/ ; }; r=${r//\}/ ; }; r=${r//\\/ ; }
-    x=
-    for w in ${r//"$NL"/ ; } uak_end; do
-      [ -z "$x" ] || case $w in ';'|--|uak_end) it=1 gr_cd0=1; break;; esac
-      x=; [ "$w" != uak_cd ] || x=1
-    done
-    case $gr_f in *f*) ;; *) set +f;; esac;;
+    if [ "${#v}" -le 1024 ]; then
+      case $gr_f in *f*) ;; *) set -f;; esac
+      r=${v//cd/ uak_cd }; r=${r//;/ ; }; r=${r//&/ ; }; r=${r//|/ ; }; r=${r//\)/ ; }; r=${r//\}/ ; }; r=${r//\\/ ; }
+      x=
+      for w in ${r//"$NL"/ ; } uak_end; do
+        [ -z "$x" ] || case $w in ';'|--|uak_end) it=1 gr_cd0=1; break;; esac
+        x=; [ "$w" != uak_cd ] || x=1
+      done
+      case $gr_f in *f*) ;; *) set +f;; esac
+    else
+      grep -Eq 'cd[[:blank:]]*($|[;&|)}\\]|--([[:blank:];&|)}\\]|$))' <<< "$v"; case $? in 1) ;; *) it=1 gr_cd0=1;; esac
+    fi;;
   esac
   [ -n "$it" ] || return 0
   case $gr_f in *f*) ;; *) set -f;; esac
@@ -2757,6 +2761,15 @@ guard_rule_credential_paths() {
   # message arguments dropped) and decides.
   # A tr is checked (its status, and an answer as long as the text): one that fails refuses, never clears unread.
   gr_trf="the guard could not read this command (the tr it runs to cut the text failed or answered short), so it refuses it instead of letting it through unread. Nothing ran. Run it again; if it is refused again, tell the human."
+  # The cap (fail-closed): a stage reads at most gr_cap (2000) paths (its words with ~, /, \, $ or {, the paths stage 1
+  # adds for a cd, each alternative of a brace; in stage 2 first the words and the quoted texts of the command) and 32
+  # times as many parts of them (each part of each path, each ~ and / read, a path's letters by 64, each variable, a
+  # look of a variable by the command's letters by 64: one long word cannot cost more than 2000 paths). A command that
+  # gives it more is refused with gr_capwhy, never read in part. Each string the loops below cut they cut by offset
+  # (${r:N}), never by a pattern from its start (${r#*/}), which costs bash a pass per letter: one pass over a long
+  # word. Measured on a slow ARM Linux machine (2026-12-18): 2000 paths of the costliest shape read in under 0.5 s;
+  # 100,000 characters of each shape the test tries answered in under 1 s. The test's commands of every day hold < 30.
+  gr_capwhy="this command gives the guard more to read than it reads in one command in time: more than $gr_cap paths (its words with ~, /, \\, \$ or {, each alternative of a brace; once a path in it may be a credential, also its other words and quoted texts), or more than $((gr_cap * 32)) parts of paths (each part, ~ and / read, a long path's letters by 64, each variable, a look of a variable by the command's letters by 64). It refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands."
   if [ "${#v}" -le 1024 ]; then
     gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
     gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
@@ -2778,17 +2791,24 @@ guard_rule_credential_paths() {
       gr_bs=${gr_bs%.}
     fi;;
   esac
+  case "$v" in *-exec*|*-ok*) gr_fx=1;; esac
+  # A name assigned anywhere in the text (stage 1 sends a variable to stage 2 then, which looks it up).
+  case "$v" in *[A-Za-z0-9_]=*|*[A-Za-z0-9_]+=*) gr_asg=1;; esac
+  # The words with ~, /, \, $ or { are stage 1's first entries: counted here, so that a command past the cap is refused
+  # before the rest of it is read.
+  gr_n=0
   for w in $gr_v1; do
     case $w in
       cd|pushd|-C|--directory*) gr_s1c=1;;
+      *[~/\\\$]*|*'{'*) gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy";;
     esac
     case ${w##*/} in
       tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_s1=1;;
-      find) case "$v" in *-exec*|*-ok*) gr_s1=1;; esac;;
+      find) [ -z "$gr_fx" ] || gr_s1=1;;
     esac
   done
   for gr_stage in 1 2; do
-    gr_q=(-) gr_vk=0 gr_why= gr_base=
+    gr_q=(-) gr_n=0 gr_k=0 gr_why= gr_base=
     if [ "$gr_stage" = 1 ]; then
       [ -z "$gr_cd0" ] || gr_s1c=1
       for w in $gr_v1; do
@@ -2797,9 +2817,10 @@ guard_rule_credential_paths() {
         case /$w/ in
           */../*) gr_q[${#gr_q[@]}]="1$T$PWD/$w";;
         esac
+        [ "${#gr_q[@]}" -le $((gr_cap + 1)) ] || block "$gr_capwhy"
         # .env as a value (after =, @, -F or -t, or alone), with a program that may send it.
         case $w in *.*)
-          case "$v" in *commit*|*gh*|*@*|*curl*|*wget*)
+          case $gr_snd in 1)
             x=${w##*/}
             [ -n "$gr_nc" ] || shopt -s nocasematch
             for c in "$x" "${x##*=}" "${x##*@}" "${x#*F}" "${x#*t}"; do
@@ -2814,6 +2835,7 @@ guard_rule_credential_paths() {
       done
       [ -z "$gr_why" ] || continue
       for w in $gr_rw; do case $w in *[~/\\\$%]*|*'{'*) gr_q[${#gr_q[@]}]="1$T$w";; esac; done
+      [ "${#gr_q[@]}" -le $((gr_cap + 1)) ] || block "$gr_capwhy"
     else
       # 2. The words, one segment a line. First the quoted argument of a message option becomes the word uak_msg (and so
       # does a quoted empty word, which strip_prose leaves for 3+ words of prose: an option before it keeps its value),
@@ -2824,16 +2846,17 @@ guard_rule_credential_paths() {
         *msg*|*learn*|*note*|*commit*|*gh*|*'""'*|*"''"*)
           gr_mc= gr_me= r=$GR_CMD gr_seg=
           while [ -n "$r" ]; do
-            x=${r%%[\"\'\\]*}; gr_mc=$gr_mc$x gr_me=$gr_me$x; r=${r#"$x"}
-            case $x in *[\;\&\|\(\)\`$NL]*) gr_seg=${x##*[\;\&\|\(\)\`$NL]};; *) gr_seg=$gr_seg$x;; esac
+            x=${r%%[\"\'\\]*}; gr_mc=$gr_mc$x gr_me=$gr_me$x; r=${r:${#x}}
+            case $x in *[\;\&\|\(\)\`$NL]*) gr_y=${x%[\;\&\|\(\)\`$NL]*}; gr_seg=${x:$((${#gr_y} + 1))};; *) gr_seg=$gr_seg$x;; esac
             [ -n "$r" ] || break
+            gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy"
             case $r in
               \\*) gr_mc=$gr_mc${r:0:2} gr_me=$gr_me${r:0:2}; gr_seg=$gr_seg${r:0:2}; r=${r:2}; continue;;
               \'*) x=${r#\'}; case $x in *\'*) ;; *) gr_mc=$gr_mc$r gr_me=$gr_me$r; break;; esac
-                   gr_y=\'${x%%\'*}\'; r=${x#*\'};;
+                   gr_z=${x%%\'*}; gr_y=\'$gr_z\'; r=${x:$((${#gr_z} + 1))};;
               *) x=${r#\"} gr_y=\"
                  while :; do
-                   gr_z=${x%%[\"\\]*}; gr_y=$gr_y$gr_z; x=${x#"$gr_z"}
+                   gr_z=${x%%[\"\\]*}; gr_y=$gr_y$gr_z; x=${x:${#gr_z}}
                    case $x in \\?*) gr_y=$gr_y${x:0:2}; x=${x:2};; \"*) gr_y=$gr_y\"; x=${x#\"}; break;; *) gr_y=; break;; esac
                  done
                  if [ -z "$gr_y" ]; then gr_mc=$gr_mc$r gr_me=$gr_me$r; break; fi
@@ -2859,7 +2882,7 @@ guard_rule_credential_paths() {
                     if [ -z "$c1" ]; then
                       case $c0:$w in git:-[Cc]) j=1; continue;; git:-*) continue;; esac
                       if [ -n "$j" ]; then j=; continue; fi
-                      c1=$w
+                      c1=$w; break
                     fi
                   done
                   case $c0:$c1 in
@@ -2893,6 +2916,8 @@ guard_rule_credential_paths() {
       # that folder) goes to the queue gr_q as "KIND<TAB>TEXT" (KIND 0: a word, 1: a word of a program that reads whole
       # folders, 2: a word of an interpreter's code).
       gr_wl=" $W "
+      set -- $W; gr_n=$((gr_n + $#)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy"
+      case $gr_wl in *[[:space:]]read[[:space:]]*|*[[:space:]]mapfile[[:space:]]*|*[[:space:]]readarray[[:space:]]*) gr_rd=1;; esac   # kit-lint: ok (words looked for in the command, not run)
       IFS=$NL
       for gr_l in $W; do
         IFS=$gr_ifs
@@ -2992,15 +3017,15 @@ guard_rule_credential_paths() {
           case $w in @?*) gr_e2=$gr_e2$NL"up$T${w#@}";; *=@?*) gr_e2=$gr_e2$NL"up$T${w##*=@}";; esac
           r=$gr_e2$NL
           while [ -n "$gr_e2" ] && [ -n "$r" ]; do
-            x=${r%%"$NL"*}; r=${r#*"$NL"}
+            x=${r%%"$NL"*}; r=${r:$((${#x} + 1))}
             [ -n "$x" ] || continue
             kind=${x%%"$T"*}; val=${x#*"$T"}
-            # $NAME or ${NAME}: the value of NAME=VALUE in the same command.
-            # (Past gr_vm variables a command, one is read as .env.)
-            case $val in '$'*) nm=${val#'$'}; nm=${nm#'{'}; nm=${nm%'}'} gr_vk=$((gr_vk + 1))
-              if [ "$gr_vk" -gt "$gr_vm" ]; then val=.env
-              else case $gr_wl in *[[:space:]]"$nm="*) val=${gr_wl#*[[:space:]]"$nm="}; val=${val%%[[:space:]]*};; esac
-              fi;;
+            # $NAME or ${NAME}: the value of NAME=VALUE in the same command (a look, counted as stage 2's are).
+            case $val in '$'*) nm=${val#'$'}; nm=${nm#'{'}; nm=${nm%'}'}
+              gr_k=$((gr_k + 1 + ${#gr_wl} / 64)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
+              case $gr_wl in *[[:space:]]"$nm="*)
+                x=${gr_wl%%[[:space:]]"$nm="*}; val=${gr_wl:$((${#x} + ${#nm} + 2))}; val=${val%%[[:space:]]*};;
+              esac;;
             esac
             val=${val##*/}
             case $val in .*) ;; *) continue;; esac
@@ -3077,19 +3102,15 @@ guard_rule_credential_paths() {
     fi
     # 3. Pass B: each queued text as paths, matched against the places (letter case ignored).
     [ -n "$gr_why" ] || [ -n "$gr_nc" ] || shopt -s nocasematch
+    gr_n=0
     for gr_qx in "${gr_q[@]}"; do
       [ -z "$gr_why" ] || break
       t=$gr_qx$NL
       while [ -z "$gr_why" ] && [ -n "$t" ]; do
-        x=${t%%"$NL"*}; t=${t#*"$NL"}
+        x=${t%%"$NL"*}; t=${t:$((${#x} + 1))}
         case $x in *[~/\\\$%]*) ;; *) continue;; esac
+        gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy"
         b=${x%%"$T"*}; w=${x#*"$T"}
-        # No part of a place's name, glob, brace or variable: it can name only a folder (the home folder, /proc), which
-        # counts for a program that reads whole folders, and in stage 1 only when the command has one or a cd.
-        case $w in
-          *[*?[{\$%]*|*ssh*|*aws*|*config*|*docker*|*kube*|*npmrc*|*pypirc*|*netrc*|*credentials*|*claude*|*histor*|*local*|*cargo*|*azure*|*vault*|*gnupg*|*environ*) ;;
-          *) case $b in 1*) [ "$gr_stage" = 1 ] && [ -z "$gr_s1$gr_s1c" ] && continue;; *) continue;; esac;;
-        esac
         dotok=$gr_dg; case $b in *d) b=${b%d} dotok=1;; esac
         # cmd's home folder: %USERPROFILE%, %HOMEPATH% (%HOMEDRIVE%%HOMEPATH% is then X:~), %HOME% are ~.
         case $w in *%*%*)
@@ -3100,38 +3121,37 @@ guard_rule_credential_paths() {
         # Variables: HOME, USERPROFILE and HOMEPATH (also $env:NAME and ${env:NAME}) are ~, PWD the guard's folder; in
         # stage 2 NAME=VALUE of the command its value, a name set by for, read, select or printf -v, and a substitution,
         # any name (at the start of a word, the home folder too), any other stays as text; in stage 1 any name is any
-        # text, and a name the command sets sends it to stage 2.
-        x= r=$w k=0 gr_lv=
+        # text, and a text that assigns a name sends it to stage 2. Each variable is counted.
+        x= r=$w gr_lv=
         while case $r in *'$'*) true;; *) false;; esac; do
-          k=$((k + 1)); [ "$k" -le 20 ] || break
-          x=$x${r%%'$'*}; r=${r#*'$'}
+          gr_k=$((gr_k + 1)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
+          gr_z=${r%%'$'*}; x=$x$gr_z; r=${r:$((${#gr_z} + 1))}
           case $r in
             '{'*)
               r=${r#'{'}
               case $r in env:*) r=${r#????};; esac
-              nm=${r%%[!A-Za-z0-9_]*}; case $r in *'}'*) r=${r#*'}'};; *) r=;; esac;;
+              nm=${r%%[!A-Za-z0-9_]*}; case $r in *'}'*) gr_z=${r%%'}'*}; r=${r:$((${#gr_z} + 1))};; *) r=;; esac;;
             *)
-              nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"}
-              case $nm$r in env:[A-Za-z_]*) r=${r#:}; nm=${r%%[!A-Za-z0-9_]*}; r=${r#"$nm"};; esac;;
+              nm=${r%%[!A-Za-z0-9_]*}; r=${r:${#nm}}
+              case $nm$r in env:[A-Za-z_]*) r=${r#:}; nm=${r%%[!A-Za-z0-9_]*}; r=${r:${#nm}};; esac;;
           esac
           case $nm in
             HOME|USERPROFILE|HOMEPATH) x=$x'~';;
             '') x=$x'*'; dotok=1;;
             *)
-              # Past gr_vm variables a command (each looked for in the whole text), a name is any text; stage 2 reads it.
-              gr_vk=$((gr_vk + 1)) gr_y=1
-              [ "$gr_vk" -gt "$gr_vm" ] || gr_y=$gr_stage$gr_wl
               if [ "$gr_stage" = 1 ]; then
-                if [ "$gr_vk" -gt "$gr_vm" ]; then gr_why=1
-                else case " $v" in *[!A-Za-z0-9_]"$nm="*|*[!A-Za-z0-9_]"$nm+="*) gr_why=1;; esac
-                fi
-              fi
-              case $gr_y in
-                1*) case $nm in PWD) x=$x$PWD;; *) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;; esac;;
-                *[[:space:]]"$nm="*) val=${gr_wl#*[[:space:]]"$nm="}; r=${val%%[[:space:]]*}$r;;
-                *[[:space:]]for[[:space:]]"$nm"[[:space:]]*|*[[:space:]]select[[:space:]]"$nm"[[:space:]]*|*-v[[:space:]]"$nm"[[:space:]]*|*[[:space:]]read[[:space:]]*|*[[:space:]]mapfile[[:space:]]*|*[[:space:]]readarray[[:space:]]*) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;;   # kit-lint: ok (words looked for in the command, not run)
-                *) case $nm in PWD) x=$x$PWD;; *) x=$x'$'$nm;; esac;;
-              esac;;
+                [ -z "$gr_asg" ] || gr_why=1
+                case $nm in PWD) x=$x$PWD;; *) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;; esac
+              else
+                # A look reads all the command: one part per 64 characters of it.
+                gr_k=$((gr_k + ${#gr_wl} / 64)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
+                case $gr_wl in
+                  *[[:space:]]"$nm="*) val=${gr_wl%%[[:space:]]"$nm="*}; val=${gr_wl:$((${#val} + ${#nm} + 2))}; r=${val%%[[:space:]]*}$r;;
+                  *[[:space:]]for[[:space:]]"$nm"[[:space:]]*|*[[:space:]]select[[:space:]]"$nm"[[:space:]]*|*-v[[:space:]]"$nm"[[:space:]]*) [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1;;
+                  *) if [ -n "$gr_rd" ]; then [ -n "$x" ] || gr_lv=1; x=$x'*'; dotok=1
+                     else case $nm in PWD) x=$x$PWD;; *) x=$x'$'$nm;; esac; fi;;
+                esac
+              fi;;
           esac
         done
         w=$x$r
@@ -3139,19 +3159,16 @@ guard_rule_credential_paths() {
         # No / and no ~ left (its variables read, \ and %…% too): it names no path.
         case $w in *[/~]*) ;; *) continue;; esac
         # A brace: the innermost one before the first } with a comma gives its words back to the queue, one per
-        # alternative (at most 256 expansions a command; past that, and for a sequence {a..b}, any text, dot included).
+        # alternative (each counted as it is read); a sequence {a..b} is any text, dot included.
         case $w in *'{'*'}'*)
           x=${w%%'}'*}
           case $x in *'{'*)
-            r=${x##*'{'}; x=${x%'{'*}; c=${w#*'}'}
+            c=${w:$((${#x} + 1))}; r=$x; x=${x%'{'*}; r=${r:$((${#x} + 1))}
             case $r in
               *,*)
-                if [ "$gr_bx" -lt 256 ]; then
-                  gr_bx=$((gr_bx + 1)) cands= r=$r, k=$b; [ -z "$dotok" ] || k=${b}d
-                  while [ -n "$r" ]; do cands=$cands$k$T$x${r%%,*}$c$NL; r=${r#*,}; done
-                  t=$cands$t; continue
-                fi
-                w=$x'*'$c dotok=1;;
+                cands= r=$r, k=$b; [ -z "$dotok" ] || k=${b}d
+                while [ -n "$r" ]; do gr_z=${r%%,*}; cands=$cands$k$T$x$gr_z$c$NL; r=${r:$((${#gr_z} + 1))}; done
+                t=$cands$t; continue;;
               *..*) w=$x'*'$c dotok=1;;
             esac;;
           esac;;
@@ -3162,23 +3179,27 @@ guard_rule_credential_paths() {
         # letters.
         cands= r=$w
         while case $r in *'~'*) true;; *) false;; esac; do
-          r=${r#*'~'}
+          gr_z=${r%%'~'*}; r=${r:$((${#gr_z} + 1))}
+          gr_k=$((gr_k + 1 + ${#r} / 64)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
           case $r in
             ''|/*) cands=$cands$NL/home/u$r;;
-            [A-Za-z_]*) nm=${r%%/*}; case $nm in *[!A-Za-z0-9_.-]*) ;; *) cands=$cands$NL/home/$nm${r#"$nm"};; esac;;
+            [A-Za-z_]*) nm=${r%%/*}; case $nm in *[!A-Za-z0-9_.-]*) ;; *) cands=$cands$NL/home/$r;; esac;;
           esac
         done
         case $w in -[A-Za-z]/*) cands=$cands$NL${w#-?};; esac
         [ -z "$gr_lv" ] || case $w in '*'/?*) cands=$cands$NL/home/u${w#'*'};; esac
-        x= r=$w
+        # (Only the last letter before each / counts: the start of the word, or a part with none, is a /.)
+        gr_y= r=$w
         while case $r in */*) true;; *) false;; esac; do
-          x=$x${r%%/*}; r=${r#*/}
-          case $x in ''|*[!]A-Za-z0-9._~*?\$/-]) cands=$cands$NL/$r;; esac
-          x=$x/
+          x=${r%%/*}; r=${r:$((${#x} + 1))}
+          gr_k=$((gr_k + 1 + ${#r} / 64)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
+          [ -z "$x" ] || gr_y=$x
+          case $gr_y in ''|*[!]A-Za-z0-9._~*?\$/-]) cands=$cands$NL/$r;; esac
+          gr_y=/
         done
         r= gr_z=$cands$NL
         while [ -n "$gr_z" ]; do
-          cand=${gr_z%%"$NL"*}; gr_z=${gr_z#*"$NL"}
+          cand=${gr_z%%"$NL"*}; gr_z=${gr_z:$((${#cand} + 1))}
           [ -n "$cand" ] || continue
           r=$r$NL$cand
           # A cut right after a / would name the folder, not a part of the name: not read.
@@ -3188,10 +3209,13 @@ guard_rule_credential_paths() {
         done
         r=$r$NL
         while [ -z "$gr_why" ] && [ -n "$r" ]; do
-          cand=${r%%"$NL"*}; r=${r#*"$NL"}
+          cand=${r%%"$NL"*}; r=${r:$((${#cand} + 1))}
           [ -n "$cand" ] || continue
           np=
           IFS=/
+          # Each part of each path is counted (gr_k: the parts of paths, each ~ and / read, a path's letters by 64, a
+          # variable, a look by the command's letters by 64; at most 32 a path on average).
+          set -- $cand; gr_k=$((gr_k + $#)); [ "$gr_k" -le $((gr_cap * 32)) ] || block "$gr_capwhy"
           for c in $cand; do
             case $c in ''|.) ;; ..) np=${np%/*};; *) np=$np/$c;; esac
           done
