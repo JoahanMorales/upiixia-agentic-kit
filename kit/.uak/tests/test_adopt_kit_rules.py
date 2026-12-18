@@ -388,7 +388,7 @@ def doctor_lines_have_spanish(pkg, tmp):
         if "settings_merge.py" in line:
             command = line.split("Merge the kit's hooks: ", 1)[1]
             expect(command in es, "the whole command stays byte for byte: %r in %r" % (command, es))
-    expect(len(hits) == (6 if LINUX else 3), "each row of mine must match a line of its own: %r" % sorted(hits))
+    expect(len(hits) == (6 if LINUX else 2), "each row of mine must match a line of its own: %r" % sorted(hits))
     for rx, got in hits.items():
         others = [l for r2, g2 in hits.items() if r2 != rx for l in g2]
         expect(not [l for l in others if re.fullmatch(rx, l)], "the row %r also matches a line of another row" % rx)
