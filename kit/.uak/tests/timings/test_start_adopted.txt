@@ -1,4 +1,4 @@
-# measured 2026-12-17 locally: 36 s on Linux (one real adoption, 6 cases); the windows bound is a guess until a CI run measures it
+# measured 2026-12-17 locally: 36 s on Linux; windows 228 s (CI run 50228583361, job elapsed incl. one real adoption)
 # rule: max x 1.25 rounded up
 ci 45
-windows 240
+windows 290
