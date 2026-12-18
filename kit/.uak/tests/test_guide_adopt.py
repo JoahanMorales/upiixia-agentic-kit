@@ -16,10 +16,20 @@ goes away makes it red; so does every sentence of the block its run does not bea
                                            adopts, the proposals apply, the issue import writes the draft and asks `gh` only
                                            to list, the plan line publishes nothing from a draft and publishes a section a
                                            person filled, `start` names what is left before the first claim (the plan to approve)
+  the_commit_line_takes_none_of_the_teams_own_files   (round 2) the first review's reproduction: the team's own hook (the
+                                           kit's secret scan never runs), a .gitignore without .env, an untracked .env (a fake
+                                           value built from pieces) and junk.tmp; the apply line left out, then run, then a
+                                           project with no hook, no .gitignore, no AGENTS.md: after the block's commit line
+                                           neither file is in the commit or on the remote, everything the installer added
+                                           (its own .uak/installed-files.txt, and every untracked file it left) is, and the
+                                           later commands (issues, plan, start) still pass
+  the_apply_line_is_true_with_nothing_to_propose      no .uak/adopt/proposed.patch: the line is rc 0 under `set -e` and stages
+                                           nothing; with one it applies and stages exactly the patched files
+  the_names_in_the_prose_are_those_of_the_run  each `.uak/...` path and each Xxx-Yyy key the prose names exists after the run
   the_block_says_what_is_never_changed     the sentence that says no file of the project changes is in the block, and after
-                                           the run no tracked file has other bytes, nothing tracked is missing and git status
-                                           shows only new paths; the other sentences (pilot, ADOPTION.md, the patch, the
-                                           draft) are each checked against what the run left
+                                           the adoption and again after the block's last command no tracked file has other
+                                           bytes, mode or blob (but the files the reader patched), nothing tracked is missing
+                                           and git status shows only new paths; ADOPTION.md's sections are those the block names
 
 One adoption for the whole file (the heavy step on Windows). Run: python3 kit/.uak/tests/test_guide_adopt.py [--case NAME]
 [--package KIT]"""
@@ -166,8 +176,8 @@ SCENARIOS = {
     # the first review's reproduction: the team's own hook (so the kit's secret scan never runs), a .gitignore without .env,
     # an untracked .env and junk.tmp; the apply line run, then the same with the line left out; then a project with no hook,
     # no .gitignore and no AGENTS.md, which gives the installer nothing to propose
-    "applied": dict(apply=True, hook=True, gitignore=True, agents=True),
     "skipped": dict(apply=False, hook=True, gitignore=True, agents=True),
+    "applied": dict(apply=True, hook=True, gitignore=True, agents=True),
     "bare": dict(apply=True, hook=False, gitignore=False, agents=False),
 }
 THE_TEAMS = {".env", "junk.tmp"}
@@ -310,7 +320,9 @@ def the_commit_line_takes_none_of_the_teams_own_files(r):
             leaked = sorted(THE_TEAMS & set(f[where]))
             expect(not leaked, "%s: the team's own untracked files are in the %s: %r" % (key, where.replace("_", " "), leaked))
         added = [p for p in f["untracked"] if p not in THE_TEAMS]
-        expect(f["untracked"] and set(f["untracked"]) >= THE_TEAMS, "%s: the fixture has the team's untracked files: %r" % (key, f["untracked"][:6]))
+        # the team's .env is untracked when nothing ignores it; the installer's own new .gitignore (the bare project) ignores it
+        expect("junk.tmp" in f["untracked"] and (key == "bare" or ".env" in f["untracked"]),
+               "%s: the fixture has the team's untracked files: %r" % (key, [p for p in f["untracked"] if p in THE_TEAMS]))
         for where in ("commit_tree", "remote_tree"):
             missing = [p for p in added + (f["installed"] or []) if p not in set(f[where])]
             expect(not missing, "%s: what the installer added is not all in the %s: %r" % (key, where.replace("_", " "), missing[:5]))
