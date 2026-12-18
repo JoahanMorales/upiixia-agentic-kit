@@ -309,23 +309,45 @@ p_channel=$(printf '%s\n' "$main_project" | from Plan-Channel)
 # checked on a copy of the files it touches, outside any repository (Git there would run the project's filters).
 if [ -f .uak/ADOPTED ] && [ ! -L .uak/ADOPTED ]; then
   _pp=.uak/adopt/proposed.patch
-  if [ -f "$_pp" ] && [ ! -L "$_pp" ] && [ -s "$_pp" ] && _ck=$(mktemp -d "${TMPDIR:-/tmp}/uak-start.XXXXXX" 2>/dev/null); then
-    while IFS= read -r _f; do
-      case "$_f" in ''|/*|..|../*|*/..|*/../*|*[[:cntrl:]\"\\]*) continue;; esac
-      [ -f "$_f" ] && [ ! -L "$_f" ] || continue
-      mkdir -p "$_ck/$(dirname -- "$_f")" && cp -- "$_f" "$_ck/$_f"
-    done <<EOF2
-$(sed -n 's/^--- a\/\(.*\)$/\1/p' "$_pp")
-EOF2
-    if (cd "$_ck" && GIT_CEILING_DIRECTORIES=$_ck GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
-          git -c core.fsmonitor= -c core.autocrlf=false apply --check --whitespace=nowarn "$root/$_pp") >/dev/null 2>&1; then
-      C adopt_proposals; HC adopt_proposals_read; HC adopt_proposals_apply command="git apply .uak/adopt/proposed.patch"; HC adopt_proposals_drop path=".uak/adopt/proposed.patch"
-      need "apply or drop the adoption's proposals: .uak/adopt/proposed.patch still applies to your files, so none was applied" \
+  if [ -f "$_pp" ] && [ ! -L "$_pp" ] && [ -s "$_pp" ]; then
+    # A hand-made patch must not make start slow: over 2 MB or 200 files named the check is skipped and the TODO says so.
+    _psz=$(wc -c < "$_pp" | tr -d ' ')
+    _phn=0
+    [ "${_psz:-0}" -le 2097152 ] && _phn=$(grep -c '^--- ' "$_pp")
+    if [ "${_psz:-0}" -gt 2097152 ] || [ "${_phn:-0}" -gt 200 ]; then
+      C adopt_proposals_big; HC adopt_proposals_read; HC adopt_proposals_apply command="git apply .uak/adopt/proposed.patch"; HC adopt_proposals_drop path=".uak/adopt/proposed.patch"
+      need "apply or drop the adoption's proposals: .uak/adopt/proposed.patch (too large to check), so it is not known whether it was applied" \
            "what each one changes is in .uak/ADOPTION.md" \
            "apply them: git apply .uak/adopt/proposed.patch   (then commit)" \
            "or drop them: delete .uak/adopt/proposed.patch"
+    else
+      _ck=
+      trap '[ -z "$_ck" ] || rm -rf "$_ck"; exit 130' INT
+      trap '[ -z "$_ck" ] || rm -rf "$_ck"; exit 143' TERM
+      if _ck=$(mktemp -d "${TMPDIR:-/tmp}/uak-start.XXXXXX" 2>/dev/null); then
+        # The files the patch names (old and new side, once each), as they are now: a created path that exists says "already exists".
+        while IFS= read -r _f; do
+          case "$_f" in ''|/*|..|../*|*/..|*/../*|*[[:cntrl:]\"\\]*) continue;; esac
+          [ -f "$_f" ] && [ ! -L "$_f" ] || continue
+          mkdir -p "$_ck/$(dirname -- "$_f")" && cp -- "$_f" "$_ck/$_f"
+        done <<EOF2
+$(sed -n -e 's/^--- a\/\(.*\)$/\1/p' -e 's/^+++ b\/\(.*\)$/\1/p' "$_pp" | sort -u)
+EOF2
+        # The same end-of-line setting the project has (read from its config only: no filter, hook or attribute runs).
+        case "$(git config --get core.autocrlf 2>/dev/null)" in true|True|TRUE|yes|on|1) _eol=true;; input|Input|INPUT) _eol=input;; *) _eol=false;; esac
+        if (cd "$_ck" && GIT_CEILING_DIRECTORIES=$_ck GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null \
+              git -c core.fsmonitor= -c core.autocrlf=$_eol apply --check --whitespace=nowarn "$root/$_pp") >/dev/null 2>&1; then
+          C adopt_proposals; HC adopt_proposals_read; HC adopt_proposals_apply command="git apply .uak/adopt/proposed.patch"; HC adopt_proposals_drop path=".uak/adopt/proposed.patch"
+          need "apply or drop the adoption's proposals: .uak/adopt/proposed.patch still applies to your files, so none was applied" \
+               "what each one changes is in .uak/ADOPTION.md" \
+               "apply them: git apply .uak/adopt/proposed.patch   (then commit)" \
+               "or drop them: delete .uak/adopt/proposed.patch"
+        fi
+        rm -rf "$_ck"
+      fi
+      _ck=
+      trap - INT TERM
     fi
-    rm -rf "$_ck"
   fi
   if [ "$(printf '%s\n' "$main_project" | from Pilot-Paths)" = - ]; then
     C adopt_pilot base="$base"; HC adopt_pilot_map; HC adopt_pilot_set base="$base"
@@ -351,7 +373,7 @@ EOF2
     _bt=$(git show FETCH_HEAD:backlog/TASKS.md 2>/dev/null | grep -c '^## [A-Z][A-Z0-9]*-[0-9]')
   fi
   if [ "$_bt" -eq 0 ]; then
-    if [ -f .uak/adopt/issues-plan.md ]; then
+    if [ -f .uak/adopt/issues-plan.md ] && [ ! -L .uak/adopt/issues-plan.md ]; then
       C adopt_issues_draft path=".uak/adopt/issues-plan.md" command="bash .uak/bin/uak plan .uak/adopt/issues-plan.md"
       note "the team's issues are a draft, not a plan: .uak/adopt/issues-plan.md; a person fills it and publishes it with bash .uak/bin/uak plan .uak/adopt/issues-plan.md"
     else
