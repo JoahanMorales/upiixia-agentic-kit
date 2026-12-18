@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797612754
+Updated: 1797613831
 AVAILABLE: (99; last 12) ... UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 UAK-330 
 CLAIMED: UAK-376 UAK-383 UAK-384 
 BLOCKED: -
@@ -18,11 +18,11 @@ UAK-384 | CLAIMED | kit-a106 | until 1797625043
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797587964 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-377 Paths: kit/.uak/bin/guard#new:guard_rule_environment_dump, kit/.uak/docs/WHY.md#new:row:UAK-377, kit/.u
 - 1797593812 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-343 Paths: kit/.uak/bin/lib/lint.sh#lint_all, kit/.uak/bin/doctor#new:block:kit-rules, kit/.uak/tests/test_
 - 1797605784 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 Paths: kit/.uak/bin/guard#new:guard_rule_credential_paths,#guard_rules,#gr_ask, kit/.uak/docs/WHY.md#ne
 - 1797609636 | deadline lease/UAK-376/1797571938 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1797609636 | deadline abandoned/UAK-376.lease/1797571938 | ABANDONED | UAK-376 abandoned: lease expired 628 min ago; Claim kept, nothing released.
+- 1797613831 | allow | JoahanMorales | test change: UAK-383 | Why: the only deleted line is the TESTS list, rewritten to add the new case; every assertion is kept
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
