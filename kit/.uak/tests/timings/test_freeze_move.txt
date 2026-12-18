@@ -1,0 +1,6 @@
+# UAK-447: estimated 2026-12-16 from 67 s on a loaded 6-core ARM machine (2.5x the Linux runner, 1.6x macOS); Windows
+# scaled as test_v42; CI run 49894559676: Linux 26 s, Windows 209 s (x 1.25 = 262). macOS not run yet in that tier.
+# measured 2026-12-17 49964460457: a sixth case; Linux 57 s whole; Windows 393 s for five cases and most of the sixth
+# (it stopped on a test bug), about 455 s whole (x 1.25 = 570).
+ci 90
+windows 570

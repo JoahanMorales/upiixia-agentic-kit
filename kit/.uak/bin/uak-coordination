@@ -257,7 +257,14 @@ coord_tick_mutate() {
   fi
   coord_cfg Freeze-Epoch 0; coord_freeze=$coord_v
   if [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ]; then
-    coord_receipt freeze event "$coord_freeze" FREEZE_DEMO_FIXES_ONLY "New claims only with Freeze-Allowed: yes; respect authorization." || true
+    # UAK-447: while a human's FREEZE.md line moves or lifts it, the receipt says that (one per line), not the freeze's.
+    if ! coord_freeze_allowed --moved; then
+      coord_receipt freeze event "$coord_freeze" FREEZE_DEMO_FIXES_ONLY "New claims only with Freeze-Allowed: yes; respect authorization." || true
+    elif [ "$coord_fm_until" = none ]; then
+      coord_receipt freeze "lifted.$coord_fm_line" "$coord_freeze" FREEZE_LIFTED "Freeze lifted by ${coord_fm_by:-?} (backlog/FREEZE.md): every task may be claimed and merged until a human moves it with uak allow --until." || true
+    else
+      coord_receipt freeze "moved.$coord_fm_line" "$coord_fm_until" FREEZE_MOVED "Freeze moved by ${coord_fm_by:-?} until $coord_fm_utc UTC (epoch $coord_fm_until): every task may be claimed and merged until then; after it the freeze holds again." || true
+    fi
   fi
   for coord_claim in "$TX"/claims/*.md; do
     [ -f "$coord_claim" ] || continue
@@ -363,11 +370,105 @@ coord_claim_gate() {
 # Why (Reap buildathon): with no command, humans opened 3 PRs (#10, #11, #14) just to flip Freeze-Allowed,
 # and agents relayed "the human authorizes everything", which the rules rightly refuse.
 coord_freeze_allowed() {
-  [ "$(coord_remote_task_field Freeze-Allowed)" = yes ] && return 0
+  local coord_u=
+  [ "${1:-}" = --moved ] || { [ "$(coord_remote_task_field Freeze-Allowed)" = yes ] && return 0; }
+  # UAK-447: a human's `allow --until`, the last line of backlog/FREEZE.md: every task passes while now is before its epoch
+  # (none: lifted). Why (December 2026 autopsy): moving the freeze took a background sleep and ~19 single allows.
+  # `coord_freeze_allowed --moved` answers only "is the freeze moved or lifted by FREEZE.md" and sets coord_fm_until (the
+  # epoch, or none), coord_fm_by (the human, through the kit's cleaner), coord_fm_utc (the epoch as a UTC time) and
+  # coord_fm_line: next and the tick say it from this one reading, so their sentences agree with the gate. One awk, only
+  # when the file exists (the tick and heartbeat start no process without it); the reason is never read here.
+  coord_fm_until= coord_fm_by= coord_fm_utc= coord_fm_line=
+  if [ -f "$TX/backlog/FREEZE.md" ] && . "$UAK_BIN/lib/untrusted.sh"; then
+    coord_u=$(LC_ALL=C awk "$UAK_CLEAN_AWK"'
+      /^- (none|[0-9]+) [|] / { u = $2; n = NR; s = $0; sub(/\r$/, "", s); s = substr(s, index(s, " | ") + 3)
+        b = index(s, " | ") ? substr(s, 1, index(s, " | ") - 1) : s }
+      END { if (UAK_BAD) exit UAK_BAD
+        t = ""; if (u ~ /^[0-9]+$/ && length(u) <= 12) { e = u + 0; z = int(e / 86400); c = e - z * 86400; z += 719468
+          a = int(z / 146097); d = z - a * 146097; y = int((d - int(d / 1460) + int(d / 36524) - int(d / 146096)) / 365)
+          d = d - (365 * y + int(y / 4) - int(y / 100)); p = int((5 * d + 2) / 153); m = (p < 10) ? p + 3 : p - 9
+          y += a * 400 + (m <= 2); t = sprintf("%04d-%02d-%02d %02d:%02d", y, m, d - int((153 * p + 2) / 5) + 1, int(c / 3600), int(c % 3600 / 60))
+          if (c % 60) t = t sprintf(":%02d", c % 60) }
+        printf "%s\t%s\t%s\t%s\n", u, uak_show(b, 60), t, n }' "$TX/backlog/FREEZE.md") || coord_u=
+    coord_fm_line=${coord_u##*$'\t'}; coord_u=${coord_u%$'\t'*}; coord_fm_utc=${coord_u##*$'\t'}; coord_u=${coord_u%$'\t'*}
+    coord_fm_by=${coord_u#*$'\t'}; coord_u=${coord_u%%$'\t'*}
+  fi
+  if [ "$coord_u" = none ]; then coord_fm_until=none; return 0; fi
+  case $coord_u in ''|*[!0-9]*) ;; *) [ "${#coord_u}" -gt 12 ] || [ "$NOW" -ge "$coord_u" ] || { coord_fm_until=$coord_u; return 0; };; esac
+  [ "${1:-}" != --moved ] || return 1
   [ -f "$TX/backlog/ALLOW.md" ] && grep -q "^- $ID |" "$TX/backlog/ALLOW.md"
 }
+# `allow --until "YYYY-MM-DD HH:MM" [ZONE] --reason TEXT` (or `--until none`): `coord_allow_mutate --args "$@"` (uak's block
+# allow-until-args) reads them before any Git and sets ALLOW_UNTIL, ALLOW_ZONE and ALLOW_EPOCH; without --until it sets nothing.
+# The time is read by `uak clock` itself (its zone rules and refusals): clock prints only the freeze of an event as an epoch, and
+# for an event of 40 h or more that freeze is the deadline minus 6 h, so the time goes in as the deadline of an event that starts
+# on January 1 of its year (on December 1 of the year before, for a time before January 3) and its epoch is that freeze + 21600.
 coord_allow_mutate() {
-  local coord_ids= coord_a= coord_c=
+  local coord_ids= coord_a= coord_c= coord_s=
+  if [ "${1:-}" = --args ]; then
+    shift; coord_a=
+    for coord_c in "$@"; do [ "$coord_a" = --reason ] || [ "$coord_c" != --until ] || ALLOW_UNTIL=given; coord_a=$coord_c; done
+    [ -n "$ALLOW_UNTIL" ] || return 0
+    ALLOW_UNTIL=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --until) [ -z "$ALLOW_UNTIL" ] && [ "$#" -ge 2 ] ||
+                   die "allow --until takes one time: --until \"YYYY-MM-DD HH:MM\" [ZONE], or --until none. Nothing changed."
+                 ALLOW_UNTIL=$2; shift 2
+                 case "${1:-}" in ''|-*) ;; *) ALLOW_ZONE=$1; shift;; esac;;
+        --reason) [ "$#" -ge 2 ] || die "Missing value for --reason."; WHY_TEXT=$2; shift 2;;
+        *) die "allow --until moves the freeze of every task: it takes no ID, --in-flight or --tests, only --until \"YYYY-MM-DD HH:MM\" [ZONE] (or none) and --reason TEXT. Nothing changed.";;
+      esac
+    done
+    [ -n "$WHY_TEXT" ] || die "allow --until needs --reason TEXT (recorded in backlog/FREEZE.md and DECISIONS.md). Nothing changed."
+    if [ "$ALLOW_UNTIL" = none ]; then
+      [ -z "$ALLOW_ZONE" ] || die "allow --until none lifts the freeze: it takes no zone. Nothing changed."
+      ALLOW_EPOCH=none; return 0
+    fi
+    case "$ALLOW_UNTIL" in [0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]\ [0-9][0-9]:[0-9][0-9]) ;;
+      *) die "allow --until takes a time as \"YYYY-MM-DD HH:MM\" [ZONE] (as uak clock reads one), or none. Nothing changed.";; esac
+    coord_s="${ALLOW_UNTIL%%-*}-01-01 00:00"
+    [ "${ALLOW_UNTIL:5:5}" \> 01-02 ] || coord_s="$((10#${ALLOW_UNTIL%%-*} - 1))-12-01 00:00"
+    coord_c=$(bash "$UAK_BIN/clock" "$coord_s" "$ALLOW_UNTIL" ${ALLOW_ZONE:+"$ALLOW_ZONE"}) ||
+      die "allow --until: uak clock did not read the time (its words are above). Nothing changed."
+    coord_a=$(printf '%s\n' "$coord_c" | sed -n 's/.*Freeze-Epoch: \([0-9][0-9]*\).*/\1/p' | head -n 1)
+    [ -n "$coord_a" ] || die "allow --until: uak clock gave no epoch for the time. Nothing changed."
+    ALLOW_EPOCH=$((coord_a + 21600)) ALLOW_ZONE=${ALLOW_ZONE:-${TZ:-UTC}}
+    say "$(printf '%s\n' "$coord_c" | head -n 1)"
+    return 0
+  fi
+  if [ -n "$ALLOW_UNTIL" ]; then
+    # A human's own command, refused as land refuses one (integrate_human_only): no UAK_HUMAN, an agent's UAK_AGENT (also
+    # from a .uak-env), another identity of the git config, a task worktree, or a name that worked on claims as an agent
+    # (read at the fetched tip: mutate has already marked this run's name Role: human in the working copy).
+    coord_c=
+    [ -n "$HUMAN" ] || coord_c="no UAK_HUMAN in the shell"
+    [ -n "$coord_c" ] || [ -z "${UAK_AGENT:-}" ] || coord_c="UAK_AGENT is $UAK_AGENT"
+    [ -n "$coord_c" ] || [ "$AGENT" = "$HUMAN" ] || coord_c="$AGENT is not $HUMAN"
+    if [ -z "$coord_c" ]; then
+      coord_a=$(cd "$(git -C "$ROOT" rev-parse --absolute-git-dir)" 2>/dev/null && pwd -P) || coord_a=
+      coord_s=$(cd "$ROOT" && cd "$(git rev-parse --git-common-dir)" 2>/dev/null && pwd -P) || coord_s=
+      [ -n "$coord_a" ] && [ "$coord_a" = "$coord_s" ] || coord_c="it runs from the main checkout, never a task worktree"
+    fi
+    if [ -z "$coord_c" ]; then
+      coord_a=$(git -C "$TX" ls-tree --name-only HEAD meta/agents/ 2>/dev/null | awk -v me="meta/agents/$HUMAN.md" 'tolower($0) == tolower(me) { print; exit }')
+      [ -z "$coord_a" ] || [ "$(git -C "$TX" show "HEAD:$coord_a" 2>/dev/null | tr -d '\r' | sed -n 's/^Role:[[:space:]]*//p' | head -n 1)" = human ] ||
+        coord_c="$HUMAN works on claims as an agent"
+    fi
+    [ -z "$coord_c" ] || UAK_CODE=human-only conflict "allow --until moves the freeze of every task: a human's command ($coord_c). The person runs UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak allow --until \"YYYY-MM-DD HH:MM\" [ZONE] --reason TEXT in their own shell, from the main checkout. An agent asks: bash .uak/bin/uak msg human \"please move the freeze\""
+    [ "$ALLOW_EPOCH" = none ] || [ "$ALLOW_EPOCH" -gt "$NOW" ] ||
+      die "allow --until: $ALLOW_UNTIL $ALLOW_ZONE is epoch $ALLOW_EPOCH, not after now ($NOW): a time in the past is refused. Nothing changed."
+    mkdir -p "$TX/backlog"
+    [ -f "$TX/backlog/FREEZE.md" ] || printf '%s\n' '# Freeze moves (uak allow --until)' '' \
+      'Append-only. Format: - EPOCH | human | reason; EPOCH is none when the freeze is lifted. The last line counts: claims and merges of every task pass while now is before its EPOCH. Why: moving the freeze is a human decision with a name.' '' > "$TX/backlog/FREEZE.md"
+    printf -- '- %s | %s | %s\n' "$ALLOW_EPOCH" "$HUMAN" "$(one_line "$WHY_TEXT")" >> "$TX/backlog/FREEZE.md"
+    if [ "$ALLOW_EPOCH" = none ]; then ALLOW_DONE=" --until none: the freeze is lifted for every task"
+    else ALLOW_DONE=" --until $ALLOW_UNTIL $ALLOW_ZONE (epoch $ALLOW_EPOCH): every task until then"; fi
+    [ -f "$TX/DECISIONS.md" ] || printf '# DECISIONS\n' > "$TX/DECISIONS.md"
+    printf '%s\n' "- $NOW | allow | $HUMAN | freeze moved:$ALLOW_DONE | Why: $(one_line "$WHY_TEXT")" >> "$TX/DECISIONS.md"
+    ID=; msg_append all info - "Freeze moved by $HUMAN:$ALLOW_DONE (claims and merges). Why: $WHY_TEXT"
+    return 0
+  fi
   [ -n "$HUMAN" ] || UAK_CODE=human-only conflict "allow is a human decision: UAK_HUMAN=NAME bash .uak/bin/uak allow ID --reason TEXT."
   [ -n "$WHY_TEXT" ] || die "allow needs --reason TEXT (recorded in DECISIONS.md)."
   if [ "$ALLOW_INFLIGHT" = yes ]; then
@@ -788,7 +889,7 @@ coord_why() {
 }
 coord_next() {
   [ -z "$AGENT" ] || identity
-  local coord_lack=' ' coord_pass= coord_vf= coord_vv= coord_kv= coord_lv= coord_ids= coord_l= coord_pri= coord_rst= coord_wt= coord_until= coord_ow= coord_np= coord_npn=0 coord_npm=0
+  local coord_lack=' ' coord_pass= coord_vf= coord_vv= coord_fm= coord_kv= coord_lv= coord_ids= coord_l= coord_pri= coord_rst= coord_wt= coord_until= coord_ow= coord_np= coord_npn=0 coord_npm=0
   # Each worktree runs the kit copy of its own branch: a branch from before an upgrade keeps the old engine.
   # Why (MLB hackathon): 37 black box events came from v4.2.1 days after main moved to v5.0.0.
   if git -C "$TX" show refs/uak/config:.uak/VERSION > "$TXROOT/base-version" 2>/dev/null; then
@@ -979,8 +1080,15 @@ coord_next() {
       done < "$TXROOT/next-waiting"
     done
   fi
-  coord_cfg Freeze-Epoch 0; coord_freeze=$coord_v
-  if [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ]; then
+  coord_cfg Freeze-Epoch 0; coord_freeze=$coord_v; coord_fm=
+  # UAK-447: a freeze a human moved or lifted (backlog/FREEZE.md, as the gate reads it) is said as such, with no stop.
+  # Why (review of UAK-447): agents were told "no new tasks" and "then stop" while every claim passed.
+  if [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ] && coord_freeze_allowed --moved; then
+    coord_fm=yes
+    if [ "$coord_fm_until" = none ]; then say "FREEZE lifted by ${coord_fm_by:-?} (uak allow --until none, backlog/FREEZE.md on claims): every task may be claimed and merged until a human moves it with uak allow --until."
+    else say "FREEZE moved by ${coord_fm_by:-?} until $coord_fm_utc UTC (epoch $coord_fm_until, backlog/FREEZE.md on claims): every task may be claimed and merged until then; after it the freeze holds again."; fi
+  fi
+  if [ -z "$coord_fm" ] && [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ]; then
     # Why (Reap buildathon): agents kept calling next after the freeze; say once what to do instead.
     say "FREEZE since $(( (NOW - coord_freeze) / 60 )) min: no new tasks unless a human runs: UAK_HUMAN=NAME bash .uak/bin/uak allow ID --reason TEXT"
   else
@@ -1022,7 +1130,7 @@ coord_next() {
     say "Stalled: $SV of $coord_ow: no work moved in $coord_st min. Ask once (uak msg $SV --kind request \"stuck? what failed\"); its human can hand it over."
     break
   done
-  if [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ]; then
+  if [ -z "$coord_fm" ] && [ "$coord_freeze" -gt 0 ] && [ "$NOW" -ge "$coord_freeze" ]; then
     say 'Idle after freeze: rehearse the demo (/uak-demo), check the submission, then stop. Do not poll uak next; a message will reach you.'
   else
     say 'Idle: improve tests → polish demo → rehearse. Do not poll uak next in a loop; wait for a message or a new task.'
