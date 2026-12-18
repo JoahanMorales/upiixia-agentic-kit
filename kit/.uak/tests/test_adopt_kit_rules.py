@@ -10,10 +10,13 @@ is not installed or the team's AGENTS.md does not point to the kit's rules. Fixt
                                             out named is the one that exists; gone once the settings carry the guard
   doctor_warns_until_agents_md_points_to_the_kit   WARN in an adopted project, with the line to add; gone once added; no WARN
                                             when AGENTS.md is the kit's own text or the project is not adopted
+  doctor_lines_have_spanish                 each line doctor prints for these two (every way out, a Python path with a space) has
+                                            its own row in workspace.js NOTES and its Spanish keeps the commands and paths
 Run: python3 kit/.uak/tests/test_adopt_kit_rules.py [--case NAME] [--package KIT]"""
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -308,8 +311,95 @@ def doctor_warns_until_agents_md_points_to_the_kit(pkg, tmp):
     return "WARN until the pointer is there"
 
 
+ROW = re.compile(r'\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,?\s*\]')
+MINE = ("the guard is not in \\.claude/settings\\.json", "AGENTS\\.md (is missing|does not name)")
+
+
+def notes_table(pkg):
+    """NOTES of workspace.js as the setup page reads it: [(English pattern, Spanish template)]."""
+    text = (pkg / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8")
+    start = text.index("var NOTES = [")
+    return [(json.loads(a), json.loads(b)) for a, b in ROW.findall(text[start:text.index("\n  ];", start)])]
+
+
+def shown_in_spanish(rows, line):
+    """The page's t(): the first pattern that matches the whole line, its $n filled with what the line holds."""
+    for rx, es in rows:
+        m = re.fullmatch(rx, line)
+        if m:
+            return rx, re.sub(r"\$(\d)", lambda d: m.group(int(d.group(1))) or "", es)
+    return None, None
+
+
+def doctor_lines_have_spanish(pkg, tmp):
+    rows = notes_table(pkg)
+    mine = [(rx, es) for rx, es in rows if any(re.search(k, rx) for k in MINE)]
+    expect(len(mine) >= 6, "workspace.js NOTES holds a row for each of the 4 ways of the FAIL and the 2 WARNs: %d found" % len(mine))
+    a, b = fixtures(pkg, tmp)
+    fail_lines, warn_lines = [], []
+
+    def take(out):
+        for ln in out.splitlines():
+            if ln.startswith("FAIL") and "the guard is not in .claude/settings.json" in ln:
+                fail_lines.append("\u00b7 " + ln[6:])      # `uak start` lists a failure under its preflight line as "· " + the text
+            elif ln.startswith("WARN") and "AGENTS.kit.md" in ln and "AGENTS.md" in ln:
+                warn_lines.append(ln[6:])
+    take(doctor(a)[1])
+    if LINUX:
+        patch = a / ".uak/adopt/proposed.patch"
+        with Kept(patch), Kept(a / ".claude/settings.json.uak-new"), Kept(a / ".uak/bin/lib/settings_merge.py"):
+            write(a, ".claude/settings.json.uak-new", "{}\n")
+            take(doctor(a)[1])
+            (a / ".claude/settings.json.uak-new").unlink()
+            patch.unlink()
+            take(doctor(a)[1])
+            (a / ".uak/bin/lib/settings_merge.py").unlink()
+            take(doctor(a)[1])
+        agents = a / "AGENTS.md"
+        with Kept(agents):
+            take(doctor(a)[1])
+            agents.unlink()
+            take(doctor(a)[1])
+    expect(len(fail_lines) >= 1 and len(warn_lines) >= 1, "doctor printed no line to translate: %r %r" % (fail_lines, warn_lines))
+    if LINUX:
+        expect(len(set(fail_lines)) == 4, "the four ways out of the FAIL were printed: %r" % fail_lines)
+        expect(len(set(warn_lines)) == 2, "both WARNs were printed: %r" % warn_lines)
+    # The values that vary in a line: the Python that runs (a path with a space and regex characters), the kit's mode.
+    lines = set(fail_lines) | set(warn_lines)
+    for l in list(fail_lines):
+        if "settings_merge.py" in l:
+            for py in ("/opt/my py (3.8)+[x]/python3", "py", "C:\\Program Files\\Python\\python.exe"):
+                lines.add(l.replace(" python3 .uak/bin/lib", " " + py + " .uak/bin/lib", 1))
+            lines.add(l.replace("settings.marathon.json", "settings.sprint.json"))
+    hits = {}
+    for line in sorted(lines):
+        rx, es = shown_in_spanish(rows, line)
+        expect(rx is not None, "no Spanish for the line doctor prints: %r" % line)
+        expect(any(re.search(k, rx) for k in MINE), "the line is taken by another row, not by its own: %r by %r" % (line, rx))
+        hits.setdefault(rx, set()).add(line)
+        expect("$" not in es and es != line, "the Spanish still holds a placeholder or is the English: %r" % es)
+        before_pointer = es.split(POINTER)[0]
+        for word in (" the ", " and ", "agents'", " so ", " is not ", " does not ", " Apply ", " Add ", " Merge ", " Create "):
+            expect(word not in " " + before_pointer + " ", "English left in the Spanish line (%r): %r" % (word, es))
+        for kept in (".claude/settings.json", ".uak/adopt/proposed.patch", ".claude/settings.json.uak-new", ".uak/AGENTS.kit.md", POINTER,
+                     ".uak/bin/lib/settings_merge.py", ".uak/settings/settings.marathon.json", ".uak/settings/settings.sprint.json"):
+            if kept in line:
+                expect(kept in es, "%r must stay as it is in the Spanish line: %r" % (kept, es))
+        if "settings_merge.py" in line:
+            command = line.split("Merge the kit's hooks: ", 1)[1]
+            expect(command in es, "the whole command stays byte for byte: %r in %r" % (command, es))
+    expect(len(hits) >= (6 if LINUX else 2), "each row of mine must match a line of its own: %r" % sorted(hits))
+    for rx, got in hits.items():
+        others = [l for r2, g2 in hits.items() if r2 != rx for l in g2]
+        expect(not [l for l in others if re.fullmatch(rx, l)], "the row %r also matches a line of another row" % rx)
+    # A row of mine matches no line but its own: nothing else doctor says is taken by it.
+    for l in ("FAIL  something else", "\u00b7 the guard is not in .claude/settings.json: tampered", "AGENTS.md is missing: elsewhere"):
+        expect(shown_in_spanish([r for r in mine], l)[0] is None, "a row of mine takes a line that is not its own: %r" % l)
+    return "%d lines, each with its own Spanish row" % len(lines)
+
+
 TESTS = [lint_budget_reads_the_kits_rules_file, the_teams_pr_template_is_not_linted, a_plain_install_lints_as_before,
-         doctor_fails_without_the_guard_hook, doctor_warns_until_agents_md_points_to_the_kit]
+         doctor_fails_without_the_guard_hook, doctor_warns_until_agents_md_points_to_the_kit, doctor_lines_have_spanish]
 
 
 def main():
