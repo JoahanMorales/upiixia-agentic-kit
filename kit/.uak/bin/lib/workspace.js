@@ -1760,7 +1760,14 @@
     ["you already hold (.+) \\((.+)\\)", "ya tienes $1 ($2)"],
     ["first task: (.+) \\((.*)\\)", "siguiente tarea: $1 ($2)"],
     ["a claimable task: uak next offers none", "una tarea disponible: uak next no ofrece ninguna"],
-    ["a product smoke: (.+) has no \\.uak/bin/smoke-project, so /uak-ship and the merge gate stop at PRODUCT_UNVERIFIED", "un smoke del producto: $1 no tiene .uak/bin/smoke-project, así que /uak-ship y la compuerta de merge se detienen en PRODUCT_UNVERIFIED"]
+    ["a product smoke: (.+) has no \\.uak/bin/smoke-project, so /uak-ship and the merge gate stop at PRODUCT_UNVERIFIED", "un smoke del producto: $1 no tiene .uak/bin/smoke-project, así que /uak-ship y la compuerta de merge se detienen en PRODUCT_UNVERIFIED"],
+    ["apply or drop the adoption's proposals: \\.uak/adopt/proposed\\.patch still applies to your files, so none was applied", "aplica o descarta las propuestas de la adopción: .uak/adopt/proposed.patch todavía se aplica a tus archivos, así que no se aplicó ninguna"],
+    ["apply or drop the adoption's proposals: \\.uak/adopt/proposed\\.patch \\(too large to check\\), so it is not known whether it was applied", "aplica o descarta las propuestas de la adopción: .uak/adopt/proposed.patch (demasiado grande para comprobarlo), así que no se sabe si se aplicó"],
+    ["choose the pilot: Pilot-Paths is - on (.+), so a plan may write anywhere in the repository", "elige el piloto: Pilot-Paths es - en $1, así que un plan puede escribir en cualquier parte del repositorio"],
+    ["your own check is red on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "tu propia prueba está en rojo en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"],
+    ["your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "tu propia prueba no está verificada en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"],
+    ["the team's issues are a draft, not a plan: \\.uak/adopt/issues-plan\\.md; a person fills it and publishes it with bash \\.uak/bin/uak plan \\.uak/adopt/issues-plan\\.md", "los «issues» del equipo son un borrador, no un plan: .uak/adopt/issues-plan.md; una persona lo completa y lo publica con bash .uak/bin/uak plan .uak/adopt/issues-plan.md"],
+    ["import the team's issues: bash \\.uak/bin/uak adopt issues", "importa los «issues» del equipo: bash .uak/bin/uak adopt issues"],
   ];
   // The engine's checks (`uak start`) as codes (UAK-160). The engine says what a check is (a stable code and its values) and
   // the page owns the sentence: reword the engine's prose and nothing here changes; a code with no text in a language is a
@@ -1825,7 +1832,21 @@
     "smoke_no_app": {"en": "No app yet: give this step to the walking-skeleton task, or run init-smoke now with the check you have", "es": "Todavía no hay una app: deja este paso para la tarea del esqueleto funcional, o ejecuta init-smoke ahora con la comprobación que tengas"},
     "smoke_not_blocking_yet": {"en": "Not blocking yet: init-smoke finds no web app it can start here; it blocks once there is one", "es": "Todavía no bloquea: init-smoke no encuentra ninguna app web que pueda arrancar aquí; bloqueará cuando haya una"},
     "smoke_not_blocking_marathon": {"en": "Not blocking in marathon mode: a person merges on GitHub", "es": "No bloquea en modo maratón: una persona hace el merge en GitHub"},
-    "next_reason": {"en": "· {line:t}", "es": "· {line:t}"}
+    "next_reason": {"en": "· {line:t}", "es": "· {line:t}"},
+    "adopt_proposals": {"en": "Apply or drop the adoption's proposals: .uak/adopt/proposed.patch still applies to your files, so none was applied", "es": "Aplica o descarta las propuestas de la adopción: .uak/adopt/proposed.patch todavía se aplica a tus archivos, así que no se aplicó ninguna"},
+    "adopt_proposals_big": {"en": "Apply or drop the adoption's proposals: .uak/adopt/proposed.patch (too large to check), so it is not known whether it was applied", "es": "Aplica o descarta las propuestas de la adopción: .uak/adopt/proposed.patch (demasiado grande para comprobarlo), así que no se sabe si se aplicó"},
+    "adopt_proposals_read": {"en": "What each one changes is in .uak/ADOPTION.md", "es": "Lo que cambia cada una está en .uak/ADOPTION.md"},
+    "adopt_proposals_apply": {"en": "Apply them: {command}   (then make a commit)", "es": "Aplícalas: {command}   (luego haz commit)"},
+    "adopt_proposals_drop": {"en": "Or drop them: delete {path}", "es": "O descártalas: borra {path}"},
+    "adopt_pilot": {"en": "Choose the pilot: Pilot-Paths is - on {base}, so a plan may write anywhere in the repository", "es": "Elige el piloto: Pilot-Paths es - en {base}, así que un plan puede escribir en cualquier parte del repositorio"},
+    "adopt_pilot_map": {"en": "The proposal is in .uak/MAP.md, section Proposed pilot", "es": "La propuesta está en .uak/MAP.md, sección «Proposed pilot»"},
+    "adopt_pilot_set": {"en": "Set Pilot-Paths in .uak/PROJECT.md (folders end in /), then make a commit and push it to {base}", "es": "Pon Pilot-Paths en .uak/PROJECT.md (las carpetas terminan en /), luego haz commit y súbelo a {base}"},
+    "adopt_check_red": {"en": "Your own check is failing on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "es": "Tu propia prueba está en rojo en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"},
+    "adopt_check_unverified": {"en": "Your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green", "es": "Tu propia prueba no está verificada en HEAD: la procedencia del smoke dice «UNVERIFIED», así que nada la da por buena"},
+    "adopt_check_adoption": {"en": ".uak/ADOPTION.md has the command and what happened", "es": "En .uak/ADOPTION.md están el comando y lo que pasó"},
+    "adopt_check_again": {"en": "Fix the test or the command, then run: bash .uak/bin/uak init-smoke --command 'THE COMMAND'", "es": "Corrige la prueba o el comando y luego ejecuta: bash .uak/bin/uak init-smoke --command 'EL COMANDO'"},
+    "adopt_issues": {"en": "Import the team's issues: {command}", "es": "Importa los «issues» del equipo: {command}"},
+    "adopt_issues_draft": {"en": "The team's issues are a draft, not a plan: {path}; a person fills it and publishes it with {command}", "es": "Los «issues» del equipo son un borrador, no un plan: {path}; una persona lo completa y lo publica con {command}"}
   };
   // What a check says when its code has no sentence in this language: never blank, never the engine's English.
   var CODE_FALLBACK = {
