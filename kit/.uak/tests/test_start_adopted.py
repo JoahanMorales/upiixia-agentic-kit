@@ -12,6 +12,8 @@ import json
 import os
 import re
 import shutil
+import signal
+import subprocess
 import tempfile
 import time
 from pathlib import Path
@@ -216,8 +218,168 @@ def a_plain_project_starts_as_before(r, d):
     return {"plain": True}
 
 
-TESTS = [start_names_unapplied_proposals, start_asks_for_the_pilot, start_names_a_red_own_check, start_suggests_the_issue_import,
-         a_plain_project_starts_as_before]
+WINDOWS = os.name == "nt"
+PATCH = ".uak/adopt/proposed.patch"
+
+
+def named(out):
+    return "apply or drop the adoption's proposals" in out.stdout
+
+
+def real_rc(r, d):
+    """What the command the TODO names says in the project itself."""
+    return git(r, d, "apply", "--check", PATCH, allowed=None).returncode
+
+
+def touched(d):
+    return re.findall(r"^--- a/(.+)$", (d / PATCH).read_text(encoding="utf-8"), re.M)
+
+
+def start_agrees_with_git_apply_in_the_project(r, d):
+    """Round 2 (reject: failure-path-not-handled): in a project with core.autocrlf=true and a CRLF working tree `git apply
+    --check` in the project succeeds, and start must say so. In each end-of-line state start's answer equals the rc of the real
+    command (and the rc is the one each state is known to give, so the comparison is not empty)."""
+    files = touched(d)
+    expect(files, "the patch touches files: " + (d / PATCH).read_text(encoding="utf-8")[:300])
+    states = [("true", "crlf", 0), ("false", "crlf", 1)]
+    if not WINDOWS:
+        states = [("false", "lf", 0)] + states + [("input", "lf", 0)]
+    try:
+        for cfg, eol, want in states:
+            git(r, d, "config", "core.autocrlf", cfg)
+            for f in files:
+                raw = (d / f).read_bytes().replace(b"\r\n", b"\n")
+                (d / f).write_bytes(raw.replace(b"\n", b"\r\n") if eol == "crlf" else raw)
+            rc = real_rc(r, d)
+            expect((rc == 0) == (want == 0), "git apply --check in the project, autocrlf=%s tree=%s: rc=%s" % (cfg, eol, rc))
+            out = start(r, d)
+            expect(named(out) == (rc == 0), "autocrlf=%s tree=%s: git apply --check says rc=%s, start says: %s" % (cfg, eol, rc, out.stdout))
+    finally:
+        git(r, d, "config", "core.autocrlf", "false")
+        git(r, d, "checkout", "--", *files)
+    return {"states": len(states)}
+
+
+def start_checks_a_created_file_like_git_apply(r, d):
+    """Hunks that only create files: the real command says "already exists" when the file is there, so start says nothing; it
+    names the proposal when the file is not there."""
+    patch = d / PATCH
+    keep = patch.read_bytes()
+    try:
+        for target, exists in (("README.md", True), ("brand-new.txt", False)):
+            patch.write_text("--- /dev/null\n+++ b/%s\n@@ -0,0 +1 @@\n+hello\n" % target, encoding="utf-8", newline="\n")
+            rc = real_rc(r, d)
+            expect((rc != 0) == exists, "git apply --check on a created %s: rc=%s" % (target, rc))
+            out = start(r, d)
+            expect(named(out) == (rc == 0), "created %s: git apply says rc=%s, start says: %s" % (target, rc, out.stdout))
+    finally:
+        patch.write_bytes(keep)
+    return {"created": True}
+
+
+def start_does_not_choke_on_a_huge_patch(r, d):
+    """A hand-made patch must not make start slow or leave litter: past 200 headers or 2 MB the check is skipped and the TODO
+    says so; repeated headers count once; the temp folder is gone when it ends."""
+    patch = d / PATCH
+    keep = patch.read_bytes()
+    own = r.scratch / "own-tmp"
+    own.mkdir(exist_ok=True)
+    try:
+        header = "--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# app\n+# app\n"
+        patch.write_text(header * 5000, encoding="utf-8", newline="\n")
+        began = time.monotonic()
+        out = start(r, d, env={"TMPDIR": str(own)})
+        expect(time.monotonic() - began < 30, "5000 repeated headers are not slow")
+        expect(named(out) and "(too large to check)" in out.stdout, "over the cap the TODO says it was not checked: " + out.stdout)
+        if not WINDOWS:
+            patch.write_text("--- a/README.md\n+++ b/README.md\n@@ -1 +1 @@\n-# app\n+# app\n" + "+" + "x" * 2_100_000 + "\n", encoding="utf-8", newline="\n")
+            out = start(r, d, env={"TMPDIR": str(own)})
+            expect(named(out) and "(too large to check)" in out.stdout, "over 2 MB the TODO says it was not checked: " + out.stdout)
+            patch.write_text(header * 150, encoding="utf-8", newline="\n")
+            began = time.monotonic()
+            out = start(r, d, env={"TMPDIR": str(own)})
+            expect(time.monotonic() - began < 30, "150 repeated headers (under the cap) are not slow")
+            expect("(too large to check)" not in out.stdout, "under the cap it is checked: " + out.stdout)
+        expect(not list(own.glob("uak-start.*")), "no temp folder left: " + str(list(own.iterdir())))
+    finally:
+        patch.write_bytes(keep)
+    return {"capped": True}
+
+
+def start_killed_mid_check_leaves_no_litter(r, d):
+    if WINDOWS:
+        return {"skipped": "windows has no signals to send"}
+    own = r.scratch / "own-kill"
+    shim = r.scratch / "slow-git"
+    own.mkdir(exist_ok=True)
+    shim.mkdir(exist_ok=True)
+    real_git = r.git
+    (shim / "git").write_text('#!/bin/sh\ncase "$*" in *apply*) sleep 3;; esac\nexec "%s" "$@"\n' % real_git, encoding="utf-8")
+    (shim / "git").chmod(0o755)
+    env = dict(r.env)
+    env.update({"TMPDIR": str(own), "UAK_START_CODES": "1", "PATH": str(shim) + os.pathsep + env.get("PATH", os.environ.get("PATH", ""))})
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        proc = subprocess.Popen([r.bash, ".uak/bin/start"], cwd=str(d), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                start_new_session=True)
+        try:
+            deadline = time.monotonic() + 60
+            while time.monotonic() < deadline and not list(own.glob("uak-start.*")) and proc.poll() is None:
+                time.sleep(0.05)
+            expect(list(own.glob("uak-start.*")), "the check made its temp folder")
+            os.kill(proc.pid, sig)
+            proc.wait(timeout=30)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait()
+        time.sleep(0.5)
+        expect(not list(own.glob("uak-start.*")), "killed with %s: no temp folder left: %s" % (sig.name, list(own.iterdir())))
+    return {"killed": True}
+
+
+def start_treats_a_linked_issues_draft_as_absent(r, d):
+    if WINDOWS:
+        return {"skipped": "links need rights on windows"}
+    draft = d / ".uak/adopt/issues-plan.md"
+    real = r.scratch / "elsewhere.md"
+    real.write_text("# draft\n", encoding="utf-8")
+    draft.symlink_to(real)
+    try:
+        out = start(r, d)
+        expect("import the team's issues" in out.stdout and "is a draft, not a plan" not in out.stdout, "a link is no draft: " + out.stdout)
+    finally:
+        draft.unlink()
+    return {"link": True}
+
+
+def the_gate_patterns_are_exact(r, d):
+    """A pattern loosened to `.*` must not stay green: every adoption row's pattern matches its own line and no other line."""
+    text = (r.package / ".uak/bin/lib/workspace.js").read_text(encoding="utf-8")
+    samples = {
+        "elige el piloto": "choose the pilot: Pilot-Paths is - on main, so a plan may write anywhere in the repository",
+        "aplica o descarta las propuestas": "apply or drop the adoption's proposals: .uak/adopt/proposed.patch still applies to your files, so none was applied",
+        "en rojo en HEAD": "your own check is red on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green",
+        "no está verificada en HEAD": "your own check is not verified on HEAD: the smoke provenance says UNVERIFIED, so nothing calls it green",
+        "son un borrador": "the team's issues are a draft, not a plan: .uak/adopt/issues-plan.md; a person fills it and publishes it with bash .uak/bin/uak plan .uak/adopt/issues-plan.md",
+        "importa los": "import the team's issues: bash .uak/bin/uak adopt issues",
+        "demasiado grande": "apply or drop the adoption's proposals: .uak/adopt/proposed.patch (too large to check), so it is not known whether it was applied",
+    }
+    patterns = {}
+    for key, sample in samples.items():
+        rows = [l for l in text.splitlines() if l.strip().startswith('["') and ('", "' in l) and key in l.split('", "', 1)[1]]
+        expect(len(rows) == 1, "one GATE row carries the Spanish for %r: %d" % (key, len(rows)))
+        patterns[key] = re.compile(rows[0].strip()[2:].split('", "', 1)[0].replace("\\\\", "\\"))
+    for key, pattern in patterns.items():
+        for other, sample in samples.items():
+            hit = pattern.fullmatch(sample) is not None
+            expect(hit == (other == key), "the pattern of %r %s the line of %r" % (key, "matches" if hit else "misses", other))
+    return {"rows": len(patterns)}
+
+
+TESTS = [start_names_unapplied_proposals, start_asks_for_the_pilot, start_names_a_red_own_check,
+         start_treats_a_linked_issues_draft_as_absent, start_suggests_the_issue_import, a_plain_project_starts_as_before, start_agrees_with_git_apply_in_the_project, start_checks_a_created_file_like_git_apply,
+         start_does_not_choke_on_a_huge_patch, start_killed_mid_check_leaves_no_litter,
+         the_gate_patterns_are_exact]
 
 
 def main():
