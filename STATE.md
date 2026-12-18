@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797565106
+Updated: 1797565158
 AVAILABLE: (106; last 12) ... UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 UAK-330 
 CLAIMED: -
 BLOCKED: -
@@ -15,11 +15,11 @@ UAK-377 | REVIEW | kit-a98 | until 1797645681
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797495313 | deadline abandoned/UAK-376.rejected/1797487539 | ABANDONED | UAK-376 abandoned: owner kit-a97 not seen for 162 min; Claim kept, nothing released.
 - 1797495313 | deadline abandoned/UAK-377.rejected/1797489959 | ABANDONED | UAK-377 abandoned: owner kit-a98 not seen for 116 min; Claim kept, nothing released.
 - 1797543912 | UAK-441 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r2) at 644d93673a1d5ebaad12a1345ab4302b53a8c34c; it t
 - 1797545804 | deadline abandoned/UAK-377.rejected/1797538356 | ABANDONED | UAK-377 abandoned: owner kit-a98 not seen for 177 min; Claim kept, nothing released.
 - 1797565106 | UAK-335 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer (kit-r2) at d54ac01bd967186190d47b7878d9751517a63257; it t
+- 1797565158 | deadline abandoned/UAK-377.rejected/1797563730 | ABANDONED | UAK-377 abandoned: owner kit-a98 not seen for 97 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
