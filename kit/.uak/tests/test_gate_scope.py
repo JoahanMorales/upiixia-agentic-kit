@@ -220,6 +220,41 @@ def the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line(r):
     return "a prefix after two others or inside a line counts; a number in a script's text does not"
 
 
+def three_measures_keep_the_highest_count_of_each_size(r):
+    """UAK-383, round 2: an interleaved trace can lose a process, never invent one, so a count is measured up to three
+    times and the highest of each size is compared, stopping at once when the first measures agree. Synthetic traces,
+    no gate run: a loss in one of three measures is equal; a growth in all three is different; a loss in all three of
+    one size is different (the remaining noise, about (1/55)^3); a prefix after a word character counts when its id is
+    among the run's, and one outside the range does not."""
+    pick = globals().get("highest_counts")
+    expect(pick is not None, "this file compares the highest count of up to three measures with highest_counts")
+    def feed(counts):
+        queue = [(n, {str(i): "cmd%d" % i for i in range(n)}) for n in counts]
+        calls = []
+        def again():
+            calls.append(1)
+            return queue.pop(0)
+        return queue.pop(0), again, calls
+    def run(counts200, counts20):
+        first200, again200, calls200 = feed(counts200)
+        first20, again20, calls20 = feed(counts20)
+        a, b = pick(first200, again200, first20, again20)
+        return a[0], b[0], len(calls200) + len(calls20)
+    expect(run([19], [19]) == (19, 19, 0), "agreeing first measures: expected: 19, 19 and no more measure, got: %r" % (run([19], [19]),))
+    expect(run([18, 19], [19, 19]) == (19, 19, 2), "a loss in one measure of the 200: expected: 19, 19 after one more of each, got: %r" % (run([18, 19], [19, 19]),))
+    expect(run([19, 19], [19, 18]) == (19, 19, 2), "a loss in one measure of the 20: got: %r" % (run([19, 19], [19, 18]),))
+    expect(run([19, 18, 19], [18, 18, 19]) == (19, 19, 4), "losses in two of three measures: got: %r" % (run([19, 18, 19], [18, 18, 19]),))
+    got = run([25, 25, 25], [19, 19, 19])
+    expect(got == (25, 19, 4), "a growth in all three measures: expected: 25 and 19 after three measures, got: %r" % (got,))
+    got = run([18, 18, 18], [19, 19, 19])
+    expect(got == (18, 19, 4), "a loss in all three measures of one size stays different: got: %r" % (got,))
+    reader = globals().get("trace_pids")
+    expect(reader is not None, "this file reads the processes of a trace with trace_pids")
+    names = reader("+10 a\n+11 b\n+12 c\n  a message:+11 x, word+13 printf y, cost+900 z\n+14 d\n")
+    expect(sorted(names) == ["10", "11", "12", "13", "14"], "a prefix after a word character: expected 10..14, got: %s" % sorted(names))
+    return "highest of up to three measures; word-character prefixes read, out-of-range numbers not"
+
+
 # (name, files written and staged, files staged without the working tree, the expected verdict). The texts are the
 # ones the per-file loop printed before UAK-008, captured from it.
 CASES = [
@@ -462,7 +497,8 @@ def a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans(r):
     return "refused: " + ", ".join(c[0] for c in cases)
 
 
-TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line, the_same_reasons_for_new_and_edited_files_outside_paths,
+TESTS = [scope_check_is_one_pass_for_200_files, the_count_reads_every_process_of_a_trace_with_two_prefixes_on_a_line,
+         three_measures_keep_the_highest_count_of_each_size, the_same_reasons_for_new_and_edited_files_outside_paths,
          a_file_name_is_not_a_paths_pattern, generated_file_is_not_out_of_scope, gate_refuses_a_generated_file_that_differs,
          generated_never_releases_a_human_file, generated_key_is_read_from_the_base, no_key_no_change,
          generated_file_is_checked_against_the_merge_commit, a_deletion_a_variant_a_mode_change_or_a_duplicate_is_the_humans]
