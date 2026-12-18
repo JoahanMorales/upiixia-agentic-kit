@@ -2808,7 +2808,7 @@ strip_prose() {
 # secret's word (KEY, TOKEN, SECRET, PASSW) with echo, print or declare, or env (not in venv or .venv) or ENV with a
 # language's name.
 guard_rule_environment_dump() {
-  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct IFS=$' \t\n' gw hk= hw= hl=
+  local t=${ctw-$GR_RAW} f= x= seg w c o ign ao rest way em ct af IFS=$' \t\n' gw hk= hw= hl=
   local wb='[!A-Za-z0-9_.-]' we='[!A-Za-z0-9_-]'
   case "$t" in
     *printenv*|*environ*|*export*|*declare*|*typeset*|*readonly*|*compgen*) f=1;;
@@ -2825,6 +2825,10 @@ guard_rule_environment_dump() {
       case "$t" in *py*|*node*|*deno*|*bun*|*ruby*|*irb*|*perl*|*php*|*awk*) x=1;; esac;;
   esac
   [ -n "$f$x" ] || return 0
+  # An awk's answer is used only when it ended well and the answer has the shape it writes; anything else (an awk
+  # missing or failing, an answer cut short or read another way on another bash) is refused (round 7: run
+  # 50253634437, a fail-open on macOS).
+  af="the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
   way='Secrets are never printed (AGENTS.md §1.5). To know whether a variable is set without printing its value: [ -n "${NAME:-}" ] && echo set; a variable whose name holds none of KEY, TOKEN, SECRET, PASSWORD and PASSWD can be read by its name: printenv HOME.'
   em="env with no command to run, or printenv with no variable named, writes every exported variable with its value to its output: the screen, a file, the next program of a pipe or, inside \$( ) or backticks, the command around it (a variable that holds it, an argument), none of which the guard reads, so a key or token exported in this shell can be shown. $way"
   if [ -n "$f" ]; then
@@ -2998,14 +3002,16 @@ guard_rule_environment_dump() {
               a = emit(dmp(o) ? o : "")
               if (shf) { for (k = 1; k <= nd; k++) if (dmp(x = substr(S, DA[k], DB[k] - DA[k]))) bd = bd x; printf "%c%s%c", 1, shw, 1; emit(bd) }
               printf "%c%d", 1, a }
-            END { print "." }' 2>/dev/null)
-          case "$rd" in
-            *"$P_SOH"[0-9]*.) rd=${rd%.};;
-            *) block "the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again.";;
-          esac
+            END { print "." }' 2>/dev/null) || rd=
+          # Its shape: the command, \001 and its length (digits, no leading 0, at most 9 of them, within the text), a
+          # dot; the bodies only as \001 WORD \001 BODIES before that \001.
+          case "$rd" in *"$P_SOH"*.) rd=${rd%.};; *) rd=;; esac
           # Cut by the length the awk wrote (${rd#*X} and ${rd%%X*} try every prefix: quadratic, review of round 5).
-          rx=${rd##*"$P_SOH"}; rd=${rd%"$P_SOH"*}; hk=${rd:$rx}; rd=${rd:0:$rx}
-          case "$hk" in "$P_SOH"*) hk=${hk#?}; hw=${hk%%"$P_SOH"*}; hk=${hk:${#hw}+1};; esac
+          rx=${rd##*"$P_SOH"}; rd=${rd%"$P_SOH"*}
+          case "$rx" in *[!0-9]*|0?*|??????????*) rx=;; esac
+          [ -n "$rx" ] && [ "$rx" -le "${#rd}" ] || block "$af"
+          hk=${rd:$rx}; rd=${rd:0:$rx}
+          case "$hk" in '') ;; "$P_SOH"*"$P_SOH"*) hk=${hk#?}; hw=${hk%%"$P_SOH"*}; hk=${hk:${#hw}+1};; *) block "$af";; esac
         else
           while :; do
             case "$rr" in *[\<\>]*) ;; *) break;; esac
@@ -3514,8 +3520,8 @@ guard_rule_environment_dump() {
       if (out == "") endseg(0, i)
       print out "." }' 2>/dev/null) || rest=
   case "$rest" in
-    *.) ;;
-    *) block "the guard could not read this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again.";;
+    .|code.|loop.|names.|send.|runs.|secret.) ;;
+    *) block "$af";;
   esac
   ct="Passing it on (env=os.environ, {env: process.env}), testing a name in it (\"HOME\" in os.environ) or measuring it (len) passes; to print one variable, name it (os.environ[\"HOME\"], process.env.HOME, ENV[\"HOME\"]). $way"
   case "$rest" in
