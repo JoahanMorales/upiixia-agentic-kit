@@ -312,7 +312,7 @@ def doctor_warns_until_agents_md_points_to_the_kit(pkg, tmp):
 
 
 ROW = re.compile(r'\[\s*("(?:[^"\\]|\\.)*")\s*,\s*("(?:[^"\\]|\\.)*")\s*,?\s*\]')
-MINE = ("the guard is not in \\.claude/settings\\.json", "AGENTS\\.md (is missing|does not name)")
+MINE = ("the guard is not in", "AGENTS\\.md is missing", "AGENTS\\.md does not name")   # substrings of the pattern text
 
 
 def notes_table(pkg):
@@ -333,7 +333,7 @@ def shown_in_spanish(rows, line):
 
 def doctor_lines_have_spanish(pkg, tmp):
     rows = notes_table(pkg)
-    mine = [(rx, es) for rx, es in rows if any(re.search(k, rx) for k in MINE)]
+    mine = [(rx, es) for rx, es in rows if any(k in rx for k in MINE)]
     expect(len(mine) >= 6, "workspace.js NOTES holds a row for each of the 4 ways of the FAIL and the 2 WARNs: %d found" % len(mine))
     a, b = fixtures(pkg, tmp)
     fail_lines, warn_lines = [], []
@@ -375,7 +375,7 @@ def doctor_lines_have_spanish(pkg, tmp):
     for line in sorted(lines):
         rx, es = shown_in_spanish(rows, line)
         expect(rx is not None, "no Spanish for the line doctor prints: %r" % line)
-        expect(any(re.search(k, rx) for k in MINE), "the line is taken by another row, not by its own: %r by %r" % (line, rx))
+        expect(any(k in rx for k in MINE), "the line is taken by another row, not by its own: %r by %r" % (line, rx))
         hits.setdefault(rx, set()).add(line)
         expect("$" not in es and es != line, "the Spanish still holds a placeholder or is the English: %r" % es)
         before_pointer = es.split(POINTER)[0]
