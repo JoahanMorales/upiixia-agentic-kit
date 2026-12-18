@@ -1,3 +1,4 @@
-# one fixture per project, a few short bash processes: 3.2 s on Linux (2026-12-17, local); the other systems estimated at 6x, from test_deploy_python_stdlib (2.6 s linux, 15.4 s macos, 18.0 s windows)
-ci 20
-windows 25
+# measured on the pull request run 50219856240 (first version, 5 tests): Linux 3.4 s, windows 25.4 s; this version: 11 tests on Linux and macOS (about 12 s on Linux under load), 6 on Windows (about 7 s on Linux); macOS and Windows estimated at 6x and 7.5x of Linux, then the rule
+# rule: max x 1.25 rounded up, never less than max + 2 s
+ci 90
+windows 60
