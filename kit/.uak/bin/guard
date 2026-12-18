@@ -2729,7 +2729,7 @@ strip_prose() {
 # 2>/dev/null, 1>x, &>x, >|x, <>x, {fd}>x, <<<x, before the command word too) and a comment are no operand. A
 # here-document's body (<<EOF, <<'EOF', <<"EOF", <<\EOF, <<-EOF, << EOF alike; << inside quotes is none) is read as
 # shell lines only when the command that receives it is a shell (its command word after NAME=VALUE and sudo, doas,
-# env, nice, nohup, time, command, builtin, exec, timeout, stdbuf or busybox with their options: bash <<EOF, env bash
+# env, nice, nohup, time, command, exec, timeout, stdbuf or busybox with their options, and { or !: bash <<EOF, env bash
 # <<EOF), a program its output is piped into is one (cat <<EOF | bash), or it is xargs or ssh that runs one (ssh host
 # bash <<EOF); a shell word that is only an argument is none (git commit -m "bash fix" -m "$(cat <<'EOF' …)", cat
 # bash <<EOF). Any other body is not read as shell (cat, tee, git: a file or a message written, cat > run.sh too;
@@ -2763,7 +2763,8 @@ strip_prose() {
 # Not read: a script or a program that prints its environment (python3 app.py), a script piped to an interpreter
 # (cat x.py | python3), ENV in upper case on a file system that ignores case, a variable read by a name held in
 # another (${!x}), a secret printed by cat <<< or a here-document, the here-document of ssh with no command (ssh host
-# <<EOF: the remote login shell reads it), the
+# <<EOF: the remote login shell reads it), a pipe at the end of a here-document's line (cat <<EOF |, the shell on the
+# line after the body), the
 # environment of a container (docker inspect, docker exec), cd /proc/self in one command and a read of environ in the
 # next, env -S '' (an empty string to split), an operand that expands to nothing (env $EMPTY, env "$@", env $(true));
 # in code, an import under another name (import os as o), a destructured or rest copy (const {...r} = process.env), a
@@ -2818,9 +2819,9 @@ guard_rule_environment_dump() {
         if [ -n "$ua" ]; then
           # A here-document (not a here-string alone) in a command read as text (aspt: check_bash's text before it
           # dropped bodies and prose): that text is read, so that every form of the delimiter is read alike (review of
-          # round 3); Q: with its \n made lines first, as check_bash does when a quote or a backslash follows <<.
-          case "$rr" in *[!\<]'<<'[!\<]*|'<<'[!\<]*)
-            if [ -n "${aspt-}" ]; then rr=$aspt; md=P; case "$aspt" in *'<<'*[\"\'\\]*) md=Q;; esac; fi;;
+          # round 3), and its prose dropped below (P).
+          case " $rr" in *[!\<]'<<'[!\<]*)
+            if [ -n "${aspt-}" ]; then rr=$aspt; md=P; fi;;
           esac
           rd=$(printf '%s%s' "$md" "$rr" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
               stop = " \t;&|()<>\n" q D "`"; SHL = "^(sh|bash|zsh|dash|ksh|mksh|[$][{]?(SHELL|BASH)[}]?)$"
@@ -2837,14 +2838,14 @@ guard_rule_environment_dump() {
               if (!pp) pl++
               ns = 0
             }
-            # The command word, after NAME=VALUE and the programs that run the command after them (with their
-            # options), is a shell; or xargs runs one; or ssh runs one on its host. A quoted word counts there only.
+            # The command word, after NAME=VALUE, { and ! and the programs that run the command after them (with
+            # their options), is a shell; or xargs runs one; or ssh runs one on its host. A quoted word counts there only.
             function isshell(   j, w, ao) {
               j = 1
               while (j <= ns) {
                 w = SW[j]; sub(/.*\//, "", w)
                 if (!SQ[j] && w ~ /^[A-Za-z_][A-Za-z0-9_]*=/) { j++; continue }
-                if (w !~ /^(sudo|doas|env|nice|nohup|time|command|builtin|exec|timeout|stdbuf|busybox)$/) break
+                if (w !~ /^(sudo|doas|env|nice|nohup|time|command|exec|timeout|stdbuf|busybox|[{]|!)$/) break
                 ao = (w == "nice") ? " -n " : (w == "sudo") ? " -u -g -C -D -h -p -U -r -t -R " : (w == "doas") ? " -u -C " : ""
                 if (ao == "") ao = (w == "timeout") ? " -s -k " : (w == "env") ? " -u -C " : (w == "exec") ? " -a " : (w == "time") ? " -f -o " : (w == "stdbuf") ? " -i -o -e " : ""
                 for (j++; j <= ns && SW[j] ~ /^-/; j++) if (index(ao, " " SW[j] " ")) j++
@@ -2927,7 +2928,6 @@ guard_rule_environment_dump() {
               }
             }
             { md = substr($0, 1, 1); S = substr($0, 2)
-              if (md != "N") { gsub(/\t/, " ", S); if (md == "Q") gsub(/\\n/, "\n", S) }
               # The here-documents: their delimiters (quotes read), who receives each, their bodies.
               n = split(S, C, ""); st = 0; dp = 0; PD[0] = 0; ns = 0; pl = 1; hn = 0; hd0 = 0; nd = 0; cw = ""; cl = 0; cq = 0; inw = 0; i = 1
               while (i <= n) {
@@ -2945,9 +2945,8 @@ guard_rule_environment_dump() {
                 if (c == "\\") { ch(C[i + 1]); i += 2; continue }
                 if (c == q || c == D) { st = (c == q) ? 1 : 2; inw = 1; cq = 1; i++; continue }
                 if (c == "$" && (C[i + 1] == q || C[i + 1] == D)) { st = (C[i + 1] == q) ? 3 : 2; inw = 1; cq = 1; i += 2; continue }
-                if (c == "$" && C[i + 1] == "(") { segend(0); SK[++dp] = 0; PD[dp] = 0; i += 2; continue }
-                if (c == "(") { segend(0); PD[dp]++; i++; continue }
-                if (c == ")") { segend(0); if (--PD[dp] < 0 && dp) { st = SK[dp--]; if (st) { inw = 1; cq = 1 } } i++; continue }
+                if (c == "(") { segend(!ns && !inw); PD[dp]++; i++; continue }   # | (bash): still the pipe
+                if (c == ")") { segend(0); if (--PD[dp] < 0 && dp) st = SK[dp--]; i++; continue }
                 if (c == ";" || c == "`") { segend(0); i++; continue }
                 if (c == "|") { segend(C[i + 1] != "|"); i += (C[i + 1] == "|" || C[i + 1] == "&") ? 2 : 1; continue }
                 if (c == "&" && C[i + 1] != ">") { segend(0); i += (C[i + 1] == "&") ? 2 : 1; continue }
@@ -2968,12 +2967,8 @@ guard_rule_environment_dump() {
               }
               segend(0)
               if (nd) { o = ""; a = 1; for (k = 1; k <= nd; k++) { o = o substr(S, a, DA[k] - a); a = DB[k] } S = o substr(S, a) }
-              # Then its redirections cut out, line by line (prose dropped first, as check_bash reads it).
-              k = split(S, LL, "\n"); m = 0; t = 0
-              for (j = 1; j <= k; j++) {
-                if (j > 1) O[++m] = "\n"
-                cut(md == "N" ? LL[j] : prose(LL[j]))
-              }
+              # Then its redirections cut out (its prose dropped first, as check_bash reads it).
+              m = 0; t = 0; cut(md == "N" ? S : prose(S))
               for (k = 1; k <= m; k++) print O[k]
               for (k = 1; k <= t; k++) print T[k] }
             END { print "." }' 2>/dev/null)
@@ -3383,7 +3378,7 @@ guard_rule_environment_dump() {
       }
       return m
     }
-    function endseg(piped, e) { endword(); if (k) judge(piped, e); k = 0; redir = 0; rt = 0; HBS = 0 }
+    function endseg(piped, e) { endword(); if (k) judge(piped, e); k = 0; redir = 0; rt = 0 }
     function body(j,   t, s) {
       HBS = j
       while (j <= n) {
