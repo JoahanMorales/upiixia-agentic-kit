@@ -1,0 +1,3 @@
+# measured pending
+ci 60
+windows 200

@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""UAK-346: the guide's block "Adopt an existing project" says what adoption does, and every command it shows runs.
+
+Why (v7.1 autopsy, 2026-12-15): the only words on an existing repository were "(a new or existing repository, ...)" on the
+setup page's first screen; nothing said how to keep a team's files, choose a pilot or bring the team's issues. A block that
+tells a team to run five commands is worth only what those commands do, so the test does not retype them: it reads the
+commands from docs/GUIDE.md itself and runs each one, in order, in a throwaway project (history, own tests, CI, own hook,
+README, AGENTS.md, a server/ and a web/ folder) with a local bare repository behind a GitHub-looking address and a stand-in
+`gh` on PATH that prints a fixed answer: never the network, never a write to GitHub. A command of the block that changes or
+goes away makes it red; so does every sentence of the block its run does not bear out.
+
+  the_adopt_block_is_at_most_twenty_lines  the block (its heading to its last line) is at most 20 lines, after the section
+                                           "Install from a terminal and reach the first claim"
+  every_command_of_the_block_runs          the five commands of the block's code fence, in order, each copied from the block
+                                           (the folder of the kit, ~/.uak-kit, is the package under test): the installer
+                                           adopts, the proposals apply, the issue import writes the draft and asks `gh` only
+                                           to list, the plan line publishes nothing from a draft and publishes a section a
+                                           person filled, `start` names what is left before the first claim
+  the_block_says_what_is_never_changed     the sentence that says no file of the project changes is in the block, and after
+                                           the run no tracked file has other bytes, nothing tracked is missing and git status
+                                           shows only new paths; the other sentences (pilot, ADOPTION.md, the patch, the
+                                           draft) are each checked against what the run left
+
+One adoption for the whole file (the heavy step on Windows). Run: python3 kit/.uak/tests/test_guide_adopt.py [--case NAME]
+[--package KIT]"""
+import argparse
+import hashlib
+import json
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+
+REPO = Path(__file__).resolve().parents[3]
+GUIDE = REPO / "docs" / "GUIDE.md"
+HEADING = "## Adopt an existing project"
+BEFORE = "## Install from a terminal and reach the first claim"
+MAX_LINES = 20
+URL = "https://github.com/acme/widgets.git"
+STATE = {}
+
+
+def block_lines():
+    lines = GUIDE.read_text(encoding="utf-8").split("\n")
+    expect(HEADING in lines, "docs/GUIDE.md has the section %r" % HEADING)
+    start = lines.index(HEADING)
+    end = next((i for i in range(start + 1, len(lines)) if lines[i].startswith("## ")), len(lines))
+    chunk = lines[start:end]
+    while chunk and not chunk[-1].strip():
+        chunk.pop()
+    return lines, start, chunk
+
+
+def commands_of(chunk):
+    """The lines of the block's first code fence, as written."""
+    out, inside = [], False
+    for line in chunk:
+        if line.startswith("```"):
+            if inside:
+                return out
+            inside = line.startswith("```bash") or line.startswith("```sh")
+            continue
+        if inside and line.strip():
+            out.append(line)
+    return out
+
+
+def prose_of(chunk):
+    out, inside = [], False
+    for line in chunk[1:]:
+        if line.startswith("```"):
+            inside = not inside
+            continue
+        if not inside:
+            out.append(line)
+    return " ".join(" ".join(out).split())
+
+
+def stub_gh(r):
+    d = r.scratch / "gh-stub"
+    d.mkdir(parents=True)
+    answer = json.dumps([
+        {"number": 1, "title": "Login fails on Safari", "body": "Steps: open, click", "labels": [{"name": "bug"}],
+         "url": "https://github.com/acme/widgets/issues/1"},
+        {"number": 2, "title": "Add dark mode", "body": "Would be nice.", "labels": [{"name": "enhancement"}],
+         "url": "https://github.com/acme/widgets/issues/2"}])
+    (d / "answer.json").write_text(answer, encoding="utf-8")
+    log = d / "calls.log"
+    script = d / "gh"
+    script.write_text('#!/usr/bin/env bash\nprintf \'%%s\\n\' "$*" >> "%s"\ncase "$1" in\n  auth) exit 0;;\n'
+                      '  issue) cat "%s"; exit 0;;\nesac\nexit 2\n' % (log.as_posix(), (d / "answer.json").as_posix()),
+                      encoding="utf-8")
+    script.chmod(script.stat().st_mode | stat.S_IEXEC)
+    return d, log
+
+
+def team_project(r):
+    """A project that exists: history, own tests, CI, own hook, README, AGENTS.md, a server/ and a web/ folder; origin looks
+    like GitHub and is a local bare repository."""
+    bare = r.scratch / "remote.git"
+    d = r.scratch / "team"
+    r.g(r.scratch, "init", "-q", "--bare", "-b", "main", str(bare))
+    d.mkdir(parents=True)
+    r.g(d, "init", "-q", "-b", "main")
+    r.g(d, "config", "user.name", "Ana")
+    r.g(d, "config", "user.email", "ana@example.invalid")
+    (d / "README.md").write_text("# Widgets\n", encoding="utf-8")
+    (d / "AGENTS.md").write_text("# Widgets team notes\n", encoding="utf-8")
+    (d / "server").mkdir()
+    (d / "server/package.json").write_text('{"name": "widgets", "scripts": {"test": "node --test"}}\n', encoding="utf-8")
+    (d / "server/app.test.js").write_text("require('node:test')('ok', () => {});\n", encoding="utf-8")
+    (d / "web").mkdir()
+    (d / "web/index.html").write_text("<!doctype html><title>Widgets</title>\n", encoding="utf-8")
+    (d / ".github/workflows").mkdir(parents=True)
+    (d / ".github/workflows/ci.yml").write_text("name: ci\non: [push]\njobs:\n  t:\n    runs-on: ubuntu-latest\n"
+                                                 "    steps:\n      - run: npm test\n", encoding="utf-8")
+    hook = d / ".git/hooks/pre-commit"
+    hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+    hook.chmod(0o755)
+    r.g(d, "add", "-A")
+    r.g(d, "commit", "-q", "-m", "first")
+    (d / "web/index.html").write_text("<!doctype html><title>Widgets</title>\n<p>hello</p>\n", encoding="utf-8")
+    r.g(d, "commit", "-q", "-am", "second")
+    r.g(d, "remote", "add", "origin", URL)
+    r.g(d, "config", "url.%s.insteadOf" % bare.as_posix(), URL)
+    r.g(d, "push", "-q", "origin", "main")
+    return d, bare
+
+
+def tracked_bytes(r, d):
+    out = {}
+    for name in r.g(d, "ls-files", "-z").stdout.split("\0"):
+        if name:
+            out[name] = hashlib.sha256((d / name).read_bytes()).hexdigest()
+    return out
+
+
+def refs(r, bare):
+    return r.g(bare, "for-each-ref", "--format=%(refname) %(objectname)").stdout
+
+
+def run_block_line(r, d, line, stub, extra=None):
+    """One command of the block, byte for byte but for the kit's folder: ~/.uak-kit is the package under test."""
+    kit = r.package.parent.as_posix()
+    text = line.replace("~/.uak-kit", kit)
+    env = r.env.copy()
+    env["PATH"] = str(stub) + os.pathsep + env["PATH"]
+    env["UAK_EXTERNAL_SKILLS"] = "off"
+    env.update(extra or {})
+    return subprocess.run([r.bash, "-c", text], cwd=d, env=env, capture_output=True, text=True, errors="replace",
+                          timeout=240, stdin=subprocess.DEVNULL)
+
+
+def adopted(r):
+    """The block's five commands, run once, in order, in one throwaway project; the facts every case reads."""
+    if "facts" in STATE:
+        return STATE["facts"]
+    _, _, chunk = block_lines()
+    cmds = commands_of(chunk)
+    expect(len(cmds) == 5, "the block's code fence has five commands, found %d: %r" % (len(cmds), cmds))
+    shapes = [r"^bash ~/\.uak-kit/install\.sh --adopt --pilot server/ \.$",
+              r"^git apply \.uak/adopt/proposed\.patch$",
+              r"^bash \.uak/bin/uak adopt issues$",
+              r"^UAK_HUMAN=\w+ bash \.uak/bin/uak plan \.uak/adopt/issues-plan\.md$",
+              r"^bash \.uak/bin/uak start$"]
+    for cmd, shape in zip(cmds, shapes):
+        expect(re.match(shape, cmd), "the command %r keeps the shape %s" % (cmd, shape))
+    d, bare = team_project(r)
+    stub, log = stub_gh(r)
+    before = tracked_bytes(r, d)
+    head = r.g(d, "rev-parse", "HEAD").stdout.strip()
+    facts = {"d": d, "bare": bare, "before": before}
+    out = run_block_line(r, d, cmds[0], stub)
+    expect(out.returncode == 0, "adopt: %d %s %s" % (out.returncode, out.stdout[-600:], out.stderr[-600:]))
+    facts["adopt_out"] = out.stdout
+    facts["after"] = tracked_bytes(r, d)
+    facts["status"] = r.g(d, "status", "--porcelain").stdout
+    facts["head"] = (head, r.g(d, "rev-parse", "HEAD").stdout.strip())
+    facts["adoption"] = (d / ".uak/ADOPTION.md").read_text(encoding="utf-8") if (d / ".uak/ADOPTION.md").exists() else None
+    facts["project"] = (d / ".uak/PROJECT.md").read_text(encoding="utf-8") if (d / ".uak/PROJECT.md").exists() else None
+    patch = d / ".uak/adopt/proposed.patch"
+    facts["patch"] = patch.read_text(encoding="utf-8") if patch.exists() else None
+    out = run_block_line(r, d, cmds[1], stub)
+    facts["apply_rc"] = out.returncode
+    facts["agents_after"] = (d / "AGENTS.md").read_text(encoding="utf-8")
+    refs0 = refs(r, bare)
+    out = run_block_line(r, d, cmds[2], stub)
+    facts["issues"] = (out.returncode, out.stdout + out.stderr)
+    draft = d / ".uak/adopt/issues-plan.md"
+    facts["draft"] = draft.read_text(encoding="utf-8") if draft.exists() else None
+    facts["gh_calls"] = log.read_text(encoding="utf-8") if log.exists() else ""
+    facts["refs_after_issues"] = refs(r, bare) == refs0
+    # uak plan clones the remote itself: it gets the real path, not the GitHub look (the fixture's only stand-in)
+    r.g(d, "config", "remote.origin.url", bare.as_posix())
+    out = run_block_line(r, d, cmds[3], stub)
+    facts["plan_draft"] = (out.returncode, out.stdout + out.stderr)
+    facts["refs_after_draft_plan"] = refs(r, bare) == refs0
+    if facts["draft"]:
+        # the person's part: fill one section's Paths, Tests and Verify, take DRAFT out of its heading, drop the rest
+        text = facts["draft"]
+        head_text, rest = text.split("## DRAFT P-001", 1)
+        one = re.split(r"(?m)^(?=## )", rest, maxsplit=1)[0]
+        one = one.replace("- **Paths:**\n", "- **Paths:** server/app.test.js\n").replace("- **Tests:**\n", "- **Tests:** ok\n")
+        one = one.replace("- **Verify:**\n", "- **Verify:** `node --test server/`\n")
+        draft.write_text(head_text + "## P-001" + one, encoding="utf-8")
+    out = run_block_line(r, d, cmds[3], stub)
+    facts["plan_filled"] = (out.returncode, out.stdout + out.stderr)
+    facts["refs_after_filled_plan"] = refs(r, bare)
+    out = run_block_line(r, d, cmds[4], stub)
+    facts["start"] = (out.returncode, out.stdout + out.stderr)
+    STATE["facts"] = facts
+    return facts
+
+
+def the_adopt_block_is_at_most_twenty_lines(r):
+    lines, start, chunk = block_lines()
+    expect(len(chunk) <= MAX_LINES, "the block is %d lines (heading to last line); at most %d" % (len(chunk), MAX_LINES))
+    before = next((i for i, l in enumerate(lines) if l == BEFORE), -1)
+    expect(before >= 0 and before < start, "the block comes after %r" % BEFORE)
+    expect(len(commands_of(chunk)) == 5, "the block shows its commands in one code fence: %r" % commands_of(chunk))
+    return "%d lines" % len(chunk)
+
+
+def every_command_of_the_block_runs(r):
+    f = adopted(r)
+    expect(f["after"] is not None and f["adoption"] is not None, "the adoption wrote .uak/ADOPTION.md")
+    expect("Pilot-Paths: server/" in (f["project"] or ""), "--pilot server/ is the project's Pilot-Paths: %r" % (f["project"] or "")[:200])
+    expect(f["patch"] and "AGENTS.md" in f["patch"], "the proposals are in .uak/adopt/proposed.patch: %r" % f["patch"])
+    expect(f["apply_rc"] == 0, "git apply of the patch: rc %s" % f["apply_rc"])
+    expect(f["agents_after"] != "# Widgets team notes\n" and f["agents_after"].startswith("# Widgets team notes\n"),
+           "applied, the patch adds to the team's AGENTS.md: %r" % f["agents_after"])
+    rc, text = f["issues"]
+    expect(rc == 0 and f["draft"], "the issue import ends and writes .uak/adopt/issues-plan.md: %d %s" % (rc, text[-300:]))
+    expect(re.findall(r"(?m)^## DRAFT P-\d{3} · ", f["draft"]).__len__() == 2, "one draft section per open issue: %s" % f["draft"][:400])
+    expect("issue list --state open" in f["gh_calls"] and not re.search(r"\b(create|close|comment|edit)\b", f["gh_calls"]),
+           "gh is only asked to list the open issues: %r" % f["gh_calls"])
+    expect(f["refs_after_issues"], "the import published nothing")
+    rc, text = f["plan_draft"]
+    expect(rc != 0 and "no task sections" in text, "the plan line on the unfilled draft publishes nothing: %d %s" % (rc, text[-300:]))
+    expect(f["refs_after_draft_plan"], "the draft's plan run left the remote as it was")
+    rc, text = f["plan_filled"]
+    expect(rc == 0 and "OK plan" in text, "the plan line publishes the section a person filled: %d %s" % (rc, text[-400:]))
+    expect("claims" in f["refs_after_filled_plan"], "the filled section reached the claims branch")
+    rc, text = f["start"]
+    expect("START" in text and re.search(r"(?m)^TODO ", text) and "before the first claim" in text,
+           "start names what is left before the first claim: %d %s" % (rc, text[-600:]))
+    return "5 commands"
+
+
+def the_block_says_what_is_never_changed(r):
+    _, _, chunk = block_lines()
+    prose = prose_of(chunk)
+    expect(re.search(r"changes no file the project already has", prose),
+           "the block says the installer changes no file the project already has: %r" % prose)
+    f = adopted(r)
+    expect(f["head"][0] == f["head"][1], "the adoption made no commit")
+    bad = [n for n, h in f["before"].items() if f["after"].get(n) != h]
+    expect(not bad, "tracked files changed or gone after the adoption: %r" % bad[:5])
+    lines = [l for l in f["status"].split("\n") if l]
+    expect(lines and all(l.startswith("?? ") for l in lines), "git status shows only new paths: %r" % lines[:6])
+    expect("apply it or leave it" in (f["adoption"] or ""), "ADOPTION.md says each proposal is applied or left")
+    expect("## Only you decide" in (f["adoption"] or "") and "## Proposals" in (f["adoption"] or ""),
+           "ADOPTION.md lists the proposals and what only you decide: %r" % (f["adoption"] or "")[:300])
+    return "no tracked file changed"
+
+
+TESTS = [the_adopt_block_is_at_most_twenty_lines, every_command_of_the_block_runs, the_block_says_what_is_never_changed]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    fails = 0
+    with tempfile.TemporaryDirectory(prefix="uak-guide-adopt-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ not in args.case:
+                continue
+            started = time.monotonic()
+            try:
+                note = test(runner)
+                print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started))
+            except Exception as exc:  # noqa: BLE001
+                fails += 1
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:2500]))
+    print("GUIDE_ADOPT_RESULT %s failed=%d" % ("PASS" if not fails else "FAIL", fails))
+    return 1 if fails else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
