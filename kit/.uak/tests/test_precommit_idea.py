@@ -184,7 +184,42 @@ def other_files_are_still_refused(b):
     for name in LOOKALIKES:
         b.index_add(plain, name)
         b.refused(plain, "only named like it: %r" % name)
-    return "product files with IDEA.md and %d names like it refused with today's sentence" % len(LOOKALIKES)
+    # A product file moved onto an allowed name is still a product file gone from main: Git's rename detection would
+    # list only the new name, so the hook lists without it. AGENTS.md shows the hole was there before IDEA.md.
+    # The project's own config (diff.renames, status.renames) must not change an answer.
+    configs = [None, ("diff.renames", "false"), ("diff.renames", "true"), ("diff.renames", "copies"),
+               ("status.renames", "true"), ("status.renames", "false")]
+    for config in configs:
+        r = b.repo("renames-%s" % ("default" if config is None else "-".join(config).replace(".", "-")), idea=False)
+        if config:
+            b.g(r, "config", *config)
+        label = "with %s" % ("no rename config" if config is None else "%s=%s" % config)
+        for target in ("IDEA.md", "AGENTS.md"):
+            b.g(r, "mv", "src/app.txt", target)
+            b.refused(r, "%s: src/app.txt renamed to %s" % (label, target))
+            os.replace(str(r / target), str(r / "src/app.txt"))
+            expect(b.g(r, "status", "--porcelain").stdout.strip() == "", "%s: the rename is undone" % label)
+        b.g(r, "rm", "-q", "--", "src/app.txt")
+        write(r, "IDEA.md", "app\n")
+        b.g(r, "add", "--", "IDEA.md")
+        b.refused(r, "%s: src/app.txt deleted and its bytes added as IDEA.md" % label)
+        b.g(r, "checkout", "-q", "--", "src/app.txt")
+        # A copy hides nothing either: the changed source is listed; a copy alone only adds IDEA.md and passes.
+        write(r, "IDEA.md", "app\n")
+        write(r, "src/app.txt", "changed\n", append=True)
+        b.g(r, "add", "--", "IDEA.md", "src/app.txt")
+        b.refused(r, "%s: src/app.txt copied to IDEA.md and changed" % label)
+        b.g(r, "checkout", "-q", "--", "src/app.txt")
+        b.g(r, "add", "--", "IDEA.md")
+        b.passes(r, "%s: src/app.txt copied to IDEA.md, source unchanged" % label)
+        # IDEA.md onto itself with only a mode change, and changed in place: still the planning file.
+        b.g(r, "update-index", "--chmod=+x", "IDEA.md")
+        b.passes(r, "%s: IDEA.md with only a mode change" % label)
+        write(r, "IDEA.md", "more\n", append=True)
+        b.g(r, "add", "--", "IDEA.md")
+        b.passes(r, "%s: IDEA.md changed alone" % label)
+    return "product files with IDEA.md, %d names like it and renames onto allowed names under %d configs refused" % (
+        len(LOOKALIKES), len(configs))
 
 
 def the_guards_other_paths_are_unchanged(b):
