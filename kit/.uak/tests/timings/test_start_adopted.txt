@@ -1,0 +1,4 @@
+# measured 2026-12-17 locally: 36 s on Linux (one real adoption, 6 cases); the windows bound is a guess until a CI run measures it
+# rule: max x 1.25 rounded up
+ci 45
+windows 240

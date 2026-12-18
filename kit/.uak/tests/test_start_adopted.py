@@ -162,8 +162,8 @@ def start_names_a_red_own_check(r, d):
     keep = ad.read_text(encoding="utf-8")
     ad.write_text(re.sub(r"- The project's own check.*", "- The project's own check: not run.", keep), encoding="utf-8")
     out = start(r, d)
-    expect("your own check is not verified on HEAD" in out.stdout and "red" not in out.stdout.split("a plan:")[0].split("your own check")[1].split("\n")[0],
-           "not run is not red: " + out.stdout)
+    said = [l for l in out.stdout.splitlines() if l.startswith("TODO") and "your own check" in l]
+    expect(said and "is not verified on HEAD" in said[0] and "red" not in said[0], "not run is not red: " + out.stdout)
     ad.write_text(keep, encoding="utf-8")
     # Fixed: the file exists, the adapter is made again by the kit's own command, provenance says PASS: gone.
     (d / "ok").write_text("", encoding="utf-8")
@@ -186,7 +186,7 @@ def start_suggests_the_issue_import(r, d):
     # A published backlog: gone.
     (d / ".uak/TASKS.md").write_text(TASKS, encoding="utf-8")
     git(r, d, "add", "-A")
-    git(r, d, "commit", "-q", "-m", "chore: plan")
+    r.run([r.git, *QUIET, "commit", "-q", "-m", "chore: plan"], cwd=d, env={"UAK_DIRECT_MAIN": "1"})
     git(r, d, "push", "-q", "origin", "main")
     out = start(r, d)
     expect("adopt issues" not in out.stdout, "a backlog needs no import: " + out.stdout)
@@ -213,8 +213,6 @@ def a_plain_project_starts_as_before(r, d):
     finally:
         adopted_marker.write_bytes(keep)
         without.unlink()
-    a = start(r, d)
-    expect("adopt issues" not in a.stdout or True, "adopted again")
     return {"plain": True}
 
 
