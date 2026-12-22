@@ -513,7 +513,7 @@ msg_ack_mutate() {
     msg_mark_local && [ -n "$MSG_MARK_FILE" ] && [ -f "$MSG_MARK_FILE" ] || return 0
     if [ "$MSG_MARK_BAD" = yes ]; then
       # Unreadable lines are left for the next ack to rewrite; numbers ahead of the log go now.
-      ! grep -q '^Last: [0-9][0-9]*$' "$MSG_MARK_FILE" 2>/dev/null || rm -f "$MSG_MARK_FILE"
+      ! grep -q '^Last: [0-9][0-9]*$' "$MSG_MARK_FILE" 2>/dev/null || rm -f "$MSG_MARK_FILE" 2>/dev/null || :
       return 0
     fi
     current=$(field "$TX/inbox/read/$AGENT.md" Last); case "$current" in ''|*[!0-9]*) current=0;; esac
@@ -529,7 +529,7 @@ msg_ack_mutate() {
       tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
       [ "$tr" -ge "${t##*:}" ] || { put "$c" Thread-Read "${t##*:}"; left=yes; }
     done
-    [ "$left" = yes ] || rm -f "$MSG_MARK_FILE"
+    [ "$left" = yes ] || rm -f "$MSG_MARK_FILE" 2>/dev/null || :   # a folder that cannot be written keeps it: older, never read first
     return 0
   fi
   current=$(msg_last_read)
