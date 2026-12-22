@@ -309,13 +309,13 @@ def approved_unmerged_is_listed_first(r):
     lines, out = want(r), STATE["out"]
     all_lines = out.splitlines()
     expect(all_lines[:1] and all_lines[0].startswith("Human digest | epoch "), "the title stays the first line:\n" + out)
-    expect(all_lines[1:5] == [HEAD, L1, L1B, STATE["l1c"]], "the section opens the digest and the tasks to merge are its first lines:\n" + out)
     for tid, why in ONE_REASON:
         expect(not [l for l in block(out) if l.startswith(tid + " ")],
                "%s is listed, yet %s; `uak merge` refuses it (MERGE_WAIT), so no line asks for it:\n%s" % (tid, why, out))
     expect(line_of(out, "HACK-027") == STATE["l1c"] and "uak merge HACK-027" not in out,
            "the branch of HACK-027 moved after its approval: `uak merge HACK-027` answers MERGE_WAIT (stale approval), so the line "
            "says what a merge takes and who hands it in again, with no command to run blind.\nexpected: %s\n%s" % (STATE["l1c"], out))
+    expect(all_lines[1:5] == [HEAD, L1, L1B, STATE["l1c"]], "the section opens the digest and the tasks to merge are its first lines:\n" + out)
     expect(block(out) == lines, "each line once, in the order of the plan.\nexpected:\n%s\ngot:\n%s" % ("\n".join(lines), out))
     expect(out.count("asks to merge it: bash .uak/bin/uak merge ") == 2 and "squash" not in out,
            "only an approval of the handed-in commit, with the fields `uak review` writes, of a task still open, in a record whose "
