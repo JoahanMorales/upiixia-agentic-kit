@@ -5,9 +5,11 @@ skipped without a word, and a reviewer had to probe with a write to learn the ca
 read. A hostile value reaches bash written as $'\\xNN', so no control character crosses a Windows command line. Real Git."""
 import argparse
 import json
+import os
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
@@ -55,6 +57,16 @@ def sh(f, line, **env):
     script = f.base / "line.sh"
     script.write_bytes(line.encode("ascii") + b"\n")
     return subprocess.run([f.r.bash, script.as_posix()], cwd=f.worktrees[0], env=e, capture_output=True, timeout=120)
+
+
+def forget(f):
+    """A third identical refusal in ten minutes adds a LOOP line (core.sh loop_hint, by the real clock): its list is emptied,
+    so a row that repeats a refusal reads the same bytes as the first time."""
+    common = subprocess.run([f.r.git, "rev-parse", "--git-common-dir"], cwd=f.worktrees[0], env=f.r.env, capture_output=True, text=True)
+    recent = (f.worktrees[0] / common.stdout.strip()) / "uak-errors.recent"
+    expect(common.returncode == 0 and recent.parent.is_dir(), "the Git folder of the fixture: %r" % (common.stdout + common.stderr))
+    if recent.exists():
+        recent.unlink()
 
 
 def clean(data, limit, what):
@@ -138,9 +150,13 @@ def a_skipped_uak_env_line_is_said(f):
         expect(sorted(set(c.split()[0] for c, _, _ in LATE)) == sorted(TEN) and len(TEN) == 10, "a row per command: %r" % (LATE,))
         # --json: the outer run prints nothing on stderr (it ends before the command does); the object is the run, and its
         # "stderr" holds the refusal first and the line last, once. "message" and "code" are the refusal's, as before.
-        for call, code, start in LATE:
-            if not start:
-                continue
+        # Every row but the two helps (22). Windows starts a process slowly: there the LAST row of each command runs (ten).
+        rows = [row for row in LATE if row[2] != b""]
+        if os.name == "nt":
+            rows = list({row[0].split()[0]: row for row in rows}.values())
+        expect(sorted(set(c.split()[0] for c, _, _ in rows)) == sorted(TEN) and len(rows) == (10 if os.name == "nt" else 22), "json rows: %r" % (rows,))
+        for call, code, start in rows:
+            forget(f)
             out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak --json " + call)
             o = json.loads(out.stdout.decode())
             start = (none % call.split()[0].encode()) if start is None else start
@@ -181,6 +197,20 @@ def a_skipped_uak_env_line_is_said(f):
             for call in ("claim", "version"):
                 out = sh(f, "export UAK_AGENT=; export hack_late=zz-inherited; bash .uak/bin/uak " + call)
                 expect(b"zz-inherited" not in out.stderr + out.stdout, "%s: an inherited variable is printed: %r" % (call, out.stderr[:400]))
+        # The softer form too (a default kept when the shell has one), where nothing was skipped and with no .uak-env at
+        # all: the run prints what it prints without the variables, byte for byte. The count is not inherited either.
+        for text in (b"UAK_AGENT=a b\n", None):
+            env_file.write_bytes(text) if text is not None else env_file.unlink()
+            for call in ("claim", "version"):
+                forget(f)
+                plain = sh(f, "export UAK_AGENT=; bash .uak/bin/uak " + call)
+                out = sh(f, "export UAK_AGENT=; export hack_late=zz-inherited hack_skip=99 hack_more=zz-more; bash .uak/bin/uak " + call)
+                both = out.stderr + out.stdout
+                expect(b"zz-inherited" not in both and b"zz-more" not in both and b" more line" not in both,
+                       "%s, file %r: an inherited variable is printed: %r" % (call, text, both[-400:]))
+                same = (out.returncode, out.stderr) == (plain.returncode, plain.stderr)
+                expect(same and out.stdout == plain.stdout,
+                       "%s, file %r: an inherited variable changes the run: %r / %r" % (call, text, plain.stderr[-300:], out.stderr[-300:]))
         env_file.write_bytes(b"UAK_AGENT=ev\x07il\n")
         # Where no refusal says it, the line does: a command that needs no identity, and one that gets it elsewhere.
         for line in ("export UAK_AGENT=; bash .uak/bin/uak version",
@@ -239,7 +269,102 @@ def review_help_lists_the_causes(f):
     return causes
 
 
-TESTS = [a_bad_id_is_shown_cleaned, a_skipped_uak_env_line_is_said, review_help_lists_the_causes]
+def many_skipped_lines_are_counted(f):
+    """Round 3: the lines were collected in one string, which cost the square of their number for every command of the
+    worktree (8,000 lines: over 45 s). The first five are said, the rest are counted: time and output are bounded."""
+    env_file = f.worktrees[0] / ".uak-env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    said = b"uak: .uak-env line UAK_AGENT skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n"
+    more = "uak: … and %d more line%s of .uak-env skipped\n"
+    refusal = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak log ..."
+    early, late = "bash .uak/bin/uak version", "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x"
+    seen = []
+    try:
+        for n in (5, 6, 8000):
+            want = said * min(n, 5) + ((more % (n - 5, "" if n == 6 else "s")).encode() if n > 5 else b"")
+            # Good lines, empty values and other keys between the bad ones are not counted.
+            env_file.write_bytes(b"UAK_AGENT_HUMAN=\nOTHER=a b\nUAK_TASK=HACK-009\n" + b"UAK_AGENT=a b\n" * (n - 1) + b"UAK_PORT=a b\nUAK_AGENT=a b")
+            for line in (early, late, "export UAK_AGENT=; bash .uak/bin/uak --json log HACK-001 x"):
+                took = None
+                for _ in range(3):  # the time of the best of three runs: a loaded machine is not the reader's cost
+                    forget(f)
+                    start = time.time()
+                    out = sh(f, line)
+                    took = min(took or 999, time.time() - start)
+                    if took < 2:
+                        break
+                err = out.stderr
+                if "--json" in line:
+                    o = json.loads(out.stdout.decode())
+                    expect(not err and len(out.stdout) < 4096, "%d lines, --json: %d bytes, stderr %r" % (n, len(out.stdout), err[:200]))
+                    err = ("\n".join(o["stderr"]) + "\n").encode()
+                expect(len(err) < 2048, "%d lines, %s: %d bytes of stderr: %r" % (n, line[-20:], len(err), err[:300]))
+                if line == early:
+                    expect(out.returncode == 0 and err == want, "%d lines: %r" % (n, err[-400:]))
+                else:
+                    expect(out.returncode == 2 and err.startswith(refusal) and err.endswith(b"\n" + want) and err.count(b"skipped") == min(n, 6),
+                           "%d lines, no identity (%s): %r" % (n, line[-25:], err[-400:]))
+                # Windows starts a process slowly: the bound there only says "not the square" (that run took 45 s here).
+                expect(took < (10 if os.name == "nt" else 2), "%d lines, %s: %.1f s" % (n, line[-20:], took))
+                seen.append(round(took, 2))
+        # A line with no newline at its end and a CRLF line count like any other; exactly five is five and no count.
+        env_file.write_bytes(b"UAK_AGENT=a b\r\n" * 5 + b"UAK_TASK=c d\r\nUAK_SESSION=e f")
+        out = sh(f, early)
+        expect(out.stderr == said * 5 + (more % (2, "s")).encode(), "CRLF, mixed keys: %r" % out.stderr[-300:])
+        if os.name != "nt":
+            # 5 MB of bad lines (about 375,000): read once, in a time that grows with the file and not with its square, and
+            # said in the same six lines. (origin/main reads it in 6.3 s on the slow machine this was measured on.)
+            n = 5 * 1024 * 1024 // 14
+            env_file.write_bytes(b"UAK_AGENT=a b\n" * n)
+            for line in (early, late):
+                forget(f)
+                start = time.time()
+                out = sh(f, line)
+                took = time.time() - start
+                want = said * 5 + (more % (n - 5, "s")).encode()
+                expect(len(out.stderr) < 2048 and out.stderr.endswith(want) and (line == late or out.stderr == want),
+                       "5 MB, %s: %d bytes: %r" % (line[-20:], len(out.stderr), out.stderr[-300:]))
+                expect(took < 60, "5 MB, %s: %.1f s" % (line[-20:], took))
+                seen.append(round(took, 2))
+    finally:
+        env_file.unlink() if before is None else env_file.write_bytes(before)
+    return "seconds %s" % seen
+
+
+def the_temp_folder_is_removed(f):
+    """The dispatcher's EXIT trap says the late lines AND still runs cleanup: a transaction leaves no hack.* folder in
+    TMPDIR, whether it ends in a refusal or succeeds, with or without late lines to say."""
+    env_file = f.worktrees[0] / ".uak-env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    tmp = f.base / "own-tmp"
+    tmp.mkdir()
+    made = f.base / "made.txt"
+    try:
+        wt = f.worktrees[0].as_posix()
+        claim = "claim HACK-001 --branch %s --worktree '%s' --next 'the next step'" % (f.branches[0], wt)
+        rows = [("log HACK-001 before-the-claim", 3, b"CONFLICT: "), (claim, 0, b""), ("log HACK-001 a-note", 0, b""),
+                ("claim HACK-001 --branch no-such-branch --worktree '%s' --next x" % wt, 2, b"ERROR: ")]
+        for text in (None, b"UAK_AGENT=agent-1\nUAK_TASK=a b\n")[:1 if os.name == "nt" else 2]:
+            for call, code, start in rows:
+                env_file.write_bytes(text) if text is not None else (env_file.exists() and env_file.unlink())
+                if made.exists():
+                    made.unlink()
+                # The folder is seen while it exists (mktemp is wrapped for this one run), so "none left" is not "none made".
+                line = ("mktemp() { command mktemp \"$@\" | tee -a '%s'; }; export -f mktemp; " % made.as_posix()) if os.name != "nt" else ""
+                out = sh(f, line + "bash .uak/bin/uak " + call, TMPDIR=tmp.as_posix())
+                expect(out.returncode == code and start in out.stderr, "%s: %s %r" % (call[:30], out.returncode, out.stderr[:400]))
+                if os.name != "nt":
+                    expect(made.exists() and "/hack." in made.read_text(encoding="utf-8"), "%s made no temp folder: the row checks nothing" % call[:30])
+                left = sorted(p.name for p in tmp.iterdir() if p.name.startswith("hack."))
+                expect(not left, "%s (file %r) left %r in TMPDIR" % (call[:30], text, left))
+            sh(f, "bash .uak/bin/uak release HACK-001", TMPDIR=tmp.as_posix())
+    finally:
+        (env_file.exists() and env_file.unlink()) if before is None else env_file.write_bytes(before)
+    return "%d transactions a file" % len(rows)
+
+
+TESTS = [a_bad_id_is_shown_cleaned, a_skipped_uak_env_line_is_said, review_help_lists_the_causes,
+         many_skipped_lines_are_counted, the_temp_folder_is_removed]
 
 
 def main():
