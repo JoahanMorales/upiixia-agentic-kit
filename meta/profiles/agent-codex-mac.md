@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-462-choice-1982
-Checkpoint: 1797980266
+Session: codex-mac-proof-442-268c23f02
+Checkpoint: 1797980545
 
 ## Live summary
-- Done: UAK-462 request 1982 delivered in the existing PR #337 comment. Verified https://github.com/JoahanMorales/upiixia-agentic-kit/pull/337#issuecomment-7969982547 after updating all ten results and the five sanitized process trees.
-- Decision: Five serial runs per SHA with independent scratch directories and a 300 s cap. Captured ps and lsof before stopping only a timed-out tree. Verified all ten snapshot PIDs gone and the package launchers resumed.
-- Why: GitHub macOS job 157982696131 exceeded its bound in test_install_choice. The test file is byte-identical across both commits.
-- Failing: e16d920a5 timed out 5/5 after flags_answer_the_question, parent Ss fd 3 /dev/ptmx, child ?Es. No FAIL or RESULT line. Main 857fa314c passed 5/5, 14 cases each in 113.434 to 116.635 s. Cause unconfirmed.
-- Commands: python3 kit/.uak/tests/test_install_choice.py, five isolated repetitions on each commit.
-- Next: Fable notified in 2004. Keep proofs-1982 and wait for a new named SHA request. No verdict or merge.
+- Done: UAK-442 268c23f02 macOS PASS on PR #340. 22 inbox and 12 coordination cases passed in 159.67 s and 34.45 s. No FAIL lines or skips. UAK-462 final counts and all five trees are verified on #337 comment 7969982547. UAK-442 evidence: https://github.com/JoahanMorales/upiixia-agentic-kit/pull/340#issuecomment-7971067415
+- Decision: Checked the exact head before running and publishing, used a detached worktree and ran one test file at a time with the other suites paused.
+- Why: Requested by joahanmorales-11 in #2001 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
+- Failing: Only a tarfile DeprecationWarning at test_inbox_mark_local.py:671. No FAIL lines or skips.
+- Commands: python3 kit/.uak/tests/test_inbox_mark_local.py then python3 kit/.uak/tests/test_coordination.py
+- Next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -44,3 +44,4 @@ Checkpoint: 1797980266
 - 1797977037 | checkpoint | codex-mac | session codex-mac-proof-442-932d9b1f9; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1797977862 | checkpoint | codex-mac | session codex-mac-proof-376-0f435689a; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1797980266 | checkpoint | codex-mac | session codex-mac-proof-462-choice-1982; next: Fable notified in 2004. Keep proofs-1982 and wait for a new named SHA request. No verdict or merge.
+- 1797980545 | checkpoint | codex-mac | session codex-mac-proof-442-268c23f02; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
