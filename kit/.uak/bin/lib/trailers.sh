@@ -93,14 +93,12 @@ function ai_addr(a,   at, lp, d) {
   if (d == "users.noreply.github.com") sub(/^[0-9]+[+]/, "", lp)
   if (bot(lp)) return 1
   if (d == "users.noreply.github.com") return lp == "copilot"
-  if (lp == "noreply" || lp == "no-reply") return (d in TOOLDOMAIN)
-  if (d == "ampcode.com") return lp == "amp"
-  if (d == "anthropic.com") return lp ~ /^claude/
-  if (d == "cursor.com" || d == "cursor.sh") return lp == "cursoragent"
-  if (d == "openai.com") return lp ~ /^codex/
-  if (d == "cognition.ai" || d == "cognition-labs.com" || d == "devin.ai") return lp ~ /^devin/
-  if (d == "aider.chat") return lp == "aider"
-  return 0
+  # At a tool domain (UAK-381): noreply, or a local part that names a tool (claude, claude-code, claude.code,
+  # cursoragent, codex, devin-ai); a person there (claude.bernard@, claudette@, ana@) is a person.
+  if (!(d in TOOLDOMAIN)) return 0
+  if (lp == "noreply" || lp == "no-reply") return 1
+  gsub(/[._+]/, "-", lp)
+  return (lp in TOOL) || (lp in NEED) || tool(lp)
 }
 function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
   masked = unmask(v); masked = (masked != v) ? 1 : 0; if (masked) v = fold(v)
@@ -118,33 +116,104 @@ function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
   if (!(name in NEED)) return 0
   if (masked) return 1
   if (addr == "") return 1
-  at = index(addr, "@")
-  return at && (substr(addr, 1, at - 1) == "noreply" || substr(addr, 1, at - 1) == "no-reply")
+  # A name a person can have: with a noreply address, or any address at a tool domain (UAK-381).
+  at = index(addr, "@"); if (!at) return 0
+  return substr(addr, 1, at - 1) == "noreply" || substr(addr, 1, at - 1) == "no-reply" || (substr(addr, at + 1) in TOOLDOMAIN)
 }
-function generated(g,   rest, e, name, after) {
+# Every identity of a trailer value (UAK-381): another trailer key inside the value starts one, and so does what
+# follows the > of an address ("Ana <a@x.org>, Co-authored-by: Claude <…>", "Ana <a@x.org>, Claude <…>").
+function idents(v,   n, s, i, x) {
+  if (index(v, "-by")) gsub(/(co-authored-by|co-developed-by|signed-off-by)[ \t]*:/, T_SEP, v)
+  if (index(v, ">")) gsub(/>/, ">" T_SEP, v)
+  n = split(v, s, T_SEP)
+  if (identity(n ? s[1] : "")) return 1
+  for (i = 2; i <= n; i++) {
+    x = s[i]; sub(/^[ \t,;&+]+/, "", x); sub(/^and /, "", x); sub(/[ \t,;.]+$/, "", x)
+    if (x != "" && identity(x)) return 1
+  }
+  return 0
+}
+# In a "Generated with" line an emoji or another symbol is decoration, read as a space (UAK-381): U+2000..U+303F, the
+# variation selectors U+FE00..U+FE0F and U+1F000..U+1FFFF, by their UTF-8 bytes; letters of any script stay.
+function deco(s,   out, i, n, b, b2, need, j, k, st) {
+  out = ""; n = length(s); st = 1; i = 1
+  while (i <= n) {
+    b = substr(s, i, 1); b = (b in ORD) ? ORD[b] : 0
+    if (b < 226) { i++; continue }
+    b2 = substr(s, i + 1, 1); b2 = (b2 in ORD) ? ORD[b2] : 0
+    if (!(b == 226 || (b == 227 && b2 == 128) || (b == 239 && b2 == 184) || (b == 240 && b2 == 159))) { i++; continue }
+    need = (b < 240) ? 2 : 3
+    for (j = 1; j <= need && i + j <= n; j++) { k = substr(s, i + j, 1); k = (k in ORD) ? ORD[k] : 0; if (k < 128 || k > 191) break }
+    out = out substr(s, st, i - st) " "; i += j; st = i
+  }
+  return out substr(s, st)
+}
+function trimp(x) {
+  while (x != "" && index(T_PUNCT, substr(x, 1, 1))) x = substr(x, 2)
+  while (x != "" && index(T_PUNCT, substr(x, length(x), 1))) x = substr(x, 1, length(x) - 1)
+  return x
+}
+# A word after a tool name that leaves the line an attribution: a link, a version, punctuation, an emoji short code,
+# a model word or another tool. Any other word makes a sentence, and a sentence passes.
+function gtok(x,   c) {
+  if (index(x, "://") || x ~ /^:[a-z0-9_+-]+:$/) return 1
+  c = trimp(x)
+  if (c == "" || c ~ /^www[.]/ || c ~ /^v?[0-9][0-9a-z.+-]*$/) return 1
+  if (substr(x, 1, 1) == "(" && x ~ /[)][.,;:!]*$/ && c ~ /[0-9]/) return 1
+  return (c in T_GW) || (c in TOOL) || (c in NEED)
+}
+function generated(g,   rest, e, name, after, n, m, w, a, s, k, i, cand, t, ok) {
+  g = norm(g)
   while (g != "" && substr(g, 1, 1) !~ /[a-z0-9#]/) g = substr(g, 2)
   if (g !~ /^generated (with|by|using) /) return 0
   rest = g; sub(/^generated (with|by|using) /, "", rest)
+  if (length(rest) > 1024) rest = substr(rest, 1, 1024)
+  rest = norm(deco(unmask(rest)))
+  while (rest != "" && index("*_`\" ", substr(rest, 1, 1))) rest = substr(rest, 2)
   if (substr(rest, 1, 1) == "[") { e = index(rest, "]"); if (!e) return 0; name = substr(rest, 2, e - 2); after = substr(rest, e + 1) }
-  else { e = index(rest, "("); if (e) { name = substr(rest, 1, e - 1); after = substr(rest, e) } else { name = rest; after = "" } }
-  sub(/^[ \t]+/, "", after)
-  if (substr(after, 1, 1) == "(") { e = index(after, ")"); if (!e) return 0; after = substr(after, e + 1) }
-  gsub(/[ \t.!]/, "", after)
-  if (after != "") return 0
-  name = norm(name); name = unmask(name); sub(/[ .!:]+$/, "", name)
-  return tool(name) || (name in NEED)
+  else { name = rest; after = "" }
+  n = split(name, w, " "); m = split(after, a, " ")
+  for (i = 1; i <= m; i++) w[n + i] = a[i]
+  s = 1; while (s <= n && (trimp(w[s]) == "" || w[s] ~ /^:[a-z0-9_+-]+:$/)) s++
+  # The tool is the words s..k (a name of TOOL or NEED, or a pattern of tool() followed by model words only); every
+  # word after it has to be one of gtok.
+  cand = ""
+  for (k = s; k <= n && k < s + 6; k++) {
+    cand = (k == s) ? w[k] : cand " " w[k]; t = trimp(cand)
+    ok = (t in TOOL) || (t in NEED) || bot(cand) || bot(t)
+    if (!ok && tool(t)) { ok = 1; for (i = s + 1; i <= k && ok; i++) ok = gtok(w[i]) }
+    for (i = k + 1; i <= n + m && ok; i++) ok = gtok(w[i])
+    if (ok) return 1
+  }
+  return 0
 }
-function ai_line(line,   t, c, key, u) {
-  t = tolower(nz(line)); sub(/^[ \t]+/, "", t)
+# One line alone. It leaves what the continuation needs: T_K (a co-author, co-developer or sign-off key starts the
+# line), T_V (its value), T_T (the line as read) and T_IND (it starts with a blank and holds more).
+function ai_one(line,   t, c, key, u) {
+  t = tolower(nz(line)); sub(/[ \t\r]+$/, "", t)
+  T_IND = (t ~ /^[ \t]+[^ \t]/) ? 1 : 0; sub(/^[ \t]+/, "", t)
+  T_T = t; T_K = 0; T_V = ""
   c = index(t, ":")
   if (c > 1) {
     key = substr(t, 1, c - 1); sub(/[ \t]+$/, "", key)
     if (key == "claude-session" || key == "link to devin run") return 1
-    if (key == "co-authored-by" || key == "co-developed-by" || key == "signed-off-by") return identity(substr(t, c + 1))
+    if (key == "co-authored-by" || key == "co-developed-by" || key == "signed-off-by") { T_K = 1; T_V = substr(t, c + 1); return idents(T_V) }
   }
-  u = t; sub(/[ \t]+$/, "", u)
+  u = t
   if (u ~ /^<?https?:\/\/(www\.)?claude\.ai\/code\/session_[^ \t]*$/) return 1
-  return index(t, "generated ") ? generated(t) : 0
+  return index(t, "generated") ? generated(t) : 0
+}
+# A line, after the lines before it (UAK-381): git reads a line that starts with a blank as the trailer above continued,
+# so the identity may be on the next line ("Co-Authored-By:" and then " Claude <noreply@…>"). The lines of one text
+# come here in order. A continuation is read for 20 lines and 2000 bytes; a blank line or a line at column 0 ends it.
+# T_C: this line continued a trailer; T_J: the hit is the joined trailer, not this line alone.
+function ai_line(line,   own) {
+  own = ai_one(line); T_C = 0; T_J = 0
+  if (T_K) { T_ON = 1; T_HIT = own; T_PV = T_V; T_PN = 0; return own }
+  if (!T_ON || !T_IND || ++T_PN > 20 || length(T_PV) + length(T_T) > 2000) { T_ON = 0; return own }
+  T_C = 1; T_PV = T_PV " " T_T
+  if (!own && !T_HIT && idents(T_PV)) { T_HIT = 1; T_J = 1; return 1 }
+  return own
 }
 # The allow-list of what is printed: see the head of this file.
 function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
@@ -202,17 +271,26 @@ BEGIN {
   for (i = 1; i <= n; i++) BOT[w[i]] = 1
   n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
   for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
+  T_SEP = sprintf("%c", 31); T_PUNCT = "[](){}<>.,;:!?*_`|~+=&/\\-\"" sprintf("%c", 39)
+  n = split("code|opus|sonnet|haiku|fable|instant|ai|cli|agent|assistant|pro|flash|ultra|mini|max|anthropic|openai|by|and", w, "|")
+  for (i = 1; i <= n; i++) T_GW[w[i]] = 1
   SCISSORS = "------------------------ >8 ------------------------"
   HDR = sprintf("%c", 30) tag " "
+  # mode tag: the output of `git cat-file tag` on stdin, tag the name; only the message (after the header) is read.
+  if (mode == "tag") sha = "tag " clean(tag) " "
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
+mode == "log" && index($0, HDR) == 1 { sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_ON = 0; next }
+mode == "tag" && !tbody { if ($0 ~ /^\r?$/) tbody = 1; next }
 {
   ln++
   if (stop) next
   line = $0; sub(/\r$/, "", line)
   if (mode == "msg" && index(line, SCISSORS) && line !~ /^[ \t]*[A-Za-z0-9]/) { stop = 1; next }
-  if (ai_line(line)) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", sha, ln, clean(line) }
+  h = ai_line(line)
+  # A continued trailer is shown joined, at the line of its key.
+  if (T_K) { pln = ln; pline = line } else if (T_C) { x = line; sub(/^[ \t]+/, "", x); pline = pline " " x }
+  if (h) { hits++; if (hits <= MAXHITS) { if (T_J) printf "  %sline %d: %s\n", sha, pln, clean(pline); else printf "  %sline %d: %s\n", sha, ln, clean(line) } }
 }
 END { if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; exit hits ? 1 : 0 }'
 
@@ -276,21 +354,41 @@ trailers_range() {
 # deletion sends nothing; a tag is read through the commit it names; a force push sends its rewritten commits, read so.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
+  local obj= body= th= thits= tout= tname= depth= bad= nl=
+  nl=$(printf '\nx'); nl=${nl%x}
   refs=$(cat)
   while read -r lref lsha rref rsha; do
     [ -n "${rref:-}" ] && ! trailers_zeros "${lsha:-0}" || continue
-    case "$rref" in refs/tags/*) lsha=$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null) || continue;; esac
+    case "$rref" in refs/tags/*)
+      # UAK-381: an annotated tag has a message of its own, which no git log of commits shows: it is read here, and the
+      # message of a tag it names (5 deep at most). A lightweight tag is its commit: nothing more is started for it.
+      obj=$lsha; lsha=$(git rev-parse -q --verify "$obj^{commit}" 2>/dev/null) || lsha=
+      th=; depth=0
+      while [ "$obj" != "$lsha" ] && [ "$depth" -lt 5 ] && body=$(git cat-file tag "$obj" 2>/dev/null); do
+        th="$th${th:+$nl}$(printf '%s\n' "$body" | LC_ALL=C awk -v mode=tag -v tag="${rref#refs/tags/}" "$TRAILERS_AWK")"
+        obj=${body#object }; obj=${obj%%[!0-9a-f]*}; depth=$((depth + 1))
+      done
+      if [ -n "$th" ]; then
+        thits="$thits${thits:+$nl}$th"
+        # The name goes into a command only when a shell reads it as one plain word.
+        tname=${rref#refs/tags/}; case "$tname" in ''|-*|*[!A-Za-z0-9._/@+-]*) tname='<the tag>';; esac
+        tout="$tout$nl$(printf '%s' "$rref" | trailers_clean) (the tag's own message):$nl$th$nl  An annotated tag carries a message, and this one holds the line. Write the tag again without it:$nl    git tag -f -a $tname -m \"<the message, without the line>\" $tname^{}$nl  (a local move: the tag still names the same commit), then push again."
+      fi
+      [ -n "$lsha" ] || continue;;
+    esac
     revs="$revs $lsha"
     trailers_zeros "${rsha:-0}" || ! git cat-file -e "$rsha^{commit}" 2>/dev/null || nots="$nots $rsha"
   done <<EOF
 $refs
 EOF
-  [ -n "$revs" ] || return 0
+  [ -n "$revs$thits" ] || return 0
   # shellcheck disable=SC2086 # object names, one word each
-  hits=$(trailers_scan_revs $revs --not --remotes $nots) && return 0
-  trailers_keep push "$hits" && return 0
+  [ -z "$revs" ] || hits=$(trailers_scan_revs $revs --not --remotes $nots) || bad=1
+  [ -n "$bad$thits" ] || return 0
+  trailers_keep push "$hits${hits:+${thits:+$nl}}$thits" && return 0
   # Only now, on the way out: which ref brought which line, and the commit each one can be rewritten from.
   while read -r lref lsha rref rsha; do
+    [ -n "$bad" ] || continue
     [ -n "${rref:-}" ] && ! trailers_zeros "${lsha:-0}" || continue
     case "$rref" in refs/tags/*) lsha=$(git rev-parse -q --verify "$lsha^{commit}" 2>/dev/null) || continue;; esac
     nots=
@@ -333,7 +431,7 @@ $hits
   done <<EOF
 $refs
 EOF
-  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history ('?' stands for a hidden or control character).$out" \
+  printf '%s\n' "pre-push: what is about to be pushed names an AI tool as a co-author or as its source; the kit keeps those lines out of the project's history ('?' stands for a hidden or control character).$out$tout" \
     "A human who wants the line on purpose: UAK_KEEP_AI_LINE=1 git push … (logged)." >&2
   return 1
 }
