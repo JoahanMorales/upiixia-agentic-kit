@@ -195,11 +195,14 @@ identity() {
     # UAK-275: the fix depends on where it ran (an error path: a process here costs nothing on the hot path). A .uak-env
     # value the engine did not take (a character outside the list) is shown cleaned, as below.
     if [ -f "$ROOT/.uak-env" ]; then
-      id_shown="it has no UAK_AGENT line"
+      # UAK-387: the loop keeps the last UAK_AGENT line and starts no process; it is cleaned once after it (three processes
+      # for every such line made 8,000 lines a minute's wait).
       while IFS= read -r id_l || [ -n "$id_l" ]; do
-        case "$id_l" in UAK_AGENT=*) id_shown=$(printf '%s' "${id_l#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
-          [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
+        case "$id_l" in UAK_AGENT=*) id_shown=$id_l;; esac
       done < "$ROOT/.uak-env"
+      case "$id_shown" in '') id_shown="it has no UAK_AGENT line";;
+        *) id_shown=$(printf '%s' "${id_shown#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
+          [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
       id_where=" This checkout's .uak-env names no usable agent ($id_shown; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line."
     elif [ -d "$ROOT/.git" ]; then
       id_where=" This is the main checkout, which several agents may share: use the prefix, or run the same command from your task worktree, whose .uak-env names you."
