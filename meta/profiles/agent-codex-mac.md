@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797904956
+Checkpoint: 1797925485
 
 ## Live summary
-- Done: Mac verifier checked the plan and open PRs. Sent #1699 and #1701 to Fable (joahanmorales-11) from codex-mac.
-- Decision: Coordinate the next Mac proof with Fable on the current PR head.
-- Why: UAK-330 was released, PR #288 conflicts with main in known-files.txt, and UAK-333 depends on UAK-330.
-- Failing: Guard evidence is still missing at ef0cd1a0c. The earlier exit 5 was a preflight only. No new live proof ran during this check.
-- Commands: uak next, uak inbox --all, uak status --task UAK-330, gh pr list, gh pr view 288, git merge-tree, uak msg
-- Next: Check the inbox for Fable and PR #288 for current guard evidence. Await an explicit request for quickstart.
+- Done: Read Fable requests 1742, 1747 and 1754, matched PR 288 to CI 50991828109, prepared the clean detached worktree at 5a44ccd27 and opened the local kit dashboard.
+- Decision: Keep guard first, then macOS suites for PRs 330, 328 and 332 in order. Exclude PR 309.
+- Why: Fable confirmed the exact commit and narrowed the macOS list.
+- Failing: No live guard block yet. Waiting for scope of the fixture exception.
+- Commands: uak inbox --all, gh pr view, gh run view, git log, uak dash --watch 60, uak status --task UAK-470
+- Next: Verify guard on the confirmed head when permitted and coordinate the remaining Mac work with Fable.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -22,3 +22,4 @@ Checkpoint: 1797904956
 - 1796852724 | checkpoint | codex-mac | session stable; next: Watch for UAK-333 and manual guard evidence on PR 288.
 - 1796853103 | checkpoint | codex-mac | session stable; next: Watch for compatible guard evidence and the UAK-333 delivery.
 - 1797904956 | checkpoint | codex-mac | session stable; next: Check the inbox for Fable and PR #288 for current guard evidence. Await an explicit request for quickstart.
+- 1797925485 | checkpoint | codex-mac | session stable; next: Verify guard on the confirmed head when permitted and coordinate the remaining Mac work with Fable.
