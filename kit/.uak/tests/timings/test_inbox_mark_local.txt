@@ -1,5 +1,5 @@
-# measured 2026-12-22 51025917972
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 89.7 s (51025917972), windows 128.4 s (51025917972); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (168)
-# Windows runs 6 of the 12 cases since 2026-12-22 (NOT_ON_WINDOWS in the test): 289 s for the 12 in run 51007729158, 128.4 s for the 6 in run 51025917972
-ci 168
-windows 161
+# measured 2026-12-22 51188642724
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 187.5 s (51188642724), windows 169.4 s (51188642724); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (168)
+# Windows runs 6 of the 25 cases (NOT_ON_WINDOWS in the test). The run above measured 22: the three of round 5 add about 25 s on Linux (an estimate), inside the entry
+ci 235
+windows 212

@@ -498,18 +498,21 @@ msg_offer_after_merge() { # TIP
   tip=${tip%"${tip#???????}"}
   msg_append "agent:$who" review "$ID" "The work of $ID was merged without a review at $tip (recorded by $AGENT on $BASE). Review it after the merge: bash .uak/bin/uak review $ID --start prints the diff, then --sha $tip --verdict approve or reject (nothing moves back). /uak-review $ID"
 }
-# msg_ack_mutate: the read mark on claims (UAK-442). Two callers:
+# msg_ack_mutate: the only writer of the read mark on claims, inbox/read/NAME.md (UAK-442). Two callers:
 #   (no argument)  `uak inbox --ack` when the mark must reach claims now (msg_inbox_run: none of this identity there
 #                  yet, the one there written more than 20 minutes ago, this identity away there, or no place for a
-#                  mark on this machine):
-#                  MSG_ACK_UPTO goes to claims, as before this task.
-#   carry          from mutate, after a mutation that changed the clone: the local mark goes into this commit when it
-#                  is newer than the one on claims; an older one is never written. A thread mark goes to the claim it
-#                  names while this identity owns it (it was the owner when it read that thread). The file stays (the
-#                  push may be refused) until a later write finds nothing newer in it; a mark that cannot be true is
-#                  removed before it can come true.
+#                  mark on this machine): MSG_ACK_UPTO, now. An ack that moves no number writes nothing.
+#   carry          from mutate, after a mutation that changed the clone: the mark of this machine goes into this
+#                  commit. A thread mark goes to the claim it names while this identity owns it (it was the owner when
+#                  it read that thread). The file stays (the push may be refused) until a later write finds nothing
+#                  newer in it; a mark that cannot be true is removed before it can come true.
+# The mark only goes forward, field by field: the higher Last and the later Updated of the two. Why (the fourth review):
+# two clones of one name read in turns; the carry of the first wrote its higher Last with its older Updated over the
+# second's, the owner looked offline and a sibling took its live claim 6 minutes after an ack. An Updated more than 5
+# minutes ahead of this command's clock is no time (not taken from this machine; on claims it is replaced, as main
+# does); one less ahead on this machine counts as now, so `uak away` in the same commit still ends the session.
 msg_ack_mutate() {
-  local current= c= tr= t= at= left=no
+  local mark="$TX/inbox/read/$AGENT.md" last= at= old= was= c= tr= t= moved=no
   if [ "${1:-}" = carry ]; then
     msg_mark_local && [ -n "$MSG_MARK_FILE" ] && [ -f "$MSG_MARK_FILE" ] || return 0
     if [ "$MSG_MARK_BAD" = yes ]; then
@@ -517,32 +520,38 @@ msg_ack_mutate() {
       ! grep -q '^Last: [0-9][0-9]*$' "$MSG_MARK_FILE" 2>/dev/null || rm -f "$MSG_MARK_FILE" 2>/dev/null || :
       return 0
     fi
-    current=$(field "$TX/inbox/read/$AGENT.md" Last); case "$current" in ''|*[!0-9]*) current=0;; esac
-    if [ "$MSG_MARK_LAST" -gt "$current" ]; then
-      at=$MSG_MARK_AT; [ "$at" -gt 0 ] && [ "$at" -le "$NOW" ] || at=$NOW
-      mkdir -p "$TX/inbox/read"
-      printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$MSG_MARK_LAST" "$at" > "$TX/inbox/read/$AGENT.md"
-      left=yes
-    fi
+    last=$MSG_MARK_LAST at=$MSG_MARK_AT
+    [ "$at" -le $((NOW + 300)) ] || at=0
+    [ "$at" -le "$NOW" ] || at=$NOW
     for t in $MSG_MARK_THREADS; do
       c="$TX/claims/${t%%:*}.md"
       [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
       tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
-      [ "$tr" -ge "${t##*:}" ] || { put "$c" Thread-Read "${t##*:}"; left=yes; }
+      [ "$tr" -ge "${t##*:}" ] || { put "$c" Thread-Read "${t##*:}"; moved=yes; }
     done
-    [ "$left" = yes ] || rm -f "$MSG_MARK_FILE" 2>/dev/null || :   # a folder that cannot be written keeps it: older, never read first
-    return 0
+  else
+    last=$MSG_ACK_UPTO at=$NOW
+    for c in "$TX"/claims/*.md; do
+      [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
+      tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
+      [ "$tr" -ge "$last" ] || { put "$c" Thread-Read "$last"; moved=yes; }
+    done
   fi
-  # Against the number on claims, not this machine's: an ack with nothing unread (--all) publishes a newer local mark.
-  current=$(field "$TX/inbox/read/$AGENT.md" Last); case "$current" in ''|*[!0-9]*) current=0;; esac
-  for c in "$TX"/claims/*.md; do
-    [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
-    tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
-    [ "$tr" -ge "$MSG_ACK_UPTO" ] || put "$c" Thread-Read "$MSG_ACK_UPTO"
-  done
-  [ "$MSG_ACK_UPTO" -gt "$current" ] || return 0
-  mkdir -p "$TX/inbox/read"
-  printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$MSG_ACK_UPTO" "$NOW" > "$TX/inbox/read/$AGENT.md"
+  old=$(field "$mark" Last); case "$old" in ''|*[!0-9]*|????????????*) old=0;; *) old=$((10#$old));; esac
+  was=$(field "$mark" Updated); case "$was" in ''|*[!0-9]*|????????????*) was=0;; *) was=$((10#$was));; esac
+  [ "$was" -le $((NOW + 300)) ] || was=0
+  # An ack compares with the number on claims, not this machine's: --all with nothing unread publishes a newer mark
+  # kept here, and writes nothing when claims has it.
+  [ "${1:-}" = carry ] || [ "$last" -gt "$old" ] || [ "$moved" = yes ] || return 0
+  [ "$last" -ge "$old" ] || last=$old
+  [ "$at" -ge "$was" ] || at=$was
+  [ "$at" -gt 0 ] || at=$NOW
+  if [ "$last" -ne "$old" ] || [ "$at" -ne "$was" ]; then
+    mkdir -p "$TX/inbox/read"
+    printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$last" "$at" > "$mark"
+    moved=yes
+  fi
+  [ "${1:-}" != carry ] || [ "$moved" = yes ] || rm -f "$MSG_MARK_FILE" 2>/dev/null || :   # a folder that cannot be written keeps it: older, never read first
 }
 msg_inbox_run() {
   local out= count= ref= age= c= tr= lt= new= threads= changed=no current= hb= root= ok= nl= at= line= publish=yes
