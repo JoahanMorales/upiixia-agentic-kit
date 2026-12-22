@@ -232,11 +232,26 @@ gr_credential_paths_full() {
   local gr_dl=3 gr_late="the guard could not finish reading this command in time (3 s). It refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands."
   local gr_envs=' .env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test '
   local gr_msg=", as does a path in a quoted commit message, pull request title or body, or uak msg"
-  local gr_why= gr_pl= gr_ifs=$IFS gr_f=$- gr_e= gr_pd= gr_pw= gr_ph= gr_pp= gr_ok= gr_ls=1 gr_hv=${HOME:-} c1= W= gr_l= w= p= x= r= t= c= c0= j= ok= h=
+  local gr_why= gr_pl= gr_ifs=$IFS gr_f=$- gr_e= gr_pd= gr_pw= gr_ph= gr_pp= gr_ok= gr_ls=1 gr_hv=${HOME:-} gr_hs= c1= W= gr_l= w= p= x= r= t= c= c0= j= ok= h=
   local gr_y= gr_z= gr_seg= gr_mc=$GR_CMD gr_me=$GR_CMD gr_ch=
   local gr_homes=('[!A-Za-z0-9._~-]~*/' '$HOME/' '${HOME}/' '$USERPROFILE/' '${USERPROFILE}/' '%[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]%/' '/[Hh][Oo][Mm][Ee]/*/' '/[Uu][Ss][Ee][Rr][Ss]/*/' '/[Rr][Oo][Oo][Tt]/')
   gr_hv=${gr_hv//\\//}; gr_hv=${gr_hv%/}
-  [ -z "$gr_hv" ] || { gr_cp_esc "$gr_hv"; gr_homes[${#gr_homes[@]}]=$gr_e/; }
+  # The value of HOME, and on Windows its other spelling: Git Bash holds /d/x for D:/x (seen in CI run 51024755640:
+  # `cat "D:/ci-tmp/…/h/.netrc"` passed with HOME /d/ci-tmp/…/h), a command may write either, the drive in any case.
+  gr_hs=$gr_hv
+  case $gr_hv in
+    /[A-Za-z]/?*) c=${gr_hv:1:1} t=${gr_hv:2}
+      for x in aA bB cC dD eE fF gG hH iI jJ kK lL mM nN oO pP qQ rR sS tT uU vV wW xX yY zZ; do
+        case $x in *"$c"*) gr_hs=$gr_hs$NL${x:0:1}:$t$NL${x:1:1}:$t;; esac
+      done;;
+    [A-Za-z]:/?*) c=${gr_hv:0:1} t=${gr_hv:2}
+      for x in aA bB cC dD eE fF gG hH iI jJ kK lL mM nN oO pP qQ rR sS tT uU vV wW xX yY zZ; do
+        case $x in *"$c"*) gr_hs=$gr_hs$NL/${x:0:1}$t$NL${x:0:1}:$t$NL${x:1:1}:$t;; esac
+      done;;
+  esac
+  IFS=$NL
+  for h in $gr_hs; do IFS=$gr_ifs; gr_cp_esc "$h"; gr_homes[${#gr_homes[@]}]=$gr_e/; done
+  IFS=$gr_ifs
   case $gr_f in *f*) ;; *) set -f;; esac
   [ -n "$gr_nc" ] || shopt -s nocasematch
   case " $gr_fp " in *" .env "*) ;; *) gr_envs=;; esac
@@ -367,7 +382,9 @@ gr_credential_paths_full() {
     case $GR_RAW in *[!~]/"$p"*) ;; *) continue;; esac
     gr_cp_phys
     gr_msg=
-    for h in "$gr_hv" "$gr_ph"; do
+    IFS=$NL
+    for h in $gr_hs $gr_ph; do
+      IFS=$gr_ifs
       case $h in *[[:space:]\'\"]*) ;; *) continue;; esac
       gr_cp_esc "$h"
       c='\ '; t=${h// /$c}
@@ -388,6 +405,7 @@ gr_credential_paths_full() {
     done
     break
   done
+  IFS=$gr_ifs
   [ -z "$gr_why" ] || block "$gr_why"
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
