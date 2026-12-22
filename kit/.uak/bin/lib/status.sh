@@ -408,6 +408,9 @@ print_status() {
 # human's form alone where an agent is refused (no review, or a reject). Two CLAIMED or AVAILABLE tasks whose branches sit at
 # one merged tip: only the one on feat/<its id> is listed, and none when two are or none is (both commands would record the
 # same merge). `wt rm` is not offered when the worktree's git folder has a `modules` folder at all: git tests that it is there.
+# Round 5 (after the fourth review): a task approved at its Task-Tip whose branch, as fetched here, is at another commit is not
+# told to ask for the merge (`uak merge` reads the branch and answers MERGE_WAIT for a stale approval, an answer the line did
+# not name): its line says what a merge takes and that the owner hands it in again, with no command.
 # No fetch, no forge call, nothing written outside the transaction's temporary folder. The records, the refs, the worktree
 # list and the base's history are read by ONE awk, so the cost does not grow with the number of tasks; one `git status` and
 # one `git ls-files` per clean worktree of an integrated task found on this machine. Free text of a record (an owner, a reason) is printed through the
@@ -495,6 +498,8 @@ digest_waiting() {
         else if (here) tip = lt
         else if (s != "AVAILABLE") tip = tt[id]
         raw[id] = tip
+        # The branch as fetched here is no longer at the commit handed in: `uak merge` reads the branch, not Task-Tip.
+        if (s == "REVIEW" && rt != "" && rt != tt[id]) mv[id] = rt
         if (tip == "" || !(tip in pos) || tip == tb[id]) tip = ""
         # ON the first-parent line only the tip `done` recorded counts (REVIEW). A CLAIMED or AVAILABLE task is listed only
         # when its branch was MERGED: fast-forwarded, a task with no commit of its own looks the same over the direct
@@ -532,6 +537,11 @@ digest_waiting() {
           s2[++n2] = id " is in the human queue: " (v == "" ? "no reason recorded" : v) " \302\267 if its pull request is fine, merge it on the forge, then " forms }
         # The first lines: the owner asks to merge. M when nothing can tell a squash (the tip integrate would read is not the
         # approved Task-Tip, or is no full commit name); else A with both wordings, and the shell asks git which is true.
+        # A branch that moved after the approval: `uak merge` answers MERGE_WAIT (a stale approval) unless all after it are
+        # clean merges of the base, which only the merge itself proves: no command to run blind, and none for `done`
+        # either (its --pr and --evidence are for the owner to write): what a merge takes, and who hands it in again.
+        else if (ok && ow[id] != "" && rs[id] == tt[id] && (id in mv))
+          s1[++n1] = "L\t" id " (REVIEW): a review approves " uak_show(substr(tt[id], 1, 7), 7) " and " remote "/" uak_show(b, 60) " (as fetched here) is now at " substr(mv[id], 1, 7) ": uak merge takes that commit only if all after " uak_show(substr(tt[id], 1, 7), 7) " are clean merges of " base "; if not, it needs a review first: its owner " uak_show(ow[id], 40) " hands it in again (uak done)"
         else if (ok && ow[id] != "" && rs[id] == tt[id]) {
           v = id " (REVIEW): its owner " uak_show(ow[id], 40) " asks to merge it: bash .uak/bin/uak merge " id " \302\267 if it answers MERGE_HUMAN, a human decides: if its pull request is fine, merge it on the forge, then " both
           if (raw[id] != tt[id] || length(tt[id]) != 40 || tt[id] ~ /[^0-9a-f]/) s1[++n1] = "L\t" v
