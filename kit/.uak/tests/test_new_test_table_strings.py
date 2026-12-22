@@ -688,7 +688,8 @@ def seconds(tmp, name, path, text):
 def a_long_line_costs_its_length(tmp):
     """2 MB of 3,990-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
     back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
-    reader never looks back there, so it is the yardstick on a machine of any speed)."""
+    reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
+over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other)."""
     line = "a < b;" * 665
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
     for name in ("tsx", "ts", "name", "short"):
@@ -696,7 +697,7 @@ def a_long_line_costs_its_length(tmp):
     ts, out_ts = seconds(tmp, "ts", TS, text)
     tsx, out_tsx = seconds(tmp, "tsx", TSX, text)
     expect(not out_ts and not out_tsx, "the row after the long lines is still data: %r %r" % (out_ts[:200], out_tsx[:200]))
-    expect(tsx < 2.0 or tsx < 3 * ts, "a 2 MB .tsx of comparisons takes %.1f s; the same bytes as .ts take %.1f s" % (tsx, ts))
+    expect(tsx < 2.0 or tsx < 6 * ts, "a 2 MB .tsx of comparisons takes %.1f s; the same bytes as .ts take %.1f s" % (tsx, ts))
     # A name longer than the distance looked back reads as code from there on (the safe side), whatever it is.
     long_name = answers(tmp / "name", [N("long", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 300))])["long"]
     expect(SKIP in long_name, "a name of 300 bytes before a spaced '<' ends the reading: %r" % long_name)
