@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797981258
+Updated: 1797981321
 AVAILABLE: (74; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (25; last 12) ... UAK-427 UAK-429 UAK-431 UAK-432 UAK-435 UAK-436 UAK-455 UAK-461 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-436 | CLAIMED | codex-mac | until 1797987048
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797977803 | UAK-422 | Shared cleaner for the stored inbox and status extension. Reuse the existing backlog lookup in print_task, reserved via extend. | Why: Keep the same proces
 - 1797977913 | UAK-461 | Leave existing tests unchanged and wait for the owner rule clarification requested in message 1975. | Why: UAK_SHARED_RES includes status.sh and wait.sh, b
 - 1797977947 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797979875 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797981258 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
+- 1797981321 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
