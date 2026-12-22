@@ -14,6 +14,23 @@ from test_hack import Runner, expect, resolve_binary
 
 MARK = "echo-marker"
 CUT = "… (cut: %d characters)"
+SECRET = b"mark-7"  # a .uak-env value: the skip line never shows it
+TEN = "claim heartbeat checkpoint release log done review merge msg inbox".split()
+# (the command with no identity and a skipped UAK_AGENT line, exit code, the first bytes of stderr on origin/main;
+#  None = the No identity refusal of that command, b"" = nothing: the help goes to stdout).
+LATE = [
+    ("claim", 2, b"ERROR: Missing ID. Usage: claim ID "), ("claim zz", 2, b"ERROR: Invalid ID 'zz': use the task ID"),
+    ("claim --help", 0, b""), ("claim HACK-001", 2, None),
+    ("heartbeat", 2, b"ERROR: Missing ID. Usage: heartbeat ID\n"), ("heartbeat HACK-001", 2, None),
+    ("checkpoint", 2, b"ERROR: Missing ID or --session.\n"), ("checkpoint HACK-001", 2, None), ("checkpoint --session", 2, None),
+    ("release", 2, b"ERROR: Missing ID. Usage: release ID "), ("release HACK-001", 2, None),
+    ("log", 2, b"ERROR: Missing ID. Usage: log ID "), ("log HACK-001 x", 2, None),
+    ("done", 2, b"ERROR: Missing ID. Usage: done ID "), ("done HACK-001", 2, None),
+    ("review", 2, b"ERROR: Missing ID. Usage: review ID "), ("review --help", 0, b""), ("review HACK-001", 2, None),
+    ("merge", 2, b"ERROR: Missing ID. Usage: merge ID"), ("merge HACK-001", 2, None),
+    ("msg", 2, b"ERROR: Usage: msg TO TEXT "), ("msg agent-2 hi", 2, None),
+    ("inbox", 2, None), ("inbox --peek", 2, None),
+]
 # (what is typed, what is shown). No value holds "-digit" after a lower-case letter: norm_id would upper-case it.
 TABLE = [
     (b"a\x1b[31mRED", "a?[31mRED"),
@@ -95,18 +112,73 @@ def a_skipped_uak_env_line_is_said(f):
         out = sh(f, "bash .uak/bin/uak version")
         clean(out.stderr, 200, "NUL")
         expect(out.stderr == (said % "UAK_AGENT").encode(), "NUL: %r" % out.stderr)
-        # A checkout with no identity at all: the refusal of a command that needs one already says the UAK_AGENT line.
-        env_file.write_bytes(b"UAK_AGENT=ev\x07il\n")
-        for call in ("log HACK-001 x", "--json log HACK-001 x"):
+        # A checkout with no identity at all. These ten commands end in the dispatcher's own process, so their line comes
+        # LAST, after what the command printed before UAK-387 (the first words of a refusal stay the first words; the
+        # prefixes below are what origin/main prints), once, with the key and the reason and never the value.
+        env_file.write_bytes(b"UAK_AGENT=" + SECRET + b"\x07 il\n")
+        none = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak %s ..."
+        late = (said % "UAK_AGENT").encode()
+        for call, code, start in LATE:
             out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak " + call)
             err = out.stderr
-            if call.startswith("--json"):  # the refusal is in the object; stderr holds what the outer run printed
-                expect(b"skipped" not in out.stderr, "json: %r" % out.stderr[:500])
-                err = json.loads(out.stdout.decode())["message"].encode()
-                err = err if err.startswith(b"ERROR: ") else b"ERROR: " + err
-            clean(err, 700, call)
-            expect(out.returncode == 2 and err.startswith(b"ERROR: No identity.") and b"skipped" not in err
-                   and b'its UAK_AGENT is "ev?il"' in err, "%s: %r" % (call, err[:500]))
+            clean(err, 1200, call)
+            start = (none % call.split()[0].encode()) if start is None else start
+            if call.startswith("merge"):  # origin/main's first line there names the engine's path
+                expect(err.startswith(b"uak merge: the gate runs the main checkout's engine (") and b"\n" in err, "%s: %r" % (call, err[:300]))
+                err = err.split(b"\n", 1)[1]
+            expect(out.returncode == code and err.startswith(start), "%s starts as before: %s %r" % (call, out.returncode, err[:300]))
+            expect(err.endswith(b"\n" + late if start else late) and err.count(b"skipped") == 1 and err.count(b".uak-env line") == 1,
+                   "%s says the skipped line once, last: %r" % (call, err[-400:]))
+            # The value: nowhere in the line; the older No identity sentence shows it cleaned, once (test_worktree_identity).
+            shown = b'its UAK_AGENT is "%s? il"' % SECRET
+            expect(err.count(SECRET) == (1 if start.startswith(b"ERROR: No identity.") else 0)
+                   and (shown in err) == start.startswith(b"ERROR: No identity."), "%s shows no value in the line: %r" % (call, err[:900]))
+            if not start:
+                expect(out.stdout.startswith(call.split()[0].encode() + b" ID "), "%s: its help: %r" % (call, out.stdout[:200]))
+        expect(sorted(set(c.split()[0] for c, _, _ in LATE)) == sorted(TEN) and len(TEN) == 10, "a row per command: %r" % (LATE,))
+        # --json: the outer run prints nothing on stderr (it ends before the command does); the object is the run, and its
+        # "stderr" holds the refusal first and the line last, once. "message" and "code" are the refusal's, as before.
+        for call, code, start in LATE:
+            if not start:
+                continue
+            out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak --json " + call)
+            o = json.loads(out.stdout.decode())
+            start = (none % call.split()[0].encode()) if start is None else start
+            lines = [l for l in o["stderr"] if not l.startswith("uak merge: the gate runs")]
+            expect(out.stderr == b"" and out.returncode == code and o["exit"] == code, "json %s: %s %r" % (call, out.returncode, out.stderr[:300]))
+            expect(("ERROR: " + o["message"]).encode().startswith(start.rstrip(b"\n")) and lines[0].encode().startswith(start.rstrip(b"\n")),
+                   "json %s: the refusal first: %r" % (call, o))
+            expect(lines[-1] == late.decode().rstrip("\n") and sum("skipped" in l for l in o["stderr"]) == 1 and len(lines) == 2,
+                   "json %s: the line once, last: %r" % (call, o["stderr"]))
+            expect((o["code"] == "no-identity") == start.startswith(b"ERROR: No identity."), "json %s: code %r" % (call, o["code"]))
+            expect(out.stdout.count(SECRET) == 2 * start.startswith(b"ERROR: No identity."), "json %s: no value in the line: %r" % (call, out.stdout[:900]))
+        # "Prints once" is read per LINE, not per key: each bad line is one thing to fix, and saying a key once would hide
+        # that two more lines of it are wrong. Three bad lines of one key are three lines, early or late.
+        env_file.write_bytes(b"UAK_AGENT=a b\nUAK_AGENT=c d\r\nUAK_AGENT=e f")
+        out = sh(f, "bash .uak/bin/uak version")
+        expect(out.stderr == late * 3, "three lines of one key, with an identity: %r" % out.stderr)
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
+        expect(out.stderr.startswith(b"ERROR: No identity.") and out.stderr.endswith(b"\n" + late * 3) and out.stderr.count(b"skipped") == 3,
+               "three lines of one key, no identity: %r" % out.stderr[-700:])
+        # Every key waits with no identity, not only UAK_AGENT: the refusal stays first.
+        env_file.write_bytes(b"UAK_TASK=c d\nUAK_AGENT=a b\n")
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
+        expect(out.stderr.startswith(b"ERROR: No identity.") and out.stderr.endswith(("\n" + said % "UAK_TASK" + said % "UAK_AGENT").encode())
+               and out.stderr.count(b"skipped") == 2, "two keys, no identity: %r" % out.stderr[-700:])
+        # An identity from anywhere (a later good line, UAK_HUMAN, the git config below): the line is said at once, first.
+        env_file.write_bytes(b"UAK_AGENT=a b\nUAK_AGENT=agent-1\n")
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log")
+        expect(out.stderr == late + b"ERROR: Missing ID. Usage: log ID [--state CLAIMED|BLOCKED] TEXT\n", "a later good line: %r" % out.stderr[:500])
+        env_file.write_bytes(b"UAK_AGENT=a b\n")
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log", UAK_HUMAN="hum-1")
+        expect(out.stderr == late + b"ERROR: Missing ID. Usage: log ID [--state CLAIMED|BLOCKED] TEXT\n", "UAK_HUMAN: %r" % out.stderr[:500])
+        # Nothing but the engine's own lines is printed last: a variable of that name in the shell is not.
+        for text in (b"UAK_AGENT=a b\n", b"UAK_AGENT=agent-1\n"):
+            env_file.write_bytes(text)
+            for call in ("claim", "version"):
+                out = sh(f, "export UAK_AGENT=; export hack_late=zz-inherited; bash .uak/bin/uak " + call)
+                expect(b"zz-inherited" not in out.stderr + out.stdout, "%s: an inherited variable is printed: %r" % (call, out.stderr[:400]))
+        env_file.write_bytes(b"UAK_AGENT=ev\x07il\n")
         # Where no refusal says it, the line does: a command that needs no identity, and one that gets it elsewhere.
         for line in ("export UAK_AGENT=; bash .uak/bin/uak version",
                      "export UAK_AGENT=; git config uak.agent cfg-1; bash .uak/bin/uak inbox --peek; git config --unset uak.agent"):
@@ -123,6 +195,15 @@ def a_skipped_uak_env_line_is_said(f):
             # $(…) drops nothing here: no value of the table ends in a newline.
             want = "uak: using UAK_AGENT=agent-1 from .uak-env (the shell had %s)\n" % shown
             expect(out.stderr == want.encode(), "shell %r: %r" % (value[:30], out.stderr[:300]))
+        # The file's value in that line is bounded like the shell's: cut at 40 characters, the cut said.
+        for n in (40, 41, 45, 5000):
+            env_file.write_bytes(b"UAK_AGENT=" + b"f" * n + b"\nUAK_TASK=" + b"T" * n + b"\n")
+            out = sh(f, "export UAK_AGENT=sh-1 UAK_TASK=HACK-009; bash .uak/bin/uak version")
+            clean(out.stderr, 400, "file value %d" % n)
+            cut = (CUT % (n - 40)) if n > 40 else ""
+            want = "".join("uak: using %s=%s%s from .uak-env (the shell had %s)\n" % (k, c * min(n, 40), cut, had)
+                           for k, c, had in (("UAK_AGENT", "f", "sh-1"), ("UAK_TASK", "T", "HACK-009")))
+            expect(out.returncode == 0 and out.stderr == want.encode(), "file value %d: %r" % (n, out.stderr[:400]))
         expect(not (f.worktrees[0] / MARK).exists(), "a value was executed")
     finally:
         env_file.unlink() if before is None else env_file.write_bytes(before)
