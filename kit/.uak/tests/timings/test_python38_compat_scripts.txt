@@ -1,0 +1,3 @@
+# UAK-431: static scan of the Codex proof runner and its steps, provisional
+ci 3
+windows 4
