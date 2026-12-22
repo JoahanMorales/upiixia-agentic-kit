@@ -211,6 +211,9 @@ def the_printed_line_commits_none_of_the_teams_files(p):
         for repo in (d, bare):
             paths = set(p.git(repo, "ls-tree", "-rz", "--name-only", "main").rstrip("\0").split("\0"))
             exact(paths, tracked | created)
+            # A proposed.patch can leak a secret as a removed line, even when
+            # the credential file itself is nowhere in the published tree.
+            p.run(repo, GIT, "grep", "-l", "-F", "-e", CANARY, "main", "--", allowed=(1,))
             expect(not paths.intersection(before - tracked), "no pre-existing untracked file reached the commit")
             expect(p.git(repo, "show", "main:.gitignore") == "ignored/\n", "the team's tracked file was not staged")
         exact(p.stage(d), created)
@@ -301,6 +304,9 @@ def kept_hooks_are_said_not_to_scan(p):
     for text in (output, decisions(clean)):
         expect(not warning(text) and not re.search(r"untracked.{0,80}secret|secret.{0,80}untracked", text, re.I),
                "an installation with no team hook or untracked secret gets no warning")
+    p.git(clean, "add", "--pathspec-from-file=" + PLACED)
+    p.git(clean, "commit", "-qm", "initial adoption")
+    expect(not warning(p.install(clean, "--update", "--no-check")), "the kit's own hooks are still active on update")
 
 
 TESTS = [placed_txt_lists_what_the_run_created_and_nothing_else, the_printed_line_commits_none_of_the_teams_files,

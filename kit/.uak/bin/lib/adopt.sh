@@ -262,6 +262,13 @@ def kit_file(root, rel, h):
     sha256 H the kit recorded when it wrote them."""
     return made(rel) and safe_rel(rel) and kind(root, rel) == "reg" and inside(root, rel) and sha(os.path.join(root, rel)) == h
 
+def secret_name(path):
+    """Never copy the team's credential files into a patch that setup publishes."""
+    name = path.rsplit(b"/", 1)[-1].lower()
+    return (name in (b".env", b"auth.json", b"settings.local.json", b".mcp.json", b"mcp.json")
+            or name.startswith(b".env.") or name.endswith(b".pem")
+            or (name.startswith(b"oauth") and name.endswith(b".json")))
+
 def listed(path):
     out = []
     try:
@@ -573,6 +580,10 @@ elif cmd == "place":   # ROOT WANT MINE JOURNAL|- RECORD PROPS STOP QUIET: every
                 if fail == "copy:%d" % count:
                     stop("UAK_ADOPT_FAIL_AT=copy:%d" % count)
             elif stat.S_ISREG(st.st_mode):
+                # A diff includes deleted lines from the original. Even an ignored
+                # MCP file must stay out of the checked-in proposals (UAK-470).
+                if rel not in mine and secret_name(os.fsencode(rel)):
+                    continue
                 h = sha(src)
                 if sha(p) == h:
                     if rel in mine:
@@ -627,10 +638,7 @@ elif cmd == "warnings":   # UNTRACKED MINE HOOKS: names from Git before installa
         paths = f.read().split(b"\0")
     count = 0
     for path in paths:
-        name = path.rsplit(b"/", 1)[-1].lower()
-        if not (name in (b".env", b"auth.json", b"settings.local.json", b".mcp.json", b"mcp.json")
-                or name.startswith(b".env.") or name.endswith(b".pem")
-                or (name.startswith(b"oauth") and name.endswith(b".json"))):
+        if not secret_name(path):
             continue
         rel = os.fsdecode(path)
         if rel in mine:
@@ -852,7 +860,7 @@ elif cmd == "swap":   # FILE OLD NEW: the one line OLD of FILE becomes NEW (exit
         f.write("\n".join(lines))
 elif cmd == "listed":   # ROOT LIST: the listed paths that are regular files now
     for rel in listed(sys.argv[3]):
-        if regular(sys.argv[2], rel):
+        if not secret_name(os.fsencode(rel)) and regular(sys.argv[2], rel):
             print(rel)
 PYEOF
 ad_pyrun() { "$ad_py" -I "$ad_work/ad.py" "$@"; }
@@ -1113,7 +1121,9 @@ ad_git -C "$tp" ls-files --others --exclude-standard -z > "$ad_work/untracked" 2
 # Keep publication evidence out of mine: it must never permit overwriting the team's files.
 sed -n 's/^publish	//p' "$ad_work/ours" >> "$ad_work/record"
 cat "$ad_work/mine" "$ad_work/record" > "$ad_work/placed.before"
-ad_pyrun warnings "$ad_work/untracked" "$ad_work/placed.before" "$(ad_f hooks)" > "$ad_work/warnings" ||
+ad_hooks=$(ad_f hooks)
+if [ "$ad_update" = yes ] && [ "$(ad_f hpname)" = .uak/githooks ]; then ad_hooks=none; fi
+ad_pyrun warnings "$ad_work/untracked" "$ad_work/placed.before" "$ad_hooks" > "$ad_work/warnings" ||
   ad_refuse "untracked names could not be checked: nothing was written"
 
 # 5. The project is written from here on. .uak/ADOPTING first: it says an adoption is under way and lists what it placed.
