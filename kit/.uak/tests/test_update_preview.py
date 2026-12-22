@@ -11,7 +11,10 @@ check and no word; at the bound or on a stop only the step's shell was stopped a
 bound of 20 digits stopped every step at once; a finding line had no length limit.
 Round 3 (a Mac reviewer, 2026-12-22): the fixture was installed from the same kit it was updated to, so nothing told "the
 checks run from the engine just placed" from "from the engine that was there"; and a step, or the lib/adopt.sh of an adopted
-project, that ignores TERM kept the installer for ever (one TERM, then a wait with no bound)."""
+project, that ignores TERM kept the installer for ever (one TERM, then a wait with no bound).
+Round 4 (2026-12-22, a hang reproduced by the reviewer): round 3 launched lib/adopt.sh under `set -m`, a BACKGROUND process
+group of the terminal: with `stty tostop` its first line stopped it (SIGTTOU, state T) and the installer waited for ever.
+The rows that need a terminal make one (a pty, a session of their own) and end every process on it by pid."""
 import argparse
 import os
 import re
@@ -54,6 +57,8 @@ wait
 ADOPT_STUB = """#!/usr/bin/env bash
 # test stub of lib/adopt.sh
 printf '%s\\n' "$@" > "$UAK_TEST_ADOPT_ARGS"
+# round 4: it speaks first, on both streams, itself and through a program it starts (a terminal can stop a background writer)
+[ -z "${UAK_TEST_ADOPT_SAY:-}" ] || { printf '%s\\n' 'adopt stub: speaks'; printf '%s\\n' 'adopt stub: speaks too' >&2; sh -c 'echo "adopt stub: and a program it started"'; }
 case "${UAK_TEST_ADOPT_MODE:-}" in
   fail) printf '%s\\n' 'adopt stub: refused' >&2; exit 7;;
   wait) trap 'printf TERM > "$UAK_TEST_ADOPT_ARGS.sig"; exit 130' TERM
@@ -62,6 +67,11 @@ case "${UAK_TEST_ADOPT_MODE:-}" in
   stubborn) trap 'printf TERM >> "$UAK_TEST_ADOPT_ARGS.sig"' TERM   # round 3: it notes the TERM and goes on
         sleep 60 &
         printf '%s\\n' "$!" > "$UAK_TEST_ADOPT_ARGS.kid"
+        printf '%s\\n' "$$" > "$UAK_TEST_ADOPT_ARGS.pid"
+        i=0; while [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; exit 0;;
+  hup)  sleep 60 &   # round 4: no trap: a HUP ends it at once, and the programs it started are left
+        printf '%s\\n' "$!" > "$UAK_TEST_ADOPT_ARGS.kid"
+        [ -z "${UAK_TEST_ADOPT_DEAF:-}" ] || { (trap '' TERM HUP; exec sleep 60) & printf '%s\\n' "$!" >> "$UAK_TEST_ADOPT_ARGS.kid"; }
         printf '%s\\n' "$$" > "$UAK_TEST_ADOPT_ARGS.pid"
         i=0; while [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; exit 0;;
 esac
@@ -602,8 +612,8 @@ def children(pid):
     return [(int(x[0]), int(x[2]), x[3]) for x in rows if len(x) == 4 and x[1] == str(pid)]
 
 
-def stop(r, cmd, e, ready, limit):
-    """Start the installer, wait until ready() is true, send TERM. Returns its exit code, the seconds it took to end, its
+def stop(r, cmd, e, ready, limit, sig=signal.SIGTERM):
+    """Start the installer, wait until ready() is true, send TERM (or sig). Returns its exit code, the seconds it took to end, its
     output, and the process groups of the `sleep 1` commands it ran in the foreground while it waited (with its own)."""
     # its output goes to a file: a pipe stays open for as long as a program it left behind lives
     log = Path(tempfile.mkstemp(prefix="stop-", suffix=".log", dir=str(r.scratch))[1])
@@ -617,7 +627,7 @@ def stop(r, cmd, e, ready, limit):
         expect(ready(), "the installer got as far as the program that waits: %s" % p.poll())
         own = os.getpgid(p.pid)
         t0 = time.monotonic()
-        p.send_signal(signal.SIGTERM)
+        p.send_signal(sig)
         while p.poll() is None and time.monotonic() - t0 < limit:
             groups.update(g for _, g, a in children(p.pid) if a.strip() == "sleep 1")
             time.sleep(0.3)
@@ -774,13 +784,334 @@ def a_group_is_never_named_by_nothing_0_or_1(r):
     return "no kill for '', 0, 1, -1 or a non-number; the group of a real pid"
 
 
+def on_a_terminal(cmd, e, tostop, limit, ready=None, keys=b""):
+    """Run cmd as the foreground job of a terminal made for it (a pty, a new session: its process groups are this row's
+    own), with TOSTOP set or not; once ready() is true, type keys. Returns its exit code (None: it had not ended at the
+    limit), the seconds from the start (from the keys, when keys were typed), what the terminal showed, and the processes
+    found on the terminal at the end, as `ps` shows them. Every process on that terminal is then killed by pid and the
+    command reaped, whatever happened."""
+    import fcntl
+    import select
+    import termios
+    master, slave = os.openpty()
+    tty = os.ttyname(slave)
+    if tostop:
+        a = termios.tcgetattr(slave)
+        a[3] |= termios.TOSTOP
+        termios.tcsetattr(slave, termios.TCSANOW, a)
+    pid = os.fork()
+    if pid == 0:   # the child: a session of its own whose terminal is the pty, then the command
+        try:
+            os.setsid()
+            os.close(master)
+            fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+            for fd in (0, 1, 2):
+                os.dup2(slave, fd)
+            if slave > 2:
+                os.close(slave)
+            os.execve(str(cmd[0]), [str(c) for c in cmd], e)
+        finally:
+            os._exit(127)
+    os.close(slave)
+    got, rc, typed = b"", None, not keys
+    t0 = time.monotonic()
+
+    def listed():
+        ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "tty=", "-o", "stat=", "-o", "args="], capture_output=True,
+                            text=True, errors="replace").stdout
+        rows = [ln.split(None, 3) for ln in ps.splitlines()]
+        return [(int(x[0]), x[2], x[3][:120]) for x in rows if len(x) == 4 and "/dev/" + x[1] == tty]
+
+    def show(seconds):
+        nonlocal got
+        if select.select([master], [], [], seconds)[0]:
+            try:
+                data = os.read(master, 65536)
+            except OSError:   # EIO: nobody holds the terminal any more
+                return False
+            got += data
+            return bool(data)
+        return True
+
+    try:
+        while time.monotonic() - t0 < limit:
+            show(0.2)
+            if not typed and ready():
+                typed = True
+                t0 = time.monotonic()
+                os.write(master, keys)
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                rc = os.WEXITSTATUS(status) if os.WIFEXITED(status) else 128 + os.WTERMSIG(status)
+                break
+        took = time.monotonic() - t0
+        end = time.monotonic() + 2
+        while rc is not None and time.monotonic() < end and show(0.2):   # what it had still to show
+            pass
+        left = listed()
+    finally:
+        for k, _, _ in listed():
+            try:
+                os.kill(k, signal.SIGKILL)
+            except OSError:
+                pass
+        if rc is None:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            os.waitpid(pid, 0)
+        os.close(master)
+    return rc, took, got.decode("utf-8", "replace").replace("\r\n", "\n"), left
+
+
+def no_terminal():
+    """Why a row that needs a terminal of its own cannot run here, or nothing."""
+    if WINDOWS:
+        return "SKIP: no pty on Windows (and no process group is asked for on Git Bash)"
+    try:
+        import pty  # noqa: F401
+        import termios  # noqa: F401
+    except ImportError:
+        return "SKIP: this Python has no pty"
+    return ""
+
+
+def an_adopted_update_ends_on_a_terminal_that_stops_background_output(r):
+    """Seen (round 3's code, a pty with `stty tostop`): `install.sh --update` of an adopted project printed nothing and
+    never ended: lib/adopt.sh, launched under `set -m`, was a background process group of the terminal and its first line
+    stopped it (SIGTTOU, state T). The real lib/adopt.sh: a first adoption and an update, on a terminal that stops
+    background output, end as on one that does not."""
+    skip = no_terminal()
+    if skip:
+        return skip
+    root = source(r)
+    d = project(r, NAME + "tostop")
+    e = r.env.copy()
+    extra, tmp = env_for(r)
+    e.update(extra)
+    # a first adoption is lib/adopt.sh in the installer's place (the terminal's foreground job, as it always was)
+    rc, took, text, left = on_a_terminal([r.bash, root / "install.sh", "--adopt", d], e, True, 150)
+    expect(rc == 0 and (d / ".uak/ADOPTED").is_file(), "a first adoption ends on such a terminal: exit %s after %.1f s, on the terminal: %s; %s" % (rc, took, left, text[-600:]))
+    up = [r.bash, root / "install.sh", "--update", "--mode", "marathon", d]
+    rc0, took0, plain, left0 = on_a_terminal(up, e, False, 90)
+    expect(rc0 == 0 and "UPDATE CHECK: PASS" in plain, "the update on an ordinary terminal: exit %s after %.1f s: %s" % (rc0, took0, plain[-600:]))
+    rc, took, text, left = on_a_terminal(up, e, True, 30)
+    stopped = [x for x in left if x[1].startswith("T")]
+    expect(rc is not None, "the update of an adopted project does not end in 30 s on a terminal that stops background output (stty tostop); "
+           "stopped there: %s; it showed: %r" % (stopped or left, text[-300:]))
+    expect(rc == 0, "it ends 0 there: %s %s" % (rc, text[-600:]))
+    last = lambda t: [ln for ln in t.splitlines() if ln.strip()][-8:]   # noqa: E731
+    expect(last(text) == last(plain) and "UPDATE CHECK: PASS (Kit smoke, Kit syntax, Design lint)" in text and "Updated the kit in" in text,
+           "it says what it says on an ordinary terminal: %r / %r" % (last(plain), last(text)))
+    expect(not left and not left0, "nothing is left on the terminal: %s %s" % (left0, left))
+    expect(not list(tmp.iterdir()), "nothing is left in the temporary folder")
+    return "adoption and update end on a terminal with TOSTOP (update: %.1f s, %.1f s without), same last lines" % (took, took0)
+
+
+def ctrl_c_on_the_terminal_stops_the_adoption(r):
+    """Ctrl-C: the terminal sends INT to its foreground group, the installer's; lib/adopt.sh has a group of its own, so
+    the installer passes the stop on. An adoption that obeys ends at once with its own code; one that ignores it is killed
+    with its group 10 s later and the installer ends 130. With and without TOSTOP, an adoption that speaks first."""
+    skip = no_terminal()
+    if skip:
+        return skip
+    root = adopt_stubbed(r)
+    d = project(r, NAME + "ctrl-c")
+    (d / ".uak").mkdir()
+    (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+    args = r.scratch / "adopt-ctrl-c.txt"
+    pidfile, sig, kid = (Path(str(args) + x) for x in (".pid", ".sig", ".kid"))
+    ready = lambda: pidfile.exists() and pidfile.read_text().strip() != ""   # noqa: E731
+    said = []
+    for tostop, mode in ((False, "wait"), (True, "wait"), (True, "stubborn")):
+        for f in (pidfile, sig, kid):
+            if f.exists():
+                f.unlink()
+        e = r.env.copy()
+        extra, tmp = env_for(r, {"UAK_TEST_ADOPT_ARGS": str(args), "UAK_TEST_ADOPT_MODE": mode, "UAK_TEST_ADOPT_SAY": "1"})
+        e.update(extra)
+        rc, took, text, left = on_a_terminal([r.bash, root / "install.sh", "--update", d], e, tostop, 40, ready, b"\x03")
+        what = "%s, TOSTOP %s" % (mode, "on" if tostop else "off")
+        mine = [int(f.read_text().split()[0]) for f in (pidfile, kid) if f.exists()]
+        try:
+            expect(ready(), "%s: the adoption got as far as waiting (it speaks first: stopped by its own output?): on the terminal %s; %r" % (what, left, text[-300:]))
+            for line in ("adopt stub: speaks\n", "adopt stub: speaks too\n", "adopt stub: and a program it started\n"):
+                expect(text.count(line) == 1, "%s: what the adoption says reaches the terminal, once: %r in %r" % (what, line, text[-400:]))
+            expect(rc == 130, "%s: Ctrl-C ends the installer with 130: %s %r" % (what, rc, text[-400:]))
+            expect(sig.exists(), "%s: the stop was passed on to the adoption" % what)
+            if mode == "wait":
+                expect(took < 4 and "was killed" not in text, "%s: an adoption that obeys ends at once: %.1f s %r" % (what, took, text[-300:]))
+            else:
+                expect(9.5 <= took <= 14, "%s: an adoption that ignores the stop is killed 10 s after Ctrl-C: %.1f s" % (what, took))
+                expect(text.count("did not end within 10 s of the stop and was killed") == 1, "%s: one line says so: %r" % (what, text[-400:]))
+            expect(gone(mine), "%s: the adoption and the program it started are gone: %s" % (what, [k for k in mine if alive(k)]))
+            expect(not left, "%s: nothing is left on the terminal: %s" % (what, left))
+            expect("UPDATE CHECK" not in text, "%s: no check after a stopped adoption" % what)
+        finally:
+            for k in mine:
+                if alive(k):
+                    os.kill(k, signal.SIGKILL)
+        said.append("%s %.1f s" % (what, took))
+    return "exit 130: " + "; ".join(said)
+
+
+def a_hangup_leaves_nothing_of_the_adoption(r):
+    """A HUP is passed on as HUP: a lib/adopt.sh with no trap for it dies at once and the programs it had started lived
+    on (the group was only swept at the 10 s deadline, which a dead adoption never reaches)."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = adopt_stubbed(r)
+    d = project(r, NAME + "hup")
+    (d / ".uak").mkdir()
+    (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+    args = r.scratch / "adopt-hup.txt"
+    pidfile, kid = Path(str(args) + ".pid"), Path(str(args) + ".kid")
+    ready = lambda: pidfile.exists() and pidfile.read_text().strip() != ""   # noqa: E731
+    took = {}
+    for deaf in ("", "1"):
+        for f in (pidfile, kid):
+            if f.exists():
+                f.unlink()
+        e = r.env.copy()
+        extra, tmp = env_for(r, {"UAK_TEST_ADOPT_ARGS": str(args), "UAK_TEST_ADOPT_MODE": "hup", "UAK_TEST_ADOPT_DEAF": deaf})
+        e.update(extra)
+        rc, took[deaf], text, groups, own = stop(r, [root / "install.sh", "--update", d], e, ready, 30, signal.SIGHUP)
+        stub, started_by_it = int(pidfile.read_text().strip()), [int(x) for x in kid.read_text().split()]
+        try:
+            expect(len(started_by_it) == (2 if deaf else 1), "the stub wrote down what it started: %s" % started_by_it)
+            expect(rc == 129, "a HUP ends the installer with 129: %s %s" % (rc, text[-300:]))
+            expect(gone([stub], 1), "the adoption died of the HUP")
+            if not deaf:
+                expect(took[deaf] < 5, "at once: %.1f s" % took[deaf])
+                expect(gone(started_by_it, 1), "the program the adoption had started is gone when the installer ends (sleep 60): %s" % started_by_it)
+                expect("was killed" not in text and "were killed" not in text, "nothing is said of a kill: " + text[-300:])
+            else:
+                expect(9.5 <= took[deaf] <= 14, "a program that ignores TERM and HUP has until 10 s after the stop: %.1f s" % took[deaf])
+                expect(gone(started_by_it, 1), "then it is killed with the rest of the group: %s" % [k for k in started_by_it if alive(k)])
+                expect(text.count("were still running 10 s after the stop and were killed") == 1, "one line says so: " + text[-400:])
+            expect(groups <= {own}, "the installer's foreground commands run in its own process group: %r, own %s" % (groups, own))
+            expect("UPDATE CHECK" not in text, "no check after a stopped adoption")
+        finally:
+            for k in [stub] + started_by_it:
+                if alive(k):
+                    os.kill(k, signal.SIGKILL)
+    return "exit 129; what the adoption left is ended at once (%.1f s), a deaf one killed after %.1f s" % (took[""], took["1"])
+
+
+def a_stopped_step_ends_with_the_signals_status(r):
+    """The installer stopped while a step of the checks runs ended 143 whatever the signal; an adopted project's update
+    gave 130 for INT and 129 for HUP. The same three now."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = stubbed(r)
+    d = project(r, NAME + "status")
+    first, _ = run(r, source(r), d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    got = []
+    for sig, want in ((signal.SIGTERM, 143), (signal.SIGINT, 130), (signal.SIGHUP, 129)):
+        n, nk = len(started(r)), len(kids(r))
+        e = r.env.copy()
+        extra, tmp = env_for(r)
+        e.update(extra)
+        rc, took, text, _, _ = stop(r, [root / "install.sh", "--mode", "sprint", "--update", d], e, lambda: len(kids(r)) > nk, 20, sig)
+        try:
+            expect(rc == want, "stopped by signal %d while a step runs, the installer ends %d: %s %s" % (sig, want, rc, text[-300:]))
+            expect(took < 5 and "UPDATE CHECK: PASS" not in text, "at once, and no PASS: %.1f s" % took)
+            nothing_of_the_step_runs(r, tmp, nk)
+            expect(not list(tmp.iterdir()), "the temporary folder is removed")
+        finally:
+            for k in kids(r)[nk:] + [int(x) for x in started(r)[n:]]:
+                if alive(k):
+                    os.kill(k, signal.SIGKILL)
+        got.append(str(rc))
+    return "TERM, INT, HUP: " + ", ".join(got)
+
+
+# The parent of the canary row: it starts a `sleep 300` and the installer in its own process group, says what it sees and
+# waits for the row's word before it ends the sleep itself.
+CANARY = """import os, subprocess, sys, time
+out, cmd = sys.argv[1], sys.argv[2:]
+sibling = subprocess.Popen(["sleep", "300"])
+with open(out + ".log", "wb") as log:
+    inst = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL)
+with open(out + ".pids", "w") as f:
+    f.write("%d %d %d %d %d\\n" % (os.getpid(), os.getpgid(0), sibling.pid, inst.pid, os.getpgid(inst.pid)))
+rc = inst.wait()
+with open(out + ".rc", "w") as f:
+    f.write("%d %s\\n" % (rc, "alive" if sibling.poll() is None else "ended %s" % sibling.returncode))
+end = time.time() + 60
+while not os.path.exists(out + ".go") and time.time() < end:
+    time.sleep(0.1)
+sibling.kill()
+sibling.wait()
+with open(out + ".done", "w") as f:
+    f.write("ok\\n")
+"""
+
+
+def the_group_kill_never_reaches_the_installers_own_group(r):
+    """The KILL of a step that ignores TERM goes to the step's process group, never to the installer's own (`kill 0`,
+    `kill -- -$PGID`): the installer runs here as a child of a small program, in that program's group, next to a
+    `sleep 300` of that program. After the watchdog has killed the deaf step, both are alive. They live in a session made
+    for this row, so a KILL aimed at the wrong group ends them and not the test."""
+    if WINDOWS:
+        return "SKIP: no process group is asked for on Git Bash"
+    root = stubbed(r)
+    d = project(r, NAME + "canary")
+    first, _ = run(r, source(r), d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    n, nk = len(started(r)), len(kids(r))
+    out = r.scratch / "canary"
+    script = r.scratch / "canary.py"
+    script.write_text(CANARY, encoding="utf-8", newline="\n")
+    e = r.env.copy()
+    extra, tmp = env_for(r, {"UAK_UPDATE_CHECK_SECONDS": "2", "UAK_TEST_STUBBORN": "1"})
+    e.update(extra)
+    pids, rcfile = Path(str(out) + ".pids"), Path(str(out) + ".rc")
+    parent = subprocess.Popen([sys.executable, str(script), str(out), r.bash, str(root / "install.sh"), "--mode", "sprint", "--update", str(d)],
+                              env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    sibling = None
+    try:
+        end = time.monotonic() + 90
+        while not rcfile.exists() and parent.poll() is None and time.monotonic() < end:
+            time.sleep(0.2)
+        expect(pids.exists(), "the row's parent started the installer")
+        ppid, pgid, sibling, inst, inst_pgid = (int(x) for x in pids.read_text().split())
+        expect(ppid == parent.pid and pgid == parent.pid and inst_pgid == pgid and pgid != os.getpgid(0),
+               "the installer ran in the group of the row's parent, not the test's: %s %s %s (the test's %s)" % (ppid, pgid, inst_pgid, os.getpgid(0)))
+        log = Path(str(out) + ".log").read_text(encoding="utf-8", errors="replace")
+        expect(parent.poll() is None and alive(sibling),
+               "the installer's kill reached its own process group: the program that started it %s and that program's `sleep 300` %s (neither is the installer's to signal); the installer said: %s"
+               % ("is alive" if parent.poll() is None else "was ended (status %s)" % parent.returncode, "is alive" if alive(sibling) else "was ended", log[-300:]))
+        expect(rcfile.exists(), "the installer ended within 90 s: " + log[-300:])
+        rc, state_of_sibling = rcfile.read_text().split(None, 1)
+        expect("UPDATE CHECK: Design lint did not end in 2 s" in log and rc == "0", "the watchdog fired on the deaf step and the update ended 0: %s %s" % (rc, log[-500:]))
+        expect(state_of_sibling.strip() == "alive", "the parent's `sleep 300` after the kill: " + state_of_sibling)
+        nothing_of_the_step_runs(r, tmp, nk)   # and the KILL did reach the step's own group
+        Path(str(out) + ".go").write_text("go\n", encoding="utf-8")
+        parent.wait(timeout=20)
+        expect(Path(str(out) + ".done").exists() and gone([sibling], 2), "the parent ended its own sleep")
+    finally:
+        if parent.poll() is None:
+            parent.kill()
+            parent.wait()
+        for k in ([sibling] if sibling else []) + kids(r)[nk:] + [int(x) for x in started(r)[n:]]:
+            if alive(k):
+                os.kill(k, signal.SIGKILL)
+    return "the deaf step's group was killed; the installer's own group (its parent, a sibling sleep) lives"
+
+
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
          a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
          the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments,
          the_checks_run_from_the_engine_just_placed, an_adoption_that_ignores_the_stop_is_killed,
-         a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step, a_group_is_never_named_by_nothing_0_or_1]
+         a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step, a_group_is_never_named_by_nothing_0_or_1,
+         an_adopted_update_ends_on_a_terminal_that_stops_background_output, ctrl_c_on_the_terminal_stops_the_adoption,
+         a_hangup_leaves_nothing_of_the_adoption, a_stopped_step_ends_with_the_signals_status,
+         the_group_kill_never_reaches_the_installers_own_group]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
-ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # round 3 added none
+ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 and 4 added none
 
 
 def main():
