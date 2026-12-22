@@ -500,7 +500,8 @@ msg_offer_after_merge() { # TIP
 }
 # msg_ack_mutate: the read mark on claims (UAK-442). Two callers:
 #   (no argument)  `uak inbox --ack` when the mark must reach claims now (msg_inbox_run: none of this identity there
-#                  yet, the one there written more than 20 minutes ago, or no place for a mark on this machine):
+#                  yet, the one there written more than 20 minutes ago, this identity away there, or no place for a
+#                  mark on this machine):
 #                  MSG_ACK_UPTO goes to claims, as before this task.
 #   carry          from mutate, after a mutation that changed the clone: the local mark goes into this commit when it
 #                  is newer than the one on claims; an older one is never written. A thread mark goes to the claim it
@@ -547,6 +548,8 @@ msg_inbox_run() {
   # Amend of 2026-12-22 (after the first review): the mark on claims is also how OTHERS see this identity (presence,
   # the handover of a claim after 1 h offline, the pointer another clone of the identity reads). An ack is written to
   # claims when the mark there is older than this many seconds; an agent that reads all day costs three commits an hour.
+  # Also when claims says it is away (msg_away), whatever the age: a sibling takes the claim of an identity that is away
+  # at once (handover_mutate), and an ack is how a session that comes back shows itself (after the second review).
   local MSG_MARK_PUBLISH_SECONDS=1200
   ATTEMPT=read   # "read" does not clash with a transaction's try-N
   # UAK-442: a read. The fetch runs where its failure can be caught (fresh_state exits on it): a silent probe in a
@@ -623,11 +626,11 @@ msg_inbox_run() {
   MSG_ACK_UPTO=$(printf '%s\n' "$out" | sed -n 's/^#\([0-9][0-9]*\) .*/\1/p' | sort -n | tail -n 1)
   # UAK-442: the mark stays on this machine (msg_mark_local) and reaches claims with this identity's next write:
   # no commit, no push. Per claim of this identity, its thread is read up to the same number. Written whole beside
-  # the file, then one mv. The ack goes to claims as it used to (one transaction) in three cases: claims holds no mark
+  # the file, then one mv. The ack goes to claims as it used to (one transaction) in four cases: claims holds no mark
   # of this identity yet (its other clones would take it for a new identity), the mark there was written more than
   # MSG_MARK_PUBLISH_SECONDS ago by the kit's clock (an Updated that is no number, or ahead of the clock, counts as
-  # old), or no mark can be kept here. With the remote out of reach (ref: the answer came from the last fetch)
-  # nothing can be written to claims: the mark stays here.
+  # old), claims says this identity is away, or no mark can be kept here. With the remote out of reach (ref: the
+  # answer came from the last fetch) nothing can be written to claims: the mark stays here.
   if [ -z "$ref" ]; then
     publish=yes
     if [ -f "$TX/inbox/read/$AGENT.md" ]; then
@@ -637,6 +640,7 @@ msg_inbox_run() {
       done < "$TX/inbox/read/$AGENT.md"; } 2>/dev/null
       case "$at" in ''|*[!0-9]*|????????????*) ;; *) at=$((10#$at)); [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -gt "$MSG_MARK_PUBLISH_SECONDS" ] || publish=no;; esac
     fi
+    [ "$publish" = yes ] || ! msg_away "$AGENT" || publish=yes
   fi
   if [ "$publish" = no ] && msg_mark_local && [ ! -d "$MSG_MARK_FILE" ] && mkdir -p "${MSG_MARK_FILE%/*}" 2>/dev/null; then
     new=$MSG_MARK_LAST threads=
