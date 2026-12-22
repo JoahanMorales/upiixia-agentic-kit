@@ -108,6 +108,7 @@ DATA = [
       "const evaluate = 1, functions = 2, vmx = 3, reflect = 4;"),
     N("ts-timers-of-functions", TS, "setTimeout(() => {}, 0);", "setInterval(function () {}, 5);", "setTimeout(async () => {}, 0);",
       "setTimeout(x => x, 0); setTimeout( (a, b) => a, 0); setInterval(async function f() {}, 5);", "const rows = ['it.skip('];"),
+    N("js-names-near-run-in-context", JS, "const runInBand = 1, runIn = 2, Context = 3, execute = spawned;", "const rows = ['it.skip('];"),
     N("tsx-run-words-in-strings", TSX, "const rows = ['eval(', 'Function(', 'it.skip('];"),
     N("sh-flags-of-more-plain-tools", SH, "set -e", 'mkdir -p "$d"', "read -p 'xit( ?' a", "cp -p a b", "rows='it.skip('"),
     N("ts-name-ending-in-a-keyword", TS, "const n = xdefault<b>(1);", "const rows = ['it.skip('];"),
@@ -336,6 +337,9 @@ REAL = [
     N("js-eval-under-another-name", JS, "const e = eval;", 'e("%s");' % JSS),
     N("js-eval-optional-call", JS, 'globalThis.eval?.("%s");' % JSS),
     N("js-eval-escaped-name", JS, '\\u0065val("%s");' % JSS),
+    # Neither `vm` nor any other listed word: the name alone turns the file. And a call of a name that holds "spawn".
+    N("js-run-in-context", JS, 'const r = "%s";' % JSS, "script.runInThisContext();"),
+    N("js-spawn-in-a-name", JS, 'respawnSync ("%s");' % JSS),
     N("js-vm-word", JS, "const { Script: S } = vm;", 'const r = "runIn" + "This" + "Context"; new S("%s")[r]();' % JSS),
     N("ts-global-function", TS, 'new globalThis.Function("%s")();' % JSS),
     N("ts-function-apply", TS, 'Function.apply(null, ["%s"])();' % JSS),
@@ -694,8 +698,8 @@ def a_long_line_costs_its_length(tmp):
     back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
     reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
     over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other).
-    And ONE line of 256 KB (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s);
-    the same bytes as .py are the yardstick."""
+    And 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
+    and three patterns began again at each letter ("execexec…", "runInrunIn…", blanks inside a line that is shown)."""
     line = "a < b;" * 665
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
     for name in ("tsx", "ts", "name", "short"):
@@ -709,19 +713,24 @@ def a_long_line_costs_its_length(tmp):
     expect(SKIP in long_name, "a name of 300 bytes before a spaced '<' ends the reading: %r" % long_name)
     short = answers(tmp / "short", [N("short", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 150))])["short"]
     expect(not short, "a name of 150 bytes before a spaced '<' is a name: %r" % short)
+    # Each shape against the same bytes read as .py, which has no loop over them. A shell file with a line of 256 KB reads
+    # as an edited one; the last shape is lines of 3,990 bytes, for the options of `set` were read again at each flag.
+    long = 256 * 1024
+    shapes = [(SH, unit * (long // len(unit)), "rows='it.skip('", SKIP) for unit in ("sed -e a ", "grep -e x f; ", "mkdir -p a; ")]
+    shapes += [(JS, unit * (long // len(unit)), "const rows = ['it.skip('];", SKIP) for unit in ("exec", "runIn")]
+    shapes += [(JS, "it.skip( x" + " " * long + "x", "", SKIP), (SH, "\n".join(["set" + " -e" * 1329] * (long // 3990)), "rows='it.skip('", SKIP)]
     slow, worst = [], 0
-    for i, unit in enumerate(("sed -e a ", "grep -e x f; ", "mkdir -p a; ", "sed -e a -e b | ")):
-        one = unit * (256 * 1024 // len(unit)) + "\nrows='it.skip('\n"
-        for name in ("one-py-%d" % i, "one-sh-%d" % i):
+    for i, (path, body, row, want) in enumerate(shapes):
+        for name in ("one-py-%d" % i, "one-%d" % i):
             (tmp / name).mkdir(exist_ok=True)
-        py, _ = seconds(tmp, "one-py-%d" % i, PY, one)
-        sh, out_sh = seconds(tmp, "one-sh-%d" % i, SH, one)
-        worst = max(worst, sh)
-        if sh >= 2.0 and sh >= 6 * py:
-            slow.append("%r: %.1f s as .sh, %.1f s as .py" % (unit, sh, py))
-        expect(SKIP in out_sh, "a shell file with a line of 256 KB reads as an edited one: %r" % out_sh[:200])
-    expect(not slow, "one line of 256 KB costs more than its length: " + "; ".join(slow))
-    return ".tsx %.2f s, .ts %.2f s; one shell line of 256 KB %.2f s" % (tsx, ts, worst)
+        py, _ = seconds(tmp, "one-py-%d" % i, PY, "x = 1\n" + body.replace("it.skip", "it_skip") + "\n" + 'ROWS = ["it.skip("]')
+        took, out = seconds(tmp, "one-%d" % i, path, body + "\n" + row)
+        worst = max(worst, took)
+        if took >= 2.0 and took >= 6 * py:
+            slow.append("%s %r: %.1f s, as .py %.1f s" % (path, body[:20], took, py))
+        expect(want in out, "%s %r is a finding: %r" % (path, body[:20], out[:200]))
+    expect(not slow, "256 KB cost more than their length: " + "; ".join(slow))
+    return ".tsx %.2f s, .ts %.2f s; the slowest of 256 KB %.2f s" % (tsx, ts, worst)
 
 
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
