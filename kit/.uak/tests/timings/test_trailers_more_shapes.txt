@@ -1,6 +1,4 @@
-# measured 2026-12-22 51017386561
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 5.3 s (51017386561), windows 35.9 s (51017386561); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (30)
-# estimate until a CI run measures it (2026-12-22): 8.1 s for the whole file on the loaded dev machine (x 1.25, rounded up: 11); macOS and Windows from
-# the ratios of test_commit_msg_trailers, which uses the same fixtures (macOS 2.4 times linux, Windows 6.8 times)
+# estimate until a CI run measures it (2026-12-22): 16.3 s for the whole file on the loaded dev machine (x 1.25, rounded up: 21; the entry
+# before, 30, stays for macOS); Windows from the entry before (45, measured 38 s) and two more cases that start 30 processes
 ci 30
-windows 45
+windows 60
