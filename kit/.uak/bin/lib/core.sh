@@ -31,10 +31,8 @@ valid_id() { printf '%s\n' "$1" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+$'; 
 norm_id() { case "$1" in *[a-z]*-[0-9]*) printf '%s' "$1" | tr '[:lower:]' '[:upper:]';; *) printf '%s' "$1";; esac; }
 bad_id() {
   # A flag where the ID goes ("checkpoint --summary", "status --task --summary" with an empty $UAK_TASK): say the usage.
-  # UAK-387: the ID is text a file or an agent chose: shown cleaned (no control byte), cut at 40 characters.
-  . "$UAK_BIN/lib/untrusted.sh"; local shown=; shown=$(printf '%s' "$1" | uak_clean 40)
-  case "$1" in -*) UAK_CODE=invalid-id die "Invalid ID '$shown': $CMD takes the task ID first. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)";; esac
-  UAK_CODE=invalid-id die "Invalid ID '$shown': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them)."
+  case "$1" in -*) UAK_CODE=invalid-id die "Invalid ID '$1': $CMD takes the task ID first. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)";; esac
+  UAK_CODE=invalid-id die "Invalid ID '$1': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them)."
 }
 # Why (Chilangatón): `done` failed with a bare "Invalid option." and the agent guessed again.
 bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)"; }
