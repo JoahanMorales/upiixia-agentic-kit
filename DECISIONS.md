@@ -487,3 +487,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797969621 | UAK-359 | Use one claim line for the required and warning policies. Keep the named-test text and next budget, respect opt-outs. | Why: The claim should explain what done will require, including how to give a reason if nothing can fail first.
 - 1797969643 | UAK-392 | Give portal and proxy advice for the new network errors. Keep prior network and address diagnostics intact. | Why: The real retry loop invokes git with LC_ALL=C and receives the English error from the Spanish stand-in. No translation table is needed.
 - 1797969900 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 | Why: scope or criteria fixed before review
+- 1797971133 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
