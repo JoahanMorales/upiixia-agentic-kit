@@ -99,8 +99,8 @@ gr_cp_rest() {
         .gnupg:pubring.kbx|.gnupg:pubring.gpg|.gnupg:gpg.conf|.gnupg:gpg-agent.conf|.gnupg:dirmngr.conf|.gnupg:trustdb.gpg) continue;;
       esac
     fi
-    c=${e##*:}; [ "${e%%:*}" = f ] || ep=$ep/
-    gr_why="this command names ~/$ep (${c//_/ }) of a home folder: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), >( ), xargs, read or mapfile)$gr_msg."   # kit-lint: ok (words of the sentence, not run)
+    c=${e##*:}; c=${c//_/ }; [ "${e%%:*}" = f ] || ep=$ep/
+    gr_why="this command names ~/$ep ($c) of a home folder: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. These pass: test and [ ]; mkdir, chmod and touch; a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and ls passes when nothing in the command takes its output (no pipe, \$( ), backticks, <( ), >( ), xargs, read or mapfile)$gr_msg."   # kit-lint: ok (words of the sentence, not run)
     return 0
   done
 }
@@ -370,7 +370,8 @@ gr_credential_paths_full() {
     for h in "$gr_hv" "$gr_ph"; do
       case $h in *[[:space:]\'\"]*) ;; *) continue;; esac
       gr_cp_esc "$h"
-      for x in "$h" "${h// /\\ }" "$gr_e"; do
+      c='\ '; t=${h// /$c}
+      for x in "$h" "$t" "$gr_e"; do
         r=$GR_RAW
         while :; do
           [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
