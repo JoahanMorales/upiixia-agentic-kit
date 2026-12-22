@@ -20,6 +20,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796852724	checkpoint	-	0	-	132000	codex-mac	codex
 1796853103	checkpoint	-	0	-	21000	codex-mac	codex
 1797904634	next	-	0	-	9000	codex-mac	codex
@@ -342,3 +343,24 @@
 1797958351	checkpoint	UAK-470	0	-	18000	codex-mac	codex
 1797958396	lint	-	0	-	1000	kit-lint	codex
 1797958398	lint	-	0	-	1000	kit-lint	codex
+1797963107	inbox	-	0	-	5000	codex-mac	codex
+1797963104	heartbeat	UAK-435	0	-	27000	codex-mac	codex
+1797963120	heartbeat	UAK-353	0	-	11000	codex-mac	codex
+1797963132	heartbeat	UAK-461	0	-	10000	codex-mac	codex
+1797963143	heartbeat	UAK-403	0	-	9000	codex-mac	codex
+1797963239	msg	-	0	-	13000	codex-mac	codex
+1797963254	msg	-	0	-	18000	codex-mac	codex
+1797963273	msg	-	0	-	16000	codex-mac	codex
+1797963291	inbox	-	0	-	4000	codex-mac	codex
+1797963345	checkpoint	UAK-431	0	-	9000	codex-mac	codex
+1797963295	inbox	-	0	-	95000	codex-mac	codex
+1797963355	checkpoint	UAK-429	75	contention	75000	codex-mac	codex
+1797963466	checkpoint	UAK-429	0	-	9000	codex-mac	codex
+1797963490	lint	-	0	-	1000	kit-lint	codex
+1797963517	lint	-	0	-	1000	kit-lint	codex
+1797963480	checkpoint	UAK-436	75	contention	68000	codex-mac	codex
+1797963556	checkpoint	UAK-436	0	-	8000	codex-mac	codex
+1797963568	checkpoint	UAK-386	0	-	10000	codex-mac	codex
+1797963583	checkpoint	UAK-484	0	-	13000	codex-mac	codex
+1797963636	msg	-	0	-	12000	codex-mac	codex
+1797963747	inbox	-	0	-	3000	codex-mac	codex
