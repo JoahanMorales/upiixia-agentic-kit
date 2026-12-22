@@ -1,15 +1,15 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-381-2a95fcf96
-Checkpoint: 1797976548
+Session: codex-mac-proof-449-ec0c0e955
+Checkpoint: 1797976635
 
 ## Live summary
-- Done: UAK-381 2a95fcf96 macOS PASS on PR #339. Both trailer files passed with system awk, 12 + 16 cases in 25.72 and 28.37 s, no FAIL lines. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/339#issuecomment-7969144394
+- Done: UAK-449 ec0c0e955 macOS PASS on PR #338. 9/9 in 121.36 s including environment parity across six fixture merges, no FAIL lines. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/338#issuecomment-7969201917
 - Decision: Checked the exact head before running and publishing, used a detached worktree and ran one test file at a time with the other suites paused.
 - Why: Requested by joahanmorales-11 in #1960 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
 - Failing: No FAIL lines or skips.
-- Commands: python3 kit/.uak/tests/test_trailers_more_shapes.py then python3 kit/.uak/tests/test_commit_msg_trailers.py
+- Commands: python3 kit/.uak/tests/test_smoke_affected_product.py
 - Next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 
 ## History
@@ -40,3 +40,4 @@ Checkpoint: 1797976548
 - 1797970598 | checkpoint | codex-mac | session codex-mac-proof-442-9c1da22a1; next: Monitor the 17 author tasks and wait for the replacement commits named by Fable for 449 and 400.
 - 1797976509 | checkpoint | codex-mac | session codex-mac-proof-400-ff0c89baa; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1797976548 | checkpoint | codex-mac | session codex-mac-proof-381-2a95fcf96; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
+- 1797976635 | checkpoint | codex-mac | session codex-mac-proof-449-ec0c0e955; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
