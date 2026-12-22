@@ -235,17 +235,17 @@ snapshot() {
 }
 # Identities that differ only in case collide on macOS and Windows disks (meta/agents/Ana-1.md opens ana-1.md), and
 # git add then commits one over the other. The name already on claims wins. Why (portability audit, Oct 2026).
-# UAK-456: one agent name runs on one machine at a time. coord_event writes `Machine:` (the number tokens and bb
-# publish: cksum of the host name modulo 100000) and `Machine-Seen:` in meta/agents/NAME.md; a write as that name from
-# another number while Machine-Seen is within Presence-Seconds is refused here, before the command's mutation. Why
-# (autopsy of 2026-12-16): one reviewer name worked from two machines in the same hours, a merge included. Never
-# refused: a human's own name, a CI runner (each run is a new host name; it writes no Machine either), `scheduler` and
-# `github` (the tick workflow's names), a stamp a whole window in the future, and this checkout under an earlier host
-# name. `identity_case_check machine` only sets id_machine and id_machines (the numbers this checkout ran as), from
-# <common git dir>/uak-machine ("NUMBER HOSTNAME" per line, local, never on claims): hostname and cksum run once per
-# checkout and host name, not once per transaction, and a renamed machine (a laptop named by the network it joins, a
-# container started again over the same checkout) is still this machine.
 identity_case_check() {
+  # UAK-456: one agent name runs on one machine at a time. coord_event writes `Machine:` (the number tokens and bb
+  # publish: cksum of the host name modulo 100000) and `Machine-Seen:` in meta/agents/NAME.md; a write as that name from
+  # another number while Machine-Seen is within Presence-Seconds is refused here, before the command's mutation. Why
+  # (autopsy of 2026-12-16): one reviewer name worked from two machines in the same hours, a merge included. Never
+  # refused: a human's own name, a CI runner (each run is a new host name; it writes no Machine either), `scheduler` and
+  # `github` (the tick workflow's names), a stamp a whole window in the future, and this checkout under an earlier host
+  # name. `identity_case_check machine` only sets id_machine and id_machines (the numbers this checkout ran as), from
+  # <common git dir>/uak-machine ("NUMBER HOSTNAME" per line, local, never on claims): hostname and cksum run once per
+  # checkout and host name, not once per transaction, and a renamed machine (a laptop named by the network it joins, a
+  # container started again over the same checkout) is still this machine.
   local other= l= n= gd= seen= win= age=
   if [ "${1:-}" = machine ]; then
     [ -z "${id_machine:-}" ] || return 0
