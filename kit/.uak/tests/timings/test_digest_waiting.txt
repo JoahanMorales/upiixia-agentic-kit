@@ -1,5 +1,5 @@
-# measured 2026-12-22 50952142477
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.1 s (50952142477), windows 77.9 s (50952142477); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (37)
+# measured 2026-12-22 50962723866
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 13.3 s (50962723866), windows 88.7 s (50962723866); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (37)
 # Four fixtures, about 14 digest calls, 55 empty commits, 300 records.
 ci 37
-windows 98
+windows 111
