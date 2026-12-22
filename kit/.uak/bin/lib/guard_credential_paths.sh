@@ -23,17 +23,12 @@
 #       or of uak (bash .uak/bin/uak) msg, learn or note, that program the first word of its piece, when nothing in
 #       the command can take the output (no pipe, parenthesis, backtick, redirection but to /dev/null, xargs, read …).
 # .env, as the file an option commits or sends (git commit -F, gh --body-file, curl -T, an @file …), is looked for in the
-# words of the same reader; where it gives up, in the lines of the first and the third reading.
-# NOT REACHED (WHY.md; a later task): a path through a name given a value elsewhere, through cd, pushd or -C, a first
-# part put together or spelled with a glob, a program given the whole home folder, a file read from inside a place.
-# THE TEXT is the command as the harness sent it, read from the payload: GR_RAW writes a new line and the letters \ and
-# n alike. A payload that does not give GR_RAW again, or a text with a control character this file uses, is read both
-# ways and nothing is taken out of it.
-# TIME: linear. A text over 131,072 characters is refused unread; past 3 s of the guard's run the rule refuses (the
-# hook's timeout is 5 s; past it the harness runs the command unread). An awk that fails refuses.
-
-# The functions below are run only by gr_credential_paths_full: they read its locals (bash's dynamic scope), and
-# called any other way (gr_fp not set) they fail, so the guard refuses.
+# words of the same reader; where it gives up, in the lines of the first and the third reading. NOT REACHED: WHY.md.
+# THE TEXT is read from the hook's payload: GR_RAW writes a new line and the letters \ and n alike. A payload that does
+# not give GR_RAW again is read both ways and nothing is taken out of it.
+# TIME: linear. Over 131,072 characters, or past 3 s of the guard's run, the rule refuses (the hook's timeout is 5 s; past
+# it the harness runs the command unread). An awk that fails refuses.
+# The functions read the locals of gr_credential_paths_full (dynamic scope); called any other way they fail.
 # $1 a path under a home folder → gr_why when it names a place of the list.
 gr_cp_rest() {
   [ -n "${gr_fp+set}" ] || return 1
@@ -87,8 +82,8 @@ gr_cp_read() {
       k = split("xargs read mapfile readarray", T, " "); while (k) TAKE[T[k--]] = 1   # kit-lint: ok (words looked for in the command, not run)
       k = split("sudo doas env nice nohup time command exec builtin stdbuf ionice timeout xargs", T, " "); while (k) WRAP[T[k--]] = 1
     }
+    BEGIN { CH["n"] = "\n"; CH["t"] = "\t"; CH["r"] = "\r"; CH["b"] = CH["f"] = " " }   # the escapes of JSON
     { REC[NR] = $0 }
-    # A[1..n] joined, a piece at a time (no string grown a character at a time).
     function join(A, n,   i, s, t) {
       for (i = 1; i <= n; i++) { t = t A[i]; if (i % 256 == 0) { s = s t; t = "" } }
       return s t
@@ -127,10 +122,7 @@ gr_cp_read() {
           else if (c == D) X[m] = J[m] = D
           else {
             J[m] = b c; X[m] = c
-            if (c == "n") X[m] = "\n"
-            else if (c == "t") X[m] = "\t"
-            else if (c == "r") X[m] = "\r"
-            else if (c == "b" || c == "f") X[m] = " "
+            if (c in CH) X[m] = CH[c]
             else if (c == "u") {
               if (num(t, 16, 4) == 4 && NUM) { X[m] = utf8(NUM); J[m] = J[m] substr(t, 1, 4); t = substr(t, 5) }
               else X[m] = b c
@@ -151,17 +143,15 @@ gr_cp_read() {
         t = P[i]
         if (t == "") { P[i] = z ? "" : b; i++; if (z && i <= n) { P[i] = nul(P[i]); z = Z }; continue }
         c = substr(t, 1, 1); t = substr(t, 2); e = 0
-        if (c == "x") {
-          k = (substr(t, 1, 1) == "{")
-          if (num(substr(t, k + 1, 8), 16, k ? 8 : 2)) {
+        if (c ~ /^[xuU0-7]$/) {
+          k = (c == "x" && substr(t, 1, 1) == "{")
+          if (c ~ /[0-7]/) { num(c t, 8, 3); t = substr(t, NUMN); NUM %= 256; c = sprintf("%c", NUM) }
+          else if (!num(substr(t, k + 1, 8), 16, c == "u" ? 4 : (c == "x" && !k) ? 2 : 8)) { c = b c; NUM = 1 }
+          else {
             t = substr(t, k + NUMN + 1); if (k) sub(/^}/, "", t)
-            NUM %= 256; c = NUM ? sprintf("%c", NUM) : ""; if (!NUM) e = 1
-          } else c = b c
-        } else if (c == "u" || c == "U") {
-          if (num(substr(t, 1, 8), 16, c == "u" ? 4 : 8)) { t = substr(t, NUMN + 1); c = NUM ? utf8(NUM) : ""; if (!NUM) e = 1 }
-          else c = b c
-        } else if (num(c t, 8, 3)) {
-          t = substr(t, NUMN); NUM %= 256; c = NUM ? sprintf("%c", NUM) : ""; if (!NUM) e = 1
+            if (c == "x") { NUM %= 256; c = sprintf("%c", NUM) } else c = utf8(NUM)
+          }
+          if (!NUM) { c = ""; e = 1 }
         } else if (c == "c") { t = substr(t, 2); c = " " }
         else if (c == "n") c = "\n"
         else if (c ~ /^[abeEfrtv]$/) c = " "
@@ -263,8 +253,7 @@ gr_cp_read() {
         if (h) { PS[++NP] = PB; PE[NP] = e }
         envfile(NW)
       }
-      for (k = 1; k <= NW; k++) { delete WD[k]; delete WQ[k] }
-      NW = 0
+      for (; NW; NW--) { delete WD[NW]; delete WQ[NW] }
     }
     # Is the quoted text that starts here, after the text w of its own word, the argument of a message option?
     function message(w,   o, a) {
@@ -356,13 +345,13 @@ gr_cp_read() {
     function envfile(n,   i, w, p, x, g, want, skip, v) {
       if (!ENVS) return
       for (i = 1; i <= n; i++) {
-        w = WD[i]; v = ""
+        w = WD[i]; v = ""   # (an @file or a <file of any program)
         if (match(w, /^.*[@<]/) && isenv(substr(w, RLENGTH + 1))) put("V")
         if (p == "") {
           x = w; sub(/^.*[\/\\]/, "", x); sub(/[.]exe$/, "", x)
           if (x ~ /^(git|gh|curl|wget)$/) p = x
           else if (x in WRAP) g = 1
-          else if (!g && !(w in KW) && w != "{" && w !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) return envat(i, n)
+          else if (!g && !(w in KW) && w != "{" && w !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) p = "-"
           if (p != "") g = ""
           continue
         }
@@ -385,13 +374,13 @@ gr_cp_read() {
           else if (w == "gist") g = "g"
           else if (w ~ /^(create|edit)$/ && g == "g") g = "f"
           else if (w !~ /^-/ && g == "f") v = w
-        } else if (w ~ /^(-T|--upload-file|--post-file)$/) want = 1
+        } else if (p == "-") continue
+        else if (w ~ /^(-T|--upload-file|--post-file)$/) want = 1
         else if (w ~ /^--(upload-file|post-file)=/) v = substr(w, index(w, "=") + 1)
         else if (w ~ /^-T./) v = substr(w, 3)
         if (v != "" && isenv(v)) put("V")
       }
     }
-    function envat(i, n) { for (; i <= n; i++) if (match(WD[i], /^.*[@<]/) && isenv(substr(WD[i], RLENGTH + 1))) put("V") }
     # The same in a text that is not read as words by the reader: each line of its readings, cut at every operator.
     function envtext(s,   r, t, n, L, i) {
       if (!ENVS) return
@@ -433,8 +422,6 @@ gr_cp_read() {
     }' 2>/dev/null <<< "$1$gr_rs${input:-}$gr_rs$GR_RAW") || return 1
 }
 gr_credential_paths_full() {
-  # Run only by guard_rule_credential_paths (gr_fp, gr_list, gr_nc and v are its locals): called any other way it has
-  # no command to read, and fails (the guard refuses).
   [ -n "${gr_fp+set}" ] || return 1
   [ -n "$gr_fp" ] || return 0
   [ "${#GR_RAW}" -le 131072 ] ||
@@ -445,11 +432,9 @@ gr_credential_paths_full() {
   x=$(pwd -P 2>/dev/null; cd -P -- "$HOME" 2>/dev/null && pwd -P) || x=
   case $x in *"$NL"*) gr_pw=${x%%"$NL"*} gr_ph=${x#*"$NL"};; esac
   [ "$gr_ph" != / ] || gr_ph=
-  case $gr_ph in '') ;; *)
-    case $gr_pw/ in "$gr_ph"/*)
-      gr_depth=0 p=${gr_pw#"$gr_ph"}
-      while [ -n "$p" ]; do p=${p%/*}; gr_depth=$((gr_depth + 1)); done;;
-    esac;;
+  case ${gr_ph:-/-}:$gr_pw/ in "${gr_ph:-:}:$gr_ph"/*)
+    gr_depth=0 p=${gr_pw#"$gr_ph"}
+    while [ -n "$p" ]; do p=${p%/*}; gr_depth=$((gr_depth + 1)); done;;
   esac
   [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
   gr_cp_read "$gr_hv$NL$gr_ph" || block "$swfail"
