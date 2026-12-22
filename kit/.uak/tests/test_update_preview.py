@@ -59,6 +59,8 @@ ADOPT_STUB = """#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$UAK_TEST_ADOPT_ARGS"
 # round 4: it speaks first, on both streams, itself and through a program it starts (a terminal can stop a background writer)
 [ -z "${UAK_TEST_ADOPT_SAY:-}" ] || { printf '%s\\n' 'adopt stub: speaks'; printf '%s\\n' 'adopt stub: speaks too' >&2; sh -c 'echo "adopt stub: and a program it started"'; }
+# round 4: PIPE, INT and QUIT as a program it starts gets them (an ignored signal is handed down, and a shell cannot trap one it was handed ignored)
+[ -z "${UAK_TEST_ADOPT_SIGNALS:-}" ] || { yes 2> /dev/null | head -n 1 > /dev/null; printf 'pipe=%s int=%s quit=%s\\n' "${PIPESTATUS[0]}" "$(sh -c 'trap "printf trapped" INT; kill -INT $$; :')" "$(sh -c 'trap "printf trapped" QUIT; kill -QUIT $$; :')" > "$UAK_TEST_ADOPT_SIGNALS"; } 2> /dev/null
 case "${UAK_TEST_ADOPT_MODE:-}" in
   fail) printf '%s\\n' 'adopt stub: refused' >&2; exit 7;;
   wait) trap 'printf TERM > "$UAK_TEST_ADOPT_ARGS.sig"; exit 130' TERM
@@ -1063,6 +1065,29 @@ def without_a_python_the_adoption_is_still_called(r):
     return "called without a session, exit code passed through"
 
 
+def the_adoption_starts_with_the_signals_of_a_first_adoption(r):
+    """lib/adopt.sh is started through a background command and Python: a shell without job control hands a background
+    command INT and QUIT as "ignored", Python ignores PIPE, and an ignored signal is handed down to every program. The
+    update's lib/adopt.sh gets them as a first adoption does (the installer replaced by lib/adopt.sh): all default."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = adopt_stubbed(r)
+    seen = {}
+    for how in ("first", "update"):
+        d = project(r, NAME + "signals " + how)
+        if how == "update":
+            (d / ".uak").mkdir()
+            (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+        f = r.scratch / ("adopt-signals-%s.txt" % how)
+        e = env_for(r, {"UAK_TEST_ADOPT_ARGS": str(r.scratch / "adopt-signals-args.txt"), "UAK_TEST_ADOPT_SIGNALS": str(f)})[0]
+        out = run_install(r, root, d, *(("--adopt",) if how == "first" else ("--update", "--no-check")), env=e)
+        expect(out.returncode == 0 and f.exists(), "the %s ran lib/adopt.sh: %s %s" % (how, out.returncode, out.stdout[-300:] + out.stderr[-300:]))
+        seen[how] = f.read_text(encoding="utf-8").strip()
+    expect(seen["first"] == "pipe=141 int=trapped quit=trapped", "a first adoption starts with PIPE, INT and QUIT default: %r" % seen["first"])
+    expect(seen["update"] == seen["first"], "and so does the update of an adopted project: %r, a first adoption %r" % (seen["update"], seen["first"]))
+    return "PIPE, INT and QUIT default in both"
+
+
 # The parent of the canary row: it starts a `sleep 300` and the installer in its own process group, says what it sees and
 # waits for the row's word before it ends the sleep itself.
 CANARY = """import os, subprocess, sys, time
@@ -1144,7 +1169,7 @@ TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_
          a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step, a_group_is_never_named_by_nothing_0_or_1,
          an_adopted_update_ends_on_a_terminal_that_stops_background_output, ctrl_c_on_the_terminal_stops_the_adoption,
          a_hangup_leaves_nothing_of_the_adoption, a_stopped_step_ends_with_the_signals_status,
-         without_a_python_the_adoption_is_still_called,
+         without_a_python_the_adoption_is_still_called, the_adoption_starts_with_the_signals_of_a_first_adoption,
          the_group_kill_never_reaches_the_installers_own_group]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
 ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 and 4 added none
