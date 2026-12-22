@@ -46,15 +46,19 @@ UAK-222, a statement at the top of a file that gives a name its value (`PATH#NAM
   the_regions_of_the_kits_own_files_never_cross  every Python, shell and JS file of this repository: no two regions
                                             cross, every name resolves or is refused, a change in and next to a region
 UAK-382, what means a wrong span, not counts that grow with the kit:
-  growing_kit_files_need_no_new_bound       100 more names of each refused kind in a copy of a kit file stay green
+  growing_kit_files_need_no_new_bound       100 more functions, constants and refused names of each kind in a copy of a
+                                            kit file of each language stay green: no kind of refusal keeps a count
   a_wrong_span_everywhere_is_still_red      a copy of regions.py with every Python span one line too long is red
-  each_refusal_is_checked_by_the_other_reading  a name refused as twice, not first or also a function that is not: red
+  each_refusal_is_checked_by_the_other_reading  a refusal of any kind that the file does not show is red with its file and
+                                            line: a value in a function body, a here-document or a string is not one at
+                                            the top of the file (shell and JavaScript are read a second time, by position)
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
 library only. Run: python3 kit/.uak/tests/test_region_claims.py [--case NAME]."""
 import argparse
 import ast
+import bisect
 import concurrent.futures
 import functools
 import importlib.util
@@ -1449,11 +1453,10 @@ def two_tasks_hold_two_constants_of_one_file(r):
 REFUSAL_KINDS = (("twice", "is given a value more than once"), ("also a function", "is a function or a class"),
                  ("not the first name", "is given its value in the statement at"), ("end not certain", "cannot be told for certain"),
                  ("crosses a region", "share lines: it is no region"))
-# UAK-382: no count of the kit's own files is compared with a number measured by hand. Each name refused as "twice", "not the
-# first name" or "also a function" is checked one by one against a reading of our own (`_refusal_problem`). The kinds that
-# mean a wrong reading keep a fixed bound that does not grow with the kit. "also a function": the kit's files hold 3 such
-# names (adopt.sh ad_names, start from, test_hook_session_start_clones.py kill_round).
-FIXED = {"also a function": 3, "end not certain": 0, "crosses a region": 0}
+# UAK-382: no count of the kit's own files is compared with a number measured by hand, for no kind of refusal: each name
+# refused as "twice", "not the first name", "also a function" or "end not certain" is checked one by one against a reading
+# of our own (`_refusal_problem`), and so is each name that reading takes for a plain constant (the kit holds it or refuses
+# it). Only "crosses a region" keeps a bound, 0: it means two regions on one line, whatever the kit's size.
 JS_PARSE = r"""
 const acorn = require('internal/deps/acorn/acorn/dist/acorn');
 const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
@@ -1551,34 +1554,649 @@ def _python_bindings(text):
     return given, defs
 
 
+# ---------------------------------------------------------------- UAK-382: the second reading knows where a line is
+# Shell and JavaScript are read here a second time, by a reader that shares no line with regions.py: regions.py reads a
+# shell file line by line (a regular expression for a function's first line, its end by indentation, a table of here-
+# document lines); this one reads it character by character as bash does, with a stack of what is open (quotes, $( ), ${ },
+# arrays, { }, ( ), case, here-documents by their terminators), and so knows of every `NAME=` whether it starts a command
+# and inside what. bash then confirms where it puts the functions (`_functions_as_bash_reads_them`).
+#
+# Where it is blind, and the wrong reading of regions.py that would be missed:
+#   - a function whose body is not `{ }` or `( )`, or one made with `eval` or an alias: its body reads as the top of the
+#     file, so a reader that counted the values in it would not be caught for that function;
+#   - `$((` is read as arithmetic, never as `$( (`: a value in such a subshell would read as text and a true refusal that
+#     names it would be called false (red, never a silent pass);
+#   - bash confirms that each function this reader found is one whole command and that the file still parses without
+#     them; it cannot say that a function ends EARLIER than found (the function then holds whole commands that follow it):
+#     a value in those commands is called "inside the function", so a true refusal naming it turns red, never green;
+#   - regions.py ends a function at the first line back at the indentation of its first line (its stated rule), and on
+#     main 150 true refusals rest on values in the rest of such a function (adopt.sh: the body of adopt_main stands at
+#     column 0; clock: a line of Python at column 0 in a string inside epoch_in). `_sh_place` takes those lines for the top
+#     of the file too, from the functions bash confirmed: a reader that counted function-body values only there is not
+#     caught; in a function that stands indented under its first line it is;
+#   - text in quotes that opens and closes on one line that is itself at the top (hook: `awk '… {keep=(n > last)} …'`):
+#     regions.py reads by line and counts it, and so does `_sh_values`; a reader that counted more of such text is not
+#     caught. Text in quotes or in a $( ) that runs over lines is not a value: a line that starts inside it is refused;
+#   - it reads bash: a file of another shell that bash does not parse is refused aloud, not guessed.
+_SH_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^\]\n]*\])?(\+?=)")
+_SH_WORD = re.compile(r"[^\s;&|<>()'\"`$\\]+")
+_SH_FNAME = re.compile(r"[A-Za-z_][\w.:-]*$")
+_SH_PARENS = re.compile(r"[ \t]*\([ \t]*\)")
+_SH_HERE_WORD = re.compile(r"[ \t]*([^\s;&|<>()]+)")
+_SH_DECL = ("export", "readonly", "declare", "typeset", "local")
+_SH_STARTS = ("if", "then", "else", "elif", "do", "while", "until", "!", "time")
+_SH_ENDS = " \t\n;&|<>()"
+
+
+@functools.lru_cache(maxsize=8)
+def _shell_reading(text):
+    """What a shell file holds, read as bash reads it. values: {name: [(line, where, statement)]} for every `NAME=` that
+    starts a command (or follows export, readonly, declare, typeset, local): where is "" at the top of the file (an `if`,
+    a loop, a `{ }` or a `( )` there is still the top) or says what holds it; funcs: [(name, start, end, cut)] in
+    characters; here: the lines of here-documents; stmts: the commands that give values; unread: why it could not read."""
+    s = text.replace("\r\n", "\n")
+    starts = [0] + [k + 1 for k, ch in enumerate(s) if ch == "\n"]
+    values, funcs, here, stmts, unread, at, spans = {}, [], set(), [], [], [], []
+    stack = []  # what is open: [kind, ...]
+    cmd, decl, inword, redir, fn_kw, fn_wait, cur, loop = True, False, False, False, False, None, None, False
+    kw, first, pending, i, n = 0, 0, [], 0, len(s)
+
+    def push(frame):
+        stack.append(frame)
+        at.append(i)
+
+    def pop():
+        spans.append((at.pop(), i, stack[-1][0]))
+        return stack.pop()
+
+    def line_of(k):
+        return bisect.bisect_right(starts, k)
+
+    def where():
+        for f in stack:
+            if f[0] == "fn":
+                return "inside the body of the function %s" % f[1]
+        return "inside a $( ) or a string" if any(f[0] in ("$(", "`", '"', "${") for f in stack) else ""
+
+    def flag(key):
+        for st in [cur] + [f[3] for f in stack if f[0] == "$("]:
+            if st is not None:
+                st[key] = True
+
+    def end_command():
+        nonlocal cmd, decl, cur, loop
+        if cur is not None:
+            cur["end"] = i
+        cmd, decl, cur, loop = True, False, None, False
+
+    def value(m):
+        nonlocal cur
+        if cur is None:
+            cur = {"line": line_of(first), "start": first, "names": [], "only": True, "odd": False, "here": False, "case": False,
+                   "end": None, "top": not stack and not kw}
+            stmts.append(cur)
+        cur["names"].append(m.group(1))
+        cur["odd"] = cur["odd"] or bool(m.group(2)) or m.group(3) == "+="
+        values.setdefault(m.group(1), []).append((line_of(m.start()), where(), cur))
+
+    def substitution():
+        nonlocal cmd, decl, cur, inword
+        push(["$(", cmd, decl, cur, True])
+        cmd, decl, cur, inword = True, False, None, False
+
+    def close_function(end):
+        opened = at[-1]
+        f = pop()
+        funcs.append((f[1], f[2], end, not pending, opened))
+
+    while i < n:
+        c = s[i]
+        top = stack[-1][0] if stack else ""
+        if top == "'":
+            j = s.find("'", i)
+            if j < 0:
+                break
+            pop()
+            i = j + 1
+        elif top in ('"', "`", "$'"):
+            if c == "\\":
+                i += 2
+            elif c == ("'" if top == "$'" else top):
+                pop()
+                i += 1
+            elif top == '"' and s.startswith("$((", i):
+                push(["((", 2])
+                i += 3
+            elif top == '"' and s.startswith("$(", i):
+                substitution()
+                i += 2
+            elif top == '"' and s.startswith("${", i):
+                push(["${"])
+                i += 2
+            elif top == '"' and c == "`":
+                push(["`"])
+                i += 1
+            else:
+                i += 1
+        elif top == "((":
+            stack[-1][1] += (c == "(") - (c == ")")
+            if not stack[-1][1]:
+                pop()
+            i += 1
+        elif top in ("${", "[["):
+            if c == "\\":
+                i += 2
+            elif top == "${" and c == "}":
+                pop()
+                i += 1
+            elif top == "[[" and s.startswith("]]", i) and (i + 2 >= n or s[i + 2] in _SH_ENDS):
+                pop()
+                i += 2
+            elif c == '"' or c == "`" or (c == "'" and not any(f[0] == '"' for f in stack)):
+                push([c])
+                i += 1
+            elif s.startswith("$((", i):
+                push(["((", 2])
+                i += 3
+            elif s.startswith("$(", i):
+                substitution()
+                i += 2
+            elif s.startswith("${", i):
+                push(["${"])
+                i += 2
+            else:
+                i += 1
+        elif s.startswith("\\\n", i):
+            i += 2
+        elif c in " \t":
+            inword = False
+            i += 1
+        elif c == "\n":
+            inword = False
+            if top != "arr":
+                end_command()
+            i += 1
+            while pending:
+                word, dash = pending.pop(0)
+                found = False
+                while i < n and not found:
+                    j = s.find("\n", i)
+                    j = n if j < 0 else j
+                    here.add(line_of(i))
+                    found = (s[i:j].lstrip("\t") if dash else s[i:j]) == word
+                    i = min(j + 1, n)
+                if not found:
+                    unread.append("the here-document %s never ends" % word)
+        elif c == "#" and not inword:
+            j = s.find("\n", i)
+            i = n if j < 0 else j
+        elif s.startswith("&>", i):
+            redir, inword = True, False
+            i += 2
+        elif c in ";&|":
+            inword = False
+            if top == "case" and s.startswith((";;", ";&"), i):
+                stack[-1][1] = "pat"
+                while i + 1 < n and s[i + 1] in ";&":
+                    i += 1
+            end_command()
+            i += 1
+        elif c in "<>":
+            inword = False
+            if s.startswith("<<<", i):
+                redir = True
+                i += 3
+            elif s.startswith("<<", i):
+                i += 2
+                dash = s.startswith("-", i)
+                m = _SH_HERE_WORD.match(s, i + dash)
+                if m:
+                    pending.append((re.sub(r"[\\'\"]", "", m.group(1)), dash))
+                    i = m.end()
+                    flag("here")
+                else:
+                    unread.append("line %d: a << with no word after it" % line_of(i))
+            elif s.startswith(("<(", ">("), i):
+                substitution()
+                inword = False
+                stack[-1][4] = False
+                i += 2
+            else:
+                while i < n and s[i] in "<>&|":
+                    i += 1
+                redir = True
+        elif c == "(":
+            inword = False
+            if top == "case" and stack[-1][1] != "body":
+                i += 1
+            elif fn_wait:
+                push(["fn", fn_wait[0], fn_wait[1]])
+                fn_wait, cmd = None, True
+                i += 1
+            elif cmd and s.startswith("((", i):
+                push(["((", 2])
+                cmd = False
+                i += 2
+            else:
+                push(["("])
+                cmd = True
+                i += 1
+        elif c == ")":
+            inword = False
+            i += 1
+            if top == "case":
+                stack[-1][1] = "body"
+                cmd, decl = True, False
+            elif top == "$(":
+                _, cmd, decl, cur, inword = pop()
+            elif top == "arr":
+                cmd, inword = pop()[1], True
+            elif top == "(":
+                pop()
+                cmd = False
+            elif top == "fn":
+                close_function(i)
+                cmd = False
+            else:
+                unread.append("line %d: a ) that closes nothing" % line_of(i - 1))
+        else:
+            if not inword:
+                inword = True
+                m = _SH_WORD.match(s, i)
+                w = m.group(0) if m else ""
+                whole = i + len(w) >= n or s[i + len(w)] in _SH_ENDS
+                a = _SH_ASSIGN.match(s, i)
+                if redir:
+                    redir = False
+                elif top == "arr":
+                    pass
+                elif top == "case" and stack[-1][1] != "body":
+                    if whole and w == "in" and stack[-1][1] == "head":
+                        stack[-1][1] = "pat"
+                    elif whole and w == "esac" and stack[-1][1] == "pat":
+                        pop()
+                        kw -= 1
+                        cmd = False
+                elif fn_kw:
+                    fn_kw, fn_wait, cmd, inword = False, (w, first), True, False
+                    m2 = _SH_PARENS.match(s, i + len(w))
+                    i = m2.end() if m2 else i + len(w)
+                    continue
+                elif loop and whole and w == "do":  # `for NAME do`: over the arguments
+                    loop, cmd, inword = False, True, False
+                    kw += 1
+                    i += 2
+                    continue
+                elif cmd or decl:
+                    if cmd and cur is None:
+                        first = i
+                    if a:
+                        fn_wait = None
+                        value(a)
+                        i = a.end()
+                        if s.startswith("(", i):
+                            push(["arr", cmd])
+                            i += 1
+                        continue
+                    if not cmd:
+                        pass  # an option or a bare name after export, declare, local: no value
+                    elif whole and w == "{":
+                        push(["fn", fn_wait[0], fn_wait[1]] if fn_wait else ["{"])
+                        fn_wait, inword = None, False
+                        i += 1
+                        continue
+                    elif whole and w == "}":
+                        if top == "fn":
+                            close_function(i + 1)
+                        elif top == "{":
+                            pop()
+                        else:
+                            unread.append("line %d: a } that closes nothing" % line_of(i))
+                        cmd = False
+                    elif whole and w in _SH_STARTS:
+                        kw += w in ("if", "do")
+                        inword = False
+                        i += len(w)
+                        continue
+                    elif whole and w in ("fi", "done"):
+                        kw -= 1
+                        cmd = False
+                    elif whole and w == "esac" and top == "case":
+                        pop()
+                        kw -= 1
+                        cmd = False
+                    elif whole and w == "case":
+                        push(["case", "head"])
+                        kw += 1
+                        flag("case")
+                        cmd = False
+                    elif whole and w in ("for", "select"):
+                        loop, cmd = True, False
+                    elif whole and w == "function":
+                        fn_kw, cmd, inword = True, False, False
+                        i += len(w)
+                        continue
+                    elif whole and w == "[[":
+                        push(["[["])
+                        cmd = False
+                        i += 2
+                        continue
+                    elif whole and w in _SH_DECL:
+                        decl, cmd = True, False
+                    else:
+                        m2 = _SH_PARENS.match(s, i + len(w)) if whole and _SH_FNAME.match(w) else None
+                        if m2:
+                            fn_wait, cmd, inword = (w, i), True, False
+                            i = m2.end()
+                            continue
+                        cmd, fn_wait = False, None
+                        if cur is not None:
+                            cur["only"] = False
+            c = s[i]
+            if c == "\\":
+                i += 2
+            elif c in "'\"`":
+                push([c])
+                i += 1
+            elif s.startswith("$'", i):
+                push(["$'"])
+                i += 2
+            elif s.startswith("$((", i):
+                push(["((", 2])
+                i += 3
+            elif s.startswith("$(", i):
+                substitution()
+                i += 2
+            elif s.startswith("${", i):
+                push(["${"])
+                i += 2
+            else:
+                i += 1
+    if stack:
+        unread.append("it ends with %s still open" % ", ".join(f[0] for f in stack))
+    text_lines = set()
+    for a, b, kind in spans:
+        if kind in ("'", '"', "$'", "`", "$(", "${", "((", "arr"):
+            text_lines.update(range(line_of(a) + 1, line_of(b) + 1))
+    return {"text": s, "lines": s.split("\n"), "values": values, "funcs": funcs, "here": here, "stmts": stmts, "unread": unread,
+            "line_of": line_of, "text_lines": text_lines}
+
+
+def _sh_alone(rd, st):
+    """The command st only gives values, has no here-document and no `case` in it, and nothing else shares its lines: the
+    kind of statement whose end a plain reading can tell."""
+    s, a, b = rd["text"], st["start"], st["end"]
+    if b is None or not st["only"] or st["here"] or st["case"]:
+        return False
+    rest = s[b:(s.find("\n", b) + 1 or len(s) + 1) - 1]
+    looks_like_code = re.search(r"(?m)^[ \t]*(?:function[ \t]+\w|[A-Za-z_][\w.:-]*[ \t]*\([ \t]*\))", s[a:b].split("\n", 1)[-1] if "\n" in s[a:b] else "")
+    return not s[s.rfind("\n", 0, a) + 1:a].strip() and re.match(r";?[ \t]*(?:#.*)?$", rest) is not None and not looks_like_code
+
+
+def _sh_place(rd, k):
+    """"" when line k of a shell file is at the top of the file, else what holds it. A function holds the lines regions.py
+    keeps in it by its stated rule (the first line back at the indentation of the function's first line ends the function
+    for the region reader; a here-document does not): the rest of such a function is the top of the file to regions.py,
+    to `uak plan` and so here. Read from the functions bash confirmed, not from regions.py."""
+    lines = rd["lines"]
+    if k in rd["here"]:
+        return "is the text of a here-document"
+    if k in rd["text_lines"]:
+        return "starts inside a string or a $( )"
+    for name, a, b, _, opened in rd["funcs"]:
+        first = rd["line_of"](opened)
+        if first < k <= rd["line_of"](b - 1):
+            head = lines[rd["line_of"](a) - 1]
+            col = len(head) - len(head.lstrip(" \t"))
+            if all(not lines[j - 1].strip() or j in rd["here"] or len(lines[j - 1]) - len(lines[j - 1].lstrip(" \t")) > col
+                   for j in range(first + 1, k)):
+                return "is inside the body of the function %s" % name
+    return ""
+
+
+def _sh_values(rd, name, a, b):
+    """How many times lines a-b of a shell file give name a value at the top of the file: `NAME=` as the start of a word
+    (text in quotes on a line that is itself at the top counts, as regions.py reads by line: see the blind spots)."""
+    lines = rd["lines"]
+    return sum(len(re.findall(r"(?<![\w$.-])%s(?:\[[^\]\n]*\])?\+?=" % re.escape(name), lines[k - 1]))
+               for k in range(a, min(b, len(lines)) + 1) if not lines[k - 1].lstrip().startswith("#") and not _sh_place(rd, k))
+
+
+def _functions_as_bash_reads_them(bash, items):
+    """items: [(file, its shell reading)]. For each file bash must take, as whole commands, the file with every function
+    the reading found cut out (a `:` in its place) and those functions alone. One bash for all the files; one a file only
+    to name the file that fails. Returns how many functions bash confirmed."""
+    def probe(rd):
+        s, rest, cut, last = rd["text"], [], [], 0
+        for name, a, b, clean, _ in sorted(rd["funcs"], key=lambda f: f[1]):
+            if a < last or not clean:
+                continue  # a function inside another one; one whose here-document ends after it
+            rest.append(s[last:a] + ":" + "\n" * s.count("\n", a, b))
+            cut.append(s[a:b])
+            last = b
+        return "".join(rest) + s[last:] + "\n" + "\n".join(cut) + "\n", len(cut)
+    probes = [(rel, rd) + probe(rd) for rel, rd in items if rd["funcs"]]
+    if not _bash_parses(bash, "\n".join(p[2] for p in probes)):
+        for rel, rd, text, _ in probes:
+            expect(_bash_parses(bash, text) or not _bash_parses(bash, rd["text"]),
+                   "%s: bash does not read its functions where the second reading puts them (%s): with them cut out, or "
+                   "alone, the file no longer parses" % (rel, ", ".join("%s at line %d" % (f[0], rd["line_of"](f[1])) for f in rd["funcs"][:8])))
+    return sum(p[3] for p in probes)
+
+
+# JavaScript: regions.py keeps a function from its first line to the next line at column 0 (indentation); this reader
+# closes it where its brackets close, with strings, templates, comments and regular expressions blanked first.
+# Where it is blind: (1) like regions.py it calls a function only what starts at column 0 (the parts under pages/ are the
+# inside of one function each, cut in files): a `var` in a callback or in an indented function is a value at the top for
+# both readings, so a reader that began to count `let`, `const` or a plain `x = 1` there would be caught, one that counts
+# `var` there is not told from the code under test; (2) a `/` is a regular expression by the word or the sign before it,
+# as every reader without a grammar does: a division read as one would blank code to the end of the line, and a value
+# there would read as text (a true refusal turns red, never a silent pass).
+_JS_ID = r"[A-Za-z_$][\w$]*"
+_JS_DECL = re.compile(r"(?:export[ \t]+)?(?:const|let|var)[ \t]")
+_JS_REGEX_BEFORE = ("return", "typeof", "case", "do", "else", "in", "of", "void", "yield", "await", "delete", "new")
+
+
+def _js_declared(code):
+    """The names a declaration gives, in order: `code` is its text after const / let / var, strings blanked."""
+    names, depth, head, piece = [], 0, True, ""
+    for k, c in enumerate(code + ","):
+        if k == len(code):
+            depth = 0  # the text may stop inside a bracket (a line cut at its `;`)
+        if c in "{([":
+            depth += 1
+        elif c in "})]":
+            depth -= 1
+        if depth < 0 or (c == ";" and depth == 0):
+            c, depth = ",", 0
+        if c == "=" and depth == 0 and head and code[k + 1:k + 2] not in ("=", ">") and code[k - 1:k] not in ("=", "!", "<", ">"):
+            head = False
+        if c == "," and depth == 0:
+            found = re.findall(r"(%s)[ \t\n]*(:?)" % _JS_ID, piece.split(":", 1)[0] if not piece.lstrip().startswith(("{", "[")) else piece)
+            names += [x for x, colon in found if not colon][:None if piece.lstrip().startswith(("{", "[")) else 1]
+            head, piece = True, ""
+        elif head:
+            piece += c
+    return names
+
+
+@functools.lru_cache(maxsize=8)
+def _js_reading(text):
+    """(lines of the code with strings, templates, comments and regular expressions blanked; for each line (brackets open
+    at its start, whether it starts inside a template or a comment); {line: name} for the lines of a function or a class
+    that starts at column 0; the names of those)."""
+    s = text.replace("\r\n", "\n")
+    out, stack, state, i, n, prev = [], [], [(0, False)], 0, len(s), ""
+    while i < n:
+        c, top = s[i], (stack[-1] if stack else "")
+        if c == "\n":
+            if top in ("'", '"', "//"):
+                stack.pop()
+            out.append("\n")
+            state.append((sum(1 for f in stack if f in ("{", "(", "[", "${")), bool(stack) and stack[-1] in ("`", "/*")))
+            i += 1
+        elif top == "//":
+            i += 1
+        elif top == "/*":
+            if s.startswith("*/", i):
+                stack.pop()
+                i += 1
+            i += 1
+        elif top in ("'", '"', "`"):
+            if c == "\\" and s[i + 1:i + 2] != "\n":
+                i += 2
+            elif c == top:
+                stack.pop()
+                out.append(c)
+                prev = "a"
+                i += 1
+            elif top == "`" and s.startswith("${", i):
+                stack.append("${")
+                i += 2
+            else:
+                i += 1
+        elif s.startswith("//", i) or s.startswith("/*", i):
+            stack.append(s[i:i + 2])
+            i += 2
+        elif c in "'\"`":
+            stack.append(c)
+            out.append(c)
+            i += 1
+        elif c == "/" and (prev == "" or prev in "(,=:[!&|?{};+-*%<>~^" or prev in _JS_REGEX_BEFORE):
+            j, cls = i + 1, False
+            while j < n and s[j] != "\n" and (s[j] != "/" or cls):
+                if s[j] == "\\":
+                    j += 1
+                elif s[j] in "[]":
+                    cls = s[j] == "["
+                j += 1
+            out.append("a")
+            i, prev = (j if s[j:j + 1] == "\n" else j + 1), "a"
+        elif c.isalnum() or c in "_$":
+            j = i
+            while j < n and (s[j].isalnum() or s[j] in "_$"):
+                j += 1
+            out.append(s[i:j])
+            i, prev = j, s[i:j]
+        else:
+            if c in "{([":
+                stack.append(c)
+            elif c in "})]" and top in {"}": ("{", "${"), ")": ("(",), "]": ("[",)}[c]:
+                stack.pop()
+            if not c.isspace():
+                prev = c
+            out.append(c)
+            i += 1
+    lines = "".join(out).split("\n")
+    state += [state[-1]] * (len(lines) + 1 - len(state))
+    in_def, defs = {}, set()
+    for k, line in enumerate(lines, 1):
+        if state[k - 1] != (0, False) or k in in_def:
+            continue
+        m = re.match(r"(?:export[ \t]+(?:default[ \t]+)?)?(?:(?:async[ \t]+)?function\b[ \t]*\*?|(?:abstract[ \t]+)?class\b)[ \t]*(%s)?" % _JS_ID, line)
+        if not m:
+            m = re.match(r"(?:(?:export[ \t]+)?(?:const|let|var)[ \t]+)?(%s(?:\.%s)*)[ \t]*(?::[^=]*)?=[ \t]*(?:async\b[ \t]*)?"
+                         r"(?:function\b|\([^()]*\)[ \t]*(?::[^=]*)?=>|%s[ \t]*=>)" % (_JS_ID, _JS_ID, _JS_ID), line)
+        if not m:
+            continue
+        defs.add(m.group(1))
+        brace, j = False, k
+        while j <= len(lines):
+            brace = brace or "{" in lines[j - 1]
+            in_def[j] = m.group(1)
+            if state[j][0] == 0 and (brace or lines[j - 1].rstrip().endswith(";")):
+                break
+            j += 1
+    return lines, state, in_def, defs
+
+
+def _js_values(rd, name, a, b):
+    """How many times lines a-b give name a value at the top of the file: a declaration or an assignment that starts at
+    column 0 with nothing open, or a `var` inside brackets (it is the file's own unless a function holds it)."""
+    lines, state, in_def, _ = rd
+    ident = r"(?<![\w$.])%s(?![\w$])" % re.escape(name)
+    count = 0
+    for k in range(a, min(b, len(lines)) + 1):
+        line, (depth, in_text) = lines[k - 1], state[k - 1]
+        if in_text or k in in_def:
+            continue
+        if depth == 0 and _JS_DECL.match(line):
+            if k == a:
+                count += _js_declared("\n".join(lines[a - 1:b]).split(None, 2 if line.startswith("export") else 1)[-1]).count(name)
+        elif depth == 0:
+            count += len(re.findall(r"^(?:%s[ \t]*(?:(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%%&|^])?=(?![=>])|\+\+|--)|(?:\+\+|--)[ \t]*%s)" % (ident, ident), line))
+        elif k > a or not _JS_DECL.match(lines[a - 1]) or state[a - 1][0]:
+            count += sum(_js_declared(seg.split(";", 1)[0]).count(name) for seg in re.split(r"\bvar\b", line)[1:])
+    return count
+
+
+def _js_alone(rd, k, path):
+    """Line k is one whole declaration of one plain name, closed by its `;`: one whose end a plain reading can tell."""
+    lines, state, in_def, _ = rd
+    line = lines[k - 1]
+    m = re.match(r"(?:export[ \t]+)?(?:const|let|var)[ \t]+(%s)[ \t]*=(?![=>])" % _JS_ID, line)
+    if not m or state[k - 1] != (0, False) or state[k][0] or k in in_def or path.lower().endswith(("x",)):
+        return None
+    depth = semis = 0
+    for c in line:
+        depth += (c in "{([") - (c in "})]")
+        semis += c == ";" and depth == 0
+    names = _js_declared(line.split(None, 2 if line.startswith("export") else 1)[-1])
+    return m.group(1) if semis == 1 and line.rstrip().endswith(";") and names == [m.group(1)] else None
+
+
 def _places(words):
     """[(first, last)] of every "line N" / "lines N-M" in words."""
     return [(int(a), int(b or a)) for a, b in re.findall(r"lines? (\d+)(?:-(\d+))?", words)]
 
 
-def _refusal_problem(lang, text, name, kind, why):
+def _refusal_problem(lang, text, name, kind, why, path=""):
     """None when the file itself shows what the refusal says about name, else what it does not show. Python is read with
-    `ast`; shell and JavaScript by the text of the statements the refusal names. kind: a key of REFUSAL_KINDS."""
-    lines = text.replace("\r\n", "\n").split("\n")
+    `ast`; shell and JavaScript with the readers above, which know where each line is. kind: a key of REFUSAL_KINDS."""
     given, defs = _python_bindings(text) if lang == "python" else ({}, set())
-    esc = re.escape(name)
-
-    def body(a, b):
-        comment = "#" if lang == "shell" else "//"
-        return "\n".join(x for x in lines[a - 1:b] if not x.lstrip().startswith(comment))
+    sh = _shell_reading(text) if lang == "shell" else None
+    js = _js_reading(text) if lang == "js" else None
 
     def values(a, b):
-        """How many times lines a-b give name a value."""
+        """How many times lines a-b give name a value at the top of the file."""
         if lang == "python":
             return sum(1 for k in given.get(name, []) if a <= k <= b)
-        if lang == "shell":
-            return len(re.findall(r"(?<![\w$.-])%s(?:\[[^\]\n]*\])?\+?=" % esc, body(a, b)))
-        text_ab = body(a, b)
-        found = len(re.findall(r"(?<![\w$.])%s[ \t]*(?:(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%%&|^])?=(?![=>])|\+\+|--)"
-                               r"|(?:\+\+|--)[ \t]*%s(?![\w$])" % (esc, esc), text_ab))
-        declared = re.search(r"\b(?:const|let|var)\b", text_ab) and re.search(r"(?<![\w$.])%s(?![\w$])" % esc, text_ab)
-        return found or (1 if declared else 0)
+        return _sh_values(sh, name, a, b) if sh else _js_values(js, name, a, b)
 
+    def held(a, b):
+        """What holds lines a-b when they give name no value at the top of the file."""
+        if sh:
+            said = [(k, _sh_place(sh, k)) for k in range(a, b + 1)]
+            return "; ".join("line %d %s" % kv for kv in said if kv[1]) or "no %s= starts a word there" % name
+        if js:
+            lines, state, in_def, _ = js
+            return "; ".join("line %d %s" % (k, "is inside the function or class %s" % in_def[k] if k in in_def else "starts inside a "
+                                             "template or a comment") for k in range(a, b + 1) if k in in_def or state[k - 1][1]) \
+                or "nothing there declares it or gives it a value"
+        return "ast sees no value given to it there"
+
+    if kind == "end not certain":
+        said = re.search(r"is given its value at (lines? [\d-]+), whose statement cannot be told", why)
+        if not said:
+            return "its sentence names no line"
+        a, b = _places(said.group(1))[0]
+        if lang == "python":
+            body = _python_tree(text).body
+            for idx, node in enumerate(body):
+                if node.lineno == a and isinstance(node, (ast.Assign, ast.AnnAssign)):
+                    if (idx and body[idx - 1].end_lineno >= a) or (idx + 1 < len(body) and body[idx + 1].lineno <= node.end_lineno):
+                        return None
+            return "no assignment at line %d shares a line with another statement: its end is the end ast gives" % a
+        if sh:
+            mine = [v[2] for v in sh["values"].get(name, []) if v[0] == a and not v[1]]
+            if not mine:
+                return "line %d does not start a command that gives it a value (%s)" % (a, held(a, a))
+            return ("its statement is an assignment alone on its lines, with no here-document and no case in it: its end can "
+                    "be told") if _sh_alone(sh, mine[0]) and not mine[0]["odd"] else None
+        if not values(a, a):
+            return "line %d gives it no value at the top of the file (%s)" % (a, held(a, a))
+        return "its statement is one declaration of one name, closed by its `;` on its own line: its end can be told" \
+            if _js_alone(js, a, path) == name else None
     if kind == "not the first name":
         said = re.search(r"in the statement at (lines? [\d-]+), whose region is ([A-Za-z_$][\w$]*)", why)
         if not said:
@@ -1586,42 +2204,62 @@ def _refusal_problem(lang, text, name, kind, why):
         (a, b), first = _places(said.group(1))[0], said.group(2)
         if first == name:
             return "it is the first name of its statement"
+        names = []
         if lang == "python":
             for node in _python_tree(text).body:
                 if (node.lineno, node.end_lineno) == (a, b) and isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
                     targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                     names = [x[2] for x in sorted((x.lineno, x.col_offset, x.id) for t in targets for x in ast.walk(t)
                                                   if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store))]
-                    if names[:1] == [first] and name in names:
-                        return None
-            return "no assignment at lines %d-%d gives %s first and %s after it" % (a, b, first, name)
-        start = (r"[ \t]*(?:(?:readonly|export|declare|typeset)(?:[ \t]+[-+][A-Za-z]+)*[ \t]+)?" if lang == "shell" else
-                 r"(?:export[ \t]+)?(?:const|let|var)[ \t\n]+(?:[{\[][ \t\n,]*)?(?:\.\.\.)?(?:[\w$]+[ \t]*:[ \t]*)?")
-        head = re.match(start + r"([A-Za-z_$][\w$]*)", body(a, b))
-        later = values(a, b) if lang == "shell" else re.search(r"(?<![\w$.])%s(?![\w$])" % esc, body(a, b))
-        if head and head.group(1) == first and later:
+        elif sh:
+            names = ([v[2]["names"] for v in sh["values"].get(first, []) if v[0] == a and not v[1] and not _sh_place(sh, a)] or [[]])[0]
+        elif js[1][a - 1] == (0, False) and a not in js[2] and _JS_DECL.match(js[0][a - 1]):
+            names = _js_declared("\n".join(js[0][a - 1:b]).split(None, 2 if js[0][a - 1].startswith("export") else 1)[-1])
+        if names[:1] == [first] and name in names[1:]:
             return None
-        return "lines %d-%d are not a statement that gives %s first and %s after it" % (a, b, first, name)
+        return "lines %d-%d are not a statement at the top of the file that gives %s first and %s after it (it gives: %s)" % (
+            a, b, first, name, ", ".join(names) or "nothing")
     places = _places(why.split("at the top of the file (", 1)[-1].split("): it is no region", 1)[0])
-    for a, b in set(places):
+    for a, b in sorted(set(places)):
         if values(a, b) < places.count((a, b)):
-            return "lines %d-%d give it no value of its own" % (a, b)
+            return "%s gives it no value at the top of the file (%s)" % ("line %d" % a if a == b else "lines %d-%d" % (a, b), held(a, b))
     if kind == "twice":
         return None if len(places) > 1 else "the file gives it a value only once"
     if lang == "python":
         defined = name in defs
-    elif lang == "shell":
-        defined = re.search(r"(?m)^[ \t]*(?:function[ \t]+%s(?![\w.:-])|%s[ \t]*\([ \t]*\))" % (esc, esc), text)
     else:
-        defined = re.search(r"(?:\bfunction\b\*?|\bclass\b)[ \t]*%s(?![\w$])|\b(?:const|let|var)[ \t]+%s[ \t]*=[ \t]*"
-                            r"(?:async\b|function\b|\(|[\w$]+[ \t]*=>)" % (esc, esc), text)
-    return None if places and defined else "no function or class of that name has a value given to it too"
+        defined = name in ({f[0] for f in sh["funcs"]} if sh else js[3])
+    return None if places and defined else "the file defines no function or class of that name" if places else "no value is given to it"
+
+
+class _ParsedOnce:
+    """`ast` as the finder under test sees it in this file, with the tree of each text kept. check_file parses the base and
+    the branch three times each (the regions, the statements, the context), and the case of the kit's own files asks about
+    each file up to six times: 9 of 10 parses were of a text already parsed, and they were most of the 256 s this file took
+    on Windows. The same call gives the same tree (regions.py only reads it); no probe is dropped or changed."""
+    def __init__(self):
+        self._trees = {}
+
+    def __getattr__(self, name):
+        return getattr(ast, name)
+
+    def parse(self, source, *args, **kwargs):
+        if args or kwargs or not isinstance(source, str):
+            return ast.parse(source, *args, **kwargs)
+        tree = self._trees.get(source)
+        if tree is None:
+            if len(self._trees) >= 12:
+                self._trees.clear()
+            tree = self._trees[source] = ast.parse(source)
+        return tree
 
 
 def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=None):
     """m, root, files: another finder and other files (the cases below); by default the kit's finder and every file of it."""
     own = files is None
     m = m or regions_module(r)
+    if isinstance(m, type(ast)) and getattr(m, "ast", None) is ast:
+        m.ast = _ParsedOnce()
     if own:
         top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
         root = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else r.package
@@ -1632,7 +2270,7 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
     seen = regions = consts_n = changes = skipped = 0
     kinds = {k: 0 for k, _ in REFUSAL_KINDS}
     by_lang = {"python": 0, "shell": 0, "js": 0}
-    shell_items, js_items, jobs = [], [], []
+    shell_items, js_items, jobs, sh_read, plain_n = [], [], [], [], 0
     for rel in files:
         try:
             data = (root / rel).read_bytes()
@@ -1654,11 +2292,29 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
             hit = [k for k, words in REFUSAL_KINDS if words in why]
             expect(len(hit) == 1, "%s#%s is refused for none of the stated kinds (or two): %s" % (rel, n, why))
             kinds[hit[0]] += 1
-            if hit[0] in ("twice", "also a function", "not the first name"):
-                wrong = _refusal_problem(kind, text, n, hit[0], why)
-                at = _places(why) or [(0, 0)]
-                expect(wrong is None, "%s:%d: %s is refused as '%s', but %s: %s" % (rel, at[-1 if hit[0] == "also a function" else 0][0],
-                                                                                    n, hit[0], wrong, why))
+            if hit[0] != "crosses a region":
+                wrong = _refusal_problem(kind, text, n, hit[0], why, rel)
+                at = _places(why.split("at the top of the file (", 1)[-1]) or [(0, 0)]  # the first value: the constant's own line
+                expect(wrong is None, "%s:%d: %s is refused as '%s', but %s: %s" % (rel, at[0][0], n, hit[0], wrong, why))
+        # What the second reading takes for a plain constant, the kit holds or refuses (and each refusal was checked above).
+        if kind == "shell":
+            mine = _shell_reading(text)
+            expect(not mine["unread"], "%s: the second reading cannot read it as bash would (%s): nothing of it is checked by "
+                   "position" % (rel, "; ".join(mine["unread"][:3])))
+            sh_read.append((rel, mine))
+            for st in mine["stmts"]:
+                if st["top"] and not st["odd"] and _sh_alone(mine, st) and not _sh_place(mine, st["line"]):
+                    for nm in st["names"]:
+                        plain_n += 1
+                        expect(nm in consts or nm in refused, "%s:%d: %s is given a value by a statement alone on its lines at the "
+                               "top of the file, and the kit neither holds it nor refuses it" % (rel, st["line"], nm))
+        elif kind == "js":
+            mine = _js_reading(text)
+            for k in range(1, len(mine[0]) + 1):
+                nm = _js_alone(mine, k, rel)
+                plain_n += bool(nm)
+                expect(not nm or nm in consts or nm in refused or nm in regs, "%s:%d: %s is declared by a statement alone on its "
+                       "line at the top of the file, and the kit neither holds it nor refuses it" % (rel, k, nm))
         spans = sorted([(s, e, n, "def") for n, sp in regs.items() for s, e in sp] + [(s, e, n, "const") for n, sp in consts.items() for s, e in sp])
         for i, (s, e, n, k) in enumerate(spans):
             for s2, e2, n2, k2 in spans[i + 1:]:
@@ -1694,6 +2350,11 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
                 after[n], before[n] = (nxt[0] if nxt else None), (prev[-1] if prev else None)  # another statement's code
             for n in indep:
                 expect(n in consts or n in refused, "%s#%s is an assignment at the top of the file and the kit neither holds it nor refuses it" % (rel, n))
+            for node in body:  # the names a statement gives after its first one are refused, never forgotten
+                if isinstance(node, ast.Assign):
+                    for n in sorted({x.id for t in node.targets for x in ast.walk(t) if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store)}):
+                        expect(n in consts or n in refused, "%s:%d: %s is given a value by an assignment at the top of the file and the "
+                               "kit neither holds it nor refuses it" % (rel, node.lineno, n))
         else:
             for n, sp in consts.items():
                 s, e = sp[0]
@@ -1764,8 +2425,10 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
                 for k in range(1, len(ls)):
                     if re.search(r"(?<!\\)(?:\\\\)*\\$", ls[k - 1]):
                         continue
-                    expect(not _bash_parses(bash, "\n".join(ls[:k]) + "\n"),
+                    part = "\n".join(ls[:k]) + "\n"  # bash -n takes a cut array (`X=(a`) as whole: our reader must close it too
+                    expect(_shell_reading(part)["unread"] or not _bash_parses(bash, part),
                            "%s#%s: lines %d-%d: its first %d lines are already a complete statement, the span holds more" % (rel, n, s, e, k))
+    fn_n = _functions_as_bash_reads_them(bash, sh_read)
     # JavaScript: one statement, a declaration that starts and ends on the span's own lines, naming the name.
     js_note = "no JavaScript constant"
     if js_items:
@@ -1806,25 +2469,38 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
     # The kit itself: enough files are read, and Python and shell still have constants (every Python assignment is held or
     # refused above, and each refusal is checked). Not JavaScript: a --package copy of the kit alone holds none.
     expect(not own or seen > 50 and by_lang["python"] and by_lang["shell"], "the kit's constants are gone: %d files, %s" % (seen, by_lang))
-    for k, top_k in sorted(FIXED.items()):
-        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, the fixed bound is %d" % (k, kinds[k], top_k))
+    expect(not kinds["crosses a region"], "%d names are refused as 'crosses a region': two regions share a line" % kinds["crosses a region"])
     return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
-            "(%s); %d names refused: %s; %d changes (one constant and one definition a file, in, and next to by the other reading); "
-            "%d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh, multi_sh,
-                                      js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()), changes, skipped, root.name))
+            "(%s); %d names refused: %s, each checked by position (%d shell functions placed as bash reads them; %d plain statements of "
+            "shell and JavaScript held or refused); %d changes (one constant and one definition a file, in, and next to by the other "
+            "reading); %d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh,
+                                                multi_sh, js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()),
+                                                fn_n, plain_n, changes, skipped, root.name))
+
+
+GROWN = {  # what a kit file gains with ordinary work, 100 times: a function, a constant (the function has a local of its
+    # name), a name given twice, two names in one statement; then names that are also functions, and statements whose end a
+    # plain reading cannot tell
+    "a.py": ("def uak_f%(i)d():\n    UAKC%(i)d = 0\n    return UAKC%(i)d\n\n\nUAKC%(i)d = %(i)d\nUAKT%(i)d = 1\nUAKT%(i)d = 2\n"
+             "UAKA%(i)d, UAKB%(i)d = 1, 2\n", "def uak_g%(i)d():\n    pass\n\n\nuak_g%(i)d = 1\n", "UAKS%(i)d = 1; UAKR%(i)d = 2\n", 2),
+    "a.sh": ("uak_f%(i)d() {\n  local UAKC%(i)d=0\n  UAKC%(i)d=1\n  cat <<EOF\nUAKC%(i)d=2\nEOF\n}\nUAKC%(i)d=%(i)d\nUAKT%(i)d=1\n"
+             "UAKT%(i)d=2\nUAKA%(i)d=1 UAKB%(i)d=2\n", "uak_g%(i)d() {\n  :\n}\nuak_g%(i)d=1\n",
+             "UAKH%(i)d=$(cat <<'EOF'\nsome text, UAKC%(i)d=3\nEOF\n)\n", 1),
+    "a.js": ("function uakF%(i)d() {\n  var uakC%(i)d = 0;\n  return `\nvar uakC%(i)d = 1;\n` + uakC%(i)d;\n}\nconst uakC%(i)d = %(i)d;\n"
+             "let uakT%(i)d = 1;\nuakT%(i)d = 2;\nconst uakA%(i)d = 1, uakB%(i)d = 2;\n", "function uakG%(i)d() {}\nvar uakG%(i)d = 1;\n",
+             "const uakU%(i)d = 1; var uakW%(i)d = 2;\n", 1)}
 
 
 def _copies(r, name, more=False):
-    """A directory with a copy of one kit file a language; more: each with 100 more names refused as "twice" and 100 as
-    "not the first name"."""
+    """A directory with a copy of one kit file a language; more: each with what GROWN adds (100 of the ordinary, 3 of the
+    rare)."""
     root = Path(tempfile.mkdtemp(prefix=name + "-", dir=r.scratch.as_posix()))
     added = {"a.py": ".uak/bin/lib/design_prior.py", "a.sh": ".uak/bin/lib/config.sh", "a.js": ".uak/bin/lib/workspace.js"}
-    forms = {"a.py": "UAKT%d = 1\nUAKT%d = 2\nUAKA%d, UAKB%d = 1, 2\n", "a.sh": "UAKT%d=1\nUAKT%d=2\nUAKA%d=1 UAKB%d=2\n",
-             "a.js": "let uakT%d = 1;\nuakT%d = 2;\nconst uakA%d = 1, uakB%d = 2;\n"}
     for rel, source in added.items():
         data = (r.package / source).read_bytes().replace(b"\r\n", b"\n")  # a Windows checkout: one line ending in the copy
         if more:
-            data += b"\n" + "".join(forms[rel] % (i, i, i, i) for i in range(100)).encode("ascii")
+            often, fn, unsure, _ = GROWN[rel]
+            data += b"\n" + "".join([often % {"i": i} for i in range(100)] + [(fn + unsure) % {"i": i} for i in range(3)]).encode("ascii")
         write(root, rel, data)
     return root, sorted(added)
 
@@ -1843,10 +2519,14 @@ def growing_kit_files_need_no_new_bound(r):
     for more in (False, True):
         root, files = _copies(r, "grow", more)
         out = the_regions_of_the_kits_own_files_never_cross(r, root=root, files=files)
-        counts.append([int(x) for x in re.search(r"refused: twice (\d+), also a function \d+, not the first name (\d+)", out).groups()])
+        counts.append([int(x) for x in re.search(r"(\d+) constants .*refused: twice (\d+), also a function (\d+), not the first name "
+                                                 r"(\d+), end not certain (\d+),", out).groups()])
     grown = [b - a for a, b in zip(*counts)]
-    expect(grown == [300, 300], "100 more names of each kind in each of 3 files are refused, and checked: %s" % counts)
-    return "twice and not the first name grew by %d and %d, still green" % tuple(grown)
+    # 100 constants and 100 first names a file; 100 twice; 3 also functions; 100 not first; the unsure ones (2 a line in Python)
+    want = [600, 300, 9, 300, 3 * sum(g[3] for g in GROWN.values())]
+    expect(grown == want, "what 3 grown files add (constants, twice, also a function, not the first name, end not certain) is "
+           "%s, each held or refused and checked: %s, want %s" % (grown, counts, want))
+    return "300 functions with 600 constants beside them; refused names grew by %d, %d, %d and %d, still green" % tuple(grown[1:])
 
 
 def a_wrong_span_everywhere_is_still_red(r):
@@ -1860,34 +2540,87 @@ def a_wrong_span_everywhere_is_still_red(r):
     spec.loader.exec_module(wrong)
     root, files = _copies(r, "wrong")
     said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, m=wrong, root=root, files=files))
-    expect("the kit says lines" in said or "'crosses a region' rose" in said or ") cross" in said, "every Python span one line too long: %r" % said)
+    expect("the kit says lines" in said or "refused as 'crosses a region'" in said or ") cross" in said, "every Python span one line too long: %r" % said)
     return "red: %s" % said[:120]
 
 
+LIE_SH = ("ONE=1\nTWO=2\nf() {\n  TWO=3\n  local ONE=4\n  h=1\n}\ncat <<EOF\nTWO=5\nEOF\nMSG=\"a\nTWO=6\"\nh() { :; }\nARR=(a\n  b)\n"
+          "if c; then\n  TWO=7\nfi\n")
+LIE_JS = ("const ONE = 1;\nconst TWO = 2;\nfunction f() {\n  var TWO = 3;\n  var h = 1;\n}\nconst T = `\nvar TWO = 4;\n`;\nfunction h() {}\n"
+          "/* var TWO = 5; */ if (ONE) { let TWO = 6; }\n")
+LIE_PY = "ONE = 1\nTWO = 2\n\n\ndef f():\n    TWO = 3\n    h = 1\n\n\ndef h():\n    pass\n"
+TWICE, ALSO = "%s is given a value more than once at the top of the file (%s): it is no region", \
+    "%s is a function or a class (line %d) and is also given a value at the top of the file (line %d): it is no region"
+UNSURE = "%s is given its value at line %d, whose statement cannot be told for certain (a guess): it is no region"
+LIES = {  # file: [(name, kind, the false sentence, the line the failure names, words of the failure)]
+    "a.sh": (LIE_SH, [
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 4"), 2, "line 4 is inside the body of the function f"),
+        ("ONE", "twice", TWICE % ("ONE", "line 1, line 5"), 1, "line 5 is inside the body of the function f"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 9"), 2, "line 9 is the text of a here-document"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 12"), 2, "line 12 starts inside a string or a $( )"),
+        ("TWO", "twice", TWICE % ("TWO", "line 1, line 2"), 1, "line 1 gives it no value"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2"), 2, "only once"),
+        ("TWO", "not the first name", "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE", 1, "it gives: ONE"),
+        ("h", "also a function", ALSO % ("h", 13, 6), 6, "line 6 is inside the body of the function f"),
+        ("TWO", "also a function", ALSO % ("TWO", 3, 2), 2, "defines no function or class of that name"),
+        ("ONE", "end not certain", UNSURE % ("ONE", 1), 1, "its end can be told"),
+        ("ARR", "end not certain", UNSURE % ("ARR", 14), 14, "its end can be told")]),
+    "a.js": (LIE_JS, [
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 4"), 2, "line 4 is inside the function or class f"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 8"), 2, "line 8 starts inside a template or a comment"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 11"), 2, "line 11 gives it no value"),
+        ("TWO", "twice", TWICE % ("TWO", "line 1, line 2"), 1, "line 1 gives it no value"),
+        ("TWO", "not the first name", "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE", 1, "it gives: ONE"),
+        ("h", "also a function", ALSO % ("h", 10, 5), 5, "line 5 is inside the function or class f"),
+        ("TWO", "also a function", ALSO % ("TWO", 3, 2), 2, "defines no function or class of that name"),
+        ("ONE", "end not certain", UNSURE % ("ONE", 1), 1, "its end can be told")]),
+    "a.py": (LIE_PY, [
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 6"), 2, "line 6 gives it no value"),
+        ("TWO", "not the first name", "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE", 1, "it gives: ONE"),
+        ("h", "also a function", ALSO % ("h", 10, 7), 7, "line 7 gives it no value"),
+        ("TWO", "also a function", ALSO % ("TWO", 5, 2), 2, "defines no function or class of that name"),
+        ("ONE", "end not certain", UNSURE % ("ONE", 1), 1, "shares a line with another statement")])}
+
+
 def each_refusal_is_checked_by_the_other_reading(r):
-    """A finder that refuses a name the file gives a value once, or first, fails with the file and the line."""
+    """A finder that refuses a name for what the file does not show fails with the file and the line: a value in a function
+    body, in a here-document or in a string is not one at the top of the file; a statement alone on its lines has an end."""
     real = regions_module(r)
-    texts = {"a.py": "ONE = 1\nTWO = 2\n", "a.sh": "ONE=1\nTWO=2\n", "a.js": "const ONE = 1;\nconst TWO = 2;\n"}
-    lies = {"twice": "TWO is given a value more than once at the top of the file (line 1, line 2): it is no region",
-            "not the first name": "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE",
-            "also a function": "TWO is a function or a class (line 1) and is also given a value at the top of the file (line 2): "
-                               "it is no region"}
     root = Path(tempfile.mkdtemp(prefix="lies-", dir=r.scratch.as_posix()))
-    for rel, text in texts.items():
+    # First what is true: the fixtures of the cases above hold every kind of refusal, a shell array cut over two lines and
+    # constants beside functions; the real finder is green on them, and so are the files the lies are told about.
+    true = {"k.py": K_PY, "k.js": K_JS, "k.sh": K_SH, "t.py": T_PY, "t.js": T_JS, "t.sh": T_SH, "d.py": D_PY, "d.js": D_JS, "d.sh": D_SH}
+    true.update({rel: text for rel, (text, _) in LIES.items()})
+    for rel, text in true.items():
         write(root, rel, text)
-        for kind, why in lies.items():
+    out = the_regions_of_the_kits_own_files_never_cross(r, root=root, files=sorted(true))
+    seen = [int(x) for x in re.search(r"refused: twice (\d+), also a function (\d+), not the first name (\d+), end not certain (\d+),", out).groups()]
+    expect(all(seen), "the fixtures hold every kind of refusal, each one true: %s" % out)
+    consts, refused = real.top_statements("a.sh", LIE_SH)
+    expect(consts.get("ARR") == [(14, 15)] and "ONE" in consts and "MSG" in consts,
+           "an array over two lines is one region (`bash -n` alone takes its first line as whole): %s" % consts)
+    expect("(line 2, line 17)" in refused.get("TWO", ""), "shell: TWO has two values at the top (the second in an `if`), and none of "
+           "those in a function, a here-document or a string is one: %s" % refused.get("TWO"))
+    for rel, text in (("a.js", LIE_JS), ("a.py", LIE_PY)):
+        consts = real.top_statements(rel, text)[0]
+        expect("ONE" in consts and "TWO" in consts, "%s: a name given a value once at the top is a region, whatever a function, a "
+               "template, a comment or a block holds: %s" % (rel, sorted(consts)))
+    told = 0
+    for rel, (text, lies) in LIES.items():
+        for name, kind, why, line, words in lies:
             class Liar:
                 def __getattr__(self, attr):
                     return getattr(real, attr)
 
                 def top_statements(self, path, source):
                     consts, refused = real.top_statements(path, source)
-                    consts.pop("TWO")
-                    return consts, dict(refused, TWO=why)
+                    consts.pop(name, None)
+                    return consts, dict(refused, **{name: why})
             said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, m=Liar(), root=root, files=[rel]))
-            line = 1 if kind != "also a function" else 2
-            expect("%s:%d: TWO is refused as '%s', but " % (rel, line, kind) in said, "%s, %s: %r" % (rel, kind, said))
-    return "%d false refusals red, each with its file and line" % (len(texts) * len(lies))
+            expect("%s:%d: %s is refused as '%s', but " % (rel, line, name, kind) in said and words in said,
+                   "%s, %s said of %s (%s): want line %d and %r, got %r" % (rel, kind, name, why, line, words, said))
+            told += 1
+    return "%d true refusals of every kind green; %d false ones red, each with its file and line" % (sum(seen), told)
 
 
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
