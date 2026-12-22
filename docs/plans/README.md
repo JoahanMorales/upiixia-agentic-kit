@@ -184,3 +184,4 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-456-claims-diff.md`](v71-amend-456-claims-diff.md) | Amend: UAK-456 also holds `scripts/claims_diff.py#normalize` | written 2026-12-21 |
 | [`v71-amend-453-claims-diff.md`](v71-amend-453-claims-diff.md) | Amend: UAK-453 also holds `scripts/claims_diff.py#compare` | written 2026-12-21 |
 | [`v71-amend-387-whole-file.md`](v71-amend-387-whole-file.md) | Amend: UAK-387 holds the whole dispatcher file | written 2026-12-21 |
+| [`v71-followups.md`](v71-followups.md) | v7.1 follow-ups: black box wording, guard bound, `\u` escapes, quoted paths, installer fetch bound, flaky tests (UAK-471..484) | written 2026-12-21, not published |
