@@ -380,24 +380,25 @@ def the_temp_folder_is_removed(f):
     tmp.mkdir()
     made = f.base / "made.txt"
     try:
-        wt = f.worktrees[0].as_posix()
-        claim = "claim HACK-001 --branch %s --worktree '%s' --next 'the next step'" % (f.branches[0], wt)
+        # The paths go in the environment: the line is written in ASCII and CI's temp folder has an accent in its name.
+        paths = {"TMPDIR": tmp.as_posix(), "ECHO_WT": f.worktrees[0].as_posix(), "ECHO_MADE": made.as_posix(), "ECHO_BRANCH": f.branches[0]}
+        claim = "claim HACK-001 --branch \"$ECHO_BRANCH\" --worktree \"$ECHO_WT\" --next 'the next step'"
         rows = [("log HACK-001 before-the-claim", 3, b"CONFLICT: "), (claim, 0, b""), ("log HACK-001 a-note", 0, b""),
-                ("claim HACK-001 --branch no-such-branch --worktree '%s' --next x" % wt, 2, b"ERROR: ")]
+                ("claim HACK-001 --branch no-such-branch --worktree \"$ECHO_WT\" --next x", 2, b"ERROR: ")]
         for text in (None, b"UAK_AGENT=agent-1\nUAK_TASK=a b\n")[:1 if os.name == "nt" else 2]:
             for call, code, start in rows:
                 env_file.write_bytes(text) if text is not None else (env_file.exists() and env_file.unlink())
                 if made.exists():
                     made.unlink()
                 # The folder is seen while it exists (mktemp is wrapped for this one run), so "none left" is not "none made".
-                line = ("mktemp() { command mktemp \"$@\" | tee -a '%s'; }; export -f mktemp; " % made.as_posix()) if os.name != "nt" else ""
-                out = sh(f, line + "bash .uak/bin/uak " + call, TMPDIR=tmp.as_posix())
+                line = "mktemp() { command mktemp \"$@\" | tee -a \"$ECHO_MADE\"; }; export -f mktemp; " if os.name != "nt" else ""
+                out = sh(f, line + "bash .uak/bin/uak " + call, **paths)
                 expect(out.returncode == code and start in out.stderr, "%s: %s %r" % (call[:30], out.returncode, out.stderr[:400]))
                 if os.name != "nt":
                     expect(made.exists() and "/hack." in made.read_text(encoding="utf-8"), "%s made no temp folder: the row checks nothing" % call[:30])
                 left = sorted(p.name for p in tmp.iterdir() if p.name.startswith("hack."))
                 expect(not left, "%s (file %r) left %r in TMPDIR" % (call[:30], text, left))
-            sh(f, "bash .uak/bin/uak release HACK-001", TMPDIR=tmp.as_posix())
+            sh(f, "bash .uak/bin/uak release HACK-001", **paths)
     finally:
         (env_file.exists() and env_file.unlink()) if before is None else env_file.write_bytes(before)
     return "%d transactions a file" % len(rows)
