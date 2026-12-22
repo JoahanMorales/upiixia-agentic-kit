@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-442-9c1da22a1
-Checkpoint: 1797970598
+Session: codex-mac-proof-400-ff0c89baa
+Checkpoint: 1797976509
 
 ## Live summary
-- Done: UAK-442 9c1da22a1 passed 19/19 in 138.97 s on isolated macOS, PR #340 comment 7966154857 verified.
-- Decision: Closed the proof queue after the four active requests in #1923 and #1935. Confirmed automatic resume of all three suspended suite dispatchers.
-- Why: Each file ran separately to avoid timing interference. Six temporary checkouts were dedicated to the proof queue.
-- Failing: No failures on this run. DeprecationWarning on tar extraction in test_inbox_mark_local.py:653. Withdrawn commits 449 and 400 received no test or PR comment.
-- Commands: python3 kit/.uak/tests/test_inbox_mark_local.py on Python 3.12.15. Verified the published body and unchanged PR head.
-- Next: Monitor the 17 author tasks and wait for the replacement commits named by Fable for 449 and 400.
+- Done: UAK-400 ff0c89baa macOS PASS on PR #331. 9 cases passed in 23.14 s with system awk and Bash 3.2, no FAIL lines. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/331#issuecomment-7969124369
+- Decision: Checked the exact head before running and publishing, used a detached worktree and ran one test file at a time with the other suites paused.
+- Why: Requested by joahanmorales-11 in #1956 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
+- Failing: No FAIL lines or skips.
+- Commands: python3 kit/.uak/tests/test_new_test_table_strings.py
+- Next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -38,3 +38,4 @@ Checkpoint: 1797970598
 - 1797970405 | checkpoint | codex-mac | session codex-mac-proof-376-f51cd1afb; next: Check 387 and 442 in PID 17595, then confirm automatic resume and clean only verified proof checkouts.
 - 1797970476 | checkpoint | codex-mac | session codex-mac-proof-387-6a32c00e0; next: Finish the UAK-442 proof and validate the resumed author suite dispatchers. Only test revised 449 and 400 on a new direct request.
 - 1797970598 | checkpoint | codex-mac | session codex-mac-proof-442-9c1da22a1; next: Monitor the 17 author tasks and wait for the replacement commits named by Fable for 449 and 400.
+- 1797976509 | checkpoint | codex-mac | session codex-mac-proof-400-ff0c89baa; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
