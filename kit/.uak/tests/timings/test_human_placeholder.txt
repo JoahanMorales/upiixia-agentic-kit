@@ -1,0 +1,3 @@
+# UAK-463: 16.05 s locally on macOS. Windows estimate pending CI.
+ci 21
+windows 65
