@@ -1,3 +1,4 @@
-# estimate 2026-12-21 (UAK-400): Linux from this machine's seconds x 1.25, Windows not measured yet
-ci 5
-windows 40
+# measured 2026-12-22 50945772926
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 1.8 s (50945772926), macos 8.6 s (50945772926), windows 16.6 s (50945772926)
+ci 11
+windows 21
