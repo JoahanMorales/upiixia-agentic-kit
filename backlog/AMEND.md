@@ -2674,3 +2674,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before
 - **Verify:** `python3 kit/.uak/tests/test_new_test_table_strings.py && python3 kit/.uak/tests/test_swift_tests.py`
 - **Next step:** the `/^\+/` rule of the awk in `tf_findings` (it reads `TF_NEW` already)
+
+## UAK-463 · A human name that is the hint's placeholder is refused
+
+- **Type:** bug
+- **Priority:** P2
+- **Estimate:** 1 h
+- **Depends on:** -
+- **Paths:** kit/.uak/bin/uak-coordination#coord_mark_human, kit/.uak/tests/test_human_placeholder.py, kit/.uak/tests/timings/test_human_placeholder.txt, kit/.uak/bin/lib/done.sh#integrate_human_only, kit/.uak/bin/uak-coordination#coord_allow_mutate
+- **Reads:** kit/.uak/bin/lib/hints.sh, kit/.uak/bin/lib/workspace.js
+- **Test-First:** yes
+- **Acceptance:** what was seen (2026-12-16, main 2f26f717b): 21 hints in lib/*.sh and uak-coordination print `UAK_HUMAN=NAME`; nothing refuses that word as a name. One project's DECISIONS records an `allow` by the human "TU_NOMBRE": a person typed the hint's placeholder, after: before anything is written, a human name equal (case-blind) to `NAME`, `HUMAN`, `YOUR_NAME`, `TU_NOMBRE`, `TUNOMBRE`, `NOMBRE`, `USER`, or one written with `<` or `>`, is refused: "UAK_HUMAN is the person's own name, not the placeholder NAME of the hint", the test: `allow` with each placeholder is refused and writes nothing; a real name passes
+- **Tests:** placeholders_are_refused, a_real_name_passes
+- **Verify:** `python3 kit/.uak/tests/test_human_placeholder.py`
+- **Next step:** the first line of `coord_mark_human` in kit/.uak/bin/uak-coordination
+
