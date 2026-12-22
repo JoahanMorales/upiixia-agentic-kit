@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797981754
+Updated: 1797981953
 AVAILABLE: (69; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (30; last 12) ... UAK-431 UAK-432 UAK-435 UAK-436 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1797996092
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797977947 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797979875 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797981258 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797981321 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797981439 | UAK-353 | Keep the draft open while Linux and Windows jobs run. | Why: The new test timing needs actual CI logs.
+- 1797981953 | extend UAK-463 | codex-mac | +kit/.uak/bin/lib/done.sh#integrate_human_only | Why: land checks the human before calling the forge but records the result through inte
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

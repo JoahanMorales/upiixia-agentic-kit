@@ -2633,3 +2633,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** an_emoji_before_the_tool_is_read, a_continued_trailer_is_read, a_second_coauthor_on_one_line_is_read, a_person_at_a_tool_domain_is_refused_as_on_main, a_sentence_after_generated_is_refused_as_on_main, nothing_main_refuses_passes, an_annotated_tag_message_is_read
 - **Verify:** `python3 kit/.uak/tests/test_trailers_more_shapes.py && python3 kit/.uak/tests/test_commit_msg_trailers.py`
 - **Next step:** `ai_line`, `generated` and `identity` inside `TRAILERS_AWK`; the `refs/tags/*` lines of `trailers_pre_push`
+
+## UAK-463 · A human name that is the hint's placeholder is refused
+
+- **Type:** bug
+- **Priority:** P2
+- **Estimate:** 1 h
+- **Depends on:** -
+- **Paths:** kit/.uak/bin/uak-coordination#coord_mark_human, kit/.uak/tests/test_human_placeholder.py, kit/.uak/tests/timings/test_human_placeholder.txt, kit/.uak/bin/lib/done.sh#integrate_human_only
+- **Reads:** kit/.uak/bin/lib/hints.sh, kit/.uak/bin/lib/workspace.js
+- **Test-First:** yes
+- **Acceptance:** what was seen (2026-12-16, main 2f26f717b): 21 hints in lib/*.sh and uak-coordination print `UAK_HUMAN=NAME`; nothing refuses that word as a name. One project's DECISIONS records an `allow` by the human "TU_NOMBRE": a person typed the hint's placeholder, after: before anything is written, a human name equal (case-blind) to `NAME`, `HUMAN`, `YOUR_NAME`, `TU_NOMBRE`, `TUNOMBRE`, `NOMBRE`, `USER`, or one written with `<` or `>`, is refused: "UAK_HUMAN is the person's own name, not the placeholder NAME of the hint", the test: `allow` with each placeholder is refused and writes nothing; a real name passes
+- **Tests:** placeholders_are_refused, a_real_name_passes
+- **Verify:** `python3 kit/.uak/tests/test_human_placeholder.py`
+- **Next step:** the first line of `coord_mark_human` in kit/.uak/bin/uak-coordination
+
