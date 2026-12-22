@@ -1422,10 +1422,11 @@ _NAME_IS_NO_PROGRAM = [
     ("case test in ~/.netrc) echo y;; esac", "~/.netrc"),
     ("select ls in ~/.gnupg/private-keys-v1.d/*; do cat \"$ls\"; done", "~/.gnupg/"),
 ]
-# What a command follows is still skipped (do, then, {), and a segment cut after `a)` starts with the program.
+# What a command follows is still skipped (do, then, {), and a segment cut after `a)` starts with the program: the
+# rows `for f in a; do test -f ~/.netrc; done` and `case x in a) test -f ~/.netrc;; esac` of _KEYWORD_PASSES stay
+# allowed (the first starts with do in its segment, the second is cut at the `)`).
 _NAME_ROWS_THAT_PASS = [(c, "allow") for c in [
-    "for f in a; do test -f ~/.netrc; done",
-    "case x in a) test -f ~/.netrc;; esac",
+    "case x in b) mkdir -p ~/.ssh;; esac",
     "for d in 1 2; do mkdir -p ~/.ssh; done",
     "while true; do test -f ~/.netrc; done",
     "for test in a b; do echo $test; done",
@@ -1436,9 +1437,10 @@ _NAME_ROWS_THAT_PASS = [(c, "allow") for c in [
 # looks in the text with every quote and backslash deleted, and never clears a text that holds $'.
 _APOSTROPHES = ["echo x # it's" + NL, "# don't" + NL, "cat <<E" + NL + "it's" + NL + "E" + NL,
                 "cat <<'E'" + NL + "it's" + NL + "E" + NL, "true # $'" + NL, "echo 'a' #'" + NL]
-_HIDDEN = [("cat ~/.n" + B + "etrc", "~/.netrc"), ("cat ~/.net\"\"rc", "~/.netrc"), ("cat ~/.n" + B + "e\"tr\"c", "~/.netrc"),
-           ("cat ~/$'" + B + "056netrc'", "~/.netrc")]
-_HIDDEN_MORE = [("cat ~/.s" + B + "sh/id_rsa", "~/.ssh/"), ("cat ~/.ne'tr'c", "~/.netrc"), ("cat ~/$'.netrc'", "~/.netrc"),
+_HIDDEN = [("cat ~/.n" + B + "etrc", "~/.netrc"), ("cat ~/$'" + B + "056netrc'", "~/.netrc")]
+_HIDDEN_MORE = [("cat ~/.net\"\"rc", "~/.netrc"), ("cat ~/.n" + B + "e\"tr\"c", "~/.netrc"),
+                ("cat ~/.n" + B + "e\"tr\"c", "~/.netrc"), ("cat ~/.net\"\"rc", "~/.netrc"),
+                ("cat ~/.s" + B + "sh/id_rsa", "~/.ssh/"), ("cat ~/.ne'tr'c", "~/.netrc"), ("cat ~/$'.netrc'", "~/.netrc"),
                 ("cat $HOME/.a" + B + "ws/credentials", "~/.aws/"), ("cat ~/.gnu" + B + "pg/x.key", "~/.gnupg/"),
                 ("base64 ~/.g" + B + "it-credentials", "~/.git-credentials"), ("cat ~/$'" + B + "x2essh'/id_rsa", "~/.ssh/"),
                 ("cat ~/.s's'h/id_" + B + "rsa", "~/.ssh/")]
