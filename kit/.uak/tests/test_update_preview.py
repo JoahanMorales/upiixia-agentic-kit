@@ -110,6 +110,8 @@ def differing(a, b):
 def no_network(r, since):
     net = r.scratch / "net.log"
     expect(not net.exists(), "a program that reaches the network was called: " + (net.read_text(errors="replace")[:400] if net.exists() else ""))
+    if WINDOWS:   # Git Bash runs git.exe, not a script named git in PATH (run 50993764888: no call was written down): Linux and macOS hold this
+        return
     log = (r.scratch / "git.log").read_text(encoding="utf-8", errors="replace").splitlines()[since:]
     expect(log, "the git shim saw the installer's calls")
     bad = [ln for ln in log if re.match(r"(-C \S+ |-c \S+ )*(fetch|clone|pull|push|ls-remote|remote update|submodule)\b", ln)]
