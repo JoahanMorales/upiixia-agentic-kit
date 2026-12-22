@@ -1,4 +1,5 @@
-# measured 2026-12-22 50972771036
-# round 3 (three more tests, a 5 MB file read twice on Linux): not measured in CI yet. ci: 50.8 s on the author's machine x 1.25; windows: an estimate (113.4 s in 50972771036, about 33 more runs at 1.2 s, x 1.25). Both are set again from the round's run by the rule (max x 1.25 rounded up, never less than max + 2 s).
+# measured 2026-12-22 50998694995
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima windows 163.9 s (50998694995)
+# ci: round 3 not measured on Linux yet (the file failed there in 50998694995 on a test's own path handling): 50.8 s on the author's machine x 1.25, set again from the next run by the rule.
 ci 64
-windows 195
+windows 205
