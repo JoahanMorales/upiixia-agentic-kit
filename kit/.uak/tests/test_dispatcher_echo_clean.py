@@ -501,6 +501,105 @@ def a_nul_in_uak_env_is_a_bad_character(f):
 TESTS.append(a_nul_in_uak_env_is_a_bad_character)
 
 
+def a_clean_uak_env_starts_no_process_for_the_nul_question(f):
+    """Review of 98bf5097: the question "does .uak-env hold a NUL?" answered by `od | grep -c` (two processes on EVERY kit
+    command) passed, since only a wrapped `tr` was looked at. Here EVERY program name on PATH is a link to one recorder
+    that writes the name it was called by and then runs the real program, so whatever a detection starts is seen, by any
+    name. A command with a `.uak-env` that holds no NUL starts exactly the programs (the same names, the same number of
+    times) of the same command with no `.uak-env` at all: the question adds nothing."""
+    if os.name == "nt":
+        # Git Bash finds NAME.exe before a script called NAME and has no symbolic links without a privilege: a recorder
+        # in PATH is not reliable there. The reading is bash's own, the same on every system; Linux and macOS hold it.
+        return "not on Windows: a PATH of recorders is not reliable for .exe tools; Linux and macOS run it"
+    env_file = f.worktrees[0] / ".uak-env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    real = f.r.env.get("PATH", os.environ.get("PATH", ""))
+    shims = f.base / "recorders"
+    shims.mkdir()
+    log = f.base / "started.txt"
+    recorder = shims / ".recorder"
+    # ASCII only; the paths come from the environment (a temp folder may hold a blank or an accent). `command -v` is not
+    # used: the recorders' folder is the PATH. A name that is a folder or not executable in one folder is looked for in the next.
+    recorder.write_bytes(b"#!/bin/sh\nn=${0##*/}\nprintf '%s\\n' \"$n\" >> \"$ECHO_STARTED\"\nIFS=:\nfor d in $ECHO_REAL_PATH; do\n"
+                         b"  if [ -f \"$d/$n\" ] && [ -x \"$d/$n\" ]; then exec \"$d/$n\" \"$@\"; fi\ndone\nexit 127\n")
+    recorder.chmod(0o755)
+    names = set()
+    for folder in real.split(os.pathsep):
+        if folder and os.path.isdir(folder):
+            names.update(n for n in os.listdir(folder) if os.path.isfile(os.path.join(folder, n)) and os.access(os.path.join(folder, n), os.X_OK))
+    for name in sorted(names):
+        os.symlink(".recorder", shims / name)
+    # The programs a detection could be written with are all recorded (a name missing from this machine is not asked for).
+    expect({"git", "tr", "bash", "sh"} <= names and len(names) > 50, "the recorders: %d names, %r" % (len(names), sorted(names)[:20]))
+    paths = {"PATH": shims.as_posix(), "ECHO_REAL_PATH": real, "ECHO_STARTED": log.as_posix()}
+
+    def started(text, line="bash .uak/bin/uak version", **more):
+        env_file.write_bytes(text) if text is not None else (env_file.exists() and env_file.unlink())
+        if log.exists():
+            log.unlink()
+        forget(f)
+        out = sh(f, line, **dict(paths, **more))
+        seen = sorted(log.read_text(encoding="utf-8").split("\n")[:-1]) if log.exists() else []
+        return seen, out
+
+    def more(seen, base):
+        """What `seen` holds that `base` does not, and the reverse (each name as many times as it was started)."""
+        rest, extra = list(base), []
+        for name in seen:
+            rest.remove(name) if name in rest else extra.append(name)
+        return extra, rest
+
+    try:
+        none, out = started(None)
+        expect(out.returncode == 0 and out.stderr == b"", "no file: %s %r" % (out.returncode, out.stderr[:300]))
+        # The recorders see what is started: the row is not empty-handed.
+        expect("bash" in none and "git" in none, "no file: nothing was recorded: %r" % none)
+        again, _ = started(None)
+        expect(again == none, "two runs with no file start different programs (the row cannot compare): %r" % (more(again, none),))
+        rows = [
+            ("the names wt writes", b"UAK_AGENT=agent-1\nUAK_TASK=HACK-001\nUAK_SESSION=s-1\nUAK_PORT=4000\n", b""),
+            ("another name", b"UAK_AGENT=zed\n", b"uak: using UAK_AGENT=zed from .uak-env (the shell had agent-1)\n"),
+            ("no newline at the end", b"UAK_TASK=HACK-001\nUAK_AGENT=agent-1", b""),
+            ("an empty file", b"", b""),
+            ("a byte 1 and no NUL", b"# a\x01b\nOTHER=\x01\nUAK_AGENT=agent-1\n", b""),
+            ("accents and CR LF", "# José 日本\r\nUAK_AGENT=agent-1\r\n".encode(), b""),
+            ("64 KB", b"# pad pad pad\n" * 4680 + b"UAK_AGENT=agent-1\n", b""),
+        ]
+        for name, text, want in rows:
+            seen, out = started(text)
+            expect(out.returncode == 0 and out.stderr == want, "%s: %s %r" % (name, out.returncode, out.stderr[:300]))
+            extra, missing = more(seen, none)
+            expect(not extra and not missing, "%s: a .uak-env with no NUL started %r more than no .uak-env (and %r less): the NUL question costs a process on every command"
+                   % (name, extra, missing))
+        # The other side, so the equality is not blind: a NUL is the one file that starts a program more, and it is `tr`, once.
+        seen, out = started(b"# c\x00\nUAK_AGENT=agent-1\n")
+        expect(out.returncode == 0 and more(seen, none) == (["tr"], []), "a NUL: %r more, %r less (want one tr)" % more(seen, none))
+        # UAK_ENV_NUL is the dispatcher's word to identity (core.sh), set on every run and never inherited: a caller that
+        # exports it changes nothing. Read where identity reads the file (the No identity refusal): the same bytes and the
+        # same programs as without it. (Without the reset the bytes would still be equal, tr of a file with no NUL gives
+        # the file; the program started is what tells.)
+        text = b"UAK_TASK=HACK-001\nUAK_AGENT=two words\n"
+        line = "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x"
+        started(text, line)  # the first refusal of a checkout leaves the black box's pending file, which later ones look at (a `find`)
+        plain, out = started(text, line)
+        again, _ = started(text, line)
+        expect(again == plain, "two equal refusals start different programs (the row cannot compare): %r" % (more(again, plain),))
+        told, out_told = started(text, line, UAK_ENV_NUL="1")
+        expect(out.returncode == 2 and b'its UAK_AGENT is "two words";' in out.stderr, "no identity: %s %r" % (out.returncode, out.stderr[:400]))
+        expect(out_told.returncode == 2 and out_told.stderr == out.stderr, "UAK_ENV_NUL=1 from the caller changed the refusal: %r" % out_told.stderr[:400])
+        expect(told == plain, "UAK_ENV_NUL=1 from the caller, a file with no NUL: %r more, %r less programs (the caller's word was taken)" % more(told, plain))
+        # And the dispatcher's own word still reaches identity: with a NUL, the refusal shows it as ? (two tr more: one each reader).
+        nul, out = started(b"UAK_TASK=HACK-001\nUAK_AGENT=two\x00words\n", line, UAK_ENV_NUL="")
+        expect(b'its UAK_AGENT is "two?words";' in out.stderr and more(nul, plain) == (["tr", "tr"], []),
+               "a NUL, no identity: %r; %r more, %r less" % ((out.stderr[:300],) + more(nul, plain)))
+    finally:
+        (env_file.exists() and env_file.unlink()) if before is None else env_file.write_bytes(before)
+    return "%d files with no NUL start what no file starts (%d programs, %d names recorded)" % (len(rows), len(none), len(names))
+
+
+TESTS.append(a_clean_uak_env_starts_no_process_for_the_nul_question)
+
+
 
 def main():
     parser = argparse.ArgumentParser()
