@@ -447,3 +447,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797928931 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797929545 | UAK-470 | Exclude existing credential files from copy-in and proposed diffs, even if Git ignores them | Why: A patch may reproduce a secret on its deleted lines, even when the original file was never staged.
 - 1797931702 | allow | JoahanMorales | test change: UAK-480 | Why: two lines of Run.breaker now read a breaker verdict from the task own line instead of a word anywhere in stdout; no assertion removed; a reviewer checks it
+- 1797932084 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-444 | Why: scope or criteria fixed before review
