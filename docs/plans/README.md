@@ -206,4 +206,12 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-382-here-words.md`](v71-amend-382-here-words.md) | v7.1 amend: UAK-382, the reader's here-document words, the second half of the limit | written 2026-12-22 |
 | [`v71-amend-382-third-face.md`](v71-amend-382-third-face.md) | v7.1 amend: UAK-382, the third face of the reader's here-document defect is outside the task | written 2026-12-22 |
 | [`v71-amend-442-presence.md`](v71-amend-442-presence.md) | v7.1 amend: UAK-442, the mark still reaches claims every 20 minutes | written 2026-12-22 |
+| [`v71-amend-376-first-check-errs.md`](v71-amend-376-first-check-errs.md) | v7.1 amend: UAK-376, the first check errs toward the rule; no name-taking keyword is skipped | written 2026-12-22 |
+| [`v71-amend-376-refuse-unless-plain.md`](v71-amend-376-refuse-unless-plain.md) | v7.1 amend: UAK-376, refused unless the whole command is plain | written 2026-12-22 |
+| [`v71-amend-381-main-first.md`](v71-amend-381-main-first.md) | v7.1 amend: UAK-381, main's reading decides first; the new ones only add refusals | written 2026-12-22 |
+| [`v71-amend-400-run-words.md`](v71-amend-400-run-words.md) | v7.1 amend: UAK-400, the run words are whole words anywhere and the list is closed | written 2026-12-22 |
+| [`v71-amend-400-time-and-set.md`](v71-amend-400-time-and-set.md) | v7.1 amend: UAK-400, the measured time bound and the shell's `set` | written 2026-12-22 |
+| [`v71-amend-442-scenario.md`](v71-amend-442-scenario.md) | v7.1 amend: UAK-442, the engine comparison compares an ack that stays local | written 2026-12-22 |
+| [`v71-amend-442-away.md`](v71-amend-442-away.md) | v7.1 amend: UAK-442, an ack after `uak away` reaches claims | written 2026-12-22 |
+| [`v71-amend-449-unset-names.md`](v71-amend-449-unset-names.md) | v7.1 amend: UAK-449, the adapter loses the names the engine unsets | written 2026-12-22 |
 | [`v71-followups.md`](v71-followups.md) | v7.1 follow-ups: black box wording, guard bound, `\u` escapes, quoted paths, installer fetch bound, flaky tests (UAK-471..484) | published 2026-12-22 |
