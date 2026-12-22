@@ -63,7 +63,7 @@ sys.exit(1 if found else 0)
 '''
 
 # The app the boot smoke starts on $PORT: it writes its pid, answers /health, or (tools/hang present) never listens.
-APP = r'''import http.server, json, os, sys, time
+APP = r'''import http.server, json, os, socketserver, sys, time
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 Path(os.environ["SAP_PID"]).write_text(str(os.getpid()), encoding="utf-8")
@@ -81,7 +81,7 @@ class H(http.server.BaseHTTPRequestHandler):
         pass
 class S(http.server.HTTPServer):
     def server_bind(self):  # no reverse DNS lookup of the name (slow on macOS runners; the name is never used)
-        self.socket.bind(self.server_address); self.server_address = self.socket.getsockname()
+        socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = "localhost", self.server_address[1]
 S(("127.0.0.1", int(os.environ["PORT"])), H).serve_forever()
 '''
@@ -140,8 +140,10 @@ class Project:
         self.d = Path(tempfile.mkdtemp(prefix="sap-%s-" % name, dir=str(r.scratch)))
         self.side = Path(tempfile.mkdtemp(prefix="sap-%s-side-" % name, dir=str(r.scratch)))   # outside the project
         self.record, self.pid = self.side / "record.jsonl", self.side / "app.pid"
+        self.tmp = self.side / "tmp"   # the run's TMPDIR: what a run leaves there is seen
+        self.tmp.mkdir()
         self.env = {"PATH": py_shim(r) + os.pathsep + r.env.get("PATH", ""), "SAP_RECORD": str(self.record), "SAP_PID": str(self.pid),
-                    "UAK_PORT": str(free_port()), "UAK_SMOKE_BOOT_TIMEOUT": "40"}
+                    "UAK_PORT": str(free_port()), "UAK_SMOKE_BOOT_TIMEOUT": "40", "TMPDIR": self.tmp.as_posix()}
         d = self.d
         shutil.copytree(str(r.package / ".uak" / "bin"), str(d / ".uak" / "bin"))
         for stale in (d / ".uak" / "bin" / "smoke-project", d / ".uak" / "bin" / ".smoke-project.provenance"):
@@ -237,6 +239,7 @@ def affected_runs_the_adapter(r):
     expect("bash .uak/bin/lib/smoke-init.sh gate" in out.stdout and ".uak/bin/smoke-project" in out.stdout,
            "it names what it ran: " + tail(out))
     expect("checked unit 3: clean" in out.stdout, "the adapter's output is shown: " + tail(out))
+    expect(list(p.tmp.iterdir()) == [], "nothing is left in the temporary folder: %r" % (list(p.tmp.iterdir()),))
     # The verdict is the last line of stdout alone too (what a script reads), and it is there once.
     p.reset()
     out = p.affected(merged=False)
@@ -251,6 +254,7 @@ def affected_runs_the_adapter(r):
     expect("RAN gamma" in text and "PACKAGE_PASS" in text and text.index("RAN gamma") < text.index("PACKAGE_PASS") < text.index("smoke-init.sh gate") < text.index(PASS),
            "the affected test, then the product smoke, then its verdict: " + text[-900:])
     expect(len(q.records()) == 1, "the adapter ran once: %r" % (q.records(),))
+    expect(list(q.tmp.iterdir()) == [], "with the suite too, nothing is left in the temporary folder: %r" % (list(q.tmp.iterdir()),))
     # A failing affected test stops before the product smoke, as before.
     q.reset()
     (q.d / ".uak" / "tests" / "test_gamma.py").write_text("raise SystemExit(1)\n", encoding="utf-8")
@@ -268,6 +272,7 @@ def a_failing_adapter_fails_affected(r):
     expect(len(lines) >= 2 and lines[-2] == "First failing line (line 3 of the product smoke's output): src/app.txt:2: error: marker found",
            "the first failing line, just before the verdict: %r" % (lines[-3:],))
     expect(len(p.records()) == 1, "the adapter ran once: %r" % (p.records(),))
+    expect(list(p.tmp.iterdir()) == [], "nothing is left in the temporary folder: %r" % (list(p.tmp.iterdir()),))
     # stdout alone ends with the verdict; without the marker it passes again.
     out = p.affected(merged=False)
     expect(out.returncode == 1 and last(out) == FAIL1, "stdout ends with the verdict: %r | %r" % (out.stdout[-300:], out.stderr[-300:]))
@@ -295,6 +300,17 @@ def a_failing_adapter_fails_affected(r):
     expect(lines[-2].startswith("First failing line (line 3 of the product smoke's output): error: xxx") and lines[-2].endswith("(cut: 207 characters)") and len(lines[-2]) < 420,
            "a long line is cut at 300 characters and says how many are left out: %r" % (lines[-2][-80:],))
     expect("x" * 500 in out.stdout, "the output above it is whole")
+    # A kit result line with the word in it (`X_RESULT PASS failed=0`) is not a cause; a kit line that says FAIL is.
+    out = p.affected(env={"SAP_FAIL": "UNIT_RESULT PASS failed=0"})
+    expect("First failing line" not in out.stdout and last(out) == FAIL1, "a result line is not the failing line: " + tail(out))
+    out = p.affected(env={"SAP_FAIL": "BOOT_FAIL: the app exited"})
+    expect("First failing line (line 3 of the product smoke's output): BOOT_FAIL: the app exited" in out.stdout, "a FAIL line of the kit's is one: " + tail(out))
+    # Without the kit's cleaner the line is not repeated raw: it says where to look.
+    (p.d / ".uak" / "bin" / "lib" / "untrusted.sh").unlink()
+    out = p.affected(env={"SAP_FAIL": "error: \x1b[31mred"})
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    expect(out.returncode == 1 and lines[-1] == FAIL1 and lines[-2].startswith("Line 3 of the product smoke's output above is where to look")
+           and out.stdout.count("\x1b[31mred") == 1, "no cleaner: the line is shown once, in the output, not repeated: %r" % (lines[-2:],))
     return "PRODUCT_FAIL, the exit status, the first failing line"
 
 
@@ -339,6 +355,22 @@ def a_pass_writes_the_stamp(r):
     p.stamp().write_text(first + "\n", encoding="utf-8")
     out = p.affected(env={"SAP_FAIL": "lint: error: forced by the test"})
     expect(out.returncode == 1 and p.stamp().is_file() and p.stamp_text() == first + "\n", "another commit's stamp stays: %r" % (p.stamp_text(),))
+    # A stamp that cannot be written is said; the pass stays a pass.
+    p.stamp().unlink()
+    p.stamp().parent.rmdir()
+    p.stamp().parent.write_text("a file where the folder goes\n", encoding="utf-8")
+    out = p.affected()
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    expect(out.returncode == 0 and lines[-1] == PASS and lines[-2].startswith("Stamp not written: ") and lines[-2].endswith("uak-out/smoke-affected cannot be written."),
+           "an unwritable stamp is said: rc=%s %r" % (out.returncode, lines[-2:]))
+    p.stamp().parent.unlink()
+    # Outside Git there is no commit to stamp: said, and the verdict is the gate's.
+    bare = p.side / "no-git"
+    shutil.copytree(str(p.d), str(bare), ignore=shutil.ignore_patterns(".git"))
+    out = p.affected(cwd=bare)
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    expect(out.returncode == 0 and lines[-1] == PASS and lines[-2] == "Stamp not written: this is not a Git checkout with a commit, so the pass is of these files only.",
+           "outside Git: rc=%s %r" % (out.returncode, lines[-2:]))
     # From a task's worktree: the stamp is in the main checkout's git dir, and it is the worktree's tip.
     wt = p.side / "wt"
     r.g(p.d, "worktree", "add", "-q", "-b", "feat/x", str(wt))
@@ -346,7 +378,7 @@ def a_pass_writes_the_stamp(r):
     r.g(wt, "add", "-A")
     r.g(wt, "commit", "-q", "-m", "in the worktree")
     third = p.tip(wt)
-    p.stamp().unlink()
+    expect(not p.stamp().exists(), "no stamp before the worktree's run")
     out = p.affected(cwd=wt)
     expect(out.returncode == 0 and last(out) == PASS, "the worktree passes: rc=%s %s" % (out.returncode, tail(out)))
     expect(p.stamp().is_file() and p.stamp_text() == third + "\n" and third != second, "main checkout's git dir, the worktree's tip: %r" % (p.stamp_text(),))
@@ -439,6 +471,18 @@ def affected_and_the_gate_agree(r):
                 expect(not alive(int(p.pid.read_text(encoding="utf-8"))), "the app is stopped after the gate's run")
         finally:
             stop_pid(p.pid)
+    # A smoke-init.sh that ends with no verdict line (the script died): the verdict is written from its exit status.
+    p = lint_project(r, "t-no-verdict")
+    lib = p.d / ".uak" / "bin" / "lib" / "smoke-init.sh"
+    lib.write_text("echo 'it died'\nexit 7\n", encoding="utf-8")
+    out = p.affected()
+    expect(out.returncode == 7 and last(out) == "PRODUCT_FAIL: adapter exit=7" and "it died" in out.stdout, "no verdict line and exit 7: rc=%s %s" % (out.returncode, tail(out)))
+    lib.write_text("echo 'PRODUCT_FAIL: said, then it passed'\nexit 0\n", encoding="utf-8")
+    out = p.affected()
+    expect(out.returncode == 0 and last(out) == PASS and "said, then it passed" in out.stdout, "a line the status contradicts is not the verdict: rc=%s %s" % (out.returncode, tail(out)))
+    lib.write_text("echo 'PRODUCT_PASS: current adapter exited 0.'\nexit 3\n", encoding="utf-8")
+    out = p.affected()
+    expect(out.returncode == 3 and last(out) == "PRODUCT_FAIL: adapter exit=3", "a pass line with a failing status is not the verdict: rc=%s %s" % (out.returncode, tail(out)))
     # The gate's call is the one compared above: no flag, both streams in one file.
     src = (r.package / ".uak" / "bin" / "lib" / "review-merge.sh").read_text(encoding="utf-8")
     body = src[src.index("\nrm_run_smoke() {"):]
@@ -497,7 +541,7 @@ def the_adapter_gets_the_gates_environment(r):
     expect(os.path.isdir(rec["main"]) and os.path.samefile(rec["main"], str(p.d)), "UAK_MAIN_CHECKOUT is the main checkout: %r" % (rec["main"],))
     expect(rec["ids"] == ["", "", "", ""], "the caller's identity does not reach the project's check: %r" % (rec["ids"],))
     expect(os.path.samefile(rec["path0"], py_shim(r)), "no virtualenv: PATH as it was: %r" % (rec["path0"],))
-    for where, sub in ((p.d / "venv", "bin"), (p.d / ".venv", "bin"), (wt / "venv", "bin"), (wt / ".venv", "bin"), (wt / ".venv", "Scripts")):
+    for where, sub in ((p.d / "venv", "bin"), (wt / "venv", "bin"), (p.d / ".venv", "bin"), (wt / ".venv", "bin"), (wt / ".venv", "Scripts")):
         (where / sub).mkdir(parents=True)
         rec = run_in_wt()
         expect(os.path.isdir(rec["path0"]) and os.path.samefile(rec["path0"], str(where / sub)),
