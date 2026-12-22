@@ -278,11 +278,24 @@ budget() {
   if [ "$lines" -gt "$2" ] || [ "$words" -gt "$3" ]; then LINT_ERRORS=$((LINT_ERRORS + 1)); fi
 }
 lint_all() {
-  LINT_ERRORS=0; budget "$ROOT/AGENTS.md" 100 1300
+  LINT_ERRORS=0; adopted_p=no
+  # UAK-343: an adopted project's AGENTS.md and PR template are the team's; the kit's rules are in .uak/AGENTS.kit.md.
+  [ ! -f "$ROOT/.uak/ADOPTED" ] || [ -L "$ROOT/.uak/ADOPTED" ] || adopted_p=yes
+  if [ "$adopted_p" = yes ]; then budget "$ROOT/.uak/AGENTS.kit.md" 100 1300; else budget "$ROOT/AGENTS.md" 100 1300; fi
   state_file="$TX/STATE.md"; [ -f "$state_file" ] || state_file="$ROOT/STATE.md"
   [ ! -f "$state_file" ] || budget "$state_file" 60 700
   pr_template="$ROOT/.github/pull_request_template.md"
-  if [ ! -f "$pr_template" ] || [ "$(awk 'END {print NR+0}' "$pr_template")" -ne 5 ]; then
+  kit_tpl=yes
+  if [ "$adopted_p" = yes ]; then   # only a template that is a version the kit shipped (its blob hash is in known-files.txt)
+    kit_tpl=no
+    if [ -f "$pr_template" ] && [ ! -L "$pr_template" ] && [ -f "$ROOT/.uak/settings/known-files.txt" ]; then
+      for h in $(git -c core.fsmonitor= hash-object --no-filters --stdin < "$pr_template" 2>/dev/null) \
+               $(tr -d '\r' < "$pr_template" | git -c core.fsmonitor= hash-object --no-filters --stdin 2>/dev/null); do
+        ! grep -qx "$h" "$ROOT/.uak/settings/known-files.txt" || kit_tpl=yes
+      done
+    fi
+  fi
+  if [ "$kit_tpl" = yes ] && { [ ! -f "$pr_template" ] || [ "$(awk 'END {print NR+0}' "$pr_template")" -ne 5 ]; }; then
     say "LINT: PR template must have 5 lines" >&2; LINT_ERRORS=$((LINT_ERRORS + 1))
   fi
   for w in "$TX"/worklog/*.md; do
