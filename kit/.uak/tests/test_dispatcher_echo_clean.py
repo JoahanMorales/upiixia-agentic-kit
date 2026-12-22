@@ -34,7 +34,10 @@ def word(value):
 
 def sh(f, line, **env):
     e = dict(f.r.env, UAK_AGENT="agent-1", UAK_NOW="1000000", UAK_REMOTE="origin", UAK_HUMAN="", **env)
-    return subprocess.run([f.r.bash, "-c", line], cwd=f.worktrees[0], env=e, capture_output=True, timeout=120)
+    # From a file: Windows cuts a command line of about 8,000 characters, and a 5,000-character value is 20,000 here.
+    script = f.base / "line.sh"
+    script.write_bytes(line.encode("ascii") + b"\n")
+    return subprocess.run([f.r.bash, script.as_posix()], cwd=f.worktrees[0], env=e, capture_output=True, timeout=120)
 
 
 def clean(data, limit, what):
