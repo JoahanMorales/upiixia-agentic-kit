@@ -14,6 +14,7 @@ import hashlib
 import re
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -60,11 +61,46 @@ def shipped():
         if token.startswith(b":"):
             meta = token[1:].decode().split()
     # The working tree too: the version about to be committed (in CI it is HEAD's).
-    for path in git("ls-files", "--", "kit").decode().splitlines():
+    seen.update((path, blob(data)) for path, data in working_files())
+    return seen
+
+
+def working_files():
+    for name in git("ls-files", "-z", "--", "kit").split(b"\0"):
+        path = name.decode("utf-8", "surrogateescape")
         p = ROOT / path
         if p.is_file() and not p.is_symlink() and not path.startswith(SKIP):
-            seen.add((path, blob(p.read_bytes())))
-    return seen
+            yield path, p.read_bytes()
+
+
+def extra_owners(extra, owner):
+    """A list made on another checkout can include a line-ending variant absent from this history."""
+    unknown = set(extra) - owner.keys()
+    if not unknown:
+        return
+    for path, data in working_files():
+        if b"\0" in data or b"\n" not in data:
+            continue
+        lf = data.replace(b"\r\n", b"\n")
+        other = blob(lf if lf != data else lf.replace(b"\n", b"\r\n"))
+        if other in unknown:
+            owner[other] = path
+            unknown.remove(other)
+            if not unknown:
+                return
+
+
+def describe(versions, owner):
+    """Count one file per known path. Keep unknown hashes distinct even when their prefixes match."""
+    counts = Counter(owner.get(h, h) for h in versions)
+    names = [f"{path}: {n} version{'s' if n != 1 else ''}" if path.startswith("kit/") else path[:12]
+             for path, n in sorted(counts.items())[:3]]
+    return len(counts), ", ".join(names) + (f" and {len(counts) - 3} more" if len(counts) > 3 else "")
+
+
+def esc(text):
+    """GitHub workflow command data: replace percent first so a literal %0A survives decoding."""
+    return text.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
 
 
 def main():
@@ -114,14 +150,17 @@ def main():
             have = set(OUT.read_text().split()) if OUT.exists() else set()
             have = {h for h in have if re.fullmatch(r"[0-9a-f]{40}", h)}
             missing, extra = sorted(hashes - have), sorted(have - hashes)
-            # Hashes say nothing to a person: name the files whose hashes are missing (an extra hash has no file here).
-            files_missing = sorted({owner.get(h, h[:12]) for h in missing})
-            names = ", ".join(files_missing[:3]) + (f" and {len(files_missing) - 3} more" if len(files_missing) > 3 else "")
-            gone = ", ".join(h[:12] for h in extra[:3]) + (f" and {len(extra) - 3} more" if len(extra) > 3 else "")
+            extra_owners(extra, owner)
+            files_missing, names = describe(missing, owner)
+            files_extra, gone = describe(extra, owner)
             rel = OUT.relative_to(ROOT).as_posix()
-            msg = (f"{rel} is stale: {len(missing)} missing" + (f" (of {names})" if missing else "") +
-                   f", {len(extra)} extra" + (f" ({gone})" if extra else "") +
-                   "; run python3 scripts/kit_hashes.py and commit what it changes (never edit it by hand)")
+            msg = f"{rel} is stale: {files_missing} missing file{'s' if files_missing != 1 else ''}"
+            if missing:
+                msg += f" (of {names})"
+            if not OUT.exists() and len(missing) != files_missing:
+                msg += f", {len(missing)} missing versions in total"
+            msg += f", {files_extra} extra" + (f" ({gone})" if extra else "")
+            msg += "; run python3 scripts/kit_hashes.py and commit what it changes (never edit it by hand)"
             # Since UAK-311 the gate writes the list into every merge it makes and pull requests never carry it, so a
             # stale list on main comes from a merge done elsewhere (land, the forge's button): name the first one, on the
             # first-parent line, whose change brought a version the list lacks. Read only here, on a stale list.
@@ -142,12 +181,12 @@ def main():
             if os.environ.get("GITHUB_ACTIONS"):
                 # Workflow command; escaping as actions/toolkit command.ts (`escapeData`): % \r \n. The properties are
                 # constants without : or , (a path and a title), so they need only the same escape.
-                esc = lambda t: t.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
                 print(f"::error file={esc(rel)},title={esc('known-files.txt is stale')}::{esc(msg)}", flush=True)
             if blame:  # the plain lines: the blame first, then UAK-272's line as it was
                 print("kit_hashes: " + msg0, file=sys.stderr)
                 msg = msg[len(msg0) + 2:]
-            print("kit_hashes: " + msg, file=sys.stderr)
+            # A filename with a line break must not start another workflow command on stderr either.
+            print("kit_hashes: " + msg.replace("\r", r"\r").replace("\n", r"\n"), file=sys.stderr)
             return 1
         print(f"kit_hashes: {len(hashes)} known versions, up to date")
         return 0
