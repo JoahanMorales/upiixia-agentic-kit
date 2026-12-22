@@ -83,11 +83,13 @@ tf_findings() {
           BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"]
                   nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
           # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
-          # of skips), any other is a skip. code(line) gives the line without the text of such strings. What it cannot read
-          # for certain it leaves as it is, and once it cannot tell where a string ends it reads no further line (blind).
+          # of skips), any other is a skip. code(line) gives the line without the text of such strings. It only EXEMPTS: where
+          # it is not sure (a shape it does not follow, a string or a comment still open at the end, a line over 4,000 bytes
+          # in any language, which no reader reads: a pattern may cost the square of a line), the whole file reads as an
+          # edited one (whole), the lines above included.
           # A string that is RUN is not data (first review of UAK-400). runf: something that runs a string in the language of the file
           # or in a shell; the string may come from another line, so the whole file reads as on main. runl: a
-          # process is started (it cannot skip the test that starts it); that line reads whole.
+          # word that may start a process (it cannot skip the test that starts it); that line reads whole.
           # The run words are WORDS (second review: `(exec)(s)`, `run = exec`, `window.Function(s)` were not seen as calls):
           # runw, one of them anywhere in the file outside a string and outside a comment (wd: what code() read of a line
           # without either), whatever stands before or after it, and the whole file reads as an edited one. The list is
@@ -104,12 +106,11 @@ tf_findings() {
               jsx = (lg !~ /^[cm]?ts$/); lg = "js"; far = jsx ? "`|/[*]|<" : "`|/[*]|<[A-Za-z>/!]"; re = "[$]" brace; op = "[$][{]"
               # A name may be spelled with an escape (\u0065val is eval): a backslash-u in code turns the file.
               runw = "(^|[^A-Za-z0-9_$])(eval|Function|_compile|vm|Reflect)([^A-Za-z0-9_$]|$)"
-              runf = "[.]constructor|\\\\u"
-              # Two more are in runs(): runIn…Context, and a call of a name that holds exec, spawn or fork.
-              runl = "child_process"
+              runf = "[.]constructor|runIn(This|New)?Context|\\\\u"
+              runl = "child_process|exec|spawn|fork"
             }
             else if (lg == "py") {
-              far = "\"\"\"|\047\047\047"; re = "^[{]([^{}\047\"`#]" str ")*[}]"; op = "[{]"
+              far = "\"\"\"|\047\047\047"; re = "[{]([^{}\047\"`#]" str ")*[}]"; op = "[{}]"
               # `re.compile` holds a listed word too: such a file reads as an edited one (the price of a rule of words).
               runw = "(^|[^A-Za-z0-9_])(exec|eval|compile|__import__|importlib|runsource|runcode|cProfile|profile|pdb|timeit|builtins|__builtins__)([^A-Za-z0-9_]|$)"
               runf = "runpy"
@@ -126,9 +127,11 @@ tf_findings() {
             else if (lg == "go") { far = "`|/[*]"; runl = "exec[.]Command|StartProcess|syscall[.]Exec" }
             else if (lg ~ /^(sh|bash|bats|zsh)$/) {
               lg = "sh"; far = "[\047\"`]|<<"; re = "[$]" paren "|[$]" brace; op = "[$][({]|`"
-              runf = "<<<|(^|[^A-Za-z0-9_.-])eval([[:space:]\\\\$<>]|$)"
+              runf = "(^|[^A-Za-z0-9_.-])eval([[:space:]\\\\$<>]|$)"
             }
-            else blind = 1
+            else whole = 1
+            if (re != "") re = "^(" re ")"
+            mk = (lg == "sh") ? "[\047\"`#<\\\\$]" : "[\047\"`/#<\\\\]"  # where code() stops
           }
           # A Python coding line (PEP 263; Python reads it in the first two lines) that names anything but UTF-8, ASCII
           # or Latin-1: the bytes of a string may end elsewhere than this reader thinks (in UTF-7 "+ACI-" is a quote).
@@ -144,13 +147,7 @@ tf_findings() {
             if (runw != "" && wd ~ runw) return 2
             if (lg == "py") {
               # Python folds characters outside ASCII in a name (a fullwidth "e" is "e"): one of them in code may spell a run word.
-              t = wd; gsub(/[ -~\t]/, "", t)
-              if (t != "") return 2
-            }
-            if (lg == "js" && wd ~ /runIn/) {
-              # runIn[A-Za-z]*Context, each name read once: asked as one pattern, a line of "runInrunIn…" costs its square.
-              t = wd; gsub(/Context/, "\001", t); gsub(/runIn[A-Za-z]*/, "\002", t)
-              if (t ~ /\002\001/) return 2
+              if (wd ~ /[^ -~\t]/) return 2
             }
             if (lg == "js" && wd ~ /set(Timeout|Interval)/) {
               # A timer runs a string it is given. Not a run: the call whose first argument is a function written there
@@ -171,9 +168,6 @@ tf_findings() {
               # `set` is plain with options alone, 200 bytes of them at most (they are read again at each flag): its operands
               # are a command once "$@" runs them. A comment is read here too (`# python3 -c x` turns the file: the safe side).
               # Out of reach: a run word or flag written with quotes ("eval"), a word cut by a line continuation, perl -E.
-              # A line over 4,000 bytes turns the file: each flag is read with what stands before it on the line, so
-              # one long line of flags would cost the square of its length.
-              if (length(raw) > 4000) return 2
               t = c; seen = ""
               while (match(t, /(^|[[:space:]])((-[A-Za-z0-9]*[cep]|--eval|--print)([[:space:]\047"$=<>`\\]|$)|--?[A-Za-z0-9]*\\$)/)) {
                 w = seen substr(t, 1, RSTART - 1); seen = seen substr(t, 1, RSTART + RLENGTH - 2); t = substr(t, RSTART + RLENGTH - 1)
@@ -184,49 +178,27 @@ tf_findings() {
             }
             # A doctest runs what follows the prompt in a docstring.
             if (lg == "py" && raw ~ />>>/) return 1
-            if (lg == "js" && c ~ /exec|spawn|fork/) {
-              # (exec|spawn|fork)[A-Za-z]*[[:space:]]*[(], each name read once, for the same reason.
-              t = c; gsub(/(exec|spawn|fork)[A-Za-z]*/, "\002", t)
-              if (t ~ /\002[[:space:]]*[(]/) return 1
-            }
             return (runl != "" && c ~ runl) ? 1 : 0
           }
           # In JSX-capable files: is the "<" after t an operator for certain? Only after "]" or a name that is no keyword.
-          # It looks at the last 24 bytes read of the line (o), then at the last 192, never further (a look back over the
-          # whole line at every "<" cost the square of its length): a name that fills them, or blanks that do, cannot be
-          # told from a keyword and is no operand, so the reading ends there (the safe side).
-          function operand(o,   t, k) {
-            for (k = 24; k <= 192; k *= 8) {
-              t = substr(o, length(o) - k + 1); sub(/[ \t]+$/, "", t)
-              if (t ~ /[]]$/) return 1
-              if (t != "" && !match(t, /[A-Za-z0-9_$]+$/)) return 0
-              if (t != "" && (RSTART > 1 || length(o) <= k)) break
-              if (length(o) <= k || k == 192) return 0
-            }
+          # It looks at the last 64 bytes read of the line (o), not at all of it at every "<": a name that fills them, or
+          # blanks that do, cannot be told from a keyword.
+          function operand(o,   t) {
+            t = substr(o, length(o) - 63); sub(/[ \t]+$/, "", t)
+            if (t ~ /[]]$/) return 1
+            if (!match(t, /[A-Za-z0-9_$]+$/) || (RSTART == 1 && length(o) > 64)) return 0
             return substr(t, RSTART) !~ /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|let|static|implements|interface|package|private|protected|public|as|async|from|get|of|set|type|satisfies|keyof|is|asserts|infer|readonly|declare|abstract|namespace|module)$/
           }
-          # The code a string interpolates; bad = 1 when it is more than a simple expression (the string may end elsewhere).
-          function inner(b,   e, t) {
-            bad = 0; e = ""
-            if (!mark) return e
-            if (lg == "py") {
-              # Left to right: doubled braces are text only OUTSIDE an expression; inside one they are two braces. An
-              # expression that holds another brace, and a closing brace alone, cannot be placed.
-              while (match(b, /[{}]/)) {
-                b = substr(b, RSTART)
-                if (b ~ /^([{][{]|[}][}])/) { b = substr(b, 3); continue }
-                if (b ~ /^[}]/ || !match(b, re)) { bad = 1; return e }
-                e = e " " substr(b, 1, RLENGTH); b = substr(b, RLENGTH + 1)
-              }
-              return e
+          # The code a string interpolates, left to right. In Python doubled braces are text OUTSIDE an expression; inside one
+          # they are two braces. An opener (op) that does not begin a simple expression (re) cannot be placed: whole.
+          function inner(b,   e) {
+            e = ""
+            while (mark && match(b, op)) {
+              b = substr(b, RSTART)
+              if (lg == "py" && b ~ /^([{][{]|[}][}])/) { b = substr(b, 3); continue }
+              if (!match(b, re)) { whole = 1; break }
+              e = e " " substr(b, 1, RLENGTH); b = substr(b, RLENGTH + 1)
             }
-            # The text before an expression is dropped when nothing in it can open one (each of re and op starts with one of
-            # these three marks): kept, it is read again for every expression.
-            while (match(b, re)) {
-              e = e " " substr(b, RSTART, RLENGTH); t = substr(b, 1, RSTART - 1)
-              b = ((t ~ /[$\\`]/) ? t : "") " " substr(b, RSTART + RLENGTH)
-            }
-            if (b ~ op) bad = 1
             return e
           }
           # Where the open string (q) ends in t, 0 if not there; cont = 1 when t ends in an escape.
@@ -239,43 +211,56 @@ tf_findings() {
               o += b + 1; t = substr(t, b + 2)
             }
           }
-          # The rest of a line that cannot be placed: read as code; the next line is code too unless something may stay open.
-          function rest(t) { if (t ~ far || t ~ /\\$/ || (op != "" && t ~ op)) blind = 1; return t }
+          # The rest of a line that is read as code (after a "/", a name in backticks), unless something in it may stay open.
+          function rest(t) { if (t ~ far || t ~ /\\$/ || (op != "" && t ~ op)) whole = 1; return t }
+          # Shell: is the "#" that begins s, after o (its last byte: z), a comment? 1 yes, 0 no: a part of a word. Text without a quote or a
+          # here-document changes nothing. With one it must stand at the start of the line or after a blank, and not where
+          # a "#" may be text: in arithmetic, in a pattern of ( ).
+          function comment(o, s, z) {
+            if (z !~ /^[[:space:];(&|)<>]?$/) return 0
+            if (s ~ far && (z !~ /^[[:space:]]?$/ || o ~ /[(][(]|[@?*+!][(]|=~/)) whole = 1
+            return 1
+          }
           # wd: the same line without its comments and without the text of any string, for the run words. It is out from
           # byte w0 on, taken at each place where the two part, not built byte by byte.
           function code(s,   out, c, p, b, e, last, here, w0) {
             sub(/\r$/, "", s); out = wd = ""; here = 0; w0 = 1
-            if (length(s) > 4000 || s ~ /\r/ || (lg == "java" && s ~ /\\u/)) blind = 1
+            if (s ~ /\r/ || (lg == "java" && s ~ /\\u/)) whole = 1
             # JavaScript ends a line at U+2028 and U+2029 too, and reads HTML comment marks.
-            if (lg == "js" && (index(s, "\342\200\250") || index(s, "\342\200\251") || s ~ /^[[:space:]]*-->/)) blind = 1
-            while (!blind) {
+            if (lg == "js" && (index(s, "\342\200\250") || index(s, "\342\200\251") || index(s, "<!--") || s ~ /^(.*[*]\/)?[[:space:]]*-->/)) whole = 1
+            # Shell: a line continuation in the middle of a word (glue) joins it to the next line: a "#" there is no comment and
+            # a quote may belong to the "$" before it; one after "$" or "<" may cut a mark in two.
+            if (lg == "sh" && ((glue && s ~ /^[#\047"]/) || s ~ /[$<]\\$/)) whole = 1
+            glue = 0
+            while (!whole) {
               if (q == "*/") {
-                p = index(s, q); b = p ? substr(s, 1, p - 1) : s
-                if (lg != "js" && index(b, "/*")) break
+                # Comments nest in Kotlin and Swift: a "/*" before the end, or one that shares its "*" with it ("/*/").
+                p = index(s, q); b = index(s, "/*")
+                if (lg != "js" && b && (!p || b < p)) break
+                b = p ? substr(s, 1, p - 1) : s
                 if (!p) return out s
                 out = out b q; w0 = length(out) + 1; s = substr(s, p + 2); q = ""; continue
               }
               if (q != "") {
                 p = ending(s); b = p ? substr(s, 1, p - 1) : s; e = inner(b)
-                if (bad || (!p && !many && !cont)) break
+                if (whole || (!p && !many && !cont)) break
                 wd = wd substr(out, w0) e
                 if (!p) return out s
                 s = substr(s, p + length(q))
-                if (length(q) == 3 && substr(s, 1, 1) == substr(q, 1, 1)) { b = out b q; q = ""; wd = wd s; return b rest(s) }
+                if (length(q) == 3 && substr(s, 1, 1) == substr(q, 1, 1)) break
                 if (here) b = e
                 out = out b q; wd = wd q; w0 = length(out) + 1; q = ""; continue
               }
-              if (!match(s, /[\047"`\/#<\\]/)) { wd = wd substr(out, w0) s; return out s }
+              if (!match(s, mk)) { wd = wd substr(out, w0) s; return out s }
               if (RSTART > 1) { out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART) }
               c = substr(s, 1, 1); last = substr(out, length(out)); mark = many = 0; esc = 1; here = 1
-              if (c == "#" && (lg == "py" || (lg == "sh" && (out == "" || last ~ /[[:space:];(&|]/)))) { wd = wd substr(out, w0); return out s }
-              if (c == "#" && lg == "swift" && s ~ /^#+["\/]/) { wd = wd substr(out, w0) s; return out rest(s) }
+              if (c == "#" && (lg == "py" || (lg == "sh" && comment(out, s, last)))) { wd = wd substr(out, w0); return out s }
+              if (c == "#" && lg == "swift" && s ~ /^#+["\/]/) break
               if (c == "/" && lg != "py" && lg != "sh") {
                 if (s ~ /^\/\//) { wd = wd substr(out, w0); return out s }
                 if (s ~ /^\/[*]/) { wd = wd substr(out, w0) " "; out = out "/*"; s = substr(s, 3); q = "*/"; continue }
                 if (lg == "js" || lg == "swift") { wd = wd substr(out, w0) s; return out rest(s) }
               }
-              if (c == "<" && lg == "sh" && s ~ /^<<</) { out = out "<<<"; s = substr(s, 4); continue }
               if (c == "<" && lg == "sh" && s ~ /^<</) break
               if (c == "<" && lg == "js" && jsx) {
                 # JSX text is not code and its apostrophes are not quotes: "<" may open an element after anything, with
@@ -286,7 +271,16 @@ tf_findings() {
                 out = out c; s = substr(s, 2); continue
               }
               if (c == "<" && lg == "js" && s ~ /^<[A-Za-z>\/!]/ && (last !~ /[A-Za-z0-9_$]/ || substr(out, length(out) - 7) ~ /(^|[^A-Za-z0-9_$])(return|default|case|yield|await|else|do|in|of)$/)) break
-              if (c == "\\" && lg == "sh") { out = out substr(s, 1, 2); s = substr(s, 3); continue }
+              if (c == "$" && lg == "sh" && s ~ /^[$][{]/) {
+                # An expansion that holds no quote, and no "#" after a blank, is passed over whole.
+                if (!match(s, /^[$][{]([^{}\047"`\\#]*|[^{}\047"`\\[:space:]]*)[}]/)) break
+                out = out substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); continue
+              }
+              if (c == "\\" && lg == "sh") {
+                if (substr(s, 3, 1) == "#") break
+                if (length(s) == 1) glue = (last !~ /[[:space:]]/)
+                out = out substr(s, 1, 2); s = substr(s, 3); continue
+              }
               if (c == "`" && lg == "sh") break
               if (c == "`" && (lg == "kt" || lg == "swift")) { wd = wd substr(out, w0) s; return out rest(s) }
               if (c == "\047" && (lg == "swift" || (lg == "sh" && last == "$"))) break
@@ -298,7 +292,7 @@ tf_findings() {
               mark = (re != "" && (lg == "py" ? substr(out, length(out) - 1) ~ /[fFtT][rR]?$/ : (lg == "js" ? c == "`" : c == "\"")))
               out = out q; s = substr(s, length(q) + 1)
             }
-            blind = 1; wd = wd substr(out, w0) s; return out s
+            whole = 1
           }
           nw && /^@@/ { body = 1 }
           !(nw && body) && /^(\+\+\+|---) / { next }
@@ -311,16 +305,17 @@ tf_findings() {
                   above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
           /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); if (s ~ def || s ~ as) { nr++; rem[nr] = n; txt[nr] = s }; next }
           /^\+/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1
-                  if (nw) { line[++nl] = s; if (s ~ sk) nk = nl } else if (s ~ sk && skip == "") skip = s
+                  if (nw) { line[++nl] = s; if (length(s) > 4000) whole = 1; if (s ~ sk) nk = nl } else if (s ~ sk && skip == "") skip = s
                   if (s ~ as) { na++; if (s ~ mc) nm++ }
                   next }
           END {
             f = ENVIRON["TF_F"]
-            for (i = 1; nk && i <= nl; i++) {
-              cv[i] = code(line[i]); n = runs(cv[i], line[i])
-              if (n == 2 || (lg == "py" && i <= 2 && coding(line[i]))) { whole = 1; break }
+            for (i = 1; nk && !whole && i <= nl; i++) {
+              cv[i] = code(line[i]); n = whole ? 2 : runs(cv[i], line[i])
+              if (n == 2 || (lg == "py" && i <= 2 && coding(line[i]))) whole = 1
               if (n) cv[i] = line[i]
             }
+            if (q != "") whole = 1
             for (i = 1; i <= nk && skip == ""; i++) if ((whole ? line[i] : cv[i]) ~ sk) skip = line[i]
             # A line moved or re-indented is the same line; one edited or gone is an existing check changed.
             for (i = 1; i <= nr; i++) if (!(rem[i] in add)) { lost++; if (first == "") first = txt[i] }
