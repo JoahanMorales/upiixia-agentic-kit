@@ -542,7 +542,7 @@ def parse(path):
         if m and m.group(1) in KEYS:
             key = m.group(1)
             out[cur][key] = m.group(2)
-        elif key:
+        elif key and key != "Estimate":  # Estimates end on their own line, even before a field outside KEYS.
             out[cur][key] += "\n" + ln
     return out
 
