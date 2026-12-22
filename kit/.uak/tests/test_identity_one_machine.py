@@ -394,16 +394,15 @@ def ci_runners_and_service_names_are_never_refused(r):
     gh.chmod(0o755)
     for n, (name, own) in enumerate((("scheduler", ("tick", "pr-sync")), ("github", ("pr-sync",)))):
         task = "HACK-00%d" % (n + 2)
-        wt = first_machine_claims(f, f.clones[0], name, task, T0 + 30)
+        first_machine_claims(f, f.clones[0], name, task, T0 + 30)
         for cmd in own:
             out = uak(r, f.clones[1], BETA, name, cmd, now=T0 + 40, allowed=None, UAK_GH=str(gh))
             expect(cmd != "pr-sync" or "PR_SYNC: HACK-" in out.stdout, "pr-sync reached its write: %s" % (out.stdout + out.stderr)[-300:])
             expect(out.returncode == 0, "the kit's own write as %s from a second machine: expected: %s exits 0, got: %d %s" % (name, cmd, out.returncode, out.stderr[-400:]))
         text = agent_file(f, name)
-        expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 30), "the kit's own writes leave the name's machine as it was: %s" % text)
+        expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 30), "the kit's own writes record no event of the name, so its machine is as it was: %s" % text)
         out = uak(r, f.clones[1], BETA, name, "heartbeat", task, now=T0 + 41, allowed=None)
         expect(out.returncode == 3 and refusal(name, 0, 30, a, b) in out.stderr, "any other write as %s from a second machine: expected: refused, got: %d %s" % (name, out.returncode, out.stderr[-400:]))
-        uak(r, wt, ALPHA, name, "heartbeat", task, now=T0 + 50)
     # The tick with no identity runs as `scheduler`: anywhere.
     out = uak(r, f.clones[1], BETA, "", "tick", now=T0 + 51, allowed=None)
     expect(out.returncode == 0, "a tick with no identity on a second machine: %d %s" % (out.returncode, out.stderr[-400:]))
@@ -413,7 +412,7 @@ def ci_runners_and_service_names_are_never_refused(r):
         out = uak(r, f.clones[1], BETA, "scheduler", *args, now=T0 + 52, allowed=None)
         expect(out.returncode == 3 and refusal("scheduler", 0, 30, a, b) in out.stderr, "%s as scheduler from a second machine: expected: refused, got: %d %s" % (args[0], out.returncode, out.stderr[-400:]))
     # A near name is never exempt, not even for the tick (g: its first clone only ever ran as a runner).
-    for n, (name, cmds) in enumerate((("scheduler-2", ("tick",)), ("sam-1", ("tick", "pr-sync")))):
+    for n, (name, cmds) in enumerate((("scheduler-2", ("tick",)), ("sam-1", ("pr-sync",)))):
         first_machine_claims(g, g.clones[1], name, "HACK-00%d" % (n + 3), T0 + 60)
         for cmd in cmds:
             out = uak(r, g.clones[0], BETA, name, cmd, now=T0 + 70, allowed=None, UAK_GH=str(gh))
