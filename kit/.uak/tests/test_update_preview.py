@@ -4,7 +4,11 @@ of the kit's smoke, the Kit syntax step of the workflow, design-lint) and says w
 with the first findings, before anything is committed. Seen: a project updated from 5.4.2 to 5.8.0 went red at once with
 DESIGN_LINT_FAIL; another failed 21 times at "Kit syntax". The checks change nothing in the project, its .git or the home
 folder, never run the project's own product command and never reach the network. Real install.sh, real Git, throwaway
-projects inside the test's own folder."""
+projects inside the test's own folder.
+Round 2 (review of 2026-12-22): the secret scan of Kit smoke fetched the claims branch of the project's remote when it had a
+finding (an ssh call from inside the installer); an adopted project (.uak/ADOPTED) updated through lib/adopt.sh and got no
+check and no word; at the bound or on a stop only the step's shell was stopped and a program it had started lived on; a
+bound of 20 digits stopped every step at once; a finding line had no length limit."""
 import argparse
 import os
 import re
@@ -31,8 +35,25 @@ STUB = """#!/usr/bin/env bash
 # test stub of design-lint: says it started (its pid, in the temporary folder it was given), then waits
 printf '%s\\n' "$$" > "${TMPDIR:?}/started"
 printf '%s\\n' "$$" >> "$UAK_TEST_STARTED"
-sleep 40
+# a program the step started: its pid is written down too (the step's shell stopped alone would leave it running)
+sleep 40 &
+printf '%s\\n' "$!" >> "$UAK_TEST_STARTED.kids"
+wait
 """
+# lib/adopt.sh for the rows that only ask what the installer hands it and how it ends: its arguments are written down.
+ADOPT_STUB = """#!/usr/bin/env bash
+# test stub of lib/adopt.sh
+printf '%s\\n' "$@" > "$UAK_TEST_ADOPT_ARGS"
+case "${UAK_TEST_ADOPT_MODE:-}" in
+  fail) printf '%s\\n' 'adopt stub: refused' >&2; exit 7;;
+  wait) trap 'printf TERM > "$UAK_TEST_ADOPT_ARGS.sig"; exit 130' TERM
+        printf '%s\\n' "$$" > "$UAK_TEST_ADOPT_ARGS.pid"
+        i=0; while [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done; exit 0;;
+esac
+printf '%s\\n' 'adopt stub: done'
+"""
+EXCEPTIONS = "exceptions recorded on the claims branch were not read"
+CUT = "[cut at 300 characters]"
 CACHE = {}
 
 
@@ -42,7 +63,7 @@ def source(r):
         CACHE["root"] = kit_copy(r, "preview")
         shims = r.scratch / "net-shims"
         shims.mkdir()
-        for name in ("curl", "wget", "ssh", "scp", "gh"):
+        for name in ("curl", "wget", "ssh", "scp", "gh", "git-remote-https", "git-remote-http"):
             p = shims / name
             p.write_text('#!/bin/sh\nprintf \'%s %s\\n\' ' + name + ' "$*" >> "$UAK_TEST_NET"\nexit 7\n', encoding="utf-8", newline="\n")
             p.chmod(0o755)
@@ -128,7 +149,7 @@ def an_update_names_what_would_fail(r):
     d = project(r, NAME + "fails", bad_lint=True)
     first, _ = run(r, root, d)
     expect(first.returncode == 0, "install failed: " + first.stdout[-500:] + first.stderr[-500:])
-    adapter(d, 'printf ran > "$(dirname "$0")/../../ADAPTER-RAN"\nif then fi (\n')
+    adapter(d, 'printf ran > "$(dirname "$0")/../../ADAPTER-RAN"\nif then fi ( ' + "x" * 600 + "\n")
     quiet, _ = run(r, root, d, "--update", "--no-check")
     expect(quiet.returncode == 0, "update --no-check failed: " + quiet.stdout[-500:] + quiet.stderr[-500:])
     before = state(r, d)
@@ -147,6 +168,11 @@ def an_update_names_what_would_fail(r):
     expect(re.search(r"\(\d+ more lines?: bash \.uak/bin/design-lint\)", lint), "the rest is counted and the command named: " + lint[:900])
     syn = text.split(FAIL_LINE + "Kit syntax", 1)[1]
     expect("smoke-project" in syn.split("UPDATE CHECK", 1)[0], "the file bash refuses is named: " + syn[:600])
+    # bash shows the line it refuses: 600 characters of it are not printed whole, and the cut is said
+    shown = [ln for ln in text.splitlines() if ln.startswith("    ")]
+    expect(CUT in syn.split("UPDATE CHECK", 1)[0], "a long finding line is cut and the cut is said: " + syn[:300])
+    expect(max(len(ln) for ln in shown) <= 4 + 300 + 1 + len(CUT), "no finding line is longer than 300 characters plus the note: %d" % max(len(ln) for ln in shown))
+    expect(EXCEPTIONS not in text, "nothing is said of secret exceptions when the scan found nothing")
     expect(text.count(FIX) == 1, "said once: " + FIX)
     expect(NOT_RUN in text and "bash .uak/bin/smoke" in text, "the product smoke is said not to have run, with its command")
     expect(not (d / "ADAPTER-RAN").exists(), "the project's own product command is never run by an update")
@@ -228,6 +254,26 @@ def a_first_install_runs_no_check(r):
     return "nothing ran"
 
 
+def kids(r):
+    p = Path(str(r.scratch / "started.log") + ".kids")
+    return [int(x) for x in p.read_text().split()] if p.exists() else []
+
+
+def nothing_of_the_step_runs(r, tmp, n):
+    """The program the step started (its pid, written down by the stub) is gone, and so is every process of this user whose
+    command line names the run's own temporary folder (the step's scripts live there)."""
+    mine = kids(r)[n:]
+    expect(mine, "the stub wrote down the program it started")
+    for _ in range(25):
+        if not any(alive(k) for k in mine):
+            break
+        time.sleep(0.2)
+    expect(not any(alive(k) for k in mine), "a program the step started is still running: %s" % [k for k in mine if alive(k)])
+    ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "args="], capture_output=True, text=True, errors="replace").stdout
+    left = [ln.strip()[:200] for ln in ps.splitlines() if str(tmp) in ln]
+    expect(not left, "a process of the step is left: %s" % left[:3])
+
+
 def alive(pid):
     try:
         os.kill(pid, 0)
@@ -247,6 +293,7 @@ def a_stopped_update_leaves_nothing(r):
     expect(quiet.returncode == 0, "update --no-check failed: " + quiet.stdout[-500:])
     before = state(r, d)
     n = len(started(r))
+    nk = len(kids(r))
     e = r.env.copy()
     extra, tmp = env_for(r)
     e.update(extra)
@@ -257,6 +304,8 @@ def a_stopped_update_leaves_nothing(r):
         while len(started(r)) == n and time.monotonic() < end and p.poll() is None:
             time.sleep(0.2)
         expect(len(started(r)) > n, "the check started")
+        while len(kids(r)) == nk and time.monotonic() < end and p.poll() is None:   # and the program it starts
+            time.sleep(0.1)
         stub = int(started(r)[-1])
         t0 = time.monotonic()
         p.send_signal(signal.SIGTERM)
@@ -273,6 +322,7 @@ def a_stopped_update_leaves_nothing(r):
             break
         time.sleep(0.2)
     expect(not alive(stub), "the check's process is stopped with the installer")
+    nothing_of_the_step_runs(r, tmp, nk)
     expect(not list(tmp.iterdir()), "the temporary folder is removed: %s" % [q.name for q in tmp.iterdir()])
     after = state(r, d)
     expect(after == before, "a stopped check changed nothing: %s" % differing(before, after))
@@ -287,6 +337,7 @@ def a_check_that_never_ends_is_bounded(r):
     first, _ = run(r, source(r), d)
     expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
     n = len(started(r))
+    nk = len(kids(r))
     t0 = time.monotonic()
     out, tmp = run(r, root, d, "--update", env={"UAK_UPDATE_CHECK_SECONDS": "2"})
     took = time.monotonic() - t0
@@ -301,12 +352,164 @@ def a_check_that_never_ends_is_bounded(r):
             break
         time.sleep(0.2)
     expect(not alive(stub), "the check's process is stopped at the bound")
+    nothing_of_the_step_runs(r, tmp, nk)
     expect(not list(tmp.iterdir()), "the temporary folder is removed")
     # A bound that is no number is not used (and never run as shell): the 300 s stand, and the real checks pass.
     bad = run_install(r, source(r), d, "--mode", "sprint", "--update", env=env_for(r, {"UAK_UPDATE_CHECK_SECONDS": "2; touch x"})[0])
     expect("UPDATE CHECK: PASS" in bad.stdout, "the checks ran with the default bound: " + bad.stdout[-300:] + bad.stderr[-300:])
     expect(not (d / "x").exists() and "touch" not in bad.stdout + bad.stderr, "the value is never run or shown")
+    # A number the shell cannot count to (20 digits) is not a bound either: no step is "stopped" before it ran.
+    huge = run_install(r, source(r), d, "--mode", "sprint", "--update", env=env_for(r, {"UAK_UPDATE_CHECK_SECONDS": "9" * 20})[0])
+    expect("UPDATE CHECK: PASS" in huge.stdout and "did not end" not in huge.stdout,
+           "a bound of 20 digits is not used, the checks run with the default: " + huge.stdout[-400:] + huge.stderr[-300:])
     return "bounded at 2 s (%.1f s)" % took
+
+
+def the_scan_never_calls_the_projects_remote(r):
+    """Kit smoke's secret scan reads the exceptions recorded on the claims branch of the project's remote when it has a
+    finding: from inside the installer that was an ssh call to the team's forge. A tracked file with the shape of a key, a
+    remote that is an ssh URL, and programs named ssh, git-remote-https, curl and wget first in PATH: none is called."""
+    root = source(r)
+    d = project(r, NAME + "remote")
+    (d / "config.txt").write_text("key = " + "AK" + "IA" + "ABCDEFGH" + "IJKLMNOP" + "\n", encoding="utf-8", newline="\n")
+    r.g(d, "add", "-A")
+    r.g(d, "commit", "-q", "-m", "a key")
+    r.g(d, "remote", "add", "origin", "ssh://git@127.0.0.1:1/team/app.git")
+    first, _ = run(r, root, d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:] + first.stderr[-500:])
+    since = git_calls(r)
+    t0 = time.monotonic()
+    out, tmp = run(r, root, d, "--update")
+    took = time.monotonic() - t0
+    expect(out.returncode == 0, "update failed: %s %s" % (out.returncode, out.stdout[-500:] + out.stderr[-500:]))
+    text = out.stdout
+    expect(FAIL_LINE + "Kit smoke" in text, "the scan's finding fails Kit smoke: " + text[-1200:])
+    smoke = text.split(FAIL_LINE + "Kit smoke", 1)[1].split("UPDATE CHECK", 1)[0]
+    expect("SECRET_FOUND" in smoke and "config.txt" in smoke, "the finding is named: " + smoke[:600])
+    expect(EXCEPTIONS in smoke and "no network call" in smoke, "it says the recorded exceptions were not read, and why: " + smoke[:900])
+    no_network(r, since)
+    expect(took < 90, "the update does not wait for a remote: %.1f s" % took)
+    expect(not list(tmp.iterdir()), "nothing is left in the temporary folder")
+    return "finding named, no call to the remote, exceptions said unread (%.1f s)" % took
+
+
+def adopted_project(r, name):
+    """One real adoption (lib/adopt.sh) of a throwaway project."""
+    d = project(r, name)
+    out = run_install(r, source(r), d, "--adopt", env=env_for(r)[0])
+    expect(out.returncode == 0 and (d / ".uak/ADOPTED").is_file(), "the adoption ran: " + out.stdout[-600:] + out.stderr[-600:])
+    return d
+
+
+def checks_cut(text):
+    """The installer's output without the lines of the update's checks."""
+    keep = []
+    skipping = False
+    for ln in text.splitlines():
+        if ln.startswith("UPDATE CHECK"):
+            skipping = True
+            continue
+        if skipping and ln.startswith("  "):
+            continue
+        skipping = False
+        keep.append(ln)
+    return keep
+
+
+def an_adopted_project_is_checked_too(r):
+    if WINDOWS:
+        return "SKIP: an adoption takes minutes on the Windows job; the call is the same shell code"
+    root = source(r)
+    d = adopted_project(r, NAME + "adopted")
+    up = ("--update", "--mode", "marathon")
+    quiet = run_install(r, root, d, *up, "--no-check", env=env_for(r)[0])
+    expect(quiet.returncode == 0, "update --no-check failed: " + quiet.stdout[-500:] + quiet.stderr[-500:])
+    lines = [ln for ln in quiet.stdout.splitlines() if "UPDATE CHECK" in ln]
+    expect(len(lines) == 1 and lines[0].startswith("UPDATE CHECK: not run (--no-check)"), "skipped and said: %r" % lines)
+    expect("Updated the kit in" in quiet.stdout, "the adoption's update ran: " + quiet.stdout[-500:])
+    before = state(r, d)
+    e, tmp = env_for(r)
+    out = run_install(r, root, d, *up, env=e)
+    expect(out.returncode == 0, "update failed: " + out.stdout[-500:] + out.stderr[-500:])
+    lines = [ln for ln in out.stdout.splitlines() if ln.startswith("UPDATE CHECK")]
+    expect(lines == ["UPDATE CHECK: PASS (Kit smoke, Kit syntax, Design lint)"], "an adopted project gets the checks: %r %s" % (lines, out.stdout[-900:]))
+    expect(out.stdout.index("UPDATE CHECK") > out.stdout.index("Updated the kit in"), "after the adoption's update")
+    # --no-check is the installer's here: what lib/adopt.sh says and does is the same with and without it
+    expect(checks_cut(out.stdout) == checks_cut(quiet.stdout) and out.stderr == quiet.stderr,
+           "the adoption's own output differs with --no-check: %r / %r" % (checks_cut(quiet.stdout)[-6:], checks_cut(out.stdout)[-6:]))
+    expect(out.stdout.count("Updated the kit in") == 1, "said once")
+    after = state(r, d)
+    expect(after == before, "the checks changed nothing: %s" % differing(before, after))
+    expect(not list(tmp.iterdir()), "nothing is left in the temporary folder: %s" % [p.name for p in tmp.iterdir()])
+    for i in range(2):
+        (d / ("src/Screen%d.tsx" % i)).write_text('export const S%d = () => <div className="bg-stone-400 text-emerald-900">x</div>;\n' % i,
+                                                 encoding="utf-8", newline="\n")
+    bad = run_install(r, root, d, *up, env=env_for(r)[0])
+    expect(bad.returncode == 0, "the update ends 0: %s %s" % (bad.returncode, bad.stdout[-500:] + bad.stderr[-500:]))
+    expect(FAIL_LINE + "Design lint" in bad.stdout, "the step is named: " + bad.stdout[-1200:])
+    lint = bad.stdout.split(FAIL_LINE + "Design lint", 1)[1]
+    expect(re.search(r"src/Screen\d\.tsx", lint) and FIX in lint, "the file is named, and what to do: " + lint[:600])
+    return "PASS when clean, Design lint named, --no-check said, the adoption's output the same"
+
+
+def adopt_stubbed(r):
+    """A kit whose lib/adopt.sh is the stub, and a folder that says it was adopted."""
+    if "adopt" not in CACHE:
+        root = r.scratch / "src-adopt-stub"
+        shutil.copytree(source(r), root)
+        (root / "kit/.uak/bin/lib/adopt.sh").write_text(ADOPT_STUB, encoding="utf-8", newline="\n")
+        CACHE["adopt"] = root
+    return CACHE["adopt"]
+
+
+def the_adoption_gets_its_own_arguments(r):
+    if WINDOWS:
+        return "SKIP: the same shell code as on Linux and macOS; kept off the Windows job for its seconds"
+    root = adopt_stubbed(r)
+    d = project(r, NAME + "handed")
+    (d / ".uak").mkdir()
+    (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+    args = r.scratch / "adopt-args.txt"
+    env = {"UAK_TEST_ADOPT_ARGS": str(args)}
+    out = run_install(r, root, d, "--harness", "claude", "--update", "--no-check", env=env_for(r, env)[0])
+    got = args.read_text(encoding="utf-8").splitlines() if args.exists() else None
+    expect(out.returncode == 0 and got is not None, "the adoption's update was called: %s %s" % (out.returncode, out.stdout[-300:] + out.stderr[-300:]))
+    expect(got == ["--adopt", "--harness", "claude", "--update", str(d)], "its arguments, without the installer's --no-check: %r" % got)
+    lines = [ln for ln in out.stdout.splitlines() if "UPDATE CHECK" in ln]
+    expect(len(lines) == 1 and lines[0].startswith("UPDATE CHECK: not run (--no-check)"), "skipped and said: %r" % lines)
+    expect(out.stdout.count("adopt stub: done") == 1 and out.stdout.index("adopt stub: done") < out.stdout.index("UPDATE CHECK"), "its output once, first")
+    # the adoption's exit code is the installer's, and a failed one gets no check and no line about one
+    fail = run_install(r, root, d, "--update", env=env_for(r, dict(env, UAK_TEST_ADOPT_MODE="fail"))[0])
+    expect(fail.returncode == 7 and "UPDATE CHECK" not in fail.stdout + fail.stderr and fail.stderr.count("adopt stub: refused") == 1,
+           "a refused adoption update: its code, its line once, no check: %s %r %r" % (fail.returncode, fail.stdout[-200:], fail.stderr[-200:]))
+    # a first adoption is lib/adopt.sh's alone: --no-check is its own option there (the project's own check), no update check
+    fresh = project(r, NAME + "fresh")
+    one = run_install(r, root, fresh, "--adopt", "--no-check", env=env_for(r, env)[0])
+    expect(one.returncode == 0 and args.read_text(encoding="utf-8").splitlines() == ["--adopt", "--no-check", str(fresh)],
+           "an adoption gets --no-check as before: %r" % args.read_text(encoding="utf-8"))
+    expect("UPDATE CHECK" not in one.stdout + one.stderr, "an adoption runs no update check")
+    # a stop reaches the adoption: it ends as it chooses to, and the installer ends with its code
+    e = r.env.copy()
+    e.update(env_for(r, dict(env, UAK_TEST_ADOPT_MODE="wait"))[0])
+    pidfile, sig = Path(str(args) + ".pid"), Path(str(args) + ".sig")
+    p = subprocess.Popen([r.bash, str(root / "install.sh"), "--update", str(d)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=e,
+                         stdin=subprocess.DEVNULL)
+    try:
+        end = time.monotonic() + 60
+        while not (pidfile.exists() and pidfile.read_text().strip()) and time.monotonic() < end and p.poll() is None:
+            time.sleep(0.1)
+        expect(pidfile.exists(), "the adoption started")
+        stub = int(pidfile.read_text().strip())
+        t0 = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        text = p.communicate(timeout=20)[0].decode("utf-8", "replace")
+    finally:
+        if p.poll() is None:
+            p.kill()
+    expect(sig.exists() and p.returncode == 130, "the stop reached the adoption and its code is the installer's: %s %s" % (p.returncode, text[-300:]))
+    expect(time.monotonic() - t0 < 10 and not alive(stub), "at once, and the adoption is not left running")
+    expect("UPDATE CHECK" not in text, "no check after a stopped adoption")
+    return "no --no-check handed on, exit code and stop passed through"
 
 
 def the_lists_are_the_kits_own(r):
@@ -328,7 +531,8 @@ def the_lists_are_the_kits_own(r):
 
 
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
-         a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own]
+         a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
+         the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
 ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)
 
