@@ -75,11 +75,11 @@ uc_end() { # uc_end PID: TERM, at most 10 s for it to end, then KILL (status 1):
   while uc_alive "$1" && [ "$_e" -lt 10 ]; do sleep 1; _e=$((_e + 1)); done
   ! uc_alive "$1" || { uc_kill "$1" KILL; return 1; }
 }
-uc_stop() { # the installer is stopped while a step runs: the step too, and nothing of it stays
+uc_stop() { # uc_stop STATUS: the installer is stopped while a step runs: the step too, and nothing of it stays; it ends with the signal's status
   uc_kill "$uc_dog"
   uc_end "$uc_pid" || printf '%s\n' "install.sh: a check of the update did not end within 10 s of the stop and was killed" >&2
   rm -rf "$uc_tmp"
-  exit 143
+  exit "${1:-143}"
 }
 uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded; say what a failure shows
   : > "$uc_tmp/out"; rm -f "$uc_tmp/late"
@@ -129,7 +129,7 @@ update_check() { # update_check DIR
   uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=
   uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
     uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
-  trap uc_stop INT TERM HUP
+  trap 'uc_stop 143' TERM; trap 'uc_stop 130' INT; trap 'uc_stop 129' HUP
   cat > "$uc_tmp/smoke.sh" <<'UAK_UPDATE_CHECK'
   set -eu
   for script in .uak/bin/uak .uak/bin/uak-coordination .uak/bin/guard .uak/bin/doctor .uak/bin/graph .uak/bin/loop .uak/bin/board .uak/bin/stats .uak/bin/up .uak/bin/demo .uak/bin/policy .uak/bin/secret-scan .uak/bin/wt .uak/bin/q .uak/bin/hook .uak/bin/tokens .uak/bin/map .uak/bin/cap .uak/bin/clock .uak/bin/skill .uak/bin/lib/*.sh .githooks/pre-commit; do
@@ -187,10 +187,10 @@ fi
 # exec'd: its exit code is the installer's, and a failed or refused update gets no check. `--no-check` is the installer's
 # option in an update (skip those checks) and is not handed on: inside lib/adopt.sh the same word means "skip the project's
 # own check", which belongs to an adoption. It runs in the background so that a stop reaches it at once (a shell runs its
-# trap only after a foreground command ends): TERM and INT are passed on as TERM (a background command ignores INT;
-# lib/adopt.sh ends the same way on both), HUP as HUP. A first adoption, and --help, are lib/adopt.sh's alone, as before.
+# trap only after a foreground command ends): TERM and INT are passed on as TERM (a Ctrl-C of the terminal reaches the
+# installer's group, not lib/adopt.sh's, which ends the same way on both), HUP as HUP. A first adoption, and --help, are lib/adopt.sh's alone, as before.
 # After the signal passed on, lib/adopt.sh has 10 s to end as it chooses to. Then it and every program it started (its
-# process group: it is launched under `set -m`, as the steps above; its shell alone on Git Bash) get KILL, one line says
+# process group: it is launched in a session of its own, see below; its shell alone on Git Bash) get KILL, one line says
 # so, and the installer ends with the status of the signal it was stopped by: a child that ignores TERM keeps nobody.
 if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   adopt_nc= adopt_skip=
@@ -210,10 +210,33 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   trap 'adopt_sig=143; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' TERM
   trap 'adopt_sig=130; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' INT
   trap 'adopt_sig=129; [ -z "$adopt_pid" ] || kill -HUP "$adopt_pid" 2>/dev/null || true' HUP
-  [ -z "$uc_grp" ] || set -m
-  bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
+  # Its own process group, to be killed whole, and no hang on a terminal. Under `set -m` (round 3) lib/adopt.sh was a
+  # BACKGROUND group of the terminal: with `stty tostop` its first line stopped it (SIGTTOU, state T) and this wait never
+  # ended (seen 2026-12-22). Ignoring TTOU in it is not enough: bash 3.2 (macOS) keeps that for itself and gives the
+  # programs it starts the default again (seen: one of them stopped at its first line). So it gets a SESSION of its own
+  # (Python's os.setsid: macOS has no `setsid` program, and lib/adopt.sh needs Python anyway): a process with no
+  # controlling terminal is never stopped for writing to one, and a session is a process group too. INT and QUIT, which a
+  # shell without job control sets to "ignored" for a background command, and the two signals Python ignores, are default
+  # again for it, as under `set -m`. With no such Python (lib/adopt.sh then refuses at once) and on Git Bash it is a plain
+  # background command of the installer's own group, which writes as the installer does; a stop then ends its shell alone.
+  adopt_py=
+  if [ -n "$uc_grp" ]; then
+    for a in python3 python; do
+      if "$a" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1; then adopt_py=$a; break; fi
+    done
+  fi
+  if [ -n "$adopt_py" ]; then
+    "$adopt_py" -I -c 'if 1:
+      import os, signal, sys
+      for name in ("SIGINT", "SIGQUIT", "SIGPIPE", "SIGXFSZ"):
+          if hasattr(signal, name): signal.signal(getattr(signal, name), signal.SIG_DFL)
+      try: os.setsid()
+      except OSError: pass
+      os.execvp(sys.argv[1], sys.argv[1:])' bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
+  else
+    bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
+  fi
   adopt_pid=$!
-  [ -z "$uc_grp" ] || set +m
   adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?
   # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code;
   # once a stop was passed on, for at most 10 s (counted here, a second at a time: bash 3.2 has no wait with a bound)
@@ -228,6 +251,16 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   done
   # its own exit code after a stop (127: it was read above already)
   if [ -n "$adopt_sig" ]; then adopt_w=0; wait "$adopt_pid" 2>/dev/null || adopt_w=$?; [ "$adopt_w" = 127 ] || adopt_rc=$adopt_w; fi
+  # lib/adopt.sh ended on the stop, but a program it had started can be left (a HUP ends a shell at once, its children
+  # live on): what is left of its process group gets TERM now and, if it is still there 10 s after the stop, KILL.
+  if [ -n "$adopt_sig" ] && [ -n "$uc_grp" ] && uc_alive "$adopt_pid"; then
+    uc_kill "$adopt_pid"
+    while uc_alive "$adopt_pid" && [ "$adopt_i" -lt 10 ]; do sleep 1; adopt_i=$((adopt_i + 1)); done
+    if uc_alive "$adopt_pid"; then
+      uc_kill "$adopt_pid" KILL
+      printf '%s\n' "install.sh: programs that the update of the adopted project had started were still running 10 s after the stop and were killed" >&2
+    fi
+  fi
   trap - INT TERM HUP
   [ "$adopt_rc" = 0 ] || exit "$adopt_rc"
   if [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && adopt_dir=$(cd "$adopt_tg" 2>/dev/null && pwd); then

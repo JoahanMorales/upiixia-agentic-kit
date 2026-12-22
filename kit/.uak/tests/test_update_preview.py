@@ -788,8 +788,9 @@ def on_a_terminal(cmd, e, tostop, limit, ready=None, keys=b""):
     """Run cmd as the foreground job of a terminal made for it (a pty, a new session: its process groups are this row's
     own), with TOSTOP set or not; once ready() is true, type keys. Returns its exit code (None: it had not ended at the
     limit), the seconds from the start (from the keys, when keys were typed), what the terminal showed, and the processes
-    found on the terminal at the end, as `ps` shows them. Every process on that terminal is then killed by pid and the
-    command reaped, whatever happened."""
+    found at the end, as `ps` shows them: those on the terminal and those the command started, down to the last one (a
+    program in a session of its own has no terminal). Each of them is then killed by pid and the command reaped, whatever
+    happened."""
     import fcntl
     import select
     import termios
@@ -817,10 +818,19 @@ def on_a_terminal(cmd, e, tostop, limit, ready=None, keys=b""):
     t0 = time.monotonic()
 
     def listed():
-        ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "tty=", "-o", "stat=", "-o", "args="], capture_output=True,
-                            text=True, errors="replace").stdout
-        rows = [ln.split(None, 3) for ln in ps.splitlines()]
-        return [(int(x[0]), x[2], x[3][:120]) for x in rows if len(x) == 4 and "/dev/" + x[1] == tty]
+        ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "ppid=", "-o", "tty=", "-o", "stat=", "-o", "args="],
+                            capture_output=True, text=True, errors="replace").stdout
+        rows = [ln.split(None, 4) for ln in ps.splitlines()]
+        rows = [x for x in rows if len(x) == 5 and x[0].isdigit() and x[1].isdigit()]
+        found = {int(x[0]) for x in rows if "/dev/" + x[2] == tty}
+        todo = [pid]
+        while todo:   # and whatever the command started, on the terminal or not
+            k = todo.pop()
+            for x in rows:
+                if int(x[1]) == k and int(x[0]) not in found | {pid}:
+                    found.add(int(x[0]))
+                    todo.append(int(x[0]))
+        return [(int(x[0]), x[3], x[4][:120]) for x in rows if int(x[0]) in found and (int(x[0]) != pid or rc is None)]
 
     def show(seconds):
         nonlocal got
@@ -1028,6 +1038,31 @@ def a_stopped_step_ends_with_the_signals_status(r):
     return "TERM, INT, HUP: " + ", ".join(got)
 
 
+def without_a_python_the_adoption_is_still_called(r):
+    """The session of its own is made with Python; where no Python answers (lib/adopt.sh then says so and refuses), the
+    installer still calls lib/adopt.sh, in its own group as before round 3, and its exit code is the installer's."""
+    if WINDOWS:
+        return "SKIP: no session is asked for on Git Bash"
+    root = adopt_stubbed(r)
+    d = project(r, NAME + "no python")
+    (d / ".uak").mkdir()
+    (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+    none = r.scratch / "no-python"
+    none.mkdir()
+    for name in ("python3", "python"):
+        (none / name).write_text("#!/bin/sh\nexit 49\n", encoding="utf-8", newline="\n")
+        (none / name).chmod(0o755)
+    args = r.scratch / "adopt-no-python.txt"
+    e = env_for(r, {"UAK_TEST_ADOPT_ARGS": str(args)})[0]
+    e["PATH"] = str(none) + os.pathsep + e["PATH"]
+    out = run_install(r, root, d, "--update", "--no-check", env=e)
+    expect(out.returncode == 0 and out.stdout.count("adopt stub: done") == 1 and args.exists(),
+           "lib/adopt.sh was called once and ended 0: %s %s" % (out.returncode, out.stdout[-300:] + out.stderr[-300:]))
+    fail = run_install(r, root, d, "--update", env=dict(e, UAK_TEST_ADOPT_MODE="fail"))
+    expect(fail.returncode == 7 and "UPDATE CHECK" not in fail.stdout + fail.stderr, "its refusal is the installer's: %s %s" % (fail.returncode, fail.stderr[-300:]))
+    return "called without a session, exit code passed through"
+
+
 # The parent of the canary row: it starts a `sleep 300` and the installer in its own process group, says what it sees and
 # waits for the row's word before it ends the sleep itself.
 CANARY = """import os, subprocess, sys, time
@@ -1109,6 +1144,7 @@ TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_
          a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step, a_group_is_never_named_by_nothing_0_or_1,
          an_adopted_update_ends_on_a_terminal_that_stops_background_output, ctrl_c_on_the_terminal_stops_the_adoption,
          a_hangup_leaves_nothing_of_the_adoption, a_stopped_step_ends_with_the_signals_status,
+         without_a_python_the_adoption_is_still_called,
          the_group_kill_never_reaches_the_installers_own_group]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
 ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 and 4 added none
