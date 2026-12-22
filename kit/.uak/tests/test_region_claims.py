@@ -45,6 +45,10 @@ UAK-222, a statement at the top of a file that gives a name its value (`PATH#NAM
   two_tasks_hold_two_constants_of_one_file  by name no overlap; the gate lands one beside the other; adjacent statements
   the_regions_of_the_kits_own_files_never_cross  every Python, shell and JS file of this repository: no two regions
                                             cross, every name resolves or is refused, a change in and next to a region
+UAK-382, what means a wrong span, not counts that grow with the kit:
+  growing_kit_files_need_no_new_bound       100 more names of each refused kind in a copy of a kit file stay green
+  a_wrong_span_everywhere_is_still_red      a copy of regions.py with every Python span one line too long is red
+  each_refusal_is_checked_by_the_other_reading  a name refused as twice, not first or also a function that is not: red
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
@@ -52,6 +56,7 @@ library only. Run: python3 kit/.uak/tests/test_region_claims.py [--case NAME].""
 import argparse
 import ast
 import concurrent.futures
+import functools
 import importlib.util
 import json
 import os
@@ -1444,11 +1449,11 @@ def two_tasks_hold_two_constants_of_one_file(r):
 REFUSAL_KINDS = (("twice", "is given a value more than once"), ("also a function", "is a function or a class"),
                  ("not the first name", "is given its value in the statement at"), ("end not certain", "cannot be told for certain"),
                  ("crosses a region", "share lines: it is no region"))
-# Bounds on the counts of the kit's own files (they change every day, so a window, not an exact number): constants may not
-# fall below, nor a kind of refusal rise above, the value measured on 2026-12-10 by more than 10 % (and 5 names): a span
-# that is wrong everywhere moves a count by far more (every Python constant one line too long: the names that cross rise
-# from 0 to hundreds, the constants fall by half).
-MEASURED = {"constants": 2701, "twice": 554, "also a function": 1, "not the first name": 245, "end not certain": 0, "crosses a region": 0}
+# UAK-382: no count of the kit's own files is compared with a number measured by hand. Each name refused as "twice", "not the
+# first name" or "also a function" is checked one by one against a reading of our own (`_refusal_problem`). The kinds that
+# mean a wrong reading keep a fixed bound that does not grow with the kit. "also a function": the kit's files hold 3 such
+# names (adopt.sh ad_names, start from, test_hook_session_start_clones.py kill_round).
+FIXED = {"also a function": 3, "end not certain": 0, "crosses a region": 0}
 JS_PARSE = r"""
 const acorn = require('internal/deps/acorn/acorn/dist/acorn');
 const items = JSON.parse(require('fs').readFileSync(0, 'utf8'));
@@ -1513,13 +1518,116 @@ def _bash_parses(bash, text):
     return done.returncode == 0
 
 
-def the_regions_of_the_kits_own_files_never_cross(r):
-    m = regions_module(r)
-    top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
-    root = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else r.package
-    listed = r.run([r.git, "-C", root.as_posix(), "-c", "core.quotePath=false", "ls-files", "-z"], allowed=None)
-    files = sorted(p for p in listed.stdout.split("\0") if p)
-    expect(files, "git ls-files lists the repository: %s" % listed.stderr)
+@functools.lru_cache(maxsize=4)
+def _python_tree(text):
+    return ast.parse(text.replace("\r\n", "\n"))
+
+
+@functools.lru_cache(maxsize=4)
+def _python_bindings(text):
+    """({name: [line of each value given to it at the top of the module]}, the functions and classes there), by `ast`."""
+    tree = _python_tree(text)
+    given, defs, todo = {}, set(), [(n, n.lineno) for n in tree.body]
+    while todo:
+        node, line = todo.pop()
+        line = getattr(node, "lineno", line)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            defs.add(node.name)
+            continue
+        if isinstance(node, (ast.Lambda, ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)):
+            continue
+        name = None
+        if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            name = node.id
+        elif isinstance(node, ast.alias) and node.name != "*":
+            name = node.asname or node.name.split(".")[0]
+        elif isinstance(node, ast.ExceptHandler) or type(node).__name__ in ("MatchAs", "MatchStar"):
+            name = node.name
+        elif type(node).__name__ == "MatchMapping":
+            name = node.rest
+        if name:
+            given.setdefault(name, []).append(line)
+        todo.extend((child, line) for child in ast.iter_child_nodes(node))
+    return given, defs
+
+
+def _places(words):
+    """[(first, last)] of every "line N" / "lines N-M" in words."""
+    return [(int(a), int(b or a)) for a, b in re.findall(r"lines? (\d+)(?:-(\d+))?", words)]
+
+
+def _refusal_problem(lang, text, name, kind, why):
+    """None when the file itself shows what the refusal says about name, else what it does not show. Python is read with
+    `ast`; shell and JavaScript by the text of the statements the refusal names. kind: a key of REFUSAL_KINDS."""
+    lines = text.replace("\r\n", "\n").split("\n")
+    given, defs = _python_bindings(text) if lang == "python" else ({}, set())
+    esc = re.escape(name)
+
+    def body(a, b):
+        comment = "#" if lang == "shell" else "//"
+        return "\n".join(x for x in lines[a - 1:b] if not x.lstrip().startswith(comment))
+
+    def values(a, b):
+        """How many times lines a-b give name a value."""
+        if lang == "python":
+            return sum(1 for k in given.get(name, []) if a <= k <= b)
+        if lang == "shell":
+            return len(re.findall(r"(?<![\w$.-])%s(?:\[[^\]\n]*\])?\+?=" % esc, body(a, b)))
+        text_ab = body(a, b)
+        found = len(re.findall(r"(?<![\w$.])%s[ \t]*(?:(?:\*\*|<<|>>>?|&&|\|\||\?\?|[-+*/%%&|^])?=(?![=>])|\+\+|--)"
+                               r"|(?:\+\+|--)[ \t]*%s(?![\w$])" % (esc, esc), text_ab))
+        declared = re.search(r"\b(?:const|let|var)\b", text_ab) and re.search(r"(?<![\w$.])%s(?![\w$])" % esc, text_ab)
+        return found or (1 if declared else 0)
+
+    if kind == "not the first name":
+        said = re.search(r"in the statement at (lines? [\d-]+), whose region is ([A-Za-z_$][\w$]*)", why)
+        if not said:
+            return "its sentence names no statement and no first name"
+        (a, b), first = _places(said.group(1))[0], said.group(2)
+        if first == name:
+            return "it is the first name of its statement"
+        if lang == "python":
+            for node in _python_tree(text).body:
+                if (node.lineno, node.end_lineno) == (a, b) and isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+                    targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+                    names = [x[2] for x in sorted((x.lineno, x.col_offset, x.id) for t in targets for x in ast.walk(t)
+                                                  if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store))]
+                    if names[:1] == [first] and name in names:
+                        return None
+            return "no assignment at lines %d-%d gives %s first and %s after it" % (a, b, first, name)
+        start = (r"[ \t]*(?:(?:readonly|export|declare|typeset)(?:[ \t]+[-+][A-Za-z]+)*[ \t]+)?" if lang == "shell" else
+                 r"(?:export[ \t]+)?(?:const|let|var)[ \t\n]+(?:[{\[][ \t\n,]*)?(?:\.\.\.)?(?:[\w$]+[ \t]*:[ \t]*)?")
+        head = re.match(start + r"([A-Za-z_$][\w$]*)", body(a, b))
+        later = values(a, b) if lang == "shell" else re.search(r"(?<![\w$.])%s(?![\w$])" % esc, body(a, b))
+        if head and head.group(1) == first and later:
+            return None
+        return "lines %d-%d are not a statement that gives %s first and %s after it" % (a, b, first, name)
+    places = _places(why.split("at the top of the file (", 1)[-1].split("): it is no region", 1)[0])
+    for a, b in set(places):
+        if values(a, b) < places.count((a, b)):
+            return "lines %d-%d give it no value of its own" % (a, b)
+    if kind == "twice":
+        return None if len(places) > 1 else "the file gives it a value only once"
+    if lang == "python":
+        defined = name in defs
+    elif lang == "shell":
+        defined = re.search(r"(?m)^[ \t]*(?:function[ \t]+%s(?![\w.:-])|%s[ \t]*\([ \t]*\))" % (esc, esc), text)
+    else:
+        defined = re.search(r"(?:\bfunction\b\*?|\bclass\b)[ \t]*%s(?![\w$])|\b(?:const|let|var)[ \t]+%s[ \t]*=[ \t]*"
+                            r"(?:async\b|function\b|\(|[\w$]+[ \t]*=>)" % (esc, esc), text)
+    return None if places and defined else "no function or class of that name has a value given to it too"
+
+
+def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=None):
+    """m, root, files: another finder and other files (the cases below); by default the kit's finder and every file of it."""
+    own = files is None
+    m = m or regions_module(r)
+    if own:
+        top = r.run([r.git, "-C", r.package.as_posix(), "rev-parse", "--show-toplevel"], allowed=None)
+        root = Path(top.stdout.strip()) if top.returncode == 0 and top.stdout.strip() else r.package
+        listed = r.run([r.git, "-C", root.as_posix(), "-c", "core.quotePath=false", "ls-files", "-z"], allowed=None)
+        files = sorted(p for p in listed.stdout.split("\0") if p)
+        expect(files, "git ls-files lists the repository: %s" % listed.stderr)
     bash = resolve_binary("bash")
     seen = regions = consts_n = changes = skipped = 0
     kinds = {k: 0 for k, _ in REFUSAL_KINDS}
@@ -1546,6 +1654,11 @@ def the_regions_of_the_kits_own_files_never_cross(r):
             hit = [k for k, words in REFUSAL_KINDS if words in why]
             expect(len(hit) == 1, "%s#%s is refused for none of the stated kinds (or two): %s" % (rel, n, why))
             kinds[hit[0]] += 1
+            if hit[0] in ("twice", "also a function", "not the first name"):
+                wrong = _refusal_problem(kind, text, n, hit[0], why)
+                at = _places(why) or [(0, 0)]
+                expect(wrong is None, "%s:%d: %s is refused as '%s', but %s: %s" % (rel, at[-1 if hit[0] == "also a function" else 0][0],
+                                                                                    n, hit[0], wrong, why))
         spans = sorted([(s, e, n, "def") for n, sp in regs.items() for s, e in sp] + [(s, e, n, "const") for n, sp in consts.items() for s, e in sp])
         for i, (s, e, n, k) in enumerate(spans):
             for s2, e2, n2, k2 in spans[i + 1:]:
@@ -1690,15 +1803,91 @@ def the_regions_of_the_kits_own_files_never_cross(r):
             errs = m.check_file(rel, text, edit(k), [n], [], "HACK-001")
             expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, k, n))
             changes += 1
-    consts_min = int(MEASURED["constants"] * 0.9)
-    expect(seen > 50 and consts_n >= consts_min, "the kit's constants fell: %d, bound %d (measured %d on 2026-12-10)" % (consts_n, consts_min, MEASURED["constants"]))
-    for k, _ in REFUSAL_KINDS:
-        top_k = int(MEASURED[k] * 1.1) + 5
-        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, bound %d (measured %d on 2026-12-10)" % (k, kinds[k], top_k, MEASURED[k]))
+    # The kit itself: enough files are read, and each language still has constants (every Python assignment is held or
+    # refused above, and each refusal is checked).
+    expect(not own or seen > 50 and all(by_lang.values()), "the kit's constants are gone: %d files, %s" % (seen, by_lang))
+    for k, top_k in sorted(FIXED.items()):
+        expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, the fixed bound is %d" % (k, kinds[k], top_k))
     return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
             "(%s); %d names refused: %s; %d changes (one constant and one definition a file, in, and next to by the other reading); "
             "%d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh, multi_sh,
                                       js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()), changes, skipped, root.name))
+
+
+def _copies(r, name, more=False):
+    """A directory with a copy of one kit file a language; more: each with 100 more names refused as "twice" and 100 as
+    "not the first name"."""
+    root = Path(tempfile.mkdtemp(prefix=name + "-", dir=r.scratch.as_posix()))
+    added = {"a.py": ".uak/bin/lib/design_prior.py", "a.sh": ".uak/bin/lib/config.sh", "a.js": ".uak/bin/lib/workspace.js"}
+    forms = {"a.py": "UAKT%d = 1\nUAKT%d = 2\nUAKA%d, UAKB%d = 1, 2\n", "a.sh": "UAKT%d=1\nUAKT%d=2\nUAKA%d=1 UAKB%d=2\n",
+             "a.js": "let uakT%d = 1;\nuakT%d = 2;\nconst uakA%d = 1, uakB%d = 2;\n"}
+    for rel, source in added.items():
+        data = (r.package / source).read_bytes()
+        if more:
+            data += b"\n" + "".join(forms[rel] % (i, i, i, i) for i in range(100)).encode("ascii")
+        write(root, rel, data)
+    return root, sorted(added)
+
+
+def _red(check):
+    """The sentence check fails with, or "" when it passes."""
+    try:
+        check()
+    except Failure as exc:
+        return str(exc)
+    return ""
+
+
+def growing_kit_files_need_no_new_bound(r):
+    counts = []
+    for more in (False, True):
+        root, files = _copies(r, "grow", more)
+        out = the_regions_of_the_kits_own_files_never_cross(r, root=root, files=files)
+        counts.append([int(x) for x in re.search(r"refused: twice (\d+), also a function \d+, not the first name (\d+)", out).groups()])
+    grown = [b - a for a, b in zip(*counts)]
+    expect(grown == [300, 300], "100 more names of each kind in each of 3 files are refused, and checked: %s" % counts)
+    return "twice and not the first name grew by %d and %d, still green" % tuple(grown)
+
+
+def a_wrong_span_everywhere_is_still_red(r):
+    source = (r.package / ".uak/bin/lib/regions.py").read_text(encoding="utf-8")
+    old = 'give(first, "const", a, b, start)'
+    expect(source.count(old) == 1, "the line this case changes is in regions.py once: %d" % source.count(old))
+    copy = r.scratch / "regions_one_line_too_long.py"
+    copy.write_bytes(source.replace(old, 'give(first, "const", a, b + 1, start)').encode("utf-8"))
+    spec = importlib.util.spec_from_file_location("uak_regions_wrong", copy)
+    wrong = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(wrong)
+    root, files = _copies(r, "wrong")
+    said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, m=wrong, root=root, files=files))
+    expect("the kit says lines" in said or "'crosses a region' rose" in said or ") cross" in said, "every Python span one line too long: %r" % said)
+    return "red: %s" % said[:120]
+
+
+def each_refusal_is_checked_by_the_other_reading(r):
+    """A finder that refuses a name the file gives a value once, or first, fails with the file and the line."""
+    real = regions_module(r)
+    texts = {"a.py": "ONE = 1\nTWO = 2\n", "a.sh": "ONE=1\nTWO=2\n", "a.js": "const ONE = 1;\nconst TWO = 2;\n"}
+    lies = {"twice": "TWO is given a value more than once at the top of the file (line 1, line 2): it is no region",
+            "not the first name": "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE",
+            "also a function": "TWO is a function or a class (line 1) and is also given a value at the top of the file (line 2): "
+                               "it is no region"}
+    root = Path(tempfile.mkdtemp(prefix="lies-", dir=r.scratch.as_posix()))
+    for rel, text in texts.items():
+        write(root, rel, text)
+        for kind, why in lies.items():
+            class Liar:
+                def __getattr__(self, attr):
+                    return getattr(real, attr)
+
+                def top_statements(self, path, source):
+                    consts, refused = real.top_statements(path, source)
+                    consts.pop("TWO")
+                    return consts, dict(refused, TWO=why)
+            said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, m=Liar(), root=root, files=[rel]))
+            line = 1 if kind != "also a function" else 2
+            expect("%s:%d: TWO is refused as '%s', but " % (rel, line, kind) in said, "%s, %s: %r" % (rel, kind, said))
+    return "%d false refusals red, each with its file and line" % (len(texts) * len(lies))
 
 
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
@@ -1720,6 +1909,9 @@ TESTS += [a_constant_is_a_region, a_table_of_many_lines_is_one_region, a_name_gi
 NEEDS.update({"a_constant_is_a_region": (), "a_table_of_many_lines_is_one_region": (), "a_name_given_twice_is_refused": (),
               "a_loose_line_is_still_nobodys": (), "two_tasks_hold_two_constants_of_one_file": (),
               "the_regions_of_the_kits_own_files_never_cross": ()})
+TESTS += [growing_kit_files_need_no_new_bound, a_wrong_span_everywhere_is_still_red, each_refusal_is_checked_by_the_other_reading]
+NEEDS.update({"growing_kit_files_need_no_new_bound": (), "a_wrong_span_everywhere_is_still_red": (),
+              "each_refusal_is_checked_by_the_other_reading": ()})
 
 
 def rmtree(path):
