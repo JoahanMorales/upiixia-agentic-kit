@@ -13,12 +13,14 @@ claims holds none of the identity yet or the one there was written more than 20 
 Second amend of that day: also when claims says the identity is away (`uak away`), whatever the age of its mark there.
 Third amend: `inbox --ack` with the remote out of reach acknowledges nothing and fails as on main (it shows the messages of
 the last fetch): a mark stays on the machine only when claims was read in that same command.
+Fourth amend: the mark on claims only goes forward, field by field (the higher Last, the later Updated of the two marks).
 The rows that say "as on main" run the same story on the engine of origin/main (MAIN, from this repository's history)
 and compare. The cases written before the amend start with a mark on claims a few seconds old (Box.prime).
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
 import argparse
 import io
 import os
+import random
 import subprocess
 import tarfile
 import tempfile
@@ -59,6 +61,9 @@ NOT_ON_WINDOWS = {
     "a_handover_is_refused_39_minutes_after_a_local_ack": STORY_REASON,
     "an_ack_offline_is_no_ack_as_on_main": STORY_REASON,
     "an_ack_of_everything_publishes_a_newer_local_mark": STORY_REASON,
+    "a_carried_mark_never_makes_the_owner_look_offline": STORY_REASON,
+    "each_field_of_the_mark_only_goes_forward": STORY_REASON,
+    "generated_stories_never_move_the_mark_backwards": STORY_REASON,
     "a_second_clone_shows_what_the_first_never_showed": STORY_REASON,
     "ten_acks_in_an_hour_are_three_commits": STORY_REASON,
     "two_clones_never_move_the_mark_backwards": STORY_REASON,
@@ -175,6 +180,11 @@ class Box:
         """The Last number of the identity's mark on claims (-1: no mark there)."""
         text = self.on_claims("inbox/read/%s.md" % agent)
         found = [l[6:] for l in text.splitlines() if l.startswith("Last: ")]
+        return int(found[0]) if found else -1
+
+    def updated(self, agent="agent-1"):
+        """The Updated number of the identity's mark on claims (-1: none)."""
+        found = [l[9:] for l in self.on_claims("inbox/read/%s.md" % agent).splitlines() if l.startswith("Updated: ")]
         return int(found[0]) if found else -1
 
     def mark(self, machine=0, agent="agent-1"):
@@ -510,6 +520,8 @@ def the_cli_row_says_when_the_mark_reaches_claims(r):
            "the row says what `--ack` does with the remote out of reach: " + row)
     expect("the choice of a reviewer" in row and "`online`" in row and "on a second machine that uses the same name" in row,
            "the row says what else can be 20 minutes behind, and which ack is not refused: " + row)
+    expect("with nothing unread publishes nothing" in row and "count from the last `--ack` that read a message" in row and "never goes back" in row,
+           "the row says which ack publishes nothing, what the 40 minutes count from and that the mark only goes forward: " + row)
     expect("never lost" not in row, "the row promises nothing the second clone of an identity that acked offline cannot keep: " + row)
     expect("64 KB" in row and "200 characters" in row and "a folder" in row, "the row names the bounds of the mark file: " + row)
     return "row"
@@ -754,7 +766,7 @@ def away_story(r, name):
 def stories(r, kind):
     """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
     if kind not in STORIES:
-        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story, "offline": offline_story}[kind]
+        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story, "offline": offline_story, "carry": carry_story}[kind]
         try:
             m = main_engine(r)
             STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
@@ -920,6 +932,193 @@ def an_ack_of_everything_publishes_a_newer_local_mark(r):
     return "written"
 
 
+def carry_story(r, name):
+    """The fourth review's sequences, in minutes; one message per ack (UAK_INBOX_MAX=1) stands for its more than 15
+    unread. A and B are two clones of agent-1, agent-2 a sibling. 1 A acks #1; 10 A acks #2 and #3, kept there; 65 B, which
+    never saw them, acks one message; 66 A runs `learn`, a write that records no presence; 71 the sibling asks for the
+    claim. Then 75 A acks two more, kept there; 80 B says `away`; 81 B acks one; 81:20 A runs `learn`; 82 the sibling."""
+    b = Box(r, name, messages=0, prime=False, lease=4 * 3600)
+    t0, s, n = b.clock, {"box": b, "marks": []}, [0]
+    def at(minutes, clone, *args, **kw):
+        out = b.uak(*args, machine=clone, now=t0 + int(minutes * 60), env={"UAK_INBOX_MAX": "1"}, **kw)
+        s["marks"].append((minutes, b.last(), b.updated() - t0))
+        return out
+    def say(minutes, count):
+        for _ in range(count):
+            n[0] += 1
+            b.say("note %d by name at src/one.txt" % n[0], to="agent-1", now=t0 + int(minutes * 60))
+    def ask(key, minutes):
+        s["handover_" + key] = flat(b, b.uak("handover", "HACK-001", "--to", "agent-2", agent="agent-2", cwd=b.f.worktrees[1], now=t0 + minutes * 60, allowed=None))
+        s["owner_" + key] = [l for l in b.f.show("claims/HACK-001.md").splitlines() if l.startswith("Owner: ")]
+    say(0.5, 1)
+    at(1, 0, "inbox", "--ack")
+    say(2, 2)
+    at(10, 0, "inbox", "--ack")
+    at(10.1, 0, "inbox", "--ack")
+    s["kept"] = b.mark_text()
+    say(11, 1)
+    at(65, 1, "inbox", "--ack")
+    at(66, 0, "learn", "the value file is read once at the start", "--path", "src/one.txt")
+    ask("silent", 71)
+    say(72, 3)
+    at(75, 0, "inbox", "--ack")
+    at(75.1, 0, "inbox", "--ack")
+    at(80, 1, "away")
+    at(81, 1, "inbox", "--ack")
+    at(81 + 1 / 3, 0, "learn", "the second file is read after the first", "--path", "src/two.txt")
+    ask("away", 82)
+    return s
+
+
+def a_carried_mark_never_makes_the_owner_look_offline(r):
+    new, main = stories(r, "carry")
+    expect("Last: 3" in new["kept"].splitlines(), "A keeps #2 and #3 on its machine: " + new["kept"])
+    for (before, after) in zip(new["marks"], new["marks"][1:]):
+        expect(after[1] >= before[1] and after[2] >= before[2], "the mark on claims (minute, Last, Updated) went backwards: %r" % new["marks"])
+    for key, what in (("silent", "6 minutes after the last ack"), ("away", "a minute after the ack that followed `away`")):
+        expect(new["handover_" + key].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["handover_" + key] and new["owner_" + key] == ["Owner: agent-1"],
+               "%s a sibling's handover is refused: %r %s, marks %r" % (what, new["owner_" + key], new["handover_" + key], new["marks"]))
+        expect(main is None or new["handover_" + key] == main["handover_" + key], "the same answer as main:\n%s\nmain:\n%s" % (new["handover_" + key], (main or {}).get("handover_" + key)))
+    return "refused on both engines" if main else "refused (not compared with main's engine)"
+
+
+# The engine's own functions (msg_inbox_run, msg_ack_mutate, msg_mark_local) over a folder that stands for claims, with
+# no Git and no network: a transaction is the ack's mutation, then the carry when something changed, as lib/tx.sh's
+# mutate does. One line of input is one step; after each one the mark on claims is printed.
+DRIVER = r"""
+U=$1; TX=$2; ROOTS=$3; UAK_BIN=$U/.uak/bin
+for lib in core cache tx messages; do . "$UAK_BIN/lib/$lib.sh"; done
+set +e
+HUMAN= AGENT=agent-1 REMOTE=origin BASE=main CMD=inbox HAS_REMOTE=yes TMP_BASE=$ROOTS TXROOT=$ROOTS/tx FULL=yes UAK_DEDUPE=off
+unset UAK_JSON_META
+mark=$TX/inbox/read/agent-1.md
+fresh_state() { :; }
+state() { cat "$mark" "$TX"/claims/*.md 2>/dev/null; }
+transaction() { local was=; was=$(state); msg_ack_mutate; [ "$was" = "$(state)" ] || msg_ack_mutate carry; }
+while read -r what clone NOW a b; do
+  ROOT=$ROOTS/$clone; got=
+  case "$what" in
+    new) rm -rf "$TX" "$ROOTS"/*/.git/uak-inbox-read; mkdir -p "$TX/inbox/read" "$TX/claims" "$TX/meta/agents" "$TX/tasks"
+      printf '# log
+' > "$TX/inbox/log.md"; printf 'ID: HACK-001
+Owner: agent-1
+Thread-Read: 0
+' > "$TX/claims/HACK-001.md";;
+    say) printf -- '- %s | %s | agent-2 | %s | request | - | a line
+' "$a" "$NOW" "$b" >> "$TX/inbox/log.md";;
+    take) printf 'ID: HACK-002
+Owner: agent-1
+Thread-Read: 0
+' > "$TX/claims/HACK-002.md";;
+    ack) MSG_ACK=yes MSG_MODE=$b UAK_INBOX_MAX=$a; got=$(msg_inbox_run 2>&1 | sed -n 's/^INBOX_ACK up to #//p');;
+    write) msg_ack_mutate carry;;
+    away) printf 'Agent: agent-1
+Session-Ended: %s
+' "$NOW" > "$TX/meta/agents/agent-1.md"; msg_ack_mutate carry;;
+    claims) printf 'Agent: agent-1
+Last: %s
+%s' "$a" "${b:+Updated: $b
+}" > "$mark";;
+    local) mkdir -p "$ROOT/.git/uak-inbox-read"; printf 'Agent: agent-1
+Last: %s
+Updated: %s
+' "$a" "$b" > "$ROOT/.git/uak-inbox-read/agent-1";;
+  esac
+  last=$(field "$mark" Last); at=$(field "$mark" Updated)
+  printf '%s %s %s
+' "${last:--1}" "${at:--1}" "${got:--}"
+done
+"""
+
+
+def drive(r, steps):
+    """The steps (tuples) through the engine's functions: one (Last, Updated, acked up to) per step."""
+    drive.count = getattr(drive, "count", 0) + 1
+    base = r.scratch / ("drive-%d" % drive.count)
+    for d in ("A", "B", "tx"):
+        (base / "roots" / d).mkdir(parents=True)
+    for d in ("A", "B"):
+        r.g(base / "roots" / d, "init", "-q")
+    text = "".join(" ".join(str(x) for x in step) + "\n" for step in steps)
+    done = subprocess.run([r.bash, "-c", DRIVER, "_", r.package.as_posix(), (base / "claims").as_posix(), (base / "roots").as_posix()],
+                          input=text.encode(), env=dict(r.env, LC_ALL="C"), cwd=str(base), stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    lines = [l.split() for l in done.stdout.decode().splitlines()]
+    expect(len(lines) == len(steps) and all(len(l) == 3 for l in lines), "the driver answered %d of %d steps: %r %s"
+           % (len(lines), len(steps), lines[-3:], done.stderr.decode("utf-8", "replace")[-600:]))
+    expect(done.stderr == b"", "no error of the shell: " + done.stderr.decode("utf-8", "replace")[:600])
+    return [(int(l[0]), int(l[1]), int(l[2]) if l[2] != "-" else None) for l in lines]
+
+
+def each_field_of_the_mark_only_goes_forward(r):
+    """What a write that carries leaves on claims, for each pair of marks: the higher Last and the later Updated; an
+    Updated over 5 minutes ahead of the command's clock is not taken from the machine, one less ahead counts as now."""
+    now = 2000000
+    table = [("the machine's mark is newer in both", (3, now - 900), (5, now - 60), (5, now - 60)),
+             ("higher Last, older Updated (the fourth review)", (3, now - 60), (5, now - 900), (5, now - 60)),
+             ("lower Last, later Updated", (5, now - 900), (3, now - 60), (5, now - 60)),
+             ("older in both", (5, now - 60), (3, now - 900), (5, now - 60)),
+             ("an Updated far in the future is not taken", (3, now - 60), (5, now + 301), (5, now - 60)),
+             ("nor when it is all the machine has newer", (5, now - 60), (3, now + 5000), (5, now - 60)),
+             ("5 minutes ahead counts as now", (3, now - 60), (5, now + 300), (5, now)),
+             ("the later Updated of another machine's clock stays", (3, now + 200), (5, now - 60), (5, now + 200)),
+             ("claims' mark has no Updated", (3, ""), (5, now - 60), (5, now - 60)),
+             ("neither has one to take", (3, ""), (5, now + 5000), (5, now))]
+    steps = []
+    for _, claims, local, _ in table:
+        steps += [("new", "A", now)] + [("say", "A", now - 1000, i + 1, "agent:agent-1") for i in range(5)]
+        steps += [("claims", "A", now) + claims, ("local", "A", now) + local, ("write", "A", now)]
+    got = drive(r, steps)[8::9]
+    wrong = ["%s: claims %r, machine %r: %r, not %r" % (t[0], t[1], t[2], g[:2], t[3]) for t, g in zip(table, got) if g[:2] != t[3]]
+    expect(not wrong, "; ".join(wrong))
+    return "%d pairs of marks" % len(table)
+
+
+def generated_stories_never_move_the_mark_backwards(r):
+    """60 generated stories of two clones of one name (the second's clock up to 4 minutes off) and a sibling that writes to
+    them: neither field of the mark on claims ever goes down, and claims is never more than 20 minutes behind an ack that
+    read something, which is what the 40 minutes of a sibling's handover stand on."""
+    rng, steps, story = random.Random(442), [], []
+    for n in range(60):
+        now, number, taken = 2000000, 0, False
+        skew = {"A": 0, "B": rng.choice((0, 0, -240, 240))}
+        def add(what, clone, *rest):
+            steps.append((what, clone, now + skew[clone]) + rest)
+            story.append(n)
+        add("new", "A")
+        for _ in range(20):
+            now += rng.choice((5, 40, 40, 120, 300, 300, 700, 1100, 1300))
+            clone, kind = rng.choice("AB"), rng.random()
+            if kind < 0.30 or number == 0:
+                for _ in range(rng.choice((1, 2, 4))):
+                    number += 1
+                    add("say", "A", number, rng.choice(("agent:agent-1", "agent:agent-1", "task:HACK-001", "task:HACK-002")))
+            elif kind < 0.72:
+                add("ack", clone, rng.choice((1, 1, 2, 15)), "all" if rng.random() < 0.1 else "unread")
+            elif kind < 0.90:
+                add("write", clone)
+            elif kind < 0.96 or taken:
+                add("away", clone)
+            else:
+                taken = True
+                add("take", "A")
+    got = drive(r, steps)
+    kept = carried = 0
+    for i, (step, state) in enumerate(zip(steps, got)):
+        if step[0] == "new":
+            owed, prev = -1, (-1, -1, None)
+        back = state[0] < prev[0] or state[1] < prev[1]
+        if step[0] == "ack" and state[2] is not None and (step[4] == "unread"):
+            owed = max(owed, step[2] - 1200)
+            kept += state[:2] == prev[:2]
+        carried += step[0] == "write" and state[:2] != prev[:2]
+        if back or state[1] < owed:
+            told = ["%s -> %r" % (" ".join(map(str, steps[j])), got[j]) for j in range(i + 1) if story[j] == story[i]]
+            expect(False, "%s. story %d, the last step: %s, all: %r" % ("the mark on claims went backwards" if back else "claims is more than 20 minutes behind an ack", story[i], told[-2:], told))
+        prev = state
+    expect(kept > 40 and carried > 20, "the stories keep marks and carry them: %d kept, %d carried" % (kept, carried))
+    return "60 stories, %d steps, %d acks kept on a machine, %d carried by a write" % (len(steps), kept, carried)
+
+
 def second_clone_story(r, name):
     """An identity's first ack ever on one clone; then a broadcast; eight hours later ANOTHER clone of that identity."""
     b = Box(r, name, messages=0, prime=False)
@@ -971,13 +1170,13 @@ def ten_acks_in_an_hour_are_three_commits(r):
 
 
 def two_clones_never_move_the_mark_backwards(r):
-    """Two clones of one identity ack and write in each order: the Last on claims never goes down."""
+    """Two clones of one identity ack and write in each order: neither Last nor Updated on claims ever goes down."""
     b = Box(r, "mark-two-clones", prime=False)
     t0, seen = b.clock, []
     def step(what, clone, *args, at, commits=None):
         out = b.uak(*args, machine=clone, now=t0 + at)
-        seen.append((what, b.last()))
-        expect(len(seen) < 2 or seen[-1][1] >= seen[-2][1], "the mark on claims went backwards: %r" % seen)
+        seen.append((what, b.last(), b.updated()))
+        expect(len(seen) < 2 or (seen[-1][1] >= seen[-2][1] and seen[-1][2] >= seen[-2][2]), "the mark on claims went backwards: %r" % seen)
         expect(commits is None or b.git["commit"] == commits, "%s: %s commit(s) expected, %r" % (what, commits, b.git))
         return out
     step("A acks first (ever)", 0, "inbox", "--ack", at=100, commits=1)                 # claims 2
@@ -1079,7 +1278,8 @@ TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older
          a_reading_agent_keeps_its_claim_as_on_main, the_sender_is_told_what_main_tells,
          an_ack_is_written_when_the_mark_on_claims_is_old, an_ack_after_away_brings_the_agent_back_as_on_main,
          a_handover_is_refused_39_minutes_after_a_local_ack, an_ack_offline_is_no_ack_as_on_main,
-         an_ack_of_everything_publishes_a_newer_local_mark, a_second_clone_shows_what_the_first_never_showed,
+         an_ack_of_everything_publishes_a_newer_local_mark, a_carried_mark_never_makes_the_owner_look_offline,
+         each_field_of_the_mark_only_goes_forward, generated_stories_never_move_the_mark_backwards, a_second_clone_shows_what_the_first_never_showed,
          ten_acks_in_an_hour_are_three_commits, two_clones_never_move_the_mark_backwards,
          a_mark_file_out_of_bounds_is_no_mark]
 
