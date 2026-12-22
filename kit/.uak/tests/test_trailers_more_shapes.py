@@ -747,6 +747,19 @@ def floods():
     }
 
 
+MIXES = [".,", ". ,", ".:", "!. "]
+
+
+def mixed(mix, size):
+    """A run of mixed punctuation where each new reading meets it, about size bytes of it: main's patterns that are tied to
+    the end of a string cost the square of such a run. The places: a second identity, a fold, a decorated line."""
+    run = lambda n: mix * (n // len(mix))
+    many = lambda line, one: line * max(1, size // one)
+    return {"a second identity": many(ANA + ", b@y" + run(min(size, 65000)) + "x\n", 65000),
+            "folds": many(K + "Ana\n" + (" b@y" + run(90) + "x\n") * 19 + "\n", 1800),
+            "decorated lines": many("Generated\twith a" + run(1000) + "x\n", 1000)}
+
+
 def a_whole_text_costs_no_more_than_on_main(r):
     """The new readings share one budget for the whole text, so many lines do not add up: at most 1 s of CPU over main's
     program on the same input, through the commit-msg hook, the pre-push hook, `range` and the guard. A tool's trailer that
@@ -777,6 +790,21 @@ def a_whole_text_costs_no_more_than_on_main(r):
             continue              # the megabytes say how the program grows, which is the same there, and take minutes
         path = put(r.scratch / "msgs" / "flood.txt", "a subject\n\n" + flood + "\n" + AI + "\n")
         row("commit-msg, " + name, lambda where, kit: cpu(r, [r.bash, where / ".uak/githooks/commit-msg", path], where), refused)
+    for mix in MIXES:
+        for size, label in ((65000, "64 KB"), (5000000, "5 MB")):
+            for place, flood in mixed(mix, size).items():
+                if os.name == "nt" and size > 65000:
+                    continue
+                path = put(r.scratch / "msgs" / "flood.txt", "a subject\n\n" + flood + "\n" + AI + "\n")
+                row("commit-msg, %s of %r in %s" % (label, mix, place), lambda where, kit: cpu(r, [r.bash, where / ".uak/githooks/commit-msg", path], where), refused)
+        # Twice the run is about twice the time, not four times (0.05 s for the clock's own grain).
+        for place in mixed(mix, 65000):
+            took = []
+            for size in (32500, 65000):
+                path = put(r.scratch / "msgs" / "flood.txt", "a subject\n\n" + mixed(mix, size)[place])
+                took.append(min(cpu(r, [r.bash, repo / ".uak/githooks/commit-msg", path], repo)[3] for _ in range(3)))
+            if took[1] > 2.4 * took[0] + 0.05:
+                slow.append("%r in %s: 32 KB %.2f s, 64 KB %.2f s" % (mix, place, took[0], took[1]))
     # 200 commits of 25 KB: the oldest holds the tool's trailer, so git log gives it last.
     zero = "0" * 40
     body = "\n" + (K + ">" * 1000 + "\n") * 25
@@ -806,6 +834,13 @@ def a_whole_text_costs_no_more_than_on_main(r):
     row("guard, commit -F - of 1,000 lines", guard("git commit -F - <<'EOF'\nfix\n\n" + flood + AI + "\nEOF"), blocked)
     row("guard, four files", guard("git commit" + "".join(" -F m%d.txt" % i for i in range(4))), blocked)
     row("guard, a text and four files", guard("git commit -F - " + "".join(" -F m%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + flood[:100000] + "\nEOF"), blocked)
+    for mix in MIXES:
+        rows = ("Generated\twith a" + mix * (1000 // len(mix)) + "x\n") * 70
+        for i in range(4):
+            for where in (old, repo):
+                put(where / ("d%d.txt" % i), "a subject\n\n" + rows + (AI + "\n" if i == 3 else ""))
+        prose = "a line of an ordinary long message, sixty bytes of plain words\n" * 14000 + rows
+        row("guard, 900 KB and four files of %r" % mix, guard("git commit -F - " + "".join(" -F d%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + prose + "EOF"), blocked)
     expect(not slow, "over 1 s more than main: " + ", ".join(slow))
     return ", ".join(said)
 
@@ -862,9 +897,106 @@ def the_budget_is_one_for_the_whole_text(r):
     lines = "".join("%s %s %s %s\n" % (x, head(r, repo, x), x, zero) for x in ("refs/heads/f", "refs/heads/g"))
     out = raw(r, [r.bash, lib(r), "pre-push"], repo, stdin=lines.encode())
     said = out.stderr.decode("utf-8", "replace")
-    expect(out.returncode == 1 and "  %s line 3: %s\n" % (sha, SECOND[0]) in said and "among those being pushed" in said and "refs/heads/" not in said,
+    expect(out.returncode == 1 and "  %s line 3: %s\n" % (sha, SECOND[0]) in said and "brought by a ref that was not worked out" in said and "refs/heads/" not in said,
            "the line of the first look: rc %d %s" % (out.returncode, said[-600:]))
     return "%d lines within and after the budget, folds, decorated lines, 9,000 plain lines, four pushes" % (2 * k)
+
+
+def a_piece_is_cut_and_collapsed_before_main_reads_it(r):
+    """What a new reading hands to main's functions: 1,024 bytes at most, runs of mixed punctuation collapsed first. A
+    longer piece gets main's answer; no person becomes a tool by a run that is collapsed."""
+    code = "Claude Code "
+    refuse = [ANA + ", " + code + "x" * 1000, ANA + ", " + code + ".," * 3000 + " <a@y.org>", ANA + ", " + code + " . ; ! " * 900 + "<a@y.org>",
+              GEN + ROBOT + " Cursor" + ".:" * 400, GEN + ROBOT + " Cursor !.: !.:", K + "\n " + code + "x" * 900, K + "Ana <ana@x.org>\n and Cursor <a@y.org>"]
+    passes = [ANA + ", " + code + "x" * 1100,
+              K + "\n " + code + "x" * 1100]
+    for run in [m * n for m in MIXES + [",", ".", ":", "!", " ;", " - ", "... ", "!!", ":,;"] for n in (1, 2, 3, 5, 40)]:
+        passes += [ANA + ", " + x for x in ("Claude%s Dupont <claude.dupont@example.org>" % run, "Dupont%s Claude <claude.dupont@example.org>" % run,
+                                           "Ana%s Cursor Ruiz <ana@example.org>" % run, "Claude%s <claude.dupont@example.org>" % run, "Ai%s Chen <ai@openai.com>" % run)]
+        passes += [K + "\n Claude%s\n Dupont <claude.dupont@example.org>" % run, "Generated\twith %s a script of Claude" % run]
+    for mode in ("text", "msg"):
+        for rows, want in ((refuse, True), (passes, False)):
+            lines, starts = [], {}
+            for item in rows:
+                starts[len(lines) + 1] = item
+                lines += item.split("\n") + [""]
+            got = hits(r, lines, mode, budget=1000000000)
+            wrong = [item[:90] for n, item in starts.items() if (n in got) != want]
+            expect(not wrong and got <= set(starts), "mode %s: %s: %r" % (mode, "refused" if want else "passes", wrong[:6]))
+    return "%d refused, %d pass" % (len(refuse), len(passes))
+
+
+def ways(r, name):
+    """A folder with an awk in front of the real one that fails (or answers BAD_SAYS in place of its last line, the budget
+    it hands on) in the mode BAD_MODE only."""
+    d = r.scratch / name
+    d.mkdir()
+    real = r.run([r.bash, "-c", "type -P awk"], cwd=r.scratch).stdout.strip()
+    (d / "awk").write_text('#!/bin/sh\ncase " $* " in *" mode=$BAD_MODE "*)\n  if [ -n "${BAD_EXIT:-}" ]; then cat > /dev/null; exit "$BAD_EXIT"; fi\n'
+                           '  "%s" "$@" > "$0.out"; rc=$?; printf "$BAD_SAYS"; exit "$rc";;\nesac\nexec "%s" "$@"\n' % (real, real), encoding="utf-8")
+    (d / "awk").chmod(0o755)
+    return {"PATH": str(d) + os.pathsep + r.env["PATH"]}
+
+
+def an_awk_that_fails_refuses(r):
+    """An awk that ends with anything but 0 or 1 has read nothing: the commit or the push is refused, and what is said is
+    that the message could not be read. A budget handed on that is no number is read as spent. (Not on Windows: a stub in
+    front of PATH is not found by Git Bash.)"""
+    if os.name == "nt":
+        return "no stub awk on Windows"
+    repo, remote = project(r, "awk-fails")
+    env = ways(r, "bad-awk")
+    base = head(r, repo)
+    tag(r, repo, "bad", "t\n\n" + AI + "\n", base)
+    tag(r, repo, "clean", "t\n\nclean\n", base)
+    import_commits(r, repo, "b", base, ["b\n\n" + AI + "\n"])
+    import_commits(r, repo, "c", base, ["c\n\n" + SECOND[0] + "\n"])
+    for code in ("2", "139", "1"):                              # 1 with no line named is no answer either
+        bad = lambda mode: dict(env, BAD_MODE=mode, BAD_EXIT=code)
+        for refs, mode in ((["bad"], "tag"), (["clean"], "tag"), (["b"], "log"), (["clean", "b"], "tag"), (["bad", "b"], "log")):
+            out = push(r, repo, "origin", *refs, env=dict(bad(mode), UAK_KEEP_AI_LINE="1"))
+            said = text(out)
+            expect(out.returncode != 0 and "could not be read" in said and "status " + code in said and not any(
+                remote_ref(r, remote, x) for x in ("refs/tags/bad", "refs/tags/clean", "refs/heads/b")), "exit %s, mode %s, %s: rc %d %s" % (code, mode, refs, out.returncode, said[-500:]))
+            expect(mode != "tag" or "refs/tags/%s (the tag's own message)" % refs[0] in said, "the tag is named: " + said[-500:])
+        for body in (AI, "a clean line"):
+            path = put(r.scratch / "msgs" / "bad.txt", "a subject\n\n" + body + "\n")
+            out = raw(r, [r.bash, repo / ".uak/githooks/commit-msg", path], repo, env=bad("msg"))
+            said = out.stderr.decode("utf-8", "replace")
+            expect(out.returncode == 1 and "could not be read" in said and "names an AI tool as" not in said, "commit-msg, exit %s: rc %d %s" % (code, out.returncode, said[-400:]))
+        out = raw(r, [r.bash, lib(r), "range", "main", "b"], repo, env=bad("log"))
+        expect(out.returncode == 2 and b"could not be read" in out.stderr, "range, exit %s: rc %d %r" % (code, out.returncode, out.stderr[-300:]))
+    zero = "0" * 40
+    lines = "".join("%s %s %s %s\n" % (x, head(r, repo, x), x, zero) for x in ("refs/tags/clean", "refs/heads/c")).encode()
+    out = raw(r, [r.bash, lib(r), "pre-push"], repo, stdin=lines)
+    expect(out.returncode == 1, "the budget handed on is read: rc %d" % out.returncode)
+    for says in ("", "\\036", "\\03612x", "\\036-5", "\\036 65536", "junk"):
+        out = raw(r, [r.bash, lib(r), "pre-push"], repo, stdin=lines, env=dict(env, BAD_MODE="tag", BAD_SAYS=says))
+        expect(out.returncode == 0 and not out.stderr, "a budget handed on as %r is read as spent: rc %d %r" % (says, out.returncode, out.stderr[-300:]))
+    return "commit-msg, pre-push (tags, commits), range; exit 2, 139 and 1 with no line; six budgets that are no number"
+
+
+def a_refused_push_names_every_commit(r):
+    """Two branches share the commits that spend the budget; the tip of one is refused by main's reading and the tip of the
+    other by a new one only. Both commits are named in either order of the refs, and each once."""
+    repo, _ = project(r, "names")
+    base = head(r, repo)
+    flood = "\n".join([K + ">" * 1000] * 40)
+    import_commits(r, repo, "shared", base, ["one\n\n" + flood + "\n", "two\n\n" + flood + "\n"])
+    tips = {}
+    for name, body in (("r1", AI), ("r2", SECOND[0])):
+        # Later than the shared commits, so git log gives the two tips first.
+        msg = ("tip %s\n\n%s\n" % (name, body)).encode()
+        stream = b"commit refs/heads/%s\ncommitter Ana <ana@example.com> 1700005000 +0000\ndata %d\n%s\nfrom refs/heads/shared^0\n" % (name.encode(), len(msg), msg)
+        subprocess.run([r.git, "fast-import", "--quiet", "--force"], cwd=repo, env=r.env, input=stream, check=True, capture_output=True)
+        tips[name] = (r.g(repo, "rev-parse", "--short", name).stdout.strip(), body)
+    for order in (("r1", "r2"), ("r2", "r1")):
+        lines = "".join("refs/heads/%s %s refs/heads/%s %s\n" % (x, head(r, repo, x), x, "0" * 40) for x in order)
+        out = raw(r, [r.bash, lib(r), "pre-push"], repo, stdin=lines.encode())
+        said = out.stderr.decode("utf-8", "replace")
+        for sha, body in tips.values():
+            expect(out.returncode == 1 and said.count("  %s line 3: %s\n" % (sha, body)) == 1, "%s: %s is named once: rc %d %s" % (order, sha, out.returncode, said[-1500:]))
+    return "both orders"
 
 
 def a_mention_is_not_the_line(r):
@@ -1046,6 +1178,19 @@ def the_guard_reads_the_same_shapes(r):
     for body, want in cases:
         rc = answer(r, d, body)
         expect(rc == want, "%r: rc %d, expected %d" % (body, rc, want))
+    # An ordinary message whose second co-author only the new reading sees: refused as the text and as the fourth file.
+    prose = "fix: the parser\n\n" + "Why: a line of the body, as people write them.\n" * 40 + "\n"
+    second = prose + "Co-authored-by: Luis <luis@x.org>\n" + SECOND[0] + "\n"
+    for i in range(4):
+        put(d / ("n%d.txt" % i), second if i == 3 else prose + ANA + "\n")
+    for command, want in (("git commit -F - <<'EOF'\n" + second + "EOF", guard_test.BLOCK), ("git commit" + "".join(" -F n%d.txt" % i for i in range(4)), guard_test.BLOCK),
+                          ("git commit -F n0.txt -F n1.txt", 0)):
+        rc, err = guard_test.hook(r, d, command, cwd=str(d))
+        expect(rc == want and (not want or SECOND[0].encode() in err), "%r: rc %d %r" % (command[:60], rc, err[-300:]))
+    # One awk of the guard has a tenth of the budget: ten can start for one command.
+    flood = [K + ">" * 1000] * 10
+    got = hits(r, flood[:4] + [SECOND[0]] + flood[:4] + [SECOND[0], AI], "guard")
+    expect(got == {5, 11}, "a tenth of the budget for an awk in mode guard: %r" % got)
     old = copy.copy(r)
     old.package = main_kit(r)
     dm = guard_test.repo(r, "more-guard-main")
@@ -1100,7 +1245,8 @@ def a_long_push_starts_no_more_processes(r):
 TESTS = [an_emoji_before_the_tool_is_read, a_continued_trailer_is_read, a_second_coauthor_on_one_line_is_read,
          a_person_at_a_tool_domain_is_refused_as_on_main, a_sentence_after_generated_is_refused_as_on_main, nothing_main_refuses_passes,
          a_long_line_costs_no_more_than_on_main, a_whole_text_costs_no_more_than_on_main,
-         the_budget_is_one_for_the_whole_text, a_mention_is_not_the_line, an_annotated_tag_message_is_read,
+         the_budget_is_one_for_the_whole_text,
+         a_piece_is_cut_and_collapsed_before_main_reads_it, an_awk_that_fails_refuses, a_refused_push_names_every_commit, a_mention_is_not_the_line, an_annotated_tag_message_is_read,
          the_shapes_are_read_wherever_a_message_is_written, the_guard_reads_the_same_shapes, a_long_push_starts_no_more_processes]
 
 
