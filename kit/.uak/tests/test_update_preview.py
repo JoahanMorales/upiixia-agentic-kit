@@ -60,9 +60,6 @@ def env_for(r, extra=None):
          "UAK_TEST_REAL_GIT": shutil.which("git", path=r.env.get("PATH")) or r.git, "UAK_EXTERNAL_SKILLS": "off",
          "PATH": str(CACHE["shims"]) + os.pathsep + r.env.get("PATH", ""), "TMPDIR": str(tmp), "TMP": str(tmp), "TEMP": str(tmp),
          "UAK_TEST_STARTED": str(r.scratch / "started.log")}
-    for k in list(r.env):
-        if k.startswith("GIT_") and k not in ("GIT_TERMINAL_PROMPT", "GIT_CONFIG_NOSYSTEM", "GIT_CONFIG_GLOBAL"):
-            expect(False, "the test's environment carries %s" % k)
     e.update(extra or {})
     return e, tmp
 
@@ -341,6 +338,8 @@ def main():
     fails = skipped = 0
     with tempfile.TemporaryDirectory(prefix="uak-update-preview-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for k in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR", "GIT_NAMESPACE"):
+            runner.env.pop(k, None)   # the installer runs on the throwaway projects only, never on the repository of the caller
         expect(str(Path(runner.env["HOME"]).resolve()).startswith(str(Path(tmp).resolve())), "HOME is inside the test's folder")
         for test in TESTS:
             if args.case and test.__name__ not in args.case:
