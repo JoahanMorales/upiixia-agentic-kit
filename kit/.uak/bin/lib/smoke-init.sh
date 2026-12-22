@@ -160,7 +160,7 @@ smoke_stop() { # the process tree of $1: taskkill /T on Git Bash, the process gr
   { wait "$pid"; } 2>/dev/null || :
 }
 smoke_boot() {
-  local path=/ timeout=${UAK_SMOKE_BOOT_TIMEOUT:-60} port= code= pid= log= i= end= rc=1 cmd= first= at= since=
+  local path=/ timeout=${UAK_SMOKE_BOOT_TIMEOUT:-60} port= code= pid= log= i= end= rc=1 cmd= first= at= since= took=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --path) path=${2:-/}; shift 2 2>/dev/null || shift;;
@@ -214,11 +214,12 @@ smoke_boot() {
     esac
     sleep 1
   done
+  [ -z "$first" ] || took=$(( SECONDS - at ))   # before the stop, which sleeps: the line gives the time to the answer
   smoke_stop "$pid" 2>/dev/null   # also the shell's "Terminated" job notice
   if [ "$rc" -eq 0 ]; then
     i=; case "$code" in 4*) i=' (the app is up)';; esac
     if [ -z "$first" ]; then printf 'BOOT_PASS: %s answered %s on port %s%s.\n' "$path" "$code" "$port" "$i"
-    else printf 'BOOT_PASS: %s answered %s first, then %s after %s s on port %s%s.\n' "$path" "$first" "$code" "$(( SECONDS - at ))" "$port" "$i"; fi
+    else printf 'BOOT_PASS: %s answered %s first, then %s after %s s on port %s%s.\n' "$path" "$first" "$code" "$took" "$port" "$i"; fi
   elif [ "$code" = 000 ] && [ -n "$first" ]; then printf 'BOOT_FAIL: %s answered %s, then gave no answer below 500 within %ss on port %s. Its output:\n' "$path" "$first" "$timeout" "$port" >&2; tail -n 30 "$log" >&2
   elif [ "$code" = 000 ]; then printf 'BOOT_FAIL: no answer from %s on port %s within %ss. Its output:\n' "$path" "$port" "$timeout" >&2; tail -n 30 "$log" >&2
   else printf 'BOOT_FAIL: %s answered %s. Its output:\n' "$path" "$code" >&2; tail -n 30 "$log" >&2; fi
