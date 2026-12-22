@@ -1,0 +1,3 @@
+# estimate until CI measures (rule: Linux local seconds x 1.25; Windows an estimate)
+ci 120
+windows 240
