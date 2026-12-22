@@ -59,3 +59,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-382 | 1797913746 | JoahanMorales | the task itself rewrites this test: counts that grew with every task are replaced by a check of each refusal one by one; a reviewer confirms nothing it protected is lost
 - UAK-480 | 1797931702 | JoahanMorales | two lines of Run.breaker now read a breaker verdict from the task own line instead of a word anywhere in stdout; no assertion removed; a reviewer checks it
 - UAK-477 | 1797933868 | JoahanMorales | one line of twin_of: the copy leaves out git lock files and tolerates a git-dir file that vanishes; the task is this fix; a reviewer checks it
+- UAK-376 | 1797964574 | JoahanMorales | amend 2026-12-22 (a): a text holding the ANSI-C quote is never cleared by the first check; the 300-line here-document row moves from the cleared table to the read table, still allowed
