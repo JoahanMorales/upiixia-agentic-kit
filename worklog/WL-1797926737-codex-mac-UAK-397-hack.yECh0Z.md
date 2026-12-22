@@ -1,12 +1,12 @@
 # worklog/WL-1797926737-codex-mac-UAK-397-hack.yECh0Z.md · UAK-397
 
 ## Live summary
-- Done: Published draft PR #344 for 140100c75. RED_OK on the initial assertion, both hash suites and lint passed. Full macOS package-only smoke exited 0 with PACKAGE_PASS. Verified the published head, three files and clean inventory restoration.
+- Done: RED_OK on 1ebaf537d, three missing hashes counted as three files instead of two. missing_counts_files_not_hashes and esc_escapes_percent_first passed. Unchanged test_kit_hashes_stale.py and lint passed. macOS 26.7.3 Python 3.12.15 package-only smoke --jobs 1 exited 0 with PACKAGE_PASS, generated inventory checked and restored, no PR delta. GitHub Actions 51169728257 passed on 140100c75. New test measured 1.1 s on Linux and Windows, both within the 6 s entries. · red at 1ebaf53: FAIL missing_counts_files_not_hashes (AssertionError: kit_hashes: kit/.uak/settings/known-files.txt is stale: 3 missing 
 - Decision: Count paths, report missing versions per path and escape percent first. Keep the generated inventory out of the PR.
 - Why: Three missing hashes belonged to two paths. The tests also cover an extra line-ending version and a filename with percent and line breaks.
 - Failing: No package failures. GitHub run 51169728257 is queued and CI timings are provisional.
 - Commands: python3 scripts/kit_hashes.py and --check, both kit_hashes tests, kit_lint and bash .uak/bin/smoke --package-only --jobs 1 on Python 3.12.15.
-- Next: Monitor https://github.com/JoahanMorales/upiixia-agentic-kit/pull/344 run 51169728257. Check Linux and Windows timings and ci before done and direct Fable review. Do not merge.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/344; run .uak/bin/smoke
 
 ## History
 - 1797926737 | CLAIMED | codex-mac | claim; next: the `files_missing =` and `esc =` lines of scripts/kit_hashes.py; lessons shown #106,#91,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -16,3 +16,4 @@
 - 1797957227 | CLAIMED | codex-mac | heartbeat; lease until 1797971627 | Harness: codex | Model: gpt-6.3-astra
 - 1797966475 | CLAIMED | codex-mac | heartbeat; lease until 1797980875 | Harness: codex | Model: gpt-6.3-astra
 - 1797973569 | CLAIMED | codex-mac | checkpoint; next: Monitor https://github.com/JoahanMorales/upiixia-agentic-kit/pull/344 run 51169728257. Check Linux and Windows timings and ci before done and direct Fable review. Do not merge. | Harness: codex | Model: gpt-6.3-astra
+- 1797976523 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/344; evidence: RED_OK on 1ebaf537d, three missing hashes counted as three files instead of two. missing_counts_files_not_hashes and esc_escapes_percent_first passed. Unchanged test_kit_hashes_stale.py and lint passed. macOS 26.7.3 Python 3.12.15 package-only smoke --jobs 1 exited 0 with PACKAGE_PASS, generated inventory checked and restored, no PR delta. GitHub Actions 51169728257 passed on 140100c75. New test measured 1.1 s on Linux and Windows, both within the 6 s entries. · red at 1ebaf53: FAIL missing_counts_files_not_hashes (AssertionError: kit_hashes: kit/.uak/settings/known-files.txt is stale: 3 missing ; reviewer: - | Harness: codex | Model: gpt-6.3-astra
