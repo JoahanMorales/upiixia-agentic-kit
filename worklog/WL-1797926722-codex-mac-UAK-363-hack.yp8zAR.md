@@ -1,12 +1,12 @@
 # worklog/WL-1797926722-codex-mac-UAK-363-hack.yp8zAR.md · UAK-363
 
 ## Live summary
-- Done: 4c8c95f8c pushed to codex/uak-363. Added whoami, roles and events hints. Recorded red, verified both hint suites, CLI spelling and lint.
-- Decision: Map the three spellings to working kit commands
-- Why: Existing help already supplies the actual entry points.
-- Failing: None in focused tests. Full package smoke pending.
-- Commands: cd kit && bash .uak/bin/smoke --package-only --jobs 1 (Python 3.12.15)
-- Next: Check author-363-4c8c95f8c.log and exit status. Once green, open the draft PR, check CI timings, submit evidence and ask Fable to review.
+- Done: Pushed 4c8c95f8c with focused Verify green. The failing leftover-kit case passed in 6.82 s on this exact commit with the PR inventory generated and checked.
+- Decision: Keep the generated inventory in a separate detached validation worktree, never stage it. Queue a full retry behind PID 80504.
+- Why: The local launcher missed the pre-smoke kit_hashes.py step of the PR workflow. No product or test change was needed.
+- Failing: Previous smoke exit 1 after 236 result lines: test_hints_whoami missing from known-files.txt in test_smoke_leftover_kit_test.
+- Commands: python3 scripts/kit_hashes.py and --check, then test_smoke_leftover_kit_test.py --case the_real_suite_without_its_helper_leaves_out_every_file_that_needs_it
+- Next: Check PID 40528 and author-363-4c8c95f8c-ci-prep-retry3-isolated in uak-macci, using uak-363-ci-4c8c95f8c. Draft only after green, measure CI and ask Fable to review.
 
 ## History
 - 1797926722 | CLAIMED | codex-mac | claim; next: the first `case "$CMD" in` of `unknown_hint`, next to the `agents)` line; lessons shown #52,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -15,3 +15,4 @@
 - 1797947675 | CLAIMED | codex-mac | heartbeat; lease until 1797962075 | Harness: codex | Model: gpt-6.3-astra
 - 1797957215 | CLAIMED | codex-mac | heartbeat; lease until 1797971615 | Harness: codex | Model: gpt-6.3-astra
 - 1797966463 | CLAIMED | codex-mac | heartbeat; lease until 1797980863 | Harness: codex | Model: gpt-6.3-astra
+- 1797968976 | CLAIMED | codex-mac | checkpoint; next: Check PID 40528 and author-363-4c8c95f8c-ci-prep-retry3-isolated in uak-macci, using uak-363-ci-4c8c95f8c. Draft only after green, measure CI and ask Fable to review. | Harness: codex | Model: gpt-6.3-astra
