@@ -654,6 +654,17 @@ def table(r, name, rows, d=None, home=HOME, every=False, paths=ROW_PATHS):
     return n
 
 
+# The value of HOME in its other Windows spelling (CI run 51024755640, Windows: HOME was /d/ci-tmp/…/h in Git Bash and
+# `cat "D:/ci-tmp/…/h/.netrc"` passed): (HOME, rows). The folders need not exist: only the spelling is read.
+_DRIVES = [
+    ("/d/uak376-x/h", [("cat D:/uak376-x/h/.netrc", "~/.netrc"), ("cat d:/uak376-x/h/.ssh/id_rsa", "~/.ssh/"),
+                       ("cat \"D:" + B + "uak376-x" + B + "h" + B + ".netrc\"", "~/.netrc"), ("cat /d/uak376-x/h/.netrc", "~/.netrc"),
+                       ("cat D:/uak376-x/h/notes.txt", "allow"), ("cat E:/uak376-x/.netrc", "allow")]),
+    ("D:/uak376-x/h", [("cat /d/uak376-x/h/.netrc", "~/.netrc"), ("cat d:/uak376-x/h/.netrc", "~/.netrc"),
+                       ("cat D:/uak376-x/h/.aws/credentials", "~/.aws/"), ("cat /d/uak376-x/h/notes.txt", "allow")]),
+]
+
+
 def credential_paths_are_refused_in_every_spelling(r):
     """A place of the list under a home folder written out in a word (~, $HOME, ${HOME}, the value of HOME, /home/NAME,
     /Users/NAME, /root, C:/Users/NAME in both slashes, /c/Users/NAME, %USERPROFILE%, $USERPROFILE), in any letter
@@ -667,6 +678,8 @@ def credential_paths_are_refused_in_every_spelling(r):
         n += table(r, "scene-" + name, rows + [("cat \"%s/.netrc\"" % home, "~/.netrc"),
                                                ("cat \"%s/notes.txt\"" % home, "allow")], d, home, every=True,
                    paths=ROW_PATHS[:1])
+    for i, (home, rows) in enumerate(_DRIVES):
+        n += table(r, "drive-%d" % i, rows, home=home, every=True, paths=ROW_PATHS[:1])
     return "%d answers" % n
 
 
@@ -991,7 +1004,8 @@ def a_long_command_is_answered_in_time(r):
     no place, git add of 2,100 files: allowed in under 2 s (on a machine where the guard needs
     longer for the command without this rule: in at most 1 s more than that), and the rule's file is not read. Long
     text that holds a first part (os.environ in every line of 300) is read by the rule: allowed, or refused for the
-    place it names, in under 2 s. A text over 131,072 characters that holds a first part is refused with the cap's
+    place it names, in under 2 s (where the guard without this rule already needs 2 s or more for the command, the
+    rule's deadline, which counts from the guard's start, may refuse it instead: seen on Windows). A text over 131,072 characters that holds a first part is refused with the cap's
     sentence. The shape that is read quote by quote ends within the hook's time (4.5 s; or 3.5 s more than the
     guard needs without this rule: the deadline is 3 s), refused."""
     real = lib_path(r).read_text(encoding="utf-8")
@@ -1008,24 +1022,35 @@ def a_long_command_is_answered_in_time(r):
     bad, n = [], 0
 
     def timed(guard, cmd, path, name, limit=ROW_SECONDS, more=1.0):
-        """The answer within the limit (2 s); on a machine where the guard without this rule needs so long for the
-        command that this is not met in three tries, within `more` seconds (1 s) more than without the rule."""
+        """The answer within the limit (2 s), or, on a machine where the guard needs long for the command without
+        this rule (s0), within `more` seconds (1 s) more than that; a slow machine gets two more tries. Returns the
+        answer and s0 (None when it was not needed)."""
+        s0 = None
         for attempt in (1, 2, 3):
             a, s = ask(r, guard, d, cmd, path)
             if s <= limit:
                 break
-        if s > limit:
-            s0 = min(ask(r, base, d, cmd, path)[1] for _ in (1, 2))
-            if s > s0 + more:
-                bad.append("%s (%s): answered in %.2f s (without the rule: %.2f s), want under %.1f s" % (
-                    name, path, s, s0, max(limit, s0 + more)))
+            if s0 is None:
+                s0 = ask(r, base, d, cmd, path)[1]
+            if s <= s0 + more:
+                break
+        else:
+            bad.append("%s (%s): answered in %.2f s (without the rule: %.2f s), want under %.1f s" % (
+                name, path, s, s0, max(limit, s0 + more)))
         if s > SLOWEST[0]:
             SLOWEST[0], SLOWEST[1] = s, name
-        return a
+        return a, s0
+
+    def late(a, s0):
+        """The deadline counts from the guard's start: where the guard without this rule already needs 2 s or more
+        for the command (Windows: 11 s for a 300-line python here-document that runs, CI run 51024755640), the rule
+        refuses it with the deadline's sentence at its first loop. Allowed here, never on a faster machine."""
+        return (s0 is not None and s0 >= 2.0 and a[0] == BLOCK and LATE_SAYS in a[2]
+                and len(a[2].strip().splitlines()) == 1)
 
     for path in ROW_PATHS:
         for name, cmd in (_CLEARED[:3] + _CLEARED[-1:] if WINDOWS else _CLEARED):
-            a = timed(g, cmd, path, name)
+            a, _ = timed(g, cmd, path, name)
             n += 1
             if verdict(*a) != "allow" or marker.exists():
                 bad.append("%s (%s): %s, the rule's file %s; want allow, not read: %r" % (
@@ -1033,19 +1058,19 @@ def a_long_command_is_answered_in_time(r):
                 if marker.exists():
                     marker.unlink()
         for name, cmd, want in (_READ[:2] + _READ[-2:] if WINDOWS else _READ):
-            a = timed(guard_path(r), cmd, path, name)
+            a, s0 = timed(guard_path(r), cmd, path, name)
             n += 1
             v = verdict(*a)
             if want == "allow":
-                ok = v == "allow"
+                ok = v == "allow" or late(a, s0)
             elif want == CAP_SAYS:
                 ok = v == "block" and CAP_SAYS in a[2] and len(a[2].strip().splitlines()) == 1
             else:
-                ok = v == "block" and not reason(cmd, want, a[2])
+                ok = v == "block" and (not reason(cmd, want, a[2]) or late(a, s0))
             if not ok:
                 bad.append("%s (%s): %s, want %s: %r" % (name, path, v, want, a[2][-300:]))
         for name, cmd in (_LATE[:1] if WINDOWS else _LATE):
-            a = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
+            a, _ = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
             n += 1
             if verdict(*a) != "block" or not (LATE_SAYS in a[2] or SAYS_CREDENTIAL in a[2]):
                 bad.append("%s (%s): %s, want refused (the credential, or the deadline): %r" % (
