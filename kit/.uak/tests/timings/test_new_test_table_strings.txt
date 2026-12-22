@@ -1,7 +1,7 @@
-# measured 2026-12-22 51055640882
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 5.6 s (51055640882), macos 13.0 s (51055640882), windows 70.4 s (51055640882)
-# round 2 (2026-12-22): estimates until this change's run measures them. Run 50945772926 measured the file of round 1 at
-# linux 1.8 s, macos 8.6 s, windows 18.0 s; it now reads 437 files where it read 199 and checks 4,000 generated programs.
-# ci: macos 8.6 s x 437/199 x 1.25; windows: 18.0 s x 437/199 x 1.25
-ci 17
-windows 88
+# round 4 (2026-12-22): estimates until this change's run measures them. Run 51055640882 measured the file of round 3 at
+# linux 5.6 s, macos 13.0 s, windows 70.4 s; the maintainer read 83 s on Windows after it (x 1.25: 104). This change adds
+# 110 rows and a case that reads a 2 MB file four times: 10 s on the author's machine, where the file took 7.7 s and now
+# takes 18.5 s.
+# ci: (13.0 s + 10 s) x 1.25; windows: (83 s + 25 s) x 1.25
+ci 29
+windows 135

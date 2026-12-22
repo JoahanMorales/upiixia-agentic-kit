@@ -105,6 +105,7 @@ DATA = [
       "setTimeout(x => x, 0); setTimeout( (a, b) => a, 0); setInterval(async function f() {}, 5);", "const rows = ['it.skip('];"),
     N("tsx-run-words-in-strings", TSX, "const rows = ['eval(', 'Function(', 'it.skip('];"),
     N("sh-flags-of-more-plain-tools", SH, "set -e", 'mkdir -p "$d"', "read -p 'xit( ?' a", "cp -p a b", "rows='it.skip('"),
+    N("ts-name-ending-in-a-keyword", TS, "const n = xdefault<b>(1);", "const rows = ['it.skip('];"),
     N("bats-table", BATS, '@test "a table" {', "  rows='it.skip('", "}"),
 ]
 
@@ -349,6 +350,9 @@ REAL = [
     N("ts-skip-on-the-closing-line", TS, "const x = `a", "it.skip('b') `;"),
     N("go-skip-on-the-closing-line", GO, "var x = `a", "t.Skip(1) `"),
     N("tsx-spaced-after-await", TSX, "const a = await < P>don't</P>; it.skip('a', () => {});"),
+    # The look back is short, and still sees a whole keyword; a comment between two words keeps them two.
+    N("ts-return-no-space", TS, "const a = () => { return<p>don't</p> }; it.skip('a', () => {}); // don't"),
+    N("js-eval-after-a-comment", JS, 'void/**/eval("%s");' % JSS),
 ]
 
 

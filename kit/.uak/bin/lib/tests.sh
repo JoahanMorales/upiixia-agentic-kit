@@ -227,7 +227,7 @@ tf_findings() {
                 p = index(s, q); b = p ? substr(s, 1, p - 1) : s
                 if (lg != "js" && index(b, "/*")) break
                 if (!p) return out s
-                out = out b q; wd = wd " "; w0 = length(out) + 1; s = substr(s, p + 2); q = ""; continue
+                out = out b q; w0 = length(out) + 1; s = substr(s, p + 2); q = ""; continue
               }
               if (q != "") {
                 p = ending(s); b = p ? substr(s, 1, p - 1) : s; e = inner(b)
