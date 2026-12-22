@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""UAK-387: what `uak` echoes of an ID or a .uak-env line is cleaned, and `review --help` lists the causes.
+Why (follow-ups 27, 29, 41): an ID with ESC or CR reached the terminal as typed, a .uak-env value with a bad character was
+skipped without a word, and a reviewer had to probe with a write to learn the causes of a reject. The BYTES printed are
+read. A hostile value reaches bash written as $'\\xNN', so no control character crosses a Windows command line. Real Git."""
+import argparse
+import json
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+
+MARK = "echo-marker"
+CUT = "… (cut: %d characters)"
+# (what is typed, what is shown). No value holds "-digit" after a lower-case letter: norm_id would upper-case it.
+TABLE = [
+    (b"a\x1b[31mRED", "a?[31mRED"),
+    (b"a\rOK fake", "a?OK fake"),
+    (b"a\nERROR: fake", "a?ERROR: fake"),
+    (b"A" * 5000, "A" * 40 + CUT % 4960),
+    (b"$(touch %s)" % MARK.encode(), "$(touch %s)" % MARK),
+    (b"`touch %s`" % MARK.encode(), "`touch %s`" % MARK),
+    ("José 日本".encode(), "José 日本"),
+    (("é" * 41).encode(), "é" * 40 + CUT % 1),
+]
+
+
+def word(value):
+    """The bytes as one bash word, ASCII only."""
+    return "$'%s'" % "".join("\\x%02x" % b for b in value)
+
+
+def sh(f, line, **env):
+    e = dict(f.r.env, UAK_AGENT="agent-1", UAK_NOW="1000000", UAK_REMOTE="origin", UAK_HUMAN="", **env)
+    return subprocess.run([f.r.bash, "-c", line], cwd=f.worktrees[0], env=e, capture_output=True, timeout=120)
+
+
+def clean(data, limit, what):
+    bad = [b for b in data if (b < 32 and b != 10) or b == 127]
+    expect(not bad, "%s: raw control bytes %r in %r" % (what, bad[:5], data[:400]))
+    expect(len(data) <= limit, "%s: %d bytes: %r" % (what, len(data), data[:400]))
+
+
+def a_bad_id_is_shown_cleaned(f):
+    tail = ": use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them).\n"
+    calls = ["heartbeat %s", "status --task %s", "checkpoint %s", "allow %s", "extend %s --add a.txt --why w"]
+    for value, shown in TABLE:
+        for call in calls:
+            out = sh(f, "bash .uak/bin/uak " + call % word(value))
+            what = "%s %r" % (call.split()[0], value[:30])
+            expect(out.returncode == 2 and not out.stdout, "%s: %s %r" % (what, out.returncode, out.stdout[:200] + out.stderr[:200]))
+            clean(out.stderr, 300, what)
+            expect(out.stderr == ("ERROR: Invalid ID '%s'%s" % (shown, tail)).encode(), "%s: %r" % (what, out.stderr[:300]))
+    # A flag where the ID goes is the other sentence of bad_id: same cleaning, same first words.
+    for value, shown in ((b"--x\x1b[2J\r", "--x?[2J?"), (b"-" * 5000, "-" * 40 + CUT % 4960)):
+        out = sh(f, "bash .uak/bin/uak status --task " + word(value))
+        clean(out.stderr, 600, "flag")
+        expect(out.stderr.startswith(("ERROR: Invalid ID '%s': status takes the task ID first. Usage: status " % shown).encode()),
+               "flag: %r" % out.stderr[:300])
+    out = sh(f, "bash .uak/bin/uak --json heartbeat " + word(b"a\x1b]0;t\x07"))
+    o = json.loads(out.stdout.decode())
+    expect(o["code"] == "invalid-id" and "Invalid ID 'a?]0;t?'" in o["message"], "json: %r" % out.stdout[:300])
+    expect("\x1b" not in o["message"] and b"\x1b" not in out.stderr, "json keeps no ESC: %r" % out.stdout[:300])
+    expect(not (f.worktrees[0] / MARK).exists(), "a value was executed")
+    return "%d values x %d commands" % (len(TABLE), len(calls))
+
+
+def a_skipped_uak_env_line_is_said(f):
+    env_file = f.worktrees[0] / ".uak-env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    said = "uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n"
+    try:
+        hostile = [("UAK_AGENT", "José 日本".encode()), ("UAK_TASK", b"$(touch %s)" % MARK.encode()),
+                   ("UAK_SESSION", b"\x1b[31mRED\rOK fake"), ("UAK_HUMAN", b"`touch %s`" % MARK.encode()),
+                   ("UAK_AGENT_HUMAN", b"b " * 2500)]
+        for key, value in hostile:
+            # An empty value (wt writes one when there is no human), a key of no interest and a good line say nothing.
+            env_file.write_bytes(b"UAK_AGENT_HUMAN=\nOTHER=\x1bno\nUAK_PORT=a b\nUAK_AGENT=agent-1\n" + key.encode() + b"=" + value)
+            out = sh(f, "bash .uak/bin/uak version")
+            clean(out.stderr, 200, key)
+            expect(out.returncode == 0 and out.stderr == (said % key).encode(), "%s: %s %r" % (key, out.returncode, out.stderr[:300]))
+        env_file.write_bytes(b"UAK_AGENT=a b\r\nUAK_TASK=c d\r\n")
+        out = sh(f, "bash .uak/bin/uak version")
+        expect(out.stderr == (said % "UAK_AGENT" + said % "UAK_TASK").encode(), "each line once: %r" % out.stderr)
+        out = sh(f, "bash .uak/bin/uak --json version")
+        expect(out.stderr.count(b"skipped") <= 1, "once under --json: %r" % out.stderr)
+        json.loads(out.stdout.decode())
+        # A NUL is dropped by bash's read, as before: no NUL and no other control byte is printed.
+        env_file.write_bytes(b"UAK_AGENT=a\x00 \x1bb\n")
+        out = sh(f, "bash .uak/bin/uak version")
+        clean(out.stderr, 200, "NUL")
+        expect(out.stderr == (said % "UAK_AGENT").encode(), "NUL: %r" % out.stderr)
+        # The line that says .uak-env replaced the shell's identity shows the shell's value cleaned too.
+        env_file.write_bytes(b"UAK_AGENT=agent-1\n")
+        for value, shown in [("plain-9", "plain-9")] + TABLE:
+            value = value.encode() if isinstance(value, str) else value
+            shown = shown.rstrip("\n")
+            e = "export UAK_AGENT=%s; bash .uak/bin/uak version" % word(value)
+            out = sh(f, e)
+            clean(out.stderr, 300, "shell %r" % value[:30])
+            # $(…) drops nothing here: no value of the table ends in a newline.
+            want = "uak: using UAK_AGENT=agent-1 from .uak-env (the shell had %s)\n" % shown
+            expect(out.stderr == want.encode(), "shell %r: %r" % (value[:30], out.stderr[:300]))
+        expect(not (f.worktrees[0] / MARK).exists(), "a value was executed")
+    finally:
+        env_file.unlink() if before is None else env_file.write_bytes(before)
+    return "%d keys" % len(hostile)
+
+
+def review_help_lists_the_causes(f):
+    memory = f.worktrees[0] / ".uak/bin/lib/memory.sh"
+    source = memory.read_bytes()
+    causes = re.search(rb'^REJECT_CAUSES="([^"]+)"', source, re.M)
+    expect(causes, "memory.sh holds REJECT_CAUSES")
+    causes = causes.group(1).decode()
+    for call in ("review --help", "review -h", "review HACK-001 --help", "--json review --help"):
+        out = sh(f, "bash .uak/bin/uak " + call)
+        expect(out.returncode == 0, "%s: %s %r" % (call, out.returncode, out.stderr[:300]))
+        lines = out.stdout.decode().splitlines()
+        if call.startswith("--json"):
+            lines = json.loads(out.stdout.decode())["stdout"]
+        expect(len(lines) == 2 and lines[0].startswith("review ID ") and lines[1] == "--cause: one of " + causes,
+               "%s: %r" % (call, lines))
+    try:  # read from REJECT_CAUSES, not a copy
+        memory.write_bytes(source.replace(b'security other"', b'security other zz-new-cause"'))
+        out = sh(f, "bash .uak/bin/uak review --help")
+        expect(out.stdout.decode().splitlines()[-1].endswith(" other zz-new-cause"), "a new cause is listed: %r" % out.stdout)
+    finally:
+        memory.write_bytes(source)
+    for call in ("heartbeat --help", "status --help"):
+        out = sh(f, "bash .uak/bin/uak " + call)
+        expect(out.returncode == 0 and b"--cause:" not in out.stdout, "%s: %r" % (call, out.stdout))
+    return causes
+
+
+TESTS = [a_bad_id_is_shown_cleaned, a_skipped_uak_env_line_is_said, review_help_lists_the_causes]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    args = parser.parse_args()
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="uak echo-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        fixture = runner.fixture("echo-clean", count=1)
+        for test in TESTS:
+            try:
+                print("PASS %s (%s)" % (test.__name__, test(fixture)))
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:1500]))
+    print("DISPATCHER_ECHO_CLEAN_RESULT %s" % ("PASS" if not failed else "FAIL"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
