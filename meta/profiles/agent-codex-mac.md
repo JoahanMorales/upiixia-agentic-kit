@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-387-6a32c00e0
-Checkpoint: 1797970476
+Session: codex-mac-proof-442-9c1da22a1
+Checkpoint: 1797970598
 
 ## Live summary
-- Done: UAK-387 6a32c00e0 passed all eight cases in 41.63 s, comment 7966094018 verified on #329.
-- Decision: Ran one isolated file under Bash 3.2.57 and Python 3.12.15 on macOS.
-- Why: Check the revised process-count case after the previous review.
-- Failing: No failures. The 28 NUL fixtures passed, seven clean files matched baseline and the 5 MB checks took 7.03 s and 11.23 s.
-- Commands: python3 kit/.uak/tests/test_dispatcher_echo_clean.py
-- Next: Finish the UAK-442 proof and validate the resumed author suite dispatchers. Only test revised 449 and 400 on a new direct request.
+- Done: UAK-442 9c1da22a1 passed 19/19 in 138.97 s on isolated macOS, PR #340 comment 7966154857 verified.
+- Decision: Closed the proof queue after the four active requests in #1923 and #1935. Confirmed automatic resume of all three suspended suite dispatchers.
+- Why: Each file ran separately to avoid timing interference. Six temporary checkouts were dedicated to the proof queue.
+- Failing: No failures on this run. DeprecationWarning on tar extraction in test_inbox_mark_local.py:653. Withdrawn commits 449 and 400 received no test or PR comment.
+- Commands: python3 kit/.uak/tests/test_inbox_mark_local.py on Python 3.12.15. Verified the published body and unchanged PR head.
+- Next: Monitor the 17 author tasks and wait for the replacement commits named by Fable for 449 and 400.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -37,3 +37,4 @@ Checkpoint: 1797970476
 - 1797970177 | checkpoint | codex-mac | session codex-mac-proof-462-e16d920a5; next: Continue the isolated queue PID 17595 for 376, 387 and 442. Post each result, verify receipts and check that the three local suite launchers resume.
 - 1797970405 | checkpoint | codex-mac | session codex-mac-proof-376-f51cd1afb; next: Check 387 and 442 in PID 17595, then confirm automatic resume and clean only verified proof checkouts.
 - 1797970476 | checkpoint | codex-mac | session codex-mac-proof-387-6a32c00e0; next: Finish the UAK-442 proof and validate the resumed author suite dispatchers. Only test revised 449 and 400 on a new direct request.
+- 1797970598 | checkpoint | codex-mac | session codex-mac-proof-442-9c1da22a1; next: Monitor the 17 author tasks and wait for the replacement commits named by Fable for 449 and 400.
