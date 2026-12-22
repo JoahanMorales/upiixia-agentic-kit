@@ -501,9 +501,11 @@ if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$m
   ap_rc=$( (unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN
     case "$mode:${smoke_py_io-}" in (package:=*) export PYTHONIOENCODING="${smoke_py_io#=}";; (package:*) unset PYTHONIOENCODING;; esac
     case "$mode:${smoke_py_utf8-}" in (package:=*) export PYTHONUTF8="${smoke_py_utf8#=}";; (package:*) unset PYTHONUTF8;; esac
-    # Not through `exec`: bash 3.2 (macOS) lowers SHLVL before an exec in a subshell, and the adapter then saw one
-    # level less than at the gate, which starts this script as a child.
-    PATH="$ap_venv$PATH" UAK_MAIN_CHECKOUT="${ap_main:-$root}" UAK_PORT="$ap_port" bash .uak/bin/lib/smoke-init.sh gate) > "$ap_log" 2>&1 && printf 0 || printf '%s' "$?")
+    # A child that is NOT the subshell's last command, and no `exec`: the gate starts this script as a child, one SHLVL
+    # up. bash 3.2 (macOS) lowers SHLVL before an exec in a subshell, and bash 5.2 runs a subshell's last command in
+    # the subshell's place and lowers it too: the adapter then saw one level less than at the gate (CI, 2026-12-22).
+    PATH="$ap_venv$PATH" UAK_MAIN_CHECKOUT="${ap_main:-$root}" UAK_PORT="$ap_port" bash .uak/bin/lib/smoke-init.sh gate
+    exit "$?") > "$ap_log" 2>&1 && printf 0 || printf '%s' "$?")
   # The verdict is the gate's own line; one the status contradicts or that is missing (the adapter printed the last
   # word, the script died) is written from the status, in the gate's words.
   ap_said=$(LC_ALL=C grep -E '^PRODUCT_(PASS|FAIL|UNVERIFIED): ' "$ap_log" | tail -n 1)
