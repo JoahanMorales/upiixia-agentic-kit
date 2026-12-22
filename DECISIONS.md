@@ -426,3 +426,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797918421 | deadline abandoned/UAK-387.rejected/1797911691 | ABANDONED | UAK-387 abandoned: owner kit-a112 not seen for 126 min; Claim kept, nothing released.
 - 1797918421 | deadline abandoned/UAK-398.lease/1797916542 | ABANDONED | UAK-398 abandoned: lease expired 31 min ago; Claim kept, nothing released.
 - 1797918421 | deadline abandoned/UAK-400.lease/1797916560 | ABANDONED | UAK-400 abandoned: lease expired 31 min ago; Claim kept, nothing released.
+- 1797918584 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-462 Paths: install.sh#new:block:update-preview, kit/.uak/tests/test_update_preview.py, kit/.uak/tests/timings/test_update_preview.txt → install.sh, kit/.uak/tests/test_update_preview.py, kit/.uak/tests/timings/test_update_preview.txt; | Why: scope or criteria fixed before review
