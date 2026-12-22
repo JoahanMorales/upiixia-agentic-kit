@@ -145,7 +145,10 @@ def a_skipped_uak_env_line_is_said(f):
             o = json.loads(out.stdout.decode())
             start = (none % call.split()[0].encode()) if start is None else start
             lines = [l for l in o["stderr"] if not l.startswith("uak merge: the gate runs")]
-            expect(out.stderr == b"" and out.returncode == code and o["exit"] == code, "json %s: %s %r" % (call, out.returncode, out.stderr[:300]))
+            outer = out.stderr  # merge: the line that names the engine is printed before the engine starts, as on origin/main
+            if call.startswith("merge") and outer.startswith(b"uak merge: the gate runs the main checkout's engine (") and outer.count(b"\n") == 1:
+                outer = b""
+            expect(outer == b"" and out.returncode == code and o["exit"] == code, "json %s: %s %r" % (call, out.returncode, out.stderr[:300]))
             expect(("ERROR: " + o["message"]).encode().startswith(start.rstrip(b"\n")) and lines[0].encode().startswith(start.rstrip(b"\n")),
                    "json %s: the refusal first: %r" % (call, o))
             expect(lines[-1] == late.decode().rstrip("\n") and sum("skipped" in l for l in o["stderr"]) == 1 and len(lines) == 2,
@@ -167,11 +170,11 @@ def a_skipped_uak_env_line_is_said(f):
                and out.stderr.count(b"skipped") == 2, "two keys, no identity: %r" % out.stderr[-700:])
         # An identity from anywhere (a later good line, UAK_HUMAN, the git config below): the line is said at once, first.
         env_file.write_bytes(b"UAK_AGENT=a b\nUAK_AGENT=agent-1\n")
-        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log")
-        expect(out.stderr == late + b"ERROR: Missing ID. Usage: log ID [--state CLAIMED|BLOCKED] TEXT\n", "a later good line: %r" % out.stderr[:500])
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log zz1")
+        expect(out.stderr == late + b"ERROR: Invalid ID 'zz1': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them).\n", "a later good line: %r" % out.stderr[:500])
         env_file.write_bytes(b"UAK_AGENT=a b\n")
-        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log", UAK_HUMAN="hum-1")
-        expect(out.stderr == late + b"ERROR: Missing ID. Usage: log ID [--state CLAIMED|BLOCKED] TEXT\n", "UAK_HUMAN: %r" % out.stderr[:500])
+        out = sh(f, "export UAK_AGENT= UAK_HUMAN=hum-1; bash .uak/bin/uak log zz2")
+        expect(out.stderr == late + b"ERROR: Invalid ID 'zz2': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them).\n", "UAK_HUMAN: %r" % out.stderr[:500])
         # Nothing but the engine's own lines is printed last: a variable of that name in the shell is not.
         for text in (b"UAK_AGENT=a b\n", b"UAK_AGENT=agent-1\n"):
             env_file.write_bytes(text)
