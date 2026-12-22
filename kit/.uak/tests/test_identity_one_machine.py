@@ -89,9 +89,16 @@ def tip(f):
     return f.r.g(f.remote, "rev-parse", "refs/heads/claims").stdout.strip()
 
 
-def refusal(name, seen, wait, other, mine):
-    return ("CONFLICT: %s is active on another machine (seen %d min ago): take your own name (UAK_AGENT=%s-2 or git "
-            "config uak.name PREFIX), or wait %d min. Machine %s wrote last; this one is %s." % (name, seen, name, wait, other, mine))
+def refusal(name, seen, wait, other, mine, worktree=False, free=2):
+    """The refusal, whole. Outside a task worktree the way out is a prefix; in one (its .uak-env names the agent and
+    wins over the shell) it is `wt new`. `free`: the first number N from 2 with no NAME-N on claims."""
+    if worktree:
+        out = ("This worktree's .uak-env names its agent, and UAK_AGENT= in front of a command does not replace it; for new work "
+               "under a name of your own: bash .uak/bin/wt new ID --agent %s-%d (ID: a free task)" % (name, free))
+    else:
+        out = "or, for new work under a name of your own, put UAK_AGENT=%s-%d in front of the command" % (name, free)
+    return ("CONFLICT: %s is active on another machine (seen %d min ago): wait %d min (longer if that machine writes again)%s%s. "
+            "Machine %s wrote last; this one is %s." % (name, seen, wait, ". " if worktree else ", ", out, other, mine))
 
 
 def a_second_machine_is_refused_while_active(r):
@@ -182,8 +189,9 @@ def a_human_name_is_never_refused(r):
 
 
 def handover_moves_the_machine(r):
-    """A handover on this machine of a task whose worktree is here gives the new owner this machine: its next command
-    here passes and its old machine is the other one. A handover of a task whose worktree is not here moves nothing."""
+    """Turned round by the amend of 2026-12-21 (the name is the plan's): a handover moves NO machine line of the agent
+    that receives the task, with the task's worktree on the giver's machine or nowhere. Only a write made AS an agent
+    sets that agent's two lines: the receiver goes on from her machine, and her name on the giver's machine is refused."""
     f = r.fixture("m-handover", paths=TASKS, count=3)
     a, b = number(r, ALPHA), number(r, BETA)
     claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
@@ -191,11 +199,12 @@ def handover_moves_the_machine(r):
     claim(r, f, 1, BETA, "bob-1", "HACK-002", T0 + 10)
     uak(r, f.worktrees[1], BETA, "bob-1", "handover", "HACK-002", "--to", "ana-1", now=T0 + 20)
     text = agent_file(f, "ana-1")
-    expect(value(text, "Machine") == b, "after the handover on the second machine: expected: Machine %s, got: %r" % (b, value(text, "Machine")))
+    expect(value(text, "Machine") == a, "after a handover made on the second machine: expected: the receiver's Machine still %s, got: %r" % (a, value(text, "Machine")))
     expect(value(text, "Machine-Seen") == str(T0 + 5), "Machine-Seen stays the identity's own last write: %r" % value(text, "Machine-Seen"))
-    uak(r, f.worktrees[1], BETA, "ana-1", "heartbeat", "HACK-002", now=T0 + 30)
-    out = uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-002", now=T0 + 40, allowed=None)
-    expect(out.returncode == 3 and refusal("ana-1", 0, 30, b, a) in out.stderr, "the old machine is the other one now: %d %s" % (out.returncode, out.stderr[-400:]))
+    out = uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-002", now=T0 + 30, allowed=None)
+    expect(out.returncode == 0, "the receiver's next write from her own machine: expected: exit 0, got: %d %s" % (out.returncode, out.stderr[-400:]))
+    out = uak(r, f.worktrees[1], BETA, "ana-1", "heartbeat", "HACK-002", now=T0 + 40, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 0, 30, a, b) in out.stderr, "the giver's machine is the other one for the receiver's name: %d %s" % (out.returncode, out.stderr[-400:]))
     # The worktree is not on the machine that hands over (a teammate will add it on theirs): nothing moves.
     claim(r, f, 0, ALPHA, "dana-1", "HACK-001", T0 + 50)
     uak(r, f.worktrees[0], ALPHA, "dana-1", "release", "HACK-001", now=T0 + 55)
@@ -205,7 +214,88 @@ def handover_moves_the_machine(r):
     uak(r, f.clones[2], GAMMA, "carol-1", "handover", "HACK-003", "--to", "dana-1", now=T0 + 70)
     expect(value(agent_file(f, "dana-1"), "Machine") == a, "a handover with no worktree here leaves Machine: %s" % agent_file(f, "dana-1"))
     uak(r, f.worktrees[0], ALPHA, "dana-1", "heartbeat", "HACK-003", now=T0 + 80)
-    return "Machine moved with the worktree's handover, and only then"
+    return "two handovers, with and without a worktree, moved no machine"
+
+
+def a_handover_to_an_agent_live_elsewhere_refuses_her_nowhere(r):
+    """The first review's reproduction: ana-1 is at work on ALPHA (her last write 5 s ago, no task held: one identity
+    holds one live task); bob-1, on BETA, hands HACK-002 over to her from his task worktree (which is on BETA, as a
+    giver's always is). Her two lines stay hers, and her next writes on ALPHA pass."""
+    f = r.fixture("m-handover-live", paths=TASKS, count=2)
+    a = number(r, ALPHA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    claim(r, f, 1, BETA, "bob-1", "HACK-002", T0 + 10)
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "release", "HACK-001", now=T0 + 15)
+    (f.worktrees[1] / ".uak-env").write_text("UAK_AGENT=bob-1\nUAK_TASK=HACK-002\n", encoding="utf-8")
+    uak(r, f.worktrees[1], BETA, "", "handover", "HACK-002", "--to", "ana-1", now=T0 + 20)
+    expect("UAK_AGENT=ana-1\n" in (f.worktrees[1] / ".uak-env").read_text(encoding="utf-8"), "the giver's worktree names the receiver (what the first code read as her machine)")
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 15), "the handover left the receiver's lines: expected: Machine %s, Machine-Seen %d, got:\n%s" % (a, T0 + 15, text))
+    for n, args in enumerate((["heartbeat", "HACK-002"], ["log", "HACK-002", "going on from my machine"])):
+        out = uak(r, f.worktrees[0], ALPHA, "ana-1", *args, now=T0 + 30 + n, allowed=None)
+        expect(out.returncode == 0 and "another machine" not in out.stderr, "the receiver, live on her machine, after the handover: expected: %s passes, got: %d %s" % (args, out.returncode, out.stderr[-400:]))
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 31), "her own writes set her lines: %s" % text)
+    return "the receiver wrote twice from her machine right after the handover"
+
+
+def each_way_out_printed_works_where_it_is_printed(r):
+    """The refusal names only ways out that work to the letter from where the command ran, and this case runs each. In
+    the main checkout: the prefix it prints. In a task worktree (.uak-env names the agent and wins over the shell, so a
+    prefix changes nothing): `wt new` with the name it prints. In both: the minutes it says to wait."""
+    f = r.fixture("m-way-out", paths=TASKS, count=2)
+    a, b = number(r, ALPHA), number(r, BETA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    args = ["claim", "HACK-002", "--branch", f.branches[1], "--worktree", f.worktrees[1].as_posix(), "--next", "the next exact step"]
+    out = uak(r, f.clones[1], BETA, "ana-1", *args, now=T0 + 600, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 10, 20, a, b) in out.stderr, "in the main checkout: expected: %s\ngot: %d %s" % (refusal("ana-1", 10, 20, a, b), out.returncode, out.stderr[-700:]))
+    expect("uak.name" not in out.stderr and "wt new" not in out.stderr, "only the way out that fits the main checkout: %s" % out.stderr[-700:])
+    found = re.findall(r"put UAK_AGENT=([A-Za-z0-9_.-]+) in front of the command", out.stderr)
+    expect(found == ["ana-1-2"], "the prefix printed: %r" % found)
+    uak(r, f.clones[1], BETA, found[0], *args, now=T0 + 601)
+    expect("Owner: ana-1-2" in f.show("claims/HACK-002.md"), "the same command with the prefix printed took the task: %s" % f.show("claims/HACK-002.md")[:300])
+    # A task worktree: its .uak-env names ana-1. The prefix is taken away by the engine, so the sentence does not offer it.
+    (f.worktrees[1] / ".uak-env").write_text("UAK_AGENT=ana-1\nUAK_TASK=HACK-001\n", encoding="utf-8")
+    out = uak(r, f.worktrees[1], BETA, "ana-1-9", "heartbeat", "HACK-001", now=T0 + 660, allowed=None)
+    said = refusal("ana-1", 11, 19, a, b, worktree=True, free=3)
+    expect("uak: using UAK_AGENT=ana-1 from .uak-env (the shell had ana-1-9)" in out.stderr, "the worktree's name wins over a prefix: %s" % out.stderr[-700:])
+    expect(out.returncode == 3 and said in out.stderr, "in a task worktree: expected: %s\ngot: %d %s" % (said, out.returncode, out.stderr[-700:]))
+    expect("put UAK_AGENT=" not in out.stderr and "uak.name" not in out.stderr, "no way out that fails here: %s" % out.stderr[-700:])
+    found = re.findall(r"bash \.uak/bin/wt new ID --agent ([A-Za-z0-9_.-]+) \(ID: a free task\)", out.stderr)
+    expect(found == ["ana-1-3"], "the name printed is the first one free on claims (ana-1-2 exists): %r" % found)
+    made = r.run([r.bash, "-c", AS_MACHINE, "_", host_dir(r, BETA).as_posix(), "bash", ".uak/bin/wt", "new", "HACK-003", "--agent", found[0]],
+                 cwd=f.worktrees[1], allowed=None, env=machine_env(r, BETA, "", T0 + 661))
+    expect(made.returncode == 0 and "Owner: ana-1-3" in f.show("claims/HACK-003.md"), "wt new as printed, run in that worktree: expected: exit 0 and the task taken, got: %d %s" % (made.returncode, (made.stdout + made.stderr)[-700:]))
+    # The wait printed is true: 19 min from T0 + 660 is T0 + 1800. One second before it is still refused; then it passes.
+    out = uak(r, f.worktrees[1], BETA, "", "heartbeat", "HACK-001", now=T0 + 660 + 19 * 60 - 1, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 29, 1, a, b, worktree=True, free=4) in out.stderr, "one second before the wait ends: %d %s" % (out.returncode, out.stderr[-700:]))
+    uak(r, f.worktrees[1], BETA, "", "heartbeat", "HACK-001", now=T0 + 660 + 19 * 60)
+    expect(value(agent_file(f, "ana-1"), "Machine") == b, "after the wait printed the same command passed: %s" % agent_file(f, "ana-1"))
+    return "prefix ran in the main checkout, wt new ran in a worktree, the wait was exact"
+
+
+def the_wait_printed_is_true_under_clock_skew(r):
+    """The other machine's clock is 5 min ahead: its stamp is 5 min in this machine's future. Seen "0 min ago", and
+    the wait is the window plus the skew (35 min, not 30): one second before it the name is still refused, then it
+    passes. A stamp one window or more ahead is not "seen" (a wrong clock must not hold a name for hours)."""
+    f = r.fixture("m-skew", paths=TASKS, count=2)
+    a, b = number(r, ALPHA), number(r, BETA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0 + 300)
+    out = uak(r, f.clones[1], BETA, "ana-1", "heartbeat", "HACK-001", now=T0, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 0, 35, a, b) in out.stderr, "a stamp 5 min ahead: expected: seen 0 min ago, wait 35 min, got: %d %s" % (out.returncode, out.stderr[-500:]))
+    out = uak(r, f.clones[1], BETA, "ana-1", "heartbeat", "HACK-001", now=T0 + 35 * 60 - 1, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 29, 1, a, b) in out.stderr, "one second before the 35 min end: %d %s" % (out.returncode, out.stderr[-500:]))
+    uak(r, f.clones[1], BETA, "ana-1", "heartbeat", "HACK-001", now=T0 + 35 * 60)
+    expect(value(agent_file(f, "ana-1"), "Machine-Seen") == str(T0 + 2100), "after the wait printed the write passed: %s" % agent_file(f, "ana-1"))
+    # ALPHA, T0 + 2100 its stamp to beat: 1799 s behind it the stamp is inside one window ahead (refused, 60 min: the
+    # window and the skew); 1800 s behind it the stamp is a whole window ahead and is ignored.
+    out = uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 2100 - 1799, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 0, 60, b, a) in out.stderr, "a stamp 1799 s ahead: expected: seen 0 min ago, wait 60 min, got: %d %s" % (out.returncode, out.stderr[-500:]))
+    out = uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 2100 - 1800, allowed=None)
+    expect(out.returncode == 0, "a stamp a whole window ahead is ignored: expected: exit 0, got: %d %s" % (out.returncode, out.stderr[-500:]))
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 300), "and that write set the lines: %s" % text)
+    return "35 min for a stamp 5 min ahead, exact to the second; a stamp 1800 s ahead ignored"
 
 
 def the_same_machine_is_never_refused(r):
@@ -263,7 +353,9 @@ def the_same_machine_is_never_refused(r):
 
 def ci_runners_and_service_names_are_never_refused(r):
     """Every CI run is a new host name: a runner (CI or GITHUB_ACTIONS = true) is never refused and never becomes the
-    machine of a name; `scheduler` and `github`, the names of the tick workflow, run anywhere."""
+    machine of a name. `scheduler` and `github` are exempt only for the writes the kit itself makes under them (the
+    tick, with or without an identity, and the forge events of `pr-sync`); any other write under them, and the same
+    commands under a near name, are refused like any other name."""
     f = r.fixture("m-ci", paths=TASKS, count=3)
     a = number(r, ALPHA)
     claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
@@ -285,12 +377,42 @@ def ci_runners_and_service_names_are_never_refused(r):
     expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 10), "the same claim from a developer machine writes both lines: %s" % text)
     # CI must say true: any other value is a person's machine.
     uak(r, g.clones[0], BETA, "dev-1", "heartbeat", "HACK-002", now=T0 + 20, allowed=(3,), CI="false", GITHUB_ACTIONS="0")
-    for n, name in enumerate(("scheduler", "github")):
+    b = number(r, BETA)
+
+    def first_machine_claims(fx, clone, name, task, now):
+        """`name` takes `task` on ALPHA in a new worktree of `clone` (a checkout remembers the machines it ran as, so
+        the first machine's writes all come from one clone and the second machine's from another)."""
+        wt = fx.base / ("wt-" + name)
+        r.g(clone, "worktree", "add", "-q", "-b", "task/" + name, wt, "main")
+        uak(r, wt, ALPHA, name, "claim", task, "--branch", "task/" + name, "--worktree", wt.as_posix(), "--next", "a step", now=now)
+        expect(value(agent_file(fx, name), "Machine") == a, "a write as %s records its machine like any name: %s" % (name, agent_file(fx, name)))
+        return wt
+    for n, (name, own) in enumerate((("scheduler", ("tick", "pr-sync")), ("github", ("pr-sync",)))):
         task = "HACK-00%d" % (n + 2)
-        claim(r, f, n + 1, ALPHA, name, task, T0 + 30)
-        uak(r, f.clones[0], BETA, name, "heartbeat", task, now=T0 + 40)
-        uak(r, f.worktrees[n + 1], ALPHA, name, "heartbeat", task, now=T0 + 50)
-    return "two runners and two service names passed"
+        wt = first_machine_claims(f, f.clones[0], name, task, T0 + 30)
+        for cmd in own:
+            out = uak(r, f.clones[1], BETA, name, cmd, now=T0 + 40, allowed=None)
+            expect(out.returncode == 0, "the kit's own write as %s from a second machine: expected: %s exits 0, got: %d %s" % (name, cmd, out.returncode, out.stderr[-400:]))
+        text = agent_file(f, name)
+        expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 30), "the kit's own writes leave the name's machine as it was: %s" % text)
+        out = uak(r, f.clones[1], BETA, name, "heartbeat", task, now=T0 + 41, allowed=None)
+        expect(out.returncode == 3 and refusal(name, 0, 30, a, b) in out.stderr, "any other write as %s from a second machine: expected: refused, got: %d %s" % (name, out.returncode, out.stderr[-400:]))
+        uak(r, wt, ALPHA, name, "heartbeat", task, now=T0 + 50)
+    # The tick with no identity runs as `scheduler`: anywhere.
+    out = uak(r, f.clones[1], BETA, "", "tick", now=T0 + 51, allowed=None)
+    expect(out.returncode == 0, "a tick with no identity on a second machine: %d %s" % (out.returncode, out.stderr[-400:]))
+    # A claim, a done and a review as `scheduler` from the second machine: refused like any other name.
+    for args in (["claim", "HACK-004", "--branch", f.branches[1], "--worktree", f.worktrees[1].as_posix(), "--next", "a step"],
+                 ["done", "HACK-001", "--evidence", "ran it"], ["review", "HACK-001", "--start"]):
+        out = uak(r, f.clones[1], BETA, "scheduler", *args, now=T0 + 52, allowed=None)
+        expect(out.returncode == 3 and refusal("scheduler", 0, 30, a, b) in out.stderr, "%s as scheduler from a second machine: expected: refused, got: %d %s" % (args[0], out.returncode, out.stderr[-400:]))
+    # A near name is never exempt, not even for the tick (g: its first clone only ever ran as a runner).
+    for n, (name, cmds) in enumerate((("scheduler-2", ("tick",)), ("sam-1", ("tick", "pr-sync")))):
+        first_machine_claims(g, g.clones[1], name, "HACK-00%d" % (n + 3), T0 + 60)
+        for cmd in cmds:
+            out = uak(r, g.clones[0], BETA, name, cmd, now=T0 + 70, allowed=None)
+            expect(out.returncode == 3 and refusal(name, 0, 30, a, b) in out.stderr, "a near name: expected: %s as %s refused, got: %d %s" % (cmd, name, out.returncode, out.stderr[-400:]))
+    return "two runners passed; scheduler and github pass only for the tick and pr-sync"
 
 
 def two_machines_at_once_leave_one_winner(r):
@@ -385,7 +507,9 @@ def a_write_pays_for_the_host_name_once_per_checkout(r):
 
 TESTS = [a_second_machine_is_refused_while_active, it_passes_after_the_window, a_human_name_is_never_refused,
          handover_moves_the_machine, the_same_machine_is_never_refused, ci_runners_and_service_names_are_never_refused,
-         two_machines_at_once_leave_one_winner, a_write_pays_for_the_host_name_once_per_checkout]
+         two_machines_at_once_leave_one_winner, a_write_pays_for_the_host_name_once_per_checkout,
+         a_handover_to_an_agent_live_elsewhere_refuses_her_nowhere, each_way_out_printed_works_where_it_is_printed,
+         the_wait_printed_is_true_under_clock_skew]
 
 
 def main():
