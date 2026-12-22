@@ -1607,6 +1607,13 @@ def _python_bindings(text):
 #     the file a second time: it asks regions.py itself where it ends each function (the only use of the code under test
 #     in this reading; its comment says why), and that answer is held from outside by ends written as numbers and by the
 #     floor of `_sh_ordinary`;
+#   - the second half of that limit (the amend of 2026-12-22 after the fourth review): regions.py knows a here-document
+#     only by a plain name, the first on its line, and reads the text of any other as code. `_sh_text_lost_to_the_reader`,
+#     beside the first half, takes a line of such text for the top of the file as the reader does, asking the reader's own
+#     table which here-documents it knows: a reader that counted values in the text of a here-document it does not know is
+#     not caught; in the text of one it knows it is. NOT conceded, and red on a valid file today: text of such a
+#     here-document that holds a lone quote (`cat <<\EOF`, a line `don't`) opens a string TO THE READER, and it then loses
+#     the real constants below ("the kit neither holds it nor refuses it"), which is the reader's defect truly told;
 #   - text in quotes that opens and closes on one line that is itself at the top (hook: `awk '… {keep=(n > last)} …'`):
 #     regions.py reads by line and counts it, and so does `_sh_values`; a reader that counted more of such text is not
 #     caught. Text in quotes or in a $( ) that runs over lines is not a value: a line that starts inside it is refused;
@@ -1615,10 +1622,23 @@ _SH_ASSIGN = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)(\[[^\]\n]*\])?(\+?=)")
 _SH_WORD = re.compile(r"[^\s;&|<>()'\"`$\\]+")
 _SH_FNAME = re.compile(r"[A-Za-z_][\w.:-]*$")
 _SH_PARENS = re.compile(r"[ \t]*\([ \t]*\)")
-_SH_HERE_WORD = re.compile(r"[ \t]*([^\s;&|<>()]+)")
+# The word of a here-document as bash takes it: pieces in single or double quotes whole (a blank in them is part of the
+# word: `<<"END OF"`), a backslash with the character after it, and plain characters up to a blank or an operator.
+_SH_HERE_WORD = re.compile(r"""[ \t]*((?:'[^'\n]*'|"(?:\\.|[^"\\\n])*"|\\.|[^\s;&|<>()'"\\])+)""")
+_SH_HERE_PIECE = re.compile(r"""'([^'\n]*)'|"((?:\\.|[^"\\\n])*)"|\\(.)|(.)""", re.S)
 _SH_DECL = ("export", "readonly", "declare", "typeset", "local")
 _SH_STARTS = ("if", "then", "else", "elif", "do", "while", "until", "!", "time")
 _SH_ENDS = " \t\n;&|<>()"
+
+
+def _sh_here_end(word):
+    """The line that ends the here-document whose word is written `word`: the word with its quotes removed as bash removes
+    them (all is literal in single quotes; in double quotes a backslash goes only before `$`, a backquote, `"` or a
+    backslash; outside quotes a backslash goes and the character after it stays)."""
+    out = []
+    for single, double, escaped, plain in _SH_HERE_PIECE.findall(word):
+        out.append(single or re.sub(r'\\([$`"\\])', r"\1", double) or escaped or plain)
+    return "".join(out)
 
 
 @functools.lru_cache(maxsize=8)
@@ -1626,10 +1646,11 @@ def _shell_reading(text):
     """What a shell file holds, read as bash reads it. values: {name: [(line, where, statement)]} for every `NAME=` that
     starts a command (or follows export, readonly, declare, typeset, local): where is "" at the top of the file (an `if`,
     a loop, a `{ }` or a `( )` there is still the top) or says what holds it; funcs: [(name, start, end, cut)] in
-    characters; here: the lines of here-documents; stmts: the commands that give values; unread: why it could not read."""
+    characters; here: the lines of here-documents; heredocs: [(where its `<<` starts, where its word ends, its first line of
+    text, the line that ends it)]; stmts: the commands that give values; unread: why it could not read."""
     s = text.replace("\r\n", "\n")
     starts = [0] + [k + 1 for k, ch in enumerate(s) if ch == "\n"]
-    values, funcs, here, stmts, unread, at, spans = {}, [], set(), [], [], [], []
+    values, funcs, here, stmts, unread, at, spans, heredocs = {}, [], set(), [], [], [], [], []
     stack = []  # what is open: [kind, ...]
     cmd, decl, inword, redir, fn_kw, fn_wait, cur, loop = True, False, False, False, False, None, None, False
     kw, first, pending, i, n = 0, 0, [], 0, len(s)
@@ -1751,8 +1772,8 @@ def _shell_reading(text):
                 end_command()
             i += 1
             while pending:
-                word, dash = pending.pop(0)
-                found = False
+                word, dash, opened, closed = pending.pop(0)
+                found, text_from = False, line_of(i)
                 while i < n and not found:
                     j = s.find("\n", i)
                     j = n if j < 0 else j
@@ -1761,6 +1782,7 @@ def _shell_reading(text):
                     i = min(j + 1, n)
                 if not found:
                     unread.append("the here-document %s never ends" % word)
+                heredocs.append((opened, closed, text_from, line_of(i - 1)))
         elif c == "#" and not inword:
             j = s.find("\n", i)
             i = n if j < 0 else j
@@ -1785,7 +1807,7 @@ def _shell_reading(text):
                 dash = s.startswith("-", i)
                 m = _SH_HERE_WORD.match(s, i + dash)
                 if m:
-                    pending.append((re.sub(r"[\\'\"]", "", m.group(1)), dash))
+                    pending.append((_sh_here_end(m.group(1)), dash, i - 2, m.end()))
                     i = m.end()
                     flag("here")
                 else:
@@ -1953,7 +1975,7 @@ def _shell_reading(text):
         if kind in ("'", '"', "$'", "`", "$(", "${", "((", "arr"):
             text_lines.update(range(line_of(a) + 1, line_of(b) + 1))
     return {"text": s, "lines": s.split("\n"), "values": values, "funcs": funcs, "here": here, "stmts": stmts, "unread": unread,
-            "line_of": line_of, "text_lines": text_lines}
+            "line_of": line_of, "text_lines": text_lines, "heredocs": heredocs}
 
 
 def _sh_alone(rd, st):
@@ -2005,6 +2027,35 @@ def _sh_lost_to_the_reader(rd, m, index, k):
     return k > _sh_ends_by_the_reader(m, rd["text"])[index]
 
 
+@functools.lru_cache(maxsize=8)
+def _sh_here_by_the_reader(m, text):
+    """The lines the finder m itself takes for the text of here-documents (and the lines that end them): its own
+    `heredoc_lines`, asked as its `shell_regions` and `top_statements` ask it, which reads the words with its own
+    `SH_HEREDOC`."""
+    return frozenset(m.heredoc_lines(m.split_lines(_shell_reading(text)["text"])))
+
+
+def _sh_text_lost_to_the_reader(rd, m, k):
+    """THE ALLOWANCE, its second half (plan v7.1, the amend of 2026-12-22 to UAK-382 after the fourth review), right beside
+    the first. Line k is the text of a here-document as bash reads it, and regions.py does not know that here-document:
+    its reader knows one only when its word is a plain name (`[A-Za-z_]` then letters, digits or `_`, in quotes or not)
+    and it is the first on its line; with any other word (`<<\\EOF`, `<<'END-USAGE'`, `<<"END OF"`, `<<1EOF`, `<<!`, a
+    second here-document on a line) it reads the TEXT as code, so a line `NAME=1` there is a value at the top of the file
+    TO THE READER, and it refuses NAME as "twice" in a valid file. This task cannot change regions.py and must be green on
+    ordinary work, so the second reading takes such a line for the top too (inside a function the first half decides:
+    such text, back at the function's indentation, ends the function to the reader).
+    As in the first half nothing of the reader's rule is written again here: the reader is asked which here-documents it
+    knows (`_sh_here_by_the_reader`: its own `heredoc_lines`, which reads the words with its own `SH_HEREDOC`). NOT
+    conceded: the text of a here-document the reader does know (`<<EOF`, `<<'EOF'`, `<<"EOF"`, `<<-EOF`) is text
+    wherever it stands, and a reader that counted a value there is red. What keeps the reader from widening this
+    allowance by forgetting words: what it says of thirteen words is written as numbers in HERE_TEXTS
+    (a_here_document_is_read_as_bash_reads_it), and on the kit's own files every here-document alone on its line whose
+    word the reader's own `SH_HEREDOC` takes must be in the reader's table (the floor in the case of the kit's own files).
+    A later task on regions.py that reads the word of a here-document as bash does REMOVES this function with
+    `_sh_lost_to_the_reader`, and the rows of HERE_TEXTS marked "not known" tell its author so."""
+    return k not in _sh_here_by_the_reader(m, rd["text"])
+
+
 def _sh_ordinary(rd, index):
     """The last line of the function rd["funcs"][index] when it is written the ordinary way, else 0: every line of its
     body stands indented deeper than its first line and its last line, a `}` or a `)`, stands at the indentation of the
@@ -2023,18 +2074,18 @@ def _sh_ordinary(rd, index):
 def _sh_place(rd, k, m):
     """"" when line k of a shell file is at the top of the file, else what holds it: a here-document, a string or a $( )
     that runs over lines, or the body of a function, from the functions bash confirmed and never from regions.py. One
-    allowance, in `_sh_lost_to_the_reader`: the lines of a body after the line where the finder m ends the function are
-    the top of the file, also a line of a here-document's text there (the reader does not know every here-document:
-    HERE_WORDS, "a-name-in-the-text.sh")."""
+    allowance, in two halves that stand side by side: the lines of a body after the line where the finder m ends the
+    function are the top of the file (`_sh_lost_to_the_reader`), and so is the text of a here-document that m does not
+    know (`_sh_text_lost_to_the_reader`; in a function body that m still holds it stays inside). The text of a
+    here-document m knows is text wherever it stands."""
     if k in rd["text_lines"]:
         return "starts inside a string or a $( )"
-    lost = False
+    if k in rd["here"] and not _sh_text_lost_to_the_reader(rd, m, k):
+        return "is the text of a here-document"
     for index, (name, a, b, _, opened) in enumerate(rd["funcs"]):
-        if rd["line_of"](opened) < k <= rd["line_of"](b - 1):
-            if not _sh_lost_to_the_reader(rd, m, index, k):
-                return "is the text of a here-document" if k in rd["here"] else "is inside the body of the function %s" % name
-            lost = True
-    return "is the text of a here-document" if k in rd["here"] and not lost else ""
+        if rd["line_of"](opened) < k <= rd["line_of"](b - 1) and not _sh_lost_to_the_reader(rd, m, index, k):
+            return "is the text of a here-document" if k in rd["here"] else "is inside the body of the function %s" % name
+    return ""
 
 
 def _sh_values(rd, name, a, b, m):
@@ -2373,7 +2424,7 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
     seen = regions = consts_n = changes = skipped = 0
     kinds = {k: 0 for k, _ in REFUSAL_KINDS}
     by_lang = {"python": 0, "shell": 0, "js": 0}
-    shell_items, js_items, jobs, sh_read, plain_n, ordinary_n = [], [], [], [], 0, 0
+    shell_items, js_items, jobs, sh_read, plain_n, ordinary_n, here_n = [], [], [], [], 0, 0, 0
     for rel in files:
         try:
             data = (root / rel).read_bytes()
@@ -2413,6 +2464,17 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
                 expect(not last or end == last, "%s:%d: the function %s stands indented under its first line and ends at line %d "
                        "as bash reads it; the reader ends it at line %d: the lines between would be the top of the file to it"
                        % (rel, mine["line_of"](mine["funcs"][index][1]), mine["funcs"][index][0], last, end))
+            # The floor under the other half (`_sh_text_lost_to_the_reader` asks the reader which here-documents it knows):
+            # a here-document alone on its line whose word the reader's own pattern takes whole is in the reader's table,
+            # all of it. A reader whose table forgot such a one (and so read its text as code, unseen) is red here.
+            for a, b, first, last in mine["heredocs"]:
+                at_line = mine["line_of"](a)
+                if mine["lines"][at_line - 1].count("<<") == 1 and m.SH_HEREDOC.fullmatch(mine["text"][a:b]):
+                    here_n += 1
+                    gone = [k for k in range(first, last + 1) if k not in _sh_here_by_the_reader(m, mine["text"])]
+                    expect(not gone, "%s:%d: the reader's own pattern takes the word of this here-document (%s), and its table of "
+                           "here-document lines does not hold line %d of its text (lines %d-%d): it would read that text as code"
+                           % (rel, at_line, mine["text"][a:b], (gone or [0])[0], first, last))
             for st in mine["stmts"]:
                 if st["top"] and not st["odd"] and _sh_alone(mine, st) and not _sh_place(mine, st["line"], m):
                     for nm in st["names"]:
@@ -2583,11 +2645,11 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
     expect(not kinds["crosses a region"], "%d names are refused as 'crosses a region': two regions share a line" % kinds["crosses a region"])
     return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
             "(%s); %d names refused: %s, each checked by position (%d shell functions placed as bash reads them; %d shell functions indented under their first "
-            "line, each ended by the reader where bash ends it; %d plain statements of "
+            "line, each ended by the reader where bash ends it; %d here-documents of a word the reader knows, each in its table; %d plain statements of "
             "shell and JavaScript held or refused); %d changes (one constant and one definition a file, in, and next to by the other "
             "reading); %d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh,
                                                 multi_sh, js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()),
-                                                fn_n, ordinary_n, plain_n, changes, skipped, root.name))
+                                                fn_n, ordinary_n, here_n, plain_n, changes, skipped, root.name))
 
 
 GROWN = {  # what a kit file gains with ordinary work, 100 times: a function, a constant (the function has a local of its
