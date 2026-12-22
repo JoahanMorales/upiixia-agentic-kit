@@ -40,9 +40,9 @@ Goal: software that survives real users. It is secure, scalable and maintainable
 ## Frontend (users judge the product by its screens)
 1. `/uak-design-lock` before the first screen: 3 directions with screenshots, a human picks one; `web/DESIGN.md`, the tokens and the locked screens are the source. A global redesign needs a human `uak decision`.
 2. Every screen from the UI kit and its recipe row in `web/DESIGN.md` (skill `product-ui`); the public landing tells the idea in 5 seconds with real screens (skill `landing-story`); polishing an existing screen uses `redesign-existing-projects`.
-3. Empty, loading, error and permission-denied states on every screen; long text, i18n and 390 px widths do not break the layout.
+3. Provide empty, loading, error and permission-denied states on every screen. Check long text and translations at each configured width.
 4. WCAG 2.2 AA: contrast, visible focus, keyboard-operable, labels on every control, `prefers-reduced-motion`.
-5. `done` on a task in `UI-Paths` needs `design-lint`, screenshots at 1280 and 390 in `.uak-shots/ID/` and the `design-critic` SHIP for that commit; e2e covers the critical journeys in a real browser (skill `webapp-testing`).
+5. For a task in `UI-Paths`, run `design-lint` and capture the screen at the widths of UI-Widths in .uak/PROJECT.md (by default 1280 and 390). Save the screenshots in `.uak-shots/ID/`. `done` requires the `design-critic` SHIP verdict for that commit. Cover critical journeys with e2e tests in a real browser (skill `webapp-testing`).
 6. Performance budgets in CI: LCP, CLS and bundle KB of the critical page.
 
 ## Orchestration

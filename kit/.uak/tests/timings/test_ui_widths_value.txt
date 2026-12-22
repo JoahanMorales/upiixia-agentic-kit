@@ -1,0 +1,3 @@
+# UAK-391: three local Git projects and seven calls to done, 40.54 s in the cases on macOS, provisional
+ci 55
+windows 130

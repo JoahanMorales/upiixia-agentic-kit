@@ -57,16 +57,18 @@ product judged in 3 seconds on a projector. Use GOV.UK or USWDS only when the hu
 - Real content from the fixtures: real names, places and numbers. Never "Lorem", "Item 1" or "Sin dato" walls.
 
 ## 5. The 3-second judge test, before every UI PR
-Screenshot the screen at 1280×720 (`webapp-testing`), look at it for 3 seconds, then answer:
+Use `webapp-testing` to capture the screen at the widths of UI-Widths in .uak/PROJECT.md (by default 1280 and 390).
+Look at each screenshot for 3 seconds, then answer these questions.
 1. What is this screen and what do I do here?
-2. Is the hero the most important thing, and does it read in 3 seconds at 1280 and 390?
+2. With the default widths, ask “Is the hero the most important thing, and does it read in 3 seconds at 1280 and 390?”
+   If the project specifies other widths, ask the same question at each of those widths.
 3. Is the one memorable element of `DESIGN.md` visible? Does the
    product's core claim show as a visual (the forecast, the route, the match), not only as a sentence? Any no is a
    P1: fix it before review.
 4. Put it next to one other screen of the product: same product?
 
-Then run `bash .uak/bin/design-lint`, capture 1280 and 390 into `.uak-shots/<ID>/`, and run the `design-critic`
-subagent: `uak done` refuses a task in `UI-Paths` without its `SHIP` for the current commit.
+Run `bash .uak/bin/design-lint`, save the screenshots as `.uak-shots/<ID>/<width>.png` and run the `design-critic`
+subagent. For tasks in `UI-Paths`, `uak done` requires its `SHIP` verdict for the current commit.
 
 Fallback: if your session's Agent tool does not list `design-critic`, give any subagent the prompt file
 `.claude/agents/design-critic.md` and the screenshots; it writes the same critic.txt (line 1 `VERDICT: SHIP <sha7>`).
