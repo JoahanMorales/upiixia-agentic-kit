@@ -78,25 +78,85 @@ tf_findings() {
           # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
           # of skips), any other is a skip. code(line) gives the line without the text of such strings. What it cannot read
           # for certain it leaves as it is, and once it cannot tell where a string ends it reads no further line (blind).
+          # A string that is RUN is not data (first review of UAK-400). runf: something that runs a string in the language of the file
+          # or in a shell; the string may come from another line, so the whole file reads as on main. runl: a
+          # process is started (it cannot skip the test that starts it); that line reads whole. Not known: a call reached
+          # through getattr, an alias or another module, and whatever a helper does with the string it is given.
           function language(f) {
-            lg = f; sub(/.*\./, "", lg); re = op = ""
+            lg = f; sub(/.*\./, "", lg); re = op = runf = runl = ""; jsx = 0
             # A simple interpolated expression: no brace, comment or regular expression in it, its strings whole.
             str = "|\047[^{}()\047\"\\\\]*\047|\"[^{}()\047\"\\\\]*\""
             brace = "[{]([^{}\047\"`#/]" str ")*[}]"; paren = "[(]([^()\047\"`#/]" str ")*[)]"
-            if (lg ~ /^[cm]?[jt]sx?$/) { lg = "js"; far = "`|/[*]|<[A-Za-z>/!]"; re = "[$]" brace; op = "[$][{]" }
-            else if (lg == "py") { far = "\"\"\"|\047\047\047"; re = "[{]([^{}\047\"`#]" str ")*[}]"; op = "[{]" }
-            else if (lg == "swift") { far = "\"\"\"|/[*]"; re = "\\\\" paren; op = "\\\\[(]" }
-            else if (lg == "kt") { far = "\"\"\"|/[*]"; re = "[$]" brace; op = "[$][{]" }
-            else if (lg == "java") far = "\"\"\"|/[*]"
-            else if (lg == "go") far = "`|/[*]"
-            else if (lg ~ /^(sh|bash|bats|zsh)$/) { lg = "sh"; far = "[\047\"`]|<<"; re = "[$]" paren "|[$]" brace; op = "[$][({]|`" }
+            if (lg ~ /^[cm]?[jt]sx?$/) {
+              # .ts, .mts and .cts have no JSX: there "<" opens type arguments, whose strings are strings.
+              jsx = (lg !~ /^[cm]?ts$/); lg = "js"; far = jsx ? "`|/[*]|<" : "`|/[*]|<[A-Za-z>/!]"; re = "[$]" brace; op = "[$][{]"
+              runf = "(^|[^A-Za-z0-9_$])eval([^A-Za-z0-9_$]|$)|(^|[^A-Za-z0-9_$.])Function[[:space:]]*[(]|[.]constructor|(^|[^A-Za-z0-9_$])vm[.]|runIn[A-Za-z]*Context|set(Timeout|Interval)[[:space:]]*[(][[:space:]]*[\047\"`]"
+              runl = "child_process|(exec|spawn|fork)[A-Za-z]*[[:space:]]*[(]"
+            }
+            else if (lg == "py") {
+              far = "\"\"\"|\047\047\047"; re = "^[{]([^{}\047\"`#]" str ")*[}]"; op = "[{]"
+              runf = "(^|[^A-Za-z0-9_.])(exec|eval|compile)[[:space:]]*[(]|builtins|timeit|runpy"
+              runl = "subprocess|Popen|pexpect|(^|[^A-Za-z0-9_])os[.](system|popen|exec|spawn)"
+            }
+            else if (lg == "swift") {
+              far = "\"\"\"|/[*]"; re = "\\\\" paren; op = "\\\\[(]"
+              runf = "JSContext|evaluate(Java)?Script|NSExpression"; runl = "Process|NSTask|posix_spawn|(^|[^A-Za-z0-9_])system[[:space:]]*[(]"
+            }
+            else if (lg == "kt" || lg == "java") {
+              far = "\"\"\"|/[*]"; if (lg == "kt") { re = "[$]" brace; op = "[$][{]" }
+              runf = "ScriptEngine|GroovyShell|JShell|[.]eval(uate)?[[:space:]]*[(]"; runl = "Runtime|ProcessBuilder|[.]exec[[:space:]]*[(]"
+            }
+            else if (lg == "go") { far = "`|/[*]"; runl = "exec[.]Command|StartProcess|syscall[.]Exec" }
+            else if (lg ~ /^(sh|bash|bats|zsh)$/) {
+              lg = "sh"; far = "[\047\"`]|<<"; re = "[$]" paren "|[$]" brace; op = "[$][({]|`"
+              runf = "<<<|(^|[^A-Za-z0-9_.-])eval([[:space:]]|$)"
+            }
             else blind = 1
+          }
+          # 2: the line (c: its code, raw: as written) runs a string, 1: it starts a process, 0: neither.
+          function runs(c, raw,   t, w, seen) {
+            if (runf != "" && c ~ runf) return 2
+            if (lg == "js" && c ~ /import[[:space:]]*[(]/) {
+              # import() of anything but one plain string, or of a data: address, loads code this reader does not see.
+              t = c; gsub(/import[[:space:]]*[(][[:space:]]*["\047][[:space:]]*["\047][[:space:]]*[)]/, "", t)
+              if (t ~ /import[[:space:]]*[(]/ || raw ~ /data:/) return 2
+            }
+            if (lg == "sh") {
+              # -c and -e hand a string to an interpreter (bash -c, python3 -c, node -e, "$PY" -c), unless the command
+              # that takes the flag is one of the plain tools below.
+              t = c; seen = ""
+              while (match(t, /(^|[[:space:]])-([A-Za-z]*c|e)([[:space:]]|$)/)) {
+                w = seen substr(t, 1, RSTART - 1); seen = seen substr(t, 1, RSTART + RLENGTH - 2); t = substr(t, RSTART + RLENGTH - 1)
+                sub(/.*[;|&(){}`]/, "", w); sub(/^[[:space:]]*((if|then|else|elif|while|until|do|!)[[:space:]]+)*/, "", w)
+                if (w !~ /^(grep|egrep|fgrep|sed|wc|head|tail|cut|tr|sort|uniq|test|[[]|[[][[]|cmp|ls|echo|printf)([[:space:]]|$)/) return 2
+              }
+            }
+            # A doctest runs what follows the prompt in a docstring.
+            if (lg == "py" && raw ~ />>>/) return 1
+            return (runl != "" && c ~ runl) ? 1 : 0
+          }
+          # In JSX-capable files: is the "<" after t an operator for certain? Only after "]" or a name that is no keyword.
+          function operand(t) {
+            sub(/[ \t]+$/, "", t)
+            if (t ~ /[]]$/) return 1
+            if (!match(t, /[A-Za-z0-9_$]+$/)) return 0
+            return substr(t, RSTART) !~ /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|let|static|implements|interface|package|private|protected|public|as|async|from|get|of|set|type|satisfies|keyof|is|asserts|infer|readonly|declare|abstract|namespace|module)$/
           }
           # The code a string interpolates; bad = 1 when it is more than a simple expression (the string may end elsewhere).
           function inner(b,   e) {
             bad = 0; e = ""
             if (!mark) return e
-            if (lg == "py") { gsub(/[{][{]/, "", b); gsub(/[}][}]/, "", b) }
+            if (lg == "py") {
+              # Left to right: doubled braces are text only OUTSIDE an expression; inside one they are two braces. An
+              # expression that holds another brace, and a closing brace alone, cannot be placed.
+              while (match(b, /[{}]/)) {
+                b = substr(b, RSTART)
+                if (b ~ /^([{][{]|[}][}])/) { b = substr(b, 3); continue }
+                if (b ~ /^[}]/ || !match(b, re)) { bad = 1; return e }
+                e = e " " substr(b, 1, RLENGTH); b = substr(b, RLENGTH + 1)
+              }
+              return e
+            }
             while (match(b, re)) { e = e " " substr(b, RSTART, RLENGTH); b = substr(b, 1, RSTART - 1) " " substr(b, RSTART + RLENGTH) }
             if (b ~ op) bad = 1
             return e
@@ -146,6 +206,14 @@ tf_findings() {
               }
               if (c == "<" && lg == "sh" && s ~ /^<<</) { out = out "<<<"; s = substr(s, 4); continue }
               if (c == "<" && lg == "sh" && s ~ /^<</) break
+              if (c == "<" && lg == "js" && jsx) {
+                # JSX text is not code and its apostrophes are not quotes: "<" may open an element after anything, with
+                # or without a space, so the reading goes on only where "<" is an operator for certain.
+                p = substr(s, 2, 1)
+                if (p == "=" || p == "<") { out = out c p; s = substr(s, 3); continue }
+                if (p !~ /[0-9(+.~\047"`[-]/ && !(p ~ /[ \t]/ && operand(out))) break
+                out = out c; s = substr(s, 2); continue
+              }
               if (c == "<" && lg == "js" && s ~ /^<[A-Za-z>\/!]/ && (last !~ /[A-Za-z0-9_$]/ || out ~ /(^|[^A-Za-z0-9_$])(return|default|case|yield|await|else|do|in|of)$/)) break
               if (c == "\\" && lg == "sh") { out = out substr(s, 1, 2); s = substr(s, 3); continue }
               if (c == "`" && lg == "sh") break
@@ -177,7 +245,12 @@ tf_findings() {
                   next }
           END {
             f = ENVIRON["TF_F"]
-            for (i = 1; i <= nk && skip == ""; i++) if (code(line[i]) ~ sk) skip = line[i]
+            for (i = 1; nk && i <= nl; i++) {
+              cv[i] = code(line[i]); n = runs(cv[i], line[i])
+              if (n == 2) { whole = 1; break }
+              if (n) cv[i] = line[i]
+            }
+            for (i = 1; i <= nk && skip == ""; i++) if ((whole ? line[i] : cv[i]) ~ sk) skip = line[i]
             # A line moved or re-indented is the same line; one edited or gone is an existing check changed.
             for (i = 1; i <= nr; i++) if (!(rem[i] in add)) { lost++; if (first == "") first = txt[i] }
             if (lost) printf "FAIL %s: %d existing test or assertion line(s) changed or removed (%s)\n", f, lost, trim(first)
