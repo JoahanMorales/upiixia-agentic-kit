@@ -449,3 +449,8 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797931702 | allow | JoahanMorales | test change: UAK-480 | Why: two lines of Run.breaker now read a breaker verdict from the task own line instead of a word anywhere in stdout; no assertion removed; a reviewer checks it
 - 1797932084 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-444 | Why: scope or criteria fixed before review
 - 1797933868 | allow | JoahanMorales | test change: UAK-477 | Why: one line of twin_of: the copy leaves out git lock files and tolerates a git-dir file that vanishes; the task is this fix; a reviewer checks it
+- 1797933925 | deadline lease/UAK-442/1797932855 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797933925 | deadline lease/UAK-449/1797932838 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797933925 | deadline abandoned/UAK-442.lease/1797932855 | ABANDONED | UAK-442 abandoned: lease expired 17 min ago; Claim kept, nothing released.
+- 1797933925 | deadline abandoned/UAK-449.lease/1797932838 | ABANDONED | UAK-449 abandoned: lease expired 18 min ago; Claim kept, nothing released.
+- 1797933925 | deadline abandoned/UAK-462.rejected/1797927821 | ABANDONED | UAK-462 abandoned: owner kit-a120 not seen for 108 min; Claim kept, nothing released.
