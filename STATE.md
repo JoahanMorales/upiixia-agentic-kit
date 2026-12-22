@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1797924608
+Updated: 1797924703
 AVAILABLE: (85; last 12) ... UAK-458 UAK-459 UAK-460 UAK-461 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 UAK-330 
-CLAIMED: UAK-376 UAK-381 UAK-387 UAK-400 UAK-442 UAK-444 UAK-449 UAK-456 UAK-462 
+CLAIMED: UAK-376 UAK-381 UAK-387 UAK-400 UAK-442 UAK-444 UAK-449 UAK-453 UAK-456 UAK-462 
 BLOCKED: -
-REVIEW: UAK-346 UAK-351 UAK-352 UAK-382 UAK-398 UAK-451 UAK-453 
+REVIEW: UAK-346 UAK-351 UAK-352 UAK-382 UAK-398 UAK-451 
 INTEGRATED: (315; last 12) ... UAK-356 UAK-375 UAK-377 UAK-380 UAK-383 UAK-384 UAK-438 UAK-440 UAK-441 UAK-447 UAK-448 UAK-452 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -23,17 +23,17 @@ UAK-442 | CLAIMED | kit-a117 | until 1797932855
 UAK-444 | CLAIMED | kit-a119 | until 1797932846
 UAK-449 | CLAIMED | kit-a118 | until 1797932838
 UAK-451 | REVIEW | kit-a113 | until 1797994176
-UAK-453 | REVIEW | kit-a114 | until 1798009782
+UAK-453 | CLAIMED | kit-a114 | until 1798009782
 UAK-456 | CLAIMED | kit-a115 | until 1798003390
 UAK-462 | CLAIMED | kit-a120 | until 1797933025
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797918766 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-456 | Why: scope or criteria fixed before review
 - 1797919878 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 Paths: kit/.uak/bin/lib/messages.sh#msg_ack_mutate,#msg_last_read,#msg_select,#msg_inbox_run,#new:msg_m
 - 1797920400 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 - 1797922664 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-387 Paths: kit/.uak/bin/uak, kit/.uak/bin/lib/core.sh#bad_id, kit/.uak/tests/test_dispatcher_echo_clean.py,
 - 1797924203 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797924703 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-453 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
