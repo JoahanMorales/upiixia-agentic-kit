@@ -12,6 +12,7 @@ no forge call, nothing written, nothing printed when nothing waits, and no proce
 One fixture carries the six plan cases (real Git, a local bare remote, the records written straight on claims)."""
 import argparse
 import os
+import re
 import tempfile
 import time
 from pathlib import Path
@@ -93,10 +94,12 @@ def fixture(r):
     human queue HACK-002; not HACK-006 (INTEGRATED, a stale queue entry), HACK-019 (its entry says RETURNED, not HUMAN)
     frozen      HACK-003 (CLAIMED), HACK-011 (BLOCKED); not HACK-008 (the first Freeze-Allowed of its section says yes; the
                 section of HACK-003 says no and then yes), HACK-009 and others (a line of ALLOW.md), HACK-012 (AVAILABLE)
-    on the base HACK-004 (REVIEW, Task-Tip, no branch ref), HACK-010 (AVAILABLE, a local branch), HACK-013 (CLAIMED, the
+    on the base HACK-004 (REVIEW, Task-Tip, no branch ref), HACK-010 (AVAILABLE, origin/feat/hack-010), HACK-013 (CLAIMED, the
                 remote branch), HACK-014 (REVIEW, its Task-Tip fast-forwarded onto main); not HACK-003 (its branch is at
                 main's tip: no commit of its own), HACK-015 (its branch is at its Task-Base), HACK-011 (BLOCKED),
-                HACK-009 (claimed a moment ago)
+                HACK-009 (claimed a moment ago), HACK-012 (AVAILABLE; the branch its old record names is on the base, but
+                integrate reads feat/hack-012 only, which nobody made)
+    raw text    a line of DECISIONS.md and a message for humans with ESC, BEL and a bidi override
     commits     main: root, A and B (direct), C (HACK-014's), then five merges by hand: HACK-004 (2 commits), HACK-006 (1,
                 its record names the merge), HACK-010 (1), HACK-013 (1), a hotfix of no task (1). 15 commits; A, B, the
                 hotfix and its merge belong to no task
@@ -121,15 +124,15 @@ def fixture(r):
         backlog = backlog.replace(old, new)
     (seed / ".uak/TASKS.md").write_text(backlog, encoding="utf-8")
     commit(r, seed, ".uak/PROJECT.md", "direct: the freeze", project)
-    commit(r, seed, "notes.txt", "direct: notes")
+    tips["direct"] = commit(r, seed, "notes.txt", "direct: notes")
     tips["ff"] = commit(r, seed, "src/t14/a.txt", "fourteen, fast-forwarded")
     merges = {}
     for name in ("feat/hack-004", "feat/hack-006", "feat/hack-010", "feat/hack-013", "hotfix"):
         r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by hand: " + name, name)
         merges[name] = r.g(seed, "rev-parse", "HEAD").stdout.strip()
-    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013")
+    r.g(seed, "branch", "other-012", tips["hotfix"])
+    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013", "feat/hack-010", "other-012")
     r.g(clone, "fetch", "-q", "origin")
-    r.g(clone, "branch", "feat/hack-010", tips["feat/hack-010"])
     r.g(clone, "branch", "feat/hack-015", tips["feat/hack-006"])
     wts = f.base / "agent-1-wt"
     for path, how in ((wts / "hack-005", ["-b", "feat/hack-005"]), (wts / "hack-007", ["-b", "feat/hack-007"]),
@@ -158,9 +161,10 @@ def fixture(r):
                                     Progress_Changed="900000", Progress="3 commit(s)" + ESC + "c \u00b7 4 files \u00b7 more"),
         "tasks/HACK-010.md": record("HACK-010", "AVAILABLE", Branch="feat/hack-010", Task_Base=root),
         "tasks/HACK-011.md": record("HACK-011", "BLOCKED", Owner="agent-2", Branch="feat/hack-010", Task_Base=root, Next="blocked"),
-        "tasks/HACK-012.md": record("HACK-012", "AVAILABLE"),
+        "tasks/HACK-012.md": record("HACK-012", "AVAILABLE", Branch="other-012", Task_Base=root),
+        "DECISIONS.md": "# DECISIONS\n- 1000000 | HACK-001 | red" + ESC + "[31m then\x07 \u202eterces | Why: a test\n",
         "tasks/HACK-013.md": record("HACK-013", "CLAIMED", Owner="agent-2", Branch="feat/hack-013", Task_Base=root, Next="build"),
-        "tasks/HACK-014.md": record("HACK-014", "REVIEW", Owner="agent-2", Task_Tip=tips["ff"], Task_Base=root, Updated="1000000", Next="wait"),
+        "tasks/HACK-014.md": record("HACK-014", "REVIEW", Owner="agent-2", Task_Tip=tips["ff"], Task_Base=tips["direct"], Updated="1000000", Next="wait"),
         "tasks/HACK-015.md": record("HACK-015", "CLAIMED", Owner="agent-2", Branch="feat/hack-015", Task_Base=tips["feat/hack-006"], Next="build"),
         "tasks/HACK-016.md": record("HACK-016", "INTEGRATED", Owner="agent-2"),
         "tasks/HACK-017.md": record("HACK-017", "CANCELLED", Note="x", State="REVIEW", Task_Tip=sha),
@@ -177,16 +181,25 @@ def fixture(r):
             "- HACK-%03d | 1000350 | ana | demo fix\n" % i for i in (1, 2, 9, 15, 18, 19)),
     }
     push_claims(r, f, put)
+    f.hack(0, "msg", "human", "please look" + ESC + "[2J at\x07 \u202eti")
     STATE["f"], STATE["tips"] = f, tips
     STATE["out"] = digest(r, f)
     return f
 
 
 FROZEN = "%s (%s): the freeze blocks uak merge %s; a human allows it: UAK_HUMAN=NAME bash .uak/bin/uak allow %s --reason TEXT"
-ON_BASE = "%s (%s): its tip %s is already on origin/main; record it: bash .uak/bin/uak integrate %s"
+HUMAN = 'UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate %s --reason "TEXT"'
+ON_REVIEW = ("%s (REVIEW): its tip %s is already on origin/main; that commit has no approval a merge takes, a human records it "
+             "and says why: " + HUMAN)
+ON_APPROVED = "%s (REVIEW): its tip %s is already on origin/main; it is approved, any agent records it: bash .uak/bin/uak integrate %s"
+ON_CLAIMED = ("%s (CLAIMED): %s; %sits owner %s records it: bash .uak/bin/uak integrate %s \u00b7 or a human, saying why: " + HUMAN)
+ON_AVAILABLE = ("%s (AVAILABLE): origin/feat/%s (as fetched here) is at %s, already on origin/main; while origin has that branch, "
+                "any agent records it: bash .uak/bin/uak integrate %s")
+FETCHED = "origin/%s (as fetched here) is at %s, already on origin/main"
+WHILE = "while origin has that branch, "
 L1 = "HACK-001 is approved and not merged (owner agent-1?]0;pwn?): bash .uak/bin/uak merge HACK-001"
 L2 = ("HACK-002 is in the human queue: Smoke red?[31m: exit 2? ?gnp · if its pull request is fine, merge it on the forge, "
-      "then record it: bash .uak/bin/uak integrate HACK-002")
+      "then a human records it and says why: " + HUMAN % "HACK-002")
 L3 = [FROZEN % (t, s, t, t) for t, s in (("HACK-003", "CLAIMED"), ("HACK-011", "BLOCKED"))]
 L5 = ("4 of the 15 commits on origin/main (as fetched here) belong to no task (no record names them as Merge-Commit and no merge "
       "of a task brought them in). New work starts with: bash .uak/bin/wt new ID")
@@ -196,9 +209,11 @@ L6 = "HACK-005 is integrated and its worktree has no uncommitted change; remove 
 def want(r):
     fixture(r)
     tips = STATE["tips"]
-    STATE["l4"] = [ON_BASE % (t, s, tips[k][:7], t) for t, s, k in (
-        ("HACK-004", "REVIEW", "feat/hack-004"), ("HACK-010", "AVAILABLE", "feat/hack-010"), ("HACK-013", "CLAIMED", "feat/hack-013"),
-        ("HACK-014", "REVIEW", "ff"))]
+    STATE["l4"] = [
+        ON_REVIEW % ("HACK-004", tips["feat/hack-004"][:7], "HACK-004"),
+        ON_AVAILABLE % ("HACK-010", "hack-010", tips["feat/hack-010"][:7], "HACK-010"),
+        ON_CLAIMED % ("HACK-013", FETCHED % ("feat/hack-013", tips["feat/hack-013"][:7]), WHILE, "agent-2", "HACK-013", "HACK-013"),
+        ON_REVIEW % ("HACK-014", tips["ff"][:7], "HACK-014")]
     return [L1, L2] + L3 + STATE["l4"] + [L5, L6]
 
 
@@ -250,9 +265,10 @@ def a_branch_on_main_is_named_with_integrate(r):
     for line in STATE["l4"]:
         once(r, line)
     out = STATE["out"]
-    expect(out.count("is already on origin/main") == 4, "a branch with no commit of its own (at main's tip, at its Task-Base, "
+    expect(out.count("already on origin/main") == 4, "a branch with no commit of its own (at main's tip, at its Task-Base, "
            "claimed a moment ago) and a BLOCKED task are not said to be on main:\n" + out)
-    return "REVIEW by Task-Tip (merged and fast-forwarded), AVAILABLE by a local branch, CLAIMED by the remote branch"
+    expect("HACK-012 (" not in out, "a task nobody holds whose branch is not feat/<id>: integrate cannot read it, so it is not listed:\n" + out)
+    return "REVIEW by Task-Tip (merged and fast-forwarded), AVAILABLE by origin/feat/<id>, CLAIMED by the remote branch and its owner"
 
 
 def commits_outside_tasks_are_counted(r):
@@ -278,6 +294,10 @@ def text_from_records_is_printed_clean(r):
              "  wait?[2J", "HACK-008 | STALLED | agent-8?[31m | no work moved in 1673 min \u00b7 3 commit(s)?c \u00b7 4 files"]
     for line in older:
         expect(whole.splitlines().count(line) == 1, "the digest's older lines print a record's text cleaned, expected once: %r\n%s" % (line, whole))
+    for line in ("- 1000000 | HACK-001 | red?[31m then? ?terces | Why: a test",):
+        expect(whole.splitlines().count(line) == 1, "a line of DECISIONS.md prints cleaned, expected once: %r\n%s" % (line, whole))
+    said = [l for l in whole.splitlines() if "please look" in l]
+    expect(len(said) == 1 and said[0].endswith("please look?[2J at? ?ti"), "a message for humans prints cleaned, once:\n" + whole)
     for bad, name in ((ESC, "ESC"), ("\x07", "BEL"), ("\u202e", "a bidi override"), ("\r", "CR")):
         expect(bad not in whole, "%s reached the terminal:\n%r" % (name, whole))
     return "an owner, a reason, a pull request, a Next and a Progress with control bytes print as ?, in the new lines and the older ones"
@@ -365,15 +385,232 @@ def the_cost_does_not_grow_with_integrated_tasks(r):
         expect(out.returncode == 0, "uak digest failed: " + (out.stdout + out.stderr)[-400:])
         counts.append(n)
     if bash_major(r) < 4:
-        return "not counted on bash %d (no $BASHPID); Linux and Windows count" % bash_major(r)
+        return "not counted: this bash is %d and has no $BASHPID (the count holds where bash is 4 or newer)" % bash_major(r)
     expect(counts[0] == counts[1], "uak digest: %d processes with 20 integrated tasks, %d with 300" % tuple(counts))
     return "%d processes with 20 integrated tasks and with 300" % counts[0]
+
+
+def setf(text, **fields):
+    """A record with these fields set (added when missing)."""
+    lines = text.splitlines()
+    for key, value in fields.items():
+        key = key.replace("_", "-")
+        hit = [i for i, l in enumerate(lines) if l.startswith(key + ": ")]
+        if hit:
+            lines[hit[0]] = "%s: %s" % (key, value)
+        else:
+            lines.append("%s: %s" % (key, value))
+    return "\n".join(lines) + "\n"
+
+
+def run_fixture(r):
+    """Records `uak integrate` takes (made from a real claim's record and worklog) and worktrees in every state, so each
+    printed command is RUN as the person its line names.
+    on the base  HACK-003 REVIEW, approved by agent-2, merged by hand      -> any agent
+                 HACK-004 REVIEW, no approval, merged by hand              -> a human, with --reason
+                 HACK-005 CLAIMED by agent-2, merged by hand               -> its owner (or a human)
+                 HACK-006 CLAIMED by agent-1, three commits fast-forwarded -> (its owner or) a human
+                 HACK-007 AVAILABLE, origin/feat/hack-007 merged by hand   -> any agent
+    not listed   HACK-008 AVAILABLE, its merged branch is other-008 (integrate: "Missing verifiable HEAD or Task-Tip")
+                 HACK-009 CLAIMED a moment ago on a reused branch: the local origin/reuse-009 is stale, at a commit merged
+                          before the claim (its Task-Base holds it)
+    worktrees    HACK-020 on a branch, clean -> wt rm; HACK-021 a detached HEAD with a commit on no branch; HACK-022 stopped in a
+                 rebase; HACK-023 in a merge; HACK-024 in a cherry-pick; HACK-025 locked; HACK-026 clean with three ignored
+                 paths -> wt rm, the line says so; HACK-027 detached at the base -> wt rm; HACK-028 only .uak-env (the kit's own)"""
+    if "run" in STATE:
+        return STATE["run"]
+    f = r.fixture("waiting-run", paths=tasks(28), count=2, shared_repo=True)
+    f.claim(0, "HACK-001")
+    f.claim(1, "HACK-002")
+    seed, clone = f.seed, f.clones[0]
+    root = r.g(seed, "rev-parse", "HEAD").stdout.strip()
+    tips = {}
+    for name, n in (("feat/hack-006", 3), ("feat/hack-003", 1), ("feat/hack-004", 1), ("feat/hack-005", 1), ("feat/hack-007", 1),
+                    ("other-008", 1), ("reuse-009", 1)):
+        r.g(seed, "checkout", "-q", "-b", name, root)
+        for i in range(n):
+            tips[name] = commit(r, seed, "src/%s/%d.txt" % (name.replace("/", "-"), i), "%s: %d" % (name, i))
+    r.g(seed, "checkout", "-q", "main")
+    r.g(seed, "merge", "-q", "--ff-only", "feat/hack-006")
+    for name in ("feat/hack-003", "feat/hack-004", "feat/hack-005", "feat/hack-007", "other-008", "reuse-009"):
+        r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by hand: " + name, name)
+    main = r.g(seed, "rev-parse", "HEAD").stdout.strip()
+    r.g(seed, "push", "-q", "origin", "main", *[k for k in tips])
+    r.g(clone, "fetch", "-q", "origin")
+    r.g(seed, "push", "-q", "origin", ":reuse-009")
+    template = f.show("tasks/HACK-001.md")
+    worklog = f.show(f.worklog("HACK-001"))
+    put = {}
+
+    def task(tid, owner, state, branch, **more):
+        wl = "worklog/WL-1000000-%s-%s-fixture.md" % (owner, tid)
+        put[wl] = worklog
+        put["tasks/%s.md" % tid] = setf(template.replace("HACK-001", tid), Owner=owner, State=state, Branch=branch,
+                                        Worktree="/nowhere/" + tid, Worklog=wl, Task_Base=root, **more)
+
+    task("HACK-003", "agent-1", "REVIEW", "feat/hack-003", Task_Tip=tips["feat/hack-003"])
+    put["reviews/HACK-003.md"] = ("ID: HACK-003\nSHA: %s\nVerdict: approve\nReviewer: agent-2\nOwner: agent-1\nCommand: uak review\n"
+                                  "Eligible-Via: fixture\nReviewed: 1000100\n" % tips["feat/hack-003"])
+    task("HACK-004", "agent-1", "REVIEW", "feat/hack-004", Task_Tip=tips["feat/hack-004"])
+    task("HACK-005", "agent-2", "CLAIMED", "feat/hack-005")
+    task("HACK-006", "agent-1", "CLAIMED", "feat/hack-006")
+    put["tasks/HACK-007.md"] = record("HACK-007", "AVAILABLE")
+    put["tasks/HACK-008.md"] = record("HACK-008", "AVAILABLE", Branch="other-008")
+    task("HACK-009", "agent-2", "CLAIMED", "reuse-009")
+    put["tasks/HACK-009.md"] = setf(put["tasks/HACK-009.md"], Task_Base=main)
+    wts = f.base / "agent-1-wt"
+    states = ["020", "021", "022", "025", "026", "027", "028"] + ([] if os.name == "nt" else ["023", "024"])
+    for n in states:
+        put["tasks/HACK-%s.md" % n] = record("HACK-" + n, "INTEGRATED", Owner="agent-1")
+        how = ["--detach"] if n in ("021", "027") else ["-b", "feat/hack-" + n]
+        r.g(clone, "worktree", "add", "-q", *how, wts / ("hack-" + n), "origin/main")
+    exclude = Path(r.g(clone, "rev-parse", "--absolute-git-dir").stdout.strip()) / "info" / "exclude"
+    exclude.parent.mkdir(parents=True, exist_ok=True)
+    exclude.write_text(".env\n.uak-env\nnode_modules/\n*.log\n", encoding="utf-8")
+    r.g(wts / "hack-021", "commit", "-q", "--allow-empty", "-m", "on no branch")
+    STATE["lost"] = r.g(wts / "hack-021", "rev-parse", "HEAD").stdout.strip()
+    r.g(wts / "hack-022", "commit", "-q", "--allow-empty", "-m", "one")
+    out = r.g(wts / "hack-022", "rebase", "--exec", "false", "HEAD~1", allowed=None)
+    expect(out.returncode != 0, "the fixture's rebase did not stop: " + out.stdout + out.stderr)
+    if "023" in states:
+        r.g(clone, "branch", "empty-side", "origin/main")
+        side = f.base / "side"
+        r.g(clone, "worktree", "add", "-q", side, "empty-side")
+        r.g(side, "commit", "-q", "--allow-empty", "-m", "an empty commit")
+        r.g(wts / "hack-023", "merge", "-q", "--no-ff", "--no-commit", "empty-side")
+        out = r.g(wts / "hack-024", "cherry-pick", "empty-side", allowed=None)
+        expect(out.returncode != 0, "the fixture's cherry-pick did not stop: " + out.stdout + out.stderr)
+    r.g(clone, "worktree", "lock", wts / "hack-025")
+    (wts / "hack-026" / ".env").write_text("KEY=value\n", encoding="utf-8")
+    (wts / "hack-026" / "build.log").write_text("x\n", encoding="utf-8")
+    (wts / "hack-026" / "node_modules" / "a").mkdir(parents=True)
+    (wts / "hack-026" / "node_modules" / "a" / "index.js").write_text("x\n", encoding="utf-8")
+    (wts / "hack-028" / ".uak-env").write_text("# the kit's own file\n", encoding="utf-8")
+    for n in states:
+        expect(r.g(wts / ("hack-" + n), "status", "--porcelain").stdout == "", "the fixture's worktree hack-%s shows a change" % n)
+    push_claims(r, f, put)
+    STATE["run"], STATE["run_tips"], STATE["run_states"] = f, tips, states
+    STATE["run_out"] = digest(r, f)
+    return f
+
+
+def printed(r, f, line, start, cwd, agent, end=None):
+    """Runs the command a line prints, byte for byte, as the one the line names."""
+    expect(start in line, "no command %r in the line %r" % (start, line))
+    cmd = line[line.index(start):]
+    if end:
+        expect(end in cmd, "the line %r does not go on with %r" % (line, end))
+        cmd = cmd[:cmd.index(end)]
+    env = {"UAK_REMOTE": "origin", "UAK_NOW": "1000500", "UAK_HUMAN": "", "UAK_AGENT": agent, "UAK_DEDUPE": "off"}
+    out = r.run([r.bash, "-c", cmd], cwd=cwd, env=env, allowed=None)
+    expect(out.returncode == 0, "the digest printed %r for %s; run as printed it failed (rc %d):\n%s" % (
+        cmd, agent or "a human", out.returncode, (out.stdout + out.stderr)[-1500:]))
+    return out
+
+
+def line_of(out, tid):
+    got = [l for l in block(out) if l.startswith(tid + " ")]
+    expect(len(got) == 1, "expected one line of %s in the section:\n%s" % (tid, out))
+    return got[0]
+
+
+def each_integrate_line_runs_as_printed(r):
+    f = run_fixture(r)
+    out, tips = STATE["run_out"], STATE["run_tips"]
+    short = dict((k, v[:7]) for k, v in tips.items())
+    want_lines = {
+        "HACK-003": ON_APPROVED % ("HACK-003", short["feat/hack-003"], "HACK-003"),
+        "HACK-004": ON_REVIEW % ("HACK-004", short["feat/hack-004"], "HACK-004"),
+        "HACK-005": ON_CLAIMED % ("HACK-005", FETCHED % ("feat/hack-005", short["feat/hack-005"]), WHILE, "agent-2", "HACK-005", "HACK-005"),
+        "HACK-006": ON_CLAIMED % ("HACK-006", FETCHED % ("feat/hack-006", short["feat/hack-006"]), WHILE, "agent-1", "HACK-006", "HACK-006"),
+        "HACK-007": ON_AVAILABLE % ("HACK-007", "hack-007", short["feat/hack-007"], "HACK-007"),
+    }
+    for tid, line in sorted(want_lines.items()):
+        expect(line_of(out, tid) == line, "the line of %s.\nexpected: %s\ngot:      %s" % (tid, line, line_of(out, tid)))
+    for tid, why in (("HACK-008", "its merged branch is not feat/hack-008: integrate answers 'Missing verifiable HEAD or Task-Tip' to everyone"),
+                     ("HACK-009", "claimed after the commit its stale origin/reuse-009 names was merged: no work of this claim is on the base")):
+        expect(not [l for l in block(out) if l.startswith(tid + " ")], "%s is listed; %s:\n%s" % (tid, why, out))
+    count = "4 of the 16 commits on origin/main (as fetched here) belong to no task"
+    expect(sum(1 for l in block(out) if l.startswith(count)) == 1,
+           "the three commits fast-forwarded for HACK-006 are its own (Task-Base to its tip); outside: other-008, reuse-009 and their merges:\n" + out)
+    # As printed: the agent form refused to a human without a reason and to an agent that is not the owner is why each line names who.
+    no = r.run([r.bash, "-c", "bash .uak/bin/uak integrate HACK-004"], cwd=f.worktrees[1], allowed=None,
+               env={"UAK_REMOTE": "origin", "UAK_NOW": "1000500", "UAK_HUMAN": "", "UAK_AGENT": "agent-2"})
+    expect(no.returncode != 0, "an agent recorded an unapproved task: the fixture no longer shows why the human's form is printed")
+    no = r.run([r.bash, "-c", "bash .uak/bin/uak integrate HACK-005"], cwd=f.worktrees[0], allowed=None,
+               env={"UAK_REMOTE": "origin", "UAK_NOW": "1000500", "UAK_HUMAN": "", "UAK_AGENT": "agent-1"})
+    expect(no.returncode != 0, "another agent recorded a claimed task: the fixture no longer shows why the owner is named")
+    printed(r, f, want_lines["HACK-003"], "bash .uak/bin/uak integrate", f.worktrees[1], "agent-2")
+    printed(r, f, want_lines["HACK-004"], "UAK_HUMAN=NAME", f.clones[0], "")
+    printed(r, f, want_lines["HACK-005"], "bash .uak/bin/uak integrate", f.worktrees[1], "agent-2", end=" \u00b7 or a human")
+    printed(r, f, want_lines["HACK-006"], "UAK_HUMAN=NAME", f.clones[0], "")
+    printed(r, f, want_lines["HACK-007"], "bash .uak/bin/uak integrate", f.worktrees[0], "agent-1")
+    after = digest(r, f, now="1000600")
+    left = [l for l in block(after) if re.match(r"HACK-00[3-7] ", l)]
+    expect(not left, "a command ran as printed and its line is still there:\n" + "\n".join(left))
+    expect(sum(1 for l in block(after) if l.startswith(count)) == 1,
+           "after integrate the commits of the fast-forwarded task still belong to it (Task-Base to Task-Tip of its record):\n" + after)
+    STATE["run_out"] = after
+    return "approved: any agent; no approval: a human with --reason; CLAIMED: its owner, and a human; AVAILABLE: any agent; 5 commands run, 5 lines gone, 4 of 16 commits outside before and after"
+
+
+def wt_rm_is_offered_only_where_nothing_is_lost(r):
+    f = run_fixture(r)
+    out, states = STATE["run_out"], STATE["run_states"]
+    clone, wts = f.clones[0], f.base / "agent-1-wt"
+    plain = "HACK-%s is integrated and its worktree has no uncommitted change; remove it: bash .uak/bin/wt rm HACK-%s"
+    ignored = ("HACK-026 is integrated and its worktree has no uncommitted change, but 3 ignored file(s) or folder(s) such as .env "
+               "go with it; remove it: bash .uak/bin/wt rm HACK-026")
+    offered = {"020": plain % ("020", "020"), "026": ignored, "027": plain % ("027", "027"), "028": plain % ("028", "028")}
+    why = {"021": "a detached HEAD with a commit on no branch: removing it loses the commit", "022": "stopped in a rebase",
+           "023": "in a merge", "024": "in a cherry-pick", "025": "locked: wt rm cannot remove it"}
+    for n in states:
+        got = [l for l in block(out) if "wt rm HACK-" + n in l]
+        if n in offered:
+            expect(got == [offered[n]], "the worktree of HACK-%s.\nexpected: %s\ngot: %s\n%s" % (n, offered[n], got, out))
+        else:
+            expect(not got, "wt rm is offered for HACK-%s (%s):\n%s" % (n, why[n], "\n".join(got)))
+
+    def dangling():
+        return sorted(l for l in r.g(clone, "fsck", "--lost-found", allowed=None).stdout.splitlines() if l.startswith("dangling commit"))
+
+    before = dangling()
+    for n in ("020", "026", "027"):
+        printed(r, f, offered[n], "bash .uak/bin/wt rm", clone, "")
+        expect(not (wts / ("hack-" + n)).exists(), "wt rm HACK-%s ran and the worktree is still there" % n)
+    for n in ("020", "026"):
+        r.g(clone, "rev-parse", "--verify", "-q", "refs/heads/feat/hack-" + n)
+    expect(dangling() == before, "a commit became unreachable: %r, before %r" % (dangling(), before))
+    expect(r.g(wts / "hack-021", "rev-parse", "HEAD").stdout.strip() == STATE["lost"], "the detached worktree and its commit are kept")
+    after = digest(r, f, now="1000700")
+    left = [l for l in block(after) if re.search(r"wt rm HACK-0(20|26|27)$", l)]
+    expect(not left and offered["028"] in block(after), "the removed worktrees are gone from the digest, the other stays:\n" + after)
+    skipped = ", in a merge, in a cherry-pick" if "023" in states else "; in a merge and in a cherry-pick not run on Windows (the same test of a file as the rebase)"
+    return "offered: on a branch, detached at the base, with ignored paths (said), with .uak-env only; not offered: commits on no branch, in a rebase, locked%s; 3 ran, no commit lost, the branches kept" % skipped
+
+def marathon_prints_the_human_form_only(r):
+    """In marathon `uak integrate` records unreviewed work only for a human with a reason: no owner's or agent's form is printed.
+    Last on the first fixture: it adds a commit to its base."""
+    f = fixture(r)
+    seed = f.seed
+    commit(r, seed, ".uak/PROJECT.md", "direct: marathon", (seed / ".uak/PROJECT.md").read_text(encoding="utf-8") + "Mode: marathon\n")
+    r.g(seed, "push", "-q", "origin", "main")
+    r.g(f.clones[0], "fetch", "-q", "origin")
+    out, tips = digest(r, f), STATE["tips"]
+    for tid, branch in (("HACK-013", "feat/hack-013"), ("HACK-010", "feat/hack-010")):
+        state = "CLAIMED" if tid == "HACK-013" else "AVAILABLE"
+        line = "%s (%s): %s; %sa human records it and says why: %s" % (tid, state, FETCHED % (branch, tips[branch][:7]), WHILE, HUMAN % tid)
+        expect(line_of(out, tid) == line, "marathon, the line of %s.\nexpected: %s\ngot:      %s" % (tid, line, line_of(out, tid)))
+    expect("records it: bash .uak/bin/uak integrate" not in "\n".join(l for l in block(out) if "(REVIEW)" not in l),
+           "marathon: no agent records unreviewed work, yet a line prints the agent's form:\n" + out)
+    return "a CLAIMED and an AVAILABLE task on the base: the human's form with --reason, no owner's form"
 
 
 TESTS = [approved_unmerged_is_listed_first, the_human_queue_is_listed, freeze_blocked_tasks_are_listed,
          a_branch_on_main_is_named_with_integrate, commits_outside_tasks_are_counted, clean_integrated_worktrees_are_listed,
          text_from_records_is_printed_clean, nothing_is_written_and_no_forge_is_called, nothing_waiting_prints_nothing_new,
-         at_most_15_lines, the_cost_does_not_grow_with_integrated_tasks]
+         at_most_15_lines, the_cost_does_not_grow_with_integrated_tasks, each_integrate_line_runs_as_printed,
+         wt_rm_is_offered_only_where_nothing_is_lost, marathon_prints_the_human_form_only]
 
 
 def main():
