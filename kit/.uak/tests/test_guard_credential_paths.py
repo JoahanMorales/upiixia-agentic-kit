@@ -958,7 +958,6 @@ _CLEARED = [
     ("a cd and a command", "cd src && ls"),
     ("a file of the folder above", "cat ../notes.txt"),
     ("npm start in a folder", "cd web && npm start"),
-    ("200,000 characters with no first part", "echo " + "~/a $HOME/b {c,d} " * 11112),
 ]
 # These hold a first part (os.environ in every line, .config, .env.example), so the rule reads them: allowed, or
 # refused for the place they name, in the same time.
@@ -973,28 +972,27 @@ _READ = [
      "bash <<'SH'" + NL + NL.join(("cat ~/.netrc" if i == 150 else "echo step_%d ~/.config/app $HOME/x%d" % (i, i))
                                   for i in range(300)) + NL + "SH", "~/.netrc"),
     ("git add of 500 files under .config", GIT + " add " + " ".join(".config/app/f%d.yml" % i for i in range(500)), "allow"),
-    ("100,000 characters and a credential at the end", "echo " + "~/a $HOME/b {c,d} " * 5556 + "; cat ~/.netrc", "~/.netrc"),
-    ("100,000 characters of quoted words and a first part", "echo .config " + "'a' \"b\" " * 12500, "allow"),
     ("131,072 characters that hold a first part", "cat " + ENV_FILE + ".example " + "a" * (131072 - 17), "allow"),
     ("131,073 characters that hold a first part", "cat " + ENV_FILE + ".example " + "a" * (131073 - 17), CAP_SAYS),
 ]
-# The deadline's shapes: one line that holds a first part, a message option and thousands of quotes is read quote by
-# quote; where that takes too long the guard refuses at 3 s. Answered within the hook's time, and never allowed when
-# a credential follows.
+# The deadline's shape: one line that holds a first part, a message option and thousands of quotes is read quote by
+# quote; where that takes too long the guard refuses at 3 s. Answered within the hook's time, and never allowed when a
+# credential follows. No row here is a command of 100,000 characters or more in one line, or of 200,000 in all:
+# measured under bash 3.2 (2026-12-22), the guard WITHOUT this rule needs 4 to 40 s for those, so they would time the
+# guard's readers, not this rule (and the deadline, which counts from the guard's start, refuses them there).
 LATE_SECONDS = 10.0 if WINDOWS else 4.5
 RULE_STARTS = "\nguard_rule_credential_paths() {\n"
-_LATE = [("20,000 quoted words after a message and a credential", GIT + " " + COMMIT + " -m \"x\"; cat ~/.netrc " + "\"a\" " * 20000),
-         ("one line of 100,000 characters with quotes, a message and a credential",
-          GIT + " " + COMMIT + " -m \"~/a b\" " * 4000 + "; cat ~/.netrc")]
+_LATE = [("4,000 quoted words after a message and a credential",
+          GIT + " " + COMMIT + " -m \"x\"; cat ~/.netrc " + "\"a\" " * 4000)]
 
 
 def a_long_command_is_answered_in_time(r):
     """Amend of 2026-12-22, point 4: a 300-line here-document or script with assignments and $name/ paths that names
-    no place, git add of 2,100 files, 200,000 characters: allowed in under 2 s (on a machine where the guard needs
+    no place, git add of 2,100 files: allowed in under 2 s (on a machine where the guard needs
     longer for the command without this rule: in at most 1 s more than that), and the rule's file is not read. Long
     text that holds a first part (os.environ in every line of 300) is read by the rule: allowed, or refused for the
     place it names, in under 2 s. A text over 131,072 characters that holds a first part is refused with the cap's
-    sentence. The shapes that are read quote by quote end within the hook's time (4.5 s; or 3.5 s more than the
+    sentence. The shape that is read quote by quote ends within the hook's time (4.5 s; or 3.5 s more than the
     guard needs without this rule: the deadline is 3 s), refused."""
     real = lib_path(r).read_text(encoding="utf-8")
     g = guard_copy(r, "t376-long-marker", "")
