@@ -1,0 +1,3 @@
+# Initial estimates for seven local installs and the start and plan checks. Replace with measured CI timings.
+ci 100
+windows 340

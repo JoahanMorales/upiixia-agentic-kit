@@ -411,8 +411,18 @@ elif cmd == "ours":   # ROOT LIST SHAFILE KIT EDITS GENERATED: each line of .uak
             lines = [l.rstrip("\r\n") for l in f]
     except OSError:
         pass
+    # An EDIT we created can still be published, never replaced. A changed
+    # receipt or changed bytes lose that permission. Never read pathspecs back.
+    if lines and rec.get(".uak/installed-files.txt") == sha(sys.argv[3]):
+        for line in lines:
+            m = re.fullmatch(r"# publish-only ([0-9a-f]{64})  (.+)", line)
+            if not m or m[2] not in EDIT:
+                continue
+            h, rel = m.groups()
+            if regular(root, rel) and inside(root, rel) and sha(os.path.join(root, rel)) == h:
+                print("publish\t%s\t%s" % (h, rel))
     for rel in dict.fromkeys(l for l in lines if l.strip() and not l.startswith("#")):
-        if rel in (".uak/installed-files.txt", ".uak/adopt/installed.sha"):
+        if rel in (".uak/installed-files.txt", ".uak/adopt/installed.sha", ".uak/adopt/placed.txt"):
             continue
         if rel in rec and kit_file(root, rel, rec[rel]):
             print("ok\t%s\t%s" % (rec[rel], rel))
@@ -459,11 +469,11 @@ elif cmd == "journal":   # ROOT ADOPTING KIT EDITS GENERATED: each line of the j
     for _ in range(bad):
         print("bad\t-\t-")
 elif cmd == "trust":   # JOURNAL.ok WANT GENERATED...: a journal line stays the kit's only for a path this run places with
-    # those very bytes (WANT: PATH<TAB>SOURCE), or for a file adoption writes from its own reading (GENERATED)
+    # those very bytes (WANT: PATH<US>SOURCE), or for a file adoption writes from its own reading (GENERATED)
     want = {}
     with open(sys.argv[3], encoding="utf-8", errors="surrogateescape") as f:
         for line in f:
-            rel, _, src = line.rstrip("\n").partition("\t")
+            rel, _, src = line.rstrip("\n").partition("\x1f")
             want[rel] = src
     gen = set(sys.argv[4:])
     for rel, h in records(sys.argv[2]).items():
@@ -533,7 +543,7 @@ elif cmd == "place":   # ROOT WANT MINE JOURNAL|- RECORD PROPS STOP QUIET: every
             open(propf, "a", encoding="utf-8", newline="\n", errors="surrogateescape") as props, \
             open(wantf, encoding="utf-8", errors="surrogateescape") as wf:
         for line in wf:
-            rel, _, src = line.rstrip("\n").partition("\t")
+            rel, _, src = line.rstrip("\n").partition("\x1f")
             b = blocker(rel)
             if b is not None:
                 if b not in blocked:
@@ -609,18 +619,78 @@ elif cmd == "hashdir":   # ROOT PREFIX...: SHA<TAB>PATH of the regular files und
                 rel = os.path.relpath(p, root).replace(os.sep, "/")
                 if rel not in (".uak/bin/smoke-project", ".uak/bin/.smoke-project.provenance") and regular(root, rel):
                     print("%s\t%s" % (sha(p), rel))
-elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED: what adoption placed and is still its own (kit_file)
+elif cmd == "warnings":   # UNTRACKED MINE HOOKS: names from Git before installation, never the files' contents
+    mine = set(records(sys.argv[3]))
+    # UAK-470: the scan of tracked files says nothing about a team's untracked credentials.
+    # Read NUL-delimited bytes. Only short, printable names enter either the terminal or Markdown.
+    with open(sys.argv[2], "rb") as f:
+        paths = f.read().split(b"\0")
+    count = 0
+    for path in paths:
+        name = path.rsplit(b"/", 1)[-1].lower()
+        if not (name in (b".env", b"auth.json", b"settings.local.json", b".mcp.json", b"mcp.json")
+                or name.startswith(b".env.") or name.endswith(b".pem")
+                or (name.startswith(b"oauth") and name.endswith(b".json"))):
+            continue
+        rel = os.fsdecode(path)
+        if rel in mine:
+            continue
+        count += 1
+        if count == 1:
+            print("- Untracked files with possible secret names (names only). Review these separately before committing.")
+        if count <= 20:
+            if len(path) > 200 or b".." in path or not re.fullmatch(rb"[A-Za-z0-9_.][A-Za-z0-9_./ -]*", path):
+                print("  - [unusual file name withheld]")
+            else:
+                print("  - " + chr(96) + rel + chr(96))
+    if count > 20:
+        print("  - and %d more untracked names" % (count - 20))
+    if sys.argv[4] == "own":
+        print("- Your Git hooks were kept. The kit's secret scan does not run on your commits until your hooks call it.")
+elif cmd == "warn-report":   # REPORT WARNINGS: keep decisions separate from the scan of tracked history
+    with open(sys.argv[3], encoding="utf-8") as f:
+        warnings = f.read()
+    with open(sys.argv[2], encoding="utf-8") as f:
+        report = f.read()
+    section = "\n## Only you decide\n\n"
+    if report.count(section) != 1:
+        sys.exit(3)
+    with open(sys.argv[2], "w", encoding="utf-8", newline="\n") as f:
+        f.write(report.replace(section, section + warnings, 1))
+elif cmd == "final":   # ROOT RECORD LIST SHAS KIT EDITS GENERATED PLACED: publication and update have different scopes
     root = sys.argv[2]
     setkit(*sys.argv[6:9])
-    keep = []
+    keep, publish_only = [], []
+    # The installation receipt only owns files the kit may replace. Setup must also
+    # stage root files this run created, but never proposals, backups or whole folders.
+    placed = {".uak/installed-files.txt", ".uak/adopt/installed.sha", ".uak/adopt/placed.txt"}
     for rel, h in records(sys.argv[3]).items():
-        if rel.startswith(".uak/local-patches/") or rel in (".uak/ADOPTING", ".uak/installed-files.txt", ".uak/adopt/installed.sha"):
+        if rel.startswith(".uak/local-patches/") or rel in placed or rel == ".uak/ADOPTING":
             continue
         if kit_file(root, rel, h):
             keep.append((rel, h))
-    keep.sort()
+            placed.add(rel)
+        elif (rel in EDIT or ("\t" in rel and made(rel))) and safe_rel(rel.replace("\t", "_")) \
+                and regular(root, rel) and inside(root, rel) and sha(os.path.join(root, rel)) == h:
+            placed.add(rel)
+            if rel in EDIT:
+                publish_only.append((rel, h))
+    # Git reads one C-quoted path per line. Preserve bytes that are not UTF-8 and
+    # keep wildcard characters literal, so they cannot select a neighbouring file.
+    with open(sys.argv[9], "wb") as f:
+        for rel in sorted(placed):
+            raw = os.fsencode(rel)
+            if any(c in raw for c in b"*?[\\:"):
+                raw = b":(literal)" + raw
+            if raw.startswith(b'"') or any(c < 32 or c >= 127 or c in b'"\\' for c in raw):
+                raw = b'"' + b"".join((b"\\%03o" % c if c < 32 or c >= 127 or c in b'"\\' else bytes([c]))
+                                      for c in raw) + b'"'
+            f.write(raw + b"\n")
+    keep.append((".uak/adopt/placed.txt", sha(sys.argv[9])))
     with open(sys.argv[4], "w", encoding="utf-8", newline="\n", errors="surrogateescape") as f:
         f.write("# Files the kit adoption placed (none of them existed before it). Generated by lib/adopt.sh.\n")
+        for rel, h in sorted(publish_only):
+            f.write("# publish-only %s  %s\n" % (h, rel))
         for rel in sorted([r for r, _ in keep] + [".uak/installed-files.txt", ".uak/adopt/installed.sha"]):
             f.write(rel + "\n")
     keep.append((".uak/installed-files.txt", sha(sys.argv[4])))
@@ -899,7 +969,9 @@ ad_snap() { # ad_snap DIR: "F crc size path" per file, "L path" per link, .git l
 }
 ad_path() { sed -e 's/^F [0-9]* [0-9]* \.\///' -e 's/^L \.\///'; }
 ad_has() { case ",$ad_harness," in *",$1,"*) return 0;; *) return 1;; esac; }
-ad_want() { printf '%s\t%s\n' "$1" "$2" >> "$ad_work/want"; }
+# Tabs are legal in package names. Separate the two internal fields with US instead.
+ad_sep=$(printf '\037')
+ad_want() { printf '%s%s%s\n' "$1" "$ad_sep" "$2" >> "$ad_work/want"; }
 # A pass: HEAD cloned, the plain installer there, what the project should get. A resumed run whose journal names a file
 # step 4 does not trust makes the pass again with that file left to the project, so the reader and the installer see it
 # (it matters for the files the installer merges with the project's: a hand-written .gitignore line, review round 2).
@@ -1013,13 +1085,13 @@ if ad_reg .claude/settings.json && ! cmp -s "$ad_work/gen/settings.json" "$tp/.c
   else ad_settings=unmergeable; fi
 else ad_want .claude/settings.json "$ad_work/gen/settings.json"; fi
 [ ! -f "$ad_work/wf/uak.yml" ] || ad_want .github/workflows/uak.yml "$ad_work/wf/uak.yml"
-LC_ALL=C sort -t "$(printf '\t')" -k1,1 -u "$ad_work/want" > "$ad_work/want.s"
+LC_ALL=C sort -t "$ad_sep" -k1,1 -u "$ad_work/want" > "$ad_work/want.s"
 # The same list for Python, which reads the sources' paths from the file: on Windows a native python.exe does not know
 # Git Bash's /tmp/... (Git Bash converts the paths it hands a program as arguments, never those in a file).
 if command -v cygpath > /dev/null 2>&1 && [ -s "$ad_work/want.s" ]; then
-  cut -f1 "$ad_work/want.s" > "$ad_work/want.rel"
-  cut -f2- "$ad_work/want.s" | cygpath -m -f - > "$ad_work/want.src" || ad_refuse "the kit's file list could not be read: nothing was written"
-  paste "$ad_work/want.rel" "$ad_work/want.src" > "$ad_work/want.py"
+  cut -d "$ad_sep" -f1 "$ad_work/want.s" > "$ad_work/want.rel"
+  cut -d "$ad_sep" -f2- "$ad_work/want.s" | cygpath -m -f - > "$ad_work/want.src" || ad_refuse "the kit's file list could not be read: nothing was written"
+  paste -d "$ad_sep" "$ad_work/want.rel" "$ad_work/want.src" > "$ad_work/want.py"
 else cp "$ad_work/want.s" "$ad_work/want.py"; fi
 [ "$ad_resume" = yes ] || break
 # The journal's lines checked against what this pass places: a path it does not place with those bytes is not the kit's.
@@ -1034,6 +1106,15 @@ done
   ad_say "  ! the kit's workflow was not written: the CI step could not make it ($(head -n 1 "$ad_work/ci.err" | tr '\001-\037\177' '?' | cut -c1-200))"
 [ "$ad_jbad" = 0 ] || ad_say "  ! $ad_jbad line(s) of .uak/ADOPTING were ignored: they record no sha256, or name a path that is absolute, has a .. part, is in .git, goes through a link or out of the project, or a file this kit does not place with those bytes (the journal is evidence, never proof): no file they name was taken for the kit's or changed"
 [ "$ad_jchanged" = 0 ] || ad_say "  ~ $ad_jchanged file(s) the stopped adoption placed hold other bytes now: they are yours (kept and not listed as the kit's; where the kit has a version of its own, it is a proposal)"
+
+# Read the original ignore rules before the installer can place a .gitignore.
+ad_git -C "$tp" ls-files --others --exclude-standard -z > "$ad_work/untracked" 2>/dev/null ||
+  ad_refuse "untracked names could not be listed: nothing was written"
+# Keep publication evidence out of mine: it must never permit overwriting the team's files.
+sed -n 's/^publish	//p' "$ad_work/ours" >> "$ad_work/record"
+cat "$ad_work/mine" "$ad_work/record" > "$ad_work/placed.before"
+ad_pyrun warnings "$ad_work/untracked" "$ad_work/placed.before" "$(ad_f hooks)" > "$ad_work/warnings" ||
+  ad_refuse "untracked names could not be checked: nothing was written"
 
 # 5. The project is written from here on. .uak/ADOPTING first: it says an adoption is under way and lists what it placed.
 ad_stop() { ad_say "adopt: stopped: $1. Nothing of the team's was changed; run the same command again to finish the adoption." >&2; exit 1; }
@@ -1269,6 +1350,10 @@ if [ "$ad_update" = no ]; then
       "- The project's own check: $ad_unv; the gate has no product check until a person runs \`bash .uak/bin/uak init-smoke --command 'THE COMMAND'\`." ||
       ad_stop "the report could not say that the project's own check is UNVERIFIED"
   fi
+  if [ -s "$ad_work/warnings" ]; then
+    ad_pyrun warn-report "$ad_work/w4/.uak/ADOPTION.md" "$ad_work/warnings" ||
+      ad_stop "the adoption warnings could not be recorded"
+  fi
   for ad_n in PROJECT.md MAP.md OWNERS.md ADOPTION.md; do
     if [ ! -e "$tp/.uak/$ad_n" ] && [ ! -L "$tp/.uak/$ad_n" ]; then
       ad_new "$ad_work/w4/.uak/$ad_n" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
@@ -1293,10 +1378,10 @@ fi
 
 # 9. What adoption placed (setup publishes only these), with the sha256 of the bytes it wrote (never a reading of the
 # tree taken for the kit's): a path is listed only while its file there still has exactly those bytes.
-ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" "$ad_kit" "$ad_editcsv" "$ad_gen" ||
+ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" "$ad_kit" "$ad_editcsv" "$ad_gen" "$ad_work/placed.txt" ||
   ad_stop "the list of the kit's files could not be made"
 mkdir -p "$tp/.uak/adopt" || ad_stop ".uak/adopt could not be made"
-for ad_n in installed-files.txt adopt/installed.sha; do
+for ad_n in installed-files.txt adopt/installed.sha adopt/placed.txt; do
   ad_src=$ad_work/${ad_n#adopt/}
   if [ -e "$tp/.uak/$ad_n" ] || [ -L "$tp/.uak/$ad_n" ]; then
     cmp -s "$ad_src" "$tp/.uak/$ad_n" || ad_replace "$ad_src" ".uak/$ad_n" || ad_stop ".uak/$ad_n could not be written"
@@ -1326,13 +1411,13 @@ if [ "$ad_update" = yes ]; then
   # only lines that passed kit_file (a path the kit makes, plainly inside, no link, the recorded sha). A line the team
   # wrote by hand with the kit's own path and its own sha cannot be told apart from the kit's (see step 2).
   # What the plain update saved under .uak/local-patches (UAK-259) before it put the kit's engine folders back.
-  ad_lp=$(cut -f1 "$ad_work/want.s" | sed -n 's|^\.uak/local-patches/\([^/]*\)/.*|\1|p' | LC_ALL=C sort -u | sed -n 1p)
+  ad_lp=$(cut -d "$ad_sep" -f1 "$ad_work/want.s" | sed -n 's|^\.uak/local-patches/\([^/]*\)/.*|\1|p' | LC_ALL=C sort -u | sed -n 1p)
   if [ -n "$ad_lp" ]; then
     ad_lpq=$(ad_clean "$ad_lp")
     if grep -q 'saved them whole in' "$ad_work/install.out"; then
       ad_say "  ! the update could not tell which files of the kit's engine folders (.uak/bin, docs, modes, templates, settings, stacks) you changed, so it saved them whole in .uak/local-patches/$ad_lpq/ before it put the kit's in their place"
     else
-      cut -f1 "$ad_work/want.s" | sed -n "s|^\\.uak/local-patches/$ad_lp/|.uak/|p" > "$ad_work/saved"
+      cut -d "$ad_sep" -f1 "$ad_work/want.s" | sed -n "s|^\\.uak/local-patches/$ad_lp/|.uak/|p" > "$ad_work/saved"
       ad_lpn=$(wc -l < "$ad_work/saved" | tr -d ' ')
       ad_list=$(ad_names "$ad_work/saved")
       [ "$ad_lpn" -le 10 ] || ad_list="$ad_list and $((ad_lpn - 10)) more (all in that folder)"
@@ -1345,6 +1430,10 @@ if [ "$ad_update" = yes ]; then
 else
   ad_say "Adopted $qt: no file that was there was changed ($(sed -n '/^[^#]/p' "$ad_work/installed-files.txt" | wc -l | tr -d ' ') new files, $ad_np proposal(s))."
   [ ! -f "$tp/.uak/ADOPTION.md" ] || sed -n '1,8p' "$tp/.uak/ADOPTION.md" | sed '/^$/d'
+fi
+if [ -s "$ad_work/warnings" ]; then
+  ad_say "Only you decide"
+  cat "$ad_work/warnings"
 fi
 ad_say "Next: cd $qt && bash .uak/bin/uak start"
 exit 0

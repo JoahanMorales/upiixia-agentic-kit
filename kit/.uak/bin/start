@@ -111,6 +111,22 @@ fi
 joining=
 if jpy=$(command -v python3 || command -v python); then joining=$("$jpy" "$here/lib/setup.py" join "$root" --path 2>/dev/null); fi
 if [ "$steps" = yes ] && [ "$joining" = join ]; then "$jpy" "$here/lib/setup.py" join "$root" --show; exit 0; fi
+# UAK-470: both views give the same setup command. An adopted project can have untracked
+# credentials and its own hooks, so never fall back to staging the whole tree there.
+push_code=push_command push_pr=
+setup_commit="git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
+if [ -e .uak/ADOPTED ] || [ -L .uak/ADOPTED ]; then
+  if [ -f .uak/adopt/placed.txt ] && [ ! -L .uak/adopt/placed.txt ] && [ ! -L .uak/adopt ] && [ ! -L .uak ]; then
+    push_cmd="git add --pathspec-from-file=.uak/adopt/placed.txt && $setup_commit"
+    push_pr="If $base is protected, submit the same commit through a pull request."
+  else
+    push_code=adopt_placed_missing
+    push_cmd=".uak/adopt/placed.txt is missing or is not a regular file. Restore the adoption record before publishing."
+  fi
+else
+  push_cmd="git add -A && $setup_commit"
+fi
+
 # --steps (UAK-161): the journey in the wizard's order and names, read from the project's own files and the remote
 # branches already fetched (no network), so a step done in the browser or in the terminal is done in both. The one
 # next step comes last with its command.
@@ -145,7 +161,8 @@ if [ "$steps" = yes ]; then
   cur=$(git symbolic-ref --short HEAD 2>/dev/null || printf '%s' HEAD)
   if git cat-file -e "refs/remotes/$remote/$base:.uak/PROJECT.md" 2>/dev/null &&
      git diff --quiet "refs/remotes/$remote/$base" -- .uak/PROJECT.md .uak/VERSION 2>/dev/null; then r=yes; else r=no; fi
-  step "$r" "Publish the kit" "git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
+  step "$r" "Publish the kit" "$push_cmd"
+  if [ "$r" != yes ] && [ -n "$push_pr" ]; then printf '         %s\n' "$push_pr"; fi
   t=$( { cat .uak/TASKS.md 2>/dev/null; git show "refs/remotes/$remote/claims:backlog/TASKS.md" 2>/dev/null; } | grep -c '^## [A-Z][A-Z0-9]*-[0-9]')
   if [ "$t" -gt 0 ] && [ "$(from Backlog-Approved < .uak/PROJECT.md)" = yes ]; then r=yes; else r=no; fi
   step "$r" "Idea and plan" "open your agent here and run /uak-plan, then set Backlog-Approved: yes in .uak/PROJECT.md"
@@ -278,12 +295,16 @@ fi
 
 # 4. The team reads .uak/ from $remote/$base, never from this checkout.
 cur=$(git symbolic-ref --short HEAD 2>/dev/null || printf '%s' HEAD)
-push_cmd="git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"
-push_code=push_command
-[ "$cur" = "$base" ] || { push_cmd="commit them, then merge $cur into $base and push $base"; push_code=push_command_branch; }
+if [ "$cur" != "$base" ] && [ "$push_code" = push_command ] && [ -z "$push_pr" ]; then
+  push_cmd="commit them, then merge $cur into $base and push $base"; push_code=push_command_branch
+fi
+push_hints() {
+  HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
+  [ -z "$push_pr" ] || HC adopt_protected_base base="$base"
+}
 if ! git fetch -q "$remote" "$base" 2>/dev/null || ! main_project=$(git show "FETCH_HEAD:.uak/PROJECT.md" 2>/dev/null); then
-  C push_kit base="$base" remote="$remote"; HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
-  need "push the kit to $base: agents read .uak/PROJECT.md and .uak/TASKS.md from $remote/$base, and it has none yet" "$push_cmd"
+  C push_kit base="$base" remote="$remote"; push_hints
+  need "push the kit to $base: agents read .uak/PROJECT.md and .uak/TASKS.md from $remote/$base, and it has none yet" "$push_cmd" ${push_pr:+"$push_pr"}
   finish
 fi
 main_tasks=$(git show "FETCH_HEAD:.uak/TASKS.md" 2>/dev/null)
@@ -294,8 +315,8 @@ for f in .uak/PROJECT.md .uak/TASKS.md .uak/OWNERS.md .uak/VERSION; do
   [ -f "$f" ] || continue
   git diff --quiet FETCH_HEAD -- "$f" 2>/dev/null || drift="$drift $f"
 done
-if [ -n "$drift" ]; then C push_changes files="${drift# }" base="$base"; HC "$push_code" command="$push_cmd" branch="$cur" base="$base"
-  need "push your changes to$drift: the agents still read $base's copy" "$push_cmd"
+if [ -n "$drift" ]; then C push_changes files="${drift# }" base="$base"; push_hints
+  need "push your changes to$drift: the agents still read $base's copy" "$push_cmd" ${push_pr:+"$push_pr"}
 else C kit_on_main remote="$remote" base="$base" version="$main_version"; ok ".uak/ on $remote/$base matches this checkout${main_version:+ (uak $main_version)}"; fi
 
 # 5. What the gates read on $base: autonomy and the plan's approval.
