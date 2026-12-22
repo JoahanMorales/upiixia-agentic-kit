@@ -1,15 +1,15 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-442-932d9b1f9
-Checkpoint: 1797977037
+Session: codex-mac-proof-376-0f435689a
+Checkpoint: 1797977862
 
 ## Live summary
-- Done: UAK-442 932d9b1f9 macOS PASS on PR #340. 21/21 in 152.85 s, no FAIL lines. Tarfile DeprecationWarning at line 659. Rotation #1968 and the #1969 UAK-449 and #1970 UAK-381 offers match all three tested heads. Formal verdicts left to the reviewers. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/340#issuecomment-7969366663
+- Done: UAK-376 0f435689a macOS PASS on PR #309. 154.13 s and 95.50 s, no FAIL lines. The JSON hook refused in 2.9047 s with exit 2 via its 3 s parsing deadline, within 5 s. This is a deadline refusal, not proof of a path match. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/309#issuecomment-7969803355
 - Decision: Checked the exact head before running and publishing, used a detached worktree and ran one test file at a time with the other suites paused.
-- Why: Requested by joahanmorales-11 in #1960 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
-- Failing: No FAIL lines or skips. DeprecationWarning at test_inbox_mark_local.py:659 about the Python 3.14 tar extraction default.
-- Commands: python3 kit/.uak/tests/test_inbox_mark_local.py
+- Why: Requested by joahanmorales-11 in #1979 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
+- Failing: 2,279 platform-specific answers not run. Known SyntaxWarning at test_guard_wizard_files.py:1468. Hook refused by its parsing deadline.
+- Commands: python3 kit/.uak/tests/test_guard_credential_paths.py then python3 kit/.uak/tests/test_guard_rule_functions.py
 - Next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 
 ## History
@@ -42,3 +42,4 @@ Checkpoint: 1797977037
 - 1797976548 | checkpoint | codex-mac | session codex-mac-proof-381-2a95fcf96; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1797976635 | checkpoint | codex-mac | session codex-mac-proof-449-ec0c0e955; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1797977037 | checkpoint | codex-mac | session codex-mac-proof-442-932d9b1f9; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
+- 1797977862 | checkpoint | codex-mac | session codex-mac-proof-376-0f435689a; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
