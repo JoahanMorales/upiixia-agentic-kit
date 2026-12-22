@@ -214,7 +214,7 @@ def the_same_machine_is_never_refused(r):
     # The other checkout never ran under the new name: for it the name is on another machine, as for any other machine.
     out = uak(r, f.clones[1], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 70, allowed=None)
     expect(out.returncode == 3 and "active on another machine" in out.stderr, "a checkout that never was that machine: %d %s" % (out.returncode, out.stderr[-300:]))
-    expect(not [p for p in f.files() if "uak-machine" in p], "the memory is local: %s" % f.files("meta"))
+    expect(not [p for p in f.files(".") if "uak-machine" in p], "the memory is local, never on claims")
     # A damaged memory, and a Machine line that is not a number, refuse nobody and break nothing.
     memory.write_text("not a number\n\n%s\n99999999999999999999 x\n" % ("7" * 40), encoding="utf-8")
     uak(r, f.worktrees[0], "renamedxq", "ana-1", "heartbeat", "HACK-001", now=T0 + 80)
@@ -224,7 +224,7 @@ def the_same_machine_is_never_refused(r):
 def ci_runners_and_service_names_are_never_refused(r):
     """Every CI run is a new host name: a runner (CI or GITHUB_ACTIONS = true) is never refused and never becomes the
     machine of a name; `scheduler` and `github`, the names of the tick workflow, run anywhere."""
-    f = r.fixture("m-ci", paths=TASKS, count=2)
+    f = r.fixture("m-ci", paths=TASKS, count=3)
     a = number(r, ALPHA)
     claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
     for n, var in enumerate(("CI", "GITHUB_ACTIONS")):
@@ -234,9 +234,9 @@ def ci_runners_and_service_names_are_never_refused(r):
     uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 20)
     for n, name in enumerate(("scheduler", "github")):
         task = "HACK-00%d" % (n + 2)
-        claim(r, f, 0, ALPHA, name, task, T0 + 30, UAK_MULTI_CLAIM="1")
-        uak(r, f.clones[1], BETA, name, "heartbeat", task, now=T0 + 40)
-        uak(r, f.clones[0], ALPHA, name, "heartbeat", task, now=T0 + 50)
+        claim(r, f, n + 1, ALPHA, name, task, T0 + 30)
+        uak(r, f.clones[0], BETA, name, "heartbeat", task, now=T0 + 40)
+        uak(r, f.worktrees[n + 1], ALPHA, name, "heartbeat", task, now=T0 + 50)
     return "two runners and two service names passed"
 
 
