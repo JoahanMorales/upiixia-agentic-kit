@@ -52,6 +52,11 @@ UAK-382, what means a wrong span, not counts that grow with the kit:
   each_refusal_is_checked_by_the_other_reading  a refusal of any kind that the file does not show is red with its file and
                                             line: a value in a function body, a here-document or a string is not one at
                                             the top of the file (shell and JavaScript are read a second time, by position)
+  a_shell_function_ends_where_the_reader_ends_it  the one allowance (amend of 2026-12-22): six files on which regions.py
+                                            ends a shell function before bash does, or does not; the second reading agrees
+
+On Windows the scenes of NOT_ON_WINDOWS are not built (their reasons are there): the cases that need one print SKIP, or
+PASS with what they checked before asking for it, and the result line counts the skips. `--windows-plan` does so anywhere.
 
 Real Git, real `uak` (claims review mode) on local bare remotes; the gate's scope check through a harness that sources the
 engine's libraries on a merge in a scratch repository; regions.py's finder and checker imported directly. Standard
@@ -564,9 +569,33 @@ def scene_rows(r):
 
 
 SCENES = {"board": scene_board, "done": scene_done, "merge": scene_merge, "rows": scene_rows}
+# UAK-382 (amend of 2026-12-22, c): what Windows does not build. Every `uak`, git or bash a scene starts costs one to two
+# seconds there, and the four scenes were 113 to 183 s of the file's 292 s (run 50990085589). Windows builds the scenes
+# whose answers could differ there and runs every case that starts no scene (regions.py on CRLF and bytes, the overlap
+# rules in bash, the gate's scope check through bash, the kit's own files); Linux and macOS build and run everything.
+NOT_ON_WINDOWS = {
+    "merge": "three region tasks landed by `uak merge`: what is particular to regions there is the gate's scope check, "
+             "which Windows runs through bash in the gate cases of a_marked_block_is_a_region, "
+             "change_outside_the_region_is_refused, a_change_to_another_row_is_refused and "
+             "two_tasks_hold_two_constants_of_one_file; the landing itself reads no path form and no line ending of its own",
+    "rows": "row claims on a real board repeat for `#row:KEY` the claim, wait, done and plan that the board and done scenes "
+            "run on Windows for `#NAME`; what is particular to rows (keys, tables, CRLF, hostile keys in bash) runs on "
+            "Windows in rows_are_found_in_a_markdown_table, a_row_key_is_a_whole_word and the checker and gate cases"}
+# The cases that have checked this much before they ask for a scene Windows does not build: they pass there, saying so.
+PART_ON_WINDOWS = {"a_change_to_another_row_is_refused": "the checker cases, the joined tables and the gate both ways ran",
+                   "a_new_row_needs_a_declared_key": "the checker cases ran"}
+_not_here, _built = {}, {}
+
+
+class Elsewhere(Exception):
+    """A case asked for a scene this system does not build: the reason, from NOT_ON_WINDOWS."""
 
 
 def scene(name):
+    if name in _not_here:
+        raise Elsewhere(_not_here[name])
+    if name in _built:
+        _built[name].wait()  # the scenes are built while the cases that need none run
     res = _results.get(name)
     if res is None:
         raise Failure("the %s scene was not built" % name)
@@ -1131,11 +1160,6 @@ def a_change_to_another_row_is_refused(r):
     errs = m.check_file("docs/cli.md", base3, base3.replace("Intro.\n", "Intro.\n```\n"), ["block:intro", "row:claim"], held, "HACK-001")
     expect(errs and any("the branch reads line 10 (line 9 of the base), outside every region, in another context than the base: "
                         "a fence, an HTML comment or a table" in e for e in errs), "a fence opened over a line the task does not hold: %s" % errs)
-    res = scene("rows")
-    o = both(res["d_other"])
-    expect(res["d_other"].returncode == 3 and "falls in region row:claim, not a region of HACK-002, which HACK-001 (agent-1) holds" in o,
-           "done refuses a change to another task's row: %s" % o)
-    expect(res["d_own"].returncode == 0 and "REVIEW" in both(res["d_own"]), "done takes its own rows: %s" % both(res["d_own"]))
     edited = md_edit(md, 10, "| `done` | DONE |")
     gate = gate_case(r, "row-other", "docs/cli.md#row:claim", {"docs/cli.md": edited}, others={"HACK-002": "docs/cli.md#row:done"},
                      base_extra={"docs/cli.md": md})
@@ -1144,6 +1168,11 @@ def a_change_to_another_row_is_refused(r):
     gate = gate_case(r, "row-own", "docs/cli.md#row:claim", {"docs/cli.md": md_edit(md, 9, "| `claim` | X |")},
                      others={"HACK-002": "docs/cli.md#row:done"}, base_extra={"docs/cli.md": md})
     expect(gate == "VERDICT OK", "the gate takes its own row: %s" % gate)
+    res = scene("rows")  # last: Windows does not build it (NOT_ON_WINDOWS) and everything above has run by then
+    o = both(res["d_other"])
+    expect(res["d_other"].returncode == 3 and "falls in region row:claim, not a region of HACK-002, which HACK-001 (agent-1) holds" in o,
+           "done refuses a change to another task's row: %s" % o)
+    expect(res["d_own"].returncode == 0 and "REVIEW" in both(res["d_own"]), "done takes its own rows: %s" % both(res["d_own"]))
     return "%d checker cases, joined tables, done both ways, the gate both ways" % len(cases)
 
 
@@ -1570,10 +1599,10 @@ def _python_bindings(text):
 #     them; it cannot say that a function ends EARLIER than found (the function then holds whole commands that follow it):
 #     a value in those commands is called "inside the function", so a true refusal naming it turns red, never green;
 #   - regions.py ends a function at the first line back at the indentation of its first line (its stated rule), and on
-#     main 150 true refusals rest on values in the rest of such a function (adopt.sh: the body of adopt_main stands at
-#     column 0; clock: a line of Python at column 0 in a string inside epoch_in). `_sh_place` takes those lines for the top
-#     of the file too, from the functions bash confirmed: a reader that counted function-body values only there is not
-#     caught; in a function that stands indented under its first line it is;
+#     main true refusals rest on values in the rest of such a function (adopt.sh: the body of adopt_main stands at
+#     column 0; clock: a line of Python at column 0 in a string inside epoch_in). The amend of 2026-12-22 states it as a
+#     limit and `_sh_lost_to_the_reader` is the one place that allows it: a reader that counted function-body values only
+#     there is not caught; in a function that stands indented under its first line it is;
 #   - text in quotes that opens and closes on one line that is itself at the top (hook: `awk '… {keep=(n > last)} …'`):
 #     regions.py reads by line and counts it, and so does `_sh_values`; a reader that counted more of such text is not
 #     caught. Text in quotes or in a $( ) that runs over lines is not a value: a line that starts inside it is refused;
@@ -1656,6 +1685,7 @@ def _shell_reading(text):
             j = s.find("'", i)
             if j < 0:
                 break
+            i = j  # the string's span ends at its closing quote: the lines it runs over are text (`trap '…'` in guard)
             pop()
             i = j + 1
         elif top in ('"', "`", "$'"):
@@ -1933,11 +1963,30 @@ def _sh_alone(rd, st):
     return not s[s.rfind("\n", 0, a) + 1:a].strip() and re.match(r";?[ \t]*(?:#.*)?$", rest) is not None and not looks_like_code
 
 
+def _sh_lost_to_the_reader(rd, col, first, k):
+    """THE ALLOWANCE (plan v7.1, amend of 2026-12-22 to UAK-382, point a), in this one place. Line k is in the body of a
+    shell function as bash reads it (the body opens on line `first`; the function's first line is indented by `col`), and
+    regions.py does not keep it there: its reader (`scan_end`) ends a function at the first line of code after `first` that
+    is back at the indentation of the function's first line or less (a here-document's lines and blank lines aside). That
+    line is the function's last when it starts with a closer (`}`, `)`, `]`), else the function ended before it; either
+    way every line after it is the top of the file TO THE READER, and a value given there counts for it (161 lines in 57
+    refusals on main; `MSG_WHERE_NOTE` in lib/messages.sh is a real constant lost to it). This task cannot change
+    regions.py and must be green on main, so the second reading takes those lines for the top too.
+    A later task on regions.py that ends a function where bash ends it REMOVES this function and its one call in
+    `_sh_place` (there: `and not _sh_lost_to_the_reader(…)`), and the six files of
+    a_shell_function_ends_where_the_reader_ends_it then say "inside" for every line of a body."""
+    lines = rd["lines"]
+    for j in range(first + 1, k + 1):
+        line = lines[j - 1]
+        if line.strip() and j not in rd["here"] and len(line) - len(line.lstrip(" \t")) <= col:
+            return j < k or not line.lstrip(" \t").startswith(("}", ")", "]"))
+    return False
+
+
 def _sh_place(rd, k):
-    """"" when line k of a shell file is at the top of the file, else what holds it. A function holds the lines regions.py
-    keeps in it by its stated rule (the first line back at the indentation of the function's first line ends the function
-    for the region reader; a here-document does not): the rest of such a function is the top of the file to regions.py,
-    to `uak plan` and so here. Read from the functions bash confirmed, not from regions.py."""
+    """"" when line k of a shell file is at the top of the file, else what holds it: a here-document, a string or a $( )
+    that runs over lines, or the body of a function, from the functions bash confirmed and never from regions.py. One
+    allowance, in `_sh_lost_to_the_reader`: the lines of a body that regions.py reads as the top of the file."""
     lines = rd["lines"]
     if k in rd["here"]:
         return "is the text of a here-document"
@@ -1947,9 +1996,7 @@ def _sh_place(rd, k):
         first = rd["line_of"](opened)
         if first < k <= rd["line_of"](b - 1):
             head = lines[rd["line_of"](a) - 1]
-            col = len(head) - len(head.lstrip(" \t"))
-            if all(not lines[j - 1].strip() or j in rd["here"] or len(lines[j - 1]) - len(lines[j - 1].lstrip(" \t")) > col
-                   for j in range(first + 1, k)):
+            if not _sh_lost_to_the_reader(rd, len(head) - len(head.lstrip(" \t")), first, k):
                 return "is inside the body of the function %s" % name
     return ""
 
@@ -2150,18 +2197,30 @@ def _places(words):
     return [(int(a), int(b or a)) for a, b in re.findall(r"lines? (\d+)(?:-(\d+))?", words)]
 
 
+def _top_values(lang, text, name, a, b):
+    """How many times lines a-b give name a value at the top of the file, by the second reading."""
+    if lang == "python":
+        return sum(1 for k in _python_bindings(text)[0].get(name, []) if a <= k <= b)
+    return _sh_values(_shell_reading(text), name, a, b) if lang == "shell" else _js_values(_js_reading(text), name, a, b)
+
+
+def _own_line(lang, text, name, why):
+    """The line a failure about a refusal names: the first line the refusal cites where the second reading does see a
+    value at the top of the file (the constant's own line, not a line in a function body that a wrong reader counted
+    before it); the first line cited when it sees none."""
+    places = _places(why.split("at the top of the file (", 1)[-1]) or [(0, 0)]
+    return next((a for a, b in places if a and _top_values(lang, text, name, a, b)), places[0][0])
+
+
 def _refusal_problem(lang, text, name, kind, why, path=""):
     """None when the file itself shows what the refusal says about name, else what it does not show. Python is read with
     `ast`; shell and JavaScript with the readers above, which know where each line is. kind: a key of REFUSAL_KINDS."""
-    given, defs = _python_bindings(text) if lang == "python" else ({}, set())
+    defs = _python_bindings(text)[1] if lang == "python" else set()
     sh = _shell_reading(text) if lang == "shell" else None
     js = _js_reading(text) if lang == "js" else None
 
     def values(a, b):
-        """How many times lines a-b give name a value at the top of the file."""
-        if lang == "python":
-            return sum(1 for k in given.get(name, []) if a <= k <= b)
-        return _sh_values(sh, name, a, b) if sh else _js_values(js, name, a, b)
+        return _top_values(lang, text, name, a, b)
 
     def held(a, b):
         """What holds lines a-b when they give name no value at the top of the file."""
@@ -2191,8 +2250,14 @@ def _refusal_problem(lang, text, name, kind, why, path=""):
             mine = [v[2] for v in sh["values"].get(name, []) if v[0] == a and not v[1]]
             if not mine:
                 return "line %d does not start a command that gives it a value (%s)" % (a, held(a, a))
-            return ("its statement is an assignment alone on its lines, with no here-document and no case in it: its end can "
-                    "be told") if _sh_alone(sh, mine[0]) and not mine[0]["odd"] else None
+            # Amend of 2026-12-22 (b): the reader calls the end uncertain when the TEXT of the statement holds `<<` or the
+            # word `case`, wherever (a string, a comment after it): `MSG="in any case"` is refused, and truly so.
+            s, st = sh["text"], mine[0]
+            said_so = s[s.rfind("\n", 0, st["start"]) + 1:(s.find("\n", st["end"]) + 1 or len(s) + 1) - 1] if st["end"] is not None else ""
+            if "<<" in said_so or re.search(r"\bcase\b", said_so):
+                return None
+            return ("its statement is an assignment alone on its lines, with no `<<` and no word `case` in its text: its end "
+                    "can be told") if _sh_alone(sh, st) and not st["odd"] else None
         if not values(a, a):
             return "line %d gives it no value at the top of the file (%s)" % (a, held(a, a))
         return "its statement is one declaration of one name, closed by its `;` on its own line: its end can be told" \
@@ -2294,8 +2359,8 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
             kinds[hit[0]] += 1
             if hit[0] != "crosses a region":
                 wrong = _refusal_problem(kind, text, n, hit[0], why, rel)
-                at = _places(why.split("at the top of the file (", 1)[-1]) or [(0, 0)]  # the first value: the constant's own line
-                expect(wrong is None, "%s:%d: %s is refused as '%s', but %s: %s" % (rel, at[0][0], n, hit[0], wrong, why))
+                expect(wrong is None, "%s:%d: %s is refused as '%s', but %s: %s" % (
+                    rel, _own_line(kind, text, n, why) if wrong else 0, n, hit[0], wrong, why))
         # What the second reading takes for a plain constant, the kit holds or refuses (and each refusal was checked above).
         if kind == "shell":
             mine = _shell_reading(text)
@@ -2485,7 +2550,10 @@ GROWN = {  # what a kit file gains with ordinary work, 100 times: a function, a 
              "UAKA%(i)d, UAKB%(i)d = 1, 2\n", "def uak_g%(i)d():\n    pass\n\n\nuak_g%(i)d = 1\n", "UAKS%(i)d = 1; UAKR%(i)d = 2\n", 2),
     "a.sh": ("uak_f%(i)d() {\n  local UAKC%(i)d=0\n  UAKC%(i)d=1\n  cat <<EOF\nUAKC%(i)d=2\nEOF\n}\nUAKC%(i)d=%(i)d\nUAKT%(i)d=1\n"
              "UAKT%(i)d=2\nUAKA%(i)d=1 UAKB%(i)d=2\n", "uak_g%(i)d() {\n  :\n}\nuak_g%(i)d=1\n",
-             "UAKH%(i)d=$(cat <<'EOF'\nsome text, UAKC%(i)d=3\nEOF\n)\n", 1),
+             "UAKH%(i)d=$(cat <<'EOF'\nsome text, UAKC%(i)d=3\nEOF\n)\n"
+             # ordinary work that regions.py refuses as "end not certain" (the text of the statement holds `<<` or the word
+             # `case`: amend of 2026-12-22, b), and truly so
+             "UAKM%(i)d=\"in any case\"\nUAKU%(i)d='use <<END'\nUAKN%(i)d=\"a << 2\"\n", 4),
     "a.js": ("function uakF%(i)d() {\n  var uakC%(i)d = 0;\n  return `\nvar uakC%(i)d = 1;\n` + uakC%(i)d;\n}\nconst uakC%(i)d = %(i)d;\n"
              "let uakT%(i)d = 1;\nuakT%(i)d = 2;\nconst uakA%(i)d = 1, uakB%(i)d = 2;\n", "function uakG%(i)d() {}\nvar uakG%(i)d = 1;\n",
              "const uakU%(i)d = 1; var uakW%(i)d = 2;\n", 1)}
@@ -2545,31 +2613,44 @@ def a_wrong_span_everywhere_is_still_red(r):
 
 
 LIE_SH = ("ONE=1\nTWO=2\nf() {\n  TWO=3\n  local ONE=4\n  h=1\n}\ncat <<EOF\nTWO=5\nEOF\nMSG=\"a\nTWO=6\"\nh() { :; }\nARR=(a\n  b)\n"
-          "if c; then\n  TWO=7\nfi\n")
+          "if c; then\n  TWO=7\nfi\n"
+          # a string of each kind of quote, each over two lines and each a word of a command (the lines of a value, like
+          # MSG above, are its statement's own to regions.py; these it must read as text by the quote alone, as it must
+          # `trap '…'` in guard): ', $'…', a backquote and "
+          "trap 'a\nTWO=8' EXIT\nprintf '%s' $'a\nTWO=9'\n: `echo a\nTWO=10`\necho \"a\nTWO=11\"\n")
+# The three ordinary statements of the second review: regions.py refuses each (its text holds `<<` or the word `case`).
+ORDINARY_SH = "MSG=\"in any case\"\nU='use <<EOF'\nN=\"a << 2\"\nPLAIN=1  # as plain as any\n"
 LIE_JS = ("const ONE = 1;\nconst TWO = 2;\nfunction f() {\n  var TWO = 3;\n  var h = 1;\n}\nconst T = `\nvar TWO = 4;\n`;\nfunction h() {}\n"
           "/* var TWO = 5; */ if (ONE) { let TWO = 6; }\n")
 LIE_PY = "ONE = 1\nTWO = 2\n\n\ndef f():\n    TWO = 3\n    h = 1\n\n\ndef h():\n    pass\n"
 TWICE, ALSO = "%s is given a value more than once at the top of the file (%s): it is no region", \
     "%s is a function or a class (line %d) and is also given a value at the top of the file (line %d): it is no region"
 UNSURE = "%s is given its value at line %d, whose statement cannot be told for certain (a guess): it is no region"
-LIES = {  # file: [(name, kind, the false sentence, the line the failure names, words of the failure)]
+LIES = {  # file: [(name, kind, the false sentence, the line the failure names (the constant's own), words of the failure)]
     "a.sh": (LIE_SH, [
         ("TWO", "twice", TWICE % ("TWO", "line 2, line 4"), 2, "line 4 is inside the body of the function f"),
         ("ONE", "twice", TWICE % ("ONE", "line 1, line 5"), 1, "line 5 is inside the body of the function f"),
         ("TWO", "twice", TWICE % ("TWO", "line 2, line 9"), 2, "line 9 is the text of a here-document"),
         ("TWO", "twice", TWICE % ("TWO", "line 2, line 12"), 2, "line 12 starts inside a string or a $( )"),
-        ("TWO", "twice", TWICE % ("TWO", "line 1, line 2"), 1, "line 1 gives it no value"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 20"), 2, "line 20 starts inside a string or a $( )"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 22"), 2, "line 22 starts inside a string or a $( )"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 24"), 2, "line 24 starts inside a string or a $( )"),
+        ("TWO", "twice", TWICE % ("TWO", "line 2, line 26"), 2, "line 26 starts inside a string or a $( )"),
+        ("TWO", "twice", TWICE % ("TWO", "line 4, line 2"), 2, "line 4 is inside the body of the function f"),
+        ("TWO", "twice", TWICE % ("TWO", "line 1, line 2"), 2, "line 1 gives it no value"),
         ("TWO", "twice", TWICE % ("TWO", "line 2"), 2, "only once"),
         ("TWO", "not the first name", "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE", 1, "it gives: ONE"),
         ("h", "also a function", ALSO % ("h", 13, 6), 6, "line 6 is inside the body of the function f"),
         ("TWO", "also a function", ALSO % ("TWO", 3, 2), 2, "defines no function or class of that name"),
         ("ONE", "end not certain", UNSURE % ("ONE", 1), 1, "its end can be told"),
         ("ARR", "end not certain", UNSURE % ("ARR", 14), 14, "its end can be told")]),
+    # a statement whose text (its comment too) holds neither `<<` nor the word case: a false "end not certain" is red
+    "o.sh": (ORDINARY_SH, [("PLAIN", "end not certain", UNSURE % ("PLAIN", 4), 4, "its end can be told")]),
     "a.js": (LIE_JS, [
         ("TWO", "twice", TWICE % ("TWO", "line 2, line 4"), 2, "line 4 is inside the function or class f"),
         ("TWO", "twice", TWICE % ("TWO", "line 2, line 8"), 2, "line 8 starts inside a template or a comment"),
         ("TWO", "twice", TWICE % ("TWO", "line 2, line 11"), 2, "line 11 gives it no value"),
-        ("TWO", "twice", TWICE % ("TWO", "line 1, line 2"), 1, "line 1 gives it no value"),
+        ("TWO", "twice", TWICE % ("TWO", "line 1, line 2"), 2, "line 1 gives it no value"),
         ("TWO", "not the first name", "TWO is given its value in the statement at line 1, whose region is ONE: write x#ONE", 1, "it gives: ONE"),
         ("h", "also a function", ALSO % ("h", 10, 5), 5, "line 5 is inside the function or class f"),
         ("TWO", "also a function", ALSO % ("TWO", 3, 2), 2, "defines no function or class of that name"),
@@ -2599,8 +2680,12 @@ def each_refusal_is_checked_by_the_other_reading(r):
     consts, refused = real.top_statements("a.sh", LIE_SH)
     expect(consts.get("ARR") == [(14, 15)] and "ONE" in consts and "MSG" in consts,
            "an array over two lines is one region (`bash -n` alone takes its first line as whole): %s" % consts)
+    plain, unsure = real.top_statements("o.sh", ORDINARY_SH)
+    expect(sorted(plain) == ["PLAIN"] and sorted(unsure) == ["MSG", "N", "U"] and all("cannot be told for certain" in w for w in unsure.values()),
+           "regions.py calls the end of a statement uncertain when its text holds `<<` or the word case, and of no other (the "
+           "run above was green on these: an ordinary constant is no red): %s, %s" % (sorted(plain), unsure))
     expect("(line 2, line 17)" in refused.get("TWO", ""), "shell: TWO has two values at the top (the second in an `if`), and none of "
-           "those in a function, a here-document or a string is one: %s" % refused.get("TWO"))
+           "those in a function, a here-document or a string of any kind of quote is one: %s" % refused.get("TWO"))
     for rel, text in (("a.js", LIE_JS), ("a.py", LIE_PY)):
         consts = real.top_statements(rel, text)[0]
         expect("ONE" in consts and "TWO" in consts, "%s: a name given a value once at the top is a region, whatever a function, a "
@@ -2623,6 +2708,59 @@ def each_refusal_is_checked_by_the_other_reading(r):
     return "%d true refusals of every kind green; %d false ones red, each with its file and line" % (sum(seen), told)
 
 
+ENDS = {  # file: (text, the line of the X= that bash reads in the body of f, whether regions.py keeps that line in f)
+    "first-line-back.sh": ("X=2\nf() {\nX=1\n}\n", 3, False),  # the reviewer's: the FIRST line of the body at column 0
+    "indented.sh": ("X=2\nf() {\n  X=1\n}\n", 3, True),
+    "later-line-back.sh": ("X=2\nf() {\n  :\necho\n  X=1\n}\n", 5, False),  # indented, but after a line back at column 0
+    "brace-below.sh": ("X=2\nf()\n{\nX=1\n}\n", 4, False),
+    "here-document.sh": ("X=2\nf() {\n  cat <<EOF\ntext\nEOF\n  X=1\n}\n", 6, True),  # its text at column 0 ends nothing
+    "indented-function.sh": ("X=2\n  f() {\n  X=1\n  }\n", 3, False)}  # "back" is the indentation of f's first line, not column 0
+
+
+def a_shell_function_ends_where_the_reader_ends_it(r):
+    """The limit the amend of 2026-12-22 states (a), pinned on six files as regions.py answers them today: the second
+    reading takes for the top of the file exactly the lines of a function body that regions.py reads as the top
+    (`_sh_lost_to_the_reader`), and no other line of a body."""
+    real = regions_module(r)
+    root = Path(tempfile.mkdtemp(prefix="ends-", dir=r.scratch.as_posix()))
+    for rel, (text, line, kept) in ENDS.items():
+        write(root, rel, text)
+        consts, refused = real.top_statements(rel, text)
+        if kept:
+            expect(consts.get("X") == [(1, 1)] and "X" not in refused, "%s: regions.py keeps line %d in f, so X has one value at "
+                   "the top and is a region: %s %s" % (rel, line, consts, refused))
+        else:
+            expect("X" not in consts and "(line 1, line %d)" % line in refused.get("X", ""), "%s: regions.py ends f before line "
+                   "%d and counts its X= as a second value at the top: %s %s" % (rel, line, consts, refused))
+        rd = _shell_reading(text)
+        expect([f[0] for f in rd["funcs"]] == ["f"] and rd["values"]["X"][-1][:2] == (line, "inside the body of the function f"),
+               "%s: as bash reads it, line %d is in the body of f: %s" % (rel, line, [v[:2] for v in rd["values"]["X"]]))
+        place = _sh_place(rd, line)
+        expect(place == ("is inside the body of the function f" if kept else ""), "%s: line %d is %s to the second reading, "
+               "and regions.py %s" % (rel, line, place or "the top of the file", "keeps it in f" if kept else "reads it as the top"))
+    the_regions_of_the_kits_own_files_never_cross(r, root=root, files=sorted(ENDS))  # green on what the reader really says
+    # Outside the allowance point 2 of the amend of 2026-12-21 holds: a reader that counts a line it keeps in f is red.
+    told = 0
+    for rel, (text, line, kept) in ENDS.items():
+        if not kept:
+            continue
+
+        class Liar:
+            def __getattr__(self, attr):
+                return getattr(real, attr)
+
+            def top_statements(self, path, source):
+                consts, refused = real.top_statements(path, source)
+                consts.pop("X", None)
+                return consts, dict(refused, X=TWICE % ("X", "line %d, line 1" % line))
+        said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, m=Liar(), root=root, files=[rel]))
+        want = "%s:1: X is refused as 'twice', but line %d gives it no value at the top of the file (line %d is inside the body of the " \
+               "function f)" % (rel, line, line)
+        expect(want in said, "%s: a reader that counts line %d must be red with %r: %r" % (rel, line, want, said))
+        told += 1
+    return "6 files: the second reading puts the end of f where regions.py puts it; %d wrong readers red" % told
+
+
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
          whole_file_overlaps_every_region, a_missing_region_is_refused_at_plan, change_outside_the_region_is_refused,
          new_code_needs_a_declared_new_region, refusal_names_the_holder_and_the_region, two_region_tasks_merge_without_a_human,
@@ -2642,9 +2780,10 @@ TESTS += [a_constant_is_a_region, a_table_of_many_lines_is_one_region, a_name_gi
 NEEDS.update({"a_constant_is_a_region": (), "a_table_of_many_lines_is_one_region": (), "a_name_given_twice_is_refused": (),
               "a_loose_line_is_still_nobodys": (), "two_tasks_hold_two_constants_of_one_file": (),
               "the_regions_of_the_kits_own_files_never_cross": ()})
-TESTS += [growing_kit_files_need_no_new_bound, a_wrong_span_everywhere_is_still_red, each_refusal_is_checked_by_the_other_reading]
+TESTS += [growing_kit_files_need_no_new_bound, a_wrong_span_everywhere_is_still_red, each_refusal_is_checked_by_the_other_reading,
+          a_shell_function_ends_where_the_reader_ends_it]
 NEEDS.update({"growing_kit_files_need_no_new_bound": (), "a_wrong_span_everywhere_is_still_red": (),
-              "each_refusal_is_checked_by_the_other_reading": ()})
+              "each_refusal_is_checked_by_the_other_reading": (), "a_shell_function_ends_where_the_reader_ends_it": ()})
 
 
 def rmtree(path):
@@ -2667,10 +2806,15 @@ def main():
     parser.add_argument("--case")
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--windows-plan", action="store_true", help="build only the scenes Windows builds (NOT_ON_WINDOWS), on any system")
     args = parser.parse_args()
     tests = [t for t in TESTS if not args.case or t.__name__ == args.case]
-    scenes = sorted({s for t in tests for s in NEEDS[t.__name__]})
+    if os.name == "nt" or args.windows_plan:
+        _not_here.update(NOT_ON_WINDOWS)
+    scenes = sorted({s for t in tests for s in NEEDS[t.__name__]} - set(_not_here))
+    _built.update({name: threading.Event() for name in scenes})
     tmp = tempfile.mkdtemp(prefix="uak-region-claims-")
+    builders = []
     try:
         r = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
 
@@ -2680,26 +2824,41 @@ def main():
                 _results[name] = SCENES[name](r)
             except Exception as exc:  # noqa: BLE001
                 _results[name] = exc
-            return name, time.monotonic() - started
+            finally:
+                _built[name].set()
+            print("scene %s %.1fs" % (name, time.monotonic() - started), flush=True)
 
         def one_test(test):
             started = time.monotonic()
             try:
-                return test.__name__, True, "%s, %.1fs" % (test(r), time.monotonic() - started)
+                return test.__name__, "PASS", "%s, %.1fs" % (test(r), time.monotonic() - started)
+            except Elsewhere as exc:
+                part = PART_ON_WINDOWS.get(test.__name__)
+                if part:
+                    return test.__name__, "PASS", "on Windows %s; its part on a real board runs on Linux and macOS: %s" % (part, exc)
+                return test.__name__, "SKIP", "on Windows it runs on Linux and macOS only: %s" % exc
             except Exception as exc:  # noqa: BLE001
-                return test.__name__, False, str(exc)[:3000]
+                return test.__name__, "FAIL", str(exc)[:3000]
 
+        # The scenes are built in threads of their own while the cases that need none run (the case of the kit's own
+        # files first, the longest); a case that needs a scene waits for it in `scene`, after what it can check without.
+        builders = [threading.Thread(target=build, args=(name,)) for name in scenes]
+        for b in builders:
+            b.start()
+        order = sorted(tests, key=lambda t: (bool(NEEDS[t.__name__]), t is not the_regions_of_the_kits_own_files_never_cross))
         with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
-            for name, secs in pool.map(build, scenes):
-                print("scene %s %.1fs" % (name, secs), flush=True)
-            results = list(pool.map(one_test, tests))
+            done = dict(zip(order, pool.map(one_test, order)))
+        results = [done[t] for t in tests]
     finally:
+        for b in builders:
+            b.join()
         rmtree(tmp)
-    for name, ok, info in results:
-        print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
-    passed = sum(1 for _, ok, _ in results if ok)
-    print("REGION_CLAIMS_RESULT %s passed=%d failed=%d" % ("PASS" if passed == len(results) else "FAIL", passed, len(results) - passed))
-    return 0 if passed == len(results) else 1
+    for name, how, info in results:
+        print(how + " " + name + " (" + info + ")")
+    count = {how: sum(1 for _, h, _ in results if h == how) for how in ("PASS", "FAIL", "SKIP")}
+    print("REGION_CLAIMS_RESULT %s passed=%d failed=%d%s" % ("FAIL" if count["FAIL"] else "PASS", count["PASS"], count["FAIL"],
+                                                            " skipped=%d" % count["SKIP"] if count["SKIP"] else ""))
+    return 1 if count["FAIL"] or not results else 0
 
 
 if __name__ == "__main__":
