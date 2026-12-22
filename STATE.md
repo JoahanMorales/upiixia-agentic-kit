@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797943151
+Updated: 1797943198
 AVAILABLE: (94; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-363 UAK-376 UAK-381 UAK-397 UAK-400 UAK-435 UAK-444 UAK-449 UAK-453 UAK-470 
 BLOCKED: -
@@ -32,11 +32,11 @@ UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797933925 | deadline abandoned/UAK-449.lease/1797932838 | ABANDONED | UAK-449 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 - 1797933925 | deadline abandoned/UAK-462.rejected/1797927821 | ABANDONED | UAK-462 abandoned: owner kit-a120 not seen for 108 min; Claim kept, nothing released.
 - 1797936145 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-453 Paths: kit/.uak/bin/lib/status.sh#print_digest,#new:digest_waiting, kit/.uak/tests/test_digest_waiting.
 - 1797937495 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797938019 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 Paths: kit/.uak/bin/smoke#new:block:affected-product, kit/.uak/tests/test_smoke_affected_product.py, ki
+- 1797943198 | deadline abandoned/UAK-382.rejected/1797937760 | ABANDONED | UAK-382 abandoned: owner kit-a107 not seen for 104 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
