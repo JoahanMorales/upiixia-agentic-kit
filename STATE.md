@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797969593
+Updated: 1797969603
 AVAILABLE: (81; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (18; last 12) ... UAK-396 UAK-397 UAK-401 UAK-403 UAK-429 UAK-431 UAK-435 UAK-436 UAK-455 UAK-461 UAK-470 UAK-484 
 BLOCKED: -
@@ -33,15 +33,15 @@ UAK-442 | REVIEW | kit-a117 | until 1798055389
 UAK-444 | REVIEW | kit-a119 | until 1798030029
 UAK-449 | REVIEW | kit-a118 | until 1798055043
 UAK-453 | REVIEW | kit-a114 | until 1798048460
-UAK-455 | CLAIMED | codex-mac | until 1797983193
+UAK-455 | CLAIMED | codex-mac | until 1797984003
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797968885 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 Paths: kit/.uak/bin/lib/messages.sh#msg_ack_mutate,#msg_last_read,#msg_select,#msg_inbox_run,#new:msg_m
 - 1797968976 | UAK-363 | Keep the generated inventory in a separate detached validation worktree, never stage it. Queue a full retry behind PID 80504. | Why: The local launcher mis
 - 1797969573 | UAK-401 | Compare narrowed regions in a real two-task board, including a free third region to force the overlap check. | Why: A whole-file mutation of the other clai
 - 1797969579 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797969585 | UAK-396 | Document the fix in the two CLI rows. Resolve the worktree Git directory and verify it is inside the fixture before unlinking its kept values. | Why: Corre
+- 1797969603 | UAK-455 | Count from Task-Base and exclude the local remote base ref. Preserve the existing count if that ref is missing. | Why: This excludes imported history and r
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
