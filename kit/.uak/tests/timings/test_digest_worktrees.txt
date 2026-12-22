@@ -1,3 +1,5 @@
-# estimate 2026-12-22 (a new file, the second of test_digest_waiting.py: the worktree states); set from the first run that measures it
-ci 30
-windows 100
+# estimate 2026-12-22 (a new file, the second of test_digest_waiting.py: the worktree states), until a run measures it
+# ci: 14 s alone on the Jetson (17 worktrees) x 1.25, doubled for macOS, which no pull request measures
+# windows: 8 worktrees, 1 claim, 2 digests, 8 wt rm calls
+ci 36
+windows 50

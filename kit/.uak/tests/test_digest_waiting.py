@@ -99,7 +99,9 @@ def fixture(r):
     """What must be listed, and next to each what must not:
     to merge    HACK-001 (its review file with CRLF); not HACK-018 (approved at an older commit), HACK-019 (rejected),
                 HACK-017 (CANCELLED, a forged second State line says REVIEW), `bad id-001` (a file name that is no ID),
-                HACK-020 (a review file that approves its tip without the Owner, Command and Eligible-Via `uak review` writes)
+                HACK-020 (a review file that approves its tip without the Owner, Command and Eligible-Via `uak review` writes);
+                HACK-021 too, with `uak merge`: its approved tip, on origin/empty-021, is an EMPTY commit that is not on the
+                base: no file of its own reads there, so nothing says its work was squashed (integrate would refuse it)
     human queue HACK-002 (its review file is whole and approves an OLDER commit than the one handed in: both forms, as
                 integrate takes an agent's command there in sprint and answers that a human records it in marathon);
                 not HACK-006 (INTEGRATED, a stale queue entry), HACK-019 (its entry says RETURNED, not HUMAN)
@@ -118,7 +120,7 @@ def fixture(r):
     worktrees   HACK-005 (clean); not HACK-007 (an untracked file), HACK-003 (not integrated), HACK-006 (a folder of the same length that is not MAIN-wt), HACK-016 (upper case folder), OLD-12 (wt rm takes no such ID)"""
     if "f" in STATE:
         return STATE["f"]
-    f = r.fixture("waiting", paths=tasks(20), count=1)
+    f = r.fixture("waiting", paths=tasks(21), count=1)
     f.claim(0, "HACK-009")
     seed, clone = f.seed, f.clones[0]
     root = r.g(seed, "rev-parse", "HEAD").stdout.strip()
@@ -127,6 +129,9 @@ def fixture(r):
         r.g(seed, "checkout", "-q", "-b", name, root)
         for i in range(files):
             tips[name] = commit(r, seed, "src/%s/%d.txt" % (name.replace("/", "-"), i), "%s: %d" % (name, i))
+    r.g(seed, "checkout", "-q", "-b", "empty-021", root)
+    r.g(seed, "commit", "-q", "--allow-empty", "-m", "twenty-one: no file")
+    tips["empty-021"] = r.g(seed, "rev-parse", "HEAD").stdout.strip()
     r.g(seed, "checkout", "-q", "main")
     project = (seed / ".uak/PROJECT.md").read_text(encoding="utf-8") + "Freeze-Epoch: 1000300\n"
     backlog = (seed / ".uak/TASKS.md").read_text(encoding="utf-8")
@@ -143,7 +148,7 @@ def fixture(r):
         r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by hand: " + name, name)
         merges[name] = r.g(seed, "rev-parse", "HEAD").stdout.strip()
     r.g(seed, "branch", "other-012", tips["hotfix"])
-    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013", "feat/hack-010", "other-012")
+    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013", "feat/hack-010", "other-012", "empty-021")
     r.g(clone, "fetch", "-q", "origin")
     r.g(clone, "branch", "feat/hack-015", tips["feat/hack-006"])
     wts = f.base / "agent-1-wt"
@@ -191,11 +196,13 @@ def fixture(r):
         "queue/HACK-019.md": "ID: HACK-019\nState: RETURNED\nOwner: agent-2\nUpdated: 1000200\nReason: the train left it\n",
         "tasks/HACK-020.md": record("HACK-020", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
         "reviews/HACK-020.md": approval("HACK-020", sha),
+        "tasks/HACK-021.md": record("HACK-021", "REVIEW", Owner="agent-2", Task_Tip=tips["empty-021"], Updated="1000000", Next="wait"),
+        "reviews/HACK-021.md": approval("HACK-021", tips["empty-021"], owner="agent-2", reviewer="agent-1"),
         "tasks/OLD-12.md": record("OLD-12", "INTEGRATED", Owner="agent-2"),
         "tasks/bad id-001.md": record("bad id-001", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
         "reviews/bad id-001.md": approval("bad id-001", sha),
         "backlog/ALLOW.md": "# Freeze exceptions (uak allow)\n\n" + "".join(
-            "- HACK-%03d | 1000350 | ana | demo fix\n" % i for i in (1, 2, 9, 15, 18, 19, 20)),
+            "- HACK-%03d | 1000350 | ana | demo fix\n" % i for i in (1, 2, 9, 15, 18, 19, 20, 21)),
     }
     push_claims(r, f, put)
     f.hack(0, "msg", "human", "please look" + ESC + "[2J at\x07 \u202eti")
@@ -225,6 +232,7 @@ ON_AVAILABLE = ("%s (AVAILABLE): origin/feat/%s (as fetched here) is at %s, alre
 FETCHED = "origin/%s (as fetched here) is at %s, already on origin/main"
 WHILE = "while origin has that branch, "
 L1 = TO_MERGE % ("HACK-001", "agent-1?]0;pwn?", "HACK-001", "HACK-001", "HACK-001")
+L1B = TO_MERGE % ("HACK-021", "agent-2", "HACK-021", "HACK-021", "HACK-021")
 L2 = IN_QUEUE % ("HACK-002", "Smoke red?[31m: exit 2? ?gnp") + BOTH % ("HACK-002", "HACK-002")
 L3 = [FROZEN % (t, s, t, t) for t, s in (("HACK-003", "CLAIMED"), ("HACK-011", "BLOCKED"))]
 OUTSIDE = ("%s of the %s commits on origin/main (as fetched here) belong to no task (no record names them as Merge-Commit and no "
@@ -243,7 +251,7 @@ def want(r):
         ON_CLAIMED % ("HACK-013", FETCHED % ("feat/hack-013", tips["feat/hack-013"][:7]), WHILE, "agent-2", "HACK-013", "HACK-013"),
         ON_REVIEW % ("HACK-014", tips["ff"][:7], "HACK-014")]
     # Once the freeze's line of HACK-003 ran as printed (freeze_blocked_tasks_are_listed), a human allowed it: its line is gone.
-    return [L1, L2] + (L3[1:] if STATE.get("allowed") else L3) + STATE["l4"] + [L5, L6]
+    return [L1, L1B, L2] + (L3[1:] if STATE.get("allowed") else L3) + STATE["l4"] + [L5, L6]
 
 
 def once(r, line):
@@ -255,11 +263,11 @@ def approved_unmerged_is_listed_first(r):
     lines, out = want(r), STATE["out"]
     all_lines = out.splitlines()
     expect(all_lines[:1] and all_lines[0].startswith("Human digest | epoch "), "the title stays the first line:\n" + out)
-    expect(all_lines[1:3] == [HEAD, L1], "the section opens the digest and the approved task is its first line:\n" + out)
+    expect(all_lines[1:4] == [HEAD, L1, L1B], "the section opens the digest and the tasks to merge are its first lines:\n" + out)
     expect(block(out) == lines, "each line once, in the order of the plan.\nexpected:\n%s\ngot:\n%s" % ("\n".join(lines), out))
-    expect(out.count("asks to merge it: bash .uak/bin/uak merge ") == 1,
+    expect(out.count("asks to merge it: bash .uak/bin/uak merge ") == 2 and "squash" not in out,
            "only an approval of the handed-in commit, with the fields `uak review` writes, of a task still open, in a record whose "
-           "name is an ID:\n" + out)
+           "name is an ID; and a tip with no file of its own is not said to be squashed on the base:\n" + out)
     for word in ("is approved", "it is approved", "approved and not merged"):
         expect(word not in "\n".join(block(out)), "a line says %r: the reviewer may have been retired since, and the owner's merge "
                "is then refused (third review of UAK-453):\n%s" % (word, out))
@@ -639,6 +647,14 @@ def state_of(f, tid):
     return re.search(r"^State: (.*)$", f.show("tasks/%s.md" % tid), re.M).group(1)
 
 
+# Not RUN on Windows, where each `uak` call costs about 4 s and the file has 200 s (amend 2026-12-22): the commands of four
+# lines whose words did not change in round 4 and that ran there as printed in round 3 (run 51006159807, this same pull
+# request): a CLAIMED task by its owner, an AVAILABLE one with a record and one nobody claimed by an agent, and in
+# marathon the one nobody claimed by a human. Their LINES are held on Windows like every other; Linux and macOS run them
+# all. Every line round 4 changed (the first, the squashed, the older approval, the no-approval refusal) runs everywhere.
+LINUX_AND_MACOS_ONLY = ("HACK-005", "HACK-007", "HACK-010", "HACK-022") if os.name == "nt" else ()
+
+
 def run_lines(r):
     """The line of each task of run_fixture, in sprint."""
     short = dict((k, v[:7]) for k, v in STATE["run_tips"].items())
@@ -678,6 +694,10 @@ def each_integrate_line_runs_as_printed(r):
     f = run_fixture(r)
     expect("run_marathon" not in STATE, "this case reads the project in sprint: run it before marathon_prints_the_human_form_only, or alone")
     out, want_lines = STATE["run_out"], run_lines(r)
+    for tid, why in NOT_LISTED:
+        expect(not [l for l in block(out) if l.startswith(tid + " ")], "%s is listed; %s:\n%s" % (tid, why, out))
+    expect(not [l for l in block(out) if " more (they show here once these are done" in l],
+           "the section is cut: a line printed by mistake would not show, so the rows prove nothing:\n" + out)
     for tid, line in sorted(want_lines.items()):
         expect(line_of(out, tid) == line, "the line of %s.\nexpected: %s\ngot:      %s" % (tid, line, line_of(out, tid)))
     expect(block(out)[:3] == [want_lines["HACK-001"], want_lines["HACK-002"], want_lines["HACK-003"]],
@@ -686,10 +706,6 @@ def each_integrate_line_runs_as_printed(r):
         expect(word not in "\n".join(block(out)), "a line says %r (a reviewer retired afterwards voids it; the reviewer of HACK-001 and "
                "HACK-002 is retired):\n%s" % (word, out))
     expect("uak merge HACK-003" not in out, "HACK-003 was squashed on the base: `uak merge` has nothing to land, the line gives integrate:\n" + out)
-    for tid, why in NOT_LISTED:
-        expect(not [l for l in block(out) if l.startswith(tid + " ")], "%s is listed; %s:\n%s" % (tid, why, out))
-    expect(not [l for l in block(out) if " more (they show here once these are done" in l],
-           "the section is cut: a line printed by mistake would not show, so the rows above prove nothing:\n" + out)
     count = OUTSIDE % ("13", "33")
     expect([l for l in block(out) if "belong to no task" in l] == [count],
            "outside: the three commits fast-forwarded for HACK-006, the direct commit, other-008, reuse-009, x-018 and feat/hack-020 "
@@ -706,9 +722,10 @@ def each_integrate_line_runs_as_printed(r):
     expect(who == "agent" and "\nUnreviewed: yes\n" not in record_003 and "\nReviewer: agent-2\n" in record_003,
            "squashed on the base with a valid approval of its tip: the agent's command records it, reviewed by agent-2 (ran: %s):\n%s" % (who, record_003))
     printed(r, f, want_lines["HACK-004"], "UAK_HUMAN=NAME", f.clones[0], "")
-    printed(r, f, want_lines["HACK-005"], "bash .uak/bin/uak integrate", f.worktrees[1], "agent-2", end=" \u00b7 or a human")
-    printed(r, f, want_lines["HACK-007"], "bash .uak/bin/uak integrate", f.worktrees[0], "agent-1")
-    printed(r, f, want_lines["HACK-010"], "bash .uak/bin/uak integrate", f.worktrees[0], "agent-1")
+    if "HACK-005" not in LINUX_AND_MACOS_ONLY:
+        printed(r, f, want_lines["HACK-005"], "bash .uak/bin/uak integrate", f.worktrees[1], "agent-2", end=" \u00b7 or a human")
+        printed(r, f, want_lines["HACK-007"], "bash .uak/bin/uak integrate", f.worktrees[0], "agent-1")
+        printed(r, f, want_lines["HACK-010"], "bash .uak/bin/uak integrate", f.worktrees[0], "agent-1")
     # An approval of an older commit than the merged tip: sprint takes the agent's command and records the work as NOT
     # reviewed, exactly as with a retired reviewer; so both print the two forms (marathon answers that a human records it).
     who = agent_then_human(r, f, want_lines["HACK-011"], "agent-2", f.worktrees[1], f.clones[0])
@@ -722,7 +739,7 @@ def each_integrate_line_runs_as_printed(r):
     expect(who == "agent" and "\nUnreviewed: yes\n" in f.show("tasks/HACK-001.md"),
            "sprint, the reviewer retired: after a person's merge the agent's command of the first line records it as not reviewed "
            "(ran: %s):\n%s" % (who, f.show("tasks/HACK-001.md")))
-    ran = ("HACK-001", "HACK-003", "HACK-004", "HACK-005", "HACK-007", "HACK-010", "HACK-011")
+    ran = [t for t in ("HACK-001", "HACK-003", "HACK-004", "HACK-005", "HACK-007", "HACK-010", "HACK-011") if t not in LINUX_AND_MACOS_ONLY]
     for tid in ran:
         expect(state_of(f, tid) == "INTEGRATED", "%s: its command ran as printed and the ledger says %s" % (tid, state_of(f, tid)))
     for tid, _ in NOT_LISTED:
@@ -731,16 +748,17 @@ def each_integrate_line_runs_as_printed(r):
     after = digest(r, f, now="1000600")
     left = [l for l in block(after) if l.split(" ")[0] in ran or l.split(" ")[0] in dict(NOT_LISTED)]
     expect(not left, "a command ran as printed and its line is still there (or a task not listed before is listed now):\n" + "\n".join(left))
-    for tid in ("HACK-002", "HACK-016", "HACK-022", "HACK-023", "HACK-024"):
+    for tid in ("HACK-002", "HACK-016", "HACK-022", "HACK-023", "HACK-024") + LINUX_AND_MACOS_ONLY[:3]:
         expect(line_of(after, tid) == want_lines[tid], "nobody ran the command of %s: its line stays.\nexpected: %s\ngot:      %s" % (tid, want_lines[tid], line_of(after, tid)))
     count = OUTSIDE % ("12", "35")
     expect([l for l in block(after) if "belong to no task" in l] == [count],
-           "after the seven records the squash is the Merge-Commit of HACK-003 and the merge of HACK-001 and its commit are its own.\nexpected: %s\n%s" % (count, after))
+           "after the records the squash is the Merge-Commit of HACK-003 and the merge of HACK-001 and its commit are its own.\nexpected: %s\n%s" % (count, after))
     return ("the first line (real flow, reviewer retired): the owner's merge answers MERGE_HUMAN, a person merges, the line's agent "
             "command records it, not reviewed; squashed with a valid approval: integrate by an agent, reviewed; no approval: a "
             "human with --reason, an agent refused; an older commit approved: the agent's command, not reviewed; CLAIMED: its "
             "owner; AVAILABLE with and without a record: any agent; fast-forwarded, at another task's tip, and two tasks at one "
-            "tip (but the one on feat/<id>): not listed; 8 commands run, 7 lines gone, 13 of 33 commits outside, 12 of 35 after")
+            "tip (but the one on feat/<id>): not listed; %d commands run, %d lines gone, 13 of 33 commits outside, 12 of 35 after%s"
+            % (len(ran) + 2, len(ran), "; the commands of HACK-005, 007 and 010 not run on Windows (they ran there in round 3, their lines unchanged)" if LINUX_AND_MACOS_ONLY else ""))
 
 
 def marathon_prints_the_human_form_only(r):
@@ -774,17 +792,20 @@ def marathon_prints_the_human_form_only(r):
     who = agent_then_human(r, f, lines["HACK-016"], "agent-2", f.worktrees[1], f.clones[0])
     expect(who == "agent" and "\nUnreviewed: yes\n" not in f.show("tasks/HACK-016.md"),
            "marathon, a valid approval of the merged tip: the agent's command records it, reviewed (ran: %s)" % who)
-    printed(r, f, lines["HACK-022"], "UAK_HUMAN=NAME", f.clones[0], "")
-    for tid in ("HACK-002", "HACK-016", "HACK-022"):
+    ran = [t for t in ("HACK-002", "HACK-016", "HACK-022") if t not in LINUX_AND_MACOS_ONLY]
+    if "HACK-022" in ran:
+        printed(r, f, lines["HACK-022"], "UAK_HUMAN=NAME", f.clones[0], "")
+    for tid in ran:
         expect(state_of(f, tid) == "INTEGRATED", "marathon, %s: its command ran as printed and the ledger says %s" % (tid, state_of(f, tid)))
     after = digest(r, f, now="1000800")
-    expect(not [l for l in block(after) if re.match(r"HACK-0(02|16|22) ", l)], "marathon: a command ran as printed and its line is still there:\n" + after)
-    for tid in ("HACK-023", "HACK-024"):
+    expect(not [l for l in block(after) if l.split(" ")[0] in ran], "marathon: a command ran as printed and its line is still there:\n" + after)
+    for tid in [t for t in ("HACK-022", "HACK-023", "HACK-024") if t not in ran]:
         expect(line_of(after, tid) == lines[tid], "marathon: nobody ran the command of %s, its line stays:\n%s" % (tid, after))
     return ("the first line (real flow, reviewer retired): the owner's merge answers MERGE_HUMAN, a person merges, the line's agent "
             "command is refused and its human form records it, not reviewed; a valid approval of the merged tip: the agent's form "
             "runs, reviewed; a CLAIMED and an AVAILABLE task on the base: the human's form with --reason, no owner's form; a task "
-            "nobody claimed: the human's form runs; 5 commands run, 3 lines gone")
+            "nobody claimed: the human's form%s; %d commands run, %d lines gone"
+            % (" runs" if "HACK-022" in ran else " (not run on Windows: it ran there in round 3, its line unchanged)", len(ran) + 2, len(ran)))
 
 
 TESTS = [approved_unmerged_is_listed_first, the_human_queue_is_listed, freeze_blocked_tasks_are_listed,

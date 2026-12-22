@@ -1,6 +1,6 @@
-# measured 2026-12-22 51006159807
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 35.7 s (51006159807), windows 236.4 s (51006159807); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (89)
-# round 3 added a marathon fixture, 13 worktrees and 8 commands run as printed (round 2: linux 22 s, windows 162 s)
-# Six fixtures, about 30 digest calls, 55 empty commits, 300 records, about 25 worktrees, 13 integrate, 1 allow and 6 wt rm calls.
+# estimate 2026-12-22 for round 4, until a run measures it (the entries before: ci 89, windows 296, measured in run 51006159807: linux 35.7 s, windows 236.4 s)
+# round 4: the worktree states moved to test_digest_worktrees.py; two tasks built with the real flow (done, review, retire) and run in sprint and in marathon; one fixture less; the count of processes is not built where it cannot be taken; four commands not run on Windows
+# ci: 63 s alone on the Jetson (linux CI ran 0.52 of that in round 3); macOS not measured: the entry before is kept
+# windows: about 45 uak calls of 4 s
 ci 89
-windows 296
+windows 225
