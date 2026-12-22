@@ -1,7 +1,6 @@
-# round 4 (2026-12-22): estimates until this change's run measures them. Run 51055640882 measured the file of round 3 at
-# linux 5.6 s, macos 13.0 s, windows 70.4 s; the maintainer read 83 s on Windows after it (x 1.25: 104). This change adds
-# 110 rows and a case that reads a 2 MB file four times: 10 s on the author's machine, where the file took 7.7 s and now
-# takes 18.5 s.
-# ci: (13.0 s + 10 s) x 1.25; windows: (83 s + 25 s) x 1.25
+# round 5 (2026-12-22): estimates until this change's run measures them. Run 51146473091 measured the file of round 4 at 9 s
+# on Linux; its Windows jobs were cancelled. The maintainer read 83 s on Windows for round 3; round 4 added a case of 25 s
+# (estimate) and round 5 adds 54 rows read in two cases (estimate 20 s).
+# ci: macOS 13.0 s in round 3 (run 51055640882) + 10 s, x 1.25; windows: (83 s + 25 s + 20 s) x 1.25
 ci 29
-windows 135
+windows 160
