@@ -1,4 +1,4 @@
 # measured 2026-12-22 51046582347
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 62.1 s (51046582347), windows 160.1 s (51046582347); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (104)
-ci 104
+# rule: max x 1.25 rounded up, never less than max + 2 s; windows maximum 160.1 s (51046582347). Round 3 (five real merges in the environment case; on Windows one, and eleven other runs left to Linux and macOS): no run has measured it yet, so ci is the local run (135 s on the 6-core Jetson) x 1.25 and windows stays
+ci 169
 windows 201
