@@ -7,6 +7,7 @@ Now the mark lives in `<common git dir>/uak-inbox-read/AGENT`; `uak inbox` write
 of that identity that commits to claims carries the mark in its own commit; a mark never moves backwards.
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
 import argparse
+import os
 import tempfile
 import time
 from pathlib import Path
@@ -14,6 +15,36 @@ from pathlib import Path
 from test_hack import Runner, expect, resolve_binary
 
 # The shim directory goes first in PATH as an MSYS path (test_read_cache: `C:/dir:$PATH` is split at the drive colon).
+# What Windows runs (2026-12-22: the 12 cases took 293 to 420 s there, runs 51007729158 and 50997370106, more than the
+# 300 s a failed file may be run again in; every `uak` call starts some 50 to 150 processes and Git Bash starts each
+# one slowly). Windows keeps the cases whose answer could differ there: the mark file itself (its place in the common
+# git dir of a project whose path has a space, written beside and moved into place, nothing left beside it, a file
+# where its folder should be), a mark that Python wrote with CRLF line ends, the damaged files, and ONE carry in a
+# write with the removal of the local file after it. Linux and macOS run every case, whole. Each case below is left
+# out on Windows for the reason beside it; `--as-windows` runs the Windows set on any system.
+WINDOWS = os.name == "nt"
+NOT_ON_WINDOWS = {
+    "an_older_mark_never_overwrites":
+        "which mark wins is one comparison of two integers read from two text files, in the same Bash code on every "
+        "system; removing the local file after a write is run on Windows by the_next_write_carries_the_mark",
+    "a_thread_taken_after_the_read_is_still_shown":
+        "the per-task thread mark is chosen by comparing integers of `Thread: ID N` lines with the claim's "
+        "Thread-Read: text and arithmetic only, no path, no file mode, no process; the lines themselves are read on "
+        "Windows (with CRLF) by this_machine_reads_its_own_mark",
+    "a_thread_mark_follows_only_the_owner":
+        "whose Thread-Read moves is a comparison of the claim's Owner field with the identity: text only",
+    "a_new_identity_keeps_its_window_closed_after_a_local_ack":
+        "the 6-hour window is arithmetic on UAK_NOW and the mark's numbers: no clock, path or file system of the "
+        "machine takes part",
+    "offline_inbox_answers_from_the_clone":
+        "it costs three unreachable fetches, each with 2 + 4 s of fresh_state's retry sleeps (lib/tx.sh, "
+        "`sleep $((net_try * 2))`: the kit has no knob for them), 37 s on Windows; what it decides on is the exit "
+        "status of `git fetch` and a ref the clone already holds, neither of which is the system's",
+    "a_sandboxed_temp_dir_still_reads_and_leaves_nothing":
+        "the sandbox it stands for (Codex on macOS: no git in the system temp dir) does not exist on Windows, and "
+        "its second half is the offline read again (the same retry sleeps)",
+}
+
 LAUNCH = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec bash .uak/bin/uak "$@"'
 
 
@@ -91,7 +122,7 @@ def unread(out):
 
 
 def inbox_makes_no_claims_commit(r):
-    b = Box(r, "mark-no-commit")
+    b = Box(r, "mark no commit")   # a project path with a space: the mark's folder is under it
     before, n_before = b.tip(), len(b.subjects())
     first = b.uak("inbox", "--ack")
     expect("INBOX_ACK up to #2" in first.stdout and unread(first) == ["#1", "#2"], "the first call shows and acks both: " + first.stdout)
@@ -115,6 +146,9 @@ def inbox_makes_no_claims_commit(r):
     # Where the mark lives: the common git dir, never the work tree.
     expect(b.mark().is_file(), "the mark is a file in the common git dir: %s" % b.mark())
     expect("Last: 3" in b.mark_text().splitlines(), "it holds the newest number: " + b.mark_text())
+    expect(" " in str(b.mark()), "the project's path has a space: %s" % b.mark())
+    beside = sorted(p.name for p in b.mark().parent.iterdir())
+    expect(beside == ["agent-1"], "written beside and moved into place, three times: nothing else is left there: %r" % beside)
     for tree in (b.f.worktrees[0], b.f.clones[0]):
         expect(r.g(tree, "status", "--porcelain").stdout.strip() == "", "the work tree is clean: " + str(tree))
     # A fourth call with nothing new writes nothing at all.
@@ -172,20 +206,21 @@ def the_next_write_carries_the_mark(r):
     b.uak("inbox")
     b.uak("inbox", "--ack")
     before, n_before = b.tip(), len(b.subjects())
-    # A refused write publishes nothing and keeps the mark.
-    refused = b.uak("heartbeat", "HACK-002", allowed=None)
-    expect(refused.returncode != 0 and b.tip() == before, "a refused write: " + refused.stdout + refused.stderr)
-    expect("Last: 2" in b.mark_text().splitlines(), "the mark survives a refused write: " + b.mark_text())
-    # A write whose push the remote refuses had the mark in its commit: the mark stays on the machine.
-    hook = b.f.remote / "hooks" / "pre-receive"
-    hook.parent.mkdir(exist_ok=True)
-    hook.write_text("#!/bin/sh\necho 'pre-receive hook declined (fixture)' >&2\nexit 1\n", encoding="utf-8", newline="\n")
-    hook.chmod(0o755)
-    declined = b.uak("heartbeat", "HACK-001", allowed=None)
-    hook.unlink()
-    expect(declined.returncode == 1 and "push failed" in declined.stderr and b.tip() == before, "a push the remote refuses: " + declined.stdout + declined.stderr)
-    expect("Last: 2" in b.mark_text().splitlines(), "the mark survives a refused push: " + b.mark_text())
-    expect("no new messages" in b.uak("inbox").stdout, "and is still read")
+    if not WINDOWS:   # two writes that fail before anything is published: the mark is not touched (no file operation)
+        # A refused write publishes nothing and keeps the mark.
+        refused = b.uak("heartbeat", "HACK-002", allowed=None)
+        expect(refused.returncode != 0 and b.tip() == before, "a refused write: " + refused.stdout + refused.stderr)
+        expect("Last: 2" in b.mark_text().splitlines(), "the mark survives a refused write: " + b.mark_text())
+        # A write whose push the remote refuses had the mark in its commit: the mark stays on the machine.
+        hook = b.f.remote / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text("#!/bin/sh\necho 'pre-receive hook declined (fixture)' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+        declined = b.uak("heartbeat", "HACK-001", allowed=None)
+        hook.unlink()
+        expect(declined.returncode == 1 and "push failed" in declined.stderr and b.tip() == before, "a push the remote refuses: " + declined.stdout + declined.stderr)
+        expect("Last: 2" in b.mark_text().splitlines(), "the mark survives a refused push: " + b.mark_text())
+        expect("no new messages" in b.uak("inbox").stdout, "and is still read")
     beat = b.uak("heartbeat", "HACK-001")
     expect("OK heartbeat HACK-001" in beat.stdout, beat.stdout + beat.stderr)
     expect(b.git["commit"] == 1 and b.git["push"] == 1, "the write that carries the mark is one commit and one push: %r" % b.git)
@@ -207,6 +242,8 @@ def the_next_write_carries_the_mark(r):
     expect(b.git["commit"] == 1 and b.git["push"] == 1, "still one commit and one push: %r" % b.git)
     expect(not b.mark().exists(), "a mark that claims already holds is removed from the machine: " + b.mark_text())
     expect("no new messages" in b.uak("inbox").stdout, "and the machine reads claims' mark")
+    if WINDOWS:   # what follows is which commands are carriers (a table of the engine): the carry itself ran above
+        return "one carry by heartbeat, the local file removed after it (Windows set)"
     # A command that commits nothing (a heartbeat with nothing to renew) is no carrier: no commit made for the mark.
     b.f.hack(0, "release", "HACK-001", now=b.tick())
     b.say("one more for agent-1 at src/one.txt", to="agent-1")
@@ -469,11 +506,17 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
+    parser.add_argument("--as-windows", action="store_true", help="run the set of cases Windows runs, on any system")
     args = parser.parse_args()
+    global WINDOWS
+    WINDOWS = WINDOWS or args.as_windows
     with tempfile.TemporaryDirectory(prefix="uak-inbox-mark-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         results = []
         for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
+            if WINDOWS and test.__name__ in NOT_ON_WINDOWS:
+                results.append((test.__name__, None, "not run on Windows: " + NOT_ON_WINDOWS[test.__name__]))
+                continue
             started = time.monotonic()
             try:
                 note = test(runner)
@@ -481,10 +524,13 @@ def main():
             except Exception as exc:  # noqa: BLE001
                 results.append((test.__name__, False, str(exc)[:2500]))
     for name, ok, info in results:
-        print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
+        print(("SKIP " if ok is None else "PASS " if ok else "FAIL ") + name + " (" + info + ")")
     passed = sum(1 for _, ok, _ in results if ok)
-    print("INBOX_MARK_LOCAL_RESULT %s passed=%d failed=%d" % ("PASS" if passed == len(results) else "FAIL", passed, len(results) - passed))
-    return 0 if passed == len(results) else 1
+    skipped = sum(1 for _, ok, _ in results if ok is None)
+    failed = len(results) - passed - skipped
+    print("INBOX_MARK_LOCAL_RESULT %s passed=%d failed=%d%s" % ("PASS" if not failed else "FAIL", passed, failed,
+                                                               " skipped=%d" % skipped if skipped else ""))
+    return 0 if not failed else 1
 
 
 if __name__ == "__main__":

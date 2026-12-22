@@ -1,4 +1,5 @@
 # measured 2026-12-22 50997370106
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 83.0 s (50997370106), windows 419.7 s (50997370106); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (168)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 83.0 s (50997370106); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (168)
+# windows: an estimate until the next run measures it. Windows runs 6 of the 12 cases since 2026-12-22 (NOT_ON_WINDOWS in the test): of the 289 s of run 51007729158 the cases kept took 21 + 45 + 19 s and the one carry kept about 30 of 47 s: 115 s, x 1.25 = 144
 ci 168
-windows 525
+windows 144
