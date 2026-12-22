@@ -1,0 +1,3 @@
+# UAK-392 provisional: direct Bash hints plus the transaction retry loop with local stand-ins.
+ci 3
+windows 12
