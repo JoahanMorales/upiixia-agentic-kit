@@ -30,18 +30,23 @@ DATA = [
     N("py-raw-and-bytes", PY, 'ROWS = [r"\\@Ignore", b"t.Skip"]'),
     N("py-triple-on-one-line", PY, 'ROW = """it.skip("a")"""', "ROW2 = '''@Disabled'''"),
     N("py-after-a-docstring", PY, '"""It\'s a table', "of the reader's rows.", '"""', 'ROWS = ["it.skip("]'),
+    N("py-after-a-docstring-in-apostrophes", PY, "'''The \"table", "rows'''", 'ROWS = ["it.skip("]'),
     N("py-after-a-comment", PY, "# it's a table", 'ROWS = ["it.skip("]  # don\'t'),
     N("py-fstring-text", PY, 'ROW = f"{name}: {{it.skip(}} {x!r:>4}" + "xit("'),
+    N("py-after-fstrings-with-code", PY, "a = f\"{d['k']} {n / 2}\"", 'b = f"""{d["k"]}', '{n}"""', 'ROWS = [f"{d[\'k\']}", "it.skip("]'),
     N("py-continued-string", PY, "A = 'one \\", "two'", 'ROWS = ["it.skip("]'),
     N("py-crlf", PY, "ROWS = [\r", '    "it.skip(",\r', "]\r"),
     N("ts-table", TS, "const rows = [", "  'it.skip(',", '  "describe.only(",', "  `test.todo(`,", "];"),
     N("ts-after-comments", TS, "// don't", "/* it's", " don't */", "const row = 'it.skip(';"),
+    N("ts-after-an-opener-in-a-comment", TS, "/* src/*.ts */", "const row = 'it.skip(';"),
     N("ts-template-text", TS, "const a = `${name} it.skip(`;", "const b = `", "it's`;", "const row = 'xit(';"),
+    N("ts-after-a-template-with-code", TS, "const a = [`${b.join(', ')}`, 'it.skip('];"),
     N("ts-after-a-regex-line", TS, "const quote = /['\"]/;", "const row = 'it.skip(';"),
     N("ts-generics", TS, "const rows: Array<string> = ['it.skip('];", "const n = a < b;", "const more = ['xit('];"),
+    N("other-language-without-a-skip", "tests/a.rb", 'it("adds") { expect(1).to eq(1) }'),
     N("tsx-before-any-jsx", TSX, "const rows = ['it.skip('];"),
     N("swift-table", SW, "let rows = [", '    "throw XCTSkip(",', '    "\\(name) XCTSkip(",', "]"),
-    N("go-table", GO, "var rows = []string{", '\t"t.Skip(1)", `t.Skip("\\`, "t.Skip",', "\t`t.Skip`,", "}", "var q = '\"'", 'var more = "t.Skip"'),
+    N("go-table", GO, "// don't", "var rows = []string{", '\t"t.Skip(1)", `t.Skip("\\`, "t.Skip",', "\t`t.Skip`,", "}", "var q = '\"'", 'var more = "t.Skip"'),
     N("java-table", JAVA, 'String[] rows = {"@Disabled", "@Ignore"};', "char q = '\"';", 'String more = "@Ignore";'),
     N("kt-table", KT, 'val rows = listOf("@Disabled", "${name} @Ignore", """@Ignore""")', 'val raw = """\\"""', 'val more = "@Ignore"'),
     N("sh-table", SH, "# don't", "rows='it.skip('", 'more="${x} pytest.skip( \\" $(date)"', "n=${#rows}; last='xit('", 'cat <<< "it.skip("'),
@@ -62,9 +67,13 @@ REAL = [
     N("py-fstring-nested-quote", PY, "x = f\"{f('a') or pytest.skip('b')}\""),
     N("py-fstring-same-quote", PY, 'x = f"{g("a") or pytest.skip("b")}"'),
     N("py-fstring-same-quote-triple", PY, 'x = f"""{g("""a""") or pytest.skip("""b""")}"""'),
+    N("py-fstring-prefix-fr", PY, 'x = fR"{pytest.skip(1)}"'),
+    N("py-tstring-code", PY, 'x = t"{pytest.skip(1)}"'),
+    N("py-unclosed-quote", PY, "it's", "f('a', pytest.skip('b'))"),
     N("py-fstring-prefix-rf", PY, 'x = Rf"{pytest.skip(1)}"'),
     N("py-fstring-several-lines", PY, 'x = f"{', '1}", pytest.skip("b")'),
     N("py-triple-fstring-several-lines", PY, 'x = f"""{g(', '"""a""", pytest.skip("""b"""))}"""'),
+    N("py-fstring-nested-over-lines", PY, 'x = f"{g("a",', '1)}", pytest.skip("b")'),
     N("py-multi-line-string", PY, 'exec("""', "pytest.skip('b')", '""")'),
     N("py-multi-line-string-quoted", PY, 'exec("""', "x = 'pytest.skip(1)'", '""")'),
     N("py-closes-a-docstring", PY, '"""doc', 'it\'s done"""; pytest.skip(\'b\')'),
@@ -82,13 +91,24 @@ REAL = [
     N("ts-comment-several-lines", TS, "/* a", "don't */ it.skip('a', () => {});"),
     N("ts-regex-quote", TS, "/'/.test(x); it.skip('a', () => {});"),
     N("ts-regex-backtick", TS, "const r = /`/;", "f(`a`); it.skip(`b`, () => {});"),
+    N("ts-division-then-template", TS, "const a = b / c + `", "d`; it.skip(`e`, () => {});"),
+    N("ts-division-then-continued-string", TS, "const a = b / c + 'd \\", "e'; it.skip('f', () => {});"),
     N("ts-line-comment-backtick", TS, "// a ` b", "it.skip(`b`, () => {});"),
+    N("js-html-comment", "src/t.test.js", "<!-- `", "f(`a`), it.skip(`b`);"),
+    N("js-html-comment-end", "src/t.test.js", "--> `", "f(`a`), it.skip(`b`);"),
+    N("js-line-separator", "src/t.test.js", "// a\u2028/*", "don't */ it.skip('a', () => {});"),
+    N("js-paragraph-separator", "src/t.test.js", "// a\u2029/*", "don't */ it.skip('a', () => {});"),
     N("tsx-text", TSX, "render(<p>don't</p>); it.skip('a', () => {});"),
     N("tsx-text-own-line", TSX, "const a = () => { return <p>", "don't</p> }; it.skip('a', () => {});"),
     N("tsx-return-no-space", TSX, "const a = () => { return<p>don't</p> }; it.skip('a', () => {});"),
     N("swift-skip", SW, 'throw XCTSkip("later")'),
     N("swift-after-a-string", SW, 'f("a"); throw XCTSkip("b")'),
     N("swift-interpolated", SW, 'let x = "a \\(try XCTSkip("b")) c"'),
+    N("swift-interpolated-over-lines", SW, 'let x = "\\(g("a",', '1))"; throw XCTSkip("b")'),
+    N("swift-regex-then-interpolation", SW, 'let x = f(/a/, "\\(g(', '1))"); throw XCTSkip("b")'),
+    N("swift-regex-quote", SW, 'f(/"/); throw XCTSkip("b")'),
+    N("swift-backtick-name", SW, 'func `a"b`() throws { throw XCTSkip("c") }'),
+    N("swift-apostrophe", SW, "' throw XCTSkip( '"),
     N("swift-raw-string", SW, 'let x = #"a"b"#; throw XCTSkip("c")'),
     N("swift-nested-comment", SW, '/* /* */ a" */ throw XCTSkip("b")'),
     N("go-skip", GO, '\tt.Skip("later")'),
@@ -97,14 +117,18 @@ REAL = [
     N("java-unicode-quote", JAVA, 'String a = "\\u0022; @Ignore(""+"") int b;'),
     N("kt-ignore", KT, '    @Ignore("later")'),
     N("kt-backtick-name", KT, "@Test fun `can't`() {}; @Ignore('b') fun b() {}"),
+    N("kt-interpolated-over-lines", KT, 'val x = "${g("a",', '1)}"; @Ignore("b") fun b() {}'),
     N("kt-raw-backslash", KT, 'f("""\\"""); @Ignore("""b""")'),
     N("kt-four-quotes", KT, 'f("""a""""); @Ignore("b")'),
     N("sh-unquoted", SH, "echo 'a' pytest.skip( 'b'"),
     N("sh-command-in-a-string", SH, 'x="$(pytest.skip()"'),
-    N("sh-heredoc", SH, "cat > t.py <<X", "it's", "pytest.skip('b')", "X"),
+    N("sh-heredoc", SH, "cat > t.py <<X", "it's", "f('a', pytest.skip('b'))", "X"),
+    N("sh-escaped-quote", SH, "echo \\' pytest.skip( \\'"),
+    N("sh-backtick-escape", SH, "x=`echo \\\\' pytest.skip( \\\\'`"),
+    N("sh-raw-backslash", SH, "echo 'a\\' pytest.skip( 'b'"),
     N("sh-ansi-string", SH, "x=$'a\\'b' pytest.skip( 'c'"),
     N("other-language", "tests/t.rb", 'ROWS = ["it.skip("]'),
-    N("long-line", PY, 'ROWS = ["' + "a" * 20001 + '", "it.skip("]'),
+    N("long-line", PY, 'ROWS = ["' + "a" * 4000 + '", "it.skip("]'),
 ]
 
 
@@ -116,7 +140,7 @@ def answers(tmp, rows):
 def check(tmp, rows, want):
     got = answers(tmp, rows)
     bad = ["%s: want %s, got %r" % (k, want or "no finding", got[k]) for k, _, _, _ in rows
-           if (want not in got[k] if want else got[k])]
+           if (want not in got[k] or "\n" in got[k] if want else got[k])]
     expect(not bad, "%d of %d row(s) wrong:\n%s" % (len(bad), len(rows), "\n".join(bad)))
     return "%d rows" % len(rows)
 
@@ -132,9 +156,13 @@ def a_real_skip_in_a_new_file_is_still_refused(tmp):
     return done
 
 
+# On main a line that starts with "++ " is not read; a file without a skip has no finding at all.
+NOT_EDITED = ("py-line-starts-with-plus-plus", "other-language-without-a-skip")
+
+
 def an_edited_file_reads_as_before(tmp):
     """The same rows, added to a file that exists on main: every one is a finding, data or not."""
-    rows = [(k, p, "other()\n", "other()\n" + text) for k, p, _, text in DATA + REAL if k != "py-line-starts-with-plus-plus"]
+    rows = [(k, p, "other()\n", "other()\n" + text) for k, p, _, text in DATA + REAL if k not in NOT_EDITED]
     return check(tmp, rows, SKIP)
 
 
