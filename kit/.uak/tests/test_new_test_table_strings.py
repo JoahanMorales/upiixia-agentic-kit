@@ -24,9 +24,13 @@ latin-1 in the first two lines); JS/TS eval, Function, _compile, vm, Reflect (an
 one), and setTimeout/setInterval unless the first argument is a function written there; shell: -c, -e, -p, --eval and
 --print, glued to a quote or not, on any command that is not a plain tool. The price: `re.compile(` holds a listed word,
 so a new file that uses it reads as an edited one (its string rows need a human allow, as on main).
+Round 5 (the third review), shell only: `set -- python3 -c '…'` then `"$@"` runs the string, so `set` is a plain tool with
+options alone; a flag (or `eval`) stays one when a line continuation, a redirection or a backtick follows it, and a flag
+that a line continuation cuts may be one. A flag in a shell comment (`# python3 -c 'x'`) turns the file too: the safe side.
 OUT OF REACH, by decision (amend of 2026-12-22): a real skip hidden behind any other way to run a string, such as a pipe
 into an interpreter, a file that is generated and then run, or a name that is not in the list (a helper of another
-module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`), is not found, as other shapes are not found on main
+module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`; in shell a word written with quotes, `"eval"`, or cut by a
+line continuation, or a flag not in the list, `perl -E`), is not found, as other shapes are not found on main
 either (`from pytest import skip; skip()`). A review rejects for a listed word that does not turn the file, or for a plain
 skip in code read as data; not for such a shape."""
 import argparse
@@ -108,6 +112,20 @@ DATA = [
     N("ts-name-ending-in-a-keyword", TS, "const n = xdefault<b>(1);", "const rows = ['it.skip('];"),
     N("bats-table", BATS, '@test "a table" {', "  rows='it.skip('", "}"),
 ]
+
+
+def shells(*rows):
+    """Each (key, line, …) as a new .sh file and inside a test of a new .bats file."""
+    return [row for key, *lines in rows for row in (N("sh-" + key, SH, *lines), N("bats-" + key, BATS, '@test "a" {', *lines, "}"))]
+
+
+# Round 5 (the third review). `set` with options alone runs nothing, and neither do its operands when none is a flag; an
+# option read by a `case` is no flag of a command.
+DATA += shells(
+    ("set-options", "set -e", "set -euo pipefail", "set +x", "set -e -o pipefail", "set -o errexit -e", "rows='it.skip('"),
+    ("set-operands", 'set -- "$@"', "set -- a b c", 'set -- "$1" more', "rows='it.skip('"),
+    ("case-of-options", 'case "$1" in', "  -e) x=1;;", "  -c|-p) x=2;;", "esac", "rows='it.skip('"),
+)
 
 # The skip is code, or the reader cannot tell for certain that it is not.
 REAL = [
@@ -354,6 +372,36 @@ REAL = [
     N("ts-return-no-space", TS, "const a = () => { return<p>don't</p> }; it.skip('a', () => {}); // don't"),
     N("js-eval-after-a-comment", JS, 'void/**/eval("%s");' % JSS),
 ]
+
+# Round 5 (the third review). The operands of `set` are a command once "$@" runs them, with "--", "-" or neither before
+# them; a flag is a flag when a line continuation, a redirection or a backtick stands right after it or the continuation cuts it.
+ITS = "it.skip(\"a\")"
+REAL += shells(
+    ("set-python-c", "set -- python3 -c 'pytest.skip(1)'", '"$@"'),
+    ("set-bash-c", "set -- bash -c 'pytest.skip( 1'", '"$@"'),
+    ("set-node-e", "set -- node -e '%s'" % ITS, '"$@"'),
+    ("set-node-eval", "set -- node --eval '%s'" % ITS, '"$@"'),
+    ("set-python-c-of-a-variable", "s='pytest.skip(1)'", 'set -- python3 -c "$s"', '"$@"'),
+    ("set-the-flag-alone", "set -- -c 'pytest.skip(1)'", 'python3 "$@"'),
+    ("set-without-dashes", "set python3 -c 'pytest.skip(1)'", '"$@"'),
+    ("set-one-dash", "set - python3 -c 'pytest.skip(1)'", '"$@"'),
+    ("set-options-then-operands", "set -eo pipefail -- python3 -c 'pytest.skip(1)'", '"$@"'),
+    ("python-c-continued", "python3 -c\\", "'pytest.skip(1)'"),
+    ("bash-c-continued", "bash -c\\", "  'pytest.skip( 1'"),
+    ("node-e-continued", "node -e\\", "'%s'" % ITS),
+    ("node-p-continued", "node -p\\", "'%s'" % ITS),
+    ("node-eval-continued", "node --eval\\", " '%s'" % ITS),
+    ("eval-continued", "eval\\", " 'pytest.skip( 1'"),
+    ("python-c-cut", "python3 -\\", "c 'pytest.skip(1)'"),
+    ("node-eval-cut", "node --ev\\", "al '%s'" % ITS),
+    ("perl-0ne", "perl -0ne 'pytest.skip( 1'"),
+    ("python-c-redirected", "python3 -c>/dev/null 'pytest.skip(1)'"),
+    ("python-c-redirected-input", "python3 -c</dev/null 'pytest.skip(1)'"),
+    ("python-c-of-a-backtick", "s='pytest.skip(1)'", 'python3 -c`echo "$s"`'),
+    ("eval-redirected", "eval>/dev/null 'pytest.skip( 1'"),
+    ("eval-redirected-input", "eval</dev/null 'pytest.skip( 1'"),
+    ("eval-then-a-variable", "eval$IFS'pytest.skip( 1'"),
+)
 
 
 def answers(tmp, rows):
