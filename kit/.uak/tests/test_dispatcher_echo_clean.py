@@ -344,7 +344,7 @@ def no_identity_shows_the_last_agent_line(f):
     head = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak log ... This checkout's .uak-env names no usable agent ("
     tail = b"; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line. A human: UAK_HUMAN=NAME.\n"
     keep = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-"
-    shapes = [b"with a blank", b"a\x1b[31mRED\x07", b"Z" * 5000, b"x" * 40, b"y" * 41, b"", "José 日本".encode(), b"cr lf\r", b"-- $(touch %s) `id`" % MARK.encode()]
+    shapes = [b"with a blank", b"a\x1b[31mRED\x07", b"Z" * 4999 + b" ", b"x" * 39 + b" ", b"y" * 40 + b" ", b"", "José 日本".encode(), b"cr lf\r", b"-- $(touch %s) `id`" % MARK.encode()]
     try:
         for value in shapes:
             # Earlier UAK_AGENT lines (bad, empty) and other keys do not show; the last line has no newline at its end.
