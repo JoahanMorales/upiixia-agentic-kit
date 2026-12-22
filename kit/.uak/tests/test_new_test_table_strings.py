@@ -391,6 +391,7 @@ REAL += shells(
     ("node-e-continued", "node -e\\", "'%s'" % ITS),
     ("node-p-continued", "node -p\\", "'%s'" % ITS),
     ("node-eval-continued", "node --eval\\", " '%s'" % ITS),
+    ("perl-e-then-an-escaped-blank", "perl -e\\ 'pytest.skip( 1'"),
     ("eval-continued", "eval\\", " 'pytest.skip( 1'"),
     ("python-c-cut", "python3 -\\", "c 'pytest.skip(1)'"),
     ("node-eval-cut", "node --ev\\", "al '%s'" % ITS),
