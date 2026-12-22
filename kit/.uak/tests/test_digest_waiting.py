@@ -700,6 +700,8 @@ def wt_rm_is_offered_only_where_nothing_is_lost(r):
            "030": "a bisect is running in it", "031": "a `git am` is stopped in it",
            "032": "it holds a submodule: git cannot remove it", "033": "it holds a repository added as a gitlink: git cannot remove it",
            "034": "a submodule's git folder is still under its own: git cannot remove it"}
+    expect(not [l for l in block(out) if " more (they show here once these are done" in l],
+           "the section is cut at its 15 lines: a worktree offered by mistake would not show, so the rows below prove nothing:\n" + out)
     for n in states:
         got = [l for l in block(out) if "wt rm HACK-" + n in l]
         if n in offered:
