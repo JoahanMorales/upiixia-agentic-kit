@@ -335,9 +335,9 @@ msg_select() {
   # endpoint (#127, #129) arrived minutes apart and a consumer had to ask which shape was final.
   # A new identity (no read pointer yet) starts with the last 6 h, plus anything addressed to it by name.
   # Why (MLB hackathon): 5 identities joined mid-event and each got up to 22 unread "all" messages, 60 h old.
-  # UAK-442: a mark kept on this machine counts as the pointer (once here: msg_last_read below reuses it).
+  # UAK-442: the mark kept on this machine is read once here (msg_last_read below reuses it).
   local MSG_MARK_HOLD=no; msg_mark_local || :; MSG_MARK_HOLD=yes
-  local since=0; [ -f "$TX/inbox/read/$AGENT.md" ] || [ "${MSG_MARK_LAST:-0}" -gt 0 ] || since=$((NOW - ${UAK_INBOX_FRESH_SECONDS:-21600}))
+  local since=0; [ -f "$TX/inbox/read/$AGENT.md" ] || since=$((NOW - ${UAK_INBOX_FRESH_SECONDS:-21600}))
   # The thread of a task an identity just took (claim, handover): its messages since the claim's Thread-Read, even
   # older than the inbox pointer, for one day. Why (audit, Oct 2026): a request "sent to its task, so whoever takes
   # it over reads it" never reached the next owner, whose pointer was already past it.
@@ -533,7 +533,8 @@ msg_ack_mutate() {
     [ "$left" = yes ] || rm -f "$MSG_MARK_FILE" 2>/dev/null || :   # a folder that cannot be written keeps it: older, never read first
     return 0
   fi
-  current=$(msg_last_read)
+  # Against the number on claims, not this machine's: an ack with nothing unread (--all) publishes a newer local mark.
+  current=$(field "$TX/inbox/read/$AGENT.md" Last); case "$current" in ''|*[!0-9]*) current=0;; esac
   for c in "$TX"/claims/*.md; do
     [ -f "$c" ] && [ "$(field "$c" Owner)" = "$AGENT" ] || continue
     tr=$(field "$c" Thread-Read); case "$tr" in ''|*[!0-9]*) continue;; esac
@@ -544,7 +545,7 @@ msg_ack_mutate() {
   printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$MSG_ACK_UPTO" "$NOW" > "$TX/inbox/read/$AGENT.md"
 }
 msg_inbox_run() {
-  local out= count= ref= age= c= tr= lt= new= threads= changed=no current= hb= root= ok= nl= at= line= publish=no
+  local out= count= ref= age= c= tr= lt= new= threads= changed=no current= hb= root= ok= nl= at= line= publish=yes
   # Amend of 2026-12-22 (after the first review): the mark on claims is also how OTHERS see this identity (presence,
   # the handover of a claim after 1 h offline, the pointer another clone of the identity reads). An ack is written to
   # claims when the mark there is older than this many seconds; an agent that reads all day costs three commits an hour.
@@ -556,7 +557,9 @@ msg_inbox_run() {
   # subshell (UAK_PROBE keeps its error out of the black box and of --json) that hands back, on one stream, what
   # fresh_state set; a probe that moved to the temp dir inside .git (a sandbox) and then failed removes that dir.
   # With no remote in reach the inbox is answered from the claims this clone fetched last, and says so; any other
-  # failure is fresh_state's own, said by itself in a second run.
+  # failure is fresh_state's own, said by itself in a second run. An --ack acknowledges nothing there (amend after the
+  # third review: a mark kept offline was never published by the next ack, which found nothing unread, and a sibling
+  # took a live claim 210 s after it): it shows the messages and fails with fresh_state's words and exit code.
   root=${TXROOT:-}
   hb=$( ( UAK_PROBE=1; ok=no
           trap '[ "$ok" = yes ] || [ "${TXROOT:-}" = "$root" ] || rm -rf "${TXROOT:-}"' EXIT
@@ -580,6 +583,11 @@ msg_inbox_run() {
         age=$(git -C "$ROOT" log -1 --format=%ct "$ref" 2>/dev/null); case "$age" in ''|*[!0-9]*) age=$NOW;; esac
         age=$(( (NOW - age) / 60 )); [ "$age" -ge 0 ] || age=0
         say "NOTE: the remote is unreachable: this inbox is this clone's last fetch of claims (its newest commit is $age min old). Newer messages are not here; nothing was sent." >&2
+        if [ "$MSG_ACK" = yes ]; then
+          [ "$MSG_MODE" != peek ] || MSG_MODE=unread
+          out=$(msg_select "$MSG_MODE"); say "INBOX, from the last fetch"; say "${out:-  no messages}"
+          UAK_CODE=remote-unreachable gitfail "${hb#*GIT_ERROR: }${nl}These messages are NOT marked as read: run uak inbox --ack again when the remote answers."
+        fi
       else
         rm -rf "$TXROOT/try-read"; fresh_state
       fi;;
@@ -624,24 +632,21 @@ msg_inbox_run() {
     return 0
   fi
   MSG_ACK_UPTO=$(printf '%s\n' "$out" | sed -n 's/^#\([0-9][0-9]*\) .*/\1/p' | sort -n | tail -n 1)
-  # UAK-442: the mark stays on this machine (msg_mark_local) and reaches claims with this identity's next write:
-  # no commit, no push. Per claim of this identity, its thread is read up to the same number. Written whole beside
-  # the file, then one mv. The ack goes to claims as it used to (one transaction) in four cases: claims holds no mark
-  # of this identity yet (its other clones would take it for a new identity), the mark there was written more than
-  # MSG_MARK_PUBLISH_SECONDS ago by the kit's clock (an Updated that is no number, or ahead of the clock, counts as
-  # old), claims says this identity is away, or no mark can be kept here. With the remote out of reach (ref: the
-  # answer came from the last fetch) nothing can be written to claims: the mark stays here.
-  if [ -z "$ref" ]; then
-    publish=yes
-    if [ -f "$TX/inbox/read/$AGENT.md" ]; then
-      { while IFS= read -r -n 201 line || [ -n "$line" ]; do
-        line=${line%$'\r'}
-        case "$line" in "Updated: "*) at=${line#Updated: };; esac
-      done < "$TX/inbox/read/$AGENT.md"; } 2>/dev/null
-      case "$at" in ''|*[!0-9]*|????????????*) ;; *) at=$((10#$at)); [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -gt "$MSG_MARK_PUBLISH_SECONDS" ] || publish=no;; esac
-    fi
-    [ "$publish" = yes ] || ! msg_away "$AGENT" || publish=yes
+  # UAK-442: where the mark goes, the whole rule. It stays on this machine (msg_mark_local) and reaches claims with this
+  # identity's next write, no commit and no push, only when claims, read in this same command, holds a mark of this
+  # identity written at most MSG_MARK_PUBLISH_SECONDS ago by the kit's clock (an Updated that is no number, or ahead of
+  # the clock, counts as old) and does not say the identity is away. Otherwise (or when no mark can be kept here) it
+  # goes to claims as it used to, in one transaction. With no mark there, its other clones would take it for a new
+  # identity.
+  if [ -f "$TX/inbox/read/$AGENT.md" ]; then
+    { while IFS= read -r -n 201 line || [ -n "$line" ]; do
+      line=${line%$'\r'}
+      case "$line" in "Updated: "*) at=${line#Updated: };; esac
+    done < "$TX/inbox/read/$AGENT.md"; } 2>/dev/null
+    case "$at" in ''|*[!0-9]*|????????????*) ;; *) at=$((10#$at)); [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -gt "$MSG_MARK_PUBLISH_SECONDS" ] || msg_away "$AGENT" || publish=no;; esac
   fi
+  # The local mark: per claim of this identity, its thread is read up to the same number. Written whole beside the file,
+  # then one mv.
   if [ "$publish" = no ] && msg_mark_local && [ ! -d "$MSG_MARK_FILE" ] && mkdir -p "${MSG_MARK_FILE%/*}" 2>/dev/null; then
     new=$MSG_MARK_LAST threads=
     [ "$MSG_ACK_UPTO" -le "$new" ] || { new=$MSG_ACK_UPTO; changed=yes; }
