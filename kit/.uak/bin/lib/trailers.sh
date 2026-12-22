@@ -5,8 +5,10 @@
 # ask this file, so the list lives here only.
 #
 # The rule, line by line (blanks before it, a CR after it and letter case do not matter):
-#   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a known tool address
-#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …, with or without <>), the
+#   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a tool's address
+#     (N+Copilot@users.noreply.github.com; at a tool's domain, TOOLDOMAIN, every address whose local part holds no word
+#     of a person: noreply@anthropic.com, cursoragent@cursor.com, claude-bot@, claudebot@, codex-bot@openai.com; so
+#     claude.bernard@anthropic.com and aruiz@openai.com pass; with or without <>), the
 #     GitHub `[bot]` account of an AI coding tool (the list BOT below, as the name or in the address; dependabot[bot],
 #     renovate[bot], github-actions[bot], a release bot and any other bot pass: they are not AI tools), or a name:
 #       refused by the name alone (TOOL, and the patterns in tool()): product names nobody is called, Cursor, Copilot,
@@ -15,8 +17,16 @@
 #       refused only with no address, a noreply address or a tool's address (NEED): a first name or a common word a
 #       person can be called, Claude, Devin, Jules, Kiro, Gemini, Aider, Amp, Cascade, Sweep, Qodo, Cline, Codegen; so
 #       `Claude <claude.dupont@example.org>`, `Amp <amp@example.com>` and `Claude Monet <…>` pass (never a substring);
+#     every identity of the value is read (a second co-author after the first, with its key or without), and so is a
+#     trailer folded over the next lines, which start with a blank: it is judged joined, when the fold ends (20 lines
+#     and 2000 bytes at most), and shown at the line of its key;
 #   - a Claude-Session (or "Link to Devin run") trailer, whatever its value;
-#   - a whole line that is only "Generated with/by TOOL" (a name of TOOL or NEED), with or without a link and an emoji;
+#   - a line that starts "Generated with/by/using TOOL" (a name of TOOL or NEED; an emoji, a short code or markup
+#     before the tool is decoration), unless a sentence follows the tool: three words or more, none of them a link with
+#     or without a scheme, an address, a version or a number, a word in brackets, a tool, model, maker or product word,
+#     or via, at, from, on, using, with, in, for. "Generated with Claude Code and then reviewed by me" passes; the
+#     footer with its link, its address, its version, "via Cursor" or "(1M context)" is refused, and so is a line with
+#     one or two words after the tool. When in doubt the line is refused;
 #   - a whole line that is only a Claude Code session link, https://claude.ai/code/session_… (Claude Code writes it
 #     alone under "Generated with"); other claude.ai links, and a session link inside a sentence, pass.
 # Where: a trailer-shaped line counts wherever it is in the message, at column 0 or indented, in a code block or not.
@@ -43,7 +53,8 @@
 # GIT-LOG-ARGS print "  [SHA ]line N: LINE" per hit and return 1 when there is one. Run:
 #   bash trailers.sh msg FILE          a commit message file (the commit-msg hook)
 #   bash trailers.sh range BASE HEAD   the commits of BASE..HEAD (an empty or all-zero BASE: what no remote ref has)
-#   bash trailers.sh pre-push          git's pre-push lines on stdin (the pre-push hook)
+#   bash trailers.sh pre-push          git's pre-push lines on stdin (the pre-push hook): the messages of the commits
+#                                      a push brings and the own message of every annotated tag it sends
 # A human who wants a line on purpose says UAK_KEEP_AI_LINE=1 (exactly 1): it passes and is logged in
 # <git common dir>/uak-ai-line.log, one entry per named line as shown above (cleaned and cut; never more than the line).
 # Bash 3.2 and POSIX tools under LC_ALL=C, bytes only: one awk per message file or per range, never per line.
@@ -87,18 +98,36 @@ function tool(n) {
   if (n ~ /^gpt[ -]?o?[0-9]/ || n ~ /^gemini[ -]([0-9]|pro|flash|ultra)/ || n ~ /^aider[ (]/) return 1
   return 0
 }
-function ai_addr(a,   at, lp, d) {
+# Service words, glued or alone (bot, noreply, aiagent): r is made of them only.
+function svc(r,   k) {
+  if (r == "") return 1
+  for (k = 1; k <= NSV; k++) if (index(r, SV[k]) == 1 && svc(substr(r, length(SV[k]) + 1))) return 1
+  return 0
+}
+# A word of a local part that is no person: service words, or a tool word (LPT) with nothing or service words glued
+# after it (claude, claudebot, devinai, cursoragent); claudette and codexandria are people.
+function noperson(w,   k) {
+  if (svc(w)) return 1
+  for (k = 1; k <= NLPT; k++) if (index(w, LPT[k]) == 1 && svc(substr(w, length(LPT[k]) + 1))) return 1
+  return 0
+}
+function lpt(s,   p, j, m) {
+  m = split(s, p, /[ -]/)
+  for (j = 1; j <= m; j++) if (length(p[j]) > 2 && !(p[j] in LPW)) { LPW[p[j]] = 1; LPT[++NLPT] = p[j] }
+}
+function ai_addr(a,   at, lp, d, n, w, i) {
   at = index(a, "@"); if (!at) return bot(a)
   lp = substr(a, 1, at - 1); d = substr(a, at + 1)
   if (d == "users.noreply.github.com") sub(/^[0-9]+[+]/, "", lp)
   if (bot(lp)) return 1
   if (d == "users.noreply.github.com") return lp == "copilot"
-  # At a tool domain (UAK-381): noreply, or a local part that names a tool (claude, claude-code, claude.code,
-  # cursoragent, codex, devin-ai); a person there (claude.bernard@, claudette@, ana@) is a person.
+  # At a tool domain (UAK-381) an address is a person only when its local part, cut at . - _ + and digits, holds a
+  # word of two letters or more that is no tool word and no service word: claude.bernard@, claudette@, aruiz@ are
+  # people; noreply@, claude@, claude-bot@, claudebot@, claude_agent@, codex-bot@, devin-ai@, claude-opus-5@ are not.
   if (!(d in TOOLDOMAIN)) return 0
-  if (lp == "noreply" || lp == "no-reply") return 1
-  gsub(/[._+]/, "-", lp)
-  return (lp in TOOL) || (lp in NEED) || tool(lp)
+  n = split(lp, w, /[._+0-9-]+/)
+  for (i = 1; i <= n; i++) if (length(w[i]) > 1 && !noperson(w[i])) return 0
+  return 1
 }
 function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
   masked = unmask(v); masked = (masked != v) ? 1 : 0; if (masked) v = fold(v)
@@ -153,16 +182,24 @@ function trimp(x) {
   while (x != "" && index(T_PUNCT, substr(x, length(x), 1))) x = substr(x, 1, length(x) - 1)
   return x
 }
-# A word after a tool name that leaves the line an attribution: a link, a version, punctuation, an emoji short code,
-# a model word or another tool. Any other word makes a sentence, and a sentence passes.
-function gtok(x,   c) {
-  if (index(x, "://") || x ~ /^:[a-z0-9_+-]+:$/) return 1
-  c = trimp(x)
-  if (c == "" || c ~ /^www[.]/ || c ~ /^v?[0-9][0-9a-z.+-]*$/) return 1
-  if (substr(x, 1, 1) == "(" && x ~ /[)][.,;:!]*$/ && c ~ /[0-9]/) return 1
-  return (c in T_GW) || (c in TOOL) || (c in NEED)
+# A word after the tool of a "Generated with" line (UAK-381): 0 no word (punctuation, an emoji short code), 1 a plain
+# word, 2 a word that keeps the line a footer: a link with or without a scheme (a /,
+# so ://, or a dot between letters, so www.x and claude.ai), an address, a digit (a version, a number, #1, 1M), a bracket, a tool, a model, a
+# maker or a product word (TOOL, NEED, T_GW; also as Cursor\047s and Anthropic-made), or via, at, from, on, using, with, in, for.
+function sword(x,   c, n, p, i) {
+  if (x ~ /^:[a-z0-9_+-]+:$/) return 0
+  if (index(x, "/") || index(x, "@") || x ~ /[0-9]/ || x ~ /[a-z][.][a-z]/) return 2
+  for (i = 1; i <= 8; i++) if (index(x, substr("[](){}<>", i, 1))) return 2
+  c = trimp(x); if (c == "") return 0
+  n = length(c); if (n > 2 && substr(c, n - 1) == T_Q "s") c = substr(c, 1, n - 2)
+  if ((c in T_GW) || (c in TOOL) || (c in NEED)) return 2
+  n = split(c, p, "-")
+  for (i = 1; n > 1 && i <= n; i++) if ((p[i] in T_GW) || (p[i] in TOOL) || (p[i] in NEED)) return 2
+  return 1
 }
-function generated(g,   rest, e, name, after, n, m, w, a, s, k, i, cand, t, ok) {
+# 1: the line is "Generated with/by/using TOOL" and what follows the tool is no sentence. A sentence is three words or
+# more, none of them a 2 of sword(); anything less is the footer, refused. When in doubt it is refused.
+function generated(g,   rest, e, name, after, n, m, w, a, s, k, i, cand, t, K, P, br, words) {
   g = norm(g)
   while (g != "" && substr(g, 1, 1) !~ /[a-z0-9#]/) g = substr(g, 2)
   if (g !~ /^generated (with|by|using) /) return 0
@@ -170,22 +207,27 @@ function generated(g,   rest, e, name, after, n, m, w, a, s, k, i, cand, t, ok) 
   if (length(rest) > 1024) rest = substr(rest, 1, 1024)
   rest = norm(deco(unmask(rest)))
   while (rest != "" && index("*_`\" ", substr(rest, 1, 1))) rest = substr(rest, 2)
-  if (substr(rest, 1, 1) == "[") { e = index(rest, "]"); if (!e) return 0; name = substr(rest, 2, e - 2); after = substr(rest, e + 1) }
+  br = 0
+  if (substr(rest, 1, 1) == "[") { e = index(rest, "]"); if (!e) return 0; name = substr(rest, 2, e - 2); after = substr(rest, e + 1); br = 1 }
   else { name = rest; after = "" }
   n = split(name, w, " "); m = split(after, a, " ")
   for (i = 1; i <= m; i++) w[n + i] = a[i]
   s = 1; while (s <= n && (trimp(w[s]) == "" || w[s] ~ /^:[a-z0-9_+-]+:$/)) s++
-  # The tool is the words s..k (a name of TOOL or NEED, or a pattern of tool() followed by model words only); every
-  # word after it has to be one of gtok.
-  cand = ""
+  # The tool is the words s..K: the longest name of TOOL or NEED (or a [bot] account), or the shortest run that a
+  # pattern of tool() takes (claude opus, gpt-5), whichever ends later.
+  cand = ""; K = 0; P = 0
   for (k = s; k <= n && k < s + 6; k++) {
     cand = (k == s) ? w[k] : cand " " w[k]; t = trimp(cand)
-    ok = (t in TOOL) || (t in NEED) || bot(cand) || bot(t)
-    if (!ok && tool(t)) { ok = 1; for (i = s + 1; i <= k && ok; i++) ok = gtok(w[i]) }
-    for (i = k + 1; i <= n + m && ok; i++) ok = gtok(w[i])
-    if (ok) return 1
+    if ((t in TOOL) || (t in NEED) || bot(cand) || bot(t)) K = k
+    if (!P && tool(t)) P = k
   }
-  return 0
+  if (P > K) K = P
+  if (!K) return 0
+  # More words inside the [ ] of the name are words in brackets.
+  if (br && K < n) return 1
+  words = 0
+  for (i = K + 1; i <= n + m; i++) { t = sword(w[i]); if (t == 2) return 1; words += t }
+  return (words < 3) ? 1 : 0
 }
 # One line alone. It leaves what the continuation needs: T_K (a co-author, co-developer or sign-off key starts the
 # line), T_V (its value), T_T (the line as read) and T_IND (it starts with a blank and holds more).
@@ -203,18 +245,28 @@ function ai_one(line,   t, c, key, u) {
   if (u ~ /^<?https?:\/\/(www\.)?claude\.ai\/code\/session_[^ \t]*$/) return 1
   return index(t, "generated") ? generated(t) : 0
 }
-# A line, after the lines before it (UAK-381): git reads a line that starts with a blank as the trailer above continued,
-# so the identity may be on the next line ("Co-Authored-By:" and then " Claude <noreply@…>"). The lines of one text
-# come here in order. A continuation is read for 20 lines and 2000 bytes; a blank line or a line at column 0 ends it.
-# T_C: this line continued a trailer; T_J: the hit is the joined trailer, not this line alone.
+# A line, after the lines before it (UAK-381): git reads a line that starts with a blank as the trailer above continued
+# (folded), so the identity may be on the next lines ("Co-Authored-By:" and then " Claude <noreply@…>"). The lines of
+# one text come here in order. A fold is read for 20 lines and 2000 bytes; a blank line, a line at column 0 or the end
+# of the text ends it, and only then is the joined trailer judged, as git would read it unfolded: "Co-authored-by:",
+# " Claude", " <ana@example.org>" is Claude <ana@example.org>, a person. A key line that is refused alone is refused at
+# once, as before. T_C: this line continued a trailer. T_E: a fold ended before this line and its joined trailer is a
+# hit. The reader calls ai_fold() where a text ends. A caller that has no end to call it at (mode guard, which hands
+# over one line at a time) is answered at the continuation line as soon as the lines read so far name a tool (T_J).
+function ai_fold(   r) { r = (T_PEND && idents(T_PV)) ? 1 : 0; T_PEND = 0; T_ON = 0; return r }
 function ai_line(line,   own) {
-  own = ai_one(line); T_C = 0; T_J = 0
-  if (T_K) { T_ON = 1; T_HIT = own; T_PV = T_V; T_PN = 0; return own }
-  if (!T_ON || !T_IND || ++T_PN > 20 || length(T_PV) + length(T_T) > 2000) { T_ON = 0; return own }
-  T_C = 1; T_PV = T_PV " " T_T
-  if (!own && !T_HIT && idents(T_PV)) { T_HIT = 1; T_J = 1; return 1 }
+  own = ai_one(line); T_C = 0; T_J = 0; T_E = 0
+  if (T_ON && !T_K && T_IND && T_PN < 20 && length(T_PV) + length(T_T) <= 2000) {
+    T_PN++; T_C = 1; T_PV = T_PV " " T_T
+    if (mode != "guard") { if (!T_HIT) T_PEND = 1 }
+    else if (!own && !T_HIT && idents(T_PV)) { T_HIT = 1; T_J = 1; return 1 }
+    return own
+  }
+  T_E = ai_fold()
+  if (T_K) { T_ON = 1; T_HIT = own; T_PV = T_V; T_PN = 0 }
   return own
 }
+function hit(pre, n, line) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", pre, n, clean(line) }
 # The allow-list of what is printed: see the head of this file.
 function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
   out = ""; n = length(s); chars = 0; i = 1
@@ -262,17 +314,23 @@ BEGIN {
   NFOLD = 0
   for (i = 1; i <= n; i++) { split(w[i], p, " "); FOLDK[++NFOLD] = sprintf("%c%c", p[1] + 0, p[2] + 0); FOLDV[NFOLD] = p[3] }
   n = split("claude code|claude-code|cursor|cursor agent|cursoragent|cursor-agent|copilot|github copilot|copilot agent|copilot coding agent|copilot-swe-agent|devin ai|devin-ai|devin-ai-integration|codex|codex cli|openai codex|chatgpt|chatgpt codex|gemini cli|gemini code assist|google gemini|google jules|windsurf|windsurf cascade|sourcegraph amp|amazon q|amazon q developer|q developer|openhands|opencode|roo code|tabnine|coderabbit", w, "|")
-  for (i = 1; i <= n; i++) TOOL[w[i]] = 1
-  n = split("claude|devin|jules|kiro|gemini|aider|amp|cascade|sweep|qodo|cline|codegen", w, "|"); for (i = 1; i <= n; i++) NEED[w[i]] = 1
+  NLPT = 0
+  for (i = 1; i <= n; i++) { TOOL[w[i]] = 1; lpt(w[i]) }
+  n = split("claude|devin|jules|kiro|gemini|aider|amp|cascade|sweep|qodo|cline|codegen", w, "|"); for (i = 1; i <= n; i++) { NEED[w[i]] = 1; lpt(w[i]) }
   # GitHub accounts "NAME[bot]" of AI coding tools only (dependabot[bot], renovate[bot], github-actions[bot] and every
   # other bot pass): the owner of the app read from the GitHub API (GET /apps/NAME, 2026-12-03), or the account seen next to
   # the own line of the tool in public commits. The source of each name is in the note of UAK-247 and the test table.
   n = split("copilot|github-copilot|copilot-swe-agent|claude|cursor|cursoragent|devin-ai-integration|chatgpt-codex-connector|gemini-code-assist|google-labs-jules|kiro-agent|amazon-q-developer|coderabbitai|codegen-sh|factory-droid|openhands-ai|windsurf-bot|sweep-ai|sweep-ai-deprecated|aider|amp", w, "|")
-  for (i = 1; i <= n; i++) BOT[w[i]] = 1
+  for (i = 1; i <= n; i++) { BOT[w[i]] = 1; lpt(w[i]) }
+  # A local part at a tool domain: the tool words are the words of the three lists above (three letters or more) and
+  # the model words; SV are the service words.
+  lpt("opus sonnet haiku fable instant gpt")
+  NSV = split("bot|agent|noreply|no|reply|ai|code|assistant|app|action|actions", SV, "|")
   n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
   for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
-  T_SEP = sprintf("%c", 31); T_PUNCT = "[](){}<>.,;:!?*_`|~+=&/\\-\"" sprintf("%c", 39)
-  n = split("code|opus|sonnet|haiku|fable|instant|ai|cli|agent|assistant|pro|flash|ultra|mini|max|anthropic|openai|by|and", w, "|")
+  T_SEP = sprintf("%c", 31); T_Q = sprintf("%c", 39); T_PUNCT = "[](){}<>.,;:!?*_`|~+=&/\\-\"" T_Q
+  # Words that end a sentence after "Generated with TOOL": model, product and maker words, and the words that link a tool to where it ran.
+  n = split("code|opus|sonnet|haiku|fable|instant|ai|cli|agent|assistant|pro|flash|ultra|mini|max|web|desktop|mobile|app|action|actions|extension|plugin|bot|model|llm|gpt|anthropic|openai|google|github|microsoft|amazon|cognition|via|at|from|on|using|with|in|for", w, "|")
   for (i = 1; i <= n; i++) T_GW[w[i]] = 1
   SCISSORS = "------------------------ >8 ------------------------"
   HDR = sprintf("%c", 30) tag " "
@@ -280,7 +338,7 @@ BEGIN {
   if (mode == "tag") sha = "tag " clean(tag) " "
 }
 mode == "clean" { print clean($0); next }
-mode == "log" && index($0, HDR) == 1 { sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; T_ON = 0; next }
+mode == "log" && index($0, HDR) == 1 { if (ai_fold()) hit(sha, pln, pline); sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
 mode == "tag" && !tbody { if ($0 ~ /^\r?$/) tbody = 1; next }
 {
   ln++
@@ -288,11 +346,12 @@ mode == "tag" && !tbody { if ($0 ~ /^\r?$/) tbody = 1; next }
   line = $0; sub(/\r$/, "", line)
   if (mode == "msg" && index(line, SCISSORS) && line !~ /^[ \t]*[A-Za-z0-9]/) { stop = 1; next }
   h = ai_line(line)
-  # A continued trailer is shown joined, at the line of its key.
+  # A folded trailer is shown joined, at the line of its key, when the fold has ended.
+  if (T_E) hit(sha, pln, pline)
   if (T_K) { pln = ln; pline = line } else if (T_C) { x = line; sub(/^[ \t]+/, "", x); pline = pline " " x }
-  if (h) { hits++; if (hits <= MAXHITS) { if (T_J) printf "  %sline %d: %s\n", sha, pln, clean(pline); else printf "  %sline %d: %s\n", sha, ln, clean(line) } }
+  if (h) hit(sha, ln, line)
 }
-END { if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; exit hits ? 1 : 0 }'
+END { if (ai_fold()) hit(sha, pln, pline); if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; exit hits ? 1 : 0 }'
 
 trailers_scan_text() { LC_ALL=C awk -v mode="${1:-text}" -v tag= "$TRAILERS_AWK"; }
 
@@ -351,10 +410,12 @@ trailers_range() {
 # git's pre-push lines on stdin: "<local ref> <local sha> <remote ref> <remote sha>". What is read: the commits each
 # pushed ref brings that no remote-tracking ref of this clone has, nor the remote's current tip; so history the remote
 # already has (old commits from before the kit) never blocks a push, and a thousand new commits are one git log. A
-# deletion sends nothing; a tag is read through the commit it names; a force push sends its rewritten commits, read so.
+# deletion sends nothing; a force push sends its rewritten commits, read so. A pushed tag is read twice: the commits it
+# brings, through the commit it names, like a branch; and, when it is annotated, its own message and the message of
+# every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
-  local obj= body= th= thits= tout= tname= depth= bad= nl=
+  local obj= body= th= thits= tout= tname= tl= depth= bad= nl=
   nl=$(printf '\nx'); nl=${nl%x}
   refs=$(cat)
   while read -r lref lsha rref rsha; do
@@ -362,16 +423,18 @@ trailers_pre_push() {
     case "$rref" in refs/tags/*)
       # UAK-381: an annotated tag has a message of its own, which no git log of commits shows: it is read here, and the
       # message of a tag it names (5 deep at most). A lightweight tag is its commit: nothing more is started for it.
+      # The tag is called as this clone calls it (refs/tags/a:refs/tags/other sends the local a; other may not exist).
+      tl=${rref#refs/tags/}; tname=; case "$lref" in refs/tags/*) tl=${lref#refs/tags/}; tname=$tl;; esac
       obj=$lsha; lsha=$(git rev-parse -q --verify "$obj^{commit}" 2>/dev/null) || lsha=
       th=; depth=0
       while [ "$obj" != "$lsha" ] && [ "$depth" -lt 5 ] && body=$(git cat-file tag "$obj" 2>/dev/null); do
-        th="$th${th:+$nl}$(printf '%s\n' "$body" | LC_ALL=C awk -v mode=tag -v tag="${rref#refs/tags/}" "$TRAILERS_AWK")"
+        th="$th${th:+$nl}$(printf '%s\n' "$body" | LC_ALL=C awk -v mode=tag -v tag="$tl" "$TRAILERS_AWK")"
         obj=${body#object }; obj=${obj%%[!0-9a-f]*}; depth=$((depth + 1))
       done
       if [ -n "$th" ]; then
         thits="$thits${thits:+$nl}$th"
-        # The name goes into a command only when a shell reads it as one plain word.
-        tname=${rref#refs/tags/}; case "$tname" in ''|-*|*[!A-Za-z0-9._/@+-]*) tname='<the tag>';; esac
+        # The name goes into a command only when it is a local tag's and a shell reads it as one plain word.
+        case "$tname" in ''|-*|*[!A-Za-z0-9._/@+-]*) tname='<the tag>';; esac
         tout="$tout$nl$(printf '%s' "$rref" | trailers_clean) (the tag's own message):$nl$th$nl  An annotated tag carries a message, and this one holds the line. Write the tag again without it:$nl    git tag -f -a $tname -m \"<the message, without the line>\" $tname^{}$nl  (a local move: the tag still names the same commit), then push again."
       fi
       [ -n "$lsha" ] || continue;;
@@ -403,6 +466,7 @@ EOF
       if [ -n "$bounds" ]; then base=$(git log --no-walk --format=%h $bounds | head -n 1); else base=--root; fi
     fi
     rname=$(printf '%s\n%s' "$rref" "${lref#refs/heads/}" | trailers_clean)
+    tname=${rref#refs/tags/}; case "$lref" in refs/tags/*) tname=${lref#refs/tags/};; esac
     how="git rebase -i $base    then mark each commit above 'reword' and delete the line (each commit keeps its author and date)"
     case "$rref" in
       refs/tags/*)
@@ -414,7 +478,7 @@ ${rname%%
 $hits
 $where
     $how;
-  then point the tag at the new commit (git tag -f $(printf '%s' "${rref#refs/tags/}" | trailers_clean) <new commit>, a local move) and push again.";;
+  then point the tag at the new commit (git tag -f $(printf '%s' "$tname" | trailers_clean) <new commit>, a local move) and push again.";;
       *)
         case "$lref" in refs/heads/*) where="On ${rname#*
 }:";; *) where="On the branch that holds them:";; esac
