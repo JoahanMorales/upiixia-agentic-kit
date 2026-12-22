@@ -1,0 +1,3 @@
+# UAK-415: three local Git fixtures, three session starts and two runs of both ledgers. Estimated until CI.
+ci 5
+windows 15

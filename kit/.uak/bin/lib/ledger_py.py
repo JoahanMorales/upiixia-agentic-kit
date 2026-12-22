@@ -15,7 +15,7 @@ def _harness():
         h = "claude-code"
     # One rule in four places (bin/bb harness, bin/hook session start, ledger_end, here; UAK-332): Codex sets
     # CODEX_SESSION_ID and CODEX_VERSION for every command (codex-rs/core exec_env.rs), then the names older versions set.
-    elif e.get("CODEX_SESSION_ID") or e.get("CODEX_VERSION") or e.get("CODEX_SANDBOX") or e.get("CODEX_THREAD_ID") or e.get("CODEX_HOME"):
+    elif e.get("CODEX_SESSION_ID") or e.get("CODEX_VERSION") or e.get("CODEX_SANDBOX") or e.get("CODEX_THREAD_ID") or e.get("CODEX_HOME") or e.get("CODEX_CI"):
         h = "codex"
     elif e.get("CURSOR_TRACE_ID") or e.get("CURSOR_AGENT") or e.get("CURSOR_VERSION"):
         h = "cursor"
