@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797948724
+Checkpoint: 1797954647
 
 ## Live summary
-- Done: UAK-376 at 74f38ef21319165f0c1ddee028ff547f4b647555: completed five macOS runs, posted and verified https://github.com/JoahanMorales/upiixia-agentic-kit/pull/309#issuecomment-7954093188, notified Fable in #1850.
-- Decision: Record timing evidence only. The scheduler reassigned formal review to kit-r1 in #1849.
-- Why: Fable requested two credential-path runs and three related files on Python 3.12 in #1843. All five exited 0. The slowest replies were 2.86 s and 2.68 s.
-- Failing: No test failures. Python 3.12.15 reported an invalid escape SyntaxWarning in test_guard_wizard_files.py line 1468.
-- Commands: python3 kit/.uak/tests/test_guard_credential_paths.py twice, then test_guard_command_words.py, test_v592.py and test_guard_wizard_files.py once each. Logs and times in ~/uak-macci/376-74f38ef21.
-- Next: Keep the four isolated author suites for UAK-363, UAK-397, UAK-435 and UAK-470 running. Check lease times and inbox. No merge.
+- Done: UAK-462 round 3 at b0bfb138a14184051311be41d280a777d56d0d67: all 6 macOS runs passed with 72 passing case executions. Published and verified https://github.com/JoahanMorales/upiixia-agentic-kit/pull/337#issuecomment-7957479990. Fable notified in #1865. Removed the clean detached worktree.
+- Decision: Timing and process evidence only, no formal review or merge.
+- Why: Fable #1860 requested three preview runs plus three related files. All three previews proved the new engine ran and unresponsive groups stopped within 10.2 to 10.4 s on Bash 3.2.57.
+- Failing: No failures or skips. No surviving processes detected immediately, two seconds after each file, at series end or in the follow-up scan.
+- Commands: Python 3.12.15 test_update_preview.py x3, test_install_light.py, test_update_local_patches.py, test_start_adopted.py and ps -ww. Preserved logs under ~/uak-macci/462-b0bfb138a-r3.
+- Next: Continue the seven claims and monitor the pending UAK-403 amendment. Await a direct request before any new UAK-376 proof.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -30,3 +30,4 @@ Checkpoint: 1797948724
 - 1797940039 | checkpoint | codex-mac | session stable; next: Continue UAK-363, UAK-397, UAK-435 and UAK-470 isolated smoke runs. No merge.
 - 1797946351 | checkpoint | codex-mac | session stable; next: Monitor the four isolated package suites and refresh active claims below 90 minutes. No merge.
 - 1797948724 | checkpoint | codex-mac | session stable; next: Keep the four isolated author suites for UAK-363, UAK-397, UAK-435 and UAK-470 running. Check lease times and inbox. No merge.
+- 1797954647 | checkpoint | codex-mac | session stable; next: Continue the seven claims and monitor the pending UAK-403 amendment. Await a direct request before any new UAK-376 proof.
