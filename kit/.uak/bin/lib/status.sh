@@ -1000,7 +1000,7 @@ rc_age_line() {
   else say "claims as of $RC_AGE s ago"; fi
 }
 digest_run() {
-  local out= rc=0 bx_sha= bx_note= bx_view= bx_w= bx_n= bx_ix=
+  local out= rc=0 bx_sha= bx_note= bx_view= bx_w= bx_n= bx_ix= bx_um=
   ATTEMPT=1; fresh_state
   # UAK-444: the token rows and the black box live on the branch claims-box (UAK-443); the older ones stay on claims.
   # One more fetch (depth 1), for the token line only. NOTHING of claims-box is laid inside $TX, the checkout of
@@ -1018,7 +1018,10 @@ digest_run() {
   # folder, or under a file of claims, is skipped and said in one line. A remote with no claims-box is no error.
   # The number of processes does not grow with the files: git writes them all at once.
   bx_view="$TXROOT/digest-view"; bx_w="$TXROOT/digest-box"; bx_ix="../digest-box/index"
-  mkdir -m 700 "$bx_view" "$bx_w" || gitfail "Cannot create the digest's folders in $TXROOT."
+  # Made new by this process and by no other (uak_dir_new, lib/lock.sh), open to this user only.
+  bx_um=$(umask); umask 077
+  { declare -F uak_dir_new >/dev/null || . "${UAK_BIN:-}/lib/lock.sh" 2>/dev/null; } && uak_dir_new "$bx_view" && uak_dir_new "$bx_w" || { umask "$bx_um"; gitfail "Cannot create the digest's folders in $TXROOT."; }
+  umask "$bx_um"
   : > "$bx_w/add"; : > "$bx_w/both"; : > "$bx_w/undecided"; : > "$bx_w/box-list"; : > "$bx_w/stamps"; : > "$bx_w/shallow"
   git -C "$TX" ls-files -s -- tokens blackbox > "$bx_w/claims-list" 2>/dev/null || : > "$bx_w/claims-list"
   if LC_ALL=C git -C "$TX" fetch -q --depth 1 origin "+refs/heads/claims-box:refs/uak/claims-box" 2> "$TXROOT/box-error"; then
