@@ -131,7 +131,8 @@ tf_findings() {
                 if (!p) return out s
                 s = substr(s, p + length(q))
                 if (length(q) == 3 && substr(s, 1, 1) == substr(q, 1, 1)) { b = out b q; q = ""; return b rest(s) }
-                out = out (here ? e : b) q; q = ""; continue
+                if (here) b = e
+                out = out b q; q = ""; continue
               }
               if (!match(s, /[\047"`\/#<\\]/)) return out s
               out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART)
