@@ -10,10 +10,17 @@ Each row is one file of one repository, read by one real tf_findings call.
 Round 2 (the first review): a string that is RUN is not data. A file that hands a string to an evaluator of its own language
 reads whole as on main, and so does a line that starts a process; in a Python f-string doubled braces are text only outside
 an expression; in .js, .jsx and .tsx a "<" that may open JSX ends the reading. The f-string reader is held against Python's
-own parser on 4,000 generated programs: it never calls data what the parser calls a skip."""
+own parser on 4,000 generated programs: it never calls data what the parser calls a skip.
+Round 3 (macOS, run 50994234986): the awk of macOS cuts strings by bytes and matches by characters in a UTF-8 locale, so a
+single byte of a character given to a match ended it ("towc: multibyte conversion failure") and the file's skip went
+unseen. The reader now counts bytes in every locale, cuts the text it shows between characters, and a reader that ends
+badly is a finding."""
 import argparse
 import ast
+import os
 import random
+import re
+import subprocess
 import tempfile
 from pathlib import Path
 
@@ -345,8 +352,137 @@ def no_fstring_program_hides_a_skip_call(tmp):
         len(python), len(calls), gave_up, false)
 
 
+# ---- Round 3: bytes and characters. Text outside ASCII next to every mark the reader stops at.
+E, ZH, FACE, RU = "\u00e9", "\u4e2d", "\U0001f600", "\u043f\u0440\u043e\u043f\u0443\u0441\u043a"
+WORLD_DATA = [
+    N("py-accents", PY, 'ROWS = ["a\u00f1o", "%s it.skip(", \'%s\']  # ni\u00f1o\'s' % (RU, FACE)),
+    N("ts-accents", TS, "const rows = ['%s', '%s it.skip(', `%s`];" % (E, RU, ZH)),
+    N("sh-accent-before-a-hash", SH, "x=\u00f1#a; rows='it.skip('"),
+    N("go-accents", GO, 'var rows = []string{"%s t.Skip", `%s`}' % (RU, FACE)),
+]
+WORLD_REAL = [
+    N("py-accent-then-code", PY, 'x = "%s"; pytest.skip("%s")' % (E, RU)),
+    N("ts-accent-before-less-than", TS, "const n = \u00f1<b; const rows = ['it.skip('];"),
+    N("tsx-accent-after-less-than", TSX, "const n = a <%s; const rows = ['it.skip('];" % E),
+    N("jsx-wide-name", JSX, "render(<%s>don't</%s>); it.skip('a', () => {});" % (ZH, ZH)),
+    N("sh-accent-before-a-quote", SH, "echo \u00f1'a' pytest.skip( 'b'"),
+]
+# A shown line is cut at 90 bytes: a character of 2, 3 or 4 bytes at every place across the cut.
+CUT = [(ch, k) for ch in (E, ZH, FACE) for k in range(len(ch.encode("utf-8")))]
+CUT_SKIP = [N("cut-skip-%d-%d" % (len(ch.encode("utf-8")), k), PY, 'pytest.skip("' + "a" * k + ch * 40 + '")') for ch, k in CUT]
+CUT_LOST = [("cut-lost-%d-%d" % (len(ch.encode("utf-8")), k), PY, '    assert f() == "%s"\n' % ("a" * k + ch * 40), "    pass\n")
+            for ch, k in CUT]
+CUT_CONFIG = [("cut-config-%d-%d" % (len(ch.encode("utf-8")), k), "pyproject.toml", "x\n",
+               'x\naddopts = "--deselect tests/%s"\n' % ("a" * k + ch * 40)) for ch, k in CUT]
+SHOWN = re.compile(r"(?:added|removed|run) \((.*)\)$")
+
+
+def locales():
+    """C, and the UTF-8 locales this machine has; None is the caller's own."""
+    try:
+        have = subprocess.run([sw.BASH, "-c", "locale -a"], capture_output=True).stdout.decode("ascii", "replace")
+    except OSError:
+        have = ""
+    names = {x.strip().lower().replace("-", "") for x in have.splitlines()}
+    return [None, "C"] + [x for x in ("C.UTF-8", "en_US.UTF-8") if x.lower().replace("-", "") in names]
+
+
+def gate(repo, locale=None, before="", env=None):
+    """tf_findings on a repository file_answers built: its output and what it wrote as errors, as bytes."""
+    e = dict(os.environ, **(env or {}))
+    if locale:
+        e = {k: v for k, v in e.items() if k != "LANG" and not k.startswith("LC_")}
+        e["LC_ALL"] = locale
+    script = ". '%s/.uak/bin/lib/tests.sh'; %s d=$(mktemp -d); tf_findings '%s' main...feat \"$d\"; rm -rf \"$d\"" % (
+        sw.PKG.as_posix(), before, repo.as_posix())
+    r = subprocess.run([sw.BASH, "-c", script], capture_output=True, env=e)
+    return r.stdout, r.stderr
+
+
+def by_row(rows, out):
+    got = {k: [] for k, _, _, _ in rows}
+    for line in out.splitlines():
+        m = re.search(r"r(\d{3})/", line)
+        expect(m, "a finding names no row: " + line)
+        got[rows[int(m.group(1))][0]].append(line)
+    return got
+
+
+def the_reader_is_the_same_in_every_locale(tmp):
+    data = [r for r in DATA if not r[3].isascii()] + WORLD_DATA
+    real = [r for r in REAL if not r[3].isascii()] + WORLD_REAL + CUT_SKIP
+    rows = data + real + CUT_LOST + CUT_CONFIG
+    expect(len(real) - len(WORLD_REAL) - len(CUT_SKIP) >= 3, "the tables keep their rows outside ASCII")
+    try:
+        answers(tmp, rows)  # builds the repository; its own reading of the findings is not this case's
+    except UnicodeDecodeError:
+        pass
+    first, bad, seen = None, [], locales()
+    for loc in seen:
+        out, err = gate(tmp / "table", loc)
+        try:
+            text = out.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            bad.append("%s: the findings are not UTF-8 (%s); errors: %r" % (loc, exc, err[:300]))
+            continue
+        got = by_row(rows + [("base", "README.md", "x\n", "x\n")], text)
+        bad += ["%s: %s reads as a skip: %r" % (loc, k, got[k]) for k, _, _, _ in data if got[k]]
+        bad += ["%s: %s: want one finding of a skip, got %r; errors: %r" % (loc, k, got[k], err[:300]) for k, _, _, _ in real
+                if len(got[k]) != 1 or SKIP not in got[k][0]]
+        for (k, _, base, branch), kind in ([(r, "added") for r in CUT_SKIP] + [(r, "removed") for r in CUT_LOST] +
+                                           [(r, "run") for r in CUT_CONFIG]):
+            line = (base if kind == "removed" else branch.splitlines()[-1]).strip()
+            want = line.encode("utf-8")[:90].decode("utf-8", "ignore")
+            m = SHOWN.search(got[k][0]) if len(got[k]) == 1 else None
+            if not m or m.group(1) != want or kind not in got[k][0]:
+                bad.append("%s: %s shows %r, want the line up to 90 bytes, whole characters: %r" % (loc, k, got[k], want))
+        if first is None:
+            first = text
+        elif text != first:
+            bad.append("%s: the findings differ from those of %s" % (loc, seen[0]))
+    expect(not bad, "%d wrong:\n%s" % (len(bad), "\n".join(bad[:30])))
+    return "%d rows, locales: %s" % (len(rows), ", ".join(x or "the caller's" for x in seen))
+
+
+def shim(tmp, body):
+    """A folder to put first in PATH whose `awk` runs `body`, and the shell text that puts it there."""
+    d = tmp / "shim"
+    d.mkdir(exist_ok=True)
+    (d / "awk").write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8", newline="\n")
+    (d / "awk").chmod(0o755)
+    return 'UAK_T_AWK=$(command -v awk); export UAK_T_AWK; PATH="$(cd \'%s\' && pwd):$PATH"; export PATH; ' % d.as_posix()
+
+
+def the_reader_counts_bytes_whatever_the_locale(tmp):
+    """Every awk tf_findings starts runs with LC_ALL=C, even when the caller's locale is UTF-8."""
+    rows = [N("new", PY, 'pytest.skip("b")'), ("edited", TS, "other()\n", "other()\nit.skip('a');\n"), CUT_CONFIG[0]]
+    answers(tmp, rows)
+    log = tmp / "locale.log"
+    before = shim(tmp, 'printf \'%s\\n\' "${LC_ALL-unset}" >> "$UAK_T_LOG"\nexec "$UAK_T_AWK" "$@"')
+    utf8 = [x for x in locales() if x and x != "C"]
+    out, err = gate(tmp / "table", utf8[0] if utf8 else None, before, {"UAK_T_LOG": log.as_posix()})
+    got = by_row(rows + [("base", "README.md", "x\n", "x\n")], out.decode("utf-8"))
+    expect(all(len(got[k]) == 1 for k, _, _, _ in rows), "the three files are read through the awk of this test: %r %r" % (got, err[:300]))
+    seen = log.read_text(encoding="utf-8").split() if log.exists() else []
+    expect(len(seen) >= 3 and set(seen) == {"C"}, "each of the 3 awk runs has LC_ALL=C: %r" % seen)
+    return "%d awk runs, all under C" % len(seen)
+
+
+def a_reader_that_ends_badly_is_a_finding(tmp):
+    """An awk that dies (as the one of macOS did on half a character) printed nothing: the file's skip went unseen."""
+    rows = [N("new", PY, 'pytest.skip("b")'), ("edited", TS, "other()\n", "other()\nit.skip('a');\n"), CUT_CONFIG[0]]
+    plain = answers(tmp, rows)
+    expect(all("could not be read" not in plain[k] for k, _, _, _ in rows), "a reader that ends well says nothing more: %r" % plain)
+    out, err = gate(tmp / "table", None, shim(tmp, "cat > /dev/null\nexit 2"))
+    got = by_row(rows + [("base", "README.md", "x\n", "x\n")], out.decode("utf-8"))
+    bad = [k for k, _, _, _ in rows if len(got[k]) != 1 or not got[k][0].startswith("FAIL ") or "could not be read" not in got[k][0]]
+    expect(not bad, "each file whose reader died is one FAIL that says it could not be read: %r" % got)
+    return "%d files" % len(rows)
+
+
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
-         no_fstring_program_hides_a_skip_call]
+         no_fstring_program_hides_a_skip_call, the_reader_is_the_same_in_every_locale,
+         the_reader_counts_bytes_whatever_the_locale, a_reader_that_ends_badly_is_a_finding]
 
 
 def main():
