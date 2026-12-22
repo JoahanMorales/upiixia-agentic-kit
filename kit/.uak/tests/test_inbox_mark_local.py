@@ -11,6 +11,8 @@ live claim by handover; a first ack ever that stayed local left a second clone o
 hid a broadcast it had never shown. So `inbox --ack` writes the mark to claims (one commit, as before the task) when
 claims holds none of the identity yet or the one there was written more than 20 minutes ago; otherwise it stays local.
 Second amend of that day: also when claims says the identity is away (`uak away`), whatever the age of its mark there.
+Third amend: `inbox --ack` with the remote out of reach acknowledges nothing and fails as on main (it shows the messages of
+the last fetch): a mark stays on the machine only when claims was read in that same command.
 The rows that say "as on main" run the same story on the engine of origin/main (MAIN, from this repository's history)
 and compare. The cases written before the amend start with a mark on claims a few seconds old (Box.prime).
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
@@ -50,14 +52,13 @@ NOT_ON_WINDOWS = {
         "Windows (with CRLF) by this_machine_reads_its_own_mark",
     "a_thread_mark_follows_only_the_owner":
         "whose Thread-Read moves is a comparison of the claim's Owner field with the identity: text only",
-    "a_new_identity_keeps_its_window_closed_after_a_local_ack":
-        "the 6-hour window is arithmetic on UAK_NOW and the mark's numbers: no clock, path or file system of the "
-        "machine takes part",
     "a_reading_agent_keeps_its_claim_as_on_main": STORY_REASON,
     "the_sender_is_told_what_main_tells": STORY_REASON,
     "an_ack_is_written_when_the_mark_on_claims_is_old": STORY_REASON,
     "an_ack_after_away_brings_the_agent_back_as_on_main": STORY_REASON,
     "a_handover_is_refused_39_minutes_after_a_local_ack": STORY_REASON,
+    "an_ack_offline_is_no_ack_as_on_main": STORY_REASON,
+    "an_ack_of_everything_publishes_a_newer_local_mark": STORY_REASON,
     "a_second_clone_shows_what_the_first_never_showed": STORY_REASON,
     "ten_acks_in_an_hour_are_three_commits": STORY_REASON,
     "two_clones_never_move_the_mark_backwards": STORY_REASON,
@@ -66,8 +67,7 @@ NOT_ON_WINDOWS = {
         "on every system; its 1 MB timing and its read-only folder have no Windows form; the bound a file system "
         "decides, a folder at the mark's path, is acked into on Windows by a_mark_that_cannot_be_kept_goes_to_claims",
     "offline_inbox_answers_from_the_clone":
-        "it costs three unreachable fetches, each with 2 + 4 s of fresh_state's retry sleeps (lib/tx.sh, "
-        "`sleep $((net_try * 2))`: the kit has no knob for them), 37 s on Windows; what it decides on is the exit "
+        "it costs six unreachable reads of three fetches each, more than the file may add on Windows; what it decides on is the exit "
         "status of `git fetch` and a ref the clone already holds, neither of which is the system's",
     "a_sandboxed_temp_dir_still_reads_and_leaves_nothing":
         "the sandbox it stands for (Codex on macOS: no git in the system temp dir) does not exist on Windows, and "
@@ -92,6 +92,9 @@ def shim(r):
                   'exec "%s" "$@"\n' % real)
         (d / "git").write_text(script, encoding="utf-8", newline="\n")
         (d / "git").chmod(0o755)
+        # UAK_NO_SLEEP: the 2 + 4 s fresh_state waits between its tries of an unreachable remote.
+        (d / "sleep").write_text('#!/bin/sh\n[ -z "${UAK_NO_SLEEP:-}" ] || exit 0\nPATH=/usr/bin:/bin\nexec sleep "$@"\n', encoding="utf-8", newline="\n")
+        (d / "sleep").chmod(0o755)
     return d
 
 
@@ -147,6 +150,17 @@ class Box:
         self.git = {k: calls.count(k) for k in ("fetch", "commit", "push")}
         self.git["all"] = len(calls)
         return out
+
+    def offline(self, *args, clone=0, **kw):
+        """One command with the remote out of reach, after a fetch of claims into the clone (its last one)."""
+        c = self.f.clones[clone]
+        self.r.g(c, "fetch", "-q", "origin")
+        good = self.r.g(c, "config", "--get", "remote.origin.url").stdout.strip()
+        self.r.g(c, "config", "remote.origin.url", (self.f.base / "gone.git").as_posix())
+        try:
+            return self.uak(*args, allowed=None, env={"UAK_NO_SLEEP": "1"}, **kw)
+        finally:
+            self.r.g(c, "config", "remote.origin.url", good)
 
     def tip(self):
         return self.r.g(self.f.remote, "rev-parse", "refs/heads/claims").stdout.strip()
@@ -381,23 +395,6 @@ def a_thread_mark_follows_only_the_owner(r):
     return "owner only"
 
 
-def a_new_identity_keeps_its_window_closed_after_a_local_ack(r):
-    """An identity with a pointer sees every broadcast after it, whatever its age (the 6-hour window is for an identity
-    that never read): a pointer kept on the machine counts as one."""
-    b = Box(r, "mark-window", messages=0)
-    late = {"UAK_NOW": str(b.clock + 8 * 3600)}
-    b.f.hack(0, "msg", "agent-2", "--kind", "request", "for agent-2 by name at src/two.txt", now=b.tick())     # 1
-    # Since the amend a first ack online goes to claims; the only one that stays here is made with the remote out of
-    # reach (offline_inbox_answers_from_the_clone makes one): the file it leaves, written here as it writes it.
-    b.mark(1, "agent-2").parent.mkdir(exist_ok=True)
-    b.mark(1, "agent-2").write_text("Agent: agent-2\nLast: 1\nUpdated: %d\n" % b.clock, encoding="utf-8")
-    expect(b.on_claims("inbox/read/agent-2.md") == "", "agent-2's mark is on its machine only")
-    b.f.hack(0, "msg", "all", "--kind", "info", "a broadcast sent hours before it is read, src/one.txt", now=b.tick())   # 2
-    box = b.uak("inbox", machine=1, agent="agent-2", env=late)
-    expect(unread(box) == ["#2"], "a broadcast after the pointer is shown, 8 h old or not: " + box.stdout)
-    return "window closed"
-
-
 def one_note(out, why):
     """One line on stderr, the kit's own, that says why the mark file counts as none; no raw error of the shell."""
     raw = ("Permission denied", "Is a directory", "is a directory", "No such file", "line ", "syntax error")
@@ -430,24 +427,35 @@ def a_mark_that_cannot_be_kept_goes_to_claims(r):
 
 
 def offline_inbox_answers_from_the_clone(r):
-    b = Box(r, "mark-offline", prime=False)   # the first ack ever, with nowhere to write it: it stays here, no error
-    c = b.f.clones[0]
-    r.g(c, "fetch", "-q", "origin")
-    good = r.g(c, "config", "--get", "remote.origin.url").stdout.strip()
-    r.g(c, "config", "remote.origin.url", (b.f.base / "gone.git").as_posix())
-    try:
-        out = b.uak("inbox", "--ack", allowed=None)
-        expect(out.returncode == 0 and unread(out) == ["#1", "#2"], "offline, inbox answers from the clone: " + out.stdout + out.stderr)
-        expect("unreachable" in out.stdout + out.stderr and "last fetch" in out.stdout + out.stderr, "and says so: " + out.stdout + out.stderr)
-        expect(b.git["push"] == 0 and b.git["commit"] == 0, "no push, no commit: %r" % b.git)
-        expect("Last: 2" in b.mark_text().splitlines(), "the mark is kept: " + b.mark_text())
-        # An answered read is no error of the kit: the probe's failed fetch does not reach the black box.
-        box = "".join(p.read_text(encoding="utf-8", errors="replace") for p in b.mark().parent.parent.glob("uak-blackbox*") if p.is_file())
-        expect("unreachable" not in box, "the black box holds no error for an answered read: " + box[-400:])
-    finally:
-        r.g(c, "config", "remote.origin.url", good)
-    b.uak("heartbeat", "HACK-001")
-    expect("Last: 2" in b.f.show("inbox/read/agent-1.md").splitlines(), "back online, the next write carries it")
+    b = Box(r, "mark-offline", prime=False)
+    good = r.g(b.f.clones[0], "config", "--get", "remote.origin.url").stdout.strip()
+    out = b.offline("inbox")
+    expect(out.returncode == 0 and unread(out) == ["#1", "#2"], "offline, inbox answers from the clone: " + out.stdout + out.stderr)
+    expect("unreachable" in out.stderr and "last fetch" in out.stderr, "and says so: " + out.stdout + out.stderr)
+    # An answered read is no error of the kit: the probe's failed fetch does not reach the black box.
+    box = "".join(p.read_text(encoding="utf-8", errors="replace") for p in b.mark().parent.parent.glob("uak-blackbox*") if p.is_file())
+    expect("unreachable" not in box, "the black box holds no error for an answered read: " + box[-400:])
+    # --ack acknowledges nothing there: it shows them, says they are not marked as read, and fails (1, main's code).
+    def refused(what, *args, shown):
+        tip, before = b.tip(), b.mark_text()
+        out = b.offline("inbox", "--ack", *args)
+        expect(out.returncode == 1 and unread(out) == shown, "%s: shown and refused: exit %d %s%s" % (what, out.returncode, out.stdout, out.stderr))
+        expect("last fetch" in out.stderr and "Remote unreachable" in out.stderr and "NOT marked as read" in out.stderr and "INBOX_ACK" not in out.stdout,
+               "%s: where they come from, and that they are not marked: %s%s" % (what, out.stdout, out.stderr))
+        expect(b.git["push"] == 0 and b.git["commit"] == 0 and b.tip() == tip, "%s: no push, no commit: %r" % (what, b.git))
+        expect(b.mark_text() == before, "%s: the mark on the machine does not move: %r, was %r" % (what, b.mark_text(), before))
+    refused("a first ack", shown=["#1", "#2"])
+    expect(not b.mark().parent.exists(), "no mark file and no folder for one")
+    refused("with --peek", "--peek", shown=["#1", "#2"])
+    refused("with --task", "--task", "HACK-001", shown=["#1", "#2"])
+    b.uak("inbox", "--ack")
+    expect(b.last() == 2 and b.git["commit"] == 1, "back online the same ack is the first, on claims: %r Last %d" % (b.git, b.last()))
+    b.say("a third at src/one.txt")
+    b.uak("inbox", "--ack")
+    expect("Last: 3" in b.mark_text().splitlines(), "a mark on the machine: " + b.mark_text())
+    b.say("a fourth at src/one.txt")
+    refused("with a mark on the machine", shown=["#4"])
+    expect(unread(b.uak("inbox")) == ["#4"], "and the message is still unread online")
     # A clone that never fetched claims has nothing to answer from: the error of main, not an empty inbox.
     c2 = b.f.clones[1]
     r.g(c2, "update-ref", "-d", "refs/remotes/origin/claims", allowed=None)
@@ -498,6 +506,10 @@ def the_cli_row_says_when_the_mark_reaches_claims(r):
     expect("says the identity is away" in row and "`uak away`" in row, "the row says an ack after `uak away` is written: " + row)
     expect("at least 40 minutes after any `--ack`" in row and "up to 20 minutes older than the truth" in row,
            "the row gives the promise in minutes, for a handover and for the note of `msg`: " + row)
+    expect("acknowledges nothing" in row and "not marked as read" in row and "stays on the machine. With the remote" not in row,
+           "the row says what `--ack` does with the remote out of reach: " + row)
+    expect("the choice of a reviewer" in row and "`online`" in row and "on a second machine that uses the same name" in row,
+           "the row says what else can be 20 minutes behind, and which ack is not refused: " + row)
     expect("never lost" not in row, "the row promises nothing the second clone of an identity that acked offline cannot keep: " + row)
     expect("64 KB" in row and "200 characters" in row and "a folder" in row, "the row names the bounds of the mark file: " + row)
     return "row"
@@ -742,7 +754,7 @@ def away_story(r, name):
 def stories(r, kind):
     """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
     if kind not in STORIES:
-        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story}[kind]
+        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story, "offline": offline_story}[kind]
         try:
             m = main_engine(r)
             STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
@@ -834,6 +846,78 @@ def a_handover_is_refused_39_minutes_after_a_local_ack(r):
     expect(new["handover_late"] == main["handover_late"], "the same answer as main:\n%s\nmain:\n%s" % (new["handover_late"], main["handover_late"]))
     expect("agent-1 was last seen 39 min ago" in main["note_late"], "main tells the sender 39 minutes: " + main["note_late"])
     return "refused on both engines"
+
+
+def offline_story(r, name):
+    """The third review's sequences. agent-1 (lease 2 h) acks at 110; `away` 120; 140 an ack offline; 200 an ack online;
+    410, 210 s later, a sibling asks for its claim. Then never away: 200 + 58 min an ack offline, 20 s later one online,
+    3 minutes later the sibling asks again. agent-2, whose first ack ever was made offline, acks online; a broadcast; 8 h
+    later its other clone reads."""
+    b = Box(r, name, messages=0, prime=False, lease=7200)
+    t0, s = b.clock, {"box": b}
+    def ask(key, at):
+        s["handover_" + key] = flat(b, b.uak("handover", "HACK-001", "--to", "agent-2", agent="agent-2", cwd=b.f.worktrees[1], now=t0 + at, allowed=None))
+        s["owner_" + key] = [l for l in b.f.show("claims/HACK-001.md").splitlines() if l.startswith("Owner: ")]
+    def pair(key, at, later):
+        s["off_" + key] = b.offline("inbox", "--ack", now=t0 + at)
+        s["ack_" + key] = b.uak("inbox", "--ack", now=t0 + later).stdout
+        s["git_" + key], s["last_" + key] = dict(b.git), b.last()
+    b.say("please add a line at src/one.txt", to="agent-1", now=t0 + 100)                                               # 1
+    b.uak("inbox", "--ack", now=t0 + 110)
+    b.uak("away", now=t0 + 120)
+    b.say("are you there? src/one.txt", to="agent-1", now=t0 + 130)                                                    # 2
+    pair("away", 140, 200)
+    ask("away", 410)
+    b.say("another line at src/one.txt", to="agent-1", now=t0 + 200 + 57 * 60)                                         # 3
+    pair("late", 200 + 58 * 60, 220 + 58 * 60)
+    ask("late", 400 + 58 * 60)
+    at = 500 + 58 * 60
+    b.f.hack(0, "msg", "agent-2", "--kind", "request", "for agent-2 by name at src/two.txt", now=t0 + at)               # 4
+    two = {"agent": "agent-2", "cwd": b.f.worktrees[1]}
+    s["off_first"] = b.offline("inbox", "--ack", clone=1, now=t0 + at + 10, **two)
+    s["ack_first"] = b.uak("inbox", "--ack", now=t0 + at + 20, **two).stdout
+    s["last_first"] = b.last("agent-2")
+    b.f.hack(0, "msg", "all", "--kind", "request", "a broadcast for everyone, see src/one.txt", now=t0 + at + 30)       # 5
+    other = b.uak("inbox", agent="agent-2", cwd=b.f.clones[0], now=t0 + at + 8 * 3600)
+    s["other"], s["unread"] = other.stdout, unread(other)
+    return s
+
+
+def an_ack_offline_is_no_ack_as_on_main(r):
+    """The ack online after an ack offline finds the messages unread, so it is an ack like any other."""
+    new, main = stories(r, "offline")
+    for key, last in (("away", 2), ("late", 3)):
+        expect("INBOX_ACK up to #%d" % last in new["ack_" + key] and new["git_" + key]["commit"] == 1 and new["last_" + key] == last,
+               "%s: the ack online after one offline is on claims: %r Last %d %s" % (key, new["git_" + key], new["last_" + key], new["ack_" + key]))
+        expect(new["handover_" + key].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["handover_" + key] and new["owner_" + key] == ["Owner: agent-1"],
+               "%s: minutes later a sibling's handover is refused: %r %s" % (key, new["owner_" + key], new["handover_" + key]))
+    expect("INBOX_ACK up to #4" in new["ack_first"] and new["last_first"] == 4, "a first ack offline, then online: on claims: %s Last %d" % (new["ack_first"], new["last_first"]))
+    expect(new["unread"] == ["#5"], "the other clone shows the broadcast the first never showed: " + new["other"])
+    for key in ("away", "late", "first"):
+        expect(new["off_" + key].returncode == 1, "%s: the ack offline fails: %d" % (key, new["off_" + key].returncode))
+    if main is None:
+        return "no ack (not compared with main's engine)"
+    for key in ("ack_away", "handover_away", "last_away", "ack_late", "handover_late", "last_late", "ack_first", "last_first", "other"):
+        expect(new[key] == main[key], "%s, the same as main:\n%s\nmain:\n%s" % (key, new[key], main[key]))
+    for key in ("off_away", "off_late", "off_first"):
+        said = flat(main["box"], main[key]).splitlines()
+        expect(said[0] == "exit %d" % new[key].returncode and "GIT_ERROR: Remote unreachable" in said[1], "main's exit code: %r" % said)
+        expect(said[1] in flat(new["box"], new[key]), "and main's error is said:\n%s\nmain:\n%s" % (flat(new["box"], new[key]), said[1]))
+    return "the same as main in the three sequences"
+
+
+def an_ack_of_everything_publishes_a_newer_local_mark(r):
+    """`--ack --all` acks with nothing unread: past the 20 minutes it writes what this machine holds, claim or no claim."""
+    b = Box(r, "mark-all", messages=0)
+    b.prime("agent-2")
+    b.f.hack(0, "msg", "agent-2", "--kind", "request", "for agent-2 by name at src/two.txt", now=b.tick())
+    t0, two = b.clock, {"agent": "agent-2", "cwd": b.f.worktrees[1]}
+    b.uak("inbox", "--ack", now=t0 + 60, **two)
+    expect(b.git["commit"] == 0 and b.last("agent-2") == 0, "an ack kept on the machine: %r" % b.git)
+    b.uak("inbox", "--ack", "--all", now=t0 + 1300, **two)
+    expect(b.git["commit"] == 1 and b.last("agent-2") == 1, "past the 20 minutes the mark goes to claims: %r Last %d" % (b.git, b.last("agent-2")))
+    expect("Updated: %d" % (t0 + 1300) in b.on_claims("inbox/read/agent-2.md").splitlines(), "with the time of this ack: " + b.on_claims("inbox/read/agent-2.md"))
+    return "written"
 
 
 def second_clone_story(r, name):
@@ -988,13 +1072,14 @@ def a_mark_file_out_of_bounds_is_no_mark(r):
 
 TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older_mark_never_overwrites,
          this_machine_reads_its_own_mark, a_thread_taken_after_the_read_is_still_shown,
-         a_thread_mark_follows_only_the_owner, a_new_identity_keeps_its_window_closed_after_a_local_ack,
+         a_thread_mark_follows_only_the_owner,
          a_mark_that_cannot_be_kept_goes_to_claims, offline_inbox_answers_from_the_clone,
          a_sandboxed_temp_dir_still_reads_and_leaves_nothing,
          the_cli_row_says_when_the_mark_reaches_claims, the_engine_comparison_allows_only_the_pending_mark,
          a_reading_agent_keeps_its_claim_as_on_main, the_sender_is_told_what_main_tells,
          an_ack_is_written_when_the_mark_on_claims_is_old, an_ack_after_away_brings_the_agent_back_as_on_main,
-         a_handover_is_refused_39_minutes_after_a_local_ack, a_second_clone_shows_what_the_first_never_showed,
+         a_handover_is_refused_39_minutes_after_a_local_ack, an_ack_offline_is_no_ack_as_on_main,
+         an_ack_of_everything_publishes_a_newer_local_mark, a_second_clone_shows_what_the_first_never_showed,
          ten_acks_in_an_hour_are_three_commits, two_clones_never_move_the_mark_backwards,
          a_mark_file_out_of_bounds_is_no_mark]
 
