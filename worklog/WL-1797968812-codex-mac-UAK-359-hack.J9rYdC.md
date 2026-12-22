@@ -11,3 +11,4 @@
 ## History
 - 1797968812 | CLAIMED | codex-mac | claim; next: Exercise the missing Tests policy at claim and preserve existing claim output for named tests.; lessons shown #29,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797969621 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 16152 waits for UAK-363. Check author-359-c5bcaff63-isolated logs, then open a draft when green, confirm matrix timings, submit evidence and request review from Fable. | Harness: codex | Model: gpt-6.3-astra
+- 1797979239 | CLAIMED | codex-mac | heartbeat; lease until 1797993639 | Harness: codex | Model: gpt-6.3-astra
