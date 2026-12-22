@@ -13,3 +13,4 @@
 - 1797952587 | CLAIMED | codex-mac | checkpoint; next: Wait for the published UAK-403 Paths amend. Preserve every rule and review reference. Verify lint, browser, tier and docs tests before delivery. | Harness: codex | Model: gpt-6.3-astra
 - 1797963143 | CLAIMED | codex-mac | heartbeat; lease until 1797977543 | Harness: codex | Model: gpt-6.3-astra
 - 1797972616 | CLAIMED | codex-mac | heartbeat; lease until 1797987016 | Harness: codex | Model: gpt-6.3-astra
+- 1797981679 | CLAIMED | codex-mac | heartbeat; lease until 1797996079 | Harness: codex | Model: gpt-6.3-astra
