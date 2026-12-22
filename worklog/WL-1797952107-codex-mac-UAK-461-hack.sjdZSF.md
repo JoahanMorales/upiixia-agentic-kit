@@ -12,3 +12,4 @@
 - 1797952107 | CLAIMED | codex-mac | claim; next: Reproduce the missing shared-file owner warning in both lint and plan --check.; lessons shown #24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797952605 | CLAIMED | codex-mac | checkpoint; next: Queued full package-only smoke after UAK-470 and at least 30 minutes after UAK-353 starts, PID 904, logs author-461-d7784c649-isolated. Open draft after green, measure CI, then request Fable review. | Harness: codex | Model: gpt-6.3-astra
 - 1797963132 | CLAIMED | codex-mac | heartbeat; lease until 1797977532 | Harness: codex | Model: gpt-6.3-astra
+- 1797972606 | CLAIMED | codex-mac | heartbeat; lease until 1797987006 | Harness: codex | Model: gpt-6.3-astra
