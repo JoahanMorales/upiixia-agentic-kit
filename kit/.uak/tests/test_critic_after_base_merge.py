@@ -180,7 +180,8 @@ def merge_that_edits_a_landed_screen(x):
     x.merge([("src/other.txt", "slipped into the merge\n")])
 
 
-def merge_that_undoes_a_landed_screen(x):
+def merge_that_keeps_the_screen_the_critic_saw(x):
+    # The tip holds the file byte for byte as at A: the critique still describes it (dropping what landed is review's).
     x.land([("src/other.txt", LANDED)])
     x.merge([("src/other.txt", LINES)])
 
@@ -229,7 +230,7 @@ def no_remote_base(x):
 ROWS = [(plain_merge, "VALID"), (base_moves_on_after_the_merge, "VALID"), (base_deletes_a_screen, "VALID"),
         (only_notes_after, "VALID"), (own_change, "STALE"), (own_change_then_merge, "STALE"),
         (merge_then_own_change, "STALE"), (merge_that_edits_the_task_screen, "STALE"),
-        (merge_that_edits_a_landed_screen, "STALE"), (merge_that_undoes_a_landed_screen, "STALE"),
+        (merge_that_edits_a_landed_screen, "STALE"), (merge_that_keeps_the_screen_the_critic_saw, "VALID"),
         (merge_resolved_by_dropping_the_task_change, "STALE"), (revert_to_the_base_after_the_critique, "STALE"),
         (base_changes_the_task_screen_too, "STALE"), (rebase_onto_the_base, "STALE"),
         (merge_of_another_branch, "STALE"), (own_change_of_a_screen_with_an_accent, "STALE"),
