@@ -999,4 +999,107 @@ rc_age_line() {
   if [ -n "${UAK_JSON_META:-}" ]; then printf 'claims_age\t%s\n' "$RC_AGE" >> "$UAK_JSON_META" 2>/dev/null || :
   else say "claims as of $RC_AGE s ago"; fi
 }
-digest_run() { local out= rc=0; ATTEMPT=1; fresh_state; out=$(print_digest) || rc=$?; seen_print digest "$out"; return "$rc"; }
+digest_run() {
+  local out= rc=0 bx_sha= bx_note= bx_view= bx_w= bx_n= bx_ix= bx_um=
+  ATTEMPT=1; fresh_state
+  # UAK-444: the token rows and the black box live on the branch claims-box (UAK-443); the older ones stay on claims.
+  # One more fetch (depth 1), for the token line only. NOTHING of claims-box is laid inside $TX, the checkout of
+  # claims: that checkout holds whatever claims holds, links too, and a write there went through them (review of
+  # 2026-12-22: a link on claims named as a token file of claims-box had the file it points at overwritten).
+  # The digest is printed from a folder of its own, made here under the transaction's temp root (mode 700):
+  #   digest-view/  every file of claims written again by git from its index with core.symlinks=false (a link of
+  #                 claims is there a plain file that holds the link's text: nothing outside is read or written),
+  #                 and the files of claims-box added to that index before: plain names of at most 200 characters,
+  #                 mode 100644 or 100755, right under tokens/ or blackbox/
+  #   digest-box/   this function's lists and that index
+  # A token file on both branches: the newer one by the `updated` stamp of its first line; stamps that are equal or
+  # missing: the one committed last, looked for in at most 50 commits (one bounded fetch), claims-box past them.
+  # A black box file leaves its name (the line counts machines by it). A name of claims-box that claims holds as a
+  # folder, or under a file of claims, is skipped and said in one line. A remote with no claims-box is no error.
+  # The number of processes does not grow with the files: git writes them all at once.
+  bx_view="$TXROOT/digest-view"; bx_w="$TXROOT/digest-box"; bx_ix="../digest-box/index"
+  # Made new by this process and by no other (uak_dir_new, lib/lock.sh), open to this user only.
+  bx_um=$(umask); umask 077
+  { declare -F uak_dir_new >/dev/null || . "${UAK_BIN:-}/lib/lock.sh" 2>/dev/null; } && uak_dir_new "$bx_view" && uak_dir_new "$bx_w" || { umask "$bx_um"; gitfail "Cannot create the digest's folders in $TXROOT."; }
+  umask "$bx_um"
+  : > "$bx_w/add"; : > "$bx_w/both"; : > "$bx_w/undecided"; : > "$bx_w/box-list"; : > "$bx_w/stamps"; : > "$bx_w/shallow"
+  git -C "$TX" ls-files -s -- tokens blackbox > "$bx_w/claims-list" 2>/dev/null || : > "$bx_w/claims-list"
+  if LC_ALL=C git -C "$TX" fetch -q --depth 1 origin "+refs/heads/claims-box:refs/uak/claims-box" 2> "$TXROOT/box-error"; then
+    bx_sha=$(git -C "$TX" rev-parse -q --verify "refs/uak/claims-box^{commit}" 2>/dev/null) || bx_sha=
+    [ -z "$bx_sha" ] || git -C "$TX" ls-tree -r "$bx_sha" -- tokens blackbox > "$bx_w/box-list" 2>/dev/null || bx_sha=
+    [ -n "$bx_sha" ] || bx_note="the branch claims-box could not be read (the branch holds no readable commit): the token rows and black box files it holds are not counted above."
+  elif ! grep -qi "couldn't find remote ref" "$TXROOT/box-error"; then
+    bx_note=$(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)
+    bx_note="the branch claims-box could not be read (${bx_note:-git fetch failed}): the token rows and black box files it holds are not counted above."
+  fi
+  # What claims holds under the two folders (mode sha stage TAB path), then what claims-box holds (mode type sha TAB path).
+  # A folder of claims inside tokens/ or blackbox/ is not written to the view (a line "0 000… TAB path" takes an entry
+  # out of the index): the token line reads tokens/*.md as files, and sed stops at a folder with such a name.
+  LC_ALL=C awk -v d="$bx_w" '
+      { t = index($0, "\t"); if (!t) next
+        n = split(substr($0, 1, t - 1), m, " "); raw = substr($0, t + 1); p = raw; sub(/^"/, "", p) }
+      n == 3 && m[3] ~ /^[0-9]$/ {
+        cm[p] = m[1]; k = split(p, seg, "/"); pre = seg[1]
+        for (i = 2; i <= k; i++) { isdir[pre] = 1; pre = pre "/" seg[i] }
+        if (k > 2) { z = m[2]; gsub(/./, "0", z); print "0 " z "\t" raw > (d "/add") }
+        next }
+      n == 3 && m[2] == "blob" && (m[1] == "100644" || m[1] == "100755") {
+        s = index(p, "/"); top = substr(p, 1, s - 1); name = substr(p, s + 1)
+        if ((top != "tokens" && top != "blackbox") || name !~ /^[A-Za-z0-9._-]+\.md$/ || index(name, "..") || length(name) > 200) next
+        if ((top in cm) || (p in isdir)) { clash++; next }
+        if (p in cm) {
+          if (top == "blackbox") next
+          if (cm[p] == "100644" || cm[p] == "100755") { print m[1] " " m[3] "\t" p > (d "/both"); next } }
+        print m[1] " " m[3] "\t" p > (d "/add") }
+      END { if (clash) print clash > (d "/clash") }' "$bx_w/claims-list" "$bx_w/box-list"
+  if [ -n "$bx_sha" ]; then
+    if [ -s "$bx_w/both" ]; then
+      # The first line of every token file of both branches, in one process: `# Tokens · machine M · updated STAMP · …`.
+      LC_ALL=C git -C "$TX" grep --no-color --no-column -a -n -G -e '^# Tokens .* updated ' refs/uak/claims refs/uak/claims-box -- tokens > "$bx_w/stamps" 2>/dev/null || :
+      LC_ALL=C awk -v d="$bx_w" '
+        NR == FNR { p = substr($0, index($0, "\t") + 1); line[p] = $0; order[++n] = p; next }
+        { if (index($0, "refs/uak/claims-box:") == 1) { side = "b"; r = substr($0, 21) }
+          else if (index($0, "refs/uak/claims:") == 1) { side = "c"; r = substr($0, 17) }
+          else next
+          c = index(r, ":"); p = substr(r, 1, c - 1); r = substr(r, c)
+          if (!(p in line) || index(r, ":1:# Tokens ") != 1 || ((side, p) in st)) next
+          u = index(r, " updated "); s = substr(r, u + 9, 17)
+          if (u && s ~ /^[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]Z$/) st[side, p] = s }
+        END { for (i = 1; i <= n; i++) { p = order[i]; a = st["c", p]; b = st["b", p]
+            if (a != "" && b != "" && a != b) { if (b > a) print line[p] >> (d "/add") }
+            else print line[p] > (d "/undecided") } }' "$bx_w/both" "$bx_w/stamps"
+    fi
+    if [ -s "$bx_w/undecided" ]; then
+      # The stamps do not tell: the commits do, in a history of at most 50 commits a branch. A commit at the edge of
+      # that history ($TX/.git/shallow) shows every file as its own: it dates nothing.
+      LC_ALL=C git -C "$TX" fetch -q --depth 50 origin "+refs/heads/claims:refs/uak/claims-deep" "+refs/heads/claims-box:refs/uak/claims-box-deep" 2>/dev/null || :
+      [ ! -f "$TX/.git/shallow" ] || cat "$TX/.git/shallow" > "$bx_w/shallow"
+      git -C "$TX" log --format='C %H %ct' --name-only refs/uak/claims-deep -- tokens > "$bx_w/log-c" 2>/dev/null || : > "$bx_w/log-c"
+      git -C "$TX" log --format='B %H %ct' --name-only refs/uak/claims-box-deep -- tokens > "$bx_w/log-b" 2>/dev/null || : > "$bx_w/log-b"
+      LC_ALL=C awk -v d="$bx_w" '
+        index($0, "\t") { p = substr($0, index($0, "\t") + 1); line[p] = $0; order[++n] = p; next }
+        /^[0-9a-f]+$/ { sh[$0] = 1; next }
+        $1 == "C" || $1 == "B" { side = $1; known = !($2 in sh); when = $3; next }
+        known && ($0 in line) && !((side, $0) in at) { at[side, $0] = when }
+        END { for (i = 1; i <= n; i++) { p = order[i]; a = at["C", p]; b = at["B", p]
+            if (!(a != "" && b != "" && a + 0 > b + 0)) print line[p] >> (d "/add") } }' "$bx_w/undecided" "$bx_w/shallow" "$bx_w/log-c" "$bx_w/log-b"
+    fi
+    bx_n=; [ ! -s "$bx_w/clash" ] || IFS= read -r bx_n < "$bx_w/clash" || :
+    case "$bx_n" in ''|*[!0-9]*) ;; *)
+      bx_note="$bx_n file(s) of the branch claims-box were skipped (claims holds a folder with the file's name, or a file or a link where its folder is): what they hold is not counted above.";; esac
+  fi
+  # The index of claims, the chosen files of claims-box added to it, and one checkout of it all into the view.
+  [ ! -f "$TX/.git/index" ] || cp "$TX/.git/index" "$bx_w/index" || gitfail "Cannot copy the index of claims for the digest."
+  if [ -s "$bx_w/add" ] && ! GIT_INDEX_FILE=$bx_ix git -C "$TX" update-index --add --index-info < "$bx_w/add" 2> "$TXROOT/box-error"; then
+    rm -f "$bx_w/index"; [ ! -f "$TX/.git/index" ] || cp "$TX/.git/index" "$bx_w/index" || gitfail "Cannot copy the index of claims for the digest."
+    bx_note="the files of the branch claims-box could not be added for reading ($(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)): the token rows and black box files it holds are not counted above."
+  fi
+  if [ -f "$bx_w/index" ] && ! GIT_INDEX_FILE=$bx_ix git -C "$TX" -c core.symlinks=false checkout-index -a -f --prefix=../digest-view/ 2> "$TXROOT/box-error"; then
+    bx_note="some files could not be written for reading ($(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)): what they hold is not counted above."
+  fi
+  out=$(TX=$bx_view; print_digest) || rc=$?
+  # What other machines wrote is shown without its control characters (a task name of a token row reaches this text).
+  out=$(printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177')
+  [ -z "$bx_note" ] || out="$out"$'\n'"Tokens: $bx_note"
+  seen_print digest "$out"; return "$rc"
+}
