@@ -1,11 +1,13 @@
 # kit-a115
 Agent: kit-a115
 Started: 1797903868
-Events: 1
-Events-Since-Checkpoint: 1
+Events: 2
+Events-Since-Checkpoint: 2
 Checkpoints: 0
 Sessions: 1
 Last-Checkpoint: 0
 Human: JoahanMorales
 Last-Session: kit-a115-1797903867
-Updated: 1797903868
+Updated: 1797916990
+Machine: 89398
+Machine-Seen: 1797916990
