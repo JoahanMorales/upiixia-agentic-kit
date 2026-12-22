@@ -58,6 +58,10 @@ NOT_ON_WINDOWS = {
     "a_second_clone_shows_what_the_first_never_showed": STORY_REASON,
     "ten_acks_in_an_hour_are_three_commits": STORY_REASON,
     "two_clones_never_move_the_mark_backwards": STORY_REASON,
+    "a_mark_file_out_of_bounds_is_no_mark":
+        "the size is one `wc -c` and the length of a line one `read -n 201`, text and arithmetic in the same Bash code "
+        "on every system; its 1 MB timing and its read-only folder have no Windows form; the bound a file system "
+        "decides, a folder at the mark's path, is acked into on Windows by a_mark_that_cannot_be_kept_goes_to_claims",
     "offline_inbox_answers_from_the_clone":
         "it costs three unreachable fetches, each with 2 + 4 s of fresh_state's retry sleeps (lib/tx.sh, "
         "`sleep $((net_try * 2))`: the kit has no knob for them), 37 s on Windows; what it decides on is the exit "
@@ -109,13 +113,15 @@ class Box:
             self.say("note %d for the owner at src/one.txt" % (i + 1))
         self.git = {}
 
-    def prime(self, agent="agent-1"):
+    def prime(self, agent="agent-1", last=0, updated=None):
         """A mark of the identity on claims, written now (as an ack a moment ago left it; Last 0 keeps the numbers of
-        the cases written before the amend): the acks that follow within 20 minutes stay on the machine."""
-        d = self.r.scratch / (self.f.base.name + "-prime")
+        the cases written before the amend): the acks that follow within 20 minutes stay on the machine. `updated`:
+        another Updated line, as text ("": none)."""
+        self.primed = getattr(self, "primed", 0) + 1
+        d = self.r.scratch / ("%s-prime-%d" % (self.f.base.name, self.primed))
         self.r.g(self.f.base, "clone", "-q", "--branch", "claims", self.f.remote, d)
         (d / "inbox" / "read").mkdir(parents=True, exist_ok=True)
-        (d / "inbox" / "read" / (agent + ".md")).write_bytes(("Agent: %s\nLast: 0\nUpdated: %d\n" % (agent, self.clock)).encode())
+        (d / "inbox" / "read" / (agent + ".md")).write_bytes(("Agent: %s\nLast: %d\n%s" % (agent, last, "" if updated == "" else "Updated: %s\n" % (self.clock if updated is None else updated))).encode())
         self.r.g(d, "add", "-A")
         self.r.g(d, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "fixture: a mark on claims")
         self.r.g(d, "push", "-q", "origin", "HEAD:refs/heads/claims")
@@ -389,6 +395,15 @@ def a_new_identity_keeps_its_window_closed_after_a_local_ack(r):
     return "window closed"
 
 
+def one_note(out, why):
+    """One line on stderr, the kit's own, that says why the mark file counts as none; no raw error of the shell."""
+    raw = ("Permission denied", "Is a directory", "is a directory", "No such file", "line ", "syntax error")
+    lines = [l for l in out.stderr.splitlines() if l.strip()]
+    expect(len(lines) == 1 and lines[0].startswith("NOTE: ") and why in lines[0] and "counts as no mark" in lines[0],
+           "one line on stderr that says the mark file %s: %r" % (why, out.stderr))
+    expect(not [x for x in raw if x in out.stderr.replace("a line over", "")], "no raw error of the shell: " + out.stderr)
+
+
 def a_mark_that_cannot_be_kept_goes_to_claims(r):
     """No place to keep the mark on this machine (a git dir it cannot write): the ack is published as before."""
     b = Box(r, "mark-fallback")
@@ -397,11 +412,22 @@ def a_mark_that_cannot_be_kept_goes_to_claims(r):
     expect("INBOX_ACK up to #2" in out.stdout, out.stdout + out.stderr)
     expect("Last: 2" in b.on_claims("inbox/read/agent-1.md").splitlines(), "the ack went to claims: " + b.on_claims("inbox/read/agent-1.md"))
     expect("no new messages" in b.uak("inbox").stdout, "and is read from there")
-    return "published"
+    # Amend point 3, the part a file system decides (so Windows runs it): a FOLDER where the mark file should be. It
+    # counts as no mark, is said in one line, the ack goes to claims and nothing is put inside it (before: one
+    # agent-1.PID file per ack).
+    b.mark().parent.unlink()
+    b.mark().mkdir(parents=True)
+    b.say("a third at src/one.txt")
+    acked = b.uak("inbox", "--ack")
+    expect("INBOX_ACK up to #3" in acked.stdout and b.last() == 3, "with a folder at the mark's path the ack goes to claims: %s Last %d" % (acked.stdout, b.last()))
+    one_note(acked, "is a folder")
+    expect(b.mark().is_dir() and list(b.mark().iterdir()) == [] and sorted(x.name for x in b.mark().parent.iterdir()) == ["agent-1"],
+           "no stray file in or beside it: %r" % [x.name for x in b.mark().parent.rglob("*")])
+    return "published; a folder at the mark's path too"
 
 
 def offline_inbox_answers_from_the_clone(r):
-    b = Box(r, "mark-offline")
+    b = Box(r, "mark-offline", prime=False)   # the first ack ever, with nowhere to write it: it stays here, no error
     c = b.f.clones[0]
     r.g(c, "fetch", "-q", "origin")
     good = r.g(c, "config", "--get", "remote.origin.url").stdout.strip()
@@ -776,7 +802,16 @@ def ten_acks_in_an_hour_are_three_commits(r):
     expect(commits == [1, 0, 0, 0, 1, 0, 0, 0, 1, 0], "ten acks in one hour, 6 minutes apart: %r" % commits)
     expect(len([x for x in b.subjects() if x.startswith("uak: inbox")]) == 3, "three `uak: inbox` commits: %r" % b.subjects()[:12])
     expect(b.last() == 9 and "Last: 10" in b.mark_text().splitlines(), "claims is at most 20 minutes behind: %d, here %s" % (b.last(), b.mark_text()))
-    return "3 commits for 10 acks"
+    # A mark on claims whose Updated cannot be read, or is ahead of the clock, counts as old: the ack is written.
+    at = t0 + 9 * 360
+    for n, (what, updated) in enumerate((("is no number", "soon"), ("is ahead of the clock", str(at + 5000)), ("is missing", ""))):
+        b.prime(last=10 + n, updated=updated)
+        expect(("Updated" in b.on_claims("inbox/read/agent-1.md")) == bool(updated), "the fixture's mark: " + b.on_claims("inbox/read/agent-1.md"))
+        b.say("one more by name at src/one.txt", to="agent-1")
+        out = b.uak("inbox", "--ack", now=at + 10 + n)
+        expect(b.git["commit"] == 1 and b.last() == 11 + n, "a mark on claims whose Updated %s counts as old: %r, Last %d, %s" % (what, b.git, b.last(), out.stdout))
+        expect("Updated: %d" % (at + 10 + n) in b.on_claims("inbox/read/agent-1.md").splitlines(), "and is rewritten with the time of the ack")
+    return "3 commits for 10 acks; an unreadable Updated counts as old"
 
 
 def two_clones_never_move_the_mark_backwards(r):
@@ -816,12 +851,6 @@ def a_mark_file_out_of_bounds_is_no_mark(r):
     """Amend point 3: a folder at the mark's path, a file over 64 KB, a line over 200 characters. Each counts as no
     mark, says one line on stderr, leaves nothing beside it and shows no raw error of the shell."""
     b = Box(r, "mark-bounds")
-    raw = ("Permission denied", "Is a directory", "is a directory", "No such file", "line ", "syntax error")
-    def one_note(out, why):
-        lines = [l for l in out.stderr.splitlines() if l.strip()]
-        expect(len(lines) == 1 and lines[0].startswith("NOTE: ") and why in lines[0] and "counts as no mark" in lines[0],
-               "one line on stderr that says the mark file %s: %r" % (why, out.stderr))
-        expect(not [x for x in raw if x in out.stderr.replace("a line over", "")], "no raw error of the shell: " + out.stderr)
     b.uak("inbox", "--ack")
     good = b.mark_text()
     expect("Last: 2" in good.splitlines(), "a mark on the machine to start with: " + good)
@@ -841,32 +870,38 @@ def a_mark_file_out_of_bounds_is_no_mark(r):
     b.mark().write_text(good + filler[:65536 - len(good)], encoding="utf-8", newline="\n")
     within = b.uak("inbox")
     expect("no new messages" in within.stdout and within.stderr.strip() == "", "64 KB exactly is within the bound: " + within.stdout + within.stderr)
-    # A folder where the file should be: no mark, the ack goes to claims, nothing is put inside it.
+    # A folder where the file should be, read only (a_mark_that_cannot_be_kept_goes_to_claims acks into one).
     b.mark().unlink()
     b.mark().mkdir()
-    acked = b.uak("inbox", "--ack")
-    expect("INBOX_ACK up to #2" in acked.stdout and b.last() == 2, "with a folder at the mark's path the ack goes to claims: %s Last %d" % (acked.stdout, b.last()))
-    one_note(acked, "is a folder")
-    expect(b.mark().is_dir() and list(b.mark().iterdir()) == [] and sorted(x.name for x in b.mark().parent.iterdir()) == ["agent-1"],
-           "no stray file in or beside it: %r" % [x.name for x in b.mark().parent.rglob("*")])
+    shown = b.uak("inbox")
+    expect(unread(shown) == ["#1", "#2"], "a folder at the mark's path hides nothing: " + shown.stdout)
+    one_note(shown, "is a folder")
     b.mark().rmdir()
-    if WINDOWS:
-        return "a long line, 64 KB, a folder (Windows set: no file modes, no timing)"
-    # 1 MB (it took 19 s to read): no more than a second over the same call with no mark at all.
+    # 1 MB took 19 s to read. Four times that (so that reading it at all costs seconds, on any machine): no more than
+    # a second over the same call with no mark at all.
     started = time.monotonic()
     b.uak("inbox")
     plain = time.monotonic() - started
-    b.mark().write_text(good + filler * 14, encoding="utf-8", newline="\n")
+    b.mark().write_text(good + filler * 56, encoding="utf-8", newline="\n")
     started = time.monotonic()
     big = b.uak("inbox")
     took = time.monotonic() - started
     one_note(big, "is over 64 KB")
-    expect(took < plain + 1.0, "a 1 MB mark file costs under a second: %.2f s against %.2f s with no mark" % (took, plain))
+    expect(took < plain + 1.0, "a 4 MB mark file costs under a second: %.2f s against %.2f s with no mark" % (took, plain))
     # The next write of the identity removes an oversized file that names a mark: nothing stays behind.
     b.uak("heartbeat", "HACK-001")
     expect(not b.mark().exists(), "the oversized file is gone after the identity's next write")
     # A folder of marks that cannot be written (not as root: root writes anywhere): the ack goes to claims, silently.
     if hasattr(os, "geteuid") and os.geteuid() != 0:
+        b.uak("inbox", "--ack")
+        expect(b.mark().is_file(), "a mark on the machine again: %s" % b.mark())
+        b.mark().chmod(0)
+        try:
+            closed = b.uak("inbox")
+        finally:
+            b.mark().chmod(0o644)
+        expect(unread(closed) == ["#1", "#2"], "a mark file that cannot be read hides nothing: " + closed.stdout)
+        one_note(closed, "cannot be read")
         b.say("a third at src/one.txt")
         b.mark().parent.chmod(0o555)
         try:
@@ -875,8 +910,8 @@ def a_mark_file_out_of_bounds_is_no_mark(r):
             b.mark().parent.chmod(0o755)
         expect("INBOX_ACK up to #3" in locked.stdout and b.last() == 3, "a read-only folder of marks: the ack goes to claims: " + locked.stdout)
         expect(locked.stderr.strip() == "", "and no error of the shell reaches the terminal: " + locked.stderr)
-        expect(sorted(x.name for x in b.mark().parent.iterdir()) == [], "nothing is left in it")
-    return "a long line, 64 KB, a folder, 1 MB in %.2f s (%.2f s with no mark), a read-only folder" % (took, plain)
+        expect(sorted(x.name for x in b.mark().parent.iterdir()) == ["agent-1"], "nothing is put beside the older mark it could not remove: %r" % sorted(x.name for x in b.mark().parent.iterdir()))
+    return "a long line, 64 KB, a folder, 4 MB in %.2f s (%.2f s with no mark), a read-only folder" % (took, plain)
 
 
 TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older_mark_never_overwrites,
