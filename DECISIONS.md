@@ -475,3 +475,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797963568 | UAK-386 | Use the generator and the latest successful job logs, including retries. Keep other timing files unchanged. | Why: The previous entries missed the observed maxima. The new Windows plan fits the margin by two seconds.
 - 1797963583 | UAK-484 | Keep test_critic_after_base_merge unchanged while none of the three green matrices contains it. Recheck after main finishes. | Why: No timing may be invented. This test was added after the latest green main run.
 - 1797964574 | allow | JoahanMorales | test change: UAK-376 | Why: amend 2026-12-22 (a): a text holding the ANSI-C quote is never cleared by the first check; the 300-line here-document row moves from the cleared table to the read table, still allowed
+- 1797965227 | deadline abandoned/UAK-462.rejected/1797962114 | ABANDONED | UAK-462 abandoned: owner kit-a120 not seen for 95 min; Claim kept, nothing released.
