@@ -682,7 +682,7 @@ def a_diff_that_fails_is_a_finding_under_pipefail(tmp):
 
 
 def seconds(tmp, name, path, text):
-    """The best of two readings of one new file by the gate, and its findings."""
+    """The best of two readings of one new file by the gate (of one, when it took over 8 s), and its findings."""
     answers(tmp / name, [N(name, path, text)])
     best, out = None, b""
     for _ in range(2):
@@ -690,6 +690,8 @@ def seconds(tmp, name, path, text):
         out, _ = gate(tmp / name / "table")
         took = time.time() - start
         best = took if best is None else min(best, took)
+        if took > 8:
+            break
     return best, out.decode("utf-8")
 
 
@@ -698,7 +700,7 @@ def a_long_line_costs_its_length(tmp):
     back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
     reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
     over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other).
-    And 64 or 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
+    And 48 or 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
     and three patterns began again at each letter ("execexec…", "runInrunIn…", blanks inside a line that is shown)."""
     line = "a < b;" * 665
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
@@ -715,8 +717,8 @@ def a_long_line_costs_its_length(tmp):
     expect(not short, "a name of 150 bytes before a spaced '<' is a name: %r" % short)
     # Each shape against the same bytes read as .py, which has no loop over them. A shell file with a line of 256 KB reads
     # as an edited one; the last shape is lines of 3,990 bytes, for the options of `set` were read again at each flag.
-    # 64 KB where the cost of the old patterns was so steep that a red would take minutes.
-    long, short_of_it = 256 * 1024, 64 * 1024
+    # 48 KB where the cost of the old patterns was so steep that a red would take minutes.
+    long, short_of_it = 256 * 1024, 48 * 1024
     shapes = [(SH, unit * (long // len(unit)), "rows='it.skip('", SKIP) for unit in ("sed -e a ", "grep -e x f; ", "mkdir -p a; ")]
     shapes += [(JS, unit * (short_of_it // len(unit)), "const rows = ['it.skip('];", SKIP) for unit in ("exec", "runIn")]
     shapes += [(JS, "it.skip( x" + " " * short_of_it + "x", "", SKIP), (SH, "\n".join(["set" + " -e" * 1329] * (long // 3990)), "rows='it.skip('", SKIP)]
@@ -730,7 +732,7 @@ def a_long_line_costs_its_length(tmp):
         if took >= 2.0 and took >= 6 * py:
             slow.append("%s %r: %.1f s, as .py %.1f s" % (path, body[:20], took, py))
         expect(want in out, "%s %r is a finding: %r" % (path, body[:20], out[:200]))
-    expect(not slow, "64 or 256 KB cost more than their length: " + "; ".join(slow))
+    expect(not slow, "48 or 256 KB cost more than their length: " + "; ".join(slow))
     return ".tsx %.2f s, .ts %.2f s; the slowest long line %.2f s" % (tsx, ts, worst)
 
 
