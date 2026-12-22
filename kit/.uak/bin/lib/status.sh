@@ -999,4 +999,50 @@ rc_age_line() {
   if [ -n "${UAK_JSON_META:-}" ]; then printf 'claims_age\t%s\n' "$RC_AGE" >> "$UAK_JSON_META" 2>/dev/null || :
   else say "claims as of $RC_AGE s ago"; fi
 }
-digest_run() { local out= rc=0; ATTEMPT=1; fresh_state; out=$(print_digest) || rc=$?; seen_print digest "$out"; return "$rc"; }
+digest_run() {
+  local out= rc=0 bx_sha= bx_mode= bx_rest= bx_f= bx_n= bx_deep= bx_tc= bx_tb= bx_note=
+  ATTEMPT=1; fresh_state
+  # UAK-444: the token rows and the black box live on the branch claims-box (UAK-443); the older ones stay on claims.
+  # One more fetch, for the token line only: the token files of claims-box are laid next to those of claims (a file on
+  # both: the one committed last wins, claims-box when that cannot be told), and each black box file leaves its name
+  # (the line counts machines by it). A remote with no claims-box is no error. What is laid was written by other
+  # machines: plain names only, no symlink, no control character, no line over 1000 bytes.
+  if LC_ALL=C git -C "$TX" fetch -q --depth 1 origin "+refs/heads/claims-box:refs/uak/claims-box" 2> "$TXROOT/box-error"; then
+    bx_sha=$(git -C "$TX" rev-parse -q --verify "refs/uak/claims-box^{commit}" 2>/dev/null) || bx_sha=
+    [ -z "$bx_sha" ] || git -C "$TX" ls-tree -r "$bx_sha" -- tokens blackbox > "$TXROOT/box-files" 2>/dev/null || bx_sha=
+    [ -n "$bx_sha" ] || bx_note="the branch holds no readable commit"
+    while [ -n "$bx_sha" ] && IFS=' ' read -r bx_mode bx_rest; do
+      bx_f=${bx_rest#*$'\t'}; bx_n=${bx_f#*/}
+      case "$bx_mode" in 100644|100755) ;; *) continue;; esac
+      case "$bx_f" in *..*) continue;; tokens/?*.md|blackbox/?*.md) ;; *) continue;; esac
+      case "$bx_n" in *[!A-Za-z0-9._-]*) continue;; esac
+      if [ "${bx_f%%/*}" = blackbox ]; then
+        mkdir -p "$TX/blackbox"; [ -e "$TX/$bx_f" ] || : > "$TX/$bx_f"
+        continue
+      fi
+      if [ -e "$TX/$bx_f" ]; then
+        # On both branches: the fetches above are shallow, so the dates need the history, once.
+        if [ -z "$bx_deep" ]; then
+          bx_deep=no
+          ! LC_ALL=C git -C "$TX" fetch -q --depth 2147483647 origin "+refs/heads/claims:refs/uak/claims-full" "+refs/heads/claims-box:refs/uak/claims-box-full" 2>/dev/null || bx_deep=yes
+        fi
+        if [ "$bx_deep" = yes ]; then
+          bx_tc=$(git -C "$TX" log -1 --format=%ct refs/uak/claims-full -- "$bx_f" 2>/dev/null) || bx_tc=
+          bx_tb=$(git -C "$TX" log -1 --format=%ct refs/uak/claims-box-full -- "$bx_f" 2>/dev/null) || bx_tb=
+          case "$bx_tc" in ''|*[!0-9]*) bx_tc=0;; esac
+          case "$bx_tb" in ''|*[!0-9]*) bx_tc=0 bx_tb=0;; esac
+          [ "$bx_tc" -le "$bx_tb" ] || continue
+        fi
+      fi
+      mkdir -p "$TX/tokens"
+      git -C "$TX" show "$bx_sha:$bx_f" 2>/dev/null | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C cut -c1-1000 > "$TX/$bx_f"
+    done < "$TXROOT/box-files"
+  elif ! grep -qi "couldn't find remote ref" "$TXROOT/box-error"; then
+    bx_note=$(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)
+    [ -n "$bx_note" ] || bx_note="git fetch failed"
+  fi
+  out=$(print_digest) || rc=$?
+  [ -z "$bx_note" ] || out="$out
+Tokens: the branch claims-box could not be read ($bx_note): the token rows and black box files it holds are not counted above."
+  seen_print digest "$out"; return "$rc"
+}

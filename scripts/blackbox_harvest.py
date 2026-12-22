@@ -66,12 +66,48 @@ def contents(repo, path, ref=None):
 
 
 def kit_lines(repo):
-    """Kit lines of one repo: the max count per line over its sources (claims:blackbox/ and .uak/BLACKBOX.md)."""
+    """Kit lines of one repo: the max count per line over its sources (blackbox/ on claims and on claims-box, and .uak/BLACKBOX.md)."""
     # The same line may appear in claims and in an exported BLACKBOX.md: take the max count per source,
     # never the union (identical lines within one file are real repeats, e.g. 153 FREEZE refusals at Reap).
+    # UAK-444: the black box lives on the branch claims-box (UAK-443) and the older days stay on claims. Both are read;
+    # of a file on both (one machine and day) the one committed last counts, claims-box when the dates cannot be told.
+    global GH_ERROR
+    plain = re.compile(r"[A-Za-z0-9._-]+\.md")
+    clean = lambda text: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(text))
+    names, texts = {}, []
+    for ref in ("claims", "claims-box"):
+        GH_ERROR = ""
+        out = gh("api", f"repos/{repo}/contents/blackbox?ref={ref}")
+        try:
+            data = json.loads(out or "null")
+        except ValueError:
+            data = None
+        if not out and GH_ERROR and "HTTP 404" not in GH_ERROR:
+            # Not "no such branch or folder" (404): the branch could not be read. Say it, a silent zero would read as a clean repo.
+            print(f"{clean(repo)[:100]}: blackbox/ on {ref} could not be read ({clean(GH_ERROR)[:200]}): its lines are not counted", file=sys.stderr)
+        names[ref] = set()
+        if isinstance(data, dict) and data.get("content"):
+            texts.append(base64.b64decode(data["content"]).decode("utf-8", "replace"))
+        elif isinstance(data, list):
+            # A name comes from the API: only a plain file name is asked for again, never a path with `..` or a slash.
+            names[ref] = {i["name"] for i in data if isinstance(i, dict) and i.get("type") == "file"
+                          and isinstance(i.get("name"), str) and plain.fullmatch(i["name"]) and ".." not in i["name"]}
+
+    def committed(ref, name):
+        try:
+            return json.loads(gh("api", f"repos/{repo}/commits?path=blackbox/{name}&sha={ref}&per_page=1") or "[]")[0]["commit"]["committer"]["date"]
+        except (ValueError, LookupError, TypeError):
+            return None
+    for name in sorted(names["claims"] & names["claims-box"]):
+        old, new = committed("claims", name), committed("claims-box", name)
+        names["claims" if not (isinstance(old, str) and isinstance(new, str) and old > new) else "claims-box"].discard(name)
+    for ref in ("claims", "claims-box"):
+        for name in sorted(names[ref]):
+            texts += contents(repo, f"blackbox/{name}", ref)
     best = collections.Counter()
-    for text in contents(repo, "blackbox", "claims") + contents(repo, ".uak/BLACKBOX.md"):
-        here = collections.Counter(l.strip() for l in text.splitlines() if LINE.match(l.strip()))
+    for text in texts + contents(repo, ".uak/BLACKBOX.md"):
+        # A line over 4,000 characters is no kit line (the kit cuts what it writes); control characters never reach the report.
+        here = collections.Counter(clean(l.strip()) for l in text.splitlines() if len(l) <= 4000 and LINE.match(l.strip()))
         for line, n in here.items():
             best[line] = max(best[line], n)
     return best

@@ -117,21 +117,77 @@ def snapshot(root, claims_dir=None):
     tmp = Path(tempfile.mkdtemp(prefix="uak-dash-"))
     # Before the first claim there is no claims branch: the page shows the backlog, all AVAILABLE.
     # Why: `uak dash` right after /uak-plan failed with "couldn't find remote ref refs/heads/claims".
-    has_claims = run_git("ls-remote", "--exit-code", "--heads", remote, "claims", cwd=root).returncode == 0
+    # UAK-444: the black box, the ledger rows and the token rows live on the branch claims-box (UAK-443), and the older
+    # ones stay on claims. One ls-remote names both branches and one fetch brings both; a missing claims-box is no error.
+    def one_line(raw):
+        text = raw.decode("utf-8", "replace") if isinstance(raw, bytes) else str(raw)
+        return re.sub(r"[\x00-\x1f\x7f-\x9f]+", " ", text).strip()[:300]
+
+    heads = run_git("ls-remote", "--heads", remote, "claims", "claims-box", cwd=root)
+    if heads.returncode != 0:
+        # The remote did not answer: say so, never show an empty project as if nothing had happened.
+        raise RuntimeError("cannot read the branches of %s: %s" % (one_line(remote), one_line(heads.stderr) or "git ls-remote failed"))
+    found = {line.split("\t", 1)[1].strip() for line in heads.stdout.decode("utf-8", "replace").split("\n") if "\t" in line}
+    has_claims, has_box = "refs/heads/claims" in found, "refs/heads/claims-box" in found
+    refs = (["+refs/heads/claims:refs/uak/dash-claims"] if has_claims else []) + (["+refs/heads/claims-box:refs/uak/dash-box"] if has_box else [])
+    if refs:
+        got = run_git("fetch", "-q", remote, *refs, cwd=root)
+        if got.returncode != 0:
+            raise RuntimeError("cannot fetch %s from %s: %s" % (" and ".join(r.split(":")[0][12:] for r in refs), one_line(remote), one_line(got.stderr) or "git fetch failed"))
+
+    def members(ref, branch):
+        got = run_git("archive", ref, cwd=root)
+        if got.returncode != 0:
+            raise RuntimeError("cannot read the branch %s: %s" % (branch, one_line(got.stderr) or "git archive failed"))
+        try:
+            t = tarfile.open(fileobj=io.BytesIO(got.stdout))
+        except tarfile.TarError as exc:
+            raise RuntimeError("cannot read the branch %s: %s" % (branch, one_line(exc))) from None
+        # Plain files and directories only: a symlink on claims could point the page at any local file.
+        return t, [m for m in t.getmembers() if not m.name.startswith("/") and ".." not in Path(m.name).parts and (m.isfile() or m.isdir())]
+
+    def lay(t, m):
+        # filter="data" where tarfile has it (3.12+, backports): no DeprecationWarning on stderr, and the
+        # extraction refuses what the check above already skips. Why (QA round C, 2026-11-14, C-11).
+        if hasattr(tarfile, "data_filter"):
+            t.extract(m, tmp, filter="data")
+        else:
+            t.extract(m, tmp)
+
     if has_claims:
-        git("fetch", "-q", remote, "+refs/heads/claims:refs/uak/dash-claims", cwd=root)
-        data = git("archive", "refs/uak/dash-claims", cwd=root)
-        with tarfile.open(fileobj=io.BytesIO(data)) as t:
-            for m in t.getmembers():
-                # Plain files and directories only: a symlink on claims could point the page at any local file.
-                if m.name.startswith("/") or ".." in Path(m.name).parts or not (m.isfile() or m.isdir()):
-                    continue
-                # filter="data" where tarfile has it (3.12+, backports): no DeprecationWarning on stderr, and the
-                # extraction refuses what the check above already skips. Why (QA round C, 2026-11-14, C-11).
-                if hasattr(tarfile, "data_filter"):
-                    t.extract(m, tmp, filter="data")
-                else:
-                    t.extract(m, tmp)
+        t, ms = members("refs/uak/dash-claims", "claims")
+        with t:
+            for m in ms:
+                lay(t, m)
+    if has_box:
+        # Of claims-box only what lives there: files right under blackbox/, metrics/ and tokens/ whose name is a plain
+        # one. A task record, a message or a path with `..` on that branch never reaches the readers.
+        plain = re.compile(r"(?:(?:blackbox|tokens)/[A-Za-z0-9._-]+\.md|metrics/[A-Za-z0-9._-]+\.tsv)")
+        t, ms = members("refs/uak/dash-box", "claims-box")
+        with t:
+            ms = [m for m in ms if m.isfile() and plain.fullmatch(m.name) and ".." not in m.name]
+            both = [m.name for m in ms if (tmp / m.name).is_file()]
+            keep = set()
+            if both:
+                # A file of one machine and day on both branches: the one committed last wins; claims-box when the dates
+                # are equal or cannot be read. Two git processes whatever the number of files or lines.
+                def stamps(ref):
+                    out, when = {}, ""
+                    try:
+                        got = run_git("log", "--format=%x00%ct", "--name-only", ref, "--", *(both if len(both) <= 50 else ["blackbox", "metrics", "tokens"]), cwd=root)
+                    except RuntimeError:
+                        return out
+                    for line in (got.stdout.decode("utf-8", "replace").split("\n") if got.returncode == 0 else []):
+                        if line.startswith("\0"):
+                            when = line[1:].strip()
+                        elif line and when.isdigit():
+                            out.setdefault(line, int(when))
+                    return out
+                old, new = stamps("refs/uak/dash-claims"), stamps("refs/uak/dash-box")
+                keep = {n for n in both if n in old and n in new and old[n] > new[n]}
+            for m in ms:
+                if m.name not in keep:
+                    lay(t, m)
     # TASKS.md and PROJECT.md of the base branch in one git process (UAK-147: the leases are read from the base's PROJECT.md, as status and board do).
     names = ["refs/uak/dash-base:.uak/TASKS.md", "refs/uak/dash-base:.uak/PROJECT.md"]
     blob = run_git("cat-file", "--batch", cwd=root, input="\n".join(names).encode() + b"\n").stdout
