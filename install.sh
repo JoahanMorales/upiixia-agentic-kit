@@ -219,12 +219,9 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   # shell without job control sets to "ignored" for a background command, and the two signals Python ignores, are default
   # again for it, as under `set -m`. With no such Python (lib/adopt.sh then refuses at once) and on Git Bash it is a plain
   # background command of the installer's own group, which writes as the installer does; a stop then ends its shell alone.
-  adopt_py=
-  if [ -n "$uc_grp" ]; then
-    for a in python3 python; do
-      if "$a" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1; then adopt_py=$a; break; fi
-    done
-  fi
+  adopt_py=$([ -z "$uc_grp" ] || for a in python3 python; do
+    if "$a" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1; then printf '%s' "$a"; break; fi
+  done)
   if [ -n "$adopt_py" ]; then
     "$adopt_py" -I -c 'if 1:
       import os, signal, sys
