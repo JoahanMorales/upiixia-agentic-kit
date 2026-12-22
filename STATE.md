@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797933409
+Updated: 1797933868
 AVAILABLE: (94; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-363 UAK-376 UAK-381 UAK-382 UAK-397 UAK-400 UAK-435 UAK-442 UAK-444 UAK-449 UAK-453 UAK-470 UAK-477 
 BLOCKED: -
@@ -33,11 +33,11 @@ UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797928918 | UAK-435 | Keep agent limits in the Claude sources and regenerate all harnesses | Why: The other agent definitions are generated.
 - 1797928931 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797929545 | UAK-470 | Exclude existing credential files from copy-in and proposed diffs, even if Git ignores them | Why: A patch may reproduce a secret on its deleted lines, eve
 - 1797931702 | allow | JoahanMorales | test change: UAK-480 | Why: two lines of Run.breaker now read a breaker verdict from the task own line instead of a word anywhere in stdout; 
 - 1797932084 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-444 | Why: scope or criteria fixed before review
+- 1797933868 | allow | JoahanMorales | test change: UAK-477 | Why: one line of twin_of: the copy leaves out git lock files and tolerates a git-dir file that vanishes; the task is t
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
