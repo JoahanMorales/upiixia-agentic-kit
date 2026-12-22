@@ -503,3 +503,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797977913 | UAK-461 | Leave existing tests unchanged and wait for the owner rule clarification requested in message 1975. | Why: UAK_SHARED_RES includes status.sh and wait.sh, but check_owners does not refuse these entries. The literal acceptance conflicts with the unchanged clean plan regression.
 - 1797977947 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797979875 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797981258 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
