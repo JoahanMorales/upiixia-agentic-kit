@@ -427,7 +427,8 @@ def a_nul_in_uak_env_is_a_bad_character(f):
         ("two in one line", b"UAK_AGENT=a\x00\x00b\nUAK_TASK=\x00c\x00\n", agent + said % b"UAK_TASK"),
         ("in a line skipped anyway", b"UAK_AGENT=a b\x00\n", agent),
         ("before a CR LF", b"UAK_AGENT=a\x00\r\nUAK_SESSION=s\x00\r\n", agent + said % b"UAK_SESSION"),
-        ("then a good line", b"UAK_AGENT=bad\x00\nUAK_AGENT=zed\n", agent + used),
+        # (the skipped lines are said after the file is read: test many_skipped_lines_are_counted)
+        ("then a good line", b"UAK_AGENT=bad\x00\nUAK_AGENT=zed\n", used + agent),
         ("a good line, then one", b"UAK_AGENT=zed\nUAK_AGENT=bad\x00\n", used + agent),
         ("64 KB, at the end", pad + b"UAK_AGENT=zed\x00", agent),
         ("64 KB, at the start", b"\x00\n" + pad + b"UAK_AGENT=zed\n", used),
