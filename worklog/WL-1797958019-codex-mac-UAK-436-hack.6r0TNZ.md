@@ -11,3 +11,4 @@
 ## History
 - 1797958019 | CLAIMED | codex-mac | claim; next: Check the CLI rows against the JSON command list, wt review usage and up session normalization.; lessons shown #31,#30,#27,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797963556 | CLAIMED | codex-mac | checkpoint; next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-436-51feebf34-isolated records. Open a draft after green and verify CI before sending to Fable. | Harness: codex | Model: gpt-6.3-astra
+- 1797972648 | CLAIMED | codex-mac | heartbeat; lease until 1797987048 | Harness: codex | Model: gpt-6.3-astra
