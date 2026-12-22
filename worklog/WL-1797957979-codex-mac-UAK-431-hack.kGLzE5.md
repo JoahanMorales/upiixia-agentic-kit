@@ -11,3 +11,4 @@
 ## History
 - 1797957979 | CLAIMED | codex-mac | claim; next: Reuse the Python 3.8 scanner on all Codex proof scripts and prove a Python 3.10-only call is rejected in a disposable copy.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797963345 | CLAIMED | codex-mac | checkpoint; next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-431-e57525f0f-isolated records. Open a draft after green and verify CI before sending to Fable. | Harness: codex | Model: gpt-6.3-astra
+- 1797972638 | CLAIMED | codex-mac | heartbeat; lease until 1797987038 | Harness: codex | Model: gpt-6.3-astra
