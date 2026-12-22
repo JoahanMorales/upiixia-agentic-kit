@@ -471,7 +471,9 @@ fi
 # gate looks for a file, so does this), --list, and the gate's own call (it never passes --affected): nothing here runs.
 if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$mode" = light ]; } && [ -f .uak/bin/smoke-project ]; then
   # Every name here is given its value once (the region reader counts a name given twice at the top of a file).
-  ap_top=$(git rev-parse --show-toplevel 2>/dev/null || :)
+  # As `pwd` writes it, not as Git does: on Git Bash Git answers C:/…, and its colon splits PATH in two (the gate's
+  # own root is a `pwd -P` too).
+  ap_top=$(git rev-parse --show-toplevel >/dev/null 2>&1 && cd "$(git rev-parse --show-toplevel)" 2>/dev/null && pwd -P || :)
   ap_git=$([ -n "$ap_top" ] && cd "$ap_top" && cd "$(git rev-parse --git-common-dir 2>/dev/null)" 2>/dev/null && pwd -P || :)
   ap_main=$([ -n "$ap_git" ] && cd "$ap_git/.." 2>/dev/null && pwd -P || :)
   ap_tip=$([ -n "$ap_top" ] && git -C "$ap_top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || :)
