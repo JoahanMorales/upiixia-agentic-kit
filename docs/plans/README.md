@@ -184,4 +184,18 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-456-claims-diff.md`](v71-amend-456-claims-diff.md) | Amend: UAK-456 also holds `scripts/claims_diff.py#normalize` | written 2026-12-21 |
 | [`v71-amend-453-claims-diff.md`](v71-amend-453-claims-diff.md) | Amend: UAK-453 also holds `scripts/claims_diff.py#compare` | written 2026-12-21 |
 | [`v71-amend-387-whole-file.md`](v71-amend-387-whole-file.md) | Amend: UAK-387 holds the whole dispatcher file | written 2026-12-21 |
-| [`v71-followups.md`](v71-followups.md) | v7.1 follow-ups: black box wording, guard bound, `\u` escapes, quoted paths, installer fetch bound, flaky tests (UAK-471..484) | written 2026-12-21, not published |
+| [`v71-amend-351-window.md`](v71-amend-351-window.md) | v7.1 amend: UAK-351, the 10 s window and "at most 10 s later" read together | written 2026-12-21/22 |
+| [`v71-amend-376-plain-rule.md`](v71-amend-376-plain-rule.md) | v7.1 amend: UAK-376 is the plain rule: a place written out in a word | written 2026-12-21/22 |
+| [`v71-amend-382-no-counts.md`](v71-amend-382-no-counts.md) | v7.1 amend: UAK-382 keeps no count at all, reads positions in shell and JS, and fits a re-run on Windows | written 2026-12-21/22 |
+| [`v71-amend-387-identity.md`](v71-amend-387-identity.md) | v7.1 amend: UAK-387 also holds `lib/core.sh#identity` | written 2026-12-21/22 |
+| [`v71-amend-400-run-strings.md`](v71-amend-400-run-strings.md) | v7.1 amend: UAK-400, a string that is run is not data | written 2026-12-21/22 |
+| [`v71-amend-442-claims-diff.md`](v71-amend-442-claims-diff.md) | v7.1 amend: UAK-442 also holds `scripts/claims_diff.py#run` and a new `inbox_mark_pending` | written 2026-12-21/22 |
+| [`v71-amend-442-read-side.md`](v71-amend-442-read-side.md) | v7.1 amend: UAK-442 also holds the functions that read the mark | written 2026-12-21/22 |
+| [`v71-amend-453-on-base.md`](v71-amend-453-on-base.md) | v7.1 amend: UAK-453 prints a command only where it cannot record the wrong thing | written 2026-12-21/22 |
+| [`v71-amend-456-handover.md`](v71-amend-456-handover.md) | v7.1 amend: UAK-456, a handover moves no machine, ways out that work, bounded exemptions | written 2026-12-21/22 |
+| [`v71-amend-462-update-check.md`](v71-amend-462-update-check.md) | v7.1 amend: UAK-462, three checks, no product adapter, nothing changed, the whole installer file | written 2026-12-21/22 |
+| [`v71-amend-330-no-guard.md`](v71-amend-330-no-guard.md) | v7.1 amend: UAK-330 does not hold the guard | written 2026-12-22 |
+| [`v71-amend-381-whole-file.md`](v71-amend-381-whole-file.md) | v7.1 amend: UAK-381 holds the whole file trailers.sh | written 2026-12-22 |
+| [`v71-amend-382-limit.md`](v71-amend-382-limit.md) | v7.1 amend: UAK-382, the limit of the second reading, said | written 2026-12-22 |
+| [`v71-amend-444-one-more-fetch.md`](v71-amend-444-one-more-fetch.md) | v7.1 amend: UAK-444, the digest may make one more fetch for the box branch | written 2026-12-22 |
+| [`v71-followups.md`](v71-followups.md) | v7.1 follow-ups: black box wording, guard bound, `\u` escapes, quoted paths, installer fetch bound, flaky tests (UAK-471..484) | published 2026-12-22 |
