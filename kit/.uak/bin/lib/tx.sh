@@ -240,13 +240,16 @@ identity_case_check() {
   # publish: cksum of the host name modulo 100000) and `Machine-Seen:` in meta/agents/NAME.md; a write as that name from
   # another number while Machine-Seen is within Presence-Seconds is refused here, before the command's mutation. Why
   # (autopsy of 2026-12-16): one reviewer name worked from two machines in the same hours, a merge included. Never
-  # refused: a human's own name, a CI runner (each run is a new host name; it writes no Machine either), `scheduler` and
-  # `github` (the tick workflow's names), a stamp a whole window in the future, and this checkout under an earlier host
-  # name. `identity_case_check machine` only sets id_machine and id_machines (the numbers this checkout ran as), from
+  # refused: a human's own name, a stamp a whole window in the future, this checkout under an earlier host name, a CI
+  # runner (`CI` or `GITHUB_ACTIONS` exactly `true`: each run is a new host name; it writes no Machine either) and the
+  # writes the kit itself makes as `scheduler` (`tick`, also with no identity, and `pr-sync` with none) or `github`
+  # (`pr-sync` in the tick workflow). Any other command under those two names (a claim, a done, a review), and a near
+  # name (`scheduler-2`), is an agent's write like any other.
+  # `identity_case_check machine` only sets id_machine and id_machines (the numbers this checkout ran as), from
   # <common git dir>/uak-machine ("NUMBER HOSTNAME" per line, local, never on claims): hostname and cksum run once per
   # checkout and host name, not once per transaction, and a renamed machine (a laptop named by the network it joins, a
   # container started again over the same checkout) is still this machine.
-  local other= l= n= gd= seen= win= age=
+  local other= l= n= gd= seen= win= age= wait=
   if [ "${1:-}" = machine ]; then
     [ -z "${id_machine:-}" ] || return 0
     id_machine= id_machines=' '
@@ -282,7 +285,7 @@ identity_case_check() {
   other=$(git -C "$TX" ls-tree --name-only HEAD meta/agents/ 2>/dev/null | sed 's#^meta/agents/##; s#\.md$##' |
     awk -v me="$AGENT" 'tolower($0) == tolower(me) && $0 != me { print; exit }')
   [ -z "$other" ] || conflict "Identity $AGENT differs from $other only in case; on macOS and Windows they are one file. Use $other (UAK_AGENT=$other)."
-  case "$AGENT" in scheduler|github) return 0;; esac
+  case "$AGENT:$CMD" in scheduler:tick|scheduler:pr-sync|github:pr-sync) return 0;; esac
   [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] || return 0
   # Builtins only until a name is seen within the window: most writes compare nothing and ask no host name.
   coord_rv "$TX/meta/agents/$AGENT.md" Machine; other=$coord_r
@@ -294,11 +297,24 @@ identity_case_check() {
   age=$((NOW - 10#$seen)); win=$((10#$win))
   # Another machine's clock can be ahead: a stamp less than a window ahead counts as seen now, one further is not "seen".
   [ "$age" -gt "-$win" ] && [ "$age" -lt "$win" ] || return 0
+  # The wait a person can act on is the window plus the skew (a stamp 5 min ahead frees the name in 35 min, not 30).
+  wait=$(((win - age + 59) / 60))
   [ "$age" -ge 0 ] || age=0
   identity_case_check machine
   [ -n "$id_machine" ] && [ "$id_machine" != "$((10#$other))" ] || return 0
   case "${id_machines:-}" in *" $((10#$other)) "*) return 0;; esac
-  conflict "$AGENT is active on another machine (seen $((age / 60)) min ago): take your own name (UAK_AGENT=$AGENT-2 or git config uak.name PREFIX), or wait $(((win - age + 59) / 60)) min. Machine $((10#$other)) wrote last; this one is $id_machine."
+  # The ways out named are the ones that work to the letter from where this ran (review of 2026-12-21: in a task
+  # worktree .uak-env names the agent and wins over the shell, so the prefix printed there gave the same refusal, and
+  # `git config uak.name` only sets the prefix of names `wt new` picks). The name offered is the first free on claims.
+  n=2; while [ -e "$TX/meta/agents/$AGENT-$n.md" ] && [ "$n" -lt 99 ]; do n=$((n + 1)); done
+  other="Machine $((10#$other)) wrote last; this one is $id_machine."
+  if [ -f "$ROOT/.uak-env" ]; then
+    while IFS= read -r l || [ -n "$l" ]; do
+      case "${l%$'\r'}" in UAK_AGENT=*[!A-Za-z0-9_.-]*|UAK_AGENT=) ;; UAK_AGENT=*) gd=named;; esac
+    done < "$ROOT/.uak-env"
+  fi
+  [ "$gd" != named ] || conflict "$AGENT is active on another machine (seen $((age / 60)) min ago): wait $wait min (longer if that machine writes again). This worktree's .uak-env names its agent, and UAK_AGENT= in front of a command does not replace it; for new work under a name of your own: bash .uak/bin/wt new ID --agent $AGENT-$n (ID: a free task). $other"
+  conflict "$AGENT is active on another machine (seen $((age / 60)) min ago): wait $wait min (longer if that machine writes again), or, for new work under a name of your own, put UAK_AGENT=$AGENT-$n in front of the command. $other"
 }
 mutate() {
   coord_init
