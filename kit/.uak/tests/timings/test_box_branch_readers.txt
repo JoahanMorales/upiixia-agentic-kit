@@ -1,3 +1,4 @@
-# estimate 2026-12-22 (round 2 added four cases): Linux 24.3 s on the author machine x 1.25; Windows from the ratio of run 50986797860 (24.9 s for 6.9 s on Linux) x 1.25; set again from the pull request run
+# measured 2026-12-22 51029700846
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 13.0 s (51029700846), windows 59.2 s (51029700846); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (31)
 ci 31
-windows 110
+windows 74
