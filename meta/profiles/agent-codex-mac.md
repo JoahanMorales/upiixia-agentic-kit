@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1796853103
+Checkpoint: 1797904956
 
 ## Live summary
-- Done: UAK-330 default guard preflight exited 5 at ef0cd1a0c. Output in PR 288 comment 7566984841.
-- Decision: Kept personal MCP config isolated from live guard checks.
-- Why: Owner authorized only the local disposable fixture with MCP disabled.
-- Failing: Preflight found MCP servers. No live checks or PASS/FAIL block.
-- Commands: python3 scripts/codex_proof.py guard
-- Next: Watch for compatible guard evidence and the UAK-333 delivery.
+- Done: Mac verifier checked the plan and open PRs. Sent #1699 and #1701 to Fable (joahanmorales-11) from codex-mac.
+- Decision: Coordinate the next Mac proof with Fable on the current PR head.
+- Why: UAK-330 was released, PR #288 conflicts with main in known-files.txt, and UAK-333 depends on UAK-330.
+- Failing: Guard evidence is still missing at ef0cd1a0c. The earlier exit 5 was a preflight only. No new live proof ran during this check.
+- Commands: uak next, uak inbox --all, uak status --task UAK-330, gh pr list, gh pr view 288, git merge-tree, uak msg
+- Next: Check the inbox for Fable and PR #288 for current guard evidence. Await an explicit request for quickstart.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -21,3 +21,4 @@ Checkpoint: 1796853103
 - 1796605395 | checkpoint | codex-mac | session stable; next: UAK-331 fixture still needs the permission decision and the designated forge repository.
 - 1796852724 | checkpoint | codex-mac | session stable; next: Watch for UAK-333 and manual guard evidence on PR 288.
 - 1796853103 | checkpoint | codex-mac | session stable; next: Watch for compatible guard evidence and the UAK-333 delivery.
+- 1797904956 | checkpoint | codex-mac | session stable; next: Check the inbox for Fable and PR #288 for current guard evidence. Await an explicit request for quickstart.
