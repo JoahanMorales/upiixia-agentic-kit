@@ -71,6 +71,18 @@ def value(text, key):
     return found[0] if found else None
 
 
+def rewrite(r, f, name, change):
+    """The agent file of `name` on claims, rewritten by `change` in a raw push (a damaged or hand-edited record)."""
+    with LOCK:
+        rewrite.n = getattr(rewrite, "n", 0) + 1
+        clone = f.base / ("raw-%d" % rewrite.n)
+    r.g(f.base, "clone", "-q", "-b", "claims", f.remote, clone)
+    path = clone / "meta" / "agents" / (name + ".md")
+    path.write_bytes(change(path.read_bytes().decode("utf-8")).encode("utf-8"))
+    r.g(clone, "-c", "user.name=raw", "-c", "user.email=raw@example.invalid", "commit", "-qam", "raw")
+    r.g(clone, "push", "-q", "origin", "claims")
+
+
 def tip(f):
     return f.r.g(f.remote, "rev-parse", "refs/heads/claims").stdout.strip()
 
@@ -200,6 +212,11 @@ def the_same_machine_is_never_refused(r):
     f = r.fixture("m-same", paths=TASKS, count=2)
     a = number(r, ALPHA)
     claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    # The two lines are on claims after a write from a person's machine, each once, last in the file
+    # (scripts/claims_diff.py leaves exactly these two shapes out of its comparison: here is where they are held).
+    text = agent_file(f, "ana-1")
+    expect(text.endswith("\nMachine: %s\nMachine-Seen: %d\n" % (a, T0)) and text.count("Machine") == 2,
+           "a write from a developer machine: expected: the file to end with Machine: %s and Machine-Seen: %d, got:\n%s" % (a, T0, text))
     uak(r, f.clones[1], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 3)
     uak(r, f.clones[1], ALPHA, "ana-1", "log", "HACK-001", "from a second checkout", now=T0 + 6, UAK_SESSION="another-session")
     expect(value(agent_file(f, "ana-1"), "Machine") == a, "one machine, one number: %s" % agent_file(f, "ana-1"))
@@ -218,6 +235,27 @@ def the_same_machine_is_never_refused(r):
     # A damaged memory, and a Machine line that is not a number, refuse nobody and break nothing.
     memory.write_text("not a number\n\n%s\n99999999999999999999 x\n" % ("7" * 40), encoding="utf-8")
     uak(r, f.worktrees[0], "renamedxq", "ana-1", "heartbeat", "HACK-001", now=T0 + 80)
+    # A record that says a machine without a time, or with words for either, was not "seen": the write passes and
+    # leaves both lines whole. A time with a leading zero is still a time (never read as octal): refused, not broken.
+    for n, (old, new) in enumerate(((r"Machine-Seen: [0-9]+\n", ""), (r"Machine-Seen: [0-9]+", "Machine-Seen: soon"),
+                                    (r"Machine: [0-9]+", "Machine: elsewhere"), (r"Machine: [0-9]+", "Machine: 1234567"))):
+        now = T0 + 100 + 10 * n
+        # The machine that wrote last writes again, its record is damaged, and the OTHER machine writes 5 s later.
+        sides = [(f.worktrees[0], "renamedxq", renamed), (f.clones[1], ALPHA, a)]
+        (here, host, mine), (there, other_host, theirs) = sides[n % 2], sides[1 - n % 2]
+        uak(r, here, host, "ana-1", "heartbeat", "HACK-001", now=now)
+        expect(agent_file(f, "ana-1").endswith("\nMachine: %s\nMachine-Seen: %d\n" % (mine, now)), "row %d starts whole: %s" % (n, agent_file(f, "ana-1")))
+        rewrite(r, f, "ana-1", lambda text: re.sub(old, new, text))
+        expect(not re.search(r"(?m)^Machine: %s\nMachine-Seen: [0-9]+$" % mine, agent_file(f, "ana-1")), "the record is damaged for this row: %s" % agent_file(f, "ana-1"))
+        uak(r, there, other_host, "ana-1", "heartbeat", "HACK-001", now=now + 5)
+        text = agent_file(f, "ana-1")
+        expect(text.endswith("\nMachine: %s\nMachine-Seen: %d\n" % (theirs, now + 5)) and text.count("Machine") == 2, "row %d: the next write leaves both lines whole: %s" % (n, text))
+    rewrite(r, f, "ana-1", lambda text: re.sub(r"Machine-Seen: ([0-9]+)", r"Machine-Seen: 0\1", text))
+    out = uak(r, f.worktrees[0], "otherxq", "ana-1", "heartbeat", "HACK-001", now=T0 + 138, HOSTNAME="otherxq", allowed=None)
+    expect(out.returncode == 0, "the same checkout under a third name passes: %d %s" % (out.returncode, out.stderr[-300:]))
+    rewrite(r, f, "ana-1", lambda text: re.sub(r"Machine-Seen: ([0-9]+)", "Machine-Seen: 0%d" % (T0 + 138), text))
+    out = uak(r, f.clones[1], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 198, allowed=None)
+    expect(out.returncode == 3 and "(seen 1 min ago)" in out.stderr and "wait 29 min" in out.stderr, "a time written with a leading zero: expected: refused, seen 1 min ago, got: %d %s" % (out.returncode, out.stderr[-400:]))
     return "a second checkout, another session and a renamed machine pass"
 
 
@@ -232,6 +270,19 @@ def ci_runners_and_service_names_are_never_refused(r):
         text = agent_file(f, "ana-1")
         expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0), "%s=true: the runner left the name's machine as it was: %s" % (var, text))
     uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 20)
+    # A name that only ever wrote from runners has no Machine line at all; the same commands from a person's machine
+    # write both (so the lines' absence under CI is the runner's doing, not a write that records nothing).
+    g = r.fixture("m-ci-only", paths=TASKS, count=2)
+    claim(r, g, 0, "runner0xq", "bot-1", "HACK-001", T0, CI="true")
+    uak(r, g.worktrees[0], "runner1xq", "bot-1", "heartbeat", "HACK-001", now=T0 + 5, GITHUB_ACTIONS="true")
+    text = agent_file(g, "bot-1")
+    expect(value(text, "Events") == "2" and "Machine" not in text, "two writes from runners: expected: 2 events and no Machine line, got:\n%s" % text)
+    expect(not (g.clones[0] / ".git" / "uak-machine").exists(), "a runner asks no host name and keeps no memory")
+    claim(r, g, 1, ALPHA, "dev-1", "HACK-002", T0 + 10)
+    text = agent_file(g, "dev-1")
+    expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 10), "the same claim from a developer machine writes both lines: %s" % text)
+    # CI must say true: any other value is a person's machine.
+    uak(r, g.clones[0], BETA, "dev-1", "heartbeat", "HACK-002", now=T0 + 20, allowed=(3,), CI="false", GITHUB_ACTIONS="0")
     for n, name in enumerate(("scheduler", "github")):
         task = "HACK-00%d" % (n + 2)
         claim(r, f, n + 1, ALPHA, name, task, T0 + 30)
