@@ -1444,7 +1444,10 @@ _HIDDEN_MORE = [("cat ~/.s" + B + "sh/id_rsa", "~/.ssh/"), ("cat ~/.ne'tr'c", "~
                 ("cat ~/.s's'h/id_" + B + "rsa", "~/.ssh/")]
 _AFTER_AN_APOSTROPHE = [(a + c, w) for a in _APOSTROPHES for c, w in _HIDDEN] + [
     (_APOSTROPHES[i % len(_APOSTROPHES)] + c, w) for i, (c, w) in enumerate(_HIDDEN_MORE)] + [
-    ("cat ~/$'" + B + "056netrc'", "~/.netrc"), ("echo $'a' && cat ~/.n" + B + "etrc", "~/.netrc")]
+    ("cat ~/$'" + B + "056netrc'", "~/.netrc"), ("echo $'a' && cat ~/.n" + B + "etrc", "~/.netrc"),
+    # The rules read a command with each quoted text of 3+ words dropped: dropped from the middle of a word, the rule
+    # reads the two halves joined, so the first check looks in that text too (it cleared this one, the rule refused it).
+    ("cat ~/.ne\"a b c\"trc", "~/.netrc")]
 _AFTER_AN_APOSTROPHE_PASS = [(c, "allow") for c in [
     "# don't" + NL + "cat ~/notes.txt",
     "echo x # it's" + NL + "test -f ~/.n" + B + "etrc",
