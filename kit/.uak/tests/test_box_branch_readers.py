@@ -52,13 +52,13 @@ CLAIMS_1 = {"blackbox/2026-12-01-11111.md": "\n".join(D1) + "\n", "blackbox/2026
 BOX = {"blackbox/2026-12-02-11111.md": "\n".join(NEW2) + "\n", "blackbox/2026-12-03-33333.md": "\n".join(STALE3) + "\n",
        "blackbox/2026-12-02-22222.md": b"\n".join([l.encode() for l in D2 + HOSTILE] + [b"- bad \xff\xfe bytes", b""]),
        "metrics/2026-12-02-22222.tsv": "1086400\tdaytwocmd\t-\t0\t-\t5\tagent-1\ttest\n",
-       "tokens/mac-b.md": tokens("mac-b", [("HACK-002", 2000000)]),
+       "tokens/mac-b.md": tokens("mac-b", [("HACK-002", 2000000)]), "tokens/mac-d.md": tokens("mac-d", [("HACK-008", 128000000)]),
        "tokens/mac-c.md": tokens("mac-c", [("HACK-003", 4000000), ("T%s[31mX" % ESC + "B" * 3000, 1000)]),
        # Nothing below may reach a reader: other folders, names with `..` or odd characters, deeper paths.
        "tasks/HACK-001.md": "ID: HACK-001\nState: INTEGRATED\n", "inbox/log.md": "- 1 | 1 | x | all | note | - | planted\n",
        "tokens/a..b.md": tokens("evil", [("HACK-666", 512000000)]), "tokens/sub/deep.md": tokens("deep", [("HACK-667", 512000000)]),
        "blackbox/2026-12-02-4 4.md": bb("2026-12-02", 7, "odd name") + "\n", "blackbox/..hid.md": bb("2026-12-02", 8, "dots") + "\n"}
-CLAIMS_2 = {"blackbox/2026-12-03-33333.md": "\n".join(NEW3) + "\n"}
+CLAIMS_2 = {"blackbox/2026-12-03-33333.md": "\n".join(NEW3) + "\n", "tokens/mac-d.md": tokens("mac-d", [("HACK-004", 8000000)])}
 EXPORT = "# exported\n" + D1[0] + "\n" + D2[0] + "\n"  # the old place (.uak/BLACKBOX.md): lines the branches hold too
 DRIVER = r'''
 import base64, json, os, subprocess, sys, time
@@ -109,7 +109,9 @@ class World:
         self.has_box = False
         shim = r.scratch / "gitshim"
         shim.mkdir()
-        (shim / "git").write_text('#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$UAK_T_GITLOG"\nexec "%s" "$@"\n' % Path(r.git).as_posix(), encoding="utf-8")
+        (shim / "git").write_text('#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$UAK_T_GITLOG"\n'
+                                    'case "${UAK_T_GITFAIL:-}:$*" in ?*:*" fetch "*claims-box*) printf "fatal: \\033[31munable to access\\033[0m the remote\\n" >&2; exit 128;; esac\n'
+                                    'exec "%s" "$@"\n' % Path(r.git).as_posix(), encoding="utf-8")
         (shim / "git").chmod(0o755)
         self.shim = shim
 
@@ -150,14 +152,14 @@ class World:
         data["files"] = {k: (v if v == "SYMLINK" else base64.b64decode(v)) for k, v in data["files"].items()}
         return data
 
-    def digest(self, allowed=(0,)):
+    def digest(self, allowed=(0,), fail=""):
         log = self.r.scratch / "gitlog"
         log.write_text("", encoding="utf-8")
         script = ('d=$1; shift; ! command -v cygpath >/dev/null 2>&1 || d=$(cygpath -u "$d"); PATH="$d:$PATH"; export PATH; exec "$@"')
         out = self.r.run([self.r.bash, "-c", script, "_", self.shim.as_posix(), "bash", ".uak/bin/uak", "digest", "--full"],
                          cwd=self.f.worktrees[0], allowed=allowed,
                          env={"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_REMOTE": "origin", "UAK_NOW": "1000060",
-                              "UAK_DEDUPE": "off", "UAK_T_GITLOG": log.as_posix(), "UAK_BLACKBOX": "off"})
+                              "UAK_DEDUPE": "off", "UAK_T_GITLOG": log.as_posix(), "UAK_T_GITFAIL": fail, "UAK_BLACKBOX": "off"})
         return out, [l for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if l]
 
     def gh(self, mod):
@@ -271,9 +273,10 @@ def dash_snapshot_joins_both_branches(w):
         expect(l not in lines, "the older copy of a file on both branches must lose: %s" % l)
     expect("daytwocmd" in files.get("metrics/2026-12-02-22222.tsv", b"").decode() and "dayonecmd" in files.get("metrics/2026-12-01-11111.tsv", b"").decode(),
            "the ledger rows of both days: %s" % sorted(k for k in files if k.startswith("metrics/")))
-    expect(sorted(k for k in files if k.startswith("tokens/")) == ["tokens/mac-a.md", "tokens/mac-b.md", "tokens/mac-c.md"],
+    expect(sorted(k for k in files if k.startswith("tokens/")) == ["tokens/mac-a.md", "tokens/mac-b.md", "tokens/mac-c.md", "tokens/mac-d.md"],
            "token files of both branches, and no file with an odd name: %s" % sorted(k for k in files if k.startswith("tokens/")))
     expect(b"HACK-003" in files["tokens/mac-c.md"] and b"HACK-009" not in files["tokens/mac-c.md"], "tokens/mac-c.md: the newer file (claims-box) wins")
+    expect(b"HACK-004" in files["tokens/mac-d.md"] and b"HACK-008" not in files["tokens/mac-d.md"], "tokens/mac-d.md: the newer file (claims) wins")
     # claims-box holds only the black box, the ledger and the tokens: nothing else of it reaches the snapshot.
     expect(b"State: CLAIMED" in files.get("tasks/HACK-001.md", b""), "a task record on claims-box must not replace the one on claims: %r" % files.get("tasks/HACK-001.md"))
     expect(b"planted" not in files.get("inbox/log.md", b""), "inbox/ of claims-box must not be laid")
@@ -294,14 +297,15 @@ def digest_tokens_read_both(w):
     w.add_box()
     out, log = w.digest()
     line = tokens_line(out)
-    # mac-a 1M (claims) + mac-b 2M (box) + mac-c 4.001M (box, newer than the 64M on claims) = 7.0M; never 71M (both).
-    expect("Tokens: 7.0M" in line, "the token line must join both branches, the newer file of mac-c winning: %r" % line)
-    expect("top task HACK-003 4.0M" in line, "the top task comes from claims-box: %r" % line)
-    # Machines: mac-a, mac-b, mac-c published; 11111, 22222 and 33333 have a black box file only (one of them on claims-box only).
-    expect("from 3 of 6 machines" in line, "machines are counted over both branches: %r" % line)
+    # mac-a 1M (claims) + mac-b 2M (box) + mac-c 4.001M (box, newer than the 64M on claims) + mac-d 8M (claims, newer
+    # than the 128M on the box) = 15.0M; never both copies of a file, never the older one.
+    expect("Tokens: 15.0M" in line, "the token line must join both branches, the newer file of mac-c winning: %r" % line)
+    expect("top task HACK-004 8.0M" in line, "the top task: %r" % line)
+    # Machines: mac-a, mac-b, mac-c, mac-d published; 11111, 22222 and 33333 have a black box file only (one of them on claims-box only).
+    expect("from 4 of 7 machines" in line, "machines are counted over both branches: %r" % line)
     fetches = [l for l in log if l.split()[:1] == ["fetch"] or " fetch " in " " + l]
     box = [l for l in fetches if "claims-box" in l]
-    expect(1 <= len(box) <= 2 and len(fetches) <= 3, "the digest fetches claims-box once (once more to date a file on both): %s" % fetches)
+    expect(len(box) == 2 and len(fetches) == 3, "the digest fetches claims-box once (once more to date a file on both): %s" % fetches)
     expect(not any("ls-remote" in l for l in log), "the digest asks the remote nothing else: %s" % [l for l in log if "ls-remote" in l])
     expect(ESC not in out.stdout and "\x07" not in out.stdout, "the digest printed a raw control character")
     expect(max(len(l) for l in out.stdout.splitlines()) < 1500, "a 3,000-character row of claims-box reached the terminal whole")
@@ -351,27 +355,12 @@ def unreadable_branch_is_said(w):
         expect(s["error"] and "\n" not in s["error"].strip() and ESC not in s["error"] and len(s["error"]) < 500,
                "a failed `%s` must be one clean line of error, got %r with %d files" % (what, s["error"], len(s["files"])))
     expect("claims-box" in w.snap(fail="archive refs/uak/dash-box")["error"], "the error names the branch")
-    # The digest: the remote loses the branch's objects' reachability for this fetch only (a refspec the remote refuses).
-    r, f = w.r, w.f
-    r.g(f.remote, "config", "uploadpack.hideRefs", "refs/heads/claims-box")
-    hidden, _ = w.digest()
-    r.g(f.remote, "config", "--unset", "uploadpack.hideRefs")
-    expect("claims-box" not in hidden.stdout, "a remote that has no claims-box to give is no error: " + hidden.stdout[-300:])
-    broken = r.scratch / "broken-ref"
-    broken.write_text("", encoding="utf-8")
-    ref = f.remote / "refs/heads/claims-box"
-    packed = not ref.is_file()
-    sha = r.g(f.remote, "rev-parse", "refs/heads/claims-box").stdout.strip()
-    r.g(f.remote, "update-ref", "refs/heads/claims-box", r.g(f.remote, "rev-parse", "refs/heads/claims-box^{tree}").stdout.strip(), allowed=None)
-    ok = r.g(f.remote, "rev-parse", "refs/heads/claims-box").stdout.strip() != sha
-    out, _ = w.digest(allowed=None)
-    r.g(f.remote, "update-ref", "refs/heads/claims-box", sha)
-    if ok:  # the branch points at a tree: the fetch fails with something other than "no such ref"
-        expect(out.returncode == 0 and "Traceback" not in out.stderr, "the digest must still answer: " + (out.stdout + out.stderr)[-400:])
-        said = [l for l in out.stdout.splitlines() if "claims-box" in l]
-        expect(len(said) == 1 and "could not" in said[0] and ESC not in said[0] and len(said[0]) < 500,
-               "the digest must say in one line that claims-box could not be read: %s" % (said or out.stdout[-300:]))
-        expect("Tokens: 65.0M" in tokens_line(out), "…and still count claims: %r" % tokens_line(out))
+    out, _ = w.digest(allowed=None, fail="yes")
+    expect(out.returncode == 0 and "Traceback" not in out.stderr, "the digest must still answer: " + (out.stdout + out.stderr)[-400:])
+    said = [l for l in out.stdout.splitlines() if "claims-box" in l]
+    expect(len(said) == 1 and "could not be read" in said[0] and "unable to access" in said[0] and ESC not in said[0] and len(said[0]) < 500,
+           "the digest must say in one clean line that claims-box could not be read: %s" % (said or out.stdout[-300:]))
+    expect("Tokens: 73.0M" in tokens_line(out), "…and still count claims: %r" % tokens_line(out))
     mod = harvest()
     w.gh(mod)
     inner = mod.gh
