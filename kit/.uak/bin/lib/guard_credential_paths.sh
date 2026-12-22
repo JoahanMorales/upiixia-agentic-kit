@@ -242,7 +242,7 @@ gr_cp_read() {
       endw()
       if (NW) {
         # A program read from a name or a glob (h?sh), a name set by an option (printf -v, declare -n): it can be any.
-        for (k = 1; k < NW && (WD[k] in KW || WD[k] ~ /^(-|time$|coproc$|noglob$|nocorrect$|[A-Za-z_][A-Za-z0-9_]*[+]?=)/); k++) ;
+        for (k = 1; k < NW && (WD[k] in KW || WD[k] ~ /^(-|time$|coproc$|noglob$|nocorrect$|[A-Za-z_][A-Za-z0-9_]*[+]?=)/); k++) ;   # kit-lint: ok (words looked for)
         p = WD[k]; h = p != "[" && p !~ /=/ && p ~ /[$*?[]/
         if (p in DECL || p == "printf") for (j = k + 1; j <= NW; j++) if (WD[j] ~ /^-[A-Za-z]*[nv]|^[^=]*[$*?[]/) h = 1
         if (h) PLAIN = MSG = h = 0
