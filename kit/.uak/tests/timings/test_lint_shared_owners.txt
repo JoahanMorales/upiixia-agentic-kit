@@ -1,0 +1,3 @@
+# UAK-461: 24.6 s locally on macOS with three disposable repositories. Windows estimated until CI runs.
+ci 31
+windows 50
