@@ -76,6 +76,7 @@ seeds (PARALLEL_SERIAL_RESULT PASS short seeds=N ...). Standard library only."""
 import argparse
 import collections
 import concurrent.futures
+import faulthandler
 import importlib.util
 import os
 import random
@@ -1531,6 +1532,10 @@ def main():
     print("PARALLEL_SERIAL %s: seeds %s, %d tasks, %d agents + %d reviewers (python3 %s --seed N reruns one; --long runs twenty)" % (
         label, ",".join(map(str, seeds)), len(tasks), AGENTS, len(REVIEWERS), Path(__file__).name), flush=True)
     failed = None
+    # UAK-438: a macOS job once printed its last seed line and then nothing for 24 minutes. Normal runs take 564 s at most (the timing
+    # file: ci 564, windows 311) and the step's own bound is 5100 s (--bound in test.yml): a hang is told by a traceback of every thread
+    # on stderr at 1500 s, then the run goes on (exit=False). A normal end cancels it.
+    faulthandler.dump_traceback_later(1500, exit=False, file=sys.stderr)
     with tempfile.TemporaryDirectory(prefix="uak-parallel-serial-") as tmp:
         r = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         # The two merges at once and the self-checks are worlds of their own (their own remote, their own clones): they run
@@ -1569,15 +1574,20 @@ def main():
         if failed and failed[1] is not None:
             print(report(failed[0], failed[1], r, tasks, breakers, shrink_it=not args.no_shrink))
         if checks:
+            print("WAIT checks.result()", flush=True)
             try:
                 problems, lines = checks.result()
             except Failure as exc:
                 problems, lines = [str(exc)], []
+            print("WAIT checks.result() done", flush=True)
             totals["the_checks_can_fail"].append("seed 0")
             print("\n".join(lines))
             print("the checks can fail: %d detectors, %s" % (len(checks_keys), "ok" if not problems else "FAILED"), flush=True)
             totals["the_checks_can_fail!"] += problems
+        print("WAIT side.shutdown()", flush=True)
         side.shutdown()
+        print("WAIT side.shutdown() done", flush=True)
+    faulthandler.cancel_dump_traceback_later()
     ok_all = True
     for name in wanted:
         if name == "a_killed_step_leaves_nothing_between" and name not in totals:

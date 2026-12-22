@@ -58,7 +58,7 @@ RETRY_MAX_S = 300             # a file whose timing entry is over this fails the
 SLOW_FACTOR = 3.0             # the median file is this many times slower than its entry (windows (4) at 14ccdbc0: 9 to 10 times)
 SLOW_MIN_TABLE_S = 30         # table seconds measured before the speed is judged: one short file says nothing
 SLOW_MIN_FILES = 5            # finished files before it is judged: one stale entry (test_done_without_github: 68 s, really 187 to 263) must not decide
-JOB_LIMIT_S = (("windows", 45 * 60), ("suite", 60 * 60))   # timeout-minutes of the jobs, to tell a time limit from a hand
+JOB_LIMIT_S = (("windows", 68 * 60), ("suite", 90 * 60))   # timeout-minutes of the jobs, to tell a time limit from a hand
 
 
 def tests_on_disk(kit=None):

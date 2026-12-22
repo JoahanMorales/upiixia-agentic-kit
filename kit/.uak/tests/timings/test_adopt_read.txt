@@ -1,0 +1,8 @@
+# measured 2026-12-17 50048293105
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 28.0 s (50048293105), windows 48.8 s (50048293105); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (40)
+# linux: 23.6 s in suite (ubuntu-latest) of run 50024870660; round 7 adds one case (1.0 s here) and 25 carrier forms:
+# about 25 s, so 32 by the rule; ci stays at the entry before (40), as macOS is not measured in a pull request's runs
+# windows: 84 s in run 50030285431 (10:21:12 to 10:22:36); round 7 adds about 4 s there (9 more reader runs in the new
+# case, 25 more carrier forms), so 88 x 1.25 = 110
+ci 40
+windows 61

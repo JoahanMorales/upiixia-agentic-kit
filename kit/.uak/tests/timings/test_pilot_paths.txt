@@ -1,0 +1,6 @@
+# measured 2026-12-16 49932715865
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 25.2 s (49932715865), windows 125.8 s (49932715865); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (60)
+# UAK-340: seven boards (real uak on local bare remotes: plan --check, publish, amend, claim, extend) and three
+# harness cases sourcing the engine in one bash; Linux local 36 s at --jobs 2 (2026-12-16), Windows estimated
+ci 60
+windows 158

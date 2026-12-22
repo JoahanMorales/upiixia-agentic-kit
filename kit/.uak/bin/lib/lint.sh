@@ -81,30 +81,54 @@ lint_verify_syntax() {
 # each exists. Why (v5.10, test-first): "validate stock and do not charge if it fails" is ambiguous; a test name that
 # says what goes in, what comes out and what must not happen is not.
 lint_tests_named() {
-  [ -s "$BACKLOG" ] || return 0
-  local id= t= tf= tests= policy=
+  local bl=${1:-$BACKLOG} plan=${1:+yes} id= t= tf= tests= holds= policy= add=
+  [ -s "$bl" ] || return 0
   policy=$(uak_cfg "$ROOT/.uak/PROJECT.md" Test-First)
-  [ "$policy" = yes ] || return 0
-  # One pass (UAK-268), read as task_field reads: four lines per task: ID, Type (backticks out), Test-First, Tests.
-  awk '
+  add=$(uak_cfg "$ROOT/.uak/PROJECT.md" Additive-Paths)
+  # One pass (UAK-268), read as task_field reads: five lines per task: ID, Type (backticks out), Test-First, Tests, and
+  # whether a Paths entry or Additive-Paths could hold a test file (UAK-448: 1 or 0). An entry can when it is a test
+  # file of the kit's patterns (TF_PROTECT of lib/tests.sh, a * read as one letter) or a folder (a trailing / or a last
+  # name with no dot: it may hold one, so it is never said to be unable). A region (#NAME) is cut off: the file is the entry.
+  TF_PROTECT_IN=${TF_PROTECT:-} LTN_ADD=$add awk '
+    function entry_holds(e,   last) {
+      gsub(/[`\r]/, "", e); sub(/#.*$/, "", e); gsub(/^[ \t]+|[ \t]+$/, "", e); sub(/^\.\//, "", e)
+      if (e == "" || e == "-") return 0
+      if (e ~ /\/$/) return 1
+      last = e; sub(/^.*\//, "", last); sub(/^\.+/, "", last)
+      if (index(last, ".") == 0) return 1
+      gsub(/\*/, "x", e)
+      return (e ~ ENVIRON["TF_PROTECT_IN"])
+    }
+    function list_holds(list,   n, a, i) {
+      n = split(list, a, ",")
+      for (i = 1; i <= n; i++) if (entry_holds(a[i])) return 1
+      return 0
+    }
     /^## / { cur = $2; seen = 1 }
     /^## [A-Z][A-Z0-9]*-[0-9]/ { order[++n] = $2 }
     seen {
       s = $0; gsub(/\*\*/, "", s); sub(/^[[:space:]]*-[[:space:]]*/, "", s); sub(/^[[:space:]]*/, "", s)
       k = ""
-      if (index(s, "Type:") == 1) k = "T"; else if (index(s, "Test-First:") == 1) k = "F"; else if (index(s, "Tests:") == 1) k = "S"
+      if (index(s, "Type:") == 1) k = "T"; else if (index(s, "Test-First:") == 1) k = "F"; else if (index(s, "Tests:") == 1) k = "S"; else if (index(s, "Paths:") == 1) k = "P"
       if (k != "" && !((cur, k) in done)) { sub(/^[^:]*:[[:space:]]*/, "", s); val[cur, k] = s; done[cur, k] = 1 }
     }
     END {
+      addh = list_holds(ENVIRON["LTN_ADD"])
       for (i = 1; i <= n; i++) {
         id = order[i]; t = val[id, "T"]; gsub(/`/, "", t)
-        print id "\n" t "\n" val[id, "F"] "\n" val[id, "S"]
+        print id "\n" t "\n" val[id, "F"] "\n" val[id, "S"] "\n" ((addh || list_holds(val[id, "P"])) ? 1 : 0)
       }
     }
-  ' "$BACKLOG" > "$TXROOT/lint-tests"
-  while IFS= read -r id <&3 && IFS= read -r t <&3 && IFS= read -r tf <&3 && IFS= read -r tests <&3; do
+  ' "$bl" > "$TXROOT/lint-tests"
+  while IFS= read -r id <&3 && IFS= read -r t <&3 && IFS= read -r tf <&3 && IFS= read -r tests <&3 && IFS= read -r holds <&3; do
+    case "$tf" in no*|No*|off*) continue;; esac
+    # A CRLF section keeps its \r in the printed fields, as before (the old warning below reads them as they are).
+    case "${tests%$'\r'}" in ''|-|none|None) ;; *)
+      [ "$holds" = 1 ] ||
+        say "LINT WARNING: $id names tests but no entry of its Paths can hold a test file: add the test file (or its folder) to Paths" >&2;;
+    esac
+    [ -z "$plan" ] && [ "$policy" = yes ] || continue
     case "$t" in feature*|bug*) ;; *) continue;; esac
-    case "$tf" in no*|No*) continue;; esac
     [ -n "$tests" ] ||
       say "LINT WARNING: $id ($t) lists no Tests: name its behaviors (places_order_when_stock_is_enough, does_not_charge_when_payment_fails); done checks each exists. Nothing to test first? Test-First: no (why)." >&2
   done 3< "$TXROOT/lint-tests"
@@ -254,11 +278,24 @@ budget() {
   if [ "$lines" -gt "$2" ] || [ "$words" -gt "$3" ]; then LINT_ERRORS=$((LINT_ERRORS + 1)); fi
 }
 lint_all() {
-  LINT_ERRORS=0; budget "$ROOT/AGENTS.md" 100 1300
+  LINT_ERRORS=0; adopted_p=no
+  # UAK-343: an adopted project's AGENTS.md and PR template are the team's; the kit's rules are in .uak/AGENTS.kit.md.
+  [ ! -f "$ROOT/.uak/ADOPTED" ] || [ -L "$ROOT/.uak/ADOPTED" ] || adopted_p=yes
+  if [ "$adopted_p" = yes ]; then budget "$ROOT/.uak/AGENTS.kit.md" 100 1300; else budget "$ROOT/AGENTS.md" 100 1300; fi
   state_file="$TX/STATE.md"; [ -f "$state_file" ] || state_file="$ROOT/STATE.md"
   [ ! -f "$state_file" ] || budget "$state_file" 60 700
   pr_template="$ROOT/.github/pull_request_template.md"
-  if [ ! -f "$pr_template" ] || [ "$(awk 'END {print NR+0}' "$pr_template")" -ne 5 ]; then
+  kit_tpl=yes
+  if [ "$adopted_p" = yes ]; then   # only a template that is a version the kit shipped (its blob hash is in known-files.txt)
+    kit_tpl=no
+    if [ -f "$pr_template" ] && [ ! -L "$pr_template" ] && [ -f "$ROOT/.uak/settings/known-files.txt" ]; then
+      for h in $(git -c core.fsmonitor= hash-object --no-filters --stdin < "$pr_template" 2>/dev/null) \
+               $(tr -d '\r' < "$pr_template" | git -c core.fsmonitor= hash-object --no-filters --stdin 2>/dev/null); do
+        ! grep -qx "$h" "$ROOT/.uak/settings/known-files.txt" || kit_tpl=yes
+      done
+    fi
+  fi
+  if [ "$kit_tpl" = yes ] && { [ ! -f "$pr_template" ] || [ "$(awk 'END {print NR+0}' "$pr_template")" -ne 5 ]; }; then
     say "LINT: PR template must have 5 lines" >&2; LINT_ERRORS=$((LINT_ERRORS + 1))
   fi
   for w in "$TX"/worklog/*.md; do

@@ -64,7 +64,7 @@ example smoke test that boots the app (`smoke-project.example`).
 | Tool | What the kit installs for it |
 |---|---|
 | Claude Code | hooks (guard, prompt guard, heartbeat, inbox, subagent caps, pacing), status line, slash commands, subagents, skills, plugin, MCP server (`.mcp.json`) |
-| Codex CLI | `AGENTS.md`, the phase scripts as skills (`$uak-plan`), `.codex/config.toml`, `.codex/agents/`, `.codex/hooks.json`, MCP server |
+| Codex CLI | `AGENTS.md`, the phase scripts as skills (`$uak-plan`), `.codex/config.toml`, `.codex/agents/`, `.codex/hooks.json`, MCP server. The guard hook loads only in a trusted project with each hook approved and fails open if it errors or times out; no `.codex/rules` file is shipped yet (planned for v7.0.1) |
 | Cursor | `.cursor/rules/uak.mdc`, `.cursor/agents/`, `.cursor/hooks.json`, skills, `.cursor/mcp.json` |
 | Gemini CLI | `.gemini/settings.json` (reads `AGENTS.md`, hooks), `.gemini/agents/`, `.gemini/commands/`, skills, MCP server |
 | any other agent | `AGENTS.md` and the `uak` commands; `uak loop --agent` runs any CLI that reads a prompt on standard input |
@@ -120,12 +120,15 @@ Run as `bash .uak/bin/uak COMMAND`. The most used ones:
 | `red [ID]` | records that the task's tests fail on an assertion before the code |
 | `done ID --pr URL --evidence TEXT` | send the task to review |
 | `review ID --sha SHA --verdict approve\|reject [--cause C] [--learn "TEXT"]` | review the exact commit; a reject needs its cause (CLI.md lists them) |
-| `merge ID` | the gated merge |
+| `merge ID [--wait]` | the gated merge; `--wait` waits for the forge's runs of the merge train and then lands |
+| `land ID --reason TEXT` | a person merges an approved pull request whose required checks are green and records it, in one command |
+| `extend ID --add ENTRY --why TEXT` | the owner of a claimed task adds one region, row or file to its `Paths` when it is free |
+| `brief ID [--for review]` | what a fresh agent needs to take a task over, or to review it |
 | `wait [ID] --for approve\|integrated\|message` | returns once when that happens, instead of polling |
 | `msg TO TEXT [--kind KIND]` · `inbox` · `digest` | messages between agents · an agent's inbox · a person's summary |
 | `handover ID --to NAME` · `release ID` · `followup ID --title TEXT` | pass a task on · free it · more work on an integrated task |
-| `integrate ID` | record a task whose approved commit reached `main` another way |
-| `up N [--tmux]` | claim N tasks and start one agent per worktree |
+| `integrate ID [--reason TEXT]` | record a task whose work reached `main` another way: an agent when the merged commit was approved, a person (with a reason) when it was not |
+| `up N [--tmux]` · `up --tidy` | claim N tasks and start one agent per worktree · close the windows of finished tasks |
 | `board` · `dash [--watch] [--open]` | the team's state in a terminal · on a local page |
 | `dash ui ACTION` · `dash ask "SENTENCE"` | an agent arranges the person's dashboard through checked actions, with undo · the person's own coding tool turns a sentence into those actions, with a preview |
 | `metrics` · `timeline ID` · `stats` · `autopsy` | speed next to instability and how parallel the work was (`--trend` per week) · one task's story · counts · an event's report |
@@ -135,10 +138,10 @@ Run as `bash .uak/bin/uak COMMAND`. The most used ones:
 | `design-lint` · `design-gallery` · `design` | the design system check · the design directions side by side · landing rounds |
 | `pace` · `tokens` | plan usage pacing · the real token spend |
 | `bb add KIND TEXT` | a black box line |
-| `skill add NAME` | add one more skill from the kit |
+| `skill add NAME` · `skill remove NAME` | add one more skill from the kit · take one out and keep it out |
 | `allow ID --reason TEXT` | a person lets a task run after the freeze, or change its tests (`--tests`) |
 
-`bash .uak/bin/wt new ID` starts a task (branch, worktree, identity, port, claim); `wt stop` stops its servers;
+`bash .uak/bin/wt new ID` starts a task (branch, worktree, identity, port, claim); `wt review ID` makes the reviewer's checkout of a handed-in task and `--rm` removes it; `wt stop` stops its servers;
 `wt pr` prints the pull request URL when `gh` cannot open one. `uak --json COMMAND` gives programs the result with a
 stable code.
 
