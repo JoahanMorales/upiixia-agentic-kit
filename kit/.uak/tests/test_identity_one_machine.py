@@ -22,6 +22,9 @@ T0 = 1000000
 ALPHA, BETA, GAMMA = "hostalphaxq", "hostbetaxq", "hostgammaxq"
 TASKS = {"HACK-001": "src/one.txt", "HACK-002": "src/two.txt", "HACK-003": "src/three.txt", "HACK-004": "src/four.txt"}
 LOCK = threading.Lock()
+# The stand-in goes first on PATH inside bash: Git for Windows' bash.exe puts its own folders (and its hostname.exe)
+# ahead of the PATH it is given, and a Windows path holds a colon.
+AS_MACHINE = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec "$@"'
 
 
 def host_dir(r, host, body=None):
@@ -39,15 +42,14 @@ def host_dir(r, host, body=None):
 def machine_env(r, host, agent, now, human="", stand_in=None, **extra):
     env = {"UAK_AGENT": agent, "UAK_HUMAN": human, "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_DEDUPE": "off",
            # The suite also runs on CI runners, which the kit never refuses (the last case): these cases are machines.
-           "CI": "", "GITHUB_ACTIONS": "", "HOSTNAME": host,
-           "PATH": str(stand_in or host_dir(r, host)) + os.pathsep + r.env.get("PATH", "")}
+           "CI": "", "GITHUB_ACTIONS": "", "HOSTNAME": host}
     env.update(extra)
     return env
 
 
 def uak(r, cwd, host, agent, *args, now, human="", allowed=(0,), stand_in=None, **extra):
-    return r.run([r.bash, ".uak/bin/uak", *map(str, args)], cwd=cwd, allowed=allowed,
-                 env=machine_env(r, host, agent, now, human, stand_in, **extra))
+    return r.run([r.bash, "-c", AS_MACHINE, "_", (stand_in or host_dir(r, host)).as_posix(), "bash", ".uak/bin/uak", *map(str, args)],
+                 cwd=cwd, allowed=allowed, env=machine_env(r, host, agent, now, human, stand_in, **extra))
 
 
 def claim(r, f, index, host, agent, task, now, allowed=(0,), **extra):
@@ -326,13 +328,14 @@ def two_machines_at_once_leave_one_winner(r):
     return "one winner; the loser was refused on its second attempt"
 
 
-def traced(r, cwd, args, env, shims):
+def traced(r, cwd, args, env, shims, stand_in):
     """The processes of one uak call by id, read as test_gate_scope reads a trace (every program through a traced shim)."""
     fd, name = tempfile.mkstemp(prefix="machine-trace-", dir=str(r.scratch))
     os.close(fd)
-    script = ('exec 9>>"$1"; PATH="$2:$PATH"; export PATH; shift 2; '
+    script = ('exec 9>>"$1"; d=$(cygpath -u "$2" 2>/dev/null) || d=$2; PATH="$d:$PATH"; export PATH; shift 2; '
               "exec env BASH_XTRACEFD=9 'PS4=+$BASHPID ' SHELLOPTS=xtrace \"$@\"")
-    out = r.run([r.bash, "-c", script, "_", Path(name).as_posix(), shims.as_posix(), "bash", ".uak/bin/uak"] + args, cwd=cwd, env=env, allowed=None)
+    out = r.run([r.bash, "-c", AS_MACHINE, "_", stand_in.as_posix(), "bash", "-c", script, "_", Path(name).as_posix(), shims.as_posix(),
+                 "bash", ".uak/bin/uak"] + args, cwd=cwd, env=env, allowed=None)
     expect(out.returncode == 0, "uak %s under the trace: %d %s" % (args, out.returncode, out.stderr[-300:]))
     names = trace_pids(Path(name).read_text(encoding="utf-8", errors="replace"))
     expect(names, "the trace counted nothing")
@@ -372,7 +375,7 @@ def a_write_pays_for_the_host_name_once_per_checkout(r):
         for _ in range(3):
             if cold:
                 memory.unlink()
-            best = max(best, len(traced(r, f.worktrees[0], ["heartbeat", "HACK-001"], env, sh)))
+            best = max(best, len(traced(r, f.worktrees[0], ["heartbeat", "HACK-001"], env, sh, counted)))
         return best
     warm, cold = measure(False), measure(True)
     expect(calls(log) == 4, "three heartbeats that had to ask: expected: 4 hostname calls in all, got: %d" % calls(log))
