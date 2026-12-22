@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797925284
+Updated: 1797925381
 AVAILABLE: (98; last 12) ... UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-470 UAK-330 
 CLAIMED: UAK-376 UAK-381 UAK-387 UAK-400 UAK-442 UAK-444 UAK-449 UAK-453 UAK-456 UAK-462 UAK-477 UAK-480 
 BLOCKED: -
@@ -31,11 +31,11 @@ UAK-480 | CLAIMED | kit-a122 | until 1797939684
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797922664 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-387 Paths: kit/.uak/bin/uak, kit/.uak/bin/lib/core.sh#bad_id, kit/.uak/tests/test_dispatcher_echo_clean.py,
 - 1797924203 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797924703 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-453 | Why: scope or criteria fixed before review
 - 1797924750 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-477 UAK-478 UAK-479 UAK-480 UAK-481 UAK-482 UAK-483 UAK-484 | W
 - 1797924789 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-470 | Why: backlog without PR (Plan-Channel: claims)
+- 1797925381 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-444 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
