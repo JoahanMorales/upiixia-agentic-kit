@@ -1330,7 +1330,7 @@ _BACKSLASH_OUT_OF_REACH = [(c, "allow") for c in [
 ]]
 # Any other letter after the backslash is read as the shell reads it: refused.
 _BACKSLASH_REFUSED = [("cat ~/.net" + B + "rc", "~/.netrc"), ("cat ~/." + B + "ssh/id_rsa", "~/.ssh/"),
-                      ("cat ~/.g" + B + "nu" + B + "pg/x.key", "~/.gnupg/"), ("cat /proc/self/envi" + B + "ron", "/proc/*/environ")]
+                      ("cat ~/.gnu" + B + "p" + B + "g/x.key", "~/.gnupg/"), ("cat /proc/self/envi" + B + "ron", "/proc/*/environ")]
 
 # 2. The value of HOME holds a blank or a quote, and the word is put together from quoted and unquoted pieces (the
 # quote closes before the place, or inside it, or inside the home folder's name): the shell builds one word, and it is
