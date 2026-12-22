@@ -70,9 +70,14 @@ tf_findings() {
         *.swift) def=$TF_SWIFT_DEF as=$TF_SWIFT_ASSERT sk=$TF_SWIFT_SKIP under=$TF_SWIFT_UNDER ctx=-U3;;
         *) def=$TF_DEF as=$TF_ASSERT sk=$TF_SKIP under='' ctx=-U0;;
       esac
+      # LC_ALL=C: every awk counts and matches BYTES. The awk of macOS cuts by bytes and matches by characters in a UTF-8
+      # locale: one byte of a character given to a match ended it there (run 50994234986), and a reader that ends says
+      # nothing of the file. So a reader that ends with an error is itself a finding.
       git -C "$wt" -c core.quotePath=false diff --no-renames "$ctx" "$range" -- "$f" 2>/dev/null |
-        TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
-          function trim(t) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); return substr(t, 1, 90) }
+        LC_ALL=C TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
+          # At most 90 bytes of t, cut between two characters of UTF-8: the byte after the cut is not a continuation byte.
+          function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
+          function trim(t) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); return cut(t) }
           BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"]
                   nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
           # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
@@ -256,12 +261,15 @@ tf_findings() {
             if (lost) printf "FAIL %s: %d existing test or assertion line(s) changed or removed (%s)\n", f, lost, trim(first)
             if (skip != "") printf "FAIL %s: a skip, only or todo was added (%s)\n", f, trim(skip)
             if (nm >= 2 && nm == na) printf "WARN %s: its new assertions only check that mocks were called; a Fake with state fails for the right reason (skill test-first)\n", f
-          }'
+          }' || printf 'FAIL %s: this test file could not be read (its reader ended with an error), so nothing in it was checked\n' "$f"
     elif printf '%s\n' "$f" | grep -Eq "$TF_CONFIG"; then
       git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null |
-        TF_F=$f TF_DESELECT=$TF_DESELECT awk 'BEGIN { d = ENVIRON["TF_DESELECT"] }
+        LC_ALL=C TF_F=$f TF_DESELECT=$TF_DESELECT awk 'BEGIN { d = ENVIRON["TF_DESELECT"] }
+          function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
           /^\+\+\+ / { next }
-          /^\+/ && substr($0, 2) ~ d { s = substr($0, 2); gsub(/^[[:space:]]+/, "", s); printf "FAIL %s: tests taken out of the run (%s)\n", ENVIRON["TF_F"], substr(s, 1, 90); exit }'
+          # The first such line only; the input is read to its end, so that git never writes to a closed pipe.
+          /^\+/ && !found && substr($0, 2) ~ d { s = substr($0, 2); gsub(/^[[:space:]]+/, "", s); found = 1; printf "FAIL %s: tests taken out of the run (%s)\n", ENVIRON["TF_F"], cut(s) }' ||
+        printf 'FAIL %s: this file could not be read (its reader ended with an error), so nothing in it was checked\n' "$f"
     fi
   done < "$tmp/tf-ns"
 }
