@@ -2508,3 +2508,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before
 - **Verify:** `python3 kit/.uak/tests/test_new_test_table_strings.py && python3 kit/.uak/tests/test_swift_tests.py`
 - **Next step:** the `/^\+/` rule of the awk in `tf_findings` (it reads `TF_NEW` already)
+
+## UAK-422 · Messages between identities and the extension line of a task go through the one cleaner
+
+- **Type:** bug
+- **Priority:** P2
+- **Estimate:** 2 h
+- **Depends on:** None
+- **Paths:** kit/.uak/bin/lib/messages.sh#msg_append, kit/.uak/bin/lib/status.sh#status_extended, kit/.uak/tests/test_messages_clean.py, kit/.uak/tests/timings/test_messages_clean.txt, kit/.uak/bin/lib/status.sh#print_task
+- **Reads:** kit/.uak/bin/lib/untrusted.sh, kit/.uak/bin/lib/review-merge.sh#review_mutate, kit/.uak/tests/test_extend.py
+- **Test-First:** yes
+- **Acceptance:** what was seen (follow-ups 83 and 73; read on main 0349420e1 on 2026-12-15): `msg_append` writes the body as `one_line "$4" | tr '|' '/'` (messages.sh line 36), so the ESC and BEL bytes of a `review --verdict reject --note` reach the message to the human; `status_extended` (status.sh lines 252 to 272) cleans with rules of its own (`[[:cntrl:]]` and the C1 bytes) that keep U+202E and U+2028, and an entry with no name and no why prints ` (?: ?)`, after: both go through `uak_clean` (lib/untrusted.sh, UAK-313); an entry with no name and no why prints its path alone; the cut lengths of `status_extended` stay, what must not change: a message or entry with none of those characters is byte for byte main's; the cases of test_extend.py pass
+- **Tests:** a_reject_note_reaches_the_inbox_cleaned, bidi_and_line_separators_are_cleaned_in_the_extension_line, an_empty_entry_prints_its_path
+- **Verify:** `python3 kit/.uak/tests/test_messages_clean.py && python3 kit/.uak/tests/test_extend.py`
+- **Next step:** the `printf` of `msg_append` in lib/messages.sh
+

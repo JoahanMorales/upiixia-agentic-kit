@@ -491,3 +491,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797971452 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797973569 | UAK-397 | Count paths, report missing versions per path and escape percent first. Keep the generated inventory out of the PR. | Why: Three missing hashes belonged to two paths. The tests also cover an extra line-ending version and a filename with percent and line breaks.
 - 1797975570 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797976959 | extend UAK-422 | codex-mac | +kit/.uak/bin/lib/status.sh#print_task | Why: test_extend_seen requires status --task to start zero extra processes even for forged entries. Run the shared cleaner inside the existing backlog lookup in print_task.
