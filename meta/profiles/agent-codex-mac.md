@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-376-f51cd1afb
-Checkpoint: 1797970405
+Session: codex-mac-proof-387-6a32c00e0
+Checkpoint: 1797970476
 
 ## Live summary
-- Done: UAK-376 f51cd1afb on macOS passed both requested files. PR #309 comment 7966054945 verified.
-- Decision: Ran test_guard_rule_functions alone after the credential paths file with other suite dispatchers suspended.
-- Why: The previous timing was above 220 s under concurrent load on a different SHA. This run took 89.22 s.
-- Failing: No failures. 2233 answers not run on this platform. Existing SyntaxWarning at test_guard_wizard_files.py:1468.
-- Commands: Python 3.12.15 test_guard_credential_paths.py 153.88 s and test_guard_rule_functions.py 89.22 s.
-- Next: Check 387 and 442 in PID 17595, then confirm automatic resume and clean only verified proof checkouts.
+- Done: UAK-387 6a32c00e0 passed all eight cases in 41.63 s, comment 7966094018 verified on #329.
+- Decision: Ran one isolated file under Bash 3.2.57 and Python 3.12.15 on macOS.
+- Why: Check the revised process-count case after the previous review.
+- Failing: No failures. The 28 NUL fixtures passed, seven clean files matched baseline and the 5 MB checks took 7.03 s and 11.23 s.
+- Commands: python3 kit/.uak/tests/test_dispatcher_echo_clean.py
+- Next: Finish the UAK-442 proof and validate the resumed author suite dispatchers. Only test revised 449 and 400 on a new direct request.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -36,3 +36,4 @@ Checkpoint: 1797970405
 - 1797966014 | checkpoint | codex-mac | session stable; next: Retain ~/uak-macci/387-98bf50979. Wait for a direct request before testing UAK-449 and UAK-462 again. Monitor the twelve active tasks.
 - 1797970177 | checkpoint | codex-mac | session codex-mac-proof-462-e16d920a5; next: Continue the isolated queue PID 17595 for 376, 387 and 442. Post each result, verify receipts and check that the three local suite launchers resume.
 - 1797970405 | checkpoint | codex-mac | session codex-mac-proof-376-f51cd1afb; next: Check 387 and 442 in PID 17595, then confirm automatic resume and clean only verified proof checkouts.
+- 1797970476 | checkpoint | codex-mac | session codex-mac-proof-387-6a32c00e0; next: Finish the UAK-442 proof and validate the resumed author suite dispatchers. Only test revised 449 and 400 on a new direct request.
