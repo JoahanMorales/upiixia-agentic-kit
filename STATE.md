@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797982252
+Updated: 1797982267
 AVAILABLE: (69; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (32; last 12) ... UAK-432 UAK-435 UAK-436 UAK-442 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1797996092
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797982106 | UAK-415 | Only the added hook check fits the reserved new block. Fable notified in #2018 about both scope issues. | Why: Moving existing hook lines into a new block 
 - 1797982126 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797982214 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 - 1797982234 | UAK-428 | Use Python AST strings with exact file and calendar date keys. Ignore comments and docstrings. | Why: 19 fixed strings and 1 comment in autopsy, 7 fixed me
 - 1797982252 | UAK-465 | Explain main publication on every missing task. Match fetched tips and names to remote heads before one git grep. | Why: This avoids stale branches, prefix
+- 1797982267 | UAK-463 | Extended integrate_human_only to check placeholders before land can merge. It validates without recording a role. | Why: The initial land probe reached tas
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
