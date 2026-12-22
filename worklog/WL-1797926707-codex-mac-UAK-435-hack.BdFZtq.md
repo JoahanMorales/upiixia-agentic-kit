@@ -16,3 +16,4 @@
 - 1797953887 | CLAIMED | codex-mac | checkpoint; next: Monitor PID 5604 after UAK-363 and UAK-397 finish. Logs author-435-2e7c56414-isolated-retry3-isolated. Open a draft only when the full suite passes. | Harness: codex | Model: gpt-6.3-astra
 - 1797963104 | CLAIMED | codex-mac | heartbeat; lease until 1797977504 | Harness: codex | Model: gpt-6.3-astra
 - 1797972585 | CLAIMED | codex-mac | heartbeat; lease until 1797986985 | Harness: codex | Model: gpt-6.3-astra
+- 1797981672 | CLAIMED | codex-mac | heartbeat; lease until 1797996072 | Harness: codex | Model: gpt-6.3-astra
