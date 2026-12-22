@@ -1042,7 +1042,6 @@ digest_run() {
     [ -n "$bx_note" ] || bx_note="git fetch failed"
   fi
   out=$(print_digest) || rc=$?
-  [ -z "$bx_note" ] || out="$out
-Tokens: the branch claims-box could not be read ($bx_note): the token rows and black box files it holds are not counted above."
+  [ -z "$bx_note" ] || out="$out"$'\n'"Tokens: the branch claims-box could not be read ($bx_note): the token rows and black box files it holds are not counted above."
   seen_print digest "$out"; return "$rc"
 }
