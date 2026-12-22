@@ -990,11 +990,12 @@ _LATE = [("20,000 quoted words after a message and a credential", GIT + " " + CO
 
 def a_long_command_is_answered_in_time(r):
     """Amend of 2026-12-22, point 4: a 300-line here-document or script with assignments and $name/ paths that names
-    no place, git add of 2,100 files, 200,000 characters: allowed in under 2 s (where the guard without this rule
-    already needs more than 1 s for the command: in at most 1 s more), and the rule's file is not read. Long
+    no place, git add of 2,100 files, 200,000 characters: allowed in under 2 s (on a machine where the guard needs
+    longer for the command without this rule: in at most 1 s more than that), and the rule's file is not read. Long
     text that holds a first part (os.environ in every line of 300) is read by the rule: allowed, or refused for the
     place it names, in under 2 s. A text over 131,072 characters that holds a first part is refused with the cap's
-    sentence. The shapes that are read quote by quote end within the hook's time, refused."""
+    sentence. The shapes that are read quote by quote end within the hook's time (4.5 s; or 3.5 s more than the
+    guard needs without this rule: the deadline is 3 s), refused."""
     real = lib_path(r).read_text(encoding="utf-8")
     g = guard_copy(r, "t376-long-marker", "")
     marker = r.scratch / "t376-long-marker" / "read"
@@ -1008,18 +1009,18 @@ def a_long_command_is_answered_in_time(r):
     (d / "src").mkdir()
     bad, n = [], 0
 
-    def timed(guard, cmd, path, name):
-        """The answer within 2 s; on a machine where the guard without this rule needs more than 1 s for the command,
-        within 1 s more than that."""
+    def timed(guard, cmd, path, name, limit=ROW_SECONDS, more=1.0):
+        """The answer within the limit (2 s); on a machine where the guard without this rule needs so long for the
+        command that this is not met in three tries, within `more` seconds (1 s) more than without the rule."""
         for attempt in (1, 2, 3):
             a, s = ask(r, guard, d, cmd, path)
-            if s <= ROW_SECONDS:
+            if s <= limit:
                 break
-        if s > ROW_SECONDS:
+        if s > limit:
             s0 = min(ask(r, base, d, cmd, path)[1] for _ in (1, 2))
-            if s > s0 + 1.0:
+            if s > s0 + more:
                 bad.append("%s (%s): answered in %.2f s (without the rule: %.2f s), want under %.1f s" % (
-                    name, path, s, s0, max(ROW_SECONDS, s0 + 1.0)))
+                    name, path, s, s0, max(limit, s0 + more)))
         if s > SLOWEST[0]:
             SLOWEST[0], SLOWEST[1] = s, name
         return a
@@ -1046,7 +1047,7 @@ def a_long_command_is_answered_in_time(r):
             if not ok:
                 bad.append("%s (%s): %s, want %s: %r" % (name, path, v, want, a[2][-300:]))
         for name, cmd in (_LATE[:1] if WINDOWS else _LATE):
-            (a,) = answers(r, guard_path(r), d, [cmd], path, seconds=LATE_SECONDS)
+            a = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
             n += 1
             if verdict(*a) != "block" or not (LATE_SAYS in a[2] or SAYS_CREDENTIAL in a[2]):
                 bad.append("%s (%s): %s, want refused (the credential, or the deadline): %r" % (
@@ -1059,9 +1060,10 @@ LATE_CHECK = '[ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"'
 LATE_LOOPS = 5
 LATE_SET = "local gr_dl=3 "
 # The home folder's value holds a blank and the probe names it, so the loop that reads the text for it is gone
-# through too; the line holds a first part, a message option, a quote and a backslash.
+# through too; the line holds a first part (one of its own: the quoted path is dropped as prose where the temp folder's
+# name holds a blank too), a message option, a quote and a backslash.
 LATE_HOME = "t376-late home"
-LATE_PROBE = GIT + " " + COMMIT + " -m \"x\" 'a" + B + "b'; cat \"%s/.netrc\""
+LATE_PROBE = GIT + " " + COMMIT + " -m \"x\" 'a" + B + "b' .config; cat \"%s/.netrc\""
 
 
 def the_deadline_is_read_in_every_loop(r):
