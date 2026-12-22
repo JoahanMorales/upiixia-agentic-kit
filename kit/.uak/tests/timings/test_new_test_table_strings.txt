@@ -1,6 +1,4 @@
-# round 5 (2026-12-22): estimates until this change's run measures them. Run 51146473091 measured the file of round 4 at 9 s
-# on Linux; its Windows jobs were cancelled. The maintainer read 83 s on Windows for round 3; round 4 added a case of 25 s
-# (estimate) and round 5 adds 54 rows read in two cases (estimate 20 s).
-# ci: macOS 13.0 s in round 3 (run 51055640882) + 10 s, x 1.25; windows: (83 s + 25 s + 20 s) x 1.25
+# measured 2026-12-22 51160480591 (the file of round 5; round 6 adds two rows per table and eight short readings)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 12.7 s, windows 136.8 s; macOS not measured in that run: ci is the larger of the Linux rule and the entry before (29)
 ci 29
-windows 160
+windows 171

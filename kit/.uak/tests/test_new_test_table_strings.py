@@ -27,6 +27,7 @@ so a new file that uses it reads as an edited one (its string rows need a human 
 Round 5 (the third review), shell only: `set -- python3 -c '…'` then `"$@"` runs the string, so `set` is a plain tool with
 options alone; a flag (or `eval`) stays one when a line continuation, a redirection or a backtick follows it, and a flag
 that a line continuation cuts may be one. A flag in a shell comment (`# python3 -c 'x'`) turns the file too: the safe side.
+Round 6: a shell line over 4,000 bytes turns the file (looking for its flags cost the square of its length).
 OUT OF REACH, by decision (amend of 2026-12-22): a real skip hidden behind any other way to run a string, such as a pipe
 into an interpreter, a file that is generated and then run, or a name that is not in the list (a helper of another
 module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`; in shell a word written with quotes, `"eval"`, or cut by a
@@ -124,6 +125,7 @@ def shells(*rows):
 DATA += shells(
     ("set-options", "set -e", "set -euo pipefail", "set +x", "set -e -o pipefail", "set -o errexit -e", "rows='it.skip('"),
     ("set-operands", 'set -- "$@"', "set -- a b c", 'set -- "$1" more', "rows='it.skip('"),
+    ("line-of-4000-bytes", "rows='it.skip('", "x='" + "a" * 3996 + "'"),
     ("case-of-options", 'case "$1" in', "  -e) x=1;;", "  -c|-p) x=2;;", "esac", "rows='it.skip('"),
 )
 
@@ -401,6 +403,8 @@ REAL += shells(
     ("python-c-of-a-backtick", "s='pytest.skip(1)'", 'python3 -c`echo "$s"`'),
     ("eval-redirected", "eval>/dev/null 'pytest.skip( 1'"),
     ("eval-redirected-input", "eval</dev/null 'pytest.skip( 1'"),
+    # Round 6: a shell line over 4,000 bytes is not read for flags; the whole file reads as an edited one.
+    ("line-over-4000-bytes", "rows='it.skip('", "x='" + "a" * 3998 + "'"),
     ("eval-then-a-variable", "eval$IFS'pytest.skip( 1'"),
 )
 
@@ -689,7 +693,9 @@ def a_long_line_costs_its_length(tmp):
     """2 MB of 3,990-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
     back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
     reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
-over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other)."""
+    over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other).
+    And ONE line of 256 KB (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s);
+    the same bytes as .py are the yardstick."""
     line = "a < b;" * 665
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
     for name in ("tsx", "ts", "name", "short"):
@@ -703,7 +709,19 @@ over the whole line took fourteen; the two are read one after the other, and at 
     expect(SKIP in long_name, "a name of 300 bytes before a spaced '<' ends the reading: %r" % long_name)
     short = answers(tmp / "short", [N("short", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 150))])["short"]
     expect(not short, "a name of 150 bytes before a spaced '<' is a name: %r" % short)
-    return ".tsx %.2f s, .ts %.2f s" % (tsx, ts)
+    slow, worst = [], 0
+    for i, unit in enumerate(("sed -e a ", "grep -e x f; ", "mkdir -p a; ", "sed -e a -e b | ")):
+        one = unit * (256 * 1024 // len(unit)) + "\nrows='it.skip('\n"
+        for name in ("one-py-%d" % i, "one-sh-%d" % i):
+            (tmp / name).mkdir(exist_ok=True)
+        py, _ = seconds(tmp, "one-py-%d" % i, PY, one)
+        sh, out_sh = seconds(tmp, "one-sh-%d" % i, SH, one)
+        worst = max(worst, sh)
+        if sh >= 2.0 and sh >= 6 * py:
+            slow.append("%r: %.1f s as .sh, %.1f s as .py" % (unit, sh, py))
+        expect(SKIP in out_sh, "a shell file with a line of 256 KB reads as an edited one: %r" % out_sh[:200])
+    expect(not slow, "one line of 256 KB costs more than its length: " + "; ".join(slow))
+    return ".tsx %.2f s, .ts %.2f s; one shell line of 256 KB %.2f s" % (tsx, ts, worst)
 
 
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
