@@ -56,6 +56,11 @@ for i in range(n // 2):
     out.write("checked unit %d: clean\n" % i)
 for line in found:
     out.write(line + "\n")
+if os.environ.get("SAP_FAIL_ERR"):
+    out.flush()
+    sys.stderr.write(os.environ["SAP_FAIL_ERR"] + "\n")
+    sys.stderr.flush()
+    found.append("on stderr")
 for i in range(n // 2, n):
     out.write("checked unit %d: clean\n" % i)
 out.flush()
@@ -300,6 +305,12 @@ def a_failing_adapter_fails_affected(r):
     expect(lines[-2].startswith("First failing line (line 3 of the product smoke's output): error: xxx") and lines[-2].endswith("(cut: 207 characters)") and len(lines[-2]) < 420,
            "a long line is cut at 300 characters and says how many are left out: %r" % (lines[-2][-80:],))
     expect("x" * 500 in out.stdout, "the output above it is whole")
+    # What the adapter writes to stderr is in the one log, as at the gate: shown on stdout, in its place, and read for the cause.
+    out = p.affected(env={"SAP_FAIL_ERR": "lint: error: said on stderr"}, merged=False)
+    expect(out.returncode == 1 and last(out) == FAIL1 and "said on stderr" not in out.stderr
+           and "checked unit 1: clean\nlint: error: said on stderr\nchecked unit 2: clean\n" in out.stdout
+           and "First failing line (line 3 of the product smoke's output): lint: error: said on stderr" in out.stdout,
+           "both streams in one, in order: %r | %r" % (out.stdout[-500:], out.stderr[-300:]))
     # A kit result line with the word in it (`X_RESULT PASS failed=0`) is not a cause; a kit line that says FAIL is.
     out = p.affected(env={"SAP_FAIL": "UNIT_RESULT PASS failed=0"})
     expect("First failing line" not in out.stdout and last(out) == FAIL1, "a result line is not the failing line: " + tail(out))
