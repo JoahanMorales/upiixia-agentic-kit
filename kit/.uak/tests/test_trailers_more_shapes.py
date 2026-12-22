@@ -456,6 +456,7 @@ def a_long_local_part_costs_its_length(r):
                               ("words that overlap", "claude" + "noreplyreplynoactionsactionaiagentassistantapp" * 5, 1),
                               ("words that overlap and a letter", "claude" + "noreplyreplynoactionsactionaiagentassistantapp" * 5 + "q", 0),
                               ("300 characters of service words", "claude" + "noreply" * 42, 1),
+                              ("over 256 bytes, which is nobody, with a letter", "claude" + "noreply" * 42 + "x", 1),
                               ("a dot, then 240 characters", "claude." + "replyno" * 34 + "z", 0)):
         rc, took = timed("local-%d" % len(said), local)
         if took >= base + 1.0 and took < 10:
