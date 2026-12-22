@@ -1,0 +1,3 @@
+# UAK-394: one local board, two branch commits, approval, integrate and merge, provisional
+ci 20
+windows 60
