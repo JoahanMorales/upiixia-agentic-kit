@@ -1074,10 +1074,11 @@ def a_failing_tr_refuses(r):
 # Review lesson of UAK-377 (round 5): no quadratic cut of a long text. 100,000 characters of each shape that sends the
 # rule's loops round most often (a word with ~, a cd, a quoted message, a quote, a variable, a slash, a brace), each
 # also with a credential at its end. Past the cap (2000 paths a stage, of the text stage 2 reads) a command is refused
-# with the cap's sentence, not read in part: the shapes whose ; ls was allowed before the cap expect that sentence.
+# with the cap's sentence, not read in part: the shapes whose ; ls was allowed before the cap expect that sentence
+# (/a/b too, which no home folder is in: stage 0 clears nothing over 1,024 characters).
 LONG_N = 100000
 _LONG_UNITS = [("echo ~/a ", "cap"), ("cd a; ", "cap"), ('git commit -m "~/a b" ', "cap"), ("echo '~/a' ", "cap"),
-               ("x=$y ", "cap"), ("/a/b ", "allow"), ("echo ~/{a,b} ", "cap"), ("echo $HOME/a ", "cap")]
+               ("x=$y ", "cap"), ("/a/b ", "cap"), ("echo ~/{a,b} ", "cap"), ("echo $HOME/a ", "cap")]
 LONG_SECONDS = 10.0 if WINDOWS else 2.0
 CAP_SAYS = "more to read than it reads in one command in time"
 LATE_SAYS = "could not finish reading this command in time (3 s)"
