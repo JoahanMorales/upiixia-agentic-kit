@@ -24,8 +24,9 @@ WINDOWS = os.name == "nt"
 FAIL_LINE = "UPDATE CHECK: the project's CI would fail at "
 FIX = "fix them in the same pull request as the update"
 NOT_RUN = "The product smoke was not run"
-# A folder name with a space, an accent, a quote and a backtick (Windows refuses none of these).
-NAME = "José Pérez's `x` "
+# A folder name with a space, an accent, a quote and a backtick. On Windows the quote and the backtick stay out: Git Bash
+# drops a ' from an argument it hands to git.exe and git init fails on a backtick there (test_install_choice says the same).
+NAME = "José Pérez x " if WINDOWS else "José Pérez's `x` "
 STUB = """#!/usr/bin/env bash
 # test stub of design-lint: says it started (its pid, in the temporary folder it was given), then waits
 printf '%s\\n' "$$" > "${TMPDIR:?}/started"
