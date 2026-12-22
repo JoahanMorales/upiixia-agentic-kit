@@ -652,7 +652,7 @@ BATCH = r'''
 if [ "${1:-}" = uak376-batch ]; then
   GUARD_HARNESS=claude uak376_i=0
   bash() { :; }
-  uak376_rule() { GR_RAW=$1 GR_CMD=$1 ctw=$1 swl=1 swfail=failed; guard_rule_credential_paths; }
+  uak376_rule() { GR_RAW=$1 GR_CMD=$1 ctw=$1 swl=1 swfail=failed GR_WREAD= GR_WORDS=; guard_rule_credential_paths; }
   while IFS= read -r input; do
     ( SECONDS=0; json_field_var command "$input"; "$4" "$JF"; exit 0 ) > "$3.$uak376_i.out" 2> "$3.$uak376_i.err" < /dev/null
     printf '%s\n' "$?"
