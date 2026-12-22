@@ -283,7 +283,7 @@ def many_skipped_lines_are_counted(f):
         for n in (5, 6, 8000):
             want = said * min(n, 5) + ((more % (n - 5, "" if n == 6 else "s")).encode() if n > 5 else b"")
             # Good lines, empty values and other keys between the bad ones are not counted.
-            env_file.write_bytes(b"UAK_AGENT_HUMAN=\nOTHER=a b\nUAK_TASK=HACK-009\n" + b"UAK_AGENT=a b\n" * (n - 1) + b"UAK_PORT=a b\nUAK_AGENT=a b")
+            env_file.write_bytes(b"UAK_SESSION=\nOTHER=a b\nUAK_AGENT_HUMAN=hum-9\n" + b"UAK_AGENT=a b\n" * (n - 1) + b"UAK_PORT=a b\nUAK_AGENT=a b")
             for line in (early, late, "export UAK_AGENT=; bash .uak/bin/uak --json log HACK-001 x"):
                 took = None
                 for _ in range(3):  # the time of the best of three runs: a loaded machine is not the reader's cost
