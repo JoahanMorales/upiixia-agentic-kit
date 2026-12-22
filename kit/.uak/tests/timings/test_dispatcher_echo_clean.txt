@@ -1,5 +1,6 @@
 # measured 2026-12-22 50998694995
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima windows 163.9 s (50998694995)
 # ci: round 3 not measured on Linux yet (the file failed there in 50998694995 on a test's own path handling): 50.8 s on the author's machine x 1.25, set again from the next run by the rule.
-ci 64
-windows 205
+ci 74
+windows 230
+# round 4 (2026-12-22, the NUL rows): 59 s on the author's machine x 1.25; Windows runs 8 more dispatcher calls (about +20 s): estimates, set again from the next run by the rule.

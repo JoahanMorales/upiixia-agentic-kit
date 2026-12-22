@@ -411,7 +411,7 @@ def a_nul_in_uak_env_is_a_bad_character(f):
     """macOS, run 51028071730: bash 3.2's read ends a line at a NUL and bash 4 and later drop the NUL, so the bytes
     `UAK_AGENT=a`, NUL, `b` named the agent `a` on a Mac and `ab` on Linux, and neither said a word. A NUL is a character
     outside the list like any other: its line is skipped and said, the same bytes on every bash. A file without one starts
-    no process for this (a `tr` put first in PATH leaves a mark when it runs)."""
+    no process for this (a wrapped `tr` leaves a mark when it runs)."""
     env_file = f.worktrees[0] / ".uak-env"
     before = env_file.read_bytes() if env_file.exists() else None
     said = b"uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n"
@@ -451,14 +451,17 @@ def a_nul_in_uak_env_is_a_bad_character(f):
         ("none: an empty file", b"", b""),
         ("none: a byte 1", b"UAK_AGENT=a\x01b\n", agent),
     ]
+    # Windows starts a process slowly and this file is near its bound there (205 s): Git Bash is bash 4 or later, whose
+    # reading Linux holds in every row, so there run the rows of the failure and one of each kind.
+    windows = ("in a value", "in the last line, no newline after it", "in a comment", "the only byte", "inside the key", "none: no newline at the end")
+    if os.name == "nt":
+        rows = [row for row in rows if row[0] in windows]
+    expect(len(rows) == (len(windows) if os.name == "nt" else 28), "the rows: %r" % [row[0] for row in rows])
     mark = f.base / "tr-ran.txt"
-    shim = f.base / "shim"
-    shim.mkdir(exist_ok=True)
-    (shim / "tr").write_bytes(b"#!/bin/sh\n: >> \"$ECHO_TR_MARK\"\nPATH=$ECHO_PATH exec tr \"$@\"\n")
-    (shim / "tr").chmod(0o755)
-    # The paths go in the environment (the line is ASCII; a temp folder may hold an accent).
-    paths = {"ECHO_TR_MARK": mark.as_posix(), "ECHO_SHIM": shim.as_posix()}
-    line = "export ECHO_PATH=$PATH; PATH=$ECHO_SHIM:$PATH; bash .uak/bin/uak version"
+    # As in the_temp_folder_is_removed: the tool is wrapped for this one run (not on Windows), and the path of the mark
+    # goes in the environment (the line is ASCII; a temp folder may hold an accent).
+    paths = {"ECHO_TR_MARK": mark.as_posix()}
+    line = ("tr() { : >> \"$ECHO_TR_MARK\"; command tr \"$@\"; }; export -f tr; " if os.name != "nt" else "") + "bash .uak/bin/uak version"
     try:
         for name, text, want in rows:
             env_file.write_bytes(text)
@@ -470,12 +473,13 @@ def a_nul_in_uak_env_is_a_bad_character(f):
             clean(out.stderr, 400, name)
             expect(out.returncode == 0 and out.stderr == want, "%s: %s %r" % (name, out.returncode, out.stderr[:400]))
             expect(took < (30 if os.name == "nt" else 10), "%s: %.1f s" % (name, took))
-            expect(mark.exists() == (b"\x00" in text), "%s: tr %s" % (name, "ran for a file with no NUL" if mark.exists() else "did not run: the row reads no process"))
+            if os.name != "nt":
+                expect(mark.exists() == (b"\x00" in text), "%s: tr %s" % (name, "ran for a file with no NUL" if mark.exists() else "did not run: the row reads no process"))
         # With no identity at all a name with a NUL is not taken, whole or in part: the refusal shows that line's value
         # cleaned (a NUL is a ?, like any byte outside the list), whole, and the skip line comes last.
         head = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak log ... This checkout's .uak-env names no usable agent ("
         for text, shown in ((b"UAK_AGENT=" + SECRET + b"\x00il\n", SECRET + b"?il"), (b"UAK_AGENT=first one\nUAK_AGENT=\x00a\x00\x00b\x00", b"?a??b?"),
-                            (b"# c\x00\nUAK_AGENT=a\x00b\r\n", b"a?b"), (b"UAK_AGENT=x\x00" + b"y" * 60 + b"\n", None)):
+                            (b"# c\x00\nUAK_AGENT=a\x00b\r\n", b"a?b"), (b"UAK_AGENT=x\x00" + b"y" * 60 + b"\n", None))[:1 if os.name == "nt" else 4]:
             env_file.write_bytes(text)
             forget(f)
             out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
