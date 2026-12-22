@@ -123,7 +123,7 @@ tf_findings() {
             else if (lg == "go") { far = "`|/[*]"; runl = "exec[.]Command|StartProcess|syscall[.]Exec" }
             else if (lg ~ /^(sh|bash|bats|zsh)$/) {
               lg = "sh"; far = "[\047\"`]|<<"; re = "[$]" paren "|[$]" brace; op = "[$][({]|`"
-              runf = "<<<|(^|[^A-Za-z0-9_.-])eval([[:space:]]|$)"
+              runf = "<<<|(^|[^A-Za-z0-9_.-])eval([[:space:]\\\\$<>]|$)"
             }
             else blind = 1
           }
@@ -158,12 +158,16 @@ tf_findings() {
             if (lg == "sh") {
               # -c, -e and -p (alone or last in a group: -lc, -ne, -pe), --eval and --print hand a string to an interpreter
               # (bash -c, python3 -c, node -e, node -p, "$PY" -c), with a blank after the flag or glued to the quote, the
-              # variable or the "=" that follows, unless the command that takes the flag is one of the plain tools below.
+              # variable, the "=", the redirection, the backtick or the backslash that follows, unless the command
+              # that takes the flag is one of the plain tools below. A flag that a line continuation cuts may be any of them.
+              # `set` is plain with options alone: its operands are a command once "$@" runs them. A comment is read here
+              # too (`# python3 -c x` turns the file: the safe side).
               t = c; seen = ""
-              while (match(t, /(^|[[:space:]])(-[A-Za-z]*[cep]|--eval|--print)([[:space:]\047"$=]|$)/)) {
+              while (match(t, /(^|[[:space:]])((-[A-Za-z0-9]*[cep]|--eval|--print)([[:space:]\047"$=<>`\\]|$)|--?[A-Za-z0-9]*\\$)/)) {
                 w = seen substr(t, 1, RSTART - 1); seen = seen substr(t, 1, RSTART + RLENGTH - 2); t = substr(t, RSTART + RLENGTH - 1)
                 sub(/.*[;&|(){}`]/, "", w); sub(/^[[:space:]]*((if|then|else|elif|while|until|do|!)[[:space:]]+)*/, "", w)
-                if (w !~ /^(grep|egrep|fgrep|sed|wc|head|tail|cut|tr|sort|uniq|test|[[]|[[][[]|cmp|ls|echo|printf|set|mkdir|cp|read)([[:space:]]|$)/) return 2
+                if (w !~ /^(grep|egrep|fgrep|sed|wc|head|tail|cut|tr|sort|uniq|test|[[]|[[][[]|cmp|ls|echo|printf|mkdir|cp|read)([[:space:]]|$)/ &&
+                    w !~ /^set([[:space:]]+[-+]([A-Za-z]*o[[:space:]]+[a-z]+|[A-Za-z]+))*[[:space:]]*$/) return 2
               }
             }
             # A doctest runs what follows the prompt in a docstring.
