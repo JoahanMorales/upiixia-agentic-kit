@@ -5,6 +5,8 @@ answered every time (a program per pair, and tens of milliseconds each on Git Ba
 every case compares the one-awk path with the per-pair path, byte for byte. The bound is a count of programs started
 (PATH shims that tick a file), never seconds. Real Git, a local bare remote."""
 import argparse
+import os
+import sys
 import tempfile
 from pathlib import Path
 
@@ -23,6 +25,12 @@ UAK_BIN=$kit/.uak/bin
 [ "$way" != slow ] || UAK_BIN=$d
 plan_waits_readback "$d"
 '''
+
+# Git Bash starts a program in tens of milliseconds: with every row this file took 363-473 s there. The rows that only
+# repeat plans stay on Linux and macOS (every assertion still runs there): the plan's answers are the same Python and the
+# same awk rule on every system. What can differ on Windows stays: Git Bash's awk must find, cut and parse the rule (the
+# table of pairs), one small plan read both ways, and the count of programs on a smaller plan.
+WINDOWS = os.name == "nt" or sys.platform in ("msys", "cygwin")
 
 PAIRS = [(x, y) for x, y, _, _ in OV_TABLE] + [(y, x) for x, y, _, _ in OV_TABLE] + [
     # keys of a list (ent, ename, ekey): the three functions the program lacked
@@ -114,7 +122,7 @@ def the_plans_read_the_same_both_ways(r):
     f = board(r, "waits-both")
     backlog = f.worktrees[0] / ".uak" / "bin" / "lib" / "backlog.sh"
     original = backlog.read_bytes()
-    paths = [(name, plan_file(f, *sections)) for name, sections in plans()]
+    paths = [(name, plan_file(f, *sections)) for name, sections in plans() if not WINDOWS or name == "unmet"]
     fast = {name: check(r, f, path, json_too=True, count=name != "300 tasks") for name, path in paths}
     patch_overlaps(backlog, RULE_UNREADABLE)  # the rule cannot be read out of backlog.sh: one `overlaps` per pair
     slow = {name: check(r, f, path, json_too=True, count=name != "300 tasks") for name, path in paths}
@@ -128,18 +136,19 @@ def the_plans_read_the_same_both_ways(r):
         expect(name == "300 tasks" or (a[3] == b[3] if name == "met" else a[3] < b[3]),
                "assertion failed: the plan %r: the fast side started %d programs, the per-pair side %d" % (name, a[3], b[3]))
     expect("FIX HACK-011: in its Paths write `w.py#f01`" in fast["unmet"][1], "an entry is offered: %s" % fast["unmet"][1][-800:])
-    expect("make a cycle" in fast["cycle"][1], "the cycle is said: %s" % fast["cycle"][1][-500:])
+    expect(WINDOWS or "make a cycle" in fast["cycle"][1], "the cycle is said: %s" % fast.get("cycle", ("", ""))[1][-500:])
     return "%d plans, the same bytes; programs %s" % (len(paths), ", ".join("%s %d/%d" % (n, fast[n][3], slow[n][3]) for n, _ in paths if fast[n][3]))
 
 
 def plan_check_starts_no_program_per_pair(r):
     f = board(r, "waits-count")
-    apart = check(r, f, plan_file(f, *[task(100 + i, "src/m%02d.py" % i, "x") for i in range(30)]))
-    shared = check(r, f, plan_file(f, *[task(100 + i, "w.py", "f%02d" % i) for i in range(30)]))
+    n = 12 if WINDOWS else 30  # 12 tasks on one file are 78 questions, still well over the bound below
+    apart = check(r, f, plan_file(f, *[task(100 + i, "src/m%02d.py" % i, "x") for i in range(n)]))
+    shared = check(r, f, plan_file(f, *[task(100 + i, "w.py", "f%02d" % i) for i in range(n)]))
     expect(apart[0] == 0 and shared[0] == 0, "both plans pass: %s %s" % ((apart[1] + apart[2])[-500:], (shared[1] + shared[2])[-500:]))
     offered = sum(1 for l in shared[1].splitlines() if l.strip().startswith("FIX HACK-") and "in its Paths write `w.py#f" in l)
-    expect(offered == 30, "every task is offered its region, so every pair was asked: %d %s" % (offered, shared[1][-500:]))
-    # 30 tasks on one file are 465 questions to the overlap rule; the same 30 tasks apart ask none
+    expect(offered == n, "every task is offered its region, so every pair was asked: %d %s" % (offered, shared[1][-500:]))
+    # 30 tasks on one file are 465 questions to the overlap rule; the same tasks apart ask none
     expect(shared[3] - apart[3] <= 40, "assertion failed: sharing one file starts %d programs more than not (%d against %d): "
            "a program per pair" % (shared[3] - apart[3], shared[3], apart[3]))
     return "programs %d shared, %d apart" % (shared[3], apart[3])
