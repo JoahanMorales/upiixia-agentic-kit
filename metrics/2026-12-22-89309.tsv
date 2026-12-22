@@ -28,6 +28,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796852724	checkpoint	-	0	-	132000	codex-mac	codex
 1796853103	checkpoint	-	0	-	21000	codex-mac	codex
 1797904634	next	-	0	-	9000	codex-mac	codex
@@ -479,3 +480,57 @@
 1797974314	lint	-	0	-	1000	kit-lint	codex
 1797974370	inbox	-	0	-	4000	codex-mac	codex
 1797975272	inbox	-	0	-	4000	codex-mac	codex
+1797976161	inbox	-	0	-	6000	codex-mac	codex
+1797976258	inbox	-	0	-	5000	codex-mac	codex
+1797976280	next	-	0	-	19000	codex-mac	codex
+1797976328	msg	-	0	-	10000	codex-mac	codex
+1797976342	inbox	-	0	-	4000	codex-mac	codex
+1797976347	inbox	-	0	-	13000	codex-mac	codex
+1797976377	heartbeat	UAK-470	0	-	7000	codex-mac	codex
+1797976415	claim	UAK-357	0	-	10000	codex-mac	codex
+1797976431	claim	UAK-391	0	-	10000	codex-mac	codex
+1797976448	claim	UAK-432	0	-	11000	codex-mac	codex
+1797976466	claim	UAK-427	0	-	11000	codex-mac	codex
+1797976484	claim	UAK-422	0	-	12000	codex-mac	codex
+1797976497	msg	-	0	-	8000	codex-mac	codex
+1797976509	checkpoint	-	0	-	8000	codex-mac	codex
+1797976523	done	UAK-397	0	-	11000	codex-mac	codex
+1797976535	msg	-	0	-	13000	codex-mac	codex
+1797976548	checkpoint	-	0	-	7000	codex-mac	codex
+1797976570	msg	-	0	-	8000	codex-mac	codex
+1797976583	inbox	-	0	-	4000	codex-mac	codex
+1797976587	inbox	-	0	-	11000	codex-mac	codex
+1797976623	msg	-	0	-	8000	codex-mac	codex
+1797976635	checkpoint	-	0	-	7000	codex-mac	codex
+1797976768	extend	UAK-422	1	push-failed	17000	codex-mac	codex
+1797976771	status	UAK-391	0	-	14000	codex-mac	codex
+1797976783	status	-	0	-	6000	codex-mac	codex
+1797977503	red	UAK-432	0	-	7000	codex-mac	codex
+1797976771	status	UAK-357	0	-	20000	codex-mac	codex
+1797976786	status	UAK-391	0	-	6000	codex-mac	codex
+1797977503	red	UAK-391	2	-	23000	codex-mac	codex
+1797977503	red	UAK-357	0	-	35000	codex-mac	codex
+1797976794	status	UAK-427	0	-	13000	codex-mac	codex
+1797976809	status	UAK-427	0	-	5000	codex-mac	codex
+1797976805	status	UAK-391	0	-	9000	codex-mac	codex
+1797977503	red	UAK-427	2	-	21000	codex-mac	codex
+1797977503	red	UAK-391	0	-	39000	codex-mac	codex
+1797976851	extend	UAK-422	1	push-failed	10000	codex-mac	codex
+1797976871	status	UAK-427	0	-	15000	codex-mac	codex
+1797977503	red	UAK-427	0	-	25000	codex-mac	codex
+1797976892	inbox	-	0	-	6000	codex-mac	codex
+1797976944	status	UAK-422	0	-	14000	codex-mac	codex
+1797977503	red	UAK-422	0	-	33000	codex-mac	codex
+1797976959	extend	UAK-422	0	-	22000	codex-mac	codex
+1797977017	msg	-	0	-	15000	codex-mac	codex
+1797977037	checkpoint	-	0	-	15000	codex-mac	codex
+1797977098	inbox	-	0	-	6000	codex-mac	codex
+1797977164	msg	-	0	-	16000	codex-mac	codex
+1797977187	inbox	-	0	-	7000	codex-mac	codex
+1797977192	extend	UAK-427	0	-	19000	codex-mac	codex
+1797977211	inbox	-	0	-	30000	codex-mac	codex
+1797977272	lint	-	0	-	1000	kit-lint	codex
+1797977299	lint	-	0	-	1000	kit-lint	codex
+1797977320	lint	-	0	-	0	kit-lint	codex
+1797977345	lint	-	0	-	0	kit-lint	codex
+1797977409	lint	-	0	-	1000	kit-lint	codex
