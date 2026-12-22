@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+"""UAK-456: one agent name is refused on a second machine while it is active on the first. Autopsy of 2026-12-16: in
+the largest project one reviewer name worked from the lead's machine and from a teammate's laptop in the same hours,
+a merge included, and two more names did the same; nothing on claims said where an identity ran.
+
+A machine here is a clone of a local bare remote that runs with its own stand-in `hostname` first on PATH (and its own
+HOSTNAME, as a shell on that machine has). What claims gets is the number `tokens` and `bb` already publish (cksum of
+the host name modulo 100000) and the time of the write, never the host name. Real Git, nothing leaves this machine."""
+import argparse
+import concurrent.futures
+import os
+import re
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+from test_gate_scope import bash_major, trace_pids
+from test_hack import Runner, expect, resolve_binary
+
+T0 = 1000000
+ALPHA, BETA, GAMMA = "hostalphaxq", "hostbetaxq", "hostgammaxq"
+TASKS = {"HACK-001": "src/one.txt", "HACK-002": "src/two.txt", "HACK-003": "src/three.txt", "HACK-004": "src/four.txt"}
+LOCK = threading.Lock()
+
+
+def host_dir(r, host, body=None):
+    """A folder whose `hostname` prints `host` (after `body`, when given), to put first on PATH."""
+    with LOCK:
+        d = r.scratch / "machines" / (host + ("-x%d" % abs(hash(body)) if body else ""))
+        if not d.exists():
+            d.mkdir(parents=True)
+            p = d / "hostname"
+            p.write_bytes(("#!/usr/bin/env bash\n%s\nprintf '%%s\\n' %s\n" % (body or ":", host)).encode())
+            p.chmod(0o755)
+    return d
+
+
+def machine_env(r, host, agent, now, human="", stand_in=None, **extra):
+    env = {"UAK_AGENT": agent, "UAK_HUMAN": human, "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_DEDUPE": "off",
+           # The suite also runs on CI runners, which the kit never refuses (the last case): these cases are machines.
+           "CI": "", "GITHUB_ACTIONS": "", "HOSTNAME": host,
+           "PATH": str(stand_in or host_dir(r, host)) + os.pathsep + r.env.get("PATH", "")}
+    env.update(extra)
+    return env
+
+
+def uak(r, cwd, host, agent, *args, now, human="", allowed=(0,), stand_in=None, **extra):
+    return r.run([r.bash, ".uak/bin/uak", *map(str, args)], cwd=cwd, allowed=allowed,
+                 env=machine_env(r, host, agent, now, human, stand_in, **extra))
+
+
+def claim(r, f, index, host, agent, task, now, allowed=(0,), **extra):
+    return uak(r, f.worktrees[index], host, agent, "claim", task, "--branch", f.branches[index], "--worktree",
+               f.worktrees[index].as_posix(), "--next", "the next exact step", now=now, allowed=allowed, **extra)
+
+
+def number(r, host):
+    """The machine number of a host name, as `tokens` and `bb` compute it."""
+    return r.run([r.bash, "-c", "printf '%s\\n' \"$1\" | cksum | awk '{print $1 % 100000}'", "_", host]).stdout.strip()
+
+
+def agent_file(f, name):
+    out = f.r.g(f.remote, "show", "claims:meta/agents/%s.md" % name, allowed=None)
+    return out.stdout if out.returncode == 0 else ""
+
+
+def value(text, key):
+    found = re.findall(r"(?m)^%s: (.*)$" % re.escape(key), text)
+    expect(len(found) <= 1, "%s is written once: %r" % (key, found))
+    return found[0] if found else None
+
+
+def tip(f):
+    return f.r.g(f.remote, "rev-parse", "refs/heads/claims").stdout.strip()
+
+
+def refusal(name, seen, wait, other, mine):
+    return ("CONFLICT: %s is active on another machine (seen %d min ago): take your own name (UAK_AGENT=%s-2 or git "
+            "config uak.name PREFIX), or wait %d min. Machine %s wrote last; this one is %s." % (name, seen, name, wait, other, mine))
+
+
+def a_second_machine_is_refused_while_active(r):
+    """The first machine's write records its number and the time; a write as the same name from another machine inside
+    Presence-Seconds (1800 by default) is refused before anything is written, in the plan's words, to the last second."""
+    f = r.fixture("m-refused", paths=TASKS, count=2)
+    a, b = number(r, ALPHA), number(r, BETA)
+    expect(a.isdigit() and b.isdigit() and a != b, "two host names with two numbers: %r %r" % (a, b))
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == a, "Machine: expected: %s (cksum of the host name modulo 100000), got: %r in\n%s" % (a, value(text, "Machine"), text))
+    expect(value(text, "Machine-Seen") == str(T0), "Machine-Seen: expected: %d, got: %r" % (T0, value(text, "Machine-Seen")))
+    before = tip(f)
+    out = claim(r, f, 1, BETA, "ana-1", "HACK-002", T0 + 600, allowed=None)
+    expect(out.returncode == 3, "a second machine inside the window: expected: exit 3, got: %d %s" % (out.returncode, (out.stdout + out.stderr)[-600:]))
+    expect(refusal("ana-1", 10, 20, a, b) in out.stderr, "the refusal: expected: %s\ngot: %s" % (refusal("ana-1", 10, 20, a, b), out.stderr[-600:]))
+    expect(tip(f) == before, "refused before anything is written: the claims branch moved from %s to %s" % (before, tip(f)))
+    expect(not (f.worktrees[1] / ".uak-env").exists() or "ana-1" not in (f.worktrees[1] / ".uak-env").read_text(), "nothing kept in the refused worktree")
+    # Every write, not only a claim; the last second of the window, and the minutes a person can act on.
+    out = uak(r, f.worktrees[1], BETA, "ana-1", "heartbeat", "HACK-001", now=T0 + 1799, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 29, 1, a, b) in out.stderr, "the last second: expected: seen 29 min ago, wait 1 min, got: %d %s" % (out.returncode, out.stderr[-400:]))
+    out = uak(r, f.worktrees[1], BETA, "ana-1", "heartbeat", "HACK-001", now=T0 + 1, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 0, 30, a, b) in out.stderr, "one second later: expected: seen 0 min ago, wait 30 min, got: %s" % out.stderr[-400:])
+    expect(tip(f) == before, "three refusals wrote nothing")
+    # A read is not a write: the second machine still sees the board.
+    uak(r, f.clones[1], BETA, "ana-1", "status", now=T0 + 600)
+    # The way out the refusal names works at once, and the first machine goes on.
+    claim(r, f, 1, BETA, "ana-1-2", "HACK-002", T0 + 601)
+    expect(value(agent_file(f, "ana-1-2"), "Machine") == b, "the second machine under its own name records its own number")
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 700)
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 700), "the first machine's next write moves Machine-Seen: %s" % text)
+    # What claims holds of a machine: a number and a time. No host name, in no file of the branch.
+    grep = r.g(f.remote, "grep", "-l", "-i", "-e", ALPHA, "-e", BETA, "claims", allowed=None)
+    expect(grep.returncode == 1 and not grep.stdout, "no host name on claims: %s" % grep.stdout[:300])
+    for line in re.findall(r"(?m)^Machine.*$", text):
+        expect(re.fullmatch(r"Machine(-Seen)?: [0-9]+", line), "a Machine line holds digits only: %r" % line)
+    return "refused at 1 s, 600 s and 1799 s with nothing written; NAME-2 passes"
+
+
+def it_passes_after_the_window(r):
+    """At Presence-Seconds the name is free for another machine, which then holds it the same way; PROJECT.md's
+    Presence-Seconds is the window."""
+    f = r.fixture("m-window", paths=TASKS, count=2)
+    a, b = number(r, ALPHA), number(r, BETA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "release", "HACK-001", now=T0 + 100)
+    out = claim(r, f, 1, BETA, "ana-1", "HACK-002", T0 + 100 + 1799, allowed=None)
+    expect(out.returncode == 3 and "active on another machine" in out.stderr, "one second before the window ends: %d %s" % (out.returncode, out.stderr[-300:]))
+    claim(r, f, 1, BETA, "ana-1", "HACK-002", T0 + 100 + 1800)
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == b and value(text, "Machine-Seen") == str(T0 + 1900), "after the window the name is the second machine's: %s" % text)
+    out = claim(r, f, 0, ALPHA, "ana-1", "HACK-003", T0 + 1900 + 60, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 1, 29, b, a) in out.stderr, "the first machine is now the other one: %d %s" % (out.returncode, out.stderr[-400:]))
+    # A stamp from a clock far ahead is not "seen within the window": it must not hold a name for hours.
+    uak(r, f.worktrees[1], BETA, "ana-1", "heartbeat", "HACK-002", now=T0 + 90000)
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-002", now=T0 + 90000 - 1800, allowed=(0, 3))
+    out = uak(r, f.worktrees[0], ALPHA, "ana-1", "status", "--task", "HACK-002", now=T0 + 90000 - 1800)
+    expect(value(agent_file(f, "ana-1"), "Machine") == a, "a Machine-Seen a whole window in the future does not refuse: %s" % agent_file(f, "ana-1"))
+    # The window is the project's Presence-Seconds.
+    g = r.fixture("m-window-set", paths=TASKS, count=2)
+    project = g.seed / ".uak/PROJECT.md"
+    project.write_text(project.read_text(encoding="utf-8") + "Presence-Seconds: 600\n", encoding="utf-8")
+    r.g(g.seed, "commit", "-qam", "a shorter presence window")
+    r.g(g.seed, "push", "-q", "origin", "main")
+    claim(r, g, 0, ALPHA, "ana-1", "HACK-001", T0)
+    uak(r, g.worktrees[0], ALPHA, "ana-1", "release", "HACK-001", now=T0 + 1)
+    out = claim(r, g, 1, BETA, "ana-1", "HACK-002", T0 + 1 + 599, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 9, 1, a, b) in out.stderr, "Presence-Seconds: 600, at 599 s: %d %s" % (out.returncode, out.stderr[-400:]))
+    claim(r, g, 1, BETA, "ana-1", "HACK-002", T0 + 1 + 600)
+    return "refused at 1799 s, passes at 1800 s; Presence-Seconds: 600 moves it"
+
+
+def a_human_name_is_never_refused(r):
+    """A person under their own name (UAK_HUMAN = the identity) works from any machine in the same minute."""
+    f = r.fixture("m-human", paths=TASKS, count=2)
+    a, b = number(r, ALPHA), number(r, BETA)
+    claim(r, f, 0, ALPHA, "Vera", "HACK-001", T0, human="Vera")
+    expect(value(agent_file(f, "Vera"), "Machine") == a, "a human's write records the machine too: %s" % agent_file(f, "Vera"))
+    uak(r, f.clones[1], BETA, "Vera", "heartbeat", "HACK-001", now=T0 + 5, human="Vera")
+    uak(r, f.clones[0], ALPHA, "", "heartbeat", "HACK-001", now=T0 + 9, human="Vera")
+    uak(r, f.clones[1], BETA, "Vera", "log", "HACK-001", "a note from the laptop", now=T0 + 12, human="Vera")
+    expect(value(agent_file(f, "Vera"), "Machine") == b, "the last machine a human wrote from: %s" % agent_file(f, "Vera"))
+    # The same name with no UAK_HUMAN is an agent's name: refused like any other.
+    out = uak(r, f.clones[0], ALPHA, "Vera", "heartbeat", "HACK-001", now=T0 + 20, allowed=None)
+    expect(out.returncode == 3 and "active on another machine" in out.stderr, "not a human's own name: %d %s" % (out.returncode, out.stderr[-300:]))
+    return "a human wrote from two machines within 12 s"
+
+
+def handover_moves_the_machine(r):
+    """A handover on this machine of a task whose worktree is here gives the new owner this machine: its next command
+    here passes and its old machine is the other one. A handover of a task whose worktree is not here moves nothing."""
+    f = r.fixture("m-handover", paths=TASKS, count=3)
+    a, b = number(r, ALPHA), number(r, BETA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "release", "HACK-001", now=T0 + 5)
+    claim(r, f, 1, BETA, "bob-1", "HACK-002", T0 + 10)
+    uak(r, f.worktrees[1], BETA, "bob-1", "handover", "HACK-002", "--to", "ana-1", now=T0 + 20)
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == b, "after the handover on the second machine: expected: Machine %s, got: %r" % (b, value(text, "Machine")))
+    expect(value(text, "Machine-Seen") == str(T0 + 5), "Machine-Seen stays the identity's own last write: %r" % value(text, "Machine-Seen"))
+    uak(r, f.worktrees[1], BETA, "ana-1", "heartbeat", "HACK-002", now=T0 + 30)
+    out = uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-002", now=T0 + 40, allowed=None)
+    expect(out.returncode == 3 and refusal("ana-1", 0, 30, b, a) in out.stderr, "the old machine is the other one now: %d %s" % (out.returncode, out.stderr[-400:]))
+    # The worktree is not on the machine that hands over (a teammate will add it on theirs): nothing moves.
+    claim(r, f, 0, ALPHA, "dana-1", "HACK-001", T0 + 50)
+    uak(r, f.worktrees[0], ALPHA, "dana-1", "release", "HACK-001", now=T0 + 55)
+    claim(r, f, 2, GAMMA, "carol-1", "HACK-003", T0 + 60)
+    r.g(f.clones[2], "worktree", "remove", "--force", f.worktrees[2])
+    expect(not f.worktrees[2].exists(), "the worktree is gone from this machine")
+    uak(r, f.clones[2], GAMMA, "carol-1", "handover", "HACK-003", "--to", "dana-1", now=T0 + 70)
+    expect(value(agent_file(f, "dana-1"), "Machine") == a, "a handover with no worktree here leaves Machine: %s" % agent_file(f, "dana-1"))
+    uak(r, f.worktrees[0], ALPHA, "dana-1", "heartbeat", "HACK-003", now=T0 + 80)
+    return "Machine moved with the worktree's handover, and only then"
+
+
+def the_same_machine_is_never_refused(r):
+    """One machine is one host name: another checkout of it, another session and a later process pass, and so does the
+    same checkout after its machine was renamed (it remembers the numbers it ran as, in its own git dir, never on claims)."""
+    f = r.fixture("m-same", paths=TASKS, count=2)
+    a = number(r, ALPHA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    uak(r, f.clones[1], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 3)
+    uak(r, f.clones[1], ALPHA, "ana-1", "log", "HACK-001", "from a second checkout", now=T0 + 6, UAK_SESSION="another-session")
+    expect(value(agent_file(f, "ana-1"), "Machine") == a, "one machine, one number: %s" % agent_file(f, "ana-1"))
+    # Renamed (a laptop that takes its name from the network it joins): the same checkout, another host name.
+    renamed = number(r, "renamedxq")
+    uak(r, f.worktrees[0], "renamedxq", "ana-1", "heartbeat", "HACK-001", now=T0 + 60)
+    expect(value(agent_file(f, "ana-1"), "Machine") == renamed, "the renamed machine writes its new number: %s" % agent_file(f, "ana-1"))
+    memory = f.clones[0] / ".git" / "uak-machine"
+    expect(memory.is_file(), "the checkout's own memory of its machine numbers: %s" % memory)
+    lines = memory.read_text(encoding="utf-8").splitlines()
+    expect(lines == ["%s %s" % (a, ALPHA), "%s renamedxq" % renamed], "one line per host name this checkout ran as: %r" % lines)
+    # The other checkout never ran under the new name: for it the name is on another machine, as for any other machine.
+    out = uak(r, f.clones[1], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 70, allowed=None)
+    expect(out.returncode == 3 and "active on another machine" in out.stderr, "a checkout that never was that machine: %d %s" % (out.returncode, out.stderr[-300:]))
+    expect(not [p for p in f.files() if "uak-machine" in p], "the memory is local: %s" % f.files("meta"))
+    # A damaged memory, and a Machine line that is not a number, refuse nobody and break nothing.
+    memory.write_text("not a number\n\n%s\n99999999999999999999 x\n" % ("7" * 40), encoding="utf-8")
+    uak(r, f.worktrees[0], "renamedxq", "ana-1", "heartbeat", "HACK-001", now=T0 + 80)
+    return "a second checkout, another session and a renamed machine pass"
+
+
+def ci_runners_and_service_names_are_never_refused(r):
+    """Every CI run is a new host name: a runner (CI or GITHUB_ACTIONS = true) is never refused and never becomes the
+    machine of a name; `scheduler` and `github`, the names of the tick workflow, run anywhere."""
+    f = r.fixture("m-ci", paths=TASKS, count=2)
+    a = number(r, ALPHA)
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0)
+    for n, var in enumerate(("CI", "GITHUB_ACTIONS")):
+        uak(r, f.clones[1], "runner%dxq" % n, "ana-1", "heartbeat", "HACK-001", now=T0 + 10 + n, **{var: "true"})
+        text = agent_file(f, "ana-1")
+        expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0), "%s=true: the runner left the name's machine as it was: %s" % (var, text))
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "heartbeat", "HACK-001", now=T0 + 20)
+    for n, name in enumerate(("scheduler", "github")):
+        task = "HACK-00%d" % (n + 2)
+        claim(r, f, 0, ALPHA, name, task, T0 + 30, UAK_MULTI_CLAIM="1")
+        uak(r, f.clones[1], BETA, name, "heartbeat", task, now=T0 + 40)
+        uak(r, f.clones[0], ALPHA, name, "heartbeat", task, now=T0 + 50)
+    return "two runners and two service names passed"
+
+
+def two_machines_at_once_leave_one_winner(r):
+    """Two machines take a free name in the same moment: the second one's push is rejected, it reads claims again and
+    is refused. Made certain here: the second machine's `hostname` waits until the first machine's claim is on claims."""
+    f = r.fixture("m-race", paths=TASKS, count=2)
+    a, b = number(r, ALPHA), number(r, BETA)
+    reached, go = r.scratch / "m-race-reached", r.scratch / "m-race-go"
+    slow = host_dir(r, BETA, ': > "$UAK_TEST_REACHED"; i=0; while [ ! -e "$UAK_TEST_GO" ] && [ "$i" -lt 600 ]; do sleep 0.1; i=$((i + 1)); done')
+    box = {}
+
+    def second():
+        box["out"] = claim(r, f, 1, BETA, "ana-1", "HACK-002", T0, allowed=None, stand_in=slow,
+                           UAK_TEST_REACHED=reached.as_posix(), UAK_TEST_GO=go.as_posix())
+    t = threading.Thread(target=second)
+    t.start()
+    try:
+        for _ in range(600):
+            if reached.exists() or not t.is_alive():
+                break
+            time.sleep(0.1)
+        expect(reached.exists(), "the second machine reached its host name inside the transaction: %s" % box.get("out"))
+        first = claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0, allowed=None)
+    finally:
+        go.write_text("", encoding="utf-8")
+        t.join(120)
+    out = box["out"]
+    expect(first.returncode == 0, "the first machine wins: %d %s" % (first.returncode, first.stderr[-300:]))
+    expect("RETRY claim HACK-002" in out.stderr, "the second machine's push was rejected and it read claims again: %s" % out.stderr[-500:])
+    expect(out.returncode == 3 and refusal("ana-1", 0, 30, a, b) in out.stderr, "the second machine loses: %d %s" % (out.returncode, out.stderr[-500:]))
+    claims = [p for p in f.files("claims/") if p.endswith(".md")]
+    expect(claims == ["claims/HACK-001.md"], "exactly one winner on claims: %r" % claims)
+    text = agent_file(f, "ana-1")
+    expect(value(text, "Machine") == a and value(text, "Events") == "1", "the name is the first machine's, with one event: %s" % text)
+    return "one winner; the loser was refused on its second attempt"
+
+
+def traced(r, cwd, args, env, shims):
+    """The processes of one uak call by id, read as test_gate_scope reads a trace (every program through a traced shim)."""
+    fd, name = tempfile.mkstemp(prefix="machine-trace-", dir=str(r.scratch))
+    os.close(fd)
+    script = ('exec 9>>"$1"; PATH="$2:$PATH"; export PATH; shift 2; '
+              "exec env BASH_XTRACEFD=9 'PS4=+$BASHPID ' SHELLOPTS=xtrace \"$@\"")
+    out = r.run([r.bash, "-c", script, "_", Path(name).as_posix(), shims.as_posix(), "bash", ".uak/bin/uak"] + args, cwd=cwd, env=env, allowed=None)
+    expect(out.returncode == 0, "uak %s under the trace: %d %s" % (args, out.returncode, out.stderr[-300:]))
+    names = trace_pids(Path(name).read_text(encoding="utf-8", errors="replace"))
+    expect(names, "the trace counted nothing")
+    return names
+
+
+def a_write_pays_for_the_host_name_once_per_checkout(r):
+    """The cost: the host name is asked once per checkout and host name (hostname and cksum, kept in the git dir), not
+    once per transaction, and a refusal asks it once. Counted two ways: the stand-in `hostname` logs each call (every
+    platform), and the processes of a heartbeat that knows its machine against one that must ask (bash 4+)."""
+    from test_claims_perf import shims
+    f = r.fixture("m-cost", paths=TASKS, count=2)
+    log, log_b = r.scratch / "m-cost-calls", r.scratch / "m-cost-calls-b"
+    counted = host_dir(r, ALPHA, 'printf "x\\n" >> "$UAK_TEST_CALLS"')
+    counted_b = host_dir(r, BETA, 'printf "x\\n" >> "$UAK_TEST_CALLS"')
+    calls = lambda p: len(p.read_text(encoding="utf-8").splitlines()) if p.exists() else 0
+    claim(r, f, 0, ALPHA, "ana-1", "HACK-001", T0, stand_in=counted, UAK_TEST_CALLS=log.as_posix())
+    expect(calls(log) == 1, "the first write of a checkout: expected: 1 hostname call, got: %d" % calls(log))
+    for n, args in enumerate((["heartbeat", "HACK-001"], ["log", "HACK-001", "a line"], ["checkpoint", "HACK-001", "--next", "go on"])):
+        uak(r, f.worktrees[0], ALPHA, "ana-1", *args, now=T0 + 10 + n, stand_in=counted, UAK_TEST_CALLS=log.as_posix(), allowed=None)
+    uak(r, f.worktrees[0], ALPHA, "ana-1", "status", now=T0 + 20, stand_in=counted, UAK_TEST_CALLS=log.as_posix())
+    expect(calls(log) == 1, "later writes and reads of the checkout: expected: no more hostname call, got: %d in all" % calls(log))
+    out = uak(r, f.clones[1], BETA, "ana-1", "heartbeat", "HACK-001", now=T0 + 30, stand_in=counted_b, UAK_TEST_CALLS=log_b.as_posix(), allowed=None)
+    expect(out.returncode == 3 and calls(log_b) == 1, "a refusal: expected: exit 3 after 1 hostname call, got: %d after %d" % (out.returncode, calls(log_b)))
+    # A name with no machine on claims yet, or seen long ago, is checked with no process: nothing to compare.
+    uak(r, f.clones[1], BETA, "ana-1", "status", now=T0 + 31, stand_in=counted_b, UAK_TEST_CALLS=log_b.as_posix())
+    expect(calls(log_b) == 1, "a read asks nothing: %d" % calls(log_b))
+    if bash_major(r) < 4:
+        return "1 hostname call per checkout; processes not counted on bash %d (no $BASHPID)" % bash_major(r)
+    with LOCK:
+        sh = shims(r)
+    env = machine_env(r, ALPHA, "ana-1", T0 + 40, stand_in=counted, UAK_TEST_CALLS=log.as_posix())
+    memory = f.clones[0] / ".git" / "uak-machine"
+
+    def measure(cold):
+        best = 0
+        for _ in range(3):
+            if cold:
+                memory.unlink()
+            best = max(best, len(traced(r, f.worktrees[0], ["heartbeat", "HACK-001"], env, sh)))
+        return best
+    warm, cold = measure(False), measure(True)
+    expect(calls(log) == 4, "three heartbeats that had to ask: expected: 4 hostname calls in all, got: %d" % calls(log))
+    expect(1 <= cold - warm <= 4, "asking the host name: expected: 1 to 4 processes more than a heartbeat that knows it (%d), got: %d" % (warm, cold))
+    return "1 hostname call per checkout; a heartbeat starts %d processes, %d when it must ask" % (warm, cold)
+
+
+TESTS = [a_second_machine_is_refused_while_active, it_passes_after_the_window, a_human_name_is_never_refused,
+         handover_moves_the_machine, the_same_machine_is_never_refused, ci_runners_and_service_names_are_never_refused,
+         two_machines_at_once_leave_one_winner, a_write_pays_for_the_host_name_once_per_checkout]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--case", action="append")
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix="uak-one-machine-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+
+        def one(test):
+            started = time.monotonic()
+            try:
+                note = test(runner)
+                return test.__name__, True, "%s, %.2fs" % (note, time.monotonic() - started)
+            except Exception as exc:  # noqa: BLE001
+                return test.__name__, False, str(exc)[:2500]
+        selected = [t for t in TESTS if not args.case or t.__name__ in args.case]
+        with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+            results = list(pool.map(one, selected))
+    for name, ok, info in results:
+        print(("PASS " if ok else "FAIL ") + name + " (" + info + ")")
+    passed = sum(1 for _, ok, _ in results if ok)
+    print("IDENTITY_ONE_MACHINE_RESULT %s passed=%d failed=%d" % ("PASS" if passed == len(results) else "FAIL", passed, len(results) - passed))
+    return 0 if passed == len(results) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
