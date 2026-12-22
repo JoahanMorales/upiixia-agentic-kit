@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1797973569
+Updated: 1797975570
 AVAILABLE: (79; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
-CLAIMED: (23; last 12) ... UAK-429 UAK-431 UAK-435 UAK-436 UAK-442 UAK-449 UAK-455 UAK-461 UAK-470 UAK-478 UAK-479 UAK-484 
+CLAIMED: (24; last 12) ... UAK-429 UAK-431 UAK-435 UAK-436 UAK-442 UAK-449 UAK-455 UAK-461 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
-REVIEW: UAK-346 UAK-382 UAK-387 UAK-400 UAK-444 UAK-453 UAK-462 
+REVIEW: UAK-346 UAK-382 UAK-387 UAK-444 UAK-453 UAK-462 
 INTEGRATED: (322; last 12) ... UAK-384 UAK-398 UAK-438 UAK-440 UAK-441 UAK-447 UAK-448 UAK-451 UAK-452 UAK-456 UAK-477 UAK-480 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -22,7 +22,7 @@ UAK-387 | REVIEW | kit-a112 | until 1798055006
 UAK-392 | CLAIMED | codex-mac | until 1797984043
 UAK-396 | CLAIMED | codex-mac | until 1797983985
 UAK-397 | CLAIMED | codex-mac | until 1797987969
-UAK-400 | REVIEW | kit-a109 | until 1798055019
+UAK-400 | CLAIMED | kit-a109 | until 1798055019
 UAK-401 | CLAIMED | codex-mac | until 1797983973
 UAK-403 | CLAIMED | codex-mac | until 1797987016
 UAK-429 | CLAIMED | codex-mac | until 1797987027
@@ -37,11 +37,11 @@ UAK-455 | CLAIMED | codex-mac | until 1797984003
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797969643 | UAK-392 | Give portal and proxy advice for the new network errors. Keep prior network and address diagnostics intact. | Why: The real retry loop invokes git with LC_
 - 1797969900 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 | Why: scope or criteria fixed before review
 - 1797971133 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797971452 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797973569 | UAK-397 | Count paths, report missing versions per path and escape percent first. Keep the generated inventory out of the PR. | Why: Three missing hashes belonged to
+- 1797975570 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
