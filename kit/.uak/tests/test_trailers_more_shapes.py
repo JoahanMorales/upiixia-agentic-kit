@@ -839,8 +839,9 @@ def a_whole_text_costs_no_more_than_on_main(r):
         for i in range(4):
             for where in (old, repo):
                 put(where / ("d%d.txt" % i), "a subject\n\n" + rows + (AI + "\n" if i == 3 else ""))
-        prose = "a line of an ordinary long message, sixty bytes of plain words\n" * 14000 + rows
-        row("guard, 900 KB and four files of %r" % mix, guard("git commit -F - " + "".join(" -F d%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + prose + "EOF"), blocked)
+        # 900 KB of text once: reading that much costs the guard over 3 s by itself, with main's program too.
+        prose = "a line of an ordinary long message, sixty bytes of plain words\n" * (14000 if mix == ".:" else 10) + rows
+        row("guard, %s and four files of %r" % ("900 KB" if mix == ".:" else "a text", mix), guard("git commit -F - " + "".join(" -F d%d.txt" % i for i in range(4)) + " <<'EOF'\nfix\n\n" + prose + "EOF"), blocked)
     expect(not slow, "over 1 s more than main: " + ", ".join(slow))
     return ", ".join(said)
 
