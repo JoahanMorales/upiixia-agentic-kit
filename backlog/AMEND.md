@@ -2523,3 +2523,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Verify:** `python3 kit/.uak/tests/test_messages_clean.py && python3 kit/.uak/tests/test_extend.py`
 - **Next step:** the `printf` of `msg_append` in lib/messages.sh
 
+
+## UAK-427 · The setup server's test helpers end a case that never served in seconds, and every request has the patient bound
+
+- **Type:** test
+- **Priority:** P2
+- **Estimate:** 2 h
+- **Depends on:** None
+- **Paths:** kit/.uak/tests/test_setup_wizard.py#LiveServer.__exit__,#request, kit/.uak/tests/test_setup_server_helpers.py, kit/.uak/tests/timings/test_setup_server_helpers.txt, kit/.uak/tests/test_dashboard_profiles.py#wait_until_it_answers
+- **Reads:** kit/.uak/tests/test_dashboard_profiles.py, kit/.uak/bin/lib/setup.py#make_server
+- **Test-First:** yes
+- **Acceptance:** what was seen (follow-ups 87 and 72; read on main 0349420e1 on 2026-12-15): `LiveServer.__exit__` (test_setup_wizard.py lines 49 to 54) calls `self.server.shutdown()`, which waits for `serve_forever` to end, so when the serving thread never started, `patient_requests`' clean-up blocks for ever and its message "the setup server did not answer GET / …" is never printed; `request` opens its connection with `timeout=10` (line 30), while `patient_requests` (test_dashboard_profiles.py) gives 30 s to the files that call it, after: `__exit__` shuts down only a server whose thread is alive, with a bounded join, so a server that never served ends the case in under 5 s with that message; `request` uses the patient bound in every file, what must not change: every case of test_setup_wizard.py and test_dashboard_profiles.py
+- **Tests:** a_server_that_never_served_ends_the_case_quickly, a_request_has_the_patient_bound
+- **Verify:** `python3 kit/.uak/tests/test_setup_server_helpers.py && python3 kit/.uak/tests/test_setup_wizard.py`
+- **Next step:** `LiveServer.__exit__` in test_setup_wizard.py
+

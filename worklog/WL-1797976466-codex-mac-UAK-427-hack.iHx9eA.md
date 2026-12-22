@@ -10,3 +10,4 @@
 
 ## History
 - 1797976466 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
+- 1797977192 | CLAIMED | codex-mac | Paths extended: +kit/.uak/tests/test_dashboard_profiles.py#wait_until_it_answers · why: The patient startup loop waits 30 seconds before it calls __exit__ even when the thread is already dead. Stop that wait for a dead thread so the real default path reports GET / in under five seconds. | Harness: codex | Model: gpt-6.3-astra
