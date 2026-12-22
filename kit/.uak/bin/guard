@@ -2649,33 +2649,56 @@ UAK_SEGMENTS
   [ -z "$hw" ] || ask_human "$hw Run it only if the human asked for exactly this."
   return 0
 }
-# UAK-376: a command is refused when one of its words names a credential place of a home folder written out in that
-# word, or gives .env as the file a command commits or sends. The rule, what passes and what it does not reach:
-# lib/guard_credential_paths.sh, read only for a command the first check below does not clear (amend of 2026-12-18:
-# bash parsed the rule on every guard call). That file missing, unreadable or broken refuses such a command.
-# The first check (amend of 2026-12-22): the rule refuses only when the first part of a place (.ssh, .aws, .netrc, …:
-# the first part of each entry of gr_list, taken from the list here) stands in the text letter for letter, in any
-# case. So a command is cleared exactly when its text (check_bash's reading, quotes and backslashes read, and the text
-# as written) holds none of them: no word, program, character or length is looked at. gr_fp, the first parts found,
-# is all the rule reads words for. An entry is KIND:PATH:LABEL (d a folder, f a file, p /proc/…/environ, e .env).
+# UAK-376: a command that names a credential place of a home folder, or gives .env as the file a command sends or
+# commits, is refused. Why, what passes, the honest limits and the code past stage 0: lib/guard_credential_paths.sh.
+# Here only stage 0, the cheap first look that clears a command with nothing for the rule to read: bash read the
+# rule's ~660 lines on every guard call (+8 ms a command; amend of 2026-12-18), now only for a command stage 0 does
+# not clear. That file missing, unreadable or broken refuses such a command, never lets it through.
 guard_rule_credential_paths() {
-  local v=${ctw-$GR_RAW} e p gr_fp= gr_nc= gr_lib
-  local gr_list="d:.ssh:SSH_keys d:.aws:AWS_credentials d:.config/gcloud:Google_Cloud_credentials d:.config/gh:the_GitHub_CLI's_token f:.docker/config.json:Docker_registry_logins f:.kube/config:Kubernetes_credentials f:.npmrc:an_npm_token f:.pypirc:a_PyPI_token f:.netrc:logins_of_hosts f:.git-credentials:git's_stored_passwords_and_tokens f:.claude/.credentials.json:Claude_Code's_login f:.bash_history:a_shell_history f:.zsh_history:a_shell_history f:.zhistory:a_shell_history f:.sh_history:a_shell_history f:.local/share/fish/fish_history:a_shell_history f:.cargo/credentials.toml:a_Cargo_token d:.azure:Azure_credentials f:.vault-token:a_Vault_token d:.config/op:the_1Password_CLI's_configuration d:.gnupg:GnuPG_private_keys p:environ:the_environment_of_a_process e:.env:the_project's_secrets"
-  [ "$v" = "$GR_RAW" ] || v=$v$NL$GR_RAW
+  local v=${ctw-$GR_RAW} r x w it= gr_nc= gr_hv=${HOME:-} gr_f=$- gr_cd0= gr_snd= gr_lib
+  gr_hv=${gr_hv//\\//}
+  # 0. Done when the text holds none of: a ~, home, users, root, proc, userprofile, a .., the value of HOME, a glob
+  # character and a /, a $ and an =, a cd, .env or a glob with a sender. Plain substrings only, never a word followed
+  # or preceded by a list of characters (a list missed a new line, a tab, < and > after ..): this clears less, never
+  # more. Letter case ignored (C:\Users, %USERPROFILE%); check_bash's reading holds the text as written too, so ~\ is
+  # read here. No program runs here (a long text with a cd was read by a grep whose failure cleared it), and the
+  # length of the text is no test (a line "over 1,024 characters is never cleared" sent every long here-document to
+  # the rest of the rule, where the deadline refused a 300-line file on Windows: withdrawn on 2026-12-21).
   shopt -q nocasematch && gr_nc=1
   [ -n "$gr_nc" ] || shopt -s nocasematch
-  for e in $gr_list; do
-    p=${e#*:}; p=${p%%[:/]*}
-    case " $gr_fp " in *" $p "*) continue;; esac
-    case $v in *"$p"*) gr_fp="$gr_fp $p";; esac
-  done
+  case "$v" in *'~'*|*home*|*users*|*root*|*proc*|*userprofile*|*..*) it=1;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
-  [ -n "$gr_fp" ] || return 0
+  if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *[*?[{]*) case "$v" in */*) it=1;; esac;; esac; fi
+  if [ -z "$it" ]; then case "$v" in *'$'*) case "$v" in *=*) it=1;; esac;; esac; fi
+  case "$v" in *commit*|*gh*|*@*|*curl*|*wget*) gr_snd=1;; esac
+  if [ -z "$it" ] && [ -n "$gr_snd" ]; then case "$v" in *.[Ee][Nn][Vv]*|*[*?[]*) it=1;; esac; fi
+  # A cd anywhere (with no folder, or one written with an option or a redirect, it goes to the home folder): the rest
+  # of the rule reads it, stage 1 taking a relative path as one that can be under the home folder (gr_cd0).
+  case "$v" in *cd*) it=1 gr_cd0=1;; esac
+  # 0b. A text kept so far is cleared all the same when it holds nothing the rest of the rule reads as a path: no
+  # * ? [ { $ % or backslash (a glob, a brace, a variable, an escape: the ways to spell a name without its letters), no
+  # name of a program that reads whole folders, and no first part of a place of the rule's list (the list is in the
+  # rule's file; the test holds the two together), as written, as read, or in the guard's folder; .env only with a
+  # sender. Then a home folder in it (cd src, ../x, /home/NAME/proj) leads to no place. Plain substrings again.
+  if [ -n "$it" ]; then
+    x=$v$NL$GR_RAW
+    case $x in *[*?[{\$%\\]*|*tar*|*zip*|*7z*|*rsync*|*cp*|*rg*|*grep*|*ag*|*ack*|*find*) ;; *)
+      [ -n "$gr_nc" ] || shopt -s nocasematch
+      case $x$NL$PWD in
+        *environ*|*.ssh*|*.aws*|*.config*|*.docker*|*.kube*|*.npmrc*|*.pypirc*|*.netrc*|*.git-credentials*|*.claude*|*.bash_history*|*.zsh_history*|*.zhistory*|*.sh_history*|*.local*|*.cargo*|*.azure*|*.vault-token*|*.gnupg*) ;;
+        *.env*) [ -n "$gr_snd" ] || it=;;
+        *) it=;;
+      esac
+      [ -n "$gr_nc" ] || shopt -u nocasematch;;
+    esac
+  fi
+  [ -n "$it" ] || return 0
   gr_lib=$here/lib/guard_credential_paths.sh
   [ -r "$gr_lib" ] || gr_lib=$(dirname "$0")/lib/guard_credential_paths.sh
   { [ -r "$gr_lib" ] && . "$gr_lib" && declare -F gr_credential_paths_full >/dev/null; } 2>/dev/null ||
-    block "the guard cannot load .uak/bin/lib/guard_credential_paths.sh (its rule for credential files: the file is missing, unreadable or broken), so it refuses this command instead of letting it through unread. Nothing ran. Restore the kit's files: run the kit's installer again with install.sh --update."
-  gr_credential_paths_full
+    block "the guard cannot load .uak/bin/lib/guard_credential_paths.sh (the rest of its rule for credential files: the file is missing, unreadable or broken), so it refuses this command instead of letting it through unread. Nothing ran. Restore the kit's files: run the kit's installer again with install.sh --update."
+  gr_credential_paths_full "$@"
 }
 # UAK-375: a rule added after v7.0 is a function of its own, guard_rule_NAME (after check_bash), that check_bash runs
 # through guard_rules after its own rules and before its question. Why (v70-final.md): check_bash held every rule
