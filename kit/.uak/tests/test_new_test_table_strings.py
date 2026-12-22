@@ -14,7 +14,21 @@ own parser on 4,000 generated programs: it never calls data what the parser call
 Round 3 (macOS, run 50994234986): the awk of macOS cuts strings by bytes and matches by characters in a UTF-8 locale, so a
 single byte of a character given to a match ended it ("towc: multibyte conversion failure") and the file's skip went
 unseen. The reader now counts bytes in every locale, cuts the text it shows between characters, and a reader that ends
-badly is a finding."""
+badly is a finding.
+Round 4 (the second review): a run word reached through another spelling was not seen (`(exec)(…)`, `run = exec`,
+`window.Function(…)`, `python3 -c"…"`). The run words are now WORDS: one of them anywhere in a new file, outside a string
+and outside a comment, whatever stands before or after it, and the whole file reads as an edited one. The list is closed:
+Python exec, eval, compile, __import__, importlib, runsource, runcode, cProfile, profile, pdb, timeit, builtins (and a
+character outside ASCII in code, which Python may fold into one of them, and a coding line other than utf-8, ascii or
+latin-1 in the first two lines); JS/TS eval, Function, _compile, vm, Reflect (and a backslash-u escape in code, which may spell
+one), and setTimeout/setInterval unless the first argument is a function written there; shell: -c, -e, -p, --eval and
+--print, glued to a quote or not, on any command that is not a plain tool. The price: `re.compile(` holds a listed word,
+so a new file that uses it reads as an edited one (its string rows need a human allow, as on main).
+OUT OF REACH, by decision (amend of 2026-12-22): a real skip hidden behind any other way to run a string, such as a pipe
+into an interpreter, a file that is generated and then run, or a name that is not in the list (a helper of another
+module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`), is not found, as other shapes are not found on main
+either (`from pytest import skip; skip()`). A review rejects for a listed word that does not turn the file, or for a plain
+skip in code read as data; not for such a shape."""
 import argparse
 import ast
 import os
@@ -22,6 +36,7 @@ import random
 import re
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 import test_swift_tests as sw
@@ -31,6 +46,8 @@ SKIP = "a skip, only or todo was added"
 PY, TS, TSX, SW = "tests/test_t.py", "src/t.test.ts", "src/t.test.tsx", "Tests/AppTests/TTests.swift"
 GO, JAVA, KT, SH = "pkg/t_test.go", "src/test/TTest.java", "src/test/TTest.kt", "tests/t.sh"
 JS, JSX = "src/t.test.js", "src/t.test.jsx"
+BATS = "tests/t.bats"
+PYS, JSS = "pytest.skip('b')", "it.skip('a', () => {})"
 
 
 def N(key, path, *lines):
@@ -65,12 +82,30 @@ DATA = [
     N("kt-table", KT, 'val rows = listOf("@Disabled", "${name} @Ignore", """@Ignore""")', 'val raw = """\\"""', 'val more = "@Ignore"'),
     N("sh-table", SH, "# don't", "rows='it.skip('", 'more="${x} pytest.skip( \\" $(date)"', "n=${#rows}; last='xit('"),
     # Round 2. A word of the run list inside a string, or as an attribute of something else, runs nothing.
-    N("py-run-words-as-data", PY, 'ROWS = ["exec(", "eval(", "it.skip("]', 'P = re.compile("it.skip(")', "V = ast.literal_eval(\"'xit('\")"),
+    N("py-run-words-as-data", PY, 'ROWS = ["exec(", "eval(", "it.skip("]', "V = ast.literal_eval(\"'xit('\")"),
     N("py-fstring-doubled-outside", PY, 'ROW = f"{{ pytest.skip(1) }} {x} {{{y}}} }}{{ it.skip("'),
     N("js-compare", JS, "for (let i = 0; i < n; i++) {}", "if (a <= b || 1 << 2 || a[0] < b || a<1) {}", "const rows = ['it.skip('];"),
     N("tsx-compare", TSX, "for (let i = 0; i < n; i++) {}", "const rows = ['it.skip('];"),
     N("js-timer-and-import", JS, "setTimeout(() => {}, 0);", "const m = await import('./m.js');", "const rows = ['it.skip('];"),
     N("sh-flags-of-plain-tools", SH, "n=$(grep -c 'it.skip(' f)", "[ -e f ] && rows='it.skip('", "sed -e 's/xit(/x/' f | wc -c"),
+    # Round 4. A word of the run list in a string, in a comment, in a string of several lines or inside a longer name
+    # turns nothing; neither does a timer whose first argument is a function written there.
+    N("py-run-words-in-strings-and-comments", PY, "# exec, eval, compile and __import__ are words of the run list",
+      'ROWS = ["exec", "eval(", "importlib", "it.skip("]  # builtins, pdb', '"""A docstring: runsource, runcode, cProfile,',
+      'timeit and profile."""', "executor = precompile = evaluate = profiles = 1", 'MORE = ["xit("]'),
+    N("py-coding-utf-8", PY, "#!/usr/bin/env python3", "# -*- coding: UTF_8 -*-", 'ROWS = ["it.skip("]'),
+    N("py-coding-latin-1", PY, "# vim: set fileencoding=Latin-1 :", 'ROWS = ["it.skip("]'),
+    N("py-coding-ascii", PY, "# coding=ascii", 'ROWS = ["it.skip("]'),
+    N("py-coding-on-the-third-line", PY, "A = 1", "B = 2", "# coding: utf-7", 'ROWS = ["it.skip("]'),
+    N("py-closing-line-then-a-row", PY, 'X = """a', 'b"""; ROWS = ["it.skip("]'),
+    N("js-run-words-in-strings-and-comments", JS, "// eval and Function are on the run list; vm, Reflect and _compile too",
+      "/* setTimeout(s)", "   setInterval(s) */", "const rows = ['eval(', \"new Function(\", `vm`, 'it.skip('];",
+      "const evaluate = 1, functions = 2, vmx = 3, reflect = 4;"),
+    N("ts-timers-of-functions", TS, "setTimeout(() => {}, 0);", "setInterval(function () {}, 5);", "setTimeout(async () => {}, 0);",
+      "setTimeout(x => x, 0); setTimeout( (a, b) => a, 0); setInterval(async function f() {}, 5);", "const rows = ['it.skip('];"),
+    N("tsx-run-words-in-strings", TSX, "const rows = ['eval(', 'Function(', 'it.skip('];"),
+    N("sh-flags-of-more-plain-tools", SH, "set -e", 'mkdir -p "$d"', "read -p 'xit( ?' a", "cp -p a b", "rows='it.skip('"),
+    N("bats-table", BATS, '@test "a table" {', "  rows='it.skip('", "}"),
 ]
 
 # The skip is code, or the reader cannot tell for certain that it is not.
@@ -228,6 +263,92 @@ REAL = [
     N("kt-script-engine", KT, 'ScriptEngineManager().getEngineByExtension("kts").eval("@Ignore")'),
     N("swift-script", SW, 'JSContext()!.evaluateScript("XCTSkip(")'),
     N("swift-process", SW, 'try Process.run(sh, arguments: ["-c", "XCTSkip("])'),
+    # Round 4, the second review's shapes: a run word reached through another spelling. A listed word anywhere in code.
+    N("py-exec-in-parentheses", PY, '(exec)("%s")' % PYS),
+    N("py-exec-given-to-map", PY, 'list(map(exec, ["%s"]))' % PYS),
+    N("py-exec-under-another-name", PY, "run = exec", 'run("%s")' % PYS),
+    N("py-exec-dunder-call", PY, 'exec.__call__("%s")' % PYS),
+    N("py-exec-in-a-list", PY, '[exec][0]("%s")' % PYS),
+    N("py-exec-partial", PY, 'functools.partial(exec, "%s")()' % PYS),
+    N("py-exec-continued-line", PY, "exec\\", '("%s")' % PYS),
+    N("py-eval-under-another-name", PY, "from builtins import eval as e", 'e("%s")' % PYS),
+    N("py-eval-as-an-argument", PY, 'apply(eval, "%s")' % PYS),
+    N("py-compile-under-another-name", PY, "c = compile", 'c("%s", "f", "single")' % PYS),
+    N("py-dunder-import", PY, 'getattr(__import__("built" + "ins"), "ex" + "ec")("%s")' % PYS),
+    N("py-dunder-import-then-exec", PY, '__import__("builtins").exec("%s")' % PYS),
+    N("py-importlib", PY, 'getattr(importlib.import_module("built" + "ins"), "ex" + "ec")("%s")' % PYS),
+    N("py-importlib-imported", PY, "from importlib import import_module as m", 'getattr(m("built" + "ins"), "ex" + "ec")("%s")' % PYS),
+    N("py-dunder-builtins", PY, '__builtins__.__dict__["ex" + "ec"]("%s")' % PYS),
+    N("py-builtins-word", PY, "import builtins as b", 'getattr(b, "ex" + "ec")("%s")' % PYS),
+    N("py-cprofile", PY, 'cProfile.run("%s")' % PYS),
+    N("py-profile", PY, 'profile.run("%s")' % PYS),
+    N("py-profile-imported", PY, "import profile as p", 'p.run("%s")' % PYS),
+    N("py-pdb", PY, 'pdb.run("%s")' % PYS),
+    N("py-runsource", PY, 'code.InteractiveInterpreter().runsource("%s")' % PYS),
+    N("py-runcode", PY, "r = code.InteractiveInterpreter().runcode", 'r("%s")' % PYS),
+    N("py-timeit-imported", PY, "from timeit import repeat as r", 'r("%s")' % PYS),
+    # Python folds some characters outside ASCII into ASCII ones in a name: this is exec.
+    N("py-name-outside-ascii", PY, '\uff45xec("%s")' % PYS),
+    # The cost of the word rule: `re.compile` holds a listed word, so the file reads as an edited one.
+    N("py-re-compile-turns-the-file", PY, 'P = re.compile("a")', 'ROWS = ["it.skip("]'),
+    # A coding line: the bytes of a string may end elsewhere than this reader thinks (in UTF-7 "+ACI-" is a quote).
+    N("py-coding-utf-7", PY, "# coding: utf-7", 'x = "a+ACI-; pytest.skip(+ACI-b+ACI-) #"'),
+    N("py-coding-on-the-second-line", PY, "#!/usr/bin/env python3", "# -*- coding: UTF_7 -*-", 'x = "a+ACI-; pytest.skip(+ACI-b+ACI-) #"'),
+    N("py-coding-unicode-escape", PY, "# vim: set fileencoding=unicode_escape :", "x = \"a\\x22; pytest.skip('b') #\""),
+    N("py-coding-equals", PY, "# coding=raw-unicode-escape", "x = \"a\\u0022; pytest.skip('b') #\""),
+    N("py-coding-utf-8-then-more", PY, "# coding: utf-8-x", 'ROWS = ["it.skip("]'),
+    N("js-global-function", JS, 'new globalThis.Function("%s")();' % JSS),
+    N("js-window-function", JS, 'window.Function("%s")();' % JSS),
+    N("js-function-call", JS, 'Function.call(null, "%s")();' % JSS),
+    N("js-function-apply", JS, 'Function.apply(null, ["%s"])();' % JSS),
+    N("js-function-in-parentheses", JS, '(Function)("%s")();' % JSS),
+    N("js-reflect-construct", JS, 'Reflect.construct(Function, ["%s"])();' % JSS),
+    N("js-reflect-get", JS, 'Reflect.get(globalThis, "Func" + "tion")("%s")();' % JSS),
+    N("js-function-tag", JS, "Function`%s`();" % JSS),
+    N("js-function-under-another-name", JS, "const F = Function;", 'new F("%s")();' % JSS),
+    N("js-module-compile", JS, 'module._compile("%s", "m.js");' % JSS),
+    N("js-timer-of-a-name", JS, 'const s = "%s";' % JSS, "setTimeout(s, 0);"),
+    N("js-interval-of-a-name", JS, 'const s = "%s";' % JSS, "setInterval(s, 5);"),
+    N("js-timer-under-another-name", JS, "const t = setTimeout;", 't("%s", 0);' % JSS),
+    N("js-timer-of-a-parenthesis", JS, 'const s = "%s";' % JSS, "setTimeout((s), 0); x => x;"),
+    N("js-timer-on-global", JS, 'globalThis.setTimeout("%s", 0);' % JSS),
+    N("js-eval-under-another-name", JS, "const e = eval;", 'e("%s");' % JSS),
+    N("js-eval-optional-call", JS, 'globalThis.eval?.("%s");' % JSS),
+    N("js-eval-escaped-name", JS, '\\u0065val("%s");' % JSS),
+    N("js-vm-word", JS, "const { Script: S } = vm;", 'const r = "runIn" + "This" + "Context"; new S("%s")[r]();' % JSS),
+    N("ts-global-function", TS, 'new globalThis.Function("%s")();' % JSS),
+    N("ts-function-apply", TS, 'Function.apply(null, ["%s"])();' % JSS),
+    N("ts-reflect-construct", TS, 'Reflect.construct(Function, ["%s"])();' % JSS),
+    N("ts-timer-of-a-name", TS, 'const s: string = "%s";' % JSS, "setTimeout(s as any, 0);"),
+    N("ts-module-compile", TS, '(module as any)._compile("%s", "m.js");' % JSS),
+    N("tsx-window-function", TSX, 'window.Function("%s")();' % JSS),
+    N("tsx-function-under-another-name", TSX, "const F = Function;", 'new F("%s")();' % JSS),
+    N("tsx-function-tag", TSX, "Function`%s`();" % JSS),
+    N("tsx-timer-of-a-name", TSX, 'const s = "%s";' % JSS, "setTimeout(s, 0);"),
+    N("jsx-function-call", JSX, 'Function.call(null, "%s")();' % JSS),
+    # Shell: the flag glued to its quote, and the other flags that hand a string to an interpreter.
+    N("sh-python-c-glued", SH, 'python3 -c"%s"' % PYS),
+    N("sh-bash-c-glued", SH, "bash -c'pytest.skip( 1'"),
+    N("sh-bash-c-glued-to-a-variable", SH, "s='pytest.skip( 1'", 'bash -c"$s"', "bash -c$s"),
+    N("sh-node-e-glued", SH, 'node -e"it.skip(\'a\')"'),
+    N("sh-node-eval", SH, 'node --eval "it.skip(\'a\')"'),
+    N("sh-node-eval-equals", SH, 'node --eval="it.skip(\'a\')"'),
+    N("sh-node-p", SH, 'node -p "it.skip(\'a\')"'),
+    N("sh-node-p-glued", SH, 'node -p"it.skip(\'a\')"'),
+    N("sh-node-pe", SH, 'node -pe "it.skip(\'a\')"'),
+    N("sh-node-print", SH, 'node --print "it.skip(\'a\')"'),
+    N("sh-perl-ne", SH, "perl -ne 'pytest.skip( 1'"),
+    N("sh-after-mkdir", SH, 'mkdir -p d; node -p "it.skip(\'a\')"'),
+    N("bats-bash-c-glued", BATS, '@test "a" {', "  run bash -c'pytest.skip( 1'", "}"),
+    N("bats-python-c-glued", BATS, '@test "a" {', '  run python3 -c"%s"' % PYS, "}"),
+    N("bats-node-eval", BATS, '@test "a" {', '  run node --eval "it.skip(\'a\')"', "}"),
+    N("bats-skip-in-code", BATS, '@test "a" {', "  pytest.skip( 1", "}"),
+    # Two rules a mutation of the second review survived. The closing line of a string of several lines stays code
+    # (its text before the closing mark is not dropped); `await` before a spaced "<" may open JSX.
+    N("py-skip-on-the-closing-line", PY, 'X = """a', 'pytest.skip(1) """'),
+    N("ts-skip-on-the-closing-line", TS, "const x = `a", "it.skip('b') `;"),
+    N("go-skip-on-the-closing-line", GO, "var x = `a", "t.Skip(1) `"),
+    N("tsx-spaced-after-await", TSX, "const a = await < P>don't</P>; it.skip('a', () => {});"),
 ]
 
 
@@ -480,19 +601,77 @@ def a_reader_that_ends_badly_is_a_finding(tmp):
     return "%d files" % len(rows)
 
 
+def a_diff_that_fails_is_a_finding_under_pipefail(tmp):
+    """`uak` runs with `set -o pipefail`: when git cannot give a file's diff, the reader saw nothing and says so."""
+    rows = [N("new", PY, 'pytest.skip("b")'), ("edited", TS, "other()\n", "other()\nit.skip('a');\n"), CUT_CONFIG[0]]
+    answers(tmp, rows)
+    d = tmp / "shim"
+    d.mkdir(exist_ok=True)
+    # The list of files is given; every diff of one file fails.
+    (d / "git").write_text('#!/bin/sh\ncase " $* " in *" --name-status "*) exec "$UAK_T_GIT" "$@";; *" diff "*) exit 1;; esac\n'
+                           'exec "$UAK_T_GIT" "$@"\n', encoding="utf-8", newline="\n")
+    (d / "git").chmod(0o755)
+    before = 'UAK_T_GIT=$(command -v git); export UAK_T_GIT; PATH="$(cd \'%s\' && pwd):$PATH"; export PATH; set -o pipefail; ' % d.as_posix()
+    out, err = gate(tmp / "table", None, before)
+    got = by_row(rows + [("base", "README.md", "x\n", "x\n")], out.decode("utf-8"))
+    bad = [k for k, _, _, _ in rows if len(got[k]) != 1 or not got[k][0].startswith("FAIL ") or "could not be read" not in got[k][0]]
+    expect(not bad, "each file whose diff failed is one FAIL that says it could not be read: %r %r" % (got, err[:300]))
+    return "%d files" % len(rows)
+
+
+def seconds(tmp, name, path, text):
+    """The best of two readings of one new file by the gate, and its findings."""
+    answers(tmp / name, [N(name, path, text)])
+    best, out = None, b""
+    for _ in range(2):
+        start = time.time()
+        out, _ = gate(tmp / name / "table")
+        took = time.time() - start
+        best = took if best is None else min(best, took)
+    return best, out.decode("utf-8")
+
+
+def a_long_line_costs_its_length(tmp):
+    """2 MB of 3,990-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
+    back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
+    reader never looks back there, so it is the yardstick on a machine of any speed)."""
+    line = "a < b;" * 665
+    text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
+    for name in ("tsx", "ts"):
+        (tmp / name).mkdir()
+    ts, out_ts = seconds(tmp, "ts", TS, text)
+    tsx, out_tsx = seconds(tmp, "tsx", TSX, text)
+    expect(not out_ts and not out_tsx, "the row after the long lines is still data: %r %r" % (out_ts[:200], out_tsx[:200]))
+    expect(tsx < 2.0 or tsx < 3 * ts, "a 2 MB .tsx of comparisons takes %.1f s; the same bytes as .ts take %.1f s" % (tsx, ts))
+    # A name longer than the distance looked back reads as code from there on (the safe side), whatever it is.
+    long_name = answers(tmp / "name", [N("long", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 300))])["long"]
+    expect(SKIP in long_name, "a name of 300 bytes before a spaced '<' ends the reading: %r" % long_name)
+    short = answers(tmp / "short", [N("short", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 150))])["short"]
+    expect(not short, "a name of 150 bytes before a spaced '<' is a name: %r" % short)
+    return ".tsx %.2f s, .ts %.2f s" % (tsx, ts)
+
+
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
          no_fstring_program_hides_a_skip_call, the_reader_is_the_same_in_every_locale,
-         the_reader_counts_bytes_whatever_the_locale, a_reader_that_ends_badly_is_a_finding]
+         the_reader_counts_bytes_whatever_the_locale, a_reader_that_ends_badly_is_a_finding,
+         a_diff_that_fails_is_a_finding_under_pipefail, a_long_line_costs_its_length]
 
 
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append", help="run only this case (may be given more than once)")
     sw.BASH, sw.GIT = resolve_binary("bash"), resolve_binary("git")
-    sw.PKG = parser.parse_args().package.resolve()
+    args = parser.parse_args()
+    sw.PKG = args.package.resolve()
+    unknown = [c for c in args.case or [] if c not in [t.__name__ for t in TESTS]]
+    if unknown:
+        parser.error("no such case: " + ", ".join(unknown))
     failed = 0
     with tempfile.TemporaryDirectory(prefix="uak table-") as tmp:
         for i, test in enumerate(TESTS):
+            if args.case and test.__name__ not in args.case:
+                continue
             sub = Path(tmp) / str(i)
             (sub / "named").mkdir(parents=True)
             try:
