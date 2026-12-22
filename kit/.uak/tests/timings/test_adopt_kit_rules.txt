@@ -1,0 +1,4 @@
+# measured 2026-12-18 (round 4: settings read up to 128 KB, six timed files and one way out more; Linux and macOS only)
+# rule: max x 1.25 rounded up, never less than max + 2 s; maximum linux 58 s (local, 6 cores shared, five installs, six installer updates and about thirty doctor runs; CI measured 21 s in round 2); windows 92 s (CI, run 50322126510; rounds 3 and 4 add no Windows row); macOS not measured: the Linux rule
+ci 73
+windows 115
