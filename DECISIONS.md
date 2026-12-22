@@ -507,3 +507,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797981321 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797981439 | UAK-353 | Keep the draft open while Linux and Windows jobs run. | Why: The new test timing needs actual CI logs.
 - 1797981953 | extend UAK-463 | codex-mac | +kit/.uak/bin/lib/done.sh#integrate_human_only | Why: land checks the human before calling the forge but records the result through integrate later. Reject placeholders at the first check so a merge cannot precede a refusal to record it.
+- 1797982091 | UAK-394 | Keep the old squash test unchanged until a scoped amendment and test authorization arrive. | Why: The task lists test_integrate_outside_truth.py under Reads only. Fable notified in #2015.
