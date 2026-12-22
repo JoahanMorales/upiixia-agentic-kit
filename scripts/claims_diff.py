@@ -248,6 +248,56 @@ def compare(old, new):
     return problems
 
 
+def inbox_mark_pending(old, new):
+    """UAK-442, the one deliberate difference of `inbox --ack`: the new engine keeps the read mark on the machine and
+    publishes it inside the identity's next write, so from the step "inbox --ack" up to agent-1's next write
+    ("checkpoint") the new claims tree lacks what the old engine committed at once. Returns (new steps, problems):
+    on exactly those steps, and only where the difference is exactly the designed one, the new tree is given the old
+    engine's bytes (the file inbox/read/agent-1.md that only the old tree has; claims/HACK-001.md when it differs in
+    its Thread-Read line alone, the mark's number before and 0 now; STATE.md on the ack's own step when it differs in
+    its Updated line alone, the commit the new engine did not make). Any other difference stays for compare(). A
+    problem is reported when the next write does not bring the read file, equal on both engines: a carry that never
+    happens is not hidden."""
+    mark, claim, state, first, carrier = "inbox/read/agent-1.md", "claims/HACK-001.md", "STATE.md", "inbox --ack", "checkpoint"
+
+    def one_line(a, b, shape_a, shape_b):
+        """The texts differ in exactly one line, which matches shape_a before and shape_b now; the old line, else None."""
+        la, lb = a.splitlines(), b.splitlines()
+        if len(la) != len(lb):
+            return None
+        diff = [(x, y) for x, y in zip(la, lb) if x != y]
+        if len(diff) != 1 or not re.fullmatch(shape_a, diff[0][0]) or not re.fullmatch(shape_b, diff[0][1]):
+            return None
+        return diff[0][0]
+
+    out, problems, pending, carried = [], [], False, False
+    for step_o, step_n in zip(old, new):
+        label, tree_o = step_o[0], step_o[3]
+        tree_n = step_n[3]
+        if pending and label == carrier:
+            pending, carried = False, True
+            if mark not in tree_n or tree_n[mark] != tree_o.get(mark):
+                problems.append("%s: the write after inbox --ack did not bring %s equal on both engines (before: %r, now: %r)"
+                                % (label, mark, tree_o.get(mark), tree_n.get(mark)))
+        if label == first:
+            pending = True
+        if pending:
+            tree = dict(tree_n)
+            last = re.search(r"(?m)^Last: ([0-9]+)$", tree_o.get(mark, ""))
+            if last and mark not in tree:
+                tree[mark] = tree_o[mark]
+                if claim in tree and claim in tree_o and one_line(tree_o[claim], tree[claim], "Thread-Read: " + last.group(1), "Thread-Read: 0"):
+                    tree[claim] = tree_o[claim]
+                if label == first and state in tree and state in tree_o and one_line(tree_o[state], tree[state], "Updated: [0-9]+", "Updated: [0-9]+"):
+                    tree[state] = tree_o[state]
+            step_n = (step_n[0], step_n[1], step_n[2], tree)
+        out.append(step_n)
+    out.extend(new[len(out):])
+    if not carried:
+        problems.append("%s: the scenario has no write of agent-1 (%s) after it: the carry of the read mark was not compared" % (first, carrier))
+    return out, problems
+
+
 def run(keep=False):
     """Both engines through the scenario; returns (steps, problems)."""
     tmp = Path(tempfile.mkdtemp(prefix="uak-claims-diff-")).resolve()
@@ -259,7 +309,8 @@ def run(keep=False):
         for name, package in (("o", old_kit), ("n", (ROOT / "kit").resolve())):
             (tmp / name).mkdir()
             results[name] = scenario(Runner(package, tmp / name, bash, git))
-        return len(results["n"]), compare(results["o"], results["n"])
+        adjusted, pending = inbox_mark_pending(results["o"], results["n"])
+        return len(results["n"]), pending + compare(results["o"], adjusted)
     finally:
         if keep:
             print("kept: " + str(tmp))
