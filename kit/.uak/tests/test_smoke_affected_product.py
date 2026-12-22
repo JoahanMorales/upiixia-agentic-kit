@@ -284,6 +284,8 @@ def a_failing_adapter_fails_affected(r):
     (p.d / "src" / "app.txt").write_text("one\ntwo\n", encoding="utf-8")
     out = p.affected()
     expect(out.returncode == 0 and last(out) == PASS, "without the marker it passes: rc=%s %s" % (out.returncode, tail(out)))
+    if os.name == "nt":   # round 2: what follows reads text with grep, sed and the kit's cleaner, the same on every system
+        return "PRODUCT_FAIL, the exit status, the first failing line (Windows: " + WINDOWS_WHY + ": the 9 runs on how the line is chosen, cleaned and cut run on Linux and macOS)"
     # Two findings: the first one is named. A failure whose output has no error word: said so, its first line shown.
     out = p.affected(env={"SAP_FAIL": "second: error: forced by the test"})
     (p.d / "src" / "app.txt").write_text("LINT_MARKER\ntwo\n", encoding="utf-8")
@@ -450,6 +452,8 @@ def affected_and_the_gate_agree(r):
         ("mode-lost", dict(command=LINT_CMD), not_executable, PASS, 0, ["tools/lint.py", "--strict"]),
     ]
     for name, kw, change, verdict, rc, argv in rows:
+        if os.name == "nt" and name not in WINDOWS_ROWS:
+            continue
         p = Project(r, "t-" + name, **kw)
         try:
             if change:
@@ -482,6 +486,10 @@ def affected_and_the_gate_agree(r):
                 expect(not alive(int(p.pid.read_text(encoding="utf-8"))), "the app is stopped after the gate's run")
         finally:
             stop_pid(p.pid)
+    if os.name == "nt":
+        left = [row[0] for row in rows if row[0] not in WINDOWS_ROWS]
+        return "%d of %d projects on Windows (%s); not run there, %s: %s and the three verdicts written from the exit status" % (
+            len(rows) - len(left), len(rows), ", ".join(WINDOWS_ROWS), WINDOWS_WHY, ", ".join(left))
     # A smoke-init.sh that ends with no verdict line (the script died): the verdict is written from its exit status.
     p = lint_project(r, "t-no-verdict")
     lib = p.d / ".uak" / "bin" / "lib" / "smoke-init.sh"
@@ -575,6 +583,180 @@ TESTS = [affected_runs_the_adapter, a_failing_adapter_fails_affected, a_pass_wri
          affected_and_the_gate_agree, a_hanging_boot_is_bounded_and_stopped, the_adapter_gets_the_gates_environment]
 
 
+# Round 2 (review of kit-r2, 2026-12-22). On Windows this file took 156 to 241 s (the limit of a second run is 300 s and
+# the longest Windows shard was at 79.7 % of its 80 %), so there it keeps what Windows can read differently: the paths
+# (worktree, virtualenv Scripts), the process tree of a boot, the console's code page. What only compares text or Git's
+# answers runs on Linux and macOS, each skip said with this reason.
+WINDOWS_WHY = "the same on every system, and the file must stay under 150 s there"
+WINDOWS_ROWS = ("pass", "fail", "mode-lost")   # the basic two, and the one a file mode decides (Windows has none)
+WINDOWS_SKIPS = {"an_adapter_that_changes_tracked_files_gets_no_stamp": "git status and one printf, " + WINDOWS_WHY}
+
+# An adapter's check that writes down the whole environment it was given, then (SAP_TICK) prints a character no cp1252
+# or ASCII console can encode, as a linter's "✓ ok" does.
+ENVDUMP = r"""import json, os, sys
+with open(os.environ["SAP_RECORD"], "a", encoding="utf-8") as fh:
+    fh.write(json.dumps({"env": dict(os.environ), "stdout": sys.stdout.encoding}) + "\n")
+if os.environ.get("SAP_TICK"):
+    print(chr(0x2713) + " lint ok")
+"""
+
+# An adapter with autofix: SAP_FIX=N rewrites N tracked files (src/f1.txt ...), SAP_FIX_NEW writes one that is not tracked.
+FIXER = r"""import os
+from pathlib import Path
+root = Path(__file__).resolve().parents[1]
+for i in range(int(os.environ.get("SAP_FIX") or 0)):
+    with open(str(root / "src" / ("f%d.txt" % (i + 1))), "a", encoding="utf-8") as fh:
+        fh.write("fixed by the check\n")
+if os.environ.get("SAP_FIX_NEW"):
+    (root / "report.tmp").write_text("left by the check\n", encoding="utf-8")
+print("format: ok")
+"""
+
+
+def tool_project(r, name, tool, source, tests=False, files=0):
+    """A project whose adapter runs `python3 tools/TOOL` (init-smoke, as a team makes it)."""
+    p = Project(r, name, tests=tests)
+    (p.d / "tools" / tool).write_text(source, encoding="utf-8")
+    for i in range(files):
+        (p.d / "src" / ("f%d.txt" % (i + 1))).write_text("line\n", encoding="utf-8")
+    out = p.sh(r.bash, ".uak/bin/uak", "init-smoke", "--command", "python3 tools/" + tool)
+    expect(out.returncode == 0 and "SMOKE_ADAPTER_CREATED" in out.stdout, "init-smoke: rc=%s %s %s" % (out.returncode, out.stdout[-300:], out.stderr[-600:]))
+    p.reset()
+    p.commit("the adapter")
+    return p
+
+
+# What may differ between the environment `smoke --affected` gives the adapter and the one the gate's call gives it
+# HERE, and why. Everything else must be equal, name by name and value by value.
+ENV_DIFFERS = {
+    # The gate picks its own port from its own process id (rm_gate_env: 9100 + (pid % 80) * 10, the next free pair), and
+    # so does the block: two processes, two ids. Both must be set, and in the gate's range, which the case checks.
+    "UAK_PORT": "a port chosen from the process id of each run",
+    # The real gate writes it as `pwd -P` does and so does the block; this file's gate() writes it as Python spells the
+    # folder (C:/... on Windows, /var/... for /private/var/... on macOS). The case checks both name the same folder.
+    "UAK_MAIN_CHECKOUT": "the same folder, spelled by pwd -P in one and by Python in the other",
+}
+
+
+def the_adapters_environment_equals_the_gates(r):
+    """The reject of round 1: in a project with .uak/tests `smoke` exports PYTHONIOENCODING and PYTHONUTF8 for its own
+    tests; the adapter inherited them under --affected and not at the gate, so a check that prints "✓" passed here (and
+    got the stamp) and failed at the gate. The adapter gets the caller's own two values, as at the gate."""
+    p = tool_project(r, "envs", "envdump.py", ENVDUMP, tests=True)
+    r.g(p.d, "checkout", "-q", "-b", "feat/env-equal")
+    with open(str(p.d / ".uak" / "tests" / "test_gamma.py"), "a", encoding="utf-8") as fh:
+        fh.write("# edited on the branch\n")
+    tip = p.commit("the branch touches a test")
+    gate_port = "9990"
+
+    def call(who, env, unset):
+        p.reset()
+        pre = ["env"] + [x for k in ("UAK_SMOKE_TESTS", "UAK_SMOKE_GATE_NONE") + tuple(unset) for x in ("-u", k)]
+        if who == "gate":   # rm_run_smoke: its unsets, UAK_MAIN_CHECKOUT, its own UAK_PORT, no flag
+            pre += [x for k in ("UAK_TASK", "UAK_SESSION", "UAK_AGENT", "UAK_AGENT_HUMAN") for x in ("-u", k)]
+            pre += ["UAK_MAIN_CHECKOUT=%s" % p.d.as_posix(), "UAK_PORT=" + gate_port]
+            out = p.sh(*(pre + [r.bash, "-c", "bash .uak/bin/smoke 2>&1"]), env=env)
+        else:
+            out = p.sh(*(pre + [r.bash, "-c", "bash .uak/bin/smoke --affected main 2>&1"]), env=env)
+        return out, p.records()
+
+    callers = [("the caller turned UTF-8 mode off and chose latin-1", {"PYTHONUTF8": "0", "PYTHONIOENCODING": "latin-1"}, ())]
+    if os.name != "nt":   # Windows: one caller is enough for its code page (the row below); the file's time there
+        callers.append(("the caller set neither", {}, ("PYTHONUTF8", "PYTHONIOENCODING")))
+        callers.append(("the caller set one, empty", {"PYTHONUTF8": ""}, ("PYTHONIOENCODING",)))
+    for what, env, unset in callers:
+        mine, mine_recs = call("affected", env, unset)
+        gate, gate_recs = call("gate", env, unset)
+        expect(mine.returncode == 0 and gate.returncode == 0 and last(mine) == PASS and last(gate) == PASS,
+               "%s: both pass: affected rc=%s gate rc=%s | %s" % (what, mine.returncode, gate.returncode, tail(mine)))
+        expect("RAN gamma" in mine.stdout and "PACKAGE_PASS" in mine.stdout, "%s: the branch's test ran first (package mode): %s" % (what, tail(mine)))
+        expect(len(mine_recs) == 1 and len(gate_recs) == 1, "%s: the adapter ran once in each: %d %d" % (what, len(mine_recs), len(gate_recs)))
+        a, g = mine_recs[0]["env"], gate_recs[0]["env"]
+        for k in ("PYTHONUTF8", "PYTHONIOENCODING"):
+            expect(a.get(k) == g.get(k), "%s: %s is %r under --affected and %r at the gate" % (what, k, a.get(k), g.get(k)))
+            expect(g.get(k) == env.get(k), "%s: the gate's adapter sees the caller's own %s: %r" % (what, k, g.get(k)))
+        diff = sorted(k for k in set(a) | set(g) if a.get(k) != g.get(k) and k not in ENV_DIFFERS)
+        expect(diff == [], "%s: the two environments are equal but for %s; they differ in %s" % (
+            what, sorted(ENV_DIFFERS), ["%s: affected %r, gate %r" % (k, a.get(k), g.get(k)) for k in diff][:6]))
+        expect(mine_recs[0]["stdout"] == gate_recs[0]["stdout"], "%s: Python's stdout has the same encoding: %r vs %r" % (what, mine_recs[0]["stdout"], gate_recs[0]["stdout"]))
+        expect(a.get("UAK_PORT", "").isdigit() and 9100 <= int(a["UAK_PORT"]) < 9900 and int(a["UAK_PORT"]) % 10 == 0 and a["UAK_PORT"] != p.env["UAK_PORT"],
+               "%s: UAK_PORT is a gate port (9100 to 9890, a ten), not the caller's %s: %r" % (what, p.env["UAK_PORT"], a.get("UAK_PORT")))
+        expect(g.get("UAK_PORT") == gate_port, "%s: the gate's own: %r" % (what, g.get("UAK_PORT")))
+        expect(os.path.isdir(a.get("UAK_MAIN_CHECKOUT", "")) and os.path.samefile(a["UAK_MAIN_CHECKOUT"], g["UAK_MAIN_CHECKOUT"]),
+               "%s: UAK_MAIN_CHECKOUT names the same folder: %r vs %r" % (what, a.get("UAK_MAIN_CHECKOUT"), g.get("UAK_MAIN_CHECKOUT")))
+    # UAK_PORT_BASE moves the gate's range (rm_gate_env: base + 1000), here too.
+    if os.name != "nt":
+        mine, mine_recs = call("affected", {"UAK_PORT_BASE": "20000"}, ())
+        port = mine_recs[0]["env"].get("UAK_PORT", "") if mine_recs else ""
+        expect(port.isdigit() and 21000 <= int(port) < 21800, "with UAK_PORT_BASE=20000 the port is in 21000 to 21790: %r" % (port,))
+    # The reviewer's reproduction, as a row: a console that cannot encode the check's tick (LC_ALL=C without coercion
+    # stands in for cp1252; on Windows a pipe is cp1252 itself). FAIL in both, and no stamp for the commit.
+    console = {"LC_ALL": "C", "PYTHONCOERCECLOCALE": "0", "PYTHONUTF8": "0", "SAP_TICK": "1"}
+    if p.stamp().exists():
+        p.stamp().unlink()
+    mine, mine_recs = call("affected", console, ("PYTHONIOENCODING",))
+    gate, gate_recs = call("gate", console, ("PYTHONIOENCODING",))
+    expect(gate.returncode == 1 and last(gate) == FAIL1 and "UnicodeEncodeError" in gate.stdout, "the gate fails on the tick: rc=%s %s" % (gate.returncode, tail(gate)))
+    expect(mine.returncode == gate.returncode and last(mine) == last(gate) and "UnicodeEncodeError" in mine.stdout,
+           "what fails at the gate fails under --affected: affected rc=%s %r, gate rc=%s %r" % (mine.returncode, last(mine), gate.returncode, last(gate)))
+    expect(not p.stamp().exists(), "and the commit gets no stamp")
+    # The same check under a caller whose console is UTF-8: PASS in both, and the stamp.
+    utf8 = {"PYTHONUTF8": "1", "SAP_TICK": "1"}
+    mine, mine_recs = call("affected", utf8, ("PYTHONIOENCODING",))
+    gate, gate_recs = call("gate", utf8, ("PYTHONIOENCODING",))
+    expect(mine.returncode == 0 and gate.returncode == 0 and last(mine) == PASS and last(gate) == PASS,
+           "a UTF-8 caller passes in both: affected rc=%s gate rc=%s | %s" % (mine.returncode, gate.returncode, tail(mine)))
+    expect(p.stamp_text() == tip + "\n", "and the commit gets its stamp: %r" % (p.stamp_text(),))
+    return "%d callers: equal but for %s; the tick fails in both, passes in both under UTF-8" % (len(callers), ", ".join(sorted(ENV_DIFFERS)))
+
+
+GATE_REFUSAL = "Smoke/Verify modified tracked files of the candidate"
+
+
+def an_adapter_that_changes_tracked_files_gets_no_stamp(r):
+    """A formatter with autofix, a lock file: the gate refuses a smoke that changed tracked files of the candidate, so a
+    pass here is no pass there. No stamp, one line with the files; the exit status stays the gate's."""
+    src = (r.package / ".uak" / "bin" / "lib" / "review-merge.sh").read_text(encoding="utf-8")
+    expect("RM_REASON='%s; needs a new review'" % GATE_REFUSAL in src, "the gate's refusal still has the words the line quotes")
+    p = tool_project(r, "fixer", "fix.py", FIXER, files=7)
+    tip = p.tip()
+    line = ('Stamp not written: the product smoke changed %s; the merge gate refuses that ("' + GATE_REFUSAL +
+            '"): make the check leave tracked files as they are, or commit what it writes, then run it again.')
+    out = p.affected()
+    expect(out.returncode == 0 and last(out) == PASS and p.stamp_text() == tip + "\n", "a check that changes nothing: pass and stamp: rc=%s %s" % (out.returncode, tail(out)))
+    expect("Stamp not written" not in out.stdout, "and nothing is said about a stamp: " + tail(out))
+    # One tracked file changed during the run: pass (the gate's status), the line, and this commit's stamp goes.
+    out = p.affected(env={"SAP_FIX": "1"})
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    expect(out.returncode == 0 and lines[-1] == PASS, "the exit status and the verdict stay the gate's: rc=%s %r" % (out.returncode, lines[-1:]))
+    expect(lines[-2] == line % "1 tracked file (src/f1.txt)", "one line says which file and what the gate does: %r" % (lines[-2],))
+    expect(not p.stamp().exists(), "no stamp: the one this commit had is taken away")
+    # The file is still changed: a second run finds the tree dirty before it starts (the line of round 1), no stamp.
+    out = p.affected()
+    expect(out.returncode == 0 and not p.stamp().exists() and "1 file changed or not added" in out.stdout and "the product smoke changed" not in out.stdout,
+           "a tree already dirty is not blamed on the check: " + tail(out))
+    # ... and a check that changes MORE tracked files on a dirty tree is named for the new ones only.
+    out = p.affected(env={"SAP_FIX": "2"})
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    expect(lines[-2] == line % "1 tracked file (src/f2.txt)" and not p.stamp().exists(), "only the file the run changed: %r" % (lines[-2],))
+    r.g(p.d, "checkout", "-q", "--", "src")
+    # Seven files: the first five, and how many more.
+    out = p.affected(env={"SAP_FIX": "7"})
+    lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
+    expect(out.returncode == 0 and lines[-1] == PASS and not p.stamp().exists()
+           and lines[-2] == line % "7 tracked files (src/f1.txt, src/f2.txt, src/f3.txt, src/f4.txt, src/f5.txt and 2 more)",
+           "the first five of seven: %r" % (lines[-2],))
+    r.g(p.d, "checkout", "-q", "--", "src")
+    # A file that is not tracked (a report, a build's output) is not what the gate refuses: pass and stamp, as before.
+    out = p.affected(env={"SAP_FIX_NEW": "1"})
+    expect(out.returncode == 0 and last(out) == PASS and (p.d / "report.tmp").is_file() and p.stamp_text() == tip + "\n" and "Stamp not written" not in out.stdout,
+           "a new untracked file does not stop the stamp: rc=%s %s" % (out.returncode, tail(out)))
+    return "no stamp, the files named (5 at most), the gate's exit status"
+
+
+TESTS += [the_adapters_environment_equals_the_gates, an_adapter_that_changes_tracked_files_gets_no_stamp]
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
@@ -586,6 +768,9 @@ def main():
     with tempfile.TemporaryDirectory(prefix="uak-smoke-affected-product-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
         for test in [t for t in TESTS if not args.case or t.__name__ in args.case]:
+            if os.name == "nt" and test.__name__ in WINDOWS_SKIPS:
+                print("SKIP %s (Windows: %s)" % (test.__name__, WINDOWS_SKIPS[test.__name__]), flush=True)
+                continue
             started = time.monotonic()
             try:
                 note = test(runner)
