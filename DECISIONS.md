@@ -489,3 +489,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797969900 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 | Why: scope or criteria fixed before review
 - 1797971133 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797971452 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797973569 | UAK-397 | Count paths, report missing versions per path and escape percent first. Keep the generated inventory out of the PR. | Why: Three missing hashes belonged to two paths. The tests also cover an extra line-ending version and a filename with percent and line breaks.
