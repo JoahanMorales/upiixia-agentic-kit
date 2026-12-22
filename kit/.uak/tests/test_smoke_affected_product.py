@@ -360,23 +360,25 @@ def a_pass_writes_the_stamp(r):
     expect(out.returncode == 0 and lines[-1] == PASS and not p.stamp().exists(), "an edited file: pass, no stamp: rc=%s %s" % (out.returncode, tail(out)))
     expect(lines[-2].startswith("Stamp not written: ") and second[:12] in lines[-2] and "1 file " in lines[-2], "it says why: %r" % (lines[-2],))
     r.g(p.d, "checkout", "-q", "--", "src/app.txt")
-    (p.d / "src" / "new.txt").write_text("not added\n", encoding="utf-8")
-    out = p.affected()
-    expect(out.returncode == 0 and last(out) == PASS and not p.stamp().exists() and "Stamp not written: " in out.stdout, "a file not added: pass, no stamp: " + tail(out))
-    (p.d / "src" / "new.txt").unlink()
-    # What the smoke itself leaves behind does not count: the tree is read before it runs.
-    out = p.affected(env={"SAP_LEAVE": "1"})
-    expect(out.returncode == 0 and (p.d / "build-output.tmp").is_file() and p.stamp().is_file() and p.stamp_text() == second + "\n",
-           "a file the smoke wrote does not stop the stamp: rc=%s %s" % (out.returncode, tail(out)))
-    (p.d / "build-output.tmp").unlink()
-    # A fail on the stamped commit takes the stamp away; a stamp of another commit (another worktree's) is left alone.
-    out = p.affected(env={"SAP_FAIL": "lint: error: forced by the test"})
-    expect(out.returncode == 1 and last(out) == FAIL1 and not p.stamp().exists(), "a fail leaves no stamp for this commit: rc=%s" % out.returncode)
-    p.stamp().write_text(first + "\n", encoding="utf-8")
-    out = p.affected(env={"SAP_FAIL": "lint: error: forced by the test"})
-    expect(out.returncode == 1 and p.stamp().is_file() and p.stamp_text() == first + "\n", "another commit's stamp stays: %r" % (p.stamp_text(),))
+    if os.name != "nt":   # round 3: four runs that read `git status` and one file, the same on every system (WINDOWS_WHY)
+        (p.d / "src" / "new.txt").write_text("not added\n", encoding="utf-8")
+        out = p.affected()
+        expect(out.returncode == 0 and last(out) == PASS and not p.stamp().exists() and "Stamp not written: " in out.stdout, "a file not added: pass, no stamp: " + tail(out))
+        (p.d / "src" / "new.txt").unlink()
+        # What the smoke itself leaves behind does not count: the tree is read before it runs.
+        out = p.affected(env={"SAP_LEAVE": "1"})
+        expect(out.returncode == 0 and (p.d / "build-output.tmp").is_file() and p.stamp().is_file() and p.stamp_text() == second + "\n",
+               "a file the smoke wrote does not stop the stamp: rc=%s %s" % (out.returncode, tail(out)))
+        (p.d / "build-output.tmp").unlink()
+        # A fail on the stamped commit takes the stamp away; a stamp of another commit (another worktree's) is left alone.
+        out = p.affected(env={"SAP_FAIL": "lint: error: forced by the test"})
+        expect(out.returncode == 1 and last(out) == FAIL1 and not p.stamp().exists(), "a fail leaves no stamp for this commit: rc=%s" % out.returncode)
+        p.stamp().write_text(first + "\n", encoding="utf-8")
+        out = p.affected(env={"SAP_FAIL": "lint: error: forced by the test"})
+        expect(out.returncode == 1 and p.stamp().is_file() and p.stamp_text() == first + "\n", "another commit's stamp stays: %r" % (p.stamp_text(),))
+    if p.stamp().exists():
+        p.stamp().unlink()
     # A stamp that cannot be written is said; the pass stays a pass.
-    p.stamp().unlink()
     p.stamp().parent.rmdir()
     p.stamp().parent.write_text("a file where the folder goes\n", encoding="utf-8")
     out = p.affected()
@@ -576,7 +578,10 @@ def the_adapter_gets_the_gates_environment(r):
     expect(place(rec, shim) is not None, "the caller's PATH reaches the adapter: %r" % (rec["path"][:6],))
     inside = [e for e in rec["path"] if Path(e).name in ("bin", "Scripts") and Path(e).parent.name in (".venv", "venv")]
     expect(inside == [], "no virtualenv: none is put on PATH: %r" % (inside,))
-    for where, sub in ((p.d / "venv", "bin"), (wt / "venv", "bin"), (p.d / ".venv", "bin"), (wt / ".venv", "bin"), (wt / ".venv", "Scripts")):
+    places = ((p.d / "venv", "bin"), (wt / "venv", "bin"), (p.d / ".venv", "bin"), (wt / ".venv", "bin"), (wt / ".venv", "Scripts"))
+    if os.name == "nt":   # round 3: the main checkout's, then the worktree's Scripts (Windows' own folder); the order of the
+        places = (places[0], places[4])   # three between is a loop of the block, the same on every system (WINDOWS_WHY)
+    for where, sub in places:
         (where / sub).mkdir(parents=True)
         rec = run_in_wt()
         inside = [e for e in rec["path"] if Path(e).name in ("bin", "Scripts") and Path(e).parent.name in (".venv", "venv")]
@@ -594,7 +599,9 @@ TESTS = [affected_runs_the_adapter, a_failing_adapter_fails_affected, a_pass_wri
 # the longest Windows shard was at 79.7 % of its 80 %), so there it keeps what Windows can read differently: the paths
 # (worktree, virtualenv Scripts), the process tree of a boot, the console's code page. What only compares text or Git's
 # answers runs on Linux and macOS, each skip said with this reason.
-WINDOWS_WHY = "the same on every system, and the file must stay under 150 s there"
+WINDOWS_WHY = "the same on every system, and the file must stay under 170 s there"
+# Round 3: the environment case costs one real merge more there, so three more groups of runs stay on Linux and macOS,
+# each said where it is left out: four of a_pass_writes_the_stamp, three virtualenv places, four of the five callers.
 WINDOWS_ROWS = ("pass", "fail", "mode-lost")   # the basic two, and the one a file mode decides (Windows has none)
 WINDOWS_SKIPS = {"an_adapter_that_changes_tracked_files_gets_no_stamp": "git status and one printf, " + WINDOWS_WHY}
 
@@ -677,7 +684,9 @@ try:
     chr(0x2713).encode(sys.stdout.encoding or "ascii")
 except UnicodeError:
     tick = "cannot print"
-names = subprocess.run(["sort", "-c"], input=b"ana\nBeto\ncarlos\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+names = "not run on Windows (this interpreter would start Windows' own sort)"
+if os.name != "nt":
+    names = subprocess.run(["sort", "-c"], input=b"ana\nBeto\ncarlos\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
 with open(dump + ".facts", "w", encoding="utf-8") as fh:
     json.dump({"cwd": os.path.relpath(os.getcwd(), str(root)), "tty": [os.isatty(n) for n in (0, 1, 2)],
                "kind": [stat.S_IFMT(os.fstat(n).st_mode) for n in (0, 1, 2)], "umask": mask, "signals": sig,
@@ -808,13 +817,17 @@ def the_adapters_environment_equals_the_gates(r):
     py = ("PYTHONUTF8", "PYTHONIOENCODING")
     rows = [
         # what the caller has, the check that decides the verdict, the caller's variables, the names it does not have
-        ("PYTHONUTF8=0", "tick", {"PYTHONUTF8": "0", "LANG": "C.UTF-8"}, lang + py[1:]),
+        ("PYTHONUTF8=0", "tick", {"PYTHONUTF8": "0"}, lang + py[1:]),
         ("LANG=%s, no LC_ALL" % coll, "sort", {"LANG": coll}, lang + py),
         ("LC_ALL=en_US.UTF-8", "enc", {"LC_ALL": "en_US.UTF-8"}, lang[1:] + py),
         ("LC_ALL=C", "tick", {"LC_ALL": "C"}, lang[1:] + py),
-        ("PYTHONIOENCODING=latin-1", "tick", {"PYTHONIOENCODING": "latin-1", "LANG": "C.UTF-8"}, lang + py[:1]),
+        ("PYTHONIOENCODING=latin-1", "tick", {"PYTHONIOENCODING": "latin-1"}, lang + py[:1]),
     ]
-    if os.name == "nt":   # one real merge there (40 s on a runner): the caller whose check meets the code page
+    # Windows runs ONE real `uak merge`: the caller that turned UTF-8 mode off, whose tick meets the code page (cp1252)
+    # in both runs, with the whole comparison of names, streams and working directory. The other four callers differ in
+    # LC_ALL, LANG and Python's own variables, which bash and `uak` treat the same there; a merge takes 30 to 40 s on a
+    # Windows runner and the file must stay under 170 s.
+    if os.name == "nt":
         rows = rows[:1]
     gate = RealGate(r, "gate", len(rows))
     verdicts = []
@@ -854,7 +867,7 @@ def the_adapters_environment_equals_the_gates(r):
         if check == "tick" and "PYTHONUTF8" in env:
             # The reviewer's reproduction: under LC_ALL=C (the gate's) and no UTF-8 mode Python's stdout is ASCII.
             expect(not passed and "UnicodeEncodeError" in mine.stdout, "%s: the tick cannot be printed at the gate, so not here: %s" % (what, tail(mine)))
-        if check == "sort" and coll != "C.UTF-8":
+        if check == "sort":
             expect(not passed and a["sort"] != 0, "%s: C puts Beto before ana, at the gate and so here: %s" % (what, tail(mine)))
     # UAK_PORT_BASE moves the gate's range (rm_gate_env: base + 1000), here too; and the caller's UAK_PORT is not it.
     p = tool_project(r, "envs", "envdump.py", ENVDUMP, tests=True)
@@ -911,7 +924,8 @@ def an_adapter_that_changes_tracked_files_gets_no_stamp(r):
            "a new untracked file does not stop the stamp: rc=%s %s" % (out.returncode, tail(out)))
     # Round 3: a check that COMMITS what it fixed leaves a clean tree on another commit. The pass is of neither the tip
     # it started on (the files changed) nor one anybody reviewed: no stamp for either, the old tip's goes, one line.
-    expect(p.stamp_text() == tip + "\n", "the tip is stamped before the committing run")
+    (p.d / "report.tmp").unlink()
+    expect(p.stamp_text() == tip + "\n" and r.g(p.d, "status", "--porcelain").stdout.strip() == "", "before the committing run: the tip is stamped and the tree is clean")
     out = p.affected(env={"SAP_FIX": "1", "SAP_FIX_COMMIT": "1"})
     moved = p.tip()
     lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
