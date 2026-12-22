@@ -181,3 +181,6 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-adopt-setup-commit.md`](v71-adopt-setup-commit.md) | v7.1, third part: the setup commit of an adopted project takes only what the kit placed (UAK-470) | written 2026-12-18, not published |
 | [`v71-amend-376-hooks-beat.md`](v71-amend-376-hooks-beat.md) | Amend: UAK-376 also holds the block `hooks-beat` (two EXIT traps) | written 2026-12-18 |
 | [`v71-amend-376-lazy-rule.md`](v71-amend-376-lazy-rule.md) | Amend: UAK-376 also holds the new file `lib/guard_credential_paths.sh`, read only when needed | written 2026-12-18 |
+| [`v71-amend-456-claims-diff.md`](v71-amend-456-claims-diff.md) | Amend: UAK-456 also holds `scripts/claims_diff.py#normalize` | written 2026-12-21 |
+| [`v71-amend-453-claims-diff.md`](v71-amend-453-claims-diff.md) | Amend: UAK-453 also holds `scripts/claims_diff.py#compare` | written 2026-12-21 |
+| [`v71-amend-387-whole-file.md`](v71-amend-387-whole-file.md) | Amend: UAK-387 holds the whole dispatcher file | written 2026-12-21 |
