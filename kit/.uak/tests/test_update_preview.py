@@ -1132,10 +1132,12 @@ def the_group_kill_never_reaches_the_installers_own_group(r):
     parent = subprocess.Popen([sys.executable, str(script), str(out), r.bash, str(root / "install.sh"), "--mode", "sprint", "--update", str(d)],
                               env=e, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     sibling = None
+    t0 = time.monotonic()
     try:
         end = time.monotonic() + 90
         while not rcfile.exists() and parent.poll() is None and time.monotonic() < end:
             time.sleep(0.2)
+        took = time.monotonic() - t0
         expect(pids.exists(), "the row's parent started the installer")
         ppid, pgid, sibling, inst, inst_pgid = (int(x) for x in pids.read_text().split())
         expect(ppid == parent.pid and pgid == parent.pid and inst_pgid == pgid and pgid != os.getpgid(0),
@@ -1148,6 +1150,7 @@ def the_group_kill_never_reaches_the_installers_own_group(r):
         rc, state_of_sibling = rcfile.read_text().split(None, 1)
         expect("UPDATE CHECK: Design lint did not end in 2 s" in log and rc == "0", "the watchdog fired on the deaf step and the update ended 0: %s %s" % (rc, log[-500:]))
         expect(state_of_sibling.strip() == "alive", "the parent's `sleep 300` after the kill: " + state_of_sibling)
+        expect(took < 35, "the deaf step was killed 10 s after its bound of 2 s (its group, and no other), the update did not wait for its 40 s: %.1f s" % took)
         nothing_of_the_step_runs(r, tmp, nk)   # and the KILL did reach the step's own group
         Path(str(out) + ".go").write_text("go\n", encoding="utf-8")
         parent.wait(timeout=20)
