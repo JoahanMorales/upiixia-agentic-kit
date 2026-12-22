@@ -2855,6 +2855,106 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
             "whose word regions.py does not recognise green; %d wrong readers red" % (len(HERE_WORDS), told))
 
 
+# The fourth review: the words of here-documents as bash takes them. Each row stands twice, at the top of a file and in a
+# function, with a line `NAME=1` in the text and a real `NAME=2` on line 1:
+#   top: NAME=2 / cat WORD / [before] / NAME=1 / END / rc=0            in a function: NAME=2 / usage() { / cat WORD / [before]
+#                                                                       / NAME=1 / END / rc=0 / }
+# row: (the redirection, lines of text before NAME=1, the line that ends it, the line of NAME=1 at the top and in the
+# function, the last line of usage as regions.py gives it today, whether regions.py knows the word). All written as
+# numbers: the day regions.py reads these words as bash does, the rows of a word it "does not know" fail and tell their
+# author to remove `_sh_text_lost_to_the_reader` (and `_sh_lost_to_the_reader`).
+HERE_TEXTS = {
+    "a-blank-in-double-quotes": ('<<"END OF"', "", "END OF", 3, 4, 3, False),
+    "a-blank-in-single-quotes": ("<<'END USAGE'", "", "END USAGE", 3, 4, 3, False),
+    "blanks-and-a-redirection-after": ("<<'E O F' >&2", "", "E O F", 3, 4, 3, False),
+    "a-backslash": ("<<\\EOF", "", "EOF", 3, 4, 3, False),
+    "a-dash-in-quotes": ("<<'END-USAGE'", "", "END-USAGE", 3, 4, 3, False),
+    "a-digit-first": ("<<1EOF", "", "1EOF", 3, 4, 3, False),
+    "a-dot": ("<<EOF.txt", "", "EOF.txt", 3, 4, 3, False),
+    "a-bang": ("<<!", "", "!", 3, 4, 3, False),
+    "the-second-on-a-line": ("<<A <<B", "first\nA\n", "B", 5, 6, 5, False),  # regions.py knows A, the first, and not B
+    # the words regions.py knows: the text is text to it too, NAME is a region, and a reader that counted line 3 is red
+    "a-plain-name": ("<<EOF", "", "EOF", 3, 4, 7, True),
+    "a-name-in-single-quotes": ("<<'EOF'", "", "EOF", 3, 4, 7, True),
+    "a-name-in-double-quotes": ('<<"EOF"', "", "EOF", 3, 4, 7, True),
+    "a-name-after-a-dash": ("<<-EOF", "", "\tEOF", 3, 4, 7, True)}
+
+
+def a_here_document_is_read_as_bash_reads_it(r):
+    """The second reading takes the word of a here-document as bash does (pieces in quotes whole, blanks and all; the end
+    is the word with its quotes and backslashes removed), at the top of a file and in a function. Where regions.py does not
+    know the word it reads the text as code and refuses NAME as "twice": the second half of the limit the amend of
+    2026-12-22 states, accepted in `_sh_text_lost_to_the_reader`, so each such file is green. Where it knows the word,
+    nothing is conceded: a reader that counted the text is red."""
+    real = regions_module(r)
+    bash = resolve_binary("bash")
+    root = Path(tempfile.mkdtemp(prefix="here-", dir=r.scratch.as_posix()))
+    files, bad, told = {}, [], 0
+    for key, (word, before, end, k_top, k_fn, fn_end, known) in HERE_TEXTS.items():
+        files[key + ".top.sh"] = ("NAME=2\ncat %s\n%sNAME=1\n%s\nrc=0\n" % (word, before, end), k_top, None, known, k_top - before.count("\n"))
+        files[key + ".fn.sh"] = ("NAME=2\nusage() {\n  cat %s\n%sNAME=1\n%s\n  rc=0\n}\n" % (word, before, end), k_fn, fn_end, known, k_fn - before.count("\n"))
+    for rel, (text, k, fn_end, known, first) in files.items():
+        write(root, rel, text)
+        last = text.count("\n")
+        expect(_bash_parses(bash, text), "%s: bash takes the file" % rel)
+        # what regions.py says today, by number
+        regs = real.find_regions(rel, text)[0]
+        consts, refused = real.top_statements(rel, text)
+        expect(fn_end is None or regs.get("usage") == [(2, fn_end)], "%s: regions.py gives usage lines 2-%s today (pinned here by "
+               "number): %s" % (rel, fn_end, regs))
+        if known:
+            expect(consts.get("NAME") == [(1, 1)] and not refused, "%s: regions.py knows this word: line %d is text to it and NAME, "
+                   "given a value once, is a region: %s %s" % (rel, k, consts, refused))
+        else:
+            expect(sorted(refused) == ["NAME"] and "more than once at the top of the file (line 1, line %d)" % k in refused["NAME"],
+                   "%s: regions.py does not know this word today: it reads line %d, text to bash, as a value at the top of the file "
+                   "and refuses NAME as twice (pinned here by number; a reader that now reads the word as bash does: remove the "
+                   "allowance, `_sh_text_lost_to_the_reader` and `_sh_lost_to_the_reader`): %s %s" % (rel, k, consts, refused))
+        # the second reading: bash's
+        rd = _shell_reading(text)
+        if rd["unread"] or rd["here"] != set(range(first, k + 2)) or [v[0] for v in rd["values"].get("NAME", [])] != [1]:
+            bad.append("%s: as bash reads it lines %d-%d are the text of a here-document and its end, and NAME is given a value on "
+                       "line 1 alone; the second reading says: text %s, NAME at %s, unread %s" % (
+                           rel, first, k + 1, sorted(rd["here"]), [v[:2] for v in rd["values"].get("NAME", [])], rd["unread"]))
+            continue
+        if fn_end is not None and [(f[0], rd["line_of"](f[2] - 1)) for f in rd["funcs"]] != [("usage", last)]:
+            bad.append("%s: as bash reads it usage ends at line %d, the last: %s" % (rel, last, rd["funcs"]))
+            continue
+        place = _sh_place(rd, k, real)
+        if place != ("is the text of a here-document" if known else ""):
+            bad.append("%s: line %d %s to the second reading; regions.py %s" % (
+                rel, k, place or "is the top of the file", "knows the word: it is text" if known else "does not know the word and "
+                "reads it as the top of the file (the conceded limit)"))
+    if _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, root=root, files=sorted(files))):
+        for rel in sorted(files):  # one by one only to name each file that is red
+            said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, root=root, files=[rel]))
+            if said:
+                bad.append("a valid file must be green against the real regions.py: %s" % said[:400])
+    expect(not bad, "%d of %d files: %s" % (len(bad), len(files), " | ".join(bad)))
+    # Not conceded: the text of a here-document whose word regions.py knows. A reader that counts it is red.
+    for rel, (text, k, fn_end, known, _) in files.items():
+        if not known:
+            continue
+
+        class Liar:
+            def __getattr__(self, attr):
+                return getattr(real, attr)
+
+            def top_statements(self, path, source):
+                consts, refused = real.top_statements(path, source)
+                consts.pop("NAME", None)
+                return consts, dict(refused, NAME=TWICE % ("NAME", "line 1, line %d" % k))
+        said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, m=Liar(), root=root, files=[rel]))
+        want = "%s:1: NAME is refused as 'twice', but line %d gives it no value at the top of the file (line %d is the text of a " \
+               "here-document)" % (rel, k, k)
+        expect(want in said, "%s: a reader that counts line %d, the text of a here-document whose word it knows, must be red with "
+               "%r: %r" % (rel, k, want, said))
+        told += 1
+    return ("%d files (each word at the top of a file and in a function): %d words regions.py does not know, its refusal pinned by "
+            "number and accepted; %d it knows, where %d readers that count the text are red"
+            % (len(files), sum(1 for v in HERE_TEXTS.values() if not v[6]), sum(1 for v in HERE_TEXTS.values() if v[6]), told))
+
+
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
          whole_file_overlaps_every_region, a_missing_region_is_refused_at_plan, change_outside_the_region_is_refused,
          new_code_needs_a_declared_new_region, refusal_names_the_holder_and_the_region, two_region_tasks_merge_without_a_human,
@@ -2875,9 +2975,10 @@ NEEDS.update({"a_constant_is_a_region": (), "a_table_of_many_lines_is_one_region
               "a_loose_line_is_still_nobodys": (), "two_tasks_hold_two_constants_of_one_file": (),
               "the_regions_of_the_kits_own_files_never_cross": ()})
 TESTS += [growing_kit_files_need_no_new_bound, a_wrong_span_everywhere_is_still_red, each_refusal_is_checked_by_the_other_reading,
-          a_shell_function_ends_where_the_reader_ends_it]
+          a_shell_function_ends_where_the_reader_ends_it, a_here_document_is_read_as_bash_reads_it]
 NEEDS.update({"growing_kit_files_need_no_new_bound": (), "a_wrong_span_everywhere_is_still_red": (),
-              "each_refusal_is_checked_by_the_other_reading": (), "a_shell_function_ends_where_the_reader_ends_it": ()})
+              "each_refusal_is_checked_by_the_other_reading": (), "a_shell_function_ends_where_the_reader_ends_it": (),
+              "a_here_document_is_read_as_bash_reads_it": ()})
 
 
 def rmtree(path):
