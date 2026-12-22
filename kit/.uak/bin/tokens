@@ -252,13 +252,17 @@ utc_time() { awk -v t="$1" 'BEGIN { s = t % 86400; z = (t - s) / 86400 + 719468;
   mp = int((5 * doy + 2) / 153); d = doy - int((153 * mp + 2) / 5) + 1; m = (mp < 10) ? mp + 3 : mp - 9; y = yoe + era * 400 + (m <= 2)
   printf "%04d-%02d-%02d %02d:%02d:%02d UTC", y, m, d, int(s / 3600), int((s % 3600) / 60), s % 60 }'; }
 publish_rows() {
-  local url ok=1 rel attempt
+  local url ok=1 rel attempt who mail
   PUB_WHY= PUB_UNREACHED=no
   url=$(git -C "$top" config --get "remote.$REMOTE.url") || { PUB_WHY="no remote $REMOTE"; return 1; }
   case "$url" in /*|[A-Za-z]:*|*://*|*@*:*) ;; *) url="$main/$url";; esac
   rel="tokens/$(machine).md"
+  # The checkout's identity, as the claims transactions take it (lib/tx.sh remote_setup), else the agent and
+  # uak@localhost; GIT_AUTHOR_* and GIT_COMMITTER_* still win (UAK-352).
+  who=$(git -C "$top" config user.name 2>/dev/null || true); [ -n "$who" ] || who=${UAK_AGENT:-uak}
+  mail=$(git -C "$top" config user.email 2>/dev/null || true); [ -n "$mail" ] || mail=uak@localhost
   git -C "$tmp" init -q repo && git -C "$tmp/repo" remote add origin "$url" &&
-    git -C "$tmp/repo" config user.name "${UAK_AGENT:-uak}" && git -C "$tmp/repo" config user.email uak@localhost || { PUB_WHY="git init failed"; return 1; }
+    git -C "$tmp/repo" config user.name "$who" && git -C "$tmp/repo" config user.email "$mail" || { PUB_WHY="git init failed"; return 1; }
   for attempt in 1 2 3 4; do
     # ls-remote --exit-code: 0 the branch exists, 2 the remote answered and has no such branch, anything else (128) the
     # remote could not be read at all (no network, no credentials, a wrong path). Why: all three said "no claims branch".
@@ -279,7 +283,8 @@ publish_rows() {
       sed 's/|/ | /g; s/^/- /' "$1"; } > "$tmp/repo/$rel"
     git -C "$tmp/repo" add "$rel"
     git -C "$tmp/repo" diff --cached --quiet && { ok=0; break; }
-    git -C "$tmp/repo" commit -q -m "uak: tokens $(machine)" || { PUB_WHY="git commit failed"; return 1; }
+    # Never signed: with the person's identity, commit.gpgsign would ask for a passphrase from a background hook.
+    git -C "$tmp/repo" commit -q --no-gpg-sign -m "uak: tokens $(machine)" || { PUB_WHY="git commit failed"; return 1; }
     if git -C "$tmp/repo" push -q origin HEAD:refs/heads/claims 2> "$tmp/pub-err"; then ok=0; break; fi
     PUB_WHY="push to claims failed: $(grep -v '^[[:space:]]*$' "$tmp/pub-err" 2>/dev/null | head -n 1)"
     sleep "$attempt"
