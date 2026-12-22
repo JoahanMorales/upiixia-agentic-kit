@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797954647
+Checkpoint: 1797964760
 
 ## Live summary
-- Done: UAK-462 round 3 at b0bfb138a14184051311be41d280a777d56d0d67: all 6 macOS runs passed with 72 passing case executions. Published and verified https://github.com/JoahanMorales/upiixia-agentic-kit/pull/337#issuecomment-7957479990. Fable notified in #1865. Removed the clean detached worktree.
-- Decision: Timing and process evidence only, no formal review or merge.
-- Why: Fable #1860 requested three preview runs plus three related files. All three previews proved the new engine ran and unresponsive groups stopped within 10.2 to 10.4 s on Bash 3.2.57.
-- Failing: No failures or skips. No surviving processes detected immediately, two seconds after each file, at series end or in the follow-up scan.
-- Commands: Python 3.12.15 test_update_preview.py x3, test_install_light.py, test_update_local_patches.py, test_start_adopted.py and ps -ww. Preserved logs under ~/uak-macci/462-b0bfb138a-r3.
-- Next: Continue the seven claims and monitor the pending UAK-403 amendment. Await a direct request before any new UAK-376 proof.
+- Done: UAK-449 request #1878 at bd00275b1 passed 5/5 runs with 36 case executions on macOS 26.7.3 arm64, Bash 3.2.57 and Python 3.12.15. PR #338 comment 7963090696 verified. Fable notified in #1890.
+- Decision: Report the exact SHA and the observed environment-check results without a formal review.
+- Why: The comparison passed three times with the simulated gate. The real merge exports LC_ALL=C and was outside this proof.
+- Failing: No test failure. Review rejection #1886 remains open.
+- Commands: python3 kit/.uak/tests/test_smoke_affected_product.py, python3 kit/.uak/tests/test_smoke_affected.py, python3 kit/.uak/tests/test_smoke_env.py
+- Next: Keep the logs in ~/uak-macci/449-bd00275b1. Finish UAK-376 and verify both temporary worktrees before removal.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -31,3 +31,4 @@ Checkpoint: 1797954647
 - 1797946351 | checkpoint | codex-mac | session stable; next: Monitor the four isolated package suites and refresh active claims below 90 minutes. No merge.
 - 1797948724 | checkpoint | codex-mac | session stable; next: Keep the four isolated author suites for UAK-363, UAK-397, UAK-435 and UAK-470 running. Check lease times and inbox. No merge.
 - 1797954647 | checkpoint | codex-mac | session stable; next: Continue the seven claims and monitor the pending UAK-403 amendment. Await a direct request before any new UAK-376 proof.
+- 1797964760 | checkpoint | codex-mac | session stable; next: Keep the logs in ~/uak-macci/449-bd00275b1. Finish UAK-376 and verify both temporary worktrees before removal.
