@@ -160,7 +160,7 @@ smoke_stop() { # the process tree of $1: taskkill /T on Git Bash, the process gr
   { wait "$pid"; } 2>/dev/null || :
 }
 smoke_boot() {
-  local path=/ timeout=${UAK_SMOKE_BOOT_TIMEOUT:-60} port= code= pid= log= i= end= rc=1 cmd=
+  local path=/ timeout=${UAK_SMOKE_BOOT_TIMEOUT:-60} port= code= pid= log= i= end= rc=1 cmd= first= at= since= took=
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --path) path=${2:-/}; shift 2 2>/dev/null || shift;;
@@ -198,17 +198,29 @@ smoke_boot() {
   end=$(( SECONDS + timeout )) code=000
   while [ "$SECONDS" -lt "$end" ]; do
     if ! kill -0 "$pid" 2>/dev/null; then
-      printf 'BOOT_FAIL: the app exited before answering %s (port %s). Its output:\n' "$path" "$port" >&2
+      if [ -z "$first" ]; then printf 'BOOT_FAIL: the app exited before answering %s (port %s). Its output:\n' "$path" "$port" >&2
+      else printf 'BOOT_FAIL: the app answered %s on %s and then exited (port %s). Its output:\n' "$first" "$path" "$port" >&2; fi
       tail -n 30 "$log" >&2; rm -f "$log"; { wait "$pid"; } 2>/dev/null; return 1
     fi
     code=$(smoke_probe "http://127.0.0.1:$port$path")
-    case "$code" in [1-4][0-9][0-9]) rc=0; break;; [5][0-9][0-9]) break;; esac
+    # A dev server compiles on its first request and may answer 5xx meanwhile (UAK-351): a 5xx is final only when every
+    # probe has answered one for 10 s, or at the timeout. first/at: the first 5xx; since: the start of the current run.
+    case "$code" in
+      [1-4][0-9][0-9]) rc=0; break;;
+      5[0-9][0-9]) [ -n "$first" ] || { first=$code at=$SECONDS; }
+        [ -n "$since" ] || since=$SECONDS
+        [ $(( SECONDS - since )) -lt 10 ] || break;;
+      *) since=;;
+    esac
     sleep 1
   done
+  [ -z "$first" ] || took=$(( SECONDS - at ))   # before the stop, which sleeps: the line gives the time to the answer
   smoke_stop "$pid" 2>/dev/null   # also the shell's "Terminated" job notice
   if [ "$rc" -eq 0 ]; then
-    case "$code" in 4*) printf 'BOOT_PASS: %s answered %s on port %s (the app is up).\n' "$path" "$code" "$port";;
-      *) printf 'BOOT_PASS: %s answered %s on port %s.\n' "$path" "$code" "$port";; esac
+    i=; case "$code" in 4*) i=' (the app is up)';; esac
+    if [ -z "$first" ]; then printf 'BOOT_PASS: %s answered %s on port %s%s.\n' "$path" "$code" "$port" "$i"
+    else printf 'BOOT_PASS: %s answered %s first, then %s after %s s on port %s%s.\n' "$path" "$first" "$code" "$took" "$port" "$i"; fi
+  elif [ "$code" = 000 ] && [ -n "$first" ]; then printf 'BOOT_FAIL: %s answered %s, then gave no answer below 500 within %ss on port %s. Its output:\n' "$path" "$first" "$timeout" "$port" >&2; tail -n 30 "$log" >&2
   elif [ "$code" = 000 ]; then printf 'BOOT_FAIL: no answer from %s on port %s within %ss. Its output:\n' "$path" "$port" "$timeout" >&2; tail -n 30 "$log" >&2
   else printf 'BOOT_FAIL: %s answered %s. Its output:\n' "$path" "$code" >&2; tail -n 30 "$log" >&2; fi
   rm -f "$log"
