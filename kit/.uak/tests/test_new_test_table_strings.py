@@ -495,7 +495,8 @@ CUT_LOST = [("cut-lost-%d-%d" % (len(ch.encode("utf-8")), k), PY, '    assert f(
             for ch, k in CUT]
 CUT_CONFIG = [("cut-config-%d-%d" % (len(ch.encode("utf-8")), k), "pyproject.toml", "x\n",
                'x\naddopts = "--deselect tests/%s"\n' % ("a" * k + ch * 40)) for ch, k in CUT]
-SHOWN = re.compile(r"(?:added|removed|run) \((.*)\)$")
+# A pattern as text: `re.compile` holds a word of the run list, and this file is itself a new table of skip words.
+SHOWN = r"(?:added|removed|run) \((.*)\)$"
 
 
 def locales():
@@ -554,7 +555,7 @@ def the_reader_is_the_same_in_every_locale(tmp):
                                            [(r, "run") for r in CUT_CONFIG]):
             line = (base if kind == "removed" else branch.splitlines()[-1]).strip()
             want = line.encode("utf-8")[:90].decode("utf-8", "ignore")
-            m = SHOWN.search(got[k][0]) if len(got[k]) == 1 else None
+            m = re.search(SHOWN, got[k][0]) if len(got[k]) == 1 else None
             if not m or m.group(1) != want or kind not in got[k][0]:
                 bad.append("%s: %s shows %r, want the line up to 90 bytes, whole characters: %r" % (loc, k, got[k], want))
         if first is None:
@@ -637,8 +638,8 @@ def a_long_line_costs_its_length(tmp):
     reader never looks back there, so it is the yardstick on a machine of any speed)."""
     line = "a < b;" * 665
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
-    for name in ("tsx", "ts"):
-        (tmp / name).mkdir()
+    for name in ("tsx", "ts", "name", "short"):
+        (tmp / name).mkdir(exist_ok=True)
     ts, out_ts = seconds(tmp, "ts", TS, text)
     tsx, out_tsx = seconds(tmp, "tsx", TSX, text)
     expect(not out_ts and not out_tsx, "the row after the long lines is still data: %r %r" % (out_ts[:200], out_tsx[:200]))
