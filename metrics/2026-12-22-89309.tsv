@@ -15,6 +15,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796852724	checkpoint	-	0	-	132000	codex-mac	codex
 1796853103	checkpoint	-	0	-	21000	codex-mac	codex
 1797904634	next	-	0	-	9000	codex-mac	codex
@@ -274,3 +275,35 @@
 1797949454	msg	-	0	-	11000	codex-mac	codex
 1797950321	inbox	-	0	-	5000	codex-mac	codex
 1797951215	inbox	-	0	-	4000	codex-mac	codex
+1797951961	inbox	-	0	-	6000	codex-mac	codex
+1797951961	next	-	0	-	53000	codex-mac	codex
+1797952107	claim	UAK-461	0	-	20000	codex-mac	codex
+1797952131	claim	UAK-353	0	-	21000	codex-mac	codex
+1797952157	claim	UAK-403	0	-	17000	codex-mac	codex
+1797952188	msg	-	0	-	5000	codex-mac	codex
+1797952215	msg	-	0	-	14000	codex-mac	codex
+1797952227	status	UAK-461	0	-	10000	codex-mac	codex
+1797952239	inbox	-	0	-	7000	codex-mac	codex
+1797952239	status	UAK-461	0	-	15000	codex-mac	codex
+1797953587	red	UAK-461	2	-	29000	codex-mac	codex
+1797952254	inbox	-	0	-	6000	codex-mac	codex
+1797952263	status	UAK-461	0	-	11000	codex-mac	codex
+1797952271	status	UAK-353	0	-	17000	codex-mac	codex
+1797952262	inbox	-	0	-	28000	codex-mac	codex
+1797952291	status	UAK-353	0	-	18000	codex-mac	codex
+1797953587	red	UAK-461	0	-	48000	codex-mac	codex
+1797953587	red	UAK-353	2	-	41000	codex-mac	codex
+1797952319	lint	-	1	-	1000	kit-lint	codex
+1797952322	status	UAK-353	0	-	11000	codex-mac	codex
+1797953587	red	UAK-353	0	-	21000	codex-mac	codex
+1797952343	lint	-	1	-	0	codex-mac	codex
+1797952386	lint	-	0	-	1000	kit-lint	codex
+1797952374	msg	-	0	-	16000	codex-mac	codex
+1797952406	lint	-	0	-	1000	kit-lint	codex
+1797952455	lint	-	0	-	1000	kit-lint	codex
+1797952466	lint	-	0	-	1000	kit-lint	codex
+1797952562	inbox	-	0	-	5000	codex-mac	codex
+1797952587	checkpoint	UAK-403	0	-	13000	codex-mac	codex
+1797952605	checkpoint	UAK-461	0	-	14000	codex-mac	codex
+1797952626	checkpoint	UAK-353	0	-	15000	codex-mac	codex
+1797952688	inbox	-	0	-	4000	codex-mac	codex
