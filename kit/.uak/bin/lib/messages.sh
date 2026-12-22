@@ -264,16 +264,27 @@ msg_owned() {
 # only whole: a number beyond the newest message of the log in $TX, another identity's name (two names that differ
 # in case are one file on macOS and Windows) or a number that is not one leave no mark at all, so a damaged file
 # shows messages again and never hides one. Fails only when there is no place for a mark.
+# Bounds (amend 2026-12-22, point 3; a 1 MB file took 19 s to read and a folder at the path got one stray file per
+# ack): a folder at the path, a file over 64 KB or a line over 200 characters is no mark either, said in one line on
+# stderr, once per command (a marker in the command's temp folder: msg_select runs in subshells). The size is asked
+# before the file is opened and no more than 201 characters of a line are ever read.
 # Why (2026-12-16, 31 agents on one claims branch): 70 of 1,309 claims commits were `uak: inbox`.
 msg_mark_local() {
-  local line= v= id= top= who=
+  local line= v= id= top= who= why=
   [ "${MSG_MARK_HOLD:-}" != yes ] || return 0   # msg_select read it already for this call
   MSG_MARK_FILE= MSG_MARK_LAST=0 MSG_MARK_AT=0 MSG_MARK_THREADS=' ' MSG_MARK_BAD=no
   case "${AGENT:-}" in ''|.*|*[!A-Za-z0-9_.-]*) return 1;; esac
   cache_dir 2>/dev/null || return 1
   MSG_MARK_FILE=${CACHE_DIR%/*}/uak-inbox-read/$AGENT
-  [ -f "$MSG_MARK_FILE" ] || return 0
-  while IFS= read -r line || [ -n "$line" ]; do
+  if [ -d "$MSG_MARK_FILE" ]; then why='is a folder'
+  elif [ ! -f "$MSG_MARK_FILE" ]; then return 0
+  else
+    { v=$(wc -c < "$MSG_MARK_FILE"); } 2>/dev/null || v=
+    case "$v" in *[!0-9\ ]*|'') v=;; *) v=$((v + 0));; esac   # BSD wc pads its number with spaces
+    case "$v" in '') why='cannot be read';; ????????*) why='is over 64 KB';; *) [ "$v" -le 65536 ] || why='is over 64 KB';; esac
+  fi
+  [ -n "$why" ] || { while IFS= read -r -n 201 line || [ -n "$line" ]; do
+    [ "${#line}" -le 200 ] || { why='has a line over 200 characters'; break; }
     line=${line%$'\r'}
     case "$line" in
       "Agent: "*) who=${line#Agent: };;
@@ -285,7 +296,15 @@ msg_mark_local() {
         v=${line#Thread: }; id=${v%% *}; v=${v#* }
         case "$id:$v" in *[!A-Za-z0-9-]*:*|:*|*:|*:*[!0-9]*|*:????????????*) MSG_MARK_BAD=yes;; *) MSG_MARK_THREADS="$MSG_MARK_THREADS$id:$((10#$v)) ";; esac;;
     esac
-  done < "$MSG_MARK_FILE" 2>/dev/null
+  done < "$MSG_MARK_FILE"; } 2>/dev/null
+  if [ -n "$why" ]; then
+    MSG_MARK_BAD=yes MSG_MARK_LAST=0 MSG_MARK_AT=0 MSG_MARK_THREADS=' '
+    if [ -d "${TXROOT:-}" ] && [ ! -f "$TXROOT/mark-said" ]; then
+      { : > "$TXROOT/mark-said"; } 2>/dev/null || :
+      say "NOTE: the inbox read mark of this machine, $MSG_MARK_FILE, $why: it counts as no mark (messages already read may be shown again)." >&2
+    fi
+    return 0
+  fi
   [ "$who" = "$AGENT" ] && [ "$MSG_MARK_LAST" -gt 0 ] || MSG_MARK_BAD=yes
   if [ "$MSG_MARK_BAD" = no ]; then
     # No mark is ahead of the log it was read from: the highest number it names against the newest message.
@@ -480,7 +499,9 @@ msg_offer_after_merge() { # TIP
   msg_append "agent:$who" review "$ID" "The work of $ID was merged without a review at $tip (recorded by $AGENT on $BASE). Review it after the merge: bash .uak/bin/uak review $ID --start prints the diff, then --sha $tip --verdict approve or reject (nothing moves back). /uak-review $ID"
 }
 # msg_ack_mutate: the read mark on claims (UAK-442). Two callers:
-#   (no argument)  `uak inbox --ack` on a machine with no place for a mark: MSG_ACK_UPTO goes to claims, as before.
+#   (no argument)  `uak inbox --ack` when the mark must reach claims now (msg_inbox_run: none of this identity there
+#                  yet, the one there written more than 20 minutes ago, or no place for a mark on this machine):
+#                  MSG_ACK_UPTO goes to claims, as before this task.
 #   carry          from mutate, after a mutation that changed the clone: the local mark goes into this commit when it
 #                  is newer than the one on claims; an older one is never written. A thread mark goes to the claim it
 #                  names while this identity owns it (it was the owner when it read that thread). The file stays (the
@@ -522,7 +543,11 @@ msg_ack_mutate() {
   printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$MSG_ACK_UPTO" "$NOW" > "$TX/inbox/read/$AGENT.md"
 }
 msg_inbox_run() {
-  local out= count= ref= age= c= tr= lt= new= threads= changed=no current= hb= root= ok= nl=
+  local out= count= ref= age= c= tr= lt= new= threads= changed=no current= hb= root= ok= nl= at= line= publish=no
+  # Amend of 2026-12-22 (after the first review): the mark on claims is also how OTHERS see this identity (presence,
+  # the handover of a claim after 1 h offline, the pointer another clone of the identity reads). An ack is written to
+  # claims when the mark there is older than this many seconds; an agent that reads all day costs three commits an hour.
+  local MSG_MARK_PUBLISH_SECONDS=1200
   ATTEMPT=read   # "read" does not clash with a transaction's try-N
   # UAK-442: a read. The fetch runs where its failure can be caught (fresh_state exits on it): a silent probe in a
   # subshell (UAK_PROBE keeps its error out of the black box and of --json) that hands back, on one stream, what
@@ -598,8 +623,22 @@ msg_inbox_run() {
   MSG_ACK_UPTO=$(printf '%s\n' "$out" | sed -n 's/^#\([0-9][0-9]*\) .*/\1/p' | sort -n | tail -n 1)
   # UAK-442: the mark stays on this machine (msg_mark_local) and reaches claims with this identity's next write:
   # no commit, no push. Per claim of this identity, its thread is read up to the same number. Written whole beside
-  # the file, then one mv. Only where no mark can be kept does the ack go to claims as it used to.
-  if msg_mark_local && mkdir -p "${MSG_MARK_FILE%/*}" 2>/dev/null; then
+  # the file, then one mv. The ack goes to claims as it used to (one transaction) in three cases: claims holds no mark
+  # of this identity yet (its other clones would take it for a new identity), the mark there was written more than
+  # MSG_MARK_PUBLISH_SECONDS ago by the kit's clock (an Updated that is no number, or ahead of the clock, counts as
+  # old), or no mark can be kept here. With the remote out of reach (ref: the answer came from the last fetch)
+  # nothing can be written to claims: the mark stays here.
+  if [ -z "$ref" ]; then
+    publish=yes
+    if [ -f "$TX/inbox/read/$AGENT.md" ]; then
+      { while IFS= read -r -n 201 line || [ -n "$line" ]; do
+        line=${line%$'\r'}
+        case "$line" in "Updated: "*) at=${line#Updated: };; esac
+      done < "$TX/inbox/read/$AGENT.md"; } 2>/dev/null
+      case "$at" in ''|*[!0-9]*|????????????*) ;; *) at=$((10#$at)); [ "$at" -gt "$NOW" ] || [ $((NOW - at)) -gt "$MSG_MARK_PUBLISH_SECONDS" ] || publish=no;; esac
+    fi
+  fi
+  if [ "$publish" = no ] && msg_mark_local && [ ! -d "$MSG_MARK_FILE" ] && mkdir -p "${MSG_MARK_FILE%/*}" 2>/dev/null; then
     new=$MSG_MARK_LAST threads=
     [ "$MSG_ACK_UPTO" -le "$new" ] || { new=$MSG_ACK_UPTO; changed=yes; }
     for c in "$TX"/claims/*.md; do
@@ -614,7 +653,7 @@ msg_inbox_run() {
     current=$(field "$TX/inbox/read/$AGENT.md" Last); case "$current" in ''|*[!0-9]*) current=0;; esac
     [ "$new" -gt "$current" ] || [ -n "$threads" ] || changed=no
     if [ "$changed" = yes ]; then
-      if printf 'Agent: %s\nLast: %s\nUpdated: %s\n%s' "$AGENT" "$new" "$NOW" "$threads" > "$MSG_MARK_FILE.$$" 2>/dev/null &&
+      if { printf 'Agent: %s\nLast: %s\nUpdated: %s\n%s' "$AGENT" "$new" "$NOW" "$threads" > "$MSG_MARK_FILE.$$"; } 2>/dev/null &&
          mv -f "$MSG_MARK_FILE.$$" "$MSG_MARK_FILE" 2>/dev/null; then :
       else rm -f "$MSG_MARK_FILE.$$" 2>/dev/null; QUIET=yes; transaction; QUIET=no; fi
     fi
