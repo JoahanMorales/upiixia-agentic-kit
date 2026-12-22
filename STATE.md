@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1797948122
+Updated: 1797948191
 AVAILABLE: (94; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
-CLAIMED: UAK-363 UAK-381 UAK-397 UAK-400 UAK-435 UAK-442 UAK-449 UAK-453 UAK-470 
+CLAIMED: UAK-363 UAK-381 UAK-382 UAK-397 UAK-400 UAK-435 UAK-442 UAK-449 UAK-453 UAK-470 
 BLOCKED: -
-REVIEW: UAK-346 UAK-376 UAK-382 UAK-387 UAK-398 UAK-444 UAK-456 UAK-462 UAK-480 
+REVIEW: UAK-346 UAK-376 UAK-387 UAK-398 UAK-444 UAK-456 UAK-462 UAK-480 
 INTEGRATED: (319; last 12) ... UAK-377 UAK-380 UAK-383 UAK-384 UAK-438 UAK-440 UAK-441 UAK-447 UAK-448 UAK-451 UAK-452 UAK-477 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -14,7 +14,7 @@ UAK-346 | REVIEW | kit-a104 | until 1797683181
 UAK-363 | CLAIMED | codex-mac | until 1797962075
 UAK-376 | REVIEW | kit-a97 | until 1798033745
 UAK-381 | CLAIMED | kit-a116 | until 1798023237
-UAK-382 | REVIEW | kit-a107 | until 1798033626
+UAK-382 | CLAIMED | kit-a107 | until 1798033626
 UAK-387 | REVIEW | kit-a112 | until 1798018921
 UAK-397 | CLAIMED | codex-mac | until 1797962084
 UAK-398 | REVIEW | kit-a108 | until 1798005975
@@ -31,11 +31,11 @@ UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797936145 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-453 Paths: kit/.uak/bin/lib/status.sh#print_digest,#new:digest_waiting, kit/.uak/tests/test_digest_waiting.
 - 1797937495 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797938019 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 Paths: kit/.uak/bin/smoke#new:block:affected-product, kit/.uak/tests/test_smoke_affected_product.py, ki
 - 1797943198 | deadline abandoned/UAK-382.rejected/1797937760 | ABANDONED | UAK-382 abandoned: owner kit-a107 not seen for 104 min; Claim kept, nothing released.
 - 1797945134 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
+- 1797948191 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
