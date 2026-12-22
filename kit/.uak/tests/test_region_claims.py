@@ -1803,9 +1803,9 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
             errs = m.check_file(rel, text, edit(k), [n], [], "HACK-001")
             expect(errs, "%s: a change at line %d, outside %s, is accepted" % (rel, k, n))
             changes += 1
-    # The kit itself: enough files are read, and each language still has constants (every Python assignment is held or
-    # refused above, and each refusal is checked).
-    expect(not own or seen > 50 and all(by_lang.values()), "the kit's constants are gone: %d files, %s" % (seen, by_lang))
+    # The kit itself: enough files are read, and Python and shell still have constants (every Python assignment is held or
+    # refused above, and each refusal is checked). Not JavaScript: a --package copy of the kit alone holds none.
+    expect(not own or seen > 50 and by_lang["python"] and by_lang["shell"], "the kit's constants are gone: %d files, %s" % (seen, by_lang))
     for k, top_k in sorted(FIXED.items()):
         expect(kinds[k] <= top_k, "names refused as '%s' rose to %d, the fixed bound is %d" % (k, kinds[k], top_k))
     return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
