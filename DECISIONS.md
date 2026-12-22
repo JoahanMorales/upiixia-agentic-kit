@@ -510,3 +510,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797982091 | UAK-394 | Keep the old squash test unchanged until a scoped amendment and test authorization arrive. | Why: The task lists test_integrate_outside_truth.py under Reads only. Fable notified in #2015.
 - 1797982106 | UAK-415 | Only the added hook check fits the reserved new block. Fable notified in #2018 about both scope issues. | Why: Moving existing hook lines into a new block fails region validation. CODEX_CI is inherited by a legacy empty-environment fixture.
 - 1797982126 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
+- 1797982214 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
