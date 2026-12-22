@@ -24,10 +24,11 @@ def placeholders_are_refused(r):
         expect(out.returncode != 0 and "UAK_HUMAN is the person's own name, not the placeholder NAME of the hint"
                in out.stderr, "expected the placeholder refusal for %r: %s" % (name, out.stdout + out.stderr))
         expect(r.g(f.remote, "show-ref").stdout == before, "allow wrote a remote ref for %r" % name)
-    # An unaccompanied angle bracket already fails identity validation before a transaction opens.
+    # The placeholder hint must also precede the generic identity error when no agent is set.
     for name in ("<Ada>", "A<da", "Ada>"):
         out = allow(f, name)
-        expect(out.returncode != 0 and "UAK_HUMAN" in out.stderr, "expected an invalid identity: " + out.stderr)
+        expect(out.returncode != 0 and "not the placeholder NAME" in out.stderr,
+               "missing placeholder hint without an agent for %r: %s" % (name, out.stderr))
     # land has to reject the human before contacting a forge, not in integrate after a merge.
     out = r.run([r.bash, ".uak/bin/uak", "land", "HACK-001", "--reason", "fixture decision"],
                 cwd=f.clones[0], allowed=None,

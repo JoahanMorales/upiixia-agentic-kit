@@ -406,6 +406,8 @@ coord_freeze_allowed() {
 coord_allow_mutate() {
   local coord_ids= coord_a= coord_c= coord_s=
   if [ "${1:-}" = --args ]; then
+    # A bracketed hint would otherwise get the generic identity error before the transaction.
+    coord_mark_human --check-only
     shift; coord_a=
     for coord_c in "$@"; do [ "$coord_a" = --reason ] || [ "$coord_c" != --until ] || ALLOW_UNTIL=given; coord_a=$coord_c; done
     [ -n "$ALLOW_UNTIL" ] || return 0
