@@ -1,0 +1,3 @@
+# UAK-453: estimate, not measured on CI yet. Four fixtures, about 14 digest calls, 55 empty commits, 300 records.
+ci 60
+windows 240
