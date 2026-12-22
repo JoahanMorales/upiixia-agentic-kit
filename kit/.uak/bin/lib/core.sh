@@ -197,9 +197,11 @@ identity() {
     if [ -f "$ROOT/.uak-env" ]; then
       # UAK-387: the loop keeps the last UAK_AGENT line and starts no process; it is cleaned once after it (three processes
       # for every such line made 8,000 lines a minute's wait).
-      while IFS= read -r id_l || [ -n "$id_l" ]; do
+      # A NUL is shown as ? on every bash (3.2 cut the line at it, later ones dropped it): the dispatcher found it.
+      id_read() { while IFS= read -r id_l || [ -n "$id_l" ]; do
         case "$id_l" in UAK_AGENT=*) id_shown=$id_l;; esac
-      done < "$ROOT/.uak-env"
+      done; }
+      if [ "${UAK_ENV_NUL:-}" = 1 ]; then id_read < <(LC_ALL=C tr '\000' '\001' < "$ROOT/.uak-env"); else id_read < "$ROOT/.uak-env"; fi
       case "$id_shown" in '') id_shown="it has no UAK_AGENT line";;
         *) id_shown=$(printf '%s' "${id_shown#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
           [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
