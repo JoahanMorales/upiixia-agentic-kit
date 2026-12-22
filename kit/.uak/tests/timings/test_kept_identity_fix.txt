@@ -1,0 +1,3 @@
+# UAK-396: 10.42 s locally on macOS. Windows estimated until the first CI run.
+ci 14
+windows 30
