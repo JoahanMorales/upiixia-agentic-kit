@@ -44,9 +44,33 @@ backlog_read_note() {
   [ -z "${TX:-}" ] || [ ! -f "$TX/backlog/TASKS.md" ] || planned=$(grep -c '^## [A-Z][A-Z0-9]*-[0-9]' "$TX/backlog/TASKS.md" 2>/dev/null || true)
   local held=1 chan=
   [ -f "${BACKLOG:-/nonexistent}" ] && held=$(grep -c '^## [A-Z][A-Z0-9]*-[0-9]' "$BACKLOG" 2>/dev/null || true)
-  # Plan-Channel main, as main's PROJECT.md says, and no task anywhere: uak plan is refused in that channel.
-  [ "${held:-0}" -gt 0 ] || [ "$planned" -gt 0 ] || [ ! -s "${TXROOT:-/nonexistent}/coord-source" ] || chan=$(coord_source_field Plan-Channel main)
-  [ "$chan" != main ] || printf '%s ' "Plan-Channel is main and no task is published: a plan reaches agents only through .uak/TASKS.md on $BASE (uak plan is refused in this channel). A human publishes it by a PR (or a push) of .uak/TASKS.md to $BASE."
+  [ ! -s "${TXROOT:-/nonexistent}/coord-source" ] || chan=$(coord_source_field Plan-Channel main)
+  if [ "$chan" = main ]; then
+    if [ "${held:-0}" -eq 0 ] && [ "$planned" -eq 0 ]; then
+      printf '%s ' "No task is published. A human publishes the plan via .uak/TASKS.md (uak plan is refused in this channel)."
+    fi
+    printf '%s ' "Plan-Channel is main: a task reaches agents only once a human merges the pull request that adds it to .uak/TASKS.md on $BASE."
+    # UAK-465: the open plan is a hint, never an input to claim. Match both name and tip so a stale
+    # tracking ref cannot identify a deleted or advanced branch. Only pass local object IDs to grep.
+    # The transaction remote already has the URL resolved relative to the main checkout.
+    local refs="$TXROOT/plan-refs" oid= names=
+    if git -C "$TX" ls-remote --heads origin > "$refs.remote" 2>/dev/null &&
+       git -C "$ROOT" for-each-ref --format='%(objectname) %(refname)' "refs/remotes/$REMOTE/" 2>/dev/null |
+         UAK_PLAN_PREFIX="refs/remotes/$REMOTE/" awk 'FILENAME == ARGV[1] { sub(/^refs\/heads\//, "", $2); tips[$2]=$1; next }
+              { name=substr($2, length(ENVIRON["UAK_PLAN_PREFIX"])+1) }
+              $1 == tips[name] { print $1, name }' "$refs.remote" - > "$refs" && [ -s "$refs" ]; then
+      set --
+      while IFS= read -r oid; do set -- "$@" "$oid"; done < <(awk '!seen[$1]++ { print $1 }' "$refs")
+      if [ "$#" -gt 0 ] && GIT_NO_LAZY_FETCH=1 git -C "$ROOT" grep --no-color -l -E "^## $ID([[:space:]]|$)" "$@" -- .uak/TASKS.md > "$refs.hit" 2>/dev/null; then
+        names=$(awk 'FILENAME == ARGV[1] { sub(/:.*/, ""); hit[$0]=1; next }
+                     $1 in hit { printf "%s%s", sep, $2; sep=", " }' "$refs.hit" "$refs" |
+          { . "$UAK_BIN/lib/untrusted.sh" && uak_clean 600; }) || names=
+        [ -z "$names" ] || printf 'Fetched remote branches containing %s: %s. ' "$ID" "$names"
+      fi
+    fi
+    printf '%s' "Read: .uak/TASKS.md of $BASE (remote commit $base). Refresh: git fetch $REMOTE."
+    return 0
+  fi
   printf '%s' "Read: .uak/TASKS.md of main (remote commit $base) + the claims branch's backlog/TASKS.md ($planned planned) + backlog/AMEND.md. Refresh: git fetch origin, then ask whoever ran uak plan to confirm it published (uak status lists what the claims branch has)."
 }
 load_task() {
