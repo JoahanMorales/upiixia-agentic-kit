@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797969603
+Updated: 1797969621
 AVAILABLE: (81; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (18; last 12) ... UAK-396 UAK-397 UAK-401 UAK-403 UAK-429 UAK-431 UAK-435 UAK-436 UAK-455 UAK-461 UAK-470 UAK-484 
 BLOCKED: -
@@ -12,7 +12,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149
 Claims (first 24; status --task ID shows detail):
 UAK-346 | REVIEW | kit-a104 | until 1797683181
 UAK-353 | CLAIMED | codex-mac | until 1797977520
-UAK-359 | CLAIMED | codex-mac | until 1797983212
+UAK-359 | CLAIMED | codex-mac | until 1797984021
 UAK-363 | CLAIMED | codex-mac | until 1797983376
 UAK-376 | REVIEW | kit-a97 | until 1798054956
 UAK-381 | CLAIMED | kit-a116 | until 1798053027
@@ -37,11 +37,11 @@ UAK-455 | CLAIMED | codex-mac | until 1797984003
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797968976 | UAK-363 | Keep the generated inventory in a separate detached validation worktree, never stage it. Queue a full retry behind PID 80504. | Why: The local launcher mis
 - 1797969573 | UAK-401 | Compare narrowed regions in a real two-task board, including a free third region to force the overlap check. | Why: A whole-file mutation of the other clai
 - 1797969579 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797969585 | UAK-396 | Document the fix in the two CLI rows. Resolve the worktree Git directory and verify it is inside the fixture before unlinking its kept values. | Why: Corre
 - 1797969603 | UAK-455 | Count from Task-Base and exclude the local remote base ref. Preserve the existing count if that ref is missing. | Why: This excludes imported history and r
+- 1797969621 | UAK-359 | Use one claim line for the required and warning policies. Keep the named-test text and next budget, respect opt-outs. | Why: The claim should explain what 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
