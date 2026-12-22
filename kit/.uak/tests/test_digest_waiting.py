@@ -427,7 +427,8 @@ def run_fixture(r):
                  HACK-007 AVAILABLE, origin/feat/hack-007 merged by hand   -> any agent
                  HACK-010 never claimed (no record on claims, the backlog knows it), origin/feat/hack-010 merged -> any agent
                  HACK-011 REVIEW, two commits, the approval is of the FIRST, merged -> a human, with --reason
-                 HACK-012 REVIEW, approved by agent-9 who was retired afterwards, merged -> the agent is refused, the human form works
+                 HACK-012 REVIEW, approved by agent-9 who was retired afterwards, merged -> the agent's command or, when it
+                          answers that a human records it (marathon), the human form; sprint records it as not reviewed
     human queue  HACK-013 REVIEW, a valid approval of its tip, not merged yet -> an agent, once it is merged
     not listed   HACK-006 CLAIMED by agent-1, three commits of its own, fast-forwarded: the base's first-parent line holds
                           them like anyone's direct commits, so they count as outside
@@ -657,7 +658,11 @@ def each_integrate_line_runs_as_printed(r):
     printed(r, f, want_lines["HACK-010"], "bash .uak/bin/uak integrate", f.worktrees[0], "agent-1")
     printed(r, f, want_lines["HACK-011"], "UAK_HUMAN=NAME", f.clones[0], "")
     retired = agent_then_human(r, f, want_lines["HACK-012"], "agent-2", f.worktrees[1], f.clones[0])
-    expect(retired == "human", "the fixture's reviewer agent-9 is retired, yet an agent recorded its approval: the row shows nothing")
+    # Sprint takes the agent's command and records the work as NOT reviewed: the approval of a retired reviewer is none,
+    # which is why the line does not say "approved" (marathon refuses the agent: marathon_prints_the_human_form_only).
+    record_012 = f.show("tasks/HACK-012.md")
+    expect(retired == "human" or "\nUnreviewed: yes\n" in record_012,
+           "the fixture's reviewer agent-9 is retired, yet the record of HACK-012 does not say Unreviewed: the row shows nothing:\n" + record_012)
     # The queue's entry: a person merges the pull request, then the line's command runs.
     r.g(f.seed, "merge", "-q", "--no-ff", "-m", "Merged by hand: feat/hack-013", "feat/hack-013")
     r.g(f.seed, "push", "-q", "origin", "main")
@@ -671,14 +676,15 @@ def each_integrate_line_runs_as_printed(r):
     after = digest(r, f, now="1000600")
     left = [l for l in block(after) if re.match(r"HACK-0(0[3-7]|1[0-5]) ", l)]
     expect(not left, "a command ran as printed and its line is still there:\n" + "\n".join(left))
-    count = OUTSIDE % ("8", "25")
+    count = OUTSIDE % ("8", "26")
     expect([l for l in block(after) if "belong to no task" in l] == [count],
-           "after the eight records the same eight commits are outside (the merge of HACK-013 is its own).\nexpected: %s\n%s" % (count, after))
+           "after the eight records the same eight commits are outside (the commit of HACK-013 and its merge are its own).\nexpected: %s\n%s" % (count, after))
     STATE["run_out"] = after
     return ("approved: an agent, the human form after it; no approval or one of an older commit: a human with --reason; a reviewer "
-            "retired afterwards: the agent is refused, the human form of the same line works; CLAIMED: its owner; AVAILABLE with "
+            "retired afterwards: recorded by %s, not reviewed; CLAIMED: its owner; AVAILABLE with "
             "and without a record: any agent; the queue's entry once merged: an agent; fast-forwarded with three commits, with "
-            "none, and at another task's tip: not listed; 8 commands run, 8 lines gone, 8 of 24 commits outside, 8 of 25 after")
+            "none, and at another task's tip: not listed; 8 commands run, 8 lines gone, 8 of 24 commits outside, 8 of 26 after"
+            % ("the agent's command" if retired == "agent" else "the human's form"))
 
 
 def wt_rm_is_offered_only_where_nothing_is_lost(r):
