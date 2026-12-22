@@ -544,7 +544,59 @@ def the_engine_comparison_allows_only_the_pending_mark(r):
     old, new = synthetic(extra={"inbox": {"claims/HACK-001.md": "ID: HACK-001\nOwner: agent-1\nThread-Read: 1\n"}})
     adjusted, problems = diff.inbox_mark_pending(old, new)
     expect([p for p in diff.compare(old, adjusted) if p.startswith("inbox: ")], "a step before the ack is compared as it is")
+    # Amend of 2026-12-22: the scenario's first ack is the identity's first ever, written at once by both engines; its
+    # second ack ("inbox --ack again", seconds after the mark on claims) is the one that stays on the machine.
+    old, new = synthetic_two()
+    expect([p for p in diff.compare(old, new) if p.startswith("inbox --ack again: ")] and
+           not [p for p in diff.compare(old, new) if p.startswith("inbox --ack: ")], "the engines differ from the second ack on, not on the first")
+    adjusted, problems = diff.inbox_mark_pending(old, new)
+    expect(problems == [] and diff.compare(old, adjusted) == [], "a written first ack and a local second one are accepted: %r %r" % (problems, diff.compare(old, adjusted)))
+    # No ack of the scenario stayed on the machine: no difference is demanded of any step, and it is said that the
+    # local path was not compared.
+    old, new = synthetic_two(local=False)
+    adjusted, problems = diff.inbox_mark_pending(old, new)
+    expect(diff.compare(old, adjusted) == [] and len(problems) == 1 and "stayed on the machine" in problems[0],
+           "a scenario where every ack is written compares equal and says the local path was not compared: %r" % problems)
+    old, new = synthetic_two(carry=False)
+    adjusted, problems = diff.inbox_mark_pending(old, new)
+    expect(len(problems) == 1 and problems[0].startswith("checkpoint: "), "the second ack's mark never carried: %r" % problems)
+    # The mark kept back is an OLDER one: a newer or equal number on the new engine, or a Thread-Read above the old
+    # engine's, is no designed difference.
+    for label, more in (("inbox --ack again", {"inbox/read/agent-1.md": "Agent: agent-1\nLast: 5\nUpdated: 1000098\n"}),
+                        ("log", {"inbox/read/agent-1.md": "Agent: agent-9\nLast: 1\nUpdated: 1000098\n"}),
+                        ("log BLOCKED", {"claims/HACK-001.md": "ID: HACK-001\nOwner: agent-1\nThread-Read: 3\n"}),
+                        ("inbox --ack", {"claims/HACK-001.md": "ID: HACK-001\nOwner: agent-1\nThread-Read: 0\n"})):
+        old, new = synthetic_two(extra={label: more})
+        adjusted, problems = diff.inbox_mark_pending(old, new)
+        found = diff.compare(old, adjusted)
+        expect(len(found) == 1 and found[0].startswith(label + ": claims tree differs") and sorted(more)[0] in found[0],
+               "an extra difference on %r reaches compare: %r %r" % (label, problems, found))
+    # The real scenario has both acks, in that order, and a write of agent-1 after them.
+    source = Path(diff.__file__).read_text(encoding="utf-8")
+    order = [source.find('step("%s"' % l) for l in ("inbox --ack", "inbox --ack again", "checkpoint")]
+    expect(-1 not in order and order == sorted(order), "the scenario acks twice before agent-1's next write: %r" % order)
     return "designed difference only"
+
+
+def synthetic_two(local=True, carry=True, extra=None):
+    """The scenario since the amend: a first ack both engines write, a second one the new engine keeps until `checkpoint`."""
+    marks = ["Agent: agent-1\nLast: 1\nUpdated: 1000098\n", "Agent: agent-1\nLast: 2\nUpdated: 1000126\n"]
+    labels = ["msg request", "inbox", "inbox --ack", "msg request again", "inbox --ack again", "log", "log BLOCKED",
+              "status with a BLOCKED task", "checkpoint", "decision"]
+    def tree(read, updated):
+        t = {"inbox/log.md": "- 1 | 1000090 | agent-2 | task:HACK-001 | request | - | a line\n", "STATE.md": "# STATE\nUpdated: %s\nCLAIMED: HACK-001\n" % updated,
+             "claims/HACK-001.md": "ID: HACK-001\nOwner: agent-1\nThread-Read: %d\n" % read}
+        if read:
+            t["inbox/read/agent-1.md"] = marks[read - 1]
+        return t
+    old = [(l, 0, "out", tree(0 if i < 2 else 1 if i < 4 else 2, 1000098 if i < 2 else 1000112 + i)) for i, l in enumerate(labels)]
+    new = []
+    for i, l in enumerate(labels):
+        kept = local and i >= 4 and (i < 8 or not carry)
+        t = tree(1 if kept else 0 if i < 2 else 1 if i < 4 else 2, 1000112 + (3 if kept and i == 4 else i) if i >= 2 else 1000098)
+        t.update((extra or {}).get(l, {}))
+        new.append((l, 0, "out", t))
+    return old, new
 
 ENGINES = {}
 
@@ -607,6 +659,7 @@ def reading_story(r, name):
     s["note"] = flat(b, two("msg", "agent-1", "--kind", "request", "and one more at src/one.txt", at=3630))              # 2
     s["handover"] = flat(b, two("handover", "HACK-001", "--to", "agent-2", at=3630, allowed=None))
     s["owner"] = [l for l in b.f.show("claims/HACK-001.md").splitlines() if l.startswith("Owner: ")]
+    expect(s["owner"] == ["Owner: agent-1"], "a sibling identity took the live claim of an agent that acked 20 s before (%s): %s" % (s["owner"], s["handover"]))
     two("msg", "agent-1", "--kind", "request", "a third at src/one.txt", at=3900)                                         # 3
     tip = b.tip()
     s["ack_5"] = b.uak("inbox", "--ack", now=t0 + 3910).stdout
@@ -627,8 +680,13 @@ def stories(r, kind):
     """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
     if kind not in STORIES:
         make = {"reading": reading_story, "clone": second_clone_story}[kind]
-        m = main_engine(r)
-        STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
+        try:
+            m = main_engine(r)
+            STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
+        except Exception as exc:  # noqa: BLE001  (every row of the story fails with what stopped it)
+            STORIES[kind] = exc
+    if isinstance(STORIES[kind], Exception):
+        raise STORIES[kind]
     return STORIES[kind]
 
 
