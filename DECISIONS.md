@@ -421,3 +421,8 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797912339 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-351 | Why: scope or criteria fixed before review
 - 1797913746 | allow | JoahanMorales | test change: UAK-382 | Why: the task itself rewrites this test: counts that grew with every task are replaced by a check of each refusal one by one; a reviewer confirms nothing it protected is lost
 - 1797916024 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
+- 1797918421 | deadline lease/UAK-398/1797916542 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797918421 | deadline lease/UAK-400/1797916560 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797918421 | deadline abandoned/UAK-387.rejected/1797911691 | ABANDONED | UAK-387 abandoned: owner kit-a112 not seen for 126 min; Claim kept, nothing released.
+- 1797918421 | deadline abandoned/UAK-398.lease/1797916542 | ABANDONED | UAK-398 abandoned: lease expired 31 min ago; Claim kept, nothing released.
+- 1797918421 | deadline abandoned/UAK-400.lease/1797916560 | ABANDONED | UAK-400 abandoned: lease expired 31 min ago; Claim kept, nothing released.
