@@ -194,4 +194,16 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-453-on-base.md`](v71-amend-453-on-base.md) | v7.1 amend: UAK-453 prints a command only where it cannot record the wrong thing | written 2026-12-21/22 |
 | [`v71-amend-456-handover.md`](v71-amend-456-handover.md) | v7.1 amend: UAK-456, a handover moves no machine, ways out that work, bounded exemptions | written 2026-12-21/22 |
 | [`v71-amend-462-update-check.md`](v71-amend-462-update-check.md) | v7.1 amend: UAK-462, three checks, no product adapter, nothing changed, the whole installer file | written 2026-12-21/22 |
+| [`v71-amend-330-no-guard.md`](v71-amend-330-no-guard.md) | v7.1 amend: UAK-330 does not hold the guard | written 2026-12-22 |
+| [`v71-amend-381-whole-file.md`](v71-amend-381-whole-file.md) | v7.1 amend: UAK-381 holds the whole file trailers.sh | written 2026-12-22 |
+| [`v71-amend-382-limit.md`](v71-amend-382-limit.md) | v7.1 amend: UAK-382, the limit of the second reading, said | written 2026-12-22 |
+| [`v71-amend-444-one-more-fetch.md`](v71-amend-444-one-more-fetch.md) | v7.1 amend: UAK-444, the digest may make one more fetch for the box branch | written 2026-12-22 |
+| [`v71-amend-381-narrow-passes.md`](v71-amend-381-narrow-passes.md) | v7.1 amend: UAK-381, the two shapes that pass are narrowed | written 2026-12-22 |
+| [`v71-amend-381-no-sentence.md`](v71-amend-381-no-sentence.md) | v7.1 amend: UAK-381, no sentence passes; the person rule is main's plus one word | written 2026-12-22 |
+| [`v71-amend-444-own-folder.md`](v71-amend-444-own-folder.md) | v7.1 amend: UAK-444, no reader writes through a link; a file on both branches is read whole | written 2026-12-22 |
+| [`v71-amend-449-gate-environment.md`](v71-amend-449-gate-environment.md) | v7.1 amend: UAK-449, the adapter gets the gate's environment | written 2026-12-22 |
+| [`v71-amend-453-first-line.md`](v71-amend-453-first-line.md) | v7.1 amend: UAK-453, the first line too, an empty modules folder, two files of tests | written 2026-12-22 |
+| [`v71-amend-382-here-words.md`](v71-amend-382-here-words.md) | v7.1 amend: UAK-382, the reader's here-document words, the second half of the limit | written 2026-12-22 |
+| [`v71-amend-382-third-face.md`](v71-amend-382-third-face.md) | v7.1 amend: UAK-382, the third face of the reader's here-document defect is outside the task | written 2026-12-22 |
+| [`v71-amend-442-presence.md`](v71-amend-442-presence.md) | v7.1 amend: UAK-442, the mark still reaches claims every 20 minutes | written 2026-12-22 |
 | [`v71-followups.md`](v71-followups.md) | v7.1 follow-ups: black box wording, guard bound, `\u` escapes, quoted paths, installer fetch bound, flaky tests (UAK-471..484) | published 2026-12-22 |
