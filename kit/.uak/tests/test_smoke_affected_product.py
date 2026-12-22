@@ -14,7 +14,10 @@ OS picked and is stopped by the pid it wrote, in a `finally`.
 
 Round 3: that "gate's own call" is a line of this file, good for the table (same verdict, same command) and blind to
 what `uak` exports before it (a check that LC_ALL=C changes passed the comparison twice). The environment case gets its
-gate side from a real `uak merge` (class RealGate)."""
+gate side from a real `uak merge` (class RealGate).
+
+Round 4: what `uak` takes AWAY counts as much as what it sets. The names come from the engine's own `unset` and `export`
+lines (engine_names), and one caller starts both commands through a Git alias, as a hook or an alias of a team does."""
 import argparse
 import json
 import os
@@ -601,7 +604,7 @@ TESTS = [affected_runs_the_adapter, a_failing_adapter_fails_affected, a_pass_wri
 # answers runs on Linux and macOS, each skip said with this reason.
 WINDOWS_WHY = "the same on every system, and the file must stay under 170 s there"
 # Round 3: the environment case costs one real merge more there, so three more groups of runs stay on Linux and macOS,
-# each said where it is left out: four of a_pass_writes_the_stamp, three virtualenv places, four of the five callers.
+# each said where it is left out: four of a_pass_writes_the_stamp, three virtualenv places, all callers but the first.
 WINDOWS_ROWS = ("pass", "fail", "mode-lost")   # the basic two, and the one a file mode decides (Windows has none)
 WINDOWS_SKIPS = {"an_adapter_that_changes_tracked_files_gets_no_stamp": "git status and one printf, " + WINDOWS_WHY}
 
@@ -658,12 +661,16 @@ case "${SAP_CHECK:-}" in
   sort) printf 'ana\nBeto\ncarlos\n' | sort -c ;;
   tick) python3 -c 'print(chr(0x2713) + " lint ok")' ;;
   enc) python3 -c 'import locale,sys; print(locale.getpreferredencoding(False), sys.stdout.encoding)' ;;
+  files) cd web || exit 9
+    for f in $(git ls-files notes); do ! grep -q FINDING "$f" || { echo "web/$f: error: finding"; exit 1; }; done ;;
 esac
 """
 
 # sort: what `sort -c` answers for three names a locale orders and C does not. tick: can this stdout print U+2713.
-# enc: Python's own view of the locale and of its stdout, as text. All three are written down in every run, so the two
-# runs are compared on each whatever check decides the verdict.
+# enc: Python's own view of the locale and of its stdout, as text. files: a linter of the folder web/ that asks Git for
+# its files from there (`cd web; lint $(git ls-files notes)`); with the GIT_DIR of whoever started it, Git takes web/ for
+# the root and names none. All four are written down in every run, so the two runs are compared on each whatever check
+# decides the verdict.
 GATE_DUMP = r"""import json, locale, os, stat, subprocess, sys
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
@@ -687,10 +694,11 @@ except UnicodeError:
 names = "not run on Windows (this interpreter would start Windows' own sort)"
 if os.name != "nt":
     names = subprocess.run(["sort", "-c"], input=b"ana\nBeto\ncarlos\n", stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode
+files = subprocess.run(["git", "ls-files", "notes"], cwd=str(root / "web"), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout.decode("utf-8", "replace").split()
 with open(dump + ".facts", "w", encoding="utf-8") as fh:
     json.dump({"cwd": os.path.relpath(os.getcwd(), str(root)), "tty": [os.isatty(n) for n in (0, 1, 2)],
                "kind": [stat.S_IFMT(os.fstat(n).st_mode) for n in (0, 1, 2)], "umask": mask, "signals": sig,
-               "enc": "%s %s" % (locale.getpreferredencoding(False), sys.stdout.encoding), "tick": tick, "sort": names}, fh)
+               "enc": "%s %s" % (locale.getpreferredencoding(False), sys.stdout.encoding), "tick": tick, "sort": names, "files": files}, fh)
 """
 
 # What may differ between the environment `smoke --affected` gives the adapter and the one a real `uak merge` gives it,
@@ -716,6 +724,36 @@ ENV_DIFFERS = {
 GATE_CALLER = {"UAK_NOW": "1000030", "UAK_REMOTE": "origin", "UAK_HUMAN": "", "UAK_PORT": "8190"}
 GATE_SMOKE_RED = "Smoke red or product unverified"
 
+# The one name an `export` of the engine takes from a variable: the .uak-env loop's (the worktree's identity). What it can
+# be is in the loop's case pattern; the gate takes all of them away before the smoke (rm_run_smoke).
+ENGINE_DYNAMIC = {"$hack_key": ("UAK_AGENT", "UAK_SESSION", "UAK_TASK")}
+
+
+def engine_names(r):
+    """The names in the `unset` and `export` lines of this package's bin/uak: (unset, exported at its head, exported from
+    .uak-env). Read from the file, so a name added there is asked of the block without anybody editing this test; a
+    line this cannot read, or none, is a failure and never an empty list."""
+    unset, exported, identity, first = [], [], [], None
+    for n, line in enumerate((r.package / ".uak" / "bin" / "uak").read_text(encoding="utf-8").splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        for word, args in re.findall(r"(?:^|[\s;&|({])(unset|export)[ \t]+([^;&|)}]*)", re.sub(r"\s#.*", "", line)):
+            names = []
+            for token in args.split():
+                name = token.strip("\"'").split("=", 1)[0]
+                names += ENGINE_DYNAMIC.get(name, (name,))
+            expect(names and all(re.match(r"[A-Za-z_][A-Za-z0-9_]*$", x) for x in names),
+                   "bin/uak:%d: the names of this %s line can be read: %r" % (n, word, line.strip()))
+            head = not line[:1].isspace()
+            if word == "unset":
+                first = first or (names if head else None)
+                unset += names
+            else:
+                (exported if head else identity).extend(names)
+    expect(first and all(x.startswith("GIT_") for x in first), "bin/uak has the unset line of Git's names at its head: found %r" % (first,))
+    expect(exported, "bin/uak has export lines at its head: found none")
+    return unset, exported, identity
+
 
 class RealGate:
     """test_review_merge's project (a bare remote, one clone and one worktree per task, UAK_HUMAN only to register the
@@ -738,6 +776,8 @@ class RealGate:
         (seed / "tools").mkdir()
         (seed / "tools" / "check.sh").write_text(GATE_CHECK, encoding="utf-8")
         (seed / "tools" / "envdump.py").write_text(GATE_DUMP, encoding="utf-8")
+        (seed / "web" / "notes").mkdir(parents=True)
+        (seed / "web" / "notes" / "page.txt").write_text("FINDING\n", encoding="utf-8")   # what the check `files` refuses
         self.path = py_shim(r) + os.pathsep + r.env.get("PATH", "")
         out = r.run([r.bash, ".uak/bin/uak", "init-smoke", "--command", "bash tools/check.sh"], cwd=str(seed), env={"PATH": self.path}, allowed=None)
         expect(out.returncode == 0 and "SMOKE_ADAPTER_CREATED" in out.stdout, "init-smoke: rc=%s %s %s" % (out.returncode, out.stdout[-300:], out.stderr[-600:]))
@@ -767,7 +807,19 @@ class RealGate:
         facts.unlink()
         return got
 
-    def row(self, check, env, unset=(), old_copy=False):
+    def caller_names(self, names):
+        """A caller that has every one of these names. Git's are the true places of the next task's worktree, so that the
+        smoke itself still works; any other is a text no script sets."""
+        clone, wt = self.f.clones[self.used], self.f.worktrees[self.used]
+        ask = lambda what: self.r.g(wt, "rev-parse", what).stdout.strip()
+        git_dir, common = ask("--absolute-git-dir"), (clone / ".git").as_posix()
+        known = {"GIT_DIR": git_dir, "GIT_WORK_TREE": wt.as_posix(), "GIT_INDEX_FILE": git_dir + "/index", "GIT_PREFIX": "web/",
+                 "GIT_COMMON_DIR": common, "GIT_OBJECT_DIRECTORY": common + "/objects",
+                 "GIT_ALTERNATE_OBJECT_DIRECTORIES": (self.f.remote / "objects").as_posix()}
+        return {k: known.get(k, "the caller's " + k) for k in names}
+
+    def row(self, check, env, unset=(), alias=False):
+        """alias: both commands are started by Git, as `git sap-run COMMAND` in the task's worktree and in its clone."""
         f, r, i = self.f, self.r, self.used
         self.used += 1
         task, agent = "HACK-%03d" % (i + 1), "agent-%d" % (i + 1)
@@ -780,6 +832,11 @@ class RealGate:
         # The suite's runner sets GIT_TERMINAL_PROMPT for its own Git calls: taken away, so that what `uak` gives the
         # project's check (net_guard) is seen in the gate's run and asked of --affected.
         pre = ["env"] + [x for k in ("UAK_SMOKE_TESTS", "UAK_SMOKE_GATE_NONE", "GIT_TERMINAL_PROMPT") + tuple(unset) for x in ("-u", k)]
+        if alias:
+            r.g(f.clones[i], "config", "alias.sap-run", '!f() { "$@"; }; f')   # the worktree reads the same config
+            pre += [r.git, "sap-run"]
+            given = r.run(pre + ["env"], cwd=str(f.worktrees[i]), env=e).stdout
+            expect(re.search(r"(?m)^GIT_DIR=.", given) and re.search(r"(?m)^GIT_PREFIX=", given), "Git gives what its alias starts GIT_DIR and GIT_PREFIX in a linked worktree")
         stamp = f.clones[i] / ".git" / "uak-out" / "smoke-affected"
         mine = r.run(pre + [r.bash, "-c", "bash .uak/bin/smoke --affected 2>&1"], cwd=str(f.worktrees[i]), env=e, allowed=None)
         a = self.seen()
@@ -792,6 +849,10 @@ class RealGate:
         expect(merged or GATE_SMOKE_RED in said, "%s: the real gate merged or refused on its smoke, nothing else: rc=%s %s" % (task, gate.returncode, said[-900:]))
         expect(a is not None and g is not None, "%s: the adapter ran under --affected and under `uak merge`: %s | %s" % (task, tail(mine), said[-600:]))
         return {"mine": mine, "a": a, "stamped": stamped, "gate": gate, "g": g, "merged": merged, "tip": tip}
+
+
+ALIAS_CALLER = "a Git alias in a linked worktree, PYTHONUTF8=0"
+NAMES_CALLER = "LC_ALL=C and every name bin/uak unsets or exports"
 
 
 def have_locale(name):
@@ -810,35 +871,45 @@ def the_adapters_environment_equals_the_gates(r):
     own tests; round 2: LC_ALL=C, which `uak` exports before anything else). Each row: one task of a throwaway
     project, `smoke --affected` in its worktree, then a real `uak merge` of it, under the same caller. The adapter's
     environment is compared name by name (ENV_DIFFERS lists what may differ, and why), and so are its streams, its
-    working directory, its umask and its ignored signals; the three checks answer the same in both; the verdict is
-    the same and the stamp is there exactly when the gate merges."""
+    working directory, its umask and its ignored signals; the four checks answer the same in both; the verdict is
+    the same and the stamp is there exactly when the gate merges. Round 4 (third reject): what `uak` UNSETS. The first
+    caller is Git (an alias in the task's linked worktree); another has every name of the engine's own lines."""
+    unset_names, exported, identity = engine_names(r)
     coll = "es_MX.UTF-8" if have_locale("es_MX.UTF-8") else "en_US.UTF-8" if have_locale("en_US.UTF-8") else "C.UTF-8"
     lang = ("LC_ALL", "LC_COLLATE", "LC_CTYPE", "LANGUAGE")
     py = ("PYTHONUTF8", "PYTHONIOENCODING")
     rows = [
         # what the caller has, the check that decides the verdict, the caller's variables, the names it does not have
+        (ALIAS_CALLER, "files", {"PYTHONUTF8": "0"}, lang + py[1:]),
         ("PYTHONUTF8=0", "tick", {"PYTHONUTF8": "0"}, lang + py[1:]),
         ("LANG=%s, no LC_ALL" % coll, "sort", {"LANG": coll}, lang + py),
         ("LC_ALL=en_US.UTF-8", "enc", {"LC_ALL": "en_US.UTF-8"}, lang[1:] + py),
-        ("LC_ALL=C", "tick", {"LC_ALL": "C"}, lang[1:] + py),
+        (NAMES_CALLER, "tick", {"LC_ALL": "C"}, lang[1:] + py),
         ("PYTHONIOENCODING=latin-1", "tick", {"PYTHONIOENCODING": "latin-1"}, lang + py[:1]),
     ]
-    # Windows runs ONE real `uak merge`: the caller that turned UTF-8 mode off, whose tick meets the code page (cp1252)
-    # in both runs, with the whole comparison of names, streams and working directory. The other four callers differ in
-    # LC_ALL, LANG and Python's own variables, which bash and `uak` treat the same there; a merge takes 30 to 40 s on a
-    # Windows runner and the file must stay under 170 s.
+    # Windows runs ONE real `uak merge`: the Git alias, with UTF-8 mode off, so that its stdout is the code page (cp1252)
+    # and "can it print the tick" is compared too, with every name, the streams and the working directory. The other
+    # callers differ in LC_ALL, LANG, Python's own variables and more names to unset, which bash and `uak` treat the
+    # same there; a merge takes 30 to 45 s on a Windows runner and the file must stay under 180 s.
     if os.name == "nt":
         rows = rows[:1]
     gate = RealGate(r, "gate", len(rows))
     verdicts = []
     for what, check, env, unset in rows:
-        got = gate.row(check, env, unset)
+        if what == NAMES_CALLER:
+            env = dict(gate.caller_names([k for k in unset_names + exported if k not in unset]), **env)
+        got = gate.row(check, env, unset, alias=what == ALIAS_CALLER)
         mine, a, g = got["mine"], got["a"], got["g"]
         expect("RAN gamma" in mine.stdout and "PACKAGE_PASS" in mine.stdout, "%s: --affected ran the test file first (package mode): %s" % (what, tail(mine)))
         ae, ge = a["env"], g["env"]
         diff = sorted(k for k in set(ae) | set(ge) if ae.get(k) != ge.get(k) and k not in ENV_DIFFERS)
         expect(diff == [], "%s: the adapter's environment under --affected equals the real gate's but for %s; they differ in %s" % (
             what, sorted(ENV_DIFFERS), ["%s: affected %r, gate %r" % (k, ae.get(k), ge.get(k)) for k in diff][:8]))
+        # The engine's own lines, name by name (a name in ENV_DIFFERS would escape the comparison above).
+        for k in unset_names + identity:
+            expect(k not in ae and k not in ge, "%s: %s, which bin/uak unsets or the gate takes away, reaches neither adapter: affected %r, gate %r" % (what, k, ae.get(k), ge.get(k)))
+        for k in exported:
+            expect(k in ge and ae.get(k) == ge[k], "%s: %s, which bin/uak exports, is the same in both: affected %r, gate %r" % (what, k, ae.get(k), ge.get(k)))
         for k in ("UAK_PORT", "UAK_MAIN_CHECKOUT", "SHLVL"):
             expect(k in ae and k in ge, "%s: %s is set in both: affected %r, gate %r" % (what, k, ae.get(k), ge.get(k)))
         for who, e in (("affected", ae), ("gate", ge)):
@@ -851,7 +922,7 @@ def the_adapters_environment_equals_the_gates(r):
         for k, why in (("cwd", "the working directory, from the repository's root"), ("tty", "which of stdin, stdout and stderr is a terminal"),
                        ("kind", "what stdin, stdout and stderr are"), ("umask", "the umask"), ("signals", "the ignored and blocked signals"),
                        ("enc", "Python's own view of the locale and of its stdout"), ("tick", "whether its stdout can print the tick"),
-                       ("sort", "sort -c on the three names")):
+                       ("sort", "sort -c on the three names"), ("files", "git ls-files notes, asked from web/")):
             expect(a[k] == g[k], "%s: %s: affected %r, gate %r" % (what, why, a[k], g[k]))
         expect(a["cwd"] == ".", "%s: the adapter starts at the repository's root: %r" % (what, a["cwd"]))
         # The verdict and the stamp, both ways: a pass here with its stamp is a merge there, and a refusal there is a
@@ -862,8 +933,14 @@ def the_adapters_environment_equals_the_gates(r):
             what, check, "passes" if passed else "fails", "merges" if got["merged"] else "refuses", tail(mine), (got["gate"].stdout + got["gate"].stderr)[-500:]))
         expect(got["stamped"] == got["merged"], "%s (check %s): the stamp is written (%s) exactly when the gate merges (%s)" % (what, check, got["stamped"], got["merged"]))
         verdicts.append("%s/%s %s" % (what, check, "pass" if passed else "fail"))
+        expect(a["files"] == ["notes/page.txt"], "%s: Git, asked from web/, names web's file: %r" % (what, a["files"]))
+        if check == "files":
+            expect(not passed and not got["stamped"] and "web/notes/page.txt: error: finding" in mine.stdout, "%s: the finding in web/ is seen, at the gate and so here: %s" % (what, tail(mine)))
+            expect(a["tick"] == "cannot print", "%s: with UTF-8 mode off the tick cannot be printed in either: %r" % (what, a["enc"]))
         if os.name == "nt":
-            return "Windows, one real `uak merge` (%s); the other 4 callers and the port's base run on Linux and macOS, where a merge takes seconds" % verdicts[0]
+            return "Windows, one real `uak merge` (%s); the other 5 callers and the port's base run on Linux and macOS, where a merge takes seconds" % verdicts[0]
+        if what == NAMES_CALLER:
+            expect(passed and got["merged"], "%s: the names of the caller do not fail the check: %s" % (what, tail(mine)))
         if check == "tick" and "PYTHONUTF8" in env:
             # The reviewer's reproduction: under LC_ALL=C (the gate's) and no UTF-8 mode Python's stdout is ASCII.
             expect(not passed and "UnicodeEncodeError" in mine.stdout, "%s: the tick cannot be printed at the gate, so not here: %s" % (what, tail(mine)))
@@ -931,9 +1008,9 @@ def an_adapter_that_changes_tracked_files_gets_no_stamp(r):
     lines = [ln for ln in out.stdout.splitlines() if ln.strip()]
     expect(moved != tip and r.g(p.d, "status", "--porcelain", "--untracked-files=no").stdout.strip() == "", "the check committed: the tip moved, the tree is clean")
     expect(out.returncode == 0 and lines[-1] == PASS, "the exit status and the verdict stay the gate's: rc=%s %r" % (out.returncode, lines[-1:]))
-    expect(lines[-2] == ('Stamp not written: the product smoke moved this checkout from commit %s to %s (a check that commits, or changes the branch); the merge gate '
-                         'refuses a smoke that changes its candidate ("' + GATE_REFUSAL + '"): make the check leave the commit as it is, then run it again.') % (tip[:12], moved[:12]),
-           "one line says the tip moved, from which commit to which: %r" % (lines[-2],))
+    expect(lines[-2] == ('Stamp not written: the product smoke moved this checkout from commit %s to %s (a check that commits, or changes the branch), '
+                         'so the commit here now is not the one that was checked: make the check leave the commit as it is, then run it again.') % (tip[:12], moved[:12]),
+           "one line says the tip moved, from which commit to which, and nothing of the gate: %r" % (lines[-2],))
     expect(not p.stamp().exists(), "no stamp: not for the commit the check made, and the old tip's is taken away: %r" % (p.stamp_text(),))
     return "no stamp, the files named (5 at most), the gate's exit status; a check that commits: no stamp"
 
