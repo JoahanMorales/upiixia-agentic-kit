@@ -1,15 +1,15 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-400-ff0c89baa
-Checkpoint: 1797976509
+Session: codex-mac-proof-381-2a95fcf96
+Checkpoint: 1797976548
 
 ## Live summary
-- Done: UAK-400 ff0c89baa macOS PASS on PR #331. 9 cases passed in 23.14 s with system awk and Bash 3.2, no FAIL lines. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/331#issuecomment-7969124369
+- Done: UAK-381 2a95fcf96 macOS PASS on PR #339. Both trailer files passed with system awk, 12 + 16 cases in 25.72 and 28.37 s, no FAIL lines. https://github.com/JoahanMorales/upiixia-agentic-kit/pull/339#issuecomment-7969144394
 - Decision: Checked the exact head before running and publishing, used a detached worktree and ran one test file at a time with the other suites paused.
-- Why: Requested by joahanmorales-11 in #1956 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
+- Why: Requested by joahanmorales-11 in #1960 for macOS arm64, system Bash 3.2 and awk, Python 3.12.
 - Failing: No FAIL lines or skips.
-- Commands: python3 kit/.uak/tests/test_new_test_table_strings.py
+- Commands: python3 kit/.uak/tests/test_trailers_more_shapes.py then python3 kit/.uak/tests/test_commit_msg_trailers.py
 - Next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 
 ## History
@@ -39,3 +39,4 @@ Checkpoint: 1797976509
 - 1797970476 | checkpoint | codex-mac | session codex-mac-proof-387-6a32c00e0; next: Finish the UAK-442 proof and validate the resumed author suite dispatchers. Only test revised 449 and 400 on a new direct request.
 - 1797970598 | checkpoint | codex-mac | session codex-mac-proof-442-9c1da22a1; next: Monitor the 17 author tasks and wait for the replacement commits named by Fable for 449 and 400.
 - 1797976509 | checkpoint | codex-mac | session codex-mac-proof-400-ff0c89baa; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
+- 1797976548 | checkpoint | codex-mac | session codex-mac-proof-381-2a95fcf96; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
