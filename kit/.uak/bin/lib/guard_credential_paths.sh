@@ -51,17 +51,13 @@
 # elsewhere, a variable glued to a quoted text ($d'me/…': the reading drops the quote, so the name is read longer). The
 # text of a command that runs an interpreter is read whole, so a message in that same command that mentions a place is
 # refused with it; so is a path given to echo or printf (their output can feed a reader: echo ~/.netrc | xargs cat).
-# Cost: first stage 0, in the guard: plain substring tests of check_bash's reading of the command (ctw: quotes,
-# backslashes and $'…' already read) for a home folder, /proc, a glob after a slash, a variable and an assignment, a cd,
-# .env with a sender; and a text kept by those is cleared all the same when it holds no glob, brace, variable, % or
-# backslash, no name of a program that reads whole folders and no first part of a place. Then stage 1, here: the whole
-# matching below, with builtins only, on the words of all the text (prose included, cut at each operator, and the text
-# as written cut also at quotes and commas, the cut of stage 2's code reading), more loosely (any variable as any
-# name, a relative word from / and from the home folder when the text has a cd, pushd or -C); of a text that holds no
-# first part of a place and no program that reads whole folders, only the words with a glob, a brace, a variable or a
-# % (gr_keep, below). The text is cut into words by the shell's own splitting (IFS), never by a program. A command
-# that stage 1 clears starts no process more than before; only past it come gr_words (UAK-375) and stage 2, which
-# decides. The test turns both early clearances off in a copy of the guard and
+# Cost: first a look with builtins at check_bash's words of the command (ctw: quotes, backslashes and $'…' already read)
+# for a home folder, /proc, a glob after a slash, a variable and an assignment, a cd with no folder, .env with a sender;
+# then stage 1, the whole matching below on the words of all the text (prose included, cut at each operator, and again
+# also at quotes and commas, the cut of stage 2's code reading), with builtins only up to 1024 characters (past that,
+# one tr a reading), more loosely (any variable as any name, a relative word from / and from the home folder when the
+# command has a cd, pushd or -C). A command that stage 1 clears starts no process more than before; only past it come
+# gr_words (UAK-375) and stage 2, which decides. The test turns both early clearances off in a copy of the guard and
 # checks that every answer stays the same (stage_one_never_clears_what_stage_two_refuses). Measured on a slow ARM Linux
 # machine (2026-12-17, 200 calls each, medians; round 1 of this rule, then this one): git status 27.8, then 29.3 ms;
 # cd ~/proj && npm test | tail -3 39.3, then 37.0 ms (a part that starts no place is skipped at once); cat ~/.ssh/id_rsa
@@ -74,11 +70,10 @@ gr_credential_paths_full() {
   local W= gr_l= gr_q= gr_qx= gr_n= gr_why= gr_base= gr_sb= gr_cx= gr_ls=1 gr_bulk= gr_ek= gr_gc= gr_want= gr_skip= gr_ev= gr_e2= en=
   local gr_ifs=$IFS T=$'\t' gr_wl= gr_dg= gr_place= gr_label= gr_anc= gr_code= gr_i= gr_lbl= gr_cc=
   local gr_stage= gr_v1= gr_s1= gr_s1c= gr_bs= gr_mc= gr_sshi= gr_bk=0 gr_lv= gr_first= gr_ak=
-  local gr_seg= gr_y= gr_z= gr_tl='~' gr_rw= gr_me=  gr_fx= gr_asg= gr_rd= gr_capwhy= gr_cap=2000 gr_k= gr_dl= gr_late= gr_keep= gr_hp= gr_hpd= gr_sn= gr_ht=
+  local gr_seg= gr_y= gr_z= gr_tl='~' gr_rw= gr_me= gr_trf= gr_fx= gr_asg= gr_rd= gr_capwhy= gr_cap=2000 gr_k= gr_dl= gr_late= gr_s1x= gr_hp= gr_hpd= gr_sn= gr_ht=
   local gr_list='d1:.ssh d1:.aws d2:.config/gcloud d2:.config/gh f2:.docker/config.json f2:.kube/config f1:.npmrc f1:.pypirc f1:.netrc f1:.git-credentials f2:.claude/.credentials.json f1:.bash_history f1:.zsh_history f1:.zhistory f1:.sh_history f4:.local/share/fish/fish_history f2:.cargo/credentials.toml d1:.azure f1:.vault-token d2:.config/op d1:.gnupg'
   local gr_envs='.env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test'
-  local gr_i0=$' \t\n();|&<>`' gr_px='[*?[{$%]' gr_i1= gr_s1x=   # kit-lint: ok (characters to cut at, not a redirection)
-  gr_i1=$gr_i0\"\',
+  local gr_pc='[();|&<>`"'"'"',]' gr_tr0='();|&<>`' gr_tr1='();|&<>`"'"'"',' gr_tr2='           '   # kit-lint: ok (characters to cut at, not a redirection)
   local gr_nu=$GR_RAW gr_nv=
   # The net's text and values (read in pass B): the text as written (GR_RAW, before check_bash drops prose) with each
   # backslash escape \X read as X; once it names a place's first part after a / that follows no ~ (~/ is read as ever;
@@ -119,6 +114,8 @@ gr_credential_paths_full() {
   # a relative word also from / and from the home folder when the command has a cd, pushd or -C, a home folder itself
   # when it has a program that reads whole folders or a cd. Only then stage 2 reads the segments (gr_words, prose and
   # message arguments dropped) and decides.
+  # A tr is checked (its status, and an answer as long as the text): one that fails refuses, never clears unread.
+  gr_trf="the guard could not read this command (the tr it runs to cut the text failed or answered short), so it refuses it instead of letting it through unread. Nothing ran. Run it again; if it is refused again, tell the human."
   # The cap (fail-closed): a stage reads at most gr_cap (2000) paths (its words with ~, /, \, $ or {, the paths stage 1
   # adds for a cd, each alternative of a brace; in stage 2 first the words and the quoted texts of the command) and 32
   # times as many parts of them (each part of each path, each ~ and / read, a path's letters by 64, each variable, a
@@ -127,93 +124,65 @@ gr_credential_paths_full() {
   # (${r:N}), never by a pattern from its start (${r#*/}), which costs bash a pass per letter: one pass over a long
   # word. Measured on a slow ARM Linux machine (2026-12-18): 2000 paths of the costliest shape read in under 0.5 s;
   # 100,000 characters of each shape the test tries answered in under 1 s. The test's commands of every day hold < 30.
-  gr_capwhy="this command gives the guard more to read than it reads in one command in time: more than $gr_cap paths (its words with ~, /, \\, \$ or {, each alternative of a brace; once a path in it may be a credential, also its quoted texts), more than $((gr_cap * 32)) parts of paths (each part, ~ and / read, a long path's letters by 64, each variable, a look of a variable by the command's letters by 64), a word or a path longer than 8192 characters, or, once a path in it may be a credential, more than $((gr_cap * 3)) words or 131072 characters to read. It refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands."
+  gr_capwhy="this command gives the guard more to read than it reads in one command in time: more than $gr_cap paths (its words with ~, /, \\, \$ or {, each alternative of a brace; once a path in it may be a credential, also its other words and quoted texts), more than $((gr_cap * 32)) parts of paths (each part, ~ and / read, a long path's letters by 64, each variable, a look of a variable by the command's letters by 64), a word or a path longer than 8192 characters, or, once a path in it may be a credential, more than 131072 characters to read. It refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands."
   # The deadline (fail-closed): the hook's timeout is 5 s and past it the harness runs the command unread, so each loop
   # that goes round once a path, a word, a quoted text or a part of a path refuses once the guard has run 3 s (bash's
   # SECONDS counts from the guard's start; an exported SECONDS only moves the refusal earlier). The caps keep each
   # single step short: a word read as a path is at most 8192 characters, stage 2's text at most 131072.
   gr_dl=3
   gr_late="the guard could not finish reading this command in time (3 s). It refuses it instead of letting it through unread. Nothing ran. Split it into smaller commands."
-  # The text is cut into words by the shell's own splitting (IFS: no program, any length): check_bash's reading at each
-  # blank and operator (gr_i0), the text as written also at quotes and commas (gr_i1, the cut of stage 2's code reading:
-  # check_bash's reading drops a quote inside the other kind and glues what is around it, open("/home/u/.netrc'x") is
-  # /home/u/.netrcx there).
+  if [ "${#v}" -le 1024 ]; then
+    gr_v1=${v//\(/ }; gr_v1=${gr_v1//\)/ }; gr_v1=${gr_v1//;/ }; gr_v1=${gr_v1//|/ }
+    gr_v1=${gr_v1//&/ }; gr_v1=${gr_v1//</ }; gr_v1=${gr_v1//>/ }; gr_v1=${gr_v1//\`/ }
+  else
+    gr_v1=$(printf '%s' "$v" | tr "$gr_tr0" "        " && printf .) && [ "${#gr_v1}" = $((${#v} + 1)) ] || block "$gr_trf"
+    gr_v1=${gr_v1%.}
+  fi
+  # The text as written, cut as stage 2's code reading cuts it: check_bash's reading drops a quote inside the other kind
+  # and glues what is around it (open("/home/u/.netrc'x") is /home/u/.netrcx there); and GR_CMD's words with a backslash.
+  if [ "$GR_RAW" != "$v" ]; then
+    if [ "${#GR_RAW}" -le 1024 ]; then gr_rw=${GR_RAW//$gr_pc/ }; else
+      gr_rw=$(printf '%s' "$GR_RAW" | tr "$gr_tr1" "$gr_tr2" && printf .) && [ "${#gr_rw}" = $((${#GR_RAW} + 1)) ] || block "$gr_trf"
+      gr_rw=${gr_rw%.}
+    fi
+  fi
+  case "$GR_CMD" in *\\*)
+    if [ "${#GR_CMD}" -le 1024 ]; then gr_bs=${GR_CMD//$gr_pc/ }; else
+      gr_bs=$(printf '%s' "$GR_CMD" | tr "$gr_tr1" "$gr_tr2" && printf .) && [ "${#gr_bs}" = $((${#GR_CMD} + 1)) ] || block "$gr_trf"
+      gr_bs=${gr_bs%.}
+    fi;;
+  esac
   case "$v" in *-exec*|*-ok*) gr_fx=1;; esac
   # A name assigned anywhere in the text (stage 1 sends a variable to stage 2 then, which looks it up).
   case "$v" in *[A-Za-z0-9_]=*|*[A-Za-z0-9_]+=*) gr_asg=1;; esac
-  # A cd, pushd, -C or --directory anywhere in the text (plain substrings: more than the words, never fewer).
-  case "$v" in *cd*|*pushd*|*-C*|*--directory*) gr_s1c=1;; esac
-  # A program that reads whole folders: a word of the text, looked for only in the lines that hold one of the names.
-  IFS=$NL
-  for gr_l in $v; do
-    IFS=$gr_ifs
+  # The cap counts what stage 2 reads (GR_CMD: a here-document's body that nothing runs and quoted prose of 3 or more
+  # words dropped): past it the command is refused before the rest is read. Stage 1 reads all of the text (prose,
+  # bodies, messages too): past the cap, or with a word longer than 8192 characters (longer than any path; a pattern
+  # cut of one such word can take seconds), it hands the command to stage 2 instead of reading it.
+  gr_n=0
+  for w in $GR_CMD; do
     [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
-    case $gr_l in *tar*|*zip*|*7z*|*rsync*|*cp*|*rg*|*grep*|*ag*|*ack*|*find*) ;; *) continue;; esac
-    IFS=$gr_i0
-    for w in $gr_l; do
-      case ${w##*/} in
-        tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_s1=1; break 2;;
-        find) [ -z "$gr_fx" ] || { gr_s1=1; break 2; };;
-      esac
-    done
+    case $w in *[~/\\\$]*|*'{'*) gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy";; esac
   done
-  IFS=$gr_ifs
-  # What stage 1 reads as a path (gr_keep). A place is matched part by part, and a part of the command matches a
-  # place's part only as the same letters or through a glob, a brace, a variable or a %NAME%. So when no text of the
-  # command (check_bash's reading, the text as written) and not the guard's folder holds the first part of any place
-  # (.ssh, .aws, .config, ... of gr_list, or environ; letter case ignored), a word without * ? [ { $ or % names no
-  # place; a folder that holds one is refused only for a program that reads whole folders (gr_s1); and .env only as
-  # those letters or through a glob. With none of the three in the text, stage 1 reads only the words that hold one of
-  # those characters, found with one look a line and a word: the other words (ordinary paths, the text of a
-  # here-document, the files of git add) are data to this rule, are not counted for the cap and cost that one look.
-  # Otherwise every word of the text is read. Past gr_cap such words stage 1 hands the command to stage 2 unread.
-  gr_keep=$gr_s1
-  if [ -z "$gr_keep" ]; then
-    [ -n "$gr_nc" ] || shopt -s nocasematch
-    x=$v$NL$GR_RAW$NL$PWD
-    case $x in *environ*) gr_keep=1;; esac
-    [ -z "$gr_snd" ] || case $x in *.env*) gr_keep=1;; esac
-    for e in $gr_list; do [ -z "$gr_keep" ] || break; ep=${e#*:}; case $x in *"${ep%%/*}"*) gr_keep=1;; esac; done
-    [ -n "$gr_nc" ] || shopt -u nocasematch
-  fi
-  if [ -n "$gr_keep" ]; then gr_v1=$v; [ "$GR_RAW" = "$v" ] || gr_rw=$GR_RAW
-  else
-    # Such a word is read when it also holds a ~, /, \ or % (it can be a path), when the text has a cd or a folder
-    # option (a relative word is read from the home folder) or a program that may send a file (a glob can be .env),
-    # or when it holds a $ and the text assigns a name.
-    gr_n=0
-    for gr_i in 1 2; do
-      t= x=$v c=$gr_i0; [ "$gr_i" = 1 ] || { x= c=$gr_i1; [ "$GR_RAW" = "$v" ] || x=$GR_RAW; }
-      IFS=$NL
-      for gr_l in $x; do
-        IFS=$gr_ifs
-        [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
-        case $gr_l in *$gr_px*) ;; *) continue;; esac
-        IFS=$c
-        for w in $gr_l; do
-          case $w in *$gr_px*) ;; *) continue;; esac
-          case $w in
-            *[~/\%]*) ;;
-            *'$'*) [ -n "$gr_s1c$gr_snd$gr_asg" ] || continue;;
-            *) [ -n "$gr_s1c$gr_snd" ] || continue;;
-          esac
-          t="$t $w"; gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || { gr_s1x=1; break 3; }
-        done
-      done
-      IFS=$gr_ifs
-      if [ "$gr_i" = 1 ]; then gr_v1=$t; else gr_rw=$t; fi
-    done
-    IFS=$gr_ifs
-  fi
+  gr_n=0
+  for w in $gr_v1; do
+    [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
+    case $w in
+      cd|pushd|-C|--directory*) gr_s1c=1;;
+      *[~/\\\$]*|*'{'*) gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || { gr_s1x=1; break; };;
+    esac
+    [ "${#w}" -le 8192 ] || { gr_s1x=1; break; }
+    case ${w##*/} in
+      tar|bsdtar|gtar|zip|7z|7za|rsync|scp|cp|rg|grep|egrep|fgrep|ag|ack) gr_s1=1;;
+      find) [ -z "$gr_fx" ] || gr_s1=1;;
+    esac
+  done
   for gr_stage in 1 2; do
     gr_q=(-) gr_n=0 gr_k=0 gr_why= gr_base=
     if [ "$gr_stage" = 1 ]; then
       [ -z "$gr_s1x" ] || continue
       [ -z "$gr_cd0" ] || gr_s1c=1
-      IFS=$gr_i0
       for w in $gr_v1; do
-        IFS=$gr_ifs
-        [ -n "$w" ] || continue
         [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
         case $w in *[~/\\\$]*|*'{'*) gr_q[${#gr_q[@]}]="1$T$w";; esac
         case $w in /*|'~'*|'$'*|-*) ;; *) [ -z "$gr_s1c" ] || { gr_q[${#gr_q[@]}]="1$T~/$w"; gr_q[${#gr_q[@]}]="1$T/$w"; };; esac
@@ -236,29 +205,15 @@ gr_credential_paths_full() {
         esac
         [ -z "$gr_why" ] || break
       done
-      IFS=$gr_ifs
       [ -z "$gr_why" ] || continue
-      IFS=$gr_i1
-      for w in $gr_rw; do
-        IFS=$gr_ifs
-        case $w in *[~/\\\$%]*|*'{'*) gr_q[${#gr_q[@]}]="1$T$w";; esac
-        [ "${#gr_q[@]}" -le $((gr_cap + 1)) ] || { gr_why=1; break; }
-      done
-      IFS=$gr_ifs
+      for w in $gr_rw; do case $w in *[~/\\\$%]*|*'{'*) gr_q[${#gr_q[@]}]="1$T$w";; esac; done
+      [ "${#gr_q[@]}" -le $((gr_cap + 1)) ] || gr_why=1
     else
       # 2. The words, one segment a line. First the quoted argument of a message option becomes the word uak_msg (and so
       # does a quoted empty word, which strip_prose leaves for 3+ words of prose: an option before it keeps its value),
       # unless it is double-quoted and holds $( or a backtick (it runs). Only a whole word: a quoted text glued to more
       # text ($'…' and $"…" too, after their $) is left as it is.
       [ "${#GR_CMD}" -le 131072 ] || block "$gr_capwhy"
-      # The cap counts what stage 2 reads (GR_CMD: a here-document's body that nothing runs and quoted prose of 3 or
-      # more words dropped), its words that can be paths (not every word: a 300-line here-document that is read holds
-      # 3,000 words and few paths): past it the command is refused before the rest is read.
-      for w in $GR_CMD; do
-        [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
-        case $w in *[~/\\\$]*|*'{'*) gr_n=$((gr_n + 1)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy";; esac
-      done
-      gr_n=0
       gr_mc=$GR_CMD gr_me=$GR_CMD
       case "$GR_CMD" in
         *msg*|*learn*|*note*|*commit*|*gh*|*'""'*|*"''"*)
@@ -335,9 +290,7 @@ gr_credential_paths_full() {
       # that folder) goes to the queue gr_q as "KIND<TAB>TEXT" (KIND 0: a word, 1: a word of a program that reads whole
       # folders, 2: a word of an interpreter's code).
       gr_wl=" $W "
-      # Every word costs pass A a look: three times the cap of them (a 300-line here-document that is read holds
-      # 3,000 to 5,000 words, few of them paths), so that 30,000 words are refused at once, not by the deadline.
-      set -- $W; [ "$#" -le $((gr_cap * 3)) ] || block "$gr_capwhy"
+      set -- $W; gr_n=$((gr_n + $#)); [ "$gr_n" -le "$gr_cap" ] || block "$gr_capwhy"
       for w; do [ "${#w}" -le 8192 ] || block "$gr_capwhy"; done
       case $gr_wl in *[[:space:]]read[[:space:]]*|*[[:space:]]mapfile[[:space:]]*|*[[:space:]]readarray[[:space:]]*) gr_rd=1;; esac   # kit-lint: ok (words looked for in the command, not run)
       IFS=$NL
@@ -509,21 +462,19 @@ gr_credential_paths_full() {
       [ -n "$gr_code" ] || case "$GR_RAW" in *[!\ n\\]\\[tr]*) gr_code=0;; esac
       if [ -z "$gr_why" ] && [ -n "$gr_code" ]; then
         b=2; [ "$gr_code" = 1 ] || b=0
-        IFS=$gr_i0
-        for w in $v; do IFS=$gr_ifs; [ -z "$w" ] || gr_q[${#gr_q[@]}]=$b$T$w; done
-        IFS=$gr_i1
-        [ "$GR_RAW" = "$v" ] || for w in $GR_RAW; do IFS=$gr_ifs; [ -z "$w" ] || gr_q[${#gr_q[@]}]=$b$T$w; done
-        IFS=$gr_ifs
+        for w in $gr_v1 $gr_rw; do gr_q[${#gr_q[@]}]=$b$T$w; done
       fi
       # The words that hold a backslash, as written (gr_mc, the message arguments dropped): the shell drops the
       # backslashes of "C:\Users\…", Windows reads them as separators.
       if [ -z "$gr_why" ]; then
-        gr_bs=; case "$gr_mc" in *\\*) gr_bs=$gr_mc;; esac
-        # A backslash at the end of a cut word stood before the character the cut took away (find's \; and {}\;, a
-        # quote): the shell's escape of that character, no separator of a path (read as one, \; was the folder /).
-        IFS=$gr_i1
-        for w in $gr_bs; do IFS=$gr_ifs; w=${w%\\}; case $w in *\\*) gr_q[${#gr_q[@]}]=$gr_bk$T$w;; esac; done
-        IFS=$gr_ifs
+        gr_bs=
+        case "$gr_mc" in *\\*)
+          if [ "${#gr_mc}" -le 1024 ]; then gr_bs=${gr_mc//$gr_pc/ }; else
+            gr_bs=$(printf '%s' "$gr_mc" | tr "$gr_tr1" "$gr_tr2" && printf .) && [ "${#gr_bs}" = $((${#gr_mc} + 1)) ] || block "$gr_trf"
+            gr_bs=${gr_bs%.}
+          fi;;
+        esac
+        for w in $gr_bs; do case $w in *\\*) gr_q[${#gr_q[@]}]=$gr_bk$T$w;; esac; done
       fi
     fi
     # The net (maintainer's decision of 2026-12-18) for a home folder whose value holds a blank or a character the shell

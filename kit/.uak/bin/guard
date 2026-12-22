@@ -2661,12 +2661,12 @@ guard_rule_credential_paths() {
   # character and a /, a $ and an =, a cd, .env or a glob with a sender. Plain substrings only, never a word followed
   # or preceded by a list of characters (a list missed a new line, a tab, < and > after ..): this clears less, never
   # more. Letter case ignored (C:\Users, %USERPROFILE%); check_bash's reading holds the text as written too, so ~\ is
-  # read here. No program runs here (a long text with a cd was read by a grep whose failure cleared it), and the
-  # length of the text is no test (a line "over 1,024 characters is never cleared" sent every long here-document to
-  # the rest of the rule, where the deadline refused a 300-line file on Windows: withdrawn on 2026-12-21).
+  # read here. A text over 1,024 characters is never cleared, whatever it holds. No program runs here (a long text with
+  # a cd was read by a grep whose failure cleared it).
   shopt -q nocasematch && gr_nc=1
   [ -n "$gr_nc" ] || shopt -s nocasematch
   case "$v" in *'~'*|*home*|*users*|*root*|*proc*|*userprofile*|*..*) it=1;; esac
+  [ "${#v}" -le 1024 ] || it=1
   [ -n "$gr_nc" ] || shopt -u nocasematch
   if [ -z "$it" ] && [ -n "$gr_hv" ] && [ "$gr_hv" != / ]; then case "$v" in *"$gr_hv"*) it=1;; esac; fi
   if [ -z "$it" ]; then case "$v" in *[*?[{]*) case "$v" in */*) it=1;; esac;; esac; fi
@@ -2676,23 +2676,6 @@ guard_rule_credential_paths() {
   # A cd anywhere (with no folder, or one written with an option or a redirect, it goes to the home folder): the rest
   # of the rule reads it, stage 1 taking a relative path as one that can be under the home folder (gr_cd0).
   case "$v" in *cd*) it=1 gr_cd0=1;; esac
-  # 0b. A text kept so far is cleared all the same when it holds nothing the rest of the rule reads as a path: no
-  # * ? [ { $ % or backslash (a glob, a brace, a variable, an escape: the ways to spell a name without its letters), no
-  # name of a program that reads whole folders, and no first part of a place of the rule's list (the list is in the
-  # rule's file; the test holds the two together), as written, as read, or in the guard's folder; .env only with a
-  # sender. Then a home folder in it (cd src, ../x, /home/NAME/proj) leads to no place. Plain substrings again.
-  if [ -n "$it" ]; then
-    x=$v$NL$GR_RAW
-    case $x in *[*?[{\$%\\]*|*tar*|*zip*|*7z*|*rsync*|*cp*|*rg*|*grep*|*ag*|*ack*|*find*) ;; *)
-      [ -n "$gr_nc" ] || shopt -s nocasematch
-      case $x$NL$PWD in
-        *environ*|*.ssh*|*.aws*|*.config*|*.docker*|*.kube*|*.npmrc*|*.pypirc*|*.netrc*|*.git-credentials*|*.claude*|*.bash_history*|*.zsh_history*|*.zhistory*|*.sh_history*|*.local*|*.cargo*|*.azure*|*.vault-token*|*.gnupg*) ;;
-        *.env*) [ -n "$gr_snd" ] || it=;;
-        *) it=;;
-      esac
-      [ -n "$gr_nc" ] || shopt -u nocasematch;;
-    esac
-  fi
   [ -n "$it" ] || return 0
   gr_lib=$here/lib/guard_credential_paths.sh
   [ -r "$gr_lib" ] || gr_lib=$(dirname "$0")/lib/guard_credential_paths.sh
