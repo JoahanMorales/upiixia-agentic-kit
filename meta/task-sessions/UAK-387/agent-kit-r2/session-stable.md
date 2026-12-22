@@ -2,4 +2,4 @@ Agent: kit-r2
 Session: stable
 Started: 1797911691
 Harness: claude-code
-Model: claude-fable-5-2
+Model: claude-opus-5-6
