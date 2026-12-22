@@ -10,6 +10,7 @@ kept on the machine, an agent that only read its inbox for an hour looked offlin
 live claim by handover; a first ack ever that stayed local left a second clone of the identity with no pointer, and it
 hid a broadcast it had never shown. So `inbox --ack` writes the mark to claims (one commit, as before the task) when
 claims holds none of the identity yet or the one there was written more than 20 minutes ago; otherwise it stays local.
+Second amend of that day: also when claims says the identity is away (`uak away`), whatever the age of its mark there.
 The rows that say "as on main" run the same story on the engine of origin/main (MAIN, from this repository's history)
 and compare. The cases written before the amend start with a mark on claims a few seconds old (Box.prime).
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
@@ -55,6 +56,8 @@ NOT_ON_WINDOWS = {
     "a_reading_agent_keeps_its_claim_as_on_main": STORY_REASON,
     "the_sender_is_told_what_main_tells": STORY_REASON,
     "an_ack_is_written_when_the_mark_on_claims_is_old": STORY_REASON,
+    "an_ack_after_away_brings_the_agent_back_as_on_main": STORY_REASON,
+    "a_handover_is_refused_39_minutes_after_a_local_ack": STORY_REASON,
     "a_second_clone_shows_what_the_first_never_showed": STORY_REASON,
     "ten_acks_in_an_hour_are_three_commits": STORY_REASON,
     "two_clones_never_move_the_mark_backwards": STORY_REASON,
@@ -492,6 +495,9 @@ def the_cli_row_says_when_the_mark_reaches_claims(r):
     row = rows[0]
     expect("uak-inbox-read" in row and "next" in row and "no commit" in row, "the row says where the mark is and when it reaches claims: " + row)
     expect("more than 20 minutes ago" in row and "holds no mark of the identity yet" in row, "the row says when an ack is written to claims: " + row)
+    expect("says the identity is away" in row and "`uak away`" in row, "the row says an ack after `uak away` is written: " + row)
+    expect("at least 40 minutes after any `--ack`" in row and "up to 20 minutes older than the truth" in row,
+           "the row gives the promise in minutes, for a handover and for the note of `msg`: " + row)
     expect("never lost" not in row, "the row promises nothing the second clone of an identity that acked offline cannot keep: " + row)
     expect("64 KB" in row and "200 characters" in row and "a folder" in row, "the row names the bounds of the mark file: " + row)
     return "row"
@@ -702,10 +708,41 @@ def reading_story(r, name):
     return s
 
 
+def away_story(r, name):
+    """The second review's reproduction, then the longest silence the promise covers. agent-1 claims with a 2 h lease;
+    110 it acks (the first ever, on claims); 120 `uak away`; 130 agent-2 writes to it; 140 it acks; 160 agent-2 asks for
+    its claim and writes to it; 170 it acks; 1320 agent-2 writes; 1330 it acks, 19 min 50 s after the mark on claims (the
+    oldest that mark gets with an ack kept here); 3670, 39 minutes after that ack, agent-2 asks for the claim again and
+    writes to it."""
+    b = Box(r, name, messages=0, prime=False, lease=7200)
+    t0, s = b.clock, {"box": b}
+    def two(*args, at, allowed=(0,)):
+        return flat(b, b.uak(*args, agent="agent-2", cwd=b.f.worktrees[1], now=t0 + at, allowed=allowed))
+    def ack(key, at):
+        s["ack_" + key] = b.uak("inbox", "--ack", now=t0 + at).stdout
+        s["git_" + key], s["last_" + key] = dict(b.git), b.last()
+    def ask(key, at):
+        s["handover_" + key] = two("handover", "HACK-001", "--to", "agent-2", at=at, allowed=None)
+        s["owner_" + key] = [l for l in b.f.show("claims/HACK-001.md").splitlines() if l.startswith("Owner: ")]
+    two("msg", "agent-1", "--kind", "request", "please add a line at src/one.txt", at=100)                              # 1
+    ack("before", 110)
+    s["away"] = b.uak("away", now=t0 + 120).stdout
+    s["note_away"] = two("msg", "agent-1", "--kind", "request", "are you there? src/one.txt", at=130)                   # 2
+    ack("back", 140)
+    ask("back", 160)
+    s["note_back"] = two("msg", "agent-1", "--kind", "request", "a third at src/one.txt", at=160)                       # 3
+    ack("next", 170)
+    two("msg", "agent-1", "--kind", "request", "a fourth at src/one.txt", at=1320)                                      # 4
+    ack("late", 1330)
+    ask("late", 1330 + 39 * 60)
+    s["note_late"] = two("msg", "agent-1", "--kind", "request", "a fifth at src/one.txt", at=1330 + 39 * 60)            # 5
+    return s
+
+
 def stories(r, kind):
     """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
     if kind not in STORIES:
-        make = {"reading": reading_story, "clone": second_clone_story}[kind]
+        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story}[kind]
         try:
             m = main_engine(r)
             STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
@@ -762,6 +799,41 @@ def an_ack_is_written_when_the_mark_on_claims_is_old(r):
         expect(new["mark_on_claims_21"] == main["mark_on_claims_21"], "after the written ack claims holds main's mark, byte for byte:\n%s\nmain:\n%s"
                % (new["mark_on_claims_21"], main["mark_on_claims_21"]))
     return "local at 5 min, written at 21 min"
+
+
+def an_ack_after_away_brings_the_agent_back_as_on_main(r):
+    """The second review's reproduction: `uak away`, an ack seconds after the mark on claims, a sibling's handover."""
+    new, main = stories(r, "away")
+    expect("OK away agent-1" in new["away"] and "agent-1 closed its session" in new["note_away"],
+           "after `uak away` the sender is told so: %s%s" % (new["away"], new["note_away"]))
+    expect("INBOX_ACK up to #2" in new["ack_back"] and new["git_back"]["commit"] == 1 and new["git_back"]["push"] == 1 and new["last_back"] == 2,
+           "the ack after `uak away` is one commit and one push, 30 s after the mark on claims: %r, Last %d, %s" % (new["git_back"], new["last_back"], new["ack_back"]))
+    expect(new["handover_back"].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["handover_back"] and new["owner_back"] == ["Owner: agent-1"],
+           "20 s after that ack a sibling's handover of the live claim is refused: %r %s" % (new["owner_back"], new["handover_back"]))
+    expect(new["note_back"].startswith("exit 0\n") and "closed its session" not in new["note_back"] and "last seen" not in new["note_back"],
+           "and the sender gets no note that it is away: " + new["note_back"])
+    expect("INBOX_ACK up to #3" in new["ack_next"] and new["git_next"]["commit"] == 0 and new["git_next"]["push"] == 0 and new["last_next"] == 2,
+           "the ack after that one follows the 20 minutes again, no commit: %r, Last %d" % (new["git_next"], new["last_next"]))
+    if main is None:
+        return "back (not compared with main's engine)"
+    for key in ("note_away", "handover_back", "note_back"):
+        expect(new[key] == main[key], "%s, the same as main:\n%s\nmain:\n%s" % (key, new[key], main[key]))
+    return "back on both engines"
+
+
+def a_handover_is_refused_39_minutes_after_a_local_ack(r):
+    """The promise in numbers: at least 40 minutes after any ack (main: 60), at the oldest mark an ack can leave there."""
+    new, main = stories(r, "away")
+    expect("INBOX_ACK up to #4" in new["ack_late"] and new["git_late"]["commit"] == 0 and new["last_late"] == 2,
+           "an ack 19 min 50 s after the mark on claims stays on the machine: %r, Last %d" % (new["git_late"], new["last_late"]))
+    expect(new["handover_late"].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["handover_late"] and new["owner_late"] == ["Owner: agent-1"],
+           "39 minutes after it a sibling's handover is refused: %r %s" % (new["owner_late"], new["handover_late"]))
+    expect("agent-1 was last seen 58 min ago" in new["note_late"], "the sender's note is 20 minutes older than the last ack, no more: " + new["note_late"])
+    if main is None:
+        return "refused (not compared with main's engine)"
+    expect(new["handover_late"] == main["handover_late"], "the same answer as main:\n%s\nmain:\n%s" % (new["handover_late"], main["handover_late"]))
+    expect("agent-1 was last seen 39 min ago" in main["note_late"], "main tells the sender 39 minutes: " + main["note_late"])
+    return "refused on both engines"
 
 
 def second_clone_story(r, name):
@@ -921,7 +993,8 @@ TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older
          a_sandboxed_temp_dir_still_reads_and_leaves_nothing,
          the_cli_row_says_when_the_mark_reaches_claims, the_engine_comparison_allows_only_the_pending_mark,
          a_reading_agent_keeps_its_claim_as_on_main, the_sender_is_told_what_main_tells,
-         an_ack_is_written_when_the_mark_on_claims_is_old, a_second_clone_shows_what_the_first_never_showed,
+         an_ack_is_written_when_the_mark_on_claims_is_old, an_ack_after_away_brings_the_agent_back_as_on_main,
+         a_handover_is_refused_39_minutes_after_a_local_ack, a_second_clone_shows_what_the_first_never_showed,
          ten_acks_in_an_hour_are_three_commits, two_clones_never_move_the_mark_backwards,
          a_mark_file_out_of_bounds_is_no_mark]
 
