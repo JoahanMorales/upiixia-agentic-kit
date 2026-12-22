@@ -8,7 +8,10 @@ projects inside the test's own folder.
 Round 2 (review of 2026-12-22): the secret scan of Kit smoke fetched the claims branch of the project's remote when it had a
 finding (an ssh call from inside the installer); an adopted project (.uak/ADOPTED) updated through lib/adopt.sh and got no
 check and no word; at the bound or on a stop only the step's shell was stopped and a program it had started lived on; a
-bound of 20 digits stopped every step at once; a finding line had no length limit."""
+bound of 20 digits stopped every step at once; a finding line had no length limit.
+Round 3 (a Mac reviewer, 2026-12-22): the fixture was installed from the same kit it was updated to, so nothing told "the
+checks run from the engine just placed" from "from the engine that was there"; and a step, or the lib/adopt.sh of an adopted
+project, that ignores TERM kept the installer for ever (one TERM, then a wait with no bound)."""
 import argparse
 import os
 import re
@@ -33,8 +36,15 @@ NOT_RUN = "The product smoke was not run"
 NAME = "José Pérez x " if WINDOWS else "José Pérez's `x` "
 STUB = """#!/usr/bin/env bash
 # test stub of design-lint: says it started (its pid, in the temporary folder it was given), then waits
+[ -z "${UAK_TEST_QUICK:-}" ] || exit 0   # round 3: a step that ends at once
 printf '%s\\n' "$$" > "${TMPDIR:?}/started"
 printf '%s\\n' "$$" >> "$UAK_TEST_STARTED"
+if [ -n "${UAK_TEST_STUBBORN:-}" ]; then   # round 3: a step that ignores TERM, and so does the program it started
+  trap 'printf TERM >> "$UAK_TEST_STARTED.term"' TERM
+  (trap '' TERM; exec sleep 40) &
+  printf '%s\\n' "$!" >> "$UAK_TEST_STARTED.kids"
+  i=0; while [ "$i" -lt 40 ]; do sleep 1; i=$((i + 1)); done; exit 0
+fi
 # a program the step started: its pid is written down too (the step's shell stopped alone would leave it running)
 sleep 40 &
 printf '%s\\n' "$!" >> "$UAK_TEST_STARTED.kids"
@@ -49,6 +59,11 @@ case "${UAK_TEST_ADOPT_MODE:-}" in
   wait) trap 'printf TERM > "$UAK_TEST_ADOPT_ARGS.sig"; exit 130' TERM
         printf '%s\\n' "$$" > "$UAK_TEST_ADOPT_ARGS.pid"
         i=0; while [ "$i" -lt 150 ]; do sleep 0.2; i=$((i + 1)); done; exit 0;;
+  stubborn) trap 'printf TERM >> "$UAK_TEST_ADOPT_ARGS.sig"' TERM   # round 3: it notes the TERM and goes on
+        sleep 60 &
+        printf '%s\\n' "$!" > "$UAK_TEST_ADOPT_ARGS.kid"
+        printf '%s\\n' "$$" > "$UAK_TEST_ADOPT_ARGS.pid"
+        i=0; while [ "$i" -lt 60 ]; do sleep 1; i=$((i + 1)); done; exit 0;;
 esac
 printf '%s\\n' 'adopt stub: done'
 """
@@ -530,11 +545,216 @@ def the_lists_are_the_kits_own(r):
     return "smoke's list and the Kit syntax step"
 
 
+# What stands for an OLDER engine in the project (round 3). A real one from a tag would be truer, but a checkout has no tags
+# on the pull request and push runs (shallow clones: test_update_local_patches skips its tag case there), and this row must
+# run everywhere. The honest minimum: the three programs the checks call are replaced, in the installed project, by ones
+# that an older kit could have shipped: a design-lint and a secret scan that find nothing (they PASS where the new ones
+# fail) and, the other way round, one script of smoke's syntax list that is not valid shell (it FAILS where the new one
+# passes). Each one that runs says so in a file.
+OLD_PASS = """#!/usr/bin/env bash
+# stands for an older engine's %s: it finds nothing
+printf '%%s\\n' '%s' >> "$UAK_TEST_OLD"
+printf '%%s\\n' 'OLDER_ENGINE_PASS %s'
+exit 0
+"""
+OLD_BROKEN = "#!/usr/bin/env bash\n# stands for an older engine's script that today's bash refuses\nif then fi (\n"
+
+
+def the_checks_run_from_the_engine_just_placed(r):
+    root = source(r)
+    d = project(r, NAME + "older", bad_lint=True)
+    (d / "config.txt").write_text("key = " + "AK" + "IA" + "ABCDEFGH" + "IJKLMNOP" + "\n", encoding="utf-8", newline="\n")
+    r.g(d, "add", "-A")
+    r.g(d, "commit", "-q", "-m", "a key")
+    first, _ = run(r, root, d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:] + first.stderr[-500:])
+    new = {n: (d / ".uak/bin" / n).read_bytes() for n in ("design-lint", "secret-scan", "clock")}
+    for n in ("design-lint", "secret-scan"):
+        (d / ".uak/bin" / n).write_text(OLD_PASS % (n, n, n), encoding="utf-8", newline="\n")
+    (d / ".uak/bin/clock").write_text(OLD_BROKEN, encoding="utf-8", newline="\n")
+    ran = r.scratch / "old-engine-ran.txt"
+    out, tmp = run(r, root, d, "--update", env={"UAK_TEST_OLD": str(ran)})
+    expect(out.returncode == 0, "update failed: %s %s" % (out.returncode, out.stdout[-800:] + out.stderr[-800:]))
+    expect("UPDATE CHECK" in out.stdout, "the checks ran: " + out.stdout[-600:])
+    checks = out.stdout[out.stdout.index("UPDATE CHECK"):]
+    for n in new:
+        expect((d / ".uak/bin" / n).read_bytes() == new[n], "the update placed the new %s" % n)
+    expect(not ran.exists(), "a program of the engine that was there ran: %s" % (ran.read_text() if ran.exists() else ""))
+    expect("OLDER_ENGINE_PASS" not in out.stdout + out.stderr, "the older engine's output is shown")
+    expect("UPDATE CHECK: PASS" not in checks, "PASS is what the older engine says: " + checks[:900])
+    expect(FAIL_LINE + "Design lint" in checks, "the new design-lint's finding fails the step: " + checks[:1200])
+    lint = checks.split(FAIL_LINE + "Design lint", 1)[1].split("UPDATE CHECK", 1)[0]
+    expect(re.search(r"src/Screen\d\.tsx", lint), "the file the NEW design-lint refuses is named: " + lint[:800])
+    expect(FAIL_LINE + "Kit smoke" in checks, "the new secret scan's finding fails Kit smoke: " + checks[:1200])
+    smoke = checks.split(FAIL_LINE + "Kit smoke", 1)[1].split("UPDATE CHECK", 1)[0]
+    expect("SECRET_FOUND" in smoke and "config.txt" in smoke, "the NEW scan's finding is named: " + smoke[:600])
+    expect("clock" not in checks and FAIL_LINE + "Kit syntax" not in checks,
+           "the older engine's broken script is not what is checked: " + checks[:1200])
+    expect(not list(tmp.iterdir()), "nothing is left in the temporary folder")
+    return "the new design-lint and the new scan found it; nothing of the older engine ran"
+
+
+def children(pid):
+    """(pid, pgid, args) of each process whose parent is pid."""
+    ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "ppid=", "-o", "pgid=", "-o", "args="], capture_output=True,
+                        text=True, errors="replace").stdout
+    rows = [ln.split(None, 3) for ln in ps.splitlines()]
+    return [(int(x[0]), int(x[2]), x[3]) for x in rows if len(x) == 4 and x[1] == str(pid)]
+
+
+def stop(r, cmd, e, ready, limit):
+    """Start the installer, wait until ready() is true, send TERM. Returns its exit code, the seconds it took to end, its
+    output, and the process groups of the `sleep 1` commands it ran in the foreground while it waited (with its own)."""
+    # its output goes to a file: a pipe stays open for as long as a program it left behind lives
+    log = Path(tempfile.mkstemp(prefix="stop-", suffix=".log", dir=str(r.scratch))[1])
+    with open(log, "wb") as fh:
+        p = subprocess.Popen([r.bash] + [str(c) for c in cmd], stdout=fh, stderr=subprocess.STDOUT, env=e, stdin=subprocess.DEVNULL)
+    groups = set()
+    try:
+        end = time.monotonic() + 120
+        while not ready() and time.monotonic() < end and p.poll() is None:
+            time.sleep(0.1)
+        expect(ready(), "the installer got as far as the program that waits: %s" % p.poll())
+        own = os.getpgid(p.pid)
+        t0 = time.monotonic()
+        p.send_signal(signal.SIGTERM)
+        while p.poll() is None and time.monotonic() - t0 < limit:
+            groups.update(g for _, g, a in children(p.pid) if a.strip() == "sleep 1")
+            time.sleep(0.3)
+        took = time.monotonic() - t0
+        if p.poll() is None:   # still there at the limit: the caller's bounds on the seconds say so, after its own clean-up
+            p.kill()
+        p.wait(timeout=20)
+        text = log.read_text(encoding="utf-8", errors="replace")
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    return p.returncode, took, text, groups, own
+
+
+def gone(pids, seconds=5):
+    end = time.monotonic() + seconds
+    while any(alive(k) for k in pids) and time.monotonic() < end:
+        time.sleep(0.2)
+    return not any(alive(k) for k in pids)
+
+
+def an_adoption_that_ignores_the_stop_is_killed(r):
+    """One TERM and no further deadline: a lib/adopt.sh that notes the TERM and goes on kept the installer for ever."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = adopt_stubbed(r)
+    d = project(r, NAME + "deaf")
+    (d / ".uak").mkdir()
+    (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+    args = r.scratch / "adopt-deaf.txt"
+    pidfile, sig, kid = (Path(str(args) + x) for x in (".pid", ".sig", ".kid"))
+    ready = lambda: pidfile.exists() and pidfile.read_text().strip() != ""   # noqa: E731
+    cmd = [root / "install.sh", "--update", d]
+    # the ordinary stop first: an adoption that obeys TERM ends at once, with its own code
+    e = r.env.copy()
+    e.update(env_for(r, {"UAK_TEST_ADOPT_ARGS": str(args), "UAK_TEST_ADOPT_MODE": "wait"})[0])
+    rc, took, text, _, _ = stop(r, cmd, e, ready, 20)
+    expect(rc == 130 and took < 4 and sig.exists(), "an adoption that obeys the stop ends at once, with its code: %s in %.1f s %s" % (rc, took, text[-300:]))
+    expect("was killed" not in text, "and nothing is said of a kill: " + text[-300:])
+    for f in (pidfile, sig):
+        f.unlink()
+    e = r.env.copy()
+    extra, tmp = env_for(r, {"UAK_TEST_ADOPT_ARGS": str(args), "UAK_TEST_ADOPT_MODE": "stubborn"})
+    e.update(extra)
+    rc, took, text, groups, own = stop(r, cmd, e, ready, 30)
+    stub, child = int(pidfile.read_text().strip()), int(kid.read_text().strip())
+    try:
+        expect(sig.exists(), "the stop was passed on to the adoption first (TERM): it may end as it chooses to")
+        expect(9.5 <= took <= 14, "the installer ends 10 s after the stop, not sooner and not never: %.1f s" % took)
+        expect(rc == 143, "with the status of the signal it was stopped by: %s" % rc)
+        said = [ln for ln in text.splitlines() if "did not end within 10 s of the stop and was killed" in ln]
+        expect(len(said) == 1, "one line says the adoption was killed: " + text[-500:])
+        expect("UPDATE CHECK" not in text, "no check after a killed adoption")
+        expect(gone([stub]), "the adoption that ignored TERM is gone")
+        expect(gone([child]), "and the program it had started (its process group), not its shell alone: %s" % child)
+        # job control is off again after the launch (`set +m`): what the installer runs next is in its own group
+        expect(groups == {own}, "the installer's foreground commands after the launch run in its own process group: %r, own %s" % (groups, own))
+        expect(not list(tmp.iterdir()), "nothing is left in the temporary folder")
+    finally:
+        for k in (stub, child):
+            if alive(k):
+                os.kill(k, signal.SIGKILL)
+    return "obeyed: at once; ignored: killed with its group after %.1f s, exit 143" % took
+
+
+def a_step_that_ignores_the_stop_is_killed(r):
+    """The same for a step of the checks: at its bound, and when the installer is stopped while it runs."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = stubbed(r)
+    d = project(r, NAME + "deaf step")
+    first, _ = run(r, source(r), d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    n, nk = len(started(r)), len(kids(r))
+    t0 = time.monotonic()
+    out, tmp = run(r, root, d, "--update", env={"UAK_UPDATE_CHECK_SECONDS": "2", "UAK_TEST_STUBBORN": "1"})
+    took = time.monotonic() - t0
+    try:
+        expect(out.returncode == 0, "update failed: " + out.stdout[-500:] + out.stderr[-500:])
+        expect(len(started(r)) == n + 1 and "UPDATE CHECK: Design lint did not end in 2 s" in out.stdout, "the bound is said: " + out.stdout[-700:])
+        expect(Path(str(r.scratch / "started.log") + ".term").exists(), "the step got TERM first")
+        expect(took < 35, "TERM at 2 s, KILL 10 s later: the update does not wait for the step's 40 s: %.1f s" % took)
+        nothing_of_the_step_runs(r, tmp, nk)
+        expect(not list(tmp.iterdir()), "the temporary folder is removed")
+    finally:
+        for k in kids(r)[nk:] + [int(x) for x in started(r)[n:]]:
+            if alive(k):
+                os.kill(k, signal.SIGKILL)
+    # stopped while the step runs
+    n, nk = len(started(r)), len(kids(r))
+    e = r.env.copy()
+    extra, tmp = env_for(r, {"UAK_TEST_STUBBORN": "1"})
+    e.update(extra)
+    rc, took, text, groups, own = stop(r, [root / "install.sh", "--mode", "sprint", "--update", d], e, lambda: len(kids(r)) > nk, 30)
+    try:
+        expect(9.5 <= took <= 14, "a stopped installer ends 10 s after the stop when the step ignores TERM: %.1f s" % took)
+        expect(rc == 143, "with the status of the stop: %s" % rc)
+        expect(text.count("did not end within 10 s of the stop and was killed") == 1, "one line says the step was killed: " + text[-400:])
+        expect(gone([int(x) for x in started(r)[n:]]), "the step is gone")
+        nothing_of_the_step_runs(r, tmp, nk)
+        expect(not list(tmp.iterdir()), "the temporary folder is removed: %s" % [q.name for q in tmp.iterdir()])
+        # job control is off again after each launch (`set +m`): the installer's own commands run in its group
+        expect(groups == {own}, "the installer's foreground commands run in its own process group: %r, own %s" % (groups, own))
+    finally:
+        for k in kids(r)[nk:] + [int(x) for x in started(r)[n:]]:
+            if alive(k):
+                os.kill(k, signal.SIGKILL)
+    return "killed at the bound (%.1f s after the stop when stopped), nothing left" % took
+
+
+def the_watchdog_ends_with_its_step(r):
+    """The process that counts a step's seconds is stopped when the step ends: it does not live on until its next look (a
+    second later) or its bound. The steps here end at once; right after the installer has ended, no process of its own is
+    left (a watchdog is a copy of the installer's shell: its command line is the installer's). A watchdog that is only
+    waited for, not stopped, leaves nothing either (the update is a second slower per step): this row does not tell those apart."""
+    if WINDOWS:
+        return "SKIP: the same shell code as on Linux and macOS; kept off the Windows job for its seconds"
+    root = stubbed(r)
+    d = project(r, NAME + "watchdog")
+    first, _ = run(r, source(r), d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    out, tmp = run(r, root, d, "--update", env={"UAK_TEST_QUICK": "1"})
+    ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "args="], capture_output=True, text=True, errors="replace").stdout
+    expect(out.returncode == 0 and "UPDATE CHECK: PASS" in out.stdout, "the update ran its checks: " + out.stdout[-500:] + out.stderr[-300:])
+    left = [ln.strip()[:200] for ln in ps.splitlines() if "install.sh" in ln and "watchdog" in ln]
+    expect(not left, "a watchdog is left right after the installer ended: %s" % left[:3])
+    return "no process of the installer left when it ends"
+
+
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
          a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
-         the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments]
+         the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments,
+         the_checks_run_from_the_engine_just_placed, an_adoption_that_ignores_the_stop_is_killed,
+         a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
-ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)
+ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # round 3 added none
 
 
 def main():
