@@ -3,7 +3,7 @@
 #   bash install.sh --wizard [TARGET] [--no-open]   local visual setup, before installation choices
 #   ... --mode M [--wizard|--terminal] TARGET        answer the end-of-install question (browser or terminal) beforehand
 #   bash install.sh --mode sprint|marathon [--stack fastapi-react|nextjs|django|go|expo|python-data|ai-agent|spring-boot|none]
-#                   [--harness claude,codex,cursor,gemini] [--skills ai,tdd,taste] [--no-blackbox] [--no-mcp|--mcp] [--solo] [--with-tests] [--update] TARGET
+#                   [--harness claude,codex,cursor,gemini] [--skills ai,tdd,taste] [--no-blackbox] [--no-mcp|--mcp] [--solo] [--with-tests] [--update [--no-check]] TARGET
 # Never overwrites your files: if AGENTS.md, CLAUDE.md, settings.json… already exist and differ,
 # the kit's version is written as <file>.uak-new for you to merge. A file that is an earlier kit version nobody
 # edited (its hash is in .uak/settings/known-files.txt) is simply updated.
@@ -66,7 +66,7 @@ if [ "${1:-}" = --wizard ] && [ "$wizard_first" = yes ]; then
   shift
   run_wizard "$@" || { printf '%s\n' 'Visual setup needs Python 3.8+. Install Python or use install.sh --mode sprint|marathon TARGET.' >&2; exit 2; }
 fi
-mode= stack=none extra= update=no target= blackbox=on mcp=on mcp_flag= harness=claude,codex,cursor,gemini solo=no with_tests=no choice= no_open=
+mode= stack=none extra= update=no target= blackbox=on mcp=on mcp_flag= harness=claude,codex,cursor,gemini solo=no with_tests=no choice= no_open= check=on
 while [ "$#" -gt 0 ]; do
   # An option missing its value (the last argument) said nothing: `shift 2` failed under set -e (audit, Oct 2026).
   case "$1" in --mode|--stack|--skills|--harness)
@@ -76,6 +76,7 @@ while [ "$#" -gt 0 ]; do
     --stack) stack=${2:-}; shift 2;;
     --skills) extra=${2:-}; shift 2;;
     --update) update=yes; shift;;
+    --no-check) check=off; shift;;
     --no-blackbox) blackbox=off; shift;;
     --no-mcp) mcp=off; mcp_flag=off; shift;;
     --mcp) mcp=on; mcp_flag=on; shift;;
@@ -94,6 +95,7 @@ case "$mode" in sprint|marathon) ;; *) printf '%s\n' 'Missing --mode sprint|mara
   '  sprint   = hackathon, demo day or prototype with a deadline: speed, auto-merge after review, a stunning frontend' \
   '  marathon = real product with users after launch: specs, security reviews, human merges, CI' >&2; exit 2;; esac
 [ -n "$target" ] || { printf '%s\n' 'Missing TARGET (root of a Git repository)' >&2; exit 2; }
+[ "$check" = on ] || [ "$update" = yes ] || { printf '%s\n' '--no-check skips the checks that end an --update: a first install runs none (use it with --update)' >&2; exit 2; }
 target=$(cd "$target" && pwd)
 git -C "$target" rev-parse --show-toplevel >/dev/null 2>&1 || { printf '%s\n' "$target is not a Git repository (git init first)" >&2; exit 2; }
 # The kit lives at the repository root: hooks, the MCP alias and core.hooksPath all resolve .uak from there. Why
@@ -735,6 +737,91 @@ MCP server: $mcp. $( [ "$mcp" = on ] && echo "Claude Code asks once to approve '
 Black box: $blackbox. Agents record kit problems in claims:blackbox/ so the kit can be fixed
 (no code, paths or identities). Turn off any time: 'Blackbox: off' in .uak/PROJECT.md.
 EOF
+# uak-region:begin update-preview
+# The checks that end an --update (UAK-462). The new engine is in place: what would the project's CI say of it? Seen
+# (2026-12-16): a project updated from 5.4.2 to 5.8.0 and its main went red at once (DESIGN_LINT_FAIL 8 finding(s) in 5
+# file(s)); another failed 21 times in one evening at "Kit syntax". Three steps run in the project, from the engine just
+# placed, each for at most 300 s: the syntax list and the secret scan of .uak/bin/smoke ("Kit smoke"), the Kit syntax step of
+# .github/workflows/uak.yml, and design-lint. The project's own product command (.uak/bin/smoke-project) is never run here:
+# it can write into the project, use the network and take minutes. The steps only read: what they write goes to a
+# temporary folder, removed at the end and when the installer is stopped. Nothing is committed or reverted and the
+# update's exit code does not change. The two lists below are the kit's own (test_update_preview compares them).
+uc_stop() { # the installer is stopped while a step runs: the step too, and nothing of it stays
+  [ -z "$uc_pid" ] || kill "$uc_pid" 2>/dev/null || true
+  [ -z "$uc_dog" ] || kill "$uc_dog" 2>/dev/null || true
+  rm -rf "$uc_tmp"
+  exit 143
+}
+uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded; say what a failure shows
+  : > "$uc_tmp/out"; rm -f "$uc_tmp/late"
+  (cd "$target" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 exec bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
+  uc_pid=$!
+  # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over.
+  (_i=0; while [ "$_i" -lt "$uc_n" ] && kill -0 "$uc_pid" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
+   if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; kill "$uc_pid" 2>/dev/null; fi) > /dev/null 2>&1 < /dev/null &
+  uc_dog=$!
+  wait "$uc_pid" 2>/dev/null && uc_rc=0 || uc_rc=$?
+  uc_pid=
+  kill "$uc_dog" 2>/dev/null || true; wait "$uc_dog" 2>/dev/null || true; uc_dog=
+  if [ -e "$uc_tmp/late" ]; then
+    uc_late=yes
+    say "UPDATE CHECK: $1 did not end in $uc_n s and was stopped, so it is not known whether the project's CI would fail there. By hand: $2"
+  elif [ "$uc_rc" != 0 ]; then
+    uc_failed=yes
+    say "UPDATE CHECK: the project's CI would fail at $1"
+    tr -d '\r' < "$uc_tmp/out" | grep -v '^[[:space:]]*$' > "$uc_tmp/lines" || true
+    sed -n '1,5p' "$uc_tmp/lines" > "$uc_tmp/first"
+    while IFS= read -r _l; do say "    $(clean "$_l")"; done < "$uc_tmp/first"
+    _n=$(wc -l < "$uc_tmp/lines" | tr -d ' ')
+    if [ "$_n" -eq 0 ]; then say "    (it printed nothing and ended with exit code $uc_rc: $2)"
+    elif [ "$_n" -eq 6 ]; then say "    (1 more line: $2)"
+    elif [ "$_n" -gt 6 ]; then say "    ($((_n - 5)) more lines: $2)"; fi
+  else
+    uc_ok="${uc_ok:+$uc_ok, }$1"
+  fi
+}
+update_check() {
+  uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
+  case "$uc_n" in ''|*[!0-9]*|0*) uc_n=300;; esac
+  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=
+  uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
+    say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
+  trap uc_stop INT TERM HUP
+  cat > "$uc_tmp/smoke.sh" <<'UAK_UPDATE_CHECK'
+  set -eu
+  for script in .uak/bin/uak .uak/bin/uak-coordination .uak/bin/guard .uak/bin/doctor .uak/bin/graph .uak/bin/loop .uak/bin/board .uak/bin/stats .uak/bin/up .uak/bin/demo .uak/bin/policy .uak/bin/secret-scan .uak/bin/wt .uak/bin/q .uak/bin/hook .uak/bin/tokens .uak/bin/map .uak/bin/cap .uak/bin/clock .uak/bin/skill .uak/bin/lib/*.sh .githooks/pre-commit; do
+    [ ! -f "$script" ] || bash -n "$script"
+  done
+  bash .uak/bin/secret-scan --tracked
+UAK_UPDATE_CHECK
+  cat > "$uc_tmp/syntax.sh" <<'UAK_UPDATE_CHECK'
+  set -e
+  for f in .uak/bin/* .uak/bin/lib/*.sh; do
+    [ -f "$f" ] || continue
+    case "$f" in *.sh) bash -n "$f"; continue;; esac
+    if head -n 1 "$f" | grep -qE '^#!.*(bash|/sh|[[:space:]]sh)([[:space:]]|$)'; then bash -n "$f"; fi
+  done
+  # python3 can be the Windows Store alias (it exits 49): try python too.
+  for py in python3 python; do "$py" -c 'import sys' 2>/dev/null && break; done
+  "$py" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' .uak/bin/uak-mcp
+UAK_UPDATE_CHECK
+  uc_step "Kit smoke" "bash .uak/bin/smoke" "$uc_tmp/smoke.sh"
+  uc_step "Kit syntax" "the step Kit syntax of .github/workflows/uak.yml" "$uc_tmp/syntax.sh"
+  uc_step "Design lint" "bash .uak/bin/design-lint" .uak/bin/design-lint
+  trap - INT TERM HUP
+  rm -rf "$uc_tmp"
+  if [ -n "$uc_failed" ]; then
+    say "  These are the new kit's checks on this project as the update left it (nothing was committed or reverted): fix them in the same pull request as the update."
+  elif [ -z "$uc_late" ]; then
+    say "UPDATE CHECK: PASS ($uc_ok)"
+  fi
+  say "  The product smoke was not run (it runs this project's own command, which can write files and take minutes). To run it: bash .uak/bin/smoke"
+}
+# uak-region:end update-preview
+if [ "$update" = yes ] && [ -z "${UAK_ADOPT_INNER:-}" ]; then   # inside an adoption's clone this run is a step of lib/adopt.sh
+  if [ "$check" = on ]; then update_check
+  else say "UPDATE CHECK: not run (--no-check). By hand, before the update is committed: bash .uak/bin/smoke && bash .uak/bin/design-lint"; fi
+fi
 
 # How to continue (UAK-161): in the browser (the wizard) or here in the terminal. Both read the project's own files, so a
 # step done in one is done in the other. A person at a terminal is asked one key; with no terminal (a pipe, CI, an agent)
