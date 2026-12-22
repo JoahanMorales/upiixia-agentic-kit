@@ -529,11 +529,11 @@ msg_inbox_run() {
   # fresh_state set; a probe that moved to the temp dir inside .git (a sandbox) and then failed removes that dir.
   # With no remote in reach the inbox is answered from the claims this clone fetched last, and says so; any other
   # failure is fresh_state's own, said by itself in a second run.
-  root=$TXROOT
+  root=${TXROOT:-}
   hb=$( ( UAK_PROBE=1; ok=no
-          trap '[ "$ok" = yes ] || [ "$TXROOT" = "$root" ] || rm -rf "$TXROOT"' EXIT
+          trap '[ "$ok" = yes ] || [ "${TXROOT:-}" = "$root" ] || rm -rf "${TXROOT:-}"' EXIT
           fresh_state; ok=yes
-          printf 'UAK-INBOX-TX\n%s\n%s\n%s\n%s\n%s\nend\n' "$TX" "$HAS_REMOTE" "$TXROOT" "$TMP_BASE" "${UAK_TMP_FALLBACK:-}" ) 2>&1 )
+          printf 'UAK-INBOX-TX\n%s\n%s\n%s\n%s\n%s\nend\n' "${TX:-}" "${HAS_REMOTE:-}" "${TXROOT:-}" "${TMP_BASE:-}" "${UAK_TMP_FALLBACK:-}" ) 2>&1 )
   nl=$'\n'
   case "$hb" in
     *"UAK-INBOX-TX$nl"*"${nl}end")
@@ -541,10 +541,9 @@ msg_inbox_run() {
       hb=${hb#*"UAK-INBOX-TX$nl"}
       TX=${hb%%"$nl"*}; hb=${hb#*"$nl"}; HAS_REMOTE=${hb%%"$nl"*}; hb=${hb#*"$nl"}
       TXROOT=${hb%%"$nl"*}; hb=${hb#*"$nl"}; TMP_BASE=${hb%%"$nl"*}; hb=${hb#*"$nl"}
-      [ "$hb" = end ] || UAK_TMP_FALLBACK=${hb%"${nl}end"}
-      [ -d "$TX" ] || gitfail "Cannot open the claims clone of this read.";;
+      [ "$hb" = end ] || UAK_TMP_FALLBACK=${hb%"${nl}end"};;
     *)
-      [ -d "$TXROOT" ] || init_temp
+      [ -d "${TXROOT:-}" ] || init_temp
       case "$hb" in *"Remote unreachable"*) ref=$(git -C "$ROOT" rev-parse -q --verify "refs/remotes/$REMOTE/claims^{commit}" 2>/dev/null) || ref=;; esac
       if [ -n "$ref" ] && rm -rf "$TXROOT/try-read" && mkdir -p "$TXROOT/try-read" &&
          git -C "$ROOT" archive --format=tar "$ref" 2>/dev/null | (cd "$TXROOT/try-read" && tar -xf -) 2>/dev/null &&
