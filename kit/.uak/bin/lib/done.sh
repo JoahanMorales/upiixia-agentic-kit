@@ -85,15 +85,28 @@ ui_gate() {
 }
 # A critique of commit A holds at commit B when A..B touches no UI path (the paths that make done ask for shots).
 # Why (private sprint, v6.4.0): "critic.txt is about another commit" x3 in one night after docs and test commits.
+# Nor does what a merge of the base brought (UAK-451: the critic's commit against the tip counted other tasks' screens).
+# A changed file counts when the tip differs both from origin/BASE and from the merge base of the two (the base may have
+# moved on since the merge), or when the task had already changed it at A (so dropping that change for the base's content
+# counts too). Without origin/BASE or a merge base, every changed file counts.
 # $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths from ui_gate.
 critic_covers_tip() {
-  local tok= full= files=
+  local tok= full= files= mb= seen= nl=$'\n'
+  local names="-c core.quotePath=false diff --no-renames --name-only"
   for tok in $(sed -n 's/^VERDICT: [A-Z]* *\([0-9a-f][0-9a-f]*\).*/\1/p' "$3" | head -n 1); do
     [ "${#tok}" -ge 7 ] || continue
     full=$(git -C "$2" rev-parse -q --verify "$tok^{commit}" 2>/dev/null) || continue
     git -C "$2" merge-base --is-ancestor "$full" "$1" 2>/dev/null || continue
-    files=$(git -C "$2" diff --name-only "$full" "$1" 2>/dev/null) || continue
+    files=$(git -C "$2" $names "$full" "$1" 2>/dev/null) || continue
+    if mb=$(git -C "$2" merge-base "$1" "origin/$BASE" 2>/dev/null) && seen=$(git -C "$2" merge-base "$full" "origin/$BASE" 2>/dev/null) &&
+      git -C "$2" $names "$mb" "$1" > "$TXROOT/ui-own" 2>/dev/null &&
+      git -C "$2" $names "origin/$BASE" "$1" > "$TXROOT/ui-vs-base" 2>/dev/null &&
+      git -C "$2" $names "$seen" "$full" > "$TXROOT/ui-seen" 2>/dev/null; then
+      files=$(printf '%s\n' "$files" | awk 'f == 1 { own[$0] = 1; next } f == 2 { vs[$0] = 1; next } f == 3 { seen[$0] = 1; next }
+        ($0 in seen) || (($0 in own) && ($0 in vs))' f=1 "$TXROOT/ui-own" f=2 "$TXROOT/ui-vs-base" f=3 "$TXROOT/ui-seen" f=4 -) || continue
+    fi
     [ -n "$files" ] || return 0
+    case "$nl$files" in *"$nl\""*) continue;; esac  # a name Git still quotes cannot be compared with UI-Paths
     normalize_paths "$files" > "$TXROOT/ui-changed" 2>/dev/null || continue
     overlaps "$TXROOT/ui-changed" "$TXROOT/ui-paths" || return 0
   done
