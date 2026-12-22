@@ -407,6 +407,95 @@ def the_temp_folder_is_removed(f):
 TESTS = [a_bad_id_is_shown_cleaned, a_skipped_uak_env_line_is_said, review_help_lists_the_causes,
          many_skipped_lines_are_counted, no_identity_shows_the_last_agent_line, the_temp_folder_is_removed]
 
+def a_nul_in_uak_env_is_a_bad_character(f):
+    """macOS, run 51028071730: bash 3.2's read ends a line at a NUL and bash 4 and later drop the NUL, so the bytes
+    `UAK_AGENT=a`, NUL, `b` named the agent `a` on a Mac and `ab` on Linux, and neither said a word. A NUL is a character
+    outside the list like any other: its line is skipped and said, the same bytes on every bash. A file without one starts
+    no process for this (a `tr` put first in PATH leaves a mark when it runs)."""
+    env_file = f.worktrees[0] / ".uak-env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    said = b"uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n"
+    used = b"uak: using UAK_AGENT=zed from .uak-env (the shell had agent-1)\n"
+    agent = said % b"UAK_AGENT"
+    pad = b"# pad pad pad\n" * 4680  # 65,520 bytes
+    rows = [
+        ("in a value", b"UAK_AGENT=a\x00b\n", agent),
+        ("in the last line, no newline after it", b"UAK_TASK=HACK-001\nUAK_AGENT=zed\x00", agent),
+        ("the last byte of a value", b"UAK_AGENT=zed\x00\n", agent),
+        ("the first byte of a value", b"UAK_AGENT=\x00zed\n", agent),
+        ("the whole value", b"UAK_AGENT=\x00\n", agent),
+        ("two in one line", b"UAK_AGENT=a\x00\x00b\nUAK_TASK=\x00c\x00\n", agent + said % b"UAK_TASK"),
+        ("in a line skipped anyway", b"UAK_AGENT=a b\x00\n", agent),
+        ("before a CR LF", b"UAK_AGENT=a\x00\r\nUAK_SESSION=s\x00\r\n", agent + said % b"UAK_SESSION"),
+        ("then a good line", b"UAK_AGENT=bad\x00\nUAK_AGENT=zed\n", agent + used),
+        ("a good line, then one", b"UAK_AGENT=zed\nUAK_AGENT=bad\x00\n", used + agent),
+        ("64 KB, at the end", pad + b"UAK_AGENT=zed\x00", agent),
+        ("64 KB, at the start", b"\x00\n" + pad + b"UAK_AGENT=zed\n", used),
+        # Lines that name no identity say nothing, with a NUL as with any other byte; a key with a NUL in it is no key.
+        ("in a comment", b"# note\x00\nUAK_AGENT=agent-1\n", b""),
+        ("in a comment, then a new name", b"# note\x00\nUAK_AGENT=zed\n", used),
+        ("in another key's value", b"OTHER=\x00\nUAK_PORT=4\x000\n", b""),
+        ("the only byte", b"\x00", b""),
+        ("three and nothing else", b"\x00\x00\x00", b""),
+        ("only a NUL line", b"\x00\n", b""),
+        ("inside the key", b"UAK_\x00AGENT=zed\n", b""),
+        ("the key's last byte", b"UAK_AGENT\x00=zed\n", b""),
+        ("the line's first byte", b"\x00UAK_AGENT=zed\n", b""),
+        # No NUL: nothing is taken for one. A last line with no newline, bytes over 127 and a long file are read as before.
+        ("none: no newline at the end", b"UAK_AGENT=zed", used),
+        ("none: accents in a comment", "# José 日本 ñ\nUAK_AGENT=zed\n".encode(), used),
+        ("none: accents in another key", "OTHER=José 日本\nUAK_AGENT=zed".encode(), used),
+        ("none: an accent in the value", "UAK_AGENT=zéd\n".encode(), agent),
+        ("none: 64 KB", pad + b"UAK_AGENT=zed", used),
+        ("none: an empty file", b"", b""),
+        ("none: a byte 1", b"UAK_AGENT=a\x01b\n", agent),
+    ]
+    mark = f.base / "tr-ran.txt"
+    shim = f.base / "shim"
+    shim.mkdir(exist_ok=True)
+    (shim / "tr").write_bytes(b"#!/bin/sh\n: >> \"$ECHO_TR_MARK\"\nPATH=$ECHO_PATH exec tr \"$@\"\n")
+    (shim / "tr").chmod(0o755)
+    # The paths go in the environment (the line is ASCII; a temp folder may hold an accent).
+    paths = {"ECHO_TR_MARK": mark.as_posix(), "ECHO_SHIM": shim.as_posix()}
+    line = "export ECHO_PATH=$PATH; PATH=$ECHO_SHIM:$PATH; bash .uak/bin/uak version"
+    try:
+        for name, text, want in rows:
+            env_file.write_bytes(text)
+            if mark.exists():
+                mark.unlink()
+            start = time.time()
+            out = sh(f, line, **paths)
+            took = time.time() - start
+            clean(out.stderr, 400, name)
+            expect(out.returncode == 0 and out.stderr == want, "%s: %s %r" % (name, out.returncode, out.stderr[:400]))
+            expect(took < (30 if os.name == "nt" else 10), "%s: %.1f s" % (name, took))
+            expect(mark.exists() == (b"\x00" in text), "%s: tr %s" % (name, "ran for a file with no NUL" if mark.exists() else "did not run: the row reads no process"))
+        # With no identity at all a name with a NUL is not taken, whole or in part: the refusal shows that line's value
+        # cleaned (a NUL is a ?, like any byte outside the list), whole, and the skip line comes last.
+        head = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak log ... This checkout's .uak-env names no usable agent ("
+        for text, shown in ((b"UAK_AGENT=" + SECRET + b"\x00il\n", SECRET + b"?il"), (b"UAK_AGENT=first one\nUAK_AGENT=\x00a\x00\x00b\x00", b"?a??b?"),
+                            (b"# c\x00\nUAK_AGENT=a\x00b\r\n", b"a?b"), (b"UAK_AGENT=x\x00" + b"y" * 60 + b"\n", None)):
+            env_file.write_bytes(text)
+            forget(f)
+            out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
+            clean(out.stderr, 1500, "no identity %r" % text[:30])
+            want = b'its UAK_AGENT is "%s";' % shown if shown else b'its UAK_AGENT is "x?%s..." (cut at 40);' % (b"y" * 38)
+            expect(out.returncode == 2 and out.stderr.startswith(head + want) and out.stderr.count(b"its UAK_AGENT is") == 1,
+                   "no identity %r: %s %r" % (text[:30], out.returncode, out.stderr[:500]))
+            expect(out.stderr.endswith(b"\n" + agent * text.count(b"UAK_AGENT=")) and out.stderr.count(b"skipped") == text.count(b"UAK_AGENT="),
+                   "no identity %r: the skip line last: %r" % (text[:30], out.stderr[-400:]))
+        # Six lines with a NUL are five lines and a count, like six lines with a blank.
+        env_file.write_bytes(b"UAK_AGENT=a\x00b\n" * 6)
+        out = sh(f, "bash .uak/bin/uak version")
+        expect(out.stderr == agent * 5 + "uak: … and 1 more line of .uak-env skipped\n".encode(), "six lines: %r" % out.stderr[-300:])
+    finally:
+        env_file.unlink() if before is None else env_file.write_bytes(before)
+    return "%d files" % len(rows)
+
+
+TESTS.append(a_nul_in_uak_env_is_a_bad_character)
+
+
 
 def main():
     parser = argparse.ArgumentParser()
