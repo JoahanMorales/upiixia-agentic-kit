@@ -16,6 +16,7 @@ import argparse
 import base64
 import importlib.util
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -56,6 +57,7 @@ GROWN = [bb("2026-12-06", n, "grown %d" % n) for n in range(1, 6)]
 # What every reader must end with: day 1 (claims), day 2 (claims-box), and every line of each file on both, once.
 WANT = D1 + D2 + NEW2 + NEW3 + STALE2 + STALE3 + MORNING + AFTERNOON + GROWN + [HOSTILE[0]]
 LONG = "n" * 297  # with its ending: a name of 300 characters or more
+MID = "m" * 217  # with its ending: 220 characters or more, a name most systems can hold and the readers do not take
 CLAIMS_1 = {"blackbox/2026-12-01-11111.md": "\n".join(D1) + "\n", "blackbox/2026-12-02-11111.md": "\n".join(STALE2) + "\n",
             "metrics/2026-12-01-11111.tsv": "1000000\tdayonecmd\t-\t0\t-\t5\tagent-1\ttest\n",
             "tokens/mac-a.md": tokens("mac-a", [("HACK-001", 1000000)]), "tokens/mac-c.md": tokens("mac-c", [("HACK-009", 64000000)]),
@@ -70,7 +72,7 @@ BOX = {"blackbox/2026-12-02-11111.md": "\n".join(NEW2) + "\n", "blackbox/2026-12
        "tokens/mac-c.md": tokens("mac-c", [("HACK-003", 4000000), ("T%s[31mX" % ESC + "B" * 300, 16000000)]),
        "blackbox/2026-12-05-44444.md": "\n".join(AFTERNOON) + "\n", "blackbox/2026-12-06-44444.md": "\n".join(GROWN) + "\n",
        "metrics/2026-12-05-44444.tsv": "1320000\tafternooncmd\t-\t0\t-\t5\tagent-1\ttest\n",
-       "tokens/mac-e.md": tokens("mac-e", [("HACK-012", 32000000)], "2026-12-02T11:00Z"),
+       "tokens/mac-e.md": tokens("mac-e", [("HACK-012", 500000)], "2026-12-02T11:00Z"),
        "tokens/mac-f.md": tokens("mac-f", [("HACK-013", 1024000000)], "2026-12-02T09:00Z"),
        # Nothing below may reach a reader: other folders, names with `..` or odd characters, deeper paths.
        "tasks/HACK-001.md": "ID: HACK-001\nState: INTEGRATED\n", "inbox/log.md": "- 1 | 1 | x | all | note | - | planted\n",
@@ -130,6 +132,8 @@ class World:
         shim = r.scratch / "gitshim"
         shim.mkdir()
         (shim / "git").write_text('#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$UAK_T_GITLOG"\n'
+                                    # The folder the digest is printed from, as it is when git writes into it: its mode and its place.
+                                    'case "$*" in *checkout-index*) ls -ld "$2/../digest-view" 2>/dev/null | sed "s/^/LS /" >> "$UAK_T_GITLOG";; esac\n'
                                     'case "${UAK_T_GITFAIL:-}:$*" in ?*:*" fetch "*claims-box*) printf "fatal: \\033[31munable to access\\033[0m the remote\\n" >&2; exit 128;; esac\n'
                                     'exec "%s" "$@"\n' % Path(r.git).as_posix(), encoding="utf-8")
         (shim / "git").chmod(0o755)
@@ -168,8 +172,9 @@ class World:
             self.has_box = True
 
     def add_filler(self):
-        """55 more commits on claims (one git process makes them): the commit that last wrote tokens/mac-d.md on claims
-        is now further back than any bounded deepening reaches."""
+        """49 more commits on claims (one git process makes them): the commit that last wrote tokens/mac-d.md on claims
+        is now the 50th from the tip, the edge of a history of 50 commits: it dates nothing (at the edge of a shallow
+        history every file looks written by that commit)."""
         self.add_box()
         if getattr(self, "has_filler", False):
             return
@@ -177,7 +182,7 @@ class World:
         r.g(w, "fetch", "-q", "origin", "claims")
         parent = r.g(w, "rev-parse", "FETCH_HEAD").stdout.strip()
         stream = []
-        for i in range(1, 56):
+        for i in range(1, 50):
             body = "filler %d\n" % i
             stream.append("commit refs/heads/filler\nmark :%d\ncommitter Fixture <fixture@example.invalid> %d +0000\ndata 7\nfiller\n\nfrom %s\n"
                           "M 100644 inline filler/f.md\ndata %d\n%s\n" % (i, 1700003100 + i, parent, len(body), body))
@@ -199,10 +204,13 @@ class World:
         (out / "plant" / "2026-12-09-99999.md").write_text(bb("2026-12-09", 1, "LEAK through a folder") + "\n", encoding="utf-8")
         self.before = {p.relative_to(out).as_posix(): p.read_bytes() for p in out.rglob("*") if p.is_file()}
         self.commit("claims-box", {"tokens/evil.md": tokens("evil", [("EVILBOX", 2048000000)]), "tokens/dangling.md": tokens("dangling", [("HACK-015", 300000)]),
-                                   "tokens/d.md": tokens("d", [("HACK-016", 300000)]), "blackbox/2026-12-08-88888.md": bb("2026-12-08", 1, "box day eight") + "\n"}, 5000,
+                                   "tokens/d.md": tokens("d", [("DFILE", 8192000000)]), "blackbox/2026-12-08-88888.md": bb("2026-12-08", 1, "box day eight") + "\n"}, 5000,
                     raw=[("100644", "tokens/%s.md" % LONG, tokens("long", [("LONGNAME", 16384000000)])),
                          ("100644", "blackbox/%s.md" % LONG, bb("2026-12-08", 2, "LONGNAME line") + "\n"),
-                         ("100644", "metrics/%s.tsv" % LONG, "1400000\tlongnamecmd\t-\t0\t-\t5\tagent-1\ttest\n")])
+                         ("100644", "metrics/%s.tsv" % LONG, "1400000\tlongnamecmd\t-\t0\t-\t5\tagent-1\ttest\n"),
+                         ("100644", "tokens/%s.md" % MID, tokens("mid", [("MIDNAME", 16384000000)])),
+                         ("100644", "blackbox/%s.md" % MID, bb("2026-12-08", 3, "MIDNAME line") + "\n"),
+                         ("100644", "metrics/%s.tsv" % MID, "1400000\tmidnamecmd\t-\t0\t-\t5\tagent-1\ttest\n")])
         self.commit("claims", {"tokens/d.md/inner.md": "a folder where claims-box holds a file\n"}, 5001, drop=["blackbox", "metrics"],
                     raw=[("120000", "tokens/evil.md", (out / "secret.md").as_posix()), ("120000", "tokens/lonely.md", (out / "lonely.md").as_posix()),
                          ("120000", "tokens/dangling.md", (out / "created.md").as_posix()), ("120000", "blackbox", (out / "plant").as_posix()),
@@ -233,7 +241,9 @@ class World:
                          cwd=self.f.worktrees[0], allowed=allowed,
                          env={"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_REMOTE": "origin", "UAK_NOW": "1000060",
                               "UAK_DEDUPE": "off", "UAK_T_GITLOG": log.as_posix(), "UAK_T_GITFAIL": fail, "UAK_BLACKBOX": "off"})
-        return out, [l for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if l]
+        lines = [l for l in log.read_text(encoding="utf-8", errors="replace").splitlines() if l]
+        self.ls = [l for l in lines if l.startswith("LS ")]
+        return out, [l for l in lines if not l.startswith("LS ")]
 
     def gh(self, mod):
         """A stand-in for the module's gh(): the GitHub API's answers, read from the bare remote."""
@@ -383,9 +393,9 @@ def digest_tokens_read_both(w):
     out, log = w.digest()
     line = tokens_line(out)
     # mac-a 1M (claims) + mac-b 2M (box) + mac-c 20M (box, newer than the 64M on claims) + mac-d 8M (claims, newer
-    # than the 128M on the box) + mac-e 32M (box: its stamp is later, though claims was committed last) + mac-f 0.3M
-    # (claims: its stamp is later) = 63.3M; never both copies of a file, never the older one.
-    expect("Tokens: 63.3M" in line, "the token line must join both branches, the newer file of mac-c winning: %r" % line)
+    # than the 128M on the box) + mac-e 0.5M (box: its stamp is later, though claims was committed last) + mac-f 0.3M
+    # (claims: its stamp is later) = 31.8M; never both copies of a file, never the older one.
+    expect("Tokens: 31.8M" in line, "the token line must join both branches, the newer file of mac-c winning: %r" % line)
     # The top task's name was written by another machine: it is shown without its control characters.
     expect("top task T[31mXBBB" in line and "B 16.0M" in line, "the top task, a hostile name of claims-box, cleaned: %r" % line[:120])
     # Machines: mac-a … mac-f published; 11111, 22222, 33333 and 44444 have a black box file only (one of them on claims-box only).
@@ -395,6 +405,8 @@ def digest_tokens_read_both(w):
     expect(len(box) == 2 and len(fetches) == 3, "the digest fetches claims-box once (once more to date a file on both whose stamps do not tell): %s" % fetches)
     depths = [int(x) for l in fetches for x in re.findall(r"--depth[ =](\d+)", l)]
     expect(len(depths) == 3 and max(depths) <= 50, "every fetch of the digest is bounded, the deepening at 50 commits: %s" % fetches)
+    # What the digest takes from claims-box is laid in a folder of its own beside the checkout of claims, open to this user only.
+    expect(len(w.ls) == 1 and (os.name == "nt" or w.ls[0].startswith("LS drwx------")), "the digest's own folder, mode 700, beside the checkout: %s" % w.ls)
     expect(not any("ls-remote" in l for l in log), "the digest asks the remote nothing else: %s" % [l for l in log if "ls-remote" in l])
     expect(ESC not in out.stdout and "\x07" not in out.stdout, "the digest printed a raw control character")
     return line[:70]
@@ -496,8 +508,9 @@ def digest_cost_does_not_grow_per_file(w):
     counts, nets = [], []
     for i, n in enumerate((0, 200, 2000)):
         if n:
-            files = {"tokens/bulk%d-%d.md" % (n, k): tokens("bulk", [("HACK-020", 1000)]) for k in range(n // 2)}
-            files.update({"blackbox/2026-11-%02d-%d.md" % (1 + i, 50000 + k): bb("2026-11-01", 1, "bulk file") + "\n" for k in range(n // 2)})
+            # Token files (the harvest's stand-in for gh pays three git processes a black box file: ten of those are enough).
+            files = {"tokens/bulk%d-%d.md" % (n, k): tokens("bulk", [("HACK-020", 1000)]) for k in range(n - 10)}
+            files.update({"blackbox/2026-11-%02d-%d.md" % (1 + i, 50000 + k): bb("2026-11-01", 1, "bulk file") + "\n" for k in range(10)})
             w.commit("claims-box", files, 4100 + i)
         out, log = w.digest()
         expect("Tokens: " in tokens_line(out), "the digest lost its token line: " + out.stdout[-300:])
@@ -505,12 +518,12 @@ def digest_cost_does_not_grow_per_file(w):
         nets.append(len([l for l in log if " fetch " in " " + l or "ls-remote" in l]))
     expect(len(set(counts)) == 1 and counts[0] <= 40, "git processes of a digest must not grow with the files of claims-box: %s" % counts)
     expect(len(set(nets)) == 1, "network calls of a digest must not grow with the files: %s" % nets)
-    expect("from 1106 of" in tokens_line(out), "the 1,100 token files added must all be counted: %r" % tokens_line(out))
+    expect("from 2186 of 22" in tokens_line(out), "the 2,180 token files and 10 black box machines added must all be counted: %r" % tokens_line(out))
     return "%d git processes each, %d of them on the network" % (counts[0], nets[0])
 
 
 def deepening_is_bounded(w):
-    """A token file on both whose stamps do not tell, and whose commit on claims is further back than 50 commits: the box
+    """A token file on both whose stamps do not tell, and whose commit on claims is the 50th from the tip or further: the box
     copy is read, by the digest and by the snapshot alike, and no fetch asks for more than 50 commits."""
     w.add_filler()
     out, log = w.digest()
@@ -521,10 +534,10 @@ def deepening_is_bounded(w):
     s = w.snap()
     expect(s["error"] is None, "snapshot failed: %s" % s["error"])
     total, _ = token_sum(s["files"])
-    # mac-d: the 128M of claims-box instead of the 8M of claims (committed later, but 56 commits back): 63.3 - 8 + 128, and
+    # mac-d: the 128M of claims-box instead of the 8M of claims (committed later, but the 50th commit from the tip): 31.8 - 8 + 128, and
     # the bulk files of the case before when it ran.
     bulk = sum(1000 for k in s["files"] if k.startswith("tokens/bulk"))
-    expect(b"HACK-008" in s["files"]["tokens/mac-d.md"] and total == 183300000 + bulk, "past the bound the snapshot reads the box copy of tokens/mac-d.md: total %d" % total)
+    expect(b"HACK-008" in s["files"]["tokens/mac-d.md"] and total == 151800000 + bulk, "past the bound the snapshot reads the box copy of tokens/mac-d.md: total %d" % total)
     expect("Tokens: %.1fM" % (total / 1e6) in line, "past the bound the digest reads the box copy, as the snapshot does: %r against %d" % (line, total))
     return line[:40]
 
@@ -573,9 +586,9 @@ def name_clash_is_no_traceback(w):
     out = w.r.run([w.r.bash, ".uak/bin/uak", "metrics", "--json"], cwd=w.f.worktrees[0], allowed=None,
                   env={"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_REMOTE": "origin", "UAK_NOW": "1500000", "UAK_BLACKBOX": "off"})
     expect("Traceback" not in out.stderr + out.stdout and out.returncode == 0, "uak metrics --json with clashing names: exit %d · %s" % (out.returncode, (out.stdout + out.stderr)[-400:]))
-    expect("longnamecmd" not in out.stdout, "a ledger file with a name of 300 characters was read")
+    expect("longnamecmd" not in out.stdout and "midnamecmd" not in out.stdout, "a ledger file with a name over 200 characters was read")
     out, _ = w.digest(allowed=None)
-    expect(out.returncode == 0 and "Traceback" not in out.stderr and "LONGNAME" not in out.stdout, "the digest with clashing names: exit %d · %s" % (out.returncode, (out.stdout + out.stderr)[-400:]))
+    expect(out.returncode == 0 and "Traceback" not in out.stderr and "LONGNAME" not in out.stdout and "MIDNAME" not in out.stdout, "the digest with clashing names or names over 200 characters: exit %d · %s" % (out.returncode, (out.stdout + out.stderr)[-400:]))
     said = [l for l in out.stdout.splitlines() if "claims-box" in l]
     # tokens/d.md, and the two black box files under the link named blackbox (the bulk ones of an earlier case too).
     expect(len(said) == 1 and "skipped" in said[0] and re.search(r"\b[0-9]+ file", said[0]) and len(said[0]) < 500, "the digest says the skipped files of claims-box in one line: %s" % (said or out.stdout[-300:]))
@@ -583,7 +596,7 @@ def name_clash_is_no_traceback(w):
     mod = harvest()
     calls = w.gh(mod)
     best = mod.kit_lines("o/r")
-    expect(not any("LONGNAME" in l for l in best), "the harvest read a file with a name of 300 characters")
+    expect(not any("LONGNAME" in l or "MIDNAME" in l for l in best), "the harvest read a file with a name over 200 characters")
     expect(not any(LONG in c[1] for c in calls if len(c) > 1), "the harvest asked for a name of 300 characters")
     return said[0][:90]
 

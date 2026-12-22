@@ -161,33 +161,77 @@ def snapshot(root, claims_dir=None):
                 lay(t, m)
     if has_box:
         # Of claims-box only what lives there: files right under blackbox/, metrics/ and tokens/ whose name is a plain
-        # one. A task record, a message or a path with `..` on that branch never reaches the readers.
-        plain = re.compile(r"(?:(?:blackbox|tokens)/[A-Za-z0-9._-]+\.md|metrics/[A-Za-z0-9._-]+\.tsv)")
+        # one of at most 200 characters. A task record, a message or a path with `..` on that branch never reaches the readers.
+        # Nothing is written through what a branch holds: the folder holds only what this function laid (plain files and
+        # folders, never a link: members() above), and a name of claims-box that is a folder here, or under a file here, is skipped.
+        plain = re.compile(r"(?:(?:blackbox|tokens)/[A-Za-z0-9._-]{1,197}\.md|metrics/[A-Za-z0-9._-]{1,196}\.tsv)")
         t, ms = members("refs/uak/dash-box", "claims-box")
+        dated = {}
+
+        def stamps(ref):
+            # The commit that last wrote each file, looked for in the last 50 commits of the branch (the digest's bound:
+            # status.sh digest_run); the 50th dates nothing unless the branch starts there. One git process.
+            out, when, n = {}, "", 0
+            try:
+                got = run_git("log", "-n", "50", "--format=%x00%ct %P", "--name-only", ref, cwd=root)
+            except RuntimeError:
+                return out
+            for line in (got.stdout.decode("utf-8", "replace").split("\n") if got.returncode == 0 else []):
+                if line.startswith("\0"):
+                    n, parts = n + 1, line[1:].split()
+                    when = parts[0] if parts and (n < 50 or len(parts) == 1) else ""
+                elif line and when.isdigit():
+                    out.setdefault(line, int(when))
+            return out
+
+        def claims_last(name):
+            # True when the copy on claims was committed after the one on claims-box; dates that cannot be read: claims-box is the newer.
+            if not dated:
+                dated["old"], dated["new"] = stamps("refs/uak/dash-claims"), stamps("refs/uak/dash-box")
+            old, new = dated["old"], dated["new"]
+            return name in old and name in new and old[name] > new[name]
+
+        def said(data):
+            # `# Tokens · machine M · updated 2026-12-02T10:00Z · …`: what a token file says of its own age.
+            got = re.match(rb"# Tokens .*? updated (.{17})", data.split(b"\n", 1)[0])
+            return got.group(1) if got and re.fullmatch(rb"\d{4}-\d\d-\d\dT\d\d:\d\dZ", got.group(1)) else None
+
+        def whole(name, old, new):
+            # A black box or ledger file of one machine and day on both branches is read whole (the day a machine moves to
+            # claims-box its morning lines stay on claims): the longer copy when it begins with every line of the other,
+            # else the lines of the copy committed first and then the other's.
+            a, b = old.split(b"\n"), new.split(b"\n")
+            while a and not a[-1]:
+                a.pop()
+            while b and not b[-1]:
+                b.pop()
+            if a == b[:len(a)]:
+                return new
+            if b == a[:len(b)]:
+                return old
+            first, then = (new, old) if claims_last(name) else (old, new)
+            return first + (b"" if first.endswith(b"\n") else b"\n") + then
+
         with t:
-            ms = [m for m in ms if m.isfile() and plain.fullmatch(m.name) and ".." not in m.name]
-            both = [m.name for m in ms if (tmp / m.name).is_file()]
-            keep = set()
-            if both:
-                # A file of one machine and day on both branches: the one committed last wins; claims-box when the dates
-                # are equal or cannot be read. Two git processes whatever the number of files or lines.
-                def stamps(ref):
-                    out, when = {}, ""
-                    try:
-                        got = run_git("log", "--format=%x00%ct", "--name-only", ref, "--", *(both if len(both) <= 50 else ["blackbox", "metrics", "tokens"]), cwd=root)
-                    except RuntimeError:
-                        return out
-                    for line in (got.stdout.decode("utf-8", "replace").split("\n") if got.returncode == 0 else []):
-                        if line.startswith("\0"):
-                            when = line[1:].strip()
-                        elif line and when.isdigit():
-                            out.setdefault(line, int(when))
-                    return out
-                old, new = stamps("refs/uak/dash-claims"), stamps("refs/uak/dash-box")
-                keep = {n for n in both if n in old and n in new and old[n] > new[n]}
             for m in ms:
-                if m.name not in keep:
-                    lay(t, m)
+                if not (m.isfile() and plain.fullmatch(m.name) and ".." not in m.name):
+                    continue
+                dst = tmp / m.name
+                try:
+                    if not dst.exists():
+                        lay(t, m)
+                        continue
+                    new, old = t.extractfile(m).read(), dst.read_bytes()
+                    if m.name.startswith("tokens/"):
+                        # A token file on both: the newer one, by its own stamp; equal or missing stamps: by the commit.
+                        a, b = said(old), said(new)
+                        if (a > b) if (a and b and a != b) else claims_last(m.name):
+                            continue
+                        dst.write_bytes(new)
+                    else:
+                        dst.write_bytes(whole(m.name, old, new))
+                except (OSError, tarfile.TarError):
+                    continue  # a folder where the file would be, a file where its folder would be, a name this system cannot hold: the entry is skipped
     # TASKS.md and PROJECT.md of the base branch in one git process (UAK-147: the leases are read from the base's PROJECT.md, as status and board do).
     names = ["refs/uak/dash-base:.uak/TASKS.md", "refs/uak/dash-base:.uak/PROJECT.md"]
     blob = run_git("cat-file", "--batch", cwd=root, input="\n".join(names).encode() + b"\n").stdout
