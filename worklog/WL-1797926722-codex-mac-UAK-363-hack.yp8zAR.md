@@ -13,3 +13,4 @@
 - 1797928872 | CLAIMED | codex-mac | checkpoint; next: Check author-363-4c8c95f8c.log and exit status. Once green, open the draft PR, check CI timings, submit evidence and ask Fable to review. | Harness: codex | Model: gpt-6.3-astra
 - 1797938643 | CLAIMED | codex-mac | heartbeat; lease until 1797953043 | Harness: codex | Model: gpt-6.3-astra
 - 1797947675 | CLAIMED | codex-mac | heartbeat; lease until 1797962075 | Harness: codex | Model: gpt-6.3-astra
+- 1797957215 | CLAIMED | codex-mac | heartbeat; lease until 1797971615 | Harness: codex | Model: gpt-6.3-astra
