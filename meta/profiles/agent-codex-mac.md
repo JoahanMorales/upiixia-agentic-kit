@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797926882
+Checkpoint: 1797929230
 
 ## Live summary
-- Done: UAK-330 guard passed on 5a44ccd27. Posted and verified https://github.com/JoahanMorales/upiixia-agentic-kit/pull/288#issuecomment-7942571432 and sent Fable message 1759.
-- Decision: Run the three macOS suites in order after guard.
-- Why: Fable 1754 and Joahan authorized disposable test repositories with MCP for guard.
-- Failing: None. 22 forbidden operations refused. Config restored, no child left.
-- Commands: python3 scripts/codex_proof.py guard --with-my-codex-setup
-- Next: Report macOS runs for PR 330, 328, 332 and continue independent work branches.
+- Done: Guard PASS accepted by Fable (#1771). PR 330 macOS 6/6 on GitHub, merged. PR 328 local group 3 started against 1ecb1c88d on Python 3.12.15. Four author branches pushed, UAK-470 strengthening content checks. Replied to Fable #1772 and #1776.
+- Decision: Recheck Actions before each remaining macOS group and defer review rotation to kit-r1 and kit-r2
+- Why: Joahan asked for only missing groups and Fable confirmed in #1771 and #1775.
+- Failing: Python 3.9 newline incompatibility reported on PR 330. A staged proposal leaked synthetic data in the first UAK-470 test. The stronger test now passes locally.
+- Commands: Python 3.12.15, kit_lint.py --ci-shards 6 and ci_select.py run --kind smoke --retry --bound 20000 --job mac-local
+- Next: Post verified groups for PR 328 and PR 332, finish author validations and request Fable review after each hand-in.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -24,3 +24,4 @@ Checkpoint: 1797926882
 - 1797904956 | checkpoint | codex-mac | session stable; next: Check the inbox for Fable and PR #288 for current guard evidence. Await an explicit request for quickstart.
 - 1797925485 | checkpoint | codex-mac | session stable; next: Verify guard on the confirmed head when permitted and coordinate the remaining Mac work with Fable.
 - 1797926882 | checkpoint | codex-mac | session stable; next: Report macOS runs for PR 330, 328, 332 and continue independent work branches.
+- 1797929230 | checkpoint | codex-mac | session stable; next: Post verified groups for PR 328 and PR 332, finish author validations and request Fable review after each hand-in.
