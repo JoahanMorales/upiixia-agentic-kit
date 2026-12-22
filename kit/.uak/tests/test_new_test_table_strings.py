@@ -698,7 +698,7 @@ def a_long_line_costs_its_length(tmp):
     back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
     reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
     over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other).
-    And 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
+    And 64 or 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
     and three patterns began again at each letter ("execexec…", "runInrunIn…", blanks inside a line that is shown)."""
     line = "a < b;" * 665
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
@@ -715,10 +715,11 @@ def a_long_line_costs_its_length(tmp):
     expect(not short, "a name of 150 bytes before a spaced '<' is a name: %r" % short)
     # Each shape against the same bytes read as .py, which has no loop over them. A shell file with a line of 256 KB reads
     # as an edited one; the last shape is lines of 3,990 bytes, for the options of `set` were read again at each flag.
-    long = 256 * 1024
+    # 64 KB where the cost of the old patterns was so steep that a red would take minutes.
+    long, short_of_it = 256 * 1024, 64 * 1024
     shapes = [(SH, unit * (long // len(unit)), "rows='it.skip('", SKIP) for unit in ("sed -e a ", "grep -e x f; ", "mkdir -p a; ")]
-    shapes += [(JS, unit * (long // len(unit)), "const rows = ['it.skip('];", SKIP) for unit in ("exec", "runIn")]
-    shapes += [(JS, "it.skip( x" + " " * long + "x", "", SKIP), (SH, "\n".join(["set" + " -e" * 1329] * (long // 3990)), "rows='it.skip('", SKIP)]
+    shapes += [(JS, unit * (short_of_it // len(unit)), "const rows = ['it.skip('];", SKIP) for unit in ("exec", "runIn")]
+    shapes += [(JS, "it.skip( x" + " " * short_of_it + "x", "", SKIP), (SH, "\n".join(["set" + " -e" * 1329] * (long // 3990)), "rows='it.skip('", SKIP)]
     slow, worst = [], 0
     for i, (path, body, row, want) in enumerate(shapes):
         for name in ("one-py-%d" % i, "one-%d" % i):
@@ -729,8 +730,8 @@ def a_long_line_costs_its_length(tmp):
         if took >= 2.0 and took >= 6 * py:
             slow.append("%s %r: %.1f s, as .py %.1f s" % (path, body[:20], took, py))
         expect(want in out, "%s %r is a finding: %r" % (path, body[:20], out[:200]))
-    expect(not slow, "256 KB cost more than their length: " + "; ".join(slow))
-    return ".tsx %.2f s, .ts %.2f s; the slowest of 256 KB %.2f s" % (tsx, ts, worst)
+    expect(not slow, "64 or 256 KB cost more than their length: " + "; ".join(slow))
+    return ".tsx %.2f s, .ts %.2f s; the slowest long line %.2f s" % (tsx, ts, worst)
 
 
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
