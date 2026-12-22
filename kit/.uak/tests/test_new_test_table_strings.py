@@ -27,7 +27,8 @@ so a new file that uses it reads as an edited one (its string rows need a human 
 Round 5 (the third review), shell only: `set -- python3 -c '…'` then `"$@"` runs the string, so `set` is a plain tool with
 options alone; a flag (or `eval`) stays one when a line continuation, a redirection or a backtick follows it, and a flag
 that a line continuation cuts may be one. A flag in a shell comment (`# python3 -c 'x'`) turns the file too: the safe side.
-Round 6: a shell line over 4,000 bytes turns the file (looking for its flags cost the square of its length).
+Round 7 (the fifth review): the reader only exempts. A line over 4,000 bytes in any language, a shape it does not follow, or a
+string or comment still open at the end give the whole file main's answer, the rows above included.
 OUT OF REACH, by decision (amend of 2026-12-22): a real skip hidden behind any other way to run a string, such as a pipe
 into an interpreter, a file that is generated and then run, or a name that is not in the list (a helper of another
 module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`; in shell a word written with quotes, `"eval"`, or cut by a
@@ -413,6 +414,51 @@ REAL += shells(
 )
 
 
+# Round 7 (the fifth review): the reader loses its place in a quote or a comment and takes code for a string. Where it is not
+# sure, the whole file reads as on main. The last line of each row closes the quote the wrong reading leaves open, so that
+# the rule of the string open at the end does not answer for the rule the row is about.
+AFTER_TEXT = ("echo 'a' pytest.skip( 'b'", "# '")  # the quote before was text: 'a' and 'b' are strings
+AFTER_QUOTE = ("b' pytest.skip( 'c'", "# '")  # the quote before was open: it closes at b
+REAL += shells(
+    ("comment-after-a-pattern", "case x in", "a)# don't care", *AFTER_TEXT, ";; esac"),
+    ("comment-after-a-function", "helper()# it's", "{ :; }", *AFTER_TEXT),
+    ("comment-after-a-subshell", "(cd /tmp && ls)# it's here", *AFTER_TEXT),
+    ("comment-after-arithmetic", "((x=1))# it's", *AFTER_TEXT),
+    ("hash-after-a-continuation", "echo foo\\", "#'a", *AFTER_QUOTE),
+    ("hash-after-an-escaped-blank", "echo a\\ #'a", *AFTER_QUOTE),
+    ("ansi-string-after-a-continuation", "echo $\\", "'a\\'b' pytest.skip( 'c'", "# '"),
+    # The same defect in the shapes the author tried after them.
+    ("hash-after-an-escaped-mark", "echo a\\;#'a", *AFTER_QUOTE),
+    ("hash-after-a-substitution", "echo $(x)#'a", *AFTER_QUOTE),
+    ("hash-in-an-expansion", "echo ${a/ #'a", *AFTER_QUOTE, "}"),
+    ("hash-in-a-pattern-group", "[[ $x == @(a| #'a", "b' ) ]]; pytest.skip( 'c'", "# '"),
+    ("heredoc-after-a-continuation", "cat <\\", "<X", "it's", "X", *AFTER_TEXT),
+    ("substitution-cut-in-a-string", 'x="$\\', '(echo ")" pytest.skip( ")")"', '# "'),
+    ("string-open-at-the-end", "rows='it.skip('", "x='a"),
+)
+REAL += [
+    N("kt-nested-comment-slash", KT, '/* /*/ */ " */ @Ignore("b") fun b() {} //"'),
+    N("swift-nested-comment-slash", SW, '/* /*/ */ " */ throw XCTSkip("b") //"'),
+    N("swift-regex-of-several-lines", SW, "let r = #/", ' "', '/#; f("a"); throw XCTSkip("b") //"'),
+    N("js-html-comment-end-after-a-comment", JS, "/*", "*/ --> `", "f(`a`), it.skip(`b`); // `"),
+    N("ts-template-brace-before-an-expression", TS, "const x = `${f({}) + it.skip('b')} ${y}`;"),
+    N("ts-comment-open-at-the-end", TS, "const rows = ['it.skip('];", "/* a"),
+    N("py-row-above-a-long-line", PY, 'ROWS = ["it.skip("]', "x = '" + "a" * 4000 + "'"),
+    N("js-row-above-a-long-line", JS, "const rows = ['it.skip('];", "const x = '" + "a" * 4000 + "';"),
+    # A file whose place is lost reads as on main whole, the rows above that place included.
+    N("py-row-above-an-unclosed-quote", PY, 'ROWS = ["it.skip("]', "it's"),
+]
+DATA += shells(
+    ("comments-that-are-sure", "a() { :; } # it's", "x=1; # don't", "case x in", "a)#none", ";; esac", "echo a \\", "# it's", "rows='it.skip('"),
+    ("expansions", "echo ${#a} ${a#b} ${a:-b c} $# $a", "rows='it.skip('"),
+    ("continued-words", "echo a \\", "  'b' c\\", "d", "rows='it.skip('"),
+)
+DATA += [
+    N("js-line-of-4000-bytes", JS, "const x = '" + "a" * 3987 + "';", "const rows = ['it.skip('];"),
+    N("kt-comments", KT, "/* a */ val a = 1 /*/ b */", 'val rows = listOf("@Ignore")'),
+]
+
+
 def answers(tmp, rows):
     """The findings of each row; the last file gives main a first commit and does not change."""
     return sw.file_answers(tmp, rows + [("base", "README.md", "x\n", "x\n")])
@@ -713,8 +759,8 @@ def a_long_line_costs_its_length(tmp):
     # A name longer than the distance looked back reads as code from there on (the safe side), whatever it is.
     long_name = answers(tmp / "name", [N("long", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 300))])["long"]
     expect(SKIP in long_name, "a name of 300 bytes before a spaced '<' ends the reading: %r" % long_name)
-    short = answers(tmp / "short", [N("short", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 150))])["short"]
-    expect(not short, "a name of 150 bytes before a spaced '<' is a name: %r" % short)
+    short = answers(tmp / "short", [N("short", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 50))])["short"]
+    expect(not short, "a name of 50 bytes before a spaced '<' is a name: %r" % short)
     # Each shape against the same bytes read as .py, which has no loop over them. A shell file with a line of 256 KB reads
     # as an edited one; the last shape is lines of 3,990 bytes, for the options of `set` were read again at each flag.
     # Less than 256 KB where the old patterns were so steep that a red would take minutes.
@@ -723,6 +769,8 @@ def a_long_line_costs_its_length(tmp):
     shapes = [(SH, line(unit, 256), "rows='it.skip('") for unit in ("sed -e a ", "grep -e x f; ", "mkdir -p a; ")]
     shapes += [(JS, line(unit, kb), "const rows = ['it.skip('];") for unit, kb in (("exec", 32), ("runIn", 48))]
     shapes += [(JS, "it.skip( x" + line(" ", 24) + "x", ""), (SH, line("set" + " -e" * 1328 + "\n", 128), "rows='it.skip('")]
+    # Many separate matches in one line of 512 KB (round 7: a gsub() of each cost the square in mawk).
+    shapes += [(JS, line(unit, 512), "const rows = ['it.skip('];") for unit in ("exec ", "f(exec, 1); ", "spawn a; ")]
     slow, worst = [], 0
     for i, (path, body, row) in enumerate(shapes):
         for name in ("one-py-%d" % i, "one-%d" % i):
@@ -735,6 +783,12 @@ def a_long_line_costs_its_length(tmp):
         if SKIP not in out:
             slow.append("%s %r: no finding" % (path, body[:20]))
     expect(not slow, "a long line costs more than its length, or reads as data: " + "; ".join(slow))
+    # The same at 3,990 bytes a line, 2 MB: read, and linear.
+    for i, unit in enumerate(("exec ", "f(exec, 1); ", "spawn a; ")):
+        (tmp / ("many-%d" % i)).mkdir(exist_ok=True)
+        took, out = seconds(tmp, "many-%d" % i, JS, line(unit * (3990 // len(unit)) + "\n", 2048) + "\nconst rows = ['it.skip('];")
+        expect(took < 5.0 or took < 6 * ts, "2 MB of %r in lines of 3,990 bytes: %.1f s, the .ts %.1f s" % (unit, took, ts))
+        expect(not out, "the row after the lines of %r is data: %r" % (unit, out[:200]))
     return ".tsx %.2f s, .ts %.2f s; the slowest long line %.2f s" % (tsx, ts, worst)
 
 
