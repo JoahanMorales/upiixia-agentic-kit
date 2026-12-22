@@ -234,9 +234,10 @@ MENTIONS_PASS = [
 ]
 SCAN = '. "$1"; trailers_scan_text text'
 # One awk for a table of rows, in a mode: the cap of 20 named lines is lifted by a second BEGIN, as the guard adds its own
-# program. TIP asks the package's program, OLD the file MAIN_AWK is written to.
-TIP = '. "$1"; LC_ALL=C awk -v mode="$2" -v tag= "$TRAILERS_AWK"\'BEGIN { MAXHITS = 1000000 }\''
-OLD = 'LC_ALL=C awk -v mode="$2" -v tag= -f "$1"'
+# program. TIP asks the package's program, OLD the file MAIN_AWK is written to. The shell becomes awk (exec), so a time
+# limit stops awk itself and leaves no process behind.
+TIP = '. "$1"; export LC_ALL=C; exec awk -v mode="$2" -v tag= "$TRAILERS_AWK"\'BEGIN { MAXHITS = 1000000 }\''
+OLD = 'export LC_ALL=C; exec awk -v mode="$2" -v tag= -f "$1"'
 # Folded trailers as the guard meets them in `git commit -m`: it reads one line at a time and knows no end of a fold,
 # so it judges each line alone, as main does.
 FOLDED = [
@@ -620,6 +621,8 @@ def corpus():
     a person writes it, and the addresses of each maker with everything a local part can hold."""
     rows = MUST_REFUSE + MUST_PASS + FOOT + HUMAN + SENTENCE + SECOND + SECOND_PASS + MAIN_PASS + NAMED + TOOLS + MENTIONS_PASS
     rows += [line for line, _ in DECO] + [row(x)[0] for x in EMOJI + CONTINUED] + EMOJI_PASS + CONTINUED_PASS + FOLDED
+    long_link = "(https://example.com/" + "a" * 1100 + ")"             # a footer longer than the bound of the decoration
+    rows += [GEN + shape % t + long_link for t in F_TOOLS for shape in ("%s ", "[%s]", "%s")]
     out = []
     for x in rows:
         out += [x, x.upper(), "  " + x, "\t" + x + " \t", x.replace(" ", "  "), x.replace(" ", "\t"), x.replace(" ", "\u00a0"),
@@ -670,12 +673,13 @@ def a_long_line_costs_no_more_than_on_main(r):
     mb = 1000000
     pad = "Ana <a@x.org>, "
     cut = " Ana <" + "x" * (65536 - len(" Ana <>, Claude")) + ">, Claude"       # 65,536 bytes of value, then the address
-    deep = lambda n, tail: GEN + "*" * n + tail
+    deep = lambda n, tail: GEN + "*" * n + tail          # the blank after the words is the first of the 1,024 bytes
     for name, line, want in (
             ("decoration within the bound", deep(1000, "Claude Code"), 1), ("decoration over the bound", deep(1100, "Claude Code"), 0),
-            ("the bound cuts the tool's name", deep(1024 - len("Claude Code"), "Claude Codeword"), 0),
+            ("the bound cuts the tool's name", deep(1023 - len("Claude Code"), "Claude Codeword"), 0),
             ("a tool within the bound, a long line after it", GEN + ROBOT + " Claude Code " + "and more " * 300, 1),
-            ("a word goes on where the bound cuts", deep(1024 - len("Cursor"), "Cursors of ours"), 0),
+            ("a tool and a link longer than the bound", GEN + "Cursor (https://example.com/" + "a" * 1100 + ")", 1),
+            ("a word goes on where the bound cuts", deep(1023 - len("Cursor"), "Cursors of ours"), 0),
             ("the second identity within the bound", P + pad * 4300 + TOOL_ADDR + ", " + pad * 900, 1),
             ("an identity over the bound", P + pad * 4400 + TOOL_ADDR, 0),
             ("the bound cuts a person's identity after the name", P.rstrip() + cut + " <claude@x.org>", 0)):
@@ -683,8 +687,9 @@ def a_long_line_costs_no_more_than_on_main(r):
         expect(got == str(want), "%s: %s, expected %d" % (name, got, want))
     said = []
     for name, line in (("1 MB of *", GEN + "*" * mb), ("1 MB of short codes", GEN + ":a: " * (mb // 4)), ("1 MB of >", K + ">" * mb),
-                       ("190,000 identities", P + "A <a@x>," * 190000), ("1 MB of blanks", GEN + " " * mb + "Cursor x"),
-                       ("1 MB of emoji", GEN + ROBOT * (mb // 4)), ("a local part of 1 MB", pa("X", "claude" + "noreply" * (mb // 7) + "x@" + A))):
+                       ("190,000 identities", P + "A <a@x>," * 190000), ("65,000 dots in the second identity", ANA + ", b@" + "." * 65000 + "x"),
+                       ("65,000 blanks after a key", ANA + ", signed-off-by" + " " * 65000 + "x"), ("65,000 commas", ANA + "," * 65000 + "x"),
+                       ("65,000 dots after an address", ANA + "." * 65000 + "x"), ("1 MB of emoji", GEN + ROBOT * (mb // 4)), ("a local part of 1 MB", pa("X", "claude" + "noreply" * (mb // 7) + "x@" + A))):
         for attempt in (0, 1):
             took = []
             for old in (True, False):
