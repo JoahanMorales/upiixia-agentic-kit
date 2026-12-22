@@ -18,13 +18,13 @@
 # -F/--file/-t/--template, of gh's -F/--body-file/--input/--notes-file or a gist's file, of an @file, of curl
 # -T/--upload-file or wget --post-file.
 # PASSES: a segment of test, [ or [[, of mkdir, chmod or touch, and of ls when nothing in the command can take its
-# output; a public key (*.pub), ~/.ssh/known_hosts(.old) and config, gpg's public keyring, trust database and
+# output, after a shell keyword too (if [ -f ~/.netrc ]; then …; while, until, !, {, then, elif, else, do); a public key (*.pub), ~/.ssh/known_hosts(.old) and config, gpg's public keyring, trust database and
 # configuration; a name that only shares a prefix (~/.sshd_notes); NAME=VALUE before the command word or after export,
 # declare, typeset, local or readonly (it reads nothing: export SSH_KEY=~/.ssh/id_rsa); a message that mentions a path
 # (git commit -m, gh's --body, --title, -b, -t, uak msg, learn and note), unless output can go on to a reader.
 # NOT REACHED (WHY.md, UAK-376; a later task): a path through a name given a value (f=~/.netrc; cat $f), through cd,
-# pushd or -C (cd ~ && cat .netrc), a first part put together (~/.net$(printf rc), ~/.ne?rc, the payload's \t or \r
-# in it), code in a quoted text of 3+ words, a program given the whole home folder, a file read from inside a place
+# pushd or -C (cd ~ && cat .netrc), a first part put together (~/.net$(printf rc), ~/.ne?rc; a \n or \t
+# in it, which the kit's reader of the payload does not tell from a new line and a tab; a backslash-newline in it), code in a quoted text of 3+ words, a program given the whole home folder, a file read from inside a place
 # (cat id_rsa in ~/.ssh).
 # THE INVARIANT: only the words that hold a first part the first check found in the text (gr_fp) are read, and only
 # for the places with that first part (gr_pl): a text with no first part is never refused, wherever the guard runs.
@@ -54,14 +54,16 @@ gr_cp_phys() {
   [ "$gr_ph" != / ] || gr_ph=
   case $gr_ph in ''|"$gr_hv") ;; *) gr_cp_esc "$gr_ph"; gr_pp=$gr_e/;; esac
 }
-# $1 a segment's words → c1, its program (after sudo, env, timeout and the like); gr_ok when the segment only tests,
-# lists or makes: it prints nothing of a file.
+# $1 a segment's words → c1, its program: the first word that is no shell keyword or grouping word (if [ -f x ]; then
+# …: the program is [, not if), no assignment, and comes after sudo, env, timeout and the like; gr_ok when the segment
+# only tests, lists or makes: it prints nothing of a file.
 gr_cp_verb() {
   [ -n "${gr_fp+set}" ] || return 1
   local w= x=
   c1= gr_ok=
   for w in $1; do
     case $w in [A-Za-z_]*=*) continue;; esac
+    if [ -z "$x" ]; then case $w in if|then|elif|else|fi|while|until|do|done|'!'|'{'|'}'|case|in|esac|for|select|function|coproc) continue;; esac; fi   # kit-lint: ok (words looked for in the command, not run)
     case ${w##*/} in sudo|doas|env|nice|nohup|time|command|exec|builtin|stdbuf|ionice|timeout) x=1; continue;; esac
     if [ -n "$x" ]; then case $w in -*|[0-9]*) continue;; esac; fi
     c1=${w##*/}; break
@@ -109,7 +111,7 @@ gr_cp_word() {
   [ -n "${gr_fp+set}" ] || return 1
   local w=${1//\\//} h= r= x= c= n= d=
   while case $w in *//*) true;; *) false;; esac; do w=${w//\/\///}; done
-  case " $gr_fp ":$w in *" environ "*:*/proc/*environ*)
+  case " $gr_fp ":$w in *" environ "*:*/proc/*environ|*" environ "*:*/proc/*environ[!A-Za-z0-9._-]*)
     gr_why="this command names /proc/*/environ (the environment of a process, which holds its tokens): a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command."
     return 0;;
   esac
@@ -370,41 +372,63 @@ gr_credential_paths_full() {
     done;;
   esac
   IFS=$gr_ifs
-  # 3. A home folder whose value holds a blank or a quote never comes as one word (and check_bash drops a quoted text
-  # of 3+ words as prose before this rule reads it: CI run 50362432992, a temp folder named José Pérez, `cat "<that
-  # home>/.netrc"` passed). Each spelling of that value in the text as written (as it is, a backslash before each
-  # blank, a backslash before each character a shell reads) followed by / is read as the home folder, the path up to
-  # the next blank, quote or operator, in a segment whose program does not pass. A message is not told from a path
-  # there: on such a machine a commit message that spells a place with the home folder's full value is refused too.
+  # 3. A home folder whose value holds a blank or a quote. The words above come joined by blanks, so such a value is
+  # never one of them (and check_bash drops a quoted text of 3+ words as prose before this rule reads it: CI run
+  # 50362432992, a temp folder named José Pérez, `cat "<that home>/.netrc"` passed). Round 5 (the reject of round 4:
+  # with HOME …/a b, `cat "<HOME>"/.netrc` passed, the value was looked for in the text as written): the command as it
+  # was sent is read by gr_words too (every quote and backslash read as the shell reads them, pieces joined: "<HOME>"/.x,
+  # '<HOME>'/.x, a" "b/.x, "<HOME>/.net"rc and $'…' give the same word), one segment a line, and in a segment whose
+  # program does not pass, the value (its quotes dropped, as the words have none; each blank as a blank or as \ and a
+  # blank, as the last reading keeps an escaped one) followed by / is the home folder, the path up to the next blank.
+  # Two words that spell the value between them (cat /x/a b/.netrc) are refused too, and a message is not told from a
+  # path there: on such a machine a commit message that spells a place with the home folder's full value is refused.
+  # Cost: one more reading of the words, only when the text holds /PLACE after a character other than ~ and a home
+  # folder's value holds a blank or a quote; each step below cuts a line once.
+  x= gr_y=
   for p in $gr_fp; do
-    [ -z "$gr_why" ] || break
     case $p in .env|environ) continue;; esac
-    case $GR_RAW in *[!~]/"$p"*) ;; *) continue;; esac
+    case $v in *[!~]/"$p"*) x=1; break;; esac
+  done
+  if [ -n "$x" ] && [ -z "$gr_why" ]; then
     gr_cp_phys
-    gr_msg=
     IFS=$NL
-    for h in $gr_hs $gr_ph; do
+    for h in $gr_hs $gr_ph; do case $h in *[[:space:]\'\"]*) gr_y=1;; esac; done
+    IFS=$gr_ifs
+  fi
+  if [ -n "$gr_y" ]; then
+    gr_msg=
+    x=$GR_CMD c=${cmd-}
+    norm_cmd "$GR_RAW"; GR_CMD=$cmd GR_WREAD=; cmd=$c
+    gr_words; W=$GR_WORDS; GR_CMD=$x GR_WREAD= GR_WORDS=
+    IFS=$NL
+    for gr_l in $W; do
       IFS=$gr_ifs
-      case $h in *[[:space:]\'\"]*) ;; *) continue;; esac
-      gr_cp_esc "$h"
-      c='\ '; t=${h// /$c}
-      for x in "$h" "$t" "$gr_e"; do
-        r=$GR_RAW
+      ok=; for p in $gr_fp; do case $gr_l in *"$p"*) ok=1; break;; esac; done
+      [ -n "$ok" ] || continue
+      gr_cp_verb "$gr_l"
+      [ -z "$gr_ok" ] || continue
+      IFS=$NL
+      for h in $gr_hs $gr_ph; do
+        IFS=$gr_ifs
+        case $h in *[[:space:]\'\"]*) ;; *) continue;; esac
+        h=${h//[\"\']/}; gr_z=${h%%" "*}; r=$gr_l   # kit-lint: ok (the value of HOME: short)
         while :; do
           [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
-          t=${r#*"$x"/}
+          t=${r#*"$gr_z"}
           [ "$t" != "$r" ] || break
-          c=${r%"$x/$t"}; r=$t
-          c=${c##*[\;\&\|\(\)\`]}; c=${c##*\\n}
-          gr_cp_verb "$c"
-          [ -z "$gr_ok" ] || continue
-          gr_cp_rest "${t%%[[:space:]\"\'\;\|\&\(\)\<\>\`,]*}"
-          [ -z "$gr_why" ] || break 4
+          r=$t c=$h
+          # The rest of the value, piece by piece: a blank (after a backslash or not), then the piece.
+          while case $c in *" "*) true;; *) false;; esac; do
+            c=${c#*" "}; t=${t#\\}
+            case $t in " ${c%%" "*}"*) t=${t#" ${c%%" "*}"};; *) c=; t=; break;; esac
+          done
+          case $t in /*) ;; *) continue;; esac
+          gr_cp_rest "${t%%[[:space:]]*}"
+          [ -z "$gr_why" ] || break 3
         done
       done
     done
-    break
-  done
+  fi
   IFS=$gr_ifs
   [ -z "$gr_why" ] || block "$gr_why"
   case $gr_f in *f*) ;; *) set +f;; esac
