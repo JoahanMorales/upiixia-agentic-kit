@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797958335
+Updated: 1797958351
 AVAILABLE: (86; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (16; last 12) ... UAK-397 UAK-400 UAK-403 UAK-429 UAK-431 UAK-435 UAK-436 UAK-442 UAK-449 UAK-461 UAK-470 UAK-484 
 BLOCKED: -
@@ -32,16 +32,16 @@ UAK-453 | REVIEW | kit-a114 | until 1798038920
 UAK-456 | REVIEW | kit-a115 | until 1798016493
 UAK-461 | CLAIMED | codex-mac | until 1797967005
 UAK-462 | REVIEW | kit-a120 | until 1798025269
-UAK-470 | CLAIMED | codex-mac | until 1797971639
+UAK-470 | CLAIMED | codex-mac | until 1797972751
 UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797952605 | UAK-461 | Run the shared path warning in lint and plan --check before a code map exists. Use UAK_SHARED_RES, normalized paths and the existing owner overlap logic. |
 - 1797952626 | UAK-353 | Scope attribution advice to local agents, distinguish editor and CLI settings and leave the guard and hooks unchanged. | Why: The official Git documentatio
 - 1797953727 | deadline abandoned/UAK-376.rejected/1797949216 | ABANDONED | UAK-376 abandoned: owner kit-a97 not seen for 106 min; Claim kept, nothing released.
 - 1797953887 | UAK-435 | Queue a full rerun with the same suite, fixture isolation and a smaller concurrent workload. Keep all logs. | Why: The lock cleared and the cache updated. 
 - 1797957979 | deadline abandoned/UAK-453.rejected/1797953629 | ABANDONED | UAK-453 abandoned: owner kit-a114 not seen for 90 min; Claim kept, nothing released.
+- 1797958351 | UAK-470 | Run a single serial case after the five previous suites. Require PASS before retrying the whole package. | Why: Other suites were active during both sample
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

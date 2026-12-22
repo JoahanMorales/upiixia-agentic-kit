@@ -467,3 +467,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797953727 | deadline abandoned/UAK-376.rejected/1797949216 | ABANDONED | UAK-376 abandoned: owner kit-a97 not seen for 106 min; Claim kept, nothing released.
 - 1797953887 | UAK-435 | Queue a full rerun with the same suite, fixture isolation and a smaller concurrent workload. Keep all logs. | Why: The lock cleared and the cache updated. Only the elapsed time exceeded the local assertion. This task changes agent instructions, not the cache.
 - 1797957979 | deadline abandoned/UAK-453.rejected/1797953629 | ABANDONED | UAK-453 abandoned: owner kit-a114 not seen for 90 min; Claim kept, nothing released.
+- 1797958351 | UAK-470 | Run a single serial case after the five previous suites. Require PASS before retrying the whole package. | Why: Other suites were active during both samples. No change to the measured implementation or threshold is in scope.
