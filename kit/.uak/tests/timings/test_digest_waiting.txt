@@ -1,5 +1,5 @@
-# measured 2026-12-22 50962723866
-# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 13.3 s (50962723866), windows 88.7 s (50962723866); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (37)
-# Four fixtures, about 14 digest calls, 55 empty commits, 300 records.
-ci 37
-windows 111
+# measured 2026-12-22 50962723866 (11 cases: linux 13.3 s, windows 88.7 s); round 2 added three cases, not measured in CI yet
+# rule until a run measures them: linux, local seconds x 1.25 (57 s alone on the shared Jetson, load 6: 72); windows, an estimate (the 14 cases cost 4.3 times the 11 here: 88.7 x 2.7 = 240)
+# Five fixtures, about 20 digest calls, 55 empty commits, 300 records, 15 worktrees, 5 integrate and 3 wt rm calls.
+ci 72
+windows 240
