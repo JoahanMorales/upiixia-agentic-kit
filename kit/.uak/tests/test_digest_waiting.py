@@ -82,74 +82,122 @@ def tasks(n):
     return {"HACK-%03d" % i: "src/t%02d/" % i for i in range(1, n + 1)}
 
 
+def approval(tid, sha, verdict="approve", eol="\n"):
+    return ("ID: %s\nSHA: %s\nVerdict: %s\nReviewer: agent-2\nReviewed: 1000100\n" % (tid, sha, verdict)).replace("\n", eol)
+
+
 def fixture(r):
-    """HACK-001 approved, HACK-002 in the human queue, HACK-003 claimed and frozen, HACK-004 in REVIEW and merged on main by
-    hand, two direct commits on main, HACK-005 integrated with a clean worktree; and what must NOT be listed: HACK-006
-    integrated by a merge commit its record names, HACK-007 integrated with a dirty worktree, HACK-008 Freeze-Allowed in the
-    backlog, HACK-009 claimed with a branch that has no commit of its own and allowed by a human."""
+    """What must be listed, and next to each what must not:
+    approved    HACK-001 (its review file with CRLF); not HACK-018 (approved at an older commit), HACK-019 (rejected),
+                HACK-017 (CANCELLED, a forged second State line says REVIEW), `bad id-001` (a file name that is no ID)
+    human queue HACK-002; not HACK-006 (INTEGRATED, a stale queue entry), HACK-019 (its entry says RETURNED, not HUMAN)
+    frozen      HACK-003 (CLAIMED), HACK-011 (BLOCKED); not HACK-008 (the first Freeze-Allowed of its section says yes; the
+                section of HACK-003 says no and then yes), HACK-009 and others (a line of ALLOW.md), HACK-012 (AVAILABLE)
+    on the base HACK-004 (REVIEW, Task-Tip, no branch ref), HACK-010 (AVAILABLE, a local branch), HACK-013 (CLAIMED, the
+                remote branch), HACK-014 (REVIEW, its Task-Tip fast-forwarded onto main); not HACK-003 (its branch is at
+                main's tip: no commit of its own), HACK-015 (its branch is at its Task-Base), HACK-011 (BLOCKED),
+                HACK-009 (claimed a moment ago)
+    commits     main: root, A and B (direct), C (HACK-014's), then five merges by hand: HACK-004 (2 commits), HACK-006 (1,
+                its record names the merge), HACK-010 (1), HACK-013 (1), a hotfix of no task (1). 15 commits; A, B, the
+                hotfix and its merge belong to no task
+    worktrees   HACK-005 (clean); not HACK-007 (an untracked file), HACK-003 (not integrated), HACK-006 (a folder of the same length that is not MAIN-wt), HACK-016 (upper case folder), OLD-12 (wt rm takes no such ID)"""
     if "f" in STATE:
         return STATE["f"]
-    f = r.fixture("waiting", paths=tasks(9), count=1)
+    f = r.fixture("waiting", paths=tasks(19), count=1)
     f.claim(0, "HACK-009")
     seed, clone = f.seed, f.clones[0]
-    r.g(seed, "checkout", "-q", "-b", "feat/hack-004")
-    commit(r, seed, "src/t04/a.txt", "four: a")
-    tip4 = commit(r, seed, "src/t04/b.txt", "four: b")
-    r.g(seed, "checkout", "-q", "-b", "feat/hack-006", "main")
-    tip6 = commit(r, seed, "src/t06/a.txt", "six: a")
+    root = r.g(seed, "rev-parse", "HEAD").stdout.strip()
+    tips = {}
+    for name, files in (("feat/hack-004", 2), ("feat/hack-006", 1), ("feat/hack-010", 1), ("feat/hack-013", 1), ("hotfix", 1)):
+        r.g(seed, "checkout", "-q", "-b", name, root)
+        for i in range(files):
+            tips[name] = commit(r, seed, "src/%s/%d.txt" % (name.replace("/", "-"), i), "%s: %d" % (name, i))
     r.g(seed, "checkout", "-q", "main")
     project = (seed / ".uak/PROJECT.md").read_text(encoding="utf-8") + "Freeze-Epoch: 1000300\n"
-    backlog = (seed / ".uak/TASKS.md").read_text(encoding="utf-8").replace(
-        "- **Paths:** src/t08/", "- **Paths:** src/t08/\n- **Freeze-Allowed:** yes")
+    backlog = (seed / ".uak/TASKS.md").read_text(encoding="utf-8")
+    for old, new in (("- **Paths:** src/t08/", "- **Paths:** src/t08/\n- **Freeze-Allowed:** yes\n- **Freeze-Allowed:** no"),
+                     ("- **Paths:** src/t03/", "- **Paths:** src/t03/\n- **Freeze-Allowed:** no\n- **Freeze-Allowed:** yes")):
+        expect(old in backlog, "the fixture's backlog changed: " + old)
+        backlog = backlog.replace(old, new)
     (seed / ".uak/TASKS.md").write_text(backlog, encoding="utf-8")
     commit(r, seed, ".uak/PROJECT.md", "direct: the freeze", project)
     commit(r, seed, "notes.txt", "direct: notes")
-    r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by hand", "feat/hack-004")
-    r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by the gate", "feat/hack-006")
-    merge6 = r.g(seed, "rev-parse", "HEAD").stdout.strip()
-    r.g(seed, "push", "-q", "origin", "main", "feat/hack-004", "feat/hack-006")
+    tips["ff"] = commit(r, seed, "src/t14/a.txt", "fourteen, fast-forwarded")
+    merges = {}
+    for name in ("feat/hack-004", "feat/hack-006", "feat/hack-010", "feat/hack-013", "hotfix"):
+        r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by hand: " + name, name)
+        merges[name] = r.g(seed, "rev-parse", "HEAD").stdout.strip()
+    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013")
     r.g(clone, "fetch", "-q", "origin")
-    for tid, dirty in (("HACK-005", False), ("HACK-007", True)):
-        wt = f.base / "agent-1-wt" / tid.lower()
-        r.g(clone, "worktree", "add", "-q", "-b", "feat/" + tid.lower(), wt, "origin/main")
-        if dirty:
-            (wt / "left-over.txt").write_text("not committed\n", encoding="utf-8")
-    sha = "a" * 40
+    r.g(clone, "branch", "feat/hack-010", tips["feat/hack-010"])
+    r.g(clone, "branch", "feat/hack-015", tips["feat/hack-006"])
+    wts = f.base / "agent-1-wt"
+    for path, how in ((wts / "hack-005", ["-b", "feat/hack-005"]), (wts / "hack-007", ["-b", "feat/hack-007"]),
+                      (wts / "hack-003", ["-b", "feat/hack-003"]), (f.base / "other-root" / "hack-006", ["--detach"]),
+                      (wts / "HACK-016", ["--detach"]), (wts / "old-12", ["--detach"])):
+        r.g(clone, "worktree", "add", "-q", *how, path, "origin/main")
+    (wts / "hack-007" / "left-over.txt").write_text("not committed\n", encoding="utf-8")
+    sha, old = "a" * 40, "d" * 40
     put = {
         "tasks/HACK-001.md": record("HACK-001", "REVIEW", Owner="agent-1" + ESC + "]0;pwn\x07", Branch="feat/hack-001", Task_Tip=sha,
                                     Updated="1000000", PR="https://example.invalid/pull/1", Next="wait"),
-        "reviews/HACK-001.md": "ID: HACK-001\nSHA: %s\nVerdict: approve\nReviewer: agent-2\nReviewed: 1000100\n" % sha,
+        "reviews/HACK-001.md": approval("HACK-001", sha, eol="\r\n"),
         "tasks/HACK-002.md": record("HACK-002", "REVIEW", Owner="agent-1", Branch="feat/hack-002", Task_Tip=sha, Updated="1000000", Next="wait"),
-        "reviews/HACK-002.md": "ID: HACK-002\nSHA: %s\nVerdict: approve\nReviewer: agent-2\nReviewed: 1000100\n" % sha,
+        "reviews/HACK-002.md": approval("HACK-002", sha),
         "queue/HACK-002.md": "ID: HACK-002\nState: HUMAN\nOwner: agent-1\nUpdated: 1000200\nReason: Smoke red" + ESC + "[31m: exit 2\x07 \u202egnp\n",
-        "tasks/HACK-003.md": record("HACK-003", "CLAIMED", Owner="agent-3", Branch="feat/hack-003", Next="build"),
-        "tasks/HACK-004.md": record("HACK-004", "REVIEW", Owner="agent-4", Branch="feat/hack-004", Task_Tip=tip4, Updated="1000000", Next="wait"),
+        "tasks/HACK-003.md": record("HACK-003", "CLAIMED", Owner="agent-3", Branch="feat/hack-003", Task_Base=root, Next="build"),
+        "tasks/HACK-004.md": record("HACK-004", "REVIEW", Owner="agent-4", Branch="feat/hack-004", Task_Tip=tips["feat/hack-004"],
+                                    Task_Base=root, Updated="1000000", Next="wait"),
         "tasks/HACK-005.md": record("HACK-005", "INTEGRATED", Owner="agent-5", Branch="feat/hack-005"),
-        "tasks/HACK-006.md": record("HACK-006", "INTEGRATED", Owner="agent-6", Branch="feat/hack-006", Task_Tip=tip6, Merge_Commit=merge6),
+        "tasks/HACK-006.md": record("HACK-006", "INTEGRATED", Owner="agent-6", Branch="feat/hack-006", Task_Tip=tips["feat/hack-006"],
+                                    Merge_Commit=merges["feat/hack-006"]),
+        "queue/HACK-006.md": "ID: HACK-006\nState: HUMAN\nOwner: agent-6\nUpdated: 1000200\nReason: stale\n",
         "tasks/HACK-007.md": record("HACK-007", "INTEGRATED", Owner="agent-7", Branch="feat/hack-007"),
         "tasks/HACK-008.md": record("HACK-008", "CLAIMED", Owner="agent-8", Branch="feat/hack-008", Next="build"),
-        "backlog/ALLOW.md": "# Freeze exceptions (uak allow)\n\n- HACK-001 | 1000350 | ana | demo fix\n- HACK-002 | 1000350 | ana | demo fix\n"
-                            "- HACK-009 | 1000350 | ana | demo fix\n",
+        "tasks/HACK-010.md": record("HACK-010", "AVAILABLE", Branch="feat/hack-010", Task_Base=root),
+        "tasks/HACK-011.md": record("HACK-011", "BLOCKED", Owner="agent-2", Branch="feat/hack-010", Task_Base=root, Next="blocked"),
+        "tasks/HACK-012.md": record("HACK-012", "AVAILABLE"),
+        "tasks/HACK-013.md": record("HACK-013", "CLAIMED", Owner="agent-2", Branch="feat/hack-013", Task_Base=root, Next="build"),
+        "tasks/HACK-014.md": record("HACK-014", "REVIEW", Owner="agent-2", Task_Tip=tips["ff"], Task_Base=root, Updated="1000000", Next="wait"),
+        "tasks/HACK-015.md": record("HACK-015", "CLAIMED", Owner="agent-2", Branch="feat/hack-015", Task_Base=tips["feat/hack-006"], Next="build"),
+        "tasks/HACK-016.md": record("HACK-016", "INTEGRATED", Owner="agent-2"),
+        "tasks/HACK-017.md": record("HACK-017", "CANCELLED", Note="x", State="REVIEW", Task_Tip=sha),
+        "reviews/HACK-017.md": approval("HACK-017", sha),
+        "tasks/HACK-018.md": record("HACK-018", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
+        "reviews/HACK-018.md": approval("HACK-018", old),
+        "tasks/HACK-019.md": record("HACK-019", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
+        "reviews/HACK-019.md": approval("HACK-019", sha, verdict="reject"),
+        "queue/HACK-019.md": "ID: HACK-019\nState: RETURNED\nOwner: agent-2\nUpdated: 1000200\nReason: the train left it\n",
+        "tasks/OLD-12.md": record("OLD-12", "INTEGRATED", Owner="agent-2"),
+        "tasks/bad id-001.md": record("bad id-001", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
+        "reviews/bad id-001.md": approval("bad id-001", sha),
+        "backlog/ALLOW.md": "# Freeze exceptions (uak allow)\n\n" + "".join(
+            "- HACK-%03d | 1000350 | ana | demo fix\n" % i for i in (1, 2, 9, 15, 18, 19)),
     }
     push_claims(r, f, put)
-    STATE["f"], STATE["tip4"] = f, tip4
+    STATE["f"], STATE["tips"] = f, tips
     STATE["out"] = digest(r, f)
     return f
 
 
+FROZEN = "%s (%s): the freeze blocks uak merge %s; a human allows it: UAK_HUMAN=NAME bash .uak/bin/uak allow %s --reason TEXT"
+ON_BASE = "%s (%s): its tip %s is already on origin/main; record it: bash .uak/bin/uak integrate %s"
 L1 = "HACK-001 is approved and not merged (owner agent-1?]0;pwn?): bash .uak/bin/uak merge HACK-001"
 L2 = ("HACK-002 is in the human queue: Smoke red?[31m: exit 2? ?gnp · if its pull request is fine, merge it on the forge, "
       "then record it: bash .uak/bin/uak integrate HACK-002")
-L3 = "HACK-003 (CLAIMED): the freeze blocks uak merge HACK-003; a human allows it: UAK_HUMAN=NAME bash .uak/bin/uak allow HACK-003 --reason TEXT"
-L4 = "HACK-004 (REVIEW): its tip %s is already on origin/main; record it: bash .uak/bin/uak integrate HACK-004"
-L5 = ("2 of the 8 commits on origin/main (as fetched here) belong to no task (no record names them as Merge-Commit and no merge "
+L3 = [FROZEN % (t, s, t, t) for t, s in (("HACK-003", "CLAIMED"), ("HACK-011", "BLOCKED"))]
+L5 = ("4 of the 15 commits on origin/main (as fetched here) belong to no task (no record names them as Merge-Commit and no merge "
       "of a task brought them in). New work starts with: bash .uak/bin/wt new ID")
 L6 = "HACK-005 is integrated and its worktree has no uncommitted change; remove it: bash .uak/bin/wt rm HACK-005"
 
 
 def want(r):
     fixture(r)
-    return [L1, L2, L3, L4 % STATE["tip4"][:7], L5, L6]
+    tips = STATE["tips"]
+    STATE["l4"] = [ON_BASE % (t, s, tips[k][:7], t) for t, s, k in (
+        ("HACK-004", "REVIEW", "feat/hack-004"), ("HACK-010", "AVAILABLE", "feat/hack-010"), ("HACK-013", "CLAIMED", "feat/hack-013"),
+        ("HACK-014", "REVIEW", "ff"))]
+    return [L1, L2] + L3 + STATE["l4"] + [L5, L6]
 
 
 def once(r, line):
@@ -163,51 +211,60 @@ def approved_unmerged_is_listed_first(r):
     expect(all_lines[:1] and all_lines[0].startswith("Human digest | epoch "), "the title stays the first line:\n" + out)
     expect(all_lines[1:3] == [HEAD, L1], "the section opens the digest and the approved task is its first line:\n" + out)
     expect(block(out) == lines, "each line once, in the order of the plan.\nexpected:\n%s\ngot:\n%s" % ("\n".join(lines), out))
-    return "6 lines in order, the approved task first"
+    expect(out.count("is approved and not merged") == 1,
+           "only an approval of the handed-in commit, of a task still open, in a record whose name is an ID:\n" + out)
+    return "%d lines in order, the approved task first" % len(lines)
 
 
 def the_human_queue_is_listed(r):
     want(r)
     once(r, L2)
     out = STATE["out"]
-    expect("HACK-002 is approved" not in out, "a task in the human queue is listed once, by its queue entry:\n" + out)
+    expect(out.count("is in the human queue") == 1, "one entry: a task in the queue is not also 'approved', an integrated one is done:\n" + out)
     return "the reason is printed, the command is integrate"
 
 
 def freeze_blocked_tasks_are_listed(r):
     want(r)
-    once(r, L3)
+    for line in L3:
+        once(r, line)
     out = STATE["out"]
-    for tid, why in (("HACK-008", "Freeze-Allowed: yes in the backlog"), ("HACK-009", "a line of ALLOW.md"), ("HACK-001", "a line of ALLOW.md")):
-        expect("the freeze blocks uak merge " + tid not in out, "%s passes the freeze (%s) and is not listed as blocked:\n%s" % (tid, why, out))
-    before = digest(r, fixture(r), now="1000200")
-    expect("the freeze blocks" not in before, "before the freeze no task is blocked by it:\n" + before)
-    return "only the task with no exception, and only after the freeze"
+    expect(out.count("the freeze blocks") == 2, "only tasks in flight with no exception (not Freeze-Allowed, not in ALLOW.md, not "
+           "AVAILABLE, not already on main):\n" + out)
+    f = fixture(r)
+    before = digest(r, f, now="1000200")
+    expect("the freeze blocks" not in before and L1 in before, "before the freeze no task is blocked by it:\n" + before)
+    push_claims(r, f, {"backlog/FREEZE.md": "# Freeze moved (uak allow --until)\n\n- 1000900 | ana | one more hour\n"})
+    moved = digest(r, f)
+    expect("the freeze blocks" not in moved and L1 in moved, "a human moved the freeze past now: no task is blocked:\n" + moved)
+    push_claims(r, f, {"backlog/FREEZE.md": "# Freeze moved (uak allow --until)\n\n- 1000900 | ana | one more hour\n- 1000350 | ana | no\n"})
+    again = digest(r, f)
+    expect(block(again) == want(r), "the moved freeze is over: the same section as before:\n" + again)
+    return "CLAIMED and BLOCKED with no exception, only after the freeze, not while a human moved it"
 
 
 def a_branch_on_main_is_named_with_integrate(r):
-    lines = want(r)
-    once(r, lines[3])
+    want(r)
+    for line in STATE["l4"]:
+        once(r, line)
     out = STATE["out"]
-    expect("integrate HACK-009" not in out and "integrate HACK-003" not in out,
-           "a claimed task whose branch has no commit of its own (or no branch) is not said to be on main:\n" + out)
-    expect("the freeze blocks uak merge HACK-004" not in out, "a task already on main is listed once, with integrate:\n" + out)
-    return "REVIEW and merged by hand: integrate"
+    expect(out.count("is already on origin/main") == 4, "a branch with no commit of its own (at main's tip, at its Task-Base, "
+           "claimed a moment ago) and a BLOCKED task are not said to be on main:\n" + out)
+    return "REVIEW by Task-Tip (merged and fast-forwarded), AVAILABLE by a local branch, CLAIMED by the remote branch"
 
 
 def commits_outside_tasks_are_counted(r):
     want(r)
     once(r, L5)
-    return "2 direct commits of 8; the root, the hand merge of an open task and a recorded merge with its branch are not counted"
+    return "4 of 15: two direct commits, a hotfix and its merge; not the root, the tasks' commits or the merges that brought them"
 
 
 def clean_integrated_worktrees_are_listed(r):
     want(r)
     once(r, L6)
     out = STATE["out"]
-    expect("wt rm HACK-007" not in out, "a worktree with an uncommitted file is not offered for removal:\n" + out)
-    expect("wt rm HACK-006" not in out and "wt rm HACK-009" not in out, "only worktrees that exist, of integrated tasks:\n" + out)
-    return "the clean one only"
+    expect(out.count("bash .uak/bin/wt rm ") == 1, "only a clean worktree of an integrated task, where wt rm ID finds it:\n" + out)
+    return "the clean one only, of six worktrees"
 
 
 def text_from_records_is_printed_clean(r):
@@ -231,15 +288,21 @@ def nothing_is_written_and_no_forge_is_called(r):
     def snapshot():
         refs = r.g(f.remote, "for-each-ref", "--format=%(refname) %(objectname)").stdout
         local = r.g(f.clones[0], "for-each-ref", "--format=%(refname) %(objectname)").stdout
-        status = "".join(r.g(d, "status", "--porcelain").stdout for d in [f.worktrees[0], f.base / "agent-1-wt" / "hack-005"])
-        return refs, local, status
+        return refs, local, r.g(f.worktrees[0], "status", "--porcelain").stdout
 
     before = snapshot()
+    # A tracked file touched and not changed: a plain `git status` there would write the index again.
+    wt = f.base / "agent-1-wt" / "hack-005"
+    stamp = time.time() - 7200
+    os.utime(wt / "notes.txt", (stamp, stamp))
+    index = Path(r.g(wt, "rev-parse", "--absolute-git-dir").stdout.strip()) / "index"
+    index_before = index.read_bytes()
     out = digest(r, f, extra={"PATH": shim.as_posix() + os.pathsep + r.env.get("PATH", os.environ.get("PATH", ""))})
     expect(block(out) == want(r), "the same section with the forge tools replaced:\n" + out)
     expect(not marker.exists(), "the digest called a forge tool: " + (marker.read_text() if marker.exists() else ""))
     expect(snapshot() == before, "the digest changed a ref or a file:\nbefore %r\nafter %r" % (before, snapshot()))
-    return "no gh, glab or curl; the remote's refs, the clone's refs and two worktrees unchanged"
+    expect(index.read_bytes() == index_before, "the digest wrote the index of the worktree it looked at")
+    return "no gh, glab or curl; the remote's refs, the clone's refs, a worktree and an index unchanged"
 
 
 def nothing_waiting_prints_nothing_new(r):
@@ -249,7 +312,12 @@ def nothing_waiting_prints_nothing_new(r):
     for word in (HEAD, "approved and not merged", "human queue", "the freeze blocks", "is already on", "belong to no task", "wt rm"):
         expect(word not in out, "nothing waits, yet the digest says %r:\n%s" % (word, out))
     expect(out.splitlines()[0].startswith("Human digest | epoch ") and "Rule: " in out, "the digest itself is printed:\n" + out)
-    return "one claim, one root commit: not a word"
+    (f.worktrees[0] / ".uak/bin/lib/untrusted.sh").unlink()
+    out = digest(r, f)
+    lines = [l for l in out.splitlines() if l.startswith(HEAD[:-1])]
+    expect(len(lines) == 1 and "not read (" in lines[0] and "untrusted.sh is missing: bash .uak/bin/doctor)" in lines[0] and "Rule: " in out,
+           "without the kit's cleaner the section says it was not read, and the digest goes on:\n" + out)
+    return "one claim, one root commit: not a word; without the cleaner: one line that says so"
 
 
 def at_most_15_lines(r):

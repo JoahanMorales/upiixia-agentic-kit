@@ -1,3 +1,4 @@
-# UAK-453: estimate, not measured on CI yet. Four fixtures, about 14 digest calls, 55 empty commits, 300 records.
-ci 60
-windows 240
+# UAK-453: Linux measured locally 29.0 s (x 1.25, rounded up); Windows is an estimate, not measured on CI yet.
+# Four fixtures, about 14 digest calls, 55 empty commits, 300 records.
+ci 37
+windows 180
