@@ -56,13 +56,28 @@ run_wizard() { # TARGET [--no-open]: replaces this process on success
 # exception read, on every system. So a finding a human already allowed on claims is listed here although the project's
 # CI (the same scan after a checkout, with the fetch) passes it: the output says so wherever the scan found something.
 uc_say() { printf '%s\n' "$*"; }
-uc_kill() { # uc_kill PID: stop a step and every program it started (its process group), or its shell alone where there is no group
-  [ -n "$1" ] || return 0
-  if [ -n "$uc_grp" ]; then kill -- "-$1" 2>/dev/null || kill "$1" 2>/dev/null || true
-  else kill "$1" 2>/dev/null || true; fi
+# Git Bash: no process group is asked for (`set -m` and a kill of a group are not the same thing for a native git.exe
+# there): the step's shell alone is stopped, and a program it started ends by itself.
+uc_grp=yes; case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) uc_grp=;; esac
+uc_kill() { # uc_kill PID [SIGNAL]: signal (TERM) a step and every program it started (its process group), or its shell alone where there is no group
+  # Never a group named by an empty word, 0 or 1: `kill -- -1` is every process of the user, `-0` the installer's own group.
+  case "$1" in ''|0|1|*[!0-9]*) return 0;; esac
+  if [ -n "$uc_grp" ]; then kill -s "${2:-TERM}" -- "-$1" 2>/dev/null || kill -s "${2:-TERM}" "$1" 2>/dev/null || true
+  else kill -s "${2:-TERM}" "$1" 2>/dev/null || true; fi
+}
+uc_alive() { # uc_alive PID: the step, or a program of its group, still runs
+  case "$1" in ''|0|1|*[!0-9]*) return 1;; esac
+  if [ -n "$uc_grp" ]; then kill -0 -- "-$1" 2>/dev/null || kill -0 "$1" 2>/dev/null
+  else kill -0 "$1" 2>/dev/null; fi
+}
+uc_end() { # uc_end PID: TERM, at most 10 s for it to end, then KILL (status 1): a program that ignores TERM keeps nobody for ever
+  uc_kill "$1"; _e=0
+  while uc_alive "$1" && [ "$_e" -lt 10 ]; do sleep 1; _e=$((_e + 1)); done
+  ! uc_alive "$1" || { uc_kill "$1" KILL; return 1; }
 }
 uc_stop() { # the installer is stopped while a step runs: the step too, and nothing of it stays
-  uc_kill "$uc_pid"; uc_kill "$uc_dog"
+  uc_kill "$uc_dog"
+  uc_end "$uc_pid" || printf '%s\n' "install.sh: a check of the update did not end within 10 s of the stop and was killed" >&2
   rm -rf "$uc_tmp"
   exit 143
 }
@@ -76,7 +91,7 @@ uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded;
   uc_pid=$!
   # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over.
   (_i=0; while [ "$_i" -lt "$uc_n" ] && kill -0 "$uc_pid" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
-   if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; uc_kill "$uc_pid"; fi) > /dev/null 2>&1 < /dev/null &
+   if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; uc_end "$uc_pid" || true; fi) > /dev/null 2>&1 < /dev/null &
   uc_dog=$!
   [ -z "$uc_grp" ] || set +m
   wait "$uc_pid" 2>/dev/null && uc_rc=0 || uc_rc=$?
@@ -112,9 +127,6 @@ update_check() { # update_check DIR
   uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
   case "$uc_n" in ''|*[!0-9]*|0*|???????*) uc_n=300;; esac
   uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=
-  # Git Bash: no process group is asked for (`set -m` and a kill of a group are not the same thing for a native git.exe
-  # there): the step's shell alone is stopped, as before, and a program it started ends by itself.
-  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) uc_grp=;; *) uc_grp=yes;; esac
   uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
     uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
   trap uc_stop INT TERM HUP
@@ -177,6 +189,9 @@ fi
 # own check", which belongs to an adoption. It runs in the background so that a stop reaches it at once (a shell runs its
 # trap only after a foreground command ends): TERM and INT are passed on as TERM (a background command ignores INT;
 # lib/adopt.sh ends the same way on both), HUP as HUP. A first adoption, and --help, are lib/adopt.sh's alone, as before.
+# After the signal passed on, lib/adopt.sh has 10 s to end as it chooses to. Then it and every program it started (its
+# process group: it is launched under `set -m`, as the steps above; its shell alone on Git Bash) get KILL, one line says
+# so, and the installer ends with the status of the signal it was stopped by: a child that ignores TERM keeps nobody.
 if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   adopt_nc= adopt_skip=
   for a in "$@"; do
@@ -191,14 +206,28 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   done
 fi
 if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
-  adopt_pid=
-  trap '[ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' INT TERM
-  trap '[ -z "$adopt_pid" ] || kill -HUP "$adopt_pid" 2>/dev/null || true' HUP
+  adopt_pid= adopt_sig= adopt_i=0
+  trap 'adopt_sig=143; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' TERM
+  trap 'adopt_sig=130; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' INT
+  trap 'adopt_sig=129; [ -z "$adopt_pid" ] || kill -HUP "$adopt_pid" 2>/dev/null || true' HUP
+  [ -z "$uc_grp" ] || set -m
   bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
   adopt_pid=$!
+  [ -z "$uc_grp" ] || set +m
   adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?
-  # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code
-  while kill -0 "$adopt_pid" 2>/dev/null; do adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?; done
+  # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code;
+  # once a stop was passed on, for at most 10 s (counted here, a second at a time: bash 3.2 has no wait with a bound)
+  while kill -0 "$adopt_pid" 2>/dev/null; do
+    if [ -z "$adopt_sig" ]; then adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?; continue; fi
+    if [ "$adopt_i" -ge 10 ]; then
+      uc_kill "$adopt_pid" KILL; wait "$adopt_pid" 2>/dev/null || true
+      printf '%s\n' "install.sh: the update of the adopted project did not end within 10 s of the stop and was killed (lib/adopt.sh and what it started); nothing was checked" >&2
+      exit "$adopt_sig"
+    fi
+    sleep 1; adopt_i=$((adopt_i + 1))
+  done
+  # its own exit code after a stop (127: it was read above already)
+  if [ -n "$adopt_sig" ]; then adopt_w=0; wait "$adopt_pid" 2>/dev/null || adopt_w=$?; [ "$adopt_w" = 127 ] || adopt_rc=$adopt_w; fi
   trap - INT TERM HUP
   [ "$adopt_rc" = 0 ] || exit "$adopt_rc"
   if [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && adopt_dir=$(cd "$adopt_tg" 2>/dev/null && pwd); then

@@ -743,16 +743,42 @@ def the_watchdog_ends_with_its_step(r):
     out, tmp = run(r, root, d, "--update", env={"UAK_TEST_QUICK": "1"})
     ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "args="], capture_output=True, text=True, errors="replace").stdout
     expect(out.returncode == 0 and "UPDATE CHECK: PASS" in out.stdout, "the update ran its checks: " + out.stdout[-500:] + out.stderr[-300:])
-    left = [ln.strip()[:200] for ln in ps.splitlines() if "install.sh" in ln and "watchdog" in ln]
+    left = [ln.strip()[:200] for ln in ps.splitlines() if str(root / "install.sh") in ln and "watchdog" in ln]
     expect(not left, "a watchdog is left right after the installer ended: %s" % left[:3])
     return "no process of the installer left when it ends"
+
+
+def a_group_is_never_named_by_nothing_0_or_1(r):
+    """`kill -- -1` is every process of the user and `kill -- -0` the installer's own group: the installer's functions that
+    signal a group are called here with such words, and with a real number, with `kill` replaced by a function that only
+    writes down what it was asked (nothing is signalled by this row)."""
+    if WINDOWS:
+        return "SKIP: no process group is asked for on Git Bash"
+    inst = (r.package.parent / "install.sh").read_text(encoding="utf-8")
+    block = inst.split("# uak-region:begin update-preview", 1)[1].split("uc_stop() {", 1)[0]
+    expect("uc_kill() {" in block and "uc_end() {" in block, "install.sh has uc_kill and uc_end before uc_stop")
+    log = r.scratch / "kill-asked.txt"
+    script = r.scratch / "kill-guard.sh"
+    script.write_text("kill() { printf '%s\\n' \"$*\" >> \"$LOG\"; return 1; }\nsleep() { :; }\n" + block +
+                      "\nfor w in '' 0 1 -1 12x ' 7' '1 2'; do uc_kill \"$w\"; uc_kill \"$w\" KILL; uc_alive \"$w\" && echo ALIVE; uc_end \"$w\"; done\n"
+                      "printf 'guarded\\n' >> \"$LOG\"\nuc_kill 4242 KILL\nuc_kill 4243\n", encoding="utf-8", newline="\n")
+    e = r.env.copy()
+    e["LOG"] = str(log)
+    out = subprocess.run([r.bash, str(script)], capture_output=True, text=True, env=e, timeout=60)
+    asked = log.read_text(encoding="utf-8").splitlines() if log.exists() else []
+    expect(out.returncode == 0 and "guarded" in asked, "the functions ran: %s %s" % (out.returncode, out.stderr[-300:]))
+    expect(asked[:asked.index("guarded")] == [] and "ALIVE" not in out.stdout,
+           "an empty word, 0, 1 or a word that is no number reached kill: %r" % asked[:6])
+    expect(asked[asked.index("guarded") + 1:] == ["-s KILL -- -4242", "-s KILL 4242", "-s TERM -- -4243", "-s TERM 4243"],
+           "a real pid: its group first, then the process alone: %r" % asked)
+    return "no kill for '', 0, 1, -1 or a non-number; the group of a real pid"
 
 
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
          a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
          the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments,
          the_checks_run_from_the_engine_just_placed, an_adoption_that_ignores_the_stop_is_killed,
-         a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step]
+         a_step_that_ignores_the_stop_is_killed, the_watchdog_ends_with_its_step, a_group_is_never_named_by_nothing_0_or_1]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
 ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # round 3 added none
 
