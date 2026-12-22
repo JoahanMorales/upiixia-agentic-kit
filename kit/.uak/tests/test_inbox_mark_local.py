@@ -5,9 +5,19 @@ What was seen (2026-12-16): every `uak inbox --ack` that read a new message was 
 70 of the 1,309 commits of the largest project, each moving the ref that claims, hand-ins and verdicts must win.
 Now the mark lives in `<common git dir>/uak-inbox-read/AGENT`; `uak inbox` writes nothing to claims; the next command
 of that identity that commits to claims carries the mark in its own commit; a mark never moves backwards.
+Amend of 2026-12-22 (after the first review): the mark on claims is also how others see an identity. With every ack
+kept on the machine, an agent that only read its inbox for an hour looked offline and a sibling identity took its
+live claim by handover; a first ack ever that stayed local left a second clone of the identity with no pointer, and it
+hid a broadcast it had never shown. So `inbox --ack` writes the mark to claims (one commit, as before the task) when
+claims holds none of the identity yet or the one there was written more than 20 minutes ago; otherwise it stays local.
+The rows that say "as on main" run the same story on the engine of origin/main (MAIN, from this repository's history)
+and compare. The cases written before the amend start with a mark on claims a few seconds old (Box.prime).
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
 import argparse
+import io
 import os
+import subprocess
+import tarfile
 import tempfile
 import time
 from pathlib import Path
@@ -23,6 +33,12 @@ from test_hack import Runner, expect, resolve_binary
 # write with the removal of the local file after it. Linux and macOS run every case, whole. Each case below is left
 # out on Windows for the reason beside it; `--as-windows` runs the Windows set on any system.
 WINDOWS = os.name == "nt"
+STORY_REASON = ("when an ack is written is arithmetic on UAK_NOW and the Updated line of the mark on claims, in the "
+                "same Bash code on every system, and the story needs two clones, a stepped clock and (for the rows "
+                "compared with main) a second engine: 20 to 40 `uak` calls, more than the file may add on Windows "
+                "(the longest Windows shard is at 79 % of its 80 % limit)")
+# origin/main before this task: the engine the amended rows are compared with.
+MAIN = "2aed5f02a14359433e05eaa0742a8b19b1d345dc"
 NOT_ON_WINDOWS = {
     "an_older_mark_never_overwrites":
         "which mark wins is one comparison of two integers read from two text files, in the same Bash code on every "
@@ -36,6 +52,12 @@ NOT_ON_WINDOWS = {
     "a_new_identity_keeps_its_window_closed_after_a_local_ack":
         "the 6-hour window is arithmetic on UAK_NOW and the mark's numbers: no clock, path or file system of the "
         "machine takes part",
+    "a_reading_agent_keeps_its_claim_as_on_main": STORY_REASON,
+    "the_sender_is_told_what_main_tells": STORY_REASON,
+    "an_ack_is_written_when_the_mark_on_claims_is_old": STORY_REASON,
+    "a_second_clone_shows_what_the_first_never_showed": STORY_REASON,
+    "ten_acks_in_an_hour_are_three_commits": STORY_REASON,
+    "two_clones_never_move_the_mark_backwards": STORY_REASON,
     "offline_inbox_answers_from_the_clone":
         "it costs three unreachable fetches, each with 2 + 4 s of fresh_state's retry sleeps (lib/tx.sh, "
         "`sleep $((net_try * 2))`: the kit has no knob for them), 37 s on Windows; what it decides on is the exit "
@@ -69,26 +91,45 @@ def shim(r):
 class Box:
     """Two machines (two clones), agent-1 on HACK-001; agent-2 writes to it. `uak()` runs one command and counts git."""
 
-    def __init__(self, r, name, messages=2):
+    def __init__(self, r, name, messages=2, prime=True, lease=None):
         self.r = r
         self.f = r.fixture(name, count=2)
         self.log = r.scratch / (name + "-git.log")
         self.clock = 1000000
-        self.f.claim(0, "HACK-001")
+        if lease is None:
+            self.f.claim(0, "HACK-001")
+        else:
+            r.run([r.bash, ".uak/bin/uak", "claim", "HACK-001", "--branch", self.f.branches[0], "--worktree",
+                   self.f.worktrees[0].as_posix(), "--next", "the next exact step"], cwd=self.f.worktrees[0],
+                  env={"UAK_AGENT": "agent-1", "UAK_NOW": str(self.clock), "UAK_REMOTE": "origin", "UAK_HUMAN": "",
+                       "UAK_LEASE_SECONDS": str(lease)})
+        if prime:
+            self.prime()
         for i in range(messages):
             self.say("note %d for the owner at src/one.txt" % (i + 1))
         self.git = {}
+
+    def prime(self, agent="agent-1"):
+        """A mark of the identity on claims, written now (as an ack a moment ago left it; Last 0 keeps the numbers of
+        the cases written before the amend): the acks that follow within 20 minutes stay on the machine."""
+        d = self.r.scratch / (self.f.base.name + "-prime")
+        self.r.g(self.f.base, "clone", "-q", "--branch", "claims", self.f.remote, d)
+        (d / "inbox" / "read").mkdir(parents=True, exist_ok=True)
+        (d / "inbox" / "read" / (agent + ".md")).write_bytes(("Agent: %s\nLast: 0\nUpdated: %d\n" % (agent, self.clock)).encode())
+        self.r.g(d, "add", "-A")
+        self.r.g(d, "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", "commit", "-q", "-m", "fixture: a mark on claims")
+        self.r.g(d, "push", "-q", "origin", "HEAD:refs/heads/claims")
 
     def tick(self):
         self.clock += 10
         return self.clock
 
-    def say(self, text, to="HACK-001"):
-        self.f.hack(1, "msg", to, "--kind", "request", text, now=self.tick())
+    def say(self, text, to="HACK-001", now=None):
+        self.f.hack(1, "msg", to, "--kind", "request", text, now=now if now is not None else self.tick())
 
-    def uak(self, *args, machine=0, agent="agent-1", allowed=(0,), cwd=None, env=None):
+    def uak(self, *args, machine=0, agent="agent-1", allowed=(0,), cwd=None, env=None, now=None):
         self.log.write_text("", encoding="utf-8")
-        e = {"UAK_AGENT": agent, "UAK_NOW": str(self.tick()), "UAK_REMOTE": "origin", "UAK_HUMAN": "",
+        e = {"UAK_AGENT": agent, "UAK_NOW": str(now if now is not None else self.tick()), "UAK_REMOTE": "origin", "UAK_HUMAN": "",
              "UAK_GIT_LOG": self.log.as_posix()}
         e.update(env or {})
         where = cwd or (self.f.worktrees[0] if machine == 0 else self.f.clones[machine])
@@ -106,6 +147,12 @@ class Box:
 
     def on_claims(self, path):
         return self.f.show(path) if path in self.f.files(path.rsplit("/", 1)[0]) else ""
+
+    def last(self, agent="agent-1"):
+        """The Last number of the identity's mark on claims (-1: no mark there)."""
+        text = self.on_claims("inbox/read/%s.md" % agent)
+        found = [l[6:] for l in text.splitlines() if l.startswith("Last: ")]
+        return int(found[0]) if found else -1
 
     def mark(self, machine=0, agent="agent-1"):
         c = self.f.clones[machine]
@@ -141,7 +188,7 @@ def inbox_makes_no_claims_commit(r):
     expect(b.tip() == moved, "three inbox calls leave the claims tip where the sender left it")
     expect(len(b.subjects()) == n_before + 1, "one commit since (the sender's): " + " / ".join(b.subjects()[:4]))
     expect(not [s for s in b.subjects() if s.startswith("uak: inbox")], "no `uak: inbox` commit: " + " / ".join(b.subjects()[:6]))
-    expect(b.on_claims("inbox/read/agent-1.md") == "", "claims holds no read mark of agent-1 yet")
+    expect(b.last() == 0, "the mark on claims is the one that was there: " + b.on_claims("inbox/read/agent-1.md"))
     expect("Thread-Read: 0" in b.f.show("claims/HACK-001.md"), "the claim's Thread-Read is not written either: " + b.f.show("claims/HACK-001.md"))
     # Where the mark lives: the common git dir, never the work tree.
     expect(b.mark().is_file(), "the mark is a file in the common git dir: %s" % b.mark())
@@ -177,7 +224,7 @@ def this_machine_reads_its_own_mark(r):
     # (sent from the other machine: a write of agent-1 on this one would publish its mark, the next test's subject)
     r.run([r.bash, ".uak/bin/uak", "msg", "agent-2", "--kind", "info", "for agent-2 at src/two.txt"], cwd=b.f.clones[1],
           env={"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_NOW": str(b.tick()), "UAK_REMOTE": "origin"})
-    expect(b.on_claims("inbox/read/agent-1.md") == "", "nothing published yet: " + b.on_claims("inbox/read/agent-1.md"))
+    expect(b.last() == 0, "nothing published yet: " + b.on_claims("inbox/read/agent-1.md"))
     two = b.uak("inbox", agent="agent-2", cwd=b.f.clones[0])
     expect("for agent-2" in two.stdout, "agent-1's mark does not hide agent-2's mail: " + two.stdout)
     # A damaged, empty or impossible file hides nothing: the messages come back, and the next ack repairs it.
@@ -250,6 +297,7 @@ def the_next_write_carries_the_mark(r):
     b.uak("inbox", "--ack")
     tip2 = b.tip()
     expect("Last: 2" in b.f.show("inbox/read/agent-1.md").splitlines(), "claims still holds 2: " + b.f.show("inbox/read/agent-1.md"))
+    expect(b.git["commit"] == 0, "that ack stayed on the machine (the mark on claims is minutes old): %r" % b.git)
     idle = b.uak("heartbeat", "HACK-001", allowed=None)
     expect(b.tip() == tip2 and b.git["commit"] == 0 and b.git["push"] == 0,
            "a command that writes nothing does not commit for the mark: %r %s%s" % (b.git, idle.stdout, idle.stderr))
@@ -330,8 +378,10 @@ def a_new_identity_keeps_its_window_closed_after_a_local_ack(r):
     b = Box(r, "mark-window", messages=0)
     late = {"UAK_NOW": str(b.clock + 8 * 3600)}
     b.f.hack(0, "msg", "agent-2", "--kind", "request", "for agent-2 by name at src/two.txt", now=b.tick())     # 1
-    first = b.uak("inbox", "--ack", machine=1, agent="agent-2", env=late)
-    expect(unread(first) == ["#1"], first.stdout)
+    # Since the amend a first ack online goes to claims; the only one that stays here is made with the remote out of
+    # reach (offline_inbox_answers_from_the_clone makes one): the file it leaves, written here as it writes it.
+    b.mark(1, "agent-2").parent.mkdir(exist_ok=True)
+    b.mark(1, "agent-2").write_text("Agent: agent-2\nLast: 1\nUpdated: %d\n" % b.clock, encoding="utf-8")
     expect(b.on_claims("inbox/read/agent-2.md") == "", "agent-2's mark is on its machine only")
     b.f.hack(0, "msg", "all", "--kind", "info", "a broadcast sent hours before it is read, src/one.txt", now=b.tick())   # 2
     box = b.uak("inbox", machine=1, agent="agent-2", env=late)
@@ -415,6 +465,9 @@ def the_cli_row_says_when_the_mark_reaches_claims(r):
     expect(len(rows) == 1, "one prose row for inbox: %d" % len(rows))
     row = rows[0]
     expect("uak-inbox-read" in row and "next" in row and "no commit" in row, "the row says where the mark is and when it reaches claims: " + row)
+    expect("more than 20 minutes ago" in row and "holds no mark of the identity yet" in row, "the row says when an ack is written to claims: " + row)
+    expect("never lost" not in row, "the row promises nothing the second clone of an identity that acked offline cannot keep: " + row)
+    expect("64 KB" in row and "200 characters" in row and "a folder" in row, "the row names the bounds of the mark file: " + row)
     return "row"
 
 
@@ -493,13 +546,291 @@ def the_engine_comparison_allows_only_the_pending_mark(r):
     expect([p for p in diff.compare(old, adjusted) if p.startswith("inbox: ")], "a step before the ack is compared as it is")
     return "designed difference only"
 
+ENGINES = {}
+
+
+def main_engine(r):
+    """A Runner on kit/ as origin/main had it before this task (MAIN), or None outside the kit's own repository (an
+    installed project has no history of the kit: there the rows hold main's answer as written below, with no second run)."""
+    if "main" in ENGINES:
+        return ENGINES["main"]
+    root = Path(__file__).resolve().parents[3]
+    ENGINES["main"] = None
+    if not (root / "scripts" / "claims_diff.py").is_file() or not (root / ".git").exists():
+        return None
+    def git(*args):
+        return subprocess.run([r.git, *args], cwd=str(root), env=r.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if git("cat-file", "-e", MAIN + "^{commit}").returncode:
+        fetched = git("fetch", "-q", "--depth", "1", "origin", MAIN)   # a shallow clone (CI's checkout) lacks it
+        expect(fetched.returncode == 0, "main's engine (%s) is not in this clone and could not be fetched: %s"
+               % (MAIN[:9], fetched.stderr.decode("utf-8", "replace")[-300:]))
+    data = git("archive", "--format=tar", MAIN, "kit")
+    expect(data.returncode == 0, "git archive of main's kit: " + data.stderr.decode("utf-8", "replace")[-300:])
+    dest = r.scratch / "main-engine"
+    dest.mkdir()
+    with tarfile.open(fileobj=io.BytesIO(data.stdout)) as tar:
+        for m in tar.getmembers():
+            expect(not m.name.startswith(("/", "..")) and ".." not in Path(m.name).parts and (m.isfile() or m.isdir()),
+                   "an unsafe member in the archive: " + m.name)
+        tar.extractall(str(dest))
+    expect(not (dest / "kit/.uak/bin/lib/messages.sh").read_text(encoding="utf-8").count("msg_mark_local"),
+           "MAIN is main before this task: its messages.sh has no msg_mark_local")
+    scratch = r.scratch / "main-scratch"
+    scratch.mkdir()
+    ENGINES["main"] = Runner(dest / "kit", scratch, r.bash, r.git)
+    return ENGINES["main"]
+
+
+def flat(b, out):
+    """What a command said, with the fixture's own folder written as <BASE>."""
+    text = (out.stdout + out.stderr).replace("\r\n", "\n")
+    for form in (str(b.f.base), b.f.base.as_posix()):
+        text = text.replace(form, "<BASE>")
+    return "exit %d\n%s" % (out.returncode, text)
+
+
+STORIES = {}
+
+
+def reading_story(r, name):
+    """The reviewer's reproduction, then the acks around the 20 minutes. agent-1 claims with a 2 h lease and does
+    nothing else but read. Seconds after the claim: 3600 agent-2 asks; 3610 agent-1 acks (the first ack ever);
+    3630 agent-2 writes to it again and asks for its claim; 3900 a third message; 3910 an ack 5 minutes after the
+    mark on claims; 3930 agent-2 writes again; 4871 an ack 21 minutes after that mark; 4880 a heartbeat."""
+    b = Box(r, name, messages=0, prime=False, lease=7200)
+    t0, s = b.clock, {"box": b}
+    def two(*args, at, allowed=(0,)):
+        return b.uak(*args, agent="agent-2", cwd=b.f.worktrees[1], now=t0 + at, allowed=allowed)
+    s["asked"] = flat(b, two("msg", "agent-1", "--kind", "request", "please add a line at src/one.txt", at=3600))        # 1
+    s["ack_first"] = b.uak("inbox", "--ack", now=t0 + 3610).stdout
+    s["git_first"], s["last_first"] = dict(b.git), b.last()
+    s["note"] = flat(b, two("msg", "agent-1", "--kind", "request", "and one more at src/one.txt", at=3630))              # 2
+    s["handover"] = flat(b, two("handover", "HACK-001", "--to", "agent-2", at=3630, allowed=None))
+    s["owner"] = [l for l in b.f.show("claims/HACK-001.md").splitlines() if l.startswith("Owner: ")]
+    two("msg", "agent-1", "--kind", "request", "a third at src/one.txt", at=3900)                                         # 3
+    tip = b.tip()
+    s["ack_5"] = b.uak("inbox", "--ack", now=t0 + 3910).stdout
+    s["git_5"], s["last_5"], s["moved_5"], s["mark_5"] = dict(b.git), b.last(), b.tip() != tip, b.mark_text()
+    s["note_5"] = flat(b, two("msg", "agent-1", "--kind", "request", "a fourth at src/one.txt", at=3930))                # 4
+    s["ack_21"] = b.uak("inbox", "--ack", now=t0 + 4871).stdout
+    s["git_21"], s["last_21"], s["mark_21"] = dict(b.git), b.last(), b.mark().exists()
+    s["subjects_21"] = b.subjects()[:2]
+    s["mark_on_claims_21"] = b.on_claims("inbox/read/agent-1.md")
+    tip = b.tip()
+    b.uak("heartbeat", "HACK-001", now=t0 + 4880)
+    s["git_beat"] = dict(b.git)
+    s["beat_changed"] = r.g(b.f.remote, "diff", "--name-only", tip, b.tip()).stdout.split()
+    return s
+
+
+def stories(r, kind):
+    """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
+    if kind not in STORIES:
+        make = {"reading": reading_story, "clone": second_clone_story}[kind]
+        m = main_engine(r)
+        STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
+    return STORIES[kind]
+
+
+def a_reading_agent_keeps_its_claim_as_on_main(r):
+    """The first review's reproduction: 20 s after the owner's ack, a sibling identity's handover of its live claim."""
+    new, main = stories(r, "reading")
+    expect(new["handover"].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["handover"],
+           "a sibling's handover of a live claim is refused while its owner reads its inbox: " + new["handover"])
+    expect(new["owner"] == ["Owner: agent-1"], "the claim stays with its owner: %r" % new["owner"])
+    expect(new["git_first"]["commit"] == 1 and new["git_first"]["push"] == 1 and new["last_first"] == 1,
+           "the ack that says so is on claims (the first ever): %r, Last %d" % (new["git_first"], new["last_first"]))
+    if main is None:
+        return "refused (no kit repository here: not compared with main's engine)"
+    expect(new["handover"] == main["handover"], "the same answer as main:\n%s\nmain:\n%s" % (new["handover"], main["handover"]))
+    expect(new["ack_first"] == main["ack_first"] and new["asked"] == main["asked"], "and the same inbox before it")
+    return "refused on both engines"
+
+
+def the_sender_is_told_what_main_tells(r):
+    """`uak msg NAME` 20 s after NAME's ack, once after an ack written to claims and once after one kept on the machine."""
+    new, main = stories(r, "reading")
+    expect("last seen 60 min ago" in new["asked"], "an hour after its claim the owner is offline to the sender: " + new["asked"])
+    for key, what in (("note", "written to claims"), ("note_5", "kept on the machine, 5 minutes after the mark on claims")):
+        expect(new[key].startswith("exit 0\n") and "last seen" not in new[key] and "NOTE" not in new[key],
+               "20 s after an ack %s the sender gets no note that the reader is away: %s" % (what, new[key]))
+        expect(main is None or new[key] == main[key], "the same as main after an ack %s:\n%s\nmain:\n%s" % (what, new[key], (main or {}).get(key)))
+    return "no note, as on main" if main else "no note (not compared with main's engine)"
+
+
+def an_ack_is_written_when_the_mark_on_claims_is_old(r):
+    """5 minutes after a mark on claims an ack stays here; 21 minutes after, it is one commit and one push; the write
+    after a written ack has nothing to carry."""
+    new, main = stories(r, "reading")
+    expect("INBOX_ACK up to #3" in new["ack_5"] and new["git_5"]["commit"] == 0 and new["git_5"]["push"] == 0 and not new["moved_5"],
+           "an ack 5 minutes after the mark on claims: no commit, no push: %r %s" % (new["git_5"], new["ack_5"]))
+    expect(new["last_5"] == 1 and "Last: 3" in new["mark_5"].splitlines(), "its mark is on the machine: claims %d, here %s" % (new["last_5"], new["mark_5"]))
+    expect("INBOX_ACK up to #4" in new["ack_21"] and new["git_21"]["commit"] == 1 and new["git_21"]["push"] == 1,
+           "an ack 21 minutes after the mark on claims: one commit, one push: %r %s" % (new["git_21"], new["ack_21"]))
+    expect(new["subjects_21"][0] == "uak: inbox  (agent-1)" and new["last_21"] == 4, "the mark is on claims: %r, Last %d" % (new["subjects_21"], new["last_21"]))
+    expect("Updated: %d" % (1000000 + 4871) in new["mark_on_claims_21"].splitlines(),
+           "written at the time of that ack: " + new["mark_on_claims_21"])
+    expect(not new["mark_21"], "the older mark kept on the machine went with that commit")
+    expect(new["git_beat"]["commit"] == 1 and new["git_beat"]["push"] == 1 and "inbox/read/agent-1.md" not in new["beat_changed"],
+           "the write after a written ack carries nothing: %r %r" % (new["git_beat"], new["beat_changed"]))
+    if main:
+        expect(main["git_5"]["commit"] == 1 and main["git_21"]["commit"] == 1, "main commits both acks: %r %r" % (main["git_5"], main["git_21"]))
+        expect(new["mark_on_claims_21"] == main["mark_on_claims_21"], "after the written ack claims holds main's mark, byte for byte:\n%s\nmain:\n%s"
+               % (new["mark_on_claims_21"], main["mark_on_claims_21"]))
+    return "local at 5 min, written at 21 min"
+
+
+def second_clone_story(r, name):
+    """An identity's first ack ever on one clone; then a broadcast; eight hours later ANOTHER clone of that identity."""
+    b = Box(r, name, messages=0, prime=False)
+    s = {"box": b}
+    b.f.hack(0, "msg", "agent-2", "--kind", "request", "for agent-2 by name at src/two.txt", now=b.tick())                 # 1
+    first = b.uak("inbox", "--ack", agent="agent-2", cwd=b.f.worktrees[1])
+    s["first"], s["git_first"], s["last"] = first.stdout, dict(b.git), b.last("agent-2")
+    b.f.hack(0, "msg", "all", "--kind", "request", "a broadcast for everyone, see src/one.txt", now=b.tick())            # 2
+    other = b.uak("inbox", agent="agent-2", cwd=b.f.clones[0], now=b.clock + 8 * 3600)
+    s["other"], s["unread"] = other.stdout, unread(other)
+    return s
+
+
+def a_second_clone_shows_what_the_first_never_showed(r):
+    new, main = stories(r, "clone")
+    expect(new["git_first"]["commit"] == 1 and new["git_first"]["push"] == 1 and new["last"] == 1,
+           "an identity's first ack ever is one commit on claims: %r, Last %d" % (new["git_first"], new["last"]))
+    expect(new["unread"] == ["#2"], "eight hours later another clone of the identity shows the broadcast the first never showed: " + new["other"])
+    if main is None:
+        return "shown (not compared with main's engine)"
+    expect(new["other"] == main["other"] and new["first"] == main["first"], "the same inbox as main:\n%s\nmain:\n%s" % (new["other"], main["other"]))
+    return "shown on both engines"
+
+
+def ten_acks_in_an_hour_are_three_commits(r):
+    """An agent that reads its inbox every 6 minutes: the acks of minutes 0, 24 and 48 are written, the other seven stay."""
+    b = Box(r, "mark-hour", messages=0, prime=False)
+    for i in range(10):
+        b.say("note %d by name at src/one.txt" % (i + 1), to="agent-1")
+    t0, commits = b.clock + 100, []
+    for i in range(10):
+        out = b.uak("inbox", "--ack", now=t0 + i * 360, env={"UAK_INBOX_MAX": "1"})
+        expect("INBOX_ACK up to #%d" % (i + 1) in out.stdout, "ack %d reads one message: %s" % (i + 1, out.stdout))
+        expect(b.git["commit"] == b.git["push"], "a commit is a push: %r" % b.git)
+        commits.append(b.git["commit"])
+    expect(commits == [1, 0, 0, 0, 1, 0, 0, 0, 1, 0], "ten acks in one hour, 6 minutes apart: %r" % commits)
+    expect(len([x for x in b.subjects() if x.startswith("uak: inbox")]) == 3, "three `uak: inbox` commits: %r" % b.subjects()[:12])
+    expect(b.last() == 9 and "Last: 10" in b.mark_text().splitlines(), "claims is at most 20 minutes behind: %d, here %s" % (b.last(), b.mark_text()))
+    return "3 commits for 10 acks"
+
+
+def two_clones_never_move_the_mark_backwards(r):
+    """Two clones of one identity ack and write in each order: the Last on claims never goes down."""
+    b = Box(r, "mark-two-clones", prime=False)
+    t0, seen = b.clock, []
+    def step(what, clone, *args, at, commits=None):
+        out = b.uak(*args, machine=clone, now=t0 + at)
+        seen.append((what, b.last()))
+        expect(len(seen) < 2 or seen[-1][1] >= seen[-2][1], "the mark on claims went backwards: %r" % seen)
+        expect(commits is None or b.git["commit"] == commits, "%s: %s commit(s) expected, %r" % (what, commits, b.git))
+        return out
+    step("A acks first (ever)", 0, "inbox", "--ack", at=100, commits=1)                 # claims 2
+    b.say("a third at src/one.txt", now=t0 + 200)
+    step("B acks 5 min later", 1, "inbox", "--ack", at=400, commits=0)                  # B holds 3
+    b.say("a fourth at src/one.txt", now=t0 + 500)
+    step("A acks 21 min after its first", 0, "inbox", "--ack", at=1361, commits=1)      # claims 4
+    step("B writes its older mark's turn", 1, "heartbeat", "HACK-001", at=1370)
+    expect(seen[-1][1] == 4 and not b.mark(1).exists(), "B's older mark (3) is not written over 4 and leaves its machine: %r" % seen)
+    b.say("a fifth at src/one.txt", now=t0 + 1400)
+    step("B acks first", 1, "inbox", "--ack", at=1410, commits=0)                       # B holds 5
+    shown = step("A reads", 0, "inbox", at=1420, commits=0)
+    expect(unread(shown) == ["#5"], "A still shows what only B acked: " + shown.stdout)
+    step("A acks after B", 0, "inbox", "--ack", at=1430, commits=0)                     # A holds 5
+    step("A writes", 0, "heartbeat", "HACK-001", at=1440)
+    expect(seen[-1][1] == 5, "A's write carries 5: %r" % seen)
+    step("B writes", 1, "heartbeat", "HACK-001", at=1450)
+    b.say("a sixth at src/one.txt", now=t0 + 2700)
+    step("B acks 21 min later", 1, "inbox", "--ack", at=2710, commits=1)                # claims 6
+    step("A writes with its older mark still here", 0, "heartbeat", "HACK-001", at=2720)
+    expect(seen[-1][1] == 6, "claims keeps 6: %r" % seen)
+    expect("no new messages" in step("A reads again", 0, "inbox", at=2730).stdout, "and both clones read 6")
+    return "never backwards over %d steps" % len(seen)
+
+
+def a_mark_file_out_of_bounds_is_no_mark(r):
+    """Amend point 3: a folder at the mark's path, a file over 64 KB, a line over 200 characters. Each counts as no
+    mark, says one line on stderr, leaves nothing beside it and shows no raw error of the shell."""
+    b = Box(r, "mark-bounds")
+    raw = ("Permission denied", "Is a directory", "is a directory", "No such file", "line ", "syntax error")
+    def one_note(out, why):
+        lines = [l for l in out.stderr.splitlines() if l.strip()]
+        expect(len(lines) == 1 and lines[0].startswith("NOTE: ") and why in lines[0] and "counts as no mark" in lines[0],
+               "one line on stderr that says the mark file %s: %r" % (why, out.stderr))
+        expect(not [x for x in raw if x in out.stderr.replace("a line over", "")], "no raw error of the shell: " + out.stderr)
+    b.uak("inbox", "--ack")
+    good = b.mark_text()
+    expect("Last: 2" in good.splitlines(), "a mark on the machine to start with: " + good)
+    filler = "".join("Something: %064d\n" % i for i in range(1000))             # 76 bytes a line, 76 KB
+    # A line over 200 characters in a mark that is otherwise good: not believed.
+    b.mark().write_text(good + "Something: " + "x" * 300 + "\n", encoding="utf-8", newline="\n")
+    shown = b.uak("inbox")
+    expect(unread(shown) == ["#1", "#2"], "a mark with a line over 200 characters hides nothing: " + shown.stdout)
+    one_note(shown, "has a line over 200 characters")
+    b.mark().write_text(good + "Something: " + "x" * 189 + "\n", encoding="utf-8", newline="\n")
+    expect("no new messages" in b.uak("inbox").stdout, "a line of exactly 200 characters is within the bound")
+    # Over 64 KB, every line short and the mark's own lines good: not believed either.
+    b.mark().write_text(good + filler, encoding="utf-8", newline="\n")
+    shown = b.uak("inbox")
+    expect(unread(shown) == ["#1", "#2"], "a mark file over 64 KB hides nothing: " + shown.stdout)
+    one_note(shown, "is over 64 KB")
+    b.mark().write_text(good + filler[:65536 - len(good)], encoding="utf-8", newline="\n")
+    within = b.uak("inbox")
+    expect("no new messages" in within.stdout and within.stderr.strip() == "", "64 KB exactly is within the bound: " + within.stdout + within.stderr)
+    # A folder where the file should be: no mark, the ack goes to claims, nothing is put inside it.
+    b.mark().unlink()
+    b.mark().mkdir()
+    acked = b.uak("inbox", "--ack")
+    expect("INBOX_ACK up to #2" in acked.stdout and b.last() == 2, "with a folder at the mark's path the ack goes to claims: %s Last %d" % (acked.stdout, b.last()))
+    one_note(acked, "is a folder")
+    expect(b.mark().is_dir() and list(b.mark().iterdir()) == [] and sorted(x.name for x in b.mark().parent.iterdir()) == ["agent-1"],
+           "no stray file in or beside it: %r" % [x.name for x in b.mark().parent.rglob("*")])
+    b.mark().rmdir()
+    if WINDOWS:
+        return "a long line, 64 KB, a folder (Windows set: no file modes, no timing)"
+    # 1 MB (it took 19 s to read): no more than a second over the same call with no mark at all.
+    started = time.monotonic()
+    b.uak("inbox")
+    plain = time.monotonic() - started
+    b.mark().write_text(good + filler * 14, encoding="utf-8", newline="\n")
+    started = time.monotonic()
+    big = b.uak("inbox")
+    took = time.monotonic() - started
+    one_note(big, "is over 64 KB")
+    expect(took < plain + 1.0, "a 1 MB mark file costs under a second: %.2f s against %.2f s with no mark" % (took, plain))
+    # The next write of the identity removes an oversized file that names a mark: nothing stays behind.
+    b.uak("heartbeat", "HACK-001")
+    expect(not b.mark().exists(), "the oversized file is gone after the identity's next write")
+    # A folder of marks that cannot be written (not as root: root writes anywhere): the ack goes to claims, silently.
+    if hasattr(os, "geteuid") and os.geteuid() != 0:
+        b.say("a third at src/one.txt")
+        b.mark().parent.chmod(0o555)
+        try:
+            locked = b.uak("inbox", "--ack")
+        finally:
+            b.mark().parent.chmod(0o755)
+        expect("INBOX_ACK up to #3" in locked.stdout and b.last() == 3, "a read-only folder of marks: the ack goes to claims: " + locked.stdout)
+        expect(locked.stderr.strip() == "", "and no error of the shell reaches the terminal: " + locked.stderr)
+        expect(sorted(x.name for x in b.mark().parent.iterdir()) == [], "nothing is left in it")
+    return "a long line, 64 KB, a folder, 1 MB in %.2f s (%.2f s with no mark), a read-only folder" % (took, plain)
+
 
 TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older_mark_never_overwrites,
          this_machine_reads_its_own_mark, a_thread_taken_after_the_read_is_still_shown,
          a_thread_mark_follows_only_the_owner, a_new_identity_keeps_its_window_closed_after_a_local_ack,
          a_mark_that_cannot_be_kept_goes_to_claims, offline_inbox_answers_from_the_clone,
          a_sandboxed_temp_dir_still_reads_and_leaves_nothing,
-         the_cli_row_says_when_the_mark_reaches_claims, the_engine_comparison_allows_only_the_pending_mark]
+         the_cli_row_says_when_the_mark_reaches_claims, the_engine_comparison_allows_only_the_pending_mark,
+         a_reading_agent_keeps_its_claim_as_on_main, the_sender_is_told_what_main_tells,
+         an_ack_is_written_when_the_mark_on_claims_is_old, a_second_clone_shows_what_the_first_never_showed,
+         ten_acks_in_an_hour_are_three_commits, two_clones_never_move_the_mark_backwards,
+         a_mark_file_out_of_bounds_is_no_mark]
 
 
 def main():
