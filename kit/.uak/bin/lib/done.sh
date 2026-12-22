@@ -22,8 +22,14 @@ test_brief() { # [next]: only where the gate is on (next keeps its 15-line budge
   case "$t" in bug*|Bug*|fix*) [ "$policy" = no ] || policy=yes;; esac
   [ "$policy" != no ] || return 0
   [ "${1:-}" != next ] || [ "$policy" = yes ] || return 0
-  names=$(rm_task_value Tests); case "$names" in -|none|None) names=;; esac
-  say "TEST FIRST: ${names:+write the tests $names (their names are the spec), }the stub (signature, wrong value), then bash .uak/bin/uak red $ID: it must fail on its assertion; then implement until Verify is green. Never change an existing test to pass: done refuses it (skill test-first)."
+  names=$(rm_task_value Tests)
+  case "$names" in ''|-|none|None)
+    local rule="done warns if you skip the red"
+    case "$policy" in yes|required) rule="done requires a red";; esac
+    say "TEST FIRST: $ID names no tests and $rule. Write one test that fails on its assertion, then run bash .uak/bin/uak red $ID. If nothing can fail first, explain why with done $ID ... --no-red \"why\"."
+    return 0;;
+  esac
+  say "TEST FIRST: write the tests $names (their names are the spec), the stub (signature, wrong value), then bash .uak/bin/uak red $ID: it must fail on its assertion; then implement until Verify is green. Never change an existing test to pass: done refuses it (skill test-first)."
 }
 # A task that writes where screens live (UI-Paths in PROJECT.md) ships with what someone saw: screenshots at 1280 and
 # 390 wide and the design critic's verdict on this commit, in <worktree>/.uak-shots/ID/ (git-ignored). Why
