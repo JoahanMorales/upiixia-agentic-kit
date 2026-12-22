@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797964997
+Checkpoint: 1797966014
 
 ## Live summary
-- Done: UAK-376 request #1876 at 835f30d1a completed on macOS with Bash 3.2.57 and Python 3.12.15. All four files exited 0. Verified PR #309 comment 7963220067. Fable notified.
-- Decision: Report the 220 s requirement separately from the test exit codes. Retain the logs and note concurrent load.
-- Why: The no_rule_costs_no_process case alone took 232.3 s. Another package suite ran test_parallel_serial.py during part of the last file.
-- Failing: Timing FAIL at 239.70 s versus 220 s. SyntaxWarning in test_guard_wizard_files.py line 1468. The review findings remain open.
-- Commands: python3 kit/.uak/tests/test_guard_credential_paths.py, python3 kit/.uak/tests/test_guard_command_words.py, python3 kit/.uak/tests/test_guard_rule_functions.py
-- Next: Preserve ~/uak-macci/376-835f30d1a. Await a direct request for a revised SHA and monitor the twelve owned branches.
+- Done: UAK-387 #1893 at 98bf50979 passed all three runs and 21 case executions. 28 NUL fixtures each time on Bash 3.2.57 and Python 3.12.15. PR #329 comment 7963745608 verified. Fable notified.
+- Decision: Report full-file wall time and each 5 MB path separately. No formal review or merge.
+- Why: The NUL row failed previously on macOS. The last two reported timings exercise version and log without identity.
+- Failing: No failures. The six 5 MB samples ranged from 14.91 to 26.84 s against the 60 s per-command bound. Whole files took 112.03, 116.49 and 123.76 s.
+- Commands: python3 kit/.uak/tests/test_dispatcher_echo_clean.py
+- Next: Retain ~/uak-macci/387-98bf50979. Wait for a direct request before testing UAK-449 and UAK-462 again. Monitor the twelve active tasks.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -33,3 +33,4 @@ Checkpoint: 1797964997
 - 1797954647 | checkpoint | codex-mac | session stable; next: Continue the seven claims and monitor the pending UAK-403 amendment. Await a direct request before any new UAK-376 proof.
 - 1797964760 | checkpoint | codex-mac | session stable; next: Keep the logs in ~/uak-macci/449-bd00275b1. Finish UAK-376 and verify both temporary worktrees before removal.
 - 1797964997 | checkpoint | codex-mac | session stable; next: Preserve ~/uak-macci/376-835f30d1a. Await a direct request for a revised SHA and monitor the twelve owned branches.
+- 1797966014 | checkpoint | codex-mac | session stable; next: Retain ~/uak-macci/387-98bf50979. Wait for a direct request before testing UAK-449 and UAK-462 again. Monitor the twelve active tasks.
