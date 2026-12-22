@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797982493
+Updated: 1797982505
 AVAILABLE: (69; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (32; last 12) ... UAK-432 UAK-435 UAK-436 UAK-442 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -31,17 +31,17 @@ UAK-403 | CLAIMED | codex-mac | until 1797996079
 UAK-415 | CLAIMED | codex-mac | until 1797996506
 UAK-422 | CLAIMED | codex-mac | until 1797992203
 UAK-427 | CLAIMED | codex-mac | until 1797992183
-UAK-428 | CLAIMED | codex-mac | until 1797996634
+UAK-428 | CLAIMED | codex-mac | until 1797996905
 UAK-429 | CLAIMED | codex-mac | until 1797996085
 UAK-431 | CLAIMED | codex-mac | until 1797996092
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797982234 | UAK-428 | Use Python AST strings with exact file and calendar date keys. Ignore comments and docstrings. | Why: 19 fixed strings and 1 comment in autopsy, 7 fixed me
 - 1797982252 | UAK-465 | Explain main publication on every missing task. Match fetched tips and names to remote heads before one git grep. | Why: This avoids stale branches, prefix
 - 1797982267 | UAK-463 | Extended integrate_human_only to check placeholders before land can merge. It validates without recording a role. | Why: The initial land probe reached tas
 - 1797982344 | extend UAK-463 | codex-mac | +kit/.uak/bin/uak-coordination#coord_allow_mutate | Why: allow must show the same placeholder guidance for an angle-bracket name with or
 - 1797982493 | UAK-463 | Extended integrate_human_only and coord_allow_mutate. Check names without writing a role before the forge call and before generic identity validation. | Wh
+- 1797982505 | UAK-428 | Check Python string literals against audited file and date pairs. Ignore comments and docstrings. | Why: 19 fixed strings and 1 comment in autopsy, 7 fixed
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
