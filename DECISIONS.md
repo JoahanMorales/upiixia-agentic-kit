@@ -461,3 +461,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797945134 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797948191 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797951819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
+- 1797952587 | UAK-403 | Keep the changes inside the assigned block. Asked Fable for an AGENTS.md amend in #1858 before shortening rule 9. | Why: The base document already contains 1299 of 1300 allowed words. The required markers alone exceed the budget. AGENTS.md can only be extended by a human.

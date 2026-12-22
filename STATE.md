@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797952520
+Updated: 1797952587
 AVAILABLE: (91; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-353 UAK-363 UAK-381 UAK-397 UAK-400 UAK-403 UAK-435 UAK-442 UAK-449 UAK-461 UAK-470 
 BLOCKED: -
@@ -19,7 +19,7 @@ UAK-382 | REVIEW | kit-a107 | until 1798038226
 UAK-387 | REVIEW | kit-a112 | until 1798018921
 UAK-397 | CLAIMED | codex-mac | until 1797962084
 UAK-400 | CLAIMED | kit-a109 | until 1798005851
-UAK-403 | CLAIMED | codex-mac | until 1797966557
+UAK-403 | CLAIMED | codex-mac | until 1797966987
 UAK-435 | CLAIMED | codex-mac | until 1797962093
 UAK-442 | CLAIMED | kit-a117 | until 1798029551
 UAK-444 | REVIEW | kit-a119 | until 1798030029
@@ -33,11 +33,11 @@ UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797938019 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 Paths: kit/.uak/bin/smoke#new:block:affected-product, kit/.uak/tests/test_smoke_affected_product.py, ki
 - 1797943198 | deadline abandoned/UAK-382.rejected/1797937760 | ABANDONED | UAK-382 abandoned: owner kit-a107 not seen for 104 min; Claim kept, nothing released.
 - 1797945134 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797948191 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797951819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
+- 1797952587 | UAK-403 | Keep the changes inside the assigned block. Asked Fable for an AGENTS.md amend in #1858 before shortening rule 9. | Why: The base document already contains
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
