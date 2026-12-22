@@ -5,28 +5,34 @@
 # ask this file, so the list lives here only.
 #
 # The rule, line by line (blanks before it, a CR after it and letter case do not matter):
-#   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a tool's address
-#     (N+Copilot@users.noreply.github.com; at a tool's domain, TOOLDOMAIN, every address whose local part holds no word
-#     of a person: noreply@anthropic.com, cursoragent@cursor.com, claude-bot@, claudebot@, codex-bot@openai.com; so
-#     claude.bernard@anthropic.com and aruiz@openai.com pass; with or without <>), the
+#   - a Co-authored-by, Co-developed-by or Signed-off-by trailer whose identity is a tool's: a known tool address
+#     (noreply@anthropic.com, cursoragent@cursor.com, N+Copilot@users.noreply.github.com …, with or without <>; a
+#     tool's name counts only at its own maker's domain, claude… at anthropic.com, codex… at openai.com, devin… at
+#     Cognition's, and there the address is a person's, and passes, when its local part, cut at . - _ + and digits,
+#     holds a word of any length that is not written with the tool's, its models', its maker's and the service words
+#     alone: claude.bernard@anthropic.com, claude.b@, claudette@ pass; claude@, claude-bot@, claudebot@,
+#     claude_agent@, claude-opus-5@, codex-bot@openai.com are refused; jules@openai.com, ai@openai.com pass), the
 #     GitHub `[bot]` account of an AI coding tool (the list BOT below, as the name or in the address; dependabot[bot],
 #     renovate[bot], github-actions[bot], a release bot and any other bot pass: they are not AI tools), or a name:
 #       refused by the name alone (TOOL, and the patterns in tool()): product names nobody is called, Cursor, Copilot,
 #       GitHub Copilot, Codex, ChatGPT, Windsurf, Devin AI, Claude Code, Claude with a model word or a version (Claude
 #       Opus 5.5, Claude Sonnet), Claude AI, Claude (Anthropic), Claude by Anthropic, Anthropic, GPT-5, Gemini Pro …;
-#       refused only with no address, a noreply address or a tool's address (NEED): a first name or a common word a
+#       refused only with no address, a noreply address, a tool's address or one that names the tool at its maker
+#       (Claude <claude.bernard@anthropic.com>) (NEED): a first name or a common word a
 #       person can be called, Claude, Devin, Jules, Kiro, Gemini, Aider, Amp, Cascade, Sweep, Qodo, Cline, Codegen; so
 #       `Claude <claude.dupont@example.org>`, `Amp <amp@example.com>` and `Claude Monet <…>` pass (never a substring);
 #     every identity of the value is read (a second co-author after the first, with its key or without), and so is a
 #     trailer folded over the next lines, which start with a blank: it is judged joined, when the fold ends (20 lines
-#     and 2000 bytes at most), and shown at the line of its key;
+#     and 2000 bytes at most), and shown at the line of its key. In a commit message file a comment line (#) inside
+#     the fold does not end it (git strips the line). The guard reads no fold: it has one line at a time, and judges
+#     each alone (the commit-msg hook reads the message after it);
 #   - a Claude-Session (or "Link to Devin run") trailer, whatever its value;
-#   - a line that starts "Generated with/by/using TOOL" (a name of TOOL or NEED; an emoji, a short code or markup
-#     before the tool is decoration), unless a sentence follows the tool: three words or more, none of them a link with
-#     or without a scheme, an address, a version or a number, a word in brackets, a tool, model, maker or product word,
-#     or via, at, from, on, using, with, in, for. "Generated with Claude Code and then reviewed by me" passes; the
-#     footer with its link, its address, its version, "via Cursor" or "(1M context)" is refused, and so is a line with
-#     one or two words after the tool. When in doubt the line is refused;
+#   - a whole line that is only "Generated with/by/using TOOL" (a name of TOOL or NEED), with or without a link in
+#     brackets, and any line that starts "Generated with" and a tool that tool() takes by its first words (Claude
+#     Code, Claude Opus, GPT-5), whatever follows: no sentence passes there ("Generated with Claude Code and then
+#     reviewed by me" is refused; "I used Claude Code and reviewed it" was never read). Blanks of any kind between the
+#     words, an emoji or another symbol before or after the tool, an emoji short code (:robot:) and the marks of
+#     emphasis (* _ `) around it are decoration and change nothing;
 #   - a whole line that is only a Claude Code session link, https://claude.ai/code/session_… (Claude Code writes it
 #     alone under "Generated with"); other claude.ai links, and a session link inside a sentence, pass.
 # Where: a trailer-shaped line counts wherever it is in the message, at column 0 or indented, in a code block or not.
@@ -98,36 +104,43 @@ function tool(n) {
   if (n ~ /^gpt[ -]?o?[0-9]/ || n ~ /^gemini[ -]([0-9]|pro|flash|ultra)/ || n ~ /^aider[ (]/) return 1
   return 0
 }
-# Service words, glued or alone (bot, noreply, aiagent): r is made of them only.
-function svc(r,   k) {
-  if (r == "") return 1
-  for (k = 1; k <= NSV; k++) if (index(r, SV[k]) == 1 && svc(substr(r, length(SV[k]) + 1))) return 1
+# w is written only with the words of list L (N of them), glued: claudebot, noreplyagent, claudecodeaction. Read once
+# from left to right (ok[i]: the first i letters are), so the cost grows with the length of w and never doubles with it.
+function made(w, L, N,   n, i, k, l, ok) {
+  n = length(w); split("", ok); ok[0] = 1
+  for (i = 0; i < n; i++) {
+    if (!(i in ok)) continue
+    for (k = 1; k <= N; k++) { l = length(L[k]); if (substr(w, i + 1, l) == L[k]) ok[i + l] = 1 }
+  }
+  return (n in ok) ? 1 : 0
+}
+# The local part of an address that names a tool at its maker (UAK-381) is a person when, cut at . - _ + and digits,
+# it holds a word of any length that is not written with the words of L alone (the tool, its models, its maker and the
+# service words): bernard in claude.bernard, b in claude.b, claudette. A local part over 256 bytes is nobody.
+function person(lp, L, N,   n, w, i) {
+  if (length(lp) > 256) return 0
+  n = split(lp, w, /[._+0-9-]+/)
+  for (i = 1; i <= n; i++) if (w[i] != "" && !made(w[i], L, N)) return 1
   return 0
 }
-# A word of a local part that is no person: service words, or a tool word (LPT) with nothing or service words glued
-# after it (claude, claudebot, devinai, cursoragent); claudette and codexandria are people.
-function noperson(w,   k) {
-  if (svc(w)) return 1
-  for (k = 1; k <= NLPT; k++) if (index(w, LPT[k]) == 1 && svc(substr(w, length(LPT[k]) + 1))) return 1
-  return 0
-}
-function lpt(s,   p, j, m) {
-  m = split(s, p, /[ -]/)
-  for (j = 1; j <= m; j++) if (length(p[j]) > 2 && !(p[j] in LPW)) { LPW[p[j]] = 1; LPT[++NLPT] = p[j] }
-}
-function ai_addr(a,   at, lp, d, n, w, i) {
+# T_MA: the address names a tool at its maker and is a person (so a name of NEED with it is still the tool).
+function ai_addr(a,   at, lp, d) {
+  T_MA = 0
   at = index(a, "@"); if (!at) return bot(a)
   lp = substr(a, 1, at - 1); d = substr(a, at + 1)
   if (d == "users.noreply.github.com") sub(/^[0-9]+[+]/, "", lp)
   if (bot(lp)) return 1
   if (d == "users.noreply.github.com") return lp == "copilot"
-  # At a tool domain (UAK-381) an address is a person only when its local part, cut at . - _ + and digits, holds a
-  # word of two letters or more that is no tool word and no service word: claude.bernard@, claudette@, aruiz@ are
-  # people; noreply@, claude@, claude-bot@, claudebot@, claude_agent@, codex-bot@, devin-ai@, claude-opus-5@ are not.
-  if (!(d in TOOLDOMAIN)) return 0
-  n = split(lp, w, /[._+0-9-]+/)
-  for (i = 1; i <= n; i++) if (length(w[i]) > 1 && !noperson(w[i])) return 0
-  return 1
+  if (lp == "noreply" || lp == "no-reply") return (d in TOOLDOMAIN)
+  if (d == "ampcode.com") return lp == "amp"
+  if (d == "cursor.com" || d == "cursor.sh") return lp == "cursoragent"
+  if (d == "aider.chat") return lp == "aider"
+  # A tool counts at its own maker only: claude…@anthropic.com, codex…@openai.com, devin…@ its three domains.
+  if (d == "anthropic.com") { if (lp ~ /^claude/) T_MA = person(lp, W_CLAUDE, N_CLAUDE); else return 0 }
+  else if (d == "openai.com") { if (lp ~ /^codex/) T_MA = person(lp, W_CODEX, N_CODEX); else return 0 }
+  else if (d == "cognition.ai" || d == "cognition-labs.com" || d == "devin.ai") { if (lp ~ /^devin/) T_MA = person(lp, W_DEVIN, N_DEVIN); else return 0 }
+  else return 0
+  return T_MA ? 0 : 1
 }
 function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
   masked = unmask(v); masked = (masked != v) ? 1 : 0; if (masked) v = fold(v)
@@ -140,14 +153,16 @@ function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
     gsub(/[(),;:"]/, "", addr); sub(/[.]+$/, "", addr)
   }
   gsub(/"/, "", name); name = norm(name); addr = norm(addr)
+  T_MA = 0
   if (addr != "" && ai_addr(addr)) return 1
   if (tool(name)) return 1
   if (!(name in NEED)) return 0
   if (masked) return 1
   if (addr == "") return 1
-  # A name a person can have: with a noreply address, or any address at a tool domain (UAK-381).
-  at = index(addr, "@"); if (!at) return 0
-  return substr(addr, 1, at - 1) == "noreply" || substr(addr, 1, at - 1) == "no-reply" || (substr(addr, at + 1) in TOOLDOMAIN)
+  # A name a person can have is the tool with a noreply address, or with one that names the tool at its maker.
+  if (T_MA) return 1
+  at = index(addr, "@")
+  return at && (substr(addr, 1, at - 1) == "noreply" || substr(addr, 1, at - 1) == "no-reply")
 }
 # Every identity of a trailer value (UAK-381): another trailer key inside the value starts one, and so does what
 # follows the > of an address ("Ana <a@x.org>, Co-authored-by: Claude <…>", "Ana <a@x.org>, Claude <…>").
@@ -177,57 +192,33 @@ function deco(s,   out, i, n, b, b2, need, j, k, st) {
   }
   return out substr(s, st)
 }
-function trimp(x) {
-  while (x != "" && index(T_PUNCT, substr(x, 1, 1))) x = substr(x, 2)
-  while (x != "" && index(T_PUNCT, substr(x, length(x), 1))) x = substr(x, 1, length(x) - 1)
-  return x
+# What stands before the tool as decoration: blanks, the marks of emphasis * _ ` and an emoji short code (:robot:).
+function lead(s) {
+  while (s != "") {
+    if (index("*_` ", substr(s, 1, 1))) s = substr(s, 2)
+    else if (s ~ /^:[a-z0-9_+-]+:( |$)/) sub(/^:[a-z0-9_+-]+: ?/, "", s)
+    else break
+  }
+  return s
 }
-# A word after the tool of a "Generated with" line (UAK-381): 0 no word (punctuation, an emoji short code), 1 a plain
-# word, 2 a word that keeps the line a footer: a link with or without a scheme (a /,
-# so ://, or a dot between letters, so www.x and claude.ai), an address, a digit (a version, a number, #1, 1M), a bracket, a tool, a model, a
-# maker or a product word (TOOL, NEED, T_GW; also as Cursor\047s and Anthropic-made), or via, at, from, on, using, with, in, for.
-function sword(x,   c, n, p, i) {
-  if (x ~ /^:[a-z0-9_+-]+:$/) return 0
-  if (index(x, "/") || index(x, "@") || x ~ /[0-9]/ || x ~ /[a-z][.][a-z]/) return 2
-  for (i = 1; i <= 8; i++) if (index(x, substr("[](){}<>", i, 1))) return 2
-  c = trimp(x); if (c == "") return 0
-  n = length(c); if (n > 2 && substr(c, n - 1) == T_Q "s") c = substr(c, 1, n - 2)
-  if ((c in T_GW) || (c in TOOL) || (c in NEED)) return 2
-  n = split(c, p, "-")
-  for (i = 1; n > 1 && i <= n; i++) if ((p[i] in T_GW) || (p[i] in TOOL) || (p[i] in NEED)) return 2
-  return 1
-}
-# 1: the line is "Generated with/by/using TOOL" and what follows the tool is no sentence. A sentence is three words or
-# more, none of them a 2 of sword(); anything less is the footer, refused. When in doubt it is refused.
-function generated(g,   rest, e, name, after, n, m, w, a, s, k, i, cand, t, K, P, br, words) {
+# 1: the line is "Generated with/by/using TOOL", alone or with a link in brackets after it, or the tool is one that
+# tool() takes whatever follows its name (Claude Code, Claude Opus, GPT-5). No sentence passes for what follows it.
+# UAK-381 adds only what is read as decoration: any blanks between the words, and around the tool an emoji or another
+# symbol (in the first 1024 bytes after the words), a short code and the marks of emphasis.
+function generated(g,   rest, e, name, after) {
   g = norm(g)
   while (g != "" && substr(g, 1, 1) !~ /[a-z0-9#]/) g = substr(g, 2)
   if (g !~ /^generated (with|by|using) /) return 0
   rest = g; sub(/^generated (with|by|using) /, "", rest)
-  if (length(rest) > 1024) rest = substr(rest, 1, 1024)
-  rest = norm(deco(unmask(rest)))
-  while (rest != "" && index("*_`\" ", substr(rest, 1, 1))) rest = substr(rest, 2)
-  br = 0
-  if (substr(rest, 1, 1) == "[") { e = index(rest, "]"); if (!e) return 0; name = substr(rest, 2, e - 2); after = substr(rest, e + 1); br = 1 }
-  else { name = rest; after = "" }
-  n = split(name, w, " "); m = split(after, a, " ")
-  for (i = 1; i <= m; i++) w[n + i] = a[i]
-  s = 1; while (s <= n && (trimp(w[s]) == "" || w[s] ~ /^:[a-z0-9_+-]+:$/)) s++
-  # The tool is the words s..K: the longest name of TOOL or NEED (or a [bot] account), or the shortest run that a
-  # pattern of tool() takes (claude opus, gpt-5), whichever ends later.
-  cand = ""; K = 0; P = 0
-  for (k = s; k <= n && k < s + 6; k++) {
-    cand = (k == s) ? w[k] : cand " " w[k]; t = trimp(cand)
-    if ((t in TOOL) || (t in NEED) || bot(cand) || bot(t)) K = k
-    if (!P && tool(t)) P = k
-  }
-  if (P > K) K = P
-  if (!K) return 0
-  # More words inside the [ ] of the name are words in brackets.
-  if (br && K < n) return 1
-  words = 0
-  for (i = K + 1; i <= n + m; i++) { t = sword(w[i]); if (t == 2) return 1; words += t }
-  return (words < 3) ? 1 : 0
+  rest = lead(norm(deco(substr(rest, 1, 1024)) substr(rest, 1025)))
+  if (substr(rest, 1, 1) == "[") { e = index(rest, "]"); if (!e) return 0; name = substr(rest, 2, e - 2); after = substr(rest, e + 1) }
+  else { e = index(rest, "("); if (e) { name = substr(rest, 1, e - 1); after = substr(rest, e) } else { name = rest; after = "" } }
+  sub(/^[ \t]+/, "", after)
+  if (substr(after, 1, 1) == "(") { e = index(after, ")"); if (!e) return 0; after = substr(after, e + 1) }
+  gsub(/[ \t.!]/, "", after)
+  if (after != "") return 0
+  name = norm(name); name = unmask(name); sub(/[ .!:*_`]+$/, "", name)
+  return tool(name) || (name in NEED)
 }
 # One line alone. It leaves what the continuation needs: T_K (a co-author, co-developer or sign-off key starts the
 # line), T_V (its value), T_T (the line as read) and T_IND (it starts with a blank and holds more).
@@ -251,15 +242,19 @@ function ai_one(line,   t, c, key, u) {
 # of the text ends it, and only then is the joined trailer judged, as git would read it unfolded: "Co-authored-by:",
 # " Claude", " <ana@example.org>" is Claude <ana@example.org>, a person. A key line that is refused alone is refused at
 # once, as before. T_C: this line continued a trailer. T_E: a fold ended before this line and its joined trailer is a
-# hit. The reader calls ai_fold() where a text ends. A caller that has no end to call it at (mode guard, which hands
-# over one line at a time) is answered at the continuation line as soon as the lines read so far name a tool (T_J).
+# hit. The reader calls ai_fold() where a text ends.
+# Mode guard reads no fold: the guard hands over one line at a time, of several texts, and has no end of a fold to
+# judge at, so there every line is judged alone, as before UAK-381; the hook, the push and CI read the fold.
+# Mode msg (a commit message file): a comment line (#) inside a fold is not there, as git strips it from the message.
 function ai_fold(   r) { r = (T_PEND && idents(T_PV)) ? 1 : 0; T_PEND = 0; T_ON = 0; return r }
 function ai_line(line,   own) {
-  own = ai_one(line); T_C = 0; T_J = 0; T_E = 0
+  T_C = 0; T_E = 0
+  if (mode == "guard") return ai_one(line)
+  if (mode == "msg" && T_ON && substr(line, 1, 1) == "#") { T_K = 0; return 0 }
+  own = ai_one(line)
   if (T_ON && !T_K && T_IND && T_PN < 20 && length(T_PV) + length(T_T) <= 2000) {
     T_PN++; T_C = 1; T_PV = T_PV " " T_T
-    if (mode != "guard") { if (!T_HIT) T_PEND = 1 }
-    else if (!own && !T_HIT && idents(T_PV)) { T_HIT = 1; T_J = 1; return 1 }
+    if (!T_HIT) T_PEND = 1
     return own
   }
   T_E = ai_fold()
@@ -314,24 +309,22 @@ BEGIN {
   NFOLD = 0
   for (i = 1; i <= n; i++) { split(w[i], p, " "); FOLDK[++NFOLD] = sprintf("%c%c", p[1] + 0, p[2] + 0); FOLDV[NFOLD] = p[3] }
   n = split("claude code|claude-code|cursor|cursor agent|cursoragent|cursor-agent|copilot|github copilot|copilot agent|copilot coding agent|copilot-swe-agent|devin ai|devin-ai|devin-ai-integration|codex|codex cli|openai codex|chatgpt|chatgpt codex|gemini cli|gemini code assist|google gemini|google jules|windsurf|windsurf cascade|sourcegraph amp|amazon q|amazon q developer|q developer|openhands|opencode|roo code|tabnine|coderabbit", w, "|")
-  NLPT = 0
-  for (i = 1; i <= n; i++) { TOOL[w[i]] = 1; lpt(w[i]) }
-  n = split("claude|devin|jules|kiro|gemini|aider|amp|cascade|sweep|qodo|cline|codegen", w, "|"); for (i = 1; i <= n; i++) { NEED[w[i]] = 1; lpt(w[i]) }
+  for (i = 1; i <= n; i++) TOOL[w[i]] = 1
+  n = split("claude|devin|jules|kiro|gemini|aider|amp|cascade|sweep|qodo|cline|codegen", w, "|"); for (i = 1; i <= n; i++) NEED[w[i]] = 1
   # GitHub accounts "NAME[bot]" of AI coding tools only (dependabot[bot], renovate[bot], github-actions[bot] and every
   # other bot pass): the owner of the app read from the GitHub API (GET /apps/NAME, 2026-12-03), or the account seen next to
   # the own line of the tool in public commits. The source of each name is in the note of UAK-247 and the test table.
   n = split("copilot|github-copilot|copilot-swe-agent|claude|cursor|cursoragent|devin-ai-integration|chatgpt-codex-connector|gemini-code-assist|google-labs-jules|kiro-agent|amazon-q-developer|coderabbitai|codegen-sh|factory-droid|openhands-ai|windsurf-bot|sweep-ai|sweep-ai-deprecated|aider|amp", w, "|")
-  for (i = 1; i <= n; i++) { BOT[w[i]] = 1; lpt(w[i]) }
-  # A local part at a tool domain: the tool words are the words of the three lists above (three letters or more) and
-  # the model words; SV are the service words.
-  lpt("opus sonnet haiku fable instant gpt")
-  NSV = split("bot|agent|noreply|no|reply|ai|code|assistant|app|action|actions", SV, "|")
+  for (i = 1; i <= n; i++) BOT[w[i]] = 1
+  # The words that are nobody in a local part that names a tool at its maker (person()): the service words, then the
+  # tool, its models and its maker.
+  SVW = "bot|agent|noreply|no|reply|ai|code|assistant|app|action|actions|"
+  N_CLAUDE = split(SVW "claude|opus|sonnet|haiku|fable|instant|anthropic", W_CLAUDE, "|")
+  N_CODEX = split(SVW "codex|gpt|chatgpt|openai", W_CODEX, "|")
+  N_DEVIN = split(SVW "devin|cognition", W_DEVIN, "|")
   n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
   for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
-  T_SEP = sprintf("%c", 31); T_Q = sprintf("%c", 39); T_PUNCT = "[](){}<>.,;:!?*_`|~+=&/\\-\"" T_Q
-  # Words that end a sentence after "Generated with TOOL": model, product and maker words, and the words that link a tool to where it ran.
-  n = split("code|opus|sonnet|haiku|fable|instant|ai|cli|agent|assistant|pro|flash|ultra|mini|max|web|desktop|mobile|app|action|actions|extension|plugin|bot|model|llm|gpt|anthropic|openai|google|github|microsoft|amazon|cognition|via|at|from|on|using|with|in|for", w, "|")
-  for (i = 1; i <= n; i++) T_GW[w[i]] = 1
+  T_SEP = sprintf("%c", 31)
   SCISSORS = "------------------------ >8 ------------------------"
   HDR = sprintf("%c", 30) tag " "
   # mode tag: the output of `git cat-file tag` on stdin, tag the name; only the message (after the header) is read.
