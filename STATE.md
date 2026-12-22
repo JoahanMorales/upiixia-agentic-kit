@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797949454
+Updated: 1797951819
 AVAILABLE: (94; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-363 UAK-381 UAK-382 UAK-397 UAK-400 UAK-435 UAK-442 UAK-449 UAK-453 UAK-470 
 BLOCKED: -
@@ -31,11 +31,11 @@ UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797937495 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797938019 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-449 Paths: kit/.uak/bin/smoke#new:block:affected-product, kit/.uak/tests/test_smoke_affected_product.py, ki
 - 1797943198 | deadline abandoned/UAK-382.rejected/1797937760 | ABANDONED | UAK-382 abandoned: owner kit-a107 not seen for 104 min; Claim kept, nothing released.
 - 1797945134 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797948191 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
+- 1797951819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
