@@ -41,7 +41,7 @@ rec = os.environ.get("SAP_RECORD")
 if rec:
     with open(rec, "a", encoding="utf-8") as fh:
         fh.write(json.dumps({"argv": sys.argv, "cwd": os.path.relpath(os.getcwd(), str(root)),
-                             "path0": os.environ.get("PATH", "").split(os.pathsep)[0],
+                             "path": os.environ.get("PATH", "").split(os.pathsep),
                              "main": os.environ.get("UAK_MAIN_CHECKOUT", ""),
                              "ids": [os.environ.get(k, "") for k in ("UAK_AGENT", "UAK_TASK", "UAK_SESSION", "UAK_AGENT_HUMAN")]}) + "\n")
 if os.environ.get("SAP_LEAVE"):
@@ -551,12 +551,23 @@ def the_adapter_gets_the_gates_environment(r):
     rec = run_in_wt()
     expect(os.path.isdir(rec["main"]) and os.path.samefile(rec["main"], str(p.d)), "UAK_MAIN_CHECKOUT is the main checkout: %r" % (rec["main"],))
     expect(rec["ids"] == ["", "", "", ""], "the caller's identity does not reach the project's check: %r" % (rec["ids"],))
-    expect(os.path.samefile(rec["path0"], py_shim(r)), "no virtualenv: PATH as it was: %r" % (rec["path0"],))
+    # Git Bash puts its own folders first on PATH in every bash it starts, so the place is read against the caller's
+    # first folder (the python shim), not as "the first entry".
+    def place(rec, folder):
+        hits = [i for i, e in enumerate(rec["path"]) if e and os.path.isdir(e) and os.path.samefile(e, str(folder))]
+        return hits[0] if hits else None
+
+    shim = Path(py_shim(r))
+    expect(place(rec, shim) is not None, "the caller's PATH reaches the adapter: %r" % (rec["path"][:6],))
+    inside = [e for e in rec["path"] if Path(e).name in ("bin", "Scripts") and Path(e).parent.name in (".venv", "venv")]
+    expect(inside == [], "no virtualenv: none is put on PATH: %r" % (inside,))
     for where, sub in ((p.d / "venv", "bin"), (wt / "venv", "bin"), (p.d / ".venv", "bin"), (wt / ".venv", "bin"), (wt / ".venv", "Scripts")):
         (where / sub).mkdir(parents=True)
         rec = run_in_wt()
-        expect(os.path.isdir(rec["path0"]) and os.path.samefile(rec["path0"], str(where / sub)),
-               "%s/%s is first on PATH: %r" % (where.name, sub, rec["path0"]))
+        inside = [e for e in rec["path"] if Path(e).name in ("bin", "Scripts") and Path(e).parent.name in (".venv", "venv")]
+        expect(len(inside) == 1 and os.path.isdir(inside[0]) and os.path.samefile(inside[0], str(where / sub)),
+               "%s/%s of %s, and only it, is put on PATH: %r" % (where.name, sub, where.parent.name, inside))
+        expect(place(rec, where / sub) < place(rec, shim), "before the caller's PATH: %r" % (rec["path"][:6],))
     return "main checkout, virtualenv first, no caller identity"
 
 
