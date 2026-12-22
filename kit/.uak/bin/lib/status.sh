@@ -485,14 +485,14 @@ digest_waiting() {
 }
 print_digest() {
   say "Human digest | epoch $NOW | remote claims"; found=no
+  local dg_buf=
   digest_waiting
   for f in "$TX"/tasks/*.md; do
     [ -f "$f" ] || continue
     fv "$f" State; state=$FV
     case "$state" in REVIEW|BLOCKED)
       found=yes
-      say "$(field "$f" ID) | $state | $(field "$f" Owner) | PR $(field "$f" PR)"
-      say "  $(field "$f" Next)"
+      dg_buf="$dg_buf$(field "$f" ID) | $state | $(field "$f" Owner) | PR $(field "$f" PR)"$'\n'"  $(field "$f" Next)"$'\n'
       ;;
     esac
   done
@@ -501,8 +501,14 @@ print_digest() {
     [ -f "$f" ] || continue
     fv "$f" State; [ "$FV" = CLAIMED ] || continue
     m=$(task_stalled "$f"); [ -n "$m" ] || continue
-    say "$(field "$f" ID) | STALLED | $(field "$f" Owner) | no work moved in $m min · $(field "$f" Progress | awk -F' · ' '{print $1 " · " $2}')"
+    dg_buf="$dg_buf$(field "$f" ID) | STALLED | $(field "$f" Owner) | no work moved in $m min · $(field "$f" Progress | awk -F' · ' '{print $1 " · " $2}')"$'\n'
   done
+  # The lines above carry what a record says (ID, Owner, PR, Next, Progress): written by agents, so they reach the terminal
+  # through the kit's cleaner, in one pass (UAK-453: an ESC in an Owner was printed raw). Without the cleaner they are not printed.
+  if [ -n "$dg_buf" ]; then
+    [ -n "${UAK_CLEAN_AWK:-}" ] && printf '%s' "$dg_buf" | LC_ALL=C awk "$UAK_CLEAN_AWK"'{ print uak_show($0, 0) }' ||
+      say "Reviews, blockers and stalled tasks: not printed (the kit's cleaner did not run, see the error above: bash .uak/bin/doctor)"
+  fi
   # Work merged without a review and not yet reviewed after (UAK-290; stats, metrics and doctor count it the same way).
   local rd_files=() rd_ids= rd_n= rd_list=
   rd_files=("$TX"/tasks/*.md)

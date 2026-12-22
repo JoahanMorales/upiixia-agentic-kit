@@ -230,6 +230,17 @@ def compare(old, new):
                 problems.append("%s: the old engine no longer offers the reviewer a task to claim: the scenario lost its point" % label)
             if "| AVAILABLE |" in out_n or "wt new" in out_n or "Nothing to review right now" not in out_n:
                 problems.append("%s: a registered reviewer must get 'Nothing to review right now' and no task to claim, got:\n%s" % (label, out_n[:600]))
+        elif label == "digest":
+            # UAK-453, a deliberate difference: under its title the new digest lists what waits on a person or a lead (here the
+            # approved task and its merge command). Those lines must be there; every other line is compared as before.
+            lines = out_n.splitlines()
+            waiting = ["Waiting on a person or a lead:", "HACK-001 is approved and not merged (owner agent-1): bash .uak/bin/uak merge HACK-001"]
+            if lines[1:3] != waiting:
+                problems.append("%s: under its title the digest must list the approved task with its merge command, got:\n%s" % (label, out_n[:600]))
+            elif out_o.splitlines() != lines[:1] + lines[3:]:
+                import difflib
+                d = "\n".join(difflib.unified_diff(out_o.splitlines(), lines[:1] + lines[3:], "before", "now without the waiting section", lineterm=""))
+                problems.append("%s: stdout differs\n%s" % (label, d[:1500]))
         elif out_o != out_n:
             import difflib
             d = "\n".join(difflib.unified_diff(out_o.splitlines(), out_n.splitlines(), "before", "now", lineterm=""))

@@ -142,7 +142,8 @@ def fixture(r):
         "tasks/HACK-001.md": record("HACK-001", "REVIEW", Owner="agent-1" + ESC + "]0;pwn\x07", Branch="feat/hack-001", Task_Tip=sha,
                                     Updated="1000000", PR="https://example.invalid/pull/1", Next="wait"),
         "reviews/HACK-001.md": approval("HACK-001", sha, eol="\r\n"),
-        "tasks/HACK-002.md": record("HACK-002", "REVIEW", Owner="agent-1", Branch="feat/hack-002", Task_Tip=sha, Updated="1000000", Next="wait"),
+        "tasks/HACK-002.md": record("HACK-002", "REVIEW", Owner="agent-1", Branch="feat/hack-002", Task_Tip=sha, Updated="1000000",
+                                    Next="wait" + ESC + "[2J", PR="https://example.invalid/pull/2\x07"),
         "reviews/HACK-002.md": approval("HACK-002", sha),
         "queue/HACK-002.md": "ID: HACK-002\nState: HUMAN\nOwner: agent-1\nUpdated: 1000200\nReason: Smoke red" + ESC + "[31m: exit 2\x07 \u202egnp\n",
         "tasks/HACK-003.md": record("HACK-003", "CLAIMED", Owner="agent-3", Branch="feat/hack-003", Task_Base=root, Next="build"),
@@ -153,7 +154,8 @@ def fixture(r):
                                     Merge_Commit=merges["feat/hack-006"]),
         "queue/HACK-006.md": "ID: HACK-006\nState: HUMAN\nOwner: agent-6\nUpdated: 1000200\nReason: stale\n",
         "tasks/HACK-007.md": record("HACK-007", "INTEGRATED", Owner="agent-7", Branch="feat/hack-007"),
-        "tasks/HACK-008.md": record("HACK-008", "CLAIMED", Owner="agent-8", Branch="feat/hack-008", Next="build"),
+        "tasks/HACK-008.md": record("HACK-008", "CLAIMED", Owner="agent-8" + ESC + "[31m", Branch="feat/hack-008", Next="build",
+                                    Progress_Changed="900000", Progress="3 commit(s)" + ESC + "c \u00b7 4 files \u00b7 more"),
         "tasks/HACK-010.md": record("HACK-010", "AVAILABLE", Branch="feat/hack-010", Task_Base=root),
         "tasks/HACK-011.md": record("HACK-011", "BLOCKED", Owner="agent-2", Branch="feat/hack-010", Task_Base=root, Next="blocked"),
         "tasks/HACK-012.md": record("HACK-012", "AVAILABLE"),
@@ -269,11 +271,16 @@ def clean_integrated_worktrees_are_listed(r):
 
 def text_from_records_is_printed_clean(r):
     want(r)
-    out = "\n".join(block(STATE["out"]))
+    whole = STATE["out"]
+    out = "\n".join(block(whole))
+    expect(L1 in out and L2 in out, "the owner and the reason are in the new section, cleaned:\n" + out)
+    older = ["HACK-001 | REVIEW | agent-1?]0;pwn? | PR https://example.invalid/pull/1", "HACK-002 | REVIEW | agent-1 | PR https://example.invalid/pull/2?",
+             "  wait?[2J", "HACK-008 | STALLED | agent-8?[31m | no work moved in 1673 min \u00b7 3 commit(s)?c \u00b7 4 files"]
+    for line in older:
+        expect(whole.splitlines().count(line) == 1, "the digest's older lines print a record's text cleaned, expected once: %r\n%s" % (line, whole))
     for bad, name in ((ESC, "ESC"), ("\x07", "BEL"), ("\u202e", "a bidi override"), ("\r", "CR")):
-        expect(bad not in out, "%s reached the terminal in the new section:\n%r" % (name, out))
-    expect(L1 in out and L2 in out, "the owner and the reason are there, cleaned:\n" + out)
-    return "an owner and a reason with control bytes print as ?"
+        expect(bad not in whole, "%s reached the terminal:\n%r" % (name, whole))
+    return "an owner, a reason, a pull request, a Next and a Progress with control bytes print as ?, in the new lines and the older ones"
 
 
 def nothing_is_written_and_no_forge_is_called(r):
