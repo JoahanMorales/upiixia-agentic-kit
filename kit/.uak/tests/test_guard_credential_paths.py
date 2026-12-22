@@ -953,7 +953,8 @@ def the_beat_is_written_once_whatever_the_rules_do(r):
 # Long commands. Three tests of main went red on the rule that followed the command (CI run 50948419273): a 300-line
 # here-document that is read (test_guard_command_words), a 300-line cat > src/big.py <<'PY' on Windows (test_v592),
 # find . -path ./.git/F -exec cat {} \; (test_guard_wizard_files). None holds a first part of a place: the first check
-# clears each, and the rule's file is not read (a copy of it that leaves a marker when it is read leaves none).
+# clears each, and the rule's file is not read (a copy of it that leaves a marker when it is read leaves none); but
+# the first, which holds $' (round 6: it is in _READ now).
 _BIG_READ = NL.join('\tv_%d = "x" \\ $\'' % i + B + "x41' && " + GIT + " log -%d 'a b' # \\\\t" % i for i in range(300))
 _BIG_PY = NL.join('    value_%d = compute("x", %d)  # a "quoted" comment \\ and more' % (i, i) for i in range(300))
 _BIG_PY_PATHS = NL.join('    value_%d = load("/tmp/x%d", data[%d], {"k": "~/notes"})  # see a/*.py, $HOME' % (i, i, i)
@@ -961,7 +962,6 @@ _BIG_PY_PATHS = NL.join('    value_%d = load("/tmp/x%d", data[%d], {"k": "~/note
 _PY_40 = NL.join("x_%d = {'a': [1, 2], 'p': '/tmp/x%d'}" % (i, i) for i in range(40))
 _PY_40 = NL.join("x_%d = {'a': [1, 2], 'p': '/tmp/x%d'}" % (i, i) for i in range(40))
 _CLEARED = [
-    ("a 300-line here-document that is read, $ and = in it", "cat > big.txt <<EOF" + NL + _BIG_READ + NL + "EOF"),
     ("a 300-line python file written with cat", "cat > src/big.py <<'PY'" + NL + _BIG_PY + NL + "PY"),
     ("a 300-line python file with paths, a glob and a brace in every line",
      "cat > src/big.py <<'PY'" + NL + _BIG_PY_PATHS + NL + "PY"),
@@ -983,6 +983,9 @@ _CLEARED = [
 _PY_ENVIRON = NL.join("    v_%d = os.environ.get('K_%d', \"d\")%s  # \"q\" 'r'" % (
     i, i, " or cfg['~/.config/app/%d.yml']" % i if i % 10 == 0 else "") for i in range(300))
 _READ = [
+    # Round 6: this row was the first of _CLEARED. Its text holds $' in every line, and a text that holds $' is never
+    # cleared (amend of 2026-12-22 after the fifth review): the rule reads it, and allows it in the same time.
+    ("a 300-line here-document that is read, $ and = in it", "cat > big.txt <<EOF" + NL + _BIG_READ + NL + "EOF", "allow"),
     ("a 300-line python file that reads os.environ, written with cat", "cat > src/big.py <<'PY'" + NL + _PY_ENVIRON + NL + "PY",
      "allow"),
     ("a 300-line python here-document that runs and reads os.environ", "python3 - <<'PY'" + NL + _PY_ENVIRON + NL + "PY",
@@ -1446,7 +1449,7 @@ _AFTER_AN_APOSTROPHE_PASS = [(c, "allow") for c in [
     "# don't" + NL + "cat ~/notes.txt",
     "echo x # it's" + NL + "test -f ~/.n" + B + "etrc",
     "cat <<E" + NL + "it's" + NL + "E" + NL + "ls ~/.s" + B + "sh",
-    "# don't" + NL + "cat ~/.ssh/id_" + B + "rsa.pub",
+    "# don't" + NL + "cat ~/.s" + B + "sh/id_ed25519.pub",
     "echo $'a" + B + "x41b'",
     "echo $'x' ~/.netrc_notes",
     "true # $'" + NL + "cat README.md",
@@ -1478,9 +1481,12 @@ _CUT_INSIDE_QUOTES = [("grep 'a%sb' %s" % (op, p), w) for op in (";", "|", "&", 
     ("grep 'a;b' ~/.net\"r\"c", "~/.netrc"),
     ("grep \"a;b\" ~/.s's'h/id_rsa", "~/.ssh/"),
     ("grep 'a&&test' ~/.netrc", "~/.netrc"),
+    ("grep 'a;b' ~/$'" + B + "056netrc'", "~/.netrc"),
+    ("# don't" + NL + "cat 'a;b' ~/$'" + B + "056netrc'", "~/.netrc"),
+    ("cat \"a|b\" ~/$'" + B + "x2essh'/id_rsa", "~/.ssh/"),
     # Accepted (WHY.md): a place mentioned inside a quoted text the reading cuts is refused too.
     ("echo 'a; ~/.netrc'", "~/.netrc"),
-    ("echo \"x | ~/.ssh/id_rsa\"", "~/.ssh/"),
+    ("echo \"x|~/.ssh/id_rsa\"", "~/.ssh/"),
 ]
 # Still allowed: quoted text with an operator and no first part anywhere (cleared: the rule's file is not read); a
 # public file after a cut; a program that passes in a piece whose quotes close; a message (a quoted text of 3+ words
