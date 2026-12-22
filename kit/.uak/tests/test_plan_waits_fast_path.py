@@ -131,7 +131,7 @@ def plan_check_starts_no_program_per_pair(r):
     apart = check(r, f, plan_file(f, *[task(100 + i, "src/m%02d.py" % i, "x") for i in range(30)]))
     shared = check(r, f, plan_file(f, *[task(100 + i, "w.py", "f%02d" % i) for i in range(30)]))
     expect(apart[0] == 0 and shared[0] == 0, "both plans pass: %s %s" % ((apart[1] + apart[2])[-500:], (shared[1] + shared[2])[-500:]))
-    offered = sum(1 for l in shared[1].splitlines() if l.startswith("FIX HACK-") and "in its Paths write `w.py#f" in l)
+    offered = sum(1 for l in shared[1].splitlines() if l.strip().startswith("FIX HACK-") and "in its Paths write `w.py#f" in l)
     expect(offered == 30, "every task is offered its region, so every pair was asked: %d %s" % (offered, shared[1][-500:]))
     # 30 tasks on one file are 465 questions to the overlap rule; the same 30 tasks apart ask none
     expect(shared[3] - apart[3] <= 40, "assertion failed: sharing one file starts %d programs more than not (%d against %d): "
