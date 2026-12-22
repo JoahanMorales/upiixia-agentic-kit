@@ -444,3 +444,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797928872 | UAK-363 | Map the three spellings to working kit commands | Why: Existing help already supplies the actual entry points.
 - 1797928896 | UAK-397 | Group diagnostics by path and preserve Git path bytes | Why: One path can have multiple absent revisions.
 - 1797928918 | UAK-435 | Keep agent limits in the Claude sources and regenerate all harnesses | Why: The other agent definitions are generated.
+- 1797928931 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
