@@ -17,3 +17,4 @@
 - 1797957239 | CLAIMED | codex-mac | heartbeat; lease until 1797971639 | Harness: codex | Model: gpt-6.3-astra
 - 1797958351 | CLAIMED | codex-mac | checkpoint; next: Driver PID 94435 waits for 363, 397, 353, 461 and 435. Inspect read-footprint-serial-94435 and isolated-retry3-isolated logs before acting. | Harness: codex | Model: gpt-6.3-astra
 - 1797967361 | CLAIMED | codex-mac | heartbeat; lease until 1797981761 | Harness: codex | Model: gpt-6.3-astra
+- 1797976377 | CLAIMED | codex-mac | heartbeat; lease until 1797990777 | Harness: codex | Model: gpt-6.3-astra
