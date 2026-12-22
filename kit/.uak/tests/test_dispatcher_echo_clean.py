@@ -85,7 +85,7 @@ def a_skipped_uak_env_line_is_said(f):
         out = sh(f, "bash .uak/bin/uak version")
         expect(out.stderr == (said % "UAK_AGENT" + said % "UAK_TASK").encode(), "each line once: %r" % out.stderr)
         out = sh(f, "bash .uak/bin/uak --json version")
-        expect(out.stderr.count(b"skipped") <= 1, "once under --json: %r" % out.stderr)
+        expect(out.stderr == (said % "UAK_AGENT" + said % "UAK_TASK").encode(), "each line once under --json: %r" % out.stderr)
         json.loads(out.stdout.decode())
         # A NUL is dropped by bash's read, as before: no NUL and no other control byte is printed.
         env_file.write_bytes(b"UAK_AGENT=a\x00 \x1bb\n")
