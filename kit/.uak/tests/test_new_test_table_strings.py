@@ -439,9 +439,12 @@ REAL += shells(
 REAL += [
     N("kt-nested-comment-slash", KT, '/* /*/ */ " */ @Ignore("b") fun b() {} //"'),
     N("swift-nested-comment-slash", SW, '/* /*/ */ " */ throw XCTSkip("b") //"'),
+    N("kt-four-quotes-then-closed", KT, 'f("""a""""); @Ignore("b") fun b() {} //"'),
+    N("swift-raw-string-then-closed", SW, 'let x = #"a"b"#; throw XCTSkip("c") //"'),
     N("swift-regex-of-several-lines", SW, "let r = #/", ' "', '/#; f("a"); throw XCTSkip("b") //"'),
     N("js-html-comment-end-after-a-comment", JS, "/*", "*/ --> `", "f(`a`), it.skip(`b`); // `"),
     N("ts-template-brace-before-an-expression", TS, "const x = `${f({}) + it.skip('b')} ${y}`;"),
+    N("ts-html-comment-after-a-name", TS, "x<!-- 'a' `", "f(`a`), it.skip(`b`); // `"),
     N("ts-comment-open-at-the-end", TS, "const rows = ['it.skip('];", "/* a"),
     N("py-row-above-a-long-line", PY, 'ROWS = ["it.skip("]', "x = '" + "a" * 4000 + "'"),
     N("js-row-above-a-long-line", JS, "const rows = ['it.skip('];", "const x = '" + "a" * 4000 + "';"),
@@ -547,8 +550,8 @@ def reader_answers(tmp, lines):
     start, end = lib.find("          function language(f) {"), lib.find("          nw && /^@@/")
     expect(0 < start < end, "the reader's functions are where this test reads them (language … up to the first rule)")
     driver = ('BEGIN { sk = ENVIRON["TF_SKIP"] }\n' + lib[start:end] +
-              '{ blind = bad = cont = mark = many = 0; q = ""; language("t.py"); c = code($0); r = runs(c, $0)\n'
-              '  print ((r ? $0 : c) ~ sk) ? ((blind || r) ? "blind" : "skip") : "data" }\n')
+              '{ whole = cont = mark = many = glue = 0; q = ""; language("t.py"); c = code($0); r = runs(c, $0) || whole || q != ""\n'
+              '  print ((r ? $0 : c) ~ sk) ? (r ? "blind" : "skip") : "data" }\n')
     (tmp / "driver.awk").write_text(driver, encoding="utf-8", newline="\n")
     (tmp / "lines.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
     got = sw.sh('TF_SKIP=$TF_SKIP awk -f "%s" "%s"' % ((tmp / "driver.awk").as_posix(), (tmp / "lines.txt").as_posix())).split()
