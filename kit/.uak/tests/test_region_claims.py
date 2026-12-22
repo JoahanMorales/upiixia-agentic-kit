@@ -1822,7 +1822,7 @@ def _copies(r, name, more=False):
     forms = {"a.py": "UAKT%d = 1\nUAKT%d = 2\nUAKA%d, UAKB%d = 1, 2\n", "a.sh": "UAKT%d=1\nUAKT%d=2\nUAKA%d=1 UAKB%d=2\n",
              "a.js": "let uakT%d = 1;\nuakT%d = 2;\nconst uakA%d = 1, uakB%d = 2;\n"}
     for rel, source in added.items():
-        data = (r.package / source).read_bytes()
+        data = (r.package / source).read_bytes().replace(b"\r\n", b"\n")  # a Windows checkout: one line ending in the copy
         if more:
             data += b"\n" + "".join(forms[rel] % (i, i, i, i) for i in range(100)).encode("ascii")
         write(root, rel, data)
