@@ -2,8 +2,7 @@
 # The guard's rule for credential files (UAK-376), read by guard_rule_credential_paths only for a command its first
 # check does not clear. Sourcing this file only defines functions. Bash 3.2+; one awk, and one subshell that asks the
 # file system where the guard runs and where the home folder is. Why each part is so: WHY.md, UAK-376.
-# THE RULE: a command that names a credential place of a home folder is REFUSED, unless the whole command has a form
-# that is proven harmless. No part of it guesses which word is a program.
+# THE RULE: a command that names a credential place of a home folder is REFUSED, unless its whole form is proven harmless.
 # 1. A FINDING is looked for in the whole text, quoted text, comments and here-documents too, in three readings: every
 #    quote and backslash deleted; every backslash a / and the quotes deleted; and, when the text holds $', its escapes
 #    decoded wherever they stand. It is a home folder written out (~ or ~NAME, $HOME, ${HOME}, $USERPROFILE,
@@ -11,17 +10,17 @@
 #    drive in both spellings, /home/NAME, /Users/NAME, /root) followed by a place of gr_list; /proc/…/environ; or a
 #    relative path that starts with a place, when it leads to the home folder from where the guard runs. Letter case
 #    does not count. gr_cp_rest says whether a path names a place, and which files of it are public.
-# 2. ONE READER goes through the text from its first character with the shell's rules for quotes and takes out what is
-#    harmless; a finding in what is left refuses. It takes out nothing when it meets what it does not read: <<, $', $",
-#    ${ but for ${NAME}, a # that starts a word, a quote that never closes, $( or a backtick in double quotes.
-#    a. A PLAIN command (only letters, digits, blanks, new lines, _ . / ~ - = : , + @ % * ? [ ] !, $HOME, ${HOME}, the
-#       separators ; && ||, quoted text with no $, backtick or backslash, 2>/dev/null >/dev/null 2>&1 &>/dev/null, and
-#       none of the words that give a name another meaning): its pieces whose first word, after if then elif else while
-#       until do !, is test, [, mkdir, chmod, touch or ls; and those that are only NAME=VALUE, or export, declare,
-#       typeset, local or readonly and NAME=VALUE words.
-#    b. A MESSAGE: one whole quoted argument of git commit -m or --message, of gh pr or issue --title, --body, -t or -b,
-#       or of uak (bash .uak/bin/uak) msg, learn or note, that program the first word of its piece, when nothing in
-#       the command can take the output (no pipe, parenthesis, backtick, redirection but to /dev/null, xargs, read …).
+# 2. ONE READER goes through the text from its first character and takes out what is harmless; a finding in what is left
+#    refuses. Two closed grammars, each over the WHOLE command: one character that is in neither, wherever it stands, and
+#    nothing is taken out. In both: letters, digits, blanks, new lines, _ . / ~ - = : , + @ % * ?, a ! that is a word
+#    alone, ; && ||, a redirection to /dev/null, 2>&1, and none of the words that give a name another meaning.
+#    a. A PLAIN command, with [ ] $HOME ${HOME} and quoted text that holds no $, backtick or backslash: its pieces whose
+#       first word, after if then elif else while until do !, is test, [, mkdir, chmod, touch or ls; and those that are
+#       only NAME=VALUE, or export, declare, typeset, local or readonly and NAME=VALUE words.
+#    b. A MESSAGE, with & >&2, text in single quotes, and text in double quotes where $ stands before a name (not _) and a
+#       backslash before " \ $ or a backtick: one whole quoted argument of git commit -m or --message, of gh pr or issue
+#       --title, --body, -t or -b, or of uak (bash .uak/bin/uak) msg, learn or note, that program the first word of its
+#       piece, when nothing in the command can take the output (xargs, read …).
 # .env, as the file an option commits or sends (git commit -F, gh --body-file, curl -T, an @file …), is looked for in the
 # words of the same reader; where it gives up, in the lines of the first and the third reading. NOT REACHED: WHY.md.
 # THE TEXT is read from the hook's payload: GR_RAW writes a new line and the letters \ and n alike. A payload that does
@@ -78,7 +77,7 @@ gr_cp_read() {
       k = split("test [ mkdir chmod touch ls", T, " "); while (k) SAFE[T[k--]] = 1
       k = split("export declare typeset local readonly", T, " "); while (k) DECL[T[k--]] = 1
       # Words that give a name another meaning, or that read what another command printed.
-      k = split("alias function eval source exec hash enable trap", T, " "); while (k) TURN[T[k--]] = 1
+      k = split("alias function eval source exec hash enable trap set shopt setopt unsetopt emulate history fc command builtin autoload", T, " "); while (k) TURN[T[k--]] = 1
       k = split("xargs read mapfile readarray", T, " "); while (k) TAKE[T[k--]] = 1   # kit-lint: ok (words looked for in the command, not run)
       k = split("sudo doas env nice nohup time command exec builtin stdbuf ionice timeout xargs", T, " "); while (k) WRAP[T[k--]] = 1
     }
@@ -230,20 +229,24 @@ gr_cp_read() {
       for (k = 1; k <= nfp; k++) if (index(c, FP[k])) { put(c); return }
     }
     function put(c) { if (!(c in PUT)) { PUT[c] = 1; print c } }
-    # 2. The reader. What is harmless becomes blanks in C[]; returns 0 when it gives up.
+    # 2. The reader. What is harmless becomes blanks in C[]; 0: a text whose quotes it cannot follow, nothing taken out.
     function add(s) { WB = WB s; WL += length(s); if (++WN % 256 == 0) { W = W WB; WB = "" }; INW = 1 }
     function endw(   w) {
       if (!INW) return
       w = W WB; WD[++NW] = w; WQ[NW] = QW; W = WB = ""; WL = WN = QW = INW = 0
-      if (w in TURN || w ~ /^[Pp][Aa][Tt][Hh][+]?=/ || w ~ /^(BASH_CMDS|BASH_ALIASES|[a-z_]*aliases|[a-z_]*functions|commands)\[/ ||
+      if (w in TURN || w ~ /^[Pp][Aa][Tt][Hh]([+]?=|$)/ || w ~ /^(BASH_CMDS|BASH_ALIASES|[a-z_]*aliases|[a-z_]*functions|commands)\[/ ||
           (w == "." && (NW == 1 || WD[NW - 1] in KW))) PLAIN = MSG = 0
       if (w in TAKE) MSG = 0
     }
     function endp(e,   k, j, h, p) {   # the piece PB..e
       endw()
       if (NW) {
-        k = 1; while (k <= NW && !WQ[k] && WD[k] in KW) k++
-        p = WQ[k] ? "" : WD[k]
+        # A program read from a name or a glob (h?sh), a name set by an option (printf -v, declare -n): it can be any.
+        for (k = 1; k < NW && (WD[k] in KW || WD[k] ~ /^(-|time$|coproc$|noglob$|nocorrect$|[A-Za-z_][A-Za-z0-9_]*[+]?=)/); k++) ;
+        p = WD[k]; h = p != "[" && p !~ /=/ && p ~ /[$*?[]/
+        if (p in DECL || p == "printf") for (j = k + 1; j <= NW; j++) if (WD[j] ~ /^-[A-Za-z]*[nv]|^[^=]*[$*?[]/) h = 1
+        if (h) PLAIN = MSG = h = 0
+        for (k = 1; k <= NW && !WQ[k] && WD[k] in KW; k++) ; p = WQ[k] ? "" : WD[k]
         if (k <= NW && p in SAFE) h = 1
         else if (NW == 1 || WD[1] in DECL && !WQ[1]) {
           h = 1
@@ -271,11 +274,14 @@ gr_cp_read() {
       return ends(i + n)
     }
     function ends(i) { return i > N || index(" \t\n;&|", C[i]) }
-    function name(i,   k) {   # ${NAME} at i: its length, or 0
-      if (C[i + 2] !~ /^[A-Za-z_]$/) return 0
-      for (k = i + 3; k <= N && C[k] ~ /^[A-Za-z0-9_]$/; k++) ;
-      return C[k] == "}" ? k - i + 1 : 0
+    function name(i,   k, o) {   # $NAME or ${NAME} at i, but $_ (the last word of the command before): its length, or 0
+      o = i + 1 + (C[i + 1] == "{")
+      if (C[o] !~ /^[A-Za-z_]$/) return 0
+      for (k = o + 1; k <= N && C[k] ~ /^[A-Za-z0-9_]$/; k++) ;
+      if ((k == o + 1 && C[o] == "_") || (o > i + 1 && C[k++] != "}")) return 0
+      return k - i
     }
+    # What a grammar does not hold takes its exemption away (PLAIN, MSG); envfile still gets the words, but after a 0.
     function reader(s,   i, c, d, e, k, t, w, plainq, X) {
       N = split(s, C, ""); PLAIN = MSG = PB = 1; NP = NM = NW = WL = WN = QW = INW = 0; W = WB = ""
       for (i = 1; i <= N; i++) {
@@ -294,42 +300,36 @@ gr_cp_read() {
           if (!at(k, "/dev/null") && !at(i, ">&1") && !at(i, ">&2")) MSG = 0
           if (d == "&") i++
         }
-        else if (c == "<") { if (d == "<") return 0; PLAIN = 0; endw() }
-        else if (c == "#" && !INW) return 0
+        else if (c == "<" || c == "#") return 0
         else if (c == b) {
-          PLAIN = 0; if (i == N) return 0
-          i++; if (d != "\n") { if (!QW) QW = WL + 1; add(d) }
+          PLAIN = MSG = 0; if (++i > N) return 0
+          if (d != "\n") { if (!QW) QW = WL + 1; add(d) }
         }
         else if (c == "$") {
-          if (d == q || d == D) return 0
-          if (d == "{") {
-            k = name(i); if (!k) return 0
-            if (k != 7 || C[i + 2] C[i + 3] C[i + 4] C[i + 5] != "HOME") PLAIN = 0
-            for (e = i + k; i < e; i++) add(C[i])
-            i--
-          } else {
-            if (d C[i + 2] C[i + 3] C[i + 4] != "HOME" || C[i + 5] ~ /^[A-Za-z0-9_]$/) PLAIN = 0
-            add(c)
-          }
+          k = name(i); if (!k && d !~ /^[0-9?(_]$/) return 0
+          for (t = c; k > 1; k--) t = t C[++i]
+          add(t); MSG = 0; if (t != "$HOME" && t != "${HOME}") PLAIN = 0
         }
         else if (c == q || c == D) {
           k = 0; plainq = 1
           for (e = i + 1; e <= N && C[e] != c; e++) {
-            if (c == D && C[e] == b) { plainq = 0; X[++k] = C[e++]; if (e > N) return 0 }
-            else if (c == D && (C[e] == "`" || (C[e] == "$" && (C[e + 1] == "(" || (C[e + 1] == "{" && !name(e)))))) return 0
+            if (c == D && C[e] == b) { plainq = 0; X[++k] = C[e++]; if (e > N) return 0; if (!index("\"\\$`", C[e])) MSG = 0 }
+            else if (c == D && (C[e] == "`" || (C[e] == "$" && !name(e)))) return 0
             else if (index("$`\\", C[e])) plainq = 0
             X[++k] = C[e]
           }
           if (e > N) return 0
           t = join(X, k); w = W WB
-          if (!plainq && t !~ /^([$]HOME|[$][{]HOME[}])?[A-Za-z0-9_.\/~+@%:,=-]*$/) PLAIN = 0
-          if (!plainq && t ~ /^[$]HOME[A-Za-z0-9_]/) PLAIN = 0
+          if (!plainq && (t !~ /^([$]HOME|[$][{]HOME[}])?[A-Za-z0-9_.\/~+@%:,=-]*$/ || t ~ /^[$]HOME[A-Za-z0-9_]/)) PLAIN = 0
           if (ends(e + 1) && message(w)) { MS[++NM] = i; ME[NM] = e }
           else if (code > 1) QT[++NQ] = t
           if (!QW) QW = WL + 1
           add(t); i = e
         }
-        else { if (c !~ /^[][A-Za-z0-9_.\/~=:,+@%*?!-]$/) PLAIN = 0; add(c) }
+        else {
+          if (c !~ /^[A-Za-z0-9_.\/~=:,+@%*?-]$/ && !(c == "!" && !INW && ends(i + 1))) { MSG = 0; if (c != "[" && c != "]") PLAIN = 0 }
+          add(c)
+        }
       }
       endp(N)
       if (MSG) for (k = 1; k <= NM; k++) for (i = MS[k]; i <= ME[k]; i++) C[i] = " "
@@ -462,6 +462,6 @@ gr_credential_paths_full() {
   IFS=$gr_ifs
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
-  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr or issue --title or --body, or of uak msg, when nothing in the command takes its output."   # kit-lint: ok (words of the sentence, not run)
+  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr or issue --title or --body, or of uak msg, when the rest of the command is plain words (no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes) and nothing takes its output."   # kit-lint: ok (words of the sentence, not run)
   return 0
 }
