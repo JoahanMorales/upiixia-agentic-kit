@@ -48,7 +48,7 @@ if [ "$mode" != product ] && [ "$mode" != light ]; then
     fi
   done
   [ -n "$python_runtime" ] || { printf '%s\n' 'PACKAGE_UNVERIFIED: tests need Python 3.8+ (standard library).' >&2; exit 2; }
-  PYTHONIOENCODING=utf-8; PYTHONUTF8=1; export PYTHONIOENCODING PYTHONUTF8  # a Windows console is cp1252: "→" crashed a print
+  smoke_py_io=${PYTHONIOENCODING+=$PYTHONIOENCODING} smoke_py_utf8=${PYTHONUTF8+=$PYTHONUTF8}; PYTHONIOENCODING=utf-8; PYTHONUTF8=1; export PYTHONIOENCODING PYTHONUTF8  # a Windows console is cp1252: "→" crashed a print
   # Every .uak/tests/test_*.py, in C order: a new test file runs here with no edit (kit_lint checks the discovery).
   # shellcheck disable=SC2012
   tests=$(LC_ALL=C ls -1 .uak/tests 2>/dev/null | LC_ALL=C grep -E '^test_[A-Za-z0-9_]+[.]py$' || :)
@@ -463,11 +463,15 @@ fi
 # it on the candidate, so 8 of 9 failed CI runs and 4 gate refusals of the largest project were lint or type errors found
 # after an approval. Here: the same call the gate's smoke ends with (`smoke-init.sh gate`), once, after the affected
 # tests, with the gate's environment (lib/review-merge.sh rm_gate_env and rm_run_smoke: the checkout's or the main
-# checkout's virtualenv first on PATH, UAK_MAIN_CHECKOUT, none of the caller's identity) and both streams in one log, as
-# the gate keeps them. No clock is put on it, as the gate puts none (the boot smoke has its own, smoke-init.sh boot).
+# checkout's virtualenv first on PATH, UAK_MAIN_CHECKOUT, a gate port in UAK_PORT, none of the caller's identity, and
+# the caller's own PYTHONIOENCODING and PYTHONUTF8, not the two this file exports for the kit's tests: the gate's call
+# is product mode and never exports them, so a check that printed a tick passed here and failed there) and both streams
+# in one log, as the gate keeps them (the gate shows none of it on the terminal: it keeps the log raw in a file and
+# quotes one cleaned line; a plain `smoke` prints the adapter's output as it comes, and so does this). No clock is put on it, as the gate puts none (the boot smoke has its own, smoke-init.sh boot).
 # The output is shown whole, then on a failure its first failing line, then the gate's own verdict line as the LAST line
 # of stdout; the exit status is the gate's. On a pass the tip's SHA goes to uak-out/smoke-affected in the main checkout's
-# git dir (the stamp `uak done` reads, UAK-450), only when every file was in that commit before the run. No adapter (the
+# git dir (the stamp `uak done` reads, UAK-450), only when every file was in that commit before the run and the run
+# changed no tracked file (the gate refuses a smoke that did: rm_commit_and_check). No adapter (the
 # gate looks for a file, so does this), --list, and the gate's own call (it never passes --affected): nothing here runs.
 if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$mode" = light ]; } && [ -f .uak/bin/smoke-project ]; then
   # Every name here is given its value once (the region reader counts a name given twice at the top of a file).
@@ -481,11 +485,23 @@ if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$m
   ap_dirty=$([ -n "$ap_top" ] && git -C "$ap_top" status --porcelain 2>/dev/null || printf unknown)
   ap_venv=$(for v in "$ap_top/.venv" "$ap_main/.venv" "$ap_top/venv" "$ap_main/venv"; do [ -n "$ap_top" ] || break; if [ -d "$v/Scripts" ]; then printf '%s:' "$v/Scripts"; break; fi; if [ -d "$v/bin" ]; then printf '%s:' "$v/bin"; break; fi; done)
   ap_stamp=${ap_git:+$ap_git/uak-out/smoke-affected}
+  # The gate's port, chosen as rm_gate_env chooses it: above the worktrees' range, from this process id, the next
+  # free pair (not probed on Windows, where a connect to a closed port takes ~2 s). Not the caller's UAK_PORT.
+  ap_gbase=$(case "${UAK_PORT_BASE:-}" in (''|*[!0-9]*) printf 9100;; (*) printf '%s' "$((UAK_PORT_BASE + 1000))";; esac)
+  ap_port=$(p=$(( ap_gbase + ($$ % 80) * 10 )); for t in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40; do
+      case "$(uname -s 2>/dev/null)" in (MINGW*|MSYS*|CYGWIN*) break;; esac
+      (exec 3<>"/dev/tcp/127.0.0.1/$p") 2>/dev/null || (exec 3<>"/dev/tcp/127.0.0.1/$((p + 1))") 2>/dev/null || break
+      p=$((p + 10)); [ "$p" -lt "$((ap_gbase + 800))" ] || p=$ap_gbase
+    done; printf '%s' "$p")
   ap_log=$(mktemp "${TMPDIR:-/tmp}/uak-smoke-product.XXXXXX") || exit 2
   trap "rm -f \"\$ap_log\"; ${smoke_clean:-:}" EXIT
   printf '%s\n' 'Product smoke: bash .uak/bin/lib/smoke-init.sh gate (it runs .uak/bin/smoke-project, as the merge gate does on the candidate):'
+  # In package mode the line above that exports the two Python variables kept what the caller had ("" when it had
+  # none, "=VALUE" when it had one, empty too): the adapter gets that back. In light mode nothing was exported.
   ap_rc=$( (unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN
-    PATH="$ap_venv$PATH" UAK_MAIN_CHECKOUT="${ap_main:-$root}" exec bash .uak/bin/lib/smoke-init.sh gate) > "$ap_log" 2>&1 && printf 0 || printf '%s' "$?")
+    case "$mode:${smoke_py_io-}" in (package:=*) export PYTHONIOENCODING="${smoke_py_io#=}";; (package:*) unset PYTHONIOENCODING;; esac
+    case "$mode:${smoke_py_utf8-}" in (package:=*) export PYTHONUTF8="${smoke_py_utf8#=}";; (package:*) unset PYTHONUTF8;; esac
+    PATH="$ap_venv$PATH" UAK_MAIN_CHECKOUT="${ap_main:-$root}" UAK_PORT="$ap_port" exec bash .uak/bin/lib/smoke-init.sh gate) > "$ap_log" 2>&1 && printf 0 || printf '%s' "$?")
   # The verdict is the gate's own line; one the status contradicts or that is missing (the adapter printed the last
   # word, the script died) is written from the status, in the gate's words.
   ap_said=$(LC_ALL=C grep -E '^PRODUCT_(PASS|FAIL|UNVERIFIED): ' "$ap_log" | tail -n 1)
@@ -517,7 +533,17 @@ if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$m
     printf '%s\n' "$ap_verdict"
     exit "$ap_rc"
   fi
-  if [ -z "$ap_tip" ] || [ -z "$ap_stamp" ]; then
+  # Read again after the run: a tracked file the check changed (a formatter that fixes, a lock file) is a refusal at
+  # the gate. The entries that were not there before the run; a file that is not tracked is not one.
+  ap_now=$([ -n "$ap_top" ] && git -C "$ap_top" status --porcelain --untracked-files=no 2>/dev/null || :)
+  ap_changed=$(printf '%s\n' "$ap_now" | LC_ALL=C grep -Fvx -e "${ap_dirty:-unknown}" | LC_ALL=C grep . || :)
+  if [ -n "$ap_changed" ]; then
+    ap_n=$(printf '%s\n' "$ap_changed" | grep -c . || :)
+    ap_names=$( { . .uak/bin/lib/untrusted.sh && printf '%s\n' "$ap_changed" | head -n 5 | cut -c 4- | tr '\n' ',' | sed 's/,$//;s/,/, /g' | uak_clean 400; } 2>/dev/null || :)
+    printf 'Stamp not written: the product smoke changed %s tracked file%s (%s%s); the merge gate refuses that ("Smoke/Verify modified tracked files of the candidate"): make the check leave tracked files as they are, or commit what it writes, then run it again.\n' \
+      "$ap_n" "$([ "$ap_n" -eq 1 ] || printf s)" "${ap_names:-git status --short lists them}" "$([ "$ap_n" -le 5 ] || [ -z "$ap_names" ] || printf ' and %s more' "$((ap_n - 5))")"
+    if [ -n "$ap_tip" ] && [ -f "$ap_stamp" ] && [ "$(cat "$ap_stamp" 2>/dev/null)" = "$ap_tip" ]; then rm -f "$ap_stamp"; fi
+  elif [ -z "$ap_tip" ] || [ -z "$ap_stamp" ]; then
     printf '%s\n' 'Stamp not written: this is not a Git checkout with a commit, so the pass is of these files only.'
   elif [ "$ap_dirty" = unknown ]; then
     printf 'Stamp not written: git status failed here, so it is not known that the smoke ran on the files of commit %s.\n' "$(printf '%s' "$ap_tip" | cut -c 1-12)"
