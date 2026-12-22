@@ -13,7 +13,12 @@ One fixture carries the six plan cases (real Git, a local bare remote, the recor
 Round 4 (amend 2026-12-22, after the third review): the first line too says what to ask, never "is approved": its fixture is
 built with the real flow (claim, commit, push, done, a review by another agent, that reviewer retired) in sprint and in
 marathon, and every printed command runs as the person the line names. The worktree states are in test_digest_worktrees.py
-(each file at most 200 s on Windows), which imports this file's helpers."""
+(each file at most 200 s on Windows), which imports this file's helpers.
+Round 5 (after the fourth review): one row for EACH condition the first line reads of a review file (the commit, Owner,
+Command, Eligible-Via, a reviewer who is not the owner), each differing from the accepted row in that one thing; and a task
+whose branch moved after its approval is not told to ask for a merge that `uak merge` answers with MERGE_WAIT: its line says
+what a merge takes and who hands it in again, built with the real flow in sprint and in marathon (Linux and macOS; on
+Windows the line is held by a record)."""
 import argparse
 import os
 import re
@@ -26,6 +31,11 @@ from test_hack import Runner, expect, resolve_binary
 from test_v592 import bash_major
 
 NOW = "1000400"
+# Round 5: four digests and two pushes of records that read nothing Windows reads differently (the clock against the
+# freeze, a freeze a human moved, 14 items against 15, the kit's cleaner missing) run on Linux and macOS only: each `uak`
+# call costs about 4 s on Windows and the file took 189 s of its 200 there (run of b83923767). Each skip says so in its
+# case's result; what Windows could read differently (paths, CRLF, the commands as printed) runs there as before.
+WINDOWS = os.name == "nt"
 HEAD = "Waiting on a person or a lead:"
 ESC = "\x1b"
 STATE = {}
@@ -87,11 +97,14 @@ def tasks(n):
     return {"HACK-%03d" % i: "src/t%02d/" % i for i in range(1, n + 1)}
 
 
-def approval(tid, sha, verdict="approve", eol="\n", reviewer="agent-2", owner=None):
-    """A review file; with an owner, every field `uak review` writes (what a merge takes when the SHA is the tip)."""
+def approval(tid, sha, verdict="approve", eol="\n", reviewer="agent-2", owner=None, without=None):
+    """A review file; with an owner, every field `uak review` writes (what a merge takes when the SHA is the tip), less
+    the one field named by `without`."""
     text = "ID: %s\nSHA: %s\nVerdict: %s\nReviewer: %s\nReviewed: 1000100\n" % (tid, sha, verdict, reviewer)
     if owner:
-        text += "Owner: %s\nCommand: uak review\nEligible-Via: fixture\n" % owner
+        for line in ("Owner: %s" % owner, "Command: uak review", "Eligible-Via: fixture"):
+            if not (without and line.startswith(without + ": ")):
+                text += line + "\n"
     return text.replace("\n", eol)
 
 
@@ -101,7 +114,13 @@ def fixture(r):
                 HACK-017 (CANCELLED, a forged second State line says REVIEW), `bad id-001` (a file name that is no ID),
                 HACK-020 (a review file that approves its tip without the Owner, Command and Eligible-Via `uak review` writes);
                 HACK-021 too, with `uak merge`: its approved tip, on origin/empty-021, is an EMPTY commit that is not on the
-                base: no file of its own reads there, so nothing says its work was squashed (integrate would refuse it)
+                base: no file of its own reads there, so nothing says its work was squashed (integrate would refuse it);
+                its record names that branch, which is still AT the approved commit: the line as before round 5
+    one reason  (round 5) five tasks of agent-2 at the same Task-Tip as HACK-001, each with a review file that differs from
+    each, not   an accepted one in ONE thing: HACK-022 every field, by agent-1, of an OLDER commit; HACK-023 no Command;
+    listed      HACK-024 no Eligible-Via; HACK-025 no Owner; HACK-026 every field, by its owner agent-2 itself
+    moved       HACK-027 (round 5): every field, by agent-1, of its Task-Tip, and origin/moved-027 is one commit further:
+                `uak merge` would answer MERGE_WAIT (stale approval), so the line does not print it
     human queue HACK-002 (its review file is whole and approves an OLDER commit than the one handed in: both forms, as
                 integrate takes an agent's command there in sprint and answers that a human records it in marathon);
                 not HACK-006 (INTEGRATED, a stale queue entry), HACK-019 (its entry says RETURNED, not HUMAN)
@@ -120,7 +139,7 @@ def fixture(r):
     worktrees   HACK-005 (clean); not HACK-007 (an untracked file), HACK-003 (not integrated), HACK-006 (a folder of the same length that is not MAIN-wt), HACK-016 (upper case folder), OLD-12 (wt rm takes no such ID)"""
     if "f" in STATE:
         return STATE["f"]
-    f = r.fixture("waiting", paths=tasks(21), count=1)
+    f = r.fixture("waiting", paths=tasks(27), count=1)
     f.claim(0, "HACK-009")
     seed, clone = f.seed, f.clones[0]
     root = r.g(seed, "rev-parse", "HEAD").stdout.strip()
@@ -132,6 +151,9 @@ def fixture(r):
     r.g(seed, "checkout", "-q", "-b", "empty-021", root)
     r.g(seed, "commit", "-q", "--allow-empty", "-m", "twenty-one: no file")
     tips["empty-021"] = r.g(seed, "rev-parse", "HEAD").stdout.strip()
+    r.g(seed, "checkout", "-q", "-b", "moved-027", root)
+    tips["approved-027"] = commit(r, seed, "src/t27/a.txt", "twenty-seven: handed in and approved")
+    tips["moved-027"] = commit(r, seed, "src/t27/b.txt", "twenty-seven: one more commit, not handed in")
     r.g(seed, "checkout", "-q", "main")
     project = (seed / ".uak/PROJECT.md").read_text(encoding="utf-8") + "Freeze-Epoch: 1000300\n"
     backlog = (seed / ".uak/TASKS.md").read_text(encoding="utf-8")
@@ -148,7 +170,7 @@ def fixture(r):
         r.g(seed, "merge", "-q", "--no-ff", "-m", "Merged by hand: " + name, name)
         merges[name] = r.g(seed, "rev-parse", "HEAD").stdout.strip()
     r.g(seed, "branch", "other-012", tips["hotfix"])
-    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013", "feat/hack-010", "other-012", "empty-021")
+    r.g(seed, "push", "-q", "origin", "main", "feat/hack-013", "feat/hack-010", "other-012", "empty-021", "moved-027")
     r.g(clone, "fetch", "-q", "origin")
     r.g(clone, "branch", "feat/hack-015", tips["feat/hack-006"])
     wts = f.base / "agent-1-wt"
@@ -196,14 +218,25 @@ def fixture(r):
         "queue/HACK-019.md": "ID: HACK-019\nState: RETURNED\nOwner: agent-2\nUpdated: 1000200\nReason: the train left it\n",
         "tasks/HACK-020.md": record("HACK-020", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
         "reviews/HACK-020.md": approval("HACK-020", sha),
-        "tasks/HACK-021.md": record("HACK-021", "REVIEW", Owner="agent-2", Task_Tip=tips["empty-021"], Updated="1000000", Next="wait"),
+        "tasks/HACK-021.md": record("HACK-021", "REVIEW", Owner="agent-2", Branch="empty-021", Task_Tip=tips["empty-021"],
+                                    Updated="1000000", Next="wait"),
         "reviews/HACK-021.md": approval("HACK-021", tips["empty-021"], owner="agent-2", reviewer="agent-1"),
+        "reviews/HACK-022.md": approval("HACK-022", old, owner="agent-2", reviewer="agent-1"),
+        "reviews/HACK-023.md": approval("HACK-023", sha, owner="agent-2", reviewer="agent-1", without="Command"),
+        "reviews/HACK-024.md": approval("HACK-024", sha, owner="agent-2", reviewer="agent-1", without="Eligible-Via"),
+        "reviews/HACK-025.md": approval("HACK-025", sha, owner="agent-2", reviewer="agent-1", without="Owner"),
+        "reviews/HACK-026.md": approval("HACK-026", sha, owner="agent-2", reviewer="agent-2"),
+        "tasks/HACK-027.md": record("HACK-027", "REVIEW", Owner="agent-2", Branch="moved-027", Task_Tip=tips["approved-027"],
+                                    Updated="1000000", Next="wait"),
+        "reviews/HACK-027.md": approval("HACK-027", tips["approved-027"], owner="agent-2", reviewer="agent-1"),
         "tasks/OLD-12.md": record("OLD-12", "INTEGRATED", Owner="agent-2"),
         "tasks/bad id-001.md": record("bad id-001", "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait"),
         "reviews/bad id-001.md": approval("bad id-001", sha),
         "backlog/ALLOW.md": "# Freeze exceptions (uak allow)\n\n" + "".join(
-            "- HACK-%03d | 1000350 | ana | demo fix\n" % i for i in (1, 2, 9, 15, 18, 19, 20, 21)),
+            "- HACK-%03d | 1000350 | ana | demo fix\n" % i for i in (1, 2, 9, 15, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27)),
     }
+    for tid, _ in ONE_REASON:
+        put["tasks/%s.md" % tid] = record(tid, "REVIEW", Owner="agent-2", Task_Tip=sha, Updated="1000000", Next="wait")
     push_claims(r, f, put)
     f.hack(0, "msg", "human", "please look" + ESC + "[2J at\x07 \u202eti")
     STATE["f"], STATE["tips"] = f, tips
@@ -231,6 +264,18 @@ ON_AVAILABLE = ("%s (AVAILABLE): origin/feat/%s (as fetched here) is at %s, alre
                 "any agent records it: bash .uak/bin/uak integrate %s")
 FETCHED = "origin/%s (as fetched here) is at %s, already on origin/main"
 WHILE = "while origin has that branch, "
+# A task whose branch moved after its approval (ID, the approved commit, the branch, where it is now, the approved commit,
+# the owner): no `uak merge` to run blind (it answers MERGE_WAIT unless the new commits only merge the base), and no
+# `uak done` either: its --pr and --evidence are the owner's to write.
+MOVED = ("%s (REVIEW): a review approves %s and origin/%s (as fetched here) is now at %s: uak merge takes that commit only if all "
+         "after %s are clean merges of origin/main; if not, it needs a review first: its owner %s hands it in again (uak done)")
+# Round 5: each of these is refused for ONE reason (the others of its review file are in order): the condition it pins.
+ONE_REASON = (
+    ("HACK-022", "its review file, whole and by another agent, approves an OLDER commit than the one handed in (Task-Tip)"),
+    ("HACK-023", "its review file has no `Command: uak review` (not written by the kit's command)"),
+    ("HACK-024", "its review file has no Eligible-Via (`uak review` writes why the reviewer could review)"),
+    ("HACK-025", "its review file has no Owner (`uak review` writes whose work it approved)"),
+    ("HACK-026", "its review file, whole, is signed by the task's owner itself"))
 L1 = TO_MERGE % ("HACK-001", "agent-1?]0;pwn?", "HACK-001", "HACK-001", "HACK-001")
 L1B = TO_MERGE % ("HACK-021", "agent-2", "HACK-021", "HACK-021", "HACK-021")
 L2 = IN_QUEUE % ("HACK-002", "Smoke red?[31m: exit 2? ?gnp") + BOTH % ("HACK-002", "HACK-002")
@@ -251,7 +296,8 @@ def want(r):
         ON_CLAIMED % ("HACK-013", FETCHED % ("feat/hack-013", tips["feat/hack-013"][:7]), WHILE, "agent-2", "HACK-013", "HACK-013"),
         ON_REVIEW % ("HACK-014", tips["ff"][:7], "HACK-014")]
     # Once the freeze's line of HACK-003 ran as printed (freeze_blocked_tasks_are_listed), a human allowed it: its line is gone.
-    return [L1, L1B, L2] + (L3[1:] if STATE.get("allowed") else L3) + STATE["l4"] + [L5, L6]
+    STATE["l1c"] = MOVED % ("HACK-027", tips["approved-027"][:7], "moved-027", tips["moved-027"][:7], tips["approved-027"][:7], "agent-2")
+    return [L1, L1B, STATE["l1c"], L2] + (L3[1:] if STATE.get("allowed") else L3) + STATE["l4"] + [L5, L6]
 
 
 def once(r, line):
@@ -263,7 +309,13 @@ def approved_unmerged_is_listed_first(r):
     lines, out = want(r), STATE["out"]
     all_lines = out.splitlines()
     expect(all_lines[:1] and all_lines[0].startswith("Human digest | epoch "), "the title stays the first line:\n" + out)
-    expect(all_lines[1:4] == [HEAD, L1, L1B], "the section opens the digest and the tasks to merge are its first lines:\n" + out)
+    expect(all_lines[1:5] == [HEAD, L1, L1B, STATE["l1c"]], "the section opens the digest and the tasks to merge are its first lines:\n" + out)
+    for tid, why in ONE_REASON:
+        expect(not [l for l in block(out) if l.startswith(tid + " ")],
+               "%s is listed, yet %s; `uak merge` refuses it (MERGE_WAIT), so no line asks for it:\n%s" % (tid, why, out))
+    expect(line_of(out, "HACK-027") == STATE["l1c"] and "uak merge HACK-027" not in out,
+           "the branch of HACK-027 moved after its approval: `uak merge HACK-027` answers MERGE_WAIT (stale approval), so the line "
+           "says what a merge takes and who hands it in again, with no command to run blind.\nexpected: %s\n%s" % (STATE["l1c"], out))
     expect(block(out) == lines, "each line once, in the order of the plan.\nexpected:\n%s\ngot:\n%s" % ("\n".join(lines), out))
     expect(out.count("asks to merge it: bash .uak/bin/uak merge ") == 2 and "squash" not in out,
            "only an approval of the handed-in commit, with the fields `uak review` writes, of a task still open, in a record whose "
@@ -290,11 +342,12 @@ def freeze_blocked_tasks_are_listed(r):
     expect(out.count("the freeze blocks") == 2, "only tasks in flight with no exception (not Freeze-Allowed, not in ALLOW.md, not "
            "AVAILABLE, not already on main):\n" + out)
     f = fixture(r)
-    before = digest(r, f, now="1000200")
-    expect("the freeze blocks" not in before and L1 in before, "before the freeze no task is blocked by it:\n" + before)
-    push_claims(r, f, {"backlog/FREEZE.md": "# Freeze moved (uak allow --until)\n\n- 1000900 | ana | one more hour\n"})
-    moved = digest(r, f)
-    expect("the freeze blocks" not in moved and L1 in moved, "a human moved the freeze past now: no task is blocked:\n" + moved)
+    if not WINDOWS:
+        before = digest(r, f, now="1000200")
+        expect("the freeze blocks" not in before and L1 in before, "before the freeze no task is blocked by it:\n" + before)
+        push_claims(r, f, {"backlog/FREEZE.md": "# Freeze moved (uak allow --until)\n\n- 1000900 | ana | one more hour\n"})
+        moved = digest(r, f)
+        expect("the freeze blocks" not in moved and L1 in moved, "a human moved the freeze past now: no task is blocked:\n" + moved)
     push_claims(r, f, {"backlog/FREEZE.md": "# Freeze moved (uak allow --until)\n\n- 1000900 | ana | one more hour\n- 1000350 | ana | no\n"})
     # The moved freeze is over, and the line of HACK-003 runs as printed by a human (the quoted TEXT is one word to the
     # shell, as in the integrate lines): one digest shows both, the section as before without that line.
@@ -304,7 +357,9 @@ def freeze_blocked_tasks_are_listed(r):
     again = digest(r, f)
     expect(L3[0] not in again and L3[1] in again, "the allow ran as printed: its line is gone, the other task's stays:\n" + again)
     expect(block(again) == want(r), "the moved freeze is over: the same section as before, less the task a human allowed:\n" + again)
-    return "CLAIMED and BLOCKED with no exception, only after the freeze, not while a human moved it; the allow runs as printed and its line is gone"
+    return ("CLAIMED and BLOCKED with no exception, %s; a moved freeze that is over blocks again; the allow runs as printed and its line is gone"
+            % ("before the freeze and while a human moved it: not read on Windows (the same awk and clock; Linux and macOS read them)"
+               if WINDOWS else "only after the freeze, not while a human moved it"))
 
 
 def a_branch_on_main_is_named_with_integrate(r):
@@ -397,6 +452,8 @@ def nothing_waiting_prints_nothing_new(r):
     for word in (HEAD, "asks to merge", "is approved", "human queue", "the freeze blocks", "is already on", "belong to no task", "wt rm"):
         expect(word not in out, "nothing waits, yet the digest says %r:\n%s" % (word, out))
     expect(out.splitlines()[0].startswith("Human digest | epoch ") and "Rule: " in out, "the digest itself is printed:\n" + out)
+    if WINDOWS:
+        return "one claim, one root commit: not a word (the kit's cleaner missing: read on Linux and macOS, not on Windows)"
     cleaner = f.worktrees[0] / ".uak/bin/lib/untrusted.sh"
     kept = cleaner.read_bytes()
     cleaner.unlink()
@@ -432,6 +489,8 @@ def at_most_15_lines(r):
     more = "and 2 more (they show here once these are done: bash .uak/bin/uak digest)"
     expect(len(got) == 14 and got[-1] == more and got[12].startswith("HACK-013 (REVIEW): its owner agent-1 asks to merge it"),
            "15 items: 13 lines and the count of the rest, 15 lines with the title.\n" + "\n".join(got))
+    if WINDOWS:
+        return "15 items print as 15 lines with the count of the rest (14 items whole and the last 50 of 56 commits: read on Linux and macOS, not on Windows)"
     push_claims(r, f, {"tasks/HACK-014.md": record("HACK-014", "CANCELLED")})
     got = block(digest(r, f))
     line = OUTSIDE % ("50", "last 50")
@@ -652,7 +711,7 @@ def state_of(f, tid):
 # request): a CLAIMED task by its owner, an AVAILABLE one with a record and one nobody claimed by an agent, and in
 # marathon the one nobody claimed by a human. Their LINES are held on Windows like every other; Linux and macOS run them
 # all. Every line round 4 changed (the first, the squashed, the older approval, the no-approval refusal) runs everywhere.
-LINUX_AND_MACOS_ONLY = ("HACK-005", "HACK-007", "HACK-010", "HACK-022") if os.name == "nt" else ()
+LINUX_AND_MACOS_ONLY = ("HACK-005", "HACK-007", "HACK-010", "HACK-022") if WINDOWS else ()
 
 
 def run_lines(r):
@@ -808,11 +867,143 @@ def marathon_prints_the_human_form_only(r):
             % (" runs" if "HACK-022" in ran else " (not run on Windows: it ran there in round 3, its line unchanged)", len(ran) + 2, len(ran)))
 
 
+STALE = "Approval missing, rejected, self-made or stale for the current SHA"
+
+
+def asks_merge(r, f, i, tid):
+    """`bash .uak/bin/uak merge ID` by the task's owner, from its worktree: the command the first line printed until round 5."""
+    out = r.run([r.bash, "-c", "bash .uak/bin/uak merge " + tid], cwd=f.worktrees[i], allowed=None,
+                env={"UAK_REMOTE": "origin", "UAK_NOW": "1000500", "UAK_HUMAN": "", "UAK_AGENT": "agent-%d" % (i + 1), "UAK_DEDUPE": "off"})
+    return out.returncode, out.stdout + out.stderr
+
+
+def answer(said):
+    """The kit's own answer to a merge, its first 150 characters: said in the case's result, not guessed."""
+    got = [l for l in said.splitlines() if l.startswith(("MERGE_", "MERGED", "OK merge"))]
+    return (got[0] if got else said.strip().splitlines()[-1] if said.strip() else "nothing")[:150]
+
+
+def a_branch_moved_after_the_approval_is_not_told_to_merge(r):
+    """Round 5, the real flow: `done`, a live registered reviewer approves the Task-Tip with `uak review`, then the owner
+    pushes one more commit with no new `done`. Until round 5 the digest still printed `its owner X asks to merge it: bash
+    .uak/bin/uak merge ID · if it answers MERGE_HUMAN, …`; run as printed it answered MERGE_WAIT (stale approval), an answer
+    the line did not name. Four tasks of four owners, the reviewer agent-5 registered and never retired:
+    HACK-001  one more commit of work after the approval (followed in sprint)
+    HACK-002  the same (followed in marathon)
+    HACK-003  after the approval its owner merged origin/main into the branch, nothing else: the approval still holds
+    HACK-004  after the approval its branch was DELETED on the forge with nothing merged: first as fetched before (the
+              remote-tracking branch still there), then pruned"""
+    want(r)
+    once(r, STATE["l1c"])
+    if WINDOWS:
+        # Every step below is a `uak` call of about 4 s there and the file has 200 s (amend 2026-12-22); nothing in them
+        # is read differently on Windows: the line is built by the same awk from records and refs, held above by HACK-027.
+        return "the line of a record whose branch is one commit past its approved Task-Tip; the real flow runs on Linux and macOS"
+    f = r.fixture("waiting-moved", paths=tasks(4), count=5, shared_repo=True)
+    seed, clone = f.seed, f.clones[0]
+    f.hack(0, "register-reviewer", "agent-5", human=True, now=1000005)
+    owners, first, tip = ("agent-1", "agent-2", "agent-3", "agent-4"), {}, {}
+    ids = ["HACK-%03d" % (i + 1) for i in range(4)]
+    for i, tid in enumerate(ids):
+        f.claim(i, tid)
+        commit(r, f.worktrees[i], "src/t%s/a.txt" % tid[-2:], tid + ": the work")
+        r.g(f.worktrees[i], "push", "-q", "origin", f.branches[i])
+        f.hack(i, "done", tid, "--pr", "https://example.invalid/pull/%d" % (i + 1), "--evidence", "fixture", now=1000010)
+        first[tid] = r.g(f.remote, "rev-parse", f.branches[i]).stdout.strip()
+        f.hack(4, "review", tid, "--sha", first[tid], "--verdict", "approve", now=1000020)
+    r.g(clone, "fetch", "-q", "origin")
+    # The row as it was: every branch at its approved commit.
+    out = digest(r, f)
+    for i, tid in enumerate(ids):
+        line = TO_MERGE % (tid, owners[i], tid, tid, tid)
+        expect(line_of(out, tid) == line, "%s, its branch at the approved commit: the line as before round 5.\nexpected: %s\n%s" % (tid, line, out))
+    for i in (0, 1):
+        commit(r, f.worktrees[i], "src/t%s/b.txt" % ids[i][-2:], ids[i] + ": one more commit, not handed in")
+        r.g(f.worktrees[i], "push", "-q", "origin", f.branches[i])
+    commit(r, seed, "notes-of-another.txt", "direct: another person's commit")
+    r.g(seed, "push", "-q", "origin", "main")
+    r.g(f.worktrees[2], "fetch", "-q", "origin")
+    r.g(f.worktrees[2], "merge", "-q", "--no-edit", "origin/main")
+    r.g(f.worktrees[2], "push", "-q", "origin", f.branches[2])
+    r.g(clone, "fetch", "-q", "origin")
+    for i in range(3):
+        tip[ids[i]] = r.g(f.remote, "rev-parse", f.branches[i]).stdout.strip()
+        expect(tip[ids[i]] != first[ids[i]], "the fixture's branch of %s did not move" % ids[i])
+
+    def moved(i):
+        tid = ids[i]
+        return MOVED % (tid, first[tid][:7], f.branches[i], tip[tid][:7], first[tid][:7], owners[i])
+
+    def follow(i, mode, now):
+        """The line of a branch that moved by a commit of work, then each thing it says, done by the one it names."""
+        tid = ids[i]
+        out = digest(r, f, now=str(now))
+        expect(line_of(out, tid) == moved(i) and ("uak merge %s " % tid) not in out + " ",
+               "%s, %s: one more commit pushed after the approval and no new done.\nexpected: %s\n%s" % (mode, tid, moved(i), out))
+        rc, said = asks_merge(r, f, i, tid)
+        expect(rc == 3 and ("MERGE_WAIT %s" % tid) in said and STALE in said,
+               "%s: `uak merge %s` by its owner no longer answers MERGE_WAIT for a stale approval (rc %d): the line says a merge "
+               "does not take the commit:\n%s" % (mode, tid, rc, said[-1200:]))
+        # "its owner hands it in again (uak done)": the owner does; the task then waits for a reviewer, not for a merge.
+        f.hack(i, "done", tid, "--pr", "https://example.invalid/pull/%d" % (i + 1), "--evidence", "fixture, again", now=now + 10)
+        again = digest(r, f, now=str(now + 20))
+        expect(not [l for l in block(again) if l.startswith(tid + " ")] and ("\nTask-Tip: %s\n" % tip[tid]) in f.show("tasks/%s.md" % tid),
+               "%s: the owner of %s handed it in again: Task-Tip is the new commit and nothing waits on a person until it is reviewed:\n%s"
+               % (mode, tid, again))
+        f.hack(4, "review", tid, "--sha", tip[tid], "--verdict", "approve", now=now + 30)
+        back = digest(r, f, now=str(now + 40))
+        line = TO_MERGE % (tid, owners[i], tid, tid, tid)
+        expect(line_of(back, tid) == line, "%s: %s reviewed at its new commit: the line to merge is back.\nexpected: %s\n%s" % (mode, tid, line, back))
+        out = printed(r, f, line, "bash .uak/bin/uak merge", f.worktrees[i], owners[i], end=IF_MERGE_HUMAN, must=False)
+        said = out.stdout + out.stderr
+        expect(STALE not in said and (out.returncode == 0 or ("MERGE_HUMAN %s" % tid) in said),
+               "%s: the line of %s, back after the second review, run as printed by its owner: merged, or the MERGE_HUMAN the line "
+               "names (rc %d):\n%s" % (mode, tid, out.returncode, said[-1200:]))
+        return answer(said)
+
+    out = digest(r, f)
+    # Only merges of the base after the approval: the same line, and its first half is the true one: the merge is taken up.
+    expect(line_of(out, ids[2]) == moved(2), "%s, origin/main merged into its branch after the approval.\nexpected: %s\n%s" % (ids[2], moved(2), out))
+    rc, said = asks_merge(r, f, 2, ids[2])
+    expect(STALE not in said and (rc == 0 or ("MERGE_HUMAN %s" % ids[2]) in said),
+           "%s only merged origin/main after its approval: `uak merge` takes that commit as the line says (merged, or a human "
+           "decides for another reason), rc %d:\n%s" % (ids[2], rc, said[-1200:]))
+    merges_only = answer(said)
+    # The branch deleted on the forge after the approval, nothing merged. As fetched before: the old line (the ref is there,
+    # at the approved commit); pruned: the old line too (the owner's worktree is on this machine, at that commit). Its
+    # command, run as printed by the owner, reads the worktree's commit, approved: merged, or the MERGE_HUMAN the line names.
+    r.g(seed, "push", "-q", "origin", ":" + f.branches[3])
+    line = TO_MERGE % (ids[3], owners[3], ids[3], ids[3], ids[3])
+    expect(line_of(digest(r, f), ids[3]) == line, "%s, its branch deleted on the forge and still fetched here: the line as before\nexpected: %s" % (ids[3], line))
+    r.g(clone, "fetch", "-q", "--prune", "origin")
+    expect(r.g(clone, "rev-parse", "-q", "--verify", "refs/remotes/origin/" + f.branches[3], allowed=None).returncode != 0,
+           "the fixture's deleted branch of %s was not pruned" % ids[3])
+    pruned = digest(r, f)
+    expect(line_of(pruned, ids[3]) == line, "%s, its branch deleted on the forge and pruned here: the line as before.\nexpected: %s\n%s" % (ids[3], line, pruned))
+    out = printed(r, f, line, "bash .uak/bin/uak merge", f.worktrees[3], owners[3], end=IF_MERGE_HUMAN, must=False)
+    said = out.stdout + out.stderr
+    expect(STALE not in said and (out.returncode == 0 or ("MERGE_HUMAN %s" % ids[3]) in said),
+           "%s, its branch deleted on the forge: the line's command run as printed by its owner: merged, or the MERGE_HUMAN the "
+           "line names (rc %d):\n%s" % (ids[3], out.returncode, said[-1200:]))
+    deleted = answer(said)
+    in_sprint = follow(0, "sprint", 1000600)
+    commit(r, seed, ".uak/PROJECT.md", "direct: marathon", (seed / ".uak/PROJECT.md").read_text(encoding="utf-8") + "Mode: marathon\n")
+    r.g(seed, "push", "-q", "origin", "main")
+    r.g(clone, "fetch", "-q", "origin")
+    in_marathon = follow(1, "marathon", 1000700)
+    return ("real flow, a live registered reviewer: one more commit after the approval: the line says what a merge takes and who "
+            "hands it in again, no command; `uak merge` as printed before answers MERGE_WAIT (stale), in sprint and in marathon; "
+            "the owner hands in again: no line; reviewed again: the line to merge is back and its command answers [%s] (sprint) "
+            "and [%s] (marathon); only origin/main merged in: the same line, and `uak merge` answers [%s]; branch deleted on the "
+            "forge, fetched and then pruned: the line as before, its command answers [%s]"
+            % (in_sprint, in_marathon, merges_only, deleted))
+
+
 TESTS = [approved_unmerged_is_listed_first, the_human_queue_is_listed, freeze_blocked_tasks_are_listed,
          a_branch_on_main_is_named_with_integrate, commits_outside_tasks_are_counted, clean_integrated_worktrees_are_listed,
          text_from_records_is_printed_clean, nothing_is_written_and_no_forge_is_called, nothing_waiting_prints_nothing_new,
          at_most_15_lines, the_cost_does_not_grow_with_integrated_tasks, each_integrate_line_runs_as_printed,
-         marathon_prints_the_human_form_only]
+         marathon_prints_the_human_form_only, a_branch_moved_after_the_approval_is_not_told_to_merge]
 
 
 def main():
