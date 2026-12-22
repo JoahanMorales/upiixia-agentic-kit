@@ -23,7 +23,10 @@ def shim(r):
     if not d.exists():
         d.mkdir()
         real = r.run([r.bash, "-c", "type -P git"], cwd=r.scratch).stdout.strip()
+        # UAK_GIT_DENY_INIT: `git init` outside <git dir>/uak-tmp fails as in a sandbox that forbids git in the temp dir.
         script = ('#!/usr/bin/env bash\nw=other\n'
+                  'if [ -n "${UAK_GIT_DENY_INIT:-}" ]; then for a in "$@"; do [ "$a" != init ] || case "$2" in */uak-tmp/*) ;; '
+                  '*) echo "fatal: cannot mkdir $2/.git: Operation not permitted" >&2; exit 128;; esac; done; fi\n'
                   'for a in "$@"; do case "$a" in fetch|commit|push) w=$a; break;; esac; done\n'
                   '[ -z "${UAK_GIT_LOG:-}" ] || echo "$w" >> "$UAK_GIT_LOG"\n'
                   'exec "%s" "$@"\n' % real)
@@ -130,14 +133,17 @@ def this_machine_reads_its_own_mark(r):
     expect(peek.stdout.strip() == "", "--peek counts nothing unread: " + peek.stdout)
     main = b.uak("inbox", cwd=b.f.clones[0])
     expect("no new messages" in main.stdout, "the main checkout of the same clone reads the same mark: " + main.stdout)
-    b.say("after the ack at src/one.txt")
+    b.say("after the ack at src/one.txt", to="agent-1")   # by name: no thread shows it once a mark is past it
     new = b.uak("inbox")
     expect(unread(new) == ["#3"], "a message that arrives after the read is shown, alone: " + new.stdout)
     # Another machine of the same identity has not seen the mark (nothing was published): it shows them, loses none.
     other = b.uak("inbox", machine=1)
     expect(unread(other) == ["#1", "#2", "#3"], "another machine still shows all three: " + other.stdout)
     # The same name is another identity's file: agent-2's inbox on this machine is its own.
-    b.f.hack(0, "msg", "agent-2", "--kind", "info", "for agent-2 at src/two.txt", now=b.tick())
+    # (sent from the other machine: a write of agent-1 on this one would publish its mark, the next test's subject)
+    r.run([r.bash, ".uak/bin/uak", "msg", "agent-2", "--kind", "info", "for agent-2 at src/two.txt"], cwd=b.f.clones[1],
+          env={"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_NOW": str(b.tick()), "UAK_REMOTE": "origin"})
+    expect(b.on_claims("inbox/read/agent-1.md") == "", "nothing published yet: " + b.on_claims("inbox/read/agent-1.md"))
     two = b.uak("inbox", agent="agent-2", cwd=b.f.clones[0])
     expect("for agent-2" in two.stdout, "agent-1's mark does not hide agent-2's mail: " + two.stdout)
     # A damaged, empty or impossible file hides nothing: the messages come back, and the next ack repairs it.
@@ -170,6 +176,16 @@ def the_next_write_carries_the_mark(r):
     refused = b.uak("heartbeat", "HACK-002", allowed=None)
     expect(refused.returncode != 0 and b.tip() == before, "a refused write: " + refused.stdout + refused.stderr)
     expect("Last: 2" in b.mark_text().splitlines(), "the mark survives a refused write: " + b.mark_text())
+    # A write whose push the remote refuses had the mark in its commit: the mark stays on the machine.
+    hook = b.f.remote / "hooks" / "pre-receive"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text("#!/bin/sh\necho 'pre-receive hook declined (fixture)' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    declined = b.uak("heartbeat", "HACK-001", allowed=None)
+    hook.unlink()
+    expect(declined.returncode == 1 and "push failed" in declined.stderr and b.tip() == before, "a push the remote refuses: " + declined.stdout + declined.stderr)
+    expect("Last: 2" in b.mark_text().splitlines(), "the mark survives a refused push: " + b.mark_text())
+    expect("no new messages" in b.uak("inbox").stdout, "and is still read")
     beat = b.uak("heartbeat", "HACK-001")
     expect("OK heartbeat HACK-001" in beat.stdout, beat.stdout + beat.stderr)
     expect(b.git["commit"] == 1 and b.git["push"] == 1, "the write that carries the mark is one commit and one push: %r" % b.git)
@@ -192,14 +208,16 @@ def the_next_write_carries_the_mark(r):
     expect(not b.mark().exists(), "a mark that claims already holds is removed from the machine: " + b.mark_text())
     expect("no new messages" in b.uak("inbox").stdout, "and the machine reads claims' mark")
     # A command that commits nothing (a heartbeat with nothing to renew) is no carrier: no commit made for the mark.
-    b.say("one more at src/one.txt")
-    b.uak("inbox", "--ack")
     b.f.hack(0, "release", "HACK-001", now=b.tick())
+    b.say("one more for agent-1 at src/one.txt", to="agent-1")
+    b.uak("inbox", "--ack")
     tip2 = b.tip()
+    expect("Last: 2" in b.f.show("inbox/read/agent-1.md").splitlines(), "claims still holds 2: " + b.f.show("inbox/read/agent-1.md"))
     idle = b.uak("heartbeat", "HACK-001", allowed=None)
     expect(b.tip() == tip2 and b.git["commit"] == 0 and b.git["push"] == 0,
            "a command that writes nothing does not commit for the mark: %r %s%s" % (b.git, idle.stdout, idle.stderr))
     expect("Last: 3" in b.mark_text().splitlines(), "and the mark waits: " + b.mark_text())
+    expect("Last: 2" in b.f.show("inbox/read/agent-1.md").splitlines(), "claims still holds 2: " + b.f.show("inbox/read/agent-1.md"))
     b.uak("msg", "agent-2", "--kind", "info", "thanks, read at src/one.txt")
     expect("Last: 3" in b.f.show("inbox/read/agent-1.md").splitlines(), "any write of the identity carries it (msg): " + b.f.show("inbox/read/agent-1.md"))
     expect(b.git["commit"] == 1 and b.git["push"] == 1, "in its one commit: %r" % b.git)
@@ -255,6 +273,35 @@ def a_thread_taken_after_the_read_is_still_shown(r):
     return "per task"
 
 
+def a_thread_mark_follows_only_the_owner(r):
+    """A claim that passed to another identity before the write keeps its Thread-Read: the new owner reads its thread."""
+    b = Box(r, "mark-owner")
+    b.uak("inbox", "--ack")
+    expect("Thread: HACK-001 2" in b.mark_text().splitlines(), "the thread mark is kept with the claim's ID: " + b.mark_text())
+    b.r.run([b.r.bash, ".uak/bin/uak", "handover", "HACK-001", "--to", "agent-2"], cwd=b.f.worktrees[1],
+            env={"UAK_AGENT": "", "UAK_HUMAN": "boss", "UAK_NOW": str(b.tick()), "UAK_REMOTE": "origin"})
+    b.uak("msg", "agent-2", "--kind", "info", "it is yours now, see src/one.txt")
+    expect("Last: 2" in b.f.show("inbox/read/agent-1.md").splitlines(), "the mark is published: " + b.f.show("inbox/read/agent-1.md"))
+    claim = b.f.show("claims/HACK-001.md")
+    expect("Owner: agent-2" in claim and "Thread-Read: 0" in claim, "the new owner's Thread-Read is not agent-1's to move: " + claim)
+    return "owner only"
+
+
+def a_new_identity_keeps_its_window_closed_after_a_local_ack(r):
+    """An identity with a pointer sees every broadcast after it, whatever its age (the 6-hour window is for an identity
+    that never read): a pointer kept on the machine counts as one."""
+    b = Box(r, "mark-window", messages=0)
+    late = {"UAK_NOW": str(b.clock + 8 * 3600)}
+    b.f.hack(0, "msg", "agent-2", "--kind", "request", "for agent-2 by name at src/two.txt", now=b.tick())     # 1
+    first = b.uak("inbox", "--ack", machine=1, agent="agent-2", env=late)
+    expect(unread(first) == ["#1"], first.stdout)
+    expect(b.on_claims("inbox/read/agent-2.md") == "", "agent-2's mark is on its machine only")
+    b.f.hack(0, "msg", "all", "--kind", "info", "a broadcast sent hours before it is read, src/one.txt", now=b.tick())   # 2
+    box = b.uak("inbox", machine=1, agent="agent-2", env=late)
+    expect(unread(box) == ["#2"], "a broadcast after the pointer is shown, 8 h old or not: " + box.stdout)
+    return "window closed"
+
+
 def a_mark_that_cannot_be_kept_goes_to_claims(r):
     """No place to keep the mark on this machine (a git dir it cannot write): the ack is published as before."""
     b = Box(r, "mark-fallback")
@@ -278,8 +325,9 @@ def offline_inbox_answers_from_the_clone(r):
         expect("unreachable" in out.stdout + out.stderr and "last fetch" in out.stdout + out.stderr, "and says so: " + out.stdout + out.stderr)
         expect(b.git["push"] == 0 and b.git["commit"] == 0, "no push, no commit: %r" % b.git)
         expect("Last: 2" in b.mark_text().splitlines(), "the mark is kept: " + b.mark_text())
-        again = b.uak("inbox", allowed=None)
-        expect(again.returncode == 0 and "no new messages" in again.stdout, again.stdout + again.stderr)
+        # An answered read is no error of the kit: the probe's failed fetch does not reach the black box.
+        box = "".join(p.read_text(encoding="utf-8", errors="replace") for p in b.mark().parent.parent.glob("uak-blackbox*") if p.is_file())
+        expect("unreachable" not in box, "the black box holds no error for an answered read: " + box[-400:])
     finally:
         r.g(c, "config", "remote.origin.url", good)
     b.uak("heartbeat", "HACK-001")
@@ -297,6 +345,32 @@ def offline_inbox_answers_from_the_clone(r):
     return "from the last fetch"
 
 
+def a_sandboxed_temp_dir_still_reads_and_leaves_nothing(r):
+    """Where git cannot work in the system temp dir (Codex on macOS), the engine moves to <git dir>/uak-tmp: the inbox
+    read follows it, online and offline, and leaves no clone behind."""
+    b = Box(r, "mark-sandbox")
+    c = b.f.clones[0]
+    tmp = b.f.base / "tmp-denied"
+    tmp.mkdir()
+    deny = {"UAK_GIT_DENY_INIT": "1", "TMPDIR": tmp.as_posix()}
+    moved = lambda: [d for d in (c / ".git").rglob("uak-tmp") if d.is_dir()]   # the worktree's own git dir holds it
+    left = lambda: sorted(p.name for d in moved() for p in d.glob("*")) + sorted(p.name for p in tmp.glob("hack.*"))
+    out = b.uak("inbox", "--ack", env=deny, allowed=None)
+    expect(out.returncode == 0 and unread(out) == ["#1", "#2"] and "INBOX_ACK up to #2" in out.stdout, out.stdout + out.stderr)
+    expect(moved(), "the read moved to the git dir's temp folder: " + out.stderr[-300:])
+    expect(left() == [], "no clone is left behind: %r" % left())
+    r.g(c, "fetch", "-q", "origin")
+    good = r.g(c, "config", "--get", "remote.origin.url").stdout.strip()
+    r.g(c, "config", "remote.origin.url", (b.f.base / "gone.git").as_posix())
+    try:
+        off = b.uak("inbox", "--all", env=deny, allowed=None)
+        expect(off.returncode == 0 and unread(off) == ["#1", "#2"] and "unreachable" in off.stderr, off.stdout + off.stderr)
+        expect(left() == [], "offline, the failed probe's folder is removed: %r" % left())
+    finally:
+        r.g(c, "config", "remote.origin.url", good)
+    return "follows the fallback"
+
+
 def the_cli_row_says_when_the_mark_reaches_claims(r):
     cli = r.package / ".uak/docs/CLI.md"
     expect(cli.is_file(), "docs/CLI.md is in the package")
@@ -307,10 +381,88 @@ def the_cli_row_says_when_the_mark_reaches_claims(r):
     return "row"
 
 
+def claims_diff():
+    """scripts/claims_diff.py (the kit's source repository only), or None in an installed project."""
+    script = Path(__file__).resolve().parents[3] / "scripts" / "claims_diff.py"
+    if not script.is_file() or not (script.parents[1] / ".git").exists():
+        return None
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("claims_diff_442", str(script))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def synthetic(carry=True, extra=None):
+    """Step lists shaped as the old and the new engine leave them around `inbox --ack` (label, exit, stdout, tree)."""
+    mark = "Agent: agent-1\nLast: 1\nUpdated: 1000098\n"
+    claim = "ID: HACK-001\nOwner: agent-1\nThread-Read: %s\n"
+    state = "# STATE\nUpdated: %s\nCLAIMED: HACK-001\n"
+    log = "- 1 | 1000090 | agent-2 | task:HACK-001 | request | - | a line\n"
+    def tree(read, thread, updated, more=None):
+        t = {"inbox/log.md": log, "claims/HACK-001.md": claim % thread, "STATE.md": state % updated}
+        if read:
+            t["inbox/read/agent-1.md"] = mark
+        t.update(more or {})
+        return t
+    labels = ["msg request", "inbox", "inbox --ack", "log", "log BLOCKED", "status with a BLOCKED task", "checkpoint", "decision"]
+    old = [(l, 0, "out", tree(i >= 2, 1 if i >= 2 else 0, 1000112 + i if i >= 2 else 1000098)) for i, l in enumerate(labels)]
+    new = []
+    for i, l in enumerate(labels):
+        published = carry and i >= 6
+        t = tree(published, 1 if published else 0, 1000098 if i <= 2 else 1000112 + i)
+        if i > 2 and not published:
+            t["STATE.md"] = old[i][3]["STATE.md"]   # other identities' writes snapshot the state on both engines
+        t.update((extra or {}).get(l, {}))
+        new.append((l, 0, "out", t))
+    return old, new
+
+
+def the_engine_comparison_allows_only_the_pending_mark(r):
+    """scripts/claims_diff.py#inbox_mark_pending: the designed difference and nothing else, on exactly those steps."""
+    diff = claims_diff()
+    if diff is None:
+        return "no kit source repository here: scripts/claims_diff.py is not in an installed project"
+    expect(hasattr(diff, "inbox_mark_pending"), "scripts/claims_diff.py has inbox_mark_pending")
+    old, new = synthetic()
+    expect(diff.compare(old, new), "without it the two engines differ on the ack steps")
+    adjusted, problems = diff.inbox_mark_pending(old, new)
+    expect(problems == [] and diff.compare(old, adjusted) == [], "the designed difference is accepted: %r %r" % (problems, diff.compare(old, adjusted)))
+    # A carry that never happens is a problem.
+    old, new = synthetic(carry=False)
+    adjusted, problems = diff.inbox_mark_pending(old, new)
+    expect(len(problems) == 1 and problems[0].startswith("checkpoint: ") and "inbox/read/agent-1.md" in problems[0],
+           "a carry that never happens is reported: %r" % problems)
+    expect([p for p in diff.compare(old, adjusted) if p.startswith("decision: ")], "and the steps after it still differ")
+    # A scenario with no write after the ack compared nothing: a problem too.
+    old, new = synthetic()
+    adjusted, problems = diff.inbox_mark_pending(old[:6], new[:6])
+    expect(len(problems) == 1 and "carry" in problems[0], "no write after the ack: %r" % problems)
+    # An extra difference on one of the four steps still reaches compare: another file, another line of the claim, a
+    # Thread-Read that is not the mark's number, a STATE.md that differs after the ack's own step.
+    for label, more in (("log", {"tasks/HACK-002.md": "ID: HACK-002\n"}),
+                        ("log BLOCKED", {"claims/HACK-001.md": "ID: HACK-001\nOwner: agent-9\nThread-Read: 0\n"}),
+                        ("inbox --ack", {"claims/HACK-001.md": "ID: HACK-001\nOwner: agent-1\nThread-Read: 7\n"}),
+                        ("status with a BLOCKED task", {"STATE.md": "# STATE\nUpdated: 5\nCLAIMED: HACK-001\n"}),
+                        ("inbox --ack", {"STATE.md": "# STATE\nUpdated: 1000098\nCLAIMED: -\n"})):
+        old, new = synthetic(extra={label: more})
+        adjusted, problems = diff.inbox_mark_pending(old, new)
+        found = diff.compare(old, adjusted)
+        expect(problems == [] and len(found) == 1 and found[0].startswith(label + ": claims tree differs") and sorted(more)[0] in found[0],
+               "an extra difference on %r reaches compare: %r %r" % (label, problems, found))
+    # A difference outside those steps is not touched.
+    old, new = synthetic(extra={"inbox": {"claims/HACK-001.md": "ID: HACK-001\nOwner: agent-1\nThread-Read: 1\n"}})
+    adjusted, problems = diff.inbox_mark_pending(old, new)
+    expect([p for p in diff.compare(old, adjusted) if p.startswith("inbox: ")], "a step before the ack is compared as it is")
+    return "designed difference only"
+
+
 TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older_mark_never_overwrites,
          this_machine_reads_its_own_mark, a_thread_taken_after_the_read_is_still_shown,
+         a_thread_mark_follows_only_the_owner, a_new_identity_keeps_its_window_closed_after_a_local_ack,
          a_mark_that_cannot_be_kept_goes_to_claims, offline_inbox_answers_from_the_clone,
-         the_cli_row_says_when_the_mark_reaches_claims]
+         a_sandboxed_temp_dir_still_reads_and_leaves_nothing,
+         the_cli_row_says_when_the_mark_reaches_claims, the_engine_comparison_allows_only_the_pending_mark]
 
 
 def main():
