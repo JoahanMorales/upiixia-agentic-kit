@@ -387,11 +387,17 @@ def ci_runners_and_service_names_are_never_refused(r):
         uak(r, wt, ALPHA, name, "claim", task, "--branch", "task/" + name, "--worktree", wt.as_posix(), "--next", "a step", now=now)
         expect(value(agent_file(fx, name), "Machine") == a, "a write as %s records its machine like any name: %s" % (name, agent_file(fx, name)))
         return wt
+    # pr-sync writes only when the forge says something: a stand-in `gh` (as test_v51 makes it) reports one failed check.
+    events, gh = r.scratch / "m-ci-gh-events.txt", r.scratch / "m-ci-gh"
+    events.write_text("check\tunit|https://example.invalid/runs/1\t#7 CI failed: unit\n", encoding="utf-8")
+    gh.write_text("#!/usr/bin/env bash\n[ \"$1 $2\" = \"pr view\" ] || exit 1\ncat '%s'\n" % events, encoding="utf-8")
+    gh.chmod(0o755)
     for n, (name, own) in enumerate((("scheduler", ("tick", "pr-sync")), ("github", ("pr-sync",)))):
         task = "HACK-00%d" % (n + 2)
         wt = first_machine_claims(f, f.clones[0], name, task, T0 + 30)
         for cmd in own:
-            out = uak(r, f.clones[1], BETA, name, cmd, now=T0 + 40, allowed=None)
+            out = uak(r, f.clones[1], BETA, name, cmd, now=T0 + 40, allowed=None, UAK_GH=str(gh))
+            expect(cmd != "pr-sync" or "PR_SYNC: HACK-" in out.stdout, "pr-sync reached its write: %s" % (out.stdout + out.stderr)[-300:])
             expect(out.returncode == 0, "the kit's own write as %s from a second machine: expected: %s exits 0, got: %d %s" % (name, cmd, out.returncode, out.stderr[-400:]))
         text = agent_file(f, name)
         expect(value(text, "Machine") == a and value(text, "Machine-Seen") == str(T0 + 30), "the kit's own writes leave the name's machine as it was: %s" % text)
@@ -403,14 +409,14 @@ def ci_runners_and_service_names_are_never_refused(r):
     expect(out.returncode == 0, "a tick with no identity on a second machine: %d %s" % (out.returncode, out.stderr[-400:]))
     # A claim, a done and a review as `scheduler` from the second machine: refused like any other name.
     for args in (["claim", "HACK-004", "--branch", f.branches[1], "--worktree", f.worktrees[1].as_posix(), "--next", "a step"],
-                 ["done", "HACK-001", "--evidence", "ran it"], ["review", "HACK-001", "--start"]):
+                 ["done", "HACK-001", "--pr", "none", "--evidence", "ran it"], ["review", "HACK-001", "--start"]):
         out = uak(r, f.clones[1], BETA, "scheduler", *args, now=T0 + 52, allowed=None)
         expect(out.returncode == 3 and refusal("scheduler", 0, 30, a, b) in out.stderr, "%s as scheduler from a second machine: expected: refused, got: %d %s" % (args[0], out.returncode, out.stderr[-400:]))
     # A near name is never exempt, not even for the tick (g: its first clone only ever ran as a runner).
     for n, (name, cmds) in enumerate((("scheduler-2", ("tick",)), ("sam-1", ("tick", "pr-sync")))):
         first_machine_claims(g, g.clones[1], name, "HACK-00%d" % (n + 3), T0 + 60)
         for cmd in cmds:
-            out = uak(r, g.clones[0], BETA, name, cmd, now=T0 + 70, allowed=None)
+            out = uak(r, g.clones[0], BETA, name, cmd, now=T0 + 70, allowed=None, UAK_GH=str(gh))
             expect(out.returncode == 3 and refusal(name, 0, 30, a, b) in out.stderr, "a near name: expected: %s as %s refused, got: %d %s" % (cmd, name, out.returncode, out.stderr[-400:]))
     return "two runners passed; scheduler and github pass only for the tick and pr-sync"
 
