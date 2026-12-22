@@ -107,8 +107,8 @@ class Boot:
         env.update({"UAK_PORT": str(port), "TMPDIR": folder.as_posix()})
         argv = [self.bash, self.script.as_posix(), "boot"]
         if slow_stop:   # the script sourced (it then runs nothing), its smoke_stop wrapped, the same smoke_boot
-            argv = [self.bash, "-c", '. "$0"; eval "real_$(declare -f smoke_stop)"; '
-                    'smoke_stop() { sleep %d; real_smoke_stop "$@"; }; smoke_boot "$@"' % slow_stop, self.script.as_posix()]
+            argv = [self.bash, "-c", 's=$1; shift; . "$s"; eval "real_$(declare -f smoke_stop)"; '
+                    'smoke_stop() { sleep %d; real_smoke_stop "$@"; }; smoke_boot "$@"' % slow_stop, "wrapped", self.script.as_posix()]
         started = time.monotonic()
         try:
             out = subprocess.run(argv + ["--path", "/health", "--timeout", str(timeout), "--", command], cwd=str(folder),
