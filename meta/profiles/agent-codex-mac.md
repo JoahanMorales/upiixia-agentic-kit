@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797929230
+Checkpoint: 1797931766
 
 ## Live summary
-- Done: Guard PASS accepted by Fable (#1771). PR 330 macOS 6/6 on GitHub, merged. PR 328 local group 3 started against 1ecb1c88d on Python 3.12.15. Four author branches pushed, UAK-470 strengthening content checks. Replied to Fable #1772 and #1776.
-- Decision: Recheck Actions before each remaining macOS group and defer review rotation to kit-r1 and kit-r2
-- Why: Joahan asked for only missing groups and Fable confirmed in #1771 and #1775.
-- Failing: Python 3.9 newline incompatibility reported on PR 330. A staged proposal leaked synthetic data in the first UAK-470 test. The stronger test now passes locally.
-- Commands: Python 3.12.15, kit_lint.py --ci-shards 6 and ci_select.py run --kind smoke --retry --bound 20000 --job mac-local
-- Next: Post verified groups for PR 328 and PR 332, finish author validations and request Fable review after each hand-in.
+- Done: Posted and verified #328 comment 7945315966 and #332 comment 7945315908. Fable notified in #1782. Verified #336 357861eda on macOS, seven cases passed; follow-up test found failed history fetch counts 151M instead of 31M without a warning. Sent #1785.
+- Decision: Keep original failures and rerun author suites with a separate empty design profile per checkout and only fixture-scoped Codex session markers removed
+- Why: The existing design profile exposes a stage gene missing from test_design_breed.py:115. test_hack.py leaves CODEX_VERSION and CODEX_SESSION_ID in no-harness cases. Both unmodified suites passed in isolation on UAK-363.
+- Failing: PR 328 group 3 failed test_tx_time_budget twice. No other file failed, 19 browser skips. PR 332 had no pending groups. Author 363, 397, 435 failed parents_recorded. No regression in reserved paths identified.
+- Commands: Python 3.12.15, smoke --package-only --jobs 1, isolated UAK_TASTE_HOME. Logs in uak-macci, suffix -isolated.
+- Next: Follow the four full runs. No repeated PR macOS jobs. Review messages from Fable and check for direct UAK-444 request.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -25,3 +25,4 @@ Checkpoint: 1797929230
 - 1797925485 | checkpoint | codex-mac | session stable; next: Verify guard on the confirmed head when permitted and coordinate the remaining Mac work with Fable.
 - 1797926882 | checkpoint | codex-mac | session stable; next: Report macOS runs for PR 330, 328, 332 and continue independent work branches.
 - 1797929230 | checkpoint | codex-mac | session stable; next: Post verified groups for PR 328 and PR 332, finish author validations and request Fable review after each hand-in.
+- 1797931766 | checkpoint | codex-mac | session stable; next: Follow the four full runs. No repeated PR macOS jobs. Review messages from Fable and check for direct UAK-444 request.
