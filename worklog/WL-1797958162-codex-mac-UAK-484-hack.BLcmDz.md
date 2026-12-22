@@ -12,3 +12,4 @@
 - 1797958162 | CLAIMED | codex-mac | claim; next: Measure the five assigned timings from the last three green matrix runs, retain unmeasured entries, and check shard bounds.; lessons shown #176,#175,#172,#170,#97,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797963583 | CLAIMED | codex-mac | checkpoint; next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-484-1edb42f7b-isolated records. Open a draft after green and verify CI before sending to Fable. | Harness: codex | Model: gpt-6.3-astra
 - 1797972669 | CLAIMED | codex-mac | heartbeat; lease until 1797987069 | Harness: codex | Model: gpt-6.3-astra
+- 1797981713 | CLAIMED | codex-mac | heartbeat; lease until 1797996113 | Harness: codex | Model: gpt-6.3-astra
