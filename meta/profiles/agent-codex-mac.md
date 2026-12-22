@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: stable
-Checkpoint: 1797966014
+Session: codex-mac-proof-462-e16d920a5
+Checkpoint: 1797970177
 
 ## Live summary
-- Done: UAK-387 #1893 at 98bf50979 passed all three runs and 21 case executions. 28 NUL fixtures each time on Bash 3.2.57 and Python 3.12.15. PR #329 comment 7963745608 verified. Fable notified.
-- Decision: Report full-file wall time and each 5 MB path separately. No formal review or merge.
-- Why: The NUL row failed previously on macOS. The last two reported timings exercise version and log without identity.
-- Failing: No failures. The six 5 MB samples ranged from 14.91 to 26.84 s against the 60 s per-command bound. Whole files took 112.03, 116.49 and 123.76 s.
-- Commands: python3 kit/.uak/tests/test_dispatcher_echo_clean.py
-- Next: Retain ~/uak-macci/387-98bf50979. Wait for a direct request before testing UAK-449 and UAK-462 again. Monitor the twelve active tasks.
+- Done: UAK-462 e16d920a5 PR #337 passed all 56 macOS cases. Verified comment 7965932180 and notified Fable in #1937.
+- Decision: Suspend author dispatchers between files and run one proof at a time as requested in #1923.
+- Why: Testing TOSTOP and Ctrl+C in the actual Mac terminal environment was required for the UAK-330 decision.
+- Failing: Zero failures and zero skips. Fable withdrew 449 and 400 in #1935 before their turn.
+- Commands: test_update_preview.py twice in 136.57 and 136.48 s, test_start_adopted.py in 42.04 s with Python 3.12.15.
+- Next: Continue the isolated queue PID 17595 for 376, 387 and 442. Post each result, verify receipts and check that the three local suite launchers resume.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -34,3 +34,4 @@ Checkpoint: 1797966014
 - 1797964760 | checkpoint | codex-mac | session stable; next: Keep the logs in ~/uak-macci/449-bd00275b1. Finish UAK-376 and verify both temporary worktrees before removal.
 - 1797964997 | checkpoint | codex-mac | session stable; next: Preserve ~/uak-macci/376-835f30d1a. Await a direct request for a revised SHA and monitor the twelve owned branches.
 - 1797966014 | checkpoint | codex-mac | session stable; next: Retain ~/uak-macci/387-98bf50979. Wait for a direct request before testing UAK-449 and UAK-462 again. Monitor the twelve active tasks.
+- 1797970177 | checkpoint | codex-mac | session codex-mac-proof-462-e16d920a5; next: Continue the isolated queue PID 17595 for 376, 387 and 442. Post each result, verify receipts and check that the three local suite launchers resume.
