@@ -65,14 +65,16 @@ def the_fast_path_answers_as_the_fallback(r):
     return "%d pairs, the same bytes" % len(PAIRS)
 
 
-def check(r, f, path, json_too=False):
-    """(exit code, stdout, stderr, programs started) of `uak plan FILE --check`."""
+def check(r, f, path, json_too=False, count=True):
+    """(exit code, stdout, stderr, programs started) of `uak plan FILE --check`; count=False puts no shims on PATH (they
+    start a second program for each one, minutes of them for the 300 tasks on Git Bash)."""
     mark = r.scratch / "programs-started"
     mark.write_bytes(b"")
     env = {"UAK_AGENT": "agent-1", "UAK_NOW": "1000000", "UAK_REMOTE": "origin", "UAK_HUMAN": "",
            "UAK_PLAN_JSON": "1" if json_too else "", "UAK_PLAN_AGENTS": "3", "UAK_COUNT": mark.as_posix()}
-    out = r.run([r.bash, "-c", 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; shift; exec bash .uak/bin/uak "$@"',
-                 "_", shims(r).as_posix(), "plan", path.as_posix(), "--check"], cwd=f.worktrees[0], env=env, allowed=None)
+    on_path = 'd=$(cygpath -u "$1" 2>/dev/null) || d=$1; PATH="$d:$PATH"; export PATH; ' if count else ""
+    out = r.run([r.bash, "-c", on_path + 'shift; exec bash .uak/bin/uak "$@"', "_", shims(r).as_posix() if count else "-",
+                 "plan", path.as_posix(), "--check"], cwd=f.worktrees[0], env=env, allowed=None)
     return out.returncode, out.stdout, out.stderr, mark.stat().st_size
 
 
@@ -98,8 +100,10 @@ def plans():
            task(1000 + i, "src/m%03d.py" % i, "x", "HACK-%03d" % (999 + i) if i % 7 == 0 else "None") for i in range(300)]
     return [
         ("met", [task(10, "two.py", "q"), task(11, "two.py", "r", "HACK-010")]),
-        ("unmet", [task(10, "two.py", "q"), task(11, "two.py", "r"), task(12, "two.py", "q"), task(13, "two.py", "nothing")]),
-        ("cycle", [task(10, "two.py", "q", "HACK-011"), task(11, "two.py", "r", "HACK-010"), task(12, "two.py", "q")]),
+        ("unmet", [task(10, "w.py", "f00"), task(11, "w.py", "f01"), task(12, "w.py", "f00"), task(13, "w.py", "nothing"),
+                   task(14, "w.py", "f02")]),
+        ("cycle", [task(10, "w.py", "f00", "HACK-011"), task(11, "w.py", "f01", "HACK-010"), task(12, "w.py", "f02"),
+                   task(13, "w.py", "f03")]),
         ("cancelled", [task(10, "two.py", "q", "HACK-001"), task(11, "two.py", "r")]),
         ("unknown", [task(10, "two.py", "q", "HACK-999"), task(11, "two.py", "r")]),
         ("300 tasks", big),
@@ -111,19 +115,21 @@ def the_plans_read_the_same_both_ways(r):
     backlog = f.worktrees[0] / ".uak" / "bin" / "lib" / "backlog.sh"
     original = backlog.read_bytes()
     paths = [(name, plan_file(f, *sections)) for name, sections in plans()]
-    fast = {name: check(r, f, path, json_too=True) for name, path in paths}
+    fast = {name: check(r, f, path, json_too=True, count=name != "300 tasks") for name, path in paths}
     patch_overlaps(backlog, RULE_UNREADABLE)  # the rule cannot be read out of backlog.sh: one `overlaps` per pair
-    slow = {name: check(r, f, path, json_too=True) for name, path in paths}
+    slow = {name: check(r, f, path, json_too=True, count=name != "300 tasks") for name, path in paths}
     backlog.write_bytes(original)
     for name, _ in paths:
         a, b = fast[name], slow[name]
         expect("PLAN_JSON " in a[1] or "HACK-999" in a[1] + a[2], "the waits were computed for %s: rc %d %s" % (name, a[0], (a[1] + a[2])[-800:]))
         expect(a[:3] == b[:3], "assertion failed: the plan %r reads otherwise: rc %d/%d\n%s\n---\n%s" % (
             name, a[0], b[0], (a[1] + a[2])[-900:], (b[1] + b[2])[-900:]))
-        expect(a[3] < b[3], "assertion failed: the plan %r: the fast side started %d programs, the per-pair side %d" % (name, a[3], b[3]))
-    expect("FIX HACK-010: in its Paths write `two.py#q`" in fast["unmet"][1], "an entry is offered: %s" % fast["unmet"][1][-800:])
+        # two tasks already ordered leave nothing to ask the rule, so both sides start the same programs
+        expect(name == "300 tasks" or (a[3] == b[3] if name == "met" else a[3] < b[3]),
+               "assertion failed: the plan %r: the fast side started %d programs, the per-pair side %d" % (name, a[3], b[3]))
+    expect("FIX HACK-011: in its Paths write `w.py#f01`" in fast["unmet"][1], "an entry is offered: %s" % fast["unmet"][1][-800:])
     expect("make a cycle" in fast["cycle"][1], "the cycle is said: %s" % fast["cycle"][1][-500:])
-    return "%d plans, the same bytes; programs %s" % (len(paths), ", ".join("%s %d/%d" % (n, fast[n][3], slow[n][3]) for n, _ in paths))
+    return "%d plans, the same bytes; programs %s" % (len(paths), ", ".join("%s %d/%d" % (n, fast[n][3], slow[n][3]) for n, _ in paths if fast[n][3]))
 
 
 def plan_check_starts_no_program_per_pair(r):
