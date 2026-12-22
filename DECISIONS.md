@@ -477,3 +477,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797964574 | allow | JoahanMorales | test change: UAK-376 | Why: amend 2026-12-22 (a): a text holding the ANSI-C quote is never cleared by the first check; the 300-line here-document row moves from the cleared table to the read table, still allowed
 - 1797965227 | deadline abandoned/UAK-462.rejected/1797962114 | ABANDONED | UAK-462 abandoned: owner kit-a120 not seen for 95 min; Claim kept, nothing released.
 - 1797965532 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797968587 | deadline abandoned/UAK-449.rejected/1797963600 | ABANDONED | UAK-449 abandoned: owner kit-a118 not seen for 97 min; Claim kept, nothing released.
