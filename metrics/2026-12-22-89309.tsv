@@ -25,6 +25,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1796852724	checkpoint	-	0	-	132000	codex-mac	codex
 1796853103	checkpoint	-	0	-	21000	codex-mac	codex
 1797904634	next	-	0	-	9000	codex-mac	codex
@@ -457,3 +458,16 @@
 1797971700	msg	-	0	-	14000	codex-mac	codex
 1797971720	inbox	-	0	-	5000	codex-mac	codex
 1797971726	inbox	-	0	-	16000	codex-mac	codex
+1797972567	inbox	-	0	-	5000	codex-mac	codex
+1797972585	heartbeat	UAK-435	0	-	10000	codex-mac	codex
+1797972596	heartbeat	UAK-353	0	-	8000	codex-mac	codex
+1797972606	heartbeat	UAK-461	0	-	8000	codex-mac	codex
+1797972616	heartbeat	UAK-403	0	-	10000	codex-mac	codex
+1797972627	heartbeat	UAK-429	0	-	9000	codex-mac	codex
+1797972638	heartbeat	UAK-431	0	-	8000	codex-mac	codex
+1797972648	heartbeat	UAK-436	0	-	9000	codex-mac	codex
+1797972659	heartbeat	UAK-386	0	-	9000	codex-mac	codex
+1797972669	heartbeat	UAK-484	0	-	9000	codex-mac	codex
+1797972690	msg	-	0	-	24000	codex-mac	codex
+1797972718	inbox	-	0	-	4000	codex-mac	codex
+1797972724	inbox	-	0	-	17000	codex-mac	codex
