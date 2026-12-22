@@ -511,3 +511,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797982106 | UAK-415 | Only the added hook check fits the reserved new block. Fable notified in #2018 about both scope issues. | Why: Moving existing hook lines into a new block fails region validation. CODEX_CI is inherited by a legacy empty-environment fixture.
 - 1797982126 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797982214 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797982234 | UAK-428 | Use Python AST strings with exact file and calendar date keys. Ignore comments and docstrings. | Why: 19 fixed strings and 1 comment in autopsy, 7 fixed metrics dates, 1 fixed timeline filename and 1 invalid month. No real-clock dependency found.

@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797982223
+Updated: 1797982234
 AVAILABLE: (69; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (32; last 12) ... UAK-432 UAK-435 UAK-436 UAK-442 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -31,17 +31,17 @@ UAK-403 | CLAIMED | codex-mac | until 1797996079
 UAK-415 | CLAIMED | codex-mac | until 1797996506
 UAK-422 | CLAIMED | codex-mac | until 1797992203
 UAK-427 | CLAIMED | codex-mac | until 1797992183
-UAK-428 | CLAIMED | codex-mac | until 1797995795
+UAK-428 | CLAIMED | codex-mac | until 1797996634
 UAK-429 | CLAIMED | codex-mac | until 1797996085
 UAK-431 | CLAIMED | codex-mac | until 1797996092
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797981953 | extend UAK-463 | codex-mac | +kit/.uak/bin/lib/done.sh#integrate_human_only | Why: land checks the human before calling the forge but records the result through inte
 - 1797982091 | UAK-394 | Keep the old squash test unchanged until a scoped amendment and test authorization arrive. | Why: The task lists test_integrate_outside_truth.py under Read
 - 1797982106 | UAK-415 | Only the added hook check fits the reserved new block. Fable notified in #2018 about both scope issues. | Why: Moving existing hook lines into a new block 
 - 1797982126 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797982214 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797982234 | UAK-428 | Use Python AST strings with exact file and calendar date keys. Ignore comments and docstrings. | Why: 19 fixed strings and 1 comment in autopsy, 7 fixed me
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
