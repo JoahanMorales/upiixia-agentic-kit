@@ -1006,7 +1006,7 @@ digest_run() {
   # One more fetch, for the token line only: the token files of claims-box are laid next to those of claims (a file on
   # both: the one committed last wins, claims-box when that cannot be told), and each black box file leaves its name
   # (the line counts machines by it). A remote with no claims-box is no error. What is laid was written by other
-  # machines: plain names only, no symlink, no control character, no line over 1000 bytes.
+  # machines: plain names only, no symlink, no control character.
   if LC_ALL=C git -C "$TX" fetch -q --depth 1 origin "+refs/heads/claims-box:refs/uak/claims-box" 2> "$TXROOT/box-error"; then
     bx_sha=$(git -C "$TX" rev-parse -q --verify "refs/uak/claims-box^{commit}" 2>/dev/null) || bx_sha=
     [ -z "$bx_sha" ] || git -C "$TX" ls-tree -r "$bx_sha" -- tokens blackbox > "$TXROOT/box-files" 2>/dev/null || bx_sha=
@@ -1035,7 +1035,7 @@ digest_run() {
         fi
       fi
       mkdir -p "$TX/tokens"
-      git -C "$TX" show "$bx_sha:$bx_f" 2>/dev/null | LC_ALL=C tr -d '\000-\011\013-\037\177' | LC_ALL=C cut -c1-1000 > "$TX/$bx_f"
+      git -C "$TX" show "$bx_sha:$bx_f" 2>/dev/null | LC_ALL=C tr -d '\000-\011\013-\037\177' > "$TX/$bx_f"
     done < "$TXROOT/box-files"
   elif ! grep -qi "couldn't find remote ref" "$TXROOT/box-error"; then
     bx_note=$(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)

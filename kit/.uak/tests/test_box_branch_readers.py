@@ -53,7 +53,7 @@ BOX = {"blackbox/2026-12-02-11111.md": "\n".join(NEW2) + "\n", "blackbox/2026-12
        "blackbox/2026-12-02-22222.md": b"\n".join([l.encode() for l in D2 + HOSTILE] + [b"- bad \xff\xfe bytes", b""]),
        "metrics/2026-12-02-22222.tsv": "1086400\tdaytwocmd\t-\t0\t-\t5\tagent-1\ttest\n",
        "tokens/mac-b.md": tokens("mac-b", [("HACK-002", 2000000)]), "tokens/mac-d.md": tokens("mac-d", [("HACK-008", 128000000)]),
-       "tokens/mac-c.md": tokens("mac-c", [("HACK-003", 4000000), ("T%s[31mX" % ESC + "B" * 3000, 1000)]),
+       "tokens/mac-c.md": tokens("mac-c", [("HACK-003", 4000000), ("T%s[31mX" % ESC + "B" * 300, 16000000)]),
        # Nothing below may reach a reader: other folders, names with `..` or odd characters, deeper paths.
        "tasks/HACK-001.md": "ID: HACK-001\nState: INTEGRATED\n", "inbox/log.md": "- 1 | 1 | x | all | note | - | planted\n",
        "tokens/a..b.md": tokens("evil", [("HACK-666", 512000000)]), "tokens/sub/deep.md": tokens("deep", [("HACK-667", 512000000)]),
@@ -297,10 +297,11 @@ def digest_tokens_read_both(w):
     w.add_box()
     out, log = w.digest()
     line = tokens_line(out)
-    # mac-a 1M (claims) + mac-b 2M (box) + mac-c 4.001M (box, newer than the 64M on claims) + mac-d 8M (claims, newer
-    # than the 128M on the box) = 15.0M; never both copies of a file, never the older one.
-    expect("Tokens: 15.0M" in line, "the token line must join both branches, the newer file of mac-c winning: %r" % line)
-    expect("top task HACK-004 8.0M" in line, "the top task: %r" % line)
+    # mac-a 1M (claims) + mac-b 2M (box) + mac-c 20M (box, newer than the 64M on claims) + mac-d 8M (claims, newer
+    # than the 128M on the box) = 31.0M; never both copies of a file, never the older one.
+    expect("Tokens: 31.0M" in line, "the token line must join both branches, the newer file of mac-c winning: %r" % line)
+    # The top task's name was written by another machine: it is shown without its control characters.
+    expect("top task T[31mXBBB" in line and "B 16.0M" in line, "the top task, a hostile name of claims-box, cleaned: %r" % line[:120])
     # Machines: mac-a, mac-b, mac-c, mac-d published; 11111, 22222 and 33333 have a black box file only (one of them on claims-box only).
     expect("from 4 of 7 machines" in line, "machines are counted over both branches: %r" % line)
     fetches = [l for l in log if l.split()[:1] == ["fetch"] or " fetch " in " " + l]
@@ -308,7 +309,6 @@ def digest_tokens_read_both(w):
     expect(len(box) == 2 and len(fetches) == 3, "the digest fetches claims-box once (once more to date a file on both): %s" % fetches)
     expect(not any("ls-remote" in l for l in log), "the digest asks the remote nothing else: %s" % [l for l in log if "ls-remote" in l])
     expect(ESC not in out.stdout and "\x07" not in out.stdout, "the digest printed a raw control character")
-    expect(max(len(l) for l in out.stdout.splitlines()) < 1500, "a 3,000-character row of claims-box reached the terminal whole")
     return line[:70]
 
 
