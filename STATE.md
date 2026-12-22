@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797901365
+Updated: 1797901481
 AVAILABLE: (99; last 12) ... UAK-459 UAK-460 UAK-461 UAK-462 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 UAK-330 
 CLAIMED: -
 BLOCKED: -
@@ -16,11 +16,11 @@ UAK-376 | REVIEW | kit-a97 | until 1797717536
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797609636 | deadline lease/UAK-376/1797571938 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1797609636 | deadline abandoned/UAK-376.lease/1797571938 | ABANDONED | UAK-376 abandoned: lease expired 628 min ago; Claim kept, nothing released.
 - 1797613831 | allow | JoahanMorales | test change: UAK-383 | Why: the only deleted line is the TESTS list, rewritten to add the new case; every assertion is kept
 - 1797615697 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 Paths: kit/.uak/bin/guard#new:guard_rule_credential_paths,#guard_rules,#gr_ask,#block:hooks-beat, kit/.
 - 1797620097 | allow | JoahanMorales | test change: UAK-384 | Why: cases moved whole to a second file; four cases with no Windows-specific subject skip on Windows only; a reviewer 
+- 1797901481 | deadline abandoned/UAK-376.rejected/1797633100 | ABANDONED | UAK-376 abandoned: owner kit-a97 not seen for 4505 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
