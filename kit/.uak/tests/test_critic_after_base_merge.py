@@ -4,6 +4,7 @@ brought another task's screen made `done` refuse "critic.txt is about another co
 counts when the branch changed it; what the base brought does not. The two named tests run `done`; the table calls the
 function on throwaway repositories, one row per way of getting a false "still valid". Real git, local repos only."""
 import argparse
+import os
 import tempfile
 from pathlib import Path
 
@@ -73,6 +74,8 @@ LINES = "top\n2\n3\n4\n5\n6\n7\n8\nbottom\n"
 SCRIPT = r'''
 . "$1/backlog.sh"; . "$1/done.sh"
 BASE=main TXROOT=$2
+# The filter of the base's files fails (a broken awk): the answer must not be "still valid".
+if [ -n "${5:-}" ]; then awk() { case "$*" in *'f == 1'*) return 2;; esac; command awk "$@"; }; fi
 normalize_paths src/ > "$TXROOT/ui-paths"
 if critic_covers_tip "$(git -C "$3" rev-parse HEAD)" "$3" "$4"; then echo VALID; else echo STALE; fi
 '''
@@ -127,10 +130,10 @@ class Repo:
             self.g("add", "--", rel)
         self.g("commit", "-q", "--no-edit")
 
-    def verdict(self):
+    def verdict(self, broken=""):
         lib = (self.r.package / ".uak/bin/lib").as_posix()
         return self.r.run([self.r.bash, "-c", SCRIPT, "x", lib, self.tx.as_posix(), self.wt.as_posix(),
-                           self.critic.as_posix()], cwd=self.wt).stdout.strip()
+                           self.critic.as_posix(), broken], cwd=self.wt).stdout.strip()
 
 
 LANDED = LINES.replace("top", "landed top")
@@ -227,7 +230,17 @@ def no_remote_base(x):
     x.g("update-ref", "-d", "refs/remotes/origin/main")
 
 
-ROWS = [(plain_merge, "VALID"), (base_moves_on_after_the_merge, "VALID"), (base_deletes_a_screen, "VALID"),
+def a_base_file_taken_without_a_merge(x):
+    x.land([("src/other.txt", LANDED)])
+    x.commit("src/other.txt", LANDED, "the same content as the base's")
+
+
+def own_change_of_a_screen_git_quotes(x):
+    # Git prints this name between quotes even with core.quotePath=false. Windows cannot hold a tab in a name.
+    x.commit("src/a\tb.txt", "changed\n", "own UI change")
+
+
+ROWS = [(plain_merge, "VALID"), (a_base_file_taken_without_a_merge, "VALID"), (base_moves_on_after_the_merge, "VALID"), (base_deletes_a_screen, "VALID"),
         (only_notes_after, "VALID"), (own_change, "STALE"), (own_change_then_merge, "STALE"),
         (merge_then_own_change, "STALE"), (merge_that_edits_the_task_screen, "STALE"),
         (merge_that_edits_a_landed_screen, "STALE"), (merge_that_keeps_the_screen_the_critic_saw, "VALID"),
@@ -238,15 +251,21 @@ ROWS = [(plain_merge, "VALID"), (base_moves_on_after_the_merge, "VALID"), (base_
 
 
 def only_the_branch_changes_count(r):
+    rows = ROWS + ([] if os.name == "nt" else [(own_change_of_a_screen_git_quotes, "STALE")])
     wrong = []
-    for row, want in ROWS:
+    for row, want in rows:
         x = Repo(r, "row-" + row.__name__)
         row(x)
         got = x.verdict()
         if got != want:
             wrong.append("%s: %s, want %s" % (row.__name__, got or "(nothing)", want))
+    x = Repo(r, "row-broken-filter")
+    plain_merge(x)
+    got = x.verdict(broken="1")
+    if got != "STALE":
+        wrong.append("a failing filter: %s, want STALE" % (got or "(nothing)"))
     expect(not wrong, "; ".join(wrong))
-    return "%d rows" % len(ROWS)
+    return "%d rows" % (len(rows) + 1)
 
 
 TESTS = [a_base_merge_keeps_the_critique, an_own_ui_change_still_invalidates_it, only_the_branch_changes_count]
