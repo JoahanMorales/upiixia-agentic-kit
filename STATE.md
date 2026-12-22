@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797918683
+Updated: 1797918697
 AVAILABLE: (85; last 12) ... UAK-458 UAK-459 UAK-460 UAK-461 UAK-463 UAK-464 UAK-465 UAK-466 UAK-467 UAK-468 UAK-469 UAK-330 
 CLAIMED: UAK-351 UAK-381 UAK-382 UAK-398 UAK-400 UAK-442 UAK-444 UAK-449 UAK-462 
 BLOCKED: -
@@ -29,11 +29,11 @@ UAK-462 | CLAIMED | kit-a120 | until 1797933025
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797918421 | deadline lease/UAK-400/1797916560 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1797918421 | deadline abandoned/UAK-387.rejected/1797911691 | ABANDONED | UAK-387 abandoned: owner kit-a112 not seen for 126 min; Claim kept, nothing released.
 - 1797918421 | deadline abandoned/UAK-398.lease/1797916542 | ABANDONED | UAK-398 abandoned: lease expired 31 min ago; Claim kept, nothing released.
 - 1797918421 | deadline abandoned/UAK-400.lease/1797916560 | ABANDONED | UAK-400 abandoned: lease expired 31 min ago; Claim kept, nothing released.
 - 1797918584 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-462 Paths: install.sh#new:block:update-preview, kit/.uak/tests/test_update_preview.py, kit/.uak/tests/timin
+- 1797918697 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 Paths: kit/.uak/bin/lib/messages.sh#msg_ack_mutate, kit/.uak/bin/lib/tx.sh#mutate, kit/.uak/tests/test_
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
