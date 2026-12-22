@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797952605
+Updated: 1797952626
 AVAILABLE: (91; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-353 UAK-363 UAK-381 UAK-397 UAK-400 UAK-403 UAK-435 UAK-442 UAK-449 UAK-461 UAK-470 
 BLOCKED: -
@@ -11,7 +11,7 @@ CANCELLED: UAK-002 UAK-005 UAK-149
 
 Claims (first 24; status --task ID shows detail):
 UAK-346 | REVIEW | kit-a104 | until 1797683181
-UAK-353 | CLAIMED | codex-mac | until 1797966531
+UAK-353 | CLAIMED | codex-mac | until 1797967026
 UAK-363 | CLAIMED | codex-mac | until 1797962075
 UAK-376 | REVIEW | kit-a97 | until 1798033745
 UAK-381 | CLAIMED | kit-a116 | until 1798023237
@@ -33,11 +33,11 @@ UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797945134 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797948191 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797951819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797952587 | UAK-403 | Keep the changes inside the assigned block. Asked Fable for an AGENTS.md amend in #1858 before shortening rule 9. | Why: The base document already contains
 - 1797952605 | UAK-461 | Run the shared path warning in lint and plan --check before a code map exists. Use UAK_SHARED_RES, normalized paths and the existing owner overlap logic. |
+- 1797952626 | UAK-353 | Scope attribution advice to local agents, distinguish editor and CLI settings and leave the guard and hooks unchanged. | Why: The official Git documentatio
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
