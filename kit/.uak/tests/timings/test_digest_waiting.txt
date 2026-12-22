@@ -1,6 +1,6 @@
-# measured 2026-12-22 50962723866 (11 cases: linux 13.3 s, windows 88.7 s); round 2 (14 cases) ran at linux 22 s, windows 162 s
-# round 3 added a marathon fixture, 13 worktrees and 8 commands run as printed, not measured in CI yet
-# rule until a run measures them: linux, local seconds x 1.25 (71 s alone on the shared Jetson, load 5: 89); windows, an estimate (162 x 1.4 = 227, kept at 240)
+# measured 2026-12-22 51006159807
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 35.7 s (51006159807), windows 236.4 s (51006159807); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (89)
+# round 3 added a marathon fixture, 13 worktrees and 8 commands run as printed (round 2: linux 22 s, windows 162 s)
 # Six fixtures, about 30 digest calls, 55 empty commits, 300 records, about 25 worktrees, 13 integrate, 1 allow and 6 wt rm calls.
 ci 89
-windows 240
+windows 296
