@@ -54,6 +54,8 @@ UAK-382, what means a wrong span, not counts that grow with the kit:
                                             the top of the file (shell and JavaScript are read a second time, by position)
   a_shell_function_ends_where_the_reader_ends_it  the one allowance (amend of 2026-12-22): six files on which regions.py
                                             ends a shell function before bash does, or does not; the second reading agrees
+                                            because it asks the reader for that end, pinned here by number; five ordinary
+                                            functions with a here-document word the reader does not recognise are green
 
 On Windows the scenes of NOT_ON_WINDOWS are not built (their reasons are there): the cases that need one print SKIP, or
 PASS with what they checked before asking for it, and the result line counts the skips. `--windows-plan` does so anywhere.
@@ -1601,7 +1603,10 @@ def _python_bindings(text):
 #     main true refusals rest on values in the rest of such a function (adopt.sh: the body of adopt_main stands at
 #     column 0; clock: a line of Python at column 0 in a string inside epoch_in). The amend of 2026-12-22 states it as a
 #     limit and `_sh_lost_to_the_reader` is the one place that allows it: a reader that counted function-body values only
-#     there is not caught; in a function that stands indented under its first line it is;
+#     there is not caught; in a function that stands indented under its first line it is. That one place does not read
+#     the file a second time: it asks regions.py itself where it ends each function (the only use of the code under test
+#     in this reading; its comment says why), and that answer is held from outside by ends written as numbers and by the
+#     floor of `_sh_ordinary`;
 #   - text in quotes that opens and closes on one line that is itself at the top (hook: `awk '… {keep=(n > last)} …'`):
 #     regions.py reads by line and counts it, and so does `_sh_values`; a reader that counted more of such text is not
 #     caught. Text in quotes or in a $( ) that runs over lines is not a value: a line that starts inside it is refused;
@@ -1962,50 +1967,83 @@ def _sh_alone(rd, st):
     return not s[s.rfind("\n", 0, a) + 1:a].strip() and re.match(r";?[ \t]*(?:#.*)?$", rest) is not None and not looks_like_code
 
 
-def _sh_lost_to_the_reader(rd, col, first, k):
-    """THE ALLOWANCE (plan v7.1, amend of 2026-12-22 to UAK-382, point a), in this one place. Line k is in the body of a
-    shell function as bash reads it (the body opens on line `first`; the function's first line is indented by `col`), and
-    regions.py does not keep it there: its reader (`scan_end`) ends a function at the first line of code after `first` that
-    is back at the indentation of the function's first line or less (a here-document's lines and blank lines aside). That
-    line is the function's last when it starts with a closer (`}`, `)`, `]`), else the function ended before it; either
-    way every line after it is the top of the file TO THE READER, and a value given there counts for it (161 lines in 57
-    refusals on main; `MSG_WHERE_NOTE` in lib/messages.sh is a real constant lost to it). This task cannot change
-    regions.py and must be green on main, so the second reading takes those lines for the top too.
-    A later task on regions.py that ends a function where bash ends it REMOVES this function and its one call in
-    `_sh_place` (there: `and not _sh_lost_to_the_reader(…)`), and the six files of
-    a_shell_function_ends_where_the_reader_ends_it then say "inside" for every line of a body."""
+@functools.lru_cache(maxsize=8)
+def _sh_ends_by_the_reader(m, text):
+    """The line where the finder m itself ends each function of `_shell_reading(text)["funcs"]`, in their order: its own
+    `scan_end`, asked as its `shell_regions` asks it (its lines, the line that opens the body, the indentation of the
+    function's first line, its own table of here-document lines)."""
+    rd = _shell_reading(text)
+    lines = m.split_lines(rd["text"])
+    skip = m.heredoc_lines(lines)
+    ends = []
+    for _, a, _, _, opened in rd["funcs"]:
+        head = rd["lines"][rd["line_of"](a) - 1]
+        ends.append(m.scan_end(lines, rd["line_of"](opened), len(head) - len(head.lstrip(" \t")), skip))
+    return tuple(ends)
+
+
+def _sh_lost_to_the_reader(rd, m, index, k):
+    """THE ALLOWANCE (plan v7.1, amend of 2026-12-22 to UAK-382, point a), in this one place. Line k is in the body of
+    the function rd["funcs"][index] as bash reads it, and regions.py does not keep it there: its reader ends a shell
+    function at the first line back at the indentation of the function's first line, and every line of the body after that
+    end is the top of the file TO THE READER; a value given there counts for it (161 lines in 57 refusals on main;
+    `MSG_WHERE_NOTE` in lib/messages.sh is a real constant lost to it). This task cannot change regions.py and must be
+    green on main, so the second reading takes those lines for the top too.
+    BY DESIGN (the maintainer's decision of 2026-12-22, after the third review) the end is THE READER'S OWN ANSWER: the
+    finder under test is asked where it ends the function (`_sh_ends_by_the_reader`: its `scan_end`), and nothing of its
+    rule is written again here. The copy of the rule that stood here did not match it (the reader sets aside only the
+    here-documents whose word it recognises: `<<\\EOF`, `<<'END-USAGE'`, `<<1EOF` and a second one on a line are none to
+    it) and turned ordinary functions red. What is conceded is a defect of the reader, so only the reader can say how
+    far it goes. Everything up to the reader's end is judged by the second reading alone, as everywhere else.
+    Two things keep the reader from widening its own allowance: the ends it gives today are written as numbers in ENDS and
+    HERE_WORDS (a_shell_function_ends_where_the_reader_ends_it), and on the kit's own files every function that stands
+    indented under its first line must end, to the reader, where bash ends it (`_sh_ordinary`, in the case of the kit's
+    own files): a reader that cut such a function short would be red with its file and line.
+    A later task on regions.py that ends a function where bash ends it REMOVES this function, `_sh_ends_by_the_reader`
+    and the one call in `_sh_place`: the reader must then agree with bash, and the files of ENDS and HERE_WORDS say
+    "inside" for every line of a body."""
+    return k > _sh_ends_by_the_reader(m, rd["text"])[index]
+
+
+def _sh_ordinary(rd, index):
+    """The last line of the function rd["funcs"][index] when it is written the ordinary way, else 0: every line of its
+    body stands indented deeper than its first line and its last line, a `}` or a `)`, stands at the indentation of the
+    first. No rule of regions.py is used to say so, only the columns of the file and the end bash confirmed."""
     lines = rd["lines"]
-    for j in range(first + 1, k + 1):
-        line = lines[j - 1]
-        if line.strip() and j not in rd["here"] and len(line) - len(line.lstrip(" \t")) <= col:
-            return j < k or not line.lstrip(" \t").startswith(("}", ")", "]"))
-    return False
+    _, a, b, _, opened = rd["funcs"][index]
+    head = lines[rd["line_of"](a) - 1]
+    col, first, last = len(head) - len(head.lstrip(" \t")), rd["line_of"](opened), rd["line_of"](b - 1)
+    if last <= first or len(lines[last - 1]) - len(lines[last - 1].lstrip(" \t")) != col or not lines[last - 1].lstrip(" \t").startswith(("}", ")")):
+        return 0
+    if any(l.strip() and len(l) - len(l.lstrip(" \t")) <= col for l in lines[first:last - 1]):
+        return 0
+    return last
 
 
-def _sh_place(rd, k):
+def _sh_place(rd, k, m):
     """"" when line k of a shell file is at the top of the file, else what holds it: a here-document, a string or a $( )
     that runs over lines, or the body of a function, from the functions bash confirmed and never from regions.py. One
-    allowance, in `_sh_lost_to_the_reader`: the lines of a body that regions.py reads as the top of the file."""
-    lines = rd["lines"]
-    if k in rd["here"]:
-        return "is the text of a here-document"
+    allowance, in `_sh_lost_to_the_reader`: the lines of a body after the line where the finder m ends the function are
+    the top of the file, also a line of a here-document's text there (the reader does not know every here-document:
+    HERE_WORDS, "a-name-in-the-text.sh")."""
     if k in rd["text_lines"]:
         return "starts inside a string or a $( )"
-    for name, a, b, _, opened in rd["funcs"]:
-        first = rd["line_of"](opened)
-        if first < k <= rd["line_of"](b - 1):
-            head = lines[rd["line_of"](a) - 1]
-            if not _sh_lost_to_the_reader(rd, len(head) - len(head.lstrip(" \t")), first, k):
-                return "is inside the body of the function %s" % name
-    return ""
+    lost = False
+    for index, (name, a, b, _, opened) in enumerate(rd["funcs"]):
+        if rd["line_of"](opened) < k <= rd["line_of"](b - 1):
+            if not _sh_lost_to_the_reader(rd, m, index, k):
+                return "is the text of a here-document" if k in rd["here"] else "is inside the body of the function %s" % name
+            lost = True
+    return "is the text of a here-document" if k in rd["here"] and not lost else ""
 
 
-def _sh_values(rd, name, a, b):
+def _sh_values(rd, name, a, b, m):
     """How many times lines a-b of a shell file give name a value at the top of the file: `NAME=` as the start of a word
-    (text in quotes on a line that is itself at the top counts, as regions.py reads by line: see the blind spots)."""
+    (text in quotes on a line that is itself at the top counts, as regions.py reads by line: see the blind spots). m: the
+    finder under test, asked only inside the one allowance (`_sh_place`)."""
     lines = rd["lines"]
     return sum(len(re.findall(r"(?<![\w$.-])%s(?:\[[^\]\n]*\])?\+?=" % re.escape(name), lines[k - 1]))
-               for k in range(a, min(b, len(lines)) + 1) if not lines[k - 1].lstrip().startswith("#") and not _sh_place(rd, k))
+               for k in range(a, min(b, len(lines)) + 1) if not lines[k - 1].lstrip().startswith("#") and not _sh_place(rd, k, m))
 
 
 def _functions_as_bash_reads_them(bash, items):
@@ -2196,35 +2234,36 @@ def _places(words):
     return [(int(a), int(b or a)) for a, b in re.findall(r"lines? (\d+)(?:-(\d+))?", words)]
 
 
-def _top_values(lang, text, name, a, b):
-    """How many times lines a-b give name a value at the top of the file, by the second reading."""
+def _top_values(lang, text, name, a, b, m):
+    """How many times lines a-b give name a value at the top of the file, by the second reading (m: see `_sh_values`)."""
     if lang == "python":
         return sum(1 for k in _python_bindings(text)[0].get(name, []) if a <= k <= b)
-    return _sh_values(_shell_reading(text), name, a, b) if lang == "shell" else _js_values(_js_reading(text), name, a, b)
+    return _sh_values(_shell_reading(text), name, a, b, m) if lang == "shell" else _js_values(_js_reading(text), name, a, b)
 
 
-def _own_line(lang, text, name, why):
+def _own_line(lang, text, name, why, m):
     """The line a failure about a refusal names: the first line the refusal cites where the second reading does see a
     value at the top of the file (the constant's own line, not a line in a function body that a wrong reader counted
     before it); the first line cited when it sees none."""
     places = _places(why.split("at the top of the file (", 1)[-1]) or [(0, 0)]
-    return next((a for a, b in places if a and _top_values(lang, text, name, a, b)), places[0][0])
+    return next((a for a, b in places if a and _top_values(lang, text, name, a, b, m)), places[0][0])
 
 
-def _refusal_problem(lang, text, name, kind, why, path=""):
+def _refusal_problem(lang, text, name, kind, why, path, m):
     """None when the file itself shows what the refusal says about name, else what it does not show. Python is read with
-    `ast`; shell and JavaScript with the readers above, which know where each line is. kind: a key of REFUSAL_KINDS."""
+    `ast`; shell and JavaScript with the readers above, which know where each line is. kind: a key of REFUSAL_KINDS. m: the
+    finder under test, asked only where it ends a shell function (the one allowance, `_sh_lost_to_the_reader`)."""
     defs = _python_bindings(text)[1] if lang == "python" else set()
     sh = _shell_reading(text) if lang == "shell" else None
     js = _js_reading(text) if lang == "js" else None
 
     def values(a, b):
-        return _top_values(lang, text, name, a, b)
+        return _top_values(lang, text, name, a, b, m)
 
     def held(a, b):
         """What holds lines a-b when they give name no value at the top of the file."""
         if sh:
-            said = [(k, _sh_place(sh, k)) for k in range(a, b + 1)]
+            said = [(k, _sh_place(sh, k, m)) for k in range(a, b + 1)]
             return "; ".join("line %d %s" % kv for kv in said if kv[1]) or "no %s= starts a word there" % name
         if js:
             lines, state, in_def, _ = js
@@ -2276,7 +2315,7 @@ def _refusal_problem(lang, text, name, kind, why, path=""):
                     names = [x[2] for x in sorted((x.lineno, x.col_offset, x.id) for t in targets for x in ast.walk(t)
                                                   if isinstance(x, ast.Name) and isinstance(x.ctx, ast.Store))]
         elif sh:
-            names = ([v[2]["names"] for v in sh["values"].get(first, []) if v[0] == a and not v[1] and not _sh_place(sh, a)] or [[]])[0]
+            names = ([v[2]["names"] for v in sh["values"].get(first, []) if v[0] == a and not v[1] and not _sh_place(sh, a, m)] or [[]])[0]
         elif js[1][a - 1] == (0, False) and a not in js[2] and _JS_DECL.match(js[0][a - 1]):
             names = _js_declared("\n".join(js[0][a - 1:b]).split(None, 2 if js[0][a - 1].startswith("export") else 1)[-1])
         if names[:1] == [first] and name in names[1:]:
@@ -2334,7 +2373,7 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
     seen = regions = consts_n = changes = skipped = 0
     kinds = {k: 0 for k, _ in REFUSAL_KINDS}
     by_lang = {"python": 0, "shell": 0, "js": 0}
-    shell_items, js_items, jobs, sh_read, plain_n = [], [], [], [], 0
+    shell_items, js_items, jobs, sh_read, plain_n, ordinary_n = [], [], [], [], 0, 0
     for rel in files:
         try:
             data = (root / rel).read_bytes()
@@ -2357,17 +2396,25 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
             expect(len(hit) == 1, "%s#%s is refused for none of the stated kinds (or two): %s" % (rel, n, why))
             kinds[hit[0]] += 1
             if hit[0] != "crosses a region":
-                wrong = _refusal_problem(kind, text, n, hit[0], why, rel)
+                wrong = _refusal_problem(kind, text, n, hit[0], why, rel, m)
                 expect(wrong is None, "%s:%d: %s is refused as '%s', but %s: %s" % (
-                    rel, _own_line(kind, text, n, why) if wrong else 0, n, hit[0], wrong, why))
+                    rel, _own_line(kind, text, n, why, m) if wrong else 0, n, hit[0], wrong, why))
         # What the second reading takes for a plain constant, the kit holds or refuses (and each refusal was checked above).
         if kind == "shell":
             mine = _shell_reading(text)
             expect(not mine["unread"], "%s: the second reading cannot read it as bash would (%s): nothing of it is checked by "
                    "position" % (rel, "; ".join(mine["unread"][:3])))
             sh_read.append((rel, mine))
+            # The floor under the one allowance (`_sh_lost_to_the_reader` asks the reader where a function ends): a function
+            # written the ordinary way ends, to the reader, where bash ends it. A reader that cut one short is red here.
+            for index, end in enumerate(_sh_ends_by_the_reader(m, mine["text"])):
+                last = _sh_ordinary(mine, index)
+                ordinary_n += bool(last)
+                expect(not last or end == last, "%s:%d: the function %s stands indented under its first line and ends at line %d "
+                       "as bash reads it; the reader ends it at line %d: the lines between would be the top of the file to it"
+                       % (rel, mine["line_of"](mine["funcs"][index][1]), mine["funcs"][index][0], last, end))
             for st in mine["stmts"]:
-                if st["top"] and not st["odd"] and _sh_alone(mine, st) and not _sh_place(mine, st["line"]):
+                if st["top"] and not st["odd"] and _sh_alone(mine, st) and not _sh_place(mine, st["line"], m):
                     for nm in st["names"]:
                         plain_n += 1
                         expect(nm in consts or nm in refused, "%s:%d: %s is given a value by a statement alone on its lines at the "
@@ -2535,11 +2582,12 @@ def the_regions_of_the_kits_own_files_never_cross(r, m=None, root=None, files=No
     expect(not own or seen > 50 and by_lang["python"] and by_lang["shell"], "the kit's constants are gone: %d files, %s" % (seen, by_lang))
     expect(not kinds["crosses a region"], "%d names are refused as 'crosses a region': two regions share a line" % kinds["crosses a region"])
     return ("%d files, %d regions, %d constants (%s) each span checked against ast / bash -n (%d shell, %d of them of many lines) / acorn "
-            "(%s); %d names refused: %s, each checked by position (%d shell functions placed as bash reads them; %d plain statements of "
+            "(%s); %d names refused: %s, each checked by position (%d shell functions placed as bash reads them; %d shell functions indented under their first "
+            "line, each ended by the reader where bash ends it; %d plain statements of "
             "shell and JavaScript held or refused); %d changes (one constant and one definition a file, in, and next to by the other "
             "reading); %d files unread (%s)" % (seen, regions, consts_n, ", ".join("%s %d" % kv for kv in sorted(by_lang.items())), checked_sh,
                                                 multi_sh, js_note, sum(kinds.values()), ", ".join("%s %d" % (k, v) for k, v in kinds.items()),
-                                                fn_n, plain_n, changes, skipped, root.name))
+                                                fn_n, ordinary_n, plain_n, changes, skipped, root.name))
 
 
 GROWN = {  # what a kit file gains with ordinary work, 100 times: a function, a constant (the function has a local of its
@@ -2738,7 +2786,8 @@ HERE_WORDS = {  # file: (text, the lines of usage as regions.py gives them today
 def a_shell_function_ends_where_the_reader_ends_it(r):
     """The limit the amend of 2026-12-22 states (a), pinned on six files as regions.py answers them today: the second
     reading takes for the top of the file exactly the lines of a function body that regions.py reads as the top
-    (`_sh_lost_to_the_reader`), and no other line of a body."""
+    (`_sh_lost_to_the_reader`, which asks regions.py where it ends the function), and no other line of a body. The end
+    regions.py gives each function is written in ENDS and HERE_WORDS as a number."""
     real = regions_module(r)
     root = Path(tempfile.mkdtemp(prefix="ends-", dir=r.scratch.as_posix()))
     for rel, (text, line, kept, span) in ENDS.items():
@@ -2755,7 +2804,9 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
         rd = _shell_reading(text)
         expect([f[0] for f in rd["funcs"]] == ["f"] and rd["values"]["X"][-1][:2] == (line, "inside the body of the function f"),
                "%s: as bash reads it, line %d is in the body of f: %s" % (rel, line, [v[:2] for v in rd["values"]["X"]]))
-        place = _sh_place(rd, line)
+        expect(_sh_ends_by_the_reader(real, rd["text"]) == (span[1],), "%s: asked for the end of f, regions.py says line %d, "
+               "as it does in its regions: %s" % (rel, span[1], _sh_ends_by_the_reader(real, rd["text"])))
+        place = _sh_place(rd, line, real)
         expect(place == ("is inside the body of the function f" if kept else ""), "%s: line %d is %s to the second reading, "
                "and regions.py %s" % (rel, line, place or "the top of the file", "keeps it in f" if kept else "reads it as the top"))
     the_regions_of_the_kits_own_files_never_cross(r, root=root, files=sorted(ENDS))  # green on what the reader really says
@@ -2772,6 +2823,13 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
         last = text.count("\n")
         expect(not rd["unread"] and [(f[0], rd["line_of"](f[2] - 1)) for f in rd["funcs"]] == [("usage", last)],
                "%s: as bash reads it, usage ends at line %d, the last: %s %s" % (rel, last, rd["funcs"], rd["unread"]))
+        expect(_sh_ends_by_the_reader(real, rd["text"]) == (span[1],), "%s: asked for the end of usage, regions.py says line "
+               "%d, as it does in its regions: %s" % (rel, span[1], _sh_ends_by_the_reader(real, rd["text"])))
+        places = [_sh_place(rd, k, real) for k in range(1, last + 1)]
+        expect(all(places[k - 1] == "" for k in range(span[1] + 1, last + 1)) and not any(places[:span[0]])
+               and all(p in ("is inside the body of the function usage", "is the text of a here-document") for p in places[span[0]:span[1]]),
+               "%s: to the second reading the body up to line %d is inside usage (or the text of a here-document there) and "
+               "every line after it the top of the file, as regions.py reads it: %s" % (rel, span[1], places))
         said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, root=root, files=[rel]))
         expect(not said, "%s: an ordinary, valid function must be green against the real regions.py: %s" % (rel, said))
     # Outside the allowance point 2 of the amend of 2026-12-21 holds: a reader that counts a line it keeps in f is red.
