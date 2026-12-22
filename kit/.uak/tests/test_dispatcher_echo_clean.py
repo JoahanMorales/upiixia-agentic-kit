@@ -95,6 +95,23 @@ def a_skipped_uak_env_line_is_said(f):
         out = sh(f, "bash .uak/bin/uak version")
         clean(out.stderr, 200, "NUL")
         expect(out.stderr == (said % "UAK_AGENT").encode(), "NUL: %r" % out.stderr)
+        # A checkout with no identity at all: the refusal of a command that needs one already says the UAK_AGENT line.
+        env_file.write_bytes(b"UAK_AGENT=ev\x07il\n")
+        for call in ("log HACK-001 x", "--json log HACK-001 x"):
+            out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak " + call)
+            err = out.stderr
+            if call.startswith("--json"):  # the refusal is in the object; stderr holds what the outer run printed
+                expect(b"skipped" not in out.stderr, "json: %r" % out.stderr[:500])
+                err = json.loads(out.stdout.decode())["message"].encode()
+                err = err if err.startswith(b"ERROR: ") else b"ERROR: " + err
+            clean(err, 700, call)
+            expect(out.returncode == 2 and err.startswith(b"ERROR: No identity.") and b"skipped" not in err
+                   and b'its UAK_AGENT is "ev?il"' in err, "%s: %r" % (call, err[:500]))
+        # Where no refusal says it, the line does: a command that needs no identity, and one that gets it elsewhere.
+        for line in ("export UAK_AGENT=; bash .uak/bin/uak version",
+                     "export UAK_AGENT=; git config uak.agent cfg-1; bash .uak/bin/uak inbox --peek; git config --unset uak.agent"):
+            out = sh(f, line)
+            expect(out.stderr.startswith((said % "UAK_AGENT").encode()), "%s: %r" % (line, out.stderr[:500]))
         # The line that says .uak-env replaced the shell's identity shows the shell's value cleaned too.
         env_file.write_bytes(b"UAK_AGENT=agent-1\n")
         for value, shown in [("plain-9", "plain-9")] + TABLE:

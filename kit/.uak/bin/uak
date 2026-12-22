@@ -43,8 +43,9 @@ if [ -f "$hack_env_file" ]; then
     hack_value=${hack_value%$'\r'}  # a .uak-env saved with CRLF (Windows editors) kept the identity out
     case "$hack_key" in
       UAK_AGENT|UAK_HUMAN|UAK_AGENT_HUMAN|UAK_SESSION|UAK_TASK)
-        # UAK-387: a value that is skipped is said, without the value (an empty one is what wt writes for no human).
-        case "$hack_value" in '') continue;; *[!A-Za-z0-9_.-]*) printf 'uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n' "$hack_key" >&2; continue;; esac
+        # UAK-387: a skipped value is said, never shown (wt writes an empty one). With no identity at all these commands refuse and say the UAK_AGENT line (lib/core.sh).
+        case "$hack_value" in '') continue;; *[!A-Za-z0-9_.-]*) hack_word=${1:-}; [ "$hack_word" != --json ] || hack_word=${2:-}
+          case "$hack_key:${UAK_AGENT:-}${UAK_HUMAN:-}$(git config --get uak.agent 2>/dev/null):$hack_word" in (UAK_AGENT::claim|UAK_AGENT::heartbeat|UAK_AGENT::checkpoint|UAK_AGENT::release|UAK_AGENT::log|UAK_AGENT::done|UAK_AGENT::review|UAK_AGENT::merge|UAK_AGENT::msg|UAK_AGENT::inbox) ;; (*) printf 'uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n' "$hack_key" >&2;; esac; continue;; esac
         # The worktree names its agent's human, but that grants no human authority (allow, plan, handover of
         # others' tasks, retire, register-reviewer): only an explicit UAK_HUMAN in the shell does. Why: every agent
         # in a task worktree inherited UAK_HUMAN from .uak-env and could pass the human-only gates.
