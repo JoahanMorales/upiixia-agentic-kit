@@ -467,7 +467,9 @@ fi
 # the caller's own PYTHONIOENCODING and PYTHONUTF8, not the two this file exports for the kit's tests: the gate's call
 # is product mode and never exports them, so a check that printed a tick passed here and failed there), with what `uak`
 # itself exports before any of that (LC_ALL=C, the Git Bash argument rule and, when stdin is no terminal, net_guard's
-# three GIT_* names: under the caller's locale a check of a sorted list passed here and was refused at the gate) and both streams
+# three GIT_* names: under the caller's locale a check of a sorted list passed here and was refused at the gate), without
+# what `uak` unsets (Git's GIT_DIR and the like: started by a Git alias or a pre-push hook in a linked worktree, a check
+# that ran `git ls-files` from a subfolder got no file, passed here with the stamp and was refused there), and both streams
 # in one log, as the gate keeps them (the gate shows none of it on the terminal: it keeps the log raw in a file and
 # quotes one cleaned line; a plain `smoke` prints the adapter's output as it comes, and so does this). No clock is put on it, as the gate puts none (the boot smoke has its own, smoke-init.sh boot).
 # The output is shown whole, then on a failure its first failing line, then the gate's own verdict line as the LAST line
@@ -475,6 +477,10 @@ fi
 # git dir (the stamp `uak done` reads, UAK-450), only when every file was in that commit before the run and the run
 # changed no tracked file (the gate refuses a smoke that did: rm_commit_and_check). No adapter (the
 # gate looks for a file, so does this), --list, and the gate's own call (it never passes --affected): nothing here runs.
+# Out of reach, so the adapter may still see a difference: a name the caller exports that the kit's scripts also use as a
+# variable of their own (BASE, ID, CMD, ROOT, REMOTE, mode, root, tests: it arrives with the script's value, and the
+# scripts differ), and what differs only because the two commands were started differently (PWD, OLDPWD, SHLVL, the kind
+# of stdin, GIT_CONFIG_PARAMETERS and GIT_EXEC_PATH of the alias that started one of them).
 if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$mode" = light ]; } && [ -f .uak/bin/smoke-project ]; then
   # Every name here is given its value once (the region reader counts a name given twice at the top of a file).
   # As `pwd` writes it, not as Git does: on Git Bash Git answers C:/…, and its colon splits PATH in two (the gate's
@@ -503,6 +509,10 @@ if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$m
   ap_rc=$( (unset UAK_SMOKE_TESTS UAK_SMOKE_GATE_NONE UAK_TASK UAK_SESSION UAK_AGENT UAK_AGENT_HUMAN
     case "$mode:${smoke_py_io-}" in (package:=*) export PYTHONIOENCODING="${smoke_py_io#=}";; (package:*) unset PYTHONIOENCODING;; esac
     case "$mode:${smoke_py_utf8-}" in (package:=*) export PYTHONUTF8="${smoke_py_utf8#=}";; (package:*) unset PYTHONUTF8;; esac
+    # What `uak` unsets: its first line of code, then its own three (the test reads both lines from bin/uak). Only here,
+    # in the adapter's subshell.
+    unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX GIT_COMMON_DIR GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES
+    unset UAK_MERGE_ENGINE hack_cmd hack_main
     # What `uak` exports before it does anything (bin/uak, its first lines; written again here, since that file cannot
     # be sourced: the test's real `uak merge` is what keeps these two from drifting), then net_guard itself, from the
     # library `uak` loads: nothing when stdin is a terminal, as in a `uak merge` typed by a person.
@@ -548,7 +558,7 @@ if [ -n "$affected" ] && [ -z "$list_only" ] && { [ "$mode" = package ] || [ "$m
   # A check that commits leaves a clean tree on another commit: the pass is of neither. Read after the run too.
   ap_after=$([ -n "$ap_top" ] && git -C "$ap_top" rev-parse -q --verify 'HEAD^{commit}' 2>/dev/null || :)
   if [ -n "$ap_tip" ] && [ "$ap_after" != "$ap_tip" ]; then
-    printf 'Stamp not written: the product smoke moved this checkout from commit %s to %s (a check that commits, or changes the branch); the merge gate refuses a smoke that changes its candidate ("Smoke/Verify modified tracked files of the candidate"): make the check leave the commit as it is, then run it again.\n' \
+    printf 'Stamp not written: the product smoke moved this checkout from commit %s to %s (a check that commits, or changes the branch), so the commit here now is not the one that was checked: make the check leave the commit as it is, then run it again.\n' \
       "$(printf '%s' "$ap_tip" | cut -c 1-12)" "$(printf '%s' "${ap_after:-no commit}" | cut -c 1-12)"
     if [ -f "$ap_stamp" ] && [ "$(cat "$ap_stamp" 2>/dev/null)" = "$ap_tip" ]; then rm -f "$ap_stamp"; fi
   elif [ -n "$ap_changed" ]; then
