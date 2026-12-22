@@ -670,6 +670,27 @@ coord_event() {
   else coord_counter_inc "$coord_af" Events-Since-Checkpoint; fi
   coord_put "$coord_af" Last-Session "$coord_sid"; coord_put "$coord_af" Updated "$NOW"
   coord_put "$coord_sf" Updated "$NOW"
+  # UAK-456: where this identity runs, on every write: `Machine:` (the number tokens and bb publish, never the host
+  # name) and `Machine-Seen:` (this write's time), which identity_case_check (lib/tx.sh) reads on another machine. One
+  # pass with builtins, no process. A CI runner writes neither: its host name is new on every run, and a name it left
+  # there would refuse the machine that name works on.
+  local coord_m= coord_ml= coord_mo= coord_mwt=
+  if [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ]; then identity_case_check machine; coord_m=${id_machine:-}; fi
+  if [ -n "$coord_m" ]; then
+    while IFS= read -r coord_ml || [ -n "$coord_ml" ]; do
+      case "$coord_ml" in "Machine: "*|"Machine-Seen: "*) ;; *) coord_mo="$coord_mo$coord_ml"$'\n';; esac
+    done < "$coord_af"
+    printf '%sMachine: %s\nMachine-Seen: %s\n' "$coord_mo" "$coord_m" "$NOW" > "$coord_af"
+    # A handover made on this machine of a task whose worktree is here: the new owner's next command comes from here
+    # (handover_env_apply names it in that worktree), so its Machine moves with the task. Machine-Seen stays the new
+    # owner's own last write; a worktree that is not here (a teammate adds it on their machine) moves nothing.
+    if [ "$CMD" = handover ] && [ -n "${DONE_TO:-}" ] && [ "$DONE_TO" != "$AGENT" ] && [ -f "$TX/meta/agents/$DONE_TO.md" ]; then
+      coord_rv "$RECORD" Worktree; coord_mwt=$coord_r
+      coord_rv "$TX/meta/agents/$DONE_TO.md" Machine
+      [ -z "$coord_mwt" ] || [ ! -d "$coord_mwt" ] || [ -z "$coord_r" ] || [ "$coord_r" = "$coord_m" ] ||
+        coord_put "$TX/meta/agents/$DONE_TO.md" Machine "$coord_m"
+    fi
+  fi
   for coord_stats_key in Events Checkpoints Sessions Last-Checkpoint; do
     coord_put "$RECORD" "$coord_stats_key" "$(coord_read "$coord_taskstats" "$coord_stats_key")"
   done

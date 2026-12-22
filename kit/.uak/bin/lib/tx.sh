@@ -235,13 +235,70 @@ snapshot() {
 }
 # Identities that differ only in case collide on macOS and Windows disks (meta/agents/Ana-1.md opens ana-1.md), and
 # git add then commits one over the other. The name already on claims wins. Why (portability audit, Oct 2026).
+# UAK-456: one agent name runs on one machine at a time. coord_event writes `Machine:` (the number tokens and bb
+# publish: cksum of the host name modulo 100000) and `Machine-Seen:` in meta/agents/NAME.md; a write as that name from
+# another number while Machine-Seen is within Presence-Seconds is refused here, before the command's mutation. Why
+# (autopsy of 2026-12-16): one reviewer name worked from two machines in the same hours, a merge included. Never
+# refused: a human's own name, a CI runner (each run is a new host name; it writes no Machine either), `scheduler` and
+# `github` (the tick workflow's names), a stamp a whole window in the future, and this checkout under an earlier host
+# name. `identity_case_check machine` only sets id_machine and id_machines (the numbers this checkout ran as), from
+# <common git dir>/uak-machine ("NUMBER HOSTNAME" per line, local, never on claims): hostname and cksum run once per
+# checkout and host name, not once per transaction, and a renamed machine (a laptop named by the network it joins, a
+# container started again over the same checkout) is still this machine.
 identity_case_check() {
-  local other=
+  local other= l= n= gd= seen= win= age=
+  if [ "${1:-}" = machine ]; then
+    [ -z "${id_machine:-}" ] || return 0
+    id_machine= id_machines=' '
+    git_dir_var "$ROOT"; gd=$GD
+    if [ -n "$gd" ] && [ -f "$gd/commondir" ]; then
+      { IFS= read -r l < "$gd/commondir"; } 2> /dev/null || :; l=${l%$'\r'}
+      case "$l" in '') ;; /*|[A-Za-z]:[\\/]*) gd=$l;; *) gd=$gd/$l;; esac
+    fi
+    if [ -n "$gd" ] && [ -f "$gd/uak-machine" ]; then
+      while IFS= read -r l || [ -n "$l" ]; do
+        l=${l%$'\r'}; n=${l%% *}
+        case "$n" in ''|*[!0-9]*|??????*) continue;; esac
+        id_machines="$id_machines$n "
+        [ -z "${HOSTNAME:-}" ] || [ "$l" != "$n $HOSTNAME" ] || id_machine=$n
+      done < "$gd/uak-machine" 2> /dev/null
+    fi
+    [ -z "$id_machine" ] || return 0
+    n=$( { hostname 2>/dev/null || uname -n; } | cksum 2>/dev/null) || n=
+    n=${n%%[!0-9]*}
+    case "$n" in ''|????????????*) return 0;; esac
+    id_machine=$((10#$n % 100000))
+    case "$id_machines" in *" $id_machine "*) ;; *) id_machines="$id_machines$id_machine ";; esac
+    # Kept for the next command; a file past 64 lines (a new host name per container start) starts again.
+    if [ -n "${HOSTNAME:-}" ] && [ -n "$gd" ] && [ -d "$gd" ]; then
+      l=${id_machines// /}
+      if [ "${#l}" -gt 320 ]; then printf '%s\n' "$id_machine $HOSTNAME" > "$gd/uak-machine"
+      else printf '%s\n' "$id_machine $HOSTNAME" >> "$gd/uak-machine"; fi
+    fi 2> /dev/null || :
+    return 0
+  fi
   # A human's name is matched case-blind already (v5.5: the Mac folded Victor.md into victor.md).
   [ -n "$AGENT" ] && [ "$AGENT" != "$HUMAN" ] || return 0
   other=$(git -C "$TX" ls-tree --name-only HEAD meta/agents/ 2>/dev/null | sed 's#^meta/agents/##; s#\.md$##' |
     awk -v me="$AGENT" 'tolower($0) == tolower(me) && $0 != me { print; exit }')
   [ -z "$other" ] || conflict "Identity $AGENT differs from $other only in case; on macOS and Windows they are one file. Use $other (UAK_AGENT=$other)."
+  case "$AGENT" in scheduler|github) return 0;; esac
+  [ "${GITHUB_ACTIONS:-}" != true ] && [ "${CI:-}" != true ] || return 0
+  # Builtins only until a name is seen within the window: most writes compare nothing and ask no host name.
+  coord_rv "$TX/meta/agents/$AGENT.md" Machine; other=$coord_r
+  coord_rv "$TX/meta/agents/$AGENT.md" Machine-Seen; seen=$coord_r
+  case "$other" in ''|*[!0-9]*|??????*) return 0;; esac
+  case "$seen" in ''|*[!0-9]*|????????????*) return 0;; esac
+  coord_cfg Presence-Seconds 1800; win=$coord_v
+  case "$win" in ''|*[!0-9]*|??????????*) win=1800;; esac
+  age=$((NOW - 10#$seen)); win=$((10#$win))
+  # Another machine's clock can be ahead: a stamp less than a window ahead counts as seen now, one further is not "seen".
+  [ "$age" -gt "-$win" ] && [ "$age" -lt "$win" ] || return 0
+  [ "$age" -ge 0 ] || age=0
+  identity_case_check machine
+  [ -n "$id_machine" ] && [ "$id_machine" != "$((10#$other))" ] || return 0
+  case "${id_machines:-}" in *" $((10#$other)) "*) return 0;; esac
+  conflict "$AGENT is active on another machine (seen $((age / 60)) min ago): take your own name (UAK_AGENT=$AGENT-2 or git config uak.name PREFIX), or wait $(((win - age + 59) / 60)) min. Machine $((10#$other)) wrote last; this one is $id_machine."
 }
 mutate() {
   coord_init
