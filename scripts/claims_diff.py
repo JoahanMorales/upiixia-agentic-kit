@@ -104,6 +104,10 @@ def normalize(text, base, shas=None):
     # UAK-452, the one deliberate difference of the tick: the line it records in DECISIONS.md for an abandoned task and the
     # scheduler's `info` message to `human` about it, written once per task and cause. Exactly those two shapes; any other
     # line still differs. The receipt file `deadlines/abandoned-*` is left out in compare().
+    # UAK-456, the one deliberate difference of every write: where the identity runs, two lines in meta/agents/NAME.md
+    # (`Machine: N`, `Machine-Seen: T`). Exactly those two shapes; test_identity_one_machine.py holds that they are
+    # written on a person's machine and not on a CI runner, so leaving them out here hides nothing.
+    text = re.sub(r"(?m)^Machine(?:-Seen)?: [0-9]+\n", "", text)
     text = re.sub(r"(?m)^- [0-9]+ \| deadline abandoned/[A-Z][A-Z0-9]*-[0-9]+\.(?:lease|rejected)/[0-9]+ \| ABANDONED \| [^\n]*\n", "", text)
     return re.sub(r"(?m)^- [0-9]+ \| [0-9]+ \| scheduler \| human \| info \| ([A-Z][A-Z0-9]*-[0-9]+) \| \1 \(P[01]\) is abandoned: [^\n]*\n", "", text)
 
