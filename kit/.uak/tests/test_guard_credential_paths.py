@@ -1367,9 +1367,9 @@ def a_home_folder_with_a_space_or_an_accent(r):
             # machine whose home folder's value holds a blank, a message that spells a credential file's full path
             # with that value is refused too: prose is not told from a path there.
             refused.append('git commit -m "see %s/.netrc for the login"' % h)
-            # A backslash the shell keeps inside double quotes, which the net reads as dropped: stage 0 clears no text
-            # with a backslash, whatever else it holds.
-            refused.append('cat "%s/.n%setrc"' % (h, B))
+            # A backslash the shell keeps inside single quotes, which the net reads as dropped (no first part of a place
+            # is in the text, as written or as read): stage 0 clears no text with a backslash, whatever else it holds.
+            refused.append("cat '%s/.n%setrc'" % (h, B))
             # The net keeps what the precise reading passes and refuses: a segment of ls (nothing takes its output),
             # test or chmod; ls fed to a pipe, a later segment, a folder given to a program that reads all of it.
             allowed += ['ls "%s/.ssh/id_rsa"' % h, 'test -f "%s/.netrc"' % h, 'chmod 600 "%s/.netrc"' % h]
