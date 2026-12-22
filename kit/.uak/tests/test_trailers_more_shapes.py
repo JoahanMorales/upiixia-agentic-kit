@@ -237,7 +237,7 @@ SCAN = '. "$1"; trailers_scan_text text'
 # One awk for a table of rows, in a mode: the cap of 20 named lines is lifted by a second BEGIN, as the guard adds its own
 # program. TIP asks the package's program, OLD the file MAIN_AWK is written to. The shell becomes awk (exec), so a time
 # limit stops awk itself and leaves no process behind.
-TIP = '. "$1"; export LC_ALL=C; exec awk -v mode="$2" -v tag= "$TRAILERS_AWK"\'BEGIN { MAXHITS = 1000000 }\''
+TIP = '. "$1"; export LC_ALL=C; exec awk -v mode="$2" -v tag= "$TRAILERS_AWK"\'BEGIN { MAXHITS = 1000000; if (ENVIRON["T_BUDGET"] != "") T_LEFT = ENVIRON["T_BUDGET"] + 0 }\''
 OLD = 'export LC_ALL=C; exec awk -v mode="$2" -v tag= -f "$1"'
 # Folded trailers as the guard meets them in `git commit -m`: it reads one line at a time and knows no end of a fold,
 # so it judges each line alone, as main does.
@@ -491,14 +491,15 @@ def held(r, name, refuse, passes):
     return "%d refused, %d pass" % (len(rows), len(passes))
 
 
-def hits(r, lines, mode="text", old=False, timeout=120):
-    """The numbers of the lines refused, one awk for all; old: by MAIN_AWK."""
+def hits(r, lines, mode="text", old=False, timeout=120, budget=""):
+    """The numbers of the lines refused, one awk for all; old: by MAIN_AWK; budget: that of the new readings, when it is
+    not the program's own (thousands of rows in one text would spend it)."""
     if old and not hasattr(hits, "old"):
         hits.old = put(r.scratch / "main.awk", MAIN_AWK + "\nBEGIN { MAXHITS = 1000000 }\n")
     src = put(r.scratch / "msgs" / "table.txt", "\n".join(lines) + "\n")
     program = hits.old if old else lib(r)
     out = subprocess.run([r.bash, "-c", (OLD if old else TIP) + ' < "$3"', "_", program.as_posix(), mode, src.as_posix()], cwd=r.scratch,
-                         env=r.env, capture_output=True, timeout=timeout)
+                         env=dict(r.env, T_BUDGET=str(budget)), capture_output=True, timeout=timeout)
     said = out.stdout.decode("utf-8", "replace")
     expect(out.returncode in (0, 1) and not out.stderr, "the table is read: rc %d %s" % (out.returncode, out.stderr[-300:]))
     return set(int(line.split("line ")[1].split(":")[0]) for line in said.splitlines())
@@ -645,7 +646,8 @@ def corpus():
 
 
 def nothing_main_refuses_passes(r):
-    """The property of the task: every line MAIN_AWK refuses is refused, on the same messages, in the three modes."""
+    """The property of the task: every line MAIN_AWK refuses is refused, on the same messages, in the three modes: with a
+    budget that all the messages fit in, so every new reading is asked, and with none left, when the answers are main's."""
     started = time.monotonic()
     messages = corpus()
     lines, owner = [], {}
@@ -657,11 +659,14 @@ def nothing_main_refuses_passes(r):
     expect(len(messages) >= 2000, "2,000 messages or more: %d" % len(messages))
     said = []
     for mode in ("text", "msg", "guard"):
-        was, now = hits(r, lines, mode, old=True), hits(r, lines, mode)
+        was, now = hits(r, lines, mode, old=True), hits(r, lines, mode, budget=1000000000)
         lost = sorted(was - now)
         expect(not lost, "mode %s: main refuses %d lines that pass here: %r" % (mode, len(lost), [lines[n - 1] for n in lost[:8]]))
+        spent = hits(r, lines, mode, budget=0)
+        expect(spent == was, "mode %s: with the budget spent %d answers are not main's: %r" % (mode, len(spent ^ was), [lines[n - 1] for n in sorted(spent ^ was)[:8]]))
         before, after = set(owner[n] for n in was), set(owner[n] for n in now)
         expect(len(before) >= 500, "mode %s: main refuses 500 of the messages or more: %d" % (mode, len(before)))
+        expect(len(after - before) >= 1000, "mode %s: the new readings are asked: %d more refused" % (mode, len(after - before)))
         said.append("%s: main refuses %d, %d more here, 0 fewer" % (mode, len(before), len(after - before)))
     took = time.monotonic() - started
     expect(took < 30, "under 30 s: %.1f" % took)
