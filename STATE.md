@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1797982106
+Updated: 1797982126
 AVAILABLE: (69; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
-CLAIMED: (30; last 12) ... UAK-431 UAK-432 UAK-435 UAK-436 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
+CLAIMED: (31; last 12) ... UAK-432 UAK-435 UAK-436 UAK-442 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
-REVIEW: UAK-346 UAK-382 UAK-387 UAK-397 UAK-400 UAK-442 UAK-449 UAK-453 UAK-462 
+REVIEW: UAK-346 UAK-382 UAK-387 UAK-397 UAK-400 UAK-449 UAK-453 UAK-462 
 INTEGRATED: (323; last 12) ... UAK-398 UAK-438 UAK-440 UAK-441 UAK-444 UAK-447 UAK-448 UAK-451 UAK-452 UAK-456 UAK-477 UAK-480 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1797996092
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797981321 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797981439 | UAK-353 | Keep the draft open while Linux and Windows jobs run. | Why: The new test timing needs actual CI logs.
 - 1797981953 | extend UAK-463 | codex-mac | +kit/.uak/bin/lib/done.sh#integrate_human_only | Why: land checks the human before calling the forge but records the result through inte
 - 1797982091 | UAK-394 | Keep the old squash test unchanged until a scoped amendment and test authorization arrive. | Why: The task lists test_integrate_outside_truth.py under Read
 - 1797982106 | UAK-415 | Only the added hook check fits the reserved new block. Fable notified in #2018 about both scope issues. | Why: Moving existing hook lines into a new block 
+- 1797982126 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
