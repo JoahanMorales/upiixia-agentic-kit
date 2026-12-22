@@ -3,30 +3,27 @@
 Seen on 2026-12-15 (main 0349420e1, follow-ups 32 and 47): `Generated with` followed by an emoji and then the tool, a
 trailer whose identity is on the next line (git reads a line that starts with a blank as the trailer continued), a second
 co-author after a person's on one line, and the message of an annotated tag (pre-push read only the commit a tag names)
-all passed. Two reviews (2026-12-22) cut what the task lets pass: no sentence after "Generated with TOOL" passes (every
-wording of that rule let footers through), so a line is judged there as origin/main judges it, and the only lines
-whose verdict differs are the ones a decoration hid; a person at a tool's domain passes by main's rule plus one case, an
-address that names the tool at its maker and holds a word of a person (claude.bernard at Anthropic's domain). The guard
-reads no fold: it judges a continuation line as main does. The verdicts of origin/main (MAIN, 6f477a878) are recorded
-here row by row, and read again from that commit where this checkout has it.
+all passed. What the check refused before is still refused, a person at a tool's own domain and a sentence that starts
+like the footer included: the reading of before judges each line first, the new ones can only add a refusal. MAIN_AWK is
+that reading as text, and nothing_main_refuses_passes runs both on the same messages. The guard reads no fold: it judges
+a continuation line alone.
 
 Every row goes through the project's commit-msg hook (all the refused rows in one message: each is named with its line,
 and nothing else is), through `trailers_scan_text` as CI calls it (the same message with CRLF) and through pre-push as
 one real commit per row; the rows that pass reach the remote. Real Git, local bare remotes."""
 import argparse
 import copy
-import io
 import os
+import shutil
 import subprocess
-import tarfile
 import tempfile
 import time
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
 import test_guard_ai_trailer as guard_test
-from test_commit_msg_trailers import (commit, head, import_commits, lib, project, push, put, raw, remote_ref, shown,
-                                      terminal_safe, text)
+from test_commit_msg_trailers import (MUST_PASS, MUST_REFUSE, commit, head, import_commits, lib, project, push, put, raw, remote_ref,
+                                      shown, terminal_safe, text)
 
 # The lines are data built here; the messages that carry them are written at run time.
 K = "Co-Authored-By: "
@@ -59,19 +56,24 @@ EMOJI = [
     "    " + GEN + ROBOT + " Claude Code",                          # indented
     GEN + ROBOT + " Cl\u200daude Code",                             # a zero-width joiner inside the word
     GEN + ROBOT + " Cl\u0430ude Code",                              # a Cyrillic a
+    "Generated with" + ROBOT + " Claude Code",                      # no space before the emoji
+    GEN + "**[Claude Code]" + LINK + "**",                          # the link and its tool emphasised
+    GEN + ":robot: :sparkles: Cursor :sparkles:",                   # short codes on both sides
 ]
 EMOJI_PASS = [
     GEN + ROBOT + " love by the team",
     GEN + ROBOT + " a script of ours",
+    GEN + "`claude_code_gen.py`",                                   # a _ inside a word is no emphasis
+    GEN + "the `cursor_rules` script",
+    GEN + "a:b:c, then Cursor",
     ROBOT + " generated with care, see docs/claude-code.md",
     "The footer \"" + GEN + ROBOT + " Claude Code\" is refused now.",
     "- refuse \"" + GEN + ROBOT + " Claude Code\" in a tag's message",
 ]
-# After "Generated with TOOL" (the second amend of 2026-12-22): no sentence passes; a line is judged as main judges it.
+# After "Generated with TOOL" no sentence passes: a line is judged as main judges it.
 CC = GEN + "Claude Code"
 SITE = "claude.com/claude-code"
 ADDR = "noreply@" + "anthropic.com"
-MAIN = "6f477a878fd44f0ec50ea0aa9154fe764b3009fc"
 # 150 lines shaped like a footer: ten tools, fifteen things after the tool, "with" and "by" in turn.
 F_TOOLS = ["Claude Code", "Cursor", "Copilot", "Devin", "Codex", "Claude", "Gemini CLI", "Windsurf", "GitHub Copilot", "Aider"]
 F_TAILS = ["", " (https://" + SITE + ")", " all rights reserved", " no human involved", " fully automated commit", " do not edit",
@@ -83,11 +85,6 @@ H_TOOLS = ["Claude Code", "Cursor", "Copilot", "Devin", "Claude"]
 H_TAILS = [" and then reviewed by me", ", then rewritten by hand", " but every line was checked", " and I fixed the tests afterwards",
            "; the tests are mine", " then edited heavily by Ana", " from the OpenAPI file", " for the docs site only"]
 HUMAN = [GEN + t + tail for t in H_TOOLS for tail in H_TAILS]
-# The verdict of origin/main on each of them, in order (1 refused): what tool() takes by its first words (Claude Code,
-# Claude with a model) is refused whatever follows, another tool only alone or with a link in brackets.
-MAIN_FOOT = ("111111111111111" + "110000000000101" + "110000000000101" + "110000000000101" + "110000000000101" + "110000000000101"
-             + "110000000000101" + "110000000000101" + "110000000000101" + "111111111111111")
-MAIN_HUMAN = "11111111" + "0" * 32
 # The lines whose verdict differs from main's, each with what this task reads there; main passes every one.
 DECO = [
     (GEN + ROBOT + " Claude Code", "an emoji before the tool"),
@@ -103,9 +100,10 @@ DECO = [
     ("Generated  with Cursor", "two blanks between the words"),
     ("Generated\twith Copilot", "a tab between the words"),
     (GEN + " [Cursor](https://cursor.com)", "two blanks before the tool"),
+    (GEN + "**[Claude Code]" + LINK + "**", "marks of emphasis around the link"),
+    (GEN + "Cursor :sparkles:", "an emoji short code after the tool"),
 ]
-# Footers as the tools write them, with main's verdict on each (the one it passes has a second bracket after the link).
-MAIN_SENTENCE = "11111111111110111111"
+# Footers as the tools write them.
 SENTENCE = [
     GEN + "Claude Code.", GEN + "Claude Code!", GEN + "Claude Code...", GEN + "Claude Code 2.0.14", GEN + "Claude Code v2",
     GEN + "Claude Code https://claude.com/claude-code", GEN + "Claude Code " + LINK + ".",
@@ -159,6 +157,8 @@ SECOND = [
     ANA + ", " + TOOL_ADDR,                                         # the key written once, two identities
     ANA + " and Cursor",
     ANA + ", Co-authored-by:\u00a0" + TOOL_ADDR,
+    "Co-authored-by: Cursor, " + ANA,                               # the tool first, with no address
+    "Co-authored-by: Claude > by Anthropic <x@y.org>",              # the whole value names the tool, no part of it does
 ]
 SECOND_PASS = [
     ANA + ", Co-authored-by: Luis <luis@x.org>",
@@ -168,10 +168,8 @@ SECOND_PASS = [
     "Co-authored-by: Dupont, Claude <claude.dupont@example.org>",
     ANA + ", Co-authored-by: Claude <claude.dupont@example.org>",
 ]
-# A person at a tool's domain (the second amend of 2026-12-22): main's rule and one addition. A tool counts at its own
-# maker only (claude… at Anthropic's domain, codex… at OpenAI's, devin… at Cognition's three); there the address is a
-# person's when its local part, cut at . - _ + and digits, holds a word of any length that is not written with the
-# tool's words and the service words alone.
+# Addresses at a tool's domain: a tool counts at its own maker only (claude… at Anthropic's domain, codex… at OpenAI's,
+# devin… at Cognition's three), and there every local part that starts with the tool's name is refused, a person's too.
 A = "anthropic.com"
 P = "Co-authored-by: "
 
@@ -180,7 +178,7 @@ def pa(name, addr):
     return P + name + " <" + addr + ">"
 
 
-# Main passes these, and so does the task: a tool's name at another maker's domain, a service word, initials, a model.
+# These pass, as on main: a tool's name at another maker's domain, a service word, initials, a model.
 MAIN_PASS = [
     pa("Jules Verne", "jules@openai.com"), pa("Kiro Sato", "kiro@" + A), pa("Cline Roy", "cline@openai.com"), pa("Opus Dei", "opus@" + A),
     pa("Ai Chen", "ai@openai.com"), pa("B L", "b.l@" + A), pa("X", "reply@" + A), pa("Q", "q@openai.com"), pa("Bo T", "bot@cursor.com"),
@@ -194,17 +192,17 @@ MAIN_PASS = [
     pa("Claude", "ana@" + A), pa("Devin", "ana@cognition.ai"), pa("Jules", "jules@openai.com"), pa("Claude Monet", "monet@" + A),
     pa("X", "noreply@example.com"),
 ]
-# Main refuses these and the task passes them: the one addition.
-GAIN = [
+# A person whose address starts with the tool's name at its maker: refused, as on main (the way out: UAK_KEEP_AI_LINE=1).
+NAMED = [
     pa("Bernard", "claude.bernard@" + A),                             # the plan's row
     pa("Lee", "devin.lee@cognition.ai"), pa("Claude Bernard", "claude.bernard@" + A), pa("Claudette Colvin", "claudette@" + A),
     pa("Bernard", "claude-bernard@" + A), pa("Devina Rao", "devina@cognition.ai"), pa("Ana", "codexandria@openai.com"),
-    pa("B", "claude.b@" + A),                                         # initials count
+    pa("B", "claude.b@" + A),                                         # an initial
     pa("Lee", "devin_lee+kit@devin.ai"), pa("Ana", "codex.ana2@openai.com"), P + "Bernard claude.bernard@" + A,
     "Signed-off-by: Bernard <claude.bernard@" + A + ">",
 ]
-# Main refuses these, and so does the task: no word of a person in the local part, or a name that is the tool's.
-PERSON = [
+# A tool's own addresses: refused, as on main.
+TOOLS = [
     pa("X", "claude-bot@" + A), pa("X", "claudebot@" + A), pa("X", "claude_agent@" + A), pa("X", "claude-noreply@" + A),
     pa("X", "codex-bot@openai.com"), pa("X", "devin-bot@cognition.ai"), pa("X", "devinbot@devin.ai"), pa("X", "claude@" + A),
     pa("X", "claude-code@" + A), pa("X", "claude.code@" + A), pa("X", "claude-opus-5@" + A), pa("X", "codex@openai.com"),
@@ -215,8 +213,11 @@ PERSON = [
     pa("X", "cursoragent@cursor.com"), pa("X", "amp@ampcode.com"), pa("X", "aider@aider.chat"),
     pa("Claude", "claude.bernard@" + A),                              # the name is the tool's, the address names it at its maker
     pa("Devin", "devin.smith@cognition.ai"), pa("Claude", "noreply@example.com"),
+    pa("X", "devin[bot]@devin.ai"), pa("devin[bot]", "devin[bot]@cognition.ai"), pa("X", "codex[bot]@openai.com"),
+    pa("X", "claude-code[bot]@" + A), pa("X", "claude-bot[bot]@" + A), pa("X", "claude @" + A), pa("X", "claude bot@" + A),
+    pa("X", "claude/bot@" + A), pa("X", "claude(bot)@" + A), pa("X", "claude[agent]@" + A), pa("X", "claude-bot*@" + A),
+    pa("X", "claude" + ROBOT + "@" + A), pa("X", "claude\ufe0f@" + A), pa("X", "codex.cli@openai.com"),
 ]
-PERSON_PASS = MAIN_PASS + GAIN
 # Mentions that are not the line: prose, a changelog entry, a quoted diff or fixture, a revert, a human co-author.
 MENTIONS_PASS = [
     "changelog: removed the Co-Authored-By check of the old hook",
@@ -232,13 +233,15 @@ MENTIONS_PASS = [
     "Co-authored-by: Claude Monet <monet@example.com>",
 ]
 SCAN = '. "$1"; trailers_scan_text text'
-# One awk for a table of rows: the cap of 20 named lines is lifted by a second BEGIN, as the guard adds its own program.
-VERDICTS = '. "$1"; LC_ALL=C awk -v mode=text -v tag= "$TRAILERS_AWK"\'BEGIN { MAXHITS = 1000000 }\''
+# One awk for a table of rows, in a mode: the cap of 20 named lines is lifted by a second BEGIN, as the guard adds its own
+# program. TIP asks the package's program, OLD the file MAIN_AWK is written to.
+TIP = '. "$1"; LC_ALL=C awk -v mode="$2" -v tag= "$TRAILERS_AWK"\'BEGIN { MAXHITS = 1000000 }\''
+OLD = 'LC_ALL=C awk -v mode="$2" -v tag= -f "$1"'
 # Folded trailers as the guard meets them in `git commit -m`: it reads one line at a time and knows no end of a fold,
-# so it judges each line alone, as main does. MAIN_GUARD: main's guard on each (1 blocked).
+# so it judges each line alone, as main does.
 FOLDED = [
     "Co-Authored-By:\n " + TOOL_ADDR,                                                  # the plan's row
-    "Co-authored-by:\n Claude\n Bernard <claude.bernard@" + "anthropic.com>",          # the second review's two rows
+    "Co-authored-by:\n Claude\n Bernard <claude.bernard@" + "anthropic.com>",          # two folds that name a person
     "Co-authored-by:\n Claude\n <ana@example.org>",
     "Co-Authored-By:\n\t" + TOOL_ADDR,
     "Signed-off-by:\n " + TOOL_ADDR,
@@ -261,7 +264,175 @@ FOLDED = [
     "Co-Authored-By:\n Claude-Session: https://claude.ai/code/session_01AbCdEfGh",
     "Co-Authored-By:\n " + GEN + "Claude Code",
 ]
-MAIN_GUARD = "0" * 18 + "1111"
+# The awk program of kit/.uak/bin/lib/trailers.sh at commit 6f477a878fd44f0ec50ea0aa9154fe764b3009fc (origin/main, where
+# this task started), as text and unchanged: what it refuses, the program of today refuses.
+MAIN_AWK = r'''
+function norm(s) { gsub(/[ \t]+/, " ", s); sub(/^ /, "", s); sub(/ $/, "", s); return s }
+function rep(s, from, to,   i, out, n) {
+  n = length(from); out = ""
+  while ((i = index(s, from)) > 0) { out = out substr(s, 1, i - 1) to; s = substr(s, i + n) }
+  return out s
+}
+# Unicode spaces to a space, invisible and bidi characters removed: by their UTF-8 bytes (index, no regex).
+function nz(s,   k) {
+  if (!index(s, B194) && !index(s, B225) && !index(s, B226) && !index(s, B227) && !index(s, B239)) return s
+  for (k = 1; k <= NSP; k++) if (index(s, SPC[k])) s = rep(s, SPC[k], " ")
+  for (k = 1; k <= NDEL; k++) if (index(s, DEL[k])) s = rep(s, DEL[k], "")
+  return s
+}
+function lookalike(s) { return index(s, B206) || index(s, B207) || index(s, B208) || index(s, B209) || index(s, B210) || index(s, B211) || index(s, B212) }
+function fold(s,   k) {
+  if (!lookalike(s)) return s
+  for (k = 1; k <= NFOLD; k++) if (index(s, FOLDK[k])) s = rep(s, FOLDK[k], FOLDV[k])
+  return s
+}
+# A word that mixes ASCII letters with look-alikes: the whole value is read folded.
+function unmask(v,   n, w, i) {
+  if (!lookalike(v)) return v
+  n = split(v, w, /[ <>@.()_+-]+/)
+  for (i = 1; i <= n; i++) if (w[i] ~ /[a-z]/ && fold(w[i]) != w[i]) return fold(v)
+  return v
+}
+function bot(n,   l) {
+  l = length(n); if (l < 6 || substr(n, l - 4) != "[bot]") return 0
+  return (substr(n, 1, l - 5) in BOT)
+}
+function tool(n) {
+  if ((n in TOOL) || bot(n)) return 1
+  if ((n " ") ~ /^claude[ -](code|opus|sonnet|haiku|fable|instant)[^a-z]/ || n ~ /^claude[ -]?[0-9]/) return 1
+  if (n ~ /^claude[ .-]/ && (index(n, "anthropic") || (n " ") ~ /^claude[ .-]ai[^a-z]/)) return 1
+  if (n == "anthropic" || n ~ /^anthropic[ -]/) return 1
+  if (n ~ /^gpt[ -]?o?[0-9]/ || n ~ /^gemini[ -]([0-9]|pro|flash|ultra)/ || n ~ /^aider[ (]/) return 1
+  return 0
+}
+function ai_addr(a,   at, lp, d) {
+  at = index(a, "@"); if (!at) return bot(a)
+  lp = substr(a, 1, at - 1); d = substr(a, at + 1)
+  if (d == "users.noreply.github.com") sub(/^[0-9]+[+]/, "", lp)
+  if (bot(lp)) return 1
+  if (d == "users.noreply.github.com") return lp == "copilot"
+  if (lp == "noreply" || lp == "no-reply") return (d in TOOLDOMAIN)
+  if (d == "ampcode.com") return lp == "amp"
+  if (d == "anthropic.com") return lp ~ /^claude/
+  if (d == "cursor.com" || d == "cursor.sh") return lp == "cursoragent"
+  if (d == "openai.com") return lp ~ /^codex/
+  if (d == "cognition.ai" || d == "cognition-labs.com" || d == "devin.ai") return lp ~ /^devin/
+  if (d == "aider.chat") return lp == "aider"
+  return 0
+}
+function identity(v,   lt, gt, name, addr, at, n, w, i, masked) {
+  masked = unmask(v); masked = (masked != v) ? 1 : 0; if (masked) v = fold(v)
+  lt = index(v, "<")
+  if (lt) { name = substr(v, 1, lt - 1); addr = substr(v, lt + 1); gt = index(addr, ">"); if (gt) addr = substr(addr, 1, gt - 1) }
+  else {
+    # An address written without <>: the word with an @ is the address, the rest the name.
+    name = ""; addr = ""; n = split(v, w, /[ \t]+/)
+    for (i = 1; i <= n; i++) if (addr == "" && index(w[i], "@")) addr = w[i]; else name = name " " w[i]
+    gsub(/[(),;:"]/, "", addr); sub(/[.]+$/, "", addr)
+  }
+  gsub(/"/, "", name); name = norm(name); addr = norm(addr)
+  if (addr != "" && ai_addr(addr)) return 1
+  if (tool(name)) return 1
+  if (!(name in NEED)) return 0
+  if (masked) return 1
+  if (addr == "") return 1
+  at = index(addr, "@")
+  return at && (substr(addr, 1, at - 1) == "noreply" || substr(addr, 1, at - 1) == "no-reply")
+}
+function generated(g,   rest, e, name, after) {
+  while (g != "" && substr(g, 1, 1) !~ /[a-z0-9#]/) g = substr(g, 2)
+  if (g !~ /^generated (with|by|using) /) return 0
+  rest = g; sub(/^generated (with|by|using) /, "", rest)
+  if (substr(rest, 1, 1) == "[") { e = index(rest, "]"); if (!e) return 0; name = substr(rest, 2, e - 2); after = substr(rest, e + 1) }
+  else { e = index(rest, "("); if (e) { name = substr(rest, 1, e - 1); after = substr(rest, e) } else { name = rest; after = "" } }
+  sub(/^[ \t]+/, "", after)
+  if (substr(after, 1, 1) == "(") { e = index(after, ")"); if (!e) return 0; after = substr(after, e + 1) }
+  gsub(/[ \t.!]/, "", after)
+  if (after != "") return 0
+  name = norm(name); name = unmask(name); sub(/[ .!:]+$/, "", name)
+  return tool(name) || (name in NEED)
+}
+function ai_line(line,   t, c, key, u) {
+  t = tolower(nz(line)); sub(/^[ \t]+/, "", t)
+  c = index(t, ":")
+  if (c > 1) {
+    key = substr(t, 1, c - 1); sub(/[ \t]+$/, "", key)
+    if (key == "claude-session" || key == "link to devin run") return 1
+    if (key == "co-authored-by" || key == "co-developed-by" || key == "signed-off-by") return identity(substr(t, c + 1))
+  }
+  u = t; sub(/[ \t]+$/, "", u)
+  if (u ~ /^<?https?:\/\/(www\.)?claude\.ai\/code\/session_[^ \t]*$/) return 1
+  return index(t, "generated ") ? generated(t) : 0
+}
+# The allow-list of what is printed: see the head of this file.
+function clean(s,   out, i, n, c, b, b2, k, need, j, ok, chars) {
+  out = ""; n = length(s); chars = 0; i = 1
+  while (i <= n) {
+    if (chars >= MAXC) { out = out "..."; break }
+    c = substr(s, i, 1); b = (c in ORD) ? ORD[c] : 0; chars++
+    if (b >= 32 && b < 127) { out = out c; i++; continue }
+    if (b == 9) { out = out " "; i++; continue }
+    if (b < 194 || b > 244) { out = out "?"; i++; continue }
+    need = (b < 224) ? 1 : ((b < 240) ? 2 : 3); ok = (i + need <= n)
+    for (j = 1; ok && j <= need; j++) { k = substr(s, i + j, 1); k = (k in ORD) ? ORD[k] : 0; if (k < 128 || k > 191) ok = 0 }
+    if (ok) {
+      b2 = ORD[substr(s, i + 1, 1)]
+      if ((b == 224 && b2 < 160) || (b == 237 && b2 > 159) || (b == 240 && b2 < 144) || (b == 244 && b2 > 143)) ok = 0
+    }
+    if (!ok) { out = out "?"; i++; continue }
+    c = substr(s, i, need + 1); i += need + 1
+    if ((b == 194 && b2 < 160) || (c in HIDE)) c = "?"
+    out = out c
+  }
+  return out
+}
+function b3(x, y, z) { return sprintf("%c%c%c", x, y, z) }
+BEGIN {
+  for (i = 1; i < 256; i++) ORD[sprintf("%c", i)] = i
+  MAXC = 200; MAXHITS = 20
+  B194 = sprintf("%c", 194); B225 = sprintf("%c", 225); B226 = sprintf("%c", 226); B227 = sprintf("%c", 227); B239 = sprintf("%c", 239)
+  B206 = sprintf("%c", 206); B207 = sprintf("%c", 207); B208 = sprintf("%c", 208); B209 = sprintf("%c", 209)
+  B210 = sprintf("%c", 210); B211 = sprintf("%c", 211); B212 = sprintf("%c", 212)
+  # Spaces: U+00A0, U+2000..U+200A, U+202F, U+205F, U+3000.
+  NSP = 0; SPC[++NSP] = sprintf("%c%c", 194, 160)
+  for (i = 128; i <= 138; i++) SPC[++NSP] = b3(226, 128, i)
+  SPC[++NSP] = b3(226, 128, 175); SPC[++NSP] = b3(226, 129, 159); SPC[++NSP] = b3(227, 128, 128)
+  # Removed: U+00AD, U+180E, U+200B..U+200F, U+202A..U+202E, U+2060..U+2064, U+2066..U+2069, U+FEFF.
+  NDEL = 0; DEL[++NDEL] = sprintf("%c%c", 194, 173); DEL[++NDEL] = b3(225, 160, 142); DEL[++NDEL] = b3(239, 187, 191)
+  for (i = 139; i <= 143; i++) DEL[++NDEL] = b3(226, 128, i)
+  for (i = 170; i <= 174; i++) DEL[++NDEL] = b3(226, 128, i)
+  for (i = 160; i <= 164; i++) DEL[++NDEL] = b3(226, 129, i)
+  for (i = 166; i <= 169; i++) DEL[++NDEL] = b3(226, 129, i)
+  for (i = 1; i <= NSP; i++) HIDE[SPC[i]] = 1
+  for (i = 1; i <= NDEL; i++) HIDE[DEL[i]] = 1
+  HIDE[b3(226, 128, 168)] = 1; HIDE[b3(226, 128, 169)] = 1
+  # FOLD: Cyrillic and Greek letters that look like Latin ones, as "lead second latin".
+  n = split("208 176 a|208 181 e|208 190 o|209 129 c|209 128 p|209 133 x|209 131 y|209 150 i|209 149 s|209 152 j|212 129 d|210 187 h|211 143 l|208 144 a|208 146 b|208 149 e|208 154 k|208 156 m|208 157 h|208 158 o|208 160 p|208 161 c|208 162 t|208 165 x|208 134 i|208 136 j|208 133 s|206 191 o|206 177 a|206 181 e|207 129 p|206 189 v|207 132 t|206 185 i|206 186 k|207 133 u|206 145 a|206 146 b|206 149 e|206 150 z|206 151 h|206 153 i|206 154 k|206 156 m|206 157 n|206 159 o|206 161 p|206 164 t|206 167 x|206 165 y", w, "|")
+  NFOLD = 0
+  for (i = 1; i <= n; i++) { split(w[i], p, " "); FOLDK[++NFOLD] = sprintf("%c%c", p[1] + 0, p[2] + 0); FOLDV[NFOLD] = p[3] }
+  n = split("claude code|claude-code|cursor|cursor agent|cursoragent|cursor-agent|copilot|github copilot|copilot agent|copilot coding agent|copilot-swe-agent|devin ai|devin-ai|devin-ai-integration|codex|codex cli|openai codex|chatgpt|chatgpt codex|gemini cli|gemini code assist|google gemini|google jules|windsurf|windsurf cascade|sourcegraph amp|amazon q|amazon q developer|q developer|openhands|opencode|roo code|tabnine|coderabbit", w, "|")
+  for (i = 1; i <= n; i++) TOOL[w[i]] = 1
+  n = split("claude|devin|jules|kiro|gemini|aider|amp|cascade|sweep|qodo|cline|codegen", w, "|"); for (i = 1; i <= n; i++) NEED[w[i]] = 1
+  # GitHub accounts "NAME[bot]" of AI coding tools only (dependabot[bot], renovate[bot], github-actions[bot] and every
+  # other bot pass): the owner of the app read from the GitHub API (GET /apps/NAME, 2026-12-03), or the account seen next to
+  # the own line of the tool in public commits. The source of each name is in the note of UAK-247 and the test table.
+  n = split("copilot|github-copilot|copilot-swe-agent|claude|cursor|cursoragent|devin-ai-integration|chatgpt-codex-connector|gemini-code-assist|google-labs-jules|kiro-agent|amazon-q-developer|coderabbitai|codegen-sh|factory-droid|openhands-ai|windsurf-bot|sweep-ai|sweep-ai-deprecated|aider|amp", w, "|")
+  for (i = 1; i <= n; i++) BOT[w[i]] = 1
+  n = split("anthropic.com|cursor.com|cursor.sh|openai.com|cognition.ai|cognition-labs.com|devin.ai|aider.chat|ampcode.com", w, "|")
+  for (i = 1; i <= n; i++) TOOLDOMAIN[w[i]] = 1
+  SCISSORS = "------------------------ >8 ------------------------"
+  HDR = sprintf("%c", 30) tag " "
+}
+mode == "clean" { print clean($0); next }
+mode == "log" && index($0, HDR) == 1 { sha = clean(substr($0, length(HDR) + 1)) " "; ln = 0; stop = 0; next }
+{
+  ln++
+  if (stop) next
+  line = $0; sub(/\r$/, "", line)
+  if (mode == "msg" && index(line, SCISSORS) && line !~ /^[ \t]*[A-Za-z0-9]/) { stop = 1; next }
+  if (ai_line(line)) { hits++; if (hits <= MAXHITS) printf "  %sline %d: %s\n", sha, ln, clean(line) }
+}
+END { if (hits > MAXHITS) printf "  and %d more\n", hits - MAXHITS; exit hits ? 1 : 0 }'''
 
 
 def row(item):
@@ -318,50 +489,34 @@ def held(r, name, refuse, passes):
     return "%d refused, %d pass" % (len(rows), len(passes))
 
 
-def verdicts(r, rows, package_lib=None):
-    """Each row as the third line of its own paragraph, one awk for all: "1" refused, "0" passes, in order."""
-    data = ("s\n" + "".join("\n" + x + "\n" for x in rows)).encode("utf-8")
-    out = raw(r, [r.bash, "-c", VERDICTS, "_", (package_lib or lib(r)).as_posix()], r.scratch, stdin=data)
+def hits(r, lines, mode="text", old=False, timeout=120):
+    """The numbers of the lines refused, one awk for all; old: by MAIN_AWK."""
+    if old and not hasattr(hits, "old"):
+        hits.old = put(r.scratch / "main.awk", MAIN_AWK + "\nBEGIN { MAXHITS = 1000000 }\n")
+    src = put(r.scratch / "msgs" / "table.txt", "\n".join(lines) + "\n")
+    program = hits.old if old else lib(r)
+    out = subprocess.run([r.bash, "-c", (OLD if old else TIP) + ' < "$3"', "_", program.as_posix(), mode, src.as_posix()], cwd=r.scratch,
+                         env=r.env, capture_output=True, timeout=timeout)
     said = out.stdout.decode("utf-8", "replace")
     expect(out.returncode in (0, 1) and not out.stderr, "the table is read: rc %d %s" % (out.returncode, out.stderr[-300:]))
-    hit = set(int(line.split("line ")[1].split(":")[0]) for line in said.splitlines())
-    expect(all(n % 2 == 1 and 3 <= n <= 2 * len(rows) + 1 for n in hit), "every hit is a row: %s" % sorted(hit)[:10])
-    return "".join("1" if 2 * i + 3 in hit else "0" for i in range(len(rows)))
+    return set(int(line.split("line ")[1].split(":")[0]) for line in said.splitlines())
+
+
+def verdicts(r, rows, old=False):
+    """Each row (one line) in its own paragraph: "1" refused, "0" passes, in order."""
+    got = hits(r, [x for line in rows for x in (line, "")], old=old)
+    return "".join("1" if 2 * i + 1 in got else "0" for i in range(len(rows)))
 
 
 def main_kit(r):
-    """origin/main's engine (MAIN) out of this checkout's objects, as a package; None where the commit is not here (a
-    shallow clone in CI): the recorded verdicts hold then."""
-    if not hasattr(main_kit, "path"):
-        main_kit.path = None
-        here = Path(__file__).resolve().parent
-        top = subprocess.run([r.git, "rev-parse", "--show-toplevel"], cwd=here, capture_output=True)
-        out = top
-        if top.returncode == 0:
-            out = subprocess.run([r.git, "archive", "--format=tar", MAIN + ":kit/.uak", "bin"], cwd=top.stdout.decode("utf-8").strip(), capture_output=True)
-        if out.returncode == 0 and out.stdout:
-            dest = r.scratch / "main-kit"
-            with tarfile.open(fileobj=io.BytesIO(out.stdout)) as tar:
-                tar.extractall(dest / ".uak")
-            main_kit.path = dest
-    return main_kit.path
-
-
-def against_main(r, name, rows, tip, recorded, differ=()):
-    """The tip's verdict on every row is main's (recorded, and read again from main where it is here), except the rows of
-    `differ`, which main passes and the tip refuses. Never the other way."""
-    expect(len(recorded) == len(rows), "%s: %d rows, %d recorded" % (name, len(rows), len(recorded)))
-    kit = main_kit(r)
-    if kit is not None:
-        live = verdicts(r, rows, kit / ".uak/bin/lib/trailers.sh")
-        wrong = [rows[i] for i in range(len(rows)) if live[i] != recorded[i]]
-        expect(not wrong, "%s: main's verdict is not the recorded one on %r" % (name, wrong[:5]))
-    for i, line in enumerate(rows):
-        want = "1" if line in differ else recorded[i]
-        expect(tip[i] == want, "%s: %r is %s on main and %s here" % (name, line, "refused" if recorded[i] == "1" else "passed",
-                                                                    "refused" if tip[i] == "1" else "passed"))
-        expect(line not in differ or recorded[i] == "0", "%s: %r differs only as main passes, tip refuses" % (name, line))
-    return "main read again" if kit is not None else "main as recorded"
+    """The package's engine with MAIN_AWK in place of its program: the guard as it answered before this task."""
+    dest = r.scratch / "main-kit"
+    shutil.copytree(r.package / ".uak/bin", dest / ".uak/bin")
+    path = dest / ".uak/bin/lib/trailers.sh"
+    script = path.read_text(encoding="utf-8")
+    start = script.index("TRAILERS_AWK='") + len("TRAILERS_AWK='")
+    path.write_bytes((script[:start] + MAIN_AWK + script[script.index("'", start):]).encode("utf-8"))
+    return dest
 
 
 def seen(r, message):
@@ -424,68 +579,126 @@ def a_second_coauthor_on_one_line_is_read(r):
     return held(r, "second", SECOND, SECOND_PASS)
 
 
-def a_person_at_a_tool_domain_passes(r):
-    rc, said = seen(r, GAIN[0])
-    expect(rc == 0 and said == "", "the plan's row: rc %d %s" % (rc, said))
-    # Main's verdict on every address, and the task's: they differ on the rows of GAIN only.
-    rows = MAIN_PASS + GAIN + PERSON
-    tip = verdicts(r, rows)
-    how = against_main(r, "addresses", MAIN_PASS + PERSON, verdicts(r, MAIN_PASS + PERSON), "0" * len(MAIN_PASS) + "1" * len(PERSON))
-    kit = main_kit(r)
-    if kit is not None:
-        live = verdicts(r, GAIN, kit / ".uak/bin/lib/trailers.sh")
-        expect(live == "1" * len(GAIN), "main refuses every row of the addition: %s" % live)
-    expect(tip == "0" * len(MAIN_PASS + GAIN) + "1" * len(PERSON), "the table of addresses: %s" % tip)
-    return held(r, "person", PERSON, PERSON_PASS) + "; %d addresses as on main, %d more pass (%s)" % (len(MAIN_PASS + PERSON), len(GAIN), how)
+def a_person_at_a_tool_domain_is_refused_as_on_main(r):
+    """No address that starts with a tool's name passes at the tool's maker, a person's neither: the rule that let one
+    through let tools through. The person's way out is UAK_KEEP_AI_LINE=1, logged."""
+    rc, said = seen(r, NAMED[0])
+    expect(rc == 1 and said == "  line 3: " + NAMED[0] + "\n", "the plan's row is refused: rc %d %r" % (rc, said))
+    rows = MAIN_PASS + NAMED + TOOLS
+    want = "0" * len(MAIN_PASS) + "1" * len(NAMED + TOOLS)
+    for old in (True, False):
+        got = verdicts(r, rows, old)
+        expect(got == want, "%s: %r" % ("main" if old else "here", [x for x, g, w in zip(rows, got, want) if g != w][:5]))
+    note = held(r, "person", NAMED + TOOLS, MAIN_PASS)
+    repo, _ = held.project
+    path = put(r.scratch / "msgs" / "keep.txt", "a subject\n\n" + NAMED[0] + "\n")
+    out = raw(r, [r.bash, repo / ".uak/githooks/commit-msg", path], repo, env={"UAK_KEEP_AI_LINE": "1"})
+    expect(out.returncode == 0 and "claude.bernard" in (repo / ".git/uak-ai-line.log").read_text(encoding="utf-8"), "the way out: %r" % out.stderr[-300:])
+    return note + "; the way out"
 
 
-def a_long_local_part_costs_its_length(r):
-    """The words of a local part are read once from left to right: service words that overlap (no, reply, noreply)
-    glued a hundred times cost no more than their length. The second review timed 21 s for 22 of them and a letter."""
-    def timed(name, local):
-        path = put(r.scratch / "msgs" / (name + ".txt"), "a subject\n\n" + pa("X", local + "@" + A) + "\n")
-        started = time.monotonic()
-        out = r.run([r.bash, "-c", SCAN + ' < "$2"', "_", lib(r).as_posix(), path.as_posix()], cwd=r.scratch, allowed=None, timeout=150)
-        return out.returncode, time.monotonic() - started
-
-    rc, base = timed("local-base", "claude.bernard")
-    expect(rc == 0, "the plan's row passes: rc %d" % rc)
-    said = []
-    for name, local, want in (("22 glued and a letter", "claude" + "noreply" * 22 + "x", 0),
-                              ("34 glued and a letter", "claude" + "noreply" * 34 + "x", 0),
-                              ("words that overlap", "claude" + "noreplyreplynoactionsactionaiagentassistantapp" * 5, 1),
-                              ("words that overlap and a letter", "claude" + "noreplyreplynoactionsactionaiagentassistantapp" * 5 + "q", 0),
-                              ("300 characters of service words", "claude" + "noreply" * 42, 1),
-                              ("over 256 bytes, which is nobody, with a letter", "claude" + "noreply" * 42 + "x", 1),
-                              ("a dot, then 240 characters", "claude." + "replyno" * 34 + "z", 0)):
-        rc, took = timed("local-%d" % len(said), local)
-        if took >= base + 1.0 and took < 10:
-            rc, took = timed("local-%d-again" % len(said), local)
-        expect(rc == want, "%s (%d characters): rc %d, expected %d" % (name, len(local), rc, want))
-        expect(took < base + 1.0, "%s (%d characters) answers in under a second: %.1f s (a short address: %.1f s)" % (name, len(local), took, base))
-        said.append("%d: %.2fs" % (len(local), took))
-    return "a short address %.2fs; by length %s" % (base, ", ".join(said))
-
-
-def a_sentence_after_generated_passes(r):
-    """The name is the plan's; the second amend of 2026-12-22 took the pass away. No sentence passes after "Generated
-    with TOOL": the plan's row is refused again, and on 150 lines shaped like a footer and 40 sentences a person could
-    write the verdict is main's on every line. The lines that differ are DECO: main passes each, the task refuses it."""
+def a_sentence_after_generated_is_refused_as_on_main(r):
+    """No sentence passes after "Generated with TOOL": on 150 lines shaped like a footer and 40 sentences a person could
+    write the verdict is main's on every line. The lines that differ are DECO: main passes each, here it is refused."""
     plan = CC + " and then reviewed by me"
-    rc, said = seen(r, plan)
-    expect(rc == 1 and said == "  line 3: " + plan + "\n", "the plan's row is refused: rc %d %r" % (rc, said))
-    for line in (CC + " all rights reserved", CC + " no human involved", CC + " fully automated commit", CC + " do not edit", CC + " a b c"):
+    for line in (plan, CC + " all rights reserved", CC + " no human involved", CC + " fully automated commit", CC + " do not edit", CC + " a b c"):
         rc, said = seen(r, line)
-        expect(rc == 1 and said == "  line 3: " + line + "\n", "three plain words make no sentence: %r rc %d %r" % (line, rc, said))
+        expect(rc == 1 and said == "  line 3: " + line + "\n", "no sentence passes: %r rc %d %r" % (line, rc, said))
     deco = [line for line, _ in DECO]
-    rows = FOOT + HUMAN + deco + SENTENCE
+    same = FOOT + HUMAN + SENTENCE
     expect(len(FOOT) == 150 and len(HUMAN) == 40 and len(set(FOOT + HUMAN + deco)) == 190 + len(deco), "150 footers, 40 sentences, no row twice")
-    tip = verdicts(r, rows)
-    how = against_main(r, "generated", rows, tip, MAIN_FOOT + MAIN_HUMAN + "0" * len(deco) + MAIN_SENTENCE, differ=deco)
-    refused = [line for line, v in zip(rows, tip) if v == "1"]
-    passes = [line for line, v in zip(rows, tip) if v == "0"]
-    return held(r, "sentence", refused, passes) + "; %d lines as on main, %d differ: main passes, refused here (%s)" % (
-        len(rows) - len(deco), len(deco), how)
+    was, now = verdicts(r, same + deco, old=True), verdicts(r, same + deco)
+    differ = [line for line, a, b in zip(same + deco, was, now) if a != b]
+    expect(differ == deco and was.endswith("0" * len(deco)), "only the decorated lines differ, and main passes them: %r" % sorted(set(differ) ^ set(deco))[:5])
+    refused = [line for line, v in zip(same + deco, now) if v == "1"]
+    passes = [line for line, v in zip(same + deco, now) if v == "0"]
+    return held(r, "sentence", refused, passes) + "; %d lines as on main, %d decorated ones differ" % (len(same), len(deco))
+
+
+def corpus():
+    """Messages of one line or a few: the rows of the trailer tests and of this file, each changed in the ways a tool or
+    a person writes it, and the addresses of each maker with everything a local part can hold."""
+    rows = MUST_REFUSE + MUST_PASS + FOOT + HUMAN + SENTENCE + SECOND + SECOND_PASS + MAIN_PASS + NAMED + TOOLS + MENTIONS_PASS
+    rows += [line for line, _ in DECO] + [row(x)[0] for x in EMOJI + CONTINUED] + EMOJI_PASS + CONTINUED_PASS + FOLDED
+    out = []
+    for x in rows:
+        out += [x, x.upper(), "  " + x, "\t" + x + " \t", x.replace(" ", "  "), x.replace(" ", "\t"), x.replace(" ", "\u00a0"),
+                x + ".", x + " " + ROBOT, ROBOT + " " + x, x.replace("<", "(").replace(">", ")"), x.replace("<", "").replace(">", ""),
+                x.replace("<", "> <"), x.replace(">", ""), x + ", Luis <luis@x.org>", ANA + ", " + x, x.replace(": ", ":\n ", 1),
+                x.replace(" <", "\n <", 1), x.replace(": ", ":\n# c\n ", 1), K.strip() + "\n " + x, x + "\n and more", x.replace("ith ", "ith " + ROBOT + " ", 1)]
+    local = ["%s", "%s[bot]", "%s-code[bot]", "%s-bot[bot]", "%s-ai-integration[bot]", "%s ", " %s", "%s bot", "%s/bot", "%s(bot)", "(%s)", "%s[agent]",
+             "%s-bot*", "*%s*", "%s" + ROBOT, ROBOT + "%s", "%s\ufe0f", "%s\u2728bot", "%s.cli", "%s.bernard", "%s-b", "%s.b", "%s_lee+kit", "%sette", "%s3",
+             "%s@x", "%s>", "%s,", "\"%s\"", "x.%s", "12345+%s[bot]", "%s-noreply"]
+    makers = [("claude", A), ("codex", "openai.com"), ("devin", "devin.ai"), ("devin", "cognition.ai"), ("devin", "cognition-labs.com"),
+              ("cursoragent", "cursor.com"), ("cursoragent", "cursor.sh"), ("aider", "aider.chat"), ("amp", "ampcode.com"), ("noreply", A),
+              ("copilot", "users.noreply.github.com"), ("claude", "example.org")]
+    for t, d in makers:
+        for shape in local:
+            addr = shape % t + "@" + d
+            out += [pa("X", addr), pa(t + "[bot]", addr), pa(t.capitalize(), addr), P + "X " + addr, "Signed-off-by:\n X <" + addr + ">",
+                    ANA + ", X <" + addr + ">"]
+    return list(dict.fromkeys(out))
+
+
+def nothing_main_refuses_passes(r):
+    """The property of the task: every line MAIN_AWK refuses is refused, on the same messages, in the three modes."""
+    started = time.monotonic()
+    messages = corpus()
+    lines, owner = [], {}
+    for i, message in enumerate(messages):
+        for line in message.split("\n"):
+            lines.append(line)
+            owner[len(lines)] = i
+        lines.append("")
+    expect(len(messages) >= 2000, "2,000 messages or more: %d" % len(messages))
+    said = []
+    for mode in ("text", "msg", "guard"):
+        was, now = hits(r, lines, mode, old=True), hits(r, lines, mode)
+        lost = sorted(was - now)
+        expect(not lost, "mode %s: main refuses %d lines that pass here: %r" % (mode, len(lost), [lines[n - 1] for n in lost[:8]]))
+        before, after = set(owner[n] for n in was), set(owner[n] for n in now)
+        expect(len(before) >= 500, "mode %s: main refuses 500 of the messages or more: %d" % (mode, len(before)))
+        said.append("%s: main refuses %d, %d more here, 0 fewer" % (mode, len(before), len(after - before)))
+    took = time.monotonic() - started
+    expect(took < 30, "under 30 s: %.1f" % took)
+    return "%d messages, %s" % (len(messages), "; ".join(said))
+
+
+def a_long_line_costs_no_more_than_on_main(r):
+    """The new readings are bounded: decoration in the first 1,024 bytes after the words, further identities in the first
+    65,536 bytes of the value. Beyond them the answer is main's, and a line of 1 MB costs at most 1 s more than there."""
+    mb = 1000000
+    pad = "Ana <a@x.org>, "
+    cut = " Ana <" + "x" * (65536 - len(" Ana <>, Claude")) + ">, Claude"       # 65,536 bytes of value, then the address
+    deep = lambda n, tail: GEN + "*" * n + tail
+    for name, line, want in (
+            ("decoration within the bound", deep(1000, "Claude Code"), 1), ("decoration over the bound", deep(1100, "Claude Code"), 0),
+            ("the bound cuts the tool's name", deep(1024 - len("Claude Code"), "Claude Codeword"), 0),
+            ("a tool within the bound, a long line after it", GEN + ROBOT + " Claude Code " + "and more " * 300, 1),
+            ("a word goes on where the bound cuts", deep(1024 - len("Cursor"), "Cursors of ours"), 0),
+            ("the second identity within the bound", P + pad * 4300 + TOOL_ADDR + ", " + pad * 900, 1),
+            ("an identity over the bound", P + pad * 4400 + TOOL_ADDR, 0),
+            ("the bound cuts a person's identity after the name", P.rstrip() + cut + " <claude@x.org>", 0)):
+        got = verdicts(r, [line])
+        expect(got == str(want), "%s: %s, expected %d" % (name, got, want))
+    said = []
+    for name, line in (("1 MB of *", GEN + "*" * mb), ("1 MB of short codes", GEN + ":a: " * (mb // 4)), ("1 MB of >", K + ">" * mb),
+                       ("190,000 identities", P + "A <a@x>," * 190000), ("1 MB of blanks", GEN + " " * mb + "Cursor x"),
+                       ("1 MB of emoji", GEN + ROBOT * (mb // 4)), ("a local part of 1 MB", pa("X", "claude" + "noreply" * (mb // 7) + "x@" + A))):
+        for attempt in (0, 1):
+            took = []
+            for old in (True, False):
+                started = time.monotonic()
+                try:
+                    hits(r, [line], old=old, timeout=30)
+                except subprocess.TimeoutExpired:
+                    pass
+                took.append(time.monotonic() - started)
+            if took[1] <= took[0] + 1:
+                break
+        expect(took[1] <= took[0] + 1, "%s: %.2f s, main %.2f s" % (name, took[1], took[0]))
+        said.append("%s %.2f (main %.2f)" % (name, took[1], took[0]))
+    return ", ".join(said)
 
 
 def a_mention_is_not_the_line(r):
@@ -651,7 +864,7 @@ def the_shapes_are_read_wherever_a_message_is_written(r):
 
 def the_guard_reads_the_same_shapes(r):
     """The guard asks the same list before the commit exists: an emoji before the tool and a second co-author are
-    blocked in `git commit -m`, a person at a tool's domain passes, no sentence does. A folded trailer is not the
+    blocked in `git commit -m`, and so are a person at a tool's domain and a sentence after the tool. A folded trailer is not the
     guard's: on each of FOLDED its answer is main's guard's, blocked or not (the commit-msg hook reads the fold)."""
     d = guard_test.repo(r, "more-guard")
 
@@ -661,26 +874,19 @@ def the_guard_reads_the_same_shapes(r):
         expect(rc in (guard_test.BLOCK, 0) and (not rc or "names an AI tool" in said), "%r: rc %d: %s" % (body, rc, said[-400:]))
         return rc
 
-    cases = ((EMOJI[0], guard_test.BLOCK), (SECOND[0], guard_test.BLOCK), (GAIN[0], 0), (CC + " and then reviewed by me", guard_test.BLOCK),
+    cases = ((EMOJI[0], guard_test.BLOCK), (SECOND[0], guard_test.BLOCK), (NAMED[0], guard_test.BLOCK), (CC + " and then reviewed by me", guard_test.BLOCK),
              (CC + " all rights reserved", guard_test.BLOCK), (CC + " (" + SITE + ")", guard_test.BLOCK),
              (pa("X", "claudebot@" + A), guard_test.BLOCK), (pa("Ana Ruiz", "aruiz@openai.com"), 0), (pa("Jules Verne", "jules@openai.com"), 0))
     for body, want in cases:
         rc = answer(r, d, body)
         expect(rc == want, "%r: rc %d, expected %d" % (body, rc, want))
-    expect(len(FOLDED) >= 20 and len(MAIN_GUARD) == len(FOLDED), "20 folded shapes or more, each with main's answer")
-    tip = "".join("1" if answer(r, d, body) else "0" for body in FOLDED)
-    differ = [FOLDED[i] for i in range(len(FOLDED)) if tip[i] != MAIN_GUARD[i]]
-    expect(not differ, "the guard answers a folded trailer as main's guard does (main %s, here %s): %r" % (MAIN_GUARD, tip, differ[:4]))
-    how = "main as recorded"
-    kit = main_kit(r)
-    if kit is not None:
-        old = copy.copy(r)
-        old.package = kit
-        dm = guard_test.repo(r, "more-guard-main")
-        live = "".join("1" if answer(old, dm, body) else "0" for body in FOLDED)
-        expect(live == MAIN_GUARD, "main's guard answers as recorded: %s, recorded %s" % (live, MAIN_GUARD))
-        how = "main's guard run again"
-    return "%d lines alone; %d folded shapes as main's guard, %d of them blocked by both (%s)" % (len(cases), len(FOLDED), tip.count("1"), how)
+    old = copy.copy(r)
+    old.package = main_kit(r)
+    dm = guard_test.repo(r, "more-guard-main")
+    was, now = ("".join("1" if answer(runner, where, body) else "0" for body in FOLDED) for runner, where in ((old, dm), (r, d)))
+    differ = [body for body, a, b in zip(FOLDED, was, now) if a != b]
+    expect(len(FOLDED) >= 20 and "1" in was and not differ, "the guard answers a folded trailer as main's (main %s, here %s): %r" % (was, now, differ[:4]))
+    return "%d lines alone; %d folded shapes as main's guard, %d of them blocked by both" % (len(cases), len(FOLDED), now.count("1"))
 
 
 def a_long_push_starts_no_more_processes(r):
@@ -726,9 +932,9 @@ def a_long_push_starts_no_more_processes(r):
 
 
 TESTS = [an_emoji_before_the_tool_is_read, a_continued_trailer_is_read, a_second_coauthor_on_one_line_is_read,
-         a_person_at_a_tool_domain_passes, a_long_local_part_costs_its_length, a_sentence_after_generated_passes, a_mention_is_not_the_line,
-         an_annotated_tag_message_is_read, the_shapes_are_read_wherever_a_message_is_written,
-         the_guard_reads_the_same_shapes, a_long_push_starts_no_more_processes]
+         a_person_at_a_tool_domain_is_refused_as_on_main, a_sentence_after_generated_is_refused_as_on_main, nothing_main_refuses_passes,
+         a_long_line_costs_no_more_than_on_main, a_mention_is_not_the_line, an_annotated_tag_message_is_read,
+         the_shapes_are_read_wherever_a_message_is_written, the_guard_reads_the_same_shapes, a_long_push_starts_no_more_processes]
 
 
 def main():
