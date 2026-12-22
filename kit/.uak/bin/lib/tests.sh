@@ -206,7 +206,7 @@ tf_findings() {
             return substr(t, RSTART) !~ /^(await|break|case|catch|class|const|continue|debugger|default|delete|do|else|enum|export|extends|false|finally|for|function|if|import|in|instanceof|new|null|return|super|switch|this|throw|true|try|typeof|var|void|while|with|yield|let|static|implements|interface|package|private|protected|public|as|async|from|get|of|set|type|satisfies|keyof|is|asserts|infer|readonly|declare|abstract|namespace|module)$/
           }
           # The code a string interpolates; bad = 1 when it is more than a simple expression (the string may end elsewhere).
-          function inner(b,   e) {
+          function inner(b,   e, t) {
             bad = 0; e = ""
             if (!mark) return e
             if (lg == "py") {
@@ -220,7 +220,12 @@ tf_findings() {
               }
               return e
             }
-            while (match(b, re)) { e = e " " substr(b, RSTART, RLENGTH); b = substr(b, 1, RSTART - 1) " " substr(b, RSTART + RLENGTH) }
+            # The text before an expression is dropped when nothing in it can open one (each of re and op starts with one of
+            # these three marks): kept, it is read again for every expression.
+            while (match(b, re)) {
+              e = e " " substr(b, RSTART, RLENGTH); t = substr(b, 1, RSTART - 1)
+              b = ((t ~ /[$\\`]/) ? t : "") " " substr(b, RSTART + RLENGTH)
+            }
             if (b ~ op) bad = 1
             return e
           }
@@ -261,7 +266,7 @@ tf_findings() {
                 out = out b q; wd = wd q; w0 = length(out) + 1; q = ""; continue
               }
               if (!match(s, /[\047"`\/#<\\]/)) { wd = wd substr(out, w0) s; return out s }
-              out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART)
+              if (RSTART > 1) { out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART) }
               c = substr(s, 1, 1); last = substr(out, length(out)); mark = many = 0; esc = 1; here = 1
               if (c == "#" && (lg == "py" || (lg == "sh" && (out == "" || last ~ /[[:space:];(&|]/)))) { wd = wd substr(out, w0); return out s }
               if (c == "#" && lg == "swift" && s ~ /^#+["\/]/) { wd = wd substr(out, w0) s; return out rest(s) }
