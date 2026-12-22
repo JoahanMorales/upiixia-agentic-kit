@@ -73,8 +73,95 @@ tf_findings() {
       git -C "$wt" -c core.quotePath=false diff --no-renames "$ctx" "$range" -- "$f" 2>/dev/null |
         TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
           function trim(t) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); return substr(t, 1, 90) }
-          BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"] }
-          /^(\+\+\+|---) / { next }
+          BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"]
+                  nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
+          # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
+          # of skips), any other is a skip. code(line) gives the line without the text of such strings. What it cannot read
+          # for certain it leaves as it is, and once it cannot tell where a string ends it reads no further line (blind).
+          function language(f) {
+            lg = f; sub(/.*\./, "", lg); re = op = ""
+            # A simple interpolated expression: no brace, comment or regular expression in it, its strings whole.
+            str = "|\047[^{}()\047\"\\\\]*\047|\"[^{}()\047\"\\\\]*\""
+            brace = "[{]([^{}\047\"`#/]" str ")*[}]"; paren = "[(]([^()\047\"`#/]" str ")*[)]"
+            if (lg ~ /^[cm]?[jt]sx?$/) { lg = "js"; far = "`|/[*]|<[A-Za-z>/!]"; re = "[$]" brace; op = "[$][{]" }
+            else if (lg == "py") { far = "\"\"\"|\047\047\047"; re = "[{]([^{}\047\"`#]" str ")*[}]"; op = "[{]" }
+            else if (lg == "swift") { far = "\"\"\"|/[*]"; re = "\\\\" paren; op = "\\\\[(]" }
+            else if (lg == "kt") { far = "\"\"\"|/[*]"; re = "[$]" brace; op = "[$][{]" }
+            else if (lg == "java") far = "\"\"\"|/[*]"
+            else if (lg == "go") far = "`|/[*]"
+            else if (lg ~ /^(sh|bash|bats|zsh)$/) { lg = "sh"; far = "[\047\"`]|<<"; re = "[$]" paren "|[$]" brace; op = "[$][({]|`" }
+            else blind = 1
+          }
+          # The code a string interpolates; bad = 1 when it is more than a simple expression (the string may end elsewhere).
+          function inner(b,   e) {
+            bad = 0; e = ""
+            if (!mark) return e
+            if (lg == "py") { gsub(/[{][{]/, "", b); gsub(/[}][}]/, "", b) }
+            while (match(b, re)) { e = e " " substr(b, RSTART, RLENGTH); b = substr(b, 1, RSTART - 1) " " substr(b, RSTART + RLENGTH) }
+            if (b ~ op) bad = 1
+            return e
+          }
+          # Where the open string (q) ends in t, 0 if not there; cont = 1 when t ends in an escape.
+          function ending(t,   i, b, o) {
+            o = cont = 0
+            while (1) {
+              i = index(t, q); b = esc ? index(t, "\\") : 0
+              if (!b || (i && i < b)) return i ? o + i : 0
+              if (b == length(t)) { cont = 1; return 0 }
+              o += b + 1; t = substr(t, b + 2)
+            }
+          }
+          # The rest of a line that cannot be placed: read as code; the next line is code too unless something may stay open.
+          function rest(t) { if (t ~ far || t ~ /\\$/ || (op != "" && t ~ op)) blind = 1; return t }
+          function code(s,   out, c, p, b, e, last, here) {
+            sub(/\r$/, "", s); out = ""; here = 0
+            if (length(s) > 4000 || s ~ /\r/ || (lg == "java" && s ~ /\\u/)) blind = 1
+            # JavaScript ends a line at U+2028 and U+2029 too, and reads HTML comment marks.
+            if (lg == "js" && (index(s, "\342\200\250") || index(s, "\342\200\251") || s ~ /^[[:space:]]*-->/)) blind = 1
+            while (!blind) {
+              if (q == "*/") {
+                p = index(s, q); b = p ? substr(s, 1, p - 1) : s
+                if (lg != "js" && index(b, "/*")) break
+                if (!p) return out s
+                out = out b q; s = substr(s, p + 2); q = ""; continue
+              }
+              if (q != "") {
+                p = ending(s); b = p ? substr(s, 1, p - 1) : s; e = inner(b)
+                if (bad || (!p && !many && !cont)) break
+                if (!p) return out s
+                s = substr(s, p + length(q))
+                if (length(q) == 3 && substr(s, 1, 1) == substr(q, 1, 1)) { b = out b q; q = ""; return b rest(s) }
+                out = out (here ? e : b) q; q = ""; continue
+              }
+              if (!match(s, /[\047"`\/#<\\]/)) return out s
+              out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART)
+              c = substr(s, 1, 1); last = substr(out, length(out)); mark = many = 0; esc = 1; here = 1
+              if (c == "#" && (lg == "py" || (lg == "sh" && (out == "" || last ~ /[[:space:];(&|]/)))) return out s
+              if (c == "#" && lg == "swift" && s ~ /^#+["\/]/) return out rest(s)
+              if (c == "/" && lg != "py" && lg != "sh") {
+                if (s ~ /^\/\//) return out s
+                if (s ~ /^\/[*]/) { out = out "/*"; s = substr(s, 3); q = "*/"; continue }
+                if (lg == "js" || lg == "swift") return out rest(s)
+              }
+              if (c == "<" && lg == "sh" && s ~ /^<<</) { out = out "<<<"; s = substr(s, 4); continue }
+              if (c == "<" && lg == "sh" && s ~ /^<</) break
+              if (c == "<" && lg == "js" && s ~ /^<[A-Za-z>\/!]/ && (last !~ /[A-Za-z0-9_$]/ || out ~ /(^|[^A-Za-z0-9_$])(return|default|case|yield|await|else|do|in|of)$/)) break
+              if (c == "\\" && lg == "sh") { out = out substr(s, 1, 2); s = substr(s, 3); continue }
+              if (c == "`" && lg == "sh") break
+              if (c == "`" && (lg == "kt" || lg == "swift")) return out rest(s)
+              if (c == "\047" && (lg == "swift" || (lg == "sh" && last == "$"))) break
+              if (c !~ /[\047"`]/ || (c == "`" && lg != "js" && lg != "go")) { out = out c; s = substr(s, 2); continue }
+              q = c
+              if (lg != "js" && lg != "go" && lg != "sh" && (c == "\"" || lg == "py") && substr(s, 1, 3) == (c c c)) { q = c c c; many = 1 }
+              if (c == "`" || lg == "sh") many = 1
+              if ((c == "`" && lg == "go") || (c == "\047" && lg == "sh") || (many && lg == "kt")) esc = 0
+              mark = (re != "" && (lg == "py" ? substr(out, length(out) - 1) ~ /[fFtT][rR]?$/ : (lg == "js" ? c == "`" : c == "\"")))
+              out = out q; s = substr(s, length(q) + 1)
+            }
+            blind = 1; return out s
+          }
+          nw && /^@@/ { body = 1 }
+          !(nw && body) && /^(\+\+\+|---) / { next }
           # Swift only (un set): the old side, context and removed lines in order, tells whether a function line sits under
           # an @Test attribute; a hunk starts with nothing above.
           un != "" && /^@@/ { above = 0; next }
@@ -84,11 +171,12 @@ tf_findings() {
                   above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
           /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); if (s ~ def || s ~ as) { nr++; rem[nr] = n; txt[nr] = s }; next }
           /^\+/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1
-                  if (s ~ sk && skip == "") skip = s
+                  if (nw) { line[++nl] = s; if (s ~ sk) nk = nl } else if (s ~ sk && skip == "") skip = s
                   if (s ~ as) { na++; if (s ~ mc) nm++ }
                   next }
           END {
             f = ENVIRON["TF_F"]
+            for (i = 1; i <= nk && skip == ""; i++) if (code(line[i]) ~ sk) skip = line[i]
             # A line moved or re-indented is the same line; one edited or gone is an existing check changed.
             for (i = 1; i <= nr; i++) if (!(rem[i] in add)) { lost++; if (first == "") first = txt[i] }
             if (lost) printf "FAIL %s: %d existing test or assertion line(s) changed or removed (%s)\n", f, lost, trim(first)
