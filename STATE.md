@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797963534
+Updated: 1797963556
 AVAILABLE: (86; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (16; last 12) ... UAK-386 UAK-397 UAK-400 UAK-403 UAK-429 UAK-431 UAK-435 UAK-436 UAK-442 UAK-461 UAK-470 UAK-484 
 BLOCKED: -
@@ -24,7 +24,7 @@ UAK-403 | CLAIMED | codex-mac | until 1797977543
 UAK-429 | CLAIMED | codex-mac | until 1797977866
 UAK-431 | CLAIMED | codex-mac | until 1797977745
 UAK-435 | CLAIMED | codex-mac | until 1797977504
-UAK-436 | CLAIMED | codex-mac | until 1797972419
+UAK-436 | CLAIMED | codex-mac | until 1797977956
 UAK-442 | CLAIMED | kit-a117 | until 1798029551
 UAK-444 | REVIEW | kit-a119 | until 1798030029
 UAK-449 | REVIEW | kit-a118 | until 1798049120
@@ -36,11 +36,11 @@ UAK-484 | CLAIMED | codex-mac | until 1797972562
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797957979 | deadline abandoned/UAK-453.rejected/1797953629 | ABANDONED | UAK-453 abandoned: owner kit-a114 not seen for 90 min; Claim kept, nothing released.
 - 1797958351 | UAK-470 | Run a single serial case after the five previous suites. Require PASS before retrying the whole package. | Why: Other suites were active during both sample
 - 1797963345 | UAK-431 | Reuse scan_source for both the Python 3.8 grammar and known post-3.8 APIs without importing proof scripts. | Why: The proof scripts are outside the existin
 - 1797963466 | UAK-429 | Freeze the clock while exercising the actual rc_lock, rc_held and rc_unlock with real temporary directories. | Why: A wall-clock tick at 29 seconds could o
 - 1797963534 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797963556 | UAK-436 | Match the prose to the dispatcher block, wt subcommands and up translation set. | Why: Documentation must stay aligned with the supported flags and session
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

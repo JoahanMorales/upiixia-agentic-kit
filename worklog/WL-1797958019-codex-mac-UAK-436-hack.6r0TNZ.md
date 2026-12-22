@@ -1,12 +1,13 @@
 # worklog/WL-1797958019-codex-mac-UAK-436-hack.6r0TNZ.md · UAK-436
 
 ## Live summary
-- Done: Claim created; implementation pending
-- Decision: Own branch and worktree
-- Why: Parallel work without touching the main checkout
-- Failing: No validation run yet
-- Commands: `python3 kit/.uak/tests/test_docs_v71_rows.py`
-- Next: Check the CLI rows against the JSON command list, wt review usage and up session normalization.
+- Done: Pushed 51feebf34. Three cases passed after updating the five assigned CLI rows. Each detected a mutation of the corresponding program. The generated index, scoped regions and lint passed.
+- Decision: Match the prose to the dispatcher block, wt subcommands and up translation set.
+- Why: Documentation must stay aligned with the supported flags and session-name rules.
+- Failing: No focused failures. Timing estimates need CI.
+- Commands: python3 kit/.uak/tests/test_docs_v71_rows.py and python3 scripts/kit_lint.py. Staged and push hooks passed.
+- Next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-436-51feebf34-isolated records. Open a draft after green and verify CI before sending to Fable.
 
 ## History
 - 1797958019 | CLAIMED | codex-mac | claim; next: Check the CLI rows against the JSON command list, wt review usage and up session normalization.; lessons shown #31,#30,#27,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
+- 1797963556 | CLAIMED | codex-mac | checkpoint; next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-436-51feebf34-isolated records. Open a draft after green and verify CI before sending to Fable. | Harness: codex | Model: gpt-6.3-astra

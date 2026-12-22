@@ -471,3 +471,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797963345 | UAK-431 | Reuse scan_source for both the Python 3.8 grammar and known post-3.8 APIs without importing proof scripts. | Why: The proof scripts are outside the existing scan of kit binaries. A test must discover future steps.
 - 1797963466 | UAK-429 | Freeze the clock while exercising the actual rc_lock, rc_held and rc_unlock with real temporary directories. | Why: A wall-clock tick at 29 seconds could otherwise change the expected behavior during a slow run.
 - 1797963534 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797963556 | UAK-436 | Match the prose to the dispatcher block, wt subcommands and up translation set. | Why: Documentation must stay aligned with the supported flags and session-name rules.
