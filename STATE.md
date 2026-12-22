@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797952587
+Updated: 1797952605
 AVAILABLE: (91; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-353 UAK-363 UAK-381 UAK-397 UAK-400 UAK-403 UAK-435 UAK-442 UAK-449 UAK-461 UAK-470 
 BLOCKED: -
@@ -26,18 +26,18 @@ UAK-444 | REVIEW | kit-a119 | until 1798030029
 UAK-449 | CLAIMED | kit-a118 | until 1798023032
 UAK-453 | REVIEW | kit-a114 | until 1798038920
 UAK-456 | REVIEW | kit-a115 | until 1798016493
-UAK-461 | CLAIMED | codex-mac | until 1797966507
+UAK-461 | CLAIMED | codex-mac | until 1797967005
 UAK-462 | REVIEW | kit-a120 | until 1798025269
 UAK-470 | CLAIMED | codex-mac | until 1797962101
 UAK-480 | REVIEW | kit-a122 | until 1798018109
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797943198 | deadline abandoned/UAK-382.rejected/1797937760 | ABANDONED | UAK-382 abandoned: owner kit-a107 not seen for 104 min; Claim kept, nothing released.
 - 1797945134 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797948191 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797951819 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797952587 | UAK-403 | Keep the changes inside the assigned block. Asked Fable for an AGENTS.md amend in #1858 before shortening rule 9. | Why: The base document already contains
+- 1797952605 | UAK-461 | Run the shared path warning in lint and plan --check before a code map exists. Use UAK_SHARED_RES, normalized paths and the existing owner overlap logic. |
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
