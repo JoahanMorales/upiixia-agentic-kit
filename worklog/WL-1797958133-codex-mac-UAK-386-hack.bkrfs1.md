@@ -1,12 +1,13 @@
 # worklog/WL-1797958133-codex-mac-UAK-386-hack.bkrfs1.md · UAK-386
 
 ## Live summary
-- Done: Claim created; implementation pending
-- Decision: Own branch and worktree
-- Why: Parallel work without touching the main checkout
-- Failing: No validation run yet
-- Commands: `python3 kit/.uak/tests/test_ci_timings.py`
-- Next: Use the last ten green main runs to regenerate only the four assigned timing files and verify the timing reader.
+- Done: Pushed 7d4ff5051. Generated exactly four files with ci_timings.py --runs 10 --write from ten green main runs ending at 50940980819. All 11 cases and lint passed. Max Linux and macOS 2802 of 5100 s, Windows 2158 of 2160 s across 17 shards.
+- Decision: Use the generator and the latest successful job logs, including retries. Keep other timing files unchanged.
+- Why: The previous entries missed the observed maxima. The new Windows plan fits the margin by two seconds.
+- Failing: No focused failures. Recheck the current matrix before hand-in.
+- Commands: python3 kit/.uak/tests/test_ci_timings.py and python3 scripts/kit_lint.py. Staged and push hooks passed.
+- Next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-386-7d4ff5051-isolated records. Open a draft after green and verify CI before sending to Fable.
 
 ## History
 - 1797958133 | CLAIMED | codex-mac | claim; next: Use the last ten green main runs to regenerate only the four assigned timing files and verify the timing reader.; lessons shown #122,#111,#105,#92,#87,#84,#78,#77,#76,#15,#13 | Harness: codex | Model: gpt-6.3-astra
+- 1797963568 | CLAIMED | codex-mac | checkpoint; next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-386-7d4ff5051-isolated records. Open a draft after green and verify CI before sending to Fable. | Harness: codex | Model: gpt-6.3-astra

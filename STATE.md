@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797963556
+Updated: 1797963568
 AVAILABLE: (86; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (16; last 12) ... UAK-386 UAK-397 UAK-400 UAK-403 UAK-429 UAK-431 UAK-435 UAK-436 UAK-442 UAK-461 UAK-470 UAK-484 
 BLOCKED: -
@@ -16,7 +16,7 @@ UAK-363 | CLAIMED | codex-mac | until 1797971615
 UAK-376 | CLAIMED | kit-a97 | until 1798048537
 UAK-381 | CLAIMED | kit-a116 | until 1798023237
 UAK-382 | REVIEW | kit-a107 | until 1798038226
-UAK-386 | CLAIMED | codex-mac | until 1797972533
+UAK-386 | CLAIMED | codex-mac | until 1797977968
 UAK-387 | REVIEW | kit-a112 | until 1798018921
 UAK-397 | CLAIMED | codex-mac | until 1797971627
 UAK-400 | CLAIMED | kit-a109 | until 1798005851
@@ -36,11 +36,11 @@ UAK-484 | CLAIMED | codex-mac | until 1797972562
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797958351 | UAK-470 | Run a single serial case after the five previous suites. Require PASS before retrying the whole package. | Why: Other suites were active during both sample
 - 1797963345 | UAK-431 | Reuse scan_source for both the Python 3.8 grammar and known post-3.8 APIs without importing proof scripts. | Why: The proof scripts are outside the existin
 - 1797963466 | UAK-429 | Freeze the clock while exercising the actual rc_lock, rc_held and rc_unlock with real temporary directories. | Why: A wall-clock tick at 29 seconds could o
 - 1797963534 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797963556 | UAK-436 | Match the prose to the dispatcher block, wt subcommands and up translation set. | Why: Documentation must stay aligned with the supported flags and session
+- 1797963568 | UAK-386 | Use the generator and the latest successful job logs, including retries. Keep other timing files unchanged. | Why: The previous entries missed the observed
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
