@@ -6,8 +6,14 @@ other match is still a skip, and so is every match the reader cannot place for c
 heredoc, a string of several lines, code interpolated in a string): a false finding costs a human one look, a hidden skip
 costs a test. A file that exists on main reads as before. Languages read: Python, JavaScript/TypeScript, Go, Java, Kotlin,
 Swift and shell; in any other file a skip word is a finding, as before.
-Each row is one file of one repository, read by one real tf_findings call."""
+Each row is one file of one repository, read by one real tf_findings call.
+Round 2 (the first review): a string that is RUN is not data. A file that hands a string to an evaluator of its own language
+reads whole as on main, and so does a line that starts a process; in a Python f-string doubled braces are text only outside
+an expression; in .js, .jsx and .tsx a "<" that may open JSX ends the reading. The f-string reader is held against Python's
+own parser on 4,000 generated programs: it never calls data what the parser calls a skip."""
 import argparse
+import ast
+import random
 import tempfile
 from pathlib import Path
 
@@ -17,6 +23,7 @@ from test_hack import expect, resolve_binary
 SKIP = "a skip, only or todo was added"
 PY, TS, TSX, SW = "tests/test_t.py", "src/t.test.ts", "src/t.test.tsx", "Tests/AppTests/TTests.swift"
 GO, JAVA, KT, SH = "pkg/t_test.go", "src/test/TTest.java", "src/test/TTest.kt", "tests/t.sh"
+JS, JSX = "src/t.test.js", "src/t.test.jsx"
 
 
 def N(key, path, *lines):
@@ -49,7 +56,14 @@ DATA = [
     N("go-table", GO, "// don't", "var rows = []string{", '\t"t.Skip(1)", `t.Skip("\\`, "t.Skip",', "\t`t.Skip`,", "}", "var q = '\"'", 'var more = "t.Skip"'),
     N("java-table", JAVA, 'String[] rows = {"@Disabled", "@Ignore"};', "char q = '\"';", 'String more = "@Ignore";'),
     N("kt-table", KT, 'val rows = listOf("@Disabled", "${name} @Ignore", """@Ignore""")', 'val raw = """\\"""', 'val more = "@Ignore"'),
-    N("sh-table", SH, "# don't", "rows='it.skip('", 'more="${x} pytest.skip( \\" $(date)"', "n=${#rows}; last='xit('", 'cat <<< "it.skip("'),
+    N("sh-table", SH, "# don't", "rows='it.skip('", 'more="${x} pytest.skip( \\" $(date)"', "n=${#rows}; last='xit('"),
+    # Round 2. A word of the run list inside a string, or as an attribute of something else, runs nothing.
+    N("py-run-words-as-data", PY, 'ROWS = ["exec(", "eval(", "it.skip("]', 'P = re.compile("it.skip(")', "V = ast.literal_eval(\"'xit('\")"),
+    N("py-fstring-doubled-outside", PY, 'ROW = f"{{ pytest.skip(1) }} {x} {{{y}}} }}{{ it.skip("'),
+    N("js-compare", JS, "for (let i = 0; i < n; i++) {}", "if (a <= b || 1 << 2 || a[0] < b || a<1) {}", "const rows = ['it.skip('];"),
+    N("tsx-compare", TSX, "for (let i = 0; i < n; i++) {}", "const rows = ['it.skip('];"),
+    N("js-timer-and-import", JS, "setTimeout(() => {}, 0);", "const m = await import('./m.js');", "const rows = ['it.skip('];"),
+    N("sh-flags-of-plain-tools", SH, "n=$(grep -c 'it.skip(' f)", "[ -e f ] && rows='it.skip('", "sed -e 's/xit(/x/' f | wc -c"),
 ]
 
 # The skip is code, or the reader cannot tell for certain that it is not.
@@ -129,6 +143,84 @@ REAL = [
     N("sh-ansi-string", SH, "x=$'a\\'b' pytest.skip( 'c'"),
     N("other-language", "tests/t.rb", 'ROWS = ["it.skip("]'),
     N("long-line", PY, 'ROWS = ["' + "a" * 4000 + '", "it.skip("]'),
+    # Round 2, the first review's probes. Doubled braces inside an expression are two braces.
+    N("py-fstring-doubled-in-and", PY, "x = f\"{ (0 and {{1} }) or pytest.skip('b') }\""),
+    N("py-fstring-doubled-after-list", PY, "x = f\"{ [] and {{1} } or pytest.skip('b') }\""),
+    N("py-fstring-doubled-in-lambda", PY, "x = f\"{(lambda: {{1} }) and pytest.skip('b')}\""),
+    N("py-fstring-doubled-before-if", PY, "x = f\"{ {{1} } if 0 else pytest.skip('b') }\""),
+    N("py-fstring-doubled-dict-key", PY, "x = f\"{0 or {{}: 1} or pytest.skip('b')}\""),
+    N("py-fstring-doubled-in-comprehension", PY, "x = f\"{[{{1} }for _ in ()] or pytest.skip('b')}\""),
+    N("py-fstring-nested-then-doubled", PY, "x = f\"{ {1}.pop() or pytest.skip('b') or {2: {3}}}\""),
+    # Not Python: no valid f-string has a lone closing brace. The reader gives up there, as wherever it cannot tell.
+    N("py-fstring-lone-brace", PY, "x = f\"} pytest.skip('b')\""),
+    # An escape that is read: the first string ends at its second quote, not at the escaped one.
+    N("py-escaped-quote-then-code", PY, 'x = "a\\" + "; pytest.skip("b") #"'),
+    N("js-escaped-quote-then-code", JS, 'const x = "a\\" + "; it.skip("b", () => {}); //"'),
+    N("js-escaped-backslash", JS, 'const x = "a\\\\"; it.skip("b", () => {});'),
+    N("go-escaped-quote-then-code", GO, '\tx := "a\\" + "; t.Skip("b") //"'),
+    N("go-escaped-backslash", GO, '\tx := "a\\\\"; t.Skip("b")'),
+    N("java-escaped-quote-then-code", JAVA, 'String x = "a\\" + "; @Ignore("b") int y; //"'),
+    N("java-escaped-backslash", JAVA, 'String x = "a\\\\"; @Ignore("b") int y;'),
+    N("kt-escaped-quote-then-code", KT, 'val x = "a\\" + "; @Ignore("b") fun b() {} //"'),
+    N("kt-escaped-backslash", KT, 'val x = "a\\\\"; @Ignore("b") fun b() {}'),
+    N("swift-escaped-quote-then-code", SW, 'let x = "a\\" + "; throw XCTSkip("b") //"'),
+    N("swift-escaped-backslash", SW, 'let x = "a\\\\"; throw XCTSkip("b")'),
+    N("sh-escaped-quote-then-code", SH, 'x="a\\" + "; pytest.skip( "b" #"'),
+    N("sh-escaped-backslash", SH, 'x="a\\\\"; pytest.skip( "b"'),
+    # JSX: an apostrophe in its text is no quote. Any "<" that may open an element ends the reading.
+    N("tsx-underscore-name", TSX, "render(<_P>don't</_P>); it.skip('a', () => {});"),
+    N("js-underscore-name", JS, "render(<_P>don't</_P>); it.skip('a', () => {});"),
+    N("jsx-underscore-name", JSX, "render(<_P>don't</_P>); it.skip('a', () => {});"),
+    N("tsx-dollar-name", TSX, "render(<$P>don't</$P>); it.skip('a', () => {});"),
+    N("tsx-accented-name", TSX, "render(<\u00c9l>don't</\u00c9l>); it.skip('a', () => {});"),
+    N("tsx-after-throw", TSX, "throw<p>don't</p>; it.skip('a', () => {});"),
+    N("tsx-after-typeof", TSX, "typeof<p>don't</p>; it.skip('a', () => {});"),
+    N("tsx-after-void", TSX, "void<p>don't</p>; it.skip('a', () => {});"),
+    N("tsx-after-a-name", TSX, "const a = b ? c<p>don't</p> : 0; it.skip('a', () => {});"),
+    N("tsx-own-line", TSX, "render(", "<_P>don't</_P>); it.skip('a', () => {});"),
+    N("tsx-space-before-the-name", TSX, "render(< p>don't</p>); it.skip('a', () => {});"),
+    N("tsx-spaced-after-return", TSX, "const a = () => { return < p>don't</p> }; it.skip('a', () => {});"),
+    N("tsx-spaced-after-a-condition", TSX, "if (a) < p>don't</p>; it.skip('a', () => {});"),
+    N("tsx-fragment", TSX, "render(<>don't</>); it.skip('a', () => {});"),
+    N("tsx-at-the-end-of-a-line", TSX, "render(<", "p>don't</p>); it.skip('a', () => {});"),
+    # A string that is run is not data: the file reads whole as on main.
+    N("py-exec", PY, "exec(\"pytest.skip('b')\")"),
+    N("py-eval", PY, "eval(\"pytest.skip('b')\")"),
+    N("py-compile", PY, "c = compile(\"pytest.skip('b')\", 'f', 'single')"),
+    N("py-exec-of-a-name", PY, "code = \"pytest.skip('b')\"", "exec(code)"),
+    N("py-exec-on-the-next-line", PY, "exec(", "    \"pytest.skip('b')\"", ")"),
+    N("py-builtins-eval", PY, "builtins.eval(\"pytest.skip('b')\")"),
+    N("py-timeit", PY, "timeit.timeit(\"pytest.skip('b')\")"),
+    N("py-doctest", PY, 'def f():', '    """%s pytest.skip(1)"""' % (">" * 3)),
+    N("py-shell-string", PY, "subprocess.run(\"python3 -c 'import pytest; pytest.skip(1)'\", shell=True)"),
+    N("py-os-system", PY, "os.system(\"python3 -c 'pytest.skip(1)'\")"),
+    N("js-eval", JS, "eval(\"it.skip('a', () => {})\");"),
+    N("js-indirect-eval", JS, "(0, eval)(\"it.skip('a', () => {})\");"),
+    N("js-new-function", JS, "new Function(\"it.skip('a', () => {})\")();"),
+    N("js-function-of-a-name", JS, "const s = \"it.skip('a', () => {})\";", "Function(s)();"),
+    N("js-constructor-of-a-function", JS, "[].map.constructor(\"it.skip('a', () => {})\")();"),
+    N("js-timer-string", JS, "setTimeout(\"it.skip('a', () => {})\", 0);"),
+    N("js-vm", JS, "vm.runInThisContext(\"it.skip('a', () => {})\");"),
+    N("js-import-data", JS, "await import(\"data:text/javascript,it.skip('a', () => {})\");"),
+    N("js-import-of-a-name", JS, "const u = \"data:text/javascript,it.skip('a', () => {})\";", "await import(u);"),
+    N("js-child-process", JS, "execSync(\"node -e 'it.skip(1)'\");"),
+    N("ts-eval", TS, "eval(\"it.skip('a', () => {})\");"),
+    N("sh-bash-c", SH, "bash -c 'pytest.skip( 1'"),
+    N("sh-sh-c", SH, 'sh -c "pytest.skip( 1"'),
+    N("sh-login-shell", SH, "bash -lc 'pytest.skip( 1'"),
+    N("sh-python-c", SH, "python3 -c \"pytest.skip('b')\""),
+    N("sh-node-e", SH, "node -e \"it.skip('a')\""),
+    N("sh-eval", SH, 'eval "pytest.skip( 1"'),
+    N("sh-here-string", SH, 'cat <<< "it.skip("'),
+    N("sh-interpreter-in-a-variable", SH, "\"$PY\" -c 'pytest.skip(1)'"),
+    N("sh-run-of-a-variable", SH, "s='pytest.skip(1)'", 'python3 -c "$s"'),
+    N("sh-after-a-plain-tool", SH, "grep -c x f; python3 -c 'pytest.skip(1)'"),
+    N("go-command", GO, '\texec.Command("sh", "-c", "t.Skip").Run()'),
+    N("java-script-engine", JAVA, 'engine.eval("@Ignore");'),
+    N("java-runtime", JAVA, 'Runtime.getRuntime().exec("@Ignore");'),
+    N("kt-script-engine", KT, 'ScriptEngineManager().getEngineByExtension("kts").eval("@Ignore")'),
+    N("swift-script", SW, 'JSContext()!.evaluateScript("XCTSkip(")'),
+    N("swift-process", SW, 'try Process.run(sh, arguments: ["-c", "XCTSkip("])'),
 ]
 
 
@@ -166,7 +258,95 @@ def an_edited_file_reads_as_before(tmp):
     return check(tmp, rows, SKIP)
 
 
-TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before]
+# ---- The f-string reader against Python's own parser. One-line programs from a small grammar: braces that nest, quotes,
+# format specs, conversions, lambdas, dict and set displays, comprehensions, and one skip call inside or outside an
+# expression. `ast` says whether the program CALLS skip; the reader must never call such a program data.
+CALL = "pytest.skip('b')"
+ATOMS = ["x", "1", "[]", "()", "{1}", "{}", "{1: 2}", "{{1}}", "{{1} }", "{ {1}}", "{{}: 1}", "(lambda: 0)", "(lambda: {1})",
+         "(lambda: {{1} })", "[y for y in ()]", "[{1} for _ in ()]", "[{{1} }for _ in ()]", "{k: 1 for k in ()}", "d['k']",
+         "'a'", "'}'", "'{'", "'{{'", "'}}'", "g('a')", "{2: {3}}", "{1}.pop()", "(0 and {{1} })", "x[{1: 2}[1]]"]
+TAILS = ["", "", "", "!r", "!s", ":>4", "!r:>4", ":{w}", ":{w}.{p}", "=", " ", ":}}", ":{{"]
+TEXT = ["a", " ", "{{", "}}", "{{ " + CALL + " }}", CALL, "{{" + CALL, "}} ", "{{}}", "\\n", "}", "{", "#"]
+JOIN = [" or ", " and ", " if 0 else ", " or ", ", "]
+
+
+def program(rnd):
+    def expression(with_call):
+        parts = [rnd.choice(ATOMS) for _ in range(rnd.randint(1, 3))]
+        if with_call:
+            parts.insert(rnd.randint(0, len(parts)), CALL)
+        text = parts[0]
+        for part in parts[1:]:
+            text += rnd.choice(JOIN) + part
+        if rnd.random() < 0.2:
+            text = "(" + text + ")"
+        return "{" + rnd.choice(["", "", " "]) + text + rnd.choice(TAILS) + rnd.choice(["", "", " "]) + "}"
+    inside = rnd.random() < 0.45
+    body = [rnd.choice(TEXT) for _ in range(rnd.randint(0, 3))]
+    for k in range(rnd.randint(1, 2)):
+        body.insert(rnd.randint(0, len(body)), expression(inside and k == 0))
+    line = "x = " + rnd.choice(["f", "f", "f", "F", "rf", "fr", ""]) + '"' + "".join(body) + '"'
+    end = rnd.random()
+    if end < 0.15:
+        line += "; " + CALL
+    elif end < 0.3:
+        line += ' + "' + CALL + '"'
+    elif CALL not in line:
+        line += ' + f"{{' + CALL + '}}"'
+    return line
+
+
+def calls_skip(line):
+    """True or False by Python's parser; None when the line is not Python here."""
+    try:
+        tree = ast.parse(line)
+    except (SyntaxError, ValueError):
+        return None
+    return any(isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "skip" for n in ast.walk(tree))
+
+
+def reader_answers(tmp, lines):
+    """What the reader of tf_findings says of each line as the only line of a new .py file: 'data', 'skip' or 'blind'
+    (it gave up and found the skip by reading as on main). The functions are the library's own text, run in one awk."""
+    lib = (sw.PKG / ".uak/bin/lib/tests.sh").read_text(encoding="utf-8")
+    start, end = lib.find("          function language(f) {"), lib.find("          nw && /^@@/")
+    expect(0 < start < end, "the reader's functions are where this test reads them (language … up to the first rule)")
+    driver = ('BEGIN { sk = ENVIRON["TF_SKIP"] }\n' + lib[start:end] +
+              '{ blind = bad = cont = mark = many = 0; q = ""; language("t.py"); c = code($0); r = runs(c, $0)\n'
+              '  print ((r ? $0 : c) ~ sk) ? ((blind || r) ? "blind" : "skip") : "data" }\n')
+    (tmp / "driver.awk").write_text(driver, encoding="utf-8", newline="\n")
+    (tmp / "lines.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    got = sw.sh('TF_SKIP=$TF_SKIP awk -f "%s" "%s"' % ((tmp / "driver.awk").as_posix(), (tmp / "lines.txt").as_posix())).split()
+    expect(len(got) == len(lines), "one answer per program: %d of %d" % (len(got), len(lines)))
+    return got
+
+
+def no_fstring_program_hides_a_skip_call(tmp):
+    rnd = random.Random(400)
+    lines = sorted({program(rnd) for _ in range(4000)})
+    truth = [calls_skip(line) for line in lines]
+    got = reader_answers(tmp, lines)
+    python = [i for i, t in enumerate(truth) if t is not None]
+    calls = [i for i in python if truth[i]]
+    expect(len(python) >= 2000 and len(calls) >= 300 and len(python) - len(calls) >= 300,
+           "the grammar gives enough of both kinds: %d programs, %d that call skip" % (len(python), len(calls)))
+    missed = [lines[i] for i in calls if got[i] == "data"]
+    expect(not missed, "%d program(s) call skip and read as data:\n%s" % (len(missed), "\n".join(missed[:20])))
+    data = sum(1 for i in python if not truth[i] and got[i] == "data")
+    expect(data >= 100, "programs that only hold the word in text still read as data: %d" % data)
+    # The same answer from the real gate, on a sample of each kind (one file per program, one tf_findings call).
+    sample = [i for i in calls][:40] + [i for i in python if not truth[i] and got[i] == "data"][:40]
+    real = answers(tmp, [N("g%04d" % i, PY, lines[i]) for i in sample])
+    wrong = [lines[i] for i in sample if bool(real["g%04d" % i]) != (got[i] != "data")]
+    expect(not wrong, "the gate and the reader's functions agree: " + "\n".join(wrong[:10]))
+    gave_up = sum(1 for i in python if got[i] == "blind")
+    false = sum(1 for i in python if not truth[i] and got[i] != "data")
+    return "%d programs Python parses, %d call skip, 0 read as data; %d given up, %d false findings" % (
+        len(python), len(calls), gave_up, false)
+
+
+TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
+         no_fstring_program_hides_a_skip_call]
 
 
 def main():
