@@ -1290,6 +1290,11 @@ LIB_SAYS = ".uak/bin/lib/guard_credential_paths.sh"
 LIB_WAY_OUT = "install.sh --update"
 LIB_CLEARED = ["git status", "echo hi"]
 LIB_NEEDED = ["cat ~/.netrc", "cat ../notes.txt"]   # stage 0 clears neither: a home folder, a ..
+# A command over 1,024 characters is never cleared by stage 0, whatever it holds (not on Windows: the same line there).
+LIB_LONG = "echo " + "x" * 1020
+if not WINDOWS:
+    LIB_CLEARED.append(LIB_LONG[:1024])
+    LIB_NEEDED.append(LIB_LONG)
 LIB_BROKEN = [("missing", None), ("a syntax error", LIB_FUNCTION + "() {\n  if then\n}\n"), ("empty", "")]
 
 
@@ -1298,7 +1303,8 @@ def the_rule_file_is_read_only_when_needed(r):
     stage 0 and reads lib/guard_credential_paths.sh only for a command stage 0 does not clear. With that file missing,
     holding a syntax error, or empty, `git status` and `echo hi` still pass, and a command stage 0 does not clear is
     refused with a sentence that names the file and the way out, never allowed. With a file that writes a marker when
-    it is read, `git status` leaves no marker and `cat ~/x` leaves one (and is answered as the rule answers it)."""
+    it is read, `git status` leaves no marker and `cat ~/x` leaves one (and is answered as the rule answers it).
+    A command of 1,024 characters that holds nothing for the rule is cleared; one of 1,025 is read by the rule."""
     expect(lib_path(r).is_file(), "%s missing" % lib_path(r))
     real = lib_path(r).read_text(encoding="utf-8")
     expect(("\n%s() {" % LIB_FUNCTION) in real, "%s does not define %s" % (LIB_NAME, LIB_FUNCTION))
@@ -1328,7 +1334,8 @@ def the_rule_file_is_read_only_when_needed(r):
                                              encoding="utf-8", newline="\n")
     for path in ROW_PATHS:
         for cmd, want, read in [("git status", "allow", False), ("echo hi", "allow", False),
-                                ("cat ~/x", "allow", True), ("cat ~/.netrc", "block", True)]:
+                                ("cat ~/x", "allow", True), ("cat ~/.netrc", "block", True)] + (
+                                    [] if WINDOWS else [(LIB_LONG[:1024], "allow", False), (LIB_LONG, "allow", True)]):
             if marker.exists():
                 marker.unlink()
             rc, out, err = answers(r, g, d, [cmd], path, "lazy-marker")[0]
