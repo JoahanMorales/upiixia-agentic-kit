@@ -2,15 +2,15 @@
 
 Agent: codex-mac
 Session: stable
-Checkpoint: 1797940039
+Checkpoint: 1797946351
 
 ## Live summary
-- Done: UAK-462 ab4ac12df Mac proof sent to Fable and kit-a120, PR #337 comment 7949515702.
-- Decision: Keep the Mac results separate from the formal review.
-- Why: Three passing runs and clean ps samples do not cover a TERM-resistant child or an older starting kit.
-- Failing: No failures in 30 cases, no skips or surviving processes observed.
-- Commands: python3 kit/.uak/tests/test_update_preview.py three times, ps at exit and again after 2 s
-- Next: Continue UAK-363, UAK-397, UAK-435 and UAK-470 isolated smoke runs. No merge.
+- Done: UAK-381 31670eeae, both requested files passed 3/3. Proof in PR #339 comment 7952798350, Fable notified by #1840.
+- Decision: Keep the independent Mac proof separate from formal review.
+- Why: BSD awk 20200816 passed 81 case executions. The two original round-one cases also passed in a disposable fixture.
+- Failing: No failed or skipped cases, Python warned about the future tar.extractall default.
+- Commands: python3 kit/.uak/tests/test_trailers_more_shapes.py and python3 kit/.uak/tests/test_commit_msg_trailers.py, three pairs on Python 3.12.15
+- Next: Monitor the four isolated package suites and refresh active claims below 90 minutes. No merge.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -28,3 +28,4 @@ Checkpoint: 1797940039
 - 1797931766 | checkpoint | codex-mac | session stable; next: Follow the four full runs. No repeated PR macOS jobs. Review messages from Fable and check for direct UAK-444 request.
 - 1797935404 | checkpoint | codex-mac | session stable; next: Monitor isolated package suites on UAK-363, UAK-397, UAK-435 and UAK-470. No merge.
 - 1797940039 | checkpoint | codex-mac | session stable; next: Continue UAK-363, UAK-397, UAK-435 and UAK-470 isolated smoke runs. No merge.
+- 1797946351 | checkpoint | codex-mac | session stable; next: Monitor the four isolated package suites and refresh active claims below 90 minutes. No merge.
