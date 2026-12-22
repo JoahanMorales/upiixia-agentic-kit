@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797927821
+Updated: 1797928016
 AVAILABLE: (94; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: (16; last 12) ... UAK-387 UAK-397 UAK-400 UAK-435 UAK-442 UAK-444 UAK-449 UAK-453 UAK-456 UAK-470 UAK-477 UAK-480 
 BLOCKED: -
@@ -35,11 +35,11 @@ UAK-480 | CLAIMED | kit-a122 | until 1797939684
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797924750 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-477 UAK-478 UAK-479 UAK-480 UAK-481 UAK-482 UAK-483 UAK-484 | W
 - 1797924789 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-470 | Why: backlog without PR (Plan-Channel: claims)
 - 1797925381 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-444 | Why: scope or criteria fixed before review
 - 1797926978 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-382 | Why: scope or criteria fixed before review
 - 1797927304 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-330 Paths: kit/.codex/hooks.json, kit/.codex/rules/uak.rules, install.sh#new:block:codex-rules, kit/.uak/bi
+- 1797928016 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 Paths: kit/.uak/bin/lib/trailers.sh#TRAILERS_AWK,#trailers_pre_push, kit/.uak/tests/test_trailers_more_
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
