@@ -1012,6 +1012,11 @@ def rows_are_found_in_a_markdown_table(r):
     expect(row_regs(upper) == ROWS_WANT, "a .markdown file, any case: %s" % row_regs(upper))
     expect(row_regs(m.find_regions("docs/cli.txt", ROWS_MD, rows=True)[0]) == {}, "only Markdown has rows")
     expect(row_regs(m.find_regions("docs/cli.md", ROWS_MD)[0]) == {}, "rows are only looked for when asked (a plan with a row:)")
+    try:  # no scene is needed for it: it stood in a_missing_row_is_refused_at_plan, which Windows does not run
+        m.find_regions("x.md", "| a |\n|---|\n| b |\r| c |\n", rows=True)
+        raise Failure("a lone CR must be refused")
+    except m.Refused as exc:
+        expect("carriage return" in str(exc), "lone CR: %s" % exc)
     # Header and delimiter: the cell counts must agree (GFM); a delimiter needs a dash in every cell.
     for text in ("| a | b |\n|---|\n| x | y |\n", "| a |\n| : |\n| x |\n", "    | a |\n    |---|\n    | x |\n"):
         expect(row_regs(m.find_regions("t.md", text, rows=True)[0]) == {}, "not a table: %r" % text)
@@ -1080,12 +1085,6 @@ def a_missing_row_is_refused_at_plan(r):
     expect(res["plan_hostile"].returncode != 0 and "a row KEY is the first word" in hostile and not res["pwned"],
            "a KEY with shell text is refused, never run: %s" % hostile)
     expect(res["plan_ok"].returncode == 0 and "OK plan" in res["plan_ok"].stdout, "a row and a new row publish: %s" % both(res["plan_ok"]))
-    m = regions_module(r)
-    try:
-        m.find_regions("x.md", "| a |\n|---|\n| b |\r| c |\n", rows=True)
-        raise Failure("a lone CR must be refused")
-    except m.Refused as exc:
-        expect("carriage return" in str(exc), "lone CR: %s" % exc)
     return "missing row (with the keys), not Markdown, new that exists, a row in a fence, a hostile KEY; publish"
 
 
@@ -2619,7 +2618,10 @@ LIE_SH = ("ONE=1\nTWO=2\nf() {\n  TWO=3\n  local ONE=4\n  h=1\n}\ncat <<EOF\nTWO
           # `trap '…'` in guard): ', $'…', a backquote and "
           "trap 'a\nTWO=8' EXIT\nprintf '%s' $'a\nTWO=9'\n: `echo a\nTWO=10`\necho \"a\nTWO=11\"\n")
 # The three ordinary statements of the second review: regions.py refuses each (its text holds `<<` or the word `case`).
-ORDINARY_SH = "MSG=\"in any case\"\nU='use <<EOF'\nN=\"a << 2\"\nPLAIN=1  # as plain as any\n"
+ORDINARY_SH = ("MSG=\"in any case\"\nU='use <<EOF'\nN=\"a << 2\"\nPLAIN=1  # as plain as any\n"
+               # `case` inside a longer word is not the word case: both are plain constants (a reader that looked for the
+               # letters would refuse them, and that refusal is red: "its end can be told")
+               "lowercase=1\nX=\"showcase\"\n")
 LIE_JS = ("const ONE = 1;\nconst TWO = 2;\nfunction f() {\n  var TWO = 3;\n  var h = 1;\n}\nconst T = `\nvar TWO = 4;\n`;\nfunction h() {}\n"
           "/* var TWO = 5; */ if (ONE) { let TWO = 6; }\n")
 LIE_PY = "ONE = 1\nTWO = 2\n\n\ndef f():\n    TWO = 3\n    h = 1\n\n\ndef h():\n    pass\n"
@@ -2681,9 +2683,10 @@ def each_refusal_is_checked_by_the_other_reading(r):
     expect(consts.get("ARR") == [(14, 15)] and "ONE" in consts and "MSG" in consts,
            "an array over two lines is one region (`bash -n` alone takes its first line as whole): %s" % consts)
     plain, unsure = real.top_statements("o.sh", ORDINARY_SH)
-    expect(sorted(plain) == ["PLAIN"] and sorted(unsure) == ["MSG", "N", "U"] and all("cannot be told for certain" in w for w in unsure.values()),
-           "regions.py calls the end of a statement uncertain when its text holds `<<` or the word case, and of no other (the "
-           "run above was green on these: an ordinary constant is no red): %s, %s" % (sorted(plain), unsure))
+    expect(sorted(plain) == ["PLAIN", "X", "lowercase"] and sorted(unsure) == ["MSG", "N", "U"] and all("cannot be told for certain" in w for w in unsure.values()),
+           "regions.py calls the end of a statement uncertain when its text holds `<<` or the word case, and of no other, "
+           "not of `lowercase=1` or `X=\"showcase\"` (the run above was green on these: an ordinary constant is no red): "
+           "%s, %s" % (sorted(plain), unsure))
     expect("(line 2, line 17)" in refused.get("TWO", ""), "shell: TWO has two values at the top (the second in an `if`), and none of "
            "those in a function, a here-document or a string of any kind of quote is one: %s" % refused.get("TWO"))
     for rel, text in (("a.js", LIE_JS), ("a.py", LIE_PY)):
@@ -2708,13 +2711,28 @@ def each_refusal_is_checked_by_the_other_reading(r):
     return "%d true refusals of every kind green; %d false ones red, each with its file and line" % (sum(seen), told)
 
 
-ENDS = {  # file: (text, the line of the X= that bash reads in the body of f, whether regions.py keeps that line in f)
-    "first-line-back.sh": ("X=2\nf() {\nX=1\n}\n", 3, False),  # the reviewer's: the FIRST line of the body at column 0
-    "indented.sh": ("X=2\nf() {\n  X=1\n}\n", 3, True),
-    "later-line-back.sh": ("X=2\nf() {\n  :\necho\n  X=1\n}\n", 5, False),  # indented, but after a line back at column 0
-    "brace-below.sh": ("X=2\nf()\n{\nX=1\n}\n", 4, False),
-    "here-document.sh": ("X=2\nf() {\n  cat <<EOF\ntext\nEOF\n  X=1\n}\n", 6, True),  # its text at column 0 ends nothing
-    "indented-function.sh": ("X=2\n  f() {\n  X=1\n  }\n", 3, False)}  # "back" is the indentation of f's first line, not column 0
+ENDS = {  # file: (text, the line of the X= that bash reads in the body of f, whether regions.py keeps that line in f, the
+    # lines of f as regions.py gives them today, written here as numbers: a reader whose ends move is red on them)
+    "first-line-back.sh": ("X=2\nf() {\nX=1\n}\n", 3, False, (2, 2)),  # the reviewer's: the FIRST line of the body at column 0
+    "indented.sh": ("X=2\nf() {\n  X=1\n}\n", 3, True, (2, 4)),
+    "later-line-back.sh": ("X=2\nf() {\n  :\necho\n  X=1\n}\n", 5, False, (2, 3)),  # indented, but after a line back at column 0
+    "brace-below.sh": ("X=2\nf()\n{\nX=1\n}\n", 4, False, (2, 3)),
+    "here-document.sh": ("X=2\nf() {\n  cat <<EOF\ntext\nEOF\n  X=1\n}\n", 6, True, (2, 7)),  # its text at column 0 ends nothing
+    "indented-function.sh": ("X=2\n  f() {\n  X=1\n  }\n", 3, False, (2, 2))}  # "back" is the indentation of f's first line, not column 0
+# The third review: a here-document whose word regions.py does not recognise (it knows `[A-Za-z_]\w*`, in quotes or not;
+# bash takes any word). Its text at column 0 then ends the function TO THE READER, and the rest of an ordinary, valid body
+# is the top of the file to it: `rc` below is "twice". The second reading must not be red on such a file (ordinary work).
+_USAGE_BODY = "usage: tool [--force]\n%s\n  rc=0\n  if [ -n \"${1:-}\" ]; then\n    rc=2\n  fi\n  return \"$rc\"\n}\n"
+HERE_WORDS = {  # file: (text, the lines of usage as regions.py gives them today, the name it refuses, the lines it counts)
+    "backslash-word.sh": ("usage() {\n  cat <<\\EOF\n" + _USAGE_BODY % "EOF", (1, 2), "rc", "line 5, line 7"),
+    "word-with-a-dash.sh": ("usage() {\n  cat <<'END-USAGE'\n" + _USAGE_BODY % "END-USAGE", (1, 2), "rc", "line 5, line 7"),
+    "word-that-starts-with-a-digit.sh": ("usage() {\n  cat <<1EOF\n" + _USAGE_BODY % "1EOF", (1, 2), "rc", "line 5, line 7"),
+    # two on one line: regions.py knows the first one only, and ends the function at the first line of the second's text
+    "two-on-one-line.sh": ("usage() {\n  cat <<A <<B\nfirst\nA\n" + _USAGE_BODY % "B", (1, 4), "rc", "line 7, line 9"),
+    # the kin: a `NAME=` at column 0 in the text of such a here-document. regions.py ends usage at line 3 and reads line 4,
+    # text to bash, as a second value of NAME at the top of the file: NAME is refused as "twice". It is a line of the body
+    # after the reader's end, so it is inside the limit the amend states and the second reading takes it for the top too.
+    "a-name-in-the-text.sh": ("NAME=2\nusage() {\n  cat <<\\EOF\nNAME=1\nEOF\n  rc=0\n}\n", (2, 3), "NAME", "line 1, line 4")}
 
 
 def a_shell_function_ends_where_the_reader_ends_it(r):
@@ -2723,8 +2741,10 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
     (`_sh_lost_to_the_reader`), and no other line of a body."""
     real = regions_module(r)
     root = Path(tempfile.mkdtemp(prefix="ends-", dir=r.scratch.as_posix()))
-    for rel, (text, line, kept) in ENDS.items():
+    for rel, (text, line, kept, span) in ENDS.items():
         write(root, rel, text)
+        got = real.find_regions(rel, text)[0].get("f")
+        expect(got == [span], "%s: regions.py gives f lines %d-%d today (its end is pinned here by number): %s" % (rel, span[0], span[1], got))
         consts, refused = real.top_statements(rel, text)
         if kept:
             expect(consts.get("X") == [(1, 1)] and "X" not in refused, "%s: regions.py keeps line %d in f, so X has one value at "
@@ -2739,9 +2759,24 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
         expect(place == ("is inside the body of the function f" if kept else ""), "%s: line %d is %s to the second reading, "
                "and regions.py %s" % (rel, line, place or "the top of the file", "keeps it in f" if kept else "reads it as the top"))
     the_regions_of_the_kits_own_files_never_cross(r, root=root, files=sorted(ENDS))  # green on what the reader really says
+    # Here-documents whose word regions.py does not recognise: where it ends the function, by number; what it refuses; and
+    # the whole check green on each file, as it must be on ordinary work.
+    for rel, (text, span, name, counted) in HERE_WORDS.items():
+        write(root, rel, text)
+        got = real.find_regions(rel, text)[0].get("usage")
+        expect(got == [span], "%s: regions.py gives usage lines %d-%d today (its end is pinned here by number): %s" % (rel, span[0], span[1], got))
+        refused = real.top_statements(rel, text)[1]
+        expect(sorted(refused) == [name] and "more than once at the top of the file (%s)" % counted in refused[name],
+               "%s: regions.py reads the rest of the body as the top of the file and refuses %s as twice (%s): %s" % (rel, name, counted, refused))
+        rd = _shell_reading(text)
+        last = text.count("\n")
+        expect(not rd["unread"] and [(f[0], rd["line_of"](f[2] - 1)) for f in rd["funcs"]] == [("usage", last)],
+               "%s: as bash reads it, usage ends at line %d, the last: %s %s" % (rel, last, rd["funcs"], rd["unread"]))
+        said = _red(lambda: the_regions_of_the_kits_own_files_never_cross(r, root=root, files=[rel]))
+        expect(not said, "%s: an ordinary, valid function must be green against the real regions.py: %s" % (rel, said))
     # Outside the allowance point 2 of the amend of 2026-12-21 holds: a reader that counts a line it keeps in f is red.
     told = 0
-    for rel, (text, line, kept) in ENDS.items():
+    for rel, (text, line, kept, _) in ENDS.items():
         if not kept:
             continue
 
@@ -2758,7 +2793,8 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
                "function f)" % (rel, line, line)
         expect(want in said, "%s: a reader that counts line %d must be red with %r: %r" % (rel, line, want, said))
         told += 1
-    return "6 files: the second reading puts the end of f where regions.py puts it; %d wrong readers red" % told
+    return ("6 files: the second reading puts the end of f where regions.py puts it, each end pinned by number; %d here-documents "
+            "whose word regions.py does not recognise green; %d wrong readers red" % (len(HERE_WORDS), told))
 
 
 TESTS = [regions_are_found_in_python_shell_and_js, a_marked_block_is_a_region, disjoint_regions_can_be_claimed_together,
@@ -2809,6 +2845,10 @@ def main():
     parser.add_argument("--windows-plan", action="store_true", help="build only the scenes Windows builds (NOT_ON_WINDOWS), on any system")
     args = parser.parse_args()
     tests = [t for t in TESTS if not args.case or t.__name__ == args.case]
+    if not tests:
+        print("ERROR no case is named %s; the cases are: %s" % (args.case, ", ".join(t.__name__ for t in TESTS)))
+        print("REGION_CLAIMS_RESULT FAIL passed=0 failed=0 (no case ran)")
+        return 2
     if os.name == "nt" or args.windows_plan:
         _not_here.update(NOT_ON_WINDOWS)
     scenes = sorted({s for t in tests for s in NEEDS[t.__name__]} - set(_not_here))
