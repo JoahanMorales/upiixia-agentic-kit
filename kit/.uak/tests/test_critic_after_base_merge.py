@@ -220,6 +220,10 @@ def own_change_of_a_screen_with_an_accent(x):
     x.commit("src/botón.txt", "changed\n", "own UI change")
 
 
+def a_note_with_an_accent_after(x):
+    x.commit("notas/año.txt", "nota\n", "a note outside the UI paths")
+
+
 def own_screen_moved_out_of_the_ui_paths(x):
     x.g("mv", "src/own.txt", "own.txt")
     x.g("commit", "-q", "-m", "move")
@@ -241,7 +245,7 @@ def own_change_of_a_screen_git_quotes(x):
 
 
 ROWS = [(plain_merge, "VALID"), (a_base_file_taken_without_a_merge, "VALID"), (base_moves_on_after_the_merge, "VALID"), (base_deletes_a_screen, "VALID"),
-        (only_notes_after, "VALID"), (own_change, "STALE"), (own_change_then_merge, "STALE"),
+        (only_notes_after, "VALID"), (a_note_with_an_accent_after, "VALID"), (own_change, "STALE"), (own_change_then_merge, "STALE"),
         (merge_then_own_change, "STALE"), (merge_that_edits_the_task_screen, "STALE"),
         (merge_that_edits_a_landed_screen, "STALE"), (merge_that_keeps_the_screen_the_critic_saw, "VALID"),
         (merge_resolved_by_dropping_the_task_change, "STALE"), (revert_to_the_base_after_the_critique, "STALE"),
