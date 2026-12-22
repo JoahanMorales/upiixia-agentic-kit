@@ -495,3 +495,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797977192 | extend UAK-427 | codex-mac | +kit/.uak/tests/test_dashboard_profiles.py#wait_until_it_answers | Why: The patient startup loop waits 30 seconds before it calls __exit__ even when the thread is already dead. Stop that wait for a dead thread so the real default path reports GET / in under five seconds.
 - 1797977274 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797977750 | UAK-357 | Estimate ends at its own line, including before Test-First, Freeze-Allowed, Recipe or unknown fields. | Why: The previous parser appended unrecognized fields and silently lost estimated hours.
+- 1797977761 | UAK-391 | Bound invalid UI widths with uak_clean 80, list widths with commas and a final and, and document UI-Widths. | Why: The previous message displayed unbounded values and repeated and between all widths.
