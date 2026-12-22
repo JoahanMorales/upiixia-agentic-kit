@@ -496,3 +496,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797977274 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797977750 | UAK-357 | Estimate ends at its own line, including before Test-First, Freeze-Allowed, Recipe or unknown fields. | Why: The previous parser appended unrecognized fields and silently lost estimated hours.
 - 1797977761 | UAK-391 | Bound invalid UI widths with uak_clean 80, list widths with commas and a final and, and document UI-Widths. | Why: The previous message displayed unbounded values and repeated and between all widths.
+- 1797977772 | UAK-432 | Clamp cached input for each sample and interval. Count adjusted sessions once, classify compressed and archived rollouts without reading them. | Why: Unbounded cached totals gave negative input. A later normal reading must not erase a clamp in the same window.

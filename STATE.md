@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797977761
+Updated: 1797977772
 AVAILABLE: (74; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (23; last 12) ... UAK-427 UAK-429 UAK-431 UAK-432 UAK-435 UAK-436 UAK-455 UAK-461 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -31,17 +31,17 @@ UAK-422 | CLAIMED | codex-mac | until 1797990884
 UAK-427 | CLAIMED | codex-mac | until 1797990866
 UAK-429 | CLAIMED | codex-mac | until 1797987027
 UAK-431 | CLAIMED | codex-mac | until 1797987038
-UAK-432 | CLAIMED | codex-mac | until 1797990848
+UAK-432 | CLAIMED | codex-mac | until 1797992172
 UAK-435 | CLAIMED | codex-mac | until 1797986985
 UAK-436 | CLAIMED | codex-mac | until 1797987048
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797976959 | extend UAK-422 | codex-mac | +kit/.uak/bin/lib/status.sh#print_task | Why: test_extend_seen requires status --task to start zero extra processes even for forged entr
 - 1797977192 | extend UAK-427 | codex-mac | +kit/.uak/tests/test_dashboard_profiles.py#wait_until_it_answers | Why: The patient startup loop waits 30 seconds before it calls __exit
 - 1797977274 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797977750 | UAK-357 | Estimate ends at its own line, including before Test-First, Freeze-Allowed, Recipe or unknown fields. | Why: The previous parser appended unrecognized fiel
 - 1797977761 | UAK-391 | Bound invalid UI widths with uak_clean 80, list widths with commas and a final and, and document UI-Widths. | Why: The previous message displayed unbounded
+- 1797977772 | UAK-432 | Clamp cached input for each sample and interval. Count adjusted sessions once, classify compressed and archived rollouts without reading them. | Why: Unbou
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
