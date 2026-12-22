@@ -34,7 +34,7 @@ if [ "$hack_cmd" = merge ] && [ -z "${UAK_MERGE_ENGINE:-}" ]; then
 fi
 unset UAK_MERGE_ENGINE hack_cmd hack_main
 . "$UAK_BIN/lib/net.sh" 2>/dev/null && ssh_mux
-# Per-worktree identity: .uak-env (written by .uak/bin/wt, git-ignored) only fills empty variables.
+# uak-region:begin uak-env · Per-worktree identity: .uak-env (written by .uak/bin/wt, git-ignored) only fills empty variables.
 # Why: every terminal or agent in the worktree inherits its identity without manual exports.
 hack_env_file="$(git rev-parse --show-toplevel 2>/dev/null)/.uak-env"
 UAK_ENV_SHELL_AGENT=  # set below only when .uak-env replaced the shell's UAK_AGENT; never inherited
@@ -43,7 +43,8 @@ if [ -f "$hack_env_file" ]; then
     hack_value=${hack_value%$'\r'}  # a .uak-env saved with CRLF (Windows editors) kept the identity out
     case "$hack_key" in
       UAK_AGENT|UAK_HUMAN|UAK_AGENT_HUMAN|UAK_SESSION|UAK_TASK)
-        case "$hack_value" in ''|*[!A-Za-z0-9_.-]*) continue;; esac
+        # UAK-387: a value that is skipped is said, without the value (an empty one is what wt writes for no human).
+        case "$hack_value" in '') continue;; *[!A-Za-z0-9_.-]*) printf 'uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n' "$hack_key" >&2; continue;; esac
         # The worktree names its agent's human, but that grants no human authority (allow, plan, handover of
         # others' tasks, retire, register-reviewer): only an explicit UAK_HUMAN in the shell does. Why: every agent
         # in a task worktree inherited UAK_HUMAN from .uak-env and could pass the human-only gates.
@@ -53,7 +54,7 @@ if [ -f "$hack_env_file" ]; then
         # UAK_AGENT made a subagent's claim land under the lead's name). UAK_ENV_OVERRIDE=1 keeps the export.
         if [ -z "$hack_current" ] || { [ "$hack_current" != "$hack_value" ] && [ "${UAK_ENV_OVERRIDE:-}" != 1 ] &&
              case "$hack_key" in UAK_AGENT|UAK_TASK|UAK_SESSION) true;; *) false;; esac; }; then
-          [ -z "$hack_current" ] || printf 'uak: using %s=%s from .uak-env (the shell had %s)\n' "$hack_key" "$hack_value" "$hack_current" >&2
+          [ -z "$hack_current" ] || printf 'uak: using %s=%s from .uak-env (the shell had %s)\n' "$hack_key" "$hack_value" "$(case $hack_current in (*[!A-Za-z0-9_.-]*|?????????????????????????????????????????*) . "$UAK_BIN/lib/untrusted.sh"; printf %s "$hack_current" | uak_clean 40;; (*) printf %s "$hack_current";; esac)" >&2
           # Kept for a refusal that this swap explains (UAK-020: a reviewer in the author's worktree became the author).
           [ "$hack_key" != UAK_AGENT ] || [ -z "$hack_current" ] || UAK_ENV_SHELL_AGENT=$hack_current
           export "$hack_key=$hack_value"
@@ -61,6 +62,7 @@ if [ -f "$hack_env_file" ]; then
     esac
   done < "$hack_env_file"
 fi
+# uak-region:end uak-env
 LEASE=${UAK_LEASE_SECONDS:-1800}
 REMOTE=${UAK_REMOTE:-origin}
 BASE=${UAK_BASE:-main}
@@ -104,9 +106,12 @@ usage() {
   say "Why: the remote serializes claims; every session keeps an exact next step."
 }
 case "$CMD" in help|-h|--help) usage; exit 0;; esac
-# `uak CMD --help` prints that command's usage line. Why (MLB hackathon): `uak status --help` was an error.
+# uak-region:begin command-help · `uak CMD --help` prints that command's usage line. Why (MLB hackathon): `uak status --help` was an error.
 for a in "$@"; do case "$a" in -h|--help)
-  usage | grep -E "^($CMD)( |\$)" || usage; exit 0;; esac; done
+  usage | grep -E "^($CMD)( |\$)" || usage
+  [ "$CMD" != review ] || { . "$UAK_BIN/lib/memory.sh"; say "--cause: one of $REJECT_CAUSES"; }  # UAK-387: no write to learn them
+  exit 0;; esac; done
+# uak-region:end command-help
 case "$CMD" in version|--version) cat "$UAK_BIN/../VERSION" 2>/dev/null || say unknown; exit 0;; esac
 # Call counts give the black box a denominator (error rate per command). Local file, flushed by bb.
 bb_common=$(git rev-parse --git-common-dir 2>/dev/null) || bb_common=
