@@ -57,3 +57,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-383 | 1797613831 | JoahanMorales | the only deleted line is the TESTS list, rewritten to add the new case; every assertion is kept
 - UAK-384 | 1797620097 | JoahanMorales | cases moved whole to a second file; four cases with no Windows-specific subject skip on Windows only; a reviewer checks each
 - UAK-382 | 1797913746 | JoahanMorales | the task itself rewrites this test: counts that grew with every task are replaced by a check of each refusal one by one; a reviewer confirms nothing it protected is lost
+- UAK-480 | 1797931702 | JoahanMorales | two lines of Run.breaker now read a breaker verdict from the task own line instead of a word anywhere in stdout; no assertion removed; a reviewer checks it

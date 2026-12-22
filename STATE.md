@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797931621
+Updated: 1797931702
 AVAILABLE: (94; last 12) ... UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-478 UAK-479 UAK-481 UAK-482 UAK-483 UAK-484 UAK-330 
 CLAIMED: UAK-363 UAK-376 UAK-381 UAK-382 UAK-387 UAK-397 UAK-400 UAK-435 UAK-442 UAK-449 UAK-453 UAK-470 UAK-477 UAK-480 
 BLOCKED: -
@@ -33,11 +33,11 @@ UAK-480 | CLAIMED | kit-a122 | until 1797939684
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797928872 | UAK-363 | Map the three spellings to working kit commands | Why: Existing help already supplies the actual entry points.
 - 1797928896 | UAK-397 | Group diagnostics by path and preserve Git path bytes | Why: One path can have multiple absent revisions.
 - 1797928918 | UAK-435 | Keep agent limits in the Claude sources and regenerate all harnesses | Why: The other agent definitions are generated.
 - 1797928931 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797929545 | UAK-470 | Exclude existing credential files from copy-in and proposed diffs, even if Git ignores them | Why: A patch may reproduce a secret on its deleted lines, eve
+- 1797931702 | allow | JoahanMorales | test change: UAK-480 | Why: two lines of Run.breaker now read a breaker verdict from the task own line instead of a word anywhere in stdout; 
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
