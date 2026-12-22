@@ -77,7 +77,9 @@ tf_findings() {
         LC_ALL=C TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
           # At most 90 bytes of t, cut between two characters of UTF-8: the byte after the cut is not a continuation byte.
           function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
-          function trim(t) { gsub(/^[[:space:]]+|[[:space:]]+$/, "", t); return cut(t) }
+          # Without the blanks at both ends; those at the end are looked for in what is shown (a long run of blanks inside
+          # the line cost its square).
+          function trim(t,   c) { sub(/^[[:space:]]+/, "", t); c = cut(t); if (substr(t, length(c) + 1) !~ /[^[:space:]]/) sub(/[[:space:]]+$/, "", c); return c }
           BEGIN { def = ENVIRON["TF_DEF"]; as = ENVIRON["TF_ASSERT"]; sk = ENVIRON["TF_SKIP"]; mc = ENVIRON["TF_MOCKCALL"]; un = ENVIRON["TF_UNDER"]
                   nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
           # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
@@ -102,8 +104,9 @@ tf_findings() {
               jsx = (lg !~ /^[cm]?ts$/); lg = "js"; far = jsx ? "`|/[*]|<" : "`|/[*]|<[A-Za-z>/!]"; re = "[$]" brace; op = "[$][{]"
               # A name may be spelled with an escape (\u0065val is eval): a backslash-u in code turns the file.
               runw = "(^|[^A-Za-z0-9_$])(eval|Function|_compile|vm|Reflect)([^A-Za-z0-9_$]|$)"
-              runf = "[.]constructor|runIn[A-Za-z]*Context|\\\\u"
-              runl = "child_process|(exec|spawn|fork)[A-Za-z]*[[:space:]]*[(]"
+              runf = "[.]constructor|\\\\u"
+              # Two more are in runs(): runIn…Context, and a call of a name that holds exec, spawn or fork.
+              runl = "child_process"
             }
             else if (lg == "py") {
               far = "\"\"\"|\047\047\047"; re = "^[{]([^{}\047\"`#]" str ")*[}]"; op = "[{]"
@@ -144,6 +147,11 @@ tf_findings() {
               t = wd; gsub(/[ -~\t]/, "", t)
               if (t != "") return 2
             }
+            if (lg == "js" && wd ~ /runIn/) {
+              # runIn[A-Za-z]*Context, each name read once: asked as one pattern, a line of "runInrunIn…" costs its square.
+              t = wd; gsub(/Context/, "\001", t); gsub(/runIn[A-Za-z]*/, "\002", t)
+              if (t ~ /\002\001/) return 2
+            }
             if (lg == "js" && wd ~ /set(Timeout|Interval)/) {
               # A timer runs a string it is given. Not a run: the call whose first argument is a function written there
               # (`function`, or an arrow after a name or after parentheses that hold none); any other use of the word is.
@@ -160,18 +168,27 @@ tf_findings() {
               # (bash -c, python3 -c, node -e, node -p, "$PY" -c), with a blank after the flag or glued to the quote, the
               # variable, the "=", the redirection, the backtick or the backslash that follows, unless the command
               # that takes the flag is one of the plain tools below. A flag that a line continuation cuts may be any of them.
-              # `set` is plain with options alone: its operands are a command once "$@" runs them. A comment is read here
-              # too (`# python3 -c x` turns the file: the safe side).
+              # `set` is plain with options alone, 200 bytes of them at most (they are read again at each flag): its operands
+              # are a command once "$@" runs them. A comment is read here too (`# python3 -c x` turns the file: the safe side).
+              # Out of reach: a run word or flag written with quotes ("eval"), a word cut by a line continuation, perl -E.
+              # A line over 4,000 bytes turns the file: each flag is read with what stands before it on the line, so
+              # one long line of flags would cost the square of its length.
+              if (length(raw) > 4000) return 2
               t = c; seen = ""
               while (match(t, /(^|[[:space:]])((-[A-Za-z0-9]*[cep]|--eval|--print)([[:space:]\047"$=<>`\\]|$)|--?[A-Za-z0-9]*\\$)/)) {
                 w = seen substr(t, 1, RSTART - 1); seen = seen substr(t, 1, RSTART + RLENGTH - 2); t = substr(t, RSTART + RLENGTH - 1)
                 sub(/.*[;&|(){}`]/, "", w); sub(/^[[:space:]]*((if|then|else|elif|while|until|do|!)[[:space:]]+)*/, "", w)
                 if (w !~ /^(grep|egrep|fgrep|sed|wc|head|tail|cut|tr|sort|uniq|test|[[]|[[][[]|cmp|ls|echo|printf|mkdir|cp|read)([[:space:]]|$)/ &&
-                    w !~ /^set([[:space:]]+[-+]([A-Za-z]*o[[:space:]]+[a-z]+|[A-Za-z]+))*[[:space:]]*$/) return 2
+                    (length(w) > 200 || w !~ /^set([[:space:]]+[-+]([A-Za-z]*o[[:space:]]+[a-z]+|[A-Za-z]+))*[[:space:]]*$/)) return 2
               }
             }
             # A doctest runs what follows the prompt in a docstring.
             if (lg == "py" && raw ~ />>>/) return 1
+            if (lg == "js" && c ~ /exec|spawn|fork/) {
+              # (exec|spawn|fork)[A-Za-z]*[[:space:]]*[(], each name read once, for the same reason.
+              t = c; gsub(/(exec|spawn|fork)[A-Za-z]*/, "\002", t)
+              if (t ~ /\002[[:space:]]*[(]/) return 1
+            }
             return (runl != "" && c ~ runl) ? 1 : 0
           }
           # In JSX-capable files: is the "<" after t an operator for certain? Only after "]" or a name that is no keyword.
