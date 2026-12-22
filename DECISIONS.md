@@ -473,3 +473,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797963534 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797963556 | UAK-436 | Match the prose to the dispatcher block, wt subcommands and up translation set. | Why: Documentation must stay aligned with the supported flags and session-name rules.
 - 1797963568 | UAK-386 | Use the generator and the latest successful job logs, including retries. Keep other timing files unchanged. | Why: The previous entries missed the observed maxima. The new Windows plan fits the margin by two seconds.
+- 1797963583 | UAK-484 | Keep test_critic_after_base_merge unchanged while none of the three green matrices contains it. Recheck after main finishes. | Why: No timing may be invented. This test was added after the latest green main run.
