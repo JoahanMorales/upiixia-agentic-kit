@@ -48,6 +48,10 @@ def project(tmp, name, files, remote=None, hook=None, extra=None):
     folder = Path(tmp) / name
     folder.mkdir(parents=True)
     git(folder, "init", "-q", "-b", "main")
+    # UAK-477: Git starts its own maintenance after a commit, detached where it can; a copy of the fixture (twin_of)
+    # then listed a lock file that was gone before it was read. No process of Git's is left working in the fixture.
+    for key, value in (("gc.auto", "0"), ("maintenance.auto", "false"), ("gc.autoDetach", "false")):
+        git(folder, "config", key, value)
     put(folder, {"README.md": "# %s\n" % name})
     git(folder, "add", "-A")
     git(folder, "commit", "-q", "-m", "one")
@@ -467,8 +471,27 @@ def stale(folder):
 
 
 def twin_of(folder):
+    """A copy of the fixture, for the plain Git commands that prove it hostile. UAK-477: Git's own lock files (`*.lock`
+    in a git dir) are left out, and a file of a git dir that is gone between the listing and the copy is not an error
+    (Git removes its temporary files when it likes); every other copy error still fails the case."""
     twin = Path(str(folder) + "-twin")
-    shutil.copytree(str(folder), str(twin), symlinks=True)
+
+    def in_git_dir(path):
+        return ".git" in os.path.relpath(path, str(folder)).split(os.sep)
+
+    def no_locks(here, names):
+        return [name for name in names if name.endswith(".lock")] if in_git_dir(here) else []
+
+    def copy(source, target):
+        try:
+            return shutil.copy2(source, target)
+        except FileNotFoundError as gone:  # the error names the file it missed; where it names none, look again
+            missed = gone.filename == source if gone.filename is not None else not os.path.lexists(source)
+            if not missed or not in_git_dir(source):
+                raise
+            return target
+
+    shutil.copytree(str(folder), str(twin), symlinks=True, ignore=no_locks, copy_function=copy)
     return twin
 
 
