@@ -8,6 +8,8 @@
 # the kit's version is written as <file>.uak-new for you to merge. A file that is an earlier kit version nobody
 # edited (its hash is in .uak/settings/known-files.txt) is simply updated.
 # --update replaces only the engine (.uak/bin, docs, modes, templates, settings, stacks) and keeps PROJECT.md, TASKS.md and OWNERS.md.
+# It ends with the new kit's checks on the project (Kit smoke, Kit syntax, Design lint: they read, change nothing and call no network);
+# --no-check skips them. With --adopt and no --update, --no-check is the adoption's: it skips the project's own check.
 # A light install (UAK-127): the kit's own protocol tests (.uak/tests, 111 files) stay in the kit's repository (--with-tests
 # installs them) and the skill library is not copied: only the skills the mode, stack and --skills ask for are placed, and
 # `uak skill add NAME` brings one more. --update removes the kit's test and library files it recognizes by hash; yours stay.
@@ -38,6 +40,119 @@ run_wizard() { # TARGET [--no-open]: replaces this process on success
   done
   return 2
 }
+# uak-region:begin update-preview
+# The checks that end an --update (UAK-462). The new engine is in place: what would the project's CI say of it? Seen
+# (2026-12-16): a project updated from 5.4.2 to 5.8.0 and its main went red at once (DESIGN_LINT_FAIL 8 finding(s) in 5
+# file(s)); another failed 21 times in one evening at "Kit syntax". Three steps run in the project, from the engine just
+# placed, each for at most 300 s: the syntax list and the secret scan of .uak/bin/smoke ("Kit smoke"), the Kit syntax step of
+# .github/workflows/uak.yml, and design-lint. The project's own product command (.uak/bin/smoke-project) is never run here:
+# it can write into the project, use the network and take minutes. The steps only read: what they write goes to a
+# temporary folder, removed at the end and when the installer is stopped. Nothing is committed or reverted and the
+# update's exit code does not change. The two lists below are the kit's own (test_update_preview compares them).
+# The block stands before the block `adopt`, which calls it too, and uses nothing defined after it.
+# No network call: the secret scan reads the exceptions recorded on the claims branch of the project's remote when it has
+# a finding (`git fetch URL refs/heads/claims`: an ssh or https call to the team's forge, a passphrase prompt on the
+# terminal). Here it is given `--decisions /dev/null`, its own option for "the decisions are in this file": no fetch, no
+# exception read, on every system. So a finding a human already allowed on claims is listed here although the project's
+# CI (the same scan after a checkout, with the fetch) passes it: the output says so wherever the scan found something.
+uc_say() { printf '%s\n' "$*"; }
+uc_kill() { # uc_kill PID: stop a step and every program it started (its process group), or its shell alone where there is no group
+  [ -n "$1" ] || return 0
+  if [ -n "$uc_grp" ]; then kill -- "-$1" 2>/dev/null || kill "$1" 2>/dev/null || true
+  else kill "$1" 2>/dev/null || true; fi
+}
+uc_stop() { # the installer is stopped while a step runs: the step too, and nothing of it stays
+  uc_kill "$uc_pid"; uc_kill "$uc_dog"
+  rm -rf "$uc_tmp"
+  exit 143
+}
+uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded; say what a failure shows
+  : > "$uc_tmp/out"; rm -f "$uc_tmp/late"
+  # set -m for the two launches only: each background job is then a process group of its own (bash 3.2, macOS, Linux), so
+  # the bound and a stop end the step with what it started (a scan's git, a sleep), not its shell alone.
+  [ -z "$uc_grp" ] || set -m
+  # GIT_OPTIONAL_LOCKS=0: a `git status` of a step never refreshes .git/index. PYTHONDONTWRITEBYTECODE=1: a Python a step runs never leaves __pycache__ in the project. No step needs either today (kept: the steps are the engine's, and change).
+  (cd "$uc_dir" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 exec bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
+  uc_pid=$!
+  # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over.
+  (_i=0; while [ "$_i" -lt "$uc_n" ] && kill -0 "$uc_pid" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
+   if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; uc_kill "$uc_pid"; fi) > /dev/null 2>&1 < /dev/null &
+  uc_dog=$!
+  [ -z "$uc_grp" ] || set +m
+  wait "$uc_pid" 2>/dev/null && uc_rc=0 || uc_rc=$?
+  uc_pid=
+  uc_kill "$uc_dog"; wait "$uc_dog" 2>/dev/null || true; uc_dog=
+  if [ -e "$uc_tmp/late" ]; then
+    uc_late=yes
+    uc_say "UPDATE CHECK: $1 did not end in $uc_n s and was stopped, so it is not known whether the project's CI would fail there. By hand: $2"
+  elif [ "$uc_rc" != 0 ]; then
+    uc_failed=yes
+    uc_say "UPDATE CHECK: the project's CI would fail at $1"
+    tr -d '\r' < "$uc_tmp/out" | grep -v '^[[:space:]]*$' > "$uc_tmp/lines" || true
+    sed -n '1,5p' "$uc_tmp/lines" > "$uc_tmp/first"
+    # A line as shown: no control byte reaches the terminal raw, and at most 300 characters of it (the cut is said).
+    while IFS= read -r _l; do
+      _c=; [ "${#_l}" -le 300 ] || { _l=${_l:0:300}; _c=" [cut at 300 characters]"; }
+      uc_say "    $(printf '%s' "$_l" | tr '\001-\037\177' '?')$_c"
+    done < "$uc_tmp/first"
+    _n=$(wc -l < "$uc_tmp/lines" | tr -d ' ')
+    if [ "$_n" -eq 0 ]; then uc_say "    (it printed nothing and ended with exit code $uc_rc: $2)"
+    elif [ "$_n" -eq 6 ]; then uc_say "    (1 more line: $2)"
+    elif [ "$_n" -gt 6 ]; then uc_say "    ($((_n - 5)) more lines: $2)"; fi
+    ! grep -q '^SECRET_SCAN_FAILED' "$uc_tmp/lines" ||
+      uc_say "    (the update makes no network call, so the exceptions recorded on the claims branch were not read: a finding a human already allowed there is listed too, and the project's CI does not fail on that one)"
+  else
+    uc_ok="${uc_ok:+$uc_ok, }$1"
+  fi
+}
+update_check() { # update_check DIR
+  uc_dir=$1
+  # At most 6 digits: a longer number is one the shell cannot count to (`[ 0 -lt 99999999999999999999 ]` is an error, and
+  # every step was "stopped" before it ran).
+  uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
+  case "$uc_n" in ''|*[!0-9]*|0*|???????*) uc_n=300;; esac
+  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=
+  # Git Bash: no process group is asked for (`set -m` and a kill of a group are not the same thing for a native git.exe
+  # there): the step's shell alone is stopped, as before, and a program it started ends by itself.
+  case "$(uname -s 2>/dev/null)" in MINGW*|MSYS*|CYGWIN*) uc_grp=;; *) uc_grp=yes;; esac
+  uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
+    uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
+  trap uc_stop INT TERM HUP
+  cat > "$uc_tmp/smoke.sh" <<'UAK_UPDATE_CHECK'
+  set -eu
+  for script in .uak/bin/uak .uak/bin/uak-coordination .uak/bin/guard .uak/bin/doctor .uak/bin/graph .uak/bin/loop .uak/bin/board .uak/bin/stats .uak/bin/up .uak/bin/demo .uak/bin/policy .uak/bin/secret-scan .uak/bin/wt .uak/bin/q .uak/bin/hook .uak/bin/tokens .uak/bin/map .uak/bin/cap .uak/bin/clock .uak/bin/skill .uak/bin/lib/*.sh .githooks/pre-commit; do
+    [ ! -f "$script" ] || bash -n "$script"
+  done
+  bash .uak/bin/secret-scan --tracked --decisions /dev/null
+UAK_UPDATE_CHECK
+  cat > "$uc_tmp/syntax.sh" <<'UAK_UPDATE_CHECK'
+  set -e
+  for f in .uak/bin/* .uak/bin/lib/*.sh; do
+    [ -f "$f" ] || continue
+    case "$f" in *.sh) bash -n "$f"; continue;; esac
+    if head -n 1 "$f" | grep -qE '^#!.*(bash|/sh|[[:space:]]sh)([[:space:]]|$)'; then bash -n "$f"; fi
+  done
+  # python3 can be the Windows Store alias (it exits 49): try python too.
+  for py in python3 python; do "$py" -c 'import sys' 2>/dev/null && break; done
+  "$py" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' .uak/bin/uak-mcp
+UAK_UPDATE_CHECK
+  uc_step "Kit smoke" "bash .uak/bin/smoke" "$uc_tmp/smoke.sh"
+  uc_step "Kit syntax" "the step Kit syntax of .github/workflows/uak.yml" "$uc_tmp/syntax.sh"
+  uc_step "Design lint" "bash .uak/bin/design-lint" .uak/bin/design-lint
+  trap - INT TERM HUP
+  rm -rf "$uc_tmp"
+  if [ -n "$uc_failed" ]; then
+    uc_say "  These are the new kit's checks on this project as the update left it (nothing was committed or reverted): fix them in the same pull request as the update."
+  elif [ -z "$uc_late" ]; then
+    uc_say "UPDATE CHECK: PASS ($uc_ok)"
+  fi
+  uc_say "  The product smoke was not run (it runs this project's own command, which can write files and take minutes). To run it: bash .uak/bin/smoke"
+}
+update_checks() { # update_checks DIR on|off: the end of every --update, plain or of an adopted project
+  if [ "$2" = on ]; then update_check "$1"
+  else uc_say "UPDATE CHECK: not run (--no-check). By hand, before the update is committed: bash .uak/bin/smoke && bash .uak/bin/design-lint"; fi
+}
+# uak-region:end update-preview
 # uak-region:begin adopt
 # Adoption (UAK-335): `--adopt` installs marathon into a project that already exists and changes no file that was there;
 # lib/adopt.sh does it in a clone of HEAD and copies back only new files. `--update` of a project with .uak/ADOPTED goes the
@@ -55,6 +170,43 @@ for a in "$@"; do
 done
 if [ -z "$adopt_go" ] && [ -n "$adopt_up" ] && [ -z "${UAK_ADOPT_INNER:-}" ] && [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && [ ! -L "$adopt_tg/.uak/ADOPTED" ]; then
   adopt_go=yes; set -- --adopt "$@"
+fi
+# An update of an adopted project ends with the same checks as a plain one (UAK-462), so there lib/adopt.sh is called, not
+# exec'd: its exit code is the installer's, and a failed or refused update gets no check. `--no-check` is the installer's
+# option in an update (skip those checks) and is not handed on: inside lib/adopt.sh the same word means "skip the project's
+# own check", which belongs to an adoption. It runs in the background so that a stop reaches it at once (a shell runs its
+# trap only after a foreground command ends): TERM and INT are passed on as TERM (a background command ignores INT;
+# lib/adopt.sh ends the same way on both), HUP as HUP. A first adoption, and --help, are lib/adopt.sh's alone, as before.
+if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
+  adopt_nc= adopt_skip=
+  for a in "$@"; do
+    shift
+    if [ -n "$adopt_skip" ]; then adopt_skip=; set -- "$@" "$a"; continue; fi
+    case "$a" in
+      --no-check) adopt_nc=yes; continue;;
+      -h|--help) adopt_up=;;
+      --mode|--stack|--skills|--harness|--pilot) adopt_skip=yes;;
+    esac
+    set -- "$@" "$a"
+  done
+fi
+if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
+  adopt_pid=
+  trap '[ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' INT TERM
+  trap '[ -z "$adopt_pid" ] || kill -HUP "$adopt_pid" 2>/dev/null || true' HUP
+  bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
+  adopt_pid=$!
+  adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?
+  # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code
+  while kill -0 "$adopt_pid" 2>/dev/null; do adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?; done
+  trap - INT TERM HUP
+  [ "$adopt_rc" = 0 ] || exit "$adopt_rc"
+  if [ -n "$adopt_tg" ] && [ -f "$adopt_tg/.uak/ADOPTED" ] && adopt_dir=$(cd "$adopt_tg" 2>/dev/null && pwd); then
+    update_checks "$adopt_dir" "$([ -n "$adopt_nc" ] && printf off || printf on)"
+  else
+    uc_say "UPDATE CHECK: not run (the project's folder could not be told from the arguments). By hand, in the project, before the update is committed: bash .uak/bin/smoke && bash .uak/bin/design-lint"
+  fi
+  exit 0
 fi
 [ -z "$adopt_go" ] || exec bash "$kit/.uak/bin/lib/adopt.sh" "$@"
 # uak-region:end adopt
@@ -86,7 +238,7 @@ while [ "$#" -gt 0 ]; do
     --terminal) case "$choice" in browser) printf '%s\n' '--wizard and --terminal answer the same question: use one' >&2; exit 2;; esac; choice=terminal; shift;;
     --no-open) no_open=--no-open; shift;;
     --harness) harness=${2:-}; shift 2;;
-    -h|--help) sed -n '2,20p' "$0"; exit 0;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0;;
     -*) printf 'Unknown option: %s\n' "$1" >&2; exit 2;;
     *) target=$1; shift;;
   esac
@@ -737,90 +889,8 @@ MCP server: $mcp. $( [ "$mcp" = on ] && echo "Claude Code asks once to approve '
 Black box: $blackbox. Agents record kit problems in claims:blackbox/ so the kit can be fixed
 (no code, paths or identities). Turn off any time: 'Blackbox: off' in .uak/PROJECT.md.
 EOF
-# uak-region:begin update-preview
-# The checks that end an --update (UAK-462). The new engine is in place: what would the project's CI say of it? Seen
-# (2026-12-16): a project updated from 5.4.2 to 5.8.0 and its main went red at once (DESIGN_LINT_FAIL 8 finding(s) in 5
-# file(s)); another failed 21 times in one evening at "Kit syntax". Three steps run in the project, from the engine just
-# placed, each for at most 300 s: the syntax list and the secret scan of .uak/bin/smoke ("Kit smoke"), the Kit syntax step of
-# .github/workflows/uak.yml, and design-lint. The project's own product command (.uak/bin/smoke-project) is never run here:
-# it can write into the project, use the network and take minutes. The steps only read: what they write goes to a
-# temporary folder, removed at the end and when the installer is stopped. Nothing is committed or reverted and the
-# update's exit code does not change. The two lists below are the kit's own (test_update_preview compares them).
-uc_stop() { # the installer is stopped while a step runs: the step too, and nothing of it stays
-  [ -z "$uc_pid" ] || kill "$uc_pid" 2>/dev/null || true
-  [ -z "$uc_dog" ] || kill "$uc_dog" 2>/dev/null || true
-  rm -rf "$uc_tmp"
-  exit 143
-}
-uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded; say what a failure shows
-  : > "$uc_tmp/out"; rm -f "$uc_tmp/late"
-  (cd "$target" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 exec bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
-  uc_pid=$!
-  # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over.
-  (_i=0; while [ "$_i" -lt "$uc_n" ] && kill -0 "$uc_pid" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
-   if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; kill "$uc_pid" 2>/dev/null; fi) > /dev/null 2>&1 < /dev/null &
-  uc_dog=$!
-  wait "$uc_pid" 2>/dev/null && uc_rc=0 || uc_rc=$?
-  uc_pid=
-  kill "$uc_dog" 2>/dev/null || true; wait "$uc_dog" 2>/dev/null || true; uc_dog=
-  if [ -e "$uc_tmp/late" ]; then
-    uc_late=yes
-    say "UPDATE CHECK: $1 did not end in $uc_n s and was stopped, so it is not known whether the project's CI would fail there. By hand: $2"
-  elif [ "$uc_rc" != 0 ]; then
-    uc_failed=yes
-    say "UPDATE CHECK: the project's CI would fail at $1"
-    tr -d '\r' < "$uc_tmp/out" | grep -v '^[[:space:]]*$' > "$uc_tmp/lines" || true
-    sed -n '1,5p' "$uc_tmp/lines" > "$uc_tmp/first"
-    while IFS= read -r _l; do say "    $(clean "$_l")"; done < "$uc_tmp/first"
-    _n=$(wc -l < "$uc_tmp/lines" | tr -d ' ')
-    if [ "$_n" -eq 0 ]; then say "    (it printed nothing and ended with exit code $uc_rc: $2)"
-    elif [ "$_n" -eq 6 ]; then say "    (1 more line: $2)"
-    elif [ "$_n" -gt 6 ]; then say "    ($((_n - 5)) more lines: $2)"; fi
-  else
-    uc_ok="${uc_ok:+$uc_ok, }$1"
-  fi
-}
-update_check() {
-  uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
-  case "$uc_n" in ''|*[!0-9]*|0*) uc_n=300;; esac
-  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=
-  uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
-    say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
-  trap uc_stop INT TERM HUP
-  cat > "$uc_tmp/smoke.sh" <<'UAK_UPDATE_CHECK'
-  set -eu
-  for script in .uak/bin/uak .uak/bin/uak-coordination .uak/bin/guard .uak/bin/doctor .uak/bin/graph .uak/bin/loop .uak/bin/board .uak/bin/stats .uak/bin/up .uak/bin/demo .uak/bin/policy .uak/bin/secret-scan .uak/bin/wt .uak/bin/q .uak/bin/hook .uak/bin/tokens .uak/bin/map .uak/bin/cap .uak/bin/clock .uak/bin/skill .uak/bin/lib/*.sh .githooks/pre-commit; do
-    [ ! -f "$script" ] || bash -n "$script"
-  done
-  bash .uak/bin/secret-scan --tracked
-UAK_UPDATE_CHECK
-  cat > "$uc_tmp/syntax.sh" <<'UAK_UPDATE_CHECK'
-  set -e
-  for f in .uak/bin/* .uak/bin/lib/*.sh; do
-    [ -f "$f" ] || continue
-    case "$f" in *.sh) bash -n "$f"; continue;; esac
-    if head -n 1 "$f" | grep -qE '^#!.*(bash|/sh|[[:space:]]sh)([[:space:]]|$)'; then bash -n "$f"; fi
-  done
-  # python3 can be the Windows Store alias (it exits 49): try python too.
-  for py in python3 python; do "$py" -c 'import sys' 2>/dev/null && break; done
-  "$py" -c 'import ast, sys; ast.parse(open(sys.argv[1], encoding="utf-8").read())' .uak/bin/uak-mcp
-UAK_UPDATE_CHECK
-  uc_step "Kit smoke" "bash .uak/bin/smoke" "$uc_tmp/smoke.sh"
-  uc_step "Kit syntax" "the step Kit syntax of .github/workflows/uak.yml" "$uc_tmp/syntax.sh"
-  uc_step "Design lint" "bash .uak/bin/design-lint" .uak/bin/design-lint
-  trap - INT TERM HUP
-  rm -rf "$uc_tmp"
-  if [ -n "$uc_failed" ]; then
-    say "  These are the new kit's checks on this project as the update left it (nothing was committed or reverted): fix them in the same pull request as the update."
-  elif [ -z "$uc_late" ]; then
-    say "UPDATE CHECK: PASS ($uc_ok)"
-  fi
-  say "  The product smoke was not run (it runs this project's own command, which can write files and take minutes). To run it: bash .uak/bin/smoke"
-}
-# uak-region:end update-preview
 if [ "$update" = yes ] && [ -z "${UAK_ADOPT_INNER:-}" ]; then   # inside an adoption's clone this run is a step of lib/adopt.sh
-  if [ "$check" = on ]; then update_check
-  else say "UPDATE CHECK: not run (--no-check). By hand, before the update is committed: bash .uak/bin/smoke && bash .uak/bin/design-lint"; fi
+  update_checks "$target" "$check"
 fi
 
 # How to continue (UAK-161): in the browser (the wizard) or here in the terminal. Both read the project's own files, so a
