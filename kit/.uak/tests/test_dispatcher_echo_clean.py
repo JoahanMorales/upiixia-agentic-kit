@@ -274,24 +274,28 @@ def many_skipped_lines_are_counted(f):
     worktree (8,000 lines: over 45 s). The first five are said, the rest are counted: time and output are bounded."""
     env_file = f.worktrees[0] / ".uak-env"
     before = env_file.read_bytes() if env_file.exists() else None
-    said = b"uak: .uak-env line UAK_AGENT skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n"
+    line_of = "uak: .uak-env line %s skipped: its value has a character other than A-Z a-z 0-9 _ . - (value not shown)\n"
     more = "uak: … and %d more line%s of .uak-env skipped\n"
     refusal = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak log ..."
     early, late = "bash .uak/bin/uak version", "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x"
     seen = []
     try:
         for n in (5, 6, 8000):
-            want = said * min(n, 5) + ((more % (n - 5, "" if n == 6 else "s")).encode() if n > 5 else b"")
-            # Good lines, empty values and other keys between the bad ones are not counted.
-            env_file.write_bytes(b"UAK_SESSION=\nOTHER=a b\nUAK_AGENT_HUMAN=hum-9\n" + b"UAK_AGENT=a b\n" * (n - 1) + b"UAK_PORT=a b\nUAK_AGENT=a b")
             for line in (early, late, "export UAK_AGENT=; bash .uak/bin/uak --json log HACK-001 x"):
+                # With no identity the refusal's own sentence (core.sh identity) reads the file again: it started three
+                # processes for each UAK_AGENT line (8,000 lines: a minute on origin/main), so the late rows hold that too.
+                key = b"UAK_AGENT"
+                said = (line_of % key.decode()).encode()
+                want = said * min(n, 5) + ((more % (n - 5, "" if n == 6 else "s")).encode() if n > 5 else b"")
+                # Good lines, empty values and other keys between the bad ones are not counted.
+                env_file.write_bytes(b"UAK_SESSION=\nOTHER=a b\nUAK_AGENT_HUMAN=hum-9\n" + (key + b"=a b\n") * (n - 1) + b"UAK_PORT=a b\n" + key + b"=a b")
                 took = None
                 for _ in range(3):  # the time of the best of three runs: a loaded machine is not the reader's cost
                     forget(f)
                     start = time.time()
                     out = sh(f, line)
                     took = min(took or 999, time.time() - start)
-                    if took < 2:
+                    if took < 2 or took > 10:  # over 10 s is the stall itself, not the load
                         break
                 err = out.stderr
                 if "--json" in line:
@@ -310,12 +314,13 @@ def many_skipped_lines_are_counted(f):
         # A line with no newline at its end and a CRLF line count like any other; exactly five is five and no count.
         env_file.write_bytes(b"UAK_AGENT=a b\r\n" * 5 + b"UAK_TASK=c d\r\nUAK_SESSION=e f")
         out = sh(f, early)
-        expect(out.stderr == said * 5 + (more % (2, "s")).encode(), "CRLF, mixed keys: %r" % out.stderr[-300:])
+        expect(out.stderr == (line_of % "UAK_AGENT").encode() * 5 + (more % (2, "s")).encode(), "CRLF, mixed keys: %r" % out.stderr[-300:])
         if os.name != "nt":
             # 5 MB of bad lines (about 375,000): read once, in a time that grows with the file and not with its square, and
             # said in the same six lines. (origin/main reads it in 6.3 s on the slow machine this was measured on.)
             n = 5 * 1024 * 1024 // 14
             env_file.write_bytes(b"UAK_AGENT=a b\n" * n)
+            said = (line_of % "UAK_AGENT").encode()
             for line in (early, late):
                 forget(f)
                 start = time.time()
@@ -329,6 +334,41 @@ def many_skipped_lines_are_counted(f):
     finally:
         env_file.unlink() if before is None else env_file.write_bytes(before)
     return "seconds %s" % seen
+
+
+def no_identity_shows_the_last_agent_line(f):
+    """The No identity refusal shows the .uak-env UAK_AGENT value it did not take: the LAST such line, cleaned once (it was
+    cleaned line by line, three processes each). The sentence is origin/main's, byte for byte, for every shape of that line."""
+    env_file = f.worktrees[0] / ".uak-env"
+    before = env_file.read_bytes() if env_file.exists() else None
+    head = b"ERROR: No identity. Prefix the command with your agent name: UAK_AGENT=NAME bash .uak/bin/uak log ... This checkout's .uak-env names no usable agent ("
+    tail = b"; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line. A human: UAK_HUMAN=NAME.\n"
+    keep = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789 ._-"
+    shapes = [b"with a blank", b"a\x1b[31mRED\x07", b"Z" * 5000, b"x" * 40, b"y" * 41, b"", "José 日本".encode(), b"cr lf\r", b"-- $(touch %s) `id`" % MARK.encode()]
+    try:
+        for value in shapes:
+            # Earlier UAK_AGENT lines (bad, empty) and other keys do not show; the last line has no newline at its end.
+            env_file.write_bytes(b"UAK_AGENT=first one\nUAK_TASK=t t\nUAK_AGENT=\nUAK_AGENT=second one\r\nOTHER=UAK_AGENT=no\nUAK_AGENT=" + value)
+            forget(f)
+            out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
+            cleaned = bytes(b if b in keep else 63 for b in value.replace(b"\r", b""))
+            shown = b'its UAK_AGENT is "%s"' % cleaned if len(cleaned) <= 40 else b'its UAK_AGENT is "%s..." (cut at 40)' % cleaned[:40]
+            clean(out.stderr, 1500, "last line %r" % value[:20])
+            expect(out.returncode == 2 and out.stderr.startswith(head + shown + tail) and out.stderr.count(b"its UAK_AGENT is") == 1,
+                   "last line %r: %s %r" % (value[:20], out.returncode, out.stderr[:500]))
+        env_file.write_bytes(b"UAK_TASK=t t\nOTHER=UAK_AGENT=no\n# UAK_AGENT=x\n")
+        forget(f)
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
+        expect(out.stderr.startswith(head + b"it has no UAK_AGENT line" + tail), "no line: %r" % out.stderr[:500])
+        # A last line that is a usable name is the identity: no refusal names it.
+        env_file.write_bytes(b"UAK_AGENT=first one\nUAK_AGENT=clean-9\n")
+        forget(f)
+        out = sh(f, "export UAK_AGENT=; bash .uak/bin/uak log HACK-001 x")
+        expect(b"No identity" not in out.stderr and b"CONFLICT: HACK-001 has no active claim" in out.stderr, "a clean last line: %r" % out.stderr[:500])
+        expect(not (f.worktrees[0] / MARK).exists(), "a value was executed")
+    finally:
+        (env_file.exists() and env_file.unlink()) if before is None else env_file.write_bytes(before)
+    return "%d shapes" % len(shapes)
 
 
 def the_temp_folder_is_removed(f):
@@ -364,7 +404,7 @@ def the_temp_folder_is_removed(f):
 
 
 TESTS = [a_bad_id_is_shown_cleaned, a_skipped_uak_env_line_is_said, review_help_lists_the_causes,
-         many_skipped_lines_are_counted, the_temp_folder_is_removed]
+         many_skipped_lines_are_counted, no_identity_shows_the_last_agent_line, the_temp_folder_is_removed]
 
 
 def main():
