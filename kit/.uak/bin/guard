@@ -2655,18 +2655,36 @@ UAK_SEGMENTS
 # bash parsed the rule on every guard call). That file missing, unreadable or broken refuses such a command.
 # The first check (amend of 2026-12-22): the rule refuses only when the first part of a place (.ssh, .aws, .netrc, …:
 # the first part of each entry of gr_list, taken from the list here) stands in the text letter for letter, in any
-# case. So a command is cleared exactly when its text (check_bash's reading, quotes and backslashes read, and the text
-# as written) holds none of them: no word, program, character or length is looked at. gr_fp, the first parts found,
-# is all the rule reads words for. An entry is KIND:PATH:LABEL (d a folder, f a file, p /proc/…/environ, e .env).
+# case. So a command is cleared only when its text holds none of them: no word, program, character or length is
+# looked at. gr_fp, the first parts found, is all the rule reads words for. An entry is KIND:PATH:LABEL (d a folder,
+# f a file, p /proc/…/environ, e .env).
+# The first check errs toward the rule (amend of 2026-12-22 after the fifth review: `# don't` and, on the next line,
+# `cat ~/.n\etrc` was cleared; the apostrophe made check_bash's reading take the rest as quoted, so the backslash
+# stayed, and a shell read the file). The text it looks in is: check_bash's reading (quotes and backslashes read), the
+# text as sent, and the text as sent and as the rules read it (GR_CMD: where a quoted text of 3+ words was dropped
+# from the middle of a word, the rule reads the two halves joined) with every ' " and backslash deleted. And a text
+# that holds $' is never cleared (its escapes spell any letter): every first part goes to the rule.
+# Cost: nothing for a command with no quote and no backslash; else one ${x//…} up to SHORT characters and one tr past
+# it (always on bash 3.2, where ${x//…} costs matches x length; check_bash's reading already ran an awk there).
 guard_rule_credential_paths() {
-  local v=${ctw-$GR_RAW} e p gr_fp= gr_nc= gr_lib
+  local v=${ctw-$GR_RAW} e p gr_fp= gr_nc= gr_lib gr_all= gr_sq=
   local gr_list="d:.ssh:SSH_keys d:.aws:AWS_credentials d:.config/gcloud:Google_Cloud_credentials d:.config/gh:the_GitHub_CLI's_token f:.docker/config.json:Docker_registry_logins f:.kube/config:Kubernetes_credentials f:.npmrc:an_npm_token f:.pypirc:a_PyPI_token f:.netrc:logins_of_hosts f:.git-credentials:git's_stored_passwords_and_tokens f:.claude/.credentials.json:Claude_Code's_login f:.bash_history:a_shell_history f:.zsh_history:a_shell_history f:.zhistory:a_shell_history f:.sh_history:a_shell_history f:.local/share/fish/fish_history:a_shell_history f:.cargo/credentials.toml:a_Cargo_token d:.azure:Azure_credentials f:.vault-token:a_Vault_token d:.config/op:the_1Password_CLI's_configuration d:.gnupg:GnuPG_private_keys p:environ:the_environment_of_a_process e:.env:the_project's_secrets"
   [ "$v" = "$GR_RAW" ] || v=$v$NL$GR_RAW
+  gr_sq=$GR_RAW
+  [ "$GR_CMD" = "$GR_RAW" ] || gr_sq=$gr_sq$NL$GR_CMD
+  case $gr_sq in *[\"\'\\]*)
+    if [ "${#gr_sq}" -le "$SHORT" ]; then gr_sq=${gr_sq//[\"\'\\]/}   # kit-lint: ok (at most SHORT chars)
+    else gr_sq=$(printf '%s' "$gr_sq" | LC_ALL=C tr -d "\\\\\"'") || return 1   # (a rule that fails refuses)
+    fi
+    v=$v$NL$gr_sq;;
+  esac
+  case $GR_RAW in *"\$'"*) gr_all=1;; esac
   shopt -q nocasematch && gr_nc=1
   [ -n "$gr_nc" ] || shopt -s nocasematch
   for e in $gr_list; do
     p=${e#*:}; p=${p%%[:/]*}
     case " $gr_fp " in *" $p "*) continue;; esac
+    if [ -n "$gr_all" ]; then gr_fp="$gr_fp $p"; continue; fi
     case $v in *"$p"*) gr_fp="$gr_fp $p";; esac
   done
   [ -n "$gr_nc" ] || shopt -u nocasematch

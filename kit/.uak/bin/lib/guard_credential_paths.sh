@@ -54,16 +54,18 @@ gr_cp_phys() {
   [ "$gr_ph" != / ] || gr_ph=
   case $gr_ph in ''|"$gr_hv") ;; *) gr_cp_esc "$gr_ph"; gr_pp=$gr_e/;; esac
 }
-# $1 a segment's words → c1, its program: the first word that is no shell keyword or grouping word (if [ -f x ]; then
-# …: the program is [, not if), no assignment, and comes after sudo, env, timeout and the like; gr_ok when the segment
-# only tests, lists or makes: it prints nothing of a file.
+# $1 a segment's words → c1, its program: the first word that is no shell word a COMMAND follows (if then elif else
+# while until do ! {: in if [ -f x ]; then … the program is [, not if), no assignment, and comes after sudo, env,
+# timeout and the like; gr_ok when the segment only tests, lists or makes: it prints nothing of a file. After for,
+# select, function, coproc and case a NAME follows, so they are not skipped (they are the program, which does not
+# pass): round 5 skipped them and `for test in ~/.netrc; do cat "$test"; done` passed as test does.
 gr_cp_verb() {
   [ -n "${gr_fp+set}" ] || return 1
   local w= x=
   c1= gr_ok=
   for w in $1; do
     case $w in [A-Za-z_]*=*) continue;; esac
-    if [ -z "$x" ]; then case $w in if|then|elif|else|fi|while|until|do|done|'!'|'{'|'}'|case|in|esac|for|select|function|coproc) continue;; esac; fi   # kit-lint: ok (words looked for in the command, not run)
+    if [ -z "$x" ]; then case $w in if|then|elif|else|while|until|do|'!'|'{') continue;; esac; fi   # kit-lint: ok (words looked for in the command, not run)
     case ${w##*/} in sudo|doas|env|nice|nohup|time|command|exec|builtin|stdbuf|ionice|timeout) x=1; continue;; esac
     if [ -n "$x" ]; then case $w in -*|[0-9]*) continue;; esac; fi
     c1=${w##*/}; break
@@ -235,7 +237,7 @@ gr_credential_paths_full() {
   local gr_envs=' .env .env.local .env.production .env.prod .env.development .env.dev .env.staging .env.test '
   local gr_msg=", as does a path in a quoted commit message, pull request title or body, or uak msg"
   local gr_why= gr_pl= gr_ifs=$IFS gr_f=$- gr_e= gr_pd= gr_pw= gr_ph= gr_pp= gr_ok= gr_ls=1 gr_hv=${HOME:-} gr_hs= c1= W= gr_l= w= p= x= r= t= c= c0= j= ok= h=
-  local gr_y= gr_z= gr_seg= gr_mc=$GR_CMD gr_me=$GR_CMD gr_ch=
+  local gr_y= gr_z= gr_seg= gr_mc=$GR_CMD gr_me=$GR_CMD gr_ch= SEGS= rs= SW= SWN=
   local gr_homes=('[!A-Za-z0-9._~-]~*/' '$HOME/' '${HOME}/' '$USERPROFILE/' '${USERPROFILE}/' '%[Uu][Ss][Ee][Rr][Pp][Rr][Oo][Ff][Ii][Ll][Ee]%/' '/[Hh][Oo][Mm][Ee]/*/' '/[Uu][Ss][Ee][Rr][Ss]/*/' '/[Rr][Oo][Oo][Tt]/')
   gr_hv=${gr_hv//\\//}; gr_hv=${gr_hv%/}
   # The value of HOME, and on Windows its other spelling: Git Bash holds /d/x for D:/x (seen in CI run 51024755640:
@@ -430,6 +432,47 @@ gr_credential_paths_full() {
     done
   fi
   IFS=$gr_ifs
+  # 4. A piece whose quotes do not close (amend of 2026-12-22 after the fifth review). gr_words cuts the segments at
+  # ; | & ( ) < > and a new line wherever they stand, inside a quoted text too: the piece after such a cut starts
+  # inside a quote, so the word reader kept its backslashes as written (grep 'a;b' ~/.n\etrc passed) and its first
+  # word was taken for the program (cat 'a;test' ~/.netrc passed as test does). Each segment that holds a quote is
+  # read here once more: its quotes and backslashes deleted (x), and whether its quotes close (gr_z empty); when they
+  # do not, each of its words that holds a first part is read as any word, and no program passes. A place only
+  # mentioned in such a quoted text is refused too (echo 'a; ~/.netrc'): accepted, WHY.md. A piece that holds $' is
+  # also read by the guard's word reader as from inside each kind of quote (a ' and a " put before it), so that the
+  # escapes of a $'…' after the cut are read (grep 'a;b' ~/$'\056netrc'). Last, and only when nothing was found: the
+  # deadline of its loop is its own.
+  [ -n "$gr_why" ] || case $gr_mc in *[\"\']*)
+    bt_marks "$gr_mc"; rule_segments "$rs"
+    IFS=$NL
+    for gr_l in $SEGS; do
+      IFS=$gr_ifs
+      [ -z "$gr_why" ] || break
+      case $gr_l in *[\"\']*) ;; *) continue;; esac
+      r=$gr_l x= gr_z=
+      while [ -n "$r" ]; do
+        if [ "$SECONDS" -ge "$gr_dl" ]; then block "$gr_late"; fi
+        t=${r%%[\"\'\\]*}; x=$x$t; r=${r:${#t}}
+        [ -n "$r" ] || break
+        c=${r:0:1}; r=${r:1}
+        case $gr_z$c in
+          \\) case $r in [\"\'\\]*) r=${r:1};; esac;;
+          \'|\") gr_z=$c;;
+          \'\'|\"\") gr_z=;;
+          \"\\) case $r in [\"\\]*) r=${r:1};; esac;;
+        esac
+      done
+      [ -n "$gr_z" ] || continue
+      case $gr_l in *"\$'"*) shell_words "'$gr_l$NL\"$gr_l" 1 || block "$swfail"; x="$x $SW";; esac
+      for w in $x; do
+        ok=; for p in $gr_fp; do case $w in *"$p"*) ok=1; break;; esac; done
+        [ -n "$ok" ] || continue
+        gr_cp_word "$w"
+        [ -z "$gr_why" ] || break
+      done
+    done
+    IFS=$gr_ifs;;
+  esac
   [ -z "$gr_why" ] || block "$gr_why"
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
