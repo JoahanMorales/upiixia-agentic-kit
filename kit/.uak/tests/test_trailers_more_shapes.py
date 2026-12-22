@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
+import test_guard_ai_trailer as guard_test
 from test_commit_msg_trailers import (commit, head, import_commits, lib, project, push, put, raw, remote_ref, shown,
                                       terminal_safe, text)
 
@@ -90,7 +91,8 @@ CONTINUED = [
     ("Signed-off-by:\n " + TOOL_ADDR, "Signed-off-by: " + TOOL_ADDR),
     ("Co-developed-by:\n " + TOOL_ADDR, "Co-developed-by: " + TOOL_ADDR),
     ("Co-Authored-By: Helper\n <noreply@" + "anthropic.com>", K + "Helper <noreply@" + "anthropic.com>"),
-    ("Co-Authored-By:\n Claude\n <noreply@example.com>", K + "Claude <noreply@example.com>"),   # over three lines
+    ("Co-Authored-By:\n Helper\n <noreply@example.com>\n <noreply@" + "anthropic.com>", K + "Helper <noreply@example.com> <noreply@" + "anthropic.com>"),  # four lines
+    ("Co-Authored-By:\n Claude\n <noreply@example.com>", K + "Claude"),   # judged as soon as the lines read so far name a tool
     ("Co-Authored-By:\n Claude Opus 5.5 <pair@example.com>", K + "Claude Opus 5.5 <pair@example.com>"),
     ("Co-Authored-By:\n Cursor", K + "Cursor"),
     ("Co-Authored-By:\n\u00a0" + TOOL_ADDR, K + "\u00a0" + TOOL_ADDR),                          # the blank is an NBSP
@@ -239,6 +241,8 @@ def a_continued_trailer_is_read(r):
     expect(rc == 1 and said == "  line 3: " + AI + "\n", "refused alone, named once: %r" % said)
     rc, said = seen(r, K + "\n" + " x\n" * 30 + " " + TOOL_ADDR)
     expect(rc == 0, "a continuation is read for 20 lines, no further: rc %d %s" % (rc, said))
+    rc, said = seen(r, K + "\n " + "x" * 2100 + "\n " + TOOL_ADDR)
+    expect(rc == 0, "a continuation is read for 2000 bytes, no further: rc %d %s" % (rc, said[:200]))
     return held(r, "continued", CONTINUED, CONTINUED_PASS)
 
 
@@ -320,6 +324,15 @@ def an_annotated_tag_message_is_read(r):
     said = text(out)
     expect(out.returncode != 0 and "  tag both line 3: " + GEN + "Claude Code\n" in said and " line 3: " + AI + "\n" in said
            and "git tag -f both <new commit>" in said and "git tag -f -a both -m" in said, "the tag and its commit: " + said[-900:])
+    # A tag that names no commit (a tree) brings no commits: its message is read, and nothing else (HEAD holds an
+    # unpushed commit with the line here, which this push does not send).
+    tag(r, repo, "tree-ok", "a tree\n\nclean\n", "main^{tree}")
+    out = push(r, repo, "origin", "tree-ok")
+    expect(out.returncode == 0 and remote_ref(r, remote, "refs/tags/tree-ok"), "a clean tag of a tree passes: " + text(out)[-500:])
+    tag(r, repo, "tree-no", "a tree\n\n" + AI + "\n", "main^{tree}")
+    out = push(r, repo, "origin", "tree-no")
+    expect(out.returncode != 0 and "  tag tree-no line 3: " + AI + "\n" in text(out) and not remote_ref(r, remote, "refs/tags/tree-no"),
+           "a tag of a tree is read: " + text(out)[-500:])
     # A name that a shell would read as more than a word is not pasted into a command.
     tag(r, repo, "v9;x", "odd\n\n" + AI + "\n", "main")
     out = push(r, repo, "origin", "v9;x")
@@ -351,9 +364,9 @@ def the_shapes_are_read_wherever_a_message_is_written(r):
     for body, see in ((GEN + ROBOT + " Claude Code", None), ("Co-Authored-By:\n " + TOOL_ADDR, AI), (SECOND[0], None)):
         out = commit(r, repo, "p: one\n\n" + body + "\n", "--amend", change=False)
         expect(out.returncode != 0 and "line 3: " + (see or body) in text(out), "an amend: " + text(out)[-400:])
-        out = commit(r, repo, "p: two\n\nWhy: the parser.\n\n" + body + "\n\nMore of the body.\n\nSigned-off-by: Ana <ana@example.com>\n", change=False)
+        out = commit(r, repo, "p: two\n\nWhy: the parser.\n\n" + body + "\n\nMore of the body.\n\nSigned-off-by: Ana <ana@example.com>\n")
         expect(out.returncode != 0 and "line 5: " + (see or body) in text(out), "in the body: " + text(out)[-400:])
-        out = commit(r, repo, "p: three\n\nnotes\n---\n" + body + "\n", change=False)
+        out = commit(r, repo, "p: three\n\nnotes\n---\n" + body + "\n")
         expect(out.returncode != 0 and "line 5: " + (see or body) in text(out), "under a --- line: " + text(out)[-400:])
     expect(commit(r, repo, "p: side\n").returncode == 0, "commit")
     for i, (body, see) in enumerate(((GEN + ROBOT + " Claude Code", None), ("Co-Authored-By:\n " + TOOL_ADDR, AI))):
@@ -363,7 +376,24 @@ def the_shapes_are_read_wherever_a_message_is_written(r):
         sha = r.g(repo, "rev-parse", "--short", name).stdout.strip()
         expect(out.returncode != 0 and "  %s line 3: %s\n" % (sha, see or body) in text(out) and not remote_ref(r, remote, "refs/heads/" + name),
                "a merge commit: " + text(out)[-500:])
-    return "amend, body, --- line, merge commit"
+    # A trailer is continued inside its own message only: a key that ends one commit (no newline after it) and the
+    # indented subject of the commit before it are two messages.
+    import_commits(r, repo, "two", base, [" Claude\n", "p: the key ends the message\n\n" + K.strip()])
+    out = push(r, repo, "origin", "two")
+    expect(out.returncode == 0 and remote_ref(r, remote, "refs/heads/two"), "two commits are two messages: " + text(out)[-500:])
+    return "amend, body, --- line, merge commit, two commits"
+
+
+def the_guard_reads_the_same_shapes(r):
+    """The guard asks the same list before the commit exists: the three shapes are blocked in `git commit -m`, a person
+    at a tool's domain and a sentence pass (its refusal says "a sentence that mentions a tool passes")."""
+    d = guard_test.repo(r, "more-guard")
+    for body, want in ((CONTINUED[0][0], guard_test.BLOCK), (EMOJI[0], guard_test.BLOCK), (SECOND[0], guard_test.BLOCK),
+                       (PERSON_PASS[0], 0), (SENTENCE_PASS[0], 0)):
+        rc, err = guard_test.hook(r, d, 'git commit -m "fix: the parser" -m "%s"' % body)
+        said = err.decode("utf-8", "replace")
+        expect(rc == want and (not want or "names an AI tool" in said), "%r: rc %d, expected %d: %s" % (body, rc, want, said[-400:]))
+    return "3 blocked, 2 pass"
 
 
 def a_long_push_starts_no_more_processes(r):
@@ -411,7 +441,7 @@ def a_long_push_starts_no_more_processes(r):
 TESTS = [an_emoji_before_the_tool_is_read, a_continued_trailer_is_read, a_second_coauthor_on_one_line_is_read,
          a_person_at_a_tool_domain_passes, a_sentence_after_generated_passes, a_mention_is_not_the_line,
          an_annotated_tag_message_is_read, the_shapes_are_read_wherever_a_message_is_written,
-         a_long_push_starts_no_more_processes]
+         the_guard_reads_the_same_shapes, a_long_push_starts_no_more_processes]
 
 
 def main():

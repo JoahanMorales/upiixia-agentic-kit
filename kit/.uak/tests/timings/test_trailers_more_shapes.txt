@@ -1,3 +1,4 @@
-# estimate until a CI run measures it (2026-12-21): linux from the local run x 1.25; windows from the ratio of test_commit_msg_trailers (about 7 times linux)
-ci 40
-windows 150
+# estimate until a CI run measures it (2026-12-22): 8.1 s for the whole file on the loaded dev machine (x 1.25, rounded up: 11); macOS and Windows from
+# the ratios of test_commit_msg_trailers, which uses the same fixtures (macOS 2.4 times linux, Windows 6.8 times)
+ci 30
+windows 70
