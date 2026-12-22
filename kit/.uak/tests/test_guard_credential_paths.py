@@ -407,9 +407,56 @@ _MENTIONS = [(c, "allow") for c in [
     GIT + " " + COMMIT + " -m \"docs: never read ~/.netrc\"",
     GIT + " " + COMMIT + " -m \"a | b ~/.netrc\"",
     "uak msg kit-x \"~/.netrc\" > /dev/null",
-    "uak msg kit-x " + B + "' \"~/.netrc\"",
     "git add -A; git commit -m \"~/.netrc\"",
 ]]
+
+# The seventh review (2,170 rows, one gap): the reader of the messages followed shell syntax it did not know whole, so a
+# real read was taken for the text of a message. The shell joins a backslash and a new line BEFORE it reads $( , $' and
+# <<, and $[ in double quotes nests quotes. A message is let through only in a command that is, as a whole, of a closed
+# grammar (WHY.md). {m} is the message option of each program.
+MESSAGE_OPTIONS = [GIT + " " + COMMIT + " -m", "gh pr create --title x --body", "uak msg all"]
+JOIN = B + NL
+_SEVENTH_REVIEW = [
+    "{m} \"$" + JOIN + "(cat ~/.netrc)\"",
+    "echo $" + JOIN + "'" + B + "';{m} \"' ; cat ~/.netrc ; echo '\" ' " + B + "'",
+    "cat <" + JOIN + "<E" + NL + "{m} \"" + NL + "E" + NL + "cat ~/.netrc" + NL + "echo '\" ' " + B + "'",
+    "echo \"$[ '\";{m} ' ]\" ; cat ~/.netrc ; echo ' " + B + "'",
+]
+# One row (or more) for each thing the grammar leaves out, each beside a message that would pass without it, so that
+# taking one of them in turns its own row red.
+_NO_MESSAGE = [
+    # Outside quotes: a backslash, $, a backtick, <, #, a parenthesis, a brace, a square bracket, any other byte.
+    "echo a" + B + " b; {m} \"~/.netrc\"", "{m} " + JOIN + " \"~/.netrc\"", "{m} \"~/.netrc\"; echo $x", "echo ${x}; {m} \"~/.netrc\"",
+    "echo $HOME && {m} \"~/.netrc\"", "echo $?; {m} \"~/.netrc\"", "{m} \"~/.netrc\"; echo $'a'", "{m} \"~/.netrc\"; echo $\"a\"",
+    "echo `date`; {m} \"~/.netrc\"", "{m} \"~/.netrc\" < in.txt", "{m} \"~/.netrc\" <<E" + NL + "a" + NL + "E", "{m} \"~/.netrc\" <<< a",
+    "{m} \"~/.netrc\" # a", "echo a#b; {m} \"~/.netrc\"", "# it is" + NL + "{m} \"~/.netrc\"",
+    "(cd x); {m} \"~/.netrc\"", "{m} \"~/.netrc\" && { ls; }", "{m} \"~/.netrc\"; ls {a,b}", "[ -f x ] && {m} \"~/.netrc\"",
+    "{m} \"~/.netrc\"; ls [ab]", "{m} \"~/.netrc\"\r", "echo a\r" + NL + "{m} \"~/.netrc\"", "{m} \"~/.netrc\"; echo a\x0bb",
+    "{m} \"~/.netrc\"; echo a\x01b", "{m} \"~/.netrc\"; ls ^a", "{m} \"~/.netrc\"; ls \u00f1",
+    # In double quotes: $ before anything but a name, $_ (the last word of the command before), a backslash before another
+    # character, a backtick.
+    "{m} \"~/.netrc $[1+1]\"", "{m} \"~/.netrc $5\"", "{m} \"~/.netrc $\"", "{m} \"~/.netrc $'a'\"", "{m} \"~/.netrc ${x:-a}\"",
+    "{m} \"~/.netrc ${#x}\"", "{m} \"~/.netrc $" + JOIN + "x\"", "{m} \"~/.netrc " + JOIN + "x\"", "{m} \"~/.netrc " + B + "n x\"",
+    "{m} \"~/.netrc `date`\"", "{m} \"$HOME/.netrc\"; cat \"$_\"", "{m} \"$HOME/.netrc\"; cat \"${_}\"",
+    # A quote that never closes.
+    "{m} \"~/.netrc\"; echo 'a", "{m} \"~/.netrc\"; echo \"a", "{m} '~/.netrc", "{m} \"~/.netrc", "{m} \"~/.netrc" + B + "\"",
+    # The words of the message again by the shell's history, or a command that gives the program's name another meaning:
+    # set and the like, a name read from a variable or a glob (touch ./hash; h?sh is the builtin hash).
+    "set -o history -o histexpand" + NL + "{m} \"$HOME/.netrc\"" + NL + "cat x!:3", "{m} \"$HOME/.netrc\"" + NL + "cat !!:3",
+    "setopt aliases" + NL + "{m} \"~/.netrc\"", "A=hash; \"$A\" -p /bin/cat uak; {m} \"$HOME/.netrc\"",
+    "X=1 time -p \"$A\" -p /bin/cat uak; {m} \"$HOME/.netrc\"", "touch ./hash; h?sh -p /bin/cat uak; {m} \"$HOME/.netrc\"",
+    "declare \"$o\" r=PATH; {m} \"$HOME/.netrc\"", "printf -v PATH x; {m} \"~/.netrc\"", "for PATH in x; do ls; done; {m} \"~/.netrc\"",
+]
+# What is written every day still passes.
+_MESSAGE_PASSES = [(c, "allow") for c in [
+    x.replace("{m}", m) for m in MESSAGE_OPTIONS for x in [
+        "{m} \"never read ~/.netrc or $HOME/.ssh/id_rsa\"", "{m} 'never read ~/.netrc or $HOME/.ssh/id_rsa'",
+        GIT + " add -A && {m} \"~/.netrc\"", "{m} '$HOME/.ssh/id_rsa' && " + GIT + " push", "{m} \"it's ~/.netrc, don't!\"",
+        "{m} \"la contrase\u00f1a est\u00e1 en ~/.netrc\"", "{m} \"a" + NL + NL + "- ~/.netrc" + NL + "- `x`\"".replace("`x`", "x"),
+        "{m} 'a" + NL + "- ~/.netrc (#12) $(x) `y` " + B + "n <<E'", "{m} \"fix (#12): ~/.netrc [x] {y} <z> | & ; << !\"",
+        "{m} \"" + B + "\"~/.netrc" + B + "\" " + B + "$x " + B + "`y" + B + "` " + B + B + " $x ${y}\"", "{m} \"~/.netrc\" 2>&1; echo 'yes!'"]
+] + [GIT + " " + COMMIT + " -m \"fix\" -m \"it names ~/.netrc\"", GIT + " " + COMMIT + " -m '~/.netrc' -m '$HOME/.ssh/id_rsa' && " + GIT + " push",
+     "gh pr create --title \"~/.netrc\" --body '`cat ~/.ssh/id_rsa` is refused (#3)' --head feat/x"]]
 
 # What the rule does not reach (amend of 2026-12-22, point 2; WHY.md, UAK-376): each row is answered as origin/main
 # answers it today (allowed), and is left to a later task. Most hold no first part of a place, or no home folder in
@@ -487,6 +534,19 @@ _NOT_PLAIN = [
     ("grep -rn \"cat ~/.ssh/id_rsa is refused\" docs/", "~/.ssh/"),
     ("UAK_AGENT=kit-x bash .uak/bin/uak learn \"~/.aws/credentials\"", "~/.aws/"),
     (GIT + " " + COMMIT + " -m \"a \"\"~/.netrc\"", "~/.netrc"),
+    # A message beside what its grammar leaves out (_NO_MESSAGE has each).
+    ("uak msg kit-x " + B + "' \"~/.netrc\"", "~/.netrc"), (GIT + " " + COMMIT + " -m \"~/.netrc\" && echo $x", "~/.netrc"),
+    # (2a) A ! that is not a word alone, the words that turn it into an earlier path (set -o histexpand), and those that
+    # change what a later ls runs.
+    ("set -o history -o histexpand" + NL + "ls ~/.netrc", "~/.netrc"), ("ls ~/.netrc" + NL + "cat !:1", "~/.netrc"),
+    ("ls ~/.netrc" + NL + "cat x!:1", "~/.netrc"), ("ls ~/.netrc; !!", "~/.netrc"), ("shopt -s expand_aliases; ls ~/.netrc", "~/.netrc"),
+    ("history -s x; ls ~/.netrc", "~/.netrc"), ("ls ~/.netrc; fc -s ls=cat", "~/.netrc"), ("setopt x; ls ~/.netrc", "~/.netrc"),
+    ("unsetopt x; ls ~/.netrc", "~/.netrc"), ("emulate zsh; ls ~/.netrc", "~/.netrc"), ("printf -v x y; ls ~/.netrc", "~/.netrc"),
+    ("printf -vx y; ls ~/.netrc", "~/.netrc"), ("command -v x; ls ~/.netrc", "~/.netrc"), ("builtin cd x; ls ~/.netrc", "~/.netrc"),
+    ("autoload ls; ls ~/.netrc", "~/.netrc"), ("declare -n r=PATH; r=x; ls ~/.netrc", "~/.netrc"),
+    ("typeset -gn r=PATH; r=x; ls ~/.netrc", "~/.netrc"), ("local -x -n r=PATH; r=x; ls ~/.netrc", "~/.netrc"),
+    ("for PATH in x; do ls ~/.netrc; done", "~/.netrc"), ("touch ./hash; h?sh -p /bin/cat ls; ls ~/.netrc", "~/.netrc"),
+    ("touch ./hash; if h*h -p /bin/cat ls; then ls ~/.netrc; fi", "~/.netrc"), ("touch ./-n; declare -? r=PATH; r=x; ls ~/.netrc", "~/.netrc"),
 ]
 # Real reads that passed before that amend (they were out of reach): the whole text is searched now.
 _NOW_IN_REACH = [
@@ -527,6 +587,7 @@ _PLAIN = [(c, "allow") for c in [
     "KEY=~/.ssh/id_rsa", "export KEY=~/.ssh/id_rsa", "export A=~/.netrc B=2", "declare K=$HOME/.kube/config",
     "readonly N='~/.netrc'", "export KUBECONFIG=~/.kube/config; kubectl get pods -n x", "ls ~/.ssh; cat ~/.ssh/config",
     "test -f ~/.netrc && " + GIT + " " + COMMIT + " -m 'docs: ~/.netrc'",
+    "declare -x A=1; ls ~/.ssh", "test -n x && ls ~/.ssh", "printf 'a-n' && ls ~/.ssh", "ls ~/.ssh && echo 'yes!'", "ls *.md; ls ~/.ssh",
 ]]
 
 # With the guard in the home folder, or under it: a relative path that starts with a place is read from the folder the
@@ -781,6 +842,7 @@ def credential_paths_are_refused_in_every_spelling(r):
     that names the place and the way out and repeats nothing of the command."""
     n = table(r, "refused", _REFUSED) + table(r, "sixth", _SIXTH_REVIEW) + table(r, "reach", _NOW_IN_REACH)
     n += table(r, "not-plain", _NOT_PLAIN)
+    n += table(r, "seventh", [(c.replace("{m}", m), "~/.netrc") for c in _SEVENTH_REVIEW for m in MESSAGE_OPTIONS])
     for name, sub, rows in (_SCENES[:2] if WINDOWS else _SCENES):
         d, home = scene(r, name, sub)
         # The value of HOME, as this test spells its folder. Not on Windows: Git Bash mounts the temp folder as /tmp, so
@@ -822,7 +884,40 @@ def public_keys_and_listings_pass(r):
 def mentions_in_prose_pass(r):
     """A quoted commit message, a message to another agent, a pull request's title or body: they only mention the paths,
     and pass."""
-    return "%d answers" % table(r, "mentions", _MENTIONS)
+    return "%d answers" % (table(r, "mentions", _MENTIONS) + table(r, "messages", _MESSAGE_PASSES))
+
+
+# The generated crossing: each of these at every position of a command that holds a message, alone and before a real read.
+CROSS_BREAKS = [JOIN, "$[", "<<", "#", "'", "\""]
+
+
+def a_message_passes_only_in_the_closed_grammar(r):
+    """Each thing the grammar leaves out, beside a message of each program: refused. And a backslash and a new line, $[,
+    <<, # and an open quote at every position around a message: refused wherever a shell could read it otherwise,
+    allowed where it is text of the message (<<, # and ' in double quotes; all but ' in single quotes). With a real
+    read after the message: always refused."""
+    if WINDOWS:
+        return "not on Windows (the same awk and the same text of the rule; its messages have rows of their own)"
+    g, d = batch_guard(r), repo(r, "t376-grammar-repo")
+    rows = [(c.replace("{m}", m), "block") for i, c in enumerate(_NO_MESSAGE) for m in MESSAGE_OPTIONS]
+    for q, ok in (("\"", ("<<", "#", "'")), ("'", (JOIN, "$[", "<<", "#", "\""))):
+        for i, m in enumerate(MESSAGE_OPTIONS):
+            for read in ("", " ; cat ~/.netrc"):
+                parts = ["ls", " ; ", m, " ", q, "a ", "~/.netrc", " b", q, " ; ", "ls", read]
+                rows.append(("".join(parts), "block" if read else "allow"))
+                for x in CROSS_BREAKS:
+                    for k in range(len(parts) + 1):
+                        inside = 5 <= k <= 8 and x in ok and not read
+                        if not (inside and k == 6 and x in ("$[", "#", "<<", JOIN)):   # (glued before ~ it is no home folder)
+                            rows.append(("".join(parts[:k]) + x + "".join(parts[k:]), "allow" if inside else "block"))
+    bad, total = [], 0
+    for path in ROW_PATHS:
+        for (c, want), a in zip(rows, batch(r, g, d, [c for c, _ in rows], path, ask="uak376_rule")):
+            total += 1
+            if verdict(*a) != want or (want == "block" and SAYS_CREDENTIAL not in a[2]):
+                bad.append("%r (%s): %s, want %s: %r" % (c, path, verdict(*a), want, a[2][-120:]))
+    expect(not bad, "%d of %d answers wrong:\n%s" % (len(bad), total, NL.join(bad[:60])))
+    return "%d answers" % total
 
 
 # Point 4 of the amend: programs that read the file, the six names that pass put everywhere else in the command, and the
@@ -1693,7 +1788,7 @@ def the_first_check_errs_toward_the_rule(r):
 
 TESTS = [credential_paths_are_refused_in_every_spelling, the_harmless_names_make_no_read_pass,
          a_credential_file_cannot_be_published_with_a_file_flag,
-         public_keys_and_listings_pass, mentions_in_prose_pass, out_of_reach_is_answered_as_on_main,
+         public_keys_and_listings_pass, mentions_in_prose_pass, a_message_passes_only_in_the_closed_grammar, out_of_reach_is_answered_as_on_main,
          the_list_holds_the_settings_deny_list, a_home_through_a_link_is_read_in_both_spellings,
          a_home_folder_with_a_space_or_an_accent, a_keyword_is_no_program_and_a_word_is_read_joined,
          the_first_check_errs_toward_the_rule,
