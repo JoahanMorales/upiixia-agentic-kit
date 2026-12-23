@@ -1,12 +1,12 @@
 # worklog/WL-1797952131-codex-mac-UAK-353-hack.tmg2Ko.md · UAK-353
 
 ## Live summary
-- Done: 0f6f3432a passed package smoke on macOS Python 3.12 with 292 result lines. The generated inventory was restored with matching hash. Draft #347 is open and verified.
+- Done: RED_OK at 61cd7a194: no Cursor warning. Three Verify cases passed on 0f6f3432a. Doctor warns once with .cursor, Codex-only output stays unchanged and the 15-line Cursor rule asks the agent to message the human. Attribution source and read date in WHY.md. Guard and commit-msg unchanged. Lint and region checks passed. macOS Python 3.12.15 smoke --package-only --jobs 1 exited 0, PACKAGE_PASS, generated inventory checked and restored. Actions 51195274899 and required ci passed. test_cursor_attribution measured 3.6 s Linux and 32.2 s Windows within the 10 and 55 s entries. · red at 61cd7a1: FAIL doctor_names_the_cursor_setting (Expected: one Cursor warning, got [])
 - Decision: Keep the draft open while Linux and Windows jobs run.
 - Why: The new test timing needs actual CI logs.
 - Failing: No local failure. Required ci is pending.
 - Commands: bash .uak/bin/smoke --package-only --jobs 1, gh run view 51195274899
-- Next: Check run 51195274899, measure test_cursor_attribution on both systems, document timing and request review from joahanmorales-11 when green.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/347; run .uak/bin/smoke
 
 ## History
 - 1797952131 | CLAIMED | codex-mac | claim; next: Check the official Cursor documentation and reproduce the missing doctor warning.; lessons shown #141,#124,#123,#27,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -14,3 +14,4 @@
 - 1797963120 | CLAIMED | codex-mac | heartbeat; lease until 1797977520 | Harness: codex | Model: gpt-6.3-astra
 - 1797972596 | CLAIMED | codex-mac | heartbeat; lease until 1797986996 | Harness: codex | Model: gpt-6.3-astra
 - 1797981439 | CLAIMED | codex-mac | checkpoint; next: Check run 51195274899, measure test_cursor_attribution on both systems, document timing and request review from joahanmorales-11 when green. | Harness: codex | Model: gpt-6.3-astra
+- 1797984407 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/347; evidence: RED_OK at 61cd7a194: no Cursor warning. Three Verify cases passed on 0f6f3432a. Doctor warns once with .cursor, Codex-only output stays unchanged and the 15-line Cursor rule asks the agent to message the human. Attribution source and read date in WHY.md. Guard and commit-msg unchanged. Lint and region checks passed. macOS Python 3.12.15 smoke --package-only --jobs 1 exited 0, PACKAGE_PASS, generated inventory checked and restored. Actions 51195274899 and required ci passed. test_cursor_attribution measured 3.6 s Linux and 32.2 s Windows within the 10 and 55 s entries. · red at 61cd7a1: FAIL doctor_names_the_cursor_setting (Expected: one Cursor warning, got []); reviewer: - | Harness: codex | Model: gpt-6.3-astra
