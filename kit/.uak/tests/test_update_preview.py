@@ -1257,6 +1257,47 @@ def the_wizard_after_an_update_ends_when_nobody_reads_the_terminal(r):
     return "ended %.1f s after the TERM, its last line unread" % took
 
 
+def without_a_python_a_step_is_still_ended_whole(r):
+    """A step's session is made with Python; where none answers it gets a process group from `set -m`, so its bound still ends
+    the program it started. And with a Python the watchdog, which is no session, still takes its own `sleep` with it."""
+    if WINDOWS:
+        return "SKIP: no process group is asked for on Git Bash"
+    root = stubbed(r)
+    d = project(r, NAME + "no python step")
+    first, _ = run(r, source(r), d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    none = r.scratch / "no-python-step"
+    none.mkdir()
+    for name in ("python3", "python"):
+        (none / name).write_text("#!/bin/sh\nexit 49\n", encoding="utf-8", newline="\n")
+        (none / name).chmod(0o755)
+    n, nk = len(started(r)), len(kids(r))
+    path = str(none) + os.pathsep + env_for(r)[0]["PATH"]
+    out, tmp = run(r, root, d, "--update", env={"UAK_UPDATE_CHECK_SECONDS": "3", "PATH": path})
+    try:
+        expect(out.returncode == 0 and len(started(r)) == n + 1 and "UPDATE CHECK: Design lint did not end in 3 s" in out.stdout,
+               "the step ran and its bound is said: %s %s" % (out.returncode, out.stdout[-700:] + out.stderr[-300:]))
+        nothing_of_the_step_runs(r, tmp, nk)
+    finally:
+        for k in kids(r)[nk:] + [int(x) for x in started(r)[n:]]:
+            if alive(k):
+                os.kill(k, signal.SIGKILL)
+    e = r.env.copy()
+    e.update(env_for(r, {"UAK_TEST_QUICK": "1"})[0])
+    p = subprocess.Popen([r.bash, str(root / "install.sh"), "--mode", "sprint", "--update", str(d)], env=e, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    try:
+        p.wait(timeout=60)
+    finally:
+        if p.poll() is None:
+            p.kill()
+            p.wait()
+    ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "pgid=", "-o", "args="], capture_output=True, text=True, errors="replace").stdout
+    left = [ln.strip()[:120] for ln in ps.splitlines() if ln.split()[1:2] == [str(p.pid)]]
+    expect(p.returncode == 0 and not left, "a program of the installer's own group is left when it has ended (%s): %s" % (p.returncode, left))
+    return "ended with the program it started; the watchdog leaves no sleep"
+
+
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
          a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
          the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments,
@@ -1266,7 +1307,7 @@ TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_
          a_hangup_leaves_nothing_of_the_adoption, a_stopped_step_ends_with_the_signals_status,
          without_a_python_the_adoption_is_still_called, the_adoption_starts_with_the_signals_of_a_first_adoption,
          the_group_kill_never_reaches_the_installers_own_group, no_step_is_on_the_installers_terminal,
-         the_wizard_after_an_update_ends_when_nobody_reads_the_terminal]
+         the_wizard_after_an_update_ends_when_nobody_reads_the_terminal, without_a_python_a_step_is_still_ended_whole]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
 ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 to 5 added none
 

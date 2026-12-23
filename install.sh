@@ -81,15 +81,43 @@ uc_stop() { # uc_stop STATUS: the installer is stopped while a step runs: the st
   rm -rf "$uc_tmp"
   exit "${1:-143}"
 }
+# A program of an update runs in a SESSION of its own (Python's os.setsid: macOS has no `setsid` program), for two reasons.
+# (1) Every bash opens /dev/tty when it starts. On macOS that open, from the installer's session, holds the terminal until
+# the session ends, and the program that ends the session (the installer, or the wizard that takes its place) then waits
+# in the kernel until its last output is read: for ever if nobody reads, KILL or not (test_install_choice, 2026-12-22). In
+# another session /dev/tty does not open. (2) A process with no controlling terminal is never stopped for writing to one
+# (`stty tostop`). A session is a process group too: a bound or a stop ends all of it.
+# With no Python there is no session: a step gets a group from `set -m` and lib/adopt.sh none, and (1) can happen again on
+# macOS. Git Bash: neither.
+uc_py=
+uc_python() { # set uc_py to a Python that can make a session, or to nothing
+  [ -z "$uc_py" ] && [ -n "$uc_grp" ] || return 0
+  for uc_py in python3 python ''; do
+    [ -n "$uc_py" ] || return 0
+    ! "$uc_py" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1 || return 0
+  done
+}
+uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell, which it replaces: COMMAND, in a session of its own when uc_py is set
+  # INT and QUIT, which a shell without job control ignores in a background command, and the two signals Python ignores, are default again.
+  [ -z "$uc_py" ] || exec "$uc_py" -I -c 'if 1:
+    import os, signal, sys
+    for name in ("SIGINT", "SIGQUIT", "SIGPIPE", "SIGXFSZ"):
+        if hasattr(signal, name): signal.signal(getattr(signal, name), signal.SIG_DFL)
+    try: os.setsid()
+    except OSError: pass
+    os.execvp(sys.argv[1], sys.argv[1:])' "$@"
+  exec "$@"
+}
 uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded; say what a failure shows
   : > "$uc_tmp/out"; rm -f "$uc_tmp/late"
-  # set -m for the two launches only: each background job is then a process group of its own (bash 3.2, macOS, Linux), so
-  # the bound and a stop end the step with what it started (a scan's git, a sleep), not its shell alone.
-  [ -z "$uc_grp" ] || set -m
+  # The step is a process group of its own, so the bound and a stop end it with what it started (a scan's git, a sleep), not
+  # its shell alone: a session (uc_own), or `set -m` where there is no Python (a group leader cannot make a session: never both).
+  [ -z "$uc_grp" ] || [ -n "$uc_py" ] || set -m
   # GIT_OPTIONAL_LOCKS=0: a `git status` of a step never refreshes .git/index. PYTHONDONTWRITEBYTECODE=1: a Python a step runs never leaves __pycache__ in the project. No step needs either today (kept: the steps are the engine's, and change).
-  (cd "$uc_dir" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 exec bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
+  (cd "$uc_dir" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 uc_own bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
   uc_pid=$!
-  # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over.
+  # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over. `set -m`: its group is its own too (its `sleep`); it starts no bash.
+  [ -z "$uc_grp" ] || set -m
   (_i=0; while [ "$_i" -lt "$uc_n" ] && kill -0 "$uc_pid" 2>/dev/null; do sleep 1; _i=$((_i + 1)); done
    if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; uc_end "$uc_pid" || true; fi) > /dev/null 2>&1 < /dev/null &
   uc_dog=$!
@@ -126,7 +154,7 @@ update_check() { # update_check DIR
   # every step was "stopped" before it ran).
   uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
   case "$uc_n" in ''|*[!0-9]*|0*|???????*) uc_n=300;; esac
-  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=
+  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=; uc_python
   uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
     uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
   trap 'uc_stop 143' TERM; trap 'uc_stop 130' INT; trap 'uc_stop 129' HUP
@@ -210,29 +238,14 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   trap 'adopt_sig=143; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' TERM
   trap 'adopt_sig=130; [ -z "$adopt_pid" ] || kill -TERM "$adopt_pid" 2>/dev/null || true' INT
   trap 'adopt_sig=129; [ -z "$adopt_pid" ] || kill -HUP "$adopt_pid" 2>/dev/null || true' HUP
-  # Its own process group, to be killed whole, and no hang on a terminal. Under `set -m` (round 3) lib/adopt.sh was a
+  # In a session of its own (uc_own): its process group is killed whole, and no terminal stops it. Under `set -m` it was a
   # BACKGROUND group of the terminal: with `stty tostop` its first line stopped it (SIGTTOU, state T) and this wait never
   # ended (seen 2026-12-22). Ignoring TTOU in it is not enough: bash 3.2 (macOS) keeps that for itself and gives the
-  # programs it starts the default again (seen: one of them stopped at its first line). So it gets a SESSION of its own
-  # (Python's os.setsid: macOS has no `setsid` program, and lib/adopt.sh needs Python anyway): a process with no
-  # controlling terminal is never stopped for writing to one, and a session is a process group too. INT and QUIT, which a
-  # shell without job control sets to "ignored" for a background command, and the two signals Python ignores, are default
-  # again for it, as under `set -m`. With no such Python (lib/adopt.sh then refuses at once) and on Git Bash it is a plain
-  # background command of the installer's own group, which writes as the installer does; a stop then ends its shell alone.
-  adopt_py=$([ -z "$uc_grp" ] || for a in python3 python; do
-    if "$a" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1; then printf '%s' "$a"; break; fi
-  done)
-  if [ -n "$adopt_py" ]; then
-    "$adopt_py" -I -c 'if 1:
-      import os, signal, sys
-      for name in ("SIGINT", "SIGQUIT", "SIGPIPE", "SIGXFSZ"):
-          if hasattr(signal, name): signal.signal(getattr(signal, name), signal.SIG_DFL)
-      try: os.setsid()
-      except OSError: pass
-      os.execvp(sys.argv[1], sys.argv[1:])' bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
-  else
-    bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
-  fi
+  # programs it starts the default again (seen: one of them stopped at its first line). With no Python (lib/adopt.sh then
+  # refuses at once) and on Git Bash it is a plain background command of the installer's own group, which writes as the
+  # installer does; a stop then ends its shell alone.
+  uc_python
+  uc_own bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
   adopt_pid=$!
   adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?
   # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code;
