@@ -818,10 +818,10 @@ def a_long_line_costs_its_length(tmp):
     return ".tsx %.2f s, .ts %.2f s; the slowest long line %.2f s" % (tsx, ts, worst)
 
 
-# ---- Round 8. Each mark at which the reader stops, in each language it reads: the slowest text found that holds the mark and
-# is read to its end (of 491 made of each mark, each pair of marks and a mark next to a letter, a blank or a bracket).
-# The quotes of a language are read alike, so one row holds both. Not here, for nothing of the file is read after the first of
-# them: a backtick in shell and an apostrophe in Swift (the file turns). A backtick in Kotlin and Swift ends its line.
+# ---- Round 8. Each mark at which the reader stops, in each language it reads: a text that holds the mark and is read to its
+# end. Those of quotes are the slowest found among some 490 for each language (each mark, each pair of marks, a mark next to a
+# letter, a blank or a bracket). The quotes of a language are read alike, so one text holds both. Not here, for nothing of
+# the file is read after the first of them: a backtick in shell and an apostrophe in Swift (the file turns).
 PLAIN = ("#", "<", "\\")
 MARKS = [(PY, 'R = ["it.skip("]', ("''\"\"", "`", "/", "# '") + PLAIN[1:]),
          (JS, "const r = ['it.skip('];", ("''\"\"", "`", "/**/ ", "a < a;") + PLAIN[::2]),
