@@ -1497,7 +1497,8 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
 # checkout: a merge emptied it. So the links of an earlier run on this candidate (a conflict regenerated, the task before in
 # a train) go first; then every real folder is made, a folder before those inside it, as npm ci of a workspace empties its
 # members; the links come last, only where there is still no folder. npm is not run at all beside any other link that leads
-# out (committed, or left by a smoke). A smoke, a Verify or a generator that runs npm itself comes after and meets the links.
+# out (committed, or left by a smoke). So a member's `prepare` that uses a tool of the folder above no longer finds it when
+# that folder is a link: it is made after. A smoke, a Verify or a generator that runs npm itself comes after and meets the links.
 rm_gate_node() {
   local pj= d= lock= src= nm= l= t= f= pass= out= same= top= links="$TXROOT/gate-links"
   if [ -s "$links" ]; then
@@ -1527,10 +1528,11 @@ rm_gate_node() {
       for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
       [ -n "$lock" ] || continue
       if [ "$pass" = folders ]; then
+        # Each pattern below has its opening parenthesis: without it bash 3.2 (macOS) cannot parse this file.
         out=$(find "$RM_BUILD" \( -name .git -o -name node_modules -type d \) -prune -o -type l -print 2>/dev/null |
           while IFS= read -r l; do
             t=$(cd "$l" 2>/dev/null && pwd -P) || continue
-            case "$t/" in "$top"/*) ;; *) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
+            case "$t/" in ("$top"/*) ;; (*) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
           done)
         ! rm_gate_node_copy "$d" "$lock" "$out" || continue
       fi
