@@ -315,6 +315,17 @@ start_windows() {
   case "${OSTYPE:-}" in msys*|cygwin*) return 0;; esac
   [ "${UAK_TEST_WINDOWS:-}" = 1 ]
 }
+start_native_winpid() { # PID: 0 when it stands for a native Windows program; NWP is its Windows PID, empty when unreadable
+  local exe=
+  NWP=
+  case "${OSTYPE:-}" in msys*|cygwin*) ;; *) return 1;; esac
+  # Git Bash's own programs live in /usr/bin and load the MSYS runtime; what cannot be read is taken for native.
+  { IFS= read -r exe < "/proc/$1/exename"; } 2>/dev/null
+  case "$exe" in /usr/bin/*|/bin/*) return 1;; esac
+  { IFS= read -r NWP < "/proc/$1/winpid"; } 2>/dev/null
+  case "$NWP" in *[!0-9]*|0*) NWP=;; esac
+  return 0
+}
 start_more() { # PIDS...: their children that are not among them
   local p= c=
   for p in "$@"; do
@@ -331,23 +342,44 @@ start_more() { # PIDS...: their children that are not among them
 # There every listed process is stopped first, and the children of the listed are listed again until a pass finds none
 # (at most 10 passes): a stopped process starts nothing more, and what it started is still listed under it. Then TERM,
 # CONT (a stopped process takes its TERM when it goes on), KILL. Linux and macOS keep the plain order (no escape seen).
+# A process that stands for a native program (git) gets none of these signals there (UAK-490): at a fatal one the MSYS runtime
+# walks the Windows processes by parent PID, without comparing creation times, and signals every MSYS group leader it
+# meets, also a Bash whose own parent ended long ago and whose PID Windows gave to that git or to a child of it. Forced on a
+# runner (run 51455861031): a Bash outside the job, named by no kill, ended with 2304 (signal 9). Such a process is ended by
+# its Windows PID, that one alone (/T is a tree by parent PID too), and its MSYS process then ends by itself (2 s at most).
 start_kill_tree() {
-  local pids= p= more= n=0 win=
+  local pids= p= more= n=0 win= all= natives= stopped= ended=
   pids=$(start_tree "$1")
   if start_windows; then
-    win=1
-    for p in $pids; do kill -STOP "$p" 2>/dev/null; done
-    while [ "$n" -lt 10 ]; do
-      more=$(start_more $pids)
-      [ -n "$more" ] || break
-      for p in $more; do kill -STOP "$p" 2>/dev/null; done
-      pids="$pids $more"; n=$((n + 1))
+    win=1; more=$pids; pids=
+    while [ -n "$more" ] && [ "$n" -le 10 ]; do
+      for p in $more; do
+        all="$all $p"
+        if start_native_winpid "$p"; then natives="$natives $p"
+        else kill -STOP "$p" 2>/dev/null; stopped="$stopped $p"; fi
+      done
+      more=$(start_more $all); n=$((n + 1))
+    done
+    # A Bash that became a git between its reading and its STOP is native now; it still gets the CONT that undoes the STOP.
+    for p in $stopped; do
+      if start_native_winpid "$p"; then natives="$natives $p"; else pids="$pids $p"; fi
+    done
+    for p in $natives; do
+      start_native_winpid "$p" && [ -n "$NWP" ] || continue
+      MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F /PID "$NWP" < /dev/null > /dev/null 2>&1
+      ended="$ended $p"
     done
   fi
   for p in $pids; do kill -TERM "$p" 2>/dev/null; done
-  [ -z "$win" ] || for p in $pids; do kill -CONT "$p" 2>/dev/null; done
+  for p in $stopped; do kill -CONT "$p" 2>/dev/null; done
   sleep 0.5
   for p in $pids; do ! kill -0 "$p" 2>/dev/null || kill -KILL "$p" 2>/dev/null; done
+  n=0
+  for p in $ended; do
+    while [ "$n" -lt 12 ] && kill -0 "$p" 2>/dev/null; do sleep 0.1; n=$((n + 1)); done
+  done
+  # A native job nobody could end: the caller's `wait` must not wait for it.
+  case " $natives " in *" $1 "*) ! kill -0 "$1" 2>/dev/null || disown "$1" 2>/dev/null;; esac
   return 0
 }
 # The limit of a job is UAK_START_LIMIT when set, else the job's own (job_limit: a status read is not a push over a slow
