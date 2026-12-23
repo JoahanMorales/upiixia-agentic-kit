@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798045987
+Updated: 1798046922
 AVAILABLE: (54; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (34; last 12) ... UAK-432 UAK-436 UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -15,7 +15,7 @@ UAK-350 | REVIEW | kit-a125 | until 1798111882
 UAK-353 | REVIEW | codex-mac | until 1798070807
 UAK-357 | CLAIMED | codex-mac | until 1798020193 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-359 | CLAIMED | codex-mac | until 1798020234 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-363 | CLAIMED | codex-mac | until 1798020177 (EXPIRED: release --expired --read-summary TOKEN)
+UAK-363 | CLAIMED | codex-mac | until 1798061322
 UAK-376 | REVIEW | kit-a97 | until 1798108244
 UAK-379 | CLAIMED | kit-a126 | until 1798037278 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-381 | REVIEW | kit-a116 | until 1798071510
