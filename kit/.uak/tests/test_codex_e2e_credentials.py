@@ -310,6 +310,9 @@ def no_session_starts_without_a_scoped_credential(r):
         run = Run(r, "no-" + label, True, token)
         expect(run.rc == 4, "%s: exit 4, found %s: %s" % (label, run.rc, run.out[-1200:]))
         expect("fine-grained" in run.out and "GH_TOKEN" in run.out, "%s: one sentence says what to do: %s" % (label, run.out[-1200:]))
+        for words in ("https://github.com/settings/personal-access-tokens/new", "Contents and Pull requests", "only the repository"):
+            expect(words in run.out, "%s: the sentence says where and with which permissions, %r: %s" % (label, words, run.out[-1200:]))
+        expect(not token or token.split()[0] not in run.out, "%s: the refused value is not repeated" % label)
         expect(not run.sessions() and not run.results(), "%s: no session started, nothing written" % label)
         expect("PLANTED" not in run.out and NAMED not in run.out, "%s: no value and no repository name is printed" % label)
         expect(not list(run.tmp.iterdir()), "%s: nothing is left" % label)
