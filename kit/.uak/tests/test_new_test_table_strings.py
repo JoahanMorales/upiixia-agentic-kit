@@ -505,6 +505,9 @@ def a_real_skip_in_a_new_file_is_still_refused(tmp):
     done = check(tmp, REAL, SKIP)
     got = answers(tmp / "named", [N("named", PY, 'ROWS = ["it.skip("]', 'pytest.skip("b")')])["named"]
     expect('added (pytest.skip("b"))' in got, "the finding names the skip, not the data row above it: " + got)
+    (tmp / "turned").mkdir()
+    got = answers(tmp / "turned", [N("turned", PY, "it's", TABLE, 'pytest.skip("b")')])["turned"]
+    expect("added (" + TABLE + ")" in got, "a file that turned names its first match, as on main: " + got)
     return done
 
 
