@@ -417,8 +417,9 @@ def an_edited_test_that_does_not_fit_fails_the_run(r):
     expect("::warning" not in text, "a failure is no warning: " + text)
     rc, seen, text = a.run("--base", "main", "--limit", "1200")
     expect(rc == 0 and len(seen) == 3, "with a limit where it fits it runs: rc %d %s" % (rc, text))
-    # Only edited tests and none fits: nothing ran, and that is a failure.
-    rc, seen, text = a.run("--base", "main", "--limit", "1")
+    # None fits: nothing ran, and that is a failure; the annotation still counts the one that the branch does not edit.
+    rc, seen, text = a.run("--base", "main", "--limit", "1", actions="true")
+    expect(len([l for l in text.splitlines() if l.startswith("::warning::") and " 1 test files " in l]) == 1, "the others are counted beside a failure: " + text)
     expect(rc == 1 and sorted(seen) == ["test_one", "test_three"] and {v for v, _ in seen.values()} == {"FAIL"} and " passed" not in text, "none of the edited ones fits: rc %d %s" % (rc, text))
     return "FAIL, by name"
 
