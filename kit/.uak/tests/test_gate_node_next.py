@@ -4,9 +4,9 @@ Why: four black box notes of 2026-12-11 (one Next.js project, v6.13, Claude Code
 node_modules symlink outside the project root, so next dev answers 500 and every web task fails smoke".
 Each case runs the gate's own rm_gate_node on a scratch candidate, with small fake packages and stand-ins on PATH for npm
 (and for cp and uname where the system's cannot be made to fail). No network, no real npm, no Next.js.
-The npm stand-in copies one thing real npm 10.8.2 was seen to do: in a folder that a package.json above lists in
-`workspaces`, `npm ci` without --prefix empties the node_modules of the folder ABOVE, through a link too, which in the
-gate is the main checkout's own. So every case also checks that the checkouts' node_modules keep every byte.
+The npm stand-in empties what real npm 10.8.2 empties (lib/commands/ci.js): the node_modules of its folder and of every
+workspace member, through a link too; and without --prefix its folder is the one above that lists it in `workspaces`. In
+the gate such a link leads to the person's own checkout, so every case compares the checkouts' node_modules byte by byte.
 A `Generated:` file with a conflict is regenerated in a second worktree of the gate's clone (rm_regenerate): it finds that
 real folder too, as it found the link before; one case is a real `uak merge`.
 Run: python3 kit/.uak/tests/test_gate_node_next.py [--case NAME] [--package DIR]."""
@@ -24,7 +24,7 @@ from test_hack import Runner, expect, resolve_binary
 
 WINDOWS = os.name == "nt"
 
-HARNESS = r'''# $1 the engine's .uak/bin, $2 the case's folder (main, wt, tmp/hack.nextgt/candidate), $3 node|end|regen (regen: $4 the base tip, $5 the task tip)
+HARNESS = r'''# $1 the engine's .uak/bin, $2 the case's folder (main, wt, tmp/hack.nextgt/candidate), $3 node|end|clean|regen (end: the step, then the gate's exit; clean: the exit alone; regen: $4 the base tip, $5 the task tip)
 UAK_BIN=$1
 for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/hints.sh; do . "$UAK_BIN/$l" || exit 9; done
 set -u
@@ -36,22 +36,30 @@ if [ "$3" = regen ]; then
   git -C "$RM_BUILD" merge --no-ff --no-commit "$5" > /dev/null 2>&1 || rm_generated_conflict || echo "CONFLICT stays"
   git -C "$RM_BUILD" show "$4:.uak/PROJECT.md" > "$TXROOT/merge-engine-project"
 fi
-rm_gate_node; echo "NODE $?"
+[ "$3" = clean ] && echo "NODE 0" || { rm_gate_node; echo "NODE $?"; }
+# The gate runs this step again on the same candidate: after a conflict was regenerated, and for each task of a train.
+if [ -n "${TWICE:-}" ]; then [ ! -f "$2/between.sh" ] || . "$2/between.sh"; rm_gate_node; echo "AGAIN $?"; fi
 if [ "$3" = regen ]; then
   if rm_regenerate; then echo "REGEN OK $RM_REGENERATED"; else echo "REGEN REFUSED: $RM_REASON"; fi
 fi
 if [ -f "$2/smoke.txt" ]; then cp "$2/smoke.txt" "$TXROOT/gate-smoke.log"; printf 'REASON%s\n' "$(rm_gate_log smoke)"; fi
-if [ "$3" = end ]; then ledger_end() { :; }; cleanup; [ ! -e "$TXROOT" ] && echo "GONE yes" || echo "GONE no"; fi
+if [ "$3" = end ] || [ "$3" = clean ]; then ledger_end() { :; }; cleanup; [ ! -e "$TXROOT" ] && echo "GONE yes" || echo "GONE no"; fi
 '''
 
 # What the real npm does that matters here (see above); NPM_MODE: ok, fail (a partial folder, then exit 7), empty (exit 0,
-# no folder), hang (a partial folder, then nothing for 20 s).
+# no folder), hang (a partial folder, then nothing for 20 s), once (its first
+# call fails).
 NPM = r'''#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"
-case " $* " in *" --prefix . "*) ;; *) if grep -q workspaces ../package.json 2>/dev/null; then rm -rf ../node_modules/*; fi;; esac
+members() { tr -d '\r\n ' < "$1/package.json" | sed -n 's/.*"workspaces":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' '; }
+at=.
+case " $* " in *" --prefix . "*) ;; *) for up in .. ../..; do [ ! -f $up/package.json ] || [ -z "$(members $up)" ] || at=$up; done;; esac
+(cd $at && for m in . $(members .); do rm -rf "$m"/node_modules/*; done)
 [ "${HUSKY:-}" = 0 ] || git config core.hooksPath .husky/_
 cat > /dev/null
-case "${NPM_MODE:-ok}" in
+mode=${NPM_MODE:-ok}
+[ "$mode" != once ] || { mode=ok; [ -f "$STUB_LOG.once" ] || { : > "$STUB_LOG.once"; mode=fail; }; }
+case "$mode" in
   fail) mkdir -p node_modules/half; printf 'npm error code ENOTFOUND\nnpm error network no such file\n' >&2; exit 7;;
   empty) exit 0;;
   hang) mkdir -p node_modules/half; echo $$ > "$STUB_LOG.pid"; exec "$REAL_SLEEP" 20;;
@@ -158,12 +166,12 @@ class Case:
         self.env = {"PATH": path + os.pathsep + (os.environ["PATH"] if npm else path_without_npm(self.base)),
                     "STUB_LOG": (self.base / "stub.log").as_posix(), "REAL_CP": "/bin/cp", "REAL_SLEEP": shutil.which("sleep") or "sleep"}
 
-    def run(self, end=False, tips=(), **env):
+    def run(self, mode="node", tips=(), **env):
         self.before = (snapshot(self.main), snapshot(self.wt))
         harness = self.base / "harness.sh"
         put(harness, HARNESS)
         out = self.r.run([self.r.bash, harness.as_posix(), (self.r.package / ".uak" / "bin").as_posix(), self.base.as_posix(),
-                          "end" if end else "regen" if tips else "node", *tips], cwd=self.base, env=dict(self.env, **env), allowed=None)
+                          "regen" if tips else mode, *tips], cwd=self.base, env=dict(self.env, **env), allowed=None)
         self.out = out.stdout + out.stderr
         expect(out.returncode == 0 and "NODE 0" in out.stdout, "the harness ran: " + self.out[-1500:])
         log = self.build.parent / "gate-node.log"
@@ -283,6 +291,52 @@ def a_regenerated_file_finds_the_real_folder(r):
     return "npm ci, a copy, no folder; a real merge"
 
 
+def the_gates_npm_never_reaches_the_checkout(r):
+    """Case.run compares the bytes of the checkouts' node_modules in each of these."""
+    lock = "package-lock.json"
+    apps = {"workspaces": ["apps/*"]}
+    root_next, root_plain = pkg(dependencies={"next": "16"}, **apps), pkg(dependencies={"vite": "8"}, **apps)
+    fails = []
+
+    def check(name, packages, made, linked, twice="", between="", npm_mode="ok", links=(), **args):
+        try:
+            c = Case(r, "reach-" + name, packages, **args)
+            for at, to in links:
+                os.symlink(str(c.source / to), str(c.build / at))
+            if between:
+                put(c.base / "between.sh", between)
+            c.run(TWICE=twice, NPM_MODE=npm_mode)
+            for folder in made:
+                expect(c.real(folder) and (c.nm(folder) / "npm-marker").is_file(), "%s: made by npm ci: %s" % (folder or ".", c.log))
+            for folder in linked:
+                expect(c.linked(folder), "%s: a link: %s" % (folder, c.log))
+            # The gate's end: silent, and the checkouts as they were.
+            expect(not links or not c.calls(), "npm ran beside a link that leads out: %r" % c.calls())
+            c.run("clean")
+            expect("GONE yes" in c.out and "rm:" not in c.out, "the end is silent: " + c.out)
+        except Exception as exc:  # noqa: BLE001
+            fails.append("%s: %s" % (name, str(exc)[:500]))
+
+    check("member-before", {"": (root_next, lock), "apps/api": (PLAIN, lock)}, [""], ["apps/api"])
+    # Listed after the root: its link is there when the step runs again because npm ci failed the first time.
+    check("member-after", {"": (pkg(workspaces=["web"], dependencies={"next": "16"}), lock), "web": (PLAIN, lock)}, [], ["web"],
+          twice="1", npm_mode="fail", bare=("",))
+    check("root-lock-changed", {"": (root_plain, lock), "apps/api": (PLAIN, lock)}, [""], ["apps/api"], changed=("",))
+    check("next-in-both", {"": (root_next, lock), "apps/site": (NEXT, lock)}, ["", "apps/site"], [])
+    check("nested", {"web": (pkg(dependencies={"next": "16"}, workspaces=["lib"]), lock), "web/lib": (PLAIN, lock)}, ["web"], ["web/lib"])
+    # The step again: the root's npm ci works now and empties the member's folder, which is made again.
+    check("second-time", {"": (root_next, lock), "apps/site": (NEXT, lock)}, ["", "apps/site"], [], twice="1", npm_mode="once", bare=("",))
+    # A train: the next task makes a linked package a Next one.
+    check("train", {"web": (PLAIN, lock)}, ["web"], [], twice="1",
+          between="printf '{\"dependencies\": {\"next\": \"16\"}}\\n' > \"$RM_BUILD/web/package.json\"\n")
+    if not WINDOWS:
+        # A link that is not the gate's (committed, or left by a smoke) leads to the checkout: npm is not run at all.
+        for name, root, args in (("stray-next", root_next, {}), ("stray-plain", root_plain, {"changed": ("",)})):
+            check(name, {"": (root, lock), "apps/api": (PLAIN, "none.txt")}, [], [], links=(("apps/api/node_modules", "apps/api/node_modules"),), **args)
+    expect(not fails, "\n".join(fails))
+    return "8 layouts, twice where the gate does"
+
+
 def a_next_package_without_npm_is_copied(r):
     lock = "package-lock.json"
     c = Case(r, "copy", {"": (NEXT, lock), "web": (NEXT_DEV, "pnpm-lock.yaml")}, npm=False)
@@ -304,8 +358,18 @@ def a_next_package_without_npm_is_copied(r):
         c.run()
         expect(c.real("web") and (c.nm("web") / "next/index.js").is_file(), "a linked source gives a folder: " + c.log)
         shutil.rmtree(str(c.nm("web")))
-        c.run(end=True)
+        c.run("end")
         expect("GONE yes" in c.out and "rm:" not in c.out, "the gate's end removes its folder, without a word: " + c.out)
+        # A folder nobody may write, inside: the copy can be removed all the same.
+        c = Case(r, "copy-readonly", {"web": (NEXT, "yarn.lock")})
+        shut = c.wt / "web/node_modules/next"
+        shut.chmod(0o555)
+        try:
+            c.run("end")
+            expect("GONE yes" in c.out and "rm:" not in c.out, "a read-only folder: the gate's end removes its copy: " + c.out)
+            expect(shut.stat().st_mode & 0o777 == 0o555, "the checkout's folder keeps its mode")
+        finally:
+            shut.chmod(0o755)
     # Copy-on-write where the system has it, asked for before the folder is copied; plain cp -R where cp refuses it.
     for name, scripts, refuses, want in (("gnu", {}, "", "--reflink=auto"), ("mac", {"uname": UNAME}, "", "-c"),
                                          ("mac-refuses", {"uname": UNAME}, "-c ", ""), ("busybox", {}, "--reflink", "")):
@@ -353,10 +417,10 @@ def the_log_says_how_the_folder_was_made(r):
     c = Case(r, "log-npm", {"web": (NEXT, lock)}, smoke=red).run()
     expect(re.fullmatch(r"node: web/node_modules made by npm ci in \d+ s\n", c.log), "npm ci: %r" % c.log)
     c = Case(r, "log-copy", {"": (NEXT, lock)}, npm=False).run()
-    expect(re.fullmatch(r"node: node_modules copied from \S+ in \d+ s \(cp [^)]*-R[^)]*\)\n", c.log), "copy: %r" % c.log)
+    expect(re.fullmatch(r"node: node_modules copied from .+ in \d+ s \(cp [^)]*-R[^)]*\)\n", c.log), "copy: %r" % c.log)
     # A folder that was made in the end never takes the reason from the smoke's own error line.
     c = Case(r, "log-second", {"web": (NEXT, lock)}, smoke="Error: port in use\n").run(NPM_MODE="fail")
-    expect(re.fullmatch(r"node: web/node_modules copied from \S+ in \d+ s \(cp [^)]*\); npm ci gave 7 after \d+ s\n", c.log), "second way: %r" % c.log)
+    expect(re.fullmatch(r"node: web/node_modules copied from .+ in \d+ s \(cp [^)]*\); npm ci gave 7 after \d+ s\n", c.log), "second way: %r" % c.log)
     expect("REASON: Error: port in use (log: " in c.out, "the smoke's own line: " + c.out)
     # Not made: one line, and the reason quotes it even when the smoke says "not found".
     for name, args, env, words in (
@@ -372,7 +436,8 @@ def the_log_says_how_the_folder_was_made(r):
     return "both ways, the second way, three failures quoted"
 
 
-TESTS = (a_regenerated_file_finds_the_real_folder, a_next_package_gets_a_real_folder, a_next_package_without_npm_is_copied, other_packages_keep_the_link,
+TESTS = (a_regenerated_file_finds_the_real_folder, a_next_package_gets_a_real_folder,
+         the_gates_npm_never_reaches_the_checkout, a_next_package_without_npm_is_copied, other_packages_keep_the_link,
          the_log_says_how_the_folder_was_made)
 
 
