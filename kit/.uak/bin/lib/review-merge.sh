@@ -565,10 +565,11 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
   # mark is never a name, and a stream without its three marks in order was cut short. -t: a path may be a directory now.
   { cat "$dir/outside-paths.u" && printf '/tip\0' && git -C "$TX" ls-tree -r -t -z "$tip" &&
     printf '/base\0' && git -C "$TX" ls-tree -r -t -z "$base" && printf '/end\0'; } > "$dir/outside-trees" &&
-    # Not every awk reads NUL: a record becomes a line and a newline in a name \001. The second copy writes a real \001 as
-    # \002, so the two lines together still tell the names apart.
-    LC_ALL=C tr '\n\000' '\001\n' < "$dir/outside-trees" > "$dir/outside-trees.1" &&
-    LC_ALL=C tr '\n\001\000' '\001\002\n' < "$dir/outside-trees" > "$dir/outside-trees.2" || {
+    # Not every awk reads NUL: a record becomes a line and a newline in a name \001. So does a carriage return: the awk of Git
+    # for Windows drops the one that ends a line, and `b\r` could be read as `b`. The second copy writes a real \001 as \002 and a
+    # carriage return as \003, so the two lines together still tell the names apart.
+    LC_ALL=C tr '\n\r\000' '\001\001\n' < "$dir/outside-trees" > "$dir/outside-trees.1" &&
+    LC_ALL=C tr '\n\001\r\000' '\001\002\003\n' < "$dir/outside-trees" > "$dir/outside-trees.2" || {
     RM_REASON="Could not list the files of the task branch and of $BASE (a missing object or a full disk?), so nothing is proven"; return 1; }
   got=$(RM_TWIN="$dir/outside-trees.2" LC_ALL=C awk '
     function name(a, b) { return index(a, "\001") ? a "\n" b : a }

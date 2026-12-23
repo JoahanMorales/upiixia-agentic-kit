@@ -1,3 +1,4 @@
-# estimated 2026-12-23 (UAK-405, to be measured on CI): linux 44 s here x 1.25 = 55, macOS about twice that; windows by its process count
+# estimated 2026-12-23 (UAK-405, to be measured on CI): linux 48 s here x 1.25 = 60, macOS about twice that; windows: 86 s in run 51357724423
+# plus some 55 s for names_one_byte_apart_never_meet, x 1.25
 ci 100
-windows 150
+windows 178
