@@ -636,3 +636,5 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798065457 | allow | JoahanMorales | test change: UAK-394 | Why: test_integrate_outside_truth.py: --first-parent twice; approved by the maintainer on 2026-12-23
 - 1798065462 | allow | JoahanMorales | test change: UAK-415 | Why: test_codex_identity_measure.py: CODEX_CI; approved by the maintainer on 2026-12-23
 - 1798068004 | deadline lease/UAK-431/1798067496 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798069078 | deadline lease/UAK-415/1798068748 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798069078 | deadline abandoned/UAK-415.lease/1798068748 | ABANDONED | UAK-415 abandoned: lease expired 5 min ago; Claim kept, nothing released.
