@@ -560,3 +560,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798005359 | deadline lease/UAK-424/1798004394 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798005359 | deadline lease/UAK-454/1798004430 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798005359 | deadline abandoned/UAK-406.lease/1798004362 | ABANDONED | UAK-406 abandoned: lease expired 16 min ago; Claim kept, nothing released.
+- 1798005518 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
