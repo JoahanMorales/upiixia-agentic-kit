@@ -92,9 +92,13 @@ ui_gate() {
 # UAK-482: the base is the remote's own ref (a local branch or a tag may be called origin/main too), and the names are read
 # with -z and compared whole: one name that Git quotes made every critique stale. UI-Paths cannot hold a new line: a name
 # with one is judged by its first line, inside a UI path or not.
-# $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths from ui_gate.
+# normalize_paths splits or cuts an entry such as `src/Sales, Buys/` or `src/icon#dark.svg`, so the entries are compared as
+# written too, alone and joined with the ones after them (a comma may be part of a name). An entry whose reading is not
+# certain (# { } ? \ tab, a * before its end, a [ that is no whole folder name) also gets the parser's own comparison, and
+# there a name that Git quotes counts. A name is outside the UI paths only when every comparison says so.
+# $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths and $ui (the value of UI-Paths) from ui_gate, its caller.
 critic_covers_tip() {
-  local tok= full= files= mb= seen= f= base="refs/remotes/${REMOTE:-origin}/$BASE"
+  local tok= full= files= mb= seen= f= raw= nl=$'\n' base="refs/remotes/${REMOTE:-origin}/$BASE"
   local names="diff --no-renames --name-only -z"
   # One name a line: NUL ends the line and a new line in a name is \001. The characters normalize_paths reads as syntax or
   # trims (tab, VT, FF, CR, space # ( * , : ? [ \ ] ` { }) become control characters, in the UI paths too.
@@ -117,11 +121,34 @@ critic_covers_tip() {
     [ -n "$files" ] || return 0
     normalize_paths "$files" > "$TXROOT/ui-changed" 2>/dev/null || continue
     cut -f 1 "$TXROOT/ui-paths" | LC_ALL=C tr "$from" "$to" > "$TXROOT/ui-whole" || continue
-    # Inside a UI path, or a parent of one (a submodule); a failing awk (2) is no "outside".
-    awk 'f == 1 { ui[++n] = $0; next }
+    # Line 1: sure or unsure; then every run of entries as written, blanks around it and its last /, /* or /** off.
+    raw=$(printf '%s\n' "${ui:-}" | awk '
+      { n = split($0, e, ","); word = "sure"; out = ""
+        for (i = 1; i <= n; i++) { run = ""
+          for (j = i; j <= n; j++) { run = (j == i) ? e[j] : run "," e[j]
+            p = run; gsub(/^[ \t]+|[ \t]+$/, "", p); sub(/\/\*\*?$/, "", p); sub(/\/$/, "", p)
+            if (p != "") out = out "\n" p
+            if (j > i) continue
+            m = split(p, part, "/")
+            for (k = 1; k <= m; k++) if (part[k] !~ /^\[[^][{}#*?\\\t]*\]$/ && part[k] ~ /[][{}#*?\\\t]/) word = "unsure" } }
+        print word out }' | LC_ALL=C tr "$from" "$to") || continue
+    case "$raw" in *"$nl"*) normalize_paths "${raw#*"$nl"}" >> "$TXROOT/ui-whole" 2>/dev/null || continue;; esac
+    : > "$TXROOT/ui-parsed"; : > "$TXROOT/ui-names"
+    case "$raw" in unsure*)
+      cut -f 1 "$TXROOT/ui-paths" > "$TXROOT/ui-parsed" || continue
+      files=$(printf '%s\n' "$files" | LC_ALL=C tr "$to" "$from") || continue
+      normalize_paths "$files" > "$TXROOT/ui-split" 2>/dev/null && cut -f 1 "$TXROOT/ui-split" > "$TXROOT/ui-names" || continue;;
+    esac
+    # Lists 1 and 3 hold UI paths, 2 and 4 the names to compare with the list before. Inside a UI path, or a parent of one (a
+    # submodule); a backtick or CR of a name also counts as absent (uak drops them from UI-Paths). A failing awk (2) is no
+    # "outside". With an entry that is not certain, a name Git quotes (a control character, a backslash, a quote) is inside.
+    awk -v sure="${raw%%"$nl"*}" 'f % 2 { ui[f, ++n[f]] = $0; next }
+      f == 2 && sure == "unsure" && /[\001-\006\024"]/ { hit = 1; exit }
       { p = $0; cutat = index(p, "\001"); if (cutat) p = substr(p, 1, cutat - 1)
-        for (i = 1; i <= n; i++) if (ui[i] == "." || p == ui[i] || index(p, ui[i] "/") == 1 || (!cutat && index(ui[i], p "/") == 1)) { hit = 1; exit } }
-      END { exit hit }' f=1 "$TXROOT/ui-whole" f=2 "$TXROOT/ui-changed" && return 0
+        q = p; gsub("[\006\026]", "", q)
+        for (i = 1; i <= n[f - 1]; i++) { u = ui[f - 1, i]
+          if (u == "." || p == u || q == u || index(p, u "/") == 1 || index(q, u "/") == 1 || (!cutat && index(u, p "/") == 1)) { hit = 1; exit } } }
+      END { exit hit }' f=1 "$TXROOT/ui-whole" f=2 "$TXROOT/ui-changed" f=3 "$TXROOT/ui-parsed" f=4 "$TXROOT/ui-names" && return 0
   done
   return 1
 }
@@ -131,7 +158,7 @@ critic_covers_tip() {
 test_gate() { # $1 tip, $2 worktree
   local range= findings= policy= f= names= missing= red= sha= reason= ttype=
   [ -d "$2" ] || return 0
-  range="refs/remotes/${REMOTE:-origin}/$BASE...$1"  # the full ref: a local branch or a tag may be called origin/main (UAK-482)
+  range="refs/remotes/${REMOTE:-origin}/$BASE...$1"  # the full ref: a tag may be called origin/main too (UAK-482)
   tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2>/dev/null
   if grep -q '^FAIL' "$TXROOT/tf-findings"; then
     if [ -f "$TX/backlog/TEST-CHANGES.md" ] && grep -q "^- $ID |" "$TX/backlog/TEST-CHANGES.md"; then

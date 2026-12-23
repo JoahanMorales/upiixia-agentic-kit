@@ -1,3 +1,4 @@
-# rule: Linux local 48 s x 1.25; Windows an estimate (3 x local, as test_critic_after_base_merge) until CI measures it
-ci 60
-windows 170
+# rule: Linux local 80 s x 1.25 (run 51288161347 measured 31 s for the first version, 48 s locally)
+# Windows an estimate until CI measures it: 27 s locally with its skips x 3.7 (178 s against 48 s in that run) x 1.25
+ci 100
+windows 125
