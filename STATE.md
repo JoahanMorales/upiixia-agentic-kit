@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798064583
+Updated: 1798065286
 AVAILABLE: (54; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (34; last 12) ... UAK-432 UAK-436 UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-406 | CLAIMED | codex-mac | until 1798077480
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798045348 | deadline abandoned/UAK-445.lease/1798041174 | ABANDONED | UAK-445 abandoned: lease expired 69 min ago; Claim kept, nothing released.
 - 1798060900 | deadline lease/UAK-396/1798059748 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798060900 | deadline lease/UAK-401/1798060061 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798063062 | deadline lease/UAK-422/1798063047 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798064577 | deadline lease/UAK-455/1798064294 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798065286 | plan | JoahanMorales/JoahanMorales | tasks added: UAK-485 UAK-486 UAK-487 UAK-488 UAK-489 UAK-490 UAK-491 | Why: backlog without PR (Plan-Channel: claims)
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
