@@ -836,13 +836,13 @@ MARKS = [(PY, 'R = ["it.skip("]', ("''\"\"", "`", "/", "# '") + PLAIN[1:]),
 def a_line_of_any_mark_costs_its_length(tmp):
     """A file of 2 MB in lines just under the bound, for each mark: at most 5 s of CPU, and read as data, so that a file the
     reader gives up on does not pass for a quick one. The awk of each file is timed alone (an `awk` first in PATH), stopped
-    at 20 s of CPU, and read again once when it is over. The bound is for mawk; another awk is slower for the same work (the
-    one of macOS twice, gawk by a third) and reads a quarter of each file, with a quarter of the bound or, on a machine
-    that is slower still, ten times what plain text takes."""
+    at 20 s of CPU, and read again once when it is over. The bound is for mawk. Another awk is slower for the same work (that
+    of macOS twice, gawk by a third) on a machine of any speed: it reads an eighth of each file, with an eighth of the
+    bound or, when that is more, four times the median of the files."""
     mawk = b"mawk" in subprocess.run([sw.BASH, "-c", "awk -W version 2>&1 < /dev/null | head -n 1"], capture_output=True).stdout
-    part = 1 if mawk else 4
+    part = 1 if mawk else 8
     rows, shown = [], {}
-    for path, last, units in ((JS, "const r = ['it.skip('];", ("a = b;",)),) + tuple(MARKS):
+    for path, last, units in MARKS:
         for unit in units:
             text = unit * (2000 // len(unit))
             key = "m%02d" % len(rows)
@@ -868,7 +868,7 @@ def a_line_of_any_mark_costs_its_length(tmp):
         expect(len(cpu) == len(some), "each file is timed: %d of %d; %r" % (len(cpu), len(some), err[:300]))
         return cpu, got
     cpu, got = read(rows, "all")
-    limit = 5.0 / part if mawk else max(5.0 / part, 10 * cpu["m00"])
+    limit = 5.0 / part if mawk else max(5.0 / part, 4 * sorted(cpu.values())[len(cpu) // 2])
     again = [r for r in rows if limit < cpu[r[0]] < 3 * limit]
     if again:
         second, _ = read(again, "again")

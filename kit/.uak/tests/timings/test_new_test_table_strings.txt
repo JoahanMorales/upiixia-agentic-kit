@@ -1,5 +1,5 @@
-# round 7 (2026-12-22): estimates until this change's run measures them. Run 51160480591 measured the file of round 5 at 12.7 s
-# on Linux and 136.8 s on Windows (654 rows read); it now reads 764 rows (+ 18 s there) and thirteen more timed files (+ 15 s).
-# ci: 13.0 s on macOS in round 3 + 10 s, x 1.25; windows: (137 s + 18 s + 15 s) x 1.25
-ci 29
-windows 213
+# round 8 (2026-12-22): run 51204244690 measured the file of round 7 at 14.5 s on Linux, 57.4 s on macOS and 112.0 s on
+# Windows; the timed files of round 8 are an estimate until this change's run measures them.
+# ci: (57.4 s + 45 s) on macOS x 1.25 (Linux: 14.5 s + about 70 s); windows: (112 s + 25 s) x 1.25
+ci 128
+windows 172
