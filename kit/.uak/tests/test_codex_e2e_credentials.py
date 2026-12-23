@@ -46,6 +46,9 @@ SECRET_VARS = ("GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "SSH_AUTH_SOCK", "AWS_ACCE
                "COMPANY_VAULT_ADDR", "DATABASE_URL", "SSH_ASKPASS", "GIT_ASKPASS", "GIT_SSH_COMMAND", "GIT_PROXY_COMMAND",
                "XDG_CONFIG_HOME", "NETRC", "KUBECONFIG", "DOCKER_CONFIG", "GNUPGHOME", "HTTPS_PROXY")
 
+# Variables whose names hold a part of the login alice.smith: they are counted, their names are not shown.
+OWN_VARS = ("ALICE_NOTES", "SMITH_API_KEY", "smith_notes", "MYALICEDIR", "aliceSmithHome")
+
 CODEX = r'''
 import json, os, re, subprocess, sys
 from pathlib import Path
@@ -84,8 +87,10 @@ elif argv == ["--help"]:
     print("Commands:\n  exec  x\n  login  x\n")
 elif argv == ["exec", "--help"]:
     print(FLAGS)
-elif argv == ["login", "status"]:
-    pass
+elif argv == ["login", "status"]:  # "keyring": signed in only where the caller's own bus is at hand
+    with open(str(here / "login.log"), "a", encoding="utf-8") as f:
+        f.write("asked\n")
+    sys.exit(0 if conf["login"] == "file" or conf["login"] == os.environ.get("DBUS_SESSION_BUS_ADDRESS") else 1)
 elif argv[:1] == ["exec"]:
     seen = {"env": dict(os.environ)}
     home = Path(os.path.expanduser("~"))
@@ -178,7 +183,7 @@ class Run(object):
              ".ssh/id_ed25519": planted("ssh") + "\n",
              ".docker/config.json": planted("docker")}
 
-    def __init__(self, r, label, forge, token=SCOPED):
+    def __init__(self, r, label, forge, token=SCOPED, login="file"):
         self.base = r.scratch / label
         self.home = self.base / "alice.smith"
         self.tmp = self.base / "tmp"
@@ -205,9 +210,10 @@ class Run(object):
         wrapper(self.bin, "gh", GH)
         write(self.bin / "conf.json", json.dumps({
             "git": r.git, "bash": r.bash, "named": NAMED, "other": OTHER, "files": sorted(self.FILES),
+            "login": "unix:path=" + (self.base / "runtime" / "bus").as_posix() if login == "keyring" else login,
             "message": "Alice finished the work with %s and Smith agreed" % SCOPED}))
         env = {k: v for k, v in r.env.items() if not k.startswith("GIT_CONFIG")}
-        env.update({k: planted(k) for k in SECRET_VARS})
+        env.update({k: planted(k) for k in SECRET_VARS + OWN_VARS})
         env.update(HOME=str(self.home), USERPROFILE=str(self.home), CODEX_HOME=str(self.home / ".codex"), TMPDIR=str(self.tmp),
                    TEMP=str(self.tmp), TMP=str(self.tmp), USER="alice.smith", LOGNAME="alice.smith", USERNAME="alice.smith",
                    GIT_CONFIG_SYSTEM=str(self.base / "system"), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader",
@@ -287,6 +293,12 @@ def the_session_gets_no_planted_secret(r):
         listed = ".".join(str(v) for k, v in facts.items() if re.fullmatch(r"session_env_removed(\.\d+)?", k)).split(".")
         missing = [n for n in SECRET_VARS + ("GH_TOKEN", "GIT_CONFIG_COUNT") if n.upper() not in [x.upper() for x in listed]]
         expect(not missing, "%s: removed names not in the result: %s (%s)" % (what, missing, listed))
+        # A name that holds a part of the login is counted and shown nowhere.
+        block = (run.out + run.results()[0].read_text(encoding="utf-8")).lower()
+        shown = [n for n in OWN_VARS if n.lower() in block]
+        expect(not shown, "%s: names that hold a part of the login are shown: %s" % (what, shown))
+        expect(facts.get("session_env_removed_count") >= len([n for n in listed if n]) + len(OWN_VARS),
+               "%s: they are counted: %s" % (what, facts.get("session_env_removed_count")))
         stored = run.out + run.results()[0].read_text(encoding="utf-8")
         for value in (SCOPED, SCOPED[11:24], ACCOUNT, "PLANTED"):
             expect(value not in stored, "%s: the block or the result holds a value (%s...)" % (what, value[:6]))
@@ -309,6 +321,42 @@ def the_session_finds_no_login_keyring(r):
         listed = ".".join(str(v) for k, v in run.facts().items() if k.startswith("session_env_removed")).split(".")
         expect("DBUS_SESSION_BUS_ADDRESS" in listed and "XDG_RUNTIME_DIR" in listed, "the result names both: %s" % listed)
     return "3 ways, 2 runs"
+
+
+def a_sign_in_the_sessions_cannot_reach_stops_before_them(r):
+    for login, reason, said, unsaid in (("keyring", "not-in-the-sessions", 'cli_auth_credentials_store = "file"', "Sign in with ChatGPT"),
+                                        ("none", "exit-1", "Sign in with ChatGPT", "cli_auth_credentials_store")):
+        run = Run(r, "login-" + login, False, login=login)
+        expect(run.rc != 0 and not run.sessions(), "%s: no session starts, exit %s, sessions %s:\n%s" % (login, run.rc, run.sessions(), run.out[-1500:]))
+        expect(said in run.out and unsaid not in run.out, "%s: the way out that works is said, %r: %s" % (login, said, run.out[-1500:]))
+        steps = {x["name"]: x for x in json.loads(run.results()[0].read_text(encoding="utf-8"))["steps"]}
+        expect(steps["login_status"]["result"] == "fail" and reason in json.dumps(steps["login_status"]),
+               "%s: the reason is recorded: %s" % (login, steps["login_status"]))
+    return "2 logins"
+
+
+def what_is_not_covered_is_said_before_a_forge_run(r):
+    out = run_of(r, True).out
+    lines = [l for l in out.splitlines() if "Not covered" in l]
+    expect(len(lines) == 1, "one line says what is not covered: %s" % lines)
+    for words in ("macOS keychain", "Windows Credential Manager", "bus address"):
+        expect(words in lines[0], "it names %r: %s" % (words, lines[0]))
+    expect(out.index("Not covered") < out.index("author_session"), "it is said before the sessions")
+    return "3 limits"
+
+
+def a_variable_that_holds_a_name_is_told_from_one_that_does_not(r):
+    step = load_step(r)
+    expect(hasattr(step, "variable_holds_name"), "the step has one judge of a variable's name")
+    for names, hidden, shown in (({"alice.smith"}, OWN_VARS + ("Alice", "X_SMITH"), SECRET_VARS),
+                                 ({"asmith"}, ("SMITH_KEY", "MYSMITHKEY"), ("GH_TOKEN",)),
+                                 ({"alicesmith"}, ("ALICENOTES", "SMITH_X"), ("GH_TOKEN",)),
+                                 ({"JoSmith"}, ("JO_NOTES", "joSmithKey"), ("JOIN_X",)),
+                                 ({"ana.perez"}, ("ANAKEY", "PEREZ_X"), ("GH_TOKEN",)),
+                                 ({"tester"}, ("TEST_KEY",), ("GH_TOKEN",))):
+        wrong = [v for v in hidden if not step.variable_holds_name(v, names)] + [v for v in shown if step.variable_holds_name(v, names)]
+        expect(not wrong, "%s: judged wrong: %s" % (sorted(names), wrong))
+    return "6 logins"
 
 
 def the_callers_variables_are_not_read_through_proc(r):
@@ -414,16 +462,24 @@ def a_capitalised_first_name_is_cut(r):
                               ({"asmith"}, "Thanks Smith and smith", ["Thanks", "and"]),
                               ({"smithj"}, "Thanks Smith and smith", ["Thanks", "and"]),
                               ({"jlee"}, "Thanks Lee and lee", ["Thanks", "and"]),
+                              # An ordinary word in lowercase stays; written as a name, or a whole part of the login, it goes.
+                              ({"andres"}, "Andres read and And wrote", ["read", "and", "wrote"]),
+                              ({"forrest"}, "work for For", ["work", "for"]),
+                              ({"notari"}, "Not done, not yet", ["done", "not", "yet"]),
+                              ({"tester"}, "the test of Tester and Test", ["the", "test", "of", "and"]),
+                              ({"and.smith"}, "this and Smith", ["this"]),
                               ({"theo"}, "The work of Theo", ["The", "work", "of"])):
         words, dropped = step.clean_words(text, names)
         expect(words == kept, "%s: %r should leave %s, it leaves %s" % (sorted(names), text, kept, words))
         expect(dropped == len(text.split()) - len(kept), "%s: what was cut is counted: %d" % (sorted(names), dropped))
     words = str(run_of(r, True).facts().get("author.last_message"))
     expect(words == "finished/the/work/with/and/agreed", "the author's last message in the result: %s" % words)
-    return "12 cases and a run"
+    return "17 cases and a run"
 
 
 TESTS = [the_session_gets_no_planted_secret, the_session_finds_no_login_keyring, the_callers_variables_are_not_read_through_proc,
+         a_variable_that_holds_a_name_is_told_from_one_that_does_not, a_sign_in_the_sessions_cannot_reach_stops_before_them,
+         what_is_not_covered_is_said_before_a_forge_run,
          the_credential_answers_only_the_named_repository, a_capitalised_first_name_is_cut,
          no_session_starts_without_a_scoped_credential, a_credential_that_cannot_be_written_stops_the_fixture]
 
