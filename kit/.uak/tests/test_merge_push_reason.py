@@ -11,8 +11,12 @@ the forge answered that the protected branch needed a status check.
                                   hold the forge's line and the way out, and claims is as before (REVIEW, HUMAN, no lock);
                                   the way out then works (integrate records the merge); and in every state (engine, forge, gh, the
                                   checks known or not, the rule that refused) the same way, which the HUMAN line after it repeats
-  the_reason_is_cleaned           a control byte is `?`, one line, 140 characters at most, no user and token of a URL, no
-                                  secret, no `%` or `$()` read, no log marker, no backtick pair, no `|`
+  the_reason_is_cleaned           a control byte is `?`, one line, 140 characters at most, no secret, no `%` or `$()` read, no
+                                  log marker, no backtick pair, no `|`
+  no_credential_is_shown          the rule by word: `<…>` for a word with `=`, `?`, `@`, %3D, %40 or 20 letters and digits in a
+                                  row (a digit among them), no line with authorization, bearer, basic or password followed by
+                                  something; each shape of the reviews with three kinds of value, ordinary reasons readable,
+                                  and generated lines with a planted value, which never appears
   a_refusal_is_not_a_race         a lost race is pushed again as before; a refusal that says a race's words is asked once
 
 The function runs from the engine's own library with real Git and a throwaway bare remote whose pre-receive hook prints the
@@ -20,6 +24,7 @@ text; what only a real forge or another Git can print is a stand-in git's answer
 import argparse
 import http.server
 import os
+import random
 import re
 import tempfile
 import threading
@@ -66,10 +71,19 @@ rival() { # another writer moves claims after this one read it
     git -C "$TX.rival" push -q origin claims || exit 8
 }
 rm_coord_mutate() { printf 'x\n' >> "$TX/change"; [ "$(grep -c x "$CASE/tries")" -gt "$RIVALS" ] || rival; return 0; }
+# LINES: a push refused with each line of the file, one `status|reason` a line in `said`. No clone and no git: only the text.
+lines() {
+  fresh_state() { TX=$TXROOT; }
+  rm_coord_mutate() { :; }
+  git() { case " $* " in *' push '*) printf '%s\n' "$one"; return 1;; *' diff '*) return 1;; esac; return 0; }
+  mkdir -p "$TXROOT"
+  while IFS= read -r one; do rm_coord_update lock; printf '%s|%s\n' "$?" "$RM_REASON"; done < "$CASE/lines" > "$CASE/said"
+}
 for CASE in "$2"/*; do
   ( ID=HACK-001 BASE=main AGENT=a NOW=1 TXROOT=$CASE/tx RM_COUNTER=0 RM_REASON= RM_ENGINE=human RM_ENGINE_CHECKS= RM_CI_REQ=
     ACTION=finalize RIVALS=0 URL= PRURL=https://github.com/org/repo/pull/1 REMOTE_URL=https://github.com/org/repo.git RM_TRAIN_DELREFS=
     PATH=$GHBIN:$BASEPATH
+    if [ -f "$CASE/lines" ]; then lines; exit 0; fi
     . "$CASE/env"
     mkdir -p "$TXROOT"; git init -q --bare "$CASE/remote.git"; git init -q "$CASE/seed"
     mkdir "$CASE/seed/tasks"; printf 'ID: HACK-001\nPR: %s\n' "$PRURL" > "$CASE/seed/tasks/HACK-001.md"
@@ -131,10 +145,7 @@ def run_once(r, name, cases):
             if part in c:
                 data = c[part]
                 (d / part).write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
-    script = r.scratch / (name + ".sh")
-    script.write_text(HARNESS, encoding="utf-8", newline="\n")
-    out = r.run([r.bash, script.as_posix(), (r.package / ".uak/bin").as_posix(), top.as_posix(), ghbin.as_posix(),
-                 gitbin.as_posix()], cwd=r.scratch, allowed=None)
+    out = harness(r, name, top, ghbin, gitbin)
     got = {}
     for label in cases:
         d = top / label
@@ -146,6 +157,26 @@ def run_once(r, name, cases):
             expect((d / "before").read_text() == (d / "after").read_text() or "rival" in c_env(cases, label),
                    label + ": a refused push moved a ref")
     return got
+
+
+def harness(r, name, top, ghbin, gitbin):
+    script = r.scratch / (name + ".sh")
+    script.write_text(HARNESS, encoding="utf-8", newline="\n")
+    return r.run([r.bash, script.as_posix(), (r.package / ".uak/bin").as_posix(), top.as_posix(), ghbin.as_posix(),
+                  gitbin.as_posix()], cwd=r.scratch, allowed=None)
+
+
+def shown(r, name, texts):
+    """What the reason shows for `remote: TEXT`, for each text."""
+    d = r.scratch / ("lines-" + name) / "one"
+    d.mkdir(parents=True)
+    (d / "lines").write_bytes("".join("remote: %s\n" % t for t in texts).encode("utf-8"))
+    out = harness(r, "lines-" + name, d.parent, d, d)
+    got = (d / "said").read_bytes().decode("utf-8").splitlines() if (d / "said").is_file() else []
+    expect(len(got) == len(texts), "%d answers for %d lines: %s" % (len(got), len(texts), (out.stdout + out.stderr)[-600:]))
+    for t, g in zip(texts, got):
+        expect(g.startswith("3|Queue/base push "), "%r: %r" % (t[:200], g))
+    return [re.split("The forge(?: said: |'s line )", g, maxsplit=1)[-1] for g in got]
 
 
 def c_env(cases, label):
@@ -184,6 +215,8 @@ def the_forge_reason_is_kept(r):
     cases = {
         "hook-gh006": {"hook": hook(GH006)},
         "hook-gh013": {"hook": hook(GH013 + CHECK + "\n")},
+        "hook-push-protection": {"hook": hook(GH013.replace("- ", "- GITHUB PUSH PROTECTION\n  " + "—" * 41 + "\n    Resolve the "
+                                              "following violations before pushing again\n\n    - ") + "Push cannot contain secrets\n")},
         "hook-unknown": {"hook": hook("The build farm is closed on Sundays\n")},
         "hook-progress": {"hook": hook("Resolving deltas: 100% (2/2), done.\n=====\n\nThe farm is closed\n")},
         "forge-gh006": {"answer": porcelain("protected branch hook declined", GH006)},
@@ -223,6 +256,7 @@ def the_forge_reason_is_kept(r):
         "hook-gh006": (["The forge said: remote: " + HEAD6 + " " + CHECK, BY_HAND], only(BY_HAND)),
         "hook-gh013": (["The forge said: remote: error: GH013: Repository rule violations found for refs/heads/main. " + CHECK,
                         BY_HAND], only(BY_HAND)),
+        "hook-push-protection": (["found for refs/heads/main. Push cannot contain secrets", BY_HAND], only(BY_HAND) + ["GITHUB", "—"]),
         "hook-unknown": ([OLD + ". The forge said: remote: The build farm is closed on Sundays"], ways),
         "hook-progress": ([OLD + ". The forge said: remote: The farm is closed"], ways + ["Resolving", "==="]),
         "forge-gh006": (["remote: " + HEAD6 + " " + CHECK, BY_HAND], only(BY_HAND)),
@@ -233,9 +267,9 @@ def the_forge_reason_is_kept(r):
         "claims-protected": ([OTHER, "GH006"], only(OTHER) + ["the base is protected"]),
         "claims-status-only": ([OTHER], only(OTHER) + ["the base is protected"]),
         "base-longer-name": ([OTHER], only(OTHER) + ["the base is protected"]),
-        "http-403": ([ACCOUNT, "Git said: fatal: unable to access 'http://127.0.0.1", "403"], only(ACCOUNT) + [word, "someone"]),
+        "http-403": ([ACCOUNT, "Git said: fatal: unable to access '", "403"], only(ACCOUNT) + [word, "someone"]),
         "forge-403": ([ACCOUNT, "gh auth login", "The forge said: remote: Permission to org/repo.git denied to someone."], only(ACCOUNT)),
-        "ssh-denied": ([ACCOUNT, "Git said: git@github.com: Permission denied (publickey)."], only(ACCOUNT) + ["gh auth login"]),
+        "ssh-denied": ([ACCOUNT, "Git said: <…> Permission denied (publickey)."], only(ACCOUNT) + ["gh auth login"]),
         "no-host": (["Queue/base push failed: " + NETWORK, "Could not resolve host"], only(NETWORK) + ["rejected"]),
         "died-half-way": (["Queue/base push failed: " + NETWORK, "Git said: error: RPC failed; curl 56"], only(NETWORK) + ["rejected"]),
         "stale-info": (["the remote moved since it was read: run uak merge HACK-001 again", "(stale info)"], ways),
@@ -327,12 +361,6 @@ def the_reason_is_cleaned(r):
         "url-far": {"answer": "remote: see https://bot:%s@forge.test/x https://bot:%s@forge.test/y\n" % ("a" * 3940, word * 9)},
         "secret": {"hook": hook("no room for %s here\n" % key)},
         "secret-at-the-cut": {"hook": hook("y" * 118 + " " + key + "\n")},
-        "no-scheme": {"hook": hook("push to bot:%s@forge.test refused\n" % word)},
-        "query": {"hook": hook("see https://forge.test/x?access_token=%s now\n" % word)},
-        "query-second": {"hook": hook("see https://forge.test/x?a=b&private_token=%s now\n" % word)},
-        "header": {"hook": hook("sent Authorization: Basic %s\n" % word)},
-        "header-split": {"hook": hook("sent Author\u200bization: Basic %s\n" % word)},
-        "ordinary": {"hook": hook("git@forge.test:org/repo.git at 10:30 asks https://forge.test/a?tab=1 for a token\n")},
         "secret-split": {"hook": hook(("no room for %s here\n" % (key[:12] + "\u200b" + key[12:])))},
         "format": {"hook": hook("100%% %s%n%d $(touch HACKED) `touch HACKED` \\033[31m \\n & ; done\n".replace("%%", "%"))},
         "marker": {"hook": hook("a|b (log: hidden) then (log:\n")},
@@ -350,22 +378,81 @@ def the_reason_is_cleaned(r):
         expect(not list(d.rglob("HACKED")) and not (r.scratch / "HACKED").exists(), label + ": the text was run")
         for bad in (word, key[:8], "bot:"):
             expect(bad not in reason, "%s shows a credential: %r" % (label, reason))
-    hidden = "The forge's line is not shown: it holds something that looks like a secret"
+    hidden = "The forge's line is not shown: it may hold a credential"
     want = {
         "control": "remote: stop ?[31mred? ?2J ? end", "bad-utf8": "remote: café ?? closed",
         "long": "remote: " + "é" * 132 + "…", "exact": "remote: " + "x" * 132,
-        "url": "remote: see https://forge.test/org/repo and ssh://forge.test/x",
-        "url-at-the-cut": "remote: " + "y" * 110 + " https://forge.test/or…",
+        "url": "remote: see <…> and <…>",
+        "url-at-the-cut": "remote: " + "y" * 110 + " <…>", "url-far": "remote: see <…> <…>",
         "secret": hidden, "secret-at-the-cut": hidden, "secret-split": hidden,
-        "no-scheme": hidden, "query": hidden, "query-second": hidden, "header": hidden, "header-split": hidden,
-        "ordinary": "remote: git@forge.test:org/repo.git at 10:30 asks https://forge.test/a?tab=1 for a token",
         "format": "remote: 100% %s%n%d $(touch HACKED) 'touch HACKED' \\033[31m \\n & ; done",
         "marker": "remote: a/b (log hidden) then (log):", "many-lines": "remote: first line", "nul": "remote: a?b",
-        "huge": "remote: " + "?" * 132 + "…",
+        "huge": "remote: <…>",
     }
     bad = ["%s: %r, not %r" % (k, said[k], v) for k, v in want.items() if said[k] != v]
     expect(not bad, "\n  ".join(["wrong text"] + bad))
     return "%d texts" % len(cases)
+
+
+def no_credential_is_shown(r):
+    hexa, chars, b64 = "9f8e7d6c5b" * 4, "aB3dE5fG7hJ9kL1m" * 2, "Zm9v/YmFy+cXV4" * 3 + "Zg=="
+    gone = "is not shown: it may hold a credential"
+    shapes = [(t, "remote: see <…> now") for t in (
+        "see https://h.test/x?%s={v} now" % n for n in ("access_token", "access-token", "private-token", "api-key", "oauth2_token",
+                                                         "token[]", "sig", "a=b&private_token"))]
+    shapes += [(t, "remote: see <…> now") for t in (
+        "see https://h.test/x;token={v} now", "see https://h.test/x#access_token={v} now", "see https://h.test/x?a=1&amp;token={v} now",
+        "see token%3D{v} now", "see token%3d{v} now", "see token={v} now", "see bot:{v}@h.test now", "see bot%3A{v}%40h.test now",
+        "see https://bot:{v}@h.test/x now", "see to\u200bken={v} now")]
+    shapes += [(t, gone) for t in (
+        "sent Authorization: Bearer {v}", 'sent "Authorization": "Bearer {v}"', "sent Authorization : token {v}", "sent AUTHORIZATION: {v}",
+        "sent Proxy-Authorization: Basic {v}", "a bearer {v}", "password: {v}", "PASSWORD:{v}", "the password is {v} here",
+        "sent Author\u200bization: {v}", "{v} is the password of x")]
+    values = [hexa] if WINDOWS else [hexa, chars, b64]
+    rows = [(t.replace("{v}", v), want, v) for t, want in shapes for v in values]
+    rows += [("password: x", gone, None), ("see token=x now", "remote: see <…> now", None), ("commit %s is refused" % hexa,
+             "remote: commit <…> is refused", hexa)]
+    # What a person needs stays readable: the wording of GitHub, GitLab, Gitea and Bitbucket, and hooks of a team.
+    whole = [HEAD6, "error: " + CHECK, "- Changes must be made through a pull request.",
+             "error: At least 1 approving review is required by reviewers with write access.", "error: 3 of 3 required status checks are expected.",
+             '- Required status check "build (ubuntu-24.04, 3.12)" is expected.', "- Commits must have verified signatures.",
+             "- This branch must not contain merge commits.", "- Cannot update this protected ref.", "- Cannot force-push to this branch",
+             "- Changes must be made through the merge queue", "Permission to org/repo.git denied to someone.",
+             "refusing to allow a Personal Access Token to create or update workflow .github/workflows/ci.yml without workflow scope",
+             "personal access token without 'workflow' scope", "ERROR: The key you are authenticating with has been marked as read only: deploy key",
+             "GitLab: You are not allowed to push code to protected branches on this project.", "Gitea: Not allowed to push to protected branch main",
+             "Repository not found.", "Invalid username or password.", "error: File data/big.bin is 142.50 MB; this exceeds GitHub's file size limit "
+             "of 100.00 MB", "HACK-001: the commit message needs a ticket (see docs/COMMITS.md, section 2.1)"]
+    rows += [(t, "remote: " + t, None) for t in whole]
+    rows += [("Review all repository rules at https://github.com/org/repo/rules?ref=refs%2Fheads%2Fmain",
+              "remote: Review all repository rules at <…>", None)]
+    got = shown(r, "shapes", [t for t, _, _ in rows])
+    bad = ["%r\n    shows %r, not %r" % (t, g, want) for (t, want, v), g in zip(rows, got)
+           if (g != want and not (len(want) > 140 and g == want[:140] + "…")) or (v and v[:8] in g)]
+    expect(not bad, "\n  ".join(["%d of %d lines are wrong" % (len(bad), len(rows))] + bad))
+    # A value of 20 to 60 letters and digits planted anywhere: neither it nor ten characters of it in a row.
+    rnd, alnum = random.Random(459), "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789"
+    plain = ["push", "refused", "main:", "by", "rule", "(see", "docs/a.md)", "é", "'x'", "refs/heads/main.", "\t", "50%", "$(id)", "—"]
+    texts, planted = [], []
+    for k in range(40 if WINDOWS else 300):
+        v = "".join(rnd.choice(alnum) for _ in range(rnd.randint(19, 59)))
+        at = rnd.randint(0, len(v))
+        v = v[:at] + rnd.choice("0123456789") + v[at:]
+        put = v if k % 5 else v[:at] + "\u200b" + v[at:]  # one in five is split by a character nobody sees
+        put = rnd.choice(["", "", "key/", "id:", "('", "https://h.test/", "a.b-", "é"]) + put + rnd.choice(["", "", ".", "')", "/z", "-end", ",é"])
+        words = [rnd.choice(plain) for _ in range(rnd.randint(0, 40))]
+        if k % 10 == 3:  # the value at the end of what is read of a long line, one long word before it
+            words = ["b" * (3985 - rnd.randint(0, 40))]
+        words.insert(len(words) if k % 10 == 3 else rnd.randint(0, len(words)), put)
+        texts.append(" ".join(words))
+        planted.append(v)
+    bad = []
+    for t, v, g in zip(texts, planted, shown(r, "planted", texts)):
+        seen = g.replace("?", "")
+        if any(v[i:i + 10] in seen for i in range(len(v) - 9)):
+            bad.append("%r\n    shows %r" % (t[-200:], g))
+    expect(not bad, "\n  ".join(["%d of %d planted values are shown" % (len(bad), len(texts))] + bad[:5]))
+    return "%d lines, %d planted values" % (len(rows), len(texts))
 
 
 def a_refusal_is_not_a_race(r):
@@ -395,7 +482,7 @@ def a_refusal_is_not_a_race(r):
     return "races tried again, refusals asked once"
 
 
-TESTS = [the_forge_reason_is_kept, a_protected_base_names_the_way, the_reason_is_cleaned, a_refusal_is_not_a_race]
+TESTS = [the_forge_reason_is_kept, a_protected_base_names_the_way, the_reason_is_cleaned, no_credential_is_shown, a_refusal_is_not_a_race]
 
 
 def main():
