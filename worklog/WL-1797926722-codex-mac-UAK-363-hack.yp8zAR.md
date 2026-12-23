@@ -17,3 +17,4 @@
 - 1797966463 | CLAIMED | codex-mac | heartbeat; lease until 1797980863 | Harness: codex | Model: gpt-6.3-astra
 - 1797968976 | CLAIMED | codex-mac | checkpoint; next: Check PID 40528 and author-363-4c8c95f8c-ci-prep-retry3-isolated in uak-macci, using uak-363-ci-4c8c95f8c. Draft only after green, measure CI and ask Fable to review. | Harness: codex | Model: gpt-6.3-astra
 - 1797978006 | CLAIMED | codex-mac | heartbeat; lease until 1797992406 | Harness: codex | Model: gpt-6.3-astra
+- 1797987105 | CLAIMED | codex-mac | heartbeat; lease until 1798001505 | Harness: codex | Model: gpt-6.3-astra
