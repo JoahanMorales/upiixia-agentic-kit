@@ -110,17 +110,17 @@ def the_remote_is_the_configured_one(r):
     return "team"
 
 
-# The two functions alone, with REMOTE and BASE as uak sets them. $5: UI-Paths, $6: BASE, $7: REMOTE, $8: a tool whose
+# The two functions alone, with REMOTE and BASE as uak sets them. $5: a file with UI-Paths, $6: BASE, $7: REMOTE, $8: a tool whose
 # call number $9 of the critic check fails (LATE is printed when it is not called that often).
 SCRIPT = r'''
 set -u; set -o pipefail; export LC_ALL=C
 . "$1/backlog.sh"; . "$1/tests.sh"; . "$1/done.sh"
-TXROOT=$2 BASE=$6 REMOTE=$7 ID=X-1 ui=$5 TX=$2/none EVIDENCE= NO_RED_TEXT=none
+TXROOT=$2 BASE=$6 REMOTE=$7 ID=X-1 ui=$(cat "$5") TX=$2/none EVIDENCE= NO_RED_TEXT=none
 rm_task_value() { [ "$1" != Tests ] || printf '%s\n' test_added; }
 coord_source_field() { printf 'warn\n'; }
 say() { printf '%s\n' "$*"; }
 conflict() { printf 'GATE %s\n' "$UAK_CODE"; exit 0; }
-normalize_paths "$5" > "$TXROOT/ui-paths" || exit 9
+normalize_paths "$ui" > "$TXROOT/ui-paths" || exit 9
 tip=$(git -C "$3" rev-parse HEAD)
 if [ -n "$8" ]; then
   : > "$2/calls"; BREAK_AT=$9
@@ -140,7 +140,10 @@ if [ -n "$8" ]; then [ "$(($(wc -l < "$2/calls")))" -ge "$9" ] || echo LATE; exi
 def ask(x, ui="src/", base="main", remote="origin", tool="", call=0):
     """(VALID or STALE, the test gate's answer)"""
     lib = (x.r.package / ".uak/bin/lib").as_posix()
-    out = x.r.run([x.r.bash, "-c", SCRIPT, "x", lib, x.tx.as_posix(), x.wt.as_posix(), x.critic.as_posix(), ui, base, remote,
+    # By a file: Git Bash expands the braces and globs of an argument that a Windows process gives it.
+    (x.tx / "ui-value").write_bytes(ui.encode("utf-8"))
+    out = x.r.run([x.r.bash, "-c", SCRIPT, "x", lib, x.tx.as_posix(), x.wt.as_posix(), x.critic.as_posix(),
+                   (x.tx / "ui-value").as_posix(), base, remote,
                    tool, str(call)], cwd=x.wt, allowed=None).stdout.split("\n")
     return out[0], (out[1] if len(out) > 1 else "").replace("GATE ", "")
 
@@ -172,7 +175,7 @@ POSIX_PLAIN = [('docs/no"te.md', "VALID"), ('"src"/a.md', "VALID"), ("docs/c\nd.
 
 def changed_names_are_compared_whole(r):
     rows = [(UI,) + row for row in NAMES + ([] if WINDOWS else POSIX_NAMES)]
-    rows += [("src/",) + row for row in PLAIN + ([] if WINDOWS else POSIX_PLAIN)]
+    rows += [("src/",) + row for row in ([] if WINDOWS else PLAIN + POSIX_PLAIN)]
     x, wrong = Repo(r, "names"), []
     for ui, name, want in rows:
         x.commit(name, "x\n", "one file")
@@ -182,7 +185,7 @@ def changed_names_are_compared_whole(r):
         # The next row is judged from this commit on.
         x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
     expect(not wrong, "Expected: every name one name; got " + "; ".join(wrong))
-    return "%d names%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_NAMES + POSIX_PLAIN) if WINDOWS else "")
+    return "%d names%s" % (len(rows), ", on Windows only those of NAMES" if WINDOWS else "")
 
 
 def the_kinds_of_ui_path_keep_their_meaning(r):
@@ -230,7 +233,10 @@ POSIX_ENTRIES = [("src/w\\v/", "src/w\\v/x.tsx", "docs/m.md"), ("src\\win\\", "s
 
 
 def ui_entries_hold_their_own_files(r):
-    rows = ENTRIES + ([] if WINDOWS else POSIX_ENTRIES)
+    rows = ENTRIES + POSIX_ENTRIES
+    if WINDOWS:  # one per character of the parser that its file systems hold (see SLOW)
+        rows = [row for row in ENTRIES if row[0] in ("src/Ventas, Compras/", "src/icon#dark.svg", "src/{{name}}/", "src/a`b/",
+                                                     "src/Ventas, Compras/ (the screens)", "app/[id]/")]
     x, wrong = Repo(r, "entries"), []
     for ui, inside, outside in rows:
         for name, want in (() if WINDOWS else ((outside, "VALID"),)) + ((inside, "STALE"),):  # Windows: see SLOW
@@ -241,7 +247,7 @@ def ui_entries_hold_their_own_files(r):
                 wrong.append("UI-Paths %r, %r changed: %s, want %s" % (ui, name, got or "(nothing)", want))
             x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
     expect(not wrong, "Expected: every entry holds its own files; got " + "; ".join(wrong))
-    return "%d entries%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_ENTRIES) if WINDOWS else "")
+    return "%d entries%s" % (len(rows), ", on Windows one per character" if WINDOWS else "")
 
 
 def a_failing_tool_never_keeps_the_critique(r):
@@ -306,12 +312,14 @@ TESTS = [a_local_branch_named_like_the_remote_changes_nothing, a_quoted_name_out
          a_ui_entry_the_parser_splits_still_holds_its_file, ui_entries_hold_their_own_files,
          the_kinds_of_ui_path_keep_their_meaning, a_failing_tool_never_keeps_the_critique, the_base_is_the_full_remote_ref]
 
-# Not run on Windows, where the file took 178 s before the entries came (run 51288161347): each says which case
+# Not run on Windows, where the file took 193 s with more cases (run 51296061535): each says which case
 # there reads the same code, or why none is needed.
 SLOW = {a_local_branch_named_like_the_remote_changes_nothing: "the_base_is_the_full_remote_ref has this branch",
         a_ui_name_with_a_space_still_invalidates_it: "changed_names_are_compared_whole has this name",
         a_ui_entry_the_parser_splits_still_holds_its_file: "ui_entries_hold_their_own_files has both entries",
-        a_failing_tool_never_keeps_the_critique: "44 calls of the function; shell logic with no path or name of Windows"}
+        a_quoted_name_outside_the_ui_keeps_the_critique: "changed_names_are_compared_whole has the one name Windows can hold",
+        the_kinds_of_ui_path_keep_their_meaning: "shell logic with no path or name of Windows",
+        a_failing_tool_never_keeps_the_critique: "some 40 calls of the function; shell logic with no path or name of Windows"}
 
 
 def main():
