@@ -981,7 +981,9 @@ def a_credential_file_cannot_be_published_with_a_file_flag(r):
         GIT + " tag v1 -am 'the " + ENV_FILE + " file'", GIT + " merge x -m \"-F " + ENV_FILE + "\"", GIT + " log --first-parent -- " + ENV_FILE + ".example " + ENV_FILE, "docker run --env-file " + ENV_FILE + " x -F y",
         GIT + " " + COMMIT + " -am\"tweak ./" + ENV_FILE + "\"", GIT + " " + COMMIT + " -m \"$(date)\"; echo " + ENV_FILE, "echo \"$5\"; " + GIT + " " + COMMIT + " -F " + ENV_FILE + ".example", "echo \"$5\"; " + GIT + " " + COMMIT + " -F x" + ENV_FILE,
         "echo \"$5\"; " + GIT + " " + COMMIT + " -F " + ENV_FILE + "ironment", "echo \"$5\"; docker run --env-file " + ENV_FILE + " x", "echo \"$5\"; " + GIT + " check-ignore " + ENV_FILE]]
-    return "%d answers" % (table(r, "env", _ENV_REFUSED) + table(r, "env-more", more) + table(r, "env-mention", passes))
+    # (more: a part on each reading, which differ only in the first check: the_first_check_agrees_with_the_rule)
+    return "%d answers" % (table(r, "env", _ENV_REFUSED) + table(r, "env-mention", passes) + sum(
+        table(r, "env-more", more[i::len(ROW_PATHS)], paths=(path,)) for i, path in enumerate(ROW_PATHS)))
 
 
 def public_keys_and_listings_pass(r):
