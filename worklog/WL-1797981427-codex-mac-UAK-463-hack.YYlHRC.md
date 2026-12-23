@@ -16,3 +16,4 @@
 - 1797982493 | CLAIMED | codex-mac | checkpoint; next: Serial package queue PID 28917 behind 23700. Check isolated log before drafting. Measure both CI timings, then submit to joahanmorales-11 when green. | Harness: codex | Model: gpt-6.3-astra
 - 1797991926 | CLAIMED | codex-mac | heartbeat; lease until 1798006326 | Harness: codex | Model: gpt-6.3-astra
 - 1798010812 | CLAIMED | codex-mac | heartbeat; lease until 1798025212 | Harness: codex | Model: gpt-6.3-astra
+- 1798066949 | CLAIMED | codex-mac | heartbeat; lease until 1798081349 | Harness: codex | Model: gpt-6.3-astra
