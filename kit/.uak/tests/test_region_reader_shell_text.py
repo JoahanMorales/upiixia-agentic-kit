@@ -60,6 +60,7 @@ ROWS = {
     "a-dollar-or-a-quote-as-the-subject": ("f() {\n  x=$(case $- in *C*) a;; esac; case \\in in *) b;; esac; case $((1)) in 1) c;; esac\n)\n}\n", 4),
     "the-word-in-as-the-subject": ("f() {\n  x=$(case in in in) a;; esac\n)\n}\n", 4),
     "a-regular-expression": ("f() {\n  [[ $a =~ ^(\"(\"|b)\\($ && $b != '\n}\n' ]] || c\n  d\n}\n", 6),
+    "a-group-in-a-test": ("f() {\n  [[ ( $a = '\n}\n' ) && ( if = $b || ( case = x ) ) ]] || c\n  d\n}\n", 6),
     "arithmetic-with-a-shift": ("f() {\n  ((x = 1 << n)); y=$((1<<n)) z=$((16#ff))\n  for ((i=0; i<<n; i++)); do a; done\n}\nn\n", 4),
     "a-substitution-that-starts-with-a-subshell": ("f() {\n  x=$((a; b) | c\n)\n  d\n}\n", 5),
     "a-here-string": ("f() {\n  a <<<EOF\n  b <<< '\n}\n'\n}\nEOF\n", 6),
@@ -140,7 +141,8 @@ def a_brace_in_quoted_text_does_not_end_a_function(args):
 def ledger_owed_reads_to_its_last_line(args):
     m = regions(args)
     path = args.package / ".uak/bin/lib/ledger.sh"
-    text = path.read_bytes().decode("utf-8")
+    # The hand-in compares two blobs of Git, LF both; this reads the checkout, which Git for Windows writes with CRLF.
+    text = path.read_bytes().decode("utf-8").replace("\r\n", "\n")
     regs, _, lines = m.find_regions("lib/ledger.sh", text)
     (start, end), = regs["ledger_owed"]
     head = next(n for n in range(start, end + 1) if lines[n - 1].startswith("ledger_owed() {"))
@@ -205,6 +207,9 @@ def a_walk_that_loses_its_way_reads_as_before(args):
             ("expansion", "f() {\n  a ${b\n  c\n}\n", {"f": [(1, 4)], "g": [(5, 7)]}),
             ("closing-bracket", "f() {\n  a )\n}\n", {"f": [(1, 3)], "g": [(4, 6)]}),
             ("here-document", "f() {\n  a <<E-F\n}\n", {"f": [(1, 3)], "g": [(4, 6)]}),
+            ("here-document-at-the-top", "a <<E-F\nf() {\n  b\n}\n", {"f": [(2, 4)], "g": [(5, 7)]}),
+            ("an-extra-fi", "f() {\n  fi\n  a \"\n}\n\"\n}\n", {"f": [(1, 4)], "g": [(7, 9)]}),
+            ("an-extra-done", "f() {\n  done\n  a \"\n}\n\"\n}\n", {"f": [(1, 4)], "g": [(7, 9)]}),
             ("known-here-document", "f() {\n  a <<EOF\n}\nEOF\n  c 'b\n}\n", {"f": [(1, 6)], "g": [(7, 9)]})):
         text += tail if name != "single-quote" else tail.replace("'", '"')
         got = dict(m.find_regions("x.sh", text)[0])
@@ -218,7 +223,7 @@ def a_walk_that_loses_its_way_reads_as_before(args):
     text = "f() {\n  x='\ng() {\n  b\n}\nh() { c; }\n'\n  d\n}\n"
     got = dict(m.find_regions("x.sh", text)[0])
     expect(got == {"f": [(1, 9)]}, "a script quoted whole is text of f: %s" % got)
-    return "8 files with something never closed, 3 with a quote another function closes"
+    return "9 files with something never closed, 2 with a closer nothing opened, 3 with a quote another function closes"
 
 
 def the_kits_own_functions_end_where_bash_ends_them(args):
