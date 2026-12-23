@@ -595,3 +595,15 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798023367 | deadline lease/UAK-454/1798023126 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798023558 | deadline lease/UAK-399/1798023440 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798024490 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-414 Paths: scripts/codex_proof_steps/e2e.py#uak_env,#session,#build_fixture,#forge_ready,#clean_words, kit/.uak/tests/test_codex_e2e_credentials.py, kit/.uak/tests/timings/test_codex_e2e_credentials.txt → scripts/codex_proof_steps/e2e.py, kit/.uak/tests/test_codex_end_to_end.py, kit/.uak/tests/test_codex_e2e_credentials.py, kit/.uak/tests/timings/test_codex_e2e_credentials.txt; | Why: scope or criteria fixed before review
+- 1798024525 | deadline lease/UAK-386/1798023827 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-394/1798023858 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-403/1798023787 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-406/1798023765 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-415/1798023848 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-424/1798023776 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-429/1798023797 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-431/1798023808 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-436/1798023818 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-484/1798023838 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline abandoned/UAK-406.lease/1798023765 | ABANDONED | UAK-406 abandoned: lease expired 12 min ago; Claim kept, nothing released.
+- 1798024525 | deadline abandoned/UAK-415.lease/1798023848 | ABANDONED | UAK-415 abandoned: lease expired 11 min ago; Claim kept, nothing released.

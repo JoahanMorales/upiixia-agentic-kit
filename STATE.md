@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798024490
+Updated: 1798024525
 AVAILABLE: (58; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (35; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-408 | CLAIMED | kit-a127 | until 1798037298
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798022871 | deadline lease/UAK-393/1798022812 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798023336 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-379 Paths: kit/.uak/settings/settings.sprint.json, kit/.uak/settings/settings.marathon.json, kit/.uak/docs/
-- 1798023367 | deadline lease/UAK-454/1798023126 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798023558 | deadline lease/UAK-399/1798023440 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798024490 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-414 Paths: scripts/codex_proof_steps/e2e.py#uak_env,#session,#build_fixture,#forge_ready,#clean_words, kit/
+- 1798024525 | deadline lease/UAK-431/1798023808 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-436/1798023818 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline lease/UAK-484/1798023838 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798024525 | deadline abandoned/UAK-406.lease/1798023765 | ABANDONED | UAK-406 abandoned: lease expired 12 min ago; Claim kept, nothing released.
+- 1798024525 | deadline abandoned/UAK-415.lease/1798023848 | ABANDONED | UAK-415 abandoned: lease expired 11 min ago; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
