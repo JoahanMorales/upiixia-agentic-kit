@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798041841
+Updated: 1798045348
 AVAILABLE: (54; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (34; last 12) ... UAK-432 UAK-436 UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -26,7 +26,7 @@ UAK-391 | CLAIMED | codex-mac | until 1798020201 (EXPIRED: release --expired --r
 UAK-392 | CLAIMED | codex-mac | until 1798020405 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-393 | CLAIMED | codex-mac | until 1798022812 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-394 | CLAIMED | codex-mac | until 1798023858 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-396 | CLAIMED | codex-mac | until 1798003450 (EXPIRED: release --expired --read-summary TOKEN)
+UAK-396 | CLAIMED | codex-mac | until 1798059748
 UAK-397 | REVIEW | codex-mac | until 1798062923
 UAK-399 | CLAIMED | codex-mac | until 1798023440 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-400 | REVIEW | kit-a109 | until 1798098323
@@ -37,11 +37,11 @@ UAK-406 | CLAIMED | codex-mac | until 1798023765 (EXPIRED: release --expired --r
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798040689 | deadline lease/UAK-479/1798037058 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798040689 | deadline abandoned/UAK-379.lease/1798037278 | ABANDONED | UAK-379 abandoned: lease expired 56 min ago; Claim kept, nothing released.
 - 1798040689 | deadline abandoned/UAK-414.lease/1798037781 | ABANDONED | UAK-414 abandoned: lease expired 48 min ago; Claim kept, nothing released.
 - 1798040689 | deadline abandoned/UAK-478.lease/1798037053 | ABANDONED | UAK-478 abandoned: lease expired 60 min ago; Claim kept, nothing released.
 - 1798040689 | deadline abandoned/UAK-479.lease/1798037058 | ABANDONED | UAK-479 abandoned: lease expired 60 min ago; Claim kept, nothing released.
+- 1798045348 | deadline lease/UAK-445/1798041174 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798045348 | deadline abandoned/UAK-445.lease/1798041174 | ABANDONED | UAK-445 abandoned: lease expired 69 min ago; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
