@@ -1,3 +1,3 @@
-# rule: Linux local 37 s x 1.25; Windows an estimate until CI measures it
-ci 47
+# rule: Linux local 48 s x 1.25; Windows an estimate (3 x local, as test_critic_after_base_merge) until CI measures it
+ci 60
 windows 170
