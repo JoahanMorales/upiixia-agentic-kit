@@ -14,7 +14,8 @@ checks run from the engine just placed" from "from the engine that was there"; a
 project, that ignores TERM kept the installer for ever (one TERM, then a wait with no bound).
 Round 4 (2026-12-22, a hang reproduced by the reviewer): round 3 launched lib/adopt.sh under `set -m`, a BACKGROUND process
 group of the terminal: with `stty tostop` its first line stopped it (SIGTTOU, state T) and the installer waited for ever.
-The rows that need a terminal make one (a pty, a session of their own) and end every process on it by pid."""
+The rows that need a terminal make one (a pty, a session of their own) and end every process on it by pid.
+Round 5 (2026-12-22, test_install_choice hung on macOS): the steps ran in the installer's session, on its terminal."""
 import argparse
 import os
 import re
@@ -1165,6 +1166,97 @@ def the_group_kill_never_reaches_the_installers_own_group(r):
     return "the deaf step's group was killed; the installer's own group (its parent, a sibling sleep) lives"
 
 
+def no_step_is_on_the_installers_terminal(r):
+    """Every bash opens /dev/tty when it starts. On macOS that open, in the installer's session, keeps one more reference to
+    the terminal until the session ends, and the program that ends the session then waits in the kernel for its last output
+    to be read, with no bound and deaf to KILL (test_install_choice hung there on `--update`: the checks are the only bash
+    an update starts). So no bash started by the checks has the installer's terminal. A `bash` first in PATH writes down
+    whether /dev/tty opens in it; the installer is the foreground job of a terminal, on Linux as on macOS."""
+    skip = no_terminal()
+    if skip:
+        return skip
+    root = source(r)
+    d = project(r, NAME + "terminal")
+    first, _ = run(r, root, d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    seen = r.scratch / "bash-seen.txt"
+    folder = r.scratch / "bash-shim"
+    folder.mkdir()
+    (folder / "bash").write_text('#!/bin/sh\nif (: < /dev/tty) 2> /dev/null; then t=terminal; else t=none; fi\n'
+                                 'printf \'%s %s\\n\' "$t" "$*" >> "$UAK_TEST_BASH_SEEN"\nexec "$UAK_TEST_REAL_BASH" "$@"\n', encoding="utf-8", newline="\n")
+    (folder / "bash").chmod(0o755)
+    e = r.env.copy()
+    extra, tmp = env_for(r, {"UAK_TEST_BASH_SEEN": str(seen), "UAK_TEST_REAL_BASH": str(r.bash)})
+    e.update(extra)
+    e["PATH"] = str(folder) + os.pathsep + e["PATH"]
+    rc, took, text, left = on_a_terminal([r.bash, root / "install.sh", "--mode", "sprint", "--update", "--terminal", d], e, False, 55)
+    expect(rc == 0 and "UPDATE CHECK: PASS (Kit smoke, Kit syntax, Design lint)" in text, "the update ran its checks: exit %s after %.1f s: %s" % (rc, took, text[-600:]))
+    calls = seen.read_text(encoding="utf-8", errors="replace").splitlines() if seen.exists() else []
+    for name in ("smoke.sh", "syntax.sh", ".uak/bin/design-lint"):
+        expect(any(ln.endswith(name) for ln in calls), "the bash of the step %s was seen: %s" % (name, calls[:5]))
+    on = [ln for ln in calls if not ln.startswith("none ")]
+    expect(not on, "%d of the %d bash of the checks have the installer's terminal as theirs: %s" % (len(on), len(calls), on[:4]))
+    expect(not left and not list(tmp.iterdir()), "nothing is left: %s" % left)
+    return "%d bash started by the checks, none on the installer's terminal" % len(calls)
+
+
+def the_wizard_after_an_update_ends_when_nobody_reads_the_terminal(r):
+    """The hang itself, as test_install_choice met it on macOS: `--update`, then the wizard in the installer's place, then a
+    TERM while nobody reads the terminal: the wizard's last line stays unread. It ends all the same. Only macOS can fail this
+    row (Linux does not wait for the terminal at exit); it has bounds of its own and never waits for a process that hangs."""
+    skip = no_terminal()
+    if skip:
+        return skip
+    import select
+    root = source(r)
+    d = project(r, NAME + "unread")
+    first, _ = run(r, root, d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    e = {k: v for k, v in r.env.items() if k not in ("UAK_AGENT", "CI")}
+    # no shims in PATH: on macOS /bin/sh is a bash too, and a git that is a script would open the terminal by itself
+    e.update({"UAK_EXTERNAL_SKILLS": "off", "BROWSER": "true"})
+    master, slave = os.openpty()
+    p = subprocess.Popen([r.bash, str(root / "install.sh"), "--mode", "sprint", "--update", "--wizard", "--no-open", str(d)],
+                         stdin=slave, stdout=slave, stderr=slave, env=e, cwd=str(r.scratch), start_new_session=True)
+    os.close(slave)
+    got = b""
+
+    def read_until(done, seconds):
+        nonlocal got
+        end = time.monotonic() + seconds
+        while time.monotonic() < end and not done():
+            if select.select([master], [], [], 0.2)[0]:
+                try:
+                    got += os.read(master, 65536)
+                except OSError:   # EIO: nobody holds the terminal any more
+                    return
+
+    try:
+        read_until(lambda: b"with no request." in got or p.poll() is not None, 35)
+        expect(b"with no request." in got and b"UPDATE CHECK: PASS" in got and p.poll() is None,
+               "the update ended and the wizard took its place: %s %s" % (p.poll(), got.decode("utf-8", "replace")[-600:]))
+        t0 = time.monotonic()
+        p.terminate()
+        try:
+            p.wait(10)
+        except subprocess.TimeoutExpired:
+            pass
+        took = time.monotonic() - t0
+        ended = p.poll()
+    finally:
+        if p.poll() is None:   # what it had still to show is read, which lets it go; then the terminal is closed
+            p.kill()
+            read_until(lambda: p.poll() is not None, 5)
+        os.close(master)
+        try:
+            p.wait(5)
+        except subprocess.TimeoutExpired:
+            pass
+    expect(ended is not None, "10 s after a TERM the wizard has not ended: it waits for its terminal to be read (once it was: %s)" % p.poll())
+    expect(ended == 0, "it ends as it does on any stop: %s" % ended)
+    return "ended %.1f s after the TERM, its last line unread" % took
+
+
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
          a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
          the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments,
@@ -1173,9 +1265,10 @@ TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_
          an_adopted_update_ends_on_a_terminal_that_stops_background_output, ctrl_c_on_the_terminal_stops_the_adoption,
          a_hangup_leaves_nothing_of_the_adoption, a_stopped_step_ends_with_the_signals_status,
          without_a_python_the_adoption_is_still_called, the_adoption_starts_with_the_signals_of_a_first_adoption,
-         the_group_kill_never_reaches_the_installers_own_group]
+         the_group_kill_never_reaches_the_installers_own_group, no_step_is_on_the_installers_terminal,
+         the_wizard_after_an_update_ends_when_nobody_reads_the_terminal]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
-ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 and 4 added none
+ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 to 5 added none
 
 
 def main():
