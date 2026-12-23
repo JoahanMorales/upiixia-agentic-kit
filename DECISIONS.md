@@ -528,3 +528,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797988789 | deadline abandoned/UAK-479.lease/1797987707 | ABANDONED | UAK-479 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 - 1797989278 | UAK-435 | Leave the draft in place until CI and the new test timings are checked. | Why: The earlier 4.7 s cache lock timeout passed in isolation and on the full retry without a code or bound change.
 - 1797989666 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797989962 | UAK-406 | Disable errexit after the ledger write before restoring the status for the original EXIT trap. | Why: A failed command previously cut off cleanup. The probe checks the incoming status, ordering, exact row count and exit code.
