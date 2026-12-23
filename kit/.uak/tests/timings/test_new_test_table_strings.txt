@@ -1,5 +1,4 @@
-# round 9 (2026-12-22): an estimate until this change's run measures it. Run 51219488493 measured the file of round 8 at 23.2 s
-# on Linux (its macOS and Windows jobs had not ended); run 51204244690 that of round 7 at 57.4 s on macOS and 112.0 s on Windows.
-# Round 9 reads there as much as round 8 did. ci: (57.4 s + 45 s) on macOS x 1.25; windows: (112 s + 25 s) x 1.25
-ci 128
-windows 172
+# measured 2026-12-23 51226707895
+# rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 17.0 s (51226707895), macos 79.8 s (51226707895), windows 132.2 s (51226707895)
+ci 100
+windows 166

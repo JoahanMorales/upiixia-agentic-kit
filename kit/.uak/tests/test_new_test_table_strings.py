@@ -863,7 +863,10 @@ def a_line_of_any_mark_costs_its_length(tmp):
     slowest takes about half of it), and read as data, so that a file the reader gives up on does not pass for a quick one. The awk of each file is timed alone (an `awk` first in PATH), stopped
     at 20 s of CPU, and read again once when it is over. The bound is for mawk. Another awk is slower for the same work (that
     of macOS twice, gawk by a third) on a machine of any speed: it reads a quarter of each file, with a quarter of the
-    bound or, when that is more, four times the median of the files."""
+    bound or, when that is more, eight times the median of the files. Eight, for the awk of macOS took up to 4.2 times it with
+    nothing wrong (run 51226707895: median 0.58 s, slowest 2.41 s), and the
+    square this case is for, the old pattern of Swift run by mawk under another name, takes sixteen (5.74 s, median 0.37 s).
+    gawk and the awk of macOS read that pattern fast: there the case only sees a much steeper cost. mawk is the judge."""
     mawk = b"mawk" in subprocess.run([sw.BASH, "-c", "awk -W version 2>&1 < /dev/null | head -n 1"], capture_output=True).stdout
     part = 1 if mawk else 4
     rows, shown, turned = [], {}, set()
@@ -899,7 +902,7 @@ def a_line_of_any_mark_costs_its_length(tmp):
         expect(len(cpu) == len(some), "each file is timed: %d of %d; %r" % (len(cpu), len(some), err[:300]))
         return cpu, got
     cpu, got = read(rows, "all")
-    limit = 5.0 / part if mawk else max(5.0 / part, 4 * sorted(cpu.values())[len(cpu) // 2])
+    limit = 5.0 / part if mawk else max(5.0 / part, 8 * sorted(cpu.values())[len(cpu) // 2])
     again = [r for r in rows if limit < cpu[r[0]] < 3 * limit]
     if again:
         second, _ = read(again, "again")
