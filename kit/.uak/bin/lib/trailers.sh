@@ -434,7 +434,7 @@ trailers_left() {
 # every tag it names (5 deep), also when the remote already has its commit. The tagger of a tag is not read.
 trailers_pre_push() {
   local refs= lref= lsha= rref= rsha= revs= nots= hits= base= bounds= out= rname= where= how=
-  local obj= body= th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
+  local obj= gitrc= rs=$'\036' th= thits= tout= tname= tl= depth= bad= nl= rc= left=65536 all= unread= rest= l=
   # The budget of the new readings (T_LEFT) is one for the push: each awk that reads a tag or the commits ends its output
   # with RS and what is left, and the next one starts from there (this TRAILERS_AWK is what the functions called here see).
   local awk0="$TRAILERS_AWK"
@@ -450,16 +450,27 @@ trailers_pre_push() {
       tl=${rref#refs/tags/}; tname=; case "$lref" in refs/tags/*) tl=${lref#refs/tags/}; tname=$tl;; esac
       obj=$lsha; lsha=$(git rev-parse -q --verify "$obj^{commit}" 2>/dev/null) || lsha=
       th=; depth=0
-      while [ "$obj" != "$lsha" ] && [ "$depth" -lt 5 ] && body=$(git cat-file tag "$obj" 2>/dev/null); do
+      while [ "$obj" != "$lsha" ] && [ "$depth" -lt 5 ]; do
+        # A tag may name a tree or a blob, which has no message; a git that cannot tell is a message that cannot be read.
+        l=$(git cat-file -t "$obj" 2>/dev/null) || l=tag
+        [ "$l" = tag ] || break
         TRAILERS_AWK="$awk0${nl}BEGIN { T_TELL = 1; T_LEFT = $left }"
-        hits=$(printf '%s\n' "$body" | LC_ALL=C awk -v mode=tag -v tag="$tl" "$TRAILERS_AWK"); rc=$?
+        # The message goes from git to awk and is never in a variable (5 MB of it took bash seconds). Printed: the first
+        # line of the tag (the object it names), what awk says, and after one more RS how git and awk ended.
+        hits=$(git cat-file tag "$obj" 2>/dev/null | {
+          IFS= read -r l; printf '%s\n' "$l"; LC_ALL=C awk -v mode=tag -v tag="$tl" "$TRAILERS_AWK"
+          }; printf '\036%s' "${PIPESTATUS[*]}")
+        rc=${hits##*"$rs"}; hits=${hits%"$rs"*}; l=${hits%%"$nl"*}; hits=${hits#*"$nl"}
+        gitrc=${rc% *}; rc=${rc#* }
         trailers_left
-        if [ "$rc" = 0 ]; then hits=
+        if [ "$gitrc" != 0 ]; then
+          hits=; unread="$unread$nl  $(printf '%s' "$rref" | trailers_clean) (the tag's own message): git ended with status $gitrc"
+        elif [ "$rc" = 0 ]; then hits=
         elif [ "$rc" != 1 ] || [ -z "$hits" ]; then
           hits=; unread="$unread$nl  $(printf '%s' "$rref" | trailers_clean) (the tag's own message): awk ended with status $rc"
         fi
         th="$th${th:+${hits:+$nl}}$hits"
-        obj=${body#object }; obj=${obj%%[!0-9a-f]*}; depth=$((depth + 1))
+        obj=${l#object }; obj=${obj%%[!0-9a-f]*}; depth=$((depth + 1))
       done
       if [ -n "$th" ]; then
         thits="$thits${thits:+$nl}$th"
@@ -484,7 +495,7 @@ EOF
   all=$hits; left=65536
   if [ -n "$unread" ]; then
     printf '%s\n' "pre-push: messages that this push sends could not be read, so nobody knows whether they name an AI tool; nothing was pushed:$unread" \
-      "Push again. If it happens again, the awk of this machine does not run the check (.uak/bin/lib/trailers.sh)." >&2
+      "Push again. If it happens again, see what git cat-file says of the tag, or whether the awk of this machine runs the check (.uak/bin/lib/trailers.sh)." >&2
     [ -n "$bad$thits" ] || return 1
   fi
   [ -n "$bad$thits" ] || return 0

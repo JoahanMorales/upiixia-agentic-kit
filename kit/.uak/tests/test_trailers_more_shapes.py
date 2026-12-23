@@ -798,8 +798,8 @@ def a_whole_text_costs_no_more_than_on_main(r):
                     continue
                 path = put(r.scratch / "msgs" / "flood.txt", "a subject\n\n" + flood + "\n" + AI + "\n")
                 row("commit-msg, %s of %r in %s" % (label, mix, place), lambda where, kit: cpu(r, [r.bash, where / ".uak/githooks/commit-msg", path], where), refused)
-        # Twice the run is about twice the time, not four times (0.05 s for the clock's own grain).
-        for place in mixed(mix, 65000):
+        # Twice the run is about twice the time, not four times (0.05 s for the clock's own grain; CPU only, so not on Windows).
+        for place in mixed(mix, 65000) if os.name != "nt" else ():
             took = []
             for size in (32500, 65000):
                 path = put(r.scratch / "msgs" / "flood.txt", "a subject\n\n" + mixed(mix, size)[place])

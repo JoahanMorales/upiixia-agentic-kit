@@ -1,5 +1,4 @@
-# estimate until a CI run measures it (2026-12-22): run 51161738621 measured the file before its five newest cases (Linux 11 s, Windows
-# 53 s, macOS not measured). ci: the whole file on the idle dev machine, under 65 s, x 1.25 and more for macOS, which is slower;
-# windows: (53 + 60) x 1.25, rounded up (the texts of several megabytes are not run there)
+# measured 2026-12-22 51199285305 (Linux 46.2 s, Windows 153.3 s; max x 1.25 rounded up, never less than max + 2 s; macOS not
+# measured, so ci keeps its estimate). Two cases came after that run (9 s on the dev machine) and on Windows 72 short runs went away.
 ci 100
-windows 142
+windows 192
