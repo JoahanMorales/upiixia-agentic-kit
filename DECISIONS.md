@@ -526,3 +526,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797988789 | deadline lease/UAK-479/1797987707 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1797988789 | deadline abandoned/UAK-478.lease/1797987699 | ABANDONED | UAK-478 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 - 1797988789 | deadline abandoned/UAK-479.lease/1797987707 | ABANDONED | UAK-479 abandoned: lease expired 18 min ago; Claim kept, nothing released.
+- 1797989278 | UAK-435 | Leave the draft in place until CI and the new test timings are checked. | Why: The earlier 4.7 s cache lock timeout passed in isolation and on the full retry without a code or bound change.
