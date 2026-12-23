@@ -21,6 +21,12 @@ other login is refused before a session starts), and the result adds the pull re
 A failed check is recorded with its reason and the checks that depend on it are skipped, never hidden. What a session said last
 is kept as plain words only (letters, at most 12 each): anything that looks like a path, a key or an address is dropped.
 
+What a session can still reach, because it runs as your own user: any file by its full path (Codex's sign-in, your real home
+folder); the starting variables of your other programs (Linux: /proc/PID/environ; macOS: ps); on Linux your login keyring, if
+it writes the bus's real address itself. A login that gh keeps in the macOS keychain or in the Windows Credential Manager is
+NOT closed: neither is found through a variable (macOS looks under HOME, which is a new one here, but that was not tried).
+A Codex sign-in kept in the Linux keyring instead of CODEX_HOME is not found by the sessions.
+
 --forge writes ONLY to the repository the person names: it pushes the branches main, claims and feat/proof-001 and opens one
 pull request there, after checking that the repository is private and empty; the value is never printed or stored."""
 import json
@@ -126,14 +132,16 @@ def clean_words(text, names=()):
     """(words, dropped): the words of TEXT that are plain letters (2 to 12, lowercase after the first); everything else, a
     path, a key, an address, a number, a name of the person's, is counted and dropped. At most MAX_WORDS words.
     A login often holds the person's names: its parts (alice.smith, AliceSmith) are names too, and so is a word of 3 letters
-    or more that begins or ends a login written as one word (alicesmith) and leaves 3 or more of it."""
+    or more that begins or ends a login written as one word (alicesmith) and leaves 3 or more of it. Next to one or two
+    initials (asmith, jlee, smithj) the end counts from 3 letters and the beginning from 4: "the" is not cut for a theo.
+    Not cut: a name of 2 letters inside a longer word (jli), and a name the login does not hold."""
     lowered = {str(n).lower() for n in names if n}
     for name in names:
         lowered |= {p.lower() for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", str(name or "")) if len(p) > 1}
 
     def is_name(word):
-        return word in lowered or (len(word) > 2 and any(len(n) - len(word) > 2 and (n.startswith(word) or n.endswith(word))
-                                                         for n in lowered))
+        return word in lowered or (len(word) > 2 and any(
+            n.endswith(word) or (n.startswith(word) and (len(word) > 3 or len(n) - len(word) > 2)) for n in lowered))
 
     words, dropped = [], 0
     for token in (text or "").split():
@@ -214,10 +222,19 @@ def uak_env(proof, agent=None, human=False):
         caller = proof.env
         allowed = {name for names in ALLOWED.values() for name in names.split()}
         env = {k: v for k, v in caller.items() if k in allowed and not (k.lower().endswith("_proxy") and "@" in v)}
+        if sys.platform.startswith("linux"):
+            # A session could read this program's own starting variables in /proc/PID/environ: a process that is not
+            # "dumpable" (4 is PR_SET_DUMPABLE) keeps them from its own user. What it starts is not changed by this.
+            try:
+                import ctypes
+                ctypes.CDLL(None).prctl(4, 0, 0, 0, 0)
+            except (ImportError, OSError, AttributeError):
+                pass  # a Python without ctypes: they stay readable, as those of the person's other programs do
         folder = proof.throwaway("session")
-        home, gh, gitconfig = folder / "home", folder / "gh", folder / "gitconfig"
+        home, gh, gitconfig, runtime = folder / "home", folder / "gh", folder / "gitconfig", folder / "runtime"
         home.mkdir()
         gh.mkdir()
+        runtime.mkdir()
         old_home = caller.get("HOME") or os.path.expanduser("~")
 
         def setting(*args):
@@ -242,7 +259,11 @@ def uak_env(proof, agent=None, human=False):
                 raise OSError("the session's Git configuration could not be written")
         env.update(HOME=str(home), CODEX_HOME=caller.get("CODEX_HOME") or os.path.join(old_home, ".codex"),
                    GH_CONFIG_DIR=str(gh), GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
-                   GIT_SSH_COMMAND="false")  # ssh finds the person's keys whatever HOME says
+                   GIT_SSH_COMMAND="false",  # ssh finds the person's keys whatever HOME says
+                   # gh asks the login keyring over the session bus, and without an address it finds the bus by itself in
+                   # /run/user/UID. A given address is the only one tried; nothing can exist below /dev/null. The folder is
+                   # for programs that look there first.
+                   DBUS_SESSION_BUS_ADDRESS="unix:path=/dev/null/no-session-bus", XDG_RUNTIME_DIR=str(runtime))
         if os.name == "nt":
             env.update(USERPROFILE=str(home), APPDATA=str(home), LOCALAPPDATA=str(home))
         proof.session_removed = sorted(k for k in caller if k not in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME")
