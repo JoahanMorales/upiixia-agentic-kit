@@ -56,6 +56,7 @@ old_outside_check() {
 DRIVER = r'''
 set -u; set -o pipefail
 ulimit -t 100 2>/dev/null || :  # the last bound: this shell dies of its own CPU time even if whoever started it is gone
+ulimit -f 200000 2>/dev/null || :  # and no file it writes passes some 200 MB: /dev/full read as a list has no end
 . "$LIB/review-merge.sh"
 . "$OLD_FN"
 field() { printf '%s\n' "$TASK_BASE"; }
@@ -74,19 +75,21 @@ done < "$CASES" > "$ANSWERS"
 '''
 
 # A stand-in: counts its call, then runs the real tool, or on call number UAK_BREAK_AT of the tool UAK_BREAK (whose arguments
-# hold UAK_BREAK_ARG) dies at once with nothing said, or says the first bytes and is killed.
+# hold UAK_BREAK_ARG) dies at once with nothing said ("die"), says the first bytes and is killed ("cut"), or says the first
+# bytes and ends well ("short": a tool that does not report a failed write).
 SHIM = r'''#!/usr/bin/env bash
 echo x >> "$COUNTS/@TOOL@"
-if [ "${UAK_BREAK:-}" = @TOOL@ ]; then
+case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
   case " $* " in *"${UAK_BREAK_ARG:-}"*)
     echo x >> "$COUNTS/broken"
-    if [ "$(grep -c x "$COUNTS/broken")" = "$UAK_BREAK_AT" ]; then
-      [ "$UAK_BREAK_HOW" = cut ] || exit 128
-      "@REAL@" "$@" | head -c 30
+    if [ "$UAK_BREAK" = sort+cp ] || [ "$(grep -c x "$COUNTS/broken")" = "$UAK_BREAK_AT" ]; then
+      [ "$UAK_BREAK_HOW" != die ] || exit 128
+      "@REAL@" "$@" | head -c 5
+      [ "$UAK_BREAK_HOW" != short ] || exit 0
       kill -9 $$
     fi;;
-  esac
-fi
+  esac;;
+esac
 exec "@REAL@" "$@"
 '''
 TOOLS = ("git", "sort", "cp", "cat", "tr", "awk", "cut", "grep")
@@ -163,7 +166,7 @@ class Repo:
 
     def ask(self, cases, shims=False, txroot=None, breaks=None, seconds=180 if WINDOWS else 90):
         """cases: (which, tip mark, base mark, task-base sha or "-"); the answers as (rc, proof, reason bytes).
-        breaks: for each case (tool, argument, call number, "die" or "cut"); self.reached then says how many calls matched."""
+        breaks: for each case (tool, argument, call number, "die", "cut" or "short"); self.reached then says how many calls matched."""
         side = self.side
         counts = side / "counts"
         counts.mkdir(exist_ok=True)
@@ -441,10 +444,12 @@ def a_failure_of_git_or_a_tool_is_a_no_with_its_reason(r):
                                     (NEW_FN, side, merged, "-")])] == [0, 1, 0, 1, 0], "with nothing broken: yes, no, yes, no, yes")
     content = [("landed", tip, landed, "-"), ("not landed", tip, missing, "-")]
     table = [("git", "cat-file", 1, content), ("git", "merge-base", 1, content), ("git", "log", 1, content), ("git", "ls-tree", 1, content),
-             ("git", "ls-tree", 2, content), ("cat", "", 1, content), ("tr", "", 1, content), ("tr", "", 2, content), ("awk", "", 1, content),
+             ("git", "ls-tree", 2, content), ("sort+cp", "", 2, content), ("cat", "", 1, content), ("tr", "", 1, content), ("tr", "", 2, content), ("awk", "", 1, content),
              ("git", "diff", 1, [("ancestry", tip, onto, task_base)]), ("git", "rev-list", 1, [("passed through", tip, onto, "-"), ("second parent", side, merged, "-")])]
-    runs = [((tool, arg, nth, how), case) for tool, arg, nth, cases in table for how in ("die", "cut") for case in cases
-            if how == "die" or arg not in ("cat-file", "merge-base", "diff")]  # those three say nothing: no output to cut
+    runs = [((tool, arg, nth, how), case) for tool, arg, nth, cases in table for how in ("die", "cut", "short") for case in cases
+            if how == "die" or arg not in ("cat-file", "merge-base", "diff") and (how == "cut" or arg not in ("log", "rev-list") and tool != "sort+cp")]
+    # The first three say nothing, so there is no output to cut; a history or a path list that is short but ends well has no
+    # mark that could tell it from a whole one.
     got = repo.ask([(NEW_FN, *case[1:]) for _, case in runs], shims=True, breaks=[b for b, _ in runs])
     bad = ["%s %s, call %d, %s, %s: %s" % (*b, case[0], "never reached" if n < b[2] else repr(g))
            for (b, case), g, n in zip(runs, got, repo.reached) if n < b[2] or not refused(g)]
@@ -502,7 +507,9 @@ def a_full_disk_is_a_no(r):
         (full / name).symlink_to("/dev/full")
         cases = [(NEW_FN, tip, onto, "-")] if "history" in name else [(NEW_FN, tip, landed, "-"), (NEW_FN, tip, missing, "-")]
         try:
-            bad += ["%s: %r" % (name, got) for got in repo.ask(cases, txroot=full, seconds=10) if not refused(got)]
+            answers = repo.ask(cases, txroot=full, seconds=10)
+            if (full / name).is_symlink():  # the cp of BusyBox puts a real file in its place: nothing was full then
+                bad += ["%s: %r" % (name, got) for got in answers if not refused(got)]
         except Failure as exc:  # a full disk is a no within seconds, never a loop
             bad.append("%s: %s" % (name, exc))
     expect(not bad and len(names) >= 3, "a full disk for each file the check writes (%s):\n%s" % (", ".join(names), "\n".join(bad)))
