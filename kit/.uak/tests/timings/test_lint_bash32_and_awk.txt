@@ -1,0 +1,3 @@
+# measured here (ARM Linux, not CI yet): see the line below; Windows runs one case, the rest skip with their reason
+ci 30
+windows 30
