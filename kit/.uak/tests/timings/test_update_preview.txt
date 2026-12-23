@@ -1,5 +1,5 @@
-# estimate until CI measures round 5 (25 cases): Linux 195 s here (Jetson, 2026-12-22) x 1.25 = 244; round 3's 15 cases took 110 s here and 82 s on the Linux job
-# run 51017107707 measured the first 10 cases: linux 44.5 s, windows 83.1 s
-# Windows runs 3 of the 25 cases (the two that run the real checks and the lists): rounds 3 to 5 added none there, its entry stays
-ci 244
+# run 51237155163 (f952b3149, 25 cases) measured: linux 153.3 s, macos 238.2 s, windows 58.6 s
+# estimate until CI measures round 6: its two new cases take 24 s here, 30 s more on macOS at the ratio of that run: (238.2 + 30) x 1.25 = 336
+# Windows runs 3 of the 27 cases (the two that run the real checks and the lists), rounds 3 to 6 added none there: 58.6 x 1.25 = 74, and run 51017107707 took 83.1 s for the same three: x 1.25 = 104
+ci 336
 windows 104

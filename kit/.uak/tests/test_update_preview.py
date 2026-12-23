@@ -1300,10 +1300,10 @@ def without_a_python_a_step_is_still_ended_whole(r):
 
 
 # Sourced by the installer's bash (BASH_ENV) for the rows that stop it at a POINT, not after a delay: just before the command
-# that starts with UAK_TEST_POINT runs (in a step, of the step UAK_TEST_STEP), the installer gets the signal.
+# that starts with UAK_TEST_POINT runs (in a step, of the step UAK_TEST_STEP), the installer gets the signal. UAK_TEST_DROP: the next signal the installer sends is lost.
 AT_POINT = """unset BASH_ENV
 set -T
-trap 'case "$BASH_COMMAND" in "$UAK_TEST_POINT"*) if [ -z "${UAK_TEST_STEP:-}" ] || [ "${1:-}" = "$UAK_TEST_STEP" ]; then trap - DEBUG; : > "$UAK_TEST_HIT"; kill -s "$UAK_TEST_SIG" $$; fi;; esac' DEBUG
+trap 'case "$BASH_COMMAND" in "$UAK_TEST_POINT"*) if [ -z "${UAK_TEST_STEP:-}" ] || [ "${1:-}" = "$UAK_TEST_STEP" ]; then trap - DEBUG; : > "$UAK_TEST_HIT"; kill -s "$UAK_TEST_SIG" $$; [ -z "${UAK_TEST_DROP:-}" ] || eval "kill() { unset -f kill; }"; fi;; esac' DEBUG
 """
 
 
@@ -1360,13 +1360,14 @@ def an_early_stop_of_the_adoption_is_not_lost(r):
     cmd = [root / "install.sh", "--update", d]
     said, bad = [], []
     for when, sig, codes in (("before", "TERM", (143,)), ("before", "INT", (130,)), ("before", "HUP", (129,)),
-                             ("between", "TERM", (143, 130)), ("between", "INT", (130,)), ("between", "HUP", (129,)), ("missed", "TERM", (130, 143))):
+                             ("between", "TERM", (143, 130)), ("between", "INT", (130,)), ("between", "HUP", (129,)), ("missed", "TERM", (130, 143)),
+                             ("between, missed", "TERM", (130, 143))):
         for f in (args, pidfile):
             if f.exists():
                 f.unlink()
         extra = dict(base, UAK_TEST_WHEN=when, UAK_TEST_SIG=sig)
-        if when == "between":
-            extra.update({"BASH_ENV": str(point), "UAK_TEST_POINT": "adopt_pid=$!"})
+        if when.startswith("between"):
+            extra.update({"BASH_ENV": str(point), "UAK_TEST_POINT": "adopt_pid=$!", "UAK_TEST_DROP": "1" if "missed" in when else ""})
         rc, took, text, tmp = stopped_at(r, cmd, extra, hit)
         time.sleep(0.3)
         mine = [int(x) for x in pidfile.read_text().split()] if pidfile.exists() else []

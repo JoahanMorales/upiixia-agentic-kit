@@ -76,11 +76,14 @@ uc_end() { # uc_end PID: TERM, at most 10 s for it to end, then KILL (status 1):
   ! uc_alive "$1" || { uc_kill "$1" KILL; return 1; }
 }
 uc_stop() { # uc_stop STATUS: the installer is stopped while a step runs: the step too, and nothing of it stays; it ends with the signal's status
+  # Between two lines that make something and keep its name (uc_hold), the stop is only written down: uc_go, right after, obeys it.
+  [ -z "$uc_hold" ] || { uc_sig=$1; return 0; }
   uc_kill "$uc_dog"
   uc_end "$uc_pid" || printf '%s\n' "install.sh: a check of the update did not end within 10 s of the stop and was killed" >&2
   rm -rf "$uc_tmp"
   exit "${1:-143}"
 }
+uc_go() { uc_hold=; [ -z "$uc_sig" ] || uc_stop "$uc_sig"; } # the names are kept: a stop that came meanwhile is obeyed now
 # A program of an update runs in a SESSION of its own (Python's os.setsid: macOS has no `setsid` program), for two reasons.
 # (1) Every bash opens /dev/tty when it starts. On macOS that open, from the installer's session, holds the terminal until
 # the session ends, and the program that ends the session (the installer, or the wizard that takes its place) then waits
@@ -114,6 +117,7 @@ uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded;
   # its shell alone: a session (uc_own), or `set -m` where there is no Python (a group leader cannot make a session: never both).
   [ -z "$uc_grp" ] || [ -n "$uc_py" ] || set -m
   # GIT_OPTIONAL_LOCKS=0: a `git status` of a step never refreshes .git/index. PYTHONDONTWRITEBYTECODE=1: a Python a step runs never leaves __pycache__ in the project. No step needs either today (kept: the steps are the engine's, and change).
+  uc_hold=yes
   (cd "$uc_dir" && TMPDIR="$uc_tmp/t" TMP="$uc_tmp/t" TEMP="$uc_tmp/t" GIT_OPTIONAL_LOCKS=0 PYTHONDONTWRITEBYTECODE=1 uc_own bash "$3" ${4:+"$4"}) > "$uc_tmp/out" 2>&1 < /dev/null &
   uc_pid=$!
   # No `timeout` on macOS: a second process counts the seconds and stops the step when they are over. `set -m`: its group is its own too (its `sleep`); it starts no bash.
@@ -122,6 +126,7 @@ uc_step() { # uc_step NAME BY-HAND SCRIPT [ARG]: run it in the project, bounded;
    if kill -0 "$uc_pid" 2>/dev/null; then : > "$uc_tmp/late"; uc_end "$uc_pid" || true; fi) > /dev/null 2>&1 < /dev/null &
   uc_dog=$!
   [ -z "$uc_grp" ] || set +m
+  uc_go
   wait "$uc_pid" 2>/dev/null && uc_rc=0 || uc_rc=$?
   uc_pid=
   uc_kill "$uc_dog"; wait "$uc_dog" 2>/dev/null || true; uc_dog=
@@ -154,10 +159,13 @@ update_check() { # update_check DIR
   # every step was "stopped" before it ran).
   uc_n=${UAK_UPDATE_CHECK_SECONDS:-300}
   case "$uc_n" in ''|*[!0-9]*|0*|???????*) uc_n=300;; esac
-  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=; uc_python
-  uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
-    uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
+  uc_pid=; uc_dog=; uc_failed=; uc_late=; uc_ok=; uc_sig=; uc_hold=yes
   trap 'uc_stop 143' TERM; trap 'uc_stop 130' INT; trap 'uc_stop 129' HUP
+  uc_python
+  uc_tmp=$(mktemp -d "${TMPDIR:-/tmp}/uak-update-check.XXXXXX") && mkdir "$uc_tmp/t" || {
+    uc_go; trap - INT TERM HUP
+    uc_say "UPDATE CHECK: not run (no temporary folder could be made). By hand: bash .uak/bin/smoke && bash .uak/bin/design-lint"; return 0; }
+  uc_go
   cat > "$uc_tmp/smoke.sh" <<'UAK_UPDATE_CHECK'
   set -eu
   for script in .uak/bin/uak .uak/bin/uak-coordination .uak/bin/guard .uak/bin/doctor .uak/bin/graph .uak/bin/loop .uak/bin/board .uak/bin/stats .uak/bin/up .uak/bin/demo .uak/bin/policy .uak/bin/secret-scan .uak/bin/wt .uak/bin/q .uak/bin/hook .uak/bin/tokens .uak/bin/map .uak/bin/cap .uak/bin/clock .uak/bin/skill .uak/bin/lib/*.sh .githooks/pre-commit; do
@@ -179,8 +187,8 @@ UAK_UPDATE_CHECK
   uc_step "Kit smoke" "bash .uak/bin/smoke" "$uc_tmp/smoke.sh"
   uc_step "Kit syntax" "the step Kit syntax of .github/workflows/uak.yml" "$uc_tmp/syntax.sh"
   uc_step "Design lint" "bash .uak/bin/design-lint" .uak/bin/design-lint
-  trap - INT TERM HUP
   rm -rf "$uc_tmp"
+  trap - INT TERM HUP
   if [ -n "$uc_failed" ]; then
     uc_say "  These are the new kit's checks on this project as the update left it (nothing was committed or reverted): fix them in the same pull request as the update."
   elif [ -z "$uc_late" ]; then
@@ -245,9 +253,13 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
   # refuses at once) and on Git Bash it is a plain background command of the installer's own group, which writes as the
   # installer does; a stop then ends its shell alone.
   uc_python
+  # A stop that came since the traps were set: nothing is launched.
+  [ -z "$adopt_sig" ] || { printf '%s\n' "install.sh: stopped before the update of the adopted project began: nothing was updated" >&2; exit "$adopt_sig"; }
   uc_own bash "$kit/.uak/bin/lib/adopt.sh" "$@" <&0 &
   adopt_pid=$!
-  adopt_rc=0; wait "$adopt_pid" || adopt_rc=$?
+  # A stop that came between the launch and the line above found no pid to pass it on to: passed on now, and no wait without a bound.
+  case "$adopt_sig" in '') ;; 129) kill -HUP "$adopt_pid" 2>/dev/null || true;; *) kill -TERM "$adopt_pid" 2>/dev/null || true;; esac
+  adopt_rc=0; [ -n "$adopt_sig" ] || wait "$adopt_pid" || adopt_rc=$?
   # `wait` also returns when one of the traps above ran: wait again until lib/adopt.sh has ended, for its own exit code;
   # once a stop was passed on, for at most 10 s (counted here, a second at a time: bash 3.2 has no wait with a bound)
   while kill -0 "$adopt_pid" 2>/dev/null; do
@@ -258,9 +270,13 @@ if [ -n "$adopt_go" ] && [ -n "$adopt_up" ]; then
       exit "$adopt_sig"
     fi
     sleep 1; adopt_i=$((adopt_i + 1))
+    # once more, a second later: a process just launched is still a copy of this shell, or Python, and can miss the first
+    [ "$adopt_i" != 1 ] || kill -TERM "$adopt_pid" 2>/dev/null || true
   done
   # its own exit code after a stop (127: it was read above already)
   if [ -n "$adopt_sig" ]; then adopt_w=0; wait "$adopt_pid" 2>/dev/null || adopt_w=$?; [ "$adopt_w" = 127 ] || adopt_rc=$adopt_w; fi
+  # ended by the TERM passed on, before it could choose a code: the status is that of the signal the installer got
+  [ -z "$adopt_sig" ] || [ "$adopt_rc" != 143 ] || adopt_rc=$adopt_sig
   # lib/adopt.sh ended on the stop, but a program it had started can be left (a HUP ends a shell at once, its children
   # live on): what is left of its process group gets TERM now and, if it is still there 10 s after the stop, KILL.
   if [ -n "$adopt_sig" ] && [ -n "$uc_grp" ] && uc_alive "$adopt_pid"; then
