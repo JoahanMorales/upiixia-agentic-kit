@@ -19,11 +19,11 @@ WEAKER = SPEC.replace("    assert add(2, 2) == 4\n", "")
 WINDOWS = os.name == "nt"  # its file systems hold no quote, backslash, tab, new line, *, ? or : in a name
 
 
-def criticised(r, name):
+def criticised(r, name, ui="src/"):
     """A task with a UI commit and a SHIP critique of it; tests/test_a.py is on main."""
     f = r.fixture(name, paths={"HACK-001": "src/, docs/, tests/"}, count=1)
     commit(r, f.seed, "tests/test_a.py", SPEC, "a test on main")
-    set_project(f, PROJECT)
+    set_project(f, PROJECT.replace("UI-Paths: src/", "UI-Paths: " + ui))
     f.claim(0, "HACK-001")
     wt = f.worktrees[0]
     commit(r, wt, "src/one.txt", "ui\n", "ui")
@@ -90,6 +90,14 @@ def a_ui_name_with_a_space_still_invalidates_it(r):
     return "refused"
 
 
+def a_ui_entry_the_parser_splits_still_holds_its_file(r):
+    for n, (ui, name) in enumerate([("src/Ventas, Compras/", "src/Ventas, Compras/x.tsx"), ("src/icon#dark.svg", "src/icon#dark.svg")]):
+        f = criticised(r, "br-entry-%d" % n, ui)
+        commit(r, f.worktrees[0], name, "ui\n", "a screen after the critique")
+        refused(done(r, f, 1000010), "about another commit", "UI-Paths %s, %s changed" % (ui, name))
+    return "2 refused"
+
+
 def the_remote_is_the_configured_one(r):
     f = criticised(r, "br-remote")
     base_lands(r, f)
@@ -107,7 +115,7 @@ def the_remote_is_the_configured_one(r):
 SCRIPT = r'''
 set -u; set -o pipefail; export LC_ALL=C
 . "$1/backlog.sh"; . "$1/tests.sh"; . "$1/done.sh"
-TXROOT=$2 BASE=$6 REMOTE=$7 ID=X-1 TX=$2/none EVIDENCE= NO_RED_TEXT=none
+TXROOT=$2 BASE=$6 REMOTE=$7 ID=X-1 ui=$5 TX=$2/none EVIDENCE= NO_RED_TEXT=none
 rm_task_value() { [ "$1" != Tests ] || printf '%s\n' test_added; }
 coord_source_field() { printf 'warn\n'; }
 say() { printf '%s\n' "$*"; }
@@ -138,12 +146,12 @@ def ask(x, ui="src/", base="main", remote="origin", tool="", call=0):
 
 
 # A file committed after the critique, and whether the critique holds. UI-Paths of the rows:
-UI = "src/, Web/App.tsx, Pantalla/Botón, docs/ui#1.css, app/[id]/page.tsx, mis pantallas/"
+UI = "src/, Web/App.tsx, Pantalla/Botón, app/[id]/page.tsx, mis pantallas/"
 NAMES = [("docs/a space.md", "VALID"), ("-dash.md", "VALID"), ("docs/ñandú.md", "VALID"), ("srcs/a.txt", "VALID"),
-         ("src.txt", "VALID"), ("web/App.tsx.md", "VALID"), ("docs/a,src/b.md", "VALID"), ("docs/ui#2.css", "VALID"),
+         ("src.txt", "VALID"), ("web/App.tsx.md", "VALID"), ("docs/a,src/b.md", "VALID"),
          ("app/[slug]/page.tsx", "VALID"), ("docs/{a,b}.md", "VALID"), ("docs/it's.md", "VALID"), (" src/a.md", "VALID"),
          ("src/a space.txt", "STALE"), ("src/-dash.txt", "STALE"), ("src/ñ.txt", "STALE"), ("src/a,b.txt", "STALE"),
-         ("src/a#b.txt", "STALE"), ("web/app.tsx", "STALE"), ("pantalla/BOTÓN/x.txt", "STALE"), ("docs/ui#1.css", "STALE"),
+         ("src/a#b.txt", "STALE"), ("web/app.tsx", "STALE"), ("pantalla/BOTÓN/x.txt", "STALE"),
          ("app/[id]/page.tsx", "STALE"), ("mis pantallas/a.txt", "STALE")]
 POSIX_NAMES = [('docs/a"b.md', "VALID"), ("docs/a\\b.md", "VALID"), ("docs/a\tb.md", "VALID"), ("src\\a.md", "VALID"),
                ("\tsrc/a.md", "VALID"), ("docs/a*.md", "VALID"), ("app/*/a.md", "VALID"), ("c:/a.md", "VALID"), ('"src/a.md', "VALID"),
@@ -172,14 +180,49 @@ def the_kinds_of_ui_path_keep_their_meaning(r):
     x = Repo(r, "kinds")
     for ui, name, want in [(".", "docs/a.md", "STALE"), ("css/a.css#block:top", "css/a.css", "STALE"),
                            ("css/a.css#block:top", "css/b.css", "VALID"), ("lib/ui/", "lib", "STALE"),  # lib: as a submodule
-                           ("lib/ui/", "li", "VALID"), ("web/*.tsx", "web/z.txt", "STALE")]:
+                           ("lib/ui/", "li", "VALID"), ("web/*.tsx", "web/z.txt", "STALE"),
+                           ("docs/ui#1.css", "docs/ui#1.css", "STALE"), ("docs/ui#1.css", "docs/ui#2.css", "VALID")]:
         x.commit(name, ui + "\n", "one file")
         got = ask(x, ui)[0]
         if got != want:
             wrong.append("UI-Paths %s, %s: %s, want %s" % (ui, name, got or "(nothing)", want))
         x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
     expect(not wrong, "Expected: UI paths as before; got " + "; ".join(wrong))
-    return "6 kinds"
+    return "8 kinds"
+
+
+# UI-Paths, a changed file inside it (the critique is stale) and one outside (it holds). The parser of UI-Paths splits or
+# cuts each entry, so the entry as written is compared too (review of 3410fe88a).
+ENTRIES = [("src/a,b/", "src/a,b/x.tsx", "docs/a.md"), ("src/Ventas, Compras/", "src/Ventas, Compras/x.tsx", "src/Rentas/x.tsx"),
+           ("src/ventas, compras/", "src/Ventas, Compras/y.tsx", "docs/b.md"),
+           ("lib/, src/Ventas, Compras/, web/", "src/Ventas, Compras/z.tsx", "docs/c.md"),
+           ("src/Uno, Dos/**", "src/Uno, Dos/x.tsx", "docs/d.md"), ("src/Uno, Tres/*", "src/Uno, Tres/x.tsx", "docs/e.md"),
+           ("src/Uno, Seis/a[bc].tsx", "src/Uno, Seis/ab.tsx", "docs/f.md"),
+           ("src/icon#dark.svg", "src/icon#dark.svg", "src/other.svg"), ("src/{a}/", "src/{a}/x.tsx", "docs/g.md"),
+           ("src/{{name}}/", "src/{{name}}/x.tsx", "docs/h.md"), ("src/{{name}}/a[bc].tsx", "src/{{name}}/ab.tsx", "docs/i.md"),
+           ("src/{p,q}/", "src/q/x.tsx", "docs/j.md"), ("src/{p,q}/", "src/{p,q}/x.tsx", "src/r/x.tsx"),
+           ("src/a`b/", "src/a`b/x.tsx", "docs/k.md"), ("`src/t1/`, `src/t2/`", "src/t2/x.tsx", "src/t3/x.tsx"),
+           ("app/Home (old)", "app/Home (old)", "app/Homes"), ("mis pantallas/", "mis pantallas/x.tsx", "mis/x.tsx"),
+           ("app/[id]/", "app/[id]/x.tsx", "app/[slug]/x.tsx"), ("app/[a, b]/", "app/[a, b]/x.tsx", "docs/l.md")]
+POSIX_ENTRIES = [("src/w\\v/", "src/w\\v/x.tsx", "docs/m.md"), ("src\\win\\", "src/win/x.tsx", "docs/n.md"),
+                 ("src/t\tu/", "src/t\tu/x.tsx", "docs/o.md"), ("src/s*r/", "src/s*r/x.tsx", "docs/p.md"),
+                 ("src/m?n/", "src/m?n/x.tsx", "docs/q.md"), ("app/[id]/", "app/[id]/\"y\".tsx", "docs/\"r\".md"),
+                 ("src/{{name}}/a[bc].tsx", 'src/{{name}}/a"b.tsx', "docs/s.md")]
+
+
+def ui_entries_are_compared_as_written_too(r):
+    rows = ENTRIES + ([] if WINDOWS else POSIX_ENTRIES)
+    x, wrong = Repo(r, "entries"), []
+    for ui, inside, outside in rows:
+        for name, want in ((outside, "VALID"), (inside, "STALE")):
+            x.commit(name, "x\n", "one file")
+            # As uak reads the field: every backtick of the value is dropped before the parser sees it.
+            got = ask(x, ui.replace("`", ""))[0]
+            if got != want:
+                wrong.append("UI-Paths %r, %r changed: %s, want %s" % (ui, name, got or "(nothing)", want))
+            x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
+    expect(not wrong, "Expected: an entry holds its own files; got " + "; ".join(wrong))
+    return "%d entries%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_ENTRIES) if WINDOWS else "")
 
 
 def a_failing_tool_never_keeps_the_critique(r):
@@ -187,17 +230,18 @@ def a_failing_tool_never_keeps_the_critique(r):
     x = Repo(r, "broken")
     plain_merge(x)
     x.commit("docs/a.md", "note\n", "a note")
-    expect(ask(x)[0] == "VALID", "Expected: VALID with every tool working")
     wrong, total = [], 0
-    for tool in ("git", "tr", "cut", "awk"):
-        for call in range(1, 30):
-            got = ask(x, tool=tool, call=call)
-            if got[1] == "LATE":
-                break
-            total += 1
-            if got[0] != "STALE":
-                wrong.append("%s call %d: %s" % (tool, call, got[0] or "(nothing)"))
-    expect(total > 8, "Expected: more than 8 calls to break; got %d" % total)
+    for ui in ("src/", "src/, web/{a}/"):  # the second one takes the parser's comparison too
+        expect(ask(x, ui)[0] == "VALID", "Expected: VALID with every tool working, UI-Paths " + ui)
+        for tool in ("git", "tr", "cut", "awk"):
+            for call in range(1, 30):
+                got = ask(x, ui, tool=tool, call=call)
+                if got[1] == "LATE":
+                    break
+                total += 1
+                if got[0] != "STALE":
+                    wrong.append("%s, %s call %d: %s" % (ui, tool, call, got[0] or "(nothing)"))
+    expect(total > 16, "Expected: more than 16 calls to break; got %d" % total)
     expect(not wrong, "Expected: STALE when a tool fails; got " + "; ".join(wrong))
     return "%d calls" % total
 
@@ -240,6 +284,7 @@ def the_base_is_the_full_remote_ref(r):
 
 TESTS = [a_local_branch_named_like_the_remote_changes_nothing, a_quoted_name_outside_the_ui_keeps_the_critique,
          a_ui_name_with_a_space_still_invalidates_it, the_remote_is_the_configured_one, changed_names_are_compared_whole,
+         a_ui_entry_the_parser_splits_still_holds_its_file, ui_entries_are_compared_as_written_too,
          the_kinds_of_ui_path_keep_their_meaning, a_failing_tool_never_keeps_the_critique, the_base_is_the_full_remote_ref]
 
 
