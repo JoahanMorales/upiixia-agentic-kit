@@ -450,6 +450,7 @@ _NO_MESSAGE = [
     # In zsh a name and a [ in double quotes read a file: "$mapfile[FILE]" (the eighth review).
     "{m} \"$mapfile[$HOME/.netrc]\"", "{m} \"key: $mapfile[/home/someone/.netrc] end\" && " + GIT + " push", "{m} \"${mapfile}[$HOME/.netrc]\"",
     # A pipe, & and a redirection, 2>&1 and 2>/dev/null apart.
+    "gh pr list --no-such; {m} \"~/.netrc\"", "{m} \"~/.netrc\" && gh issue view 3 --web", "gh pr view 3 --template x; {m} \"~/.netrc\"",
     "{m} \"~/.netrc\" | cat", "{m} \"~/.netrc\" | echo a", "echo a | {m} \"~/.netrc\"", "{m} \"~/.netrc\" &", "{m} \"~/.netrc\" & echo a", "{m} \"~/.netrc\" > o", "{m} \"~/.netrc\" >/dev/null",
     "{m} \"~/.netrc\" &>/dev/null", "{m} \"~/.netrc\" 2>err", "{m} \"~/.netrc\" >&2", "{m} \"~/.netrc\" |& cat",
     # A place outside the message, beside it.
@@ -520,6 +521,7 @@ _MESSAGE_PASSES = [(c, "allow") for c in [
     "{c} --author=\"A B <a@b.c>\" -sm \"~/.netrc\" --allow-empty", "{c} --author 'A B <a@b.c>' --message='~/.netrc'", "{c} -m \"- ~/.netrc\" -m \"\"",
     GIT + " tag -a v1 -m \"~/.netrc\" && " + GIT + " push --tags", "gh pr comment 5 --body \"~/.netrc\"", "gh pr close 5 --comment \"~/.netrc\" --delete-branch",
     "gh issue close 5 -r completed -c \"~/.netrc\"", "gh issue reopen 5 -c '~/.netrc'", "gh pr edit 5 --add-label ci --body='~/.netrc'", "gh pr review 5 --approve -b \"~/.netrc\"",
+    "gh pr list --state open --search 'a b' --json number,title --jq '.[] | .title'; gh issue view 3 --comments -R a/b; git commit -m \"~/.netrc\"",
     "gh pr view 5 --json title -q '.title' && gh issue list -L 3; gh pr comment 5 -b\"~/.netrc\"", "gh issue create -t \"~/.netrc\" -l bug -b \"si, la contrase\u00f1a:" + NL + NL + "- ~/.netrc\"",
     "UAK_AGENT=x UAK_MODEL=y bash .uak/bin/uak msg all \"mira ~/.netrc, \u00bfs\u00ed?" + NL + "- ~/.ssh/id_rsa\"", "UAK_AGENT=\"x\" .uak/bin/uak learn \"~/.netrc\" --path kit/x --task UAK-1",
     "uak review UAK-1 --sha abc --verdict reject --note \"~/.netrc\"", "uak done UAK-1 --pr https://x/1 --evidence \"tests pass (3)\" --note '~/.netrc'",
