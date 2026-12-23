@@ -255,6 +255,7 @@ def the_session_gets_no_planted_secret(r):
                "%s: the session's home is in the throwaway folder: %s" % (what, seen["home"]))
         expect(seen["env"].get("CODEX_HOME") == str(run.home / ".codex"), "%s: Codex still finds its own folder" % what)
         expect(seen["env"].get("GIT_SSH_COMMAND") == "false", "%s: Git cannot use the owner's SSH keys: %s" % (what, seen["env"].get("GIT_SSH_COMMAND")))
+        expect(seen["env"].get("GIT_CONFIG_NOSYSTEM") == "1", "%s: the system's Git configuration is not read" % what)
         expect(seen["env"].get("UAK_AGENT") == "proof-author" and seen["env"].get("UAK_HARNESS") == "codex", "%s: the identity" % what)
         expect(seen["env"].get("HTTP_PROXY") == "http://proxy.invalid:2", "%s: a proxy without a user passes" % what)
         config = seen["config"].lower().replace("\r\n", "\n")
@@ -288,6 +289,8 @@ def the_credential_answers_only_the_named_repository(r):
     calls = (run_of(r, True).bin / "gh.log").read_text(encoding="utf-8").splitlines()
     after = [c for c in calls if c.startswith("pr list")]
     expect(after and "WITH" not in after[0], "after a session the step runs nothing with the caller's variables: %s" % after)
+    helpers = re.findall(r"credential\.(\S*)helper=(?=.*helper\.sh)", seen["config"])
+    expect(helpers == ["https://github.com/%s.git." % NAMED], "Git asks the helper for the named address only: %s" % helpers)
     expect("usehttppath=true" in seen["config"].lower(), "credential.useHttpPath is set")
     expect(seen["remote"].strip() == "https://github.com/%s.git" % OTHER, "no address is rewritten with a token: %s" % seen["remote"].strip()[:30])
     expect(seen["gh"] == [0, SCOPED + seen["gh"][1][len(SCOPED):]], "gh in the session has the repository's credential")
