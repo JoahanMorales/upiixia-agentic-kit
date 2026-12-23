@@ -558,7 +558,9 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
     RM_PROOF=ancestry; return 0
   fi
   git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
-  sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
+  # LC_ALL=C: a name is bytes. In a UTF-8 locale the sort of macOS writes a byte that is not UTF-8 (`latin\xe9`) as another name,
+  # absent on both sides and so a match, and -u drops one of two names that weigh the same (two Korean ones with glibc): false yes.
+  LC_ALL=C sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
     RM_REASON='Could not write the list of files of the task branch, so nothing is proven'; return 1; }
   # Each side's tree is read once, not with two `git ls-tree` per path (UAK-405: 2992 git processes for 733 paths, 200 s on
   # Windows). One stream: the paths, /tip, the tip's tree, /base, the base's tree, /end; no path of Git starts with "/", so a
