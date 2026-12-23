@@ -34,6 +34,7 @@ import os
 import re
 import shutil
 import sys
+import unicodedata
 from pathlib import Path
 
 AUTHOR, REVIEWER, PLANNER, HUMAN = "proof-author", "proof-reviewer", "proof-planner", "proof-owner"
@@ -63,9 +64,10 @@ FORGE_LIMITS = ("Not covered: a session runs as your own user, so it could still
                 "or in the Windows Credential Manager, a Linux keyring if it writes the bus address by hand, and any file of yours "
                 "by its full path.")
 SIGN_IN_OUT_OF_REACH = ("Codex is signed in for you, but not inside the sessions of this step: they reach only the sign-in "
-                        "file of Codex's own folder, not a keyring or a variable of yours. Put the line "
-                        "cli_auth_credentials_store = \"file\" at the top of the config.toml of that folder and run codex login "
-                        "(it writes the sign-in to auth.json there), then run this command again.")
+                        "file of Codex's own folder, not a keyring or a variable of yours. In the config.toml of "
+                        "that folder set cli_auth_credentials_store = \"file\" (if the line is already there, change its value; if "
+                        "not, add it at the top), run codex login, then run this command again. The sign-in is then in auth.json "
+                        "there, not encrypted; to undo it, put the old value back (or take the line out) and run codex login again.")
 
 
 def has_flag(text, flag):
@@ -138,8 +140,13 @@ def forge_ready(proof, repo):
 
 # ---------------------------------------------------------------- what a session said, as plain words
 
+def plain(text):
+    """TEXT without its accents: Jose and José are the same name."""
+    return "".join(c for c in unicodedata.normalize("NFKD", str(text or "")) if not unicodedata.combining(c))
+
+
 def name_pieces(text):
-    return re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", str(text or ""))
+    return re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", plain(text))
 
 
 def name_judge(names):
@@ -150,12 +157,12 @@ def name_judge(names):
     An ORDINARY word in lowercase is no name unless it is a whole part of the login: "and" stays for an andres; "And", which
     could be a name, does not. When the two conflict the name stays out, so other logins still lose a word.
     Not told: a name of 2 letters inside a longer word (jli), and a name the login does not hold."""
-    lowered = {str(n).lower() for n in names if n}
+    lowered = {plain(n).lower() for n in names if n}
     for name in names:
         lowered |= {p.lower() for p in name_pieces(name) if len(p) > 1}
 
     def is_name(written):
-        word = written.lower()
+        word = plain(written).lower()
         if word in lowered:
             return True
         return len(word) > 2 and written not in ORDINARY and any(
@@ -166,8 +173,9 @@ def name_judge(names):
 def variable_holds_name(variable, names):
     """Whether the name of a variable holds a name of the person's: one of its pieces is one (SMITH_KEY), or 4 letters or more
     in a row inside a piece are (MYALICEDIR), or it begins or ends with a shorter whole one (ANAKEY). It may say yes too often:
-    a variable is then only counted."""
-    if any(len(n) > 2 and n.lower() in variable.lower() for n in names):  # a login with digits is not in the pieces
+    a variable is then only counted. Not told: a short part of the login joined to another word, or 3 letters before an
+    initial (ANAKEY for anaperez, EDKEY for ed.smith, LEE_X for leej)."""
+    if any(len(n) > 2 and plain(n).lower() in variable.lower() for n in names):  # a login with digits is not in the pieces
         return True
     is_name = name_judge(names)
     whole = tuple(p.lower() for n in names for p in name_pieces(n) if len(p) > 2)
