@@ -151,7 +151,9 @@ class Repo:
 
     def write(self):
         marks = self.side / "marks"
-        done = subprocess.run([self.r.git, "-C", str(self.dir), "fast-import", "--quiet", "--force", "--export-marks=" + marks.as_posix()],
+        # Git for Windows refuses names Windows cannot hold (a newline, a colon, a last blank) while core.protectNTFS is on, its
+        # default. It is off for this one command: these repositories are bare, and the check then reads them under the default.
+        done = subprocess.run([self.r.git, "-c", "core.protectNTFS=false", "-C", str(self.dir), "fast-import", "--quiet", "--force", "--export-marks=" + marks.as_posix()],
                               input=b"".join(self.stream), env=self.r.env, capture_output=True)
         expect(done.returncode == 0, "fast-import: " + done.stderr.decode("utf-8", "replace")[-800:])
         self.sha = {int(m[1:]): s for m, s in (line.split() for line in marks.read_text().splitlines())}
@@ -380,6 +382,8 @@ def odd_path_names_are_compared(r):
         twin = dict(START)
         put(twin, name.replace(b"\n", b"\x01") if b"\n" in name else name.replace(b"\x01", b"\n") if b"\x01" in name else name + b"~", (FILE, b"mine\n"))
         for base, yes in ((landed, True), (other, False), (repo.commit(twin, root), False)):
+            if WINDOWS and base == other:
+                continue  # some 10 processes a row: there the base with the name one byte apart is the "not landed" of each name
             cases.append((NEW_FN, tip, base, "-"))
             want.append((name, yes))
     repo.write()
@@ -388,7 +392,7 @@ def odd_path_names_are_compared(r):
         if yes and got != (0, "outside:content:1", b"") or not yes and not (got[0] == 1 and got[1] == "" and got[2].startswith(name + b" is not on main as ")):
             bad.append("%r, %s: %r" % (name, "landed" if yes else "not landed", got))
     expect(not bad, "%d of %d:\n%s" % (len(bad), len(want), "\n".join(bad[:12])))
-    return "%d names, three bases each" % len(names)
+    return "%d names, %d bases each" % (len(names), len(want) // len(names))
 
 
 def one_answer(r, name, tip_tree, base_tree, middle=None):
