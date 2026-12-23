@@ -549,6 +549,7 @@ msg_ack_mutate() {
   # A carry never brings back an identity that said `uak away` (the clone as this command left it: one that records
   # presence, such as heartbeat, did bring it back): Updated stays as claims has it. Why (the fifth review): two
   # machines of one name, clocks 45 s apart; a kept mark went past Session-Ended and held the claim for an hour.
+  [ "${1:-}" != carry ] || [ "$at" -eq "$was" ] || ! msg_away "$AGENT" || at=$was
   if [ "$last" -ne "$old" ] || [ "$at" -ne "$was" ]; then
     mkdir -p "$TX/inbox/read"
     printf 'Agent: %s\nLast: %s\nUpdated: %s\n' "$AGENT" "$last" "$at" > "$mark"
