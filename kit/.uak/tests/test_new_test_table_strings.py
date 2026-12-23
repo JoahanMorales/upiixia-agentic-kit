@@ -447,6 +447,7 @@ REAL += [
     N("kt-four-quotes-then-closed", KT, 'f("""a""""); @Ignore("b") fun b() {} //"'),
     N("swift-raw-string-then-closed", SW, 'let x = #"a"b"#; throw XCTSkip("c") //"'),
     N("swift-regex-of-several-lines", SW, "let r = #/", ' "', '/#; f("a"); throw XCTSkip("b") //"'),
+    N("swift-regex-with-a-backslash-at-the-end", SW, "let r = #/", ' "\\', '/#; f("a"); throw XCTSkip("b") //"'),
     N("js-html-comment-end-after-a-comment", JS, "/*", "*/ --> `", "f(`a`), it.skip(`b`); // `"),
     N("ts-template-brace-before-an-expression", TS, "const x = `${f({}) + it.skip('b')} ${y}`;"),
     N("ts-html-comment-after-a-name", TS, "x<!-- 'a' `", "f(`a`), it.skip(`b`); // `"),
