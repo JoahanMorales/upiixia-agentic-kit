@@ -903,7 +903,7 @@ def a_line_of_any_mark_costs_its_length(tmp):
         cpu.update({k: min(v, cpu[k]) for k, v in second.items()})
     bad = ["%s: %.2f s of CPU" % (shown[k], cpu[k]) for k in cpu if cpu[k] > limit]
     bad += ["%s: the row after it is data: %r" % (shown[k], got[k][0][:200]) for k in cpu if got[k] and k not in turned]
-    bad += ["%s: the row after it is a finding" % shown[k] for k in turned if len(got[k]) != 1 or SKIP not in got[k][0]]
+    bad += ["%s: over a bound, so the row after it must be a finding" % shown[k] for k in turned if len(got[k]) != 1 or SKIP not in got[k][0]]
     expect(not bad, "a file costs more than %.2f s, or is not read as it must be:\n%s" % (limit, "\n".join(bad)))
     top = sorted(((v, k) for k, v in cpu.items()), reverse=True)[:3]
     return "%d files, at most %.2f s; the slowest: %s" % (
