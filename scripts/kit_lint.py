@@ -138,6 +138,96 @@ def check_portability(findings):
             findings.append("%s · syntax · bash -n: %s" % (rel, r.stderr.strip()[:200]))
 
 
+def bash32_command(system="/bin/bash"):
+    """Where a bash 3.2 is, looked for on this machine only: (argv, shell, what, notes). `argv` starts a bash that can run a
+    script given with -c (None: there is no 3.2), `shell` is the 3.2 that script starts for each file, `what` names it for a
+    person, `notes` are sentences about a UAK_BASH32 that was refused. In order: UAK_BASH32, `system` when it is 3.2 (a Mac's
+    /bin/bash), the docker image bash:3.2 when it is already here (`--pull never`: a lint downloads nothing)."""
+    import os
+    notes = []
+    for path, asked in ((os.environ.get("UAK_BASH32"), True), (system, False)):
+        if not path or not (asked or Path(path).is_file()):
+            continue
+        try:
+            r = subprocess.run([path, "--version"], stdin=subprocess.DEVNULL, capture_output=True, encoding="utf-8", errors="replace",
+                               timeout=10, env=dict(os.environ, LC_ALL="C"))
+            says = (r.stdout.strip().splitlines() or ["no version"])[0]
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            says = None
+            why = "it cannot be run: %s" % exc
+        if says and re.search(r"\bbash, version 3\.2\.", says):
+            return [path], path, path, notes
+        if asked:
+            notes.append("bash 3.2: UAK_BASH32 names %s, which is not used: %s" % (path, "it is not bash 3.2 (%s)" % says if says else why))
+    try:
+        here = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", "bash:3.2"], stdin=subprocess.DEVNULL,
+                              capture_output=True, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        here = False
+    if not here:
+        return None, None, None, notes
+    # --mount, not -v: a folder with `:` in its name works; the quotes are for one with a comma (the option is read as CSV).
+    # `timeout` of the image ends the container by itself when this process gives up on it.
+    mount = 'type=bind,"source=%s",target=/w,readonly' % str(ROOT).replace('"', '""')
+    return (["docker", "run", "--rm", "--pull", "never", "--network", "none", "--mount", mount, "-w", "/w", "bash:3.2",
+             "timeout", "-s", "KILL", "60", "bash"], "bash", "the docker image bash:3.2", notes)
+
+
+def check_bash32(findings, seconds=60):
+    """UAK-487: every file of bash_scripts and every git hook parsed by bash 3.2, macOS's own. `bash -n` of check_portability is
+    the machine's bash, 5 on the Linux job, and a pull request has no macOS job: `x=$(case $l in a) echo 1;; esac)` passed
+    there and broke the whole kit on macOS. No 3.2 here is said and passes; with UAK_LINT_NEED_BASH32=1 (CI) it is a finding."""
+    import os
+    files = [p.relative_to(ROOT).as_posix() for p in list(bash_scripts()) + sorted((ROOT / "kit/.githooks").glob("*"))
+             if p.is_file() and (p.name == "install.sh" or BIN in p.parents or re.match(rb"#![^\n]*sh\b", p.read_bytes()[:80]))]
+    argv, shell, what, notes = bash32_command()
+    for note in notes:
+        print("KIT_LINT_INFO " + note)
+    # Builtins only, and one start of docker for all the files. The version first: a tag bash:3.2 can hold another bash.
+    script = "\n".join((
+        'b=$1; shift',
+        'printf "@v\\t%s\\n" "$("$b" --version 2>&1)"',
+        'for f do',
+        '  if [ ! -r "$f" ]; then printf "@@\\tunread\\t%s\\n" "$f"; continue; fi',
+        '  m=$("$b" -n "$f" 2>&1); printf "@@\\t%s\\t%s\\n%s\\n" "$?" "$f" "$m"',
+        'done'))
+    failed, seen, version, why = [], {}, "", ""
+    if argv:
+        env = dict(os.environ, LC_ALL="C")
+        env.pop("BASH_ENV", None)
+        try:
+            r = subprocess.run(argv + ["-c", script, "kit_lint", shell] + files, cwd=str(ROOT), env=env, stdin=subprocess.DEVNULL,
+                               capture_output=True, encoding="utf-8", errors="replace", timeout=seconds)
+            for line in r.stdout.splitlines():
+                if line.startswith("@v\t"):
+                    version = line[3:]
+                elif line.startswith("@@\t"):
+                    _, rc, name = line.split("\t", 2)
+                    seen[name] = [rc, ""]
+                elif seen and line.strip() and not seen[name][1]:
+                    seen[name][1] = line.strip()
+            unread = [f for f in files if seen.get(f, ["unread"])[0] == "unread"]
+            if not version:
+                why = "it exited %d: %s" % (r.returncode, r.stderr.strip()[-200:] or "no message")
+            elif not re.search(r"\bbash, version 3\.2\.", version):
+                why = "it holds another bash: %s" % version
+            elif unread:
+                why = "it did not read %d of %d, the first is %s" % (len(unread), len(files), unread[0])
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            why = "it took over %g s" % seconds if isinstance(exc, subprocess.TimeoutExpired) else "it cannot be run: %s" % exc
+        if not why:
+            failed = ["%s · bash32-syntax · %s" % (f, (seen[f][1] or "bash -n exited %s" % seen[f][0])[:200]) for f in files if seen[f][0] != "0"]
+            print("KIT_LINT_INFO bash 3.2: %d shell files read by %s, %d of them refused" % (len(files), what, len(failed)))
+            findings.extend(failed)
+            return
+    missing = ("bash 3.2: the shell files were not parsed by %s: %s" % (what, why) if argv else
+               "bash 3.2: not here, so the shell files were not parsed by it (docker pull bash:3.2 once, or set UAK_BASH32)")
+    if os.environ.get("UAK_LINT_NEED_BASH32", "") not in ("", "0"):
+        findings.append("kit/.uak/bin · bash32-missing · %s; UAK_LINT_NEED_BASH32 asks for it" % missing)
+    else:
+        print("KIT_LINT_INFO " + missing)
+
+
 # UAK-293: `mkdir` is not exclusive everywhere (uutils, Ubuntu 26.04: it exits 0 when the folder is there by the time it
 # ends), so a `mkdir` that decides who owns a folder (a lock, a claim, a temp folder of one process) lets two processes
 # both win. Every `mkdir` without -p in a shell file of kit/.uak/bin fails, except in lib/lock.sh (uak_lock_take and
@@ -1058,12 +1148,14 @@ def main():
         for rid, _, msg in PORTABILITY:
             print("%-22s %s" % (rid, msg))
         print("%-22s %s" % ("awk-interval", "mawk ignores {n} intervals in awk regexes"))
+        print("%-22s %s" % ("bash32-syntax", "a shell file bash 3.2 (macOS) cannot parse, read by a 3.2 of this machine; bash32-missing: UAK_LINT_NEED_BASH32=1 and none could"))
         print("%-22s %s" % ("mkdir-claim", "a mkdir without -p in kit/.uak/bin is not exclusive under uutils: lib/lock.sh, or MKDIR_ALLOWED with why"))
         print("%-22s %s" % ("bare-local", "a `local` that names a variable with no = in kit/.uak/bin/lib/*.sh or uak-coordination: BARE_LOCAL_ALLOWED with why"))
         print("%-22s %s" % ("structure", "commands documented, smoke and CI discover the tests, skills vendored and recorded, scripts executable, AGENTS.md budget"))
         return 0
     findings = []
     check_portability(findings)
+    check_bash32(findings)
     check_mkdir_lock(findings)
     check_bare_local(findings)
     check_structure(findings)

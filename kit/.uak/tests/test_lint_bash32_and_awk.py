@@ -91,8 +91,8 @@ esac
         body = {"ok": 'exec "$@"', "fails": "echo 'docker: no such runtime' >&2; exit 125",
                 "hangs": "exec '%s' 30" % shutil.which("sleep"), "empty": 'cd / && exec "$@"'}[run]
         script(self.path / "docker", """#!%s
-line="$*"
-printf 'docker %%s\\n' "${line//$'\\n'/ }" >> '%s'
+nl=$(printf '\\nx'); nl=${nl%%x}; line="$*"
+printf 'docker %%s\\n' "${line//$nl/ }" >> '%s'
 [ "$1 $2" != 'image inspect' ] || exit %d
 [ "$1" = run ] || exit 9
 while [ "$1" != bash:3.2 ]; do
@@ -168,7 +168,7 @@ def no_bash32_is_said_and_fails_only_when_asked(r):
         return "said (the docker stand-in cannot start on Windows)"
     # What is here and does not work is not "not here": the sentence says what happened, and the need makes it a finding.
     # `hangs`: past the bound (2 s here, 60 s in main) the lint goes on.
-    for run, word in (("fails", "no such runtime"), ("hangs", "2 s"), ("empty", "install.sh")):
+    for run, word in (("fails", "no such runtime"), ("hangs", "2 s"), ("empty", "did not read 4 of 4")):
         b = Bench(r)
         b.docker(True, run=run)
         b.bash(b.path / "bash")
@@ -244,13 +244,16 @@ class Awk:
         self.r, self.repo, self.path = r, r.scratch / ("awk %d" % _n[0]), r.scratch / ("awk-path-%d" % _n[0])
         for name in ("awk_tests.py", "ci_select.py", "kit_lint.py"):
             script(self.repo / "scripts" / name, (SCRIPTS / name).read_text(encoding="utf-8"))
-        for rel in (".uak/bin/lib/tests.sh", ".uak/bin/lib/commands.tsv"):
+        # what ci_select.py reads: its selector, and the list of known flaky cases that kit_lint.py loads
+        for rel in (".uak/bin/lib/tests.sh", ".uak/bin/lib/commands.tsv", ".uak/tests/test_ci_flaky.py"):
             script(self.repo / "kit" / rel, (REPO / "kit" / rel).read_text(encoding="utf-8"))
         self.tool("n = 2")
         body = TEST % str(self.repo / "kit/.uak/bin/tool")
         self.tests = self.repo / "kit/.uak/tests"
+        shutil.copytree(str(REPO / "kit/.uak/tests/timings"), str(self.tests / "timings"))   # ci_select.py's budget counts them
         for name in ("test_one", "test_two", "test_three"):
             script(self.tests / (name + ".py"), (tests or {}).get(name, body))
+            script(self.tests / "timings" / (name + ".txt"), "ci 1\nwindows 1\n")
         script(self.tests / "test_other.py", "raise SystemExit(1)\n")
         r.g(self.repo.parent, "init", "-q", "-b", "main", str(self.repo))
         for k, v in (("user.name", "t"), ("user.email", "t@example.invalid")):
