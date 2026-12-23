@@ -532,7 +532,7 @@ _NAME_PASSES = [
 _DOLLAR_BESIDE = [
     "LOG -Ofile", "DIFF -Ofile", "LOG \"-$x\"Ofile", "LOG \"$x\"", "LOG a\"$x\"", "LOG '$x'", "LOG -- \"$x\"", "LOG \"$x\"-Ofile", "LOG \"-${x}\"Ofile", "LOG -\"$x\"Ofile", "LOG \"\"\"-$x\"Ofile", "LOG \"a`b`\"", "LOG 'a`b`'",
     "LOG \"-$1\"Ofile", "LOG \"-$@\"Ofile", "LOG \"-$(true)\"Ofile", "LOG --grep \"$x\"", "LOG -S\"\" --stat", "LOG -S\"$x\" --stat", "LOG -n\"${x}$y\"", "LOG -S'' x", "PUSH -o\"\" x", "PUSH -o\"$x\" x",
-    "DIFF \"-$x\"Ofile", "ADD \"$f\"", "ADD \"-$x\"e", "ADD \"-$x\"-pathspec-from-file=x", "FETCH \"-$x\"-upload-pack=x", "PUSH \"-$x\"-exec=x", "echo \"$x\"", "echo a 'b $5'", "true \"$x\"", "cd \"$x\"",
+    "DIFF \"-$x\"Ofile", "ADD \"$f\"", "ADD \"-$x\"e", "ADD \"-$x\"-pathspec-from-file=x", "FETCH \"-$x\"-upload-pack=x", "PUSH \"-$x\"-exec=x", "echo \"$x\"", "echo a 'b $5'", "echo 'a`b`'", "true \"$x\"", "cd \"$x\"",
     "uak log UAK-1 \"$x\"", "uak status \"-$x\"", "gh pr view \"$n\"", "gh pr list \"-$x\"w"]
 _DOLLAR_OWN = [GIT + " " + COMMIT + " -m \"~/.netrc\" " + x for x in [
     "\"-$x\"F notes.txt", "\"-${x}\"F notes.txt", "\"$x\"-F notes.txt", "\"-$x\" notes.txt", "\"-a$x\"F notes.txt", "\"\"\"-$x\"F notes.txt", "-\"$x\"F notes.txt", "\"-$x\"\"-file\"=notes.txt", "'-$x'F notes.txt", "\"$x\"", "a\"$x\"",
@@ -895,16 +895,16 @@ def verdict(rc, out, err):
     return "rc %d" % rc
 
 
-# Windows (a guard call costs several times more there): only the rows whose answer could differ there, those with a
-# backslash, a drive (C:/, c:\\), /c/, USERPROFILE or a %VARIABLE%, and every sixth of the others; the logic is the
-# same code.
+# Windows (a guard call costs several times more there): only the rows whose answer could differ there, those with
+# a drive (C:/, c:\\), /c/, USERPROFILE or a %VARIABLE%, every third of the others with a backslash and every twelfth of the
+# rest; the logic is the same code (run 51255784393 took 199 s with twice as many; a file is kept under 180 s there).
 _WINDOWS_ONLY = re.compile(r"[A-Za-z]:[/\\]|/c/|userprofile|%[A-Za-z_]", re.I)
 
 
 def windows_only(rows):
     if not WINDOWS:
         return rows
-    return [x for i, x in enumerate(rows) if B in x[0] or _WINDOWS_ONLY.search(x[0]) or i % 6 == 0]
+    return [x for i, x in enumerate(rows) if _WINDOWS_ONLY.search(x[0]) or i % (3 if B in x[0] else 12) == 0]
 
 
 LS_FED = re.compile(r"(^|[\s;&(])ls\s[^;&]*\|")
