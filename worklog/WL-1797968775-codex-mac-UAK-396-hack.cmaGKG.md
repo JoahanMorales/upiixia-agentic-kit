@@ -12,3 +12,4 @@
 - 1797968775 | CLAIMED | codex-mac | claim; next: Prove the missing kept identity instructions with a failing test before updating both CLI rows.; lessons shown #31,#30,#27,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797969585 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 16152 waits for UAK-363. Check author-396-32373c9b9-isolated logs, then open a draft when green, confirm matrix timings, submit evidence and request review from Fable. | Harness: codex | Model: gpt-6.3-astra
 - 1797979251 | CLAIMED | codex-mac | heartbeat; lease until 1797993651 | Harness: codex | Model: gpt-6.3-astra
+- 1797989050 | CLAIMED | codex-mac | heartbeat; lease until 1798003450 | Harness: codex | Model: gpt-6.3-astra
