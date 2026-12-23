@@ -86,6 +86,13 @@ elif argv[:1] == ["exec"]:
     seen["no_path"] = run([conf["git"], "credential", "fill"], "protocol=https\nhost=github.com\n\n")
     os.chdir(str(home))
     seen["outside"] = fill(conf["other"] + ".git")
+    folder = Path(os.environ.get("GH_CONFIG_DIR") or here)
+    seen["modes"] = [oct((folder / f).stat().st_mode & 0o777) for f in ("hosts.yml", "../credential") if (folder / f).exists()]
+    helper = folder.parent / "helper.sh"
+    ask = "protocol=%s\nhost=github.com\npath=%s\n\n"
+    seen["helper"] = [run([conf["bash"], helper.as_posix(), verb], ask % (protocol, repo + ".git"))[1] for verb, protocol, repo in (
+        ("get", "https", conf["named"]), ("get", "https", conf["other"]), ("get", "http", conf["named"]), ("store", "https", conf["named"]))
+        ] if helper.exists() else []
     gh = here / "gh_stand_in.py"
     seen["gh"] = run([sys.executable, str(gh), "auth", "token"])
     (here / ("seen-%s.json" % os.environ.get("UAK_AGENT", "none"))).write_text(json.dumps(seen), encoding="utf-8")
@@ -101,7 +108,7 @@ from pathlib import Path
 here = Path(__file__).resolve().parent
 argv = sys.argv[1:]
 with open(str(here / "gh.log"), "a", encoding="utf-8") as f:
-    f.write(" ".join(argv) + "\n")
+    f.write(" ".join(argv) + (" WITH-THE-CALLERS-TOKEN" if "GH_TOKEN" in os.environ else "") + "\n")
 if argv[:2] == ["auth", "status"]:
     sys.exit(0)
 if argv[:2] == ["auth", "token"]:  # as gh does: the variable, then the file of GH_CONFIG_DIR, then the one under HOME
@@ -156,7 +163,7 @@ class Run(object):
 
     def __init__(self, r, label, forge, token=SCOPED):
         self.base = r.scratch / label
-        self.home = self.base / "home"
+        self.home = self.base / "alice.smith"
         self.tmp = self.base / "tmp"
         self.bin = self.base / "bin"
         for folder in (self.tmp, self.bin, self.home / ".codex"):
@@ -169,16 +176,18 @@ class Run(object):
         write(self.home / ".gitconfig",
               '[credential]\n\thelper = "!f() { echo username=x; echo password=%s; }; f"\n' % planted("helper")
               + '[credential "https://github.com"]\n\thelper = store\n'
-              + "[core]\n\taskPass = %s\n" % planted("askpass-config")
+              + "[core]\n\taskPass = %s\n\texcludesFile = %s\n\tautocrlf = input\n"
+              % (planted("askpass-config"), (self.base / "ignored").as_posix())
               + '[http "https://github.com/"]\n\textraheader = X: %s\n' % planted("extraheader")
               + '[url "https://x:%s@github.com/"]\n\tinsteadOf = https://github.com/\n' % planted("insteadof")
               + '[url "%s"]\n\tinsteadOf = https://github.com/%s.git\n' % (self.bare.as_posix(), NAMED)
               + '[includeIf "gitdir:/**"]\n\tpath = %s\n' % (self.base / "included").as_posix())
+        write(self.base / "ignored", "*.mine\n")
         write(self.base / "system", '[credential]\n\thelper = "!f() { echo username=x; echo password=%s; }; f"\n' % planted("system"))
         wrapper(self.bin, "codex", CODEX)
         wrapper(self.bin, "gh", GH)
         write(self.bin / "conf.json", json.dumps({
-            "git": r.git, "named": NAMED, "other": OTHER, "files": sorted(self.FILES),
+            "git": r.git, "bash": r.bash, "named": NAMED, "other": OTHER, "files": sorted(self.FILES),
             "message": "Alice finished the work with %s and Smith agreed" % SCOPED}))
         env = {k: v for k, v in r.env.items() if not k.startswith("GIT_CONFIG")}
         env.update({k: planted(k) for k in SECRET_VARS})
@@ -186,7 +195,7 @@ class Run(object):
                    TEMP=str(self.tmp), TMP=str(self.tmp), USER="alice.smith", LOGNAME="alice.smith", USERNAME="alice.smith",
                    GIT_CONFIG_SYSTEM=str(self.base / "system"), GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="http.extraheader",
                    GIT_CONFIG_VALUE_0="X: " + planted("config-count"), GIT_CONFIG_PARAMETERS="'http.extraheader=X: %s'" % planted("params"),
-                   HTTPS_PROXY="http://x:%s@proxy.invalid:1" % planted("HTTPS_PROXY"),
+                   HTTPS_PROXY="http://x:%s@proxy.invalid:1" % planted("HTTPS_PROXY"), HTTP_PROXY="http://proxy.invalid:2",
                    XDG_CONFIG_HOME=str(self.home / ".config"), PATH=str(self.bin) + os.pathsep + env.get("PATH", ""))
         env.pop("GH_TOKEN", None)
         if token:
@@ -237,7 +246,7 @@ def the_session_gets_no_planted_secret(r):
         expect(not found, "%s: the session reached invented secrets: %s" % (what, found))
         expect(ACCOUNT not in text, "%s: the session reached the account's own gh login" % what)
         names = {k.upper() for k in seen["env"]}
-        left = [n for n in SECRET_VARS if n.upper() in names and n not in ("GIT_SSH_COMMAND", "GIT_ASKPASS")]
+        left = [n for n in SECRET_VARS if n.upper() in names and n != "GIT_SSH_COMMAND"]
         expect(not left, "%s: variables of the caller in the session: %s" % (what, left))
         bad = [n for n in names if re.search("TOKEN|SECRET|PASSWORD|CREDENTIAL|AUTH", n)]
         expect(not bad, "%s: names that say secret in the session: %s" % (what, bad))
@@ -247,10 +256,14 @@ def the_session_gets_no_planted_secret(r):
         expect(seen["env"].get("CODEX_HOME") == str(run.home / ".codex"), "%s: Codex still finds its own folder" % what)
         expect(seen["env"].get("GIT_SSH_COMMAND") == "false", "%s: Git cannot use the owner's SSH keys: %s" % (what, seen["env"].get("GIT_SSH_COMMAND")))
         expect(seen["env"].get("UAK_AGENT") == "proof-author" and seen["env"].get("UAK_HARNESS") == "codex", "%s: the identity" % what)
+        expect(seen["env"].get("HTTP_PROXY") == "http://proxy.invalid:2", "%s: a proxy without a user passes" % what)
+        config = seen["config"].lower().replace("\r\n", "\n")
+        expect("credential.helper=\n" in config, "%s: helpers of any earlier configuration are forgotten" % what)
+        expect("core.autocrlf=input" in config and "/ignored" in config, "%s: how Git compares and ignores files is kept" % what)
         # The result says so, with names only; neither it nor what was printed holds a value.
         facts = run.facts()
         expect(facts.get("session_env_scrubbed") == "yes", "%s: fact session_env_scrubbed: %s" % (what, facts.get("session_env_scrubbed")))
-        listed = ".".join(str(v) for k, v in facts.items() if k.startswith("session_env_removed")).split(".")
+        listed = ".".join(str(v) for k, v in facts.items() if re.fullmatch(r"session_env_removed(\.\d+)?", k)).split(".")
         missing = [n for n in SECRET_VARS + ("GH_TOKEN", "GIT_CONFIG_COUNT") if n.upper() not in [x.upper() for x in listed]]
         expect(not missing, "%s: removed names not in the result: %s (%s)" % (what, missing, listed))
         stored = run.out + run.results()[0].read_text(encoding="utf-8")
@@ -267,6 +280,14 @@ def the_credential_answers_only_the_named_repository(r):
     for key in ("other_repo", "longer_name", "other_host", "no_path", "outside"):
         rc, text = seen[key]
         expect(rc != 0 and "password=" not in text, "%s: no credential, it answered with exit %s" % (key, rc))
+    ours = [text.replace("\r\n", "\n") for text in seen["helper"]]
+    expect(len(ours) == 4 and "password=" + SCOPED in ours[0] and not any("password" in t for t in ours[1:]),
+           "the helper itself answers one address and one question: %s" % [len(t) for t in ours])
+    if os.name != "nt":
+        expect(seen["modes"] == ["0o600", "0o600"], "the files that hold the credential are the owner's alone: %s" % seen["modes"])
+    calls = (run_of(r, True).bin / "gh.log").read_text(encoding="utf-8").splitlines()
+    after = [c for c in calls if c.startswith("pr list")]
+    expect(after and "WITH" not in after[0], "after a session the step runs nothing with the caller's variables: %s" % after)
     expect("usehttppath=true" in seen["config"].lower(), "credential.useHttpPath is set")
     expect(seen["remote"].strip() == "https://github.com/%s.git" % OTHER, "no address is rewritten with a token: %s" % seen["remote"].strip()[:30])
     expect(seen["gh"] == [0, SCOPED + seen["gh"][1][len(SCOPED):]], "gh in the session has the repository's credential")
@@ -337,7 +358,7 @@ def a_capitalised_first_name_is_cut(r):
                               ({"alicesmith"}, "Thanks Alice and Smith", ["Thanks", "and"]),
                               ({"anaperez"}, "Ana read the plan", ["read", "the", "plan"]),
                               ({"jo"}, "Jo made a join", ["made", "join"]),
-                              ({"theo"}, "The work of Theo", ["work", "of"])):
+                              ({"theo"}, "The work of Theo", ["The", "work", "of"])):
         words, dropped = step.clean_words(text, names)
         expect(words == kept, "%s: %r should leave %s, it leaves %s" % (sorted(names), text, kept, words))
         expect(dropped == len(text.split()) - len(kept), "%s: what was cut is counted: %d" % (sorted(names), dropped))
