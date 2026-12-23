@@ -7,6 +7,8 @@ Each case runs the gate's own rm_gate_node on a scratch candidate, with small fa
 The npm stand-in copies one thing real npm 10.8.2 was seen to do: in a folder that a package.json above lists in
 `workspaces`, `npm ci` without --prefix empties the node_modules of the folder ABOVE, through a link too, which in the
 gate is the main checkout's own. So every case also checks that the checkouts' node_modules keep every byte.
+A `Generated:` file with a conflict is regenerated in a second worktree of the gate's clone (rm_regenerate): it finds that
+real folder too, as it found the link before; one case is a real `uak merge`.
 Run: python3 kit/.uak/tests/test_gate_node_next.py [--case NAME] [--package DIR]."""
 import argparse
 import json
@@ -17,22 +19,33 @@ import tempfile
 import time
 from pathlib import Path
 
+import test_generated_conflict as gc
 from test_hack import Runner, expect, resolve_binary
 
 WINDOWS = os.name == "nt"
 
-HARNESS = r'''# $1 the engine's .uak/bin, $2 the case's folder (main, wt, tmp/hack.nextgt/candidate), $3 node|end
+HARNESS = r'''# $1 the engine's .uak/bin, $2 the case's folder (main, wt, tmp/hack.nextgt/candidate), $3 node|end|regen (regen: $4 the base tip, $5 the task tip)
 UAK_BIN=$1
 for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/hints.sh; do . "$UAK_BIN/$l" || exit 9; done
 set -u
 TMP_BASE=$2/tmp TXROOT=$2/tmp/hack.nextgt ROOT=$2/wt RM_MAIN=$2/main ID=HACK-001 NOW=1 TX=
 RM_BUILD=$TXROOT/candidate
+if [ "$3" = regen ]; then
+  RM_BASE_TIP=$4 RM_REVIEWED_TIP=$5 BASE=main RM_GATE_PATH=$PATH RM_GATE_PORT=9999 RM_REGEN= RM_GEN_HINT=
+  : > "$TXROOT/merge-generated"
+  git -C "$RM_BUILD" merge --no-ff --no-commit "$5" > /dev/null 2>&1 || rm_generated_conflict || echo "CONFLICT stays"
+  git -C "$RM_BUILD" show "$4:.uak/PROJECT.md" > "$TXROOT/merge-engine-project"
+fi
 rm_gate_node; echo "NODE $?"
+if [ "$3" = regen ]; then
+  if rm_regenerate; then echo "REGEN OK $RM_REGENERATED"; else echo "REGEN REFUSED: $RM_REASON"; fi
+fi
 if [ -f "$2/smoke.txt" ]; then cp "$2/smoke.txt" "$TXROOT/gate-smoke.log"; printf 'REASON%s\n' "$(rm_gate_log smoke)"; fi
 if [ "$3" = end ]; then ledger_end() { :; }; cleanup; [ ! -e "$TXROOT" ] && echo "GONE yes" || echo "GONE no"; fi
 '''
 
-# What the real npm does that matters here (see above); NPM_MODE: ok, fail (a partial folder, then exit 7), empty (exit 0, no folder).
+# What the real npm does that matters here (see above); NPM_MODE: ok, fail (a partial folder, then exit 7), empty (exit 0,
+# no folder), hang (a partial folder, then nothing for 20 s).
 NPM = r'''#!/usr/bin/env bash
 printf '%s\n' "$*" >> "$STUB_LOG"
 case " $* " in *" --prefix . "*) ;; *) if grep -q workspaces ../package.json 2>/dev/null; then rm -rf ../node_modules/*; fi;; esac
@@ -41,6 +54,7 @@ cat > /dev/null
 case "${NPM_MODE:-ok}" in
   fail) mkdir -p node_modules/half; printf 'npm error code ENOTFOUND\nnpm error network no such file\n' >&2; exit 7;;
   empty) exit 0;;
+  hang) mkdir -p node_modules/half; echo $$ > "$STUB_LOG.pid"; exec "$REAL_SLEEP" 20;;
 esac
 mkdir -p node_modules/next; echo made > node_modules/npm-marker
 echo "added 1 package"
@@ -142,14 +156,14 @@ class Case:
             put(self.base / "smoke.txt", smoke)
         path = str(stand_ins(self.base, **dict({"npm": NPM} if npm else {}, **(scripts or {}))))
         self.env = {"PATH": path + os.pathsep + (os.environ["PATH"] if npm else path_without_npm(self.base)),
-                    "STUB_LOG": (self.base / "stub.log").as_posix(), "REAL_CP": "/bin/cp"}
+                    "STUB_LOG": (self.base / "stub.log").as_posix(), "REAL_CP": "/bin/cp", "REAL_SLEEP": shutil.which("sleep") or "sleep"}
 
-    def run(self, end=False, **env):
+    def run(self, end=False, tips=(), **env):
         self.before = (snapshot(self.main), snapshot(self.wt))
         harness = self.base / "harness.sh"
         put(harness, HARNESS)
         out = self.r.run([self.r.bash, harness.as_posix(), (self.r.package / ".uak" / "bin").as_posix(), self.base.as_posix(),
-                          "end" if end else "node"], cwd=self.base, env=dict(self.env, **env), allowed=None)
+                          "end" if end else "regen" if tips else "node", *tips], cwd=self.base, env=dict(self.env, **env), allowed=None)
         self.out = out.stdout + out.stderr
         expect(out.returncode == 0 and "NODE 0" in out.stdout, "the harness ran: " + self.out[-1500:])
         log = self.build.parent / "gate-node.log"
@@ -204,7 +218,69 @@ def a_next_package_gets_a_real_folder(r):
         os.symlink("../../../outside", str(c.nm("web")))
         c.run()
         expect(not (c.build.parent / "outside").exists() and not c.calls() and "web/node_modules" in c.log, "a link to nowhere: " + c.log)
-    return "npm ci in 3 depths, changed lockfile, workspace, failed npm"
+        # npm ci that never ends is stopped at the gate's limit (a stand-in sleep makes its seconds short), then the copy.
+        c = Case(r, "npm-hang", {"web": (NEXT, lock)}, scripts={"sleep": "#!/bin/sh\nexit 0\n"}).run(NPM_MODE="hang")
+        expect(c.real("web") and (c.nm("web") / "next/index.js").is_file() and not (c.nm("web") / "half").exists(), "npm hangs: a clean copy: " + c.log)
+        expect("; npm ci stopped at its limit of 900 s\n" in c.log, "npm hangs: the log says so: " + c.log)
+        try:
+            os.kill(int(Path(c.env["STUB_LOG"] + ".pid").read_text(encoding="utf-8")), 0)
+        except ProcessLookupError:
+            pass
+        else:
+            expect(False, "npm hangs: it was left running")
+    return "npm ci in 3 depths, changed lockfile, workspace, failed and endless npm"
+
+
+REGEN_MAKE = "set -eu\ntest -f %snode_modules/next/%s || { echo 'no next' >&2; exit 5; }\ncat src/*.txt | LC_ALL=C sort > gen/known.txt\n"
+
+
+def regen(r, name, marker, **args):
+    """A Next package in web/ and a conflict only in gen/known.txt, whose command reads web/node_modules."""
+    c = Case(r, name, {"web": (NEXT, "package-lock.json")}, **args)
+    base = {".uak/PROJECT.md": gc.project("Generated: %s = %s" % (gc.GEN, gc.CMD)), "gen/make.sh": REGEN_MAKE % ("web/", marker),
+            ".gitignore": "node_modules/\n", "src/a.txt": "a\n", gc.GEN: "a\n"}
+    r.g(c.build, "symbolic-ref", "HEAD", "refs/heads/main")
+    gc.commit(r, c.build, base, "base")
+    r.g(c.build, "checkout", "-q", "-b", "task")
+    tip = gc.commit(r, c.build, {"src/t.txt": "t\n", gc.GEN: "a\nt\n"}, "task")
+    r.g(c.build, "checkout", "-q", "main")
+    moved = gc.commit(r, c.build, {"src/m.txt": "m\n", gc.GEN: "a\nm\n"}, "moved")
+    r.g(c.build, "checkout", "-q", "--detach", moved)
+    c.run(tips=(moved, tip))
+    expect("CONFLICT stays" not in c.out and not (c.build.parent / "regen").exists(), name + ": the step ran and left no worktree: " + c.out)
+    return c
+
+
+def a_regenerated_file_finds_the_real_folder(r):
+    for name, marker, args in (("npm", "../npm-marker", {}), ("copy", "index.js", {"npm": False})):
+        c = regen(r, "regen-" + name, marker, **args)
+        expect("REGEN OK " + gc.GEN in c.out, "%s: the command finds the candidate's folder: %s" % (name, c.out))
+        expect((c.build / gc.GEN).read_text(encoding="utf-8") == "a\nm\nt\n", name + ": the file is regenerated")
+        expect(c.real("web") and (c.nm("web") / "next" / marker).is_file(), name + ": the candidate keeps its folder for the smoke")
+    # Not made: the command fails as any command does, and the reason is the line that says why there is no folder.
+    c = regen(r, "regen-none", "index.js", npm=False, bare=("web",))
+    expect("REGEN REFUSED: Generated file " in c.out and "node: web/node_modules not made" in c.out.split("REGEN REFUSED", 1)[1], "not made: " + c.out)
+    # A real merge: lands, and prints nothing of its cleaning; the worktree's folder stays.
+    f = gc.scene(r, "next", make=REGEN_MAKE % ("", "index.js"))
+    with open(str(f.seed / ".gitignore"), "a", encoding="utf-8", newline="\n") as out:
+        out.write("\nnode_modules/\n")
+    put(f.seed / "package.json", NEXT)
+    put(f.seed / "yarn.lock", LOCK)
+    gc.land_on_main(r, f, {})
+    for wt in f.worktrees:
+        r.g(wt, "fetch", "-q", "origin", "main")
+        r.g(wt, "merge", "-q", "--ff-only", "origin/main")
+    wt = f.worktrees[0]
+    put(wt / "node_modules/next/index.js", "kept\n")
+    before = snapshot(wt / "node_modules")
+    gc.ship(r, f, 0, "HACK-001", gc.task_files(f, "HACK-001", 0), 1000040)
+    gc.land_on_main(r, f, gc.task_files(f, "HACK-002", 6))
+    out = gc.uak(r, f, 0, "merge", "HACK-001", now=1000070)
+    said = out.stdout + out.stderr
+    expect(out.returncode == 0 and "INTEGRATED" in out.stdout and "Regenerated: " + gc.GEN in f.show("tasks/HACK-001.md"), "the merge lands: " + said)
+    expect("rm:" not in said and "irectory" not in said, "the merge says nothing of its cleaning: " + said)
+    expect(snapshot(wt / "node_modules") == before, "the worktree's node_modules is as it was")
+    return "npm ci, a copy, no folder; a real merge"
 
 
 def a_next_package_without_npm_is_copied(r):
@@ -296,7 +372,7 @@ def the_log_says_how_the_folder_was_made(r):
     return "both ways, the second way, three failures quoted"
 
 
-TESTS = (a_next_package_gets_a_real_folder, a_next_package_without_npm_is_copied, other_packages_keep_the_link,
+TESTS = (a_regenerated_file_finds_the_real_folder, a_next_package_gets_a_real_folder, a_next_package_without_npm_is_copied, other_packages_keep_the_link,
          the_log_says_how_the_folder_was_made)
 
 
