@@ -1471,7 +1471,7 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
     t0=$SECONDS
     # "/.": the content, also when the checkout's node_modules is a link. -P: links inside stay links. head ends at the
     # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
-    cperr=$(mkdir "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
+    cperr=$(mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
     if [ "$rc" = 0 ]; then
       printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
       return 0
