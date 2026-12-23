@@ -84,9 +84,13 @@ tf_findings() {
                   nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
           # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
           # of skips), any other is a skip. code(line) gives the line without the text of such strings. It only EXEMPTS: where
-          # it is not sure (a shape it does not follow, a string or a comment still open at the end, a line over 2,000 bytes
-          # in any language, which no reader reads: a pattern may cost the square of a line), the whole file reads as an
-          # edited one (whole), the lines above included.
+          # it is not sure (a shape it does not follow, a string or a comment still open at the end, a file over one
+          # of the three bounds), the whole file reads as an edited one (whole), the lines above included.
+          # THE BOUNDS, in any language: a line of 2,000 bytes (a pattern may cost the square of a line), and for the added
+          # lines of one file 100,000 lines (each has a fixed cost) and 1,000,000 bytes, ends of line counted. No reader runs on
+          # a file over one of them. With them a file of up to 2 MB costs at most 5 s of CPU (measured: 2.2 s, mawk, on an
+          # ARM board). They are for each file: 20 new files at the bound cost 20 times that (45 s there). There is no bound on
+          # their number, nor on main, which bounds nothing but reads such a file in 0.1 s.
           # A string that is RUN is not data (first review of UAK-400). runf: something that runs a string in the language of the file
           # or in a shell; the string may come from another line, so the whole file reads as on main. runl: a
           # word that may start a process (it cannot skip the test that starts it); that line reads whole.
@@ -309,8 +313,14 @@ tf_findings() {
                   if (s ~ def || s ~ as || (above && s ~ /(^|[[:space:]])func[[:space:]]/)) { nr++; rem[nr] = n; txt[nr] = s }
                   above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
           /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); if (s ~ def || s ~ as) { nr++; rem[nr] = n; txt[nr] = s }; next }
-          /^\+/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1
-                  if (nw) { line[++nl] = s; if (length(s) > 2000) whole = 1; if (s ~ sk) nk = nl } else if (s ~ sk && skip == "") skip = s
+          /^\+/ { s = substr($0, 2)
+                  if (nw) {
+                    # No line of a new file is removed (add), and nothing is kept once the file has turned but its first match.
+                    nb += length(s) + 1
+                    if (length(s) > 2000 || ++nl > 100000 || nb > 1000000) whole = 1
+                    if (!whole) line[nl] = s
+                    if (s ~ sk) { nk = nl; if (hit == "") hit = s }
+                  } else { n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1; if (s ~ sk && skip == "") skip = s }
                   if (s ~ as) { na++; if (s ~ mc) nm++ }
                   next }
           END {
@@ -321,7 +331,8 @@ tf_findings() {
               if (n) cv[i] = line[i]
             }
             if (q != "") whole = 1
-            for (i = 1; i <= nk && skip == ""; i++) if ((whole ? line[i] : cv[i]) ~ sk) skip = line[i]
+            if (whole) skip = hit
+            for (i = 1; !whole && i <= nk && skip == ""; i++) if (cv[i] ~ sk) skip = line[i]
             # A line moved or re-indented is the same line; one edited or gone is an existing check changed.
             for (i = 1; i <= nr; i++) if (!(rem[i] in add)) { lost++; if (first == "") first = txt[i] }
             if (lost) printf "FAIL %s: %d existing test or assertion line(s) changed or removed (%s)\n", f, lost, trim(first)
