@@ -1,0 +1,3 @@
+# estimate, not measured by CI yet (UAK-408)
+ci 40
+windows 120
