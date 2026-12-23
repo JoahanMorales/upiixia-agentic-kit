@@ -1253,9 +1253,10 @@ FIRST_CHECK_OFF = 'gr_fp="$gr_fp $p"'
 
 def the_first_check_agrees_with_the_rule(r):
     """Amend of 2026-12-22, point 3: the rule refuses only when the first part of a place stands in the text, so the
-    first check, which clears a text that holds none, changes no answer. Every row of every table of this file (the
+    first check, which clears a text that holds none, changes no answer. A row of any table of this file (the
     refusals, .env, what passes, the mentions, what is out of reach, the list, the scenes in and under the home
-    folder) is answered again by a copy of the guard with the first check off: the same answer, byte for byte."""
+    folder) that does not hold .netrc, .ssh, .aws, .env or .gnupg as it is, and every third of those that do, is answered
+    again by a copy of the guard with the first check off: the same answer, byte for byte."""
     text = guard_path(r).read_text(encoding="utf-8")
     expect(text.count(FIRST_CHECK) == 1, "the first check's line is in the guard %d times, not once" % text.count(FIRST_CHECK))
     g = guard_copy(r, "t376-first-check-off", BATCH)
@@ -1269,7 +1270,8 @@ def the_first_check_agrees_with_the_rule(r):
         the_first_check_errs_toward_the_rule(r)
     bad, n = [], 0
     for name, d, home, rows, paths in list(TABLES):
-        rows = rows[::3] if WINDOWS else rows
+        # A first part that stands in the text as it is sent is never cleared: every third of those, and all the others.
+        rows = rows[::3] if WINDOWS else [x for i, x in enumerate(rows) if i % 3 == 0 or not re.search(r"[.](netrc|ssh|aws|env|gnupg)", x[0])]
         for path in paths[:1]:
             for (cmd, _), a in zip(rows, batch(r, g, d, [c for c, _ in rows], path, home=home)):
                 n += 1
