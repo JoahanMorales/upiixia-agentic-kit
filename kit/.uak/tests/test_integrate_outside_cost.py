@@ -333,9 +333,10 @@ def generated_squashes_get_the_answer_of_the_old_loop(r):
     root = repo.commit(START)
     made = [squash(repo, root, i) for i in range(SQUASHES)]
     repo.write()
-    new = repo.ask([(NEW_FN, tip, base, "-") for _, tip, base, *_ in made])
+    # Both in the C locale: a no names the first path that differs, and main's loop sorts by the locale (see the_locale_changes_no_name).
+    new = repo.ask([(NEW_FN, tip, base, "-") for _, tip, base, *_ in made], locale="C")
     # Windows: the old loop hands each name to git as an argument, which is re-encoded there; the dictionaries still judge.
-    old = new if WINDOWS else repo.ask([(OLD_FN, tip, base, "-") for _, tip, base, *_ in made])
+    old = new if WINDOWS else repo.ask([(OLD_FN, tip, base, "-") for _, tip, base, *_ in made], locale="C")
     bad, yes = [], 0
     for (label, _, _, own, tip_tree, base_tree), n, o in zip(made, new, old):
         differ = {p for p in own if at(tip_tree, p) != at(base_tree, p)}
