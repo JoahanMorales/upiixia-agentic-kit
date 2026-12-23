@@ -1,5 +1,5 @@
 # measured 2026-12-22 51188642724
 # rule: max x 1.25 rounded up, never less than max + 2 s; maxima linux 187.5 s (51188642724), windows 169.4 s (51188642724); macOS not measured in the runs read: ci is the larger of the Linux rule and the entry before (168)
-# Windows runs 6 of the 25 cases (NOT_ON_WINDOWS in the test). The run above measured 22: the three of round 5 add about 25 s on Linux (an estimate), inside the entry
+# Windows runs 6 of the 26 cases (NOT_ON_WINDOWS in the test). The run above measured 25: a_carry_never_undoes_away adds about 20 s on Linux (an estimate), inside the entry
 ci 235
 windows 212
