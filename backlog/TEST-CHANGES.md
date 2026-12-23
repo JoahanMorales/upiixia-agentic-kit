@@ -62,3 +62,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-376 | 1797964574 | JoahanMorales | amend 2026-12-22 (a): a text holding the ANSI-C quote is never cleared by the first check; the 300-line here-document row moves from the cleared table to the read table, still allowed
 - UAK-379 | 1798065428 | JoahanMorales | test_settings_research.py: about 27 lines change and 33 dangerous rows are added; approved by the maintainer on 2026-12-23
 - UAK-414 | 1798065434 | JoahanMorales | test_codex_end_to_end.py: two lines change; approved by the maintainer on 2026-12-23
+- UAK-445 | 1798065440 | JoahanMorales | test_merge_train.py: three counts of the train (lines 321, 1132, 1169) and their wording; approved by the maintainer on 2026-12-23
