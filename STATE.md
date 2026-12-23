@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1798069229
+Updated: 1798069288
 AVAILABLE: (59; last 12) ... UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-485 UAK-486 UAK-488 UAK-489 UAK-491 UAK-330 
-CLAIMED: (30; last 12) ... UAK-429 UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-490 
+CLAIMED: (31; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-487 UAK-490 
 BLOCKED: -
-REVIEW: (26; last 12) ... UAK-423 UAK-435 UAK-442 UAK-445 UAK-449 UAK-453 UAK-459 UAK-462 UAK-478 UAK-479 UAK-482 UAK-487 
+REVIEW: (25; last 12) ... UAK-416 UAK-423 UAK-435 UAK-442 UAK-445 UAK-449 UAK-453 UAK-459 UAK-462 UAK-478 UAK-479 UAK-482 
 INTEGRATED: (323; last 12) ... UAK-398 UAK-438 UAK-440 UAK-441 UAK-444 UAK-447 UAK-448 UAK-451 UAK-452 UAK-456 UAK-477 UAK-480 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -37,11 +37,11 @@ UAK-406 | CLAIMED | codex-mac | until 1798077480
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798065462 | allow | JoahanMorales | test change: UAK-415 | Why: test_codex_identity_measure.py: CODEX_CI; approved by the maintainer on 2026-12-23
 - 1798068004 | deadline lease/UAK-431/1798067496 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798069078 | deadline lease/UAK-415/1798068748 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798069078 | deadline abandoned/UAK-415.lease/1798068748 | ABANDONED | UAK-415 abandoned: lease expired 5 min ago; Claim kept, nothing released.
 - 1798069094 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-490 Paths: kit/.uak/bin/hook#start_kill_tree,#new:start_native_winpid, kit/.uak/bin/lib/status.sh#kit_lates
+- 1798069288 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-487 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
