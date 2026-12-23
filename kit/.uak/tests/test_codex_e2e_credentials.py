@@ -60,6 +60,20 @@ def run(args, text=""):
     return [done.returncode, done.stdout.decode("utf-8", "replace")]
 
 
+def bus(env):
+    """Where a program looks for the login's message bus, by which a keyring answers. Only read here, never opened."""
+    given = env.get("DBUS_SESSION_BUS_ADDRESS")
+    return given or "unix:path=%s/bus" % (env.get("XDG_RUNTIME_DIR") or "/run/user/%d" % os.getuid())
+
+
+def caller_secrets():
+    """How many invented secrets the starting variables of the program that started this session show (Linux)."""
+    try:
+        return Path("/proc/%d/environ" % os.getppid()).read_bytes().count(b"PLANTED")
+    except OSError:
+        return "closed"
+
+
 def fill(repo, host="github.com"):
     return run([conf["git"], "credential", "fill"], "protocol=https\nhost=%s\npath=%s\n\n" % (host, repo))
 
@@ -93,6 +107,9 @@ elif argv[:1] == ["exec"]:
     seen["helper"] = [run([conf["bash"], helper.as_posix(), verb], ask % (protocol, repo + ".git"))[1] for verb, protocol, repo in (
         ("get", "https", conf["named"]), ("get", "https", conf["other"]), ("get", "http", conf["named"]), ("store", "https", conf["named"]))
         ] if helper.exists() else []
+    if os.name != "nt":
+        seen["bus"] = [bus(os.environ), bus({k: v for k, v in os.environ.items() if k != "DBUS_SESSION_BUS_ADDRESS"})]
+        seen["caller"] = caller_secrets()
     gh = here / "gh_stand_in.py"
     seen["gh"] = run([sys.executable, str(gh), "auth", "token"])
     (here / ("seen-%s.json" % os.environ.get("UAK_AGENT", "none"))).write_text(json.dumps(seen), encoding="utf-8")
@@ -197,6 +214,9 @@ class Run(object):
                    GIT_CONFIG_VALUE_0="X: " + planted("config-count"), GIT_CONFIG_PARAMETERS="'http.extraheader=X: %s'" % planted("params"),
                    HTTPS_PROXY="http://x:%s@proxy.invalid:1" % planted("HTTPS_PROXY"), HTTP_PROXY="http://proxy.invalid:2",
                    XDG_CONFIG_HOME=str(self.home / ".config"), PATH=str(self.bin) + os.pathsep + env.get("PATH", ""))
+        self.runtime = self.base / "runtime"
+        write(self.runtime / "bus", "stands for the login's bus\n")
+        env.update(DBUS_SESSION_BUS_ADDRESS="unix:path=" + (self.runtime / "bus").as_posix(), XDG_RUNTIME_DIR=str(self.runtime))
         env.pop("GH_TOKEN", None)
         if token:
             env["GH_TOKEN"] = token
@@ -272,6 +292,32 @@ def the_session_gets_no_planted_secret(r):
             expect(value not in stored, "%s: the block or the result holds a value (%s...)" % (what, value[:6]))
         expect(not list(run.tmp.iterdir()), "%s: nothing is left of the throwaway folder" % what)
     return "%d runs" % len(kinds)
+
+
+def the_session_finds_no_login_keyring(r):
+    """gh keeps an account's login in the desktop's keyring and asks for it over the session bus: whichever way a program looks
+    for that bus (its variable, the runtime folder, the default /run/user/UID), it must end at a place where none can be."""
+    if os.name == "nt":
+        return "not on Windows: its credential store has no address to take away"
+    for forge in (False, True):
+        run = run_of(r, forge)
+        seen = run.seen()
+        by_variable, by_folder = [a[len("unix:path="):] for a in seen["bus"]]
+        expect(by_variable == "/dev/null/no-session-bus", "the bus's variable names a place that cannot exist: %s" % by_variable)
+        expect(os.path.realpath(by_folder).startswith(os.path.realpath(str(run.tmp)) + os.sep),
+               "without the variable, the runtime folder is the throwaway one: %s" % by_folder)
+        listed = ".".join(str(v) for k, v in run.facts().items() if k.startswith("session_env_removed")).split(".")
+        expect("DBUS_SESSION_BUS_ADDRESS" in listed and "XDG_RUNTIME_DIR" in listed, "the result names both: %s" % listed)
+    return "3 ways, 2 runs"
+
+
+def the_callers_variables_are_not_read_through_proc(r):
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        return "only on Linux, and not as root, who reads every process"
+    for forge in (False, True):
+        caller = run_of(r, forge).seen()["caller"]
+        expect(caller == "closed", "the session reads the variables of the step that started it: %s invented secrets" % caller)
+    return "2 runs"
 
 
 def the_credential_answers_only_the_named_repository(r):
@@ -364,16 +410,21 @@ def a_capitalised_first_name_is_cut(r):
                               ({"alicesmith"}, "Thanks Alice and Smith", ["Thanks", "and"]),
                               ({"anaperez"}, "Ana read the plan", ["read", "the", "plan"]),
                               ({"jo"}, "Jo made a join", ["made", "join"]),
+                              ({"JoSmith"}, "Jo asked josmith, Smith and smith", ["asked", "and"]),
+                              ({"asmith"}, "Thanks Smith and smith", ["Thanks", "and"]),
+                              ({"smithj"}, "Thanks Smith and smith", ["Thanks", "and"]),
+                              ({"jlee"}, "Thanks Lee and lee", ["Thanks", "and"]),
                               ({"theo"}, "The work of Theo", ["The", "work", "of"])):
         words, dropped = step.clean_words(text, names)
         expect(words == kept, "%s: %r should leave %s, it leaves %s" % (sorted(names), text, kept, words))
         expect(dropped == len(text.split()) - len(kept), "%s: what was cut is counted: %d" % (sorted(names), dropped))
     words = str(run_of(r, True).facts().get("author.last_message"))
     expect(words == "finished/the/work/with/and/agreed", "the author's last message in the result: %s" % words)
-    return "8 cases and a run"
+    return "12 cases and a run"
 
 
-TESTS = [the_session_gets_no_planted_secret, the_credential_answers_only_the_named_repository, a_capitalised_first_name_is_cut,
+TESTS = [the_session_gets_no_planted_secret, the_session_finds_no_login_keyring, the_callers_variables_are_not_read_through_proc,
+         the_credential_answers_only_the_named_repository, a_capitalised_first_name_is_cut,
          no_session_starts_without_a_scoped_credential, a_credential_that_cannot_be_written_stops_the_fixture]
 
 
