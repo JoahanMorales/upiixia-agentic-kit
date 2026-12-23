@@ -12,3 +12,4 @@
 - 1797968755 | CLAIMED | codex-mac | claim; next: Check the two region cases and run a whole-file mutation in a disposable checkout.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797969573 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 16152 waits for UAK-363. Check author-401-911a250e2-isolated logs, then open a draft when green, confirm matrix timings, submit evidence and request review from Fable. | Harness: codex | Model: gpt-6.3-astra
 - 1797979257 | CLAIMED | codex-mac | heartbeat; lease until 1797993657 | Harness: codex | Model: gpt-6.3-astra
+- 1797989058 | CLAIMED | codex-mac | heartbeat; lease until 1798003458 | Harness: codex | Model: gpt-6.3-astra
