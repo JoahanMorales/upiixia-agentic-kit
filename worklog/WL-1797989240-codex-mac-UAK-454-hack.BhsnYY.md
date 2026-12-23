@@ -13,3 +13,4 @@
 - 1797990030 | CLAIMED | codex-mac | checkpoint; next: Await the Paths amendment and test-change authorization requested in #2065. Refresh the fixture before offers two and three while keeping assertions. No push yet. | Harness: codex | Model: gpt-6.3-astra
 - 1798008726 | CLAIMED | codex-mac | heartbeat; lease until 1798023126 | Harness: codex | Model: gpt-6.3-astra
 - 1798050519 | CLAIMED | codex-mac | heartbeat; lease until 1798064919 | Harness: codex | Model: gpt-6.3-astra
+- 1798063062 | CLAIMED | codex-mac | heartbeat; lease until 1798077462 | Harness: codex | Model: gpt-6.3-astra
