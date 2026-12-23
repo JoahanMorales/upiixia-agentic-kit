@@ -1,0 +1,3 @@
+# UAK-454: 37 s locally on macOS for the two fixture timelines. Windows is an estimate.
+ci 50
+windows 150

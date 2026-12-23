@@ -176,7 +176,7 @@ msg_pick_reviewer() {
 # Why (MLB hackathon, v5 week): median 55 min and p90 11 h from the review request to the verdict; 22 messages
 # were humans or agents asking around "who can review X?".
 msg_reoffer_reviews() {
-  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer=
+  local c= id= tip= owner= last= offer= lt= lto= who= n= offered= pr= lk= lu= age= note= seen_t= reviewer= live=
   offer=$(coord_config Review-Offer-Seconds 900 2>/dev/null); case "$offer" in ''|*[!0-9]*) offer=900;; esac
   [ "$offer" -gt 0 ] && [ -f "$TX/$MSG_LOG" ] || return 0
   # One pass over the log for every task's review offers, and presence computed once. Why (audit, Oct 2026): 30 REVIEW
@@ -207,13 +207,22 @@ msg_reoffer_reviews() {
     elif msg_away "$who"; then note="$who closed its session"
     elif [ "$seen_t" -le "$lt" ]; then note="$who has not been seen since the offer $((age / 60)) min ago"
     else note="$who did not start it in $((age / 60)) min"; fi
-    MSG_PICK_EXCLUDE=$offered
-    if [ "$n" -ge 3 ]; then reviewer=; else reviewer=$(msg_pick_reviewer "$owner" "$id"); fi
-    MSG_PICK_EXCLUDE=
+    if [ "$n" -ge 3 ]; then
+      reviewer=; note="nobody started it"
+    else
+      # UAK-454: a stale reviewer cost another whole window. Filter the picker's presence once per pass,
+      # keeping the full history for the note above and the usual eligibility and ranking in msg_pick_reviewer.
+      if [ -z "$live" ]; then
+        live="$TXROOT/seen-live"
+        awk -v now="$NOW" -v window="$offer" '$1 != "S" || now - $3 <= window' "$MSG_SEEN_CACHE" > "$live"
+      fi
+      reviewer=$(MSG_SEEN_CACHE="$live" MSG_PICK_EXCLUDE="$offered" msg_pick_reviewer "$owner" "$id")
+      [ -n "$reviewer" ] || note="no agent seen in $((offer / 60)) min"
+    fi
     if [ -n "$reviewer" ]; then
       msg_append_as scheduler "agent:$reviewer" review "$id" "$id ready for review (reassigned: $note): $pr (SHA $tip). /uak-review $id. Not free? Leave it: it moves to another agent in $((offer / 60)) min."
     else
-      msg_append_as scheduler all review "$id" "$id ready for review (offered to ${offered% }; nobody started it): $pr (SHA $tip). First free agent: /uak-review $id"
+      msg_append_as scheduler all review "$id" "$id ready for review (offered to ${offered% }; $note): $pr (SHA $tip). First free agent: /uak-review $id"
     fi
   done
   MSG_SEEN_CACHE=
