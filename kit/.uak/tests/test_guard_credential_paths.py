@@ -983,7 +983,7 @@ def a_credential_file_cannot_be_published_with_a_file_flag(r):
         "echo \"$5\"; " + GIT + " " + COMMIT + " -F " + ENV_FILE + "ironment", "echo \"$5\"; docker run --env-file " + ENV_FILE + " x", "echo \"$5\"; " + GIT + " check-ignore " + ENV_FILE]]
     # (more: a part on each reading, which differ only in the first check: the_first_check_agrees_with_the_rule)
     return "%d answers" % (table(r, "env", _ENV_REFUSED) + table(r, "env-mention", passes) + sum(
-        table(r, "env-more", more[i::len(ROW_PATHS)], paths=(path,)) for i, path in enumerate(ROW_PATHS)))
+        table(r, "env-more-" + path, more[i::len(ROW_PATHS)], paths=(path,)) for i, path in enumerate(ROW_PATHS)))
 
 
 def public_keys_and_listings_pass(r):
