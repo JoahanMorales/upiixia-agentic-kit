@@ -15,7 +15,8 @@ project, that ignores TERM kept the installer for ever (one TERM, then a wait wi
 Round 4 (2026-12-22, a hang reproduced by the reviewer): round 3 launched lib/adopt.sh under `set -m`, a BACKGROUND process
 group of the terminal: with `stty tostop` its first line stopped it (SIGTTOU, state T) and the installer waited for ever.
 The rows that need a terminal make one (a pty, a session of their own) and end every process on it by pid.
-Round 5 (2026-12-22, test_install_choice hung on macOS): the steps ran in the installer's session, on its terminal."""
+Round 5 (2026-12-22, test_install_choice hung on macOS): the steps ran in the installer's session, on its terminal.
+Round 6 (2026-12-23): a stop that came between two lines of a launch was lost (the update went on) or left a step behind."""
 import argparse
 import os
 import re
@@ -1298,6 +1299,127 @@ def without_a_python_a_step_is_still_ended_whole(r):
     return "ended with the program it started; the watchdog leaves no sleep"
 
 
+# Sourced by the installer's bash (BASH_ENV) for the rows that stop it at a POINT, not after a delay: just before the command
+# that starts with UAK_TEST_POINT runs (in a step, of the step UAK_TEST_STEP), the installer gets the signal.
+AT_POINT = """unset BASH_ENV
+set -T
+trap 'case "$BASH_COMMAND" in "$UAK_TEST_POINT"*) if [ -z "${UAK_TEST_STEP:-}" ] || [ "${1:-}" = "$UAK_TEST_STEP" ]; then trap - DEBUG; : > "$UAK_TEST_HIT"; kill -s "$UAK_TEST_SIG" $$; fi;; esac' DEBUG
+"""
+
+
+def stopped_at(r, cmd, extra, hit, limit=12):
+    """Run the installer, which is signalled at a point of its own; returns its exit code (None: it had not ended at the
+    limit), the seconds, its output and its temporary folder. hit: the file that says the point was reached."""
+    e = r.env.copy()
+    more, tmp = env_for(r, extra)
+    e.update(more)
+    log = Path(tempfile.mkstemp(prefix="point-", suffix=".log", dir=str(r.scratch))[1])
+    if hit.exists():
+        hit.unlink()
+    t0 = time.monotonic()
+    with open(log, "wb") as fh:
+        p = subprocess.Popen([r.bash] + [str(c) for c in cmd], stdout=fh, stderr=subprocess.STDOUT, env=e, stdin=subprocess.DEVNULL)
+    try:
+        p.wait(timeout=limit)
+        rc = p.returncode
+    except subprocess.TimeoutExpired:
+        rc = None
+        p.kill()
+        p.wait()
+    text = log.read_text(encoding="utf-8", errors="replace")
+    expect(hit.exists(), "the row reached its point: %s %s" % (rc, text[-400:]))
+    return rc, time.monotonic() - t0, text, tmp
+
+
+def an_early_stop_of_the_adoption_is_not_lost(r):
+    """A stop that came after the traps were set and before lib/adopt.sh's pid was known was only written down: the update
+    went on to its end and the installer ended 0. Before the launch: nothing is launched. Between the launch and the line
+    that keeps its pid: passed on. A stop the new process missed (it was still a copy of the installer's shell) is sent
+    again a second later."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = adopt_stubbed(r)
+    d = project(r, NAME + "early")
+    (d / ".uak").mkdir()
+    (d / ".uak/ADOPTED").write_text("adopted\n", encoding="utf-8")
+    args, hit = r.scratch / "adopt-early.txt", r.scratch / "early-hit"
+    pidfile, point = Path(str(args) + ".pid"), r.scratch / "early-point.sh"
+    point.write_text(AT_POINT, encoding="utf-8", newline="\n")
+    folder = r.scratch / "early-python"
+    folder.mkdir()
+    # the first python3 the installer calls (which one can make a session?) signals it; the one that launches can miss a TERM
+    (folder / "python3").write_text(
+        '#!/bin/sh\ncase "$*" in\n'
+        '  *hasattr\\(os*) if [ "$UAK_TEST_WHEN" = before ]; then : > "$UAK_TEST_HIT"; kill -s "$UAK_TEST_SIG" "$PPID"; fi;;\n'
+        '  *os.setsid*) if [ "$UAK_TEST_WHEN" = missed ]; then trap : TERM; : > "$UAK_TEST_HIT"; kill -s TERM "$PPID"; sleep 0.6; trap - TERM; fi;;\n'
+        'esac\nexec "$UAK_TEST_REAL_PYTHON" "$@"\n', encoding="utf-8", newline="\n")
+    (folder / "python3").chmod(0o755)
+    e = env_for(r)[0]
+    base = {"PATH": str(folder) + os.pathsep + e["PATH"], "UAK_TEST_REAL_PYTHON": sys.executable, "UAK_TEST_HIT": str(hit),
+            "UAK_TEST_ADOPT_ARGS": str(args), "UAK_TEST_ADOPT_MODE": "wait"}
+    cmd = [root / "install.sh", "--update", d]
+    said, bad = [], []
+    for when, sig, codes in (("before", "TERM", (143,)), ("before", "INT", (130,)), ("before", "HUP", (129,)),
+                             ("between", "TERM", (143, 130)), ("between", "INT", (130,)), ("between", "HUP", (129,)), ("missed", "TERM", (130, 143))):
+        for f in (args, pidfile):
+            if f.exists():
+                f.unlink()
+        extra = dict(base, UAK_TEST_WHEN=when, UAK_TEST_SIG=sig)
+        if when == "between":
+            extra.update({"BASH_ENV": str(point), "UAK_TEST_POINT": "adopt_pid=$!"})
+        rc, took, text, tmp = stopped_at(r, cmd, extra, hit)
+        time.sleep(0.3)
+        mine = [int(x) for x in pidfile.read_text().split()] if pidfile.exists() else []
+        what = "%s the launch, %s" % (when, sig)
+        try:
+            if rc not in codes or took > 6:
+                bad.append("%s: ended %s after %.1f s, want %s at once: %r" % (what, rc, took, codes, text[-200:]))
+            elif "UPDATE CHECK" in text or "adopt stub: done" in text or list(tmp.iterdir()):
+                bad.append("%s: no update and no check: %r" % (what, text[-200:]))
+            elif when == "before" and (args.exists() or text.count("nothing was updated") != 1):
+                bad.append("%s: lib/adopt.sh is not launched, and one line says that nothing was updated: %r" % (what, text[-200:]))
+            elif not gone(mine, 2):
+                bad.append("%s: the adoption still runs" % what)
+        finally:
+            for k in mine:
+                if alive(k):
+                    os.kill(k, signal.SIGKILL)
+        said.append("%s %s %s" % (when, sig, rc))
+    expect(not bad, "an early stop is lost: " + "; ".join(bad))
+    return ", ".join(said)
+
+
+def an_early_stop_of_the_checks_leaves_nothing(r):
+    """The same between the lines of the checks: the temporary folder is made and no trap knew it; a step or its watchdog is
+    launched and its pid not kept yet: the step lived on, with nobody to count its seconds."""
+    if WINDOWS:
+        return "SKIP: signals to a Git Bash process are not POSIX on Windows"
+    root = stubbed(r)
+    d = project(r, NAME + "early check")
+    first, _ = run(r, source(r), d)
+    expect(first.returncode == 0, "install failed: " + first.stdout[-500:])
+    hit, point = r.scratch / "check-hit", r.scratch / "check-point.sh"
+    point.write_text(AT_POINT, encoding="utf-8", newline="\n")
+    bad = []
+    for at, step in (('mkdir "$uc_tmp/t"', ""), ("uc_pid=$!", "Design lint"), ("uc_dog=$!", "Design lint")):
+        n, nk = len(started(r)), len(kids(r))
+        rc, took, text, tmp = stopped_at(r, [root / "install.sh", "--mode", "sprint", "--update", d],
+                                         {"BASH_ENV": str(point), "UAK_TEST_POINT": at, "UAK_TEST_STEP": step, "UAK_TEST_SIG": "TERM", "UAK_TEST_HIT": str(hit)}, hit, 30)
+        time.sleep(1.2)   # a step left behind has had the time to say its pid, a watchdog to look again
+        ps = subprocess.run(["ps", "-u", str(os.getuid()), "-o", "pid=", "-o", "args="], capture_output=True, text=True, errors="replace").stdout
+        left = [ln.strip()[:120] for ln in ps.splitlines() if str(tmp) in ln or (str(root / "install.sh") in ln and "early check" in ln)]
+        mine = [int(x) for x in started(r)[n:]] + kids(r)[nk:]
+        try:
+            if rc != 143 or left or any(alive(k) for k in mine) or list(tmp.iterdir()):
+                bad.append("TERM just before %s: ended %s; still running: %s %s; left: %s" % (at, rc, left[:2], [k for k in mine if alive(k)], [q.name for q in tmp.iterdir()]))
+        finally:
+            for k in mine + [int(x.split()[0]) for x in left]:
+                if alive(k):
+                    os.kill(k, signal.SIGKILL)
+    expect(not bad, "; ".join(bad))
+    return "the folder made, the step launched, the watchdog launched: 143, nothing left"
+
+
 TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_it, a_first_install_runs_no_check,
          a_stopped_update_leaves_nothing, a_check_that_never_ends_is_bounded, the_lists_are_the_kits_own,
          the_scan_never_calls_the_projects_remote, an_adopted_project_is_checked_too, the_adoption_gets_its_own_arguments,
@@ -1307,9 +1429,10 @@ TESTS = [an_update_names_what_would_fail, a_clean_update_passes, no_check_skips_
          a_hangup_leaves_nothing_of_the_adoption, a_stopped_step_ends_with_the_signals_status,
          without_a_python_the_adoption_is_still_called, the_adoption_starts_with_the_signals_of_a_first_adoption,
          the_group_kill_never_reaches_the_installers_own_group, no_step_is_on_the_installers_terminal,
-         the_wizard_after_an_update_ends_when_nobody_reads_the_terminal, without_a_python_a_step_is_still_ended_whole]
+         the_wizard_after_an_update_ends_when_nobody_reads_the_terminal, without_a_python_a_step_is_still_ended_whole,
+         an_early_stop_of_the_adoption_is_not_lost, an_early_stop_of_the_checks_leaves_nothing]
 # Windows: installer runs are the slowest there; the rows that could differ are the two that run the real checks.
-ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 to 5 added none
+ON_WINDOWS = (an_update_names_what_would_fail, a_clean_update_passes, the_lists_are_the_kits_own)   # rounds 3 to 6 added none
 
 
 def main():
