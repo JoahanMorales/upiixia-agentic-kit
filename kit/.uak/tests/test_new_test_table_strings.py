@@ -30,7 +30,9 @@ that a line continuation cuts may be one. A flag in a shell comment (`# python3 
 Round 7 (the fifth review): the reader only exempts. A line over 2,000 bytes in any language, a shape it does not follow, or a
 string or comment still open at the end give the whole file main's answer, the rows above included.
 Round 8 (the sixth review): the bound of a line is 2,000 bytes, a run of "#" in Swift is read once, and every mark at which
-the reader stops has a file of 2 MB that must cost at most 5 s of CPU.
+the reader stops has a timed file.
+Round 9 (the seventh review): each line has a fixed cost (2 MB of empty lines took 7.6 s), so a file of more than 100,000
+lines or 1,000,000 bytes turns too. The timed files are of the sizes that cost most, just under those bounds.
 OUT OF REACH, by decision (amend of 2026-12-22): a real skip hidden behind any other way to run a string, such as a pipe
 into an interpreter, a file that is generated and then run, or a name that is not in the list (a helper of another
 module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`; in shell a word written with quotes, `"eval"`, or cut by a
@@ -467,6 +469,19 @@ DATA += [
     N("js-line-of-2000-bytes", JS, "const x = '" + "a" * 1987 + "';", "const rows = ['it.skip('];"),
     N("kt-comments", KT, "/* a */ val a = 1 /*/ b */", 'val rows = listOf("@Ignore")'),
 ]
+# Round 9: the added lines of one file are read up to 100,000 lines and up to 1,000,000 bytes, their ends of line counted;
+# one more and the file turns, the data row above that place and the one after it included.
+TABLE, FULL = 'ROWS = ["it.skip("]', "#" + "a" * 1998
+DATA += [
+    N("py-file-of-100000-lines", PY, TABLE, *["x"] * 99999),
+    N("py-file-of-1000000-bytes", PY, TABLE + "#" + "a" * (1998 - len(TABLE)), *[FULL] * 499),
+]
+REAL += [
+    N("py-row-above-line-100001", PY, TABLE, *["x"] * 100000),
+    N("py-row-on-line-100001", PY, *["x"] * 100000 + [TABLE]),
+    N("py-row-above-byte-1000001", PY, TABLE + "#" + "a" * (1999 - len(TABLE)), *[FULL] * 499),
+    N("py-row-on-byte-1000001", PY, *[FULL] * 499 + [TABLE + "#" + "a" * (1999 - len(TABLE))]),
+]
 
 
 def answers(tmp, rows):
@@ -766,20 +781,20 @@ def seconds(tmp, name, path, text):
 
 
 def a_long_line_costs_its_length(tmp):
-    """2 MB of 1,998-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
+    """1 MB of 1,998-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
     back a fixed distance, not over the whole line read so far (14.5 s in lines of 3,990 bytes where the same bytes as .ts took 1.0 s; the .ts
     reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
     over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other).
     And 24 to 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
     and three patterns began again at each letter ("execexec…", "runInrunIn…", blanks inside a line that is shown)."""
     line = "a < b;" * 333
-    text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
+    text = "\n".join([line] * (990000 // len(line)) + ["const rows = ['it.skip('];"])
     for name in ("tsx", "ts", "name", "short"):
         (tmp / name).mkdir(exist_ok=True)
     ts, out_ts = seconds(tmp, "ts", TS, text)
     tsx, out_tsx = seconds(tmp, "tsx", TSX, text)
     expect(not out_ts and not out_tsx, "the row after the long lines is still data: %r %r" % (out_ts[:200], out_tsx[:200]))
-    expect(tsx < 2.0 or tsx < 6 * ts, "a 2 MB .tsx of comparisons takes %.1f s; the same bytes as .ts take %.1f s" % (tsx, ts))
+    expect(tsx < 2.0 or tsx < 6 * ts, "a 1 MB .tsx of comparisons takes %.1f s; the same bytes as .ts take %.1f s" % (tsx, ts))
     # A name longer than the distance looked back reads as code from there on (the safe side), whatever it is.
     long_name = answers(tmp / "name", [N("long", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 300))])["long"]
     expect(SKIP in long_name, "a name of 300 bytes before a spaced '<' ends the reading: %r" % long_name)
@@ -809,11 +824,11 @@ def a_long_line_costs_its_length(tmp):
         if SKIP not in out:
             slow.append("%s %r: no finding" % (path, body[:20]))
     expect(not slow, "a long line costs more than its length, or reads as data: " + "; ".join(slow))
-    # The same at 1,990 bytes a line, 2 MB: read, and linear.
+    # The same at 1,990 bytes a line, 1 MB: read, and linear.
     for i, unit in enumerate(("exec ", "f(exec, 1); ", "spawn a; ")):
         (tmp / ("many-%d" % i)).mkdir(exist_ok=True)
-        took, out = seconds(tmp, "many-%d" % i, JS, line(unit * (1990 // len(unit)) + "\n", 2048) + "\nconst rows = ['it.skip('];")
-        expect(took < 5.0 or took < 6 * ts, "2 MB of %r in lines of 1,990 bytes: %.1f s, the .ts %.1f s" % (unit, took, ts))
+        took, out = seconds(tmp, "many-%d" % i, JS, line(unit * (1990 // len(unit)) + "\n", 960) + "\nconst rows = ['it.skip('];")
+        expect(took < 5.0 or took < 6 * ts, "1 MB of %r in lines of 1,990 bytes: %.1f s, the .ts %.1f s" % (unit, took, ts))
         expect(not out, "the row after the lines of %r is data: %r" % (unit, out[:200]))
     return ".tsx %.2f s, .ts %.2f s; the slowest long line %.2f s" % (tsx, ts, worst)
 
@@ -833,21 +848,34 @@ MARKS = [(PY, 'R = ["it.skip("]', ("''\"\"", "`", "/", "# '") + PLAIN[1:]),
          (SH, "rows='it.skip('", ("''\"\"", "$$$", ",#", "*<", "\\a"))]
 
 
+# Round 9: the sizes that cost most (path, last line, line, how many of it, data or not). 100,000 lines of nine bytes are near
+# both bounds; a file of 2 MB of short lines turns, and what is left to it is the reading of main.
+SIZES = [(PY, 'R = ["it.skip("]', "", 99999, True), (PY, 'R = ["it.skip("]', "''", 99999, True), (JS, "const r = ['it.skip('];", "``", 99999, True),
+         (PY, 'R = ["it.skip("]', "''\"\"''\"\"", 99999, True),
+         (PY, 'R = ["it.skip("]', "", 2 * 1024 * 1024, False)]
+
+
 def a_line_of_any_mark_costs_its_length(tmp):
-    """A file of 2 MB in lines just under the bound, for each mark: at most 5 s of CPU, and read as data, so that a file the
-    reader gives up on does not pass for a quick one. The awk of each file is timed alone (an `awk` first in PATH), stopped
+    """A file of 990,000 bytes in lines just under their bound, for each mark, and the files of SIZES: at most 5 s of CPU (the
+    slowest takes about half of it), and read as data, so that a file the reader gives up on does not pass for a quick one. The awk of each file is timed alone (an `awk` first in PATH), stopped
     at 20 s of CPU, and read again once when it is over. The bound is for mawk. Another awk is slower for the same work (that
-    of macOS twice, gawk by a third) on a machine of any speed: it reads an eighth of each file, with an eighth of the
+    of macOS twice, gawk by a third) on a machine of any speed: it reads a quarter of each file, with a quarter of the
     bound or, when that is more, four times the median of the files."""
     mawk = b"mawk" in subprocess.run([sw.BASH, "-c", "awk -W version 2>&1 < /dev/null | head -n 1"], capture_output=True).stdout
-    part = 1 if mawk else 8
-    rows, shown = [], {}
+    part = 1 if mawk else 4
+    rows, shown, turned = [], {}, set()
     for path, last, units in MARKS:
         for unit in units:
             text = unit * (2000 // len(unit))
             key = "m%02d" % len(rows)
             shown[key] = "%s %r" % (path.rsplit(".", 1)[1], unit)
-            rows.append(N(key, path, *([text] * (2 * 1024 * 1024 // part // len(text)) + [last])))
+            rows.append(N(key, path, *([text] * (990000 // part // len(text)) + [last])))
+    for path, last, text, n, data in SIZES:
+        key = "m%02d" % len(rows)
+        shown[key] = "%s %d lines of %r" % (path.rsplit(".", 1)[1], n // part, text)
+        rows.append(N(key, path, *([text] * (n // part) + [last])))
+        if not data:
+            turned.add(key)
     log = tmp / "cpu.log"
     before = shim(tmp, "exec 3>&2; TIMEFORMAT='%U %S'\n"
                        "{ time (ulimit -t 20 2> /dev/null; \"$UAK_T_AWK\" \"$@\" 2>&3); } 2> \"$UAK_T_LOG.one\"; s=$?\n"
@@ -874,11 +902,12 @@ def a_line_of_any_mark_costs_its_length(tmp):
         second, _ = read(again, "again")
         cpu.update({k: min(v, cpu[k]) for k, v in second.items()})
     bad = ["%s: %.2f s of CPU" % (shown[k], cpu[k]) for k in cpu if cpu[k] > limit]
-    bad += ["%s: the row after it is data: %r" % (shown[k], got[k][0][:200]) for k in cpu if got[k]]
-    expect(not bad, "a file of %d KB costs more than %.2f s, or is not read to its end:\n%s" % (2048 // part, limit, "\n".join(bad)))
+    bad += ["%s: the row after it is data: %r" % (shown[k], got[k][0][:200]) for k in cpu if got[k] and k not in turned]
+    bad += ["%s: the row after it is a finding" % shown[k] for k in turned if len(got[k]) != 1 or SKIP not in got[k][0]]
+    expect(not bad, "a file costs more than %.2f s, or is not read as it must be:\n%s" % (limit, "\n".join(bad)))
     top = sorted(((v, k) for k, v in cpu.items()), reverse=True)[:3]
-    return "%d files of %d KB, at most %.2f s; the slowest: %s" % (
-        len(rows), 2048 // part, limit, ", ".join("%s %.2f s" % (shown[k], v) for v, k in top))
+    return "%d files, at most %.2f s; the slowest: %s" % (
+        len(rows), limit, ", ".join("%s %.2f s" % (shown[k], v) for v, k in top))
 
 
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
