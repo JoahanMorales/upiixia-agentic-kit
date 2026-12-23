@@ -9,12 +9,15 @@ while `split` read it; mawk and gawk allow that and the one-true-awk does not, s
 
 What runs: the test files the branch adds or edits, and the ones ci_select.py chooses for Windows from the shell and awk files the
 branch changed under kit/.uak/bin and kit/.githooks (its own function, so its budget too: what it leaves to the whole matrix is
-named, not run). Not its fixed portability set, which is about Windows. Each runs with a folder first on PATH whose `awk` is
+named, not run). Not its fixed portability set, which is about Windows. A file shared by every command (uak, tx.sh, state.awk),
+for which ci_select.py answers "the whole suite, on main", runs the tests that name it, and is named as left to the matrix too.
+Of all these, the ones whose measured seconds fit in three quarters of --limit run, the branch's own first, then the short ones;
+the others are named and not run: a pull request is not red for its size, and the last line counts them. Each runs with a folder first on PATH whose `awk` is
 `original-awk` (Debian and Ubuntu: apt-get install original-awk). A file that fails runs again with this machine's awk, to say
 whose failure it is. Only commits are read: commit first.
 
 One line a file, PASS or FAIL (under a FAIL, the end of what the test printed). Exit 0: all passed, or nothing to run; 1: a
-failure, or a file that --limit left out (NOT REACHED names them); 2: no original-awk on PATH. It is not macOS: Debian's
+failure, or a file that was to run and --limit ended before it (NOT REACHED names them); 2: no original-awk on PATH. It is not macOS: Debian's
 original-awk is another version of the same program, and the whole matrix stays the proof. Standard library only."""
 import argparse
 import os
@@ -43,20 +46,39 @@ def is_shell_or_awk(path):
         return re.match(rb"#![^\n]*\b(ba|da)?(sh|awk)\b", fh.readline(200)) is not None
 
 
-def choose(base):
-    """(tests, sources, left): the test names in the order they run (the branch's own first, then the short ones), the shell and
-    awk files that changed, and one line for each thing ci_select.py leaves to the whole matrix."""
+def naming(path):
+    """The tests that name a file: a command as `bin/NAME`, a library or a hook by its own name."""
+    word = path.rsplit("/", 1)[-1]
+    if path.count("/") == 3 and path.startswith("kit/.uak/bin/"):
+        word = "bin/" + word
+    return [t for t in ci_select.tests_on_disk() if word in (ROOT / "kit/.uak/tests" / (t + ".py")).read_text(encoding="utf-8")]
+
+
+def choose(base, limit):
+    """(tests, sources, left, out): the test names in the order they run (the branch's own first, then the short ones), the shell
+    and awk files that changed, one line for each thing left to the whole matrix, and the tests among those."""
     changed = ci_select.changed_files(ROOT, base, "HEAD")
     sources = [p for _, p in changed if is_shell_or_awk(p)]
     own = [m.group(1) for s, p in changed for m in [TEST.fullmatch(p)] if m and s != "D"]
     sel = ci_select.select([(s, p) for s, p in changed if p in sources or (TEST.fullmatch(p) and s != "D")])
     named = [t for t, why in sel["windows"].items() if t not in own and not all(w.startswith("portability: ") for w in why)]
+    named += sorted({t for path, _ in sel["withheld"] if path in sources for t in naming(path)} - set(own) - set(named))
     left = ["%s: %s" % (path, why) for path, why in sel["withheld"]]
-    over = sorted(sel["budget"].get("windows", []))
+    over = sorted(set(sel["budget"].get("windows", [])) - set(own) - set(named))
     if over:
         left.append("over the budget of ci_select.py: " + " ".join(over))
     seconds = ci_select.lint.ci_seconds
-    return sorted(own, key=lambda t: (seconds(t), t)) + sorted(named, key=lambda t: (seconds(t), t)), sources, left
+    # The seconds are the slowest measured on Linux and macOS; the quarter that is kept is for a slow runner and for second runs.
+    tests, out, room = [], [], limit * 3 / 4
+    for t in sorted(own, key=lambda t: (seconds(t), t)) + sorted(named, key=lambda t: (seconds(t), t)):
+        if seconds(t) <= room:
+            tests.append(t)
+            room -= seconds(t)
+        else:
+            out.append(t)
+    if out:
+        left.append("predicted not to fit in three quarters of the %d s of --limit: %s" % (limit, " ".join(out)))
+    return tests, sources, left, over + out
 
 
 class Runner(ci_select._RealRunner):
@@ -131,14 +153,17 @@ def main():
         print("awk_tests: original-awk is not on PATH, so nothing ran (Debian and Ubuntu: apt-get install original-awk)", file=sys.stderr)
         return 2
     ci_select._end_on_sigterm()
-    tests, sources, left = choose(a.base)
+    tests, sources, left, out = choose(a.base, a.limit)
     print("awk_tests: shell and awk files changed since %s: %s" % (a.base, " ".join(sources) or "none"))
     for line in left:
         print("awk_tests: left to the whole matrix: " + line)
-    if not tests:
+    if not tests and not left:
         print("awk_tests: nothing to run")
         return 0
-    return 0 if run_all(tests, os.path.abspath(original), a.limit, start) else 1
+    if not run_all(tests, os.path.abspath(original), a.limit, start):
+        return 1
+    print("awk_tests: %d passed with original-awk, %d not run%s" % (len(tests), len(out), "; what is left to the whole matrix above was not tried here" if left else ""))
+    return 0
 
 
 if __name__ == "__main__":
