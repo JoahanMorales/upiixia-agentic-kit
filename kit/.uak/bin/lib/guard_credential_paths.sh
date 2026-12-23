@@ -1,32 +1,27 @@
 # shellcheck shell=bash
 # The guard's rule for credential files (UAK-376), read by guard_rule_credential_paths only for a command its first
-# check does not clear. Sourcing this file only defines functions. Bash 3.2+; one awk, and one subshell that asks the
-# file system where the guard runs and where the home folder is. Why each part is so: WHY.md, UAK-376.
+# check does not clear. Sourcing it only defines functions. Bash 3.2+; one awk and one subshell. Why: WHY.md, UAK-376.
 # THE RULE: a command that names a credential place of a home folder is REFUSED, unless its whole form is proven harmless.
 # 1. A FINDING is looked for in the whole text, quoted text, comments and here-documents too, in three readings: every
 #    quote and backslash deleted; every backslash a / and the quotes deleted; and, when the text holds $', its escapes
-#    decoded wherever they stand. It is a home folder written out (~ or ~NAME, $HOME, ${HOME}, $USERPROFILE,
-#    ${USERPROFILE}, %USERPROFILE%, the value of HOME or of the folder it links to, blanks included, on Windows with its
-#    drive in both spellings, /home/NAME, /Users/NAME, /root) followed by a place of gr_list; /proc/…/environ; or a
-#    relative path that starts with a place, when it leads to the home folder from where the guard runs. Letter case
-#    does not count. gr_cp_rest says whether a path names a place, and which files of it are public.
+#    decoded wherever they stand. It is a home folder written out (the spellings: names, homes) followed by a place of
+#    gr_list; /proc/…/environ; or a relative path that starts with a place, when it leads to the home folder from where the
+#    guard runs. Letter case does not count. gr_cp_rest says whether a path names a place, and which files are public.
 # 2. ONE READER goes through the text from its first character and takes out what is harmless; a finding in what is left
 #    refuses. Two closed grammars, each over the WHOLE command: one character that is in neither, wherever it stands, and
-#    nothing is taken out. In both: letters, digits, blanks, new lines, _ . / ~ - = : , + @ % * ?, a ! that is a word
-#    alone, ; && ||, a redirection to /dev/null, 2>&1, and none of the words that give a name another meaning.
-#    a. A PLAIN command, with [ ] $HOME ${HOME} and quoted text that holds no $, backtick or backslash: its pieces whose
-#       first word, after if then elif else while until do !, is test, [, mkdir, chmod, touch or ls; and those that are
-#       only NAME=VALUE, or export, declare, typeset, local or readonly and NAME=VALUE words.
-#    b. A MESSAGE, with & >&2, text in single quotes, and text in double quotes where $ stands before a name (not _) and a
-#       backslash before " \ $ or a backtick: one whole quoted argument of git commit -m or --message, of gh pr or issue
-#       --title, --body, -t or -b, or of uak (bash .uak/bin/uak) msg, learn or note, that program the first word of its
-#       piece, when nothing in the command can take the output (xargs, read …).
+#    nothing is taken out. In both: letters, digits, blanks, new lines, _ . / ~ - = : , + @ % * ?, ; && || and 2>&1.
+#    a. A PLAIN command, with [ ] $HOME ${HOME}, a ! that is a word alone, a redirection to /dev/null, quoted text that
+#       holds no $, backtick or backslash, and no word of TURN: its pieces whose first word, after a word of KW, is one of
+#       SAFE; and those that are only NAME=VALUE, or a word of DECL and NAME=VALUE words.
+#    b. A MESSAGE, with 2>/dev/null, text in single quotes, and text in double quotes where $ stands before a name (not _,
+#       no [ after it) and a backslash before " \ $ or a backtick. EVERY piece is a command beside() knows, with options it
+#       knows: a list of what may stand beside a message, never of what may not (eight reviews: such a list missed one).
+#       What is taken out is the value of a message option (git commit -m, gh --body, uak msg "…"), one whole quoted text.
 # .env, as the file an option commits or sends (git commit -F, gh --body-file, curl -T, an @file …), is looked for in the
-# words of the same reader; where it gives up, in the lines of the first and the third reading. NOT REACHED: WHY.md.
-# THE TEXT is read from the hook's payload: GR_RAW writes a new line and the letters \ and n alike. A payload that does
-# not give GR_RAW again is read both ways and nothing is taken out of it.
-# TIME: linear. Over 131,072 characters, or past 3 s of the guard's run, the rule refuses (the hook's timeout is 5 s; past
-# it the harness runs the command unread). An awk that fails refuses.
+# words of the same reader; where it gives up, anywhere in a text that names one of those programs (a mention too).
+# THE TEXT is read from the hook's payload (GR_RAW writes a new line and the letters \ and n alike). A payload that does
+# not give GR_RAW again: read both ways, nothing taken out.
+# TIME: linear. Over 131,072 characters, or past 3 s of the guard's run (the hook's 5 s let it run unread), it refuses.
 # The functions read the locals of gr_credential_paths_full (dynamic scope); called any other way they fail.
 # $1 a path under a home folder → gr_why when it names a place of the list.
 gr_cp_rest() {
@@ -73,15 +68,27 @@ gr_cp_read() {
     BEGIN {
       RS = sprintf("%c", 30); q = sprintf("%c", 39); D = "\""; b = "\\"; H = sprintf("%c", 2)
       nfp = split(fp, FP, " ")
-      k = split("if then elif else while until do !", T, " "); while (k) KW[T[k--]] = 1
-      k = split("test [ mkdir chmod touch ls", T, " "); while (k) SAFE[T[k--]] = 1
-      k = split("export declare typeset local readonly", T, " "); while (k) DECL[T[k--]] = 1
-      # Words that give a name another meaning, or that read what another command printed.
-      k = split("alias function eval source exec hash enable trap set shopt setopt unsetopt emulate history fc command builtin autoload", T, " "); while (k) TURN[T[k--]] = 1
-      k = split("xargs read mapfile readarray", T, " "); while (k) TAKE[T[k--]] = 1   # kit-lint: ok (words looked for in the command, not run)
-      k = split("sudo doas env nice nohup time command exec builtin stdbuf ionice timeout xargs", T, " "); while (k) WRAP[T[k--]] = 1
+      set(KW, "if then elif else while until do !"); set(SAFE, "test [ mkdir chmod touch ls"); set(DECL, "export declare typeset local readonly")
+      # TURN: words that give a name another meaning. WRAP: programs that run the one after them.
+      set(TURN, "alias function eval source exec hash enable trap set shopt setopt unsetopt emulate history fc command builtin autoload")   # kit-lint: ok (words looked for in the command, not run)
+      set(WRAP, "sudo doas env nice nohup time command exec builtin stdbuf ionice timeout xargs")
+      # Beside a message: commands that run no text they are given (gh pr: issue too); options with a message, a value, none.
+      opts("git commit|git tag", "-m --message", "--author --date --trailer --cleanup", "--amend --no-edit --all --signoff --quiet --verbose --no-verify --allow-empty --allow-empty-message --only --include --dry-run --reset-author -S --gpg-sign --no-gpg-sign --sign -f --force --annotate")
+      opts("gh pr create|gh pr edit", "-t --title -b --body", "-B --base -H --head -l --label -a --assignee -r --reviewer -m --milestone -p --project -R --repo --add-label --remove-label --add-assignee --remove-assignee --add-reviewer --remove-reviewer", "-d --draft -f --fill --fill-first --dry-run")
+      opts("gh pr comment|gh pr review", "-b --body", "-R --repo", "--edit-last --create-if-none -a --approve -r --request-changes -c --comment")
+      opts("gh pr close|gh pr reopen", "-c --comment", "-R --repo -r --reason", "-d --delete-branch")
+      opts("gh release create|gh release edit", "-t --title -n --notes", "-R --repo --target --tag --notes-start-tag", "-d --draft -p --prerelease --latest --generate-notes --verify-tag")
+      set(LONG, "-- --all --update --force --dry-run --verbose --quiet --set-upstream --follow-tags --tags --no-tags --no-verify --atomic --delete --prune --depth --unshallow --progress --no-progress --porcelain --short --branch --untracked-files --ignored --oneline --stat --shortstat --numstat --name-only --name-status --format --pretty --graph --decorate --no-decorate --cached --staged --check --grep --author --since --until --after --before --color --no-color --abbrev-commit --follow --first-parent --merges --no-merges --reverse --summary --unified --word-diff --diff-filter --exit-code --max-count --date --branches --remotes --compact-summary --intent-to-add")
+      set(UAK, "msg learn note status claim heartbeat release log checkpoint handoff brief done digest tick next review followup handover pr-sync away retire merge decision lint start doctor stats metrics timeline autopsy integrate land allow secret-exception register-reviewer clock pace tokens map board graph bb plan extend inbox wait recall red")
+      # The options that commit or send a file, by program.
+      EO["git"] = "-[abd-ln-sv-zABDEG-RT-Z]*[Ft]|--(fil|file|te|tem|temp|templ|templa|templat|template)"; EO["gh"] = "-F|--(body-file|input|notes-file)"
+      EO["curl"] = EO["wget"] = "-[A-Za-z]*T|--(upload-file|post-file)"; EO["any"] = EO["git"] "|" EO["gh"] "|" EO["curl"]
+      CH["n"] = "\n"; CH["t"] = "\t"; CH["r"] = "\r"; CH["b"] = CH["f"] = " "   # the escapes of JSON
     }
-    BEGIN { CH["n"] = "\n"; CH["t"] = "\t"; CH["r"] = "\r"; CH["b"] = CH["f"] = " " }   # the escapes of JSON
+    function set(A, s, pre, v,   k, T) { for (k = split(s, T, " "); k; k--) A[pre T[k]] = v }
+    function opts(s, m, v, f,   n, C) {
+      for (n = split(s, C, "|"); n; n--) { OPT[C[n]]; set(OPT, m, C[n] SUBSEP, "m"); set(OPT, v, C[n] SUBSEP, "v"); set(OPT, f, C[n] SUBSEP, "f") }
+    }
     { REC[NR] = $0 }
     function join(A, n,   i, s, t) {
       for (i = 1; i <= n; i++) { t = t A[i]; if (i % 256 == 0) { s = s t; t = "" } }
@@ -108,28 +115,23 @@ gr_cp_read() {
     function json(s,   i, n, m, P, X, J, c, t, e) {
       JV = ""
       i = index(s, "\"command\""); if (!i) return ""
-      s = substr(s, i + 9)
-      if (!match(s, /^[ \t\r\n]*:[ \t\r\n]*"/)) return ""
+      s = substr(s, i + 9); if (!match(s, /^[ \t\r\n]*:[ \t\r\n]*"/)) return ""
       s = substr(s, RLENGTH + 1)
       n = split(s, P, /\\/)
       for (i = 1; i <= n; i++) {
         t = P[i]; c = ""
         if (i > 1) {
-          c = substr(t, 1, 1); t = substr(t, 2)
-          m++
+          c = substr(t, 1, 1); t = substr(t, 2); m++
           if (c == "") { X[m] = J[m] = b; if (++i > n) break; t = P[i] }
           else if (c == D) X[m] = J[m] = D
           else {
             J[m] = b c; X[m] = c
             if (c in CH) X[m] = CH[c]
-            else if (c == "u") {
-              if (num(t, 16, 4) == 4 && NUM) { X[m] = utf8(NUM); J[m] = J[m] substr(t, 1, 4); t = substr(t, 5) }
-              else X[m] = b c
-            }
+            else if (c == "u" && num(t, 16, 4) == 4 && NUM) { X[m] = utf8(NUM); J[m] = J[m] substr(t, 1, 4); t = substr(t, 5) }
+            else if (c == "u") X[m] = b c
           }
         }
-        e = index(t, D)
-        if (e) t = substr(t, 1, e - 1)
+        e = index(t, D); if (e) t = substr(t, 1, e - 1)
         m++; X[m] = J[m] = t
         if (e) { JV = join(J, m); return join(X, m) }
       }
@@ -185,8 +187,7 @@ gr_cp_read() {
       }
     }
     function scan(s,   n, T, t, i, d) {
-      clock(1)
-      names(s)
+      clock(1); names(s)
       # The value of HOME becomes the mark H: with its blanks it would be cut as words are.
       if (HV != "") { t = s; gsub(/\/(\.?\/)+/, "/", t); n = split(t, T, HV); if (n > 1) { for (i = 2; i <= n; i++) T[i] = H "/" T[i]; names(join(T, n)) } }
       if (depth < 0) return
@@ -230,43 +231,70 @@ gr_cp_read() {
     }
     function put(c) { if (!(c in PUT)) { PUT[c] = 1; print c } }
     # 2. The reader. What is harmless becomes blanks in C[]; 0: a text whose quotes it cannot follow, nothing taken out.
-    function add(s) { WB = WB s; WL += length(s); if (++WN % 256 == 0) { W = W WB; WB = "" }; INW = 1 }
+    function add(s) { WB = WB s; WL += length(s); if (++WN % 256 == 0) { W = W WB; WB = "" }; INW = 1; LQ = 0 }
     function endw(   w) {
       if (!INW) return
-      w = W WB; WD[++NW] = w; WQ[NW] = QW; W = WB = ""; WL = WN = QW = INW = 0
+      # WQ: where the first quoted text of the word starts; WS: where its one quoted text stands, when the word ends with it.
+      w = W WB; WD[++NW] = w; WQ[NW] = QW; WS[NW] = (LQ && QN == 1) ? QS : 0; WE[NW] = QE; W = WB = ""; WL = WN = QW = INW = LQ = QN = 0
       if (w in TURN || w ~ /^[Pp][Aa][Tt][Hh]([+]?=|$)/ || w ~ /^(BASH_CMDS|BASH_ALIASES|[a-z_]*aliases|[a-z_]*functions|commands)\[/ ||
-          (w == "." && (NW == 1 || WD[NW - 1] in KW))) PLAIN = MSG = 0
-      if (w in TAKE) MSG = 0
+          (w == "." && (NW == 1 || WD[NW - 1] in KW))) PLAIN = 0
     }
     function endp(e,   k, j, h, p) {   # the piece PB..e
       endw()
       if (NW) {
-        # A program read from a name or a glob (h?sh), a name set by an option (printf -v, declare -n): it can be any.
+        # Not plain: a program read from a name or a glob (h?sh), a name set by an option (printf -v, declare -n).
         for (k = 1; k < NW && (WD[k] in KW || WD[k] ~ /^(-|time$|coproc$|noglob$|nocorrect$|[A-Za-z_][A-Za-z0-9_]*[+]?=)/); k++) ;   # kit-lint: ok (words looked for)
         p = WD[k]; h = p != "[" && p !~ /=/ && p ~ /[$*?[]/
         if (p in DECL || p == "printf") for (j = k + 1; j <= NW; j++) if (WD[j] ~ /^-[A-Za-z]*[nv]|^[^=]*[$*?[]/) h = 1
-        if (h) PLAIN = MSG = h = 0
+        if (h) PLAIN = h = 0
         for (k = 1; k <= NW && !WQ[k] && WD[k] in KW; k++) ; p = WQ[k] ? "" : WD[k]
         if (k <= NW && p in SAFE) h = 1
-        else if (NW == 1 || WD[1] in DECL && !WQ[1]) {
-          h = 1
-          for (j = (WD[1] in DECL && !WQ[1]) ? 2 : 1; j <= NW; j++)
-            if (!match(WD[j], /^[A-Za-z_][A-Za-z0-9_]*=/) || (WQ[j] && WQ[j] <= RLENGTH)) h = 0
-        }
+        else if (NW == 1 || WD[1] in DECL && !WQ[1])
+          for (j = h = (WD[1] in DECL && !WQ[1]) ? 2 : 1; j <= NW; j++) if (!match(WD[j], /^[A-Za-z_][A-Za-z0-9_]*=/) || (WQ[j] && WQ[j] <= RLENGTH)) h = 0
         if (h) { PS[++NP] = PB; PE[NP] = e }
-        envfile(NW)
+        if (!beside()) MSG = 0; envfile()
       }
-      for (; NW; NW--) { delete WD[NW]; delete WQ[NW] }
+      for (; NW; NW--) { delete WD[NW]; delete WQ[NW]; delete WS[NW] }
     }
-    # Is the quoted text that starts here, after the text w of its own word, the argument of a message option?
-    function message(w,   o, a) {
-      if (QW || WQ[1] || WQ[2]) return 0
-      o = w == "" ? (WQ[NW] ? "" : WD[NW]) : w
-      if (WD[1] == "git" && WD[2] == "commit") return (w == "" ? NW > 2 && o ~ /^(-[asvq]*m|--message)$/ : o ~ /^(-[asvq]*m|--message=)$/)
-      if (WD[1] == "gh" && (WD[2] == "pr" || WD[2] == "issue"))
-        return (w == "" ? NW > 2 && o ~ /^(--title|--body|-t|-b)$/ : o ~ /^(--title=|--body=|-t|-b)$/)
-      a = WD[1] == "uak" ? 2 : (WD[1] == "bash" && WD[2] == ".uak/bin/uak") ? 3 : 0
-      return a && w == "" && NW >= a && !WQ[a] && WD[a] ~ /^(msg|learn|note)$/
+    # May the piece in WD[1..NW] stand in a command whose messages are let through? The values of its message options are
+    # noted (MS, ME). A word that is not known here, wherever it stands, takes the exemption of the whole command away.
+    function beside(   k, c) {
+      for (k = 1; k < NW && WD[k] ~ /^UAK_[A-Z_]+=[A-Za-z0-9._:\/@+-]*$/ && (!WQ[k] || WQ[k] > index(WD[k], "=")); k++) ;
+      c = lit(k)
+      if (c == "bash" && lit(k + 1) == ".uak/bin/uak") c = lit(++k)
+      if (c == "uak" || c == ".uak/bin/uak") return told(k + 1)
+      if (k > 1) return 0
+      if (c ~ /^(echo|true|cd)$/) return c != "cd" || NW == 2
+      if (c == "git") { for (k = 2; lit(k) == "-C"; k += 2) ; c = "git " lit(k) }
+      else if (c == "gh") { k = 3; c = "gh " (lit(2) == "issue" ? "pr" : lit(2)) " " lit(3) }
+      return (c in OPT || c ~ /^git (add|push|status|diff|log|fetch)$/) ? options(c, k + 1) : c ~ /^gh pr (view|list)$/
+    }
+    function lit(k) { return k > NW || WQ[k] ? "" : WD[k] }
+    function span(k) { MS[++NM] = WS[k]; ME[NM] = WE[k]; SPAN[WS[k]] }
+    function told(k,   c, p) {
+      c = lit(k); if (!(c in UAK)) return 0
+      for (k++; k <= NW; k++) {
+        p = WD[k - 1]; if (WD[k] == "--") return 0
+        if (WS[k] && WQ[k] == 1 && WD[k] !~ /^-[^ \t\n]/ && (p ~ /^--(note|reason)$/ || (c ~ /^(msg|learn|note)$/ && p !~ /^-[^ \t\n]/))) span(k)
+      }
+      return 1
+    }
+    # What push and fetch are given can be a program to run (--receive-pack, ext::): plain words only.
+    function options(c, k,   w, o, g, t, n, R) {
+      for (; k <= NW; k++) {
+        if (c ~ /push|fetch/ && WD[k] !~ /^(:?[A-Za-z0-9_.\/~+@%,=-])*$/) return 0
+        w = WQ[k] ? substr(WD[k], 1, WQ[k] - 1) : WD[k]
+        if (w !~ /^-/) { if (w == "" && WD[k] ~ /^-/) return 0; continue }
+        g = index(w, "="); o = g ? substr(w, 1, g - 1) : w; g = g || WQ[k]   # g: the value is in this word
+        if (!(c in OPT)) { if (o in LONG || o ~ (c == "git add" ? "^-[AufnvN]+$" : "^-[A-Za-z0-9]+$")) continue; return 0 }
+        if (c ~ /^git/ && o ~ /^-[asqvno]+m$/) o = "-m"
+        t = (c ~ /^git/ && !g && o ~ /^-[asqvno]+$/) ? "f" : OPT[c, o]
+        if (t == "f" && !WQ[k]) continue
+        if (t !~ /[mv]/ || (!g && (++k > NW || WD[k] ~ /^-[^ \t\n]/))) return 0
+        if (t == "m" && WS[k] && WQ[k] == (g ? length(w) + 1 : 1)) R[++n] = k
+      }
+      for (; n; n--) span(R[n])
+      return 1
     }
     function at(i, s,   k, n) {   # the text s stands at i, and the word ends after it
       n = length(s)
@@ -283,27 +311,24 @@ gr_cp_read() {
     }
     # What a grammar does not hold takes its exemption away (PLAIN, MSG); envfile still gets the words, but after a 0.
     function reader(s,   i, c, d, e, k, t, w, plainq, X) {
-      N = split(s, C, ""); PLAIN = MSG = PB = 1; NP = NM = NW = WL = WN = QW = INW = 0; W = WB = ""
+      N = split(s, C, ""); PLAIN = MSG = PB = 1; NP = NM = NW = WL = WN = QW = INW = LQ = QN = 0; W = WB = ""
       for (i = 1; i <= N; i++) {
         clock(1); c = C[i]; d = C[i + 1]
         if (c == " " || c == "\t") endw()
         else if (c == "\n" || c == ";") { endp(i - 1); PB = i + 1 }
         else if ((c == "&" || c == "|") && d == c) { endp(i - 1); PB = i + 2; i++ }
-        else if (c == "&" && at(i, "&>/dev/null")) { endw(); i += 10 }
-        else if (c == "`" || index("&|()", c)) { PLAIN = 0; if (c != "&") MSG = 0; endp(i - 1); PB = i + 1 }
+        else if (c == "&" && at(i, "&>/dev/null")) { MSG = 0; endw(); i += 10 }
+        else if (c == "`" || index("&|()", c)) { PLAIN = MSG = 0; endp(i - 1); PB = i + 1 }
         else if (c == ">") {
           t = !QW && W WB == "2"
           if (t && at(i, ">&1")) { W = WB = ""; WL = INW = 0; i += 2; continue }
+          if (!t) MSG = 0
           if (at(i, ">/dev/null") && (t || W WB !~ /^[0-9]+$/)) { if (t) { W = WB = ""; WL = INW = 0 } else endw(); i += 9; continue }
-          PLAIN = 0; endw()
-          for (k = i + 1; C[k] == " "; k++) ;
-          if (!at(k, "/dev/null") && !at(i, ">&1") && !at(i, ">&2")) MSG = 0
-          if (d == "&") i++
+          PLAIN = MSG = 0; endw(); if (d == "&") i++
         }
         else if (c == "<" || c == "#") return 0
         else if (c == b) {
-          PLAIN = MSG = 0; if (++i > N) return 0
-          if (d != "\n") { if (!QW) QW = WL + 1; add(d) }
+          PLAIN = MSG = 0; if (++i > N) return 0; if (d != "\n") { if (!QW) QW = WL + 1; add(d) }
         }
         else if (c == "$") {
           k = name(i); if (!k && d !~ /^[0-9?(_]$/) return 0
@@ -311,20 +336,17 @@ gr_cp_read() {
           add(t); MSG = 0; if (t != "$HOME" && t != "${HOME}") PLAIN = 0
         }
         else if (c == q || c == D) {
-          k = 0; plainq = 1
-          for (e = i + 1; e <= N && C[e] != c; e++) {
+          k = 0; plainq = 1; for (e = i + 1; e <= N && C[e] != c; e++) {
             if (c == D && C[e] == b) { plainq = 0; X[++k] = C[e++]; if (e > N) return 0; if (!index("\"\\$`", C[e])) MSG = 0 }
             else if (c == D && (C[e] == "`" || (C[e] == "$" && !name(e)))) return 0
-            else if (index("$`\\", C[e])) plainq = 0
+            else if (index("$`\\", C[e])) { plainq = 0; if (c == D && C[e + name(e)] == "[") MSG = 0 }   # (zsh reads a file in "$NAME[FILE]")
             X[++k] = C[e]
           }
-          if (e > N) return 0
-          t = join(X, k); w = W WB
+          if (e > N) return 0; t = join(X, k)
           if (!plainq && (t !~ /^([$]HOME|[$][{]HOME[}])?[A-Za-z0-9_.\/~+@%:,=-]*$/ || t ~ /^[$]HOME[A-Za-z0-9_]/)) PLAIN = 0
-          if (ends(e + 1) && message(w)) { MS[++NM] = i; ME[NM] = e }
-          else if (code > 1) QT[++NQ] = t
+          if (code > 1) { QT[++NQ] = t; QP[NQ] = i }
           if (!QW) QW = WL + 1
-          add(t); i = e
+          add(t); LQ = 1; QN++; QS = i; QE = e; i = e
         }
         else {
           if (c !~ /^[A-Za-z0-9_.\/~=:,+@%*?-]$/ && !(c == "!" && !INW && ends(i + 1))) { MSG = 0; if (c != "[" && c != "]") PLAIN = 0 }
@@ -336,62 +358,42 @@ gr_cp_read() {
       if (PLAIN) for (k = 1; k <= NP; k++) for (i = PS[k]; i <= PE[k]; i++) C[i] = " "
       return 1
     }
-    # .env as the file of an option that commits or sends it, in the words WD[1..n] of a piece. The program is git, gh,
-    # curl or wget after shell words and assignments only, or anywhere after sudo, env, timeout and the like.
-    function isenv(v) {
-      sub(/[;,].*$/, "", v); sub(/^.*[\/\\]/, "", v)
-      return tolower(v) ~ /^[.]env([.](local|production|prod|development|dev|staging|test))?$/
-    }
-    function envfile(n,   i, w, p, x, g, want, skip, v) {
+    # .env in a piece the reader followed: its program is one of EO after words of KW and assignments, or after one of WRAP.
+    function envfile(   i, x, g, p, A) {
       if (!ENVS) return
+      for (i = 1; i <= NW; i++) {
+        x = WD[i]; gsub(/[ \t\n]/, "_", x); A[i] = x
+        if (p != "") continue; sub(/^.*[\/\\]/, "", x); sub(/[.]exe$/, "", x)
+        if (x ~ /^(git|gh|curl|wget)$/) p = x
+        else if (x in WRAP) g = 1
+        else if (!g && !(WD[i] in KW) && WD[i] != "{" && WD[i] !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) p = "-"
+      }
+      envopt(A, NW, p)
+    }
+    function envtext(s,   r, t, A) {
+      if (ENVS) for (r = 1; r <= 3; r += 2) {
+        t = reading(s, r); gsub(/[\n;&|()>`]+/, " ; ", t)
+        envopt(A, split(t, A, /[ \t\r]+/), tolower(t) ~ /(^|[^a-z0-9_.-])(git|gh|curl|wget)([.]exe)?([^a-z0-9_-]|$)/ ? "any" : "")
+      }
+    }
+    # .env given to an option of p, or after an @, in the words A[1..n]? With p "any" any word of the piece after the option.
+    function envopt(A, n, p,   i, w, o, g) {
       for (i = 1; i <= n; i++) {
-        w = WD[i]; v = ""   # (an @file or a <file of any program)
-        if (match(w, /^.*[@<]/) && isenv(substr(w, RLENGTH + 1))) put("V")
-        if (p == "") {
-          x = w; sub(/^.*[\/\\]/, "", x); sub(/[.]exe$/, "", x)
-          if (x ~ /^(git|gh|curl|wget)$/) p = x
-          else if (x in WRAP) g = 1
-          else if (!g && !(w in KW) && w != "{" && w !~ /^[A-Za-z_][A-Za-z0-9_]*[+]?=/) p = "-"
-          if (p != "") g = ""
-          continue
-        }
-        if (want) { v = w; want = 0 }
-        else if (skip) skip = 0
-        else if (p == "git") {
-          if (g == "") { if (w == "commit") g = 1 }
-          else if (w == "--") g = ""
-          else if (w ~ /^--(fil|file|te|tem|temp|templ|templa|templat|template)$/) want = 1
-          else if (w ~ /^--(fil|file|te|tem|temp|templ|templa|templat|template)=/) v = substr(w, index(w, "=") + 1)
-          else if (w ~ /^-[^-]/ && match(w, /[FtmCcSu]/)) {
-            x = substr(w, RSTART + 1); w = substr(w, RSTART, 1)
-            if (w ~ /[Ft]/) { if (x != "") v = x; else want = 1 }
-            else if (w ~ /[mCc]/ && x == "") skip = 1
-          }
-        } else if (p == "gh") {
-          if (w ~ /^(-F|--body-file|--input|--notes-file)$/) want = 1
-          else if (w ~ /^--(body-file|input|notes-file)=/) v = substr(w, index(w, "=") + 1)
-          else if (w ~ /^-F./) v = substr(w, 3)
-          else if (w == "gist") g = "g"
-          else if (w ~ /^(create|edit)$/ && g == "g") g = "f"
-          else if (w !~ /^-/ && g == "f") v = w
-        } else if (p == "-") continue
-        else if (w ~ /^(-T|--upload-file|--post-file)$/) want = 1
-        else if (w ~ /^--(upload-file|post-file)=/) v = substr(w, index(w, "=") + 1)
-        else if (w ~ /^-T./) v = substr(w, 3)
-        if (v != "" && isenv(v)) put("V")
+        w = A[i]; if (w == ";") { o = g = ""; continue }
+        if (match(w, /[@<]/) && isenv(substr(w, RSTART + 1))) put("V")
+        if (w ~ /^(commit|gist)$/) g = w
+        if (g == "gist" && w ~ /^(create|edit)$/) o = "all"
+        else if (p in EO && (p != "git" || g == "commit") && match(w, "^[^A-Za-z0-9_-]?(" EO[p] ")=?")) {
+          if (isenv(substr(w, RLENGTH + 1))) put("V")
+          if (o != "all") o = p == "any" ? "all" : RLENGTH == length(w)
+        } else if (o) { if (isenv(w)) put("V"); if (o != "all") o = "" }
       }
     }
-    # The same in a text that is not read as words by the reader: each line of its readings, cut at every operator.
-    function envtext(s,   r, t, n, L, i) {
-      if (!ENVS) return
-      for (r = 1; r <= 3; r += 2) {
-        t = reading(s, r); gsub(/[;&|()<>`]+/, "\n", t)
-        n = split(t, L, "\n")
-        for (i = 1; i <= n; i++) if (index(tolower(L[i]), ".env")) { split("", WD); envfile(split(L[i], WD, /[ \t\r]+/)) }
-      }
+    function isenv(v) {   # .env or .env.NAME, but .env.example, as the last part of a path
+      if (!index(v = tolower(v), ".env")) return 0
+      gsub(/[.]env[.]example([^a-z0-9._\/-]|$)/, "x ", v); return v ~ /(^|[^a-z0-9_.-])[.]env([^a-z0-9_-]|$)/
     }
-    # The values of the home folder (one a line) → HV, a pattern: each as reading 1 and as reading 2 writes it, the drive
-    # of D:/x as /d/x too.
+    # The values of the home folder (one a line) → HV, a pattern: each as readings 1 and 2 write it, D:/x as /d/x too.
     function homes(s,   n, L, i, r, v, k, C, e, o, d) {
       n = split(tolower(s), L, "\n")
       for (i = 1; i <= n; i++) for (r = 0; r < 4; r++) {
@@ -406,8 +408,7 @@ gr_cp_read() {
       if (HV != "") HV = "(" HV ")/"
     }
     END {
-      clock(4000); ENVS = index(" " fp " ", " .env ")
-      homes(REC[1])
+      clock(4000); ENVS = index(" " fp " ", " .env "); homes(REC[1])
       sub(/\n$/, "", REC[NR])   # the new line of the here-string
       if (NR == 3 && REC[2] == "") { s = REC[3]; ok = 1 }
       else if (NR == 3) { s = json(REC[2]); t = JV; sub(/\n+$/, "", t); ok = (t != "" && t == REC[3]) }
@@ -415,7 +416,7 @@ gr_cp_read() {
         for (i = 3; i <= NR; i++) r = r " " REC[i]
         s = r; gsub(/\\[nr]/, "\n", s); gsub(/\\t/, " ", s); s = s "\n" r
       }
-      if (ok && reader(s)) { s = join(C, N); for (i = 1; i <= NQ; i++) envtext(QT[i]) }
+      if (ok && reader(s)) { s = join(C, N); for (i = 1; i <= NQ; i++) if (!(QP[i] in SPAN)) envtext(QT[i]) }
       else envtext(s)
       find(s)
       print "."
@@ -433,8 +434,7 @@ gr_credential_paths_full() {
   case $x in *"$NL"*) gr_pw=${x%%"$NL"*} gr_ph=${x#*"$NL"};; esac
   [ "$gr_ph" != / ] || gr_ph=
   case ${gr_ph:-/-}:$gr_pw/ in "${gr_ph:-:}:$gr_ph"/*)
-    gr_depth=0 p=${gr_pw#"$gr_ph"}
-    while [ -n "$p" ]; do p=${p%/*}; gr_depth=$((gr_depth + 1)); done;;
+    gr_depth=0 p=${gr_pw#"$gr_ph"}; while [ -n "$p" ]; do p=${p%/*}; gr_depth=$((gr_depth + 1)); done;;
   esac
   [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
   gr_cp_read "$gr_hv$NL$gr_ph" || block "$swfail"
@@ -451,8 +451,7 @@ gr_credential_paths_full() {
     IFS=$gr_ifs
     [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
     case $c in
-      .) ;;
-      L) block "$gr_late";;
+      .) ;; L) block "$gr_late";;
       V) block ".env holds secrets and never enters context or leaves this machine, and this command gives it as the file a command writes into a commit message or sends (git commit -F, --file, -t or --template; gh -F, --body-file, --input, --notes-file or a gist's file; an @file; curl -T or --upload-file; wget --post-file). Nothing ran. To know which variables exist, read .env.example, or ask the human which variable exists.";;
       E) gr_why="/proc/*/environ (the environment of a process, which holds its tokens)";;
       *) gr_cp_rest "$c";;
@@ -462,6 +461,6 @@ gr_credential_paths_full() {
   IFS=$gr_ifs
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
-  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr or issue --title or --body, or of uak msg, when the rest of the command is plain words (no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes) and nothing takes its output."   # kit-lint: ok (words of the sentence, not run)
+  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr, issue or release --title, --body, --comment or --notes, or of uak msg, learn or --note, when the only commands beside it are git add, commit, push, status, diff, log, fetch or tag, gh pr or issue, uak, cd, echo and true, with ordinary options (no -F or --body-file, no --), and the rest is plain words (no pipe, no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes)."   # kit-lint: ok (words of the sentence, not run)
   return 0
 }
