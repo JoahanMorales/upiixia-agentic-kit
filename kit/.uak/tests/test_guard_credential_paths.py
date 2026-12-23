@@ -811,7 +811,7 @@ def scene(r, name, sub=""):
 ANSWERS = {}
 
 
-def ask(r, g, d, cmd, path="short", harness="claude", home=HOME, env=None, prefix=""):
+def ask(r, g, d, cmd, path="short", harness="claude", home=HOME, env=None, prefix="", timeout=120):
     """The guard's answer (rc, stdout, stderr) to one payload, and its seconds. One guard at a time."""
     work = r.scratch / "asks"
     work.mkdir(exist_ok=True)
@@ -822,7 +822,7 @@ def ask(r, g, d, cmd, path="short", harness="claude", home=HOME, env=None, prefi
     COUNT[0] += 1
     t = time.monotonic()
     got = r.run([r.bash, "-c", prefix + 'exec bash "$1" bash $2 < "$3"', "_", g.as_posix(), harness, p.as_posix()],
-                cwd=d, env=e, allowed=None, timeout=120)
+                cwd=d, env=e, allowed=None, timeout=timeout)
     return (got.returncode, got.stdout, got.stderr), time.monotonic() - t
 
 
@@ -1531,9 +1531,10 @@ _READ = [
 ]
 # The deadline's shape: one line that holds a first part, a message option and thousands of quotes is read quote by
 # quote; where that takes too long the guard refuses at 3 s. Answered within the hook's time, and never allowed when a
-# credential follows. No row here is a command of 100,000 characters or more in one line, or of 200,000 in all:
-# measured under bash 3.2 (2026-12-22), the guard WITHOUT this rule needs 4 to 40 s for those, so they would time the
-# guard's readers, not this rule (and the deadline, which counts from the guard's start, refuses them there).
+# credential follows. The second row (120,000 characters) cannot be asked of the whole guard under bash 3.2: a case
+# of check_bash that looks for a brace expansion takes a time there that grows with the square of the number of ${x}
+# (measured 2026-12-23, the guard of main: 1.3 s for 2,000, 4.6 s for 4,000, no answer in 60 s for 30,000), before
+# this rule is reached. Where the guard without this rule gives no answer in LATE_SECONDS, the rule is asked alone.
 # Its bound is the deadline's, not the 2 s of the table rows: the row is made to take the 3 s the deadline allows
 # (2.8 to 3.05 s by design), so it is given the hook's time.
 LATE_SECONDS = 10.0 if WINDOWS else 4.5
@@ -1551,7 +1552,8 @@ def a_long_command_is_answered_in_time(r):
     place it names, in under 2 s (where the guard without this rule already needs 2 s or more for the command, the
     rule's deadline, which counts from the guard's start, may refuse it instead: seen on Windows). A text over 131,072 characters that holds a first part is refused with the cap's
     sentence. The shape that is read quote by quote ends within the hook's time (4.5 s; or 3.5 s more than the
-    guard needs without this rule: the deadline is 3 s), refused."""
+    guard needs without this rule: the deadline is 3 s), refused. Where the guard without this rule gives no answer in
+    4.5 s (bash 3.2, 30,000 names), the rule alone is asked, in the same time."""
     real = lib_path(r).read_text(encoding="utf-8")
     g = guard_copy(r, "t376-long-marker", "")
     marker = r.scratch / "t376-long-marker" / "read"
@@ -1592,6 +1594,17 @@ def a_long_command_is_answered_in_time(r):
         return (s0 is not None and s0 >= 2.0 and a[0] == BLOCK and LATE_SAYS in a[2]
                 and len(a[2].strip().splitlines()) == 1)
 
+    def rule_alone(cmd, path, name):
+        """The rule's answer without the guard's own readers before it, in LATE_SECONDS; two more tries."""
+        for attempt in (1, 2, 3):
+            t = time.monotonic()
+            (a,), s = batch(r, batch_guard(r), d, [cmd], path, ask="uak376_rule"), time.monotonic() - t
+            if s <= LATE_SECONDS:
+                return a
+        bad.append("%s (%s): the rule alone answered in %.2f s, want under %.1f s" % (name, path, s, LATE_SECONDS))
+        return a
+
+    alone = 0
     for path in ROW_PATHS:
         for name, cmd in (_CLEARED[:2] if WINDOWS else _CLEARED):
             a, _ = timed(g, cmd, path, name)
@@ -1614,13 +1627,48 @@ def a_long_command_is_answered_in_time(r):
             if not ok:
                 bad.append("%s (%s): %s, want %s: %r" % (name, path, v, want, a[2][-300:]))
         for name, cmd in (_LATE[:1] if WINDOWS else _LATE):
-            a, _ = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
+            try:
+                ask(r, base, d, cmd, path, timeout=LATE_SECONDS)
+                a, _ = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
+            except subprocess.TimeoutExpired:
+                a = rule_alone(cmd, path, name)
+                alone += 1
             n += 1
             if verdict(*a) != "block" or not (LATE_SAYS in a[2] or SAYS_CREDENTIAL in a[2]):
                 bad.append("%s (%s): %s, want refused (the credential, or the deadline): %r" % (
                     name, path, verdict(*a), a[2][-300:]))
     expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
-    return "%d answers" % n
+    return "%d answers%s" % (n, ", %d of the rule alone: the guard without it gives none in %.1f s" % (
+        alone, LATE_SECONDS) if alone else "")
+
+
+_CALL = re.compile(r"(?:([A-Za-z_]\w*)[(])|[()]")
+
+
+def the_awk_fills_no_array_inside_a_call(r):
+    """The awk of macOS (the one-true-awk) reads the arguments of a call in order and copies a name that is no array yet:
+    f(A, split(s, A)) gives f an empty A there, and mawk and gawk a full one. CI run 51268288113: 24 texts with .env
+    passed on macOS only. So no split( stands inside a call of a function of the program, whichever awk runs here."""
+    text = lib_path(r).read_text(encoding="utf-8")
+    own = set(re.findall(r"^    function (\w+)[(]", text, re.M))
+    expect({"envopt", "envtext", "join"} <= own, "the functions of the awk program are not found: %r" % sorted(own))
+    bad, n = [], 0
+    for i, line in enumerate(text.splitlines(), 1):
+        if "split(" not in line:
+            continue
+        calls = []
+        for m in _CALL.finditer(line):
+            if m.group(0) == ")":
+                calls = calls[:-1]
+                continue
+            if m.group(1) == "split":
+                n += 1
+                if own & set(calls):
+                    bad.append("line %d: %s" % (i, line.strip()[:160]))
+            calls.append(m.group(1))
+    expect(n >= 10, "%d calls of split read, want 10 or more" % n)
+    expect(not bad, "an array is filled inside a call:\n" + NL.join(bad))
+    return "%d calls of split" % n
 
 
 # The three places where the deadline is read: before the awk, in the awk (srand, the one clock POSIX awk has) and in the
@@ -2073,7 +2121,7 @@ TESTS = [credential_paths_are_refused_in_every_spelling, the_harmless_names_make
          the_first_check_errs_toward_the_rule,
          the_first_check_agrees_with_the_rule,
          a_failing_rule_refuses, ask_text_cannot_break_the_answer, the_beat_is_written_once_whatever_the_rules_do,
-         a_long_command_is_answered_in_time, the_deadline_is_read_in_every_loop, the_rule_file_is_read_only_when_needed]
+         the_awk_fills_no_array_inside_a_call, a_long_command_is_answered_in_time, the_deadline_is_read_in_every_loop, the_rule_file_is_read_only_when_needed]
 
 
 def main():
