@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798040655
+Updated: 1798040689
 AVAILABLE: (54; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (34; last 12) ... UAK-432 UAK-436 UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-406 | CLAIMED | codex-mac | until 1798023765 (EXPIRED: release --expired --r
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798025303 | deadline lease/UAK-463/1798025212 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798025303 | deadline lease/UAK-465/1798025197 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
-- 1798026486 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-354 Paths: kit/.uak/bin/lib/review-merge.sh#register_reviewer_mutate,#review_mutate,#new:unregister_reviewe
-- 1798027747 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-459 | Why: scope or criteria fixed before review
-- 1798032420 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-445 Paths: kit/.uak/bin/lib/review-merge.sh#merge_run_gate,#rm_coord_mutate, kit/.uak/tests/test_merge_one_
+- 1798040689 | deadline lease/UAK-479/1798037058 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798040689 | deadline abandoned/UAK-379.lease/1798037278 | ABANDONED | UAK-379 abandoned: lease expired 56 min ago; Claim kept, nothing released.
+- 1798040689 | deadline abandoned/UAK-414.lease/1798037781 | ABANDONED | UAK-414 abandoned: lease expired 48 min ago; Claim kept, nothing released.
+- 1798040689 | deadline abandoned/UAK-478.lease/1798037053 | ABANDONED | UAK-478 abandoned: lease expired 60 min ago; Claim kept, nothing released.
+- 1798040689 | deadline abandoned/UAK-479.lease/1798037058 | ABANDONED | UAK-479 abandoned: lease expired 60 min ago; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
