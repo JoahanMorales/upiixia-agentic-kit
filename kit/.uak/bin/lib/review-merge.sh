@@ -2913,7 +2913,10 @@ merge_wait_run() {
     now=$(date +%s)
     ans=$(grep -E "^(OK merge|MERGE_[A-Z]+) $ID [|]" "$TXROOT/out" | tail -n 1)
     stop=answer
-    case "$rc:$ans" in "3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;; esac
+    # The lock can clear between rounds, under the same time and round limits as a pending CI run.
+    case "$rc:$ans" in
+      "3:MERGE_BUSY $ID | "*|"3:MERGE_WAIT $ID | TRAIN: "*|"3:MERGE_WAIT $ID | Merge-Engine ci: waiting"*) stop=;;
+    esac
     [ -n "$stop" ] || { [ $((now - start)) -lt "$bound" ] && [ "$round" -lt "$max" ]; } || stop=bound
     # The first answer, an answer that changed and the last one are printed whole; a wait that did not change, not.
     if [ -n "$stop" ] || [ "$round" -eq 1 ] || [ "$ans" != "$last" ]; then
