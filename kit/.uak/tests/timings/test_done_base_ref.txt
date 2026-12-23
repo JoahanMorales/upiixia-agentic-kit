@@ -1,4 +1,4 @@
-# rule: Linux local 80 s x 1.25 (run 51288161347 measured 31 s for the first version, 48 s locally)
-# Windows an estimate until CI measures it: 27 s locally with its skips x 3.7 (178 s against 48 s in that run) x 1.25
-ci 100
-windows 125
+# rule: Linux local 100 s x 1.25 (run 51296061535 measured 49 s for the version before, 80 s locally)
+# Windows an estimate until CI measures it: 17 s locally with its skips x 7.1 (193 s against 27 s in that run) x 1.25
+ci 125
+windows 151

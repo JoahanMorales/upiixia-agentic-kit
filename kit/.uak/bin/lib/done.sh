@@ -90,65 +90,51 @@ ui_gate() {
 # moved on since the merge), or when the task had already changed it at A (so dropping that change for the base's content
 # counts too). Without origin/BASE or a merge base, every changed file counts.
 # UAK-482: the base is the remote's own ref (a local branch or a tag may be called origin/main too), and the names are read
-# with -z and compared whole: one name that Git quotes made every critique stale. UI-Paths cannot hold a new line: a name
-# with one is judged by its first line, inside a UI path or not.
-# normalize_paths splits or cuts an entry such as `src/Sales, Buys/` or `src/icon#dark.svg`, so the entries are compared as
-# written too, alone and joined with the ones after them (a comma may be part of a name). An entry whose reading is not
-# certain (# { } ? \ tab, a * before its end, a [ that is no whole folder name) also gets the parser's own comparison, and
-# there a name that Git quotes counts. A name is outside the UI paths only when every comparison says so.
+# with -z and compared whole: one name that Git quotes made every critique stale. When the name or the value of UI-Paths
+# holds a character normalize_paths treats specially, its reading of both sides must say "outside" too: a critique asked
+# again is the cheap mistake. A name with a new line is judged by its first line.
 # $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths and $ui (the value of UI-Paths) from ui_gate, its caller.
 critic_covers_tip() {
-  local tok= full= files= mb= seen= f= raw= nl=$'\n' base="refs/remotes/${REMOTE:-origin}/$BASE"
+  local tok= full= files= mb= seen= f= odd= all= base="refs/remotes/${REMOTE:-origin}/$BASE"
   local names="diff --no-renames --name-only -z"
-  # One name a line: NUL ends the line and a new line in a name is \001. The characters normalize_paths reads as syntax or
-  # trims (tab, VT, FF, CR, space # ( * , : ? [ \ ] ` { }) become control characters, in the UI paths too.
-  local from='\011\013\014\015\040\043\050\052\054\072\077\133\134\135\140\173\175'
-  local to='\002\004\005\006\007\010\016\017\020\021\022\023\024\025\026\027\030'
+  # One name a line: NUL ends the line and a new line in a name is \033. The characters normalize_paths reads as syntax or
+  # trims (tab, VT, FF, CR, space # ( ) * , : ? [ \ ] ` { }) become control characters, in the UI paths too.
+  local from='\011\013\014\015\040\043\050\051\052\054\072\077\133\134\135\140\173\175'
+  local to='\002\004\005\006\007\010\016\017\020\021\022\023\024\025\026\027\030\031'
+  case "${ui:-}" in *[\#\(\)\*,:\?\[\\\]\{\}]*|*$'\t'*) all=1;; esac
   for tok in $(sed -n 's/^VERDICT: [A-Z]* *\([0-9a-f][0-9a-f]*\).*/\1/p' "$3" | head -n 1); do
     [ "${#tok}" -ge 7 ] || continue
     full=$(git -C "$2" rev-parse -q --verify "$tok^{commit}" 2>/dev/null) || continue
     git -C "$2" merge-base --is-ancestor "$full" "$1" 2>/dev/null || continue
     git -C "$2" $names "$full" "$1" -- > "$TXROOT/ui-now.z" 2>/dev/null || continue
-    files=$(LC_ALL=C tr "\n\000$from" "\001\n$to" < "$TXROOT/ui-now.z") || continue
+    # A name that already holds one of those control characters could be taken for another one: stale, as Git quotes it.
+    odd=$(LC_ALL=C tr -dc '\001-\010\016-\037\177' < "$TXROOT/ui-now.z") && [ -z "$odd" ] || continue
+    files=$(LC_ALL=C tr "\n\000$from" "\033\n$to" < "$TXROOT/ui-now.z") || continue
     if mb=$(git -C "$2" merge-base "$1" "$base" 2>/dev/null) && seen=$(git -C "$2" merge-base "$full" "$base" 2>/dev/null) &&
       git -C "$2" $names "$mb" "$1" -- > "$TXROOT/ui-own.z" 2>/dev/null &&
       git -C "$2" $names "$base" "$1" -- > "$TXROOT/ui-vs-base.z" 2>/dev/null &&
       git -C "$2" $names "$seen" "$full" -- > "$TXROOT/ui-seen.z" 2>/dev/null; then
-      for f in ui-own ui-vs-base ui-seen; do LC_ALL=C tr "\n\000$from" "\001\n$to" < "$TXROOT/$f.z" > "$TXROOT/$f" || continue 2; done
+      for f in ui-own ui-vs-base ui-seen; do LC_ALL=C tr "\n\000$from" "\033\n$to" < "$TXROOT/$f.z" > "$TXROOT/$f" || continue 2; done
       files=$(printf '%s\n' "$files" | awk 'f == 1 { own[$0] = 1; next } f == 2 { vs[$0] = 1; next } f == 3 { seen[$0] = 1; next }
         ($0 in seen) || (($0 in own) && ($0 in vs))' f=1 "$TXROOT/ui-own" f=2 "$TXROOT/ui-vs-base" f=3 "$TXROOT/ui-seen" f=4 -) || continue
     fi
     [ -n "$files" ] || return 0
     normalize_paths "$files" > "$TXROOT/ui-changed" 2>/dev/null || continue
-    cut -f 1 "$TXROOT/ui-paths" | LC_ALL=C tr "$from" "$to" > "$TXROOT/ui-whole" || continue
-    # Line 1: sure or unsure; then every run of entries as written, blanks around it and its last /, /* or /** off.
-    raw=$(printf '%s\n' "${ui:-}" | awk '
-      { n = split($0, e, ","); word = "sure"; out = ""
-        for (i = 1; i <= n; i++) { run = ""
-          for (j = i; j <= n; j++) { run = (j == i) ? e[j] : run "," e[j]
-            p = run; gsub(/^[ \t]+|[ \t]+$/, "", p); sub(/\/\*\*?$/, "", p); sub(/\/$/, "", p)
-            if (p != "") out = out "\n" p
-            if (j > i) continue
-            m = split(p, part, "/")
-            for (k = 1; k <= m; k++) if (part[k] !~ /^\[[^][{}#*?\\\t]*\]$/ && part[k] ~ /[][{}#*?\\\t]/) word = "unsure" } }
-        print word out }' | LC_ALL=C tr "$from" "$to") || continue
-    case "$raw" in *"$nl"*) normalize_paths "${raw#*"$nl"}" >> "$TXROOT/ui-whole" 2>/dev/null || continue;; esac
-    : > "$TXROOT/ui-parsed"; : > "$TXROOT/ui-names"
-    case "$raw" in unsure*)
-      cut -f 1 "$TXROOT/ui-paths" > "$TXROOT/ui-parsed" || continue
-      files=$(printf '%s\n' "$files" | LC_ALL=C tr "$to" "$from") || continue
-      normalize_paths "$files" > "$TXROOT/ui-split" 2>/dev/null && cut -f 1 "$TXROOT/ui-split" > "$TXROOT/ui-names" || continue;;
-    esac
-    # Lists 1 and 3 hold UI paths, 2 and 4 the names to compare with the list before. Inside a UI path, or a parent of one (a
-    # submodule); a backtick or CR of a name also counts as absent (uak drops them from UI-Paths). A failing awk (2) is no
-    # "outside". With an entry that is not certain, a name Git quotes (a control character, a backslash, a quote) is inside.
-    awk -v sure="${raw%%"$nl"*}" 'f % 2 { ui[f, ++n[f]] = $0; next }
-      f == 2 && sure == "unsure" && /[\001-\006\024"]/ { hit = 1; exit }
-      { p = $0; cutat = index(p, "\001"); if (cutat) p = substr(p, 1, cutat - 1)
-        q = p; gsub("[\006\026]", "", q)
-        for (i = 1; i <= n[f - 1]; i++) { u = ui[f - 1, i]
-          if (u == "." || p == u || q == u || index(p, u "/") == 1 || index(q, u "/") == 1 || (!cutat && index(u, p "/") == 1)) { hit = 1; exit } } }
-      END { exit hit }' f=1 "$TXROOT/ui-whole" f=2 "$TXROOT/ui-changed" f=3 "$TXROOT/ui-parsed" f=4 "$TXROOT/ui-names" && return 0
+    cut -f 1 "$TXROOT/ui-paths" > "$TXROOT/ui-parsed" && LC_ALL=C tr "$from" "$to" < "$TXROOT/ui-parsed" > "$TXROOT/ui-whole" || continue
+    # The names normalize_paths reads as written (a space alone, \007, is no reason), added to the same two lists. One that
+    # Git quotes for more than a quote or a letter (tab, CR, a backslash) is stale.
+    odd=$(printf '%s\n' "$files" | awk -v all="$all" '{ special = /[\002-\006\010-\031]/ }
+      special && /[\002-\006\025\033]/ { exit 2 }
+      (special || all) && !/^\033/ { sub(/\033.*/, "/\033"); print }') || continue
+    if [ -n "$odd" ]; then
+      odd=$(printf '%s\n' "$odd" | LC_ALL=C tr "$to" "$from") && normalize_paths "$odd" > "$TXROOT/ui-odd" 2>/dev/null &&
+        cut -f 1 "$TXROOT/ui-odd" >> "$TXROOT/ui-changed" && cat "$TXROOT/ui-parsed" >> "$TXROOT/ui-whole" || continue
+    fi
+    # Inside a UI path, or a parent of one (a submodule); a failing awk (2) is no "outside".
+    awk 'f == 1 { ui[++n] = $0; next }
+      { p = $0; cutat = index(p, "\033"); if (cutat) p = substr(p, 1, cutat - 1)
+        for (i = 1; i <= n; i++) if (p == "." || ui[i] == "." || p == ui[i] || index(p, ui[i] "/") == 1 || (!cutat && index(ui[i], p "/") == 1)) { hit = 1; exit } }
+      END { exit hit }' f=1 "$TXROOT/ui-whole" f=2 "$TXROOT/ui-changed" && return 0
   done
   return 1
 }
