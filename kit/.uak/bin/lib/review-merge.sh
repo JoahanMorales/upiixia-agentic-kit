@@ -514,7 +514,7 @@ approval_check() {
 # equal content from another commit each ended in "tree hash does not match" or "changes no task file". Limits: a
 # file the base changed again after the merge no longer matches, and nothing is proven for an own diff with no files.
 integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
-  local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT
+  local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT gone= last= line=
   RM_PROOF= RM_REASON=
   task_base=$(field "$RECORD" Task-Base); case "$task_base" in -|*[!0-9a-f]*) task_base=;; esac
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { RM_REASON='Task branch tip not available'; return 1; }
@@ -524,16 +524,36 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
   case "$rc" in 0|1) ;; *) RM_REASON="Git could not tell whether $BASE has the task branch in its history (git merge-base failed), so nothing is proven"; return 1;; esac
   if [ "$rc" = 0 ]; then
     # The branch is in the history of the base: real work only if it is not just a point the base passed through.
+    # A Task-Base that is gone (the base was rewritten, the branch rebased onto it) counts as none. `cat-file -e` of a whole
+    # id, with no ^{commit}, ends 1 only for "no such object"; any other end but 0 is Git failing.
+    if [ -n "$task_base" ]; then
+      git -C "$TX" cat-file -e "$task_base" 2>/dev/null || rc=$?
+      case "$rc" in 0) ;; 1) gone=$task_base task_base=;; *) RM_REASON="Git could not look up the task's base commit $task_base, so nothing is proven"; return 1;; esac
+      rc=0
+    fi
     if [ -n "$task_base" ]; then
       git -C "$TX" diff --quiet "$task_base" "$tip" || rc=$?
       case "$rc" in
         0) RM_REASON='The task has no diff against its base'; return 1;;
         1) ;;
-        *) RM_REASON="Git could not compare the task branch with its base commit $task_base (is it missing here, as in a shallow clone?), so nothing is proven"; return 1;;
+        *) RM_REASON="Git could not compare the task branch with its base commit $task_base, so nothing is proven"; return 1;;
       esac
     else
       git -C "$TX" rev-list --first-parent "$base" > "$dir/outside-history" || { RM_REASON="Could not read the history of $BASE, so nothing is proven"; return 1; }
-      ! grep -qx "$tip" "$dir/outside-history" || { RM_REASON="The branch tip is a commit $BASE passed through, not task work"; return 1; }
+      grep -qx "$tip" "$dir/outside-history" || rc=$?
+      case "$rc" in
+        0) RM_REASON="The branch tip is a commit $BASE passed through, not task work"
+          [ -z "$gone" ] || RM_REASON="The branch tip is on the line of commits of $BASE itself and the task's base commit $gone is no longer in the repository, so nothing tells task work from a commit $BASE passed through"
+          return 1;;
+        1) ;;
+        *) RM_REASON="Could not search the history of $BASE, so nothing is proven"; return 1;;
+      esac
+      # "Not on that line" holds only if the line is whole. A shallow clone cuts it at a commit that still names a parent.
+      last=$(tail -n 1 "$dir/outside-history") && [ -n "$last" ] && git -C "$TX" cat-file commit "$last" > "$dir/outside-history.last" || {
+        RM_REASON="Could not read the first commit of $BASE, so nothing is proven"; return 1; }
+      while IFS= read -r line && [ -n "$line" ]; do
+        case "$line" in 'parent '*) RM_REASON="The history of $BASE is cut at $last (a shallow clone), so nothing tells task work from a commit $BASE passed through"; return 1;; esac
+      done < "$dir/outside-history.last"
     fi
     RM_PROOF=ancestry; return 0
   fi
@@ -572,6 +592,7 @@ integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
     'same '[1-9]*) RM_PROOF="outside:content:${got#same }"; return 0;;
     'differs '[1-9]*)
       while [ "$n" -lt "${got#differs }" ] && IFS= read -r -d '' path; do n=$((n + 1)); done < "$dir/outside-paths.u"
+      [ -n "$path" ] || { RM_REASON="Could not read the list of files of the task branch again, so nothing is proven"; return 1; }
       RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1;;
     *) RM_REASON="Could not compare the files of the task branch with those of $BASE, so nothing is proven"; return 1;;
   esac

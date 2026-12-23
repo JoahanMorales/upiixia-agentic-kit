@@ -51,7 +51,7 @@ old_outside_check() {
 }
 '''
 
-# Reads "WHICH TIP BASE TASK-BASE TOOL ARG NTH HOW" lines (the last four say what breaks, "-" nothing) and answers "rc, proof,
+# Reads "WHICH TIP BASE TASK-BASE TOOL ARG NTH HOW" lines (the last four say what breaks, "-" nothing; "_" in ARG is a blank) and answers "rc, proof,
 # reason, how many calls of the tool that was to break", each ended by a NUL. PATH gets the stand-ins only
 # around the check itself. Written to a file: the shell options are those of `uak` (set -u, pipefail).
 DRIVER = r'''
@@ -65,6 +65,7 @@ RECORD=unused BASE=main
 export UAK_BREAK UAK_BREAK_ARG UAK_BREAK_AT UAK_BREAK_HOW
 while read -r which tip base TASK_BASE UAK_BREAK UAK_BREAK_ARG UAK_BREAK_AT UAK_BREAK_HOW; do
   [ "$UAK_BREAK_ARG" != - ] || UAK_BREAK_ARG=
+  UAK_BREAK_ARG=${UAK_BREAK_ARG/_/ }
   : > "$COUNTS/broken"
   git -C "$TX" update-ref refs/uak/base "$base" || exit 9
   clean=$PATH; [ -z "${SHIMS:-}" ] || PATH=$SHIMS:$PATH; hash -r
@@ -431,7 +432,7 @@ GONE = "f0" * 20  # a Task-Base that is no object here: the base was rewritten a
 
 
 def refused(got):
-    return got[0] != 0 and got[1] == "" and got[2] != b"" and b" is not on main as " not in got[2] and b"no commits of its own" not in got[2] and b"passed through" not in got[2]
+    return got[0] != 0 and got[1] == "" and got[2] != b"" and b" is not on main as " not in got[2] and b"no commits of its own" not in got[2] and b"is a commit main passed through" not in got[2]
 
 
 def a_failure_of_git_or_a_tool_is_a_no_with_its_reason(r):
@@ -453,10 +454,10 @@ def a_failure_of_git_or_a_tool_is_a_no_with_its_reason(r):
              ("git", "ls-tree", 2, content), ("sort+cp", "", 2, content), ("cat", "", 1, content), ("tr", "", 1, content), ("tr", "", 2, content), ("awk", "", 1, content),
              ("git", "cat-file", 2, [("ancestry", tip, onto, task_base), ("the task's base gone", side, merged, GONE)]),
              ("git", "diff", 1, [("ancestry", tip, onto, task_base)]), ("git", "rev-list", 1, line), ("grep", "", 1, line),
-             ("tail", "", 1, line[1:]), ("git", "cat-file commit", 1, line[1:])]
+             ("tail", "", 1, line[1:]), ("git", "cat-file_commit", 1, line[1:])]
     runs = [((tool, arg, nth, how), case) for tool, arg, nth, cases in table for how in ("die", "cut", "short") for case in cases
             if how == "die" or arg not in ("cat-file", "merge-base", "diff") and tool != "grep"
-            and (how == "cut" or arg not in ("log", "rev-list", "cat-file commit") and tool not in ("sort+cp", "tail"))]
+            and (how == "cut" or arg not in ("log", "rev-list", "cat-file_commit") and tool not in ("sort+cp", "tail"))]
     # The first three and grep -q say nothing, so there is no output to cut; a history or a path list that is short but ends well has no
     # mark that could tell it from a whole one.
     got = repo.ask([(NEW_FN, *case[1:]) for _, case in runs], shims=True, breaks=[b for b, _ in runs])
@@ -505,17 +506,17 @@ def a_full_disk_is_a_no(r):
     tree, moved = dict(START), dict(START)
     tree[b"src/new.txt"], moved[b"unrelated"] = (FILE, b"mine\n"), (FILE, b"u\n")
     tip, missing, landed = repo.commit(tree, root), repo.commit(moved, root), repo.commit(tree, root)
-    onto = repo.commit(moved, tip)
+    merged = repo.commit(tree, root, tip)  # in the history by its second parent: the whole first line is read
     repo.write()
     seen = repo.side / "txroot"
-    repo.ask([(NEW_FN, tip, landed, "-"), (NEW_FN, tip, onto, "-")])
+    repo.ask([(NEW_FN, tip, landed, "-"), (NEW_FN, tip, merged, "-")])
     names = sorted(p.name for p in seen.iterdir())
     bad = []
     for name in names:
         full = repo.side / ("full-" + name)
         full.mkdir()
         (full / name).symlink_to("/dev/full")
-        cases = [(NEW_FN, tip, onto, "-")] if "history" in name else [(NEW_FN, tip, landed, "-"), (NEW_FN, tip, missing, "-")]
+        cases = [(NEW_FN, tip, merged, "-")] if "history" in name else [(NEW_FN, tip, landed, "-"), (NEW_FN, tip, missing, "-")]
         try:
             answers = repo.ask(cases, txroot=full, seconds=10)
             if (full / name).is_symlink():  # the cp of BusyBox puts a real file in its place: nothing was full then
