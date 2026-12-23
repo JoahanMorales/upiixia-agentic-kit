@@ -3,6 +3,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1797983486	inbox	-	0	-	4000	codex-mac	codex
 1797983525	msg	-	0	-	7000	codex-mac	codex
 1797983538	msg	-	0	-	8000	codex-mac	codex
@@ -29,3 +30,54 @@
 1797987137	heartbeat	UAK-432	0	-	6000	codex-mac	codex
 1797987143	heartbeat	UAK-427	0	-	7000	codex-mac	codex
 1797987151	heartbeat	UAK-422	0	-	7000	codex-mac	codex
+1797988891	inbox	-	0	-	3000	codex-mac	codex
+1797989015	inbox	-	0	-	3000	codex-mac	codex
+1797989036	heartbeat	UAK-359	0	-	6000	codex-mac	codex
+1797989043	heartbeat	UAK-392	0	-	6000	codex-mac	codex
+1797989050	heartbeat	UAK-396	0	-	7000	codex-mac	codex
+1797989049	next	-	0	-	12000	codex-mac	codex
+1797989058	heartbeat	UAK-401	0	-	6000	codex-mac	codex
+1797989065	heartbeat	UAK-455	0	-	6000	codex-mac	codex
+1797989106	msg	-	0	-	8000	codex-mac	codex
+1797989117	msg	-	0	-	7000	codex-mac	codex
+1797989128	msg	-	0	-	9000	codex-mac	codex
+1797989143	inbox	-	0	-	3000	codex-mac	codex
+1797989146	inbox	-	0	-	11000	codex-mac	codex
+1797989186	claim	UAK-424	0	-	11000	codex-mac	codex
+1797989204	claim	UAK-393	0	-	11000	codex-mac	codex
+1797989228	msg	-	0	-	3000	codex-mac	codex
+1797989222	claim	UAK-388	3	overlap	9000	codex-mac	codex
+1797989240	claim	UAK-454	0	-	11000	codex-mac	codex
+1797989259	claim	UAK-468	3	overlap	8000	codex-mac	codex
+1797989274	msg	-	0	-	3000	codex-mac	codex
+1797989278	checkpoint	UAK-435	0	-	6000	codex-mac	codex
+1797989309	claim	UAK-399	0	-	12000	codex-mac	codex
+1797989320	status	UAK-424	0	-	5000	codex-mac	codex
+1797989883	red	UAK-424	0	-	10000	codex-mac	codex
+1797989332	claim	UAK-406	0	-	11000	codex-mac	codex
+1797989343	status	UAK-393	0	-	3000	codex-mac	codex
+1797989883	red	UAK-393	0	-	5000	codex-mac	codex
+1797989351	msg	-	0	-	3000	codex-mac	codex
+1797989356	status	UAK-454	0	-	5000	codex-mac	codex
+1797989358	msg	-	0	-	4000	codex-mac	codex
+1797989368	msg	-	0	-	3000	codex-mac	codex
+1797989883	red	UAK-454	0	-	26000	codex-mac	codex
+1797989409	lint	-	0	-	1000	kit-lint	codex
+1797989444	status	UAK-399	0	-	9000	codex-mac	codex
+1797989883	red	UAK-399	0	-	11000	codex-mac	codex
+1797989489	msg	-	0	-	17000	codex-mac	codex
+1797989512	msg	-	0	-	12000	codex-mac	codex
+1797989525	status	UAK-406	0	-	6000	codex-mac	codex
+1797989883	red	UAK-406	0	-	7000	codex-mac	codex
+1797989563	msg	-	0	-	13000	codex-mac	codex
+1797989705	lint	-	0	-	1000	kit-lint	codex
+1797989716	inbox	-	0	-	5000	codex-mac	codex
+1797989735	lint	-	0	-	0	kit-lint	codex
+1797989747	lint	-	0	-	0	kit-lint	codex
+1797989762	lint	-	0	-	1000	kit-lint	codex
+1797989754	msg	-	0	-	13000	codex-mac	codex
+1797989772	lint	-	0	-	0	kit-lint	codex
+1797989785	lint	-	0	-	1000	kit-lint	codex
+1797989779	msg	-	0	-	14000	codex-mac	codex
+1797989792	inbox	-	0	-	3000	codex-mac	codex
+1797989805	lint	-	0	-	0	kit-lint	codex
