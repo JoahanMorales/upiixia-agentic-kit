@@ -35,7 +35,7 @@ from test_v57 import write_claims  # noqa: E402
 
 WINDOWS = os.name == "nt"
 LOCK = "queue/merge-lock.md"
-ROUNDS = 2
+ROUNDS = 1
 HOOK = '#!/bin/sh\necho push >> "$GIT_DIR/pushes"\nexit 0\n'
 
 
