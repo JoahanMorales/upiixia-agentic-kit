@@ -533,3 +533,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797989994 | UAK-424 | Record the signal and let the watcher stop the server while cleanup runs once. | Why: Interrupting startup and cleanup gave exit -2 in both new cases. Windows skips these POSIX cases.
 - 1797990009 | UAK-393 | Use the portable directory helper for the warning. Do not touch the old regression until authorized. | Why: The new contract skips none inside chains. The old test explicitly expects none to be missing.
 - 1797990030 | UAK-454 | Apply the offer window to cached presence only for reoffers. Keep the default picker and the three-offer cap. | Why: Inactive candidates should not consume another review window. The shared picker still caps eligibility at three hours.
+- 1797991192 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
