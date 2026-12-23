@@ -4,6 +4,9 @@
   an_empty_queue_takes_the_lock_with_the_entry  two claims commits and two pushes (enqueue-and-lock, finalize) where there
                                     were three; the first holds the entry (MERGING) and the lock, and the readers (status,
                                     digest, next) read that commit as they read the two; a finished or HUMAN entry is not a wait
+  a_clock_that_moves_still_makes_two_pushes  the same merge under a clock that moves at each reading: the gate takes no second
+                                    lock (under a fixed clock it would be equal to the first and never pushed), and the
+                                    lease counts from the lock, not from the start of the merge
   a_busy_queue_enqueues_as_before   another task WAITING: three commits; another's live lock: only the entry, MERGE_BUSY and
                                     exit 3; another's lock whose lease ran out: three commits, its task to the human
   an_own_old_lock_is_taken_back     the lock an interrupted merge of the same task left, its lease running or over, is replaced
@@ -15,8 +18,10 @@
                                     before, and leaves no lock
   merges_started_together_have_one_holder  four merges at once, `--rounds` times: never one holder over another, every one
                                     lands, no lock is left
+  merges_started_together_with_trains_have_one_holder  the same once with trains on (the settings of the kit): one holder at a
+                                    time, every task lands, alone or in the train of another merge, no lock is left
 
-Real Git, a local bare remote. Windows skips the last three (no SIGKILL of a process group or of
+Real Git, a local bare remote. Windows skips the last four (no SIGKILL of a process group or of
 the remote's receive-pack; four merges at once take minutes).
 Standard library only. Run: python3 kit/.uak/tests/test_merge_one_commit_less.py [--case NAME] [--rounds N]."""
 import argparse
@@ -153,6 +158,37 @@ def an_empty_queue_takes_the_lock_with_the_entry(r):
         expect(one == two, "status, next and digest say the same: %s\n--- two steps: %s" % (one, two))
     r.g(f.remote, "update-ref", "refs/heads/claims", end)
     return "2 commits, 2 pushes"
+
+
+def moving_clock(r, folder, start, step):
+    """A `date` for PATH whose `+%s` moves `step` seconds at each reading; any other use of it is the machine's own."""
+    folder.mkdir()
+    real = r.run([r.bash, "-c", "command -v date"]).stdout.strip()
+    stub = folder / "date"
+    stub.write_bytes(("""#!/bin/sh
+[ "$*" = +%%s ] || exec '%s' "$@"
+echo tick >> '%s/ticks'
+n=$(wc -l < '%s/ticks')
+echo $((%d + n * %d))
+""" % (real, folder.as_posix(), folder.as_posix(), start, step)).encode("utf-8"))
+    stub.chmod(0o755)
+    return {"UAK_NOW": "", "PATH": str(folder) + os.pathsep + r.env.get("PATH", os.environ.get("PATH", ""))}
+
+
+def a_clock_that_moves_still_makes_two_pushes(r):
+    f = board(r, "clock", count=1)
+    env = moving_clock(r, f.remote.parent / "clock-date", 1000030, 7)
+    env.update({"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_REVIEW_MODE": "claims"})
+    out = r.run([r.bash, ".uak/bin/uak", "merge", "HACK-001"], cwd=f.clones[0], env=env, allowed=None, timeout=300)
+    expect(out.returncode == 0 and "OK merge HACK-001 | INTEGRATED" in out.stdout, both(out))
+    expect(pushes(f) == 2, "two pushes, the lock is not taken again: %d, %s" % (pushes(f), subjects(f)))
+    expect(subjects(f) == ["uak: merge HACK-001 enqueue_lock (agent-1)", "uak: merge HACK-001 finalize (agent-1)"], str(subjects(f)))
+    first = commits(f)[0]
+    q, lock = at(f, first, "queue/HACK-001.md"), at(f, first, LOCK)
+    queued, updated, until = int(value(q, "Queued") or 0), int(value(lock, "Updated") or 0), int(value(lock, "Lease-Until") or 0)
+    expect(1000030 < queued < 1000030 + 7 * 1000, "the merge read this clock: " + q)
+    expect(updated > queued and until == updated + 1800, "the lease counts from the lock, not from the start: %s%s" % (q, lock))
+    return "2 pushes; the lock %d s after the start" % (updated - queued)
 
 
 def a_busy_queue_enqueues_as_before(r):
@@ -336,9 +372,33 @@ def merges_started_together_have_one_holder(r):
     return "%d rounds of 4, %d one-commit takes" % (ROUNDS, joined)
 
 
-TESTS = [an_empty_queue_takes_the_lock_with_the_entry, a_busy_queue_enqueues_as_before, an_own_old_lock_is_taken_back,
+def merges_started_together_with_trains_have_one_holder(r):
+    if WINDOWS:
+        return "skipped on Windows (four merges at once take minutes)"
+    f = board(r, "trains", count=4, shipped=4)
+    tasks = ["HACK-%03d" % (k + 1) for k in range(4)]
+    procs = [start(f, k, 1000100 + k) for k in range(4)]
+    end = time.monotonic() + 240
+    ended = [finish(p, end - time.monotonic()) for p in procs]
+    said = "\n".join("%s: %s %s" % (t, code, text[-900:]) for t, (code, text) in zip(tasks, ended))
+    expect(all(code == 0 for code, _ in ended), "every merge ends well: " + said)
+    holder = ""
+    for c in commits(f):
+        now = value(at(f, c, LOCK), "Token")
+        expect(not (holder and now and now != holder), "%s took the lock of %s\n%s" % (now, holder, said))
+        holder = now
+    expect(not holder, "no lock is left: " + holder)
+    for t in tasks:
+        expect(value(at(f, "claims", "tasks/%s.md" % t), "State") == "INTEGRATED", "%s landed: %s" % (t, said))
+    made = subjects(f)
+    expect(any(" enqueue_lock " in s for s in made), "the first took both: %s" % made)
+    return "%d claims commits: %s" % (len(made), made)
+
+
+TESTS = [an_empty_queue_takes_the_lock_with_the_entry, a_clock_that_moves_still_makes_two_pushes, a_busy_queue_enqueues_as_before, an_own_old_lock_is_taken_back,
          a_bad_wait_leaves_no_lock, a_killed_merge_frees_the_queue_at_its_lease,
-         a_push_that_landed_unheard_gives_the_lock_back, merges_started_together_have_one_holder]
+         a_push_that_landed_unheard_gives_the_lock_back, merges_started_together_have_one_holder,
+         merges_started_together_with_trains_have_one_holder]
 
 
 def main():
