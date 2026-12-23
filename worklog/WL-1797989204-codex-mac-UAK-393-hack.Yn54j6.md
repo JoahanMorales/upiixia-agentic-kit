@@ -11,3 +11,4 @@
 ## History
 - 1797989204 | CLAIMED | codex-mac | claim; next: Read the current criteria, cover them with focused tests, then verify the package in the serial Mac queue.; lessons shown #213,#203,#198,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797990009 | CLAIMED | codex-mac | checkpoint; next: Await the Paths amendment and test-change authorization requested in #2064, then rerun Verify and the old regression. No push yet. | Harness: codex | Model: gpt-6.3-astra
+- 1798008412 | CLAIMED | codex-mac | heartbeat; lease until 1798022812 | Harness: codex | Model: gpt-6.3-astra
