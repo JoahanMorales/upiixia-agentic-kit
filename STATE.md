@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798063274
+Updated: 1798064577
 AVAILABLE: (54; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (34; last 12) ... UAK-432 UAK-436 UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -31,17 +31,17 @@ UAK-397 | REVIEW | codex-mac | until 1798062923
 UAK-399 | CLAIMED | codex-mac | until 1798077472
 UAK-400 | REVIEW | kit-a109 | until 1798098323
 UAK-401 | CLAIMED | codex-mac | until 1798076254
-UAK-403 | CLAIMED | codex-mac | until 1798067009
+UAK-403 | CLAIMED | codex-mac | until 1798078977
 UAK-405 | REVIEW | kit-a133 | until 1798141931
 UAK-406 | CLAIMED | codex-mac | until 1798077480
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798045348 | deadline lease/UAK-445/1798041174 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798045348 | deadline abandoned/UAK-445.lease/1798041174 | ABANDONED | UAK-445 abandoned: lease expired 69 min ago; Claim kept, nothing released.
 - 1798060900 | deadline lease/UAK-396/1798059748 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798060900 | deadline lease/UAK-401/1798060061 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798063062 | deadline lease/UAK-422/1798063047 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798064577 | deadline lease/UAK-455/1798064294 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
