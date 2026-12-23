@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797989979
+Updated: 1797989994
 AVAILABLE: (64; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (32; last 12) ... UAK-432 UAK-435 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -33,15 +33,15 @@ UAK-403 | CLAIMED | codex-mac | until 1797996079
 UAK-406 | CLAIMED | codex-mac | until 1798004362
 UAK-415 | CLAIMED | codex-mac | until 1797996506
 UAK-422 | CLAIMED | codex-mac | until 1798001551
-UAK-424 | CLAIMED | codex-mac | until 1798003586
+UAK-424 | CLAIMED | codex-mac | until 1798004394
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797988789 | deadline abandoned/UAK-479.lease/1797987707 | ABANDONED | UAK-479 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 - 1797989278 | UAK-435 | Leave the draft in place until CI and the new test timings are checked. | Why: The earlier 4.7 s cache lock timeout passed in isolation and on the full ret
 - 1797989666 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 - 1797989962 | UAK-406 | Disable errexit after the ledger write before restoring the status for the original EXIT trap. | Why: A failed command previously cut off cleanup. The prob
 - 1797989979 | UAK-399 | Retry MERGE_BUSY for this task with status 3 under the existing time and round bounds. | Why: A busy lock can clear. Human and returned answers must end th
+- 1797989994 | UAK-424 | Record the signal and let the watcher stop the server while cleanup runs once. | Why: Interrupting startup and cleanup gave exit -2 in both new cases. Wind
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
