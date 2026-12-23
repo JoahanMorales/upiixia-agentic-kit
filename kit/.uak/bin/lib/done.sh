@@ -89,26 +89,39 @@ ui_gate() {
 # A changed file counts when the tip differs both from origin/BASE and from the merge base of the two (the base may have
 # moved on since the merge), or when the task had already changed it at A (so dropping that change for the base's content
 # counts too). Without origin/BASE or a merge base, every changed file counts.
+# UAK-482: the base is the remote's own ref (a local branch or a tag may be called origin/main too), and the names are read
+# with -z and compared whole: one name that Git quotes made every critique stale. UI-Paths cannot hold a new line: a name
+# with one is judged by its first line, inside a UI path or not.
 # $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths from ui_gate.
 critic_covers_tip() {
-  local tok= full= files= mb= seen= nl=$'\n'
-  local names="-c core.quotePath=false diff --no-renames --name-only"
+  local tok= full= files= mb= seen= f= base="refs/remotes/${REMOTE:-origin}/$BASE"
+  local names="diff --no-renames --name-only -z"
+  # One name a line: NUL ends the line and a new line in a name is \001. The characters normalize_paths reads as syntax or
+  # trims (tab, VT, FF, CR, space # ( * , : ? [ \ ] ` { }) become control characters, in the UI paths too.
+  local from='\011\013\014\015\040\043\050\052\054\072\077\133\134\135\140\173\175'
+  local to='\002\004\005\006\007\010\016\017\020\021\022\023\024\025\026\027\030'
   for tok in $(sed -n 's/^VERDICT: [A-Z]* *\([0-9a-f][0-9a-f]*\).*/\1/p' "$3" | head -n 1); do
     [ "${#tok}" -ge 7 ] || continue
     full=$(git -C "$2" rev-parse -q --verify "$tok^{commit}" 2>/dev/null) || continue
     git -C "$2" merge-base --is-ancestor "$full" "$1" 2>/dev/null || continue
-    files=$(git -C "$2" $names "$full" "$1" 2>/dev/null) || continue
-    if mb=$(git -C "$2" merge-base "$1" "origin/$BASE" 2>/dev/null) && seen=$(git -C "$2" merge-base "$full" "origin/$BASE" 2>/dev/null) &&
-      git -C "$2" $names "$mb" "$1" > "$TXROOT/ui-own" 2>/dev/null &&
-      git -C "$2" $names "origin/$BASE" "$1" > "$TXROOT/ui-vs-base" 2>/dev/null &&
-      git -C "$2" $names "$seen" "$full" > "$TXROOT/ui-seen" 2>/dev/null; then
+    git -C "$2" $names "$full" "$1" -- > "$TXROOT/ui-now.z" 2>/dev/null || continue
+    files=$(LC_ALL=C tr "\n\000$from" "\001\n$to" < "$TXROOT/ui-now.z") || continue
+    if mb=$(git -C "$2" merge-base "$1" "$base" 2>/dev/null) && seen=$(git -C "$2" merge-base "$full" "$base" 2>/dev/null) &&
+      git -C "$2" $names "$mb" "$1" -- > "$TXROOT/ui-own.z" 2>/dev/null &&
+      git -C "$2" $names "$base" "$1" -- > "$TXROOT/ui-vs-base.z" 2>/dev/null &&
+      git -C "$2" $names "$seen" "$full" -- > "$TXROOT/ui-seen.z" 2>/dev/null; then
+      for f in ui-own ui-vs-base ui-seen; do LC_ALL=C tr "\n\000$from" "\001\n$to" < "$TXROOT/$f.z" > "$TXROOT/$f" || continue 2; done
       files=$(printf '%s\n' "$files" | awk 'f == 1 { own[$0] = 1; next } f == 2 { vs[$0] = 1; next } f == 3 { seen[$0] = 1; next }
         ($0 in seen) || (($0 in own) && ($0 in vs))' f=1 "$TXROOT/ui-own" f=2 "$TXROOT/ui-vs-base" f=3 "$TXROOT/ui-seen" f=4 -) || continue
     fi
     [ -n "$files" ] || return 0
-    case "$nl$files" in *"$nl\""*) continue;; esac  # a name Git still quotes cannot be compared with UI-Paths
     normalize_paths "$files" > "$TXROOT/ui-changed" 2>/dev/null || continue
-    overlaps "$TXROOT/ui-changed" "$TXROOT/ui-paths" || return 0
+    cut -f 1 "$TXROOT/ui-paths" | LC_ALL=C tr "$from" "$to" > "$TXROOT/ui-whole" || continue
+    # Inside a UI path, or a parent of one (a submodule); a failing awk (2) is no "outside".
+    awk 'f == 1 { ui[++n] = $0; next }
+      { p = $0; cutat = index(p, "\001"); if (cutat) p = substr(p, 1, cutat - 1)
+        for (i = 1; i <= n; i++) if (ui[i] == "." || p == ui[i] || index(p, ui[i] "/") == 1 || (!cutat && index(ui[i], p "/") == 1)) { hit = 1; exit } }
+      END { exit hit }' f=1 "$TXROOT/ui-whole" f=2 "$TXROOT/ui-changed" && return 0
   done
   return 1
 }
@@ -118,7 +131,7 @@ critic_covers_tip() {
 test_gate() { # $1 tip, $2 worktree
   local range= findings= policy= f= names= missing= red= sha= reason= ttype=
   [ -d "$2" ] || return 0
-  range="origin/$BASE...$1"
+  range="refs/remotes/${REMOTE:-origin}/$BASE...$1"  # the full ref: a local branch or a tag may be called origin/main (UAK-482)
   tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2>/dev/null
   if grep -q '^FAIL' "$TXROOT/tf-findings"; then
     if [ -f "$TX/backlog/TEST-CHANGES.md" ] && grep -q "^- $ID |" "$TX/backlog/TEST-CHANGES.md"; then
