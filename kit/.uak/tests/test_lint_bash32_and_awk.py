@@ -390,6 +390,8 @@ def what_is_not_run_is_named_and_size_alone_is_no_failure(r):
     expect(len(left(text, "test_three")) == 1 and "900 s" in left(text, "test_three")[0], "a test that does not fit in --limit is named, with the limit: " + text)
     last = text.strip().splitlines()[-1]
     expect("1 passed" in last and "2 not run" in last, "the last line counts what was not run: " + text)
+    rc, seen, text = a.run("--base", "main", "--limit", "1067")
+    expect(rc == 0 and sorted(seen) == ["test_one"] and len(left(text, "test_three")) == 1, "800 s fit in 800, and not after the second of another test: rc %d %s" % (rc, text))
     # Too long for the run although the branch edits it: said the same way, and never as a pass or as nothing to run.
     r.g(a.repo, "checkout", "-q", "-b", "long", "main")
     script(a.tests / "test_three.py", "raise SystemExit(1)  # edited\n")
