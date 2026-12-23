@@ -1629,10 +1629,11 @@ def a_long_command_is_answered_in_time(r):
         for name, cmd in (_LATE[:1] if WINDOWS else _LATE):
             try:
                 ask(r, base, d, cmd, path, timeout=LATE_SECONDS)
-                a, _ = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
-            except subprocess.TimeoutExpired:
+            except subprocess.TimeoutExpired:   # (the guard without this rule; the one with it has no way out)
                 a = rule_alone(cmd, path, name)
                 alone += 1
+            else:
+                a, _ = timed(guard_path(r), cmd, path, name, LATE_SECONDS, 3.5)
             n += 1
             if verdict(*a) != "block" or not (LATE_SAYS in a[2] or SAYS_CREDENTIAL in a[2]):
                 bad.append("%s (%s): %s, want refused (the credential, or the deadline): %r" % (
@@ -1653,7 +1654,8 @@ def the_awk_fills_no_array_inside_a_call(r):
     own = set(re.findall(r"^    function (\w+)[(]", text, re.M))
     expect({"envopt", "envtext", "join"} <= own, "the functions of the awk program are not found: %r" % sorted(own))
     bad, n = [], 0
-    for i, line in enumerate(text.splitlines(), 1):
+    # (a call that goes on after a comma or an open parenthesis at the end of a line is read as one line)
+    for line in re.sub(r"([,(])[ \t]*\n[ \t]*", r"\1 ", text).splitlines():
         if "split(" not in line:
             continue
         calls = []
@@ -1664,7 +1666,7 @@ def the_awk_fills_no_array_inside_a_call(r):
             if m.group(1) == "split":
                 n += 1
                 if own & set(calls):
-                    bad.append("line %d: %s" % (i, line.strip()[:160]))
+                    bad.append(line.strip()[:160])
             calls.append(m.group(1))
     expect(n >= 10, "%d calls of split read, want 10 or more" % n)
     expect(not bad, "an array is filled inside a call:\n" + NL.join(bad))
