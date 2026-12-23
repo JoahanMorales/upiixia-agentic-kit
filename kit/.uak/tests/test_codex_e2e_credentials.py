@@ -353,10 +353,11 @@ def a_variable_that_holds_a_name_is_told_from_one_that_does_not(r):
                                  ({"alicesmith"}, ("ALICENOTES", "SMITH_X"), ("GH_TOKEN",)),
                                  ({"JoSmith"}, ("JO_NOTES", "joSmithKey"), ("JOIN_X",)),
                                  ({"ana.perez"}, ("ANAKEY", "PEREZ_X"), ("GH_TOKEN",)),
+                                 ({"a1b2c3"}, ("MY_A1B2C3_DIR",), ("GH_TOKEN",)),
                                  ({"tester"}, ("TEST_KEY",), ("GH_TOKEN",))):
         wrong = [v for v in hidden if not step.variable_holds_name(v, names)] + [v for v in shown if step.variable_holds_name(v, names)]
         expect(not wrong, "%s: judged wrong: %s" % (sorted(names), wrong))
-    return "6 logins"
+    return "7 logins"
 
 
 def the_callers_variables_are_not_read_through_proc(r):
