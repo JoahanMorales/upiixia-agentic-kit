@@ -160,6 +160,12 @@ def a_redaction_across_the_cut_still_holds(ctx):
         if ours:
             wrong.append("a secret at %d: %r" % (at, ours[:80]))
     expect(not wrong, "%d of %d: %s" % (len(wrong), len(rows) + 3, "; ".join(wrong[:8])))
+    # A home folder that ends as it begins: moved to before one copy, the cut lies inside the copy that overlaps it.
+    folder = "/srv/dos"
+    twice = [("overlapping homes cut at %d" % at, "E: " + " " * (CUT - 3 - at) + " ".join([folder] * 3) + "/x")
+             for at in range(1, 27)]
+    wrong = compare_cut(ctx, twice, home=folder + " " + folder)
+    expect(not wrong, "; ".join(wrong[:8]))
     # 4 KB of short addresses leave less than 220 characters or main's own text.
     many = [("addresses", (ADDRESS + " ") * 200), ("addresses, one per line", (ADDRESS + "\n") * 200),
             ("no space at all", "z" * 9000), ("one address and no space", "z" * 9000 + "@" + "a.mx")]
