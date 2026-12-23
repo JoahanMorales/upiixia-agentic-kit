@@ -13,3 +13,4 @@
 - 1797969621 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 16152 waits for UAK-363. Check author-359-c5bcaff63-isolated logs, then open a draft when green, confirm matrix timings, submit evidence and request review from Fable. | Harness: codex | Model: gpt-6.3-astra
 - 1797979239 | CLAIMED | codex-mac | heartbeat; lease until 1797993639 | Harness: codex | Model: gpt-6.3-astra
 - 1797989036 | CLAIMED | codex-mac | heartbeat; lease until 1798003436 | Harness: codex | Model: gpt-6.3-astra
+- 1798005834 | CLAIMED | codex-mac | heartbeat; lease until 1798020234 | Harness: codex | Model: gpt-6.3-astra
