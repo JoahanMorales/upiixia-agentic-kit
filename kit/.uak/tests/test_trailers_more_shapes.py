@@ -17,6 +17,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -903,6 +904,89 @@ def the_budget_is_one_for_the_whole_text(r):
     return "%d lines within and after the budget, folds, decorated lines, 9,000 plain lines, four pushes" % (2 * k)
 
 
+def a_tag_of_megabytes_costs_no_more_than_its_text(r):
+    """The message of a tag goes from git to awk through a pipe: held in a variable of bash, 5 MB of letters beyond ASCII
+    took seconds. Main's push reads no tag, so the measure is main's program on the same text: at most 1 s of CPU more."""
+    repo, _ = project(r, "big-tags")
+    main_awk = put(r.scratch / "main-text.awk", MAIN_AWK)
+    mb = 1 if os.name == "nt" else 5                            # Git Bash reads the clock, not the CPU: a smaller text there
+    prose = "Por qu\u00e9: la revisi\u00f3n ley\u00f3 la se\u00f1al \u2014 \u00e1rbol, ni\u00f1o, coraz\u00f3n, \u00bfs\u00ed?\n".encode("utf-8")
+    texts = {"prose with letters beyond ASCII": prose, "mixed identities": (K + "a\u0425>" * 250 + "\n").encode("utf-8"),
+             "lines of invalid UTF-8": b"\xff\xfe\xc3( a line \x80\x80 of bytes \xe2\x28\xa1 that no text holds\n"}
+    said, slow = [], []
+    people = copy.copy(r)                                       # the locale of a person's shell: bash counts characters there
+    people.env = dict(r.env, LC_ALL="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8")
+    for i, (name, line) in enumerate(texts.items()):
+        body = b"release\n\n" + line * (mb * 1000000 // len(line)) + b"\n" + AI.encode() + b"\n"
+        path = put(r.scratch / "msgs" / "big.txt", body)
+        tag(r, repo, "big%d" % i, body)
+        ref = "refs/tags/big%d" % i
+        lines = ("%s %s %s %s\n" % (ref, head(r, repo, ref), ref, "0" * 40)).encode()
+        for attempt in (0, 1):
+            _, _, _, main_took = cpu(people, [r.bash, "-c", OLD + ' < "$3"', "_", main_awk, "text", path], repo)
+            rc, out, err, took = cpu(people, [r.bash, repo / ".uak/githooks/pre-push", "origin", "x"], repo, lines)
+            expect(rc is None or (rc == 1 and "tag big%d line " % i in err and AI in err), "%s: rc %s %s" % (name, rc, err[-400:]))
+            if took <= main_took + 1:
+                break
+        said.append("%s %.2f (main's program %.2f)" % (name, took, main_took))
+        if took > main_took + 1:
+            slow.append(said[-1])
+    expect(not slow, "over 1 s more than main's program: " + ", ".join(slow))
+    return "%d MB each: %s" % (mb, ", ".join(said))
+
+
+def every_kind_of_tag_is_read_through_the_pipe(r):
+    """Tags whose object is unusual: refused or passed by their own message, at any depth, and unreadable when git cannot
+    give the message. A stub git fails for `cat-file tag` alone, before it says anything or after half of it."""
+    repo, _ = project(r, "odd-tags")
+    base = head(r, repo)
+    zero = "0" * 40
+    blob = r.g(repo, "rev-parse", "HEAD:.uak/TASKS.md").stdout.strip()
+
+    def made(name, target, kind, message):
+        """A tag object with exactly this message (git tag would clean it), as git mktag stores it."""
+        data = ("object %s\ntype %s\ntag %s\ntagger Ana <ana@example.com> 1700000000 +0000\n\n" % (target, kind, name)).encode() + message
+        out = subprocess.run([r.git, "hash-object", "-t", "tag", "-w", "--stdin"], cwd=repo, env=r.env, input=data, check=True, capture_output=True)
+        sha = out.stdout.decode().strip()
+        r.g(repo, "update-ref", "refs/tags/" + name, sha)
+        return sha
+
+    ai, sig = AI.encode(), b"-----BEGIN PGP SIGNATURE-----\n\niQEzBAABCAAdFiEE\n-----END PGP SIGNATURE-----\n"
+    tree = r.g(repo, "rev-parse", "HEAD^{tree}").stdout.strip()
+    rows = [("commit-no", made("commit-no", base, "commit", b"t\n\n" + ai + b"\n"), 3), ("empty", made("empty", base, "commit", b""), 0),
+            ("tree-no", made("tree-no", tree, "tree", b"t\n\n" + ai), 3), ("tree-ok", made("tree-ok", tree, "tree", b"t\n"), 0),
+            ("blob-no", made("blob-no", blob, "blob", b"t\n\n" + ai + b"\n"), 3), ("blob-ok", made("blob-ok", blob, "blob", b"t\n"), 0),
+            ("signed-no", made("signed-no", base, "commit", b"t\n\n" + ai + b"\n" + sig), 3), ("signed-ok", made("signed-ok", base, "commit", b"t\n" + sig), 0),
+            ("crlf-no", made("crlf-no", base, "commit", b"t\r\n\r\n" + ai + b"\r\n"), 3), ("first-no", made("first-no", base, "commit", ai), 1),
+            ("bytes-no", made("bytes-no", base, "commit", b"\xff\xfe\n\xc3(\n" + ai + b"\n"), 3)]
+    inner = rows[0][1]
+    for depth in range(2, 7):
+        name = "deep%d" % depth
+        inner = made(name, inner, "tag", b"clean\n")
+        rows.append((name, inner, 3 if depth <= 5 else 0))      # five tags are read, the line is in the innermost
+    rows += [("lone-tree", tree, 0), ("lone-blob", blob, 0), ("light", base, 0)]
+    for name, sha, line in rows:
+        ref = "refs/tags/" + name
+        out = raw(r, [r.bash, lib(r), "pre-push"], repo, stdin=("%s %s %s %s\n" % (ref, sha, ref, zero)).encode())
+        said = out.stderr.decode("utf-8", "replace")
+        expect(out.returncode == (1 if line else 0) and (not line or "  tag %s line %d: %s\n" % (name, line, AI) in said), "%s: rc %d %s" % (name, out.returncode, said[-400:]))
+        expect(line or not said, "%s: nothing is said: %s" % (name, said[-400:]))
+    if os.name == "nt":
+        return "%d tags; no stub git on Windows" % len(rows)
+    d = r.scratch / "bad-git"
+    d.mkdir()
+    (d / "git").write_text('#!/bin/sh\nif [ "$1 $2" = "cat-file tag" ]; then\n  [ -z "$HALF" ] || "%s" "$@" | head -n 6\n  exit 128\nfi\nexec "%s" "$@"\n' % (r.git, r.git), encoding="utf-8")
+    (d / "git").chmod(0o755)
+    for name, sha in (("empty", rows[1][1]), ("commit-no", rows[0][1]), ("deep3", rows[12][1])):
+        for half in ("", "1"):
+            ref = "refs/tags/" + name
+            env = {"PATH": str(d) + os.pathsep + r.env["PATH"], "HALF": half, "UAK_KEEP_AI_LINE": "1"}
+            out = raw(r, [r.bash, lib(r), "pre-push"], repo, env=env, stdin=("%s %s %s %s\n" % (ref, sha, ref, zero)).encode())
+            said = out.stderr.decode("utf-8", "replace")
+            expect(out.returncode == 1 and "could not be read" in said and ref + " (the tag's own message): git ended with status 128" in said, "git fails (%s, half %r): rc %d %s" % (name, half, out.returncode, said[-400:]))
+    return "%d tags; a git that fails on the message" % len(rows)
+
+
 def a_piece_is_cut_and_collapsed_before_main_reads_it(r):
     """What a new reading hands to main's functions: 1,024 bytes at most, runs of mixed punctuation collapsed first. A
     longer piece gets main's answer; no person becomes a tool by a run that is collapsed."""
@@ -1247,6 +1331,7 @@ TESTS = [an_emoji_before_the_tool_is_read, a_continued_trailer_is_read, a_second
          a_person_at_a_tool_domain_is_refused_as_on_main, a_sentence_after_generated_is_refused_as_on_main, nothing_main_refuses_passes,
          a_long_line_costs_no_more_than_on_main, a_whole_text_costs_no_more_than_on_main,
          the_budget_is_one_for_the_whole_text,
+         a_tag_of_megabytes_costs_no_more_than_its_text, every_kind_of_tag_is_read_through_the_pipe,
          a_piece_is_cut_and_collapsed_before_main_reads_it, an_awk_that_fails_refuses, a_refused_push_names_every_commit, a_mention_is_not_the_line, an_annotated_tag_message_is_read,
          the_shapes_are_read_wherever_a_message_is_written, the_guard_reads_the_same_shapes, a_long_push_starts_no_more_processes]
 
