@@ -329,6 +329,9 @@ def a_sign_in_the_sessions_cannot_reach_stops_before_them(r):
         run = Run(r, "login-" + login, False, login=login)
         expect(run.rc != 0 and not run.sessions(), "%s: no session starts, exit %s, sessions %s:\n%s" % (login, run.rc, run.sessions(), run.out[-1500:]))
         expect(said in run.out and unsaid not in run.out, "%s: the way out that works is said, %r: %s" % (login, said, run.out[-1500:]))
+        if login == "keyring":  # the key is usually there already, and Codex refuses a file that has it twice
+            for words in ("if the line is already there, change its value", "not encrypted", "put the old value back"):
+                expect(words in run.out, "the sentence says %r: %s" % (words, run.out[-1500:]))
         steps = {x["name"]: x for x in json.loads(run.results()[0].read_text(encoding="utf-8"))["steps"]}
         expect(steps["login_status"]["result"] == "fail" and reason in json.dumps(steps["login_status"]),
                "%s: the reason is recorded: %s" % (login, steps["login_status"]))
@@ -353,11 +356,13 @@ def a_variable_that_holds_a_name_is_told_from_one_that_does_not(r):
                                  ({"alicesmith"}, ("ALICENOTES", "SMITH_X"), ("GH_TOKEN",)),
                                  ({"JoSmith"}, ("JO_NOTES", "joSmithKey"), ("JOIN_X",)),
                                  ({"ana.perez"}, ("ANAKEY", "MYANA", "PEREZ_X"), ("GH_TOKEN",)),
+                                 ({"Jos\u00e9 P\u00e9rez"}, ("JOSE_X", "MYPEREZDIR"), ("GH_TOKEN",)),
+                                 ({"\u00c1l1"}, ("MY_AL1_DIR",), ("GH_TOKEN",)),
                                  ({"a1b2c3"}, ("MY_A1B2C3_DIR",), ("GH_TOKEN",)),
                                  ({"tester"}, ("TEST_KEY", "test_key"), ("GH_TOKEN",))):
         wrong = [v for v in hidden if not step.variable_holds_name(v, names)] + [v for v in shown if step.variable_holds_name(v, names)]
         expect(not wrong, "%s: judged wrong: %s" % (sorted(names), wrong))
-    return "7 logins"
+    return "9 logins"
 
 
 def the_callers_variables_are_not_read_through_proc(r):
@@ -468,14 +473,19 @@ def a_capitalised_first_name_is_cut(r):
                               ({"forrest"}, "work for For", ["work", "for"]),
                               ({"notari"}, "Not done, not yet", ["done", "not", "yet"]),
                               ({"tester"}, "the test of Tester and Test", ["the", "test", "of", "and"]),
+                              # Accents do not tell two names apart, whole (\u00e9) or as a letter and its mark (e\u0301).
+                              ({"Jos\u00e9 P\u00e9rez"}, "Jose Perez and Jos\u00e9 agree", ["and", "agree"]),
+                              ({"Jose\u0301 Pe\u0301rez"}, "Jose Perez and jose agree", ["and", "agree"]),
+                              ({"joseperez"}, "Jos\u00e9 and P\u00e9rez agree", ["and", "agree"]),
                               ({"and.smith"}, "this and Smith", ["this"]),
                               ({"theo"}, "The work of Theo", ["The", "work", "of"])):
         words, dropped = step.clean_words(text, names)
         expect(words == kept, "%s: %r should leave %s, it leaves %s" % (sorted(names), text, kept, words))
         expect(dropped == len(text.split()) - len(kept), "%s: what was cut is counted: %d" % (sorted(names), dropped))
+    expect(step.name_judge({"joseperez"})("Jos\u00e9") and step.name_judge({"Jos\u00e9"})("jose"), "accents are left out on both sides")
     words = str(run_of(r, True).facts().get("author.last_message"))
     expect(words == "finished/the/work/with/and/agreed", "the author's last message in the result: %s" % words)
-    return "17 cases and a run"
+    return "20 cases and a run"
 
 
 TESTS = [the_session_gets_no_planted_secret, the_session_finds_no_login_keyring, the_callers_variables_are_not_read_through_proc,
