@@ -24,6 +24,7 @@
 # THE TEXT is read from the hook's payload (GR_RAW writes a new line and the letters \ and n alike). A payload that does
 # not give GR_RAW again: read both ways, nothing taken out.
 # TIME: linear. Over 131,072 characters, or past 3 s of the guard's run (the hook's 5 s let it run unread), it refuses.
+#    (Only from where this rule starts: check_bash reads first, and on bash 3.2 some long texts keep it longer than that.)
 # The functions read the locals of gr_credential_paths_full (dynamic scope); called any other way they fail.
 # $1 a path under a home folder → gr_why when it names a place of the list.
 gr_cp_rest() {
@@ -374,10 +375,11 @@ gr_cp_read() {
       }
       envopt(A, NW, p)
     }
-    function envtext(s,   r, t, A) {
+    function envtext(s,   r, t, A, n) {
       if (ENVS) for (r = 1; r <= 3; r += 2) {
         t = reading(s, r); gsub(/[\n;&|()>`]+/, " ; ", t)
-        envopt(A, split(t, A, /[ \t\r]+/), tolower(t) ~ /(^|[^a-z0-9_.-])(git|gh|curl|wget)([.]exe)?([^a-z0-9_-]|$)/ ? "any" : "")
+        n = split(t, A, /[ \t\r]+/)   # (not inside the call: the awk of macOS hands on a name that is no array yet as an empty one)
+        envopt(A, n, tolower(t) ~ /(^|[^a-z0-9_.-])(git|gh|curl|wget)([.]exe)?([^a-z0-9_-]|$)/ ? "any" : "")
       }
     }
     # .env given to an option of p, or after an @, in the words A[1..n]? With p "any" any word of the piece after the option.
