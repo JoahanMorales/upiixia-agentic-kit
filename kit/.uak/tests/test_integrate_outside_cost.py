@@ -79,7 +79,9 @@ done < "$CASES" > "$ANSWERS"
 # A stand-in: counts its call, then runs the real tool, or on call number UAK_BREAK_AT of the tool UAK_BREAK (whose arguments
 # hold UAK_BREAK_ARG) dies at once with nothing said ("die"), says the first bytes and is killed ("cut"), or says the first
 # bytes and ends well ("short": a tool that does not report a failed write). "text" is for awk alone: it reads both its files as
-# the awk of Git for Windows does, without the carriage return that ends a line.
+# the awk of Git for Windows does, without the carriage return that ends a line. "locale" is for sort alone: unless LC_ALL is C it
+# writes the byte \xe9 that is no UTF-8 as the two bytes of that letter, as the sort of macOS does, and loses the second of two
+# names that weigh the same, as the one of glibc does with two Korean syllables.
 SHIM = r'''#!/usr/bin/env bash
 echo x >> "$COUNTS/@TOOL@"
 case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
@@ -91,6 +93,11 @@ case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
       if [ "$UAK_BREAK_HOW" = text ]; then
         sed $'s/\r$//' "$RM_TWIN" > "$RM_TWIN.text"; export RM_TWIN="$RM_TWIN.text"
         sed $'s/\r$//' | "@REAL@" "$@"; exit $?
+      fi
+      if [ "$UAK_BREAK_HOW" = locale ]; then
+        [ "${LC_ALL:-}" != C ] || exec "@REAL@" "$@"
+        export LC_ALL=C; set -o pipefail
+        "@REAL@" "$@" | tr '\000' '\n' | sed $'s/\xe9\\([^\x80-\xbf]\\)/\xc3\xa9\\1/g\n/^\xed\x95\x9c/d' | tr '\n' '\000'; exit $?
       fi
       "@REAL@" "$@" | head -c 5
       [ "$UAK_BREAK_HOW" != short ] || exit 0
@@ -174,9 +181,9 @@ class Repo:
                         'cat "$t.n" > "$t" && rm "$t.n" && chmod +x "$t" || exit 1; done', "_", d.as_posix(), *TOOLS])
         return self.r.run([self.r.bash, "-c", 'cd "$1" && pwd', "_", d.as_posix()]).stdout.strip()
 
-    def ask(self, cases, shims=False, txroot=None, breaks=None, seconds=180 if WINDOWS else 90):
+    def ask(self, cases, shims=False, txroot=None, breaks=None, seconds=180 if WINDOWS else 90, locale=None):
         """cases: (which, tip mark, base mark, task-base sha or "-"); the answers as (rc, proof, reason bytes).
-        breaks: for each case (tool, argument, call number, "die", "cut", "short" or "text"); self.reached then says how many calls matched."""
+        breaks: for each case (tool, argument, call number, "die", "cut", "short", "text" or "locale"); self.reached then says how many calls matched."""
         side = self.side
         counts = side / "counts"
         counts.mkdir(exist_ok=True)
@@ -191,6 +198,8 @@ class Repo:
         full = {"LIB": (self.r.package / ".uak/bin/lib").as_posix(), "OLD_FN": (side / "old.sh").as_posix(), "TX": self.dir.as_posix(),
                 "TXROOT": root.as_posix(), "CASES": (side / "cases").as_posix(), "ANSWERS": (side / "answers").as_posix(),
                 "COUNTS": counts.as_posix(), "SHIMS": self.shims() if shims else ""}
+        if locale:
+            full["LC_ALL"] = locale
         code, said = bounded([self.r.bash, (side / "driver.sh").as_posix()], dict(self.r.env, **full), seconds)
         parts = (side / "answers").read_bytes().split(b"\0")[:-1]
         expect(code == 0 and len(parts) == 4 * len(cases), "the driver: rc %d, %d answers of %d: %s"
@@ -438,6 +447,34 @@ def names_one_byte_apart_never_meet(r):
     return "%d rows, each with two awks" % len(want)
 
 
+def the_locale_changes_no_name(r):
+    """macOS, run 51372180707: sort wrote `latin\\xe9.txt` back as UTF-8. That name is on neither side, and absent on both is a
+    match: a false yes. And `sort -u` keeps one of two names that weigh the same: with glibc and en_US.UTF-8, one of the two Korean
+    ones. Every row runs with this machine's sort in that locale (C where it is not installed) and with a sort that does both."""
+    latin, utf, geul, han = b"latin\xe9.txt", "latin\u00e9.txt".encode(), "\uae00.txt".encode(), "\ud55c.txt".encode()
+    repo, cases, want = Repo(r, "locale"), [], []
+    root = repo.commit(START)
+    for own, there, answer in (((latin,), (latin,), 1), ((latin,), (), latin), ((latin,), (utf,), latin), ((latin, utf), (utf,), latin),
+                               ((geul, han), (geul, han), 2), ((geul, han), (geul,), han), ((geul, han), (han,), geul)):
+        tip = repo.commit({**START, **{n: (FILE, b"mine\n") for n in own}}, root)
+        base = repo.commit({**START, **{n: (FILE, b"mine\n") for n in there}, b"unrelated": (FILE, b"u\n")}, root)
+        cases.append((NEW_FN, tip, base, "-"))
+        want.append((own, there, answer))
+    repo.write()
+    bad = []
+    for how in ("this sort", "a sort that follows the locale"):
+        stand_in = how != "this sort"
+        got = repo.ask(cases, shims=stand_in, breaks=[("sort", "", 1, "locale")] * len(cases) if stand_in else None, locale="en_US.UTF-8")
+        expect(not stand_in or repo.reached == [1] * len(cases), "the stand-in for sort ran in each row: %s" % repo.reached)
+        for (own, there, answer), g in zip(want, got):
+            right = g == (0, "outside:content:%d" % answer, b"") if isinstance(answer, int) else (
+                g[0] == 1 and g[1] == "" and g[2].startswith(answer + b" is not on main as the task branch has it: "))
+            if not right:
+                bad.append("%s, own %r, on the base %r: %r" % (how, own, there, g))
+    expect(not bad, "%d of %d:\n%s" % (len(bad), 2 * len(want), "\n".join(bad)))
+    return "%d rows, each with two sorts" % len(want)
+
+
 def one_answer(r, name, tip_tree, base_tree, middle=None):
     repo = Repo(r, name)
     root = repo.commit(START)
@@ -657,7 +694,7 @@ def a_rewritten_base_is_recorded_end_to_end(r):
 
 
 TESTS = [outside_check_starts_a_fixed_number_of_git_processes, generated_squashes_get_the_answer_of_the_old_loop, odd_path_names_are_compared,
-         names_one_byte_apart_never_meet, a_mode_change_is_not_on_the_base, a_path_absent_on_both_sides_matches, a_failure_of_git_or_a_tool_is_a_no_with_its_reason,
+         names_one_byte_apart_never_meet, the_locale_changes_no_name, a_mode_change_is_not_on_the_base, a_path_absent_on_both_sides_matches, a_failure_of_git_or_a_tool_is_a_no_with_its_reason,
          a_missing_object_or_a_shallow_clone_is_a_no, a_full_disk_is_a_no,
          a_task_base_that_is_gone_counts_as_none, a_rewritten_base_is_recorded_end_to_end]
 
