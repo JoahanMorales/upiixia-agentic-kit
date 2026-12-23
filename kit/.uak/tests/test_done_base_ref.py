@@ -102,7 +102,8 @@ def the_remote_is_the_configured_one(r):
     return "team"
 
 
-# The two functions alone, with REMOTE and BASE as uak sets them. $5: UI-Paths, $6: BASE, $7: REMOTE.
+# The two functions alone, with REMOTE and BASE as uak sets them. $5: UI-Paths, $6: BASE, $7: REMOTE, $8: a tool whose
+# call number $9 of the critic check fails (LATE is printed when it is not called that often).
 SCRIPT = r'''
 set -u; set -o pipefail; export LC_ALL=C
 . "$1/backlog.sh"; . "$1/tests.sh"; . "$1/done.sh"
@@ -113,16 +114,26 @@ say() { printf '%s\n' "$*"; }
 conflict() { printf 'GATE %s\n' "$UAK_CODE"; exit 0; }
 normalize_paths "$5" > "$TXROOT/ui-paths" || exit 9
 tip=$(git -C "$3" rev-parse HEAD)
+if [ -n "$8" ]; then
+  : > "$2/calls"; BREAK_AT=$9
+  broken() { # TOOL ARGS
+    echo x >> "$TXROOT/calls"
+    [ "$(($(wc -l < "$TXROOT/calls")))" -ne "$BREAK_AT" ] || return 2
+    command "$@"
+  }
+  eval "$8() { broken $8 \"\$@\"; }"
+fi
 if critic_covers_tip "$tip" "$3" "$4"; then echo VALID; else echo STALE; fi
+if [ -n "$8" ]; then [ "$(($(wc -l < "$2/calls")))" -ge "$9" ] || echo LATE; exit 0; fi
 ( test_gate "$tip" "$3"; echo "GATE ok" )
 '''
 
 
-def ask(x, ui="src/", base="main", remote="origin"):
+def ask(x, ui="src/", base="main", remote="origin", tool="", call=0):
     """(VALID or STALE, the test gate's answer)"""
     lib = (x.r.package / ".uak/bin/lib").as_posix()
-    out = x.r.run([x.r.bash, "-c", SCRIPT, "x", lib, x.tx.as_posix(), x.wt.as_posix(), x.critic.as_posix(), ui, base, remote],
-                  cwd=x.wt, allowed=None).stdout.split("\n")
+    out = x.r.run([x.r.bash, "-c", SCRIPT, "x", lib, x.tx.as_posix(), x.wt.as_posix(), x.critic.as_posix(), ui, base, remote,
+                   tool, str(call)], cwd=x.wt, allowed=None).stdout.split("\n")
     return out[0], (out[1] if len(out) > 1 else "").replace("GATE ", "")
 
 
@@ -156,6 +167,41 @@ def changed_names_are_compared_whole(r):
     return "%d names%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_NAMES) if WINDOWS else "")
 
 
+def the_kinds_of_ui_path_keep_their_meaning(r):
+    wrong = []
+    x = Repo(r, "kinds")
+    for ui, name, want in [(".", "docs/a.md", "STALE"), ("css/a.css#block:top", "css/a.css", "STALE"),
+                           ("css/a.css#block:top", "css/b.css", "VALID"), ("lib/ui/", "lib", "STALE"),  # lib: as a submodule
+                           ("lib/ui/", "li", "VALID"), ("web/*.tsx", "web/z.txt", "STALE")]:
+        x.commit(name, ui + "\n", "one file")
+        got = ask(x, ui)[0]
+        if got != want:
+            wrong.append("UI-Paths %s, %s: %s, want %s" % (ui, name, got or "(nothing)", want))
+        x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
+    expect(not wrong, "Expected: UI paths as before; got " + "; ".join(wrong))
+    return "6 kinds"
+
+
+def a_failing_tool_never_keeps_the_critique(r):
+    """The critique holds here only because the base is read: whichever single call fails, the answer is STALE."""
+    x = Repo(r, "broken")
+    plain_merge(x)
+    x.commit("docs/a.md", "note\n", "a note")
+    expect(ask(x)[0] == "VALID", "Expected: VALID with every tool working")
+    wrong, total = [], 0
+    for tool in ("git", "tr", "cut", "awk"):
+        for call in range(1, 30):
+            got = ask(x, tool=tool, call=call)
+            if got[1] == "LATE":
+                break
+            total += 1
+            if got[0] != "STALE":
+                wrong.append("%s call %d: %s" % (tool, call, got[0] or "(nothing)"))
+    expect(total > 8, "Expected: more than 8 calls to break; got %d" % total)
+    expect(not wrong, "Expected: STALE when a tool fails; got " + "; ".join(wrong))
+    return "%d calls" % total
+
+
 def on_ref(x, ref):
     """The base's commit is known only by `ref`."""
     x.g("update-ref", ref, "refs/remotes/origin/main")
@@ -185,6 +231,7 @@ def the_base_is_the_full_remote_ref(r):
     row("a tag origin/main at the tip", good, lambda x, old: x.g("update-ref", "refs/tags/origin/main", "HEAD"))
     row("a remote named upstream", good, lambda x, old: on_ref(x, "refs/remotes/upstream/main"), remote="upstream")
     row("a base with a slash", good, lambda x, old: on_ref(x, "refs/remotes/origin/release/1.x"), base="release/1.x")
+    row("a file named like the ref", good, lambda x, old: x.commit("refs/remotes/origin/main", "x\n", "a file"))
     row("no remote ref", blind, lambda x, old: x.g("update-ref", "-d", "refs/remotes/origin/main"))
     row("no remote ref, a local branch origin/main", blind, lambda x, old: on_ref(x, "refs/heads/origin/main"))
     expect(not wrong, "Expected: the base read from the remote's ref; got " + "; ".join(wrong))
@@ -193,7 +240,7 @@ def the_base_is_the_full_remote_ref(r):
 
 TESTS = [a_local_branch_named_like_the_remote_changes_nothing, a_quoted_name_outside_the_ui_keeps_the_critique,
          a_ui_name_with_a_space_still_invalidates_it, the_remote_is_the_configured_one, changed_names_are_compared_whole,
-         the_base_is_the_full_remote_ref]
+         the_kinds_of_ui_path_keep_their_meaning, a_failing_tool_never_keeps_the_critique, the_base_is_the_full_remote_ref]
 
 
 def main():
