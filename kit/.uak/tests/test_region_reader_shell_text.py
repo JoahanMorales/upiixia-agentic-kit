@@ -7,8 +7,8 @@
                                           whole command, and a change in its last lines is its holder's at the hand-in
   a_case_pattern_word_is_not_a_command    `a|if)` opens no block: what follows the case is read at the top of the file
   text_that_looks_like_a_function_is_none a head inside quotes or a here-document is no region
-  a_walk_that_loses_its_way_reads_as_before  a quote, a bracket or a here-document never closed: the ends of before, by
-                                          number, never the end of the file
+  a_walk_that_loses_its_way_reads_as_before  a quote, a bracket or a here-document never closed, or a quote that another
+                                          function closes: the ends of before, by number, never the end of the file
   the_kits_own_functions_end_where_bash_ends_them  every shell file of the repository: a function's lines are one whole
                                           command to bash, or its body stands in plain code at the function's column
 
@@ -57,6 +57,7 @@ ROWS = {
     "a-brace-in-an-expansion-in-quotes": ("f() {\n  x=\"${y:-'\"}'}\n}\n\"\n  e\n}\n", 6),
     "a-case-in-a-substitution": ("f() {\n  x=$(case $y in a) b;; (c|d) e;; esac\n)\n  z\n}\n", 5),
     "a-case-pattern-with-brackets": ("f() {\n  case $y in\n    a|if|'(') b;;\n    @(c|do)) d;&\n    \\)) e;;\n  esac\n  x=$(a\n)\n}\n", 9),
+    "a-dollar-or-a-quote-as-the-subject": ("f() {\n  x=$(case $- in *C*) a;; esac; case \\in in *) b;; esac; case $((1)) in 1) c;; esac\n)\n}\n", 4),
     "the-word-in-as-the-subject": ("f() {\n  x=$(case in in in) a;; esac\n)\n}\n", 4),
     "a-regular-expression": ("f() {\n  [[ $a =~ ^(\"(\"|b)\\($ && $b != '\n}\n' ]] || c\n  d\n}\n", 6),
     "arithmetic-with-a-shift": ("f() {\n  ((x = 1 << n)); y=$((1<<n)) z=$((16#ff))\n  for ((i=0; i<<n; i++)); do a; done\n}\nn\n", 4),
@@ -74,6 +75,7 @@ ROWS = {
     "a-here-document-after-an-open-quote": ("f() {\n  a <<EOF 'x\n}\n'\n}\nEOF\n  b\n}\n", 8),
     "a-continued-line-before-the-delimiter": ("f() {\n  a <<EOF\nb\\\nEOF\n}\nEOF\n  c\n}\n", 8),
     "one-line": ("f() { a '}' \"{\"; }\n", 1),
+    "a-loop-without-in": ("f() {\n  x=$(for w do case $w in a) b;; esac; done; for if in a; do b; done\n)\n}\n", 4),
     "brace-on-its-own-line": ("f()\n{\n  a '\n}\n'\n}\n", 6),
     "the-word-function": ("function f {\n  a '\n}\n'\n}\n", 5),
     "a-subshell-body": ("f() (\n  a '\n)\n'\n)\n", 5),
@@ -94,10 +96,11 @@ def regions(args):
 
 
 def whole(text):
-    """bash reads the text as whole commands (`bash -n`: read, never run); a here-document left open is not whole."""
-    out = subprocess.run([resolve_binary("bash"), "-n"], input=text.encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE,
+    """bash reads the text as whole commands (`bash -n`: read, never run). An array or a here-document left open is not
+    whole: bash only says so and exits 0."""
+    out = subprocess.run([resolve_binary("bash"), "-O", "extglob", "-n"], input=text.encode("utf-8", "surrogateescape"), stdout=subprocess.PIPE,
                          stderr=subprocess.PIPE, timeout=60)
-    return out.returncode == 0 and b"here-document" not in out.stderr
+    return out.returncode == 0 and b"here-document" not in out.stderr and b"unexpected" not in out.stderr
 
 
 def bash_end(text):
@@ -168,6 +171,12 @@ def a_case_pattern_word_is_not_a_command(args):
     ctx = m.shell_context(lines, lambda n: n)
     expect(len(ctx[3][0]) == 2 and ctx[3][0][1] == ("if", 2) and len(ctx[5][0]) == 1, "a command after a pattern still opens its block: %s" % ctx)
     expect(ctx[6][0] != ctx[3][0][:1], "each branch of a case is another context: %s" % ctx)
+    expect(ctx[2][1] == "pattern" and ctx[6][1] is False, "a line that starts with a pattern is not one that starts with a command: %s" % ctx)
+    text = "X=1\ncase $x in\n  a)\n    X=2;;\n  b)\n    Y=1;;\nesac\nY=2\nL=(\n  Z=1\n)\nZ=2\n"
+    regs = m.find_regions("x.sh", text)[0]
+    expect("(line 1, line 4)" in regs.refused.get("X", "") and "(line 6, line 8)" in regs.refused.get("Y", "") and
+           regs.consts == {"L": [(9, 11)], "Z": [(12, 12)]}, "a value given in a case is a value of the file, an entry of a list "
+           "is none: %s %s" % (regs.consts, regs.refused))
     return "7 patterns"
 
 
@@ -198,7 +207,16 @@ def a_walk_that_loses_its_way_reads_as_before(args):
         text += tail if name != "single-quote" else tail.replace("'", '"')
         got = dict(m.find_regions("x.sh", text)[0])
         expect(got == want, "%s: the ends of before, %s: %s" % (name, want, got))
-    return "8 files"
+    # Left open in f and closed by a quote of h: bash too would read f to the end of h. The ends of before, so the hand-in
+    # says that g reads in another context, instead of a region of f that grew over it.
+    for quote in "'\"`":
+        text = "f() {\n  x=%s\n}\ng() {\n  b\n}\nh() {\n  %s\n  c\n}\n" % (quote, quote)
+        got = dict(m.find_regions("x.sh", text)[0])
+        expect(got == {"f": [(1, 3)], "g": [(4, 6)], "h": [(7, 10)]}, "%s left open in f, closed in h: %s" % (quote, got))
+    text = "f() {\n  x='\ng() {\n  b\n}\nh() { c; }\n'\n  d\n}\n"
+    got = dict(m.find_regions("x.sh", text)[0])
+    expect(got == {"f": [(1, 9)]}, "a script quoted whole is text of f: %s" % got)
+    return "8 files with something never closed, 3 with a quote another function closes"
 
 
 def the_kits_own_functions_end_where_bash_ends_them(args):
