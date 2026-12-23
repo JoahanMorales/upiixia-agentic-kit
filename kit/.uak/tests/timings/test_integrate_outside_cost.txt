@@ -1,0 +1,3 @@
+# estimated 2026-12-23 (UAK-405, to be measured on CI)
+ci 90
+windows 150
