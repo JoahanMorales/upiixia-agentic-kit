@@ -27,12 +27,14 @@ so a new file that uses it reads as an edited one (its string rows need a human 
 Round 5 (the third review), shell only: `set -- python3 -c '…'` then `"$@"` runs the string, so `set` is a plain tool with
 options alone; a flag (or `eval`) stays one when a line continuation, a redirection or a backtick follows it, and a flag
 that a line continuation cuts may be one. A flag in a shell comment (`# python3 -c 'x'`) turns the file too: the safe side.
-Round 7 (the fifth review): the reader only exempts. A line over 4,000 bytes in any language, a shape it does not follow, or a
+Round 7 (the fifth review): the reader only exempts. A line over 2,000 bytes in any language, a shape it does not follow, or a
 string or comment still open at the end give the whole file main's answer, the rows above included.
+Round 8 (the sixth review): the bound of a line is 2,000 bytes, a run of "#" in Swift is read once, and every mark at which
+the reader stops has a file of 2 MB that must cost at most 5 s of CPU.
 OUT OF REACH, by decision (amend of 2026-12-22): a real skip hidden behind any other way to run a string, such as a pipe
 into an interpreter, a file that is generated and then run, or a name that is not in the list (a helper of another
 module, `getattr(obj, "ex" + "ec")`, `globalThis["ev" + "al"]`; in shell a word written with quotes, `"eval"`, or cut by a
-line continuation, or a flag not in the list, `perl -E`), is not found, as other shapes are not found on main
+line continuation, or a flag not in the list, `perl -E`, `bash -ceu`, `bash -cx`), is not found, as other shapes are not found on main
 either (`from pytest import skip; skip()`). A review rejects for a listed word that does not turn the file, or for a plain
 skip in code read as data; not for such a shape."""
 import argparse
@@ -127,7 +129,7 @@ def shells(*rows):
 DATA += shells(
     ("set-options", "set -e", "set -euo pipefail", "set +x", "set -e -o pipefail", "set -o errexit -e", "rows='it.skip('"),
     ("set-operands", 'set -- "$@"', "set -- a b c", 'set -- "$1" more', "rows='it.skip('"),
-    ("line-of-4000-bytes", "rows='it.skip('", "x='" + "a" * 3996 + "'"),
+    ("line-of-2000-bytes", "rows='it.skip('", "x='" + "a" * 1996 + "'"),
     ("case-of-options", 'case "$1" in', "  -e) x=1;;", "  -c|-p) x=2;;", "esac", "rows='it.skip('"),
 )
 
@@ -207,7 +209,7 @@ REAL = [
     N("sh-raw-backslash", SH, "echo 'a\\' pytest.skip( 'b'"),
     N("sh-ansi-string", SH, "x=$'a\\'b' pytest.skip( 'c'"),
     N("other-language", "tests/t.rb", 'ROWS = ["it.skip("]'),
-    N("long-line", PY, 'ROWS = ["' + "a" * 4000 + '", "it.skip("]'),
+    N("long-line", PY, 'ROWS = ["' + "a" * 2000 + '", "it.skip("]'),
     # Round 2, the first review's probes. Doubled braces inside an expression are two braces.
     N("py-fstring-doubled-in-and", PY, "x = f\"{ (0 and {{1} }) or pytest.skip('b') }\""),
     N("py-fstring-doubled-after-list", PY, "x = f\"{ [] and {{1} } or pytest.skip('b') }\""),
@@ -408,8 +410,8 @@ REAL += shells(
     ("python-c-of-a-backtick", "s='pytest.skip(1)'", 'python3 -c`echo "$s"`'),
     ("eval-redirected", "eval>/dev/null 'pytest.skip( 1'"),
     ("eval-redirected-input", "eval</dev/null 'pytest.skip( 1'"),
-    # Round 6: a shell line over 4,000 bytes is not read for flags; the whole file reads as an edited one.
-    ("line-over-4000-bytes", "rows='it.skip('", "x='" + "a" * 3998 + "'"),
+    # Round 6: a shell line over 2,000 bytes is not read for flags; the whole file reads as an edited one.
+    ("line-of-2001-bytes", "rows='it.skip('", "x='" + "a" * 1997 + "'"),
     ("eval-then-a-variable", "eval$IFS'pytest.skip( 1'"),
 )
 
@@ -435,6 +437,9 @@ REAL += shells(
     ("heredoc-after-a-continuation", "cat <\\", "<X", "it's", "X", *AFTER_TEXT),
     ("substitution-cut-in-a-string", 'x="$\\', '(echo ")" pytest.skip( ")")"', '# "'),
     ("string-open-at-the-end", "rows='it.skip('", "x='a"),
+    # Round 8: a "#" inside (( )) is no comment, so its quote is open; in ${ cmd; } (ksh, bash 5.3) it is one, and hides the "}".
+    ("hash-in-an-arithmetic-command", "(( x = 1 #'a", "b' )); pytest.skip( 'c'", "# '"),
+    ("comment-in-a-command-between-braces", "echo ${ ls # } it's", "}", *AFTER_TEXT),
 )
 REAL += [
     N("kt-nested-comment-slash", KT, '/* /*/ */ " */ @Ignore("b") fun b() {} //"'),
@@ -445,9 +450,10 @@ REAL += [
     N("js-html-comment-end-after-a-comment", JS, "/*", "*/ --> `", "f(`a`), it.skip(`b`); // `"),
     N("ts-template-brace-before-an-expression", TS, "const x = `${f({}) + it.skip('b')} ${y}`;"),
     N("ts-html-comment-after-a-name", TS, "x<!-- 'a' `", "f(`a`), it.skip(`b`); // `"),
+    N("java-unicode-quote-then-closed", JAVA, 'Object a = f("a\\u0022); @Ignore("b") void t() {} //"'),
     N("ts-comment-open-at-the-end", TS, "const rows = ['it.skip('];", "/* a"),
-    N("py-row-above-a-long-line", PY, 'ROWS = ["it.skip("]', "x = '" + "a" * 4000 + "'"),
-    N("js-row-above-a-long-line", JS, "const rows = ['it.skip('];", "const x = '" + "a" * 4000 + "';"),
+    N("py-row-above-a-long-line", PY, 'ROWS = ["it.skip("]', "x = '" + "a" * 1995 + "'"),
+    N("js-row-above-a-long-line", JS, "const rows = ['it.skip('];", "const x = '" + "a" * 1988 + "';"),
     # A file whose place is lost reads as on main whole, the rows above that place included.
     N("py-row-above-an-unclosed-quote", PY, 'ROWS = ["it.skip("]', "it's"),
 ]
@@ -457,7 +463,7 @@ DATA += shells(
     ("continued-words", "echo a \\", "  'b' c\\", "d", "rows='it.skip('"),
 )
 DATA += [
-    N("js-line-of-4000-bytes", JS, "const x = '" + "a" * 3987 + "';", "const rows = ['it.skip('];"),
+    N("js-line-of-2000-bytes", JS, "const x = '" + "a" * 1987 + "';", "const rows = ['it.skip('];"),
     N("kt-comments", KT, "/* a */ val a = 1 /*/ b */", 'val rows = listOf("@Ignore")'),
 ]
 
@@ -676,11 +682,11 @@ def the_reader_is_the_same_in_every_locale(tmp):
     return "%d rows, locales: %s" % (len(rows), ", ".join(x or "the caller's" for x in seen))
 
 
-def shim(tmp, body):
+def shim(tmp, body, first="#!/bin/sh"):
     """A folder to put first in PATH whose `awk` runs `body`, and the shell text that puts it there."""
     d = tmp / "shim"
     d.mkdir(exist_ok=True)
-    (d / "awk").write_text("#!/bin/sh\n" + body + "\n", encoding="utf-8", newline="\n")
+    (d / "awk").write_text(first + "\n" + body + "\n", encoding="utf-8", newline="\n")
     (d / "awk").chmod(0o755)
     return 'UAK_T_AWK=$(command -v awk); export UAK_T_AWK; PATH="$(cd \'%s\' && pwd):$PATH"; export PATH; ' % d.as_posix()
 
@@ -730,9 +736,23 @@ def a_diff_that_fails_is_a_finding_under_pipefail(tmp):
     return "%d files" % len(rows)
 
 
+def build(tmp, rows):
+    """The repository of these new files, as file_answers makes it, without a reading of it."""
+    top = tmp / "table"
+    top.mkdir()
+    sw.git(top, "init", "-q", "-b", "main")
+    (top / "README.md").write_bytes(b"x\n")
+    sw.git(top, "add", "-A"); sw.git(top, "commit", "-q", "-m", "base"); sw.git(top, "checkout", "-q", "-b", "feat")
+    for i, (_, path, _, text) in enumerate(rows):
+        p = top / ("r%03d" % i) / path
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(text.encode("utf-8"))
+    sw.git(top, "add", "-A"); sw.git(top, "commit", "-q", "-m", "work")
+
+
 def seconds(tmp, name, path, text):
     """The best of two readings of one new file by the gate (of one, when it took under 1 s or over 8 s), and its findings."""
-    answers(tmp / name, [N(name, path, text)])
+    build(tmp / name, [N(name, path, text)])
     best, out = None, b""
     for _ in range(2):
         start = time.time()
@@ -745,13 +765,13 @@ def seconds(tmp, name, path, text):
 
 
 def a_long_line_costs_its_length(tmp):
-    """2 MB of 3,990-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
-    back a fixed distance, not over the whole line read so far (14.5 s where the same bytes as .ts took 1.0 s; the .ts
+    """2 MB of 1,998-byte lines of comparisons in a .tsx: at every "<" the reader asks what stands before it, and looks
+    back a fixed distance, not over the whole line read so far (14.5 s in lines of 3,990 bytes where the same bytes as .ts took 1.0 s; the .ts
     reader never looks back there, so it is the yardstick on a machine of any speed: under six times it, where the look back
     over the whole line took fourteen; the two are read one after the other, and at load 8 one read 3.4 times the other).
     And 24 to 256 KB in one line (round 6): the reader of shell flags went back to the start of the line at each flag (11.4 s),
     and three patterns began again at each letter ("execexec…", "runInrunIn…", blanks inside a line that is shown)."""
-    line = "a < b;" * 665
+    line = "a < b;" * 333
     text = "\n".join([line] * (2 * 1024 * 1024 // len(line)) + ["const rows = ['it.skip('];"])
     for name in ("tsx", "ts", "name", "short"):
         (tmp / name).mkdir(exist_ok=True)
@@ -765,13 +785,13 @@ def a_long_line_costs_its_length(tmp):
     short = answers(tmp / "short", [N("short", TSX, "const n = %s < b; const rows = ['it.skip('];" % ("a" * 50))])["short"]
     expect(not short, "a name of 50 bytes before a spaced '<' is a name: %r" % short)
     # Each shape against the same bytes read as .py, which has no loop over them. A shell file with a line of 256 KB reads
-    # as an edited one; the last shape is lines of 3,990 bytes, for the options of `set` were read again at each flag.
+    # as an edited one; the last shape is lines of 1,995 bytes, for the options of `set` were read again at each flag.
     # Less than 256 KB where the old patterns were so steep that a red would take minutes.
     def line(unit, kb):
         return unit * (kb * 1024 // len(unit))
     shapes = [(SH, line(unit, 256), "rows='it.skip('") for unit in ("sed -e a ", "grep -e x f; ", "mkdir -p a; ")]
     shapes += [(JS, line(unit, kb), "const rows = ['it.skip('];") for unit, kb in (("exec", 32), ("runIn", 48))]
-    shapes += [(JS, "it.skip( x" + line(" ", 24) + "x", ""), (SH, line("set" + " -e" * 1328 + "\n", 128), "rows='it.skip('")]
+    shapes += [(JS, "it.skip( x" + line(" ", 24) + "x", ""), (SH, line("set" + " -e" * 664 + "\n", 512), "rows='it.skip('")]
     # Many separate matches in one line of 512 KB (round 7: a gsub() of each cost the square in mawk).
     shapes += [(JS, line(unit, 512), "const rows = ['it.skip('];") for unit in ("exec ", "f(exec, 1); ", "spawn a; ")]
     slow, worst = [], 0
@@ -788,19 +808,83 @@ def a_long_line_costs_its_length(tmp):
         if SKIP not in out:
             slow.append("%s %r: no finding" % (path, body[:20]))
     expect(not slow, "a long line costs more than its length, or reads as data: " + "; ".join(slow))
-    # The same at 3,990 bytes a line, 2 MB: read, and linear.
+    # The same at 1,990 bytes a line, 2 MB: read, and linear.
     for i, unit in enumerate(("exec ", "f(exec, 1); ", "spawn a; ")):
         (tmp / ("many-%d" % i)).mkdir(exist_ok=True)
-        took, out = seconds(tmp, "many-%d" % i, JS, line(unit * (3990 // len(unit)) + "\n", 2048) + "\nconst rows = ['it.skip('];")
-        expect(took < 5.0 or took < 6 * ts, "2 MB of %r in lines of 3,990 bytes: %.1f s, the .ts %.1f s" % (unit, took, ts))
+        took, out = seconds(tmp, "many-%d" % i, JS, line(unit * (1990 // len(unit)) + "\n", 2048) + "\nconst rows = ['it.skip('];")
+        expect(took < 5.0 or took < 6 * ts, "2 MB of %r in lines of 1,990 bytes: %.1f s, the .ts %.1f s" % (unit, took, ts))
         expect(not out, "the row after the lines of %r is data: %r" % (unit, out[:200]))
     return ".tsx %.2f s, .ts %.2f s; the slowest long line %.2f s" % (tsx, ts, worst)
+
+
+# ---- Round 8. Each mark at which the reader stops, in each language it reads: the slowest text found that holds the mark and
+# is read to its end (of 491 made of each mark, each pair of marks and a mark next to a letter, a blank or a bracket).
+# The quotes of a language are read alike, so one row holds both. Not here, for nothing of the file is read after the first of
+# them: a backtick in shell and an apostrophe in Swift (the file turns). A backtick in Kotlin and Swift ends its line.
+PLAIN = ("#", "<", "\\")
+MARKS = [(PY, 'R = ["it.skip("]', ("''\"\"", "`", "/", "# '") + PLAIN[1:]),
+         (JS, "const r = ['it.skip('];", ("''\"\"", "`", "/**/ ", "a < a;") + PLAIN[::2]),
+         (TS, "const r = ['it.skip('];", ("``", "<<")),
+         (SW, 'let r = ["XCTSkip("]', ('""+', '""<', "/**/", "a`") + PLAIN),
+         (KT, 'val r = "@Ignore"', ("''\"\"", "/a", "a`") + PLAIN),
+         (JAVA, 'String r = "@Ignore";', ("''\"\"", "`", "/a") + PLAIN),
+         (GO, 'var r = "t.Skip("', ("''\"\"", "`", "/a") + PLAIN),
+         (SH, "rows='it.skip('", ("''\"\"", "$$$", ",#", "*<", "\\a"))]
+
+
+def a_line_of_any_mark_costs_its_length(tmp):
+    """A file of 2 MB in lines just under the bound, for each mark: at most 5 s of CPU, and read as data, so that a file the
+    reader gives up on does not pass for a quick one. The awk of each file is timed alone (an `awk` first in PATH), stopped
+    at 20 s of CPU, and read again once when it is over. The bound is for mawk; another awk is slower for the same work (the
+    one of macOS twice, gawk by a third) and reads a quarter of each file, with a quarter of the bound or, on a machine
+    that is slower still, ten times what plain text takes."""
+    mawk = b"mawk" in subprocess.run([sw.BASH, "-c", "awk -W version 2>&1 < /dev/null | head -n 1"], capture_output=True).stdout
+    part = 1 if mawk else 4
+    rows, shown = [], {}
+    for path, last, units in ((JS, "const r = ['it.skip('];", ("a = b;",)),) + tuple(MARKS):
+        for unit in units:
+            text = unit * (2000 // len(unit))
+            key = "m%02d" % len(rows)
+            shown[key] = "%s %r" % (path.rsplit(".", 1)[1], unit)
+            rows.append(N(key, path, *([text] * (2 * 1024 * 1024 // part // len(text)) + [last])))
+    log = tmp / "cpu.log"
+    before = shim(tmp, "exec 3>&2; TIMEFORMAT='%U %S'\n"
+                       "{ time (ulimit -t 20 2> /dev/null; \"$UAK_T_AWK\" \"$@\" 2>&3); } 2> \"$UAK_T_LOG.one\"; s=$?\n"
+                       "printf '%s %s\\n' \"$TF_F\" \"$(tail -n 1 \"$UAK_T_LOG.one\")\" >> \"$UAK_T_LOG\"; exit $s", "#!/usr/bin/env bash")
+
+    def read(some, sub):
+        """CPU seconds and findings of each row, from one call of the gate."""
+        (tmp / sub).mkdir()
+        build(tmp / sub, some)
+        log.write_text("", encoding="utf-8")
+        out, err = gate(tmp / sub / "table", None, before, {"UAK_T_LOG": log.as_posix()})
+        cpu = {}
+        for x in log.read_text(encoding="utf-8").splitlines():
+            m = re.match(r"r(\d{3})/\S* ([\d.]+) ([\d.]+)$", x)
+            expect(m, "a line of the clock: %r" % x)
+            cpu[some[int(m.group(1))][0]] = float(m.group(2)) + float(m.group(3))
+        got = by_row(some + [("base", "README.md", "x\n", "x\n")], out.decode("utf-8"))
+        expect(len(cpu) == len(some), "each file is timed: %d of %d; %r" % (len(cpu), len(some), err[:300]))
+        return cpu, got
+    cpu, got = read(rows, "all")
+    limit = 5.0 / part if mawk else max(5.0 / part, 10 * cpu["m00"])
+    again = [r for r in rows if limit < cpu[r[0]] < 3 * limit]
+    if again:
+        second, _ = read(again, "again")
+        cpu.update({k: min(v, cpu[k]) for k, v in second.items()})
+    bad = ["%s: %.2f s of CPU" % (shown[k], cpu[k]) for k in cpu if cpu[k] > limit]
+    bad += ["%s: the row after it is data: %r" % (shown[k], got[k][0][:200]) for k in cpu if got[k]]
+    expect(not bad, "a file of %d KB costs more than %.2f s, or is not read to its end:\n%s" % (2048 // part, limit, "\n".join(bad)))
+    top = sorted(((v, k) for k, v in cpu.items()), reverse=True)[:3]
+    return "%d files of %d KB, at most %.2f s; the slowest: %s" % (
+        len(rows), 2048 // part, limit, ", ".join("%s %.2f s" % (shown[k], v) for v, k in top))
 
 
 TESTS = [a_skip_word_in_a_string_of_a_new_table_is_data, a_real_skip_in_a_new_file_is_still_refused, an_edited_file_reads_as_before,
          no_fstring_program_hides_a_skip_call, the_reader_is_the_same_in_every_locale,
          the_reader_counts_bytes_whatever_the_locale, a_reader_that_ends_badly_is_a_finding,
-         a_diff_that_fails_is_a_finding_under_pipefail, a_long_line_costs_its_length]
+         a_diff_that_fails_is_a_finding_under_pipefail, a_long_line_costs_its_length,
+         a_line_of_any_mark_costs_its_length]
 
 
 def main():
