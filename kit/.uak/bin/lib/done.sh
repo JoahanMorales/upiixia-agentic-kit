@@ -92,7 +92,8 @@ ui_gate() {
 # UAK-482: the base is the remote's own ref (a local branch or a tag may be called origin/main too), and the names are read
 # with -z and compared whole: one name that Git quotes made every critique stale. When the name or the value of UI-Paths
 # holds a character normalize_paths treats specially, its reading of both sides must say "outside" too: a critique asked
-# again is the cheap mistake. A name with a new line is judged by its first line.
+# again is the cheap mistake. "Outside" is as normalize_paths reads the value: an entry it misreads is misread for every name
+# alike. A name with a new line is judged by its first line.
 # $1 tip, $2 worktree, $3 critic.txt; uses $TXROOT/ui-paths and $ui (the value of UI-Paths) from ui_gate, its caller.
 critic_covers_tip() {
   local tok= full= files= mb= seen= f= odd= all= base="refs/remotes/${REMOTE:-origin}/$BASE"

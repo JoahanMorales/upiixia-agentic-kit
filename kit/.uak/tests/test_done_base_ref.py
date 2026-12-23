@@ -250,6 +250,35 @@ def ui_entries_hold_their_own_files(r):
     return "%d entries%s" % (len(rows), ", on Windows one per character" if WINDOWS else "")
 
 
+# UI-Paths with an entry the parser misreads (a comma in its note, an unclosed brace, a note stuck to the path, a folder that
+# ends in a blank), and a folder. The misreading is the parser's: here every name of a folder gets the answer of a plain one.
+MISREAD = [("docs/, src/screens/ (home, login)", "src/screens/"), ("docs/, src/screens/ (home, login)", "docs/"),
+           ("src/a{b, web/", "web/"), ("src/a{b, web/", "src/a{b/"), ("src/a{b, web/", "src/"),
+           ("docs/, src/forms(login)", "src/forms/"), ("docs/, src/forms(login)", "docs/"),
+           ("docs/, src/end , web/", "src/end /"), ("docs/, src/end , web/", "web/")]
+PARSER = r'''
+. "$1/backlog.sh"
+normalize_paths "$(cat "$2")" > "$4/ui" && normalize_paths "$3" > "$4/name" || exit 9
+if overlaps "$4/name" "$4/ui"; then echo STALE; else echo VALID; fi
+'''
+
+
+def a_quoted_name_gets_the_answer_of_a_plain_one(r):
+    x, wrong = Repo(r, "misread"), []
+    for n, (ui, folder) in enumerate(MISREAD):
+        answers = []
+        for name in ("ab%d.tsx", 'a"b%d.tsx', "ñ%d.tsx", "a b%d.tsx"):
+            x.commit(folder + name % n, "x\n", "one file")
+            answers.append(ask(x, ui)[0])
+            x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
+        parser = x.r.run([x.r.bash, "-c", PARSER, "x", (x.r.package / ".uak/bin/lib").as_posix(), (x.tx / "ui-value").as_posix(),
+                          folder + "ab%d.tsx" % n, x.tx.as_posix()]).stdout.strip()
+        if answers != [parser] * 4:
+            wrong.append("UI-Paths %r, in %r: plain, quoted, non-ASCII, blank %s; the parser on the plain one %s" % (ui, folder, answers, parser))
+    expect(not wrong, "Expected: one answer in a folder; got " + "; ".join(wrong))
+    return "%d folders" % len(MISREAD)
+
+
 def a_failing_tool_never_keeps_the_critique(r):
     """The critique holds here only because the base is read: whichever single call fails, the answer is STALE."""
     x = Repo(r, "broken")
@@ -310,6 +339,7 @@ def the_base_is_the_full_remote_ref(r):
 TESTS = [a_local_branch_named_like_the_remote_changes_nothing, a_quoted_name_outside_the_ui_keeps_the_critique,
          a_ui_name_with_a_space_still_invalidates_it, the_remote_is_the_configured_one, changed_names_are_compared_whole,
          a_ui_entry_the_parser_splits_still_holds_its_file, ui_entries_hold_their_own_files,
+         a_quoted_name_gets_the_answer_of_a_plain_one,
          the_kinds_of_ui_path_keep_their_meaning, a_failing_tool_never_keeps_the_critique, the_base_is_the_full_remote_ref]
 
 # Not run on Windows, where the file took 193 s with more cases (run 51296061535): each says which case
@@ -318,6 +348,7 @@ SLOW = {a_local_branch_named_like_the_remote_changes_nothing: "the_base_is_the_f
         a_ui_name_with_a_space_still_invalidates_it: "changed_names_are_compared_whole has this name",
         a_ui_entry_the_parser_splits_still_holds_its_file: "ui_entries_hold_their_own_files has both entries",
         a_quoted_name_outside_the_ui_keeps_the_critique: "changed_names_are_compared_whole has the one name Windows can hold",
+        a_quoted_name_gets_the_answer_of_a_plain_one: "Windows holds no quote in a name and no blank at the end of a folder",
         the_kinds_of_ui_path_keep_their_meaning: "shell logic with no path or name of Windows",
         a_failing_tool_never_keeps_the_critique: "some 40 calls of the function; shell logic with no path or name of Windows"}
 
