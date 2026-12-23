@@ -11,12 +11,14 @@ Real Git; the trees are written with fast-import, so no odd name ever reaches th
 import argparse
 import os
 import random
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
 
-from test_hack import Runner, expect, resolve_binary
+from test_hack import Failure, Runner, expect, resolve_binary
 
 WINDOWS = os.name == "nt"
 SQUASHES = 40 if WINDOWS else 140
@@ -48,20 +50,26 @@ old_outside_check() {
 }
 '''
 
-# Reads "WHICH TIP BASE TASK-BASE" lines and answers "rc, proof, reason", each ended by a NUL. PATH gets the stand-ins only
+# Reads "WHICH TIP BASE TASK-BASE TOOL ARG NTH HOW" lines (the last four say what breaks, "-" nothing) and answers "rc, proof,
+# reason, how many calls of the tool that was to break", each ended by a NUL. PATH gets the stand-ins only
 # around the check itself. Written to a file: the shell options are those of `uak` (set -u, pipefail).
 DRIVER = r'''
 set -u; set -o pipefail
+ulimit -t 100 2>/dev/null || :  # the last bound: this shell dies of its own CPU time even if whoever started it is gone
 . "$LIB/review-merge.sh"
 . "$OLD_FN"
 field() { printf '%s\n' "$TASK_BASE"; }
 RECORD=unused BASE=main
-while read -r which tip base TASK_BASE; do
+export UAK_BREAK UAK_BREAK_ARG UAK_BREAK_AT UAK_BREAK_HOW
+while read -r which tip base TASK_BASE UAK_BREAK UAK_BREAK_ARG UAK_BREAK_AT UAK_BREAK_HOW; do
+  [ "$UAK_BREAK_ARG" != - ] || UAK_BREAK_ARG=
+  : > "$COUNTS/broken"
   git -C "$TX" update-ref refs/uak/base "$base" || exit 9
   clean=$PATH; [ -z "${SHIMS:-}" ] || PATH=$SHIMS:$PATH; hash -r
   "$which" "$tip"; rc=$?
   PATH=$clean; hash -r
-  printf '%s\0%s\0%s\0' "$rc" "$RM_PROOF" "$RM_REASON"
+  reached=0; while read -r _; do reached=$((reached + 1)); done < "$COUNTS/broken"
+  printf '%s\0%s\0%s\0%s\0' "$rc" "$RM_PROOF" "$RM_REASON" "$reached"
 done < "$CASES" > "$ANSWERS"
 '''
 
@@ -82,6 +90,31 @@ fi
 exec "@REAL@" "$@"
 '''
 TOOLS = ("git", "sort", "cp", "cat", "tr", "awk", "cut", "grep")
+
+
+def bounded(command, env, seconds):
+    """Runs the driver in a group of its own and kills the whole group however this ends: the end of the command, the bound,
+    an exception or a SIGTERM (main turns it into SystemExit). Why: the loop of main never ends when its list is /dev/full,
+    which reads as NULs for ever, and a run cut by `timeout` left that shell at 85 % of a core."""
+    with tempfile.TemporaryFile() as err:
+        kw = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if WINDOWS else {"start_new_session": True}
+        proc = subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=err, stderr=err, **kw)
+        try:
+            code = proc.wait(timeout=seconds)
+        except subprocess.TimeoutExpired:
+            raise Failure("the check did not end in %d s" % seconds)
+        finally:
+            if WINDOWS:
+                if proc.poll() is None:
+                    subprocess.run(["taskkill", "/F", "/T", "/PID", str(proc.pid)], capture_output=True)
+            else:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except OSError:
+                    pass  # the usual end: nobody is left in the group
+            proc.wait()
+        err.seek(0)
+        return code, err.read().decode("utf-8", "replace")
 
 
 def quoted(path):
@@ -128,8 +161,9 @@ class Repo:
                         'cat "$t.n" > "$t" && rm "$t.n" && chmod +x "$t" || exit 1; done', "_", d.as_posix(), *TOOLS])
         return self.r.run([self.r.bash, "-c", 'cd "$1" && pwd', "_", d.as_posix()]).stdout.strip()
 
-    def ask(self, cases, shims=False, txroot=None, **env):
-        """cases: (which, tip mark, base mark, task-base sha or "-"); the answers as (rc, proof, reason bytes)."""
+    def ask(self, cases, shims=False, txroot=None, breaks=None, seconds=180 if WINDOWS else 90):
+        """cases: (which, tip mark, base mark, task-base sha or "-"); the answers as (rc, proof, reason bytes).
+        breaks: for each case (tool, argument, call number, "die" or "cut"); self.reached then says how many calls matched."""
         side = self.side
         counts = side / "counts"
         counts.mkdir(exist_ok=True)
@@ -137,19 +171,20 @@ class Repo:
             old.unlink()
         (side / "old.sh").write_bytes(OLD.encode())
         (side / "driver.sh").write_bytes(DRIVER.encode())
-        (side / "cases").write_bytes(b"".join(b"%s %s %s %s\n" % (w.encode(), self.sha.get(t, t).encode(), self.sha.get(b, b).encode(), k.encode())
-                                              for w, t, b, k in cases))
+        (side / "cases").write_bytes(b"".join(("%s %s %s %s %s %s %s %s\n" % (w, self.sha[t], self.sha[b], k, tool, arg or "-", nth, how)).encode()
+                                              for (w, t, b, k), (tool, arg, nth, how) in zip(cases, breaks or [("-", "", 0, "-")] * len(cases))))
         root = txroot or side / "txroot"
         root.mkdir(exist_ok=True)
         full = {"LIB": (self.r.package / ".uak/bin/lib").as_posix(), "OLD_FN": (side / "old.sh").as_posix(), "TX": self.dir.as_posix(),
                 "TXROOT": root.as_posix(), "CASES": (side / "cases").as_posix(), "ANSWERS": (side / "answers").as_posix(),
-                "COUNTS": counts.as_posix(), "SHIMS": self.shims() if shims else "", **{k: str(v) for k, v in env.items()}}
-        out = self.r.run([self.r.bash, (side / "driver.sh").as_posix()], env=full, allowed=None)
+                "COUNTS": counts.as_posix(), "SHIMS": self.shims() if shims else ""}
+        code, said = bounded([self.r.bash, (side / "driver.sh").as_posix()], dict(self.r.env, **full), seconds)
         parts = (side / "answers").read_bytes().split(b"\0")[:-1]
-        expect(out.returncode == 0 and len(parts) == 3 * len(cases), "the driver: rc %d, %d answers of %d: %s"
-               % (out.returncode, len(parts) // 3, len(cases), out.stderr[-1500:]))
-        self.counted = {p.name: len(p.read_text().split()) for p in counts.iterdir()}
-        return [(int(parts[i]), parts[i + 1].decode(), parts[i + 2]) for i in range(0, len(parts), 3)]
+        expect(code == 0 and len(parts) == 4 * len(cases), "the driver: rc %d, %d answers of %d: %s"
+               % (code, len(parts) // 4, len(cases), said[-1500:]))
+        self.counted = {p.name: len(p.read_text().split()) for p in counts.iterdir() if p.name != "broken"}
+        self.reached = [int(n) for n in parts[3::4]]
+        return [(int(parts[i]), parts[i + 1].decode(), parts[i + 2]) for i in range(0, len(parts), 4)]
 
 
 NEW_FN, OLD_FN = "integrated_outside_check", "old_outside_check"
@@ -408,23 +443,16 @@ def a_failure_of_git_or_a_tool_is_a_no_with_its_reason(r):
     table = [("git", "cat-file", 1, content), ("git", "merge-base", 1, content), ("git", "log", 1, content), ("git", "ls-tree", 1, content),
              ("git", "ls-tree", 2, content), ("cat", "", 1, content), ("tr", "", 1, content), ("tr", "", 2, content), ("awk", "", 1, content),
              ("git", "diff", 1, [("ancestry", tip, onto, task_base)]), ("git", "rev-list", 1, [("passed through", tip, onto, "-"), ("second parent", side, merged, "-")])]
-    bad, ran = [], 0
-    for tool, arg, nth, cases in table:
-        for how in ("die", "cut"):
-            if arg in ("cat-file", "merge-base", "diff") and how == "cut":
-                continue  # they say nothing: there is no output to cut
-            for label, t, b, k in cases:
-                got = repo.ask([(NEW_FN, t, b, k)], shims=True, UAK_BREAK=tool, UAK_BREAK_ARG=arg, UAK_BREAK_AT=nth, UAK_BREAK_HOW=how)[0]
-                ran += 1
-                if repo.counted.get("broken", 0) < nth:
-                    bad.append("%s %s, call %d, %s: never reached" % (tool, arg, nth, label))
-                elif not refused(got):
-                    bad.append("%s %s, call %d, %s, %s: %r" % (tool, arg, nth, how, label, got))
-    expect(not bad, "%d of %d failures:\n%s" % (len(bad), ran, "\n".join(bad)))
+    runs = [((tool, arg, nth, how), case) for tool, arg, nth, cases in table for how in ("die", "cut") for case in cases
+            if how == "die" or arg not in ("cat-file", "merge-base", "diff")]  # those three say nothing: no output to cut
+    got = repo.ask([(NEW_FN, *case[1:]) for _, case in runs], shims=True, breaks=[b for b, _ in runs])
+    bad = ["%s %s, call %d, %s, %s: %s" % (*b, case[0], "never reached" if n < b[2] else repr(g))
+           for (b, case), g, n in zip(runs, got, repo.reached) if n < b[2] or not refused(g)]
+    expect(not bad, "%d of %d failures:\n%s" % (len(bad), len(runs), "\n".join(bad)))
     # sort without -z is no failure: the list is used as it came, as before.
-    got = [repo.ask([(NEW_FN, *c[1:])], shims=True, UAK_BREAK="sort", UAK_BREAK_ARG="-zu", UAK_BREAK_AT=1, UAK_BREAK_HOW="die")[0][0] for c in content]
+    got = [g[0] for g in repo.ask([(NEW_FN, *c[1:]) for c in content], shims=True, breaks=[("sort", "-zu", 1, "die")] * 2)]
     expect(got == [0, 1], "a sort without -z: %s" % got)
-    return "%d failures refused" % ran
+    return "%d failures refused" % len(runs)
 
 
 def a_missing_object_or_a_shallow_clone_is_a_no(r):
@@ -473,7 +501,10 @@ def a_full_disk_is_a_no(r):
         full.mkdir()
         (full / name).symlink_to("/dev/full")
         cases = [(NEW_FN, tip, onto, "-")] if "history" in name else [(NEW_FN, tip, landed, "-"), (NEW_FN, tip, missing, "-")]
-        bad += ["%s: %r" % (name, got) for got in repo.ask(cases, txroot=full) if not refused(got)]
+        try:
+            bad += ["%s: %r" % (name, got) for got in repo.ask(cases, txroot=full, seconds=10) if not refused(got)]
+        except Failure as exc:  # a full disk is a no within seconds, never a loop
+            bad.append("%s: %s" % (name, exc))
     expect(not bad and len(names) >= 3, "a full disk for each file the check writes (%s):\n%s" % (", ".join(names), "\n".join(bad)))
     return "each of %s" % ", ".join(names)
 
@@ -488,6 +519,7 @@ def main():
     parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
     parser.add_argument("--case", action="append")
     args = parser.parse_args()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))  # so that `finally` runs: see bounded
     failed = passed = 0
     with tempfile.TemporaryDirectory(prefix="uak-outside-cost-") as tmp:
         runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
@@ -501,7 +533,7 @@ def main():
                 print("PASS %s (%s, %.2fs)" % (test.__name__, note, time.monotonic() - started), flush=True)
             except Exception as exc:  # noqa: BLE001
                 failed += 1
-                print("FAIL %s (%s)" % (test.__name__, str(exc)[:6000]), flush=True)
+                print("FAIL %s (%s, %.2fs)" % (test.__name__, str(exc)[:6000], time.monotonic() - started), flush=True)
     print("INTEGRATE_OUTSIDE_COST_RESULT %s passed=%d failed=%d" % ("FAIL" if failed else "PASS", passed, failed))
     return 1 if failed else 0
 
