@@ -1,5 +1,5 @@
-# round 8 (2026-12-22): run 51204244690 measured the file of round 7 at 14.5 s on Linux, 57.4 s on macOS and 112.0 s on
-# Windows; the timed files of round 8 are an estimate until this change's run measures them.
-# ci: (57.4 s + 45 s) on macOS x 1.25 (Linux: 14.5 s + about 70 s); windows: (112 s + 25 s) x 1.25
+# round 9 (2026-12-22): an estimate until this change's run measures it. Run 51219488493 measured the file of round 8 at 23.2 s
+# on Linux (its macOS and Windows jobs had not ended); run 51204244690 that of round 7 at 57.4 s on macOS and 112.0 s on Windows.
+# Round 9 reads there as much as round 8 did. ci: (57.4 s + 45 s) on macOS x 1.25; windows: (112 s + 25 s) x 1.25
 ci 128
 windows 172
