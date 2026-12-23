@@ -15,3 +15,4 @@
 - 1797972606 | CLAIMED | codex-mac | heartbeat; lease until 1797987006 | Harness: codex | Model: gpt-6.3-astra
 - 1797977913 | CLAIMED | codex-mac | checkpoint; next: Check the reply from Fable on the scope, keep the original test intact, then verify the aligned rule and rerun isolated package smoke on a new commit before a draft. | Harness: codex | Model: gpt-6.3-astra
 - 1797987114 | CLAIMED | codex-mac | heartbeat; lease until 1798001514 | Harness: codex | Model: gpt-6.3-astra
+- 1798005785 | CLAIMED | codex-mac | heartbeat; lease until 1798020185 | Harness: codex | Model: gpt-6.3-astra
