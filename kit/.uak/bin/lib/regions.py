@@ -1282,7 +1282,7 @@ def shell_context(lines, anchor):
     else:
         out, here, deep, text, lost = {}, set(), {}, set(), False
         code = ("", "$(", "<(", "(", "{", "if", "elif", "else", "do", "case;")  # a line that starts here starts a command
-        blocks = ("(", "{", "if", "elif", "else", "do", "case", "case?", "case)", "case;")  # at any column by the rule
+        blocks = ("(", "{", "if", "elif", "else", "do", "case", "case)", "case;")  # at any column by the rule
         quotes, sums = ("'", '"', "$'", "`"), ("$((", "((", "a(")
         plain = {k: re.compile(v) for k, v in (('"', r'[^\\"$`]+'), ("$'", r"[^\\']+"), ("`", r"[^\\`]+"), ("${", r"[^\\\"'`$}]+"),
                                                ("a(", r"[^\\\"'`$()]+"))}
@@ -1294,7 +1294,7 @@ def shell_context(lines, anchor):
         while n < total:
             line, n = lines[n], n + 1
             top = stack[-1][0] if stack else ""
-            out[n] = (tuple(stack), cont or top in ("case)", "case", "case?") and "pattern")
+            out[n] = (tuple(stack), cont or top in ("case)", "case") and "pattern")
             inside = sum(1 for k, _ in stack if k not in blocks) + cont
             if inside:
                 deep[n] = inside
@@ -1325,8 +1325,6 @@ def shell_context(lines, anchor):
                     stack.pop()
                     i, cmd, start = i + 1, False, False
                     continue
-                if top == "case" and c not in " \t\\":  # its subject: the word `in` counts only after it
-                    stack[-1] = ("case?", stack[-1][1])
                 if c == "$" and top not in ("$'", "`"):
                     two, cmd, start = line[i:i + 2], False, False
                     if line.startswith("$((", i):
@@ -1375,7 +1373,7 @@ def shell_context(lines, anchor):
                         i, cmd = i + 2, True
                     elif line.startswith("<<<", i):
                         i += 3
-                    elif line.startswith("<<", i) and top != "[[":
+                    elif line.startswith("<<", i):
                         i += 2
                         dash = line.startswith("-", i)
                         i += dash
@@ -1431,7 +1429,7 @@ def shell_context(lines, anchor):
                     j = word.match(line, i).end()
                     w = line[i:j] if start and (j == size or line[j] in blank) else ""
                     i, start, was, cmd = j, False, cmd, False
-                    if top == "case?" and w == "in":
+                    if top == "case" and w == "in":
                         stack[-1] = ("case)", n)
                     elif top == "case)" and w == "esac" or top == "[[" and w == "]]":
                         stack.pop()
@@ -1477,7 +1475,7 @@ def shell_context(lines, anchor):
             now = out[n][0][-1] if out[n][0] and out[n][0][-1][0] in quotes else None
             if now is None or now != frame:
                 lost = lost or col is not None
-                frame, col = now, None
+                frame = now
             line = lines[n - 1]
             m = SH_DEF.match(line) if now else None
             if m and (m.group(3) or m.group(5)):
