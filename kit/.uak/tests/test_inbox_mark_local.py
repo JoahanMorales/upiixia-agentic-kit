@@ -14,6 +14,7 @@ Second amend of that day: also when claims says the identity is away (`uak away`
 Third amend: `inbox --ack` with the remote out of reach acknowledges nothing and fails as on main (it shows the messages of
 the last fetch): a mark stays on the machine only when claims was read in that same command.
 Fourth amend: the mark on claims only goes forward, field by field (the higher Last, the later Updated of the two marks).
+Fifth amend: a carry never brings an identity that said `away` back; an ack or a command that records presence does.
 The rows that say "as on main" run the same story on the engine of origin/main (MAIN, from this repository's history)
 and compare. The cases written before the amend start with a mark on claims a few seconds old (Box.prime).
 Real Git, a local bare remote; a `git` in front of PATH logs every call (fetch, commit and push are counted)."""
@@ -62,6 +63,7 @@ NOT_ON_WINDOWS = {
     "an_ack_offline_is_no_ack_as_on_main": STORY_REASON,
     "an_ack_of_everything_publishes_a_newer_local_mark": STORY_REASON,
     "a_carried_mark_never_makes_the_owner_look_offline": STORY_REASON,
+    "a_carry_never_undoes_away": STORY_REASON,
     "each_field_of_the_mark_only_goes_forward": STORY_REASON,
     "generated_stories_never_move_the_mark_backwards": STORY_REASON,
     "a_second_clone_shows_what_the_first_never_showed": STORY_REASON,
@@ -522,6 +524,8 @@ def the_cli_row_says_when_the_mark_reaches_claims(r):
            "the row says what else can be 20 minutes behind, and which ack is not refused: " + row)
     expect("with nothing unread publishes nothing" in row and "count from the last `--ack` that read a message" in row and "never goes back" in row,
            "the row says which ack publishes nothing, what the 40 minutes count from and that the mark only goes forward: " + row)
+    expect("more than 5 minutes ahead of the clock is replaced" in row and "never brings" in row,
+           "the row says when a time on claims is replaced, and that a carried mark does not undo `away`: " + row)
     expect("never lost" not in row, "the row promises nothing the second clone of an identity that acked offline cannot keep: " + row)
     expect("64 KB" in row and "200 characters" in row and "a folder" in row, "the row names the bounds of the mark file: " + row)
     return "row"
@@ -766,7 +770,7 @@ def away_story(r, name):
 def stories(r, kind):
     """The story on this engine and on main's (None where main's engine cannot be had), run once for all its rows."""
     if kind not in STORIES:
-        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story, "offline": offline_story, "carry": carry_story}[kind]
+        make = {"reading": reading_story, "clone": second_clone_story, "away": away_story, "offline": offline_story, "carry": carry_story, "skew": skew_story}[kind]
         try:
             m = main_engine(r)
             STORIES[kind] = (make(r, kind + " story"), make(m, kind + " story") if m else None)
@@ -982,6 +986,52 @@ def a_carried_mark_never_makes_the_owner_look_offline(r):
     return "refused on both engines" if main else "refused (not compared with main's engine)"
 
 
+def skew_story(r, name):
+    """The fifth review's sequence, in seconds of B's clock; A's is 45 s ahead. -600 A acks (on claims); 0 A acks and 10
+    B acks, both kept; 20 B says `away`; 300 A runs `learn` (no presence): the sibling's handover, tried on a copy of
+    claims, is main's. Then an ack kept again, `away`, and a `heartbeat`, which records presence: the agent is back."""
+    b = Box(r, name, messages=0, prime=False, lease=7200)
+    t0, s = b.clock + 1000, {"box": b}
+    def ask(key, at):
+        before = b.tip()
+        s[key] = flat(b, b.uak("handover", "HACK-001", "--to", "agent-2", agent="agent-2", cwd=b.f.worktrees[1], now=t0 + at, allowed=None))
+        r.g(b.f.remote, "update-ref", "refs/heads/claims", before)      # the claim is as it was for what follows
+    b.say("one by name at src/one.txt", to="agent-1", now=t0 - 700)
+    b.uak("inbox", "--ack", now=t0 - 600 + 45)
+    b.say("two by name at src/one.txt", to="agent-1", now=t0 - 60)
+    b.uak("inbox", "--ack", now=t0 + 45)
+    s["kept"] = b.mark_text()
+    b.uak("inbox", "--ack", machine=1, now=t0 + 10)
+    b.uak("away", machine=1, now=t0 + 20)
+    b.uak("learn", "the value file is read once at the start", "--path", "src/one.txt", now=t0 + 300 + 45)
+    s["last"] = b.last()
+    ask("after_learn", 320)
+    b.say("three by name at src/one.txt", to="agent-1", now=t0 + 330)
+    b.uak("inbox", "--ack", now=t0 + 340 + 45)
+    b.say("four by name at src/one.txt", to="agent-1", now=t0 + 390)
+    b.uak("inbox", "--ack", now=t0 + 400 + 45)
+    s["kept_again"] = b.mark_text()
+    b.uak("away", machine=1, now=t0 + 450)
+    b.uak("heartbeat", "HACK-001", now=t0 + 500 + 45)
+    s["last_again"], s["git_beat"] = b.last(), dict(b.git)
+    ask("after_heartbeat", 560)
+    return s
+
+
+def a_carry_never_undoes_away(r):
+    new, main = stories(r, "skew")
+    expect("Last: 2" in new["kept"].splitlines() and "Last: 4" in new["kept_again"].splitlines(), "A's marks are kept on its machine: %r %r" % (new["kept"], new["kept_again"]))
+    expect(new["last"] == 2, "`learn` after `away` carries the number: Last %d" % new["last"])
+    expect(new["after_learn"].startswith("exit 0\n"), "and leaves the identity away: a sibling's handover is granted: " + new["after_learn"])
+    expect(new["last_again"] == 4 and new["git_beat"]["commit"] == 1 and new["after_heartbeat"].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["after_heartbeat"],
+           "a heartbeat after `away` brings it back in the commit that carries the mark: Last %d %r %s" % (new["last_again"], new["git_beat"], new["after_heartbeat"]))
+    if main is None:
+        return "away stays (not compared with main's engine)"
+    for key in ("after_learn", "after_heartbeat"):
+        expect(new[key] == main[key], "%s, the same answer as main:\n%s\nmain:\n%s" % (key, new[key], main[key]))
+    return "granted after learn, refused after heartbeat, on both engines"
+
+
 # The engine's own functions (msg_inbox_run, msg_ack_mutate, msg_mark_local) over a folder that stands for claims, with
 # no Git and no network: a transaction is the ack's mutation, then the carry when something changed, as lib/tx.sh's
 # mutate does. One line of input is one step; after each one the mark on claims is printed.
@@ -1015,6 +1065,7 @@ Thread-Read: 0
     away) printf 'Agent: agent-1
 Session-Ended: %s
 ' "$NOW" > "$TX/meta/agents/agent-1.md"; msg_ack_mutate carry;;
+    ended) [ "$NOW" -eq 0 ] || printf 'Agent: agent-1\nSession-Ended: %s\n' "$NOW" > "$TX/meta/agents/agent-1.md";;
     claims) printf 'Agent: agent-1
 Last: %s
 %s' "$a" "${b:+Updated: $b
@@ -1062,12 +1113,15 @@ def each_field_of_the_mark_only_goes_forward(r):
              ("5 minutes ahead counts as now", (3, now - 60), (5, now + 300), (5, now)),
              ("the later Updated of another machine's clock stays", (3, now + 200), (5, now - 60), (5, now + 200)),
              ("claims' mark has no Updated", (3, ""), (5, now - 60), (5, now - 60)),
-             ("neither has one to take", (3, ""), (5, now + 5000), (5, now))]
+             ("neither has one to take", (3, ""), (5, now + 5000), (5, now)),
+             ("away on claims since", (3, now - 900), (5, now - 60), (5, now - 900), now - 100),
+             ("away, and claims' mark has no Updated", (3, ""), (5, now - 60), (5, 0), now - 100),
+             ("away, then something newer there", (3, now - 90), (5, now - 60), (5, now - 60), now - 100)]
     steps = []
-    for _, claims, local, _ in table:
+    for _, claims, local, _, *ended in table:
         steps += [("new", "A", now)] + [("say", "A", now - 1000, i + 1, "agent:agent-1") for i in range(5)]
-        steps += [("claims", "A", now) + claims, ("local", "A", now) + local, ("write", "A", now)]
-    got = drive(r, steps)[8::9]
+        steps += [("claims", "A", now) + claims, ("local", "A", now) + local, ("ended", "A", ended[0] if ended else 0), ("write", "A", now)]
+    got = drive(r, steps)[9::10]
     wrong = ["%s: claims %r, machine %r: %r, not %r" % (t[0], t[1], t[2], g[:2], t[3]) for t, g in zip(table, got) if g[:2] != t[3]]
     expect(not wrong, "; ".join(wrong))
     return "%d pairs of marks" % len(table)
@@ -1279,7 +1333,7 @@ TESTS = [inbox_makes_no_claims_commit, the_next_write_carries_the_mark, an_older
          an_ack_is_written_when_the_mark_on_claims_is_old, an_ack_after_away_brings_the_agent_back_as_on_main,
          a_handover_is_refused_39_minutes_after_a_local_ack, an_ack_offline_is_no_ack_as_on_main,
          an_ack_of_everything_publishes_a_newer_local_mark, a_carried_mark_never_makes_the_owner_look_offline,
-         each_field_of_the_mark_only_goes_forward, generated_stories_never_move_the_mark_backwards, a_second_clone_shows_what_the_first_never_showed,
+         a_carry_never_undoes_away, each_field_of_the_mark_only_goes_forward, generated_stories_never_move_the_mark_backwards, a_second_clone_shows_what_the_first_never_showed,
          ten_acks_in_an_hour_are_three_commits, two_clones_never_move_the_mark_backwards,
          a_mark_file_out_of_bounds_is_no_mark]
 
