@@ -1,4 +1,5 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1797982743	done	UAK-381	0	-	14256	kit-a116	claude-code
 1797982796	status	UAK-381	0	-	4987	kit-r1	claude-code
 1797983038	red	UAK-442	0	-	362644	kit-a117	claude-code
@@ -11,3 +12,26 @@
 1797983684	red	UAK-400	0	-	67153	kit-a109	claude-code
 1797983900	lint	-	0	-	578	kit-a109	claude-code
 1797983913	lint	-	0	-	564	kit-a109	claude-code
+1797984135	red	UAK-400	0	-	64464	kit-a109	claude-code
+1797984175	lint	-	0	-	591	kit-a109	claude-code
+1797984196	lint	-	0	-	592	kit-a109	claude-code
+1797984332	done	UAK-400	0	-	24605	kit-a109	claude-code
+1797984364	status	UAK-400	0	-	9222	kit-r2	claude-code
+1797984368	status	UAK-381	0	-	13332	kit-r1	claude-code
+1797984404	review	UAK-381	0	-	12500	kit-r1	claude-code
+1797984407	status	UAK-381	0	-	2310	kit-r1	claude-code
+1797984479	plan	-	0	-	12560	JoahanMorales	claude-code
+1797984589	red	UAK-381	0	-	14272	kit-a116	claude-code
+1797984818	lint	-	0	-	551	kit-a116	claude-code
+1797984837	lint	-	0	-	569	kit-a116	claude-code
+1797984970	status	UAK-376	0	-	9936	kit-r1	claude-code
+1797984987	review	UAK-376	2	error	2785	kit-r1	claude-code
+1797985008	review	UAK-376	0	-	11905	kit-r1	claude-code
+1797985011	status	UAK-376	0	-	2778	kit-r1	claude-code
+1797985090	plan	-	0	-	8055	JoahanMorales	claude-code
+1797985102	status	UAK-376	0	-	1811	kit-a97	claude-code
+1797985124	done	UAK-381	0	-	13919	kit-a116	claude-code
+1797985126	inbox	-	0	-	3148	kit-a97	claude-code
+1797985145	learn	-	2	error	137	kit-a97	claude-code
+1797985152	status	UAK-381	0	-	4490	-	claude-code
+1797985159	status	UAK-381	0	-	1539	-	claude-code
