@@ -8,14 +8,16 @@ remote, a one-task plan (a small function and its test, verified by `python3 tes
 sessions of `codex exec --trust --json --sandbox workspace-write` (the folder of the project's Git data and the folder of its
 worktrees added, as setup adds the first): an author told only "Read AGENTS.md and do the next task." and, after it hands in, a
 reviewer (another identity, registered by the fixture's own human) told only "Review the task waiting for you." The author's
-identity and the reviewer's reach the session as UAK_AGENT; UAK_HUMAN never does. When the reviewer approved, this step runs
-`uak merge` as the author (the gate, Merge-Engine: the default, a local smoke) and reads the result.
+identity and the reviewer's reach the session as UAK_AGENT; UAK_HUMAN never does, nor any variable, home folder or Git and gh
+login of yours: the environment is built from a list (uak_env), and Codex's own sign-in stays in CODEX_HOME. When the
+reviewer approved, this step runs `uak merge` as the author (the gate, Merge-Engine: the default, a local smoke) and reads the result.
 
 The result records, per check, pass, fail or skip: `uak next` ran (read from the session's own events), the claim exists, a red
 was recorded, Verify is green at the task's tip, `uak done` handed it in, the kit refuses the author's own review (the step asks
 it once), the reviewer's verdict exists, with another identity than the author, and the gate merged it; and, measured, the
 seconds of each session and its tokens from the turn.completed events (input, cached, output, reasoning). With --forge the
-author opens the pull request with the person's own gh login and the result adds the pull request's number and state.
+author opens the pull request with the fine-grained token you made for that repository and gave this run as GH_TOKEN (any
+other login is refused before a session starts), and the result adds the pull request's number and state.
 A failed check is recorded with its reason and the checks that depend on it are skipped, never hidden. What a session said last
 is kept as plain words only (letters, at most 12 each): anything that looks like a path, a key or an address is dropped.
 
@@ -108,8 +110,9 @@ def forge_ready(proof, repo):
     credential = asked.stdout.strip()
     if asked.returncode or not re.fullmatch(r"github_pat_[A-Za-z0-9_]{20,}", credential):
         refuse("No session was started: gh does not hold a fine-grained token, and any other login would give the sessions "
-               "every repository of your account. On GitHub make a fine-grained token for only the repository you named "
-               "(Contents and Pull requests: read and write), run  read -rs GH_TOKEN; export GH_TOKEN  and paste it there, "
+               "every repository of your account. Make a fine-grained token at "
+               "https://github.com/settings/personal-access-tokens/new for only the repository you named, with the "
+               "permissions Contents and Pull requests (read and write) and no other, run  read -rs GH_TOKEN; export GH_TOKEN  and paste it there, "
                "then run this command again in the same terminal; delete the token afterwards.", 4)
     proof.repo_credential = credential
     sys.stdout.write(FORGE_WILL + "\n")
