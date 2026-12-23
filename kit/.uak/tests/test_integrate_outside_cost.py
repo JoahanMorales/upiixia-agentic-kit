@@ -78,7 +78,8 @@ done < "$CASES" > "$ANSWERS"
 
 # A stand-in: counts its call, then runs the real tool, or on call number UAK_BREAK_AT of the tool UAK_BREAK (whose arguments
 # hold UAK_BREAK_ARG) dies at once with nothing said ("die"), says the first bytes and is killed ("cut"), or says the first
-# bytes and ends well ("short": a tool that does not report a failed write).
+# bytes and ends well ("short": a tool that does not report a failed write). "text" is for awk alone: it reads both its files as
+# the awk of Git for Windows does, without the carriage return that ends a line.
 SHIM = r'''#!/usr/bin/env bash
 echo x >> "$COUNTS/@TOOL@"
 case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
@@ -87,6 +88,10 @@ case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
     calls=0; while read -r _; do calls=$((calls + 1)); done < "$COUNTS/broken"  # not grep: it may be the tool that breaks
     if [ "$UAK_BREAK" = sort+cp ] || [ "$calls" = "$UAK_BREAK_AT" ]; then
       [ "$UAK_BREAK_HOW" != die ] || exit 128
+      if [ "$UAK_BREAK_HOW" = text ]; then
+        sed $'s/\r$//' "$RM_TWIN" > "$RM_TWIN.text"; export RM_TWIN="$RM_TWIN.text"
+        sed $'s/\r$//' | "@REAL@" "$@"; exit $?
+      fi
       "@REAL@" "$@" | head -c 5
       [ "$UAK_BREAK_HOW" != short ] || exit 0
       kill -9 $$
@@ -171,7 +176,7 @@ class Repo:
 
     def ask(self, cases, shims=False, txroot=None, breaks=None, seconds=180 if WINDOWS else 90):
         """cases: (which, tip mark, base mark, task-base sha or "-"); the answers as (rc, proof, reason bytes).
-        breaks: for each case (tool, argument, call number, "die", "cut" or "short"); self.reached then says how many calls matched."""
+        breaks: for each case (tool, argument, call number, "die", "cut", "short" or "text"); self.reached then says how many calls matched."""
         side = self.side
         counts = side / "counts"
         counts.mkdir(exist_ok=True)
@@ -395,6 +400,44 @@ def odd_path_names_are_compared(r):
     return "%d names, %d bases each" % (len(names), len(want) // len(names))
 
 
+def names_one_byte_apart_never_meet(r):
+    """Windows, run 51357724423: awk dropped the carriage return before a line end, so `b\\r` could be read as `b`, and a base
+    with only `b` as one that has it. Every row runs with this machine's awk and with one that drops it, on every system."""
+    repo, cases, want = Repo(r, "apart"), [], []
+    root = repo.commit(START)
+
+    def tree(*names):
+        return {**START, **{n: (FILE, b"mine\n") for n in names}}
+
+    def row(label, tip, base, answer):
+        cases.append((NEW_FN, tip, base, "-"))
+        want.append((label, answer))
+    for name, twin in ((b"b\r", b"b"), (b"b", b"b\r"), (b"a\rb", b"ab"), (b"b\r", b"b\r\r"), (b"\r", b"\r\r"), (b"x\r\ny", b"x\ny"),
+                       (b"dir\r/f", b"dir/f")):
+        tip = repo.commit(tree(name), root)
+        row("%r landed" % name, tip, repo.commit(tree(name), root), 1)
+        row("%r, the base has only %r" % (name, twin), tip, repo.commit(tree(twin), root), name)
+    # The two copies the check hands to awk are one to one: a base with every other name of these bytes has not this one.
+    marks = [b"\x01", b"\x02", b"\x03", b"\n", b"\r", b"b"]
+    every = marks + [a + b for a in marks for b in marks]
+    row("all %d names landed" % len(every), repo.commit(tree(*every), root), repo.commit(tree(*every), root), len(every))
+    for name in every:
+        row("%r against the other %d" % (name, len(every) - 1), repo.commit(tree(name), root), repo.commit(tree(*[n for n in every if n != name]), root), name)
+    repo.write()
+    bad = []
+    for how in ("this awk", "an awk that drops CR"):
+        got = repo.ask(cases) if how == "this awk" else repo.ask(cases, shims=True, breaks=[("awk", "", 1, "text")] * len(cases))
+        if how != "this awk":
+            expect(repo.reached == [1] * len(cases), "the stand-in for awk ran in each row: %s" % repo.reached)
+        for (label, answer), g in zip(want, got):
+            right = g == (0, "outside:content:%d" % answer, b"") if isinstance(answer, int) else (
+                g[0] == 1 and g[1] == "" and g[2].startswith(answer + b" is not on main as the task branch has it: "))
+            if not right:
+                bad.append("%s, %s: %r" % (how, label, g))
+    expect(not bad, "%d of %d:\n%s" % (len(bad), 2 * len(want), "\n".join(bad[:12])))
+    return "%d rows, each with two awks" % len(want)
+
+
 def one_answer(r, name, tip_tree, base_tree, middle=None):
     repo = Repo(r, name)
     root = repo.commit(START)
@@ -614,7 +657,7 @@ def a_rewritten_base_is_recorded_end_to_end(r):
 
 
 TESTS = [outside_check_starts_a_fixed_number_of_git_processes, generated_squashes_get_the_answer_of_the_old_loop, odd_path_names_are_compared,
-         a_mode_change_is_not_on_the_base, a_path_absent_on_both_sides_matches, a_failure_of_git_or_a_tool_is_a_no_with_its_reason,
+         names_one_byte_apart_never_meet, a_mode_change_is_not_on_the_base, a_path_absent_on_both_sides_matches, a_failure_of_git_or_a_tool_is_a_no_with_its_reason,
          a_missing_object_or_a_shallow_clone_is_a_no, a_full_disk_is_a_no,
          a_task_base_that_is_gone_counts_as_none, a_rewritten_base_is_recorded_end_to_end]
 
