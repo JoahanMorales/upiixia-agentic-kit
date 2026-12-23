@@ -54,7 +54,7 @@ printf '%s\n' "$*" >> "$STUB_LOG"
 members() { tr -d '\r\n ' < "$1/package.json" | sed -n 's/.*"workspaces":\[\([^]]*\)\].*/\1/p' | tr -d '"' | tr ',' ' '; }
 at=.
 case " $* " in *" --prefix . "*) ;; *) for up in .. ../..; do [ ! -f $up/package.json ] || [ -z "$(members $up)" ] || at=$up; done;; esac
-(cd $at && for m in . $(members .); do rm -rf "$m"/node_modules/*; done)
+cd $at; for m in . $(members .); do rm -rf "$m"/node_modules/*; done
 [ "${HUSKY:-}" = 0 ] || git config core.hooksPath .husky/_
 cat > /dev/null
 mode=${NPM_MODE:-ok}
@@ -65,6 +65,7 @@ case "$mode" in
   hang) mkdir -p node_modules/half; echo $$ > "$STUB_LOG.pid"; exec "$REAL_SLEEP" 20;;
 esac
 mkdir -p node_modules/next; echo made > node_modules/npm-marker
+[ -z "${NPM_NESTS:-}" ] || for m in $(members .); do mkdir -p $m/node_modules/nested; echo nested > $m/node_modules/npm-marker; done
 echo "added 1 package"
 '''
 
@@ -298,16 +299,16 @@ def the_gates_npm_never_reaches_the_checkout(r):
     root_next, root_plain = pkg(dependencies={"next": "16"}, **apps), pkg(dependencies={"vite": "8"}, **apps)
     fails = []
 
-    def check(name, packages, made, linked, twice="", between="", npm_mode="ok", links=(), **args):
+    def check(name, packages, made, linked, twice="", between="", npm_mode="ok", links=(), nests="", **args):
         try:
             c = Case(r, "reach-" + name, packages, **args)
             for at, to in links:
                 os.symlink(str(c.source / to), str(c.build / at))
             if between:
                 put(c.base / "between.sh", between)
-            c.run(TWICE=twice, NPM_MODE=npm_mode)
+            c.run(TWICE=twice, NPM_MODE=npm_mode, NPM_NESTS=nests)
             for folder in made:
-                expect(c.real(folder) and (c.nm(folder) / "npm-marker").is_file(), "%s: made by npm ci: %s" % (folder or ".", c.log))
+                expect(c.real(folder) and (c.nm(folder) / "npm-marker").is_file() and not (c.nm(folder) / "node_modules").exists(), "%s: made by npm ci: %s" % (folder or ".", c.log))
             for folder in linked:
                 expect(c.linked(folder), "%s: a link: %s" % (folder, c.log))
             # The gate's end: silent, and the checkouts as they were.
@@ -318,6 +319,11 @@ def the_gates_npm_never_reaches_the_checkout(r):
             fails.append("%s: %s" % (name, str(exc)[:500]))
 
     check("member-before", {"": (root_next, lock), "apps/api": (PLAIN, lock)}, [""], ["apps/api"])
+    # npm ci of the root gave the member a folder of its own (another version of a package): no link over it, or in it.
+    check("member-made", {"": (root_next, lock), "apps/api": (PLAIN, lock)}, ["", "apps/api"], [], nests="1")
+    # Two folders side by side; then one that another takes as its member: both listed before it.
+    check("siblings", {"api": (PLAIN, lock), "web": (NEXT, lock)}, ["web"], ["api"])
+    check("sideways", {"api": (PLAIN, lock), "web": (pkg(dependencies={"next": "16"}, workspaces=["../api"]), lock)}, ["web", "api"], [], nests="1")
     # Listed after the root: its link is there when the step runs again because npm ci failed the first time.
     check("member-after", {"": (pkg(workspaces=["web"], dependencies={"next": "16"}), lock), "web": (PLAIN, lock)}, [], ["web"],
           twice="1", npm_mode="fail", bare=("",))
@@ -334,7 +340,7 @@ def the_gates_npm_never_reaches_the_checkout(r):
         for name, root, args in (("stray-next", root_next, {}), ("stray-plain", root_plain, {"changed": ("",)})):
             check(name, {"": (root, lock), "apps/api": (PLAIN, "none.txt")}, [], [], links=(("apps/api/node_modules", "apps/api/node_modules"),), **args)
     expect(not fails, "\n".join(fails))
-    return "8 layouts, twice where the gate does"
+    return "10 layouts, twice where the gate does; 2 links that are not the gate's"
 
 
 def a_next_package_without_npm_is_copied(r):
