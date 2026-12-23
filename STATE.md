@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797994635
+Updated: 1797994731
 AVAILABLE: (64; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (32; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-424 | CLAIMED | codex-mac | until 1798004394
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797990030 | UAK-454 | Apply the offer window to cached presence only for reoffers. Keep the default picker and the three-offer cap. | Why: Inactive candidates should not consume
 - 1797991192 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 - 1797991250 | UAK-435 | Wait for the final ci job on the original head to finish before pushing the timing-only change. | Why: The timing rule rounds the maximum plus two seconds 
 - 1797991620 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797992016 | UAK-435 | The only delta from the Mac package-tested head is test_agent_process_limits.txt with ci 4 and windows 3. | Why: Measured 1.2 s Linux and 0.1 s Windows. Th
+- 1797994731 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-393 UAK-394 Paths: kit/.uak/bin/lib/done.sh#integrate_mutate, kit/.uak/tests/test_integrate_hint_first_pare
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
