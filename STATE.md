@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798005817
+Updated: 1798005826
 AVAILABLE: (64; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (32; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -32,7 +32,7 @@ UAK-401 | CLAIMED | codex-mac | until 1798003458 (EXPIRED: release --expired --r
 UAK-403 | CLAIMED | codex-mac | until 1798005416 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-406 | CLAIMED | codex-mac | until 1798004362 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-415 | CLAIMED | codex-mac | until 1798005537 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-422 | CLAIMED | codex-mac | until 1798001551 (EXPIRED: release --expired --read-summary TOKEN)
+UAK-422 | CLAIMED | codex-mac | until 1798020226
 UAK-424 | CLAIMED | codex-mac | until 1798004394 (EXPIRED: release --expired --read-summary TOKEN)
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
