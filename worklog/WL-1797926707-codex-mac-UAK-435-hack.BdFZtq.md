@@ -1,12 +1,12 @@
 # worklog/WL-1797926707-codex-mac-UAK-435-hack.BdFZtq.md · UAK-435
 
 ## Live summary
-- Done: PR #349 opened in draft at 2e7c56414. The Python 3.12 macOS package retry exited 0 with PACKAGE_PASS and 288 result lines. Verified the inventory restoration and all 14 PR files.
-- Decision: Leave the draft in place until CI and the new test timings are checked.
-- Why: The earlier 4.7 s cache lock timeout passed in isolation and on the full retry without a code or bound change.
-- Failing: No current package failures. Product not exercised by --package-only.
-- Commands: test_agent_process_limits.py 2/2, gen_harness.py --check, smoke --package-only --jobs 1, git diff --check and gh pr view 349.
-- Next: Check CI 51218124203 for 2e7c56414, measure test_agent_process_limits in Linux and Windows logs, then submit to joahanmorales-11 if green.
+- Done: Draft #349 at 2e7c56414, package smoke passed locally with 288 result lines. Run 51218124203 measured 1.2 s Linux and 0.1 s Windows. Local 17a85eb61 updates only the timing file to 4 s and 3 s.
+- Decision: Wait for the final ci job on the original head to finish before pushing the timing-only change.
+- Why: The timing rule rounds the maximum plus two seconds up to four on Linux. The test and the twelve agent definitions did not change.
+- Failing: No test failures. The original ci aggregation job is queued.
+- Commands: ci_timings.measure and write_entry, test_agent_process_limits.py 2/2, gen_harness.py --check, test_ci_timings.py 11/11, kit_lint, diff check and commit hooks passed.
+- Next: Check 51218124203. If green and PR still at 2e7c56414, push 17a85eb61, record measurements in the PR, wait for new required ci, then submit to joahanmorales-11. No manual rerun.
 
 ## History
 - 1797926707 | CLAIMED | codex-mac | claim; next: step 4 of kit/.claude/agents/uak-reviewer.md; lessons shown #127,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -18,3 +18,4 @@
 - 1797972585 | CLAIMED | codex-mac | heartbeat; lease until 1797986985 | Harness: codex | Model: gpt-6.3-astra
 - 1797981672 | CLAIMED | codex-mac | heartbeat; lease until 1797996072 | Harness: codex | Model: gpt-6.3-astra
 - 1797989278 | CLAIMED | codex-mac | checkpoint; next: Check CI 51218124203 for 2e7c56414, measure test_agent_process_limits in Linux and Windows logs, then submit to joahanmorales-11 if green. | Harness: codex | Model: gpt-6.3-astra
+- 1797991250 | CLAIMED | codex-mac | checkpoint; next: Check 51218124203. If green and PR still at 2e7c56414, push 17a85eb61, record measurements in the PR, wait for new required ci, then submit to joahanmorales-11. No manual rerun. | Harness: codex | Model: gpt-6.3-astra
