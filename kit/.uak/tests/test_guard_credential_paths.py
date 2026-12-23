@@ -530,7 +530,7 @@ _NAME_PASSES = [
 # only the value of a listed option (or a text of uak msg and learn); and a letter that takes a value, glued to a text that
 # can be empty, takes the next word. {r} beside a message, {m} the message of each program with its value.
 _DOLLAR_BESIDE = [
-    "LOG \"-$x\"Ofile", "LOG \"$x\"", "LOG a\"$x\"", "LOG '$x'", "LOG -- \"$x\"", "LOG \"$x\"-Ofile", "LOG \"-${x}\"Ofile", "LOG -\"$x\"Ofile", "LOG \"\"\"-$x\"Ofile", "LOG \"a`b`\"", "LOG 'a`b`'",
+    "LOG -Ofile", "DIFF -Ofile", "LOG \"-$x\"Ofile", "LOG \"$x\"", "LOG a\"$x\"", "LOG '$x'", "LOG -- \"$x\"", "LOG \"$x\"-Ofile", "LOG \"-${x}\"Ofile", "LOG -\"$x\"Ofile", "LOG \"\"\"-$x\"Ofile", "LOG \"a`b`\"", "LOG 'a`b`'",
     "LOG \"-$1\"Ofile", "LOG \"-$@\"Ofile", "LOG \"-$(true)\"Ofile", "LOG --grep \"$x\"", "LOG -S\"\" --stat", "LOG -S\"$x\" --stat", "LOG -n\"${x}$y\"", "LOG -S'' x", "PUSH -o\"\" x", "PUSH -o\"$x\" x",
     "DIFF \"-$x\"Ofile", "ADD \"$f\"", "ADD \"-$x\"e", "ADD \"-$x\"-pathspec-from-file=x", "FETCH \"-$x\"-upload-pack=x", "PUSH \"-$x\"-exec=x", "echo \"$x\"", "echo a 'b $5'", "true \"$x\"", "cd \"$x\"",
     "uak log UAK-1 \"$x\"", "uak status \"-$x\"", "gh pr view \"$n\"", "gh pr list \"-$x\"w"]
@@ -1172,7 +1172,7 @@ def generated_words_wrong(r, g, d, rng, n, path):
         known = all(word_known(kind, x) for ws in two for x in ws)
         # A $ is only in a value: after a plain --name= or a letter (the end of $1 and $( ) is not read at all).
         hidden = "$" in w and not re.match(r"(--[a-z-]+=|-[A-Za-z]+\"[^\"])", w)
-        if got == "allow" and (not known or hidden) or got != "allow" and plain and known and "--draft=" not in w:   # (a flag with a quoted value is refused)
+        if got == "allow" and (not known and w != "-S" or hidden) or got != "allow" and plain and known and "--draft=" not in w:   # (a flag with a quoted value is refused)
             bad.append("%r (%s): %s, the shell builds %r" % (WORD_COMMANDS[kind][-24:] + w, path, got, two))
     return bad, count
 

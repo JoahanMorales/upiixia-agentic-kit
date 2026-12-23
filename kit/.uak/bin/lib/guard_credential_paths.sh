@@ -290,7 +290,7 @@ gr_cp_read() {
         if (WQ[k] && !g && (w ~ /^--/ || (!(c in OPT) && w !~ (c == "git push" ? "^-o$" : c ~ /diff|log/ ? "^-[SGLnU]$" : "^$")) ||
           substr(WD[k], WQ[k]) ~ /^([$][{]?[A-Za-z_][A-Za-z0-9_]*[}]?)*$/)) return 0
         g = g || WQ[k]   # g: the value is in this word
-        if (!(c in OPT)) { if (o in LONG || o ~ (c == "git add" ? "^-[AufnvN]+$" : "^-[A-Za-z0-9]+$")) continue; return 0 }
+        if (!(c in OPT)) { if (o in LONG || o ~ (c == "git add" ? "^-[AufnvN]+$" : "^-[A-NP-Za-z0-9]+$")) continue; return 0 }   # (-O takes a file)
         if (c ~ /^git/ && o ~ /^-[asqvno]+m$/) o = "-m"
         t = (c ~ /^git/ && !g && o ~ /^-[asqvno]+$/) ? "f" : OPT[c, o]
         if (t == "f" && !WQ[k]) continue
