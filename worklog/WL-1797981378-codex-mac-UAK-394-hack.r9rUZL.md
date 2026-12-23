@@ -13,3 +13,4 @@
 - 1797982091 | CLAIMED | codex-mac | checkpoint; next: Wait for Paths and test authorization for test_integrate_outside_truth.py. Update only :957 and :990, run both tests, then publish and queue the full package. | Harness: codex | Model: gpt-6.3-astra
 - 1797991094 | CLAIMED | codex-mac | heartbeat; lease until 1798005494 | Harness: codex | Model: gpt-6.3-astra
 - 1798009458 | CLAIMED | codex-mac | heartbeat; lease until 1798023858 | Harness: codex | Model: gpt-6.3-astra
+- 1798054374 | CLAIMED | codex-mac | heartbeat; lease until 1798068774 | Harness: codex | Model: gpt-6.3-astra
