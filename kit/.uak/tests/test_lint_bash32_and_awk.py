@@ -270,10 +270,10 @@ class Awk:
         self.r.g(self.repo, "add", "-A")
         self.r.g(self.repo, "commit", "-q", "-m", message)
 
-    def run(self, *args, original=True):
+    def run(self, *args, original=True, actions=""):
         path = os.pathsep.join(([str(self.path)] if original else []) + [os.environ["PATH"]])
         out = self.r.run([sys.executable, str(self.repo / "scripts/awk_tests.py")] + list(args), cwd=self.repo,
-                         env={"PATH": path, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}, allowed=None, timeout=120)
+                         env={"PATH": path, "GITHUB_ACTIONS": actions, "PYTHONDONTWRITEBYTECODE": "1", "PYTHONIOENCODING": "utf-8"}, allowed=None, timeout=120)
         expect("Traceback" not in out.stderr, "it ran: " + out.stderr[-900:])
         verdicts = {}
         for line in out.stdout.splitlines():
@@ -392,17 +392,61 @@ def what_is_not_run_is_named_and_size_alone_is_no_failure(r):
     expect("1 passed" in last and "2 not run" in last, "the last line counts what was not run: " + text)
     rc, seen, text = a.run("--base", "main", "--limit", "1067")
     expect(rc == 0 and sorted(seen) == ["test_one"] and len(left(text, "test_three")) == 1, "800 s fit in 800, and not after the second of another test: rc %d %s" % (rc, text))
-    # Too long for the run although the branch edits it: said the same way, and never as a pass or as nothing to run.
-    r.g(a.repo, "checkout", "-q", "-b", "long", "main")
-    script(a.tests / "test_three.py", "raise SystemExit(1)  # edited\n")
-    a.commit("a long test")
-    rc, seen, text = a.run("--base", "main")
-    expect(rc == 0 and not seen and len(left(text, "test_three")) == 1 and "nothing to run" not in text, "only a long one: rc %d %s" % (rc, text))
-    last = text.strip().splitlines()[-1]
-    expect("0 passed" in last and "1 not run" in last, "the last line does not hide it: " + text)
-    rc, seen, text = a.run("--base", "main", "--limit", "1200")
-    expect(rc == 1 and sorted(seen) == ["test_three"], "with a limit where it fits it runs, and its failure is one: rc %d %s" % (rc, text))
+    # On GitHub Actions one annotation says how many and what it means; elsewhere there is none.
+    expect("::warning" not in text, "no annotation outside GitHub Actions: " + text)
+    rc, seen, text = a.run("--base", "main", actions="true")
+    notes = [l for l in text.splitlines() if "::warning" in l]
+    expect(rc == 0 and len(notes) == 1 and notes[0].startswith("::warning::") and "2 test files" in notes[0] and "not run" in notes[0] and "not checked" in notes[0], "one annotation with the count: rc %d %s" % (rc, text))
     return "named: withheld, over the budget, over the limit"
+
+
+def an_edited_test_that_does_not_fit_fails_the_run(r):
+    if WINDOWS:
+        return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
+    a = Awk(r)
+    script(a.tests / "timings" / "test_three.txt", "ci 800\nwindows 1\n")
+    a.commit("timings")
+    r.g(a.repo, "branch", "-f", "main", "HEAD")
+    a.tool(RIGHT)
+    for name in ("test_one", "test_three"):
+        script(a.tests / (name + ".py"), (a.tests / (name + ".py")).read_text(encoding="utf-8") + "# edited\n")
+    a.commit("the tool, a short test and a long one")
+    rc, seen, text = a.run("--base", "main", actions="true")
+    expect(rc == 1 and seen.get("test_three", ("",))[0] == "FAIL" and "not run" in seen["test_three"][1] and "900 s" in seen["test_three"][1], "the edited one that does not fit is a FAIL that says why: rc %d %s" % (rc, text))
+    expect(sorted(seen) == ["test_one", "test_three", "test_two"] and seen["test_one"][0] == seen["test_two"][0] == "PASS", "the ones that fit run all the same: %s" % text)
+    expect("::warning" not in text, "a failure is no warning: " + text)
+    rc, seen, text = a.run("--base", "main", "--limit", "1200")
+    expect(rc == 0 and len(seen) == 3, "with a limit where it fits it runs: rc %d %s" % (rc, text))
+    # Only edited tests and none fits: nothing ran, and that is a failure.
+    rc, seen, text = a.run("--base", "main", "--limit", "1")
+    expect(rc == 1 and sorted(seen) == ["test_one", "test_three"] and {v for v, _ in seen.values()} == {"FAIL"} and " passed" not in text, "none of the edited ones fits: rc %d %s" % (rc, text))
+    return "FAIL, by name"
+
+
+def nothing_ran_never_looks_like_a_pass(r):
+    """The branch changed a shell file and no test ran, for its size or because no test names it: said so, in the last line and in
+    an annotation, and never as `N passed` or as nothing to run."""
+    if WINDOWS:
+        return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
+    a = Awk(r)
+    script(a.repo / "kit/.githooks/no-one-names-it", "#!/usr/bin/env bash\n")
+    a.commit("a hook")
+    r.g(a.repo, "branch", "-f", "main", "HEAD")
+    a.tool(RIGHT)
+    a.commit("the tool")
+    r.g(a.repo, "checkout", "-q", "-b", "hook", "main")
+    script(a.repo / "kit/.githooks/no-one-names-it", "#!/usr/bin/env bash\necho\n")
+    a.commit("a hook that no test names")
+    for branch, args, name in (("work", ("--limit", "1"), "kit/.uak/bin/tool"), ("hook", (), "kit/.githooks/no-one-names-it")):
+        r.g(a.repo, "checkout", "-q", branch)
+        for actions in ("true", ""):
+            rc, seen, text = a.run("--base", "main", *args, actions=actions)
+            last = [l for l in text.strip().splitlines() if not l.startswith("::")][-1]
+            expect(rc == 0 and not seen and "NOTHING RAN" in last and name in last, "%s: the last line says that nothing ran, and for which file: rc %d %s" % (branch, rc, text))
+            expect(" passed" not in text and "nothing to run" not in text, "%s: no word of a pass: %s" % (branch, text))
+            notes = [l for l in text.splitlines() if l.startswith("::warning::")]
+            expect(len(notes) == (1 if actions else 0) and all("no test ran" in n for n in notes), "%s: one annotation, on GitHub Actions only: %s" % (branch, text))
+    return "for its size, and for want of a test"
 
 
 def a_planned_file_that_is_not_reached_fails_by_itself(r):
@@ -437,6 +481,7 @@ def without_original_awk_it_says_so_and_exits_2(r):
 TESTS = [a_file_bash32_cannot_parse_is_a_finding, no_bash32_is_said_and_fails_only_when_asked, the_lint_never_uses_the_network,
          a_real_bash32_refuses_the_shape, a_test_that_fails_on_the_other_awk_is_named, files_not_reached_fail_the_run,
          every_kind_of_shell_and_awk_file_chooses_its_tests, what_is_not_run_is_named_and_size_alone_is_no_failure,
+         an_edited_test_that_does_not_fit_fails_the_run, nothing_ran_never_looks_like_a_pass,
          a_planned_file_that_is_not_reached_fails_by_itself, without_original_awk_it_says_so_and_exits_2]
 
 
