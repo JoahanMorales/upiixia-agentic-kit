@@ -576,3 +576,15 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798010291 | deadline abandoned/UAK-462.rejected/1798010008 | ABANDONED | UAK-462 abandoned: owner kit-a120 not seen for 234 min; Claim kept, nothing released.
 - 1798015009 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-350 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_node,#rm_link_dir,#new:rm_gate_node_copy, kit/.uak/tests/test_gate_node_next.py, kit/.uak/tests/timings/test_gate_node_next.txt → kit/.uak/bin/lib/review-merge.sh#rm_gate_node,#rm_regenerate,#rm_link_dir,#new:rm_gate_node_copy, kit/.uak/tests/test_gate_node_next.py, kit/.uak/tests/timings/test_gate_node_next.txt; | Why: scope or criteria fixed before review
 - 1798018345 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-482 | Why: scope or criteria fixed before review
+- 1798020850 | deadline lease/UAK-357/1798020193 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-359/1798020234 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-363/1798020177 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-391/1798020201 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-392/1798020405 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-422/1798020226 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-427/1798020217 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-432/1798020210 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-461/1798020185 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline lease/UAK-470/1798020168 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798020850 | deadline abandoned/UAK-470.lease/1798020168 | ABANDONED | UAK-470 abandoned: lease expired 11 min ago; Claim kept, nothing released.
+- 1798020850 | deadline abandoned/UAK-461.lease/1798020185 | ABANDONED | UAK-461 abandoned: lease expired 11 min ago; Claim kept, nothing released.
