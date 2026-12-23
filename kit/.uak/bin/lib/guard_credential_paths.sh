@@ -66,8 +66,7 @@ gr_cp_read() {
   local gr_rs=$'\036'
   gr_out=$(LC_ALL=C awk -v fp="$gr_fp" -v depth="$gr_depth" -v code="${swl:-1}" -v left="$((gr_dl - SECONDS))" '
     BEGIN {
-      RS = sprintf("%c", 30); q = sprintf("%c", 39); D = "\""; b = "\\"; H = sprintf("%c", 2)
-      nfp = split(fp, FP, " ")
+      RS = sprintf("%c", 30); q = sprintf("%c", 39); D = "\""; b = "\\"; H = sprintf("%c", 2); nfp = split(fp, FP, " ")
       set(KW, "if then elif else while until do !"); set(SAFE, "test [ mkdir chmod touch ls"); set(DECL, "export declare typeset local readonly")
       # TURN: words that give a name another meaning. WRAP: programs that run the one after them.
       set(TURN, "alias function eval source exec hash enable trap set shopt setopt unsetopt emulate history fc command builtin autoload")   # kit-lint: ok (words looked for in the command, not run)
@@ -77,6 +76,7 @@ gr_cp_read() {
       opts("gh pr create|gh pr edit", "-t --title -b --body", "-B --base -H --head -l --label -a --assignee -r --reviewer -m --milestone -p --project -R --repo --add-label --remove-label --add-assignee --remove-assignee --add-reviewer --remove-reviewer", "-d --draft -f --fill --fill-first --dry-run")
       opts("gh pr comment|gh pr review", "-b --body", "-R --repo", "--edit-last --create-if-none -a --approve -r --request-changes -c --comment")
       opts("gh pr close|gh pr reopen", "-c --comment", "-R --repo -r --reason", "-d --delete-branch")
+      opts("gh pr view|gh pr list", "", "-R --repo --json -q --jq -L --limit -s --state -S --search -A --author -a --assignee -l --label -B --base -H --head -m --milestone --mention --app", "-c --comments -d --draft")
       opts("gh release create|gh release edit", "-t --title -n --notes", "-R --repo --target --tag --notes-start-tag", "-d --draft -p --prerelease --latest --generate-notes --verify-tag")
       set(LONG, "-- --all --update --force --dry-run --verbose --quiet --set-upstream --follow-tags --tags --no-tags --no-verify --atomic --delete --prune --depth --unshallow --progress --no-progress --porcelain --short --branch --untracked-files --ignored --oneline --stat --shortstat --numstat --name-only --name-status --format --pretty --graph --decorate --no-decorate --cached --staged --check --grep --author --since --until --after --before --color --no-color --abbrev-commit --follow --first-parent --merges --no-merges --reverse --summary --unified --word-diff --diff-filter --exit-code --max-count --date --branches --remotes --compact-summary --intent-to-add")
       set(UAK, "msg learn note status claim heartbeat release log checkpoint handoff brief done digest tick next review followup handover pr-sync away retire merge decision lint start doctor stats metrics timeline autopsy integrate land allow secret-exception register-reviewer clock pace tokens map board graph bb plan extend inbox wait recall red")
@@ -267,7 +267,7 @@ gr_cp_read() {
       if (c ~ /^(echo|true|cd)$/) return c != "cd" || NW == 2
       if (c == "git") { for (k = 2; lit(k) == "-C"; k += 2) ; c = "git " lit(k) }
       else if (c == "gh") { k = 3; c = "gh " (lit(2) == "issue" ? "pr" : lit(2)) " " lit(3) }
-      return (c in OPT || c ~ /^git (add|push|status|diff|log|fetch)$/) ? options(c, k + 1) : c ~ /^gh pr (view|list)$/
+      return (c in OPT || c ~ /^git (add|push|status|diff|log|fetch)$/) ? options(c, k + 1) : 0
     }
     function lit(k) { return k > NW || WQ[k] ? "" : WD[k] }
     function span(k) { MS[++NM] = WS[k]; ME[NM] = WE[k]; SPAN[WS[k]] }
