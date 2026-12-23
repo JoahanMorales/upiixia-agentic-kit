@@ -19,6 +19,7 @@ import time
 from pathlib import Path
 
 from test_hack import Failure, Runner, expect, resolve_binary
+from test_integrate_outside import approve, claimed_with_pushed_work, commit_file, fx, integrate, record, seed, seed_pull, task_in_review
 
 WINDOWS = os.name == "nt"
 SQUASHES = 40 if WINDOWS else 140
@@ -82,7 +83,8 @@ echo x >> "$COUNTS/@TOOL@"
 case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
   case " $* " in *"${UAK_BREAK_ARG:-}"*)
     echo x >> "$COUNTS/broken"
-    if [ "$UAK_BREAK" = sort+cp ] || [ "$(grep -c x "$COUNTS/broken")" = "$UAK_BREAK_AT" ]; then
+    calls=0; while read -r _; do calls=$((calls + 1)); done < "$COUNTS/broken"  # not grep: it may be the tool that breaks
+    if [ "$UAK_BREAK" = sort+cp ] || [ "$calls" = "$UAK_BREAK_AT" ]; then
       [ "$UAK_BREAK_HOW" != die ] || exit 128
       "@REAL@" "$@" | head -c 5
       [ "$UAK_BREAK_HOW" != short ] || exit 0
@@ -92,7 +94,7 @@ case "+${UAK_BREAK:-}+" in *"+@TOOL@+"*)
 esac
 exec "@REAL@" "$@"
 '''
-TOOLS = ("git", "sort", "cp", "cat", "tr", "awk", "cut", "grep")
+TOOLS = ("git", "sort", "cp", "cat", "tr", "awk", "cut", "grep", "tail")
 
 
 def bounded(command, env, seconds):
@@ -425,8 +427,11 @@ def a_path_absent_on_both_sides_matches(r):
     return "absent on both is a match, on one is not"
 
 
+GONE = "f0" * 20  # a Task-Base that is no object here: the base was rewritten after the claim
+
+
 def refused(got):
-    return got[0] != 0 and got[1] == "" and got[2] != b"" and b" is not on main as " not in got[2] and b"no commits of its own" not in got[2]
+    return got[0] != 0 and got[1] == "" and got[2] != b"" and b" is not on main as " not in got[2] and b"no commits of its own" not in got[2] and b"passed through" not in got[2]
 
 
 def a_failure_of_git_or_a_tool_is_a_no_with_its_reason(r):
@@ -443,12 +448,16 @@ def a_failure_of_git_or_a_tool_is_a_no_with_its_reason(r):
     expect([a[0] for a in repo.ask([(NEW_FN, tip, landed, "-"), (NEW_FN, tip, missing, "-"), (NEW_FN, tip, onto, task_base), (NEW_FN, tip, onto, "-"),
                                     (NEW_FN, side, merged, "-")])] == [0, 1, 0, 1, 0], "with nothing broken: yes, no, yes, no, yes")
     content = [("landed", tip, landed, "-"), ("not landed", tip, missing, "-")]
+    line = [("passed through", tip, onto, "-"), ("second parent", side, merged, "-"), ("second parent, the task's base gone", side, merged, GONE)]
     table = [("git", "cat-file", 1, content), ("git", "merge-base", 1, content), ("git", "log", 1, content), ("git", "ls-tree", 1, content),
              ("git", "ls-tree", 2, content), ("sort+cp", "", 2, content), ("cat", "", 1, content), ("tr", "", 1, content), ("tr", "", 2, content), ("awk", "", 1, content),
-             ("git", "diff", 1, [("ancestry", tip, onto, task_base)]), ("git", "rev-list", 1, [("passed through", tip, onto, "-"), ("second parent", side, merged, "-")])]
+             ("git", "cat-file", 2, [("ancestry", tip, onto, task_base), ("the task's base gone", side, merged, GONE)]),
+             ("git", "diff", 1, [("ancestry", tip, onto, task_base)]), ("git", "rev-list", 1, line), ("grep", "", 1, line),
+             ("tail", "", 1, line[1:]), ("git", "cat-file commit", 1, line[1:])]
     runs = [((tool, arg, nth, how), case) for tool, arg, nth, cases in table for how in ("die", "cut", "short") for case in cases
-            if how == "die" or arg not in ("cat-file", "merge-base", "diff") and (how == "cut" or arg not in ("log", "rev-list") and tool != "sort+cp")]
-    # The first three say nothing, so there is no output to cut; a history or a path list that is short but ends well has no
+            if how == "die" or arg not in ("cat-file", "merge-base", "diff") and tool != "grep"
+            and (how == "cut" or arg not in ("log", "rev-list", "cat-file commit") and tool not in ("sort+cp", "tail"))]
+    # The first three and grep -q say nothing, so there is no output to cut; a history or a path list that is short but ends well has no
     # mark that could tell it from a whole one.
     got = repo.ask([(NEW_FN, *case[1:]) for _, case in runs], shims=True, breaks=[b for b, _ in runs])
     bad = ["%s %s, call %d, %s, %s: %s" % (*b, case[0], "never reached" if n < b[2] else repr(g))
@@ -470,7 +479,8 @@ def a_missing_object_or_a_shallow_clone_is_a_no(r):
     tip, base = repo.commit(tree, root), repo.commit(moved, root)
     onto = repo.commit(moved, tip)
     repo.write()
-    # Shallow first, while the repository is whole: the base's commit and the tip's, the task's base not.
+    # Shallow first, while the repository is whole: the base's commit and the tip's, the task's base not. The tip is on the
+    # base's own line: work that was fast-forwarded and a point the base passed through look the same, so it is a no.
     small = Repo(r, "shallow")
     r.run([r.git, "-C", str(small.dir), "fetch", "-q", "--depth", "2", repo.dir.resolve().as_uri(), "refs/heads/c%d:refs/heads/in" % onto])
     small.sha = {1: repo.sha[tip], 2: repo.sha[onto]}
@@ -516,9 +526,92 @@ def a_full_disk_is_a_no(r):
     return "each of %s" % ", ".join(names)
 
 
+def a_task_base_that_is_gone_counts_as_none(r):
+    """The base was rewritten and the branch rebased onto it: the recorded Task-Base is in neither history."""
+    repo = Repo(r, "gone")
+    root = repo.commit(START)
+    tree, moved = dict(START), dict(START)
+    tree[b"src/new.txt"], moved[b"unrelated"] = (FILE, b"mine\n"), (FILE, b"u\n")
+    both = dict(tree)
+    both[b"unrelated"] = (FILE, b"u\n")
+    tip, other = repo.commit(tree, root), repo.commit(moved, root)
+    merged, squashed = repo.commit(both, other, tip), repo.commit(both, other)
+    far = other
+    for i in range(6):
+        far = repo.commit(moved, far)
+    long_side = tip
+    for i in range(6):
+        long_side = repo.commit(tree, long_side)
+    long_merge = repo.commit(both, other, long_side)
+    # A task claimed on `point`, with no work; another branch of that point is merged after five more commits of the base.
+    point = repo.commit(moved, root)
+    main = point
+    for i in range(5):
+        main = repo.commit(moved, main)
+    main = repo.commit(both, main, repo.commit(tree, point))
+    repo.write()
+    table = [("merged with a merge commit", tip, merged, 0, "ancestry", b""),
+             ("only a point the base passed through", other, far, 1, "", b"on the line of commits of main itself"),
+             ("squashed", tip, squashed, 0, "outside:content:1", b""),
+             ("not landed", tip, far, 1, "", b"src/new.txt is not on main as "),
+             ("no work, another branch of the same point merged", point, main, 1, "", b"on the line of commits of main itself")]
+    got = repo.ask([(NEW_FN, t, b, GONE) for _, t, b, *_ in table])
+    bad = ["%s: %r" % (row[0], g) for row, g in zip(table, got) if g[:2] != row[3:5] or row[5] not in g[2] or bool(g[2]) != bool(row[5])]
+    # A shallow clone: the first line of the base is cut before the point, which is reached through the other branch.
+    cut = Repo(r, "gone-cut")
+    r.run([r.git, "-C", str(cut.dir), "fetch", "-q", "--depth", "3", repo.dir.resolve().as_uri(), "refs/heads/c%d:refs/heads/in" % main])
+    cut.sha = {1: repo.sha[point], 2: repo.sha[main]}
+    r.g(cut.dir, "merge-base", "--is-ancestor", cut.sha[1], cut.sha[2])
+    for base, g in zip((GONE, "-"), cut.ask([(NEW_FN, 1, 2, GONE), (NEW_FN, 1, 2, "-")])):
+        if not refused(g) or b"history of main is cut" not in g[2]:
+            bad.append("a cut history, no work landed, Task-Base %s: %r" % (base, g))
+    # Shallow too, but the cut is on the branch: the base's own line is whole and does not hold the tip.
+    whole = Repo(r, "gone-whole")
+    r.run([r.git, "-C", str(whole.dir), "fetch", "-q", "--depth", "4", repo.dir.resolve().as_uri(), "refs/heads/c%d:refs/heads/in" % long_merge])
+    whole.sha = {1: repo.sha[long_side], 2: repo.sha[long_merge]}
+    expect((whole.dir / "shallow").is_file(), "the fixture is shallow")
+    g = whole.ask([(NEW_FN, 1, 2, GONE)])[0]
+    if g != (0, "ancestry", b""):
+        bad.append("a cut on the branch's side, merged: %r" % (g,))
+    expect(not bad, "\n".join(bad))
+    return "%d states, and two shallow clones" % len(table)
+
+
+def a_rewritten_base_is_recorded_end_to_end(r):
+    """`uak integrate` of a branch rebased onto a rewritten base and merged with a merge commit, as main records it."""
+    if WINDOWS:
+        return "skipped: no line of it is Windows' own, and the states run above; two fixtures cost some 40 s there"
+    for state in ("REVIEW", "CLAIMED"):
+        f = fx(r, "rewritten-" + state.lower())
+        if state == "REVIEW":
+            approve(r, f, "HACK-001", task_in_review(r, f))
+        else:
+            claimed_with_pushed_work(r, f, "the work\n", "more\n")
+        w, branch, env = f.worktrees[0], f.branches[0], {"UAK_DIRECT_MAIN": "1"}
+        old = r.g(w, "merge-base", "HEAD", "origin/main").stdout.strip()
+        expect("Task-Base: " + old in record(f, "HACK-001"), "the record's Task-Base is the old base: " + record(f, "HACK-001"))
+        seed_pull(r, f)
+        seed(r, f, "commit", "-q", "--amend", "-m", "the base, rewritten")
+        r.run([r.git, "push", "-q", "-f", "origin", "main"], cwd=f.seed, env=env)
+        r.g(w, "fetch", "-q", "origin")
+        r.g(w, "rebase", "-q", "--onto", "origin/main", old)
+        r.g(w, "push", "-q", "-f", "origin", branch)
+        commit_file(r, f.seed, "docs/other.txt", "other\n", "other work")
+        seed(r, f, "fetch", "-q", "origin")
+        seed(r, f, "merge", "-q", "--no-ff", "-m", "PR 1", "origin/" + branch)
+        r.run([r.git, "push", "-q", "origin", "main"], cwd=f.seed, env=env)
+        out = integrate(f, agent=1 if state == "REVIEW" else 0)
+        rec = record(f, "HACK-001")
+        expect(out.returncode == 0 and "State: INTEGRATED" in rec and "Integration-Proof: ancestry" in rec and "Unreviewed: yes" in rec
+               and ("Approval: agent-2@" if state == "REVIEW" else "Approval: none") in rec,
+               "%s: rc %d %s\n%s" % (state, out.returncode, (out.stdout + out.stderr)[-700:], rec))
+    return "REVIEW with an older approval, CLAIMED by its owner"
+
+
 TESTS = [outside_check_starts_a_fixed_number_of_git_processes, generated_squashes_get_the_answer_of_the_old_loop, odd_path_names_are_compared,
          a_mode_change_is_not_on_the_base, a_path_absent_on_both_sides_matches, a_failure_of_git_or_a_tool_is_a_no_with_its_reason,
-         a_missing_object_or_a_shallow_clone_is_a_no, a_full_disk_is_a_no]
+         a_missing_object_or_a_shallow_clone_is_a_no, a_full_disk_is_a_no,
+         a_task_base_that_is_gone_counts_as_none, a_rewritten_base_is_recorded_end_to_end]
 
 
 def main():
