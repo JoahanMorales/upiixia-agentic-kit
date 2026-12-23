@@ -1,12 +1,12 @@
 # worklog/WL-1797926707-codex-mac-UAK-435-hack.BdFZtq.md · UAK-435
 
 ## Live summary
-- Done: Draft #349 at 2e7c56414, package smoke passed locally with 288 result lines. Run 51218124203 measured 1.2 s Linux and 0.1 s Windows. Local 17a85eb61 updates only the timing file to 4 s and 3 s.
-- Decision: Wait for the final ci job on the original head to finish before pushing the timing-only change.
-- Why: The timing rule rounds the maximum plus two seconds up to four on Linux. The test and the twelve agent definitions did not change.
-- Failing: No test failures. The original ci aggregation job is queued.
-- Commands: ci_timings.measure and write_entry, test_agent_process_limits.py 2/2, gen_harness.py --check, test_ci_timings.py 11/11, kit_lint, diff check and commit hooks passed.
-- Next: Check 51218124203. If green and PR still at 2e7c56414, push 17a85eb61, record measurements in the PR, wait for new required ci, then submit to joahanmorales-11. No manual rerun.
+- Done: Published 17a85eb61 on draft #349 after 51218124203 passed with required ci on 2e7c56414. Verified the PR head, timing evidence, links and new run 51225745880.
+- Decision: The only delta from the Mac package-tested head is test_agent_process_limits.txt with ci 4 and windows 3.
+- Why: Measured 1.2 s Linux and 0.1 s Windows. The kit rounds the larger of 125 percent or the maximum plus two seconds up.
+- Failing: No new failures. The second required CI run is still in progress.
+- Commands: Verify 2/2, gen_harness --check, test_ci_timings 11/11, kit_lint, pre-push, git ls-remote, gh pr view and gh run view.
+- Next: Check run 51225745880 and required ci for 17a85eb61. Only when green, submit UAK-435 to joahanmorales-11 with both SHAs and the package-only evidence. No reruns.
 
 ## History
 - 1797926707 | CLAIMED | codex-mac | claim; next: step 4 of kit/.claude/agents/uak-reviewer.md; lessons shown #127,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -19,3 +19,4 @@
 - 1797981672 | CLAIMED | codex-mac | heartbeat; lease until 1797996072 | Harness: codex | Model: gpt-6.3-astra
 - 1797989278 | CLAIMED | codex-mac | checkpoint; next: Check CI 51218124203 for 2e7c56414, measure test_agent_process_limits in Linux and Windows logs, then submit to joahanmorales-11 if green. | Harness: codex | Model: gpt-6.3-astra
 - 1797991250 | CLAIMED | codex-mac | checkpoint; next: Check 51218124203. If green and PR still at 2e7c56414, push 17a85eb61, record measurements in the PR, wait for new required ci, then submit to joahanmorales-11. No manual rerun. | Harness: codex | Model: gpt-6.3-astra
+- 1797992016 | CLAIMED | codex-mac | checkpoint; next: Check run 51225745880 and required ci for 17a85eb61. Only when green, submit UAK-435 to joahanmorales-11 with both SHAs and the package-only evidence. No reruns. | Harness: codex | Model: gpt-6.3-astra

@@ -536,3 +536,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797991192 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 - 1797991250 | UAK-435 | Wait for the final ci job on the original head to finish before pushing the timing-only change. | Why: The timing rule rounds the maximum plus two seconds up to four on Linux. The test and the twelve agent definitions did not change.
 - 1797991620 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797992016 | UAK-435 | The only delta from the Mac package-tested head is test_agent_process_limits.txt with ci 4 and windows 3. | Why: Measured 1.2 s Linux and 0.1 s Windows. The kit rounds the larger of 125 percent or the maximum plus two seconds up.
