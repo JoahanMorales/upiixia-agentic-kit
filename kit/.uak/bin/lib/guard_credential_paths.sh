@@ -15,9 +15,10 @@
 #       SAFE; and those that are only NAME=VALUE, or a word of DECL and NAME=VALUE words.
 #    b. A MESSAGE, with 2>/dev/null, text in single quotes, and text in double quotes where $ stands before a name (not _,
 #       no [ after it) and a backslash before " \ $ or a backtick. EVERY piece is a command beside() knows, with options it
-#       knows: a list of what may stand beside a message, never of what may not (eight reviews: such a list missed one).
+#       knows, and before uak only the UAK_ names listed there: lists of what may stand beside a message, all closed (nine
+#       reviews: a list of what may not, or "any command of uak", always missed one).
 #       What is taken out is the value of a message option (git commit -m, gh --body, uak msg "…"), one whole quoted text.
-# .env, as the file an option commits or sends (git commit -F, gh --body-file, curl -T, an @file …), is looked for in the
+# .env, as the file a command commits or sends (git -F, gh --body-file or release upload, curl -T, …), is looked for in the
 # words of the same reader; where it gives up, anywhere in a text that names one of those programs (a mention too).
 # THE TEXT is read from the hook's payload (GR_RAW writes a new line and the letters \ and n alike). A payload that does
 # not give GR_RAW again: read both ways, nothing taken out.
@@ -71,7 +72,8 @@ gr_cp_read() {
       # TURN: words that give a name another meaning. WRAP: programs that run the one after them.
       set(TURN, "alias function eval source exec hash enable trap set shopt setopt unsetopt emulate history fc command builtin autoload")   # kit-lint: ok (words looked for in the command, not run)
       set(WRAP, "sudo doas env nice nohup time command exec builtin stdbuf ionice timeout xargs")
-      # Beside a message: commands that run no text they are given (gh pr: issue too); options with a message, a value, none.
+      # All that may stand beside a message, with echo, true, cd DIR and the git commands of LONG: each command (gh pr: issue
+      # too) with its options that take a message, a value, or none. An option that takes a file or a program is left out.
       opts("git commit|git tag", "-m --message", "--author --date --trailer --cleanup", "--amend --no-edit --all --signoff --quiet --verbose --no-verify --allow-empty --allow-empty-message --only --include --dry-run --reset-author -S --gpg-sign --no-gpg-sign --sign -f --force --annotate")
       opts("gh pr create|gh pr edit", "-t --title -b --body", "-B --base -H --head -l --label -a --assignee -r --reviewer -m --milestone -p --project -R --repo --add-label --remove-label --add-assignee --remove-assignee --add-reviewer --remove-reviewer", "-d --draft -f --fill --fill-first --dry-run")
       opts("gh pr comment|gh pr review", "-b --body", "-R --repo", "--edit-last --create-if-none -a --approve -r --request-changes -c --comment")
@@ -79,10 +81,10 @@ gr_cp_read() {
       opts("gh pr view|gh pr list", "", "-R --repo --json -q --jq -L --limit -s --state -S --search -A --author -a --assignee -l --label -B --base -H --head -m --milestone --mention --app", "-c --comments -d --draft")
       opts("gh release create|gh release edit", "-t --title -n --notes", "-R --repo --target --tag --notes-start-tag", "-d --draft -p --prerelease --latest --generate-notes --verify-tag")
       set(LONG, "-- --all --update --force --dry-run --verbose --quiet --set-upstream --follow-tags --tags --no-tags --no-verify --atomic --delete --prune --depth --unshallow --progress --no-progress --porcelain --short --branch --untracked-files --ignored --oneline --stat --shortstat --numstat --name-only --name-status --format --pretty --graph --decorate --no-decorate --cached --staged --check --grep --author --since --until --after --before --color --no-color --abbrev-commit --follow --first-parent --merges --no-merges --reverse --summary --unified --word-diff --diff-filter --exit-code --max-count --date --branches --remotes --compact-summary --intent-to-add")
-      set(UAK, "msg learn note status claim heartbeat release log checkpoint handoff brief done digest tick next review followup handover pr-sync away retire merge decision lint start doctor stats metrics timeline autopsy integrate land allow secret-exception register-reviewer clock pace tokens map board graph bb plan extend inbox wait recall red")
+      opts("uak msg|uak learn|uak log|uak decision|uak review|uak done|uak followup|uak heartbeat|uak tick|uak inbox|uak status|uak tasks|uak task|uak show|uak next|uak claim|uak away|uak help|uak version", "--note", "--task --kind --path --forget --state --option --why --reversible --authorized --class --sha --verdict --cause --pr --evidence --to --no-ui --no-red --title --branch --worktree --next", "--json --learn --start --stop --decline --summary --full --fresh --ack --all --peek --human")
       # The options that commit or send a file, by program.
-      EO["git"] = "-[abd-ln-sv-zABDEG-RT-Z]*[Ft]|--(fil|file|te|tem|temp|templ|templa|templat|template)"; EO["gh"] = "-F|--(body-file|input|notes-file)"
-      EO["curl"] = EO["wget"] = "-[A-Za-z]*T|--(upload-file|post-file)"; EO["any"] = EO["git"] "|" EO["gh"] "|" EO["curl"]
+      EO["git"] = "-[abd-ln-sv-zABDEG-RT-Z]*[Ft]|--(fi|fil|file|te[a-z]*)(=|$)"; EO["gh"] = "-[acdefrw]*[FT]|--(body-f[a-z]*|input|notes-fi[a-z]*|attach|template)(=|$)"
+      EO["curl"] = EO["wget"] = "-[A-Za-z]*T|--(up[a-z-]*|post-f[a-z]*|body-f[a-z]*)(=|$)"; EO["any"] = EO["git"] "|" EO["gh"] "|" EO["curl"]
       CH["n"] = "\n"; CH["t"] = "\t"; CH["r"] = "\r"; CH["b"] = CH["f"] = " "   # the escapes of JSON
     }
     function set(A, s, pre, v,   k, T) { for (k = split(s, T, " "); k; k--) A[pre T[k]] = v }
@@ -259,11 +261,11 @@ gr_cp_read() {
     # May the piece in WD[1..NW] stand in a command whose messages are let through? The values of its message options are
     # noted (MS, ME). A word that is not known here, wherever it stands, takes the exemption of the whole command away.
     function beside(   k, c) {
-      for (k = 1; k < NW && WD[k] ~ /^UAK_[A-Z_]+=[A-Za-z0-9._:\/@+-]*$/ && (!WQ[k] || WQ[k] > index(WD[k], "=")); k++) ;
+      for (k = 1; k < NW && WD[k] ~ /^UAK_(AGENT|HARNESS|MODEL|TASK|LANG)=[A-Za-z0-9._:\/@+-]*$/ && (!WQ[k] || WQ[k] > index(WD[k], "=")); k++) ;
       c = lit(k)
       if (c == "bash" && lit(k + 1) == ".uak/bin/uak") c = lit(++k)
-      if (c == "uak" || c == ".uak/bin/uak") return told(k + 1)
-      if (k > 1) return 0
+      if (c == "uak" || c == ".uak/bin/uak") { k += 1 + (lit(k + 1) == "--json"); c = "uak " lit(k) }
+      else if (k > 1) return 0
       if (c ~ /^(echo|true|cd)$/) return c != "cd" || NW == 2
       if (c == "git") { for (k = 2; lit(k) == "-C"; k += 2) ; c = "git " lit(k) }
       else if (c == "gh") { k = 3; c = "gh " (lit(2) == "issue" ? "pr" : lit(2)) " " lit(3) }
@@ -271,20 +273,12 @@ gr_cp_read() {
     }
     function lit(k) { return k > NW || WQ[k] ? "" : WD[k] }
     function span(k) { MS[++NM] = WS[k]; ME[NM] = WE[k]; SPAN[WS[k]] }
-    function told(k,   c, p) {
-      c = lit(k); if (!(c in UAK)) return 0
-      for (k++; k <= NW; k++) {
-        p = WD[k - 1]; if (WD[k] == "--") return 0
-        if (WS[k] && WQ[k] == 1 && WD[k] !~ /^-[^ \t\n]/ && (p ~ /^--(note|reason)$/ || (c ~ /^(msg|learn|note)$/ && p !~ /^-[^ \t\n]/))) span(k)
-      }
-      return 1
-    }
     # What push and fetch are given can be a program to run (--receive-pack, ext::): plain words only.
     function options(c, k,   w, o, g, t, n, R) {
       for (; k <= NW; k++) {
         if (c ~ /push|fetch/ && WD[k] !~ /^(:?[A-Za-z0-9_.\/~+@%,=-])*$/) return 0
         w = WQ[k] ? substr(WD[k], 1, WQ[k] - 1) : WD[k]
-        if (w !~ /^-/) { if (w == "" && WD[k] ~ /^-/) return 0; continue }
+        if (w !~ /^-/) { if (w == "" && WD[k] ~ /^-[^ \t\n]/) return 0; if (c ~ /^uak (msg|learn)$/ && WS[k] && WQ[k] == 1) R[++n] = k; continue }
         g = index(w, "="); o = g ? substr(w, 1, g - 1) : w; g = g || WQ[k]   # g: the value is in this word
         if (!(c in OPT)) { if (o in LONG || o ~ (c == "git add" ? "^-[AufnvN]+$" : "^-[A-Za-z0-9]+$")) continue; return 0 }
         if (c ~ /^git/ && o ~ /^-[asqvno]+m$/) o = "-m"
@@ -381,9 +375,9 @@ gr_cp_read() {
       for (i = 1; i <= n; i++) {
         w = A[i]; if (w == ";") { o = g = ""; continue }
         if (match(w, /[@<]/) && isenv(substr(w, RSTART + 1))) put("V")
-        if (w ~ /^(commit|gist)$/) g = w
-        if (g == "gist" && w ~ /^(create|edit)$/) o = "all"
-        else if (p in EO && (p != "git" || g == "commit") && match(w, "^[^A-Za-z0-9_-]?(" EO[p] ")=?")) {
+        if (w ~ /^(commit|tag|merge|notes|gist|release)$/) g = w
+        if (p ~ /^(gh|any)$/ && (g " " w) ~ /^(gist (create|new|edit)|release upload)$/) o = "all"
+        else if (p in EO && (p != "git" || g) && match(w, "^[^A-Za-z0-9_-]?(" EO[p] ")=?")) {
           if (isenv(substr(w, RLENGTH + 1))) put("V")
           if (o != "all") o = p == "any" ? "all" : RLENGTH == length(w)
         } else if (o) { if (isenv(w)) put("V"); if (o != "all") o = "" }
@@ -452,7 +446,7 @@ gr_credential_paths_full() {
     [ "$SECONDS" -lt "$gr_dl" ] || block "$gr_late"
     case $c in
       .) ;; L) block "$gr_late";;
-      V) block ".env holds secrets and never enters context or leaves this machine, and this command gives it as the file a command writes into a commit message or sends (git commit -F, --file, -t or --template; gh -F, --body-file, --input, --notes-file or a gist's file; an @file; curl -T or --upload-file; wget --post-file). Nothing ran. To know which variables exist, read .env.example, or ask the human which variable exists.";;
+      V) block ".env holds secrets and never enters context or leaves this machine, and this command gives it as the file a command writes into a commit message or sends (git commit, tag, merge or notes -F, --file, -t or --template; gh -F, --body-file, --input, --notes-file, --attach or --template, a gist's file or gh release upload; an @file; curl -T or --upload-file; wget --post-file or --body-file). Nothing ran. To know which variables exist, read .env.example, or ask the human which variable exists.";;
       E) gr_why="/proc/*/environ (the environment of a process, which holds its tokens)";;
       *) gr_cp_rest "$c";;
     esac
@@ -461,6 +455,6 @@ gr_credential_paths_full() {
   IFS=$gr_ifs
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
-  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr, issue or release --title, --body, --comment or --notes, or of uak msg, learn or --note, when the only commands beside it are git add, commit, push, status, diff, log, fetch or tag, gh pr or issue, uak, cd, echo and true, with ordinary options (no -F or --body-file, no --), and the rest is plain words (no pipe, no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes)."   # kit-lint: ok (words of the sentence, not run)
+  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr, issue or release --title, --body, --comment or --notes, or of uak msg, learn or --note, when nothing stands beside it but git add, commit, push, status, diff, log, fetch and tag; gh pr and issue create, comment, edit, close, reopen, review, view and list; uak msg, learn, log, decision, review, done, followup, heartbeat, tick, inbox, status, next, claim, away, help and version (before uak only UAK_AGENT, UAK_HARNESS, UAK_MODEL, UAK_TASK and UAK_LANG); cd DIR, echo and true, with ordinary options (no -F or --body-file, no --), and the rest is plain words (no pipe, no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes)."   # kit-lint: ok (words of the sentence, not run)
   return 0
 }
