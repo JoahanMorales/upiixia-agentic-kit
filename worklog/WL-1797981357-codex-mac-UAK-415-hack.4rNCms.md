@@ -11,3 +11,4 @@
 ## History
 - 1797981357 | CLAIMED | codex-mac | claim; next: Read the current criteria, cover them with focused tests, then verify the package in the serial Mac queue.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797982106 | CLAIMED | codex-mac | checkpoint; next: Await hook scope and authorization for the existing fixture. Group the full detection logic, isolate the fixture, verify with the normal shell, then publish and queue the package. | Harness: codex | Model: gpt-6.3-astra
+- 1797991137 | CLAIMED | codex-mac | heartbeat; lease until 1798005537 | Harness: codex | Model: gpt-6.3-astra
