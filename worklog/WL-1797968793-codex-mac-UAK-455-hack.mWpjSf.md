@@ -12,3 +12,4 @@
 - 1797968793 | CLAIMED | codex-mac | claim; next: Reproduce the progress count after merging a base with five new commits, then fix the count.; lessons shown #27,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797969603 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 16152 waits for UAK-363. Check author-455-920f80057-isolated logs, then open a draft when green, confirm matrix timings, submit evidence and request review from Fable. | Harness: codex | Model: gpt-6.3-astra
 - 1797979263 | CLAIMED | codex-mac | heartbeat; lease until 1797993663 | Harness: codex | Model: gpt-6.3-astra
+- 1797989065 | CLAIMED | codex-mac | heartbeat; lease until 1798003465 | Harness: codex | Model: gpt-6.3-astra
