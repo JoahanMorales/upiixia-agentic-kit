@@ -1,0 +1,13 @@
+# kit-a127
+Agent: kit-a127
+Started: 1798022898
+Events: 1
+Events-Since-Checkpoint: 1
+Checkpoints: 0
+Sessions: 1
+Last-Checkpoint: 0
+Human: JoahanMorales
+Last-Session: kit-a127-1798022882
+Updated: 1798022898
+Machine: 89398
+Machine-Seen: 1798022898
