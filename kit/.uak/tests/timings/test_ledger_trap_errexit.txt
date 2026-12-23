@@ -1,0 +1,3 @@
+# Initial estimates pending CI measurements.
+ci 4
+windows 12
