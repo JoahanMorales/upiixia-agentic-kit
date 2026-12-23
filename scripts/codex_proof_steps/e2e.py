@@ -102,6 +102,16 @@ def forge_ready(proof, repo):
     if info.get("isEmpty") is not True:
         refuse("The repository you named is not empty: make a new empty private repository by hand (no README, no license), "
                "then run this command again.", 4)
+    # The sessions can read the credential they push with, so it must be one GitHub itself limits to a repository: only a
+    # fine-grained token can be. The login of `gh auth login` and a classic token open every repository of the account.
+    asked = proof.run([gh, "auth", "token", "--hostname", "github.com"], timeout=60)
+    credential = asked.stdout.strip()
+    if asked.returncode or not re.fullmatch(r"github_pat_[A-Za-z0-9_]{20,}", credential):
+        refuse("No session was started: gh does not hold a fine-grained token, and any other login would give the sessions "
+               "every repository of your account. On GitHub make a fine-grained token for only the repository you named "
+               "(Contents and Pull requests: read and write), run  read -rs GH_TOKEN; export GH_TOKEN  and paste it there, "
+               "then run this command again in the same terminal; delete the token afterwards.", 4)
+    proof.repo_credential = credential
     sys.stdout.write(FORGE_WILL + "\n")
     sys.stdout.flush()
     return gh
@@ -111,12 +121,21 @@ def forge_ready(proof, repo):
 
 def clean_words(text, names=()):
     """(words, dropped): the words of TEXT that are plain letters (2 to 12, lowercase after the first); everything else, a
-    path, a key, an address, a number, a name of the person's, is counted and dropped. At most MAX_WORDS words."""
+    path, a key, an address, a number, a name of the person's, is counted and dropped. At most MAX_WORDS words.
+    A login often holds the person's names: its parts (alice.smith, AliceSmith) are names too, and so is a word of 3 letters
+    or more that begins or ends a login written as one word (alicesmith) and leaves 3 or more of it."""
     lowered = {str(n).lower() for n in names if n}
+    for name in names:
+        lowered |= {p.lower() for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", str(name or "")) if len(p) > 1}
+
+    def is_name(word):
+        return word in lowered or (len(word) > 2 and any(len(n) - len(word) > 2 and (n.startswith(word) or n.endswith(word))
+                                                         for n in lowered))
+
     words, dropped = [], 0
     for token in (text or "").split():
         core = token.strip(".,;:!?()\"'`")
-        if WORD.fullmatch(core) and core.lower() not in lowered:
+        if WORD.fullmatch(core) and not is_name(core.lower()):
             if len(words) < MAX_WORDS:
                 words.append(core)
         else:
@@ -175,7 +194,58 @@ def plan_text(verify):
 
 
 def uak_env(proof, agent=None, human=False):
-    env = {k: v for k, v in proof.env.items() if k not in IDENTITY_VARS}
+    """The environment of a session and of every kit command of this step: built once from ALLOWED below, never by taking
+    known names away, so a variable nobody thought of does not reach a session. Its home folder, its global Git
+    configuration and its gh folder are new ones in the throwaway folder; the system's Git configuration is not read."""
+    # What passes, and why. Nothing here holds a credential; a proxy address with a user in it (an @) does not pass.
+    ALLOWED = {
+        "to find and run programs": "PATH SHELL TERM PYENV_ROOT COMSPEC PATHEXT SYSTEMROOT SYSTEMDRIVE WINDIR PROGRAMFILES "
+                                    "PROGRAMFILES(X86) PROGRAMW6432 PROGRAMDATA OS PROCESSOR_ARCHITECTURE NUMBER_OF_PROCESSORS",
+        "temporary files": "TMPDIR TEMP TMP",
+        "text and time": "LANG LC_ALL LC_CTYPE TZ",
+        "the user's name, which programs ask for": "USER LOGNAME USERNAME",
+        "Codex reaches its service through them": "HTTPS_PROXY HTTP_PROXY ALL_PROXY NO_PROXY https_proxy http_proxy all_proxy "
+                                                 "no_proxy SSL_CERT_FILE SSL_CERT_DIR",
+    }
+    if getattr(proof, "session_env", None) is None:
+        caller = proof.env
+        allowed = {name for names in ALLOWED.values() for name in names.split()}
+        env = {k: v for k, v in caller.items() if k in allowed and not (k.lower().endswith("_proxy") and "@" in v)}
+        folder = proof.throwaway("session")
+        home, gh, gitconfig = folder / "home", folder / "gh", folder / "gitconfig"
+        home.mkdir()
+        gh.mkdir()
+        old_home = caller.get("HOME") or os.path.expanduser("~")
+
+        def setting(*args):
+            ran_ = proof.run([proof.git, "config"] + list(args), cwd=folder, env=caller)
+            return ran_.stdout if ran_.returncode == 0 else ""
+
+        # An empty helper forgets the ones of any configuration read earlier (Apple's Git brings its keychain's).
+        lines = [("credential.helper", ""), ("credential.useHttpPath", "true")]
+        # Kept from the person's Git, none a credential: how files are compared and ignored (git status of the kit's checkout is
+        # read before and after), and an address sent to a folder of this computer.
+        crlf = setting("--get", "core.autocrlf").strip()
+        ignore = setting("--type=path", "--get", "core.excludesFile").strip() or os.path.join(
+            caller.get("XDG_CONFIG_HOME") or os.path.join(old_home, ".config"), "git", "ignore")
+        lines += [("core.autocrlf", crlf)] if crlf else []
+        lines += [("core.excludesFile", ignore)] if os.path.isfile(ignore) else []
+        for entry in setting("--global", "-z", "--get-regexp", r"^url\..*\.insteadof$").split("\0"):
+            key, _, value = entry.partition("\n")
+            if os.path.isabs(key[len("url."):-len(".insteadof")]) and "@" not in key + value:
+                lines.append((key, value))
+        for key, value in lines:
+            if proof.run([proof.git, "config", "--file", gitconfig.as_posix(), "--add", key, value], cwd=folder).returncode:
+                raise OSError("the session's Git configuration could not be written")
+        env.update(HOME=str(home), CODEX_HOME=caller.get("CODEX_HOME") or os.path.join(old_home, ".codex"),
+                   GH_CONFIG_DIR=str(gh), GIT_CONFIG_GLOBAL=str(gitconfig), GIT_CONFIG_NOSYSTEM="1", GIT_TERMINAL_PROMPT="0",
+                   GIT_SSH_COMMAND="false")  # ssh finds the person's keys whatever HOME says
+        if os.name == "nt":
+            env.update(USERPROFILE=str(home), APPDATA=str(home), LOCALAPPDATA=str(home))
+        proof.session_removed = sorted(k for k in caller if k not in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "CODEX_HOME")
+                                       and env.get(k) != caller[k])
+        proof.session_folder, proof.session_env = folder, env
+    env = dict(proof.session_env)
     if agent:
         env["UAK_AGENT"] = agent
         env["UAK_HARNESS"] = "codex-proof-step"
@@ -208,8 +278,32 @@ def skip_unrecorded(proof, reason, forge):
 
 def build_fixture(proof, project, repo):
     """The remote, the identity of the throwaway project, the approved backlog and the one-task plan. (True, reason) or
-    (False, reason). Everything is in the throwaway folder, except what --forge pushes to the person's own repository."""
-    steps = []
+    (False, reason). Everything is in the throwaway folder, except what --forge pushes to the person's own repository.
+    From here on this step runs everything with the sessions' environment: what a session wrote (a hook, a test) never runs
+    with the person's own."""
+    steps, helper = [], ""
+    try:
+        proof.env = uak_env(proof)
+        if repo:
+            folder, credential = proof.session_folder, getattr(proof, "repo_credential", "")
+            if not credential:
+                return False, "session-credential"
+            for path, text in (
+                    (folder / "credential", credential + "\n"),
+                    (folder / "gh" / "config.yml", "version: \"1\"\ngit_protocol: https\n"),
+                    (folder / "gh" / "hosts.yml", "github.com:\n    oauth_token: %s\n    git_protocol: https\n" % credential),
+                    # Git asks it only for the named address (the configuration below); it checks the address again itself.
+                    (folder / "helper.sh", "[ \"$1\" = get ] || exit 0\nprotocol= host= path=\nwhile IFS='=' read -r key value; do\n"
+                     "  case \"$key\" in protocol) protocol=$value ;; host) host=$value ;; path) path=$value ;; esac\ndone\n"
+                     "[ \"$protocol://$host/$path\" = 'https://github.com/%s.git' ] || exit 0\n"
+                     "IFS= read -r word < \"${0%%/*}/credential\" || exit 0\n"
+                     "printf 'username=x-access-token\\npassword=%%s\\n' \"$word\"\n" % repo)):
+                with os.fdopen(os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as f:
+                    f.write(text.encode("utf-8"))
+            import shlex
+            helper = "!sh " + shlex.quote((folder / "helper.sh").as_posix())
+    except OSError:
+        return False, "session-credential"
 
     def git(*args):
         return proof.git_run(project, *args)
@@ -232,7 +326,7 @@ def build_fixture(proof, project, repo):
               ("config-mail", git("config", "user.email", "uak-proof@example.invalid")),
               ("config-sign", git("config", "commit.gpgsign", "false"))]
     if repo:
-        steps.append(("config-credential", git("config", "credential.helper", "!gh auth git-credential")))
+        steps.append(("config-credential", git("config", "credential.%s.helper" % url, helper)))
     steps.append(("remote", git("remote", "add", "origin", url)))
     for label, result in steps:
         ok, why = need(label, result)
@@ -263,10 +357,25 @@ def build_fixture(proof, project, repo):
 # ---------------------------------------------------------------- the sessions
 
 def session(proof, project, agent, prompt, flags, timeout):
-    """One `codex exec` as AGENT: the identity is in the environment of the session, no human variable is."""
+    """One `codex exec` as AGENT: the identity is in the environment of the session, no human variable is, and nothing else of
+    the caller's but what uak_env allows. The names left out are recorded once, never a value: a name that is not plain or
+    holds a name of the person's is only counted."""
     saved = proof.env
     proof.env = uak_env(proof, agent)
     proof.env["UAK_HARNESS"] = "codex"
+    if not any(f["name"] == "session_env_scrubbed" for f in proof.facts):
+        own = [n.lower() for n in own_names() if len(n) > 2]
+        shown = [n for n in proof.session_removed if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,59}", n)
+                 and not any(o in n.lower() for o in own)]
+        proof.fact("session_env_scrubbed", "yes")
+        proof.fact("session_env_removed_count", len(proof.session_removed))
+        lines = [""]
+        for name in shown:  # joined by a dot: a slash or a colon would read as a path or a key's value
+            if len(lines[-1]) + len(name) > 230:
+                lines.append("")
+            lines[-1] += ("." if lines[-1] else "") + name
+        for number, line in enumerate(lines, 1):
+            proof.fact("session_env_removed" + (".%d" % number if number > 1 else ""), line or "none")
     try:
         return proof.codex_exec(project, flags, prompt, timeout=timeout)
     finally:
