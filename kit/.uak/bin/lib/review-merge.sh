@@ -1423,6 +1423,65 @@ rm_link_dir() { # $1 existing dir, $2 link path
     *) ln -s "$1" "$2" 2>/dev/null;;
   esac
 }
+# A package that names `next` gets a real folder in the candidate, never a link: `npm ci` for a package-lock.json with npm
+# on PATH, else (or when npm ci fails) a copy of the node_modules whose lockfile is the same. gate-node.log gets one line:
+# how it was made and the seconds, or why it was not. Returns 1, nothing done, for a package that does not name next.
+# Why (black boxes, 2026-12-11): "Next 16 Turbopack refuses a node_modules symlink outside the project root, so next dev
+# answers 500 and every web task fails smoke".
+rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile
+  local at="${1:+$1/}" dst= src= t0= rc= err= cperr= npm= why= cow=
+  dst="$RM_BUILD/${at}node_modules"
+  # A key "next" of the top level's dependencies or devDependencies, however the JSON is laid out (no jq, no node).
+  LC_ALL=C awk '
+    { line = $0
+      while (match(line, /"([^"\\]|\\.)*"|[][{}:,]/)) {
+        tok = substr(line, RSTART, RLENGTH); line = substr(line, RSTART + RLENGTH)
+        if (tok == "{" || tok == "[") { depth++; if (depth == 2) inside = (tok == "{" && sect) }
+        else if (tok == "}" || tok == "]") { if (depth == 2) inside = 0; depth-- }
+        else if (tok == ",") { if (depth == 1) sect = 0 }
+        else if (tok == ":") {
+          if (depth == 1) sect = (last == "\"dependencies\"" || last == "\"devDependencies\"")
+          if (depth == 2 && inside && last == "\"next\"") found = 1
+        } else last = tok
+      } }
+    END { exit !found }' < "$RM_BUILD/${at}package.json" 2>/dev/null || return 1
+  if [ -L "$dst" ]; then
+    printf 'node: %snode_modules not made, next cannot find its packages: the branch commits a link there that leads nowhere\n' "$at" >> "$TXROOT/gate-node.log"
+    return 0
+  fi
+  if [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
+    t0=$SECONDS
+    # --prefix . as in rm_gate_node. HUSKY=0: a `prepare` that runs husky would put its hooks on the clone the gate commits in.
+    (cd "$RM_BUILD/${1:-.}" && HUSKY=0 npm ci --prefix . --prefer-offline --no-audit --no-fund --loglevel=error) < /dev/null > "$TXROOT/gate-npm.log" 2>&1; rc=$?
+    if [ "$rc" = 0 ] && [ -d "$dst" ] && [ ! -L "$dst" ]; then
+      printf 'node: %snode_modules made by npm ci in %s s\n' "$at" "$((SECONDS - t0))" >> "$TXROOT/gate-node.log"
+      return 0
+    fi
+    # Without the words rm_gate_log looks for (error, fail, exit): after a copy that worked, the reason is the smoke's line.
+    npm="; npm ci gave $rc after $((SECONDS - t0)) s"
+    err=$(grep -Ev '^[[:space:]]*$' "$TXROOT/gate-npm.log" | head -n 1 | tr -d '\r' | cut -c 1-100)
+    rm -rf "$dst"
+  fi
+  why="no node_modules with the same $2"
+  for src in "$ROOT/$at" "$RM_MAIN/$at"; do
+    [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$2" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/$at$2" | cksum)" ] || continue
+    # Copy-on-write only when a trial on one file works: an old cp, another disk or file system gets the plain copy.
+    case "$(uname -s 2>/dev/null)" in Darwin) cow=-c;; *) cow=--reflink=auto;; esac
+    cp "$cow" "${src}$2" "$TXROOT/gate-cp-trial" 2>/dev/null || cow=
+    t0=$SECONDS
+    # "/.": the content, also when the checkout's node_modules is a link. -P: links inside stay links. head ends at the
+    # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
+    cperr=$(mkdir "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
+    if [ "$rc" = 0 ]; then
+      printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
+      return 0
+    fi
+    rm -rf "$dst"
+    why="the copy stopped: ${cperr##*: }"
+  done
+  printf 'node: %snode_modules not made, next cannot find its packages: %s%s\n' "$at" "$why" "$npm${err:+ ($err)}" >> "$TXROOT/gate-node.log"
+  return 0
+}
 rm_gate_node() {
   local pj= d= lock= src= done_=
   git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules > "$TXROOT/gate-node" || return 0
@@ -1432,6 +1491,7 @@ rm_gate_node() {
     lock=
     for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
     [ -n "$lock" ] || continue
+    ! rm_gate_node_copy "$d" "$lock" || continue
     done_=no
     for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
       # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
@@ -1444,7 +1504,9 @@ rm_gate_node() {
     done
     [ "$done_" = yes ] || printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
     if [ "$done_" = no ] && [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
-      (cd "$RM_BUILD/${d:-.}" && npm ci --no-audit --no-fund --loglevel=error) >> "$TXROOT/gate-node.log" 2>&1 || true
+      # --prefix .: in a folder that a package.json above lists in "workspaces", npm works on the folder above and empties
+      # its node_modules, through the link made here: the main checkout's own (seen with npm 10.8.2).
+      (cd "$RM_BUILD/${d:-.}" && npm ci --prefix . --no-audit --no-fund --loglevel=error) >> "$TXROOT/gate-node.log" 2>&1 || true
     fi
   done < "$TXROOT/gate-node"
   return 0
