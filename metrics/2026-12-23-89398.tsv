@@ -1,5 +1,6 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1797982743	done	UAK-381	0	-	14256	kit-a116	claude-code
 1797982796	status	UAK-381	0	-	4987	kit-r1	claude-code
 1797983038	red	UAK-442	0	-	362644	kit-a117	claude-code
@@ -35,3 +36,40 @@
 1797985145	learn	-	2	error	137	kit-a97	claude-code
 1797985152	status	UAK-381	0	-	4490	-	claude-code
 1797985159	status	UAK-381	0	-	1539	-	claude-code
+1797985624	red	UAK-376	0	-	24296	kit-a97	claude-code
+1797985907	status	UAK-381	0	-	10274	-	claude-code
+1797985926	review	UAK-381	0	-	13501	kit-r2	claude-code
+1797985927	status	UAK-381	0	-	1656	kit-r2	claude-code
+1797986500	lint	-	0	-	533	kit-a97	claude-code
+1797986549	lint	-	0	-	599	kit-a97	claude-code
+1797986636	status	UAK-442	0	-	11428	kit-r2	claude-code
+1797986791	review	UAK-442	2	error	2922	kit-r2	claude-code
+1797986817	review	UAK-442	0	-	11576	kit-r2	claude-code
+1797986820	status	UAK-442	0	-	2239	kit-r2	claude-code
+1797986824	status	UAK-400	0	-	9467	kit-r2	claude-code
+1797986855	review	UAK-400	0	-	12353	kit-r2	claude-code
+1797986858	status	UAK-400	0	-	2251	kit-r2	claude-code
+1797986877	plan	-	0	-	8248	JoahanMorales	claude-code
+1797986892	status	UAK-442	0	-	4516	kit-a117	claude-code
+1797986919	plan	-	0	-	7750	JoahanMorales	claude-code
+1797986931	status	UAK-400	0	-	1506	kit-a109	claude-code
+1797986948	learn	-	2	error	128	kit-a109	claude-code
+1797987382	red	UAK-442	0	-	383250	kit-a117	claude-code
+1797987681	lint	-	0	-	566	kit-a117	claude-code
+1797987693	lint	-	0	-	494	kit-a117	claude-code
+1797988032	red	UAK-376	0	-	12270	kit-a97	claude-code
+1797988044	lint	-	0	-	423	kit-a97	claude-code
+1797988098	lint	-	0	-	522	kit-a97	claude-code
+1797988281	red	UAK-442	0	-	379929	kit-a117	claude-code
+1797988318	lint	-	0	-	586	kit-a117	claude-code
+1797988349	lint	-	0	-	613	kit-a117	claude-code
+1797988423	red	UAK-400	0	-	169300	kit-a109	claude-code
+1797988764	done	UAK-442	0	-	27492	kit-a117	claude-code
+1797988796	status	UAK-442	0	-	7147	kit-r1	claude-code
+1797988845	red	UAK-376	0	-	14449	kit-a97	claude-code
+1797988999	lint	-	0	-	611	kit-a109	claude-code
+1797989014	lint	-	0	-	590	kit-a109	claude-code
+1797989336	lint	-	0	-	518	kit-a97	claude-code
+1797989371	lint	-	0	-	501	kit-a97	claude-code
+1797989393	red	UAK-400	0	-	168750	kit-a109	claude-code
+1797989406	lint	-	0	-	545	kit-a109	claude-code
