@@ -527,3 +527,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797988789 | deadline abandoned/UAK-478.lease/1797987699 | ABANDONED | UAK-478 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 - 1797988789 | deadline abandoned/UAK-479.lease/1797987707 | ABANDONED | UAK-479 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 - 1797989278 | UAK-435 | Leave the draft in place until CI and the new test timings are checked. | Why: The earlier 4.7 s cache lock timeout passed in isolation and on the full retry without a code or bound change.
+- 1797989666 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
