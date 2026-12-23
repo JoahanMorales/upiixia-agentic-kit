@@ -1431,7 +1431,7 @@ rm_link_dir() { # $1 existing dir, $2 link path
 # folder above, which stays a link unless that package.json names next too, so Turbopack may still refuse it.
 # Why (black boxes, 2026-12-11): "Next 16 Turbopack refuses a node_modules symlink outside the project root, so next dev
 # answers 500 and every web task fails smoke".
-rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile
+rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile, $3 a link that leads out (then no npm)
   local at="${1:+$1/}" dst= src= t0= rc= err= cperr= npm= why= cow=
   dst="$RM_BUILD/${at}node_modules"
   # A key "next" of the top level's dependencies or devDependencies, however the JSON is laid out (no jq, no node).
@@ -1452,7 +1452,8 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
     printf 'node: %snode_modules not made, next cannot find its packages: the branch commits a link there that leads nowhere\n' "$at" >> "$TXROOT/gate-node.log"
     return 0
   fi
-  if [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
+  [ -z "$3" ] || npm="; npm ci not run beside the link $3, which leads out of the candidate"
+  if [ -z "$3" ] && [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
     t0=$SECONDS
     # --prefix . as in rm_gate_node. HUSKY=0: a `prepare` that runs husky would put its hooks on the clone the gate commits in.
     # The gate's bounded runner (no stdin; its log is moved so a later reason does not quote it), at most 900 s.
@@ -1478,6 +1479,8 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
     # "/.": the content, also when the checkout's node_modules is a link. -P: links inside stay links. head ends at the
     # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
     cperr=$(mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
+    # A read-only folder in it would outlive every rm -rf. The copy is a real folder and chmod -R follows no link in it.
+    chmod -R u+w "$dst" 2>/dev/null
     if [ "$rc" = 0 ]; then
       printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
       printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
@@ -1489,33 +1492,71 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
   printf 'node: %snode_modules not made, next cannot find its packages: %s%s\n' "$at" "$why" "$npm${err:+ ($err)}" >> "$TXROOT/gate-node.log"
   return 0
 }
+# While npm runs here the candidate holds no link that leads out of it. `npm ci` empties the node_modules of its folder and
+# of every workspace member, through a link too (npm 10.8.2, lib/commands/ci.js), and the gate's links lead to the person's
+# checkout: a merge emptied it. So the links of an earlier run on this candidate (a conflict regenerated, the task before in
+# a train) go first; then every real folder is made, a folder before those inside it, as npm ci of a workspace empties its
+# members; the links come last, only where there is still no folder. npm is not run at all beside any other link that leads
+# out (committed, or left by a smoke). A smoke, a Verify or a generator that runs npm itself comes after and meets the links.
 rm_gate_node() {
-  local pj= d= lock= src= done_=
-  git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules > "$TXROOT/gate-node" || return 0
-  while IFS= read -r pj; do
-    d=$(dirname "$pj"); [ "$d" != . ] || d=
-    [ ! -e "$RM_BUILD/${d:+$d/}node_modules" ] || continue
-    lock=
-    for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
-    [ -n "$lock" ] || continue
-    ! rm_gate_node_copy "$d" "$lock" || continue
-    done_=no
-    for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
-      # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
-      [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
-      if rm_link_dir "${src}node_modules" "$RM_BUILD/${d:+$d/}node_modules"; then
-        printf '%s\n' "$RM_BUILD/${d:+$d/}node_modules" >> "$TXROOT/gate-links"; done_=yes
-        printf 'node: %snode_modules linked from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"; break
+  local pj= d= lock= src= nm= l= t= f= pass= out= same= top= links="$TXROOT/gate-links"
+  if [ -s "$links" ]; then
+    while IFS= read -r l; do
+      case "$l" in "$RM_BUILD"/*)
+        case "$(uname -s 2>/dev/null)" in
+          MINGW*|MSYS*|CYGWIN*) MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' cmd /c rmdir "$(cygpath -w "$l")" < /dev/null >/dev/null 2>&1 || rm -f "$l" 2>/dev/null;;
+          *) rm -f "$l" 2>/dev/null;;
+        esac
+        [ -e "$l" ] || [ -L "$l" ] || continue;;
+      esac
+      printf '%s\n' "$l"
+    done < "$links" > "$links.kept"
+    mv -f "$links.kept" "$links"
+  fi
+  git -C "$RM_BUILD" ls-files -- 'package.json' '*/package.json' '*/*/package.json' 2>/dev/null | grep -v node_modules |
+    awk -F/ '{ print NF "\t" $0 }' | LC_ALL=C sort -n | cut -f 2- > "$TXROOT/gate-node-folders"
+  : > "$TXROOT/gate-node-links"   # what the second pass reads: the packages whose folder in a checkout has the same lockfile
+  top=$(cd "$RM_BUILD" && pwd -P) || return 0
+  for pass in folders links; do
+    while IFS= read -r pj; do
+      d=$(dirname "$pj"); [ "$d" != . ] || d=
+      nm="$RM_BUILD/${d:+$d/}node_modules"
+      rmdir "$nm" 2>/dev/null   # an empty folder is what npm ci of a folder above leaves of a member's: made again
+      [ ! -e "$nm" ] || continue
+      lock=
+      for f in package-lock.json pnpm-lock.yaml yarn.lock bun.lockb npm-shrinkwrap.json; do [ -f "$RM_BUILD/${d:+$d/}$f" ] && { lock=$f; break; }; done
+      [ -n "$lock" ] || continue
+      if [ "$pass" = folders ]; then
+        out=$(find "$RM_BUILD" \( -name .git -o -name node_modules -type d \) -prune -o -type l -print 2>/dev/null |
+          while IFS= read -r l; do
+            t=$(cd "$l" 2>/dev/null && pwd -P) || continue
+            case "$t/" in "$top"/*) ;; *) printf '%s' "${l#"$RM_BUILD"/}"; break;; esac
+          done)
+        ! rm_gate_node_copy "$d" "$lock" "$out" || continue
       fi
-      printf 'node: could not link %snode_modules from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"
-    done
-    [ "$done_" = yes ] || printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
-    if [ "$done_" = no ] && [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
-      # --prefix .: in a folder that a package.json above lists in "workspaces", npm works on the folder above and empties
-      # its node_modules, through the link made here: the main checkout's own (seen with npm 10.8.2).
-      (cd "$RM_BUILD/${d:-.}" && npm ci --prefix . --no-audit --no-fund --loglevel=error) >> "$TXROOT/gate-node.log" 2>&1 || true
-    fi
-  done < "$TXROOT/gate-node"
+      same=no
+      for src in "$ROOT/${d:+$d/}" "$RM_MAIN/${d:+$d/}"; do
+        # Ignoring CR: a Windows checkout (core.autocrlf) has the same lockfile with other line ends.
+        [ -d "${src}node_modules" ] && [ "$(tr -d '\r' < "${src}$lock" | cksum)" = "$(tr -d '\r' < "$RM_BUILD/${d:+$d/}$lock" | cksum)" ] || continue
+        same=yes
+        [ "$pass" = links ] || { printf '%s\n' "$pj" >> "$TXROOT/gate-node-links"; break; }
+        if rm_link_dir "${src}node_modules" "$nm"; then
+          printf '%s\n' "$nm" >> "$links"
+          printf 'node: %snode_modules linked from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"; break
+        fi
+        printf 'node: could not link %snode_modules from %s\n' "${d:+$d/}" "$src" >> "$TXROOT/gate-node.log"
+      done
+      [ "$pass" = folders ] && [ "$same" = no ] || continue
+      printf 'node: no node_modules with the same %s for %s\n' "$lock" "${d:-.}" >> "$TXROOT/gate-node.log"
+      [ "$lock" = package-lock.json ] && command -v npm >/dev/null 2>&1 || continue
+      if [ -n "$out" ]; then
+        printf 'node: npm ci not run for %s beside the link %s, which leads out of the candidate\n' "${d:-.}" "$out" >> "$TXROOT/gate-node.log"
+        continue
+      fi
+      # --prefix .: in a folder that a package.json above lists in "workspaces", npm would work on the folder above.
+      (cd "$RM_BUILD/${d:-.}" && npm ci --prefix . --no-audit --no-fund --loglevel=error) < /dev/null >> "$TXROOT/gate-node.log" 2>&1 || true
+    done < "$TXROOT/gate-node-$pass"
+  done
   return 0
 }
 # Keeps a failed gate log (the temp dir is deleted) and returns ": last error line (log: PATH)".

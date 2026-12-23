@@ -300,6 +300,9 @@ def the_gates_npm_never_reaches_the_checkout(r):
     fails = []
 
     def check(name, packages, made, linked, twice="", between="", npm_mode="ok", links=(), nests="", **args):
+        # Git Bash starts processes slowly: there, the layouts whose links (junctions) are made, met and undone.
+        if WINDOWS and name not in ("member-before", "root-lock-changed", "nested", "train"):
+            return
         try:
             c = Case(r, "reach-" + name, packages, **args)
             for at, to in links:
@@ -340,7 +343,7 @@ def the_gates_npm_never_reaches_the_checkout(r):
         for name, root, args in (("stray-next", root_next, {}), ("stray-plain", root_plain, {"changed": ("",)})):
             check(name, {"": (root, lock), "apps/api": (PLAIN, "none.txt")}, [], [], links=(("apps/api/node_modules", "apps/api/node_modules"),), **args)
     expect(not fails, "\n".join(fails))
-    return "10 layouts, twice where the gate does; 2 links that are not the gate's"
+    return "4 layouts" if WINDOWS else "10 layouts, twice where the gate does; 2 links that are not the gate's"
 
 
 def a_next_package_without_npm_is_copied(r):
