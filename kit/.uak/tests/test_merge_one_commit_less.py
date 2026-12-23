@@ -11,10 +11,13 @@
   a_bad_wait_leaves_no_lock        an unusable Merge-Wait-Seconds: today's error, no lock written
   a_killed_merge_frees_the_queue_at_its_lease  SIGKILL after that one commit: the next merge is refused until the lease ends,
                                     then lands
+  a_push_that_landed_unheard_gives_the_lock_back  the one commit lands and the answer is lost: the merge ends refused, as
+                                    before, and leaves no lock
   merges_started_together_have_one_holder  four merges at once, `--rounds` times: never one holder over another, every one
                                     lands, no lock is left
 
-Real Git, a local bare remote. Windows skips the last two (no process group to SIGKILL; four merges at once take minutes).
+Real Git, a local bare remote. Windows skips the last three (no SIGKILL of a process group or of
+the remote's receive-pack; four merges at once take minutes).
 Standard library only. Run: python3 kit/.uak/tests/test_merge_one_commit_less.py [--case NAME] [--rounds N]."""
 import argparse
 import os
@@ -140,12 +143,14 @@ def an_empty_queue_takes_the_lock_with_the_entry(r):
     for two in (False, True):
         if two:
             r.g(f.remote, "update-ref", "refs/heads/claims", f.mark)
-            write_claims(f, {"queue/HACK-001.md": q.replace("MERGING", "WAITING")}, "uak: merge HACK-001 enqueue (agent-1)")
+            write_claims(f, {"STATE.md": at(f, made[0], "STATE.md"), "queue/HACK-001.md": q.replace("MERGING", "WAITING")}, "uak: merge HACK-001 enqueue (agent-1)")
             write_claims(f, {"queue/HACK-001.md": q, LOCK: lock}, "uak: merge HACK-001 lock (agent-1)")
         expect(r.g(f.remote, "rev-parse", "claims^{tree}").stdout == r.g(f.remote, "rev-parse", made[0] + "^{tree}").stdout, "the same tree")
         got = [actor(f, "agent-3", *cmd, now=1000040, allowed=None) for cmd in (("status",), ("status", "--task", "HACK-001"), ("next",), ("digest",))]
-        seen.append([(o.returncode, o.stdout) for o in got])
-    expect(seen[0] == seen[1], "status, next and digest say the same: %s\n--- two steps:\n%s" % tuple(seen))
+        # `next` says once per clone that gh is not logged in: not about the queue.
+        seen.append([(o.returncode, [l for l in o.stdout.splitlines() if not l.startswith("PREFLIGHT: ")]) for o in got])
+    for one, two in zip(*seen):
+        expect(one == two, "status, next and digest say the same: %s\n--- two steps: %s" % (one, two))
     r.g(f.remote, "update-ref", "refs/heads/claims", end)
     return "2 commits, 2 pushes"
 
@@ -275,6 +280,24 @@ def a_killed_merge_frees_the_queue_at_its_lease(r):
     return "refused at %d, landed at %d" % (until - 1, until)
 
 
+def a_push_that_landed_unheard_gives_the_lock_back(r):
+    if WINDOWS:
+        return "skipped on Windows (the hook cannot SIGKILL the remote's receive-pack)"
+    f = board(r, "unheard", count=1)
+    hook = f.remote / "hooks" / "post-receive"
+    hook.write_text('#!/bin/sh\n[ ! -f "$GIT_DIR/arm" ] || { rm -f "$GIT_DIR/arm"; kill -9 "$PPID"; }\nexit 0\n', encoding="utf-8")
+    hook.chmod(0o755)
+    (f.remote / "arm").write_text("", encoding="utf-8")
+    out = merge(f)
+    expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | Queue/base push rejected" in out.stdout, "refused, today's words: " + both(out))
+    expect(subjects(f)[:1] == ["uak: merge HACK-001 enqueue_lock (agent-1)"], "the push had landed: %s" % subjects(f))
+    expect(not at(f, "claims", LOCK), "the lock is given back: " + at(f, "claims", LOCK))
+    expect(value(at(f, "claims", "queue/HACK-001.md"), "State") == "WAITING", "the entry waits")
+    out = merge(f)
+    expect(out.returncode == 0 and "INTEGRATED" in out.stdout, "the next merge lands: " + both(out))
+    return "given back"
+
+
 def merges_started_together_have_one_holder(r):
     if WINDOWS:
         return "skipped on Windows (four merges at once take minutes)"
@@ -314,7 +337,8 @@ def merges_started_together_have_one_holder(r):
 
 
 TESTS = [an_empty_queue_takes_the_lock_with_the_entry, a_busy_queue_enqueues_as_before, an_own_old_lock_is_taken_back,
-         a_bad_wait_leaves_no_lock, a_killed_merge_frees_the_queue_at_its_lease, merges_started_together_have_one_holder]
+         a_bad_wait_leaves_no_lock, a_killed_merge_frees_the_queue_at_its_lease,
+         a_push_that_landed_unheard_gives_the_lock_back, merges_started_together_have_one_holder]
 
 
 def main():
