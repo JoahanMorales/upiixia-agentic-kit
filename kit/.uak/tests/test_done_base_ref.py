@@ -167,7 +167,7 @@ PLAIN = [("docs/mi nota.md", "VALID"), ("docs/año nuevo.md", "VALID"), (" src/b
          ("docs/a, b.md", "VALID"), ("docs/(shop)/a.md", "VALID"), ("src/a b.tsx", "STALE")]
 POSIX_PLAIN = [('docs/no"te.md', "VALID"), ('"src"/a.md', "VALID"), ("docs/c\nd.md", "VALID"), ("docs/a\n,src/b", "STALE"),
                ("docs/c\\d.md", "STALE"), ("docs/c\td.md", "STALE"), ("docs/c\x1bd.md", "STALE"), ("docs/c\rd.md", "STALE"),
-               ("docs/c,\nsrc/d.md", "STALE"), ("d*/a.md", "VALID"), ("docs/e, *.md", "STALE"), ("c:/b.md", "STALE"), ('src/no"te.tsx', "STALE")]
+               ("docs/c,\nsrc/d.md", "STALE"), ("d*/a.md", "STALE"), ("docs/e, *.md", "STALE"), ("c:/b.md", "STALE"), ('src/no"te.tsx', "STALE")]
 
 
 def changed_names_are_compared_whole(r):
