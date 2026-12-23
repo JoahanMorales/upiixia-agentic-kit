@@ -731,7 +731,7 @@ rm_record_integrated() {
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
 }
 rm_coord_update() {
-  local rc= attempts=0
+  local rc= attempts=0 out= kind= line= full= bare= who= way= pr= ok=
   RM_ACTION=$1
   while [ "$attempts" -lt 80 ]; do
     attempts=$((attempts + 1)); RM_COUNTER=$((RM_COUNTER + 1)); ATTEMPT="${RM_ATTEMPT_PREFIX:-merge}-$RM_COUNTER"
@@ -760,8 +760,95 @@ rm_coord_update() {
     else
       git -C "$TX" push --porcelain origin HEAD:refs/heads/claims > "$TXROOT/merge-push" 2>&1 && return 0
     fi
-    if ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
-      RM_REASON='Queue/base push rejected; check remote, atomic push and permissions'; return 3
+    # What the push said (UAK-459), read by one awk with the kit's cleaner (lib/untrusted.sh): four lines, the kind of the
+    # refusal, who said the line and the line to show (its first `remote:` line, else git's `!` line, else git's first
+    # line; under GH006 and GH013, which are headings, the first rule they list joins it), and twice the same line uncut,
+    # as it is and without its hidden characters, for the scan for secrets. Cleaned, then without the user and token of a
+    # URL, then cut at 140 characters, in that order: a cut before would leave a token with no `@` after it. The text is
+    # data: it only picks one of the fixed sentences below. Why (2026-12-16): 9 merges of a project were refused with one
+    # fixed text while the forge said which status check it wanted.
+    out=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
+      LC_ALL=C tr '\000\r' '\001\n' < "$TXROOT/merge-push" | LC_ALL=C awk -v base="$BASE" -v act="$RM_ACTION" "$UAK_CLEAN_AWK"'
+      function names(s,   p, c) {
+        p = index(s, "refs/heads/" base); if (!p) return 0
+        c = substr(s, p + 11 + length(base), 2); return c == "" || c == "." || c ~ /^[^A-Za-z0-9_.\/-]/ || c ~ /^[.] /
+      }
+      /^To / || /^error: failed to push some refs/ || /^hint: / || /^Done$/ || /^[-=+* ]\t/ || /^[Ww]arning: / { next }
+      { low = tolower($0) }
+      /^remote:/ {
+        t = $0; sub(/^remote: */, "", t); sub(/[ \t]+$/, "", t); d = t; gsub(/[-=*#_. \t]/, "", d)
+        if (d == "" || t ~ /^(Resolving|Counting|Compressing|Enumerating|Unpacking) (deltas|objects)/) next
+        if (low ~ /refs\/heads\//) { rnamed = 1; if (names($0)) rbase = 1 }
+        if (low ~ /status check/) checks = 1
+        if (low ~ /through a pull request/) pull = 1
+        else if (low ~ /approving review|review is required|code owner|merge queue|cannot /) hand = 1
+        if (said == "") { said = "remote: " t; heading = (t ~ /GH0(06|13)/) }
+        else if (heading && rule == "" && low !~ /^remote: *review all/) { rule = t; sub(/^(error: *|- *)/, "", rule) }
+      }
+      /^!/ {
+        n = split($0, part, "\t"); st = tolower(part[n]); dest = part[2]; sub(/^.*:/, "", dest)
+        if (st ~ /remote rejected/) answered = 1
+        if (st ~ /hook declined|protected branch|rule violations/) no = 1
+        if (st ~ /atomic/) { if (bang2 == "") bang2 = $0 }
+        else { if (bang == "") bang = $0; if (dest == "refs/heads/" base) bbase = 1 }
+      }
+      low ~ /gh006|gh013|protected branch|required status check|repository rule violations/ { prot = 1 }
+      low ~ /permission denied|permission to .* denied|denied to |returned error: 40[13]|authentication failed|could not read (username|password)|invalid username/ { perm = 1 }
+      low ~ /could not resolve|connection (refused|reset|closed|timed out)|timed out|unexpected disconnect|hung up|rpc failed|early eof|failed to connect|returned error: 5|unreachable|broken pipe/ { net = 1 }
+      low ~ /stale info/ { stale = 1 }
+      other == "" && !/^remote:/ && !/^!/ && /[^ \t]/ { other = $0 }
+      END {
+        if (UAK_BAD) exit UAK_BAD
+        who = (said != "") ? "The forge" : "Git"
+        if (said == "") said = (bang != "") ? bang : (bang2 != "") ? bang2 : other
+        if (rule != "") said = said " " rule
+        kind = "-"
+        if (prot) {
+          onbase = rnamed ? rbase : (bang != "") ? bbase : (act ~ /finalize$/)
+          kind = !onbase ? "branch" : hand ? "hand" : (pull && checks) ? "land" : pull ? "pull" : checks ? "checks" : "base"
+        } else if (perm && !answered) kind = "account"
+        else if (net && !answered) kind = "network"
+        else if (stale) kind = "stale"
+        if (length(said) > 4000) { said = substr(said, 1, 4000); sub(/[^ ]*:\/\/[^ ]*$/, "", said) }
+        full = uak_clean(said, 0); gsub(/:\/\/[^\/ ]*@/, "://", full); line = uak_clean(full, 140)
+        if (UAK_NCH > UAK_KEPT) line = line "\342\200\246"
+        bare = full; gsub(/[?]/, "", bare)
+        printf "%s\n%s\n%s\n%s\n%s\n", kind (no ? " no" : ""), who, line, full, bare
+      }'; } 2>/dev/null) || out=
+    { IFS= read -r kind; IFS= read -r who; IFS= read -r line; IFS= read -r full; IFS= read -r bare; } <<< "$out" || :
+    # A race is pushed again; a refusal of a rule or a hook is not, whatever words of a race its text holds.
+    if [ "${kind% no}" != "$kind" ] ||
+       ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
+      # The commands named work where they are named: `ci` and `land` need a github.com remote, its pull request and gh
+      # (as rm_human_hint asks), and the checks to require known; `ci` pushes the base itself, so not where the base takes
+      # pull requests only; where the forge wants a review or a merge queue of its own, or nobody may push, by hand.
+      pr=$(field "$(task_file)" PR); ok=no
+      case "${REMOTE_URL:-}" in *github.com[:/]*)
+        ! command -v gh >/dev/null 2>&1 || ! printf '%s\n' "$pr" | grep -Eq '^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/[1-9][0-9]*$' || ok=yes;;
+      esac
+      kind=${kind% no}
+      case "$kind" in pull|base) [ -n "${RM_CI_REQ:-}" ] || [ -n "$(printf '%s' "${RM_ENGINE_CHECKS:-}" | tr -d ' \t,*')" ] || ok=no;; esac
+      way='rejected; check remote, atomic push and permissions'
+      case "$kind:$ok" in
+        checks:yes|base:yes)
+          if [ "$RM_ENGINE" = ci ]; then way="rejected: the base is protected: a person runs uak land $ID --reason TEXT"
+          else way="rejected: the base is protected: set Merge-Engine: ci in .uak/PROJECT.md, or a person runs uak land $ID --reason TEXT"; fi;;
+        land:yes|pull:yes) way="rejected: the base is protected: a person runs uak land $ID --reason TEXT";;
+        checks:*|base:*|land:*|pull:*|hand:*) way="rejected: the base is protected: a person merges its pull request on the forge, then uak integrate $ID records it";;
+        branch:*) way='rejected: the forge protects a branch the kit writes itself: a person lets this account push to claims (and to uak-train/* under Merge-Engine: ci) in its rules';;
+        account:*)
+          way="rejected: the forge refused this machine's Git account: check that it may write to the repository, and its key or password"
+          case "${REMOTE_URL:-}" in https://github.com/*|https://*@github.com/*) way="$way (gh auth login && gh auth setup-git)";; esac;;
+        network:*) way="failed: the connection to the forge failed, so the push may or may not have arrived: run uak merge $ID again when it answers";;
+        stale:*) way="rejected: the remote moved since it was read: run uak merge $ID again";;
+      esac
+      RM_REASON="Queue/base push $way"
+      if [ -n "$line" ]; then
+        if printf '%s\n%s\n' "$full" "$bare" | secret_like > /dev/null; then
+          RM_REASON="$RM_REASON. $who's line is not shown: it holds something that looks like a secret"
+        else RM_REASON="$RM_REASON. $who said: $(rm_reason_text "$line" | tr '|' '/')"; fi
+      fi
+      return 3
     fi
   done
   RM_REASON='Contention exceeded retries; try again'; return 3
