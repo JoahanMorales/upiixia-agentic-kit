@@ -554,3 +554,9 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798003520 | deadline lease/UAK-470/1797999785 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798003520 | deadline abandoned/UAK-470.lease/1797999785 | ABANDONED | UAK-470 abandoned: lease expired 62 min ago; Claim kept, nothing released.
 - 1798003520 | deadline abandoned/UAK-461.lease/1798001514 | ABANDONED | UAK-461 abandoned: lease expired 33 min ago; Claim kept, nothing released.
+- 1798005359 | deadline lease/UAK-393/1798004409 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798005359 | deadline lease/UAK-399/1798004379 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798005359 | deadline lease/UAK-406/1798004362 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798005359 | deadline lease/UAK-424/1798004394 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798005359 | deadline lease/UAK-454/1798004430 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798005359 | deadline abandoned/UAK-406.lease/1798004362 | ABANDONED | UAK-406 abandoned: lease expired 16 min ago; Claim kept, nothing released.
