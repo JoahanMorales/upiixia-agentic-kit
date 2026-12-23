@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798022898
+Updated: 1798023336
 AVAILABLE: (59; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
 CLAIMED: (34; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-408 | CLAIMED | kit-a127 | until 1798037298
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798020850 | deadline abandoned/UAK-470.lease/1798020168 | ABANDONED | UAK-470 abandoned: lease expired 11 min ago; Claim kept, nothing released.
 - 1798020850 | deadline abandoned/UAK-461.lease/1798020185 | ABANDONED | UAK-461 abandoned: lease expired 11 min ago; Claim kept, nothing released.
 - 1798021765 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-482 | Why: scope or criteria fixed before review
 - 1798022653 | deadline lease/UAK-455/1798022267 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798022871 | deadline lease/UAK-393/1798022812 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798023336 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-379 Paths: kit/.uak/settings/settings.sprint.json, kit/.uak/settings/settings.marathon.json, kit/.uak/docs/
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
