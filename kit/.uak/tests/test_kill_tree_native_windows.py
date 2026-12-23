@@ -355,13 +355,14 @@ def an_older_process_with_the_parents_pid_is_not_its_child(r):
     }
     for name, (table, _) in cases.items():
         (d / (name + ".table")).write_text(table.replace("\n", "\r\n"), encoding="utf-8", newline="")
+    expect(hook_functions(r, r.package, "start_native_tree"), "the hook has a start_native_tree")
     out = r.run([r.bash, script_of(r, "tables.sh", ("start_native_tree",), TABLES), d.as_posix(), " ".join(cases) + " hung"],
                 cwd=r.scratch, allowed=None)
     cases["hung"] = ("", "")
     for name, (table, more) in cases.items():
         got = (d / name).read_text().split() if (d / name).exists() else []
         expect(got[:3] == ["/F", "/PID", "50"] and got[3::2] == ["/PID"] * (len(got[3:]) // 2) and
-               sorted(got[4::2]) == more.split(), "%s: the git and %r end, got %r (%r)" % (name, more, got, out.stderr[-300:]))
+               sorted(got[4::2]) == more.split(), "%s: the git and %r end, got %r" % (name, more, got))
     took = int(re.search(r"hung=(\d+)", out.stdout).group(1))
     expect(took <= 13, "a listing that hangs holds the kill 10 s, not for good: %d s" % took)
     return "%d tables; a hung listing given up after %d s" % (len(cases), took)
