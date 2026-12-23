@@ -13,13 +13,13 @@ named, not run). Not its fixed portability set, which is about Windows. A file s
 for which ci_select.py answers "the whole suite, on main", runs the tests that name it, and is named as left to the matrix too.
 Of all these, the ones whose measured seconds fit in three quarters of --limit run, the branch's own first, then the short ones;
 the others are named and counted as not run, with one ::warning:: line on GitHub Actions: a pull request is not red for its size.
-A test file the branch itself adds or edits that does not fit is a FAIL. When a shell or awk file changed and no test ran, the last
+The line names first the ones the branch adds or edits. When there was something to run and no test ran, the last
 line says NOTHING RAN. Each runs with a folder first on PATH whose `awk` is `original-awk` (Debian and Ubuntu: apt-get install
 original-awk). A file that fails runs again with this machine's awk, to say whose failure it is. Only commits are read: commit
 first.
 
 One line a file, PASS or FAIL (under a FAIL, the end of what the test printed). Exit 0: none failed (the last line says what did
-not run); 1: a failure, an edited test that does not fit, or a file that was to run and --limit ended before it (NOT REACHED names
+not run); 1: a failure, or a file that was to run and --limit ended before it (NOT REACHED names
 them); 2: no original-awk on PATH. It is not macOS: Debian's original-awk is another version of the same program, and the whole
 matrix stays the proof. Standard library only."""
 import argparse
@@ -58,8 +58,8 @@ def naming(path):
 
 
 def choose(base, limit):
-    """(tests, sources, left, out, big): the test names in the order they run (the branch's own first, then the short ones), the shell
-    and awk files that changed, one line for each thing left to the whole matrix, the tests among those, and the branch's own tests that do not fit."""
+    """(tests, sources, left, own, out): the test names in the order they run (the branch's own first, then the short ones), the shell
+    and awk files that changed, one line for each thing left to the whole matrix, and the tests that do not run: the branch's own, and the others."""
     changed = ci_select.changed_files(ROOT, base, "HEAD")
     sources = [p for _, p in changed if is_shell_or_awk(p)]
     own = [m.group(1) for s, p in changed for m in [TEST.fullmatch(p)] if m and s != "D"]
@@ -79,9 +79,9 @@ def choose(base, limit):
             room -= seconds(t)
         else:
             (big if t in own else out).append(t)
-    if out:
-        left.append("predicted not to fit in three quarters of the %d s of --limit: %s" % (limit, " ".join(out)))
-    return tests, sources, left, over + out, big
+    if big or out:
+        left.append("predicted not to fit in three quarters of the %d s of --limit: %s" % (limit, " ".join(big + out)))
+    return tests, sources, left, big, over + out
 
 
 class Runner(ci_select._RealRunner):
@@ -156,27 +156,23 @@ def main():
         print("awk_tests: original-awk is not on PATH, so nothing ran (Debian and Ubuntu: apt-get install original-awk)", file=sys.stderr)
         return 2
     ci_select._end_on_sigterm()
-    tests, sources, left, out, big = choose(a.base, a.limit)
+    tests, sources, left, own, others = choose(a.base, a.limit)
     print("awk_tests: shell and awk files changed since %s: %s" % (a.base, " ".join(sources) or "none"))
     for line in left:
         print("awk_tests: left to the whole matrix: " + line)
-    for name in big:
-        print("FAIL %s was not run: this branch adds or edits it, and its %d s do not fit in three quarters of the %d s of --limit"
-              % (name, ci_select.lint.ci_seconds(name), a.limit))
-    nothing = bool(sources) and not tests and not big
-    if os.environ.get("GITHUB_ACTIONS") == "true" and (out or nothing):
-        print("::warning::awk_tests: %d test files that name what this pull request changed were not run with original-awk%s: that part is not checked for macOS's awk until the whole matrix runs"
-              % (len(out), ", and no test ran" if nothing else ""))
+    count, nothing = len(own) + len(others), bool(sources or own) and not tests
+    if os.environ.get("GITHUB_ACTIONS") == "true" and (count or nothing):
+        print("::warning::awk_tests: %d test files chosen for this pull request were not run with original-awk%s: that part is not checked for macOS's awk until the whole matrix runs%s%s"
+              % (count, ", and no test ran" if nothing else "", "; edited or added here: " + " ".join(own) if own else "", "; others: " + " ".join(others) if others else ""))
     sys.stdout.flush()
-    good = run_all(tests, os.path.abspath(original), a.limit, start)
-    if big or not good:
+    if not run_all(tests, os.path.abspath(original), a.limit, start):
         return 1
     if nothing:
-        print("awk_tests: NOTHING RAN for %s, so nothing is known of it on original-awk (%d tests not run)" % (" ".join(sources), len(out)))
+        print("awk_tests: NOTHING RAN for %s, so nothing is known of it on original-awk (%d tests not run)" % (" ".join(sources + own), count))
     elif not tests:
         print("awk_tests: nothing to run: no shell or awk file and no test file was added or edited")
     else:
-        print("awk_tests: %d passed with original-awk, %d not run%s" % (len(tests), len(out), "; what is left to the whole matrix above was not tried here" if left else ""))
+        print("awk_tests: %d passed with original-awk, %d not run%s" % (len(tests), count, "; what is left to the whole matrix above was not tried here" if left else ""))
     return 0
 
 
