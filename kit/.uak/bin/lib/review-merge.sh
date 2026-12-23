@@ -1426,6 +1426,9 @@ rm_link_dir() { # $1 existing dir, $2 link path
 # A package that names `next` gets a real folder in the candidate, never a link: `npm ci` for a package-lock.json with npm
 # on PATH, else (or when npm ci fails) a copy of the node_modules whose lockfile is the same. gate-node.log gets one line:
 # how it was made and the seconds, or why it was not. Returns 1, nothing done, for a package that does not name next.
+# A folder that was made is listed in gate-folders (rm_regenerate reads it), not in gate-links: those the exit cleanup unlinks.
+# A member of a workspace that names next and has no lockfile of its own gets nothing here: it finds its packages in the
+# folder above, which stays a link unless that package.json names next too, so Turbopack may still refuse it.
 # Why (black boxes, 2026-12-11): "Next 16 Turbopack refuses a node_modules symlink outside the project root, so next dev
 # answers 500 and every web task fails smoke".
 rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its root), $2 its lockfile
@@ -1452,13 +1455,16 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
   if [ "$2" = package-lock.json ] && command -v npm >/dev/null 2>&1; then
     t0=$SECONDS
     # --prefix . as in rm_gate_node. HUSKY=0: a `prepare` that runs husky would put its hooks on the clone the gate commits in.
-    (cd "$RM_BUILD/${1:-.}" && HUSKY=0 npm ci --prefix . --prefer-offline --no-audit --no-fund --loglevel=error) < /dev/null > "$TXROOT/gate-npm.log" 2>&1; rc=$?
+    # The gate's bounded runner (no stdin; its log is moved so a later reason does not quote it), at most 900 s.
+    rm_regen_run "$RM_BUILD/${1:-.}" 'HUSKY=0 exec npm ci --prefix . --prefer-offline --no-audit --no-fund --loglevel=error' 900; rc=$?
+    mv -f "$TXROOT/gate-regenerate.log" "$TXROOT/gate-npm.log" 2>/dev/null
     if [ "$rc" = 0 ] && [ -d "$dst" ] && [ ! -L "$dst" ]; then
+      printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
       printf 'node: %snode_modules made by npm ci in %s s\n' "$at" "$((SECONDS - t0))" >> "$TXROOT/gate-node.log"
       return 0
     fi
     # Without the words rm_gate_log looks for (error, fail, exit): after a copy that worked, the reason is the smoke's line.
-    npm="; npm ci gave $rc after $((SECONDS - t0)) s"
+    if [ "$RM_REGEN_LATE" = yes ]; then npm="; npm ci stopped at its limit of 900 s"; else npm="; npm ci gave $rc after $((SECONDS - t0)) s"; fi
     err=$(grep -Ev '^[[:space:]]*$' "$TXROOT/gate-npm.log" | head -n 1 | tr -d '\r' | cut -c 1-100)
     rm -rf "$dst"
   fi
@@ -1473,6 +1479,7 @@ rm_gate_node_copy() { # $1 the package's folder in the candidate (empty: its roo
     # first error, and cp at its next one: a full disk is not tried again for each of thousands of files.
     cperr=$(mkdir -p "$dst" 2>&1 && { LC_ALL=C cp ${cow:+"$cow"} -RP "${src}node_modules/." "$dst/" 2>&1 | head -n 1; exit "${PIPESTATUS[0]}"; }); rc=$?
     if [ "$rc" = 0 ]; then
+      printf '%s\n' "$dst" >> "$TXROOT/gate-folders"
       printf 'node: %snode_modules copied from %s in %s s (cp %s-RP)%s\n' "$at" "$src" "$((SECONDS - t0))" "${cow:+$cow }" "$npm" >> "$TXROOT/gate-node.log"
       return 0
     fi
@@ -2002,10 +2009,11 @@ rm_regenerate() {
     git -C "$RM_BUILD" worktree add -q --detach "$wt" "$m0" > "$TXROOT/gate-regenerate.log" 2>&1 ||
     { RM_REASON="Could not prepare the regeneration of a generated file$(rm_gate_log regenerate)"; rm_regen_drop; return 1; }
   # The node_modules rm_gate_node linked into the clone, linked into the worktree too (the same environment); each link
-  # is listed in gate-links before it is made, so the exit cleanup unlinks it before any recursive delete.
+  # is listed in gate-links before it is made, so the exit cleanup unlinks it before any recursive delete. The real
+  # folders of the clone (gate-folders, UAK-350) are linked the same way: the clone keeps them for the smoke and Verify.
   : > "$TXROOT/regen-links"
-  if [ -s "$TXROOT/gate-links" ]; then
-    cp "$TXROOT/gate-links" "$TXROOT/regen-gate-links"
+  cat "$TXROOT/gate-links" "$TXROOT/gate-folders" > "$TXROOT/regen-gate-links" 2>/dev/null || :
+  if [ -s "$TXROOT/regen-gate-links" ]; then
     while IFS= read -r line; do
       case "$line" in "$RM_BUILD"/*) entry="$wt/${line#"$RM_BUILD"/}";; *) continue;; esac
       [ ! -e "$entry" ] && [ ! -L "$entry" ] && [ -d "$(dirname "$entry")" ] || continue
