@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""UAK-482: the critic check and the test gate of `done` read the base as `origin/$BASE`. Git looks a short name up among
+tags and local branches first, so a local branch called `origin/main` changed both answers, and a project whose remote has
+another name had no base at all. And one changed file whose name Git quotes made any critique stale. The four named tests
+run `done` in a project with a bare remote; the tables call the two functions, one row per name or ref."""
+import argparse
+import os
+import tempfile
+from pathlib import Path
+
+from test_critic_after_base_merge import Repo, commit, plain_merge
+from test_hack import Runner, expect, resolve_binary
+from test_v57 import run_as, set_project
+
+PROJECT = ("Backlog-Approved: yes\nAutonomy: yes\nAuto-Merge: yes\nReview-Mode: claims\nEvents-Per-Session: 100\n"
+           "Checkpoint-Percent: 60\nUI-Paths: src/\n")
+SPEC = "def test_a():\n    assert add(1, 1) == 2\n    assert add(2, 2) == 4\n"
+WEAKER = SPEC.replace("    assert add(2, 2) == 4\n", "")
+WINDOWS = os.name == "nt"  # its file systems hold no quote, backslash, tab, new line, *, ? or : in a name
+
+
+def criticised(r, name):
+    """A task with a UI commit and a SHIP critique of it; tests/test_a.py is on main."""
+    f = r.fixture(name, paths={"HACK-001": "src/, docs/, tests/"}, count=1)
+    commit(r, f.seed, "tests/test_a.py", SPEC, "a test on main")
+    set_project(f, PROJECT)
+    f.claim(0, "HACK-001")
+    wt = f.worktrees[0]
+    commit(r, wt, "src/one.txt", "ui\n", "ui")
+    shots = wt / ".uak-shots/HACK-001"
+    shots.mkdir(parents=True)
+    (shots / "critic.txt").write_text("VERDICT: SHIP %s\n" % r.g(wt, "rev-parse", "--short=7", "HEAD").stdout.strip(), encoding="utf-8")
+    for png in ("1280.png", "390.png"):
+        (shots / png).write_bytes(b"\x89PNG fake")
+    return f
+
+
+def base_lands(r, f):
+    """Main gets another task's screen and a changed test, and the task merges it. Returns main's commit before that."""
+    wt = f.worktrees[0]
+    old = r.g(wt, "rev-parse", "refs/remotes/origin/main").stdout.strip()
+    commit(r, f.seed, "src/landed.txt", "another task's screen\n", "another task lands")
+    commit(r, f.seed, "tests/test_a.py", WEAKER, "a test changed on main, with its own permission")
+    r.g(f.seed, "push", "-q", "origin", "main")
+    r.g(wt, "fetch", "-q", "origin", "main")
+    r.g(wt, "merge", "-q", "--no-edit", "refs/remotes/origin/main")
+    return old
+
+
+def done(r, f, now, remote="origin"):
+    r.g(f.worktrees[0], "push", "-q", remote, f.branches[0])
+    out = run_as(f, 0, "done", "HACK-001", "--pr", "https://example.test/pull/1", "--evidence", "ok", now=now,
+                 allowed=None, env={"UAK_REMOTE": remote})
+    return out.returncode, out.stdout + out.stderr
+
+
+def accepted(answer, what):
+    rc, text = answer
+    expect(rc == 0 and "REVIEW" in text, "Expected: %s: done accepts it; got rc %d %s" % (what, rc, text[-600:]))
+
+
+def refused(answer, words, what):
+    rc, text = answer
+    expect(rc == 3 and words in text, "Expected: %s: done refuses with '%s'; got rc %d %s" % (what, words, rc, text[-600:]))
+
+
+def a_local_branch_named_like_the_remote_changes_nothing(r):
+    f = criticised(r, "br-local")
+    old = base_lands(r, f)
+    wt = f.worktrees[0]
+    r.g(wt, "update-ref", "refs/heads/origin/main", old)
+    accepted(done(r, f, 1000010), "a local branch origin/main at an old commit")
+    return "old branch, accepted"
+
+
+def a_quoted_name_outside_the_ui_keeps_the_critique(r):
+    f = criticised(r, "br-quoted")
+    wt = f.worktrees[0]
+    names = ["docs/ñ.md"] + ([] if WINDOWS else ['docs/no"te.md'])
+    for name in names:
+        commit(r, wt, name, "note\n", "a note")
+    accepted(done(r, f, 1000010), "notes %s after the critique" % names)
+    return "%d names" % len(names)
+
+
+def a_ui_name_with_a_space_still_invalidates_it(r):
+    f = criticised(r, "br-space")
+    commit(r, f.worktrees[0], "src/my screen.txt", "ui\n", "a screen after the critique")
+    refused(done(r, f, 1000010), "about another commit", "a screen with a space in its name")
+    return "refused"
+
+
+def the_remote_is_the_configured_one(r):
+    f = criticised(r, "br-remote")
+    base_lands(r, f)
+    wt = f.worktrees[0]
+    r.g(wt, "remote", "rename", "origin", "team")
+    commit(r, wt, "tests/test_a.py", WEAKER.replace("== 2", "== 3"), "weaken a test")
+    refused(done(r, f, 1000010, "team"), "Tests only grow", "a weakened test, the remote named team (the critique holds)")
+    commit(r, wt, "tests/test_a.py", WEAKER, "restore it")
+    accepted(done(r, f, 1000020, "team"), "the test restored, the remote named team")
+    return "team"
+
+
+# The two functions alone, with REMOTE and BASE as uak sets them. $5: UI-Paths, $6: BASE, $7: REMOTE.
+SCRIPT = r'''
+set -u; set -o pipefail; export LC_ALL=C
+. "$1/backlog.sh"; . "$1/tests.sh"; . "$1/done.sh"
+TXROOT=$2 BASE=$6 REMOTE=$7 ID=X-1 TX=$2/none EVIDENCE= NO_RED_TEXT=none
+rm_task_value() { [ "$1" != Tests ] || printf '%s\n' test_added; }
+coord_source_field() { printf 'warn\n'; }
+say() { printf '%s\n' "$*"; }
+conflict() { printf 'GATE %s\n' "$UAK_CODE"; exit 0; }
+normalize_paths "$5" > "$TXROOT/ui-paths" || exit 9
+tip=$(git -C "$3" rev-parse HEAD)
+if critic_covers_tip "$tip" "$3" "$4"; then echo VALID; else echo STALE; fi
+( test_gate "$tip" "$3"; echo "GATE ok" )
+'''
+
+
+def ask(x, ui="src/", base="main", remote="origin"):
+    """(VALID or STALE, the test gate's answer)"""
+    lib = (x.r.package / ".uak/bin/lib").as_posix()
+    out = x.r.run([x.r.bash, "-c", SCRIPT, "x", lib, x.tx.as_posix(), x.wt.as_posix(), x.critic.as_posix(), ui, base, remote],
+                  cwd=x.wt, allowed=None).stdout.split("\n")
+    return out[0], (out[1] if len(out) > 1 else "").replace("GATE ", "")
+
+
+# A file committed after the critique, and whether the critique holds. UI-Paths of the rows:
+UI = "src/, Web/App.tsx, Pantalla/Botón, docs/ui#1.css, app/[id]/page.tsx, mis pantallas/"
+NAMES = [("docs/a space.md", "VALID"), ("-dash.md", "VALID"), ("docs/ñandú.md", "VALID"), ("srcs/a.txt", "VALID"),
+         ("src.txt", "VALID"), ("web/App.tsx.md", "VALID"), ("docs/a,src/b.md", "VALID"), ("docs/ui#2.css", "VALID"),
+         ("app/[slug]/page.tsx", "VALID"), ("docs/{a,b}.md", "VALID"), ("docs/it's.md", "VALID"), (" src/a.md", "VALID"),
+         ("src/a space.txt", "STALE"), ("src/-dash.txt", "STALE"), ("src/ñ.txt", "STALE"), ("src/a,b.txt", "STALE"),
+         ("src/a#b.txt", "STALE"), ("web/app.tsx", "STALE"), ("pantalla/BOTÓN/x.txt", "STALE"), ("docs/ui#1.css", "STALE"),
+         ("app/[id]/page.tsx", "STALE"), ("mis pantallas/a.txt", "STALE")]
+POSIX_NAMES = [('docs/a"b.md', "VALID"), ("docs/a\\b.md", "VALID"), ("docs/a\tb.md", "VALID"), ("src\\a.md", "VALID"),
+               ("\tsrc/a.md", "VALID"), ("docs/a*.md", "VALID"), ("app/*/a.md", "VALID"), ("c:/a.md", "VALID"), ('"src/a.md', "VALID"),
+               ("docs/a\nb.md", "VALID"), ("docs/a\nsrc/b.md", "VALID"), ("srcs\nb.md", "VALID"), ("mis\nb.md", "VALID"),
+               ("app\nb.md", "VALID"), ("\nsrc/a.md", "VALID"), ("docs/`a`.md", "VALID"), ("docs/a.md (old)", "VALID"),
+               ('src/a"b.txt', "STALE"), ("src/a\\b.txt", "STALE"), ("src/a\tb.txt", "STALE"), ("src/a\nb.txt", "STALE"),
+               ("src/\nb.txt", "STALE"), ("web/App.tsx\nb", "STALE"), ('src/"ñ\n\t\\', "STALE")]
+
+
+def changed_names_are_compared_whole(r):
+    rows = NAMES + ([] if WINDOWS else POSIX_NAMES)
+    x, wrong = Repo(r, "names"), []
+    for name, want in rows:
+        x.commit(name, "x\n", "one file")
+        got = ask(x, UI)[0]
+        if got != want:
+            wrong.append("%r: %s, want %s" % (name, got or "(nothing)", want))
+        # The next row is judged from this commit on.
+        x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
+    expect(not wrong, "Expected: every name one name; got " + "; ".join(wrong))
+    return "%d names%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_NAMES) if WINDOWS else "")
+
+
+def on_ref(x, ref):
+    """The base's commit is known only by `ref`."""
+    x.g("update-ref", ref, "refs/remotes/origin/main")
+    x.g("update-ref", "-d", "refs/remotes/origin/main")
+
+
+def the_base_is_the_full_remote_ref(r):
+    good, blind = ("VALID", "ok"), ("STALE", "tests-missing")
+    wrong = []
+
+    def row(what, want, prepare, base="main", remote="origin"):
+        x = Repo(r, "ref-%d" % len(seen))
+        seen.append(what)
+        old = x.g("rev-parse", "refs/remotes/origin/main").strip()
+        x.commit("tests/test_b.py", "def test_added():\n    assert True\n", "the named test")
+        plain_merge(x)
+        prepare(x, old)
+        got = ask(x, base=base, remote=remote)
+        if got != want:
+            wrong.append("%s: %s, want %s" % (what, got, want))
+
+    seen = []
+    row("the remote's ref alone", good, lambda x, old: None)
+    row("a local branch origin/main at an old commit", good, lambda x, old: x.g("update-ref", "refs/heads/origin/main", old))
+    row("a local branch origin/main at the tip", good, lambda x, old: x.g("update-ref", "refs/heads/origin/main", "HEAD"))
+    row("a tag origin/main at an old commit", good, lambda x, old: x.g("update-ref", "refs/tags/origin/main", old))
+    row("a tag origin/main at the tip", good, lambda x, old: x.g("update-ref", "refs/tags/origin/main", "HEAD"))
+    row("a remote named upstream", good, lambda x, old: on_ref(x, "refs/remotes/upstream/main"), remote="upstream")
+    row("a base with a slash", good, lambda x, old: on_ref(x, "refs/remotes/origin/release/1.x"), base="release/1.x")
+    row("no remote ref", blind, lambda x, old: x.g("update-ref", "-d", "refs/remotes/origin/main"))
+    row("no remote ref, a local branch origin/main", blind, lambda x, old: on_ref(x, "refs/heads/origin/main"))
+    expect(not wrong, "Expected: the base read from the remote's ref; got " + "; ".join(wrong))
+    return "%d refs" % len(seen)
+
+
+TESTS = [a_local_branch_named_like_the_remote_changes_nothing, a_quoted_name_outside_the_ui_keeps_the_critique,
+         a_ui_name_with_a_space_still_invalidates_it, the_remote_is_the_configured_one, changed_names_are_compared_whole,
+         the_base_is_the_full_remote_ref]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case")
+    args = parser.parse_args()
+    ok_all = True
+    with tempfile.TemporaryDirectory(prefix="uak-done-base-") as tmp:
+        runner = Runner(args.package.resolve(), Path(tmp), resolve_binary("bash"), resolve_binary("git"))
+        for test in TESTS:
+            if args.case and test.__name__ != args.case:
+                continue
+            try:
+                print("PASS %s (%s)" % (test.__name__, test(runner)))
+            except Exception as exc:  # noqa: BLE001
+                ok_all = False
+                print("FAIL %s (%s)" % (test.__name__, str(exc)[:3500]))
+    print("DONE_BASE_REF_RESULT " + ("PASS" if ok_all else "FAIL"))
+    return 0 if ok_all else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

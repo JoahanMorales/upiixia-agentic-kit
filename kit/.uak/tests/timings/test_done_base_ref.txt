@@ -1,0 +1,3 @@
+# rule: Linux local 37 s x 1.25; Windows an estimate until CI measures it
+ci 47
+windows 170
