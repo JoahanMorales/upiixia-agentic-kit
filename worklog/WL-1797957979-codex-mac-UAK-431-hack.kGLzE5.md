@@ -13,3 +13,4 @@
 - 1797963345 | CLAIMED | codex-mac | checkpoint; next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-431-e57525f0f-isolated records. Open a draft after green and verify CI before sending to Fable. | Harness: codex | Model: gpt-6.3-astra
 - 1797972638 | CLAIMED | codex-mac | heartbeat; lease until 1797987038 | Harness: codex | Model: gpt-6.3-astra
 - 1797981692 | CLAIMED | codex-mac | heartbeat; lease until 1797996092 | Harness: codex | Model: gpt-6.3-astra
+- 1797991032 | CLAIMED | codex-mac | heartbeat; lease until 1798005432 | Harness: codex | Model: gpt-6.3-astra
