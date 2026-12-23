@@ -410,8 +410,10 @@ def no_credential_is_shown(r):
         "sent Author\u200bization: {v}", "{v} is the password of x")]
     values = [hexa] if WINDOWS else [hexa, chars, b64]
     rows = [(t.replace("{v}", v), want, v) for t, want in shapes for v in values]
-    rows += [("password: x", gone, None), ("see token=x now", "remote: see <…> now", None), ("commit %s is refused" % hexa,
+    rows += [("password: x", gone, None), ("commit %s is refused" % hexa,
              "remote: commit <…> is refused", hexa)]
+    rows += [("see %s now" % t, "remote: see <…> now", None) for t in (  # each mark alone, the value too short to tell
+        "token=x", "bot:x@h.test", "https://h.test/?x", "token%3Dx", "token%3dx", "bot:x%40h.test")]
     # What a person needs stays readable: the wording of GitHub, GitLab, Gitea and Bitbucket, and hooks of a team.
     whole = [HEAD6, "error: " + CHECK, "- Changes must be made through a pull request.",
              "error: At least 1 approving review is required by reviewers with write access.", "error: 3 of 3 required status checks are expected.",
@@ -421,7 +423,7 @@ def no_credential_is_shown(r):
              "refusing to allow a Personal Access Token to create or update workflow .github/workflows/ci.yml without workflow scope",
              "personal access token without 'workflow' scope", "ERROR: The key you are authenticating with has been marked as read only: deploy key",
              "GitLab: You are not allowed to push code to protected branches on this project.", "Gitea: Not allowed to push to protected branch main",
-             "Repository not found.", "Invalid username or password.", "error: File data/big.bin is 142.50 MB; this exceeds GitHub's file size limit "
+             "Repository not found.", "remote hook NonFastForwardPushRejected ran", "Invalid username or password.", "error: File data/big.bin is 142.50 MB; this exceeds GitHub's file size limit "
              "of 100.00 MB", "HACK-001: the commit message needs a ticket (see docs/COMMITS.md, section 2.1)"]
     rows += [(t, "remote: " + t, None) for t in whole]
     rows += [("Review all repository rules at https://github.com/org/repo/rules?ref=refs%2Fheads%2Fmain",
@@ -441,8 +443,8 @@ def no_credential_is_shown(r):
         put = v if k % 5 else v[:at] + "\u200b" + v[at:]  # one in five is split by a character nobody sees
         put = rnd.choice(["", "", "key/", "id:", "('", "https://h.test/", "a.b-", "é"]) + put + rnd.choice(["", "", ".", "')", "/z", "-end", ",é"])
         words = [rnd.choice(plain) for _ in range(rnd.randint(0, 40))]
-        if k % 10 == 3:  # the value at the end of what is read of a long line, one long word before it
-            words = ["b" * (3985 - rnd.randint(0, 40))]
+        if k % 10 == 3:  # what is read of a long line ends inside the value, 10 to 19 characters of it, after a word not shown
+            put, words = v, ["x=" + "b" * rnd.randint(3970, 3979)]
         words.insert(len(words) if k % 10 == 3 else rnd.randint(0, len(words)), put)
         texts.append(" ".join(words))
         planted.append(v)
