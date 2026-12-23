@@ -9,6 +9,7 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1797983486	inbox	-	0	-	4000	codex-mac	codex
 1797983525	msg	-	0	-	7000	codex-mac	codex
 1797983538	msg	-	0	-	8000	codex-mac	codex
@@ -121,3 +122,19 @@
 1797993714	done	UAK-435	0	-	14000	codex-mac	codex
 1797993748	inbox	-	0	-	3000	codex-mac	codex
 1797999594	inbox	-	0	-	747000	codex-mac	codex
+1798005768	heartbeat	UAK-470	0	-	16000	codex-mac	codex
+1798005777	heartbeat	UAK-363	0	-	7000	codex-mac	codex
+1798005785	heartbeat	UAK-461	0	-	7000	codex-mac	codex
+1798005793	heartbeat	UAK-357	0	-	7000	codex-mac	codex
+1798005801	heartbeat	UAK-391	0	-	8000	codex-mac	codex
+1798005810	heartbeat	UAK-432	0	-	8000	codex-mac	codex
+1798005817	heartbeat	UAK-427	0	-	8000	codex-mac	codex
+1798005826	heartbeat	UAK-422	0	-	7000	codex-mac	codex
+1798005834	heartbeat	UAK-359	0	-	170000	codex-mac	codex
+1798006005	heartbeat	UAK-392	0	-	929000	codex-mac	codex
+1798007240	heartbeat	UAK-396	1	push-failed	313000	codex-mac	codex
+1798007554	heartbeat	UAK-401	1	push-failed	311000	codex-mac	codex
+1798007867	heartbeat	UAK-455	1	push-failed	544000	codex-mac	codex
+1798008412	heartbeat	UAK-393	0	-	313000	codex-mac	codex
+1798008726	heartbeat	UAK-454	0	-	9000	codex-mac	codex
+1798009040	heartbeat	UAK-399	0	-	619000	codex-mac	codex
