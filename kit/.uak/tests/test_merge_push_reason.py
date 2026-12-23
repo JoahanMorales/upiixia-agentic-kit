@@ -366,7 +366,11 @@ def the_reason_is_cleaned(r):
         "marker": {"hook": hook("a|b (log: hidden) then (log:\n")},
         "many-lines": {"hook": hook("first line\rsecond line\nthird line\n")},
         "huge": {"answer": b"remote: " + b"\x01" * 400000 + b"\n"},
-        "nul": {"answer": b"remote: a\x00b\n"},
+        "nul-byte": {"answer": b"remote: a\x00b\n"},  # never `nul` alone: Windows keeps that name for a device
+        # A newer Git (seen with 2.56.1) writes the remote's control characters as ^G itself, colours apart: both by hand too.
+        "control-in-a-value": {"hook": hook("see %s\x07%s now\n" % (key[4:18], key[18:32]))},
+        "caret-in-a-value": {"answer": "remote: see %s^G%s now\n" % (key[4:18], key[18:32])},
+        "caret-secret-split": {"answer": "remote: no room for %s^G%s here\n" % (key[:12], key[12:])},
     }
     got = run(r, "clean", cases)
     said = {}
@@ -379,6 +383,8 @@ def the_reason_is_cleaned(r):
         for bad in (word, key[:8], "bot:"):
             expect(bad not in reason, "%s shows a credential: %r" % (label, reason))
     hidden = "The forge's line is not shown: it may hold a credential"
+    if said["control"] == "remote: stop ?[31mred^G ?2J ? end":  # that newer Git
+        said["control"] = "remote: stop ?[31mred? ?2J ? end"
     want = {
         "control": "remote: stop ?[31mred? ?2J ? end", "bad-utf8": "remote: café ?? closed",
         "long": "remote: " + "é" * 132 + "…", "exact": "remote: " + "x" * 132,
@@ -386,8 +392,9 @@ def the_reason_is_cleaned(r):
         "url-at-the-cut": "remote: " + "y" * 110 + " <…>", "url-far": "remote: see <…> <…>",
         "secret": hidden, "secret-at-the-cut": hidden, "secret-split": hidden,
         "format": "remote: 100% %s%n%d $(touch HACKED) 'touch HACKED' \\033[31m \\n & ; done",
-        "marker": "remote: a/b (log hidden) then (log):", "many-lines": "remote: first line", "nul": "remote: a?b",
-        "huge": "remote: <…>",
+        "marker": "remote: a/b (log hidden) then (log):", "many-lines": "remote: first line", "nul-byte": "remote: a?b",
+        "huge": "remote: <…>", "control-in-a-value": "remote: see <…> now", "caret-in-a-value": "remote: see <…> now",
+        "caret-secret-split": hidden,
     }
     bad = ["%s: %r, not %r" % (k, said[k], v) for k, v in want.items() if said[k] != v]
     expect(not bad, "\n  ".join(["wrong text"] + bad))
@@ -406,14 +413,20 @@ def no_credential_is_shown(r):
         "see https://bot:{v}@h.test/x now", "see to\u200bken={v} now")]
     shapes += [(t, gone) for t in (
         "sent Authorization: Bearer {v}", 'sent "Authorization": "Bearer {v}"', "sent Authorization : token {v}", "sent AUTHORIZATION: {v}",
-        "sent Proxy-Authorization: Basic {v}", "a bearer {v}", "password: {v}", "PASSWORD:{v}", "the password is {v} here",
-        "sent Author\u200bization: {v}", "{v} is the password of x")]
+        "sent Proxy-Authorization: Basic {v}", "a bearer {v}", "a basic {v}", "password: {v}", "PASSWORD:{v}", "the password is {v} here",
+        "sent Author\u200bization: {v}", "{v} is the password of x",
+        "sent Author^Gization: {v}", "sent Author^?ization: {v}")]
     values = [hexa] if WINDOWS else [hexa, chars, b64]
     rows = [(t.replace("{v}", v), want, v) for t, want in shapes for v in values]
     rows += [("password: x", gone, None), ("commit %s is refused" % hexa,
              "remote: commit <…> is refused", hexa)]
     rows += [("see %s now" % t, "remote: see <…> now", None) for t in (  # each mark alone, the value too short to tell
         "token=x", "bot:x@h.test", "https://h.test/?x", "token%3Dx", "token%3dx", "bot:x%40h.test")]
+    # A value cut in two by a control character, as it comes and as a newer Git writes it (^G, ^?), a terminal's sequence too.
+    rows += [("see %s%s%s now" % (chars[:14], cut, chars[14:28]), "remote: see <…> now", chars) for cut in (
+        "\x07", "^G", "^@", "^_", "^[", "^?", "^G^H", "\x1b[31m", "\x1b[1;31m", "^[[2K", "^[[?25l")]
+    rows += [("see ^%s now" % "A1b2C3d4E5f6G7h8J9k0", "remote: see <…> now", None),  # a `^` of the text's own hides nothing
+             ("see bot:x^@h.test now", "remote: see <…> now", None), ("wait ^G for x^2 now", "remote: wait ^G for x^2 now", None)]
     # What a person needs stays readable: the wording of GitHub, GitLab, Gitea and Bitbucket, and hooks of a team.
     whole = [HEAD6, "error: " + CHECK, "- Changes must be made through a pull request.",
              "error: At least 1 approving review is required by reviewers with write access.", "error: 3 of 3 required status checks are expected.",
@@ -440,7 +453,7 @@ def no_credential_is_shown(r):
         v = "".join(rnd.choice(alnum) for _ in range(rnd.randint(19, 59)))
         at = rnd.randint(0, len(v))
         v = v[:at] + rnd.choice("0123456789") + v[at:]
-        put = v if k % 5 else v[:at] + "\u200b" + v[at:]  # one in five is split by a character nobody sees
+        put = v if k % 5 else v[:at] + ("\u200b", "^G", "\x1b[31m", "^[[0m")[k // 5 % 4] + v[at:]  # one in five is split by what nobody sees
         put = rnd.choice(["", "", "key/", "id:", "('", "https://h.test/", "a.b-", "é"]) + put + rnd.choice(["", "", ".", "')", "/z", "-end", ",é"])
         words = [rnd.choice(plain) for _ in range(rnd.randint(0, 40))]
         if k % 10 == 3:  # what is read of a long line ends inside the value, 10 to 19 characters of it, after a word not shown
