@@ -145,34 +145,44 @@ def ask(x, ui="src/", base="main", remote="origin", tool="", call=0):
     return out[0], (out[1] if len(out) > 1 else "").replace("GATE ", "")
 
 
-# A file committed after the critique, and whether the critique holds. UI-Paths of the rows:
+# A file committed after the critique, and whether the critique holds. A name the parser of Paths would split, cut or trim gets
+# the parser's answer too (main's), so some names outside the UI are stale. UI-Paths of the rows:
 UI = "src/, Web/App.tsx, Pantalla/Botón, app/[id]/page.tsx, mis pantallas/"
 NAMES = [("docs/a space.md", "VALID"), ("-dash.md", "VALID"), ("docs/ñandú.md", "VALID"), ("srcs/a.txt", "VALID"),
-         ("src.txt", "VALID"), ("web/App.tsx.md", "VALID"), ("docs/a,src/b.md", "VALID"),
-         ("app/[slug]/page.tsx", "VALID"), ("docs/{a,b}.md", "VALID"), ("docs/it's.md", "VALID"), (" src/a.md", "VALID"),
+         ("src.txt", "VALID"), ("web/App.tsx.md", "VALID"), ("docs/a,src/b.md", "STALE"),
+         ("app/[slug]/page.tsx", "VALID"), ("docs/{a,b}.md", "VALID"), ("docs/it's.md", "VALID"), (" src/a.md", "STALE"),
          ("src/a space.txt", "STALE"), ("src/-dash.txt", "STALE"), ("src/ñ.txt", "STALE"), ("src/a,b.txt", "STALE"),
          ("src/a#b.txt", "STALE"), ("web/app.tsx", "STALE"), ("pantalla/BOTÓN/x.txt", "STALE"),
          ("app/[id]/page.tsx", "STALE"), ("mis pantallas/a.txt", "STALE")]
-POSIX_NAMES = [('docs/a"b.md', "VALID"), ("docs/a\\b.md", "VALID"), ("docs/a\tb.md", "VALID"), ("src\\a.md", "VALID"),
-               ("\tsrc/a.md", "VALID"), ("docs/a*.md", "VALID"), ("app/*/a.md", "VALID"), ("c:/a.md", "VALID"), ('"src/a.md', "VALID"),
+POSIX_NAMES = [('docs/a"b.md', "VALID"), ("docs/a\\b.md", "STALE"), ("docs/a\tb.md", "STALE"), ("src\\a.md", "STALE"),
+               ("\tsrc/a.md", "STALE"), ("docs/a*.md", "VALID"), ("app/*/a.md", "STALE"), ("c:/a.md", "STALE"), ('"src/a.md', "VALID"),
                ("docs/a\nb.md", "VALID"), ("docs/a\nsrc/b.md", "VALID"), ("srcs\nb.md", "VALID"), ("mis\nb.md", "VALID"),
                ("app\nb.md", "VALID"), ("\nsrc/a.md", "VALID"), ("docs/`a`.md", "VALID"), ("docs/a.md (old)", "VALID"),
                ('src/a"b.txt', "STALE"), ("src/a\\b.txt", "STALE"), ("src/a\tb.txt", "STALE"), ("src/a\nb.txt", "STALE"),
                ("src/\nb.txt", "STALE"), ("web/App.tsx\nb", "STALE"), ('src/"ñ\n\t\\', "STALE")]
 
 
+# The same under UI-Paths with no character of the parser.
+PLAIN = [("docs/mi nota.md", "VALID"), ("docs/año nuevo.md", "VALID"), (" src/b.md", "VALID"), ("docs/a,src/c.md", "STALE"),
+         ("docs/a, b.md", "VALID"), ("docs/(shop)/a.md", "VALID"), ("src/a b.tsx", "STALE")]
+POSIX_PLAIN = [('docs/no"te.md', "VALID"), ('"src"/a.md', "VALID"), ("docs/c\nd.md", "VALID"), ("docs/a\n,src/b", "STALE"),
+               ("docs/c\\d.md", "STALE"), ("docs/c\td.md", "STALE"), ("docs/c\x1bd.md", "STALE"), ("docs/c\rd.md", "STALE"),
+               ("docs/c,\nsrc/d.md", "STALE"), ("d*/a.md", "VALID"), ("c:/b.md", "STALE"), ('src/no"te.tsx', "STALE")]
+
+
 def changed_names_are_compared_whole(r):
-    rows = NAMES + ([] if WINDOWS else POSIX_NAMES)
+    rows = [(UI,) + row for row in NAMES + ([] if WINDOWS else POSIX_NAMES)]
+    rows += [("src/",) + row for row in PLAIN + ([] if WINDOWS else POSIX_PLAIN)]
     x, wrong = Repo(r, "names"), []
-    for name, want in rows:
+    for ui, name, want in rows:
         x.commit(name, "x\n", "one file")
-        got = ask(x, UI)[0]
+        got = ask(x, ui)[0]
         if got != want:
-            wrong.append("%r: %s, want %s" % (name, got or "(nothing)", want))
+            wrong.append("UI-Paths %r, %r: %s, want %s" % (ui, name, got or "(nothing)", want))
         # The next row is judged from this commit on.
         x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
     expect(not wrong, "Expected: every name one name; got " + "; ".join(wrong))
-    return "%d names%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_NAMES) if WINDOWS else "")
+    return "%d names%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_NAMES + POSIX_PLAIN) if WINDOWS else "")
 
 
 def the_kinds_of_ui_path_keep_their_meaning(r):
@@ -192,7 +202,7 @@ def the_kinds_of_ui_path_keep_their_meaning(r):
 
 
 # UI-Paths, a changed file inside it (the critique is stale) and one outside (it holds). The parser of UI-Paths splits or
-# cuts each entry, so the entry as written is compared too (review of 3410fe88a).
+# cuts each entry, and a changed name in the same way: with such a character on either side its answer counts too.
 ENTRIES = [("src/a,b/", "src/a,b/x.tsx", "docs/a.md"), ("src/Ventas, Compras/", "src/Ventas, Compras/x.tsx", "src/Rentas/x.tsx"),
            ("src/ventas, compras/", "src/Ventas, Compras/y.tsx", "docs/b.md"),
            ("lib/, src/Ventas, Compras/, web/", "src/Ventas, Compras/z.tsx", "docs/c.md"),
@@ -204,17 +214,22 @@ ENTRIES = [("src/a,b/", "src/a,b/x.tsx", "docs/a.md"), ("src/Ventas, Compras/", 
            ("src/a`b/", "src/a`b/x.tsx", "docs/k.md"), ("`src/t1/`, `src/t2/`", "src/t2/x.tsx", "src/t3/x.tsx"),
            ("app/Home (old)", "app/Home (old)", "app/Homes"), ("mis pantallas/", "mis pantallas/x.tsx", "mis/x.tsx"),
            ("app/[id]/", "app/[id]/x.tsx", "app/[slug]/x.tsx"), ("app/[a, b]/", "app/[a, b]/x.tsx", "docs/l.md"),
-           ("src/**", "src/y1.tsx", "docs/a,src/y.md"), ("src/*, web/*", "src/y2.tsx", "docs/b,src/y.md"),
-           ("mis pantallas/x (the screens)", "mis pantallas/x/a.tsx", "docs/z.md")]
+           ("src/**", "src/y1.tsx", "docs/y1.md"), ("src/*, web/*", "src/y2.tsx", "docs/y2.md"),
+           ("mis pantallas/x (the screens)", "mis pantallas/x/a.tsx", "docs/z.md"),
+           ("src/Ventas, Compras/ (the screens)", "src/Ventas, Compras/n1.tsx", "docs/n1.md"),
+           ("src/, web/a,b.tsx (home)", "web/a,b.tsx", "docs/n2.md"),
+           ("lib/, src/a,b/ (screens), web/", "src/a,b/n3.tsx", "docs/n3.md"),
+           ("src/a, b/", "src/a,b/n4.tsx", "docs/n4.md"), ("src/a,b/", "src/a, b/n5.tsx", "docs/n5.md"),
+           ("src/a,b/", " src/a/n6.tsx", "docs/n6 a.md"),
+           ("src/, web/", " web/n7.tsx", "docs/n7 a.md")]
 POSIX_ENTRIES = [("src/w\\v/", "src/w\\v/x.tsx", "docs/m.md"), ("src\\win\\", "src/win/x.tsx", "docs/n.md"),
                  ("src/t\tu/", "src/t\tu/x.tsx", "docs/o.md"), ("src/s*r/", "src/s*r/x.tsx", "docs/p.md"),
                  ("src/m?n/", "src/m?n/x.tsx", "docs/q.md"), ("app/[id]/", "app/[id]/\"y\".tsx", "docs/\"r\".md"),
                  ("src/{{name}}/a[bc].tsx", 'src/{{name}}/a"b.tsx', "docs/s.md"),
-                 # An entry that is not certain: any name Git quotes counts, as before.
-                 ("web/{k,l}/", 'docs/"t".md', "docs/t.md")]
+                 ("web/{k,l}/", "web/l/x.tsx", 'docs/"t".md'), ("src/{ { , 'z/**/", "src/{ { , 'z/p, q.tsx", "docs/u.md")]
 
 
-def ui_entries_are_compared_as_written_too(r):
+def ui_entries_hold_their_own_files(r):
     rows = ENTRIES + ([] if WINDOWS else POSIX_ENTRIES)
     x, wrong = Repo(r, "entries"), []
     for ui, inside, outside in rows:
@@ -225,7 +240,7 @@ def ui_entries_are_compared_as_written_too(r):
             if got != want:
                 wrong.append("UI-Paths %r, %r changed: %s, want %s" % (ui, name, got or "(nothing)", want))
             x.critic.write_text("VERDICT: SHIP %s\n" % x.g("rev-parse", "HEAD").strip(), encoding="utf-8")
-    expect(not wrong, "Expected: an entry holds its own files; got " + "; ".join(wrong))
+    expect(not wrong, "Expected: every entry holds its own files; got " + "; ".join(wrong))
     return "%d entries%s" % (len(rows), ", without the %d Windows cannot hold" % len(POSIX_ENTRIES) if WINDOWS else "")
 
 
@@ -288,14 +303,14 @@ def the_base_is_the_full_remote_ref(r):
 
 TESTS = [a_local_branch_named_like_the_remote_changes_nothing, a_quoted_name_outside_the_ui_keeps_the_critique,
          a_ui_name_with_a_space_still_invalidates_it, the_remote_is_the_configured_one, changed_names_are_compared_whole,
-         a_ui_entry_the_parser_splits_still_holds_its_file, ui_entries_are_compared_as_written_too,
+         a_ui_entry_the_parser_splits_still_holds_its_file, ui_entries_hold_their_own_files,
          the_kinds_of_ui_path_keep_their_meaning, a_failing_tool_never_keeps_the_critique, the_base_is_the_full_remote_ref]
 
 # Not run on Windows, where the file took 178 s before the entries came (run 51288161347): each says which case
 # there reads the same code, or why none is needed.
 SLOW = {a_local_branch_named_like_the_remote_changes_nothing: "the_base_is_the_full_remote_ref has this branch",
         a_ui_name_with_a_space_still_invalidates_it: "changed_names_are_compared_whole has this name",
-        a_ui_entry_the_parser_splits_still_holds_its_file: "ui_entries_are_compared_as_written_too has both entries",
+        a_ui_entry_the_parser_splits_still_holds_its_file: "ui_entries_hold_their_own_files has both entries",
         a_failing_tool_never_keeps_the_critique: "44 calls of the function; shell logic with no path or name of Windows"}
 
 
