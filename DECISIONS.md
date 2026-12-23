@@ -522,3 +522,7 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797985082 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
 - 1797986868 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797986911 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797988789 | deadline lease/UAK-478/1797987699 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797988789 | deadline lease/UAK-479/1797987707 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797988789 | deadline abandoned/UAK-478.lease/1797987699 | ABANDONED | UAK-478 abandoned: lease expired 18 min ago; Claim kept, nothing released.
+- 1797988789 | deadline abandoned/UAK-479.lease/1797987707 | ABANDONED | UAK-479 abandoned: lease expired 18 min ago; Claim kept, nothing released.

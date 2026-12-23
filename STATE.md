@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1797988736
+Updated: 1797988789
 AVAILABLE: (69; last 12) ... UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-482 UAK-483 UAK-330 
 CLAIMED: (29; last 12) ... UAK-431 UAK-432 UAK-435 UAK-436 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1797996092
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1797982517 | UAK-465 | Match the fetched tip and branch name to the remote listing before one git grep. | Why: This avoids stale branches, prefix IDs, unfetched data and assumpti
-- 1797984472 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
-- 1797985082 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
-- 1797986868 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
 - 1797986911 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
+- 1797988789 | deadline lease/UAK-478/1797987699 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797988789 | deadline lease/UAK-479/1797987707 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1797988789 | deadline abandoned/UAK-478.lease/1797987699 | ABANDONED | UAK-478 abandoned: lease expired 18 min ago; Claim kept, nothing released.
+- 1797988789 | deadline abandoned/UAK-479.lease/1797987707 | ABANDONED | UAK-479 abandoned: lease expired 18 min ago; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
