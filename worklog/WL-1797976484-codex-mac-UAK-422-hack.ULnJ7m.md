@@ -14,3 +14,4 @@
 - 1797977803 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 23700 waits behind PID 16152. Check author-422-10d903af7-isolated logs. Open a draft only when green, check CI timings, submit evidence and ask Fable for review. | Harness: codex | Model: gpt-6.3-astra
 - 1797987151 | CLAIMED | codex-mac | heartbeat; lease until 1798001551 | Harness: codex | Model: gpt-6.3-astra
 - 1798005826 | CLAIMED | codex-mac | heartbeat; lease until 1798020226 | Harness: codex | Model: gpt-6.3-astra
+- 1798048647 | CLAIMED | codex-mac | heartbeat; lease until 1798063047 | Harness: codex | Model: gpt-6.3-astra
