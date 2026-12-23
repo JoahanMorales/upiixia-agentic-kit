@@ -631,3 +631,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798065428 | allow | JoahanMorales | test change: UAK-379 | Why: test_settings_research.py: about 27 lines change and 33 dangerous rows are added; approved by the maintainer on 2026-12-23
 - 1798065434 | allow | JoahanMorales | test change: UAK-414 | Why: test_codex_end_to_end.py: two lines change; approved by the maintainer on 2026-12-23
 - 1798065440 | allow | JoahanMorales | test change: UAK-445 | Why: test_merge_train.py: three counts of the train (lines 321, 1132, 1169) and their wording; approved by the maintainer on 2026-12-23
+- 1798065446 | allow | JoahanMorales | test change: UAK-478 | Why: a case moves from test_adopt_takes_over_nothing.py to test_adopt_check_bound.py; approved by the maintainer on 2026-12-23
