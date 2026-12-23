@@ -388,7 +388,7 @@ gr_cp_read() {
     }
     function envtext(s,   r, t, A) {
       if (ENVS) for (r = 1; r <= 3; r += 2) {
-        t = reading(s, r); gsub(/[$][{]IFS[^{}]*[}]|[$]IFS/, " ", t); gsub(/[@^][{][^{},]*[}]|[{][}]/, "x", t)
+        t = reading(s, r); gsub(/[$][{]IFS[}]|[$]IFS/, " ", t); gsub(/[@^][{][^{},]*[}]|[{][}]/, "x", t)
         gsub(/`/, "$;", t); gsub(/[\n;&|()>]+/, " ; ", t)
         envopt(A, split(t, A, /[ \t\r]+/), tolower(unnamed(t)) ~ /(^|[^a-z0-9_.-])(git|gh|curl|wget)([.]exe)?([^a-z0-9_-]|$)/ ? "any" : "")
       }
@@ -399,7 +399,8 @@ gr_cp_read() {
       for (i = 1; i <= n; i++) {
         w = A[i]; if (w == ";") { if (o != "odd") o = ""; g = ""; continue }
         odd = (p in ODD) && w ~ ODD[p]; if (odd && p == "any" && w ~ /[$]$/) o = "odd"
-        w = unnamed(w); if (p == "any" && w ~ /[^{][{]|[{][^{]/) odd = 1
+        w = unnamed(w); if (p != "any" && w ~ /^--[^=]*_/) odd = 0   # (a blank in its name: a text, no option)
+        if (p == "any" && w ~ /[^{][{]|[{][^{]/) odd = 1
         if (match(w, /[@<]/) && isenv(substr(w, RSTART + 1))) put("V")
         if (w ~ /^(commit|tag|merge|notes|gist|release)$/) g = w
         if (p ~ /^(gh|any)$/ && (g " " w) ~ /^(gist (create|new|edit)|release upload)$/) o = "all"
@@ -485,6 +486,6 @@ gr_credential_paths_full() {
   IFS=$gr_ifs
   case $gr_f in *f*) ;; *) set +f;; esac
   [ -n "$gr_nc" ] || shopt -u nocasematch
-  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr, issue or release --title, --body, --comment or --notes, or of uak msg, learn or --note, when nothing stands beside it but git add, commit, push, status, diff, log, fetch and tag; gh pr and issue create, comment, edit, close, reopen, review, view and list; uak msg, learn, log, decision, review, done, followup, heartbeat, tick, inbox, status, next, claim, away, help and version (before uak only UAK_AGENT, UAK_HARNESS, UAK_MODEL, UAK_TASK and UAK_LANG); cd DIR, echo and true, with ordinary options (no -F or --body-file, no --), and the rest is plain words (no pipe, no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes)."   # kit-lint: ok (words of the sentence, not run)
+  [ -z "$gr_why" ] || block "this command names $gr_why: a credential the kit's settings keep from Claude's file tools, and the guard from every command that names it, unless the whole command is one of the plain forms below. The guard reads the command's text, not what a program does with the file. Nothing ran. If the task needs a login or a key, ask the human which variable exists (for the project's own secrets, read .env.example), or ask the human to run the command. What passes: test, [, mkdir, chmod, touch or ls as the first word of its command, when the whole text is plain: no pipe, no file redirection, no \$( ), no variable but \$HOME, no comment, no sudo or env before it (test -f ~/.netrc && echo yes); a public key (*.pub), ~/.ssh/known_hosts(.old) and ~/.ssh/config, gpg's public keyring, trust database and configuration; and the quoted text of git commit -m, of gh pr, issue or release --title, --body, --comment or --notes, or of uak msg, learn or --note, when nothing stands beside it but git add, commit, push, status, diff, log, fetch and tag; gh pr and issue create, comment, edit, close, reopen, review, view and list; uak msg, learn, log, decision, review, done, followup, heartbeat, tick, inbox, status, next, claim, away, help and version (before uak only UAK_AGENT, UAK_HARNESS, UAK_MODEL, UAK_TASK and UAK_LANG); cd DIR, echo and true, with ordinary options, their names written with no quote in them (--body=\"…\", never --body\"…\"; no -F or --body-file, no --), and the rest is plain words (no pipe, no \$NAME, backslash, #, <, bracket, brace or parenthesis outside quotes; put text with \$ or a backtick in single quotes)."   # kit-lint: ok (words of the sentence, not run)
   return 0
 }
