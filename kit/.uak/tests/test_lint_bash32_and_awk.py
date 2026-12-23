@@ -400,7 +400,7 @@ def what_is_not_run_is_named_and_size_alone_is_no_failure(r):
     return "named: withheld, over the budget, over the limit"
 
 
-def an_edited_test_that_does_not_fit_fails_the_run(r):
+def an_edited_test_that_does_not_fit_is_named_in_the_warning(r):
     if WINDOWS:
         return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
     a = Awk(r)
@@ -411,17 +411,43 @@ def an_edited_test_that_does_not_fit_fails_the_run(r):
     for name in ("test_one", "test_three"):
         script(a.tests / (name + ".py"), (a.tests / (name + ".py")).read_text(encoding="utf-8") + "# edited\n")
     a.commit("the tool, a short test and a long one")
+
+    def warning(text):
+        notes = [l for l in text.splitlines() if "::warning" in l]
+        expect(len(notes) == 1 and notes[0].startswith("::warning::"), "one annotation: " + text)
+        return notes[0]
     rc, seen, text = a.run("--base", "main", actions="true")
-    expect(rc == 1 and seen.get("test_three", ("",))[0] == "FAIL" and "not run" in seen["test_three"][1] and "900 s" in seen["test_three"][1], "the edited one that does not fit is a FAIL that says why: rc %d %s" % (rc, text))
-    expect(sorted(seen) == ["test_one", "test_three", "test_two"] and seen["test_one"][0] == seen["test_two"][0] == "PASS", "the ones that fit run all the same: %s" % text)
-    expect("::warning" not in text, "a failure is no warning: " + text)
-    rc, seen, text = a.run("--base", "main", "--limit", "1200")
-    expect(rc == 0 and len(seen) == 3, "with a limit where it fits it runs: rc %d %s" % (rc, text))
-    # None fits: nothing ran, and that is a failure; the annotation still counts the one that the branch does not edit.
-    rc, seen, text = a.run("--base", "main", "--limit", "1", actions="true")
-    expect(len([l for l in text.splitlines() if l.startswith("::warning::") and " 1 test files " in l]) == 1, "the others are counted beside a failure: " + text)
-    expect(rc == 1 and sorted(seen) == ["test_one", "test_three"] and {v for v, _ in seen.values()} == {"FAIL"} and " passed" not in text, "none of the edited ones fits: rc %d %s" % (rc, text))
-    return "FAIL, by name"
+    expect(rc == 0 and sorted(seen) == ["test_one", "test_two"], "it does not fail the run (a branch that edits a 1066 s test could never pass) and has no verdict: rc %d %s" % (rc, text))
+    note, last = warning(text), text.strip().splitlines()[-1]
+    expect("1 test files" in note and "edited or added here: test_three" in note, "the annotation names it as the branch's own: " + text)
+    expect("2 passed" in last and "1 not run" in last, "and it is counted: " + text)
+    # Two do not fit: the branch's own is named first, though the other one is shorter and comes first by name.
+    script(a.tests / "timings" / "test_another.txt", "ci 700\nwindows 1\n")
+    script(a.tests / "test_another.py", "print('ran')  # bin/tool\n")
+    a.commit("one more")
+    r.g(a.repo, "branch", "-f", "side", "HEAD")
+    r.g(a.repo, "checkout", "-q", "main")
+    r.g(a.repo, "checkout", "-q", "side", "--", "kit/.uak/tests/test_another.py", "kit/.uak/tests/timings/test_another.txt")
+    a.commit("main has the other one")
+    r.g(a.repo, "checkout", "-q", "-b", "two")
+    a.tool(RIGHT)
+    script(a.tests / "test_three.py", (a.tests / "test_three.py").read_text(encoding="utf-8") + "# edited\n")
+    a.commit("the tool and the long test")
+    rc, seen, text = a.run("--base", "main", actions="true")
+    note = warning(text)
+    expect(rc == 0 and "2 test files" in note and "edited or added here: test_three" in note and 0 < note.find("test_three") < note.find("test_another"), "the branch's own first, then the others: rc %d %s" % (rc, text))
+    rc, seen, text = a.run("--base", "main", "--limit", "2200")
+    expect(rc == 0 and len(seen) == 4, "with a limit where they fit they run: rc %d %s" % (rc, text))
+    # Only edited tests, none fits: nothing ran, said as such.
+    r.g(a.repo, "checkout", "-q", "main")
+    r.g(a.repo, "checkout", "-q", "-b", "tests")
+    script(a.tests / "test_three.py", (a.tests / "test_three.py").read_text(encoding="utf-8") + "# edited\n")
+    a.commit("only the long test")
+    rc, seen, text = a.run("--base", "main", actions="true")
+    last = text.strip().splitlines()[-1]
+    expect(rc == 0 and not seen and "NOTHING RAN" in last and "test_three" in last and " passed" not in text and "nothing to run" not in text, "only the long one: rc %d %s" % (rc, text))
+    expect("no test ran" in warning(text) and "test_three" in warning(text), "and in the annotation: " + text)
+    return "first in the annotation, counted, exit 0"
 
 
 def nothing_ran_never_looks_like_a_pass(r):
@@ -482,7 +508,7 @@ def without_original_awk_it_says_so_and_exits_2(r):
 TESTS = [a_file_bash32_cannot_parse_is_a_finding, no_bash32_is_said_and_fails_only_when_asked, the_lint_never_uses_the_network,
          a_real_bash32_refuses_the_shape, a_test_that_fails_on_the_other_awk_is_named, files_not_reached_fail_the_run,
          every_kind_of_shell_and_awk_file_chooses_its_tests, what_is_not_run_is_named_and_size_alone_is_no_failure,
-         an_edited_test_that_does_not_fit_fails_the_run, nothing_ran_never_looks_like_a_pass,
+         an_edited_test_that_does_not_fit_is_named_in_the_warning, nothing_ran_never_looks_like_a_pass,
          a_planned_file_that_is_not_reached_fails_by_itself, without_original_awk_it_says_so_and_exits_2]
 
 
