@@ -988,7 +988,7 @@ def a_carried_mark_never_makes_the_owner_look_offline(r):
 
 def skew_story(r, name):
     """The fifth review's sequence, in seconds of B's clock; A's is 45 s ahead. -600 A acks (on claims); 0 A acks and 10
-    B acks, both kept; 20 B says `away`; 300 A runs `learn` (no presence): the sibling's handover, tried on a copy of
+    B acks one message more, both kept (on main B's ack is the last word, with B's clock); 20 B says `away`; 300 A runs `learn` (no presence): the sibling's handover, tried on a copy of
     claims, is main's. Then an ack kept again, `away`, and a `heartbeat`, which records presence: the agent is back."""
     b = Box(r, name, messages=0, prime=False, lease=7200)
     t0, s = b.clock + 1000, {"box": b}
@@ -1001,14 +1001,15 @@ def skew_story(r, name):
     b.say("two by name at src/one.txt", to="agent-1", now=t0 - 60)
     b.uak("inbox", "--ack", now=t0 + 45)
     s["kept"] = b.mark_text()
+    b.say("three by name at src/one.txt", to="agent-1", now=t0 + 5)
     b.uak("inbox", "--ack", machine=1, now=t0 + 10)
     b.uak("away", machine=1, now=t0 + 20)
     b.uak("learn", "the value file is read once at the start", "--path", "src/one.txt", now=t0 + 300 + 45)
     s["last"] = b.last()
     ask("after_learn", 320)
-    b.say("three by name at src/one.txt", to="agent-1", now=t0 + 330)
+    b.say("four by name at src/one.txt", to="agent-1", now=t0 + 330)
     b.uak("inbox", "--ack", now=t0 + 340 + 45)
-    b.say("four by name at src/one.txt", to="agent-1", now=t0 + 390)
+    b.say("five by name at src/one.txt", to="agent-1", now=t0 + 390)
     b.uak("inbox", "--ack", now=t0 + 400 + 45)
     s["kept_again"] = b.mark_text()
     b.uak("away", machine=1, now=t0 + 450)
@@ -1020,10 +1021,10 @@ def skew_story(r, name):
 
 def a_carry_never_undoes_away(r):
     new, main = stories(r, "skew")
-    expect("Last: 2" in new["kept"].splitlines() and "Last: 4" in new["kept_again"].splitlines(), "A's marks are kept on its machine: %r %r" % (new["kept"], new["kept_again"]))
-    expect(new["last"] == 2, "`learn` after `away` carries the number: Last %d" % new["last"])
+    expect("Last: 2" in new["kept"].splitlines() and "Last: 5" in new["kept_again"].splitlines(), "A's marks are kept on its machine: %r %r" % (new["kept"], new["kept_again"]))
+    expect(new["last"] == 3, "the higher number stays on claims after `learn`: Last %d" % new["last"])
     expect(new["after_learn"].startswith("exit 0\n"), "and leaves the identity away: a sibling's handover is granted: " + new["after_learn"])
-    expect(new["last_again"] == 4 and new["git_beat"]["commit"] == 1 and new["after_heartbeat"].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["after_heartbeat"],
+    expect(new["last_again"] == 5 and new["git_beat"]["commit"] == 1 and new["after_heartbeat"].startswith("exit 3\n") and "belongs to agent-1 with a live lease" in new["after_heartbeat"],
            "a heartbeat after `away` brings it back in the commit that carries the mark: Last %d %r %s" % (new["last_again"], new["git_beat"], new["after_heartbeat"]))
     if main is None:
         return "away stays (not compared with main's engine)"
