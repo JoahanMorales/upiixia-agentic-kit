@@ -520,3 +520,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797982517 | UAK-465 | Match the fetched tip and branch name to the remote listing before one git grep. | Why: This avoids stale branches, prefix IDs, unfetched data and assumptions about slashes in remote names. No forge calls.
 - 1797984472 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-381 | Why: scope or criteria fixed before review
 - 1797985082 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
+- 1797986868 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-442 | Why: scope or criteria fixed before review
