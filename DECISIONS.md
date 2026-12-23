@@ -535,3 +535,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1797990030 | UAK-454 | Apply the offer window to cached presence only for reoffers. Keep the default picker and the three-offer cap. | Why: Inactive candidates should not consume another review window. The shared picker still caps eligibility at three hours.
 - 1797991192 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-400 | Why: scope or criteria fixed before review
 - 1797991250 | UAK-435 | Wait for the final ci job on the original head to finish before pushing the timing-only change. | Why: The timing rule rounds the maximum plus two seconds up to four on Linux. The test and the twelve agent definitions did not change.
+- 1797991620 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-376 | Why: scope or criteria fixed before review
