@@ -12,3 +12,4 @@
 - 1797976448 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797977772 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 23700 waits behind PID 16152. Check author-432-4c432badd-isolated logs. Open a draft only when green, check CI timings, submit evidence and ask Fable for review. | Harness: codex | Model: gpt-6.3-astra
 - 1797987137 | CLAIMED | codex-mac | heartbeat; lease until 1798001537 | Harness: codex | Model: gpt-6.3-astra
+- 1798005810 | CLAIMED | codex-mac | heartbeat; lease until 1798020210 | Harness: codex | Model: gpt-6.3-astra
