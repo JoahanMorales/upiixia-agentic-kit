@@ -338,6 +338,85 @@ def files_not_reached_fail_the_run(r):
     return "named (%s was cut)" % cut
 
 
+def every_kind_of_shell_and_awk_file_chooses_its_tests(r):
+    """Known by the folder and by the suffix or the first line, each alone: with one of them lost, a branch that changes only such
+    a file runs nothing and passes. The last three are the files ci_select.py withholds: shared by every command."""
+    if WINDOWS:
+        return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
+    kinds = (("kit/.githooks/pre-push", "#!/usr/bin/env bash\n", "pre-push", "test_hook", False),
+             ("kit/.uak/bin/uak", "#!/usr/bin/env bash\n", "bin/uak", "test_cli", True),
+             ("kit/.uak/bin/lib/state.awk", "", "state.awk", "test_state", True),
+             ("kit/.uak/bin/lib/tx.sh", "", "tx.sh", "test_tx", True))
+    a = Awk(r)
+    for rel, first, word, name, _ in kinds:
+        script(a.repo / rel, first + "# one\n")
+        script(a.tests / (name + ".py"), "print('ran')  # %s\n" % word)
+        script(a.tests / "timings" / (name + ".txt"), "ci 1\nwindows 1\n")
+    a.commit("the four files and a test of each")
+    r.g(a.repo, "branch", "-f", "main", "HEAD")
+    for rel, first, _, name, shared in kinds:
+        r.g(a.repo, "checkout", "-q", "-b", name, "main")
+        script(a.repo / rel, first + "# two\n")
+        a.commit("only " + rel)
+        rc, seen, text = a.run("--base", "main")
+        expect(rc == 0 and sorted(seen) == [name] and seen[name][0] == "PASS", "%s alone runs the test that names it: rc %d %s" % (rel, rc, text))
+        told = [l for l in text.splitlines() if "left to the whole matrix" in l and rel in l]
+        expect(len(told) == (1 if shared else 0), "%s: only a shared file says that more than its own tests can depend on it: %s" % (rel, text))
+    return "%d kinds" % len(kinds)
+
+
+def what_is_not_run_is_named_and_size_alone_is_no_failure(r):
+    if WINDOWS:
+        return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
+    a = Awk(r)
+
+    def timing(name, ci, windows):
+        script(a.tests / "timings" / (name + ".txt"), "ci %d\nwindows %d\n" % (ci, windows))
+
+    def left(text, word):
+        return [l for l in text.splitlines() if l.startswith("awk_tests: left to the whole matrix: ") and word in l]
+    script(a.tests / "test_uses.py", "import test_one\n")
+    timing("test_two", 1, 3000)     # over the Windows budget of ci_select.py
+    timing("test_three", 800, 1)    # it fits there, and not in this run
+    a.commit("timings")
+    r.g(a.repo, "branch", "-f", "main", "HEAD")
+    a.tool(RIGHT)
+    script(a.tests / "test_one.py", (a.tests / "test_one.py").read_text(encoding="utf-8") + "# edited\n")
+    a.commit("a change of the tool and of a test that another imports")
+    rc, seen, text = a.run("--base", "main")
+    expect(rc == 0 and sorted(seen) == ["test_one"], "the one that fits runs, and size alone is no failure: rc %d %s" % (rc, text))
+    expect(len(left(text, "kit/.uak/tests/test_one.py")) == 1 and "test helper" in left(text, "kit/.uak/tests/test_one.py")[0], "what ci_select.py withholds is named: " + text)
+    expect(len(left(text, "test_two")) == 1 and "test_three" not in left(text, "test_two")[0], "a test over its budget is named: " + text)
+    expect(len(left(text, "test_three")) == 1 and "900 s" in left(text, "test_three")[0], "a test that does not fit in --limit is named, with the limit: " + text)
+    last = text.strip().splitlines()[-1]
+    expect("1 passed" in last and "2 not run" in last, "the last line counts what was not run: " + text)
+    # Too long for the run although the branch edits it: said the same way, and never as a pass or as nothing to run.
+    r.g(a.repo, "checkout", "-q", "-b", "long", "main")
+    script(a.tests / "test_three.py", "raise SystemExit(1)  # edited\n")
+    a.commit("a long test")
+    rc, seen, text = a.run("--base", "main")
+    expect(rc == 0 and not seen and len(left(text, "test_three")) == 1 and "nothing to run" not in text, "only a long one: rc %d %s" % (rc, text))
+    last = text.strip().splitlines()[-1]
+    expect("0 passed" in last and "1 not run" in last, "the last line does not hide it: " + text)
+    rc, seen, text = a.run("--base", "main", "--limit", "1200")
+    expect(rc == 1 and sorted(seen) == ["test_three"], "with a limit where it fits it runs, and its failure is one: rc %d %s" % (rc, text))
+    return "named: withheld, over the budget, over the limit"
+
+
+def a_planned_file_that_is_not_reached_fails_by_itself(r):
+    """No test is cut here, so NOT REACHED alone must fail the run: git takes longer than --limit before the first test."""
+    if WINDOWS:
+        return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
+    a = Awk(r)
+    a.tool(RIGHT)
+    a.commit("a change")
+    script(a.path / "git", "#!%s\ncase \"$*\" in *merge-base*) '%s' 5;; esac\nexec '%s' \"$@\"\n" % (r.bash, shutil.which("sleep"), r.git))
+    rc, seen, text = a.run("--base", "main", "--limit", "4")
+    lines = [l for l in text.splitlines() if l.startswith("NOT REACHED")]
+    expect(rc == 1 and not seen and len(lines) == 1 and all(n in lines[0] for n in ("test_one", "test_two", "test_three")), "no PASS, no FAIL, three names, rc 1: rc %d %s" % (rc, text))
+    return "rc 1"
+
+
 def without_original_awk_it_says_so_and_exits_2(r):
     if WINDOWS:
         return "skipped (original-awk is a Debian package: awk_tests.py runs on the Linux job)"
@@ -355,7 +434,8 @@ def without_original_awk_it_says_so_and_exits_2(r):
 
 TESTS = [a_file_bash32_cannot_parse_is_a_finding, no_bash32_is_said_and_fails_only_when_asked, the_lint_never_uses_the_network,
          a_real_bash32_refuses_the_shape, a_test_that_fails_on_the_other_awk_is_named, files_not_reached_fail_the_run,
-         without_original_awk_it_says_so_and_exits_2]
+         every_kind_of_shell_and_awk_file_chooses_its_tests, what_is_not_run_is_named_and_size_alone_is_no_failure,
+         a_planned_file_that_is_not_reached_fails_by_itself, without_original_awk_it_says_so_and_exits_2]
 
 
 def main():
