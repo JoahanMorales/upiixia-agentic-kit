@@ -25,7 +25,7 @@ What a session can still reach, because it runs as your own user: any file by it
 folder); the starting variables of your other programs (Linux: /proc/PID/environ; macOS: ps); on Linux your login keyring, if
 it writes the bus's real address itself. A login that gh keeps in the macOS keychain or in the Windows Credential Manager is
 NOT closed: neither is found through a variable (macOS looks under HOME, which is a new one here, but that was not tried).
-A Codex sign-in kept in the Linux keyring instead of CODEX_HOME is not found by the sessions.
+A Codex sign-in that only your own environment finds (a keyring) stops the run before the sessions, with the way out.
 
 --forge writes ONLY to the repository the person names: it pushes the branches main, claims and feat/proof-001 and opens one
 pull request there, after checking that the repository is private and empty; the value is never printed or stored."""
@@ -49,6 +49,8 @@ IDENTITY_VARS = ("UAK_AGENT", "UAK_HUMAN", "UAK_AGENT_HUMAN", "UAK_ENV_OVERRIDE"
                  "UAK_DIRECT_MAIN", "UAK_NOW", "UAK_MODEL", "UAK_HARNESS")
 MAX_WORDS = 40
 WORD = re.compile(r"[A-Za-z][a-z]{1,11}")
+# Ordinary words that also begin or end some logins (andres, forrest, notari, tester). None is here that is a common name.
+ORDINARY = frozenset("and are for from had has have into not only that the then they this test tests was were when with".split())
 USAGE = ("Step e2e takes no argument, or --forge OWNER/REPO (a private, empty repository you made by hand): run "
          "python3 scripts/codex_proof.py e2e, or python3 scripts/codex_proof.py e2e --forge OWNER/REPO.")
 UPDATE = ("Codex is older than the kit needs: update it (npm install -g @openai/codex@latest, or brew upgrade --cask codex) "
@@ -56,6 +58,14 @@ UPDATE = ("Codex is older than the kit needs: update it (npm install -g @openai/
 FORGE_WILL = ("This run will push the branches main, claims and feat/proof-001 and open one pull request in the repository "
               "you named, and writes nowhere else on GitHub; to remove it, delete that repository (Settings, Danger Zone) or "
               "delete those three branches and close the pull request.")
+
+FORGE_LIMITS = ("Not covered: a session runs as your own user, so it could still reach a gh login kept in the macOS keychain "
+                "or in the Windows Credential Manager, a Linux keyring if it writes the bus address by hand, and any file of yours "
+                "by its full path.")
+SIGN_IN_OUT_OF_REACH = ("Codex is signed in for you, but not inside the sessions of this step: they reach only the sign-in "
+                        "file of Codex's own folder, not a keyring or a variable of yours. Put the line "
+                        "cli_auth_credentials_store = \"file\" at the top of the config.toml of that folder and run codex login "
+                        "(it writes the sign-in to auth.json there), then run this command again.")
 
 
 def has_flag(text, flag):
@@ -121,32 +131,62 @@ def forge_ready(proof, repo):
                "permissions Contents and Pull requests (read and write) and no other, run  read -rs GH_TOKEN; export GH_TOKEN  and paste it there, "
                "then run this command again in the same terminal; delete the token afterwards.", 4)
     proof.repo_credential = credential
-    sys.stdout.write(FORGE_WILL + "\n")
+    sys.stdout.write(FORGE_WILL + "\n" + FORGE_LIMITS + "\n")
     sys.stdout.flush()
     return gh
 
 
 # ---------------------------------------------------------------- what a session said, as plain words
 
-def clean_words(text, names=()):
-    """(words, dropped): the words of TEXT that are plain letters (2 to 12, lowercase after the first); everything else, a
-    path, a key, an address, a number, a name of the person's, is counted and dropped. At most MAX_WORDS words.
+def name_pieces(text):
+    return re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", str(text or ""))
+
+
+def name_judge(names):
+    """The one rule of what is a name of the person's: a function that says it of a word as it was written.
     A login often holds the person's names: its parts (alice.smith, AliceSmith) are names too, and so is a word of 3 letters
     or more that begins or ends a login written as one word (alicesmith) and leaves 3 or more of it. Next to one or two
     initials (asmith, jlee, smithj) the end counts from 3 letters and the beginning from 4: "the" is not cut for a theo.
-    Not cut: a name of 2 letters inside a longer word (jli), and a name the login does not hold."""
+    An ORDINARY word in lowercase is no name unless it is a whole part of the login: "and" stays for an andres; "And", which
+    could be a name, does not. When the two conflict the name stays out, so other logins still lose a word.
+    Not told: a name of 2 letters inside a longer word (jli), and a name the login does not hold."""
     lowered = {str(n).lower() for n in names if n}
     for name in names:
-        lowered |= {p.lower() for p in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", str(name or "")) if len(p) > 1}
+        lowered |= {p.lower() for p in name_pieces(name) if len(p) > 1}
 
-    def is_name(word):
-        return word in lowered or (len(word) > 2 and any(
-            n.endswith(word) or (n.startswith(word) and (len(word) > 3 or len(n) - len(word) > 2)) for n in lowered))
+    def is_name(written):
+        word = written.lower()
+        if word in lowered:
+            return True
+        return len(word) > 2 and written not in ORDINARY and any(
+            n.endswith(word) or (n.startswith(word) and (len(word) > 3 or len(n) - len(word) > 2)) for n in lowered)
+    return is_name
 
+
+def variable_holds_name(variable, names):
+    """Whether the name of a variable holds a name of the person's: one of its pieces is one (SMITH_KEY), or 4 letters or more
+    in a row inside a piece are (MYALICEDIR), or it begins or ends with a shorter whole one (ANAKEY). It may say yes too often:
+    a variable is then only counted."""
+    if any(len(n) > 2 and n.lower() in variable.lower() for n in names):  # a login with digits is not in the pieces
+        return True
+    is_name = name_judge(names)
+    whole = tuple(p.lower() for n in names for p in name_pieces(n) if len(p) > 2)
+    for piece in (p.upper() for p in name_pieces(variable) + re.findall(r"[A-Za-z]+", variable)):
+        if is_name(piece) or piece.lower().startswith(whole) or piece.lower().endswith(whole):
+            return True
+        if any(is_name(piece[i:k]) for i in range(len(piece)) for k in range(i + 4, len(piece) + 1)):
+            return True
+    return False
+
+
+def clean_words(text, names=()):
+    """(words, dropped): the words of TEXT that are plain letters (2 to 12, lowercase after the first); everything else, a
+    path, a key, an address, a number, a name of the person's (name_judge), is counted and dropped. At most MAX_WORDS words."""
+    is_name = name_judge(names)
     words, dropped = [], 0
     for token in (text or "").split():
         core = token.strip(".,;:!?()\"'`")
-        if WORD.fullmatch(core) and not is_name(core.lower()):
+        if WORD.fullmatch(core) and not is_name(core):
             if len(words) < MAX_WORDS:
                 words.append(core)
         else:
@@ -383,14 +423,14 @@ def build_fixture(proof, project, repo):
 def session(proof, project, agent, prompt, flags, timeout):
     """One `codex exec` as AGENT: the identity is in the environment of the session, no human variable is, and nothing else of
     the caller's but what uak_env allows. The names left out are recorded once, never a value: a name that is not plain or
-    holds a name of the person's is only counted."""
+    holds a name of the person's (variable_holds_name) is only counted."""
     saved = proof.env
     proof.env = uak_env(proof, agent)
     proof.env["UAK_HARNESS"] = "codex"
     if not any(f["name"] == "session_env_scrubbed" for f in proof.facts):
-        own = [n.lower() for n in own_names() if len(n) > 2]
+        own = own_names()
         shown = [n for n in proof.session_removed if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,59}", n)
-                 and not any(o in n.lower() for o in own)]
+                 and not variable_holds_name(n, own)]
         proof.fact("session_env_scrubbed", "yes")
         proof.fact("session_env_removed_count", len(proof.session_removed))
         lines = [""]
@@ -447,14 +487,23 @@ def run(proof, args):
     if ex.returncode or missing:
         skip_unrecorded(proof, "flags-missing", forge)
         proof.stop(UPDATE)
+    sign_in = "Codex is not signed in: run codex, choose Sign in with ChatGPT, then run this command again."
     if has_command(top.stdout, "login"):
-        login = proof.codex_run(["login", "status"], timeout=60)
-        signed_in = proof.check("login_status", login.returncode == 0, "exit-0", "exit-%d" % login.returncode, login.seconds)
+        # Asked as a session will ask it: a sign-in kept in a keyring is there for the person and not for a session.
+        try:
+            env = uak_env(proof)
+        except OSError:
+            env = proof.env  # the fixture, which needs the same folder, then stops with its own reason
+        login = proof.run([proof.codex, "login", "status"], timeout=60, env=env)
+        why = "exit-%d" % login.returncode
+        if login.returncode and proof.codex_run(["login", "status"], timeout=60).returncode == 0:
+            why, sign_in = "not-in-the-sessions", SIGN_IN_OUT_OF_REACH
+        signed_in = proof.check("login_status", login.returncode == 0, "exit-0", why, login.seconds)
     else:
         signed_in = proof.record("login_status", "skip", "no-login-command") or True
     if not signed_in:
         skip_unrecorded(proof, "not-signed-in", forge)
-        proof.stop("Codex is not signed in: run codex, choose Sign in with ChatGPT, then run this command again.")
+        proof.stop(sign_in)
 
     project = proof.project()
     if project is None:
