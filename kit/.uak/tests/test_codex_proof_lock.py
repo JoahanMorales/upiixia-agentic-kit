@@ -6,7 +6,9 @@ Codex is never started and the real ~/.codex never read: every run has a HOME an
 scratch folder and the stand-in `codex` of test_codex_config_truth.py first on PATH. Only processes this test started
 are ever stopped. No text of a config.toml may appear in what a run prints (SECRET below is in every one of them)."""
 import argparse
+import contextlib
 import inspect
+import io
 import os
 import stat
 import subprocess
@@ -184,6 +186,18 @@ def a_garbage_start_time_is_stale(r):
     run.finish()
     expect("Traceback" not in run.out, "a run over it prints no traceback:\n" + run.out[-1500:])
     run.check_left_as_before(0, "restored")
+    # A disk that takes no owner file: a new lock is not left behind, a stale one keeps what it holds.
+    replace = mod.os.replace
+
+    def full(_a, _b):
+        raise OSError(28, "no space left")
+    new, old = r.scratch / "garbage" / "full-new", make_lock(r.scratch / "garbage" / "full-old", "%d %d\n" % (dead_pid(), now))
+    mod.os.replace = full
+    try:
+        expect(mod.take_lock(new) == (None, None) and list(new.iterdir()) == [], "a full disk: no lock, none left")
+        expect(mod.take_lock(old.parent) == (None, (-1, 0)) and (old / "owner").exists(), "a full disk: the stale lock stays")
+    finally:
+        mod.os.replace = replace
     # Where no file lock can be had, a stale lock is never taken over by guess: the person is told what to delete.
     if os.name != "nt":
         import fcntl
@@ -220,7 +234,7 @@ def a_killed_runs_trust_entry_is_cleared(r):
     own = r.scratch / "mine" / "uak-codex-proof-notes"  # a folder of the person's own with a name like the runner's
     own.mkdir(parents=True)
     more = (b"# a comment of mine\n[projects.'/home/me/work']\ntrust_level = \"trusted\"\n\n[tui]\ntheme = \"x\"\n"
-            b"note = '''\n[projects.'/tmp/" + DEAD.encode() + b"/project']\ntrust_level = \"trusted\"\n'''\n" + entry(own.as_posix()))
+            b"note = '''\n[projects.'/tmp/" + DEAD.encode() + b"/project']\ntrust_level = \"trusted\"\n[x]\n'''\n" + entry(own.as_posix()))
     hook = ("\n[hooks.state.\"/tmp/%s/project/.codex/hooks.json:stop:0:0\"]\ntrusted_hash = \"sha256:00\"\n" % DEAD).encode()
     windows = ("\n[projects.\"C:\\\\Temp\\\\%s\\\\project\"]\ntrust_level = \"trusted\"\n" % DEAD).encode()
     kept = ("\n[projects.'/tmp/%s/other']\ntrust_level = \"trusted\"\nmine = 1\n" % DEAD).encode()
@@ -239,6 +253,14 @@ def a_killed_runs_trust_entry_is_cleared(r):
         expect(now[3] == run.before[3], "%s: the mode is kept" % label)
         expect(run.out.count(SAID) == (1 if data != want else 0), "%s: said in one line, only when done:\n%s" % (label, run.out[-1500:]))
         expect(run.proc.returncode == 0 and SECRET.decode() not in run.out, "%s: passes, prints nothing of the file" % label)
+    # A copy this version does not know (another version's, a damaged one) is not used, and stops nothing.
+    for n, text in enumerate(('{"path": 1}', "[1]", "{")):
+        run = ProofRun(r, "copy-%d" % n, write="replace")
+        run.cfg.write_bytes(CONFIG_BEFORE + dead)
+        (make_lock(run.home / "uak-codex-proof", "%d 1\n" % dead_pid()) / "config-before").write_text(text, encoding="ascii")
+        run.start()
+        run.finish()
+        run.check_left_as_before(0, "restored")
     if os.name == "nt":
         return "entries by hand (a run killed inside codex exec: POSIX only)"
     # A run really killed inside codex exec, for each kind of config.toml; the next one puts back kind, bytes and mode.
@@ -258,6 +280,21 @@ def a_killed_runs_trust_entry_is_cleared(r):
         nxt.finish()
         nxt.check_left_as_before(0, "restored")
         expect(nxt.out.count(SAID) == 1 and SECRET.decode() not in nxt.out, "%s: said once:\n%s" % (shape, nxt.out[-1500:]))
+    # The next run has another CODEX_HOME: the killed run's file is put right all the same.
+    run = ProofRun(r, "killed-elsewhere", mode="sleeps", write="replace")
+    try:
+        run.start()
+        run.wait_for_codex(1)
+        run.proc.kill()
+        run.finish()
+    finally:
+        clean_up(r, run.pids, [run.proc] if run.proc else [])
+    nxt = again(run, "after-elsewhere")
+    nxt.env["CODEX_HOME"] = str(nxt.base / "other")
+    (nxt.base / "other").mkdir()
+    nxt.start()
+    nxt.finish()
+    expect(file_state(run.cfg) == run.before and nxt.proc.returncode == 0, "the killed run's own file is put right:\n" + nxt.out[-1500:])
     # The person edits the file after the kill: the entry goes, the edit stays.
     run = ProofRun(r, "killed-edited", mode="sleeps")
     try:
@@ -410,6 +447,7 @@ def opened(path, mode="r", *args, **kwargs):
 
 
 def codex(cfg):
+    cfg.parent.mkdir(exist_ok=True)
     old = cfg.read_bytes() if cfg.exists() else b""
     part = cfg.with_name("config.toml.part")
     part.write_bytes(old + sys.argv[4].encode())
@@ -441,42 +479,52 @@ def a_run_killed_at_any_step_is_put_right_by_the_next(r):
     notes = []
     saved = {k: os.environ.get(k) for k in ("CODEX_HOME", "HOME")}
     try:
-        for shape in ["file", "absent"] + (["symlink"] if can_symlink(r.scratch) else []):
+        # entry: an earlier run's entry is there from the start, so the killed one dies while it removes that one too.
+        for label in ["file", "entry", "absent", "no-folder"] + (["symlink"] if can_symlink(r.scratch) else []):
+            shape = {"entry": "file", "no-folder": "absent"}.get(label, label)
             at = 0
             while True:
                 at += 1
                 expect(at < 80, "%s: a run has an end" % shape)
-                run = ProofRun(r, "step-%s-%d" % (shape, at), shape=shape)
+                run = ProofRun(r, "step-%s-%d" % (label, at), shape=shape)
+                if label == "entry":
+                    run.cfg.write_bytes(CONFIG_BEFORE + entry("/tmp/%s/earlier" % DEAD))
+                elif label == "no-folder":
+                    run.cfg.parent.rmdir()
                 folder = run.home / "uak-codex-proof"
                 done = subprocess.run([sys.executable, str(script), str(r.package.parent / "scripts"), str(at), str(folder),
                                        entry("/tmp/%s/project" % DEAD).decode()], env=run.env, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=60)
                 out = done.stdout.decode("utf-8", "replace")
-                expect(done.returncode in (0, 9), "%s step %d: killed or ended, no error: %s" % (shape, at, out[-1500:]))
+                expect(done.returncode in (0, 9), "%s step %d: killed or ended, no error: %s" % (label, at, out[-1500:]))
                 lock = folder / ".lock"
                 if lock.is_dir():  # an owner file never written is waited for 60 s; here it is made that old
                     if os.name != "nt":
                         for left in lock.glob("config-*"):
-                            expect(stat.S_IMODE(left.stat().st_mode) == 0o600, "%s step %d: the copy is the person's only" % (shape, at))
+                            expect(stat.S_IMODE(left.stat().st_mode) == 0o600, "%s step %d: the copy is the person's only" % (label, at))
                     os.utime(str(lock), (time.time() - 300, time.time() - 300))
                 os.environ["CODEX_HOME"], os.environ["HOME"] = run.env["CODEX_HOME"], run.env["HOME"]
                 proof = mod.Proof("config")
                 taken, holder = mod.take_lock(folder)
-                expect(taken is not None, "%s step %d: the next run takes the lock, not held by %s" % (shape, at, holder))
-                expect(mod.restore_user_config(proof, taken), "%s step %d: the next run puts it right" % (shape, at))
+                expect(taken is not None, "%s step %d: the next run takes the lock, not held by %s" % (label, at, holder))
+                with contextlib.redirect_stdout(io.StringIO()) as said:
+                    right = mod.restore_user_config(proof, taken)
+                expect(right and SECRET.decode() not in said.getvalue(), "%s step %d: the next run puts it right" % (label, at))
                 now = file_state(run.cfg)
-                expect(now == run.before, "%s killed at step %d: config.toml is %s, not %s" % (shape, at, brief(now), brief(run.before)))
+                expect(now == run.before, "%s killed at step %d: config.toml is %s, not %s" % (label, at, brief(now), brief(run.before)))
                 if run.target is not None:
-                    expect(file_state(run.target) == run.target_before, "%s step %d: the link's target too" % (shape, at))
-                expect([p.name for p in run.cfg.parent.iterdir()] == ([] if shape == "absent" else ["config.toml"]),
-                       "%s step %d: nothing else is left in ~/.codex" % (shape, at))
+                    expect(file_state(run.target) == run.target_before, "%s step %d: the link's target too" % (label, at))
+                there = [p.name for p in run.cfg.parent.iterdir()] if run.cfg.parent.is_dir() else None
+                expect(there == {"no-folder": None, "absent": []}.get(label, ["config.toml"]),
+                       "%s step %d: ~/.codex is as before, not %s" % (label, at, there))
                 proof.user_config_before = mod.FileState(proof.user_config)
                 mod.restore_user_config(proof)
+                expect(not (taken / "config-before").exists(), "%s step %d: no copy outlives a restore" % (label, at))
                 mod.release_lock(taken)
-                expect(list(folder.iterdir()) == [], "%s step %d: nothing is left: %s" % (shape, at, list(folder.iterdir())))
+                expect(list(folder.iterdir()) == [], "%s step %d: nothing is left: %s" % (label, at, list(folder.iterdir())))
                 if done.returncode == 0:
                     break
-            notes.append("%s %d" % (shape, at - 1))
+            notes.append("%s %d" % (label, at - 1))
     finally:
         for k, v in saved.items():
             if v is None:
@@ -504,7 +552,17 @@ def a_copy_that_cannot_be_kept_stops_the_run(r):
     nxt.start()
     nxt.finish()
     expect(nxt.proc.returncode == 0 and run.cfg.read_bytes() == CONFIG_BEFORE, "once it can be written the next run does it")
-    return "read-only config.toml"
+    expect(file_state(run.cfg)[3] == 0o600, "and the mode the person gave it since is kept")
+    # A write that ends without an error and without its effect is not believed.
+    mod, _ = load_scripts(r.package)
+    run.cfg.write_bytes(CONFIG_BEFORE + entry("/tmp/%s/project" % DEAD))
+    proof, put_back = mod.Proof("config"), mod.put_back
+    proof.user_config, mod.put_back = run.cfg, lambda _path, _before: None
+    try:
+        expect(mod.restore_user_config(proof, mod.take_lock(r.scratch / "no-effect")[0]) is False, "an entry still there is not called gone")
+    finally:
+        mod.put_back = put_back
+    return "read-only config.toml, a write without effect"
 
 
 TESTS = [one_winner_of_four_over_a_stale_lock, a_garbage_start_time_is_stale, a_killed_runs_trust_entry_is_cleared,
