@@ -28,6 +28,8 @@ HARNESS = r'''# $1 the engine's .uak/bin, $2 the case's folder (main, wt, tmp/ha
 UAK_BIN=$1
 for l in lib/core.sh uak-coordination lib/config.sh lib/backlog.sh lib/review-merge.sh lib/hints.sh; do . "$UAK_BIN/$l" || exit 9; done
 set -u
+# Here, not in the environment: Git Bash puts its own /usr/bin (cp, uname) before the PATH that Python gives it.
+PATH="$(cygpath -u "$STAND_INS" 2>/dev/null || printf '%s' "$STAND_INS"):$PATH"
 TMP_BASE=$2/tmp TXROOT=$2/tmp/hack.nextgt ROOT=$2/wt RM_MAIN=$2/main ID=HACK-001 NOW=1 TX=
 RM_BUILD=$TXROOT/candidate
 if [ "$3" = regen ]; then
@@ -82,7 +84,8 @@ fi;; esac
 args=(); for a; do case "$a" in -c|--reflink=auto) ;; *) args+=("$a");; esac; done
 exec "$REAL_CP" "${args[@]}"
 '''
-UNAME = "#!/bin/sh\necho Darwin\n"
+UNAME = {"uname": "#!/bin/sh\necho Darwin\n"}
+UNAME_GNU = {"uname": "#!/bin/sh\necho Linux\n"}  # the GNU cases run on a Mac too
 
 
 def put(path, text):
@@ -163,8 +166,8 @@ class Case:
         self.source = source
         if smoke is not None:
             put(self.base / "smoke.txt", smoke)
-        path = str(stand_ins(self.base, **dict({"npm": NPM} if npm else {}, **(scripts or {}))))
-        self.env = {"PATH": path + os.pathsep + (os.environ["PATH"] if npm else path_without_npm(self.base)),
+        folder = stand_ins(self.base, **dict({"npm": NPM} if npm else {}, **(scripts or {})))
+        self.env = {"PATH": os.environ["PATH"] if npm else path_without_npm(self.base), "STAND_INS": folder.as_posix(),
                     "STUB_LOG": (self.base / "stub.log").as_posix(), "REAL_CP": "/bin/cp", "REAL_SLEEP": shutil.which("sleep") or "sleep"}
 
     def run(self, mode="node", tips=(), **env):
@@ -380,8 +383,8 @@ def a_next_package_without_npm_is_copied(r):
         finally:
             shut.chmod(0o755)
     # Copy-on-write where the system has it, asked for before the folder is copied; plain cp -R where cp refuses it.
-    for name, scripts, refuses, want in (("gnu", {}, "", "--reflink=auto"), ("mac", {"uname": UNAME}, "", "-c"),
-                                         ("mac-refuses", {"uname": UNAME}, "-c ", ""), ("busybox", {}, "--reflink", "")):
+    for name, scripts, refuses, want in (("gnu", UNAME_GNU, "", "--reflink=auto"), ("mac", UNAME, "", "-c"),
+                                         ("mac-refuses", UNAME, "-c ", ""), ("busybox", UNAME_GNU, "--reflink", "")):
         c = Case(r, "cp-" + name, {"web": (NEXT, "yarn.lock")}, scripts=dict({"cp": CP}, **scripts)).run(CP_REFUSES=refuses)
         copies = [l for l in c.calls(".cp") if "-R" in l]
         expect(c.real("web") and (c.nm("web") / "next/index.js").is_file(), name + ": copied: " + c.log)
