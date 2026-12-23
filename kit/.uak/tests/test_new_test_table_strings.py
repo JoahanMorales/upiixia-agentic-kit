@@ -731,7 +731,7 @@ def a_diff_that_fails_is_a_finding_under_pipefail(tmp):
 
 
 def seconds(tmp, name, path, text):
-    """The best of two readings of one new file by the gate (of one, when it took over 8 s), and its findings."""
+    """The best of two readings of one new file by the gate (of one, when it took under 1 s or over 8 s), and its findings."""
     answers(tmp / name, [N(name, path, text)])
     best, out = None, b""
     for _ in range(2):
@@ -739,7 +739,7 @@ def seconds(tmp, name, path, text):
         out, _ = gate(tmp / name / "table")
         took = time.time() - start
         best = took if best is None else min(best, took)
-        if took > 8:
+        if took < 1 or took > 8:
             break
     return best, out.decode("utf-8")
 
@@ -778,10 +778,12 @@ def a_long_line_costs_its_length(tmp):
     for i, (path, body, row) in enumerate(shapes):
         for name in ("one-py-%d" % i, "one-%d" % i):
             (tmp / name).mkdir(exist_ok=True)
-        py, _ = seconds(tmp, "one-py-%d" % i, PY, "x = 1\n" + body.replace("it.skip", "it_skip") + "\n" + 'ROWS = ["it.skip("]')
         took, out = seconds(tmp, "one-%d" % i, path, body + "\n" + row)
         worst = max(worst, took)
-        if took >= 2.0 and took >= 6 * py:
+        py = took
+        if took >= 2.0:
+            py, _ = seconds(tmp, "one-py-%d" % i, PY, "x = 1\n" + body.replace("it.skip", "it_skip") + "\n" + 'ROWS = ["it.skip("]')
+        if took >= 6 * py:
             slow.append("%s %r: %.1f s, as .py %.1f s" % (path, body[:20], took, py))
         if SKIP not in out:
             slow.append("%s %r: no finding" % (path, body[:20]))
