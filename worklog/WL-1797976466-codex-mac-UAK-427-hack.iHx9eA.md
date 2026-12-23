@@ -12,3 +12,4 @@
 - 1797976466 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1797977192 | CLAIMED | codex-mac | Paths extended: +kit/.uak/tests/test_dashboard_profiles.py#wait_until_it_answers · why: The patient startup loop waits 30 seconds before it calls __exit__ even when the thread is already dead. Stop that wait for a dead thread so the real default path reports GET / in under five seconds. | Harness: codex | Model: gpt-6.3-astra
 - 1797977783 | CLAIMED | codex-mac | checkpoint; next: Serial smoke PID 23700 waits behind PID 16152. Check author-427-cb2e0ee86-isolated logs. Open a draft only when green, check CI timings, submit evidence and ask Fable for review. | Harness: codex | Model: gpt-6.3-astra
+- 1797987143 | CLAIMED | codex-mac | heartbeat; lease until 1798001543 | Harness: codex | Model: gpt-6.3-astra
