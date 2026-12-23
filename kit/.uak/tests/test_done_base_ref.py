@@ -203,11 +203,14 @@ ENTRIES = [("src/a,b/", "src/a,b/x.tsx", "docs/a.md"), ("src/Ventas, Compras/", 
            ("src/{p,q}/", "src/q/x.tsx", "docs/j.md"), ("src/{p,q}/", "src/{p,q}/x.tsx", "src/r/x.tsx"),
            ("src/a`b/", "src/a`b/x.tsx", "docs/k.md"), ("`src/t1/`, `src/t2/`", "src/t2/x.tsx", "src/t3/x.tsx"),
            ("app/Home (old)", "app/Home (old)", "app/Homes"), ("mis pantallas/", "mis pantallas/x.tsx", "mis/x.tsx"),
-           ("app/[id]/", "app/[id]/x.tsx", "app/[slug]/x.tsx"), ("app/[a, b]/", "app/[a, b]/x.tsx", "docs/l.md")]
+           ("app/[id]/", "app/[id]/x.tsx", "app/[slug]/x.tsx"), ("app/[a, b]/", "app/[a, b]/x.tsx", "docs/l.md"),
+           ("src/**", "src/y1.tsx", "docs/a,src/y.md"), ("src/*, web/*", "src/y2.tsx", "docs/b,src/y.md")]
 POSIX_ENTRIES = [("src/w\\v/", "src/w\\v/x.tsx", "docs/m.md"), ("src\\win\\", "src/win/x.tsx", "docs/n.md"),
                  ("src/t\tu/", "src/t\tu/x.tsx", "docs/o.md"), ("src/s*r/", "src/s*r/x.tsx", "docs/p.md"),
                  ("src/m?n/", "src/m?n/x.tsx", "docs/q.md"), ("app/[id]/", "app/[id]/\"y\".tsx", "docs/\"r\".md"),
-                 ("src/{{name}}/a[bc].tsx", 'src/{{name}}/a"b.tsx', "docs/s.md")]
+                 ("src/{{name}}/a[bc].tsx", 'src/{{name}}/a"b.tsx', "docs/s.md"),
+                 # An entry that is not certain: any name Git quotes counts, as before.
+                 ("web/{k,l}/", 'docs/"t".md', "docs/t.md")]
 
 
 def ui_entries_are_compared_as_written_too(r):
