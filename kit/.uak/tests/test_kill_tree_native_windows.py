@@ -332,9 +332,9 @@ def a_native_child_of_the_git_is_gone_too(r):
 TABLES = r"""
 d=$1
 OSTYPE=msys
-start_native_winpid() { NWP=$1; }
+start_native_winpid() { NWP=$1; [ ! -e "$d/$name.gone" ] || NWP=77; }
 taskkill() { echo "$*" >> "$d/$name"; }
-powershell() { if [ "$name" = hung ]; then exec sleep 16; fi; cat "$d/$name.table"; }
+powershell() { if [ "$name" = hung ]; then exec sleep 16; fi; [ "$name" != ended ] || : > "$d/ended.gone"; cat "$d/$name.table"; }
 for name in $2; do SECONDS=0; start_native_tree 50; echo "$name=$SECONDS"; done
 """
 
@@ -356,13 +356,16 @@ def an_older_process_with_the_parents_pid_is_not_its_child(r):
     for name, (table, _) in cases.items():
         (d / (name + ".table")).write_text(table.replace("\n", "\r\n"), encoding="utf-8", newline="")
     expect(hook_functions(r, r.package, "start_native_tree"), "the hook has a start_native_tree")
-    out = r.run([r.bash, script_of(r, "tables.sh", ("start_native_tree",), TABLES), d.as_posix(), " ".join(cases) + " hung"],
+    (d / "ended.table").write_text("50 1 200\n60 50 300\n", encoding="utf-8")
+    out = r.run([r.bash, script_of(r, "tables.sh", ("start_native_tree",), TABLES), d.as_posix(), " ".join(cases) + " ended hung"],
                 cwd=r.scratch, allowed=None)
     cases["hung"] = ("", "")
     for name, (table, more) in cases.items():
         got = (d / name).read_text().split() if (d / name).exists() else []
         expect(got[:3] == ["/F", "/PID", "50"] and got[3::2] == ["/PID"] * (len(got[3:]) // 2) and
                sorted(got[4::2]) == more.split(), "%s: the git and %r end, got %r" % (name, more, got))
+    expect(not (d / "ended").exists(), "the git ended while the listing ran, so its PID there may be another's: nothing is ended: %r"
+           % ((d / "ended").exists() and (d / "ended").read_text()))
     took = int(re.search(r"hung=(\d+)", out.stdout).group(1))
     expect(took <= 13, "a listing that hangs holds the kill 10 s, not for good: %d s" % took)
     return "%d tables; a hung listing given up after %d s" % (len(cases), took)
@@ -448,8 +451,9 @@ def native_named_msys(root):
 
 
 # Git Bash imitated where there is none: OSTYPE, a /proc of files and a taskkill that ends the process the file names. The
-# job's six sleeps stand for an MSYS sleep, a native program, one whose exename cannot be read, one whose winpid is not a
-# number, one that taskkill cannot end and a Bash that becomes a git just after its STOP (start_more runs then).
+# job's seven sleeps stand for an MSYS sleep, a native program, one whose exename cannot be read, one whose winpid is not a
+# number, one that taskkill cannot end, a Bash that becomes a git just after its STOP (start_more runs then) and one already dead
+# (<defunct>), whose Windows PID may be another's by now.
 IMITATED = r"""
 d=$1
 OSTYPE=msys
@@ -461,13 +465,13 @@ taskkill() {
   done
 }
 powershell() { return 1; }   # the creation times cannot be read: only the native programs of the job themselves
-bash -c 'for n in 1 2 3 4 5 6; do sleep 300 & echo $! >> "$1/kids.tmp"; done; mv "$1/kids.tmp" "$1/kids"; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
+bash -c 'for n in 1 2 3 4 5 6 7; do sleep 300 & echo $! >> "$1/kids.tmp"; done; mv "$1/kids.tmp" "$1/kids"; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
 job=$!
 while [ ! -f "$d/kids" ]; do sleep 0.05; done
 n=9000
 for p in $job $(cat "$d/kids"); do
   mkdir -p "$d/proc/$p"; echo "$n" > "$d/proc/$p/winpid"; echo "$p" > "$d/of.$n"
-  case "$n" in 9000) e=/usr/bin/bash;; 9001) e=/usr/bin/sleep;; 9006) e=/usr/bin/bash; late=$p;; *) e=/ucrt64/bin/git;; esac
+  case "$n" in 9000) e=/usr/bin/bash;; 9001) e=/usr/bin/sleep;; 9006) e=/usr/bin/bash; late=$p;; 9007) e='<defunct>';; *) e=/ucrt64/bin/git;; esac
   [ "$n" = 9003 ] || echo "$e" > "$d/proc/$p/exename"
   [ "$n" != 9004 ] || echo "90x4" > "$d/proc/$p/winpid"
   echo "$p" >> "$d/order"; n=$((n + 1))
@@ -527,9 +531,9 @@ def a_native_process_gets_no_msys_signal(r):
     try:
         out = r.run([r.bash, imitated(r, "native-imitated.sh", IMITATED), d.as_posix()], cwd=r.scratch, allowed=None)
         pids = [int(x) for x in (d / "order").read_text().split()]
-        job, sleeper, git, unreadable, garbled, stubborn, late = pids
+        job, sleeper, git, unreadable, garbled, stubborn, late, dead = pids
         _, sent = signals_since(mark)
-        hit = [s for s in sent if s[1] in (git, unreadable, garbled, stubborn)]
+        hit = [s for s in sent if s[1] in (git, unreadable, garbled, stubborn, dead)]
         expect(not hit, "a process that stands for a native program got a signal: %r" % hit)
         expect([s for s, p in sent if p == late] == ["STOP", "CONT"], "a Bash that became a git after its STOP gets the CONT that "
                "undoes it and nothing fatal: %r" % sent)
@@ -538,8 +542,8 @@ def a_native_process_gets_no_msys_signal(r):
                "taskkill names each native process with a readable PID, never a tree: %r" % calls())
         for sig in ("STOP", "TERM", "CONT"):
             expect([p for s, p in sent if s == sig] == [job, sleeper], "the MSYS processes get %s as before: %r" % (sig, sent))
-        expect([alive(r, r.scratch, p) for p in pids] == [False, False, False, False, True, True, False],
-               "the job, the sleep and three native programs are gone, the two nobody could end stay: %r" % pids)
+        expect([alive(r, r.scratch, p) for p in pids] == [False, False, False, False, True, True, False, True],
+               "the job, the sleep and three native programs are gone, the three it could not or must not end stay: %r" % pids)
         took = int(re.search(r"seconds=(\d+)", out.stdout).group(1))
         expect(took <= 6, "a native process that does not end holds the hook 2 s at most: %d s in all" % took)
     finally:
@@ -603,7 +607,7 @@ echo "asked=$?"
 """
 
 
-def ask(r, d, winpid, seconds):
+def ask(r, d, winpid, seconds, exe="/ucrt64/bin/git", more=""):
     """(seconds it took, its output, the signals sent) of kit_latest_ask past its 20 s, over a git that hangs for SECONDS: a
     real one on Windows, elsewhere a sleep that writes a /proc entry of its own with WINPID."""
     d.mkdir()
@@ -614,10 +618,10 @@ def ask(r, d, winpid, seconds):
             "ASKED", 'echo x > "$d/pid"; command sleep %d | command git hash-object --stdin' % seconds)
     else:
         text = text.replace('"/proc/', '"$d/proc/')
-        body = "OSTYPE=msys\n" + ASK.replace("END", 'builtin kill -KILL "$(cat "$d/pid")"').replace("TABLE", (
+        body = "OSTYPE=msys\n" + ASK.replace("git()", more + "\ngit()").replace("END", 'builtin kill -KILL "$(cat "$d/pid")"').replace("TABLE", (
             "powershell() { printf '%s\\r\\n' '9100 1 500' '9101 9100 600' '9102 9100 400' '9103 9101 600'; }")).replace("ASKED", (
-            """exec bash -c 'mkdir -p "$1/proc/$$"; echo /ucrt64/bin/git > "$1/proc/$$/exename"; """
-            """echo %s > "$1/proc/$$/winpid"; echo "$$" > "$1/pid"; exec sleep %d' _ "$d" """) % (winpid, seconds))
+            """exec bash -c 'trap "" TERM; mkdir -p "$1/proc/$$"; echo %s > "$1/proc/$$/exename"; """
+            """echo %s > "$1/proc/$$/winpid"; echo "$$" > "$1/pid"; exec sleep %d' _ "$d" """) % (exe, winpid, seconds))
     script = d / "ask.sh"
     script.write_text(text + "\n" + body, encoding="utf-8", newline="\n")
     mark, _ = signals_since(0)
@@ -645,6 +649,15 @@ def the_version_check_ends_its_git_the_same_way(r):
         expect(not sent, "the git gets no signal: %r" % sent)
         expect(not alive(r, r.scratch, int((d / "pid").read_text())), "the git is gone")
     expect(not (d / "cache").exists(), "a stopped ask writes no answer")
+    if not real:   # a Bash that becomes a git just after its STOP, and one that does after its TERM
+        turn = 'echo /ucrt64/bin/git > "$d/proc/$(cat "$d/pid")/exename"'
+        for name, more, want in (("stop", 'ps() { %s; command ps "$@"; }' % turn, ["STOP", "CONT"]),
+                                 ("term", 'sleep() { SECONDS=$((SECONDS + 5)); [ "$1" != 1 ] || %s; command sleep 0.1; }' % turn,
+                                  ["STOP", "TERM", "CONT"])):
+            here = Path(r.scratch) / ("ask-" + name)
+            _, out, sent = ask(r, here, "9100", 6, "/usr/bin/bash", more)
+            expect("asked=" in out.stdout and [s for s, _ in sent] == want, "%s: nothing fatal to a Bash that became a git: %r"
+                   % (name, sent))
     return "one taskkill, %d signals to the others" % len(sent)
 
 

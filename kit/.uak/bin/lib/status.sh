@@ -862,7 +862,8 @@ EOF2
 # temp file renamed over KC with the time AT and the kit's folder HOME. A failed or stopped ask writes nothing: the time
 # its caller wrote first stays, so it is not repeated within the day. Then the claim goes (when it is still this ask's).
 kit_latest_ask() {
-  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t' x= w=' '
+  local kc=$1 kl=$2 tdir=$3 from=$4 home=$5 at=$6 out= tmp= g= ok= l= p= v= best= bn=-1 k=0 s=$SECONDS tb=$'\t' x= w=' ' n=' ' u= c=
+  local ups=() borns=()
   out=$kc.$at.$$.out tmp=$kc.$at.$$.tmp
   cd / 2> /dev/null || :
   ! type uak_caller_ssh > /dev/null 2>&1 || uak_caller_ssh
@@ -877,7 +878,7 @@ kit_latest_ask() {
           # W: what stands for a native program (git); it gets no signal, its Windows process is ended (UAK-490, the hook)
           for v in $p; do
             x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
-            case "$x" in /usr/bin/*|/bin/*) kill -STOP "$v" 2> /dev/null;; *) w="$w$v ";; esac
+            case "$x" in /usr/bin/*|/bin/*) kill -STOP "$v" 2> /dev/null; c="$c $v";; *) w="$w$v ";; esac
           done;;
         esac
         p=$({ ps -A -o pid= -o ppid= 2> /dev/null || ps -e 2> /dev/null; } |
@@ -885,19 +886,59 @@ kit_latest_ask() {
               a ~ /^[0-9]+$/ && index(s, " " b " ") && !index(s, " " a " ") { printf " %s", a }')
         k=$((k + 1))
       done
-      for v in $w; do
-        x=; { IFS= read -r x < "/proc/$v/winpid"; } 2> /dev/null || :
-        case "$x" in ''|*[!0-9]*|0*) continue;; esac
-        MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F /PID "$x" < /dev/null > /dev/null 2>&1 || :
+      # C: what was stopped. A Bash of it that became a git just before its STOP is native; it still gets the CONT.
+      for v in $c; do
+        x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+        case "$x" in /usr/bin/*|/bin/*) ;; *) w="$w$v ";; esac
       done
+      if [ "$w" != ' ' ]; then
+        # The hook's start_native_tree: one listing (PID, parent PID, birth), then their Windows PIDs, when they are the same
+        # after it, and those below them (N), a child only when it is not older than the parent it names.
+        p=
+        for v in $w; do
+          x=; { IFS= read -r x < "/proc/$v/winpid"; } 2> /dev/null || :
+          case "$x" in ''|*[!0-9]*|0*) ;; *) p="$p $v:$x";; esac
+        done
+        k=$SECONDS
+        while [ -n "$p" ] && [ $((SECONDS - k)) -lt 10 ] && IFS=' ' read -r -t 10 v u x; do
+          x=${x%$'\r'}
+          case "$v" in ''|*[!0-9]*) continue;; esac
+          case "$u" in ''|*[!0-9]*) continue;; esac
+          case "$x" in ''|*[!0-9]*) continue;; esac
+          ups[$v]=$u; borns[$v]=$x
+        done < <(MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' powershell -NoProfile -NonInteractive -Command 'Get-CimInstance Win32_Process -OperationTimeoutSec 8 |
+          Where-Object { $_.CreationDate } |
+          ForEach-Object { "{0} {1} {2}" -f $_.ProcessId, $_.ParentProcessId, $_.CreationDate.ToUniversalTime().Ticks }' < /dev/null 2> /dev/null)
+        for v in $p; do
+          x=; { IFS= read -r x < "/proc/${v%:*}/winpid"; } 2> /dev/null || :
+          [ "$x" != "${v#*:}" ] || n="$n$x "
+        done
+        p=1
+        while [ -n "$p" ] && [ -n "${ups[*]:-}" ]; do
+          p=
+          for v in "${!ups[@]}"; do
+            u=${ups[$v]}
+            case "$n" in *" $v "*) continue;; *" $u "*) ;; *) continue;; esac
+            [ -n "${borns[$u]:-}" ] && [ "${borns[$v]}" -ge "${borns[$u]}" ] || continue
+            n="$n$v "; p=1
+          done
+        done
+        set --
+        for v in $n; do set -- "$@" /PID "$v"; done
+        [ "$#" -eq 0 ] || MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*' taskkill /F "$@" < /dev/null > /dev/null 2>&1 || :
+      fi
       for v in $l; do case "$w" in *" $v "*) ;; *) kill -TERM "$v" 2> /dev/null;; esac; done
-      case "${OSTYPE:-}" in msys*|cygwin*)
-        for v in $l; do case "$w" in *" $v "*) ;; *) kill -CONT "$v" 2> /dev/null;; esac; done;;
-      esac
+      for v in $c; do kill -CONT "$v" 2> /dev/null; done
       sleep 1 2> /dev/null || :
       for v in $l; do
         case "$w" in *" $v "*) continue;; esac
-        ! kill -0 "$v" 2> /dev/null || kill -KILL "$v" 2> /dev/null
+        kill -0 "$v" 2> /dev/null || continue
+        # One that took the TERM without ending and became a git since: no KILL to it either.
+        case "${OSTYPE:-}" in msys*|cygwin*)
+          x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
+          case "$x" in /usr/bin/*|/bin/*) ;; *) w="$w$v "; continue;; esac;;
+        esac
+        kill -KILL "$v" 2> /dev/null
       done
       # A native git nobody could end: the `wait` below must not wait for it.
       case "$w" in *" $g "*) ! kill -0 "$g" 2> /dev/null || disown "$g" 2> /dev/null || :;; esac
