@@ -170,6 +170,8 @@ def a_case_pattern_word_is_not_a_command(args):
     lines = "case $x in\n  a) if b; then\n    c\n  fi;;\n  d)\n    e;;\nesac\n".split("\n")[:-1]
     ctx = m.shell_context(lines, lambda n: n)
     expect(len(ctx[3][0]) == 2 and ctx[3][0][1] == ("if", 2) and len(ctx[5][0]) == 1, "a command after a pattern still opens its block: %s" % ctx)
+    bracket = m.shell_context("case $x in\n  (a) if b; then\n    c\n  fi;;\nesac".split("\n"), lambda n: n)
+    expect(len(bracket[3][0]) == 2, "and after a pattern in brackets: %s" % bracket)
     expect(ctx[6][0] != ctx[3][0][:1], "each branch of a case is another context: %s" % ctx)
     expect(ctx[2][1] == "pattern" and ctx[6][1] is False, "a line that starts with a pattern is not one that starts with a command: %s" % ctx)
     text = "X=1\ncase $x in\n  a)\n    X=2;;\n  b)\n    Y=1;;\nesac\nY=2\nL=(\n  Z=1\n)\nZ=2\n"
