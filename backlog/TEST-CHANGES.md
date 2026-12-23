@@ -66,3 +66,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-478 | 1798065446 | JoahanMorales | a case moves from test_adopt_takes_over_nothing.py to test_adopt_check_bound.py; approved by the maintainer on 2026-12-23
 - UAK-479 | 1798065452 | JoahanMorales | test_v592.py counter, and up to 3 measures in test_guard_environment_dump.py; approved by the maintainer on 2026-12-23
 - UAK-394 | 1798065457 | JoahanMorales | test_integrate_outside_truth.py: --first-parent twice; approved by the maintainer on 2026-12-23
+- UAK-415 | 1798065462 | JoahanMorales | test_codex_identity_measure.py: CODEX_CI; approved by the maintainer on 2026-12-23

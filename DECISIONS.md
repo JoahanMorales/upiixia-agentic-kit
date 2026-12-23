@@ -634,3 +634,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798065446 | allow | JoahanMorales | test change: UAK-478 | Why: a case moves from test_adopt_takes_over_nothing.py to test_adopt_check_bound.py; approved by the maintainer on 2026-12-23
 - 1798065452 | allow | JoahanMorales | test change: UAK-479 | Why: test_v592.py counter, and up to 3 measures in test_guard_environment_dump.py; approved by the maintainer on 2026-12-23
 - 1798065457 | allow | JoahanMorales | test change: UAK-394 | Why: test_integrate_outside_truth.py: --first-parent twice; approved by the maintainer on 2026-12-23
+- 1798065462 | allow | JoahanMorales | test change: UAK-415 | Why: test_codex_identity_measure.py: CODEX_CI; approved by the maintainer on 2026-12-23
