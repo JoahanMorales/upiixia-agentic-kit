@@ -405,6 +405,7 @@ sys.dont_write_bytecode = True
 sys.path.insert(0, sys.argv[1])
 import codex_proof as m
 at, folder, seen = int(sys.argv[2]), sys.argv[3], [0]
+codex_replaces = os.replace  # Codex's own write, whole: not a step of the runner; os.rename onto a file fails on Windows
 
 
 def step():
@@ -451,7 +452,7 @@ def codex(cfg):
     old = cfg.read_bytes() if cfg.exists() else b""
     part = cfg.with_name("config.toml.part")
     part.write_bytes(old + sys.argv[4].encode())
-    os.rename(str(part), str(cfg))
+    codex_replaces(str(part), str(cfg))
 
 
 m.open = opened
