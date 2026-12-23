@@ -1,11 +1,11 @@
 # STATE
 
 Phase: execution
-Updated: 1798018293
+Updated: 1798018345
 AVAILABLE: (62; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-330 
-CLAIMED: (31; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-484 
+CLAIMED: (32; last 12) ... UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-478 UAK-479 UAK-482 UAK-484 
 BLOCKED: -
-REVIEW: UAK-346 UAK-350 UAK-353 UAK-376 UAK-381 UAK-382 UAK-387 UAK-397 UAK-400 UAK-435 UAK-442 UAK-449 UAK-453 UAK-462 UAK-482 
+REVIEW: UAK-346 UAK-350 UAK-353 UAK-376 UAK-381 UAK-382 UAK-387 UAK-397 UAK-400 UAK-435 UAK-442 UAK-449 UAK-453 UAK-462 
 INTEGRATED: (323; last 12) ... UAK-398 UAK-438 UAK-440 UAK-441 UAK-444 UAK-447 UAK-448 UAK-451 UAK-452 UAK-456 UAK-477 UAK-480 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
@@ -37,11 +37,11 @@ UAK-422 | CLAIMED | codex-mac | until 1798020226
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798007867 | deadline lease/UAK-428/1798006312 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798007867 | deadline lease/UAK-463/1798006326 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798007867 | deadline lease/UAK-465/1798006318 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798010291 | deadline abandoned/UAK-462.rejected/1798010008 | ABANDONED | UAK-462 abandoned: owner kit-a120 not seen for 234 min; Claim kept, nothing released.
 - 1798015009 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-350 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_node,#rm_link_dir,#new:rm_gate_node_copy, kit/.uak/test
+- 1798018345 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-482 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
