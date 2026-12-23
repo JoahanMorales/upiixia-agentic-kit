@@ -84,7 +84,7 @@ tf_findings() {
                   nw = (ENVIRON["TF_NEW"] == "A"); if (nw) language(ENVIRON["TF_F"]) }
           # A file the branch adds: a match wholly inside a string opened and closed on its line is data (a table of a test
           # of skips), any other is a skip. code(line) gives the line without the text of such strings. It only EXEMPTS: where
-          # it is not sure (a shape it does not follow, a string or a comment still open at the end, a line over 4,000 bytes
+          # it is not sure (a shape it does not follow, a string or a comment still open at the end, a line over 2,000 bytes
           # in any language, which no reader reads: a pattern may cost the square of a line), the whole file reads as an
           # edited one (whole), the lines above included.
           # A string that is RUN is not data (first review of UAK-400). runf: something that runs a string in the language of the file
@@ -167,7 +167,8 @@ tf_findings() {
               # that takes the flag is one of the plain tools below. A flag that a line continuation cuts may be any of them.
               # `set` is plain with options alone, 200 bytes of them at most (they are read again at each flag): its operands
               # are a command once "$@" runs them. A comment is read here too (`# python3 -c x` turns the file: the safe side).
-              # Out of reach: a run word or flag written with quotes ("eval"), a word cut by a line continuation, perl -E.
+              # Out of reach: a run word or flag written with quotes ("eval"), a word cut by a line continuation, perl -E,
+              # bash -ceu and bash -cx (a group whose "c" is not the last letter).
               t = c; seen = ""
               while (match(t, /(^|[[:space:]])((-[A-Za-z0-9]*[cep]|--eval|--print)([[:space:]\047"$=<>`\\]|$)|--?[A-Za-z0-9]*\\$)/)) {
                 w = seen substr(t, 1, RSTART - 1); seen = seen substr(t, 1, RSTART + RLENGTH - 2); t = substr(t, RSTART + RLENGTH - 1)
@@ -255,7 +256,11 @@ tf_findings() {
               if (RSTART > 1) { out = out substr(s, 1, RSTART - 1); s = substr(s, RSTART) }
               c = substr(s, 1, 1); last = substr(out, length(out)); mark = many = 0; esc = 1; here = 1
               if (c == "#" && (lg == "py" || (lg == "sh" && comment(out, s, last)))) { wd = wd substr(out, w0); return out s }
-              if (c == "#" && lg == "swift" && s ~ /^#+["\/]/) break
+              if (c == "#" && lg == "swift") {
+                # A run of "#" is read once and passed over whole: asked again at each of them, it cost its square.
+                match(s, /^#+/); if (substr(s, RLENGTH + 1, 1) ~ /["\/]/) break
+                out = out substr(s, 1, RLENGTH); s = substr(s, RLENGTH + 1); continue
+              }
               if (c == "/" && lg != "py" && lg != "sh") {
                 if (s ~ /^\/\//) { wd = wd substr(out, w0); return out s }
                 if (s ~ /^\/[*]/) { wd = wd substr(out, w0) " "; out = out "/*"; s = substr(s, 3); q = "*/"; continue }
@@ -305,7 +310,7 @@ tf_findings() {
                   above = (s ~ un) ? 1 : ((above && s ~ /^[[:space:]]*@/) ? 1 : 0); next }
           /^-/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); if (s ~ def || s ~ as) { nr++; rem[nr] = n; txt[nr] = s }; next }
           /^\+/ { s = substr($0, 2); n = s; gsub(/[[:space:]]+/, "", n); add[n] = 1
-                  if (nw) { line[++nl] = s; if (length(s) > 4000) whole = 1; if (s ~ sk) nk = nl } else if (s ~ sk && skip == "") skip = s
+                  if (nw) { line[++nl] = s; if (length(s) > 2000) whole = 1; if (s ~ sk) nk = nl } else if (s ~ sk && skip == "") skip = s
                   if (s ~ as) { na++; if (s ~ mc) nm++ }
                   next }
           END {
