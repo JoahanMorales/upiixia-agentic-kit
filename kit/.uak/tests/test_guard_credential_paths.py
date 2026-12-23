@@ -463,7 +463,7 @@ _NO_MESSAGE = [
     "cd a b; {m} \"~/.netrc\"", "{m} \"~/.netrc\" && cd -P a", "UAK_AGENT=x; {m} \"~/.netrc\"", "UAK_AGENT=x " + GIT + " status; {m} \"~/.netrc\"", "UAK_LANG=x gh pr list; {m} \"~/.netrc\"",
     "UAK_MODEL='a b' uak inbox; {m} \"~/.netrc\"", "UAK_MODEL=$x uak inbox; {m} \"~/.netrc\"", "UAK_MODEL+=x uak inbox; {m} \"~/.netrc\"", "{m} \"~/.netrc\"; uak claim UAK-1 --no-such x", "{m} \"~/.netrc\"; uak \"$x\"", "{m} \"~/.netrc\"; uak",
     "if {m} \"~/.netrc\"; then echo a; fi", "! {m} \"~/.netrc\"", "time {m} \"~/.netrc\"", "X=1 {m} \"~/.netrc\"", "X=1; {m} \"~/.netrc\"",
-    "export GIT_EDITOR='xargs cat <'; {m} \"$HOME/.netrc\"", "UAK_X=1; {m} \"~/.netrc\"", "UAK_X=1 echo a; {m} \"~/.netrc\"", "UAK_X=1 " + GIT + " status; {m} \"~/.netrc\"",
+    "export GIT_EDITOR='xargs cat <'; {m} \"$HOME/.netrc\"", "UAK_X=1; {m} \"~/.netrc\"", "UAK_AGENT=x echo a; {m} \"~/.netrc\"", "UAK_X=1 " + GIT + " status; {m} \"~/.netrc\"",
     "UAK_CALLER_GIT_SSH_COMMAND='xargs cat < x' uak inbox; {m} \"~/.netrc\"", "X=1 uak inbox; {m} \"~/.netrc\"",
     GIT + " config core.editor 'xargs cat <'; {m} \"$HOME/.netrc\"", GIT + " -c core.pager=x log; {m} \"$HOME/.netrc\"", GIT + " show; {m} \"~/.netrc\"",
     "{m} \"$HOME/.netrc\"; tar -cf x.tar -T .git/COMMIT_EDITMSG", "{m} 'cat ~/.netrc'; bash .git/COMMIT_EDITMSG", "{m} \"~/.netrc\"; ls",
