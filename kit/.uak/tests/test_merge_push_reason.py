@@ -9,7 +9,8 @@ the forge answered that the protected branch needed a status check.
                                   stale lease, a Git in another language, no output at all; an unknown one as it came
   a_protected_base_names_the_way  a real `uak merge` against a remote that refuses the base: the queue, Next and the message
                                   hold the forge's line and the way out, and claims is as before (REVIEW, HUMAN, no lock);
-                                  and, for each state (engine, forge, gh, the rule that refused), only a way that works there
+                                  the way out then works (integrate records the merge); and in every state (engine, forge, gh, the
+                                  checks known or not, the rule that refused) the same way, which the HUMAN line after it repeats
   the_reason_is_cleaned           a control byte is `?`, one line, 140 characters at most, no user and token of a URL, no
                                   secret, no `%` or `$()` read, no log marker, no backtick pair, no `|`
   a_refusal_is_not_a_race         a lost race is pushed again as before; a refusal that says a race's words is asked once
@@ -35,9 +36,8 @@ CHECK = 'Required status check "build" is expected.'
 GH006 = HEAD6 + "\nerror: " + CHECK + "\n"
 GH013 = ("error: GH013: Repository rule violations found for refs/heads/main.\n"
          "Review all repository rules at https://github.com/org/repo/rules?ref=refs%2Fheads%2Fmain\n\n- ")
-CI_OR_LAND = ("the base is protected: set Merge-Engine: ci in .uak/PROJECT.md, or a person runs uak land HACK-001 --reason TEXT")
-LAND = "the base is protected: a person runs uak land HACK-001 --reason TEXT"
-BY_HAND = "the base is protected: a person merges its pull request on the forge, then uak integrate HACK-001 records it"
+BY_HAND = ("the base is protected: a person merges its pull request on the forge's page, then bash .uak/bin/uak integrate HACK-001 "
+           "records it (an agent when the merged commit has an approval, else a human with --reason TEXT)")
 OTHER = "the forge protects a branch the kit writes itself"
 ACCOUNT = "the forge refused this machine's Git account"
 NETWORK = "the connection to the forge failed, so the push may or may not have arrived: run uak merge HACK-001 again"
@@ -80,6 +80,7 @@ for CASE in "$2"/*; do
     if [ -f "$CASE/answer" ]; then PATH=$GITBIN:$PATH; ANSWER=$CASE/answer; export ANSWER; fi
     hash -r
     rm_coord_update "$ACTION"; rc=$?
+    RM_QUEUE_REASON=$RM_REASON; rm_human_hint > "$CASE/hint"
     printf '%s' "$RM_REASON" > "$CASE/reason"; printf '%s' "$rc" > "$CASE/rc"
     "$REAL_GIT" -C "$CASE/remote.git" show-ref > "$CASE/after" ) > "$CASE/log" 2>&1
 done
@@ -175,7 +176,7 @@ class Refuses(http.server.BaseHTTPRequestHandler):
 
 
 def the_forge_reason_is_kept(r):
-    ways = [CI_OR_LAND, LAND, BY_HAND, OTHER, ACCOUNT, NETWORK]
+    ways = [BY_HAND, OTHER, ACCOUNT, NETWORK]
     server = http.server.HTTPServer(("127.0.0.1", 0), Refuses)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     word = "tok" + "en-of-the-url"
@@ -219,13 +220,13 @@ def the_forge_reason_is_kept(r):
         server.server_close()
     only = lambda *keep: [w for w in ways if w not in keep]  # noqa: E731
     want = {
-        "hook-gh006": (["The forge said: remote: " + HEAD6 + " " + CHECK, CI_OR_LAND], only(CI_OR_LAND)),
+        "hook-gh006": (["The forge said: remote: " + HEAD6 + " " + CHECK, BY_HAND], only(BY_HAND)),
         "hook-gh013": (["The forge said: remote: error: GH013: Repository rule violations found for refs/heads/main. " + CHECK,
-                        CI_OR_LAND], only(CI_OR_LAND)),
+                        BY_HAND], only(BY_HAND)),
         "hook-unknown": ([OLD + ". The forge said: remote: The build farm is closed on Sundays"], ways),
         "hook-progress": ([OLD + ". The forge said: remote: The farm is closed"], ways + ["Resolving", "==="]),
-        "forge-gh006": (["remote: " + HEAD6 + " " + CHECK, CI_OR_LAND], only(CI_OR_LAND)),
-        "forge-gh013": (["GH013", CHECK, CI_OR_LAND], only(CI_OR_LAND)),
+        "forge-gh006": (["remote: " + HEAD6 + " " + CHECK, BY_HAND], only(BY_HAND)),
+        "forge-gh013": (["GH013", CHECK, BY_HAND], only(BY_HAND)),
         "forge-status-only": (["Git said: ! HEAD:refs/heads/claims [remote rejected] (protected branch hook declined)", BY_HAND],
                               only(BY_HAND)),
         "atomic-second-ref": ([OLD + ". Git said: ! refs/uak/candidate:refs/heads/main [remote rejected] (the farm is closed)"], ways),
@@ -256,26 +257,28 @@ def a_protected_base_names_the_way(r):
     review = "At least 1 approving review is required by reviewers with write access."
     refused = lambda *lines: hook(HEAD6 + "\n" + "".join("error: %s\n" % x for x in lines))  # noqa: E731
     cases = {
+        # The two layouts of the first review: a check asked and nothing to read it from, and a base that takes no merge commit.
+        "checks-not-readable": {"hook": refused(CHECK)},
+        "linear-history": {"env": "RM_CI_REQ=build", "hook": refused(CHECK, "This branch must not contain merge commits.")},
+        "checks-known": {"env": "RM_ENGINE_CHECKS=build", "hook": refused(CHECK)},
         "engine-ci": {"env": "RM_ENGINE=ci", "hook": refused(CHECK)},
         "train": {"env": "RM_ENGINE=ci ACTION=train_finalize", "hook": refused(CHECK)},
         "not-github": {"env": "REMOTE_URL=/srv/remote.git", "hook": refused(CHECK)},
         "gitlab": {"env": "REMOTE_URL=https://gitlab.com/org/repo.git",
                    "hook": hook("\nGitLab: You are not allowed to push code to protected branches on this project.\n")},
-        "no-gh": {"env": "command() { [ \"$*\" != '-v gh' ] || return 1; builtin command \"$@\"; }", "hook": refused(CHECK)},
-        "pr-elsewhere": {"env": "PRURL=https://example.test/pull/1", "hook": refused(CHECK)},
         "review-asked": {"hook": refused(CHECK, review)},
         "pull-request-asked": {"hook": refused(CHECK, pull)},
-        "pull-request-no-checks": {"hook": refused(pull)},
         "pull-request-known-checks": {"env": "RM_ENGINE_CHECKS=build", "hook": refused(pull)},
         "queue-asked": {"hook": refused(CHECK, "Changes must be made through the merge queue")},
         "nobody-may-push": {"hook": hook(GH013 + "Cannot update this protected ref.\n")},
     }
     got = run(r, "ways", cases)
-    want = {k: BY_HAND for k in cases}
-    want.update({k: LAND for k in ("engine-ci", "train", "pull-request-asked", "pull-request-known-checks")})
-    check(got, {k: ([w], [x for x in (CI_OR_LAND, LAND, BY_HAND) if x != w]) for k, w in want.items()})
-    for label, (_, reason, _, _) in got.items():
-        expect("--admin" not in reason and "force" not in reason, label + ": " + reason)
+    check(got, {k: ([BY_HAND], ["uak land", "Merge-Engine", "--admin", "force"]) for k in cases})
+    for label, (_, _, _, d) in got.items():
+        hint = (d / "hint").read_text(encoding="utf-8")
+        expect(hint.count("HUMAN: ") == 1 and "uak land" not in hint and "on the forge, then record it: an agent runs bash "
+               ".uak/bin/uak integrate HACK-001 when the merged commit has an approval; otherwise a human" in hint,
+               "%s: the line after the reason says another way: %s" % (label, hint))
     # The whole merge, on a github.com remote that git reaches as a local bare repository.
     scratch = r.scratch / "whole"
     scratch.mkdir()
@@ -296,14 +299,18 @@ def a_protected_base_names_the_way(r):
     expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | " in text, "the merge goes to the human: " + text[-900:])
     queue, record = f.show("queue/HACK-001.md"), f.show("tasks/HACK-001.md")
     for where, body in (("the terminal", text), ("queue", queue), ("Next", record), ("messages", f.show("inbox/log.md"))):
-        expect(line in body and CI_OR_LAND in body, "%s lacks the forge's line or the way out: %s" % (where, body[-900:]))
+        expect(line in body and BY_HAND in body, "%s lacks the forge's line or the way out: %s" % (where, body[-900:]))
     expect("State: HUMAN" in queue and "State: REVIEW" in record and "Owner: agent-1" in record, "claims: " + queue + record)
     expect("merge-lock.md" not in "\n".join(f.files("queue")), "the merge lock is released")
     expect(not merged(g, f), "the base did not move")
-    # Run again once the forge takes it: nothing of the refusal stops it.
+    # The way out, as it is said: the forge merges the pull request, then an agent records it.
     target.unlink()
-    again = f.hack(0, "merge", "HACK-001", now=1000040, allowed=None)
-    expect("INTEGRATED" in again.stdout and tip in f.show("tasks/HACK-001.md"), "the next merge lands it: " + again.stdout[-600:])
+    g.g(f.seed, "fetch", "origin")
+    g.g(f.seed, "checkout", "-q", "-B", "page", "origin/main")
+    g.g(f.seed, "merge", "-q", "--no-ff", "-m", "Merge pull request #1", tip)
+    g.g(f.seed, "push", "origin", "HEAD:main")
+    done = f.hack(0, "integrate", "HACK-001", now=1000040, allowed=None)
+    expect(done.returncode == 0 and "State: INTEGRATED" in f.show("tasks/HACK-001.md"), "integrate records it: " + (done.stdout + done.stderr)[-900:])
     return "%d states and a whole merge" % len(cases)
 
 
@@ -320,6 +327,12 @@ def the_reason_is_cleaned(r):
         "url-far": {"answer": "remote: see https://bot:%s@forge.test/x https://bot:%s@forge.test/y\n" % ("a" * 3940, word * 9)},
         "secret": {"hook": hook("no room for %s here\n" % key)},
         "secret-at-the-cut": {"hook": hook("y" * 118 + " " + key + "\n")},
+        "no-scheme": {"hook": hook("push to bot:%s@forge.test refused\n" % word)},
+        "query": {"hook": hook("see https://forge.test/x?access_token=%s now\n" % word)},
+        "query-second": {"hook": hook("see https://forge.test/x?a=b&private_token=%s now\n" % word)},
+        "header": {"hook": hook("sent Authorization: Basic %s\n" % word)},
+        "header-split": {"hook": hook("sent Author\u200bization: Basic %s\n" % word)},
+        "ordinary": {"hook": hook("git@forge.test:org/repo.git at 10:30 asks https://forge.test/a?tab=1 for a token\n")},
         "secret-split": {"hook": hook(("no room for %s here\n" % (key[:12] + "\u200b" + key[12:])))},
         "format": {"hook": hook("100%% %s%n%d $(touch HACKED) `touch HACKED` \\033[31m \\n & ; done\n".replace("%%", "%"))},
         "marker": {"hook": hook("a|b (log: hidden) then (log:\n")},
@@ -344,6 +357,8 @@ def the_reason_is_cleaned(r):
         "url": "remote: see https://forge.test/org/repo and ssh://forge.test/x",
         "url-at-the-cut": "remote: " + "y" * 110 + " https://forge.test/or…",
         "secret": hidden, "secret-at-the-cut": hidden, "secret-split": hidden,
+        "no-scheme": hidden, "query": hidden, "query-second": hidden, "header": hidden, "header-split": hidden,
+        "ordinary": "remote: git@forge.test:org/repo.git at 10:30 asks https://forge.test/a?tab=1 for a token",
         "format": "remote: 100% %s%n%d $(touch HACKED) 'touch HACKED' \\033[31m \\n & ; done",
         "marker": "remote: a/b (log hidden) then (log):", "many-lines": "remote: first line", "nul": "remote: a?b",
         "huge": "remote: " + "?" * 132 + "…",
@@ -376,7 +391,7 @@ def a_refusal_is_not_a_race(r):
     expect((rc, reason, tries) == ("3", "Contention exceeded retries; try again", 80), "always lost: main's end: %s %r %d" % (rc, reason, tries))
     check(got, {"refused-with-its-words": ([OLD + ". The forge said: remote: tag v1 already exists"], ["Contention"]),
                 "refused-by-a-rule": (["GH013", "the base is protected"], ["Contention"]),
-                "refused-by-protection": (["GH006", CI_OR_LAND], ["Contention"])})
+                "refused-by-protection": (["GH006", BY_HAND], ["Contention"])})
     return "races tried again, refusals asked once"
 
 
