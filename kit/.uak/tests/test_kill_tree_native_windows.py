@@ -21,7 +21,7 @@ from test_hook_session_start_speed import alive, hook_functions, run_cases
 ORPHANS = 48
 MAX_CHILDREN, MAX_SECONDS = 5000, 120
 KILL_PARTS = ("start_pid_ok", "start_windows", "start_children", "start_tree", "start_more", "start_native_winpid",
-              "start_kill_tree")
+              "start_native_tree", "start_kill_tree")
 
 
 def not_here(case, why):
@@ -205,6 +205,7 @@ def an_orphan_shell_with_a_reused_parent_pid_survives_the_kill(r):
                "signal 15) with the tree of a job it is not part of" % orphan.code())
         expect(not others, "the other orphans live: %r" % others)
         expect(held[-2].code() is not None, "the native program of the job is gone")
+        expect(held[-1].code() is not None, "its real child, which has the PID the orphan names as its parent, is gone too")
     finally:
         (d / "stop").write_text("")
         os.close(write_end)
@@ -216,6 +217,185 @@ def an_orphan_shell_with_a_reused_parent_pid_survives_the_kill(r):
         for h in held:
             h.end()
     return "%s children until the PID came again; the orphan lives" % tried
+
+
+# The native processes under a git: a real push held by the remote's pre-receive hook on Windows; elsewhere an imitated Git
+# Bash whose process table is a text. Each name is a sleep of this test, its Windows PID and its parent's, its birth.
+FAMILY = r"""
+d=$1
+OSTYPE=msys
+taskkill() {
+  echo "$*" >> "$d/taskkill"
+  local w=
+  for w in "$@"; do case "$w" in /*) ;; *) builtin kill -KILL "$(cat "$d/of.$w")";; esac; done
+}
+powershell() { cat "$d/table"; }
+bash -c 'sleep 300 & echo $! > "$1/kid.tmp"; mv "$1/kid.tmp" "$1/kid"; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
+job=$!
+while [ ! -f "$d/kid" ]; do sleep 0.05; done
+one() { # NAME PID WINPID PARENT BORN
+  echo "$2" > "$d/of.$3"; echo "$1 $2" >> "$d/names"; printf '%s %s %s\r\n' "$3" "$4" "$5" >> "$d/table"
+}
+native() { sleep 300 < /dev/null > /dev/null 2>&1 & one "$1" "$!" "$2" "$3" "$4"; }
+one bash "$job" 9000 1 639021600000000100
+one git "$(cat "$d/kid")" 9001 9000 639021600000000200
+native grandchild 9003 9002 639021600000000300
+native child 9002 9001 639021600000000300
+native older 9004 9002 639021600000000299
+native below-older 9005 9004 639021600000000400
+native stranger 9006 1 639021600000000500
+for p in "$job:9000:/usr/bin/bash" "$(cat "$d/kid"):9001:/ucrt64/bin/git"; do
+  IFS=: read -r p w e <<< "$p"
+  mkdir -p "$d/proc/$p"; echo "$w" > "$d/proc/$p/winpid"; echo "$e" > "$d/proc/$p/exename"
+done
+start_kill_tree "$job"
+"""
+
+# A push that hangs in the remote's hook, as a job of the hook has it.
+PUSH = r"""
+d=$1
+cd "$d/work" || exit 1
+bash -c 'git push -q "$1/remote.git" HEAD:refs/heads/late' _ "$d" < /dev/null > "$d/push.log" 2>&1 &
+job=$!
+n=0
+while [ ! -f "$d/in-hook" ] && [ "$n" -lt 300 ]; do sleep 0.1; n=$((n + 1)); done
+for p in $(start_tree "$job"); do
+  e=; w=; { read -r e < "/proc/$p/exename"; read -r w < "/proc/$p/winpid"; } 2>/dev/null
+  echo "$p $w $e" >> "$d/listed"
+done
+echo listed > "$d/ready"
+while [ ! -f "$d/go" ]; do sleep 0.1; done
+start_kill_tree "$job"
+echo "seconds=$SECONDS"
+"""
+
+
+def a_native_child_of_the_git_is_gone_too(r):
+    d = Path(r.scratch) / "family"
+    d.mkdir()
+    if os.name != "nt":
+        names = {}
+        try:
+            r.run([r.bash, imitated(r, "family.sh", FAMILY), d.as_posix()], cwd=r.scratch, allowed=None)
+            names = {n: int(p) for n, p in (l.split() for l in (d / "names").read_text().splitlines())}
+            left = [n for n, p in names.items() if alive(r, r.scratch, p)]
+            expect(left == ["older", "below-older", "stranger"], "the git, its child and grandchild are gone, an older process that "
+                   "only names the child's PID as its parent, what is below it and a stranger live: %r left" % left)
+        finally:
+            for p in names.values():
+                r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", str(p)], cwd=r.scratch, allowed=None)
+        return "child and grandchild gone, the older process lives"
+    work, remote, gate = d / "work", d / "remote.git", d / "gate"
+    r.g(r.scratch, "init", "-q", "--bare", remote.as_posix())
+    r.g(r.scratch, "init", "-q", work.as_posix())
+    r.g(work, "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "late")
+    gate.write_text("closed\n")
+    hook = remote / "hooks" / "pre-receive"
+    hook.write_text("#!/bin/sh\necho in > '%s'\nwhile [ -f '%s' ]; do sleep 0.2; done\nexit 0\n"
+                    % ((d / "in-hook").as_posix(), gate.as_posix()), encoding="utf-8", newline="\n")
+    script = script_of(r, "push.sh", KILL_PARTS, PUSH)
+    env = dict(r.env)
+    killer = subprocess.Popen([r.bash, script, d.as_posix()], cwd=r.scratch, env=env, stdin=subprocess.DEVNULL,
+                              stdout=subprocess.PIPE, text=True)
+    try:
+        expect(wait_for(d / "ready", 60) and (d / "in-hook").exists(), "the push reached the remote's hook")
+        listed = [l.split(None, 2) for l in (d / "listed").read_text().splitlines()]
+        gits = [int(w) for _, w, e in listed if e.endswith("/git") or e.endswith("/git.exe")]
+        expect(len(gits) == 1, "one git under the job: %r" % listed)
+        table = windows_process_table()
+        below = {p: table[p] for p in walk_by_parent(table, gits[0]) if p in table}
+        print("MEASURED under the push: listed %r; by Windows parent %r" % (listed, below), flush=True)
+        expect([p for p, (_, n) in below.items() if p != gits[0] and n.lower().startswith("git")],
+               "the push has a native git below it: %r" % below)
+        (d / "go").write_text("")
+        said = killer.communicate(timeout=90)[0].strip()
+        table = windows_process_table()
+        left = {p: n for p, n in below.items() if table.get(p) == n}
+        print("MEASURED push killed: %s; left %r" % (said, left), flush=True)
+        gate.unlink()
+        time.sleep(6)
+        landed = r.run([r.git, "--git-dir", remote.as_posix(), "rev-parse", "-q", "--verify", "refs/heads/late"], cwd=r.scratch,
+                       allowed=None).stdout.strip()
+        print("MEASURED 6 s after the gate opened: refs/heads/late = %r" % landed, flush=True)
+        expect(not left, "nothing the push started lives: %r" % left)
+        expect(not landed, "the push of a killed job does not land later: %r" % landed)
+    finally:
+        (d / "go").write_text("")
+        if gate.exists():
+            gate.unlink()
+        if killer.poll() is None:
+            killer.communicate(timeout=60)
+    return "%d processes under the push, all gone; %s" % (len(below), said)
+
+
+# start_native_tree alone, over process tables written by hand; `/proc` is not read (NWP is the argument).
+TABLES = r"""
+d=$1
+OSTYPE=msys
+start_native_winpid() { NWP=$1; }
+taskkill() { echo "$*" >> "$d/$name"; }
+powershell() { if [ "$name" = hung ]; then exec sleep 16; fi; cat "$d/$name.table"; }
+for name in $2; do SECONDS=0; start_native_tree 50; echo "$name=$SECONDS"; done
+"""
+
+
+def an_older_process_with_the_parents_pid_is_not_its_child(r):
+    d = Path(r.scratch) / "tables"
+    d.mkdir()
+    cases = {   # name: (the table, what is ended beside the git, PID 50)
+        "older": ("50 1 200\n60 50 199\n61 60 300\n", ""),
+        "same": ("50 1 200\n60 50 200\n", "60"),
+        "deep": ("63 62 500\n62 61 400\n61 50 300\n50 1 200\n", "61 62 63"),
+        "longer": ("50 1 1000\n60 50 999\n61 50 10000\n", "61"),
+        "no-birth": ("50 1 200\n60 50\n61 50 x\n62 50 -5\n63 50 201\n", "63"),
+        "git-unborn": ("50 1\n60 50 300\n", ""),
+        "git-missing": ("60 50 300\n", ""),
+        "empty": ("", ""),
+        "loop": ("50 61 200\n60 50 200\n61 60 200\n", "60 61"),
+    }
+    for name, (table, _) in cases.items():
+        (d / (name + ".table")).write_text(table.replace("\n", "\r\n"), encoding="utf-8", newline="")
+    out = r.run([r.bash, script_of(r, "tables.sh", ("start_native_tree",), TABLES), d.as_posix(), " ".join(cases) + " hung"],
+                cwd=r.scratch, allowed=None)
+    cases["hung"] = ("", "")
+    for name, (table, more) in cases.items():
+        got = (d / name).read_text().split() if (d / name).exists() else []
+        expect(got[:3] == ["/F", "/PID", "50"] and got[3::2] == ["/PID"] * (len(got[3:]) // 2) and
+               sorted(got[4::2]) == more.split(), "%s: the git and %r end, got %r (%r)" % (name, more, got, out.stderr[-300:]))
+    took = int(re.search(r"hung=(\d+)", out.stdout).group(1))
+    expect(took <= 13, "a listing that hangs holds the kill 10 s, not for good: %d s" % took)
+    return "%d tables; a hung listing given up after %d s" % (len(cases), took)
+
+
+# A Bash that takes the TERM without ending and becomes a git before the KILL.
+TURNED = r"""
+d=$1
+OSTYPE=msys
+taskkill() { echo "$*" >> "$d/taskkill"; builtin kill -KILL "$job"; }
+powershell() { return 1; }
+bash -c 'trap "" TERM; echo up > "$1/up"; exec sleep 300' _ "$d" < /dev/null > /dev/null 2>&1 &
+job=$!
+while [ ! -f "$d/up" ]; do sleep 0.05; done
+mkdir -p "$d/proc/$job"; echo 9000 > "$d/proc/$job/winpid"; echo /usr/bin/bash > "$d/proc/$job/exename"
+sleep() { [ "$1" != 0.5 ] || echo /ucrt64/bin/git > "$d/proc/$job/exename"; command sleep "$1"; }
+start_kill_tree "$job"
+echo "$job"
+"""
+
+
+def a_bash_that_becomes_a_git_after_its_term_gets_no_kill(r):
+    if os.name == "nt":
+        return not_here("a_bash_that_becomes_a_git_after_its_term_gets_no_kill", "forced with an imitated /proc on Linux and macOS")
+    d = Path(r.scratch) / "turned"
+    d.mkdir()
+    mark, _ = signals_since(0)
+    pid = int(r.run([r.bash, imitated(r, "turned.sh", TURNED), d.as_posix()], cwd=r.scratch, allowed=None).stdout.split()[-1])
+    _, sent = signals_since(mark)
+    gone = not alive(r, r.scratch, pid)
+    r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", str(pid)], cwd=r.scratch, allowed=None)
+    expect(sent == [("STOP", pid), ("TERM", pid), ("CONT", pid)], "no KILL to what stands for a native program by then: %r" % sent)
+    expect(gone and (d / "taskkill").read_text().split() == ["/F", "/PID", "9000"], "it ends by its Windows PID")
+    return "ended by its Windows PID"
 
 
 # A job as the hook has them: a Bash with a git that waits for its input, and a sleep that holds that input.
@@ -274,10 +454,12 @@ d=$1
 OSTYPE=msys
 taskkill() {
   echo "$*" >> "$d/taskkill"
-  local a= w=
-  for a in "$@"; do w=$a; done
-  [ "$w" = 9005 ] || builtin kill -KILL "$(cat "$d/of.$w")"
+  local w=
+  for w in "$@"; do
+    case "$w" in /*|9005) ;; *) builtin kill -KILL "$(cat "$d/of.$w")";; esac
+  done
 }
+powershell() { return 1; }   # the creation times cannot be read: only the native programs of the job themselves
 bash -c 'for n in 1 2 3 4 5 6; do sleep 300 & echo $! >> "$1/kids.tmp"; done; mv "$1/kids.tmp" "$1/kids"; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
 job=$!
 while [ ! -f "$d/kids" ]; do sleep 0.05; done
@@ -332,7 +514,10 @@ def a_native_process_gets_no_msys_signal(r):
         expect(len(native) == 1 and len(msys) >= 2, "one git and the MSYS processes around it: %r" % listed)
         _, sent = signals_since(mark)
         expect(not [s for s in sent if s[1] == native[0][0]], "no signal to the MSYS process of the native git: %r" % sent)
-        expect(calls() == ["/F /PID " + native[0][1]], "taskkill ends that one Windows process, not a tree: %r" % calls())
+        ended = re.fullmatch(r"/F((?: /PID \d+)+)", "|".join(calls()))
+        ended = ended.group(1).split()[1::2] if ended else []
+        expect(ended[:1] == [native[0][1]] and not set(ended) & {w for p, w, _ in listed if int(p) in msys},
+               "one taskkill by PID, never a tree: the git first, no MSYS process of the job: %r" % calls())
         for sig in ("STOP", "TERM", "CONT"):
             expect({p for s, p in sent if s == sig} >= set(msys), "the MSYS processes get %s as before: %r" % (sig, sent))
         expect(not alive(r, r.scratch, native[0][0]), "the MSYS process of the git ended by itself")
@@ -348,8 +533,8 @@ def a_native_process_gets_no_msys_signal(r):
         expect([s for s, p in sent if p == late] == ["STOP", "CONT"], "a Bash that became a git after its STOP gets the CONT that "
                "undoes it and nothing fatal: %r" % sent)
         sent = [s for s in sent if s[1] != late]
-        expect(calls() == ["/F /PID 9002", "/F /PID 9003", "/F /PID 9005", "/F /PID 9006"],
-               "taskkill once for each native process with a readable PID, never a tree: %r" % calls())
+        expect(calls() == ["/F /PID 9002 /PID 9003 /PID 9005 /PID 9006"],
+               "taskkill names each native process with a readable PID, never a tree: %r" % calls())
         for sig in ("STOP", "TERM", "CONT"):
             expect([p for s, p in sent if s == sig] == [job, sleeper], "the MSYS processes get %s as before: %r" % (sig, sent))
         expect([alive(r, r.scratch, p) for p in pids] == [False, False, False, False, True, True, False],
@@ -410,6 +595,7 @@ ASK = r"""
 d=$1
 sleep() { SECONDS=$((SECONDS + 5)); command sleep 0.1; }
 taskkill() { echo "$*" >> "$d/taskkill"; END; }
+TABLE
 git() { ASKED; }
 kit_latest_ask "$d/cache" "$d/lock" "$d" "$d/none" "" 1 < /dev/null
 echo "asked=$?"
@@ -423,11 +609,12 @@ def ask(r, d, winpid, seconds):
     text = (Path(r.package) / ".uak/bin/lib/status.sh").read_text(encoding="utf-8")
     text = re.search(r"^kit_latest_ask\(\) \{.*?^\}$", text, re.S | re.M).group(0)
     if os.name == "nt":
-        body = ASK.replace("END", 'command taskkill "$@"').replace(
+        body = ASK.replace("END", 'command taskkill "$@"').replace("TABLE", "").replace(
             "ASKED", 'echo x > "$d/pid"; command sleep %d | command git hash-object --stdin' % seconds)
     else:
         text = text.replace('"/proc/', '"$d/proc/')
-        body = "OSTYPE=msys\n" + ASK.replace("END", 'builtin kill -KILL "$(cat "$d/pid")"').replace("ASKED", (
+        body = "OSTYPE=msys\n" + ASK.replace("END", 'builtin kill -KILL "$(cat "$d/pid")"').replace("TABLE", (
+            "powershell() { printf '%s\\r\\n' '9100 1 500' '9101 9100 600' '9102 9100 400' '9103 9101 600'; }")).replace("ASKED", (
             """exec bash -c 'mkdir -p "$1/proc/$$"; echo /ucrt64/bin/git > "$1/proc/$$/exename"; """
             """echo %s > "$1/proc/$$/winpid"; echo "$$" > "$1/pid"; exec sleep %d' _ "$d" """) % (winpid, seconds))
     script = d / "ask.sh"
@@ -445,12 +632,15 @@ def the_version_check_ends_its_git_the_same_way(r):
     calls = (d / "taskkill").read_text().splitlines() if (d / "taskkill").exists() else []
     print("MEASURED version check: taskkill %r; signals %r; %s" % (calls, sent, out.stdout.strip()), flush=True)
     expect("asked=" in out.stdout and (d / "pid").exists(), "the ask ran and returned: %r %r" % (out.stdout, out.stderr[-300:]))
-    expect(len(calls) == 1 and re.fullmatch(r"/F /PID \d+", calls[0]), "taskkill ends the one native git, not a tree: %r" % calls)
+    ended = re.fullmatch(r"/F((?: /PID \d+)+)", "|".join(calls))
+    expect(ended, "one taskkill by PID, not a tree: %r" % calls)
+    ended = ended.group(1).split()[1::2]
     if real:
         table = windows_process_table()
-        expect(table.get(int(calls[0].split()[-1]), (0, ""))[1].lower() != "git.exe", "that git.exe is gone")
+        expect(table.get(int(ended[0]), (0, ""))[1].lower() != "git.exe", "that git.exe is gone")
         expect(len({p for _, p in sent}) == 2, "the Bash and the sleep get the signals, the git none: %r" % sent)
     else:
+        expect(ended == ["9100", "9101", "9103"], "the git, its child and that one's child, not the older process: %r" % ended)
         expect(not sent, "the git gets no signal: %r" % sent)
         expect(not alive(r, r.scratch, int((d / "pid").read_text())), "the git is gone")
     expect(not (d / "cache").exists(), "a stopped ask writes no answer")
@@ -482,7 +672,9 @@ def posix_signals_are_the_same(r):
 
 
 TESTS = [an_orphan_shell_with_a_reused_parent_pid_survives_the_kill, a_native_git_past_its_limit_is_gone,
-         a_native_process_gets_no_msys_signal, a_native_job_nobody_can_end_does_not_hold_the_hook,
+         a_native_child_of_the_git_is_gone_too, an_older_process_with_the_parents_pid_is_not_its_child,
+         a_bash_that_becomes_a_git_after_its_term_gets_no_kill, a_native_process_gets_no_msys_signal,
+         a_native_job_nobody_can_end_does_not_hold_the_hook,
          the_version_check_ends_its_git_the_same_way, posix_signals_are_the_same]
 
 
