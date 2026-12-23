@@ -415,7 +415,7 @@ def no_credential_is_shown(r):
         "sent Authorization: Bearer {v}", 'sent "Authorization": "Bearer {v}"', "sent Authorization : token {v}", "sent AUTHORIZATION: {v}",
         "sent Proxy-Authorization: Basic {v}", "a bearer {v}", "a basic {v}", "password: {v}", "PASSWORD:{v}", "the password is {v} here",
         "sent Author\u200bization: {v}", "{v} is the password of x",
-        "sent Author^Gization: {v}", "sent Author^?ization: {v}")]
+        "sent Author^Gization: {v}", "sent Author^?ization: {v}", "sent ^Basic {v}")]
     values = [hexa] if WINDOWS else [hexa, chars, b64]
     rows = [(t.replace("{v}", v), want, v) for t, want in shapes for v in values]
     rows += [("password: x", gone, None), ("commit %s is refused" % hexa,

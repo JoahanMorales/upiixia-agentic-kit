@@ -731,7 +731,7 @@ rm_record_integrated() {
       msg_notify_related "$ID" integrated "$ID integrated in $BASE ($RM_CANDIDATE). If you depend on it: git fetch origin && git merge --no-edit origin/$BASE"
 }
 rm_coord_update() {
-  local rc= attempts=0 out= kind= line= full= bare= who= way=
+  local rc= attempts=0 out= kind= line= full= bare= flat= who= way=
   RM_ACTION=$1
   while [ "$attempts" -lt 80 ]; do
     attempts=$((attempts + 1)); RM_COUNTER=$((RM_COUNTER + 1)); ATTEMPT="${RM_ATTEMPT_PREFIX:-merge}-$RM_COUNTER"
@@ -760,22 +760,24 @@ rm_coord_update() {
     else
       git -C "$TX" push --porcelain origin HEAD:refs/heads/claims > "$TXROOT/merge-push" 2>&1 && return 0
     fi
-    # What the push said (UAK-459), read by one awk with the kit's cleaner (lib/untrusted.sh): five lines, the kind of the
+    # What the push said (UAK-459), read by one awk with the kit's cleaner (lib/untrusted.sh): six lines, the kind of the
     # refusal, who said the line, the line to show (its first `remote:` line, else git's `!` line, else git's first
-    # line; under GH006 and GH013, which are headings, the first rule they list joins it), and twice the same line uncut,
-    # as it is and without its hidden characters, for the scan for secrets. The line is untrusted and claims is public, so
+    # line; under GH006 and GH013, which are headings, the first rule they list joins it), and three times the same line
+    # uncut, as it is, without its hidden characters and without the control characters a newer Git writes as `^G` (seen
+    # with 2.56.1) or a terminal's sequences, for the scan for secrets. The line is untrusted and claims is public, so
     # after the cleaner it is read word by word, by what a word holds and never by the name of a credential: a word with
     # `=`, `?`, `@`, %3D or %40, or with 20 or more letters and digits in a row, a digit among them, is shown as `<…>`; a
-    # line with authorization, bearer, basic or password in a word and something after it is not shown (both copies are
-    # empty). A hidden character does not count as part of a word. Then it is cut at 140 characters. The text is data: it
-    # only picks one of the fixed sentences below. Why (2026-12-16): 9 merges of a project were refused with one fixed text
-    # while the forge said which status check it wanted.
+    # line with authorization, bearer, basic or password in a word and something after it is not shown (the copies are
+    # empty). A hidden character does not count as part of a word; `^G` and a sequence are judged both with and without.
+    # Then it is cut at 140 characters. The text is data: it only picks one of the fixed sentences below. Why
+    # (2026-12-16): 9 merges of a project were refused with one fixed text while the forge said which status check it wanted.
     out=$( { . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" &&
       LC_ALL=C tr '\000\r' '\001\n' < "$TXROOT/merge-push" | LC_ALL=C awk -v base="$BASE" -v act="$RM_ACTION" "$UAK_CLEAN_AWK"'
       function names(s,   p, c) {
         p = index(s, "refs/heads/" base); if (!p) return 0
         c = substr(s, p + 11 + length(base), 2); return c == "" || c == "." || c ~ /^[^A-Za-z0-9_.\/-]/ || c ~ /^[.] /
       }
+      function visible(s) { gsub(/(\^\[|[?])\[[0-9;:<=>?]*[@-~]/, "", s); gsub(/\^[?@-_=]/, "", s); gsub(/[?]/, "", s); return s }
       /^To / || /^error: failed to push some refs/ || /^hint: / || /^Done$/ || /^[-=+* ]\t/ || /^[Ww]arning: / { next }
       { low = tolower($0) }
       /^remote:/ {
@@ -811,21 +813,22 @@ rm_coord_update() {
         else if (stale) kind = "stale"
         if (length(said) > 4000) { said = substr(said, 1, 4000); sub(/[^ \t]*$/, "<\342\200\246>", said) }
         # A `?` of the text becomes `=` in the copy that is judged, so there every `?` is a hidden character.
-        probe = said; gsub(/[?]/, "=", probe); full = uak_clean(said, 0); bare = full; gsub(/[?]/, "", bare)
-        n = split(full, word, " "); split(uak_clean(probe, 0), part, " "); line = low = ""
+        probe = said; gsub(/[?]/, "=", probe); full = uak_clean(said, 0); bare = full; gsub(/[?]/, "", bare); flat = visible(full)
+        n = split(full, word, " "); split(uak_clean(probe, 0), part, " "); line = low = also = ""
         for (i = 1; i <= n; i++) {
-          t = part[i]; gsub(/[?]/, "", t); low = low " " tolower(t); hide = (t ~ /[=@]|%3[Dd]|%40/)
+          t = part[i]; also = also " " tolower(visible(t)); gsub(/[?]/, "", t); low = low " " tolower(t); hide = (t ~ /[=@]|%3[Dd]|%40/)
+          t = t " " visible(part[i])
           while (match(t, /[A-Za-z0-9]+/)) {
             if (RLENGTH >= 20 && substr(t, RSTART, RLENGTH) ~ /[0-9]/) hide = 1
             t = substr(t, RSTART + RLENGTH)
           }
           line = line (i > 1 ? " " : "") (hide ? "<\342\200\246>" : word[i])
         }
-        if (low ~ /(authorization|bearer|basic|password).*[^ .,:;!)"]/) full = bare = ""
+        if ((low "\n" also) ~ /(authorization|bearer|basic|password)[^\n]*[^ .,:;!)"\n]/) full = bare = flat = ""
         line = uak_clean(line, 140); if (UAK_NCH > UAK_KEPT) line = line "\342\200\246"
-        printf "%s\n%s\n%s\n%s\n%s\n", kind (no ? " no" : ""), who, line, full, bare
+        printf "%s\n%s\n%s\n%s\n%s\n%s\n", kind (no ? " no" : ""), who, line, full, bare, flat
       }'; } 2>/dev/null) || out=
-    { IFS= read -r kind; IFS= read -r who; IFS= read -r line; IFS= read -r full; IFS= read -r bare; } <<< "$out" || :
+    { IFS= read -r kind; IFS= read -r who; IFS= read -r line; IFS= read -r full; IFS= read -r bare; IFS= read -r flat; } <<< "$out" || :
     # A race is pushed again; a refusal of a rule or a hook is not, whatever words of a race its text holds.
     if [ "${kind% no}" != "$kind" ] ||
        ! grep -Eqi 'fetch first|non-fast-forward|cannot lock ref|already exists|failed to update ref|incorrect old value provided' "$TXROOT/merge-push"; then
@@ -843,7 +846,7 @@ rm_coord_update() {
       esac
       RM_REASON="Queue/base push $way"
       if [ -n "$line" ]; then
-        if [ -z "$full" ] || printf '%s\n%s\n' "$full" "$bare" | secret_like > /dev/null; then
+        if [ -z "$full" ] || printf '%s\n%s\n%s\n' "$full" "$bare" "$flat" | secret_like > /dev/null; then
           RM_REASON="$RM_REASON. $who's line is not shown: it may hold a credential"
         else RM_REASON="$RM_REASON. $who said: $(rm_reason_text "$line" | tr '|' '/')"; fi
       fi
