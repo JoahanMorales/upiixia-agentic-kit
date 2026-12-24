@@ -21,18 +21,19 @@ STAND_IN = r'''#!/bin/sh
 hit=
 case "$UAK_T_WHICH" in
   all) hit=1;;
-  names) case " $* " in *" --name-status "*) hit=1;; esac;;
-  named) case " $* " in *" --name-only "*) hit=1;; esac;;
+  names) case " $* " in *" --name-"*) hit=1;; esac;;
   file) case " $* " in *" --name-"*) ;; *" diff "*" -U0 "*) hit=1;; esac;;
   table) case "$*" in *__tests__*) hit=1;; esac;;
   reader) [ -z "${TF_F:-}" ] || hit=1;;
+  tests) case " $* " in *" key=Tests "*) hit=1;; esac;;
 esac
 if [ -n "$hit" ]; then
-  echo x >> "$UAK_T_LOG"
+  case " $* " in *" key="*) echo "x key" >> "$UAK_T_LOG";; *) echo x >> "$UAK_T_LOG";; esac
   if [ "$(($(wc -l < "$UAK_T_LOG")))" -eq "$UAK_T_AT" ]; then exit 2; fi
 fi
 exec "$UAK_T_REAL" "$@"
 '''
+TOOLS = ("git", "grep", "awk", "cat", "head")
 # $1 the stand-ins' folder, $2 the program ('' for none), $3 which calls, $4 the number of the one that fails.
 BREAK = r'''
 brk() {
@@ -45,9 +46,9 @@ brk() {
 # The gate alone, with the shell options of uak. $1 lib, $2 temp folder, $3 worktree, $4 the Tests: line; then brk's four.
 GATE = BREAK + r'''
 set -u; set -o pipefail; export LC_ALL=C
-. "$1/tests.sh"; . "$1/done.sh"
-TXROOT=$2 BASE=main REMOTE=origin ID=X-1 TX=$2/tx EVIDENCE= NO_RED_TEXT=none NAMED=$4
-rm_task_value() { [ "$1" != Tests ] || printf '%s\n' "$NAMED"; }
+UAK_BIN=$1/..; . "$1/core.sh"; . "$1/backlog.sh"; . "$1/review-merge.sh"; . "$1/tests.sh"; . "$1/done.sh"
+TXROOT=$2 BASE=main REMOTE=origin ID=X-1 TX=$2/tx EVIDENCE= NO_RED_TEXT=none BACKLOG=$2/TASKS.md RECORD=$2/record.md
+printf '## X-1 one\n\n- **Type:** vertical\n- **Tests:** %s\n' "$4" > "$BACKLOG"; printf 'ID: X-1\n' > "$RECORD"
 coord_source_field() { printf 'warn\n'; }
 say() { printf '%s\n' "$*"; }
 conflict() { printf 'GATE %s\n%s\n' "$UAK_CODE" "$*"; exit 0; }
@@ -59,8 +60,11 @@ if [ "$6" = silent ]; then tf_findings() { return 0; }; else brk "$5" "$6" "$7" 
 READER = r'''
 set -u; export LC_ALL=C
 . "$1/tests.sh"
-"$4" "$3" refs/remotes/origin/main...HEAD "$5" 2> /dev/null
-printf 'RC %s\n' "$?"
+case "${6:-}" in
+  full) { "$4" "$3" refs/remotes/origin/main...HEAD "$5" > /dev/full; } 2>&1; printf 'RC %s\n' "$?";;
+  closed) { "$4" "$3" refs/remotes/origin/main...HEAD "$5" >&-; } 2>&1; printf 'RC %s\n' "$?";;
+  *) "$4" "$3" refs/remotes/origin/main...HEAD "$5" 2> /dev/null; printf 'RC %s\n' "$?";;
+esac
 '''
 
 
@@ -72,7 +76,7 @@ class Repo:
         self.wt, self.tx, self.bins = self.dir / "repo", self.dir / "tx", self.dir / "bins"
         for d in (self.wt, self.tx / "tx/backlog"):
             d.mkdir(parents=True)
-        for tool in ("git", "grep", "awk"):
+        for tool in TOOLS:
             (self.bins / tool).mkdir(parents=True)
             p = self.bins / tool / tool
             p.write_text(STAND_IN, encoding="utf-8", newline="\n")
@@ -110,9 +114,11 @@ class Repo:
     def calls(self):
         return (self.bins / "calls").read_text(encoding="utf-8").count("x")
 
-    def reader(self, name, third):
-        """(status, lines) of tf_findings (third: its folder) or tf_missing_names (third: the names)."""
-        out = self.r.run([self.r.bash, "-c", READER, "x", self.lib(), "", self.wt.as_posix(), name, third], cwd=self.wt, allowed=None).stdout
+    def reader(self, name, third, out="", env=None):
+        """(status, lines) of tf_findings (third: its folder) or tf_missing_names (third: the names). out: an output that
+        cannot be written (full or closed); the lines are then those of stderr."""
+        out = self.r.run([self.r.bash, "-c", READER, "x", self.lib(), "", self.wt.as_posix(), name, third, out], cwd=self.wt,
+                         env=env, allowed=None, timeout=60).stdout
         body, _, rc = out.rpartition("RC ")
         return int(rc), [x for x in body.split("\n") if x]
 
@@ -132,9 +138,12 @@ def fixture_done(f, tool="", which="", at=1, now=1000010):
     return out.returncode, out.stdout + out.stderr, before == f.r.g(f.remote, "rev-parse", "claims").stdout.strip()
 
 
-def task(r, name, base, branch):
+def task(r, name, base, branch, named=""):
     """A claimed task whose branch holds the files `branch`; main holds `base`."""
     f = r.fixture(name, paths={"HACK-001": "src/, docs/, tests/"}, count=1)
+    if named:
+        backlog = (f.seed / ".uak/TASKS.md").read_text(encoding="utf-8")
+        base = dict(base, **{".uak/TASKS.md": backlog.replace("- **Verify:**", "- **Tests:** %s\n- **Verify:**" % named, 1)})
     for rel, text in base.items():
         commit(r, f.seed, rel, text, "main: " + rel)
     r.g(f.seed, "push", "-q", "origin", "main")
@@ -144,7 +153,7 @@ def task(r, name, base, branch):
     for rel, text in branch.items():
         commit(r, f.worktrees[0], rel, text, "task: " + rel)
     r.g(f.worktrees[0], "push", "-q", "origin", f.branches[0])
-    for tool in ("git", "grep", "awk"):
+    for tool in TOOLS:
         (f.base / "bins" / tool).mkdir(parents=True)
         p = f.base / "bins" / tool / tool
         p.write_text(STAND_IN, encoding="utf-8", newline="\n")
@@ -169,6 +178,7 @@ def a_failing_program_refuses_instead_of_ok(r):
 def every_call_of_every_program_counts(r):
     """Each call the gate makes fails in turn. Nothing is wrong with this branch, so any other answer than unread is made up."""
     x = Repo(r, "calls", {"tests/test_a.py": SPEC, "package.json": "{}\n"})
+    (x.wt / ".git/info/attributes").write_text("tests/test_a.py -diff\n", encoding="utf-8")
     x.write({"tests/test_a.py": SPEC + "\n\ndef test_more():\n    assert 1\n", "package.json": "{ }\n", "src/a.py": "a = 1\n",
              "tests/test_new.py": "def test_named():\n    a.assert_called()\n    b.assert_called()\n"}, "work")
     (x.tx / "tx/backlog/TEST-CHANGES.md").write_text("- X-1 | t | human:ana | why\n", encoding="utf-8")
@@ -176,14 +186,19 @@ def every_call_of_every_program_counts(r):
     expect(got[0] == OK, "Expected: ok with every program working; got " + got[1][-600:])
     expect(got[1].count("WARN: tests/test_new.py: its new assertions only check that mocks were called") == 1, "Expected: the warning, once; got " + got[1][-600:])
     wrong, total = [], 0
-    for tool in ("git", "grep", "awk"):
-        for at in range(1, 40):
+    for tool in TOOLS:
+        for at in range(1, 60):
             code, text = x.gate(tool, "all", at, named="named")
             if x.calls() < at:
                 break
             total += 1
             if tool == "grep" and code == OK and x.calls() == at:
                 continue  # the last grep looks for warnings that were read, judged and shown before it
+            log = (x.bins / "calls").read_text(encoding="utf-8").split("\n")
+            if tool == "awk" and code == OK and log[at - 1] == "x key" and "x key" in log[:at - 1]:
+                continue  # a field read after the names were judged: Tests again, Type and Test-First
+            if tool == "head" and code == OK and text.count("WARN: tests/test_new.py") == 1:
+                continue  # it only cuts what is shown
             if code != UNREAD or tool not in text:
                 wrong.append("%s call %d: %s %s" % (tool, at, code, text[-200:]))
     expect(total >= 15, "Expected: 15 calls or more to break; got %d" % total)
@@ -297,7 +312,7 @@ def missing_names_are_not_invented_when_the_listing_failed(r):
     expect(x.gate(named=names)[0] == MISSING, "Expected: tests-missing for a branch that was read")
     x.write({"tests/test_a.py": "def test_one_two():\n    assert 1\n"}, "the named test")
     expect(x.gate(named="one_two")[0] == OK, "Expected: ok: the branch adds the named test")
-    code, text = x.gate("git", "named", 1, named="one_two")
+    code, text = x.gate("git", "names", 2, named="one_two")
     expect(code == UNREAD and "does not add" not in text, "Expected: a listing that failed is tests-unread; got " + text[-400:])
     x.g("update-ref", "-d", "refs/remotes/origin/main")
     rc, lines = x.reader("tf_missing_names", "one_two")
@@ -305,9 +320,112 @@ def missing_names_are_not_invented_when_the_listing_failed(r):
     return "read: named, not read: refused"
 
 
+def a_tests_line_that_cannot_be_read_refuses(r):
+    """The names of the Tests: line, by the real rm_task_value, whose answer is as empty for a failed awk as for no line."""
+    x = Repo(r, "tests-line", {"tests/test_a.py": SPEC})
+    x.write({"docs/a.md": "a\n"}, "no test")
+    expect(x.gate(named="not_there")[0] == MISSING, "Expected: tests-missing with awk working; got %r" % (x.gate(named="not_there"),))
+    expect(x.gate(named="-")[0] == OK, "Expected: ok for a task that names no test")
+    code, text = x.gate("awk", "tests", 1, named="not_there")
+    expect(code == UNREAD and "awk" in text and x.calls() == 1, "Expected: awk failed on the Tests: line: tests-unread; got %s %s" % (code, text[-400:]))
+    for at in (2, 3):
+        code, text = x.gate("awk", "tests", at, named="not_there")
+        expect(code in (UNREAD, MISSING), "Expected: awk failed on reading %d of the Tests: line: a refusal; got %s %s" % (at, code, text[-400:]))
+    f = task(r, "tests-line-done", {"tests/test_a.py": SPEC}, {"docs/a.md": "a\n"}, named="not_there")
+    wrong = []
+    for at in range(1, 5):
+        rc, text, same = fixture_done(f, "awk", "tests", at, now=1000010 + at)
+        if rc != 3 or not same or ("could not be checked (" not in text and "names tests the branch does not add" not in text):
+            wrong.append("reading %d: rc %d, claims %s: %s" % (at, rc, "unchanged" if same else "WRITTEN", text[-300:]))
+    expect(not wrong, "Expected: done refuses while the named test is absent; got " + "; ".join(wrong))
+    return "3 readings alone, 4 of done"
+
+
+def a_finding_that_cannot_be_written_is_unread(r):
+    ends = ["closed"] + (["full"] if os.path.exists("/dev/full") else [])
+    mock = "def test_named():\n    a.assert_called()\n    b.assert_called()\n"
+    wrong = []
+    for n, (what, base, branch) in enumerate((
+            ("a deleted test", {"tests/test_a.py": SPEC}, {"tests/test_a.py": None}),
+            ("a weakened test", {"tests/test_a.py": SPEC}, {"tests/test_a.py": WEAKER}),
+            ("a skip", {}, {"tests/test_a.py": "@pytest.mark.skip\n" + SPEC}),
+            ("a warning", {}, {"tests/test_a.py": mock}),
+            ("a test taken out of the run", {"pytest.ini": "[pytest]\n"}, {"pytest.ini": "[pytest]\naddopts = --deselect a\n"}))):
+        x = Repo(r, "unwritten-%d" % n, base)
+        for rel in [k for k, v in branch.items() if v is None]:
+            x.g("rm", "-q", rel)
+        x.write({k: v for k, v in branch.items() if v is not None}, what)
+        rc, lines = x.reader("tf_findings", x.tx.as_posix())
+        expect(rc == 0 and len(lines) == 1, "Expected: %s: one finding; got rc %d %r" % (what, rc, lines))
+        for end in ends:
+            rc, lines = x.reader("tf_findings", x.tx.as_posix(), out=end)
+            if rc == 0 or not any(y.startswith("UNREAD: ") for y in lines):
+                wrong.append("%s, output %s: rc %d %r" % (what, end, rc, lines))
+        if what == "a deleted test":
+            for end in ends:
+                rc, lines = x.reader("tf_missing_names", "not_there", out=end)
+                if rc == 0 or not any(y.startswith("UNREAD: ") for y in lines):
+                    wrong.append("a missing name, output %s: rc %d %r" % (end, rc, lines))
+    expect(not wrong, "Expected: a failure that says so for each; got " + "; ".join(wrong))
+    return "5 findings and a name, %d outputs" % len(ends)
+
+
+SWIFT = "import Testing\n\n@Test\nfunc adds() {\n  let a = 1\n}\n"
+
+
+def git_is_asked_for_plain_text(r):
+    """No setting, attribute or external diff tool changes what is read. A file that is binary by its content has no lines, as before."""
+    base = {"tests/test_a.py": SPEC, "tests/b.swift": SWIFT, "pytest.ini": "[pytest]\n", "tests/img.png": "\x89PNG\0\n assert 1\n"}
+    x = Repo(r, "plain", base)
+    x.write({"tests/test_a.py": WEAKER + "\n\ndef test_wanted():\n    assert 1\n", "tests/b.swift": SWIFT.replace("adds()", "adds(x: Int)"),
+             "pytest.ini": "[pytest]\naddopts = --deselect a\n", "tests/img.png": "\x89PNG\0\n x\n", "tests/empty.py": ""}, "weaken")
+    names = "wanted, not_there"
+    tool = x.dir / "tool"
+    tool.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8", newline="\n")
+    tool.chmod(0o755)
+    cmd = tool.as_posix()
+    want = x.reader("tf_findings", x.tx.as_posix()), x.count(), x.reader("tf_missing_names", names)
+    expect(want[0][0] == 0 and len(want[0][1]) == 3 and want[1] == "4" and want[2] == (0, ["not_there"]),
+           "Expected: three findings in 4 test files and one missing name; got %r" % (want,))
+    attributes, wrong = x.wt / ".git/info/attributes", []
+    rows = [([(k, "always")], "", {}) for k in ("color.ui", "color.diff")]
+    rows += [([], "* %s\n" % a, {}) for a in ("-diff", "binary")]
+    rows += [([("diff.t.%s" % k, v)], "* diff=t\n", {}) for k, v in (("textconv", cmd), ("command", cmd), ("binary", "true"))]
+    rows += [([(k, v)], "", {}) for k, v in (("diff.external", cmd), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
+             ("diff.interHunkContext", "9"), ("diff.suppressBlankEmpty", "true"), ("diff.relative", "true"), ("core.bigFileThreshold", "1"))]
+    rows += [([], "", {"GIT_EXTERNAL_DIFF": cmd}), ([], "", {"GIT_DIFF_OPTS": "-u0"}), ([], "", {"GIT_DIFF_OPTS": "--unified=9"})]
+    for config, attr, env in rows:
+        for key, value in config:
+            x.g("config", key, value)
+        attributes.write_text(attr, encoding="utf-8")
+        got = x.reader("tf_findings", x.tx.as_posix(), env=env), x.count(), x.reader("tf_missing_names", names, env=env)
+        if got != want:
+            wrong.append("%r %r %r: %r" % (config, attr, env, got))
+        for key, _ in config:
+            x.g("config", "--unset", key)
+    attributes.write_text("", encoding="utf-8")
+    expect(not wrong, "Expected: the same answer under each; got " + "; ".join(wrong))
+    return "%d settings" % len(rows)
+
+
+def a_test_that_becomes_a_link_is_read(r):
+    if WINDOWS:
+        return "skipped: Windows makes no symbolic link here"
+    for attr in ("", "* -diff\n"):
+        x = Repo(r, "link" + attr[:1].replace("*", "-attr"), {"tests/test_a.py": SPEC})
+        (x.wt / ".git/info/attributes").write_text(attr, encoding="utf-8")
+        (x.wt / "tests/test_a.py").unlink()
+        (x.wt / "tests/test_a.py").symlink_to("../notes.txt")
+        x.write({}, "a link")
+        code, text = x.gate()
+        expect(code == WEAKENED, "Expected: %r: the lines of the test are gone; got %s %s" % (attr, code, text[-400:]))
+    return "2 links"
+
+
 TESTS = [a_failing_program_refuses_instead_of_ok, every_call_of_every_program_counts, a_humans_word_covers_only_what_was_read,
          a_missing_base_refuses, a_reader_that_leaves_no_count_refuses, a_quoted_name_is_read, no_test_file_is_still_ok,
-         missing_names_are_not_invented_when_the_listing_failed]
+         missing_names_are_not_invented_when_the_listing_failed, a_tests_line_that_cannot_be_read_refuses,
+         a_finding_that_cannot_be_written_is_unread, git_is_asked_for_plain_text, a_test_that_becomes_a_link_is_read]
 
 
 def main():
