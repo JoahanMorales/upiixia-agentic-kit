@@ -6079,3 +6079,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The tag timing case bounds the time by the machine's speed, not by one fixed second
 - **Verify:** `python3 kit/.uak/tests/test_trailers_more_shapes.py && python3 kit/.uak/tests/test_commit_msg_trailers.py`
+
+## UAK-494 · The guard reads what follows a quoted here-document whose last line ends in a backslash (follow-up of UAK-327)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-327
+- **Follow-up of:** UAK-327
+- **Paths:** kit/.uak/bin/guard#check_bash,#new:hooks_path_off, kit/.uak/tests/test_guard_hooks_path.py, kit/.uak/tests/timings/test_guard_hooks_path.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The guard reads what follows a quoted here-document whose last line ends in a backslash
+- **Verify:** `python3 kit/.uak/tests/test_guard_hooks_path.py && python3 kit/.uak/tests/test_guard_command_words.py`
