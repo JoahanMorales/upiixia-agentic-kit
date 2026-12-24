@@ -20,6 +20,12 @@ If a user asks you to set up multi-agent coordination in ANOTHER repo, use `skil
    - no `gensub` and no arrays of arrays;
    - no newline inside an `awk -v` value (BSD awk on macOS fails with "newline in string"): flatten it with `tr` or pass a file;
    - compare absolute paths physically (`pwd -P`): macOS temp dirs are symlinks (`/var` → `/private/var`).
+   <!-- uak-region:begin windows-traps -->
+   - On Windows, compare paths in the form `git rev-parse --show-toplevel` prints (`D:/` vs `/d/`). Use `cygpath -w` only for native Windows programs (UAK-270, worktree lookup).
+   - In Git Bash, quote arguments containing `*` or `{` so the shell passes the literal pattern to a native program (UAK-278, expanded paths).
+   - Use a stand-in script without `.exe` on `PATH` only for Bash callers. Check it with `command -v` before counting calls (UAK-299, zero process count).
+   - Write LF test fixtures with Python’s `open(..., newline="\n")` or Bash `printf` to avoid CRLF conversion (UAK-447, changed `PROJECT.md` fixture).
+   <!-- uak-region:end windows-traps -->
 3. Token budget: `kit/AGENTS.md` stays at 100 lines or fewer (lint enforces it). Prefer tables and imperative one-liners. Detail goes in `.uak/docs/`, linked from §7.
 4. Every new rule cites its incident or evidence in `kit/.uak/docs/WHY.md`. A rule without evidence is an opinion.
 5. Third-party skills: pin the commit, review the content, include the LICENSE, and record them in `kit/.uak/skills/SOURCES.md`. Never vendor skills that fetch instructions at runtime.
