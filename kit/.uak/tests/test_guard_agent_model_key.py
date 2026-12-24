@@ -65,6 +65,10 @@ def tool(ti, **top):
     return {"session_id": "s1", "hook_event_name": "PreToolUse", "tool_name": "Agent", **top, "tool_input": ti}
 
 
+def after(ti, session):
+    return {**tool(ti), "session": session}
+
+
 def a_parent_model_is_not_the_subagents(r):
     d = repo(r, "parent")
     p = tool({"subagent_type": "design-critic"}, model=PARENT)
@@ -117,6 +121,15 @@ def text_and_nested_objects_are_no_model(r):
         ("an object before", tool({"meta": {"model": "opus", "subagent_type": "uak-architect"}, **kind}), want),
         ("objects in a list", tool({"list": [{"model": "opus"}, ["model", "opus"], {}], **kind}), want),
         ("a tool_input in another object", tool(kind, extra={"tool_input": {"model": "opus"}}), want),
+        # Decoys behind the subagent's own model, in both directions: the last model read must not win.
+        ("strong, a weak object after tool_input", after({"model": "opus", **kind}, {"model": "haiku"}), "strong design-critic"),
+        ("weak, a strong object after tool_input", after({"model": "haiku", **kind}, {"model": "opus"}), "fast design-critic"),
+        ("strong, a weak object after it inside", tool({"model": "opus", **kind, "meta": {"model": "haiku"}}), "strong design-critic"),
+        ("weak, a strong object after it inside", tool({"model": "haiku", **kind, "meta": {"model": "opus"}}), "fast design-critic"),
+        ("strong, a null after tool_input", after({"model": "opus", **kind}, {"model": None}), "strong design-critic"),
+        ("weak, an object as another's model", after({"model": "haiku", **kind}, {"model": {"id": "opus"}}), "fast design-critic"),
+        ("weak, a backslash in another's key", after({"model": "haiku", **kind}, {"a\\b": 1}), "fast design-critic"),
+        ("another's subagent_type after", after(kind, {"subagent_type": "uak-architect"}), want),
         ("text and object before, the model after", tool({"prompt": '"model":"haiku"', "meta": {"model": "haiku"}, **kind,
                                                           "model": "opus"}), "strong design-critic"),
         ("braces and brackets in text", tool({"prompt": "}}]{[ \" }", **kind, "model": "opus"}), "strong design-critic"),
