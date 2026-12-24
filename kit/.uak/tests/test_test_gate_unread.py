@@ -170,10 +170,11 @@ def every_call_of_every_program_counts(r):
     """Each call the gate makes fails in turn. Nothing is wrong with this branch, so any other answer than unread is made up."""
     x = Repo(r, "calls", {"tests/test_a.py": SPEC, "package.json": "{}\n"})
     x.write({"tests/test_a.py": SPEC + "\n\ndef test_more():\n    assert 1\n", "package.json": "{ }\n", "src/a.py": "a = 1\n",
-             "tests/test_new.py": "def test_named():\n    assert 2\n"}, "work")
+             "tests/test_new.py": "def test_named():\n    a.assert_called()\n    b.assert_called()\n"}, "work")
     (x.tx / "tx/backlog/TEST-CHANGES.md").write_text("- X-1 | t | human:ana | why\n", encoding="utf-8")
     got = x.gate(named="named")
     expect(got[0] == OK, "Expected: ok with every program working; got " + got[1][-600:])
+    expect(got[1].count("WARN: tests/test_new.py: its new assertions only check that mocks were called") == 1, "Expected: the warning, once; got " + got[1][-600:])
     wrong, total = [], 0
     for tool in ("git", "grep", "awk"):
         for at in range(1, 40):
@@ -181,6 +182,8 @@ def every_call_of_every_program_counts(r):
             if x.calls() < at:
                 break
             total += 1
+            if tool == "grep" and code == OK and x.calls() == at:
+                continue  # the last grep looks for warnings that were read, judged and shown before it
             if code != UNREAD or tool not in text:
                 wrong.append("%s call %d: %s %s" % (tool, at, code, text[-200:]))
     expect(total >= 15, "Expected: 15 calls or more to break; got %d" % total)
@@ -241,7 +244,7 @@ POSIX_NAMES = ['tests/say "hi" ñ.py', "tests/back\\slash.py", "tests/tab\there.
 
 def a_quoted_name_is_read(r):
     names = NAMES + ([] if WINDOWS else POSIX_NAMES)
-    x = Repo(r, "names", dict({n: SPEC for n in names}, **({} if WINDOWS else {"src/test_x\nplain.txt": SPEC, "src/a.test.js\nold": SPEC})))
+    x = Repo(r, "names", dict({n: SPEC for n in names}, **({} if WINDOWS else {"src/b\ntest_plain.txt": SPEC, "src/a.test.js\nold": SPEC})))
     # A new file's language is read from its whole name: this skip is text in a Python string, which is data.
     data = {} if WINDOWS else {"tests/new\nfile.py": "ROWS = ['pytest.skip(1)']\n"}
     x.write(dict({n: WEAKER for n in names}, **data), "weaken each")
