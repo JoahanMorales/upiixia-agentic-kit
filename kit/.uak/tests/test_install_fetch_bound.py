@@ -5,6 +5,7 @@ install with it. Real installs, with a stand-in for git (UAK_EXTERNAL_SKILLS_GIT
 git against a server of this test on 127.0.0.1 that takes the connection and says nothing. Never the network."""
 import argparse
 import os
+import select
 import shlex
 import signal
 import socket
@@ -90,6 +91,8 @@ def install(r, d, env, *more):
     return code, log.read_bytes().decode("utf-8", "replace").replace("\r\n", "\n")
 
 
+# TERM to the installer alone: bash 3.2 (macOS) ends only when the command it waits for has, so there the bound ends it.
+LIMIT_OF_A_STOP = "8"
 CUT = {}
 
 
@@ -172,36 +175,69 @@ def no_process_is_left_behind(r):
     expect(len(c["pids"]) == 2, "the stand-in and its child were seen: %s: %s" % (c["pids"], c["text"][-600:]))
     expect(not c["left"], "alive after the install: %s of %s" % (c["left"], c["pids"]))
     if WINDOWS:
-        return "none after the bound (a stop of the installer is tried on Linux and macOS: Windows has no process group to signal)"
-    # The installer is stopped while the fetch waits: Ctrl-C (its group gets INT), a closed terminal, and TERM to it alone.
-    for name, sig, group in (("int", signal.SIGINT, True), ("hup", signal.SIGHUP, True), ("term", signal.SIGTERM, False)):
-        git, pids = stand_in(r, "stop-" + name, SLEEPS)
-        d = repo(r, "stop-" + name)
-        env, _ = environ(r, row("file:///never", "a" * 40, "b" * 40), "stop-" + name, "90", git)
-        with open(str(r.scratch / (name + ".log")), "wb") as out:
-            proc = subprocess.Popen(argv(r, d), stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        return "none after the bound (a stop of the installer is tried on Linux and macOS: Windows has no process group and no pty)"
+    # The installer is stopped while the real git waits for a server that says nothing, at a real terminal: a Ctrl-C, two
+    # 50 ms apart (the review of the first version: the second one left git alive), the terminal closed, and TERM to the
+    # installer alone.
+    for name in ("one ctrl-c", "two ctrl-c", "closed", "term alone"):
+        stopped(r, name)
+    return "none, after the bound and after four stops"
+
+
+def stopped(r, name):
+    import pty
+    label = "stop-" + name.replace(" ", "-")
+    git, pids = stand_in(r, label, "exec %s \"$@\"" % shlex.quote(r.git))
+    server, took, closed = silent_server()
+    d = repo(r, label)
+    env, _ = environ(r, row("http://127.0.0.1:%d/x.git" % server.getsockname()[1], "a" * 40, "b" * 40), label, LIMIT_OF_A_STOP, git)
+    pid, master = pty.fork()
+    if pid == 0:
         try:
-            until = time.time() + 60
-            while len(read_pids(pids)) < 2 and time.time() < until and proc.poll() is None:
-                time.sleep(0.1)
-            seen = read_pids(pids)
-            expect(len(seen) == 2, name + ": the fetch began")
-            os.killpg(proc.pid, sig) if group else proc.send_signal(sig)
-            try:
-                code = proc.wait(15)
-            except subprocess.TimeoutExpired:
-                code = "still running"
-            expect(code not in (0, "still running"), "%s ends the installer: %s" % (name, code))
-            until = time.time() + 10
-            while alive(r, seen) and time.time() < until:
-                time.sleep(0.2)
-            expect(not alive(r, seen), "%s: the fetch lives on after the installer: %s" % (name, alive(r, seen)))
+            os.execvpe(r.bash, argv(r, d, "--terminal"), env)
         finally:
-            if proc.poll() is None:
-                proc.kill()
-                proc.wait()
-            end(r, read_pids(pids))
-    return "none, after the bound and after a stop"
+            os._exit(127)
+    ended, open_ = False, True
+    try:
+        until = time.time() + 60
+        while not took.is_set() and time.time() < until:
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 65536)
+        expect(took.is_set(), name + ": git reached the server")
+        time.sleep(0.5)
+        if name == "closed":
+            os.close(master)
+            open_ = False
+        elif name == "term alone":
+            os.kill(pid, signal.SIGTERM)
+        else:
+            os.write(master, b"\x03")
+            if name == "two ctrl-c":
+                time.sleep(0.05)
+                os.write(master, b"\x03")
+        expect(closed.wait(15), name + ": the process that holds the connection has gone")
+        until = time.time() + 15
+        while time.time() < until and not (ended and not alive(r, read_pids(pids))):
+            if open_ and select.select([master], [], [], 0)[0]:
+                try:
+                    os.read(master, 65536)
+                except OSError:   # Linux says EIO when nobody has the other end
+                    pass
+            if not ended:
+                got, status = os.waitpid(pid, os.WNOHANG)
+                ended = got == pid
+                expect(not ended or status != 0, name + ": the installer did not go on to its end")
+            time.sleep(0.05)
+        expect(ended, name + " ends the installer")
+        expect(read_pids(pids) and not alive(r, read_pids(pids)), name + ": git has gone")
+    finally:
+        if not ended:
+            os.kill(pid, signal.SIGKILL)
+            os.waitpid(pid, 0)
+        if open_:
+            os.close(master)
+        server.close()
+        end(r, read_pids(pids))
 
 
 def a_fetch_in_time_installs_as_before(r):
@@ -214,6 +250,13 @@ def a_fetch_in_time_installs_as_before(r):
     expect(code == 0 and "  + external skill %s (pinned %s)" % (NAME, commit[:7]) in text.splitlines(), "installed (%s): %s" % (code, text[-900:]))
     for base in BASES:
         expect((d / base / NAME / "SKILL.md").is_file() and (d / base / NAME / "references/a.md").is_file(), base + " has the skill")
+    if not WINDOWS:
+        # One that ends in the last moment before the limit gets no signal (Windows starts a process too slowly for this).
+        note = r.scratch / "signalled"
+        last, _ = stand_in(r, "last", "trap 'echo x > %s' TERM; sleep 3" % shlex.quote(note.as_posix()))
+        env, _ = environ(r, row(url, commit, tree), "last", "4", last)
+        code, text = install(r, repo(r, "last"), env)
+        expect(code == 0 and "  + external skill " + NAME in text and not note.exists(), "in the last moment (%s, %s): %s" % (code, note.exists(), text[-600:]))
     # An update whose fetch is cut keeps the copy that was there. 08 is eight in no base but ten.
     never, pids = stand_in(r, "never-update", SLEEPS)
     env, _ = environ(r, row(url, commit, tree), "never-update", "08", never)
