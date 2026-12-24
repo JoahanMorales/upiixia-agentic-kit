@@ -329,7 +329,8 @@ def a_body_a_later_shell_reads_again_counts_whole(r):
                  page + "b\\ash x", page + '"bash -s" < x', page + "$SHELL x", page + "${BASH} x", page + "source ./x",
                  page + ". ./x", page + "if true; then . ./x; fi", page + "A=1 . ./x", page + ">o . ./x", page + "cat bash",
                  page + 'echo "$(zsh x)"', "echo don\\'t; # don't" + NL + page + "ls", "echo \"<<'H'\"" + NL + "@H" + NL + "ls",
-                 "cat > p <<'H' \"" + NL + "@H" + NL + '"; ls', "cat > p <<'H'x" + NL + "x" + NL + "@H" + NL + "ls",
+                 "cat > p <<'H' \"" + NL + "@H" + NL + '"; ls', "cat ><<'H'" + NL + "export A=1" + NL + "@H" + NL + "ls",
+                 '<"$(wc p)"cat > p <<\'H\' . x' + NL + "export A=1" + NL + "@H" + NL + "ls", "# <<'H'" + NL + "@H" + NL + "ls", "cat > p <<'H'x" + NL + "x" + NL + "@H" + NL + "ls",
                  "cat > p <<-'H'" + NL + "export A=1" + NL + "  H" + NL + "@H" + NL + "ls"]
         passes = [page + end for end in ("ls", "ls -la *.sh; chmod +x build.sh", GIT + " add . && " + GIT + ' commit -m "fix the bash script" && ' + GIT + " " + PUSH,
                                          "find . -name '*.html' | wc -l", 'echo "$(wc -c p.html)"', "python3 -m http.server --help",
