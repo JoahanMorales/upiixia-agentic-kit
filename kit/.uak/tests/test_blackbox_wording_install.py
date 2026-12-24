@@ -206,6 +206,13 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     p.install()
     project = p.dir / ".uak/PROJECT.md"
     shipped = project.read_bytes()
+    # The whole installer: the closing text is what bin/bb answers.
+    whole = [("CRLF", shipped.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")), ("no line", shipped.replace(b"Blackbox: on\n", b""))]
+    for name, body in whole:
+        project.write_bytes(body)
+        expect(p.box() == "on", name + ": on before the install")
+        text = p.install("--no-blackbox")
+        expect(text == "Black box: off." and p.box() == "off", "%s: %s, and bin/bb says %s" % (name, text, p.box()))
     script = install.read_text(encoding="utf-8")
     parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
     expect(all(parts), "install.sh has the two functions that turn it off")
@@ -236,13 +243,6 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     # A file it cannot change without harm is left as it was, and it says so.
     wide = "Blackbox: on\n".encode("utf-16")
     expect(turned(wide) == (wide, "STILL ON\n"), "a UTF-16 file is not touched")
-    # The whole installer: the closing text is what bin/bb answers.
-    whole = [("CRLF", shipped.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")), ("no line", shipped.replace(b"Blackbox: on\n", b""))]
-    for name, body in whole:
-        project.write_bytes(body)
-        expect(p.box() == "on", name + ": on before the install")
-        text = p.install("--no-blackbox")
-        expect(text == "Black box: off." and p.box() == "off", "%s: %s, and bin/bb says %s" % (name, text, p.box()))
     if WINDOWS or os.geteuid() == 0:
         locked = "a read-only file not tried: Windows, or root, writes it"
     else:
