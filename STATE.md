@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798080116
+Updated: 1798080559
 AVAILABLE: (56; last 12) ... UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-488 UAK-489 UAK-330 
 CLAIMED: (33; last 12) ... UAK-432 UAK-436 UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-485 UAK-486 
 BLOCKED: -
@@ -14,7 +14,7 @@ UAK-346 | REVIEW | kit-a104 | until 1797683181
 UAK-357 | CLAIMED | codex-mac | until 1798073602 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-359 | CLAIMED | codex-mac | until 1798075300 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-363 | CLAIMED | codex-mac | until 1798073589 (EXPIRED: release --expired --read-summary TOKEN)
-UAK-386 | CLAIMED | codex-mac | until 1798080232
+UAK-386 | CLAIMED | codex-mac | until 1798080232 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-391 | CLAIMED | codex-mac | until 1798073608 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-392 | CLAIMED | codex-mac | until 1798075924 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-393 | CLAIMED | codex-mac | until 1798076889 (EXPIRED: release --expired --read-summary TOKEN)
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1798067496 (EXPIRED: release --expired --r
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798077838 | deadline abandoned/UAK-406.lease/1798077480 | ABANDONED | UAK-406 abandoned: lease expired 5 min ago; Claim kept, nothing released.
-- 1798079203 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-485 Paths: kit/.uak/bin/guard#check_bash,#new:guard_read_bound, kit/.uak/docs/WHY.md#new:row:UAK-485, kit/.
 - 1798079233 | deadline lease/UAK-403/1798078977 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798079233 | deadline lease/UAK-429/1798078983 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798080106 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-445 Paths: kit/.uak/bin/lib/review-merge.sh#merge_run_gate,#rm_coord_mutate, kit/.uak/tests/test_merge_one_
+- 1798080559 | deadline lease/UAK-386/1798080232 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798080559 | deadline lease/UAK-436/1798080226 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
