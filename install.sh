@@ -100,7 +100,7 @@ uc_python() { # set uc_py to a Python that can make a session, or to nothing
     ! "$uc_py" -I -c 'import os, sys; sys.exit(not hasattr(os, "setsid"))' > /dev/null 2>&1 || return 0
   done
 }
-uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell, which it replaces: COMMAND, in a session of its own when uc_py is set
+uc_own() { # uc_own COMMAND [ARG...]: only in a background subshell or a $( ), which it replaces: COMMAND, in a session of its own when uc_py is set
   # INT and QUIT, which a shell without job control ignores in a background command, and the two signals Python ignores, are default again.
   [ -z "$uc_py" ] || exec "$uc_py" -I -c 'if 1:
     import os, signal, sys
@@ -716,10 +716,12 @@ say "  + .uak/ (engine, modes, templates, docs$([ "$with_tests" = yes ] && print
 [ -f "$target/.uak/PROJECT.md" ] || { cp "$kit/.uak/templates/PROJECT.$mode.md" "$target/.uak/PROJECT.md"; say "  + .uak/PROJECT.md"; }
 [ -f "$target/.uak/OWNERS.md" ] || { cp "$kit/.uak/templates/OWNERS.template.md" "$target/.uak/OWNERS.md"; say "  + .uak/OWNERS.md"; }
 # Is the black box off in this project? Asked of the installed bin/bb, so there is one rule. UAK_BLACKBOX is one person's
-# own switch and is left out: the project's setting is what everybody gets.
+# own switch and is left out: the project's setting is what everybody gets. In a session of its own, as the steps of an
+# update's checks are (uc_own says why): no bash of an update has the installer's terminal.
 box_is_off() {
   local said=
-  said=$(cd "$target" && UAK_BLACKBOX= bash .uak/bin/bb status 2>/dev/null) || true
+  uc_python
+  said=$(cd "$target" && UAK_BLACKBOX= uc_own bash .uak/bin/bb status 2>/dev/null < /dev/null) || true
   case "$said" in "BB: off "*) return 0;; esac
   return 1
 }
