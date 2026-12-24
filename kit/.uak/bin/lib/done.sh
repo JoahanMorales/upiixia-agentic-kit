@@ -143,15 +143,53 @@ critic_covers_tip() {
 # optimize toward green; stuck on red they edit the assertion, add a skip or delete the test, and a test written after
 # the code passes by construction. Each rule is a check here, not a line of prose (lib/tests.sh).
 test_gate() { # $1 tip, $2 worktree
-  local range= findings= policy= f= names= missing= red= sha= reason= ttype=
+  local range= findings= policy= f= names= missing= red= sha= reason= ttype= fails= warns= allowed= count= why=
   [ -d "$2" ] || return 0
   range="refs/remotes/${REMOTE:-origin}/$BASE...$1"  # the full ref: a tag may be called origin/main too (UAK-482)
-  tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2>/dev/null
-  if grep -q '^FAIL' "$TXROOT/tf-findings"; then
-    if [ -f "$TX/backlog/TEST-CHANGES.md" ] && grep -q "^- $ID |" "$TX/backlog/TEST-CHANGES.md"; then
-      EVIDENCE="$EVIDENCE · existing tests changed with a human's approval ($(grep -m 1 "^- $ID |" "$TX/backlog/TEST-CHANGES.md" | cut -d '|' -f 3 | tr -d ' '))"
+  # Silence is an answer only from a reading that came to its end (UAK-489): `why` is what kept it from that. A human's
+  # `allow --tests` allows a change that was read, so it is looked at after.
+  if ! tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2> "$TXROOT/tf-err"; then why="the reading failed"
+  else
+    IFS= read -r count 2>/dev/null < "$TXROOT/tf-read"
+    case "$count" in ''|*[!0-9]*) why="the reading left no count of files";; esac
+  fi
+  [ -n "$why" ] || fails=$(grep '^FAIL' "$TXROOT/tf-findings") || [ $? -eq 1 ] || why="grep failed on the findings"
+  [ -n "$why" ] || warns=$(grep '^WARN' "$TXROOT/tf-findings") || [ $? -eq 1 ] || why="grep failed on the findings"
+  if [ -z "$why" ] && [ -n "$fails" ] && [ -f "$TX/backlog/TEST-CHANGES.md" ]; then
+    allowed=$(grep "^- $ID |" "$TX/backlog/TEST-CHANGES.md") || [ $? -eq 1 ] || why="grep failed on TEST-CHANGES.md"
+  fi
+  # rm_task_value answers with the same silence for an awk that failed and for a task that names no test, so the backlog is
+  # asked here first, by its status.
+  if [ -f "${BACKLOG:-}" ] && typeset -f task_field >/dev/null 2>&1; then
+    names=$(task_field Tests) || why=${why:-"awk failed on the Tests: line of $ID"}
+  fi
+  [ -n "$names" ] || [ -n "$why" ] || names=$(rm_task_value Tests)
+  case "$names" in ''|-|none|None) names=;; esac
+  if [ -z "$why" ] && [ -n "$names" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
+    missing=$(tf_missing_names "$2" "$range" "$names" "$TXROOT" 2> "$TXROOT/tf-err") || why="the reading failed"
+  fi
+  if [ -n "$why" ]; then
+    while IFS= read -r f; do case "$f" in 'UNREAD: '*) why=${f#UNREAD: }; break;; esac; done < "$TXROOT/tf-err"
+    UAK_CODE=tests-unread conflict "The test files of $ID could not be checked ($why), so done does not say that they only grew. Nothing was written. Run it again; if it fails again: git fetch, and look at git, grep and awk on this machine."
+  fi
+  # What was read is said here once. The lines under the refusal's text are in no region of this file (its text starts at
+  # column 0), so they stay as they were and find nothing more to read: no finding, and the names in TF_KNOWN.
+  local TF_KNOWN="$missing"
+  if [ -n "$warns" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
+    findings=$(printf '%s\n' "$warns" | head -n 3 | sed 's/^WARN /WARN: /') && [ -n "$findings" ] || findings=$warns
+    printf '%s\n' "$findings" >&2
+    : > "$TXROOT/tf-findings"
+  fi
+  # Refused here, on what was read: the lines below read the Tests: line again, and an empty answer there passes.
+  if [ -n "$missing" ]; then
+    missing=$(printf '%s\n' "$missing" | head -n 5 | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    UAK_CODE=tests-missing conflict "$ID names tests the branch does not add: $missing. They are the task's spec: write each one (its name in the test), see it fail (uak red $ID), then implement."
+  fi
+  if [ -n "$fails" ]; then
+    if [ -n "$allowed" ]; then
+      EVIDENCE="$EVIDENCE · existing tests changed with a human's approval ($(printf '%s\n' "$allowed" | head -n 1 | cut -d '|' -f 3 | tr -d ' '))"
     else
-      findings=$(grep '^FAIL' "$TXROOT/tf-findings" | head -n 4 | sed 's/^FAIL /  /')
+      findings=$(printf '%s\n' "$fails" | head -n 4 | sed 's/^FAIL /  /')
       UAK_CODE=tests-weakened conflict "Tests only grow on $ID: an existing test is a spec, not a suggestion.
 $findings
 Restore them and fix the code. If a test is wrong, do not change it: uak msg human \"$ID · file:test · why it is wrong\"; a human allows it with UAK_HUMAN=NAME bash .uak/bin/uak allow $ID --tests --reason TEXT."

@@ -213,6 +213,7 @@ Every command prints its result as text (`OK …`, `CONFLICT: …`, `ERROR: …`
 | `lease-active` · `read-token` | Someone else's live lease; or read its summary first and pass the `Read-token`. |
 | `own-review` · `review-locked` · `head-moved` · `standing-reject` | Review rules: never your own task; someone is reviewing that SHA; review the current HEAD; a reject still covers this code. |
 | `tests-weakened` · `tests-missing` · `red-missing` | Test-first at `done`: an existing test changed, a named test is missing, no red recorded (`uak red ID`). |
+| `tests-unread` | `done`: the changed test files could not be listed or read (the message names the git, grep, awk or temporary file that failed, or a base that is missing), so nothing says that they only grew. Nothing was written. Run it again; if it fails again, `git fetch` and look at that program. `allow --tests` does not cover it. |
 | `ui-shots-missing` · `critic-fix` · `critic-stale` | A UI task ships with its screenshots and the critic's SHIP for this commit. |
 | `human-only` | A human decision (`UAK_HUMAN`). |
 | `land-not-ready` · `forge-unread` | `land` (UAK-276) stopped. Before the merge nothing changed: the task, its pull request, its approval at the head, its mergeability, its required checks or the main checkout is not ready (the message names which and what to do), or the forge could not be read whole within `UAK_FORGE_READ_SECONDS` (run it again). After the forge merged (the merge not yet on the base, integrate refused to record it), the message says so: `land` run again only records. |
