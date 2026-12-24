@@ -89,6 +89,34 @@ def tree(root):
     return out
 
 
+def entries(root, through=False):
+    """Every path under root. os.walk goes down into a junction as into a folder (os.path.islink says no), so on Windows the
+    files of a store that a checkout links to counted as the checkout's own. through: go through links and junctions too."""
+    out, todo, seen = [], [str(root)], set()
+    while todo:
+        d = todo.pop()
+        real = os.path.realpath(d)
+        if real in seen:
+            continue
+        seen.add(real)
+        for n in sorted(os.listdir(d)):
+            p = os.path.join(d, n)
+            out.append(p)
+            if n != ".git" and os.path.isdir(p) and (through or where(p) is None):
+                todo.append(p)
+    return out
+
+
+def inside(p, *roots):
+    real = os.path.realpath(str(p))
+    return any(real == r or real.startswith(r + os.sep) for r in (os.path.realpath(str(x)) for x in roots))
+
+
+def identity(p):
+    s = os.lstat(p)
+    return s.st_dev, s.st_ino
+
+
 class Gate(Case):
     """A Case (test_gate_node_next.py) whose steps are the gate's own, with the project's commands in them."""
 
@@ -111,16 +139,29 @@ class Gate(Case):
         """Checks that a node_modules of the candidate is a folder that shares nothing with a checkout."""
         top = self.nm(folder)
         expect(self.real(folder), "%s/node_modules is a folder of the candidate: %s%s" % (folder or ".", self.log, self.out[-600:]))
-        theirs = {(s.st_dev, s.st_ino) for root in (self.main, self.wt) for d, _, files in os.walk(str(root)) if ".git" not in Path(d).parts
-                  for s in (os.lstat(os.path.join(d, f)) for f in files)}
-        checkouts = [os.path.realpath(str(p)) for p in (self.main, self.wt)]
-        for d, dirs, files in os.walk(str(top)):
-            for n in dirs + files:
-                p = os.path.join(d, n)
-                real = os.path.realpath(p)
-                expect(not any(real == c or real.startswith(c + os.sep) for c in checkouts), "%s leads into a checkout: %s" % (p, real))
-                s = os.lstat(p)
-                expect((s.st_dev, s.st_ino) not in theirs, p + " is a hard link to a file of a checkout")
+        theirs = {identity(p) for root in (self.main, self.wt) for p in entries(root) if where(p) is None and not os.path.isdir(p)}
+        for p in entries(top):
+            expect(not inside(p, self.main, self.wt), "%s leads into a checkout: %s" % (p, os.path.realpath(p)))
+            expect(identity(p) not in theirs, p + " is a hard link to a file of a checkout")
+        self.write_through(top)
+
+    def write_through(self, top):
+        """The same without inodes: a write in every file found from top, through its links too, changes no byte of a checkout.
+        A file outside both checkouts and the candidate (a store) is left alone: WHY.md does not promise it."""
+        was, kept = (tree(self.main), tree(self.wt)), {}
+        for p in entries(top, through=True):
+            if os.path.isfile(p) and inside(p, self.build, self.main, self.wt):
+                kept.setdefault(os.path.realpath(p), Path(p).read_bytes())
+        expect(kept, "files to write in: %s" % top)
+        try:
+            for p, data in kept.items():
+                Path(p).write_bytes(data + b"written by the candidate")
+            now = tree(self.main), tree(self.wt)
+        finally:
+            for p, data in kept.items():
+                Path(p).write_bytes(data)
+        for a, b in zip(was, now):
+            expect(a == b, "a write through %s reached a checkout: %s" % (top, sorted(k for k in a if a[k] != b.get(k))))
 
 
 THREE = {"": (PLAIN, NPM_LOCK), "web": (PLAIN, NPM_LOCK), "apps/site": (PLAIN, "yarn.lock")}
@@ -233,6 +274,14 @@ def a_workspace_member_is_not_reached(r):
     expect((mine / "dep/index.js").is_file() and (mine / "tool/index.js").is_file(), "links to a store are still found: " + c.log)
     expect(where(mine / "local") is None and not (mine / "local").exists(), "a place the candidate does not have is taken out")
     expect(len([l for l in c.log.splitlines() if "node_modules/local taken out" in l]) == 1, "and the log says so: " + c.log)
+    # What the candidate and the worktree both reach, through every link and junction, is the store's file and nothing else.
+    both = {identity(p) for p in entries(nm, through=True) if os.path.isfile(p)}
+    shared = [p for p in entries(mine, through=True) if os.path.isfile(p) and where(p) is None and identity(p) in both]
+    expect(shared and all(inside(p, store) for p in shared), "only the store is shared: %s" % [(p, os.path.realpath(p)) for p in shared])
+    was = tree(c.main), tree(c.wt)
+    put(mine / "tool/index.js", "written through the candidate\n")
+    expect((store / "index.js").read_text(encoding="utf-8") == "written through the candidate\n" and was == (tree(c.main), tree(c.wt)),
+           "a write in tool lands in the store, not in a file of a checkout")
     if not WINDOWS:
         for name, to in (("@me/rel", "../../apps/web"), (".pnpm/up", "../next/index.js"), ("twice", "dep")):
             expect(where(mine / name) == to, "%s stays as it is: %s" % (name, where(mine / name)))
@@ -245,7 +294,7 @@ def a_workspace_member_is_not_reached(r):
     expect("SMOKE 0" in c.out and (c.build / "apps/api/written").is_file(), "the smoke worked in the candidate: " + c.out)
     c.go("end")
     expect("GONE yes" in c.out and "rm:" not in c.out and (store / "index.js").is_file(), "the gate's end follows no link: " + c.out)
-    return "%d kinds of link" % (5 if WINDOWS else 12)
+    return "%d kinds of link; tool, written through, is the store's file and no checkout's" % (5 if WINDOWS else 12)
 
 
 def no_link_and_no_hard_link_to_a_checkout(r):
