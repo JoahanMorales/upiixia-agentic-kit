@@ -1247,7 +1247,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
           # A CRLF command whose delimiter is not the last word: Git Bash may drop the CR, so its line ends the body too.
           if (!k && V["cr"]) k = fin(w CR, PH[j], PU[j], a, z)
           if (!k) df = 1
-          else if (k > a && !PU[j] && substr(L[k - 1], length(L[k - 1])) == b) df = 1
+          else if (k > a && substr(L[k - 1], length(L[k - 1])) == b) df = 1
           s = k ? k - 1 : z
           # With no end inside $( ) bash 5.1 may go on after a line of the body: it is read as commands.
           if (!k && PK[j] > 1) { if (y != "") out(y); df = 1; continue }
@@ -1274,7 +1274,7 @@ strip_heredocs() { # $1 text, $2 read (UAK-494) or nothing → cmd
           p = 1
           if (w in LS && LS[w] > i) for (j = i + 1; j <= z; j++) if (index(L[j], w)) {
             x = L[j]; if (h) sub(/^[\t\002]+/, "", x)
-            if (x == w && !odd(L[j - 1])) { p = 0; break }
+            if (x == w && !odd(L[j - 1])) { p = 0; if (substr(L[j - 1], length(L[j - 1])) == b) df = 1; break }
           }
           if (!p) { for (; i <= j; i++) put(L[i], u, g); i = j; continue }
           x = L[i]; gsub(/<</, "< <", x); df = 1

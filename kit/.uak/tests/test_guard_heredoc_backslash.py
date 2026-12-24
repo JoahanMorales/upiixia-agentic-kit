@@ -115,6 +115,7 @@ def shapes():
         ("joined in an unquoted body, then an opening in it",
          "cat > p <<EOF\nhello " + B + "\nEOF\ncat <<'Z'\nEOF\n@"),
         ("an opening inside an unquoted body", "cat > p <<EOF\nhello " + B + "\nx\ncat <<'X'\nEOF\n@"),
+        ("two backslashes before an end inside an unquoted body", "cat > p <<EOF\ncat <<'X'\nx" + B * 2 + "\nX\nEOF\n@"),
         ("a delimiter that ends in a backslash", "cat > p <<'a" + B + "'\nx\na" + B + "\n@"),
         ("a delimiter split by a continuation", "cat > p <<E" + B + "\n'OF'\nx\nEOF\n@"),
         ("a quoted delimiter split by a continuation", "cat > p <<'E'" + B + "\n'OF'\nx\nEOF\n@"),
