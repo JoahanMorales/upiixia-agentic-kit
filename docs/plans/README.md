@@ -243,3 +243,5 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-urgent.md`](v71-urgent.md) | v7.1, fifth part: the guard that runs out of time, the gate and node_modules, checks that say ok without having read (UAK-485..491) | published 2026-12-23 |
 | [`v71-amend-487-not-run.md`](v71-amend-487-not-run.md) | v7.1 amend: UAK-487, what does not fit is named and warned about | written 2026-12-23 |
 | [`v71-amend-490-native-children.md`](v71-amend-490-native-children.md) | v7.1 amend: UAK-490, the git's own children end with it | written 2026-12-23 |
+| [`v71-amend-486-copy-exists.md`](v71-amend-486-copy-exists.md) | v7.1 amend: UAK-486, the copy function is already on main | written 2026-12-23 |
+| [`v71-amend-423-pinned-ends.md`](v71-amend-423-pinned-ends.md) | v7.1 amend: UAK-423 puts right the ends UAK-382 pinned | written 2026-12-23 |
