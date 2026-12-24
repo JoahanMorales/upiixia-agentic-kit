@@ -18,3 +18,4 @@
 - 1798093125 | CLAIMED | codex-mac | heartbeat; lease until 1798107525 | Harness: codex | Model: gpt-6.3-astra
 - 1798104229 | CLAIMED | codex-mac | heartbeat; lease until 1798118629 | Harness: codex | Model: gpt-6.3-astra
 - 1798106852 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/390; evidence: macOS, Python 3.12 at c4ffdecca204c0c890db0ecb6235f939fedbf83d. Message-cleaning cases, extension coverage, seen extensions and the local inbox regression passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_reject_note_reaches_the_inbox_cleaned: AssertionError: "'- 2 | 1000021 | judge | task:HACK-001 | reject | HACK-00; reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798110380 | REVIEW | kit-r2 | review; approve; SHA c4ffdecca204c0c890db0ecb6235f939fedbf83d; reviewer kit-r2 (checks running) | Harness: claude-code | Model: claude-opus-5-6
