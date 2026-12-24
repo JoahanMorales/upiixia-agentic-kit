@@ -6,7 +6,7 @@
 - Why: The previous parser appended unrecognized fields and silently lost estimated hours.
 - Failing: No focused failures. CI timings are provisional until measured.
 - Commands: python3 kit/.uak/tests/test_plan_estimate_line.py and Verify, regions, kit_lint, staged secret scan and push hooks passed.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/384; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797976415 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #80,#45,#39,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -19,3 +19,4 @@
 - 1798104202 | CLAIMED | codex-mac | heartbeat; lease until 1798118602 | Harness: codex | Model: gpt-6.3-astra
 - 1798106354 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/384; evidence: macOS, Python 3.12 at ed18e8c4b986683fe9a82bfec687ddb99b423ad8. The estimate-line cases, existing plan checks and wait-time fast-path regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL estimate_followed_by_another_field_is_read (assertion failed: fields after Estimate changed the hours or chain: PLA; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798110314 | REVIEW | kit-r1 | review; approve; SHA ed18e8c4b986683fe9a82bfec687ddb99b423ad8; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123685 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/384; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-357 on main: the first commit with this tip is another task's merge and none names UAK-357 | Harness: unknown | Model: unknown
