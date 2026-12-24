@@ -105,6 +105,7 @@ def shapes():
         ("CRLF, no backslash", "cat > p <<'EOF'\r\nhello\r\nEOF\r\n@"),
         ("CRLF but the last line", "cat > p <<'EOF'\r\nhello " + B + "\nEOF\r\n@"),
         ("an opening inside an unquoted body", "cat > p <<EOF\ncat <<'X'\nEOF\n@"),
+        ("CRLF, a line without CR does not end", "cat > p <<'EOF'\r\nhello\nEOF\ncat <<'Z'\nEOF\r\n@"),
         ("a body with no end", "cat > p <<'EOF'\n" + e + "EOFX\n@"),
         ("the command is in the body", "cat > p <<'EOF'\nhello " + B + "\n@\nEOF\necho done"),
         ("the command is in the body, after a backslash", "cat > p <<'EOF'\n@ " + B + "\nEOF\necho done"),
@@ -119,7 +120,7 @@ def bash_runs_it(r, name, text):
     f = d / "c.sh"
     f.write_bytes(text.replace("@", "echo MARK").encode("utf-8"))
     got = r.run([r.bash, "-c", 'exec "$0" "$1" < /dev/null', r.bash, f.as_posix()], cwd=d, allowed=None, timeout=20)
-    return "MARK" in got.stdout
+    return "MARK" in got.stdout.split() and "echo MARK" not in got.stdout
 
 
 def a_command_after_a_body_ending_in_a_backslash_is_read(r):
@@ -134,11 +135,12 @@ def a_command_after_a_body_ending_in_a_backslash_is_read(r):
         rows.append((name, text.replace("@", FORCE), "block" if runs else "allow"))
     expect(ran >= 30, "bash ran only %d of the shapes" % ran)
     e = "cat > p <<'EOF'\nhello " + B + "\nEOF\n"
+    crlf = "cat > p <<'EOF'\r\nhello\r\nEOF\r\n"
     # Every rule reads it, not the push rule alone.
-    rows += [(c, e + c, w) for c, w in [
+    rows += [("%s after %r" % (c, e2), e2 + c, w) for e2 in (e, crlf) for c, w in [
         ("git reset " + "--hard", "block"), ("git commit --no-" + "verify -m x", "block"), ("cat .env", "block"),
         ("git -c core." + "hooksPath=/dev/null commit -m x", "block"), ("env", "block"), ("cat ~/.ss" + "h/id_rsa", "block"),
-        ("UAK_" + "HUMAN=Ana bash .uak/bin/uak plan", "block"), ("echo ok && git status", "allow")]]
+        ("UAK_" + "HUMAN=Ana bash .uak/bin/uak plan", "ask"), ("echo ok && git status", "allow")]]
     # A body that a shell reads, with a here-document of its own.
     rows.append(("inside a body a shell reads", "bash <<'OUT'\n" + e + FORCE + "\nOUT\n", "block"))
     return "%d answers, bash runs %d of the shapes" % (rows_answer(r, d, rows), ran)
