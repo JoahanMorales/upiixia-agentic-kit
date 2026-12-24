@@ -66,12 +66,50 @@ def contents(repo, path, ref=None):
 
 
 def kit_lines(repo):
-    """Kit lines of one repo: the max count per line over its sources (claims:blackbox/ and .uak/BLACKBOX.md)."""
+    """Kit lines of one repo: the max count per line over its sources (blackbox/ on claims and on claims-box, and .uak/BLACKBOX.md)."""
     # The same line may appear in claims and in an exported BLACKBOX.md: take the max count per source,
     # never the union (identical lines within one file are real repeats, e.g. 153 FREEZE refusals at Reap).
+    # UAK-444: the black box lives on the branch claims-box (UAK-443) and the older days stay on claims. Both are read.
+    # A file on both (one machine and day) is read whole: the longer copy when it begins with every line of the other
+    # (the lines are not counted twice), else the lines of both (the day a machine moves to claims-box its morning lines
+    # stay on claims). Which copy is the older one changes no count, so no commit is asked for.
+    global GH_ERROR
+    plain = re.compile(r"[A-Za-z0-9._-]{1,197}\.md")  # a name of at most 200 characters
+    clean = lambda text: re.sub(r"[\x00-\x1f\x7f-\x9f]", "?", str(text))
+    names, texts = {}, []
+    for ref in ("claims", "claims-box"):
+        GH_ERROR = ""
+        out = gh("api", f"repos/{repo}/contents/blackbox?ref={ref}")
+        try:
+            data = json.loads(out or "null")
+        except ValueError:
+            data = None
+        if not out and GH_ERROR and "HTTP 404" not in GH_ERROR:
+            # Not "no such branch or folder" (404): the branch could not be read. Say it, a silent zero would read as a clean repo.
+            print(f"{clean(repo)[:100]}: blackbox/ on {ref} could not be read ({clean(GH_ERROR)[:200]}): its lines are not counted", file=sys.stderr)
+        names[ref] = set()
+        if isinstance(data, dict) and data.get("content"):
+            texts.append(base64.b64decode(data["content"]).decode("utf-8", "replace"))
+        elif isinstance(data, list):
+            # A name comes from the API: only a plain file name is asked for again, never a path with `..` or a slash.
+            names[ref] = {i["name"] for i in data if isinstance(i, dict) and i.get("type") == "file"
+                          and isinstance(i.get("name"), str) and plain.fullmatch(i["name"]) and ".." not in i["name"]}
+
+    for name in sorted(names["claims"] | names["claims-box"]):
+        old = contents(repo, f"blackbox/{name}", "claims") if name in names["claims"] else []
+        new = contents(repo, f"blackbox/{name}", "claims-box") if name in names["claims-box"] else []
+        if len(old) == 1 and len(new) == 1:
+            a, b = old[0].split("\n"), new[0].split("\n")
+            while a and not a[-1]:
+                a.pop()
+            while b and not b[-1]:
+                b.pop()
+            old, new = ([], new) if a == b[:len(a)] else (old, []) if b == a[:len(b)] else ([old[0] + "\n" + new[0]], [])
+        texts += old + new
     best = collections.Counter()
-    for text in contents(repo, "blackbox", "claims") + contents(repo, ".uak/BLACKBOX.md"):
-        here = collections.Counter(l.strip() for l in text.splitlines() if LINE.match(l.strip()))
+    for text in texts + contents(repo, ".uak/BLACKBOX.md"):
+        # A line over 4,000 characters is no kit line (the kit cuts what it writes); control characters never reach the report.
+        here = collections.Counter(clean(l.strip()) for l in text.splitlines() if len(l) <= 4000 and LINE.match(l.strip()))
         for line, n in here.items():
             best[line] = max(best[line], n)
     return best
