@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import re
+import signal
 import subprocess
 import tempfile
 import time
@@ -70,14 +71,17 @@ def ask(r, shell, cmd, env=None, tool="Bash"):
     argv = [shell, (r.package / ".uak" / "bin" / "guard").as_posix(), "bash", "claude"]
     start = time.monotonic()
     with open(src, "rb") as stdin:
+        got = subprocess.Popen(argv, stdin=stdin, cwd=folder(r), env=effective, stdout=subprocess.PIPE,
+                               stderr=subprocess.PIPE, start_new_session=not WINDOWS)
         try:
-            got = subprocess.run(argv, stdin=stdin, cwd=folder(r), env=effective, stdout=subprocess.PIPE,
-                                 stderr=subprocess.PIPE, timeout=20)
-        except subprocess.TimeoutExpired:
+            out, err = got.communicate(timeout=20)
+        except subprocess.TimeoutExpired:   # with its awk, which would go on alone
+            got.kill() if WINDOWS else os.killpg(got.pid, signal.SIGKILL)
+            got.communicate()
             return None, "", "no answer in 20 s", 20.0
     seconds = time.monotonic() - start
     src.unlink()
-    return got.returncode, got.stdout.decode("utf-8", "replace"), got.stderr.decode("utf-8", "replace"), seconds
+    return got.returncode, out.decode("utf-8", "replace"), err.decode("utf-8", "replace"), seconds
 
 
 def timed(r, shell, cmd, bound, env=None):
@@ -380,9 +384,75 @@ def the_words_in_turn_are_read_as_the_globs_read_them(r):
     return ", ".join(said) + skipped(r)
 
 
+REV = GIT + " rev-parse"
+STARTS, READS_KEY = "runs the wizard (setup.py)", "reads or copies the wizard reopen key"
+# Texts that name the wizard (api, setup, wiz) and stay in what wizard_mentioned reads: a here-document with no quote in
+# its delimiter, or one fed to a shell, and what was a square in its awk (an opening never closed, escapes, assignments,
+# setup.py again and again, one long word). (name, a command of about n bytes, asked while a wizard is live too)
+_OPEN = "cat > out.txt <<EOF" + NL
+WIZARD_TEXTS = [
+    ("a here-document", lambda n: _OPEN + fill("the api of the setup, and a wiz word" + NL, n) + NL + "EOF", True),
+    ("a here-document for a shell", lambda n: "bash -s <<'EOF'" + NL + fill("echo api setup wiz and some more words of a text" + NL, n) + NL + "EOF", True),
+    ("an opening never closed", lambda n: "echo api " + fill("$(" + REV + " git-dir ", n), True),
+    ("%hh", lambda n: "echo api " + fill("%41", n), False),
+    ("a backslash and xhh", lambda n: "echo api " + fill("\\x41", n), False),
+    ("assignments", lambda n: "echo api " + fill("a=1 ", n), False),
+    ("setup.py", lambda n: "echo api " + fill("py a/setup.py ", n), True),
+    ("one long word", lambda n: "echo api " + "a" * n, True),
+    ("one long text in quotes", lambda n: 'echo "api ' + fill("a b ", n) + '"', True),
+]
+# What the wizard's rules refuse, each after such a text, and laid over the edge of a piece (256 characters) of the awk.
+WIZARD_STARTS = ["python3 .uak/bin/lib/setup.py", "D=.uak/bin/lib; python3 $D/setup.py", "(D=.uak/bin/lib; python3 $D/setup.py)",
+                 "export D=.uak/bin/lib; python3 $D/setup.py", "python3 .uak/bin/lib/%73etup.py", "python3 .uak/bin/lib/%2573etup.py"]
+KEY = "/uak-wizard.key"
+WIZARD_READS = ["cat .git" + KEY, "cat $(%s --git-dir)%s" % (REV, KEY), "cat `%s --git-dir`%s" % (REV, KEY),
+                "cat $(%s --git-path uak-wizard.key)" % REV, "cat .%67it" + KEY, "cat $'.\\x67it'" + KEY,
+                "echo `%s x`; cat `%s --git-dir`%s" % (REV, REV, KEY), 'cat ".git"' + KEY, "bash -c 'cat .git%s'" % KEY,
+                "cat <<EOF" + NL + "$(cat .git%s)" % KEY + NL + "EOF"]
+
+
+def a_long_text_that_names_the_wizard_is_answered_in_time(r):
+    """9, 30 and 60 KB that name the wizard: allowed as on main, in at most 1 s more than the same text without the
+    words (30 KB while a wizard is live: in the hook's time); and what the wizard's rules refuse is refused after such a text, and at
+    every place around the edge of a piece."""
+    n, slow = 0, (0.0, "")
+    port = folder(r) / ".git" / "uak-wizard.port"
+    more = 5.0 if WINDOWS else 1.0
+    try:
+        for live in (False,) if WINDOWS else (False, True):
+            if live:
+                port.write_text("%d 41234\n" % os.getpid(), encoding="utf-8")
+            for shell, (size, many), name in shells(r):
+                for what, text, too in WIZARD_TEXTS[:3] if WINDOWS else WIZARD_TEXTS:
+                    for kb in (9, 30) if WINDOWS else (30,) if live else (9, 30, 60):
+                        cmd = text(kb * 1000)
+                        if (live and not too) or sent(cmd) > size or separators(cmd) > many:
+                            continue
+                        plain = cmd.replace("api", "apx").replace("setup", "setxp").replace("wiz", "wix").replace("%4", "x4")
+                        bound = AT_LIMIT if live else min(AT_LIMIT * 1.5, ask(r, shell, plain)[3] + more)
+                        rc, out, err, s = timed(r, shell, cmd, bound)
+                        n, slow = n + 1, max(slow, (s, "%s of %d KB, %s%s" % (what, kb, name, ", live" if live else "")))
+                        expect(rc == ALLOW and not out and not err and s <= bound,
+                               "%s of %d KB (%s, live %s): rc %s in %.2f s, want allowed in %.2f s %r" % (
+                                   what, kb, name, live, rc, s, bound, (out + err)[-300:]))
+                rows = [(c, READS_KEY if live else STARTS) for c in (WIZARD_READS if live else WIZARD_STARTS)]
+                long = WIZARD_TEXTS[0][1](30000) + NL
+                for i, (cmd, words) in enumerate(rows[:2] if WINDOWS else rows):
+                    pads = [long] + ["true " + "a" * k + "; " for k in range(256 - 7 - len(cmd) + i, 252, 11)]
+                    for pad in pads[:1] if WINDOWS else pads:
+                        rc, out, err, s = ask(r, shell, pad + cmd)
+                        n += 1
+                        expect(rc == BLOCK and words in err, "%r after %d characters (%s): rc %s %r" % (
+                            cmd, len(pad), name, rc, (out + err)[-300:]))
+    finally:
+        if port.exists():
+            port.unlink()
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
 MAIN_LS, MAIN_COMMIT, MAIN_4096, MAIN_4097 = 1, 6, 9, 9
 
-TESTS = [every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
+TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
          ordinary_here_documents_are_read_as_before, a_refused_command_after_a_long_text_is_still_refused,
          forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
