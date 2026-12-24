@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798073315
+Updated: 1798073351
 AVAILABLE: (57; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-488 UAK-489 UAK-491 UAK-330 
 CLAIMED: (32; last 12) ... UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-485 UAK-486 UAK-490 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-431 | CLAIMED | codex-mac | until 1798067496 (EXPIRED: release --expired --r
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798069078 | deadline abandoned/UAK-415.lease/1798068748 | ABANDONED | UAK-415 abandoned: lease expired 5 min ago; Claim kept, nothing released.
 - 1798069094 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-490 Paths: kit/.uak/bin/hook#start_kill_tree,#new:start_native_winpid, kit/.uak/bin/lib/status.sh#kit_lates
 - 1798069288 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-487 | Why: scope or criteria fixed before review
 - 1798069774 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-487 | Why: scope or criteria fixed before review
 - 1798070279 | allow | JoahanMorales | test change: UAK-490 | Why: test_hook_session_start_clones.py: a comment and the diagnostic probe change, no case changes; approved by the ma
+- 1798073351 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-486 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_node,#new:rm_gate_node_copy,#rm_link_dir,#rm_regenerate
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
