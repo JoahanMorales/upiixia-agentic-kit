@@ -690,7 +690,7 @@ rm_coord_mutate() {
   local lock="$TX/queue/merge-lock.md" until= current_base=
   RECORD=$(task_file); CLAIM=$(claim_file); mkdir -p "$TX/queue"
   case "$RM_ACTION" in
-    enqueue|lock|finalize|check)
+    enqueue|enqueue_lock|lock|finalize|check)
       # Merged by another agent while this one waited for the queue: done, not a human problem.
       # Why (Chilangatón): the owner's merge waited on "Queue busy" while an adopter merged PB-024; it then went
       # to the human queue as "Task without claim" and wrote "Humano: …" on the INTEGRATED record.
@@ -721,9 +721,22 @@ rm_coord_mutate() {
       fi;;
   esac
   case "$RM_ACTION" in
-    enqueue)
-      printf '%s\n' "ID: $ID" 'State: WAITING' "Owner: $AGENT" "Queued: $NOW" 'Reason: Waiting for queue' > "$TX/queue/$ID.md";;
-    lock)
+    enqueue|enqueue_lock|lock)
+      if [ "$RM_ACTION" != lock ]; then
+        printf '%s\n' "ID: $ID" 'State: WAITING' "Owner: $AGENT" "Queued: $NOW" 'Reason: Waiting for queue' > "$TX/queue/$ID.md"
+      fi
+      # A free queue: the entry and the lock in one commit (UAK-445: 270 claims commits for 83 merges). Not free (another
+      # task waits, or a lock that is not this identity's on this task, its lease over or not), or a lease or wait the gate
+      # refuses: the entry alone, and the gate takes the lock in a second step. RM_ACTION tells the gate which it was.
+      if [ "$RM_ACTION" = enqueue_lock ]; then
+        RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800)
+        case "$RM_LOCK_LEASE:$(rm_config Merge-Wait-Seconds 180)" in *[!0-9:]*|0:*|*:0) RM_ACTION=enqueue;; esac
+        [ ! -f "$lock" ] || { [ "$(field "$lock" Owner)" = "$AGENT" ] && [ "$(field "$lock" Task)" = "$ID" ]; } || RM_ACTION=enqueue
+        [ -z "$(grep -l '^State: WAITING' "$TX"/queue/*.md 2>/dev/null | grep -vF "/queue/$ID.md")" ] || RM_ACTION=enqueue
+        # The lease counts from now, not from the start of the merge; Queued keeps the start, also when the push is retried.
+        local NOW=${UAK_NOW:-$(date +%s)}
+      fi
+      [ "$RM_ACTION" != enqueue ] || return 0
       merge_tick_lock
       # Its own earlier lock on the same task (a merge that was interrupted, or retried from a new process) is taken
       # back. Why (Hacktoberfest): an agent held the lock for the full 30 min and its own retries could not reclaim
@@ -3262,15 +3275,18 @@ merge_run_gate() {
     esac
   fi
   RM_TOKEN="$(basename "$TXROOT")-$AGENT-$ID"; RM_HELD=no; RM_FINISHED=no
-  rm_coord_update enqueue; rc=$?
+  rm_coord_update enqueue_lock; rc=$?
   [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
+  # A push whose answer was lost may have landed with the lock in it: given back (nothing is written when it did not).
+  [ "$RM_ACTION:$rc" != enqueue_lock:3 ] || case "$RM_REASON" in 'Queue/base push '*) (rm_coord_update unlock) >/dev/null 2>&1 || :;; esac
   [ "$rc" -eq 0 ] || { say "MERGE_HUMAN $ID | $RM_REASON"; return 3; }
   RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800); RM_WAIT=$(rm_config Merge-Wait-Seconds 180)
   case "$RM_LOCK_LEASE:$RM_WAIT" in *[!0-9:]*|0:*|*:0) die 'Merge lease/wait must be positive seconds.';; esac
   wait_started=$(date +%s)
   while :; do
     clock_now
-    rm_coord_update lock; rc=$?
+    # The queue was free: the lock came with the entry (UAK-445).
+    if [ "$RM_ACTION" = enqueue_lock ]; then rc=0; else rm_coord_update lock; rc=$?; fi
     if [ "$rc" -eq 0 ]; then RM_HELD=yes; break; fi
     [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
     waited=$(($(date +%s) - wait_started))
