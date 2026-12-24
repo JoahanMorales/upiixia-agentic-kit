@@ -30,7 +30,7 @@ case "$UAK_T_WHICH" in
 esac
 if [ -n "$hit" ]; then
   case " $* " in *" key="*) echo "x key" >> "$UAK_T_LOG";; *) echo x >> "$UAK_T_LOG";; esac
-  if [ "$(($(wc -l < "$UAK_T_LOG")))" -eq "$UAK_T_AT" ]; then exit 2; fi
+  if [ "$(($(wc -l < "$UAK_T_LOG")))" -eq "$UAK_T_AT" ]; then exit "${UAK_T_RC:-2}"; fi
 fi
 exec "$UAK_T_REAL" "$@"
 '''
@@ -105,10 +105,10 @@ class Repo:
     def lib(self):
         return (self.r.package / ".uak/bin/lib").as_posix()
 
-    def gate(self, tool="", which="all", at=1, named="-"):
+    def gate(self, tool="", which="all", at=1, named="-", env=None):
         """(the code of the refusal or ok, everything it said)"""
         out = self.r.run([self.r.bash, "-c", GATE, "x", self.lib(), self.tx.as_posix(), self.wt.as_posix(), named,
-                          self.bins.as_posix(), tool, which, str(at)], cwd=self.wt, allowed=None)
+                          self.bins.as_posix(), tool, which, str(at)], cwd=self.wt, env=env, allowed=None, timeout=60)
         text = out.stdout
         return (text.split("GATE ", 1)[1].split("\n", 1)[0] if "GATE " in text else "(nothing)"), text + out.stderr
 
@@ -188,7 +188,7 @@ def every_call_of_every_program_counts(r):
     expect(got[1].count("WARN: tests/test_new.py: its new assertions only check that mocks were called") == 1, "Expected: the warning, once; got " + got[1][-600:])
     wrong, total = [], 0
     for tool in TOOLS:
-        for at in range(1, 60):
+        for at in range(1, 60, 5 if WINDOWS else 1):  # each start of a program is slow on Windows: one in five there
             code, text = x.gate(tool, "all", at, named="named")
             if x.calls() < at:
                 break
@@ -202,7 +202,8 @@ def every_call_of_every_program_counts(r):
                 continue  # it only cuts what is shown
             if code != UNREAD or tool not in text:
                 wrong.append("%s call %d: %s %s" % (tool, at, code, text[-200:]))
-    expect(total >= 15, "Expected: 15 calls or more to break; got %d" % total)
+    least = 8 if WINDOWS else 40
+    expect(total >= least, "Expected: %d calls or more to break; got %d" % (least, total))
     expect(not wrong, "Expected: tests-unread, naming the program, for each; got " + "; ".join(wrong))
     return "%d calls" % total
 
@@ -247,11 +248,15 @@ def a_reader_that_leaves_no_count_refuses(r):
     x = Repo(r, "silent", {})
     code, text = x.gate("silent")
     expect(code == UNREAD, "Expected: status 0 with no number in tf-read is unread; got " + text[-400:])
+    y = Repo(r, "mute", {"tests/test_a.py": SPEC})
+    y.write({"tests/test_a.py": WEAKER}, "weaken")
+    code, text = y.gate("git", "file", 1, env={"UAK_T_RC": "0"})
+    expect(code == UNREAD and y.calls() == 1, "Expected: a git that says nothing of a file it listed is unread; got %s %s" % (code, text[-400:]))
     for text in ("", "x\n", "1x\n"):
         (x.tx / "tf-read").write_text(text, encoding="utf-8")
         code, _ = x.gate("silent")
         expect(code == UNREAD, "Expected: tf-read %r is no number; got %s" % (text, code))
-    return "4 answers"
+    return "5 answers"
 
 
 NAMES = ["tests/test_plain.py", "tests/test_ñandú.py", "tests/a space.py", "tests/ lead.py", "src/[a].test.js", "src/a.test.js"]
@@ -332,6 +337,8 @@ def a_tests_line_that_cannot_be_read_refuses(r):
     for at in (2, 3):
         code, text = x.gate("awk", "tests", at, named="not_there")
         expect(code in (UNREAD, MISSING), "Expected: awk failed on reading %d of the Tests: line: a refusal; got %s %s" % (at, code, text[-400:]))
+    if WINDOWS:
+        return "3 readings alone; done skipped: a whole project is slow there, and the gate is the same shell"
     f = task(r, "tests-line-done", {"tests/test_a.py": SPEC}, {"docs/a.md": "a\n"}, named="not_there")
     wrong = []
     for at in range(1, 5):
@@ -351,11 +358,12 @@ def a_finding_that_cannot_be_written_is_unread(r):
             ("a weakened test", {"tests/test_a.py": SPEC}, {"tests/test_a.py": WEAKER}),
             ("a skip", {}, {"tests/test_a.py": "@pytest.mark.skip\n" + SPEC}),
             ("a warning", {}, {"tests/test_a.py": mock}),
-            ("a test taken out of the run", {"pytest.ini": "[pytest]\n"}, {"pytest.ini": "[pytest]\naddopts = --deselect a\n"}))):
+            ("a test taken out of the run", {"pytest.ini": "[pytest]\n"}, {"pytest.ini": "[pytest]\naddopts = --deselect a\n"}))[:2 if WINDOWS else 5]):
         x = Repo(r, "unwritten-%d" % n, base)
         for rel in [k for k, v in branch.items() if v is None]:
             x.g("rm", "-q", rel)
-        x.write({k: v for k, v in branch.items() if v is not None}, what)
+        # The last file has nothing to say: the end of the reading alone does not tell.
+        x.write(dict({k: v for k, v in branch.items() if v is not None}, **{"tests/test_z.py": "import os\n"}), what)
         rc, lines = x.reader("tf_findings", x.tx.as_posix())
         expect(rc == 0 and len(lines) == 1, "Expected: %s: one finding; got rc %d %r" % (what, rc, lines))
         for end in ends:
@@ -368,7 +376,7 @@ def a_finding_that_cannot_be_written_is_unread(r):
                 if rc == 0 or not any(y.startswith("UNREAD: ") for y in lines):
                     wrong.append("a missing name, output %s: rc %d %r" % (end, rc, lines))
     expect(not wrong, "Expected: a failure that says so for each; got " + "; ".join(wrong))
-    return "5 findings and a name, %d outputs" % len(ends)
+    return "%d findings and a name, %d outputs" % (n + 1, len(ends))
 
 
 SWIFT = "import Testing\n\n@Test\nfunc adds() {\n  let a = 1\n}\n"
@@ -378,6 +386,15 @@ def git_is_asked_for_plain_text(r):
     """No setting, attribute or external diff tool changes what is read. A file that is binary by its content has no lines, as before."""
     base = {"tests/test_a.py": SPEC, "tests/b.swift": SWIFT, "pytest.ini": "[pytest]\n", "tests/img.png": "\x89PNG\0\n assert 1\n"}
     x = Repo(r, "plain", base)
+
+    def submodule(commit_id):  # a submodule in the folder of tests: one more file read, whatever the settings of submodules
+        (x.wt / "tests/sub").mkdir(exist_ok=True)
+        x.g("update-index", "--add", "--cacheinfo", "160000,%s,tests/sub" % commit_id)
+        x.g("commit", "-q", "-m", "submodule")
+
+    submodule("1" * 40)
+    x.g("update-ref", "refs/remotes/origin/main", "HEAD")
+    submodule("2" * 40)
     x.write({"tests/test_a.py": WEAKER + "\n\ndef test_wanted():\n    assert 1\n", "tests/b.swift": SWIFT.replace("adds()", "adds(x: Int)"),
              "pytest.ini": "[pytest]\naddopts = --deselect a\n", "tests/img.png": "\x89PNG\0\n x\n", "tests/empty.py": ""}, "weaken")
     names = "wanted, not_there"
@@ -386,16 +403,16 @@ def git_is_asked_for_plain_text(r):
     tool.chmod(0o755)
     cmd = tool.as_posix()
     want = x.reader("tf_findings", x.tx.as_posix()), x.count(), x.reader("tf_missing_names", names)
-    expect(want[0][0] == 0 and len(want[0][1]) == 3 and want[1] == "4" and want[2] == (0, ["not_there"]),
-           "Expected: three findings in 4 test files and one missing name; got %r" % (want,))
+    expect(want[0][0] == 0 and len(want[0][1]) == 3 and want[1] == "5" and want[2] == (0, ["not_there"]),
+           "Expected: three findings in 5 test files and one missing name; got %r" % (want,))
     attributes, wrong = x.wt / ".git/info/attributes", []
     rows = [([(k, "always")], "", {}) for k in ("color.ui", "color.diff")]
     rows += [([], "* %s\n" % a, {}) for a in ("-diff", "binary")]
     rows += [([("diff.t.%s" % k, v)], "* diff=t\n", {}) for k, v in (("textconv", cmd), ("command", cmd), ("binary", "true"))]
     rows += [([(k, v)], "", {}) for k, v in (("diff.external", cmd), ("diff.noprefix", "true"), ("diff.mnemonicPrefix", "true"),
-             ("diff.interHunkContext", "9"), ("diff.suppressBlankEmpty", "true"), ("diff.relative", "true"), ("core.bigFileThreshold", "1"))]
+             ("diff.interHunkContext", "9"), ("diff.suppressBlankEmpty", "true"), ("diff.relative", "true"), ("diff.submodule", "log"), ("diff.ignoreSubmodules", "all"), ("core.bigFileThreshold", "1"))]
     rows += [([], "", {"GIT_EXTERNAL_DIFF": cmd}), ([], "", {"GIT_DIFF_OPTS": "-u0"}), ([], "", {"GIT_DIFF_OPTS": "--unified=9"})]
-    for config, attr, env in rows:
+    for config, attr, env in rows[::4] if WINDOWS else rows:  # the settings are Git's, the same on every system
         for key, value in config:
             x.g("config", key, value)
         attributes.write_text(attr, encoding="utf-8")
@@ -406,7 +423,7 @@ def git_is_asked_for_plain_text(r):
             x.g("config", "--unset", key)
     attributes.write_text("", encoding="utf-8")
     expect(not wrong, "Expected: the same answer under each; got " + "; ".join(wrong))
-    return "%d settings" % len(rows)
+    return "%d settings" % len(rows[::4] if WINDOWS else rows)
 
 
 def a_test_that_becomes_a_link_is_read(r):

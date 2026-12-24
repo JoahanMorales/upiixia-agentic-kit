@@ -93,8 +93,8 @@ tf_findings() {
     tool=git
     for text in '' --text; do
       [ -n "$text" ] || [ "$st" != T ] || continue
-      GIT_DIFF_OPTS= git -C "$wt" --literal-pathspecs -c core.quotePath=false -c diff.suppressBlankEmpty=false diff $plain \
-        --inter-hunk-context=0 --full-index $text "$ctx" "$range" -- "$f" 2>/dev/null > "$tmp/tf-diff" || { tool=; break; }
+      GIT_DIFF_OPTS= git -C "$wt" --literal-pathspecs -c core.quotePath=false diff $plain --full-index \
+        $text "$ctx" "$range" -- "$f" 2>/dev/null > "$tmp/tf-diff" || { tool=; break; }
       ids= hunk= bin= seen=
       while IFS= read -r line; do
         case "$line" in
