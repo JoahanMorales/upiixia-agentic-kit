@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798108334
+Updated: 1798108344
 AVAILABLE: (50; last 12) ... UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 UAK-403 UAK-485 
 CLAIMED: UAK-470 UAK-472 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-428 | REVIEW | codex-mac | until 1798193804
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798094565 | UAK-454 | Keep the one-interval expiry. Restrict reviewer activity to two and a half intervals. | Why: The focused checks cover the task contract. Fable asked to put
 - 1798104822 | UAK-403 | Release this reservation as requested in #2314. Keep the published branch and local worktree. | Why: The allowed block cannot shorten existing text and the
 - 1798105478 | UAK-470 | Release for the amendment per #2341 and #2346, retaining the PR, branch and tests. | Why: The original publish instructions can include staged work or loca
 - 1798108245 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-485 Paths: kit/.uak/bin/guard#wizard_mentioned,#check_bash,#new:guard_read_bound, kit/.uak/docs/WHY.md#new:
 - 1798108256 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-470 | Why: scope or criteria fixed before review
+- 1798108344 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-470 Paths: kit/.uak/bin/start, kit/.uak/bin/lib/adopt.sh, kit/.uak/bin/lib/workspace.js, kit/.uak/tests/tes
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
