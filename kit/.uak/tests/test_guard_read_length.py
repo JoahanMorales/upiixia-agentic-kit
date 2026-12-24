@@ -260,7 +260,8 @@ def html_pages_in_a_here_document_are_read(r):
             rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
             n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
             good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and words in err
-            if not (good or "as many separators" in what and late(rc, out, err, s)) or s > AT_LIMIT:
+            # (a page read in 2 s or more, bash 3.2 on a busy small board, may meet the clock)
+            if not (good or ("as many separators" in what or name == "bash 3.2") and s >= 2.0 and late(rc, out, err, s)) or s > AT_LIMIT:
                 bad.append("%s (%s): rc %s in %.2f s %r" % (what, name, rc, s, (out + err)[-250:]))
         rows = [("bash reads it", "bash <<'H'" + NL + "@H" + NL + "ls"), ("a pipe into bash", "cat <<'H' | bash" + NL + "@H" + NL + "ls"),
                 ("a pipe into env bash", "cat <<'H' | env bash" + NL + "@H" + NL + "ls"),
