@@ -3477,3 +3477,17 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** None
 - **Verify:** `python3 kit/.uak/tests/test_setup_guide.py`
 - **Next step:** the `page.click("#close-wizard")` of the flow
+
+## UAK-426 · flow_has_the_ten_screens waits for the close button to be ready, and says what it saw when it is not
+
+- **Type:** test
+- **Priority:** P2
+- **Estimate:** 2 h
+- **Depends on:** None
+- **Paths:** kit/.uak/tests/test_setup_guide.py#flow_has_the_ten_screens, kit/.uak/tests/timings/test_setup_guide.txt, kit/.uak/tests/test_setup_guide.py#measured
+- **Reads:** kit/.uak/bin/lib/setup.py, pages/
+- **Test-First:** no (a flake: the cause is found first)
+- **Acceptance:** what was seen (follow-up 89; read on main 0349420e1 on 2026-12-15): one timeout on Linux CI, run 47505373391: `#close-wizard` stays disabled while `/api/close` is awaited, and the case clicks it (line 236), after: the case waits, within a bound of 30 s, until the button is enabled, and on a timeout prints the button's state and the last answer of `/api/close`; if the page keeps the button disabled after `/api/close` answered, that is a bug of the page, named in the hand-in for its own task, the hand-in shows 20 runs in a row green on Linux
+- **Tests:** None
+- **Verify:** `python3 kit/.uak/tests/test_setup_guide.py`
+- **Next step:** the `page.click("#close-wizard")` of the flow

@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798125099
+Updated: 1798125154
 AVAILABLE: (40; last 12) ... UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-413 UAK-426 
 BLOCKED: -
@@ -31,11 +31,11 @@ UAK-494 | REVIEW | kit-a148 | until 1798208559
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798124005 | extend UAK-464 | kit-a149 | +kit/.uak/tests/test_region_claims.py | Why: three lines that repeat the old sentence
 - 1798124919 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-421 | Why: scope or criteria fixed before review
 - 1798124928 | allow | JoahanMorales | test change: UAK-425 | Why: test_ci_shards.py, the case smoke_runs_only_its_shard only: the same condition (exit 0 and PACKAGE_PASS) with a m
 - 1798125047 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-425 UAK-426 Paths: kit/.uak/tests/test_setup_guide.py#flow_has_the_ten_screens, kit/.uak/tests/timings/test
 - 1798125055 | allow | JoahanMorales | test change: UAK-426 | Why: test_setup_guide.py, only the wait before the click on Close: the case waits until no check runs and says what it
+- 1798125154 | extend UAK-426 | kit-a155 | +kit/.uak/tests/test_setup_guide.py#measured | Why: the wait before Close lives in the function that takes the measures
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
