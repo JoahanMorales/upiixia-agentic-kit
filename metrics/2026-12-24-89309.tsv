@@ -1,4 +1,5 @@
 # ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
+# ledger: epoch, command, task, exit, code, ms, agent, harness (exit - = ended in an exec; #sum rows = older lines, counted)
 1798066143	heartbeat	UAK-484	75	contention	311000	codex-mac	codex
 1798066454	heartbeat	UAK-415	75	contention	315000	codex-mac	codex
 1798066770	heartbeat	UAK-394	0	-	165000	codex-mac	codex
@@ -7,3 +8,6 @@
 1798066949	heartbeat	UAK-463	0	-	7000	codex-mac	codex
 1798067056	next	-	0	-	1600000	codex-mac	codex
 1798068657	inbox	-	0	-	312000	codex-mac	codex
+1798082823	lint	-	0	-	0	kit-lint	codex
+1798081556	msg	-	0	-	1277000	codex-mac	codex
+1798083774	lint	-	0	-	1000	kit-lint	codex
