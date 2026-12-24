@@ -68,6 +68,23 @@ def no_live_agent_means_all(r):
     return "40 min stale, immediate broadcast, no duplicate"
 
 
+def an_excluded_reviewer_is_not_absent(r):
+    for mode in ("decline", "expire"):
+        f = fixture(r, "excluded-" + mode, count=1)
+        first_offer(f, ("agent-2",), OFFERED - 1)
+        if mode == "decline":
+            actor(f, "agent-2", "review", "HACK-001", "--decline", now=OFFERED + 30)
+            reason = "agent-2 declined it"
+        else:
+            seen(f, "agent-2", OFFERED + 120)
+            f.hack(0, "tick", now=OFFERED + 900)
+            reason = "nobody started it"
+        lines = reviews(f)
+        expect(len(lines) == 2 and "| scheduler | all |" in lines[-1] and reason in lines[-1]
+               and "no agent seen" not in lines[-1], "%s: the reviewer was seen: %s" % (mode, lines[-1]))
+    return "one recent reviewer, immediate decline and expired offer"
+
+
 def the_default_cutoff_is_inclusive(r):
     f = fixture(r, "cutoff", count=1)
     first_offer(f, ("agent-2", "agent-3", "agent-4", "agent-5"), OFFERED - 1)
@@ -86,7 +103,8 @@ def the_default_cutoff_is_inclusive(r):
     return "2,249 s and 2,250 s included, 2,251 s excluded"
 
 
-TESTS = [a_reoffer_goes_to_a_live_agent, no_live_agent_means_all, the_default_cutoff_is_inclusive]
+TESTS = [a_reoffer_goes_to_a_live_agent, no_live_agent_means_all, the_default_cutoff_is_inclusive,
+         an_excluded_reviewer_is_not_absent]
 
 
 def main():

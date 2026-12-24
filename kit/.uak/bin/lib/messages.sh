@@ -220,9 +220,19 @@ msg_reoffer_reviews() {
         awk -v now="$NOW" -v window="$window" '$1 != "S" || now - $3 <= window' "$MSG_SEEN_CACHE" > "$live"
       fi
       reviewer=$(MSG_SEEN_CACHE="$live" MSG_PICK_EXCLUDE="$offered" msg_pick_reviewer "$owner" "$id")
-      if [ -z "$reviewer" ]; then
-        note="no agent seen in $((window / 60)) min"
-        [ "$((window % 60))" -eq 0 ] || note="$note $((window % 60)) s"
+      # A recent agent may already have had the offer or be ineligible. Keep an explicit decline,
+      # and report inactivity only when no other agent appeared in the filtered presence data.
+      if [ -z "$reviewer" ] && [ "${MSG_DECLINED:-}" != "$id $who" ]; then
+        if awk -v owner="$owner" '
+          $1 == "H" { human[$2] = 1 }
+          $1 == "S" && $2 != owner && $2 != "scheduler" && $2 != "github" { seen[$2] = 1 }
+          END { for (agent in seen) if (!(agent in human)) exit 0; exit 1 }
+        ' "$live"; then
+          note="nobody started it"
+        else
+          note="no agent seen in $((window / 60)) min"
+          [ "$((window % 60))" -eq 0 ] || note="$note $((window % 60)) s"
+        fi
       fi
     fi
     if [ -n "$reviewer" ]; then
