@@ -191,7 +191,7 @@ if [ -e .uak/ADOPTED ] || [ -L .uak/ADOPTED ]; then
     else
       push_pr="Merge the commit from $cur into $base."
     fi
-    push_pr="$push_pr Use Git 2.26 or later. Older versions reject --pathspec-from-file without committing or pushing."
+    push_pr="$push_pr Use Git 2.25 or later. Older versions reject --pathspec-from-file without committing or pushing."
   fi
 else
   push_cmd="git add -A && git commit -m 'chore: uak setup' && git push -u $remote HEAD:$base"

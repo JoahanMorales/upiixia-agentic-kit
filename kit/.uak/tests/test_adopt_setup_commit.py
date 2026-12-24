@@ -320,6 +320,8 @@ def publication(p, d, *, branch=False):
         out = p.start(d, *args)
         expect(any(s == "         " + line or s.endswith("Publish the kit  ->  " + line)
                    for s in out.splitlines()), "missing scoped command: " + out[-1100:])
+        expect("Git 2.25" in out and "without committing or pushing" in out,
+               "explain what happens on Git without pathspec files")
         if branch:
             expect("git push" not in out and re.search(r"merge[^\n]*\bmain\b", out, re.I),
                    "a side branch needs a merge instruction and no push: " + out[-900:])
