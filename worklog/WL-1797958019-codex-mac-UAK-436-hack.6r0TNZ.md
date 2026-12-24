@@ -20,3 +20,4 @@
 - 1798091200 | CLAIMED | codex-mac | heartbeat; lease until 1798105600 | Harness: codex | Model: gpt-6.3-astra
 - 1798104176 | CLAIMED | codex-mac | heartbeat; lease until 1798118576 | Harness: codex | Model: gpt-6.3-astra
 - 1798105856 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/380; evidence: macOS, Python 3.12 at ba3dd9c9c4d74fea62d454abf01b68bee682461c. The CLI documentation tests, JSON flag suite and inbox documentation regression passed. kit_lint passed. GitHub Actions runs the full suites.; reviewer: -; reads changed: kit/.uak/bin/uak by UAK-387 (kit-a112) | Harness: codex | Model: gpt-6.3-astra
+- 1798112832 | REVIEW | kit-r1 | review; approve; SHA ba3dd9c9c4d74fea62d454abf01b68bee682461c; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
