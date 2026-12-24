@@ -1002,9 +1002,11 @@ def env_that_runs_a_command_passes(r):
 
 def checking_that_a_variable_is_set_passes(r):
     """The way out the refusals name, its other spellings, and a secret passed to a program (a pipe, a file, a header):
-    allowed, as without the rule; and a command the rule does not read starts no more processes than without it."""
+    allowed, as without the rule; and a command the rule does not read starts no more processes than without it (each
+    side the highest of up to three measures: a trace can lose a process, UAK-479; one more in every measure fails)."""
     n = passed(r, "checks", CHECKS) + passed(r, "r4-counted", _R4_COUNTED_ROWS, paths=_R4)
     sys.path.insert(0, str(HERE))
+    from test_gate_scope import highest_counts
     from test_v592 import bash_payload, bash_major, processes
     counted = []
     if bash_major(r) >= 4:
@@ -1012,14 +1014,18 @@ def checking_that_a_variable_is_set_passes(r):
         w = guard_copy(r, "t377-cost-without", without=True)
         d = repo(r, "t377-cost-repo")
         body = NL.join("\tv_%d = \"x\" && git log -%d 'a b'" % (i, i) for i in range(300))
+        def measure(guard, cmd, path):
+            count, out = processes(r, d, [guard.as_posix(), "bash", "claude"], bash_payload(cmd), env=PATHS[path])
+            expect(out.returncode == 0, "%r (%s) with %s: rc %d" % (cmd[:40], path, guard.name, out.returncode))
+            return count, out
         for cmd in ("ls -la src", "git status", 'git commit -m "fix: the parser keeps the last line"',
                     "cat > big.txt <<EOF" + NL + body + NL + "EOF", "echo \"a b\" 'c' " + B + "x"):
             for path in ROW_PATHS:
-                a, out = processes(r, d, [g.as_posix(), "bash", "claude"], bash_payload(cmd), env=PATHS[path])
-                b, out2 = processes(r, d, [w.as_posix(), "bash", "claude"], bash_payload(cmd), env=PATHS[path])
-                expect(out.returncode == 0 and a == b, "%r (%s): %d processes, %d without the rule" % (cmd[:40], path, a, b))
+                (a, _), (b, _) = highest_counts(measure(g, cmd, path), lambda: measure(g, cmd, path),
+                                                measure(w, cmd, path), lambda: measure(w, cmd, path))
+                expect(a <= b, "%r (%s): %d processes, %d without the rule" % (cmd[:40], path, a, b))
                 counted.append(a)
-    return "%d answers; processes %r (as without the rule)" % (n, counted)
+    return "%d answers; processes %r (no more than without the rule)" % (n, counted)
 
 
 TESTS = [environment_dumps_are_refused, a_secret_named_variable_is_refused, env_that_runs_a_command_passes,
