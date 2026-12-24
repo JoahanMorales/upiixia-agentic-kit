@@ -732,3 +732,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798128651 | deadline lease/UAK-412/1798127407 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798128651 | deadline abandoned/UAK-494.rejected/1798123357 | ABANDONED | UAK-494 abandoned: owner kit-a148 not seen for 108 min; Claim kept, nothing released.
 - 1798128651 | deadline abandoned/UAK-412.lease/1798127407 | ABANDONED | UAK-412 abandoned: lease expired 20 min ago; Claim kept, nothing released.
+- 1798137966 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-437 Paths: .github/pull_request_template.md, AGENTS.md#new:block:generated-pages → .github/pull_request_template.md, AGENTS.md; | Why: scope or criteria fixed before review
