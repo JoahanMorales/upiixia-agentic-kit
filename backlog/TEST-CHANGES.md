@@ -72,3 +72,4 @@ Append-only. Format: - ID | epoch | human | reason. Why: a test is a spec; chang
 - UAK-423 | 1798084915 | JoahanMorales | test_region_claims.py only: the right end of each function, and one refusal that came from the defect
 - UAK-485 | 1798084921 | JoahanMorales | test_guard_ai_trailer_words.py, test_guard_environment_dump.py and test_guard_credential_paths.py only (commit 00dd5c67c): the new length limit
 - UAK-489 | 1798084930 | JoahanMorales | test_done_base_ref.py only (commit 2fcf2574f): the expected code is tests-unread
+- UAK-470 | 1798108369 | JoahanMorales | test_adopt_takes_over_nothing.py, two fixtures only and no assertion: the project's .gitignore is committed, and the edited skill is committed before the update, because the patch no longer carries bytes of files Git does not track; decided 2026-12-24 under the maintainer's standing delegation
