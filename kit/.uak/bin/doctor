@@ -434,6 +434,11 @@ if [ -n "$py38" ] && [ -n "$mode_ok" ]; then
 $sres
 EOF
 fi
+# uak-region:begin cursor-attribution
+if [ -d .cursor ]; then
+  warn "With Attribution on, Cursor can add a co-author line to local agent commits. The kit refuses those commits. Ask the human to turn off commit trailers in their Cursor client (in the editor, Settings > Source Control > Attribution)."
+fi
+# uak-region:end cursor-attribution
 # The design chain: skills and steps that run on Python 3.8+, and capture screens with Playwright. Why (v6.7.0, 2026-11-21):
 # "design pick fails on python 3.9 … design shoot needs playwright not preinstalled". A project without the chain hears nothing.
 if [ -f .uak/bin/design ] && [ -f .uak/bin/lib/design_round.py ] && { [ -d .claude/skills/product-ui ] || [ -d .claude/skills/frontend-design ]; }; then
