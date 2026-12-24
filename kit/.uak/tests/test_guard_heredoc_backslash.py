@@ -109,6 +109,8 @@ def shapes():
         ("CRLF", "cat > p <<'EOF'\r\nhello " + B + "\r\nEOF\r\n@"),
         ("CRLF, no backslash", "cat > p <<'EOF'\r\nhello\r\nEOF\r\n@"),
         ("CRLF but the last line", "cat > p <<'EOF'\r\nhello " + B + "\nEOF\r\n@"),
+        ("joined in an unquoted body, then an opening in it",
+         "cat > p <<EOF\nhello " + B + "\nEOF\ncat <<'Z'\nEOF\n@"),
         ("an opening inside an unquoted body", "cat > p <<EOF\ncat <<'X'\nEOF\n@"),
         ("CRLF, a line without CR does not end", "cat > p <<'EOF'\r\nhello\nEOF\ncat <<'Z'\nEOF\r\n@"),
         ("a body with no end", "cat > p <<'EOF'\n" + e + "EOFX\n@"),
@@ -151,6 +153,8 @@ def a_command_after_a_body_ending_in_a_backslash_is_read(r):
     for name, text in shapes():
         if name.startswith(("$", "<< in", "CRLF, no", "partly", "two on", "<<- and tabs")):
             rows += [("%s, then %s" % (name, c[:10]), text.replace("@", c), "block") for c in own]
+    # Linux bash finds no end here (EOF and EOF with a CR); Git Bash may drop the CR, so the guard reads on.
+    rows.append(("CRLF, words after the delimiter", "cat <<'EOF' > p\r\nhello\r\nEOF\r\n" + FORCE, "block"))
     # A body that a shell reads, with a here-document of its own.
     rows.append(("inside a body a shell reads", "bash <<'OUT'\n" + e + FORCE + "\nOUT\n", "block"))
     return "%d answers, bash runs %d of the shapes" % (rows_answer(r, d, rows), ran)
