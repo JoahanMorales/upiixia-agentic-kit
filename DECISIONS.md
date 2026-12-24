@@ -721,3 +721,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798119390 | deadline abandoned/UAK-485.rejected/1798118784 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 95 min; Claim kept, nothing released.
 - 1798119544 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 | Why: scope or criteria fixed before review
 - 1798119552 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-413 | Why: scope or criteria fixed before review
+- 1798122969 | extend UAK-426 | kit-a155 | +kit/.uak/tests/test_setup_guide.py#measured | Why: the click on #close-wizard that times out is in measured(), which flow_has_the_ten_screens calls
