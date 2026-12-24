@@ -48,7 +48,8 @@ def env_split_and_substituted_programs_are_refused(r):
         "git${IFS}config${IFS}" + KEY + "${IFS}" + OFF,
         "git$IFS-c$IFS" + ONE + " commit -m a",
         "git${IFS:0:1}config " + SET,
-        "git config core.hooks$(echo P)ath x",   # refused on main too
+        "git config core.hooks$(echo P)ath x",
+        "git -c core.hooks$(echo P)ath=x commit -m a",   # refused on main too
     ]
     rows = refused(cmds) + [(c, "allow") for c in [
         "env -S git\\ status",
@@ -136,6 +137,7 @@ def a_piped_read_passes(r):
         "echo 'config " + SET + "' | xargs $G; git status",
         "git config " + KEY + " | xargs echo; echo " + SET + " | xargs git config",
         "git config " + SET + " | xargs echo",
+        "git config " + KEY + " .githooks | xargs echo",
         "git config --unset " + KEY + " | xargs echo",
         "git config " + KEY + " | xargs sh -c",
         "git config " + KEY + " | xargs env",
