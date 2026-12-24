@@ -222,6 +222,11 @@ def a_fetch_in_time_installs_as_before(r):
     expect(code == 0 and SAID % 8 in text.splitlines(), "the update says it (%s): %s" % (code, text[-900:]))
     for base in BASES:
         expect((d / base / NAME / "SKILL.md").is_file() and (d / base / NAME / "references/a.md").is_file(), base + " still has the skill")
+    # A fetch that ends in time and fails keeps its own sentence.
+    refuses, _ = stand_in(r, "refuses", "exit 1")
+    env, _ = environ(r, row(url, commit, tree), "refuses", None, refuses)
+    code, text = install(r, repo(r, "refuses"), env)
+    expect(code == 0 and "not installed: could not fetch %s at %s (offline or refused); landings" % (url, commit[:7]) in text, "refused (%s): %s" % (code, text[-600:]))
     return "installed, and kept by an update that is cut"
 
 
