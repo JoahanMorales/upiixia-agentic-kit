@@ -6,7 +6,7 @@
 - Why: This excludes imported history and retains the merge itself without a network round trip. Summary format unchanged.
 - Failing: No focused failure after implementation. Full package smoke pending, timings provisional until CI.
 - Commands: python3 kit/.uak/tests/test_progress_own_commits.py and python3 scripts/kit_lint.py passed. Checked scope, staged scan, commit and push hooks.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/381; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797968793 | CLAIMED | codex-mac | claim; next: Reproduce the progress count after merging a base with five new commits, then fix the count.; lessons shown #27,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -19,3 +19,4 @@
 - 1798104262 | CLAIMED | codex-mac | heartbeat; lease until 1798118662 | Harness: codex | Model: gpt-6.3-astra
 - 1798105921 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/381; evidence: macOS, Python 3.12 at 0a548fd53c90bc6ca7375167c0734e36dadacb5e. The progress cases and the v51 session-trace regression passed. kit_lint passed. GitHub Actions runs the full suites. · red at ef116cd: FAIL progress_ignores_base_commits (Expected: Progress: 3 commit(s) since the claim · last: c7fb764 Merge base ( for or; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798109849 | REVIEW | kit-r1 | review; approve; SHA 0a548fd53c90bc6ca7375167c0734e36dadacb5e; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123661 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/381; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-455 on main: the first commit with this tip is another task's merge and none names UAK-455 | Harness: unknown | Model: unknown
