@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """UAK-464: a region kind the plan misspells is said as a misspelling, with the kinds this uak knows.
 Why (2026-12-16): `PATH#region:titulo` was refused with "the plan needs a newer uak: update the kit". No uak has that kind,
-so an orchestrator went looking for an update. Read here: what `uak plan FILE --check` prints. Real Git, a local bare remote."""
+so an orchestrator went looking for an update. The entry is shown without its control characters.
+Read here: what `uak plan FILE --check` prints. Real Git, a local bare remote."""
 import argparse
 import tempfile
 from pathlib import Path
@@ -24,8 +25,9 @@ def check(f, entry):
     return out.returncode, out.stdout + out.stderr
 
 
-def an_unknown_kind_lists_the_known_ones(r):
-    f = r.fixture("region-kind", count=1)
+def project(r, name):
+    """A project with the two files the plans of this test name."""
+    f = r.fixture(name, count=1)
     config(f, Plan_Channel="claims")
     for name, text in FILES.items():
         (f.seed / name).parent.mkdir(parents=True, exist_ok=True)
@@ -33,6 +35,11 @@ def an_unknown_kind_lists_the_known_ones(r):
     r.g(f.seed, "add", *FILES)
     r.g(f.seed, "commit", "-m", "files the plan names")
     r.g(f.seed, "push", "origin", "main")
+    return f
+
+
+def an_unknown_kind_lists_the_known_ones(r):
+    f = project(r, "region-kind")
     for entry, kind in (("app/core.py#region:x", "region:"), ("app/core.py#func:alpha", "func:"), ("notes.md#rows:claim", "rows:")):
         code, text = check(f, entry)
         expect(code != 0 and "%s: the region kind %s %s" % (entry, kind, KINDS) in text, "%s: %s %s" % (entry, code, text[-900:]))
@@ -45,7 +52,32 @@ def an_unknown_kind_lists_the_known_ones(r):
     return "3 unknown kinds refused, %d known forms taken" % len(known)
 
 
-TESTS = [an_unknown_kind_lists_the_known_ones]
+def a_refused_entry_is_shown_without_its_control_characters(r):
+    """The terminal gets no escape sequence from a plan: each refusal of normalize_paths that repeats the entry, one by one."""
+    f = project(r, "region-escape")
+    esc, shown = "\033[31m", "?[31m"
+    cases = (  # (the entry, what the refusal starts with, a piece of its reason)
+        ("app/core.py#region:" + esc, "app/core.py#region:" + shown + ": the region kind region: ", KINDS),
+        ("app/" + esc + ".py#region:x", "app/" + shown + ".py#region:x: the region kind region: ", KINDS),
+        ("#al" + esc + "pha", "#al" + shown + "pha names no file", "write it after one"),
+        ("app/" + esc + ".py#KE.YS:item:x", "app/" + shown + ".py#KE.YS:item:x: ", "hold the whole list (app/" + shown + ".py#KE.YS)"),
+        ("app/" + esc + ".py#KEYS:item:a$b", "app/" + shown + ".py#KEYS:item:a$b: ", "is claimed whole (app/" + shown + ".py#KEYS)"),
+        ("app/core.py#KEYS:item:" + esc + "a\u200b", "app/core.py#KEYS:item:" + shown + "a", "U+200B"),
+        ("notes.md#row:" + esc + "a\u200b", "notes.md#row:" + shown + "a", "U+200B"),
+        ("notes.md#row:" + esc, "notes.md#row:" + shown + ": a row KEY", "claimed with the whole file"),
+        ("app/{a,b" + esc + "}.py#alpha", "app/{a,b" + shown + "}.py#alpha: ", "names one file, not a pattern"),
+        ("app/*" + esc + ".py#alpha", "app/*" + shown + ".py#alpha: ", "names one file, not a pattern"),
+        ("app/a\\#b.py#region:x", "app/a\\#b.py#region:x: the region kind region: ", KINDS),
+    )
+    for entry, start, why in cases:
+        code, text = check(f, entry)
+        expect(code != 0 and start in text and why in text, "%r: %s %r" % (entry, code, text[-900:]))
+        raw = sorted({c for c in text if ord(c) < 32 and c not in "\t\r\n"})
+        expect(not raw, "%r sends %r to the terminal: %r" % (entry, raw, text[-900:]))
+    return "%d refusals, none with a control character" % len(cases)
+
+
+TESTS = [an_unknown_kind_lists_the_known_ones, a_refused_entry_is_shown_without_its_control_characters]
 
 
 def main():
