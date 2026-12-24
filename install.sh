@@ -723,21 +723,23 @@ box_is_off() {
   case "$said" in "BB: off "*) return 0;; esac
   return 1
 }
-# --no-blackbox: the value of the line bin/bb reads (lib/config.sh uak_cfg_scan: the first `Blackbox:`, bold, bullets,
-# backticks and CRLF allowed, all of the line is the value) becomes off; with no such line one is added at the end. The
+# --no-blackbox: the value of the line bin/bb reads (found by its reader, uak_cfg_scan: the first `Blackbox:`, bold,
+# bullets, backticks and CRLF allowed, all of the line is the value) becomes off; with no such line one is added at the end. The
 # file is the person's: every other byte stays, and one that cannot be changed safely (read-only, a link, NUL bytes as
 # in UTF-16) is left alone. Why (UAK-472): only the exact line `Blackbox: on` was changed, and the box stayed on.
 box_turn_off() {
   local f="$target/.uak/PROJECT.md"
   [ -f "$f" ] && [ ! -L "$f" ] || return 1
   LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || return 1
+  . "$kit/.uak/bin/lib/config.sh"
   (
     LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no
     while :; do
       if IFS= read -r line; then end=$nl; else [ -n "$line" ] || break; end=; fi
       [ -n "$first" ] || { first=lf; case "$line" in *"$cr") first=crlf;; esac; }
-      bare=${line#"${line%%[!-* ]*}"}
-      case "$found:$bare" in no:Blackbox:*)
+      CFG=$nl   # the reader leaves it so when the line is not the setting
+      case "$found:$line" in no:*Blackbox:*) uak_cfg_scan Blackbox <<< "$line";; esac
+      case "$CFG" in "$nl") ;; *)
         found=yes; mark=${line%%Blackbox:*}; rest=${line#*Blackbox:}; key="${mark}Blackbox:"; off=off
         case "$mark:$rest" in *'**:**'*) key="$key**"; rest=${rest#??};; esac
         gap=${rest%%[! ]*}; rest=${rest#"$gap"}; tail=${rest##*[! $cr]}

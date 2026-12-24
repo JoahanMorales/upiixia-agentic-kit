@@ -218,12 +218,13 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
     expect(all(parts), "install.sh has the two functions that turn it off")
     driver = p.base / "driver.sh"
-    driver.write_bytes(("set -eu\ntarget=$1 keep=$2\n%s\nbox_is_off || box_turn_off || printf 'STILL ON\\n'\n"
+    driver.write_bytes(("set -eu\ntarget=$1 keep=$2 kit=$3\n%s\nbox_is_off || box_turn_off || printf 'STILL ON\\n'\n"
                         % "\n".join(m.group(0) for m in parts)).encode("utf-8"))
 
     def turned(body):
         project.write_bytes(body)
-        said = p.run(shutil.which("bash") or "bash", driver.as_posix(), p.dir.as_posix(), (p.base / "tmp").as_posix())
+        said = p.run(shutil.which("bash") or "bash", driver.as_posix(), p.dir.as_posix(), (p.base / "tmp").as_posix(),
+                     (install.parent / "kit").as_posix())
         return project.read_bytes(), said
 
     for name, line, after in FORMS:
