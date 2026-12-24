@@ -2298,8 +2298,14 @@ rm_regen_drop() {
 # the command runs once, as before. RM_REGEN_CONFLICT keeps the files regenerated after a conflict: only they get the
 # NOTE that the forge may still show one. No Generated: line: nothing runs, no process starts.
 rm_regen_declared() {
-  local todo="$TXROOT/regen-todo" gp= cmd= line= limit= c0= tree= entry= changed= fresh= other= n0= m0= b0=
+  local todo="$TXROOT/regen-todo" gp= cmd= line= limit= c0= tree= entry= changed= fresh= other= n0= m0= b0= nl=$'\n'
   RM_REGEN_CONFLICT=${RM_REGENERATED:-}
+  # A path with a tab is no line of that list (PATH<TAB>COMMAND: uak_generated_list drops it): said here, not passed over.
+  [ ! -f "$TXROOT/merge-engine-project" ] || while IFS= read -r line || [ -n "$line" ]; do
+    line=${line#"${line%%[!-* ]*}"}
+    case "$line" in 'Generated:'*=*) gp=${line#Generated:}; gp=${gp%%=*};; *) continue;; esac
+    case "$gp" in *$'\t'*) say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): its path holds a tab, which the kit does not read there. Write the path without the tab.";; esac
+  done < "$TXROOT/merge-engine-project"
   [ -s "$TXROOT/merge-generated-list" ] || return 0
   # Each path once; one regenerated after a conflict is done already.
   [ "${RM_REGEN:-}" = yes ] || : > "$TXROOT/merge-regen"
@@ -2310,7 +2316,9 @@ rm_regen_declared() {
   : > "$todo"; : > "$TXROOT/regen-modes"
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    entry=$(git -C "$RM_BUILD" --literal-pathspecs ls-files -s -- "$gp" 2>/dev/null)
+    # -z: without it Git writes a name with a letter beyond ASCII or a quote as "\303\251.txt", which equals no path.
+    if git -C "$RM_BUILD" --literal-pathspecs ls-files -z -s -- "$gp" > "$TXROOT/regen-entry" 2>/dev/null; then entry=$(tr '\000' '\n' < "$TXROOT/regen-entry")
+    else say "NOTE $ID: the gate did not regenerate $(rm_reason_text "$gp") (Generated: in PROJECT.md of $BASE): Git could not read it in the merge."; continue; fi
     case "$entry" in
       '100644 '*' 0'$'\t'"$gp"|'100755 '*' 0'$'\t'"$gp") printf '%s\n' "$line" >> "$todo"; printf '%s\t%s\n' "${entry%%$'\t'*}" "$line" >> "$TXROOT/regen-modes";;
     esac
@@ -2334,7 +2342,7 @@ rm_regen_declared() {
       { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) moved HEAD or staged changes"; return 1; }
     fresh=$(git -C "$RM_BUILD" ls-files --others --exclude-standard 2>/dev/null | grep -vxF -f "$TXROOT/regen-clone-before" | head -n 5 | tr '\n' ' ')
     [ -z "$fresh" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) left untracked files: $(rm_reason_text "${fresh% }")"; return 1; }
-    other=$(git -C "$RM_BUILD" -c core.quotePath=false diff --name-only HEAD 2>/dev/null | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
+    other=$(git -C "$RM_BUILD" diff --name-only -z HEAD 2>/dev/null | tr '\n\000' '?\n' | grep -vxF -f "$TXROOT/regen-paths" | head -n 5 | tr '\n' ' ')
     [ -z "$other" ] || { RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed other files too: $(rm_reason_text "${other% }")"; return 1; }
   done < "$todo"
   while IFS="$(printf '\t')" read -r m0 gp cmd; do
@@ -2348,7 +2356,7 @@ rm_regen_declared() {
       *) RM_REASON="Generated file $(rm_reason_text "$gp"): its command ($(rm_reason_text "$cmd")) changed its mode (${entry%% *})"; return 1;;
     esac
     entry=${entry#* }; entry=${entry%% *}
-    [ "$entry" = "$b0" ] || changed="$changed${changed:+ }$gp"
+    [ "$entry" = "$b0" ] || changed="$changed$gp$nl"
   done < "$TXROOT/regen-modes"
   # Back to the staged merge: HEAD the base tip, MERGE_HEAD the reviewed tip (--no-ff, as rm_cand_merge), the new tree.
   tree=$(git -C "$RM_BUILD" write-tree) &&
@@ -2361,9 +2369,9 @@ rm_regen_declared() {
   # Unchanged: checked on this merge already. Changed: recorded, and checked again on the merge commit that lands.
   while IFS= read -r line || [ -n "$line" ]; do
     gp=${line%%$'\t'*}
-    case " $changed " in
-      *" $gp "*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
-                 grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
+    case "$nl$changed" in
+      *"$nl$gp$nl"*) RM_REGENERATED="${RM_REGENERATED:-}${RM_REGENERATED:+ }$gp"
+                     grep -qxF -- "$line" "$TXROOT/merge-generated" 2>/dev/null || printf '%s\n' "$line" >> "$TXROOT/merge-generated";;
       *) grep -vxF -- "$line" "$TXROOT/merge-generated" > "$TXROOT/merge-generated.new" 2>/dev/null || :
          cat "$TXROOT/merge-generated.new" > "$TXROOT/merge-generated";;
     esac
