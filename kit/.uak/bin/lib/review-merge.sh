@@ -514,27 +514,91 @@ approval_check() {
 # equal content from another commit each ended in "tree hash does not match" or "changes no task file". Limits: a
 # file the base changed again after the merge no longer matches, and nothing is proven for an own diff with no files.
 integrated_outside_check() { # TIP; sets RM_PROOF, RM_REASON
-  local tip=$1 task_base= base=refs/uak/base path= n=0 a= b=
+  local tip=$1 task_base= base=refs/uak/base path= n=0 got= rc=0 dir=$TXROOT gone= last= line=
   RM_PROOF= RM_REASON=
   task_base=$(field "$RECORD" Task-Base); case "$task_base" in -|*[!0-9a-f]*) task_base=;; esac
   git -C "$TX" cat-file -e "$tip^{commit}" 2>/dev/null || { RM_REASON='Task branch tip not available'; return 1; }
   [ "$tip" != "$task_base" ] || { RM_REASON='TIP equals base; nothing implemented'; return 1; }
-  if git -C "$TX" merge-base --is-ancestor "$tip" "$base"; then
+  # A Git that fails is a no with its reason everywhere here: read as "no difference" it records work that never landed.
+  git -C "$TX" merge-base --is-ancestor "$tip" "$base" || rc=$?
+  case "$rc" in 0|1) ;; *) RM_REASON="Git could not tell whether $BASE has the task branch in its history (git merge-base failed), so nothing is proven"; return 1;; esac
+  if [ "$rc" = 0 ]; then
     # The branch is in the history of the base: real work only if it is not just a point the base passed through.
-    if [ -n "$task_base" ]; then git -C "$TX" diff --quiet "$task_base" "$tip" && { RM_REASON='The task has no diff against its base'; return 1; }
-    elif git -C "$TX" rev-list --first-parent "$base" | grep -qx "$tip"; then RM_REASON="The branch tip is a commit $BASE passed through, not task work"; return 1; fi
+    # A Task-Base that is gone (the base was rewritten, the branch rebased onto it) counts as none. `cat-file -e` of a whole
+    # id, with no ^{commit}, ends 1 only for "no such object"; any other end but 0 is Git failing.
+    if [ -n "$task_base" ]; then
+      git -C "$TX" cat-file -e "$task_base" 2>/dev/null || rc=$?
+      case "$rc" in 0) ;; 1) gone=$task_base task_base=;; *) RM_REASON="Git could not look up the task's base commit $task_base, so nothing is proven"; return 1;; esac
+      rc=0
+    fi
+    if [ -n "$task_base" ]; then
+      git -C "$TX" diff --quiet "$task_base" "$tip" || rc=$?
+      case "$rc" in
+        0) RM_REASON='The task has no diff against its base'; return 1;;
+        1) ;;
+        *) RM_REASON="Git could not compare the task branch with its base commit $task_base, so nothing is proven"; return 1;;
+      esac
+    else
+      git -C "$TX" rev-list --first-parent "$base" > "$dir/outside-history" || { RM_REASON="Could not read the history of $BASE, so nothing is proven"; return 1; }
+      grep -qx "$tip" "$dir/outside-history" || rc=$?
+      case "$rc" in
+        0) RM_REASON="The branch tip is a commit $BASE passed through, not task work"
+          [ -z "$gone" ] || RM_REASON="The branch tip is on the line of commits of $BASE itself and the task's base commit $gone is no longer in the repository, so nothing tells task work from a commit $BASE passed through"
+          return 1;;
+        1) ;;
+        *) RM_REASON="Could not search the history of $BASE, so nothing is proven"; return 1;;
+      esac
+      # "Not on that line" holds only if the line is whole. A shallow clone cuts it at a commit that still names a parent.
+      last=$(tail -n 1 "$dir/outside-history") && [ -n "$last" ] && git -C "$TX" cat-file commit "$last" > "$dir/outside-history.last" || {
+        RM_REASON="Could not read the first commit of $BASE, so nothing is proven"; return 1; }
+      while IFS= read -r line && [ -n "$line" ]; do
+        case "$line" in 'parent '*) RM_REASON="The history of $BASE is cut at $last (a shallow clone), so nothing tells task work from a commit $BASE passed through"; return 1;; esac
+      done < "$dir/outside-history.last"
+    fi
     RM_PROOF=ancestry; return 0
   fi
-  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$TXROOT/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
-  sort -zu "$TXROOT/outside-paths" > "$TXROOT/outside-paths.u" 2>/dev/null || cp "$TXROOT/outside-paths" "$TXROOT/outside-paths.u"
-  while IFS= read -r -d '' path; do
-    [ -n "$path" ] || continue
-    n=$((n + 1))
-    a=$(git -C "$TX" ls-tree "$tip" -- "$path" | cut -f 1); b=$(git -C "$TX" ls-tree "$base" -- "$path" | cut -f 1)
-    [ "$a" = "$b" ] || { RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1; }
-  done < "$TXROOT/outside-paths.u"
-  [ "$n" -gt 0 ] || { RM_REASON='The task branch has no commits of its own to find on the base'; return 1; }
-  RM_PROOF="outside:content:$n"
+  git -C "$TX" log --no-merges --no-renames --name-only --format= -z "$tip" --not "$base" > "$dir/outside-paths" || { RM_REASON='Could not read the task branch'; return 1; }
+  # LC_ALL=C: a name is bytes. In a UTF-8 locale the sort of macOS writes a byte that is not UTF-8 (`latin\xe9`) as another name,
+  # absent on both sides and so a match, and -u drops one of two names that weigh the same (two Korean ones with glibc): false yes.
+  LC_ALL=C sort -zu "$dir/outside-paths" > "$dir/outside-paths.u" 2>/dev/null || cp "$dir/outside-paths" "$dir/outside-paths.u" || {
+    RM_REASON='Could not write the list of files of the task branch, so nothing is proven'; return 1; }
+  # Each side's tree is read once, not with two `git ls-tree` per path (UAK-405: 2992 git processes for 733 paths, 200 s on
+  # Windows). One stream: the paths, /tip, the tip's tree, /base, the base's tree, /end; no path of Git starts with "/", so a
+  # mark is never a name, and a stream without its three marks in order was cut short. -t: a path may be a directory now.
+  { cat "$dir/outside-paths.u" && printf '/tip\0' && git -C "$TX" ls-tree -r -t -z "$tip" &&
+    printf '/base\0' && git -C "$TX" ls-tree -r -t -z "$base" && printf '/end\0'; } > "$dir/outside-trees" &&
+    # Not every awk reads NUL: a record becomes a line and a newline in a name \001. So does a carriage return: the awk of Git
+    # for Windows drops the one that ends a line, and `b\r` could be read as `b`. The second copy writes a real \001 as \002 and a
+    # carriage return as \003, so the two lines together still tell the names apart.
+    LC_ALL=C tr '\n\r\000' '\001\001\n' < "$dir/outside-trees" > "$dir/outside-trees.1" &&
+    LC_ALL=C tr '\n\001\r\000' '\001\002\003\n' < "$dir/outside-trees" > "$dir/outside-trees.2" || {
+    RM_REASON="Could not list the files of the task branch and of $BASE (a missing object or a full disk?), so nothing is proven"; return 1; }
+  got=$(RM_TWIN="$dir/outside-trees.2" LC_ALL=C awk '
+    function name(a, b) { return index(a, "\001") ? a "\n" b : a }
+    BEGIN { file = ENVIRON["RM_TWIN"]; part = 0; last = 0; n = 0 }
+    {
+      if ((getline twin < file) <= 0) { part = 9; exit }
+      if ((part == 0 && $0 == "/tip") || (part == 1 && $0 == "/base") || (part == 2 && $0 == "/end")) { part++; next }
+      if (part == 0) { last++; if ($0 != "") { n++; k = name($0, twin); own[last] = k; mine[k] = 1 }; next }
+      tab = index($0, "\t")
+      if (part == 3 || !tab) { part = 9; exit }
+      k = name(substr($0, tab + 1), substr(twin, tab + 1))
+      if (k in mine) side[part, k] = side[part, k] "\n" substr($0, 1, tab - 1)
+    }
+    END {
+      if (part != 3) { print "unread"; exit }
+      for (i = 1; i <= last; i++) if ((i in own) && side[1, own[i]] "" != side[2, own[i]] "") { print "differs", i; exit }
+      print "same", n
+    }' < "$dir/outside-trees.1") || got=unread
+  case "$got" in
+    'same 0') RM_REASON='The task branch has no commits of its own to find on the base'; return 1;;
+    'same '[1-9]*) RM_PROOF="outside:content:${got#same }"; return 0;;
+    'differs '[1-9]*)
+      while [ "$n" -lt "${got#differs }" ] && IFS= read -r -d '' path; do n=$((n + 1)); done < "$dir/outside-paths.u"
+      [ -n "$path" ] || { RM_REASON="Could not read the list of files of the task branch again, so nothing is proven"; return 1; }
+      RM_REASON="$path is not on $BASE as the task branch has it: the work did not land (or $BASE changed it again; merge it with uak merge or record it as a human)"; return 1;;
+    *) RM_REASON="Could not compare the files of the task branch with those of $BASE, so nothing is proven"; return 1;;
+  esac
 }
 integrated_check() {
   local tip=$1 merged=$2 task_base= parent= expected= actual= path= entry= mode= type= blob= changed=no
