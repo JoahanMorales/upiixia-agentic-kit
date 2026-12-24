@@ -33,6 +33,9 @@ SAMPLE = "f() {\n  awk '\n{ print }\n}\n' x\n  echo after\n}\n"
 G = "g() {\n  :\n}\n"
 ROWS = {
     "single-quotes": (SAMPLE, 7),
+    "a-loop-closed-with-the-function": ("f() { while a; do\n  b\ndone; }\n", 3),
+    "an-if-closed-with-the-function": ("f() { if a; then\n  b\nfi;}\n", 3),
+    "a-case-closed-with-a-subshell": ("f() ( case $x in\n  a) b;;\nesac )\n", 3),
     "double-quotes": ('f() {\n  x="\n}\n"\n  a\n}\n', 6),
     "dollar-single-quotes": ("f() {\n  x=$'a\\'\n}\n'\n  a\n}\n", 6),
     "dollar-double-quotes": ('f() {\n  x=$"\n}\n"\n  a\n}\n', 6),
@@ -82,6 +85,7 @@ ROWS = {
     "a-subshell-body": ("f() (\n  a '\n)\n'\n)\n", 5),
 }
 LIMITS = {
+    "a-loop-with-a-redirection-closed-with-the-function": ("f() { while a; do\n  b\ndone < c; }\n", 2, 3),
     "a-body-at-the-column-of-the-function": ("f() {\na\nb\n}\n", 1, 4),
     "a-subshell-at-the-column-of-the-function": ("f() {\n  a\n(\n  b\n)\n}\n", 2, 6),
 }
