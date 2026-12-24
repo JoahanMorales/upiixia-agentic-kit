@@ -97,6 +97,11 @@ def filter_branch_difftool_and_git_dir_are_refused(r):
         "git --git-dir=/tmp/x push origin feat/x",
         "git --work-tree . --git-dir /tmp/x -c user.name=x merge feat/x",
         "bash -c 'GIT_DIR=/tmp/x git commit -m a'",
+        "GIT_DIR=$PWD/x/.git git commit -m a",
+        "PWD=/tmp/x; GIT_DIR=$PWD/.git git commit -m a",
+        "GIT_DIR=$PWD/.git git -c " + ONE + " commit -m a",
+        "GIT_DIR=.git git config " + SET,
+        "git --git-dir=.git -c " + ONE + " commit -m a",
     ]
     rows = refused(cmds) + [(c, "allow") for c in [
         "git filter-branch --subdirectory-filter kit HEAD",
@@ -112,6 +117,11 @@ def filter_branch_difftool_and_git_dir_are_refused(r):
         "GIT_DIR=/tmp/x git log --oneline",
         "GIT_DIR=/tmp/x git status && git commit -m a",
         "GIT_DIR=.git git commit -m a",
+        "GIT_DIR=$PWD/.git git commit -m a",   # this repository, as on main (review of 2026-12-24)
+        "GIT_DIR=\"${PWD}/.git\" GIT_WORK_TREE=. git commit -m a",
+        "export GIT_DIR=$PWD/.git; git commit -m a",
+        "git --git-dir=$PWD/.git --work-tree=. commit -m a",
+        "git --git-dir .git commit -m a",
         "git --git-dir=.git --work-tree . commit -m a",
         "git --git-dir=/tmp/x/.git log --oneline",
         "git --git-dir=/tmp/x/.git status; git commit -m a",
@@ -208,9 +218,56 @@ def thousands_of_one_character_are_answered_in_time(r):
     return "slowest %.1f s for both paths" % longest
 
 
+LATE = "too long for the guard to read in time"
+
+
+def the_reading_has_a_budget(r):
+    """Review of 2026-12-24: past its budget the reading beside main's refuses, with the way out (17 KB of -c after
+    $(which git) took 6 s under bash 3.2); what main refuses is refused first, in main's words; ordinary sizes pass."""
+    d = repo(r, "t413-budget")
+    n, slow, wrong = 0, [], []
+
+    def row(name, cmd, want, path="short", seconds=None):
+        nonlocal n
+        n += 1
+        src = r.scratch / "p413b.json"
+        src.write_bytes(base.payload(cmd).encode("utf-8"))
+        env = dict(base.PATHS[path])
+        if seconds is not None:
+            env["SECONDS"] = str(seconds)   # as bash finds it when it starts: the time already used
+        t = time.monotonic()
+        got = r.run([r.bash, "-c", 'exec < "$1"; shift; exec "$@"', "_", src.as_posix(), r.bash,
+                     str(r.package / ".uak" / "bin" / "guard"), "bash", "claude"], cwd=d, env=env, allowed=None, timeout=60)
+        took = time.monotonic() - t
+        out = got.stdout + got.stderr
+        out = out.decode("utf-8", "replace") if isinstance(out, bytes) else out
+        if took > 5:
+            slow.append("%s (%s path) %.1f s" % (name, path, took))
+        if got.returncode != (0 if want is None else 2) or (want is None and out.strip()) or (want or "") not in out:
+            wrong.append("%s (%s path): wanted %s, got %d %s" % (name, path, want or "allow", got.returncode, out[:200]))
+
+    for path in base.ROW_PATHS:
+        row("words cut again", "$(which git) " + "-c " * 5830 + "log " + KEY, LATE, path)
+        row("many short lines cut again", "echo $IFS a b;" * 400, LATE, path)
+        row("one text", "GIT_DIR=.git echo " + "ab " * 14000, None, path)
+        row("main first", "$(which git) " + "-c " * 5830 + "log " + KEY + ";cat ~/.ssh/" + "id_rsa", "credential", path)
+    row("words", "GIT_DIR=.git echo " + "a " * 45000, LATE)
+    row("bytes", "GIT_DIR=.git echo " + "a" * 400100, LATE)
+    row("late", "GIT_DIR=.git echo " + "ab " * 6000, LATE, seconds=3)
+    row("late and short", "GIT_DIR=.git git status", None, seconds=3)
+    line = "x=$(git --git-dir=.git log -1 --format=%s | head -1); [ -n \"$x\" ] || IFS=, read -r a b <<< \"$x\"" + NL
+    for size in (5, 20):
+        row("script %d KB" % size, "bash <<'EOF'" + NL + line * (size * 1000 // len(line)) + "EOF", None)
+    row("200 lines", "bash -c '" + line * 60 + ("echo it is" + NL) * 140 + "'", None)
+    row("message", "GIT_DIR=$PWD/.git git commit -m \"$(cat <<'EOF'" + NL + "never set GIT_DIR=/tmp/x here" * 2000 + NL + "EOF" + NL + ")\"", None)
+    expect(not wrong, "%d of %d answers wrong: %s" % (len(wrong), n, " | ".join(wrong[:8])))
+    expect(not slow, "over 5 s: " + "; ".join(slow))
+    return "%d answers" % n
+
+
 TESTS = [env_split_and_substituted_programs_are_refused, filter_branch_difftool_and_git_dir_are_refused,
          a_piped_read_passes, the_trailing_space_folder_is_not_the_kits, prose_of_these_forms_passes,
-         thousands_of_one_character_are_answered_in_time]
+         the_reading_has_a_budget, thousands_of_one_character_are_answered_in_time]
 
 
 def main():
