@@ -3243,7 +3243,7 @@ merge_run_gate() {
   rm_coord_update enqueue_lock; rc=$?
   [ "$rc" -ne 5 ] || { rm_already_integrated; return 0; }
   # A push whose answer was lost may have landed with the lock in it: given back (nothing is written when it did not).
-  [ "$RM_ACTION:$rc" != enqueue_lock:3 ] || case "$RM_REASON" in 'Queue/base push rejected'*) (rm_coord_update unlock) >/dev/null 2>&1 || :;; esac
+  [ "$RM_ACTION:$rc" != enqueue_lock:3 ] || case "$RM_REASON" in 'Queue/base push '*) (rm_coord_update unlock) >/dev/null 2>&1 || :;; esac
   [ "$rc" -eq 0 ] || { say "MERGE_HUMAN $ID | $RM_REASON"; return 3; }
   RM_LOCK_LEASE=$(rm_config Merge-Lease-Seconds 1800); RM_WAIT=$(rm_config Merge-Wait-Seconds 180)
   case "$RM_LOCK_LEASE:$RM_WAIT" in *[!0-9:]*|0:*|*:0) die 'Merge lease/wait must be positive seconds.';; esac

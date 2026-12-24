@@ -36,7 +36,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_hack import Runner, expect, resolve_binary  # noqa: E402
 from test_review_merge import actor, approve, fixture, judge, ready  # noqa: E402
-from test_v57 import write_claims  # noqa: E402
 
 WINDOWS = os.name == "nt"
 LOCK = "queue/merge-lock.md"
@@ -80,6 +79,19 @@ def board(r, name, count=2, shipped=1, project=()):
     hook.chmod(0o755)
     mark(f)
     return f
+
+
+def write_claims(f, files, message):
+    """Files committed straight onto the claims branch, their bytes as given: what the kit writes ends its lines in LF on every
+    system, and these cases compare the two byte for byte (a text-mode write ends them in CRLF on Windows)."""
+    work = f.base / ("claims-edit-%d" % time.monotonic_ns())
+    f.r.g(f.base, "clone", "-q", "--branch", "claims", str(f.remote), str(work))
+    for rel, text in files.items():
+        (work / rel).parent.mkdir(parents=True, exist_ok=True)
+        (work / rel).write_bytes(text.encode("utf-8"))
+        f.r.g(work, "add", rel)
+    f.r.g(work, "commit", "-q", "-m", message)
+    f.r.g(work, "push", "-q", "origin", "claims")
 
 
 def tip(f, ref="claims"):
@@ -161,7 +173,8 @@ def an_empty_queue_takes_the_lock_with_the_entry(r):
 
 
 def moving_clock(r, folder, start, step):
-    """A `date` for PATH whose `+%s` moves `step` seconds at each reading; any other use of it is the machine's own."""
+    """The command that runs bash with a `date` whose `+%s` moves `step` seconds at each reading; any other use of it is the
+    machine's own. PATH is set inside bash: Git for Windows' bash.exe puts its own /usr/bin first in the PATH it is given."""
     folder.mkdir()
     real = r.run([r.bash, "-c", "command -v date"]).stdout.strip()
     stub = folder / "date"
@@ -172,14 +185,17 @@ n=$(wc -l < '%s/ticks')
 echo $((%d + n * %d))
 """ % (real, folder.as_posix(), folder.as_posix(), start, step)).encode("utf-8"))
     stub.chmod(0o755)
-    return {"UAK_NOW": "", "PATH": str(folder) + os.pathsep + r.env.get("PATH", os.environ.get("PATH", ""))}
+    return [r.bash, "-c", 'PATH="$(cygpath -u "$1" 2>/dev/null || printf "%s" "$1"):$PATH"; export PATH; shift; exec "$BASH" "$@"',
+            "clock", folder.as_posix()]
 
 
 def a_clock_that_moves_still_makes_two_pushes(r):
     f = board(r, "clock", count=1)
-    env = moving_clock(r, f.remote.parent / "clock-date", 1000030, 7)
-    env.update({"UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_REVIEW_MODE": "claims"})
-    out = r.run([r.bash, ".uak/bin/uak", "merge", "HACK-001"], cwd=f.clones[0], env=env, allowed=None, timeout=300)
+    clock = moving_clock(r, f.remote.parent / "clock-date", 1000030, 7)
+    env = {"UAK_NOW": "", "UAK_AGENT": "agent-1", "UAK_HUMAN": "", "UAK_REVIEW_MODE": "claims"}
+    read = r.run(clock + ["-c", "date +%s; date +%s"], cwd=f.clones[0], env=env).stdout.split()
+    expect(read == ["1000037", "1000044"], "bash reads the clock of this case: %s" % read)
+    out = r.run(clock + [".uak/bin/uak", "merge", "HACK-001"], cwd=f.clones[0], env=env, allowed=None, timeout=300)
     expect(out.returncode == 0 and "OK merge HACK-001 | INTEGRATED" in out.stdout, both(out))
     expect(pushes(f) == 2, "two pushes, the lock is not taken again: %d, %s" % (pushes(f), subjects(f)))
     expect(subjects(f) == ["uak: merge HACK-001 enqueue_lock (agent-1)", "uak: merge HACK-001 finalize (agent-1)"], str(subjects(f)))
@@ -325,7 +341,7 @@ def a_push_that_landed_unheard_gives_the_lock_back(r):
     hook.chmod(0o755)
     (f.remote / "arm").write_text("", encoding="utf-8")
     out = merge(f)
-    expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | Queue/base push rejected" in out.stdout, "refused, today's words: " + both(out))
+    expect(out.returncode == 3 and "MERGE_HUMAN HACK-001 | Queue/base push failed: the connection to the forge failed" in out.stdout, "refused, today's words: " + both(out))
     expect(subjects(f)[:1] == ["uak: merge HACK-001 enqueue_lock (agent-1)"], "the push had landed: %s" % subjects(f))
     expect(not at(f, "claims", LOCK), "the lock is given back: " + at(f, "claims", LOCK))
     expect(value(at(f, "claims", "queue/HACK-001.md"), "State") == "WAITING", "the entry waits")
