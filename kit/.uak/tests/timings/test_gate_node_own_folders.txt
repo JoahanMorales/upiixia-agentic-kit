@@ -1,0 +1,3 @@
+# measured here (Linux, local seconds x 1.25); macOS and Windows are estimates until CI measures them
+ci 60
+windows 150
