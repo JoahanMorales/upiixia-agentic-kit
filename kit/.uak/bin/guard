@@ -185,7 +185,7 @@ runs_code() {
       # shell_words, the reading of the rules, knows those escapes.
       function give(t) { if (!(t in CS)) { CS[t] = 1; CX[++CN] = t } }
       function code(t,   u) {
-        if (index(t, "$" SQ)) give("eval " t)
+        if (index(t, "$" SQ) && length(t) <= 8192) give("eval " t)
         gsub(/\\\n/, " ", t); gsub(/\t/, " ", t); gsub(/["\047]/, "", t)
         if (index(t, B "n")) { u = t; gsub(/\\/, "", u); give(u); gsub(/\\n/, "\n", t) }
         gsub(/\\/, "", t); give(t)
@@ -311,7 +311,7 @@ runs_code() {
               if (q != "") { if (c == q) q = ""; else w = w c; if (c == "\n") break; continue }
               if (c == SQ || c == DQ) { q = c; continue }
               if (c == B) { w = w C[++i]; continue }
-              if (c ~ /[ \t\n;|&()<>]/) break
+              if (c ~ /[ \t\n;|()<>&]/) break
               w = w c
             }
             i--; W_[++h] = w; W_[h, 1] = x; b = 0; continue

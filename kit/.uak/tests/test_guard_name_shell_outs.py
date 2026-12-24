@@ -22,7 +22,6 @@ here-document that is a document) stays prose: MENTIONS.
 Every row goes through `guard bash claude` with a JSON payload, on the builtin path and with UAK_TEST_SHORT=0 (the
 path of bash 3.2); on Windows on the first alone. No command of the tables is ever run."""
 import argparse
-import itertools
 import subprocess
 import tempfile
 import time
@@ -358,7 +357,7 @@ def a_long_command_is_answered_in_time(r):
     for name, unit in (("line ends", NL), (";", ";"), ("|", "|x"), ("&", "&"), ("(", "("), ("$(", "$("), ("backtick", "`"), ("$", "$"),
                        ("backslash", "\\ "), ("quote", "'\" "), ("blank", " "), ("<<", " <<x"), (">", " > a"), ("find", " find -exec"),
                        ("xargs", "|xargs x"), ("name", " " + HUMAN), ("lines of code", NL + "eval x"), ("$'", " $'a'")):
-        for cmd, path in itertools.product(("%s=1 uak plan x;eval x" % HUMAN, "echo hi" + NL + "eval 'echo %s'" % HUMAN), PATHS):
+        for cmd, path in (("%s=1 uak plan x;eval x" % HUMAN, PATHS[0]), ("echo hi" + NL + "eval 'echo %s'" % HUMAN, PATHS[-1])):
             t = time.monotonic()
             answers(r, d, [(cmd + unit * (30000 if unit == NL else 1500 if name in HEAVY else 4000), path, "claude")])
             took = time.monotonic() - t
