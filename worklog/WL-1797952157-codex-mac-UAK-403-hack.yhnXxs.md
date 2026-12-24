@@ -21,3 +21,4 @@
 - 1798093180 | CLAIMED | codex-mac | heartbeat; lease until 1798107580 | Harness: codex | Model: gpt-6.3-astra
 - 1798104281 | CLAIMED | codex-mac | heartbeat; lease until 1798118681 | Harness: codex | Model: gpt-6.3-astra
 - 1798104822 | CLAIMED | codex-mac | checkpoint; next: Use origin/codex/uak-403 9004dd20db8c9bd6bbae792f7e878d652fe0b480 after the human expands Paths. Shorten existing text without dropping references, then run lint, browser, docs and tier tests. | Harness: codex | Model: gpt-6.3-astra
+- 1798104830 | AVAILABLE | codex-mac | release; claim released by codex-mac; reason: -; summary kept | Harness: codex | Model: gpt-6.3-astra
