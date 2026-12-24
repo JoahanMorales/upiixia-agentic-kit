@@ -689,3 +689,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798090778 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-472 | Why: scope or criteria fixed before review
 - 1798093582 | extend UAK-361 | codex-mac | +kit/.uak/bin/lib/claim.sh#claim_mutate | Why: A release between wt repair checking ownership and the resume transaction lets claim_mutate fall through to a new claim. Check the repair-only condition inside that transaction so repair never takes ownership.
 - 1798094015 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-472 | Why: scope or criteria fixed before review
+- 1798094445 | UAK-470 | Priority 1 per #2314. Preserve the adoption manifest and existing team files. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
