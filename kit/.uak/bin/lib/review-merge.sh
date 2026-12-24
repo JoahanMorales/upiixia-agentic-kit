@@ -2802,6 +2802,7 @@ rm_train_side_records() {
     mkdir -p "$TX/meta"; [ -f "$u" ] || printf '%s\n' '# Unstable jobs: failed, then passed when run again alone with no change (uak merge, UAK-228)' > "$u"
     printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do
       [ -n "$job" ] || continue
+      job=$(rm_reason_text "$job")
       grep -qF -- "| $cand | $job |" "$u" || printf '%s\n' "- $NOW | $cand | $job | $(one_line "$RM_TRAIN_IDS")" >> "$u"
     done
   fi
@@ -2818,7 +2819,7 @@ rm_train_side_records() {
 }
 # Lands the first $1 tasks of the train: the base becomes the commit after the last of them, the one that was tested.
 rm_train_land() {
-  local k=$1 m= line=
+  local k=$1 m= line= job= n= sep= names=
   RM_TRAIN_LAND=$(rm_nth_list "$k" $RM_TRAIN_IDS); RM_TRAIN_LAND_COMMIT=$(rm_nth "$k" $RM_TRAIN_COMMITS)
   [ -n "${RM_TRAIN_SRC:-}" ] || { RM_TRAIN_SRC=$RM_BUILD; RM_TRAIN_SRCREF=$RM_TRAIN_LAND_COMMIT; }
   clock_now
@@ -2835,9 +2836,16 @@ rm_train_land() {
     [ -z "$line" ] || say "NOTE $m: the gate joined the rows of $line after a conflict with $BASE, so the forge may still show the pull request as conflicting although the merge is in $BASE."
   done
   say "TRAIN: $(rm_count $RM_TRAIN_LAND) task(s) landed in one push ($RM_TRAIN_LAND); $BASE is $RM_TRAIN_LAND_COMMIT, the commit that was tested ($RM_TRAIN_TESTED)."
-  [ -z "${RM_TRAIN_UNSTABLE:-}" ] || say "UNSTABLE: $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  # A job's name is the forge's text: each one is shown cleaned (rm_reason_text), as rm_train_side_records wrote it.
+  if [ -n "${RM_TRAIN_UNSTABLE:-}" ]; then
+    names=$(printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do printf '%s%s' "$sep" "$(rm_reason_text "$job")"; sep=', '; done)
+    say "UNSTABLE: $names failed, then passed run again alone with no change: recorded in claims meta/unstable.md, no task sent back."
+  fi
   [ -z "${RM_TRAIN_UNSTABLE:-}" ] || [ ! -f "$TX/meta/unstable.md" ] ||
-    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c | awk '{ c = $1; sub(/^ *[0-9]+ /, ""); printf "%s%s %d", (NR > 1 ? ", " : ""), $0, c }')."
+    say "UNSTABLE: times each job is recorded in meta/unstable.md: $(awk -F' [|] ' '/^- / { print $3 }' "$TX/meta/unstable.md" | sort | uniq -c |
+      while read -r n job; do printf '%s %s\n' "$n" "$(rm_reason_text "$job")"; done |
+      awk '{ c = $1; sub(/^ *[0-9]+ /, ""); if (!($0 in n)) name[++k] = $0; n[$0] += c }
+        END { for (i = 1; i <= k; i++) printf "%s%s %d", (i > 1 ? ", " : ""), name[i], n[name[i]] }')."
   return 0
 }
 rm_train_repo() {
@@ -3028,7 +3036,7 @@ rm_train_resume() {
 }
 # The train, with the merge lock held. Returns what merge_run_gate returns.
 rm_train_run() {
-  local members= round=0 rc=0 head=$ID n= landed=
+  local members= round=0 rc=0 head=$ID n= landed= job= sep= names=
   RM_TRAIN_UNSTABLE= RM_TRAIN_CULPRIT= RM_TRAIN_SRC= RM_TRAIN_SRCREF= RM_TRAIN_RESUMED= RM_TRAIN_DELREFS= RM_TRAIN_MORE=no
   if [ -n "${RM_TAKEN_BACK:-}" ]; then say "TRAIN: starts again: an earlier merge by $AGENT of $ID was stopped before it finished; nothing of it reached $BASE."; fi
   if [ -f "$TX/queue/train.md" ] && rm_train_resume; then
@@ -3071,7 +3079,9 @@ rm_train_run() {
     say "TRAIN: one candidate of $n task(s) on $BASE $(printf '%s' "$RM_TRAIN_BASE" | cut -c 1-12): $RM_TRAIN_IDS."
     rm_train_local
     if [ -n "$RM_TRAIN_UNSTABLE" ] && [ "$RM_TRAIN_GREEN" -eq "$n" ]; then
-      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $(printf '%s' "$RM_TRAIN_UNSTABLE" | sed 's/|/, /g') failed once and passed when run a second time alone, with no change"
+      # Shown in the TRAIN: line: each name cleaned; RM_TRAIN_UNSTABLE stays raw.
+      names=$(printf '%s\n' "$RM_TRAIN_UNSTABLE" | tr '|' '\n' | while IFS= read -r job; do printf '%s%s' "$sep" "$(rm_reason_text "$job")"; sep=', '; done)
+      RM_TRAIN_TESTED="smoke and the Verify of each task on that commit; $names failed once and passed when run a second time alone, with no change"
     else RM_TRAIN_TESTED="smoke and the Verify of each task, once, on that commit"; fi
     members=
     if [ -n "$RM_TRAIN_CULPRIT" ]; then
