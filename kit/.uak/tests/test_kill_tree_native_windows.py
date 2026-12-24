@@ -685,61 +685,11 @@ def posix_signals_are_the_same(r):
     return "TERM parents first, KILL only to who is left, no STOP, no CONT"
 
 
-# PROBE, for one run on Windows (the next commit takes it out): is the double publication of a killed flush the push of a
-# git-receive-pack that outlived its git? The same rounds with this hook and with a copy of it that ends the git alone.
-def probe_double_publication(r):
-    if os.name != "nt":
-        return not_here("probe_double_publication", "Windows only")
-    import shutil
-    from test_hook_session_start_clones import (held_push_fixture, killed_bb_flush_is_recovered_and_published_once, pending_line,
-                                                published, recover_and_count, settle_once, start)
-    alone = Path(r.scratch) / "git-alone"
-    shutil.copytree(r.package, alone)
-    text = (alone / ".uak/bin/hook").read_text(encoding="utf-8")
-    walk = 'while [ -n "$more" ] && [ -n "${ups[*]:-}" ]; do'
-    expect(text.count(walk) == 1, "the walk to take out")
-    (alone / ".uak/bin/hook").write_text(text.replace(walk, "while false; do"), encoding="utf-8", newline="\n")
-    seen = {}
-    for name, package, rounds in (("git-alone", alone, 8), ("with-children", Path(r.package), 12)):
-        for n in range(rounds):
-            here = type(r)(package, Path(r.scratch) / ("%s-%d" % (name, n)), r.bash, r.git)
-            f, w, common, gate = held_push_fixture(here, "probe")
-            before = windows_process_table()
-            (common / "uak-blackbox.pending").write_text(pending_line("probe-1"), encoding="utf-8")
-            start(here, w, "agent-1", UAK_START_WAIT="1", UAK_START_LIMIT="3")
-            end, dead = time.monotonic() + 40, False
-            while time.monotonic() < end and not dead:
-                left = [p for p in common.glob("uak-blackbox.pending.*") if p.name.rsplit(".", 1)[1].isdigit()]
-                dead = left and not alive(here, w, int(left[0].name.rsplit(".", 1)[1])) and not list(common.glob("uak-bb-tmp.*"))
-                time.sleep(0.3)
-            time.sleep(1)
-            table = windows_process_table()
-            packs = sorted("%d<%d %s" % (p, v[0], v[1]) for p, v in table.items() if before.get(p) != v and v[1].lower().startswith("git"))
-            gate.unlink()
-            time.sleep(4)
-            early = published(here, f).count("probe-1")   # before any other start: only the killed push can have done it
-            total = recover_and_count(here, f, w, common, ("probe-1",)).count("probe-1")
-            key = (name, bool(packs), early, total)
-            seen[key] = seen.get(key, 0) + 1
-            print("MEASURED probe %s round %d: killed %s; git processes left %r; published by the killed push %d; in the end %d"
-                  % (name, n, bool(dead), packs, early, total), flush=True)
-    print("MEASURED probe summary (package, a git left, published by the killed push, in the end): rounds %r" % seen, flush=True)
-    bad = 0
-    for n in range(12):
-        here = type(r)(r.package, Path(r.scratch) / ("case-%d" % n), r.bash, r.git)
-        try:
-            print("MEASURED probe case round %d: %s" % (n, killed_bb_flush_is_recovered_and_published_once(here)), flush=True)
-        except Exception as exc:  # noqa: BLE001
-            bad += 1
-            print("MEASURED probe case round %d FAILED: %s" % (n, str(exc)[:600]), flush=True)
-    return "killed_bb_flush: %d of 12 failed" % bad
-
-
 TESTS = [an_orphan_shell_with_a_reused_parent_pid_survives_the_kill, a_native_git_past_its_limit_is_gone,
          a_native_child_of_the_git_is_gone_too, an_older_process_with_the_parents_pid_is_not_its_child,
          a_bash_that_becomes_a_git_after_its_term_gets_no_kill, a_native_process_gets_no_msys_signal,
          a_native_job_nobody_can_end_does_not_hold_the_hook,
-         the_version_check_ends_its_git_the_same_way, posix_signals_are_the_same, probe_double_publication]
+         the_version_check_ends_its_git_the_same_way, posix_signals_are_the_same]
 
 
 def main():
