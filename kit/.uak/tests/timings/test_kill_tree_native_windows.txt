@@ -1,4 +1,4 @@
 # estimate 2026-12-23
-# UAK-490: new file; Linux: local seconds x 1.25; Windows: an estimate until a run measures it
+# UAK-490: new file; Linux: local seconds x 1.25; Windows: 56 s in run 51468024161, which held a probe since taken out
 ci 36
-windows 150
+windows 70
