@@ -1,12 +1,12 @@
 # worklog/WL-1797976448-codex-mac-UAK-432-hack.eQvTKU.md · UAK-432
 
 ## Live summary
-- Done: Pushed 4c432badd on codex/uak-432. RED_OK before implementation on 857fa314c. test_tokens_codex_skipped, test_codex_identity_measure and test_tokens_coverage passed, 18 cases on synthetic homes.
+- Done: macOS, Python 3.12 at 823b96e798a6797f964434cab31a9e80dbd65f43. The new regression failed before the correction for duplicate session files with different histories. All three session tests, the Codex identity suite and all eight token-coverage cases then passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL cached_above_input_is_clamped (Expected: uncached, cached, output and sessions {'normal': (35, 10, 2, 1), 'first':  · red at 857fa31: FAIL cached_above_input_is_clamped (Expected: uncached, cached, output and sessions {'normal': (35, 10, 2, 1), 'first': 
 - Decision: Clamp cached input for each sample and interval. Count adjusted sessions once, classify compressed and archived rollouts without reading them.
 - Why: Unbounded cached totals gave negative input. A later normal reading must not erase a clamp in the same window.
 - Failing: No focused failures. CI timings are provisional until measured.
 - Commands: python3 kit/.uak/tests/test_tokens_codex_skipped.py and Verify, regions, kit_lint, staged secret scan and push hooks passed.
-- Next: Serial smoke PID 23700 waits behind PID 16152. Check author-432-4c432badd-isolated logs. Open a draft only when green, check CI timings, submit evidence and ask Fable for review.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/395; run .uak/bin/smoke
 
 ## History
 - 1797976448 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -17,3 +17,4 @@
 - 1798059214 | CLAIMED | codex-mac | heartbeat; lease until 1798073614 | Harness: codex | Model: gpt-6.3-astra
 - 1798093112 | CLAIMED | codex-mac | heartbeat; lease until 1798107512 | Harness: codex | Model: gpt-6.3-astra
 - 1798104216 | CLAIMED | codex-mac | heartbeat; lease until 1798118616 | Harness: codex | Model: gpt-6.3-astra
+- 1798107668 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/395; evidence: macOS, Python 3.12 at 823b96e798a6797f964434cab31a9e80dbd65f43. The new regression failed before the correction for duplicate session files with different histories. All three session tests, the Codex identity suite and all eight token-coverage cases then passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL cached_above_input_is_clamped (Expected: uncached, cached, output and sessions {'normal': (35, 10, 2, 1), 'first':  · red at 857fa31: FAIL cached_above_input_is_clamped (Expected: uncached, cached, output and sessions {'normal': (35, 10, 2, 1), 'first': ; reviewer: - | Harness: codex | Model: gpt-6.3-astra
