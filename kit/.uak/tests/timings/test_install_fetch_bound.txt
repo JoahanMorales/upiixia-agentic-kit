@@ -1,3 +1,3 @@
-# estimate until CI measures it: 31 s here at load 5 (8 installs), x 1.25 and twice that on macOS; Windows skips the stops of the installer
-ci 75
+# estimate until CI measures it: 42 s here at load 3 (14 installs), x 1.25 and twice that on macOS, where the six stops at once also wait for their bound of 8 s (bash 3.2); Windows skips the stops of the installer
+ci 153
 windows 75
