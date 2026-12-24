@@ -1,2 +1,6 @@
-ci 70
-windows 420
+# UAK-409: estimated, not measured: the branch has no CI run yet. Before it CI measured 730 to 941 s on Windows, 67 to 108 s on
+# Linux and 106 to 176 s on macOS. Here (6-core ARM) the file went from 148 s to 48 s and from 48,152 processes to about 16,500
+# (0.34). ci: 176 s x 0.34 x 1.25; windows: 941 s x 0.34 x 0.75 (two clones at a time) x 1.25. Write them from the run
+# with scripts/ci_timings.py --write.
+ci 75
+windows 300
