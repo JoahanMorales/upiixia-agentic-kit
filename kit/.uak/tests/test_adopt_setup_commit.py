@@ -449,11 +449,53 @@ def a_changed_record_cannot_publish_a_team_file(p):
         expect(PLACED in out and "git add" not in out, "a changed path list must not authorize the team file")
 
 
+def an_ignore_rule_after_publication_keeps_the_tracked_project(p):
+    d = p.new("tracked-after-ignore", hook=False)
+    p.install(d, "--adopt", "--no-check")
+    spec = "--pathspec-from-file=" + PLACED
+    p.git(d, "add", spec)
+    p.git(d, "commit", spec, "-qm", "publish kit")
+    project = ".uak/PROJECT.md"
+    first = (d / project).read_text(encoding="utf-8") + "\nFirst edit\n"
+    put(d, project, first)
+    put(d, ".gitignore", "ignored/\n" + project + "\n")
+    p.git(d, "commit", "-qm", "edit a tracked project and ignore new copies", "--", project, ".gitignore")
+    p.install(d, "--update", "--no-check")
+    expect((d / project).read_text(encoding="utf-8") == first, "update overwrote a team edit")
+    expect(p.git(d, "ls-files", "--", project).strip() == project, "the project must already be tracked")
+    listed = project in (d / PLACED).read_text(encoding="utf-8").splitlines()
+    put(d, project, first + "Second edit\n")
+    p.git(d, "add", spec)
+    staged = project in p.git(d, "diff", "--cached", "--name-only").splitlines()
+    expect(listed and staged, "tracked PROJECT.md after --update: listed=%s, staged=%s" % (listed, staged))
+    p.git(d, "commit", spec, "-qm", "publish the second edit")
+    expect("Second edit" in p.git(d, "show", "HEAD:" + project), "the second edit did not reach HEAD")
+
+
+def git_add_respects_a_personal_excludes_file(p):
+    d = p.new("personal-excludes")
+    home = p.tmp / "personal-home"
+    ignore = put(home, "ignored-by-user", ".claude/\n")
+    config = put(home, ".gitconfig", '[core]\n    excludesFile = "' + ignore.as_posix() + '"\n')
+    env = dict(HOME=str(home), USERPROFILE=str(home), XDG_CONFIG_HOME=str(home), GIT_CONFIG_GLOBAL=str(config))
+    output = p.run(d, BASH, p.pkg.parent / "install.sh", "--adopt", "--no-check", d, env=env)
+    sample = ".claude/settings.json"
+    expect((d / sample).is_file(), "the kit must install the ignored file")
+    expect(p.git(d, "check-ignore", "--", sample, env=env).strip() == sample, "global exclude did not match")
+    listed = sample in (d / PLACED).read_text(encoding="utf-8").splitlines()
+    expect(not listed, "the publication record lists a file Git will ignore: " + sample)
+    p.git(d, "add", "--pathspec-from-file=" + PLACED, env=env)
+    expect(not p.git(d, "ls-files", "--", sample, env=env).strip(), "staged an ignored file")
+    for text in (output, decisions(d)):
+        expect(sample in text and "ignor" in text.lower(), "the ignored path was not reported")
+
+
 TESTS = [placed_txt_lists_what_the_run_created_and_nothing_else, the_printed_line_commits_none_of_the_teams_files,
          a_plain_project_prints_todays_line, adoption_names_untracked_secret_files, kept_hooks_are_said_not_to_scan,
          no_untracked_byte_in_the_patch, staged_work_stays_out_of_the_commit, another_branch_is_not_pushed_to_base,
          ignored_placed_files_do_not_break_the_line, an_edit_after_an_update_is_committed,
-         missing_placed_files_stop_both_views, a_changed_record_cannot_publish_a_team_file]
+         missing_placed_files_stop_both_views, a_changed_record_cannot_publish_a_team_file,
+         an_ignore_rule_after_publication_keeps_the_tracked_project, git_add_respects_a_personal_excludes_file]
 
 
 def main():

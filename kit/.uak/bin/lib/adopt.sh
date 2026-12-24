@@ -1455,8 +1455,15 @@ fi
 
 # 9. Git decides which of the installed files it ignores. Use its real rules, including nested .gitignore files.
 ad_pyrun candidates "$ad_work/record" > "$ad_work/candidates" || ad_stop "the installation record could not be read"
+# Consult only the effective excludes file setting. Keep filters, hooks and fsmonitor out of the
+# isolated Git commands. With the real index, tracked files stay publishable after a new ignore rule.
+ad_ignore_opts=()
+if IFS= read -r -d '' ad_excludes < <(git -C "$tp" -c core.fsmonitor= config -z --path --get core.excludesFile 2>/dev/null); then
+  ad_ignore_opts=(-c "core.excludesFile=$ad_excludes")
+fi
 ad_rc=0
-ad_git -C "$tp" check-ignore --no-index -z --stdin < "$ad_work/candidates" > "$ad_work/ignored" 2>/dev/null || ad_rc=$?
+ad_git -C "$tp" ${ad_ignore_opts[@]+"${ad_ignore_opts[@]}"} check-ignore -z --stdin \
+  < "$ad_work/candidates" > "$ad_work/ignored" 2>/dev/null || ad_rc=$?
 [ "$ad_rc" -le 1 ] || ad_stop "Git could not check which installed files it ignores"
 ad_pyrun final "$tp" "$ad_work/record" "$ad_work/installed-files.txt" "$ad_work/installed.sha" "$ad_kit" "$ad_editcsv" "$ad_gen" \
   "$ad_work/placed.txt" "$ad_work/ignored" "$ad_work/warnings" "$ad_work/ADOPTION.md" ||
