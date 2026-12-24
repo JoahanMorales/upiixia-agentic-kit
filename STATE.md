@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798073351
+Updated: 1798073795
 AVAILABLE: (57; last 12) ... UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-481 UAK-483 UAK-488 UAK-489 UAK-491 UAK-330 
 CLAIMED: (32; last 12) ... UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-484 UAK-485 UAK-486 UAK-490 
 BLOCKED: -
@@ -11,11 +11,11 @@ CANCELLED: UAK-002 UAK-005 UAK-149
 
 Claims (first 24; status --task ID shows detail):
 UAK-346 | REVIEW | kit-a104 | until 1797683181
-UAK-357 | CLAIMED | codex-mac | until 1798073602
+UAK-357 | CLAIMED | codex-mac | until 1798073602 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-359 | CLAIMED | codex-mac | until 1798075300
-UAK-363 | CLAIMED | codex-mac | until 1798073589
+UAK-363 | CLAIMED | codex-mac | until 1798073589 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-386 | CLAIMED | codex-mac | until 1798080232
-UAK-391 | CLAIMED | codex-mac | until 1798073608
+UAK-391 | CLAIMED | codex-mac | until 1798073608 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-392 | CLAIMED | codex-mac | until 1798075924
 UAK-393 | CLAIMED | codex-mac | until 1798076889
 UAK-394 | CLAIMED | codex-mac | until 1798081170
@@ -30,18 +30,18 @@ UAK-415 | CLAIMED | codex-mac | until 1798068748 (EXPIRED: release --expired --r
 UAK-422 | CLAIMED | codex-mac | until 1798063047 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-423 | REVIEW | kit-a128 | until 1798112199
 UAK-424 | CLAIMED | codex-mac | until 1798077674
-UAK-427 | CLAIMED | codex-mac | until 1798073627
+UAK-427 | CLAIMED | codex-mac | until 1798073627 (EXPIRED: release --expired --read-summary TOKEN)
 UAK-428 | CLAIMED | codex-mac | until 1798081336
 UAK-429 | CLAIMED | codex-mac | until 1798078983
 UAK-431 | CLAIMED | codex-mac | until 1798067496 (EXPIRED: release --expired --read-summary TOKEN)
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798069094 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-490 Paths: kit/.uak/bin/hook#start_kill_tree,#new:start_native_winpid, kit/.uak/bin/lib/status.sh#kit_lates
-- 1798069288 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-487 | Why: scope or criteria fixed before review
-- 1798069774 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-487 | Why: scope or criteria fixed before review
-- 1798070279 | allow | JoahanMorales | test change: UAK-490 | Why: test_hook_session_start_clones.py: a comment and the diagnostic probe change, no case changes; approved by the ma
-- 1798073351 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-486 Paths: kit/.uak/bin/lib/review-merge.sh#rm_gate_node,#new:rm_gate_node_copy,#rm_link_dir,#rm_regenerate
+- 1798073795 | deadline lease/UAK-432/1798073614 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798073795 | deadline lease/UAK-461/1798073595 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798073795 | deadline lease/UAK-470/1798073583 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
+- 1798073795 | deadline abandoned/UAK-470.lease/1798073583 | ABANDONED | UAK-470 abandoned: lease expired 3 min ago; Claim kept, nothing released.
+- 1798073795 | deadline abandoned/UAK-461.lease/1798073595 | ABANDONED | UAK-461 abandoned: lease expired 3 min ago; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
