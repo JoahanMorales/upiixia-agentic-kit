@@ -100,11 +100,26 @@ bt_marks() { # sets rs
 # The command as the rules read it. JSON escapes the hook payload keeps: a backslash-newline continuation (\\ + \n)
 # and \t are spaces. Why (audit, Oct 2026): `git push \<newline> --force` and `git push<TAB>--force` passed.
 norm_cmd() { # sets cmd
-  local c=$1 bs='\'
+  local c=$1 bs='\' r w t v
   if [ "${#c}" -gt "$SHORT" ]; then   # a Makefile or Go heredoc has a tab on every line
+    case "$c" in *'<<'*) strip_heredocs "$c" join; return 0;; esac
     cmd=$(printf '%s' "$c" | awk 'BEGIN { RS = "\001"; ORS = "" } { gsub(/\\\\n/, " "); gsub(/\\\n/, " "); gsub(/\\t/, " "); gsub(/\t/, " "); print }')
     return 0
   fi
+  # UAK-494: in a body with a quoted delimiter a backslash joins nothing. The awk of strip_heredocs reads that, only for
+  # a command where a line after a backslash is the delimiter of a << (its quotes and blanks dropped), or with a << and
+  # CRLF, or a <<- and tabs.
+  case "$c" in *'<<'*)
+    t=$'\t'
+    case "$c" in *'<<-'*"$bs"t*|*'<<-'*"$t"*|*'<<'*"${bs}r${bs}n"*) strip_heredocs "$c" join; return 0;; esac
+    r=${c//"$bs"t/$t}; r=${r//"$bs"$'\n'/"$bs$bs"n}; r=${r//$'\n'/"$bs"n}   # kit-lint: ok (at most SHORT chars)
+    v=${r//[$' \t\002'\"\'\$]/}; v=${v//"$bs"/}   # kit-lint: ok (at most SHORT chars)
+    while case "$r" in *"$bs$bs"n*) true;; *) false;; esac; do
+      r=${r#*"$bs$bs"n}; w=${r%%"$bs"n*}; w=${w%"$bs"r}
+      w=${w//[$' \t\002'\"\'\$]/}; w=${w//"$bs"/}   # kit-lint: ok (at most SHORT chars)
+      case "$v" in *"<<$w"*|*"<<-$w"*) strip_heredocs "$c" join; return 0;; esac
+    done;;
+  esac
   c=${c//"$bs$bs"n/ }; c=${c//"$bs"$'\n'/ }; c=${c//"$bs"t/ }; c=${c//$'\t'/ }
   cmd=$c
 }
@@ -1012,19 +1027,124 @@ ask_human() {
 # unless the command that reads it runs it (a shell, an interpreter, ssh, eval, xargs, sudo). Why (review of UAK-111):
 # `git commit -F - <<'EOF'` with `git push` or backticks in the message must not block or ask. One awk, and only
 # for a command with `<<` and a quote; JSON keeps \n as two characters, so those split lines too.
-strip_heredocs() { # sets cmd
-  cmd=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39)
+# UAK-494: where a body ends is read as the shell reads it, by one tracker (ends, scan) in two uses. With a second
+# argument (norm_cmd's) the text is joined as norm_cmd joins it, and when a line that ends in a backslash stands before
+# the line that ends a body, that line is also written alone, so every reader finds the end; a delimiter and its end
+# lose the CR of a CRLF command, which other readers do not compare. Without it the bodies are dropped. The delimiter
+# is the whole word ('E'OF is EOF, a CR belongs to it), each here-document of a line has its body, and a body that is
+# not dropped (unquoted, or read by a shell) ends too, so << in it opens nothing after it. With CRLF a delimiter before
+# other words (<<'EOF' > f) ends at its line with a CR too: Git Bash may drop the CR.
+# Fewer lines are dropped than before, never more: a line stays when this reading or the one before UAK-494 (inh)
+# keeps it, because the payload writes the letters \ and n as it writes a new line, so an end can be a false one.
+strip_heredocs() { # $1 text, $2 not empty: join only → cmd
+  cmd=$(printf '%s' "$1" | awk -v jn="${2:+1}" 'BEGIN { RS = "\001"; ORS = ""; q = sprintf("%c", 39); D = sprintf("%c", 34)
+    b = sprintf("%c", 92); CR = sprintf("%c", 13); TM = sprintf("%c", 2)
     re = "<<-?[ \t]*(\\\\[A-Za-z_][A-Za-z0-9_]*|" q "[^" q "]*" q "|\"[^\"]*\")"
     ex = "(^|[^A-Za-z0-9_])(sh|bash|zsh|dash|ksh|ssh|eval|xargs|source|sudo|python[0-9.]*|node|perl|ruby|php)([^A-Za-z0-9_]|$)" }
-  { gsub(/\\n/, "\n"); n = split($0, L, "\n"); inh = 0; out = ""
+  # The open here-documents are F?[1..nf], the last one is read first: FD delimiter, FH <<-, FQ quoted, FO dropped, FR
+  # its line ends in CR, FG its line (of the same line only the last one is being read). Which one x ends (0: none).
+  # near: x is a delimiter but for its CR.
+  # pj: the line before x ends in a backslash; ev: in an even number of them, which join nothing in any body.
+  function ends(x,   k, t) {
+    sub(/\\r$/, CR, x)
+    for (k = 1; k <= nf; k++) {
+      if (k < nf && FG[k] == FG[k + 1]) continue
+      if (pj && !ev && !FQ[k]) return 0   # joined, for the here-documents inside it too
+      t = x; if (FH[k]) sub(/^\t+/, "", t)
+      if (t == FD[k] || (FR[k] && t == FD[k] CR)) return k
+      if (t CR == FD[k]) near = 1
+    }
+    return 0
+  }
+  # The here-documents a line opens (near: the CR of the line belongs to a delimiter). An unquoted one, or a second one,
+  # counts only outside quotes, comments and (( )).
+  function scan(l,   n, i, j, c, e, no, qs, sp, ar, cm, dash, d, dq, cl, cr) {
+    sub(/\\r$/, CR, l); cr = (substr(l, length(l)) == CR)
+    e = match(l, ex) ? RSTART + RLENGTH - 1 : 0
+    n = split(l, C, ""); i = 1; no = qs = sp = ar = cm = 0; NC[q] = NC[D] = 0
+    while (i <= n) {
+      c = C[i]
+      if (c == "<" && C[i + 1] == "<" && i < n) {
+        if (i + 2 <= n && C[i + 2] == "<") { i += 3; continue }
+        j = i + 2; dash = 0; d = ""; dq = 0; cl = 1
+        if (j <= n && C[j] == "-") { dash = 1; j++ }
+        while (j <= n && (C[j] == " " || C[j] == "\t")) j++
+        while (j <= n && !index(" \t;&|()<>`", C[j])) {
+          c = C[j]
+          if (c == "$" && j < n && (C[j + 1] == q || C[j + 1] == D)) { j++; continue }
+          if (c == q || c == D) {
+            if (NC[c]) { cl = 0; break }
+            dq = 1
+            for (j++; j <= n && C[j] != c; j++) d = d C[j]
+            if (j > n) { NC[c] = 1; cl = 0; break }
+            j++; continue
+          }
+          if (c == b && j < n) { dq = 1; j++ }
+          d = d C[j]; j++
+        }
+        if (!cl) { i += 2; continue }
+        if ((dq && !no) || (!qs && !ar && !cm && (dq || d ~ /^[^0-9]/))) {
+          c = (dq && !(e && e <= i))
+          if (c || nf + no < 64) { OD[++no] = d; OH[no] = dash; OQ[no] = dq; OO[no] = c }
+        }
+        i = j; continue
+      }
+      if (qs == 1) { if (c == q) qs = 0; i++; continue }
+      if (c == b) { i += 2; continue }
+      if (c == "$" && i < n && C[i + 1] == "(" && qs == 2) { SQ[++sp] = 0; qs = 0; i += 2; continue }
+      if (c == D) { qs = (qs == 2) ? 0 : 2; i++; continue }
+      if (!qs) {
+        if (c == q) qs = 1
+        else if (c == "(") { if (sp) SQ[sp]++; if (i < n && C[i + 1] == "(") ar = 1 }
+        else if (c == ")") { if (i < n && C[i + 1] == ")") ar = 0; if (sp && --SQ[sp] < 0) { sp--; qs = 2 } }
+        else if (c == "#" && (i == 1 || index(" \t;&|(", C[i - 1]))) cm = 1
+      }
+      i++
+    }
+    if (no) { grp++; near = (cr && substr(OD[no], length(OD[no])) == CR) }
+    for (; no > 0; no--) { FD[++nf] = OD[no]; FH[nf] = OH[no]; FQ[nf] = OQ[no]; FO[nf] = OO[no]; FR[nf] = cr; FG[nf] = grp }
+  }
+  jn { s = $0; lf = index(s, "\n"); m = split(s, P, /\\n|\n/); nf = 0; pj = 0; ev = 0; pos = 1; st = 1
+    for (i = 1; i <= m; i++) {
+      x = P[i]; n = length(x); at = pos; jo = (i < m && n && substr(x, n) == b)
+      sep = (i == m) ? "" : (lf && substr(s, pos + n, 1) == "\n") ? "\n" : "\\n"
+      pos += n + length(sep); if (jo) x = substr(x, 1, n - 1)
+      k = 0; t = x; near = 0
+      if (nf || index(x, "<<") || pj) { gsub(/\\t/, "\t", t); gsub(TM, "\t", t) }
+      if (nf && !jo) { k = ends(t); if (near) x = x " "; near = 0 }
+      gsub(/\\t/, " ", x); gsub(/\t/, " ", x)
+      if (k) {
+        sub(/(\\r|\r)$/, "", x)
+        if (pj) print x "\\n"
+        if (FH[k]) sub("^[ " TM "]+", "", x)
+        nf = k - 1
+      } else if (!jo && !(nf && FO[nf])) {
+        if (pj) { t = substr(s, st, at + n - st); gsub(/\\\\n/, " ", t); gsub(/\\\n/, " ", t); gsub(/\\t/, "\t", t); gsub(TM, "\t", t) }
+        if (index(t, "<<")) scan(t)
+        if (near) sub(/(\\r|\r)$/, "", x)
+      }
+      print x (jo ? " " : sep)
+      if (!jo) st = pos
+      ev = 0; if (jo) for (n = length(P[i]) - 1; n && substr(P[i], n, 1) == b; n--) ev = !ev
+      pj = jo
+    }
+    next }
+  { gsub(/\\n/, "\n"); n = split($0, L, "\n"); inh = 0; nf = 0; pj = 0; out = ""
     for (i = 1; i <= n; i++) {
-      line = L[i]
-      if (inh) { t = line; if (dash) sub(/^\t+/, "", t); if (t == delim) inh = 0; continue }
-      out = out (i > 1 ? "\n" : "") line
-      if (match(line, re) && substr(line, RSTART - 1, 1) != "<" && substr(line, 1, RSTART - 1) !~ ex) {
+      line = L[i]; keep = !inh
+      if (inh) {
+        t = line; if (dash) sub(/^\t+/, "", t)
+        # A line that norm_cmd wrote alone (the line before ends in it) was no end for the reading before UAK-494.
+        k = length(L[i - 1]) - length(t)
+        if (t == delim && !(t != "" && k > 0 && substr(L[i - 1], k) == " " t)) inh = 0
+      } else if (match(line, re) && substr(line, RSTART - 1, 1) != "<" && substr(line, 1, RSTART - 1) !~ ex) {
         d = substr(line, RSTART, RLENGTH); dash = (substr(d, 3, 1) == "-")
         sub(/^<<-?[ \t]*/, "", d); gsub(/[\\"\047]/, "", d); delim = d; inh = 1
       }
+      k = nf ? ends(line) : 0
+      if (k) { if (!FO[k]) keep = 1; nf = k - 1 }
+      else if (!nf || !FO[nf]) { keep = 1; if (index(line, "<<")) scan(line) }
+      if (keep) out = out (i > 1 ? "\n" : "") line
     }
     print out }')
 }

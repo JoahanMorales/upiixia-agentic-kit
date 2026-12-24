@@ -1,4 +1,4 @@
-# estimate, local run on the ARM board (UAK-494), until CI measures
-# rule: max x 1.25 rounded up
+# estimate: 21 s on the ARM board (2026-12-24), until CI measures; windows: about 80 guard calls
+# rule: max x 1.25 rounded up, never less than max + 2 s
 ci 40
-windows 60
+windows 70
