@@ -1,8 +1,8 @@
 # STATE
 
 Phase: execution
-Updated: 1798113734
-AVAILABLE: (47; last 12) ... UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 UAK-403 
+Updated: 1798113739
+AVAILABLE: (48; last 12) ... UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-494 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-418 UAK-472 
 BLOCKED: -
 REVIEW: (46; last 12) ... UAK-469 UAK-470 UAK-481 UAK-484 UAK-485 UAK-486 UAK-487 UAK-489 UAK-490 UAK-491 UAK-492 UAK-493 
@@ -37,11 +37,11 @@ UAK-424 | REVIEW | codex-mac | until 1798193883
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798111185 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-493 Paths: kit/.uak/bin/lib/trailers.sh, kit/.uak/tests/test_trailers_more_shapes.py, kit/.uak/tests/timing
 - 1798111198 | allow | JoahanMorales | test change: UAK-493 | Why: test_trailers_more_shapes.py, case a_tag_of_megabytes_costs_no_more_than_its_text only: the bound follows the mac
 - 1798112613 | allow | JoahanMorales | test change: UAK-463 | Why: test_digest_waiting.py, helper printed() only: the placeholder UAK_HUMAN=NAME of the printed line is filled with 
 - 1798112902 | allow | JoahanMorales | test change: UAK-427 | Why: test_setup_wizard.py: request waits 30 s instead of 10, and the helper's exit shuts down only a live thread and a
 - 1798113734 | UAK-494 | follow-up of UAK-327 by joahanmorales-11: The guard reads what follows a quoted here-document whose last line ends in a backslash | Why: same Paths, no sco
+- 1798113739 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-494 Paths: kit/.uak/bin/guard#check_bash,#new:hooks_path_off, kit/.uak/tests/test_guard_hooks_path.py, kit/
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
