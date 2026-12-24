@@ -1,12 +1,12 @@
 # worklog/WL-1797926722-codex-mac-UAK-363-hack.yp8zAR.md · UAK-363
 
 ## Live summary
-- Done: Pushed 4c8c95f8c with focused Verify green. The failing leftover-kit case passed in 6.82 s on this exact commit with the PR inventory generated and checked.
+- Done: macOS, Python 3.12 at 3d19f7d0fac668466c92eb82fbf0f59f667602cf. The whoami, roles and events cases, existing unknown-command tests and CLI spelling regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL whoami_names_the_identity_sources (Expected: UAK_AGENT in the shell and the worktree .uak-env, got '')
 - Decision: Keep the generated inventory in a separate detached validation worktree, never stage it. Queue a full retry behind PID 80504.
 - Why: The local launcher missed the pre-smoke kit_hashes.py step of the PR workflow. No product or test change was needed.
 - Failing: Previous smoke exit 1 after 236 result lines: test_hints_whoami missing from known-files.txt in test_smoke_leftover_kit_test.
 - Commands: python3 scripts/kit_hashes.py and --check, then test_smoke_leftover_kit_test.py --case the_real_suite_without_its_helper_leaves_out_every_file_that_needs_it
-- Next: Check PID 40528 and author-363-4c8c95f8c-ci-prep-retry3-isolated in uak-macci, using uak-363-ci-4c8c95f8c. Draft only after green, measure CI and ask Fable to review.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/382; run .uak/bin/smoke
 
 ## History
 - 1797926722 | CLAIMED | codex-mac | claim; next: the first `case "$CMD" in` of `unknown_hint`, next to the `agents)` line; lessons shown #52,#24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -23,3 +23,4 @@
 - 1798059189 | CLAIMED | codex-mac | heartbeat; lease until 1798073589 | Harness: codex | Model: gpt-6.3-astra
 - 1798093261 | CLAIMED | codex-mac | heartbeat; lease until 1798107661 | Harness: codex | Model: gpt-6.3-astra
 - 1798104310 | CLAIMED | codex-mac | heartbeat; lease until 1798118710 | Harness: codex | Model: gpt-6.3-astra
+- 1798106184 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/382; evidence: macOS, Python 3.12 at 3d19f7d0fac668466c92eb82fbf0f59f667602cf. The whoami, roles and events cases, existing unknown-command tests and CLI spelling regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 1ebaf53: FAIL whoami_names_the_identity_sources (Expected: UAK_AGENT in the shell and the worktree .uak-env, got ''); reviewer: - | Harness: codex | Model: gpt-6.3-astra
