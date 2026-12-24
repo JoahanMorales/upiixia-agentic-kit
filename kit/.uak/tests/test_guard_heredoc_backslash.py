@@ -183,8 +183,8 @@ def lines_like_an_end(r, d):
     rows += [(n + ", after a backslash", tail + c) for n, c in rows if n != "a second body" and n != "a file run later"]
     # The second reading asks (its body is text, UAK_HUMAN is asked), the first refuses (it reads the body): refused.
     human = "UAK_" + "HUMAN=Ana bash .uak/bin/uak plan"
-    rows += [("refused by one reading, asked by the other", "cat > p <<'E'OF\n\t" + FORCE + "\nx " + B + "\nEOF\n" + human),
-             ("the same, no tab", "cat > p <<'E'OF\n" + FORCE + "\nx " + B + "\nEOF\n" + human)]
+    rows += [("refused by one reading, asked by the other", "cat > p <<E'O'F\n\t" + FORCE + "\nx " + B + "\nEOF\n" + human),
+             ("the same, no tab", "cat > p <<E'O'F\n" + FORCE + "\nx " + B + "\nEOF\n" + human)]
     return rows_answer(r, d, [(n, c, "block") for n, c in rows])
 
 
