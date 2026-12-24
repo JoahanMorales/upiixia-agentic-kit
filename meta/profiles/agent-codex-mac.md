@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-376-c5e0e0f7c
-Checkpoint: 1798091036
+Session: codex-mac-proof-485-0e83380fd
+Checkpoint: 1798094391
 
 ## Live summary
-- Done: UAK-376 c5e0e0f7c posted and verified on PR #309 comment 8012294731.
-- Decision: Reported observations without a verdict or any code changes.
-- Why: Fable requested system awk and bash in #2148.
-- Failing: 10 cases failed in 193.81 s, exit 1. Deadline messages, cause uncertain given sleep interruptions.
-- Commands: System bash and awk first on PATH, Python 3.12.15 kit/.uak/tests/test_guard_credential_paths.py
-- Next: Keep logs and await further instructions.
+- Done: #2314 complete. Compared main 10de9bece with PR #364 0e83380fd, 21/21 green in each. Verified PR comment 8023771865 and sent #2317 to Fable.
+- Decision: One run per named commit with system Bash 3.2.57 and awk 20200816, idle sleep inhibited, no other suites.
+- Why: Investigate the earlier guard deadline failures while the Mac stays awake.
+- Failing: No FAIL lines. 5302 calls in 155.63 s vs 5304 in 146.72 s. Test files differ.
+- Commands: Python 3.12.15 kit/.uak/tests/test_guard_credential_paths.py in isolated worktrees
+- Next: Keep external logs. No further runs unless requested. Prioritize UAK-470 without merging PRs.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -47,3 +47,4 @@ Checkpoint: 1798091036
 - 1797980545 | checkpoint | codex-mac | session codex-mac-proof-442-268c23f02; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1798091018 | checkpoint | codex-mac | session codex-mac-proof-462-60dcf5ef2; next: Leave review and integration to Fable. Keep logs.
 - 1798091036 | checkpoint | codex-mac | session codex-mac-proof-376-c5e0e0f7c; next: Keep logs and await further instructions.
+- 1798094391 | checkpoint | codex-mac | session codex-mac-proof-485-0e83380fd; next: Keep external logs. No further runs unless requested. Prioritize UAK-470 without merging PRs.
