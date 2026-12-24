@@ -22,8 +22,14 @@ test_brief() { # [next]: only where the gate is on (next keeps its 15-line budge
   case "$t" in bug*|Bug*|fix*) [ "$policy" = no ] || policy=yes;; esac
   [ "$policy" != no ] || return 0
   [ "${1:-}" != next ] || [ "$policy" = yes ] || return 0
-  names=$(rm_task_value Tests); case "$names" in -|none|None) names=;; esac
-  say "TEST FIRST: ${names:+write the tests $names (their names are the spec), }the stub (signature, wrong value), then bash .uak/bin/uak red $ID: it must fail on its assertion; then implement until Verify is green. Never change an existing test to pass: done refuses it (skill test-first)."
+  names=$(rm_task_value Tests)
+  case "$names" in ''|-|none|None)
+    local rule="done warns if you skip the red"
+    case "$policy" in yes|required) rule="done requires a red";; esac
+    say "TEST FIRST: $ID names no tests and $rule. Write one test that fails on its assertion, then run bash .uak/bin/uak red $ID. If nothing can fail first, explain why with done $ID ... --no-red \"why\"."
+    return 0;;
+  esac
+  say "TEST FIRST: write the tests $names (their names are the spec), the stub (signature, wrong value), then bash .uak/bin/uak red $ID: it must fail on its assertion; then implement until Verify is green. Never change an existing test to pass: done refuses it (skill test-first)."
 }
 # A task that writes where screens live (UI-Paths in PROJECT.md) ships with what someone saw: screenshots at 1280 and
 # 390 wide and the design critic's verdict on this commit, in <worktree>/.uak-shots/ID/ (git-ignored). Why
@@ -50,6 +56,8 @@ ui_gate() {
     done
     if [ -z "$UI_WIDTHS" ] || [ "$(printf '%s\n' $UI_WIDTHS | wc -l)" -gt 6 ]; then
       UI_WIDTHS="1280 390"
+      # UI-Widths comes from the project's base. Only its display is cleaned, after validation.
+      raw=$( . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && printf '%s' "$raw" | uak_clean 80 ) || raw='[value not shown]'
       UI_WIDTHS_ERR="UI-Widths in .uak/PROJECT.md is \"$raw\": it must be 1 to 6 widths in px, whole numbers from 200 to 4000, comma-separated (default: 1280, 390; an iPhone-only app: 390)."
       return 1
     fi
@@ -74,7 +82,12 @@ ui_gate() {
     fi
     missing="$missing $f.png"
   done
-  if [ -n "$UI_WIDTHS_SET" ]; then shotwords="at ${UI_WIDTHS// / and } px wide (the widths of UI-Widths in .uak/PROJECT.md)"
+  if [ -n "$UI_WIDTHS_SET" ]; then
+    case "$UI_WIDTHS" in
+      *' '*) shotwords=${UI_WIDTHS% *}; shotwords="${shotwords// /, } and ${UI_WIDTHS##* }";;
+      *) shotwords=$UI_WIDTHS;;
+    esac
+    shotwords="at $shotwords px wide (the widths of UI-Widths in .uak/PROJECT.md)"
   else shotwords="at 1280x720 and 390x844"; fi
   [ -s "$d/critic.txt" ] || missing="$missing critic.txt"
   [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed $shotwords there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
@@ -143,15 +156,53 @@ critic_covers_tip() {
 # optimize toward green; stuck on red they edit the assertion, add a skip or delete the test, and a test written after
 # the code passes by construction. Each rule is a check here, not a line of prose (lib/tests.sh).
 test_gate() { # $1 tip, $2 worktree
-  local range= findings= policy= f= names= missing= red= sha= reason= ttype=
+  local range= findings= policy= f= names= missing= red= sha= reason= ttype= fails= warns= allowed= count= why=
   [ -d "$2" ] || return 0
   range="refs/remotes/${REMOTE:-origin}/$BASE...$1"  # the full ref: a tag may be called origin/main too (UAK-482)
-  tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2>/dev/null
-  if grep -q '^FAIL' "$TXROOT/tf-findings"; then
-    if [ -f "$TX/backlog/TEST-CHANGES.md" ] && grep -q "^- $ID |" "$TX/backlog/TEST-CHANGES.md"; then
-      EVIDENCE="$EVIDENCE · existing tests changed with a human's approval ($(grep -m 1 "^- $ID |" "$TX/backlog/TEST-CHANGES.md" | cut -d '|' -f 3 | tr -d ' '))"
+  # Silence is an answer only from a reading that came to its end (UAK-489): `why` is what kept it from that. A human's
+  # `allow --tests` allows a change that was read, so it is looked at after.
+  if ! tf_findings "$2" "$range" "$TXROOT" > "$TXROOT/tf-findings" 2> "$TXROOT/tf-err"; then why="the reading failed"
+  else
+    IFS= read -r count 2>/dev/null < "$TXROOT/tf-read"
+    case "$count" in ''|*[!0-9]*) why="the reading left no count of files";; esac
+  fi
+  [ -n "$why" ] || fails=$(grep '^FAIL' "$TXROOT/tf-findings") || [ $? -eq 1 ] || why="grep failed on the findings"
+  [ -n "$why" ] || warns=$(grep '^WARN' "$TXROOT/tf-findings") || [ $? -eq 1 ] || why="grep failed on the findings"
+  if [ -z "$why" ] && [ -n "$fails" ] && [ -f "$TX/backlog/TEST-CHANGES.md" ]; then
+    allowed=$(grep "^- $ID |" "$TX/backlog/TEST-CHANGES.md") || [ $? -eq 1 ] || why="grep failed on TEST-CHANGES.md"
+  fi
+  # rm_task_value answers with the same silence for an awk that failed and for a task that names no test, so the backlog is
+  # asked here first, by its status.
+  if [ -f "${BACKLOG:-}" ] && typeset -f task_field >/dev/null 2>&1; then
+    names=$(task_field Tests) || why=${why:-"awk failed on the Tests: line of $ID"}
+  fi
+  [ -n "$names" ] || [ -n "$why" ] || names=$(rm_task_value Tests)
+  case "$names" in ''|-|none|None) names=;; esac
+  if [ -z "$why" ] && [ -n "$names" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
+    missing=$(tf_missing_names "$2" "$range" "$names" "$TXROOT" 2> "$TXROOT/tf-err") || why="the reading failed"
+  fi
+  if [ -n "$why" ]; then
+    while IFS= read -r f; do case "$f" in 'UNREAD: '*) why=${f#UNREAD: }; break;; esac; done < "$TXROOT/tf-err"
+    UAK_CODE=tests-unread conflict "The test files of $ID could not be checked ($why), so done does not say that they only grew. Nothing was written. Run it again; if it fails again: git fetch, and look at git, grep and awk on this machine."
+  fi
+  # What was read is said here once. The lines under the refusal's text are in no region of this file (its text starts at
+  # column 0), so they stay as they were and find nothing more to read: no finding, and the names in TF_KNOWN.
+  local TF_KNOWN="$missing"
+  if [ -n "$warns" ] && { [ -z "$fails" ] || [ -n "$allowed" ]; }; then
+    findings=$(printf '%s\n' "$warns" | head -n 3 | sed 's/^WARN /WARN: /') && [ -n "$findings" ] || findings=$warns
+    printf '%s\n' "$findings" >&2
+    : > "$TXROOT/tf-findings"
+  fi
+  # Refused here, on what was read: the lines below read the Tests: line again, and an empty answer there passes.
+  if [ -n "$missing" ]; then
+    missing=$(printf '%s\n' "$missing" | head -n 5 | tr '\n' ',' | sed 's/,$//; s/,/, /g')
+    UAK_CODE=tests-missing conflict "$ID names tests the branch does not add: $missing. They are the task's spec: write each one (its name in the test), see it fail (uak red $ID), then implement."
+  fi
+  if [ -n "$fails" ]; then
+    if [ -n "$allowed" ]; then
+      EVIDENCE="$EVIDENCE · existing tests changed with a human's approval ($(printf '%s\n' "$allowed" | head -n 1 | cut -d '|' -f 3 | tr -d ' '))"
     else
-      findings=$(grep '^FAIL' "$TXROOT/tf-findings" | head -n 4 | sed 's/^FAIL /  /')
+      findings=$(printf '%s\n' "$fails" | head -n 4 | sed 's/^FAIL /  /')
       UAK_CODE=tests-weakened conflict "Tests only grow on $ID: an existing test is a spec, not a suggestion.
 $findings
 Restore them and fix the code. If a test is wrong, do not change it: uak msg human \"$ID · file:test · why it is wrong\"; a human allows it with UAK_HUMAN=NAME bash .uak/bin/uak allow $ID --tests --reason TEXT."
@@ -436,7 +487,7 @@ integrate_mutate() {
       [ -z "${INT_WHY:-}" ] || [ "${INT_APPROVED:-}" = yes ] || INT_WHY=${INT_WHY%" (squash merge: pass --integrated COMMIT)"}
       hline=" (or $BASE changed it again; merge it with uak merge or record it as a human)"
       case "$RM_REASON" in *"$hline") RM_REASON="${RM_REASON%"$hline"}, or $BASE changed it again after it landed$(
-        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
+        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline --first-parent %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
           else printf '. Changed again: the tip has no valid approval, so it needs a review first (uak review %s by a reviewer other than its author) or a human'"'"'s decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a human'"'"'s record means)' "$ID"; fi
           printf '. Not landed: uak merge lands it once approved'; })";; esac
       conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }

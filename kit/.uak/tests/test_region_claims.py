@@ -2833,16 +2833,16 @@ ENDS = {  # file: (text, the line of the X= that bash reads in the body of f, wh
 # bash takes any word). Its text at column 0 then ends the function TO THE READER, and the rest of an ordinary, valid body
 # is the top of the file to it: `rc` below is "twice". The second reading must not be red on such a file (ordinary work).
 _USAGE_BODY = "usage: tool [--force]\n%s\n  rc=0\n  if [ -n \"${1:-}\" ]; then\n    rc=2\n  fi\n  return \"$rc\"\n}\n"
-HERE_WORDS = {  # file: (text, the lines of usage as regions.py gives them today, the name it refuses, the lines it counts)
-    "backslash-word.sh": ("usage() {\n  cat <<\\EOF\n" + _USAGE_BODY % "EOF", (1, 2), "rc", "line 5, line 7"),
-    "word-with-a-dash.sh": ("usage() {\n  cat <<'END-USAGE'\n" + _USAGE_BODY % "END-USAGE", (1, 2), "rc", "line 5, line 7"),
-    "word-that-starts-with-a-digit.sh": ("usage() {\n  cat <<1EOF\n" + _USAGE_BODY % "1EOF", (1, 2), "rc", "line 5, line 7"),
+HERE_WORDS = {  # file: (text, the lines of usage as regions.py gives them today, the constants it gives; it refuses none)
+    "backslash-word.sh": ("usage() {\n  cat <<\\EOF\n" + _USAGE_BODY % "EOF", (1, 10), {}),
+    "word-with-a-dash.sh": ("usage() {\n  cat <<'END-USAGE'\n" + _USAGE_BODY % "END-USAGE", (1, 10), {}),
+    "word-that-starts-with-a-digit.sh": ("usage() {\n  cat <<1EOF\n" + _USAGE_BODY % "1EOF", (1, 10), {}),
     # two on one line: regions.py knows the first one only, and ends the function at the first line of the second's text
-    "two-on-one-line.sh": ("usage() {\n  cat <<A <<B\nfirst\nA\n" + _USAGE_BODY % "B", (1, 4), "rc", "line 7, line 9"),
+    "two-on-one-line.sh": ("usage() {\n  cat <<A <<B\nfirst\nA\n" + _USAGE_BODY % "B", (1, 12), {}),
     # the kin: a `NAME=` at column 0 in the text of such a here-document. regions.py ends usage at line 3 and reads line 4,
     # text to bash, as a second value of NAME at the top of the file: NAME is refused as "twice". It is a line of the body
     # after the reader's end, so it is inside the limit the amend states and the second reading takes it for the top too.
-    "a-name-in-the-text.sh": ("NAME=2\nusage() {\n  cat <<\\EOF\nNAME=1\nEOF\n  rc=0\n}\n", (2, 3), "NAME", "line 1, line 4")}
+    "a-name-in-the-text.sh": ("NAME=2\nusage() {\n  cat <<\\EOF\nNAME=1\nEOF\n  rc=0\n}\n", (2, 7), {"NAME": [(1, 1)]})}
 
 
 def a_shell_function_ends_where_the_reader_ends_it(r):
@@ -2874,13 +2874,12 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
     the_regions_of_the_kits_own_files_never_cross(r, root=root, files=sorted(ENDS))  # green on what the reader really says
     # Here-documents whose word regions.py does not recognise: where it ends the function, by number; what it refuses; and
     # the whole check green on each file, as it must be on ordinary work.
-    for rel, (text, span, name, counted) in HERE_WORDS.items():
+    for rel, (text, span, consts) in HERE_WORDS.items():
         write(root, rel, text)
         got = real.find_regions(rel, text)[0].get("usage")
         expect(got == [span], "%s: regions.py gives usage lines %d-%d today (its end is pinned here by number): %s" % (rel, span[0], span[1], got))
-        refused = real.top_statements(rel, text)[1]
-        expect(sorted(refused) == [name] and "more than once at the top of the file (%s)" % counted in refused[name],
-               "%s: regions.py reads the rest of the body as the top of the file and refuses %s as twice (%s): %s" % (rel, name, counted, refused))
+        got = real.top_statements(rel, text)
+        expect(got == (consts, {}), "%s: no line of the body is the top of the file, so regions.py gives the constants %s and refuses none: %s" % (rel, consts, got))
         rd = _shell_reading(text)
         last = text.count("\n")
         expect(not rd["unread"] and [(f[0], rd["line_of"](f[2] - 1)) for f in rd["funcs"]] == [("usage", last)],
@@ -2926,15 +2925,15 @@ def a_shell_function_ends_where_the_reader_ends_it(r):
 # numbers: the day regions.py reads these words as bash does, the rows of a word it "does not know" fail and tell their
 # author to remove `_sh_text_lost_to_the_reader` (and `_sh_lost_to_the_reader`).
 HERE_TEXTS = {
-    "a-blank-in-double-quotes": ('<<"END OF"', "", "END OF", 3, 4, 3, False),
-    "a-blank-in-single-quotes": ("<<'END USAGE'", "", "END USAGE", 3, 4, 3, False),
-    "blanks-and-a-redirection-after": ("<<'E O F' >&2", "", "E O F", 3, 4, 3, False),
-    "a-backslash": ("<<\\EOF", "", "EOF", 3, 4, 3, False),
-    "a-dash-in-quotes": ("<<'END-USAGE'", "", "END-USAGE", 3, 4, 3, False),
-    "a-digit-first": ("<<1EOF", "", "1EOF", 3, 4, 3, False),
-    "a-dot": ("<<EOF.txt", "", "EOF.txt", 3, 4, 3, False),
-    "a-bang": ("<<!", "", "!", 3, 4, 3, False),
-    "the-second-on-a-line": ("<<A <<B", "first\nA\n", "B", 5, 6, 5, False),  # regions.py knows A, the first, and not B
+    "a-blank-in-double-quotes": ('<<"END OF"', "", "END OF", 3, 4, 7, True),
+    "a-blank-in-single-quotes": ("<<'END USAGE'", "", "END USAGE", 3, 4, 7, True),
+    "blanks-and-a-redirection-after": ("<<'E O F' >&2", "", "E O F", 3, 4, 7, True),
+    "a-backslash": ("<<\\EOF", "", "EOF", 3, 4, 7, True),
+    "a-dash-in-quotes": ("<<'END-USAGE'", "", "END-USAGE", 3, 4, 7, True),
+    "a-digit-first": ("<<1EOF", "", "1EOF", 3, 4, 7, True),
+    "a-dot": ("<<EOF.txt", "", "EOF.txt", 3, 4, 7, True),
+    "a-bang": ("<<!", "", "!", 3, 4, 7, True),
+    "the-second-on-a-line": ("<<A <<B", "first\nA\n", "B", 5, 6, 9, True),
     # the words regions.py knows: the text is text to it too, NAME is a region, and a reader that counted line 3 is red
     "a-plain-name": ("<<EOF", "", "EOF", 3, 4, 7, True),
     "a-name-in-single-quotes": ("<<'EOF'", "", "EOF", 3, 4, 7, True),

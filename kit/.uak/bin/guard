@@ -4133,14 +4133,67 @@ agents_lock() {
   [ $? != 2 ] || block "the subagent lock cannot be written in $1 (three tries): check that folder's space and permissions."
   block "another subagent launch is being counted; try again in a few seconds."
 }
+# UAK-355: the text of KEY directly inside the payload's own `tool_input`, on stdout; nothing when it is absent or null.
+# Why: json_field takes the first "model" of the whole payload, which can be the parent session's or a nested object's.
+# Status 1 = not read whole (cut, malformed, a value that is no plain text): check_agent then counts the launch as strong.
+# One awk, linear: the records are the pieces between quotes, so a string is one record unless it holds escaped quotes.
+tool_input_field() { # $1 key, $2 hook JSON
+  printf '%s' "$2" | awk -v want="$1" '
+    BEGIN { RS = "\""; ws = "[ \t\r\n]*" }
+    str {                                  # inside a string: it goes on after an odd run of backslashes
+      if (!more) text = $0
+      n = 0; len = length($0)
+      while (n < len && substr($0, len - n, 1) == "\\") n++
+      more = n % 2
+      if (more) next
+      str = 0; plain = !index(text, "\\")
+      if (val && own && d == 2 && key == want) { if (plain) out = text; else bad = 1 }
+      next
+    }
+    {                                      # between two strings
+      s = $0; iskey = 0
+      if (NR > 1) {                        # what follows a string: a key has its colon, a value ends there
+        if (!val && kind[d] == "{") {
+          if (s ~ ("^" ws ":")) iskey = 1; else bad = 1
+        } else if (s !~ ("^" ws "[]},]")) bad = 1
+      }
+      val = 0
+      if (iskey) {
+        key = text
+        if (!plain && (d == 1 || (d == 2 && own))) bad = 1
+        sub("^" ws ":" ws, "", s)
+        val = (s == "")
+        if (!val && own && d == 2 && key == want) { if (s ~ ("^null" ws "[},]")) out = ""; else bad = 1 }
+        if (d == 1 && key == "tool_input" && s !~ /^[{]/ && s !~ ("^null" ws "[},]")) bad = 1
+      }
+      gsub(/[^][{}:]/, "", s); len = length(s)
+      for (i = 1; i <= len; i++) {
+        c = substr(s, i, 1)
+        if (c == "{" || c == "[") {
+          if (d == 0 && (c == "[" || done)) bad = 1
+          if (d == 1) { own = (key == "tool_input"); if (own) out = "" }
+          kind[++d] = c
+        } else if (kind[d] != (c == "}" ? "{" : "[")) bad = 1   # a colon left here follows no key: bad too
+        else if (--d == 0) done = 1
+      }
+      str = 1
+    }
+    END { if (bad || !done || d) exit 1; print out }'
+}
 check_agent() {
   input=$1 gd=$(git rev-parse --git-dir 2>/dev/null || printf '%s' "${TMPDIR:-/tmp}")
   now=${UAK_NOW:-$(date +%s)}
-  type=$(printf '%s' "$input" | json_field subagent_type); [ -n "$type" ] || type=$(printf '%s' "$input" | json_field agent_type)
-  # Claude Code puts the chosen model in tool_input; Codex/Cursor start events carry the PARENT's model, so ignore it.
-  case "$input" in *'"tool_name"'*) model=$(printf '%s' "$input" | json_field model);; *) model=;; esac
+  # Claude Code puts the chosen model in tool_input; a model outside it, and any model of a Codex/Cursor start event, is
+  # the PARENT's: never the subagent's.
+  type= unread=
+  model=$(tool_input_field model "$input") || unread=1
+  case "$input" in *'"tool_name"'*) type=$(tool_input_field subagent_type "$input");; *) model=;; esac
+  [ -n "$type" ] || type=$(printf '%s' "$input" | json_field subagent_type)
+  [ -n "$type" ] || type=$(printf '%s' "$input" | json_field agent_type)
   sid=$(printf '%s' "$input" | json_field session_id); sid=${sid:-default}
   tier=$(tier_of "$model" "$type")
+  # A failed reading never skips the budget: the model may be the part that was lost.
+  [ -z "$unread" ] || { tier=strong; unread=" The hook input of this launch could not be read whole, so it counts as strong."; }
   # `uak pace` scales both caps with plan usage: surge 2x, conserve 1/2, critical 1 and no strong model.
   set -- $(bash "$here/pace" --caps 2>/dev/null)
   level=${1:-unknown} max=${2:-} opus_max=${3:-}
@@ -4180,7 +4233,7 @@ check_agent() {
   if [ "$tier" = strong ] && [ "${UAK_ALLOW_OPUS:-}" != 1 ]; then
     used=$(awk -v s="$sid" '$2 == s && ($3 == "strong" || $3 == "opus")' "$log" | awk 'END {print NR+0}')
     [ "$used" -lt "$opus_max" ] ||
-      block "Opus subagent budget (strong tier: Opus, Astra, GPT-5.6 Sol) for this session is spent ($used/$opus_max$why). Use the advisor at a checkpoint, a fast scout to read, or a balanced reviewer. A human can raise Opus-Subagents-Per-Session or set UAK_ALLOW_OPUS=1."
+      block "Opus subagent budget (strong tier: Opus, Astra, GPT-5.6 Sol) for this session is spent ($used/$opus_max$why).$unread Use the advisor at a checkpoint, a fast scout to read, or a balanced reviewer. A human can raise Opus-Subagents-Per-Session or set UAK_ALLOW_OPUS=1."
   fi
   printf '%s %s %s %s\n' "$now" "$sid" "$tier" "${type:-unknown}" >> "$log"
   printf '%s %s %s\n' "$now" "$tier" "${type:-unknown}" >> "$act"

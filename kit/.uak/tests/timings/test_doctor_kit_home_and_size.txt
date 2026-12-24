@@ -1,0 +1,3 @@
+ci 53
+windows 110
+# rule: max x 1.25 rounded up; maximum linux 42 s (local, 6 cores shared: three installs and about thirty doctor runs); windows not measured, an estimate (it runs four of the sixteen folder names); macOS not measured: the Linux rule

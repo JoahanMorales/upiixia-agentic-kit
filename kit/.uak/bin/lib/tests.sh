@@ -52,29 +52,83 @@ TF_WRONG_RED='ModuleNotFoundError|ImportError|Cannot find module|Module not foun
 TF_RIGHT_RED='AssertionError|assert .*(==|!=| in | is )|Expected:|expected:|Expected value|Received:|to equal|--- FAIL:|AssertionFailedError|assertion failed|FAILED [^ ]+::|XCT(Assert[A-Za-z]*|Unwrap) failed|Test Case '"'"'[^'"'"']+'"'"' failed \(|(Test|Suite) .+ recorded an issue.*: (Expectation failed|Issue recorded|Caught error:|Time limit was exceeded)'
 
 # Findings of a branch against its base, one per line: "FAIL text" or "WARN text".
-#   tf_findings WORKTREE RANGE TMPDIR      (RANGE: origin/main...TIP)
+#   tf_findings WORKTREE RANGE TMPDIR [DIFFS]      (RANGE: origin/main...TIP)
 tf_findings() {
-  local wt=$1 range=$2 tmp=$3 st= f= def= as= sk= under= ctx=
-  git -C "$wt" -c core.quotePath=false diff --no-renames --name-status "$range" 2>/dev/null > "$tmp/tf-ns" || return 0
-  while IFS="$(printf '\t')" read -r st f; do
-    [ -n "$f" ] || continue
-    if printf '%s\n' "$f" | grep -Eq "$TF_PROTECT"; then
-      case "$st" in
-        D) printf 'FAIL %s: an existing test file was deleted\n' "$f"; continue;;
-        A|M) ;;
-        *) continue;;
-      esac
+  # No line is an answer only when the reading came to its end (UAK-489): then TMPDIR/tf-read holds the number of test
+  # files read. A git, grep, awk or temporary file that failed: status 1, and on stderr "UNREAD: what failed" for each.
+  # Names come with -z, as they are. One with a control character is shown as the shell writes it, so a finding is one line.
+  # With DIFFS nothing is judged: the diff of each test file the branch adds or changes goes there (tf_missing_names).
+  # Findings are written by the shell, in one way: a finding that cannot be written (a full disk) is a failure too.
+  local wt=$1 range=$2 tmp=$3 diffs=${4:-} st= f= def= as= sk= under= ctx= show= flat= kind= tool= bad= count=0 nl=$'\n' one=$'\002'
+  local found= text= line= ids= id= hunk= bin= seen=
+  # Plain text, whatever the configuration, the attributes or an external diff tool say (color.ui=always hid every line).
+  local plain="--no-color --no-ext-diff --no-textconv --no-renames --ignore-submodules=none --submodule=short"
+  rm -f "$tmp/tf-read" 2>/dev/null && [ ! -e "$tmp/tf-read" ] || { printf 'UNREAD: %s cannot be removed\n' "$tmp/tf-read" >&2; return 1; }
+  git -C "$wt" -c core.quotePath=false diff $plain --name-status -z "$range" 2>/dev/null > "$tmp/tf-ns" ||
+    { printf 'UNREAD: git could not list the files changed in %s\n' "$range" >&2; return 1; }
+  while IFS= read -r -d '' st; do
+    IFS= read -r -d '' f && [ -n "$f" ] || { printf 'UNREAD: the list of git ends in the middle\n' >&2; bad=1; break; }
+    show=$f flat=${f//$nl/$one}  # grep reads lines: the name is one
+    case "$f" in *[[:cntrl:]]*) show=$(printf '%q' "$f");; esac
+    kind=other
+    printf '%s\n' "$flat" | grep -Eq "$TF_PROTECT" && kind=test || case $? in
+      1) printf '%s\n' "$flat" | grep -Eq "$TF_CONFIG" && kind=config || case $? in 1) ;; *) kind=unread;; esac;;
+      *) kind=unread;;
+    esac
+    case "$kind" in
+      unread) printf 'UNREAD: grep failed on the name %s\n' "$show" >&2; bad=1; continue;;
+      other) continue;;
+      config) [ -z "$diffs" ] || continue; ctx=-U0;;
+      test) case "$f" in *.swift) ctx=-U3;; *) ctx=-U0;; esac
+        case "$st" in
+          D) count=$((count + 1)); [ -z "$diffs" ] || continue
+            printf 'FAIL %s: an existing test file was deleted\n' "$show" || { printf 'UNREAD: a finding on %s could not be written\n' "$show" >&2; bad=1; }
+            continue;;
+          A|M|T) ;;  # T: a file that became a link: its lines are gone
+          *) printf 'UNREAD: git gave the status %s to %s\n' "$st" "$show" >&2; bad=1; continue;;
+        esac;;
+    esac
+    # The diff of the file. One with no hunk is of an empty file, of one that is binary by its content (a NUL in its first
+    # 8000 bytes, as Git tells it: it has no lines), or of one an attribute or a setting calls binary: that one is read as text.
+    tool=git
+    for text in '' --text; do
+      [ -n "$text" ] || [ "$st" != T ] || continue
+      GIT_DIFF_OPTS= git -C "$wt" --literal-pathspecs -c core.quotePath=false diff $plain --full-index \
+        $text "$ctx" "$range" -- "$f" 2>/dev/null > "$tmp/tf-diff" || { tool=; break; }
+      ids= hunk= bin= seen=
+      while IFS= read -r line; do
+        case "$line" in
+          "diff --git "*) seen=1;;
+          "index "*) line=${line#index }; line=${line%% *}; ids="$ids ${line%%..*} ${line#*..}";;
+          "@@ "*) hunk=1; break;;
+        esac
+      done < "$tmp/tf-diff" && [ -n "$seen" ] || { tool=; break; }
+      [ -z "$hunk" ] && [ -z "$text" ] && [ -n "$ids" ] || break
+      for id in $ids; do
+        case "$id" in *[!0]*) ;; *) continue;; esac
+        git -C "$wt" cat-file blob "$id" 2>/dev/null > "$tmp/tf-blob" || { tool=; break 2; }
+        head -c 8000 < "$tmp/tf-blob" > "$tmp/tf-head" 2>/dev/null || { tool=; kind=head; break 2; }
+        ! IFS= read -r -d '' line < "$tmp/tf-head" || bin=1
+      done
+      [ -z "$bin" ] || break
+    done
+    if [ -z "$tool" ]; then
+      [ "$kind" = head ] && tool=head || tool=git
+    elif [ -n "$diffs" ]; then
+      cat "$tmp/tf-diff" >> "$diffs" && { count=$((count + 1)); continue; }
+      tool=cat
+    elif [ "$kind" = test ]; then
       # A language's patterns in that language's files: Swift's in .swift, the shared set (unchanged) everywhere else. Swift
       # reads 3 lines of context to see an `@Test` above a function line; every other file keeps -U0 and no context rule.
       case "$f" in
-        *.swift) def=$TF_SWIFT_DEF as=$TF_SWIFT_ASSERT sk=$TF_SWIFT_SKIP under=$TF_SWIFT_UNDER ctx=-U3;;
-        *) def=$TF_DEF as=$TF_ASSERT sk=$TF_SKIP under='' ctx=-U0;;
+        *.swift) def=$TF_SWIFT_DEF as=$TF_SWIFT_ASSERT sk=$TF_SWIFT_SKIP under=$TF_SWIFT_UNDER;;
+        *) def=$TF_DEF as=$TF_ASSERT sk=$TF_SKIP under='';;
       esac
       # LC_ALL=C: every awk counts and matches BYTES. The awk of macOS cuts by bytes and matches by characters in a UTF-8
       # locale: one byte of a character given to a match ended it there (run 50994234986), and a reader that ends says
       # nothing of the file. So a reader that ends with an error is itself a finding.
-      git -C "$wt" -c core.quotePath=false diff --no-renames "$ctx" "$range" -- "$f" 2>/dev/null |
-        LC_ALL=C TF_F=$f TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
+      tool=awk
+      found=$(LC_ALL=C TF_F=$f TF_SHOW=$show TF_NEW=$st TF_DEF=$def TF_ASSERT=$as TF_SKIP=$sk TF_UNDER=$under TF_MOCKCALL=$TF_MOCKCALL awk '
           # At most 90 bytes of t, cut between two characters of UTF-8: the byte after the cut is not a continuation byte.
           function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
           # Without the blanks at both ends; those at the end are looked for in what is shown (a long run of blanks inside
@@ -324,7 +378,7 @@ tf_findings() {
                   if (s ~ as) { na++; if (s ~ mc) nm++ }
                   next }
           END {
-            f = ENVIRON["TF_F"]
+            f = ENVIRON["TF_SHOW"]
             for (i = 1; nk && !whole && i <= nl; i++) {
               cv[i] = code(line[i]); n = whole ? 2 : runs(cv[i], line[i])
               if (n == 2 || (lg == "py" && i <= 2 && coding(line[i]))) whole = 1
@@ -338,33 +392,52 @@ tf_findings() {
             if (lost) printf "FAIL %s: %d existing test or assertion line(s) changed or removed (%s)\n", f, lost, trim(first)
             if (skip != "") printf "FAIL %s: a skip, only or todo was added (%s)\n", f, trim(skip)
             if (nm >= 2 && nm == na) printf "WARN %s: its new assertions only check that mocks were called; a Fake with state fails for the right reason (skill test-first)\n", f
-          }' || printf 'FAIL %s: this test file could not be read (its reader ended with an error), so nothing in it was checked\n' "$f"
-    elif printf '%s\n' "$f" | grep -Eq "$TF_CONFIG"; then
-      git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null |
-        LC_ALL=C TF_F=$f TF_DESELECT=$TF_DESELECT awk 'BEGIN { d = ENVIRON["TF_DESELECT"] }
+          }' < "$tmp/tf-diff") && count=$((count + 1)) && tool=
+    else
+      tool=awk
+      found=$(LC_ALL=C TF_F=$show TF_DESELECT=$TF_DESELECT awk 'BEGIN { d = ENVIRON["TF_DESELECT"] }
           function cut(t,   k, c) { k = 90; while (k > 86 && (c = substr(t, k + 1, 1)) >= "\200" && c < "\300") k--; return substr(t, 1, k) }
           /^\+\+\+ / { next }
           # The first such line only; the input is read to its end, so that git never writes to a closed pipe.
-          /^\+/ && !found && substr($0, 2) ~ d { s = substr($0, 2); gsub(/^[[:space:]]+/, "", s); found = 1; printf "FAIL %s: tests taken out of the run (%s)\n", ENVIRON["TF_F"], cut(s) }' ||
-        printf 'FAIL %s: this file could not be read (its reader ended with an error), so nothing in it was checked\n' "$f"
+          /^\+/ && !found && substr($0, 2) ~ d { s = substr($0, 2); gsub(/^[[:space:]]+/, "", s); found = 1; printf "FAIL %s: tests taken out of the run (%s)\n", ENVIRON["TF_F"], cut(s) }' < "$tmp/tf-diff") && tool=
     fi
-  done < "$tmp/tf-ns"
+    if [ -n "$tool" ]; then
+      printf 'UNREAD: %s failed on %s\n' "$tool" "$show" >&2; bad=1
+      [ "$kind" = config ] && found="this file" || found="this test file"
+      found="FAIL $show: $found could not be read (its reader ended with an error), so nothing in it was checked"
+    fi
+    [ -z "$found" ] || [ -n "$diffs" ] || printf '%s\n' "$found" || { printf 'UNREAD: a finding on %s could not be written\n' "$show" >&2; bad=1; }
+  done < "$tmp/tf-ns" || { printf 'UNREAD: the list of git could not be read back\n' >&2; bad=1; }
+  [ -z "$st" ] || [ -n "$bad" ] || { printf 'UNREAD: the list of git ends in the middle\n' >&2; bad=1; }
+  printf '%s\n' "$count" > "$tmp/tf-read" || { printf 'UNREAD: %s cannot be written\n' "$tmp/tf-read" >&2; bad=1; }
+  [ -z "$bad" ]
 }
 
 # The names a task's `Tests:` line lists that no added line of a test file contains. Names compare as words:
 # "places order when stock is enough" matches places_order_when_stock_is_enough and placesOrderWhenStockIsEnough.
-#   tf_missing_names WORKTREE RANGE "name, name; name"
+#   tf_missing_names WORKTREE RANGE "name, name; name" [TMPDIR]
 tf_missing_names() {
-  local wt=$1 range=$2 names=$3 files=
-  files=$(git -C "$wt" -c core.quotePath=false diff --no-renames --diff-filter=AM --name-only "$range" 2>/dev/null | grep -E "$TF_PROTECT")
-  [ -n "$files" ] || { printf '%s\n' "$names" | tr ',;' '\n\n' | sed 's/^[[:space:]`]*//; s/[[:space:]`]*$//' | grep -v '^$'; return 0; }
-  printf '%s\n' "$files" | while IFS= read -r f; do git -C "$wt" -c core.quotePath=false diff --no-renames -U0 "$range" -- "$f" 2>/dev/null; done |
-    TF_NAMES=$names awk '
+  # Status 1, no name and "UNREAD: what failed" on stderr when the files could not be listed or read (UAK-489).
+  # TF_KNOWN: the answer test_gate already has from its judged call.
+  if [ -z "${4:-}" ] && [ -n "${TF_KNOWN+x}" ]; then [ -z "$TF_KNOWN" ] || printf '%s\n' "$TF_KNOWN"; return 0; fi
+  local wt=$1 range=$2 names=$3 tmp=${4:-} own= none= bad= out=
+  [ -n "$tmp" ] || { tmp=$(mktemp -d 2>/dev/null) && own=$tmp || { printf 'UNREAD: no temporary folder\n' >&2; return 1; }; }
+  if ! : > "$tmp/tm-diff"; then bad="$tmp/tm-diff cannot be written"
+  else tf_findings "$wt" "$range" "$tmp" "$tmp/tm-diff" || bad=said; fi
+  [ -s "$tmp/tm-diff" ] || none=1
+  # With no test file every name is missing, one with no letter or digit too.
+  if [ -z "$bad" ]; then
+    out=$(LC_ALL=C TF_NAMES=$names TF_NONE=$none awk '
       function norm(t) { t = tolower(t); gsub(/[^a-z0-9]+/, "", t); return t }
       BEGIN { n = split(ENVIRON["TF_NAMES"], raw, /[,;]/)
               for (i = 1; i <= n; i++) { s = raw[i]; gsub(/^[[:space:]`]+|[[:space:]`]+$/, "", s); if (s != "") { k++; name[k] = s; key[k] = norm(s) } } }
       /^\+/ && !/^\+\+\+ / { body = body norm(substr($0, 2)) "\n" }
-      END { for (i = 1; i <= k; i++) if (key[i] != "" && index(body, key[i]) == 0) print name[i] }'
+      END { for (i = 1; i <= k; i++) if (ENVIRON["TF_NONE"] != "" || (key[i] != "" && index(body, key[i]) == 0)) print name[i] }' < "$tmp/tm-diff") ||
+      bad="awk failed on the tests the branch adds"
+  fi
+  [ -z "$own" ] || rm -rf "$own"
+  [ -n "$bad" ] || [ -z "$out" ] || printf '%s\n' "$out" || bad="the missing names could not be written"
+  [ -z "$bad" ] || { [ "$bad" = said ] || printf 'UNREAD: %s\n' "$bad" >&2; return 1; }
 }
 
 # Why a red output is or is not a red: prints "right LINE", "wrong LINE" or "unknown".

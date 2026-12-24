@@ -906,7 +906,9 @@ def the_budget_is_one_for_the_whole_text(r):
 
 def a_tag_of_megabytes_costs_no_more_than_its_text(r):
     """The message of a tag goes from git to awk through a pipe: held in a variable of bash, 5 MB of letters beyond ASCII
-    took seconds. Main's push reads no tag, so the measure is main's program on the same text: at most 1 s of CPU more."""
+    took seconds. Main's push reads no tag, so the measure is main's program on the same text: at
+    most 1.55 times its CPU and 0.2 s. By the machine's speed, not a fixed second (UAK-493): the pipe takes 1.2 to 1.4 times,
+    the variable took 1.8 to 2.7, and on a slow macOS runner 1.37 times was already 1.3 s more."""
     repo, _ = project(r, "big-tags")
     main_awk = put(r.scratch / "main-text.awk", MAIN_AWK)
     mb = 1 if os.name == "nt" else 5                            # Git Bash reads the clock, not the CPU: a smaller text there
@@ -914,6 +916,7 @@ def a_tag_of_megabytes_costs_no_more_than_its_text(r):
     texts = {"prose with letters beyond ASCII": prose, "mixed identities": (K + "a\u0425>" * 250 + "\n").encode("utf-8"),
              "lines of invalid UTF-8": b"\xff\xfe\xc3( a line \x80\x80 of bytes \xe2\x28\xa1 that no text holds\n"}
     said, slow = [], []
+    most = lambda main: main * 1.55 + (1.2 if os.name == "nt" else 0.2)   # Windows: the clock, and a second for starting processes
     people = copy.copy(r)                                       # the locale of a person's shell: bash counts characters there
     people.env = dict(r.env, LC_ALL="en_US.UTF-8" if sys.platform == "darwin" else "C.UTF-8")
     for i, (name, line) in enumerate(texts.items()):
@@ -926,12 +929,12 @@ def a_tag_of_megabytes_costs_no_more_than_its_text(r):
             _, _, _, main_took = cpu(people, [r.bash, "-c", OLD + ' < "$3"', "_", main_awk, "text", path], repo)
             rc, out, err, took = cpu(people, [r.bash, repo / ".uak/githooks/pre-push", "origin", "x"], repo, lines)
             expect(rc is None or (rc == 1 and "tag big%d line " % i in err and AI in err), "%s: rc %s %s" % (name, rc, err[-400:]))
-            if took <= main_took + 1:
+            if took <= most(main_took):
                 break
         said.append("%s %.2f (main's program %.2f)" % (name, took, main_took))
-        if took > main_took + 1:
+        if took > most(main_took):
             slow.append(said[-1])
-    expect(not slow, "over 1 s more than main's program: " + ", ".join(slow))
+    expect(not slow, "over 1.55 times main's program: " + ", ".join(slow))
     return "%d MB each: %s" % (mb, ", ".join(said))
 
 
