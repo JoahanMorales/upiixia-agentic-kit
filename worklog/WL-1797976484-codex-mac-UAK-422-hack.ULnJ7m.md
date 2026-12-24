@@ -6,7 +6,7 @@
 - Why: Keep the same process count in test_extend_seen for normal, extended and forged tasks while handling bidi and empty fields.
 - Failing: No focused failures. CI timings are provisional until measured.
 - Commands: python3 kit/.uak/tests/test_messages_clean.py and Verify, regions, kit_lint, staged secret scan and push hooks passed.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/390; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797976484 | CLAIMED | codex-mac | claim; next: Reproduce the reported behavior with the planned tests and record the red result before the fix.; lessons shown #213,#203,#198,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -19,3 +19,4 @@
 - 1798104229 | CLAIMED | codex-mac | heartbeat; lease until 1798118629 | Harness: codex | Model: gpt-6.3-astra
 - 1798106852 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/390; evidence: macOS, Python 3.12 at c4ffdecca204c0c890db0ecb6235f939fedbf83d. Message-cleaning cases, extension coverage, seen extensions and the local inbox regression passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: FAIL a_reject_note_reaches_the_inbox_cleaned: AssertionError: "'- 2 | 1000021 | judge | task:HACK-001 | reject | HACK-00; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798110380 | REVIEW | kit-r2 | review; approve; SHA c4ffdecca204c0c890db0ecb6235f939fedbf83d; reviewer kit-r2 (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123765 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/390; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-422 on main: the first commit with this tip is another task's merge and none names UAK-422 | Harness: unknown | Model: unknown
