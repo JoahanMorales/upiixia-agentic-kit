@@ -260,3 +260,8 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-418-whole-dispatch.md`](v71-amend-418-whole-dispatch.md) | v7.1 amend: UAK-418, the old line is in no region | written 2026-12-24 |
 | [`v71-amend-464-old-sentence.md`](v71-amend-464-old-sentence.md) | v7.1 amend: UAK-464, the tests and the row that hold the old sentence | written 2026-12-24 |
 | [`v71-amend-413-keep-refusals.md`](v71-amend-413-keep-refusals.md) | v7.1 amend: UAK-413 keeps two refusals of main | written 2026-12-24 |
+| [`v71-amend-421-tab-note.md`](v71-amend-421-tab-note.md) | v7.1 amend: UAK-421, a tab in the name is said, not regenerated | written 2026-12-24 |
+| [`v71-amend-425-426-tests-field.md`](v71-amend-425-426-tests-field.md) | v7.1 amend: UAK-425 and UAK-426 mend a case that exists | written 2026-12-24 |
+| [`v71-amend-437-agents-file.md`](v71-amend-437-agents-file.md) | v7.1 amend: UAK-437, the bullet it changes is in no region | written 2026-12-24 |
+| [`v71-amend-402-434-installer.md`](v71-amend-402-434-installer.md) | v7.1 amend: UAK-402 and UAK-434, lines of the installer that are in no region | written 2026-12-24 |
+| [`v71-amend-409-tests-field.md`](v71-amend-409-tests-field.md) | v7.1 amend: UAK-409 makes two cases main has faster | written 2026-12-24 |
