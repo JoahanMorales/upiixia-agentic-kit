@@ -621,6 +621,10 @@ machine_notes() {
     if [ "$mode" = tools ]; then v=$3 id=$2; else v=$2 id=; fi
     MN_MISSING=
     v=${v#\`}; v=${v%\`}
+    # A Verify that says there is no command is no tool (UAK-314): none, manual, n/a or - as the whole of it, any case.
+    x=$v
+    while :; do case "$x" in [[:space:]]*) x=${x#?};; *[[:space:]]) x=${x%?};; *) break;; esac; done
+    case "$x" in [Nn][Oo][Nn][Ee]|[Mm][Aa][Nn][Uu][Aa][Ll]|[Nn]/[Aa]|-) return 0;; esac
     n=${#v}
     for ((i = 0; i < n; i++)); do
       c=${v:i:1}
@@ -653,8 +657,6 @@ machine_notes() {
       done
       [ $# -gt 0 ] || continue
       w=$1
-      # UAK-393: a no-command word applies to this part only. Still check the rest of the chain.
-      case "$w" in [Nn][Oo][Nn][Ee]|[Mm][Aa][Nn][Uu][Aa][Ll]|[Nn]/[Aa]|-) continue;; esac
       case "$w" in ''|-*|*[!a-z0-9._+-]*) continue;; esac
       case " $seen " in *" $w "*) continue;; esac
       seen="$seen $w"

@@ -13,13 +13,15 @@ from test_next_machine_notes import Box, GONE, NOW, PRE, lacking, offered
 from test_next_kit_check_bounded import asks, claim_of
 
 
-def none_inside_a_chain_is_no_tool(r):
-    for verify in ("none && " + GONE + " x", GONE + " x || manual", "n/a; -\n" + GONE,
-                   "env FOO=1 manual x && none x; " + GONE + " x", "None && MANUAL || N/A; -; " + GONE):
+def none_inside_a_chain_is_named_as_on_main(r):
+    for word in ("none", "manual", "n/a", "-", " NONE "):
+        expect(not lacking(r, word), "A whole Verify of %r should name no tool" % word)
+    for verify, expected in (("none && " + GONE + " x", "none " + GONE),
+                             (GONE + " x || manual", GONE + " manual"),
+                             ("none && true || manual", "none manual")):
         got = lacking(r, verify)
-        expect(got == GONE, "Expected: only %s is missing in %r, got %r" % (GONE, verify, got))
-    expect(not lacking(r, "none && true || manual; n/a\n-"), "the whole chain needs only a builtin")
-    return "all separators, wrappers and a real missing tool"
+        expect(got == expected, "Expected %r for %r, got %r" % (expected, verify, got))
+    return "whole Verify markers and command names in chains"
 
 
 # Time the actual note apart from the cost of a Git transaction. No remote call here, even on a regression.
@@ -107,7 +109,7 @@ wait "$a" && wait "$b"
     return "two writers, one off claim"
 
 
-TESTS = [none_inside_a_chain_is_no_tool, a_fifo_claim_never_blocks_next, two_writers_make_one_claim]
+TESTS = [none_inside_a_chain_is_named_as_on_main, a_fifo_claim_never_blocks_next, two_writers_make_one_claim]
 
 
 def main():
