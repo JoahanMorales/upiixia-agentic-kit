@@ -198,13 +198,17 @@ wizard_mentioned() { # $1 the command (heredocs dropped), $2 the same with quote
     # %hh (k is 3) or \xhh (k is 4) decoded, the leftmost first, and what a decoded character completes too (%2541 is A).
     # In pieces of 256 characters (UAK-485: one copy of the whole text for each match was a square). Of a piece with no
     # match left, O, the last k - 1 characters may begin a later one; a character decoded at the start of the next piece
-    # may complete one that begins in O, so O is read again with it.
+    # may complete one that begins in O, so the end of O is read again with it.
     function hexes(s, k,    h, c, o, w, O, m, at, len) {
       h = "0123456789abcdef"; w = ""; m = 0; len = length(s)
       for (at = 1; at <= len; at += 256) {
         w = w substr(s, at, 256)
         while (k == 3 ? match(w, /%[0-9a-f][0-9a-f]/) : match(w, /\\x[0-9a-f][0-9a-f]/)) {
-          if (RSTART < k && m) { w = O[m--] w; continue }
+          if (RSTART < k && m) {
+            c = length(O[m]) - k + 1
+            if (c > 0) { w = substr(O[m], c + 1) w; O[m] = substr(O[m], 1, c) } else w = O[m--] w
+            continue
+          }
           c = (index(h, substr(w, RSTART + k - 2, 1)) - 1) * 16 + index(h, substr(w, RSTART + k - 1, 1)) - 1
           o = (c >= 32 && c < 127) ? sprintf("%c", c) : " "
           w = substr(w, 1, RSTART - 1) o substr(w, RSTART + k)
