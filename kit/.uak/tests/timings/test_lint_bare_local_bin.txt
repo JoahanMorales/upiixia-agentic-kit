@@ -1,0 +1,3 @@
+# UAK-430: estimated until CI runs it: 13 copies of kit/.uak/bin read by the lint. Set again from CI by the rule.
+ci 40
+windows 40
