@@ -715,9 +715,46 @@ chmod +x "$target"/.uak/bin/* 2>/dev/null || true
 say "  + .uak/ (engine, modes, templates, docs$([ "$with_tests" = yes ] && printf ', tests'))"
 [ -f "$target/.uak/PROJECT.md" ] || { cp "$kit/.uak/templates/PROJECT.$mode.md" "$target/.uak/PROJECT.md"; say "  + .uak/PROJECT.md"; }
 [ -f "$target/.uak/OWNERS.md" ] || { cp "$kit/.uak/templates/OWNERS.template.md" "$target/.uak/OWNERS.md"; say "  + .uak/OWNERS.md"; }
-if [ "$blackbox" = off ] && grep -q '^Blackbox: on' "$target/.uak/PROJECT.md"; then
-  sed 's/^Blackbox: on$/Blackbox: off/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
-fi
+# Is the black box off in this project? Asked of the installed bin/bb, so there is one rule. UAK_BLACKBOX is one person's
+# own switch and is left out: the project's setting is what everybody gets.
+box_is_off() {
+  local said=
+  said=$(cd "$target" && UAK_BLACKBOX= bash .uak/bin/bb status 2>/dev/null) || true
+  case "$said" in "BB: off "*) return 0;; esac
+  return 1
+}
+# --no-blackbox: the value of the line bin/bb reads (lib/config.sh uak_cfg_scan: the first `Blackbox:`, bold, bullets,
+# backticks and CRLF allowed, all of the line is the value) becomes off; with no such line one is added at the end. The
+# file is the person's: every other byte stays, and one that cannot be changed safely (read-only, a link, NUL bytes as
+# in UTF-16) is left alone. Why (UAK-472): only the exact line `Blackbox: on` was changed, and the box stayed on.
+box_turn_off() {
+  local f="$target/.uak/PROJECT.md"
+  [ -f "$f" ] && [ ! -L "$f" ] || return 1
+  LC_ALL=C tr -d '\000' < "$f" | cmp -s - "$f" || return 1
+  (
+    LC_ALL=C; cr=$'\r' nl=$'\n' line= end= first= found=no
+    while :; do
+      if IFS= read -r line; then end=$nl; else [ -n "$line" ] || break; end=; fi
+      [ -n "$first" ] || { first=lf; case "$line" in *"$cr") first=crlf;; esac; }
+      bare=${line#"${line%%[!-* ]*}"}
+      case "$found:$bare" in no:Blackbox:*)
+        found=yes; mark=${line%%Blackbox:*}; rest=${line#*Blackbox:}; key="${mark}Blackbox:"; off=off
+        case "$mark:$rest" in *'**:**'*) key="$key**"; rest=${rest#??};; esac
+        gap=${rest%%[! ]*}; rest=${rest#"$gap"}; tail=${rest##*[! $cr]}
+        case "$rest" in '`'*) off='`off`';; esac
+        line="$key${gap:- }$off$tail";;
+      esac
+      printf '%s%s' "$line" "$end"
+    done
+    [ "$first" != crlf ] || nl="$cr$nl"
+    [ "$found" = yes ] || { [ -n "$end" ] || [ -z "$first" ] || printf '%s' "$nl"; printf 'Blackbox: off%s' "$nl"; }
+  ) < "$f" > "$keep/project-off" || return 1
+  # Written beside it and moved over it: a full disk cannot leave half of the person's file. cp -p keeps its mode.
+  if { cp -p "$f" "$f.uak-tmp" && cat "$keep/project-off" > "$f.uak-tmp" && mv -f "$f.uak-tmp" "$f"; } 2>/dev/null; then return 0; fi
+  rm -f "$f.uak-tmp" 2>/dev/null || true
+  return 1
+}
+if [ "$blackbox" = off ]; then box_is_off || box_turn_off || true; fi
 if [ "$solo" = yes ] && grep -q '^Review-Mode: gh$' "$target/.uak/PROJECT.md"; then
   sed 's/^Review-Mode: gh$/Review-Mode: claims/' "$target/.uak/PROJECT.md" > "$target/.uak/PROJECT.md.tmp" && mv "$target/.uak/PROJECT.md.tmp" "$target/.uak/PROJECT.md"
   say "  + .uak/PROJECT.md: Review-Mode: claims (--solo: agents review each other on claims; GitHub never lets you approve your own PR)"
@@ -965,13 +1002,14 @@ kit_snapshot > "$keep/kit-after"
   { cat "$keep/kit-touched"; printf '%s\n' .uak/installed-files.txt; } | grep -v '^$' | LC_ALL=C sort -u
 } > "$keep/manifest" && rm -f "$manifest" && cp "$keep/manifest" "$manifest"
 rm -f "$target/.uak/INSTALLING"  # every step above succeeded (set -eu stops at the first failure)
-# What the black box publishes, as bin/bb does it, and the state the project has: an --update of a project that turned it
-# off says off. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
-bb_text="Black box: on. Kit problems and the commands run are pushed to this repository's claims branch, in commits with your
-Git name and email. Notes can contain names, paths or code, and anyone who can read the repository can read them.
-Turn off: 'Blackbox: off' in .uak/PROJECT.md, or install with --no-blackbox."
-. "$kit/.uak/bin/lib/config.sh"; uak_cfg_var "$target/.uak/PROJECT.md" Blackbox on
-case "$CFG" in [Oo][Ff][Ff]|[Nn][Oo]|[Ff][Aa][Ll][Ss][Ee]|0) bb_text="Black box: off.";; esac
+# What the black box publishes, as bin/bb and the Stop hook do it, and the state bin/bb reads in the project now, not the
+# flag. Why (UAK-472): the text promised "no code, paths or identities" and a note with all three was published.
+bb_text="Black box: on. Kit problems, the uak commands run and token counts (with this folder's path) are pushed to this
+repository's claims branch, in commits with your Git name and email. Notes can contain names, paths or code, and anyone
+who can read the repository can read them. Turn off: commit 'Blackbox: off' in .uak/PROJECT.md, or install with --no-blackbox."
+if box_is_off; then bb_text="Black box: off."
+elif [ "$blackbox" = off ]; then bb_text="$bb_text
+--no-blackbox could not change .uak/PROJECT.md, so the black box is still on."; fi
 cat <<EOF
 
 Done. Next:

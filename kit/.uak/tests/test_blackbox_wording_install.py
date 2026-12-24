@@ -244,6 +244,22 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     # A file it cannot change without harm is left as it was, and it says so.
     wide = "Blackbox: on\n".encode("utf-16")
     expect(turned(wide) == (wide, "STILL ON\n"), "a UTF-16 file is not touched")
+    # One person's own switch in the installer's shell does not stand for the project's.
+    p.env["UAK_BLACKBOX"] = "off"
+    got, said = turned(b"Blackbox: on\n")
+    del p.env["UAK_BLACKBOX"]
+    expect(got == b"Blackbox: off\n" and said == "", "UAK_BLACKBOX=off in the shell: the file is still changed: %r" % got)
+    if not WINDOWS:
+        project.chmod(0o640)
+        turned(b"Blackbox: on\n")
+        expect(project.stat().st_mode & 0o777 == 0o640, "the file keeps its mode: %o" % project.stat().st_mode)
+        shared = p.base / "shared.md"
+        project.rename(shared)
+        project.symlink_to(shared)
+        got, said = turned(b"Blackbox: on\n")
+        expect(project.is_symlink() and got == b"Blackbox: on\n" and said == "STILL ON\n", "a link is left alone: %r %s" % (got, said))
+        project.unlink()
+        shared.rename(project)
     if WINDOWS or os.geteuid() == 0:
         locked = "a read-only file not tried: Windows, or root, writes it"
     else:
