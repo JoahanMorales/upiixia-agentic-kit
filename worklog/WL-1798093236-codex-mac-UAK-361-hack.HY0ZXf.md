@@ -12,3 +12,4 @@
 - 1798093236 | CLAIMED | codex-mac | claim; next: Write the focused tests, reproduce the reported defect, check the fix and use the serial Mac queue.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
 - 1798093582 | CLAIMED | codex-mac | Paths extended: +kit/.uak/bin/lib/claim.sh#claim_mutate · why: A release between wt repair checking ownership and the resume transaction lets claim_mutate fall through to a new claim. Check the repair-only condition inside that transaction so repair never takes ownership. | Harness: codex | Model: gpt-6.3-astra
 - 1798094456 | CLAIMED | codex-mac | checkpoint; next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs. | Harness: codex | Model: gpt-6.3-astra
+- 1798104379 | CLAIMED | codex-mac | heartbeat; lease until 1798118779 | Harness: codex | Model: gpt-6.3-astra
