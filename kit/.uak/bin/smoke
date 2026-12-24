@@ -466,7 +466,7 @@ fi
 # checkout's virtualenv first on PATH, UAK_MAIN_CHECKOUT, a gate port in UAK_PORT, none of the caller's identity, and
 # the caller's own PYTHONIOENCODING and PYTHONUTF8, not the two this file exports for the kit's tests: the gate's call
 # is product mode and never exports them, so a check that printed a tick passed here and failed there), with what `uak`
-# itself exports before any of that (LC_ALL=C, the Git Bash argument rule and, when stdin is no terminal, net_guard's
+# itself exports before any of that (the C locale in LC_ALL, the Git Bash argument rule and, when stdin is no terminal, net_guard's
 # three GIT_* names: under the caller's locale a check of a sorted list passed here and was refused at the gate), without
 # what `uak` unsets (Git's GIT_DIR and the like: started by a Git alias or a pre-push hook in a linked worktree, a check
 # that ran `git ls-files` from a subfolder got no file, passed here with the stamp and was refused there), and both streams
