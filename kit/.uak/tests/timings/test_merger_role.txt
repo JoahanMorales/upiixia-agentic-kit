@@ -1,0 +1,3 @@
+# UAK-446: an estimate from a local run, to be measured on CI.
+ci 100
+windows 280
