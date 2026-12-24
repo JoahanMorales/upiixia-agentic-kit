@@ -1,3 +1,4 @@
-# UAK-446: an estimate from a local run, to be measured on CI.
-ci 100
-windows 280
+# UAK-446: an estimate from a local run (about 210 s for the whole file on a loaded 6-core ARM machine, x1.25), to be measured on CI;
+# Windows runs two of the five cases.
+ci 260
+windows 130

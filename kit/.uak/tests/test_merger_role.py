@@ -13,7 +13,7 @@
                                     a retired merger
   the_refusal_names_the_way_out     the sentence of the window, then the way out
 
-Real Git, a local bare remote. Standard library only. Run: python3 kit/.uak/tests/test_merger_role.py [--case NAME]."""
+Real Git, a local bare remote. Windows runs the first and the last. Standard library only. Run: python3 kit/.uak/tests/test_merger_role.py [--case NAME]."""
 import argparse
 import os
 import sys
@@ -26,6 +26,7 @@ from test_hack import Runner, expect, resolve_binary  # noqa: E402
 from test_review_merge import actor, approve, fixture, judge, publish, ready  # noqa: E402
 
 WINDOWS = os.name == "nt"
+SLOW = "skipped on Windows (many merges one after another take minutes there; the same shell code runs in the other cases)"
 KEY = "Merge-Wait-Seconds: 600\n"      # the fixture's last line of settings
 WINDOW = "The owner agent-1 has 20 min left to merge its approved task; after that any agent can"
 WAY_OUT = "A lead that merges for others: the human adds it to Mergers: in the project file"
@@ -108,6 +109,8 @@ def a_merger_merges_at_once(r):
 
 
 def the_record_names_merger_and_owner(r):
+    if WINDOWS:
+        return SLOW
     f = board(r, "record", "Mergers: lead-1", count=4, shipped=4)
     for task in ("HACK-001", "HACK-002"):
         approve(f, task, f.tips[task], now=1000021)
@@ -131,12 +134,14 @@ def the_record_names_merger_and_owner(r):
 
 
 def an_unlisted_identity_waits_as_before(r):
+    if WINDOWS:
+        return SLOW
     f = board(r, "unlisted", "")
     f.claim(1, "HACK-002", now=1000012)
     approve(f, "HACK-001", f.tips["HACK-001"], now=1000021)
     refused(f, merge(f, "agent-2"), WINDOW, "no key")
     lines = ["Mergers: -", "Mergers: lead-10, xlead-1", "Mergers: - # lead-1 is not one yet", "Mergers: not yet lead-1", "# Mergers: lead-1"]
-    for line in lines[:2] if WINDOWS else lines:
+    for line in lines:
         mergers(f, line)
         refused(f, merge(f, "lead-1"), WINDOW, line)
     mergers(f, "Mergers: -")
@@ -174,6 +179,8 @@ def an_unlisted_identity_waits_as_before(r):
 
 
 def a_merger_meets_every_other_rule(r):
+    if WINDOWS:
+        return SLOW
     f = board(r, "rules", "Mergers: lead-1, agent-1", count=2)
     first = f.tips["HACK-001"]
     # Its own work: agent-1 is a merger and the owner.
