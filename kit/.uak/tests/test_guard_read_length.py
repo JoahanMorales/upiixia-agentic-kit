@@ -12,6 +12,7 @@ import argparse
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import tempfile
@@ -270,6 +271,104 @@ def html_pages_in_a_here_document_are_read(r):
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
+def awks(r):
+    """The awks the kit meets that this machine has, each as a folder to put first in PATH ("": the machine's own)."""
+    found = [("the machine's awk", "")]
+    for name, words in (("mawk", "mawk"), ("gawk", "gawk"), ("busybox", "busybox awk"), ("original-awk", "original-awk")):
+        real = None if WINDOWS else shutil.which(words.split()[0])
+        if real:
+            at = r.scratch / ("t485-" + name)
+            at.mkdir(exist_ok=True)
+            (at / "awk").write_text('#!/bin/sh\nexec %s%s "$@"\n' % (real, words[len(words.split()[0]):]), encoding="utf-8")
+            (at / "awk").chmod(0o755)
+            found.append((name, at.as_posix()))
+    return found
+
+
+def the_count_is_linear_on_every_byte(r):
+    """Review of db63968ed: the awk that counts the separators was a square in mawk on backslashes (20,000 of \\; in a
+    here-document, 60 KB: 5.9 s, and the push after it ran unread). Bodies of one character or two, at the top of what
+    is read, with every awk found here; and the count itself is exact: one separator over is named."""
+    bad, n, slow = [], 0, (0.0, "")
+    force = " x" + NL + "H" + NL + GIT + " " + PUSH + " --force"
+    for shell, (size, many), name in shells(r):
+        top = 81920 if size == 65536 else size
+        for awk, at in awks(r):
+            env = {"PATH": "%s:%s" % (at, r.env["PATH"])} if at else {}
+            for piece in ("\\;", "\\a;") if WINDOWS else ("\\;", "\\a;", "\\", ";", "<a", "<< ", "'", '"', "$;", "a", " ", "`", "|&"):
+                head = "cat > p <<'H'" + NL
+                cmd = head + fill(piece, (top - sent(head + force)) // len(piece) * len(piece)) + force
+                rc, out, err, s = timed(r, shell, cmd, AT_LIMIT, env)
+                n, slow = n + 1, max(slow, (s, "%r, %s, %s" % (piece, awk, name)))
+                if rc != BLOCK or FORCED not in err or s > AT_LIMIT:
+                    bad.append("a body of %r (%s, %s): rc %s in %.2f s %r" % (piece, awk, name, rc, s, (out + err)[-200:]))
+                    if len(bad) == 3:
+                        break
+            for piece in ("\\;", "\\a|", "(x)", "\\\\n", "\n"):   # (the payload holds a newline as \n)
+                each = 1 + (piece == "(x)")
+                cmd = "echo " + "a" * 4096 + piece * (many // each + 1)
+                rc, out, err, s = ask(r, shell, cmd, env)
+                n += 1
+                if rc != BLOCK or not too_long(err, (many // each + 1) * each, "separators", many):
+                    bad.append("%r %d times (%s, %s): rc %s %r" % (piece, many // each + 1, awk, name, rc, (out + err)[-300:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+def a_body_a_later_shell_reads_again_counts_whole(r):
+    """Review of db63968ed: guard_rule_environment_dump reads the dropped bodies again when a word outside them is a shell
+    (or its own reading of the quotes takes the body for command text), so such a page counts whole: 120 KB of HTML,
+    bash build.sh and UAK_HUMAN gave the question after 5.4 s. With no such word the page passes."""
+    bad, n, slow = [], 0, (0.0, "")
+    human = "UAK_" + "HUMAN=x bash .uak/bin/uak plan p.md"
+    for shell, (size, many), name in shells(r):
+        top = 81920 if size == 65536 else size
+        full = lambda cmd, line: cmd.replace("@", line * ((top - 200 - sent(cmd.replace("@", ""))) // sent(line)))
+        page = "cat > p.html <<'H'" + NL + "export A=1" + NL + "@H" + NL
+        whole = [page + "bash build.sh; " + human, "bash build.sh" + NL + page + "ls", page + "/bin/sh x", page + 'b"as"h x',
+                 page + "b\\ash x", page + '"bash -s" < x', page + "$SHELL x", page + "${BASH} x", page + "source ./x",
+                 page + ". ./x", page + "if true; then . ./x; fi", page + "A=1 . ./x", page + ">o . ./x", page + "cat bash",
+                 page + 'echo "$(zsh x)"', "echo don\\'t; # don't" + NL + page + "ls", "echo \"<<'H'\"" + NL + "@H" + NL + "ls",
+                 "cat > p <<'H' \"" + NL + "@H" + NL + '"; ls', "cat > p <<'H'x" + NL + "x" + NL + "@H" + NL + "ls",
+                 "cat > p <<-'H'" + NL + "export A=1" + NL + "  H" + NL + "@H" + NL + "ls"]
+        passes = [page + end for end in ("ls", "ls -la *.sh; chmod +x build.sh", GIT + " add . && " + GIT + ' commit -m "fix the bash script" && ' + GIT + " " + PUSH,
+                                         "find . -name '*.html' | wc -l", 'echo "$(wc -c p.html)"', "python3 -m http.server --help",
+                                         'cp "p.html" /tmp/bash-page', "echo it is done > o.txt 2>&1")]
+        passes += ['cd "a b" && ' + page + "ls"]
+        for line in (HTML_LINE, "a;" * 40 + NL, "$;" * 40 + "KEY" + NL):
+            some = line == HTML_LINE
+            for cmd in whole if some and not WINDOWS else whole[:1]:
+                if len(bad) > 2:   # (each may take 60 s: three say enough)
+                    break
+                rc, out, err, s = timed(r, shell, full(cmd, line), AT_LIMIT)
+                n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[-40:], name)))
+                if rc != BLOCK or "this command is too long for the guard to read in time" not in err or s > AT_LIMIT:
+                    bad.append("%r of %r (%s): rc %s in %.2f s, want the refusal %r" % (cmd, line[:20], name, rc, s, (out + err)[-200:]))
+            for cmd in passes if some and not WINDOWS else passes[:1]:
+                rc, out, err, s = timed(r, shell, full(cmd, line), AT_LIMIT)
+                n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[-40:], name)))
+                if (rc, out, err) != (ALLOW, "", "") or s > AT_LIMIT:
+                    bad.append("%r of %r (%s): rc %s in %.2f s, want allowed %r" % (cmd, line[:20], name, rc, s, (out + err)[-200:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad[:6])))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+def a_long_text_of_dollars_and_a_key_is_answered_in_time(r):
+    """The globs *$*echo* and *$*print* of guard_rule_environment_dump, on a text that names a key: `$a ` for 65 KB gave
+    no answer in 15 s under bash 3.2. The verdict of a secret printed stays."""
+    bad, n, slow = [], 0, (0.0, "")
+    for shell, (size, many), name in shells(r):
+        for text in ("true KEY " + fill("$a ", size - 60), "true KEY " + fill("echo ", size - 60), "true KEY " + fill("print ", size - 60)):
+            for end, words in (("", None), (" ; echo $API_TO" + "KEN", "TO" + "KEN")):
+                rc, out, err, s = timed(r, shell, text + end, AT_LIMIT)
+                n, slow = n + 1, max(slow, (s, "%r%s, %s" % (text[9:15], end and " and a secret", name)))
+                good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and "too long" not in err
+                if not good or s > AT_LIMIT:
+                    bad.append("%r%s (%s): rc %s in %.2f s %r" % (text[9:15], end, name, rc, s, (out + err)[-200:]))
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
 def a_refused_command_after_a_long_text_is_still_refused(r):
     """Under the limits every rule still answers with its own sentence: after 60 KB of text, and inside one long line of
     the words of its own pattern (what a glob with many stars, or a list of words in its place, must not lose)."""
@@ -513,7 +612,8 @@ def a_long_text_that_names_the_wizard_is_answered_in_time(r):
 MAIN_LS, MAIN_COMMIT, MAIN_4096, MAIN_4097 = 1, 6, 9, 9
 
 TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow_shape_is_answered_in_time_at_the_limit, one_over_the_limit_is_refused_before_any_pattern,
-         ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, a_refused_command_after_a_long_text_is_still_refused,
+         ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, the_count_is_linear_on_every_byte,
+         a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time, a_refused_command_after_a_long_text_is_still_refused,
          forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
