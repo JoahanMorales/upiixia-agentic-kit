@@ -31,8 +31,10 @@ valid_id() { printf '%s\n' "$1" | grep -Eq '^[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+$'; 
 norm_id() { case "$1" in *[a-z]*-[0-9]*) printf '%s' "$1" | tr '[:lower:]' '[:upper:]';; *) printf '%s' "$1";; esac; }
 bad_id() {
   # A flag where the ID goes ("checkpoint --summary", "status --task --summary" with an empty $UAK_TASK): say the usage.
-  case "$1" in -*) UAK_CODE=invalid-id die "Invalid ID '$1': $CMD takes the task ID first. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)";; esac
-  UAK_CODE=invalid-id die "Invalid ID '$1': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them)."
+  # UAK-387: the ID is text a file or an agent chose: shown cleaned (no control byte), cut at 40 characters.
+  . "$UAK_BIN/lib/untrusted.sh"; local shown=; shown=$(printf '%s' "$1" | uak_clean 40)
+  case "$1" in -*) UAK_CODE=invalid-id die "Invalid ID '$shown': $CMD takes the task ID first. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)";; esac
+  UAK_CODE=invalid-id die "Invalid ID '$shown': use the task ID as in TASKS.md, e.g. HACK-012 (uak status lists them)."
 }
 # Why (Chilangatón): `done` failed with a bare "Invalid option." and the agent guessed again.
 bad_opt() { UAK_CODE=invalid-option die "Invalid option $opt for $CMD. Usage: $(usage | grep -E "^$CMD( |\$)" | head -n 1)"; }
@@ -193,11 +195,16 @@ identity() {
     # UAK-275: the fix depends on where it ran (an error path: a process here costs nothing on the hot path). A .uak-env
     # value the engine did not take (a character outside the list) is shown cleaned, as below.
     if [ -f "$ROOT/.uak-env" ]; then
-      id_shown="it has no UAK_AGENT line"
-      while IFS= read -r id_l || [ -n "$id_l" ]; do
-        case "$id_l" in UAK_AGENT=*) id_shown=$(printf '%s' "${id_l#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
+      # UAK-387: the loop keeps the last UAK_AGENT line and starts no process; it is cleaned once after it (three processes
+      # for every such line made 8,000 lines a minute's wait).
+      # A NUL is shown as ? on every bash (3.2 cut the line at it, later ones dropped it): the dispatcher found it.
+      id_read() { while IFS= read -r id_l || [ -n "$id_l" ]; do
+        case "$id_l" in UAK_AGENT=*) id_shown=$id_l;; esac
+      done; }
+      if [ "${UAK_ENV_NUL:-}" = 1 ]; then id_read < <(LC_ALL=C tr '\000' '\001' < "$ROOT/.uak-env"); else id_read < "$ROOT/.uak-env"; fi
+      case "$id_shown" in '') id_shown="it has no UAK_AGENT line";;
+        *) id_shown=$(printf '%s' "${id_shown#UAK_AGENT=}" | tr -d '\r' | LC_ALL=C tr -c 'A-Za-z0-9 ._-' '?')
           [ "${#id_shown}" -le 40 ] && id_shown="its UAK_AGENT is \"$id_shown\"" || id_shown="its UAK_AGENT is \"${id_shown:0:40}...\" (cut at 40)";; esac
-      done < "$ROOT/.uak-env"
       id_where=" This checkout's .uak-env names no usable agent ($id_shown; only letters, digits, dot, dash or underscore are taken, any other character is shown as ?): use the prefix, or fix that line."
     elif [ -d "$ROOT/.git" ]; then
       id_where=" This is the main checkout, which several agents may share: use the prefix, or run the same command from your task worktree, whose .uak-env names you."
