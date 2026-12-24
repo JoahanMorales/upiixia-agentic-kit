@@ -436,7 +436,7 @@ integrate_mutate() {
       [ -z "${INT_WHY:-}" ] || [ "${INT_APPROVED:-}" = yes ] || INT_WHY=${INT_WHY%" (squash merge: pass --integrated COMMIT)"}
       hline=" (or $BASE changed it again; merge it with uak merge or record it as a human)"
       case "$RM_REASON" in *"$hline") RM_REASON="${RM_REASON%"$hline"}, or $BASE changed it again after it landed$(
-        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
+        [ "$st" != REVIEW ] || { if [ "${INT_APPROVED:-}" = yes ]; then printf '. Changed again: uak integrate %s --integrated COMMIT, with COMMIT replaced by the commit of %s that merged it (git log --oneline --first-parent %s -- %s lists it after a git fetch); any identity runs it and the record credits the reviewer of the tip' "$ID" "$BASE" "$REMOTE/$BASE" "${RM_REASON%% is not on *}"
           else printf '. Changed again: the tip has no valid approval, so it needs a review first (uak review %s by a reviewer other than its author) or a human'"'"'s decision (Merged outside uak in .uak/docs/PROTOCOL.md says what a human'"'"'s record means)' "$ID"; fi
           printf '. Not landed: uak merge lands it once approved'; })";; esac
       conflict "${INT_WHY:+$INT_WHY. }${INT_WHY:+Not on $BASE either: }$RM_REASON"; }
