@@ -8,8 +8,8 @@ a text git was given: `env -S git\\ config\\ core.hooksPath\\ x`, `$(which git) 
 After: hooks_path_off reads the words of env -S with their escaped blanks, a program word made by a substitution or a
 backtick (the words after it are git's when the command names the key), IFS as a blank, difftool's --extcmd and -x when
 it runs a shell or an interpreter, or when the command names the key, every filter of filter-branch that runs a text but --tree-filter (main's tests let it pass),
-and another repository (GIT_DIR, GIT_COMMON_DIR, --git-dir) for the commands that run the kit's hooks. A read piped
-into xargs with a program that only prints passes. Two refusals of main stay (decided 2026-12-24, pinned in
+and another repository (GIT_DIR, GIT_COMMON_DIR, --git-dir) for the commands that run the kit's hooks. The whole
+command `git config [--get] core.hooksPath` piped into cat, head, tail, wc -l or xargs of echo, ls, basename passes. Two refusals of main stay (decided 2026-12-24, pinned in
 test_guard_hooks_path): `git config --global --edit` and a per-command -c of the kit's own folders.
 
 The rows go through test_guard_hooks_path's own helpers: a JSON payload, both paths of the guard, no command run. The
@@ -22,7 +22,7 @@ from pathlib import Path
 
 import test_guard_hooks_path as base
 from test_guard_hooks_path import KEY, NL, OFF, each_path, refused, repo
-from test_hack import Failure, Runner, resolve_binary
+from test_hack import Failure, Runner, expect, resolve_binary
 
 SET = KEY + " " + OFF
 ONE = KEY + "=" + OFF
@@ -125,10 +125,11 @@ def filter_branch_difftool_and_git_dir_are_refused(r):
 def a_piped_read_passes(r):
     d = repo(r, "t413-read")
     rows = [(c, "allow") for c in [
-        "git config " + KEY + " | xargs echo",
-        "git config --get " + KEY + " | xargs -r ls",
-        "git config --get " + KEY + " | xargs -n 1 basename",
-        "git -C ../wt config " + KEY + " | xargs -I{} echo {}",
+        "git config core.hooksPath | xargs echo",
+        "git config --get core.hooksPath | xargs -r ls",
+        "git config core.hooksPath|cat|head -n 1 | xargs basename",
+        "git config core.hooksPath | head -1 | wc -l",
+        "git config core.hooksPath | tail -n1 | xargs",
         # the read flag, with a pattern after the key: these two set nothing
         "git config --get " + KEY + " githooks",
         "git config --list " + KEY + " githooks",
@@ -146,6 +147,19 @@ def a_piped_read_passes(r):
         "git config " + KEY + " | xargs sh -c",
         "git config " + KEY + " | xargs env",
         "git config " + KEY + " | xargs echo hooksPath=/tmp/h >> .git/config",
+        # Review of 2026-12-24: the closed list is the whole command; what main refuses besides it stays refused.
+        "echo core.hooksPath /x | xargs echo git config | bash",
+        "echo core.hooksPath x | xargs -I ls git config ls",
+        "git config core.hooksPath | xargs echo git",
+        "git config core.hooksPath | xargs echo | sh",
+        "git config core.hooksPath | xargs echo && ls",
+        "git config core.hooksPath | xargs echo" + NL + "ls",
+        "git config core.hooksPath x | xargs echo",
+        "ls | git config core.hooksPath | xargs echo",
+        "git config core.hooksPath | xargs echo > .git/config",
+        "git config core.hooksPath | xargs -I{} echo {}",
+        "git -C ../wt config core.hooksPath | xargs echo",
+        "A=1 git config core.hooksPath | xargs echo",
         # what stays refused (decided 2026-12-24)
         "git config --global --edit",
         "git -c " + KEY + "=.githooks commit -m a",
@@ -163,8 +177,40 @@ def the_trailing_space_folder_is_not_the_kits(r):
     return "%d answers" % each_path(r, d, rows)
 
 
+def prose_of_these_forms_passes(r):
+    """Messages and pages that only name these forms (an apostrophe, a backtick, a word that runs code), 1 to 70 KB."""
+    d = repo(r, "t413-prose")
+    text = ("The guard's `core.hooksPath` isn't read: `git${IFS}config` or su, `eval` and bash with $(which git) -c"
+            + NL + "a page about GIT_DIR=/tmp/x git commit, difftool --extcmd=sh and filter-branch --msg-filter, `xargs`" + NL)
+    rows = []
+    for size in (1, 5, 70):
+        page = text * (size * 1000 // len(text) + 1)
+        rows += [("git commit -F - <<'EOF'" + NL + page + "EOF", "allow"),
+                 ("cat > n.md <<'EOF'" + NL + page + "EOF" + NL + "git add n.md", "allow"),
+                 ("git commit -m \"$(cat <<'EOF'" + NL + page + "EOF" + NL + ")\"", "allow")]
+    return "%d answers" % each_path(r, d, rows)
+
+
+def thousands_of_one_character_are_answered_in_time(r):
+    """The hook has 5 s: the reading beside main's is linear."""
+    d = repo(r, "t413-long")
+    slow, longest = [], 0.0
+    units = ("${IFS}", "$IFS", "${IFS", "${IFS}a", NL, ";", "&", "$", "\\ ", "'\" ", " ", " a", " git", " GIT_DIR=x", " -x", "\t", " env -S")
+    for i, unit in enumerate(units):
+        cmd = ("git config " + SET, "env -S git\\ config\\ " + KEY + "\\ x")[i % 2] + unit * (1500 if unit == " git" else 4000)
+        t = time.monotonic()
+        each_path(r, d, refused([cmd]))
+        took = time.monotonic() - t
+        longest = max(longest, took)
+        if took > 10:   # both paths
+            slow.append("%r %.1f s" % (unit, took))
+    expect(not slow, "over 5 s a path: " + "; ".join(slow))
+    return "slowest %.1f s for both paths" % longest
+
+
 TESTS = [env_split_and_substituted_programs_are_refused, filter_branch_difftool_and_git_dir_are_refused,
-         a_piped_read_passes, the_trailing_space_folder_is_not_the_kits]
+         a_piped_read_passes, the_trailing_space_folder_is_not_the_kits, prose_of_these_forms_passes,
+         thousands_of_one_character_are_answered_in_time]
 
 
 def main():
