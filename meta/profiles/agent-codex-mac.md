@@ -1,16 +1,16 @@
 # Session checkpoint · codex-mac
 
 Agent: codex-mac
-Session: codex-mac-proof-462-60dcf5ef2
-Checkpoint: 1798091018
+Session: codex-mac-proof-376-c5e0e0f7c
+Checkpoint: 1798091036
 
 ## Live summary
-- Done: UAK-462 60dcf5ef2 vs e16d920a5 posted and verified on PR #337 comment 8012289710.
-- Decision: Ran only the old-installer control requested by Fable.
-- Why: #2118 superseded f952b3149 after macOS job 4 on GitHub passed.
-- Failing: Expected FAIL on both cases in 18.55 s, exit 1 without timeout. 119 of 119 shells shared the terminal, wizard waited for a read.
-- Commands: python3 kit/.uak/tests/test_update_preview.py --package <archive>/kit --case no_step_is_on_the_installers_terminal --case the_wizard_after_an_update_ends_when_nobody_reads_the_terminal
-- Next: Leave review and integration to Fable. Keep logs.
+- Done: UAK-376 c5e0e0f7c posted and verified on PR #309 comment 8012294731.
+- Decision: Reported observations without a verdict or any code changes.
+- Why: Fable requested system awk and bash in #2148.
+- Failing: 10 cases failed in 193.81 s, exit 1. Deadline messages, cause uncertain given sleep interruptions.
+- Commands: System bash and awk first on PATH, Python 3.12.15 kit/.uak/tests/test_guard_credential_paths.py
+- Next: Keep logs and await further instructions.
 
 ## History
 - 1796543962 | checkpoint | codex-mac | session stable; next: Run the next requested Mac proof on the matching PR commit.
@@ -46,3 +46,4 @@ Checkpoint: 1798091018
 - 1797980266 | checkpoint | codex-mac | session codex-mac-proof-462-choice-1982; next: Fable notified in 2004. Keep proofs-1982 and wait for a new named SHA request. No verdict or merge.
 - 1797980545 | checkpoint | codex-mac | session codex-mac-proof-442-268c23f02; next: Evidence sent to Fable. Wait for a new named SHA request. No formal verdict or merge.
 - 1798091018 | checkpoint | codex-mac | session codex-mac-proof-462-60dcf5ef2; next: Leave review and integration to Fable. Keep logs.
+- 1798091036 | checkpoint | codex-mac | session codex-mac-proof-376-c5e0e0f7c; next: Keep logs and await further instructions.
