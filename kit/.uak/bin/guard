@@ -493,9 +493,9 @@ runs_code() {
             w = WW[k, x]; t = ""; y = 0
             if (w ~ /^--(c|co|com|comm|comma|comman|command|se|ses|sess|sessi|sessio|session|session-[a-z]*)$/ || w ~ /^-[lmpfP]*c$/) { t = WW[k, ++x]; y = 1 }
             else if (w ~ /^--(c|se)[a-z-]*=/) { t = substr(w, index(w, "=") + 1); y = 1 }
-            else if (w ~ /^-[lmpfP]*c/) { t = substr(w, index(w, "c") + 1); y = 1 }
+            else if (w ~ /^-[lmpfP]*c/) { t = substr(w, index(w, "c") + 1); y = 2 }
             else if (w ~ /^-[lmpfP]*[sgGw]$|^--(shell|group|supp-group|whitelist-environment)$/) x++
-            if (y) { code(t); queue(t, d + 1, "") }
+            if (y) { code(y == 2 ? t join(k, x + 1, x + 20 < m ? x + 20 : m) : t); queue(t, d + 1, "") }   # -cenv NAME=1 CMD: read as one text
           }
           return
         }
