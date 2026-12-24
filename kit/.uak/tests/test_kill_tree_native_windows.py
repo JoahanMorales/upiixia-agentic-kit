@@ -219,38 +219,6 @@ def an_orphan_shell_with_a_reused_parent_pid_survives_the_kill(r):
     return "%s children until the PID came again; the orphan lives" % tried
 
 
-# The native processes under a git: a real push held by the remote's pre-receive hook on Windows; elsewhere an imitated Git
-# Bash whose process table is a text. Each name is a sleep of this test, its Windows PID and its parent's, its birth.
-FAMILY = r"""
-d=$1
-OSTYPE=msys
-taskkill() {
-  echo "$*" >> "$d/taskkill"
-  local w=
-  for w in "$@"; do case "$w" in /*) ;; *) builtin kill -KILL "$(cat "$d/of.$w")";; esac; done
-}
-powershell() { cat "$d/table"; }
-bash -c 'sleep 300 & echo $! > "$1/kid.tmp"; mv "$1/kid.tmp" "$1/kid"; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
-job=$!
-while [ ! -f "$d/kid" ]; do sleep 0.05; done
-one() { # NAME PID WINPID PARENT BORN
-  echo "$2" > "$d/of.$3"; echo "$1 $2" >> "$d/names"; printf '%s %s %s\r\n' "$3" "$4" "$5" >> "$d/table"
-}
-native() { sleep 300 < /dev/null > /dev/null 2>&1 & one "$1" "$!" "$2" "$3" "$4"; }
-one bash "$job" 9000 1 639021600000000100
-one git "$(cat "$d/kid")" 9001 9000 639021600000000200
-native grandchild 9003 9002 639021600000000300
-native child 9002 9001 639021600000000300
-native older 9004 9002 639021600000000299
-native below-older 9005 9004 639021600000000400
-native stranger 9006 1 639021600000000500
-for p in "$job:9000:/usr/bin/bash" "$(cat "$d/kid"):9001:/ucrt64/bin/git"; do
-  IFS=: read -r p w e <<< "$p"
-  mkdir -p "$d/proc/$p"; echo "$w" > "$d/proc/$p/winpid"; echo "$e" > "$d/proc/$p/exename"
-done
-start_kill_tree "$job"
-"""
-
 # A push that hangs in the remote's hook, as a job of the hook has it.
 PUSH = r"""
 d=$1
@@ -271,20 +239,11 @@ echo "seconds=$SECONDS"
 
 
 def a_native_child_of_the_git_is_gone_too(r):
+    if os.name != "nt":
+        return not_here("a_native_child_of_the_git_is_gone_too", "a real push and the real PowerShell; what Linux can force is in "
+                        "only_powershell_ends_what_is_below_the_git")
     d = Path(r.scratch) / "family"
     d.mkdir()
-    if os.name != "nt":
-        names = {}
-        try:
-            r.run([r.bash, imitated(r, "family.sh", FAMILY), d.as_posix()], cwd=r.scratch, allowed=None)
-            names = {n: int(p) for n, p in (l.split() for l in (d / "names").read_text().splitlines())}
-            left = [n for n, p in names.items() if alive(r, r.scratch, p)]
-            expect(left == ["older", "below-older", "stranger"], "the git, its child and grandchild are gone, an older process that "
-                   "only names the child's PID as its parent, what is below it and a stranger live: %r left" % left)
-        finally:
-            for p in names.values():
-                r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", str(p)], cwd=r.scratch, allowed=None)
-        return "child and grandchild gone, the older process lives"
     work, remote, gate = d / "work", d / "remote.git", d / "gate"
     r.g(r.scratch, "init", "-q", "--bare", remote.as_posix())
     r.g(r.scratch, "init", "-q", work.as_posix())
@@ -328,47 +287,325 @@ def a_native_child_of_the_git_is_gone_too(r):
     return "%d processes under the push, all gone; %s" % (len(below), said)
 
 
-# start_native_tree alone, over process tables written by hand; `/proc` is not read (NWP is the argument).
-TABLES = r"""
-d=$1
-OSTYPE=msys
-start_native_winpid() { NWP=$1; [ ! -e "$d/$name.gone" ] || NWP=77; }
-taskkill() { echo "$*" >> "$d/$name"; }
-powershell() { if [ "$name" = hung ]; then exec sleep 16; fi; [ "$name" != ended ] || : > "$d/ended.gone"; cat "$d/$name.table"; }
-for name in $2; do SECONDS=0; start_native_tree 50; echo "$name=$SECONDS"; done
+# The real PowerShell, with lines of this test put before the kit's: a function comes before the cmdlet of its name. What it
+# says it ended is copied to $d/ended. With $d/before the pause comes before PowerShell starts.
+WRAP = r"""
+powershell() {
+  local a=("$@") i=0
+  if [ -f "$d/before" ]; then
+    : > "$d/listed"
+    while [ ! -f "$d/reused" ] && [ "$i" -lt 100 ]; do command sleep 0.05; i=$((i + 1)); done
+  fi
+  a[$(($# - 1))]="$(cat "$d/prefix")"$'\n'"${a[$(($# - 1))]}"
+  command powershell "${a[@]}" | tee -a "$d/ended"
+}
+taskkill() { echo "$*" >> "$d/taskkill"; command taskkill "$@"; }
+"""
+# The first listing is handed on only when the test has given a PID of it to another process.
+PAUSE = r"""
+function Get-CimInstance {
+  $rows = @(CimCmdlets\Get-CimInstance @args)
+  if (-not (Test-Path ($env:KILL_TEST_DIR + '/listed'))) {
+    [IO.File]::WriteAllText($env:KILL_TEST_DIR + '/listed', 'x')
+    for ($w = 0; $w -lt 100 -and -not (Test-Path ($env:KILL_TEST_DIR + '/reused')); $w++) { Start-Sleep -Milliseconds 50 }
+  }
+  $rows
+}
+"""
+PING = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "ping.exe")
+# A native program with two native children, no handle of which it keeps (a held one keeps the PID from being given again).
+PARENT = r"""
+import os, subprocess, sys, time
+d, ping = sys.argv[1:]
+kids = []
+for n in range(2):
+    p = subprocess.Popen([ping, "-n", "200", "127.0.0.1"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, creationflags=0x8)
+    kids.append(p.pid)
+    p._handle.Close()
+    p.returncode = 0
+with open(os.path.join(d, "pids.tmp"), "w") as f:
+    f.write("%d %d %d" % (os.getpid(), kids[0], kids[1]))
+os.replace(os.path.join(d, "pids.tmp"), os.path.join(d, "pids"))
+time.sleep(150)
+"""
+JOB = WRAP + r"""
+bash -c '"$1" -S -E "$2/parent.py" "$2" "$3"; :' _ "$2" "$d" "$3" < /dev/null > /dev/null 2>&1 &
+job=$!
+while [ ! -f "$d/pids" ]; do sleep 0.05; done
+began=${EPOCHREALTIME//[!0-9]/}
+start_kill_tree "$job"
+echo "MEASURED kill took $(( (${EPOCHREALTIME//[!0-9]/} - began) / 1000 )) ms"
+"""
+
+
+def ping(flags=0x8):
+    return subprocess.Popen([PING, "-n", "200", "127.0.0.1"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, creationflags=flags)
+
+
+def give_again(pid, most, seconds):
+    """(a process of this test that has PID now or None, how many were started for it)."""
+    end, n = time.monotonic() + seconds, 0
+    while n < most and time.monotonic() < end:
+        n += 1
+        p = ping(0x4 | 0x8)   # suspended, no console
+        if p.pid == pid:
+            return p, n
+        p.terminate()
+        p.wait()
+        p._handle.Close()
+    return None, n
+
+
+def kill_with_a_reused_pid(r, tool, who):
+    """Runs the kill of TOOL (hook, next) over a native program with two native children. While it works, WHO (root: before
+    PowerShell starts; child: after its first listing) ends and its PID goes to a process of this test, the stranger. Returns
+    (the stranger lives, the root's code, the other child's code, what the output says)."""
+    for k in range(6):
+        d = Path(r.scratch) / ("%s-%s-%d" % (tool, who, k))
+        d.mkdir()
+        (d / "parent.py").write_text(PARENT, encoding="utf-8")
+        (d / "prefix").write_text("" if who == "root" else PAUSE, encoding="utf-8", newline="\n")
+        if who == "root":
+            (d / "before").write_text("")
+        env = dict(r.env, KILL_TEST_DIR=d.as_posix())
+        python = Path(sys.executable).as_posix()
+        if tool == "hook":
+            script = script_of(r, "job-%s-%d.sh" % (who, k), KILL_PARTS, "d=$1\n" + JOB)
+        else:
+            script = (d / "ask.sh").as_posix()
+            Path(script).write_text(ask_text(r) + "\nd=$1\n" + WRAP + """
+sleep() { [ ! -f "$d/pids" ] || SECONDS=$((SECONDS + 5)); command sleep 0.1; }
+git() { exec "$PY" -S -E "$d/parent.py" "$d" "$PING"; }
+PY=$2 PING=$3
+kit_latest_ask "$d/cache" "$d/lock" "$d" "$d/none" "" 1 < /dev/null
+""", encoding="utf-8", newline="\n")
+        run = subprocess.Popen([r.bash, script, d.as_posix(), python, PING], cwd=r.scratch, env=env,
+                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, text=True)
+        held, stranger = [], None
+        try:
+            pids = wait_for(d / "pids", 30)
+            expect(pids, "the native program of the job started")
+            root, kid, goner = map(int, pids.split())
+            kid = Held(kid)
+            held.append(kid)
+            top = None if who == "root" else Held(root)
+            held += [top] if top else []
+            expect(wait_for(d / "listed", 30) is not None, "the kill asked PowerShell")
+            target = root if who == "root" else goner
+            Held(target).end()
+            stranger, tried = give_again(target, 4000, 3)
+            (d / "reused").write_text("")
+            out = run.communicate(timeout=90)[0].strip()
+            if not stranger:
+                print("MEASURED %s %s: PID %d did not come again in %d starts, once more" % (tool, who, target, tried), flush=True)
+                continue
+            said = (d / "ended").read_text().split() if (d / "ended").exists() else []
+            calls = (d / "taskkill").read_text().splitlines() if (d / "taskkill").exists() else []
+            time.sleep(0.5)
+            lives = stranger.poll() is None
+            print("MEASURED %s, %s's PID %d given again after %d starts: stranger lives %s; root %s; other child %s; PowerShell "
+                  "ended %r; taskkill %r; %s" % (tool, who, target, tried, lives, top and top.code(), kid.code(), said, calls, out),
+                  flush=True)
+            return lives, top and top.code(), kid.code()
+        finally:
+            (d / "reused").write_text("")
+            if run.poll() is None:
+                run.communicate(timeout=90)
+            if stranger:
+                stranger.kill()
+            for h in held:
+                h.end()
+    raise AssertionError("not forced: no PID of an ended %s came again in 6 rounds (%s)" % (who, tool))
+
+
+def a_stranger_with_the_pid_of_an_ended_child_lives(r):
+    if os.name != "nt":
+        return not_here("a_stranger_with_the_pid_of_an_ended_child_lives", "the real PowerShell and PIDs given again: Windows")
+    wrong = []
+    for tool in ("hook", "next"):
+        lives, root, kid = kill_with_a_reused_pid(r, tool, "child")
+        wrong += ["%s ended the stranger" % tool] if not lives else []
+        wrong += ["%s left the git" % tool] if root is None else []
+        wrong += ["%s left its other child" % tool] if kid is None else []
+    expect(not wrong, "; ".join(wrong))
+    return "hook and next: the git and its other child gone, the stranger lives"
+
+
+def a_stranger_with_the_pid_of_an_ended_git_lives(r):
+    if os.name != "nt":
+        return not_here("a_stranger_with_the_pid_of_an_ended_git_lives", "the real PowerShell and PIDs given again: Windows")
+    wrong = [t for t in ("hook", "next") if not kill_with_a_reused_pid(r, t, "root")[0]]
+    expect(not wrong, "the stranger that got the git's PID was ended by: %r" % wrong)
+    return "hook and next: the stranger lives"
+
+
+def an_open_handle_keeps_the_pid(r):
+    """What the kill rests on: PowerShell compares and ends through one open handle."""
+    if os.name != "nt":
+        return not_here("an_open_handle_keeps_the_pid", "a rule of Windows")
+    p = ping()
+    held = Held(p.pid)
+    p.terminate()
+    p.wait()
+    p._handle.Close()
+    try:
+        other, n = give_again(held.pid, 1000, 20)
+        if other:
+            other.kill()
+        expect(not other, "the PID of an ended process came again after %d starts, with a handle on it open" % n)
+    finally:
+        held.end()
+    return "not given again in %d starts" % n
+
+
+# The real script over a listing this test writes (the births are real): who names whom as its parent.
+FORGED = "function Get-CimInstance { foreach ($r in -split $env:KILL_TEST_ROWS) { $x = $r -split ':'; " \
+         "[pscustomobject]@{ ProcessId = [uint32]$x[0]; ParentProcessId = [uint32]$x[1] } } }\n"
+ALONE = WRAP + r"""
+start_native_winpid() { NWP=$1; }
+start_native_tree $((SECONDS + 10)) "$2"
 """
 
 
 def an_older_process_with_the_parents_pid_is_not_its_child(r):
+    if os.name != "nt":
+        return not_here("an_older_process_with_the_parents_pid_is_not_its_child", "births read by the real PowerShell: Windows")
     d = Path(r.scratch) / "tables"
     d.mkdir()
-    cases = {   # name: (the table, what is ended beside the git, PID 50)
-        "older": ("50 1 200\n60 50 199\n61 60 300\n", ""),
-        "same": ("50 1 200\n60 50 200\n", "60"),
-        "deep": ("63 62 500\n62 61 400\n61 50 300\n50 1 200\n", "61 62 63"),
-        "longer": ("50 1 1000\n60 50 999\n61 50 10000\n", "61"),
-        "no-birth": ("50 1 200\n60 50\n61 50 x\n62 50 -5\n63 50 201\n", "63"),
-        "git-unborn": ("50 1\n60 50 300\n", ""),
-        "git-missing": ("60 50 300\n", ""),
-        "empty": ("", ""),
-        "loop": ("50 61 200\n60 50 200\n61 60 200\n", "60 61"),
-    }
-    for name, (table, _) in cases.items():
-        (d / (name + ".table")).write_text(table.replace("\n", "\r\n"), encoding="utf-8", newline="")
-    expect(hook_functions(r, r.package, "start_native_tree"), "the hook has a start_native_tree")
-    (d / "ended.table").write_text("50 1 200\n60 50 300\n", encoding="utf-8")
-    out = r.run([r.bash, script_of(r, "tables.sh", ("start_native_tree",), TABLES), d.as_posix(), " ".join(cases) + " ended hung"],
-                cwd=r.scratch, allowed=None)
-    cases["hung"] = ("", "")
-    for name, (table, more) in cases.items():
-        got = (d / name).read_text().split() if (d / name).exists() else []
-        expect(got[:3] == ["/F", "/PID", "50"] and got[3::2] == ["/PID"] * (len(got[3:]) // 2) and
-               sorted(got[4::2]) == more.split(), "%s: the git and %r end, got %r" % (name, more, got))
-    expect(not (d / "ended").exists(), "the git ended while the listing ran, so its PID there may be another's: nothing is ended: %r"
-           % ((d / "ended").exists() and (d / "ended").read_text()))
-    took = int(re.search(r"hung=(\d+)", out.stdout).group(1))
-    expect(took <= 13, "a listing that hangs holds the kill 10 s, not for good: %d s" % took)
-    return "%d tables; a hung listing given up after %d s" % (len(cases), took)
+    p = {}
+    try:
+        for name in ("older", "git", "child", "grandchild", "below-older", "stranger"):
+            p[name] = ping()
+            time.sleep(0.1)
+        rows = {"git": 4, "grandchild": "child", "child": "git", "older": "git", "below-older": "older", "stranger": 4}
+        text = " ".join("%d:%d" % (p[n].pid, u if u == 4 else p[u].pid) for n, u in rows.items())
+        script = script_of(r, "tables.sh", ("start_native_tree",), "d=$1\n" + ALONE)
+
+        def end(prefix):
+            for old in ("ended", "taskkill"):
+                (d / old).unlink(missing_ok=True)
+            (d / "prefix").write_text(prefix, encoding="utf-8", newline="\n")
+            env = dict(r.env, KILL_TEST_ROWS=text)
+            subprocess.run([r.bash, script, d.as_posix(), str(p["git"].pid)], cwd=r.scratch, env=env, timeout=60,
+                           stdin=subprocess.DEVNULL)
+            time.sleep(0.5)
+            return [n for n in p if p[n].poll() is not None], (d / "ended").read_text().split()
+
+        gone, said = end(FORGED)
+        expect(gone == ["git", "child", "grandchild"] and said == [str(p[n].pid) for n in gone],
+               "the git, its child and that one's child end, and no older process nor what is below it: %r, said %r" % (gone, said))
+        expect(not (d / "taskkill").exists(), "PowerShell did it")
+        # A PowerShell that may not call .NET (a company's lock): the git alone, by taskkill.
+        p["git"] = ping()
+        time.sleep(0.1)
+        p["child"] = ping()
+        text = "%d:4 %d:%d" % (p["git"].pid, p["child"].pid, p["git"].pid)
+        gone, said = end("$ExecutionContext.SessionState.LanguageMode = 'ConstrainedLanguage'\n")
+        calls = (d / "taskkill").read_text().split() if (d / "taskkill").exists() else []
+        expect(calls == ["/F", "/PID", str(p["git"].pid)] and "git" in gone and "child" not in gone and not said,
+               "a locked PowerShell: the git alone: gone %r, said %r, taskkill %r" % (gone, said, calls))
+    finally:
+        for x in p.values():
+            if x.poll() is None:
+                x.kill()
+    return "6 processes and a locked PowerShell"
+
+
+# What Linux and macOS can force, over an imitated /proc: a job whose git is a sleep (Windows PID 9001). $STUB is the
+# PowerShell; taskkill only writes what it was asked.
+STUBBED = r"""
+d=$1
+OSTYPE=msys
+taskkill() { echo "$*" >> "$d/taskkill"; [ ! -f "$d/slow" ] || command sleep 8; }
+powershell() { echo "$KILL_PIDS $KILL_BORN" >> "$d/asked"; STUB; }
+bash -c 'sleep 40 & echo $! > "$1/pid.tmp"; mv "$1/pid.tmp" "$1/pid"; trap "" TERM; wait; wait' _ "$d" < /dev/null > /dev/null 2>&1 &
+job=$!
+while [ ! -f "$d/pid" ]; do sleep 0.05; done
+git=$(cat "$d/pid")
+mkdir -p "$d/proc/$job" "$d/proc/$git"
+echo /usr/bin/bash > "$d/proc/$job/exename"; echo 9000 > "$d/proc/$job/winpid"
+echo /ucrt64/bin/git > "$d/proc/$git/exename"; echo 9001 > "$d/proc/$git/winpid"
+sleep() { [ ! -f "$d/turns" ] || [ "$1" != 0.5 ] || echo /ucrt64/bin/git > "$d/proc/$job/exename"; command sleep "$1"; }
+SECONDS=0
+start_kill_tree "$job"
+echo "seconds=$SECONDS"
+builtin kill -KILL "$git" "$job" 2>/dev/null
+"""
+
+
+def stubbed(r, tool, name, stub, *files):
+    """(seconds, taskkill's calls, what PowerShell was asked) of the kill of TOOL with STUB for its PowerShell."""
+    d = Path(r.scratch) / ("%s-%s" % (tool, name))
+    if tool == "hook":
+        d.mkdir()
+        for f in files:
+            (d / f).write_text("")
+        out = r.run([r.bash, imitated(r, d.name + ".sh", STUBBED.replace("STUB;", stub + ";")), d.as_posix()], cwd=r.scratch,
+                    allowed=None)
+        took = int(re.search(r"seconds=(\d+)", out.stdout).group(1))
+    else:
+        more = 'powershell() { echo "$KILL_PIDS $KILL_BORN" >> "$d/asked"; git=$(cat "$d/pid"); %s; }\n' % stub
+        more += 'taskkill() { echo "$*" >> "$d/taskkill"; [ ! -f "$d/slow" ] || command sleep 8; }\n'
+        _, out, _ = ask(r, d, "9001", 40, more=more + "".join(': > "$d/%s"\n' % f for f in files))
+        took = int(re.search(r"real=(\d+)", out.stdout).group(1))
+        r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", (d / "pid").read_text().strip()], cwd=r.scratch, allowed=None)
+    read = lambda n: (d / n).read_text().splitlines() if (d / n).exists() else []
+    return took, read("taskkill"), read("asked")
+
+
+def only_powershell_ends_what_is_below_the_git(r):
+    if os.name == "nt":
+        return not_here("only_powershell_ends_what_is_below_the_git", "forced with an imitated /proc on Linux and macOS")
+    wrong = []
+    for tool in ("hook", "next"):
+        now = time.time()
+        _, calls, asked = stubbed(r, tool, "below", r"printf '%s\r\n' '9001 9000 200' '9002 9001 300'")
+        wrong += ["%s gave taskkill %r after PowerShell had answered" % (tool, calls)] if calls else []
+        m = re.fullmatch(r"\s*9001 (\d{16})", "|".join(asked))
+        if not m or not now - 2 <= int(m.group(1)) / 1e6 <= now + 60:
+            wrong.append("%s asked PowerShell for %r: the git's PID and the time it was read, wanted" % (tool, asked))
+        _, calls, _ = stubbed(r, tool, "none", "return 1")
+        wrong += ["%s without PowerShell: %r, wanted the git alone" % (tool, calls)] if calls != ["/F /PID 9001"] else []
+    expect(not wrong, "; ".join(wrong))
+    return "a PID found in a listing is never given to taskkill"
+
+
+def a_git_that_ended_meanwhile_is_left_alone(r):
+    if os.name == "nt":
+        return not_here("a_git_that_ended_meanwhile_is_left_alone", "forced with an imitated /proc on Linux and macOS")
+    wrong = []
+    for name, change in (("defunct", "echo '<defunct>' > \"$d/proc/$git/exename\""), ("other", 'echo 77 > "$d/proc/$git/winpid"'),
+                         ("absent", 'rm -r "$d/proc/$git"')):
+        for tool in ("hook", "next"):
+            _, calls, _ = stubbed(r, tool, name, change + "; return 1")
+            wrong += ["%s, %s: %r" % (tool, name, calls)] if calls else []
+    expect(not wrong, "its old PID, which may be another's, went to taskkill: " + "; ".join(wrong))
+    return "3 ways to end, in both copies"
+
+
+def tools_that_hang_hold_the_kill_a_bounded_time(r):
+    if os.name == "nt":
+        return not_here("tools_that_hang_hold_the_kill_a_bounded_time", "forced with an imitated /proc on Linux and macOS")
+    # A line after 9 s and then nothing; nothing at all, with a taskkill of 8 s and a second git to end in the hook.
+    late, _, _ = stubbed(r, "hook", "late", "command sleep 9; echo 1 1 1; command sleep 9")
+    hook, calls, _ = stubbed(r, "hook", "hung", "exec sleep 17", "slow", "turns")
+    both, more, _ = stubbed(r, "next", "hung", "exec sleep 17", "slow")
+    expect(calls == ["/F /PID 9001", "/F /PID 9000"] and more == ["/F /PID 9001"], "each git by taskkill: %r %r" % (calls, more))
+    expect(late <= 13 and hook <= 19 and both <= 17, "PowerShell has 10 s in all and each taskkill 2 s: %d s (a late line), %d s "
+           "(two gits), %d s (next)" % (late, hook, both))
+    return "late line %d s, two gits %d s, next %d s" % (late, hook, both)
+
+
+def the_two_copies_are_the_same(r):
+    find = re.compile(r"powershell -NoProfile -NonInteractive -Command '([^']*)'")
+    texts = [find.findall((Path(r.package) / ".uak/bin" / f).read_text(encoding="utf-8")) for f in ("hook", "lib/status.sh")]
+    expect([len(t) for t in texts] == [1, 1], "one PowerShell script in each: %r" % [len(t) for t in texts])
+    a, b = [[l.strip() for l in t[0].splitlines()] for t in texts]
+    expect(a == b, "the two scripts differ: %r" % sorted(set(a) ^ set(b)))
+    expect(any(".Kill()" in l for l in a), "it ends a process through the handle it compared")
+    return "%d lines, the same but for the indentation" % len(a)
 
 
 # A Bash that takes the TERM without ending and becomes a git before the KILL.
@@ -484,7 +721,8 @@ echo "seconds=$SECONDS"
 
 REAL = r"""
 d=$1
-taskkill() { echo "$*" >> "$d/taskkill"; command taskkill "$@"; }
+: > "$d/prefix"
+""" + WRAP + r"""
 bash -c '""" + HUNG_GIT + r"""' _ "$d" < /dev/null > /dev/null 2>&1 &
 job=$!
 n=0
@@ -498,8 +736,9 @@ while [ "$n" -lt 100 ]; do
   [ -z "$seen" ] || break
   sleep 0.1; n=$((n + 1))
 done
+began=${EPOCHREALTIME//[!0-9]/}
 start_kill_tree "$job"
-echo "seconds=$SECONDS"
+echo "kill took $(( (${EPOCHREALTIME//[!0-9]/} - began) / 1000 )) ms"
 """
 
 
@@ -519,10 +758,10 @@ def a_native_process_gets_no_msys_signal(r):
         expect(len(native) == 1 and len(msys) >= 2, "one git and the MSYS processes around it: %r" % listed)
         _, sent = signals_since(mark)
         expect(not [s for s in sent if s[1] == native[0][0]], "no signal to the MSYS process of the native git: %r" % sent)
-        ended = re.fullmatch(r"/F((?: /PID \d+)+)", "|".join(calls()))
-        ended = ended.group(1).split()[1::2] if ended else []
-        expect(ended[:1] == [native[0][1]] and not set(ended) & {w for p, w, _ in listed if int(p) in msys},
-               "one taskkill by PID, never a tree: the git first, no MSYS process of the job: %r" % calls())
+        ended = (d / "ended").read_text().split()
+        print("MEASURED PowerShell ended %r" % ended, flush=True)
+        expect(not calls() and ended[:1] == [native[0][1]] and not set(ended) & {w for p, w, _ in listed if int(p) in msys},
+               "PowerShell ends the git first and no MSYS process of the job: %r, taskkill %r" % (ended, calls()))
         for sig in ("STOP", "TERM", "CONT"):
             expect({p for s, p in sent if s == sig} >= set(msys), "the MSYS processes get %s as before: %r" % (sig, sent))
         expect(not alive(r, r.scratch, native[0][0]), "the MSYS process of the git ended by itself")
@@ -602,24 +841,29 @@ sleep() { SECONDS=$((SECONDS + 5)); command sleep 0.1; }
 taskkill() { echo "$*" >> "$d/taskkill"; END; }
 TABLE
 git() { ASKED; }
+t=$(date +%s)
 kit_latest_ask "$d/cache" "$d/lock" "$d" "$d/none" "" 1 < /dev/null
-echo "asked=$?"
+echo "asked=$? real=$(($(date +%s) - t))"
 """
+
+
+def ask_text(r):
+    text = (Path(r.package) / ".uak/bin/lib/status.sh").read_text(encoding="utf-8")
+    return re.search(r"^kit_latest_ask\(\) \{.*?^\}$", text, re.S | re.M).group(0)
 
 
 def ask(r, d, winpid, seconds, exe="/ucrt64/bin/git", more=""):
     """(seconds it took, its output, the signals sent) of kit_latest_ask past its 20 s, over a git that hangs for SECONDS: a
     real one on Windows, elsewhere a sleep that writes a /proc entry of its own with WINPID."""
     d.mkdir()
-    text = (Path(r.package) / ".uak/bin/lib/status.sh").read_text(encoding="utf-8")
-    text = re.search(r"^kit_latest_ask\(\) \{.*?^\}$", text, re.S | re.M).group(0)
+    text = ask_text(r)
     if os.name == "nt":
-        body = ASK.replace("END", 'command taskkill "$@"').replace("TABLE", "").replace(
+        body = ASK.replace("END", 'command taskkill "$@"').replace("TABLE", ': > "$d/prefix"\n' + WRAP).replace(
             "ASKED", 'echo x > "$d/pid"; command sleep %d | command git hash-object --stdin' % seconds)
     else:
         text = text.replace('"/proc/', '"$d/proc/')
         body = "OSTYPE=msys\n" + ASK.replace("git()", more + "\ngit()").replace("END", 'builtin kill -KILL "$(cat "$d/pid")"').replace("TABLE", (
-            "powershell() { printf '%s\\r\\n' '9100 1 500' '9101 9100 600' '9102 9100 400' '9103 9101 600'; }")).replace("ASKED", (
+            "powershell() { return 1; }")).replace("ASKED", (
             """exec bash -c 'trap "" TERM; mkdir -p "$1/proc/$$"; echo %s > "$1/proc/$$/exename"; """
             """echo %s > "$1/proc/$$/winpid"; echo "$$" > "$1/pid"; exec sleep %d' _ "$d" """) % (exe, winpid, seconds))
     script = d / "ask.sh"
@@ -637,15 +881,14 @@ def the_version_check_ends_its_git_the_same_way(r):
     calls = (d / "taskkill").read_text().splitlines() if (d / "taskkill").exists() else []
     print("MEASURED version check: taskkill %r; signals %r; %s" % (calls, sent, out.stdout.strip()), flush=True)
     expect("asked=" in out.stdout and (d / "pid").exists(), "the ask ran and returned: %r %r" % (out.stdout, out.stderr[-300:]))
-    ended = re.fullmatch(r"/F((?: /PID \d+)+)", "|".join(calls))
-    expect(ended, "one taskkill by PID, not a tree: %r" % calls)
-    ended = ended.group(1).split()[1::2]
     if real:
+        ended = (d / "ended").read_text().split()
         table = windows_process_table()
+        expect(ended and not calls, "PowerShell ended it: %r, taskkill %r" % (ended, calls))
         expect(table.get(int(ended[0]), (0, ""))[1].lower() != "git.exe", "that git.exe is gone")
         expect(len({p for _, p in sent}) == 2, "the Bash and the sleep get the signals, the git none: %r" % sent)
     else:
-        expect(ended == ["9100", "9101", "9103"], "the git, its child and that one's child, not the older process: %r" % ended)
+        expect(calls == ["/F /PID 9100"], "no PowerShell: the git alone, by its PID, not a tree: %r" % calls)
         expect(not sent, "the git gets no signal: %r" % sent)
         expect(not alive(r, r.scratch, int((d / "pid").read_text())), "the git is gone")
     expect(not (d / "cache").exists(), "a stopped ask writes no answer")
@@ -658,7 +901,7 @@ def the_version_check_ends_its_git_the_same_way(r):
             _, out, sent = ask(r, here, "9100", 6, "/usr/bin/bash", more)
             expect("asked=" in out.stdout and [s for s, _ in sent] == want, "%s: nothing fatal to a Bash that became a git: %r"
                    % (name, sent))
-    return "one taskkill, %d signals to the others" % len(sent)
+    return "ended by its PID, %d signals to the others" % len(sent)
 
 
 POSIX = r"""
@@ -688,7 +931,9 @@ def posix_signals_are_the_same(r):
 TESTS = [an_orphan_shell_with_a_reused_parent_pid_survives_the_kill, a_native_git_past_its_limit_is_gone,
          a_native_child_of_the_git_is_gone_too, an_older_process_with_the_parents_pid_is_not_its_child,
          a_bash_that_becomes_a_git_after_its_term_gets_no_kill, a_native_process_gets_no_msys_signal,
-         a_native_job_nobody_can_end_does_not_hold_the_hook,
+         a_native_job_nobody_can_end_does_not_hold_the_hook, a_stranger_with_the_pid_of_an_ended_child_lives,
+         a_stranger_with_the_pid_of_an_ended_git_lives, an_open_handle_keeps_the_pid, only_powershell_ends_what_is_below_the_git,
+         a_git_that_ended_meanwhile_is_left_alone, tools_that_hang_hold_the_kill_a_bounded_time, the_two_copies_are_the_same,
          the_version_check_ends_its_git_the_same_way, posix_signals_are_the_same]
 
 
