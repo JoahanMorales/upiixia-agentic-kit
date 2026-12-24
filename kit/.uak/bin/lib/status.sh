@@ -418,12 +418,13 @@ print_status() {
 # The awk pass failing (an awk the cleaner refuses says why on stderr) prints one line that says so, never an empty success.
 digest_waiting() {
   local fz= frozen=no f= out= kind= a= b= c= n=0 show=0 i=0 st= bl=${BACKLOG:-} lines=() mode= gd= s= l= ig=0 first= dirty= sm= on=
-  if git -C "$TX" show refs/uak/config:.uak/PROJECT.md > "$TXROOT/dw-project" 2>/dev/null; then
+  # $TX is the digest's view, plain files with no Git in it (UAK-444): what the base says is read from the clone, $dg_clone.
+  if git -C "${dg_clone:-$TX}" show refs/uak/config:.uak/PROJECT.md > "$TXROOT/dw-project" 2>/dev/null; then
     uak_cfg_var "$TXROOT/dw-project" Mode sprint; mode=$CFG; uak_cfg_var "$TXROOT/dw-project" Freeze-Epoch 0; fz=$CFG
   else coord_cfg Mode sprint 2>/dev/null; mode=$coord_v; coord_cfg Freeze-Epoch 0 2>/dev/null; fz=$coord_v; fi
   case "$mode" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) mode=marathon;; *) mode=sprint;; esac
   case "$fz" in ''|*[!0-9]*) fz=0;; esac
-  ! typeset -f backlog_canonical >/dev/null 2>&1 || ! backlog_canonical "$TXROOT/dw-backlog" "$bl" 2>/dev/null || bl=$TXROOT/dw-backlog
+  ! typeset -f backlog_canonical >/dev/null 2>&1 || ! TX=${dg_clone:-$TX} backlog_canonical "$TXROOT/dw-backlog" "$bl" 2>/dev/null || bl=$TXROOT/dw-backlog
   if [ "$fz" -gt 0 ] 2>/dev/null && [ "$NOW" -ge "$fz" ]; then
     frozen=yes
     ! typeset -f coord_freeze_allowed >/dev/null 2>&1 || ! coord_freeze_allowed --moved || frozen=no
@@ -1373,7 +1374,7 @@ digest_run() {
   if [ -f "$bx_w/index" ] && ! GIT_INDEX_FILE=$bx_ix git -C "$TX" -c core.symlinks=false checkout-index -a -f --prefix=../digest-view/ 2> "$TXROOT/box-error"; then
     bx_note="some files could not be written for reading ($(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)): what they hold is not counted above."
   fi
-  out=$(TX=$bx_view; print_digest) || rc=$?
+  out=$(dg_clone=$TX; TX=$bx_view; print_digest) || rc=$?
   # What other machines wrote is shown without its control characters (a task name of a token row reaches this text).
   out=$(printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177')
   [ -z "$bx_note" ] || out="$out"$'\n'"Tokens: $bx_note"
