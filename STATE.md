@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798084909
+Updated: 1798084915
 AVAILABLE: (53; last 12) ... UAK-467 UAK-468 UAK-469 UAK-471 UAK-472 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 
 CLAIMED: (35; last 12) ... UAK-445 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-470 UAK-481 UAK-484 UAK-485 UAK-486 UAK-489 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-429 | CLAIMED | codex-mac | until 1798078983 (EXPIRED: release --expired --r
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798081937 | deadline lease/UAK-463/1798081349 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798081937 | deadline lease/UAK-465/1798081342 | REQUIRES_RECOVERY | Claim kept; read the summary and use release --expired --read-summary. No work is deleted.
 - 1798081985 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-489 Paths: kit/.uak/bin/lib/tests.sh#tf_findings,#tf_missing_names, kit/.uak/bin/lib/done.sh#test_gate, kit
 - 1798082991 | deadline abandoned/UAK-490.rejected/1798077875 | ABANDONED | UAK-490 abandoned: owner kit-a136 not seen for 96 min; Claim kept, nothing released.
 - 1798084909 | allow | JoahanMorales | test change: UAK-486 | Why: test_gate_node_next.py only (commit 539bc092e): a copy is expected where a link was
+- 1798084915 | allow | JoahanMorales | test change: UAK-423 | Why: test_region_claims.py only: the right end of each function, and one refusal that came from the defect
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
