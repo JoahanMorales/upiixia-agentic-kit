@@ -6,6 +6,7 @@ here is a stand-in whose install.sh only writes down what it was given. Python 3
 import argparse
 import json
 import os
+import re
 import shutil
 import sys
 import tempfile
@@ -61,8 +62,8 @@ def pasted(r, d, cmd):
     mark = d / "ran.txt"
     if mark.exists():
         mark.unlink()
-    res = sh(r, d, "exec </dev/null\n" + cmd)
-    return (mark.read_text(encoding="utf-8").splitlines() if mark.exists() else []), res.stderr[-200:]
+    sh(r, d, "exec </dev/null\n" + cmd)
+    return mark.read_text(encoding="utf-8").splitlines() if mark.exists() else []
 
 
 def printed(r, d, home):
@@ -89,20 +90,22 @@ def a_relative_kit_folder_is_printed_with_dot_slash(r):
                 wrong.append("%s, %r: printed %s" % (which, name, cmd))
             if FILL_IN in cmd:
                 continue
-            got, err = pasted(r, d, cmd)
+            got = pasted(r, d, cmd)
             if got != ["./%s/install.sh" % name, "--mode", "sprint", "--update", "."]:
-                wrong.append("%s, %r: %s did not run that folder's installer: %s %s" % (which, name, cmd, got, err))
+                wrong.append("%s, %r: %s did not run that folder's installer: %s" % (which, name, cmd, got))
             ran += 1
     expect(not wrong, "\n".join(wrong))
     expect(ran >= 5, "the commands were run, not only read: %d" % ran)
     # An absolute folder is printed as before: bare, or in quotes when it holds a space.
     base = Path(tempfile.mkdtemp(prefix="abs-", dir=str(r.scratch))).as_posix()
+    if re.search(r"[^A-Za-z0-9_./:@%+=, -]", base):  # CI also runs under "José Pérez": such a folder is never printed
+        return "%d commands run; SKIPPED the absolute folder: %r needs the fill-in word" % (ran, base)
     for home in (base + "/kit", base + "/a kit"):
         stand_in(Path(home))
         word = '"%s"' % home if " " in home else home
         for cmd in printed(r, d, home):
             expect(cmd == "bash " + word + "/install.sh" + tail, "%r as before: %s" % (home, cmd))
-            expect(pasted(r, d, cmd)[0] == [home + "/install.sh", "--mode", "sprint", "--update", "."], "and it runs: " + cmd)
+            expect(pasted(r, d, cmd) == [home + "/install.sh", "--mode", "sprint", "--update", "."], "and it runs: " + cmd)
     return "%d commands run" % ran
 
 
