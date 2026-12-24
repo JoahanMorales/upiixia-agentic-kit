@@ -3264,3 +3264,18 @@ No test is new. The cases this task keeps true already exist on main and the han
 - **Tests:** no_blackbox_turns_off_every_form_of_on, the_closing_text_says_who_the_commit_names, no_blackbox_says_only_off
 - **Verify:** `python3 kit/.uak/tests/test_blackbox_wording_install.py && python3 kit/.uak/tests/test_install_choice.py`
 - **Next step:** the line `Black box: $blackbox. Agents record kit problems…` of install.sh (735)
+
+## UAK-361 · `wt repair` puts the worktrees and their claims back after the project folder moved
+
+- **Type:** feature
+- **Priority:** P2
+- **Estimate:** 3 h
+- **Depends on:** -
+- **Paths:** kit/.uak/bin/wt#usage,#new:block:repair,#new:wt_repair, kit/.uak/tests/test_wt_repair.py, kit/.uak/tests/timings/test_wt_repair.txt, kit/.uak/bin/lib/claim.sh#claim_mutate
+- **Reads:** kit/.uak/bin/wt#wt_path,#write_env, kit/.uak/bin/lib/claim.sh#claim_mutate, kit/.uak/tests/test_wt_resume_claim.py
+- **Test-First:** yes
+- **Acceptance:** what was seen (note of 2026-11-21, v6.6: "after moving repo folder, claim still shows old Worktree path; no command to relocate it"; read on main 0349420 on 2026-12-15): `grep -n "relocate\|repair" kit/.uak/bin/wt` finds nothing; a claim's Worktree is written at claim, at a resume (`claim_mutate` with `UAK_WT_RESUME=1`, which `wt new` passes for a claim the identity already owns) and at done; `red` and `resolve_task_tip` read it, after: `bash .uak/bin/wt repair`, run in the moved main checkout, runs `git worktree repair` for the worktrees found in the folder `wt_path` gives now (`<main>-wt/`), then, for each task worktree whose `.uak-env` identity owns its task's claim, records the new path through the resume path (`UAK_WT_RESUME=1`, no new claim, no lease rule changed). One line per worktree: repaired and claim updated, repaired (claim not this identity's), or not found. Nothing is deleted, the test makes a project with two task worktrees on a local bare remote, moves the main folder and its `-wt` folder, runs `wt repair`: `git worktree list` names the new paths and after it `uak status --task ID` prints the new Worktree; `wt help` lists `repair`
+- **Tests:** repair_fixes_the_git_links, repair_updates_the_owned_claims, another_identitys_claim_is_left
+- **Verify:** `python3 kit/.uak/tests/test_wt_repair.py && python3 kit/.uak/tests/test_wt_resume_claim.py`
+- **Next step:** the `(cd "$path" && UAK_WT_RESUME=…` line of `wt new` shows the call the repair makes for each owned worktree
+
