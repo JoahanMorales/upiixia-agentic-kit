@@ -245,3 +245,12 @@ source of truth for what shipped is `CHANGELOG.md`, and for what is next, `docs/
 | [`v71-amend-490-native-children.md`](v71-amend-490-native-children.md) | v7.1 amend: UAK-490, the git's own children end with it | written 2026-12-23 |
 | [`v71-amend-486-copy-exists.md`](v71-amend-486-copy-exists.md) | v7.1 amend: UAK-486, the copy function is already on main | written 2026-12-23 |
 | [`v71-amend-423-pinned-ends.md`](v71-amend-423-pinned-ends.md) | v7.1 amend: UAK-423 puts right the ends UAK-382 pinned | written 2026-12-23 |
+| [`v71-amend-445-parallel-counts.md`](v71-amend-445-parallel-counts.md) | v7.1 amend: UAK-445, the parallel test counts the pushes too | written 2026-12-23 |
+| [`v71-amend-485-wizard.md`](v71-amend-485-wizard.md) | v7.1 amend: UAK-485, one more square under bash 3.2 | written 2026-12-23 |
+| [`v71-amend-489-base-ref.md`](v71-amend-489-base-ref.md) | v7.1 amend: UAK-489, the test that expected the old code | written 2026-12-23 |
+| [`v71-amend-490-one-handle.md`](v71-amend-490-one-handle.md) | v7.1 amend: UAK-490, checked and ended through one handle | written 2026-12-23 |
+| [`v71-amend-471-472-true-words.md`](v71-amend-471-472-true-words.md) | v7.1 amend: UAK-471 and UAK-472, the words about the black box are true | written 2026-12-23 |
+| [`v71-amend-492-472-switch.md`](v71-amend-492-472-switch.md) | v7.1 amend: UAK-492 and UAK-472, the black box switch stops every automatic publish | written 2026-12-23 |
+| [`v71-amend-492-hook.md`](v71-amend-492-hook.md) | v7.1 amend: UAK-492, the switch is read by the hook | written 2026-12-23 |
+| [`v71-amend-472-really-off.md`](v71-amend-472-really-off.md) | v7.1 amend: UAK-472, --no-blackbox really turns it off | written 2026-12-23 |
+| [`v71-amend-472-one-way-out.md`](v71-amend-472-one-way-out.md) | v7.1 amend: UAK-472, the text names a way out that works as written | written 2026-12-24 |
