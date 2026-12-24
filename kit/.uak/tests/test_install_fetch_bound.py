@@ -36,7 +36,8 @@ def stand_in(r, name, on_fetch):
 
 
 SLEEPS = "sleep 300 & echo $! >> \"$pids\"; wait; wait"
-DEAF = "trap '' TERM; " + SLEEPS   # a process that takes no TERM, and its child with it
+# One that notes its TERM and goes on, with a child: only a KILL ends it, whatever became of the child.
+DEAF = "trap 'echo x > \"$pids.term\"' TERM; sleep 300 & echo $! >> \"$pids\"; while :; do sleep 0.2; done"
 
 
 def environ(r, tsv_row, name, seconds, git=None):
@@ -107,7 +108,7 @@ def cut(r):
         seen = read_pids(pids)
         left = alive(r, seen)
         end(r, left)
-        CUT.update(d=d, code=code, text=text, pids=seen, left=left, tmp=sorted(p.name for p in tmpd.iterdir()),
+        CUT.update(d=d, code=code, text=text, pids=seen, left=left, term=Path(str(pids) + ".term").exists(), tmp=sorted(p.name for p in tmpd.iterdir()),
                    took=ended - pids.stat().st_mtime if pids.exists() else None)
     return CUT
 
@@ -174,6 +175,7 @@ def no_process_is_left_behind(r):
     c = cut(r)
     expect(len(c["pids"]) == 2, "the stand-in and its child were seen: %s: %s" % (c["pids"], c["text"][-600:]))
     expect(not c["left"], "alive after the install: %s of %s" % (c["left"], c["pids"]))
+    expect(c["term"], "it got a TERM before the KILL")
     if WINDOWS:
         return "none after the bound (a stop of the installer is tried on Linux and macOS: Windows has no process group and no pty)"
     # The installer is stopped while the real git waits for a server that says nothing, at a real terminal: a Ctrl-C, two
@@ -191,17 +193,21 @@ def stopped(r, name):
     server, took, closed = silent_server()
     d = repo(r, label)
     env, _ = environ(r, row("http://127.0.0.1:%d/x.git" % server.getsockname()[1], "a" * 40, "b" * 40), label, LIMIT_OF_A_STOP, git)
-    pid, master = pty.fork()
+    if name == "term alone":   # with no terminal: there the kernel would send HUP to git when the installer has ended
+        with open(str(r.scratch / (label + ".log")), "wb") as out:
+            pid, master = subprocess.Popen(argv(r, d, "--terminal"), stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env, start_new_session=True).pid, None
+    else:
+        pid, master = pty.fork()
     if pid == 0:
         try:
             os.execvpe(r.bash, argv(r, d, "--terminal"), env)
         finally:
             os._exit(127)
-    ended, open_ = False, True
+    ended, open_ = False, master is not None
     try:
         until = time.time() + 60
         while not took.is_set() and time.time() < until:
-            if select.select([master], [], [], 0.1)[0]:
+            if open_ and select.select([master], [], [], 0.1)[0]:
                 os.read(master, 65536)
         expect(took.is_set(), name + ": git reached the server")
         time.sleep(0.5)
