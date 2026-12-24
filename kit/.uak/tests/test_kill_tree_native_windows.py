@@ -54,6 +54,7 @@ class Held:
         self.k32.OpenProcess.restype = wintypes.HANDLE
         for fn, extra in (("GetExitCodeProcess", ctypes.c_void_p), ("TerminateProcess", wintypes.UINT)):
             getattr(self.k32, fn).argtypes = [wintypes.HANDLE, extra]
+        self.k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
         self.k32.CloseHandle.argtypes = [wintypes.HANDLE]
         self.pid = pid
         self.handle = self.k32.OpenProcess(0x1000 | 0x0001, False, pid)   # query, terminate
@@ -69,6 +70,7 @@ class Held:
     def end(self):
         if self.code() is None:
             self.k32.TerminateProcess(self.handle, 1)
+            self.k32.WaitForSingleObject(self.handle, 5000)
         self.k32.CloseHandle(self.handle)
 
 
@@ -309,9 +311,12 @@ function Get-CimInstance {
     [IO.File]::WriteAllText($env:KILL_TEST_DIR + '/listed', 'x')
     for ($w = 0; $w -lt 100 -and -not (Test-Path ($env:KILL_TEST_DIR + '/reused')); $w++) { Start-Sleep -Milliseconds 50 }
   }
+  LATE
   $rows
 }
 """
+# The time for listings is over after that first one: nothing it says of a process opened later is confirmed.
+LATE = "Start-Sleep -Milliseconds ([Math]::Max(0, 5200 - $t.ElapsedMilliseconds))"
 PING = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "ping.exe")
 # A native program with two native children, no handle of which it keeps (a held one keeps the PID from being given again).
 PARENT = r"""
@@ -360,13 +365,14 @@ def give_again(pid, most, seconds):
 
 def kill_with_a_reused_pid(r, tool, who):
     """Runs the kill of TOOL (hook, next) over a native program with two native children. While it works, WHO (root: before
-    PowerShell starts; child: after its first listing) ends and its PID goes to a process of this test, the stranger. Returns
-    (the stranger lives, the root's code, the other child's code, what the output says)."""
+    PowerShell starts; child: after its first listing; late: the same, and no time for another) ends and its PID goes to a
+    process of this test, the stranger. Returns (the stranger lives, the root's code, the other child's code)."""
     for k in range(6):
         d = Path(r.scratch) / ("%s-%s-%d" % (tool, who, k))
         d.mkdir()
         (d / "parent.py").write_text(PARENT, encoding="utf-8")
-        (d / "prefix").write_text("" if who == "root" else PAUSE, encoding="utf-8", newline="\n")
+        prefix = "" if who == "root" else PAUSE.replace("LATE", LATE if who == "late" else "")
+        (d / "prefix").write_text(prefix, encoding="utf-8", newline="\n")
         if who == "root":
             (d / "before").write_text("")
         env = dict(r.env, KILL_TEST_DIR=d.as_posix())
@@ -391,7 +397,7 @@ kit_latest_ask "$d/cache" "$d/lock" "$d" "$d/none" "" 1 < /dev/null
             kid = Held(kid)
             held.append(kid)
             top = None if who == "root" else Held(root)
-            held += [top] if top else []
+            held.append(top or Held(goner))   # with a dead git this child lives on too, and is ended below
             expect(wait_for(d / "listed", 30) is not None, "the kill asked PowerShell")
             target = root if who == "root" else goner
             Held(target).end()
@@ -430,7 +436,12 @@ def a_stranger_with_the_pid_of_an_ended_child_lives(r):
         wrong += ["%s left the git" % tool] if root is None else []
         wrong += ["%s left its other child" % tool] if kid is None else []
     expect(not wrong, "; ".join(wrong))
-    return "hook and next: the git and its other child gone, the stranger lives"
+    for tool in ("hook", "next"):
+        lives, root, _ = kill_with_a_reused_pid(r, tool, "late")
+        wrong += ["%s, out of time, ended the stranger" % tool] if not lives else []
+        wrong += ["%s, out of time, left the git" % tool] if root is None else []
+    expect(not wrong, "; ".join(wrong))
+    return "hook and next: the git and its other child gone, the stranger lives, also when there is no time to list again"
 
 
 def a_stranger_with_the_pid_of_an_ended_git_lives(r):
