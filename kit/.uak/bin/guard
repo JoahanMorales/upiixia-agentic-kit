@@ -1998,17 +1998,27 @@ hooks_path_off() { # $1 the words of a command's segments (shell_words), one seg
 # separators (; & | < > ( ) a backtick, a newline and the payload's \n), as each may start a segment, and the loop of
 # check_bash takes most of a long call. No length alone is right: 16,000 of ; are 16 KB and took 2.3 s, a file of
 # 64 KB takes 0.3 s. bash 3.2 (macOS) gets half, as its patterns are slower. No variable raises them.
-# Cost: ${#1} for a command of at most 4,096 bytes; one awk, linear, for a longer one.
-guard_read_bound() { # $1 the command as the hook gave it → 1 when its separators could not be counted
-  local gb_n=${#1} gb_l=131072 gb_s=8000 gb_k= gb_w=
+# A page of HTML of 70 KB written by cat > page.html <<'EOF' has 19,500 separators and none starts a segment: check_bash
+# drops the body (strip_heredocs) before it cuts the text. So a command over a limit that holds << before a quote or a
+# backslash, of at most 131,072 bytes (bash 3.2: 81,920, as 125 KB took up to 5.1 s there), is not refused here:
+# GB_LATE is set, and check_bash asks again about the text that is left once its own reader has dropped the bodies.
+# This count drops nothing itself, so it cannot take for a body what the rules read as a command: it decides only
+# between reading and refusing.
+# Cost: ${#1} for a command of at most 4,096 bytes; one awk, linear, for a longer one, and one more when GB_LATE is set.
+guard_read_bound() { # $1 the text; $2 1 the second time (sets no GB_LATE) → 1 when its separators could not be counted
+  local gb_n=${#1} gb_l=131072 gb_s=8000 gb_m=131072 gb_k= gb_w= gb_h=
+  GB_LATE=
   [ "$gb_n" -gt 4096 ] || return 0
-  [ "${BASH_VERSINFO[0]}" -ge 4 ] || gb_l=65536 gb_s=4000
-  if [ "$gb_n" -gt "$gb_l" ]; then gb_w="$gb_n bytes; the limit here is $gb_l"
-  else
-    gb_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001" } length($0) { n += split($0, A, /[;&|<>()`\n]|\\n/) - 1 } END { print n + 0 }') || return 1
+  [ "${BASH_VERSINFO[0]}" -ge 4 ] || gb_l=65536 gb_s=4000 gb_m=81920
+  [ "$gb_n" -le "$gb_l" ] || gb_w="$gb_n bytes; the limit here is $gb_l"
+  if [ "$gb_n" -le "$gb_m" ]; then
+    gb_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001"; q = sprintf("%c", 39) } length($0) { if ($0 ~ ("<<-?[ \t]*[\"\\\\" q "]")) h = " <<"
+      n += split($0, A, /[;&|<>()`\n]|\\n/) - 1 } END { print (n + 0) h }') || return 1
+    case "$gb_k" in *' <<') gb_h=1 gb_k=${gb_k%' <<'};; esac
     case "$gb_k" in ''|*[!0-9]*|??????????*) return 1;; esac
-    [ "$gb_k" -le "$gb_s" ] || gb_w="$gb_k separators; the limit here is $gb_s"
+    [ -n "$gb_w" ] || [ "$gb_k" -le "$gb_s" ] || gb_w="$gb_k separators; the limit here is $gb_s"
   fi
+  [ -z "$gb_w" ] || [ -z "$gb_h" ] || [ -n "${2-}" ] || { GB_LATE=1; return 0; }
   [ -z "$gb_w" ] || block "this command is too long for the guard to read in time ($gb_w), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
   return 0
 }
@@ -2081,6 +2091,11 @@ check_bash() {
   # Read once, here: the words of a command that runs text as code are read 3 levels deep (UAK-325), and its quoted
   # text is not prose (below).
   swl=1; if runs_code "$cmd"; then code=yes swl=3; fi
+  # UAK-485: over a limit but for a here-document (GB_LATE), and a rule below reads its body too: the command runs text
+  # as code, or holds a line continuation (it is read again with it joined). The whole text counts, so it is refused.
+  if [ -n "$GB_LATE" ]; then
+    case "$code$1" in yes*|*"$swb$swb"n*) guard_read_bound "$1" 1 || block "$swfail";; esac
+  fi
   # UAK-248: a line that names an AI tool in a commit message or a pull request's body or title is refused before
   # the commit or the pull request exists (read before strip_heredocs drops a heredoc's body). UAK-247's list is loaded
   # only for a command that holds commit or gh … pr: any other command costs what it cost before.
@@ -2130,6 +2145,12 @@ check_bash() {
     if in_turn "$cmd" '|' '[Ss][Hh]' && grep -Eq "$aspre" <<< "$cmd"; then
       aspc=1
     fi
+  fi
+  # UAK-485: the second count of guard_read_bound, on the text without its here-documents (all of it before a pipe into a
+  # shell, aspc: the bodies are read then).
+  if [ -n "$GB_LATE" ]; then
+    swc=$rcmd; [ -z "$aspc" ] || swc=$1
+    guard_read_bound "$swc" 1 || block "$swfail"
   fi
   if [ "$code" = no ]; then
     hpq=$rcmd   # UAK-327: the text before its prose is dropped (read again below when a word may run that prose)
