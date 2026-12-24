@@ -16,7 +16,9 @@ from test_hack import resolve_binary, run_tree
 GIT, BASH = resolve_binary("git"), resolve_binary("bash")
 PLACED = ".uak/adopt/placed.txt"
 SUFFIX = " && git commit -m 'chore: uak setup' && git push -u origin HEAD:main"
-COMMAND = "git add --pathspec-from-file=" + PLACED + SUFFIX
+LOCAL_COMMAND = ("git add --pathspec-from-file=" + PLACED + " && git commit --pathspec-from-file=" + PLACED
+                 + " -m 'chore: uak setup'")
+COMMAND = LOCAL_COMMAND + " && git push -u origin HEAD:main"
 # The full lines from main at 1ebaf537d. A CI checkout need not have a local main or origin/main.
 PLAIN = "git add -A" + SUFFIX
 TEAM = {".env", ".claude/settings.local.json", ".codex/auth.json", ".cursor/mcp.json", ".mcp.json",
@@ -82,7 +84,7 @@ class Projects:
         return self.run(root, GIT, "-C", root, "-c", "core.fsmonitor=", "-c", "maintenance.auto=false",
                         "-c", "gc.auto=0", *args, env=env)
 
-    def new(self, name, hook=True):
+    def new(self, name, hook=True, tracked_ignore=True):
         d = self.tmp / name
         d.mkdir()
         self.git(d, "init", "-q", "-b", "main")
@@ -92,8 +94,10 @@ class Projects:
         self.git(d, "config", "maintenance.auto", "false")
         put(d, "README.md", "# Application\n")
         put(d, "src/app.txt", "team code\n")
-        put(d, ".gitignore", "ignored/\n")
-        self.git(d, "add", "README.md", "src/app.txt", ".gitignore")
+        self.git(d, "add", "README.md", "src/app.txt")
+        if tracked_ignore:
+            put(d, ".gitignore", "ignored/\n")
+            self.git(d, "add", ".gitignore")
         self.git(d, "commit", "-qm", "project")
         if hook:
             put(d, ".git/hooks/pre-commit", "#!/bin/sh\necho team > .git/team-hook-ran\n").chmod(0o755)
@@ -309,8 +313,145 @@ def kept_hooks_are_said_not_to_scan(p):
     expect(not warning(p.install(clean, "--update", "--no-check")), "the kit's own hooks are still active on update")
 
 
+def publication(p, d, *, branch=False):
+    """Check the displayed literal in both interfaces before executing it on a local bare remote."""
+    line = LOCAL_COMMAND if branch else COMMAND
+    for args in ((), ("--steps",)):
+        out = p.start(d, *args)
+        expect(any(s == "         " + line or s.endswith("Publish the kit  ->  " + line)
+                   for s in out.splitlines()), "missing scoped command: " + out[-1100:])
+        if branch:
+            expect("git push" not in out and re.search(r"merge[^\n]*\bmain\b", out, re.I),
+                   "a side branch needs a merge instruction and no push: " + out[-900:])
+    target = (p.tmp / (d.name + ".git")).as_posix()
+    expect(p.git(d, "remote", "get-url", "--push", "origin").strip() == target, "fixture remote only")
+    p.run(d, BASH, "-c", line)
+
+
+def no_untracked_byte_in_the_patch(p):
+    d = p.new("local-settings", tracked_ignore=False)
+    bare = p.remote(d)
+    put(d, ".gitignore", "# " + CANARY + "\n.claude/settings.json")
+    names = [".claude/settings.json", ".gemini/settings.json", ".codex/config.toml", "AGENTS.md"]
+    for path in names:
+        value = json.dumps({"env": {"K": CANARY}, "hooks": {}}) if path.endswith(".json") else "# " + CANARY
+        put(d, path, value + "\n")
+    names.append(".gitignore")
+    before = {name: (d / name).read_bytes() for name in names}
+    report = p.install(d, "--adopt", "--no-check")
+    patch = d / ".uak/adopt/proposed.patch"
+    expect(not patch.exists() or CANARY.encode() not in patch.read_bytes(), "proposal contains private bytes")
+    if patch.exists():
+        content = patch.read_bytes()
+        for name in names:
+            expect(("a/" + name + " b/" + name).encode() not in content, "unexpected patch for " + name)
+    for text in (report, decisions(d)):
+        expect(".env" in text, "the manual merge must include the kit's own ignore rules")
+        expect(CANARY not in text and all(name in text for name in names), "name each manual merge, never its content")
+    expect(all((d / name).read_bytes() == before[name] for name in names), "the team keeps its files")
+    publication(p, d)
+    p.run(bare, GIT, "grep", "-l", "-F", "-e", CANARY, "main", "--", allowed=(1,))
+
+
+def ignored_placed_files_do_not_break_the_line(p):
+    for i, (rule, sample) in enumerate(((".claude/", ".claude/settings.json"), ("bin/", ".uak/bin/start"))):
+        d = p.new("ignored-%d" % i)
+        bare = p.remote(d)
+        put(d, ".gitignore", rule + "\n")
+        p.git(d, "commit", "-qam", "ignore a folder")
+        output = p.install(d, "--adopt", "--no-check")
+        expect((d / sample).is_file(), "the kit still installs " + sample)
+        expect(sample not in (d / PLACED).read_text(encoding="utf-8").splitlines(), "ignored entry: " + sample)
+        for text in (output, decisions(d)):
+            expect(sample in text and "ignor" in text.lower(), "name the skipped path " + sample)
+        publication(p, d)
+        expect(sample not in p.git(bare, "ls-tree", "-r", "--name-only", "main").splitlines(), "ignored path published")
+        expect(not p.git(d, "diff", "--cached", "--name-only").strip(), "no partially staged kit")
+
+
+def an_edit_after_an_update_is_committed(p):
+    d = p.new("cumulative", hook=False)
+    bare = p.remote(d)
+    p.install(d, "--adopt", "--no-check")
+    p.git(d, "add", "--pathspec-from-file=" + PLACED)
+    p.git(d, "commit", "-qm", "publish kit")
+    p.git(d, "push", "-qu", "origin", "HEAD:main")
+    project = ".uak/PROJECT.md"
+    first = (d / project).read_text(encoding="utf-8") + "\nFirst edit\n"
+    put(d, project, first)
+    p.git(d, "commit", "-qm", "first edit", "--", project)
+    p.git(d, "push", "-q", "origin", "HEAD:main")
+    p.install(d, "--update", "--no-check")
+    expect(project in (d / PLACED).read_text(encoding="utf-8").splitlines(), "update dropped the project record")
+    expect((d / project).read_text(encoding="utf-8") == first, "the update rewrote the team's edit")
+    put(d, project, first + "Second edit\n")
+    publication(p, d)
+    expect("Second edit" in p.git(bare, "show", "main:" + project), "the second edit did not reach the fixture remote")
+
+
+def another_branch_is_not_pushed_to_base(p):
+    d = p.new("side")
+    bare = p.remote(d)
+    p.git(d, "push", "-qu", "origin", "HEAD:main")
+    old = p.git(bare, "show-ref")
+    p.git(d, "checkout", "-qb", "feature/setup")
+    put(d, "src/app.txt", "unfinished\n")
+    p.git(d, "commit", "-qam", "WIP")
+    p.install(d, "--adopt", "--no-check")
+    publication(p, d, branch=True)
+    expect(p.git(bare, "show-ref") == old, "the remote changed")
+    expect(PLACED in p.git(d, "ls-tree", "--name-only", "HEAD", PLACED), "setup was not committed locally")
+
+
+def staged_work_stays_out_of_the_commit(p):
+    d = p.new("staged")
+    bare = p.remote(d)
+    p.install(d, "--adopt", "--no-check")
+    put(d, "src/app.txt", "staged edit\n")
+    put(d, ".env", CANARY + "\n")
+    p.git(d, "add", ".env", "src/app.txt")
+    put(d, "src/app.txt", "unstaged edit\n")
+    index = p.git(d, "ls-files", "-s", "--", ".env", "src/app.txt")
+    publication(p, d)
+    expect(p.git(d, "ls-files", "-s", "--", ".env", "src/app.txt") == index, "unrelated index changed")
+    exact(set(p.git(d, "diff", "--cached", "--name-only").splitlines()), {".env", "src/app.txt"})
+    expect((d / "src/app.txt").read_bytes() == b"unstaged edit\n", "worktree changed")
+    expect(p.git(bare, "show", "main:src/app.txt") == "team code\n", "the staged edit escaped")
+    expect(not p.git(bare, "ls-tree", "--name-only", "main", ".env").strip(), "staged .env escaped")
+
+
+def missing_placed_files_stop_both_views(p):
+    d = p.new("deleted")
+    p.remote(d)
+    p.install(d, "--adopt", "--no-check")
+    for missing in (".cursor/rules/uak.mdc", ".uak/PROJECT.md"):
+        data = (d / missing).read_bytes()
+        (d / missing).unlink()
+        for args in ((), ("--steps",)):
+            out = p.start(d, *args)
+            expect(missing in out and "git add" not in out,
+                   "name the missing file without a staging command: %s %s" % (missing, args))
+        (d / missing).write_bytes(data)
+    expect(not p.git(d, "diff", "--cached", "--name-only").strip(), "a diagnostic staged files")
+
+
+def a_changed_record_cannot_publish_a_team_file(p):
+    d = p.new("changed-record")
+    p.remote(d)
+    p.install(d, "--adopt", "--no-check")
+    put(d, ".env", CANARY + "\n")
+    with (d / PLACED).open("ab") as record:
+        record.write(b".env\n")
+    for args in ((), ("--steps",)):
+        out = p.start(d, *args)
+        expect(PLACED in out and "git add" not in out, "a changed path list must not authorize the team file")
+
+
 TESTS = [placed_txt_lists_what_the_run_created_and_nothing_else, the_printed_line_commits_none_of_the_teams_files,
-         a_plain_project_prints_todays_line, adoption_names_untracked_secret_files, kept_hooks_are_said_not_to_scan]
+         a_plain_project_prints_todays_line, adoption_names_untracked_secret_files, kept_hooks_are_said_not_to_scan,
+         no_untracked_byte_in_the_patch, staged_work_stays_out_of_the_commit, another_branch_is_not_pushed_to_base,
+         ignored_placed_files_do_not_break_the_line, an_edit_after_an_update_is_committed,
+         missing_placed_files_stop_both_views, a_changed_record_cannot_publish_a_team_file]
 
 
 def main():

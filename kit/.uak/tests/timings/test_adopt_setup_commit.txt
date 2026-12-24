@@ -1,3 +1,3 @@
-# Initial estimates for seven local installs and the start and plan checks. Replace with measured CI timings.
-ci 100
-windows 340
+# Estimates for 17 local installs, scoped setup commits, updates and plan checks until CI measures them.
+ci 150
+windows 550
