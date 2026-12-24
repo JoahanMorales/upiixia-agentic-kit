@@ -1,0 +1,3 @@
+# estimate until a CI run measures it: about 70 guard agent calls
+ci 40
+windows 120
