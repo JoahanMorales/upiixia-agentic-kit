@@ -17,3 +17,4 @@
 - 1798091158 | CLAIMED | codex-mac | heartbeat; lease until 1798105558 | Harness: codex | Model: gpt-6.3-astra
 - 1798104156 | CLAIMED | codex-mac | heartbeat; lease until 1798118556 | Harness: codex | Model: gpt-6.3-astra
 - 1798105321 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/376; evidence: macOS, Python 3.12 at e512510469d7095cec9ed76b12f1203f032c1cb8. The trap matrix in test_ledger_trap_errexit and the unchanged test_command_ledger and test_skill_remove suites passed. kit_lint passed. GitHub Actions runs the full suites. · red at 857fa31: exit 1 (no assertion line recognized: the reviewer reads the log); reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798107821 | REVIEW | kit-r1 | review; approve; SHA e512510469d7095cec9ed76b12f1203f032c1cb8; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
