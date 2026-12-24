@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798094554
+Updated: 1798094565
 AVAILABLE: (48; last 12) ... UAK-464 UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 
 CLAIMED: (34; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-469 UAK-470 UAK-472 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-424 | CLAIMED | codex-mac | until 1798107573
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798094509 | UAK-469 | Read claims-box and claims as plain blobs. Preserve the no-box report byte for byte. | Why: The focused checks cover the task contract. Fable asked to put 
 - 1798094519 | UAK-394 | Only the two first-parent assertions approved in #2214 changed in the older test. | Why: The focused checks cover the task contract. Fable asked to put UAK
 - 1798094531 | UAK-415 | The new hook check alone is inside the new block. Original lines are unchanged. | Why: The focused checks cover the task contract. Fable asked to put UAK-4
 - 1798094542 | UAK-461 | Use the same sixteen shared-path patterns as check_owners. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitH
 - 1798094554 | UAK-393 | Keep whole-Verify markers as on main. Guard FIFO and concurrent claim writers. | Why: The focused checks cover the task contract. Fable asked to put UAK-47
+- 1798094565 | UAK-454 | Keep the one-interval expiry. Restrict reviewer activity to two and a half intervals. | Why: The focused checks cover the task contract. Fable asked to put
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

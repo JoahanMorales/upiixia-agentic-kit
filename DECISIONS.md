@@ -698,3 +698,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798094531 | UAK-415 | The new hook check alone is inside the new block. Original lines are unchanged. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
 - 1798094542 | UAK-461 | Use the same sixteen shared-path patterns as check_owners. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
 - 1798094554 | UAK-393 | Keep whole-Verify markers as on main. Guard FIFO and concurrent claim writers. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
+- 1798094565 | UAK-454 | Keep the one-interval expiry. Restrict reviewer activity to two and a half intervals. | Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.

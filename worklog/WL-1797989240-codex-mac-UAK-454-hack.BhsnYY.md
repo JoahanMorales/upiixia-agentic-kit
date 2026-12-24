@@ -1,12 +1,12 @@
 # worklog/WL-1797989240-codex-mac-UAK-454-hack.BhsnYY.md · UAK-454
 
 ## Live summary
-- Done: Local commit 6b40464df. Two reoffer cases passed. Three of four focused previous regressions passed.
-- Decision: Apply the offer window to cached presence only for reoffers. Keep the default picker and the three-offer cap.
-- Why: Inactive candidates should not consume another review window. The shared picker still caps eligibility at three hours.
-- Failing: test_v51.py review_offers_move_on expects a 906 s old candidate at a 900 s limit. The new broadcast correctly says no agent seen in 15 min.
-- Commands: RED_OK at 857fa314c, Verify, kit_lint, region check, git diff --check and hooks passed.
-- Next: Await the Paths amendment and test-change authorization requested in #2065. Refresh the fixture before offers two and three while keeping assertions. No push yet.
+- Done: Pushed cd314c002 on codex/uak-454. Amended Verify and all twenty v51 cases passed.
+- Decision: Keep the one-interval expiry. Restrict reviewer activity to two and a half intervals.
+- Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
+- Failing: No focused failures. Package completion pending.
+- Commands: Task Verify, focused regressions and python3 scripts/kit_lint.py. Branch and hooks checked.
+- Next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs.
 
 ## History
 - 1797989240 | CLAIMED | codex-mac | claim; next: Read the current criteria, cover them with focused tests, then verify the package in the serial Mac queue.; lessons shown #15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -15,3 +15,4 @@
 - 1798050519 | CLAIMED | codex-mac | heartbeat; lease until 1798064919 | Harness: codex | Model: gpt-6.3-astra
 - 1798063062 | CLAIMED | codex-mac | heartbeat; lease until 1798077462 | Harness: codex | Model: gpt-6.3-astra
 - 1798091121 | CLAIMED | codex-mac | heartbeat; lease until 1798105521 | Harness: codex | Model: gpt-6.3-astra
+- 1798094565 | CLAIMED | codex-mac | checkpoint; next: No active local package queue. Await Joahan on PR gating and branch synchronization per #2314. Keep this branch and do not merge PRs. | Harness: codex | Model: gpt-6.3-astra
