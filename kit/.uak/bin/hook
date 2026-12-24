@@ -331,7 +331,7 @@ start_native_tree() { # DEADLINE PIDS...: end these native programs and what is 
   shift
   # BORN, in microseconds, is read before the PIDs: whoever has one of them and was created later is another process. 20 ms
   # less, as Windows stamps a birth by a clock that lags up to 16 ms: a git younger than that is left alone.
-  born=${EPOCHREALTIME:-$(date +%s).000000}; born=$((${born//[!0-9]/} - 20000))
+  born=${EPOCHREALTIME:-$(date +%s).000000}; born=$((${born//[!0-9]/} - 20000))   # kit-lint: ok (a time: 17 characters)
   for p in "$@"; do
     start_native_winpid "$p" && [ -n "$NWP" ] && of="$of $p:$NWP" ids="$ids $NWP"
   done

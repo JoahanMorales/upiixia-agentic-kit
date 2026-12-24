@@ -526,7 +526,7 @@ while [ ! -f "$d/pid" ]; do sleep 0.05; done
 git=$(cat "$d/pid")
 mkdir -p "$d/proc/$job" "$d/proc/$git"
 echo /usr/bin/bash > "$d/proc/$job/exename"; echo 9000 > "$d/proc/$job/winpid"
-echo /ucrt64/bin/git > "$d/proc/$git/exename"; echo 9001 > "$d/proc/$git/winpid"
+echo 'EXENAME' > "$d/proc/$git/exename"; echo 9001 > "$d/proc/$git/winpid"
 sleep() { [ ! -f "$d/turns" ] || [ "$1" != 0.5 ] || echo /ucrt64/bin/git > "$d/proc/$job/exename"; command sleep "$1"; }
 SECONDS=0
 start_kill_tree "$job"
@@ -535,20 +535,20 @@ builtin kill -KILL "$git" "$job" 2>/dev/null
 """
 
 
-def stubbed(r, tool, name, stub, *files):
+def stubbed(r, tool, name, stub, *files, exe="/ucrt64/bin/git"):
     """(seconds, taskkill's calls, what PowerShell was asked) of the kill of TOOL with STUB for its PowerShell."""
     d = Path(r.scratch) / ("%s-%s" % (tool, name))
     if tool == "hook":
         d.mkdir()
         for f in files:
             (d / f).write_text("")
-        out = r.run([r.bash, imitated(r, d.name + ".sh", STUBBED.replace("STUB;", stub + ";")), d.as_posix()], cwd=r.scratch,
+        out = r.run([r.bash, imitated(r, d.name + ".sh", STUBBED.replace("STUB;", stub + ";").replace("EXENAME", exe)), d.as_posix()], cwd=r.scratch,
                     allowed=None)
         took = int(re.search(r"seconds=(\d+)", out.stdout).group(1))
     else:
         more = 'powershell() { echo "$KILL_PIDS $KILL_BORN" >> "$d/asked"; git=$(cat "$d/pid"); %s; }\n' % stub
         more += 'taskkill() { echo "$*" >> "$d/taskkill"; [ ! -f "$d/slow" ] || command sleep 8; }\n'
-        _, out, _ = ask(r, d, "9001", 40, more=more + "".join(': > "$d/%s"\n' % f for f in files))
+        _, out, _ = ask(r, d, "9001", 40, exe.replace("<", "\\<").replace(">", "\\>"), more=more + "".join(': > "$d/%s"\n' % f for f in files))
         took = int(re.search(r"real=(\d+)", out.stdout).group(1))
         r.run([r.bash, "-c", 'kill -KILL "$1" 2>/dev/null; true', "_", (d / "pid").read_text().strip()], cwd=r.scratch, allowed=None)
     read = lambda n: (d / n).read_text().splitlines() if (d / n).exists() else []
@@ -581,8 +581,11 @@ def a_git_that_ended_meanwhile_is_left_alone(r):
         for tool in ("hook", "next"):
             _, calls, _ = stubbed(r, tool, name, change + "; return 1")
             wrong += ["%s, %s: %r" % (tool, name, calls)] if calls else []
+    for tool in ("hook", "next"):
+        _, calls, asked = stubbed(r, tool, "dead", "echo", exe="<defunct>")
+        wrong += ["%s, dead before the kill: %r, PowerShell asked %r" % (tool, calls, asked)] if calls or asked else []
     expect(not wrong, "its old PID, which may be another's, went to taskkill: " + "; ".join(wrong))
-    return "3 ways to end, in both copies"
+    return "4 ways to end, in both copies"
 
 
 def tools_that_hang_hold_the_kill_a_bounded_time(r):

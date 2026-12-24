@@ -1170,7 +1170,7 @@ kit_latest_ask() {
       if [ "$w" != ' ' ]; then
         # The hook's start_native_tree, which says why: the time (U), then the Windows PIDs, then one PowerShell that opens,
         # compares and ends (the same script); without it the gits alone, those that still are what they were.
-        x=${EPOCHREALTIME:-$(date +%s).000000}; u=$((${x//[!0-9]/} - 20000)); p=
+        x=${EPOCHREALTIME:-$(date +%s).000000}; u=$((${x//[!0-9]/} - 20000)); p=   # kit-lint: ok (a time: 17 characters)
         for v in $w; do
           x=; { IFS= read -r x < "/proc/$v/exename"; } 2> /dev/null || :
           [ "$x" != '<defunct>' ] || continue
