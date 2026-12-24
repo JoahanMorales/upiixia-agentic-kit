@@ -96,6 +96,14 @@ def timed(r, shell, cmd, bound, env=None):
     return best
 
 
+LATE = "it did not come to its end within the guard's own limit of 3 s"
+
+
+def late(rc, out, err, s):
+    """The guard's own clock ran out: never before 2 s (it counts whole seconds), so only where the reading is slow."""
+    return rc == BLOCK and not out and s >= 2.0 and LATE in err and len([x for x in err.splitlines() if "UAK_GUARD" in x]) == 1
+
+
 def fill(piece, n):
     return (piece * (n // len(piece) + 1))[:n]
 
@@ -148,7 +156,8 @@ def too_long(err, number, unit, limit):
 
 
 def every_known_slow_shape_is_answered_in_time_at_the_limit(r):
-    """At the limit: allowed with no word, as on main, in under 4 s. The script fills the limit it meets first."""
+    """At the limit: allowed with no word, as on main, in under 4 s (refused by the guard's own clock where the machine
+    needs more than 2 s for one). The script fills the limit it meets first."""
     bad, told = [], []
     for shell, (size, many), name in shells(r):
         rows = [(n, f(many)) for n, f in (BY_SEPARATORS[1:3] if WINDOWS else BY_SEPARATORS)]
@@ -160,7 +169,7 @@ def every_known_slow_shape_is_answered_in_time_at_the_limit(r):
             expect(sent(cmd) >= size - 200 or separators(cmd) >= many - 4, "%s is not at a limit" % shape)
             rc, out, err, s = timed(r, shell, cmd, AT_LIMIT)
             told.append((s, "%s, %s" % (shape, name)))
-            if rc != ALLOW or out or err or s > AT_LIMIT:
+            if ((rc != ALLOW or out or err) and not late(rc, out, err, s)) or s > AT_LIMIT:
                 bad.append("%s (%s): rc %s in %.2f s (want allowed, under %.1f s) %r" % (shape, name, rc, s, AT_LIMIT, (out + err)[-200:]))
                 if len(bad) == 3:   # (each may take 20 s: three say enough)
                     break
@@ -351,6 +360,98 @@ def a_body_a_later_shell_reads_again_counts_whole(r):
                 if (rc, out, err) != (ALLOW, "", "") or s > AT_LIMIT:
                     bad.append("%r of %r (%s): rc %s in %.2f s, want allowed %r" % (cmd, line[:20], name, rc, s, (out + err)[-200:]))
     expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad[:6])))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+HUMAN = "; UAK_" + "HUMAN=x bash .uak/bin/uak plan p.md"
+# Under both limits of length and still over the hook's 5 s (review of eaa5b3e30; main was as slow): the question of the
+# command after each came too late. (name, a command of about n bytes and at most k separators)
+_REP = lambda piece, n, k: piece * min(n // sent(piece), (k - 60) // max(1, separators(piece)))
+SLOW_WORDS = [
+    ("echo hi, lines", lambda n, k: _REP("echo hi" + NL, 70000, k)[:-1]),
+    ("; true", lambda n, k: GIT + " status" + _REP("; true", n, k)),
+    ("q", lambda n, k: "q " * 3500),
+    ("env", lambda n, k: "env " * 4000),
+    ("'q'", lambda n, k: "'q' " * 5000),
+    ("a backtick beside export", lambda n, k: "export A=$b; echo " + "`" * (k - 100)),
+    ("a here-document of code", lambda n, k: "cat <<H" + NL + _REP("x = os.environ.get('A')" + NL, 41000, k) + "H" + NL + ":"),
+    ("a here-document of ${x}", lambda n, k: "cat <<EOF" + NL + "${x}" * ((n - 200) // 4) + NL + "EOF" + NL + ":"),
+    ('"q" for bash', lambda n, k: "bash x; " + '"q" ' * 10000),
+    ("a $ before a word", lambda n, k: "$a " * ((n - 100) // 3)),
+    ("-c", lambda n, k: "-c " * ((n - 100) // 3)),
+    ("git config", lambda n, k: _REP(GIT + " config a b ", n - 100, k)),
+    ("{a,b} in one word", lambda n, k: "bash <<'H'" + NL + "{a,b}" * ((n - 200) // 5) + NL + "H" + NL + ":"),
+    ("empty quotes", lambda n, k: "echo " + "''" * ((n - 100) // 2)),
+    ("a backslash in quotes", lambda n, k: GIT + " status '" + "\\" * ((n - 100) // 2) + "'"),
+]
+IN_TIME = 10.0 if WINDOWS else 5.0   # (the hook's own limit; the guard's clock stops at 3 s at the latest, then one step)
+
+
+def a_slow_command_under_the_limits_is_answered_before_the_hook_ends(r):
+    """Each shape, then UAK_HUMAN=…: asked or refused, never allowed, before the hook's 5 s; and no variable of the
+    session moves the clock (SECONDS, which bash reads from the environment, and the guard's own names)."""
+    bad, n, slow = [], 0, (0.0, "")
+    env = {"SECONDS": "-100000", "gb_end": "999999", "gb_len": "999999", "gb_on": "1", "GB_END": "999999", "TMOUT": "0"}
+    for shell, (size, many), name in shells(r):
+        rows = [(what, f(size, many) + HUMAN, {}) for what, f in (SLOW_WORDS[:4] if WINDOWS else SLOW_WORDS)]
+        rows += [(what + ", its clock set from outside", f(size, many) + HUMAN, env) for what, f in SLOW_WORDS[2:5:2]]
+        for what, cmd, more in rows:
+            expect(sent(cmd) <= size and separators(cmd) <= many, "%s: %d bytes, %d separators" % (what, sent(cmd), separators(cmd)))
+            rc, out, err, s = timed(r, shell, cmd, IN_TIME, more)
+            n, slow = n + 1, max(slow, (s, "%s, %s" % (what, name)))
+            if s > IN_TIME or not ((rc == BLOCK and "UAK_GUARD: blocked" in err) or (rc == ALLOW and '"permissionDecision":"ask"' in out)):
+                bad.append("%s (%s): rc %s in %.2f s, want asked or refused in %.0f s %r" % (what, name, rc, s, IN_TIME, (out + err)[-200:]))
+                if len(bad) == 3:
+                    break
+    expect(not bad, "%d of %d wrong:\n%s" % (len(bad), n, NL.join(bad)))
+    return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
+
+
+def the_guards_own_clock_refuses_what_it_has_not_read(r):
+    """A copy of the guard whose clock has run out at its start (its one line, edited in the copy: the guard itself has
+    no switch for a test): every command over 1,000 characters is refused with one line, and what a shorter one gets is
+    unchanged. A refusal already decided keeps its own sentence."""
+    text = (r.package / ".uak" / "bin" / "guard").read_text(encoding="utf-8")
+    line = "gb_end=3 "
+    expect(text.count(line) == 1, "the guard has no clock: %d lines set %r" % (text.count(line), line))
+    copy = r.scratch / "t485-late"
+    shutil.copytree(r.package / ".uak" / "bin", copy / ".uak" / "bin")
+    (copy / ".uak" / "bin" / "guard").write_text(text.replace(line, "gb_end=0 "), encoding="utf-8", newline=NL)
+    n, own = 0, r.package
+    pad = lambda cmd, size: cmd + " " + "a" * (size - len(cmd) - 1)
+    try:
+        r.package = copy
+        for shell, limits, name in shells(r):
+            for cmd, words in [(pad("ls", 1000), None), (pad("ls", 1001), LATE), (pad(GIT + " " + PUSH + " --force", 1000), FORCED),
+                               (pad("ls", 60000), LATE), (GIT + " " + PUSH + " --force", FORCED), ("cat <<'H'" + NL + "a" * 2000 + NL + "H", LATE),
+                               ("a" * 140000, "bytes; the limit here is")]:
+                rc, out, err, s = ask(r, shell, cmd)
+                n += 1
+                good = (rc, out, err) == (ALLOW, "", "") if words is None else rc == BLOCK and not out and words in err and len(err.splitlines()) == 1
+                expect(good, "%r of %d characters (%s): rc %s %r" % (cmd[:30], len(cmd), name, rc, (out + err)[-300:]))
+    finally:
+        r.package = own
+    return "%d answers%s" % (n, skipped(r))
+
+
+def a_step_no_clock_can_stop_is_weighed_before_it(r):
+    """One awk or one expansion that alone outlasts the hook is refused by a count taken before it: a word with a brace
+    of over 16,384 characters where the five names are read, and quotes times characters before the prose is dropped.
+    Just under, the command is read; the same text where neither step reads it passes."""
+    n, slow = 0, (0.0, "")
+    for shell, (size, many), name in shells(r):
+        word = lambda k: "bash <<'H'" + NL + "{a,b}" * (k // 5) + NL + "H" + NL + ":"
+        quotes = "''" * ((size - 100) // 2)
+        rows = [(word(16390) + HUMAN, "16390 characters in one word with a brace; the limit here is 16384"), (word(16390), None),
+                ("cat > p <<'H'" + NL + "{a,b}" * 5000 + NL + "H" + NL + "echo x" + HUMAN, "UAK_" + "HUMAN is human authority"),
+                ("echo " + quotes, "%d quotes in %d characters" % (len(quotes), len(quotes) + 5)),
+                ("echo " + "''" * 8000, None), ("cat > p <<'H'" + NL + quotes[:-100] + NL + "H" + NL + "ls", None)]
+        for cmd, words in rows:
+            rc, out, err, s = timed(r, shell, cmd, IN_TIME)
+            n, slow = n + 1, max(slow, (s, "%r, %s" % (cmd[:20], name)))
+            good = (rc, out, err) == (ALLOW, "", "") if words is None else words in out + err and (rc == BLOCK or "ask" in out)
+            expect((good or late(rc, out, err, s)) and s <= IN_TIME, "%r of %d characters (%s): rc %s in %.2f s %r" % (
+                cmd[:30], len(cmd), name, rc, s, (out + err)[-300:]))
     return "%d answers, the slowest %.2f s: %s%s" % (n, slow[0], slow[1], skipped(r))
 
 
@@ -647,7 +748,8 @@ TESTS = [a_long_text_that_names_the_wizard_is_answered_in_time, every_known_slow
          ordinary_here_documents_are_read_as_before, html_pages_in_a_here_document_are_read, the_count_is_linear_on_every_byte,
          a_body_a_later_shell_reads_again_counts_whole, a_long_text_of_dollars_and_a_key_is_answered_in_time,
          a_long_word_where_a_command_stands_is_refused_in_time, a_refused_command_after_a_long_text_is_still_refused,
-         forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
+         a_slow_command_under_the_limits_is_answered_before_the_hook_ends, the_guards_own_clock_refuses_what_it_has_not_read,
+         a_step_no_clock_can_stop_is_weighed_before_it, forty_ordinary_commands_answer_as_on_main, a_short_command_costs_no_process_more, a_failing_count_refuses,
          the_words_in_turn_are_read_as_the_globs_read_them]
 
 
