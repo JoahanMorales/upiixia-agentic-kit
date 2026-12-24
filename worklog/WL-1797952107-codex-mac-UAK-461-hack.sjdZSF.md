@@ -6,7 +6,7 @@
 - Why: The focused checks cover the task contract. Fable asked to put UAK-470 first and use GitHub for the complete suites.
 - Failing: A transient fixture transaction returned 75 during interrupted execution, then passed alone.
 - Commands: Task Verify, focused regressions and python3 scripts/kit_lint.py. Branch and hooks checked.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/373; run .uak/bin/smoke
+- Next: Integrated in main: unknown (recorded by JoahanMorales)
 
 ## History
 - 1797952107 | CLAIMED | codex-mac | claim; next: Reproduce the missing shared-file owner warning in both lint and plan --check.; lessons shown #24,#23,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -23,3 +23,4 @@
 - 1798104338 | CLAIMED | codex-mac | heartbeat; lease until 1798118738 | Harness: codex | Model: gpt-6.3-astra
 - 1798105020 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/373; evidence: macOS, Python 3.12 at 5c1e3e61d1bc7953c1cd0766571bfe9ab6732266. All four test_lint_shared_owners cases, the clean plan check and both owner-conflict parity regressions passed. kit_lint passed. GitHub Actions runs the full suites. · red at 61cd7a1: FAIL a_shared_file_without_owner_warns (AssertionError: LINT_OK expected ['LINT WARNING: HACK-001 holds .github/workflow; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1798107598 | REVIEW | kit-r1 | review; approve; SHA 5c1e3e61d1bc7953c1cd0766571bfe9ab6732266; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
+- 1798123616 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/373; merged unknown; proof ancestry; Merge-Commit unknown: no merge of UAK-461 on main: the first commit with this tip is another task's merge and none names UAK-461 | Harness: unknown | Model: unknown
