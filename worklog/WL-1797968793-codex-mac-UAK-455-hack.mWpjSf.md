@@ -18,3 +18,4 @@
 - 1798093160 | CLAIMED | codex-mac | heartbeat; lease until 1798107560 | Harness: codex | Model: gpt-6.3-astra
 - 1798104262 | CLAIMED | codex-mac | heartbeat; lease until 1798118662 | Harness: codex | Model: gpt-6.3-astra
 - 1798105921 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/381; evidence: macOS, Python 3.12 at 0a548fd53c90bc6ca7375167c0734e36dadacb5e. The progress cases and the v51 session-trace regression passed. kit_lint passed. GitHub Actions runs the full suites. · red at ef116cd: FAIL progress_ignores_base_commits (Expected: Progress: 3 commit(s) since the claim · last: c7fb764 Merge base ( for or; reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798109849 | REVIEW | kit-r1 | review; approve; SHA 0a548fd53c90bc6ca7375167c0734e36dadacb5e; reviewer kit-r1 (checks running) | Harness: claude-code | Model: claude-opus-5-6
