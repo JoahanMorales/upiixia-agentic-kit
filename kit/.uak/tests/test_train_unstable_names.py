@@ -19,8 +19,8 @@ from test_hack import Runner, expect, resolve_binary
 
 TICK, ESC, MARK = chr(96), chr(27), "(log" + ":"
 DIRTY = "x" + TICK + "uak integrate" + TICK + ESC + "[31m" + MARK
-# What rm_reason_text makes of it: the pair as quotes, the ESC sequence gone, the marker closed.
-CLEAN = "x'uak integrate'(log):"
+# What rm_reason_text makes of it: the pair as quotes, the ESC byte a ?, the marker closed.
+CLEAN = "x'uak integrate'?[31m(log):"
 RAW = (TICK, ESC, MARK + " ", MARK + ",")
 HEAD = "# Unstable jobs: failed, then passed when run again alone with no change (uak merge, UAK-228)"
 # $1 the kit's bin, $2 a work dir, $3 the unstable names joined with |, $4 the candidate. rm_train_run with what builds, tests
