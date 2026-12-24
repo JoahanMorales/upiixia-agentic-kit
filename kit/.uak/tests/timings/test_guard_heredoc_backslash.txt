@@ -1,4 +1,4 @@
-# estimate: 21 s on the ARM board (2026-12-24), until CI measures; windows: about 80 guard calls
+# estimate: 41 s on the ARM board (2026-12-24), until CI measures; windows: about 150 guard calls
 # rule: max x 1.25 rounded up, never less than max + 2 s
-ci 40
-windows 70
+ci 52
+windows 120

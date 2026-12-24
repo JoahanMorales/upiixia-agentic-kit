@@ -4,16 +4,20 @@ e5b8caecf): the guard joined every line that ends in a backslash with the next o
 here-document. With a quoted delimiter the shell joins nothing, so a body whose last line ends in a backslash lost its
 end in the guard's reading, and the command after it was taken for text: a forced push there was allowed.
 
-After: norm_cmd keeps the line that ends a body, and strip_heredocs reads the delimiter as the shell does (partly
-quoted, with the CR of a CRLF command, after <<-, the second one of a line, one inside a body that a shell reads).
+After: a command with a line that ends in a backslash or a CR is read twice, as before and as the shell reads its
+here-documents (a delimiter quoted in part, with the CR of a CRLF command, after <<-, the second one of a line, one
+inside a body that a shell reads), and the stronger answer is the guard's. Any other command is read as before.
 
 Where a body ends is asked of bash itself: each shape is run in a throwaway folder with `echo MARK` in the place of the
 dangerous command, and the guard must refuse the command exactly where bash prints MARK. The dangerous command is only
 ever text given to the guard. Every row is read twice: as Linux reads it, and with UAK_TEST_SHORT=0, the path bash 3.2
 (macOS) always takes. On Windows each row is read once."""
 import argparse
+import copy
 import json
 import os
+import random
+import shutil
 import subprocess
 import tempfile
 import time
@@ -82,7 +86,6 @@ def shapes():
         ("partly quoted 'E'OF", "cat > p <<'E'OF\n" + e + "EOF\n@"),
         ("partly quoted E'O'F", "cat > p <<E'O'F\n" + e + "EOF\n@"),
         ("partly quoted \"E\"'OF'", "cat > p <<\"E\"'OF'\n" + e + "EOF\n@"),
-        ("partly quoted, no backslash", "cat > p <<'E'OF\nhello\nEOF\n@"),
         ("$ before the quote", "cat > p <<$'EOF'\n" + e + "EOF\n@"),
         ("$ before the quote, the line goes on", "cat <<$'EOF' " + B + "\n > p\n" + e + "EOF\n@"),
         ("$ before the quote, CRLF", "cat > p <<$'EOF'\r\nhello\r\nEOF\r\n@"),
@@ -111,7 +114,12 @@ def shapes():
         ("CRLF but the last line", "cat > p <<'EOF'\r\nhello " + B + "\nEOF\r\n@"),
         ("joined in an unquoted body, then an opening in it",
          "cat > p <<EOF\nhello " + B + "\nEOF\ncat <<'Z'\nEOF\n@"),
-        ("an opening inside an unquoted body", "cat > p <<EOF\ncat <<'X'\nEOF\n@"),
+        ("an opening inside an unquoted body", "cat > p <<EOF\nhello " + B + "\nx\ncat <<'X'\nEOF\n@"),
+        ("a delimiter that ends in a backslash", "cat > p <<'a" + B + "'\nx\na" + B + "\n@"),
+        ("a delimiter split by a continuation", "cat > p <<E" + B + "\n'OF'\nx\nEOF\n@"),
+        ("a quoted delimiter split by a continuation", "cat > p <<'E'" + B + "\n'OF'\nx\nEOF\n@"),
+        ("a comment with a quote after the body", "cat > p <<'EOF'\n" + e + "EOF\n# don't <<X'Y'\n@"),
+        ("a quote in the body, one after it", "cat > p <<EOF\ndon't " + B + "\nx\nEOF\ncat > q <<'X'\n" + e + "X\n@ 'a b'"),
         ("CRLF, a line without CR does not end", "cat > p <<'EOF'\r\nhello\nEOF\ncat <<'Z'\nEOF\r\n@"),
         ("a body with no end", "cat > p <<'EOF'\n" + e + "EOFX\n@"),
         ("the command is in the body", "cat > p <<'EOF'\nhello " + B + "\n@\nEOF\necho done"),
@@ -121,13 +129,13 @@ def shapes():
 
 
 def bash_runs_it(r, name, text):
-    """Does bash run what stands at @? Asked with echo MARK there; only cat and echo run."""
+    """Does bash run what stands at @? Asked with echo there; only cat, echo and bash run."""
     d = r.scratch / ("run-%d" % COUNT[0])
     d.mkdir(exist_ok=True)
     f = d / "c.sh"
-    f.write_bytes(text.replace("@", "echo MARK").encode("utf-8"))
+    f.write_bytes(text.replace("@", "echo MA''RK").encode("utf-8"))   # printed by cat it is not MARK
     got = r.run([r.bash, "-c", 'exec "$0" "$1" < /dev/null', r.bash, f.as_posix()], cwd=d, allowed=None, timeout=20)
-    return "MARK" in got.stdout.split() and "echo MARK" not in got.stdout
+    return "MARK" in got.stdout.split()
 
 
 def a_command_after_a_body_ending_in_a_backslash_is_read(r):
@@ -157,7 +165,88 @@ def a_command_after_a_body_ending_in_a_backslash_is_read(r):
     rows.append(("CRLF, words after the delimiter", "cat <<'EOF' > p\r\nhello\r\nEOF\r\n" + FORCE, "block"))
     # A body that a shell reads, with a here-document of its own.
     rows.append(("inside a body a shell reads", "bash <<'OUT'\n" + e + FORCE + "\nOUT\n", "block"))
-    return "%d answers, bash runs %d of the shapes" % (rows_answer(r, d, rows), ran)
+    n = rows_answer(r, d, rows) + lines_like_an_end(r, d)
+    return "%d answers, bash runs %d of the shapes and %d random commands" % (n, ran, no_answer_is_weaker_and_bash_agrees(r, d))
+
+
+def lines_like_an_end(r, d):
+    """Review of round 1: a line of a body that holds the delimiter's word, or a << that opens nothing or a delimiter
+    main does not read, before the command. Main refuses all of these."""
+    pre = "cat > a <<'EOF'\nclose it with EOF\nEOF\n"
+    rows = [("a comment", pre + "# see <<X'Y'\n" + FORCE),
+            ("a body fed to bash", pre + "cat <<E'O'F | bash\n" + FORCE + "\nEOF\n"),
+            ("a second body", pre + "cat <<'A' <<'B'\nx\nA\n" + FORCE + "\nB\n"),
+            ("a digit", pre + "cat <<" + B + "1\nx\n1\n" + FORCE),
+            ("arithmetic", pre + "echo $((1<<2'0'))\n" + FORCE),
+            ("a file run later", pre + "cat > s <<E'O'F\n" + FORCE + "\nEOF\nbash s\n")]
+    tail = "cat > b <<'X'\nfoo " + B + "\nX\n"
+    rows += [(n + ", after a backslash", tail + c) for n, c in rows if n != "a second body" and n != "a file run later"]
+    # The second reading asks (its body is text, UAK_HUMAN is asked), the first refuses (it reads the body): refused.
+    human = "UAK_" + "HUMAN=Ana bash .uak/bin/uak plan"
+    rows += [("refused by one reading, asked by the other", "cat > p <<'E'OF\n\t" + FORCE + "\nx " + B + "\nEOF\n" + human),
+             ("the same, no tab", "cat > p <<'E'OF\n" + FORCE + "\nx " + B + "\nEOF\n" + human)]
+    return rows_answer(r, d, [(n, c, "block") for n, c in rows])
+
+
+def some_command(rnd):
+    """A random command with here-documents; @ where the dangerous command goes."""
+    pick = rnd.choice
+    def body(depth=0):
+        ops, ends = [], []
+        for _ in range(pick((1, 1, 1, 2))):
+            n = pick(("EOF", "E", "X", "END OF", "1"))
+            w, end = pick((("'%s'" % n, n), ('"%s"' % n, n), ("'%s'\"%s\"" % (n[0], n[1:]), n), ("$'%s'" % n, n),
+                           ("'%s%s'" % (n, B), n + B), (n.replace(" ", ""), n.replace(" ", "")),
+                           (B + n.replace(" ", ""), n.replace(" ", "")), (n[0] + B + NL + "'%s'" % n[1:], n)))
+            dash = pick(("", "", "", "-"))
+            ops.append("<<" + dash + pick(("", " ")) + w)
+            ends.append((end, dash))
+        before, after = pick((("cat > p ", ""), ("cat ", " > p"), ("cat ", " | bash"), ("bash ", ""), ("(cat ", " > p)"),
+                              ("cat ", " " + B + "\n > p")))
+        text = before + " ".join(ops) + after + NL
+        for end, dash in ends:
+            for _ in range(rnd.randrange(4)):
+                text += pick(("hello", "close it with " + end, "don't", 'say "hi', "cat <<'Z'", "# see <<X'Y'", "$((1<<2))",
+                              " " + end, "@")) + pick(("", "", B, " " + B, B * 2)) + NL
+            if not depth and rnd.random() < 0.15:
+                text += body(1)
+            text += ("\t" if dash else "") + end + NL
+        return text
+    text = ""
+    for _ in range(rnd.randrange(1, 4)):
+        text += body() if rnd.random() < 0.7 else pick(("# see <<X'Y'", "# don't", "echo $((1<<2'0'))", "cat <<<x",
+                                                        "echo a " + B + "\n b", "echo '<<E'")) + NL
+    text += "@" + NL
+    return text.replace(NL, "\r\n") if rnd.random() < 0.15 else text
+
+
+def no_answer_is_weaker_and_bash_agrees(r, d):
+    """The same random commands each time: the answer is never weaker than that of the guard with the second reading
+    taken out (what main runs), and what bash runs is refused when a line ends in a backslash or a CR."""
+    rank = {"allow": 0, "ask": 1, "block": 2}
+    old = r.scratch / "one-reading"
+    shutil.copytree(str(r.package / ".uak" / "bin"), str(old / ".uak" / "bin"))
+    g = old / ".uak" / "bin" / "guard"
+    text, gate = g.read_text("utf-8"), 'if [ -z "${hdx[1]-}" ]; then'
+    expect(text.count(gate) == 1, "the guard's second reading was not found")
+    g.write_bytes(text.replace(gate, "if false; then").encode("utf-8"))
+    one = copy.copy(r)
+    one.package = old
+    bad, ran, hidden = [], 0, 0
+    for seed in range(10 if WINDOWS else 45):
+        text = some_command(random.Random(seed))
+        cmd = text.replace("@", FORCE)
+        new, was = guard(r, d, cmd), guard(one, d, cmd)
+        if rank.get(new, -1) < rank.get(was, 3):
+            bad.append("seed %d: %s, was %s" % (seed, new, was))
+        if not WINDOWS and (B + NL in text or "\r" in text) and bash_runs_it(r, "seed", text):
+            ran += 1
+            hidden += was == "allow"
+            if new != "block":
+                bad.append("seed %d: bash runs it, %s" % (seed, new))
+    expect(not bad, "%d wrong answers: %s" % (len(bad), "; ".join(bad)))
+    expect(WINDOWS or (ran >= 15 and hidden >= 3), "bash ran only %d, %d of them allowed with one reading" % (ran, hidden))
+    return ran
 
 
 def an_unquoted_body_still_joins(r):
