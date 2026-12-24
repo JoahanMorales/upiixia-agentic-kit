@@ -148,8 +148,10 @@ def an_unlisted_identity_waits_as_before(r):
     refused(f, merge(f, "lead-1"), WINDOW, "the file of the checkout")
     work = f.base / "claims-edit"
     r.g(f.base, "clone", "-q", "--branch", "claims", str(f.remote), str(work))
-    with open(str(work / "meta/config.md"), "a", encoding="utf-8", newline="\n") as page:
-        page.write("Mergers: lead-1\n")
+    # With the base's own Config-Source, or coord_init would write that file again and the line would be gone before it is read.
+    source = r.g(f.remote, "rev-parse", "main:.uak/PROJECT.md").stdout.strip()
+    kept = [l for l in (work / "meta/config.md").read_text(encoding="utf-8").splitlines() if not l.startswith("Config-Source: ")]
+    (work / "meta/config.md").write_bytes(("\n".join(kept + ["Config-Source: " + source, "Mergers: lead-1"]) + "\n").encode("utf-8"))
     r.g(work, "commit", "-q", "-am", "an agent names a merger")
     r.g(work, "push", "-q", "origin", "claims")
     refused(f, merge(f, "lead-1"), WINDOW, "claims")
