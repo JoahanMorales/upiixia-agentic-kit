@@ -110,14 +110,15 @@ def separators(cmd):
 
 # Each shape is a command of exactly n separators (first list) or n bytes (second list). The shapes of the first list
 # and `${x}` were measured on main; the others are texts on which a glob of check_bash was a square, or a cube, under
-# bash 3.2: the first word of the glob again and again, never its last.
+# bash 3.2: the first word of the glob again and again, never its last. Each is over 4,096 bytes at the lower limit (a
+# shorter command is not counted: 4,000 of ; took 0.9 s under bash 3.2).
 BY_SEPARATORS = [
     ("blank lines", lambda n: GIT + " status" + NL * n + "ls"),
-    ("; in a message", lambda n: GIT + ' commit -m "' + ";" * n + '"'),
+    ("; in a message", lambda n: GIT + ' commit -m "' + "a" * 100 + ";" * n + '"'),
     ("; true", lambda n: GIT + " status" + "; true" * n),
     ("<.", lambda n: GIT + " status " + "<." * n),
     ("| s", lambda n: "ls " + "| s " * n),
-    ("<<", lambda n: "cat " + "<<" * (n // 2) + "<" * (n % 2)),
+    ("<<", lambda n: "cat " + "a" * 100 + " " + "<<" * (n // 2) + "<" * (n % 2)),
 ]
 BY_BYTES = [
     ("${x}", lambda n: 'echo "' + fill("${x}", n - 7) + '"'),
@@ -177,6 +178,7 @@ def one_over_the_limit_is_refused_before_any_pattern(r):
         for shape, f in (BY_BYTES[:1] if WINDOWS else BY_BYTES):
             rows += [(shape, f(size + 1), size + 1, "bytes", size), (shape, f(size * 10), size * 10, "bytes", size)]
         for i, (shape, cmd, number, unit, limit) in enumerate(rows):
+            expect(sent(cmd) > 4096, "%s: %d bytes are not counted" % (shape, sent(cmd)))
             env = {"UAK_TEST_SHORT": "0" if i % 2 else "99999999"}
             bound = OVER + (ask(r, shell, cmd, env, tool="Read")[3] if len(cmd) > size + 1 else 0)
             rc, out, err, s = timed(r, shell, cmd, bound, env)
