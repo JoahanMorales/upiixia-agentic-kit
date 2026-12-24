@@ -385,24 +385,290 @@ print_status() {
   say "Next: run uak next."
   coord_status_budget; say "$CLOCK_NOTE"
 }
+# What waits on a person or a lead, for the top of `uak digest` (UAK-453): one line per thing, each with the command to run,
+# in the order that unblocks most; 15 lines at most with the title (the rest is counted); nothing at all when nothing waits.
+# Why (seen 2026-12-16): the digest did not tell an approved task from one waiting for a reviewer; an orchestrator called
+# `uak status` 56 times through grep, cut and awk to find "approved, not merged"; one project ended with 9 tasks open whose
+# pull requests were merged; in another about 120 of 155 commits on main were made outside any task.
+# A task that is not INTEGRATED or CANCELLED is listed once, by the first of these that holds:
+#   on the base   CLAIMED, REVIEW or AVAILABLE and its tip (the remote branch as fetched here, else the local branch, else
+#                 Task-Tip) is an ancestor of the local REMOTE/BASE. In REVIEW the tip `done` recorded counts wherever it is;
+#                 otherwise only a tip off the base's first-parent line (the branch was MERGED) that is not Task-Base and
+#                 that no other record names. A task of the backlog with no record is AVAILABLE (origin/feat/<id>).
+#   frozen        CLAIMED, BLOCKED or REVIEW after Freeze-Epoch, with no exception the merge gate takes (coord_freeze_allowed:
+#                 FREEZE.md moved or lifted it, Freeze-Allowed: yes in the backlog, a line of ALLOW.md). The epoch and the
+#                 backlog are the gate's: PROJECT.md and TASKS.md of the base as this command fetched it (refs/uak/config),
+#                 with what `uak plan` published on claims; with no such fetch, what claims recorded and the local file.
+#   human queue   queue/ID.md says HUMAN (with its reason)
+#   to merge      REVIEW and a review file `uak review` wrote approves the Task-Tip (round 4 below)
+# Then the commits of the last 50 of REMOTE/BASE (topological order, so every descendant of one of them is among them) that
+# belong to no task: a commit belongs when a record names it as Merge-Commit, when it is the tip of a task listed as on the
+# base, when it is a merge on the first-parent line that brought such a commit in, or when it is off that line and every
+# commit that has it as a parent belongs (a commit ON that line belongs only by the first three). A root commit is not counted (the project before any task, as `uak metrics` reads it).
+# Last, the worktrees `wt rm ID` would remove (MAIN-wt/id) of INTEGRATED tasks, with no uncommitted or untracked file.
+# Round 2 (review of UAK-453, wording-false): each `integrate` line prints the form that works and who runs it: a REVIEW
+# task with no approval of its tip: a human with --reason; CLAIMED: its owner or a human; AVAILABLE: any agent, by
+# origin/feat/<id> only (integrate reads no other branch); in marathon every unreviewed record is a human's. The tip is the
+# one `uak integrate` reads, and a line that hangs on the remote still having the branch says so. A tip already in the
+# task's Task-Base is no work of this claim (a reused branch, a stale remote ref).
+# Round 3 (amend 2026-12-22: a command is printed only where following it cannot record the wrong thing). A CLAIMED or
+# AVAILABLE task whose branch was fast-forwarded is NOT listed: a task with no commit of its own, fast-forwarded over another
+# person's direct commits, looked the same, and the printed integrate recorded that person's commit as the task's
+# Merge-Commit. Its commits count among those outside tasks, and that line says so. No line says "it is approved" (the
+# reviewer may have been retired since): where a review file `uak review` wrote approves the tip, the agent's command is
+# printed and after it the human's, for when the first answers that a human records it; the same in marathon.
+# `wt rm` is offered only where it loses nothing and git can do it (no submodule in the worktree).
+# Round 4 (amend 2026-12-22, after the third review). The first line too never says "is approved": the owner asks to merge it,
+# and after the command comes the way out `uak merge` itself gives a person with MERGE_HUMAN (a reviewer retired since, a
+# check the gate sends to a human): merge the pull request on the forge, then the two forms of integrate. It needs the same
+# fields of the review file as the other lines. When every file the task's own commits changed reads on the base as its tip
+# has it (a squash, as `uak integrate` proves one: one `git log` and one `git diff-tree` per such task, of the 14 that can
+# show), the line gives integrate and not merge. Wherever a review file approves, the two forms are printed (sprint takes an
+# agent's command for an approval of an older commit as for a retired reviewer's, and records the work unreviewed); the
+# human's form alone where an agent is refused (no review, or a reject). Two CLAIMED or AVAILABLE tasks whose branches sit at
+# one merged tip: only the one on feat/<its id> is listed, and none when two are or none is (both commands would record the
+# same merge). `wt rm` is not offered when the worktree's git folder has a `modules` folder at all: git tests that it is there.
+# Round 5 (after the fourth review): a task approved at its Task-Tip whose branch, as fetched here, is at another commit is not
+# told to ask for the merge (`uak merge` reads the branch and answers MERGE_WAIT for a stale approval, an answer the line did
+# not name): its line says what a merge takes and that the owner hands it in again, with no command.
+# No fetch, no forge call, nothing written outside the transaction's temporary folder. The records, the refs, the worktree
+# list and the base's history are read by ONE awk, so the cost does not grow with the number of tasks; one `git status` and
+# one `git ls-files` per clean worktree of an integrated task found on this machine. Free text of a record (an owner, a reason) is printed through the
+# kit's cleaner; an ID is a file name of the form ABC-123, a state one of four words, a commit one git listed.
+# The awk pass failing (an awk the cleaner refuses says why on stderr) prints one line that says so, never an empty success.
+digest_waiting() {
+  local fz= frozen=no f= out= kind= a= b= c= n=0 show=0 i=0 st= bl=${BACKLOG:-} lines=() mode= gd= s= l= ig=0 first= dirty= sm= on=
+  # $TX is the digest's view, plain files with no Git in it (UAK-444): what the base says is read from the clone, $dg_clone.
+  if git -C "${dg_clone:-$TX}" show refs/uak/config:.uak/PROJECT.md > "$TXROOT/dw-project" 2>/dev/null; then
+    uak_cfg_var "$TXROOT/dw-project" Mode sprint; mode=$CFG; uak_cfg_var "$TXROOT/dw-project" Freeze-Epoch 0; fz=$CFG
+  else coord_cfg Mode sprint 2>/dev/null; mode=$coord_v; coord_cfg Freeze-Epoch 0 2>/dev/null; fz=$coord_v; fi
+  case "$mode" in [Mm][Aa][Rr][Aa][Tt][Hh][Oo][Nn]) mode=marathon;; *) mode=sprint;; esac
+  case "$fz" in ''|*[!0-9]*) fz=0;; esac
+  ! typeset -f backlog_canonical >/dev/null 2>&1 || ! TX=${dg_clone:-$TX} backlog_canonical "$TXROOT/dw-backlog" "$bl" 2>/dev/null || bl=$TXROOT/dw-backlog
+  if [ "$fz" -gt 0 ] 2>/dev/null && [ "$NOW" -ge "$fz" ]; then
+    frozen=yes
+    ! typeset -f coord_freeze_allowed >/dev/null 2>&1 || ! coord_freeze_allowed --moved || frozen=no
+  fi
+  . "$UAK_BIN/lib/untrusted.sh" 2>/dev/null || { say "Waiting on a person or a lead: not read ($UAK_BIN/lib/untrusted.sh is missing: bash .uak/bin/doctor)"; return 0; }
+  set --
+  [ ! -f "$TX/backlog/ALLOW.md" ] || set -- "$@" k=allow "$TX/backlog/ALLOW.md"
+  [ ! -f "$bl" ] || set -- "$@" k=backlog "$bl"
+  set -- "$@" k=task; for f in "$TX"/tasks/*.md; do [ ! -f "$f" ] || set -- "$@" "$f"; done
+  set -- "$@" k=review; for f in "$TX"/reviews/*.md; do [ ! -f "$f" ] || set -- "$@" "$f"; done
+  set -- "$@" k=queue; for f in "$TX"/queue/*.md; do [ ! -f "$f" ] || set -- "$@" "$f"; done
+  git -C "$ROOT" for-each-ref --format='%(objectname) %(refname)' "refs/remotes/$REMOTE" refs/heads > "$TXROOT/dw-refs" 2>/dev/null || : > "$TXROOT/dw-refs"
+  git -C "$ROOT" worktree list --porcelain > "$TXROOT/dw-wt" 2>/dev/null || : > "$TXROOT/dw-wt"
+  out=$({ git -C "$ROOT" rev-list --topo-order --parents "refs/remotes/$REMOTE/$BASE" 2>/dev/null || :; } |
+    DW_FROZEN=$frozen DW_MODE=$mode DW_REMOTE=$REMOTE DW_BASE=$BASE LC_ALL=C awk "$UAK_CLEAN_AWK"'
+    function id_ok(s) { return s ~ /^[A-Z][A-Z0-9]*-[0-9]+$/ }
+    # Is commit a (older in the list) reachable from b? A walk over the parents between the two; 20000 commits walked say yes.
+    function isanc(a, b,   q, h, t, c, m, j, p, vis) { if (a == b) return 1
+      if (!(a in pos) || !(b in pos) || pos[a] < pos[b]) return 0
+      h = 1; t = 1; q[1] = b; vis[b] = 1
+      while (h <= t) { c = q[h++]; m = split(par[c], p, " ")
+        for (j = 1; j <= m; j++) { if (p[j] == a) return 1
+          if (!(p[j] in vis) && (p[j] in pos) && pos[p[j]] < pos[a]) { vis[p[j]] = 1; q[++t] = p[j] } }
+        if (t > 20000) return 1 }
+      return 0 }
+    FNR == 1 { split("", seen); id = ""
+      if (k == "task" || k == "review" || k == "queue") { id = FILENAME; sub(/^.*\//, "", id); sub(/\.md$/, "", id)
+        if (!id_ok(id)) id = ""; else if (k == "task" && !(id in st)) { order[++nt] = id; st[id] = "" } } }
+    { sub(/\r$/, "") }
+    k == "allow" { if (index($0, "- ") == 1 && (p = index($0, " |")) > 3) al[substr($0, 3, p - 3)] = 1; next }
+    k == "backlog" { if ($0 ~ /^## /) { bid = $2; if (id_ok(bid) && !(bid in bk)) { bk[bid] = 1; bo[++nb] = bid } next }
+      if (bid == "" || (bid in fseen)) next
+      s = $0; gsub(/\*\*/, "", s); sub(/^[ \t]*-[ \t]*/, "", s); sub(/^[ \t]*/, "", s)
+      if (index(s, "Freeze-Allowed:") == 1) { fseen[bid] = 1; sub(/^[^:]*:[ \t]*/, "", s); if (s == "yes") fa[bid] = 1 }
+      next }
+    k == "task" || k == "review" || k == "queue" { if (id == "" || !match($0, /^[A-Za-z][A-Za-z0-9-]*: /)) next
+      key = substr($0, 1, RLENGTH - 2); if (key in seen) next
+      seen[key] = 1; v = substr($0, RLENGTH + 1)
+      if (k == "task") { if (key == "State") st[id] = v; else if (key == "Owner") ow[id] = v; else if (key == "Branch") br[id] = v
+        else if (key == "Task-Tip") { tt[id] = v; if (!(v in sdo)) sdo[v] = id } else if (key == "Task-Base") tb[id] = v
+        else if (key == "Worktree") wk[id] = v; else if (key == "Merge-Commit") { seed[v] = 1; sdo[v] = id } }
+      else if (k == "review") { if (key == "SHA") rs[id] = v; else if (key == "Verdict") rv[id] = v; else if (key == "Owner") ro[id] = v
+        else if (key == "Reviewer") rr[id] = v; else if (key == "Command") rc[id] = v; else if (key == "Eligible-Via") re[id] = v }
+      else { if (key == "State") qs[id] = v; else if (key == "Reason") qr[id] = v }
+      next }
+    k == "ref" { ref[$2] = $1; next }
+    k == "wt" { if (index($0, "worktree ") == 1) wt[++nw] = substr($0, 10); else if (index($0, "HEAD ") == 1) wh[nw] = substr($0, 6)
+      else if (index($0, "branch refs/heads/") == 1) { wb[nw] = substr($0, 19); wtb[wt[nw]] = wb[nw] }
+      next }
+    k == "rev" { nr++; pos[$1] = nr; if (nr == 1) line = $1
+      if ($1 == line) { ml[$1] = 1; line = $2; fp[$1] = $2 }
+      if (NF > 2) mg[$1] = 1
+      if (NF > 1) par[$1] = substr($0, length($1) + 2)
+      if (nr <= 50) { w[nr] = $1; np[nr] = NF - 1; for (j = 2; j <= NF; j++) wp[nr, j - 1] = $j }
+      next }
+    END { if (UAK_BAD) exit UAK_BAD
+      frozen = (ENVIRON["DW_FROZEN"] == "yes"); remote = ENVIRON["DW_REMOTE"]; base = remote "/" ENVIRON["DW_BASE"]
+      sprint = (ENVIRON["DW_MODE"] != "marathon")
+      for (r in ref) tips[ref[r]] = 1
+      # A task of the backlog nobody claimed has no record: it is AVAILABLE, read by origin/feat/<id> like one with a record.
+      for (i = 1; i <= nb; i++) if (!(bo[i] in st)) { order[++nt] = bo[i]; st[bo[i]] = "AVAILABLE" }
+      # First the tip of each task as `uak integrate` would read it and whether it is on the base as merged work of
+      # the task; then the lines, so that two tasks at one tip are seen before either is printed.
+      for (i = 1; i <= nt; i++) { id = order[i]; s = st[id]; tip = ""; need = 0; b = ""
+        if (s != "CLAIMED" && s != "REVIEW" && s != "AVAILABLE") continue
+        # The tip `uak integrate` would read (resolve_task_tip): the branch on the remote, else the worktree the record names when it
+        # is on this machine and on that branch, else Task-Tip. A task nobody holds is looked for on feat/<id> only.
+        b = (s == "AVAILABLE") ? "feat/" tolower(id) : br[id]; rt = ""; lt = ""; here = 0
+        if (b != "") { rt = ref["refs/remotes/" remote "/" b]; lt = ref["refs/heads/" b] }
+        if (s != "AVAILABLE" && lt != "" && wk[id] != "" && wtb[wk[id]] == b) here = 1
+        if (rt != "") { tip = rt; need = !((here && lt == rt) || (s == "REVIEW" && tt[id] == rt)); if (here && lt != rt) tip = "" }
+        else if (here) tip = lt
+        else if (s != "AVAILABLE") tip = tt[id]
+        raw[id] = tip
+        # The branch as fetched here is no longer at the commit handed in: `uak merge` reads the branch, not Task-Tip.
+        if (s == "REVIEW" && rt != "" && rt != tt[id]) mv[id] = rt
+        if (tip == "" || !(tip in pos) || tip == tb[id]) tip = ""
+        # ON the first-parent line only the tip `done` recorded counts (REVIEW). A CLAIMED or AVAILABLE task is listed only
+        # when its branch was MERGED: fast-forwarded, a task with no commit of its own looks the same over the direct
+        # commits of another person, and integrate would record those as its own. Nor a tip another record names.
+        else if (tip in ml) { if (s != "REVIEW" || tip != tt[id]) tip = "" }
+        else if (((tip in sdo) && sdo[tip] != id) || (tb[id] != "" && isanc(tip, tb[id]))) tip = ""
+        on[id] = tip; bn[id] = b; nd[id] = need
+        if (tip != "" && s != "REVIEW") { at[tip]++; if (b == "feat/" tolower(id)) mine[tip]++ } }
+      for (i = 1; i <= nt; i++) { id = order[i]; s = st[id]; tip = on[id]; b = bn[id]; need = nd[id]
+        if (s != "CLAIMED" && s != "BLOCKED" && s != "REVIEW" && s != "AVAILABLE") continue
+        # Two tasks not under review at one merged tip that no record names: either command would record the same merge.
+        # Only the task whose branch is feat/<its id> is listed; none when two are, or none is.
+        if (tip != "" && s != "REVIEW" && at[tip] > 1 && !(b == "feat/" tolower(id) && mine[tip] == 1)) tip = ""
+        # A review file as `uak review` writes it, by another identity than the owner: what a merge reads before the gate.
+        # ok says nothing of the reviewer still being there, so no line says the task is approved.
+        ok = (s == "REVIEW" && rs[id] != "" && rv[id] == "approve" && ro[id] == ow[id] && rr[id] != "" && rr[id] != ow[id] && rc[id] == "uak review" && re[id] != "")
+        agent = "bash .uak/bin/uak integrate " id; human = "UAK_HUMAN=NAME UAK_AGENT= bash .uak/bin/uak integrate " id " --reason \"TEXT\""
+        both = "an agent asks to record it: " agent " \302\267 if it answers that a human records it: " human
+        # With any approving review file the integrate of an agent is taken in sprint (the work recorded as not reviewed unless
+        # the approval is whole and of the tip) and answered with "a human records it" in marathon: both forms. With none,
+        # or a reject, an agent is refused: the form of a human alone.
+        forms = (s == "REVIEW" && rv[id] == "approve") ? both : "a human records it and says why: " human
+        if (tip != "") { seed[tip] = 1
+          v = need ? id " (" s "): " remote "/" uak_show(b, 60) " (as fetched here) is at " substr(tip, 1, 7) ", already on " base "; while " remote " has that branch, " : id " (" s "): its tip " substr(tip, 1, 7) " is already on " base "; "
+          o = uak_show(ow[id], 40)
+          if (s == "REVIEW" && rv[id] == "approve") v = v both
+          else if (s == "REVIEW") v = v "that commit has no approval a merge takes, a human records it and says why: " human
+          else if (s == "CLAIMED" && sprint && o != "") v = v "its owner " o " records it: " agent " \302\267 or a human, saying why: " human
+          else if (s == "AVAILABLE" && sprint) v = v "any agent records it: " agent
+          else v = v "a human records it and says why: " human
+          s4[++n4] = v }
+        else if (frozen && s != "AVAILABLE" && !(id in fa) && !(id in al))
+          s3[++n3] = id " (" s "): the freeze blocks uak merge " id "; a human allows it: UAK_HUMAN=NAME bash .uak/bin/uak allow " id " --reason \"TEXT\""
+        else if (qs[id] == "HUMAN") { v = uak_show(qr[id], 200)
+          s2[++n2] = id " is in the human queue: " (v == "" ? "no reason recorded" : v) " \302\267 if its pull request is fine, merge it on the forge, then " forms }
+        # The first lines: the owner asks to merge. M when nothing can tell a squash (the tip integrate would read is not the
+        # approved Task-Tip, or is no full commit name); else A with both wordings, and the shell asks git which is true.
+        # A branch that moved after the approval: `uak merge` answers MERGE_WAIT (a stale approval) unless all after it are
+        # clean merges of the base, which only the merge itself proves: no command to run blind, and none for `done`
+        # either (its --pr and --evidence are for the owner to write): what a merge takes, and who hands it in again.
+        else if (ok && ow[id] != "" && rs[id] == tt[id] && (id in mv))
+          s1[++n1] = "L\t" id " (REVIEW): a review approves " uak_show(substr(tt[id], 1, 7), 7) " and " remote "/" uak_show(b, 60) " (as fetched here) is now at " substr(mv[id], 1, 7) ": uak merge takes that commit only if all after " uak_show(substr(tt[id], 1, 7), 7) " are clean merges of " base "; if not, it needs a review first: its owner " uak_show(ow[id], 40) " hands it in again (uak done)"
+        else if (ok && ow[id] != "" && rs[id] == tt[id]) {
+          v = id " (REVIEW): its owner " uak_show(ow[id], 40) " asks to merge it: bash .uak/bin/uak merge " id " \302\267 if it answers MERGE_HUMAN, a human decides: if its pull request is fine, merge it on the forge, then " both
+          if (raw[id] != tt[id] || length(tt[id]) != 40 || tt[id] ~ /[^0-9a-f]/) s1[++n1] = "L\t" v
+          else s1[++n1] = "A\t" id "\t" tt[id] "\t" v "\t" id " (REVIEW): its tip " substr(tt[id], 1, 7) " is not on " base " (as fetched here), yet every file its own commits changed reads there as the tip has it, as a squash merge leaves it; " both } }
+      for (i = 1; i <= n1; i++) print s1[i]
+      for (i = 1; i <= n2; i++) print "L\t" s2[i]
+      for (i = 1; i <= n3; i++) print "L\t" s3[i]
+      for (i = 1; i <= n4; i++) print "L\t" s4[i]
+      outside = 0
+      for (i = 1; i in w; i++) { c = w[i]; own = (c in seed)
+        if (c in ml) { for (j = 2; j <= np[i] && !own; j++) if (wp[i, j] in seed) own = 1 }
+        else if (!own) own = (kids[c] > 0 && kids[c] == okids[c])
+        for (j = 1; j <= np[i]; j++) { kids[wp[i, j]]++; if (own) okids[wp[i, j]]++ }
+        if (!own && np[i] > 0) outside++ }
+      if (outside) print "L\t" outside " of the " (nr < 50 ? nr : "last 50") " commits on " base " (as fetched here) belong to no task (no record names them as Merge-Commit and no merge of a task brought them in; some may be the commits of a task that was fast-forwarded). New work starts with: bash .uak/bin/wt new ID"
+      if (nw > 1) { pre = wt[1] "-wt/"
+        for (i = 2; i <= nw; i++) { if (index(wt[i], pre) != 1) continue
+          v = substr(wt[i], length(pre) + 1); id = toupper(v)
+          if (tolower(id) != v || id !~ /^[A-Z][A-Z0-9]*-[0-9][0-9][0-9]+$/ || st[id] != "INTEGRATED") continue
+          print "W\t" id "\t" wt[i] "\t" ((wb[i] != "" || (wh[i] in pos) || (wh[i] in tips)) ? "ok" : "ask") } } }' "$@" k=ref "$TXROOT/dw-refs" k=wt "$TXROOT/dw-wt" k=rev -) ||
+    { say "Waiting on a person or a lead: not read (the pass over the records failed, see the error above; the rest of the digest is whole)"; return 0; }
+  while IFS=$'\t' read -r kind a b c; do
+    case "$kind" in
+      L) lines[$n]=$a; n=$((n + 1));;
+      # A task to merge ($a), its approved tip ($b), and its line in two wordings ($c, a tab between them). The second is
+      # true when the tip's work is on the base without the tip, read as `uak integrate` proves a squash
+      # (integrated_outside_check): each file the branch's own commits changed (no merge commit, nothing the base has)
+      # is on the base as the tip has it, mode and content, and there is at least one. Tree against tree: no filter,
+      # textconv or diff program of the project runs, no index is read. Only for a line that can show (the first 14).
+      A) l=${c%%$'\t'*}; ig=0; dirty=; on="refs/remotes/$REMOTE/$BASE"
+         if [ "$n" -lt 14 ] && git --no-optional-locks -C "$ROOT" log --no-merges --no-renames --name-only --format= -z "$b" --not "$on" > "$TXROOT/dw-own" 2>/dev/null; then
+           set --
+           while IFS= read -r -d '' f; do
+             [ -n "$f" ] || continue
+             ig=$((ig + 1)); set -- "$@" "$f"
+             [ "$#" -lt 100 ] || { git --no-optional-locks --literal-pathspecs -C "$ROOT" diff-tree --quiet -r "$b" "$on" -- "$@" 2>/dev/null || dirty=yes; set --; }
+           done < "$TXROOT/dw-own"
+           [ "$#" -eq 0 ] || git --no-optional-locks --literal-pathspecs -C "$ROOT" diff-tree --quiet -r "$b" "$on" -- "$@" 2>/dev/null || dirty=yes
+           [ "$ig" -eq 0 ] || [ -n "$dirty" ] || l=${c#*$'\t'}
+         fi
+         lines[$n]=$l; n=$((n + 1));;
+      # `wt rm` is offered only where it loses nothing and can succeed: the worktree's own git folder (read from its .git
+      # file, no process) holds no lock and no operation in progress, HEAD is on a branch or its commits are on one or on
+      # the base (asked of git only for a detached HEAD the lists above do not place), and status shows nothing but ignored
+      # files, which are counted and named because git removes them with the worktree (.uak-env is the kit's own).
+      W) gd=; [ -f "$b/.git" ] && IFS= read -r gd < "$b/.git" || [ -n "$gd" ] || continue
+         gd=${gd%$'\r'}; case "$gd" in "gitdir: "*) gd=${gd#gitdir: };; *) continue;; esac
+         case "$gd" in /*|[A-Za-z]:*) ;; *) gd=$b/$gd;; esac
+         [ -d "$gd" ] || continue
+         for s in locked rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD BISECT_LOG; do [ ! -e "$gd/$s" ] || continue 2; done
+         [ "$c" = ok ] || [ -n "$(git -C "$b" for-each-ref --count=1 --contains HEAD refs/heads "refs/remotes/$REMOTE/$BASE" 2>/dev/null)" ] || continue
+         st=$(git --no-optional-locks -c core.quotePath=true -C "$b" status --porcelain --ignored 2>/dev/null) || continue
+         ig=0 first= dirty=
+         while IFS= read -r l; do
+           case "$l" in ''|'!! .uak-env') ;; '!! '*) ig=$((ig + 1)); [ -n "$first" ] || first=${l#!! };; *) dirty=yes;; esac
+         done <<< "$st"
+         [ -z "$dirty" ] || continue
+         # git removes no worktree that holds a submodule, by its own two tests: a `modules` folder in the worktree's git
+         # folder (it stays after the submodule is removed, and git refuses even when it is EMPTY: it tests that the
+         # folder is there), or a gitlink of the index with a repository in its folder (one `git ls-files`, asked only here).
+         sm=; [ ! -d "$gd/modules" ] || sm=yes
+         if [ -z "$sm" ]; then
+           st=$(git --no-optional-locks -c core.quotePath=true -C "$b" ls-files -s 2>/dev/null) || continue
+           case $'\n'"$st" in *$'\n''160000 '*)
+             while IFS=$'\t' read -r l f; do
+               case "$l" in '160000 '*) case "$f" in '"'*) sm=yes;; *) [ ! -e "$b/$f/.git" ] || sm=yes;; esac;; esac
+             done <<< "$st";; esac
+         fi
+         [ -z "$sm" ] || continue
+         if [ "$ig" -eq 0 ]; then lines[$n]="$a is integrated and its worktree has no uncommitted change; remove it: bash .uak/bin/wt rm $a"
+         else lines[$n]="$a is integrated and its worktree has no uncommitted change, but $ig ignored file(s) or folder(s) such as $first go with it; remove it: bash .uak/bin/wt rm $a"; fi
+         n=$((n + 1));;
+    esac
+  done <<< "$out"
+  [ "$n" -gt 0 ] || return 0
+  say "Waiting on a person or a lead:"
+  show=$n; [ "$n" -le 14 ] || show=13
+  while [ "$i" -lt "$show" ]; do say "${lines[$i]}"; i=$((i + 1)); done
+  [ "$show" -eq "$n" ] || say "and $((n - show)) more (they show here once these are done: bash .uak/bin/uak digest)"
+}
 print_digest() {
   say "Human digest | epoch $NOW | remote claims"; found=no
+  local dg_buf=
+  digest_waiting
   for f in "$TX"/tasks/*.md; do
     [ -f "$f" ] || continue
-    state=$(field "$f" State)
+    fv "$f" State; state=$FV
     case "$state" in REVIEW|BLOCKED)
       found=yes
-      say "$(field "$f" ID) | $state | $(field "$f" Owner) | PR $(field "$f" PR)"
-      say "  $(field "$f" Next)"
+      dg_buf="$dg_buf$(field "$f" ID) | $state | $(field "$f" Owner) | PR $(field "$f" PR)"$'\n'"  $(field "$f" Next)"$'\n'
       ;;
     esac
   done
   [ "$found" = yes ] || say "No pending reviews or blockers."
   for f in "$TX"/tasks/*.md; do
     [ -f "$f" ] || continue
+    fv "$f" State; [ "$FV" = CLAIMED ] || continue
     m=$(task_stalled "$f"); [ -n "$m" ] || continue
-    say "$(field "$f" ID) | STALLED | $(field "$f" Owner) | no work moved in $m min · $(field "$f" Progress | awk -F' · ' '{print $1 " · " $2}')"
+    dg_buf="$dg_buf$(field "$f" ID) | STALLED | $(field "$f" Owner) | no work moved in $m min · $(field "$f" Progress | awk -F' · ' '{print $1 " · " $2}')"$'\n'
   done
+  # The lines above carry what a record says (ID, Owner, PR, Next, Progress): written by agents, so they reach the terminal
+  # through the kit's cleaner, in one pass (UAK-453: an ESC in an Owner was printed raw). Without the cleaner they are not printed.
+  if [ -n "$dg_buf" ]; then
+    [ -n "${UAK_CLEAN_AWK:-}" ] && printf '%s' "$dg_buf" | LC_ALL=C awk "$UAK_CLEAN_AWK"'{ print uak_show($0, 0) }' ||
+      say "Reviews, blockers and stalled tasks: not printed (the kit's cleaner did not run, see the error above: bash .uak/bin/doctor)"
+  fi
   # Work merged without a review and not yet reviewed after (UAK-290; stats, metrics and doctor count it the same way).
   local rd_files=() rd_ids= rd_n= rd_list=
   rd_files=("$TX"/tasks/*.md)
@@ -427,15 +693,26 @@ print_digest() {
       say "Merged without a review, not yet reviewed after: $rd_n ($rd_list)"
     fi
   fi
-  [ ! -f "$TX/DECISIONS.md" ] || grep '^-' "$TX/DECISIONS.md" | tail -n 5
+  # The last decisions and the messages for humans are text agents wrote (uak decision, uak msg human): cleaned like the
+  # lines above, never printed raw (UAK-453, round 2: an ESC, a BEL or a bidi override reached the terminal).
+  human_msgs=$([ ! -f "$TX/DECISIONS.md" ] || grep '^-' "$TX/DECISIONS.md" | tail -n 5)
+  if [ -n "$human_msgs" ]; then
+    [ -n "${UAK_CLEAN_AWK:-}" ] && printf '%s\n' "$human_msgs" | LC_ALL=C awk "$UAK_CLEAN_AWK"'{ sub(/\r$/, ""); print uak_show($0, 0) }' ||
+      say "The last decisions: not printed (the kit's cleaner did not run, see the error above: bash .uak/bin/doctor)"
+  fi
   freeze_warning
   human_msgs=$(msg_select human | tail -n 10)
-  [ -z "$human_msgs" ] || { say "Agent messages for humans (last 5):"; say "$human_msgs"; }
+  if [ -n "$human_msgs" ]; then
+    say "Agent messages for humans (last 5):"
+    [ -n "${UAK_CLEAN_AWK:-}" ] && printf '%s\n' "$human_msgs" | LC_ALL=C awk "$UAK_CLEAN_AWK"'{ print uak_show($0, 0) }' ||
+      say "not printed (the kit's cleaner did not run, see the error above: bash .uak/bin/doctor)"
+  fi
   # Capacity: tasks waiting vs agents online and idle. The commands for it are human ones (`up`, `graph --assign`),
   # so the human's digest is where they come up. Why (MLB hackathon): `up` 0 calls, `graph --assign` 3.
   local avail= idle= online=
-  avail=$(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG" 2>/dev/null | while read -r t; do
-    st=$(field "$TX/tasks/$t.md" State); [ -z "$st" ] || [ "$st" = AVAILABLE ] && echo "$t"; done | wc -l | tr -d ' ')
+  avail=0; while read -r t; do
+    fv "$TX/tasks/$t.md" State; [ -n "$FV" ] && [ "$FV" != AVAILABLE ] || avail=$((avail + 1))
+  done < <(awk '/^## [A-Z][A-Z0-9]*-[0-9]/ {print $2}' "$BACKLOG" 2>/dev/null)
   msg_seen_all > "$TXROOT/seen"
   online=$(awk -v now="$NOW" -v p="$(msg_presence)" '$1 == "A" {a[$2] = 1} $1 == "H" {h[$2] = 1} $1 == "S" && now - $3 <= p {s[$2] = 1}
     END {for (n in s) if (!(n in a) && !(n in h) && n != "scheduler" && n != "github") print n}' "$TXROOT/seen")
@@ -1117,7 +1394,7 @@ digest_run() {
   if [ -f "$bx_w/index" ] && ! GIT_INDEX_FILE=$bx_ix git -C "$TX" -c core.symlinks=false checkout-index -a -f --prefix=../digest-view/ 2> "$TXROOT/box-error"; then
     bx_note="some files could not be written for reading ($(head -n 1 "$TXROOT/box-error" | LC_ALL=C tr -d '\000-\037\177' | LC_ALL=C cut -c1-200)): what they hold is not counted above."
   fi
-  out=$(TX=$bx_view; print_digest) || rc=$?
+  out=$(dg_clone=$TX; TX=$bx_view; print_digest) || rc=$?
   # What other machines wrote is shown without its control characters (a task name of a token row reaches this text).
   out=$(printf '%s\n' "$out" | LC_ALL=C tr -d '\000-\010\013-\037\177')
   [ -z "$bx_note" ] || out="$out"$'\n'"Tokens: $bx_note"
