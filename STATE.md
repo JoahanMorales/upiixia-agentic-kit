@@ -1,12 +1,12 @@
 # STATE
 
 Phase: execution
-Updated: 1798123459
+Updated: 1798123472
 AVAILABLE: (40; last 12) ... UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-413 UAK-420 UAK-421 UAK-425 UAK-426 UAK-464 UAK-472 
 BLOCKED: -
-REVIEW: (47; last 12) ... UAK-465 UAK-469 UAK-470 UAK-481 UAK-484 UAK-485 UAK-487 UAK-489 UAK-490 UAK-491 UAK-492 UAK-494 
-INTEGRATED: (346; last 12) ... UAK-452 UAK-453 UAK-456 UAK-459 UAK-462 UAK-477 UAK-478 UAK-479 UAK-480 UAK-482 UAK-486 UAK-493 
+REVIEW: (46; last 12) ... UAK-463 UAK-465 UAK-469 UAK-470 UAK-481 UAK-484 UAK-485 UAK-489 UAK-490 UAK-491 UAK-492 UAK-494 
+INTEGRATED: (347; last 12) ... UAK-453 UAK-456 UAK-459 UAK-462 UAK-477 UAK-478 UAK-479 UAK-480 UAK-482 UAK-486 UAK-487 UAK-493 
 CANCELLED: UAK-002 UAK-005 UAK-149 
 
 Claims (first 24; status --task ID shows detail):
@@ -37,11 +37,11 @@ UAK-421 | CLAIMED | kit-a153 | until 1798134395
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798115673 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-464 Paths: kit/.uak/bin/lib/backlog.sh#normalize_paths, kit/.uak/tests/test_region_kind_wording.py, kit/.ua
 - 1798119390 | deadline abandoned/UAK-485.rejected/1798118784 | ABANDONED | UAK-485 abandoned: owner kit-a137 not seen for 95 min; Claim kept, nothing released.
 - 1798119544 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 | Why: scope or criteria fixed before review
 - 1798119552 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-413 | Why: scope or criteria fixed before review
 - 1798122969 | extend UAK-426 | kit-a155 | +kit/.uak/tests/test_setup_guide.py#measured | Why: the click on #close-wizard that times out is in measured(), which flow_has_the_ten_sc
+- 1798123472 | UAK-487 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer at cbc307d5996acbd4aa768ea82ab6295c7e670ce3 (PR #359); mer
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.

@@ -722,3 +722,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798119544 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-412 | Why: scope or criteria fixed before review
 - 1798119552 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-413 | Why: scope or criteria fixed before review
 - 1798122969 | extend UAK-426 | kit-a155 | +kit/.uak/tests/test_setup_guide.py#measured | Why: the click on #close-wizard that times out is in measured(), which flow_has_the_ten_screens calls
+- 1798123472 | UAK-487 | recorded INTEGRATED without a review by JoahanMorales | Why: Approved by an independent reviewer at cbc307d5996acbd4aa768ea82ab6295c7e670ce3 (PR #359); merged with the v7.1 train, PR #403, whose tip 752cdbb63 had a full green CI on Linux, Windows and macOS. Done by Claude under the standing delegation.
