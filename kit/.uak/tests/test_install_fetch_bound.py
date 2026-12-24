@@ -183,17 +183,23 @@ def no_process_is_left_behind(r):
     # installer alone.
     for name in ("one ctrl-c", "two ctrl-c", "closed", "term alone"):
         stopped(r, name)
-    return "none, after the bound and after four stops"
+    # The review of the second version: a TERM in the fetch's first 0.3 s took the folder, with git's PID in it, away before
+    # the watchdog had read it. When the server sees the connection (one run of four left git), and when git has just begun.
+    for n in range(1, 5):
+        stopped(r, "term alone at the connection %d" % n, 0)
+    for n in range(1, 3):
+        stopped(r, "term alone at the start %d" % n, 0, "exec sleep 300")
+    return "none, after the bound and after ten stops"
 
 
-def stopped(r, name):
+def stopped(r, name, delay=0.5, on_fetch=None):
     import pty
     label = "stop-" + name.replace(" ", "-")
-    git, pids = stand_in(r, label, "exec %s \"$@\"" % shlex.quote(r.git))
+    git, pids = stand_in(r, label, on_fetch or "exec %s \"$@\"" % shlex.quote(r.git))
     server, took, closed = silent_server()
     d = repo(r, label)
     env, _ = environ(r, row("http://127.0.0.1:%d/x.git" % server.getsockname()[1], "a" * 40, "b" * 40), label, LIMIT_OF_A_STOP, git)
-    if name == "term alone":   # with no terminal: there the kernel would send HUP to git when the installer has ended
+    if name.startswith("term alone"):   # with no terminal: there the kernel would send HUP to git when the installer has ended
         with open(str(r.scratch / (label + ".log")), "wb") as out:
             pid, master = subprocess.Popen(argv(r, d, "--terminal"), stdin=subprocess.DEVNULL, stdout=out, stderr=out, env=env, start_new_session=True).pid, None
     else:
@@ -206,22 +212,22 @@ def stopped(r, name):
     ended, open_ = False, master is not None
     try:
         until = time.time() + 60
-        while not took.is_set() and time.time() < until:
+        while not (read_pids(pids) if on_fetch else took.is_set()) and time.time() < until:
             if open_ and select.select([master], [], [], 0.1)[0]:
                 os.read(master, 65536)
-        expect(took.is_set(), name + ": git reached the server")
-        time.sleep(0.5)
+        expect(on_fetch or took.is_set(), name + ": git reached the server")
+        time.sleep(delay)
         if name == "closed":
             os.close(master)
             open_ = False
-        elif name == "term alone":
+        elif name.startswith("term alone"):
             os.kill(pid, signal.SIGTERM)
         else:
             os.write(master, b"\x03")
             if name == "two ctrl-c":
                 time.sleep(0.05)
                 os.write(master, b"\x03")
-        expect(closed.wait(15), name + ": the process that holds the connection has gone")
+        expect(on_fetch or closed.wait(15), name + ": the process that holds the connection has gone")
         until = time.time() + 15
         while time.time() < until and not (ended and not alive(r, read_pids(pids))):
             if open_ and select.select([master], [], [], 0)[0]:
