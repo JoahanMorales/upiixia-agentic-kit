@@ -163,7 +163,7 @@ runs_code() {
       esac
     fi
     case "$rcn" in 1) guard_rule_code_beside() {
-      local rct= rcn= rcx=2 rcp=$GR_RAW rcm=0 rce=$'\001uak-rc-end'
+      local rct= rcn= rcx=2 rcp=$GR_RAW rcm=0 rcq= rcy= rce=$'\001uak-rc-end'
       # The payload, as the harness wrote it (there a line end and the letters \ and n differ; guard check has none).
       case "${input-}" in *'"command"'*) rcx=1 rcp=$input;; esac
       [ "${#rcp}" -le 262144 ] || return 0
@@ -640,9 +640,21 @@ runs_code() {
         rcp=$(set +E; trap - ERR EXIT; unset -f guard_rule_code_beside; RCB=1 hb_trap= GUARD_HARNESS=check SUBQ=
           block() { printf '%s' "$*"; exit 2; }; ask_human() { printf '%s' "$*"; exit 3; }
           check_bash "$rct"; exit 0) || rcm=$?
-        case $rcm in 0) ;; 2) block "$rcp";; 3) gr_ask "$rcp";; *) block "$swfail";; esac
+        case $rcm in 0) ;; 2) block "$rcp";; 3) rcq=$rcp;; *) block "$swfail";; esac
       fi
-      [ -z "$rcn" ] || gr_ask "this command gives$rcn to a program that runs text as commands, or writes it into a file a shell reads when it starts, so what runs there acts with a person's authority or past the kit's hooks. Run it only if the human asked for exactly this."
+      [ -z "$rcn" ] || rcn="this command gives$rcn to a program that runs text as commands, or writes it into a file a shell reads when it starts, so what runs there acts with a person's authority or past the kit's hooks. Run it only if the human asked for exactly this."
+      # Asked once: a question whose names the question of check_bash holds already adds nothing to it.
+      for rcp in "$rcq" "$rcn"; do
+        [ -n "$rcp" ] || continue
+        rcy=
+        case "$rcp" in *UAK_HUMAN*) rcy=$rcy${human_cmd:-n};; esac
+        case "$rcp" in *UAK_KEEP_AI_LINE*) rcy=$rcy${keep_cmd:-n};; esac
+        case "$rcp" in *UAK_DIRECT_MAIN*) rcy=$rcy${direct_cmd:-n};; esac
+        case "$rcp" in *" Also: "*) rcy=n;; esac   # more than the names
+        [ -n "$rcy" ] || rcy=n
+        case "$dyn" in *"$rcp"*) rcy=;; esac
+        case "$rcy" in *n*) gr_ask "$rcp";; esac
+      done
       return 0
     };; esac
   fi
