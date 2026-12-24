@@ -1949,12 +1949,63 @@ hooks_path_off() { # $1 the words of a command's segments (shell_words), one seg
   [ -z "$xa" ] || [ -z "$hp" ] || [ -z "$anc" ] || return 0
   return 1
 }
+# UAK-485: the bound of what the guard reads. The hook is cut at 5 s and the harness then runs the command unread, so a
+# command too long to answer in time is refused before any pattern looks at it. Two numbers: its bytes, and its
+# separators (; & | < > ( ) a backtick, a newline and the payload's \n), as each may start a segment, and the loop of
+# check_bash takes most of a long call. No length alone is right: 16,000 of ; are 16 KB and took 2.3 s, a file of
+# 64 KB takes 0.3 s. bash 3.2 (macOS) gets half, as its patterns are slower. No variable raises them.
+# Cost: ${#1} for a command of at most 4,096 bytes; one awk, linear, for a longer one.
+guard_read_bound() { # $1 the command as the hook gave it → 1 when its separators could not be counted
+  local gb_n=${#1} gb_l=131072 gb_s=8000 gb_k= gb_w=
+  [ "$gb_n" -gt 4096 ] || return 0
+  [ "${BASH_VERSINFO[0]}" -ge 4 ] || gb_l=65536 gb_s=4000
+  if [ "$gb_n" -gt "$gb_l" ]; then gb_w="$gb_n bytes; the limit here is $gb_l"
+  else
+    gb_k=$(printf '%s' "$1" | awk 'BEGIN { RS = "\001" } length($0) { n += split($0, A, /[;&|<>()`\n]|\\n/) - 1 } END { print n + 0 }') || return 1
+    case "$gb_k" in ''|*[!0-9]*|??????????*) return 1;; esac
+    [ "$gb_k" -le "$gb_s" ] || gb_w="$gb_k separators; the limit here is $gb_s"
+  fi
+  [ -z "$gb_w" ] || block "this command is too long for the guard to read in time ($gb_w), and a hook that runs out of time lets a command run unread, so it is refused. Nothing ran. Put the text in a file with your file tool and run or pass the file: bash FILE, git commit -F FILE, gh pr create --body-file FILE."
+  return 0
+}
 check_bash() {
+  swfail="the guard could not read the words of this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
+  guard_read_bound "$1" || block "$swfail"
+  # UAK-485: 0 when the patterns $2… stand in $1 in that order, as the glob *A*B* says. Each is looked for after the
+  # first character of the one before, so no end of A may be a start of B, and none is longer than 16 characters. Why:
+  # under bash 3.2 a glob with two stars or more between literals takes a time that grows with the square of the text
+  # (three: its cube), and past the hook's 5 s the command runs unread. A glob with one word is linear under every bash.
+  # The place of a word is looked for in pieces of 4,096 characters (16 shared with the next): ${x%%A*} on the whole
+  # text measures its length again at every character. The case above the loop says the word is there; a loop
+  # that did not find it answers yes (the rules read more), never goes on.
+  in_turn() {
+    local it_t=$1 it_p it_a it_i; shift
+    for it_p; do
+      case "$it_t" in *$it_p*) ;; *) return 1;; esac
+      it_i=0
+      while it_a=${it_t:$it_i:4096}; do
+        case "$it_a" in *$it_p*) it_a=${it_a%%$it_p*}; break;; esac
+        it_i=$((it_i + 4080)); [ "$it_i" -lt "${#it_t}" ] || return 0
+      done
+      it_t=${it_t:$((it_i + ${#it_a} + 1))}
+    done
+  }
+  # The same for one long segment: SK, a short text on which each pattern of the segment rules below with two stars or
+  # more answers as on $1: the words of every pattern that $1 holds in turn. A pattern added below with two words or
+  # more needs its words here (test_guard_read_length asks both on the same texts).
+  long_words() {
+    local lw_p
+    SK=
+    for lw_p in --no-verify npm yarn uv pip 'git worktree remove' 'gh merge' 'curl @' 'wget @' '@ curl' '@ wget' 'git push' \
+      'git push release' 'git reset --ha' 'git clean -' '- git branch' 'git - branch' 'git branch -' 'git commit -' '- rm' 'rm -' \
+      'uv add' 'pip install'; do
+      ! in_turn "$1" $lw_p || SK="$SK $lw_p"
+    done
+  }
   # UAK-325: the payload's \t is a tab or the letters \ and t (JSON writes both alike). The rules' text keeps it as a
   # TAB, which every reader takes as a blank, as before, and shell_words also reads as the letters (gi\t is git); cmd,
   # as the other checks read it, has a space there, as norm_cmd writes it. \002 holds its place through norm_cmd.
   swt= swT=$'\t' swb='\'
-  swfail="the guard could not read the words of this command (its awk failed or stopped short), so the command is refused instead of let through. Check that awk works (awk 'BEGIN { print 1 }') and run the command again."
   hpmsg="core.hooksPath set by this command (git -c, --config-env, git config, or GIT_CONFIG_KEY_N / GIT_CONFIG_PARAMETERS) turns the kit's git hooks off: like --no-verify, it skips the pre-commit secret scanner, and with it the commit-msg check of AI lines and pre-push's refusal of the base and claims branches. Run the command without it. If the hooks are broken or missing, bash .uak/bin/doctor --fix puts the kit's hooks back."
   # UAK-326 (round 2): a line continuation inside a word (a backslash, then the payload's \n, between two letters,
   # digits or _, or before the = or += of an assignment) is gone for the shell, which reads the word whole
@@ -2002,8 +2053,8 @@ check_bash() {
     shell_words "$1" "$swl" || block "$swfail"
     ctw=$SW;;
   esac
-  case "$ctw" in *commit*|*gh*pr*)
-    case "$ctw" in *git*commit*-*|*gh*pr*-*)
+  case "$ctw" in *commit*|*gh*)
+    if in_turn "$ctw" git commit - || in_turn "$ctw" gh pr -; then
       CT= ctl=
       if [ -f "$here/lib/trailers.sh" ]; then
         if [ "${#cmd}" -gt 2097152 ]; then ctl=1; else . "$here/lib/trailers.sh" && commit_text "$cmd"; fi
@@ -2021,26 +2072,24 @@ check_bash() {
         esac
       fi
       [ -z "$ctl" ] || block "this command is too long for the guard to read (over 2 MiB, 2 097 152 characters, as the guard reads it) and it may be a git commit or a gh pr command, so the commit message or the pull request text it would write cannot be checked for a line that names an AI tool. Nothing was committed or sent. Write the message or the body to a file, pass it with git commit -F FILE or gh pr create --body-file FILE (gh pr edit --body-file FILE), and run the command again."
-      [ -z "$CT" ] || block "this command would write a line that names an AI tool as a co-author or as the source of the work into a commit message or a pull request; the kit keeps those lines out of commits and pull requests ('?' stands for a hidden or control character):$NL$CT${NL}Remove the line (from the message, the body, the title or the file named above) and run the command again. Nothing was committed or sent. Only a line that starts with such a trailer (Co-authored-by, Co-developed-by or Signed-off-by naming a tool, or Claude-Session), or that holds only \"Generated with\" a tool or a session link, is refused: a human co-author passes, and so does a sentence that mentions a tool. To stop a tool writing it, turn its attribution off in its settings (Claude Code: \"attribution\" in .claude/settings.json). A human who wants such a line on purpose writes it in their own terminal, where this guard does not run (a commit there also needs UAK_KEEP_AI_LINE=1, and it is logged).";;
-    esac;;
+      [ -z "$CT" ] || block "this command would write a line that names an AI tool as a co-author or as the source of the work into a commit message or a pull request; the kit keeps those lines out of commits and pull requests ('?' stands for a hidden or control character):$NL$CT${NL}Remove the line (from the message, the body, the title or the file named above) and run the command again. Nothing was committed or sent. Only a line that starts with such a trailer (Co-authored-by, Co-developed-by or Signed-off-by naming a tool, or Claude-Session), or that holds only \"Generated with\" a tool or a session link, is refused: a human co-author passes, and so does a sentence that mentions a tool. To stop a tool writing it, turn its attribution off in its settings (Claude Code: \"attribution\" in .claude/settings.json). A human who wants such a line on purpose writes it in their own terminal, where this guard does not run (a commit there also needs UAK_KEEP_AI_LINE=1, and it is logged)."
+    fi;;
   esac
   [ -z "$swt" ] || { cmd=$swm; rcmd=$swm; }
   if [ "$code" = no ]; then
     aspt=$cmd
-    case "$cmd" in *'<<'*[\"\'\\]*) strip_heredocs "$cmd"; rcmd=$cmd;; esac
+    ! in_turn "$cmd" '<<' '[\"'"'"'\\]' || { strip_heredocs "$cmd"; rcmd=$cmd; }
     # UAK-326 (round 2): a pipe into a shell after a prefix (| env bash) or before the end of a line (the line of a
     # here-document: cat <<'EOF' | bash) is code too: runs_code reads neither. Round 3: only the reading of the five
     # names reads it so (aspc: the text with its here-document body and its prose kept, three levels deep); the other
     # rules and the floor read the command as main did.
-    case "$cmd" in *'|'*[Ss][Hh]*)
-      if grep -Eq "$aspre" <<< "$cmd"; then
-        aspc=1
-      fi;;
-    esac
+    if in_turn "$cmd" '|' '[Ss][Hh]' && grep -Eq "$aspre" <<< "$cmd"; then
+      aspc=1
+    fi
   fi
   if [ "$code" = no ]; then
     hpq=$rcmd   # UAK-327: the text before its prose is dropped (read again below when a word may run that prose)
-    case "$cmd" in *'"'*'`'*|*'"'*'$('*) SUBQ=yes;; esac
+    ! in_turn "$cmd" '"' '`' && ! in_turn "$cmd" '"' '$(' || SUBQ=yes
     # Review of UAK-325: an escaped quote (\" outside single quotes, \' outside quotes or inside $'…') ends no quoted
     # text and an escaped $ or backtick starts no substitution, as the shell reads them, but strip_prose reads every
     # quote. So each such character is hidden from it (as \034-\037, after its backslash) and put back after; a command
@@ -2114,7 +2163,9 @@ check_bash() {
   # spelling, rev-parse, a uak- name, a find that acts, or when the working directory is inside the git directory (bare names). A command
   # with none of these (ls, git status, pytest, uak status) costs no process: the decision is a case, a builtin.
   if [ -z "$wzg" ] && [ -n "$WZ_PF" ]; then
-    case "$cmd" in *[.][Gg][Ii][Tt]*|*[Gg][Ii][Tt][-_][Dd][Ii][Rr]*|*rev-parse*|*[Uu][Aa][Kk]-*|*find*-delete*|*find*-exec*|*find*-ok*) wzg=1;; *) [ -z "$WZ_CWDGIT" ] || wzg=1;; esac
+    case "$cmd" in *[.][Gg][Ii][Tt]*|*[Gg][Ii][Tt][-_][Dd][Ii][Rr]*|*rev-parse*|*[Uu][Aa][Kk]-*) wzg=1;;
+      *) if [ -n "$WZ_CWDGIT" ] || in_turn "$cmd" find -delete || in_turn "$cmd" find -exec || in_turn "$cmd" find -ok; then wzg=1; fi;;
+    esac
   fi
   if [ -n "$wzg" ]; then
     wizard_mentioned "$cmd" "$envcmd"
@@ -2157,8 +2208,9 @@ check_bash() {
   # (the payload's \t: gi\t is git) and the words of the refused pairs (after a dynamic command word) are cut too.
   # UAK-326: a name the guard cannot read, assigned by one of these words (export $N=1), is read too.
   case "$swq" in *'$'*) case "$swq" in *export*|*declare*|*typeset*|*readonly*|*local*|*env*|*printf*|*eval*|*alias*) asd=1;; esac;; esac
-  case "$swq" in *_*"{"*[,.]*"}"*|*"{"*_*[,.]*"}"*|*"{"*[,.]*_*"}"*|*"{"*[,.]*"}"*_*) asd=1;; esac   # a brace expansion may give a name
-  case "$asd$swq" in 1*|*git*|*[Gg][Ii][Tt]*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*-c*[\$\{\}\*\?\[]*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*|*"$swT"*|*push*|*reset*|*branch*|*worktree*|*clean*)
+  case "$swq" in *_*) ! in_turn "$swq" '{' '[,.]' '}' || asd=1;; esac   # a brace expansion may give a name
+  swx=; ! in_turn "$swq" -c '[\$\{\}\*\?\[]' || swx=1
+  case "$asd$swx$swq" in 1*|*git*|*[Gg][Ii][Tt]*|*[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*rm*|*kill*|*sudo*|*curl*|*wget*|*publish*|*upload*|*gh*|*docker*|*npm*|*pnpm*|*yarn*|*pip*|*uv*|*UAK_*|*\\*|*"$swT"*|*push*|*reset*|*branch*|*worktree*|*clean*)
     bt_marks "$rcmd${swg:+$NL$swg}"; rule_segments "$rs"
     shell_words "$SEGS" "$swl" || block "$swfail"
     SEGS=$SW;;
@@ -2182,13 +2234,17 @@ check_bash() {
   [ -z "$SEGS" ] || while IFS= read -r seg; do
     w=$seg; [ "$SWN" = 1 ] || IFS= read -r w || w=
     s=" $seg " w=" $w "
+    # UAK-485: what the patterns with two stars or more read (kw for w, ks for s, kb for both): the text, or for a long
+    # segment its SK (one of 60 KB took seconds for each of them under bash 3.2).
+    kw=$w ks=$s kb=$s$w
+    if [ "${#kb}" -gt 2048 ]; then long_words "$w"; kw=$SK; long_words "$s"; ks=$SK; long_words "$s$w"; kb=$SK; fi
     # UAK-326: the words of every segment, for the reading of the five names after this loop (only when one may be set).
-    asb=$asb$w$NL
+    asb+=$w$NL   # (+=, not asb=$asb…: that expanded the whole text again at each segment, UAK-485)
     case "$w" in
       *UAK_HUMAN*|*UAK_KEEP_AI_LINE*|*UAK_DIRECT_MAIN*|*UAK_NOW*|*UAK_TEST_CLOCK*) asx=1;;
-      *"$swb"*) case "$w" in *U*A*K*_*) asx=1;; esac;;   # a backslash left inside a name (text nested past three readings)
+      *"$swb"*) case "$w" in *_*) case "$w" in *U*) ! in_turn "$w" U A K _ || asx=1;; esac;; esac;;   # a backslash left inside a name (text nested past three readings)
     esac
-    [ -z "$asd" ] || case "$w" in *'$'*|*"{"*[,.]*"}"*) asx=1;; esac
+    [ -z "$asd" ] || case "$w" in *'$'*) asx=1;; *"{"*) ! in_turn "$w" '{' '[,.]' '}' || asx=1;; esac
     # UAK-325: a command word the guard cannot read (a variable, ${…}, a substitution, a backtick) before one of the
     # refused pairs is asked, as a dynamic push ref is. The word after VAR=… assignments and the prefixes env, command,
     # exec, nice, nohup, time, sudo, builtin and their options; a substitution there cuts the segment at its "$", so
@@ -2208,9 +2264,9 @@ check_bash() {
       done
       set +f
       # Read after the loop, all such segments by one grep (one per segment cost 3.6 s for 1500 of them).
-      [ -z "$swd" ] || swdl=$swdl$w$NL;;
+      [ -z "$swd" ] || swdl+=$w$NL;;
     esac
-    [ -z "$swdeep" ] || case "$w" in *"$swb"*) swdeepl=$swdeepl$w$NL;; esac
+    [ -z "$swdeep" ] || case "$w" in *"$swb"*) swdeepl+=$w$NL;; esac
     # UAK-270: the worktree rule decides on the words as the shell reads them (UAK-325: shell_words), so g\it and
     # rem\ove are git and remove. The refusal names the path of the refused command in wt rm --review. Why (review,
     # Dec 2026): `g\it worktree remove --force` passed. A backslash left in the words (an escaped blank, text nested past
@@ -2218,11 +2274,12 @@ check_bash() {
     # git\ worktree\ remove --force` and a fourth-level g\\it were refused on main and must stay so).
     wq=$w
     case "$w" in *"$swb"*)
-      case "$w" in *w*o*r*k*t*r*e*e*)
-        if [ "${#w}" -le "$SHORT" ]; then wq=${w//"$swb"/}; else wq=$(printf '%s' "$w" | tr -d '\\'); fi;;   # kit-lint: ok (at most SHORT chars)
+      case "$w" in *k*) if in_turn "$w" w o r k t r e e; then
+        if [ "${#w}" -le "$SHORT" ]; then wq=${w//"$swb"/}; else wq=$(printf '%s' "$w" | tr -d '\\'); fi; fi;;   # kit-lint: ok (at most SHORT chars)
       esac;;
     esac
-    case "$wq" in *git*worktree*remove*)
+    [ "$wq" = "$w" ] && kq=$kw || { kq=$wq; [ "${#wq}" -le 1024 ] || { long_words "$wq"; kq=$SK; }; }
+    case "$kq" in *git*worktree*remove*)
       if grep -Eq '(^|[[:space:]/])git[[:space:]].*worktree[[:space:]]+remove.*(--fo(r(c(e)?)?)?|[[:space:]]-[A-Za-z]*f[A-Za-z]*)([[:space:]]|$)' <<< "$wq"; then
         wp=$(printf '%s\n' "$wq" | LC_ALL=C awk '{ gsub(/[\001-\037\177]/, "?"); o = ""; f = 0; w = 0
           for (i = 1; i <= NF; i++) { if (f && $i !~ /^-/) o = o (o == "" ? "" : " ") $i; if ($i == "remove" && w) f = 1; if ($i == "worktree") w = 1 }
@@ -2243,7 +2300,7 @@ check_bash() {
     case "$s" in *UAK_HUMAN*) assigns -m UAK_HUMAN "$seg" && asfh=1;; esac
     # Merges reach main only through the gate (uak merge) or a human on the forge. Why (Hacktoberfest second
     # autopsy): 5 of 33 sprint merges were an agent's gh pr merge, and the only out-of-Paths merges were among them.
-    case "$s" in *gh*merge*)
+    case "$ks" in *gh*merge*)
       # Flags (and their values) may sit between the words: gh -R o/r pr merge 3, gh pr --repo o/r merge 3.
       grep -Eq '(^|[[:space:]/])gh[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-[:space:]][^[:space:]]*[[:space:]]+)?)*pr[[:space:]]+(-[^[:space:]]+[[:space:]]+([^-[:space:]][^[:space:]]*[[:space:]]+)?)*merge([[:space:]]|$)|(^|[[:space:]/])gh[[:space:]]+api[[:space:]].*pulls/[0-9]+/merge' <<< "$s" &&
         block "gh pr merge skips the merge gate. Run bash .uak/bin/uak merge ID (Verify, scope and review on the merged result); a human merges on GitHub themselves.";;
@@ -2258,15 +2315,15 @@ check_bash() {
     esac
     # A URL with user@ goes to the host after the @: `curl http://localhost:1@other-host/` passes an allow rule for
     # localhost (audit). A credential in a URL also lands in shell history and logs.
-    case "$s" in *curl*@*|*wget*@*|*@*curl*|*@*wget*)
+    case "$ks" in *curl*@*|*wget*@*|*@*curl*|*@*wget*)
       grep -Eq '(^|[[:space:]/])(curl|wget)[[:space:]]' <<< "$s" && grep -Eq '[A-Za-z][A-Za-z0-9+.-]*://[^/[:space:]?#]*@' <<< "$s" &&
         block "a URL with user@host: it goes to the host after the @, and the credential lands in logs. Use the plain URL (curl -u reads a credential from .env through a variable).";;
     esac
     # UAK-325: every rule below that names a git word reads the words of shell_words ($w), the one reading.
-    case "$s$w" in *git*push*)
+    case "$kb" in *git*push*)
       # A ref read only through a backslash (git push origin ma\in) still asks, as it did before UAK-325.
-      swp=; case "$s" in *git*push*) case "$s" in *'$'*|*'\'*) ! push_dynamic "$s" || swp=1;; esac;; esac
-      case "$w" in *git*push*)
+      swp=; case "$ks" in *git*push*) case "$s" in *'$'*|*'\'*) ! push_dynamic "$s" || swp=1;; esac;; esac
+      case "$kw" in *git*push*)
         # Short flags cluster (-fu), long ones abbreviate (--for, --mirr): git accepts both.
         if grep -Eq -- '[[:space:]](-[A-Za-z]*f[A-Za-z]*|--for(c(e(-with-lease|-if-includes)?)?)?(=[^[:space:]]*)?|--mi(r(r(o(r)?)?)?)?)([[:space:]]|$)|[[:space:]]\+[A-Za-z0-9_./*:-]+|remote\.[^[:space:]]*\.mirror' <<< "$w"; then
           block "forced push rewrites shared history. Use git merge --no-edit origin/main and a normal push."
@@ -2285,17 +2342,17 @@ check_bash() {
       [ -z "$swp" ] ||
         dyn="a git push whose ref is dynamic (variable, substitution, backslash): the guard cannot read it. Run it only if the human asked for exactly this.";;
     esac
-    case "$w" in *git*reset*--ha*)
+    case "$kw" in *git*reset*--ha*)
       grep -Eq '(^|[[:space:]/])git[[:space:]].*reset[[:space:]](.*[[:space:]])?--ha(r(d)?)?([[:space:]]|$)' <<< "$w" &&
         block "git reset --hard destroys uncommitted work. Use git stash or a wip: commit.";;
     esac
-    case "$w" in *git*clean*-*)
+    case "$kw" in *git*clean*-*)
       grep -Eq '(^|[[:space:]/])git[[:space:]].*clean[[:space:]](.*[[:space:]])?(-[A-Za-z]*f[A-Za-z]*|--fo(r(c(e)?)?)?)([[:space:]]|$)' <<< "$w" &&
         block "git clean -f deletes untracked files (including .env). Delete your files one by one.";;
     esac
     # `branch` must be the git subcommand and -D a flag of its own: "git clone --branch X …/app-DATA.git" is not a
     # branch delete (MLB hackathon: a clone of the team repo was blocked). -d with -f/--force is -D.
-    case "$w" in *-*git*branch*|*git*-*branch*|*git*branch*-*)
+    case "$kw" in *-*git*branch*|*git*-*branch*|*git*branch*-*)
       if grep -Eq '(^|[[:space:]/])git([[:space:]]+(-[Cc][[:space:]]+[^[:space:]]+|--git-dir[= ][^[:space:]]+|--work-tree[= ][^[:space:]]+|-[^[:space:]]+))*[[:space:]]+branch[[:space:]]' <<< "$w"; then
         { grep -Eq '[[:space:]](-[A-Za-z]*D[A-Za-z]*)([[:space:]]|$)' <<< "$w" ||
           { grep -Eq '[[:space:]](-[A-Za-z]*d[A-Za-z]*|--del(e(t(e)?)?)?)([[:space:]]|$)' <<< "$w" &&
@@ -2303,7 +2360,7 @@ check_bash() {
           block "git branch -D: delete only your merged branches, with -d."
       fi;;
     esac
-    case "$w" in *--no-verify*|*git*commit*-*)
+    case "$kw" in *--no-verify*|*git*commit*-*)
       grep -Eq '(^|[[:space:]])--no-verify([[:space:]]|$)|(^|[[:space:]/])git[[:space:]].*commit[[:space:]](.*[[:space:]])?-[A-Za-z]*n[A-Za-z]*([[:space:]]|$)' <<< "$w" &&
         block "--no-verify skips the pre-commit secret scanner.";;
     esac
@@ -2316,7 +2373,7 @@ check_bash() {
         block "sudo needs the human: ask them to run it themselves. Never ask for or use their password.";;
     esac
     # rm with -r anywhere among its flags and any argument that is /, ~, $HOME, .., .git or *.
-    case "$s" in *-*rm*|*rm*-*)
+    case "$ks" in *-*rm*|*rm*-*)
       if grep -Eq '(^|[[:space:]/])rm[[:space:]]' <<< "$s" && grep -Eq '[[:space:]](-[A-Za-z]*[rR][A-Za-z]*|--recursive)([[:space:]]|$)' <<< "$s"; then
         grep -Eq '[[:space:]](/|~|~/[^[:space:]]*|\$HOME|\$\{HOME\}|\.\.|\.\./[^[:space:]]*|\.git|\.git/[^[:space:]]*|\*)/?([[:space:]]|$)' <<< "$s" &&
           block "rm -r outside your worktree or on .git. Delete concrete relative paths of your task."
@@ -2333,14 +2390,14 @@ check_bash() {
         block "publishing outside the repo is a human action.";;
     esac
     # Marathon rules need the mode: read once, and only for a segment they could match.
-    case "$s" in *git*push*|*npm*|*yarn*|*uv*|*pip*) [ -n "$m" ] || mode_var;; *) continue;; esac
+    case "$ks" in *git*push*|*npm*|*yarn*|*uv*|*pip*) [ -n "$m" ] || mode_var;; *) continue;; esac
     if [ "$m" = marathon ]; then
       # A refspec destination counts too (HEAD:main, feat/x:refs/heads/main). Why (audit): both pushed to main.
-      case "$s" in *git*push*release*)
+      case "$ks" in *git*push*release*)
         grep -Eq 'git[[:space:]].*push[[:space:]].*[[:space:]:+](refs/heads/)?(release/[^[:space:]]*|release)([[:space:]]|$)' <<< "$s" &&
           block "marathon mode: main changes only via PR with green CI and human CODEOWNERS approval.";;
       esac
-      case "$s" in *npm*|*yarn*|*uv*add*|*pip*install*)
+      case "$ks" in *npm*|*yarn*|*uv*add*|*pip*install*)
         grep -Eq '(npm|pnpm|yarn)[[:space:]]+(install|add|i)([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^-[:space:]]|uv[[:space:]]+add[[:space:]]|pip[[:space:]]+install([[:space:]]+-[^[:space:]]+)*[[:space:]]+[^-[:space:]]' <<< "$s" &&
           block "marathon mode: a new dependency needs uak decision (license, maintenance, audit) and approval.";;
       esac
@@ -2354,7 +2411,10 @@ UAK_SEGMENTS
   # env -S '…', git submodule foreach '…', a git alias); the text with every line continuation joined (core.hoo\<newline>
   # ksPath is one word to the shell, a blank to norm_cmd); and a pipe into a shell that runs_code does not see (| env
   # bash, UAK-326's aspc), with its here-document. Not on main's path: no rule above reads these texts.
-  [ -z "$asb" ] || ! hooks_path_off "$asb" "$cmd" "$swl" || block "$hpmsg"
+  # (its own first pattern, asked here by in_turn: UAK-485)
+  hpx=$asb
+  case "$asb" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Cc][Oo][Nn][Ff][Ii][Gg]*) ;; *) in_turn "$asb" -c '[\$\{\}\*\?\[]' || hpx=;; esac
+  [ -z "$hpx" ] || ! hooks_path_off "$asb" "$cmd" "$swl" || block "$hpmsg"
   hpk=
   if [ -n "$hpq" ] && [ "$hpq" != "$rcmd" ]; then
     set -f
@@ -2375,12 +2435,12 @@ UAK_SEGMENTS
          esac;;
       c) [ -z "$aspc" ] || hpt=$aspt hpl=3;;
     esac
-    case "$hpt" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_*|*[Cc][Oo][Nn][Ff][Ii][Gg]*|*-c*[\$\{\}\*\?\[]*) ;; *) continue;; esac
+    case "$hpt" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*|*[Gg][Ii][Tt]_[Cc][Oo][Nn][Ff][Ii][Gg]_*|*[Cc][Oo][Nn][Ff][Ii][Gg]*) ;; *) in_turn "$hpt" -c '[\$\{\}\*\?\[]' || continue;; esac
     if [ "$hpn" = j ]; then
       norm_cmd "$hpt"; hpt=$cmd
       if runs_code "$hpt" || grep -Eq "$aspre" <<< "$hpt"; then hpl=3
       else
-        case "$hpt" in *'<<'*[\"\'\\]*) strip_heredocs "$hpt"; hpt=$cmd;; esac
+        ! in_turn "$hpt" '<<' '[\"'"'"'\\]' || { strip_heredocs "$hpt"; hpt=$cmd; }
         [ -n "$hpk" ] || hpt=$(strip_prose "$hpt")
       fi
       cmd=$hpc
@@ -2410,7 +2470,7 @@ UAK_SEGMENTS
     asq=$cmd; norm_cmd "$asjt"; asr1=$cmd asl1=1 asx=1
     if runs_code "$asr1" || grep -Eq "$aspre" <<< "$asr1"; then asl1=3 asp2=
     else
-      case "$asr1" in *'<<'*[\"\'\\]*) strip_heredocs "$asr1"; asr1=$cmd;; esac
+      ! in_turn "$asr1" '<<' '[\"'"'"'\\]' || { strip_heredocs "$asr1"; asr1=$cmd; }
       asp2=$asr1; asr1=$(strip_prose "$asr1")
     fi
     cmd=$asq
