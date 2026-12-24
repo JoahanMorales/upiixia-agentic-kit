@@ -1,12 +1,12 @@
 # worklog/WL-1797958133-codex-mac-UAK-386-hack.bkrfs1.md · UAK-386
 
 ## Live summary
-- Done: Pushed 7d4ff5051. Generated exactly four files with ci_timings.py --runs 10 --write from ten green main runs ending at 50940980819. All 11 cases and lint passed. Max Linux and macOS 2802 of 5100 s, Windows 2158 of 2160 s across 17 shards.
+- Done: macOS, Python 3.12 at ac2fffd1a25b19730525708012a9b1b6dd34495f. test_ci_timings, test_ci_shards and test_ci_tiers passed. The longest predicted Windows group is 2,096 s including setup, below the 2,160 s margin. Each of the four files names the latest source run. Measured via ci_timings.py --runs 10 --write from ten green main runs through 51486123684. kit_lint passed. GitHub Actions runs the full suites.
 - Decision: Use the generator and the latest successful job logs, including retries. Keep other timing files unchanged.
 - Why: The previous entries missed the observed maxima. The new Windows plan fits the margin by two seconds.
 - Failing: No focused failures. Recheck the current matrix before hand-in.
 - Commands: python3 kit/.uak/tests/test_ci_timings.py and python3 scripts/kit_lint.py. Staged and push hooks passed.
-- Next: Serial PID 80504 waits for UAK-470 and Fable proofs. Check author-386-7d4ff5051-isolated records. Open a draft after green and verify CI before sending to Fable.
+- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/383; run .uak/bin/smoke
 
 ## History
 - 1797958133 | CLAIMED | codex-mac | claim; next: Use the last ten green main runs to regenerate only the four assigned timing files and verify the timing reader.; lessons shown #122,#111,#105,#92,#87,#84,#78,#77,#76,#15,#13 | Harness: codex | Model: gpt-6.3-astra
@@ -19,3 +19,4 @@
 - 1798065832 | CLAIMED | codex-mac | heartbeat; lease until 1798080232 | Harness: codex | Model: gpt-6.3-astra
 - 1798091211 | CLAIMED | codex-mac | heartbeat; lease until 1798105611 | Harness: codex | Model: gpt-6.3-astra
 - 1798104182 | CLAIMED | codex-mac | heartbeat; lease until 1798118582 | Harness: codex | Model: gpt-6.3-astra
+- 1798106286 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/383; evidence: macOS, Python 3.12 at ac2fffd1a25b19730525708012a9b1b6dd34495f. test_ci_timings, test_ci_shards and test_ci_tiers passed. The longest predicted Windows group is 2,096 s including setup, below the 2,160 s margin. Each of the four files names the latest source run. Measured via ci_timings.py --runs 10 --write from ten green main runs through 51486123684. kit_lint passed. GitHub Actions runs the full suites.; reviewer: - | Harness: codex | Model: gpt-6.3-astra
