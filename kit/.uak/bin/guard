@@ -1383,11 +1383,12 @@ assigns() { # $1 NAME, $2 words → 0 when they set NAME; assigns -m NAME SEGMEN
   case "$ASN" in *"$want"*) return 0;; esac
   return 1
 }
-# Human-only commands (UAK_HUMAN: plan, allow, retire, register-reviewer, land, handover of others' tasks, a human
+# Human-only commands (UAK_HUMAN: plan, allow, retire, register-reviewer, handover of others' tasks, a human
 # integrate) need the human's yes. Claude Code (`guard bash claude`): "ask", so the prompt shows even for an
 # allow-listed `bash .uak/bin/uak`. Harnesses without "ask": blocked; the human runs it in their own terminal.
 # Why (Hacktoberfest second autopsy): an agent prefixed UAK_HUMAN to record a human's approval and merge.
 GUARD_HARNESS=
+# The human commands: plan, allow, retire, register-reviewer, land, handover of another agent's task, a human integrate.
 ask_human() {
   case "$GUARD_HARNESS" in
     claude)
