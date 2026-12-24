@@ -9,6 +9,8 @@ GIT_SHALLOW_FILE and, from Git 2.46 on, diff.external with diff.trustExitCode. E
   - a_signed_commit_with_signatures_shown_is_no_false_yes, a_submodule_change_is_compared_whatever_the_config,
     a_first_commit_is_listed_whatever_the_config, a_rewritten_view_of_history_is_not_believed: work that did not land is
     refused with the name of its file;
+  - a_branch_cut_short_is_no_false_yes: a list of cut commits in the repository itself. remote.origin.tagOpt=--tags and a tag on
+    the branch make uak's own `fetch --depth 2` leave one (review of UAK-491): half of a branch's commits is never a yes;
   - landed_work_is_still_recorded: the same settings, all at once too, and work that landed: the function and `uak integrate`;
   - integrate_refuses_unlanded_signed_work: `uak integrate` of an approved signed commit that is not on main.
 Real Git, no network. The signature is made here by a stand-in signing program, with no key at all."""
@@ -21,7 +23,7 @@ import time
 from pathlib import Path
 
 from test_hack import Runner, expect, resolve_binary
-from test_integrate_outside import approve, fx, integrate, record, seed, seed_pull
+from test_integrate_outside import approve, commit_file, fx, integrate, record, seed, seed_pull
 from test_integrate_outside_cost import FILE, MODULE, NEW_FN, START, Repo
 
 SIGNATURES = "[log]\n\tshowSignature = true\n"
@@ -29,6 +31,7 @@ SUBMODULES = "[diff]\n\tignoreSubmodules = all\n"
 ONE_SUBMODULE = '[submodule "lib"]\n\tignore = all\n'
 NO_ROOT = "[log]\n\tshowRoot = false\n"
 EXTERNAL = "[diff]\n\texternal = true\n\ttrustExitCode = true\n"  # a program that says "no difference": Git believes it from 2.46 on
+TAGS = '[remote "origin"]\n\ttagOpt = --tags\n'
 LEVELS = ("global", "repository")
 
 # Signs and verifies as Git asks a gpg to: a signature on stdout when it signs, what a person reads on stderr when it verifies.
@@ -94,6 +97,8 @@ class Board(Repo):
         # README deleted by the first commit of a branch, a file added by the second; on the base the second alone.
         gone = {p: e for p, e in start.items() if p != b"README"}
         self.deleted = self.commit({**gone, b"src/second.txt": (FILE, b"2\n")}, self.commit(gone, self.root))
+        self.deleted_landed = self.commit({**gone, b"src/second.txt": (FILE, b"2\n"), b"unrelated": moved[b"unrelated"]}, self.root)
+        self.deleted_merged = self.commit({**gone, b"src/second.txt": (FILE, b"2\n"), b"unrelated": moved[b"unrelated"]}, self.other, self.deleted)
         self.write()
         for mark in (self.signed, self.both):
             self.sha[mark] = self.sign(self.sha[mark])
@@ -210,6 +215,58 @@ def a_rewritten_view_of_history_is_not_believed(r):
     return "two replace refs, two grafts, a list of cut commits"
 
 
+def a_branch_cut_short_is_no_false_yes(r):
+    """The commit that deletes README is before the cut: a list made of the rest does not hold that name."""
+    repo, bad = Board(r, "short"), []
+    cases = [(repo.deleted, base, repo.root) for base in (repo.second_landed, repo.deleted_landed, repo.deleted_merged)]
+    # The list names the tip and every commit is there: the answers are those of the whole branch.
+    (repo.dir / "shallow").write_bytes((repo.sha[repo.deleted] + "\n").encode())
+    lost, landed, merged = repo.ask_with("", "global", cases)
+    if not unlanded(lost, b"README"):
+        bad.append("every commit is there, not landed: %r" % (lost,))
+    if (landed, merged) != ((0, "outside:content:2", b""), (0, "ancestry", b"")):
+        bad.append("every commit is there, landed: %r, %r" % (landed, merged))
+    (repo.dir / "shallow").unlink()
+    # A clone that was cut when it was fetched does not have the commits before the cut: only the ancestry can still be told.
+    cut = copy.copy(repo)
+    cut.dir = r.scratch / "short-clone"
+    r.run([r.git, "init", "-q", "--bare", str(cut.dir)])
+    origin = repo.dir.resolve().as_uri()
+    cut.git("fetch", "-q", "--depth", "1", origin, "refs/heads/c%d:refs/uak/task" % repo.deleted)
+    for base in (repo.second_landed, repo.deleted_landed, repo.deleted_merged):
+        cut.git("fetch", "-q", origin, "refs/heads/c%d:refs/heads/c%d" % (base, base))
+    expect((cut.dir / "shallow").read_text().split() == [repo.sha[repo.deleted]], "the clone is cut at the tip, and there alone")
+    cut.config = (cut.dir / "config").read_bytes()
+    lost, landed, merged = cut.ask_with("", "global", cases)
+    for what, got in (("not landed", lost), ("landed, with no way to tell", landed)):
+        if got[:2] != (1, "") or not got[2].startswith(b"Could not read every commit of the task branch"):
+            bad.append("the commits are missing, %s: %r" % (what, got))
+    if merged != (0, "ancestry", b""):
+        bad.append("the commits are missing, merged: %r" % (merged,))
+    # `uak integrate`: AGENTS.md is deleted by the first of three commits, the tag is on the last; main has the two files alone.
+    f = fx(user_of(r, "og-cut"), "og-cut")
+    f.claim(0, "HACK-001")
+    w = f.worktrees[0]
+    (w / ".uak-env").write_bytes(b"UAK_TASK=HACK-001\nUAK_AGENT=agent-1\n")
+    f.r.g(w, "rm", "-q", "AGENTS.md")
+    f.r.g(w, "commit", "-q", "-m", "HACK-001: a file less")
+    for name in ("one", "two"):
+        commit_file(f.r, w, "src/%s.txt" % name, name + "\n", "HACK-001: " + name)
+        commit_file(f.r, f.seed, "src/%s.txt" % name, name + "\n", "part of the work: " + name)
+    f.r.g(w, "tag", "v-try")
+    f.r.g(w, "push", "-q", "origin", f.branches[0], "v-try")
+    f.hack(0, "done", "HACK-001", "--pr", "https://example.invalid/pull/1", "--evidence", "x", "--no-red", "fixture", now=1000010)
+    approve(f.r, f, "HACK-001", f.r.g(w, "rev-parse", "HEAD").stdout.strip())
+    seed(f.r, f, "push", "-q", "origin", "main")
+    settle(f, TAGS, "global")
+    out = integrate(f)
+    said, rec = out.stdout + out.stderr, record(f, "HACK-001")
+    if out.returncode == 0 or "Could not read every commit of the task branch" not in said or "State: REVIEW" not in rec or "Integration-Proof" in rec:
+        bad.append("uak integrate with tagOpt=--tags: rc %d %s\n%s" % (out.returncode, said[-700:], rec))
+    expect(not bad, "\n".join(bad))
+    return "a list of cut commits, a clone cut at the tip, and uak integrate with tagOpt=--tags"
+
+
 def signed_task(r, name):
     """HACK-001 in REVIEW and approved: one signed commit that adds src/one.txt."""
     f = fx(user_of(r, name), name)
@@ -281,7 +338,7 @@ def landed_work_is_still_recorded(r):
 
 TESTS = [a_signed_commit_with_signatures_shown_is_no_false_yes, a_submodule_change_is_compared_whatever_the_config,
          a_first_commit_is_listed_whatever_the_config, a_rewritten_view_of_history_is_not_believed,
-         integrate_refuses_unlanded_signed_work, landed_work_is_still_recorded]
+         a_branch_cut_short_is_no_false_yes, integrate_refuses_unlanded_signed_work, landed_work_is_still_recorded]
 
 
 def main():
