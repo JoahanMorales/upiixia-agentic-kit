@@ -75,13 +75,14 @@ class Project:
         self.uak("bb", "flush")
 
     def stop(self):
-        """The Stop hook by the command of the installed settings, after a session of Claude Code in this folder."""
+        """The Stop hook by the command of the installed settings, after a session of Claude Code in this folder. No
+        agent identity: with one, Stop also reads the inbox (12 s of retries on a remote with no claims branch)."""
         transcript(self.base / "claude", enc(self.dir.resolve()), "m1", 800000)
         settings = json.loads((self.dir / ".claude/settings.json").read_text(encoding="utf-8"))
         command = settings["hooks"]["Stop"][0]["hooks"][0]["command"]
         expect(command.endswith('/.uak/bin/hook" stop'), "the installed Stop hook: " + command)
         self.env["CLAUDE_PROJECT_DIR"] = self.dir.as_posix()
-        self.run(shutil.which("bash") or "bash", "-c", "printf '{}' | " + command)
+        self.run(shutil.which("bash") or "bash", "-c", "export UAK_AGENT=; printf '{}' | " + command)
 
     def box(self):
         """What bin/bb of the installed kit answers: on or off."""
@@ -211,7 +212,7 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     for name, body in whole:
         project.write_bytes(body)
         expect(p.box() == "on", name + ": on before the install")
-        text = p.install("--no-blackbox")
+        text = p.install("--update", "--no-check", "--no-blackbox")
         expect(text == "Black box: off." and p.box() == "off", "%s: %s, and bin/bb says %s" % (name, text, p.box()))
     script = install.read_text(encoding="utf-8")
     parts = [re.search(r"(?ms)^%s\(\) \{.*?^\}" % name, script) for name in ("box_is_off", "box_turn_off")]
@@ -248,7 +249,7 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
     else:
         project.write_bytes(shipped)
         project.chmod(0o444)
-        text = p.install("--no-blackbox")
+        text = p.install("--update", "--no-check", "--no-blackbox")
         project.chmod(0o644)
         expect(project.read_bytes() == shipped and p.box() == "on", "a read-only file stays as it was")
         expect(text.startswith("Black box: on.") and "--no-blackbox could not change .uak/PROJECT.md" in text
