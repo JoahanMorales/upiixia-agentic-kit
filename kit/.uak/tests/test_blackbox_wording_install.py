@@ -89,6 +89,29 @@ class Project:
         said = self.run(shutil.which("bash") or "bash", ".uak/bin/bb", "status")
         return re.search(r"BB: (on|off) ", said).group(1)
 
+    def follow(self, text):
+        """Does what the text says after "Turn off:", to the letter and each way on its own: bin/bb must answer off."""
+        said = re.search(r"Turn off: (.+?)\.(?: |$)", text)
+        expect(said, "it says how to turn it off: " + text)
+        project = self.dir / ".uak/PROJECT.md"
+        on = project.read_bytes()
+        for way in re.split(r",? or ", said.group(1)):
+            project.write_bytes(on)
+            expect(self.box() == "on", "on before: " + way)
+            commit = re.fullmatch(r"commit '((\w+): \w+)' in (\S+)", way)
+            if commit:
+                line, key, name = commit.groups()
+                there = self.dir / name
+                there.write_bytes(re.sub(rb"(?m)^%s: \w+" % key.encode(), line.encode(), there.read_bytes()))
+                self.run("git", "add", name)
+                self.run("git", "commit", "-q", "-m", "Turn the black box off", "--", name)
+                expect(line in self.run("git", "show", "HEAD:" + name).splitlines(), "committed: " + way)
+            else:  # the installer, with the flags it names and no other
+                flags = re.findall(r"--[a-z-]+", way)
+                expect(flags, "a way out this test can follow: " + way)
+                self.run(shutil.which("bash") or "bash", str(self.install_sh), *flags, str(self.dir))
+            expect(self.box() == "off", "followed to the letter, it is off: " + way)
+
     def nothing_from_stop(self):
         """Stop starts no publish of token counts: it writes its stamp before it starts one, and nothing comes later."""
         stamp = self.dir / ".git/uak-tokens.published"
@@ -148,12 +171,7 @@ def the_closing_text_says_who_the_commit_names(tmp, install):
            "this folder's path is in them or not (%s), and it says: %s" % (counts[:200], text))
     released(p.dir)
     # The way out it names, taken as written, stops all three: the notes, the commands and the token counts.
-    out = re.search(r"turn off: commit '(blackbox: off)' in \.uak/project\.md, or install with --update --no-blackbox\.$", low)
-    expect(out, "it ends with the two ways out: " + text)
-    project = p.dir / ".uak/PROJECT.md"
-    body = project.read_text(encoding="utf-8")
-    expect(re.search(r"(?m)^Blackbox: on$", body), "the project's setting is on")
-    project.write_text(re.sub(r"(?m)^Blackbox: on$", "Blackbox: off", body), encoding="utf-8")
+    p.follow(text)
     before = p.refs()
     p.record_and_publish("one more note")
     p.nothing_from_stop()
@@ -278,8 +296,9 @@ def no_blackbox_turns_off_every_form_of_on(tmp, install):
         text = p.install("--update", "--no-check", "--no-blackbox")
         project.chmod(0o644)
         expect(project.read_bytes() == shipped and p.box() == "on", "a read-only file stays as it was")
-        expect(text.startswith("Black box: on.") and "--no-blackbox could not change .uak/PROJECT.md" in text
-               and "commit 'Blackbox: off' in .uak/PROJECT.md" in text, "still on, said with the way out: " + text)
+        expect(text.startswith("Black box: on.") and "--no-blackbox could not change .uak/PROJECT.md" in text,
+               "still on, and said: " + text)
+        p.follow(text)
         locked = "a read-only file: still on, and said"
     left = [x.name for x in (p.dir / ".uak").iterdir() if x.name.startswith("PROJECT.md.")]
     expect(not left, "no temporary file left: %s" % left)
