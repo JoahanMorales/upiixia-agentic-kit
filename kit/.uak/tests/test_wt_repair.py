@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""UAK-361: move a disposable main checkout and its task worktrees away from their recorded paths."""
+import argparse
+import os
+import tempfile
+from functools import lru_cache
+from pathlib import Path
+
+from test_hack import Runner, expect, resolve_binary
+
+TASKS = {"HACK-001": "ana-1", "HACK-002": "bob-1"}
+
+
+def field(text, name):
+    values = [line.split(": ", 1)[1] for line in text.splitlines() if line.startswith(name + ": ")]
+    expect(len(values) == 1, "expected one %s in %s" % (name, text[:800]))
+    return values[0]
+
+
+def same_path(actual, expected):
+    # Git Bash may use /c/... or a short name for the temporary directory.
+    if os.name == "nt":
+        return actual.replace("\\", "/").rstrip("/").lower().endswith(
+            "/" + expected.parent.name.lower() + "/" + expected.name.lower())
+    return Path(actual).resolve() == expected.resolve()
+
+
+def command(r, root, tool, *args, agent="observer-1", now=1000300, allowed=(0,)):
+    env = {"UAK_AGENT": agent, "UAK_NOW": str(now), "UAK_REMOTE": "origin", "UAK_CACHE": "off"}
+    return r.run([r.bash, ".uak/bin/" + tool, *args], cwd=root, env=env, allowed=allowed)
+
+
+@lru_cache(maxsize=2)
+def moved(r, foreign=False):
+    # The seed is itself a main checkout of the local bare remote. Do not add Runner's extra worktrees.
+    f = r.fixture("foreign" if foreign else "owned", paths={"HACK-001": "one.txt", "HACK-002": "two.txt"}, count=0)
+    old = f.seed
+    old_wts = old.with_name(old.name + "-wt")
+    root = f.base / "moved project"
+    wts = root.with_name(root.name + "-wt")
+    expect(r.scratch.resolve() in old.resolve().parents, "move only a fixture checkout")
+    for task, owner in TASKS.items():
+        result = command(r, old, "wt", "new", task, "--agent", owner, agent="", now=1000200)
+        expect("WT_READY" in result.stdout, "wt new failed: " + result.stdout + result.stderr)
+        checkout = old_wts / task.lower()
+        claim = f.show("claims/%s.md" % task)
+        expect(same_path(field(claim, "Worktree"), checkout), "the initial claim: " + claim)
+        (checkout / "unfinished.txt").write_text(task, encoding="utf-8")
+    old.rename(root)
+    old_wts.rename(wts)
+    if foreign:
+        # The old location is gone. A handover can update the remote claim but not the moved .uak-env.
+        command(r, root, "uak", "handover", "HACK-001", "--to", "carol-1", agent="ana-1", now=1000250)
+        expect("UAK_AGENT=ana-1" in (wts / "hack-001/.uak-env").read_text(encoding="utf-8"), "stale local owner")
+        (wts / "hack-002").rename(f.base / "elsewhere")
+    before = {task: f.show("claims/%s.md" % task) for task in TASKS}
+    result = command(r, root, "wt", "repair", allowed=None)
+    return f, root, wts, before, result
+
+
+def report(result, task):
+    rows = [line.lower() for line in result.stdout.splitlines() if task.lower() in line.lower()]
+    expect(len(rows) == 1, "Expected: one repair line for %s, got %s" % (task, result.stdout + result.stderr))
+    return rows[0]
+
+
+def repair_fixes_the_git_links(r):
+    _, root, wts, _, result = moved(r)
+    expect(result.returncode == 0, "Expected: wt repair restores the moved checkouts: " + result.stdout + result.stderr)
+    help_text = command(r, root, "wt", "help").stdout
+    expect("wt repair" in help_text, "wt help must list repair: " + help_text)
+    listing = r.g(root, "worktree", "list", "--porcelain").stdout
+    paths = [line[9:] for line in listing.splitlines() if line.startswith("worktree ")]
+    for task in TASKS:
+        path = wts / task.lower()
+        expect(any(same_path(p, path) for p in paths), "new worktree absent from git worktree list: " + listing)
+        top = r.g(path, "rev-parse", "--show-toplevel").stdout.strip()
+        expect(same_path(top, path), "the reverse link points to " + top)
+        expect(r.g(path, "symbolic-ref", "--short", "HEAD").stdout.strip() == "feat/" + task.lower(), "wrong branch")
+        expect((path / "unfinished.txt").read_text(encoding="utf-8") == task, "uncommitted work lost")
+    return "two linked checkouts and their unfinished work"
+
+
+def repair_updates_the_owned_claims(r):
+    f, root, wts, before, result = moved(r)
+    expect(result.returncode == 0, "Expected: wt repair resumes both claims: " + result.stdout + result.stderr)
+    for task, owner in TASKS.items():
+        line = report(result, task)
+        expect(all(word in line for word in ("repaired", "claim", "updated")), "missing repair outcome: " + line)
+        target = wts / task.lower()
+        status = command(r, root, "uak", "status", "--task", task).stdout
+        expect(same_path(field(status, "Worktree"), target), "status still names the old worktree: " + status)
+        claim = f.show("claims/%s.md" % task)
+        expect(same_path(field(claim, "Worktree"), target), "claim still names the old worktree: " + claim)
+        expect(field(claim, "Owner") == owner and field(claim, "Branch") == field(before[task], "Branch"), claim)
+        log = field(before[task], "Worklog")
+        expect(f.worklog(task) == log and "claim resumed in a new worktree" in f.show(log), "expected a resume: " + claim)
+        duration = int(field(before[task], "Lease-Until")) - int(field(before[task], "Updated"))
+        expect(int(field(claim, "Lease-Until")) == 1000300 + duration, "the existing lease rule must apply: " + claim)
+    return "same owners, branches, worklogs and lease duration, new paths in status and on claims"
+
+
+def another_identitys_claim_is_left(r):
+    f, _, wts, before, result = moved(r, foreign=True)
+    expect(field(before["HACK-001"], "Owner") == "carol-1", "the handover must have reached claims")
+    line = report(result, "HACK-001")
+    expect("repaired" in line and "claim" in line and any(word in line for word in ("not", "unchanged", "left")),
+           "the foreign claim must be distinguished from an updated one: " + line)
+    expect("not found" in report(result, "HACK-002"), "the absent checkout needs its own line")
+    path = wts / "hack-001"
+    expect(same_path(r.g(path, "rev-parse", "--show-toplevel").stdout.strip(), path), "Git link not repaired")
+    expect((f.base / "elsewhere/unfinished.txt").read_text(encoding="utf-8") == "HACK-002", "missing checkout lost")
+    for task in TASKS:
+        expect(f.show("claims/%s.md" % task) == before[task], "repair changed the claim of " + task)
+    return "the handed-over and missing claims are untouched"
+
+
+def repair_never_recreates_a_released_claim(r):
+    # A release between wt's remote check and the claim transaction (or a retry of that transaction).
+    f = r.fixture("released", paths={"HACK-001": "one.txt"}, count=1)
+    f.claim(0, "HACK-001")
+    claim = f.show("claims/HACK-001.md")
+    args = [r.bash, ".uak/bin/uak", "claim", "HACK-001", "--branch", field(claim, "Branch"),
+            "--worktree", field(claim, "Worktree")]
+    env = {"UAK_AGENT": field(claim, "Owner"), "UAK_NOW": "1000200", "UAK_REMOTE": "origin", "UAK_WT_RESUME": "1"}
+    f.hack(0, "release", "HACK-001", now=1000100)
+    released = f.show("tasks/HACK-001.md")
+    expect(field(released, "State") == "AVAILABLE" and not f.files("claims/"), "fixture claim was not released")
+    out = r.run(args, cwd=f.worktrees[0], env=dict(env, UAK_WT_REPAIR="1"), allowed=None)
+    expect(out.returncode == 3 and "has no active claim" in out.stderr,
+           "Expected: repair refuses to create a claim after release: " + out.stdout + out.stderr)
+    expect(not f.files("claims/") and f.show("tasks/HACK-001.md") == released, "repair revived the released claim")
+    # Control: the same invocation without repair's restriction keeps the normal wt new behaviour.
+    r.run(args, cwd=f.worktrees[0], env=env)
+    expect(field(f.show("claims/HACK-001.md"), "Owner") == env["UAK_AGENT"], "ordinary claim failed")
+    return "a missing claim stays missing only in repair mode"
+
+
+TESTS = [repair_fixes_the_git_links, repair_updates_the_owned_claims, another_identitys_claim_is_left,
+         repair_never_recreates_a_released_claim]
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--package", type=Path, default=Path(__file__).resolve().parents[2])
+    parser.add_argument("--case", action="append", choices=[test.__name__ for test in TESTS])
+    args = parser.parse_args()
+    failed = 0
+    with tempfile.TemporaryDirectory(prefix="uak-repair-") as tmp:
+        r = Runner(args.package.resolve(), Path(tmp).resolve(), resolve_binary("bash"), resolve_binary("git"))
+        for key in ("GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY",
+                    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_QUARANTINE_PATH", "UAK_SESSION", "UAK_TASK",
+                    "UAK_MULTI_CLAIM", "UAK_WT_RESUME", "UAK_WT_REPAIR", "UAK_AGENT_HUMAN", "UAK_LEASE_SECONDS"):
+            r.env.pop(key, None)
+        r.env["UAK_BASE"] = "main"
+        for test in TESTS:
+            if args.case and test.__name__ not in args.case:
+                continue
+            try:
+                print("PASS %s (%s)" % (test.__name__, test(r)))
+            except Exception as exc:  # noqa: BLE001
+                failed += 1
+                print("FAIL %s (%s: %s)" % (test.__name__, type(exc).__name__, str(exc)[:1500]))
+    print("WT_REPAIR_RESULT %s failed=%d" % ("FAIL" if failed else "PASS", failed))
+    return int(bool(failed))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
