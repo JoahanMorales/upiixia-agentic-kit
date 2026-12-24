@@ -1787,7 +1787,7 @@ shell_words() { # $1 segments, one per line; $2 levels (1 or 3) → SW, SWN
 #   (printf -v, read, export), except after unset or env -u, and, outside code (level 1), in a segment of grep, rg,
 #   echo or printenv, which only mention it.
 #   UAK-413: another repository (GIT_DIR, GIT_COMMON_DIR or --git-dir, not .git) for a command that runs the kit's hooks
-#   (commit, push, merge, pull, am, rebase, cherry-pick, revert); filter-branch with a filter that runs a text; difftool
+#   (commit, push, merge, pull, am, rebase, cherry-pick, revert); filter-branch with a filter that runs a text (not --tree-filter alone); difftool
 #   whose --extcmd or -x is a shell, an interpreter, git or a variable. The words of env -S with escaped blanks, and git
 #   as $(which git) or `which git`, are read as git's. A read piped into xargs echo (or basename, dirname, realpath,
 #   readlink, ls, cat, wc), with no > in the command, passes.
@@ -1862,16 +1862,20 @@ hooks_path_off() { # $1 the words of a command's segments (shell_words), one seg
       esac
       case "$st:$x" in
         t:--git-dir=.git|t:--git-dir=./.git) ;;
+        t:--git-dir=*'$'*) gf='$';;
         t:--git-dir=*) gf=1;;
-        s:*) case "$pw:$x" in --git-dir:.git|--git-dir:./.git) ;; --git-dir:*) gf=1;; esac;;
-        t:commit|t:push|t:merge|t:pull|t:am|t:rebase|t:cherry-pick|t:revert) [ -z "$gd$gl$gf" ] || return 0;;
+        s:*) case "$pw:$x" in --git-dir:.git|--git-dir:./.git) ;; --git-dir:*'$'*) gf='$';; --git-dir:*) gf=1;; esac;;
+        t:push) case "$gd$gl$gf" in ''|'$') ;; *) return 0;; esac;;   # push --git-dir=$G passes, as test_guard_substitution asks
+        t:commit|t:merge|t:pull|t:am|t:rebase|t:cherry-pick|t:revert) [ -z "$gd$gl$gf" ] || return 0;;
         t:difftool) dt=d;;
         t:filter-branch) dt=f;;
       esac
       # difftool runs its --extcmd, filter-branch the text of its filters: a text of three words or more is dropped
       # from the words as prose, so the key anywhere in the command counts for difftool.
       case "$dt:$x" in
-        f:--setup|f:--env-filter|f:--tree-filter|f:--index-filter|f:--parent-filter|f:--msg-filter|f:--commit-filter|f:--tag-name-filter) return 0;;
+        f:--setup|f:--env-filter|f:--index-filter|f:--parent-filter|f:--msg-filter|f:--commit-filter|f:--tag-name-filter) return 0;;
+        # A --tree-filter alone passes, as test_guard_wizard_files asks; with the key in the command it does not.
+        f:--tree-filter) case "$raw" in *[Hh][Oo][Oo][Kk][Ss][Pp][Aa][Tt][Hh]*) return 0;; esac;;
         d:-x|d:--ext|d:--extc|d:--extcm|d:--extcmd) dt=x;;
         d:-x*|d:--ext*=*|x:*)
           case "$dt:$x" in x:*) y=$x;; d:-x*) y=${x#-x};; *) y=${x#*=};; esac

@@ -7,7 +7,7 @@ a text git was given: `env -S git\\ config\\ core.hooksPath\\ x`, `$(which git) 
 
 After: hooks_path_off reads the words of env -S with their escaped blanks, a program word made by a substitution or a
 backtick (the words after it are git's when the command names the key), IFS as a blank, difftool's --extcmd and -x when
-it runs a shell or an interpreter, or when the command names the key, every filter of filter-branch that runs a text,
+it runs a shell or an interpreter, or when the command names the key, every filter of filter-branch that runs a text but --tree-filter (main's tests let it pass),
 and another repository (GIT_DIR, GIT_COMMON_DIR, --git-dir) for the commands that run the kit's hooks. A read piped
 into xargs with a program that only prints passes. Two refusals of main stay (decided 2026-12-24, pinned in
 test_guard_hooks_path): `git config --global --edit` and a per-command -c of the kit's own folders.
@@ -72,7 +72,7 @@ def filter_branch_difftool_and_git_dir_are_refused(r):
         "git filter-branch --msg-filter cat HEAD",
         "git filter-branch --env-filter x HEAD",
         "git filter-branch -f --index-filter 'git rm --cached -q f' HEAD",
-        "git -C ../wt filter-branch --tree-filter 'rm f' HEAD",
+        "git -C ../wt filter-branch --tree-filter 'git config " + SET + "' HEAD",
         "git filter-branch --parent-filter x --commit-filter y HEAD",
         "git filter-branch --tag-name-filter cat -- --all",
         "git filter-branch --setup x HEAD",
@@ -93,12 +93,16 @@ def filter_branch_difftool_and_git_dir_are_refused(r):
         "git --git-dir=/tmp/x commit -m a",
         "git --git-dir=/tmp/x/.git --work-tree=. commit -m a",
         "git --git-dir /tmp/x/.git commit -m a",
+        "git --git-dir=$G commit -m a",
+        "git --git-dir=/tmp/x push origin feat/x",
         "git --work-tree . --git-dir /tmp/x -c user.name=x merge feat/x",
         "bash -c 'GIT_DIR=/tmp/x git commit -m a'",
     ]
     rows = refused(cmds) + [(c, "allow") for c in [
         "git filter-branch --subdirectory-filter kit HEAD",
         "git help filter-branch",
+        "git filter-branch --tree-filter 'rm f' HEAD",   # as test_guard_wizard_files asks
+        "git --git-dir=$G push origin feat/x",   # as test_guard_substitution asks
         "git commit -m 'docs: filter-branch --msg-filter cat is refused'",
         "git log --grep filter-branch --oneline",
         "git difftool HEAD",
