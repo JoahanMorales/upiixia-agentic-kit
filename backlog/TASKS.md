@@ -6067,3 +6067,15 @@ UAK_HUMAN=NAME bash .uak/bin/uak plan docs/plans/v71-urgent.md
 - **Acceptance:**
   - The black box switch also stops the token publish, and no path of the machine is published
 - **Verify:** `python3 kit/.uak/tests/test_claims_signer_identity.py && python3 kit/.uak/tests/test_tokens_publish_reach.py`
+
+## UAK-493 · The tag timing case bounds the time by the machine's speed, not by one fixed second (follow-up of UAK-381)
+
+- **Type:** follow-up
+- **Priority:** P1
+- **Depends on:** UAK-381
+- **Follow-up of:** UAK-381
+- **Paths:** kit/.uak/bin/lib/trailers.sh, kit/.uak/tests/test_trailers_more_shapes.py, kit/.uak/tests/timings/test_trailers_more_shapes.txt
+- **Freeze-Allowed:** no
+- **Acceptance:**
+  - The tag timing case bounds the time by the machine's speed, not by one fixed second
+- **Verify:** `python3 kit/.uak/tests/test_trailers_more_shapes.py && python3 kit/.uak/tests/test_commit_msg_trailers.py`
