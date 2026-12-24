@@ -1,0 +1,3 @@
+# an estimate until CI measures it
+ci 60
+windows 150
