@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798093982
+Updated: 1798094015
 AVAILABLE: (48; last 12) ... UAK-464 UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 
 CLAIMED: (34; last 12) ... UAK-431 UAK-432 UAK-436 UAK-454 UAK-455 UAK-461 UAK-463 UAK-465 UAK-469 UAK-470 UAK-472 UAK-484 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-424 | CLAIMED | codex-mac | until 1798107573
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798088448 | UAK-492 | follow-up of UAK-352 by joahanmorales-11: The black box switch also stops the token publish, and no path of the machine is published | Why: same Paths, no 
 - 1798088488 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-492 Paths: kit/.uak/bin/bb#publish, kit/.uak/bin/tokens#publish_rows, kit/.uak/tests/test_claims_signer_ide
 - 1798088532 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-492 Paths: kit/.uak/bin/tokens, kit/.uak/docs/CLI.md#row:tokens, kit/.uak/docs/WHY.md#new:row:UAK-492, kit/
 - 1798090778 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-472 | Why: scope or criteria fixed before review
 - 1798093582 | extend UAK-361 | codex-mac | +kit/.uak/bin/lib/claim.sh#claim_mutate | Why: A release between wt repair checking ownership and the resume transaction lets claim_muta
+- 1798094015 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-472 | Why: scope or criteria fixed before review
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
