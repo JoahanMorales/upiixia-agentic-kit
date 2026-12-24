@@ -1,7 +1,7 @@
 # STATE
 
 Phase: execution
-Updated: 1798115024
+Updated: 1798115483
 AVAILABLE: (46; last 12) ... UAK-466 UAK-467 UAK-468 UAK-471 UAK-473 UAK-474 UAK-475 UAK-476 UAK-483 UAK-488 UAK-330 UAK-403 
 CLAIMED: UAK-412 UAK-418 UAK-464 UAK-472 UAK-494 
 BLOCKED: -
@@ -37,11 +37,11 @@ UAK-424 | REVIEW | codex-mac | until 1798193883
 
 Blockers: BLOCKED tasks; use status --task ID --summary.
 Current decisions (last 5):
-- 1798112902 | allow | JoahanMorales | test change: UAK-427 | Why: test_setup_wizard.py: request waits 30 s instead of 10, and the helper's exit shuts down only a live thread and a
 - 1798113734 | UAK-494 | follow-up of UAK-327 by joahanmorales-11: The guard reads what follows a quoted here-document whose last line ends in a backslash | Why: same Paths, no sco
 - 1798113739 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-494 Paths: kit/.uak/bin/guard#check_bash,#new:hooks_path_off, kit/.uak/tests/test_guard_hooks_path.py, kit/
 - 1798114239 | plan --amend | JoahanMorales/JoahanMorales | amended: UAK-418 Paths: kit/.uak/bin/uak#new:block:unknown-command, kit/.uak/tests/test_unknown_command_clean.py, kit/.u
 - 1798114252 | allow | JoahanMorales | test change: UAK-418 | Why: test_v511.py, one line: the unknown word is expected cleaned (backslash and quote kept, control characters gone) 
+- 1798115483 | deadline abandoned/UAK-470.rejected/1798112130 | ABANDONED | UAK-470 abandoned: owner codex-mac not seen for 91 min; Claim kept, nothing released.
 
 Global next step: available P0; else review PRs, tests, demo, rehearsal.
 Why: bounded snapshot to resume without rereading history.
