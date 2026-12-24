@@ -50,6 +50,8 @@ ui_gate() {
     done
     if [ -z "$UI_WIDTHS" ] || [ "$(printf '%s\n' $UI_WIDTHS | wc -l)" -gt 6 ]; then
       UI_WIDTHS="1280 390"
+      # UI-Widths comes from the project's base. Only its display is cleaned, after validation.
+      raw=$( . "${UAK_BIN:-${BASH_SOURCE[0]%/lib/*}}/lib/untrusted.sh" && printf '%s' "$raw" | uak_clean 80 ) || raw='[value not shown]'
       UI_WIDTHS_ERR="UI-Widths in .uak/PROJECT.md is \"$raw\": it must be 1 to 6 widths in px, whole numbers from 200 to 4000, comma-separated (default: 1280, 390; an iPhone-only app: 390)."
       return 1
     fi
@@ -74,7 +76,12 @@ ui_gate() {
     fi
     missing="$missing $f.png"
   done
-  if [ -n "$UI_WIDTHS_SET" ]; then shotwords="at ${UI_WIDTHS// / and } px wide (the widths of UI-Widths in .uak/PROJECT.md)"
+  if [ -n "$UI_WIDTHS_SET" ]; then
+    case "$UI_WIDTHS" in
+      *' '*) shotwords=${UI_WIDTHS% *}; shotwords="${shotwords// /, } and ${UI_WIDTHS##* }";;
+      *) shotwords=$UI_WIDTHS;;
+    esac
+    shotwords="at $shotwords px wide (the widths of UI-Widths in .uak/PROJECT.md)"
   else shotwords="at 1280x720 and 390x844"; fi
   [ -s "$d/critic.txt" ] || missing="$missing critic.txt"
   [ -z "$missing" ] || UAK_CODE=ui-shots-missing conflict "$ID writes UI ($ui): it ships with what was seen. Missing in .uak-shots/$ID/:$missing. Capture the screens it changed $shotwords there (skill webapp-testing), then run the design-critic subagent on them: it writes critic.txt. design-critic not in your Agent tool list? Give any subagent the prompt file .claude/agents/design-critic.md, writing the same critic.txt (VERDICT: SHIP|FIX <sha7> on line 1). No visible change? done $ID ... --no-ui \"why\"."
