@@ -6,7 +6,7 @@
 - Why: Measured 1.2 s Linux and 0.1 s Windows. The kit rounds the larger of 125 percent or the maximum plus two seconds up.
 - Failing: No new failures. The second required CI run is still in progress.
 - Commands: Verify 2/2, gen_harness --check, test_ci_timings 11/11, kit_lint, pre-push, git ls-remote, gh pr view and gh run view.
-- Next: Another agent reviews https://github.com/JoahanMorales/upiixia-agentic-kit/pull/349; run .uak/bin/smoke
+- Next: Integrated in main: b8d9415aa902ec460a83c5fbc3c1c7facd73e8e0 (recorded by JoahanMorales)
 
 ## History
 - 1797926707 | CLAIMED | codex-mac | claim; next: step 4 of kit/.claude/agents/uak-reviewer.md; lessons shown #127,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -22,3 +22,4 @@
 - 1797992016 | CLAIMED | codex-mac | checkpoint; next: Check run 51225745880 and required ci for 17a85eb61. Only when green, submit UAK-435 to joahanmorales-11 with both SHAs and the package-only evidence. No reruns. | Harness: codex | Model: gpt-6.3-astra
 - 1797993714 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/349; evidence: RED_OK at 1ebaf537d for missing process limits. Identical instructions in 12 agent definitions and no background exception. On 2e7c56414 the macOS Python 3.12 package-only smoke retry passed with 288 results after an earlier cache timeout. Inventory restored. CI 51218124203 passed and measured 1.2 s on Linux and 0.1 s on Windows. Only the timing file changed in 17a85eb61, to ci 4 and windows 3. Both Verify cases, gen_harness --check, 11 timing cases and lint passed after calibration. Actions 51225745880 and required ci green on the final tip. · red at 1ebaf53: FAIL each_agent_file_carries_the_process_limits (AssertionError: .claude/agents/uak-reviewer.md needs one process limits; reviewer: - | Harness: codex | Model: gpt-6.3-astra
 - 1797994635 | REVIEW | kit-r1 | review; approve; SHA 17a85eb61f91ef0db43b45ba5ae4bd9788f5f60a; reviewer kit-r1 (checks green) | Harness: claude-code | Model: claude-opus-5-6
+- 1798073118 | INTEGRATED | JoahanMorales | integrate; recorded by JoahanMorales; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/349; merged b8d9415aa902ec460a83c5fbc3c1c7facd73e8e0; proof ancestry | Harness: unknown | Model: unknown
