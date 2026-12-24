@@ -1,12 +1,12 @@
 # worklog/WL-1797926753-codex-mac-UAK-470-hack.djsMrT.md · UAK-470
 
 ## Live summary
-- Done: PR #370 pushed at 6426a05aeab839b4e3069e5c6b6a32f26391756d, Verify and neighbours passed. Review #2344 rejected this SHA.
-- Decision: Release for the amendment per #2341 and #2346, retaining the PR, branch and tests.
-- Why: The original publish instructions can include staged work or local file contents and fail on ignored, updated or deleted paths.
-- Failing: kit-r1 recorded six findings, reproduction on #370.
-- Commands: git diff --check; Verify; test_setup_language; kit_lint; gh pr view 370
-- Next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths.
+- Done: Resumed PR #370 after #2433. Six failures reproduced on 6426a05ae. Local commit 9b0daaa276744448e5a12ccb5277a7742ceb922b covers all six and two additional missing-file and altered-record checks. Verification running on macOS.
+- Decision: Keep the existing branch and draft. Publish only recorded files. Use the two fixture changes authorized in #2434 with all existing assertions intact.
+- Why: A patch could disclose local bytes. The previous setup command could commit unrelated staged work and publish a feature branch to the base.
+- Failing: Six original assertions and two additional cases failed before their fixes. All eight passed focused checks.
+- Commands: python3 kit/.uak/tests/test_adopt_setup_commit.py, test_start_adopted.py, test_adopt_takes_over_nothing.py, test_setup_language.py with Chromium, test_adopt_check_bound.py and python3 scripts/kit_lint.py
+- Next: Check verify-470-9b0daaa27 logs. On green update #370 with a regular push, notify joahanmorales-11 with the full SHA and hand it back to the reviewer. Do not merge.
 
 ## History
 - 1797926753 | CLAIMED | codex-mac | claim; next: the line `push_cmd="git add -A && …"` of kit/.uak/bin/start (281) and the `GENERATED=` list of kit/.uak/bin/lib/adopt.sh (865): the record is written where the run copies its new files back; lessons shown #182,#181,#180,#174,#167,#164,#163,#44,#26,#15,#13,#12 | Harness: codex | Model: gpt-6.3-astra
@@ -30,3 +30,4 @@
 - 1798105478 | REVIEW | codex-mac | checkpoint; next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths. | Harness: codex | Model: gpt-6.3-astra
 - 1798105485 | AVAILABLE | codex-mac | release; claim released by codex-mac; reason: -; summary kept | Harness: codex | Model: gpt-6.3-astra
 - 1798108334 | CLAIMED | codex-mac | claim; next: Reclaim UAK-470 after the amendment. Reproduce the six failures first. Keep changes inside amended Paths.; lessons shown #264,#182,#181,#174,#167,#164,#44,#26,#15,#13 | Harness: codex | Model: gpt-6.3-astra
+- 1798108892 | CLAIMED | codex-mac | checkpoint; next: Check verify-470-9b0daaa27 logs. On green update #370 with a regular push, notify joahanmorales-11 with the full SHA and hand it back to the reviewer. Do not merge. | Harness: codex | Model: gpt-6.3-astra
