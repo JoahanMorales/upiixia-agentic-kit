@@ -20,3 +20,4 @@
 - 1798091189 | CLAIMED | codex-mac | heartbeat; lease until 1798105589 | Harness: codex | Model: gpt-6.3-astra
 - 1798104169 | CLAIMED | codex-mac | heartbeat; lease until 1798118569 | Harness: codex | Model: gpt-6.3-astra
 - 1798105753 | REVIEW | codex-mac | done; PR https://github.com/JoahanMorales/upiixia-agentic-kit/pull/379; evidence: macOS, Python 3.12 at 83da845e39af9b2949f3d592fcaf0eac629e6ba4. The boundary test and the existing killed-cache-holder regression passed. Earlier disposable mutations failed as expected. A zero-second cutoff took both young locks, and a 60-second cutoff waited at 31 seconds. kit_lint passed. GitHub Actions runs the full suites.; reviewer: - | Harness: codex | Model: gpt-6.3-astra
+- 1798112741 | REVIEW | kit-r2 | review; approve; SHA 83da845e39af9b2949f3d592fcaf0eac629e6ba4; reviewer kit-r2 (checks green) | Harness: claude-code | Model: claude-opus-5-6
