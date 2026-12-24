@@ -679,3 +679,4 @@ Why: a reversible option after 15 min keeps work moving.
 - 1798082991 | deadline abandoned/UAK-490.rejected/1798077875 | ABANDONED | UAK-490 abandoned: owner kit-a136 not seen for 96 min; Claim kept, nothing released.
 - 1798084909 | allow | JoahanMorales | test change: UAK-486 | Why: test_gate_node_next.py only (commit 539bc092e): a copy is expected where a link was
 - 1798084915 | allow | JoahanMorales | test change: UAK-423 | Why: test_region_claims.py only: the right end of each function, and one refusal that came from the defect
+- 1798084921 | allow | JoahanMorales | test change: UAK-485 | Why: test_guard_ai_trailer_words.py, test_guard_environment_dump.py and test_guard_credential_paths.py only (commit 00dd5c67c): the new length limit
