@@ -735,7 +735,7 @@ def names_the_kit_reads_otherwise_are_not_offered(r):
     expect("cannot be written in Paths" not in "\n".join(by[t][0] for t in ("HACK-010", "HACK-012", "HACK-020", "HACK-021", "HACK-022", "HACK-030")),
            "no name beyond ASCII is refused: %s" % got)
     # 2. a shell function named foo:bar: the kit's refusal, whole
-    expect(by["HACK-040"] and "cannot be written in Paths" in by["HACK-040"][0] and "the region kind foo: is unknown to this uak" in by["HACK-040"][0], "foo:bar: %s" % got)
+    expect(by["HACK-040"] and "cannot be written in Paths" in by["HACK-040"][0] and "the region kind foo: is not one of block:" in by["HACK-040"][0], "foo:bar: %s" % got)
     # a task left with the whole file still waits for those that got an entry, and a line says so
     still = [l for l in got if "keep `r1.sh` whole" in l or "keeps `r1.sh` whole" in l]
     expect(still and "HACK-040" in still[-1] and "HACK-041" in still[-1] and "still wait" in still[-1], "the task left whole is told it still waits: %s" % got)
